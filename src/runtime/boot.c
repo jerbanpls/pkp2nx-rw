@@ -1255,6 +1255,20 @@ static void supervise(Handle game_thread)
                              (unsigned long)(armTicksToNs(ticks - last_ticks) / 1000000ull),
                              (unsigned long)(armTicksToNs(longest) / 1000000ull), fread, ftotal);
                 }
+                {
+                    static uint64_t last_hits, last_fills;
+                    uint64_t hits, fills, hit_bytes;
+                    o2n_romfs_io_ahead_stats(&hits, &fills, &hit_bytes);
+                    if (hits != last_hits || fills != last_fills) {
+                        O2N_INFO("romfs: read ahead: %lu reads served from the window, %lu window "
+                                 "fills since the last status line (%lu KiB served in all)",
+                                 (unsigned long)(hits - last_hits),
+                                 (unsigned long)(fills - last_fills),
+                                 (unsigned long)(hit_bytes >> 10));
+                    }
+                    last_hits = hits;
+                    last_fills = fills;
+                }
                 last_reads = reads;
                 last_bytes = bytes;
                 last_ticks = ticks;
@@ -2933,6 +2947,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         if (snprintf(ovl, sizeof(ovl), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_ROVL_NAME) <
             (int)sizeof(ovl)) {
             o2n_romfs_overlay_start(ovl);
+        }
+        if (cfg->romfs_read_ahead) {
+            o2n_romfs_io_set_read_ahead(true);
+            O2N_INFO("romfs: read ahead on (small sequential reads served from a 256 KiB window)");
         }
     }
     o2n_ipc_set_event_maker(local_event);

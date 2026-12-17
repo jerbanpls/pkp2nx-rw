@@ -2388,7 +2388,7 @@ def cmd_pull_modules(card, args):
 # "option = <name> on|off" lines.
 SETTINGS_KEYS = ("log_level", "svc_trace", "ipc_trace", "boot_stop", "retry_stop", "overlay",
                  "video_capture", "render", "upscaling", "dynamic", "dynamic_floor",
-                 "texture_size", "ram_compression", "fourth_core", "online_events", "clock_date", "docked_output",
+                 "texture_size", "ram_compression", "romfs_read_ahead", "fourth_core", "online_events", "clock_date", "docked_output",
                  "fps_limit", "diagnostics", "draw_timing", "draw_dump_sticks")
 
 

@@ -162,7 +162,7 @@ Nintendo. Game names belong to their owners.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
   upscaling
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
-  Windows support and packaging design
+  Windows support, packaging design and the RomFS read-ahead window
 - [cycalo/Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor)
   (GPL-3.0-or-later): Unlimited Crafting Storage Range mod
 - Doker (MIT): Simple Cheats mod

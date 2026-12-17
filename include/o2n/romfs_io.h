@@ -91,6 +91,11 @@ uint32_t o2n_romfs_io_read_slot(uint32_t slot, uint64_t off, uint64_t addr, uint
 void o2n_romfs_io_set_slot(uint32_t slot, const O2nRomfsImage *img, const O2nRomfsHandle *handles);
 /* Reads served so far and their bytes (successful reads only). Any thread. */
 void o2n_romfs_io_stats(uint64_t *reads, uint64_t *bytes);
+/* romfs_read_ahead: serve small sequential reads of a file from a 256 KiB
+   window (romfs_ahead.h). Off at start. */
+void o2n_romfs_io_set_read_ahead(bool on);
+/* Reads served from the window, window fills, bytes served from it. */
+void o2n_romfs_io_ahead_stats(uint64_t *hits, uint64_t *fills, uint64_t *hit_bytes);
 /* Files the game has read from so far, of how many. Any thread. */
 void o2n_romfs_io_files(uint32_t *read, uint32_t *total);
 /* Ticks spent in o2n_romfs_io_read so far (successful reads). */

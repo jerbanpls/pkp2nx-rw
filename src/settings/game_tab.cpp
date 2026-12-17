@@ -154,6 +154,12 @@ class GameTab : public Page
         addBool("Status overlay", &cfg.overlay, "FPS, memory and log on screen");
         addBool("Video recording", &cfg.video_capture, "Hold Capture to record. Uses 96 MiB");
 
+        // Testing: runtime features ported from other Ounce2NX forks that
+        // nobody has run on a console yet. All off by default.
+        content->addView(section("Testing (not yet tested on a console)"));
+        addBool("Read ahead", &cfg.romfs_read_ahead,
+                "Fewer small file reads while loading. Turn off if loading breaks");
+
         content->addView(section("Troubleshooting"));
         addBool("Diagnostics", &cfg.diagnostics,
                 "Start-up tests, GPU timings and dumps in the log. Heavy, pauses at dumps");
