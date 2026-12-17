@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Switch port: the mods' settings (core/pkp_settings.h) from mods.ini. Reads and sets happen on game threads (plain loads and
+// stores of a fixed table); the file is read at boot (launcher thread) and written by save() only where files may be used.
+#include "core/pkp_settings.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include "nxrt/log.h"
+
+namespace nxrt::games::pkp::settings {
+namespace {
+
+constexpr Row kRows[] = {
+    {"jump_momentum", true, 1, 0, 1, false, "A running jump keeps the running speed in the air."},
+    {"jump_momentum_strength", false, 1.0, 0.0, 1.0, false, "How much of the extra running speed is kept."},
+    {"camera_aim", true, 1, 0, 1, false, "Abilities and tools aim where the camera looks."},
+    {"camera_aim_reach", false, 0, 0, 4, false, "Extra cells of reach (0: the game's own range)."},
+    {"inventory_sort", true, 1, 0, 1, false, "Sort in the bag and containers (the game's own sort)."},
+    {"inventory_autosort", true, 0, 0, 1, false, "Sort the bag each time the bag or a container screen opens."},
+    {"box_tabs", true, 0, 0, 1, true, "Extra pages and tabs for storage boxes. Off during Link Play."},
+    {"box_tab_pages", false, 4, 2, 12, false, "Pages per standard storage box."},
+    {"big_box_tabs", false, 4, 1, 6, false, "Tabs per big storage box."},
+    {"craft_search", true, 0, 0, 1, true, "A Search button in the crafting screen."},
+    {"item_editor", true, 0, 0, 1, true, "Experimental: change the count of a stack in the bag."},
+    {"save_now", true, 1, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
+    {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
+    {"cheats", true, 0, 0, 1, true, "Simple cheats in this tab. Single-player only."},
+    {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
+};
+static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
+
+constexpr size_t kN = static_cast<size_t>(Key::Count);
+double g_val[kN];
+bool g_init, g_dirty;
+char g_path[640];
+
+void defaults() {
+    for (size_t i = 0; i < kN; ++i) g_val[i] = kRows[i].def;
+    g_init = true;
+}
+
+}  // namespace
+
+const Row& row(Key k) { return kRows[static_cast<size_t>(k)]; }
+bool get_bool(Key k) { return get_double(k) != 0.0; }
+int get_int(Key k) { return static_cast<int>(get_double(k)); }
+double get_double(Key k) {
+    if (!g_init) defaults();
+    return g_val[static_cast<size_t>(k)];
+}
+void set_bool(Key k, bool v) { set_double(k, v ? 1.0 : 0.0); }
+void set_int(Key k, int v) { set_double(k, static_cast<double>(v)); }
+void set_double(Key k, double v) {
+    if (!g_init) defaults();
+    const Row& r = kRows[static_cast<size_t>(k)];
+    v = v < r.lo ? r.lo : v > r.hi ? r.hi : v;
+    if (g_val[static_cast<size_t>(k)] != v) {
+        g_val[static_cast<size_t>(k)] = v;
+        g_dirty = true;
+    }
+}
+bool dirty() { return g_dirty; }
+
+void load(const char* game_dir) {
+    defaults();
+    std::snprintf(g_path, sizeof g_path, "%s/mods.ini", game_dir ? game_dir : ".");
+    FILE* f = std::fopen(g_path, "r");
+    if (!f) {
+        NXLOG_I("mods", "no %s: every mod at its default", g_path);
+        return;
+    }
+    char line[256];
+    unsigned n = 0, bad = 0;
+    while (std::fgets(line, sizeof line, f)) {
+        char* p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (*p == '#' || *p == ';' || *p == '\n' || *p == '\r' || !*p) continue;
+        char* eq = std::strchr(p, '=');
+        if (!eq) { ++bad; continue; }
+        char* e = eq;
+        while (e > p && (e[-1] == ' ' || e[-1] == '\t')) --e;
+        *e = 0;
+        char* v = eq + 1;
+        while (*v == ' ' || *v == '\t') ++v;
+        bool found = false;
+        for (size_t i = 0; i < kN; ++i) {
+            if (std::strcmp(p, kRows[i].name)) continue;
+            found = true;
+            const double d = kRows[i].is_bool
+                                 ? ((!std::strncmp(v, "on", 2) || !std::strncmp(v, "true", 4) || *v == '1') ? 1.0 : 0.0)
+                                 : std::strtod(v, nullptr);
+            set_double(static_cast<Key>(i), d);
+            ++n;
+        }
+        if (!found) ++bad;
+    }
+    std::fclose(f);
+    g_dirty = false;
+    NXLOG_I("mods", "%s: %u setting(s) read, %u line(s) not understood", g_path, n, bad);
+}
+
+bool save() {
+    if (!g_path[0]) return false;
+    FILE* f = std::fopen(g_path, "w");
+    if (!f) return false;
+    std::fputs("# Pokopia mods (Pokopia mods). Also changed by the game's Settings screen, Mods tab.\n", f);
+    for (size_t i = 0; i < kN; ++i) {
+        if (kRows[i].is_bool) std::fprintf(f, "%s = %s\n", kRows[i].name, g_val[i] != 0.0 ? "on" : "off");
+        else std::fprintf(f, "%s = %g\n", kRows[i].name, g_val[i]);
+    }
+    const bool ok = std::fclose(f) == 0;
+    if (ok) g_dirty = false;
+    return ok;
+}
+
+}  // namespace nxrt::games::pkp::settings

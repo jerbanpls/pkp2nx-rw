@@ -1,4 +1,4 @@
-"""check-build-id.py <o2n-game.elf> <o2n-game.nso>
+"""check-build-id.py <pkp2nx-game.elf> <pkp2nx-game.nso>
 
 The runtime logs its build ID (src/runtime/boot.c, own_build_id): it searches
 back from __relro_start, at most 0x1000 bytes, in steps of 4, for the GNU

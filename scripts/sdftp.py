@@ -5,9 +5,9 @@ usage: sdftp.py [--via ftp|usb|<URI>|<card folder>] [--tmp DIR] <command> ...
 
 Every command works every way (scripts/o2n_card.py):
   ftp            the console's FTP app (for example ftpd); the default
-  usb            the console's USB file transfer app (MTP), with gio (glib2,
-                 gvfs-mtp): faster for big files. Any gio URI (mtp://...,
-                 file:///...) works the same way.
+  usb            the console's USB file transfer app (MTP), with Windows
+                 Portable Devices or Linux gio (glib2 and gvfs-mtp).
+                 Linux also accepts gio URIs (mtp://..., file:///...).
   <card folder>  the SD card mounted on this computer (a card reader)
 O2N_VIA sets the way when --via is not given. Writes are confined to
 /switch/ounce2nx/; nothing else on the card is touched. Every file goes to
@@ -35,7 +35,7 @@ Commands:
                                     (streamed and resumable like push-romfs),
                                     and shaders.sbuf from the pack's folder
                                     when it is there; and the settings app
-                                    (build/Ounce2NX.nro) when it is built
+                                    (build/PKP2NX.nro) when it is built
   push-pack <profile>               upload only the shader pack, as push-game
                                     does (its parts, shaders.sbuf,
                                     shaders.gsfold, the fix pack)
@@ -97,7 +97,7 @@ Commands:
                                     from the console's Album that dir lacks, into
                                     private/album by default; --last N: only the
                                     newest N (read only)
-  push-settings                     upload build/Ounce2NX.nro (settings app)
+  push-settings                     upload build/PKP2NX.nro (settings app)
   push-aoc <profile> [--full]       copy the add-on content (DLC) beside the
                                     dump (aoc/<16 hex digits>/romfs, of the
                                     game's program ID + 0x1000) to
@@ -121,14 +121,13 @@ Commands:
                                     folder, which it replaces. A file of 4 GiB or more (FAT32
                                     cannot store it) goes as
                                     <name>.o2n-parts/0, 1, ..., which the
-                                    runtime reads as one file; over USB each
-                                    part is written to a temporary file in
-                                    --tmp DIR first (default: the system's),
-                                    since an MTP copy sends a whole file
+                                    runtime reads as one file. With gio each
+                                    part is staged in --tmp DIR first
+                                    (default: the system's).
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
   rm <remote>                       delete one file under /switch/ounce2nx
-                                    (not Ounce2NX.nro or card-id)
+                                    (not PKP2NX.nro or card-id)
   rm-game <profile> <part> [<part> ...] [--dry-run] [--yes]
                                     delete parts of the game on the card:
                                     romfs code pack fix movies logs settings
@@ -493,7 +492,7 @@ def cmd_stage_romfs(_card, args):
     prof = read_profile(args[0])
     check_dump(args[0], prof)
     try:
-        card = o2n_card.open_card(args[1], tmpdir or TMPDIR)
+        card = o2n_card.open_card(args[1], tmpdir or TMPDIR, repo=REPO)
     except o2n_card.CardError as e:
         die(str(e))
     try:
@@ -2101,17 +2100,17 @@ def cmd_push_nsp(card, args):
 
 def cmd_push_settings(card, args):
     if not push_settings_app(card):
-        die("%s not found; run 'make'" % os.path.join(REPO, "build", "Ounce2NX.nro"))
+        die("%s not found; run 'make'" % os.path.join(REPO, "build", "PKP2NX.nro"))
 
 
 def push_settings_app(card):
     """The settings app, when it is built (False: it is not). It reads
     game.ini with the runtime's own code and shows only the rows it knows,
     so every game copy brings it up to date; the same file is left alone."""
-    local = os.path.join(REPO, "build", "Ounce2NX.nro")
+    local = os.path.join(REPO, "build", "PKP2NX.nro")
     if not os.path.isfile(local):
         return False
-    card.put(local, ROOT + "/Ounce2NX.nro", full=True)
+    card.put(local, ROOT + "/PKP2NX.nro", full=True)
     return True
 
 
@@ -2121,7 +2120,7 @@ def cmd_rm(card, args):
     path = owned(args[0])
     if path == ROOT:
         die("refusing to remove %s itself" % ROOT)
-    if path in (ROOT + "/Ounce2NX.nro", ROOT + "/card-id"):
+    if path in (ROOT + "/PKP2NX.nro", ROOT + "/card-id"):
         die("refusing to remove %s: the settings app and the card's ID stay" % path)
     if card.size(path) is None:
         print("  absent   %s" % path)
@@ -2608,7 +2607,7 @@ def main():
         COMMANDS[args[0]](None, args[1:])
         return
     try:
-        card = o2n_card.open_card(via or os.environ.get("O2N_VIA"), TMPDIR)
+        card = o2n_card.open_card(via or os.environ.get("O2N_VIA"), TMPDIR, repo=REPO)
     except o2n_card.CardError as e:
         die(str(e))
     try:

@@ -1,4 +1,4 @@
-"""Reads the runtime's NSO (build/o2n-game.nso) for the build and pack scripts:
+"""Reads the runtime's NSO (build/pkp2nx-game.nso) for the build and pack scripts:
 its segments, and whether it was built with the stock uam."""
 
 # The runtime says this when built with the stock uam (app/Makefile builds

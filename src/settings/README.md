@@ -1,6 +1,6 @@
 # Settings app
 
-The homebrew NRO (`build/Ounce2NX.nro`). It lists the games under
+The homebrew NRO (`build/PKP2NX.nro`). It lists the games under
 `sdmc:/switch/ounce2nx/games/` and edits each game's `settings.ini`. It also
 shows the last run, ends a game that is still running and empties the HOME
 menu's icon cache. It does not start games and does not link the runtime.

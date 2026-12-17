@@ -51,7 +51,8 @@ start games: each game starts from the home screen as its own title.
 
 ### Does it run on Windows?
 
-In WSL2 with Ubuntu: see the [README](../README.md#windows-wsl2).
+In WSL2 with Ubuntu: see the [README](../README.md#windows-wsl2-dependable)
+(or try the experimental native Windows build).
 
 ### How do I report a problem?
 

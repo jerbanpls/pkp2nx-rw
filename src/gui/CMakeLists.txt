@@ -1,6 +1,6 @@
 # The Ounce2NX desktop app (borealis on SDL2): Linux, Windows and macOS.
 #
-#   scripts/build-gui.sh            -> build/gui/ounce2nx-gui (+ resources/, engine/)
+#   scripts/build-gui.sh            -> build/gui/pkp2nx-gui (+ resources/, engine/)
 #
 # It shares the settings app's look (src/settings/kit.*) and its desktop
 # script driver (script.*). borealis comes from scripts/fetch-borealis.sh,
@@ -8,6 +8,7 @@
 # scripts/fetch-fonts.sh. borealis's own fonts are the console's: they do
 # not go into this app.
 cmake_minimum_required(VERSION 3.20)
+project(o2n_gui C CXX)
 
 get_filename_component(O2N_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(BOREALIS_DIR "${O2N_ROOT}/external/borealis" CACHE PATH "borealis checkout")
@@ -38,13 +39,11 @@ set(USE_SYSTEM_SDL2 ${O2N_GUI_SYSTEM_SDL2} CACHE BOOL "system SDL2" FORCE)
 set(USE_SYSTEM_FMT OFF CACHE BOOL "")
 set(USE_SYSTEM_TINYXML2 OFF CACHE BOOL "")
 set(USE_SYSTEM_TWEENY OFF CACHE BOOL "")
-# No console window behind the app on Windows.
-set(WIN32_TERMINAL OFF CACHE BOOL "" FORCE)
+option(WIN32_TERMINAL "Show a console window on Windows" OFF)
 include(CMakeDependentOption)
 include(${BOREALIS_LIBRARY}/cmake/commonOption.cmake)
 include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 
-project(o2n_gui C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -66,7 +65,10 @@ set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
 set(O2N_RES_STAMP "${CMAKE_BINARY_DIR}/resources.stamp")
 set(O2N_SETTINGS_SRC "${O2N_ROOT}/src/settings")
 set(O2N_LICENSE_PARTS gui)
-if(APPLE AND NOT O2N_GUI_SYSTEM_SDL2)
+if(MINGW)
+    list(APPEND O2N_LICENSE_PARTS windows-mingw)
+endif()
+if((WIN32 OR APPLE) AND NOT O2N_GUI_SYSTEM_SDL2)
     list(APPEND O2N_LICENSE_PARTS bundled-sdl2)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -100,7 +102,7 @@ add_custom_command(OUTPUT "${O2N_FETCH}"
 add_custom_target(o2n_gui_resources DEPENDS "${O2N_RES_STAMP}" "${O2N_FETCH}")
 
 # --- the app ----------------------------------------------------------------
-add_executable(ounce2nx-gui
+add_executable(pkp2nx-gui
     main.cpp
     app.cpp
     engine.cpp
@@ -119,20 +121,25 @@ add_executable(ounce2nx-gui
     settings_tab.cpp
     ${O2N_SETTINGS_SRC}/kit.cpp
     ${O2N_SETTINGS_SRC}/script.cpp)
-add_dependencies(ounce2nx-gui o2n_gui_resources)
-target_include_directories(ounce2nx-gui PRIVATE ${O2N_SETTINGS_SRC} ${PFD_DIR}
+add_dependencies(pkp2nx-gui o2n_gui_resources)
+target_include_directories(pkp2nx-gui PRIVATE ${O2N_SETTINGS_SRC} ${PFD_DIR}
     ${O2N_ROOT}/third_party/stb)
-target_compile_definitions(ounce2nx-gui PRIVATE O2N_UI_DESKTOP=1 O2N_UI_VERSION="${O2N_VERSION}")
+target_compile_definitions(pkp2nx-gui PRIVATE O2N_UI_DESKTOP=1 O2N_UI_VERSION="${O2N_VERSION}")
 if(MSVC)
-    target_compile_options(ounce2nx-gui PRIVATE /W3 /utf-8)
+    target_compile_options(pkp2nx-gui PRIVATE /W3 /utf-8)
 else()
-    target_compile_options(ounce2nx-gui PRIVATE -Wall -Wno-unused-parameter)
+    target_compile_options(pkp2nx-gui PRIVATE -Wall -Wno-unused-parameter)
 endif()
-target_link_libraries(ounce2nx-gui PRIVATE borealis)
+target_link_libraries(pkp2nx-gui PRIVATE borealis)
 if(WIN32)
-    target_link_libraries(ounce2nx-gui PRIVATE ole32 shell32 uuid)
+    if(NOT WIN32_TERMINAL)
+        set_target_properties(pkp2nx-gui PROPERTIES WIN32_EXECUTABLE TRUE)
+    endif()
+    target_link_libraries(pkp2nx-gui PRIVATE ole32 shell32 uuid)
+    include("${O2N_ROOT}/src/desktop-windows.cmake")
+    o2n_desktop_windows(pkp2nx-gui "${O2N_GUI_SYSTEM_SDL2}")
 endif()
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)
-    target_link_libraries(ounce2nx-gui PRIVATE Threads::Threads)
+    target_link_libraries(pkp2nx-gui PRIVATE Threads::Threads)
 endif()

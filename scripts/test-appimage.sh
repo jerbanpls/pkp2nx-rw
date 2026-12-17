@@ -23,7 +23,7 @@ cd "$T"
 R="$T/squashfs-root"
 PAY="$R/usr/share/ounce2nx/payload"
 L=usr/bin/resources/licenses
-for f in AppRun ounce2nx.desktop usr/bin/ounce2nx-gui usr/bin/engine/o2n_fetch.py \
+for f in AppRun pkp2nx.desktop usr/bin/pkp2nx-gui usr/bin/engine/o2n_fetch.py \
          $L/README.txt $L/PKP2NX-GPLv3.txt $L/Ounce2NX.txt $L/borealis-NOTICE.txt $L/SDL2.txt \
          $L/SDL2-wayland-protocols.txt $L/python/LICENSE.cpython.txt \
          $L/python/LICENSE.openssl-3.txt $L/lz4-library.txt $L/libfuse.txt \
@@ -34,8 +34,8 @@ for f in AppRun ounce2nx.desktop usr/bin/ounce2nx-gui usr/bin/engine/o2n_fetch.p
 done
 [ -z "$(find "$PAY/python" \( -name '_dbm*' -o -name '_tkinter*' -o -name 'libtcl*' \) -print)" ] ||
     fail "the bundled Python still holds dbm or tkinter"
-if ldd "$R/usr/bin/ounce2nx-gui" | grep -q "not found"; then
-    ldd "$R/usr/bin/ounce2nx-gui" >&2
+if ldd "$R/usr/bin/pkp2nx-gui" | grep -q "not found"; then
+    ldd "$R/usr/bin/pkp2nx-gui" >&2
     fail "the app needs a library this system lacks"
 fi
 

@@ -1,7 +1,7 @@
 # Game title
 
 `main.c` is the main of every game's installed title (the ExeFS `main`, built as
-`build/o2n-game.nso`). It finds its game files and boots the game directly, as
+`build/pkp2nx-game.nso`). It finds its game files and boots the game directly, as
 the game's own title would.
 
 - The title's program ID comes from `svcGetInfo(ProgramId)`. The folder under

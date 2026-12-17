@@ -1,8 +1,8 @@
 #---------------------------------------------------------------------------------
 # Ounce2NX — devkitA64 + libnx build of the game front end:
-#   FRONT=game      o2n-game.nso + .npdm: the runtime that every game's installed
+#   FRONT=game      pkp2nx-game.nso + .npdm: the runtime that every game's installed
 #                   title runs (scripts/pack-game.py packs it per game)
-# The settings app (Ounce2NX.nro) is a CMake build: scripts/build-settings.sh.
+# The settings app (PKP2NX.nro) is a CMake build: scripts/build-settings.sh.
 #---------------------------------------------------------------------------------
 .SUFFIXES:
 
@@ -21,13 +21,14 @@ APP_VERSION := 0.1.5
 NO_ICON     := 1
 
 ifeq ($(FRONT),game)
-TARGET      := o2n-game
+TARGET      := pkp2nx-game
 BUILD       := build/game
 SOURCES     := ../src/game ../src/runtime ../src/common
 # A mod folder (include/o2n/modhook.h), its path relative to app/ (e.g.
 # MODS=../../my-mods/src): make app MODS=<dir> builds its .c,
 # .cpp and .s files into the runtime; it defines o2n_mods_install. Mod code
 # runs on game threads: no newlib or libnx calls but memcpy / memset.
+MODS        ?= ../mods/pokopia
 ifneq ($(strip $(MODS)),)
 SOURCES     += $(MODS) $(patsubst %/,%,$(wildcard $(MODS)/*/))
 INCLUDES    += $(MODS)
@@ -68,7 +69,11 @@ CFLAGS      := -g -Wall -Wextra -Wno-unused-parameter -O2 \
                -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
                $(ARCH) $(DEFINES)
 CFLAGS      += $(INCLUDE) -D__SWITCH__
-ifneq ($(wildcard $(abspath $(TOPDIR)/../external/bin/o2n-uam)),)
+ifeq ($(OS),Windows_NT)
+HOST_EXE := .exe
+endif
+O2N_UAM := $(wildcard $(abspath $(TOPDIR)/../external/bin/o2n-uam$(HOST_EXE)))
+ifneq ($(O2N_UAM),)
 CFLAGS      += -DO2N_UAM_PATCHED=1
 endif
 # C++ (a mod folder's, o2n/modhook.h): its own standard, no static-init guards
@@ -262,18 +267,17 @@ endif
 # texture-heavy shaders (docs/building.md). The runtime turns the upscalers
 # off when built without it (O2N_UAM_PATCHED). The self-test and bench
 # shaders keep the stock uam they were checked with on the console.
-O2N_UAM := $(abspath $(TOPDIR)/../external/bin/o2n-uam)
-UAM := $(DEVKITPRO)/tools/bin/uam
-up%.dksh: UAM := $(if $(wildcard $(O2N_UAM)),$(O2N_UAM),$(DEVKITPRO)/tools/bin/uam)
+UAM := $(DEVKITPRO)/tools/bin/uam$(HOST_EXE)
+up%.dksh: UAM := $(or $(O2N_UAM),$(UAM))
 # The bench's hardware pass-through geometry shaders (benchfast*) need it
 # for their "#pragma o2n_gs_passthrough": built by the stock uam they are
 # plain shaders, and the bench leaves them out (nvn_bench.c).
-benchfast%.dksh: UAM := $(if $(wildcard $(O2N_UAM)),$(O2N_UAM),$(DEVKITPRO)/tools/bin/uam)
+benchfast%.dksh: UAM := $(or $(O2N_UAM),$(UAM))
 # Which uam that is ("o2n" or "stock") stays in the file uam-kind, written
 # only when it changes. The upscaler shaders and nvn_upscale.o (the one user
 # of O2N_UAM_PATCHED) depend on it: Ounce2NX's uam built after a first make
 # rebuilds them at the next make.
-O2N_UAM_KIND := $(if $(wildcard $(O2N_UAM)),o2n,stock)
+O2N_UAM_KIND := $(if $(O2N_UAM),o2n,stock)
 ifneq ($(file < uam-kind),$(O2N_UAM_KIND))
 $(file > uam-kind,$(O2N_UAM_KIND))
 endif

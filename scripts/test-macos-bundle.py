@@ -79,7 +79,7 @@ def test(archive):
         subprocess.run(["xattr", "-cr", str(app_bundle)], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_bundle)], check=True)
 
-        check_files(contents, ["Info.plist", "MacOS/ounce2nx-gui",
+        check_files(contents, ["Info.plist", "MacOS/pkp2nx-gui",
                                "Resources/engine/o2n_fetch.py",
                                "Resources/resources/licenses/README.txt"])
         licenses = res_dir / "resources/licenses"

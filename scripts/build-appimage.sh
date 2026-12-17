@@ -3,7 +3,7 @@
 # needs on a Linux computer, for the commit checked out here (docs/gui.md,
 # "AppImage"):
 #
-#   usr/bin/ounce2nx-gui (+ resources/, engine/)   the app, SDL2 built in;
+#   usr/bin/pkp2nx-gui (+ resources/, engine/)     the app, SDL2 built in;
 #                                                  resources/licenses: the
 #                                                  licence texts of all this
 #                                                  (scripts/collect-licenses.py)
@@ -121,7 +121,7 @@ GUI="$ROOT/build/gui-appimage"
 # The app plays no sound (borealis starts no SDL audio).
 cmake -S src/gui -B "$GUI" -G Ninja -DCMAKE_BUILD_TYPE=Release -DO2N_GUI_SYSTEM_SDL2=OFF \
     -DSDL_AUDIO=OFF >/dev/null
-ninja -C "$GUI" ounce2nx-gui
+ninja -C "$GUI" pkp2nx-gui
 # An SDL2 without these opens no window: each needs its development files.
 cfg="$(find "$GUI" -name SDL_config.h -path '*include*' | head -n 1)"
 [ -n "$cfg" ] || fail "SDL2's SDL_config.h was not generated"
@@ -129,9 +129,9 @@ for d in SDL_VIDEO_DRIVER_X11 SDL_VIDEO_DRIVER_WAYLAND SDL_VIDEO_OPENGL SDL_VIDE
     grep -Eq "^#define $d 1" "$cfg" || fail "SDL2 was built without $d (install its development files)"
 done
 if [ "$ALLOW_LIBS" = 0 ]; then
-    python3 -I scripts/build-toolkit.py --check "$GUI/ounce2nx-gui"
+    python3 -I scripts/build-toolkit.py --check "$GUI/pkp2nx-gui"
 fi
-cp "$GUI/ounce2nx-gui" "$APPDIR/usr/bin/"
+cp "$GUI/pkp2nx-gui" "$APPDIR/usr/bin/"
 cp -r "$GUI/resources" "$GUI/engine" "$APPDIR/usr/bin/"
 
 # --- the payload --------------------------------------------------------------
@@ -223,27 +223,27 @@ cat > "$APPDIR/AppRun" <<'EOF'
 # Starts the app. No library path is set: the programs it starts (zenity,
 # gio, ffmpeg) are the system's own.
 HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/ounce2nx-gui" "$@"
+exec "$HERE/usr/bin/pkp2nx-gui" "$@"
 EOF
 chmod 755 "$APPDIR/AppRun"
-cat > "$APPDIR/ounce2nx.desktop" <<'EOF'
+cat > "$APPDIR/pkp2nx.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Ounce2NX
+Name=PKP2NX
 Comment=Switch 2 games on a Switch 1
-Exec=ounce2nx-gui
-Icon=ounce2nx
+Exec=pkp2nx-gui
+Icon=pkp2nx
 Categories=Utility;
 Terminal=false
 EOF
 if command -v magick >/dev/null 2>&1; then
-    magick src/settings/icon.jpg "$APPDIR/ounce2nx.png"
+    magick src/settings/icon.jpg "$APPDIR/pkp2nx.png"
 elif command -v convert >/dev/null 2>&1; then
-    convert src/settings/icon.jpg "$APPDIR/ounce2nx.png"
+    convert src/settings/icon.jpg "$APPDIR/pkp2nx.png"
 else
-    cp src/settings/res/img/o2n_icon.png "$APPDIR/ounce2nx.png"
+    cp src/settings/res/img/o2n_icon.png "$APPDIR/pkp2nx.png"
 fi
-ln -s ounce2nx.png "$APPDIR/.DirIcon"
+ln -s pkp2nx.png "$APPDIR/.DirIcon"
 
 fetch "$RT_URL" runtime-x86_64 "$RT_SHA"
 mksquashfs "$APPDIR" "$WORK/app.squashfs" -all-root -noappend -comp zstd -quiet >/dev/null

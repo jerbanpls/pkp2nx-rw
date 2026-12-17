@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# Builds the desktop app (src/gui) into build/gui/: ounce2nx-gui and its
-# resources folder. Needs cmake, ninja, a C++17 compiler and SDL2 (Linux:
-# the system's). ASAN=1 builds it with AddressSanitizer for checks.
+# Builds the desktop app (src/gui) and its resources into build/gui/.
+# ASAN=1 builds it with AddressSanitizer for checks.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+exe=pkp2nx-gui
 system_sdl2=${O2N_GUI_SYSTEM_SDL2-}
 cmake_args=()
 case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        exe+=.exe
+        if [ -z "$system_sdl2" ]; then
+            if command -v pkg-config >/dev/null && pkg-config --exists sdl2; then
+                system_sdl2=ON
+            else
+                system_sdl2=OFF
+            fi
+        fi
+        ;;
     Linux) system_sdl2=${system_sdl2:-ON} ;;
     Darwin)
         system_sdl2=${system_sdl2:-OFF}
@@ -30,6 +40,7 @@ esac
 "$ROOT/scripts/fetch-fonts.sh" >/dev/null
 out=build/gui
 build_type=Release
+
 if [ "${ASAN:-0}" = 1 ]; then
     out=build/gui-asan
     build_type=Debug
@@ -38,6 +49,7 @@ if [ "${ASAN:-0}" = 1 ]; then
         -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address")
 fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
-    -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" "${cmake_args[@]}" >/dev/null
-ninja -C "$out" ounce2nx-gui
-echo "build-gui: $out/ounce2nx-gui"
+    -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \
+    "${cmake_args[@]}" >/dev/null
+ninja -C "$out" pkp2nx-gui
+echo "build-gui: $out/$exe"

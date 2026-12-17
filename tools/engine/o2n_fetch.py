@@ -61,7 +61,7 @@ UA = "Ounce2NX-desktop"  # a generic client name: no user or machine details
 SOURCE_FILE = ".o2n-source.json"
 PAYLOAD_FILE = "payload.json"  # what an app that carries its own version holds
 TOOLKIT_FILE = os.path.join("external", "toolkit.json")
-TOOLKIT_CRITICAL = ("build/o2n-game.nso", "build/Ounce2NX.nro")
+TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro")
 # What a toolkit may put into a checkout.
 TOOLKIT_DIRS = ("build/", "external/bin/", "external/xlate/")
 MAX_ENTRIES = 100000
@@ -272,7 +272,7 @@ def cmd_source(args):
     target = os.path.join(parent, "%s-%s" % (name, sha[:12]))
     if os.path.exists(target):
         try:
-            with open(os.path.join(target, SOURCE_FILE)) as f:
+            with open(os.path.join(target, SOURCE_FILE), encoding="utf-8") as f:
                 have = json.load(f)
         except (OSError, ValueError):
             have = {}
@@ -473,7 +473,7 @@ def cmd_bundled(args):
     existing = os.path.exists(target)
     if existing:
         try:
-            with open(os.path.join(target, SOURCE_FILE)) as f:
+            with open(os.path.join(target, SOURCE_FILE), encoding="utf-8") as f:
                 have = json.load(f)
         except (OSError, ValueError):
             have = {}

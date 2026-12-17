@@ -3,9 +3,15 @@
 #include "o2n/upscale.h"
 #include "o2n/bisect.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "o2n/log.h"
 #include "o2n/util.h"
@@ -693,66 +699,119 @@ bool o2n_config_load(O2nConfig *cfg, const char *path)
     return true;
 }
 
+static bool config_write(FILE *f, const O2nConfig *cfg)
+{
+    bool ok = true;
+    ok &= fprintf(f, "# Ounce2NX game settings. Written by the settings app.\n") >= 0;
+    ok &= fprintf(f, "version = %d\n", O2N_CONFIG_VERSION) >= 0;
+    ok &= fprintf(f, "log_level = %s\n", o2n_level_name(cfg->log_level)) >= 0;
+    ok &= fprintf(f, "svc_trace = %s\n", o2n_trace_name(cfg->svc_trace)) >= 0;
+    ok &= fprintf(f, "ipc_trace = %s\n", o2n_trace_name(cfg->ipc_trace)) >= 0;
+    ok &= fprintf(f, "boot_stop = %s\n", o2n_stop_name(cfg->boot_stop)) >= 0;
+    if (cfg->retry_stop) {
+        ok &= fprintf(f, "retry_stop = %u\n", cfg->retry_stop) >= 0;
+    } else {
+        ok &= fprintf(f, "retry_stop = off\n") >= 0;
+    }
+    ok &= fprintf(f, "overlay = %s\n", k_onoff[cfg->overlay ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "video_capture = %s\n", k_onoff[cfg->video_capture ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "render = %ux%u\n", cfg->render_w, cfg->render_h) >= 0;
+    ok &= fprintf(f, "upscaling = %s\n", cfg->upscaling[0] ? cfg->upscaling : "none") >= 0;
+    ok &= fprintf(f, "dynamic = %s\n", k_onoff[cfg->dynamic ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "dynamic_floor = %ux%u\n", cfg->floor_w, cfg->floor_h) >= 0;
+    if (cfg->texture_size) {
+        ok &= fprintf(f, "texture_size = %u\n", cfg->texture_size) >= 0;
+    } else {
+        ok &= fprintf(f, "texture_size = full\n") >= 0;
+    }
+    ok &= fprintf(f, "ram_compression = %s\n", k_onoff[cfg->ram_compression ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "fourth_core = %s\n", k_fourth_core[cfg->fourth_core < 3 ? cfg->fourth_core : 0]) >= 0;
+    ok &= fprintf(f, "online_events = %s\n", k_onoff[cfg->online_events ? 1 : 0]) >= 0;
+    if (cfg->cloud_host[0]) {
+        ok &= fprintf(f, "cloud_host = %s\n", cfg->cloud_host) >= 0;
+        if (cfg->cloud_time_port && cfg->cloud_time_port != 8080) {
+            ok &= fprintf(f, "cloud_time_port = %u\n", (unsigned)cfg->cloud_time_port) >= 0;
+        }
+    }
+    if (cfg->clock_date) {
+        ok &= fprintf(f, "clock_date = %04u-%02u-%02u\n", cfg->clock_date / 10000,
+                cfg->clock_date / 100 % 100, cfg->clock_date % 100) >= 0;
+    } else {
+        ok &= fprintf(f, "clock_date = real\n") >= 0;
+    }
+    if (cfg->docked_output == 1080) {
+        /* Not in the settings app: written only when set by hand. */
+        ok &= fprintf(f, "docked_output = 1080\n") >= 0;
+    }
+    if (cfg->fps_limit) {
+        ok &= fprintf(f, "fps_limit = %u\n", cfg->fps_limit) >= 0;
+    } else {
+        ok &= fprintf(f, "fps_limit = off\n") >= 0;
+    }
+    ok &= fprintf(f, "diagnostics = %s\n", k_onoff[cfg->diagnostics ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "draw_timing = %s\n", k_onoff[cfg->draw_timing ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "draw_dump_sticks = %s\n", k_onoff[cfg->draw_dump_sticks ? 1 : 0]) >= 0;
+    for (uint32_t k = 0; k < cfg->option_count; k++) {
+        ok &= fprintf(f, "option = %s %s\n", cfg->option_name[k], k_onoff[cfg->option_on[k] ? 1 : 0]) >= 0;
+    }
+    return ok;
+}
+
+#ifndef __SWITCH__
+static bool config_replace(const char *tmp, const char *path)
+{
+#ifdef _WIN32
+    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(tmp, path) == 0;
+#endif
+}
+#endif
+
 bool o2n_config_save(const O2nConfig *cfg, const char *path)
 {
+#ifdef __SWITCH__
     FILE *f = fopen(path, "w");
     if (!f) {
         return false;
     }
-    fprintf(f, "# Ounce2NX game settings. Written by the settings app.\n");
-    fprintf(f, "version = %d\n", O2N_CONFIG_VERSION);
-    fprintf(f, "log_level = %s\n", o2n_level_name(cfg->log_level));
-    fprintf(f, "svc_trace = %s\n", o2n_trace_name(cfg->svc_trace));
-    fprintf(f, "ipc_trace = %s\n", o2n_trace_name(cfg->ipc_trace));
-    fprintf(f, "boot_stop = %s\n", o2n_stop_name(cfg->boot_stop));
-    if (cfg->retry_stop) {
-        fprintf(f, "retry_stop = %u\n", cfg->retry_stop);
-    } else {
-        fprintf(f, "retry_stop = off\n");
+    bool ok = config_write(f, cfg);
+    ok &= fflush(f) == 0;
+    return fclose(f) == 0 && ok;
+#else
+    size_t len = strlen(path);
+    const size_t suffix_size = sizeof(".tmp.") + sizeof(unsigned) * CHAR_BIT;
+    char *tmp = malloc(len + suffix_size);
+    if (!tmp) {
+        return false;
     }
-    fprintf(f, "overlay = %s\n", k_onoff[cfg->overlay ? 1 : 0]);
-    fprintf(f, "video_capture = %s\n", k_onoff[cfg->video_capture ? 1 : 0]);
-    fprintf(f, "render = %ux%u\n", cfg->render_w, cfg->render_h);
-    fprintf(f, "upscaling = %s\n", cfg->upscaling[0] ? cfg->upscaling : "none");
-    fprintf(f, "dynamic = %s\n", k_onoff[cfg->dynamic ? 1 : 0]);
-    fprintf(f, "dynamic_floor = %ux%u\n", cfg->floor_w, cfg->floor_h);
-    if (cfg->texture_size) {
-        fprintf(f, "texture_size = %u\n", cfg->texture_size);
-    } else {
-        fprintf(f, "texture_size = full\n");
-    }
-    fprintf(f, "ram_compression = %s\n", k_onoff[cfg->ram_compression ? 1 : 0]);
-    fprintf(f, "fourth_core = %s\n", k_fourth_core[cfg->fourth_core < 3 ? cfg->fourth_core : 0]);
-    fprintf(f, "online_events = %s\n", k_onoff[cfg->online_events ? 1 : 0]);
-    if (cfg->cloud_host[0]) {
-        fprintf(f, "cloud_host = %s\n", cfg->cloud_host);
-        if (cfg->cloud_time_port && cfg->cloud_time_port != 8080) {
-            fprintf(f, "cloud_time_port = %u\n", (unsigned)cfg->cloud_time_port);
+    memcpy(tmp, path, len);
+    /* A stale temp file never blocks a retry. Exclusive creation keeps
+       simultaneous writers from truncating each other's staging files. */
+    FILE *f;
+    for (unsigned attempt = 0; ; attempt++) {
+        snprintf(tmp + len, suffix_size, ".tmp.%u", attempt);
+        f = fopen(tmp, "wbx");
+        if (f || errno != EEXIST || attempt == UINT_MAX) {
+            break;
         }
     }
-    if (cfg->clock_date) {
-        fprintf(f, "clock_date = %04u-%02u-%02u\n", cfg->clock_date / 10000,
-                cfg->clock_date / 100 % 100, cfg->clock_date % 100);
-    } else {
-        fprintf(f, "clock_date = real\n");
+    if (!f) {
+        free(tmp);
+        return false;
     }
-    if (cfg->docked_output == 1080) {
-        /* Not in the settings app: written only when set by hand. */
-        fprintf(f, "docked_output = 1080\n");
+    bool ok = config_write(f, cfg);
+    ok &= fflush(f) == 0;
+    ok &= fclose(f) == 0;
+    if (ok) {
+        ok = config_replace(tmp, path);
     }
-    if (cfg->fps_limit) {
-        fprintf(f, "fps_limit = %u\n", cfg->fps_limit);
-    } else {
-        fprintf(f, "fps_limit = off\n");
+    if (!ok) {
+        remove(tmp);
     }
-    fprintf(f, "diagnostics = %s\n", k_onoff[cfg->diagnostics ? 1 : 0]);
-    fprintf(f, "draw_timing = %s\n", k_onoff[cfg->draw_timing ? 1 : 0]);
-    fprintf(f, "draw_dump_sticks = %s\n", k_onoff[cfg->draw_dump_sticks ? 1 : 0]);
-    for (uint32_t k = 0; k < cfg->option_count; k++) {
-        fprintf(f, "option = %s %s\n", cfg->option_name[k], k_onoff[cfg->option_on[k] ? 1 : 0]);
-    }
-    bool ok = fflush(f) == 0;
-    return fclose(f) == 0 && ok;
+    free(tmp);
+    return ok;
+#endif
 }
 
 /* A language code as the system writes them ("en-US", "ja", "zh-Hans"):

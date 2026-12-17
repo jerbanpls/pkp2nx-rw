@@ -30,8 +30,12 @@ void o2n_ui_running_app(O2nUiApp *out)
 uint32_t o2n_ui_end_app(uint64_t pid)
 {
     (void)pid;
+#ifdef _WIN32
+    return (uint32_t)_putenv_s("O2N_UI_APP_TID", "");
+#else
     unsetenv("O2N_UI_APP_TID");
     return 0;
+#endif
 }
 
 uint32_t o2n_ui_icon_compare(uint64_t tid, O2nUiIcon *out)

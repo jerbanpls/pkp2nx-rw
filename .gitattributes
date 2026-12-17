@@ -13,3 +13,6 @@
 *.nsp binary
 *.nup binary
 *.bin binary
+
+# Unified-diff context adds a space before upstream tab indentation.
+tools/shaders/uam/o2n-uam.patch whitespace=-space-before-tab

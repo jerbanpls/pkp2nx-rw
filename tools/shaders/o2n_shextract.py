@@ -1274,12 +1274,19 @@ def main():
     nros = []
     while len(args) >= 2 and args[0] in ("-j", "--nro"):
         if args[0] == "-j":
-            jobs_n = int(args[1])
+            try:
+                jobs_n = int(args[1])
+            except ValueError:
+                jobs_n = 0
+            if jobs_n < 1:
+                sys.exit("o2n_shextract: -j must be a positive integer")
         else:
             nros.append(args[1])
         args = args[2:]
     if len(args) != 3:
         sys.exit(__doc__)
+    if os.name == "nt":
+        jobs_n = min(jobs_n, 61)
     exefs, romfs, out = args
     main_nso = os.path.join(exefs, "main")
     if not os.path.isfile(main_nso):
@@ -1355,11 +1362,11 @@ def main():
                 continue
             keys[k] = (k, st, part, off, nctl, ncode, where)
             per_src[label.split("[", 1)[0]] += 1
-    with open(os.path.join(out, "shaders.tsv"), "w") as f:
+    with open(os.path.join(out, "shaders.tsv"), "w", encoding="utf-8", newline="\n") as f:
         f.write("key\tstage\tpart\toffset\tcontrol\tcode\tsource\n")
         for k in sorted(keys):
             f.write("%s\t%s\t%s\t%d\t%d\t%d\t%s\n" % keys[k])
-    with open(os.path.join(out, "programs.tsv"), "w") as f:
+    with open(os.path.join(out, "programs.tsv"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\t".join(STAGES[:5]) + "\n")
         for prog in sorted(programs):
             f.write("\t".join(prog) + "\n")
@@ -1377,7 +1384,7 @@ def main():
     if conflicts:
         lines.append("one key with two stages (kept the first):")
         lines += ["  " + c for c in conflicts[:50]]
-    with open(os.path.join(out, "summary.txt"), "w") as f:
+    with open(os.path.join(out, "summary.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print("\n".join(lines))
 

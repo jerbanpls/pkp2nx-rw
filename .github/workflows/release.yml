@@ -1,14 +1,9 @@
-# The prebuilt tools and the AppImage for a release (docs/gui.md, "Prebuilt
-# tools" and "AppImage").
+# The prebuilt tools, desktop bundles and AppImage for a release (docs/gui.md).
 #
 # Runs for a pushed tag v*, and by hand (Actions > release > Run workflow).
 # Pushes to branches start nothing. The results go up as workflow
 # artifacts; only a tag's run makes a release, and that one is a DRAFT:
 # nothing is public until someone publishes it.
-#
-# Linux only (Windows runs the AppImage in WSL2: docs/gui.md, "AppImage").
-# The Linux tools are built on Ubuntu 22.04, the oldest system they are for
-# (scripts/build-toolkit.py checks it).
 name: release
 
 on:
@@ -48,20 +43,20 @@ jobs:
           # shaders with it, and turns the upscalers off without it.
           ./scripts/build-shader-tools.sh --uam-only
           make app
-          test -f build/o2n-game.elf
-          if grep -aq "built without Ounce2NX's uam" build/o2n-game.elf; then
+          test -f build/pkp2nx-game.elf
+          if grep -aq "built without Ounce2NX's uam" build/pkp2nx-game.elf; then
             echo "the runtime was built without Ounce2NX's uam" >&2
             exit 1
           fi
           # Every library the runtime links has its licence text listed.
-          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/o2n-game.map
+          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/pkp2nx-game.map
           # The versions behind third_party/licenses' libnx and newlib texts.
           dkp-pacman -Q devkitA64 libnx deko3d switch-tools || true
           grep -h "_NEWLIB_VERSION " "$DEVKITPRO/devkitA64/aarch64-none-elf/include/_newlib_version.h" || true
       - name: Collect
         run: |
           mkdir -p out/build out/external/bin
-          cp build/o2n-game.nso build/Ounce2NX.nro out/build/
+          cp build/pkp2nx-game.nso build/PKP2NX.nro out/build/
           cp "$DEVKITPRO/tools/bin/npdmtool" "$DEVKITPRO/tools/bin/nacptool" out/external/bin/
       - uses: actions/upload-artifact@v7
         with:
@@ -148,6 +143,67 @@ jobs:
           path: out/PKP2NX-x86_64.AppImage
           if-no-files-found: error
 
+  windows:
+    needs: switch
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            git make curl tar patch bison flex
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-python-mako
+            mingw-w64-ucrt-x86_64-python-pip
+      - uses: actions/download-artifact@v8
+        with:
+          name: switch
+          path: .
+      - name: Build Windows tools and GUI
+        run: |
+          set -euo pipefail
+          source scripts/env.sh
+          ./scripts/fetch-borealis.sh
+          rm -f external/bin/npdmtool external/bin/nacptool
+          chmod +x scripts/build-switch-tools.sh scripts/build-mtp.sh
+          ./scripts/build-switch-tools.sh
+          ./scripts/build-mtp.sh
+          ./scripts/build-hacbrewpack.sh
+          O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
+          external/xlate/o2n_xlate.exe selftest
+          O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
+      - name: Package and test
+        run: |
+          set -euo pipefail
+          source scripts/env.sh
+          python3 -I -B -m unittest discover -s tests -p test_win_mtp.py
+          python3 -I scripts/build-toolkit.py --out dist
+          python3 -I scripts/build-windows-bundle.py --toolkit dist --out out
+          python3 -I scripts/test-windows-bundle.py out/PKP2NX-windows-x86_64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolkit-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-windows-x86_64
+          path: out/PKP2NX-windows-x86_64.zip
+          if-no-files-found: error
+
   macos:
     needs: switch
     runs-on: macos-15
@@ -197,7 +253,7 @@ jobs:
   release:
     # Only for a tag, and only as a draft.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, appimage, macos]
+    needs: [linux, appimage, windows, macos]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -219,6 +275,10 @@ jobs:
           path: appimage
       - uses: actions/download-artifact@v8
         with:
+          name: bundle-windows-x86_64
+          path: windows
+      - uses: actions/download-artifact@v8
+        with:
           name: bundle-macos-arm64
           path: macos
       - name: Draft release
@@ -228,6 +288,7 @@ jobs:
           mkdir dist
           cp parts/*.zip dist/
           cp appimage/*.AppImage dist/
+          cp windows/PKP2NX-windows-x86_64.zip dist/
           cp macos/PKP2NX-macos-arm64.zip dist/
           # The sums of exactly these files (each system's job wrote its own).
           (cd dist && sha256sum *.zip *.AppImage > SHA256SUMS)

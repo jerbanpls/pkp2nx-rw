@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# runtime-build-id.sh <o2n-game.nso>: adds the runtime build's ID and its
+# runtime-build-id.sh <pkp2nx-game.nso>: adds the runtime build's ID and its
 # commit to private/runtime-builds.txt, so a log's "runtime (build <id>)" can
 # be looked up. app/Makefile runs it after each runtime build.
 #
@@ -13,7 +13,7 @@ NSO=$1
 LIST="$ROOT/private/runtime-builds.txt"
 # The folders the runtime is built from (app/Makefile SOURCES, the headers,
 # the build files and the vendored libraries).
-SRC=(src/runtime src/game src/common include app config third_party/libvpx third_party/deko3d)
+SRC=(src/runtime src/game src/common include app config mods third_party/libvpx third_party/deko3d)
 
 # Bytes 0x40 to 0x47 of the NSO header: the start of the module ID.
 id=$(od -An -tx1 -j64 -N8 "$NSO" | tr -d ' \n')

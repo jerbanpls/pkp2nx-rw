@@ -171,7 +171,7 @@ game's `profile.ini`; `<version>` is the dump's update number, such as
 
 | On the PC | On the SD card |
 |---|---|
-| `build/Ounce2NX.nro` | `/switch/ounce2nx/Ounce2NX.nro` |
+| `build/PKP2NX.nro` | `/switch/ounce2nx/PKP2NX.nro` |
 | `build/games/<Name>.nsp` | `/switch/ounce2nx/install/<Name>.nsp` |
 | `build/game.ini` (written above) | `/switch/ounce2nx/games/<folder>/game.ini` |
 | from `<dump>/updates/<version>/exefs/`: `main`, `main.npdm`, `rtld`, `sdk` and `subsdk0` to `subsdk9` (those there) | `/switch/ounce2nx/games/<folder>/updates/<version>/exefs/` |

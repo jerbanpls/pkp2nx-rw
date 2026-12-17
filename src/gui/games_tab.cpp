@@ -828,9 +828,14 @@ void loadIcon(brls::Image* img, const std::string& path, std::string& stamp)
 {
     std::string now;
     std::error_code ec;
+#ifdef _WIN32
+    const auto iconPath = std::filesystem::u8path(path);
+#else
+    const auto& iconPath = path;
+#endif
     if (!path.empty()) {
-        auto sz = std::filesystem::file_size(path, ec);
-        auto mt = std::filesystem::last_write_time(path, ec);
+        auto sz = std::filesystem::file_size(iconPath, ec);
+        auto mt = std::filesystem::last_write_time(iconPath, ec);
         if (!ec) {
             now = path + ":" + std::to_string(sz) + ":" +
                   std::to_string((long long)mt.time_since_epoch().count());
@@ -839,7 +844,7 @@ void loadIcon(brls::Image* img, const std::string& path, std::string& stamp)
     if (now != stamp) {
         stamp = now;
         if (!now.empty()) {
-            std::ifstream f(path, std::ios::binary);
+            std::ifstream f(iconPath, std::ios::binary);
             std::vector<unsigned char> data((std::istreambuf_iterator<char>(f)),
                                             std::istreambuf_iterator<char>());
             img->setImageFromMem(data.data(), (int)data.size());

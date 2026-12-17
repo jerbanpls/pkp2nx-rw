@@ -3,6 +3,10 @@
 #include <fstream>
 #include <memory>
 
+#ifdef _WIN32
+#include <filesystem>
+#endif
+
 #include "desk.hpp"
 #include "engine.hpp"
 #include "pick.hpp"
@@ -57,7 +61,11 @@ class LogTab : public brls::Box
                 if (f.empty()) {
                     return;
                 }
+#ifdef _WIN32
+                std::ofstream out(std::filesystem::u8path(f));
+#else
                 std::ofstream out(f);
+#endif
                 for (const auto& l : logLines()) {
                     out << (l.level == LogLevel::Command ? l.when + " " : "") << prefix(l.level)
                         << l.text << "\n";

@@ -199,9 +199,9 @@ def build(toolkit_dir, out, source_tree=None):
             raise ValueError(f"{path.name} does not match the toolkit's SHA256SUMS")
 
     gui = ROOT / "build/gui"
-    exe = gui / "ounce2nx-gui"
+    exe = gui / "pkp2nx-gui"
     if not exe.is_file():
-        raise ValueError("build/gui/ounce2nx-gui is missing (run ./scripts/build-gui.sh)")
+        raise ValueError("build/gui/pkp2nx-gui is missing (run ./scripts/build-gui.sh)")
 
     out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="o2n-mac-bundle-") as work:
@@ -214,8 +214,8 @@ def build(toolkit_dir, out, source_tree=None):
         macos_dir.mkdir(parents=True)
         payload.mkdir(parents=True)
 
-        shutil.copy2(exe, macos_dir / "ounce2nx-gui")
-        os.chmod(macos_dir / "ounce2nx-gui", 0o755)
+        shutil.copy2(exe, macos_dir / "pkp2nx-gui")
+        os.chmod(macos_dir / "pkp2nx-gui", 0o755)
         shutil.copytree(gui / "resources", res_dir / "resources", ignore=shutil.ignore_patterns("licenses"))
         (res_dir / "engine").mkdir()
         for script in ("o2n_fetch.py", "o2n_engine.py"):
@@ -262,7 +262,7 @@ def build(toolkit_dir, out, source_tree=None):
             '    <key>CFBundleIdentifier</key>\n'
             '    <string>org.pkp2nx.desktop</string>\n'
             '    <key>CFBundleExecutable</key>\n'
-            '    <string>ounce2nx-gui</string>\n'
+            '    <string>pkp2nx-gui</string>\n'
             '    <key>CFBundlePackageType</key>\n'
             '    <string>APPL</string>\n'
             f'    <key>CFBundleShortVersionString</key>\n    <string>{short_ver}</string>\n'

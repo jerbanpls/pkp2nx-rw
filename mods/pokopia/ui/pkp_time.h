@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_time.h; changes marked "Switch port".
+// The pure part of the in-game Options "Time" tab (pkp_options_time.cpp): the event list, its order and its text, and the calendar
+// arithmetic of the date rows. No game or runtime calls in here, so it can be tested on a PC (tests/pkp_time_test.cpp).
+// Switch port: no std::string / vector / streams (the tab runs on game threads): fixed buffers, caller-owned arrays. The calendar is
+// UTC (the mods have no time zone access): posix_of / calendar_of replace the runtime's local_calendar and posix_of_local.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+namespace nxrt::games::pkp {
+
+constexpr int kEventNameLen = 48;
+
+// One game event from the events text. Dates are y * 10000 + m * 100 + d.
+struct TimeEvent {
+    int start = 0, end = 0;
+    char name[kEventNameLen] = {};
+};
+
+// The text's lines `start<TAB>end<TAB>name` (ISO dates 2026-11-16; blank lines and lines starting with # are skipped; a bad line is
+// skipped). Fills `out` (room for `limit`) ordered for the list: events that run now or come next first, soonest first, then the
+// ones that are over, latest first. `today` is y * 10000 + m * 100 + d. Returns how many were kept (the first `limit` after sorting).
+int parse_events(const char* text, int today, TimeEvent* out, int limit);
+
+// The game's events so far, in the events text's format.
+const char* builtin_events();
+
+// "16 Nov to 1 Dec 2026", or "16 Nov 2026" for a one-day event; "Now: " in front while `today` falls inside it. Writes n bytes at out.
+void event_dates(const TimeEvent& e, int today, char* out, size_t n);
+
+int days_in_month(int year, int month);
+
+// The Time tab's date rows keep a position per row; these turn a position into the value and back, clamped to the row's range.
+constexpr int kFirstYear = 2025, kYearCount = 16;
+inline int year_of(int pos) { return kFirstYear + pos; }
+int clamp_pos(int pos, int count);
+
+// Switch port: UTC calendar. posix_of: seconds since 1970-01-01 of that date and time (day clamped to the month); calendar_of: the
+// reverse, v = year, month, day, hour, minute, second.
+int64_t posix_of(int year, int month, int day, int hour, int minute);
+void calendar_of(int64_t posix, int v[6]);
+
+}  // namespace nxrt::games::pkp

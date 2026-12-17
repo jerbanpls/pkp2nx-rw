@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build one game's installable title: <Name>.nsp, booting straight into the game.
 
-The NSP holds the Ounce2NX runtime (build/o2n-game.nso), an npdm and a NACP
+The NSP holds the PKP2NX runtime (build/pkp2nx-game.nso), an npdm and a NACP
 with the game's own title ID and name, and optionally an icon. It holds no
 game code or data. Those stay on the SD card under
 /switch/ounce2nx/games/<folder>/, uploaded with scripts/sdftp.py push-game.
@@ -250,6 +250,11 @@ def runtime_version():
     return m.group(1) if m else "0.0.0"
 
 
+def version_from_exefs(exefs):
+    m = re.search(r"(?:^|[/\\])updates[/\\](\d+)[/\\]exefs[/\\]*$", exefs or "")
+    return int(m.group(1)) if m else 0
+
+
 def cmd_new(args):
     if len(args) < 3:
         die("usage: new <exefs dir> <name> <folder> [profile folder]")
@@ -269,10 +274,9 @@ def cmd_new(args):
         tid = 0x0100000000000000 | (secrets.randbits(35) << 13)
         if tid >= APP_MIN and tid != gid:
             break
-    m = re.search(r"/updates/(\d+)/exefs/?$", exefs)
-    version = int(m.group(1)) if m else 0
+    version = version_from_exefs(exefs)
     os.makedirs(os.path.join(pdir, o2n_profile.PATCH_DIR), exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write("# Ounce2NX game profile (docs/profile.md). Patches go in patches/*.ini,\n"
                 "# the paths on this machine in local.ini (git-ignored).\n")
         f.write("name = %s\nfolder = %s\n" % (name, folder))
@@ -286,13 +290,15 @@ def cmd_new(args):
             text = o2n_profile.local_from_template(exefs)
         except (OSError, o2n_profile.ProfileError) as e:
             die("cannot write %s from the template (%s)" % (local, e))
-        with open(local, "w") as f:
+        with open(local, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     print("pack-game: wrote %s and %s (title_id %016x)" % (path, local, tid))
 
 
 def run(argv):
-    r = subprocess.run(argv, capture_output=True, text=True)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    r = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace",
+                       creationflags=flags)
     if r.returncode != 0:
         sys.stderr.write(r.stdout + r.stderr)
         die("%s failed (exit %d)" % (os.path.basename(argv[0]), r.returncode))
@@ -309,7 +315,8 @@ def host_tool(name, devkitpro=True):
     found = shutil.which(name)
     if found or not devkitpro:
         return found or own
-    return os.path.join(os.environ.get("DEVKITPRO", "/opt/devkitpro"), "tools", "bin", exe)
+    dkp = os.environ.get("DEVKITPRO") or (r"C:\devkitPro" if os.name == "nt" else "/opt/devkitpro")
+    return os.path.join(dkp, "tools", "bin", exe)
 
 
 def sha256_of(path):
@@ -369,13 +376,15 @@ def cmd_pack(args):
     tid = prof["title_id"]
     check_title_id(tid, prof.get("exefs"), prof["local_ini"])
     check_dump(args[0], prof)
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
+    nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
     if not os.path.isfile(nso):
         die("%s is missing; run 'make' first" % nso)
     check_runtime_uam(nso)
     npdmtool = host_tool("npdmtool")
     nacptool = host_tool("nacptool")
     hac = os.environ.get("O2N_HACBREWPACK") or host_tool("hacbrewpack", devkitpro=False)
+    if os.name == "nt" and not os.path.isfile(hac) and os.path.isfile(hac + ".exe"):
+        hac += ".exe"
     if not os.access(hac, os.X_OK):
         hac = shutil.which("hacbrewpack") or ""
     if not hac:
@@ -393,12 +402,12 @@ def cmd_pack(args):
     for d in ("exefs", "control", "nsp", "tmp", "nca", "backup"):
         os.makedirs(os.path.join(work, d))
 
-    with open(os.path.join(REPO, "config", "game.npdm.json")) as f:
+    with open(os.path.join(REPO, "config", "game.npdm.json"), encoding="utf-8") as f:
         npdm = json.load(f)
-    npdm["name"] = re.sub(r"[^A-Za-z0-9._\-]", "", prof["folder"])[:15] or "o2n-game"
+    npdm["name"] = re.sub(r"[^A-Za-z0-9._\-]", "", prof["folder"])[:15] or "pkp2nx-game"
     for k in ("program_id", "program_id_range_min", "program_id_range_max"):
         npdm[k] = "0x%016X" % tid
-    with open(os.path.join(work, "npdm.json"), "w") as f:
+    with open(os.path.join(work, "npdm.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(npdm, f, indent=2)
     run([npdmtool, os.path.join(work, "npdm.json"), os.path.join(work, "exefs", "main.npdm")])
     shutil.copyfile(nso, os.path.join(work, "exefs", "main"))
@@ -440,7 +449,7 @@ def cmd_pack(args):
     shutil.copyfile(os.path.join(work, "nsp", made[0]), dest)
     # The icon and runtime it holds, so that a changed one shows as needing a
     # rebuild.
-    with open(dest + ".json", "w") as f:
+    with open(dest + ".json", "w", encoding="utf-8", newline="\n") as f:
         json.dump({"icon": icon_stamp(icon), "runtime": runtime}, f)
     shutil.rmtree(work, ignore_errors=True)
     print("pack-game: %s" % dest)

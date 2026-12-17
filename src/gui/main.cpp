@@ -3,6 +3,10 @@
 // (tools/engine/o2n_engine.py). Linux first; Windows and macOS build too.
 #include <borealis.hpp>
 
+#ifdef _WIN32
+#include <SDL_main.h>
+#endif
+
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -24,9 +28,16 @@ int main(int argc, char* argv[])
     }
     loadSettings();
     // O2N_GUI_REPO: a checkout for this run only (tests, screenshots).
+#ifdef _WIN32
+    if (const wchar_t* r = _wgetenv(L"O2N_GUI_REPO")) {
+        auto s = std::filesystem::path(r).u8string();
+        settings().repo = std::string(s.begin(), s.end());
+    } else if (enginePath(settings().repo).empty() && payloadDir().empty()) {
+#else
     if (const char* r = std::getenv("O2N_GUI_REPO")) {
         settings().repo = r;
     } else if (enginePath(settings().repo).empty() && payloadDir().empty()) {
+#endif
         std::string found = findRepo();
         if (!found.empty()) {
             settings().repo = found;

@@ -2,6 +2,9 @@
 #include "desk.hpp"
 
 #include <SDL.h>
+#ifdef _WIN32
+#undef main // SDL's entry-point macro is only needed in main.cpp.
+#endif
 #include <yoga/Yoga.h>
 
 #include <algorithm>

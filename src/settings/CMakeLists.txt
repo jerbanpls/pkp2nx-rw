@@ -1,7 +1,7 @@
 # The Ounce2NX settings app (homebrew NRO) on borealis, and a desktop build of
 # the same screens for scripted screenshots.
 #
-#   scripts/build-settings.sh switch    -> build/Ounce2NX.nro (make does this)
+#   scripts/build-settings.sh switch    -> build/PKP2NX.nro (make does this)
 #   scripts/build-settings.sh desktop   -> build/settings-desktop/o2n-settings
 #
 # borealis (xfangfang's fork) is cloned to external/borealis by
@@ -91,6 +91,10 @@ else()
     set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
 endif()
 set(O2N_RES_STAMP "${CMAKE_BINARY_DIR}/resources.stamp")
+set(O2N_LICENSE_PARTS settings)
+if(PLATFORM_DESKTOP AND MINGW)
+    list(APPEND O2N_LICENSE_PARTS windows-mingw)
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 file(GLOB O2N_LICENSE_TEXTS CONFIGURE_DEPENDS "${O2N_ROOT}/third_party/licenses/*.txt")
 list(APPEND O2N_LICENSE_TEXTS "${O2N_ROOT}/scripts/collect-licenses.py")
@@ -101,7 +105,7 @@ set(O2N_RES_COMMANDS
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/res" "${O2N_RES}"
     # The licences of what the NRO contains, with their index
     # (scripts/collect-licenses.py, docs/licences.md).
-    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/collect-licenses.py" settings
+    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/collect-licenses.py" ${O2N_LICENSE_PARTS}
             --out "${O2N_RES}/licenses")
 file(GLOB_RECURSE O2N_OWN_RES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/*")
 if(PLATFORM_DESKTOP)
@@ -143,15 +147,20 @@ target_compile_options(o2n-settings PRIVATE -ffunction-sections -fdata-sections 
 target_link_libraries(o2n-settings PRIVATE borealis o2n_common)
 if(PLATFORM_DESKTOP)
     target_compile_definitions(o2n-settings PRIVATE O2N_UI_DESKTOP=1)
+    if(WIN32)
+        set_target_properties(o2n-settings PROPERTIES OUTPUT_NAME PKP2NX)
+        include("${O2N_ROOT}/src/desktop-windows.cmake")
+        o2n_desktop_windows(o2n-settings ON)
+    endif()
 else()
     set(O2N_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
-    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Ounce2NX.nro"
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX.nro"
         COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX" "PKP2NX, based on Ounce2NX"
                 "${O2N_VERSION}" o2n-settings.nacp
-        COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf Ounce2NX.nro --icon=${O2N_ICON}
+        COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf PKP2NX.nro --icon=${O2N_ICON}
                 --nacp=o2n-settings.nacp --romfsdir=${O2N_RES}
         DEPENDS o2n-settings "${O2N_RES_STAMP}" "${O2N_ICON}"
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-        COMMENT "Building Ounce2NX.nro")
-    add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/Ounce2NX.nro")
+        COMMENT "Building PKP2NX.nro")
+    add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro")
 endif()

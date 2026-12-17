@@ -1,6 +1,9 @@
 #include "games.hpp"
 
 #include <dirent.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 #include <sys/stat.h>
 
 #include <cstdio>
@@ -106,9 +109,14 @@ int deleteLogs()
 
 void loadGames()
 {
-    mkdir(root().c_str(), 0777);
     std::string games = root() + "/games";
+#ifdef _WIN32
+    _mkdir(root().c_str());
+    _mkdir(games.c_str());
+#else
+    mkdir(root().c_str(), 0777);
     mkdir(games.c_str(), 0777);
+#endif
     static char names[32][O2N_NAME_MAX];
     int n = o2n_dump_list(games.c_str(), names, 32);
     g_games.clear();

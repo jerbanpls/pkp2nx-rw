@@ -36,9 +36,9 @@ without it they stay off. Then edit `.env`:
 
 | Command | Result |
 |---|---|
-| `make` | `build/o2n-game.nso` (the runtime) and `build/Ounce2NX.nro` (the settings app). The runtime's log names it by its build ID, so titles need building again only when its code changed |
+| `make` | `build/pkp2nx-game.nso` (the runtime) and `build/PKP2NX.nro` (the settings app). The runtime's log names it by its build ID, so titles need building again only when its code changed |
 | `make shader-tools` | uam with Ounce2NX's patch, the shader translator and the extractor's Python, under `external/` |
-| `make gui` | the desktop app, `build/gui/ounce2nx-gui` |
+| `make gui` | the desktop app, `build/gui/pkp2nx-gui` |
 | `make game PROFILE=games/<folder>` | one game's title, `build/games/<Name>.nsp` |
 | `make check-cave` | checks that a profile's cave code (`games/*/asm`) matches its patch files |
 | `make check-public` | checks the tree for keys, game files and local paths |
@@ -57,7 +57,7 @@ make
 O2N_XLATE_SELF_CONTAINED=1 make shader-tools
 python3 scripts/build-toolkit.py --out dist
 scripts/build-appimage.sh
-scripts/test-appimage.sh dist/Ounce2NX-x86_64.AppImage
+scripts/test-appimage.sh dist/PKP2NX-x86_64.AppImage
 ```
 
 `build-toolkit.py` packs the prebuilt tools, `build-appimage.sh` the

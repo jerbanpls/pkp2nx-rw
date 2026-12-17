@@ -53,7 +53,7 @@ Commands:
                               to its dump (scripts/sdftp.py pull-modules)
   pull-logs                   each game's logs and crash reports, into
                               private/logs/<time> (scripts/sdftp.py pull-logs)
-  push-settings               the settings app, build/Ounce2NX.nro
+  push-settings               the settings app, build/PKP2NX.nro
   nup-info <file.nup>         what a NUP container holds (tools/host/o2n_nup.py)
   nup <folder> <file.nup> [<parent>]
                               write the update the profile is made for (each
@@ -100,7 +100,7 @@ Commands:
   job-watch <folder>          follow that build until it ends
   job-status <folder>         its state; job-stop <folder> stops it
 
-Every push also copies the settings app (build/Ounce2NX.nro) when it is
+Every push also copies the settings app (build/PKP2NX.nro) when it is
 built and the card's differs: it shows only the rows its own code knows.
 What push copied is recorded per part in games/<folder>/copied.json
 (git-ignored, like local.ini): the title, the game's code, its game.ini,
@@ -143,6 +143,7 @@ import tempfile
 import time
 
 PROTOCOL = "1.13"
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 HERE = os.path.dirname(os.path.abspath(__file__))
 OWN_REPO = os.path.dirname(os.path.dirname(HERE))
 SCRIPTS = os.path.join(OWN_REPO, "scripts")
@@ -289,7 +290,8 @@ def git_commit(path):
         return (src.get("commit") or "")[:12] or None if src else None
     try:
         r = subprocess.run([git, "-C", path, "rev-parse", "--short=12", "HEAD"],
-                           capture_output=True, text=True, timeout=10)
+                           capture_output=True, encoding="utf-8", errors="replace", timeout=10,
+                           creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout.strip() or None
@@ -297,7 +299,7 @@ def git_commit(path):
 
 def runtime_version():
     try:
-        text = open(os.path.join(REPO, "include", "o2n", "version.h")).read()
+        text = open(os.path.join(REPO, "include", "o2n", "version.h"), encoding="utf-8").read()
     except OSError:
         return None
     m = re.search(r'O2N_VERSION\s+"([^"]+)"', text)
@@ -466,7 +468,8 @@ FIX = {
     },
     "usb": {
         "linux": "Install glib2 and gvfs-mtp (gio) for copies over USB; FTP needs nothing",
-        "any": "USB copies work only on Linux so far; use FTP or a card reader",
+        "windows": "Install the Windows toolkit or run ./scripts/build-mtp.sh in MSYS2 UCRT64",
+        "any": "Use FTP or a card reader on this system",
     },
     "console": {
         "any": "Start an FTP app on the console (for example ftpd) and enter the address "
@@ -527,12 +530,12 @@ def doctor_checks():
         ok, detail = False, "no keyset at %s" % kp
     out.append(check("keys", "Console keyset", ["nsp"], ok, detail))
 
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
-    out.append(check("runtime", "Ounce2NX runtime", ["nsp"], os.path.isfile(nso),
-                     nso if os.path.isfile(nso) else "not built yet (build/o2n-game.nso)"))
-    nro = os.path.join(REPO, "build", "Ounce2NX.nro")
+    nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
+    out.append(check("runtime", "PKP2NX runtime", ["nsp"], os.path.isfile(nso),
+                     nso if os.path.isfile(nso) else "not built yet (build/pkp2nx-game.nso)"))
+    nro = os.path.join(REPO, "build", "PKP2NX.nro")
     out.append(check("settings_app", "Settings app", ["push"], os.path.isfile(nro),
-                     nro if os.path.isfile(nro) else "not built yet (build/Ounce2NX.nro)"))
+                     nro if os.path.isfile(nro) else "not built yet (build/PKP2NX.nro)"))
 
     hac = os.environ.get("O2N_HACBREWPACK") or os.path.join(REPO, "external", "bin",
                                                             "hacbrewpack")
@@ -563,14 +566,13 @@ def doctor_checks():
         out.append(check(tool, tool, ["source"], bool(p), p or "not found",
                          fix_key="devkitpro", optional=True))
 
-    uam = os.path.join(REPO, "external", "bin", "o2n-uam")
+    uam = shbuild_mod().uam_path(REPO)
     xlate = os.path.join(REPO, "external", "xlate", "o2n_xlate.dll")
-    has_uam, has_xlate = os.path.isfile(uam) or os.path.isfile(uam + ".exe"), os.path.isfile(xlate)
-    have = [p for p in (uam, uam + ".exe", xlate) if os.path.isfile(p)]
+    has_uam, has_xlate = os.path.isfile(uam), os.path.isfile(xlate)
     # The one that is missing is named: a found compiler alone reads as done.
     out.append(check("shader_tools", "Shader translator and compiler", ["shaders"],
                      has_xlate and has_uam,
-                     ", ".join(have) if has_xlate and has_uam
+                     ", ".join((uam, xlate)) if has_xlate and has_uam
                      else "the translator is not built yet" if has_uam
                      else "the compiler is not built yet" if has_xlate
                      else "not built yet"))
@@ -580,8 +582,9 @@ def doctor_checks():
         dotnet = None  # the translator brings its own
     if dotnet:
         try:
-            r = subprocess.run([dotnet, "--list-runtimes"], capture_output=True, text=True,
-                               timeout=20)
+            r = subprocess.run([dotnet, "--list-runtimes"], capture_output=True,
+                               encoding="utf-8", errors="replace", timeout=20,
+                               creationflags=CREATE_NO_WINDOW)
             vers = re.findall(r"Microsoft\.NETCore\.App (\d+)\.", r.stdout)
             dver = max(vers, key=int) if vers else ""
         except (OSError, subprocess.SubprocessError):
@@ -600,8 +603,9 @@ def doctor_checks():
     else:
         # What the extractor imports (o2n_shextract.py): lz4, and zstd.
         try:
-            r = subprocess.run([py, "-I", "-c", SHADER_PYTHON_PROBE], capture_output=True,
-                               text=True, timeout=60)
+            r = subprocess.run([py, "-I", "-X", "utf8", "-c", SHADER_PYTHON_PROBE],
+                               capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=60, creationflags=CREATE_NO_WINDOW)
             if r.returncode != 0:
                 py_ok = False
                 last = (r.stderr.strip().splitlines() or ["no output"])[-1]
@@ -629,10 +633,18 @@ def doctor_checks():
     ffmpeg, ffmpeg_why = ffmpeg_check()
     out.append(check("ffmpeg", "ffmpeg with VP9", ["movies"], not ffmpeg_why,
                      ffmpeg_why or ffmpeg, optional=True))
-    gio = which_any("gio") if platform_name() == "linux" else None
-    out.append(check("usb", "USB copies (gio)", ["usb"], bool(gio),
-                     gio or ("not found" if platform_name() == "linux" else
-                             "not available on this system"), optional=True))
+    platform = platform_name()
+    if platform == "windows":
+        helper = script("o2n_card", "o2n_card.py").win_mtp_helper(REPO)
+        ready = os.path.isfile(helper)
+        out.append(check("usb", "USB transfer (MTP)", ["usb"], ready,
+                         "Windows Portable Devices (WPD)" if ready else "o2n-mtp.exe not found",
+                         optional=True))
+    else:
+        gio = which_any("gio") if platform == "linux" else None
+        out.append(check("usb", "USB copies (gio)", ["usb"], bool(gio),
+                         gio or ("not found" if platform == "linux" else
+                                 "not available on this system"), optional=True))
     via = (os.environ.get("O2N_VIA") or "ftp").strip()
     if via == "ftp":
         host = os.environ.get("O2N_FTP_HOST") or os.environ.get("O2N_DEVICE_IP")
@@ -1047,7 +1059,7 @@ def cmd_state(args):
     step("dump", "Choose your dump", ok, detail)
     nsp = nsp_path(info)
     built = os.path.isfile(nsp)
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
+    nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
     # The runtime and icon it was built with: pack-game.py records their
     # SHA-256 next to the NSP. A title from before the runtime's record goes
     # by the files' dates; one from before the icon's may lack a chosen icon.
@@ -1182,7 +1194,7 @@ def cmd_set_local(args):
     was = game_info(args[0])["local"].get("exefs") if want.get("exefs") else ""
     try:
         # A new local.ini starts as the template (games/local.ini.template).
-        with open(path if os.path.isfile(path) else pm.TEMPLATE) as f:
+        with open(path if os.path.isfile(path) else pm.TEMPLATE, encoding="utf-8") as f:
             lines = f.read().splitlines()
     except OSError as e:
         raise Failure("no_template", "cannot read %s (%s)" % (e.filename, e.strerror))
@@ -1204,7 +1216,7 @@ def cmd_set_local(args):
             lines.append(line)
     text = "\n".join(l for l in lines if l is not None) + "\n"
     tmp = "%s.%d.tmp" % (path, os.getpid())
-    with open(tmp, "w") as f:
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
     os.replace(tmp, path)
     if swap:
@@ -1230,7 +1242,8 @@ def cmd_build_nsp(args):
     with scripts_output():
         pg.cmd_pack([d])
     nsp = nsp_path(game_info(args[0]))
-    os.sync()  # on the disk before a push: WSL can stop right after the app closes
+    if hasattr(os, "sync"):
+        os.sync()  # on the disk before a push: WSL can stop right after the app closes
     emit("progress", task="nsp", done=1, total=1, unit="steps", text="Packed")
     return {"nsp": nsp, "size": os.path.getsize(nsp)}
 
@@ -1257,8 +1270,8 @@ def stream(argv, env, step):
     first = None  # the first compiler or build tool error: the cause
     last = 0.0
     p = subprocess.Popen(argv, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                         errors="replace")
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8",
+                         errors="replace", creationflags=CREATE_NO_WINDOW)
     for line in p.stdout:
         line = redact(line.rstrip())
         if not line:
@@ -1296,8 +1309,8 @@ def cmd_build_app(args):
         raise Failure("no_tools", "Missing: %s." % ", ".join(missing), fix_for("devkitpro"))
     env = build_env()
     stream(["bash", os.path.join("scripts", "bootstrap.sh")], env, "Building")
-    made = {"runtime": os.path.join(REPO, "build", "o2n-game.nso"),
-            "settings_app": os.path.join(REPO, "build", "Ounce2NX.nro")}
+    made = {"runtime": os.path.join(REPO, "build", "pkp2nx-game.nso"),
+            "settings_app": os.path.join(REPO, "build", "PKP2NX.nro")}
     gone = [p for p in made.values() if not os.path.isfile(p)]
     if gone:
         raise Failure("build_failed", "The build ended without %s." % " and ".join(gone),
@@ -1313,8 +1326,9 @@ def ffmpeg_check():
     if not ffmpeg or not ffprobe:
         return None, "not found" if not ffmpeg else "ffprobe not found"
     try:
-        r = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True,
-                           timeout=20)
+        r = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True,
+                           encoding="utf-8", errors="replace", timeout=20,
+                           creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         return None, "%s does not run (%s)" % (ffmpeg, e)
     if "libvpx-vp9" not in r.stdout:
@@ -1365,18 +1379,19 @@ def cmd_movies(args):
     tool = movies_tool()
     jobs = max(1, min(2, (os.cpu_count() or 2) // 4))
     # -u: its lines as they come (the progress), not when it ends.
-    argv = [sys.executable, "-I", "-u", tool, "--jobs", str(jobs),
+    argv = [sys.executable, "-I", "-X", "utf8", "-u", tool, "--jobs", str(jobs),
             "--threads", str(max(1, min(8, (os.cpu_count() or 2) // jobs)))] + opts + \
         ["--pack", out, romfs, work]
     total, done, first, found = 0, 0, None, None
     # Removed when the run ends well; a stop leaves it (movies_unfinished).
     run_mark = os.path.join(work, MOVIES_RUN_NAME)
-    with open(run_mark + ".tmp", "w") as f:
+    with open(run_mark + ".tmp", "w", encoding="utf-8", newline="\n") as f:
         json.dump(movies_run_key(info), f)
     os.replace(run_mark + ".tmp", run_mark)
     emit("progress", task="movies", done=0, total=0, unit="movies", text="Looking for movies")
     p = subprocess.Popen(argv, cwd=REPO, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, errors="replace")
+                         stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                         creationflags=CREATE_NO_WINDOW)
     for line in p.stdout:
         line = redact(line.rstrip())
         if not line:
@@ -1584,12 +1599,12 @@ def cmd_movies_check(args):
     work = os.path.join(job_dir(folder), "movies", "check")
     os.makedirs(work, exist_ok=True)
     made = movie_options()
-    argv = [sys.executable, "-I", "-u", movies_tool(), "--max", made["size"],
+    argv = [sys.executable, "-I", "-X", "utf8", "-u", movies_tool(), "--max", made["size"],
             "--fps", made["fps"]] + (["--check", pack] if pack else ["--list"]) + [romfs, work]
     emit("progress", task="movies-check", done=0, total=0, unit="movies",
          text="Checking the movies")
     r = subprocess.run(argv, cwd=REPO, stdin=subprocess.DEVNULL, capture_output=True,
-                       text=True, errors="replace")
+                       encoding="utf-8", errors="replace", creationflags=CREATE_NO_WINDOW)
     result, first = None, None
     for line in (r.stdout + "\n" + r.stderr).splitlines():
         if line.strip():
@@ -1658,8 +1673,9 @@ def nup_python(need_zstd=True):
     py = shader_python()
     if py != sys.executable and os.path.isfile(py):
         try:
-            if subprocess.run([py, "-I", "-c", ZSTD_PROBE], capture_output=True,
-                              stdin=subprocess.DEVNULL, timeout=60).returncode == 0:
+            if subprocess.run([py, "-I", "-X", "utf8", "-c", ZSTD_PROBE], capture_output=True,
+                              stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                              timeout=60, creationflags=CREATE_NO_WINDOW).returncode == 0:
                 return py
         except (OSError, subprocess.SubprocessError):
             pass
@@ -1674,9 +1690,10 @@ def nup_tool(argv, progress=None, need_zstd=True):
                       "Set up the shader extractor's Python under Setup (it has zstd), or "
                       "use Python 3.14.")
     tool = os.environ.get("O2N_NUP") or os.path.join(OWN_REPO, "tools", "host", "o2n_nup.py")
-    p = subprocess.Popen([py, "-I", "-u", tool] + argv + ["--json"], cwd=REPO,
+    p = subprocess.Popen([py, "-I", "-X", "utf8", "-u", tool] + argv + ["--json"], cwd=REPO,
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, errors="replace")
+                         stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
+                         creationflags=CREATE_NO_WINDOW)
     result, error = None, None
     for line in p.stdout:
         line = line.rstrip()
@@ -1866,6 +1883,14 @@ def cmd_adopt_local(args):
     return {"copied": copied, "profiles": profiles}
 
 
+def venv_python(venv):
+    if os.name == "nt":
+        paths = [os.path.join(venv, folder, name) for folder, name in
+                 (("Scripts", "python.exe"), ("bin", "python.exe"), ("bin", "python3.exe"))]
+        return next((path for path in paths if os.path.isfile(path)), paths[0])
+    return os.path.join(venv, "bin", "python3")
+
+
 def cmd_setup_python(args):
     """Makes external/shader-venv for the shader extractor: a venv of this
     Python with tools/shaders/requirements.txt. A venv records its own path,
@@ -1874,30 +1899,33 @@ def cmd_setup_python(args):
     req = os.path.join(REPO, "tools", "shaders", "requirements.txt")
     if not os.path.isfile(req):
         raise Failure("no_requirements", "%s is missing." % req)
-    py = os.path.join(venv, "Scripts", "python.exe") if os.name == "nt" else \
-        os.path.join(venv, "bin", "python3")
     old = venv + ".old"
     if os.path.isdir(old):
         shutil.rmtree(old)
     if os.path.isdir(venv):
         os.replace(venv, old)
-    steps = [("venv", [sys.executable, "-m", "venv", venv],
-              "Install your system's venv package (python3-venv on Debian and Ubuntu)."),
-             ("pip", [py, "-m", "pip", "install", "--disable-pip-version-check", "--no-input",
-                      "-r", req], "Check the network: pip downloads the packages.")]
+
+    def setup_step(name, argv, fix):
+        emit("log", level="info", text="%s: %s" % (name, " ".join(
+            os.path.basename(a) if os.path.isabs(a) else a for a in argv)))
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True,
+                           encoding="utf-8", errors="replace", cwd=REPO,
+                           creationflags=CREATE_NO_WINDOW)
+        out = (r.stdout + r.stderr).splitlines()
+        for line in out:
+            if line.strip():
+                emit("log", level="info", text=redact(line))
+        if r.returncode != 0:
+            last = next((l for l in reversed(out) if l.strip()), "exit %d" % r.returncode)
+            raise Failure("setup_failed", redact("%s failed: %s" % (name, last)), fix)
+
     try:
-        for name, argv, fix in steps:
-            emit("log", level="info", text="%s: %s" % (name, " ".join(
-                os.path.basename(a) if os.path.isabs(a) else a for a in argv)))
-            r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                               errors="replace", cwd=REPO)
-            out = (r.stdout + r.stderr).splitlines()
-            for line in out:
-                if line.strip():
-                    emit("log", level="info", text=redact(line))
-            if r.returncode != 0:
-                last = next((l for l in reversed(out) if l.strip()), "exit %d" % r.returncode)
-                raise Failure("setup_failed", redact("%s failed: %s" % (name, last)), fix)
+        setup_step("venv", [sys.executable, "-X", "utf8", "-m", "venv", venv],
+                   "Install your system's venv package (python3-venv on Debian and Ubuntu).")
+        py = venv_python(venv)
+        setup_step("pip", [py, "-X", "utf8", "-m", "pip", "install",
+                           "--disable-pip-version-check", "--no-input", "-r", req],
+                   "Check the network: pip downloads the packages.")
     except BaseException:
         shutil.rmtree(venv, ignore_errors=True)
         if os.path.isdir(old):
@@ -2154,8 +2182,7 @@ def shader_python():
     if os.environ.get("O2N_SHADER_PYTHON"):
         return os.environ["O2N_SHADER_PYTHON"]
     venv = os.path.join(REPO, "external", "shader-venv")
-    vpy = os.path.join(venv, "Scripts", "python.exe") if os.name == "nt" else \
-        os.path.join(venv, "bin", "python3")
+    vpy = venv_python(venv)
     if os.path.isfile(vpy):
         return vpy
     try:
@@ -2347,7 +2374,7 @@ def uam_changed(folder, built):
     built differently (o2n_shbuild.py uam_reaches). A record from before
     the uam was recorded goes by the work dir's tools.json, which names the
     uam of its last build."""
-    uam = os.path.join(REPO, "external", "bin", "o2n-uam")
+    uam = shbuild_mod().uam_path(REPO)
     old, old_id = built.get("uam"), built.get("uam_id")
     if not old:
         old, old_id = read_tools_stamp(os.path.join(job_dir(folder), "build"))
@@ -2391,7 +2418,7 @@ def chosen_pack_advice(folder, pack):
     shaders.uam.json (o2n_shbuild.py) names the uam that built it; a pack
     from before that record is checked for shaders a uam before the dFdy fix
     built (o2n_shpack.py old_dfdy_count), once per pack file."""
-    uam = os.path.join(REPO, "external", "bin", "o2n-uam")
+    uam = shbuild_mod().uam_path(REPO)
     try:
         sb = shbuild_mod()
         old, old_id = sb.read_uam_record(pack)
@@ -2699,25 +2726,25 @@ def cmd_shaders(args):
     run_id = "%x-%x" % (int(time.time() * 1000), os.getpid())
     argv = [sys.executable, "-I", "-X", "utf8", os.path.abspath(__file__), "--repo", REPO, "job-run",
             "shaders", folder, run_id]
-    out = open(log, "ab")
-    kw = {"stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
-          "cwd": REPO}
-    if os.name == "nt":
-        # Its own group, outside the front end's job object: it keeps
-        # running when the app closes.
-        kw["creationflags"] = 0x00000008 | 0x00000200 | 0x01000000
-    else:
-        kw["start_new_session"] = True
-    try:
-        p = subprocess.Popen(argv, **kw)
-    except OSError:
-        if os.name != "nt":
-            raise
-        # A job object that allows no breakaway: the build then ends with
-        # the app.
-        kw["creationflags"] &= ~0x01000000
-        p = subprocess.Popen(argv, **kw)
-    out.close()
+    with open(log, "ab") as out:
+        kw = {"stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
+              "cwd": REPO}
+        if os.name == "nt":
+            # DETACHED_PROCESS already suppresses the console and takes precedence
+            # over CREATE_NO_WINDOW. Break away so the job can outlive the GUI.
+            kw["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP |
+                                   subprocess.CREATE_BREAKAWAY_FROM_JOB)
+        else:
+            kw["start_new_session"] = True
+        try:
+            p = subprocess.Popen(argv, **kw)
+        except OSError:
+            if os.name != "nt":
+                raise
+            # A job object that allows no breakaway: the build then ends with
+            # the app.
+            kw["creationflags"] &= ~subprocess.CREATE_BREAKAWAY_FROM_JOB
+            p = subprocess.Popen(argv, **kw)
     # Back only once the job runs: a watch started right after must not
     # find the last build's state.
     deadline = time.time() + 30
@@ -2769,7 +2796,8 @@ def run_tool(folder, step, argv):
     emit("log", level="info", text=redact("%s: %s" % (step, " ".join(
         os.path.basename(a) if os.path.isabs(a) and a.endswith(".py") else a for a in argv))))
     p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, errors="replace", cwd=REPO)
+                         stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", cwd=REPO,
+                         creationflags=CREATE_NO_WINDOW)
     last = ""
     for line in p.stdout:
         line = line.rstrip()
@@ -2896,8 +2924,8 @@ def cmd_job_run(args):
         else:
             if os.path.isfile(stamp_file):
                 os.unlink(stamp_file)
-            run_tool(folder, "extract", [vpy, "-I", extract, exefs, romfs, extract_dir])
-            with open(stamp_file + ".tmp", "w") as f:
+            run_tool(folder, "extract", [vpy, "-I", "-X", "utf8", extract, exefs, romfs, extract_dir])
+            with open(stamp_file + ".tmp", "w", encoding="utf-8", newline="\n") as f:
                 json.dump(want, f)
             os.replace(stamp_file + ".tmp", stamp_file)
         skipped = summary_skipped(os.path.join(extract_dir, "summary.txt"))
@@ -2905,14 +2933,14 @@ def cmd_job_run(args):
             emit("log", level="warn", text="extract skipped %d: %s" % (n, why))
         write_job(folder, skipped=sum(n for n, _ in skipped))
         try:
-            with open(os.path.join(extract_dir, "shaders.tsv")) as f:
+            with open(os.path.join(extract_dir, "shaders.tsv"), encoding="utf-8") as f:
                 found = sum(1 for _ in f) - 1  # the header line
         except OSError:
             found = 0
         if found <= 0:
             raise Failure("no_shaders", "The extractor found no shaders in the dump.",
                           "It does not read this game's shader files yet.")
-        run_tool(folder, "build", [sys.executable, "-I", build, "--profile",
+        run_tool(folder, "build", [sys.executable, "-I", "-X", "utf8", build, "--profile",
                                    profile_dir(folder), "--pack", pack] + build_options() +
                  [extract_dir, build_dir])
         failed = 0
@@ -3013,7 +3041,8 @@ def cmd_job_stop(args):
     if not pid or not job_running(folder):
         return {"stopped": False}
     if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True)
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
+                       creationflags=CREATE_NO_WINDOW)
     else:
         import signal
         try:
@@ -3068,13 +3097,13 @@ def open_card(via):
     oc.Progress = CardProgress
     via = via or os.environ.get("O2N_VIA")
     try:
-        return sd, oc.open_card(via)
+        return sd, oc.open_card(via, repo=REPO)
     except oc.CardError as e:
         # What helps depends on the way: FTP, USB or a card folder.
         way = (via or "ftp").strip()
         raise Failure("no_card", redact(str(e)),
                       fix_for("console" if way == "ftp" else
-                              "console_usb" if way == "usb" else "console_folder"))
+                              "console_usb" if way in ("usb", "mtp") else "console_folder"))
 
 
 def with_card(via, fn):
@@ -3501,7 +3530,7 @@ def cmd_push(args, via):
     same = old is not None and old.get("stamp") == copy_now(info, folder).get("title")
     left = [p["id"] for p in copy_state(info, folder) if p["status"] == "missing"]
     return {"pushed": todo, "game": folder, "missing": left, "reinstall": title and not same,
-            "settings_app": any(p.rstrip("/").split("/")[-1].startswith("Ounce2NX.nro")
+            "settings_app": any(p.rstrip("/").split("/")[-1].startswith("PKP2NX.nro")
                                 for p in sent),
             "first_title": title and old is None,
             # The home menu keeps the old icon until its cache is emptied.
@@ -3559,7 +3588,7 @@ def cmd_pull(args, via):
 
 
 def cmd_push_settings(_args, via):
-    nro = os.path.join(REPO, "build", "Ounce2NX.nro")
+    nro = os.path.join(REPO, "build", "PKP2NX.nro")
     if not os.path.isfile(nro):
         raise Failure("no_settings_app", "The settings app is not built yet (%s)." % nro,
                       fix_for("settings_app_elsewhere"))
@@ -3578,7 +3607,7 @@ def load_env_file(repo):
     """The checkout's .env (scripts/env.sh reads it too): its keys where the
     environment has none, so the front end's own settings win."""
     try:
-        with open(os.path.join(repo, ".env")) as f:
+        with open(os.path.join(repo, ".env"), encoding="utf-8") as f:
             text = f.read()
     except OSError:
         return
