@@ -114,6 +114,7 @@ def devkitpro_tool(name):
     return p if os.path.isfile(p) else None
 
 
+def source_switch_tools():
     """Collect the source revision of switch-tools built from source."""
     with open(os.path.join(ROOT, "scripts", "build-switch-tools.sh"), encoding="utf-8") as f:
         script = f.read()
