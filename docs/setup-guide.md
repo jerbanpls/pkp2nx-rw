@@ -34,7 +34,7 @@ and can cause boot crashes if they are outdated.
 | **Your own `prod.keys`** | **Required (PC only)** | Used locally on your PC to pack the `.nsp`; never copied to the Switch or shared |
 | **Your own Game Dump** | **Required (PC only)** | A `.nup` file or `exefs/` + `romfs/` (plus optional `aoc/` DLC) from a game you own |
 | **Horizon OC (`hoc.kip`)** | **Optional** | Smooths out frame rate in heavy Switch 2 games |
-| **`ldn_mitm` sysmodule** (`4200000000000010`) | **Optional (Co-op only)** | Needed **only** if you play local Link Play co-op over your home Wi-Fi instead of local wireless |
+| **`ldn_mitm` sysmodule** (`4200000000000010`) | **Required for Link Play** | Link Play co-op was tested only through `ldn_mitm` over home Wi-Fi; local wireless without it is untested. Not needed for solo play |
 | **Private Cloud Islands Server** | **Optional (Cloud only)** | Self-hosted LAN Docker container (`pkp2nx-cloud-server`) + `cloud_ca.der` on SD card |
 | **`ffmpeg` on PC** | **Optional** | Only needed if a game has videos faster than 30 fps or larger than 720p |
 | **`emuiibo`, `MissionControl`, `sys-con`, extra overlays** | **NOT Needed** | Safe to disable or remove — frees RAM and avoids `boot2` crashes |
@@ -55,8 +55,9 @@ and can cause boot crashes if they are outdated.
    127.0.0.1 *nintendowifi*
    127.0.0.1 *nintendoswitch*
    ```
-3. **Only if using Wi-Fi Link Play:** Install `ldn_mitm` so
-   `/atmosphere/contents/4200000000000010/flags/boot2.flag` exists on your SD card.
+3. **Only if you want Link Play co-op:** Install `ldn_mitm` on every Switch that
+   joins, so `/atmosphere/contents/4200000000000010/flags/boot2.flag` exists on
+   each SD card.
 
 ---
 
@@ -103,7 +104,8 @@ and can cause boot crashes if they are outdated.
 
 - **Local Co-op (`Link Play`):** Enable `ldn_mitm` on both Switches, ensure both
   consoles are on the same home Wi-Fi network, and launch the game. No external
-  server is needed.
+  server is needed. (Tested this way only; local wireless without `ldn_mitm`
+  is untested.)
 - **Private Cloud Islands:** Run `pkp2nx-cloud-server` on Docker or Unraid on
   your home network, copy `/certs/ca.der` to `sdmc:/switch/ounce2nx/cloud_ca.der`,
   and add the explicit NPLN lines **above** `127.0.0.1 *nintendo*` in

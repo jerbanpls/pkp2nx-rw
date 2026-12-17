@@ -212,7 +212,7 @@ brls::Button* button(const std::string& label, ButtonKind kind, std::function<vo
 Page::Page()
 {
     content = column();
-    // The first card's top lines up with the sidebar's first item.
+    // A small gap under the tab bar, and the cards centred by SIDE.
     content->setPadding(24, SIDE, 40, SIDE);
     setContentView(content);
     // Every press moves focus and scrolls to it, as in the system settings

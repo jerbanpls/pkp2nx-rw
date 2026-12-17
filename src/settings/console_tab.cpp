@@ -461,6 +461,9 @@ class PkpShell : public brls::Box
             select(idx);
             return true;
         });
+        // Touch: a tap on a pill opens its tab, as L and R do. The pill
+        // takes no button focus, so up and down still scroll the page.
+        p->addGestureRecognizer(new brls::TapGestureRecognizer(p, [this, idx] { select(idx); }));
 
         st.pill = p;
         st.label = l;
