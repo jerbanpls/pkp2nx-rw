@@ -70,7 +70,7 @@ maintained for Pokopia only; for other games, use upstream
 5. On the Switch, install `/switch/ounce2nx/install/<Name>.nsp` with your
    NSP installer. Then start the game from the home screen.
 
-You can change each game's settings in the **Ounce2NX** app in the homebrew
+You can change each game's settings in the **PKP2NX** app in the homebrew
 menu.
 
 To copy the files yourself, see
@@ -126,7 +126,10 @@ Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route
 
 ## Building from source
 
-With devkitPro installed:
+Needs Linux x86-64 (or WSL2), devkitPro with
+`sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools`, the
+host packages in [docs/building.md](docs/building.md#prerequisites) and, for
+shader packs, the .NET 10 SDK. Then:
 
 ```bash
 ./scripts/bootstrap.sh
@@ -135,6 +138,7 @@ make shader-tools
 make gui
 ```
 
+`bootstrap.sh` already builds `build/pkp2nx-game.nso` and `build/PKP2NX.nro`.
 Details in [docs/building.md](docs/building.md). The command line tools are
 in [docs/usage.md](docs/usage.md).
 
@@ -183,7 +187,7 @@ Nintendo. Game names belong to their owners.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
   upscaling
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
-  Windows support and packaging design
+  Windows support, packaging design and the RomFS read-ahead window
 - [cycalo/Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor)
   (GPL-3.0-or-later): Unlimited Crafting Storage Range mod
 - Doker (MIT): Simple Cheats mod

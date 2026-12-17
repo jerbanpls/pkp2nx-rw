@@ -13,7 +13,7 @@ fail() {
     exit 1
 }
 
-echo "== Ounce2NX bootstrap =="
+echo "== PKP2NX bootstrap =="
 
 HOST_OS="$(uname -s)"
 EXE=""

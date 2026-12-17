@@ -335,6 +335,14 @@ class PkpShell : public brls::Box
         auto fill = new brls::Box();
         fill->setGrow(1);
         top->addView(fill);
+
+        anchor = new brls::Box();
+        anchor->setWidth(1);
+        anchor->setHeight(1);
+        anchor->setShrink(0);
+        anchor->setFocusable(true);
+        anchor->setHideHighlight(true);
+        top->addView(anchor);
         addView(top);
 
         auto topLine = new brls::Box();
@@ -401,6 +409,7 @@ class PkpShell : public brls::Box
   private:
     brls::Box* tabsRow = nullptr;
     brls::Box* body = nullptr;
+    brls::Box* anchor = nullptr; // invisible focus target that lives as long as the shell
     std::vector<ShellTab> tabs;
     int current = -1;
 
@@ -484,12 +493,20 @@ class PkpShell : public brls::Box
             tabs[i].label->setTextColor(on ? color::text() : color::secondary());
             tabs[i].bar->setBackgroundColor(on ? color::accent() : nvgRGBA(0, 0, 0, 0));
         }
+        // Focus must never point into the page about to be freed: borealis
+        // calls onFocusLost on the old focus and the hint bar walks it, so
+        // a dangling focus crashed in Hints::refillHints (V1, 2026-12-17).
+        // Park it on the shell's anchor first, while the old page is alive.
+        anchor->setFocusable(true);
+        brls::Application::giveFocus(anchor);
         body->clearViews(true);
         brls::View* v = tabs[current].make();
         v->setGrow(1);
         body->addView(v);
         if (brls::View* f = v->getDefaultFocus()) {
             brls::Application::giveFocus(f);
+            // Up from the page's first row must not land on the invisible anchor.
+            anchor->setFocusable(false);
         }
     }
 };
