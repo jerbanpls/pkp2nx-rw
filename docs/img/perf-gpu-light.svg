@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="GPU busy per frame, ms (budget 33.3 ms at 30 fps)">
+<rect width="720" height="320" fill="#ffffff"/>
+<text x="56" y="22" font-size="14" font-weight="600" fill="#191919">GPU busy per frame, ms (budget 33.3 ms at 30 fps)</text>
+<line x1="56" x2="610" y1="276.0" y2="276.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="280.0" font-size="11" text-anchor="end" fill="#666666">0 ms</text>
+<line x1="56" x2="610" y1="214.3" y2="214.3" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="218.3" font-size="11" text-anchor="end" fill="#666666">10 ms</text>
+<line x1="56" x2="610" y1="152.6" y2="152.6" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="156.6" font-size="11" text-anchor="end" fill="#666666">20 ms</text>
+<line x1="56" x2="610" y1="90.9" y2="90.9" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="94.9" font-size="11" text-anchor="end" fill="#666666">30 ms</text>
+<line x1="56" x2="610" y1="70.5" y2="70.5" stroke="#999999" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="616" y="74.5" font-size="11" fill="#666666">33.3 ms budget</text>
+<text x="333.0" y="310" font-size="11" text-anchor="middle" fill="#666666">game sessions in the order played (Dec 16-17, 2026), 55 in all</text>
+<rect x="56.5" y="178.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r2: 15.1 ms</title></rect>
+<rect x="66.6" y="158.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r2: 18.32 ms</title></rect>
+<circle cx="81.2" cy="178.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r2: 15.88 ms</title></circle>
+<circle cx="91.3" cy="182.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r2: 15.08 ms</title></circle>
+<rect x="96.8" y="162.6" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r3: 17.65 ms</title></rect>
+<circle cx="111.4" cy="182.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r3: 15.13 ms</title></circle>
+<rect x="117.0" y="159.9" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r5: 18.09 ms</title></rect>
+<circle cx="131.5" cy="159.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r5: 18.82 ms</title></circle>
+<rect x="137.1" y="180.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r6: 14.74 ms</title></rect>
+<circle cx="151.7" cy="173.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r6: 16.67 ms</title></circle>
+<rect x="157.3" y="132.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r7: 22.59 ms</title></rect>
+<circle cx="171.8" cy="163.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r7: 18.16 ms</title></circle>
+<rect x="177.4" y="145.2" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r8: 20.47 ms</title></rect>
+<circle cx="192.0" cy="172.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r8: 16.76 ms</title></circle>
+<rect x="197.6" y="159.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r9: 18.18 ms</title></rect>
+<rect x="207.6" y="194.9" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r9: 12.42 ms</title></rect>
+<circle cx="222.2" cy="163.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r9: 18.17 ms</title></circle>
+<circle cx="232.3" cy="199.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r9: 12.38 ms</title></circle>
+<rect x="237.8" y="177.0" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r10: 15.31 ms</title></rect>
+<rect x="247.9" y="167.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r10: 16.86 ms</title></rect>
+<circle cx="262.5" cy="188.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r10: 14.19 ms</title></circle>
+<circle cx="272.6" cy="176.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r10: 16.11 ms</title></circle>
+<rect x="278.1" y="183.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r11: 14.29 ms</title></rect>
+<circle cx="292.7" cy="183.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r11: 14.96 ms</title></circle>
+<rect x="298.3" y="152.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r12: 19.32 ms</title></rect>
+<circle cx="312.9" cy="164.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r12: 18.03 ms</title></circle>
+<rect x="318.4" y="154.7" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r13: 18.93 ms</title></rect>
+<circle cx="333.0" cy="174.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r13: 16.43 ms</title></circle>
+<rect x="338.6" y="142.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r14: 20.91 ms</title></rect>
+<circle cx="353.1" cy="171.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r14: 16.92 ms</title></circle>
+<rect x="358.7" y="138.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r15: 21.56 ms</title></rect>
+<circle cx="373.3" cy="169.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r15: 17.19 ms</title></circle>
+<rect x="378.9" y="138.6" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r16: 21.54 ms</title></rect>
+<circle cx="393.4" cy="154.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r16: 19.69 ms</title></circle>
+<rect x="399.0" y="177.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r17-cloudprobe: 15.24 ms</title></rect>
+<rect x="409.1" y="139.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r17-cloudprobe: 21.41 ms</title></rect>
+<circle cx="423.7" cy="165.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r17-cloudprobe: 17.88 ms</title></circle>
+<circle cx="433.7" cy="172.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r17-cloudprobe: 16.73 ms</title></circle>
+<rect x="439.3" y="162.7" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r18-cloud2: 17.63 ms</title></rect>
+<circle cx="453.9" cy="161.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r18-cloud2: 18.52 ms</title></circle>
+<rect x="459.4" y="126.0" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r19: 23.57 ms</title></rect>
+<rect x="469.5" y="170.7" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r19: 16.34 ms</title></rect>
+<circle cx="484.1" cy="151.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r19: 20.25 ms</title></circle>
+<rect x="489.7" y="153.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r20: 19.19 ms</title></rect>
+<circle cx="504.2" cy="162.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r20: 18.44 ms</title></circle>
+<rect x="509.8" y="141.7" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r21: 21.03 ms</title></rect>
+<circle cx="524.4" cy="167.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r21: 17.53 ms</title></circle>
+<rect x="530.0" y="128.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r22: 23.2 ms</title></rect>
+<circle cx="544.5" cy="159.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r22: 18.94 ms</title></circle>
+<rect x="550.1" y="128.0" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r24: 23.25 ms</title></rect>
+<circle cx="564.7" cy="146.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r24: 21.05 ms</title></circle>
+<rect x="570.2" y="128.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r25: 23.21 ms</title></rect>
+<circle cx="584.8" cy="136.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r25: 22.57 ms</title></circle>
+<rect x="590.4" y="153.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r26: 19.15 ms</title></rect>
+<circle cx="605.0" cy="158.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r26: 19.01 ms</title></circle>
+<circle cx="61" cy="42" r="5" fill="#257de0"/>
+<text x="72" y="46" font-size="12" fill="#191919">Switch V1</text>
+<rect x="176" y="37" width="10" height="10" rx="1.5" fill="#f47230"/>
+<text x="192" y="46" font-size="12" fill="#191919">Switch Lite</text>
+</svg>
