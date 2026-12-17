@@ -162,7 +162,7 @@ PARTS = [
      ("tools",), {"cJSON.txt": LIC + "cJSON.txt"}, ""),
     ("Windows switch-tools", "git:external/switch-tools-src", "ISC",
      "https://github.com/switchbrew/switch-tools", ("windows-switch-tools",),
-     {"switch-tools.txt": "external/switch-tools-src/LICENSE.md"}, ""),
+     {"switch-tools.txt": "external/switch-tools-src/COPYING"}, "Also carries cJSON in npdmtool."),
     ("macOS switch-tools", "git:external/switch-tools-src", "ISC",
      "https://github.com/switchbrew/switch-tools", ("macos-switch-tools",),
      {"switch-tools.txt": "external/switch-tools-src/COPYING"}, "Also carries cJSON in npdmtool."),
