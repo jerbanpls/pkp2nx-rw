@@ -18,20 +18,20 @@ using brls::Application;
 
 namespace color
 {
-NVGcolor window() { return nvgRGB(20, 25, 28); }
-NVGcolor panel() { return nvgRGB(27, 33, 37); }
-NVGcolor field() { return nvgRGB(35, 43, 48); }
-NVGcolor hover() { return nvgRGBA(255, 255, 255, 12); }
-NVGcolor line() { return nvgRGB(46, 55, 60); }
-NVGcolor text() { return nvgRGB(230, 235, 237); }
-NVGcolor text2() { return nvgRGB(160, 171, 177); }
-NVGcolor text3() { return nvgRGB(110, 121, 128); }
-NVGcolor accent() { return nvgRGB(60, 207, 171); }
-NVGcolor accentHover() { return nvgRGB(92, 222, 190); }
-NVGcolor onAccent() { return nvgRGB(6, 35, 28); }
-NVGcolor ok() { return nvgRGB(92, 191, 133); }
-NVGcolor warn() { return nvgRGB(227, 174, 74); }
-NVGcolor bad() { return nvgRGB(238, 106, 100); }
+NVGcolor window() { return nvgRGB(17, 21, 27); }
+NVGcolor panel() { return nvgRGB(24, 30, 38); }
+NVGcolor field() { return nvgRGB(32, 40, 52); }
+NVGcolor hover() { return nvgRGBA(255, 255, 255, 13); }
+NVGcolor line() { return nvgRGB(39, 49, 63); }
+NVGcolor text() { return nvgRGB(237, 241, 245); }
+NVGcolor text2() { return nvgRGB(155, 167, 180); }
+NVGcolor text3() { return nvgRGB(104, 117, 132); }
+NVGcolor accent() { return nvgRGB(56, 189, 248); }
+NVGcolor accentHover() { return nvgRGB(96, 204, 250); }
+NVGcolor onAccent() { return nvgRGB(9, 24, 36); }
+NVGcolor ok() { return nvgRGB(52, 211, 153); }
+NVGcolor warn() { return nvgRGB(251, 191, 36); }
+NVGcolor bad() { return nvgRGB(248, 113, 113); }
 NVGcolor alpha(NVGcolor c, float a)
 {
     c.a *= a;
@@ -932,12 +932,12 @@ void Button::draw(NVGcontext* vg, float x, float y, float width, float height, b
         }
         break;
     case Kind::Secondary:
-        bg     = hov ? nvgRGB(48, 58, 64) : color::field();
-        border = hov ? nvgRGB(62, 73, 80) : color::line();
+        bg     = hov ? nvgRGB(42, 52, 66) : color::field();
+        border = hov ? nvgRGB(62, 78, 98) : color::line();
         break;
     case Kind::Ghost:
         if (selected) {
-            bg = nvgRGB(46, 56, 62);
+            bg = nvgRGB(40, 50, 64);
         } else if (hov) {
             bg = color::field();
         }
@@ -948,7 +948,7 @@ void Button::draw(NVGcontext* vg, float x, float y, float width, float height, b
         break;
     }
     if (pressed && kind != Kind::Primary) {
-        bg = nvgRGB(50, 60, 66);
+        bg = nvgRGB(46, 58, 74);
     }
     if (!enabled && kind != Kind::Ghost) {
         // Waiting: the same box in the quiet colours, the label dim.

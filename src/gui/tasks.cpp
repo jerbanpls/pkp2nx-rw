@@ -71,7 +71,7 @@ std::vector<std::string> runningWork()
         { "nsp:", "A title build" },
         { "movies:", "Re-encoding movies" },
         { "nup:", "Extracting a NUP" },
-        { "build-app", "The build of Ounce2NX" },
+        { "build-app", "The build of PKP2NX" },
         { "pull-logs", "Fetching the logs" },
         { "push-settings", "Copying the settings app" },
         { "card", "The connection test" },

@@ -1,6 +1,6 @@
-// The window: a sidebar with the pages (Games, Setup, Console, Activity,
-// Settings) and the page shown beside it. The sidebar stays; a page exists
-// only while it is shown and draws from the tasks.
+// The window: a minimal top header bar with horizontal tabs (Games, Setup,
+// Console, Activity, Settings) and a centred page below, keeping navigation
+// lightweight and uncluttered.
 #include "desk.hpp"
 #include "engine.hpp"
 #include "screens.hpp"
@@ -21,11 +21,13 @@ class NavItem : public Pressable
         setAxis(brls::Axis::ROW);
         setAlignItems(brls::AlignItems::CENTER);
         setHeight(CONTROL_HEIGHT);
-        setPadding(0, 10, 0, 10);
-        icon = new Icon(glyph, 18, color::text3());
+        setPadding(0, 14, 0, 12);
+        setShrink(0);
+        icon = new Icon(glyph, 16, color::text3());
         addView(icon);
         name = text(label, size::body, color::text2());
-        name->setMarginLeft(gap::m);
+        name->setMarginLeft(gap::s);
+        name->setSingleLine(true);
         addView(name);
     }
 
@@ -52,10 +54,16 @@ class NavItem : public Pressable
             nvgFillColor(vg, current ? color::field() : color::hover());
             nvgFill(vg);
         }
+        if (current) {
+            nvgBeginPath(vg);
+            nvgRoundedRect(vg, x + 8, y + height - 2.5f, width - 16, 2.5f, 1.25f);
+            nvgFillColor(vg, color::accent());
+            nvgFill(vg);
+        }
         Box::draw(vg, x, y, width, height, style, ctx);
         if (badge) {
             nvgBeginPath(vg);
-            nvgCircle(vg, x + width - 16, y + height / 2, 4);
+            nvgCircle(vg, x + width - 6, y + 7, 3.5f);
             nvgFillColor(vg, badgeColor);
             nvgFill(vg);
         }
@@ -79,7 +87,7 @@ class Shell : public brls::Box
 {
   public:
     Shell()
-        : Box(brls::Axis::ROW)
+        : Box(brls::Axis::COLUMN)
         , listener([this](const std::string& key) {
             if (key.empty() || key == "doctor" || key == "games") {
                 fillSide();
@@ -87,25 +95,34 @@ class Shell : public brls::Box
         })
     {
         setBackgroundColor(color::window());
-        auto side = vbox();
-        // A button's width beside its padding.
-        side->setWidth(BUTTON_WIDTH + 2 * gap::m);
-        side->setShrink(0);
-        side->setBackgroundColor(nvgRGB(23, 29, 32));
-        side->setPadding(gap::l, gap::m, gap::l, gap::m);
+        auto top = hbox();
+        top->setHeight(56);
+        top->setShrink(0);
+        top->setBackgroundColor(nvgRGB(13, 17, 22));
+        top->setPadding(0, gap::xl, 0, gap::xl);
 
         auto brand = hbox();
-        brand->setPadding(gap::xs, gap::s, gap::l, gap::s);
+        brand->setShrink(0);
         auto logo = new brls::Image();
         logo->setImageFromRes("img/o2n_icon.png");
-        logo->setWidth(28);
-        logo->setHeight(28);
+        logo->setWidth(26);
+        logo->setHeight(26);
         logo->setCornerRadius(6);
         brand->addView(logo);
         auto name = text("PKP2NX", 15, color::text(), Face::SemiBold);
-        name->setMarginLeft(gap::m - 2);
+        name->setMarginLeft(gap::s);
+        name->setSingleLine(true);
         brand->addView(name);
-        side->addView(brand);
+        top->addView(brand);
+
+        auto sep = new brls::Box();
+        sep->setWidth(1);
+        sep->setHeight(20);
+        sep->setShrink(0);
+        sep->setMarginLeft(gap::l);
+        sep->setMarginRight(gap::m);
+        sep->setBackgroundColor(color::line());
+        top->addView(sep);
 
         struct Item
         {
@@ -123,23 +140,34 @@ class Shell : public brls::Box
             auto n   = new NavItem(items[i].glyph, items[i].label, [i] { goTo((Screen)i); });
             n->glyph = items[i].glyph;
             n->setCurrent(false);
-            n->setMarginTop(2);
-            side->addView(n);
+            if (i > 0) {
+                n->setMarginLeft(gap::xs);
+            }
+            top->addView(n);
             nav.push_back(n);
         }
-        side->addView(spacer());
-        repoPath = new PathText("", size::caption, color::text3());
+        top->addView(spacer());
+
+        auto chip = vbox();
+        chip->setShrink(0);
+        chip->setMaxWidth(260);
+        chip->setBackgroundColor(color::panel());
+        chip->setBorderColor(color::line());
+        chip->setBorderThickness(1);
+        chip->setCornerRadius(CONTROL_RADIUS);
+        chip->setPadding(4, gap::m, 4, gap::m);
+        repoPath = new PathText("", size::caption, color::text2());
         repoPath->setGrow(0);
-        repoPath->setMarginLeft(gap::s);
-        side->addView(repoPath);
+        chip->addView(repoPath);
         repoNote = text("", size::caption, color::text3());
-        repoNote->setMarginLeft(gap::s);
-        repoNote->setMarginTop(2);
-        side->addView(repoNote);
-        addView(side);
+        repoNote->setSingleLine(true);
+        chip->addView(repoNote);
+        top->addView(chip);
+        addView(top);
 
         auto edge = new brls::Box();
-        edge->setWidth(1);
+        edge->setHeight(1);
+        edge->setShrink(0);
         edge->setBackgroundColor(color::line());
         addView(edge);
 

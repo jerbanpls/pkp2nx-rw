@@ -36,7 +36,7 @@ const std::vector<Group>& groups()
         { "Re-encode movies", "", { "ffmpeg" } },
         { "Where files go", "Titles and shader packs, and the room to build packs in.",
           { "output", "work" } },
-        { "Build Ounce2NX itself",
+        { "Build PKP2NX itself",
           "The runtime and the settings app from source, instead of the prebuilt tools.",
           { "devkitpro", "make", "cmake", "ninja" } },
     };
@@ -198,9 +198,9 @@ class SetupTab : public brls::Box
         col->addView(t1);
         auto c = panel();
         repo = pathField(
-            "The folder of an Ounce2NX clone",
+            "The folder of a PKP2NX clone",
             [](std::function<void(const std::string&)> done) {
-                pickFolder("The Ounce2NX folder", settings().repo, done);
+                pickFolder("The PKP2NX folder", settings().repo, done);
             },
             [this, a = alive](const std::string& path) {
                 if (*a) {
@@ -314,7 +314,7 @@ class SetupTab : public brls::Box
         b->setMarginBottom(gap::l);
         auto row = hbox();
         row->setHeight(CONTROL_HEIGHT);
-        buildButton = button("Build Ounce2NX", Kind::Secondary,
+        buildButton = button("Build PKP2NX", Kind::Secondary,
                              [] { startBuildApp(); });
         row->addView(buildButton);
         buildStop = button("Stop", Kind::Danger, [] { stopTask("build-app"); });
@@ -376,7 +376,7 @@ class SetupTab : public brls::Box
         repoNote->setTextColor(color::text2());
         repo.browse->setKind(r.empty() ? Kind::Primary : Kind::Secondary);
         if (r.empty()) {
-            repoNote->setText("Choose the folder of an Ounce2NX checkout (a git clone).");
+            repoNote->setText("Choose the folder of a PKP2NX checkout (a git clone).");
             return;
         }
         const json::Value& h = hello();
@@ -666,7 +666,7 @@ class SetupTab : public brls::Box
                 first = false;
             }
             p->addView(rows);
-            if (title == "Build Ounce2NX itself" && protocolMinor() >= 3) {
+            if (title == "Build PKP2NX itself" && protocolMinor() >= 3) {
                 p->addView(buildBox());
             }
             (placed++ < (shown + 1) / 2 ? cols->main : cols->side)->addView(p);

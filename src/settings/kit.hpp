@@ -25,7 +25,7 @@ NVGcolor bad();
 
 // Content sits SIDE in from the page edge; cards and rows span the width.
 // Text in cards and rows starts INSET in from their edge.
-constexpr float SIDE = 40;
+constexpr float SIDE = 88;
 constexpr float INSET = 20;
 
 // borealis colours and metrics mapped onto the palette. Once, after the

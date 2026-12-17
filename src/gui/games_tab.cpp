@@ -1267,7 +1267,7 @@ class GamesTab : public brls::Box
         if (t.ran && !t.ok && t.code == "no_repo") {
             // The first start: not an error.
             notice("No checkout yet",
-                   "Choose the folder of an Ounce2NX clone under Setup.",
+                   "Choose the folder of a PKP2NX clone under Setup.",
                    color::text(), button("Open Setup", Kind::Primary, [] { goTo(Screen::Setup); }));
             return;
         }
@@ -2277,11 +2277,11 @@ class GamesTab : public brls::Box
                 }
             } else if (s.id == "nsp") {
                 std::string icon = local["icon"].str();
-                // Building Ounce2NX itself rewrites the runtime the title holds.
+                // Building PKP2NX itself rewrites the runtime the title holds.
                 bool building = task("build-app").running;
                 enable(s.buttons[0], !busy && !blocked && !rebuildBlocked && !building); // no dump needed
                 if (building) {
-                    waits = "Waits while Ounce2NX itself is being built under Setup.";
+                    waits = "Waits while PKP2NX itself is being built under Setup.";
                 }
                 enable(s.buttons[1], !busy); // an icon needs no tools
                 s.buttons[0]->setLabel(done ? "Build again" : "Build the title");

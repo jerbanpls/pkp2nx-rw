@@ -5,20 +5,19 @@
 
 namespace o2n::ui
 {
-// A dark slate palette with one mint accent for what is focused, chosen or
-// the main action. applyStyle maps borealis's own colours onto it.
+// Dark slate palette with sky-cyan accent (aligned with the PKP2NX desktop launcher).
 namespace color
 {
-NVGcolor background() { return nvgRGB(22, 24, 29); }
-NVGcolor card() { return nvgRGB(31, 34, 41); }
-NVGcolor raised() { return nvgRGB(42, 46, 55); }
-NVGcolor stroke() { return nvgRGBA(255, 255, 255, 26); }
-NVGcolor text() { return nvgRGB(242, 244, 247); }
-NVGcolor secondary() { return nvgRGBA(242, 244, 247, 158); }
-NVGcolor accent() { return nvgRGB(61, 220, 180); }
-NVGcolor good() { return nvgRGB(72, 199, 116); }
-NVGcolor warn() { return nvgRGB(255, 184, 64); }
-NVGcolor bad() { return nvgRGB(255, 96, 96); }
+NVGcolor background() { return nvgRGB(17, 21, 27); }
+NVGcolor card() { return nvgRGB(24, 30, 38); }
+NVGcolor raised() { return nvgRGB(32, 40, 52); }
+NVGcolor stroke() { return nvgRGB(39, 49, 63); }
+NVGcolor text() { return nvgRGB(237, 241, 245); }
+NVGcolor secondary() { return nvgRGBA(237, 241, 245, 165); }
+NVGcolor accent() { return nvgRGB(56, 189, 248); }
+NVGcolor good() { return nvgRGB(52, 211, 153); }
+NVGcolor warn() { return nvgRGB(251, 191, 36); }
+NVGcolor bad() { return nvgRGB(248, 113, 113); }
 }
 
 namespace
@@ -79,28 +78,28 @@ void applyStyle()
     style.addMetric("brls/tab_frame/content_padding_top_bottom", 0);
     style.addMetric("brls/header/font_size", 19);
 
-    NVGcolor accentLight = nvgRGB(140, 240, 214);
+    NVGcolor accentLight = nvgRGB(125, 211, 252);
     for (brls::Theme* theme : {&brls::Theme::getDarkTheme(), &brls::Theme::getLightTheme()}) {
         theme->addColor("o2n/accent", color::accent());
-        theme->addColor("o2n/on_accent", nvgRGB(10, 26, 22));
+        theme->addColor("o2n/on_accent", nvgRGB(9, 24, 36));
         theme->addColor("o2n/raised", color::raised());
         theme->addColor("o2n/stroke", color::stroke());
-        theme->addColor("o2n/danger", nvgRGBA(255, 96, 96, 220));
+        theme->addColor("o2n/danger", nvgRGBA(248, 113, 113, 220));
 
         theme->addColor("brls/clear", color::background());
         theme->addColor("brls/background", color::card()); // dialogs, dropdowns
         theme->addColor("brls/text", color::text());
-        theme->addColor("brls/text_disabled", nvgRGBA(242, 244, 247, 80));
+        theme->addColor("brls/text_disabled", nvgRGBA(237, 241, 245, 80));
         theme->addColor("brls/backdrop", nvgRGBA(0, 0, 0, 190));
         theme->addColor("brls/accent", color::accent());
-        theme->addColor("brls/click_pulse", nvgRGBA(61, 220, 180, 40));
+        theme->addColor("brls/click_pulse", nvgRGBA(56, 189, 248, 40));
 
         theme->addColor("brls/highlight/background", color::raised());
         theme->addColor("brls/highlight/color1", color::accent());
         theme->addColor("brls/highlight/color2", accentLight);
 
         theme->addColor("brls/applet_frame/separator", color::stroke());
-        theme->addColor("brls/sidebar/background", nvgRGB(27, 29, 35));
+        theme->addColor("brls/sidebar/background", nvgRGB(13, 17, 22));
         theme->addColor("brls/sidebar/active_item", color::accent());
         theme->addColor("brls/sidebar/separator", color::stroke());
         theme->addColor("brls/header/border", color::stroke());
@@ -108,7 +107,7 @@ void applyStyle()
         theme->addColor("brls/header/subtitle", color::secondary());
 
         theme->addColor("brls/button/primary_enabled_background", color::accent());
-        theme->addColor("brls/button/primary_enabled_text", nvgRGB(10, 26, 22));
+        theme->addColor("brls/button/primary_enabled_text", nvgRGB(9, 24, 36));
         theme->addColor("brls/button/default_enabled_background", color::raised());
         theme->addColor("brls/button/default_enabled_text", color::text());
         theme->addColor("brls/button/enabled_border_color", color::stroke());

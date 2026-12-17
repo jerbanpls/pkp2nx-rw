@@ -1,6 +1,9 @@
 // The System tab: the last run, what is running (and ending it), and the
 // HOME menu's icon cache. Also the About tab and the tab shown without games.
 #include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
 
 #include "games.hpp"
 #include "kit.hpp"
@@ -277,40 +280,234 @@ brls::View* makeNoGamesTab()
 
 namespace
 {
-brls::TabFrame* g_tabs = nullptr;
-
-void fillTabs(brls::TabFrame* tabs)
+struct ShellTab
 {
-    if (games().empty()) {
-        tabs->addTab("Games", [] { return makeNoGamesTab(); });
+    std::string title;
+    std::function<brls::View*()> make;
+    brls::Box* pill = nullptr;
+    brls::Label* label = nullptr;
+    brls::Box* bar = nullptr;
+};
+
+class PkpShell : public brls::Box
+{
+  public:
+    PkpShell() : brls::Box(brls::Axis::COLUMN)
+    {
+        setBackgroundColor(color::background());
+
+        auto top = row();
+        top->setHeight(68);
+        top->setShrink(0);
+        top->setBackgroundColor(nvgRGB(13, 17, 22));
+        top->setPadding(0, 32, 0, 32);
+
+        auto logo = new brls::Image();
+        logo->setImageFromRes("img/o2n_icon.png");
+        logo->setWidth(30);
+        logo->setHeight(30);
+        logo->setCornerRadius(7);
+        top->addView(logo);
+
+        auto brand = text("PKP2NX", 21, color::text());
+        brand->setMarginLeft(12);
+        brand->setSingleLine(true);
+        top->addView(brand);
+
+        auto sep = new brls::Box();
+        sep->setWidth(1);
+        sep->setHeight(24);
+        sep->setMarginLeft(22);
+        sep->setMarginRight(16);
+        sep->setBackgroundColor(color::stroke());
+        top->addView(sep);
+
+        top->addView(keyBadge("L"));
+
+        tabsRow = row();
+        tabsRow->setMarginLeft(10);
+        tabsRow->setMarginRight(10);
+        tabsRow->setShrink(1);
+        top->addView(tabsRow);
+
+        top->addView(keyBadge("R"));
+
+        auto fill = new brls::Box();
+        fill->setGrow(1);
+        top->addView(fill);
+        addView(top);
+
+        auto topLine = new brls::Box();
+        topLine->setHeight(1);
+        topLine->setShrink(0);
+        topLine->setBackgroundColor(color::stroke());
+        addView(topLine);
+
+        body = column();
+        body->setGrow(1);
+        body->setShrink(1);
+        addView(body);
+
+        auto botLine = new brls::Box();
+        botLine->setHeight(1);
+        botLine->setShrink(0);
+        botLine->setBackgroundColor(color::stroke());
+        addView(botLine);
+
+        auto footer = row();
+        footer->setHeight(42);
+        footer->setShrink(0);
+        footer->setBackgroundColor(nvgRGB(13, 17, 22));
+        footer->setPadding(0, 36, 0, 36);
+        addHint(footer, "L / R", "Switch tab");
+        addHint(footer, "A", "Select");
+        addHint(footer, "B", "Back");
+        addHint(footer, "+", "Exit");
+        addView(footer);
+
+        registerAction("", brls::BUTTON_LB, [this](brls::View*) {
+            if (!tabs.empty()) {
+                select((current - 1 + (int)tabs.size()) % (int)tabs.size());
+            }
+            return true;
+        });
+        registerAction("", brls::BUTTON_RB, [this](brls::View*) {
+            if (!tabs.empty()) {
+                select((current + 1) % (int)tabs.size());
+            }
+            return true;
+        });
     }
-    for (size_t k = 0; k < games().size(); k++) {
-        tabs->addTab(games()[k].displayName(), [k] { return makeGameTab((int)k); });
+
+    void rebuild(int focus)
+    {
+        tabs.clear();
+        tabsRow->clearViews(true);
+
+        if (games().empty()) {
+            addEntry("Games", [] { return makeNoGamesTab(); });
+        }
+        for (size_t k = 0; k < games().size(); k++) {
+            addEntry(games()[k].displayName(), [k] { return makeGameTab((int)k); });
+        }
+        addEntry("System", [] { return makeConsoleTab(); });
+        addEntry("About", [] { return makeAboutTab(); });
+
+        int target = focus < 0 ? 0 : focus >= (int)tabs.size() ? (int)tabs.size() - 1 : focus;
+        current = -1;
+        select(target);
     }
-    tabs->addSeparator();
-    tabs->addTab("System", [] { return makeConsoleTab(); });
-    tabs->addTab("About", [] { return makeAboutTab(); });
-}
+
+  private:
+    brls::Box* tabsRow = nullptr;
+    brls::Box* body = nullptr;
+    std::vector<ShellTab> tabs;
+    int current = -1;
+
+    static brls::Box* keyBadge(const std::string& cap)
+    {
+        auto b = row();
+        b->setBackgroundColor(color::card());
+        b->setBorderColor(color::stroke());
+        b->setBorderThickness(1);
+        b->setCornerRadius(6);
+        b->setPadding(3, 9, 3, 9);
+        b->setShrink(0);
+        auto l = text(cap, 14, color::secondary());
+        l->setSingleLine(true);
+        b->addView(l);
+        return b;
+    }
+
+    static void addHint(brls::Box* dst, const std::string& key, const std::string& label)
+    {
+        auto b = keyBadge(key);
+        if (!dst->getChildren().empty()) {
+            b->setMarginLeft(24);
+        }
+        dst->addView(b);
+        auto t = text(label, 15, color::secondary());
+        t->setMarginLeft(8);
+        t->setSingleLine(true);
+        dst->addView(t);
+    }
+
+    void addEntry(const std::string& title, std::function<brls::View*()> make)
+    {
+        int idx = (int)tabs.size();
+        ShellTab st;
+        st.title = title;
+        st.make = std::move(make);
+
+        auto p = column();
+        p->setPadding(7, 16, 5, 16);
+        p->setCornerRadius(8);
+        p->setShrink(0);
+        if (idx > 0) {
+            p->setMarginLeft(6);
+        }
+        auto l = text(title, 18, color::secondary());
+        l->setSingleLine(true);
+        p->addView(l);
+
+        auto bar = new brls::Box();
+        bar->setHeight(2);
+        bar->setMarginTop(4);
+        bar->setCornerRadius(1);
+        bar->setBackgroundColor(nvgRGBA(0, 0, 0, 0));
+        p->addView(bar);
+
+        p->registerClickAction([this, idx](brls::View*) {
+            select(idx);
+            return true;
+        });
+
+        st.pill = p;
+        st.label = l;
+        st.bar = bar;
+        tabsRow->addView(p);
+        tabs.push_back(std::move(st));
+    }
+
+    void select(int idx)
+    {
+        if (idx < 0 || idx >= (int)tabs.size() || idx == current) {
+            return;
+        }
+        current = idx;
+        for (int i = 0; i < (int)tabs.size(); i++) {
+            bool on = i == current;
+            tabs[i].pill->setBackgroundColor(on ? color::raised() : nvgRGBA(0, 0, 0, 0));
+            tabs[i].label->setTextColor(on ? color::text() : color::secondary());
+            tabs[i].bar->setBackgroundColor(on ? color::accent() : nvgRGBA(0, 0, 0, 0));
+        }
+        body->clearViews(true);
+        brls::View* v = tabs[current].make();
+        v->setGrow(1);
+        body->addView(v);
+        if (brls::View* f = v->getDefaultFocus()) {
+            brls::Application::giveFocus(f);
+        }
+    }
+};
+
+PkpShell* g_shell = nullptr;
 }
 
 void reloadTabs(int focus)
 {
     loadGames();
     refreshApp();
-    g_tabs->clearTabs();
-    fillTabs(g_tabs);
-    int last = games().empty() ? 0 : (int)games().size() - 1;
-    g_tabs->focusTab(focus < 0 ? 0 : focus > last ? last : focus);
+    if (g_shell) {
+        g_shell->rebuild(focus);
+    }
 }
 
 brls::Activity* mainActivity()
 {
-    auto tabs = new brls::TabFrame();
-    g_tabs = tabs;
-    fillTabs(tabs);
-    tabs->getAppletFrameItem()->title = "PKP2NX";
-    tabs->getAppletFrameItem()->setIconFromRes("img/o2n_icon.png");
-    auto frame = new brls::AppletFrame(tabs);
-    return new brls::Activity(frame);
+    auto shell = new PkpShell();
+    g_shell = shell;
+    shell->rebuild(0);
+    return new brls::Activity(shell);
 }
 }

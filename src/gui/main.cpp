@@ -64,7 +64,7 @@ int main(int argc, char* argv[])
         if (o2n::desk::dialogOpen()) {
             return true;
         }
-        o2n::desk::confirm("Close Ounce2NX?",
+        o2n::desk::confirm("Close PKP2NX?",
                            o2n::gui::joinAnd(work) + " would stop.",
                            "Stop and close", [] { o2n::desk::closeWindow(); }, true);
         return true;

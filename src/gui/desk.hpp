@@ -53,8 +53,8 @@ namespace size
 {
 constexpr float caption = 12, body = 14, lead = 16, title = 22;
 }
-constexpr float RADIUS         = 8; // panels
-constexpr float CONTROL_RADIUS = 6; // buttons, fields
+constexpr float RADIUS         = 10; // panels
+constexpr float CONTROL_RADIUS = 7;  // buttons, fields, tabs
 // Every button, field and choice control is this tall.
 constexpr float CONTROL_HEIGHT = 34;
 // Every button is this wide (its label centred), so buttons line up in
@@ -392,7 +392,7 @@ void clear(brls::Box* box, brls::View* keep = nullptr);
 
 // How wide a page's content gets at most; a wider window gets margins, the
 // same on both sides (the content stays centred).
-constexpr float PAGE_MAX_WIDTH = 1400;
+constexpr float PAGE_MAX_WIDTH = 1040;
 
 // A page: a header that stays (title, actions) above the part that
 // scrolls. Both keep the same left edge and width on every page.
