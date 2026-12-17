@@ -1,6 +1,7 @@
 # Local settings and fetched or built tools
 .env
 private/
+external
 external/
 # A game profile's paths on this machine, and what the desktop app copied
 # to the console from it

@@ -1002,6 +1002,15 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
        (s2only.c); GetCurrentProxySetting calls it. */
     {"_ZN2nn4nifm24GetCurrentNetworkProfileEPNS0_20NetworkProfileDataV2E",
      FN(o2n_s2_nifm_current_profile)},
+    /* Online events and the game's clock (s2only.c): installed by boot.c
+       only while the setting that needs them is on. */
+    {O2N_S2_EV_NIFM_AVAILABLE, FN(o2n_s2_nifm_available)},
+    {O2N_S2_EV_NIFM_ADDRESS, FN(o2n_s2_nifm_address)},
+    {O2N_S2_EV_NTC_RESULT, FN(o2n_s2_ntc_result)},
+    {O2N_S2_EV_BCAT_RESULT, FN(o2n_s2_bcat_result)},
+    {O2N_S2_EV_USER_TIME, FN(o2n_s2_user_time)},
+    {O2N_S2_EV_NET_TIME, FN(o2n_s2_net_time)},
+    {O2N_S2_EV_NET_NOW, FN(o2n_s2_net_now)},
 
     /* SDK exports that a game module imports and whose SDK code reaches
        nn::gsv::GetUserSession (the Switch 2 graphics supervisor), found with a

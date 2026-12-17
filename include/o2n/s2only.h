@@ -57,3 +57,44 @@ void o2n_s2_nifm_set_sdk(const O2nS2Nifm *sdk);
 bool o2n_s2_nifm_is_cmd5(const uint32_t *thunk);
 /* nn::nifm::GetCurrentNetworkProfile(NetworkProfileDataV2*) */
 uint32_t o2n_s2_nifm_current_profile(void *out);
+
+/* Online events and the game's clock (s2only.c). With online_events the
+   game is told what a console with an internet connection is told when it
+   asks about one: the network is available, the console has an address, the
+   network clock check succeeded, the delivery cache synced (and is empty).
+   A request for a connection is not changed: the console, offline, refuses
+   it and the game shows its communication error. Nothing goes on the
+   network. clock_date (yyyymmdd, 0: the console's clock) moves the game's
+   user and network clocks so that they start at noon UTC of that day.
+
+   A hook replaces the SDK's function and the original never runs (hook.h),
+   so these answer by themselves and are installed only while the setting
+   that needs them is on (boot.c). The ClockSnapshot is not replaced. */
+#define O2N_S2_EV_NIFM_AVAILABLE "_ZN2nn4nifm18IsNetworkAvailableEv"
+#define O2N_S2_EV_NIFM_ADDRESS "_ZN2nn4nifm26GetCurrentPrimaryIpAddressEPNS_6socket6InAddrE"
+#define O2N_S2_EV_NTC_RESULT "_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask9GetResultEv"
+#define O2N_S2_EV_BCAT_RESULT "_ZNK2nn4bcat21DeliveryCacheProgress9GetResultEv"
+#define O2N_S2_EV_USER_TIME "_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE"
+#define O2N_S2_EV_NET_TIME "_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE"
+#define O2N_S2_EV_NET_NOW "_ZN2nn4time26StandardNetworkSystemClock3nowEv"
+typedef struct {
+    uint64_t user_time; /* the SDK's user clock (runtime address) */
+    const uint32_t *user_time_code; /* its code words in the module image (0: none) */
+} O2nS2Events;
+/* The game clock offset in seconds (added to the console's time); any thread.
+   clock_date sets the starting offset at the first read of the user clock. */
+int64_t o2n_s2_clock_offset(void);
+void o2n_s2_set_clock_offset(int64_t seconds);
+/* Whether the user clock function was recognised, so that its hooks are
+   always installed (boot.c). */
+bool o2n_s2_clock_live(void);
+void o2n_s2_events_set(const O2nS2Events *sdk, bool online, uint32_t clock_date);
+bool o2n_s2_nifm_available(void);
+void o2n_s2_nifm_set_ip(uint32_t ip);
+uint32_t o2n_s2_nifm_address(uint32_t *out);
+uint32_t o2n_s2_ntc_result(void *task);
+uint32_t o2n_s2_bcat_result(const void *progress);
+uint32_t o2n_s2_user_time(int64_t *out);
+int64_t o2n_s2_console_now(void);
+uint32_t o2n_s2_net_time(int64_t *out);
+int64_t o2n_s2_net_now(void);

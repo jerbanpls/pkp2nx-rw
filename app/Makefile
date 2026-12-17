@@ -16,7 +16,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 FRONT       ?= game
 INCLUDES    := ../include
 DATA        :=
-APP_AUTHOR  := Ounce2NX contributors
+APP_AUTHOR  := PKP2NX, based on Ounce2NX
 APP_VERSION := 0.1.5
 NO_ICON     := 1
 
@@ -24,9 +24,17 @@ ifeq ($(FRONT),game)
 TARGET      := o2n-game
 BUILD       := build/game
 SOURCES     := ../src/game ../src/runtime ../src/common
+# A mod folder (include/o2n/modhook.h), its path relative to app/ (e.g.
+# MODS=../../my-mods/src): make app MODS=<dir> builds its .c,
+# .cpp and .s files into the runtime; it defines o2n_mods_install. Mod code
+# runs on game threads: no newlib or libnx calls but memcpy / memset.
+ifneq ($(strip $(MODS)),)
+SOURCES     += $(MODS) $(patsubst %/,%,$(wildcard $(MODS)/*/))
+INCLUDES    += $(MODS)
+endif
 # Template; scripts/pack-game.py writes each game's npdm with its title ID.
 CONFIG_JSON := ../config/game.npdm.json
-APP_TITLE   := Ounce2NX game runtime
+APP_TITLE   := PKP2NX game runtime
 # Lazy memory's exception entry runs before libnx's (src/runtime/commit_asm.s).
 # The GPU command submission ioctl is wrapped to ask again while the driver
 # is busy, as the Switch 1 SDK does, and to keep the driver's result of a
@@ -63,7 +71,10 @@ CFLAGS      += $(INCLUDE) -D__SWITCH__
 ifneq ($(wildcard $(abspath $(TOPDIR)/../external/bin/o2n-uam)),)
 CFLAGS      += -DO2N_UAM_PATCHED=1
 endif
-CXXFLAGS    := $(CFLAGS) -fno-rtti -fno-exceptions
+# C++ (a mod folder's, o2n/modhook.h): its own standard, no static-init guards
+# (they would need threads at boot).
+CXXFLAGS    := $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++20 -fno-rtti -fno-exceptions \
+               -fno-threadsafe-statics -fno-math-errno
 ASFLAGS     := -g $(ARCH)
 LDFLAGS     = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) \
               -Wl,-Map,$(notdir $*.map) $(FRONT_LDFLAGS)
