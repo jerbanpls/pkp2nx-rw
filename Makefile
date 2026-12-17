@@ -12,8 +12,8 @@ export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITPRO)/devkitA64/bin:$(PATH)
 
 all: app
 
-# build/o2n-game.nso + .npdm (the runtime every game title runs) and
-# build/Ounce2NX.nro (the settings app: src/settings, borealis, CMake).
+# build/pkp2nx-game.nso + .npdm (the runtime every game title runs) and
+# build/PKP2NX.nro (the settings app: src/settings, borealis, CMake).
 app:
 	$(MAKE) -C app FRONT=game
 	./scripts/build-settings.sh switch
@@ -24,7 +24,7 @@ game: app
 	@if [ -z "$(PROFILE)" ]; then echo "game: set PROFILE=games/<folder> (a game profile, docs/profile.md)"; exit 2; fi
 	python3 -I scripts/pack-game.py pack "$(PROFILE)"
 
-# The desktop app (src/gui): build/gui/ounce2nx-gui. Needs cmake, ninja and
+# The desktop app (src/gui): build/gui/pkp2nx-gui. Needs cmake, ninja and
 # SDL2. See docs/building.md.
 gui:
 	./scripts/build-gui.sh

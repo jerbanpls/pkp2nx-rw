@@ -48,20 +48,20 @@ jobs:
           # shaders with it, and turns the upscalers off without it.
           ./scripts/build-shader-tools.sh --uam-only
           make app
-          test -f build/o2n-game.elf
-          if grep -aq "built without Ounce2NX's uam" build/o2n-game.elf; then
+          test -f build/pkp2nx-game.elf
+          if grep -aq "built without Ounce2NX's uam" build/pkp2nx-game.elf; then
             echo "the runtime was built without Ounce2NX's uam" >&2
             exit 1
           fi
           # Every library the runtime links has its licence text listed.
-          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/o2n-game.map
+          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/pkp2nx-game.map
           # The versions behind third_party/licenses' libnx and newlib texts.
           dkp-pacman -Q devkitA64 libnx deko3d switch-tools || true
           grep -h "_NEWLIB_VERSION " "$DEVKITPRO/devkitA64/aarch64-none-elf/include/_newlib_version.h" || true
       - name: Collect
         run: |
           mkdir -p out/build out/external/bin
-          cp build/o2n-game.nso build/Ounce2NX.nro out/build/
+          cp build/pkp2nx-game.nso build/PKP2NX.nro out/build/
           cp "$DEVKITPRO/tools/bin/npdmtool" "$DEVKITPRO/tools/bin/nacptool" out/external/bin/
       - uses: actions/upload-artifact@v7
         with:

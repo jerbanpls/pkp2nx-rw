@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Builds the settings app (src/settings, borealis) with CMake and Ninja.
 #
-#   scripts/build-settings.sh switch    build/Ounce2NX.nro (make runs this)
+#   scripts/build-settings.sh switch    build/PKP2NX.nro (make runs this)
 #   scripts/build-settings.sh desktop   build/settings-desktop/o2n-settings
-#                                       (Ounce2NX.exe on Windows)
+#                                       (PKP2NX.exe on Windows)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -30,7 +30,7 @@ switch)
     fi
     ninja -C "$out" o2n_settings_nro
     mkdir -p build
-    cp "$out/Ounce2NX.nro" build/Ounce2NX.nro
+    cp "$out/PKP2NX.nro" build/PKP2NX.nro
     ;;
 desktop)
     out=build/settings-desktop
@@ -38,7 +38,7 @@ desktop)
     asan_default=1
     case "$(uname -s)" in
         MINGW*|MSYS*|CYGWIN*)
-            exe=Ounce2NX.exe
+            exe=PKP2NX.exe
             asan_default=0
             ;;
     esac

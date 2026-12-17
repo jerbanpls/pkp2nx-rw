@@ -22,7 +22,7 @@ On Windows it runs in WSL2 with Ubuntu. See the
 [README](../README.md#windows-wsl2) for the packages and memory settings.
 
 To run a build from source instead: `make gui`, then
-`build/gui/ounce2nx-gui` ([building.md](building.md)).
+`build/gui/pkp2nx-gui` ([building.md](building.md)).
 
 ## The pages
 

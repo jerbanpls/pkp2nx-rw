@@ -53,7 +53,7 @@ Commands:
                               to its dump (scripts/sdftp.py pull-modules)
   pull-logs                   each game's logs and crash reports, into
                               private/logs/<time> (scripts/sdftp.py pull-logs)
-  push-settings               the settings app, build/Ounce2NX.nro
+  push-settings               the settings app, build/PKP2NX.nro
   nup-info <file.nup>         what a NUP container holds (tools/host/o2n_nup.py)
   nup <folder> <file.nup> [<parent>]
                               write the update the profile is made for (each
@@ -100,7 +100,7 @@ Commands:
   job-watch <folder>          follow that build until it ends
   job-status <folder>         its state; job-stop <folder> stops it
 
-Every push also copies the settings app (build/Ounce2NX.nro) when it is
+Every push also copies the settings app (build/PKP2NX.nro) when it is
 built and the card's differs: it shows only the rows its own code knows.
 What push copied is recorded per part in games/<folder>/copied.json
 (git-ignored, like local.ini): the title, the game's code, its game.ini,
@@ -530,12 +530,12 @@ def doctor_checks():
         ok, detail = False, "no keyset at %s" % kp
     out.append(check("keys", "Console keyset", ["nsp"], ok, detail))
 
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
-    out.append(check("runtime", "Ounce2NX runtime", ["nsp"], os.path.isfile(nso),
-                     nso if os.path.isfile(nso) else "not built yet (build/o2n-game.nso)"))
-    nro = os.path.join(REPO, "build", "Ounce2NX.nro")
+    nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
+    out.append(check("runtime", "PKP2NX runtime", ["nsp"], os.path.isfile(nso),
+                     nso if os.path.isfile(nso) else "not built yet (build/pkp2nx-game.nso)"))
+    nro = os.path.join(REPO, "build", "PKP2NX.nro")
     out.append(check("settings_app", "Settings app", ["push"], os.path.isfile(nro),
-                     nro if os.path.isfile(nro) else "not built yet (build/Ounce2NX.nro)"))
+                     nro if os.path.isfile(nro) else "not built yet (build/PKP2NX.nro)"))
 
     hac = os.environ.get("O2N_HACBREWPACK") or os.path.join(REPO, "external", "bin",
                                                             "hacbrewpack")
@@ -1059,7 +1059,7 @@ def cmd_state(args):
     step("dump", "Choose your dump", ok, detail)
     nsp = nsp_path(info)
     built = os.path.isfile(nsp)
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
+    nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
     # The runtime and icon it was built with: pack-game.py records their
     # SHA-256 next to the NSP. A title from before the runtime's record goes
     # by the files' dates; one from before the icon's may lack a chosen icon.
@@ -1309,8 +1309,8 @@ def cmd_build_app(args):
         raise Failure("no_tools", "Missing: %s." % ", ".join(missing), fix_for("devkitpro"))
     env = build_env()
     stream(["bash", os.path.join("scripts", "bootstrap.sh")], env, "Building")
-    made = {"runtime": os.path.join(REPO, "build", "o2n-game.nso"),
-            "settings_app": os.path.join(REPO, "build", "Ounce2NX.nro")}
+    made = {"runtime": os.path.join(REPO, "build", "pkp2nx-game.nso"),
+            "settings_app": os.path.join(REPO, "build", "PKP2NX.nro")}
     gone = [p for p in made.values() if not os.path.isfile(p)]
     if gone:
         raise Failure("build_failed", "The build ended without %s." % " and ".join(gone),
@@ -3530,7 +3530,7 @@ def cmd_push(args, via):
     same = old is not None and old.get("stamp") == copy_now(info, folder).get("title")
     left = [p["id"] for p in copy_state(info, folder) if p["status"] == "missing"]
     return {"pushed": todo, "game": folder, "missing": left, "reinstall": title and not same,
-            "settings_app": any(p.rstrip("/").split("/")[-1].startswith("Ounce2NX.nro")
+            "settings_app": any(p.rstrip("/").split("/")[-1].startswith("PKP2NX.nro")
                                 for p in sent),
             "first_title": title and old is None,
             # The home menu keeps the old icon until its cache is emptied.
@@ -3588,7 +3588,7 @@ def cmd_pull(args, via):
 
 
 def cmd_push_settings(_args, via):
-    nro = os.path.join(REPO, "build", "Ounce2NX.nro")
+    nro = os.path.join(REPO, "build", "PKP2NX.nro")
     if not os.path.isfile(nro):
         raise Failure("no_settings_app", "The settings app is not built yet (%s)." % nro,
                       fix_for("settings_app_elsewhere"))

@@ -14,7 +14,7 @@ Every build carries the licence texts of what it contains, with a
 
 | Build | Licence texts |
 |---|---|
-| The settings app (`Ounce2NX.nro`) | `romfs:/licenses/` inside the NRO |
+| The settings app (`PKP2NX.nro`) | `romfs:/licenses/` inside the NRO |
 | The desktop app | `resources/licenses/` beside the program |
 | The prebuilt tools | `build/licenses/` in the toolkit zip |
 | The AppImage | `usr/bin/resources/licenses/` inside it |

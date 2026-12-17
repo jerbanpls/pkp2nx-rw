@@ -33,9 +33,10 @@ contains no game data.
 
 ### Changed
 
-- Release downloads renamed for the fork (`PKP2NX-x86_64.AppImage`,
-  `pkp2nx-toolkit-linux-x86_64.zip`, `PKP2NX-windows-x86_64.zip`,
-  `pkp2nx-toolkit-windows-x86_64.zip`).
+- Release downloads and internal binaries renamed for the fork
+  (`PKP2NX-x86_64.AppImage`, `pkp2nx-toolkit-linux-x86_64.zip`,
+  `PKP2NX-windows-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`,
+  `pkp2nx-game.nso`, `PKP2NX.nro`, `pkp2nx-gui`).
 
 - Licence: GPL-3.0-or-later for PKP2NX, with Ounce2NX's MIT notice kept in
   `LICENSE.Ounce2NX`.

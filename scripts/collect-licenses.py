@@ -6,8 +6,8 @@ docs/licences.md says where each build carries the folder.
 usage: scripts/collect-licenses.py PART... --out DIR [--gui-build DIR] [--python-dir DIR]
        scripts/collect-licenses.py --check-runtime-map MAP
 
-  settings   the settings app (Ounce2NX.nro)
-  runtime    the game runtime (o2n-game.nso)
+  settings   the settings app (PKP2NX.nro)
+  runtime    the game runtime (pkp2nx-game.nso)
   tools      the prebuilt tools: hacBrewPack, npdmtool, nacptool, uam and
              the shader translator
   gui        the desktop app
@@ -242,7 +242,7 @@ PARTS = [
 BUILDS = ("settings", "runtime", "tools", "gui", "appimage", "windows-mingw", "bundled-sdl2",
           "windows-switch-tools", "windows-mtp", "windows-bundle")
 
-# The libraries the runtime links (app/build/game/o2n-game.map): each one a
+# The libraries the runtime links (app/build/game/pkp2nx-game.map): each one a
 # part above.
 RUNTIME_LIBS = {
     "libo2nvpx.a": "libvpx", "libdeko3d.a": "deko3d", "libnx.a": "libnx",

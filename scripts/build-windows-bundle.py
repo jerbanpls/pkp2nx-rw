@@ -122,7 +122,7 @@ def build(toolkit_dir, out, source_tree=None):
         payload = root / "share/ounce2nx/payload"
         payload.mkdir(parents=True)
         app.mkdir()
-        exe = gui / "ounce2nx-gui.exe"
+        exe = gui / "pkp2nx-gui.exe"
         if "sdl2.dll" in o2n_pe.imports(exe):
             raise ValueError("build the GUI with O2N_GUI_SYSTEM_SDL2=OFF for the portable bundle")
         shutil.copy2(exe, app / exe.name)
@@ -158,11 +158,11 @@ def build(toolkit_dir, out, source_tree=None):
         (payload / "payload.json").write_text(json.dumps(doc, indent=1) + "\n",
                                               encoding="utf-8", newline="\n")
         (root / "README.txt").write_text(
-            "Extract this ZIP and open bin\\ounce2nx-gui.exe.\n"
+            "Extract this ZIP and open bin\\pkp2nx-gui.exe.\n"
             "First launch installs the included tools and Python into your user data folder "
             "if no usable checkout is configured.\n"
             "To switch from an existing checkout, open Setup and select Use bundled tools.\n"
-            "For portable mode, create portable.txt next to ounce2nx-gui.exe to keep settings "
+            "For portable mode, create portable.txt next to pkp2nx-gui.exe to keep settings "
             "and data in the data folder beside the executable. O2N_DATA_DIR can set another location.\n"
             "Licences are in bin\\resources\\licenses.\n",
             encoding="utf-8", newline="\n")

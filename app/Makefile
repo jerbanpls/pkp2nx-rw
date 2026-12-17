@@ -1,8 +1,8 @@
 #---------------------------------------------------------------------------------
 # Ounce2NX — devkitA64 + libnx build of the game front end:
-#   FRONT=game      o2n-game.nso + .npdm: the runtime that every game's installed
+#   FRONT=game      pkp2nx-game.nso + .npdm: the runtime that every game's installed
 #                   title runs (scripts/pack-game.py packs it per game)
-# The settings app (Ounce2NX.nro) is a CMake build: scripts/build-settings.sh.
+# The settings app (PKP2NX.nro) is a CMake build: scripts/build-settings.sh.
 #---------------------------------------------------------------------------------
 .SUFFIXES:
 
@@ -21,7 +21,7 @@ APP_VERSION := 0.1.5
 NO_ICON     := 1
 
 ifeq ($(FRONT),game)
-TARGET      := o2n-game
+TARGET      := pkp2nx-game
 BUILD       := build/game
 SOURCES     := ../src/game ../src/runtime ../src/common
 # A mod folder (include/o2n/modhook.h), its path relative to app/ (e.g.

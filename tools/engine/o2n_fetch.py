@@ -61,7 +61,7 @@ UA = "Ounce2NX-desktop"  # a generic client name: no user or machine details
 SOURCE_FILE = ".o2n-source.json"
 PAYLOAD_FILE = "payload.json"  # what an app that carries its own version holds
 TOOLKIT_FILE = os.path.join("external", "toolkit.json")
-TOOLKIT_CRITICAL = ("build/o2n-game.nso", "build/Ounce2NX.nro")
+TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro")
 # What a toolkit may put into a checkout.
 TOOLKIT_DIRS = ("build/", "external/bin/", "external/xlate/")
 MAX_ENTRIES = 100000

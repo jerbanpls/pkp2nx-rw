@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-exe=ounce2nx-gui
+exe=pkp2nx-gui
 system_sdl2=${O2N_GUI_SYSTEM_SDL2-}
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
@@ -42,5 +42,5 @@ fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
     -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \
     "${cmake_args[@]}" >/dev/null
-ninja -C "$out" ounce2nx-gui
+ninja -C "$out" pkp2nx-gui
 echo "build-gui: $out/$exe"

@@ -99,7 +99,7 @@ Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route
 1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
    extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
    spaces or non-ASCII characters in the path).
-2. Run `bin\ounce2nx-gui.exe`. If Windows Defender SmartScreen warns on an
+2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
    unsigned app, click **More info** -> **Run anyway**.
 3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
 

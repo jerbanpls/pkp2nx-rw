@@ -77,9 +77,9 @@ and can cause boot crashes if they are outdated.
 ## Part 2: Build the Game on Your PC
 
 1. **Start the PKP2NX Desktop App** (`PKP2NX-x86_64.AppImage` on Linux/WSL2,
-   `bin\ounce2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on native Windows
+   `bin\pkp2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on native Windows
    [experimental: CI self-test only, extracted to an ASCII path like
-   `C:\PKP2NX`], or `build/gui/ounce2nx-gui` built from source).
+   `C:\PKP2NX`], or `build/gui/pkp2nx-gui` built from source).
 2. **Open the `Setup` tab (top bar):**
    - Pick your `prod.keys` file (or place it at `~/.switch/prod.keys`).
    - Wait until the checklist badges under **Build a game's title** and
@@ -88,8 +88,8 @@ and can cause boot crashes if they are outdated.
    - Pick how to reach your Switch: **FTP** (start your FTP app on Switch and
      enter its IP + port, usually `5000`), **USB**, or **SD Card Folder**.
    - Click **Test connection** to confirm your PC sees the Switch.
-   - Click **Upload settings app** so `PKP2NX` (`Ounce2NX.nro`) is placed at
-     `/switch/ounce2nx/Ounce2NX.nro` on your SD card.
+   - Click **Upload settings app** so `PKP2NX` (`PKP2NX.nro`) is placed at
+     `/switch/ounce2nx/PKP2NX.nro` on your SD card.
 4. **Open the `Games` tab (top bar):**
    - Click your game (for example, **Pokopia**).
    - **Step 1 — Game dump:** Choose your `.nup` file (**Extract a NUP…**) or

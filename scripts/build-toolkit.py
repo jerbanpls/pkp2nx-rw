@@ -11,7 +11,7 @@ usage: scripts/build-toolkit.py [--commit SHA] [--out DIR] [--allow-libs]
 It holds what a user would otherwise build with devkitPro, meson and the
 .NET SDK:
 
-  build/o2n-game.nso, build/Ounce2NX.nro      the runtime and the settings app
+  build/pkp2nx-game.nso, build/PKP2NX.nro      the runtime and the settings app
                                               (make; the same on every system).
                                               A runtime built without
                                               Ounce2NX's uam (its present
@@ -223,16 +223,16 @@ def collect(switch_build):
             die("%s is missing (%s)" % (rel, how))
         out.append((rel, src))
 
-    need("build/o2n-game.nso", os.path.join(switch_build, "o2n-game.nso"), "make")
+    need("build/pkp2nx-game.nso", os.path.join(switch_build, "pkp2nx-game.nso"), "make")
     try:
         stock = o2n_nso.built_with_stock_uam(out[-1][1])
     except (OSError, ValueError) as e:
-        die("build/o2n-game.nso cannot be read (%s)" % e)
+        die("build/pkp2nx-game.nso cannot be read (%s)" % e)
     if stock:
-        die("build/o2n-game.nso was built without Ounce2NX's uam, so its present upscalers are "
+        die("build/pkp2nx-game.nso was built without Ounce2NX's uam, so its present upscalers are "
             "off: build external/bin/o2n-uam (scripts/build-shader-tools.sh --uam-only), then "
             "make clean and make")
-    need("build/Ounce2NX.nro", os.path.join(switch_build, "Ounce2NX.nro"), "make app")
+    need("build/PKP2NX.nro", os.path.join(switch_build, "PKP2NX.nro"), "make app")
     need("external/bin/hacbrewpack" + EXE,
          os.path.join(ROOT, "external", "bin", "hacbrewpack" + EXE), "scripts/build-hacbrewpack.sh")
     for t in ("npdmtool", "nacptool"):
@@ -337,7 +337,7 @@ def main():
     ap.add_argument("--commit", help="the checkout's commit (default: git rev-parse HEAD)")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
     ap.add_argument("--switch-build", default=os.path.join(ROOT, "build"), metavar="DIR",
-                    help="directory containing o2n-game.nso and Ounce2NX.nro")
+                    help="directory containing pkp2nx-game.nso and PKP2NX.nro")
     ap.add_argument("--allow-libs", action="store_true")
     ap.add_argument("--check", nargs="+", metavar="FILE")
     a = ap.parse_args()

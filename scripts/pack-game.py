@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build one game's installable title: <Name>.nsp, booting straight into the game.
 
-The NSP holds the Ounce2NX runtime (build/o2n-game.nso), an npdm and a NACP
+The NSP holds the PKP2NX runtime (build/pkp2nx-game.nso), an npdm and a NACP
 with the game's own title ID and name, and optionally an icon. It holds no
 game code or data. Those stay on the SD card under
 /switch/ounce2nx/games/<folder>/, uploaded with scripts/sdftp.py push-game.
@@ -376,7 +376,7 @@ def cmd_pack(args):
     tid = prof["title_id"]
     check_title_id(tid, prof.get("exefs"), prof["local_ini"])
     check_dump(args[0], prof)
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
+    nso = os.path.join(REPO, "build", "pkp2nx-game.nso")
     if not os.path.isfile(nso):
         die("%s is missing; run 'make' first" % nso)
     check_runtime_uam(nso)
@@ -404,7 +404,7 @@ def cmd_pack(args):
 
     with open(os.path.join(REPO, "config", "game.npdm.json"), encoding="utf-8") as f:
         npdm = json.load(f)
-    npdm["name"] = re.sub(r"[^A-Za-z0-9._\-]", "", prof["folder"])[:15] or "o2n-game"
+    npdm["name"] = re.sub(r"[^A-Za-z0-9._\-]", "", prof["folder"])[:15] or "pkp2nx-game"
     for k in ("program_id", "program_id_range_min", "program_id_range_max"):
         npdm[k] = "0x%016X" % tid
     with open(os.path.join(work, "npdm.json"), "w", encoding="utf-8", newline="\n") as f:

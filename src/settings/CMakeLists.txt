@@ -1,7 +1,7 @@
 # The Ounce2NX settings app (homebrew NRO) on borealis, and a desktop build of
 # the same screens for scripted screenshots.
 #
-#   scripts/build-settings.sh switch    -> build/Ounce2NX.nro (make does this)
+#   scripts/build-settings.sh switch    -> build/PKP2NX.nro (make does this)
 #   scripts/build-settings.sh desktop   -> build/settings-desktop/o2n-settings
 #
 # borealis (xfangfang's fork) is cloned to external/borealis by
@@ -148,19 +148,19 @@ target_link_libraries(o2n-settings PRIVATE borealis o2n_common)
 if(PLATFORM_DESKTOP)
     target_compile_definitions(o2n-settings PRIVATE O2N_UI_DESKTOP=1)
     if(WIN32)
-        set_target_properties(o2n-settings PROPERTIES OUTPUT_NAME Ounce2NX)
+        set_target_properties(o2n-settings PROPERTIES OUTPUT_NAME PKP2NX)
         include("${O2N_ROOT}/src/desktop-windows.cmake")
         o2n_desktop_windows(o2n-settings ON)
     endif()
 else()
     set(O2N_ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg")
-    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/Ounce2NX.nro"
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX.nro"
         COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX" "PKP2NX, based on Ounce2NX"
                 "${O2N_VERSION}" o2n-settings.nacp
-        COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf Ounce2NX.nro --icon=${O2N_ICON}
+        COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf PKP2NX.nro --icon=${O2N_ICON}
                 --nacp=o2n-settings.nacp --romfsdir=${O2N_RES}
         DEPENDS o2n-settings "${O2N_RES_STAMP}" "${O2N_ICON}"
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-        COMMENT "Building Ounce2NX.nro")
-    add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/Ounce2NX.nro")
+        COMMENT "Building PKP2NX.nro")
+    add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro")
 endif()

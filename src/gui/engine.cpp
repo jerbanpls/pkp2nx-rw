@@ -712,7 +712,7 @@ std::string payloadCheckout()
 bool checkoutHasRuntime(const std::string& repo)
 {
     std::error_code ec;
-    return !repo.empty() && fs::is_regular_file(u8(repo) / "build" / "o2n-game.nso", ec);
+    return !repo.empty() && fs::is_regular_file(u8(repo) / "build" / "pkp2nx-game.nso", ec);
 }
 
 bool bundledToolsReady()
@@ -726,7 +726,7 @@ bool bundledToolsReady()
     const char* exe = "bin/python3";
 #endif
     return checkoutHasRuntime(repo) &&
-           fs::is_regular_file(u8(repo) / "build" / "Ounce2NX.nro", ec) &&
+           fs::is_regular_file(u8(repo) / "build" / "PKP2NX.nro", ec) &&
            !python.empty() && fs::is_regular_file(u8(dataDir()) / "python" / u8(python) / exe, ec);
 }
 

@@ -45,7 +45,7 @@ def test(archive):
         runtime = payload / "python"
         py = runtime / "python.exe"
         fetch = app / "engine/o2n_fetch.py"
-        check_files(app, ["ounce2nx-gui.exe", "engine/o2n_fetch.py", "resources/licenses/README.txt"])
+        check_files(app, ["pkp2nx-gui.exe", "engine/o2n_fetch.py", "resources/licenses/README.txt"])
         licenses = app / "resources/licenses"
         check_files(licenses, ["PKP2NX-GPLv3.txt", "Ounce2NX.txt", "borealis-NOTICE.txt", "SDL2.txt", "IBM-Plex.txt",
                                "stb.txt", "portable-file-dialogs.txt", "MinGW-w64-runtime.txt",
