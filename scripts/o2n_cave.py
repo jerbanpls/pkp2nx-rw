@@ -26,6 +26,7 @@ keeps no variables and its constants sit in literal pools.
 
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -42,7 +43,16 @@ R_AARCH64_CALL26 = 283
 def assembler():
     base = os.environ.get("DEVKITPRO", "/opt/devkitpro")
     path = os.path.join(base, "devkitA64", "bin", "aarch64-none-elf-as")
-    return path if os.access(path, os.X_OK) else None
+    if os.access(path, os.X_OK):
+        return [path, "-march=" + ARCH]
+    for name in ("aarch64-none-elf-as", "aarch64-linux-gnu-as"):
+        found = shutil.which(name)
+        if found:
+            return [found, "-march=" + ARCH]
+    clang = shutil.which("clang")
+    if clang:
+        return [clang, "--target=aarch64-none-elf", "-march=" + ARCH, "-c"]
+    return None
 
 
 class Fail(Exception):
@@ -123,7 +133,7 @@ def generate(src, asm):
         raise Fail("%s: no '//! base = 0x<offset>' line" % src)
     with tempfile.TemporaryDirectory() as tmp:
         obj_path = os.path.join(tmp, "cave.o")
-        r = subprocess.run([asm, "-march=" + ARCH, "-o", obj_path, src],
+        r = subprocess.run(asm + ["-o", obj_path, src],
                            capture_output=True, text=True)
         if r.returncode != 0:
             raise Fail("%s: the assembler refused it:\n%s" % (src, r.stderr.strip()))

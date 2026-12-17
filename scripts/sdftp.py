@@ -98,6 +98,10 @@ Commands:
                                     private/album by default; --last N: only the
                                     newest N (read only)
   push-settings                     upload build/Ounce2NX.nro (settings app)
+  push-aoc <profile> [--full]       copy the add-on content (DLC) beside the
+                                    dump (aoc/<16 hex digits>/romfs, of the
+                                    game's program ID + 0x1000) to
+                                    games/<folder>/aoc/<id>/romfs
   push-exefs <exefs> <game> [ver]   upload a dump's ExeFS modules to
                                     games/<game>/updates/<ver>/exefs
                                     (or games/<game>/base/exefs without ver)
@@ -105,6 +109,8 @@ Commands:
                                     copy the dump's RomFS (the romfs folder next
                                     to the profile's exefs) to
                                     games/<folder>/<base|updates/<ver>>/romfs,
+                                    then the game's add-on content (DLC) as
+                                    push-aoc does,
                                     only what differs (--full: compare whole
                                     files). --pack, and on its own for a RomFS
                                     of more than 32768 files and empty folders:
@@ -148,6 +154,7 @@ the game's other update folders on the card get the ending .off, so the
 console boots the chosen one; choosing one again renames it back.
 """
 
+import datetime
 import glob
 import hashlib
 import os
@@ -204,14 +211,10 @@ ROMFS_PACK_INDEX = "index"
 ROMFS_FOLDER_MAX = 32768
 
 
-def romfs_units(prof):
-    """The dump's RomFS folder, its folder on the card (under ROOT) and what
-    goes there: (local file, card path relative to the RomFS folder, offset,
-    size), a big file as its parts; smallest first."""
-    src = os.path.join(os.path.dirname(os.path.normpath(local_path(prof, "exefs"))), "romfs")
-    if not os.path.isdir(src):
-        die("no romfs folder next to the profile's exefs (%s)" % src)
-    sub = "updates/%d/romfs" % prof["version"] if prof["version"] else "base/romfs"
+def walk_romfs_units(src):
+    """What goes into a RomFS folder on the card from src: (local file, card
+    path relative to the folder, offset, size), a big file as its parts;
+    smallest first."""
     units = []
     for dirpath, dirs, names in os.walk(src):
         dirs.sort()
@@ -233,7 +236,18 @@ def romfs_units(prof):
                 units.append((path, "%s%s/%d" % (rel, PARTS_SUFFIX, k), off,
                               min(ROMFS_PART, size - off)))
     units.sort(key=lambda u: u[3])
-    return src, "%s/games/%s/%s" % (ROOT, prof["folder"], sub), units
+    return units
+
+
+def romfs_units(prof):
+    """The dump's RomFS folder, its folder on the card (under ROOT) and what
+    goes there: (local file, card path relative to the RomFS folder, offset,
+    size), a big file as its parts; smallest first."""
+    src = os.path.join(os.path.dirname(os.path.normpath(local_path(prof, "exefs"))), "romfs")
+    if not os.path.isdir(src):
+        die("no romfs folder next to the profile's exefs (%s)" % src)
+    sub = "updates/%d/romfs" % prof["version"] if prof["version"] else "base/romfs"
+    return src, "%s/games/%s/%s" % (ROOT, prof["folder"], sub), walk_romfs_units(src)
 
 
 def romfs_pack_mod():
@@ -305,7 +319,7 @@ def push_romfs_pack(card, src, dest, full):
           flush=True)
 
 
-def push_romfs(card, prof, full, pack=False):
+def push_base_romfs(card, prof, full, pack=False):
     src = os.path.join(os.path.dirname(os.path.normpath(local_path(prof, "exefs"))), "romfs")
     if not os.path.isdir(src):
         die("no romfs folder next to the profile's exefs (%s)" % src)
@@ -373,6 +387,87 @@ def check_dump(profile, prof):
     if bad:
         die("%s Its %s is another build than module_id names." %
             (o2n_profile.wrong_update(prof["version"]), bad))
+
+
+def push_romfs(card, prof, full, pack=False):
+    """The dump's RomFS, then its add-on content."""
+    push_base_romfs(card, prof, full, pack)
+    push_aoc(card, prof, full)
+
+
+def dump_program_id(exefs_dir):
+    """The program ID in the ACI0 of exefs/main.npdm, or None."""
+    try:
+        with open(os.path.join(exefs_dir, "main.npdm"), "rb") as f:
+            npdm = f.read(65536)
+    except OSError:
+        return None
+    if len(npdm) < 0x80 or npdm[:4] != b"META":
+        return None
+    off = int.from_bytes(npdm[0x70:0x74], "little")
+    if off + 0x18 > len(npdm) or npdm[off:off + 4] != b"ACI0":
+        return None
+    return int.from_bytes(npdm[off + 0x10:off + 0x18], "little")
+
+
+def aoc_units(prof):
+    """aoc_units_for the profile's dump and folder."""
+    return aoc_units_for(local_path(prof, "exefs"), prof["folder"])
+
+
+def aoc_units_for(exefs, folder):
+    """[(add-on ID in lower-case hex, its RomFS folder on the card, units)]
+    for the add-on content beside the dump at exefs: aoc/<16 hex digits>/romfs
+    in the exefs folder's parent or the two folders above it, whose ID is the
+    game's program ID + 0x1000 with its low 12 bits free. Units as
+    romfs_units."""
+    exefs = os.path.normpath(os.path.expanduser(exefs))
+    pid = dump_program_id(exefs)
+    if pid is None:
+        return []
+    up = os.path.dirname(exefs)
+    out, seen = [], set()
+    for root in (os.path.join(up, "aoc"), os.path.join(os.path.dirname(up), "aoc"),
+                 os.path.join(os.path.dirname(os.path.dirname(up)), "aoc")):
+        if not os.path.isdir(root):
+            continue
+        for entry in sorted(os.listdir(root)):
+            if not re.fullmatch(r"[0-9A-Fa-f]{16}", entry) or entry.lower() in seen:
+                continue
+            if (int(entry, 16) & ~0xFFF) != pid + 0x1000:
+                continue
+            src = os.path.join(root, entry, "romfs")
+            if not os.path.isdir(src):
+                continue
+            seen.add(entry.lower())
+            out.append((entry.lower(), "%s/games/%s/aoc/%s/romfs" % (ROOT, folder,
+                                                                     entry.lower()),
+                        walk_romfs_units(src)))
+    return out
+
+
+def push_aoc(card, prof, full):
+    """Copies the add-on content beside the dump (aoc_units), only what
+    differs; the number of add-ons."""
+    addons = aoc_units(prof)
+    for aid, dest, units in addons:
+        total = sum(u[3] for u in units)
+        print("DLC %s -> %s on %s (%d files, %.2f MiB)" %
+              (aid, dest, card.label, len(units), total / (1 << 20)), flush=True)
+        done = 0
+        for path, rel, base, size in units:
+            done += put_retrying(card, path, dest + "/" + rel, full, base, size, done, total, rel)
+    return len(addons)
+
+
+def cmd_push_aoc(card, args):
+    args, full = take_flag(args, "--full")
+    if len(args) != 1:
+        die("usage: push-aoc <profile> [--full]")
+    prof = read_profile(args[0])
+    check_dump(args[0], prof)
+    if not push_aoc(card, prof, full):
+        print("no add-on content (aoc/<id>/romfs) of this game beside the dump", flush=True)
 
 
 def cmd_push_romfs(card, args):
@@ -816,6 +911,32 @@ CHOICE_KEYS = (("gpu_serialize", ("off", "lists", "calls", "queues", "kick", "ow
                ("gpu_passthrough_test", ("off", "on")),
                ("zalias_probe", ("off", "on")),
                ("gpu_present_wait", ("service", "game")))
+
+
+def read_events(path):
+    """The profile's 'event = <YYYY-MM-DD> <YYYY-MM-DD> <label>' lines as
+    (start, end, label), checked as the runtime reads them
+    (src/common/config.c): real days, start <= end, a label of under 48
+    characters, at most 32 lines."""
+    out = []
+    for at, v in read_key_lines(path, "event"):
+        parts = v.split(None, 2)
+        ok = len(parts) == 3 and len(parts[2].encode()) < 48
+        if ok:
+            try:
+                a = datetime.date.fromisoformat(parts[0])
+                b = datetime.date.fromisoformat(parts[1])
+                ok = (len(parts[0]) == len(parts[1]) == 10 and a <= b and
+                      2000 <= a.year <= 2099 and 2000 <= b.year <= 2099)
+            except ValueError:
+                ok = False
+        if not ok:
+            die("%s: event must be '<YYYY-MM-DD> <YYYY-MM-DD> <label>' (first day, last day, a "
+                "label of under 48 characters)" % at)
+        out.append(tuple(parts))
+    if len(out) > 32:
+        die("%s: at most 32 event lines" % path)
+    return out
 
 
 def read_choice(path, key, choices):
@@ -1697,6 +1818,33 @@ def ini_text(profile):
         info += ("# What of the game's process runs on the console's core 3\n"
                  "# (docs/profile.md).\nfourth_core = %s\n" % fc)
         print("game.ini: fourth_core = %s" % fc)
+    vg = read_profile(profile).get("vibration_gain", "")
+    if vg:
+        if not (vg.isdigit() and 10 <= int(vg) <= 1000):
+            die("vibration_gain must be a percent from 10 to 1000 (got %r)" % vg)
+        info += ("# Rumble strength in percent, capped at full (docs/profile.md).\n"
+                 "vibration_gain = %s\n" % vg)
+        print("game.ini: vibration_gain = %s" % vg)
+    oe = read_choice(profile, "online_events", ("off", "on"))
+    if oe:
+        info += ("# The Online events setting's default (docs/profile.md).\n"
+                 "online_events = %s\n" % oe)
+        print("game.ini: online_events = %s" % oe)
+    lc = read_profile(profile).get("local_comm_id", "").split(",")[0].strip()
+    if lc:
+        try:
+            lc_id = int(lc, 16)
+        except ValueError:
+            die("local_comm_id is not a hex number: %r" % lc)
+        info += ("# Local wireless: the ID used where the game asks for the default one\n"
+                 "# (the NACP's first LocalCommunicationId, docs/profile.md).\n"
+                 "local_comm_id = %016x\n" % lc_id)
+        print("game.ini: local_comm_id = %016x" % lc_id)
+    events = read_events(profile)
+    if events:
+        info += "# The game's events: the settings app's Event row (docs/profile.md).\n"
+        info += "".join("event = %s %s %s\n" % e for e in events)
+        print("game.ini: %d event line(s)" % len(events))
     dumps = read_stall_dumps(profile)
     if dumps:
         info += "# Memory the stall report shows (include/o2n/peek.h).\n"
@@ -2043,6 +2191,8 @@ def rm_targets(card, folder, title, parts):
             for v in versions:
                 add(part, v, ["romfs", ROMFS_PACK_DIR] if part == "romfs" else ["exefs"],
                     card.list(v))
+            if part == "romfs":
+                add(part, game, ["aoc"], top)
             if part == "code":
                 add(part, game, ["modules"], top)
         elif part == "pack":
@@ -2239,7 +2389,7 @@ def cmd_pull_modules(card, args):
 # "option = <name> on|off" lines.
 SETTINGS_KEYS = ("log_level", "svc_trace", "ipc_trace", "boot_stop", "retry_stop", "overlay",
                  "video_capture", "render", "upscaling", "dynamic", "dynamic_floor",
-                 "texture_size", "ram_compression", "fourth_core", "docked_output",
+                 "texture_size", "ram_compression", "fourth_core", "online_events", "clock_date", "docked_output",
                  "fps_limit", "diagnostics", "draw_timing", "draw_dump_sticks")
 
 
@@ -2433,7 +2583,8 @@ COMMANDS = {"ls": cmd_ls, "push-game": cmd_push_game, "push-nsp": cmd_push_nsp,
             "push-movies": cmd_push_movies, "push-pack": cmd_push_pack,
             "push-code": cmd_push_code,
             "push-settings": cmd_push_settings,
-            "push-exefs": cmd_push_exefs, "push-romfs": cmd_push_romfs, "rm": cmd_rm,
+            "push-exefs": cmd_push_exefs, "push-romfs": cmd_push_romfs,
+            "push-aoc": cmd_push_aoc, "rm": cmd_rm,
             "rm-game": cmd_rm_game,
             "pull-logs": cmd_pull_logs, "pull-modules": cmd_pull_modules,
             "write-ini": cmd_write_ini,

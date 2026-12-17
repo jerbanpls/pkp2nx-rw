@@ -299,16 +299,17 @@ static void free_walk(Walk *w)
 }
 
 /* Opens the parts of entry i (path is the card path of the file they stand
-   for) from g_part_*[*next] on, and checks their sizes add up. */
-static bool open_parts(FsFileSystem *sd, const char *path, const Walk *w, uint32_t i,
-                       uint32_t *next)
+   for) from part_*[*next] on, and checks their sizes add up. */
+static bool open_parts_into(FsFileSystem *sd, const char *path, const Walk *w, uint32_t i,
+                            O2nRomfsHandle *handles, FsFile *pfiles, O2nRomfsHandle *phandles,
+                            uint64_t *psizes, uint32_t *next)
 {
     uint32_t first = *next;
     uint64_t sum = 0;
     for (uint32_t k = 0; k < w->nparts[i]; k++) {
         char pp[FS_MAX_PATH];
         int pl = snprintf(pp, sizeof(pp), "%s%s/%u", path, O2N_ROMFS_PARTS_SUFFIX, k);
-        FsFile *f = &g_part_files[first + k];
+        FsFile *f = &pfiles[first + k];
         s64 size = 0;
         Result rc = pl > 0 && (size_t)pl < sizeof(pp) ? fsFsOpenFile(sd, pp, FsOpenMode_Read, f)
                                                       : MAKERESULT(Module_Libnx, LibnxError_BadInput);
@@ -320,9 +321,9 @@ static bool open_parts(FsFileSystem *sd, const char *path, const Walk *w, uint32
             O2N_ERR("romfs: open %s: 0x%x; not served", pp, rc);
             return false;
         }
-        g_part_handles[first + k].session = f->s.session;
-        g_part_handles[first + k].object = f->s.object_id;
-        g_part_sizes[first + k] = (uint64_t)size;
+        phandles[first + k].session = f->s.session;
+        phandles[first + k].object = f->s.object_id;
+        psizes[first + k] = (uint64_t)size;
         sum += (uint64_t)size;
     }
     if (sum != w->e[i].size) {
@@ -330,11 +331,11 @@ static bool open_parts(FsFileSystem *sd, const char *path, const Walk *w, uint32
                 path, (unsigned long)sum, (unsigned long)w->e[i].size);
         return false;
     }
-    g_handles[i].session = g_part_handles[first].session;
-    g_handles[i].object = g_part_handles[first].object;
-    g_handles[i].nparts = w->nparts[i];
-    g_handles[i].parts = &g_part_handles[first];
-    g_handles[i].part_sizes = &g_part_sizes[first];
+    handles[i].session = phandles[first].session;
+    handles[i].object = phandles[first].object;
+    handles[i].nparts = w->nparts[i];
+    handles[i].parts = &phandles[first];
+    handles[i].part_sizes = &psizes[first];
     return true;
 }
 
@@ -491,6 +492,13 @@ static bool pack_check(const char *pack, const Walk *w, const uint64_t *bases,
     }
     O2N_INFO("romfs: no file of %u bytes to check the packed read path with", CHECK_BYTES);
     return true;
+}
+
+static bool open_parts(FsFileSystem *sd, const char *path, const Walk *w, uint32_t i,
+                       uint32_t *next)
+{
+    return open_parts_into(sd, path, w, i, g_handles, g_part_files, g_part_handles, g_part_sizes,
+                           next);
 }
 
 bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide)
@@ -687,7 +695,8 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide)
     free_walk(&w);
     o2n_romfs_io_set(&g_img, g_handles, g_names, g_fstat);
     g_storage.size = g_img.size;
-    g_storage.read = o2n_romfs_io_read;
+    g_storage.read = o2n_romfs_io_read_slot;
+    g_storage.slot = 0;
     o2n_ipc_set_rom_storage(&g_storage);
     char more[96] = "";
     if (later) {
@@ -823,4 +832,174 @@ void o2n_romfs_overlay_start(const char *path)
     O2N_INFO("romfs: %s: %u of %d ranges over %u file(s) are served from it (0x%lx bytes of "
              "the files)",
              O2N_ROVL_NAME, kept, n, files, (unsigned long)bytes);
+}
+
+/* --- add-on content (DLC) RomFS mounts ------------------------------------ */
+
+typedef struct {
+    uint64_t id;
+    O2nRomfsImage img;
+    O2nRomfsHandle *handles;
+    FsFile *files;
+    FsFile *pfiles;
+    O2nRomfsHandle *phandles;
+    uint64_t *psizes;
+    O2nIpcRomStorage storage;
+} AocMount;
+
+static AocMount g_aoc[O2N_IPC_AOC_MAX];
+static uint32_t g_aoc_count;
+
+static bool parse_hex16(const char *s, uint64_t *out)
+{
+    if (!s || strlen(s) != 16) {
+        return false;
+    }
+    uint64_t v = 0;
+    for (int i = 0; i < 16; i++) {
+        char c = s[i];
+        uint64_t d;
+        if (c >= '0' && c <= '9') {
+            d = (uint64_t)(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            d = (uint64_t)(c - 'a' + 10);
+        } else if (c >= 'A' && c <= 'F') {
+            d = (uint64_t)(c - 'A' + 10);
+        } else {
+            return false;
+        }
+        v = (v << 4) | d;
+    }
+    *out = v;
+    return true;
+}
+
+bool o2n_aoc_start(const char *aoc_dir, uint64_t program_id)
+{
+    if (!aoc_dir || !aoc_dir[0] || !program_id) {
+        return false;
+    }
+    uint64_t base_id = program_id + 0x1000ULL;
+    o2n_ipc_set_aoc_info(program_id, base_id);
+    DIR *d = opendir(aoc_dir);
+    if (!d) {
+        return false;
+    }
+    uint64_t ids[O2N_IPC_AOC_MAX];
+    char dirs[O2N_IPC_AOC_MAX][O2N_PATH_MAX];
+    uint32_t n = 0;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && n < O2N_IPC_AOC_MAX) {
+        uint64_t id = 0;
+        if (!parse_hex16(de->d_name, &id) || (id & ~0xFFFULL) != base_id) {
+            continue;
+        }
+        char romdir[O2N_PATH_MAX];
+        if (snprintf(romdir, sizeof(romdir), "%s/%s/romfs", aoc_dir, de->d_name) >=
+            (int)sizeof(romdir)) {
+            continue;
+        }
+        struct stat st;
+        if (stat(romdir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            continue;
+        }
+        /* Keep sorted by add-on ID. */
+        uint32_t pos = n;
+        while (pos > 0 && ids[pos - 1] > id) {
+            ids[pos] = ids[pos - 1];
+            memcpy(dirs[pos], dirs[pos - 1], sizeof(dirs[pos]));
+            pos--;
+        }
+        ids[pos] = id;
+        memcpy(dirs[pos], romdir, sizeof(dirs[pos]));
+        n++;
+    }
+    closedir(d);
+    if (!n) {
+        return false;
+    }
+    const char *dev = "sdmc:";
+    FsFileSystem *sd = fsdevGetDeviceFileSystem("sdmc");
+    if (!sd) {
+        O2N_ERR("aoc: no SD card file system; add-ons not served");
+        return false;
+    }
+    for (uint32_t k = 0; k < n && g_aoc_count < O2N_IPC_AOC_MAX; k++) {
+        if (strncmp(dirs[k], dev, strlen(dev)) != 0) {
+            continue;
+        }
+        Walk w = {0};
+        w.e = (O2nRomfsEntry *)calloc(ROMFS_MAX_ENTRIES, sizeof(O2nRomfsEntry));
+        w.nparts = (uint8_t *)calloc(ROMFS_MAX_ENTRIES, 1);
+        if (!w.e || !w.nparts || !walk(&w, dirs[k], "")) {
+            free_walk(&w);
+            continue;
+        }
+        AocMount *m = &g_aoc[g_aoc_count];
+        memset(m, 0, sizeof(*m));
+        m->id = ids[k];
+        char err[160] = "";
+        if (o2n_romfs_build(w.e, w.n, &m->img, err, sizeof(err)) != 0) {
+            O2N_ERR("aoc: %016lx: %s; skipped", (unsigned long)ids[k], err);
+            free_walk(&w);
+            continue;
+        }
+        m->handles = (O2nRomfsHandle *)calloc(w.n ? w.n : 1, sizeof(O2nRomfsHandle));
+        m->files = (FsFile *)calloc(w.n ? w.n : 1, sizeof(FsFile));
+        uint32_t np = w.parts ? w.parts : 1, parts_open = 0;
+        m->pfiles = (FsFile *)calloc(np, sizeof(FsFile));
+        m->phandles = (O2nRomfsHandle *)calloc(np, sizeof(O2nRomfsHandle));
+        m->psizes = (uint64_t *)calloc(np, sizeof(uint64_t));
+        bool ok = m->handles && m->files && m->pfiles && m->phandles && m->psizes;
+        for (uint32_t i = 0; ok && i < w.n; i++) {
+            if (w.e[i].dir) {
+                continue;
+            }
+            char path[FS_MAX_PATH];
+            snprintf(path, sizeof(path), "%s/%s", dirs[k] + strlen(dev), w.e[i].path);
+            if (w.nparts[i]) {
+                ok = open_parts_into(sd, path, &w, i, m->handles, m->pfiles, m->phandles,
+                                     m->psizes, &parts_open);
+                continue;
+            }
+            Result rc = fsFsOpenFile(sd, path, FsOpenMode_Read, &m->files[i]);
+            if (R_FAILED(rc)) {
+                O2N_ERR("aoc: open %s: 0x%x; skipped", path, rc);
+                ok = false;
+                break;
+            }
+            m->handles[i].session = m->files[i].s.session;
+            m->handles[i].object = m->files[i].s.object_id;
+        }
+        free_walk(&w);
+        if (!ok) {
+            for (uint32_t i = 0; m->files && i < w.n; i++) {
+                if (serviceIsActive(&m->files[i].s)) {
+                    fsFileClose(&m->files[i]);
+                }
+            }
+            for (uint32_t i = 0; m->pfiles && i < parts_open; i++) {
+                if (serviceIsActive(&m->pfiles[i].s)) {
+                    fsFileClose(&m->pfiles[i]);
+                }
+            }
+            free(m->handles);
+            free(m->files);
+            free(m->pfiles);
+            free(m->phandles);
+            free(m->psizes);
+            o2n_romfs_free(&m->img);
+            continue;
+        }
+        uint32_t slot = g_aoc_count + 1;
+        o2n_romfs_io_set_slot(slot, &m->img, m->handles);
+        m->storage.size = m->img.size;
+        m->storage.read = o2n_romfs_io_read_slot;
+        m->storage.slot = slot;
+        o2n_ipc_add_aoc(ids[k], &m->storage);
+        O2N_INFO("aoc: mounted %016lx (%u file(s), 0x%lx bytes) for aoc:u + fsp-srv 202",
+                 (unsigned long)ids[k], m->img.file_count, (unsigned long)m->img.size);
+        g_aoc_count++;
+    }
+    return g_aoc_count > 0;
 }

@@ -30,13 +30,21 @@ Profile keys:
   module_id        <module> <hex>, one line per module the words are made
                    for: 'pack' refuses a dump with another build of it
   author           shown on the home screen (default: Ounce2NX)
-  display_version  shown in the title's details (default: the runtime version)
+  display_version  shown in the title's details (default: the game_version of
+                   the chosen version, else the runtime version)
   icon             256x256 JPEG for the home screen (optional; local.ini)
   save_size        account save data size in bytes (default: nacptool's,
                    0x3e00000); the console creates the save once, at the
                    game's first EnsureSaveData, with the sizes of that time
   save_journal_size  its journal size in bytes, the most one commit may
                    write (default: nacptool's, 0x180000)
+  local_comm_id    <hex>[,<hex>...] up to 8 LocalCommunicationIds the title
+                   may use for local wireless (nn::ldn), written at NACP
+                   0x30B0 (libnx local_communication_id). ldn:u refuses a
+                   network whose id is not in the calling title's list.
+                   Default: the title ID, as the console's one default id.
+                   (Must also be listed in o2n_profile.TITLE_KEYS so it stays
+                   build-only and is not sent to the runtime.)
 """
 
 import hashlib
@@ -131,6 +139,13 @@ def read_profile(path):
                 die("%s is not a number: %r" % (k, prof[k]))
             if prof[k] <= 0 or prof[k] % 0x4000:
                 die("%s must be a positive multiple of 0x4000 (got 0x%x)" % (k, prof[k]))
+    ids = [x.strip() for x in prof.get("local_comm_id", "").split(",") if x.strip()]
+    if len(ids) > 8:
+        die("local_comm_id holds %d ids, at most 8" % len(ids))
+    try:
+        prof["local_comm_ids"] = [int(x, 16) & 0xFFFFFFFFFFFFFFFF for x in ids]
+    except ValueError:
+        die("local_comm_id is not a list of hex numbers: %r" % prof["local_comm_id"])
     return prof
 
 
@@ -141,6 +156,7 @@ NACP_ADDON_BASE = 0x3070
 NACP_SAVE_OWNER = 0x3078
 NACP_USER_SAVE = 0x3080
 NACP_USER_JOURNAL = 0x3088
+NACP_LOCAL_COMM_ID = 0x30B0  # 8 x u64 LocalCommunicationId
 
 
 def fix_nacp(path, tid, prof):
@@ -170,8 +186,15 @@ def fix_nacp(path, tid, prof):
     if prof.get("save_journal_size"):
         struct.pack_into("<q", nacp, NACP_USER_JOURNAL, prof["save_journal_size"])
     nacp[NACP_VIDEO_CAPTURE] = 1
+    ids = prof.get("local_comm_ids") or [tid]
+    for i, v in enumerate(ids):
+        struct.pack_into("<Q", nacp, NACP_LOCAL_COMM_ID + 8 * i, v)
     with open(path, "wb") as f:
         f.write(nacp)
+    print("nacp: local communication id %s" % " ".join(
+        "%016x" % struct.unpack_from("<Q", nacp, NACP_LOCAL_COMM_ID + 8 * i)[0]
+        for i in range(8)
+        if struct.unpack_from("<Q", nacp, NACP_LOCAL_COMM_ID + 8 * i)[0]))
     return (struct.unpack_from("<q", nacp, NACP_USER_SAVE)[0],
             struct.unpack_from("<q", nacp, NACP_USER_JOURNAL)[0])
 
@@ -317,6 +340,28 @@ def check_runtime_uam(nso):
             "'make' again (O2N_STOCK_UAM=1 packs it anyway)" % nso)
 
 
+def filter_keys_for_hacbrewpack(src, dst):
+    """Writes a Switch-1-compatible copy at `dst` if `src` carries 34-hex-digit
+    entries (modern Lockpick/Switch 2 kek_source lines with a trailing flag byte)
+    that hacBrewPack v3.05 rejects; returns `dst` or `src`."""
+    with open(src, "r", encoding="utf-8", errors="replace") as f:
+        lines = f.readlines()
+    keep, stripped = [], False
+    for line in lines:
+        s = line.strip()
+        if s and not s.startswith("#") and "=" in s:
+            val = s.split("=", 1)[1].strip()
+            if len(val) == 34 and all(c in "0123456789abcdefABCDEF" for c in val):
+                stripped = True
+                continue
+        keep.append(line)
+    if not stripped:
+        return src
+    with open(dst, "w", encoding="utf-8") as f:
+        f.writelines(keep)
+    return dst
+
+
 def cmd_pack(args):
     if len(args) != 1:
         die("usage: pack <profile>")
@@ -360,7 +405,8 @@ def cmd_pack(args):
     runtime = sha256_of(os.path.join(work, "exefs", "main"))  # the copy it holds
 
     author = prof.get("author") or "Ounce2NX"
-    dver = prof.get("display_version") or runtime_version()
+    # The game's own version (game_version of the chosen dump's versions/<n>/version.ini) unless the profile names one.
+    dver = prof.get("display_version") or prof.get("game_version") or runtime_version()
     nacp = os.path.join(work, "control", "control.nacp")
     run([nacptool, "--create", prof["name"], author, dver, nacp, "--titleid=%016x" % tid])
     save, journal = fix_nacp(nacp, tid, prof)
@@ -377,7 +423,8 @@ def cmd_pack(args):
         shutil.copyfile(icon, os.path.join(work, "control", "icon_AmericanEnglish.dat"))
 
     print("pack-game: packing %s (title %016x)" % (prof["name"], tid))
-    run([hac, "-k", keys, "--titleid", "%016x" % tid,
+    hac_keys = filter_keys_for_hacbrewpack(keys, os.path.join(work, "prod.keys"))
+    run([hac, "-k", hac_keys, "--titleid", "%016x" % tid,
          "--exefsdir", os.path.join(work, "exefs"),
          "--controldir", os.path.join(work, "control"),
          "--noromfs", "--nologo",

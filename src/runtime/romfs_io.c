@@ -21,6 +21,11 @@
 
 static const O2nRomfsImage *g_img;
 static const O2nRomfsHandle *g_handles;
+typedef struct {
+    const O2nRomfsImage *img;
+    const O2nRomfsHandle *handles;
+} RomSlot;
+static RomSlot g_slots[1 + O2N_IPC_AOC_MAX];
 static const char *const *g_names;
 static O2nRomfsFileStat *g_fstat;
 static uint32_t g_short_logged, g_pad_logged, g_end_logged, g_touched;
@@ -143,7 +148,18 @@ void o2n_romfs_io_set(const O2nRomfsImage *img, const O2nRomfsHandle *handles,
     g_handles = handles;
     g_names = names;
     g_fstat = stats;
+    g_slots[0].handles = handles;
+    __atomic_store_n(&g_slots[0].img, img, __ATOMIC_RELEASE);
     __atomic_store_n(&g_img, img, __ATOMIC_RELEASE);
+}
+
+void o2n_romfs_io_set_slot(uint32_t slot, const O2nRomfsImage *img, const O2nRomfsHandle *handles)
+{
+    if (slot == 0 || slot > O2N_IPC_AOC_MAX) {
+        return;
+    }
+    g_slots[slot].handles = handles;
+    __atomic_store_n(&g_slots[slot].img, img, __ATOMIC_RELEASE);
 }
 
 static const char *name_of(uint32_t entry)
@@ -562,20 +578,22 @@ uint32_t o2n_romfs_io_read_file(uint32_t entry, uint64_t off, uint64_t addr, uin
     return g_handles ? own_read(entry, off, addr, size) : O2N_FS_RC_OUT_OF_RANGE;
 }
 
-uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size)
+static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handles, bool primary,
+                          uint64_t off, uint64_t addr, uint64_t size)
 {
-    const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
-    if (!img) {
+    if (!img || !handles) {
         return O2N_FS_RC_OUT_OF_RANGE;
     }
     const uint64_t asked = size, start = off;
-    const uint64_t t0 = armGetSystemTick();
+    const uint64_t t0 = primary ? armGetSystemTick() : 0;
     int64_t last_entry = -1;
-    note_recent(off, addr, size);
+    if (primary) {
+        note_recent(off, addr, size);
+    }
     while (size) {
         O2nRomfsSpan s;
         if (!o2n_romfs_span(img, off, size, &s)) {
-            if (__atomic_fetch_add(&g_end_logged, 1, __ATOMIC_RELAXED) < ODD_LOGS) {
+            if (primary && __atomic_fetch_add(&g_end_logged, 1, __ATOMIC_RELAXED) < ODD_LOGS) {
                 O2N_ERR("romfs: a read of [0x%lx, +0x%lx) runs past the image end (0x%lx)",
                         (unsigned long)start, (unsigned long)asked, (unsigned long)img->size);
             }
@@ -585,15 +603,19 @@ uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size)
             o2n_memcpy((void *)(uintptr_t)addr, s.mem, s.len);
         } else if (s.kind == O2N_ROMFS_SPAN_ZERO) {
             o2n_memset((void *)(uintptr_t)addr, 0, s.len);
-            /* The game's RomFS reader reads a file's exact range; padding
-               in a read means an offset the image does not have. */
-            if (off >= O2N_ROMFS_PARTITION &&
+            if (primary && off >= O2N_ROMFS_PARTITION &&
                 __atomic_fetch_add(&g_pad_logged, 1, __ATOMIC_RELAXED) < ODD_LOGS) {
                 int64_t e = file_before(img, off);
                 O2N_INFO("romfs: a read of [0x%lx, +0x%lx) covers 0x%lx padding bytes at 0x%lx "
                          "(after %s)",
                          (unsigned long)start, (unsigned long)asked, (unsigned long)s.len,
                          (unsigned long)off, e >= 0 ? name_of((uint32_t)e) : "the header");
+            }
+        } else if (!primary) {
+            uint32_t e = img->files[s.file].entry;
+            uint32_t rc = read_with(&handles[e], e, s.file_off, addr, s.len);
+            if (rc) {
+                return rc;
             }
         } else {
             uint32_t e = img->files[s.file].entry;
@@ -620,13 +642,34 @@ uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size)
         addr += s.len;
         size -= s.len;
     }
-    uint64_t dt = armGetSystemTick() - t0;
-    __atomic_add_fetch(&g_read_ticks, dt, __ATOMIC_RELAXED);
-    uint64_t m = __atomic_load_n(&g_read_max, __ATOMIC_RELAXED);
-    while (dt > m &&
-           !__atomic_compare_exchange_n(&g_read_max, &m, dt, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    if (primary) {
+        uint64_t dt = armGetSystemTick() - t0;
+        __atomic_add_fetch(&g_read_ticks, dt, __ATOMIC_RELAXED);
+        uint64_t m = __atomic_load_n(&g_read_max, __ATOMIC_RELAXED);
+        while (dt > m &&
+               !__atomic_compare_exchange_n(&g_read_max, &m, dt, true, __ATOMIC_RELAXED,
+                                            __ATOMIC_RELAXED)) {
+        }
+        __atomic_add_fetch(&g_reads, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_bytes, asked, __ATOMIC_RELAXED);
     }
-    __atomic_add_fetch(&g_reads, 1, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_bytes, asked, __ATOMIC_RELAXED);
     return 0;
+}
+
+uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size)
+{
+    const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
+    return span_read(img, g_handles, true, off, addr, size);
+}
+
+uint32_t o2n_romfs_io_read_slot(uint32_t slot, uint64_t off, uint64_t addr, uint64_t size)
+{
+    if (slot == 0) {
+        return o2n_romfs_io_read(off, addr, size);
+    }
+    if (slot > O2N_IPC_AOC_MAX) {
+        return O2N_FS_RC_OUT_OF_RANGE;
+    }
+    const O2nRomfsImage *img = __atomic_load_n(&g_slots[slot].img, __ATOMIC_ACQUIRE);
+    return span_read(img, g_slots[slot].handles, false, off, addr, size);
 }

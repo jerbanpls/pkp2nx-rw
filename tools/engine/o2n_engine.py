@@ -1752,7 +1752,12 @@ def cmd_nup(args):
                 v = 0 if p["kind"] == "base" else p["version"]
                 if v in info["versions"]:
                     weight[v] = weight.get(v, 0) + max(1, p["bytes"])
-        vers = sorted(weight)
+            elif p["kind"] == "addon" and not p["empty"]:
+                pids = {int(q["program_id"], 16) for q in held
+                        if q["kind"] in ("base", "update") and q.get("program_id")}
+                if any((int(p["title_id"], 16) & ~0xFFF) == pid + 0x1000 for pid in pids):
+                    weight["aoc"] = weight.get("aoc", 0) + max(1, p["bytes"])
+        vers = sorted(k for k in weight if isinstance(k, int))
         if not vers:
             have = sorted({0 if p["kind"] == "base" else p["version"] for p in held
                            if p["kind"] in ("base", "update") and not p["empty"]})
@@ -1817,7 +1822,8 @@ def cmd_nup(args):
     return {"exefs": r["exefs"], "root": dump_root(r["exefs"]), "folder": r["folder"],
             "bytes": sum(x["bytes"] for x in results),
             "written": sum(x["written"] for x in results),
-            "versions": [x["version"] for x in results]}
+            "versions": [x["version"] for x in results],
+            "addons": sorted({a for x in results for a in x.get("addons", [])})}
 
 
 def cmd_adopt_local(args):
@@ -2562,11 +2568,18 @@ def copy_now(info, folder):
         # Each update has its own folder on the card: another one chosen
         # is not on it, though its files may have the same sizes and dates.
         code = [["version", info["version"]]] + code
+    aoc_stamp = None
+    if have_dump:
+        units = sd.aoc_units_for(exefs, folder)
+        if units:
+            aoc_stamp = [[aid, [(rel, file_stamp(p)) for p, rel, _o, _s in u]]
+                         for aid, _d, u in units]
     now = {
         "title": file_stamp(nsp_path(info)),
         "code": code,
         "ini": game_ini_hash(folder),
-        "romfs": romfs if have_dump and os.path.isdir(romfs) else None,
+        "romfs": ([romfs, aoc_stamp] if aoc_stamp else romfs)
+                 if have_dump and os.path.isdir(romfs) else None,
         "pack": None, "movies": None,
     }
     pack = os.path.expanduser(info["local"].get("shader_pack") or "")

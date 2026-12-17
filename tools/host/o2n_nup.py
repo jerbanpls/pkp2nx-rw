@@ -7,8 +7,9 @@ from, the layout the rest of Ounce2NX takes:
   OUT/base/exefs/  romfs/                the base game
 
 One package is written: the newest update (else the base game), or the one
---version names. An update without a RomFS of its own gets the base game's,
-which it runs with. DLC is not written: Ounce2NX runs no DLC.
+--version names, along with any add-on content (DLC) packages for that title.
+An update without a RomFS of its own gets the base game's,
+which it runs with. Matching add-ons are written to OUT/aoc/<title_id>/romfs/.
 
 Every file is checked against the size and SHA-256 the container records
 before it takes its name (it is written as NAME.o2n-part first). A run that
@@ -30,7 +31,7 @@ metadata does not carry.
 
   o2n_nup.py info FILE [--json]
   o2n_nup.py extract FILE OUT [--version N] [--title-id HEX]
-                     [--only exefs|romfs] [--json]
+                     [--only exefs|romfs|aoc] [--json]
 
 Exits 0 when done, 1 on an error (its last line 'o2n_nup: error: CODE:
 TEXT'), 2 on wrong usage. While extracting it prints 'o2n_nup: progress
@@ -480,7 +481,21 @@ def plan(nup, k, base, only=None):
     return out, dirs
 
 
+def addons_for(nup, pid):
+    """Add-on content packages (DLC) matching application ID `pid`, sorted by ID."""
+    if pid is None:
+        return []
+    base_aoc = pid + 0x1000
+    out = [k for k in nup.packages
+           if k.kind == ADDON and not k.empty() and k.romfs != NO_DIR and
+           (k.title_id & ~0xFFF) == base_aoc]
+    out.sort(key=lambda k: k.title_id)
+    return out
+
+
 def what(k):
+    if k.kind == ADDON:
+        return "add-on %016x" % k.title_id
     return "update %d" % k.version if k.kind == UPDATE else "base game"
 
 
@@ -526,45 +541,71 @@ def free_room(path):
 
 
 def extract(nup, out, version=None, title_id=None, only=None):
-    k, base = pick(nup, version, title_id)
-    files, dirs = plan(nup, k, base, only)
-    rel = target_of(k)
-    folder = os.path.join(out, rel)
     ident = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
     marker = load_marker(out)
-    mine = marker.get("nup") == ident and rel in marker.get("started", [])
-    if os.path.lexists(folder) and not mine:
-        raise Error("exists", "%s is there already and was not written from this NUP" %
-                    folder)
-    total = sum(nup.files[i][1] for _p, i in files)
     when = os.stat(nup.path).st_mtime_ns
+    if only == "aoc":
+        pid = title_id
+        if pid is None:
+            k, _ = pick(nup, version, title_id)
+            pid = pid_of(k)
+        addons = addons_for(nup, pid)
+        if not addons:
+            raise Error("no_package", "this NUP holds no add-on content for that title")
+        targets = [(a, [((b"romfs",) + p, i) for p, i in nup.walk(a.romfs)],
+                    [(b"romfs",)] + [(b"romfs",) + p for p in nup.walk_dirs(a.romfs)],
+                    os.path.join("aoc", "%016x" % a.title_id))
+                   for a in addons]
+        k = addons[0]
+        rel = os.path.join("aoc", "%016x" % k.title_id)
+        folder = os.path.join(out, rel)
+    else:
+        k, base = pick(nup, version, title_id)
+        files, dirs = plan(nup, k, base, only)
+        rel = target_of(k)
+        folder = os.path.join(out, rel)
+        targets = [(k, files, dirs, rel)]
+        if only in (None, "romfs"):
+            pid = pid_of(k) if k.kind in (BASE, UPDATE) else title_id
+            for a in addons_for(nup, pid):
+                af = [((b"romfs",) + p, i) for p, i in nup.walk(a.romfs)]
+                ad = [(b"romfs",)] + [(b"romfs",) + p for p in nup.walk_dirs(a.romfs)]
+                targets.append((a, af, ad, os.path.join("aoc", "%016x" % a.title_id)))
 
-    def done_already(parts, i):
-        p = os.path.join(folder, *(x.decode("utf-8", "surrogateescape") for x in parts))
+    # Validate existing destination folders against this container marker before writing.
+    all_rels = [t[3] for t in targets]
+    mine = marker.get("nup") == ident and all(r in marker.get("started", []) for r in all_rels)
+    for _tk, _tf, _td, trel in targets:
+        tfolder = os.path.join(out, trel)
+        if os.path.lexists(tfolder) and not (marker.get("nup") == ident and trel in marker.get("started", [])):
+            raise Error("exists", "%s is there already and was not written from this NUP" %
+                        tfolder)
+
+    def done_already(tfolder, parts, i):
+        p = os.path.join(tfolder, *(x.decode("utf-8", "surrogateescape") for x in parts))
         try:
             return os.path.getsize(p) == nup.files[i][1] and not os.path.islink(p)
         except OSError:
             return False
 
-    if mine:
-        drop_parts(folder)
-    left = sum(nup.files[i][1] for p, i in files if not (mine and done_already(p, i)))
+    total = sum(nup.files[i][1] for _tk, tf, _td, _tr in targets for _p, i in tf)
+    for _tk, _tf, _td, trel in targets:
+        tfolder = os.path.join(out, trel)
+        if marker.get("nup") == ident and trel in marker.get("started", []):
+            drop_parts(tfolder)
+    left = sum(nup.files[i][1] for _tk, tf, _td, trel in targets
+               for p, i in tf if not (marker.get("nup") == ident and
+                                      trel in marker.get("started", []) and
+                                      done_already(os.path.join(out, trel), p, i)))
     room = free_room(out)
     if left + ROOM_MARGIN > room:
         raise Error("no_room", "it needs %s in %s, %s is free" % (gib(left), out, gib(room)))
     os.makedirs(out, exist_ok=True)
-    if not mine:
-        marker = {"nup": ident, "started": sorted(set(marker.get("started", [])) | {rel})
-                  if marker.get("nup") == ident else [rel], "done": marker.get("done", [])
-                  if marker.get("nup") == ident else []}
-        save_marker(out, marker)
-    say("%s, %s: %d files, %s -> %s" % (os.path.basename(nup.path), what(k), len(files),
-                                        gib(total), folder))
-    for parts in dirs:
-        d = os.path.join(folder, *(x.decode("utf-8", "surrogateescape") for x in parts))
-        if os.path.lexists(d) and not os.path.isdir(d):
-            raise Error("exists", "%s is there and is no folder" % d)
-        os.makedirs(d, exist_ok=True)
+    started_prev = marker.get("started", []) if marker.get("nup") == ident else []
+    done_prev = marker.get("done", []) if marker.get("nup") == ident else []
+    marker = {"nup": ident, "started": sorted(set(started_prev) | set(all_rels)), "done": done_prev}
+    save_marker(out, marker)
+
     done, last, written = 0, 0.0, 0
 
     def tick(n):
@@ -574,38 +615,52 @@ def extract(nup, out, version=None, title_id=None, only=None):
             say("progress %d %d" % (done + n, total))
             last = now
 
-    for parts, i in files:
-        size = nup.files[i][1]
-        path = os.path.join(folder, *(x.decode("utf-8", "surrogateescape") for x in parts))
-        if not (mine and done_already(parts, i)):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            if os.path.isdir(path) and not os.path.islink(path):
-                raise Error("exists", "%s is a folder" % path)
-            try:
-                with open(path + PART, "wb") as f:
-                    nup.copy(i, f, tick)
-            except BaseException:
+    extracted_addons = []
+    for tk, tfiles, tdirs, trel in targets:
+        tfolder = os.path.join(out, trel)
+        say("%s, %s: %d files, %s -> %s" % (
+            os.path.basename(nup.path), what(tk), len(tfiles),
+            gib(sum(nup.files[i][1] for _p, i in tfiles)), tfolder))
+        for parts in tdirs:
+            d = os.path.join(tfolder, *(x.decode("utf-8", "surrogateescape") for x in parts))
+            if os.path.lexists(d) and not os.path.isdir(d):
+                raise Error("exists", "%s is there and is no folder" % d)
+            os.makedirs(d, exist_ok=True)
+        was_mine = trel in started_prev
+        for parts, i in tfiles:
+            size = nup.files[i][1]
+            path = os.path.join(tfolder, *(x.decode("utf-8", "surrogateescape") for x in parts))
+            if not (was_mine and done_already(tfolder, parts, i)):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if os.path.isdir(path) and not os.path.islink(path):
+                    raise Error("exists", "%s is a folder" % path)
                 try:
-                    os.remove(path + PART)
-                except OSError:
-                    pass
-                raise
-            os.replace(path + PART, path)
-            # The NUP's date: the same file written again looks the same
-            # (a pack's record of its dump compares dates).
-            os.utime(path, ns=(when, when))
-            written += 1
-        done += size
-        tick(0)
-    for d in set(rel + "/" + p[0].decode() for p, _i in files):
-        if d not in marker["done"]:
-            marker["done"].append(d)
+                    with open(path + PART, "wb") as f:
+                        nup.copy(i, f, tick)
+                except BaseException:
+                    try:
+                        os.remove(path + PART)
+                    except OSError:
+                        pass
+                    raise
+                os.replace(path + PART, path)
+                os.utime(path, ns=(when, when))
+                written += 1
+            done += size
+            tick(0)
+        for d in set(trel + "/" + p[0].decode() for p, _i in tfiles):
+            if d not in marker["done"]:
+                marker["done"].append(d)
+        if tk.kind == ADDON:
+            extracted_addons.append("%016x" % tk.title_id)
     marker["done"].sort()
     save_marker(out, marker)
+    total_files = sum(len(tf) for _tk, tf, _td, _tr in targets)
     say("progress %d %d" % (total, total))
-    say("wrote %d of %d files, %s in all" % (written, len(files), gib(total)))
+    say("wrote %d of %d files, %s in all" % (written, total_files, gib(total)))
     return {"folder": folder, "exefs": os.path.join(folder, "exefs"), "kind": KINDS[k.kind],
-            "version": k.version, "files": len(files), "written": written, "bytes": total}
+            "version": k.version, "files": total_files, "written": written, "bytes": total,
+            "addons": extracted_addons}
 
 
 def info(nup):
@@ -633,7 +688,7 @@ def main(argv=None):
     a.add_argument("out")
     a.add_argument("--version", type=int, help="the update's version number; 0: the base game")
     a.add_argument("--title-id", help="the program's ID (16 hex digits)")
-    a.add_argument("--only", choices=("exefs", "romfs"))
+    a.add_argument("--only", choices=("exefs", "romfs", "aoc"))
     a.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     try:

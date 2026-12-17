@@ -84,8 +84,11 @@ uint32_t o2n_romfs_io_read_file(uint32_t entry, uint64_t off, uint64_t addr, uin
 /* One IFile::Read of size bytes at off into addr. *got is the byte count. */
 uint32_t o2n_romfs_file_read(const O2nRomfsHandle *h, uint64_t off, uint64_t addr, uint64_t size,
                              uint64_t *got);
-/* The O2nIpcRomStorage read: [off, off + size) of the image into addr. */
+/* The O2nIpcRomStorage read: [off, off + size) of slot's image (0: base RomFS,
+   1..: add-on content) into addr. */
 uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size);
+uint32_t o2n_romfs_io_read_slot(uint32_t slot, uint64_t off, uint64_t addr, uint64_t size);
+void o2n_romfs_io_set_slot(uint32_t slot, const O2nRomfsImage *img, const O2nRomfsHandle *handles);
 /* Reads served so far and their bytes (successful reads only). Any thread. */
 void o2n_romfs_io_stats(uint64_t *reads, uint64_t *bytes);
 /* Files the game has read from so far, of how many. Any thread. */
@@ -108,6 +111,10 @@ void o2n_romfs_io_log_recent(uint64_t lo, uint64_t hi, uint32_t max, uint32_t la
    image, each logged (game.ini romfs_hide). Returns whether the RomFS is
    served; logs why not. */
 bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide);
+/* Scans `aoc_dir` (games/<folder>/aoc) for matching 16-hex add-on content
+   folders ((id & ~0xFFF) == program_id + 0x1000) with romfs/ and serves them
+   on aoc:u and fsp-srv 202. */
+bool o2n_aoc_start(const char *aoc_dir, uint64_t program_id);
 /* After o2n_romfs_start: serves the overlay pack at path (o2n/romfs.h) if
    it is there; each range is checked against the file's size and original
    bytes and left out with a log line when they differ. */
