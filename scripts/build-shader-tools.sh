@@ -52,21 +52,20 @@ if [ "$(uname -s)" = Darwin ]; then
     export MACOSX_DEPLOYMENT_TARGET=13.0
 fi
 
-sha256_of() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$@"
-    else
-        shasum -a 256 "$@"
-    fi
-}
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA256=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+    SHA256=(shasum -a 256)
+else
+    fail "sha256sum or shasum is required"
+fi
 
 # A hash of the files a part is built from.
 stamp_of() {
     { echo "$UAM_COMMIT"; find "$@" -type f -not -path '*/bin/*' -not -path '*/obj/*' \
-          -not -name '*.pyc' -print0 | sort -z | xargs -0 shasum_wrap | sed "s|$ROOT/||"; } |
-        sha256_of | cut -c1-16
+          -not -name '*.pyc' -print0 | sort -z | xargs -0 "${SHA256[@]}" | sed "s|$ROOT/||"; } |
+        "${SHA256[@]}" | cut -c1-16
 }
-shasum_wrap() { sha256_of "$@"; }
 stale() { # <output> <stamp file> <stamp>
     [ "$FORCE" = 1 ] || [ ! -e "$1" ] || [ "$(cat "$2" 2>/dev/null)" != "$3" ]
 }
