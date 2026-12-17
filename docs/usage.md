@@ -206,7 +206,7 @@ The other direction, also by hand:
 
 ## Settings app
 
-Start **Ounce2NX** from the homebrew menu. It lists the games; each has
+Start **PKP2NX** from the homebrew menu. It lists the games; each has
 **Graphics**, **Game options**, **Extras**, **Troubleshooting** and
 **Details**. A change applies at the game's next start. It does not start
 games: each game starts from the home screen.
