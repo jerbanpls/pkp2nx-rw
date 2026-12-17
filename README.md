@@ -9,6 +9,11 @@ Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
 multi-version support, Switch 1 Link Play (`ldn_mitm`), mod hooks, dated
 event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 
+## Start Here
+
+New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
+**[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**.
+
 ## Games (work in progress)
 
 - Pokopia
@@ -86,12 +91,13 @@ in [docs/usage.md](docs/usage.md).
 
 ## Documentation
 
+- [docs/setup-guide.md](docs/setup-guide.md): step-by-step beginner guide, tested CFW stack, and what is/isn't needed
+- [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/gui.md](docs/gui.md): the desktop app
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
 - [docs/faq.md](docs/faq.md): questions and answers
-- [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/licences.md](docs/licences.md): third-party licences
 
 ## Legal

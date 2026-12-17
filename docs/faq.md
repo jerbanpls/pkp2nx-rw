@@ -2,7 +2,7 @@
 
 ### How does it work?
 
-The game's own code runs directly on the Switch 1 CPU. Ounce2NX fills in
+The game's own code runs directly on the Switch 1 CPU. PKP2NX fills in
 what the Switch 1 is missing: a few newer CPU instructions, some system
 calls and services, and the graphics.
 
@@ -35,19 +35,19 @@ console.
 
 ### The game shows the wrong icon or name on the home screen.
 
-The home screen caches them, even across a reinstall. Open the **Ounce2NX**
-app from the homebrew menu, go to **System**, **HOME menu icons**, press
-**Check icons**, empty the cache and restart the console.
+The home screen caches them, even across a reinstall. Open **PKP2NX**
+from the homebrew menu, press `R` to open **System**, go to **HOME menu icons**,
+press **Check icons**, empty the cache and restart the console.
 
 ### Does it run docked?
 
 It is untested. The runtime always draws 1280x720; docked, the console
 scales that to the TV.
 
-### What is the Ounce2NX app in the homebrew menu for?
+### What is the PKP2NX app in the homebrew menu for?
 
-It changes each game's settings. It does not start games: each game starts
-from the home screen as its own title.
+It changes each game's settings (`sdmc:/switch/ounce2nx/games/`). It does not
+start games: each game starts from the home screen as its own title.
 
 ### Does it run on Windows?
 
@@ -61,5 +61,5 @@ desktop app, or `sdftp.py pull-logs`). Share `last.log`, never game files.
 
 ### Does it support piracy?
 
-No. Use only dumps of games you own, on a console you own. Ounce2NX ships no
-keys, no game files and no download links.
+No. Use only dumps of games you own, on a console you own. PKP2NX ships no
+keys, no certificates, no game files and no download links.
