@@ -107,6 +107,9 @@ typedef struct {
     uint32_t streak; /* consecutive failures of this command, 0 after a success */
     /* Library applet log: a storage access's offset and its first buffer. */
     uint64_t buf_off, buf_addr, buf_size;
+    /* Local wireless log: the largest buffer a GetNetworkInfo / Scan request
+       names (the network info the reply fills). */
+    uint64_t ldn_out, ldn_out_size;
     /* Scratch memory the request names in place of a game buffer (an album
        picture made smaller), freed by o2n_ipc_end. */
     void *scratch;
@@ -114,6 +117,15 @@ typedef struct {
 
 
 void o2n_ipc_reset(void);
+/* The console's firmware, hosversionGet's value (boot.c, at start). */
+void o2n_ipc_set_hos(uint32_t hos);
+/* Transfer memory (handle, size) the runtime registers the game's socket
+   client with (Switch 1 bsd RegisterClient), made at boot. */
+void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size);
+/* Cloud Islands: the home server's CA (DER), kept by the caller. ssl:s
+   GetCertificateBufSize / GetCertificates answer with it alone. */
+#define O2N_CLOUD_CA_PATH "sdmc:/switch/ounce2nx/cloud_ca.der"
+void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size);
 void o2n_ipc_name_handle(uint32_t handle, const char *name);
 void o2n_ipc_forget(uint32_t handle);
 /* Removes every recorded session (the game's sm:, services and sub-sessions)
@@ -154,16 +166,24 @@ bool o2n_ipc_fs_enter(void);
 void o2n_ipc_fs_leave(uint32_t waited_us);
 void o2n_ipc_fs_stats(uint64_t *sent, uint64_t *waited, uint32_t *longest_us);
 
-/* The RomFS image the runtime serves for fsp-srv command 200 (romfs_io.c).
-   read copies size bytes at offset (both within size) to addr, a buffer of
-   the game, and returns 0 or a result. Runs on game threads. */
+/* The RomFS image the runtime serves for fsp-srv command 200 and AOC command
+   202 (romfs_io.c). read copies size bytes at offset (both within size) to
+   addr, a buffer of the game, and returns 0 or a result. Runs on game
+   threads. */
+#define O2N_IPC_AOC_MAX 16
 typedef struct {
     uint64_t size;
-    uint32_t (*read)(uint64_t offset, uint64_t addr, uint64_t size);
+    uint32_t (*read)(uint32_t slot, uint64_t offset, uint64_t addr, uint64_t size);
+    uint32_t slot;
 } O2nIpcRomStorage;
 
 /* Before game entry. NULL (the default): command 200 goes to the service. */
 void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs);
+void o2n_ipc_set_aoc_info(uint64_t app_id, uint64_t base_id);
+void o2n_ipc_add_aoc(uint64_t data_id, const O2nIpcRomStorage *rs);
+/* How local replies get a kernel event to hand the game (boot.c): a new
+   one per call, signaled or not; 0 if none could be made. */
+void o2n_ipc_set_event_maker(uint32_t (*make)(bool signaled));
 
 /* ldr:ro, answered by the runtime (src/runtime/ro.c). The game's session is
    a real one (sm GetServiceHandle("ldr:ro")), so its lifetime is the
@@ -191,6 +211,14 @@ void o2n_ipc_set_ro(O2nIpcFn serve, O2nIpcRunFn run, uint32_t timeout_ms);
    console's answer (game.ini language). NULL or "": the console's answer.
    The console's answer is logged once either way. */
 void o2n_ipc_set_language(const char *code);
+/* Rumble gain in percent (100 = as the game sends it; O2nGameInfo
+   vibration_gain): hid 201 / 206 amplitudes are scaled before the send. */
+void o2n_ipc_set_vibration_gain(uint32_t percent);
+/* The title's LocalCommunicationId (O2nGameInfo local_comm_id; 0: none).
+   A local wireless Scan filter or CreateNetwork config that asks for the
+   default ID (all ones) gets this one written in before the send, so the
+   host and the searching console use the same ID on every firmware. */
+void o2n_ipc_set_local_comm_id(uint64_t id);
 
 /* The check that game memory may be read (the gate's o2n_gate_readable),
    for the argument bytes in the library applet log. NULL, the default and
@@ -236,6 +264,7 @@ void o2n_ipc_set_focus_hook(void (*fn)(int focus));
 
 /* fs results (module 2) the RomFS storage answers with. */
 #define O2N_FS_RC(desc) (2u | ((uint32_t)(desc) << 9))
+#define O2N_FS_RC_TARGET_NOT_FOUND O2N_FS_RC(1002)
 #define O2N_FS_RC_OUT_OF_RANGE O2N_FS_RC(3005)
 #define O2N_FS_RC_INVALID_OFFSET O2N_FS_RC(6061)
 #define O2N_FS_RC_NULLPTR_ARGUMENT O2N_FS_RC(6063)

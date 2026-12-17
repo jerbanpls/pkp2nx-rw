@@ -67,7 +67,7 @@ int main(int argc, char* argv[])
         brls::Logger::error("borealis did not start");
         return EXIT_FAILURE;
     }
-    brls::Application::createWindow("Ounce2NX settings");
+    brls::Application::createWindow("PKP2NX");
 #ifdef __SWITCH__
     useStandardFont();
 #endif

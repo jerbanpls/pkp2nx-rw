@@ -102,7 +102,7 @@ class Shell : public brls::Box
         logo->setHeight(28);
         logo->setCornerRadius(6);
         brand->addView(logo);
-        auto name = text("Ounce2NX", 15, color::text(), Face::SemiBold);
+        auto name = text("PKP2NX", 15, color::text(), Face::SemiBold);
         name->setMarginLeft(gap::m - 2);
         brand->addView(name);
         side->addView(brand);

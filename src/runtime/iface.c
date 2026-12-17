@@ -114,11 +114,62 @@ static const uint16_t gfx_cmds[] = {10, 1000, 1010, 1020, 1030, 1040, 1050};
    answers a command it does not know with an error. 200
    OpenDataStorageByCurrentProcess returns the title's RomFS, which the
    installed NSP does not carry (fs answers 2-1001, partition not found).
-   The runtime serves the dump's RomFS instead. */
-static const uint16_t fs_rt[] = {200};
-static const Child fs_child[] = {{200, O2N_IF_FS_ROM_STORAGE}};
+   The runtime serves the dump's RomFS instead. 202 OpenDataStorageByDataId
+   serves an add-on content (DLC) RomFS the runtime holds (romfs_boot.c). */
+static const uint16_t fs_rt[] = {200, 202};
+static const Child fs_child[] = {{200, O2N_IF_FS_ROM_STORAGE}, {202, O2N_IF_FS_ROM_STORAGE}};
 /* IStorage: 0 Read, 1 Write, 2 Flush, 3 SetSize, 4 GetSize, 5 OperateRange. */
 static const uint16_t storage_cmds[] = {0, 1, 2, 3, 4, 5};
+
+/* ldn:u (local wireless). IUserServiceCreator 0 CreateUserLocalCommunicationService.
+   IUserLocalCommunicationService, Switch 1 commands: 0 GetState, 1
+   GetNetworkInfo, 2 GetIpv4Address, 3 GetDisconnectReason, 4 GetSecurityParameter,
+   5 GetNetworkConfig, 100 AttachStateChangeEvent, 101 GetNetworkInfoLatestUpdate,
+   102 Scan, 103 ScanPrivate, 104 SetWirelessControllerRestriction, 200
+   OpenAccessPoint, 201 CloseAccessPoint, 202 CreateNetwork, 203
+   CreateNetworkPrivate, 204 DestroyNetwork, 205 Reject, 206
+   SetAdvertiseData, 207 SetStationAcceptPolicy, 208 AddAcceptFilterEntry,
+   209 ClearAcceptFilter, 300 OpenStation, 301 CloseStation, 302 Connect, 303
+   ConnectPrivate, 304 Disconnect, 400 Finalize, 401 Initialize, 402
+   Initialize2. Switch 2: 106 SetProtocol (the Switch 2 SDK's nn::ldn::Initialize
+   sends it after 402 and gives up if it fails; firmware 20.5 refuses it with
+   2203-0029, 22.5 accepts it). ipc.c answers 106 with success on every
+   firmware, so both consoles of a session keep the default protocol. */
+static const uint16_t ldn_creator_s1[] = {0};
+static const Child ldn_creator_child[] = {{0, O2N_IF_LDN_USER}};
+static const uint16_t ldn_user_s1[] = {0,   1,   2,   3,   4,   5,   100, 101, 102, 103, 104,
+                                       200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 300,
+                                       301, 302, 303, 304, 400, 401, 402};
+static const uint16_t ldn_user_s2[] = {106};
+
+/* acc:u0 (Cloud Islands, ipc.c acc_fix). IAccountServiceForApplication: 0
+   GetUserCount, 1 GetUserExistence, 2 ListAllUsers, 3 ListOpenUsers, 4
+   GetLastOpenedUser, 5 GetProfile, 50 IsUserRegistrationRequestPermitted, 51
+   TrySelectUserWithoutInteraction, 100/140/160 initialize / ListQualifiedUsers /
+   store, 101 GetBaasAccountManagerForApplication, 102 AuthenticateApplicationAsync,
+   110/111 save data thumbnails, 120 CreateGuestLoginRequest, 130/131 open users,
+   150 IsUserAccountSwitchLocked. IManagerForApplication: 0 CheckAvailability, 1
+   GetAccountId, 2 EnsureIdTokenCacheAsync, 3 LoadIdTokenCache (Switch 2 also 4, which
+   is left unclassified so it is sent and ipc.c rewrites the reply), 130
+   GetNintendoAccountUserResourceCacheForApplication, 150 CreateAuthorizationRequest,
+   160 StoreOpenContext, 170 LoadNetworkServiceLicenseKindAsync. IAsyncContext: 0
+   GetSystemEvent, 1 Cancel, 2 HasDone, 3 GetResult; the licence one adds 100
+   GetNetworkServiceLicenseKind. */
+static const uint16_t acc_root_s1[] = {0, 1, 2, 3, 4, 5, 50, 51, 100, 101, 102, 103, 110,
+                                       111, 120, 130, 131, 140, 141, 150, 160};
+static const Child acc_root_child[] = {{101, O2N_IF_ACC_MANAGER}};
+static const uint16_t acc_mgr_s1[] = {0, 1, 2, 3, 130, 150, 160, 170};
+static const Child acc_mgr_child[] = {{2, O2N_IF_ACC_ASYNC}, {170, O2N_IF_ACC_LICENSE_ASYNC}};
+static const uint16_t acc_async_s1[] = {0, 1, 2, 3};
+static const uint16_t acc_lic_s1[] = {0, 1, 2, 3, 100};
+/* ssl:s (Cloud Islands, ipc.c ssl_fix). ISslService: 0 CreateContext, 1
+   GetContextCount, 2 GetCertificates, 3 GetCertificateBufSize, 4 DebugIoctl, 5
+   SetInterfaceVersion, 6 FlushSessionCache, 7 SetDebugOption, 8 GetDebugOption,
+   9 ClearTls12FallbackFlag, 100 CreateContextForSystem, 101 SetThreadCoreMask, 102
+   GetThreadCoreMask, 103 VerifySignature. ISslContext 2 CreateConnection. */
+static const uint16_t ssl_root_s1[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 101, 102, 103};
+static const Child ssl_root_child[] = {{0, O2N_IF_SSL_CONTEXT}, {100, O2N_IF_SSL_CONTEXT}};
+static const Child ssl_ctx_child[] = {{2, O2N_IF_SSL_CONNECTION}};
 
 static const Iface k_ifaces[O2N_IF_COUNT] = {
     [O2N_IF_NONE] = {"?", false, NOLIST, NOLIST, NOLIST},
@@ -149,6 +200,20 @@ static const Iface k_ifaces[O2N_IF_COUNT] = {
                            LIST(am_storage_child)},
     [O2N_IF_AM_STORAGE_ACCESSOR] = {"IStorageAccessor", false, LIST(am_storage_acc_s1), NOLIST,
                                     NOLIST},
+    [O2N_IF_LDN_CREATOR] = {"IUserServiceCreator", false, LIST(ldn_creator_s1), NOLIST,
+                            LIST(ldn_creator_child)},
+    [O2N_IF_LDN_USER] = {"IUserLocalCommunicationService", false, LIST(ldn_user_s1),
+                         LIST(ldn_user_s2), NOLIST},
+    [O2N_IF_ACC_ROOT] = {"IAccountServiceForApplication", false, LIST(acc_root_s1), NOLIST,
+                         LIST(acc_root_child)},
+    [O2N_IF_ACC_MANAGER] = {"IManagerForApplication", false, LIST(acc_mgr_s1), NOLIST,
+                            LIST(acc_mgr_child)},
+    [O2N_IF_ACC_ASYNC] = {"IAsyncContext", false, LIST(acc_async_s1), NOLIST, NOLIST},
+    [O2N_IF_ACC_LICENSE_ASYNC] = {"IAsyncNetworkServiceLicenseKindContext", false,
+                                  LIST(acc_lic_s1), NOLIST, NOLIST},
+    [O2N_IF_SSL_ROOT] = {"ISslService", false, LIST(ssl_root_s1), NOLIST, LIST(ssl_root_child)},
+    [O2N_IF_SSL_CONTEXT] = {"ISslContext", false, NOLIST, NOLIST, LIST(ssl_ctx_child)},
+    [O2N_IF_SSL_CONNECTION] = {"ISslConnection", false, NOLIST, NOLIST, NOLIST},
 };
 
 static const Iface *get(O2nIface k)
@@ -206,6 +271,15 @@ O2nIface o2n_iface_root(const char *service)
     }
     if (o2n_strcmp(service, "fsp-srv") == 0) {
         return O2N_IF_FS_PROXY;
+    }
+    if (o2n_strcmp(service, "ldn:u") == 0) {
+        return O2N_IF_LDN_CREATOR;
+    }
+    if (o2n_strcmp(service, "acc:u0") == 0) {
+        return O2N_IF_ACC_ROOT;
+    }
+    if (o2n_strcmp(service, "ssl:s") == 0) {
+        return O2N_IF_SSL_ROOT;
     }
     return O2N_IF_NONE;
 }

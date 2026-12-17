@@ -284,6 +284,24 @@ static bool host_hook(uint32_t off, uint32_t word, O2nModHandler fn, void *user,
     return true;
 }
 
+static char g_cloud_host[64];
+static uint16_t g_cloud_time_port = 8080;
+
+void o2n_mods_set_cloud(const char *host, uint16_t port)
+{
+    if (host && host[0]) {
+        size_t n = strlen(host);
+        if (n >= sizeof(g_cloud_host)) {
+            n = sizeof(g_cloud_host) - 1;
+        }
+        memcpy(g_cloud_host, host, n);
+        g_cloud_host[n] = 0;
+    } else {
+        g_cloud_host[0] = 0;
+    }
+    g_cloud_time_port = port ? port : 8080;
+}
+
 int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr, const uint8_t *build_id,
                   const char *game_dir, O2nRewriteTarget *t)
 {
@@ -309,6 +327,8 @@ int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr, const uin
         .set_clock_offset = o2n_s2_set_clock_offset,
         .console_time = o2n_s2_console_now,
         .sdk_symbol = o2n_boot_sdk_symbol,
+        .cloud_host = g_cloud_host,
+        .cloud_time_port = g_cloud_time_port,
     };
     O2N_INFO("mods: install begins");
     o2n_logfile_pump();

@@ -114,7 +114,7 @@ int main(int argc, char **argv)
                  "No folder in %s has a %s with that title_id.\n"
                  "Upload the game with: scripts/sdftp.py push-game <profile>",
                  (unsigned long)pid, O2N_GAMES_DIR, O2N_GAME_INFO_NAME);
-        message_screen("Ounce2NX " O2N_VERSION, text);
+        message_screen("PKP2NX " O2N_VERSION, text);
         return 0;
     }
 
@@ -130,7 +130,7 @@ int main(int argc, char **argv)
     int rc = o2n_boot(&cfg, &gi, folder, &hooks, err, sizeof(err));
     /* o2n_boot returns only when the game was not entered. */
     char title[200], text[400];
-    snprintf(title, sizeof(title), "%s - Ounce2NX %s", gi.name[0] ? gi.name : folder,
+    snprintf(title, sizeof(title), "%s - PKP2NX %s", gi.name[0] ? gi.name : folder,
              O2N_VERSION);
     if (rc != 0) {
         snprintf(text, sizeof(text), "The game could not start:\n%s", err);

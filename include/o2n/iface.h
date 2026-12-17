@@ -49,6 +49,15 @@ typedef enum {
     O2N_IF_AM_LA_ACCESSOR,    /* ILibraryAppletAccessor */
     O2N_IF_AM_STORAGE,        /* am IStorage: library applet arguments and results */
     O2N_IF_AM_STORAGE_ACCESSOR, /* am IStorageAccessor */
+    O2N_IF_LDN_CREATOR,       /* ldn:u root: IUserServiceCreator */
+    O2N_IF_LDN_USER,          /* IUserLocalCommunicationService (local wireless) */
+    O2N_IF_ACC_ROOT,          /* acc:u0 root: IAccountServiceForApplication */
+    O2N_IF_ACC_MANAGER,       /* IManagerForApplication (the network service account) */
+    O2N_IF_ACC_ASYNC,         /* IAsyncContext of EnsureIdTokenCacheAsync */
+    O2N_IF_ACC_LICENSE_ASYNC, /* IAsyncNetworkServiceLicenseKindContext */
+    O2N_IF_SSL_ROOT,          /* ssl:s root: ISslService */
+    O2N_IF_SSL_CONTEXT,       /* ISslContext */
+    O2N_IF_SSL_CONNECTION,    /* ISslConnection */
     O2N_IF_COUNT
 } O2nIface;
 

@@ -105,6 +105,9 @@ typedef struct O2nModHost {
     /* The runtime address of one of the game's SDK functions by its mangled name (e.g. "_ZN2nn6socket4CloseEi"), 0 if
        the game has none. Function symbols only. Any thread, after the mods are installed. */
     uint64_t (*sdk_symbol)(const char *name);
+    /* Optional self-hosted Cloud Islands time host/port from settings.ini (empty string = off). */
+    const char *cloud_host;
+    uint16_t cloud_time_port;
 } O2nModHost;
 
 /* boot.c: backs O2nModHost.sdk_symbol. */
@@ -123,6 +126,7 @@ const char *o2n_mod_unmovable(uint32_t insn);
 bool o2n_mod_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr, uint32_t index,
                     uint64_t target, uint32_t veneer[O2N_MOD_VENEER_WORDS], uint32_t *at_insn);
 /* Installs every hook the mod folder asks for (boot.c, after the probes). */
+void o2n_mods_set_cloud(const char *host, uint16_t port);
 int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr, const uint8_t *build_id,
                   const char *game_dir, O2nRewriteTarget *t);
 /* Starts the background thread (o2n_mods_background); boot.c, after

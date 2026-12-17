@@ -49,7 +49,7 @@ int main(int argc, char* argv[])
         brls::Logger::error("borealis did not start");
         return EXIT_FAILURE;
     }
-    brls::Application::createWindow("Ounce2NX");
+    brls::Application::createWindow("PKP2NX");
     o2n::ui::applyStyle();
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
     o2n::desk::install();

@@ -44,6 +44,10 @@ void o2n_config_defaults(O2nConfig *cfg)
     cfg->version = O2N_CONFIG_VERSION;
     cfg->log_level = O2N_LOG_OFF;
     cfg->docked_output = 720;
+    cfg->online_events = false;
+    cfg->online_events_set = false;
+    cfg->cloud_host[0] = 0;
+    cfg->cloud_time_port = 8080;
     cfg->render_w = O2N_OUTPUT_WIDTH;
     cfg->render_h = O2N_OUTPUT_HEIGHT;
     cfg->dynamic = true;
@@ -138,6 +142,10 @@ void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi)
         cfg->fourth_core_set = true;
         cfg->fourth_core = gi->fourth_core;
     }
+    if (!cfg->online_events_set) {
+        cfg->online_events_set = true;
+        cfg->online_events = gi->online_events;
+    }
     if (!cfg->render_set) {
         cfg->render_set = true;
         if (gi->render_w) {
@@ -183,6 +191,24 @@ static bool parse_u64(const char *v, uint64_t *out)
         return false;
     }
     *out = x;
+    return true;
+}
+
+/* YYYY-MM-DD (a real day, years 2000 to 2099) as yyyymmdd into *out. */
+bool o2n_parse_date(const char *v, uint32_t *out)
+{
+    unsigned y, m, d;
+    char end;
+    if (!v || sscanf(v, "%4u-%2u-%2u%c", &y, &m, &d, &end) != 3 || strlen(v) != 10 ||
+        y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1) {
+        return false;
+    }
+    static const unsigned k_days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    unsigned dm = k_days[m - 1] + (m == 2 && y % 4 == 0 ? 1 : 0);
+    if (d > dm) {
+        return false;
+    }
+    *out = y * 10000 + m * 100 + d;
     return true;
 }
 
@@ -592,6 +618,21 @@ bool o2n_config_load(O2nConfig *cfg, const char *path)
         } else if (strcmp(key, "fourth_core") == 0 && (i = lookup(val, k_fourth_core, 3)) >= 0) {
             cfg->fourth_core = (uint32_t)i;
             cfg->fourth_core_set = true;
+        } else if (strcmp(key, "online_events") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
+            cfg->online_events = i == 1;
+            cfg->online_events_set = true;
+        } else if (strcmp(key, "clock_date") == 0 &&
+                   (strcmp(val, "real") == 0 || o2n_parse_date(val, &u32))) {
+            cfg->clock_date = strcmp(val, "real") == 0 ? 0 : u32;
+        } else if (strcmp(key, "cloud_host") == 0) {
+            size_t n = strlen(val);
+            if (n < sizeof(cfg->cloud_host)) {
+                memcpy(cfg->cloud_host, val, n + 1);
+            }
+        } else if (strcmp(key, "cloud_time_port") == 0) {
+            if (parse_u64(val, &u) && u >= 1 && u <= 65535) {
+                cfg->cloud_time_port = (uint16_t)u;
+            }
         } else if (strcmp(key, "upscaling") == 0) {
             /* none, or the value part of an upscale group member's name. */
             size_t n = strlen(val);
@@ -682,6 +723,19 @@ bool o2n_config_save(const O2nConfig *cfg, const char *path)
     }
     fprintf(f, "ram_compression = %s\n", k_onoff[cfg->ram_compression ? 1 : 0]);
     fprintf(f, "fourth_core = %s\n", k_fourth_core[cfg->fourth_core < 3 ? cfg->fourth_core : 0]);
+    fprintf(f, "online_events = %s\n", k_onoff[cfg->online_events ? 1 : 0]);
+    if (cfg->cloud_host[0]) {
+        fprintf(f, "cloud_host = %s\n", cfg->cloud_host);
+        if (cfg->cloud_time_port && cfg->cloud_time_port != 8080) {
+            fprintf(f, "cloud_time_port = %u\n", (unsigned)cfg->cloud_time_port);
+        }
+    }
+    if (cfg->clock_date) {
+        fprintf(f, "clock_date = %04u-%02u-%02u\n", cfg->clock_date / 10000,
+                cfg->clock_date / 100 % 100, cfg->clock_date % 100);
+    } else {
+        fprintf(f, "clock_date = real\n");
+    }
     if (cfg->docked_output == 1080) {
         /* Not in the settings app: written only when set by hand. */
         fprintf(f, "docked_output = 1080\n");
@@ -1378,6 +1432,53 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
                 gi->marks = (uint32_t)i2;
             } else if (!gi->marks_bad_line) {
                 gi->marks_bad_line = lineno;
+            }
+        } else if (strcmp(key, "online_events") == 0) {
+            int on = lookup(val, k_onoff, 2);
+            gi->online_events = on == 1;
+            if (on < 0 && !gi->events_bad_line) {
+                gi->events_bad_line = lineno;
+            }
+        } else if (strcmp(key, "event") == 0) {
+            /* <start> <end> <label> */
+            uint32_t a = 0, b = 0;
+            char sa[16] = "", sb[16] = "";
+            const char *lab = val;
+            for (int part = 0; part < 2; part++) {
+                while (*lab == ' ' || *lab == '\t') {
+                    lab++;
+                }
+                size_t n = 0;
+                char *dst = part ? sb : sa;
+                while (lab[n] && lab[n] != ' ' && lab[n] != '\t' && n < 15) {
+                    dst[n] = lab[n];
+                    n++;
+                }
+                dst[n] = 0;
+                lab += n;
+            }
+            while (*lab == ' ' || *lab == '\t') {
+                lab++;
+            }
+            if (gi->event_count < O2N_EVENT_MAX && o2n_parse_date(sa, &a) &&
+                o2n_parse_date(sb, &b) && a <= b && *lab && strlen(lab) < O2N_EVENT_LABEL_MAX) {
+                uint32_t k = gi->event_count++;
+                gi->event_start[k] = a;
+                gi->event_end[k] = b;
+                snprintf(gi->event_label[k], sizeof(gi->event_label[k]), "%s", lab);
+            } else if (!gi->events_bad_line) {
+                gi->events_bad_line = lineno;
+            }
+        } else if (strcmp(key, "vibration_gain") == 0) {
+            uint64_t g = 0;
+            if (parse_u64(val, &g) && g >= 10 && g <= 1000) {
+                gi->vibration_gain = (uint32_t)g;
+            }
+        } else if (strcmp(key, "local_comm_id") == 0) {
+            char *end = NULL;
+            unsigned long long id = strtoull(val, &end, 16);
+            if (end && end != val && !*end) {
+                gi->local_comm_id = (uint64_t)id;
             }
         } else if (strcmp(key, "fourth_core") == 0) {
             int i2 = lookup(val, k_fourth_core, 3);

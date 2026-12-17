@@ -219,7 +219,7 @@ class AboutTab : public Page
     AboutTab()
     {
         auto c = card();
-        c->addView(text("Ounce2NX " O2N_UI_VERSION, 28));
+        c->addView(text("PKP2NX " O2N_UI_VERSION, 28));
         auto n = note("Runs Switch 2 games on a Switch 1. Start games from the HOME menu; this "
                       "app only changes settings",
                       18);
@@ -234,7 +234,7 @@ class AboutTab : public Page
         content->addView(f);
         content->addView(section("Open source"));
         auto l = card();
-        l->addView(note("Ounce2NX: MIT\nborealis: Apache 2.0, with nanovg (zlib), yoga (MIT), "
+        l->addView(note("PKP2NX, based on Ounce2NX: MIT\nborealis: Apache 2.0, with nanovg (zlib), yoga (MIT), "
                         "fmt (MIT), tinyxml2 (zlib), tweeny (MIT) and libpulsar (MIT)\n"
                         "Material icons: Apache 2.0\nlibnx: ISC\ndeko3d: zlib\nThe full "
                         "licence texts are in this app's romfs, in the folder licenses.",
@@ -308,7 +308,7 @@ brls::Activity* mainActivity()
     auto tabs = new brls::TabFrame();
     g_tabs = tabs;
     fillTabs(tabs);
-    tabs->getAppletFrameItem()->title = "Ounce2NX";
+    tabs->getAppletFrameItem()->title = "PKP2NX";
     tabs->getAppletFrameItem()->setIconFromRes("img/o2n_icon.png");
     auto frame = new brls::AppletFrame(tabs);
     return new brls::Activity(frame);

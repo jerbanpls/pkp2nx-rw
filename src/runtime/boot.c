@@ -24,6 +24,7 @@
 #include "o2n/gamelog.h"
 #include "o2n/gfx.h"
 #include "o2n/hook.h"
+#include "o2n/modhook.h"
 #include "o2n/zerofill.h"
 #include "o2n/ipc.h"
 #include "o2n/layout.h"
@@ -110,6 +111,7 @@ typedef struct {
 } Boot;
 
 static Boot g_b;
+static char g_mod_game_dir[O2N_PATH_MAX + 32]; /* games/<folder>, for the mod folder (o2n/modhook.h) */
 /* The probe veneers' entries: game.ini's probes, then its present gate at
    g_gate_slot, its scene GPU time hook at g_load_slot and its frame steps
    hook at g_steps_slot (O2N_PROBE_SLOTS: none). */
@@ -119,6 +121,48 @@ static uint32_t g_steps_slot = O2N_PROBE_SLOTS;
 /* Runtime address of the SDK's vibration "Nx compatible" flag, 0 if none. */
 static uint64_t g_vib_flag;
 static O2nGameBoot g_game_boot;
+
+/* Every byte read of the flag at module offset g in the text [0, text):
+   adrp xN, <g's page>, then within 16 words (before a ret or b)
+   ldrb wT, [xN, #<g's low 12 bits>], becomes movz wT, #1. Returns how many. */
+static uint32_t o2n_vib_reads_to_one(uint8_t *img, uint64_t text, uint64_t g)
+{
+    uint32_t n = 0;
+    for (uint64_t i = 0; i + 4 <= text; i += 4) {
+        uint32_t a = o2n_rd32(img + i);
+        if ((a & 0x9F000000u) != 0x90000000u) {
+            continue;
+        }
+        int64_t imm = (int64_t)(((a >> 29) & 3) | (((a >> 5) & 0x7FFFF) << 2));
+        if (imm & (1LL << 20)) {
+            imm -= 1LL << 21;
+        }
+        if ((int64_t)(i & ~0xFFFull) + imm * 4096 != (int64_t)(g & ~0xFFFull)) {
+            continue;
+        }
+        uint32_t rn = a & 31, ra = 32; /* ra: add xA, xN, #<low 12 bits> (the flag's address) */
+        for (uint64_t j = i + 4; j < i + 4 + 16 * 4 && j + 4 <= text; j += 4) {
+            uint32_t w = o2n_rd32(img + j);
+            if (w == 0xD65F03C0u || (w & 0xFC000000u) == 0x14000000u) {
+                break;
+            }
+            if ((w & 0xFFC00000u) == 0x91000000u && ((w >> 5) & 31) == rn &&
+                ((w >> 10) & 0xFFF) == (g & 0xFFF)) {
+                ra = w & 31;
+                continue;
+            }
+            bool direct = (w & 0xFFC00000u) == 0x39400000u && ((w >> 5) & 31) == rn &&
+                          ((w >> 10) & 0xFFF) == (g & 0xFFF);
+            bool via_add = (w & 0xFFFFFC00u) == 0x39400000u && ((w >> 5) & 31) == ra; /* ldrb wT, [xA] */
+            if (direct || via_add) {
+                uint32_t mov = 0x52800020u | (w & 31); /* movz wT, #1 */
+                memcpy(img + j, &mov, 4);
+                n++;
+            }
+        }
+    }
+    return n;
+}
 
 static const char *const k_stop_names[] = {"none",       "exit",    "break",
                                            "crash",      "bad svc", "returned",
@@ -405,6 +449,26 @@ static uint64_t find_sym(const char *name, bool object)
         const uint8_t *img = (const uint8_t *)(uintptr_t)(g_b.src + ml->offset);
         uint64_t off = object ? o2n_hook_find_object(img, ml->size, &ml->hdr, name)
                               : o2n_hook_find(img, ml->size, &ml->hdr, name);
+        if (off) {
+            return g_b.dst + ml->offset + off;
+        }
+    }
+    return 0;
+}
+
+/* A function symbol of the game's SDK for the mods (O2nModHost.sdk_symbol): its runtime address or 0. Any thread, any time
+   after boot: once the code is mapped the symbol tables are read from the mapped image (the source copy is no longer
+   accessible then). */
+uint64_t o2n_boot_sdk_symbol(const char *name)
+{
+    if (!name) {
+        return 0;
+    }
+    for (uint32_t m = 0; m < g_b.lay.count; m++) {
+        const O2nModuleLayout *ml = &g_b.lay.mod[m];
+        uint64_t base = g_b.code_mapped ? g_b.dst : g_b.src;
+        const uint8_t *img = (const uint8_t *)(uintptr_t)(base + ml->offset);
+        uint64_t off = o2n_hook_find(img, ml->size, &ml->hdr, name);
         if (off) {
             return g_b.dst + ml->offset + off;
         }
@@ -762,9 +826,37 @@ static void log_heap_layout(uint64_t reserve)
 static void log_header(const O2nConfig *cfg, const char *game)
 {
     u32 hos = hosversionGet();
+    o2n_ipc_set_hos(hos);
+    {
+        /* The game's socket client (ipc.c bsd_register): 2 * page_up(0x8000 +
+           0x10000 + 0x2400 + 0xA500) = 0x4A000 bytes, given to bsd. */
+        static uint8_t bsd_mem[0x4A000] __attribute__((aligned(0x1000)));
+        Handle th = 0;
+        Result trc = svcCreateTransferMemory(&th, bsd_mem, sizeof(bsd_mem), Perm_None);
+        if (R_SUCCEEDED(trc)) {
+            o2n_ipc_set_bsd_tmem(th, sizeof(bsd_mem));
+        } else {
+            O2N_ERR("socket client: transfer memory 0x%lx bytes: 0x%x; the client is not registered",
+                    (unsigned long)sizeof(bsd_mem), trc);
+        }
+    }
+    {
+        /* Cloud Islands (ipc.c ssl_fix): the home server's CA, DER. The game
+           gets it in place of the console's built-in certificates. */
+        size_t n = 0;
+        uint8_t *ca = read_file(O2N_CLOUD_CA_PATH, &n, 8192);
+        if (ca && n > 0) {
+            o2n_ipc_set_cloud_ca(ca, n);
+            O2N_INFO("Cloud Islands: %s, %lu bytes: the game trusts it in place of the console's "
+                     "built-in certificates", O2N_CLOUD_CA_PATH, (unsigned long)n);
+        } else {
+            O2N_INFO("Cloud Islands: no %s: the game keeps the console's certificates",
+                     O2N_CLOUD_CA_PATH);
+        }
+    }
     char build[2 * BUILD_ID_SHOWN + 1];
     own_build_id(build, sizeof(build));
-    O2N_INFO("Ounce2NX %s runtime (build %s)", O2N_VERSION, build);
+    O2N_INFO("PKP2NX %s runtime, based on Ounce2NX (build %s)", O2N_VERSION, build);
     O2N_INFO("firmware %u.%u.%u%s, game folder \"%s\"", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
              HOSVER_MICRO(hos), hosversionIsAtmosphere() ? " (Atmosphere)" : "", game);
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, retry_stop %u, "
@@ -1346,6 +1438,54 @@ static void handheld_clocks(const O2nGameInfo *gi)
 /* Album pictures made 1280x720 (ipc.c): scratch memory from the GPU arena,
    on the game thread that saves. After the reply the arena's free end goes
    back to the system. */
+/* Local wireless (2026-12-16): ldn takes the title's LocalCommunicationIds
+   from its control data as ns has it cached. The cache keeps an older
+   install's control data while the version stays 0 (every Ounce2NX build), so
+   a console that had this title before the ID was added refuses the ID
+   (CreateNetwork / Scan -> 0xc2cb) and fills in the old one for the default.
+   Logs the first ID of the cache and of the installed control data; when they
+   differ, every title's control cache is dropped (IApplicationManagerInterface
+   401, the settings app's icon fix), so the next launch reads the new one. */
+static bool ldn_control_check(uint64_t want)
+{
+    uint64_t tid = 0;
+    if (!want || R_FAILED(svcGetInfo(&tid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0))) {
+        return false;
+    }
+    NsApplicationControlData *d = malloc(sizeof(*d));
+    if (!d) {
+        return false;
+    }
+    Result rc = nsInitialize();
+    if (R_FAILED(rc)) {
+        O2N_ERR("local wireless: ns not open (0x%x): control data not checked", rc);
+        free(d);
+        return false;
+    }
+    u64 n = 0;
+    Result rc_c = nsGetApplicationControlData(NsApplicationControlSource_CacheOnly, tid, d, sizeof(*d), &n);
+    uint64_t cached = R_SUCCEEDED(rc_c) && n >= sizeof(NacpStruct) ? d->nacp.local_communication_id[0] : 0;
+    Result rc_s = nsGetApplicationControlData(NsApplicationControlSource_StorageOnly, tid, d, sizeof(*d), &n);
+    uint64_t stored = R_SUCCEEDED(rc_s) && n >= sizeof(NacpStruct) ? d->nacp.local_communication_id[0] : 0;
+    O2N_INFO("local wireless: control data of %016lx: cached ID %016lx (0x%x), installed ID %016lx (0x%x), "
+             "wanted %016lx", (unsigned long)tid, (unsigned long)cached, rc_c, (unsigned long)stored, rc_s,
+             (unsigned long)want);
+    if (R_SUCCEEDED(rc_c) && cached != want) {
+        Service am;
+        rc = nsGetApplicationManagerInterface(&am);
+        if (R_SUCCEEDED(rc)) {
+            rc = serviceDispatch(&am, 401);
+            serviceClose(&am);
+        }
+        O2N_ERR("local wireless: the console's cached control data holds an old ID: cache %s (0x%x); "
+                 "local wireless works from the next launch",
+                 R_SUCCEEDED(rc) ? "dropped" : "NOT dropped", rc);
+    }
+    nsExit();
+    free(d);
+    return R_SUCCEEDED(rc_c) && cached == want;
+}
+
 static void ipc_scratch_free(void *p)
 {
     o2n_gpu_arena_free(p);
@@ -1372,6 +1512,23 @@ static void focus_changed(int focus)
     if (rc) {
         O2N_INFO("frame pacing: no summary of the last frames (0x%x)", rc);
     }
+}
+
+/* A new kernel event for a local IPC reply that hands the game one
+   (o2n_ipc_set_event_maker): its readable end, signaled or not, or 0. The
+   writable end is closed, so it never changes; the game owns and closes
+   the readable end. */
+static uint32_t local_event(bool signaled)
+{
+    Handle w = 0, r = 0;
+    if (R_FAILED(svcCreateEvent(&w, &r))) {
+        return 0;
+    }
+    if (signaled) {
+        svcSignalEvent(w);
+    }
+    svcCloseHandle(w);
+    return r;
 }
 
 int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
@@ -1701,6 +1858,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_present_wait must be service or game", O2N_GAME_INFO_NAME,
              gi->present_wait_bad_line);
     }
+    if (gi->events_bad_line) {
+        FAIL("%s line %u: online_events must be on or off; event must be '<YYYY-MM-DD> "
+             "<YYYY-MM-DD> <label>' (at most %u, the label under %u characters)",
+             O2N_GAME_INFO_NAME, gi->events_bad_line, O2N_EVENT_MAX, O2N_EVENT_LABEL_MAX);
+    }
     if (gi->fourth_core_bad_line) {
         FAIL("%s line %u: fourth_core must be off, on or service", O2N_GAME_INFO_NAME,
              gi->fourth_core_bad_line);
@@ -1753,6 +1915,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     snprintf(path, sizeof(path), "%s/%s", O2N_GAMES_DIR, game);
     o2n_nvn_set_game_dir(path); /* the shader pack is read from here */
+    snprintf(g_mod_game_dir, sizeof(g_mod_game_dir), "%s", path);
     if (o2n_dump_discover(path, &g_b.dump, err, errsz) != 0) {
         O2N_ERR("boot failed: %s", err);
         goto fail;
@@ -1856,6 +2019,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     patch_words += o2n_hook_reserve_words(g_o2n_vdec_hook_count);
     patch_words += o2n_hook_reserve_words(O2N_GAME_LOG_MAX);
     patch_words += o2n_probe_reserve_words(O2N_PROBE_SLOTS);
+    patch_words += o2n_mod_reserve_words(); /* a mod folder's hooks (o2n/modhook.h) */
     patch_words += o2n_hook_reserve_words(1); /* memset (o2n/zerofill.h) */
     /* The profile's code cave (o2n/patch.h), for every patch of module
        "cave" whether its option is on or not, and 16-byte alignment. */
@@ -1937,6 +2101,19 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             O2nS2Nifm nifm = {find_sym(O2N_S2_NIFM_GENERAL_SERVICE, false),
                               find_sym(O2N_S2_NIFM_CONVERT_V1, false)};
             o2n_s2_nifm_set_sdk(&nifm);
+            O2nS2Events ev = {find_sym(O2N_S2_EV_USER_TIME, false), NULL};
+            if (ev.user_time) {
+                ev.user_time_code = (const uint32_t *)(uintptr_t)(g_b.src + (ev.user_time - g_b.dst));
+            }
+            o2n_s2_events_set(&ev, cfg->online_events, cfg->clock_date);
+            if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
+                u32 ip = 0;
+                if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip != 0) {
+                    o2n_s2_nifm_set_ip(ip);
+                }
+                nifmExit();
+            }
+            o2n_mods_set_cloud(cfg->cloud_host, cfg->cloud_time_port);
             o2n_gfx_set_attach_event(find_sym(O2N_SDK_ATTACH_EVENT, false));
         }
         /* Graphics hooks: after the rewrite, so they replace whatever it put
@@ -1944,6 +2121,22 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
            nn::codec step aside when the runtime's decoder takes it over. */
         bool hooked[O2N_HOOK_TABLE_MAX] = {false};
         bool vdec_on = wrc == 0 && vdec_complete(false);
+        /* The events' hooks replace their SDK functions, so each is installed
+           only while the setting that needs it is on. */
+        for (uint32_t i = 0; i < g_o2n_gfx_hook_count; i++) {
+            const char *nm = g_o2n_gfx_hooks[i].name;
+            bool on_online = strcmp(nm, O2N_S2_EV_NIFM_AVAILABLE) == 0 ||
+                             strcmp(nm, O2N_S2_EV_NIFM_ADDRESS) == 0 ||
+                             strcmp(nm, O2N_S2_EV_NTC_RESULT) == 0 ||
+                             strcmp(nm, O2N_S2_EV_BCAT_RESULT) == 0;
+            bool on_clock = strcmp(nm, O2N_S2_EV_USER_TIME) == 0;
+            bool on_either = strcmp(nm, O2N_S2_EV_NET_TIME) == 0 || strcmp(nm, O2N_S2_EV_NET_NOW) == 0;
+            bool live = o2n_s2_clock_live(); /* recognised: the clock hooks are always on */
+            if ((on_online && !cfg->online_events) || (on_clock && !live && !cfg->clock_date) ||
+                (on_either && !live && !cfg->online_events && !cfg->clock_date)) {
+                hooked[i] = true;
+            }
+        }
         for (uint32_t i = 0; i < g_o2n_gfx_hook_count && vdec_on; i++) {
             for (uint32_t j = 0; j < g_o2n_vdec_hook_count && !hooked[i]; j++) {
                 hooked[i] = strcmp(g_o2n_gfx_hooks[i].name, g_o2n_vdec_hooks[j].name) == 0;
@@ -2046,6 +2239,15 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                          g->note[0] ? g->note : "no note");
             }
         }
+        /* A mod folder's hooks (make app MODS=<dir>, o2n/modhook.h), last: on
+           main's code as every patch and hook above left it. */
+        for (uint32_t m = 0; m < g_b.lay.count && wrc == 0; m++) {
+            const O2nModuleLayout *ml = &g_b.lay.mod[m];
+            if (strcmp(ml->name, "main") == 0) {
+                o2n_mods_boot((uint8_t *)(uintptr_t)(g_b.src + ml->offset), ml->hdr.seg[0].size,
+                              g_b.dst + ml->offset, ml->hdr.module_id, g_mod_game_dir, &t);
+            }
+        }
         /* Vibration: the Switch 2 SDK sends Joy-Con 2 vibration commands (hid
            213 and 214) unless its "Nx compatible" mode is on, which only
            nn::hid::EnableVibrationNxCompatibleMode turns on; a Switch 1's hid
@@ -2067,6 +2269,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                 O2N_INFO("%-8s vibration: Nx compatible mode on (flag at +0x%lx), so vibration "
                          "uses the Switch 1 hid commands",
                          ml->name, (unsigned long)g);
+                /* The flag is in BSS: the module's start-up clears it after
+                   boot, and the SDK set its vibration up before the status
+                   loop below set it again (2026-12-16, V1: 206 sent every
+                   frame, never a nonzero amplitude). So every read of it in
+                   the text (adrp xN, page; ... ldrb wT, [xN, #lo12]) becomes
+                   mov wT, #1. */
+                uint32_t reads = o2n_vib_reads_to_one(img, ml->hdr.seg[0].size, g);
+                O2N_INFO("%-8s vibration: %u read(s) of the flag now give 1", ml->name, reads);
             } else {
                 O2N_ERR("%-8s vibration: the Nx compatible mode setter has an unknown form; "
                         "vibration will send Switch 2 hid commands",
@@ -2212,6 +2422,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (vdec_hooks > 0) {
         o2n_vdec_start();
     }
+    o2n_mods_start(); /* the mod folder's background thread, if it has one */
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         const O2nModuleLayout *ml = &g_b.lay.mod[m];
         rc = o2n_loader_protect_module(g_b.dst + ml->offset, &ml->hdr, ml->size);
@@ -2245,6 +2456,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_ro_set_patches(g_b.nro_patches, g_b.nro_patch_count, boot_text, &g_b.text);
     o2n_ro_set_entries(gi->game_log, gi->game_log_count, g_probes, g_probe_n);
     o2n_ipc_set_language(gi->language);
+    o2n_ipc_set_vibration_gain(gi->vibration_gain ? gi->vibration_gain : 100);
+    /* The ID is written in only where the console's cache holds it too (ldn
+       refuses it otherwise); else the console fills in its own. */
+    o2n_ipc_set_local_comm_id(ldn_control_check(gi->local_comm_id) ? gi->local_comm_id : 0);
     o2n_ipc_set_readable(o2n_gate_readable);
     o2n_ipc_set_writable(o2n_gate_writable);
     o2n_ipc_set_scratch(o2n_gpu_arena_alloc, ipc_scratch_free);
@@ -2718,6 +2933,15 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         if (snprintf(ovl, sizeof(ovl), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_ROVL_NAME) <
             (int)sizeof(ovl)) {
             o2n_romfs_overlay_start(ovl);
+        }
+    }
+    o2n_ipc_set_event_maker(local_event);
+    /* Add-on content (DLC): games/<folder>/aoc/<16hex>/romfs/. */
+    {
+        char aoc_dir[O2N_PATH_MAX];
+        if (snprintf(aoc_dir, sizeof(aoc_dir), "%s/%s/aoc", O2N_GAMES_DIR, game) <
+            (int)sizeof(aoc_dir)) {
+            o2n_aoc_start(aoc_dir, np->program_id);
         }
     }
     o2n_logfile_pump();

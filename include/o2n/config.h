@@ -32,6 +32,9 @@
 #define O2N_OPTION_MAX 48
 #define O2N_OPTION_NAME_MAX 16
 #define O2N_OPTION_LABEL_MAX 64
+/* Dated in-game events a profile lists (game.ini "event"). */
+#define O2N_EVENT_MAX 32
+#define O2N_EVENT_LABEL_MAX 48
 #define O2N_OPTION_NOTE_MAX 96
 #define O2N_ROMFS_HIDE_LEN 160
 
@@ -145,6 +148,22 @@ typedef struct {
        settings app); until then the profile's (O2nGameInfo). */
     uint32_t fourth_core;
     bool fourth_core_set;
+    /* online_events = on|off: the game is told an internet connection is
+       there and the network clock is checked, so events that need a first
+       connection show (s2only.c online events; nothing goes on the
+       network). online_events_set: from the file (or the settings app);
+       until then the profile's (O2nGameInfo). */
+    bool online_events;
+    bool online_events_set;
+    /* clock_date = YYYY-MM-DD | real: the date the game's clocks start at
+       (noon UTC of it, moving on from there), or the console's clock (0).
+       As yyyymmdd. The settings app's Event row writes the first day of the
+       event picked. */
+    uint32_t clock_date;
+    /* Optional self-hosted Cloud Islands host/IP and HTTP island-time port
+       (cloud_host = <host>, cloud_time_port = <1..65535>, default empty / 8080). */
+    char cloud_host[64];
+    uint16_t cloud_time_port;
     /* The picture sent when docked: 720 (the default; the console scales
        1280x720 to the TV) or 1080 (the runtime stretches it to
        O2N_OUTPUT_DOCKED_WIDTH x HEIGHT). Handheld is always 1280x720. Not
@@ -169,6 +188,9 @@ typedef struct {
     bool option_on[O2N_OPTION_MAX];
     uint32_t option_count;
 } O2nConfig;
+
+/* YYYY-MM-DD as yyyymmdd (o2n_config_load, o2n_game_info_load). */
+bool o2n_parse_date(const char *v, uint32_t *out);
 
 void o2n_config_defaults(O2nConfig *cfg);
 /* Missing file: defaults, returns true. Unknown keys are ignored. */
@@ -705,6 +727,28 @@ typedef struct {
        refuses. */
     uint32_t fourth_core;
     uint32_t fourth_core_bad_line;
+    /* vibration_gain = percent (10..1000, default 100): rumble amplitudes the
+       game sends (hid 201 / 206) are multiplied by it and capped at 1.0
+       (ipc.c). For Switch 2 games tuned for stronger actuators. A bad value
+       is ignored (100). */
+    uint32_t vibration_gain;
+    /* local_comm_id = <hex> (the profile's first local_comm_id, written by
+       sdftp.py): the LocalCommunicationId local wireless uses when the game
+       asks for the default one (ipc.c). 0: left to the console. */
+    uint64_t local_comm_id;
+    /* online_events = on | off (default off): the Online events setting's
+       default for this game (O2nConfig online_events). A bad value sets
+       events_bad_line; the boot refuses. */
+    bool online_events;
+    /* event = <YYYY-MM-DD> <YYYY-MM-DD> <label>: an event of the game, its
+       first and last day; the settings app's Event row lists them. As
+       yyyymmdd. More than O2N_EVENT_MAX, or a bad line, sets
+       events_bad_line. */
+    uint32_t event_start[O2N_EVENT_MAX];
+    uint32_t event_end[O2N_EVENT_MAX];
+    char event_label[O2N_EVENT_MAX][O2N_EVENT_LABEL_MAX];
+    uint32_t event_count;
+    uint32_t events_bad_line;
     /* gpu_readback = on | off (default off): with diagnostics, the pass
        readback and the periodic diagnostic frames. A bad value sets
        readback_bad_line; the boot refuses. */

@@ -142,6 +142,14 @@ class GameTab : public Page
             }
         }
 
+        if (giLoaded && (giLoaded->online_events || giLoaded->event_count)) {
+            content->addView(section("Events"));
+            addOnlineEvents();
+            if (giLoaded->event_count) {
+                addEventRow();
+            }
+        }
+
         content->addView(section("Extras"));
         addBool("Status overlay", &cfg.overlay, "FPS, memory and log on screen");
         addBool("Video recording", &cfg.video_capture, "Hold Capture to record. Uses 96 MiB");
@@ -432,6 +440,82 @@ class GameTab : public Page
                         cfg.fourth_core_set = true;
                     },
                     [] { return std::string(); });
+    }
+
+    // online_events_set marks the player's own choice, so a later game.ini
+    // default does not replace it (o2n_config_game_defaults).
+    void addOnlineEvents()
+    {
+        settings.emplace_back();
+        Setting& s = settings.back();
+        auto cell = new brls::BooleanCell();
+        cell->init("Online events", cfg.online_events, [this](bool on) {
+            cfg.online_events = on;
+            cfg.online_events_set = true;
+            save();
+        });
+        s.cell = cell;
+        s.refresh = [this, cell, &s] {
+            cell->setOn(cfg.online_events, false);
+            setNote(s, "The game sees a network and a checked clock; needed for online events and self-hosted Cloud Islands");
+        };
+        addSetting(content, s);
+    }
+
+    static std::string dateText(uint32_t d)
+    {
+        char b[16];
+        snprintf(b, sizeof(b), "%04u-%02u-%02u", (unsigned)(d / 10000), (unsigned)(d / 100 % 100),
+                 (unsigned)(d % 100));
+        return b;
+    }
+
+    // Real time, then each event the game.ini lists; picking one sets the
+    // clock the game sees to noon of its first day (clock_date). A date
+    // set by hand that is no event's first day shows as its own entry.
+    void addEventRow()
+    {
+        std::vector<std::string> v = {"Real time"};
+        for (uint32_t k = 0; k < giLoaded->event_count; k++) {
+            v.push_back(std::string(giLoaded->event_label[k]) + " (" +
+                        dateText(giLoaded->event_start[k]) + ")");
+        }
+        bool other = cfg.clock_date != 0;
+        for (uint32_t k = 0; k < giLoaded->event_count; k++) {
+            other &= giLoaded->event_start[k] != cfg.clock_date;
+        }
+        uint32_t manual = cfg.clock_date;
+        if (other) {
+            v.push_back("Date " + dateText(manual));
+        }
+        addSelector("Event", v,
+                    [this, other] {
+                        if (cfg.clock_date == 0) {
+                            return 0;
+                        }
+                        for (uint32_t k = 0; k < giLoaded->event_count; k++) {
+                            if (giLoaded->event_start[k] == cfg.clock_date) {
+                                return (int)k + 1;
+                            }
+                        }
+                        return other ? (int)giLoaded->event_count + 1 : 0;
+                    },
+                    [this, manual](int i) {
+                        if (i == 0) {
+                            cfg.clock_date = 0;
+                        } else if ((uint32_t)i <= giLoaded->event_count) {
+                            cfg.clock_date = giLoaded->event_start[i - 1];
+                        } else {
+                            cfg.clock_date = manual;
+                        }
+                    },
+                    [this] {
+                        if (cfg.clock_date == 0) {
+                            return std::string("The console's own date and time");
+                        }
+                        return "The game's clock starts at noon of " + dateText(cfg.clock_date) +
+                               " and runs on from there";
+                    });
     }
 
     void addLogLevel()

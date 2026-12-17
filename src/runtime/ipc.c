@@ -6,6 +6,25 @@
 #include "o2n/spin.h"
 #include "o2n/util.h"
 
+/* Firmware as hosversionGet gives it (major << 16 | minor << 8 | micro), set
+   by boot.c; 0 until then. */
+static uint32_t g_ipc_hos;
+
+void o2n_ipc_set_hos(uint32_t hos)
+{
+    g_ipc_hos = hos;
+}
+
+/* Transfer memory for the game's socket client (boot.c makes it; 0: none). */
+static uint32_t g_bsd_tmem;
+static uint64_t g_bsd_tmem_size;
+
+void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size)
+{
+    g_bsd_tmem = handle;
+    g_bsd_tmem_size = size;
+}
+
 #define MAGIC_SFCI 0x49434653u
 #define MAGIC_SFCO 0x4F434653u
 
@@ -221,7 +240,7 @@ typedef struct {
     uint16_t aliases;
 } Sess;
 
-enum { SESS_PLAIN = 0, SESS_AUD, SESS_RO, SESS_PL, SESS_FS };
+enum { SESS_PLAIN = 0, SESS_AUD, SESS_RO, SESS_PL, SESS_FS, SESS_AOC, SESS_LDN };
 
 /* Domain objects whose interface is known: roots of known services, the
    objects known getters returned, and the runtime's local objects. Keyed by
@@ -231,6 +250,7 @@ typedef struct {
     uint32_t domain; /* 0 = free */
     uint32_t id;
     uint8_t iface;
+    uint8_t tag;
 } Obj;
 
 /* (interface, command) pairs whose local answer or classification was logged */
@@ -262,10 +282,43 @@ static uint8_t g_dump_req[64];
 static uint32_t g_gfx_notify; /* SetGraphicsScaleChangedNotificationEnabled */
 static const O2nIpcRomStorage *g_rom;
 static uint32_t g_rom_reads_logged;
+static uint64_t g_aoc_app_id;
+static uint64_t g_aoc_base_id;
+static uint64_t g_aoc_ids[O2N_IPC_AOC_MAX];
+static const O2nIpcRomStorage *g_aoc_stores[O2N_IPC_AOC_MAX];
+static uint32_t g_aoc_count;
+static uint32_t (*g_event_maker)(bool signaled);
 
 void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs)
 {
     __atomic_store_n(&g_rom, rs, __ATOMIC_RELEASE);
+}
+
+void o2n_ipc_set_aoc_info(uint64_t app_id, uint64_t base_id)
+{
+    g_aoc_app_id = app_id;
+    g_aoc_base_id = base_id;
+}
+
+void o2n_ipc_add_aoc(uint64_t data_id, const O2nIpcRomStorage *rs)
+{
+    if (g_aoc_count >= O2N_IPC_AOC_MAX || !rs) {
+        return;
+    }
+    g_aoc_ids[g_aoc_count] = data_id;
+    __atomic_store_n(&g_aoc_stores[g_aoc_count], rs, __ATOMIC_RELEASE);
+    g_aoc_count++;
+}
+
+void o2n_ipc_set_event_maker(uint32_t (*make)(bool signaled))
+{
+    g_event_maker = make;
+}
+
+/* A new event for one reply (the game closes it), or 0. */
+static uint32_t local_event(bool signaled)
+{
+    return g_event_maker ? g_event_maker(signaled) : 0;
 }
 
 static char g_lang[8];
@@ -321,6 +374,8 @@ void o2n_ipc_reset(void)
     g_seen_count = 0;
     g_dumped = 0;
     g_calls = g_failures = 0;
+    g_aoc_count = 0;
+    g_aoc_app_id = g_aoc_base_id = 0;
     o2n_spin_unlock(&g_lock);
 }
 
@@ -491,8 +546,8 @@ static Obj *obj_free_locked(void)
     return NULL;
 }
 
-/* Records the interface of object id on the session's domain. */
-static void obj_set(uint32_t handle, uint32_t id, O2nIface iface)
+/* Records the interface and slot tag of object id on the session's domain. */
+static void obj_set_tag(uint32_t handle, uint32_t id, O2nIface iface, uint8_t tag)
 {
     if (!handle || iface == O2N_IF_NONE) {
         return;
@@ -507,12 +562,27 @@ static void obj_set(uint32_t handle, uint32_t id, O2nIface iface)
         o->domain = d;
         o->id = id;
         o->iface = (uint8_t)iface;
+        o->tag = tag;
     }
     o2n_spin_unlock(&g_lock);
     if (d && !o) {
         O2N_ERR("ipc: object table full; object %u (%s) is not followed", id,
                 o2n_iface_name(iface));
     }
+}
+
+static void obj_set(uint32_t handle, uint32_t id, O2nIface iface)
+{
+    obj_set_tag(handle, id, iface, 0);
+}
+
+static uint8_t obj_tag(uint32_t handle, uint32_t id)
+{
+    o2n_spin_lock(&g_lock);
+    Obj *o = obj_find_locked(domain_of_locked(handle), id);
+    uint8_t t = o ? o->tag : 0;
+    o2n_spin_unlock(&g_lock);
+    return t;
 }
 
 static O2nIface obj_iface(uint32_t handle, uint32_t id)
@@ -596,6 +666,14 @@ static bool first_seen(O2nIface iface, uint32_t cmd, uint32_t what)
     o2n_spin_unlock(&g_lock);
     return first;
 }
+
+static void ldn_dump(O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap, bool reply);
+static void ldn_fix_id(O2nIpcCall *c, void *msg, size_t cap);
+static void ldn_rescan(O2nIpcCall *c, void *msg, size_t cap);
+static void bsd_log_request(O2nIpcCall *c, const void *msg, size_t cap);
+static void bsd_register(O2nIpcCall *c, void *msg, size_t cap);
+static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result);
+static bool ldn_dump_cmd(uint32_t cmd);
 
 /* --- Switch 2 commands ----------------------------------------------------- */
 
@@ -747,6 +825,11 @@ int o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap)
     }
     aud_revision(c, msg, cap);
     caps_save(c, msg, cap);
+    bsd_register(c, msg, cap);
+    if (c->iface == O2N_IF_LDN_USER && c->parsed && c->req.cmif && !c->req.control) {
+        ldn_fix_id(c, msg, cap);
+        ldn_rescan(c, msg, cap);
+    }
     if (!c->parsed || !c->req.cmif || c->req.control || c->req.tipc || !c->req.domain ||
         c->req.domain_cmd != 1) {
         return -1;
@@ -1661,6 +1744,168 @@ static void applet_end(const O2nIpcCall *c, uint32_t result)
     }
 }
 
+/* Vibration log (owner's third-party Joy-Con check, 2026-12-16): with
+   ipc_trace on, hid SendVibrationValues (206) and SendVibrationValue (201)
+   show their device handles and values (raw float words: amplitude low,
+   frequency low, amplitude high, frequency high), the first few calls and
+   then only calls with a nonzero amplitude, 80 lines at most; the device
+   info answers (200) show in o2n_ipc_end. */
+typedef struct {
+    uint32_t n;
+    uint64_t addr[4], size[4];
+} VibBufs;
+
+static void vib_buf(void *ctx, uint64_t addr, uint64_t size)
+{
+    VibBufs *b = ctx;
+    if (b->n < 4) {
+        b->addr[b->n] = addr;
+        b->size[b->n] = size;
+        b->n++;
+    }
+}
+
+static uint32_t g_vib_lines, g_vib_calls;
+static uint32_t g_vib_gain = 100; /* percent; set once at boot */
+
+void o2n_ipc_set_vibration_gain(uint32_t percent)
+{
+    g_vib_gain = percent ? percent : 100;
+    if (g_vib_gain != 100) {
+        O2N_INFO("vibration: rumble strength x%u.%02u (vibration_gain %u%%), capped at full",
+                 g_vib_gain / 100, g_vib_gain % 100, g_vib_gain);
+    }
+}
+
+/* Amplitude word (an IEEE single) times the gain, capped at 1.0, in integer
+   arithmetic (the runtime is built without floating point). Zero, negative,
+   subnormal and non-finite words are left alone; frequencies are not passed
+   here. The values are the SDK's own send buffer, rebuilt at every flush. */
+static uint32_t vib_scale_word(uint32_t w)
+{
+    uint32_t e = (w >> 23) & 0xFF;
+    if ((w >> 31) || e == 0 || e == 0xFF) {
+        return w;
+    }
+    uint64_t m = ((uint64_t)(w & 0x7FFFFF) | 0x800000) * g_vib_gain / 100;
+    while (m >= 0x1000000) {
+        m >>= 1;
+        e++;
+    }
+    while (m && m < 0x800000 && e > 1) {
+        m <<= 1;
+        e--;
+    }
+    if (!m || m < 0x800000) {
+        return 0;
+    }
+    uint32_t out = (e << 23) | (uint32_t)(m & 0x7FFFFF);
+    return out > 0x3F800000u ? 0x3F800000u : out;
+}
+
+static void vib_gain(const O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (g_vib_gain == 100 || !c->parsed || !c->req.cmif || c->req.control ||
+        o2n_strncmp(c->name, "hid", 3) != 0 || c->name[3] != 0) {
+        return;
+    }
+    if (c->req.cmd == 201) {
+        if (!c->req.payload || c->req.payload_size < 24) {
+            return;
+        }
+        uint8_t *v = (uint8_t *)c->req.payload + 8;
+        for (int k = 0; k < 4; k += 2) {
+            uint32_t w;
+            o2n_memcpy(&w, v + 4 * k, 4);
+            w = vib_scale_word(w);
+            o2n_memcpy(v + 4 * k, &w, 4);
+        }
+        return;
+    }
+    if (c->req.cmd != 206) {
+        return;
+    }
+    VibBufs b = {0};
+    o2n_ipc_buffers(msg, cap, vib_buf, &b);
+    if (b.n < 2 || !b.addr[1]) {
+        return;
+    }
+    uint32_t n = (uint32_t)(b.size[1] / 16);
+    for (uint32_t i = 0; i < n && i < 64; i++) {
+        uint32_t *v = (uint32_t *)(uintptr_t)(b.addr[1] + 16 * i);
+        v[0] = vib_scale_word(v[0]);
+        v[2] = vib_scale_word(v[2]);
+    }
+}
+static int g_vib_trace; /* ipc_trace is on (o2n_ipc_end is told; begin is not) */
+
+static void vib_log(const O2nIpcCall *c, const void *msg, size_t cap)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || o2n_strncmp(c->name, "hid", 3) != 0) {
+        return;
+    }
+    if (c->req.cmd == 200 && c->req.payload && c->req.payload_size >= 4) {
+        O2N_INFO("vibration: GetVibrationDeviceInfo handle 0x%08x", o2n_rd32(c->req.payload));
+        return;
+    }
+    if (c->req.cmd != 206 && c->req.cmd != 201) {
+        return;
+    }
+    uint32_t calls = __atomic_add_fetch(&g_vib_calls, 1, __ATOMIC_RELAXED);
+    /* Every entry of a 206 (up to 16): the SDK flushes all its targets in
+       one call (12 for this game), and only the targets a player is
+       connected to carry an amplitude. */
+    uint32_t handles[16] = {0}, vals[16][4] = {{0}};
+    uint32_t n = 0;
+    if (c->req.cmd == 201) {
+        if (!c->req.payload || c->req.payload_size < 24) {
+            return;
+        }
+        handles[0] = o2n_rd32(c->req.payload);
+        for (int k = 0; k < 4; k++) {
+            vals[0][k] = o2n_rd32(c->req.payload + 8 + 4 * k);
+        }
+        n = 1;
+    } else {
+        VibBufs b = {0};
+        o2n_ipc_buffers(msg, cap, vib_buf, &b);
+        if (b.n < 2) {
+            return;
+        }
+        n = (uint32_t)(b.size[0] / 4);
+        if (n > (uint32_t)(b.size[1] / 16)) {
+            n = (uint32_t)(b.size[1] / 16);
+        }
+        if (n > 16) {
+            n = 16;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            handles[i] = o2n_rd32((const void *)(uintptr_t)(b.addr[0] + 4 * i));
+            for (int k = 0; k < 4; k++) {
+                vals[i][k] = o2n_rd32((const void *)(uintptr_t)(b.addr[1] + 16 * i + 4 * k));
+            }
+        }
+    }
+    bool loud_any = false;
+    for (uint32_t i = 0; i < n; i++) {
+        loud_any |= (vals[i][0] & 0x7FFFFFFFu) != 0 || (vals[i][2] & 0x7FFFFFFFu) != 0;
+    }
+    if (calls > 3 && !loud_any) {
+        return;
+    }
+    if (__atomic_add_fetch(&g_vib_lines, 1, __ATOMIC_RELAXED) > 80) {
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        bool loud = (vals[i][0] & 0x7FFFFFFFu) != 0 || (vals[i][2] & 0x7FFFFFFFu) != 0;
+        if (calls <= 3 || loud) {
+            O2N_INFO("vibration: cmd %u call %u device %u/%u handle 0x%08x values %08x %08x %08x %08x%s",
+                     c->req.cmd, calls, i + 1, n, handles[i], vals[i][0], vals[i][1], vals[i][2],
+                     vals[i][3], loud ? " (nonzero)" : "");
+        }
+    }
+}
+
 void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
 {
     o2n_memset(c, 0, sizeof(*c));
@@ -1687,7 +1932,13 @@ void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
     /* Domain Close requests carry only the domain header (no CMIF header). */
     if (c->parsed && c->req.domain && !c->req.control) {
         c->iface = obj_iface(handle, c->req.object_id);
+        if (c->iface == O2N_IF_LDN_USER && c->req.cmif) {
+            if (ldn_dump_cmd(c->req.cmd)) {
+                ldn_dump(c, c->req.cmd, msg, cap, false);
+            }
+        }
     }
+    bsd_log_request(c, msg, cap);
     /* One real getter exchange, raw, so a rejected local reply can be compared
        with what am sends: IApplicationProxy GetApplicationFunctions. */
     if (c->iface == O2N_IF_AM_PROXY && c->req.domain_cmd == 1 && c->req.cmd == 20 && cap >= 64 &&
@@ -1697,6 +1948,10 @@ void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
     }
     if (c->parsed && c->req.domain && c->req.domain_cmd == 1) {
         applet_begin(c, msg, cap);
+    }
+    vib_gain(c, (void *)(uintptr_t)msg, cap);
+    if (__atomic_load_n(&g_vib_trace, __ATOMIC_RELAXED)) {
+        vib_log(c, msg, cap); /* after the gain: the values as sent */
     }
     c->req.payload = NULL;
 }
@@ -2198,13 +2453,560 @@ static bool ro_command(O2nIpcCall *c, void *msg, size_t cap)
     return true;
 }
 
+/* --- aoc:u: local add-on content (DLC) ----------------------------------- */
+
+static void aoc_list_write(const O2nIpcMsg *m, bool ours, uint32_t offset, uint32_t count,
+                           uint8_t *out, uint32_t *out_size)
+{
+    uint32_t n = 0;
+    if (m->num_recv && m->recv_addr && m->recv_size >= 4) {
+        o2n_memset((void *)(uintptr_t)m->recv_addr, 0, m->recv_size);
+        uint32_t room = (uint32_t)(m->recv_size / 4);
+        uint32_t want = count < room ? count : room;
+        uint32_t *dst = (uint32_t *)(uintptr_t)m->recv_addr;
+        for (uint32_t i = offset; ours && i < g_aoc_count && n < want; i++, n++) {
+            dst[n] = (uint32_t)(g_aoc_ids[i] - g_aoc_base_id);
+        }
+    }
+    o2n_wr32(out, n);
+    *out_size = 4;
+}
+
+static bool aoc_command(O2nIpcCall *c, void *msg, size_t cap)
+{
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || !m.payload) {
+        return false;
+    }
+    uint32_t cmd = m.cmd;
+    uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
+    uint8_t out[8];
+    uint32_t out_size = 0;
+    uint32_t copy_h = 0;
+    uint32_t n_copies = 0;
+    o2n_memset(out, 0, sizeof(out));
+
+    switch (cmd) {
+    case 0: /* CountAddOnContentByApplicationId */
+        if (m.payload_size >= 8) {
+            bool ours = o2n_rd64(m.payload) == g_aoc_app_id;
+            o2n_wr32(out, ours ? g_aoc_count : 0);
+            out_size = 4;
+            result = 0;
+        }
+        break;
+    case 1: /* ListAddOnContentByApplicationId */
+        if (m.payload_size >= 16) {
+            bool ours = o2n_rd64(m.payload) == g_aoc_app_id;
+            aoc_list_write(&m, ours, o2n_rd32(m.payload + 8), o2n_rd32(m.payload + 12), out,
+                           &out_size);
+            result = 0;
+        }
+        break;
+    case 2: /* CountAddOnContent */
+        o2n_wr32(out, g_aoc_count);
+        out_size = 4;
+        result = 0;
+        break;
+    case 3: /* ListAddOnContent */
+        if (m.payload_size >= 8) {
+            aoc_list_write(&m, true, o2n_rd32(m.payload), o2n_rd32(m.payload + 4), out,
+                           &out_size);
+            result = 0;
+        }
+        break;
+    case 4: /* GetAddOnContentBaseIdByApplicationId */
+        if (m.payload_size >= 8) {
+            o2n_wr64(out, o2n_rd64(m.payload) + 0x1000ULL);
+            out_size = 8;
+            result = 0;
+        }
+        break;
+    case 5: /* GetAddOnContentBaseId */
+        o2n_wr64(out, g_aoc_base_id);
+        out_size = 8;
+        result = 0;
+        break;
+    case 6:  /* PrepareAddOnContentByApplicationId */
+    case 7:  /* PrepareAddOnContent */
+    case 11: /* NotifyMountAddOnContent */
+    case 12: /* NotifyUnmountAddOnContent */
+    case 50: /* CheckAddOnContentMountStatus */
+    case 200: /* SetRequiredAddOnContentsOnContentsAvailabilityTransition */
+        result = 0;
+        break;
+    case 8:  /* GetAddOnContentListChangedEvent */
+    case 10: /* GetAddOnContentListChangedEventWithProcessId */
+        /* The list never changes while the game runs: never signaled. */
+        copy_h = local_event(false);
+        if (!copy_h) {
+            return false; /* no event made: the console's service answers */
+        }
+        n_copies = 1;
+        result = 0;
+        break;
+    case 9: /* GetAddOnContentLostErrorCode */
+        o2n_wr64(out, 0);
+        out_size = 8;
+        result = 0;
+        break;
+    case 13: /* IsAddOnContentMountedForDebug */
+        out[0] = 0;
+        out_size = 4;
+        result = 0;
+        break;
+    default:
+        /* The SDK also sends 100, 101 and 110 (objects of the eShop's
+           purchase events and the contents service) and 300 to 302: the
+           console's own aoc:u answers those on the same session. */
+        if (first_seen(O2N_IF_NONE, cmd, 8)) {
+            O2N_INFO("ipc %s: aoc:u command %u goes to the console's service", c->name, cmd);
+        }
+        return false;
+    }
+    if (first_seen(O2N_IF_NONE, cmd, 9)) {
+        O2N_INFO("ipc %s: aoc:u command %u answered here (%u add-on(s)): 0x%x", c->name, cmd,
+                 g_aoc_count, result);
+    }
+    if (!write_plain_reply_h(msg, cap, result, out, out_size, &copy_h, n_copies, 0)) {
+        return false;
+    }
+    c->local = true;
+    return true;
+}
+
+/* The local wireless service (IUserLocalCommunicationService, from ldn:u 0).
+   The Switch 2 SDK's nn::ldn::Initialize sends SetProtocol (106, a u32: the
+   game asks for 2) right after Initialize2 (402) and gives up if it fails;
+   Switch 1 firmware has no 106 and refuses it as an unknown command. 106 is
+   answered here with success (the Switch 1 radio has one protocol). Every
+   other command goes to the console's own ldn service. */
+/* Diagnostic (2026-12-16, both consoles host but neither finds the other):
+   the arguments of the local wireless commands that carry the network's
+   identity (Scan's filter, CreateNetwork's configs, the advertise data's
+   size, Connect's) and Scan's reply, the first few times each. */
+static uint8_t g_ldn_dumps[512];
+static uint64_t g_ldn_id; /* O2nGameInfo local_comm_id; 0: none */
+
+
+void o2n_ipc_set_local_comm_id(uint64_t id)
+{
+    g_ldn_id = id;
+    if (id) {
+        O2N_INFO("local wireless: LocalCommunicationId 0x%016lx in place of the default",
+                 (unsigned long)id);
+    }
+}
+
+/* Before the send (2026-12-16, both consoles host but a Scan finds nothing):
+   the game (a Switch 2 build) leaves the default ID (all ones) in Scan's
+   filter (+0x08) and CreateNetwork's config (+0x78); a Switch 1 game puts its
+   own ID there itself. Written in here, so both sides name the same one. */
+static void ldn_fix_id(O2nIpcCall *c, void *msg, size_t cap)
+{
+    uint32_t cmd = c->req.cmd;
+    size_t at = cmd == 102 || cmd == 103 ? 0x08 : cmd == 202 ? 0x78 : 0;
+    O2nIpcMsg m;
+    if (!g_ldn_id || !at || o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload ||
+        m.payload_size < at + 8) {
+        return;
+    }
+    uint8_t *p = (uint8_t *)msg + (m.payload - (const uint8_t *)msg) + at;
+    uint64_t v;
+    o2n_memcpy(&v, p, 8);
+    if (v != ~0ull) {
+        return;
+    }
+    o2n_memcpy(p, &g_ldn_id, 8);
+    static uint32_t lines;
+    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 20) {
+        O2N_INFO("ipc %s: local wireless command %u: default ID replaced by 0x%016lx", c->name,
+                 cmd, (unsigned long)g_ldn_id);
+    }
+}
+
+/* Switch 2's Scan (102) finds the host, closes the station (301), reopens
+   it (300) and sends Connect (302) without an intervening Scan. Switch 1's
+   ldn requires a Scan in the same station session (otherwise 2203-0065).
+   When Connect follows OpenStation without a Scan since, replay the last Scan
+   request once into our own buffer first, then forward Connect unchanged. */
+#define LDN_MSG_MAX 0x100
+static uint8_t g_ldn_scan_req[LDN_MSG_MAX];
+static size_t g_ldn_scan_len;   /* 0: no Scan seen yet */
+static bool g_ldn_need_scan;    /* OpenStation since the last Scan */
+static uint8_t g_ldn_scan_buf[0x6c00] __attribute__((aligned(0x1000)));
+
+/* Points the request's receive buffers (B descriptors, C receive list) at
+   g_ldn_scan_buf. Returns how many it changed, or -1 if malformed. */
+static int ldn_retarget(uint8_t *b, size_t cap)
+{
+    if (cap < 8) {
+        return -1;
+    }
+    uint32_t h0 = o2n_rd32(b), h1 = o2n_rd32(b + 4);
+    unsigned n_x = (h0 >> 16) & 15, n_a = (h0 >> 20) & 15, n_b = (h0 >> 24) & 15;
+    unsigned n_w = (h0 >> 28) & 15, n_data = h1 & 0x3FF, c_mode = (h1 >> 10) & 15;
+    unsigned n_c = c_mode < 2 ? 0 : c_mode == 2 ? 1 : c_mode - 2;
+    uint64_t addr = (uint64_t)(uintptr_t)g_ldn_scan_buf;
+    size_t off = 8;
+    int n = 0;
+    if (h1 >> 31) {
+        if (off + 4 > cap) {
+            return -1;
+        }
+        uint32_t sh = o2n_rd32(b + off);
+        off += 4 + ((sh & 1) ? 8 : 0) + 4 * (((sh >> 1) & 15) + ((sh >> 5) & 15));
+    }
+    off += (size_t)n_x * 8;
+    for (unsigned k = 0; k < n_a + n_b + n_w; k++, off += 12) {
+        if (off + 12 > cap) {
+            return -1;
+        }
+        if (k < n_a || k >= n_a + n_b) {
+            continue;
+        }
+        uint32_t w0 = o2n_rd32(b + off), w2 = o2n_rd32(b + off + 8);
+        uint64_t size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
+        if (!size) {
+            continue;
+        }
+        if (size > sizeof(g_ldn_scan_buf)) {
+            size = sizeof(g_ldn_scan_buf);
+        }
+        uint32_t mode = w2 & 3;
+        uint32_t nw0 = (uint32_t)size, nw1 = (uint32_t)addr;
+        uint32_t nw2 = mode | (uint32_t)(((addr >> 36) & 0x3FFFFF) << 2) |
+                       (uint32_t)(((size >> 32) & 0xF) << 24) | (uint32_t)(((addr >> 32) & 0xF) << 28);
+        o2n_memcpy(b + off, &nw0, 4);
+        o2n_memcpy(b + off + 4, &nw1, 4);
+        o2n_memcpy(b + off + 8, &nw2, 4);
+        n++;
+    }
+    off += (size_t)n_data * 4;
+    for (unsigned k = 0; k < n_c; k++, off += 8) {
+        if (off + 8 > cap) {
+            return -1;
+        }
+        uint32_t w1 = o2n_rd32(b + off + 4);
+        uint64_t size = w1 >> 16;
+        if (!size) {
+            continue;
+        }
+        uint32_t nw0 = (uint32_t)addr, nw1 = (uint32_t)((addr >> 32) & 0xFFFF) | (uint32_t)(size << 16);
+        o2n_memcpy(b + off, &nw0, 4);
+        o2n_memcpy(b + off + 4, &nw1, 4);
+        n++;
+    }
+    return n;
+}
+
+static void ldn_rescan(O2nIpcCall *c, void *msg, size_t cap)
+{
+    uint32_t cmd = c->req.cmd;
+    size_t len = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
+    if (cmd == 300) {
+        g_ldn_need_scan = true;
+        return;
+    }
+    if (cmd == 102) {
+        o2n_memcpy(g_ldn_scan_req, msg, len);
+        g_ldn_scan_len = len;
+        g_ldn_need_scan = false;
+        return;
+    }
+    if (cmd != 302 || !g_ldn_need_scan || !g_ldn_scan_len || !c->send || len < g_ldn_scan_len) {
+        return;
+    }
+    g_ldn_need_scan = false;
+    static uint8_t saved[LDN_MSG_MAX];
+    o2n_memcpy(saved, msg, len);
+    o2n_memcpy(msg, g_ldn_scan_req, g_ldn_scan_len);
+    int moved = ldn_retarget((uint8_t *)msg, g_ldn_scan_len);
+    uint32_t krc = 0xffffffffu, rc = 0xffffffffu;
+    uint32_t count = 0;
+    if (moved > 0) {
+        krc = c->send(c->send_ctx, c->handle, msg, cap);
+        O2nIpcMsg m;
+        if (krc == 0 && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &m) == 0 && m.cmif) {
+            rc = m.result;
+            if (m.payload && m.payload_size >= 2) {
+                count = (uint32_t)m.payload[0] | ((uint32_t)m.payload[1] << 8);
+            }
+        }
+    }
+    o2n_memcpy(msg, saved, len);
+    O2N_INFO("ipc %s: local wireless Connect after OpenStation with no Scan since: scanned "
+             "again first (%d buffer(s) moved, kernel 0x%x, result 0x%x, %u network(s))",
+             c->name, moved, krc, rc, count);
+}
+
+/* Socket call diagnostics for bsd 2 Socket, 9 RecvFrom, 10 Send, 11 SendTo,
+   13 Bind, 14 Connect, 21 SetSockOpt: logs arguments, the first 16 bytes of
+   each buffer (sockaddr_in), and return/errno values. */
+static uint8_t g_bsd_logged[32];
+
+static bool bsd_cmd(const O2nIpcCall *c)
+{
+    uint32_t k = c->req.cmd;
+    return c->parsed && c->req.cmif && !c->req.control && c->name[0] == 'b' &&
+           c->name[1] == 's' && c->name[2] == 'd' && c->name[3] == ':' &&
+           (k == 2 || k == 9 || k == 10 || k == 11 || k == 13 || k == 14 || k == 21);
+}
+
+static void bsd_buf_cb(void *ctx, uint64_t addr, uint64_t size)
+{
+    const O2nIpcCall *c = (const O2nIpcCall *)ctx;
+    size_t n = size < 16 ? (size_t)size : 16;
+    char line[3 * 16 + 1];
+    size_t k = 0;
+    line[0] = 0;
+    if (g_readable && g_readable(addr, n)) {
+        const uint8_t *b = (const uint8_t *)(uintptr_t)addr;
+        for (size_t i = 0; i < n; i++) {
+            k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", b[i]);
+        }
+    }
+    O2N_INFO("ipc %s socket %u buffer 0x%lx bytes: %s", c->name, c->req.cmd, (unsigned long)size,
+             line);
+}
+
+static void bsd_log_request(O2nIpcCall *c, const void *msg, size_t cap)
+{
+    if (!bsd_cmd(c) || c->req.cmd == 9) {
+        return;
+    }
+    if (__atomic_fetch_add(&g_bsd_logged[c->req.cmd], 1, __ATOMIC_RELAXED) >= 24) {
+        return;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload) {
+        return;
+    }
+    size_t len = m.payload_size < 16 ? m.payload_size : 16;
+    char line[3 * 16 + 1];
+    size_t k = 0;
+    line[0] = 0;
+    for (size_t i = 0; i < len; i++) {
+        k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", m.payload[i]);
+    }
+    O2N_INFO("ipc %s socket command %u request: %s", c->name, c->req.cmd, line);
+    o2n_ipc_buffers(msg, cap, bsd_buf_cb, c);
+}
+
+static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result)
+{
+    if (!bsd_cmd(c) || !resp->payload || resp->payload_size < 8) {
+        return;
+    }
+    int32_t ret = (int32_t)o2n_rd32(resp->payload), err = (int32_t)o2n_rd32(resp->payload + 4);
+    if (c->req.cmd == 9) {
+        if (ret <= 0 || __atomic_fetch_add(&g_bsd_logged[9], 1, __ATOMIC_RELAXED) >= 24) {
+            return;
+        }
+    } else if (g_bsd_logged[c->req.cmd] > 24) {
+        return;
+    }
+    O2N_INFO("ipc %s socket command %u reply: result 0x%x, ret %d, errno %d", c->name,
+             c->req.cmd, result, ret, err);
+}
+
+/* Switch 2 registers its socket client with bsd command 36 (RegisterClient),
+   which is a stub returning 0 on Switch 1, leaving the client without buffer
+   budget (SendTo fails with EMSGSIZE). Before forwarding 36, register on the
+   same session and object using Switch 1 RegisterClient (0) with LibraryConfigData
+   (the game's version, UDP 0x2400/0xA500, sb_efficiency 2), PID, and the
+   transfer memory allocated by boot.c; then send the game's 36 unchanged. */
+static bool g_bsd_registered;
+
+static void bsd_register(O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (g_bsd_registered || !c->parsed || !c->req.cmif || c->req.control || !c->req.domain ||
+        c->req.domain_cmd != 1 || c->req.cmd != 36 || !c->send || c->name[0] != 'b' ||
+        c->name[1] != 's' || c->name[2] != 'd' || c->name[3] != ':') {
+        return;
+    }
+    size_t len = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload || !m.send_pid) {
+        return;
+    }
+    uint8_t *b = (uint8_t *)msg;
+    size_t p = (size_t)(m.payload - b);
+    if (p < 32 || p + 0x30 + 16 > len || o2n_rd32(b + p - 16) != MAGIC_SFCI) {
+        return;
+    }
+    uint8_t *dom = b + p - 32;
+    uint32_t old_size = (uint32_t)dom[2] | ((uint32_t)dom[3] << 8); /* CMIF header + payload */
+    /* The bigger payload must not run over a receive list or domain input
+       object IDs (36 has neither). */
+    if (old_size < 16 || ((old_size - 16) & 3) || old_size - 16 > 0x30 || dom[1] != 0 ||
+        ((o2n_rd32(b + 4) >> 10) & 15) != 0) {
+        return;
+    }
+    uint32_t game_ver = m.payload_size >= 4 ? o2n_rd32(m.payload) : 0;
+    g_bsd_registered = true;
+    static uint8_t saved[LDN_MSG_MAX];
+    o2n_memcpy(saved, msg, len);
+    uint32_t krc = 0, rc = 0, out = 0;
+    bool ok = false;
+    /* Switch 1 games register with RegisterClient (0) and private transfer
+       memory so fixed UDP ports do not conflict with shared system services.
+       Message layout: HIPC header, special header (send PID, one copy handle),
+       16-byte alignment, domain header, CMIF header, LibraryConfigData +
+       pid_reserved + memory size. */
+    if (g_bsd_tmem && game_ver && len >= 0x80) {
+        uint8_t cm[16], dh[16];
+        o2n_memcpy(cm, b + p - 16, 16);
+        o2n_memcpy(dh, dom, 16);
+        o2n_memset(b, 0, 0x80);
+        o2n_wr32(b, o2n_rd32(saved) & 0xFFFF);
+        o2n_wr32(b + 4, 0x80000000u | 24); /* 24 data words: 16 padding + 80 */
+        o2n_wr32(b + 8, 1 | (1 << 1));     /* send PID, 1 copy handle */
+        /* b + 12: PID (the kernel writes it) */
+        o2n_wr32(b + 20, g_bsd_tmem);
+        dh[0] = 1;
+        dh[1] = 0;
+        dh[2] = 16 + 0x30;
+        dh[3] = 0;
+        o2n_memcpy(b + 32, dh, 16);
+        o2n_wr32(cm + 8, 0);
+        o2n_memcpy(b + 48, cm, 16);
+        uint32_t cfg[8] = {game_ver, 0x8000, 0x10000, 0, 0, 0x2400, 0xA500, 2};
+        o2n_memcpy(b + 64, cfg, sizeof(cfg));
+        uint64_t pid_reserved = 0, sz = g_bsd_tmem_size;
+        o2n_memcpy(b + 96, &pid_reserved, 8);
+        o2n_memcpy(b + 104, &sz, 8);
+        krc = c->send(c->send_ctx, c->handle, msg, cap);
+        rc = 0xffffffffu;
+        out = 0xffffffffu;
+        O2nIpcMsg r;
+        if (krc == 0 && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) == 0 && r.cmif) {
+            rc = r.result;
+            if (r.payload && r.payload_size >= 4) {
+                out = o2n_rd32(r.payload);
+            }
+        }
+        ok = krc == 0 && rc == 0 && out == 0;
+        o2n_memcpy(msg, saved, len);
+        if (ok) {
+            O2N_INFO("ipc %s: socket client registered with Switch 1 command 0 (config version "
+                     "%u, own transfer memory 0x%lx bytes)",
+                     c->name, game_ver, (unsigned long)sz);
+            return;
+        }
+        O2N_ERR("ipc %s: socket client: Switch 1 command 0 refused (kernel 0x%x, result 0x%x, "
+                "out %d); game sockets will not send",
+                c->name, krc, rc, (int)out);
+        return;
+    }
+    O2N_ERR("ipc %s: socket client: no transfer memory or config version (0x%x); not "
+            "registered, game sockets will not send",
+            c->name, game_ver);
+}
+
+static void ldn_buf_cb(void *ctx, uint64_t addr, uint64_t size)
+{
+    O2nIpcCall *c = (O2nIpcCall *)ctx;
+    O2N_INFO("ipc %s: buffer of 0x%lx bytes", c->name, (unsigned long)size);
+    if (size > c->ldn_out_size) {
+        c->ldn_out = addr;
+        c->ldn_out_size = size;
+    }
+}
+
+/* After the reply: the start of the network info GetNetworkInfo (1) or Scan
+   (102, first entry) filled: its network ID (local communication ID, scene,
+   session), common part (BSSID, SSID, channel, link level, type). */
+static void ldn_dump_out(const O2nIpcCall *c)
+{
+    if (!c->ldn_out || c->ldn_out_size < 0x60 || !g_readable || !g_readable(c->ldn_out, 0x60)) {
+        return;
+    }
+    const uint8_t *b = (const uint8_t *)(uintptr_t)c->ldn_out;
+    for (size_t off = 0; off < 0x60; off += 32) {
+        char line[3 * 32 + 1];
+        size_t k = 0;
+        for (size_t i = off; i < off + 32; i++) {
+            k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", b[i]);
+        }
+        line[k] = 0;
+        O2N_INFO("ipc   network info +0x%02lx: %s", (unsigned long)off, line);
+    }
+}
+
+static void ldn_dump(O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap, bool reply)
+{
+    if (cmd >= 512) {
+        return;
+    }
+    uint8_t n = __atomic_fetch_add(&g_ldn_dumps[cmd], 1, __ATOMIC_RELAXED);
+    if (n >= 12) { /* about six calls: request and reply count both */
+        return;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, reply ? O2N_IPC_RESPONSE_CMIF : O2N_IPC_REQUEST, &m) != 0 ||
+        !m.payload) {
+        return;
+    }
+    size_t len = m.payload_size < 0xC0 ? m.payload_size : 0xC0;
+    O2N_INFO("ipc %s local wireless command %u %s, 0x%lx bytes of arguments:", c->name, cmd,
+             reply ? "reply" : "request", (unsigned long)m.payload_size);
+    for (size_t off = 0; off < len; off += 32) {
+        char line[3 * 32 + 1];
+        size_t k = 0;
+        for (size_t i = off; i < len && i < off + 32; i++) {
+            k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", m.payload[i]);
+        }
+        line[k] = 0;
+        O2N_INFO("ipc   +0x%02lx: %s", (unsigned long)off, line);
+    }
+    if (!reply) {
+        o2n_ipc_buffers(msg, cap, ldn_buf_cb, c);
+        if (cmd == 302) {
+            ldn_dump_out(c); /* the network info the game asks to join */
+        }
+    } else if (cmd == 1 || cmd == 102) {
+        ldn_dump_out(c);
+    }
+}
+
+static bool ldn_dump_cmd(uint32_t cmd)
+{
+    return cmd == 1 || cmd == 102 || cmd == 103 || cmd == 202 || cmd == 203 || cmd == 206 ||
+           cmd == 302 || cmd == 303;
+}
+
+static bool ldn_command(O2nIpcCall *c, void *msg, size_t cap)
+{
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif) {
+        return false;
+    }
+    if (first_seen(O2N_IF_NONE, m.cmd, 13)) {
+        O2N_INFO("ipc %s: local wireless command %u%s", c->name, m.cmd,
+                 m.cmd == 106 ? " (SetProtocol, Switch 2 only): answered here" : "");
+    }
+    if (m.cmd != 106) {
+        return false;
+    }
+    uint32_t copy_h = 0;
+    if (!write_plain_reply_h(msg, cap, 0, NULL, 0, &copy_h, 0, 0)) {
+        return false;
+    }
+    c->local = true;
+    return true;
+}
+
 /* IStorage of the RomFS. Reads go to the image's read function, which may
    use the thread's message buffer: everything needed from the request is
    copied out first. */
 static bool rom_storage_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m,
                                 uint8_t *out, uint32_t *out_size, uint32_t *result)
 {
-    const O2nIpcRomStorage *rs = __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE);
+    uint8_t tag = obj_tag(c->handle, c->req.object_id);
+    const O2nIpcRomStorage *rs = tag == 0
+                                     ? __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE)
+                                     : (tag <= g_aoc_count ? g_aoc_stores[tag - 1] : NULL);
     if (!rs) {
         return false;
     }
@@ -2233,7 +3035,7 @@ static bool rom_storage_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcM
     } else if (off > rs->size || size > rs->size - off) {
         *result = O2N_FS_RC_OUT_OF_RANGE;
     } else {
-        *result = size ? rs->read(off, addr, size) : 0;
+        *result = size ? rs->read(rs->slot, off, addr, size) : 0;
     }
     if (__atomic_fetch_add(&g_rom_reads_logged, 1, __ATOMIC_RELAXED) < 16 || *result) {
         O2N_INFO("ipc %s.%u IStorage (RomFS) Read(0x%lx, 0x%lx) into 0x%lx (buffer 0x%lx, "
@@ -2438,6 +3240,19 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
     if (kind == SESS_PL && !c->req.control && !c->req.domain && c->req.cmd >= 2000) {
         return pl_command(c, msg, cap);
     }
+    if (kind == SESS_AOC && !c->req.control && !c->req.domain) {
+        return aoc_command(c, msg, cap);
+    }
+    if (kind == SESS_LDN && !c->req.control) {
+        if (c->req.domain) {
+            if (first_seen(O2N_IF_NONE, 106, 12)) {
+                O2N_ERR("ipc %s: the game made its local wireless session a domain; the "
+                        "runtime's Switch 2 answers there expect a plain one", c->name);
+            }
+            return false;
+        }
+        return ldn_command(c, msg, cap);
+    }
     if (kind == SESS_AUD) {
         if (c->req.control) {
             if (c->req.cmd == 0 && first_seen(O2N_IF_NONE, 0, 6)) {
@@ -2462,6 +3277,7 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
     uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
     uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
     uint32_t out_obj = 0;
+    uint8_t out_tag = 0;
     uint8_t out_data[16];
     uint32_t out_size = 0;
 
@@ -2481,6 +3297,18 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
             passes_local |= is_local_id(c->req.in_objects[k]);
         }
         O2nIface iface = c->iface;
+        /* Which fs open commands the game uses for its data (add-on content
+           among them), with the first argument words: once each. */
+        if (iface == O2N_IF_FS_PROXY && cmd >= 200 && cmd < 300 && first_seen(iface, cmd, 7)) {
+            O2nIpcMsg pm;
+            if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &pm) == 0 && pm.payload &&
+                pm.payload_size >= 16) {
+                O2N_INFO("ipc %s.%u fsp-srv command %u, arguments 0x%lx 0x%lx", c->name, id, cmd,
+                         (unsigned long)o2n_rd64(pm.payload), (unsigned long)o2n_rd64(pm.payload + 8));
+            } else {
+                O2N_INFO("ipc %s.%u fsp-srv command %u", c->name, id, cmd);
+            }
+        }
         if (passes_local && !local_target) {
             if (first_seen(iface, cmd, 3)) {
                 O2N_ERR("ipc %s.%u %s command %u passes a runtime-local object to the service; "
@@ -2501,10 +3329,31 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
             if (iface == O2N_IF_NONE || cls == O2N_CMD_SWITCH1) {
                 return false;
             }
+            /* Switch 1 ldn refuses SetProtocol value 2 (2203-0029), so command
+               106 stays intercepted here. */
             if (cls == O2N_CMD_RUNTIME) {
                 O2nIface child = o2n_iface_child(iface, cmd);
-                bool ready = child == O2N_IF_FS_ROM_STORAGE &&
-                             __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE) != NULL;
+                bool ready = false;
+                if (child == O2N_IF_FS_ROM_STORAGE && cmd == 200) {
+                    ready = __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE) != NULL;
+                } else if (child == O2N_IF_FS_ROM_STORAGE && cmd == 202 && g_aoc_count > 0) {
+                    O2nIpcMsg m;
+                    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) == 0 && m.cmif &&
+                        m.payload && m.payload_size >= 16) {
+                        uint64_t data_id = o2n_rd64(m.payload + 8);
+                        for (uint32_t k = 0; k < g_aoc_count; k++) {
+                            if (g_aoc_ids[k] == data_id) {
+                                ready = true;
+                                out_tag = (uint8_t)(k + 1);
+                                break;
+                            }
+                        }
+                        if (!ready) {
+                            result = O2N_FS_RC_TARGET_NOT_FOUND;
+                            goto reply;
+                        }
+                    }
+                }
                 if (!ready) {
                     if (first_seen(iface, cmd, 5)) {
                         O2N_INFO("ipc %s.%u %s command %u: the runtime has nothing to serve "
@@ -2529,7 +3378,16 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
                 return false;
             }
             O2nIface child = o2n_iface_child(iface, cmd);
-            if (child != O2N_IF_NONE && o2n_iface_local(child)) {
+            if (iface == O2N_IF_LDN_USER && cmd == 106) {
+                /* SetProtocol on the domain form of the local wireless
+                   service (ldn_command does the plain form): success. */
+                result = 0;
+                if (first_seen(iface, cmd, 0)) {
+                    O2N_INFO("ipc %s.%u local wireless command 106 (SetProtocol, Switch 2 "
+                             "only): answered here",
+                             c->name, id);
+                }
+            } else if (child != O2N_IF_NONE && o2n_iface_local(child)) {
                 uint32_t n = __atomic_add_fetch(&g_local_next, 1, __ATOMIC_RELAXED);
                 out_obj = O2N_IPC_LOCAL_ID_BASE + (n & 0xFFFFu ? n & 0xFFFFu : 1);
                 result = 0;
@@ -2547,7 +3405,7 @@ reply:
         return false;
     }
     if (out_obj) {
-        obj_set(c->handle, out_obj, o2n_iface_child(c->iface, cmd));
+        obj_set_tag(c->handle, out_obj, o2n_iface_child(c->iface, cmd), out_tag);
     }
     /* A real send moves these handles to the service; here they are closed. */
     for (uint32_t k = c->req.num_copy; k < c->req.num_copy + c->req.num_move &&
@@ -2584,6 +3442,187 @@ static const char *kind_of(const O2nIpcMsg *r)
     return r->cmif ? "cmif" : "hipc";
 }
 
+/* --- Cloud Islands: network service account and custom TLS CA trust -------
+   With Nintendo hosts blocked on emuMMC, account ID token fetches fail with
+   2123-0011 and halt online menus. For self-hosted LAN servers (when a CA is
+   provided in boot.c), failed EnsureIdTokenCacheAsync and licence fetches
+   report success, LoadIdTokenCache yields an unsigned JWT whose "sub" matches
+   this console's own account ID (GetAccountId) so consoles stay distinct on
+   the local server, licence kind reports 1 (subscriber), and built-in root
+   certificates return the self-hosted CA. */
+static uint64_t g_acc_nsa;
+static const uint8_t *g_cloud_ca;
+static size_t g_cloud_ca_size;
+
+void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size)
+{
+    g_cloud_ca = der;
+    g_cloud_ca_size = size;
+}
+
+static size_t b64url(const uint8_t *in, size_t n, char *out)
+{
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)in[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)in[i + 1] << 8;
+        if (i + 2 < n) v |= in[i + 2];
+        out[o++] = t[(v >> 18) & 63];
+        out[o++] = t[(v >> 12) & 63];
+        if (i + 1 < n) out[o++] = t[(v >> 6) & 63];
+        if (i + 2 < n) out[o++] = t[v & 63];
+    }
+    return o;
+}
+
+/* Rewrites the reply in msg; returns true and sets *result if it did. */
+static bool acc_ssl_fix(O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp,
+                        uint32_t *result)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || c->local || !c->req.domain) {
+        return false;
+    }
+    uint32_t cmd = c->req.cmd, rc = *result;
+    if (c->iface == O2N_IF_ACC_MANAGER && cmd == 1 && rc == 0 && resp->payload &&
+        resp->payload_size >= 8) {
+        g_acc_nsa = o2n_rd64(resp->payload);
+        return false;
+    }
+    if (c->iface == O2N_IF_ACC_MANAGER && cmd == 0 && rc != 0) {
+        O2N_INFO("Cloud Islands: network service account check 0x%x -> success", rc);
+        *result = 0;
+        return write_reply(msg, cap, 0, NULL, 0, NULL, 0);
+    }
+    if ((c->iface == O2N_IF_ACC_ASYNC || c->iface == O2N_IF_ACC_LICENSE_ASYNC) && cmd == 3 &&
+        rc != 0) {
+        static uint32_t seen;
+        if (seen++ < 4) {
+            O2N_INFO("Cloud Islands: %s result 0x%x -> success",
+                     c->iface == O2N_IF_ACC_ASYNC ? "ID token fetch" : "licence fetch", rc);
+        }
+        *result = 0;
+        return write_reply(msg, cap, 0, NULL, 0, NULL, 0);
+    }
+    if (c->iface == O2N_IF_ACC_LICENSE_ASYNC && cmd == 100) {
+        uint8_t d[4];
+        o2n_wr32(d, 1);
+        O2N_INFO("Cloud Islands: licence kind (console 0x%x) -> 1 (subscriber)", rc);
+        *result = 0;
+        return write_reply(msg, cap, 0, d, 4, NULL, 0);
+    }
+    if (c->iface == O2N_IF_ACC_MANAGER && (cmd == 3 || cmd == 4)) {
+        /* Command 4 is the Switch 2 LoadIdTokenCache form (Switch 1 only
+           implements command 3 and returns 0x35e7c on 4); supply the same
+           unsigned JWT on both so the game does not retry indefinitely. */
+        static const char hdr[] = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0"; /* {"alg":"none","typ":"JWT"} */
+        char claims[48], tok[160];
+        static const char hex[] = "0123456789abcdef";
+        o2n_memcpy(claims, "{\"sub\":\"", 8);
+        for (int k = 0; k < 16; k++) {
+            claims[8 + k] = hex[(g_acc_nsa >> (60 - 4 * k)) & 15];
+        }
+        o2n_memcpy(claims + 24, "\"}", 2);
+        size_t n = sizeof(hdr) - 1;
+        o2n_memcpy(tok, hdr, n);
+        tok[n++] = '.';
+        n += b64url((const uint8_t *)claims, 26, tok + n);
+        tok[n++] = '.';
+        if (!c->req.num_recv || c->req.recv_size < n || !g_acc_nsa) {
+            O2N_ERR("Cloud Islands: ID token: buffer 0x%lx bytes, account ID %s; console's answer "
+                    "0x%x kept", (unsigned long)c->req.recv_size, g_acc_nsa ? "known" : "unknown",
+                    rc);
+            return false;
+        }
+        o2n_memcpy((void *)(uintptr_t)c->req.recv_addr, tok, n);
+        uint8_t d[4];
+        o2n_wr32(d, (uint32_t)n);
+        static uint32_t told;
+        if (told++ < 4) {
+            O2N_INFO("Cloud Islands: ID token (command %u, console 0x%x) -> unsigned token for "
+                     "account %016lx, %lu bytes", cmd, rc, (unsigned long)g_acc_nsa,
+                     (unsigned long)n);
+        }
+        *result = 0;
+        return write_reply(msg, cap, 0, d, 4, NULL, 0);
+    }
+    if (c->iface == O2N_IF_SSL_ROOT && g_cloud_ca && (cmd == 2 || cmd == 3)) {
+        uint32_t need = 0x18 + (uint32_t)g_cloud_ca_size;
+        uint8_t d[4];
+        if (cmd == 3) {
+            o2n_wr32(d, need);
+            O2N_INFO("Cloud Islands: certificate buffer size (console 0x%x) -> 0x%x", rc, need);
+            *result = 0;
+            return write_reply(msg, cap, 0, d, 4, NULL, 0);
+        }
+        if (!c->req.num_recv || c->req.recv_size < need) {
+            O2N_ERR("Cloud Islands: certificates: buffer 0x%lx bytes < 0x%x; console's answer kept",
+                    (unsigned long)c->req.recv_size, need);
+            return false;
+        }
+        uint8_t *b = (uint8_t *)(uintptr_t)c->req.recv_addr;
+        o2n_wr32(b, 1);                       /* certificate ID */
+        o2n_wr32(b + 4, 1);                   /* status: enabled, trusted */
+        o2n_wr64(b + 8, g_cloud_ca_size);     /* size */
+        o2n_wr64(b + 16, 0x18);               /* offset of the DER */
+        o2n_memcpy(b + 0x18, g_cloud_ca, g_cloud_ca_size);
+        o2n_wr32(d, 1);
+        O2N_INFO("Cloud Islands: built-in certificates (console 0x%x) -> the home server's CA",
+                 rc);
+        *result = 0;
+        return write_reply(msg, cap, 0, d, 4, NULL, 0);
+    }
+    return false;
+}
+
+/* Island storage HTTPS uses ISslService 100 (CreateContextForSystem) without
+   importing a custom root CA, so DoHandshake fails against a self-hosted
+   server. Right after a context is created, inject ISslContext 4
+   (ImportServerPki, DER format = 1) on the same session, then restore the
+   original reply. */
+static void ssl_import_ca(O2nIpcCall *c, void *msg, size_t cap, uint32_t ctx)
+{
+    size_t len = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
+    if (!g_cloud_ca || !c->send || len < 0x50) {
+        return;
+    }
+    static uint8_t saved[LDN_MSG_MAX];
+    o2n_memcpy(saved, msg, len);
+    uint8_t *b = (uint8_t *)msg;
+    uint64_t addr = (uint64_t)(uintptr_t)g_cloud_ca, size = g_cloud_ca_size;
+    o2n_memset(b, 0, 0x50);
+    o2n_wr32(b, (c->req.type & 0xF) | (1u << 20)); /* one A buffer */
+    o2n_wr32(b + 4, 13);                           /* 16 padding + 16 + 16 + 4 bytes */
+    o2n_wr32(b + 8, (uint32_t)size);
+    o2n_wr32(b + 12, (uint32_t)addr);
+    o2n_wr32(b + 16, (uint32_t)(((addr >> 36) & 7) << 2) | (uint32_t)(((size >> 32) & 0xF) << 24) |
+                         (uint32_t)(((addr >> 32) & 0xF) << 28));
+    b[32] = 1; /* domain SendMessage, no input objects */
+    b[33] = 0;
+    b[34] = 16 + 4;
+    b[35] = 0;
+    o2n_wr32(b + 36, ctx);
+    o2n_wr32(b + 48, MAGIC_SFCI);
+    o2n_wr32(b + 52, 0);
+    o2n_wr32(b + 56, 4); /* ImportServerPki */
+    o2n_wr32(b + 60, 0);
+    o2n_wr32(b + 64, 1); /* CertificateFormat DER */
+    uint32_t krc = c->send(c->send_ctx, c->handle, msg, cap);
+    uint32_t rc = 0xffffffffu;
+    O2nIpcMsg r;
+    if (krc == 0 && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) == 0 && r.cmif) {
+        rc = r.result;
+    }
+    o2n_memcpy(msg, saved, len);
+    static uint32_t told;
+    if (krc != 0 || rc != 0) {
+        O2N_ERR("Cloud Islands: ssl context %u: importing the home CA failed (kernel 0x%x, "
+                "result 0x%x); island storage will not connect", ctx, krc, rc);
+    } else if (told++ < 4) {
+        O2N_INFO("Cloud Islands: ssl context %u trusts the home CA (ImportServerPki)", ctx);
+    }
+}
+
 void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int trace_mode)
 {
     if (c->scratch) {
@@ -2600,6 +3639,9 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
         have_resp = o2n_ipc_parse(msg, cap, mode, &resp) == 0 && (resp.cmif || resp.tipc);
         if (have_resp) {
             result = resp.result;
+            if (acc_ssl_fix(c, msg, cap, &resp, &result)) {
+                have_resp = o2n_ipc_parse(msg, cap, mode, &resp) == 0 && (resp.cmif || resp.tipc);
+            }
         }
     }
     /* A close request ends with the kernel's "connection closed" (0xf601)
@@ -2608,6 +3650,13 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
     bool closed = c->parsed && c->req.type == 2 && kernel_rc == O2N_IPC_KERNEL_SESSION_CLOSED;
     bool fail = result != 0 && !closed;
     c->result = result;
+    __atomic_store_n(&g_vib_trace, trace_mode != O2N_TRACE_OFF, __ATOMIC_RELAXED);
+    if (trace_mode != O2N_TRACE_OFF && have_resp && c->parsed && c->req.cmif && !c->req.control &&
+        c->req.cmd == 200 && o2n_strncmp(c->name, "hid", 3) == 0 && resp.payload &&
+        resp.payload_size >= 8) {
+        O2N_INFO("vibration: GetVibrationDeviceInfo -> 0x%x: device type %u, position %u", result,
+                 o2n_rd32(resp.payload), o2n_rd32(resp.payload + 4));
+    }
 
     /* ConvertCurrentObjectToDomain answers with the root object's ID. */
     if (have_resp && result == 0 && c->req.control && c->req.cmd == 0 && resp.payload &&
@@ -2623,6 +3672,21 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
     }
     /* Follow the objects that known getters return (no other output data,
        so the ID is the first word after the CMIF header). */
+    if (have_resp && !c->local && c->iface == O2N_IF_LDN_USER && c->parsed && c->req.cmif &&
+        ldn_dump_cmd(c->req.cmd) && c->req.cmd != 206) {
+        ldn_dump(c, c->req.cmd, msg, cap, true);
+    }
+    if (have_resp && !c->local) {
+        bsd_log_reply(c, &resp, result);
+    }
+    if (have_resp && result == 0 && !c->local && resp.domain && resp.num_out_objects >= 1 &&
+        resp.payload && resp.payload_size >= 4 && c->iface == O2N_IF_SSL_ROOT && c->req.cmif &&
+        !c->req.control && (c->req.cmd == 0 || c->req.cmd == 100)) {
+        uint32_t ctx = o2n_rd32(resp.payload);
+        ssl_import_ca(c, msg, cap, ctx);
+        have_resp = o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &resp) == 0 &&
+                    (resp.cmif || resp.tipc);
+    }
     if (have_resp && result == 0 && !c->local && resp.domain && resp.num_out_objects >= 1 &&
         resp.payload && resp.payload_size >= 4) {
         uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
@@ -2662,11 +3726,18 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
                 sess_set_kind(h, SESS_PL);
             } else if (o2n_strcmp(c->sm_name, "fsp-srv") == 0) {
                 sess_set_kind(h, SESS_FS);
+            } else if (o2n_strcmp(c->sm_name, "aoc:u") == 0 && g_aoc_count > 0) {
+                sess_set_kind(h, SESS_AOC);
             }
         } else if (!resp.domain) {
             char sub[O2N_IPC_NAME_MAX];
             o2n_snprintf(sub, sizeof(sub), "%s:%u", c->name, c->req.cmd);
             o2n_ipc_name_handle(h, sub);
+            /* ldn:u's CreateUserLocalCommunicationService (0) hands out the
+               local wireless service the game talks to (ldn_command). */
+            if (!c->req.control && c->req.cmd == 0 && o2n_strcmp(c->name, "ldn:u") == 0) {
+                sess_set_kind(h, SESS_LDN);
+            }
             /* CloneCurrentObject (2) and CloneCurrentObjectEx (4). */
             if (c->req.control && (c->req.cmd == 2 || c->req.cmd == 4)) {
                 domain_share(c->handle, h);
