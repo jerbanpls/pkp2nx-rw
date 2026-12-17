@@ -285,9 +285,12 @@ brls::Activity* mainActivity()
     std::string commit;
     bool olderApp = !cur.empty() && !checkoutSource(cur, &commit).empty() &&
                     checkoutOrigin(cur) == "app" && commit != payloadCommit();
-    if (!payloadCommit().empty() && (enginePath(cur).empty() || olderApp)) {
+    if (!payloadCommit().empty() &&
+        (enginePath(cur).empty() || olderApp || (usingBundled() && !bundledToolsReady()))) {
         g_shell->open(Screen::Setup);
         useBundled();
+    } else if (!cur.empty() && !checkoutHasRuntime(cur)) {
+        g_shell->open(Screen::Setup);
     } else {
         g_shell->open(Screen::Games);
     }

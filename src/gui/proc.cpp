@@ -73,14 +73,16 @@ std::string lastError()
 {
     DWORD e = GetLastError();
     wchar_t* msg = nullptr;
-    FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                       FORMAT_MESSAGE_IGNORE_INSERTS,
-                   nullptr, e, 0, (LPWSTR)&msg, 0, nullptr);
+    DWORD len = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
+                                  FORMAT_MESSAGE_IGNORE_INSERTS,
+                              nullptr, e, 0, (LPWSTR)&msg, 0, nullptr);
     std::string out = "error " + std::to_string(e);
     if (msg) {
-        int n = WideCharToMultiByte(CP_UTF8, 0, msg, -1, nullptr, 0, nullptr, nullptr);
-        std::string t(n > 0 ? n - 1 : 0, '\0');
-        WideCharToMultiByte(CP_UTF8, 0, msg, -1, t.data(), n, nullptr, nullptr);
+        int n = WideCharToMultiByte(CP_UTF8, 0, msg, (int)len, nullptr, 0, nullptr, nullptr);
+        std::string t(n, '\0');
+        if (n > 0) {
+            WideCharToMultiByte(CP_UTF8, 0, msg, (int)len, t.data(), n, nullptr, nullptr);
+        }
         LocalFree(msg);
         while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) {
             t.pop_back();
@@ -156,14 +158,36 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
     // hold it, so this one's output would not end until that one does.
     std::lock_guard<std::mutex> once(spawnLock());
     SECURITY_ATTRIBUTES sa = {sizeof(sa), nullptr, TRUE};
+    HANDLE childJob = CreateJobObjectW(nullptr, nullptr);
+    if (!childJob) {
+        error = "no process job: " + lastError();
+        return false;
+    }
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+    // A shader pack build leaves the job on purpose (it outlives the app).
+    li.BasicLimitInformation.LimitFlags =
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+    if (!SetInformationJobObject(childJob, JobObjectExtendedLimitInformation, &li, sizeof(li))) {
+        error = "could not configure the process job: " + lastError();
+        CloseHandle(childJob);
+        return false;
+    }
     HANDLE rd = nullptr, wr = nullptr;
     if (!CreatePipe(&rd, &wr, &sa, 0)) {
         error = "no pipe: " + lastError();
+        CloseHandle(childJob);
         return false;
     }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
     HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
                              OPEN_EXISTING, 0, nullptr);
+    if (nul == INVALID_HANDLE_VALUE) {
+        error = "could not open NUL: " + lastError();
+        CloseHandle(rd);
+        CloseHandle(wr);
+        CloseHandle(childJob);
+        return false;
+    }
 
     STARTUPINFOW si = {};
     si.cb = sizeof(si);
@@ -172,35 +196,36 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
     si.hStdOutput = wr;
     si.hStdError = wr;
     PROCESS_INFORMATION pi = {};
-    job = CreateJobObjectW(nullptr, nullptr);
-    if (job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
-        // A shader pack build leaves the job on purpose (it outlives the app).
-        li.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
-    }
     std::wstring dir = wide(cwd);
     BOOL ok = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE,
                              CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED,
                              block.data(), cwd.empty() ? nullptr : dir.c_str(), &si, &pi);
     std::string why = ok ? "" : lastError();
     CloseHandle(wr);
-    if (nul != INVALID_HANDLE_VALUE) {
-        CloseHandle(nul);
-    }
+    CloseHandle(nul);
     if (!ok) {
         CloseHandle(rd);
+        CloseHandle(childJob);
         error = "could not start " + argv[0] + ": " + why;
         return false;
     }
-    if (job && !AssignProcessToJobObject(job, pi.hProcess)) {
-        // Not in the job: stop() ends the process itself.
-        CloseHandle(job);
-        job = nullptr;
+    const char* failed = nullptr;
+    if (!AssignProcessToJobObject(childJob, pi.hProcess)) {
+        failed = "could not assign the process job: ";
+    } else if (ResumeThread(pi.hThread) == static_cast<DWORD>(-1)) {
+        failed = "could not resume the process: ";
     }
-    ResumeThread(pi.hThread);
+    if (failed) {
+        error = failed + lastError();
+        TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        CloseHandle(childJob);
+        CloseHandle(rd);
+        return false;
+    }
     CloseHandle(pi.hThread);
+    job = childJob;
     process = pi.hProcess;
     out = rd;
     return true;
@@ -241,17 +266,17 @@ int Process::wait()
     if (!process) {
         return -1;
     }
-    WaitForSingleObject(process, INFINITE);
     DWORD code = 0;
-    GetExitCodeProcess(process, &code);
+    if (WaitForSingleObject(process, INFINITE) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(process, &code)) {
+        return -1;
+    }
     return (int)code;
 }
 
 void Process::stop()
 {
-    if (job) {
-        TerminateJobObject(job, 1);
-    } else if (process) {
+    if (process && (!job || !TerminateJobObject(job, 1))) {
         TerminateProcess(process, 1);
     }
 }

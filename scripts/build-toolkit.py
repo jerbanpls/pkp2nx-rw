@@ -2,11 +2,11 @@
 """Packs the prebuilt tools of this checkout for one system, for a GitHub
 release: dist/ounce2nx-toolkit-<os>-<arch>.zip and dist/SHA256SUMS. The
 desktop app's download helper (tools/engine/o2n_fetch.py) installs it into a
-checkout of the same commit.
+checkout of the same commit. The checkout provides the host Python scripts,
+including the RomFS image packer.
 
 usage: scripts/build-toolkit.py [--commit SHA] [--out DIR] [--allow-libs]
-       scripts/build-toolkit.py --check FILE...   (the Linux checks below on
-                                                   other binaries: the app's)
+       scripts/build-toolkit.py --check FILE...   (validate other binaries)
 
 It holds what a user would otherwise build with devkitPro, meson and the
 .NET SDK:
@@ -21,6 +21,7 @@ It holds what a user would otherwise build with devkitPro, meson and the
                                               switch-tools)
   external/bin/o2n-uam                        the shader compiler (make
                                               shader-tools)
+  external/bin/o2n-mtp.exe                    Windows USB transfer helper
   external/xlate/                             the shader translator with the .NET
                                               runtime beside it (O2N_XLATE_SELF_
                                               CONTAINED=1 make shader-tools): it
@@ -46,11 +47,13 @@ has nothing else), and may need no newer glibc and libstdc++ than Ubuntu
 22.04 has (GLIBC_2.35, GLIBCXX_3.4.30; checked with binutils' objdump). So
 build a release's tools on such a system, without jemalloc (uam links it
 only where it is installed; its output is the same). --allow-libs skips
-both checks, for a local test only.
+the host dependency checks, for a local test only. On Windows, PE imports must
+be inbox Windows DLLs or DLLs shipped in the same directory.
 """
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import platform
@@ -58,8 +61,10 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
 import zipfile
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -74,6 +79,12 @@ PLAIN_LIBS = re.compile(r"^(linux-vdso\.so\.1|linux-gate\.so\.1|ld-linux[-\w.]*\
 
 def die(msg):
     sys.exit("build-toolkit: " + msg)
+
+
+def windows_pe():
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import o2n_pe
+    return o2n_pe
 
 
 def system_tag():
@@ -98,14 +109,33 @@ def devkitpro_tool(name):
     found = shutil.which(name)
     if found:
         return found
-    dkp = os.environ.get("DEVKITPRO", "/opt/devkitpro")
+    dkp = os.environ.get("DEVKITPRO") or (r"C:\devkitPro" if os.name == "nt" else "/opt/devkitpro")
     p = os.path.join(dkp, "tools", "bin", name + EXE)
     return p if os.path.isfile(p) else None
 
 
+def windows_switch_tools():
+    """Record the pinned source revision of the packaged Windows switch-tools."""
+    script = Path(ROOT, "scripts", "build-switch-tools.sh").read_text(encoding="utf-8")
+    url = re.search(r"^URL=(\S+)$", script, re.M)
+    commit = re.search(r"^COMMIT=([a-f0-9]{40})$", script, re.M)
+    if not url or not commit:
+        die("scripts/build-switch-tools.sh does not name a URL and commit")
+    pinned = commit[1]
+    for tool in ("npdmtool", "nacptool"):
+        stamp = Path(ROOT, "external", "bin", tool + ".exe.commit")
+        if not stamp.is_file() or stamp.read_text(encoding="utf-8").strip() != pinned:
+            die("run scripts/build-switch-tools.sh to build %s.exe at %s" % (tool, pinned[:12]))
+    checkout = Path(ROOT, "external", "switch-tools-src")
+    r = subprocess.run(["git", "-C", checkout, "rev-parse", "HEAD"], capture_output=True, text=True)
+    if r.returncode or r.stdout.strip() != pinned:
+        die("external/switch-tools-src is not at commit %s" % pinned[:12])
+    return {"url": url[1], "commit": pinned, "license": "ISC"}
+
+
 def pinned_hacbrewpack():
     """(url, commit, Mbed TLS version) that scripts/build-hacbrewpack.sh builds."""
-    with open(os.path.join(ROOT, "scripts", "build-hacbrewpack.sh")) as f:
+    with open(os.path.join(ROOT, "scripts", "build-hacbrewpack.sh"), encoding="utf-8") as f:
         text = f.read()
     url = re.search(r"^HBP_URL=(\S+)$", text, re.M)
     commit = re.search(r"^HBP_COMMIT=([0-9a-f]{40})$", text, re.M)
@@ -136,7 +166,7 @@ def hacbrewpack_source(out):
 
     def stamp(ext):
         try:
-            with open(os.path.join(bin_dir, "hacbrewpack" + EXE + ext)) as f:
+            with open(os.path.join(bin_dir, "hacbrewpack" + EXE + ext), encoding="utf-8") as f:
                 return f.read().strip()
         except OSError:
             return ""
@@ -152,32 +182,39 @@ def hacbrewpack_source(out):
         die("%s is missing (run scripts/build-hacbrewpack.sh)" % os.path.relpath(tar, ROOT))
     name = "hacbrewpack-source-%s.zip" % commit[:12]
     path = os.path.join(out, name)
-    r = subprocess.run(["git", "-C", src, "archive", "--format=zip",
-                        "--prefix=hacBrewPack-%s/" % commit[:12], "-o", path + ".tmp", commit,
-                        "--", ".", ":(exclude)src/mbedtls"],
-                       capture_output=True, text=True)
+    r = subprocess.run(["git", "-C", src, "archive", "--format=tar",
+                        "--prefix=hacBrewPack-%s/" % commit[:12], commit,
+                        "--", ".", ":(exclude)src/mbedtls"], capture_output=True)
     if r.returncode != 0:
-        die("git archive of hacBrewPack failed: %s" % r.stderr.strip())
-    # The added files carry the commit's time, so the zip is the same each build.
-    r = subprocess.run(["git", "-C", src, "log", "-1", "--format=%ct", commit],
-                       capture_output=True, text=True)
-    when = time.gmtime(int(r.stdout.strip() or 0))[:6]
+        die("git archive of hacBrewPack failed: %s" % r.stderr.decode("utf-8", "replace").strip())
+    stamp = subprocess.check_output(["git", "-C", src, "log", "-1", "--format=%ct", commit])
+    when = time.gmtime(int(stamp))[:6]
     readme = HBP_SOURCE_README.format(commit=commit, commit12=commit[:12], url=url, mbed=mbed)
-    with zipfile.ZipFile(path + ".tmp", "a", zipfile.ZIP_DEFLATED) as z:
-        for arc, data in (("README.txt", readme.encode()),
-                          ("build-hacbrewpack.sh",
-                           open(os.path.join(ROOT, "scripts", "build-hacbrewpack.sh"), "rb").read()),
-                          (os.path.basename(tar), open(tar, "rb").read())):
-            zi = zipfile.ZipInfo(arc, when)
-            zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = 0o644 << 16
+    # Use Git's blob bytes, UTC timestamps and stored entries so Windows and
+    # Linux produce the same archive across Git and zlib builds.
+    with tarfile.open(fileobj=io.BytesIO(r.stdout)) as source, \
+            zipfile.ZipFile(path + ".tmp", "w") as z:
+        def add(name, data, mode=0o644):
+            zi = zipfile.ZipInfo(name, when)
+            zi.create_system = 3
+            zi.external_attr = (0o100000 | mode) << 16
             z.writestr(zi, data)
+
+        for member in source:
+            if member.isfile():
+                with source.extractfile(member) as f:
+                    add(member.name, f.read(), member.mode & 0o777)
+            elif not member.isdir():
+                die("unexpected hacBrewPack source entry: %s" % member.name)
+        add("README.txt", readme.encode("utf-8"))
+        add("build-hacbrewpack.sh", Path(ROOT, "scripts", "build-hacbrewpack.sh").read_bytes())
+        add(os.path.basename(tar), Path(tar).read_bytes())
     os.replace(path + ".tmp", path)
     return name, {"url": url, "commit": commit, "license": "GPL-2.0", "source": name,
                   "mbedtls": mbed}
 
 
-def collect():
+def collect(switch_build):
     """[(path in the toolkit, file on disk)]."""
     out = []
 
@@ -186,7 +223,7 @@ def collect():
             die("%s is missing (%s)" % (rel, how))
         out.append((rel, src))
 
-    need("build/o2n-game.nso", os.path.join(ROOT, "build", "o2n-game.nso"), "make")
+    need("build/o2n-game.nso", os.path.join(switch_build, "o2n-game.nso"), "make")
     try:
         stock = o2n_nso.built_with_stock_uam(out[-1][1])
     except (OSError, ValueError) as e:
@@ -195,20 +232,29 @@ def collect():
         die("build/o2n-game.nso was built without Ounce2NX's uam, so its present upscalers are "
             "off: build external/bin/o2n-uam (scripts/build-shader-tools.sh --uam-only), then "
             "make clean and make")
-    need("build/Ounce2NX.nro", os.path.join(ROOT, "build", "Ounce2NX.nro"), "make app")
+    need("build/Ounce2NX.nro", os.path.join(switch_build, "Ounce2NX.nro"), "make app")
     need("external/bin/hacbrewpack" + EXE,
          os.path.join(ROOT, "external", "bin", "hacbrewpack" + EXE), "scripts/build-hacbrewpack.sh")
     for t in ("npdmtool", "nacptool"):
-        need("external/bin/" + t + EXE, devkitpro_tool(t), "devkitPro's switch-tools")
+        if EXE:
+            need("external/bin/" + t + EXE, os.path.join(ROOT, "external", "bin", t + EXE),
+                 "scripts/build-switch-tools.sh")
+        else:
+            need("external/bin/" + t, devkitpro_tool(t), "devkitPro's switch-tools")
+    if EXE:
+        rel = "external/bin/o2n-mtp.exe"
+        need(rel, os.path.join(ROOT, rel), "scripts/build-mtp.sh")
     need("external/bin/o2n-uam" + EXE, os.path.join(ROOT, "external", "bin", "o2n-uam" + EXE),
          "make shader-tools")
     xlate = os.path.join(ROOT, "external", "xlate")
     if not os.path.isfile(os.path.join(xlate, "o2n_xlate.dll")):
         die("external/xlate/o2n_xlate.dll is missing (make shader-tools)")
-    if not any(os.path.isfile(os.path.join(xlate, n))
-               for n in ("libcoreclr.so", "coreclr.dll", "libcoreclr.dylib")):
+    runtime = ("coreclr.dll",) if EXE else ("libcoreclr.so", "libcoreclr.dylib")
+    if not any(os.path.isfile(os.path.join(xlate, n)) for n in runtime):
         die("external/xlate does not carry the .NET runtime (O2N_XLATE_SELF_CONTAINED=1 "
             "make shader-tools)")
+    if EXE and not os.path.isfile(os.path.join(xlate, "o2n_xlate.exe")):
+        die("external/xlate/o2n_xlate.exe is missing (make shader-tools)")
     for dirpath, dirs, files in os.walk(xlate):
         dirs.sort()
         for f in sorted(files):
@@ -272,8 +318,11 @@ def licences(files):
     with their index (scripts/collect-licenses.py)."""
     tmp = os.path.join(ROOT, "build", "toolkit-licenses")
     shutil.rmtree(tmp, ignore_errors=True)
+    parts = ["settings", "runtime", "tools"]
+    if EXE:
+        parts += ["windows-mingw", "bundled-sdl2", "windows-switch-tools", "windows-mtp"]
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "collect-licenses.py"),
-                        "settings", "runtime", "tools", "--out", tmp])
+                        *parts, "--out", tmp])
     if r.returncode:
         die("the licence texts are incomplete (scripts/collect-licenses.py)")
     for dirpath, dirs, names in os.walk(tmp):
@@ -287,12 +336,34 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--commit", help="the checkout's commit (default: git rev-parse HEAD)")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
+    ap.add_argument("--switch-build", default=os.path.join(ROOT, "build"), metavar="DIR",
+                    help="directory containing o2n-game.nso and Ounce2NX.nro")
     ap.add_argument("--allow-libs", action="store_true")
     ap.add_argument("--check", nargs="+", metavar="FILE")
     a = ap.parse_args()
     if a.check:
-        check_libs([(f, f) for f in a.check])
-        print("build-toolkit: %d file(s) run on Ubuntu 22.04 and newer" % len(a.check))
+        if a.allow_libs:
+            print("build-toolkit: dependency checks skipped (--allow-libs)")
+        elif EXE:
+            pe = windows_pe()
+            files = {}
+            for f in map(Path, a.check):
+                f = f.resolve()
+                if f.is_dir():
+                    files.update((str(p.as_posix()), p) for _, p in pe.tree_files(f))
+                else:
+                    files[f.as_posix()] = f
+                    files.update((p.as_posix(), p) for p in f.parent.glob("*.dll"))
+            try:
+                count = pe.validate(files.items())
+            except ValueError as e:
+                die("Windows PE imports:\n  %s" % e)
+            if not count:
+                die("no PE files to check")
+            print("build-toolkit: Windows PE imports verified for %d files" % count)
+        else:
+            check_libs([(f, f) for f in a.check])
+            print("build-toolkit: %d file(s) run on Ubuntu 22.04 and newer" % len(a.check))
         return
     a.out = os.path.abspath(a.out)  # git -C runs elsewhere
     commit = a.commit
@@ -303,17 +374,30 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
         die("no commit (give --commit SHA)")
     osn, arch = system_tag()
-    files = collect()
+    if osn == "windows" and arch != "x86_64":
+        die("the Windows toolkit targets x86_64")
+    files = collect(a.switch_build)
+    sources = {"switch_tools": windows_switch_tools()} if EXE else {}
     if osn == "linux" and not a.allow_libs:
         check_libs(files)
+    if osn == "windows" and not a.allow_libs:
+        try:
+            pe = windows_pe()
+            pe.validate(files)
+            pe.validate([(rel, src) for rel, src in files if rel == "external/bin/o2n-mtp.exe"])
+        except ValueError as e:
+            die("Windows PE imports:\n  %s" % e)
     licences(files)
     os.makedirs(a.out, exist_ok=True)
     hbp_name, hbp = hacbrewpack_source(a.out)
+    sources["hacbrewpack"] = hbp
     manifest = {"commit": commit, "os": osn, "arch": arch,
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "files": {rel: sha256(src) for rel, src in files},
-                "sources": {"hacbrewpack": hbp}}
-    name = "ounce2nx-toolkit-%s-%s.zip" % (osn, arch)
+                "sources": sources}
+    # Windows toolkit is named for PKP2NX; the Linux name stays as it was
+    # (tools/engine/o2n_fetch.py toolkit_name() uses the same rule).
+    name = "%s-toolkit-%s-%s.zip" % ("pkp2nx" if osn == "windows" else "ounce2nx", osn, arch)
     path = os.path.join(a.out, name)
     with zipfile.ZipFile(path + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=1))
@@ -330,13 +414,13 @@ def main():
     sums = os.path.join(a.out, "SHA256SUMS")
     lines = {}
     if os.path.isfile(sums):
-        for line in open(sums):
+        for line in open(sums, encoding="utf-8"):
             parts = line.split()
             if len(parts) == 2:
                 lines[parts[1]] = parts[0]
     lines[name] = sha256(path)
     lines[hbp_name] = sha256(os.path.join(a.out, hbp_name))
-    with open(sums, "w") as f:
+    with open(sums, "w", encoding="utf-8", newline="\n") as f:
         for n in sorted(lines):
             f.write("%s  %s\n" % (lines[n], n))
     print("build-toolkit: %s (%d files, %.1f MiB) for commit %s" % (

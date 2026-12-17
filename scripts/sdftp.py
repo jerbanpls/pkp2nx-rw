@@ -5,9 +5,9 @@ usage: sdftp.py [--via ftp|usb|<URI>|<card folder>] [--tmp DIR] <command> ...
 
 Every command works every way (scripts/o2n_card.py):
   ftp            the console's FTP app (for example ftpd); the default
-  usb            the console's USB file transfer app (MTP), with gio (glib2,
-                 gvfs-mtp): faster for big files. Any gio URI (mtp://...,
-                 file:///...) works the same way.
+  usb            the console's USB file transfer app (MTP), with Windows
+                 Portable Devices or Linux gio (glib2 and gvfs-mtp).
+                 Linux also accepts gio URIs (mtp://..., file:///...).
   <card folder>  the SD card mounted on this computer (a card reader)
 O2N_VIA sets the way when --via is not given. Writes are confined to
 /switch/ounce2nx/; nothing else on the card is touched. Every file goes to
@@ -121,10 +121,9 @@ Commands:
                                     folder, which it replaces. A file of 4 GiB or more (FAT32
                                     cannot store it) goes as
                                     <name>.o2n-parts/0, 1, ..., which the
-                                    runtime reads as one file; over USB each
-                                    part is written to a temporary file in
-                                    --tmp DIR first (default: the system's),
-                                    since an MTP copy sends a whole file
+                                    runtime reads as one file. With gio each
+                                    part is staged in --tmp DIR first
+                                    (default: the system's).
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
   rm <remote>                       delete one file under /switch/ounce2nx
@@ -493,7 +492,7 @@ def cmd_stage_romfs(_card, args):
     prof = read_profile(args[0])
     check_dump(args[0], prof)
     try:
-        card = o2n_card.open_card(args[1], tmpdir or TMPDIR)
+        card = o2n_card.open_card(args[1], tmpdir or TMPDIR, repo=REPO)
     except o2n_card.CardError as e:
         die(str(e))
     try:
@@ -2608,7 +2607,7 @@ def main():
         COMMANDS[args[0]](None, args[1:])
         return
     try:
-        card = o2n_card.open_card(via or os.environ.get("O2N_VIA"), TMPDIR)
+        card = o2n_card.open_card(via or os.environ.get("O2N_VIA"), TMPDIR, repo=REPO)
     except o2n_card.CardError as e:
         die(str(e))
     try:

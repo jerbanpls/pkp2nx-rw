@@ -15,10 +15,16 @@ fail() {
 
 echo "== Ounce2NX bootstrap =="
 
+HOST_OS="$(uname -s)"
+EXE=""
+case "$HOST_OS" in
+    MINGW*|MSYS*|CYGWIN*) EXE=.exe ;;
+esac
+
 if [ ! -d "$DEVKITPRO" ]; then
-    fail "devkitPro not found at $DEVKITPRO (set DEVKITPRO or install to /opt/devkitpro)"
+    fail "devkitPro not found at $DEVKITPRO (set DEVKITPRO to the installation directory)"
 fi
-if [ ! -x "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" ]; then
+if [ ! -x "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc$EXE" ]; then
     fail "devkitA64 not found under $DEVKITPRO"
 fi
 if [ ! -d "$DEVKITPRO/libnx" ]; then
@@ -29,7 +35,7 @@ fi
 if [ ! -f "$DEVKITPRO/libnx/lib/libdeko3d.a" ]; then
     fail "deko3d not found under $DEVKITPRO/libnx (install the devkitPro package deko3d)"
 fi
-if [ ! -x "$DEVKITPRO/tools/bin/uam" ]; then
+if [ ! -x "$DEVKITPRO/tools/bin/uam$EXE" ]; then
     fail "uam not found under $DEVKITPRO/tools/bin (install the devkitPro package uam)"
 fi
 # The settings app's graphics (borealis's deko3d renderer) include glm from
@@ -38,7 +44,7 @@ fi
 if [ ! -f "$DEVKITPRO/portlibs/switch/include/glm/vec2.hpp" ]; then
     fail "glm not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-glm)"
 fi
-echo "  devkitA64: $("$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc" -dumpversion)"
+echo "  devkitA64: $("$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc$EXE" -dumpversion)"
 echo "  libnx:     $DEVKITPRO/libnx"
 
 # cmake and ninja build the settings app (src/settings, borealis); patch
@@ -53,10 +59,12 @@ if [ ! -f "$ROOT/.env" ]; then
     echo "  created .env from .env.example; edit O2N_KEYS and O2N_FTP_HOST"
 fi
 
-if [ "$(uname -s)" = "Linux" ]; then
-    "$ROOT/scripts/build-hacbrewpack.sh" || \
-        echo "  warning: hacBrewPack was not built; 'make game' will not work" >&2
-fi
+case "$HOST_OS" in
+    Linux|MINGW*|MSYS*|CYGWIN*)
+        "$ROOT/scripts/build-hacbrewpack.sh" || \
+            echo "  warning: hacBrewPack was not built; 'make game' will not work" >&2
+        ;;
+esac
 
 # The shader tools (make shader-tools) are optional: only building a shader
 # pack needs them. Ounce2NX's uam among them is built below, before the

@@ -26,7 +26,10 @@ const std::vector<Way>& ways()
     static const std::vector<Way> w = {
         { "ftp", "Wi-Fi (FTP)",
           "Start an FTP app on the console (for example ftpd) and enter the address it shows." },
-#ifdef __linux__
+#if defined(_WIN32)
+        { "usb", "USB cable",
+          "Start a USB file transfer app (MTP) on the console and plug the cable in. Uses Windows Portable Devices." },
+#elif defined(__linux__)
         { "usb", "USB cable",
           "Start a USB file transfer app (MTP) on the console and plug the cable in. Needs gio "
           "(glib2 and gvfs-mtp)." },

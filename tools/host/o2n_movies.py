@@ -291,7 +291,9 @@ def find_movies(romfs, nros):
 
 
 def run(cmd, **kw):
-    r = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                       creationflags=flags, **kw)
     if r.returncode:
         raise Error("%s failed (%d): %s" % (cmd[0], r.returncode, r.stderr.strip()[-600:]))
     return r.stdout
