@@ -20,6 +20,24 @@ PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
 maintained for Pokopia only; for other games, use upstream
 [Ounce2NX](https://github.com/traumzip/Ounce2NX).
 
+## Known limits
+
+- **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported.
+- **Tested on two consoles:** a Switch V1 (Erista) and a Switch Lite (Mariko),
+  both on firmware 22.5.0 with Atmosphère 1.12.3 on emuMMC. OLED, other
+  firmware and docked play are untested.
+- **Link Play** is tested only through `ldn_mitm` over home Wi-Fi, with two
+  consoles. Local wireless without `ldn_mitm` and more than two players are
+  untested.
+- **Cloud Islands** works only with your own `pkp2nx-cloud-server` on your
+  home network. There is no internet play and no connection to official
+  servers; never expose the server to the internet.
+- **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
+  picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
+- **PC side:** Linux, or Windows through WSL2. macOS is not supported.
+- **You build your own title:** releases contain the tools, never the game.
+  The first shader pack build takes a while and a good amount of RAM.
+
 ## What you need
 
 - A Switch 1 with Atmosphère, signature patches and an NSP installer
