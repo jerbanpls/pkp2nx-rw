@@ -8,11 +8,24 @@ games natively on your Switch 1 — with zero guesswork.
 ## Verified Reference Setup (What This Was Tested On)
 
 If you want a known-good starting point, here is the exact stack tested on
-real Switch 1 hardware:
+real Switch 1 hardware. Both test consoles ran this same set.
+
+**Requirements:**
+- **Every Switch that plays together must run the same matching set: the same
+  firmware, Atmosphère, Hekate and (if you overclock) Horizon OC.** Testing with
+  one console on an older Atmosphère / Horizon OC pairing gave problems that went
+  away once both ran the same versions.
+- **Atmosphère, `fusee.bin`, `package3`, signature patches and every `.kip`
+  (including `hoc.kip`) must come from matching releases.**
+- **Link Play co-op requires `ldn_mitm` on every Switch that joins.**
+- **Cloud Islands requires your own `pkp2nx-cloud-server` on your home network,
+  its `ca.der` on each Switch, and the NPLN host lines above
+  `127.0.0.1 *nintendo*`.**
+- **You must own the game and use your own dump and your own `prod.keys`.**
 
 | Component | Tested Version / Choice | Notes |
 |---|---|---|
-| **Consoles** | Switch V1 (Erista) & Switch Lite (Mariko) | Both run cleanly on emuMMC |
+| **Consoles** | Switch V1 (Erista) & Switch Lite (Mariko) | Both on emuMMC, **both on the identical set below** |
 | **System Firmware** | HOS **22.5.0** | Use matching Atmosphère + sigpatches for your firmware |
 | **Bootloader & CFW** | **Hekate 6.5.6** + **Atmosphère 1.12.3** (`fusee.bin` `1.12.3`) | Always match `package3`, `fusee.bin`, and any `.kip` modules to the same Atmosphère release |
 | **Overclocking (optional)** | **Horizon OC 2.6.2** (`hoc.kip`) | Optional, not required to boot; helps hold 30 fps smoothly in demanding titles like Pokopia `3.0.0` |
