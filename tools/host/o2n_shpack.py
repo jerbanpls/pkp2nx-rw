@@ -556,7 +556,12 @@ def main():
     main_pack = os.path.basename(out) != FIX_NAME
     chosen = {}
     for p in pairs:
-        dk, meta = p.split(":", 1)
+        drive, dirs = os.path.splitdrive(p)
+        # A single-letter relative folder can also look like a drive prefix.
+        if not dirs.startswith(("/", "\\")) or ":" not in dirs:
+            drive, dirs = "", p
+        dk, meta = dirs.split(":", 1)
+        dk = drive + dk
         for name in sorted(os.listdir(dk)):
             if not name.endswith(".dksh"):
                 continue

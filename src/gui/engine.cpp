@@ -71,8 +71,13 @@ std::string str(const fs::path& p)
 
 std::string env(const char* name)
 {
+#ifdef _WIN32
+    const wchar_t* v = _wgetenv(u8(name).c_str());
+    return v ? str(fs::path(v)) : "";
+#else
     const char* v = std::getenv(name);
     return v ? v : "";
+#endif
 }
 
 std::string trim(const std::string& s)
@@ -267,8 +272,28 @@ Settings& settings()
     return g_settings;
 }
 
+static const fs::path& portableDataDir()
+{
+    static const fs::path dir = [] {
+        std::string path = env("O2N_DATA_DIR");
+        if (!path.empty()) {
+            return fs::absolute(u8(path)).lexically_normal();
+        }
+        std::string app = appDir();
+        std::error_code ec;
+        if (!app.empty() && fs::is_regular_file(u8(app) / "portable.txt", ec)) {
+            return u8(app) / "data";
+        }
+        return fs::path();
+    }();
+    return dir;
+}
+
 std::string settingsFile()
 {
+    if (!portableDataDir().empty()) {
+        return str(portableDataDir() / "desktop.ini");
+    }
     fs::path base;
 #ifdef _WIN32
     std::string appdata = env("APPDATA");
@@ -285,6 +310,9 @@ std::string settingsFile()
 
 std::string dataDir()
 {
+    if (!portableDataDir().empty()) {
+        return str(portableDataDir());
+    }
     fs::path base;
 #ifdef _WIN32
     std::string local = env("LOCALAPPDATA");
@@ -605,9 +633,13 @@ int run(const std::vector<std::string>& args, Call call)
     }
     if (!g_settings.work.empty()) {
         envs.emplace_back("O2N_WORK", g_settings.work);
+    } else if (!portableDataDir().empty() && env("O2N_WORK").empty()) {
+        envs.emplace_back("O2N_WORK", str(portableDataDir() / "work"));
     }
     if (!g_settings.output.empty()) {
         envs.emplace_back("O2N_OUTPUT", g_settings.output);
+    } else if (!portableDataDir().empty() && env("O2N_OUTPUT").empty()) {
+        envs.emplace_back("O2N_OUTPUT", str(portableDataDir() / "output"));
     }
     if (!g_settings.threads.empty()) {
         envs.emplace_back("O2N_SHADER_JOBS", g_settings.threads);
@@ -675,6 +707,27 @@ std::string payloadCheckout()
         return "";
     }
     return str(u8(dataDir()) / "checkouts" / u8(repo + "-" + c.substr(0, 12)));
+}
+
+bool checkoutHasRuntime(const std::string& repo)
+{
+    std::error_code ec;
+    return !repo.empty() && fs::is_regular_file(u8(repo) / "build" / "o2n-game.nso", ec);
+}
+
+bool bundledToolsReady()
+{
+    std::string repo = payloadCheckout();
+    std::string python = payloadJson()["python"].str();
+    std::error_code ec;
+#ifdef _WIN32
+    const char* exe = "python.exe";
+#else
+    const char* exe = "bin/python3";
+#endif
+    return checkoutHasRuntime(repo) &&
+           fs::is_regular_file(u8(repo) / "build" / "Ounce2NX.nro", ec) &&
+           !python.empty() && fs::is_regular_file(u8(dataDir()) / "python" / u8(python) / exe, ec);
 }
 
 std::string fetcherPath()

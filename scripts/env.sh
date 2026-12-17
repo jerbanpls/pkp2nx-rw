@@ -21,7 +21,11 @@ if [ -z "${DEVKITPRO:-}" ]; then
         fi
     done
 fi
-export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) DEVKITPRO="$(cygpath -u "${DEVKITPRO:-C:/devkitPro}")" ;;
+    *) DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}" ;;
+esac
+export DEVKITPRO
 export DEVKITARM="$DEVKITPRO/devkitARM"
 export DEVKITA64="$DEVKITPRO/devkitA64"
 export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"

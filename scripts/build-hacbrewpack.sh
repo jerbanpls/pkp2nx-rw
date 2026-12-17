@@ -15,7 +15,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 SRC="$ROOT/external/hacBrewPack-src"
-BIN="$ROOT/external/bin/hacbrewpack"
+EXE=""
+link_options=()
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        EXE=.exe
+        link_options=("LDFLAGS=-static -lmbedtls -lmbedx509 -lmbedcrypto")
+        ;;
+esac
+BIN="$ROOT/external/bin/hacbrewpack$EXE"
+BUILT="$SRC/src/hacbrewpack$EXE"
 # A fixed commit: a release ships this binary with the source of exactly
 # this commit (scripts/build-toolkit.py), as GPL-2.0 asks.
 HBP_URL=https://github.com/gayhearts/hacBrewPack
@@ -91,20 +100,20 @@ make -C "$MBED" -j"$(nproc)" lib >/dev/null
 
 # --- hacBrewPack --------------------------------------------------------------
 # Its own objects are rebuilt every time (they depend on the headers above).
-( cd "$SRC/src" && rm -f ./*.o hacbrewpack )
+( cd "$SRC/src" && rm -f ./*.o "hacbrewpack$EXE" )
 make -C "$SRC/src" -j"$(nproc)" hacbrewpack \
-    INCLUDE="-I $MBED/include" LIBDIR="$MBED/library"
+    INCLUDE="-I $MBED/include" LIBDIR="$MBED/library" "${link_options[@]}"
 # Linked against the new Mbed TLS, not the copy in the checkout: the former
 # has mbedtls_platform_zeroize, only the latter mbedtls_gf128mul_x_ble.
 if command -v nm >/dev/null; then
-    syms=$(nm "$SRC/src/hacbrewpack")
+    syms=$(nm "$BUILT")
     if ! grep -q " T mbedtls_platform_zeroize$" <<<"$syms" \
             || grep -q " T mbedtls_gf128mul_x_ble$" <<<"$syms"; then
         echo "hacbrewpack: the binary is not linked against Mbed TLS $MBED_VERSION" >&2
         exit 1
     fi
 fi
-cp "$SRC/src/hacbrewpack" "$BIN.tmp"
+cp "$BUILT" "$BIN.tmp"
 chmod +x "$BIN.tmp"
 mv -f "$BIN.tmp" "$BIN"
 echo "$HBP_COMMIT" > "$BIN.commit"

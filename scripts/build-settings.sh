@@ -2,15 +2,19 @@
 # Builds the settings app (src/settings, borealis) with CMake and Ninja.
 #
 #   scripts/build-settings.sh switch    build/Ounce2NX.nro (make runs this)
-#   scripts/build-settings.sh desktop   build/settings-desktop/o2n-settings,
-#                                       with AddressSanitizer
+#   scripts/build-settings.sh desktop   build/settings-desktop/o2n-settings
+#                                       (Ounce2NX.exe on Windows)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 target=${1:-switch}
 if [ ! -f external/borealis/library/CMakeLists.txt ]; then
-    echo "build-settings: external/borealis is missing; run ./scripts/bootstrap.sh" >&2
-    exit 1
+    if [ "$target" = desktop ]; then
+        "$ROOT/scripts/fetch-borealis.sh" >/dev/null
+    else
+        echo "build-settings: external/borealis is missing; run ./scripts/bootstrap.sh" >&2
+        exit 1
+    fi
 fi
 for tool in cmake ninja; do
     command -v "$tool" >/dev/null 2>&1 || { echo "build-settings: missing $tool" >&2; exit 1; }
@@ -30,13 +34,25 @@ switch)
     ;;
 desktop)
     out=build/settings-desktop
-    if [ ! -f "$out/build.ninja" ]; then
+    exe=o2n-settings
+    asan_default=1
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*)
+            exe=Ounce2NX.exe
+            asan_default=0
+            ;;
+    esac
+    asan=
+    link_flags=
+    if [ "${ASAN:-$asan_default}" = 1 ]; then
         asan="-fsanitize=address -fno-omit-frame-pointer"
-        cmake -S src/settings -B "$out" -G Ninja -DPLATFORM_DESKTOP=ON -DCMAKE_BUILD_TYPE=Debug \
-            -DCMAKE_C_FLAGS="$asan" -DCMAKE_CXX_FLAGS="$asan" \
-            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address" >/dev/null
+        link_flags="-fsanitize=address"
     fi
+    cmake -S src/settings -B "$out" -G Ninja -DPLATFORM_DESKTOP=ON -DPLATFORM_SWITCH=OFF \
+        -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="$asan" -DCMAKE_CXX_FLAGS="$asan" \
+        -DCMAKE_EXE_LINKER_FLAGS="$link_flags" >/dev/null
     ninja -C "$out" o2n-settings
+    echo "build-settings: $out/$exe"
     ;;
 *)
     echo "build-settings: switch or desktop" >&2

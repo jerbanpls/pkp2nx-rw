@@ -135,6 +135,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHPACK = os.path.join(ROOT, "tools", "host", "o2n_shpack.py")
 GSFOLD = os.path.join(ROOT, "tools", "shaders", "o2n_gsfold.py")
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 UAM_CHANGES = os.path.join(ROOT, "tools", "shaders", "uam", "changes.json")
 UAM_STAGE = {"vs": "vert", "ps": "frag", "cs": "comp", "gs": "geom", "hs": "tess_ctrl",
              "ds": "tess_eval"}
@@ -214,7 +215,8 @@ def uam_source_id(uam):
     scripts/build-shader-tools.sh built it from); "" for a uam built before
     it printed one."""
     try:
-        r = subprocess.run([uam, "--o2n-id"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([uam, "--o2n-id"], capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=60, creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return ""
     v = r.stdout.strip()
@@ -428,6 +430,18 @@ def read_maxregs(path):
     return caps
 
 
+def uam_path(root, path=None):
+    """Resolve the host compiler, including a Windows path without its .exe suffix."""
+    if path is None:
+        default = os.path.join(root, "external", "bin", "o2n-uam")
+        if os.name == "nt" and (os.path.isfile(default + ".exe") or not os.path.isfile(default)):
+            return default + ".exe"
+        return default
+    if os.name == "nt" and not path.lower().endswith(".exe") and os.path.isfile(path + ".exe"):
+        return path + ".exe"
+    return path
+
+
 def default_jobs():
     """Every CPU thread but two (for the rest of the machine), at least one."""
     return max(1, (os.cpu_count() or 1) - 2)
@@ -444,7 +458,7 @@ class Opts:
         self.maxregs = {}
         self.j = default_jobs()
         self.timeout, self.mem = 3600, None
-        self.uam = os.path.join(ROOT, "external", "bin", "o2n-uam")
+        self.uam = None
         self.xlate = os.path.join(ROOT, "external", "xlate", "o2n_xlate.dll")
         pos = []
         it = iter(argv)
@@ -511,6 +525,7 @@ class Opts:
             self.host_answers = host
         if self.host_answers.get(HOIST_OFF, True) is False:
             self.second = False  # the first version is already built without the step
+        self.uam = uam_path(ROOT, self.uam)
         for path, what in ((self.uam, "uam"), (self.xlate, "the translator")):
             if not os.path.exists(path):
                 die("%s not found at %s (scripts/build-shader-tools.sh builds it)" % (what, path))
@@ -890,10 +905,11 @@ def translate_batch(opts, jobs, fails):
 
     def run(i, chunk):
         jp = os.path.join(opts.work, "xlate.%d.json" % i)
-        with open(jp, "w") as f:
+        with open(jp, "w", encoding="utf-8", newline="\n") as f:
             json.dump(chunk, f)
         r = subprocess.run(xlate_argv(opts.xlate) + ["glsl", jp, gd] +
-                           ([opts.host] if opts.host else []), capture_output=True, text=True)
+                           ([opts.host] if opts.host else []), capture_output=True,
+                           encoding="utf-8", errors="replace", creationflags=CREATE_NO_WINDOW)
         os.unlink(jp)
         out = {}
         for line in r.stderr.splitlines():
@@ -1131,7 +1147,7 @@ def compile_memory(size):
 
 
 def free_memory():
-    """MemAvailable in bytes, or 0 when unknown."""
+    """Available bytes, or 0 when unknown."""
     try:
         with open("/proc/meminfo") as f:
             for line in f:
@@ -1139,6 +1155,20 @@ def free_memory():
                     return int(line.split()[1]) * 1024
     except OSError:
         pass
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class MS(ctypes.Structure):
+            _fields_ = [("len", wintypes.DWORD), ("load", wintypes.DWORD),
+                        ("total", ctypes.c_uint64), ("avail", ctypes.c_uint64),
+                        ("tp", ctypes.c_uint64), ("ap", ctypes.c_uint64),
+                        ("tv", ctypes.c_uint64), ("av", ctypes.c_uint64),
+                        ("ae", ctypes.c_uint64)]
+
+        m = MS(len=ctypes.sizeof(MS))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return m.avail
     return 0
 
 
@@ -1203,7 +1233,8 @@ class Compiler:
         self.kept_lock = threading.Lock()
         self.env = dict(os.environ)
         self.env.setdefault("UAM_RA_RETRIES", "16")
-        self.prefix = ["setarch", "-R"] if shutil.which("setarch") else []
+        self.prefix = (["setarch", "-R"]
+                       if sys.platform.startswith("linux") and shutil.which("setarch") else [])
         self.budget = MemBudget(opts.mem if opts.mem else free_memory() - (2 << 30))
 
     @contextlib.contextmanager
@@ -1225,7 +1256,8 @@ class Compiler:
         try:
             with self.slot(src):
                 r = subprocess.run(self.prefix + [self.opts.uam, "-s", UAM_STAGE[st], "-o", dst,
-                                                  src], capture_output=True, text=True,
+                                                  src], capture_output=True, encoding="utf-8",
+                                   errors="replace", creationflags=CREATE_NO_WINDOW,
                                    timeout=self.opts.timeout, env=env)
             return r.returncode, (r.stderr + r.stdout).strip()
         except subprocess.TimeoutExpired:
@@ -1284,9 +1316,9 @@ class Compiler:
         t0 = time.time()
         rc, err = self.run(st, dst, src, cap)
         note = ""
-        if rc < 0:
+        if rc < 0 or (os.name == "nt" and rc >= 0x80000000):
             npsrc = os.path.join(self.opts.work, "tmp", key + ".np.glsl")
-            with open(npsrc, "w") as g:
+            with open(npsrc, "w", encoding="utf-8", newline="\n") as g:
                 g.write(PRECISE.sub("", data.decode(errors="replace")))
             try:
                 rc2, err2 = self.run(st, dst, npsrc, cap)
@@ -1734,22 +1766,24 @@ def main():
             cmd.append("%s:%s" % (os.path.join(opts.work, "b", "pick"),
                                   os.path.join(opts.work, "b", "glsl")))
         cmd.append("%s:%s" % (os.path.join(opts.work, "dksh"), gd))
-        r = subprocess.call(cmd)
-        if r:
-            die("o2n_shpack.py failed (%d)" % r)
+        r = subprocess.run(cmd, encoding="utf-8", errors="replace",
+                           creationflags=CREATE_NO_WINDOW)
+        if r.returncode:
+            die("o2n_shpack.py failed (%d)" % r.returncode)
         write_uam_record(opts.pack, opts.tools)
         # The pass-through geometry shaders the replay can fold into plain
         # draws, beside the pack (entries for shaders not in this work dir
         # stay).
-        r = subprocess.call([sys.executable, "-I", GSFOLD, "--update",
-                             os.path.join(os.path.dirname(os.path.abspath(opts.pack)), "shaders.gsfold"),
-                             gd])
-        if r:
-            die("o2n_gsfold.py failed (%d)" % r)
+        r = subprocess.run([sys.executable, "-I", GSFOLD, "--update",
+                            os.path.join(os.path.dirname(os.path.abspath(opts.pack)), "shaders.gsfold"),
+                            gd], encoding="utf-8", errors="replace", creationflags=CREATE_NO_WINDOW)
+        if r.returncode:
+            die("o2n_gsfold.py failed (%d)" % r.returncode)
     # Everything written to the disk now: a machine that stops soon after
     # (WSL shutting down when its last program ends) would otherwise lose
     # the newest files and leave them empty.
-    os.sync()
+    if hasattr(os, "sync"):
+        os.sync()
     return 0 if tot["ok"] == sum(tot.values()) else 1
 
 

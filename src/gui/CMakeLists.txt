@@ -8,6 +8,7 @@
 # scripts/fetch-fonts.sh. borealis's own fonts are the console's: they do
 # not go into this app.
 cmake_minimum_required(VERSION 3.20)
+project(o2n_gui C CXX)
 
 get_filename_component(O2N_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 set(BOREALIS_DIR "${O2N_ROOT}/external/borealis" CACHE PATH "borealis checkout")
@@ -38,13 +39,11 @@ set(USE_SYSTEM_SDL2 ${O2N_GUI_SYSTEM_SDL2} CACHE BOOL "system SDL2" FORCE)
 set(USE_SYSTEM_FMT OFF CACHE BOOL "")
 set(USE_SYSTEM_TINYXML2 OFF CACHE BOOL "")
 set(USE_SYSTEM_TWEENY OFF CACHE BOOL "")
-# No console window behind the app on Windows.
-set(WIN32_TERMINAL OFF CACHE BOOL "" FORCE)
+option(WIN32_TERMINAL "Show a console window on Windows" OFF)
 include(CMakeDependentOption)
 include(${BOREALIS_LIBRARY}/cmake/commonOption.cmake)
 include(${BOREALIS_LIBRARY}/cmake/toolchain.cmake)
 
-project(o2n_gui C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -65,6 +64,13 @@ include("${O2N_ROOT}/src/borealis_notify/notification_manager.cmake")
 set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
 set(O2N_RES_STAMP "${CMAKE_BINARY_DIR}/resources.stamp")
 set(O2N_SETTINGS_SRC "${O2N_ROOT}/src/settings")
+set(O2N_LICENSE_PARTS gui)
+if(MINGW)
+    list(APPEND O2N_LICENSE_PARTS windows-mingw)
+endif()
+if(WIN32 AND NOT O2N_GUI_SYSTEM_SDL2)
+    list(APPEND O2N_LICENSE_PARTS bundled-sdl2)
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 file(GLOB O2N_LICENSE_TEXTS CONFIGURE_DEPENDS "${O2N_ROOT}/third_party/licenses/*.txt")
 list(APPEND O2N_LICENSE_TEXTS "${O2N_ROOT}/scripts/collect-licenses.py")
@@ -81,7 +87,7 @@ add_custom_command(OUTPUT "${O2N_RES_STAMP}"
     # The licences of what the app contains, with their index
     # (scripts/collect-licenses.py, docs/licences.md). The AppImage adds
     # those of what it carries besides.
-    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/collect-licenses.py" gui
+    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/collect-licenses.py" ${O2N_LICENSE_PARTS}
             --out "${O2N_RES}/licenses"
     COMMAND ${CMAKE_COMMAND} -E touch "${O2N_RES_STAMP}"
     DEPENDS "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_FONTS}/IBMPlexSans-Regular.ttf"
@@ -126,7 +132,12 @@ else()
 endif()
 target_link_libraries(ounce2nx-gui PRIVATE borealis)
 if(WIN32)
+    if(NOT WIN32_TERMINAL)
+        set_target_properties(ounce2nx-gui PROPERTIES WIN32_EXECUTABLE TRUE)
+    endif()
     target_link_libraries(ounce2nx-gui PRIVATE ole32 shell32 uuid)
+    include("${O2N_ROOT}/src/desktop-windows.cmake")
+    o2n_desktop_windows(ounce2nx-gui "${O2N_GUI_SYSTEM_SDL2}")
 endif()
 if(UNIX AND NOT APPLE)
     find_package(Threads REQUIRED)

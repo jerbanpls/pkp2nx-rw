@@ -21,6 +21,9 @@
 
 #ifdef O2N_UI_DESKTOP
 #include <glad/glad.h>
+#ifdef _WIN32
+#include <filesystem>
+#endif
 #endif
 
 namespace o2n::ui::script
@@ -61,15 +64,25 @@ bool buttonFor(const std::string& n, brls::ControllerButton& b)
 
 void shot(const std::string& name)
 {
+#ifdef _WIN32
+    const wchar_t* dir = _wgetenv(L"O2N_UI_SHOTS");
+    auto path = std::filesystem::path(dir && *dir ? dir : L".") /
+                std::filesystem::u8path(name + ".ppm");
+#else
     const char* dir = std::getenv("O2N_UI_SHOTS");
     std::string path = std::string(dir && *dir ? dir : ".") + "/" + name + ".ppm";
+#endif
     GLint vp[4];
     glGetIntegerv(GL_VIEWPORT, vp);
     int w = vp[2], h = vp[3];
     std::vector<unsigned char> px((size_t)w * h * 3);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
     glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, px.data());
+#ifdef _WIN32
+    FILE* f = _wfopen(path.c_str(), L"wb");
+#else
     FILE* f = std::fopen(path.c_str(), "wb");
+#endif
     if (!f) {
         return;
     }
@@ -78,7 +91,11 @@ void shot(const std::string& name)
         std::fwrite(&px[(size_t)y * w * 3], 1, (size_t)w * 3, f);
     }
     std::fclose(f);
+#ifdef _WIN32
+    brls::Logger::info("script: shot {}", path.u8string());
+#else
     brls::Logger::info("script: shot {}", path);
+#endif
 }
 
 void step()
@@ -130,11 +147,19 @@ void step()
 
 void start()
 {
+#ifdef _WIN32
+    const wchar_t* path = _wgetenv(L"O2N_UI_SCRIPT");
+#else
     const char* path = std::getenv("O2N_UI_SCRIPT");
+#endif
     if (!path || !*path) {
         return;
     }
+#ifdef _WIN32
+    std::ifstream f{std::filesystem::path(path)};
+#else
     std::ifstream f(path);
+#endif
     std::string line;
     while (std::getline(f, line)) {
         if (!line.empty() && line[0] != '#') {

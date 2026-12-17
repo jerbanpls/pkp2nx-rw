@@ -3,7 +3,7 @@
 index (README.txt) of each part: its version, licence and source.
 docs/licences.md says where each build carries the folder.
 
-usage: scripts/collect-licenses.py PART... --out DIR [--gui-build DIR]
+usage: scripts/collect-licenses.py PART... --out DIR [--gui-build DIR] [--python-dir DIR]
        scripts/collect-licenses.py --check-runtime-map MAP
 
   settings   the settings app (Ounce2NX.nro)
@@ -11,6 +11,11 @@ usage: scripts/collect-licenses.py PART... --out DIR [--gui-build DIR]
   tools      the prebuilt tools: hacBrewPack, npdmtool, nacptool, uam and
              the shader translator
   gui        the desktop app
+  windows-mingw  the statically linked MinGW-w64 and GCC runtimes
+  bundled-sdl2   SDL2 built into the Windows desktop app
+  windows-switch-tools   the pinned Windows npdmtool and nacptool
+  windows-mtp    the Windows USB transfer helper
+  windows-bundle   the portable bundle's Python (--python-dir DIR)
   appimage   what the AppImage adds: SDL2 built into the app (--gui-build:
              the app's build folder, for SDL2's Wayland code), Python and
              the AppImage runtime
@@ -104,6 +109,15 @@ PARTS = [
     ("GCC's runtime libraries (libgcc, libstdc++)", "devkitA64's GCC", "GPL-3.0 with the GCC Runtime Library Exception",
      "https://gcc.gnu.org/", ("settings", "runtime"), {},
      "The exception lets programs built with them carry any licence."),
+    ("GCC's runtime libraries (libgcc, libstdc++)", "MinGW-w64 GCC", "GPL-3.0 with the GCC Runtime Library Exception",
+     "https://gcc.gnu.org/", ("windows-mingw",),
+     {"GCC-GPL-3.0.txt": LIC + "GCC-GPL-3.0.txt", "GCC-Runtime-Exception.txt": LIC + "GCC-Runtime-Exception.txt"}, ""),
+    ("MinGW-w64 runtime", "MSYS2 toolchain", "see the text",
+     "https://www.mingw-w64.org/", ("windows-mingw",),
+     {"MinGW-w64-runtime.txt": LIC + "MinGW-w64-runtime.txt"}, ""),
+    ("winpthreads", "MSYS2 toolchain", "MIT and BSD-3-Clause",
+     "https://www.mingw-w64.org/", ("windows-mingw",),
+     {"winpthreads.txt": LIC + "winpthreads.txt"}, ""),
 
     # --- the runtime
     ("libvpx (VP8 and VP9 decoders)", "v1.17.0", "BSD-3-Clause, with Google's patent grant",
@@ -118,12 +132,16 @@ PARTS = [
      ("runtime", "tools"), {"nxnative.txt": RYU + "LICENSE-nxnative.txt"}, ""),
 
     # --- the prebuilt tools
+    ("o2n-mtp", "git:.", "MIT", "", ("windows-mtp",),
+     {"Ounce2NX.txt": "LICENSE.Ounce2NX"},
+     "Windows USB transfer helper (src/mtp). Uses Windows Portable Devices and links "
+     "the runtimes listed under windows-mingw."),
     ("hacBrewPack", "git:external/hacBrewPack-src", "GPL-2.0", "https://github.com/gayhearts/hacBrewPack",
      ("tools",),
      {"hacBrewPack.txt": HBP + "LICENSE", "hacBrewPack-hactool.txt": HBP + "LICENSES/hactool.LICENSE",
       "hacBrewPack-switch-tools.txt": HBP + "LICENSES/switch-tools.LICENSE",
       "hacBrewPack-ConvertUTF.txt": LIC + "hacBrewPack-ConvertUTF.txt"},
-     "Its source: hacbrewpack-source-<commit>.zip, beside the toolkit and in the AppImage."),
+     "Its source: hacbrewpack-source-<commit>.zip, beside the toolkit and in the desktop bundles."),
     ("Mbed TLS (inside hacBrewPack)", "2.16.12", "Apache-2.0 OR GPL-2.0-or-later",
      "https://github.com/Mbed-TLS/mbedtls", ("tools",),
      {"mbedtls.txt": MBED + "LICENSE", "mbedtls-apache-2.0.txt": MBED + "apache-2.0.txt",
@@ -135,6 +153,9 @@ PARTS = [
      {"switch-tools.txt": LIC + "switch-tools.txt"}, ""),
     ("cJSON (inside npdmtool)", "switch-tools' copy", "MIT", "https://github.com/DaveGamble/cJSON",
      ("tools",), {"cJSON.txt": LIC + "cJSON.txt"}, ""),
+    ("Windows switch-tools", "git:external/switch-tools-src", "ISC",
+     "https://github.com/switchbrew/switch-tools", ("windows-switch-tools",),
+     {"switch-tools.txt": "external/switch-tools-src/COPYING"}, "Also carries cJSON in npdmtool."),
     ("uam, with Mesa's code (Ounce2NX's build: tools/shaders/uam/o2n-uam.patch)", "git:external/uam-src",
      "Zlib (uam), MIT (Mesa)", "https://github.com/devkitPro/uam", ("tools",),
      {"uam.txt": "external/uam-src/LICENSE"}, ""),
@@ -150,25 +171,28 @@ PARTS = [
      {"Humanizer.txt": LIC + "Humanizer.txt"}, ""),
     ("MessagePack for CLI", "1.0.1", "Apache-2.0", "https://github.com/msgpack/msgpack-cli", ("tools",),
      {"MsgPack-Cli.txt": LIC + "MsgPack-Cli.txt"}, ""),
+    ("Microsoft.IO.RecyclableMemoryStream", "3.0.1", "MIT",
+     "https://github.com/microsoft/Microsoft.IO.RecyclableMemoryStream", ("tools",),
+     {"Microsoft.IO.RecyclableMemoryStream.txt": LIC + "Microsoft.IO.RecyclableMemoryStream.txt"}, ""),
     (".NET runtime (inside the shader translator)", "the .NET 10 runtime", "MIT, and the notices of its parts",
      "https://github.com/dotnet/runtime", ("tools",),
      {"dotnet.txt": "external/xlate/licenses/dotnet-LICENSE.txt",
       "dotnet-ThirdPartyNotices.txt": "external/xlate/licenses/dotnet-ThirdPartyNotices.txt"}, ""),
 
-    # --- the AppImage: SDL2 built into the app
-    ("SDL2", "git:" + SDL, "Zlib", "https://github.com/libsdl-org/SDL", ("appimage",),
+    # --- SDL2 built into the app
+    ("SDL2", "git:" + SDL, "Zlib", "https://github.com/libsdl-org/SDL", ("appimage", "bundled-sdl2"),
      {"SDL2.txt": SDL + "LICENSE.txt"}, ""),
     ("HIDAPI (inside SDL2)", "SDL2's copy", "BSD-3-Clause (one of its three licences)",
-     "https://github.com/libusb/hidapi", ("appimage",),
+     "https://github.com/libusb/hidapi", ("appimage", "bundled-sdl2"),
      {"SDL2-hidapi.txt": SDL + "src/hidapi/LICENSE.txt",
       "SDL2-hidapi-bsd.txt": SDL + "src/hidapi/LICENSE-bsd.txt"}, ""),
     ("SDL2's math functions (Sun Microsystems' fdlibm)", "SDL2's copy", "fdlibm's notice", "",
-     ("appimage",), {"SDL2-libm.txt": LIC + "SDL2-libm.txt"}, ""),
+     ("appimage", "bundled-sdl2"), {"SDL2-libm.txt": LIC + "SDL2-libm.txt"}, ""),
     ("yuv2rgb (inside SDL2)", "SDL2's copy", "BSD-3-Clause", "https://github.com/descampsa/yuv2rgb",
-     ("appimage",), {"SDL2-yuv2rgb.txt": SDL + "src/video/yuv2rgb/LICENSE"}, ""),
-    ("SDL2's qsort (Gareth McCaughan)", "SDL2's copy", "Zlib", "", ("appimage",),
+     ("appimage", "bundled-sdl2"), {"SDL2-yuv2rgb.txt": SDL + "src/video/yuv2rgb/LICENSE"}, ""),
+    ("SDL2's qsort (Gareth McCaughan)", "SDL2's copy", "Zlib", "", ("appimage", "bundled-sdl2"),
      {"SDL2-qsort.txt": LIC + "SDL2-qsort.txt"}, ""),
-    ("dlmalloc (inside SDL2)", "2.8.3", "public domain", "", ("appimage",), {},
+    ("dlmalloc (inside SDL2)", "2.8.3", "public domain", "", ("appimage", "bundled-sdl2"), {},
      "Doug Lea released it to the public domain."),
     ("Wayland protocol code (generated into SDL2)", "SDL2's copies", "MIT", "https://gitlab.freedesktop.org/wayland",
      ("appimage",), {"SDL2-wayland-protocols.txt": "{wayland}"}, ""),
@@ -187,8 +211,9 @@ PARTS = [
     ("pip", "Python's", "MIT, and the notices of its parts", "https://github.com/pypa/pip", ("appimage",),
      {}, "Its texts: " + PY_SITE + "pip-*.dist-info/licenses in the bundled Python."),
     ("lz4 for Python, with the LZ4 library", "4.4.5", "BSD-3-Clause (the module), BSD-2-Clause (LZ4)",
-     "https://github.com/python-lz4/python-lz4", ("appimage",), {"lz4-library.txt": LIC + "lz4-library.txt"},
-     "The module's text: " + PY_SITE + "lz4-4.4.5.dist-info/licenses in the bundled Python."),
+     "https://github.com/python-lz4/python-lz4", ("appimage", "windows-bundle"),
+     {"lz4-library.txt": LIC + "lz4-library.txt"},
+     "The module's notice is in the bundled Python's site-packages directory."),
     ("backports.zstd, with Zstandard", "1.8.1", "PSF-2.0, BSD-3-Clause (Zstandard)",
      "https://github.com/rogdham/backports.zstd", ("appimage",), {},
      "Its texts: " + PY_SITE + "backports_zstd-1.8.1.dist-info/licenses in the bundled Python."),
@@ -209,7 +234,8 @@ PARTS = [
      {"zlib.txt": LIC + "zlib.txt"}, ""),
 ]
 
-BUILDS = ("settings", "runtime", "tools", "gui", "appimage")
+BUILDS = ("settings", "runtime", "tools", "gui", "appimage", "windows-mingw", "bundled-sdl2",
+          "windows-switch-tools", "windows-mtp", "windows-bundle")
 
 # The libraries the runtime links (app/build/game/o2n-game.map): each one a
 # part above.
@@ -225,7 +251,9 @@ RUNTIME_LIBS = {
 XLATE_OWN = {"o2n_xlate", "o2n_xlate.exe", "o2n_xlate.dll", "o2n_xlate.deps.json",
              "o2n_xlate.runtimeconfig.json", "Ryujinx.Graphics.Shader.dll", "Ryujinx.Common.dll",
              "Spv.Generator.dll", "Gommon.dll", "Humanizer.dll", "Humanizer.resources.dll",
-             "MsgPack.dll", "dotnet-LICENSE.txt", "dotnet-ThirdPartyNotices.txt"}
+             "MsgPack.dll", "Microsoft.IO.RecyclableMemoryStream.dll", "dotnet-LICENSE.txt",
+             "dotnet-ThirdPartyNotices.txt"}
+XLATE_DOTNET_WINDOWS = {"clretwrc.dll", "mscorrc.dll", "msquic.dll"}
 XLATE_DOTNET = re.compile(r"^(lib)?(System\.|Microsoft\.|mscorlib\.|netstandard\.|WindowsBase\.|"
                           r"coreclr\.|clrjit\.|clrgc|hostfxr\.|hostpolicy\.|mscordaccore|mscordbi\.|"
                           r"createdump)")
@@ -276,8 +304,8 @@ def check_extracts():
 def check_xlate():
     unknown = []
     for _, _, names in os.walk(os.path.join(ROOT, "external", "xlate")):
-        unknown += [n for n in names if n not in XLATE_OWN and not XLATE_DOTNET.match(n)
-                    and n != ".o2n-stamp" and not n.endswith(".pdb")]
+        unknown += [n for n in names if n not in XLATE_OWN and n not in XLATE_DOTNET_WINDOWS
+                    and not XLATE_DOTNET.match(n) and n != ".o2n-stamp" and not n.endswith(".pdb")]
     if unknown:
         die("the shader translator carries %s, which this table does not list"
             % ", ".join(sorted(set(unknown))[:8]))
@@ -329,13 +357,45 @@ def wayland_notices(gui_build):
     return "\n".join(out)
 
 
-def collect(builds, outdir, gui_build):
+def windows_python_notices(python_dir, outdir):
+    if not python_dir:
+        die("the windows-bundle part needs --python-dir")
+    from pathlib import Path
+
+    root = Path(python_dir)
+    site = root / "Lib" / "site-packages"
+    pkg_notices = {"pip", "lz4", "backports_zstd"}
+    dst = Path(outdir) / "python"
+    dst.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(root / "LICENSE.txt", dst / "LICENSE.cpython.txt")
+    for name in ("bzip2", "expat", "libffi", "liblzma", "mpdecimal", "openssl-3", "sqlite", "zlib"):
+        filename = "LICENSE.%s.txt" % name
+        shutil.copyfile(os.path.join(ROOT, LIC, "python", filename), dst / filename)
+    for info in sorted(site.glob("*.dist-info")):
+        name = info.name.split("-", 1)[0].lower()
+        if name not in pkg_notices:
+            die("Windows Python carries an unexpected package: %s" % info.name)
+        texts = info / "licenses"
+        if not texts.is_dir():
+            die("Windows Python is missing the notices for %s" % info.name)
+        shutil.copytree(texts, dst / info.name, dirs_exist_ok=True)
+        pkg_notices.remove(name)
+    if pkg_notices:
+        die("Windows Python is missing packages: %s" % ", ".join(sorted(pkg_notices)))
+    return ["Windows Python and its packages",
+            "  python-build-standalone 20261026, CPython 3.12.16, PSF-2.0",
+            "  The CPython licence includes the Microsoft Distributable Code terms.",
+            "  See python/ for the library and pip, LZ4 and Zstandard notices.", ""]
+
+
+def collect(builds, outdir, gui_build, python_dir=None):
     check_extracts()
     if "tools" in builds:
         check_xlate()
-    parts = [p for p in PARTS if set(p[4]) & set(builds)]
+    parts = [p for p in PARTS if set(p[4]) & set(builds)
+             and not ("windows-switch-tools" in builds and p[1] == "pacman:switch-tools")]
     os.makedirs(outdir, exist_ok=True)
-    index = ["The licences of what this build of Ounce2NX contains (" + ", ".join(builds) + ").",
+    index = ["The licences of what this build of PKP2NX / Ounce2NX contains (" + ", ".join(builds) + ").",
              "Each text named here is in this folder.", ""]
     for name, ver, lic, url, _, texts, note in parts:
         for dst, src in texts.items():
@@ -361,7 +421,9 @@ def collect(builds, outdir, gui_build):
         if note:
             index.append("  " + note)
         index.append("")
-    with open(os.path.join(outdir, "README.txt"), "w", encoding="utf-8") as f:
+    if "windows-bundle" in builds:
+        index.extend(windows_python_notices(python_dir, outdir))
+    with open(os.path.join(outdir, "README.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(index))
 
 
@@ -371,6 +433,8 @@ def check_runtime_map(path):
     except OSError as e:
         die("%s cannot be read (%s)" % (path, e))
     libs = {os.path.basename(m) for m in re.findall(r"(\S+\.a)\(", text)}
+    if not libs:
+        die("no archive entries were found in the runtime map %s" % path)
     unknown = sorted(libs - set(RUNTIME_LIBS))
     if unknown:
         die("the runtime links %s, which scripts/collect-licenses.py does not list" % ", ".join(unknown))
@@ -381,15 +445,17 @@ def main(argv):
     if argv[:1] == ["--check-runtime-map"] and len(argv) == 2:
         check_runtime_map(argv[1])
         return
-    builds, outdir, gui_build = [], None, None
+    builds, outdir, gui_build, python_dir = [], None, None, None
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--out", "--gui-build") and i + 1 < len(argv):
+        if a in ("--out", "--gui-build", "--python-dir") and i + 1 < len(argv):
             if a == "--out":
                 outdir = argv[i + 1]
-            else:
+            elif a == "--gui-build":
                 gui_build = argv[i + 1]
+            else:
+                python_dir = argv[i + 1]
             i += 2
         elif a in BUILDS:
             builds.append(a)
@@ -398,7 +464,7 @@ def main(argv):
             sys.exit(__doc__)
     if not builds or not outdir:
         sys.exit(__doc__)
-    collect(builds, outdir, gui_build)
+    collect(builds, outdir, gui_build, python_dir)
 
 
 if __name__ == "__main__":
