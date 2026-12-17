@@ -35,7 +35,7 @@ case "$(printf '%s' "$system_sdl2" | tr '[:lower:]' '[:upper:]')" in
         ;;
     *) echo "build-gui: O2N_GUI_SYSTEM_SDL2 must be ON or OFF" >&2; exit 2 ;;
 esac
-"$ROOT/scripts/fetch-borealis.sh" "${fetch_args[@]}" >/dev/null
+"$ROOT/scripts/fetch-borealis.sh" ${fetch_args[@]+"${fetch_args[@]}"} >/dev/null
 "$ROOT/scripts/fetch-pfd.sh" >/dev/null
 "$ROOT/scripts/fetch-fonts.sh" >/dev/null
 out=build/gui
@@ -50,6 +50,6 @@ if [ "${ASAN:-0}" = 1 ]; then
 fi
 cmake -S src/gui -B "$out" -G Ninja -DCMAKE_BUILD_TYPE="$build_type" \
     -DO2N_GUI_SYSTEM_SDL2="$system_sdl2" \
-    "${cmake_args[@]}" >/dev/null
+    ${cmake_args[@]+"${cmake_args[@]}"} >/dev/null
 ninja -C "$out" pkp2nx-gui
 echo "build-gui: $out/$exe"

@@ -115,7 +115,7 @@ make -C "$MBED" -j"$JOBS" lib >/dev/null
 # Its own objects are rebuilt every time (they depend on the headers above).
 ( cd "$SRC/src" && rm -f ./*.o "hacbrewpack$EXE" )
 make -C "$SRC/src" -j"$JOBS" hacbrewpack \
-    INCLUDE="-I $MBED/include" LIBDIR="$MBED/library" "${link_options[@]}"
+    INCLUDE="-I $MBED/include" LIBDIR="$MBED/library" ${link_options[@]+"${link_options[@]}"}
 # Linked against the new Mbed TLS, not the copy in the checkout: the former
 # has mbedtls_platform_zeroize, only the latter mbedtls_gf128mul_x_ble.
 if command -v nm >/dev/null; then

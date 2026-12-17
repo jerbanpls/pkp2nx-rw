@@ -106,7 +106,7 @@ if stale "$UAM_BIN" "$UAM_BIN.stamp" "$UAM_STAMP"; then
             link_options=(-Dc_link_args=-static -Dcpp_link_args=-static)
         fi
         # meson writes its errors to stdout: shown only when it fails.
-        if ! out="$(meson setup --buildtype=release "${link_options[@]}" \
+        if ! out="$(meson setup --buildtype=release ${link_options[@]+"${link_options[@]}"} \
                     "$UAM_SRC/$UAM_BUILD" "$UAM_SRC" 2>&1)"; then
             echo "$out" >&2
             fail "meson could not set up uam's build"
@@ -173,7 +173,7 @@ if stale "$XLATE_OUT/o2n_xlate.dll" "$XLATE_OUT/.o2n-stamp" "$XLATE_STAMP"; then
     # Without the commit in the assembly's version: the same translator from
     # the same source at every commit (packs translate again for another).
     dotnet publish "$ROOT/tools/shaders/xlate/o2n_xlate.csproj" -c Release --nologo \
-        -o "$XLATE_OUT" --artifacts-path "$ROOT/external/xlate-build" "${publish_options[@]}" \
+        -o "$XLATE_OUT" --artifacts-path "$ROOT/external/xlate-build" ${publish_options[@]+"${publish_options[@]}"} \
         -nodeReuse:false -p:UseSharedCompilation=false \
         -p:IncludeSourceRevisionInInformationalVersion=false
     if [ "$XLATE_SC" = 1 ]; then
