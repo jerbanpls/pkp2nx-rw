@@ -54,7 +54,7 @@ your numbers depend on your settings, your overclock and where you play.
 | Frames on time for 30 fps (34 ms or less) | 89.6% | 97.4% |
 | Visible hitches (frames over 50 ms) | 0.65% | 0.19% |
 | GPU busy per frame (of 33.3 ms at 30 fps) | 18.1 ms | 19.7 ms |
-| Overclock (Horizon OC 2.6.2) | OC_V1_PENDING | OC_LITE_PENDING |
+| Overclock (Horizon OC 2.6.2) | CPU stock, GPU governor on, RAM 1833/1866 MHz | CPU stock, GPU governor on, RAM 2000 MHz |
 
 **Settings used:** render 1280x720, Upscaling Sharp, FPS limit 30, dynamic
 resolution on (down to 704x396), texture size 512, texture detail 256 colour,

@@ -14,7 +14,7 @@ handheld mode only. Docked play is not measured here.
 |---|---|---|
 | Firmware | 22.5.0 | 22.5.0 |
 | Atmosphère / Hekate | 1.12.3 / 6.5.6 | 1.12.3 / 6.5.6 |
-| Overclock | Horizon OC 2.6.2 (profile: OC_V1_PENDING) | Horizon OC 2.6.2 (profile: OC_LITE_PENDING) |
+| Overclock | Horizon OC 2.6.2: CPU stock, GPU governor on, RAM 1833/1866 MHz | Horizon OC 2.6.2: CPU stock, GPU governor on, RAM 2000 MHz |
 | Game | Pokopia 3.0.0 | Pokopia 3.0.0 |
 | Mode | handheld | handheld |
 
