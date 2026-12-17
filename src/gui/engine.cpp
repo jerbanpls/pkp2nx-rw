@@ -267,8 +267,37 @@ Settings& settings()
     return g_settings;
 }
 
+static const fs::path& portableDataDir()
+{
+    static const fs::path dir = [] {
+        std::string path = env("O2N_DATA_DIR");
+        if (!path.empty()) {
+            return fs::absolute(u8(path)).lexically_normal();
+        }
+        std::string app = appDir();
+        std::error_code ec;
+        if (!app.empty()) {
+            if (fs::is_regular_file(u8(app) / "portable.txt", ec)) {
+                return u8(app) / "data";
+            }
+#ifdef __APPLE__
+            fs::path bundleDir = u8(app).parent_path().parent_path();
+            if (bundleDir.extension() == ".app" &&
+                fs::is_regular_file(bundleDir.parent_path() / "portable.txt", ec)) {
+                return bundleDir.parent_path() / "data";
+            }
+#endif
+        }
+        return fs::path();
+    }();
+    return dir;
+}
+
 std::string settingsFile()
 {
+    if (!portableDataDir().empty()) {
+        return str(portableDataDir() / "desktop.ini");
+    }
     fs::path base;
 #ifdef _WIN32
     std::string appdata = env("APPDATA");
@@ -285,6 +314,9 @@ std::string settingsFile()
 
 std::string dataDir()
 {
+    if (!portableDataDir().empty()) {
+        return str(portableDataDir());
+    }
     fs::path base;
 #ifdef _WIN32
     std::string local = env("LOCALAPPDATA");
@@ -605,9 +637,13 @@ int run(const std::vector<std::string>& args, Call call)
     }
     if (!g_settings.work.empty()) {
         envs.emplace_back("O2N_WORK", g_settings.work);
+    } else if (!portableDataDir().empty() && env("O2N_WORK").empty()) {
+        envs.emplace_back("O2N_WORK", str(portableDataDir() / "work"));
     }
     if (!g_settings.output.empty()) {
         envs.emplace_back("O2N_OUTPUT", g_settings.output);
+    } else if (!portableDataDir().empty() && env("O2N_OUTPUT").empty()) {
+        envs.emplace_back("O2N_OUTPUT", str(portableDataDir() / "output"));
     }
     if (!g_settings.threads.empty()) {
         envs.emplace_back("O2N_SHADER_JOBS", g_settings.threads);
@@ -638,9 +674,18 @@ std::string payloadDir()
     if (dir.empty()) {
         return "";
     }
-    fs::path p = u8(dir).parent_path() / "share" / "ounce2nx" / "payload";
     std::error_code ec;
-    return fs::is_regular_file(p / "payload.json", ec) ? str(p) : "";
+    fs::path p = u8(dir).parent_path() / "share" / "ounce2nx" / "payload";
+    if (fs::is_regular_file(p / "payload.json", ec)) {
+        return str(p);
+    }
+#ifdef __APPLE__
+    fs::path r = u8(dir).parent_path() / "Resources" / "share" / "ounce2nx" / "payload";
+    if (fs::is_regular_file(r / "payload.json", ec)) {
+        return str(r);
+    }
+#endif
+    return "";
 }
 
 static const json::Value& payloadJson()
@@ -677,11 +722,45 @@ std::string payloadCheckout()
     return str(u8(dataDir()) / "checkouts" / u8(repo + "-" + c.substr(0, 12)));
 }
 
+bool checkoutHasRuntime(const std::string& repo)
+{
+    std::error_code ec;
+    return !repo.empty() && fs::is_regular_file(u8(repo) / "build" / "o2n-game.nso", ec);
+}
+
+bool bundledToolsReady()
+{
+    std::string repo = payloadCheckout();
+    std::string python = payloadJson()["python"].str();
+    std::error_code ec;
+#ifdef _WIN32
+    const char* exe = "python.exe";
+#else
+    const char* exe = "bin/python3";
+#endif
+    return checkoutHasRuntime(repo) &&
+           fs::is_regular_file(u8(repo) / "build" / "Ounce2NX.nro", ec) &&
+           !python.empty() && fs::is_regular_file(u8(dataDir()) / "python" / u8(python) / exe, ec);
+}
+
 std::string fetcherPath()
 {
-    std::string p = appDir() + "/engine/o2n_fetch.py";
+    std::string dir = appDir();
+    if (dir.empty()) {
+        return "";
+    }
     std::error_code ec;
-    return fs::is_regular_file(u8(p), ec) ? p : "";
+    fs::path p = u8(dir) / "engine" / "o2n_fetch.py";
+    if (fs::is_regular_file(p, ec)) {
+        return str(p);
+    }
+#ifdef __APPLE__
+    fs::path r = u8(dir).parent_path() / "Resources" / "engine" / "o2n_fetch.py";
+    if (fs::is_regular_file(r, ec)) {
+        return str(r);
+    }
+#endif
+    return "";
 }
 
 int runFetch(const std::vector<std::string>& args, Call call)

@@ -349,7 +349,8 @@ class SetupTab : public brls::Box
     {
         std::string commit = payloadCommit();
         const Task& b      = task("bundled");
-        bool show          = !commit.empty() && (b.running || (b.ran && !b.ok) || !usingBundled());
+        bool show          = !commit.empty() &&
+                             (b.running || (b.ran && !b.ok) || !usingBundled() || !bundledToolsReady());
         appBox->setVisibility(show ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
         if (!show) {
             return;

@@ -1,7 +1,7 @@
 // The desktop app's look and desktop behaviour (desk.hpp).
 #include "desk.hpp"
 
-#include <SDL2/SDL.h>
+#include <SDL.h>
 #include <yoga/Yoga.h>
 
 #include <algorithm>
@@ -344,6 +344,8 @@ std::string systemCjkFont()
 #elif defined(__APPLE__)
     paths = { "/System/Library/Fonts/Hiragino Sans GB.ttc",
               "/System/Library/Fonts/\u30d2\u30e9\u30ae\u30ce\u89d2\u30b4\u30b7\u30c3\u30af W3.ttc",
+              "/System/Library/Fonts/PingFang.ttc",
+              "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
               "/Library/Fonts/Arial Unicode.ttf" };
 #else
     for (const char* dir : { "/usr/share/fonts/noto-cjk/", "/usr/share/fonts/opentype/noto/",

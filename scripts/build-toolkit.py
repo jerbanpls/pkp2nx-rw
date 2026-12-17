@@ -103,6 +103,36 @@ def devkitpro_tool(name):
     return p if os.path.isfile(p) else None
 
 
+def source_switch_tools():
+    """Record the pinned source revision of switch-tools built from source."""
+    with open(os.path.join(ROOT, "scripts", "build-switch-tools.sh"), encoding="utf-8") as f:
+        script = f.read()
+    url = re.search(r"^URL=(\S+)$", script, re.M)
+    commit = re.search(r"^COMMIT=([a-f0-9]{40})$", script, re.M)
+    if not url or not commit:
+        die("scripts/build-switch-tools.sh does not name a URL and commit")
+    pinned = commit.group(1)
+    for tool in ("npdmtool", "nacptool"):
+        stamp_path = os.path.join(ROOT, "external", "bin", tool + EXE + ".commit")
+        try:
+            with open(stamp_path, encoding="utf-8") as f:
+                actual = f.read().strip()
+        except OSError:
+            actual = ""
+        if actual != pinned:
+            die("external/bin/%s%s was not built from commit %s (run scripts/build-switch-tools.sh)" %
+                (tool, EXE, pinned[:12]))
+    return source_switch_tools_check(url.group(1), pinned)
+
+
+def source_switch_tools_check(url, pinned):
+    r = subprocess.run(["git", "-C", os.path.join(ROOT, "external", "switch-tools-src"),
+                        "rev-parse", "HEAD"], capture_output=True, text=True)
+    if r.returncode != 0 or r.stdout.strip() != pinned:
+        die("external/switch-tools-src is not at commit %s" % pinned[:12])
+    return {"url": url, "commit": pinned, "license": "ISC"}
+
+
 def pinned_hacbrewpack():
     """(url, commit, Mbed TLS version) that scripts/build-hacbrewpack.sh builds."""
     with open(os.path.join(ROOT, "scripts", "build-hacbrewpack.sh")) as f:
@@ -177,7 +207,7 @@ def hacbrewpack_source(out):
                   "mbedtls": mbed}
 
 
-def collect():
+def collect(switch_build, osn):
     """[(path in the toolkit, file on disk)]."""
     out = []
 
@@ -186,7 +216,7 @@ def collect():
             die("%s is missing (%s)" % (rel, how))
         out.append((rel, src))
 
-    need("build/o2n-game.nso", os.path.join(ROOT, "build", "o2n-game.nso"), "make")
+    need("build/o2n-game.nso", os.path.join(switch_build, "o2n-game.nso"), "make")
     try:
         stock = o2n_nso.built_with_stock_uam(out[-1][1])
     except (OSError, ValueError) as e:
@@ -195,11 +225,15 @@ def collect():
         die("build/o2n-game.nso was built without Ounce2NX's uam, so its present upscalers are "
             "off: build external/bin/o2n-uam (scripts/build-shader-tools.sh --uam-only), then "
             "make clean and make")
-    need("build/Ounce2NX.nro", os.path.join(ROOT, "build", "Ounce2NX.nro"), "make app")
+    need("build/Ounce2NX.nro", os.path.join(switch_build, "Ounce2NX.nro"), "make app")
     need("external/bin/hacbrewpack" + EXE,
          os.path.join(ROOT, "external", "bin", "hacbrewpack" + EXE), "scripts/build-hacbrewpack.sh")
     for t in ("npdmtool", "nacptool"):
-        need("external/bin/" + t + EXE, devkitpro_tool(t), "devkitPro's switch-tools")
+        if osn in ("windows", "macos"):
+            need("external/bin/" + t + EXE, os.path.join(ROOT, "external", "bin", t + EXE),
+                 "scripts/build-switch-tools.sh")
+        else:
+            need("external/bin/" + t, devkitpro_tool(t), "devkitPro's switch-tools")
     need("external/bin/o2n-uam" + EXE, os.path.join(ROOT, "external", "bin", "o2n-uam" + EXE),
          "make shader-tools")
     xlate = os.path.join(ROOT, "external", "xlate")
@@ -267,13 +301,38 @@ def check_libs(files):
             "\n(build on an older system without them, or --allow-libs for a local test)")
 
 
-def licences(files):
+def check_macho_libs(files):
+    """macOS: no binary or dylib links /opt/homebrew or /usr/local."""
+    if not shutil.which("otool"):
+        die("otool is needed to check Mach-O library dependencies on macOS")
+    bad = []
+    for rel, src in files:
+        with open(src, "rb") as f:
+            magic = f.read(4)
+        if magic not in (b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe",
+                         b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
+            continue
+        r = subprocess.run(["otool", "-L", src], capture_output=True, text=True)
+        if r.returncode != 0:
+            die("otool -L %s failed: %s" % (rel, r.stderr.strip()))
+        for line in r.stdout.splitlines()[1:]:
+            dep = line.strip().split(" (", 1)[0]
+            if dep.startswith(("/opt/homebrew/", "/usr/local/")):
+                bad.append("%s links %s" % (rel, dep))
+    if bad:
+        die("macOS binaries depend on Homebrew or /usr/local libraries:\n  " + "\n  ".join(bad))
+
+
+def licences(files, osn):
     """Adds build/licenses/: the licence texts of what the toolkit holds,
     with their index (scripts/collect-licenses.py)."""
     tmp = os.path.join(ROOT, "build", "toolkit-licenses")
     shutil.rmtree(tmp, ignore_errors=True)
+    parts = ["settings", "runtime", "tools"]
+    if osn == "macos":
+        parts.append("macos-switch-tools")
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "collect-licenses.py"),
-                        "settings", "runtime", "tools", "--out", tmp])
+                        *parts, "--out", tmp])
     if r.returncode:
         die("the licence texts are incomplete (scripts/collect-licenses.py)")
     for dirpath, dirs, names in os.walk(tmp):
@@ -287,12 +346,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--commit", help="the checkout's commit (default: git rev-parse HEAD)")
     ap.add_argument("--out", default=os.path.join(ROOT, "dist"))
+    ap.add_argument("--switch-build", default=os.path.join(ROOT, "build"), metavar="DIR",
+                    help="directory containing o2n-game.nso and Ounce2NX.nro")
     ap.add_argument("--allow-libs", action="store_true")
     ap.add_argument("--check", nargs="+", metavar="FILE")
     a = ap.parse_args()
     if a.check:
-        check_libs([(f, f) for f in a.check])
-        print("build-toolkit: %d file(s) run on Ubuntu 22.04 and newer" % len(a.check))
+        osn, _ = system_tag()
+        if osn == "macos":
+            check_macho_libs([(f, f) for f in a.check])
+            print("build-toolkit: %d Mach-O file(s) link system libraries only" % len(a.check))
+        else:
+            check_libs([(f, f) for f in a.check])
+            print("build-toolkit: %d file(s) run on Ubuntu 22.04 and newer" % len(a.check))
         return
     a.out = os.path.abspath(a.out)  # git -C runs elsewhere
     commit = a.commit
@@ -303,17 +369,21 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
         die("no commit (give --commit SHA)")
     osn, arch = system_tag()
-    files = collect()
+    files = collect(a.switch_build, osn)
+    sources = {"switch_tools": source_switch_tools()} if osn == "macos" else {}
     if osn == "linux" and not a.allow_libs:
         check_libs(files)
-    licences(files)
+    if osn == "macos" and not a.allow_libs:
+        check_macho_libs(files)
+    licences(files, osn)
     os.makedirs(a.out, exist_ok=True)
     hbp_name, hbp = hacbrewpack_source(a.out)
+    sources["hacbrewpack"] = hbp
     manifest = {"commit": commit, "os": osn, "arch": arch,
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "files": {rel: sha256(src) for rel, src in files},
-                "sources": {"hacbrewpack": hbp}}
-    name = "ounce2nx-toolkit-%s-%s.zip" % (osn, arch)
+                "sources": sources}
+    name = "pkp2nx-toolkit-%s-%s.zip" % (osn, arch)
     path = os.path.join(a.out, name)
     with zipfile.ZipFile(path + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=1))

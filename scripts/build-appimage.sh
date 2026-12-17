@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/Ounce2NX-x86_64.AppImage: the desktop app with everything it
+# Builds dist/PKP2NX-x86_64.AppImage: the desktop app with everything it
 # needs on a Linux computer, for the commit checked out here (docs/gui.md,
 # "AppImage"):
 #
@@ -12,7 +12,7 @@
 #   usr/share/ounce2nx/payload/
 #     payload.json                                 the commit, a SHA-256 each
 #     source.zip                                   git archive of the commit
-#     ounce2nx-toolkit-linux-x86_64.zip            its prebuilt tools
+#     pkp2nx-toolkit-linux-x86_64.zip              its prebuilt tools
 #                                                  (scripts/build-toolkit.py)
 #     hacbrewpack-source-<commit>.zip              hacBrewPack's source (GPL-2.0)
 #     python/                                      Python with the extractor's
@@ -86,7 +86,7 @@ fi
 [[ "$REPO_NAME" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || fail "no owner/repo (set O2N_APPIMAGE_REPO)"
 REF="${O2N_APPIMAGE_REF:-$(git symbolic-ref --quiet --short HEAD 2>/dev/null || git describe --tags --exact-match 2>/dev/null || echo "$COMMIT")}"
 
-TK="$TOOLKIT_DIR/ounce2nx-toolkit-linux-x86_64.zip"
+TK="$TOOLKIT_DIR/pkp2nx-toolkit-linux-x86_64.zip"
 [ -f "$TK" ] || fail "$TK is missing (scripts/build-toolkit.py)"
 HBP="$(ls "$TOOLKIT_DIR"/hacbrewpack-source-*.zip 2>/dev/null | head -n 1)"
 [ -n "$HBP" ] || fail "no hacbrewpack-source-*.zip in $TOOLKIT_DIR (scripts/build-toolkit.py)"
@@ -248,7 +248,7 @@ ln -s ounce2nx.png "$APPDIR/.DirIcon"
 fetch "$RT_URL" runtime-x86_64 "$RT_SHA"
 mksquashfs "$APPDIR" "$WORK/app.squashfs" -all-root -noappend -comp zstd -quiet >/dev/null
 mkdir -p "$OUT"
-cat "$CACHE/runtime-x86_64" "$WORK/app.squashfs" > "$OUT/Ounce2NX-x86_64.AppImage.part"
-chmod 755 "$OUT/Ounce2NX-x86_64.AppImage.part"
-mv -f "$OUT/Ounce2NX-x86_64.AppImage.part" "$OUT/Ounce2NX-x86_64.AppImage"
-echo "build-appimage: $OUT/Ounce2NX-x86_64.AppImage ($(du -m "$OUT/Ounce2NX-x86_64.AppImage" | cut -f1) MiB, commit ${COMMIT:0:12}, $REPO_NAME $REF)"
+cat "$CACHE/runtime-x86_64" "$WORK/app.squashfs" > "$OUT/PKP2NX-x86_64.AppImage.part"
+chmod 755 "$OUT/PKP2NX-x86_64.AppImage.part"
+mv -f "$OUT/PKP2NX-x86_64.AppImage.part" "$OUT/PKP2NX-x86_64.AppImage"
+echo "build-appimage: $OUT/PKP2NX-x86_64.AppImage ($(du -m "$OUT/PKP2NX-x86_64.AppImage" | cut -f1) MiB, commit ${COMMIT:0:12}, $REPO_NAME $REF)"

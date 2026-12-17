@@ -65,6 +65,10 @@ include("${O2N_ROOT}/src/borealis_notify/notification_manager.cmake")
 set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
 set(O2N_RES_STAMP "${CMAKE_BINARY_DIR}/resources.stamp")
 set(O2N_SETTINGS_SRC "${O2N_ROOT}/src/settings")
+set(O2N_LICENSE_PARTS gui)
+if(APPLE AND NOT O2N_GUI_SYSTEM_SDL2)
+    list(APPEND O2N_LICENSE_PARTS bundled-sdl2)
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 file(GLOB O2N_LICENSE_TEXTS CONFIGURE_DEPENDS "${O2N_ROOT}/third_party/licenses/*.txt")
 list(APPEND O2N_LICENSE_TEXTS "${O2N_ROOT}/scripts/collect-licenses.py")
@@ -81,7 +85,7 @@ add_custom_command(OUTPUT "${O2N_RES_STAMP}"
     # The licences of what the app contains, with their index
     # (scripts/collect-licenses.py, docs/licences.md). The AppImage adds
     # those of what it carries besides.
-    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/collect-licenses.py" gui
+    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_ROOT}/scripts/collect-licenses.py" ${O2N_LICENSE_PARTS}
             --out "${O2N_RES}/licenses"
     COMMAND ${CMAKE_COMMAND} -E touch "${O2N_RES_STAMP}"
     DEPENDS "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_FONTS}/IBMPlexSans-Regular.ttf"

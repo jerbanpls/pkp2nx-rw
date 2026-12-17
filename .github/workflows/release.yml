@@ -135,23 +135,69 @@ jobs:
       - name: Build
         run: ./scripts/build-appimage.sh --toolkit dist --out out
       - name: Test on Ubuntu 22.04
-        run: ./scripts/test-appimage.sh out/Ounce2NX-x86_64.AppImage
+        run: ./scripts/test-appimage.sh out/PKP2NX-x86_64.AppImage
       - name: Test on other distributions
         run: |
           for img in debian:12 fedora:41 archlinux:latest; do
             docker run --rm -v "$PWD:/w:ro" -w /w "$img" \
-              bash /w/scripts/test-appimage.sh /w/out/Ounce2NX-x86_64.AppImage
+              bash /w/scripts/test-appimage.sh /w/out/PKP2NX-x86_64.AppImage
           done
       - uses: actions/upload-artifact@v7
         with:
           name: appimage-linux-x86_64
-          path: out/Ounce2NX-x86_64.AppImage
+          path: out/PKP2NX-x86_64.AppImage
+          if-no-files-found: error
+
+  macos:
+    needs: switch
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Host tools
+        run: |
+          brew install meson ninja cmake
+          python3 -m pip install --quiet mako
+      - uses: actions/download-artifact@v8
+        with:
+          name: switch
+          path: .
+      - name: Build macOS tools and GUI
+        run: |
+          set -euo pipefail
+          rm -f external/bin/npdmtool external/bin/nacptool
+          ./scripts/build-switch-tools.sh
+          ./scripts/build-hacbrewpack.sh
+          O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
+          external/xlate/o2n_xlate selftest
+          O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
+      - name: Package and test
+        run: |
+          set -euo pipefail
+          python3 -I scripts/build-toolkit.py --out dist
+          python3 -I scripts/build-macos-bundle.py --toolkit dist --out out
+          python3 -I scripts/test-macos-bundle.py out/PKP2NX-macos-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: toolkit-macos-arm64
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundle-macos-arm64
+          path: out/PKP2NX-macos-arm64.zip
           if-no-files-found: error
 
   release:
     # Only for a tag, and only as a draft.
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [linux, appimage]
+    needs: [linux, appimage, macos]
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     permissions:
@@ -171,6 +217,10 @@ jobs:
         with:
           name: appimage-linux-x86_64
           path: appimage
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundle-macos-arm64
+          path: macos
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -178,6 +228,7 @@ jobs:
           mkdir dist
           cp parts/*.zip dist/
           cp appimage/*.AppImage dist/
+          cp macos/PKP2NX-macos-arm64.zip dist/
           # The sums of exactly these files (each system's job wrote its own).
           (cd dist && sha256sum *.zip *.AppImage > SHA256SUMS)
           # The version's list in CHANGELOG.md; without one, no release.

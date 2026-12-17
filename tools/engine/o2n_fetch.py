@@ -61,6 +61,7 @@ UA = "Ounce2NX-desktop"  # a generic client name: no user or machine details
 SOURCE_FILE = ".o2n-source.json"
 PAYLOAD_FILE = "payload.json"  # what an app that carries its own version holds
 TOOLKIT_FILE = os.path.join("external", "toolkit.json")
+TOOLKIT_CRITICAL = ("build/o2n-game.nso", "build/Ounce2NX.nro")
 # What a toolkit may put into a checkout.
 TOOLKIT_DIRS = ("build/", "external/bin/", "external/xlate/")
 MAX_ENTRIES = 100000
@@ -109,7 +110,7 @@ def system_tag():
 
 def toolkit_asset():
     osn, arch = system_tag()
-    return "ounce2nx-toolkit-%s-%s.zip" % (osn, arch)
+    return "pkp2nx-toolkit-%s-%s.zip" % (osn, arch)
 
 
 def check_repo_name(name):
@@ -411,7 +412,7 @@ def install_toolkit(archive, want, digest, checkout, src, work):
             if n not in files:
                 raise Failure("bad_toolkit", "%s holds %s, which its manifest does not "
                               "list." % (want, n))
-        missing = set(files) - names
+        missing = (set(files) | set(TOOLKIT_CRITICAL)) - names
         if missing:
             raise Failure("bad_toolkit", "%s lacks %s." % (want, sorted(missing)[0]))
         tree = os.path.join(work, "tree")
@@ -489,13 +490,7 @@ def cmd_bundled(args):
                             "archive_size": os.path.getsize(source)}, "The app's source")
         finally:
             shutil.rmtree(work, ignore_errors=True)
-    # The tools, unless this toolkit is in place already.
-    try:
-        with open(os.path.join(target, TOOLKIT_FILE)) as f:
-            tk = json.load(f)
-    except (OSError, ValueError):
-        tk = {}
-    if tk.get("commit") != sha or tk.get("asset_sha256") != p["toolkit_sha256"]:
+    if not toolkit_installed(target, sha, p["toolkit_sha256"]):
         work = tempfile.mkdtemp(prefix=".o2n-toolkit-", dir=target)
         try:
             emit("progress", task="toolkit", done=0, total=0, unit="",
@@ -505,6 +500,24 @@ def cmd_bundled(args):
         finally:
             shutil.rmtree(work, ignore_errors=True)
     return {"dir": target, "commit": sha, "python": py, "existing": existing}
+
+
+def toolkit_installed(target, sha, digest):
+    try:
+        with open(os.path.join(target, TOOLKIT_FILE), encoding="utf-8") as f:
+            tk = json.load(f)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(tk, dict) or tk.get("commit") != sha or tk.get("asset_sha256") != digest:
+        return False
+    files = tk.get("files")
+    if not isinstance(files, dict):
+        return False
+    try:
+        return all(os.path.isfile(os.path.join(target, *safe_name(name)))
+                   for name in set(files) | set(TOOLKIT_CRITICAL))
+    except Failure:
+        return False
 
 
 def install_python(payload, parent, name):
@@ -517,7 +530,8 @@ def install_python(payload, parent, name):
     if not os.path.isfile(os.path.join(src, *exe)):
         raise Failure("bad_payload", "The app's Python is missing.", "Download the app again.")
     dest = os.path.join(parent, "python", name)
-    if not os.path.isfile(os.path.join(dest, ".o2n-complete")):
+    if not (os.path.isfile(os.path.join(dest, ".o2n-complete")) and
+            os.path.isfile(os.path.join(dest, *exe))):
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         work = tempfile.mkdtemp(prefix=".o2n-python-", dir=os.path.dirname(dest))
         try:
