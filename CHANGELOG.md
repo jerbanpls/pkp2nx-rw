@@ -16,7 +16,7 @@ keys; this release contains no game data.
 
 ### New
 
-- **Move your save to a Switch 1 (and back):** [docs/save-transfer.md](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/save-transfer.md)
+- **Move your save to a Switch 1 (and back):** [docs/save-transfer.md](../../blob/main/docs/save-transfer.md)
   walks you through moving a Pokopia save from an emulator (Eden, Citron,
   Sudachi, suyu, yuzu, Ryujinx), a PC build or another console to a Switch 1
   with JKSV, and back. `scripts/pkp-save.py` finds emulator saves and builds
@@ -26,7 +26,7 @@ keys; this release contains no game data.
   or Ryujinx.
 - **Performance data:** measured frame rates, frame times and GPU load from 55
   handheld sessions on a Switch V1 and a Switch Lite, with the settings and
-  overclock used, in the README and [docs/performance.md](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/performance.md).
+  overclock used, in the README and [docs/performance.md](../../blob/main/docs/performance.md).
   `scripts/perf-summary.py` and `scripts/perf-charts.py` make the same tables
   and charts from your own logs.
 - **Read ahead (Testing, off by default):** a new **Testing (not yet tested on
