@@ -234,7 +234,7 @@ class AboutTab : public Page
         content->addView(f);
         content->addView(section("Open source"));
         auto l = card();
-        l->addView(note("PKP2NX, based on Ounce2NX: MIT\nborealis: Apache 2.0, with nanovg (zlib), yoga (MIT), "
+        l->addView(note("PKP2NX (GPL-3.0-or-later), based on Ounce2NX (MIT)\nborealis: Apache 2.0, with nanovg (zlib), yoga (MIT), "
                         "fmt (MIT), tinyxml2 (zlib), tweeny (MIT) and libpulsar (MIT)\n"
                         "Material icons: Apache 2.0\nlibnx: ISC\ndeko3d: zlib\nThe full "
                         "licence texts are in this app's romfs, in the folder licenses.",

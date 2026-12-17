@@ -24,7 +24,7 @@ R="$T/squashfs-root"
 PAY="$R/usr/share/ounce2nx/payload"
 L=usr/bin/resources/licenses
 for f in AppRun ounce2nx.desktop usr/bin/ounce2nx-gui usr/bin/engine/o2n_fetch.py \
-         $L/README.txt $L/Ounce2NX.txt $L/borealis-NOTICE.txt $L/SDL2.txt \
+         $L/README.txt $L/PKP2NX-GPLv3.txt $L/Ounce2NX.txt $L/borealis-NOTICE.txt $L/SDL2.txt \
          $L/SDL2-wayland-protocols.txt $L/python/LICENSE.cpython.txt \
          $L/python/LICENSE.openssl-3.txt $L/lz4-library.txt $L/libfuse.txt \
          usr/share/ounce2nx/source/README.txt usr/share/ounce2nx/source/fuse-3.15.0.tar.xz \

@@ -1,10 +1,13 @@
-# Ounce2NX
+# PKP2NX (`pkp2nx-rw`)
 
-Ounce2NX runs Switch 2 games natively on a Switch 1, from your own game
-dumps. Each game gets its own installable NSP.
+PKP2NX runs Switch 2 games natively on a Switch 1, from your own game dumps,
+based on [Ounce2NX](https://github.com/traumzip/Ounce2NX). Each game gets its
+own installable NSP.
 
-The game's code runs directly on the Switch 1. Ounce2NX fills in what the
-Switch 1 is missing and converts the game's shaders for its GPU.
+The game's code runs directly on the Switch 1. PKP2NX fills in what the
+Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
+multi-version support, Switch 1 Link Play (`ldn_mitm`), mod hooks, dated
+event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 
 ## Games (work in progress)
 
@@ -88,19 +91,25 @@ in [docs/usage.md](docs/usage.md).
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
 - [docs/faq.md](docs/faq.md): questions and answers
+- [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/licences.md](docs/licences.md): third-party licences
 
 ## Legal
 
 Only use dumps of games you own, on a console you own.
 
-Ounce2NX contains no game files, keys or Nintendo code. Your keys stay on
-your PC and are only used to pack the title. What you build from your dump
-(titles, shader packs, movie packs) contains game data, so don't share it.
+PKP2NX contains no game files, keys, certificates, or Nintendo code. Your keys
+stay on your PC and are only used to pack the title. What you build from your
+dump (titles, shader packs, movie packs) contains game data, so don't share it.
+
+Self-hosted Cloud Islands support is strictly for private local-network play on
+hardware you control; it does not connect to official Nintendo online services
+or bypass console bans. Keep Nintendo servers blocked on emuMMC
+(`127.0.0.1 *nintendo*`).
 
 Questions about getting games, keys or dumps will be closed.
 
-Ounce2NX is not affiliated with Nintendo. Nintendo Switch is a trademark of
+PKP2NX is not affiliated with Nintendo. Nintendo Switch is a trademark of
 Nintendo. Game names belong to their owners.
 
 ## Credits
@@ -133,4 +142,6 @@ Licence texts: [docs/licences.md](docs/licences.md).
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+GPL-3.0-or-later, see [LICENSE](LICENSE). Upstream Ounce2NX portions are MIT,
+see [LICENSE.Ounce2NX](LICENSE.Ounce2NX). The companion Cloud Islands server
+(`pkp2nx-cloud-server`) lives in a separate GPL-3.0-or-later repository.

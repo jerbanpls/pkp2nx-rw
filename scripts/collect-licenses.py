@@ -40,8 +40,13 @@ PY_SITE = "python/lib/python3.12/site-packages/"
 # checkout's commit, "pacman:PKG" devkitPro's package, "newlib" the
 # toolchain's newlib.
 PARTS = [
-    ("Ounce2NX", "git:.", "MIT", "", ("settings", "runtime", "tools", "gui", "appimage"),
-     {"Ounce2NX.txt": "LICENSE"}, ""),
+    ("PKP2NX (pkp2nx-rw)", "git:.", "GPL-3.0-or-later", "",
+     ("settings", "runtime", "tools", "gui", "appimage"),
+     {"PKP2NX-GPLv3.txt": "LICENSE"},
+     "Based on Ounce2NX (MIT); PKP2NX additions are GPL-3.0-or-later."),
+    ("Ounce2NX (upstream base)", "git:.", "MIT", "https://github.com/traumzip/Ounce2NX",
+     ("settings", "runtime", "tools", "gui", "appimage"),
+     {"Ounce2NX.txt": "LICENSE.Ounce2NX"}, ""),
 
     # --- the settings app and the desktop app: borealis and what it carries
     ("borealis", "git:external/borealis", "Apache-2.0", "https://github.com/xfangfang/borealis",

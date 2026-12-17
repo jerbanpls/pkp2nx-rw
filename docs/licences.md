@@ -1,7 +1,11 @@
 # Licences
 
-Ounce2NX is MIT ([LICENSE](../LICENSE)). Its builds contain parts made by
-others, under their own licences.
+PKP2NX (`pkp2nx-rw`) is GPL-3.0-or-later ([LICENSE](../LICENSE)), based on
+[Ounce2NX](https://github.com/traumzip/Ounce2NX) (MIT,
+[LICENSE.Ounce2NX](../LICENSE.Ounce2NX)). Its builds contain parts made by
+others, under their own licences. The optional companion Cloud Islands backend
+(`pkp2nx-cloud-server`, derived from `Raikaru/pokopia-cloud-server`) lives in
+a separate GPL-3.0-or-later repository and communicates only over LAN sockets.
 
 ## Where the texts are
 
@@ -42,12 +46,15 @@ Texts that no fetched source carries as a file of its own are in
   and in the AppImage, with the Mbed TLS archive and the build script.
 - libfuse (LGPL-2.1): its source and the AppImage runtime's are in the
   AppImage, under `usr/share/ounce2nx/source/`.
-- Ounce2NX itself: this repository; the AppImage carries it as `source.zip`.
+- PKP2NX (`pkp2nx-rw`) itself: GPL-3.0-or-later ([LICENSE](../LICENSE));
+  upstream Ounce2NX portions carry MIT ([LICENSE.Ounce2NX](../LICENSE.Ounce2NX));
+  the AppImage carries the full repository source as `source.zip`.
 
 ## Choices made
 
-- borealis's notification manager is GPL-3.0. Neither app builds it: they
-  use their own (`src/borealis_notify/`, MIT).
+- borealis is Apache-2.0, which is compatible with PKP2NX's GPL-3.0-or-later.
+  borealis's own notification manager is GPL-3.0; both apps still use
+  `src/borealis_notify/` (MIT).
 - hacBrewPack is GPL-2.0, which the Apache-2.0 Mbed TLS in its checkout
   cannot be combined with. It is built against Mbed TLS 2.16.12 instead,
   used under the GPL-2.0-or-later.
