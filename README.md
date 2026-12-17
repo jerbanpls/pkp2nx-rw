@@ -25,7 +25,7 @@ maintained for Pokopia only; for other games, use upstream
 - **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported.
 - **Tested on two consoles:** a Switch V1 (Erista) and a Switch Lite (Mariko),
   both on firmware 22.5.0 with Atmosphère 1.12.3 on emuMMC. OLED, other
-  firmware and docked play are untested.
+  firmware and docked play are untested although firmware 20.5.0 works offline but fails to connect to a switch on 22.5.0 for link play and cloud island due to change in network protocolin 22.5.0 (Adds Switch 2 Compatibility needed).
 - **Link Play** is tested only through `ldn_mitm` over home Wi-Fi, with two
   consoles. Local wireless without `ldn_mitm` and more than two players are
   untested.
