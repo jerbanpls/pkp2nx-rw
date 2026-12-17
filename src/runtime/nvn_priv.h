@@ -348,6 +348,8 @@ typedef struct {
     uint8_t *cpu;
     uint64_t size;
     DkMemBlock mb;   /* whole-pool block: made only for nvnMemoryPoolGetBufferAddress */
+    DkMemBlock premap; /* gpu_pool_premap: service-owned until first use; no address has escaped */
+    uint32_t premap_frame;
     uint64_t gpu;
     uint32_t state;  /* 0 no block yet, 1 block (or a shader code pool's address), 2 failed */
     uint32_t serial;
@@ -1147,7 +1149,8 @@ extern uint64_t g_nvn_addr_slow, g_nvn_addr_walks, g_nvn_addr_ticks;
 enum {
     NC_DEVICE = 1,      /* make the deko3d device (origin, depth in a[0], a[1]) */
     NC_POOL_BLOCK,      /* a[0] pool slot: make its memory block (a[1] 1: destroy it,
-                           2: give back what was never written, o2n/giveback.h) */
+                           2: give back what was never written, o2n/giveback.h,
+                           3: make it early, nvn_premap.h) */
     NC_QUEUE_INIT,      /* a[0] queue slot, a[1] flags */
     NC_QUEUE_FINI,
     NC_SUBMIT,          /* a[0] queue slot, a[1] n, a[2] NVN_SUBMIT_*, p[0] handles */
@@ -1425,6 +1428,9 @@ uint64_t o2n_nvn_lost_zero(const uint8_t *p, uint64_t size);
    later (shader code, the levels a texture leaves out; game threads). */
 bool o2n_nvn_code_gone(uint64_t addr, uint64_t size);
 bool o2n_nvn_may_drop(uint64_t addr);
+/* gpu_pool_premap: false when it is off, or this frame's budget is spent
+   or memory is short (nvn_dk.c). Game threads. */
+bool o2n_nvn_premap_offer(void);
 /* The shader key table: entries used, and inserts that found no room
    (nvn.c). */
 void o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full);

@@ -159,6 +159,8 @@ class GameTab : public Page
         content->addView(section("Testing (not yet tested on a console)"));
         addBool("Read ahead", &cfg.romfs_read_ahead,
                 "Fewer small file reads while loading. Turn off if loading breaks");
+        addBool("Prepare small GPU pools early", &cfg.gpu_pool_premap,
+                "Readies small graphics memory ahead of use to cut hitches. Uses a little more memory");
 
         content->addView(section("Troubleshooting"));
         addBool("Diagnostics", &cfg.diagnostics,

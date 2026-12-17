@@ -623,6 +623,8 @@ bool o2n_config_load(O2nConfig *cfg, const char *path)
             cfg->ram_compression_set = true;
         } else if (strcmp(key, "romfs_read_ahead") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
             cfg->romfs_read_ahead = i == 1;
+        } else if (strcmp(key, "gpu_pool_premap") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
+            cfg->gpu_pool_premap = i == 1;
         } else if (strcmp(key, "fourth_core") == 0 && (i = lookup(val, k_fourth_core, 3)) >= 0) {
             cfg->fourth_core = (uint32_t)i;
             cfg->fourth_core_set = true;
@@ -728,6 +730,7 @@ static bool config_write(FILE *f, const O2nConfig *cfg)
     }
     ok &= fprintf(f, "ram_compression = %s\n", k_onoff[cfg->ram_compression ? 1 : 0]) >= 0;
     ok &= fprintf(f, "romfs_read_ahead = %s\n", k_onoff[cfg->romfs_read_ahead ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "gpu_pool_premap = %s\n", k_onoff[cfg->gpu_pool_premap ? 1 : 0]) >= 0;
     ok &= fprintf(f, "fourth_core = %s\n", k_fourth_core[cfg->fourth_core < 3 ? cfg->fourth_core : 0]) >= 0;
     ok &= fprintf(f, "online_events = %s\n", k_onoff[cfg->online_events ? 1 : 0]) >= 0;
     if (cfg->cloud_host[0]) {

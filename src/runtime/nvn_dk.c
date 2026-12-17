@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "nvn_priv.h"
+#include "nvn_premap.h"
 #include "o2n/rpace.h"
 #include "o2n/arena.h"
 #include "o2n/boot.h"
@@ -754,6 +755,12 @@ static void guard_log(const char *what)
    stopping (o2n_nv_out_of_memory): no more requests for the driver to fail
    on. */
 static bool g_nv_oom;
+static bool g_premap_on; /* gpu_pool_premap */
+static bool g_premap_making; /* the block being made is a speculative premap */
+static bool pool_premap_evict_all(void);
+static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
+static bool pool_premap_take(uint32_t slot, NvnPoolHost *h);
+static void pool_premap_discard(NvnPoolHost *h);
 
 /* The pool whose block the next memblock_create makes (range_get,
    pool_block), for the address space list; 0 for any other block. Service
@@ -787,8 +794,11 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
         return NULL;
     }
     DkMemBlock mb = dkMemBlockCreate(mm);
+    if (!mb && !g_premap_making && pool_premap_evict_all()) {
+        mb = dkMemBlockCreate(mm); /* early blocks were never used: give them back first */
+    }
     GUARD_END(&g);
-    if (!mb && o2n_nv_out_of_memory("a deko3d memory block")) {
+    if (!mb && !g_premap_making && o2n_nv_out_of_memory("a deko3d memory block")) {
         __atomic_store_n(&g_nv_oom, true, __ATOMIC_RELEASE);
     }
     if (mb) {
@@ -3923,6 +3933,161 @@ uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size)
 /* Partial blocks made so far (the frame pacing report). */
 static uint64_t g_nvn_blocks_made;
 
+
+/* --- gpu_pool_premap (nvn_premap.h): P4rfa1t/Ounce2NX 7a5d1d2 (MIT, Copyright (c) 2026
+   Ounce2NX contributors), without its large pool tracing ------------------------- */
+
+static O2nNvnPremapBudget g_premap_budget;
+static uint32_t g_premap_live, g_premap_closed_at = UINT32_MAX;
+static uint32_t g_premap_slots[O2N_NVN_PREMAP_COUNT];
+static uint64_t g_premap_made, g_premap_hits, g_premap_dropped;
+
+void o2n_nvn_set_premap(bool on)
+{
+    g_premap_on = on;
+}
+
+void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped)
+{
+    *made = __atomic_load_n(&g_premap_made, __ATOMIC_RELAXED);
+    *used = __atomic_load_n(&g_premap_hits, __ATOMIC_RELAXED);
+    *dropped = __atomic_load_n(&g_premap_dropped, __ATOMIC_RELAXED);
+}
+
+static bool pool_premap_pressure(void)
+{
+    return __atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE) ||
+           __atomic_load_n(&g_o2n_commit.oom_want, __ATOMIC_RELAXED);
+}
+
+/* Game threads: may a pool be offered for an early block? Off: never. */
+bool o2n_nvn_premap_offer(void)
+{
+    if (!g_premap_on || pool_premap_pressure()) {
+        return false;
+    }
+    return __atomic_load_n(&g_premap_closed_at, __ATOMIC_RELAXED) !=
+           __atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED);
+}
+
+static DkMemBlock pool_premap_remove(NvnPoolHost *h)
+{
+    DkMemBlock mb = __atomic_exchange_n(&h->premap, NULL, __ATOMIC_ACQ_REL);
+    if (mb) {
+        uint32_t slot = (uint32_t)(h - g_nvn.pools) + 1;
+        for (uint32_t i = 0; i < g_premap_live; i++) {
+            if (g_premap_slots[i] == slot) {
+                g_premap_slots[i] = g_premap_slots[--g_premap_live];
+                break;
+            }
+        }
+    }
+    return mb;
+}
+
+/* A pending block has never been handed to a queue or a game thread, so
+   dropping it needs no GPU fence. Service thread. */
+static void pool_premap_discard(NvnPoolHost *h)
+{
+    DkMemBlock mb = h->premap ? pool_premap_remove(h) : NULL;
+    if (mb) {
+        dkMemBlockDestroy(mb);
+        g_premap_dropped++;
+    }
+}
+
+static bool pool_premap_evict_all(void)
+{
+    bool dropped = g_premap_live != 0;
+    while (g_premap_live) {
+        pool_premap_discard(&g_nvn.pools[g_premap_slots[g_premap_live - 1] - 1]);
+    }
+    return dropped;
+}
+
+/* Once per presented frame: drop blocks nothing used in a while. */
+static void pool_premap_age(uint32_t frame)
+{
+    for (uint32_t i = 0; i < g_premap_live;) {
+        NvnPoolHost *h = &g_nvn.pools[g_premap_slots[i] - 1];
+        if (frame - h->premap_frame >= O2N_NVN_PREMAP_FRAMES) {
+            pool_premap_discard(h);
+        } else {
+            i++;
+        }
+    }
+}
+
+/* The first use of the pool: its early block becomes the pool's block. */
+static bool pool_premap_take(uint32_t slot, NvnPoolHost *h)
+{
+    if (!h->premap) {
+        return false;
+    }
+    if (h->cut_hi || h->ranges || h->alias || h->state || pool_premap_pressure()) {
+        pool_premap_discard(h);
+        return false;
+    }
+    uint32_t flags = pool_dk_flags(h) | (h->noimage ? 0 : DkMemBlockFlags_Image);
+    pool_publish_block(slot, h, pool_premap_remove(h), flags);
+    g_premap_hits++;
+    return true;
+}
+
+/* Service thread (NC_POOL_BLOCK a[1] 3): make the pool's block now when its
+   memory is all there already and the frame's budget allows. */
+static void pool_premap(uint32_t slot)
+{
+    NvnPoolHost *h = &g_nvn.pools[slot - 1];
+    uint64_t base = (uintptr_t)h->cpu, size = h->size;
+    if (!g_premap_on || !g_nvn.dev || h->state || h->premap || h->ranges || h->cut_hi ||
+        h->dropped || h->alias || !o2n_nvn_premap_candidate(h->flags, base, size, O2N_NVN_PREMAP_CAP)) {
+        return;
+    }
+    uint32_t frame = __atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED);
+    uint64_t start = armGetSystemTick();
+    u64 used = 0, total = 0;
+    bool pressure = pool_premap_pressure() ||
+                    R_FAILED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) ||
+                    R_FAILED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)) ||
+                    used >= total || total - used <= GPU_MAP_HEADROOM;
+    if (!o2n_nvn_premap_begin(&g_premap_budget, frame, g_premap_live, pressure)) {
+        if (pressure) {
+            pool_premap_evict_all();
+        } else {
+            __atomic_store_n(&g_premap_closed_at, frame, __ATOMIC_RELAXED);
+        }
+        return;
+    }
+    /* Only memory that is all mapped and unreturnable already: the block
+       must not need a lazy map or a give-back. */
+    if (!o2n_nvn_may_drop(base) && !o2n_nvn_may_drop(base + size - 1) &&
+        !o2n_nvn_uncommitted(base, size) && !pool_premap_pressure() &&
+        g_premap_budget.ns + armTicksToNs(armGetSystemTick() - start) < O2N_NVN_PREMAP_NS) {
+        DkMemBlockMaker mm;
+        dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)size);
+        bool own = o2n_nvn_own_images();
+        mm.flags = pool_dk_flags(h) | (own ? 0 : DkMemBlockFlags_Image);
+        mm.storage = h->cpu;
+        g_space_pool = slot;
+        g_premap_making = true;
+        DkMemBlock mb = memblock_make(&mm, (uintptr_t)__builtin_return_address(0));
+        g_premap_making = false;
+        if (mb) {
+            h->noimage = own;
+            h->premap_frame = frame;
+            g_premap_slots[g_premap_live++] = slot;
+            __atomic_store_n(&h->premap, mb, __ATOMIC_RELEASE);
+            __atomic_add_fetch(&g_premap_made, 1, __ATOMIC_RELAXED);
+        }
+    }
+    g_premap_budget.ns += armTicksToNs(armGetSystemTick() - start);
+    if (g_premap_budget.ns >= O2N_NVN_PREMAP_NS ||
+        g_premap_budget.attempts >= O2N_NVN_PREMAP_COUNT) {
+        __atomic_store_n(&g_premap_closed_at, frame, __ATOMIC_RELAXED);
+    }
+}
+
 /* The partial block of pool `slot` that covers [off, off + size), made if no
    block covers it yet. Service thread. */
 static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
@@ -4719,6 +4884,7 @@ static uint64_t range_gpu(uint32_t slot, uint64_t off, uint64_t size, bool data)
     if ((h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_VIRTUAL)) && h->state == 0) {
         pool_block(slot, false); /* a virtual pool's range */
     }
+    pool_premap_take(slot, h);
     if (h->state == 1 && !(data && (h->flags & NVN_POOL_SHADER_CODE))) {
         if (h->vp && off < h->size) {
             (void)o2n_nvn_vpool_ensure(slot, off, size); /* runs waiting for their first use */
@@ -4940,6 +5106,7 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
     }
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
     if (destroy) {
+        pool_premap_discard(h);
         o2n_nvn_gpu_span_drop(slot); /* before its blocks go: their GPU ranges can be reused */
         (void)o2n_tex_keep_drop(&g_tex_keep, tex_kept_in_pool, &slot);
         o2n_nvn_vpool_destroy(slot);
@@ -4993,6 +5160,9 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
         __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
         return k_fail;
     }
+    if (pool_premap_take(slot, h)) {
+        return 0;
+    }
     /* The GPU cannot fault lazily mapped memory in. Only if it fits: a failed
        map half way would leave the process without memory. */
     uint32_t rc = gpu_commit(h, slot, addr, h->size);
@@ -5028,7 +5198,13 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
         __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
         return k_fail;
     }
-    pool_attr_check(slot, h->cpu, h->size, mm.flags);
+    pool_publish_block(slot, h, mb, mm.flags);
+    return 0;
+}
+
+static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags)
+{
+    pool_attr_check(slot, h->cpu, h->size, flags);
     h->mb = mb;
     h->gpu = dkMemBlockGetGpuAddr(mb);
     o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
@@ -5040,7 +5216,6 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
              slot, (unsigned long)h->gpu, (unsigned long)h->size, h->flags,
              (unsigned long)(g_nvn.pool_bytes >> 20),
              (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
-    return 0;
 }
 
 /* --- textures ---------------------------------------------------------------------- */
@@ -5623,6 +5798,11 @@ static uint32_t tex_init(NvnCall *c)
     struct NvnXImg **xi = NULL;
     uint8_t *xcpu = NULL;
     uint64_t xsize = 0, xgpu = 0;
+    if (t->cut) {
+        pool_premap_discard(ph);
+    } else {
+        pool_premap_take(h->pool, ph);
+    }
     if (ph->state == 1 && ph->mb) {
         mb = ph->mb;
         moff = ioff;
@@ -16905,7 +17085,10 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int3
     cap_present(w->presents);
     dd_present(w->presents);
     big_idle(w->presents);
-    __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
+    uint32_t frame_no = __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
+    if (g_premap_live) {
+        pool_premap_age(frame_no);
+    }
     uint64_t now = armGetSystemTick();
     g_ovl.have_last = true;
     g_ovl.last_q = qslot;
@@ -22257,6 +22440,13 @@ static uint32_t service_call(NvnCall *c)
         r = make_device((uint32_t)c->a[0], (uint32_t)c->a[1]);
         break;
     case NC_POOL_BLOCK:
+        if (c->a[1] == 3) { /* gpu_pool_premap: an early block, if it fits the budget */
+            if (c->a[0] && c->a[0] <= NVN_MAX_POOLS) {
+                pool_premap((uint32_t)c->a[0]);
+            }
+            r = 0;
+            break;
+        }
         if (c->a[1] == 2) { /* nvnMemoryPoolInitialize: give back what was never written */
             uint32_t gs = (uint32_t)c->a[0];
             if (gs && gs <= NVN_MAX_POOLS) {

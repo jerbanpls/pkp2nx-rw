@@ -23,6 +23,7 @@
 #include <stdint.h>
 
 #include "nvn_priv.h"
+#include "nvn_premap.h"
 #include "o2n/blocklinear.h"
 #include "o2n/codec.h"
 #include "o2n/commit.h"
@@ -3597,6 +3598,11 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
         b->size >= (4u << 20)) {
         NvnCall g = {.op = NC_POOL_BLOCK, .a = {slot, 2}};
         rpc(&g);
+    } else if (o2n_nvn_premap_candidate(b->flags, (uintptr_t)b->mem, b->size, O2N_NVN_PREMAP_CAP) &&
+               !o2n_nvn_may_drop((uintptr_t)b->mem) && o2n_nvn_premap_offer()) {
+        /* Off (gpu_pool_premap): o2n_nvn_premap_offer is false, nothing runs. */
+        NvnCall g = {.op = NC_POOL_BLOCK, .a = {slot, 3}};
+        rpc(&g);
     }
     return true;
 }
@@ -3614,6 +3620,7 @@ static void nvnMemoryPoolFinalize(NvnPool *p)
        order (o2n_nvn_nocpu_pool_gone, which ends their pending pages) and
        notes the data the pool leaves (o2n_nvn_fin_drop_wanted). */
     if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 ||
+        __atomic_load_n(&h->premap, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&h->win, __ATOMIC_ACQUIRE) || h->alias ||
         __atomic_load_n(&g_nvn_vp_runs, __ATOMIC_RELAXED) ||
         __atomic_load_n(&h->gb_bytes, __ATOMIC_ACQUIRE) ||
