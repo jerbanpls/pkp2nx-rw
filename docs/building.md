@@ -57,7 +57,7 @@ make
 O2N_XLATE_SELF_CONTAINED=1 make shader-tools
 python3 scripts/build-toolkit.py --out dist
 scripts/build-appimage.sh
-scripts/test-appimage.sh dist/Ounce2NX-x86_64.AppImage
+scripts/test-appimage.sh dist/PKP2NX-x86_64.AppImage
 ```
 
 `build-toolkit.py` packs the prebuilt tools, `build-appimage.sh` the

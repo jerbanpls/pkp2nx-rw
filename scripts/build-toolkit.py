@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Packs the prebuilt tools of this checkout for one system, for a GitHub
-release: dist/ounce2nx-toolkit-<os>-<arch>.zip and dist/SHA256SUMS. The
+release: dist/pkp2nx-toolkit-<os>-<arch>.zip and dist/SHA256SUMS. The
 desktop app's download helper (tools/engine/o2n_fetch.py) installs it into a
 checkout of the same commit. The checkout provides the host Python scripts,
 including the RomFS image packer.
@@ -395,9 +395,7 @@ def main():
                 "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "files": {rel: sha256(src) for rel, src in files},
                 "sources": sources}
-    # Windows toolkit is named for PKP2NX; the Linux name stays as it was
-    # (tools/engine/o2n_fetch.py toolkit_name() uses the same rule).
-    name = "%s-toolkit-%s-%s.zip" % ("pkp2nx" if osn == "windows" else "ounce2nx", osn, arch)
+    name = "pkp2nx-toolkit-%s-%s.zip" % (osn, arch)
     path = os.path.join(a.out, name)
     with zipfile.ZipFile(path + ".tmp", "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, indent=1))

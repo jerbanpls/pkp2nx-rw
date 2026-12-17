@@ -1,11 +1,13 @@
 # The desktop app
 
 The desktop app takes a game from your dump to a title on the console and
-copies everything to the SD card. It runs on Linux, and on Windows in WSL2.
+copies everything to the SD card. It runs on Linux (tested), on Windows in
+WSL2 (dependable), and natively on Windows x64 (experimental: CI self-test
+only, not tested by a person).
 
 ## AppImage
 
-`Ounce2NX-x86_64.AppImage` needs nothing else installed: it carries the
+`PKP2NX-x86_64.AppImage` needs nothing else installed: it carries the
 source of its own version, that version's prebuilt tools and a Python for
 the shader extractor. At its first start it installs them into
 `~/.local/share/ounce2nx/` and runs from there.

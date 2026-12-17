@@ -24,10 +24,17 @@ contains no game data.
 - A mod-hook framework for Pokopia mods.
 - Settings app: PKP2NX look with a top tab bar (L/R or touch) and new icons.
 - Desktop app: top-bar layout.
+- Native Windows x64 build (`PKP2NX-windows-x86_64.zip` and
+  `pkp2nx-toolkit-windows-x86_64.zip`): experimental, CI self-test only (not
+  tested by a person). WSL2 stays the dependable Windows route.
 - Docs: a beginner setup guide with the tested console setup, Cloud Islands
   guide, Known limits.
 
 ### Changed
+
+- Release downloads renamed for the fork (`PKP2NX-x86_64.AppImage`,
+  `pkp2nx-toolkit-linux-x86_64.zip`, `PKP2NX-windows-x86_64.zip`,
+  `pkp2nx-toolkit-windows-x86_64.zip`).
 
 - Licence: GPL-3.0-or-later for PKP2NX, with Ounce2NX's MIT notice kept in
   `LICENSE.Ounce2NX`.

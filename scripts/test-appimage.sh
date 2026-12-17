@@ -7,7 +7,7 @@
 # compiler, and the libraries the app and the tools load. No window opens:
 # that part is checked by hand (docs/gui.md, "AppImage").
 #
-# usage: scripts/test-appimage.sh <Ounce2NX-x86_64.AppImage>
+# usage: scripts/test-appimage.sh <PKP2NX-x86_64.AppImage>
 set -euo pipefail
 
 IMG="$(readlink -f "${1:?usage: $0 <AppImage>}")"

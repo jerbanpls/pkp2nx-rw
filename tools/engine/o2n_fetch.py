@@ -110,7 +110,7 @@ def system_tag():
 
 def toolkit_asset():
     osn, arch = system_tag()
-    return "%s-toolkit-%s-%s.zip" % ("pkp2nx" if osn == "windows" else "ounce2nx", osn, arch)
+    return "pkp2nx-toolkit-%s-%s.zip" % (osn, arch)
 
 
 def check_repo_name(name):

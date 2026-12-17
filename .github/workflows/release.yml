@@ -135,17 +135,17 @@ jobs:
       - name: Build
         run: ./scripts/build-appimage.sh --toolkit dist --out out
       - name: Test on Ubuntu 22.04
-        run: ./scripts/test-appimage.sh out/Ounce2NX-x86_64.AppImage
+        run: ./scripts/test-appimage.sh out/PKP2NX-x86_64.AppImage
       - name: Test on other distributions
         run: |
           for img in debian:12 fedora:41 archlinux:latest; do
             docker run --rm -v "$PWD:/w:ro" -w /w "$img" \
-              bash /w/scripts/test-appimage.sh /w/out/Ounce2NX-x86_64.AppImage
+              bash /w/scripts/test-appimage.sh /w/out/PKP2NX-x86_64.AppImage
           done
       - uses: actions/upload-artifact@v7
         with:
           name: appimage-linux-x86_64
-          path: out/Ounce2NX-x86_64.AppImage
+          path: out/PKP2NX-x86_64.AppImage
           if-no-files-found: error
 
   windows:

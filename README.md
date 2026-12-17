@@ -34,7 +34,9 @@ maintained for Pokopia only; for other games, use upstream
   servers; never expose the server to the internet.
 - **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
-- **PC side:** Linux, or Windows through WSL2. macOS is not supported.
+- **PC side:** Linux (tested), Windows through WSL2 (dependable), or native
+  Windows x64 (experimental: CI self-test only, not tested by a person). macOS
+  (Apple silicon) is pending CI completion.
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
 
@@ -44,19 +46,19 @@ maintained for Pokopia only; for other games, use upstream
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
   file
 - Your console's keys (`prod.keys`)
-- A PC with Linux, or Windows with WSL2
+- A PC with Linux, or Windows (WSL2 or experimental native Windows x64)
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
 - ffmpeg, if you want to re-encode a game's movies
 
 ## Getting started on Linux
 
-1. Download `Ounce2NX-x86_64.AppImage` from [Releases](../../releases) and
+1. Download `PKP2NX-x86_64.AppImage` from [Releases](../../releases) and
    start it:
 
    ```bash
-   chmod +x Ounce2NX-x86_64.AppImage
-   ./Ounce2NX-x86_64.AppImage
+   chmod +x PKP2NX-x86_64.AppImage
+   ./PKP2NX-x86_64.AppImage
    ```
 
 2. In **Setup**, choose your keys file.
@@ -73,9 +75,9 @@ menu.
 To copy the files yourself, see
 [docs/usage.md](docs/usage.md#copying-by-hand).
 
-## Windows (WSL2)
+## Windows (WSL2, dependable)
 
-Run the AppImage in WSL2 with Ubuntu.
+Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route.
 
 - The window needs the OpenGL drivers:
   `sudo apt install libgl1-mesa-dri`
@@ -88,6 +90,18 @@ Run the AppImage in WSL2 with Ubuntu.
 - Keep your dump in the Linux file system, for example in your home folder.
   Reading from `/mnt/c` is slow.
 - USB copying is tested on Linux, not in WSL2.
+
+## Windows (native, experimental)
+
+> **Experimental:** built and checked by automated CI self-tests only, not
+> tested by a person. Use **Windows (WSL2)** above if you run into trouble.
+
+1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
+   extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
+   spaces or non-ASCII characters in the path).
+2. Run `bin\ounce2nx-gui.exe`. If Windows Defender SmartScreen warns on an
+   unsigned app, click **More info** -> **Run anyway**.
+3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
 
 ## Building from source
 
@@ -147,6 +161,8 @@ Nintendo. Game names belong to their owners.
 - [libvpx](https://chromium.googlesource.com/webm/libvpx): movie decoding
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
   upscaling
+- [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
+  Windows support and packaging design
 - Timothy Lottes' FXAA 3.11: the anti-aliasing algorithm
 - [borealis](https://github.com/xfangfang/borealis): the settings app and
   desktop app UI
