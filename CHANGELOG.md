@@ -15,34 +15,63 @@ contains no game data.
 
 ### New
 
-- Pokopia 3.0.0 support (2.0.1a still works), with add-on DLC.
-- Link Play between Switch 1 consoles through `ldn_mitm` over home Wi-Fi.
-- Cloud Islands against your own `pkp2nx-cloud-server` on your home network:
-  the console trusts your server's `cloud_ca.der`, uses its own account and
-  its real network address. Nintendo servers stay blocked.
-- Dated in-game events and clock controls (Online events setting).
-- A mod-hook framework and built-in Pokopia mods (QOL, cheats, and in-game
-  Mods/Items settings tabs, all toggleable in-game).
-- Settings app: PKP2NX look with a top tab bar (L/R or touch) and new icons.
-- Desktop app: top-bar layout.
-- Native Windows x64 build (`PKP2NX-windows-x86_64.zip` and
-  `pkp2nx-toolkit-windows-x86_64.zip`): experimental, CI self-test only (not
-  tested by a person). WSL2 stays the dependable Windows route.
-- Docs: a beginner setup guide with the tested console setup, Cloud Islands
-  guide, Known limits.
+- **Pokopia 3.0.0 multi-version & DLC support:** runs Pokopia `3.0.0` (with
+  `2.0.1a` still supported), `.nup` extraction tools, and add-on DLC (`aoc/`).
+- **Switch 1 Link Play:** local co-op between Switch 1 consoles through
+  `ldn_mitm` over home Wi-Fi, plus a toggleable Link Play option to build and
+  interact everywhere (not only in Palette Town).
+- **Self-hosted LAN Cloud Islands:** connects to your own `pkp2nx-cloud-server`
+  on your home network (`cloud_host` / `cloud_time_port` and `cloud_ca.der`),
+  using the console's own account and real LAN address while official Nintendo
+  servers stay blocked.
+- **Dated in-game events & Time controls:** Switch 2 clock/event hooks
+  (`Online events` / `clock_date`) plus an in-game **Time** settings tab for
+  island time adjustments.
+- **Mod-hook framework & built-in Pokopia mods** (all toggleable in-game in the
+  Settings menu and saved to `mods.ini`):
+  - **In-game Settings tabs:** dedicated **Mods**, **Items**, and **Time**
+    tabs added inside Pokopia's own Settings screen.
+  - **Gameplay QOL:** Jump momentum (adjustable strength), Camera aim reach,
+    Bag sort and auto-sort, Box tabs (multiple pages, big box tabs, carry/move/
+    sort/storage helpers), Craft recipe search filter, Save anywhere (`Y Save`
+    prompt), Unlimited crafting storage range (`cycalo`), Skip building wait
+    time (`Y` twice on the remaining-time screen), Title Continue fixes, and
+    hiding the "connection unstable" banner during LAN Link Play.
+  - **Item Editor & Cheats:** built-in toggleable item spawner/editor and
+    Simple Cheats (`Doker`, e.g., water gun, coins, PP, and bag cheats).
+- **Native Windows x64 build (`PKP2NX-windows-x86_64.zip` and
+  `pkp2nx-toolkit-windows-x86_64.zip`):** ported from `P4rfa1t/Ounce2NX` (MIT),
+  including native Windows USB (MTP) support (`o2n-mtp.exe`) — **experimental:
+  CI self-test only, not tested by a person**. WSL2 remains the dependable
+  Windows route.
+- **Documentation:** beginner Setup Guide with the verified Switch 1 /
+  Atmosphère / Hekate / Horizon OC / `ldn_mitm` checklist, Cloud Islands
+  guide, FAQ updates, and Known limits.
 
 ### Changed
 
-- Release downloads and internal binaries renamed for the fork
+- **Complete PKP2NX UI, UX & icon overhaul:**
+  - Replaced upstream box branding with original PKP2NX dual-chevron icons
+    (`o2n_icon.png`, `icon.jpg`).
+  - Redesigned the Switch homebrew app (`PKP2NX.nro`) into a custom
+    top-tabbed shell (`PkpShell`) with `L`/`R` pills and touch-tap tab
+    switching.
+  - Redesigned the desktop app (`pkp2nx-gui` / `pkp2nx-gui.exe`) into a
+    minimal top-bar layout.
+- **Release & binary naming:** renamed all release downloads
   (`PKP2NX-x86_64.AppImage`, `pkp2nx-toolkit-linux-x86_64.zip`,
-  `PKP2NX-windows-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`,
-  `pkp2nx-game.nso`, `PKP2NX.nro`, `pkp2nx-gui`).
-
-- Licence: GPL-3.0-or-later for PKP2NX, with Ounce2NX's MIT notice kept in
-  `LICENSE.Ounce2NX`.
-- Only the Pokopia profile is included.
-- SD card paths stay under `/switch/ounce2nx/` so existing setups keep
-  working.
+  `PKP2NX-windows-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`) and
+  internal binaries (`pkp2nx-game.nso`, `PKP2NX.nro`, `pkp2nx-gui`), while
+  keeping `/switch/ounce2nx/` on the SD card so existing setups keep working.
+- **Pokopia-only focus:** removed non-Pokopia game profiles so all runtime,
+  tool, and doc updates stay focused on Pokopia.
+- **Runtime reliability & diagnostics:** switched mod timing to `cntpct_el0`
+  (avoiding Horizon's `cntvct_el0` EL0 trap), moved island-time HTTP calls onto
+  non-blocking game sockets (`pkp_http`), hardened mod-hook/lazy-memory
+  handling, and added standalone host tests (`net_http`, `win_mtp`).
+- **Licence & attribution:** adopted `GPL-3.0-or-later` (`LICENSE`) while
+  preserving Ounce2NX's MIT notice (`LICENSE.Ounce2NX`) and bundling all
+  mod and Windows third-party notices.
 
 ## 0.1.5
 
