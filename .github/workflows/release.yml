@@ -162,8 +162,8 @@ jobs:
           python-version: "3.12"
       - name: Host tools
         run: |
-          brew install meson ninja cmake
-          python3 -m pip install --quiet mako
+          brew install ninja cmake
+          python3 -m pip install --quiet meson mako
       - uses: actions/download-artifact@v8
         with:
           name: switch
