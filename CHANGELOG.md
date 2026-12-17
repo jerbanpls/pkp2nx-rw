@@ -7,6 +7,47 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.0.1
+
+Fixes the settings app crash on switching tabs, adds a guide and a tool to
+move your Pokopia save to a Switch 1, and publishes measured performance. As
+before, you must own the game and build your title from your own dump and
+keys; this release contains no game data.
+
+### New
+
+- **Move your save to a Switch 1 (and back):** [docs/save-transfer.md](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/save-transfer.md)
+  walks you through moving a Pokopia save from an emulator (Eden, Citron,
+  Sudachi, suyu, yuzu, Ryujinx), a PC build or another console to a Switch 1
+  with JKSV, and back. `scripts/pkp-save.py` finds emulator saves and builds
+  the zip JKSV restores, with your own console's header (a header from
+  another console loads as an empty save). Confirmed: a PC save restored on a
+  Switch Lite with its progress. Not yet tried on a console: a save from Eden
+  or Ryujinx.
+- **Performance data:** measured frame rates, frame times and GPU load from 55
+  handheld sessions on a Switch V1 and a Switch Lite, with the settings and
+  overclock used, in the README and [docs/performance.md](https://github.com/jerbanpls/pkp2nx-rw/blob/main/docs/performance.md).
+  `scripts/perf-summary.py` and `scripts/perf-charts.py` make the same tables
+  and charts from your own logs.
+- **Read ahead (Testing, off by default):** a new **Testing (not yet tested on
+  a console)** section in the settings app. Read ahead serves small file reads
+  of the game from a 256 KiB window while loading (from P4rfa1t/Ounce2NX, MIT).
+  Turn it off if loading breaks.
+
+### Fixed
+
+- **Settings app crash on switching tabs:** switching tabs (L/R or touch) could
+  crash the settings app, most often onto a tab with no buttons such as About.
+
+### Changed
+
+- **Building from source:** the build docs now follow what the release
+  workflow runs: one line of packages to install, Ounce2NX's uam built before
+  the runtime, the release build order, and troubleshooting for a runtime built
+  without uam.
+- **README:** the settings app is called PKP2NX everywhere; firmware notes
+  for Link Play and Cloud Islands between 20.5.0 and 22.5.0.
+
 ## PKP1.0
 
 First PKP2NX release, based on Ounce2NX 0.1.5. Pokopia only. You must own
