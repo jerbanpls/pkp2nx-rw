@@ -14,6 +14,9 @@ event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
 **[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**.
 
+Bringing a save from an emulator, a PC build or another console? See
+**[Moving your save](docs/save-transfer.md)**.
+
 ## Game
 
 PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
@@ -163,6 +166,7 @@ in [docs/usage.md](docs/usage.md).
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
+- [docs/save-transfer.md](docs/save-transfer.md): moving your save from an emulator, a PC build or another console to a Switch 1, and back
 - [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/licences.md](docs/licences.md): third-party licences
