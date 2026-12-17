@@ -34,11 +34,45 @@ maintained for Pokopia only; for other games, use upstream
   servers; never expose the server to the internet.
 - **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
+  Measured numbers: [Performance data](#performance-data).
 - **PC side:** Linux (tested), Windows through WSL2 (dependable), or native
   Windows x64 (experimental: CI self-test only, not tested by a person). macOS
   (Apple silicon) is pending CI completion.
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
+
+## Performance data
+
+Measured on the maintainer's two consoles in normal play (towns, menus, Link
+Play, Cloud Islands), from PKP2NX's own logs: **55 sessions, about 5.8 hours,
+handheld, Pokopia 3.0.0, December 2026.** A reference point, not a promise:
+your numbers depend on your settings, your overclock and where you play.
+
+| | Switch V1 (Erista) | Switch Lite (Mariko) |
+|---|---|---|
+| Average frame rate | **28.9 fps** | **28.7 fps** |
+| Frames on time for 30 fps (34 ms or less) | 89.6% | 97.4% |
+| Visible hitches (frames over 50 ms) | 0.65% | 0.19% |
+| GPU busy per frame (of 33.3 ms at 30 fps) | 18.1 ms | 19.7 ms |
+| Overclock (Horizon OC 2.6.2) | OC_V1_PENDING | OC_LITE_PENDING |
+
+**Settings used:** render 1280x720, Upscaling Sharp, FPS limit 30, dynamic
+resolution on (down to 704x396), texture size 512, texture detail 256 colour,
+RAM compression on. Firmware 22.5.0, Atmosphère 1.12.3.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-fps-dark.svg">
+  <img alt="Average frame rate per session: almost all sessions between 26 and 30 fps on both consoles" src="docs/img/perf-fps-light.svg">
+</picture>
+
+**How to read it:** each dot is one play session. 30 fps is the cap, so dots
+near the line mean the game held its target. "On time" counts frames shown at
+the 30 fps beat: the Lite holds it more steadily, while the V1 more often shows
+a frame one refresh late (34-50 ms). The GPU has room to spare at these
+settings, so missed frames come from CPU time and loading, not the GPU.
+
+All charts, the frame-time spread, every session and how to make the same
+charts from your own logs: **[docs/performance.md](docs/performance.md)**.
 
 ## What you need
 
@@ -129,6 +163,7 @@ in [docs/usage.md](docs/usage.md).
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
+- [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/licences.md](docs/licences.md): third-party licences
 
