@@ -7,6 +7,34 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## 0.1.5-pkp.1
+
+First PKP2NX release, based on Ounce2NX 0.1.5. Pokopia only. You must own
+the game and build your title from your own dump and keys; this release
+contains no game data.
+
+### New
+
+- Pokopia 3.0.0 support (2.0.1a still works), with add-on DLC.
+- Link Play between Switch 1 consoles through `ldn_mitm` over home Wi-Fi.
+- Cloud Islands against your own `pkp2nx-cloud-server` on your home network:
+  the console trusts your server's `cloud_ca.der`, uses its own account and
+  its real network address. Nintendo servers stay blocked.
+- Dated in-game events and clock controls (Online events setting).
+- A mod-hook framework for Pokopia mods.
+- Settings app: PKP2NX look with a top tab bar (L/R or touch) and new icons.
+- Desktop app: top-bar layout.
+- Docs: a beginner setup guide with the tested console setup, Cloud Islands
+  guide, Known limits.
+
+### Changed
+
+- Licence: GPL-3.0-or-later for PKP2NX, with Ounce2NX's MIT notice kept in
+  `LICENSE.Ounce2NX`.
+- Only the Pokopia profile is included.
+- SD card paths stay under `/switch/ounce2nx/` so existing setups keep
+  working.
+
 ## 0.1.5
 
 Build your games again with this version.
