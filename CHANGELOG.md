@@ -21,7 +21,8 @@ contains no game data.
   the console trusts your server's `cloud_ca.der`, uses its own account and
   its real network address. Nintendo servers stay blocked.
 - Dated in-game events and clock controls (Online events setting).
-- A mod-hook framework for Pokopia mods.
+- A mod-hook framework and built-in Pokopia mods (QOL, cheats, and in-game
+  Mods/Items settings tabs, all toggleable in-game).
 - Settings app: PKP2NX look with a top tab bar (L/R or touch) and new icons.
 - Desktop app: top-bar layout.
 - Native Windows x64 build (`PKP2NX-windows-x86_64.zip` and

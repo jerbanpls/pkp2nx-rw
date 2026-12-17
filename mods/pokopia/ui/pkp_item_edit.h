@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_item_edit.h; changes marked "Switch port".
+// Item editor (pkp_item_edit.cpp): the count of a stack in the bag, changed from the Items tab of the Settings tab.
+// [pkp] item_editor, off by default.
+// Switch port: no heap (std::string / std::vector are gone): the caller owns a Bag, which is about 8 KB: keep it static, not on a stack.
+#pragma once
+#include <cstdint>
+
+#include "core/pkp_feature.h"
+
+namespace nxrt::games::pkp {
+
+extern const Feature kItemEditFeature;   // no hooks: the Settings tab calls item_edit below
+
+namespace item_edit {
+
+constexpr uint32_t kMaxStacks = 120;   // the bag's slots
+constexpr uint32_t kNameLen = 48;      // bytes, with the end 0 (a longer name is cut)
+
+struct Stack {
+    uint32_t slot;            // its bag slot
+    uint32_t id;              // the item
+    uint32_t count;
+    char name[kNameLen];      // UTF-8, in the game's language; empty when the item has none
+};
+
+struct Bag {
+    Stack stacks[kMaxStacks];    // the bag's stacks in slot order
+    uint32_t n = 0;              // how many of stacks are filled; 0 when the bag cannot be edited now
+    uint32_t max_stack = 0;      // the game's max stack (at most 255: a slot's count is a byte)
+    const char* why = "";        // n is 0: the reason, for the player (a literal)
+};
+
+// Fills *out with the bag as it is now. The game thread (it calls into the game). Reads [pkp] item_editor live; Switch port: `on`
+// true reads it as on (the Settings screen's Mods tab shows it switched on, which takes effect when the screen commits, before the
+// Items tab commits).
+void read_bag(::Ctx* c, Bag* out, bool on = false);
+
+// Sets the stack's count (1..max stack). False, and nothing written, when the bag cannot be edited now (including a Link Play
+// session) or the slot no longer holds that item. The game thread.
+bool set_count(::Ctx* c, const Stack& s, uint32_t count);
+
+}  // namespace item_edit
+}  // namespace nxrt::games::pkp

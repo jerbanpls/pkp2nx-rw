@@ -52,6 +52,11 @@ PARTS = [
     ("Ounce2NX (upstream base)", "git:.", "MIT", "https://github.com/traumzip/Ounce2NX",
      ("settings", "runtime", "tools", "gui", "appimage"),
      {"Ounce2NX.txt": "LICENSE.Ounce2NX"}, ""),
+    ("Unlimited Crafting Storage Range (Pokopia-Editor, cycalo)", "git:.",
+     "GPL-3.0-or-later", "https://github.com/cycalo/Pokopia-Editor",
+     ("runtime",), {"unlimited-crafting-storage-range.txt": LIC + "unlimited-crafting-storage-range.txt"}, ""),
+    ("Simple Cheats (Doker)", "git:.", "MIT", "",
+     ("runtime",), {"simple-cheats-MIT.txt": LIC + "simple-cheats-MIT.txt"}, ""),
 
     # --- the settings app and the desktop app: borealis and what it carries
     ("borealis", "git:external/borealis", "Apache-2.0", "https://github.com/xfangfang/borealis",

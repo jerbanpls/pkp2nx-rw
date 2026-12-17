@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Simple Cheats (pkp_cheats.cpp), by Doker (MIT): add Life Coins, refill ability PP, refill bag stacks, and choose the Water Gun's
+// area. Single-player only. The master switch is settings Key::Cheats (mods.ini "cheats", off by default: the player opts in); every
+// function below does nothing and returns false while it is off, while a Link Play session is open (layout::kIsOnline) and while no
+// world is loaded (the game manager's permission mask is 0, as at the title).
+//
+// The functions are for the in-game Settings tab (a row each). Call them on the game thread (a hook or Feature::game_frame, with that
+// hook's Ctx): they read and write the game's save data, and call game code through guest::call.
+#pragma once
+#include "core/pkp_feature.h"
+
+namespace nxrt::games::pkp {
+
+extern const Feature kCheatsFeature;
+
+namespace cheats {
+
+// Adds 1,000 Life Coins (capped at the game's own limit, layout::kMoneyMax = 999,999). True when the coins were added.
+bool add_coins(::Ctx* c);
+
+// Refills the ability PP to the highest value seen this session (the feature watches it each frame while cheats are on; the game's
+// maximum is not read). True when the PP was below that value and has been raised.
+bool refill_pp(::Ctx* c);
+
+// Raises every item stack in the bag (the offline bag, 120 slots) that is below `count` up to it (count clamped to 1..99; empty slots
+// stay empty). True when at least one stack was raised. Refuses (false) when the bag does not look loaded.
+bool refill_bag(::Ctx* c, int count);
+
+// The Water Gun's area in cells: 0 the game's own, else 25, 50, 75 or 100 (other values are rounded down to one of those). Takes
+// effect on the next shot; only while Key::Cheats is on and the game is offline. Any thread. Starts as 0.
+void set_water_area(int cells);
+int water_area();
+
+}  // namespace cheats
+
+}  // namespace nxrt::games::pkp

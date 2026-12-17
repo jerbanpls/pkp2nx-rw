@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Switch port of upstream game-layer's [pkp] settings (core/pkp_settings.h), reduced to the ported mods. Values come from mods.ini in the
+// game's folder (name = value a line), read once at the game's start (pkp_mods.cpp); the in-game Settings tab sets them live and
+// saves them. Names, defaults and ranges: upstream game-layer's core/pkp_settings_table.h, plus the Switch-only rows at the end.
+#pragma once
+#include <cstddef>
+#include <cstdint>
+
+namespace nxrt::games::pkp::settings {
+
+enum class Key : uint8_t {
+    JumpMomentum,
+    JumpMomentumStrength,
+    CameraAim,
+    CameraAimReach,
+    InventorySort,
+    InventoryAutosort,
+    BoxTabs,
+    BoxTabPages,
+    BigBoxTabs,
+    CraftSearch,
+    ItemEditor,
+    SaveNow,
+    // Switch-only rows (Modtopia mods ported here)
+    CraftRange,          // unlimited crafting storage range (cycalo)
+    Cheats,              // simple cheats (Doker): the actions are rows of the Settings tab
+    LinkInteract,        // Link Play: build and interact everywhere, not only in Palette Town (both players need it)
+    Count,
+};
+
+struct Row {
+    const char* name;
+    bool is_bool;
+    double def, lo, hi;
+    bool opt_in;          // off by default, the player opts in
+    const char* note;     // one line, for the Settings tab
+};
+
+const Row& row(Key k);
+bool get_bool(Key k);
+double get_double(Key k);
+int get_int(Key k);
+void set_bool(Key k, bool v);
+void set_double(Key k, double v);
+void set_int(Key k, int v);
+// The values changed since the last save (the Settings tab saves on a thread that may use files).
+bool dirty();
+
+// Boot only (newlib): reads <game_dir>/mods.ini; save() writes it (not on a game thread).
+void load(const char* game_dir);
+bool save();
+
+}  // namespace nxrt::games::pkp::settings

@@ -163,6 +163,9 @@ Nintendo. Game names belong to their owners.
   upscaling
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
   Windows support and packaging design
+- [cycalo/Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor)
+  (GPL-3.0-or-later): Unlimited Crafting Storage Range mod
+- Doker (MIT): Simple Cheats mod
 - Timothy Lottes' FXAA 3.11: the anti-aliasing algorithm
 - [borealis](https://github.com/xfangfang/borealis): the settings app and
   desktop app UI

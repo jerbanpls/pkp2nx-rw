@@ -28,6 +28,7 @@ SOURCES     := ../src/game ../src/runtime ../src/common
 # MODS=../../my-mods/src): make app MODS=<dir> builds its .c,
 # .cpp and .s files into the runtime; it defines o2n_mods_install. Mod code
 # runs on game threads: no newlib or libnx calls but memcpy / memset.
+MODS        ?= ../mods/pokopia
 ifneq ($(strip $(MODS)),)
 SOURCES     += $(MODS) $(patsubst %/,%,$(wildcard $(MODS)/*/))
 INCLUDES    += $(MODS)
