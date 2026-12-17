@@ -7,7 +7,7 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## 0.1.5-pkp.1
+## PKP1.0
 
 First PKP2NX release, based on Ounce2NX 0.1.5. Pokopia only. You must own
 the game and build your title from your own dump and keys; this release
