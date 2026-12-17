@@ -8,9 +8,9 @@ calls and services, and the graphics.
 
 ### Which games work?
 
-Those with a profile in [`games/`](../games/): Pokopia, Mario Tennis
-Fever, Fast Fusion and Donkey Kong Bananza (experimental, needs
-overclocking).
+Pokopia only (its profile is in [`games/`](../games/)). PKP2NX is
+maintained for Pokopia; for other games, use upstream
+[Ounce2NX](https://github.com/traumzip/Ounce2NX).
 
 ### Does it work on stock firmware?
 

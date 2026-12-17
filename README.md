@@ -14,15 +14,11 @@ event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
 **[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**.
 
-## Games (work in progress)
+## Game
 
-- Pokopia
-- Mario Tennis Fever
-- Fast Fusion
-- Donkey Kong Bananza (experimental, needs overclocking)
-
-The desktop app shows experimental games. To hide them, set
-**Settings** > **Experimental** to **Hidden**.
+PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
+maintained for Pokopia only; for other games, use upstream
+[Ounce2NX](https://github.com/traumzip/Ounce2NX).
 
 ## What you need
 

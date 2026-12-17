@@ -3,6 +3,10 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
+upstream Ounce2NX's release history, kept as it was; the other games they
+name are not part of PKP2NX.
+
 ## 0.1.5
 
 Build your games again with this version.

@@ -56,7 +56,7 @@ The Switch 1 GPU cannot run Switch 2 shaders, so each one is translated
 ahead of time into the game's shader pack. The time, disk space and memory
 this takes depend on the game. Keep the outputs outside the checkout.
 
-1. Games that load code at run time (such as Mario Tennis Fever) keep
+1. Games that load code at run time keep
    shaders in those modules. Start the game once on the console, wait a
    minute, close it, then:
 
