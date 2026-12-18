@@ -151,6 +151,7 @@ static std::map<int, Bytes> full_archive()
     p16(items, 64 + 12 * 68 + 34, 3001); // out of range: no name
     e[983] = items;
     e[4453 + 192 + 1] = text(3001, 32, { { 5, "Test Bed" }, { 6, "Caf\xC3\xA9 Toy" } });
+    e[4453 + 192] = text(3001, 32, { { 5, "Bed jp" } });
     Bytes blocks = param(2048, 3, 16);
     p16(blocks, 64 + 3 * 16 + 8, 9);
     e[34] = blocks;
@@ -196,6 +197,9 @@ static std::map<int, Bytes> full_archive()
     e[5059 + 1] = text(101, 8, { { 12, "Op twelve" } });
     e[4870 + 1] = text(64, 8, { { 0, "Frame" } });
     e[4141 + 1] = text(16, 8, { { 15, "Filter" } });
+    for (int base : { 4933, 4537, 4942, 2332, 5059, 4870, 4141 }) {
+        e[base] = e[base + 1];
+    }
     return e;
 }
 
@@ -276,11 +280,11 @@ int main(int argc, char** argv)
         CHECK(encode_pack(t).size() < encode_pack(build_tables(*std::make_unique<FolderSource>(full), "en")).size());
     }
 
-    // 4. An unknown version (3.0.0's archive has 12897 entries): refused, no guess.
-    write_archive(dir + "/new", 12897, { { 983, param(4600, 3, 68) } });
+    // 4. An unknown version: refused, its numbers not guessed.
+    write_archive(dir + "/new", 13001, { { 983, param(4600, 3, 68) } });
     {
         FolderSource src(dir + "/new");
-        CHECK(throws([&] { build_tables(src, "en"); }, "12897"));
+        CHECK(throws([&] { build_tables(src, "en"); }, "13001"));
     }
 
     // 5. Damage: a bad checksum, bad padding, an entry past the data, no files.
@@ -325,6 +329,168 @@ int main(int argc, char** argv)
 
         FolderSource none(dir + "/missing");
         CHECK(throws([&] { build_tables(none, "en"); }, "not found"));
+    }
+
+    // 6. The 3.0.0 layout (12897 entries): 6000 items of 56 bytes, 4000 names,
+    // map part rows of 84 bytes; names on, paint and map moves off.
+    {
+        std::map<int, Bytes> e;
+        Bytes items = param(6000, 3, 56);
+        p16(items, 64 + 4782 * 56 + 34, 3999);
+        p16(items, 64 + 8 * 56 + 34, 2);
+        e[1097] = items;
+        e[4914 + 1] = text(4000, 32, { { 2, "tomato" }, { 3999, "Last" } });
+        Bytes parts = param(4096, 0, 84);
+        p16(parts, 64 + 9 * 84 + 6, 4782);
+        e[44] = parts;
+        Bytes vars = param(4096, 3, 16);
+        p16(vars, 64 + 7 * 16 + 4, 9);
+        e[45] = vars;
+        Bytes sizes(1088, 0);
+        p32(sizes, 0, 255);
+        sizes[64] = 2;
+        sizes[65] = 1;
+        sizes[66] = 1;
+        e[46] = sizes;
+        e[48] = param(4096, 0, 100);
+        Bytes b = param(128, 0, 92);
+        p16(b, 64 + 0x32, 7);
+        e[55] = b;
+        e[1186] = param(1024, 3, 104);
+        Bytes rec = param(1500, 0, 44);
+        p16(rec, 64 + 44 + 18, 4782); // past 4600: fine on 3.0.0
+        e[551] = rec;
+        e[548] = param(101, 0, 20, 4);
+        e[5211 + 1] = text(1024, 8, {});
+        e[4797 + 1] = text(501, 12, {});
+        e[5220 + 1] = text(61, 8, { { 3, "Move three" } });
+        e[5373 + 1] = text(128, 8, {});
+        e[5337 + 1] = text(101, 8, {});
+        e[5148 + 1] = text(64, 8, {});
+        e[4356 + 1] = text(16, 8, {});
+        write_archive(dir + "/v300", 12897, e, { 1097 });
+        FolderSource src(dir + "/v300");
+        GameTables t = build_tables(src, "en");
+        CHECK(t.items.size() == 6000 && t.items[8] == "tomato" && t.items[4782] == "Last");
+        CHECK(t.item_paint.empty() && t.skills[3] == "Move three" && t.recipes[1] == 4782);
+        const uint8_t* row = t.map_parts.data() + 7 * 8;
+        CHECK(row[0] == 9 && (row[2] | row[3] << 8) == 4782 && row[4] == 0 && row[7] == 0); // not movable
+        CHECK(t.map_buildings[0] == (4782 & 0xFF));
+        CHECK(archive_layout(12897) && !archive_layout(12897)->paint && !archive_layout(12897)->map_moves);
+    }
+
+    // 7. The same archive as a packed RomFS (index + two data parts), read
+    // across the part boundary, gives the same tables.
+    {
+        Bytes idx, ld;
+        auto slurp = [](const std::string& p) {
+            Bytes v;
+            std::FILE* f = std::fopen(p.c_str(), "rb");
+            int c;
+            while ((c = std::fgetc(f)) != EOF) {
+                v.push_back(uint8_t(c));
+            }
+            std::fclose(f);
+            return v;
+        };
+        idx = slurp(full + "/LI_C0_R.IDX");
+        ld = slurp(full + "/LD_C0_R.BIN");
+        Bytes data = Bytes(37, 0xEE); // another file first
+        size_t idx_at = data.size();
+        data.insert(data.end(), idx.begin(), idx.end());
+        size_t ld_at = data.size();
+        data.insert(data.end(), ld.begin(), ld.end());
+        size_t cut = ld_at + ld.size() / 2 + 13;
+        std::string game = dir + "/game";
+        std::string pack = game + "/updates/300/romfs.o2n-pack";
+        mkdir(game.c_str(), 0755);
+        mkdir((game + "/updates").c_str(), 0755);
+        mkdir((game + "/updates/300").c_str(), 0755);
+        mkdir((game + "/updates/300/exefs").c_str(), 0755);
+        for (const char* f : { "/updates/300/exefs/main", "/updates/300/exefs/main.npdm", "/updates/300/exefs/rtld" }) {
+            std::FILE* m = std::fopen((game + f).c_str(), "wb");
+            std::fclose(m);
+        }
+        mkdir(pack.c_str(), 0755);
+        auto put = [](const std::string& p, const uint8_t* d, size_t n) {
+            std::FILE* f = std::fopen(p.c_str(), "wb");
+            std::fwrite(d, 1, n, f);
+            std::fclose(f);
+        };
+        put(pack + "/0", data.data(), cut);
+        put(pack + "/1", data.data() + cut, data.size() - cut);
+        Bytes ix(0x18 + 16, 0);
+        std::memcpy(ix.data(), "O2NRPAK1", 8);
+        p32(ix, 8, 3);
+        p32(ix, 12, 2);
+        p64(ix, 16, data.size());
+        p64(ix, 24, cut);
+        p64(ix, 32, data.size() - cut);
+        auto entry = [&](uint64_t off, uint64_t size, const std::string& path) {
+            ix.resize((ix.size() + 7) & ~size_t(7), 0);
+            size_t at = ix.size();
+            ix.resize(at + 20, 0);
+            p64(ix, at, off);
+            p64(ix, at + 8, size);
+            p16(ix, at + 18, uint16_t(path.size()));
+            ix.insert(ix.end(), path.begin(), path.end());
+        };
+        entry(0, 37, "other.bin");
+        entry(idx_at, idx.size(), "LI_C0_R.IDX");
+        entry(ld_at, ld.size(), "LD_C0_R.BIN");
+        put(pack + "/index", ix.data(), ix.size());
+
+        auto src = open_romfs(game + "/updates/300/romfs");
+        GameTables a = build_tables(*src, "en");
+        FolderSource loose(full);
+        GameTables b = build_tables(loose, "en");
+        CHECK(a.items == b.items && a.map_parts == b.map_parts && a.reactions == b.reactions);
+
+        // 8. The cached pack: built once, kept while the game files stay,
+        // rebuilt when they change; a stale temporary file is replaced.
+        for (const char* g : { "/game", "/game2" }) { // from an earlier run
+            std::remove((dir + g + "/pokohex/pokohex.pack").c_str());
+            std::remove((dir + g + "/pokohex/pokohex.pack.tmp").c_str());
+        }
+        bool rebuilt = false;
+        std::string path;
+        try {
+            path = ensure_pack(game, "en", &rebuilt);
+        } catch (const SaveError& e) {
+            std::fprintf(stderr, "ensure_pack: %s\n", e.what());
+            return 1;
+        }
+        CHECK(rebuilt && path == game + "/pokohex/pokohex.pack");
+        Bytes p1 = slurp(path);
+        CHECK(std::memcmp(p1.data(), "PKHXTBL1", 8) == 0 && pack_key(p1).find("; en") != std::string::npos);
+        CHECK(ensure_pack(game, "en", &rebuilt) == path && !rebuilt); // kept
+        CHECK(ensure_pack(game, "jp", &rebuilt) == path && rebuilt);   // another language
+        CHECK(ensure_pack(game, "en", &rebuilt) == path && rebuilt);
+        // Bytes outside LINKDATA change: kept.
+        Bytes other = data;
+        other[0] = 0xEF;
+        put(pack + "/0", other.data(), cut);
+        CHECK(ensure_pack(game, "en", &rebuilt) == path && !rebuilt);
+        // A loose RomFS whose files are rewritten (same tables, new file
+        // sizes: a new game update): rebuilt; a leftover temporary file is
+        // replaced.
+        std::string loose_game = dir + "/game2";
+        mkdir(loose_game.c_str(), 0755);
+        mkdir((loose_game + "/exefs").c_str(), 0755);
+        for (const char* f : { "/exefs/main", "/exefs/main.npdm", "/exefs/rtld" }) {
+            std::FILE* m = std::fopen((loose_game + f).c_str(), "wb");
+            std::fclose(m);
+        }
+        write_archive(loose_game + "/romfs", 12298, entries);
+        CHECK(!ensure_pack(loose_game, "en", &rebuilt).empty() && rebuilt);
+        CHECK(!ensure_pack(loose_game, "en", &rebuilt).empty() && !rebuilt);
+        write_archive(loose_game + "/romfs", 12298, entries, { 983 });
+        put(loose_game + "/pokohex/pokohex.pack.tmp", data.data(), 10);
+        CHECK(!ensure_pack(loose_game, "en", &rebuilt).empty() && rebuilt);
+        CHECK(slurp(loose_game + "/pokohex/pokohex.pack").size() == p1.size());
+        struct stat st;
+        CHECK(stat((loose_game + "/pokohex/pokohex.pack.tmp").c_str(), &st) != 0);
+        CHECK(throws([&] { ensure_pack(dir + "/nothing", "en"); }, "not on the SD card"));
     }
 
     if (failures) {

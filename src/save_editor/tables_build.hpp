@@ -47,6 +47,30 @@ class FolderSource final : public ArchiveSource
     std::FILE* f_ = nullptr;
 };
 
+// A packed RomFS (<romfs>.o2n-pack: "index" and data parts 0, 1, ...; see
+// include/o2n/romfs.h), as scripts/sdftp.py push-romfs puts it on the card.
+class PackSource final : public ArchiveSource
+{
+  public:
+    explicit PackSource(std::string pack_folder);
+    uint64_t size(const std::string& name) override;
+    void read(const std::string& name, uint64_t off, uint8_t* out, size_t n) override;
+
+  private:
+    struct File {
+        uint64_t offset = 0, size = 0;
+        bool found = false;
+    };
+    File& file(const std::string& name);
+    std::string folder_;
+    std::vector<uint64_t> parts_;
+    File idx_, ld_;
+};
+
+// The game's RomFS folder as dump discovery names it: its packed form when
+// "<folder>.o2n-pack/index" exists, else the folder itself.
+std::unique_ptr<ArchiveSource> open_romfs(const std::string& romfs_folder);
+
 // GameArchive.cs: the LINKDATA pair.
 class GameArchive
 {
@@ -55,6 +79,8 @@ class GameArchive
     explicit GameArchive(ArchiveSource& src);
     int entry_count() const { return int(index_.size() / 32); }
     std::vector<uint8_t> read(int index);
+    // Names what the tables are built from: changes when the game files do.
+    std::string key(const std::string& language) const;
 
   private:
     ArchiveSource& src_;
@@ -62,14 +88,17 @@ class GameArchive
     uint64_t data_size_ = 0;
 };
 
-// The table numbers of one game version (PokoHex's constants).
+// The table numbers of one game version (PokoHex's constants for 11783 and
+// 12298; 12897 (game 3.0.0) found in the owner's dump by table shape and
+// checked against known item, move and Pokedex names, 2026-12-18).
 struct ArchiveLayout {
     int entry_count;
     bool full; // false: item names only
-    int item_table, item_version, item_stride, item_name_index;
-    int item_names_jp; // name tables: +language order of ItemNames (see .cpp)
-    int name_shift;
-    int parts, variations, sizes, models, blocks, buildings;
+    int item_table, item_count, item_version, item_stride, item_name_index;
+    int item_names_jp, item_name_count; // + language order (language_index)
+    bool paint;     // the item paint rows are known
+    bool map_moves; // the map part sizes and placement flags are known
+    int parts, parts_stride, variations, sizes, models, blocks, buildings;
     int dex, recipes, cooking;
     int dex_names, habitat_names, skill_names, reaction_names, photo_names, frame_names, filter_names;
 };
@@ -82,9 +111,10 @@ int language_index(const std::string& lang); // -1 when unknown
 struct GameTables {
     uint32_t entry_count = 0;
     std::string language;
-    std::vector<std::string> items;     // 4600
-    std::vector<uint8_t> item_paint;    // 4600 (empty: version without paint)
-    std::vector<uint8_t> map_parts;     // 4096 * 8 (base u16, item u16, w, h, d, editable)
+    std::vector<std::string> items;     // the version's item count (4600 or 6000)
+    std::vector<uint8_t> item_paint;    // one byte per item (empty: paint not known)
+    std::vector<uint8_t> map_parts;     // 4096 * 8 (base u16, item u16, w, h, d, editable);
+                                        // w, h, d and editable 0 when map moves are not known
     std::vector<uint8_t> map_buildings; // 128 * 6 (item, floor, roof)
     std::vector<uint16_t> dex_rows;     // 1024 (0xFFFF none)
     std::vector<uint16_t> recipes;      // 1500
@@ -94,9 +124,20 @@ struct GameTables {
 
 // Reads every table PokoHex reads, in one language. Throws SaveError.
 GameTables build_tables(ArchiveSource& src, const std::string& language);
+GameTables build_tables(GameArchive& a, const std::string& language);
 
 // The pack file the editor loads (docs/pokohexnx.md): "PKHXTBL1", u32
 // format version, then sections. Returns its bytes.
 constexpr uint32_t kPackVersion = 1;
-std::vector<uint8_t> encode_pack(const GameTables& t);
+// `key` (GameArchive::key) is stored in the pack, so a changed game rebuilds it.
+std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key = "");
+// The key stored in a pack's bytes; empty when they are not a pack of this format.
+std::string pack_key(const std::vector<uint8_t>& pack);
+
+// The pack of one game folder (/switch/ounce2nx/games/<folder>), built from
+// the RomFS dump discovery picks there, in <game folder>/pokohex/pokohex.pack.
+// Built when missing or when its key differs; written under a temporary name
+// and renamed. Returns the pack's path; *rebuilt tells whether it was built.
+// Throws SaveError (no RomFS, unknown version, damaged files, SD errors).
+std::string ensure_pack(const std::string& game_folder, const std::string& language, bool* rebuilt = nullptr);
 }

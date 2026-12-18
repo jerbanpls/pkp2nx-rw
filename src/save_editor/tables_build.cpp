@@ -2,11 +2,17 @@
 // tables_build.hpp.
 #include "tables_build.hpp"
 
+#include <sys/stat.h>
 #include <zlib.h>
 
 #include <algorithm>
 #include <cstring>
 #include <limits>
+
+extern "C" {
+#include "o2n/dump.h"
+#include "o2n/romfs.h"
+}
 
 namespace o2n::save
 {
@@ -137,11 +143,13 @@ std::string strip_tags(const std::string& s)
     return out;
 }
 
-// PokoHex's constants per entry count.
+// Table numbers per entry count (see ArchiveLayout).
 const ArchiveLayout kLayouts[] = {
-    { 11783, false, 853, 2, 64, 28, 4453, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-    { 12298, true, 983, 3, 68, 34, 4453, 192, 40, 41, 42, 44, 34, 51, 1066, 493, 490, 4933, 4537, 4942, 2332, 5059,
-      4870, 4141 },
+    { 11783, false, 853, 4600, 2, 64, 28, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 12298, true, 983, 4600, 3, 68, 34, 4645, 3001, true, true, 40, 80, 41, 42, 44, 34, 51, 1066, 493, 490, 4933,
+      4537, 4942, 2332, 5059, 4870, 4141 },
+    { 12897, true, 1097, 6000, 3, 56, 34, 4914, 4000, false, false, 44, 84, 45, 46, 48, 38, 55, 1186, 551, 548, 5211,
+      4797, 5220, 5373, 5337, 5148, 4356 },
 };
 }
 
@@ -312,17 +320,18 @@ namespace
 std::vector<std::string> items(GameArchive& a, const ArchiveLayout& l, int lang)
 {
     std::vector<uint8_t> it = a.read(l.item_table);
-    std::vector<uint8_t> names = a.read(l.item_names_jp + lang + l.name_shift);
+    std::vector<uint8_t> names = a.read(l.item_names_jp + lang);
     if (it.size() < 64 || names.size() < 64 || rd32(it.data() + 4) != uint32_t(l.item_version) ||
         rd32(names.data() + 4) != 2) {
         fail("The item tables are not supported.");
     }
     uint32_t count = rd32(it.data()), name_count = rd32(names.data());
-    if (count != 4600 || it.size() != 64 + size_t(count) * l.item_stride || name_count != 3001 ||
+    if (count != uint32_t(l.item_count) || it.size() != 64 + size_t(count) * l.item_stride ||
+        name_count != uint32_t(l.item_name_count) ||
         names.size() < 64 + size_t(name_count) * 32) {
         fail("The item table version is not supported.");
     }
-    std::vector<std::string> out(4600);
+    std::vector<std::string> out(count);
     for (uint32_t i = 1; i < count; i++) {
         uint16_t ni = rd16(it.data() + 64 + i * l.item_stride + l.item_name_index);
         if (ni == 0 || ni >= name_count) {
@@ -338,7 +347,7 @@ std::vector<uint8_t> paint(GameArchive& a, const ArchiveLayout& l)
 {
     auto it = param_table(a, l.item_table, 4600, 3, 68, 0, "paint");
     auto blocks = param_table(a, l.blocks, 2048, 3, 16, 0, "paint");
-    auto parts = param_table(a, l.parts, 4096, 0, 80, 0, "paint");
+    auto parts = param_table(a, l.parts, 4096, 0, l.parts_stride, 0, "paint");
     auto vars = param_table(a, l.variations, 4096, 3, 16, 0, "paint");
     std::vector<uint8_t> out(4600, 0);
     for (int i = 1; i < 4600; i++) {
@@ -358,7 +367,7 @@ std::vector<uint8_t> paint(GameArchive& a, const ArchiveLayout& l)
         if (part == 0) {
             continue;
         }
-        const uint8_t* row = parts.data() + 64 + size_t(part) * 80;
+        const uint8_t* row = parts.data() + 64 + size_t(part) * l.parts_stride;
         // The four-area house path uses a different packed layout.
         if (row[0x41] >= 2 && row[0x41] <= 4) {
             out[i] = uint8_t((row[0x41] - 1) | ((row[0x4D] & 8) ? 4 : 0));
@@ -370,7 +379,7 @@ std::vector<uint8_t> paint(GameArchive& a, const ArchiveLayout& l)
 // GameMapDumper.GetPartList
 std::vector<uint8_t> map_parts(GameArchive& a, const ArchiveLayout& l)
 {
-    auto parts = param_table(a, l.parts, 4096, 0, 80, 0, "map");
+    auto parts = param_table(a, l.parts, 4096, 0, l.parts_stride, 0, "map");
     auto vars = param_table(a, l.variations, 4096, 3, 16, 0, "map");
     auto sizes = a.read(l.sizes);
     auto models = param_table(a, l.models, 4096, 0, 100, 0, "map");
@@ -387,11 +396,11 @@ std::vector<uint8_t> map_parts(GameArchive& a, const ArchiveLayout& l)
         if (part_id == 0) {
             continue;
         }
-        const uint8_t* part = parts.data() + 64 + size_t(part_id) * 80;
+        const uint8_t* part = parts.data() + 64 + size_t(part_id) * l.parts_stride;
         const uint8_t* model = models.data() + 64 + size_t(model_id) * 100;
         uint8_t shape = model[0x5B];
         uint16_t item = rd16(part + 6);
-        if (shape >= 255 || item >= 4600) {
+        if (shape >= 255 || item >= l.item_count) {
             fail("The map definition is invalid.");
         }
         const uint8_t* dim = sizes.data() + 64 + shape * 4;
@@ -400,6 +409,9 @@ std::vector<uint8_t> map_parts(GameArchive& a, const ArchiveLayout& l)
         row[1] = uint8_t(part_id >> 8);
         row[2] = uint8_t(item);
         row[3] = uint8_t(item >> 8);
+        if (!l.map_moves) {
+            continue; // sizes and placement flags not known for this version: nothing movable
+        }
         std::memcpy(row + 4, dim, 3);
         // Soft furniture and toys use the rectangular, unconnected placement path.
         row[7] = part[0x26] == 1 && model[0x5F] == 2 && dim[0] && dim[1] && dim[2] ? 1 : 0;
@@ -411,7 +423,7 @@ std::vector<uint8_t> map_parts(GameArchive& a, const ArchiveLayout& l)
 std::vector<uint8_t> buildings(GameArchive& a, const ArchiveLayout& l)
 {
     auto b = param_table(a, l.buildings, 128, 0, 92, 0, "building");
-    auto parts = param_table(a, l.parts, 4096, 0, 80, 0, "building");
+    auto parts = param_table(a, l.parts, 4096, 0, l.parts_stride, 0, "building");
     auto vars = param_table(a, l.variations, 4096, 3, 16, 0, "building");
     std::vector<uint8_t> out(128 * 6, 0);
     for (int i = 0; i < 128; i++) {
@@ -424,8 +436,8 @@ std::vector<uint8_t> buildings(GameArchive& a, const ArchiveLayout& l)
         if (part >= 4096) {
             fail("A building definition is outside its table.");
         }
-        uint16_t item = rd16(parts.data() + 64 + size_t(part) * 80 + 6);
-        if (item >= 4600) {
+        uint16_t item = rd16(parts.data() + 64 + size_t(part) * l.parts_stride + 6);
+        if (item >= l.item_count) {
             fail("A building item is outside its table.");
         }
         uint16_t floor = rd16(row + 0x14), roof = rd16(row + 0x12);
@@ -460,13 +472,14 @@ std::vector<uint16_t> dex_rows(GameArchive& a, const ArchiveLayout& l)
 }
 
 // GameCatalogueDumper.GetItemMap
-std::vector<uint16_t> item_map(GameArchive& a, int index, int count, int stride, int offset, int padding)
+std::vector<uint16_t> item_map(GameArchive& a, int index, int count, int stride, int offset, int padding,
+                               int item_count)
 {
     auto t = param_table(a, index, count, 0, stride, padding, "catalogue");
     std::vector<uint16_t> out(count);
     for (int i = 0; i < count; i++) {
         uint16_t item = rd16(t.data() + 64 + size_t(i) * stride + offset);
-        if (item >= 4600) {
+        if (item >= item_count) {
             fail("The recipe item is outside the supported item table.");
         }
         out[i] = item;
@@ -475,13 +488,27 @@ std::vector<uint16_t> item_map(GameArchive& a, int index, int count, int stride,
 }
 }
 
+std::string GameArchive::key(const std::string& language) const
+{
+    uLong crc = crc32(0L, index_.data(), uInt(index_.size()));
+    char k[128];
+    std::snprintf(k, sizeof k, "builder %u; index %u bytes crc %08lx; data %llu bytes; %s", kPackVersion,
+                  unsigned(index_.size()), crc, (unsigned long long)data_size_, language.c_str());
+    return k;
+}
+
 GameTables build_tables(ArchiveSource& src, const std::string& language)
+{
+    GameArchive a(src);
+    return build_tables(a, language);
+}
+
+GameTables build_tables(GameArchive& a, const std::string& language)
 {
     int lang = language_index(language);
     if (lang < 0) {
         fail("This language is not supported.");
     }
-    GameArchive a(src);
     const ArchiveLayout* l = archive_layout(a.entry_count());
     if (!l) {
         fail("This game version's tables are not known yet (archive with " + std::to_string(a.entry_count()) +
@@ -494,12 +521,14 @@ GameTables build_tables(ArchiveSource& src, const std::string& language)
     if (!l->full) {
         return t;
     }
-    t.item_paint = paint(a, *l);
+    if (l->paint) {
+        t.item_paint = paint(a, *l);
+    }
     t.map_parts = map_parts(a, *l);
     t.map_buildings = buildings(a, *l);
     t.dex_rows = dex_rows(a, *l);
-    t.recipes = item_map(a, l->recipes, 1500, 44, 18, 0);
-    t.cooking = item_map(a, l->cooking, 101, 20, 0, 4);
+    t.recipes = item_map(a, l->recipes, 1500, 44, 18, 0, l->item_count);
+    t.cooking = item_map(a, l->cooking, 101, 20, 0, 4, l->item_count);
     // GetPokedexList: names by table row, placed at each dex slot.
     auto dex_names = text_table(a, l->dex_names + lang, 1024, 8, 1024, "catalogue");
     t.dex.assign(1024, "");
@@ -558,29 +587,180 @@ std::vector<uint8_t> words(const std::vector<uint16_t>& v)
 }
 }
 
-std::vector<uint8_t> encode_pack(const GameTables& t)
+std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key)
 {
     std::vector<uint8_t> o = { 'P', 'K', 'H', 'X', 'T', 'B', 'L', '1' };
     put32(o, kPackVersion);
     put32(o, t.entry_count);
-    section(o, "LANG", std::vector<uint8_t>(t.language.begin(), t.language.end()));
-    section(o, "ITEM", strings(t.items));
-    if (!t.map_parts.empty()) {
-        section(o, "PANT", t.item_paint);
-        section(o, "MAPP", t.map_parts);
-        section(o, "BLDG", t.map_buildings);
-        section(o, "DEXR", words(t.dex_rows));
-        section(o, "RECI", words(t.recipes));
-        section(o, "COOK", words(t.cooking));
-        section(o, "DEXN", strings(t.dex));
-        section(o, "HABN", strings(t.habitats));
-        section(o, "SKIL", strings(t.skills));
-        section(o, "REAC", strings(t.reactions));
-        section(o, "PHOT", strings(t.photo_ops));
-        section(o, "FRAM", strings(t.frames));
-        section(o, "FILT", strings(t.filters));
+    // Every section: 4-byte tag, u32 size, body. Empty tables are left out.
+    auto add = [&](const char* tag, const std::vector<uint8_t>& body) {
+        if (!body.empty()) {
+            section(o, tag, body);
+        }
+    };
+    add("KEY ", std::vector<uint8_t>(key.begin(), key.end()));
+    add("LANG", std::vector<uint8_t>(t.language.begin(), t.language.end()));
+    add("ITEM", strings(t.items));
+    add("PANT", t.item_paint);
+    add("MAPP", t.map_parts);
+    add("BLDG", t.map_buildings);
+    if (!t.dex_rows.empty()) {
+        add("DEXR", words(t.dex_rows));
+        add("RECI", words(t.recipes));
+        add("COOK", words(t.cooking));
+        add("DEXN", strings(t.dex));
+        add("HABN", strings(t.habitats));
+        add("SKIL", strings(t.skills));
+        add("REAC", strings(t.reactions));
+        add("PHOT", strings(t.photo_ops));
+        add("FRAM", strings(t.frames));
+        add("FILT", strings(t.filters));
     }
     section(o, "END.", {});
     return o;
+}
+
+std::string pack_key(const std::vector<uint8_t>& p)
+{
+    if (p.size() < 16 || std::memcmp(p.data(), "PKHXTBL1", 8) != 0 || rd32(p.data() + 8) != kPackVersion) {
+        return "";
+    }
+    size_t at = 16;
+    while (p.size() - at >= 8) {
+        uint32_t n = rd32(p.data() + at + 4);
+        if (n > p.size() - at - 8) {
+            return "";
+        }
+        if (std::memcmp(p.data() + at, "KEY ", 4) == 0) {
+            return std::string(reinterpret_cast<const char*>(p.data() + at + 8), n);
+        }
+        at += 8 + n;
+    }
+    return "";
+}
+
+// ---- PackSource
+
+PackSource::PackSource(std::string pack_folder) : folder_(std::move(pack_folder))
+{
+    FolderSource f(folder_);
+    uint64_t n = f.size(O2N_ROMFS_PACK_INDEX);
+    if (n > (64u << 20)) {
+        fail("The packed RomFS index is too large.");
+    }
+    std::vector<uint8_t> ix(static_cast<size_t>(n));
+    f.read(O2N_ROMFS_PACK_INDEX, 0, ix.data(), ix.size());
+    O2nRomfsPackIndex pi;
+    char err[160];
+    if (o2n_romfs_pack_open(ix.data(), ix.size(), &pi, err, sizeof err) != 0) {
+        fail(std::string("The packed RomFS cannot be read: ") + err);
+    }
+    parts_.assign(pi.sizes, pi.sizes + pi.parts);
+    O2nRomfsPackItem it;
+    int rc;
+    while ((rc = o2n_romfs_pack_next(ix.data(), ix.size(), &pi, &it, err, sizeof err)) == 1) {
+        std::string path(it.path, it.path_len);
+        File* dst = path == "LI_C0_R.IDX" ? &idx_ : path == "LD_C0_R.BIN" ? &ld_ : nullptr;
+        if (dst && !it.dir) {
+            *dst = File{ it.offset, it.size, true };
+        }
+    }
+    if (rc < 0) {
+        fail(std::string("The packed RomFS cannot be read: ") + err);
+    }
+}
+
+PackSource::File& PackSource::file(const std::string& name)
+{
+    File* f = name == "LI_C0_R.IDX" ? &idx_ : name == "LD_C0_R.BIN" ? &ld_ : nullptr;
+    if (!f || !f->found) {
+        fail("The game file " + name + " was not found. Copy the game's RomFS to the SD card first.");
+    }
+    return *f;
+}
+
+uint64_t PackSource::size(const std::string& name)
+{
+    return file(name).size;
+}
+
+void PackSource::read(const std::string& name, uint64_t off, uint8_t* out, size_t n)
+{
+    File& f = file(name);
+    if (off > f.size || n > f.size - off) {
+        fail("Could not read the game file " + name + ".");
+    }
+    uint64_t at = f.offset + off;
+    FolderSource parts(folder_);
+    while (n) {
+        uint32_t part;
+        uint64_t in_part, left;
+        if (!o2n_romfs_part_at(parts_.data(), uint32_t(parts_.size()), at, &part, &in_part, &left)) {
+            fail("Could not read the game file " + name + ".");
+        }
+        size_t k = size_t(std::min<uint64_t>(left, n));
+        parts.read(std::to_string(part), in_part, out, k);
+        out += k;
+        at += k;
+        n -= k;
+    }
+}
+
+std::unique_ptr<ArchiveSource> open_romfs(const std::string& romfs_folder)
+{
+    struct stat st;
+    std::string pack = romfs_folder + O2N_ROMFS_PACK_SUFFIX;
+    if (stat((pack + "/" + O2N_ROMFS_PACK_INDEX).c_str(), &st) == 0) {
+        return std::make_unique<PackSource>(pack);
+    }
+    return std::make_unique<FolderSource>(romfs_folder);
+}
+
+// ---- The cached pack
+
+std::string ensure_pack(const std::string& game_folder, const std::string& language, bool* rebuilt)
+{
+    if (rebuilt) {
+        *rebuilt = false;
+    }
+    static O2nDump d; // large; one build at a time (the editor's worker thread)
+    char err[200];
+    if (o2n_dump_discover(game_folder.c_str(), &d, err, sizeof err) != 0) {
+        fail(std::string("The game files are not on the SD card (") + err + ").");
+    }
+    if (!d.romfs[0]) {
+        fail("The game's RomFS is not on the SD card. Copy the game files first.");
+    }
+    auto src = open_romfs(d.romfs);
+    GameArchive a(*src);
+    std::string key = a.key(language);
+    std::string dir = game_folder + "/pokohex";
+    std::string path = dir + "/pokohex.pack";
+    {
+        std::FILE* f = std::fopen(path.c_str(), "rb");
+        if (f) {
+            std::vector<uint8_t> head(4096);
+            head.resize(std::fread(head.data(), 1, head.size(), f));
+            std::fclose(f);
+            if (pack_key(head) == key) {
+                return path;
+            }
+        }
+    }
+    std::vector<uint8_t> bytes = encode_pack(build_tables(a, language), key);
+    mkdir(dir.c_str(), 0777);
+    std::string tmp = path + ".tmp";
+    std::FILE* f = std::fopen(tmp.c_str(), "wb");
+    bool ok = f && std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    ok = (f && std::fclose(f) == 0) && ok;
+    std::remove(path.c_str()); // rename does not replace a file on every SD card driver
+    if (!ok || std::rename(tmp.c_str(), path.c_str()) != 0) {
+        std::remove(tmp.c_str());
+        fail("Could not write the name tables to the SD card.");
+    }
+    if (rebuilt) {
+        *rebuilt = true;
+    }
+    return path;
 }
 }

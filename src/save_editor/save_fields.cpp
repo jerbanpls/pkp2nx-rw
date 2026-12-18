@@ -597,7 +597,7 @@ bool CommonSave::dive_unlocked() const
 void CommonSave::unlock_dive()
 {
     if (!skill_learned(10)) {
-        fail("Learn Surf first.");
+        fail("Learn the swimming move (skill 10) first.");
     }
     flags_bytes()[18] |= 16;
 }
@@ -610,7 +610,7 @@ bool CommonSave::liquid_absorption_unlocked() const
 void CommonSave::unlock_liquid_absorption()
 {
     if (!skill_bit(3)) {
-        fail("Learn Water Gun first.");
+        fail("Learn the water move (skill 3) first.");
     }
     flags_bytes()[6] |= 64;
 }
@@ -661,7 +661,7 @@ void CommonSave::unlock_food_boost(int i)
         break;
     case 4:
         if (!skill_bit(4)) {
-            fail("Learn Rock Smash first.");
+            fail("Learn the rock move (skill 4) first.");
         }
         f[9] |= 4;
         f[15] |= 32;

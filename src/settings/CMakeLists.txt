@@ -86,6 +86,7 @@ add_library(o2n_common STATIC
     ${O2N_ROOT}/src/common/peek.c
     ${O2N_ROOT}/src/common/bisect.c
     ${O2N_ROOT}/src/common/dump.c
+    ${O2N_ROOT}/src/common/romfs.c
     ${O2N_ROOT}/src/common/npdm.c
     ${O2N_ROOT}/src/common/remove.c)
 target_include_directories(o2n_common PUBLIC ${O2N_ROOT}/include)
