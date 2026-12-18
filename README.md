@@ -205,8 +205,13 @@ or bypass console bans. Keep Nintendo servers blocked on emuMMC
 
 Questions about getting games, keys or dumps will be closed.
 
-PKP2NX is not affiliated with Nintendo. Nintendo Switch is a trademark of
-Nintendo. Game names belong to their owners.
+PKP2NX is an independent project. It is not affiliated with, endorsed by or
+sponsored by Nintendo, Creatures Inc., GAME FREAK inc. or The Pokémon
+Company. Nintendo Switch is a trademark of Nintendo. Pokémon, Pokopia and
+other game and company names are trademarks of their respective owners; they
+are used here only to say which games PKP2NX works with. The screenshots show
+PKP2NX's own settings screens, drawn with an open-source font; they contain
+no game art.
 
 ## Credits
 
@@ -224,7 +229,8 @@ Nintendo. Game names belong to their owners.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
   upscaling
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
-  Windows support, packaging design and the RomFS read-ahead window
+  Windows support, packaging design, the RomFS read-ahead window and the
+  small GPU pool pre-mapping
 - [cycalo/Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor)
   (GPL-3.0-or-later): Unlimited Crafting Storage Range mod
 - Doker (MIT): Simple Cheats mod

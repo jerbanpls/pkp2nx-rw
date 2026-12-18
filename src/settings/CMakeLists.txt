@@ -116,10 +116,17 @@ set(O2N_RES_COMMANDS
             --out "${O2N_RES}/licenses")
 file(GLOB_RECURSE O2N_OWN_RES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/*")
 if(PLATFORM_DESKTOP)
-    # The console draws with its system fonts; the desktop build ships
-    # borealis's.
+    # The console draws with its system fonts. borealis's own font folder
+    # holds Nintendo's system fonts, which must not be used or shown outside
+    # a console, so the desktop build uses IBM Plex (OFL-1.1, external/fonts,
+    # fetched by scripts/build-gui.sh) under the file names borealis loads.
+    if(NOT EXISTS "${O2N_ROOT}/external/fonts/IBMPlexSans-Regular.ttf")
+        message(FATAL_ERROR "No external/fonts: run ./scripts/build-gui.sh once first")
+    endif()
     list(APPEND O2N_RES_COMMANDS
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${BOREALIS_DIR}/resources/font" "${O2N_RES}/font")
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${O2N_RES}/font"
+        COMMAND ${CMAKE_COMMAND} -E copy "${O2N_ROOT}/external/fonts/IBMPlexSans-Regular.ttf" "${O2N_RES}/font/switch_font.ttf"
+        COMMAND ${CMAKE_COMMAND} -E copy "${O2N_ROOT}/external/fonts/IBMPlexSans-Regular.ttf" "${O2N_RES}/font/switch_icons.ttf")
 endif()
 add_custom_command(OUTPUT "${O2N_RES_STAMP}"
     ${O2N_RES_COMMANDS}
