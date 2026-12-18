@@ -68,7 +68,7 @@ int main(int argc, char* argv[])
 #endif
     o2n::ui::loadGames();
 
-    brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_EN_US;
+    brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_AUTO;
     if (!brls::Application::init()) {
         brls::Logger::error("borealis did not start");
         return EXIT_FAILURE;
