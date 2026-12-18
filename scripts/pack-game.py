@@ -150,6 +150,9 @@ def read_profile(path):
 
 
 # NACP fields (libnx NacpStruct offsets).
+NACP_LANGUAGE_ENTRY = 0x300  # a title slot: name and author, one per language
+NACP_LANGUAGES = 16
+NACP_SUPPORTED_LANGUAGES = 0x302C  # bit n: language n
 NACP_VIDEO_CAPTURE = 0x3035  # 0 disabled, 1 enabled (the title hands am its buffer), 2 automatic
 NACP_PRESENCE_GROUP = 0x3038
 NACP_ADDON_BASE = 0x3070
@@ -159,9 +162,26 @@ NACP_USER_JOURNAL = 0x3088
 NACP_LOCAL_COMM_ID = 0x30B0  # 8 x u64 LocalCommunicationId
 
 
+def all_languages(prof):
+    """Profile all_languages = on | off (default on)."""
+    v = prof.get("all_languages", "on")
+    if v not in ("on", "off"):
+        die("all_languages must be on or off (got %r)" % v)
+    return v == "on"
+
+
 def fix_nacp(path, tid, prof):
-    """Checks the title ID fields nacptool wrote, sets the save sizes and
-    allows video recording.
+    """Checks the title ID fields nacptool wrote, sets the save sizes, lists
+    every language (experimental; profile all_languages = off leaves
+    nacptool's list) and allows video recording.
+
+    The console hands the game its system language (IApplicationFunctions
+    21) only when the NACP lists that language, else a listed one. nacptool
+    lists 11 (0x0BFF), leaving out Portuguese, Korean, both Chinese and
+    Brazilian Portuguese, so a console set to one of those started the game
+    in English. All 16 are listed, and every title slot gets the name so the
+    HOME menu shows it in each language. (From upstream Ounce2NX 0.1.6,
+    d42c9c4.)
 
     VideoCapture 1 ("enabled") lets the title record once it hands am a
     buffer of its own (IApplicationFunctions 66 and 67). The runtime does
@@ -185,6 +205,11 @@ def fix_nacp(path, tid, prof):
         struct.pack_into("<q", nacp, NACP_USER_SAVE, prof["save_size"])
     if prof.get("save_journal_size"):
         struct.pack_into("<q", nacp, NACP_USER_JOURNAL, prof["save_journal_size"])
+    if all_languages(prof):
+        struct.pack_into("<I", nacp, NACP_SUPPORTED_LANGUAGES, (1 << NACP_LANGUAGES) - 1)
+        entry = bytes(nacp[:NACP_LANGUAGE_ENTRY])
+        for i in range(1, NACP_LANGUAGES):
+            nacp[i * NACP_LANGUAGE_ENTRY:(i + 1) * NACP_LANGUAGE_ENTRY] = entry
     nacp[NACP_VIDEO_CAPTURE] = 1
     ids = prof.get("local_comm_ids") or [tid]
     for i, v in enumerate(ids):

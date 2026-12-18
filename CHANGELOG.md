@@ -33,6 +33,19 @@ check; install it by hand.
   names or values). It is sent only if you use Send Logs, and sending it helps
   confirm the editor on more saves.
 
+- **The game starts in the console's language** (on by default; turn it off
+  with "Console language" in the game's settings, or `system_language = off`).
+  A console set to Korean or Chinese no longer starts the game in English. It
+  comes with the console files, with no title rebuild. The game has no
+  Portuguese text, so Portuguese consoles still get the game's own fallback.
+  Idea from upstream Ounce2NX 0.1.6. Not yet tested on a console.
+- **Every console language in the title** (on by default; profile line
+  `all_languages = off` turns it off): the HOME menu shows the title's name in
+  every language. Only for titles built with this version. From upstream
+  Ounce2NX 0.1.6. Not yet tested on a console.
+- **A guide for mod makers:** `docs/modding.md` covers the rules, which kinds
+  of mod need no rebuild, and how to write a code mod.
+
 ### Known limits
 
 - Not yet tested by restoring an edited backup on a console. Make a backup with

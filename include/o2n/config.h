@@ -103,6 +103,12 @@ typedef struct {
        O2N_VIDEO_CAPTURE_BYTES of transfer memory at boot. Needs the title's
        NACP VideoCapture = 1, which pack-game writes. */
     bool video_capture;
+    /* system_language = on | off (default on, experimental): the game is
+       told the console's own language (set GetSystemLanguage) when am's
+       answer to GetDesiredLanguage differs. A title whose NACP leaves a
+       language out (nacptool lists 11 of 16) otherwise starts a console set
+       to Korean or Chinese in English. game.ini's language still wins. */
+    bool system_language;
     uint32_t fps_limit;   /* presents a second at most; 0 = the game's own pace */
     /* The render resolution (render = <w>x<h>), in both modes: one of the
        game's render sizes (o2n_render_sizes); another value means the

@@ -1550,6 +1550,36 @@ static uint32_t local_event(bool signaled)
     return r;
 }
 
+/* The console's own language code (settings system_language), e.g. "ko" or
+   "zh-Hans"; "" when the settings service does not answer. */
+static const char *system_language_code(void)
+{
+    static char code[9];
+    u64 lc = 0;
+    code[0] = 0;
+    Result rc = setInitialize();
+    if (R_SUCCEEDED(rc)) {
+        rc = setGetSystemLanguage(&lc);
+        setExit();
+    }
+    if (R_FAILED(rc)) {
+        O2N_INFO("system_language: the console's language is unknown (0x%x); the console's "
+                 "answer to the game stands",
+                 rc);
+        return "";
+    }
+    memcpy(code, &lc, 8);
+    code[8] = 0;
+    for (int i = 0; i < 8 && code[i]; i++) {
+        char ch = code[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+              ch == '-')) {
+            return "";
+        }
+    }
+    return code;
+}
+
 int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              const O2nBootHooks *hooks, char *err, size_t errsz)
 {
@@ -2475,6 +2505,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_ro_set_patches(g_b.nro_patches, g_b.nro_patch_count, boot_text, &g_b.text);
     o2n_ro_set_entries(gi->game_log, gi->game_log_count, g_probes, g_probe_n);
     o2n_ipc_set_language(gi->language);
+    o2n_ipc_set_system_language(cfg->system_language ? system_language_code() : NULL);
     o2n_ipc_set_vibration_gain(gi->vibration_gain ? gi->vibration_gain : 100);
     /* The ID is written in only where the console's cache holds it too (ldn
        refuses it otherwise); else the console fills in its own. */

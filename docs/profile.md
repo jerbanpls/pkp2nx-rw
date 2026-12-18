@@ -65,6 +65,7 @@ These go into the title (NSP). After a change, build and install it again.
 | `experimental = 1` | a profile still being made: the desktop app lists it only when asked |
 | `overclocking = required` | the game needs the console overclocked to play well; the desktop app lists it apart (default `not_required`) |
 | `save_size`, `save_journal_size` | save data sizes in bytes |
+| `all_languages` | `on` (default) or `off`. Experimental: the title lists all 16 console languages, so a console set to Korean or Chinese hands the game its own language instead of falling back to English. `off` keeps nacptool's 11. Changes the NSP: rebuild and reinstall the title. |
 
 ## Game keys
 

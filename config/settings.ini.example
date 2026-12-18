@@ -21,6 +21,10 @@ overlay = off
 # on: holding Capture records video. The runtime sets 96 MiB of the game's
 # memory aside for the recording at every start; off: nothing is set aside.
 video_capture = off
+# Experimental. on: the game is told the console's own language, so a console
+# set to Korean or Chinese starts the game in that language (no title rebuild
+# needed); off: the console's answer, which can be English there.
+system_language = on
 # The render resolution in both modes: 1280x720 or a 16:9 size below it that
 # the game offers (another value: the largest offered size not above it).
 render = 1280x720
