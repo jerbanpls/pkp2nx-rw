@@ -434,6 +434,15 @@ class PkpShell : public brls::Box
         for (size_t k = 0; k < games().size(); k++) {
             addEntry(games()[k].displayName(), [k] { return makeGameTab((int)k); });
         }
+        // After every game, so a game's tab keeps its index (reloadTabs).
+        for (size_t k = 0; k < games().size(); k++) {
+            if (games()[k].folder == "pokopia") {
+                std::string dir = games()[k].dir();
+                addEntry(games().size() > 1 ? games()[k].displayName() + ": save editor"
+                                            : "Save editor",
+                         [dir] { return makeSaveEditorTab(dir); });
+            }
+        }
         addEntry("System", [] { return makeConsoleTab(); });
         addEntry("About", [] { return makeAboutTab(); });
 

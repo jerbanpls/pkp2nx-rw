@@ -647,6 +647,33 @@ void openSaveEditor(const std::string& gameDir)
     brls::Application::pushActivity(new brls::Activity(frame));
 }
 
+namespace
+{
+class SaveEditorTab : public Page
+{
+  public:
+    explicit SaveEditorTab(const std::string& gameDir)
+    {
+        auto c = card();
+        c->addView(text("Save editor", 28));
+        auto n = note("PokoHexNX, ported from PokoHex by berichan (GPL-3.0). It works on JKSV "
+                      "backups in sdmc:/JKSV/Pokopia and saves your changes as a new backup; "
+                      "your game save and the chosen backup are never changed.",
+                      18);
+        n->setMarginTop(4);
+        c->addView(n);
+        content->addView(c);
+        content->addView(section("Inspect and edit"));
+        content->addView(saveReaderCard(gameDir));
+    }
+};
+} // namespace
+
+brls::View* makeSaveEditorTab(const std::string& gameDir)
+{
+    return new SaveEditorTab(gameDir);
+}
+
 brls::View* saveReaderCard(const std::string& gameDir)
 {
     auto* c = card();

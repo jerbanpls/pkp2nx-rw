@@ -9,6 +9,8 @@ namespace o2n::ui
 brls::View* makeGameTab(int index);
 brls::View* makeConsoleTab();
 brls::View* makeAboutTab();
+// The PokoHexNX tab of a game that has a save editor (save_tab.cpp).
+brls::View* makeSaveEditorTab(const std::string& gameDir);
 brls::View* makeNoGamesTab();
 
 // The app's one screen: a header, the tabs on the left and the footer.

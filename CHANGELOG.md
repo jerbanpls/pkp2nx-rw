@@ -24,14 +24,16 @@ later updates itself: System → Updates, with Test builds on for test builds.
   Updates in the desktop app (which only tells you about a newer version and opens its page). Off by
   default; nothing changes for anyone who leaves it off.
 - A release with a new shader compiler is not installed in-app: rebuild the shader packs on the PC.
+- The save editor has its own **Save editor** tab in the Switch settings app
+  (it was a section at the bottom of the game's tab).
 - The Save Inspector shows Life Coins for 3.0.0 saves as checked.
 - The Mac build signs its files without asking Apple's time server (the Mac
   build had failed on GitHub).
 
 ### New (experimental, first in PKP1.2-pre1)
 
-- **PokoHexNX save editor** in the Switch settings app (the game's tab, "Save
-  Inspector and editor"), ported from PokoHex by berichan (GPL-3.0). It opens a
+- **PokoHexNX save editor** in the Switch settings app, in its own **Save
+  editor** tab next to the game, ported from PokoHex by berichan (GPL-3.0). It opens a
   JKSV backup from `sdmc:/JKSV/Pokopia` and saves your changes as a **new**
   backup next to it. Your game save and the chosen backup are never changed.
   Restore the new backup with JKSV to play with it, and keep the original until

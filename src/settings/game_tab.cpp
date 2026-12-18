@@ -229,9 +229,6 @@ class GameTab : public Page
         content->addView(section("Reset"));
         content->addView(resetCard(g));
 
-        content->addView(section("Save Inspector and editor (PokoHexNX)"));
-        content->addView(saveReaderCard(g.dir()));
-
         content->addView(section("Details"));
         content->addView(details(g));
 
