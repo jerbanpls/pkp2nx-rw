@@ -210,6 +210,7 @@ in [docs/usage.md](docs/usage.md).
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
+- [docs/modding.md](docs/modding.md): making mods (code mods, settings, file overlays) without a title or shader rebuild
 - [docs/save-transfer.md](docs/save-transfer.md): moving your save from an emulator, a PC build or another console to a Switch 1, and back
 - [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
