@@ -44,6 +44,20 @@ class TableFacts final : public GameFacts
     const NameTables& n_;
 };
 
+// One open-time check that the save matches what the editor expects at its places (numbers
+// only: nothing from the save but counts). A failed check turns its group off for this save.
+struct LayoutCheck {
+    std::string group; // a Group name ("Bag", "Catalogue", "Cooking", ...)
+    bool ok;
+    std::string detail; // "bag items not marked obtained: 0"
+};
+// Runs every check the save's version has places for.
+std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& facts);
+
+struct CatalogueCount {
+    int total = 0, partial = 0, full = 0;
+};
+
 struct PendingChange {
     std::string key;  // one per field ("coins", "name", "bag 12")
     std::string what; // "Life Coins: 1200 -> 5000"
@@ -66,12 +80,18 @@ class EditSession
         bool available;
     };
     std::vector<Group> groups() const;
+    bool available(const char* group) const;
+    const std::vector<LayoutCheck>& checks() const { return checks_; }
 
     // Edits. Each throws SaveError with a plain message when refused, and
     // records one pending line per field (back to the old value: no line).
     void set_life_coins(int32_t coins);
     void set_player_name(const std::string& name);
     void set_item(int slot, uint16_t id, int count);
+    // The catalogue: counts per list, and "unlock all" as one pending line per list.
+    CatalogueCount catalogue(CatalogueType t) const;
+    void unlock_all(CatalogueType t);
+    static const char* catalogue_name(CatalogueType t);
 
     const std::vector<PendingChange>& pending() const { return pending_; }
     // Drops every edit (the backup is read again).
@@ -87,12 +107,15 @@ class EditSession
     void note(const std::string& key, const std::string& label, const std::string& before,
               const std::string& after);
     std::string item_text(uint16_t id, int count) const;
+    std::string catalogue_text(CatalogueType t) const;
+    void need_group(const char* group) const;
 
     std::string source_;
     std::string entry_; // the CMNDAT.BIN entry's name in the archive
     const NameTables& names_;
     TableFacts facts_;
     std::unique_ptr<CommonSave> common_;
+    std::vector<LayoutCheck> checks_;
     std::vector<PendingChange> pending_;
     std::vector<std::string> first_; // the value before the first edit, per pending key
 };

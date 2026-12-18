@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "jksv_zip.hpp"
 
@@ -93,6 +94,108 @@ bool TableFacts::photo_op_named(int i) const
     return named(n_.tables().photo_ops, i);
 }
 
+std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& facts)
+{
+    std::vector<LayoutCheck> out;
+    auto& c = const_cast<CommonSave&>(save); // read only
+    const std::vector<uint8_t>& d = c.data();
+    const Layout& l = save.layout();
+    auto add = [&](const char* group, bool ok, const std::string& detail) {
+        out.push_back({ group, ok, detail });
+    };
+    auto byte = [&](size_t off) { return off < d.size() ? d[off] : uint8_t(0); };
+
+    if (l.name) {
+        bool ok = true;
+        try {
+            ok = !save.player_name().empty();
+        } catch (const SaveError&) {
+            ok = false;
+        }
+        add("Player name", ok, std::string("player name readable: ") + (ok ? "yes" : "no"));
+    }
+    std::vector<uint16_t> bag;
+    if (l.inventory) {
+        int zero = 0;
+        for (int i = 0; i < kInventoryCount; i++) {
+            size_t at = l.inventory + size_t(i) * kItemSize;
+            uint32_t w = uint32_t(byte(at)) | uint32_t(byte(at + 1)) << 8 | uint32_t(byte(at + 2)) << 16 |
+                         uint32_t(byte(at + 3)) << 24;
+            uint16_t id = uint16_t(w & kItemIdMask);
+            if (id) {
+                bag.push_back(id);
+                zero += byte(at + 4) == 0;
+            }
+        }
+        add("Bag", zero == 0,
+            "bag stacks: " + std::to_string(bag.size()) + ", stacks with count 0: " + std::to_string(zero));
+        if (l.obtained) {
+            int unmarked = 0;
+            for (uint16_t id : bag) {
+                unmarked += id < kObtainedCount && byte(l.obtained + id) == 0;
+            }
+            add("Bag", unmarked == 0, "bag items not marked obtained: " + std::to_string(unmarked));
+        }
+    }
+    if (l.pokedex && facts.loaded()) {
+        int bad = 0, set = 0;
+        for (int i = 0; i < kPokedexCount; i++) {
+            if (byte(l.pokedex + size_t(i))) {
+                set++;
+                bad += !(i > 0 && facts.dex_row(i) != 0xFFFF && facts.dex_named(i));
+            }
+        }
+        add("Catalogue", bad == 0,
+            "dex entries set: " + std::to_string(set) + ", on unknown ids: " + std::to_string(bad));
+        bad = set = 0;
+        for (int i = 0; i < kHabitatCount; i++) {
+            if (byte(l.habitat + size_t(i) * kHabitatSize)) {
+                set++;
+                bad += !(i > 0 && facts.habitat_named(i));
+            }
+        }
+        add("Catalogue", bad == 0,
+            "habitats set: " + std::to_string(set) + ", on unknown ids: " + std::to_string(bad));
+        bad = 0;
+        std::set<int> orders;
+        int learned = 0;
+        for (int i = 0; i < kRecipeCount; i++) {
+            size_t at = l.recipe + size_t(i) * kRecipeSize;
+            bool any = false;
+            for (int k = 0; k < kRecipeSize; k++) {
+                any = any || byte(at + size_t(k));
+            }
+            if (any && (i == 0 || facts.recipe_item(i) == 0)) {
+                bad++;
+            }
+            if (byte(at + 4) & 2) {
+                learned++;
+                orders.insert(int(byte(at + 2)) | int(byte(at + 3)) << 8);
+            }
+        }
+        bool unique = int(orders.size()) == learned && (orders.empty() || *orders.begin() >= 1);
+        add("Catalogue", bad == 0 && unique,
+            "recipes learned: " + std::to_string(learned) + ", on unknown ids: " + std::to_string(bad) +
+                ", learned order unique: " + (unique ? "yes" : "no"));
+    }
+    if (l.cooking && facts.loaded()) {
+        const std::vector<uint16_t>& cook = facts.cooking();
+        int marked = 0, orphan = 0, obtained = 0;
+        for (size_t v = 1; v < cook.size() && v < size_t(kCookingCount); v++) {
+            bool got = l.obtained && cook[v] < kObtainedCount && byte(l.obtained + cook[v]) != 0;
+            obtained += got;
+            if (byte(l.cooking + v)) {
+                marked++;
+                orphan += l.obtained && !got;
+            }
+        }
+        add("Cooking", orphan == 0,
+            "cooking marks: " + std::to_string(marked) + ", dishes obtained: " + std::to_string(obtained) +
+                ", marks on dishes never obtained: " + std::to_string(orphan));
+    }
+    return out;
+}
+
 EditSession::EditSession(std::string source, const NameTables& names)
     : source_(std::move(source)), names_(names), facts_(names)
 {
@@ -118,6 +221,7 @@ void EditSession::load()
     std::vector<uint8_t> file = z.read(*e, kMaxCommonBytes);
     common_.reset(new CommonSave(CommonSave::open(file.data(), file.size(), facts_)));
     entry_ = e->name;
+    checks_ = check_layout(*common_, facts_);
     pending_.clear();
     first_.clear();
 }
@@ -125,7 +229,7 @@ void EditSession::load()
 std::vector<EditSession::Group> EditSession::groups() const
 {
     const Layout& l = common_->layout();
-    return {
+    std::vector<Group> g = {
         { "Player name", l.name != 0 },
         { "Life Coins", common_->has_coins() },
         { "Bag", l.inventory != 0 },
@@ -133,8 +237,100 @@ std::vector<EditSession::Group> EditSession::groups() const
         { "Abilities", common_->has_abilities() },
         { "Function flags", common_->has_flags() },
         { "Catalogue", common_->has_catalogue() },
+        { "Cooking", common_->has_catalogue() && l.cooking != 0 },
         { "Photo ops", common_->has_photo_history() },
     };
+    // A check that failed on this save turns its group off.
+    for (Group& x : g) {
+        for (const LayoutCheck& c : checks_) {
+            if (!c.ok && c.group == x.name) {
+                x.available = false;
+            }
+        }
+    }
+    return g;
+}
+
+bool EditSession::available(const char* group) const
+{
+    for (const Group& g : groups()) {
+        if (std::string(g.name) == group) {
+            return g.available;
+        }
+    }
+    return false;
+}
+
+void EditSession::need_group(const char* group) const
+{
+    if (!available(group)) {
+        throw SaveError(std::string(group) + " cannot be edited in this save.");
+    }
+}
+
+const char* EditSession::catalogue_name(CatalogueType t)
+{
+    switch (t) {
+    case CatalogueType::Pokedex:
+        return "Pokedex";
+    case CatalogueType::Habitats:
+        return "Habitats";
+    case CatalogueType::Crafting:
+        return "Recipes";
+    case CatalogueType::Cooking:
+        return "Cooking";
+    }
+    return "";
+}
+
+CatalogueCount EditSession::catalogue(CatalogueType t) const
+{
+    CatalogueCount n;
+    if (!common_->has_catalogue() || !names_.loaded()) {
+        return n;
+    }
+    int top = t == CatalogueType::Pokedex    ? kPokedexCount
+              : t == CatalogueType::Habitats ? kHabitatCount
+              : t == CatalogueType::Crafting ? kRecipeCount
+                                             : int(kObtainedCount);
+    for (int i = 1; i < top; i++) {
+        if (!common_->catalogue_public(t, i)) {
+            continue;
+        }
+        n.total++;
+        int s = common_->catalogue_state(t, i);
+        n.partial += s == 1;
+        n.full += s == 2;
+    }
+    return n;
+}
+
+std::string EditSession::catalogue_text(CatalogueType t) const
+{
+    CatalogueCount n = catalogue(t);
+    std::string all = " of " + std::to_string(n.total);
+    switch (t) {
+    case CatalogueType::Pokedex:
+        return std::to_string(n.full) + " registered, " + std::to_string(n.partial) + " seen" + all;
+    case CatalogueType::Habitats:
+        return std::to_string(n.full) + " complete, " + std::to_string(n.partial) + " found" + all;
+    case CatalogueType::Crafting:
+        return std::to_string(n.full) + " learned" + all;
+    case CatalogueType::Cooking:
+        return std::to_string(n.full) + " cooked" + all;
+    }
+    return "";
+}
+
+void EditSession::unlock_all(CatalogueType t)
+{
+    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalogue");
+    if (!names_.loaded()) {
+        throw SaveError("The catalogue needs the names from your game files.");
+    }
+    std::string before = catalogue_text(t);
+    common_->unlock_all(t);
+    note(std::string("catalogue ") + catalogue_name(t), catalogue_name(t), before, catalogue_text(t));
 }
 
 void EditSession::note(const std::string& key, const std::string& label, const std::string& before,
@@ -167,6 +363,7 @@ std::string EditSession::item_text(uint16_t id, int count) const
 
 void EditSession::set_life_coins(int32_t coins)
 {
+    need_group("Life Coins");
     std::string before = std::to_string(common_->life_coins());
     common_->set_life_coins(coins);
     note("coins", "Life Coins", before, std::to_string(coins));
@@ -174,6 +371,7 @@ void EditSession::set_life_coins(int32_t coins)
 
 void EditSession::set_player_name(const std::string& name)
 {
+    need_group("Player name");
     std::string before = common_->player_name();
     common_->set_player_name(name);
     note("name", "Player name", before, common_->player_name());
@@ -181,6 +379,7 @@ void EditSession::set_player_name(const std::string& name)
 
 void EditSession::set_item(int slot, uint16_t id, int count)
 {
+    need_group("Bag");
     ItemSlot s = common_->item(slot);
     std::string before = item_text(s.id(), s.count());
     s.set(id, count);

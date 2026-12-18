@@ -7,6 +7,8 @@
 
 #include <cctype>
 #include <cstring>
+#include <ctime>
+#include <sys/stat.h>
 #include <functional>
 #include <memory>
 
@@ -14,6 +16,7 @@
 #include <switch.h>
 #endif
 
+#include "games.hpp"
 #include "kit.hpp"
 #include "screens.hpp"
 #include "../save_editor/save_reader.hpp"
@@ -42,7 +45,9 @@ static std::vector<std::string> listJksvZips(const std::string& dir)
 // ---- PokoHexNX save editor (experimental) --------------------------------
 // Reads a JKSV backup, edits it in memory, and writes the edits as a NEW
 // backup next to it (save_editor/session.hpp). The live save and the source
-// backup are never written. Nothing from a save goes to the log.
+// backup are never written. The editor keeps a short log (pokohexnx.log in the
+// Settings logs folder, sent only with Send Logs): the save version, the
+// open-time checks as numbers, and which fields changed; never names or values.
 
 namespace
 {
@@ -78,6 +83,25 @@ std::string nameLanguage()
         }
     }
     return "en";
+}
+
+// One line in pokohexnx.log; the file starts over past 256 KiB.
+void editorLog(const std::string& line)
+{
+    std::string path = logDir() + "/pokohexnx.log";
+    struct stat stt {};
+    bool big = stat(path.c_str(), &stt) == 0 && stt.st_size > 256 * 1024;
+    std::FILE* f = std::fopen(path.c_str(), big ? "w" : "a");
+    if (!f) {
+        return;
+    }
+    char when[32] = "";
+    std::time_t now = std::time(nullptr);
+    if (std::tm* t = std::localtime(&now)) {
+        std::strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", t);
+    }
+    std::fprintf(f, "%s pokohexnx: %s\n", when, line.c_str());
+    std::fclose(f);
 }
 
 std::string itemLine(const o2n::save::EditSession& s, int slot)
@@ -167,6 +191,9 @@ class EditorPage : public Page
         info->addView(note("Edits are saved as a NEW backup next to the one you choose. Your "
                            "game save and the chosen backup are never changed. Restore the new "
                            "backup with JKSV to use it."));
+        info->addView(note("While you use the editor it writes a short check log (the save version, "
+                           "checks as numbers, which fields changed; no names or values). It is "
+                           "only sent if you use Send Logs.", 15));
         if (!problem.empty()) {
             info->addView(note("Names are not available (" + problem +
                                "). Items show as numbers; editing still works.", 15));
@@ -219,10 +246,17 @@ class EditorPage : public Page
                 }
                 state->busy = false;
                 if (!err.empty()) {
+                    editorLog("open failed: " + err);
                     alert("Backup not opened", err);
                     return;
                 }
                 state->session = std::move(*holder);
+                const auto& s = *state->session;
+                editorLog(std::string("open: save version ") + s.common().layout().label + ", names " +
+                          (state->names.loaded() ? state->names.tables().language : std::string("none")));
+                for (const auto& c : s.checks()) {
+                    editorLog(std::string("check ") + c.group + (c.ok ? " ok: " : " MISMATCH: ") + c.detail);
+                }
                 showEditors();
             });
         });
@@ -277,10 +311,9 @@ class EditorPage : public Page
         sum->addView(note(groups, 15));
         content->addView(sum);
 
-        const auto& l = common.layout();
         content->addView(section("Player"));
         auto* pc = card();
-        if (l.name) {
+        if (s.available("Player name")) {
             auto* name = new brls::InputCell();
             name->init("Player name", common.player_name(), [this, name](std::string v) {
                 edit([&](o2n::save::EditSession& e) { e.set_player_name(v); });
@@ -290,7 +323,7 @@ class EditorPage : public Page
         } else {
             pc->addView(note(std::string("Player name: ") + kNotConfirmed));
         }
-        if (common.has_coins()) {
+        if (s.available("Life Coins")) {
             auto* coins = new brls::InputNumericCell();
             coins->init("Life Coins", common.life_coins(), [this, coins](long v) {
                 edit([&](o2n::save::EditSession& e) {
@@ -309,7 +342,7 @@ class EditorPage : public Page
 
         content->addView(section("Bag"));
         auto* bag = card();
-        if (l.inventory) {
+        if (s.available("Bag")) {
             bag->addView(note("Select a slot, enter the item number (0 empties the slot), then the "
                               "count (1 to 255). Find an item's number with the search below.", 15));
             auto* search = new brls::InputCell();
@@ -333,6 +366,38 @@ class EditorPage : public Page
             bag->addView(note(std::string("Bag: ") + kNotConfirmed));
         }
         content->addView(bag);
+
+        content->addView(section("Catalogue"));
+        auto* cat = card();
+        if (s.available("Catalogue") && st->names.loaded()) {
+            cat->addView(note("Select a list to unlock every entry in it. Each list becomes one change "
+                              "below; Discard takes it back.", 15));
+            using o2n::save::CatalogueType;
+            for (CatalogueType t : { CatalogueType::Pokedex, CatalogueType::Habitats,
+                                     CatalogueType::Crafting, CatalogueType::Cooking }) {
+                if (t == CatalogueType::Cooking && !s.available("Cooking")) {
+                    cat->addView(note(std::string("Cooking: ") + kNotConfirmed, 15));
+                    continue;
+                }
+                auto* cell = new brls::DetailCell();
+                cell->setText(o2n::save::EditSession::catalogue_name(t));
+                cell->setDetailText(catalogueLine(t));
+                cell->registerClickAction([this, t, cell](brls::View*) {
+                    std::string name = o2n::save::EditSession::catalogue_name(t);
+                    confirm("Unlock every " + name + " entry in this copy?", "Unlock", [this, t, cell] {
+                        edit([t](o2n::save::EditSession& e) { e.unlock_all(t); });
+                        cell->setDetailText(catalogueLine(t));
+                    });
+                    return true;
+                });
+                cat->addView(cell);
+            }
+        } else if (!st->names.loaded()) {
+            cat->addView(note("The catalogue needs the names from your game files.", 15));
+        } else {
+            cat->addView(note(std::string("Catalogue: ") + kNotConfirmed));
+        }
+        content->addView(cat);
 
         content->addView(section("Changes"));
         auto* ch = card();
@@ -362,6 +427,16 @@ class EditorPage : public Page
     }
 
   private:
+    std::string catalogueLine(o2n::save::CatalogueType t) const
+    {
+        o2n::save::CatalogueCount n = st->session->catalogue(t);
+        std::string done = t == o2n::save::CatalogueType::Pokedex    ? " registered"
+                           : t == o2n::save::CatalogueType::Habitats ? " complete"
+                           : t == o2n::save::CatalogueType::Crafting ? " learned"
+                                                                     : " cooked";
+        return std::to_string(n.full) + " of " + std::to_string(n.total) + done;
+    }
+
     std::string findItems(const std::string& q) const
     {
         const auto& items = st->names.tables().items;
@@ -447,6 +522,11 @@ class EditorPage : public Page
         st->busy = true;
         toast("Saving...");
         auto state = st;
+        std::string keys;
+        for (const auto& c : st->session->pending()) {
+            keys += (keys.empty() ? "" : ", ") + c.key;
+        }
+        editorLog("save: " + std::to_string(st->session->pending().size()) + " changes (" + keys + ")");
         brls::async([this, state] {
             std::string path, err;
             try {
@@ -460,6 +540,7 @@ class EditorPage : public Page
                 }
                 state->busy = false;
                 refreshPending();
+                editorLog(err.empty() ? "saved a new backup" : "save failed: " + err);
                 if (err.empty()) {
                     alert("Saved", "New backup: " + path.substr(path.rfind('/') + 1) +
                                        "\n\nRestore it with JKSV to play with the changes. Keep "

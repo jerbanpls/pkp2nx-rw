@@ -271,6 +271,70 @@ int main(int argc, char** argv)
         CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag slot 1: empty -> Item 5 x2");
     }
 
+    // Open-time checks: all pass on the made-up save, numbers only.
+    {
+        auto c = EditSession::open(src, names);
+        CHECK(!c->checks().empty());
+        bool all_ok = true;
+        for (const auto& k : c->checks()) {
+            all_ok = all_ok && k.ok;
+            CHECK(k.detail.find("Tess") == std::string::npos);
+        }
+        CHECK(all_ok && c->available("Bag") && c->available("Catalogue"));
+    }
+    // A bag stack with count 0 fails its check: the bag is off for that save, the rest stays.
+    {
+        Bytes r = raw;
+        r[full->inventory + 5 * 3] = 7; // item 7, count 0
+        std::string p = jk + "/odd-bag.zip";
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        auto c = EditSession::open(p, names);
+        CHECK(!c->available("Bag") && c->available("Life Coins"));
+        CHECK(throws([&] { c->set_item(0, 5, 1); }));
+        c->set_life_coins(5);
+        CHECK(c->pending().size() == 1);
+        unlink(p.c_str());
+    }
+    // An item in the bag that the obtained list does not mark: the bag is off too.
+    if (full->obtained) {
+        Bytes r = raw;
+        r[full->inventory] = 5;
+        r[full->inventory + 4] = 1;
+        std::string p = jk + "/unmarked.zip";
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        auto c = EditSession::open(p, names);
+        CHECK(!c->available("Bag"));
+        r[full->obtained + 5] = 0x43;
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        CHECK(EditSession::open(p, names)->available("Bag"));
+        unlink(p.c_str());
+    }
+    // Catalogue: counts, unlock all as one pending line; a dex entry on an unknown id turns it off.
+    {
+        GameTables ct = t;
+        ct.dex_rows.assign(1024, 0xFFFF);
+        ct.dex.assign(1024, "");
+        for (int i = 1; i <= 3; i++) {
+            ct.dex_rows[size_t(i)] = uint16_t(i);
+            ct.dex[size_t(i)] = "Mon";
+        }
+        NameTables cn = NameTables::from_bytes(encode_pack(ct));
+        auto c = EditSession::open(src, cn);
+        CatalogueCount n = c->catalogue(CatalogueType::Pokedex);
+        CHECK(n.total == 3 && n.full == 0);
+        c->unlock_all(CatalogueType::Pokedex);
+        CHECK(c->catalogue(CatalogueType::Pokedex).full == 3);
+        CHECK(c->pending().size() == 1 && c->pending()[0].what == "Pokedex: 0 registered, 0 seen of 3 -> 3 registered, 0 seen of 3");
+        Bytes r = raw;
+        r[full->pokedex + 9] = 3; // id 9 is not in the game's list
+        std::string p = jk + "/odd-dex.zip";
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        auto o = EditSession::open(p, cn);
+        CHECK(!o->available("Catalogue") && o->available("Bag"));
+        CHECK(throws([&] { o->unlock_all(CatalogueType::Pokedex); }));
+        unlink(p.c_str());
+    }
+
     // A backup without the common save, and a damaged one, are refused.
     std::string empty = jk + "/no-common.zip";
     write_zip(empty, { { "G00/OTHER.BIN", other } });
