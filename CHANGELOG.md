@@ -22,9 +22,9 @@ check; install it by hand.
   Restore the new backup with JKSV to play with it, and keep the original until
   you have checked the game.
 - For game version 3.0.0 it edits the player name, Life Coins, the bag, and
-  moves and reactions, and unlocks the Pokédex, habitats, recipes and cooking
+  moves and reactions, and unlocks the Pokedex, habitats, recipes and cooking
   lists. Villagers, photo ops and the map are not available yet.
-- Item and Pokédex names are built on the console from your own game files the
+- Item and Pokedex names are built on the console from your own game files the
   first time you open the editor.
 - **Safety checks:** each backup is checked when it is opened. Any part of the
   save that does not look as expected is switched off for that save.
