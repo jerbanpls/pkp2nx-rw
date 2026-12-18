@@ -211,6 +211,10 @@ void o2n_ipc_set_ro(O2nIpcFn serve, O2nIpcRunFn run, uint32_t timeout_ms);
    console's answer (game.ini language). NULL or "": the console's answer.
    The console's answer is logged once either way. */
 void o2n_ipc_set_language(const char *code);
+/* The console's own language code (settings: system_language), told to the
+   game when am's GetDesiredLanguage answer differs; NULL or "": am's answer
+   stands. o2n_ipc_set_language's code wins over it. */
+void o2n_ipc_set_system_language(const char *code);
 /* Rumble gain in percent (100 = as the game sends it; O2nGameInfo
    vibration_gain): hid 201 / 206 amplitudes are scaled before the send. */
 void o2n_ipc_set_vibration_gain(uint32_t percent);

@@ -190,6 +190,8 @@ class GameTab : public Page
         content->addView(section("Extras"));
         addBool("Status overlay", &cfg.overlay, "FPS, memory and log on screen");
         addBool("Video recording", &cfg.video_capture, "Hold Capture to record. Uses 96 MiB");
+        addBool("Console language", &cfg.system_language,
+                "Experimental: start the game in the console's language (Korean, Chinese)");
 
         content->addView(section("Experimental (off by default)"));
         {

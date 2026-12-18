@@ -322,7 +322,17 @@ static uint32_t local_event(bool signaled)
 }
 
 static char g_lang[8];
+static char g_sys_lang[8];
 static uint32_t g_lang_logged;
+
+void o2n_ipc_set_system_language(const char *code)
+{
+    o2n_memset(g_sys_lang, 0, sizeof(g_sys_lang));
+    for (size_t i = 0; code && code[i] && i < sizeof(g_sys_lang) - 1; i++) {
+        g_sys_lang[i] = code[i];
+    }
+    g_lang_logged = 0;
+}
 
 void o2n_ipc_set_language(const char *code)
 {
@@ -344,10 +354,12 @@ static void desired_language(uint8_t *p)
     }
     got[8] = 0;
     bool first = __atomic_exchange_n(&g_lang_logged, 1, __ATOMIC_RELAXED) == 0;
-    if (g_lang[0]) {
+    const char *tell = g_lang[0] ? g_lang : g_sys_lang;
+    bool sys = !g_lang[0] && g_sys_lang[0] && o2n_strcmp(got, g_sys_lang) != 0;
+    if (g_lang[0] || sys) {
         o2n_memset(p, 0, 8);
-        for (int i = 0; i < 7 && g_lang[i]; i++) {
-            p[i] = (uint8_t)g_lang[i];
+        for (int i = 0; i < 7 && tell[i]; i++) {
+            p[i] = (uint8_t)tell[i];
         }
     }
     if (first) {
@@ -355,6 +367,10 @@ static void desired_language(uint8_t *p)
             O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told "
                      "\"%s\" (game.ini language)",
                      got, g_lang);
+        } else if (sys) {
+            O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told "
+                     "the console's own language \"%s\" (system_language, experimental)",
+                     got, g_sys_lang);
         } else {
             O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"", got);
         }

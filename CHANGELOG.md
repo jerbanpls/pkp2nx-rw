@@ -11,7 +11,8 @@ name are not part of PKP2NX.
 
 You must own the game and supply your own dump. No game data is included.
 
-- **Experimental: every console language in the title** (on by default; profile line `all_languages = off` turns it off). A console set to Korean or Chinese now hands the game its own language instead of English. The game itself has no Portuguese text, so Portuguese consoles still get the game's own fallback. Needs a new NSP build and reinstall. From upstream Ounce2NX 0.1.6 (d42c9c4). Not yet tested on a console.
+- **Experimental: the game starts in the console's language** (on by default; settings line `system_language = off` turns it off). A console set to Korean or Chinese no longer starts the game in English. Comes with the console update: no title rebuild. The game itself has no Portuguese text, so Portuguese consoles still get the game's own fallback. Idea from upstream Ounce2NX 0.1.6 (d42c9c4), done in the runtime here. Not yet tested on a console.
+- **Experimental: every console language in the title** (on by default; profile line `all_languages = off` turns it off): the HOME menu lists the title's name in every language and the console's own answer matches. Only for titles built with this version; the runtime change above already covers players who do not rebuild. From upstream Ounce2NX 0.1.6 (d42c9c4). Not yet tested on a console.
 
 ## PKP1.1
 

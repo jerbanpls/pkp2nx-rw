@@ -250,6 +250,7 @@ The settings are saved per game in
 | `option` | `<name> on` or `<name> off` | one of the game's options |
 | `overlay` | `off`, `on` | a status strip at the bottom of the screen |
 | `video_capture` | `off`, `on` | allow video recording (sets 96 MiB aside) |
+| `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
 | `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log |
 | `diagnostics` | `off`, `on` | rendering dumps; slow, leave off to play |
 

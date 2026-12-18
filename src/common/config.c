@@ -66,6 +66,7 @@ void o2n_config_defaults(O2nConfig *cfg)
     cfg->retry_stop = O2N_RETRY_STOP_DEFAULT;
     cfg->overlay = false;
     cfg->video_capture = false;
+    cfg->system_language = true;
 }
 
 const uint32_t o2n_texture_sizes[O2N_TEXTURE_SIZE_COUNT] = {2048, 1024, 512, 256, 128};
@@ -675,6 +676,8 @@ bool o2n_config_load(O2nConfig *cfg, const char *path)
             cfg->overlay = i == 1;
         } else if (strcmp(key, "video_capture") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
             cfg->video_capture = i == 1;
+        } else if (strcmp(key, "system_language") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
+            cfg->system_language = i == 1;
         } else if (strcmp(key, "diagnostics") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
             cfg->diagnostics = i == 1;
         } else if (strcmp(key, "draw_timing") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
@@ -721,6 +724,7 @@ static bool config_write(FILE *f, const O2nConfig *cfg)
     }
     ok &= fprintf(f, "overlay = %s\n", k_onoff[cfg->overlay ? 1 : 0]) >= 0;
     ok &= fprintf(f, "video_capture = %s\n", k_onoff[cfg->video_capture ? 1 : 0]) >= 0;
+    ok &= fprintf(f, "system_language = %s\n", k_onoff[cfg->system_language ? 1 : 0]) >= 0;
     ok &= fprintf(f, "render = %ux%u\n", cfg->render_w, cfg->render_h) >= 0;
     ok &= fprintf(f, "upscaling = %s\n", cfg->upscaling[0] ? cfg->upscaling : "none") >= 0;
     ok &= fprintf(f, "dynamic = %s\n", k_onoff[cfg->dynamic ? 1 : 0]) >= 0;
