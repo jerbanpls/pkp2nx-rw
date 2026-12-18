@@ -310,14 +310,29 @@ static void test_other_versions()
     CHECK(!s.has_catalogue() && throws([&] { s.unlock_all(CatalogueType::Pokedex); }));
     CHECK(!s.has_photo_history() && throws([&] { s.photo_completed(1); }));
 
-    // 3.0.0: opens (size known); every field stays off until proven.
+    // 3.0.0: name, coins, bag and the obtained list are on; the rest stays off until proven.
     const Layout& v3 = L(0x02000258);
     std::vector<uint8_t> raw3(v3.data_size, 0);
+    std::memcpy(raw3.data() + v3.name, "Tess", 4);
+    put32(raw3.data() + v3.coins, 1200);
     auto f3 = make_file(FileKind::Common, v3.version, raw3);
     CommonSave t = CommonSave::open(f3.data(), f3.size(), none);
-    CHECK(throws([&] { t.player_name(); }) && throws([&] { t.item(0); }));
-    CHECK(throws([&] { t.life_coins(); }) && !t.has_coins() && !t.has_villagers());
+    CHECK(t.player_name() == "Tess" && t.life_coins() == 1200 && t.has_coins());
     CHECK(!t.edited());
+    t.item(119).set(9, 2);
+    t.set_life_coins(1300);
+    t.set_player_name("Robin");
+    {
+        std::vector<uint8_t> w = t.write();
+        CommonSave back = CommonSave::open(w.data(), w.size(), none);
+        CHECK(back.item(119).id() == 9 && back.item(119).count() == 2);
+        CHECK(back.life_coins() == 1300 && back.player_name() == "Robin");
+    }
+    // Paint stays read-only on 3.0.0.
+    CHECK(t.item(119).paint_count() == 0);
+    CHECK(!t.has_villagers() && !t.has_abilities() && !t.has_flags() && !t.has_catalogue() &&
+          !t.has_photo_history());
+    CHECK(throws([&] { t.learn_skill(1); }) && throws([&] { t.unlock_all(CatalogueType::Pokedex); }));
 
     // Unknown version, wrong size, unreadable name: refused.
     auto bad = make_file(FileKind::Common, 0x02000999, raw);

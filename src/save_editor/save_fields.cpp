@@ -82,8 +82,13 @@ const std::vector<Layout> kLayouts = {
     // 2.0.1: everything PokoHex edits.
     { 0x0200017D, "2.0.1", 0x470CED, 0x46E0E5, 0x46ECEA, 1050, 0x79824, 0x405047, 0x220F04, 0x46D080,
       0x467E5E, 0x426EFF, 0x4256FF, 0x3FCB4C, 0x3FEE74, 0x402ED9, true },
-    // 3.0.0: known size; no field until proven with the owner's backups.
-    { 0x02000258, "3.0.0", 0x47BAA5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false },
+    // 3.0.0: name, bag, Life Coins and the obtained list, checked against the owner's save
+    // (pair a) and PK-Recomp's 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
+    // from the end; the obtained list is the one place where every bag item is marked;
+    // the coins are the shown value, found once. Paint stays read-only. The rest stays off
+    // until its place is proven (abilities also need the function flags).
+    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0, 0, 0x477A35, 0, 0, 0, 0, 0,
+      0x40D22B, false },
 };
 }
 
