@@ -92,7 +92,7 @@ static const Layout& L(uint32_t v)
     return *l;
 }
 
-static std::vector<uint8_t> common_raw(const Layout& l, const std::string& name = "Koi")
+static std::vector<uint8_t> common_raw(const Layout& l, const std::string& name = "Tess")
 {
     std::vector<uint8_t> raw(l.data_size, 0);
     if (l.name) {
@@ -188,7 +188,7 @@ static void test_common_201()
     CHECK(s.life_coins() == 999999);
 
     // Name: every copy equal to the old one changes, the other is kept.
-    CHECK(s.player_name() == "Koi");
+    CHECK(s.player_name() == "Tess");
     CHECK(throws([&] { s.set_player_name(""); }));
     CHECK(throws([&] { s.set_player_name("   "); }));
     CHECK(throws([&] { s.set_player_name("a\nb"); }));
@@ -301,7 +301,7 @@ static void test_other_versions()
     auto file = make_file(FileKind::Common, old.version, raw);
     CommonSave s = CommonSave::open(file.data(), file.size(), none);
     CHECK(!s.has_coins() && throws([&] { s.life_coins(); }) && throws([&] { s.set_life_coins(1); }));
-    CHECK(s.player_name() == "Koi");
+    CHECK(s.player_name() == "Tess");
     s.item(3).set(404, 2);
     CHECK(s.item(3).count() == 2 && s.item(3).paint_count() == 0);
     CHECK(!s.has_villagers() && throws([&] { s.friendship(0); }));
