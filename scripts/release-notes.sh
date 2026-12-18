@@ -16,5 +16,5 @@ if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
 fi
 printf '%s\n\n' "$body" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
 echo
-echo "Files: the desktop app for Linux (AppImage) and for Windows x64 (zip; experimental, CI self-test only), and the prebuilt tools for each."
+echo "Files: the desktop app for Linux (AppImage), for Windows x64 (zip; experimental, CI self-test only) and for Mac with Apple silicon (zip; experimental, CI self-test only), and the prebuilt tools for each."
 echo "hacBrewPack (GPL-2.0) is built from the source in hacbrewpack-source-*.zip."
