@@ -41,9 +41,9 @@ maintained for Pokopia only; for other games, use upstream
 - **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
   Measured numbers: [Performance data](#performance-data).
-- **PC side:** Linux (tested), Windows through WSL2 (dependable), or native
-  Windows x64 (experimental: CI self-test only, not tested by a person). macOS
-  (Apple silicon) is pending CI completion.
+- **PC side:** Linux (tested), Windows through WSL2 (dependable), native
+  Windows x64 (experimental: CI self-test only, not tested by a person), or
+  macOS Apple silicon (experimental: CI self-test only, not tested by a person).
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
 
@@ -104,7 +104,8 @@ not photos of a console.
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
   file
 - Your console's keys (`prod.keys`)
-- A PC with Linux, or Windows (WSL2 or experimental native Windows x64)
+- A PC with Linux, Windows (WSL2 or experimental native Windows x64), or Mac
+  with Apple silicon (experimental)
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
 - ffmpeg, if you want to re-encode a game's movies
@@ -160,6 +161,26 @@ Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route
 2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
    unsigned app, click **More info** -> **Run anyway**.
 3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
+
+## macOS Apple silicon (experimental)
+
+> **Experimental:** built and checked by automated CI self-tests only, not
+> tested by a person. Requires an Apple silicon Mac (arm64) on macOS 13 or
+> newer.
+
+1. Download `PKP2NX-macos-arm64.zip` from [Releases](../../releases) and unzip
+   it (moves `PKP2NX.app` into `~/Downloads` or `/Applications`).
+2. Because the app uses ad-hoc signing only, clear macOS quarantine once in
+   Terminal before opening it the first time:
+
+   ```bash
+   xattr -cr ~/Downloads/PKP2NX.app
+   ```
+
+   *(If you moved `PKP2NX.app` to `/Applications`, run
+   `xattr -cr /Applications/PKP2NX.app` instead.)*
+3. Open `PKP2NX.app`. Use **FTP** or an **SD card folder** in **Console**
+   (macOS has no built-in MTP driver for USB copying).
 
 ## Building from source
 

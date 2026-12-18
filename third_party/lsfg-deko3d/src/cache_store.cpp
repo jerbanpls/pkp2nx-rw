@@ -9,8 +9,13 @@
 
 #include <lsfg/common/sha256.hpp>
 
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#else
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
@@ -68,7 +73,11 @@ void make_directories(const std::string_view directory) {
             continue;
         }
 
+#ifdef _WIN32
+        static_cast<void>(::_mkdir(path.c_str()));
+#else
         static_cast<void>(::mkdir(path.c_str(), 0777));
+#endif
         if (!end) {
             path.push_back('/');
         }
@@ -84,7 +93,11 @@ void make_directories(const std::string_view directory) {
     const std::size_t written = bytes.empty() ? 0 : std::fwrite(bytes.data(), 1, bytes.size(), file);
     const bool flushed = std::fflush(file) == 0;
     if (flushed) {
+#ifdef _WIN32
+        static_cast<void>(::_commit(::_fileno(file)));
+#else
         static_cast<void>(::fsync(::fileno(file)));
+#endif
     }
 
     const bool closed = std::fclose(file) == 0;

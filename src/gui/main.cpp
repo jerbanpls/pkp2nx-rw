@@ -44,11 +44,18 @@ int main(int argc, char* argv[])
             saveSettings();
         }
     }
-    // borealis reads ./resources/: the ones next to the executable.
+    // borealis reads ./resources/: next to the executable, or Contents/Resources in a macOS .app.
     std::string dir = appDir();
     if (!dir.empty()) {
         std::error_code ec;
-        std::filesystem::current_path(std::filesystem::u8path(dir), ec);
+        std::filesystem::path resDir = std::filesystem::u8path(dir);
+#ifdef __APPLE__
+        std::filesystem::path bundleRes = resDir.parent_path() / "Resources";
+        if (std::filesystem::is_directory(bundleRes / "resources", ec)) {
+            resDir = bundleRes;
+        }
+#endif
+        std::filesystem::current_path(resDir, ec);
     }
 
     brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_EN_US;

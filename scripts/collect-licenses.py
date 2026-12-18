@@ -12,10 +12,12 @@ usage: scripts/collect-licenses.py PART... --out DIR [--gui-build DIR] [--python
              the shader translator
   gui        the desktop app
   windows-mingw  the statically linked MinGW-w64 and GCC runtimes
-  bundled-sdl2   SDL2 built into the Windows desktop app
+  bundled-sdl2   SDL2 built into the Windows or macOS desktop app
   windows-switch-tools   the pinned Windows npdmtool and nacptool
   windows-mtp    the Windows USB transfer helper
-  windows-bundle   the portable bundle's Python (--python-dir DIR)
+  windows-bundle   the Windows portable bundle's Python (--python-dir DIR)
+  macos-switch-tools   the pinned macOS npdmtool and nacptool
+  macos-bundle   the macOS app bundle's Python (--python-dir DIR)
   appimage   what the AppImage adds: SDL2 built into the app (--gui-build:
              the app's build folder, for SDL2's Wayland code), Python and
              the AppImage runtime
@@ -187,6 +189,9 @@ PARTS = [
     ("Windows switch-tools", "git:external/switch-tools-src", "ISC",
      "https://github.com/switchbrew/switch-tools", ("windows-switch-tools",),
      {"switch-tools.txt": "external/switch-tools-src/COPYING"}, "Also carries cJSON in npdmtool."),
+    ("macOS switch-tools", "git:external/switch-tools-src", "ISC",
+     "https://github.com/switchbrew/switch-tools", ("macos-switch-tools",),
+     {"switch-tools.txt": "external/switch-tools-src/COPYING"}, "Also carries cJSON in npdmtool."),
     ("uam, with Mesa's code (Ounce2NX's build: tools/shaders/uam/o2n-uam.patch)", "git:external/uam-src",
      "Zlib (uam), MIT (Mesa)", "https://github.com/devkitPro/uam", ("tools",),
      {"uam.txt": "external/uam-src/LICENSE"}, ""),
@@ -242,7 +247,7 @@ PARTS = [
     ("pip", "Python's", "MIT, and the notices of its parts", "https://github.com/pypa/pip", ("appimage",),
      {}, "Its texts: " + PY_SITE + "pip-*.dist-info/licenses in the bundled Python."),
     ("lz4 for Python, with the LZ4 library", "4.4.5", "BSD-3-Clause (the module), BSD-2-Clause (LZ4)",
-     "https://github.com/python-lz4/python-lz4", ("appimage", "windows-bundle"),
+     "https://github.com/python-lz4/python-lz4", ("appimage", "windows-bundle", "macos-bundle"),
      {"lz4-library.txt": LIC + "lz4-library.txt"},
      "The module's notice is in the bundled Python's site-packages directory."),
     ("backports.zstd, with Zstandard", "1.8.1", "PSF-2.0, BSD-3-Clause (Zstandard)",
@@ -266,7 +271,8 @@ PARTS = [
 ]
 
 BUILDS = ("settings", "runtime", "tools", "gui", "appimage", "windows-mingw", "bundled-sdl2",
-          "windows-switch-tools", "windows-mtp", "windows-bundle")
+          "windows-switch-tools", "windows-mtp", "windows-bundle",
+          "macos-switch-tools", "macos-bundle")
 
 # The libraries the runtime links (app/build/game/pkp2nx-game.map): each one a
 # part above.
@@ -285,6 +291,7 @@ XLATE_OWN = {"o2n_xlate", "o2n_xlate.exe", "o2n_xlate.dll", "o2n_xlate.deps.json
              "MsgPack.dll", "Microsoft.IO.RecyclableMemoryStream.dll", "dotnet-LICENSE.txt",
              "dotnet-ThirdPartyNotices.txt"}
 XLATE_DOTNET_WINDOWS = {"clretwrc.dll", "mscorrc.dll", "msquic.dll"}
+XLATE_DOTNET_MACOS = {"libdbgshim.dylib", "libcoreclrtraceptprovider.dylib"}
 XLATE_DOTNET = re.compile(r"^(lib)?(System\.|Microsoft\.|mscorlib\.|netstandard\.|WindowsBase\.|"
                           r"coreclr\.|clrjit\.|clrgc|hostfxr\.|hostpolicy\.|mscordaccore|mscordbi\.|"
                           r"createdump)")
@@ -336,6 +343,7 @@ def check_xlate():
     unknown = []
     for _, _, names in os.walk(os.path.join(ROOT, "external", "xlate")):
         unknown += [n for n in names if n not in XLATE_OWN and n not in XLATE_DOTNET_WINDOWS
+                    and n not in XLATE_DOTNET_MACOS
                     and not XLATE_DOTNET.match(n) and n != ".o2n-stamp" and not n.endswith(".pdb")]
     if unknown:
         die("the shader translator carries %s, which this table does not list"
@@ -388,35 +396,61 @@ def wayland_notices(gui_build):
     return "\n".join(out)
 
 
+def _bundle_python_notices(label, site, outdir, stdlib_names, copy_root_license, extra_notes):
+    from pathlib import Path
+
+    pkg_notices = {"pip", "lz4", "backports_zstd"}
+    dst = Path(outdir) / "python"
+    dst.mkdir(parents=True, exist_ok=True)
+    if copy_root_license is not None:
+        shutil.copyfile(copy_root_license, dst / "LICENSE.cpython.txt")
+    else:
+        shutil.copyfile(os.path.join(ROOT, LIC, "python", "LICENSE.cpython.txt"),
+                        dst / "LICENSE.cpython.txt")
+    for name in stdlib_names:
+        filename = "LICENSE.%s.txt" % name
+        shutil.copyfile(os.path.join(ROOT, LIC, "python", filename), dst / filename)
+    for info in sorted(site.glob("*.dist-info")):
+        name = info.name.split("-", 1)[0].lower()
+        if name not in pkg_notices:
+            die("%s Python carries an unexpected package: %s" % (label, info.name))
+        texts = info / "licenses"
+        if not texts.is_dir():
+            die("%s Python is missing the notices for %s" % (label, info.name))
+        shutil.copytree(texts, dst / info.name, dirs_exist_ok=True)
+        pkg_notices.remove(name)
+    if pkg_notices:
+        die("%s Python is missing packages: %s" % (label, ", ".join(sorted(pkg_notices))))
+    return ["%s Python and its packages" % label,
+            "  python-build-standalone 20261026, CPython 3.12.16, PSF-2.0"] + extra_notes
+
+
 def windows_python_notices(python_dir, outdir):
     if not python_dir:
         die("the windows-bundle part needs --python-dir")
     from pathlib import Path
 
     root = Path(python_dir)
-    site = root / "Lib" / "site-packages"
-    pkg_notices = {"pip", "lz4", "backports_zstd"}
-    dst = Path(outdir) / "python"
-    dst.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(root / "LICENSE.txt", dst / "LICENSE.cpython.txt")
-    for name in ("bzip2", "expat", "libffi", "liblzma", "mpdecimal", "openssl-3", "sqlite", "zlib"):
-        filename = "LICENSE.%s.txt" % name
-        shutil.copyfile(os.path.join(ROOT, LIC, "python", filename), dst / filename)
-    for info in sorted(site.glob("*.dist-info")):
-        name = info.name.split("-", 1)[0].lower()
-        if name not in pkg_notices:
-            die("Windows Python carries an unexpected package: %s" % info.name)
-        texts = info / "licenses"
-        if not texts.is_dir():
-            die("Windows Python is missing the notices for %s" % info.name)
-        shutil.copytree(texts, dst / info.name, dirs_exist_ok=True)
-        pkg_notices.remove(name)
-    if pkg_notices:
-        die("Windows Python is missing packages: %s" % ", ".join(sorted(pkg_notices)))
-    return ["Windows Python and its packages",
-            "  python-build-standalone 20261026, CPython 3.12.16, PSF-2.0",
-            "  The CPython licence includes the Microsoft Distributable Code terms.",
-            "  See python/ for the library and pip, LZ4 and Zstandard notices.", ""]
+    return _bundle_python_notices(
+        "Windows", root / "Lib" / "site-packages", outdir,
+        ("bzip2", "expat", "libffi", "liblzma", "mpdecimal", "openssl-3", "sqlite", "zlib"),
+        root / "LICENSE.txt",
+        ["  The CPython licence includes the Microsoft Distributable Code terms.",
+         "  See python/ for the library and pip, LZ4 and Zstandard notices.", ""])
+
+
+def macos_python_notices(python_dir, outdir):
+    if not python_dir:
+        die("the macos-bundle part needs --python-dir")
+    from pathlib import Path
+
+    root = Path(python_dir)
+    return _bundle_python_notices(
+        "macOS", root / "lib" / "python3.12" / "site-packages", outdir,
+        ("bzip2", "expat", "libedit", "libffi", "liblzma", "mpdecimal", "ncurses",
+         "openssl-3", "sqlite", "zlib"),
+        None,
+        ["  See python/ for the library and pip, LZ4 and Zstandard notices.", ""])
 
 
 def collect(builds, outdir, gui_build, python_dir=None):
@@ -424,7 +458,8 @@ def collect(builds, outdir, gui_build, python_dir=None):
     if "tools" in builds:
         check_xlate()
     parts = [p for p in PARTS if set(p[4]) & set(builds)
-             and not ("windows-switch-tools" in builds and p[1] == "pacman:switch-tools")]
+             and not (("windows-switch-tools" in builds or "macos-switch-tools" in builds)
+                      and p[1] == "pacman:switch-tools")]
     os.makedirs(outdir, exist_ok=True)
     index = ["The licences of what this build of PKP2NX / Ounce2NX contains (" + ", ".join(builds) + ").",
              "Each text named here is in this folder.", ""]
@@ -454,6 +489,8 @@ def collect(builds, outdir, gui_build, python_dir=None):
         index.append("")
     if "windows-bundle" in builds:
         index.extend(windows_python_notices(python_dir, outdir))
+    if "macos-bundle" in builds:
+        index.extend(macos_python_notices(python_dir, outdir))
     with open(os.path.join(outdir, "README.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(index))
 

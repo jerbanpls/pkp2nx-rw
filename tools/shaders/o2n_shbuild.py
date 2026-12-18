@@ -1147,7 +1147,7 @@ def compile_memory(size):
 
 
 def free_memory():
-    """Available bytes, or 0 when unknown."""
+    """Available bytes, or total physical memory on macOS, or 0 when unknown."""
     try:
         with open("/proc/meminfo") as f:
             for line in f:
@@ -1155,6 +1155,13 @@ def free_memory():
                     return int(line.split()[1]) * 1024
     except OSError:
         pass
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True)
+            if r.returncode == 0:
+                return int(r.stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes

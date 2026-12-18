@@ -58,9 +58,17 @@ You must own the game and supply your own dump. No game data is included.
   serial numbers. No upload destination is provided by default.
 - **Skip building time (Y-Y)** is now off by default in the in-game Mods
   tab. This shortcut is buggy and can cause crashes.
+- **Game size:** each game's page in Settings shows how much space its files
+  take on the SD card, and the desktop app shows the size after copying. The
+  HOME menu still shows only the small launcher title.
+- **Save Inspector (experimental, read-only):** a game's page in Settings
+  reads the newest JKSV backup in `sdmc:/JKSV/Pokopia` and shows its game
+  version and Life Coins (marked unverified on game 3.0.0). It never changes
+  or sends a save.
 
 ### Fixed
 
+- **Skip building time on Pokopia 3.0.0** could crash the game when used.
 - **Movie re-encoding with FFmpeg older than 5.1:** it stopped with
   "Unrecognized option 'fps_mode'" (for example Ubuntu 22.04's FFmpeg 4.4).
   The movie tool now asks FFmpeg which name it knows and uses `-vsync` on

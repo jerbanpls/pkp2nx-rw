@@ -31,7 +31,7 @@ real Switch 1 hardware. Both test consoles ran this same set.
 | **Overclocking (optional)** | **Horizon OC 2.6.2** (`hoc.kip`) | Optional, not required to boot; helps hold 30 fps smoothly in demanding titles like Pokopia `3.0.0` |
 | **NSP Installer** | DBI (or any title installer) | Used to install the built `.nsp` on your Switch |
 | **File Transfer** | `sys-ftpd-light` (Wi-Fi FTP), USB, or SD card reader | Wi-Fi FTP lets the PKP2NX desktop app copy files straight to your SD card |
-| **PC Operating System** | Linux, Windows (WSL2 Ubuntu), or native Windows x64 (experimental) | Builds the `.nsp` and translates GPU shaders on your PC |
+| **PC Operating System** | Linux, Windows (WSL2 Ubuntu), native Windows x64 (experimental), or macOS Apple silicon (experimental) | Builds the `.nsp` and translates GPU shaders on your PC |
 
 ---
 
@@ -79,14 +79,17 @@ and can cause boot crashes if they are outdated.
 1. **Start the PKP2NX Desktop App** (`PKP2NX-x86_64.AppImage` on Linux/WSL2,
    `bin\pkp2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on native Windows
    [experimental: CI self-test only, extracted to an ASCII path like
-   `C:\PKP2NX`], or `build/gui/pkp2nx-gui` built from source).
+   `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on Apple silicon Mac
+   [experimental: CI self-test only; run `xattr -cr ~/Downloads/PKP2NX.app` in
+   Terminal first], or `build/gui/pkp2nx-gui` built from source).
 2. **Open the `Setup` tab (top bar):**
    - Pick your `prod.keys` file (or place it at `~/.switch/prod.keys`).
    - Wait until the checklist badges under **Build a game's title** and
      **Build shader packs** say **Ready**.
 3. **Open the `Console` tab (top bar):**
    - Pick how to reach your Switch: **FTP** (start your FTP app on Switch and
-     enter its IP + port, usually `5000`), **USB**, or **SD Card Folder**.
+     enter its IP + port, usually `5000`), **USB** (Linux and Windows; macOS
+     uses FTP or an SD Card Folder), or **SD Card Folder**.
    - Click **Test connection** to confirm your PC sees the Switch.
    - Click **Upload settings app** so `PKP2NX` (`PKP2NX.nro`) is placed at
      `/switch/ounce2nx/PKP2NX.nro` on your SD card.

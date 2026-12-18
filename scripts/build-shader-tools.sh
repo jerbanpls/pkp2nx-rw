@@ -56,12 +56,23 @@ need() {
 }
 
 mkdir -p "$ROOT/external/bin"
+if [ "$(uname -s)" = Darwin ]; then
+    export MACOSX_DEPLOYMENT_TARGET=13.0
+fi
+
+if command -v sha256sum >/dev/null 2>&1; then
+    SHA256=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+    SHA256=(shasum -a 256)
+else
+    fail "sha256sum or shasum is required"
+fi
 
 # A hash of the files a part is built from, with the same format on every host.
 stamp_of() {
     { echo "$UAM_COMMIT"; find "$@" -type f -not -path '*/bin/*' -not -path '*/obj/*' \
-          -not -name '*.pyc' -print0 | sort -z | xargs -0 sha256sum -b | sed 's/ \*/  /'; } |
-        sha256sum | cut -c1-16
+          -not -name '*.pyc' -print0 | sort -z | xargs -0 "${SHA256[@]}" | sed "s|$ROOT/||; s/ \*/  /"; } |
+        "${SHA256[@]}" | cut -c1-16
 }
 stale() { # <output> <stamp file> <stamp>
     [ "$FORCE" = 1 ] || [ ! -e "$1" ] || [ "$(cat "$2" 2>/dev/null)" != "$3" ]
@@ -95,7 +106,7 @@ if stale "$UAM_BIN" "$UAM_BIN.stamp" "$UAM_STAMP"; then
             link_options=(-Dc_link_args=-static -Dcpp_link_args=-static)
         fi
         # meson writes its errors to stdout: shown only when it fails.
-        if ! out="$(meson setup --buildtype=release "${link_options[@]}" \
+        if ! out="$(meson setup --buildtype=release ${link_options[@]+"${link_options[@]}"} \
                     "$UAM_SRC/$UAM_BUILD" "$UAM_SRC" 2>&1)"; then
             echo "$out" >&2
             fail "meson could not set up uam's build"
@@ -119,7 +130,11 @@ print(file_hash([sys.argv[2]]))' "$ROOT/tools/shaders" "$UAM_BIN") $(cat "$UAM_B
     fi
     # Renamed into place: a running compile keeps the old file.
     cp "$UAM_SRC/$UAM_BUILD/uam$EXE" "$UAM_BIN.tmp"
+    chmod +x "$UAM_BIN.tmp"
     mv -f "$UAM_BIN.tmp" "$UAM_BIN"
+    if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
+        codesign --force --sign - "$UAM_BIN"
+    fi
     echo "$UAM_STAMP" > "$UAM_BIN.stamp"
     echo "shader-tools: built $UAM_BIN"
 else
@@ -132,14 +147,18 @@ XLATE_SC="${O2N_XLATE_SELF_CONTAINED:-0}"
 XLATE_STAMP="$(stamp_of tools/shaders/xlate third_party/ryujinx-shader)-sc$XLATE_SC"
 publish_options=()
 if [ -n "$EXE" ] || [ "$XLATE_SC" = 1 ]; then
-    case "$EXE:$(uname -m)" in
-        .exe:x86_64) rid=win-x64 ;;
-        :x86_64) rid=linux-x64 ;;
-        :aarch64) rid=linux-arm64 ;;
+    case "$(uname -s):$EXE:$(uname -m)" in
+        *:.exe:x86_64) rid=win-x64 ;;
+        Linux::x86_64) rid=linux-x64 ;;
+        Linux::aarch64) rid=linux-arm64 ;;
+        Darwin::arm64) rid=osx-arm64 ;;
+        Darwin::x86_64) rid=osx-x64 ;;
         *) fail "no .NET runtime for $(uname -s) $(uname -m)" ;;
     esac
     publish_options=(-r "$rid")
-    [ -z "$EXE" ] || XLATE_STAMP="$XLATE_STAMP-$rid"
+    if [ -n "$EXE" ] || [ "$(uname -s)" = Darwin ]; then
+        XLATE_STAMP="$XLATE_STAMP-$rid"
+    fi
 fi
 if [ "$XLATE_SC" = 1 ]; then
     # No ICU on the user's system needed: the translator formats no text by culture.
@@ -154,13 +173,13 @@ if stale "$XLATE_OUT/o2n_xlate.dll" "$XLATE_OUT/.o2n-stamp" "$XLATE_STAMP"; then
     # Without the commit in the assembly's version: the same translator from
     # the same source at every commit (packs translate again for another).
     dotnet publish "$ROOT/tools/shaders/xlate/o2n_xlate.csproj" -c Release --nologo \
-        -o "$XLATE_OUT" --artifacts-path "$ROOT/external/xlate-build" "${publish_options[@]}" \
+        -o "$XLATE_OUT" --artifacts-path "$ROOT/external/xlate-build" ${publish_options[@]+"${publish_options[@]}"} \
         -nodeReuse:false -p:UseSharedCompilation=false \
         -p:IncludeSourceRevisionInInformationalVersion=false
     if [ "$XLATE_SC" = 1 ]; then
-        dn="$(dirname "$(readlink -f "$(command -v dotnet)")")"
+        dn="$(dirname "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$(command -v dotnet)")")"
         notice_dirs=("$XLATE_OUT" "$dn")
-        if [ -z "$EXE" ]; then
+        if [ "$(uname -s)" = Linux ]; then
             # .NET runs without the LTTng trace provider, which links liblttng-ust.
             rm -f "$XLATE_OUT/libcoreclrtraceptprovider.so"
             notice_dirs+=(/usr/share/licenses/dotnet-runtime)
@@ -174,6 +193,24 @@ if stale "$XLATE_OUT/o2n_xlate.dll" "$XLATE_OUT/.o2n-stamp" "$XLATE_STAMP"; then
             [ -n "$src" ] || fail "no $f of the .NET runtime: its licence goes with it"
             cp "$src" "$XLATE_OUT/licenses/dotnet-$f"
         done
+        if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
+            ent="$(mktemp "${TMPDIR:-/tmp}/o2n-jit.XXXXXX.plist")"
+            cat > "$ent" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+</dict>
+</plist>
+PLIST
+            find "$XLATE_OUT" -type f -name '*.dylib' -exec codesign --force --sign - {} +
+            codesign --force --sign - --entitlements "$ent" "$XLATE_OUT/o2n_xlate"
+            rm -f "$ent"
+        fi
     fi
     echo "$XLATE_STAMP" > "$XLATE_OUT/.o2n-stamp"
     echo "shader-tools: built $XLATE_OUT/o2n_xlate.dll"

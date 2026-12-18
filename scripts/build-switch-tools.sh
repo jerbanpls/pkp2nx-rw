@@ -9,11 +9,27 @@ URL=https://github.com/switchbrew/switch-tools
 COMMIT=22756068dd0ed6ff9734c59cb4f99ebd3f62555b
 SRC="$ROOT/external/switch-tools-src"
 BIN="$ROOT/external/bin"
+EXE=""
+flags=(-std=gnu11 -O2)
 
-if [[ "${MSYSTEM:-}" != UCRT64 || "$(gcc -dumpmachine)" != x86_64-w64-mingw32 ]]; then
-    echo "build-switch-tools: run in MSYS2 UCRT64 with its GCC installed" >&2
-    exit 1
-fi
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        if [[ "${MSYSTEM:-}" != UCRT64 || "$(gcc -dumpmachine)" != x86_64-w64-mingw32 ]]; then
+            echo "build-switch-tools: run in MSYS2 UCRT64 with its GCC installed" >&2
+            exit 1
+        fi
+        EXE=.exe
+        cc=gcc
+        flags+=(-static -s -Wl,--no-insert-timestamp)
+        ;;
+    Darwin)
+        cc=cc
+        flags+=(-arch arm64 -mmacosx-version-min=13.0)
+        ;;
+    *)
+        cc="${CC:-cc}"
+        ;;
+esac
 
 mkdir -p "$BIN"
 if [ ! -d "$SRC/.git" ]; then
@@ -27,12 +43,15 @@ git -C "$SRC" checkout --quiet --force --detach "$COMMIT"
 export SOURCE_DATE_EPOCH="$(git -C "$SRC" show -s --format=%ct "$COMMIT")"
 
 work="$(mktemp -d "$BIN/.switch-tools.XXXXXX")"
-trap 'rm -f "$work/npdmtool.exe" "$work/nacptool.exe"; rmdir "$work"' EXIT
-flags=(-std=gnu11 -O2 -static -s -Wl,--no-insert-timestamp)
-gcc "${flags[@]}" "$SRC/src/npdmtool.c" "$SRC/src/cJSON.c" -o "$work/npdmtool.exe"
-gcc "${flags[@]}" "$SRC/src/nacptool.c" -o "$work/nacptool.exe"
+trap 'rm -f "$work/npdmtool$EXE" "$work/nacptool$EXE"; rmdir "$work"' EXIT
+"$cc" "${flags[@]}" "$SRC/src/npdmtool.c" "$SRC/src/cJSON.c" -o "$work/npdmtool$EXE"
+"$cc" "${flags[@]}" "$SRC/src/nacptool.c" -o "$work/nacptool$EXE"
 for tool in npdmtool nacptool; do
-    mv -f "$work/$tool.exe" "$BIN/$tool.exe"
-    printf '%s\n' "$COMMIT" > "$BIN/$tool.exe.commit"
-    echo "build-switch-tools: built $BIN/$tool.exe (${COMMIT:0:12})"
+    mv -f "$work/$tool$EXE" "$BIN/$tool$EXE"
+    chmod +x "$BIN/$tool$EXE"
+    if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
+        codesign --force --sign - "$BIN/$tool$EXE"
+    fi
+    printf '%s\n' "$COMMIT" > "$BIN/$tool$EXE.commit"
+    echo "build-switch-tools: built $BIN/$tool$EXE (${COMMIT:0:12})"
 done

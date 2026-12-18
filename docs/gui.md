@@ -2,8 +2,9 @@
 
 The desktop app takes a game from your dump to a title on the console and
 copies everything to the SD card. It runs on Linux (tested), on Windows in
-WSL2 (dependable), and natively on Windows x64 (experimental: CI self-test
-only, not tested by a person).
+WSL2 (dependable), natively on Windows x64 (experimental: CI self-test only,
+not tested by a person), and on Apple silicon macOS (experimental: CI
+self-test only, not tested by a person).
 
 ## AppImage
 

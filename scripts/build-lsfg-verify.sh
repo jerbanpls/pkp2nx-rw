@@ -8,5 +8,5 @@ flags=()
 case "$(uname -s)" in
     MSYS*|MINGW*) flags=(-static) ;;
 esac
-"${CXX:-c++}" -std=c++20 -O2 "${flags[@]}" -I"$lib/include" tools/lsfg/verify.cpp \
+"${CXX:-c++}" -std=c++20 -O2 ${flags[@]+"${flags[@]}"} -I"$lib/include" tools/lsfg/verify.cpp \
     "$lib"/src/{cache_format,cache_store,dksh,image_graph,sha256,shader_set,pe_resources,spirv_module}.cpp -o external/bin/o2n-lsfg-verify
