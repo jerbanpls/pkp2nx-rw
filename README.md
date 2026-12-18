@@ -163,6 +163,7 @@ in [docs/usage.md](docs/usage.md).
 - [docs/setup-guide.md](docs/setup-guide.md): step-by-step beginner guide, tested CFW stack, and what is/isn't needed
 - [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/gui.md](docs/gui.md): the desktop app
+- [docs/settings.md](docs/settings.md): what each setting in the PKP2NX app does and does not do, and recommended clocks
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles

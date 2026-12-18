@@ -29,15 +29,18 @@ keys; this release contains no game data.
   overclock used, in the README and [docs/performance.md](../../blob/main/docs/performance.md).
   `scripts/perf-summary.py` and `scripts/perf-charts.py` make the same tables
   and charts from your own logs.
-- **Testing switches (off by default):** a new **Testing (not yet tested on a
-  console)** section in the settings app, with two switches. Turn one off if
-  loading breaks. Both ran on a Switch Lite for a play session without a crash
-  or visible problem; no speed gain has been measured yet, so leave them off
-  unless you want to help test.
+- **Experimental switches (off by default):** an **Experimental** section in
+  the settings app with two switches. Both ran on a Switch Lite for a play
+  session without a crash or visible problem; no speed gain has been measured
+  yet, so leave them off unless you want to help test. Turn one off if loading
+  breaks.
   - **Read ahead** serves small file reads of the game from a 256 KiB window
     while loading (from P4rfa1t/Ounce2NX, MIT).
   - **Prepare small GPU pools early** maps small GPU memory pools ahead of
     time (from P4rfa1t/Ounce2NX, MIT).
+- **Settings guide:** [docs/settings.md](../../blob/main/docs/settings.md) says what
+  each setting does and does not do, and lists recommended clocks (the setup
+  behind the performance data; not compared with others).
 
 ### Fixed
 
@@ -47,6 +50,9 @@ keys; this release contains no game data.
 
 ### Changed
 
+- **Settings app:** rows are regrouped (Graphics, Memory and CPU, Game options,
+  Events, Extras, Experimental, Troubleshooting); each note says what a setting
+  does and does not do; the System tab has a Recommended clocks card.
 - **Building from source:** the build docs now follow what the release
   workflow runs: one line of packages to install, Ounce2NX's uam built before
   the runtime, the release build order, and troubleshooting for a runtime built
