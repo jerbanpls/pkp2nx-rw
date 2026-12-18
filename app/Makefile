@@ -310,6 +310,19 @@ $(patsubst %.glsl,%.dksh,$(notdir $(wildcard $(TOPDIR)/../src/runtime/shaders/be
 .PRECIOUS: %tm_fsh.glsl
 %tm_fsh.glsl: %_fsh.glsl
 	@{ head -n 1 $<; echo '#define O2N_TM'; tail -n +2 $<; } > $@
+# Shaders whose uam output is not the same at every build: uam's register
+# choice follows heap addresses, so selftest_fsh.glsl comes out in one of
+# two forms (one byte apart, about half the time each). The form checked on
+# the console is kept in shaders/pinned/ with the hash of the source it was
+# made from; a changed source stops the build until it is pinned again
+# (scripts/pin-shaders.sh). Rebuilds of a release then match byte for byte.
+PINNED      := $(TOPDIR)/../src/runtime/shaders/pinned
+PINNED_DKSH := $(patsubst %.glsl.sha256,%.dksh,$(notdir $(wildcard $(PINNED)/*.glsl.sha256)))
+$(PINNED_DKSH): %.dksh: %.glsl $(PINNED)/%.dksh $(PINNED)/%.glsl.sha256
+	@echo $(notdir $<) "(pinned)"
+	@test "$$(sha256sum $< | cut -d' ' -f1)" = "$$(cat $(PINNED)/$*.glsl.sha256)" || \
+	  { echo "$(notdir $<) changed since its pinned build: run scripts/pin-shaders.sh $*" >&2; exit 1; }
+	@cp $(PINNED)/$*.dksh $@
 %_vsh.dksh: %_vsh.glsl
 	@echo $(notdir $<)
 	@$(UAM) -s vert -o $@ $<
