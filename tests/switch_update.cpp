@@ -218,6 +218,30 @@ int main(int argc, char **argv) {
   string fixedUrl = "https://github.com/" + string(updateRepo) + "/releases/download/vPKP1.0.1/";
   assert(pinnedRelease(fixedUrl, "PKP1.1") == fixedUrl);
   assert(pinnedRelease("https://127.0.0.1:8443/", "PKP1.1") == "https://127.0.0.1:8443/");
+  // Test builds: the manifest comes from the fixed "testing" pre-release, the payload from its own tag.
+  string rel = "https://github.com/" + string(updateRepo) + "/releases/";
+  assert(feedBase(rel, false) == repoUrl);
+  assert(feedBase(rel, true) == rel + "download/testing/");
+  assert(pinnedRelease(feedBase(rel, true), "PKP1.2-pre2") == rel + "download/vPKP1.2-pre2/");
+  {
+    string chdir = string(argv[2]) + "/channel";
+    fs::create_directories(chdir);
+    Paths cp{chdir, chdir + "/exefs", 1};
+    fs::remove(chdir + "/update-channel.ini");
+    assert(!testingChannel(cp));
+    setTestingChannel(cp, true);
+    assert(testingChannel(cp));
+    setTestingChannel(cp, true);
+    assert(testingChannel(cp));
+    setTestingChannel(cp, false);
+    assert(!testingChannel(cp) && !fs::exists(chdir + "/update-channel.ini"));
+    setTestingChannel(cp, false); // already off
+    { FILE *f = fopen((chdir + "/update-channel.ini").c_str(), "wb"); fputs("channel=release\n", f); fclose(f); }
+    assert(!testingChannel(cp));
+    { FILE *f = fopen((chdir + "/update-channel.ini").c_str(), "wb"); fputs("channel=testing\r\n", f); fclose(f); }
+    assert(testingChannel(cp));
+    std::cout << "UPDATE_CHANNEL_PASS" << std::endl;
+  }
   std::cout << "Numeric addresses, cancellation and deadlines OK" << std::endl;
   string dir = argv[2];
   assert(fs::exists(dir + "/mini"));

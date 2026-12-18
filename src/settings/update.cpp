@@ -430,10 +430,51 @@ Release check(const Paths &p, const Source &src) {
 // payload from the release the signed manifest names, never from whatever
 // "latest" points at by then.
 string pinnedRelease(const string &base, const string &version) {
-  auto i = base.find("/latest/download/");
-  if (i == string::npos)
-    return base;
-  return base.substr(0, i) + "/download/v" + version + "/";
+  for (const char *feed : {"/latest/download/", "/download/testing/"}) {
+    auto i = base.find(feed);
+    if (i != string::npos)
+      return base.substr(0, i) + "/download/v" + version + "/";
+  }
+  return base;
+}
+
+// The test-build channel lives in its own file: the update.ini reader of
+// older settings apps turns updates off on any line it does not know.
+static string channelFile(const Paths &p) { return p.root + "/update-channel.ini"; }
+
+bool testingChannel(const Paths &p) {
+  FILE *f = fopen(channelFile(p).c_str(), "rb");
+  if (!f)
+    return false;
+  char buf[64] = {};
+  size_t n = fread(buf, 1, sizeof buf - 1, f);
+  fclose(f);
+  string s(buf, n);
+  while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
+    s.pop_back();
+  return s == "channel=testing";
+}
+
+void setTestingChannel(const Paths &p, bool on) {
+  string path = channelFile(p);
+  if (!on) {
+    require(remove(path.c_str()) == 0 || errno == ENOENT,
+            "Cannot save the test build setting.");
+    return;
+  }
+  string tmp = path + ".tmp";
+  FILE *f = fopen(tmp.c_str(), "wb");
+  require(f, "Cannot save the test build setting.");
+  bool ok = fputs("channel=testing\n", f) >= 0;
+  ok = fclose(f) == 0 && ok;
+  remove(path.c_str());
+  require(ok && rename(tmp.c_str(), path.c_str()) == 0, "Cannot save the test build setting.");
+}
+
+// Where the signed manifest is read: the newest full release, or the fixed
+// "testing" pre-release that holds the newest test build's manifest.
+string feedBase(const string &releasesPrefix, bool testing) {
+  return releasesPrefix + (testing ? "download/testing/" : "latest/download/");
 }
 
 static string retained(const Paths &, int);

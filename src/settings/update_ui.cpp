@@ -13,6 +13,7 @@
 
 extern "C" {
 #include "o2n/dump.h"
+#include "o2n/version.h"
 }
 
 // Borealis also releases the default mount in userAppExit. Never unmount
@@ -42,6 +43,7 @@ string error;
 Release offer;
 Source server;
 bool installing = false, sending = false;
+bool offerTesting = false; // the feed of the last check
 string reportId;
 bool exitInstall = false, exitUndo = false;
 brls::Box *progressBox = nullptr;
@@ -73,7 +75,7 @@ Source source() {
   if (!c.url[0]) {
     require(updateProdReady && !string(updateRepo).empty(),
             "This build has no release key.");
-    return {relPrefix + "latest/download/", ""};
+    return {feedBase(relPrefix, testingChannel(paths)), ""};
   }
   string url = c.url;
   require(url.rfind("https://", 0) == 0 && url.find('/', 8) != string::npos,
@@ -101,6 +103,8 @@ void begin(bool install) {
     require(!install || (src.base == server.base && src.ca == server.ca),
             "Check again after changing servers.");
     server = src;
+    if (!install)
+      offerTesting = src.base == feedBase("https://github.com/" + string(updateRepo) + "/releases/", true);
     installing = install;
     cancelled = false;
     done = false;
@@ -210,6 +214,32 @@ brls::Box *controls() {
     }
     state->setText(c.enabled ? "Enabled. Checks are manual."
                              : "Off. No automatic connections.");
+  });
+  auto channel = note(testingChannel(paths) ? "Test builds: on. Checks offer the newest test build."
+                                            : "Test builds: off. Checks offer the full release.",
+                      16);
+  channel->setMarginTop(10);
+  box->addView(channel);
+  addBtn("Test builds on / off", ButtonKind::Plain, [channel] {
+    if (busy())
+      return;
+    bool on = !testingChannel(paths);
+    string text = on
+        ? "Test builds are early versions for testers. They can have bugs, and a "
+          "test build can change or break save editing or games. They are signed "
+          "like full releases. Turn test builds on?"
+        : "Turn test builds off? The next check offers the full release. "
+          "Installing it replaces the test build you have.";
+    confirm(text, on ? "Turn on" : "Turn off", [channel, on] {
+      try {
+        setTestingChannel(paths, on);
+      } catch (const std::exception &e) {
+        alert("Updates", e.what());
+        return;
+      }
+      channel->setText(on ? "Test builds: on. Checks offer the newest test build."
+                          : "Test builds: off. Checks offer the full release.");
+    });
   });
   addBtn("Check for update", ButtonKind::Primary, [] { begin(false); });
   addBtn("Cancel download", ButtonKind::Plain, [] {
@@ -367,7 +397,9 @@ void tick() {
   } else if (offer.pc)
     alert("PC needed", offer.reason);
   else
-    confirm(offer.version + "\n" + offer.notes + "\n" +
+    confirm(string(offerTesting ? "Test build " : "Full release ") + offer.version +
+                (!offerTesting && string(O2N_VERSION).find("-pre") != string::npos ? " (replaces your test build)" : "") +
+                "\n" + offer.notes + "\n" +
                 std::to_string((offer.app.size + offer.runtime.size + 1023) /
                                1024) +
                 " KiB. Download?",

@@ -44,6 +44,9 @@ string testHost(const Source &, uint16_t port = 8443);
 string postLogs(const Source &, const string &token, const string &body);
 void parseUrl(const Source &, string &host, uint16_t &port, string &basePath);
 string pinnedRelease(const string &base, const string &version);
+bool testingChannel(const Paths &);
+void setTestingChannel(const Paths &, bool on);
+string feedBase(const string &releasesPrefix, bool testing);
 void waitNetwork(const Source &, const string &, const std::function<bool()> &);
 void get(const Source &, const string &asset, size_t limit, const Sink &);
 string response(const std::function<string()> &read, size_t limit,
