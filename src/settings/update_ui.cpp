@@ -41,6 +41,9 @@ Release offer;
 Source server;
 bool installing = false;
 bool exitInstall = false, exitUndo = false;
+brls::Box *progressBox = nullptr;
+brls::Box *progressFill = nullptr;
+brls::Label *progressText = nullptr;
 bool busy() { return worker.joinable() || exitInstall || exitUndo; }
 
 string first(const string &path, long offset, size_t n) {
@@ -86,7 +89,15 @@ void begin(bool install) {
     installing = install;
     cancelled = false;
     done = false;
+    progressBytes = 0;
+    progressTotal = 0;
     error.clear();
+    if (progressBox && progressFill && progressText) {
+      progressFill->setWidthPercentage(0);
+      progressText->setText(install ? "Downloading update..."
+                                    : "Checking for updates...");
+      progressBox->setVisibility(brls::Visibility::VISIBLE);
+    }
     worker = std::thread([] {
       try {
         if (installing)
@@ -167,7 +178,13 @@ brls::Box *controls() {
                                      : "Off. No automatic connections.",
                     17);
   box->addView(state);
-  box->addView(button("Turn updates on / off", ButtonKind::Plain, [state] {
+  auto addBtn = [&](const std::string &label, ButtonKind kind,
+                    std::function<void()> fn) {
+    auto b = button(label, kind, std::move(fn));
+    b->setMarginTop(10);
+    box->addView(b);
+  };
+  addBtn("Turn updates on / off", ButtonKind::Plain, [state] {
     if (busy())
       return;
     auto c = config();
@@ -178,19 +195,41 @@ brls::Box *controls() {
     }
     state->setText(c.enabled ? "Enabled. Checks are manual."
                              : "Off. No automatic connections.");
-  }));
-  box->addView(
-      button("Check for update", ButtonKind::Primary, [] { begin(false); }));
-  box->addView(button("Cancel download", ButtonKind::Plain, [] {
+  });
+  addBtn("Check for update", ButtonKind::Primary, [] { begin(false); });
+  addBtn("Cancel download", ButtonKind::Plain, [] {
     if (worker.joinable())
       cancelled = true;
-  }));
+  });
+  progressBox = column();
+  progressBox->setMarginTop(12);
+  progressBox->setMarginBottom(4);
+  progressText = note("", 16);
+  progressBox->addView(progressText);
+  auto track = column();
+  track->setHeight(8);
+  track->setCornerRadius(4);
+  track->setBackgroundColor(color::raised());
+  track->setMarginTop(6);
+  progressFill = column();
+  progressFill->setHeight(8);
+  progressFill->setCornerRadius(4);
+  progressFill->setBackgroundColor(color::accent());
+  progressFill->setWidthPercentage(0);
+  track->addView(progressFill);
+  progressBox->addView(track);
+  progressBox->setVisibility(brls::Visibility::GONE);
+  box->addView(progressBox);
   try {
-    box->addView(note(status(paths), 17));
+    auto st = note(status(paths), 17);
+    st->setMarginTop(10);
+    box->addView(st);
   } catch (const std::exception &e) {
-    box->addView(note(e.what(), 17));
+    auto st = note(e.what(), 17);
+    st->setMarginTop(10);
+    box->addView(st);
   }
-  box->addView(button("Undo last update", ButtonKind::Danger, [] {
+  addBtn("Undo last update", ButtonKind::Danger, [] {
     if (busy())
       return;
     confirm(
@@ -209,13 +248,30 @@ brls::Box *controls() {
           }
         },
         true);
-  }));
+  });
   return box;
 }
 
 void tick() {
+  if (worker.joinable() && !done && progressBox && progressFill && progressText) {
+    size_t got = progressBytes.load();
+    size_t total = progressTotal.load();
+    if (installing && total > 0) {
+      size_t pct = got >= total ? 100 : (got * 100) / total;
+      progressFill->setWidthPercentage(static_cast<float>(pct));
+      if (got >= total) {
+        progressText->setText("Verifying signed files...");
+      } else {
+        progressText->setText("Downloading... " + std::to_string(pct) + "% (" +
+                              std::to_string(got / 1024) + " / " +
+                              std::to_string((total + 1023) / 1024) + " KiB)");
+      }
+    }
+  }
   if (!worker.joinable() || !done)
     return;
+  if (progressBox)
+    progressBox->setVisibility(brls::Visibility::GONE);
   worker.join();
   if (cancelled) {
     toast("Cancelled.");
@@ -246,6 +302,9 @@ void tick() {
 }
 
 void shutdown() {
+  progressBox = nullptr;
+  progressFill = nullptr;
+  progressText = nullptr;
   cancelled = true;
   if (worker.joinable())
     worker.join();

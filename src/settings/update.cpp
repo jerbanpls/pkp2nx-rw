@@ -14,6 +14,7 @@ extern "C" {
 
 namespace swupd {
 std::atomic_bool cancelled{false};
+std::atomic<size_t> progressBytes{0}, progressTotal{0};
 #ifndef __SWITCH__
 std::function<void(const char *)> injection;
 static void point(const char *name) {
@@ -243,6 +244,7 @@ static void download(const Source &src, const File &file, const string &dest) {
             storage);
     o2n_sha256_update(&ctx, data, n);
     left -= n;
+    progressBytes += n;
   });
   flush(h);
   unsigned char result[32];
@@ -420,6 +422,8 @@ Release check(const Paths &p, const Source &src) {
 static string retained(const Paths &, int);
 static void moveFile(const string &, const string &);
 void stage(const Paths &p, const Source &src, const Release &r) {
+  progressBytes = 0;
+  progressTotal = r.runtime.size + r.app.size;
   auto tx = load(p);
   compatible(p, r, tx);
   space(r.runtime.size + 2 * r.app.size);

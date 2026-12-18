@@ -39,6 +39,7 @@ struct Paths {
   string work() const { return root + "/updates/"; }
 };
 extern std::atomic_bool cancelled;
+extern std::atomic<size_t> progressBytes, progressTotal;
 string testHost(const Source &);
 void waitNetwork(const Source &, const string &, const std::function<bool()> &);
 void get(const Source &, const string &asset, size_t limit, const Sink &);
