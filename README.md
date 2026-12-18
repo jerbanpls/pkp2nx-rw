@@ -1,8 +1,8 @@
 # PKP2NX (`pkp2nx-rw`)
 
-PKP2NX runs Switch 2 games natively on a Switch 1, from your own game dumps,
-based on [Ounce2NX](https://github.com/traumzip/Ounce2NX). Each game gets its
-own installable NSP.
+PKP2NX runs Pokémon Pokopia natively on a Switch 1, from your own game dump.
+It is based on [Ounce2NX](https://github.com/traumzip/Ounce2NX), and the game
+installs as its own NSP, like any other title.
 
 The game's code runs directly on the Switch 1. PKP2NX fills in what the
 Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
