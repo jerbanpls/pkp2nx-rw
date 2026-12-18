@@ -7,6 +7,39 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.2-pre1
+
+A pre-release for testing. You must own the game and supply your own dump. No
+game data is included. Consoles do not get this version from the in-app update
+check; install it by hand.
+
+### New (experimental)
+
+- **PokoHexNX save editor** in the Switch settings app (the game's tab, "Save
+  Inspector and editor"), ported from PokoHex by berichan (GPL-3.0). It opens a
+  JKSV backup from `sdmc:/JKSV/Pokopia` and saves your changes as a **new**
+  backup next to it. Your game save and the chosen backup are never changed.
+  Restore the new backup with JKSV to play with it, and keep the original until
+  you have checked the game.
+- For game version 3.0.0 it edits the player name, Life Coins, the bag, and
+  moves and reactions, and unlocks the Pokédex, habitats, recipes and cooking
+  lists. Villagers, photo ops and the map are not available yet.
+- Item and Pokédex names are built on the console from your own game files the
+  first time you open the editor.
+- **Safety checks:** each backup is checked when it is opened. Any part of the
+  save that does not look as expected is switched off for that save.
+- **Check log:** while you use the editor it writes `pokohexnx.log` with the
+  save version, the check results as numbers and which fields were changed (no
+  names or values). It is sent only if you use Send Logs, and sending it helps
+  confirm the editor on more saves.
+
+### Known limits
+
+- Not yet tested by restoring an edited backup on a console. Make a backup with
+  JKSV before you restore an edited one.
+- The cooking list's place in 3.0.0 saves is worked out from the save's layout
+  and has not yet been seen on a save with cooked dishes.
+
 ## PKP1.1
 
 You must own the game and supply your own dump. No game data is included.
