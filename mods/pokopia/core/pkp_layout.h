@@ -1431,7 +1431,7 @@ constexpr uint64_t kBuildClass0 = M(0x33ed740), kBuildClass1 = M(0x33ee0d8), kBu
 constexpr uint64_t kBuildObjKey = 0x18, kBuildBeforeScreen = V300(0x56ull, 0x52ull);
 constexpr uint64_t kBuildRecordWorker = 0x08, kBuildRecordStep = 0x19, kBuildRecordWorking = 0x20;
 // In-place skip (pkp_skip_build.cpp, SKIPBUILD.md section 6): record +0x10 f32 start (seconds of the day), building +0x38 f32 seconds built.
-// The building's record slot is kBuildSlot (obj+0x5d on 3.0.0); the day clock is the f32 at Root + kDaytime (Root = *(main + kCharaStatusRoot)).
+// The building's record slot is kBuildSlot (obj+0x5d on 3.0.0); the day clock is the f32 at Root + kDaytime (Root = **(main + kCharaStatusRoot)).
 constexpr uint64_t kBuildRecordStart = 0x10, kBuildObjElapsed = 0x38;
 constexpr uint64_t kBuildKitStart = M(0x91538c);          // kit deposit / start screen close (x0 = building)
 constexpr uint64_t kBuildKitScreenDone = M(0xb778e4);     // () -> bit 0: kit screen closed

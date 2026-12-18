@@ -72,9 +72,8 @@ void do_skip(::Ctx* c, uint64_t obj, float length, bool online) {
         NXLOG_I(kTag, "skip build: refused, Link Play and this console is not the host");
         return;
     }
-    const uint64_t rootp = g.base + layout::kCharaStatusRoot;
-    const uint64_t root = guest::ok(rootp, 8) ? rd<uint64_t>(rootp) : 0;
-    const uint8_t slot = rd<uint8_t>(obj + layout::kBuildSlot);
+    const uint64_t root = guest::deref(guest::deref(g.base + layout::kCharaStatusRoot));
+    const uint8_t slot = guest::ok(obj + layout::kBuildSlot, 1) ? rd<uint8_t>(obj + layout::kBuildSlot) : 0xff;
     if (!root || slot >= layout::kBuildRecordCount || !guest::ok(root + layout::kDaytime, 4) ||
         !guest::ok(root + layout::kBuildRecords + slot * layout::kBuildRecordSize, layout::kBuildRecordSize)) {
         NXLOG_W(kTag, "skip build: refused, no build record (slot %u)", static_cast<unsigned>(slot));
