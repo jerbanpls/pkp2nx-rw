@@ -405,6 +405,23 @@ def wanted(a, v):
         bool(a.fps) and rate(v.get("r_frame_rate")) > a.fps + 0.01
 
 
+_FPS_MODE = {}
+
+
+def fps_mode_opt(exe="ffmpeg"):
+    """-fps_mode came with FFmpeg 5.1; older builds (Ubuntu 22.04's 4.4, for
+    example) know the same setting only as -vsync, and stop with
+    "Unrecognized option 'fps_mode'". Asked once from ffmpeg's own option
+    list."""
+    if exe not in _FPS_MODE:
+        try:
+            out = run([exe, "-hide_banner", "-h", "full"])
+        except (Error, OSError):
+            out = ""
+        _FPS_MODE[exe] = "-fps_mode" if "-fps_mode" in out else "-vsync"
+    return _FPS_MODE[exe]
+
+
 def ffmpeg_args(a, info, keys, src, dst):
     v = info["video"]
     w, h = target_size(v["width"], v["height"], a.max[0], a.max[1])
@@ -415,7 +432,7 @@ def ffmpeg_args(a, info, keys, src, dst):
     cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
     if a.hwdec == "vaapi":
         cmd += ["-hwaccel", "vaapi", "-hwaccel_device", a.vaapi_device]
-    cmd += ["-i", src, "-map", "0", "-c:a", "copy", "-fps_mode", "passthrough",
+    cmd += ["-i", src, "-map", "0", "-c:a", "copy", fps_mode_opt(), "passthrough",
             "-vf", vf,
             "-c:v", "libvpx-vp9", "-b:v", "%dk" % kbps if kbps else "0",
             "-crf", str(a.crf), "-deadline", "good",
