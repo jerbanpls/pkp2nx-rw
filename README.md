@@ -85,6 +85,8 @@ under each row, what it does and does not do. The full list is in
 off by default and unproven. These are screenshots of the app's desktop build,
 not photos of a console.
 
+![The game's page: the top of the Pokopia tab with the Graphics rows; the title ID is blurred](docs/img/settings-top.png)
+
 | Graphics | Memory and CPU |
 |---|---|
 | ![Graphics rows: render resolution, upscaling, FPS limit, dynamic resolution](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
