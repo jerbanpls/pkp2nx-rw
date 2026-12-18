@@ -322,6 +322,33 @@ int main(int argc, char** argv)
         CHECK(EditSession::open(p, names)->available("Abilities"));
         unlink(p.c_str());
     }
+    // Villagers: friendship within 0..170, name talks as one line; a villager without a home turns them off.
+    if (full->villager_count) {
+        Bytes r = raw;
+        for (int v : { 3, 8 }) {
+            r[size_t(v) * kVillagerSize + 1] = 0x6a;            // the record's id: not empty
+            r[size_t(v) * kVillagerSize + 0x11] = 20;           // friendship 20
+            r[full->villager_home + size_t(v) * kVillagerHomeSize] = 1;
+        }
+        std::string p = jk + "/vill.zip";
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        auto c = EditSession::open(p, names);
+        CHECK(c->available("Villagers") && c->villagers() == (std::vector<int>{ 3, 8 }));
+        c->set_friendship(3, 170);
+        CHECK(throws([&] { c->set_friendship(3, 171); }) && throws([&] { c->set_friendship(4, 5); }));
+        c->finish_name_talks();
+        CHECK(c->pending().size() == 2);
+        if (c->pending().size() == 2) {
+            CHECK(c->pending()[0].what == "Villager 0003 friendship: 20 -> 170");
+            CHECK(c->pending()[1].what == "Name talks: 0 of 2 done -> 2 of 2 done");
+        }
+        r[full->villager_home + 8 * kVillagerHomeSize] = 0;    // villager 8 loses its home
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        auto o = EditSession::open(p, names);
+        CHECK(!o->available("Villagers") && o->available("Bag"));
+        CHECK(throws([&] { o->set_friendship(3, 5); }));
+        unlink(p.c_str());
+    }
     // Moves and reactions: one pending line each.
     if (full->abilities && full->flags) {
         GameTables rt = t;

@@ -367,6 +367,52 @@ class EditorPage : public Page
         }
         content->addView(bag);
 
+        content->addView(section("Villagers"));
+        auto* vc = card();
+        if (s.available("Villagers")) {
+            auto list = s.villagers();
+            vc->addView(note("Villagers show by number. Select one to set its friendship points (0 to " +
+                             std::to_string(o2n::save::EditSession::kFriendshipMax) + ").", 15));
+            auto* talks = new brls::DetailCell();
+            talks->setText("Name talks: mark all done");
+            talks->setDetailText(std::to_string(list.size()) + " villagers");
+            talks->registerClickAction([this](brls::View*) {
+                confirm("Mark every villager's name talk as done in this copy?", "Mark", [this] {
+                    edit([](o2n::save::EditSession& e) { e.finish_name_talks(); });
+                });
+                return true;
+            });
+            vc->addView(talks);
+            for (int i : list) {
+                char label[24];
+                std::snprintf(label, sizeof label, "Villager %04d", i);
+                auto* cell = new brls::DetailCell();
+                cell->setText(label);
+                cell->setDetailText("friendship " + std::to_string(s.common().friendship(i)));
+                cell->registerClickAction([this, i, cell](brls::View*) {
+                    auto* ime = brls::Application::getImeManager();
+                    if (!ime) {
+                        return true;
+                    }
+                    ime->openForNumber([this, i, cell](long v) {
+                        edit([&](o2n::save::EditSession& e) {
+                            if (v < 0 || v > 0xFFFF) {
+                                throw o2n::save::SaveError("Enter a number from 0 up.");
+                            }
+                            e.set_friendship(i, int(v));
+                        });
+                        cell->setDetailText("friendship " +
+                                            std::to_string(st->session->common().friendship(i)));
+                    }, "Friendship points", "0 to 170", 3);
+                    return true;
+                });
+                vc->addView(cell);
+            }
+        } else {
+            vc->addView(note(std::string("Villagers: ") + kNotConfirmed));
+        }
+        content->addView(vc);
+
         content->addView(section("Moves and reactions"));
         auto* ab = card();
         if (s.available("Abilities")) {

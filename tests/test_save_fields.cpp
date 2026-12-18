@@ -330,7 +330,7 @@ static void test_other_versions()
     }
     // Paint stays read-only on 3.0.0.
     CHECK(t.item(119).paint_count() == 0);
-    CHECK(!t.has_villagers() && !t.has_photo_history());
+    CHECK(t.has_villagers() && v3.villager_count == 1050 && !t.has_photo_history());
     CHECK(t.has_catalogue() && t.has_abilities() && t.has_flags() && v3.reactions == 255);
     {
         // 3.0.0 abilities: 255 reactions, so the reaction wheel starts 255 bytes after them.

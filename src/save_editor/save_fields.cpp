@@ -85,8 +85,8 @@ const std::vector<Layout> kLayouts = {
     // 3.0.0: name, bag, Life Coins and the obtained list, checked against the owner's save
     // (pair a) and PK-Recomp's 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
     // from the end; the obtained list is the one place where every bag item is marked;
-    // the coins are the shown value, found once. Paint stays read-only. Villagers and photo ops
-    // stay off until their place is proven.
+    // the coins are the shown value, found once. Paint stays read-only. Photo ops stay off until
+    // their place is proven.
     // Catalogue (2026-12-18): dex and habitats fit the 3.0.0 id lists at one place only (one byte
     // before the estimate); the learned recipes there are numbered 1..N without a gap. Cooking:
     // by structure only (the block from the recipes to the obtained list is 0x638D bytes in
@@ -96,7 +96,10 @@ const std::vector<Layout> kLayouts = {
     // skills; 255 reactions, PK-Recomp's m_emoteHistory_v2). Function flags 0x227DEA: the one
     // place in reach where PK-Recomp's named flags (17, 76, 10, 55, 101) are all set, none
     // above 249, and the Surf / Glide permissions match the learned skills 10 / 11.
-    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0x40F911, 0x227DEA, 0x477A35, 0,
+    // Villagers (2026-12-18): 2.0.1's places hold in 3.0.0 (records of 374 bytes from the start,
+    // homes at 0x79824; PK-Recomp: the game's home table has the same place and 1050 entries in
+    // both). On the owner's save all 64 villagers have a home record at the same index.
+    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 1050, 0x79824, 0x40F911, 0x227DEA, 0x477A35, 0,
       0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, false, 255 },
 };
 }

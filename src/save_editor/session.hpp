@@ -96,6 +96,11 @@ class EditSession
     void learn_skill(int skill);
     std::string reactions_text() const; // "28 of 100 learned"
     void learn_all_reactions();
+    // Villagers: the indexes that hold one; friendship 0..max(170, current); the name talk.
+    std::vector<int> villagers() const;
+    static constexpr int kFriendshipMax = 170;
+    void set_friendship(int villager, int value);
+    void finish_name_talks(); // every villager's, one pending line
 
     const std::vector<PendingChange>& pending() const { return pending_; }
     // Drops every edit (the backup is read again).

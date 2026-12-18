@@ -5,6 +5,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <map>
 #include <set>
 
@@ -136,6 +137,27 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
             }
             add("Bag", unmarked == 0, "bag items not marked obtained: " + std::to_string(unmarked));
         }
+    }
+    if (l.villager_count) {
+        int count = 0, homeless = 0;
+        for (int i = 0; i < l.villager_count; i++) {
+            size_t at = size_t(i) * kVillagerSize;
+            bool any = false;
+            for (int k = 1; k < 17; k++) {
+                any = any || byte(at + size_t(k));
+            }
+            if (!any) {
+                continue;
+            }
+            count++;
+            bool home = false;
+            for (int k = 0; k < kVillagerHomeSize; k++) {
+                home = home || byte(l.villager_home + size_t(i) * kVillagerHomeSize + size_t(k));
+            }
+            homeless += !home;
+        }
+        add("Villagers", homeless == 0,
+            "villagers: " + std::to_string(count) + ", without a home record: " + std::to_string(homeless));
     }
     if (l.abilities && l.flags) {
         auto flag = [&](int i) { return (byte(l.flags + size_t(i >> 3)) >> (i & 7)) & 1; };
@@ -449,6 +471,55 @@ void EditSession::learn_all_reactions()
         }
     }
     note("reactions", "Reactions", before, reactions_text());
+}
+
+std::vector<int> EditSession::villagers() const
+{
+    std::vector<int> out;
+    for (int i = 0; i < common_->layout().villager_count; i++) {
+        if (!common_->villager_empty(i)) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+static std::string villager_label(int i)
+{
+    char b[24];
+    std::snprintf(b, sizeof b, "Villager %04d", i);
+    return b;
+}
+
+void EditSession::set_friendship(int villager, int value)
+{
+    need_group("Villagers");
+    if (villager < 0 || villager >= common_->layout().villager_count || common_->villager_empty(villager)) {
+        throw SaveError("Choose a villager.");
+    }
+    int before = common_->friendship(villager);
+    int top = std::max(kFriendshipMax, before);
+    if (value < 0 || value > top) {
+        throw SaveError("Enter friendship points between 0 and " + std::to_string(top) + ".");
+    }
+    common_->set_friendship(villager, uint16_t(value));
+    note("friendship " + std::to_string(villager), villager_label(villager) + " friendship",
+         std::to_string(before), std::to_string(value));
+}
+
+void EditSession::finish_name_talks()
+{
+    need_group("Villagers");
+    int done = 0, total = 0;
+    for (int i : villagers()) {
+        total++;
+        done += common_->name_conversation_done(i);
+    }
+    std::string before = std::to_string(done) + " of " + std::to_string(total) + " done";
+    for (int i : villagers()) {
+        common_->set_name_conversation_done(i, true);
+    }
+    note("name talks", "Name talks", before, std::to_string(total) + " of " + std::to_string(total) + " done");
 }
 
 void EditSession::discard()
