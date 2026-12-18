@@ -148,6 +148,9 @@ typedef struct {
     /* gpu_pool_premap = on|off (default off): small cached NVN pools get
        their GPU memory block made early (nvn_premap.h). */
     bool gpu_pool_premap;
+    /* frame_gen = on|off (default off): frame generation (lsfg), shows one
+       generated frame per real frame at the 30 fps limit; experimental. */
+    bool frame_gen;
     /* fourth_core = off|on|service (0 off, 1 on, 2 service, as O2nGameInfo
        fourth_core): what of the game's process runs on the console's core 3
        (the 4th CPU core row). fourth_core_set: it came from the file (or the

@@ -297,6 +297,18 @@ class ConsoleTab : public brls::Box
         openLogs->setMarginLeft(gap::s);
         r3->addView(openLogs);
         lc->addView(r3);
+        sendLogs = button("Send logs", Kind::Secondary, [] {
+            const auto dir = task("pull-logs").result["dir"].str();
+            confirm("Send logs?", "Send the fetched text logs and reports to your configured home server? "
+                    "They can include addresses and serial numbers.", "Send",
+                    [dir] { startTask("send-logs", { "send-logs", dir }); }, false, false);
+        });
+        sendLogs->setMarginTop(gap::s);
+        lc->addView(sendLogs);
+        sendResult = new StatusLine();
+        lc->addView(sendResult);
+        sendProblem = new Problem();
+        lc->addView(sendProblem);
         logsResult = new StatusLine();
         logsResult->setMarginTop(gap::s);
         lc->addView(logsResult);
@@ -345,6 +357,9 @@ class ConsoleTab : public brls::Box
     Segmented* way = nullptr;
     StatusLine* result;
     Problem* resultProblem;
+    Button* sendLogs;
+    StatusLine* sendResult;
+    Problem* sendProblem;
     Button* fetchLogs;
     Button* openLogs;
     StatusLine* logsResult;
@@ -439,6 +454,11 @@ class ConsoleTab : public brls::Box
         const Task& l = task("pull-logs");
         enable(fetchLogs, !busy && ready);
         openLogs->setVisibility(l.ok ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
+        const Task& sent = task("send-logs");
+        bool configured = l.ok && l.result["send_ready"].truthy();
+        sendLogs->setVisibility(configured ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        enable(sendLogs, configured && !busy && !sent.running);
+        taskNote(sendResult, sendProblem, sent, "Report ID: " + sent.result["id"].str());
         size_t n = l.result["files"].size();
         taskNote(logsResult, logsProblem, l,
                  std::to_string(n) + (n == 1 ? " file in " : " files in ") +

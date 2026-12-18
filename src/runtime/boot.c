@@ -2583,6 +2583,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_nvn_set_premap(true);
         O2N_INFO("NVN: gpu_pool_premap on");
     }
+    if (cfg->frame_gen) {
+        O2N_INFO("frame_gen on");
+        o2n_nvn_set_frame_gen(true);
+    }
     o2n_nvn_set_barrier_l2(gi->barrier_l2);
     o2n_nvn_set_bind_cache(gi->bind_cache);
     if (gi->bind_cache != O2N_BIND_CACHE_OFF) {

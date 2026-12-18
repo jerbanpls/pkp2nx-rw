@@ -107,6 +107,10 @@ class ConsoleTab : public Page
         c->addView(note("Each game keeps its logs in its folder", 17));
         auto buttons = row();
         buttons->setMarginTop(14);
+#ifdef PKP_SWITCH_UPDATE
+        if (swupd::logsConfigured())
+            buttons->addView(button("Send logs to developer", ButtonKind::Primary, swupd::sendLogs));
+#endif
         auto b = button("Delete logs", ButtonKind::Danger, [this] {
             confirm("Delete the logs of every game?", "Delete", [this] {
                 int left = deleteLogs();

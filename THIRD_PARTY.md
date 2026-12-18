@@ -17,3 +17,11 @@ Sectigo Public Server Authentication Root E46 and R46, from Sectigo). They are
 published trust anchors, not code, embedded so the Switch updater can check
 GitHub's release hosts. `scripts/gen-update-roots.py` copies them from the
 system trust store and refuses any whose pinned SHA-256 differs.
+
+## Experimental frame generation
+
+[lsfg-deko3d](third_party/lsfg-deko3d/SOURCE.txt) is from NetherSX2_nx
+at commit 7538df52. Its [GPL-3.0-or-later licence](third_party/lsfg-deko3d/LICENSE.md)
+and individual file notices apply. The build scripts and UAM integration
+carry their own notices. Users prepare shaders locally from their own
+licensed copy of Lossless Scaling. No DLL or generated shaders ship here.

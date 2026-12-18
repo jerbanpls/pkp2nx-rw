@@ -60,6 +60,17 @@ PARTS = [
      ("runtime",), {"unlimited-crafting-storage-range.txt": LIC + "unlimited-crafting-storage-range.txt"}, ""),
     ("Simple Cheats (Doker)", "git:.", "MIT", "",
      ("runtime",), {"simple-cheats-MIT.txt": LIC + "simple-cheats-MIT.txt"}, ""),
+    # third_party/lsfg-deko3d: its run-time parts are compiled from source into
+    # the runtime (app/Makefile LSFG_SRCS, frame generation). The shader
+    # preparation (prepare, translate, compile_uam) is only in the PC tool
+    # tools/lsfg, which the user builds; nothing of Lossless Scaling ships.
+    ("lsfg-deko3d (frame generation library; NetherSX2_nx 7538df52, by PalindromicBreadLoaf, "
+     "adapted from Dolphin-NX)", "third_party/lsfg-deko3d/SOURCE.txt", "GPL-3.0-or-later",
+     "https://github.com/NaGaa95/NetherSX2_nx",
+     ("runtime",), {"lsfg-deko3d-GPLv3.txt": "third_party/lsfg-deko3d/LICENSE.md"},
+     "Its build files and the PC tool's uam glue (tools/lsfg) are GPL-2.0-or-later. "
+     "The PC tool also fetches uam (PalindromicBreadLoaf fork c0d76aa9; fincs' zlib-style "
+     "licence, Mesa parts MIT) and SPIRV-Cross ebe2aa0c (Apache-2.0); neither is in the runtime."),
 
     # --- the settings app and the desktop app: borealis and what it carries
     ("borealis", "git:external/borealis", "Apache-2.0", "https://github.com/xfangfang/borealis",

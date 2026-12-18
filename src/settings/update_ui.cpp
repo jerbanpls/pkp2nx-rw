@@ -3,6 +3,8 @@
 #include "kit.hpp"
 #include "swupd_key.h"
 #include "update.hpp"
+#include "log_bundle.hpp"
+#include <sstream>
 #include <cctype>
 #include <cstring>
 #include <switch.h>
@@ -39,7 +41,8 @@ std::atomic_bool done{false};
 string error;
 Release offer;
 Source server;
-bool installing = false;
+bool installing = false, sending = false;
+string reportId;
 bool exitInstall = false, exitUndo = false;
 brls::Box *progressBox = nullptr;
 brls::Box *progressFill = nullptr;
@@ -260,14 +263,67 @@ brls::Box *controls() {
   return box;
 }
 
+bool logsConfigured() {
+  struct stat st{};
+  return !stat((paths.work() + "logs.ini").c_str(), &st) && S_ISREG(st.st_mode);
+}
+
+void sendLogs() {
+  if (busy())
+    return;
+  confirm("Send recent PKP2NX logs for all games to the server set up on your PC? "
+          "Logs can contain addresses and serial numbers.", "Send", [] {
+    if (busy())
+      return;
+    LogDirs dirs{{logDir(), ""}};
+    for (const auto &g : games())
+      dirs.emplace_back(g.logDir(), g.folder);
+    cancelled = false;
+    done = false;
+    installing = false;
+    sending = true;
+    progressBytes = 0;
+    progressTotal = 0;
+    error.clear();
+    progressFill->setWidthPercentage(0);
+    progressText->setText("Collecting logs...");
+    progressBox->setVisibility(brls::Visibility::VISIBLE);
+    toast("Sending logs...");
+    worker = std::thread([dirs] {
+      try {
+        std::istringstream ini(readFile(paths.work() + "logs.ini", 2048));
+        string line, url, token;
+        while (std::getline(ini, line)) {
+          if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+          if (line.rfind("log_url=", 0) == 0)
+            url = line.substr(8);
+          if (line.rfind("log_token=", 0) == 0)
+            token = line.substr(10);
+        }
+        Source src{url, readFile(paths.work() + "logs-ca.der", 8192)};
+        auto fw = hosversionGet();
+        string firmware = std::to_string(HOSVER_MAJOR(fw)) + "." +
+                          std::to_string(HOSVER_MINOR(fw)) + "." + std::to_string(HOSVER_MICRO(fw));
+        reportId = postLogs(src, token, bundleLogs(dirs, O2N_UI_VERSION, firmware));
+      } catch (const std::exception &e) {
+        error = e.what();
+      }
+      done = true;
+    });
+  });
+}
+
 void tick() {
   if (worker.joinable() && !done && progressBox && progressFill && progressText) {
     size_t got = progressBytes.load();
     size_t total = progressTotal.load();
-    if (installing && total > 0) {
+    if ((installing || sending) && total > 0) {
       size_t pct = got >= total ? 100 : (got * 100) / total;
       progressFill->setWidthPercentage(static_cast<float>(pct));
-      if (got >= total) {
+      if (sending) {
+        progressText->setText("Sending logs... " + std::to_string(pct) + "%");
+      } else if (got >= total) {
         progressText->setText("Verifying signed files...");
       } else {
         progressText->setText("Downloading... " + std::to_string(pct) + "% (" +
@@ -281,6 +337,11 @@ void tick() {
   if (progressBox)
     progressBox->setVisibility(brls::Visibility::GONE);
   worker.join();
+  if (sending) {
+    sending = false;
+    alert("Send logs", cancelled ? "Cancelled." : error.empty() ? "Report ID: " + reportId : error);
+    return;
+  }
   if (cancelled) {
     toast("Cancelled.");
     return;

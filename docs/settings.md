@@ -50,16 +50,43 @@ Rows that do nothing under your current choices show their note in orange.
 
 ## Experimental (off by default)
 
-Both are ported from another Ounce2NX fork (P4rfa1t/Ounce2NX, MIT). They are
-**unproven**: one play session with both on ran on a Switch Lite without a
-crash or a visible problem, and no speed gain has been measured. Leave them
-off unless you want to help test. If loading or the picture breaks, turn them
-off.
+Read ahead and Prepare small GPU pools early come from P4rfa1t/Ounce2NX
+(MIT). Neither has a measured speed gain. Disable experimental options if
+loading, picture quality or stability gets worse.
 
 | Setting | Does | Does not |
 |---|---|---|
 | Read ahead | Serves small game file reads from a 256 KiB buffer while loading. | Make loading measurably faster in our tests so far. |
 | Prepare small GPU pools early | Sets up small graphics memory pools before the game asks for them. Uses a little more memory. | Change the picture, or show a measurable gain yet. |
+| Frame generation (LSFG, experimental) | Inserts intermediate images when the game is limited to 30 fps. | Speed up game logic or guarantee a steady 60 fps. |
+
+### Experimental frame generation (LSFG)
+
+Leave this off for regular play. It can cause input lag, uneven motion,
+visual glitches or instability. You need your own licensed copy of Lossless
+Scaling. No DLL or generated shaders are included.
+
+1. On a Linux PC, run `bash scripts/build-lsfg-prep.sh` from the checkout.
+   The script lists the build dependencies at the top.
+2. Run `external/bin/o2n-lsfg-prep` with `--dll` followed by the path to
+   your own `Lossless.dll` and `--out private/lsfg-cache`.
+3. Open the exact directory printed after `cache:`. Back up any existing
+   SD card cache first. Copy **the contents** (all numbered `.dksh` files
+   and `manifest.bin`) directly into `/switch/ounce2nx/lsfg/cache/`.
+   Check that `/switch/ounce2nx/lsfg/cache/manifest.bin` exists.
+   An extra folder level or a lone `key.txt` prevents loading.
+4. In the settings app, select the game, set the frame limit to 30,
+   then enable **Experimental → Frame generation** and restart the game.
+   If the cache fails to load, generation switches off for that run.
+   To stop testing, turn the option off and restart.
+
+### Sending logs to a private receiver
+
+Sending is optional. No receiver is configured by default. The Switch button
+requires a build with the updater included. On configured systems, use **System → Logs → Send logs to developer** on Switch or
+**Console → Fetch logs → Send logs** on desktop. Check the server address
+in your private `logs.ini` before confirming. Text logs can contain addresses and serial numbers.
+The receiver returns a report ID. Keep the configuration and reports private.
 
 ![Memory and CPU rows](img/settings-memory-cpu.png)
 

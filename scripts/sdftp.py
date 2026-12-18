@@ -135,6 +135,7 @@ Commands:
                                     folder and its title file; the installed
                                     title stays). Lists only without --yes.
                                     docs/usage.md, Removing a game
+  send-logs dir              send fetched text logs to the configured home server
   pull-logs [dir] [--game <profile>]
                                     download the logs (default
                                     private/logs/<time>): every game's
@@ -2388,7 +2389,7 @@ def cmd_pull_modules(card, args):
 # "option = <name> on|off" lines.
 SETTINGS_KEYS = ("log_level", "svc_trace", "ipc_trace", "boot_stop", "retry_stop", "overlay",
                  "video_capture", "render", "upscaling", "dynamic", "dynamic_floor",
-                 "texture_size", "ram_compression", "romfs_read_ahead", "gpu_pool_premap", "fourth_core", "online_events", "clock_date", "docked_output",
+                 "texture_size", "ram_compression", "romfs_read_ahead", "gpu_pool_premap", "frame_gen", "fourth_core", "online_events", "clock_date", "docked_output",
                  "fps_limit", "diagnostics", "draw_timing", "draw_dump_sticks")
 
 
@@ -2533,6 +2534,34 @@ def cmd_pull_album(card, args):
     print("  %d new capture(s) from %s" % (got, ", ".join(roots)))
 
 
+def send_logs(folder, version="unknown"):
+    from pathlib import Path
+    root = Path(REPO)
+    path = Path(folder).resolve()
+    if path.parent != (root / "private/logs").resolve() or not path.is_dir():
+        raise ValueError("Choose a fetched folder under private/logs.")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/logdrop"))
+    try:
+        import logdrop
+    finally:
+        sys.path.pop(0)
+    config = logdrop.read_config(root / "private/logs-send")
+    files = logdrop.pack_folder(path)
+    if not files:
+        raise ValueError("No text logs to send.")
+    body = logdrop.build({"source": "desktop", "version": version, "fw": "unknown", "game": "all"}, files)
+    return logdrop.send(body, *config)
+
+
+def cmd_send_logs(card, args):
+    if len(args) != 1:
+        die("send-logs needs one fetched folder")
+    try:
+        print(send_logs(args[0]))
+    except (OSError, ValueError) as e:
+        die(str(e))
+
+
 def cmd_pull_logs(card, args):
     args, game = take_value(args, "--game")
     dest = args[0] if args else os.path.join(REPO, "private", "logs",
@@ -2585,11 +2614,11 @@ COMMANDS = {"ls": cmd_ls, "push-game": cmd_push_game, "push-nsp": cmd_push_nsp,
             "push-exefs": cmd_push_exefs, "push-romfs": cmd_push_romfs,
             "push-aoc": cmd_push_aoc, "rm": cmd_rm,
             "rm-game": cmd_rm_game,
-            "pull-logs": cmd_pull_logs, "pull-modules": cmd_pull_modules,
+            "send-logs": cmd_send_logs, "pull-logs": cmd_pull_logs, "pull-modules": cmd_pull_modules,
             "write-ini": cmd_write_ini,
             "pull-settings": cmd_pull_settings, "set": cmd_set, "draw-dump": cmd_draw_dump,
             "pull-album": cmd_pull_album, "stage-romfs": cmd_stage_romfs}
-OFFLINE = ("write-ini", "stage-romfs")  # no card connection (stage-romfs opens its own)
+OFFLINE = ("send-logs", "write-ini", "stage-romfs")  # no card connection (stage-romfs opens its own)
 TMPDIR = None  # --tmp: room for whole-file copies over USB
 
 

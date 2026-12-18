@@ -160,16 +160,11 @@ class GameTab : public Page
         addBool("Status overlay", &cfg.overlay, "FPS, memory and log on screen");
         addBool("Video recording", &cfg.video_capture, "Hold Capture to record. Uses 96 MiB");
 
-        // Experimental: runtime features ported from other Ounce2NX forks.
-        // Off by default; no speed gain has been measured for either.
         content->addView(section("Experimental (off by default)"));
         {
             auto c = card();
-            c->addView(note("Unproven. A play session with both on ran without a crash or visible "
-                            "problem on a Switch Lite, but no speed gain has been measured. Leave "
-                            "them off unless you want to help test. If loading or the picture "
-                            "breaks, turn them off.",
-                            17));
+            c->addView(note("These options can affect stability. Turn them off if you see "
+                            "visual glitches, slower gameplay or crashes.", 17));
             content->addView(c);
         }
         addBool("Read ahead", &cfg.romfs_read_ahead,
@@ -178,6 +173,9 @@ class GameTab : public Page
         addBool("Prepare small GPU pools early", &cfg.gpu_pool_premap,
                 "Does: sets up small graphics memory pools before the game asks. Does not: change "
                 "the picture. Uses a little more memory");
+        addBool("Frame generation (LSFG, experimental)", &cfg.frame_gen,
+                "Adds intermediate frames at the 30 fps limit. May cause input lag, glitches "
+                "or instability. Requires shaders prepared on your PC from your own Lossless.dll.");
 
         content->addView(section("Troubleshooting (for bug reports; slows the game)"));
         addBool("Diagnostics", &cfg.diagnostics,

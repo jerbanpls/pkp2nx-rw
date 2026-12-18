@@ -48,6 +48,7 @@
 #include "o2n/loader.h"
 #include "o2n/ipc.h"
 #include "o2n/log.h"
+#include "o2n/lsfg.h"
 #include "o2n/reclaim.h"
 #include "o2n/stall.h"
 #include "o2n/zram.h"
@@ -3945,6 +3946,16 @@ static uint64_t g_premap_made, g_premap_hits, g_premap_dropped;
 void o2n_nvn_set_premap(bool on)
 {
     g_premap_on = on;
+}
+
+/* frame_gen (o2n/lsfg.h): set at boot; cleared for the run when frame
+   generation cannot work (no prepared shaders, an error). */
+static bool g_frame_gen_on;
+static uint64_t g_fg_pairs; /* game frames shown as a generated + real pair */
+
+void o2n_nvn_set_frame_gen(bool on)
+{
+    g_frame_gen_on = on;
 }
 
 void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped)
@@ -16928,6 +16939,82 @@ static bool present_upscale(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
     return ok;
 }
 
+/* Frame generation for one game frame (o2n/lsfg.h): the frame goes into
+   the session's history image the way it would go to the swapchain (the
+   upscaler, else the 2D engine's stretch), then the passes run on the
+   frame generation queue between two fences. Returns the history image
+   (the game frame at the swapchain's size) and sets *gen to the generated
+   frame, or NULL while the history fills; NULL: nothing done, the caller
+   presents as usual. On any error frame generation is off for the run. */
+static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
+                               const DkImageView *sv, const DkImageRect *sr, const DkImage **gen)
+{
+    *gen = NULL;
+    if (!o2n_lsfg_setup(g_nvn.dev, w->width, w->height)) {
+        g_frame_gen_on = false;
+        return NULL;
+    }
+    const DkImage *hist = o2n_lsfg_history();
+    if (!hist) {
+        g_frame_gen_on = false;
+        return NULL;
+    }
+    static DkFence up_before, up_done, fg_before, fg_done;
+    uint32_t mode = g_o2n_gfx.upscale;
+    O2nUpRect src = {sr->x, sr->y, sr->width, sr->height};
+    O2nUpRect dst = {0, 0, w->width, w->height};
+    bool filled = false;
+    tc_flush(q->cb, &q->rs);
+    if (mode && o2n_up_wants(mode, src, dst, t->format)) {
+        dkCmdBufSignalFence(q->cb, &up_before, true);
+        ring_submit(q);
+        NvnGuard g;
+        if (GUARD_TRY(&g)) {
+            guard_log("the present upscaler (frame gen)");
+            o2n_up_failed();
+        } else {
+            filled = o2n_up_present(mode, &up_before, &t->img, t->format, t->width, t->height,
+                                    src, hist, w->width, w->height, dst, &up_done);
+            GUARD_END(&g);
+        }
+        ring_begin(q);
+        if (filled) {
+            dkCmdBufWaitFence(q->cb, &up_done);
+        }
+    }
+    if (!filled) {
+        DkImageView hv;
+        dkImageViewDefaults(&hv, hist);
+        DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
+        dkCmdBufBlitImage(q->cb, sv, sr, &hv, &dr, DkBlitFlag_FilterLinear, 0);
+    }
+    dkCmdBufSignalFence(q->cb, &fg_before, true);
+    ring_submit(q);
+    volatile bool ok = false;
+    NvnGuard g;
+    if (GUARD_TRY(&g)) {
+        guard_log("frame generation");
+    } else {
+        ok = o2n_lsfg_run(&fg_before, &fg_done, gen);
+        GUARD_END(&g);
+    }
+    ring_begin(q);
+    if (ok) {
+        dkCmdBufWaitFence(q->cb, &fg_done);
+        return hist;
+    }
+    /* Off: once this queue's work (and the upscaler's into the history
+       image) is done, the session's memory goes; the caller presents the
+       frame as usual. */
+    *gen = NULL;
+    ring_submit(q);
+    dkQueueWaitIdle(q->q);
+    o2n_lsfg_off();
+    g_frame_gen_on = false;
+    ring_begin(q);
+    return NULL;
+}
+
 /* Presents by the present interval they set (1, 2, 3, 4 or more) and the
    interval changes, for the frame pacing report (the change lines stop
    after 8, the counts go on). */
@@ -16948,6 +17035,27 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
     int32_t want = w->shown_interval > 0 ? w->shown_interval : 1;
     if (hold > (uint32_t)want && hold < 2u * O2N_PGATE_KMAX) {
         want = (int32_t)hold;
+    }
+    /* Frame generation (o2n/lsfg.h): at the 30 fps limit each game frame
+       is shown for 2 refreshes, either by an interval of 2 (the present
+       gate) or by the game thread's wait before each present (fps_limit
+       with interval 1; g_o2n_gfx.fps_limit, not g_sgt_fps, which is set
+       only when the runtime feeds a resolution controller). It becomes two
+       presents of one refresh, the
+       generated frame first. Game presents only, with a third swapchain
+       image. */
+    const bool fg = g_frame_gen_on && !stall_ms && w->nimg >= 3 &&
+                    (want == 2 || (want == 1 && g_o2n_gfx.fps_limit == 30));
+    if (fg) {
+        want = 1;
+    } else if (g_frame_gen_on) {
+        static uint32_t fg_told;
+        if (fg_told++ < 3) {
+            O2N_INFO("NVN: frame gen: not this present (%lu): stall %lu ms, swapchain images %u, "
+                     "interval %d, fps_limit %u",
+                     (unsigned long)w->presents + 1, (unsigned long)stall_ms, w->nimg, want,
+                     g_o2n_gfx.fps_limit);
+        }
     }
     if (want != w->sc_interval) {
         static uint32_t told;
@@ -17008,10 +17116,63 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
            rasterizing (deko3d's OriginLowerLeft), so memory is already top
            down for scanout. */
         mk_present(q, 1);
-        if (!present_upscale(q, w, t, &sr, img)) {
+        const DkImage *gen = NULL;
+        const DkImage *hist = fg ? fg_frame(q, w, t, &sv, &sr, &gen) : NULL;
+        static uint32_t fg_diag_real = 0, fg_diag_pairs = 0, fg_diag_skip = 0;
+        static uint64_t fg_diag_acq2_us = 0, fg_diag_pres_gen_us = 0, fg_diag_pres_real_us = 0;
+        if (fg) {
+            fg_diag_real++;
+            if (!hist || !gen) fg_diag_skip++;
+        }
+        if (hist) {
+            if (gen) {
+                /* The generated frame on this image, presented now; the
+                   game frame goes on the next one. */
+                uint64_t tp0 = armGetSystemTick();
+                DkImageView gv;
+                dkImageViewDefaults(&gv, gen);
+                tc_flush(q->cb, &q->rs);
+                dkCmdBufBlitImage(q->cb, &gv, &dr, &dv, &dr, 0, 0);
+                ring_submit(q);
+                dkQueuePresentImage(q->q, w->sc, img);
+                queue_sent(q->q);
+                g_fg_pairs++;
+                fg_diag_pairs++;
+                fg_diag_pres_gen_us += armTicksToNs(armGetSystemTick() - tp0) / 1000u;
+                uint64_t ta0 = armGetSystemTick();
+                for (uint32_t i = 0; i < 200 && !o2n_gfx_image_wait(500000); i++) {
+                    (void)o2n_nvn_serve_early();
+                }
+                img = dkQueueAcquireImage(q->q, w->sc);
+                queue_sent(q->q);
+                ring_begin(q);
+                dkImageViewDefaults(&dv, &w->images[img]);
+                fg_diag_acq2_us += armTicksToNs(armGetSystemTick() - ta0) / 1000u;
+            }
+            uint64_t tr0 = armGetSystemTick();
+            DkImageView hv;
+            dkImageViewDefaults(&hv, hist);
+            tc_flush(q->cb, &q->rs);
+            dkCmdBufBlitImage(q->cb, &hv, &dr, &dv, &dr, 0, 0);
+            fg_diag_pres_real_us += armTicksToNs(armGetSystemTick() - tr0) / 1000u;
+        } else if (!present_upscale(q, w, t, &sr, img)) {
             uint32_t flags = DkBlitFlag_FilterLinear;
             tc_flush(q->cb, &q->rs);
             dkCmdBufBlitImage(q->cb, &sv, &sr, &dv, &dr, flags, 0);
+        }
+        if (fg_diag_real >= 600) {
+            extern void o2n_lsfg_diag_pull(uint64_t *, uint64_t *, uint32_t *);
+            uint64_t fg_gpu_us = 0, slice_wait_us = 0;
+            uint32_t miss_ts = 0;
+            o2n_lsfg_diag_pull(&fg_gpu_us, &slice_wait_us, &miss_ts);
+            O2N_INFO("NVN: frame gen diag: real=%u pairs=%u gen=%u skip=%u miss_ts=%u "
+                     "fg_gpu_us=%llu slice_wait_us=%llu acq2_us=%llu pres_gen_us=%llu pres_real_us=%llu",
+                     fg_diag_real, fg_diag_pairs, fg_diag_pairs, fg_diag_skip, miss_ts,
+                     (unsigned long long)fg_gpu_us, (unsigned long long)slice_wait_us,
+                     (unsigned long long)fg_diag_acq2_us, (unsigned long long)fg_diag_pres_gen_us,
+                     (unsigned long long)fg_diag_pres_real_us);
+            fg_diag_real = fg_diag_pairs = fg_diag_skip = 0;
+            fg_diag_acq2_us = fg_diag_pres_gen_us = fg_diag_pres_real_us = 0;
         }
         mk_present(q, 2);
     } else {

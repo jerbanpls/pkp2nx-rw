@@ -41,6 +41,16 @@ Texts that no fetched source carries as a file of its own are in
   lz4, backports.zstd, and the AppImage runtime (MIT) with libfuse
   (LGPL-2.1).
 
+- Runtime (frame generation): `third_party/lsfg-deko3d` (GPL-3.0-or-later,
+  by PalindromicBreadLoaf, adapted from Dolphin-NX; build files
+  GPL-2.0-or-later), copied unchanged from NetherSX2_nx
+  (`third_party/lsfg-deko3d/SOURCE.txt`). Its run-time parts are compiled into
+  the runtime. The shaders are prepared on the user's PC by `tools/lsfg`
+  (its uam glue GPL-2.0-or-later), which fetches uam (PalindromicBreadLoaf's
+  fork; fincs' zlib-style licence, Mesa parts MIT) and SPIRV-Cross
+  (Apache-2.0). Nothing of Lossless Scaling ships: the user prepares the
+  shaders from their own `Lossless.dll`.
+
 ## Source that goes with them
 
 - hacBrewPack (GPL-2.0): `hacbrewpack-source-<commit>.zip` in each release

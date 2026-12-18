@@ -289,6 +289,9 @@ void o2n_nvn_set_discard_pool(uint32_t slot);
 /* gpu_pool_premap (o2n/config.h): make small pools' blocks early. Off at
    start. Boot, before the game. Stats: premaps made, used, dropped. */
 void o2n_nvn_set_premap(bool on);
+/* frame_gen (o2n/config.h): lsfg frame generation at the 30 fps limit. Off at
+   start. Boot, before the game. */
+void o2n_nvn_set_frame_gen(bool on);
 void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped);
 
 /* gpu_barrier_l2 (o2n/config.h, O2N_BARRIER_L2_*). Boot, before the game. */

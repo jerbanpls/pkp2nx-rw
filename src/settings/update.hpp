@@ -40,7 +40,8 @@ struct Paths {
 };
 extern std::atomic_bool cancelled;
 extern std::atomic<size_t> progressBytes, progressTotal;
-string testHost(const Source &);
+string testHost(const Source &, uint16_t port = 8443);
+string postLogs(const Source &, const string &token, const string &body);
 void parseUrl(const Source &, string &host, uint16_t &port, string &basePath);
 string pinnedRelease(const string &base, const string &version);
 void waitNetwork(const Source &, const string &, const std::function<bool()> &);

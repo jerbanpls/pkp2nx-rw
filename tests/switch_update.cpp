@@ -181,6 +181,10 @@ int main(int argc, char **argv) {
                      "https://127.0.0.1:443/"}) {
     rejected([&] { testHost({bad, "cert"}); });
   }
+  Source logs{"https://127.0.0.1:8444/", "cert"};
+  assert(testHost(logs, 8444) == "127.0.0.1");
+  rejected([&] { testHost(logs); });
+  rejected([&] { testHost({"https://127.0.0.1:8443/", "cert"}, 8444); });
   for (string phase : {"Connect", "Secure connection", "Send", "Receive"}) {
     Source net{"https://127.0.0.1:8443/", "cert"};
     assert(testHost(net) == "127.0.0.1");

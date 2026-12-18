@@ -14,7 +14,7 @@ TOPDIR ?= $(CURDIR)
 include $(DEVKITPRO)/libnx/switch_rules
 
 FRONT       ?= game
-INCLUDES    := ../include
+INCLUDES    := ../include ../third_party/lsfg-deko3d/include
 DATA        :=
 APP_AUTHOR  := PKP2NX, based on Ounce2NX
 APP_VERSION := 0.1.5
@@ -255,6 +255,20 @@ o2n_dk_fence.o: $(DK_DIR)/o2n_dk_fence.cpp
 OFILES      += o2n_dk_fence.o
 $(OUTPUT).elf: o2n_dk_fence.o
 -include o2n_dk_fence.d
+
+# lsfg-deko3d (third_party/lsfg-deko3d, GPL-3.0-or-later): the parts frame
+# generation needs at run time (o2n/lsfg.h, nvn_lsfg.cpp). Preparing the
+# shaders (prepare, translate, compile_uam) is the PC tool's (tools/lsfg).
+LSFG_DIR    := $(TOPDIR)/../third_party/lsfg-deko3d
+LSFG_SRCS   := binding cache_format cache_load cache_store dksh error image_graph layout \
+               pe_resources schedule sha256 shader_set spirv_module
+LSFG_OBJS   := $(addprefix lsfg_,$(addsuffix .o,$(LSFG_SRCS)))
+lsfg_%.o: $(LSFG_DIR)/src/%.cpp
+	@echo $(notdir $<)
+	@$(CXX) $(CXXFLAGS) -w -I$(LSFG_DIR)/include -MMD -MP -c $< -o $@
+OFILES      += $(LSFG_OBJS)
+$(OUTPUT).elf: $(LSFG_OBJS)
+-include $(LSFG_OBJS:.o=.d)
 endif
 
 %.bin.o %_bin.h : %.bin

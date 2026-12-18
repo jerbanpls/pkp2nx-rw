@@ -3548,6 +3548,18 @@ def cmd_push(args, via):
 PULL = {"modules": "cmd_pull_modules"}
 
 
+def cmd_send_logs(args):
+    if len(args) != 1:
+        raise Failure("usage", "Choose one fetched log folder.")
+    try:
+        sd = script("sdftp", "sdftp.py")
+        sd.REPO = REPO
+        rid = sd.send_logs(args[0], runtime_version() or "unknown")
+        return {"id": rid, "dir": args[0]}
+    except (OSError, ValueError) as e:
+        raise Failure("send-logs", str(e), "Check the home server and private/logs-send.")
+
+
 def cmd_pull_logs(args, via):
     """The runtime's logs and the system's crash reports for these games, into
     private/logs/<time> of the checkout (sdftp.py pull-logs): each game's in
@@ -3559,7 +3571,9 @@ def cmd_pull_logs(args, via):
         sd.cmd_pull_logs(card, [dest])
         names = sorted(os.path.relpath(os.path.join(r, n), dest)
                        for r, _, ns in os.walk(dest) for n in ns)
-        return {"dir": dest, "files": names}
+        ready = all(os.path.isfile(os.path.join(REPO, "private", "logs-send", name))
+                    for name in ("logs.ini", "logs-ca.der"))
+        return {"dir": dest, "files": names, "send_ready": ready}
     return with_card(via, fn)
 
 
@@ -3647,6 +3661,7 @@ COMMANDS = {
     "nup": cmd_nup,
     "dump-root": cmd_dump_root,
     "new-game": cmd_new_game,
+    "send-logs": cmd_send_logs,
     "adopt-local": cmd_adopt_local,
     "setup-python": cmd_setup_python,
     "shaders": cmd_shaders,

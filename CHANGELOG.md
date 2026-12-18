@@ -7,7 +7,24 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## Unreleased
+## PKP1.1
+
+You must own the game and supply your own dump. No game data is included.
+
+### New options
+
+- **Experimental LSFG frame generation** is off by default. It can add
+  intermediate images at the 30 fps limit and may cause input lag, visual
+  glitches or instability. It requires your own licensed copy of Lossless
+  Scaling. See [setup instructions](../../blob/main/docs/settings.md#experimental-frame-generation-lsfg).
+- **Switch settings** use the system language where available. Update-enabled
+  builds include manual update checks, download progress and Undo. Keep the
+  separate Rescue app available for offline recovery.
+- **Send Logs** lets configured Switch and desktop users confirm a private
+  text log upload and receive a report ID. Logs can include addresses and
+  serial numbers. No upload destination is provided by default.
+- **Skip building time (Y-Y)** is now off by default in the in-game Mods
+  tab. This shortcut is buggy and can cause crashes.
 
 ### Fixed
 

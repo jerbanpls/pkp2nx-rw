@@ -1,0 +1,22 @@
+lsfg-deko3d: native LSFG library (DLL extraction, SPIR-V translation, UAM
+compilation, shader cache, compute-graph planning)
+
+Upstream repo: https://github.com/NaGaa95/NetherSX2_nx
+Upstream path: third_party/lsfg-deko3d
+Commit:        7538df52128fdaa8a4f028a27458c14fb81bbbe6
+Authors:       PalindromicBreadLoaf (palindromicbreadloaf@tuta.com); adapted
+               from Dolphin-NX (Dolphin Emulator Project), per the file notices
+Licence:       GPL-3.0-or-later (LICENSE.md). CMakeLists.txt and version.hpp.in
+               carry GPL-2.0-or-later notices, as upstream.
+Changes:       Copied unchanged. Only the library folder was taken (src/,
+               include/, LICENSE.md, README.md, CMakeLists.txt, version.hpp.in).
+               No NetherSX2_nx host code, no lsfg-vk, no Lossless.dll, no shaders.
+
+Dependencies the library's build names (not copied here). The library's own
+CMakeLists.txt takes them as LSFG_SPIRV_CROSS_ROOT and UAM_ROOT; the pins are
+in NetherSX2_nx at commit 7538df52, source/deko3d/compiler/:
+  PalindromicBreadLoaf/uam  c0d76aa9107d67edcd35a1b717ace87ee7939c68
+      GPL-2.0-or-later (Uam.cmake, GIT_REPOSITORY https://github.com/PalindromicBreadLoaf/uam.git)
+  KhronosGroup/SPIRV-Cross  ebe2aa0cd80f5eb5cd8a605da604cacf72205f3b
+      Apache-2.0 (CMakeLists.txt line 51-52). Its licence was not checked
+      against a fetched copy here: confirm when it is first fetched.

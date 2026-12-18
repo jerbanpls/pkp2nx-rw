@@ -152,8 +152,8 @@ void parseUrl(const Source &src, string &host, uint16_t &port, string &basePath)
   require(allowed, "Unsupported update host.");
 }
 
-string testHost(const Source &src) {
-  const string suffix = ":8443/";
+string testHost(const Source &src, uint16_t port) {
+  const string suffix = ":" + std::to_string(port) + "/";
   require(!src.ca.empty() && src.base.compare(0, 8, "https://") == 0 &&
               src.base.size() > 8 + suffix.size() &&
               src.base.compare(src.base.size() - suffix.size(), suffix.size(),
@@ -282,7 +282,61 @@ struct Session {
     });
   }
 };
+void writeAll(Session &s, const Source &cur, const string &request,
+              bool upload) {
+  for (size_t offset = 0; offset < request.size();) {
+    u32 n = 0;
+    waitNetwork(cur, "Send", [&] {
+      return R_SUCCEEDED(sslConnectionWrite(
+          &s.conn, request.data() + offset,
+          std::min<size_t>(16384, request.size() - offset), &n));
+    });
+    require(n && n <= request.size() - offset, bad);
+    offset += n;
+    if (upload)
+      progressBytes = offset;
+  }
+}
+
+string receive(Session &s, const Source &cur, size_t limit, const Sink &sink) {
+  return response(
+      [&] {
+        char buf[16384];
+        u32 n = 0;
+        waitNetwork(cur, "Receive", [&] {
+          return R_SUCCEEDED(sslConnectionRead(&s.conn, buf, sizeof(buf), &n));
+        });
+        require(n <= sizeof(buf), bad);
+        return string(buf, n);
+      },
+      limit, sink);
+}
 } // namespace
+
+string postLogs(const Source &src, const string &token, const string &body) {
+  auto host = testHost(src, 8444);
+  require(host == "127.0.0.1" || host.rfind("10.", 0) == 0,
+          "Check log server address.");
+  require(token.size() == 48 && digits(token, "0123456789abcdef"),
+          "Check logs.ini token.");
+  Session s;
+  s.open(src, host, 8444);
+  string headers =
+      "POST /v1/logs HTTP/1.1\r\nHost: " + host +
+      ":8444\r\nContent-Type: application/octet-stream\r\nX-PKP-Token: " +
+      token + "\r\nContent-Length: " + std::to_string(body.size()) +
+      "\r\nConnection: close\r\n\r\n";
+  writeAll(s, src, headers, false);
+  progressTotal = body.size();
+  writeAll(s, src, body, true);
+  string reply;
+  auto redirect = receive(s, src, 256,
+                          [&](const char *p, size_t n) { reply.append(p, n); });
+  require(redirect.empty() && reply.rfind("ok ", 0) == 0 &&
+              reply.back() == '\n',
+          "Log server did not confirm receipt.");
+  return reply.substr(3, reply.size() - 4);
+}
 
 void get(const Source &src, const string &asset, size_t limit,
          const Sink &sink) {
@@ -304,26 +358,8 @@ void get(const Source &src, const string &asset, size_t limit,
     string request = "GET " + path + " HTTP/1.1\r\nHost: " + hostHdr +
                      "\r\nUser-Agent: PKP2NX\r\nAccept-Encoding: "
                      "identity\r\nConnection: close\r\n\r\n";
-    for (size_t offset = 0; offset < request.size();) {
-      u32 n = 0;
-      waitNetwork(cur, "Send", [&] {
-        return R_SUCCEEDED(sslConnectionWrite(&s.conn, request.data() + offset,
-                                              request.size() - offset, &n));
-      });
-      require(n && n <= request.size() - offset, bad);
-      offset += n;
-    }
-    auto location = response(
-        [&] {
-          char buf[16384];
-          u32 n = 0;
-          waitNetwork(cur, "Receive", [&] {
-            return R_SUCCEEDED(sslConnectionRead(&s.conn, buf, sizeof(buf), &n));
-          });
-          require(n <= sizeof(buf), bad);
-          return string(buf, n);
-        },
-        limit, sink);
+    writeAll(s, cur, request, false);
+    auto location = receive(s, cur, limit, sink);
     if (location.empty())
       return;
     require(src.ca.empty(), "Test server redirects are not allowed.");

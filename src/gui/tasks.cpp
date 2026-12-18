@@ -46,7 +46,7 @@ bool running(const std::string& key)
 
 bool isCardTask(const std::string& k)
 {
-    return k == "card" || k == "pull-logs" || k == "push-settings" || k.rfind("push:", 0) == 0 ||
+    return k == "card" || k == "pull-logs" || k == "send-logs" || k == "push-settings" || k.rfind("push:", 0) == 0 ||
            k.rfind("pull:", 0) == 0 || k.rfind("remove:", 0) == 0;
 }
 
@@ -73,6 +73,7 @@ std::vector<std::string> runningWork()
         { "nup:", "Extracting a NUP" },
         { "build-app", "The build of PKP2NX" },
         { "pull-logs", "Fetching the logs" },
+        { "send-logs", "Sending the logs" },
         { "push-settings", "Copying the settings app" },
         { "card", "The connection test" },
         { "setup-python", "Setting up the extractor's Python" },
