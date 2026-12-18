@@ -31,6 +31,13 @@ usage: o2n_fetch.py <command> [args]
                                     checked against payload.json, installed
                                     below <dir>: python/<name> and
                                     checkouts/<repo>-<commit> with its tools
+  updates <owner/repo> <version> [--testing]
+                                    whether a newer full release (or, with
+                                    --testing, a newer test build) than
+                                    <version> (PKP1.1, PKP1.2-pre1) exists:
+                                    state up_to_date, release or test, with
+                                    its version and page; nothing is
+                                    downloaded or installed
 
 Nothing is written outside <dir> or the checkout: archives are unpacked into
 a temporary folder there and renamed into place. A name that leaves the
@@ -569,8 +576,66 @@ def file_sha256(path):
     return h.hexdigest()
 
 
+# --- Update check (notify only) -----------------------------------------------
+
+VERSION_RE = re.compile(r"v?PKP(\d+(?:\.\d+){0,3})(?:-pre(\d+))?")
+
+
+def version_key(text):
+    """Sort key of PKP1.1 / vPKP1.2-pre1, or None: a full release sorts after
+    its test builds (PKP1.2-pre3 < PKP1.2 < PKP1.2.1-pre1)."""
+    m = VERSION_RE.fullmatch(text or "")
+    if not m:
+        return None
+    nums = [int(n) for n in m.group(1).split(".")]
+    nums += [0] * (4 - len(nums))
+    pre = m.group(2)
+    return tuple(nums) + ((0, int(pre)) if pre is not None else (1, 0))
+
+
+def decide_update(releases, current, testing):
+    """releases: GitHub's release list. The fixed tag "testing" (the
+    console's test feed), drafts and tags that are no version are left out."""
+    have = version_key(current)
+    if have is None:
+        raise Failure("usage", "%r is not a PKP2NX version." % current)
+    best = {}
+    for r in releases if isinstance(releases, list) else []:
+        if not isinstance(r, dict) or r.get("draft"):
+            continue
+        tag = r.get("tag_name") or ""
+        key = version_key(tag)
+        if key is None:
+            continue
+        kind = "test" if r.get("prerelease") else "release"
+        if kind not in best or key > best[kind][0]:
+            best[kind] = (key, tag, r.get("html_url") or "")
+    pick = None
+    if "release" in best and best["release"][0] > have:
+        pick = ("release",) + best["release"]
+    if testing and "test" in best and best["test"][0] > max(have, pick[1] if pick else have):
+        pick = ("test",) + best["test"]
+    if not pick:
+        return {"state": "up_to_date", "current": current}
+    state, _, tag, url = pick
+    if not url.startswith("https://github.com/"):
+        url = ""
+    return {"state": state, "current": current, "version": tag[1:] if tag.startswith("v") else tag,
+            "url": url}
+
+
+def cmd_updates(args):
+    testing = "--testing" in args
+    args = [a for a in args if a != "--testing"]
+    if len(args) != 2:
+        raise Failure("usage", "usage: updates <owner/repo> <version> [--testing]")
+    owner, name = check_repo_name(args[0])
+    rels = get_json("/repos/%s/%s/releases?per_page=30" % (owner, name))
+    return decide_update(rels, args[1], testing)
+
+
 COMMANDS = {"hello": lambda a: {}, "repo": cmd_repo, "source": cmd_source,
-            "toolkit": cmd_toolkit, "bundled": cmd_bundled}
+            "toolkit": cmd_toolkit, "bundled": cmd_bundled, "updates": cmd_updates}
 
 
 def main(argv):

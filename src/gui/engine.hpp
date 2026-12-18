@@ -39,6 +39,8 @@ struct Settings
     // "off": the Games list hides experimental games (profiles still being
     // made); anything else, empty included: it shows them (the default).
     std::string experimental;
+    // "on": Settings' update check also names newer test builds (pre-releases).
+    std::string testBuilds;
     // Downloaded checkouts whose code was confirmed: "<path>|<commit>".
     std::vector<std::string> trusted;
 };
@@ -79,6 +81,9 @@ std::vector<std::string> pythonCommand();
 std::string payloadDir();
 // Its commit, or empty.
 std::string payloadCommit();
+// "owner/repo" this app was built from (payload.json), else empty: where
+// Settings looks for newer versions.
+std::string payloadRepo();
 // Where o2n_fetch.py bundled puts its checkout (in dataDir()).
 std::string payloadCheckout();
 bool checkoutHasRuntime(const std::string& repo);

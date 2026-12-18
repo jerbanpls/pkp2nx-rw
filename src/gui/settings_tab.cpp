@@ -4,11 +4,14 @@
 // O2N_SHADER_MEM_GIB, O2N_SHADER_BEST_OF_TWO, O2N_SHADER_FIX_PACK); empty
 // means the builder's default.
 #include <algorithm>
+#include <memory>
 #include <string>
 #include <thread>
 
 #include "desk.hpp"
 #include "engine.hpp"
+#include "pick.hpp"
+#include "tasks.hpp"
 #include "screens.hpp"
 #include "widgets.hpp"
 
@@ -59,6 +62,11 @@ class SettingsTab : public brls::Box
   public:
     SettingsTab()
         : Box(brls::Axis::COLUMN)
+        , listener([this](const std::string& key) {
+            if (key.empty() || key == "updates") {
+                showUpdate();
+            }
+        })
     {
         Page p = page();
         p.root->setGrow(1);
@@ -109,9 +117,104 @@ class SettingsTab : public brls::Box
         er->setMarginTop(0);
         gp->addView(er);
         p.column->addView(gp);
+
+        // Notify only: nothing is downloaded or installed, and nothing is
+        // asked of GitHub until Check is pressed.
+        if (!payloadRepo().empty()) {
+            auto u = heading("Updates");
+            u->setMarginTop(gap::xl);
+            u->setMarginBottom(gap::m);
+            p.column->addView(u);
+            auto up = panel();
+            up->addView(body("This is PKP2NX " O2N_UI_VERSION ". Check asks GitHub for a newer "
+                             "version and shows its download page; nothing is installed."));
+            testBuilds = new Segmented({ "Off", "On" }, settings().testBuilds == "on" ? 1 : 0, [this](int i) {
+                if (i == 1 && settings().testBuilds != "on") {
+                    // Stays Off unless the question is answered yes.
+                    testBuilds->setChosen(0);
+                    auto still = alive;
+                    confirm("Include test builds?",
+                            "Test builds are early versions for testers. They can have bugs. "
+                            "The check will also name a test build when it is newer than the "
+                            "full release.",
+                            "Include", [this, still] {
+                                settings().testBuilds = "on";
+                                saveSettings();
+                                if (*still) {
+                                    testBuilds->setChosen(1);
+                                }
+                            }, false, false);
+                    return;
+                }
+                settings().testBuilds = i == 1 ? "on" : "";
+                saveSettings();
+            });
+            up->addView(formRow("Test builds", testBuilds));
+            auto row = hbox();
+            row->setMarginTop(gap::m);
+            checkButton = button("Check for updates", Kind::Secondary, [] {
+                std::vector<std::string> args = { "updates", payloadRepo(), O2N_UI_VERSION };
+                if (settings().testBuilds == "on") {
+                    args.push_back("--testing");
+                }
+                startFetchTask("updates", args);
+            });
+            row->addView(checkButton);
+            openPage = button("Open download page", Kind::Secondary, [] {
+                std::string url = task("updates").result["url"].str();
+                if (url.rfind("https://github.com/", 0) == 0) {
+                    openFolder(url);
+                }
+            });
+            openPage->setMarginLeft(gap::s);
+            row->addView(openPage);
+            up->addView(row);
+            updateLine = new StatusLine(2);
+            updateLine->setMarginTop(gap::s);
+            up->addView(updateLine);
+            p.column->addView(up);
+            showUpdate();
+        }
     }
 
+    // A question answers on its own time: after a tab change this page is gone.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
+    ~SettingsTab() override { *alive = false; }
+
   private:
+    TaskListener listener;
+    Segmented* testBuilds = nullptr;
+    Button* checkButton = nullptr;
+    Button* openPage = nullptr;
+    StatusLine* updateLine = nullptr;
+
+    void showUpdate()
+    {
+        if (!updateLine) {
+            return;
+        }
+        const Task& t = task("updates");
+        const auto& r = t.result;
+        std::string state = r["state"].str();
+        bool found = !t.running && t.ok && (state == "release" || state == "test") &&
+                     !r["url"].str().empty();
+        openPage->setVisibility(found ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        if (t.running) {
+            updateLine->setProgress(-1, "Asking GitHub...");
+        } else if (t.ran && !t.ok) {
+            updateLine->setText(t.error.empty() ? "The check failed." : t.error + " " + t.fix,
+                                color::warn());
+        } else if (t.ran && state == "up_to_date") {
+            updateLine->setText("Up to date.", color::ok());
+        } else if (t.ran && state == "release") {
+            updateLine->setText("Full release " + r["version"].str() + " is available.", color::ok());
+        } else if (t.ran && state == "test") {
+            updateLine->setText("Test build " + r["version"].str() + " is available.", color::ok());
+        } else {
+            updateLine->clear();
+        }
+    }
+
     TextField* threads;
     TextField* memory;
     Segmented* bestOfTwo;

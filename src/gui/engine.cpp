@@ -438,6 +438,8 @@ void loadSettings()
             g_settings.fixPack = v;
         } else if (k == "experimental") {
             g_settings.experimental = v;
+        } else if (k == "test_builds") {
+            g_settings.testBuilds = v;
         } else if (k == "trusted" && !v.empty()) {
             g_settings.trusted.push_back(v);
         }
@@ -475,6 +477,7 @@ bool saveSettings(std::string* error)
         f << "best_of_two = " << g_settings.bestOfTwo << "\n";
         f << "fix_pack = " << g_settings.fixPack << "\n";
         f << "experimental = " << g_settings.experimental << "\n";
+        f << "test_builds = " << g_settings.testBuilds << "\n";
         for (const auto& t : g_settings.trusted) {
             f << "trusted = " << t << "\n";
         }
@@ -709,6 +712,12 @@ static const json::Value& payloadJson()
         }
     }
     return v;
+}
+
+std::string payloadRepo()
+{
+    std::string owner = payloadJson()["owner"].str(), repo = payloadJson()["repo"].str();
+    return owner.empty() || repo.empty() ? "" : owner + "/" + repo;
 }
 
 std::string payloadCommit()
