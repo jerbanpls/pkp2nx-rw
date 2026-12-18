@@ -10,6 +10,10 @@ The game's tab is ordered the way you will use it: **Graphics**, **Memory and
 CPU**, **Game options**, **Events**, **Extras**, **Experimental**,
 **Troubleshooting**, then **Reset**, **Details** and **Remove**.
 
+Screenshots below are of the app's desktop build, not photos of a console.
+
+![Graphics rows](img/settings-graphics.png)
+
 ## Graphics
 
 | Setting | Does | Does not |
@@ -55,7 +59,13 @@ off.
 | Read ahead | Serves small game file reads from a 256 KiB buffer while loading. | Make loading measurably faster in our tests so far. |
 | Prepare small GPU pools early | Sets up small graphics memory pools before the game asks for them. Uses a little more memory. | Change the picture, or show a measurable gain yet. |
 
+![Memory and CPU rows](img/settings-memory-cpu.png)
+
+![Experimental section](img/settings-experimental.png)
+
 ## Troubleshooting (for bug reports; slows the game)
+
+![Troubleshooting rows](img/settings-troubleshooting.png)
 
 Leave these off to play. They exist so a log can show what went wrong:
 **Diagnostics**, **Per-draw GPU timing**, **Glitch capture**, **Log detail**,
@@ -81,3 +91,5 @@ This is a **starting point, not a proven best**: we did not compare it with
 other clock settings. Stock clocks work. Overclocking is at your own risk, and
 how far memory goes differs per console. If the game crashes or the picture
 glitches, go back to stock. The same card is in the app's **System** tab.
+
+![System tab with the Recommended clocks card](img/settings-system-clocks.png)

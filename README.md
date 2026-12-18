@@ -77,6 +77,22 @@ settings, so missed frames come from CPU time and loading, not the GPU.
 All charts, the frame-time spread, every session and how to make the same
 charts from your own logs: **[docs/performance.md](docs/performance.md)**.
 
+## The settings app
+
+The PKP2NX settings app on the console groups each game's settings and says,
+under each row, what it does and does not do. The full list is in
+[docs/settings.md](docs/settings.md). The two **Experimental** switches are
+off by default and unproven. These are screenshots of the app's desktop build,
+not photos of a console.
+
+| Graphics | Memory and CPU |
+|---|---|
+| ![Graphics rows: render resolution, upscaling, FPS limit, dynamic resolution](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
+
+| Experimental (off by default) | System: recommended clocks |
+|---|---|
+| ![Experimental section: Read ahead and Prepare small GPU pools early, both off](docs/img/settings-experimental.png) | ![System tab with the Recommended clocks card](docs/img/settings-system-clocks.png) |
+
 ## What you need
 
 - A Switch 1 with Atmosphère, signature patches and an NSP installer
