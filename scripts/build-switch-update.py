@@ -14,7 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 PRIVATE = ROOT / "private"
 STATE = PRIVATE / "swupd"
-OUT = PRIVATE / "swupd-sample"
+OUT = STATE / "package"
 MANIFEST = "pkp2nx-switch-update.json"
 FILES = ("pkp2nx-game.nso", "PKP2NX.nro")
 LIMIT = 16 * 1024 * 1024
@@ -75,6 +75,64 @@ def profile():
     game = re.search(r"(?m)^game_version\s*=\s*([\d.]+)", ver)[1]
     module = re.search(r"(?m)^module_id\s*=\s*main\s+([a-fA-F0-9]+)", ver)[1]
     return tid, game, module.lower()
+
+
+
+def requirements():
+    """Hashes of the actual compiler and inputs to the two metadata recipes."""
+    def stamp(*files):
+        parts = [hashlib.sha256((ROOT / name).read_bytes()).digest() for name in files]
+        return hashlib.sha256(b"".join(parts)).hexdigest()
+    require((ROOT / "app/build/game/uam-kind").read_text().strip() == "o2n",
+            "Unknown shader compiler")
+    return dict(compiler=hashlib.sha256((ROOT / "external/bin/o2n-uam").read_bytes()).hexdigest(),
+                npdm=stamp("config/game.npdm.json", "scripts/pack-game.py", "games/pokopia/profile.ini"),
+                nacp=stamp("scripts/pack-game.py", "games/pokopia/profile.ini",
+                           "games/pokopia/versions/0/version.ini"))
+
+
+PACKS = ["shaders.pack"] + [f"shaders.{i}.pack" for i in range(1, 8)] + [
+    "shaders.fix.pack", "shaders.sbuf", "shaders.gsfold", "movies.pack"]
+
+
+def reviewed_profile(dst, c, sk, meta, game, evidence, kit):
+    """Compare documented installed provenance with target requirements offline.
+    No unknown fields are filled from the new build on behalf of the operator.
+    """
+    tid, version, module = profile()
+    req = requirements()
+    comp = meta["compatibility"]
+    require(version == "3.0.0" and comp["game"] == version and comp["module"] == module
+            and meta["title_id"] == tid and not meta["pc_required"], "PC needed: profile")
+    require(evidence == dict(game=version, module=module, **req)
+            and all(comp[k] == v for k, v in req.items()), "PC needed: provenance mismatch")
+    lines = ["review-v2", hashlib.sha256((kit / "inventory").read_bytes()).hexdigest(),
+             req["compiler"], req["npdm"], req["nacp"]]
+    gap = False
+    for i, name in enumerate(PACKS):
+        f = game / name
+        require(not f.is_symlink(), "Unexpected link")
+        if not f.exists():
+            require(i != 0, "Missing shader pack")
+            if i < 8:
+                gap = True
+            lines.append("-")
+            continue
+        require(i >= 8 or not gap, "Missing intermediate shader part")
+        size = f.stat().st_size
+        require(f.is_file() and size >= 8, "Invalid side file")
+        with f.open("rb") as stream:
+            start = stream.read(4096)
+            stream.seek(max(0, size - 4096))
+            end = stream.read(4096)
+        require(i >= 9 or start[:8] == b"O2NSHPK1", "Unexpected shader pack")
+        lines.append(f"{size} " + hashlib.sha256(start + end).hexdigest())
+    body = ("\n".join(lines) + "\n").encode()
+    dst.mkdir(exist_ok=True, parents=True)
+    for name, data in [("review", body), ("review.sig", sign(c, sk, body)),
+                       ("unused", f"{meta['sequence']}\n".encode())]:
+        with (dst / name).open("xb") as stream:
+            stream.write(data)
 
 
 def make_kit(dst, c, sk, meta, game_ini, original):
@@ -155,12 +213,12 @@ def build():
         items.append(dict(name=name, size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
     commit = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
     # The console deliberately accepts only this canonical, fixed-order JSON subset.
-    meta = dict(schema=1, product="PKP2NX", channel="test", title_id=tid,
+    meta = dict(schema=2, product="PKP2NX", channel="test", title_id=tid,
                 sequence=args.sequence, version=args.version, commit=commit,
                 notes=args.notes, pc_required=bool(args.pc_reason), pc_reason=args.pc_reason or "",
                 compatibility=dict(game=game, baseline=args.compatible_baseline or "unknown",
-                                   pack="O2NSHPK1", compiler="unchanged", npdm="unchanged",
-                                   nacp="unchanged", side_files="unchanged"),
+                                   pack="O2NSHPK1", module=module, **requirements(),
+                                   side_files="review-v2"),
                 runtime_build_id=build_id, files=items)
     msg = json.dumps(meta, separators=(",", ":")).encode()
     sig = sign(c, sk, msg)

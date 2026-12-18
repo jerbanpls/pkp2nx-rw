@@ -21,7 +21,7 @@ struct File {
   string hash;
 };
 struct Release {
-  string version, notes, reason, baseline, build;
+  string version, notes, reason, baseline, build, compiler, npdm, nacp;
   unsigned sequence;
   bool pc;
   File runtime, app;

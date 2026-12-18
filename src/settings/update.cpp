@@ -95,7 +95,7 @@ public:
   }
   Release parse() {
     Release r{};
-    take("{\"schema\":1,\"product\":\"PKP2NX\",\"channel\":\"test\",\"title_"
+    take("{\"schema\":2,\"product\":\"PKP2NX\",\"channel\":\"test\",\"title_"
          "id\":\"" +
          string(updateTitle) + "\",\"sequence\":");
     r.sequence = number(2147483647);
@@ -117,10 +117,14 @@ public:
     take(",\"compatibility\":{\"game\":\"" + string(updateGame) +
          "\",\"baseline\":");
     r.baseline = value(48);
-    take(",\"pack\":\"O2NSHPK1\",\"compiler\":\"unchanged\",\"npdm\":"
-         "\"unchanged\","
-         "\"nacp\":\"unchanged\",\"side_files\":\"unchanged\"},\"runtime_build_"
-         "id\":");
+    take(",\"pack\":\"O2NSHPK1\",\"module\":\"" + string(updateModule) +
+         "\",\"compiler\":");
+    r.compiler = hash(64);
+    take(",\"npdm\":");
+    r.npdm = hash(64);
+    take(",\"nacp\":");
+    r.nacp = hash(64);
+    take(",\"side_files\":\"review-v2\"},\"runtime_build_id\":");
     r.build = hash(16);
     take(",\"files\":[");
     r.runtime = file("pkp2nx-game.nso");
@@ -252,11 +256,11 @@ static void download(const Source &src, const File &file, const string &dest) {
 // The three old and new hashes make each rename restartable at either boundary.
 struct Record {
   unsigned gen = 0, seq = 0;
-  string state = "empty", build, log;
+  string state = "empty", build, log, summary;
   std::array<string, 3> old, fresh;
   string body() const {
     string s = std::to_string(gen) + " " + std::to_string(seq) + " " + state +
-               " " + build + " " + log;
+               " " + build + " " + log + " " + summary;
     for (auto &h : old)
       s += " " + h;
     for (auto &h : fresh)
@@ -280,17 +284,19 @@ static Record load(const Paths &p) {
       auto raw = readFile(f, 1024);
       if (raw.size() <= 64 || digest(raw.substr(64)) != raw.substr(0, 64))
         continue;
-      char a[16], b[17], h[7][65];
+      char a[16], b[17], h[8][65];
       if (sscanf(raw.c_str() + 64,
-                 "%u %u %15s %16s %64s %64s %64s %64s %64s %64s %64s", &r.gen,
-                 &r.seq, a, b, h[0], h[1], h[2], h[3], h[4], h[5], h[6]) != 11)
+                 "%u %u %15s %16s %64s %64s %64s %64s %64s %64s %64s %64s",
+                 &r.gen, &r.seq, a, b, h[0], h[1], h[2], h[3], h[4], h[5], h[6],
+                 h[7]) != 12)
         continue;
       r.state = a;
       r.build = b;
       r.log = h[0];
+      r.summary = h[1];
       for (int i = 0; i < 3; i++) {
-        r.old[i] = h[1 + i];
-        r.fresh[i] = h[4 + i];
+        r.old[i] = h[2 + i];
+        r.fresh[i] = h[5 + i];
       }
       if (r.body() != raw.substr(64) || !r.seq || !r.gen ||
           r.gen >= 0xfffffffe || r.gen % 2 != unsigned(slot) ||
@@ -359,16 +365,38 @@ static void compatible(const Paths &p, const Release &r, const Record &last) {
           conflict);
   for (int i = 0; i < 3; i++)
     require(fingerprint(files.live[i]) == kit.old[i], conflict);
-  // Owner-approved preflight receipt, created offline for the specific card.
-  string receipt = r.baseline + "\n";
-  for (const auto &f : files.live) {
+  for (const auto &f : files.live)
     require(!exists(f + ".prev"), conflict);
-    receipt += fingerprint(f) + "\n";
+  const char *pc =
+      "PC needed. Check installed metadata, compiler and pack files.";
+  auto review = p.work() + "review";
+  require(exists(review) && exists(review + ".sig"), pc);
+  auto body = readFile(review, 2048), sig = readFile(review + ".sig", 64);
+  require(sig.size() == 64 &&
+              crypto_ed25519_check(
+                  reinterpret_cast<const uint8_t *>(sig.data()), updateKey,
+                  reinterpret_cast<const uint8_t *>(body.data()),
+                  body.size()) == 0,
+          pc);
+  string expected = "review-v2\n" + fingerprint(p.rescue + "inventory") + "\n" +
+                    r.compiler + "\n" + r.npdm + "\n" + r.nacp + "\n";
+  for (string name :
+       {"shaders.pack", "shaders.1.pack", "shaders.2.pack", "shaders.3.pack",
+        "shaders.4.pack", "shaders.5.pack", "shaders.6.pack", "shaders.7.pack",
+        "shaders.fix.pack", "shaders.sbuf", "shaders.gsfold", "movies.pack"}) {
+    auto path = p.root + "/games/pokopia/" + name;
+    if (!exists(path)) {
+      expected += "-\n";
+      continue;
+    }
+    struct stat st{};
+    require(!stat(path.c_str(), &st) && st.st_size >= 8, pc);
+    size_t n = st.st_size < 4096 ? st.st_size : 4096;
+    expected += std::to_string(st.st_size) + " " +
+                digest(prefix(path, 0, n) + prefix(path, st.st_size - n, n)) +
+                "\n";
   }
-  require(exists(p.work() + "baseline") &&
-              readFile(p.work() + "baseline", 256) == receipt,
-          "PC needed. Verify the installed title, compiler, pack and current "
-          "files.");
+  require(body == expected, pc);
   require(p.active == 1 || p.active == 2, conflict);
   require(exists(files.live[p.active]), conflict);
   if (exists(files.live[0]))
@@ -413,6 +441,7 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   tx.seq = r.sequence;
   tx.build = r.build;
   tx.log = logHash(p);
+  tx.summary = fingerprint(p.root + "/games/pokopia/logs/last-summary.txt");
   save(p, tx, "fetch");
   download(payload, r.runtime, f.part[0]);
   download(payload, r.app, f.part[1]);
@@ -434,6 +463,7 @@ void stage(const Paths &p, const Source &src, const Release &r) {
     require(tx.old[i] == fingerprint(f.live[i]), conflict);
   }
   tx.log = logHash(p);
+  tx.summary = fingerprint(p.root + "/games/pokopia/logs/last-summary.txt");
   tx.build = r.build;
   tx.seq = r.sequence;
   require(!cancelled, "Cancelled.");
@@ -612,24 +642,47 @@ string status(const Paths &p) {
   if (tx.state == "undone" || tx.state == "failed")
     return "Previous installation restored.";
   require(tx.state == "pending", conflict);
-  auto hash = logHash(p);
-  if (hash != "-" && hash != tx.log) {
-    string log = readFile(bootLog(p), maxFile);
-    size_t start =
-        log.rfind("runtime, based on Ounce2NX (build " + tx.build + ")");
-    if (start != string::npos &&
-        log.find("runtime itself crashed", start) == string::npos) {
-      for (size_t i = start; (i = log.find("NVN: present ", i)) != string::npos;
-           ++i) {
-        unsigned n = 0;
-        auto end = log.find('\n', i);
-        if (sscanf(log.c_str() + i, "NVN: present %u (texture slot", &n) == 1 &&
-            n >= 4 && log.find(", copied);", i) < end)
-          return "New build drew frames. Did the game start? Undo if it "
-                 "failed.";
-      }
-    }
+  const string unknown =
+      "Boot not confirmed. Start the game or undo this update.";
+  auto logPath = bootLog(p),
+       summaryPath = p.root + "/games/pokopia/logs/last-summary.txt";
+  if (!exists(logPath) || !exists(summaryPath) || logHash(p) == tx.log ||
+      fingerprint(summaryPath) == tx.summary)
+    return unknown;
+  auto log = readFile(logPath, maxFile), summary = readFile(summaryPath, 1024);
+  auto start = log.rfind("runtime, based on Ounce2NX (build ");
+  auto wanted = "runtime, based on Ounce2NX (build " + tx.build + ") attempt ";
+  if (start == string::npos || log.compare(start, wanted.size(), wanted))
+    return unknown;
+  auto attempt = log.substr(start + wanted.size(), 16);
+  if (attempt.size() != 16 || !digits(attempt, hexchars))
+    return unknown;
+  auto tag = "\nBuild " + tx.build + " attempt " + attempt + "\n";
+  auto marker = summary.find('\n');
+  if (marker == string::npos || summary.substr(marker) != tag)
+    return unknown;
+  summary.resize(marker);
+  if (summary.find("crashed") != string::npos ||
+      summary.find("failed") != string::npos ||
+      summary.find("Could not start") != string::npos ||
+      (summary.rfind("Game ran and stopped: ", 0) == 0 &&
+       summary.rfind("Game ran and stopped: exit ", 0) != 0))
+    return "New build reported a failure. Choose Undo or open PKP2NX Rescue.";
+  if (summary.rfind("Game ran and stopped: exit ", 0) != 0 ||
+      log.find("game stopped: exit", start) == string::npos)
+    return unknown;
+  for (size_t i = start; (i = log.find("NVN: present ", i)) != string::npos;
+       ++i) {
+    unsigned n = 0, slot = 0;
+    int consumed = 0;
+    auto end = log.find('\n', i);
+    if (end != string::npos && i < log.find("game stopped: exit", start) &&
+        sscanf(log.c_str() + i, "NVN: present %u (texture slot %u, copied); %n",
+               &n, &slot, &consumed) == 2 &&
+        consumed > 0 && n >= 4 && slot > 0)
+      return "New build drew frames and exited. Verify play yourself. Undo "
+             "remains available.";
   }
-  return "Boot not confirmed. Start the game or undo this update.";
+  return unknown;
 }
 } // namespace swupd

@@ -196,17 +196,23 @@ int main(int argc, char **argv) {
       put(alt, "legacy");
     else
       p.active = 1;
+    auto review = p.work() + "review";
+    fs::rename(review, review + ".missing");
     rejected([&] { check(p, src); });
-    put(p.work() + "baseline", string("local-v1\n") +
-                                   (absent ? "-" : digest(old)) + "\n" +
-                                   digest("current") + "\n" +
-                                   (absent ? "-" : digest("legacy")) + "\n");
-    auto release =
-        authenticate(readFile(sample + "/pkp2nx-switch-update.json", 8192),
-                     readFile(sample + "/pkp2nx-switch-update.json.sig", 64));
-    put(p.work() + "unused", std::to_string(release.sequence) + "\n");
+    fs::rename(review + ".missing", review);
     auto r = check(p, src);
     if (!cut) {
+      for (auto field : {&Release::compiler, &Release::npdm, &Release::nacp}) {
+        auto other = r;
+        other.*field = "unknown";
+        rejected([&] { stage(p, src, other); });
+      }
+      for (auto name : {"shaders.pack", "shaders.sbuf", "game.ini"}) {
+        auto path = p.root + "/games/pokopia/" + name;
+        fs::rename(path, path + ".missing");
+        rejected([&] { check(p, src); });
+        fs::rename(path + ".missing", path);
+      }
       noSpace = true;
       rejected([&] { stage(p, src, r); });
       noSpace = false;
@@ -256,10 +262,34 @@ int main(int argc, char **argv) {
       assert(status(p).find("not confirmed") != string::npos);
       auto logs = p.root + "/games/pokopia/logs/";
       fs::create_directories(logs);
-      put(logs + "last.log",
-          "runtime, based on Ounce2NX (build " + r.build +
-              ")\nNVN: present 4 (texture slot 1, copied); 0 errors\n");
+      string header = "runtime, based on Ounce2NX (build " + r.build +
+                      ") attempt aaaaaaaaaaaaaaaa\n";
+      string frame = "NVN: present 4 (texture slot 1, copied); 0 errors\ngame "
+                     "stopped: exit\n";
+      string tag = "\nBuild " + r.build + " attempt aaaaaaaaaaaaaaaa\n";
+      put(logs + "last.log", header + frame);
+      auto summary = logs + "last-summary.txt";
+      assert(status(p).find("not confirmed") != string::npos);
+      put(summary, "Game ran and stopped: exit at X" + tag);
       assert(status(p).find("drew frames") != string::npos);
+      put(logs + "last.log",
+          header + frame + "runtime, based on Ounce2NX (build old)");
+      assert(status(p).find("not confirmed") != string::npos);
+      put(logs + "last.log", header + "NVN: present 4 (texture slot 1, no "
+                                      "image);\ngame stopped: exit\n");
+      assert(status(p).find("not confirmed") != string::npos);
+      put(logs + "last.log", header + frame);
+      for (string text :
+           {"Self-test passed",
+            "Game entered but the runtime did not write a final report",
+            "truncated"}) {
+        put(summary, text + tag);
+        assert(status(p).find("not confirmed") != string::npos);
+      }
+      put(summary, "Game ran and stopped: exit at X" + tag + "incomplete");
+      assert(status(p).find("not confirmed") != string::npos);
+      put(summary, "The runtime itself crashed." + tag);
+      assert(status(p).find("failure") != string::npos);
       if (cut == 8) {
         fs::rename(runtime + ".prev", runtime + ".missing");
         rejected([&] { finish(p, true); });

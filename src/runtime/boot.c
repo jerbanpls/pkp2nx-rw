@@ -856,7 +856,11 @@ static void log_header(const O2nConfig *cfg, const char *game)
     }
     char build[2 * BUILD_ID_SHOWN + 1];
     own_build_id(build, sizeof(build));
-    O2N_INFO("PKP2NX %s runtime, based on Ounce2NX (build %s)", O2N_VERSION, build);
+    char attempt[17];
+    snprintf(attempt, sizeof(attempt), "%016lx", (unsigned long)armGetSystemTick());
+    o2n_summary_attempt(build, attempt);
+    O2N_INFO("PKP2NX %s runtime, based on Ounce2NX (build %s) attempt %s", O2N_VERSION, build,
+             attempt);
     O2N_INFO("firmware %u.%u.%u%s, game folder \"%s\"", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
              HOSVER_MICRO(hos), hosversionIsAtmosphere() ? " (Atmosphere)" : "", game);
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, retry_stop %u, "

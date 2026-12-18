@@ -113,6 +113,13 @@ void o2n_logfile_set_mirror(void (*print)(const char *line, size_t len))
     g_mirror = print;
 }
 
+static char g_attempt[64];
+
+void o2n_summary_attempt(const char *build, const char *attempt)
+{
+    snprintf(g_attempt, sizeof(g_attempt), "Build %s attempt %s\n", build, attempt);
+}
+
 void o2n_summary_write(const char *text)
 {
     char path[O2N_PATH_MAX];
@@ -123,6 +130,7 @@ void o2n_summary_write(const char *text)
     }
     fputs(text, f);
     fputc('\n', f);
+    fputs(g_attempt, f);
     fflush(f);
     fsync(fileno(f));
     fclose(f);

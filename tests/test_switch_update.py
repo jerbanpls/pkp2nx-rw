@@ -11,6 +11,15 @@ spec.loader.exec_module(u)
 
 
 class UpdateTest(unittest.TestCase):
+    def test_incompatible_review(self):
+        meta = u.json.loads((u.OUT / u.MANIFEST).read_bytes())
+        _, game, module = u.profile()
+        evidence = dict(game=game, module=module, **u.requirements())
+        for field in evidence:
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "PC needed"):
+                u.reviewed_profile(None, None, None, meta, None,
+                                   dict(evidence, **{field: "unknown"}), None)
+
     def test_signed_package(self):
         c = u.crypto()
         _, pk = u.pair(c, (u.STATE / "test.seed").read_bytes())

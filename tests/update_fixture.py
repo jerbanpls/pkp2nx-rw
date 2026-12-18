@@ -35,3 +35,9 @@ for n in range(10):
     real = json.loads((u.OUT / u.MANIFEST).read_bytes())
     original = [None if n == 7 else b"a"*128, b"current", None if n == 7 else b"legacy"]
     u.make_kit(card / f"kit{n}", c, sk, meta if n == 9 else real, b"test-profile", original)
+
+    (folder / "shaders.pack").write_bytes(b"O2NSHPK1" + bytes(100))
+    (folder / "shaders.sbuf").write_bytes(b"side-file")
+    _, game, module = u.profile()
+    u.reviewed_profile(card / str(n) / "updates", c, sk, meta if n == 9 else real,
+                       folder, dict(game=game, module=module, **u.requirements()), card / f"kit{n}")
