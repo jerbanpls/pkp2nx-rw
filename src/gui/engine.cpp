@@ -281,8 +281,17 @@ static const fs::path& portableDataDir()
         }
         std::string app = appDir();
         std::error_code ec;
-        if (!app.empty() && fs::is_regular_file(u8(app) / "portable.txt", ec)) {
-            return u8(app) / "data";
+        if (!app.empty()) {
+            if (fs::is_regular_file(u8(app) / "portable.txt", ec)) {
+                return u8(app) / "data";
+            }
+#ifdef __APPLE__
+            fs::path bundleDir = u8(app).parent_path().parent_path();
+            if (bundleDir.extension() == ".app" &&
+                fs::is_regular_file(bundleDir.parent_path() / "portable.txt", ec)) {
+                return bundleDir.parent_path() / "data";
+            }
+#endif
         }
         return fs::path();
     }();
@@ -670,9 +679,18 @@ std::string payloadDir()
     if (dir.empty()) {
         return "";
     }
-    fs::path p = u8(dir).parent_path() / "share" / "ounce2nx" / "payload";
     std::error_code ec;
-    return fs::is_regular_file(p / "payload.json", ec) ? str(p) : "";
+    fs::path p = u8(dir).parent_path() / "share" / "ounce2nx" / "payload";
+    if (fs::is_regular_file(p / "payload.json", ec)) {
+        return str(p);
+    }
+#ifdef __APPLE__
+    fs::path r = u8(dir).parent_path() / "Resources" / "share" / "ounce2nx" / "payload";
+    if (fs::is_regular_file(r / "payload.json", ec)) {
+        return str(r);
+    }
+#endif
+    return "";
 }
 
 static const json::Value& payloadJson()
@@ -733,9 +751,22 @@ bool bundledToolsReady()
 
 std::string fetcherPath()
 {
-    std::string p = appDir() + "/engine/o2n_fetch.py";
+    std::string dir = appDir();
+    if (dir.empty()) {
+        return "";
+    }
     std::error_code ec;
-    return fs::is_regular_file(u8(p), ec) ? p : "";
+    fs::path p = u8(dir) / "engine" / "o2n_fetch.py";
+    if (fs::is_regular_file(p, ec)) {
+        return str(p);
+    }
+#ifdef __APPLE__
+    fs::path r = u8(dir).parent_path() / "Resources" / "engine" / "o2n_fetch.py";
+    if (fs::is_regular_file(r, ec)) {
+        return str(r);
+    }
+#endif
+    return "";
 }
 
 int runFetch(const std::vector<std::string>& args, Call call)
