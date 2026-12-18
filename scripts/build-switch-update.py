@@ -77,6 +77,32 @@ def profile():
     return tid, game, module.lower()
 
 
+def make_kit(dst, c, sk, meta, game_ini, original):
+    """Caller has verified the PC backup and the signed target package."""
+    require(len(original) == 3 and any(original[1:]) and game_ini, "Missing originals")
+    require(not dst.exists(), "Preserve previous recovery kit")
+    dst.mkdir(parents=True)
+    old = original[0]
+    start = old[64:72].hex() if old else "-"
+    require(start != meta["runtime_build_id"], "Same runtime")
+    lines = [" ".join(("rescue-v1", *profile(), hashlib.sha256(game_ini).hexdigest(),
+                       str(meta["sequence"]), start, meta["runtime_build_id"]))]
+    for i, raw in enumerate(original):
+        target = meta["files"][int(i != 0)]["sha256"]
+        checksum = "-"
+        if raw is not None:
+            require(0 < len(raw) <= LIMIT, "Bad starting size")
+            checksum = hashlib.sha256(raw).hexdigest()
+            require(checksum != target, "Need distinct A and B")
+            path = dst / f"original-{i}.bin"
+            path.write_bytes(raw)
+            require(path.read_bytes() == raw, "Backup read-back failed")
+        lines.append(f"{i} {len(raw or b'')} {checksum} {target}")
+    data = ("\n".join(lines) + "\n").encode()
+    (dst / "inventory").write_bytes(data)
+    (dst / "inventory.sig").write_bytes(sign(c, sk, data))
+
+
 def build():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)

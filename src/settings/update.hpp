@@ -32,6 +32,7 @@ struct Source {
 struct Paths {
   string root, exefs;
   int active;
+  string rescue = "sdmc:/switch/PKP2NX-Rescue/";
   string work() const { return root + "/updates/"; }
 };
 extern std::atomic_bool cancelled;

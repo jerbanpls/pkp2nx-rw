@@ -27,3 +27,11 @@ c = u.crypto()
 sk, pk = u.pair(c, (u.STATE / "test.seed").read_bytes())
 (dst / u.MANIFEST).write_bytes(msg)
 (dst / (u.MANIFEST+".sig")).write_bytes(u.sign(c, sk, msg))
+
+for n in range(10):
+    folder = card / str(n) / "games/pokopia"
+    folder.mkdir(parents=True)
+    (folder / "game.ini").write_bytes(b"test-profile")
+    real = json.loads((u.OUT / u.MANIFEST).read_bytes())
+    original = [None if n == 7 else b"a"*128, b"current", None if n == 7 else b"legacy"]
+    u.make_kit(card / f"kit{n}", c, sk, meta if n == 9 else real, b"test-profile", original)

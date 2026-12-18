@@ -1,5 +1,6 @@
 #include "update.hpp"
 #include "optional/monocypher-ed25519.h"
+#include "rescue.hpp"
 #include "swupd_key.h"
 extern "C" {
 #include "o2n/codec.h"
@@ -352,6 +353,12 @@ static void compatible(const Paths &p, const Release &r, const Record &last) {
   require(r.baseline == "local-v1", "Use the PC to verify this installation.");
   preflight(p);
   Targets files(p);
+  auto kit = inspectKit(p);
+  require(kit.sequence == r.sequence && kit.to == r.build &&
+              kit.fresh[0] == r.runtime.hash && kit.fresh[1] == r.app.hash,
+          conflict);
+  for (int i = 0; i < 3; i++)
+    require(fingerprint(files.live[i]) == kit.old[i], conflict);
   // Owner-approved preflight receipt, created offline for the specific card.
   string receipt = r.baseline + "\n";
   for (const auto &f : files.live) {

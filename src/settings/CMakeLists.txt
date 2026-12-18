@@ -187,7 +187,20 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SWUPD_DIR}/swu
 if(PLATFORM_SWITCH AND EXISTS "${SWUPD_DIR}/swupd_key.h")
     target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
     target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
-    target_sources(o2n-settings PRIVATE update.cpp update_http.cpp update_ui.cpp
+    target_sources(o2n-settings PRIVATE rescue.cpp update.cpp update_http.cpp update_ui.cpp
         "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"
         "${MONO}/optional/monocypher-ed25519.c")
+    add_executable(pkp-rescue rescue_main.cpp rescue.cpp
+        "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"
+        "${MONO}/optional/monocypher-ed25519.c")
+    target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include")
+    target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -Wall)
+    target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map)
+    target_link_libraries(pkp-rescue PRIVATE nx)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro"
+        COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX Rescue" "PKP2NX" "${O2N_VERSION}" rescue.nacp
+        COMMAND ${NX_ELF2NRO_EXE} pkp-rescue.elf PKP2NX-Rescue.nro --nacp=rescue.nacp --icon=${O2N_ICON}
+        DEPENDS pkp-rescue "${O2N_ICON}" VERBATIM)
+    add_custom_target(rescue_nro DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro")
+    add_dependencies(o2n_settings_nro rescue_nro)
 endif()

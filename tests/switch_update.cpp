@@ -1,3 +1,4 @@
+#include "rescue.hpp"
 // Native exercise of the same parser and installation code as the console.
 // Run via scripts/test-switch-update.sh. All writes go to a fresh ignored tree.
 #include "update.hpp"
@@ -74,8 +75,9 @@ static void http() {
 // Kill the child without unwinding anything. The next process sees only disk.
 static void cuts(const Paths &original, const Release &r, bool undo) {
   for (int cut = 1; cut < 512; ++cut) {
-    string base = original.root + (undo ? "-undo" : "-cut") + std::to_string(cut);
-    Paths card{base, base + "-exefs", original.active};
+    string base =
+        original.root + (undo ? "-undo" : "-cut") + std::to_string(cut);
+    Paths card{base, base + "-exefs", original.active, original.rescue};
     fs::copy(original.root, card.root, fs::copy_options::recursive);
     fs::copy(original.exefs, card.exefs, fs::copy_options::recursive);
     auto pid = fork();
@@ -107,6 +109,67 @@ static void cuts(const Paths &original, const Release &r, bool undo) {
   assert(false);
 }
 
+static void rescueTests(const Paths &p, bool absent) {
+  auto runtime = p.exefs + "/main", app = p.root + "/PKP2NX.nro",
+       alt = p.root + "/Ounce2NX.nro";
+  fs::rename(p.work(), p.root + "/lost");
+  fs::rename(app, app + ".lost");
+  fs::rename(alt, alt + ".lost");
+  auto report = scan(p);
+  assert(!report.changes.empty() && !fs::exists(app));
+  blocked = true;
+  rejected([&] { repair(p, report); });
+  blocked = false;
+  noSpace = true;
+  rejected([&] { repair(p, report); });
+  noSpace = false;
+  auto source = p.rescue + "original-1.bin";
+  put(source, "bad");
+  rejected([&] { repair(p, report); });
+  put(source, "current");
+  auto sig = p.rescue + "inventory.sig", good = readFile(sig, 64);
+  put(sig, "bad");
+  rejected([&] { scan(p); });
+  put(sig, good);
+  put(app, string(16, 'x') + "NRO0" + string(150, 'X'));
+  rejected([&] { scan(p); });
+  fs::rename(app, app + ".unknown");
+  assert(!fs::exists(alt));
+  if (!absent) {
+    put(app, "broken");
+    put(alt, "broken");
+    for (int cut = 1; cut < 100; cut++) {
+      auto root = p.root + "-restore" + std::to_string(cut);
+      Paths test{root, root + "-exefs", 0, p.rescue};
+      fs::copy(p.root, root, fs::copy_options::recursive);
+      fs::copy(p.exefs, test.exefs, fs::copy_options::recursive);
+      auto pid = fork();
+      assert(pid >= 0);
+      if (!pid) {
+        int count = 0;
+        injection = [&](const char *) {
+          if (++count == cut)
+            _exit(42);
+        };
+        repair(test, scan(test));
+        _exit(0);
+      }
+      int result;
+      assert(waitpid(pid, &result, 0) == pid && WIFEXITED(result));
+      repair(test, scan(test));
+      assert(scan(test).changes.empty());
+      if (WEXITSTATUS(result) == 0) {
+        std::cout << "Rescue restart points " << cut - 1 << std::endl;
+        break;
+      }
+      assert(cut < 99 && WEXITSTATUS(result) == 42);
+    }
+  }
+  repair(p, scan(p));
+  assert(scan(p).changes.empty() && readFile(app, 32) == "current");
+  assert(fs::exists(runtime) != absent && fs::exists(alt) != absent);
+  rejected([&] { status(p); });
+}
 int main(int argc, char **argv) {
   assert(argc == 3);
   sample = argv[1];
@@ -118,7 +181,8 @@ int main(int argc, char **argv) {
     if (cut == 9)
       sample = dir + "/mini";
     Paths p{dir + "/" + std::to_string(cut),
-            dir + "/exefs" + std::to_string(cut), cut % 2 + 1};
+            dir + "/exefs" + std::to_string(cut), cut % 2 + 1,
+            dir + "/kit" + std::to_string(cut) + "/"};
     fs::create_directories(p.work());
     fs::create_directories(p.exefs);
     string runtime = p.exefs + "/main", app = p.root + "/PKP2NX.nro",
@@ -200,6 +264,10 @@ int main(int argc, char **argv) {
         fs::rename(runtime + ".prev", runtime + ".missing");
         rejected([&] { finish(p, true); });
         fs::rename(runtime + ".missing", runtime + ".prev");
+      }
+      if (cut == 7 || cut == 9) {
+        rescueTests(p, absent);
+        continue;
       }
       if (cut == 6)
         put(app, "damaged");

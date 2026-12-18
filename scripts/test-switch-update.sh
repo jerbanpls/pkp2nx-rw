@@ -11,6 +11,6 @@ for src in "$m/monocypher.c" "$m/optional/monocypher-ed25519.c" "$w/src/common/c
     cc -O2 -I"$m" -I"$w/include" -ffunction-sections -c "$src" -o "$run/$(basename "$src").o"
 done
 c++ -std=c++17 -Wall -Wextra -O2 -I"$m" -I"$p" -I"$w/include" -I"$w/src/settings" \
-    "$w/src/settings/update.cpp" "$w/src/settings/update_http.cpp" "$w/tests/switch_update.cpp" \
+    "$w/src/settings/rescue.cpp" "$w/src/settings/update.cpp" "$w/src/settings/update_http.cpp" "$w/tests/switch_update.cpp" \
     "$run"/*.o -Wl,--gc-sections -o "$run/test"
 "$run/test" "$w/private/swupd-sample" "$run/card"
