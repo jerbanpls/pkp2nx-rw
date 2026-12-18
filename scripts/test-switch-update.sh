@@ -6,6 +6,7 @@ p="$w/private/swupd"
 m="$w/third_party/monocypher/src"
 run="$(mktemp -d "$p/native-XXXXXXXX")"
 mkdir "$run/card"
+python3 -I "$w/tests/update_fixture.py" "$run/card"
 for src in "$m/monocypher.c" "$m/optional/monocypher-ed25519.c" "$w/src/common/codec.c" "$w/src/common/util.c"; do
     cc -O2 -I"$m" -I"$w/include" -ffunction-sections -c "$src" -o "$run/$(basename "$src").o"
 done

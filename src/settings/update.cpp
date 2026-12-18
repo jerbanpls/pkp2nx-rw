@@ -13,6 +13,15 @@ extern "C" {
 
 namespace swupd {
 std::atomic_bool cancelled{false};
+#ifndef __SWITCH__
+std::function<void(const char *)> injection;
+static void point(const char *name) {
+  if (injection)
+    injection(name);
+}
+#else
+static void point(const char *) {}
+#endif
 static constexpr size_t maxFile = 16 * 1024 * 1024;
 static const char *invalid = "Invalid update description.";
 static const char *storage =
@@ -132,24 +141,39 @@ Release authenticate(const string &msg, const string &sig) {
   return Reader(msg).parse();
 }
 
-struct CloseFile { void operator()(FILE *f) const { fclose(f); } };
+static bool exists(const string &path);
+struct CloseFile {
+  void operator()(FILE *f) const { fclose(f); }
+};
 using Handle = std::unique_ptr<FILE, CloseFile>;
 static Handle openFile(const string &path, const char *mode) {
+  if (mode[0] == 'w')
+    (void)exists(path);
   Handle h(fopen(path.c_str(), mode));
   require(bool(h), storage);
   return h;
 }
 
 static void flush(Handle &h) {
-  require(fflush(h.get()) == 0 && fsync(fileno(h.get())) == 0 &&
-              fclose(h.release()) == 0,
-          storage);
+  point("before flush");
+  require(fflush(h.get()) == 0 && fsync(fileno(h.get())) == 0, storage);
+  point("after flush");
+  point("before close");
+  require(fclose(h.release()) == 0, storage);
+  point("after close");
 }
 
 static bool exists(const string &path) {
   struct stat st{};
-  if (stat(path.c_str(), &st) == 0)
+#ifdef __SWITCH__
+  int rc = stat(path.c_str(), &st);
+#else
+  int rc = lstat(path.c_str(), &st);
+#endif
+  if (rc == 0) {
+    require(S_ISREG(st.st_mode), conflict);
     return true;
+  }
   require(errno == ENOENT, storage);
   return false;
 }
@@ -246,27 +270,42 @@ static Record load(const Paths &p) {
   Record best;
   bool found = false;
   for (int slot = 0; slot < 2; ++slot) {
-    auto f = journal(p, slot);
-    if (!exists(f))
-      continue;
-    found = true;
-    auto raw = readFile(f, 1024);
-    if (raw.size() <= 64 || digest(raw.substr(64)) != raw.substr(0, 64))
-      continue;
     Record r;
-    char a[16], b[17], h[7][65];
-    if (sscanf(raw.c_str() + 64,
-               "%u %u %15s %16s %64s %64s %64s %64s %64s %64s %64s", &r.gen,
-               &r.seq, a, b, h[0], h[1], h[2], h[3], h[4], h[5], h[6]) != 11)
+    try {
+      auto f = journal(p, slot);
+      if (!exists(f))
+        continue;
+      found = true;
+      auto raw = readFile(f, 1024);
+      if (raw.size() <= 64 || digest(raw.substr(64)) != raw.substr(0, 64))
+        continue;
+      char a[16], b[17], h[7][65];
+      if (sscanf(raw.c_str() + 64,
+                 "%u %u %15s %16s %64s %64s %64s %64s %64s %64s %64s", &r.gen,
+                 &r.seq, a, b, h[0], h[1], h[2], h[3], h[4], h[5], h[6]) != 11)
+        continue;
+      r.state = a;
+      r.build = b;
+      r.log = h[0];
+      for (int i = 0; i < 3; i++) {
+        r.old[i] = h[1 + i];
+        r.fresh[i] = h[4 + i];
+      }
+      if (r.body() != raw.substr(64) || !r.seq || !r.gen ||
+          r.gen >= 0xfffffffe || r.gen % 2 != unsigned(slot) ||
+          r.build.size() != 16 || !digits(r.build, hexchars))
+        continue;
+      for (auto &sum : h)
+        require(string(sum) == "-" ||
+                    (string(sum).size() == 64 && digits(sum, hexchars)),
+                conflict);
+    } catch (const std::runtime_error &) {
+      found = true;
       continue;
-    r.state = a;
-    r.build = b;
-    r.log = h[0];
-    for (int i = 0; i < 3; i++) {
-      r.old[i] = h[1 + i];
-      r.fresh[i] = h[4 + i];
     }
-    if (r.body() == raw.substr(64) && r.gen > best.gen)
+    if (best.gen)
+      require(best.gen + 1 == r.gen || r.gen + 1 == best.gen, conflict);
+    if (r.gen > best.gen)
       best = r;
   }
   require(!found || best.gen, conflict);
@@ -274,15 +313,20 @@ static Record load(const Paths &p) {
 }
 
 static void save(const Paths &p, Record &r, const string &state) {
+  point("before record");
+  require(r.gen < 0xfffffffd, conflict);
   r.state = state;
   ++r.gen;
   auto dest = journal(p, r.gen % 2);
   auto data = r.body();
   data = digest(data) + data;
   auto h = openFile(dest, "wb");
+  point("before write");
   require(fwrite(data.data(), 1, data.size(), h.get()) == data.size(), storage);
+  point("after write");
   flush(h);
   require(readFile(dest, 1024) == data, storage);
+  point("after record");
 }
 
 struct Targets {
@@ -296,8 +340,14 @@ struct Targets {
 
 static void compatible(const Paths &p, const Release &r, const Record &last) {
   require(!r.pc, "PC needed. " + r.reason);
-  require(r.sequence > last.seq, "This update is already installed or older.");
-  require(last.state == "empty" || last.state == "undone",
+  require(!exists(p.work() + "spent") && exists(p.work() + "unused") &&
+              readFile(p.work() + "unused", 24) ==
+                  std::to_string(r.sequence) + "\n",
+          "Already attempted or history missing. Use the PC.");
+  require(last.state == "empty" ||
+              ((last.state == "fetch" || last.state == "ready") &&
+               last.seq == r.sequence && last.fresh[0] == r.runtime.hash &&
+               last.fresh[1] == r.app.hash),
           "Undo or recover the previous test first.");
   require(r.baseline == "local-v1", "Use the PC to verify this installation.");
   preflight(p);
@@ -332,6 +382,8 @@ Release check(const Paths &p, const Source &src) {
   return r;
 }
 
+static string retained(const Paths &, int);
+static void moveFile(const string &, const string &);
 void stage(const Paths &p, const Source &src, const Release &r) {
   auto tx = load(p);
   compatible(p, r, tx);
@@ -343,6 +395,18 @@ void stage(const Paths &p, const Source &src, const Release &r) {
     require(i != string::npos, invalid);
     payload.base.replace(i, string::npos, "/download/" + r.version + "/");
   }
+  for (int i = 0; i < 3; i++) {
+    if (exists(f.part[i])) {
+      require(tx.state == "fetch" || tx.state == "ready", conflict);
+      moveFile(f.part[i], retained(p, i));
+    }
+    tx.old[i] = fingerprint(f.live[i]);
+  }
+  tx.fresh = {r.runtime.hash, r.app.hash, r.app.hash};
+  tx.seq = r.sequence;
+  tx.build = r.build;
+  tx.log = logHash(p);
+  save(p, tx, "fetch");
   download(payload, r.runtime, f.part[0]);
   download(payload, r.app, f.part[1]);
   require(prefix(f.part[0], 0, 4) == "NSO0" &&
@@ -360,7 +424,7 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   tx.fresh = {r.runtime.hash, r.app.hash, r.app.hash};
   for (int i = 0; i < 3; ++i) {
     require(fingerprint(f.part[i]) == tx.fresh[i], storage);
-    tx.old[i] = fingerprint(f.live[i]);
+    require(tx.old[i] == fingerprint(f.live[i]), conflict);
   }
   tx.log = logHash(p);
   tx.build = r.build;
@@ -369,76 +433,177 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   save(p, tx, "ready");
 }
 
-static void moveFile(const string &a, const string &b) {
-  require(!exists(b) && rename(a.c_str(), b.c_str()) == 0, storage);
+static bool damaged(const string &path, int index) {
+  struct stat st{};
+  require(!stat(path.c_str(), &st), storage);
+  return st.st_size < 128 ||
+         prefix(path, index ? 16 : 0, 4) != (index ? "NRO0" : "NSO0");
 }
 
-// Only after the UI closes. Undo works after any individual rename, including
-// a first installation where there was no SD override or no legacy NRO.
-void finish(const Paths &p, bool undo) {
+// Retained files always have a fresh name, even after a cancelled retry.
+static string retained(const Paths &p, int index) {
+  for (int n = 0; n < 128; ++n) {
+    auto dest = p.work() + "retained-" + std::to_string(index) + "-" +
+                std::to_string(n);
+    if (!exists(dest))
+      return dest;
+  }
+  throw std::runtime_error(conflict);
+}
+
+static void moveFile(const string &a, const string &b) {
+  require(exists(a) && !exists(b), conflict);
+  point("before rename");
+  require(rename(a.c_str(), b.c_str()) == 0, storage);
+  point("after rename");
+}
+
+static void verifySet(const Targets &f, const Record &tx, bool installed) {
+  point("before verify");
+  for (int i = 0; i < 3; i++) {
+    require(fingerprint(f.live[i]) == (installed ? tx.fresh[i] : tx.old[i]),
+            conflict);
+    require(fingerprint(f.live[i] + ".prev") == (installed ? tx.old[i] : "-"),
+            conflict);
+  }
+  point("after verify");
+}
+
+static void restore(const Paths &p, const Targets &f, Record &tx,
+                    bool explicitUndo) {
+  // Check the entire recovery source before displacing anything.
+  for (int i = 0; i < 3; i++) {
+    auto live = fingerprint(f.live[i]), prev = fingerprint(f.live[i] + ".prev");
+    if (live == tx.old[i] && prev == "-")
+      continue;
+    require(prev == tx.old[i], conflict);
+    if (live != "-" && live != tx.fresh[i])
+      require(explicitUndo && damaged(f.live[i], i), conflict);
+    if (live != "-")
+      retained(p, i);
+  }
+  save(p, tx, "undo");
+  for (int i : {0, p.active, 3 - p.active}) {
+    auto path = f.live[i], backup = path + ".prev";
+    auto live = fingerprint(path);
+    if (live == tx.old[i] && !exists(backup))
+      continue;
+    require(fingerprint(backup) == tx.old[i], conflict);
+    if (live != "-") {
+      require(live == tx.fresh[i] || (explicitUndo && damaged(path, i)),
+              conflict);
+      save(p, tx, "undo");
+      moveFile(path, retained(p, i));
+      save(p, tx, "undo");
+    }
+    if (tx.old[i] != "-") {
+      save(p, tx, "undo");
+      moveFile(backup, path);
+      save(p, tx, "undo");
+    }
+    require(fingerprint(path) == tx.old[i], conflict);
+  }
+  verifySet(f, tx, false);
+  save(p, tx, explicitUndo ? "undone" : "failed");
+}
+
+static void apply(const Paths &p, bool undo, const Release *offer) {
   require(p.active == 1 || p.active == 2, conflict);
   idle();
   auto tx = load(p);
   Targets f(p);
   if (undo) {
-    require(tx.state == "ready" || tx.state == "pending" || tx.state == "undo",
-            "Nothing to undo.");
-    save(p, tx, "undo");
-  } else {
-    require(tx.state == "ready", conflict);
-    preflight(p);
+    require(canUndo(p), "Nothing to undo.");
+    restore(p, f, tx, true);
+    return;
   }
-  int other = 3 - p.active;
-  std::array<int, 3> order = undo ? std::array<int, 3>{0, other, p.active}
-                                  : std::array<int, 3>{other, p.active, 0};
-  for (int i : order) {
-    auto path = f.live[i], backup = path + ".prev", part = f.part[i];
-    auto live = fingerprint(path), old = tx.old[i], fresh = tx.fresh[i];
-    auto prev = fingerprint(backup);
-    require(prev == "-" || prev == old, conflict);
-    if (undo) {
-      if (live == old && prev == "-")
-        continue;
-      require(prev == old, conflict);
-      if (live != "-") {
-        require(live == fresh, conflict);
-        moveFile(path, p.work() + "retained-" + std::to_string(tx.seq) + "-" +
-                           std::to_string(i));
-      }
-      if (old != "-")
-        moveFile(backup, path);
-      require(fingerprint(path) == old, conflict);
-    } else {
-      if (live == fresh && prev == old)
-        continue;
-      require(fingerprint(part) == fresh, conflict);
-      if (live != "-") {
-        require(live == old && prev == "-", conflict);
+  require(offer && tx.state == "ready" && offer->sequence == tx.seq &&
+              offer->runtime.hash == tx.fresh[0] &&
+              offer->app.hash == tx.fresh[1] && tx.fresh[1] == tx.fresh[2] &&
+              tx.build == offer->build,
+          conflict);
+  compatible(p, *offer, tx);
+  verifySet(f, tx, false);
+  for (int i = 0; i < 3; i++)
+    require(fingerprint(f.part[i]) == tx.fresh[i], conflict);
+  space(0);
+  // A one-use, PC-provisioned permit survives loss of both journals. Missing
+  // or consumed permits never mean a new card, even after offline Rescue.
+  save(p, tx, "install");
+  moveFile(p.work() + "unused", p.work() + "spent");
+  save(p, tx, "install");
+  try {
+    for (int i : {3 - p.active, p.active, 0}) {
+      auto path = f.live[i], backup = path + ".prev";
+      require(fingerprint(path) == tx.old[i] && !exists(backup), conflict);
+      if (tx.old[i] != "-") {
+        save(p, tx, "install");
         moveFile(path, backup);
+        save(p, tx, "install");
       }
-      require(fingerprint(backup) == old, conflict);
-      moveFile(part, path);
-      require(fingerprint(path) == fresh, conflict);
+      save(p, tx, "install");
+      moveFile(f.part[i], path);
+      require(fingerprint(path) == tx.fresh[i], conflict);
+      save(p, tx, "install");
     }
-    save(p, tx, tx.state);
+    verifySet(f, tx, true);
+    save(p, tx, "pending");
+  } catch (...) {
+    // Do not depend on another successful journal write to put back a
+    // displaced live file when the card has just filled up.
+    for (int i : {0, p.active, 3 - p.active}) {
+      auto path = f.live[i], backup = path + ".prev";
+      if (!exists(path) && tx.old[i] != "-" && fingerprint(backup) == tx.old[i])
+        moveFile(backup, path);
+    }
+    restore(p, f, tx, false);
+    throw;
   }
-  save(p, tx, undo ? "undone" : "pending");
+}
+
+void finish(const Paths &p, bool undo, const Release *offer) {
+  try {
+    apply(p, undo, offer);
+  } catch (const std::exception &e) {
+    try {
+      auto tx = load(p);
+      auto msg = std::to_string(tx.gen) + " " + (undo ? "Undo" : "Install") +
+                 " failed. " + e.what();
+      auto file = openFile(p.work() + "exit-error", "wb");
+      require(fwrite(msg.data(), 1, msg.size(), file.get()) == msg.size(),
+              storage);
+      flush(file);
+    } catch (...) {
+    } // Status also reconciles the journal against live files.
+    throw;
+  }
 }
 
 bool canUndo(const Paths &p) {
   auto r = load(p);
-  return r.state == "ready" || r.state == "pending" || r.state == "undo";
+  return r.state == "install" || r.state == "pending" || r.state == "undo";
 }
 
 string status(const Paths &p) {
   auto tx = load(p);
-  if (tx.state == "empty")
+  if (exists(p.work() + "exit-error")) {
+    auto msg = readFile(p.work() + "exit-error", 512);
+    auto tag = std::to_string(tx.gen) + " ";
+    if (msg.compare(0, tag.size(), tag) == 0)
+      return msg.substr(tag.size()) + " Try Undo or open PKP2NX Rescue.";
+  }
+  if (tx.state == "empty") {
+    require(exists(p.work() + "unused") && !exists(p.work() + "spent"),
+            "History missing. Open PKP2NX Rescue or use the PC.");
     return "No previous update.";
-  if (tx.state == "undone")
+  }
+  if (tx.state == "install" || tx.state == "undo")
+    return "Interrupted update. Choose Undo or open PKP2NX Rescue.";
+  verifySet(Targets(p), tx, tx.state == "pending");
+  if (tx.state == "fetch" || tx.state == "ready")
+    return "Install not completed. Check again to retry.";
+  if (tx.state == "undone" || tx.state == "failed")
     return "Previous installation restored.";
-  if (tx.state == "ready" || tx.state == "undo")
-    return "Interrupted update. Choose Undo to restore, or reopen from the "
-           "other app name if locked.";
   require(tx.state == "pending", conflict);
   auto hash = logHash(p);
   if (hash != "-" && hash != tx.log) {

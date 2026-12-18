@@ -177,7 +177,7 @@ brls::Box *controls() {
     if (busy())
       return;
     confirm(
-        "Close settings and restore the previous files?", "Restore",
+        "Restore previous files? Damaged files will be moved aside.", "Restore",
         [] {
           if (busy())
             return;
@@ -200,6 +200,10 @@ void tick() {
   if (!worker.joinable() || !done)
     return;
   worker.join();
+  if (cancelled) {
+    toast("Cancelled.");
+    return;
+  }
   if (!error.empty()) {
     alert("Updates", error);
     return;
@@ -234,7 +238,7 @@ void shutdown() {
   // NRO.
   romfsExit();
   try {
-    finish(paths, exitUndo);
+    finish(paths, exitUndo, &offer);
   } catch (const std::exception &) {
     // The persisted transaction remains recoverable on the next launch.
   }

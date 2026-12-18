@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 using namespace swupd;
@@ -69,14 +71,52 @@ static void http() {
   cancelled = false;
 }
 
+// Kill the child without unwinding anything. The next process sees only disk.
+static void cuts(const Paths &original, const Release &r, bool undo) {
+  for (int cut = 1; cut < 512; ++cut) {
+    string base = original.root + (undo ? "-undo" : "-cut") + std::to_string(cut);
+    Paths card{base, base + "-exefs", original.active};
+    fs::copy(original.root, card.root, fs::copy_options::recursive);
+    fs::copy(original.exefs, card.exefs, fs::copy_options::recursive);
+    auto pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+      int count = 0;
+      injection = [&](const char *) {
+        if (++count == cut)
+          _exit(42);
+      };
+      finish(card, undo, &r);
+      _exit(0);
+    }
+    int result;
+    assert(waitpid(pid, &result, 0) == pid && WIFEXITED(result));
+    assert(WEXITSTATUS(result) == 0 || WEXITSTATUS(result) == 42);
+    assert(!status(card).empty());
+    if (canUndo(card))
+      finish(card, true);
+    assert(readFile(card.exefs + "/main", 128) == string(128, 'a'));
+    assert(readFile(card.root + "/PKP2NX.nro", 128) == "current");
+    assert(readFile(card.root + "/Ounce2NX.nro", 128) == "legacy");
+    if (WEXITSTATUS(result) == 0) {
+      std::cout << (undo ? "Undo" : "Install") << " restart points " << cut - 1
+                << std::endl;
+      return;
+    }
+  }
+  assert(false);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   sample = argv[1];
   http();
   string dir = argv[2];
-  assert(fs::is_empty(dir));
+  assert(fs::exists(dir + "/mini"));
   Source src{"https://test/", "test"};
-  for (int cut = 0; cut <= 8; ++cut) {
+  for (int cut = 0; cut <= 9; ++cut) {
+    if (cut == 9)
+      sample = dir + "/mini";
     Paths p{dir + "/" + std::to_string(cut),
             dir + "/exefs" + std::to_string(cut), cut % 2 + 1};
     fs::create_directories(p.work());
@@ -97,6 +137,10 @@ int main(int argc, char **argv) {
                                    (absent ? "-" : digest(old)) + "\n" +
                                    digest("current") + "\n" +
                                    (absent ? "-" : digest("legacy")) + "\n");
+    auto release =
+        authenticate(readFile(sample + "/pkp2nx-switch-update.json", 8192),
+                     readFile(sample + "/pkp2nx-switch-update.json.sig", 64));
+    put(p.work() + "unused", std::to_string(release.sequence) + "\n");
     auto r = check(p, src);
     if (!cut) {
       noSpace = true;
@@ -117,20 +161,31 @@ int main(int argc, char **argv) {
       assert(!canUndo(p) && readFile(runtime, 128) == old);
     }
     stage(p, src, r);
-    assert(canUndo(p));
-    if (cut < 7) {
-      // Simulate loss of power after each possible rename boundary.
-      int i = 0;
-      for (auto path :
-           {p.active == 1 ? alt : app, p.active == 1 ? app : alt, runtime}) {
-        if (i++ < cut)
-          fs::rename(path, path + ".prev");
-        if (i++ < cut)
-          fs::rename(path == runtime ? p.work() + "main.part" : path + ".part",
-                     path);
-      }
+    assert(!canUndo(p));
+    if (cut == 9)
+      cuts(p, r, false);
+    if (cut == 0) {
+      check(p, src);
+      stage(p, src, r);
+      noSpace = true;
+      rejected([&] { finish(p, false, &r); });
+      noSpace = false;
+      assert(status(p).find("failed") != string::npos);
+    }
+    if (cut < 6) {
+      int moves = 0;
+      injection = [&](const char *what) {
+        if (string(what) == "before rename" && ++moves == cut + 2)
+          throw std::runtime_error("locked");
+      };
+      rejected([&] { finish(p, false, &r); });
+      injection = {};
+      assert(status(p).find("failed") != string::npos);
     } else {
-      finish(p, false);
+      finish(p, false, &r);
+      assert(canUndo(p));
+      if (cut == 9)
+        cuts(p, r, true);
       assert(digest(readFile(runtime, 16777216)) == r.runtime.hash);
       assert(digest(readFile(app, 16777216)) == r.app.hash);
       assert(digest(readFile(alt, 16777216)) == r.app.hash);
@@ -146,8 +201,10 @@ int main(int argc, char **argv) {
         rejected([&] { finish(p, true); });
         fs::rename(runtime + ".missing", runtime + ".prev");
       }
+      if (cut == 6)
+        put(app, "damaged");
+      finish(p, true);
     }
-    finish(p, true);
     assert(!canUndo(p));
     assert(readFile(app, 32) == "current");
     if (absent)
@@ -155,6 +212,14 @@ int main(int argc, char **argv) {
     else
       assert(readFile(runtime, 128) == old && readFile(alt, 32) == "legacy");
     rejected([&] { check(p, src); });
+    if (cut == 8) {
+      auto j = p.work() + "journal.";
+      put(j + "0", string(1100, 'a'));
+      assert(!status(p).empty());
+      put(j + "1", "torn");
+      rejected([&] { status(p); });
+      rejected([&] { check(p, src); });
+    }
   }
   std::cout
       << "HTTP framing, signed package, bad inputs, rollback and replay OK\n";

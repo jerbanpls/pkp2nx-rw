@@ -43,10 +43,13 @@ string digest(const string &data);
 Release authenticate(const string &msg, const string &sig);
 Release check(const Paths &, const Source &);
 void stage(const Paths &, const Source &, const Release &);
-void finish(const Paths &, bool undo);
+void finish(const Paths &, bool undo, const Release *offer = nullptr);
 string status(const Paths &);
 void preflight(const Paths &);
 void idle();
+#ifndef __SWITCH__
+extern std::function<void(const char *)> injection;
+#endif
 void space(size_t bytes);
 bool canUndo(const Paths &);
 } // namespace swupd
