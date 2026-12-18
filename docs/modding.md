@@ -117,8 +117,8 @@ the existing features that use nearby code.
 1. `make app`.
 2. Copy `build/pkp2nx-game.nso` to
    `sdmc:/atmosphere/contents/<title id>/exefs/main`, where the title ID is
-   `title_id` in `games/pokopia/profile.ini` without the `0x` (FTP, USB or a
-   card reader). Keep the file that was there.
+   `title_id` in `games/pokopia/profile.ini` without the `0x` (by FTP, USB, or
+   with the SD card in your PC). Keep the file that was there.
 3. Turn on Log detail in the game's Troubleshooting settings, play, and
    fetch the log with the desktop app (Console). Your `NXLOG` lines are in it.
 

@@ -288,7 +288,7 @@ def build(toolkit_dir, out, source_tree=None):
             "(Replace ~/Downloads/PKP2NX.app with /Applications/PKP2NX.app if you moved it.)\n\n"
             "First launch installs the included tools and Python into\n"
             "~/Library/Application Support/Ounce2NX if no usable checkout is configured.\n"
-            "macOS USB MTP transfer is not included: copy over Wi-Fi (FTP) or an SD card reader.\n"
+            "macOS USB MTP transfer is not included: copy over Wi-Fi (FTP) or put the SD card in your Mac.\n"
             "For portable mode, create portable.txt beside PKP2NX.app.\n"
             "Licences are in PKP2NX.app/Contents/Resources/resources/licenses.\n",
             encoding="utf-8", newline="\n")
