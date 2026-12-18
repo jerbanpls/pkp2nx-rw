@@ -54,3 +54,12 @@ A table the version does not have is left out.
 
 Strings: u32 count, then each UTF-8 string ending in a 0 byte. Words: u32
 count, then u16 values.
+
+## Loading
+
+The editor reads the pack with `src/save_editor/tables.*`. A pack that is
+missing, larger than 16 MiB, of another format version, cut short, or has a
+part that does not match its size is not used; the editor then shows numbers
+(`Item 1234`, `Pokedex 3`) and everything else still works. The reason is
+shown in the editor and written to the log. An item with no name in the pack
+also shows its number.
