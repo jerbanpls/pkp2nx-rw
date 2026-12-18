@@ -9,6 +9,9 @@ Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
 multi-version support, Switch 1 Link Play (`ldn_mitm`), mod hooks, dated
 event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 
+Website: [pkp2nx.com](https://pkp2nx.com/): install guide, requirements,
+performance data and the download list for every release.
+
 ## Start Here
 
 New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
