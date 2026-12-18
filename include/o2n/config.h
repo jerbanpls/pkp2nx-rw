@@ -145,6 +145,9 @@ typedef struct {
     /* romfs_read_ahead = on|off (default off): serve small sequential reads
        of the game's files from a 256 KiB window (o2n/romfs_io.h). */
     bool romfs_read_ahead;
+    /* gpu_pool_premap = on|off (default off): small cached NVN pools get
+       their GPU memory block made early (nvn_premap.h). */
+    bool gpu_pool_premap;
     /* fourth_core = off|on|service (0 off, 1 on, 2 service, as O2nGameInfo
        fourth_core): what of the game's process runs on the console's core 3
        (the 4th CPU core row). fourth_core_set: it came from the file (or the

@@ -1130,6 +1130,8 @@ static void run_wd_start(void)
    waits for memory but the next pass for it must wait (o2n_reclaim_oom_ready). */
 #define SUPERVISE_OOM_NS 2000000ull
 
+static bool cfg_premap; /* gpu_pool_premap: the status line shows its counts */
+
 static void supervise(Handle game_thread)
 {
     svcSetThreadPriority(CUR_THREAD_HANDLE, SUPERVISOR_PRIORITY);
@@ -1268,6 +1270,12 @@ static void supervise(Handle game_thread)
                     }
                     last_hits = hits;
                     last_fills = fills;
+                }
+                if (cfg_premap) {
+                    uint64_t made, used, dropped;
+                    o2n_nvn_premap_stats(&made, &used, &dropped);
+                    O2N_INFO("NVN: pool premap: %lu made, %lu used, %lu dropped in all",
+                             (unsigned long)made, (unsigned long)used, (unsigned long)dropped);
                 }
                 last_reads = reads;
                 last_bytes = bytes;
@@ -2566,6 +2574,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     o2n_stall_set_samples(gi->stall_sample_s[0], gi->stall_sample_s[1]);
     o2n_nvn_set_discard_pool(gi->nvn_discard_pool);
+    if (cfg->gpu_pool_premap) {
+        cfg_premap = true;
+        o2n_nvn_set_premap(true);
+        O2N_INFO("NVN: gpu_pool_premap on");
+    }
     o2n_nvn_set_barrier_l2(gi->barrier_l2);
     o2n_nvn_set_bind_cache(gi->bind_cache);
     if (gi->bind_cache != O2N_BIND_CACHE_OFF) {
