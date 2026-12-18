@@ -286,6 +286,11 @@ void o2n_nvn_live_setup(uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh, uint
    render targets are discarded, 0 for none. Boot, before the game. */
 void o2n_nvn_set_discard_pool(uint32_t slot);
 
+/* gpu_pool_premap (o2n/config.h): make small pools' blocks early. Off at
+   start. Boot, before the game. Stats: premaps made, used, dropped. */
+void o2n_nvn_set_premap(bool on);
+void o2n_nvn_premap_stats(uint64_t *made, uint64_t *used, uint64_t *dropped);
+
 /* gpu_barrier_l2 (o2n/config.h, O2N_BARRIER_L2_*). Boot, before the game. */
 void o2n_nvn_set_barrier_l2(uint32_t mode);
 

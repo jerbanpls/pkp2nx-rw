@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" width="720" height="320" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Average frame rate per session (fps limit 30)">
+<rect width="720" height="320" fill="#ffffff"/>
+<text x="56" y="22" font-size="14" font-weight="600" fill="#191919">Average frame rate per session (fps limit 30)</text>
+<line x1="56" x2="610" y1="276.0" y2="276.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="280.0" font-size="11" text-anchor="end" fill="#666666">15</text>
+<line x1="56" x2="610" y1="208.5" y2="208.5" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="212.5" font-size="11" text-anchor="end" fill="#666666">20</text>
+<line x1="56" x2="610" y1="141.0" y2="141.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="145.0" font-size="11" text-anchor="end" fill="#666666">25</text>
+<line x1="56" x2="610" y1="73.5" y2="73.5" stroke="#e6e6e6" stroke-width="1"/>
+<text x="48" y="77.5" font-size="11" text-anchor="end" fill="#666666">30</text>
+<line x1="56" x2="610" y1="73.5" y2="73.5" stroke="#999999" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="616" y="77.5" font-size="11" fill="#666666">30 fps target</text>
+<text x="333.0" y="310" font-size="11" text-anchor="middle" fill="#666666">game sessions in the order played (Dec 16-17, 2026), 55 in all</text>
+<rect x="56.5" y="120.8" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r2: 26.16</title></rect>
+<rect x="66.6" y="68.9" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r2: 30.01</title></rect>
+<circle cx="81.2" cy="94.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r2: 28.45</title></circle>
+<circle cx="91.3" cy="84.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r2: 29.19</title></circle>
+<rect x="96.8" y="74.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r3: 29.62</title></rect>
+<circle cx="111.4" cy="103.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r3: 27.75</title></circle>
+<rect x="117.0" y="76.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r5: 29.45</title></rect>
+<circle cx="131.5" cy="85.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r5: 29.13</title></circle>
+<rect x="137.1" y="100.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r6: 27.67</title></rect>
+<circle cx="151.7" cy="96.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r6: 28.28</title></circle>
+<rect x="157.3" y="69.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r7: 29.98</title></rect>
+<circle cx="171.8" cy="96.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r7: 28.32</title></circle>
+<rect x="177.4" y="84.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-16-r8: 28.87</title></rect>
+<circle cx="192.0" cy="122.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-16-r8: 26.34</title></circle>
+<rect x="197.6" y="70.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r9: 29.92</title></rect>
+<rect x="207.6" y="103.8" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r9: 27.42</title></rect>
+<circle cx="222.2" cy="77.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r9: 29.72</title></circle>
+<circle cx="232.3" cy="73.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r9: 29.98</title></circle>
+<rect x="237.8" y="76.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r10: 29.46</title></rect>
+<rect x="247.9" y="70.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r10: 29.92</title></rect>
+<circle cx="262.5" cy="131.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r10: 25.72</title></circle>
+<circle cx="272.6" cy="106.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r10: 27.53</title></circle>
+<rect x="278.1" y="98.7" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r11: 27.8</title></rect>
+<circle cx="292.7" cy="80.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r11: 29.46</title></circle>
+<rect x="298.3" y="74.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r12: 29.59</title></rect>
+<circle cx="312.9" cy="89.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r12: 28.85</title></circle>
+<rect x="318.4" y="73.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r13: 29.67</title></rect>
+<circle cx="333.0" cy="87.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r13: 28.94</title></circle>
+<rect x="338.6" y="72.6" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r14: 29.73</title></rect>
+<circle cx="353.1" cy="90.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r14: 28.71</title></circle>
+<rect x="358.7" y="73.6" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r15: 29.66</title></rect>
+<circle cx="373.3" cy="78.9" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r15: 29.6</title></circle>
+<rect x="378.9" y="78.0" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r16: 29.33</title></rect>
+<circle cx="393.4" cy="84.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r16: 29.16</title></circle>
+<rect x="399.0" y="70.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r17-cloudprobe: 29.92</title></rect>
+<rect x="409.1" y="69.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r17-cloudprobe: 29.96</title></rect>
+<circle cx="423.7" cy="80.1" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r17-cloudprobe: 29.51</title></circle>
+<circle cx="433.7" cy="99.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r17-cloudprobe: 28.06</title></circle>
+<rect x="439.3" y="69.0" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r18-cloud2: 30.0</title></rect>
+<circle cx="453.9" cy="85.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r18-cloud2: 29.12</title></circle>
+<rect x="459.4" y="105.6" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r19: 27.29</title></rect>
+<rect x="469.5" y="70.2" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r19: 29.91</title></rect>
+<circle cx="484.1" cy="80.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r19: 29.47</title></circle>
+<rect x="489.7" y="207.1" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r20: 19.77</title></rect>
+<circle cx="504.2" cy="82.3" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r20: 29.35</title></circle>
+<rect x="509.8" y="82.4" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r21: 29.01</title></rect>
+<circle cx="524.4" cy="92.0" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r21: 28.63</title></circle>
+<rect x="530.0" y="69.8" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r22: 29.94</title></rect>
+<circle cx="544.5" cy="85.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r22: 29.13</title></circle>
+<rect x="550.1" y="69.5" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r24: 29.96</title></rect>
+<circle cx="564.7" cy="75.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r24: 29.83</title></circle>
+<rect x="570.2" y="71.3" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r25: 29.83</title></rect>
+<circle cx="584.8" cy="86.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r25: 29.02</title></circle>
+<rect x="590.4" y="70.9" width="9" height="9" rx="1.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>Switch Lite, 2026-12-17-r26: 29.86</title></rect>
+<circle cx="605.0" cy="76.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>Switch V1, 2026-12-17-r26: 29.78</title></circle>
+<circle cx="61" cy="42" r="5" fill="#257de0"/>
+<text x="72" y="46" font-size="12" fill="#191919">Switch V1</text>
+<rect x="176" y="37" width="10" height="10" rx="1.5" fill="#f47230"/>
+<text x="192" y="46" font-size="12" fill="#191919">Switch Lite</text>
+</svg>

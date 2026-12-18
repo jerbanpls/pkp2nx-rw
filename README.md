@@ -14,6 +14,9 @@ event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
 **[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**.
 
+Bringing a save from an emulator, a PC build or another console? See
+**[Moving your save](docs/save-transfer.md)**.
+
 ## Game
 
 PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
@@ -25,7 +28,7 @@ maintained for Pokopia only; for other games, use upstream
 - **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported.
 - **Tested on two consoles:** a Switch V1 (Erista) and a Switch Lite (Mariko),
   both on firmware 22.5.0 with Atmosphère 1.12.3 on emuMMC. OLED, other
-  firmware and docked play are untested.
+  firmware and docked play are untested although firmware 20.5.0 works offline but fails to connect to a switch on 22.5.0 for link play and cloud island due to change in network protocolin 22.5.0 (Adds Switch 2 Compatibility needed).
 - **Link Play** is tested only through `ldn_mitm` over home Wi-Fi, with two
   consoles. Local wireless without `ldn_mitm` and more than two players are
   untested.
@@ -34,11 +37,63 @@ maintained for Pokopia only; for other games, use upstream
   servers; never expose the server to the internet.
 - **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
+  Measured numbers: [Performance data](#performance-data).
 - **PC side:** Linux (tested), Windows through WSL2 (dependable), native
   Windows x64 (experimental: CI self-test only, not tested by a person), or
   macOS Apple silicon (experimental: CI self-test only, not tested by a person).
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
+
+## Performance data
+
+Measured on the maintainer's two consoles in normal play (towns, menus, Link
+Play, Cloud Islands), from PKP2NX's own logs: **55 sessions, about 5.8 hours,
+handheld, Pokopia 3.0.0, December 2026.** A reference point, not a promise:
+your numbers depend on your settings, your overclock and where you play.
+
+| | Switch V1 (Erista) | Switch Lite (Mariko) |
+|---|---|---|
+| Average frame rate | **28.9 fps** | **28.7 fps** |
+| Frames on time for 30 fps (34 ms or less) | 89.6% | 97.4% |
+| Visible hitches (frames over 50 ms) | 0.65% | 0.19% |
+| GPU busy per frame (of 33.3 ms at 30 fps) | 18.1 ms | 19.7 ms |
+| Overclock (Horizon OC 2.6.2) | CPU stock, GPU governor on, RAM 1833/1866 MHz | CPU stock, GPU governor on, RAM 2000 MHz |
+
+**Settings used:** render 1280x720, Upscaling Sharp, FPS limit 30, dynamic
+resolution on (down to 704x396), texture size 512, texture detail 256 colour,
+RAM compression on. Firmware 22.5.0, Atmosphère 1.12.3.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-fps-dark.svg">
+  <img alt="Average frame rate per session: almost all sessions between 26 and 30 fps on both consoles" src="docs/img/perf-fps-light.svg">
+</picture>
+
+**How to read it:** each dot is one play session. 30 fps is the cap, so dots
+near the line mean the game held its target. "On time" counts frames shown at
+the 30 fps beat: the Lite holds it more steadily, while the V1 more often shows
+a frame one refresh late (34-50 ms). The GPU has room to spare at these
+settings, so missed frames come from CPU time and loading, not the GPU.
+
+All charts, the frame-time spread, every session and how to make the same
+charts from your own logs: **[docs/performance.md](docs/performance.md)**.
+
+## The settings app
+
+The PKP2NX settings app on the console groups each game's settings and says,
+under each row, what it does and does not do. The full list is in
+[docs/settings.md](docs/settings.md). The two **Experimental** switches are
+off by default and unproven. These are screenshots of the app's desktop build,
+not photos of a console.
+
+![The game's page: the top of the Pokopia tab with the Graphics rows; the title ID is blurred](docs/img/settings-top.png)
+
+| Graphics | Memory and CPU |
+|---|---|
+| ![Graphics rows: render resolution, upscaling, FPS limit, dynamic resolution](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
+
+| Experimental (off by default) | System: recommended clocks |
+|---|---|
+| ![Experimental section: Read ahead and Prepare small GPU pools early, both off](docs/img/settings-experimental.png) | ![System tab with the Recommended clocks card](docs/img/settings-system-clocks.png) |
 
 ## What you need
 
@@ -147,9 +202,12 @@ in [docs/usage.md](docs/usage.md).
 - [docs/setup-guide.md](docs/setup-guide.md): step-by-step beginner guide, tested CFW stack, and what is/isn't needed
 - [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/gui.md](docs/gui.md): the desktop app
+- [docs/settings.md](docs/settings.md): what each setting in the PKP2NX app does and does not do, and recommended clocks
 - [docs/usage.md](docs/usage.md): the command line tools
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
+- [docs/save-transfer.md](docs/save-transfer.md): moving your save from an emulator, a PC build or another console to a Switch 1, and back
+- [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/licences.md](docs/licences.md): third-party licences
 
@@ -168,8 +226,13 @@ or bypass console bans. Keep Nintendo servers blocked on emuMMC
 
 Questions about getting games, keys or dumps will be closed.
 
-PKP2NX is not affiliated with Nintendo. Nintendo Switch is a trademark of
-Nintendo. Game names belong to their owners.
+PKP2NX is an independent project. It is not affiliated with, endorsed by or
+sponsored by Nintendo, Creatures Inc., GAME FREAK inc. or The Pokémon
+Company. Nintendo Switch is a trademark of Nintendo. Pokémon, Pokopia and
+other game and company names are trademarks of their respective owners; they
+are used here only to say which games PKP2NX works with. The screenshots show
+PKP2NX's own settings screens, drawn with an open-source font; they contain
+no game art.
 
 ## Credits
 
@@ -187,7 +250,8 @@ Nintendo. Game names belong to their owners.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
   upscaling
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
-  Windows support, packaging design and the RomFS read-ahead window
+  Windows support, packaging design, the RomFS read-ahead window and the
+  small GPU pool pre-mapping
 - [cycalo/Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor)
   (GPL-3.0-or-later): Unlimited Crafting Storage Range mod
 - Doker (MIT): Simple Cheats mod

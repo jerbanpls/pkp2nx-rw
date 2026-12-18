@@ -32,6 +32,8 @@ class ConsoleTab : public Page
         content->addView(appCard);
         buildApp();
         fillApp();
+        content->addView(section("Recommended clocks"));
+        content->addView(clocks());
         content->addView(section("HOME menu icons"));
         content->addView(icons());
         content->addView(section("Logs"));
@@ -40,6 +42,28 @@ class ConsoleTab : public Page
 
   private:
     brls::Box* appCard;
+
+    // PKP2NX only raises a handheld Switch to the retail maximum; anything
+    // above that comes from a clock tool. What is written here is what the
+    // published performance data (docs/performance.md) was measured with.
+    brls::Box* clocks()
+    {
+        auto c = card();
+        c->addView(text("Handheld, as in our published numbers", 20));
+        auto n = note("CPU: stock. GPU: governor on. Memory: overclocked, about 1866 MHz on a "
+                      "Switch V1 and 2000 MHz on a Switch Lite (Horizon OC 2.6.2).",
+                      17);
+        n->setMarginTop(4);
+        c->addView(n);
+        auto m = note("Not compared with other clock settings, so this is a starting point, not "
+                      "a proven best. Stock clocks work. PKP2NX does not set overclocks: use a "
+                      "clock tool. Overclocking is at your own risk. If the game crashes or the "
+                      "picture glitches, go back to stock.",
+                      17);
+        m->setMarginTop(8);
+        c->addView(m);
+        return c;
+    }
 
     brls::Label* lastLine;
     brls::Label* lastLog;
