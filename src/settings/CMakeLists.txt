@@ -150,6 +150,7 @@ set(O2N_UI_SOURCES
     save_tab.cpp
     "${O2N_ROOT}/src/save_editor/save_reader.cpp"
     "${O2N_ROOT}/src/save_editor/container.cpp"
+    "${O2N_ROOT}/src/save_editor/jksv_zip.cpp"
     script.cpp)
 if(PLATFORM_SWITCH)
     list(APPEND O2N_UI_SOURCES platform_switch.c
