@@ -2156,3 +2156,30 @@ int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
     }
     return (int)n;
 }
+
+// Console-wide opt-in. This file is independent of each game's settings.
+void o2n_update_load(O2nUpdateConfig *out, const char *path)
+{
+    memset(out, 0, sizeof(*out));
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strcmp(line, "updates=on")) out->enabled = true;
+        else if (!strcmp(line, "updates=off")) out->enabled = false;
+        else if (!strncmp(line, "update_url=", 11) && strlen(line+11)<sizeof(out->url))
+            strcpy(out->url, line+11);
+        else if (*line) {out->enabled = false; break;}
+    }
+    if (ferror(f)) out->enabled = false;
+    fclose(f);
+}
+
+bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path)
+{
+    FILE *f = fopen(path,"w");
+    if (!f) return false;
+    bool ok = fprintf(f,"update_url=%s\nupdates=%s\n",cfg->url,cfg->enabled?"on":"off")>0;
+    return fclose(f)==0 && ok;
+}
