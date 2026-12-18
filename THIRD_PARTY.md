@@ -25,3 +25,16 @@ at commit 7538df52. Its [GPL-3.0-or-later licence](third_party/lsfg-deko3d/LICEN
 and individual file notices apply. The build scripts and UAM integration
 carry their own notices. Users prepare shaders locally from their own
 licensed copy of Lossless Scaling. No DLL or generated shaders ship here.
+
+## Save editor (PokoHexNX)
+
+The save editor in the settings app (`src/save_editor`) translates the save
+structures and the game-table reader of [PokoHex](https://github.com/berichan/PokoHex)
+by berichan (commit 2de36512) from C# to C++. PokoHex is
+[GPL-3.0](third_party/licenses/PokoHex-GPLv3.txt); the translated files name
+their PokoHex source. None of PokoHex's resources (item, villager and other
+tables, sprites) are used or shipped: the settings app builds the tables it
+shows on the console from the user's own game files. It edits copies of
+JKSV backups only. zlib (devkitPro's switch-zlib, Zlib licence) does the
+compression.
+

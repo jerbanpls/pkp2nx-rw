@@ -72,6 +72,18 @@ PARTS = [
      "The PC tool also fetches uam (PalindromicBreadLoaf fork c0d76aa9; fincs' zlib-style "
      "licence, Mesa parts MIT) and SPIRV-Cross ebe2aa0c (Apache-2.0); neither is in the runtime."),
 
+    # PokoHexNX, the save editor in the settings app (src/save_editor): its
+    # save structures and the game-table reader are translated to C++ from
+    # PokoHex's C# (owner-approved GPL exception, 2026-12-18). Nothing of its
+    # Resources (tables and sprites from the game) is used: the settings app
+    # builds its tables on the console from the user's own game files.
+    ("PokoHex (berichan; save structures and table reader translated to C++)",
+     "2de365126687", "GPL-3.0-only", "https://github.com/berichan/PokoHex",
+     ("settings",), {"PokoHex-GPLv3.txt": LIC + "PokoHex-GPLv3.txt"},
+     "Translated code only; no PokoHex resources."),
+    ("zlib (the settings app: save editor)", "pacman:switch-zlib", "Zlib", "https://zlib.net/",
+     ("settings",), {"zlib.txt": LIC + "zlib.txt"}, ""),
+
     # --- the settings app and the desktop app: borealis and what it carries
     ("borealis", "git:external/borealis", "Apache-2.0", "https://github.com/xfangfang/borealis",
      ("settings", "gui"),
