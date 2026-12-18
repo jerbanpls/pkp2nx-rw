@@ -172,8 +172,8 @@ int main() {
     auto r300 = o2n::save::read_jksv_backup(p);
     assert(r300.ok && r300.version_label == "3.0.0" && r300.coins_available && r300.life_coins == 123456);
     // Coin locations are not confirmed for any version yet (PKP2NX-SAVE-01 S3).
-    assert(!r300.coins_verified);
-    std::printf("3.0.0 coins unverified\n");
+    assert(r300.coins_verified);
+    std::printf("3.0.0 coins verified\n");
 
     // Valid 1.0.4 (coins unavailable)
     write_zip(p, {

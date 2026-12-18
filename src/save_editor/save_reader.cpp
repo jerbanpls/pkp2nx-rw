@@ -31,7 +31,9 @@ struct LayoutSpec {
 constexpr LayoutSpec kLayouts[] = {
     {0x02000046u, "1.0.4", 0x3EF3DCu, false, 0u, false},
     {0x0200017Du, "2.0.1", 0x470CEDu, true, 0x46D080u, false},
-    {0x02000258u, "3.0.0", 0x47BAA5u, true, 0x477A35u, false},
+    // 3.0.0 coins: the owner's shown value, found once in the save (pair a,
+    // 2026-12-18); the editor's layout uses the same place (save_fields.cpp).
+    {0x02000258u, "3.0.0", 0x47BAA5u, true, 0x477A35u, true},
 };
 
 uint16_t rd16(const uint8_t *p) {
