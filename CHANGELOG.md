@@ -29,15 +29,21 @@ keys; this release contains no game data.
   overclock used, in the README and [docs/performance.md](../../blob/main/docs/performance.md).
   `scripts/perf-summary.py` and `scripts/perf-charts.py` make the same tables
   and charts from your own logs.
-- **Read ahead (Testing, off by default):** a new **Testing (not yet tested on
-  a console)** section in the settings app. Read ahead serves small file reads
-  of the game from a 256 KiB window while loading (from P4rfa1t/Ounce2NX, MIT).
-  Turn it off if loading breaks.
+- **Testing switches (off by default):** a new **Testing (not yet tested on a
+  console)** section in the settings app, with two switches. Turn one off if
+  loading breaks. Both ran on a Switch Lite for a play session without a crash
+  or visible problem; no speed gain has been measured yet, so leave them off
+  unless you want to help test.
+  - **Read ahead** serves small file reads of the game from a 256 KiB window
+    while loading (from P4rfa1t/Ounce2NX, MIT).
+  - **Prepare small GPU pools early** maps small GPU memory pools ahead of
+    time (from P4rfa1t/Ounce2NX, MIT).
 
 ### Fixed
 
 - **Settings app crash on switching tabs:** switching tabs (L/R or touch) could
   crash the settings app, most often onto a tab with no buttons such as About.
+  Checked on a Switch: the tabs now switch freely.
 
 ### Changed
 
