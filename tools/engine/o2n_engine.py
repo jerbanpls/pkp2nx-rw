@@ -2776,6 +2776,9 @@ PROGRESS = [
 ]
 
 
+COMPILE_EARLY = "largest shaders first, so the count starts slow and speeds up later"
+
+
 def time_left_text(secs, this_part=False):
     """"about 1 h 35 min left": rounded to 5 minutes from 10 minutes on."""
     secs = max(int(secs), 0)
@@ -2817,6 +2820,11 @@ def run_tool(folder, step, argv):
                         "second version" not in text)
                     extra = {"eta": int(m.group(3)),
                              "left": time_left_text(int(m.group(3)), more)}
+                elif task == "compile":
+                    # Until o2n_shbuild can estimate (1% of the work done):
+                    # it compiles the largest sources first, so the count
+                    # starts slow and would look like days of work.
+                    extra = {"left": COMPILE_EARLY}
                 emit("progress", task=task, done=int(m.group(1)), total=int(m.group(2)),
                      unit=unit, text=text, **extra)
                 break

@@ -16,6 +16,13 @@ name are not part of PKP2NX.
   The movie tool now asks FFmpeg which name it knows and uses `-vsync` on
   older builds. Checked with FFmpeg 4.4.2 and 9.0.2.
 
+### Changed
+
+- **Shader pack progress:** until the time left can be estimated, the compile
+  part says the largest shaders come first, so a slow start is expected.
+- **FAQ:** why the compile starts slow, and how to limit threads and memory
+  when a build crashes the PC or WSL.
+
 ### Added
 
 - **Issues and pull requests:** a bug report form, a pull request checklist and

@@ -28,6 +28,30 @@ Every shader of the game is translated and compiled for the Switch 1 GPU on
 your PC, once per game and update. How long that takes depends on the game
 and your PC. A build that stops continues where it stopped.
 
+### The compile part counts very slowly. Is that normal?
+
+Yes. Part 3 (compiling) does the largest shaders first: they take the
+longest and need the most memory. The count starts slow and speeds up a lot
+later, so a slow start does not mean days of work. Once about 1% of the work
+is done, the progress line shows the time left; that estimate allows for the
+large shaders coming first.
+
+### The shader build crashes my PC or WSL, or runs out of memory
+
+The largest shaders need up to about 1.4 GB each while they compile. Limit
+the build in the desktop app's **Settings** tab instead of starving the
+whole system:
+
+- **Threads**: how many compiles run at once (default: every CPU thread but
+  two). Try about half of your threads.
+- **Memory**: how many GiB the compiles may use (default: the free memory
+  minus 2 GiB). Set it a few GiB below what the system (or WSL2) has.
+
+Fewer threads with enough memory is safer than many threads on little
+memory. In WSL2, give WSL more memory in WSL Settings rather than less, then
+run `wsl --shutdown` and start it again. Stopping the build to change these
+settings loses no work: it continues where it stopped.
+
 ### The screen stays black.
 
 The console has no shader pack for the game yet. Build it and copy it to the
