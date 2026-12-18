@@ -7,6 +7,12 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+You must own the game and supply your own dump. No game data is included.
+
+- **Experimental: every console language in the title** (on by default; profile line `all_languages = off` turns it off). A console set to Korean or Chinese now hands the game its own language instead of English. The game itself has no Portuguese text, so Portuguese consoles still get the game's own fallback. Needs a new NSP build and reinstall. From upstream Ounce2NX 0.1.6 (d42c9c4). Not yet tested on a console.
+
 ## PKP1.1
 
 You must own the game and supply your own dump. No game data is included.
