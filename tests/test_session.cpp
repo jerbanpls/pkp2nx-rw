@@ -1,0 +1,309 @@
+// Host test of the PokoHexNX editing session (src/save_editor/session.*),
+// with made-up saves, backups and names only: no game file is used.
+// argv[1]: a scratch folder.
+#include "session.hpp"
+
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utime.h>
+#include <zlib.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "jksv_zip.hpp"
+
+using namespace o2n::save;
+using Bytes = std::vector<uint8_t>;
+
+static int failures = 0;
+#define CHECK(c)                                                              \
+    do {                                                                      \
+        if (!(c)) {                                                           \
+            std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); \
+            failures++;                                                       \
+        }                                                                     \
+    } while (0)
+
+static bool throws(const std::function<void()>& fn)
+{
+    try {
+        fn();
+    } catch (const SaveError&) {
+        return true;
+    }
+    return false;
+}
+
+static void put32(uint8_t* p, uint32_t x)
+{
+    for (int i = 0; i < 4; i++) {
+        p[i] = uint8_t(x >> (8 * i));
+    }
+}
+static void p16(Bytes& v, uint16_t x)
+{
+    v.push_back(uint8_t(x));
+    v.push_back(uint8_t(x >> 8));
+}
+static void p32(Bytes& v, uint32_t x)
+{
+    p16(v, uint16_t(x));
+    p16(v, uint16_t(x >> 16));
+}
+
+static Bytes make_file(uint32_t version, const Bytes& raw)
+{
+    size_t head = header_size(FileKind::Common);
+    uLongf cap = compressBound(raw.size());
+    Bytes z(cap);
+    if (compress2(z.data(), &cap, raw.data(), raw.size(), 1) != Z_OK) {
+        std::abort();
+    }
+    Bytes f(head + cap, 0);
+    put32(f.data(), kSaveMagic);
+    put32(f.data() + 4, version);
+    put32(f.data() + 8, 0x40001);
+    put32(f.data() + 0x10, uint32_t(head + cap));
+    std::memcpy(f.data() + head, z.data(), cap);
+    return f;
+}
+
+// Stored entries only: enough for the session (the writer's own test covers deflated ones).
+static void write_zip(const std::string& path, const std::vector<std::pair<std::string, Bytes>>& items)
+{
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    Bytes cd;
+    uint32_t at = 0;
+    for (const auto& it : items) {
+        uint32_t crc = uint32_t(crc32(0L, it.second.data(), uInt(it.second.size())));
+        Bytes h;
+        p32(h, 0x04034b50);
+        p16(h, 20);
+        p16(h, 0);
+        p16(h, 0);
+        p16(h, 0x6000);
+        p16(h, 0x5992);
+        p32(h, crc);
+        p32(h, uint32_t(it.second.size()));
+        p32(h, uint32_t(it.second.size()));
+        p16(h, uint16_t(it.first.size()));
+        p16(h, 0);
+        h.insert(h.end(), it.first.begin(), it.first.end());
+        std::fwrite(h.data(), 1, h.size(), f);
+        std::fwrite(it.second.data(), 1, it.second.size(), f);
+        p32(cd, 0x02014b50);
+        p16(cd, 0x031e);
+        p16(cd, 20);
+        p16(cd, 0);
+        p16(cd, 0);
+        p16(cd, 0x6000);
+        p16(cd, 0x5992);
+        p32(cd, crc);
+        p32(cd, uint32_t(it.second.size()));
+        p32(cd, uint32_t(it.second.size()));
+        p16(cd, uint16_t(it.first.size()));
+        p16(cd, 0);
+        p16(cd, 0);
+        p16(cd, 0);
+        p16(cd, 0);
+        p32(cd, 0x81a40000);
+        p32(cd, at);
+        cd.insert(cd.end(), it.first.begin(), it.first.end());
+        at += uint32_t(h.size() + it.second.size());
+    }
+    std::fwrite(cd.data(), 1, cd.size(), f);
+    Bytes e;
+    p32(e, 0x06054b50);
+    p16(e, 0);
+    p16(e, 0);
+    p16(e, uint16_t(items.size()));
+    p16(e, uint16_t(items.size()));
+    p32(e, uint32_t(cd.size()));
+    p32(e, at);
+    p16(e, 0);
+    std::fwrite(e.data(), 1, e.size(), f);
+    std::fclose(f);
+}
+
+static Bytes slurp(const std::string& p)
+{
+    Bytes b;
+    std::FILE* f = std::fopen(p.c_str(), "rb");
+    if (!f) {
+        return b;
+    }
+    int c;
+    while ((c = std::fgetc(f)) != EOF) {
+        b.push_back(uint8_t(c));
+    }
+    std::fclose(f);
+    return b;
+}
+
+static void set_mtime(const std::string& p, time_t t)
+{
+    struct utimbuf u = { t, t };
+    utime(p.c_str(), &u);
+}
+
+int main(int argc, char** argv)
+{
+    std::string dir = argc > 1 ? argv[1] : ".";
+    std::string jk = dir + "/jksv";
+    mkdir(jk.c_str(), 0777);
+    for (const BackupFile& b : list_backups(jk)) {
+        unlink(b.path.c_str());
+    }
+
+    // A layout with name, coins and bag (the version every field is known for).
+    const Layout* full = nullptr;
+    const Layout* bare = nullptr;
+    for (const Layout& l : layouts()) {
+        if (!full && l.name && l.coins && l.inventory) {
+            full = &l;
+        }
+        if (!bare && !l.coins) {
+            bare = &l;
+        }
+    }
+    CHECK(full != nullptr);
+    if (!full) {
+        std::printf("SESSION_FAIL no layout\n");
+        return 1;
+    }
+    Bytes raw(full->data_size, 0);
+    for (int i = 0; i < kNameCount; i++) {
+        std::memcpy(raw.data() + full->name + size_t(i) * kNameSize, "Tess", 4);
+    }
+    put32(raw.data() + full->coins, 1200);
+    Bytes common = make_file(full->version, raw);
+    Bytes other = { 'k', 'e', 'e', 'p' };
+    std::string src = jk + "/2026-12-18_10-00-00.zip";
+    write_zip(src, { { "G00/CMNDAT.BIN", common }, { "G00/OTHER.BIN", other } });
+    set_mtime(src, 1000);
+    Bytes src_before = slurp(src);
+
+    // Names: made up, item 5 named.
+    GameTables t;
+    t.entry_count = 12298;
+    t.language = "en";
+    t.items.assign(4600, "");
+    t.items[5] = "Test Pebble";
+    NameTables names = NameTables::from_bytes(encode_pack(t));
+    CHECK(names.loaded());
+
+    auto s = EditSession::open(src, names);
+    CHECK(s->common().life_coins() == 1200);
+    CHECK(s->common().player_name() == "Tess");
+    CHECK(s->pending().empty());
+    int on = 0;
+    for (const auto& g : s->groups()) {
+        on += g.available;
+    }
+    CHECK(on >= 3);
+
+    // Edits make one line per field; going back to the old value drops it.
+    s->set_life_coins(5000);
+    s->set_life_coins(6000);
+    CHECK(s->pending().size() == 1 && s->pending()[0].what == "Life Coins: 1200 -> 6000");
+    s->set_life_coins(1200);
+    CHECK(s->pending().empty());
+    s->set_life_coins(7000);
+    s->set_player_name("Robin");
+    s->set_item(0, 5, 3);
+    s->set_item(1, 99, 1);
+    CHECK(s->pending().size() == 4);
+    CHECK(s->pending()[2].what == "Bag slot 1: empty -> Test Pebble x3");
+    CHECK(s->pending()[3].what == "Bag slot 2: empty -> Item 99 x1");
+    // Refused edits leave the list alone.
+    CHECK(throws([&] { s->set_life_coins(-1); }));
+    CHECK(throws([&] { s->set_item(0, 5, 300); }));
+    CHECK(throws([&] { s->set_player_name(""); }));
+    CHECK(s->pending().size() == 4);
+
+    // Discard reads the backup again.
+    s->discard();
+    CHECK(s->pending().empty() && s->common().life_coins() == 1200);
+    CHECK(throws([&] { s->save_copy(); })); // nothing to save
+
+    // Save: a new file next to the source, the source unchanged, the copy holds the edits.
+    s->set_life_coins(7000);
+    s->set_item(0, 5, 3);
+    std::string copy = s->save_copy();
+    CHECK(s->pending().empty());
+    CHECK(copy != src && copy.find("-pokohexnx-") != std::string::npos);
+    CHECK(slurp(src) == src_before);
+    {
+        auto c = EditSession::open(copy, names);
+        CHECK(c->common().life_coins() == 7000);
+        CHECK(c->common().player_name() == "Tess");
+        ZipArchive z(copy);
+        const ZipEntry* o = z.find("G00/OTHER.BIN");
+        CHECK(o && z.read(*o, 64) == other);
+    }
+
+    // The list: newest first, our copy marked.
+    set_mtime(copy, 2000);
+    std::string old = jk + "/2026-12-01_09-00-00.zip";
+    write_zip(old, { { "G00/CMNDAT.BIN", common } });
+    set_mtime(old, 500);
+    std::vector<BackupFile> list = list_backups(jk);
+    CHECK(list.size() == 3);
+    if (list.size() == 3) {
+        CHECK(list[0].path == copy && list[0].ours);
+        CHECK(list[1].path == src && !list[1].ours);
+        CHECK(list[2].path == old);
+    }
+    CHECK(list_backups(jk + "/missing").empty());
+
+    // Without names: numeric item text, editing still works.
+    {
+        NameTables none;
+        auto n = EditSession::open(src, none);
+        n->set_item(0, 5, 2);
+        CHECK(n->pending().size() == 1 && n->pending()[0].what == "Bag slot 1: empty -> Item 5 x2");
+    }
+
+    // A backup without the common save, and a damaged one, are refused.
+    std::string empty = jk + "/no-common.zip";
+    write_zip(empty, { { "G00/OTHER.BIN", other } });
+    CHECK(throws([&] { EditSession::open(empty, names); }));
+    std::string bad = jk + "/bad.zip";
+    {
+        Bytes b = src_before;
+        b.resize(b.size() / 2);
+        std::FILE* f = std::fopen(bad.c_str(), "wb");
+        std::fwrite(b.data(), 1, b.size(), f);
+        std::fclose(f);
+    }
+    CHECK(throws([&] { EditSession::open(bad, names); }));
+
+    // A version without Life Coins says so and refuses the edit.
+    if (bare) {
+        Bytes r2(bare->data_size, 0);
+        std::string p2 = jk + "/bare.zip";
+        write_zip(p2, { { "G00/CMNDAT.BIN", make_file(bare->version, r2) } });
+        auto b2 = EditSession::open(p2, names);
+        bool coins_off = false;
+        for (const auto& g : b2->groups()) {
+            if (std::string(g.name) == "Life Coins") {
+                coins_off = !g.available;
+            }
+        }
+        CHECK(coins_off);
+        CHECK(throws([&] { b2->set_life_coins(5); }));
+        CHECK(b2->pending().empty());
+    }
+
+    if (failures) {
+        std::printf("SESSION_FAIL %d\n", failures);
+        return 1;
+    }
+    std::printf("SESSION_PASS\n");
+    return 0;
+}

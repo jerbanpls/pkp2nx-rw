@@ -1,0 +1,97 @@
+// PokoHexNX: one editing session over a JKSV backup, for the Settings pages
+// (src/settings/save_tab.cpp). It opens the backup read-only, keeps the
+// edits in memory with a list of pending changes in plain words, and writes
+// them as a NEW backup next to the source (jksv_zip.hpp). The source and the
+// live save are never written. No save content goes to the log.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "save_fields.hpp"
+#include "tables.hpp"
+
+namespace o2n::save
+{
+struct BackupFile {
+    std::string path, name;
+    int64_t mtime = 0;
+    uint64_t size = 0;
+    bool ours = false; // a copy PokoHexNX wrote ("-pokohexnx-N.zip")
+};
+// Every .zip in `dir`, newest first (then by name). Empty when the folder is missing.
+std::vector<BackupFile> list_backups(const std::string& dir);
+
+// GameFacts from the name pack (tables.hpp): unknown facts while it is not loaded.
+class TableFacts final : public GameFacts
+{
+  public:
+    explicit TableFacts(const NameTables& n) : n_(n) {}
+    bool loaded() const override { return n_.loaded(); }
+    uint8_t paint(uint16_t item) const override;
+    bool item_named(uint16_t item) const override;
+    bool reaction_named(int index) const override;
+    uint16_t dex_row(int index) const override;
+    bool dex_named(int index) const override;
+    bool habitat_named(int index) const override;
+    uint16_t recipe_item(int index) const override;
+    const std::vector<uint16_t>& cooking() const override { return n_.tables().cooking; }
+    bool photo_op_named(int index) const override;
+
+  private:
+    const NameTables& n_;
+};
+
+struct PendingChange {
+    std::string key;  // one per field ("coins", "name", "bag 12")
+    std::string what; // "Life Coins: 1200 -> 5000"
+};
+
+class EditSession
+{
+  public:
+    // Reads G00/CMNDAT.BIN of the backup (throws SaveError when the backup
+    // is damaged or its save version is unknown). `names` must outlive it.
+    static std::unique_ptr<EditSession> open(const std::string& backup, const NameTables& names);
+
+    const std::string& source() const { return source_; }
+    const CommonSave& common() const { return *common_; }
+    const NameTables& names() const { return names_; }
+
+    // Which editors this save version has (false: "not confirmed for this game version").
+    struct Group {
+        const char* name;
+        bool available;
+    };
+    std::vector<Group> groups() const;
+
+    // Edits. Each throws SaveError with a plain message when refused, and
+    // records one pending line per field (back to the old value: no line).
+    void set_life_coins(int32_t coins);
+    void set_player_name(const std::string& name);
+    void set_item(int slot, uint16_t id, int count);
+
+    const std::vector<PendingChange>& pending() const { return pending_; }
+    // Drops every edit (the backup is read again).
+    void discard();
+    // Writes the edits as a new backup; returns its path and clears the list.
+    std::string save_copy();
+
+  private:
+    EditSession(std::string source, const NameTables& names);
+    void load();
+    void note(const std::string& key, const std::string& label, const std::string& before,
+              const std::string& after);
+    std::string item_text(uint16_t id, int count) const;
+
+    std::string source_;
+    std::string entry_; // the CMNDAT.BIN entry's name in the archive
+    const NameTables& names_;
+    TableFacts facts_;
+    std::unique_ptr<CommonSave> common_;
+    std::vector<PendingChange> pending_;
+    std::vector<std::string> first_; // the value before the first edit, per pending key
+};
+}

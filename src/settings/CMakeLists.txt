@@ -156,6 +156,7 @@ set(O2N_UI_SOURCES
     "${O2N_ROOT}/src/save_editor/stage.cpp"
     "${O2N_ROOT}/src/save_editor/tables_build.cpp"
     "${O2N_ROOT}/src/save_editor/tables.cpp"
+    "${O2N_ROOT}/src/save_editor/session.cpp"
     script.cpp)
 if(PLATFORM_SWITCH)
     list(APPEND O2N_UI_SOURCES platform_switch.c
