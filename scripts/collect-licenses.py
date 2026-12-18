@@ -45,6 +45,9 @@ PY_SITE = "python/lib/python3.12/site-packages/"
 # checkout's commit, "pacman:PKG" devkitPro's package, "newlib" the
 # toolchain's newlib.
 PARTS = [
+    ("Monocypher with optional Ed25519", "4.0.3", "BSD-2-Clause",
+     "https://monocypher.org/download/monocypher-4.0.3.tar.gz", ("settings",),
+     {"Monocypher.txt": "third_party/monocypher/LICENCE.md"}, "Unmodified source subset."),
     ("PKP2NX (pkp2nx-rw)", "git:.", "GPL-3.0-or-later", "",
      ("settings", "runtime", "tools", "gui", "appimage"),
      {"PKP2NX-GPLv3.txt": "LICENSE"},
