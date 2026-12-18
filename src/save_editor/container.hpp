@@ -39,7 +39,10 @@ class Container
     // Opens a file of `kind` whose data inflates to exactly raw_size bytes
     // (the size of its layout version; the caller finds it with
     // peek_version). Throws SaveError otherwise.
-    static Container open(FileKind kind, const uint8_t* file, size_t size, size_t raw_size);
+    // keep_copy false (the 138 MB stage): no second copy of the data is
+    // kept; edited() then compares checksums of the data instead.
+    static Container open(FileKind kind, const uint8_t* file, size_t size, size_t raw_size,
+                          bool keep_copy = true);
 
     FileKind kind() const { return kind_; }
     uint32_t version() const { return version_; }
@@ -61,7 +64,9 @@ class Container
     uint32_t version_ = 0;
     std::vector<uint8_t> original_;
     std::vector<uint8_t> data_;
-    std::vector<uint8_t> unchanged_; // data_ as opened
+    std::vector<uint8_t> unchanged_; // data_ as opened (keep_copy only)
+    bool keep_copy_ = true;
+    uint64_t sum_ = 0; // checksums of data_ as opened (no copy kept)
 };
 
 // zlib helpers the container uses, for the other save editor parts:

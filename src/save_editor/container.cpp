@@ -94,7 +94,58 @@ std::vector<uint8_t> inflate_exact(const uint8_t* in, size_t in_size, size_t siz
     return out;
 }
 
-Container Container::open(FileKind kind, const uint8_t* file, size_t size, size_t raw_size)
+namespace
+{
+// CRC-32 and Adler-32 of the data, together: what edited() compares when no
+// copy is kept.
+uint64_t data_sum(const std::vector<uint8_t>& d)
+{
+    uLong crc = crc32(0L, Z_NULL, 0), ad = adler32(0L, Z_NULL, 0);
+    for (size_t at = 0; at < d.size(); at += kChunk) {
+        uInt n = uInt(std::min<size_t>(kChunk, d.size() - at));
+        crc = crc32(crc, d.data() + at, n);
+        ad = adler32(ad, d.data() + at, n);
+    }
+    return uint64_t(crc) << 32 | uint32_t(ad);
+}
+
+// Whether a zlib stream inflates to exactly `expect`, without a second
+// buffer of its size.
+bool inflates_to(const uint8_t* in, size_t in_size, const std::vector<uint8_t>& expect)
+{
+    if (in_size > std::numeric_limits<uInt>::max()) {
+        return false;
+    }
+    z_stream zs{};
+    if (inflateInit2(&zs, MAX_WBITS) != Z_OK) {
+        return false;
+    }
+    std::vector<uint8_t> buf(kChunk);
+    zs.next_in = const_cast<Bytef*>(in);
+    zs.avail_in = uInt(in_size);
+    size_t at = 0;
+    int rc = Z_OK;
+    bool same = true;
+    while (same && rc == Z_OK) {
+        zs.next_out = buf.data();
+        zs.avail_out = uInt(buf.size());
+        rc = inflate(&zs, Z_NO_FLUSH);
+        size_t n = buf.size() - zs.avail_out;
+        if (rc != Z_OK && rc != Z_STREAM_END) {
+            same = false;
+        } else if (n > expect.size() - at || std::memcmp(buf.data(), expect.data() + at, n) != 0) {
+            same = false;
+        } else if (rc == Z_OK && n == 0) {
+            same = false; // no progress: the stream is cut short
+        }
+        at += n;
+    }
+    inflateEnd(&zs);
+    return same && rc == Z_STREAM_END && at == expect.size();
+}
+}
+
+Container Container::open(FileKind kind, const uint8_t* file, size_t size, size_t raw_size, bool keep_copy)
 {
     const size_t head = header_size(kind);
     Container c;
@@ -112,13 +163,18 @@ Container Container::open(FileKind kind, const uint8_t* file, size_t size, size_
     }
     c.data_ = inflate_exact(file + head, end - head, raw_size, MAX_WBITS, kind_name(kind));
     c.original_.assign(file, file + size);
-    c.unchanged_ = c.data_;
+    c.keep_copy_ = keep_copy;
+    if (keep_copy) {
+        c.unchanged_ = c.data_;
+    } else {
+        c.sum_ = data_sum(c.data_);
+    }
     return c;
 }
 
 bool Container::edited() const
 {
-    return data_ != unchanged_;
+    return keep_copy_ ? data_ != unchanged_ : data_sum(data_) != sum_;
 }
 
 std::vector<uint8_t> Container::write() const
@@ -161,10 +217,7 @@ std::vector<uint8_t> Container::write() const
         out.resize(original_.size(), 0);
     }
     // Read back what will be written.
-    std::vector<uint8_t> check =
-        inflate_exact(out.data() + head, rd32(out.data() + 0x10) - head, data_.size(), MAX_WBITS,
-                      kind_name(kind_));
-    if (check != data_ || std::memcmp(out.data(), original_.data(), 0x10) != 0 ||
+    if (!inflates_to(out.data() + head, rd32(out.data() + 0x10) - head, data_) || std::memcmp(out.data(), original_.data(), 0x10) != 0 ||
         std::memcmp(out.data() + 0x14, original_.data() + 0x14, head - 0x14) != 0) {
         throw SaveError("The edited save did not read back the same. Nothing was written.");
     }
