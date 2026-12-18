@@ -534,8 +534,10 @@ def doctor_checks():
     out.append(check("runtime", "PKP2NX runtime", ["nsp"], os.path.isfile(nso),
                      nso if os.path.isfile(nso) else "not built yet (build/pkp2nx-game.nso)"))
     nro = os.path.join(REPO, "build", "PKP2NX.nro")
-    out.append(check("settings_app", "Settings app", ["push"], os.path.isfile(nro),
-                     nro if os.path.isfile(nro) else "not built yet (build/PKP2NX.nro)"))
+    ready = all(os.path.isfile(os.path.join(REPO, "build", n)) for n in
+                ("PKP2NX.nro", "PKP2NX-Rescue.nro", "switch-files.json"))
+    out.append(check("settings_app", "Settings and Rescue", ["push"], ready,
+                     nro if ready else "Build or fetch the complete Switch toolkit."))
 
     hac = os.environ.get("O2N_HACBREWPACK") or os.path.join(REPO, "external", "bin",
                                                             "hacbrewpack")
@@ -1310,7 +1312,9 @@ def cmd_build_app(args):
     env = build_env()
     stream(["bash", os.path.join("scripts", "bootstrap.sh")], env, "Building")
     made = {"runtime": os.path.join(REPO, "build", "pkp2nx-game.nso"),
-            "settings_app": os.path.join(REPO, "build", "PKP2NX.nro")}
+            "settings_app": os.path.join(REPO, "build", "PKP2NX.nro"),
+            "rescue": os.path.join(REPO, "build", "PKP2NX-Rescue.nro"),
+            "inventory": os.path.join(REPO, "build", "switch-files.json")}
     gone = [p for p in made.values() if not os.path.isfile(p)]
     if gone:
         raise Failure("build_failed", "The build ended without %s." % " and ".join(gone),
@@ -3548,6 +3552,60 @@ def cmd_push(args, via):
 PULL = {"modules": "cmd_pull_modules"}
 
 
+def cmd_lsfg_preview(args):
+    """Local preparation only. Keep paths and compiler output out of reports."""
+    from pathlib import Path
+    if len(args) != 2 or args[0] not in ("dll", "cache") or not args[1]:
+        raise Failure("usage", "Choose a licensed DLL or a prepared cache folder.")
+    folder = Path(REPO) / "external/bin"
+    verify = folder / ("o2n-lsfg-verify.exe" if os.name == "nt" else "o2n-lsfg-verify")
+    prep = folder / "o2n-lsfg-prep"
+    if not verify.is_file():
+        raise Failure("lsfg_reader", "The native cache reader is missing.",
+                      "Fetch the latest toolkit or build it with scripts/build-lsfg-verify.sh.")
+
+    def run(tool, *params):
+        try:
+            result = subprocess.run([str(tool), *map(str, params)], stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                    timeout=600, creationflags=CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Failure("lsfg_host", "The LSFG tool could not run on this computer.",
+                          "Check the toolkit for this platform and try again.") from None
+        return "" if result.returncode else os.fsdecode(result.stdout).strip()
+
+    cache = Path(args[1]).absolute()
+    if args[0] == "dll":
+        if not cache.is_file() or cache.name.lower() != "lossless.dll" or not (
+                0 < cache.stat().st_size <= 256 << 20):
+            raise Failure("lsfg_dll", "Select Lossless.dll from your licensed installation.")
+        if not sys.platform.startswith("linux") or not prep.is_file():
+            raise Failure("lsfg_prep", "Generation needs the Linux preparation tool.",
+                          "Build scripts/build-lsfg-prep.sh on Linux or import a prepared cache.")
+        private = Path(REPO) / "private"
+        if private.is_symlink():
+            raise Failure("lsfg_folder", "Choose a checkout with a local private folder.")
+        private.mkdir(mode=0o700, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="lsfg-", dir=private))
+        report = run(prep, "--dll", cache, "--out", work)
+        paths = [line[7:] for line in report.splitlines() if line.startswith("cache: ")]
+        if len(paths) != 1 or Path(paths[0]).parent != work or not re.fullmatch(
+                "[a-f0-9]{64}", Path(paths[0]).name):
+            raise Failure("lsfg_compile", "Preparation failed or the DLL version is unsupported.",
+                          "Check your licensed installation or import a prepared cache.")
+        cache = Path(paths[0])
+    if not cache.is_dir() or not (cache / "manifest.bin").is_file():
+        raise Failure("lsfg_layout", "Choose the folder directly containing manifest.bin and the modules.")
+    result = re.fullmatch(r"([1-9]\d*) ([1-9]\d*)", run(verify, cache))
+    if not result:
+        raise Failure("lsfg_cache", "Incomplete, corrupt or incompatible cache.",
+                      "Prepare a new 720p performance cache with the current tool.")
+    count, size = map(int, result.groups())
+    target = "/switch/ounce2nx/lsfg/cache/"
+    return {"files": count, "bytes": size, "target": target, "dir": str(cache),
+            "preview": f"720p 2x | {count} files | {size:,} bytes | {target}"}
+
+
 def cmd_send_logs(args):
     if len(args) != 1:
         raise Failure("usage", "Choose one fetched log folder.")
@@ -3661,6 +3719,7 @@ COMMANDS = {
     "nup": cmd_nup,
     "dump-root": cmd_dump_root,
     "new-game": cmd_new_game,
+    "lsfg-preview": cmd_lsfg_preview,
     "send-logs": cmd_send_logs,
     "adopt-local": cmd_adopt_local,
     "setup-python": cmd_setup_python,

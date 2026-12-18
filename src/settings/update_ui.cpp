@@ -82,11 +82,15 @@ Source source() {
     require(updateProdReady, "This build has no release key.");
     return {url, ""};
   }
+#ifdef PKP_RELEASE_ONLY
+  throw std::runtime_error("Release updates only. Clear the custom update URL on PC.");
+#else
   auto ca = readFile(paths.work() + "test-ca.der", 8192);
   require(!ca.empty(), "Missing local test CA.");
   Source src{url, ca};
   testHost(src);
   return src;
+#endif
 }
 
 void begin(bool install) {

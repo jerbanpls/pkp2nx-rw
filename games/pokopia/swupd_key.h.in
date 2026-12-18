@@ -1,0 +1,8 @@
+// Public verification material only. No test channel in release builds.
+#define PKP_RELEASE_ONLY 1
+static const unsigned char updateProdKey[32] = {108,85,195,185,200,192,68,136,215,239,138,15,91,74,66,143,152,38,58,189,205,76,28,38,7,161,251,218,137,107,191,218};
+static constexpr bool updateProdReady = true;
+static constexpr char updateTitle[] = "0100289584648000";
+static constexpr char updateModule[] = "24b7f2793553d9d274609fdd0db4b90f";
+static constexpr char updateGame[] = "3.0.0";
+static constexpr char updateRepo[] = "@PKP_REPOSITORY@";

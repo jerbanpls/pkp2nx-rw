@@ -1,7 +1,7 @@
 // Offline, fixed-path restoration. No dependency on the updater state machine.
 #include "rescue.hpp"
 #include "optional/monocypher-ed25519.h"
-#include "swupd_key.h"
+#include "verification.hpp"
 extern "C" {
 #include "o2n/codec.h"
 }
@@ -99,7 +99,7 @@ Kit inspectKit(const Paths &p) {
   auto sig = read(base + "inventory.sig", 64);
   require(sig.size() == 64 &&
               crypto_ed25519_check(
-                  reinterpret_cast<const uint8_t *>(sig.data()), updateKey,
+                  reinterpret_cast<const uint8_t *>(sig.data()), evidenceKey,
                   reinterpret_cast<const uint8_t *>(msg.data()),
                   msg.size()) == 0,
           badKit);

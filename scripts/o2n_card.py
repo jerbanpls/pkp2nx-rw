@@ -30,7 +30,24 @@ import tempfile
 import time
 from ftplib import FTP, error_perm, error_temp
 
+from contextvars import ContextVar
+
 ROOT = "/switch/ounce2nx"
+RESCUE_DIR = "/switch/PKP2NX-Rescue"
+RESCUE_APP = RESCUE_DIR + "/PKP2NX-Rescue.nro"
+_copying_rescue = ContextVar("copying_rescue", default=False)
+
+
+def put_rescue(card, local):
+    # Only this operation can write the separate homebrew launcher.
+    token = _copying_rescue.set(True)
+    try:
+        card.put(local, RESCUE_APP, full=True)
+        if not card.same(local, 0, os.path.getsize(local), RESCUE_APP, True):
+            raise CardError("Rescue failed final verification")
+    finally:
+        _copying_rescue.reset(token)
+
 SAMPLE = 1 << 20
 CHUNK = 4 << 20
 
@@ -42,6 +59,8 @@ class CardError(Exception):
 def owned(path):
     """path, if it lies under ROOT: everything is written only there."""
     path = posixpath.normpath(path)
+    if _copying_rescue.get() and path in (RESCUE_DIR, RESCUE_APP, RESCUE_APP + ".part"):
+        return path
     if path != ROOT and not path.startswith(ROOT + "/"):
         raise CardError("refusing to write outside %s: %s" % (ROOT, path))
     return path
@@ -435,6 +454,10 @@ class LocalCard(Card):
             card_path = card_path.lower()
         if card_path == ROOT or card_path.startswith(ROOT + "/"):
             boundary = os.path.join(self.root, *ROOT.strip("/").split("/"))
+        if card_path.lower() in (RESCUE_DIR.lower(), RESCUE_APP.lower(), RESCUE_APP.lower() + ".part"):
+            boundary = os.path.join(self.root, "switch", "PKP2NX-Rescue")
+            if os.path.islink(dest):
+                raise CardError("Unexpected link in Rescue path")
         norm = os.path.normcase
         resolved = os.path.realpath(dest)
         try:

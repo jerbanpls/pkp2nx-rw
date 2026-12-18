@@ -1,6 +1,9 @@
 """Exercise real Ed25519 and the files emitted by build-switch-update.py."""
 import importlib.util
 import os
+import subprocess
+import sys
+from unittest.mock import patch
 import tempfile
 from pathlib import Path
 import unittest
@@ -12,6 +15,19 @@ spec.loader.exec_module(u)
 
 
 class UpdateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state = Path(tmp.name)
+        card = state / "card"
+        card.mkdir()
+        subprocess.run([sys.executable, "-I", Path(__file__).with_name("update_fixture.py"), card],
+                       check=True)
+        changes = patch.multiple(u, STATE=state, OUT=card / "mini",
+                                 requirements=lambda: dict(compiler="1"*64, npdm="2"*64, nacp="3"*64))
+        changes.start()
+        self.addCleanup(changes.stop)
+
     def test_incompatible_review(self):
         meta = u.json.loads((u.OUT / u.MANIFEST).read_bytes())
         _, game, module = u.profile()
@@ -23,7 +39,8 @@ class UpdateTest(unittest.TestCase):
 
     def test_signed_package(self):
         c = u.crypto()
-        _, pk = u.pair(c, (u.STATE / "test.seed").read_bytes())
+        keys = u.key_lines((u.STATE / "swupd_key.h").read_text())
+        pk = bytes(map(int, keys["updateProdKey"].split(",")))
         msg = (u.OUT / u.MANIFEST).read_bytes()
         sig = (u.OUT / (u.MANIFEST + ".sig")).read_bytes()
         u.verify(c, pk, msg, sig, u.OUT)
@@ -62,7 +79,10 @@ class KeyGuardTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.c = u.crypto()
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        with patch.object(u, "STATE", Path(tmp.name)):
+            cls.c = u.crypto()
 
     def setUp(self):
         self.old_umask = os.umask(0o077)

@@ -255,7 +255,18 @@ def build():
     remote_url = subprocess.check_output(["git", "-C", ROOT, "remote", "get-url", "origin"], text=True).strip()
     m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", remote_url)
     repo = m.group(1) if m else ""
-    write_header(STATE, header_text(test_pk, prod_pk, tid, module, game, repo))
+    header = header_text(test_pk, prod_pk, tid, module, game, repo)
+    if args.channel == "prod":
+        public = (ROOT / "games/pokopia/swupd_key.h.in").read_text().replace("@PKP_REPOSITORY@", repo)
+        require(hashlib.sha256(public.encode()).hexdigest() ==
+                "fa0143e82739ecf467ad23023c598c0a18e8bf41913d4a21e7834fe957627d48",
+                "Release repository or metadata mismatch")
+        require(public.endswith(header.split("\n", 1)[1]), "Release key or profile mismatch")
+        import sys
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import o2n_payload
+        o2n_payload.verify(ROOT / "build")
+    write_header(STATE, header)
     staging = STATE / ("package-" + str(time.time_ns()))
     staging.mkdir()
     items = []

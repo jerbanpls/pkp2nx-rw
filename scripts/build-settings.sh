@@ -31,9 +31,7 @@ switch)
     ninja -C "$out" o2n_settings_nro
     mkdir -p build
     cp "$out/PKP2NX.nro" build/PKP2NX.nro
-    if [ -f private/swupd/swupd_key.h ]; then
-        cp "$out/PKP2NX-Rescue.nro" build/PKP2NX-Rescue.nro
-    fi
+    cp "$out/PKP2NX-Rescue.nro" build/PKP2NX-Rescue.nro
     ;;
 desktop)
     out=build/settings-desktop

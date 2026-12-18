@@ -317,12 +317,45 @@ class ConsoleTab : public brls::Box
         lc->addView(logsProblem);
         side->addView(lc);
 
-        side->addView(sectionTitle("Settings app"));
+        side->addView(sectionTitle("Set up experimental LSFG"));
+        auto fg = panel();
+        fg->addView(body("720p performance, 2x, FP32, HDR off. Preview only. Nothing is uploaded, "
+                         "installed or enabled. Generation requires Linux and your licensed DLL."));
+        auto select = button("Choose Lossless.dll", Kind::Secondary, [] {
+            pickFile("Select your licensed Lossless.dll", "", {"Lossless Scaling", "*.dll"},
+                     [](const std::string& path) {
+                         if (!path.empty()) startTask("lsfg-preview", {"lsfg-preview", "dll", path});
+                     });
+        });
+        select->setMarginTop(gap::s);
+        fg->addView(select);
+        auto manual = button("Import prepared cache", Kind::Secondary, [] {
+            pickFolder("Choose the folder containing manifest.bin", "", [](const std::string& path) {
+                if (!path.empty()) startTask("lsfg-preview", {"lsfg-preview", "cache", path});
+            });
+        });
+        manual->setMarginTop(gap::s);
+        fg->addView(manual);
+        if (!pickersAvailable())
+            fg->addView(body("Install zenity or kdialog to select files and folders."));
+        fgOpen = button("Show validated cache", Kind::Secondary, [] {
+            const Task& t = task("lsfg-preview");
+            if (t.ok && !t.running) openFolder(t.result["dir"].str());
+        });
+        fgOpen->setMarginTop(gap::s);
+        fg->addView(fgOpen);
+        fgResult = new StatusLine();
+        fg->addView(fgResult);
+        fgProblem = new Problem();
+        fg->addView(fgProblem);
+        side->addView(fg);
+
+        side->addView(sectionTitle("Settings and Rescue"));
         auto sc = panel();
-        sc->addView(body("Starts from the homebrew menu."));
+        sc->addView(body("Both launch from the homebrew menu. Recovery requires signed evidence from your PC."));
         auto r4 = hbox();
         r4->setMarginTop(gap::m);
-        copyApp = button("Copy the settings app", Kind::Secondary,
+        copyApp = button("Copy Settings and Rescue", Kind::Secondary,
                          [] { startTask("push-settings", { "push-settings" }); });
         r4->addView(copyApp);
         // Not built yet: Setup builds it.
@@ -364,6 +397,9 @@ class ConsoleTab : public brls::Box
     Button* openLogs;
     StatusLine* logsResult;
     Problem* logsProblem;
+    Button* fgOpen;
+    StatusLine* fgResult;
+    Problem* fgProblem;
     Button* copyApp;
     Button* buildApp;
     StatusLine* appResult;
@@ -464,6 +500,9 @@ class ConsoleTab : public brls::Box
                  std::to_string(n) + (n == 1 ? " file in " : " files in ") +
                      homeShort(l.result["dir"].str()) + ".");
 
+        const Task& fg = task("lsfg-preview");
+        enable(fgOpen, fg.ok && !fg.running);
+        taskNote(fgResult, fgProblem, fg, fg.result["preview"].str());
         const Task& a = task("push-settings");
         bool noRepo   = settings().repo.empty();
         bool built    = !noRepo && checkStatus("settings_app") != "missing";

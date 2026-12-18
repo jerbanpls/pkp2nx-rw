@@ -221,7 +221,7 @@ int main(int argc, char **argv) {
   std::cout << "Numeric addresses, cancellation and deadlines OK" << std::endl;
   string dir = argv[2];
   assert(fs::exists(dir + "/mini"));
-  Source src{"https://test/", "test"};
+  Source src{repoUrl, ""};
   for (int cut = 0; cut <= 9; ++cut) {
     if (cut == 9)
       sample = dir + "/mini";
@@ -245,6 +245,13 @@ int main(int argc, char **argv) {
     fs::rename(review, review + ".missing");
     rejected([&] { check(p, src); });
     fs::rename(review + ".missing", review);
+    rejected([&] { check(p, {"https://test/", "test"}); });
+    for (auto path : {review + ".sig", p.rescue + "inventory.sig"}) {
+      auto original = readFile(path, 64);
+      put(path, string(64, 'x'));
+      rejected([&] { check(p, src); });
+      put(path, original);
+    }
     auto r = check(p, src);
     if (!cut) {
       for (auto field : {&Release::compiler, &Release::npdm, &Release::nacp}) {

@@ -661,7 +661,8 @@ static bool ximg_test(void *dev, void *queue, void *sync, void *pool, uint8_t *m
         goto out;
     }
     NvnPoolHost *xh = &g_nvn.pools[((const NvnPool *)&xpool)->slot - 1];
-    *step = "colour texture on a block without deko3d's image mappings";
+    DkMemBlock early = xh->premap;
+    *step = "colour texture initialization";
     nvnTextureBuilderSetDefaults(&texb);
     nvnTextureBuilderSetDevice(&texb, dev);
     nvnTextureBuilderSetFormat(&texb, NVN_FORMAT_RGBA8);
@@ -670,7 +671,15 @@ static bool ximg_test(void *dev, void *queue, void *sync, void *pool, uint8_t *m
     __atomic_store_n(&g_nvn_force_noimage, 1, __ATOMIC_RELEASE);
     have_t = nvnTextureInitialize(&tex, &texb);
     __atomic_store_n(&g_nvn_force_noimage, 0, __ATOMIC_RELEASE);
-    if (!have_t || !(xh->ximg || (xh->ranges && xh->ranges->ximg))) {
+    bool custom = xh->ximg || (xh->ranges && xh->ranges->ximg);
+    O2N_INFO("NVN self-test: ximg pool %u early=%u taken=%u noimage=%u init=%u custom=%u",
+             ((const NvnPool *)&xpool)->slot, !!early, early && early == xh->mb,
+             !!xh->noimage, have_t, custom);
+    if (!have_t) {
+        goto out;
+    }
+    *step = "colour texture initialized without the required custom mapping";
+    if (!custom) {
         goto out;
     }
     nv_step(&nvs, "plain block + generic mapping");
@@ -842,9 +851,14 @@ static bool ximg_offpage_test(void *dev, void *queue, void *sync, void *pool, ui
     nvnTextureBuilderSetSize2D(&texb, VP_TEX_W, VP_TEX_W);
     nvnTextureBuilderSetStorage(&texb, &opool, 0);
     __atomic_store_n(&g_nvn_force_noimage, 1, __ATOMIC_RELEASE);
+    NvnPoolHost *oh = &g_nvn.pools[((const NvnPool *)&opool)->slot - 1];
+    DkMemBlock early = oh->premap;
     have_0 = nvnTextureInitialize(&col0, &texb);
     nvnTextureBuilderSetStorage(&texb, &opool, OP_LAST_OFF);
     have_1 = have_0 && nvnTextureInitialize(&col1, &texb);
+    O2N_INFO("NVN self-test: off-page pool %u early=%u taken=%u init=%u/%u custom=%u",
+             ((const NvnPool *)&opool)->slot, !!early, early && early == oh->mb,
+             have_0, have_1, !!(oh->ximg || (oh->ranges && oh->ranges->ximg)));
     __atomic_store_n(&g_nvn_force_noimage, 0, __ATOMIC_RELEASE);
     nvnTextureBuilderSetStorage(&texb, pool, VP_REF_OFF);
     if (!have_1 || !(have_r = nvnTextureInitialize(&ref, &texb))) {

@@ -92,6 +92,10 @@ def test(archive):
             "libvpx-PATENTS.txt", "hacBrewPack.txt", "mbedtls.txt", "switch-tools.txt",
             "cJSON.txt", "uam.txt", "Ryujinx.txt", "dotnet.txt",
             "dotnet-ThirdPartyNotices.txt", "MinGW-w64-runtime.txt"])
+        check_files(checkout, ["tools/logdrop/logdrop.py", "scripts/o2n_payload.py",
+                               "build/PKP2NX-Rescue.nro", "build/switch-files.json",
+                               "build/licenses/Monocypher.txt", "build/licenses/lsfg-deko3d-GPLv3.txt",
+                               "external/bin/o2n-lsfg-verify.exe"])
         count = o2n_pe.validate(o2n_pe.tree_files(checkout))
         print(f"test-windows-bundle: PE imports verified for {count} installed toolkit files")
 

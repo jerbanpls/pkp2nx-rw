@@ -17,6 +17,7 @@ all: app
 app:
 	$(MAKE) -C app FRONT=game
 	./scripts/build-settings.sh switch
+	python3 -I scripts/o2n_payload.py build
 
 # One game's installable title, build/games/<name>.nsp, from a game profile
 # (see scripts/pack-game.py).

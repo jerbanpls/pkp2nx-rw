@@ -1,7 +1,7 @@
 #include "update.hpp"
 #include "optional/monocypher-ed25519.h"
 #include "rescue.hpp"
-#include "swupd_key.h"
+#include "verification.hpp"
 extern "C" {
 #include "o2n/codec.h"
 }
@@ -139,7 +139,12 @@ public:
 
 Release authenticate(const string &msg, const string &sig, bool prod) {
   require(!prod || updateProdReady, "This build has no release key.");
+#ifdef PKP_RELEASE_ONLY
+  require(prod, "Release updates only. Use the PC.");
+  const unsigned char *key = updateProdKey;
+#else
   const unsigned char *key = prod ? updateProdKey : updateKey;
+#endif
   require(msg.size() <= 8192 && sig.size() == 64 &&
               crypto_ed25519_check(
                   reinterpret_cast<const uint8_t *>(sig.data()), key,
@@ -378,7 +383,7 @@ static void compatible(const Paths &p, const Release &r, const Record &last) {
   auto body = readFile(review, 2048), sig = readFile(review + ".sig", 64);
   require(sig.size() == 64 &&
               crypto_ed25519_check(
-                  reinterpret_cast<const uint8_t *>(sig.data()), updateKey,
+                  reinterpret_cast<const uint8_t *>(sig.data()), evidenceKey,
                   reinterpret_cast<const uint8_t *>(body.data()),
                   body.size()) == 0,
           pc);

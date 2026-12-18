@@ -727,6 +727,7 @@ bool bundledToolsReady()
 #endif
     return checkoutHasRuntime(repo) &&
            fs::is_regular_file(u8(repo) / "build" / "PKP2NX.nro", ec) &&
+           fs::is_regular_file(u8(repo) / "build" / "PKP2NX-Rescue.nro", ec) &&
            !python.empty() && fs::is_regular_file(u8(dataDir()) / "python" / u8(python) / exe, ec);
 }
 

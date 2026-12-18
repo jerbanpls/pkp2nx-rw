@@ -61,7 +61,7 @@ UA = "Ounce2NX-desktop"  # a generic client name: no user or machine details
 SOURCE_FILE = ".o2n-source.json"
 PAYLOAD_FILE = "payload.json"  # what an app that carries its own version holds
 TOOLKIT_FILE = os.path.join("external", "toolkit.json")
-TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro")
+TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro", "build/PKP2NX-Rescue.nro", "build/switch-files.json")
 # What a toolkit may put into a checkout.
 TOOLKIT_DIRS = ("build/", "external/bin/", "external/xlate/")
 MAX_ENTRIES = 100000
@@ -514,9 +514,10 @@ def toolkit_installed(target, sha, digest):
     if not isinstance(files, dict):
         return False
     try:
-        return all(os.path.isfile(os.path.join(target, *safe_name(name)))
-                   for name in set(files) | set(TOOLKIT_CRITICAL))
-    except Failure:
+        return (all(os.path.isfile(os.path.join(target, *safe_name(name))) for name in files)
+                and all(name in files and file_sha256(os.path.join(target, *safe_name(name))) == files[name]
+                        for name in TOOLKIT_CRITICAL))
+    except (Failure, OSError):
         return False
 
 

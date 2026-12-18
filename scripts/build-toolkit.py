@@ -233,6 +233,13 @@ def collect(switch_build):
             "off: build external/bin/o2n-uam (scripts/build-shader-tools.sh --uam-only), then "
             "make clean and make")
     need("build/PKP2NX.nro", os.path.join(switch_build, "PKP2NX.nro"), "make app")
+    need("build/PKP2NX-Rescue.nro", os.path.join(switch_build, "PKP2NX-Rescue.nro"), "make app")
+    sys.path.insert(0, os.path.join(ROOT, "scripts"))
+    import o2n_payload
+    o2n_payload.verify(Path(switch_build))
+    need("build/switch-files.json", os.path.join(switch_build, "switch-files.json"), "make app")
+    need("external/bin/o2n-lsfg-verify" + EXE, os.path.join(ROOT, "external", "bin", "o2n-lsfg-verify" + EXE),
+         "scripts/build-lsfg-verify.sh")
     need("external/bin/hacbrewpack" + EXE,
          os.path.join(ROOT, "external", "bin", "hacbrewpack" + EXE), "scripts/build-hacbrewpack.sh")
     for t in ("npdmtool", "nacptool"):

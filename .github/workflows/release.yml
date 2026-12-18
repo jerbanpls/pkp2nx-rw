@@ -61,7 +61,8 @@ jobs:
       - name: Collect
         run: |
           mkdir -p out/build out/external/bin
-          cp build/pkp2nx-game.nso build/PKP2NX.nro out/build/
+          python3 -I tests/release_contents.py build
+          cp build/pkp2nx-game.nso build/PKP2NX.nro build/PKP2NX-Rescue.nro build/switch-files.json out/build/
           cp "$DEVKITPRO/tools/bin/npdmtool" "$DEVKITPRO/tools/bin/nacptool" out/external/bin/
       - uses: actions/upload-artifact@v7
         with:
@@ -96,6 +97,7 @@ jobs:
           chmod +x external/bin/npdmtool external/bin/nacptool
           ./scripts/build-hacbrewpack.sh
           # The translator with the .NET runtime beside it: users need no .NET.
+          bash scripts/build-lsfg-verify.sh
           O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
           # The settings app's licence texts come from borealis's checkout.
           ./scripts/fetch-borealis.sh
@@ -186,6 +188,7 @@ jobs:
           ./scripts/build-switch-tools.sh
           ./scripts/build-mtp.sh
           ./scripts/build-hacbrewpack.sh
+          bash scripts/build-lsfg-verify.sh
           O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate.exe selftest
           O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh

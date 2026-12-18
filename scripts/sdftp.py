@@ -2105,13 +2105,22 @@ def cmd_push_settings(card, args):
 
 
 def push_settings_app(card):
-    """The settings app, when it is built (False: it is not). It reads
-    game.ini with the runtime's own code and shows only the rows it knows,
-    so every game copy brings it up to date; the same file is left alone."""
-    local = os.path.join(REPO, "build", "PKP2NX.nro")
-    if not os.path.isfile(local):
+    """Verify the build set before copying either launcher. Leave evidence intact."""
+    from pathlib import Path
+    import o2n_payload
+    folder = Path(REPO) / "build"
+    if not any((folder / n).exists() for n in o2n_payload.NAMES[1:]):
         return False
-    card.put(local, ROOT + "/PKP2NX.nro", full=True)
+    try:
+        o2n_payload.verify(folder)
+    except (OSError, ValueError) as exc:
+        raise o2n_card.CardError("Fetch or rebuild the complete Switch toolkit. " + str(exc)) from exc
+    o2n_card.put_rescue(card, str(folder / "PKP2NX-Rescue.nro"))
+    local = str(folder / "PKP2NX.nro")
+    remote = ROOT + "/PKP2NX.nro"
+    card.put(local, remote, full=True)
+    if not card.same(local, 0, os.path.getsize(local), remote, True):
+        raise o2n_card.CardError("Settings failed final verification")
     return True
 
 

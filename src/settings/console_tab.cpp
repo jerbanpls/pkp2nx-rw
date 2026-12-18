@@ -206,7 +206,8 @@ class ConsoleTab : public Page
     brls::View* icons()
     {
         auto c = card();
-        c->addView(note("Old icon or name after a reinstall? Empty the icon cache, then restart",
+        c->addView(note("Old icons or a stale wireless cache? Clearing affects every title. Restart afterwards. "
+                        "For an installed wireless ID mismatch, check the PC build instead.",
                         17));
         auto buttons = row();
         buttons->setMarginTop(14);

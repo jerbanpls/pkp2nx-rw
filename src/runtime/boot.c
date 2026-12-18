@@ -1461,17 +1461,9 @@ static void handheld_clocks(const O2nGameInfo *gi)
              was, R_SUCCEEDED(grc) ? "" : " (unread)", now, clocks_label(want));
 }
 
-/* Album pictures made 1280x720 (ipc.c): scratch memory from the GPU arena,
-   on the game thread that saves. After the reply the arena's free end goes
-   back to the system. */
-/* Local wireless (2026-12-16): ldn takes the title's LocalCommunicationIds
-   from its control data as ns has it cached. The cache keeps an older
-   install's control data while the version stays 0 (every Ounce2NX build), so
-   a console that had this title before the ID was added refuses the ID
-   (CreateNetwork / Scan -> 0xc2cb) and fills in the old one for the default.
-   Logs the first ID of the cache and of the installed control data; when they
-   differ, every title's control cache is dropped (IApplicationManagerInterface
-   401, the settings app's icon fix), so the next launch reads the new one. */
+#include "ldn_control.h"
+
+/* ldn uses the cached list. Storage tells us whether refreshing can help. */
 static bool ldn_control_check(uint64_t want)
 {
     uint64_t tid = 0;
@@ -1490,28 +1482,29 @@ static bool ldn_control_check(uint64_t want)
     }
     u64 n = 0;
     Result rc_c = nsGetApplicationControlData(NsApplicationControlSource_CacheOnly, tid, d, sizeof(*d), &n);
-    uint64_t cached = R_SUCCEEDED(rc_c) && n >= sizeof(NacpStruct) ? d->nacp.local_communication_id[0] : 0;
+    LdnControl cached = ldn_control(R_SUCCEEDED(rc_c), n, sizeof(NacpStruct),
+                                    d->nacp.local_communication_id, want);
+    u64 cache_bytes = n;
+    n = 0;
     Result rc_s = nsGetApplicationControlData(NsApplicationControlSource_StorageOnly, tid, d, sizeof(*d), &n);
-    uint64_t stored = R_SUCCEEDED(rc_s) && n >= sizeof(NacpStruct) ? d->nacp.local_communication_id[0] : 0;
-    O2N_INFO("local wireless: control data of %016lx: cached ID %016lx (0x%x), installed ID %016lx (0x%x), "
-             "wanted %016lx", (unsigned long)tid, (unsigned long)cached, rc_c, (unsigned long)stored, rc_s,
-             (unsigned long)want);
-    if (R_SUCCEEDED(rc_c) && cached != want) {
-        Service am;
-        rc = nsGetApplicationManagerInterface(&am);
-        if (R_SUCCEEDED(rc)) {
-            rc = serviceDispatch(&am, 401);
-            serviceClose(&am);
-        }
-        O2N_ERR("local wireless: the console's cached control data holds an old ID: cache %s (0x%x); "
-                 "local wireless works from the next launch",
-                 R_SUCCEEDED(rc) ? "dropped" : "NOT dropped", rc);
-    }
+    LdnControl installed = ldn_control(R_SUCCEEDED(rc_s), n, sizeof(NacpStruct),
+                                       d->nacp.local_communication_id, want);
+    const char *state[] = {"unread", "match", "mismatch"};
+    O2N_INFO("local wireless: cache %s (0x%x, %lu bytes), installed %s (0x%x, %lu bytes)",
+             state[cached], rc_c, (unsigned long)cache_bytes, state[installed], rc_s, (unsigned long)n);
+    LdnRepair fix = ldn_repair(cached, installed);
+    if (fix == LDN_REBUILD)
+        O2N_ERR("local wireless: installed ID mismatch. Check the PC title build before reinstalling.");
+    else if (fix == LDN_REFRESH)
+        O2N_ERR("local wireless: stale cache. Review the icon cache in Settings and restart after clearing.");
     nsExit();
     free(d);
-    return R_SUCCEEDED(rc_c) && cached == want;
+    return cached == LDN_MATCH;
 }
 
+/* Album pictures made 1280x720 (ipc.c): scratch memory from the GPU arena,
+   on the game thread that saves. After the reply the arena's free end goes
+   back to the system. */
 static void ipc_scratch_free(void *p)
 {
     o2n_gpu_arena_free(p);

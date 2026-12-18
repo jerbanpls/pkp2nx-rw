@@ -63,7 +63,11 @@ for l in open(sys.argv[1]):
 [ -d "$CO" ] && [ -x "$PY" ] || fail "no checkout or Python after the install"
 case "$PY$CO" in *squashfs-root*) fail "the install points into the AppImage" ;; esac
 # The toolkit's licence texts (scripts/build-toolkit.py).
-for f in README.txt libnx.txt newlib.txt libvpx-PATENTS.txt hacBrewPack.txt mbedtls.txt \
+for f in scripts/o2n_payload.py tools/logdrop/logdrop.py external/bin/o2n-lsfg-verify \
+         build/PKP2NX-Rescue.nro build/switch-files.json; do
+    [ -f "$CO/$f" ] || fail "missing $f"
+done
+for f in Monocypher.txt lsfg-deko3d-GPLv3.txt README.txt libnx.txt newlib.txt libvpx-PATENTS.txt hacBrewPack.txt mbedtls.txt \
          uam.txt switch-tools.txt Ryujinx.txt MsgPack-Cli.txt dotnet.txt; do
     [ -f "$CO/build/licenses/$f" ] || fail "the toolkit lacks build/licenses/$f"
 done

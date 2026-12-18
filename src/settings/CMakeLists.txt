@@ -179,12 +179,23 @@ else()
     add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro")
 endif()
 
-# Test builds opt in by running the private package builder once. A fresh
-# checkout has no key and no update transport. Never embed the signing seed.
-set(SWUPD_DIR "${O2N_ROOT}/private/swupd")
+# Shipping builds never consult a workstation's private signing directory.
+set(SWUPD_DIR "${CMAKE_CURRENT_BINARY_DIR}/verification")
 set(MONO "${O2N_ROOT}/third_party/monocypher/src")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SWUPD_DIR}/swupd_key.h")
-if(PLATFORM_SWITCH AND EXISTS "${SWUPD_DIR}/swupd_key.h")
+if(PLATFORM_SWITCH)
+    set(PKP_REPOSITORY "$ENV{GITHUB_REPOSITORY}")
+    if(NOT PKP_REPOSITORY)
+        execute_process(COMMAND git remote get-url origin WORKING_DIRECTORY "${O2N_ROOT}"
+                        OUTPUT_VARIABLE PKP_REMOTE OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        string(REGEX REPLACE "^.*github[.]com[:/]" "" PKP_REPOSITORY "${PKP_REMOTE}")
+        string(REGEX REPLACE "[.]git$" "" PKP_REPOSITORY "${PKP_REPOSITORY}")
+    endif()
+    configure_file("${O2N_ROOT}/games/pokopia/swupd_key.h.in" "${SWUPD_DIR}/swupd_key.h"
+                   @ONLY NEWLINE_STYLE UNIX)
+    file(SHA256 "${SWUPD_DIR}/swupd_key.h" RELEASE_HEADER_HASH)
+    if(NOT RELEASE_HEADER_HASH STREQUAL "fa0143e82739ecf467ad23023c598c0a18e8bf41913d4a21e7834fe957627d48")
+        message(FATAL_ERROR "Release metadata mismatch. Build from the official checkout or set GITHUB_REPOSITORY to its owner/repository.")
+    endif()
     target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
     target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)
     target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
