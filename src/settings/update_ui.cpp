@@ -65,12 +65,18 @@ O2nUpdateConfig config() {
 Source source() {
   auto c = config();
   require(c.enabled, "Turn on Updates first.");
-  // This prototype has no published channel. Only the private server can be
-  // selected with a test key. No network traffic on unconfigured installs.
-  require(c.url[0], "No private update server configured. Use the PC setup.");
+  string relPrefix =
+      "https://github.com/" + string(updateRepo) + "/releases/";
+  if (!c.url[0]) {
+    require(!string(updateRepo).empty(), "No release repository configured.");
+    return {relPrefix + "latest/download/", ""};
+  }
   string url = c.url;
-  require(url.rfind("https://", 0) == 0 && url.find('/', 8) == url.size() - 1,
-          "Check the private test address.");
+  require(url.rfind("https://", 0) == 0 && url.find('/', 8) != string::npos,
+          "Check the update server address.");
+  if (!string(updateRepo).empty() && url.rfind(relPrefix, 0) == 0) {
+    return {url, ""};
+  }
   auto ca = readFile(paths.work() + "test-ca.der", 8192);
   require(!ca.empty(), "Missing local test CA.");
   Source src{url, ca};

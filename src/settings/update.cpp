@@ -94,11 +94,11 @@ public:
     take("}");
     return {name, size, sum};
   }
-  Release parse() {
+  Release parse(bool prod = false) {
     Release r{};
-    take("{\"schema\":2,\"product\":\"PKP2NX\",\"channel\":\"test\",\"title_"
-         "id\":\"" +
-         string(updateTitle) + "\",\"sequence\":");
+    take("{\"schema\":2,\"product\":\"PKP2NX\",\"channel\":\"");
+    take(prod ? "prod" : "test");
+    take("\",\"title_id\":\"" + string(updateTitle) + "\",\"sequence\":");
     r.sequence = number(2147483647);
     take(",\"version\":");
     r.version = value(48);
@@ -137,14 +137,15 @@ public:
   }
 };
 
-Release authenticate(const string &msg, const string &sig) {
+Release authenticate(const string &msg, const string &sig, bool prod) {
+  const unsigned char *key = prod ? updateProdKey : updateKey;
   require(msg.size() <= 8192 && sig.size() == 64 &&
               crypto_ed25519_check(
-                  reinterpret_cast<const uint8_t *>(sig.data()), updateKey,
+                  reinterpret_cast<const uint8_t *>(sig.data()), key,
                   reinterpret_cast<const uint8_t *>(msg.data()),
                   msg.size()) == 0,
           "Signature check failed. No update installed.");
-  return Reader(msg).parse();
+  return Reader(msg).parse(prod);
 }
 
 static bool exists(const string &path);
@@ -413,7 +414,7 @@ Release check(const Paths &p, const Source &src) {
   const string name = "pkp2nx-switch-update.json";
   get(src, name, 8192, [&](auto b, size_t n) { msg.append(b, n); });
   get(src, name + ".sig", 64, [&](auto b, size_t n) { sig.append(b, n); });
-  auto r = authenticate(msg, sig);
+  auto r = authenticate(msg, sig, src.ca.empty());
   if (!r.pc)
     compatible(p, r, load(p));
   return r;
@@ -429,6 +430,11 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   space(r.runtime.size + 2 * r.app.size);
   Targets f(p);
   auto payload = src;
+  if (src.ca.empty()) {
+    auto i = payload.base.find("/latest/download/");
+    if (i != string::npos)
+      payload.base.replace(i, string::npos, "/download/" + r.version + "/");
+  }
   for (int i = 0; i < 3; i++) {
     if (exists(f.part[i])) {
       require(tx.state == "fetch" || tx.state == "ready", conflict);

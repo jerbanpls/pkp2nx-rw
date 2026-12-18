@@ -166,6 +166,7 @@ def build():
     parser.add_argument("--version", required=True)
     parser.add_argument("--sequence", required=True, type=int)
     parser.add_argument("--notes", required=True)
+    parser.add_argument("--channel", choices=("test", "prod"), default="test")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--compatible-baseline", help="reviewed local installation identifier")
     group.add_argument("--pc-reason", help="why this update requires the PC")
@@ -179,24 +180,35 @@ def build():
     os.umask(0o077)
     STATE.mkdir(parents=True, exist_ok=True)
     c = crypto()
-    key = STATE / "test.seed"
+    key = STATE / ("prod.seed" if args.channel == "prod" else "test.seed")
     if not key.exists():
-        require(not (STATE / "swupd_key.h").exists(), "Missing original test key")
+        if args.channel == "test":
+            require(not (STATE / "swupd_key.h").exists(), "Missing original test key")
         with key.open("xb") as f:
             f.write(os.urandom(32))
     require(not key.is_symlink() and key.stat().st_mode & 0o077 == 0, "Protect the local seed")
     sk, pk = pair(c, key.read_bytes())
+    prod_seed = STATE / "prod.seed"
+    if prod_seed.exists():
+        _, prod_pk = pair(c, prod_seed.read_bytes())
+    else:
+        prod_pk = pk
+    test_seed = STATE / "test.seed"
+    _, test_pk = pair(c, test_seed.read_bytes()) if test_seed.exists() else (None, pk)
     tid, game, module = profile()
+    remote_url = subprocess.check_output(["git", "-C", ROOT, "remote", "get-url", "origin"], text=True).strip()
+    m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", remote_url)
+    repo = m.group(1) if m else ""
     header = ("static const unsigned char updateKey[32] = {" +
-              ",".join(map(str, pk)) + "};\n" +
+              ",".join(map(str, test_pk)) + "};\n" +
+              "static const unsigned char updateProdKey[32] = {" +
+              ",".join(map(str, prod_pk)) + "};\n" +
               f'static constexpr char updateTitle[] = "{tid}";\n' +
               f'static constexpr char updateModule[] = "{module}";\n' +
-              f'static constexpr char updateGame[] = "{game}";\n')
+              f'static constexpr char updateGame[] = "{game}";\n' +
+              f'static constexpr char updateRepo[] = "{repo}";\n')
     h = STATE / "swupd_key.h"
-    if h.exists():
-        require(h.read_text() == header, "Reconcile previous compiled identity before proceeding")
-    else:
-        h.write_text(header)
+    h.write_text(header)
     staging = STATE / ("package-" + str(time.time_ns()))
     staging.mkdir()
     items = []
@@ -213,7 +225,7 @@ def build():
         items.append(dict(name=name, size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
     commit = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
     # The console deliberately accepts only this canonical, fixed-order JSON subset.
-    meta = dict(schema=2, product="PKP2NX", channel="test", title_id=tid,
+    meta = dict(schema=2, product="PKP2NX", channel=args.channel, title_id=tid,
                 sequence=args.sequence, version=args.version, commit=commit,
                 notes=args.notes, pc_required=bool(args.pc_reason), pc_reason=args.pc_reason or "",
                 compatibility=dict(game=game, baseline=args.compatible_baseline or "unknown",
@@ -225,10 +237,11 @@ def build():
     (staging / MANIFEST).write_bytes(msg)
     (staging / (MANIFEST + ".sig")).write_bytes(sig)
     verify(c, pk, msg, sig, staging)
-    if OUT.exists():
-        OUT.rename(STATE / ("previous-" + str(time.time_ns())))
-    staging.rename(OUT)
-    print("Verified test package", args.version, "build", build_id, "in", OUT)
+    out_dir = STATE / ("release" if args.channel == "prod" else "package")
+    if out_dir.exists():
+        out_dir.rename(STATE / ("previous-" + str(time.time_ns())))
+    staging.rename(out_dir)
+    print("Verified", args.channel, "package", args.version, "build", build_id, "in", out_dir)
 
 
 if __name__ == "__main__":

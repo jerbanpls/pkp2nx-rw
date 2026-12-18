@@ -1,4 +1,5 @@
 #include "update.hpp"
+#include "swupd_key.h"
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cctype>
@@ -7,6 +8,7 @@
 #include <thread>
 #ifdef __SWITCH__
 #include <fcntl.h>
+#include <netdb.h>
 #include <poll.h>
 #include <switch.h>
 #include <sys/socket.h>
@@ -127,6 +129,28 @@ string response(const std::function<string()> &read, size_t limit,
   return {};
 }
 
+void parseUrl(const Source &src, string &host, uint16_t &port, string &basePath) {
+  if (!src.ca.empty()) {
+    host = testHost(src);
+    port = 8443;
+    basePath = "/";
+    return;
+  }
+  require(src.base.compare(0, 8, "https://") == 0, bad);
+  auto slash = src.base.find('/', 8);
+  require(slash != string::npos && slash > 8, bad);
+  host = src.base.substr(8, slash - 8);
+  basePath = src.base.substr(slash);
+  port = 443;
+  string repoPrefix = "/" + string(updateRepo) + "/releases/";
+  bool allowed = (host == "github.com" && !string(updateRepo).empty() &&
+                  basePath.rfind(repoPrefix, 0) == 0) ||
+                 host == "objects.githubusercontent.com" ||
+                 host == "release-assets.githubusercontent.com" ||
+                 host == "github-releases.githubusercontent.com";
+  require(allowed, "Unsupported update host.");
+}
+
 string testHost(const Source &src) {
   const string suffix = ":8443/";
   require(!src.ca.empty() && src.base.compare(0, 8, "https://") == 0 &&
@@ -176,17 +200,23 @@ struct Session {
     if (fd >= 0)
       close(fd);
   }
-  void open(const Source &src, const string &host) {
+  void open(const Source &src, const string &host, uint16_t port) {
     const char *error =
-        "Cannot connect. Check the private test server and Wi-Fi.";
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(8443);
-    require(inet_pton(AF_INET, host.c_str(), &address.sin_addr) == 1, error);
-    fd = socket(AF_INET, SOCK_STREAM, 0);
-    require(fd >= 0 && fcntl(fd, F_SETFL, O_NONBLOCK) == 0, error);
-    if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) <
-        0) {
+        "Cannot connect. Check Wi-Fi and the update server.";
+    struct addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    char portStr[8];
+    snprintf(portStr, sizeof(portStr), "%u", port);
+    require(getaddrinfo(host.c_str(), portStr, &hints, &res) == 0 && res, error);
+    fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
+    if (fd < 0 || fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
+      freeaddrinfo(res);
+      require(false, error);
+    }
+    int crc = connect(fd, res->ai_addr, res->ai_addrlen);
+    freeaddrinfo(res);
+    if (crc < 0) {
       require(errno == EINPROGRESS || errno == EWOULDBLOCK, error);
       waitNetwork(src, "Connect", [&] {
         pollfd event{fd, POLLOUT, 0};
@@ -210,7 +240,7 @@ struct Session {
     require(initialized, tls);
     context = R_SUCCEEDED(sslCreateContext(&ctx, SslVersion_TlsV12));
     require(context, tls);
-    {
+    if (!src.ca.empty()) {
       const auto &ca = src.ca;
       u64 id = 0;
       require(R_SUCCEEDED(sslContextImportServerPki(
@@ -247,38 +277,51 @@ struct Session {
 
 void get(const Source &src, const string &asset, size_t limit,
          const Sink &sink) {
-  auto host = testHost(src);
   require(
       digits(
           asset,
           "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-"),
       bad);
-  Session s;
-  s.open(src, host);
-  string request = "GET /" + asset + " HTTP/1.1\r\nHost: " + host +
-                   ":8443\r\nUser-Agent: PKP2NX\r\nAccept-Encoding: "
-                   "identity\r\nConnection: close\r\n\r\n";
-  for (size_t offset = 0; offset < request.size();) {
-    u32 n = 0;
-    waitNetwork(src, "Send", [&] {
-      return R_SUCCEEDED(sslConnectionWrite(&s.conn, request.data() + offset,
-                                            request.size() - offset, &n));
-    });
-    require(n && n <= request.size() - offset, bad);
-    offset += n;
+  Source cur = src;
+  bool appendAsset = true;
+  for (int hop = 0; hop < 4; ++hop) {
+    string host, basePath;
+    uint16_t port = 443;
+    parseUrl(cur, host, port, basePath);
+    string path = appendAsset ? (basePath + asset) : basePath;
+    Session s;
+    s.open(cur, host, port);
+    string hostHdr = port == 443 ? host : (host + ":" + std::to_string(port));
+    string request = "GET " + path + " HTTP/1.1\r\nHost: " + hostHdr +
+                     "\r\nUser-Agent: PKP2NX\r\nAccept-Encoding: "
+                     "identity\r\nConnection: close\r\n\r\n";
+    for (size_t offset = 0; offset < request.size();) {
+      u32 n = 0;
+      waitNetwork(cur, "Send", [&] {
+        return R_SUCCEEDED(sslConnectionWrite(&s.conn, request.data() + offset,
+                                              request.size() - offset, &n));
+      });
+      require(n && n <= request.size() - offset, bad);
+      offset += n;
+    }
+    auto location = response(
+        [&] {
+          char buf[16384];
+          u32 n = 0;
+          waitNetwork(cur, "Receive", [&] {
+            return R_SUCCEEDED(sslConnectionRead(&s.conn, buf, sizeof(buf), &n));
+          });
+          require(n <= sizeof(buf), bad);
+          return string(buf, n);
+        },
+        limit, sink);
+    if (location.empty())
+      return;
+    require(src.ca.empty(), "Test server redirects are not allowed.");
+    cur.base = location;
+    appendAsset = false;
   }
-  auto location = response(
-      [&] {
-        char buf[16384];
-        u32 n = 0;
-        waitNetwork(src, "Receive", [&] {
-          return R_SUCCEEDED(sslConnectionRead(&s.conn, buf, sizeof(buf), &n));
-        });
-        require(n <= sizeof(buf), bad);
-        return string(buf, n);
-      },
-      limit, sink);
-  require(location.empty(), "Test server redirects are not allowed.");
+  require(false, "Too many update redirects.");
 }
 #endif
 } // namespace swupd

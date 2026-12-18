@@ -41,13 +41,14 @@ struct Paths {
 extern std::atomic_bool cancelled;
 extern std::atomic<size_t> progressBytes, progressTotal;
 string testHost(const Source &);
+void parseUrl(const Source &, string &host, uint16_t &port, string &basePath);
 void waitNetwork(const Source &, const string &, const std::function<bool()> &);
 void get(const Source &, const string &asset, size_t limit, const Sink &);
 string response(const std::function<string()> &read, size_t limit,
                 const Sink &sink);
 string readFile(const string &path, size_t limit);
 string digest(const string &data);
-Release authenticate(const string &msg, const string &sig);
+Release authenticate(const string &msg, const string &sig, bool prod = false);
 Release check(const Paths &, const Source &);
 void stage(const Paths &, const Source &, const Release &);
 void finish(const Paths &, bool undo, const Release *offer = nullptr);

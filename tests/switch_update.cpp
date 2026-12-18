@@ -1,4 +1,5 @@
 #include "rescue.hpp"
+#include "swupd_key.h"
 // Native exercise of the same parser and installation code as the console.
 // Run via scripts/test-switch-update.sh. All writes go to a fresh ignored tree.
 #include "update.hpp"
@@ -196,6 +197,17 @@ int main(int argc, char **argv) {
     rejected([&] { waitNetwork(net, phase, [] { return false; }); });
     assert(Clock::now() - begin < std::chrono::seconds(2));
   }
+  string ghHost, ghPath;
+  uint16_t ghPort = 0;
+  string repoUrl = "https://github.com/" + string(updateRepo) + "/releases/latest/download/";
+  parseUrl({repoUrl, ""}, ghHost, ghPort, ghPath);
+  assert(ghHost == "github.com" && ghPort == 443 &&
+         ghPath == "/" + string(updateRepo) + "/releases/latest/download/");
+  parseUrl({"https://objects.githubusercontent.com/github-production-release-asset/123", ""},
+           ghHost, ghPort, ghPath);
+  assert(ghHost == "objects.githubusercontent.com" && ghPort == 443);
+  rejected([&] { parseUrl({"https://evil.example.com/PKP2NX.nro", ""}, ghHost, ghPort, ghPath); });
+  rejected([&] { parseUrl({"https://github.com/other/repo/releases/latest/download/", ""}, ghHost, ghPort, ghPath); });
   std::cout << "Numeric addresses, cancellation and deadlines OK" << std::endl;
   string dir = argv[2];
   assert(fs::exists(dir + "/mini"));
