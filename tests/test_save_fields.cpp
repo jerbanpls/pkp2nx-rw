@@ -330,8 +330,24 @@ static void test_other_versions()
     }
     // Paint stays read-only on 3.0.0.
     CHECK(t.item(119).paint_count() == 0);
-    CHECK(!t.has_villagers() && !t.has_abilities() && !t.has_flags() && !t.has_photo_history());
-    CHECK(t.has_catalogue() && throws([&] { t.learn_skill(1); }));
+    CHECK(!t.has_villagers() && !t.has_photo_history());
+    CHECK(t.has_catalogue() && t.has_abilities() && t.has_flags() && v3.reactions == 255);
+    {
+        // 3.0.0 abilities: 255 reactions, so the reaction wheel starts 255 bytes after them.
+        FakeFacts facts;
+        CommonSave c = CommonSave::open(f3.data(), f3.size(), facts);
+        c.learn_skill(10);
+        CHECK(c.data()[v3.abilities + 10 * kSkillSize + 4] == 1 && (c.data()[v3.flags + 7] & 1));
+        c.learn_reaction(30);
+        const size_t reactions = v3.abilities + size_t(kSkillCount * kSkillSize + kSkillWheel);
+        CHECK(c.data()[reactions + 30] == 1);
+        bool on_wheel = false;
+        for (int k = 0; k < kReactionWheel; k++) {
+            on_wheel = on_wheel || c.data()[reactions + 255 + size_t(k) * 2] == 30;
+        }
+        CHECK(on_wheel && c.reaction_slot(0) == 30);
+        CHECK(abilities_size(v3) == size_t(kSkillCount * kSkillSize + kSkillWheel + 255 + kReactionWheel * 2));
+    }
     {
         // 3.0.0 catalogue: dex, habitats and recipes at their places; cooking off.
         FakeFacts facts;

@@ -70,6 +70,7 @@ struct Layout {
     size_t villager_home, abilities, flags, coins, photo_history;
     size_t pokedex, habitat, recipe, cooking, obtained;
     bool paint; // item paint is in the bag's words
+    int reactions = 128; // reaction bytes in the abilities block (3.0.0: 255)
 };
 // The layout of a common save version; nullptr when unknown.
 const Layout* layout_for(uint32_t version);
@@ -83,6 +84,11 @@ constexpr int kVillagerSize = 374, kVillagerHomeSize = 21;
 constexpr int kSkillCount = 64, kSkillSize = 8, kSkillWheel = 8, kReactionCount = 128,
               kReactionWheel = 24;
 constexpr int kAbilitiesSize = kSkillCount * kSkillSize + kSkillWheel + kReactionCount + kReactionWheel * 2;
+// The abilities block of a version (its reaction count differs).
+inline size_t abilities_size(const Layout& l)
+{
+    return size_t(kSkillCount * kSkillSize + kSkillWheel + l.reactions + kReactionWheel * 2);
+}
 constexpr int kFlagCount = 250, kFlagsSize = 32;
 constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRecipeCount = 1500,
               kRecipeSize = 6, kCookingCount = 101;

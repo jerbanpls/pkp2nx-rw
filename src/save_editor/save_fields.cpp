@@ -85,15 +85,19 @@ const std::vector<Layout> kLayouts = {
     // 3.0.0: name, bag, Life Coins and the obtained list, checked against the owner's save
     // (pair a) and PK-Recomp's 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
     // from the end; the obtained list is the one place where every bag item is marked;
-    // the coins are the shown value, found once. Paint stays read-only. Villagers, abilities
-    // (they also need the function flags) and photo ops stay off until their place is proven.
+    // the coins are the shown value, found once. Paint stays read-only. Villagers and photo ops
+    // stay off until their place is proven.
     // Catalogue (2026-12-18): dex and habitats fit the 3.0.0 id lists at one place only (one byte
     // before the estimate); the learned recipes there are numbered 1..N without a gap. Cooking:
     // by structure only (the block from the recipes to the obtained list is 0x638D bytes in
     // both versions, and 2.0.1 keeps cooking right after the recipes); the owner's save has
     // cooked nothing, so the open-time check (check_layout) confirms it on other saves.
-    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0, 0, 0x477A35, 0, 0x431848,
-      0x430048, 0x406E9E, 0x4091C6, 0x40D22B, false },
+    // Abilities (2026-12-18): skills at PK-Recomp's place (the wheel holds exactly the learned
+    // skills; 255 reactions, PK-Recomp's m_emoteHistory_v2). Function flags 0x227DEA: the one
+    // place in reach where PK-Recomp's named flags (17, 76, 10, 55, 101) are all set, none
+    // above 249, and the Surf / Glide permissions match the learned skills 10 / 11.
+    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0x40F911, 0x227DEA, 0x477A35, 0,
+      0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, false, 255 },
 };
 }
 
@@ -434,21 +438,24 @@ uint8_t* CommonSave::abil()
 {
     need(layout_->abilities, "Ability editing");
     need(layout_->flags, "Ability editing");
-    return at(layout_->abilities, kAbilitiesSize);
+    return at(layout_->abilities, abilities_size(*layout_));
 }
 
 const uint8_t* CommonSave::abil() const
 {
     need(layout_->abilities, "Ability editing");
     need(layout_->flags, "Ability editing");
-    return at(layout_->abilities, kAbilitiesSize);
+    return at(layout_->abilities, abilities_size(*layout_));
 }
 
 namespace
 {
 constexpr int kWheelAt = kSkillCount * kSkillSize;
 constexpr int kReactionsAt = kWheelAt + kSkillWheel;
-constexpr int kReactionWheelAt = kReactionsAt + kReactionCount;
+int reaction_wheel_at(const Layout& l)
+{
+    return kReactionsAt + l.reactions;
+}
 }
 
 bool CommonSave::reaction_public(int i) const
@@ -509,7 +516,7 @@ void CommonSave::learn_skill(int i)
 
 bool CommonSave::reaction_learned(int i) const
 {
-    if (i < 0 || i >= kReactionCount) {
+    if (i < 0 || i >= layout_->reactions) {
         fail("Choose a reaction.");
     }
     return (abil()[kReactionsAt + i] & 1) != 0;
@@ -571,7 +578,7 @@ uint8_t CommonSave::reaction_slot(int slot) const
     if (slot < 0 || slot >= kReactionWheel) {
         fail("Choose a wheel slot.");
     }
-    return abil()[kReactionWheelAt + slot * 2];
+    return abil()[reaction_wheel_at(*layout_) + slot * 2];
 }
 
 void CommonSave::set_reaction_slot(int slot, uint8_t reaction)
@@ -583,7 +590,7 @@ void CommonSave::set_reaction_slot(int slot, uint8_t reaction)
     if (reaction != 0 && (!reaction_public(reaction) || !reaction_learned(reaction))) {
         fail("Choose a learned reaction or leave the slot empty.");
     }
-    uint8_t* d = abil() + kReactionWheelAt;
+    uint8_t* d = abil() + reaction_wheel_at(*layout_);
     if (reaction != 0) {
         for (int i = 0; i < kReactionWheel; i++) {
             if (i == slot || reaction_slot(i) != reaction) {

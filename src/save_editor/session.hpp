@@ -92,6 +92,10 @@ class EditSession
     CatalogueCount catalogue(CatalogueType t) const;
     void unlock_all(CatalogueType t);
     static const char* catalogue_name(CatalogueType t);
+    // Abilities: one move, or every reaction the game lists (one pending line).
+    void learn_skill(int skill);
+    std::string reactions_text() const; // "28 of 100 learned"
+    void learn_all_reactions();
 
     const std::vector<PendingChange>& pending() const { return pending_; }
     // Drops every edit (the backup is read again).

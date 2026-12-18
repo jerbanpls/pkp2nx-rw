@@ -309,6 +309,37 @@ int main(int argc, char** argv)
         CHECK(EditSession::open(p, names)->available("Bag"));
         unlink(p.c_str());
     }
+    // Surf learned without its permission flag: abilities are off for that save, the bag stays.
+    if (full->abilities && full->flags) {
+        Bytes r = raw;
+        r[full->abilities + 10 * kSkillSize + 4] = 1;
+        std::string p = jk + "/odd-abil.zip";
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        auto c = EditSession::open(p, names);
+        CHECK(!c->available("Abilities") && !c->available("Function flags") && c->available("Bag"));
+        r[full->flags + 7] |= 1;
+        write_zip(p, { { "G00/CMNDAT.BIN", make_file(full->version, r) } });
+        CHECK(EditSession::open(p, names)->available("Abilities"));
+        unlink(p.c_str());
+    }
+    // Moves and reactions: one pending line each.
+    if (full->abilities && full->flags) {
+        GameTables rt = t;
+        rt.dex_rows.assign(1024, 0xFFFF); // the pack keeps these tables only with dex rows
+        rt.reactions.assign(128, "");
+        for (int i = 1; i <= 5; i++) {
+            rt.reactions[size_t(i)] = "Wave";
+        }
+        NameTables rn = NameTables::from_bytes(encode_pack(rt));
+        auto c = EditSession::open(src, rn);
+        c->learn_skill(1);
+        c->learn_all_reactions();
+        CHECK(c->pending().size() == 2);
+        if (c->pending().size() == 2) {
+            CHECK(c->pending()[0].what.find("not learned -> learned") != std::string::npos);
+            CHECK(c->pending()[1].what == "Reactions: 0 of 5 learned -> 5 of 5 learned");
+        }
+    }
     // Catalogue: counts, unlock all as one pending line; a dex entry on an unknown id turns it off.
     {
         GameTables ct = t;

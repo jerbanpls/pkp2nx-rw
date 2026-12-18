@@ -367,6 +367,44 @@ class EditorPage : public Page
         }
         content->addView(bag);
 
+        content->addView(section("Moves and reactions"));
+        auto* ab = card();
+        if (s.available("Abilities")) {
+            ab->addView(note("Select a move to learn it. Surf and Glide also get the permission the "
+                             "game checks.", 15));
+            for (int i = 1; i < o2n::save::kSkillCount; i++) {
+                if (!o2n::save::CommonSave::skill_public(i)) {
+                    continue;
+                }
+                auto* cell = new brls::DetailCell();
+                cell->setText(st->names.skill(i));
+                cell->setDetailText(s.common().skill_learned(i) ? "learned" : "not learned");
+                cell->registerClickAction([this, i, cell](brls::View*) {
+                    if (st->session->common().skill_learned(i)) {
+                        return true;
+                    }
+                    edit([i](o2n::save::EditSession& e) { e.learn_skill(i); });
+                    cell->setDetailText(st->session->common().skill_learned(i) ? "learned" : "not learned");
+                    return true;
+                });
+                ab->addView(cell);
+            }
+            auto* rc = new brls::DetailCell();
+            rc->setText("Reactions: learn all");
+            rc->setDetailText(s.reactions_text());
+            rc->registerClickAction([this, rc](brls::View*) {
+                confirm("Learn every reaction in this copy?", "Learn", [this, rc] {
+                    edit([](o2n::save::EditSession& e) { e.learn_all_reactions(); });
+                    rc->setDetailText(st->session->reactions_text());
+                });
+                return true;
+            });
+            ab->addView(rc);
+        } else {
+            ab->addView(note(std::string("Moves and reactions: ") + kNotConfirmed));
+        }
+        content->addView(ab);
+
         content->addView(section("Catalogue"));
         auto* cat = card();
         if (s.available("Catalogue") && st->names.loaded()) {

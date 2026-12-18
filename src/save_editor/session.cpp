@@ -137,6 +137,32 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
             add("Bag", unmarked == 0, "bag items not marked obtained: " + std::to_string(unmarked));
         }
     }
+    if (l.abilities && l.flags) {
+        auto flag = [&](int i) { return (byte(l.flags + size_t(i >> 3)) >> (i & 7)) & 1; };
+        auto skill = [&](int i) { return byte(l.abilities + size_t(i) * kSkillSize + 4) & 1; };
+        int high = 0;
+        for (int i = 250; i < 256; i++) {
+            high += flag(i);
+        }
+        int perm = (skill(10) != flag(56)) + (skill(11) != flag(57));
+        add("Function flags", high == 0 && perm == 0,
+            "flags above 249: " + std::to_string(high) + ", Surf/Glide permission vs skill differences: " +
+                std::to_string(perm));
+        add("Abilities", perm == 0,
+            "Surf/Glide permission vs skill differences: " + std::to_string(perm));
+        size_t wheel = l.abilities + size_t(kSkillCount * kSkillSize);
+        size_t rwheel = wheel + size_t(kSkillWheel + l.reactions);
+        int bad = 0;
+        for (int k = 0; k < kSkillWheel; k++) {
+            int id = byte(wheel + size_t(k));
+            bad += id != 0 && (id >= kSkillCount || !skill(id));
+        }
+        for (int k = 0; k < kReactionWheel; k++) {
+            int id = byte(rwheel + size_t(k) * 2);
+            bad += id != 0 && (id >= l.reactions || !(byte(wheel + kSkillWheel + size_t(id)) & 1));
+        }
+        add("Abilities", bad == 0, "wheel entries not learned: " + std::to_string(bad));
+    }
     if (l.pokedex && facts.loaded()) {
         int bad = 0, set = 0;
         for (int i = 0; i < kPokedexCount; i++) {
@@ -240,12 +266,17 @@ std::vector<EditSession::Group> EditSession::groups() const
         { "Cooking", common_->has_catalogue() && l.cooking != 0 },
         { "Photo ops", common_->has_photo_history() },
     };
-    // A check that failed on this save turns its group off.
+    // A check that failed on this save turns its group off; abilities need the flags too.
     for (Group& x : g) {
         for (const LayoutCheck& c : checks_) {
             if (!c.ok && c.group == x.name) {
                 x.available = false;
             }
+        }
+    }
+    for (Group& x : g) {
+        if (std::string(x.name) == "Abilities" && !g[5].available) {
+            x.available = false;
         }
     }
     return g;
@@ -385,6 +416,39 @@ void EditSession::set_item(int slot, uint16_t id, int count)
     s.set(id, count);
     note("bag " + std::to_string(slot), "Bag slot " + std::to_string(slot + 1), before,
          item_text(s.id(), s.count()));
+}
+
+void EditSession::learn_skill(int skill)
+{
+    need_group("Abilities");
+    std::string before = common_->skill_learned(skill) ? "learned" : "not learned";
+    common_->learn_skill(skill);
+    note("skill " + std::to_string(skill), "Move " + names_.skill(skill), before,
+         common_->skill_learned(skill) ? "learned" : "not learned");
+}
+
+std::string EditSession::reactions_text() const
+{
+    int pub = 0, got = 0;
+    for (int i = 1; i < common_->layout().reactions; i++) {
+        if (common_->reaction_public(i)) {
+            pub++;
+            got += common_->reaction_learned(i);
+        }
+    }
+    return std::to_string(got) + " of " + std::to_string(pub) + " learned";
+}
+
+void EditSession::learn_all_reactions()
+{
+    need_group("Abilities");
+    std::string before = reactions_text();
+    for (int i = 1; i < common_->layout().reactions; i++) {
+        if (common_->reaction_public(i) && !common_->reaction_learned(i)) {
+            common_->learn_reaction(i);
+        }
+    }
+    note("reactions", "Reactions", before, reactions_text());
 }
 
 void EditSession::discard()
