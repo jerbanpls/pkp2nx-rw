@@ -74,6 +74,7 @@ std::vector<std::string> runningWork()
         { "build-app", "The build of PKP2NX" },
         { "pull-logs", "Fetching the logs" },
         { "lsfg-preview", "Checking experimental LSFG" },
+        { "lsfg-install", "Installing experimental LSFG" },
         { "send-logs", "Sending the logs" },
         { "push-settings", "Copying the settings app" },
         { "card", "The connection test" },

@@ -19,6 +19,7 @@
  * frames later from timestamps and logged every 600 frames.
  */
 #include <o2n/lsfg.h>
+#include <o2n/lsfg_status.h>
 
 #include <lsfg/backend/binding.hpp>
 #include <lsfg/backend/cache_load.hpp>
@@ -124,13 +125,33 @@ void release()
     g.ready = false;
 }
 
+void write_status(o2n_lsfg_state_t state, const char *reason, bool partial)
+{
+    o2n_lsfg_status_t st;
+    o2n_lsfg_status_init(&st);
+    st.state = state;
+    if (reason) {
+        std::snprintf(st.reason, sizeof(st.reason), "%s", reason);
+    }
+    st.pairs = g.runs;
+    st.generated = g.generated_frames;
+    st.skipped = (g.runs >= g.generated_frames) ? (g.runs - g.generated_frames) : 0;
+    st.partial = partial;
+    st.valid = true;
+    o2n_lsfg_status_write(O2N_LSFG_STATUS_PATH, &st);
+}
+
 bool fail(const char *what, lsfg::ErrorCode code = lsfg::ErrorCode::ok)
 {
     if (code != lsfg::ErrorCode::ok) {
         const std::string_view n = lsfg::error_name(code);
         O2N_ERR("NVN: frame gen: %s (%.*s); off for this run", what, (int)n.size(), n.data());
+        char rbuf[48];
+        std::snprintf(rbuf, sizeof(rbuf), "%.*s", (int)n.size(), n.data());
+        write_status(O2N_LSFG_STATE_FALLBACK, rbuf, false);
     } else {
         O2N_ERR("NVN: frame gen: %s; off for this run", what);
+        write_status(O2N_LSFG_STATE_FALLBACK, what, false);
     }
     release();
     return false;
@@ -142,6 +163,7 @@ bool stop(const char *what)
 {
     O2N_ERR("NVN: frame gen: %s; off for this run", what);
     g.ready = false;
+    write_status(O2N_LSFG_STATE_FALLBACK, what, true);
     return false;
 }
 
@@ -517,6 +539,7 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
         return fail("over the memory budget");
     }
     g.ready = true;
+    write_status(O2N_LSFG_STATE_WAITING, nullptr, true);
     O2N_INFO("NVN: frame gen: ready for %ux%u (flow %ux%u): %zu passes, %zu images, %u dispatches "
              "a frame, %llu KiB of GPU memory in all, %s; set up in %llu ms",
              w, h, g.plan.flow.width, g.plan.flow.height, g.cache.passes.size(),
@@ -540,6 +563,8 @@ extern "C" void o2n_lsfg_off(void)
     if (g.q || g.ready) {
         O2N_INFO("NVN: frame gen: off (%llu generated frames)",
                  (unsigned long long)g.generated_frames);
+        write_status(g.generated_frames > 0 ? O2N_LSFG_STATE_GENERATING : O2N_LSFG_STATE_WAITING,
+                     nullptr, false);
     }
     release();
     g.tried = true;
@@ -651,6 +676,7 @@ extern "C" bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage
         *gen = &g.images[g.generated];
         if (++g.generated_frames == 1) {
             O2N_INFO("NVN: frame gen: first generated frame");
+            write_status(O2N_LSFG_STATE_GENERATING, nullptr, true);
         }
     }
     g.frame = (g.frame + 1u) % g.schedule.cycle;

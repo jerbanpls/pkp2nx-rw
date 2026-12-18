@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Host tests for staged LSFG cache installation, inspection, and rollback."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import o2n_card
+import o2n_lsfg_stage as stage
+
+
+def make_valid_cache(folder: Path, modules: int = 3) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "manifest.bin").write_bytes(b"LSFG" + b"\x01" * 60)
+    for i in range(modules):
+        (folder / f"{i:02d}.dksh").write_bytes(b"DKSH" + bytes([i]) * 32)
+    return folder
+
+
+class CorruptReadCard(o2n_card.LocalCard):
+    """LocalCard that corrupts read-back on a named module to force rollback."""
+    def __init__(self, root: Path, corrupt_name: str):
+        super().__init__(str(root))
+        self.corrupt_name = corrupt_name
+
+    def read(self, path: str) -> bytes:
+        data = super().read(path)
+        if path.endswith("/" + self.corrupt_name):
+            return b"\x00" * len(data)
+        return data
+
+
+class FailPromoteCard(o2n_card.LocalCard):
+    """LocalCard that fails when promoting staging -> cache to test backup restore."""
+    def promote(self, src: str, dst: str):
+        if src.endswith(".staging") and dst.endswith("/cache"):
+            raise o2n_card.CardError("simulated disconnect")
+        super().promote(src, dst)
+
+
+class LsfgStageTests(unittest.TestCase):
+    def test_absent_nested_mixed_and_ready_inspection(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root = Path(td) / "sd"
+            card_root.mkdir()
+            card = o2n_card.LocalCard(str(card_root))
+            self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "not_installed")
+
+            nested = card_root / "switch/ounce2nx/lsfg/cache/deadbeef"
+            nested.mkdir(parents=True)
+            (nested / "manifest.bin").write_bytes(b"old")
+            self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "invalid_cache")
+
+            local = make_valid_cache(Path(td) / "local", modules=3)
+            res = stage.stage_lsfg_cache(card, local)
+            self.assertEqual(res["files"], 4)
+            self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "ready")
+            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.staging").exists())
+            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.prev").exists())
+            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.journal").exists())
+
+    def test_corruption_aborts_before_replacing_old_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root = Path(td) / "sd"
+            old = make_valid_cache(card_root / "switch/ounce2nx/lsfg/cache", modules=2)
+            local = make_valid_cache(Path(td) / "local", modules=3)
+            bad_card = CorruptReadCard(card_root, "01.dksh")
+            with self.assertRaises(stage.StageError):
+                stage.stage_lsfg_cache(bad_card, local)
+            self.assertTrue((old / "manifest.bin").is_file())
+            self.assertFalse((old / "02.dksh").exists())
+
+    def test_promotion_failure_restores_previous_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root = Path(td) / "sd"
+            old = make_valid_cache(card_root / "switch/ounce2nx/lsfg/cache", modules=2)
+            (old / "00.dksh").write_bytes(b"OLD_DATA")
+            local = make_valid_cache(Path(td) / "local", modules=3)
+            fail_card = FailPromoteCard(card_root)
+            with self.assertRaises(stage.StageError):
+                stage.stage_lsfg_cache(fail_card, local)
+            self.assertEqual((old / "00.dksh").read_bytes(), b"OLD_DATA")
+            self.assertEqual(stage.inspect_lsfg_cache(o2n_card.LocalCard(str(card_root)))["status"], "ready")
+
+
+if __name__ == "__main__":
+    unittest.main()

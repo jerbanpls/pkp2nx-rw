@@ -344,6 +344,13 @@ class ConsoleTab : public brls::Box
         });
         fgOpen->setMarginTop(gap::s);
         fg->addView(fgOpen);
+        fgInstall = button("Install validated cache", Kind::Secondary, [] {
+            const Task& t = task("lsfg-preview");
+            if (t.ok && !t.running)
+                startTask("lsfg-install", {"lsfg-install", t.result["dir"].str()});
+        });
+        fgInstall->setMarginTop(gap::s);
+        fg->addView(fgInstall);
         fgResult = new StatusLine();
         fg->addView(fgResult);
         fgProblem = new Problem();
@@ -398,6 +405,7 @@ class ConsoleTab : public brls::Box
     StatusLine* logsResult;
     Problem* logsProblem;
     Button* fgOpen;
+    Button* fgInstall;
     StatusLine* fgResult;
     Problem* fgProblem;
     Button* copyApp;
@@ -501,8 +509,13 @@ class ConsoleTab : public brls::Box
                      homeShort(l.result["dir"].str()) + ".");
 
         const Task& fg = task("lsfg-preview");
+        const Task& fgi = task("lsfg-install");
         enable(fgOpen, fg.ok && !fg.running);
-        taskNote(fgResult, fgProblem, fg, fg.result["preview"].str());
+        enable(fgInstall, fg.ok && !fg.running && !fgi.running);
+        if (fgi.running || !fgi.error.empty() || fgi.ok)
+            taskNote(fgResult, fgProblem, fgi, "Installed to /switch/ounce2nx/lsfg/cache/.");
+        else
+            taskNote(fgResult, fgProblem, fg, fg.result["preview"].str());
         const Task& a = task("push-settings");
         bool noRepo   = settings().repo.empty();
         bool built    = !noRepo && checkStatus("settings_app") != "missing";

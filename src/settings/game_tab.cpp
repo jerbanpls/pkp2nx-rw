@@ -12,6 +12,7 @@
 
 extern "C" {
 #include "o2n/dump.h"
+#include "o2n/lsfg_status.h"
 #include "o2n/npdm.h"
 #include "o2n/settings_model.h"
 #include "o2n/util.h"
@@ -176,6 +177,14 @@ class GameTab : public Page
         addBool("Frame generation (LSFG, experimental)", &cfg.frame_gen,
                 "Adds intermediate frames at the 30 fps limit. May cause input lag, glitches "
                 "or instability. Requires shaders prepared on your PC from your own Lossless.dll.");
+        {
+            o2n_lsfg_status_t lsfg_st;
+            o2n_lsfg_status_read(O2N_LSFG_STATUS_PATH, &lsfg_st);
+            char status_line[256];
+            o2n_lsfg_status_format(&lsfg_st, "", g.folder.c_str(), cfg.frame_gen,
+                                   status_line, sizeof(status_line));
+            content->addView(note(std::string("LSFG status: ") + status_line));
+        }
 
         content->addView(section("Troubleshooting (for bug reports; slows the game)"));
         addBool("Diagnostics", &cfg.diagnostics,
@@ -194,6 +203,9 @@ class GameTab : public Page
 
         content->addView(section("Reset"));
         content->addView(resetCard(g));
+
+        content->addView(section("Save Inspector (PokoHexNX, read-only)"));
+        content->addView(saveReaderCard());
 
         content->addView(section("Details"));
         content->addView(details(g));

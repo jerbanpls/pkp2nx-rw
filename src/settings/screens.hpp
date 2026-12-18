@@ -18,4 +18,6 @@ void reloadTabs(int focus);
 
 // A game tab's Remove card: Remove files and Uninstall game (remove_page.cpp).
 brls::View* removeCard(int index);
+// Read-only JKSV backup inspector (save_tab.cpp).
+brls::View* saveReaderCard();
 }

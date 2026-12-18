@@ -76,6 +76,7 @@ include("${O2N_ROOT}/src/borealis_notify/notification_manager.cmake")
 # --- the shared C code (settings, game.ini, dump discovery) ----------------
 add_library(o2n_common STATIC
     ${O2N_ROOT}/src/common/config.c
+    ${O2N_ROOT}/src/common/lsfg_status.c
     ${O2N_ROOT}/src/common/settings_model.c
     ${O2N_ROOT}/src/common/pgate.c
     ${O2N_ROOT}/src/common/upscale.c
@@ -146,6 +147,8 @@ set(O2N_UI_SOURCES
     game_tab.cpp
     console_tab.cpp
     remove_page.cpp
+    save_tab.cpp
+    "${O2N_ROOT}/src/save_editor/save_reader.cpp"
     script.cpp)
 if(PLATFORM_SWITCH)
     list(APPEND O2N_UI_SOURCES platform_switch.c
@@ -158,7 +161,7 @@ add_dependencies(o2n-settings o2n_settings_resources)
 target_compile_definitions(o2n-settings PRIVATE O2N_UI_VERSION="${O2N_VERSION}")
 target_compile_options(o2n-settings PRIVATE -ffunction-sections -fdata-sections -Wall
     -Wno-unused-parameter)
-target_link_libraries(o2n-settings PRIVATE borealis o2n_common)
+target_link_libraries(o2n-settings PRIVATE borealis o2n_common z)
 if(PLATFORM_DESKTOP)
     target_compile_definitions(o2n-settings PRIVATE O2N_UI_DESKTOP=1)
     if(WIN32)

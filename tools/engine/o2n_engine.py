@@ -3606,6 +3606,33 @@ def cmd_lsfg_preview(args):
             "preview": f"720p 2x | {count} files | {size:,} bytes | {target}"}
 
 
+def cmd_lsfg_install(args, via):
+    """Stage a validated LSFG cache onto the selected Switch card/FTP/USB target."""
+    from pathlib import Path
+    if len(args) != 1 or not args[0]:
+        raise Failure("usage", "Validate a cache folder first.")
+    cache = Path(args[0]).absolute()
+    verify = Path(REPO) / "external/bin" / ("o2n-lsfg-verify.exe" if os.name == "nt" else "o2n-lsfg-verify")
+    stager = script("o2n_lsfg_stage", "o2n_lsfg_stage.py")
+    sd, card = open_card(via)
+    try:
+        return stager.stage_lsfg_cache(card, cache, verify_bin=verify if verify.is_file() else None)
+    except stager.StageError as e:
+        raise Failure("lsfg_install", str(e), "Check free space and target connection, then retry.") from None
+    finally:
+        card.close()
+
+
+def cmd_lsfg_status(args, via):
+    """Inspect LSFG cache status on the selected Switch card/FTP/USB target."""
+    stager = script("o2n_lsfg_stage", "o2n_lsfg_stage.py")
+    sd, card = open_card(via)
+    try:
+        return stager.inspect_lsfg_cache(card)
+    finally:
+        card.close()
+
+
 def cmd_send_logs(args):
     if len(args) != 1:
         raise Failure("usage", "Choose one fetched log folder.")
@@ -3732,7 +3759,8 @@ COMMANDS = {
 }
 CARD_COMMANDS = {"card": cmd_card, "push": cmd_push, "pull": cmd_pull,
                  "pull-logs": cmd_pull_logs, "push-settings": cmd_push_settings,
-                 "remove": cmd_remove}
+                 "remove": cmd_remove, "lsfg-install": cmd_lsfg_install,
+                 "lsfg-status": cmd_lsfg_status}
 
 
 def take(args, opt):
