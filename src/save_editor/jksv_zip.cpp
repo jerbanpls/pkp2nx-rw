@@ -289,6 +289,21 @@ std::vector<uint8_t> ZipArchive::read(const ZipEntry& e, size_t limit) const
     return out;
 }
 
+std::string next_copy_path(const std::string& source)
+{
+    std::string stem = source;
+    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".zip") == 0) {
+        stem.resize(stem.size() - 4);
+    }
+    for (int n = 1; n <= 999; n++) {
+        std::string dest = stem + "-pokohexnx-" + std::to_string(n) + ".zip";
+        if (!exists(dest) && !exists(dest + ".tmp")) {
+            return dest;
+        }
+    }
+    throw SaveError("Too many PokoHexNX copies of this backup.");
+}
+
 std::string write_edited_copy(const std::string& source,
                               const std::map<std::string, std::vector<uint8_t>>& replace)
 {
@@ -303,21 +318,7 @@ std::string write_edited_copy(const std::string& source,
         edits[e] = &r.second;
     }
 
-    std::string stem = source;
-    if (stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".zip") == 0) {
-        stem.resize(stem.size() - 4);
-    }
-    std::string dest, temp;
-    for (int n = 1;; n++) {
-        if (n > 999) {
-            throw SaveError("Too many PokoHexNX copies of this backup.");
-        }
-        dest = stem + "-pokohexnx-" + std::to_string(n) + ".zip";
-        temp = dest + ".tmp";
-        if (!exists(dest) && !exists(temp)) {
-            break;
-        }
-    }
+    std::string dest = next_copy_path(source), temp = dest + ".tmp";
 
     struct Placed {
         const ZipEntry* e;

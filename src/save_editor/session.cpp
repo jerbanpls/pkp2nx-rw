@@ -193,6 +193,11 @@ void EditSession::discard()
     load();
 }
 
+std::string EditSession::next_copy() const
+{
+    return next_copy_path(source_);
+}
+
 std::string EditSession::save_copy()
 {
     if (pending_.empty()) {

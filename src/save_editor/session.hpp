@@ -76,6 +76,8 @@ class EditSession
     const std::vector<PendingChange>& pending() const { return pending_; }
     // Drops every edit (the backup is read again).
     void discard();
+    // The new backup's path if saved now (for the confirm dialog).
+    std::string next_copy() const;
     // Writes the edits as a new backup; returns its path and clears the list.
     std::string save_copy();
 

@@ -80,6 +80,10 @@ extern void (*jksv_fault_hook)(const char* point);
 // deflated with a new CRC. The copy is "<source without .zip>-pokohexnx-N.zip"
 // with the first free N, in the same folder. Returns its path. Throws
 // SaveError and then leaves no file of its own behind.
+// The path write_edited_copy would use now: "<source without .zip>-pokohexnx-N.zip"
+// with the first free N (throws SaveError past 999).
+std::string next_copy_path(const std::string& source);
+
 std::string write_edited_copy(const std::string& source,
                               const std::map<std::string, std::vector<uint8_t>>& replace);
 }

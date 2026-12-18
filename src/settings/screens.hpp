@@ -2,6 +2,7 @@
 #pragma once
 
 #include <borealis.hpp>
+#include <string>
 
 namespace o2n::ui
 {
@@ -19,5 +20,7 @@ void reloadTabs(int focus);
 // A game tab's Remove card: Remove files and Uninstall game (remove_page.cpp).
 brls::View* removeCard(int index);
 // Read-only JKSV backup inspector (save_tab.cpp).
-brls::View* saveReaderCard();
+brls::View* saveReaderCard(const std::string& gameDir);
+// The PokoHexNX save editor page for the game in gameDir (save_tab.cpp).
+void openSaveEditor(const std::string& gameDir);
 }
