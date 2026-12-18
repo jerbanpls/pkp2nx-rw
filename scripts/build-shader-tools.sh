@@ -207,6 +207,10 @@ if stale "$XLATE_OUT/o2n_xlate.dll" "$XLATE_OUT/.o2n-stamp" "$XLATE_STAMP"; then
 </dict>
 </plist>
 PLIST
+            # Strip the .NET runtime's own signatures first: replacing one
+            # reads it, and libclrgc.dylib's is refused ("timestamps differ
+            # by 182 seconds") on every runner since late 2026-12.
+            find "$XLATE_OUT" -type f -name '*.dylib' -exec sh -c 'codesign --remove-signature "$1" 2>/dev/null || true' _ {} \;
             find "$XLATE_OUT" -type f -name '*.dylib' -exec codesign --force --timestamp=none --sign - {} +
             codesign --force --timestamp=none --sign - --entitlements "$ent" "$XLATE_OUT/o2n_xlate"
             rm -f "$ent"
