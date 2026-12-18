@@ -237,6 +237,7 @@ jobs:
           rm -f external/bin/npdmtool external/bin/nacptool
           ./scripts/build-switch-tools.sh
           ./scripts/build-hacbrewpack.sh
+          bash scripts/build-lsfg-verify.sh
           O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate selftest
           O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
