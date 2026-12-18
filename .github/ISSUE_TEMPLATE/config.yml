@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Install guide and help
+    url: https://pkp2nx.com/help
+    about: Setup steps, requirements and common answers.

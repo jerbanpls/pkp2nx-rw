@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in PKP2NX does not work (desktop app, settings app, runtime on the Switch).
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never attach game files, keys, saves, NSPs, title keys or dumps**, and do not ask for or link to them: such issues are closed.
+        PKP2NX is only for games you own and dump yourself.
+  - type: input
+    id: version
+    attributes:
+      label: PKP2NX version
+      description: The release you downloaded (its name on the Releases page).
+      placeholder: PKP1.0.1
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - Desktop app (building, installing, movies, shaders)
+        - Settings app on the Switch
+        - In the game on the Switch
+        - Link Play or Cloud Islands
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: Computer
+      description: System and version, and how you run the app (AppImage, WSL2, native Windows, Mac).
+      placeholder: Ubuntu 22.04, AppImage
+  - type: input
+    id: console
+    attributes:
+      label: Switch
+      description: Model, firmware and Atmosphère version (only if the Switch is involved).
+      placeholder: Switch Lite, 22.5.0, Atmosphère 1.12.3, emuMMC
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: Steps to see it again, and the exact error text if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Desktop app: copy the error text from the app's log panel.
+        Switch: in the desktop app, Console, fetch logs, then attach `last.log`. Logs hold no game files.
+      render: text

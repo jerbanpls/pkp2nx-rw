@@ -181,6 +181,7 @@ in [docs/usage.md](docs/usage.md).
 
 ## Documentation
 
+- Problems and ideas: open an issue (the Issues tab); to send a fix, see [CONTRIBUTING.md](CONTRIBUTING.md)
 - [docs/setup-guide.md](docs/setup-guide.md): step-by-step beginner guide, tested CFW stack, and what is/isn't needed
 - [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/gui.md](docs/gui.md): the desktop app

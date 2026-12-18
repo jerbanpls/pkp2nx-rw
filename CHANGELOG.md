@@ -7,6 +7,20 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+### Fixed
+
+- **Movie re-encoding with FFmpeg older than 5.1:** it stopped with
+  "Unrecognized option 'fps_mode'" (for example Ubuntu 22.04's FFmpeg 4.4).
+  The movie tool now asks FFmpeg which name it knows and uses `-vsync` on
+  older builds. Checked with FFmpeg 4.4.2 and 9.0.2.
+
+### Added
+
+- **Issues and pull requests:** a bug report form, a pull request checklist and
+  [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## PKP1.0.1
 
 Fixes the settings app crash on switching tabs, adds a guide and a tool to
