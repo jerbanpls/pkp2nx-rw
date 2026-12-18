@@ -8,6 +8,7 @@
 #include "o2n/boot.h"
 #include "o2n/config.h"
 #include "o2n/log.h"
+#include "o2n/lsfg_status.h"
 
 /* Room left in an O2N_PATH_MAX path for a file name after it. */
 static char g_log_dir[O2N_PATH_MAX - 64] = O2N_LOG_DIR;
@@ -114,10 +115,20 @@ void o2n_logfile_set_mirror(void (*print)(const char *line, size_t len))
 }
 
 static char g_attempt[64];
+static char g_run_build[24];
+static char g_run_attempt[24];
 
 void o2n_summary_attempt(const char *build, const char *attempt)
 {
-    snprintf(g_attempt, sizeof(g_attempt), "Build %s attempt %s\n", build, attempt);
+    snprintf(g_attempt, sizeof(g_attempt), O2N_RUN_ID_FMT, build, attempt);
+    snprintf(g_run_build, sizeof(g_run_build), "%s", build);
+    snprintf(g_run_attempt, sizeof(g_run_attempt), "%s", attempt);
+}
+
+void o2n_summary_ids(const char **build, const char **attempt)
+{
+    *build = g_run_build;
+    *attempt = g_run_attempt;
 }
 
 void o2n_summary_write(const char *text)

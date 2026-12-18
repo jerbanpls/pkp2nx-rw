@@ -41,6 +41,29 @@ const std::vector<std::string> START_MODES = {"Self-test only", "Load only", "No
 const std::vector<std::string> FOURTH_CORE = {"Off", "Runtime", "Runtime + game"};
 const uint32_t FOURTH_CORE_VALUE[] = {0, 2, 1};
 
+// Frame generation's last-run status, for this game only: the record in its
+// log folder counts only when it belongs to the run its last-summary.txt names
+// and to the cache installed now (o2n/lsfg_status.h).
+static std::string lsfgStatus(const Game& g, bool on)
+{
+    // Titles built before per-game logs use the shared folder.
+    std::string dir = g.logDir();
+    o2n_lsfg_status_t st;
+    if (!o2n_lsfg_status_read((dir + "/" O2N_LSFG_STATUS_FILE).c_str(), &st)) {
+        std::string shared = logDir();
+        if (o2n_lsfg_status_read((shared + "/" O2N_LSFG_STATUS_FILE).c_str(), &st)) {
+            dir = shared;
+        }
+    }
+    std::string summary = readText(dir + "/last-summary.txt", 600);
+    char build[24], attempt[24], key[40];
+    o2n_lsfg_run_ids(summary.c_str(), build, sizeof(build), attempt, sizeof(attempt));
+    o2n_lsfg_cache_key(O2N_LSFG_CACHE_DIR, key, sizeof(key));
+    char line[256];
+    o2n_lsfg_status_format(&st, build, attempt, key, on, line, sizeof(line));
+    return line;
+}
+
 class GameTab : public Page
 {
   public:
@@ -177,14 +200,7 @@ class GameTab : public Page
         addBool("Frame generation (LSFG, experimental)", &cfg.frame_gen,
                 "Adds intermediate frames at the 30 fps limit. May cause input lag, glitches "
                 "or instability. Requires shaders prepared on your PC from your own Lossless.dll.");
-        {
-            o2n_lsfg_status_t lsfg_st;
-            o2n_lsfg_status_read(O2N_LSFG_STATUS_PATH, &lsfg_st);
-            char status_line[256];
-            o2n_lsfg_status_format(&lsfg_st, "", g.folder.c_str(), cfg.frame_gen,
-                                   status_line, sizeof(status_line));
-            content->addView(note(std::string("LSFG status: ") + status_line));
-        }
+        content->addView(note("LSFG status: " + lsfgStatus(g, cfg.frame_gen)));
 
         content->addView(section("Troubleshooting (for bug reports; slows the game)"));
         addBool("Diagnostics", &cfg.diagnostics,

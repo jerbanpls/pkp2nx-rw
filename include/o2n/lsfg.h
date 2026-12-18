@@ -24,7 +24,8 @@
 extern "C" {
 #endif
 
-#define O2N_LSFG_DIR "sdmc:/switch/ounce2nx/lsfg/cache"
+#include <o2n/lsfg_status.h>
+#define O2N_LSFG_DIR O2N_LSFG_CACHE_DIR
 /* Images, code, descriptors and command memory together may not pass this. */
 #define O2N_LSFG_BUDGET (48u * 1024u * 1024u)
 
@@ -40,6 +41,9 @@ const DkImage *o2n_lsfg_history(void);
 bool o2n_lsfg_run(const DkFence *before, DkFence *done, const DkImage **gen);
 /* Turns frame generation off for the rest of the run. */
 void o2n_lsfg_off(void);
+/* Writes a status change o2n_lsfg_run recorded (o2n/lsfg_status.h) to the
+   game's log folder. Call after the guarded o2n_lsfg_run, never inside it. */
+void o2n_lsfg_flush_status(void);
 
 #ifdef __cplusplus
 }

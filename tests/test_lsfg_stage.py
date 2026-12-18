@@ -41,6 +41,26 @@ class FailPromoteCard(o2n_card.LocalCard):
         super().promote(src, dst)
 
 
+class Killed(BaseException):
+    """The PC tool dying mid-install: no except block of the stager runs."""
+
+
+class DieAfterOldMovedCard(o2n_card.LocalCard):
+    """Dies right after the old cache was moved aside, before the new one is promoted."""
+    def promote(self, src: str, dst: str):
+        if src.endswith(".staging"):
+            raise Killed()
+        super().promote(src, dst)
+
+
+class DieAfterNewPromotedCard(o2n_card.LocalCard):
+    """Dies right after the new cache was promoted, before validation and clean-up."""
+    def promote(self, src: str, dst: str):
+        super().promote(src, dst)
+        if src.endswith(".staging"):
+            raise Killed()
+
+
 class LsfgStageTests(unittest.TestCase):
     def test_absent_nested_mixed_and_ready_inspection(self):
         with tempfile.TemporaryDirectory() as td:
@@ -84,6 +104,56 @@ class LsfgStageTests(unittest.TestCase):
                 stage.stage_lsfg_cache(fail_card, local)
             self.assertEqual((old / "00.dksh").read_bytes(), b"OLD_DATA")
             self.assertEqual(stage.inspect_lsfg_cache(o2n_card.LocalCard(str(card_root)))["status"], "ready")
+
+    def _interrupted(self, td, card_cls):
+        card_root = Path(td) / "sd"
+        old = make_valid_cache(card_root / "switch/ounce2nx/lsfg/cache", modules=2)
+        (old / "00.dksh").write_bytes(b"OLD_DATA")
+        local = make_valid_cache(Path(td) / "local", modules=3)
+        with self.assertRaises(Killed):
+            stage.stage_lsfg_cache(card_cls(card_root), local)
+        card = o2n_card.LocalCard(str(card_root))
+        self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "interrupted")
+        return card_root, card, local
+
+    def test_recover_restores_previous_after_interrupt(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root, card, _ = self._interrupted(td, DieAfterOldMovedCard)
+            lsfg = card_root / "switch/ounce2nx/lsfg"
+            self.assertFalse((lsfg / "cache").exists())  # the state the user would be left in
+            self.assertEqual(stage.recover_interrupted(card), "restored the previous cache")
+            self.assertEqual((lsfg / "cache/00.dksh").read_bytes(), b"OLD_DATA")
+            self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "ready")
+            for leftover in ("cache.prev", "cache.staging", "cache.journal"):
+                self.assertFalse((lsfg / leftover).exists(), leftover)
+            self.assertIsNone(stage.recover_interrupted(card))
+
+    def test_recover_keeps_complete_new_cache(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root, card, _ = self._interrupted(td, DieAfterNewPromotedCard)
+            lsfg = card_root / "switch/ounce2nx/lsfg"
+            self.assertEqual(stage.recover_interrupted(card), "kept the new cache")
+            self.assertTrue((lsfg / "cache/02.dksh").is_file())
+            self.assertNotEqual((lsfg / "cache/00.dksh").read_bytes(), b"OLD_DATA")
+            self.assertFalse((lsfg / "cache.prev").exists())
+            self.assertFalse((lsfg / "cache.journal").exists())
+
+    def test_recover_restores_previous_when_new_is_incomplete(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root, card, _ = self._interrupted(td, DieAfterNewPromotedCard)
+            lsfg = card_root / "switch/ounce2nx/lsfg"
+            (lsfg / "cache/01.dksh").unlink()  # a gap: not a complete set
+            self.assertEqual(stage.recover_interrupted(card), "restored the previous cache")
+            self.assertEqual((lsfg / "cache/00.dksh").read_bytes(), b"OLD_DATA")
+
+    def test_next_install_repairs_then_installs(self):
+        with tempfile.TemporaryDirectory() as td:
+            card_root, card, local = self._interrupted(td, DieAfterOldMovedCard)
+            res = stage.stage_lsfg_cache(card, local)
+            self.assertEqual(res["repaired"], "restored the previous cache")
+            self.assertEqual(res["files"], 4)
+            self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "ready")
+            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.prev").exists())
 
 
 if __name__ == "__main__":

@@ -61,8 +61,46 @@ def validate_local_cache(cache_dir: Path, verify_bin: Path | None = None) -> tup
     return files, total
 
 
+def _paths(target_dir: str) -> tuple[str, str, str]:
+    return f"{target_dir}.staging", f"{target_dir}.prev", f"{target_dir}.journal"
+
+
+def recover_interrupted(card, target_dir: str = DEFAULT_TARGET) -> str | None:
+    """Finish or undo an install that stopped part way (the journal is still
+    there): keep the new cache when it is complete, else put the previous one
+    back. Returns what was done, None when nothing was interrupted."""
+    staging, backup, journal = _paths(target_dir)
+    if not card.exists(journal):
+        return None
+    if card.exists(target_dir) and _layout(card, target_dir)["status"] == "ready":
+        done = "kept the new cache"
+        if card.exists(backup):
+            card.remove_tree(backup)
+    elif card.exists(backup):
+        if card.exists(target_dir):
+            card.remove_tree(target_dir)
+        card.promote(backup, target_dir)
+        done = "restored the previous cache"
+    else:
+        done = "no complete cache was left; install again"
+    if card.exists(staging):
+        card.remove_tree(staging)
+    card.remove(journal)
+    return done
+
+
 def inspect_lsfg_cache(card, target_dir: str = DEFAULT_TARGET) -> dict:
     """Inspect target card cache layout and return Desktop status."""
+    try:
+        if card.exists(_paths(target_dir)[2]):
+            return {"status": "interrupted", "label": "Interrupted install (repaired by the next install)",
+                    "files": 0}
+        return _layout(card, target_dir)
+    except Exception:
+        return {"status": "unknown", "label": "Unknown", "files": 0}
+
+
+def _layout(card, target_dir: str) -> dict:
     try:
         if not card.exists(target_dir):
             return {"status": "not_installed", "label": "Not installed", "files": 0}
@@ -73,9 +111,9 @@ def inspect_lsfg_cache(card, target_dir: str = DEFAULT_TARGET) -> dict:
         if not dksh or len(dksh) + 1 != len(names):
             return {"status": "invalid_cache", "label": "Invalid cache", "files": len(names)}
         for idx, name in enumerate(dksh):
-            if name != f"{idx:02d}.dksh" or card.size(f"{target_dir}/{name}") <= 0:
+            if name != f"{idx:02d}.dksh" or (card.size(f"{target_dir}/{name}") or 0) <= 0:
                 return {"status": "invalid_cache", "label": "Invalid cache", "files": len(names)}
-        if card.size(f"{target_dir}/manifest.bin") <= 0:
+        if (card.size(f"{target_dir}/manifest.bin") or 0) <= 0:
             return {"status": "invalid_cache", "label": "Invalid cache", "files": len(names)}
         return {"status": "ready", "label": "Ready", "files": len(names)}
     except Exception:
@@ -92,11 +130,10 @@ def stage_lsfg_cache(
     """Stage cache beside target, verify all bytes by readback, promote atomically."""
     files, total = validate_local_cache(cache_dir, verify_bin=verify_bin)
     parent = target_dir.rsplit("/", 1)[0]
-    staging = f"{target_dir}.staging"
-    backup = f"{target_dir}.prev"
-    journal = f"{target_dir}.journal"
+    staging, backup, journal = _paths(target_dir)
 
     card.mkdirs(parent)
+    repaired = recover_interrupted(card, target_dir)
     if card.exists(staging):
         card.remove_tree(staging)
     card.mkdirs(staging)
@@ -122,7 +159,7 @@ def stage_lsfg_cache(
 
     try:
         card.promote(staging, target_dir)
-        status = inspect_lsfg_cache(card, target_dir)
+        status = _layout(card, target_dir)
         if status["status"] != "ready" or status["files"] != len(files):
             raise StageError("Final cache validation failed after promotion.")
         for f in files:
@@ -145,4 +182,7 @@ def stage_lsfg_cache(
         card.remove_tree(backup)
     if card.exists(journal):
         card.remove(journal)
-    return {"files": len(files), "bytes": total, "target": target_dir, "status": "ready"}
+    result = {"files": len(files), "bytes": total, "target": target_dir, "status": "ready"}
+    if repaired:
+        result["repaired"] = repaired
+    return result

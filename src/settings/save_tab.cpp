@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <dirent.h>
+#include <exception>
 #include <string>
 #include <vector>
 
@@ -41,20 +42,28 @@ brls::View* saveReaderCard()
             status->setText("No .zip backups found in sdmc:/JKSV/Pokopia.");
             return;
         }
-        auto rep = o2n::save::read_jksv_backup(zips.back());
+        o2n::save::SaveReport rep;
+        try {
+            rep = o2n::save::read_jksv_backup(zips.back());
+        } catch (const std::exception& e) {
+            // Out of memory or a stream failure: report it, never close Settings.
+            status->setText(std::string("Backup could not be read: ") + e.what());
+            return;
+        }
         if (!rep.ok) {
             status->setText("Backup rejected: " + rep.error);
             return;
         }
         char buf[256];
         if (rep.coins_available) {
-            std::snprintf(buf, sizeof(buf),
-                          "Valid %s (0x%08x, %u B) | Life Coins: %d (read-only)",
+            std::snprintf(buf, sizeof(buf), "Valid %s (0x%08x, %u B) | Life Coins: %d%s",
                           rep.version_label.c_str(), rep.save_id, rep.decoded_bytes,
-                          rep.life_coins);
+                          rep.life_coins,
+                          rep.coins_verified ? " (read-only)"
+                                             : " (unverified: this version's coin location is "
+                                               "not confirmed yet)");
         } else {
-            std::snprintf(buf, sizeof(buf),
-                          "Valid %s (0x%08x, %u B) | Coins: unavailable",
+            std::snprintf(buf, sizeof(buf), "Valid %s (0x%08x, %u B) | Coins: unavailable",
                           rep.version_label.c_str(), rep.save_id, rep.decoded_bytes);
         }
         status->setText(buf);

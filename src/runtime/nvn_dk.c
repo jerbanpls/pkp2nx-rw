@@ -16998,6 +16998,7 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
         ok = o2n_lsfg_run(&fg_before, &fg_done, gen);
         GUARD_END(&g);
     }
+    o2n_lsfg_flush_status();
     ring_begin(q);
     if (ok) {
         dkCmdBufWaitFence(q->cb, &fg_done);

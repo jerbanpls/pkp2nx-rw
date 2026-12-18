@@ -13,8 +13,9 @@ namespace {
 constexpr uint32_t kCmndatMagic = 0x31227687u;
 constexpr uint32_t kCmndatKind = 0x40001u;
 constexpr size_t kCmndatHeader = 0x130u;
-constexpr size_t kMaxZipBytes = 64u << 20;
-constexpr size_t kMaxEntryBytes = 16u << 20;
+constexpr uint64_t kMaxArchiveBytes = 1ull << 30;  // never loaded, only bounds offsets
+constexpr size_t kMaxDirectoryBytes = 4u << 20;
+constexpr size_t kMaxEntryBytes = 16u << 20;      // the one entry read: CMNDAT.BIN
 
 struct LayoutSpec {
     uint32_t save_id;
@@ -22,12 +23,15 @@ struct LayoutSpec {
     uint32_t decoded_bytes;
     bool has_coins;
     uint32_t coins_offset;
+    // Confirmed with the owner's before/after backups (PKP2NX-SAVE-01 S3);
+    // until then a value is shown as unverified.
+    bool coins_verified;
 };
 
 constexpr LayoutSpec kLayouts[] = {
-    {0x02000046u, "1.0.4", 0x3EF3DCu, false, 0u},
-    {0x0200017Du, "2.0.1", 0x470CEDu, true, 0x46D080u},
-    {0x02000258u, "3.0.0", 0x47BAA5u, true, 0x477A35u},
+    {0x02000046u, "1.0.4", 0x3EF3DCu, false, 0u, false},
+    {0x0200017Du, "2.0.1", 0x470CEDu, true, 0x46D080u, false},
+    {0x02000258u, "3.0.0", 0x47BAA5u, true, 0x477A35u, false},
 };
 
 uint16_t rd16(const uint8_t *p) {
@@ -126,11 +130,29 @@ SaveReport parse_cmndat(const uint8_t *data, size_t len) {
             return r;
         }
         r.coins_available = true;
+        r.coins_verified = spec->coins_verified;
         r.life_coins = static_cast<int32_t>(rd32(decoded.data() + spec->coins_offset));
     }
     return r;
 }
 
+namespace {
+
+// Reads exactly n bytes at off; false on a short read.
+bool read_at(std::ifstream &in, uint64_t off, size_t n, std::vector<uint8_t> &out) {
+    out.resize(n);
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(off));
+    return in && (n == 0 || (in.read(reinterpret_cast<char *>(out.data()),
+                                     static_cast<std::streamsize>(n)) &&
+                             static_cast<size_t>(in.gcount()) == n));
+}
+
+} // namespace
+
+// Reads only the archive's end record, its central directory and the one
+// CMNDAT.BIN entry: memory stays bounded by those, whatever the archive's
+// size (SYDAT.BIN, the island, is never read).
 SaveReport read_jksv_backup(const std::string &zip_path) {
     SaveReport r;
     std::ifstream in(zip_path, std::ios::binary | std::ios::ate);
@@ -138,62 +160,69 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
         r.error = "Could not open backup archive.";
         return r;
     }
-    std::streamsize sz = in.tellg();
-    if (sz < 22 || static_cast<size_t>(sz) > kMaxZipBytes) {
-        r.error = "Backup archive size is invalid or exceeds 64 MiB.";
+    const std::streamoff end = in.tellg();
+    if (end < 22 || static_cast<uint64_t>(end) > kMaxArchiveBytes) {
+        r.error = "Backup archive size is invalid or exceeds 1 GiB.";
         return r;
     }
-    std::vector<uint8_t> zip(static_cast<size_t>(sz));
-    in.seekg(0);
-    if (!in.read(reinterpret_cast<char *>(zip.data()), sz)) {
+    const uint64_t size = static_cast<uint64_t>(end);
+
+    // End of central directory: in the last 22 + 65535 bytes.
+    const uint64_t tail_len = std::min<uint64_t>(size, 65557);
+    std::vector<uint8_t> tail;
+    if (!read_at(in, size - tail_len, static_cast<size_t>(tail_len), tail)) {
         r.error = "Failed reading backup archive.";
         return r;
     }
-
-    // Locate End of Central Directory.
     size_t eocd = std::string::npos;
-    size_t min_pos = zip.size() > 65557 ? zip.size() - 65557 : 0;
-    for (size_t i = zip.size() - 22;; --i) {
-        if (rd32(zip.data() + i) == 0x06054b50u) {
+    for (size_t i = tail.size() - 22;; --i) {
+        if (rd32(tail.data() + i) == 0x06054b50u) {
             eocd = i;
             break;
         }
-        if (i == min_pos) break;
+        if (i == 0) break;
     }
     if (eocd == std::string::npos) {
         r.error = "Missing ZIP directory.";
         return r;
     }
-    uint16_t disk = rd16(zip.data() + eocd + 4);
-    uint16_t cd_disk = rd16(zip.data() + eocd + 6);
-    uint16_t entries = rd16(zip.data() + eocd + 10);
-    uint32_t cd_size = rd32(zip.data() + eocd + 12);
-    uint32_t cd_off = rd32(zip.data() + eocd + 16);
-    if (disk != 0 || cd_disk != 0 || cd_off > eocd || cd_size > eocd - cd_off) {
-        r.error = "Corrupt or multi-disk ZIP archive.";
+    const uint64_t eocd_off = size - tail_len + eocd;
+    uint16_t disk = rd16(tail.data() + eocd + 4);
+    uint16_t cd_disk = rd16(tail.data() + eocd + 6);
+    uint16_t entries = rd16(tail.data() + eocd + 10);
+    uint32_t cd_size = rd32(tail.data() + eocd + 12);
+    uint32_t cd_off = rd32(tail.data() + eocd + 16);
+    if (disk != 0 || cd_disk != 0 || cd_off > eocd_off || cd_size > eocd_off - cd_off ||
+        cd_size > kMaxDirectoryBytes) {
+        r.error = "Corrupt, multi-disk or oversized ZIP directory.";
+        return r;
+    }
+    std::vector<uint8_t> cd;
+    if (!read_at(in, cd_off, cd_size, cd)) {
+        r.error = "Failed reading the ZIP directory.";
         return r;
     }
 
     std::set<std::string> seen;
     bool has_meta = false, has_sydat = false, has_cmndat = false;
     std::vector<uint8_t> cmndat_bytes;
-    size_t pos = cd_off;
+    size_t pos = 0;
     for (uint16_t idx = 0; idx < entries; ++idx) {
-        if (pos + 46 > cd_off + cd_size || rd32(zip.data() + pos) != 0x02014b50u) {
+        if (pos + 46 > cd.size() || rd32(cd.data() + pos) != 0x02014b50u) {
             r.error = "Corrupt central directory entry.";
             return r;
         }
-        uint16_t flags = rd16(zip.data() + pos + 8);
-        uint16_t method = rd16(zip.data() + pos + 10);
-        uint32_t crc = rd32(zip.data() + pos + 16);
-        uint32_t comp_sz = rd32(zip.data() + pos + 20);
-        uint32_t uncomp_sz = rd32(zip.data() + pos + 24);
-        uint16_t nlen = rd16(zip.data() + pos + 28);
-        uint16_t xlen = rd16(zip.data() + pos + 30);
-        uint16_t clen = rd16(zip.data() + pos + 32);
-        uint32_t ext_attr = rd32(zip.data() + pos + 38);
-        uint32_t lhoff = rd32(zip.data() + pos + 42);
-        if (pos + 46 + nlen + xlen + clen > cd_off + cd_size) {
+        uint16_t flags = rd16(cd.data() + pos + 8);
+        uint16_t method = rd16(cd.data() + pos + 10);
+        uint32_t crc = rd32(cd.data() + pos + 16);
+        uint32_t comp_sz = rd32(cd.data() + pos + 20);
+        uint32_t uncomp_sz = rd32(cd.data() + pos + 24);
+        uint16_t nlen = rd16(cd.data() + pos + 28);
+        uint16_t xlen = rd16(cd.data() + pos + 30);
+        uint16_t clen = rd16(cd.data() + pos + 32);
+        uint32_t ext_attr = rd32(cd.data() + pos + 38);
+        uint32_t lhoff = rd32(cd.data() + pos + 42);
+        if (pos + 46 + nlen + xlen + clen > cd.size()) {
             r.error = "Truncated ZIP entry metadata.";
             return r;
         }
@@ -205,13 +234,14 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
             r.error = "Symlinks are not allowed in backup archives.";
             return r;
         }
-        std::string name(reinterpret_cast<const char *>(zip.data() + pos + 46), nlen);
+        std::string name(reinterpret_cast<const char *>(cd.data() + pos + 46), nlen);
         if (!valid_zip_name(name) || !seen.insert(name).second) {
             r.error = "Invalid or duplicate entry name in ZIP.";
             return r;
         }
-        if (uncomp_sz > kMaxEntryBytes || comp_sz > kMaxZipBytes) {
-            r.error = "ZIP entry exceeds size limit.";
+        if (static_cast<uint64_t>(lhoff) + 30 > cd_off ||
+            static_cast<uint64_t>(comp_sz) > cd_off - lhoff) {
+            r.error = "ZIP entry lies outside the archive data.";
             return r;
         }
         if (!name.empty() && name.back() != '/') {
@@ -227,14 +257,19 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
                     r.error = "Multiple CMNDAT.BIN entries in backup.";
                     return r;
                 }
-                if (lhoff + 30 > cd_off || rd32(zip.data() + lhoff) != 0x04034b50u) {
+                if (uncomp_sz > kMaxEntryBytes || comp_sz > kMaxEntryBytes) {
+                    r.error = "CMNDAT.BIN exceeds the size limit.";
+                    return r;
+                }
+                std::vector<uint8_t> lh;
+                if (!read_at(in, lhoff, 30, lh) || rd32(lh.data()) != 0x04034b50u) {
                     r.error = "Corrupt local ZIP header.";
                     return r;
                 }
-                uint16_t ln = rd16(zip.data() + lhoff + 26);
-                uint16_t lx = rd16(zip.data() + lhoff + 28);
-                size_t data_off = static_cast<size_t>(lhoff) + 30 + ln + lx;
-                if (data_off + comp_sz > cd_off) {
+                uint64_t data_off = static_cast<uint64_t>(lhoff) + 30 + rd16(lh.data() + 26) +
+                                    rd16(lh.data() + 28);
+                std::vector<uint8_t> packed;
+                if (data_off + comp_sz > cd_off || !read_at(in, data_off, comp_sz, packed)) {
                     r.error = "Truncated CMNDAT.BIN payload.";
                     return r;
                 }
@@ -243,13 +278,11 @@ SaveReport read_jksv_backup(const std::string &zip_path) {
                         r.error = "Stored entry size mismatch.";
                         return r;
                     }
-                    cmndat_bytes.assign(zip.data() + data_off, zip.data() + data_off + comp_sz);
-                } else {
-                    if (!inflate_exact(zip.data() + data_off, comp_sz, -MAX_WBITS, uncomp_sz,
-                                       cmndat_bytes)) {
-                        r.error = "Failed inflating CMNDAT.BIN.";
-                        return r;
-                    }
+                    cmndat_bytes.swap(packed);
+                } else if (!inflate_exact(packed.data(), comp_sz, -MAX_WBITS, uncomp_sz,
+                                          cmndat_bytes)) {
+                    r.error = "Failed inflating CMNDAT.BIN.";
+                    return r;
                 }
                 if (crc32(0L, cmndat_bytes.data(), static_cast<uInt>(cmndat_bytes.size())) != crc) {
                     r.error = "CMNDAT.BIN CRC32 mismatch.";

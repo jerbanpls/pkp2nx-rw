@@ -52,6 +52,21 @@ std::string wayId()
     return "folder";
 }
 
+// The console the LSFG cache goes to, in words.
+std::string lsfgTarget()
+{
+    const auto& s = settings();
+    std::string id = wayId();
+    if (id == "ftp") {
+        return "the console at " + (s.host.empty() ? std::string("the address in .env") : s.host) +
+               " (FTP)";
+    }
+    if (id == "usb") {
+        return "the console over USB";
+    }
+    return "the SD card folder " + s.via;
+}
+
 // The connection a test result is for: a result for another one is not
 // shown.
 std::string g_testedFor;
@@ -346,8 +361,15 @@ class ConsoleTab : public brls::Box
         fg->addView(fgOpen);
         fgInstall = button("Install validated cache", Kind::Secondary, [] {
             const Task& t = task("lsfg-preview");
-            if (t.ok && !t.running)
-                startTask("lsfg-install", {"lsfg-install", t.result["dir"].str()});
+            if (!t.ok || t.running || cardBusy())
+                return;
+            const std::string dir = t.result["dir"].str();
+            confirm("Install the LSFG cache?",
+                    "Copy the validated cache to " + lsfgTarget() +
+                        " (/switch/ounce2nx/lsfg/cache/)? The current cache there is kept "
+                        "until the new one is checked. Close the game first.",
+                    "Install", [dir] { startTask("lsfg-install", {"lsfg-install", dir}); },
+                    false, false);
         });
         fgInstall->setMarginTop(gap::s);
         fg->addView(fgInstall);
@@ -511,7 +533,7 @@ class ConsoleTab : public brls::Box
         const Task& fg = task("lsfg-preview");
         const Task& fgi = task("lsfg-install");
         enable(fgOpen, fg.ok && !fg.running);
-        enable(fgInstall, fg.ok && !fg.running && !fgi.running);
+        enable(fgInstall, fg.ok && !fg.running && !fgi.running && !busy && ready);
         if (fgi.running || !fgi.error.empty() || fgi.ok)
             taskNote(fgResult, fgProblem, fgi, "Installed to /switch/ounce2nx/lsfg/cache/.");
         else

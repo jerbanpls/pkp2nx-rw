@@ -46,7 +46,8 @@ bool running(const std::string& key)
 
 bool isCardTask(const std::string& k)
 {
-    return k == "card" || k == "pull-logs" || k == "send-logs" || k == "push-settings" || k.rfind("push:", 0) == 0 ||
+    return k == "card" || k == "pull-logs" || k == "send-logs" || k == "push-settings" ||
+           k == "lsfg-install" || k.rfind("push:", 0) == 0 ||
            k.rfind("pull:", 0) == 0 || k.rfind("remove:", 0) == 0;
 }
 

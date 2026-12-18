@@ -20,6 +20,7 @@ struct SaveReport {
     uint32_t save_id = 0;
     uint32_t decoded_bytes = 0;
     bool coins_available = false;
+    bool coins_verified = false;  // offset confirmed for this version
     int32_t life_coins = 0;
     std::string error;
 };
