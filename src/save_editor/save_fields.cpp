@@ -85,12 +85,15 @@ const std::vector<Layout> kLayouts = {
     // 3.0.0: name, bag, Life Coins and the obtained list, checked against the owner's save
     // (pair a) and PK-Recomp's 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
     // from the end; the obtained list is the one place where every bag item is marked;
-    // the coins are the shown value, found once. Paint stays read-only. The rest stays off
-    // until its place is proven (abilities also need the function flags).
+    // the coins are the shown value, found once. Paint stays read-only. Villagers, abilities
+    // (they also need the function flags) and photo ops stay off until their place is proven.
     // Catalogue (2026-12-18): dex and habitats fit the 3.0.0 id lists at one place only (one byte
-    // before the estimate); the learned recipes there are numbered 1..N without a gap. Cooking off.
+    // before the estimate); the learned recipes there are numbered 1..N without a gap. Cooking:
+    // by structure only (the block from the recipes to the obtained list is 0x638D bytes in
+    // both versions, and 2.0.1 keeps cooking right after the recipes); the owner's save has
+    // cooked nothing, so the open-time check (check_layout) confirms it on other saves.
     { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0, 0, 0x477A35, 0, 0x431848,
-      0x430048, 0x406E9E, 0, 0x40D22B, false },
+      0x430048, 0x406E9E, 0x4091C6, 0x40D22B, false },
 };
 }
 
