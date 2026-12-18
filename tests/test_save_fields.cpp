@@ -330,9 +330,28 @@ static void test_other_versions()
     }
     // Paint stays read-only on 3.0.0.
     CHECK(t.item(119).paint_count() == 0);
-    CHECK(!t.has_villagers() && !t.has_abilities() && !t.has_flags() && !t.has_catalogue() &&
-          !t.has_photo_history());
-    CHECK(throws([&] { t.learn_skill(1); }) && throws([&] { t.unlock_all(CatalogueType::Pokedex); }));
+    CHECK(!t.has_villagers() && !t.has_abilities() && !t.has_flags() && !t.has_photo_history());
+    CHECK(t.has_catalogue() && throws([&] { t.learn_skill(1); }));
+    {
+        // 3.0.0 catalogue: dex, habitats and recipes at their places; cooking off.
+        FakeFacts facts;
+        CommonSave c = CommonSave::open(f3.data(), f3.size(), facts);
+        c.unlock(CatalogueType::Pokedex, 5);
+        CHECK(c.data()[v3.pokedex + 5] == 3);
+        c.unlock_all(CatalogueType::Habitats);
+        CHECK(c.data()[v3.habitat + 200 * kHabitatSize] == 3 && c.data()[v3.habitat] == 0);
+        c.unlock_all(CatalogueType::Crafting);
+        CHECK(c.data()[v3.recipe + 20 * kRecipeSize + 4] == 2 && c.data()[v3.recipe + 20 * kRecipeSize + 2] == 20);
+        if (v3.cooking == 0) {
+            CHECK(!c.catalogue_public(CatalogueType::Cooking, 3000));
+            auto before = c.data();
+            c.unlock_all(CatalogueType::Cooking);
+            CHECK(c.data() == before);
+        } else {
+            c.unlock_all(CatalogueType::Cooking);
+            CHECK(c.catalogue_state(CatalogueType::Cooking, 3000) == 2 && c.data()[v3.cooking + 1] == 1);
+        }
+    }
 
     // Unknown version, wrong size, unreadable name: refused.
     auto bad = make_file(FileKind::Common, 0x02000999, raw);

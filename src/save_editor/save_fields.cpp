@@ -87,8 +87,10 @@ const std::vector<Layout> kLayouts = {
     // from the end; the obtained list is the one place where every bag item is marked;
     // the coins are the shown value, found once. Paint stays read-only. The rest stays off
     // until its place is proven (abilities also need the function flags).
-    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0, 0, 0x477A35, 0, 0, 0, 0, 0,
-      0x40D22B, false },
+    // Catalogue (2026-12-18): dex and habitats fit the 3.0.0 id lists at one place only (one byte
+    // before the estimate); the learned recipes there are numbered 1..N without a gap. Cooking off.
+    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 0, 0, 0, 0, 0x477A35, 0, 0x431848,
+      0x430048, 0x406E9E, 0, 0x40D22B, false },
 };
 }
 
@@ -712,6 +714,9 @@ bool CommonSave::catalogue_public(CatalogueType t, int i) const
         return item != 0 && facts_->item_named(item);
     }
     case CatalogueType::Cooking: {
+        if (layout_->cooking == 0) {
+            return false; // not known for this game version
+        }
         const auto& c = facts_->cooking();
         return i <= 0xFFFF && std::find(c.begin(), c.end(), uint16_t(i)) != c.end() &&
                facts_->item_named(uint16_t(i));
