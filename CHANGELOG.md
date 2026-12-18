@@ -7,7 +7,14 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## PKP1.2-pre2 (not released yet)
+## PKP1.2-pre2
+
+A pre-release for testing. You must own the game and supply your own dump. No
+game data is included. Install this version by hand (the settings app of 1.1
+cannot update itself). From this version on, the Switch settings app installs
+later updates itself: System → Updates, with Test builds on for test builds.
+
+### New in this test build
 
 - **In-app updates without the PC.** Before, the Switch settings app could only install an update on a
   console the PC had prepared for that exact release; every other console got "Use the PC". Now the
@@ -17,14 +24,11 @@ name are not part of PKP2NX.
   Updates in the desktop app (which only tells you about a newer version and opens its page). Off by
   default; nothing changes for anyone who leaves it off.
 - A release with a new shader compiler is not installed in-app: rebuild the shader packs on the PC.
+- The Save Inspector shows Life Coins for 3.0.0 saves as checked.
+- The Mac build signs its files without asking Apple's time server (the Mac
+  build had failed on GitHub).
 
-## PKP1.2-pre1
-
-A pre-release for testing. You must own the game and supply your own dump. No
-game data is included. Consoles do not get this version from the in-app update
-check; install it by hand.
-
-### New (experimental)
+### New (experimental, first in PKP1.2-pre1)
 
 - **PokoHexNX save editor** in the Switch settings app (the game's tab, "Save
   Inspector and editor"), ported from PokoHex by berichan (GPL-3.0). It opens a
@@ -33,8 +37,9 @@ check; install it by hand.
   Restore the new backup with JKSV to play with it, and keep the original until
   you have checked the game.
 - For game version 3.0.0 it edits the player name, Life Coins, the bag, and
-  moves and reactions, and unlocks the Pokedex, habitats, recipes and cooking
-  lists. Villagers, photo ops and the map are not available yet.
+  moves and reactions, villagers (friendship and name talks), and unlocks the
+  Pokedex, habitats, recipes and cooking lists. Photo ops and the map are not
+  available yet.
 - Item and Pokedex names are built on the console from your own game files the
   first time you open the editor.
 - **Safety checks:** each backup is checked when it is opened. Any part of the
@@ -63,6 +68,11 @@ check; install it by hand.
   JKSV before you restore an edited one.
 - The cooking list's place in 3.0.0 saves is worked out from the save's layout
   and has not yet been seen on a save with cooked dishes.
+
+## PKP1.2-pre1
+
+Tagged but not released (the Mac build failed); everything in it is in
+PKP1.2-pre2.
 
 ## PKP1.1
 

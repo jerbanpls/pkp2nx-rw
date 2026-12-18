@@ -152,12 +152,12 @@ def sign_bundle(app_bundle):
         res_dir = app_bundle / "Contents/Resources"
         for p in sorted(res_dir.rglob("*")):
             if is_macho(p):
-                args = ["codesign", "--force", "--sign", "-"]
+                args = ["codesign", "--force", "--timestamp=none", "--sign", "-"]
                 if p.name == "o2n_xlate":
                     args += ["--entitlements", str(ent)]
                 args.append(str(p))
                 subprocess.run(args, check=True)
-        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app_bundle)], check=True)
+        subprocess.run(["codesign", "--force", "--deep", "--timestamp=none", "--sign", "-", str(app_bundle)], check=True)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app_bundle)], check=True)
     finally:
         ent.unlink(missing_ok=True)

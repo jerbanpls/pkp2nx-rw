@@ -130,7 +130,7 @@ cp "$BUILT" "$BIN.tmp"
 chmod +x "$BIN.tmp"
 mv -f "$BIN.tmp" "$BIN"
 if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
-    codesign --force --sign - "$BIN"
+    codesign --force --timestamp=none --sign - "$BIN"
 fi
 echo "$HBP_COMMIT" > "$BIN.commit"
 echo "$MBED_VERSION" > "$BIN.mbedtls"

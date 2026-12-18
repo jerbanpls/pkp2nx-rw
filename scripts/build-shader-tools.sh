@@ -133,7 +133,7 @@ print(file_hash([sys.argv[2]]))' "$ROOT/tools/shaders" "$UAM_BIN") $(cat "$UAM_B
     chmod +x "$UAM_BIN.tmp"
     mv -f "$UAM_BIN.tmp" "$UAM_BIN"
     if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
-        codesign --force --sign - "$UAM_BIN"
+        codesign --force --timestamp=none --sign - "$UAM_BIN"
     fi
     echo "$UAM_STAMP" > "$UAM_BIN.stamp"
     echo "shader-tools: built $UAM_BIN"
@@ -207,8 +207,8 @@ if stale "$XLATE_OUT/o2n_xlate.dll" "$XLATE_OUT/.o2n-stamp" "$XLATE_STAMP"; then
 </dict>
 </plist>
 PLIST
-            find "$XLATE_OUT" -type f -name '*.dylib' -exec codesign --force --sign - {} +
-            codesign --force --sign - --entitlements "$ent" "$XLATE_OUT/o2n_xlate"
+            find "$XLATE_OUT" -type f -name '*.dylib' -exec codesign --force --timestamp=none --sign - {} +
+            codesign --force --timestamp=none --sign - --entitlements "$ent" "$XLATE_OUT/o2n_xlate"
             rm -f "$ent"
         fi
     fi

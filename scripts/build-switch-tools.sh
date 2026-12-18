@@ -50,7 +50,7 @@ for tool in npdmtool nacptool; do
     mv -f "$work/$tool$EXE" "$BIN/$tool$EXE"
     chmod +x "$BIN/$tool$EXE"
     if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
-        codesign --force --sign - "$BIN/$tool$EXE"
+        codesign --force --timestamp=none --sign - "$BIN/$tool$EXE"
     fi
     printf '%s\n' "$COMMIT" > "$BIN/$tool$EXE.commit"
     echo "build-switch-tools: built $BIN/$tool$EXE (${COMMIT:0:12})"
