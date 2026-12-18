@@ -138,6 +138,7 @@ public:
 };
 
 Release authenticate(const string &msg, const string &sig, bool prod) {
+  require(!prod || updateProdReady, "This build has no release key.");
   const unsigned char *key = prod ? updateProdKey : updateKey;
   require(msg.size() <= 8192 && sig.size() == 64 &&
               crypto_ed25519_check(
@@ -420,6 +421,16 @@ Release check(const Paths &p, const Source &src) {
   return r;
 }
 
+// GitHub release tags are "v" + version (vPKP1.0.1, vPKP1.1). Fetch the
+// payload from the release the signed manifest names, never from whatever
+// "latest" points at by then.
+string pinnedRelease(const string &base, const string &version) {
+  auto i = base.find("/latest/download/");
+  if (i == string::npos)
+    return base;
+  return base.substr(0, i) + "/download/v" + version + "/";
+}
+
 static string retained(const Paths &, int);
 static void moveFile(const string &, const string &);
 void stage(const Paths &p, const Source &src, const Release &r) {
@@ -430,11 +441,8 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   space(r.runtime.size + 2 * r.app.size);
   Targets f(p);
   auto payload = src;
-  if (src.ca.empty()) {
-    auto i = payload.base.find("/latest/download/");
-    if (i != string::npos)
-      payload.base.replace(i, string::npos, "/download/" + r.version + "/");
-  }
+  if (src.ca.empty())
+    payload.base = pinnedRelease(payload.base, r.version);
   for (int i = 0; i < 3; i++) {
     if (exists(f.part[i])) {
       require(tx.state == "fetch" || tx.state == "ready", conflict);

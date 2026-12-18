@@ -42,6 +42,7 @@ extern std::atomic_bool cancelled;
 extern std::atomic<size_t> progressBytes, progressTotal;
 string testHost(const Source &);
 void parseUrl(const Source &, string &host, uint16_t &port, string &basePath);
+string pinnedRelease(const string &base, const string &version);
 void waitNetwork(const Source &, const string &, const std::function<bool()> &);
 void get(const Source &, const string &asset, size_t limit, const Sink &);
 string response(const std::function<string()> &read, size_t limit,

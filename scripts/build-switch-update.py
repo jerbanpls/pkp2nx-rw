@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify a private, test-only Switch update. No production key support."""
+"""Build and verify a signed Switch update: test channel (private server) or prod (GitHub Releases)."""
 import argparse
 import ctypes
 import hashlib
@@ -161,12 +161,82 @@ def make_kit(dst, c, sk, meta, game_ini, original):
     (dst / "inventory.sig").write_bytes(sign(c, sk, data))
 
 
+def seed(state, name, create):
+    path = state / name
+    if not path.exists():
+        require(create, "Missing " + name)
+        with path.open("xb") as f:
+            f.write(os.urandom(32))
+    require(not path.is_symlink() and path.stat().st_mode & 0o077 == 0, "Protect the local seed")
+    return path.read_bytes()
+
+
+def load_keys(c, state, channel, new_prod_key=False):
+    """Returns (sk, pk, test_pk, prod_pk); prod_pk is None without prod.seed.
+    Never makes a production key unless asked: a new key locks shipped
+    consoles out of every later update."""
+    header = (state / "swupd_key.h").exists()
+    test_exists = (state / "test.seed").exists()
+    require(test_exists or (channel == "test" and not header), "Missing original test key")
+    test_sk, test_pk = pair(c, seed(state, "test.seed", True))
+    prod_exists = (state / "prod.seed").exists()
+    if channel == "prod":
+        require(prod_exists or new_prod_key,
+                "No production key here. Copy prod.seed from the release worktree or backup.")
+    else:
+        require(not new_prod_key, "--new-prod-key needs --channel prod")
+    prod_sk = prod_pk = None
+    if prod_exists or (channel == "prod" and new_prod_key):
+        require(not (prod_exists and new_prod_key), "A production key already exists")
+        prod_sk, prod_pk = pair(c, seed(state, "prod.seed", new_prod_key))
+    if channel == "prod":
+        return prod_sk, prod_pk, test_pk, prod_pk
+    return test_sk, test_pk, test_pk, prod_pk
+
+
+def header_text(test_pk, prod_pk, tid, module, game, repo):
+    ready = prod_pk is not None
+    return ("static const unsigned char updateKey[32] = {" +
+            ",".join(map(str, test_pk)) + "};\n" +
+            "static const unsigned char updateProdKey[32] = {" +
+            ",".join(map(str, prod_pk if ready else bytes(32))) + "};\n" +
+            "static constexpr bool updateProdReady = " + ("true" if ready else "false") + ";\n" +
+            f'static constexpr char updateTitle[] = "{tid}";\n' +
+            f'static constexpr char updateModule[] = "{module}";\n' +
+            f'static constexpr char updateGame[] = "{game}";\n' +
+            f'static constexpr char updateRepo[] = "{repo}";\n')
+
+
+def key_lines(text):
+    found = {}
+    for name in ("updateKey", "updateProdKey"):
+        m = re.search(r"\b" + name + r"\[32\] = \{([0-9,]+)\}", text)
+        found[name] = m.group(1) if m else None
+    found["ready"] = "updateProdReady = true" in text or (
+        "updateProdReady" not in text and found["updateProdKey"] is not None)
+    return found
+
+
+def write_header(state, header):
+    """Rewrites swupd_key.h, but never with a different signing key."""
+    h = state / "swupd_key.h"
+    if h.exists():
+        old, new = key_lines(h.read_text()), key_lines(header)
+        require(old["updateKey"] == new["updateKey"], "Signing key changed. Reconcile first.")
+        if old["ready"]:
+            require(new["ready"] and old["updateProdKey"] == new["updateProdKey"],
+                    "Signing key changed. Reconcile first.")
+    h.write_text(header)
+
+
 def build():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", required=True)
     parser.add_argument("--sequence", required=True, type=int)
     parser.add_argument("--notes", required=True)
     parser.add_argument("--channel", choices=("test", "prod"), default="test")
+    parser.add_argument("--new-prod-key", action="store_true",
+                        help="create the production signing key (once, ever; back it up)")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--compatible-baseline", help="reviewed local installation identifier")
     group.add_argument("--pc-reason", help="why this update requires the PC")
@@ -180,35 +250,12 @@ def build():
     os.umask(0o077)
     STATE.mkdir(parents=True, exist_ok=True)
     c = crypto()
-    key = STATE / ("prod.seed" if args.channel == "prod" else "test.seed")
-    if not key.exists():
-        if args.channel == "test":
-            require(not (STATE / "swupd_key.h").exists(), "Missing original test key")
-        with key.open("xb") as f:
-            f.write(os.urandom(32))
-    require(not key.is_symlink() and key.stat().st_mode & 0o077 == 0, "Protect the local seed")
-    sk, pk = pair(c, key.read_bytes())
-    prod_seed = STATE / "prod.seed"
-    if prod_seed.exists():
-        _, prod_pk = pair(c, prod_seed.read_bytes())
-    else:
-        prod_pk = pk
-    test_seed = STATE / "test.seed"
-    _, test_pk = pair(c, test_seed.read_bytes()) if test_seed.exists() else (None, pk)
+    sk, pk, test_pk, prod_pk = load_keys(c, STATE, args.channel, args.new_prod_key)
     tid, game, module = profile()
     remote_url = subprocess.check_output(["git", "-C", ROOT, "remote", "get-url", "origin"], text=True).strip()
     m = re.search(r"github\.com[:/]([^/]+/[^/.]+)", remote_url)
     repo = m.group(1) if m else ""
-    header = ("static const unsigned char updateKey[32] = {" +
-              ",".join(map(str, test_pk)) + "};\n" +
-              "static const unsigned char updateProdKey[32] = {" +
-              ",".join(map(str, prod_pk)) + "};\n" +
-              f'static constexpr char updateTitle[] = "{tid}";\n' +
-              f'static constexpr char updateModule[] = "{module}";\n' +
-              f'static constexpr char updateGame[] = "{game}";\n' +
-              f'static constexpr char updateRepo[] = "{repo}";\n')
-    h = STATE / "swupd_key.h"
-    h.write_text(header)
+    write_header(STATE, header_text(test_pk, prod_pk, tid, module, game, repo))
     staging = STATE / ("package-" + str(time.time_ns()))
     staging.mkdir()
     items = []
@@ -242,6 +289,8 @@ def build():
         out_dir.rename(STATE / ("previous-" + str(time.time_ns())))
     staging.rename(out_dir)
     print("Verified", args.channel, "package", args.version, "build", build_id, "in", out_dir)
+    if prod_pk:
+        print("Production key fingerprint", prod_pk.hex()[:16])
 
 
 if __name__ == "__main__":

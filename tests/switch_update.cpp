@@ -208,6 +208,12 @@ int main(int argc, char **argv) {
   assert(ghHost == "objects.githubusercontent.com" && ghPort == 443);
   rejected([&] { parseUrl({"https://evil.example.com/PKP2NX.nro", ""}, ghHost, ghPort, ghPath); });
   rejected([&] { parseUrl({"https://github.com/other/repo/releases/latest/download/", ""}, ghHost, ghPort, ghPath); });
+  // Release tags are "v" + version; the payload comes from that release.
+  assert(pinnedRelease(repoUrl, "PKP1.1") ==
+         "https://github.com/" + string(updateRepo) + "/releases/download/vPKP1.1/");
+  string fixedUrl = "https://github.com/" + string(updateRepo) + "/releases/download/vPKP1.0.1/";
+  assert(pinnedRelease(fixedUrl, "PKP1.1") == fixedUrl);
+  assert(pinnedRelease("https://127.0.0.1:8443/", "PKP1.1") == "https://127.0.0.1:8443/");
   std::cout << "Numeric addresses, cancellation and deadlines OK" << std::endl;
   string dir = argv[2];
   assert(fs::exists(dir + "/mini"));

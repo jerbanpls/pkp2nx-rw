@@ -68,13 +68,15 @@ Source source() {
   string relPrefix =
       "https://github.com/" + string(updateRepo) + "/releases/";
   if (!c.url[0]) {
-    require(!string(updateRepo).empty(), "No release repository configured.");
+    require(updateProdReady && !string(updateRepo).empty(),
+            "This build has no release key.");
     return {relPrefix + "latest/download/", ""};
   }
   string url = c.url;
   require(url.rfind("https://", 0) == 0 && url.find('/', 8) != string::npos,
           "Check the update server address.");
   if (!string(updateRepo).empty() && url.rfind(relPrefix, 0) == 0) {
+    require(updateProdReady, "This build has no release key.");
     return {url, ""};
   }
   auto ca = readFile(paths.work() + "test-ca.der", 8192);

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <thread>
 #ifdef __SWITCH__
+#include "update_roots.h"
 #include <fcntl.h>
 #include <netdb.h>
 #include <poll.h>
@@ -246,6 +247,14 @@ struct Session {
       require(R_SUCCEEDED(sslContextImportServerPki(
                   &ctx, ca.data(), ca.size(), SslCertificateFormat_Der, &id)),
               tls);
+    } else {
+      // GitHub: trust the pinned public roots as well as the built-in list.
+      // Best effort: a root the console refuses (or already has) is skipped.
+      for (const auto &root : updateRoots) {
+        u64 id = 0;
+        (void)sslContextImportServerPki(&ctx, root.der, root.size,
+                                        SslCertificateFormat_Der, &id);
+      }
     }
     connection = R_SUCCEEDED(sslContextCreateConnection(&ctx, &conn));
     require(connection, tls);

@@ -1,6 +1,7 @@
 """Exercise real Ed25519 and the files emitted by build-switch-update.py."""
 import importlib.util
 import os
+import tempfile
 from pathlib import Path
 import unittest
 
@@ -41,6 +42,96 @@ class UpdateTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid payload"):
                 u.verify(c, pk, msg, sig, folder)
             (folder / name).write_bytes(data)
+
+
+class RootsTest(unittest.TestCase):
+    def test_pinned_roots(self):
+        spec = importlib.util.spec_from_file_location("roots",
+            Path(__file__).resolve().parents[1] / "scripts/gen-update-roots.py")
+        r = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(r)
+        found = r.read_header(r.OUT.read_text())
+        self.assertEqual(list(found), list(r.PINNED))
+        for name, der in found.items():
+            self.assertEqual(u.hashlib.sha256(der).hexdigest(), r.PINNED[name], name)
+            self.assertEqual(der[0], 0x30, name)  # DER SEQUENCE
+
+
+class KeyGuardTest(unittest.TestCase):
+    """Key handling in a scratch folder; the real private/swupd is never touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.c = u.crypto()
+
+    def setUp(self):
+        self.old_umask = os.umask(0o077)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = Path(self.tmp.name)
+
+    def tearDown(self):
+        os.umask(self.old_umask)
+        self.tmp.cleanup()
+
+    def header(self, test_pk, prod_pk, repo="owner/repo", title="0100000000000000"):
+        return u.header_text(test_pk, prod_pk, title, "m", "g", repo)
+
+    def test_prod_needs_flag(self):
+        u.load_keys(self.c, self.state, "test")
+        with self.assertRaisesRegex(ValueError, "No production key here"):
+            u.load_keys(self.c, self.state, "prod")
+        self.assertFalse((self.state / "prod.seed").exists())
+
+    def test_flag_creates_once(self):
+        u.load_keys(self.c, self.state, "test")
+        _, pk, test_pk, prod_pk = u.load_keys(self.c, self.state, "prod", True)
+        self.assertEqual(pk, prod_pk)
+        self.assertNotEqual(test_pk, prod_pk)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            u.load_keys(self.c, self.state, "prod", True)
+        self.assertEqual(u.load_keys(self.c, self.state, "prod")[3], prod_pk)
+
+    def test_flag_only_for_prod(self):
+        with self.assertRaisesRegex(ValueError, "needs --channel prod"):
+            u.load_keys(self.c, self.state, "test", True)
+
+    def test_prod_needs_test_key(self):
+        with self.assertRaisesRegex(ValueError, "Missing original test key"):
+            u.load_keys(self.c, self.state, "prod", True)
+
+    def test_no_prod_key_means_not_ready(self):
+        _, _, test_pk, prod_pk = u.load_keys(self.c, self.state, "test")
+        self.assertIsNone(prod_pk)
+        text = self.header(test_pk, prod_pk)
+        self.assertIn("updateProdReady = false", text)
+        self.assertNotIn(",".join(map(str, test_pk)) + "};\nstatic constexpr bool",
+                         text)
+
+    def test_header_refuses_key_swap(self):
+        _, _, test_pk, _ = u.load_keys(self.c, self.state, "test")
+        _, _, _, prod_pk = u.load_keys(self.c, self.state, "prod", True)
+        u.write_header(self.state, self.header(test_pk, prod_pk))
+        other = os.urandom(32)
+        for t, p in ((other, prod_pk), (test_pk, other), (test_pk, None)):
+            with self.subTest(), self.assertRaisesRegex(ValueError, "Signing key changed"):
+                u.write_header(self.state, self.header(t, p))
+
+    def test_header_allows_other_changes(self):
+        _, _, test_pk, _ = u.load_keys(self.c, self.state, "test")
+        u.write_header(self.state, self.header(test_pk, None))
+        _, _, _, prod_pk = u.load_keys(self.c, self.state, "prod", True)
+        u.write_header(self.state, self.header(test_pk, prod_pk))  # first prod key
+        u.write_header(self.state, self.header(test_pk, prod_pk, repo="o/r2", title="0100000000000001"))
+        self.assertIn('"o/r2"', (self.state / "swupd_key.h").read_text())
+
+    def test_old_header_without_ready_flag(self):
+        _, _, test_pk, _ = u.load_keys(self.c, self.state, "test")
+        _, _, _, prod_pk = u.load_keys(self.c, self.state, "prod", True)
+        old = self.header(test_pk, prod_pk).replace("static constexpr bool updateProdReady = true;\n", "")
+        (self.state / "swupd_key.h").write_text(old)
+        with self.assertRaisesRegex(ValueError, "Signing key changed"):
+            u.write_header(self.state, self.header(test_pk, os.urandom(32)))
+        u.write_header(self.state, self.header(test_pk, prod_pk))
 
 
 if __name__ == "__main__":

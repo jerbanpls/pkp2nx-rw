@@ -10,3 +10,10 @@ optional Ed25519 C sources and headers. The upstream licence is included.
 
 Upstream archive SHA-512
 `40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965`.
+
+Public CA root certificates in `src/settings/update_roots.h` (ISRG Root X1
+and X2 from Internet Security Research Group; USERTrust ECC and RSA, and
+Sectigo Public Server Authentication Root E46 and R46, from Sectigo). They are
+published trust anchors, not code, embedded so the Switch updater can check
+GitHub's release hosts. `scripts/gen-update-roots.py` copies them from the
+system trust store and refuses any whose pinned SHA-256 differs.
