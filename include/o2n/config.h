@@ -972,6 +972,14 @@ typedef struct {
     bool scene_fxaa;
     uint32_t scene_fxaa_opt;
     uint32_t scene_fxaa_bad_line;
+    /* caller_priority = current | own (current): the priority a game thread
+       gets back after a wait for the graphics service thread, during which
+       it runs a step higher (gfx.c boost_caller). current: the one it ran
+       at when the wait began, also when that was another thread's (priority
+       inheritance), which then stays for good. own: the one the game gave
+       it. An invalid line sets caller_prio_bad_line; the boot refuses. */
+    uint32_t caller_prio_own;
+    uint32_t caller_prio_bad_line;
 } O2nGameInfo;
 
 /* False if the file is missing or has no valid title_id. */

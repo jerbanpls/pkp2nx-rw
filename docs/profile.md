@@ -148,6 +148,25 @@ scene_fxaa = @aa:fxaa on
 If the game also has an anti-aliasing pass of its own, patch it off in the
 same choice, so the two don't both run.
 
+## Thread priorities after a graphics wait
+
+A game thread that waits for the runtime's graphics service thread runs one
+priority step higher while it waits, and gets its priority back after. By
+default that is the priority it ran at when the wait began. While a thread
+holds a mutex a higher thread waits for, the kernel lends it that higher
+priority, and a wait that began then keeps the lent one for good. Over a
+long session low workers can climb to the priority of the game's frame jobs
+and take their cores. If a game's log shows threads at priorities the game
+never gave them, this line puts back the one the game gave each thread:
+
+```
+caller_priority = own
+```
+
+The runtime then also raises a low thread one step above the game's main
+thread while it holds the service's mailbox, so it does not hold it back
+for others at a low priority.
+
 ## Several updates
 
 A profile can cover more than one update of a game. Each update gets a

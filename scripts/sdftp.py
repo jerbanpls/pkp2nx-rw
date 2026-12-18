@@ -984,6 +984,18 @@ def read_max_aniso(path, opts):
     return ([plain] if plain else []) + ["@%s %s" % kv for kv in by_opt.items()]
 
 
+def read_caller_priority(path):
+    """The profile's 'caller_priority = current|own' value, or None."""
+    lines = read_key_lines(path, "caller_priority")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if v not in ("current", "own"):
+        die("%s: caller_priority must be current or own" % at)
+    return v
+
+
 def read_scene_fxaa(path, opts):
     """The profile's one 'scene_fxaa = [@<option>] on' line for game.ini (an
     option must be declared above), or None."""
@@ -1791,6 +1803,11 @@ def ini_text(profile):
                  "# their option is on (docs/profile.md).\n")
         info += "".join("gpu_max_anisotropy = %s\n" % v for v in aniso)
         print("game.ini: gpu_max_anisotropy = %s" % ", ".join(aniso))
+    pr = read_caller_priority(profile)
+    if pr:
+        info += "# The priority a game thread gets back after a wait for the graphics service.\n"
+        info += "caller_priority = %s\n" % pr
+        print("game.ini: caller_priority = %s" % pr)
     fxaa = read_scene_fxaa(profile, options)
     if fxaa:
         info += ("# FXAA on the DLSS stand-in's input, with an option only while it is on\n"

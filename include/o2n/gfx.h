@@ -465,6 +465,10 @@ bool o2n_gfx_stuck(void);
 int32_t o2n_gfx_boost(void);
 void o2n_gfx_unboost(int32_t prio);
 
+/* caller_priority (o2n/config.h): whether a game thread that waited for the
+   service thread gets its own priority back. Boot, before the game. */
+void o2n_gfx_set_caller_priority(bool own);
+
 /* asm (hook_asm.s): the shared entries of unimplemented hooks and NVN
    functions. Both take the index in w17. */
 void o2n_hook_missing_entry(void);

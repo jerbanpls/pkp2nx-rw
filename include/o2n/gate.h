@@ -148,6 +148,12 @@ void o2n_gate_reset(void);
 void o2n_gate_note_thread(uint32_t handle);
 /* Copies up to max handles to out; returns how many. */
 uint32_t o2n_gate_threads(uint32_t *out, uint32_t max);
+/* A game thread's own priority: what CreateThread or the game's last
+   SetThreadPriority gave it. svcGetThreadPriority answers the priority it
+   runs at, which is a waiting thread's while it holds a mutex one waits for
+   (the kernel's priority inheritance). -1: not known. The calling thread's;
+   *tid, if given, gets its id. */
+int32_t o2n_gate_own_priority(uint64_t *tid);
 /* The game core number a thread asked for when the gate folded it (3 and
    up), or -1: its console cores are the ones it asked for. */
 int32_t o2n_gate_vcore_of(uint64_t tid);

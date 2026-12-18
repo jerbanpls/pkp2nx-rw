@@ -133,7 +133,38 @@ static void ring_bell(void)
  * priority changes stays at the front of its queue, KPriorityQueue::
  * ChangePriority). Its priority is put back only if nothing changed it
  * meanwhile. Returns the priority to put back, or -1.
+ *
+ * caller_priority = own. svcGetThreadPriority answers the priority the thread
+ * runs at, svcSetThreadPriority sets its own one, and the two differ while it
+ * holds a mutex a higher thread waits for (the kernel's priority
+ * inheritance). So the way above made an inherited priority the thread's own
+ * for good, or, when the inheritance began during the wait, left it the step
+ * it was raised. In Zelda: Ocarina of Time the worker that packs the save's
+ * picture (created at 56, core 2 only) was later seen at 55, 54, 52, 51, 50,
+ * 47, 45 and 44, and loading workers went from 51 to 44. At 44 such a worker
+ * keeps its core from the game's frame jobs (44 too, no time slices) for as
+ * long as it computes, and the GPU waits for the frame. With own, the
+ * priority put back is the one the game gave the thread (gate.h). Its low
+ * threads would then hold the mailbox at a low priority, so they wait one
+ * step above the game's main thread, from before they take the mailbox
+ * (boost_low) until they have left it. A thread the gate does not know (the
+ * runtime's own) goes one step up and back as before.
  */
+static bool g_own_prio;
+static uint64_t g_own_kept; /* waits that began at an inherited priority */
+
+void o2n_gfx_set_caller_priority(bool own)
+{
+    g_own_prio = own;
+}
+
+/* The highest priority number a caller waits at with caller_priority = own:
+   one step above the game's main thread. */
+static int32_t wait_floor(void)
+{
+    return g_o2n_gate.main_prio > 1 ? g_o2n_gate.main_prio - 1 : INT32_MAX;
+}
+
 static int32_t boost_caller(void)
 {
     static bool told;
@@ -141,7 +172,11 @@ static int32_t boost_caller(void)
     if (R_FAILED(svcGetThreadPriority(&prio, CUR_THREAD_HANDLE)) || prio <= 0) {
         return -1;
     }
-    Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)(prio - 1));
+    s32 to = prio - 1;
+    if (g_own_prio && o2n_gate_own_priority(NULL) >= 0) {
+        to = to < wait_floor() ? to : wait_floor();
+    }
+    Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)to);
     if (R_FAILED(rc)) {
         if (!__atomic_exchange_n(&told, true, __ATOMIC_RELAXED)) {
             O2N_INFO("gfx: a caller waiting for the service thread keeps priority %d (raising it "
@@ -152,11 +187,46 @@ static int32_t boost_caller(void)
     return prio;
 }
 
+/* caller_priority = own: a caller two steps or more below the game's main
+   thread is raised before it takes the mailbox (the presenting thread, one
+   below, only when it blocks, like the main thread). Returns as boost_caller. */
+static int32_t boost_low(void)
+{
+    if (!g_own_prio) {
+        return -1;
+    }
+    int32_t own = o2n_gate_own_priority(NULL);
+    return own > g_o2n_gate.main_prio + 1 ? boost_caller() : -1;
+}
+
 static void unboost_caller(int32_t prio)
 {
+    uint64_t tid = 0;
+    int32_t own = g_own_prio && prio >= 0 ? o2n_gate_own_priority(&tid) : -1;
+    if (own >= 0) {
+        if (prio != own) {
+            uint64_t n = __atomic_add_fetch(&g_own_kept, 1, __ATOMIC_RELAXED);
+            if (n <= 4 || !(n & (n - 1))) {
+                O2N_INFO("gfx: thread %lu waited for the service thread at an inherited priority "
+                         "(%d, its own is %d): its own is put back (%lu times so far, all "
+                         "threads)",
+                         (unsigned long)tid, (int)prio, (int)own, (unsigned long)n);
+            }
+        }
+        /* Again if the game changed it between the read and the call. */
+        for (uint32_t i = 0; own >= 0 && i < 4; i++) {
+            svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)own);
+            int32_t again = o2n_gate_own_priority(NULL);
+            if (again == own) {
+                break;
+            }
+            own = again;
+        }
+        return;
+    }
     s32 now = -1;
     if (prio >= 0 && R_SUCCEEDED(svcGetThreadPriority(&now, CUR_THREAD_HANDLE)) &&
-        now == prio - 1) {
+        (now == prio - 1 || (g_own_prio && now == wait_floor()))) {
         svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)prio);
     }
 }
@@ -191,7 +261,7 @@ uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeou
         return RC_NOT_INITIALIZED;
     }
     u64 t0 = armGetSystemTick();
-    int32_t boosted = -1;
+    int32_t boosted = boost_low();
     if (!lock_mailbox(&g_mb.lock, &boosted)) {
         unboost_caller(boosted);
         return RC_TIMED_OUT;
@@ -230,10 +300,15 @@ uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeou
         svcWaitForAddress(&g_mb.state, ArbitrationType_WaitIfEqual, (s32)s,
                           (s64)armTicksToNs(deadline - now));
     }
-    unboost_caller(boosted);
+    if (!g_own_prio) {
+        unboost_caller(boosted);
+    }
     uint32_t rc = g_mb.result;
     __atomic_store_n(&g_mb.state, MB_IDLE, __ATOMIC_RELAXED);
     unlock(&g_mb.lock);
+    if (g_own_prio) {
+        unboost_caller(boosted); /* once no other caller waits for it to run */
+    }
     note_slow_call(op, t0, start, armGetSystemTick(), boosted);
     return rc;
 }
