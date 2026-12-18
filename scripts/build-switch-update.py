@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Build and verify a private, test-only Switch update. No production key support."""
+import argparse
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+PRIVATE = ROOT / "private"
+STATE = PRIVATE / "swupd"
+OUT = STATE / "package"
+MANIFEST = "pkp2nx-switch-update.json"
+FILES = ("pkp2nx-game.nso", "PKP2NX.nro")
+LIMIT = 16 * 1024 * 1024
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def crypto():
+    src = ROOT / "third_party/monocypher/src"
+    lib = STATE / "sign.so"
+    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-I", src, src / "monocypher.c",
+                    src / "optional/monocypher-ed25519.c", "-o", lib], check=True)
+    c = ctypes.CDLL(str(lib))
+    ptr = ctypes.c_void_p
+    c.crypto_ed25519_key_pair.argtypes = [ptr, ptr, ptr]
+    c.crypto_ed25519_key_pair.restype = None
+    c.crypto_ed25519_sign.argtypes = [ptr, ptr, ptr, ctypes.c_size_t]
+    c.crypto_ed25519_sign.restype = None
+    c.crypto_ed25519_check.argtypes = [ptr, ptr, ptr, ctypes.c_size_t]
+    c.crypto_ed25519_check.restype = ctypes.c_int
+    return c
+
+
+def pair(c, seed):
+    require(len(seed) == 32, "Invalid test seed")
+    sk, pk = ctypes.create_string_buffer(64), ctypes.create_string_buffer(32)
+    c.crypto_ed25519_key_pair(sk, pk, ctypes.create_string_buffer(seed))
+    return sk, pk.raw
+
+
+def sign(c, sk, msg):
+    sig = ctypes.create_string_buffer(64)
+    c.crypto_ed25519_sign(sig, sk, msg, len(msg))
+    return sig.raw
+
+
+def verify(c, pk, msg, sig, folder):
+    require(len(pk) == 32 and len(sig) == 64 and len(msg) <= 8192 and
+            c.crypto_ed25519_check(sig, pk, msg, len(msg)) == 0, "Bad signature")
+    data = json.loads(msg)
+    require([f["name"] for f in data["files"]] == list(FILES), "Wrong files")
+    for item in data["files"]:
+        path = folder / item["name"]
+        require(0 < item["size"] <= LIMIT and path.stat().st_size == item["size"]
+                and hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"],
+                "Invalid payload " + item["name"])
+    return data
+
+
+def profile():
+    src = ROOT / "games/pokopia"
+    tid = re.search(r"(?m)^title_id\s*=\s*0x([0-9a-fA-F]{16})\s*$",
+                    (src / "profile.ini").read_text())[1].lower()
+    ver = (src / "versions/0/version.ini").read_text()
+    game = re.search(r"(?m)^game_version\s*=\s*([\d.]+)", ver)[1]
+    module = re.search(r"(?m)^module_id\s*=\s*main\s+([a-fA-F0-9]+)", ver)[1]
+    return tid, game, module.lower()
+
+
+
+def requirements():
+    """Hashes of the actual compiler and inputs to the two metadata recipes."""
+    def stamp(*files):
+        parts = [hashlib.sha256((ROOT / name).read_bytes()).digest() for name in files]
+        return hashlib.sha256(b"".join(parts)).hexdigest()
+    require((ROOT / "app/build/game/uam-kind").read_text().strip() == "o2n",
+            "Unknown shader compiler")
+    return dict(compiler=hashlib.sha256((ROOT / "external/bin/o2n-uam").read_bytes()).hexdigest(),
+                npdm=stamp("config/game.npdm.json", "scripts/pack-game.py", "games/pokopia/profile.ini"),
+                nacp=stamp("scripts/pack-game.py", "games/pokopia/profile.ini",
+                           "games/pokopia/versions/0/version.ini"))
+
+
+PACKS = ["shaders.pack"] + [f"shaders.{i}.pack" for i in range(1, 8)] + [
+    "shaders.fix.pack", "shaders.sbuf", "shaders.gsfold", "movies.pack"]
+
+
+def reviewed_profile(dst, c, sk, meta, game, evidence, kit):
+    """Compare documented installed provenance with target requirements offline.
+    No unknown fields are filled from the new build on behalf of the operator.
+    """
+    tid, version, module = profile()
+    req = requirements()
+    comp = meta["compatibility"]
+    require(version == "3.0.0" and comp["game"] == version and comp["module"] == module
+            and meta["title_id"] == tid and not meta["pc_required"], "PC needed: profile")
+    require(evidence == dict(game=version, module=module, **req)
+            and all(comp[k] == v for k, v in req.items()), "PC needed: provenance mismatch")
+    lines = ["review-v2", hashlib.sha256((kit / "inventory").read_bytes()).hexdigest(),
+             req["compiler"], req["npdm"], req["nacp"]]
+    gap = False
+    for i, name in enumerate(PACKS):
+        f = game / name
+        require(not f.is_symlink(), "Unexpected link")
+        if not f.exists():
+            require(i != 0, "Missing shader pack")
+            if i < 8:
+                gap = True
+            lines.append("-")
+            continue
+        require(i >= 8 or not gap, "Missing intermediate shader part")
+        size = f.stat().st_size
+        require(f.is_file() and size >= 8, "Invalid side file")
+        with f.open("rb") as stream:
+            start = stream.read(4096)
+            stream.seek(max(0, size - 4096))
+            end = stream.read(4096)
+        require(i >= 9 or start[:8] == b"O2NSHPK1", "Unexpected shader pack")
+        lines.append(f"{size} " + hashlib.sha256(start + end).hexdigest())
+    body = ("\n".join(lines) + "\n").encode()
+    dst.mkdir(exist_ok=True, parents=True)
+    for name, data in [("review", body), ("review.sig", sign(c, sk, body)),
+                       ("unused", f"{meta['sequence']}\n".encode())]:
+        with (dst / name).open("xb") as stream:
+            stream.write(data)
+
+
+def make_kit(dst, c, sk, meta, game_ini, original):
+    """Caller has verified the PC backup and the signed target package."""
+    require(len(original) == 3 and any(original[1:]) and game_ini, "Missing originals")
+    require(not dst.exists(), "Preserve previous recovery kit")
+    dst.mkdir(parents=True)
+    old = original[0]
+    start = old[64:72].hex() if old else "-"
+    require(start != meta["runtime_build_id"], "Same runtime")
+    lines = [" ".join(("rescue-v1", *profile(), hashlib.sha256(game_ini).hexdigest(),
+                       str(meta["sequence"]), start, meta["runtime_build_id"]))]
+    for i, raw in enumerate(original):
+        target = meta["files"][int(i != 0)]["sha256"]
+        checksum = "-"
+        if raw is not None:
+            require(0 < len(raw) <= LIMIT, "Bad starting size")
+            checksum = hashlib.sha256(raw).hexdigest()
+            require(checksum != target, "Need distinct A and B")
+            path = dst / f"original-{i}.bin"
+            path.write_bytes(raw)
+            require(path.read_bytes() == raw, "Backup read-back failed")
+        lines.append(f"{i} {len(raw or b'')} {checksum} {target}")
+    data = ("\n".join(lines) + "\n").encode()
+    (dst / "inventory").write_bytes(data)
+    (dst / "inventory.sig").write_bytes(sign(c, sk, data))
+
+
+def build():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--sequence", required=True, type=int)
+    parser.add_argument("--notes", required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--compatible-baseline", help="reviewed local installation identifier")
+    group.add_argument("--pc-reason", help="why this update requires the PC")
+    args = parser.parse_args()
+    require(0 < args.sequence <= 2147483647, "Invalid sequence")
+    for value in (args.version, args.compatible_baseline or "unknown"):
+        require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,47}", value), "Invalid identifier")
+    for value in (args.notes, args.pc_reason or "none"):
+        require(0 < len(value) <= 384 and value.isascii() and value.isprintable()
+                and not set(value).intersection('"\\'), "Use plain printable text without quotes or slashes")
+    os.umask(0o077)
+    STATE.mkdir(parents=True, exist_ok=True)
+    c = crypto()
+    key = STATE / "test.seed"
+    if not key.exists():
+        require(not (STATE / "swupd_key.h").exists(), "Missing original test key")
+        with key.open("xb") as f:
+            f.write(os.urandom(32))
+    require(not key.is_symlink() and key.stat().st_mode & 0o077 == 0, "Protect the local seed")
+    sk, pk = pair(c, key.read_bytes())
+    tid, game, module = profile()
+    header = ("static const unsigned char updateKey[32] = {" +
+              ",".join(map(str, pk)) + "};\n" +
+              f'static constexpr char updateTitle[] = "{tid}";\n' +
+              f'static constexpr char updateModule[] = "{module}";\n' +
+              f'static constexpr char updateGame[] = "{game}";\n')
+    h = STATE / "swupd_key.h"
+    if h.exists():
+        require(h.read_text() == header, "Reconcile previous compiled identity before proceeding")
+    else:
+        h.write_text(header)
+    staging = STATE / ("package-" + str(time.time_ns()))
+    staging.mkdir()
+    items = []
+    for name in FILES:
+        path = ROOT / "build" / name
+        require(128 <= path.stat().st_size <= LIMIT, "Invalid input size")
+        raw = path.read_bytes()
+        if name == FILES[0]:
+            require(raw[:4] == b"NSO0", "Expected runtime NSO")
+            build_id = raw[64:72].hex()
+        else:
+            require(raw[16:20] == b"NRO0", "Expected settings NRO")
+        (staging / name).write_bytes(raw)
+        items.append(dict(name=name, size=len(raw), sha256=hashlib.sha256(raw).hexdigest()))
+    commit = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
+    # The console deliberately accepts only this canonical, fixed-order JSON subset.
+    meta = dict(schema=2, product="PKP2NX", channel="test", title_id=tid,
+                sequence=args.sequence, version=args.version, commit=commit,
+                notes=args.notes, pc_required=bool(args.pc_reason), pc_reason=args.pc_reason or "",
+                compatibility=dict(game=game, baseline=args.compatible_baseline or "unknown",
+                                   pack="O2NSHPK1", module=module, **requirements(),
+                                   side_files="review-v2"),
+                runtime_build_id=build_id, files=items)
+    msg = json.dumps(meta, separators=(",", ":")).encode()
+    sig = sign(c, sk, msg)
+    (staging / MANIFEST).write_bytes(msg)
+    (staging / (MANIFEST + ".sig")).write_bytes(sig)
+    verify(c, pk, msg, sig, staging)
+    if OUT.exists():
+        OUT.rename(STATE / ("previous-" + str(time.time_ns())))
+    staging.rename(OUT)
+    print("Verified test package", args.version, "build", build_id, "in", OUT)
+
+
+if __name__ == "__main__":
+    build()

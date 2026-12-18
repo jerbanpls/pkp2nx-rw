@@ -7,6 +7,9 @@
 #include <cstring>
 
 #include "games.hpp"
+#ifdef PKP_SWITCH_UPDATE
+#include "update_ui.hpp"
+#endif
 #include "kit.hpp"
 #include "screens.hpp"
 #include "script.hpp"
@@ -60,9 +63,12 @@ int main(int argc, char* argv[])
             brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
         }
     }
+#ifdef PKP_SWITCH_UPDATE
+    swupd::init(argc ? argv[0] : nullptr);
+#endif
     o2n::ui::loadGames();
 
-    brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_EN_US;
+    brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_AUTO;
     if (!brls::Application::init()) {
         brls::Logger::error("borealis did not start");
         return EXIT_FAILURE;
@@ -79,6 +85,12 @@ int main(int argc, char* argv[])
     o2n::ui::script::start();
 
     while (brls::Application::mainLoop()) {
+#ifdef PKP_SWITCH_UPDATE
+        swupd::tick();
+#endif
     }
+#ifdef PKP_SWITCH_UPDATE
+    swupd::shutdown();
+#endif
     return EXIT_SUCCESS;
 }

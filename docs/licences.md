@@ -27,7 +27,8 @@ Texts that no fetched source carries as a file of its own are in
 - The runtime: libnx (ISC), newlib (BSD-style), deko3d (zlib), libgcc (GCC
   Runtime Library Exception), libvpx (BSD-3-Clause), the FSR 1 shaders (MIT)
   and nxnative's decoder protocol (MIT).
-- The settings app: libnx, newlib, deko3d, libstdc++ and borealis
+- The settings app: [Monocypher 4.0.3](../third_party/monocypher/LICENCE.md)
+  (core and optional Ed25519, BSD-2-Clause), libnx, newlib, deko3d, libstdc++ and borealis
   (Apache-2.0) with the libraries it carries (nanovg, yoga, {fmt}, tweeny,
   TinyXML-2, GLM, stb and others).
 - The desktop app: borealis, portable-file-dialogs (WTFPL), IBM Plex

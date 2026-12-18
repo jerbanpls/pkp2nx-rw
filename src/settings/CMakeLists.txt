@@ -106,7 +106,7 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 file(GLOB O2N_LICENSE_TEXTS CONFIGURE_DEPENDS "${O2N_ROOT}/third_party/licenses/*.txt")
 list(APPEND O2N_LICENSE_TEXTS "${O2N_ROOT}/scripts/collect-licenses.py")
 set(O2N_RES_COMMANDS
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${BOREALIS_DIR}/resources/i18n/en-US" "${O2N_RES}/i18n/en-US"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${BOREALIS_DIR}/resources/i18n" "${O2N_RES}/i18n"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${BOREALIS_DIR}/resources/material" "${O2N_RES}/material"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${BOREALIS_DIR}/resources/img/sys" "${O2N_RES}/img/sys"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/res" "${O2N_RES}"
@@ -177,4 +177,31 @@ else()
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
         COMMENT "Building PKP2NX.nro")
     add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro")
+endif()
+
+# Test builds opt in by running the private package builder once. A fresh
+# checkout has no key and no update transport. Never embed the signing seed.
+set(SWUPD_DIR "${O2N_ROOT}/private/swupd")
+set(MONO "${O2N_ROOT}/third_party/monocypher/src")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SWUPD_DIR}/swupd_key.h")
+if(PLATFORM_SWITCH AND EXISTS "${SWUPD_DIR}/swupd_key.h")
+    target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
+    target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)
+    target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
+    target_sources(o2n-settings PRIVATE rescue.cpp update.cpp update_http.cpp update_ui.cpp
+        "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"
+        "${MONO}/optional/monocypher-ed25519.c")
+    add_executable(pkp-rescue rescue_main.cpp rescue.cpp
+        "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"
+        "${MONO}/optional/monocypher-ed25519.c")
+    target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include")
+    target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -Wall)
+    target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map)
+    target_link_libraries(pkp-rescue PRIVATE nx)
+    add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro"
+        COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX Rescue" "PKP2NX" "${O2N_VERSION}" rescue.nacp
+        COMMAND ${NX_ELF2NRO_EXE} pkp-rescue.elf PKP2NX-Rescue.nro --nacp=rescue.nacp --icon=${O2N_ICON}
+        DEPENDS pkp-rescue "${O2N_ICON}" VERBATIM)
+    add_custom_target(rescue_nro DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro")
+    add_dependencies(o2n_settings_nro rescue_nro)
 endif()

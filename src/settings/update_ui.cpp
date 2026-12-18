@@ -1,0 +1,321 @@
+#include "update_ui.hpp"
+#include "games.hpp"
+#include "kit.hpp"
+#include "swupd_key.h"
+#include "update.hpp"
+#include <cctype>
+#include <cstring>
+#include <switch.h>
+#include <sys/stat.h>
+#include <thread>
+
+extern "C" {
+#include "o2n/dump.h"
+}
+
+// Borealis also releases the default mount in userAppExit. Never unmount
+// it twice after a successful early release for a launcher swap.
+static bool released = false;
+extern "C" Result __real_romfsUnmount(const char *);
+extern "C" Result __wrap_romfsUnmount(const char *name) {
+  if (strcmp(name, "romfs"))
+    return __real_romfsUnmount(name);
+  if (released)
+    return 0;
+  Result rc = __real_romfsUnmount(name);
+  released = R_SUCCEEDED(rc);
+  return rc;
+}
+namespace swupd {
+void releaseResources() {
+  require(R_SUCCEEDED(romfsExit()),
+          "Launcher still in use. Close the game or open Rescue.");
+}
+using namespace o2n::ui;
+namespace {
+Paths paths;
+std::thread worker;
+std::atomic_bool done{false};
+string error;
+Release offer;
+Source server;
+bool installing = false;
+bool exitInstall = false, exitUndo = false;
+brls::Box *progressBox = nullptr;
+brls::Box *progressFill = nullptr;
+brls::Label *progressText = nullptr;
+bool busy() { return worker.joinable() || exitInstall || exitUndo; }
+
+string first(const string &path, long offset, size_t n) {
+  string data(n, '\0');
+  FILE *f = fopen(path.c_str(), "rb");
+  require(f, "PC needed. Missing game or shader pack.");
+  bool ok = !fseek(f, offset, SEEK_SET) && fread(data.data(), 1, n, f) == n;
+  fclose(f);
+  require(ok, "PC needed. Can't read the game or pack header.");
+  return data;
+}
+
+O2nUpdateConfig config() {
+  O2nUpdateConfig c{};
+  o2n_update_load(&c, (paths.root + "/update.ini").c_str());
+  return c;
+}
+
+Source source() {
+  auto c = config();
+  require(c.enabled, "Turn on Updates first.");
+  // This prototype has no published channel. Only the private server can be
+  // selected with a test key. No network traffic on unconfigured installs.
+  require(c.url[0], "No private update server configured. Use the PC setup.");
+  string url = c.url;
+  require(url.rfind("https://", 0) == 0 && url.find('/', 8) == url.size() - 1,
+          "Check the private test address.");
+  auto ca = readFile(paths.work() + "test-ca.der", 8192);
+  require(!ca.empty(), "Missing local test CA.");
+  Source src{url, ca};
+  testHost(src);
+  return src;
+}
+
+void begin(bool install) {
+  if (busy())
+    return;
+  try {
+    auto src = source();
+    require(!install || (src.base == server.base && src.ca == server.ca),
+            "Check again after changing servers.");
+    server = src;
+    installing = install;
+    cancelled = false;
+    done = false;
+    progressBytes = 0;
+    progressTotal = 0;
+    error.clear();
+    if (progressBox && progressFill && progressText) {
+      progressFill->setWidthPercentage(0);
+      progressText->setText(install ? "Downloading update..."
+                                    : "Checking for updates...");
+      progressBox->setVisibility(brls::Visibility::VISIBLE);
+    }
+    worker = std::thread([] {
+      try {
+        if (installing)
+          stage(paths, server, offer);
+        else
+          offer = check(paths, server);
+      } catch (const std::exception &e) {
+        error = e.what();
+      }
+      done = true;
+    });
+    toast(install ? "Downloading and verifying..." : "Checking for updates...");
+  } catch (const std::exception &e) {
+    alert("Updates", e.what());
+  }
+}
+} // namespace
+
+void idle() {
+  O2nUiApp a{};
+  o2n_ui_running_app(&a);
+  require(!a.rc && (!a.pid || a.self),
+          "Close the game and reopen settings in full application mode.");
+}
+
+void preflight(const Paths &p) {
+  idle();
+  struct stat st{};
+  auto base = p.exefs.substr(0, p.exefs.rfind('/'));
+  require(hosversionIsAtmosphere() && !stat(p.exefs.c_str(), &st) &&
+              S_ISDIR(st.st_mode),
+          "PC needed. Check the Atmosphere override folder.");
+  for (auto path :
+       {base + "/exefs.nsp", p.exefs + "/main.npdm", p.exefs + "/main.stub"}) {
+    require(stat(path.c_str(), &st) < 0 && errno == ENOENT,
+            "PC needed. Conflicting override.");
+  }
+  string g = p.root + "/games/pokopia";
+  auto info = std::make_unique<O2nGameInfo>();
+  O2nDump d{};
+  char errorText[128];
+  require(o2n_game_info_load(info.get(), (g + "/game.ini").c_str()) &&
+              info->title_id == strtoull(updateTitle, nullptr, 16) &&
+              !o2n_dump_discover(g.c_str(), &d, errorText, sizeof(errorText)) &&
+              !d.exefs_version && !d.romfs_version && d.romfs[0] &&
+              first(g + "/shaders.pack", 0, 8) == "O2NSHPK1",
+          "PC needed. Check the game and shader pack.");
+  string mod = first(string(d.exefs) + "/main", 64, 16), id;
+  for (unsigned char c : mod) {
+    id += "0123456789abcdef"[c >> 4];
+    id += "0123456789abcdef"[c & 15];
+  }
+  require(id == updateModule, "PC needed. Different game version.");
+}
+
+void space(size_t bytes) {
+  auto fs = fsdevGetDeviceFileSystem("sdmc");
+  s64 avail = 0;
+  require(fs && R_SUCCEEDED(fsFsGetFreeSpace(fs, "/", &avail)) &&
+              avail >= s64(bytes + 1024 * 1024),
+          "Insufficient SD space or SD unavailable.");
+}
+
+void init(const char *arg) {
+  paths = {O2N_SD_ROOT,
+           "sdmc:/atmosphere/contents/" + string(updateTitle) + "/exefs", 0};
+  string launch = arg ? arg : "";
+  for (auto &c : launch)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  auto slash = launch.find_last_of("/\\");
+  string base = slash == string::npos ? launch : launch.substr(slash + 1);
+  paths.active = (base == "ounce2nx.nro") ? 2 : 1;
+}
+
+brls::Box *controls() {
+  auto box = card();
+  auto state = note(config().enabled ? "Enabled. Checks are manual."
+                                     : "Off. No automatic connections.",
+                    17);
+  box->addView(state);
+  auto addBtn = [&](const std::string &label, ButtonKind kind,
+                    std::function<void()> fn) {
+    auto b = button(label, kind, std::move(fn));
+    b->setMarginTop(10);
+    box->addView(b);
+  };
+  addBtn("Turn updates on / off", ButtonKind::Plain, [state] {
+    if (busy())
+      return;
+    auto c = config();
+    c.enabled = !c.enabled;
+    if (!o2n_update_save(&c, (paths.root + "/update.ini").c_str())) {
+      alert("Updates", "Cannot save update preferences.");
+      return;
+    }
+    state->setText(c.enabled ? "Enabled. Checks are manual."
+                             : "Off. No automatic connections.");
+  });
+  addBtn("Check for update", ButtonKind::Primary, [] { begin(false); });
+  addBtn("Cancel download", ButtonKind::Plain, [] {
+    if (worker.joinable())
+      cancelled = true;
+  });
+  progressBox = column();
+  progressBox->setMarginTop(12);
+  progressBox->setMarginBottom(4);
+  progressText = note("", 16);
+  progressBox->addView(progressText);
+  auto track = column();
+  track->setHeight(8);
+  track->setCornerRadius(4);
+  track->setBackgroundColor(color::raised());
+  track->setMarginTop(6);
+  progressFill = column();
+  progressFill->setHeight(8);
+  progressFill->setCornerRadius(4);
+  progressFill->setBackgroundColor(color::accent());
+  progressFill->setWidthPercentage(0);
+  track->addView(progressFill);
+  progressBox->addView(track);
+  progressBox->setVisibility(brls::Visibility::GONE);
+  box->addView(progressBox);
+  try {
+    auto st = note(status(paths), 17);
+    st->setMarginTop(10);
+    box->addView(st);
+  } catch (const std::exception &e) {
+    auto st = note(e.what(), 17);
+    st->setMarginTop(10);
+    box->addView(st);
+  }
+  addBtn("Undo last update", ButtonKind::Danger, [] {
+    if (busy())
+      return;
+    confirm(
+        "Restore previous files? Damaged files will be moved aside.", "Restore",
+        [] {
+          if (busy())
+            return;
+          try {
+            idle();
+            require(paths.active && canUndo(paths),
+                    "No recoverable update found here.");
+            exitUndo = true;
+            brls::Application::quit();
+          } catch (const std::exception &e) {
+            alert("Undo", e.what());
+          }
+        },
+        true);
+  });
+  return box;
+}
+
+void tick() {
+  if (worker.joinable() && !done && progressBox && progressFill && progressText) {
+    size_t got = progressBytes.load();
+    size_t total = progressTotal.load();
+    if (installing && total > 0) {
+      size_t pct = got >= total ? 100 : (got * 100) / total;
+      progressFill->setWidthPercentage(static_cast<float>(pct));
+      if (got >= total) {
+        progressText->setText("Verifying signed files...");
+      } else {
+        progressText->setText("Downloading... " + std::to_string(pct) + "% (" +
+                              std::to_string(got / 1024) + " / " +
+                              std::to_string((total + 1023) / 1024) + " KiB)");
+      }
+    }
+  }
+  if (!worker.joinable() || !done)
+    return;
+  if (progressBox)
+    progressBox->setVisibility(brls::Visibility::GONE);
+  worker.join();
+  if (cancelled) {
+    toast("Cancelled.");
+    return;
+  }
+  if (!error.empty()) {
+    alert("Updates", error);
+    return;
+  }
+  if (installing) {
+    confirm("Files verified. Close settings to install. Reopen Updates to "
+            "check or undo. "
+            "If locked, launch the other settings app and choose Undo.",
+            "Install and exit", [] {
+              if (!busy()) {
+                exitInstall = true;
+                brls::Application::quit();
+              }
+            });
+  } else if (offer.pc)
+    alert("PC needed", offer.reason);
+  else
+    confirm(offer.version + "\n" + offer.notes + "\n" +
+                std::to_string((offer.app.size + offer.runtime.size + 1023) /
+                               1024) +
+                " KiB. Download?",
+            "Download", [] { begin(true); });
+}
+
+void shutdown() {
+  progressBox = nullptr;
+  progressFill = nullptr;
+  progressText = nullptr;
+  cancelled = true;
+  if (worker.joinable())
+    worker.join();
+  if (!exitInstall && !exitUndo)
+    return;
+  // The UI loop is over. Release the read-only resources before changing its
+  // NRO.
+  try {
+    finish(paths, exitUndo, &offer);
+  } catch (const std::exception &) {
+    // The persisted transaction remains recoverable on the next launch.
+  }
+}
+} // namespace swupd

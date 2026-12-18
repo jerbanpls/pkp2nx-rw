@@ -198,6 +198,13 @@ typedef struct {
 /* YYYY-MM-DD as yyyymmdd (o2n_config_load, o2n_game_info_load). */
 bool o2n_parse_date(const char *v, uint32_t *out);
 
+typedef struct {
+    bool enabled;
+    char url[192];
+} O2nUpdateConfig;
+void o2n_update_load(O2nUpdateConfig *out, const char *path);
+bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path);
+
 void o2n_config_defaults(O2nConfig *cfg);
 /* Missing file: defaults, returns true. Unknown keys are ignored. */
 bool o2n_config_load(O2nConfig *cfg, const char *path);

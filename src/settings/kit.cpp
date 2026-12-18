@@ -26,44 +26,45 @@ const brls::ButtonStyle STYLE_PRIMARY = {
     .shadowType = brls::ShadowType::NONE,
     .hideHighlightBackground = true,
     .highlightPadding = "brls/button/primary_highlight_padding",
-    .borderThickness = "brls/button/border_thickness",
+    .borderThickness = "o2n/button/border_thickness",
     .enabledBackgroundColor = "o2n/accent",
     .enabledLabelColor = "o2n/on_accent",
     .enabledBorderColor = "o2n/accent",
-    .disabledBackgroundColor = "o2n/raised",
+    .disabledBackgroundColor = "o2n/tonal",
     .disabledLabelColor = "brls/text_disabled",
-    .disabledBorderColor = "o2n/stroke",
+    .disabledBorderColor = "o2n/tonal",
 };
 const brls::ButtonStyle STYLE_PLAIN = {
     .shadowType = brls::ShadowType::NONE,
-    .hideHighlightBackground = false,
+    .hideHighlightBackground = true,
     .highlightPadding = "brls/button/primary_highlight_padding",
-    .borderThickness = "brls/button/border_thickness",
-    .enabledBackgroundColor = "o2n/raised",
+    .borderThickness = "o2n/button/border_thickness",
+    .enabledBackgroundColor = "o2n/tonal",
     .enabledLabelColor = "brls/text",
-    .enabledBorderColor = "o2n/stroke",
+    .enabledBorderColor = "o2n/tonal",
     .disabledBackgroundColor = "o2n/raised",
     .disabledLabelColor = "brls/text_disabled",
-    .disabledBorderColor = "o2n/stroke",
+    .disabledBorderColor = "o2n/raised",
 };
 const brls::ButtonStyle STYLE_DANGER = {
     .shadowType = brls::ShadowType::NONE,
     .hideHighlightBackground = true,
     .highlightPadding = "brls/button/primary_highlight_padding",
-    .borderThickness = "brls/button/border_thickness",
-    .enabledBackgroundColor = "o2n/danger",
-    .enabledLabelColor = "brls/text",
-    .enabledBorderColor = "o2n/danger",
+    .borderThickness = "o2n/button/border_thickness",
+    .enabledBackgroundColor = "o2n/danger_bg",
+    .enabledLabelColor = "o2n/danger_fg",
+    .enabledBorderColor = "o2n/danger_bg",
     .disabledBackgroundColor = "o2n/raised",
     .disabledLabelColor = "brls/text_disabled",
-    .disabledBorderColor = "o2n/stroke",
+    .disabledBorderColor = "o2n/raised",
 };
 }
 
 void applyStyle()
 {
     brls::Style style = brls::getStyle();
-    style.addMetric("brls/button/corner_radius", 10);
+    style.addMetric("brls/button/corner_radius", 24);
+    style.addMetric("o2n/button/border_thickness", 0);
     style.addMetric("brls/button/text_size", 19);
     style.addMetric("brls/sidebar/item_font_size", 20);
     style.addMetric("brls/sidebar/padding_top", 24);
@@ -83,8 +84,11 @@ void applyStyle()
         theme->addColor("o2n/accent", color::accent());
         theme->addColor("o2n/on_accent", nvgRGB(9, 24, 36));
         theme->addColor("o2n/raised", color::raised());
+        theme->addColor("o2n/tonal", nvgRGB(38, 49, 64));
         theme->addColor("o2n/stroke", color::stroke());
         theme->addColor("o2n/danger", nvgRGBA(248, 113, 113, 220));
+        theme->addColor("o2n/danger_bg", nvgRGBA(248, 113, 113, 42));
+        theme->addColor("o2n/danger_fg", color::bad());
 
         theme->addColor("brls/clear", color::background());
         theme->addColor("brls/background", color::card()); // dialogs, dropdowns
@@ -201,7 +205,7 @@ brls::Button* button(const std::string& label, ButtonKind kind, std::function<vo
     b->setStyle(kind == ButtonKind::Primary ? &STYLE_PRIMARY
                 : kind == ButtonKind::Danger ? &STYLE_DANGER
                                              : &STYLE_PLAIN);
-    b->setHeight(52);
+    b->setHeight(48);
     b->registerClickAction([onClick](brls::View*) {
         onClick();
         return true;

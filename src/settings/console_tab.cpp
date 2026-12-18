@@ -6,6 +6,9 @@
 #include <vector>
 
 #include "games.hpp"
+#ifdef PKP_SWITCH_UPDATE
+#include "update_ui.hpp"
+#endif
 #include "kit.hpp"
 #include "screens.hpp"
 
@@ -25,6 +28,10 @@ class ConsoleTab : public Page
   public:
     ConsoleTab()
     {
+#ifdef PKP_SWITCH_UPDATE
+        content->addView(section("Updates"));
+        content->addView(swupd::controls());
+#endif
         content->addView(section("Last run"));
         content->addView(lastRun());
         content->addView(section("Running now"));

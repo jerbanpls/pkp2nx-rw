@@ -51,6 +51,7 @@ void o2n_logfile_close(void);
 void o2n_logfile_set_mirror(void (*print)(const char *line, size_t len));
 
 /* One-line summary of the last run, kept next to the log. */
+void o2n_summary_attempt(const char *build, const char *attempt);
 void o2n_summary_write(const char *text);
 bool o2n_summary_read(char *out, size_t outsz);
 
