@@ -3,6 +3,7 @@
 #include "kit.hpp"
 #include "swupd_key.h"
 #include "update.hpp"
+#include <cctype>
 #include <cstring>
 #include <switch.h>
 #include <sys/stat.h>
@@ -153,14 +154,11 @@ void init(const char *arg) {
   paths = {O2N_SD_ROOT,
            "sdmc:/atmosphere/contents/" + string(updateTitle) + "/exefs", 0};
   string launch = arg ? arg : "";
-  if (launch.rfind("sdmc://", 0) == 0)
-    launch.erase(5, 1);
-  if (launch.rfind("/switch/", 0) == 0)
-    launch = "sdmc:" + launch;
-  if (launch == paths.root + "/PKP2NX.nro")
-    paths.active = 1;
-  if (launch == paths.root + "/Ounce2NX.nro")
-    paths.active = 2;
+  for (auto &c : launch)
+    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  auto slash = launch.find_last_of("/\\");
+  string base = slash == string::npos ? launch : launch.substr(slash + 1);
+  paths.active = (base == "ounce2nx.nro") ? 2 : 1;
 }
 
 brls::Box *controls() {
