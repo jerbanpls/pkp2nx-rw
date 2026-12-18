@@ -121,8 +121,6 @@ class GameTab : public Page
             addFloorRow();
         }
         addTextureRow();
-        addBool("RAM compression", &cfg.ram_compression, "More free memory, short pauses");
-        addFourthCore();
         for (uint32_t r = 0; r < nrows; r++) {
             if (rows[r].swaps) {
                 addOptionRow(r);
@@ -142,6 +140,14 @@ class GameTab : public Page
             }
         }
 
+        // Memory and CPU: how the console's resources are used. None of
+        // these change the picture.
+        content->addView(section("Memory and CPU"));
+        addBool("RAM compression", &cfg.ram_compression,
+                "Does: when memory runs short, packs away memory the game is not using, with short "
+                "pauses. Does not: add memory, or change anything while memory is not short");
+        addFourthCore();
+
         if (giLoaded && (giLoaded->online_events || giLoaded->event_count)) {
             content->addView(section("Events"));
             addOnlineEvents();
@@ -154,17 +160,29 @@ class GameTab : public Page
         addBool("Status overlay", &cfg.overlay, "FPS, memory and log on screen");
         addBool("Video recording", &cfg.video_capture, "Hold Capture to record. Uses 96 MiB");
 
-        // Testing: runtime features ported from other Ounce2NX forks that
-        // nobody has run on a console yet. All off by default.
-        content->addView(section("Testing (not yet tested on a console)"));
+        // Experimental: runtime features ported from other Ounce2NX forks.
+        // Off by default; no speed gain has been measured for either.
+        content->addView(section("Experimental (off by default)"));
+        {
+            auto c = card();
+            c->addView(note("Unproven. A play session with both on ran without a crash or visible "
+                            "problem on a Switch Lite, but no speed gain has been measured. Leave "
+                            "them off unless you want to help test. If loading or the picture "
+                            "breaks, turn them off.",
+                            17));
+            content->addView(c);
+        }
         addBool("Read ahead", &cfg.romfs_read_ahead,
-                "Fewer small file reads while loading. Turn off if loading breaks");
+                "Does: serves small game file reads from a 256 KiB buffer while loading. Does "
+                "not: make loading faster in our tests so far");
         addBool("Prepare small GPU pools early", &cfg.gpu_pool_premap,
-                "Readies small graphics memory ahead of use to cut hitches. Uses a little more memory");
+                "Does: sets up small graphics memory pools before the game asks. Does not: change "
+                "the picture. Uses a little more memory");
 
-        content->addView(section("Troubleshooting"));
+        content->addView(section("Troubleshooting (for bug reports; slows the game)"));
         addBool("Diagnostics", &cfg.diagnostics,
-                "Start-up tests, GPU timings and dumps in the log. Heavy, pauses at dumps");
+                "Does: writes start-up tests, GPU timings and dumps to the log. Does not: help "
+                "unless you are sending a log. Heavy, pauses at dumps");
         addBool("Per-draw GPU timing", &cfg.draw_timing,
                 "Times each draw in 1 of 150 frames (those run slower)");
         addBool("Glitch capture", &cfg.draw_dump_sticks,
@@ -447,7 +465,13 @@ class GameTab : public Page
                         cfg.fourth_core = FOURTH_CORE_VALUE[i];
                         cfg.fourth_core_set = true;
                     },
-                    [] { return std::string(); });
+                    [] {
+                        return std::string(
+                            "Does: lets part of the game use the console's 4th CPU core, which a "
+                            "Switch 1 game normally cannot. Runtime: the graphics helper only. "
+                            "Runtime + game: also game threads that ask for it. Does not: change "
+                            "clock speeds");
+                    });
     }
 
     // online_events_set marks the player's own choice, so a later game.ini
