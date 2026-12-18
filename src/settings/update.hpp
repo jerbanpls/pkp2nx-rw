@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -26,8 +27,10 @@ struct Release {
   bool pc;
   File runtime, app;
 };
+using Clock = std::chrono::steady_clock;
 struct Source {
   string base, ca;
+  Clock::time_point deadline = Clock::now() + std::chrono::seconds(60);
 };
 struct Paths {
   string root, exefs;
@@ -36,6 +39,8 @@ struct Paths {
   string work() const { return root + "/updates/"; }
 };
 extern std::atomic_bool cancelled;
+string testHost(const Source &);
+void waitNetwork(const Source &, const string &, const std::function<bool()> &);
 void get(const Source &, const string &asset, size_t limit, const Sink &);
 string response(const std::function<string()> &read, size_t limit,
                 const Sink &sink);

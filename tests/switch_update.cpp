@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -174,6 +175,28 @@ int main(int argc, char **argv) {
   assert(argc == 3);
   sample = argv[1];
   http();
+  for (string bad : {"https://test:8443/", "https://192.0.2.999:8443/",
+                     "https://192.168.1.1:8443/path/", "http://127.0.0.1:8443/",
+                     "https://127.0.0.1:443/"}) {
+    rejected([&] { testHost({bad, "cert"}); });
+  }
+  for (string phase : {"Connect", "Secure connection", "Send", "Receive"}) {
+    Source net{"https://127.0.0.1:8443/", "cert"};
+    assert(testHost(net) == "127.0.0.1");
+    auto begin = Clock::now();
+    std::thread worker([&] {
+      rejected([&] { waitNetwork(net, phase, [] { return false; }); });
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    cancelled = true;
+    worker.join();
+    cancelled = false;
+    assert(Clock::now() - begin < std::chrono::seconds(2));
+    net.deadline = Clock::now() + std::chrono::milliseconds(45);
+    rejected([&] { waitNetwork(net, phase, [] { return false; }); });
+    assert(Clock::now() - begin < std::chrono::seconds(2));
+  }
+  std::cout << "Numeric addresses, cancellation and deadlines OK" << std::endl;
   string dir = argv[2];
   assert(fs::exists(dir + "/mini"));
   Source src{"https://test/", "test"};

@@ -12,7 +12,24 @@ extern "C" {
 #include "o2n/dump.h"
 }
 
+// Borealis also releases the default mount in userAppExit. Never unmount
+// it twice after a successful early release for a launcher swap.
+static bool released = false;
+extern "C" Result __real_romfsUnmount(const char *);
+extern "C" Result __wrap_romfsUnmount(const char *name) {
+  if (strcmp(name, "romfs"))
+    return __real_romfsUnmount(name);
+  if (released)
+    return 0;
+  Result rc = __real_romfsUnmount(name);
+  released = R_SUCCEEDED(rc);
+  return rc;
+}
 namespace swupd {
+void releaseResources() {
+  require(R_SUCCEEDED(romfsExit()),
+          "Launcher still in use. Close the game or open Rescue.");
+}
 using namespace o2n::ui;
 namespace {
 Paths paths;
@@ -52,7 +69,9 @@ Source source() {
           "Check the private test address.");
   auto ca = readFile(paths.work() + "test-ca.der", 8192);
   require(!ca.empty(), "Missing local test CA.");
-  return {url, ca};
+  Source src{url, ca};
+  testHost(src);
+  return src;
 }
 
 void begin(bool install) {
@@ -236,7 +255,6 @@ void shutdown() {
     return;
   // The UI loop is over. Release the read-only resources before changing its
   // NRO.
-  romfsExit();
   try {
     finish(paths, exitUndo, &offer);
   } catch (const std::exception &) {

@@ -186,6 +186,7 @@ set(MONO "${O2N_ROOT}/third_party/monocypher/src")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SWUPD_DIR}/swupd_key.h")
 if(PLATFORM_SWITCH AND EXISTS "${SWUPD_DIR}/swupd_key.h")
     target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
+    target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)
     target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
     target_sources(o2n-settings PRIVATE rescue.cpp update.cpp update_http.cpp update_ui.cpp
         "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"

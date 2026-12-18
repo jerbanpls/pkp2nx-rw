@@ -1,11 +1,13 @@
 #include "update.hpp"
 #include <algorithm>
+#include <arpa/inet.h>
 #include <cctype>
 #include <chrono>
 #include <cstring>
-#include <memory>
+#include <thread>
 #ifdef __SWITCH__
-#include <netdb.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <switch.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -125,6 +127,38 @@ string response(const std::function<string()> &read, size_t limit,
   return {};
 }
 
+string testHost(const Source &src) {
+  const string suffix = ":8443/";
+  require(!src.ca.empty() && src.base.compare(0, 8, "https://") == 0 &&
+              src.base.size() > 8 + suffix.size() &&
+              src.base.compare(src.base.size() - suffix.size(), suffix.size(),
+                               suffix) == 0,
+          bad);
+  auto host = src.base.substr(8, src.base.size() - 8 - suffix.size());
+  in_addr ip{};
+  require(digits(host, "0123456789.") &&
+              inet_pton(AF_INET, host.c_str(), &ip) == 1 &&
+              (host == "127.0.0.1" || host.rfind("10.", 0) == 0 ||
+               host.rfind("192.168.", 0) == 0),
+          "Only the numeric local test address is supported.");
+  return host;
+}
+
+void waitNetwork(const Source &src, const string &phase,
+                 const std::function<bool()> &progress) {
+  auto end = std::min(src.deadline, Clock::now() + std::chrono::seconds(10));
+  for (;;) {
+    require(!cancelled, "Cancelled.");
+    require(Clock::now() < end,
+            phase + " timed out. Check Wi-Fi and the certificate.");
+    bool done = progress();
+    require(!cancelled, "Cancelled.");
+    require(Clock::now() < end, phase + " timed out.");
+    if (done)
+      return;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
 #ifdef __SWITCH__
 namespace {
 struct Session {
@@ -142,30 +176,42 @@ struct Session {
     if (fd >= 0)
       close(fd);
   }
-  void open(const string &host, const string &port, const string &ca) {
-    const auto error =
-        "Can't reach " + host + ". Check Wi-Fi and DNS or use the PC.";
-    addrinfo hints{}, *raw = nullptr;
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    require(!getaddrinfo(host.c_str(), port.c_str(), &hints, &raw) && raw,
-            error);
-    std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> list(raw, freeaddrinfo);
+  void open(const Source &src, const string &host) {
+    const char *error =
+        "Cannot connect. Check the private test server and Wi-Fi.";
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(8443);
+    require(inet_pton(AF_INET, host.c_str(), &address.sin_addr) == 1, error);
     fd = socket(AF_INET, SOCK_STREAM, 0);
-    require(fd >= 0, error);
-    timeval timeout{12, 0};
-    require(
-        !setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) &&
-            !setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)),
-        error);
-    require(!cancelled && !connect(fd, raw->ai_addr, raw->ai_addrlen), error);
+    require(fd >= 0 && fcntl(fd, F_SETFL, O_NONBLOCK) == 0, error);
+    if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) <
+        0) {
+      require(errno == EINPROGRESS || errno == EWOULDBLOCK, error);
+      waitNetwork(src, "Connect", [&] {
+        pollfd event{fd, POLLOUT, 0};
+        int rc = poll(&event, 1, 50);
+        if (rc < 0 && errno == EINTR)
+          return false;
+        require(rc >= 0, error);
+        if (!rc)
+          return false;
+        int code = 0;
+        socklen_t len = sizeof(code);
+        require((event.revents & POLLOUT) &&
+                    !getsockopt(fd, SOL_SOCKET, SO_ERROR, &code, &len) && !code,
+                error);
+        return true;
+      });
+    }
     const char *tls =
         "Secure connection failed. Check console date, certificate and host.";
     initialized = R_SUCCEEDED(sslInitialize(1));
     require(initialized, tls);
     context = R_SUCCEEDED(sslCreateContext(&ctx, SslVersion_TlsV12));
     require(context, tls);
-    if (!ca.empty()) {
+    {
+      const auto &ca = src.ca;
       u64 id = 0;
       require(R_SUCCEEDED(sslContextImportServerPki(
                   &ctx, ca.data(), ca.size(), SslCertificateFormat_Der, &id)),
@@ -182,83 +228,57 @@ struct Session {
       close(owned);
     else
       require(errno == ENOENT, tls);
-    require(R_SUCCEEDED(
-                sslConnectionSetHostName(&conn, host.c_str(), host.size())) &&
-                R_SUCCEEDED(sslConnectionSetVerifyOption(
-                    &conn, SslVerifyOption_PeerCa | SslVerifyOption_HostName |
-                               SslVerifyOption_DateCheck)) &&
-                R_SUCCEEDED(sslConnectionDoHandshake(&conn, nullptr, nullptr,
-                                                     nullptr, 0)),
-            tls);
+    require(
+        R_SUCCEEDED(
+            sslConnectionSetHostName(&conn, host.c_str(), host.size())) &&
+            R_SUCCEEDED(sslConnectionSetVerifyOption(
+                &conn, SslVerifyOption_PeerCa | SslVerifyOption_HostName |
+                           SslVerifyOption_DateCheck)) &&
+
+            R_SUCCEEDED(sslConnectionSetIoMode(&conn, SslIoMode_NonBlocking)),
+        tls);
+    waitNetwork(src, "Secure connection", [&] {
+      return R_SUCCEEDED(
+          sslConnectionDoHandshake(&conn, nullptr, nullptr, nullptr, 0));
+    });
   }
 };
 } // namespace
+
 void get(const Source &src, const string &asset, size_t limit,
          const Sink &sink) {
-  string url = src.base + asset;
-  const bool local = !src.ca.empty();
-  auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
-  auto running = [&]() {
-    require(!cancelled && std::chrono::steady_clock::now() < deadline,
-            "Cancelled or timed out.");
-  };
-  for (int hop = 0; hop <= 5; ++hop) {
-    running();
-    require(url.size() <= 8192 && url.compare(0, 8, "https://") == 0, bad);
-    for (unsigned char c : url)
-      require(c > 32 && c < 127 && c != '\\' && c != '#', bad);
-    auto slash = url.find('/', 8);
-    require(slash != string::npos, bad);
-    auto authority = url.substr(8, slash - 8), host = authority,
-         port = string("443");
-    if (local) {
-      auto colon = authority.find(':');
-      require(colon != string::npos && hop == 0, bad);
-      host = authority.substr(0, colon);
-      port = authority.substr(colon + 1);
-      require(digits(host, "0123456789.") && port == "8443" &&
-                  (host.rfind("10.", 0) == 0 || host.rfind("192.168.", 0) == 0),
-              bad);
-    } else
-      require(host == "github.com" ||
-                  host == "release-assets.githubusercontent.com",
-              "Unrecognized release host. Use the PC.");
-    Session s;
-    s.open(host, port, src.ca);
-    string req = "GET " + url.substr(slash) +
-                 " HTTP/1.1\r\nHost: " + authority +
-                 "\r\nUser-Agent: PKP2NX\r\nAccept-Encoding: "
-                 "identity\r\nConnection: close\r\n\r\n";
-    for (size_t pos = 0; pos < req.size();) {
-      u32 n = 0;
-      running();
-      require(R_SUCCEEDED(sslConnectionWrite(&s.conn, req.data() + pos,
-                                             req.size() - pos, &n)) &&
-                  n,
-              bad);
-      pos += n;
-    }
-    auto next = response(
-        [&]() {
-          char buf[4096];
-          u32 n = 0;
-          running();
-          require(R_SUCCEEDED(sslConnectionRead(&s.conn, buf, sizeof(buf), &n)),
-                  bad);
-          return string(buf, n);
-        },
-        limit, sink);
-    if (next.empty())
-      return;
-    require(!local && next.rfind("//", 0) != 0, bad);
-    if (next.front() == '/')
-      url = "https://" + host + next;
-    else if (next.find(':') == string::npos)
-      url = url.substr(0, url.rfind('/') + 1) + next;
-    else
-      url = next;
+  auto host = testHost(src);
+  require(
+      digits(
+          asset,
+          "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.-"),
+      bad);
+  Session s;
+  s.open(src, host);
+  string request = "GET /" + asset + " HTTP/1.1\r\nHost: " + host +
+                   ":8443\r\nUser-Agent: PKP2NX\r\nAccept-Encoding: "
+                   "identity\r\nConnection: close\r\n\r\n";
+  for (size_t offset = 0; offset < request.size();) {
+    u32 n = 0;
+    waitNetwork(src, "Send", [&] {
+      return R_SUCCEEDED(sslConnectionWrite(&s.conn, request.data() + offset,
+                                            request.size() - offset, &n));
+    });
+    require(n && n <= request.size() - offset, bad);
+    offset += n;
   }
-  throw std::runtime_error("Too many redirects.");
+  auto location = response(
+      [&] {
+        char buf[16384];
+        u32 n = 0;
+        waitNetwork(src, "Receive", [&] {
+          return R_SUCCEEDED(sslConnectionRead(&s.conn, buf, sizeof(buf), &n));
+        });
+        require(n <= sizeof(buf), bad);
+        return string(buf, n);
+      },
+      limit, sink);
+  require(location.empty(), "Test server redirects are not allowed.");
 }
 #endif
 } // namespace swupd

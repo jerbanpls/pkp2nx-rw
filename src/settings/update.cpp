@@ -425,11 +425,6 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   space(r.runtime.size + 2 * r.app.size);
   Targets f(p);
   auto payload = src;
-  if (src.ca.empty()) {
-    auto i = payload.base.find("/latest/download/");
-    require(i != string::npos, invalid);
-    payload.base.replace(i, string::npos, "/download/" + r.version + "/");
-  }
   for (int i = 0; i < 3; i++) {
     if (exists(f.part[i])) {
       require(tx.state == "fetch" || tx.state == "ready", conflict);
@@ -600,6 +595,10 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
 
 void finish(const Paths &p, bool undo, const Release *offer) {
   try {
+#ifdef __SWITCH__
+    extern void releaseResources();
+    releaseResources();
+#endif
     apply(p, undo, offer);
   } catch (const std::exception &e) {
     try {
