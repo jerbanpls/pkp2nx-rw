@@ -10,6 +10,9 @@ namespace o2n::gui
 {
 // "120 of 900 MB", "Extracting: 1 of 3".
 std::string progressText(const Task& t);
+// A size as the console counts it (1024-based, as its HOME menu and
+// PKP2NX Settings show it): "12.3 GB".
+std::string consoleSize(double bytes);
 // 0..1; below 0 when the length is unknown.
 float progressFraction(const Task& t);
 // The home folder as ~ wherever a path in `text` starts with it.

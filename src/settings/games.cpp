@@ -79,6 +79,56 @@ bool lastRun(std::string& summary, std::string& dir, std::string& game)
     return true;
 }
 
+uint64_t folderBytes(const std::string& dir, int depth)
+{
+    DIR* dp = opendir(dir.c_str());
+    if (!dp) {
+        return 0;
+    }
+    uint64_t total = 0;
+    std::vector<std::string> subs;
+    while (struct dirent* e = readdir(dp)) {
+        std::string n = e->d_name;
+        if (n == "." || n == "..") {
+            continue;
+        }
+        std::string p = dir + "/" + n;
+        struct stat st;
+        // lstat where there is one: a link is not followed into another tree.
+#ifdef _WIN32
+        if (stat(p.c_str(), &st) != 0) {
+#else
+        if (lstat(p.c_str(), &st) != 0) {
+#endif
+            continue;
+        }
+        if (S_ISREG(st.st_mode)) {
+            total += (uint64_t)st.st_size;
+        } else if (S_ISDIR(st.st_mode) && depth > 0) {
+            subs.push_back(p);
+        }
+    }
+    closedir(dp);
+    for (const std::string& p : subs) {
+        total += folderBytes(p, depth - 1);
+    }
+    return total;
+}
+
+std::string sizeText(uint64_t bytes)
+{
+    char b[32];
+    const double k = 1024.0;
+    if (bytes >= (uint64_t)(k * k * k)) {
+        std::snprintf(b, sizeof(b), "%.1f GB", bytes / (k * k * k));
+    } else if (bytes >= (uint64_t)(k * k)) {
+        std::snprintf(b, sizeof(b), "%.1f MB", bytes / (k * k));
+    } else {
+        std::snprintf(b, sizeof(b), "%.0f KB", bytes / k);
+    }
+    return b;
+}
+
 int deleteLogs()
 {
     std::vector<std::string> dirs = { logDir() };

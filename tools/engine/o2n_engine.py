@@ -1125,7 +1125,8 @@ def cmd_state(args):
         warnings.append({"id": "movies", "text": movies["text"] +
                          " The game needs its movie pack to play right."})
     con = checks.get("console", {})
-    copy = {"parts": copy_state(info, args[0]),
+    parts = copy_state(info, args[0])
+    copy = {"parts": parts, "bytes": card_bytes(parts),
             "needs": [con["title"]] if con.get("status") not in ("ok", None) else []}
     return {"game": info, "steps": steps, "next": nxt, "job": job,
             "movies": movies, "warnings": warnings,
@@ -2535,13 +2536,39 @@ def save_copied(folder, parts, card, removed_title=True):
     os.replace(path + ".tmp", path)
 
 
+def part_bytes(pid, stamp):
+    """The bytes a part copies, from its copy_now stamp (the RomFS folder is
+    counted); None when the stamp does not tell."""
+    try:
+        if pid == "title":
+            return int(stamp[0])
+        if pid == "code":
+            return sum(int(e[1]) for e in stamp if len(e) == 3 and e[0] != "version")
+        if pid == "ini":
+            return 0
+        if pid == "pack":
+            return sum(int(e[0]) for e in stamp[1:] if e)
+        if pid == "movies":
+            return int(stamp[1][0])
+        if pid == "romfs":
+            path, aoc = (stamp, []) if isinstance(stamp, str) else stamp
+            total = tree_stamp(path)[1]
+            for _aid, files in aoc:
+                total += sum(int(st[0]) for _rel, st in files if st)
+            return total
+    except (TypeError, ValueError, IndexError, KeyError):
+        return None
+    return None
+
+
 def write_copied(folder, now, parts, extra=None):
-    """Records `parts` as copied, with what they are now."""
+    """Records `parts` as copied, with what they are now and their size."""
     done = read_copied(folder)
     t = int(time.time())
     for p in parts:
         if now.get(p) is not None:
-            done[p] = dict({"stamp": now[p], "time": t}, **((extra or {}).get(p, {})))
+            done[p] = dict({"stamp": now[p], "time": t, "bytes": part_bytes(p, now[p])},
+                           **((extra or {}).get(p, {})))
     save_copied(folder, done, read_copied_doc(folder).get("card"))
 
 
@@ -2652,6 +2679,7 @@ def copy_state(info, folder, now=None):
     done = read_copied(folder)
     modules = script("sdftp", "sdftp.py").MODULES
     parts = []
+    filled = False  # sizes added to a record made before they were kept
     for pid in COPY_PARTS:
         cur, old = now.get(pid), done.get(pid)
         if cur is None:
@@ -2668,9 +2696,25 @@ def copy_state(info, folder, now=None):
             status = "changed"
         else:
             status = "copied"
+        size = old.get("bytes") if isinstance(old, dict) else None
+        if status == "copied" and size is None:
+            # The same as here: its size now is the size copied.
+            size = part_bytes(pid, cur)
+            if size is not None:
+                old["bytes"] = size
+                filled = True
         parts.append({"id": pid, "title": COPY_TITLES[pid], "status": status,
-                      "time": old.get("time") if isinstance(old, dict) else None})
+                      "time": old.get("time") if isinstance(old, dict) else None,
+                      "bytes": size if status in ("copied", "changed") else None})
+    if filled:
+        save_copied(folder, done, read_copied_doc(folder).get("card"))
     return parts
+
+
+def card_bytes(parts):
+    """What the copies put on the console: [bytes, every copied part known]."""
+    on = [p for p in parts if p["status"] in ("copied", "changed")]
+    return [sum(p["bytes"] or 0 for p in on), all(p["bytes"] is not None for p in on)]
 
 
 def job_failure_from_log(log, start):

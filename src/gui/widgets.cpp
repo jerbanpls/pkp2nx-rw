@@ -22,6 +22,20 @@ std::string mb(double bytes)
 }
 }
 
+std::string consoleSize(double bytes)
+{
+    char t[32];
+    const double k = 1024.0;
+    if (bytes >= k * k * k) {
+        std::snprintf(t, sizeof(t), "%.1f GB", bytes / (k * k * k));
+    } else if (bytes >= k * k) {
+        std::snprintf(t, sizeof(t), "%.1f MB", bytes / (k * k));
+    } else {
+        std::snprintf(t, sizeof(t), "%.0f KB", bytes / k);
+    }
+    return t;
+}
+
 std::string progressText(const Task& t)
 {
     std::string s = t.text;

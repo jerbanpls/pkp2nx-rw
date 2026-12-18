@@ -2498,7 +2498,14 @@ class GamesTab : public brls::Box
         markLine(c, copied, isNow && !copied);
         markLine(r, false, isNow && copied);
         markLine(f, false, false);
-        std::string cs = copied              ? "Copied"
+        // What the copies put on the console (the HOME menu counts only the
+        // title, a few MB).
+        const json::Value& cb = st["copy"]["bytes"];
+        std::string onCard = cb.size() == 2 && cb[0].num() > 0
+                                 ? (cb[1].truthy() ? ", " : ", about ") +
+                                       consoleSize(cb[0].num()) + " on the console"
+                                 : "";
+        std::string cs = copied              ? "Copied" + onCard
                          : !canCopy          ? "After the dump and the title"
                          : noConsole         ? "Set up the connection first"
                          : copy.stale.size() ? "Changed since the copy"

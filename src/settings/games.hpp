@@ -3,6 +3,7 @@
 // running application.
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -35,6 +36,12 @@ std::string logDir();
 // text and folder, and the game's name ("" for the shared folder). False
 // when no game has run.
 bool lastRun(std::string& summary, std::string& dir, std::string& game);
+
+// The bytes of the files under dir, down to `depth` folders (links not
+// followed). Slow on a big folder: call it off the UI thread.
+uint64_t folderBytes(const std::string& dir, int depth = 32);
+// "12.3 GB", "1.5 MB", "40 KB" (1024-based, as the HOME menu counts).
+std::string sizeText(uint64_t bytes);
 
 // Deletes the files in every game's logs and in the shared logs; returns how
 // many could not be deleted.

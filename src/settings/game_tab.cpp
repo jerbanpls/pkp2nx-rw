@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <vector>
 
 #include "games.hpp"
@@ -86,6 +87,10 @@ class GameTab : public Page
         build(g);
         refreshAll();
     }
+    ~GameTab() override
+    {
+        *alive = false;
+    }
 
   private:
     int index;
@@ -96,6 +101,8 @@ class GameTab : public Page
     O2nOptionRow rows[O2N_OPTION_MAX];
     uint32_t nrows = 0;
     std::deque<Setting> settings; // rows keep references to their own element
+    // False once the page is gone: the size count ends after it.
+    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
     void refreshAll()
     {
@@ -254,6 +261,22 @@ class GameTab : public Page
                       17);
         s->setMarginTop(4);
         c->addView(s);
+        // The game's files on the SD card: the HOME menu counts only the
+        // installed title (the runtime, a few MB).
+        auto size = note("On the SD card: counting...", 17);
+        size->setMarginTop(4);
+        c->addView(size);
+        std::string dir = g.dir();
+        auto live = alive;
+        brls::async([dir, live, size] {
+            uint64_t bytes = folderBytes(dir);
+            brls::sync([bytes, live, size] {
+                if (*live) {
+                    size->setText("On the SD card: " + sizeText(bytes) +
+                                  " (the HOME menu shows only the installed title)");
+                }
+            });
+        });
         return c;
     }
 
