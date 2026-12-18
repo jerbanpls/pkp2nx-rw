@@ -92,6 +92,21 @@ The receiver returns a report ID. Keep the configuration and reports private.
 
 ![Experimental section](img/settings-experimental.png)
 
+## Updates (System → Updates)
+
+Off until you turn it on; then it connects only when you press **Check for update**, and only to this
+project's GitHub releases. Updates are signed with the release key and checked before anything is
+installed. You still press Install; settings closes, swaps the files and keeps the old ones.
+
+- **Install:** before downloading, the console copies the files it will replace into its recovery kit
+  (`/switch/PKP2NX-Rescue/`). **Undo last update** puts them back; if settings itself will not open, the
+  **PKP2NX Rescue** app restores from the same kit.
+- **Test builds on / off:** on, the check offers the newest test build (a pre-release, signed like a full
+  release). Off, it offers the newest full release again, even when that is older than the test build you
+  have; installing it replaces the test build.
+- **When the PC is needed:** a release that changes the shader compiler (your shader packs must be rebuilt
+  with the desktop app first), a release marked "PC needed", or a card whose update history is missing.
+
 ## Troubleshooting (for bug reports; slows the game)
 
 ![Troubleshooting rows](img/settings-troubleshooting.png)

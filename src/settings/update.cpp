@@ -151,7 +151,11 @@ Release authenticate(const string &msg, const string &sig, bool prod) {
                   reinterpret_cast<const uint8_t *>(msg.data()),
                   msg.size()) == 0,
           "Signature check failed. No update installed.");
-  return Reader(msg).parse(prod);
+  auto r = Reader(msg).parse(prod);
+  r.prod = prod;
+  r.msg = msg;
+  r.sig = sig;
+  return r;
 }
 
 static bool exists(const string &path);
@@ -332,16 +336,26 @@ static void save(const Paths &p, Record &r, const string &state) {
   point("before record");
   require(r.gen < 0xfffffffd, conflict);
   r.state = state;
+  bool first = !r.gen;
   ++r.gen;
   auto dest = journal(p, r.gen % 2);
   auto data = r.body();
   data = digest(data) + data;
-  auto h = openFile(dest, "wb");
+  // The first record of a card has no other to fall back on: it appears
+  // whole or not at all, so a cut before it leaves a card with no history.
+  auto target = first ? p.work() + "journal.new" : dest;
+  auto h = openFile(target, "wb");
   point("before write");
   require(fwrite(data.data(), 1, data.size(), h.get()) == data.size(), storage);
   point("after write");
   flush(h);
-  require(readFile(dest, 1024) == data, storage);
+  require(readFile(target, 1024) == data, storage);
+  if (first) {
+    require(!exists(dest), conflict);
+    point("before rename");
+    require(rename(target.c_str(), dest.c_str()) == 0, storage);
+    point("after rename");
+  }
   point("after record");
 }
 
@@ -354,8 +368,97 @@ struct Targets {
   }
 };
 
+// The recovery kit's files (Paths::rescue also holds the Rescue app itself).
+static const char *kitFiles[] = {"inventory",      "inventory.sig",
+                                 "release.json",   "release.sig",
+                                 "original-0.bin", "original-1.bin",
+                                 "original-2.bin"};
+
+// A PC-provisioned card has a one-use permit, unused or spent, and keeps the
+// PC's rules; every other card provisions its own updates (consoleCompatible).
+static bool pcProvisioned(const Paths &p) {
+  return exists(p.work() + "unused") || exists(p.work() + "spent");
+}
+
+static bool sameRelease(const Record &last, const Release &r) {
+  return (last.state == "fetch" || last.state == "ready") &&
+         last.seq == r.sequence && last.fresh[0] == r.runtime.hash &&
+         last.fresh[1] == r.app.hash && last.build == r.build;
+}
+
+// No previous update, or one that is finished: installed (pending), undone,
+// failed, closed, or a download of another release that never installed.
+static bool cycleOpen(const Paths &p, const Record &last) {
+  if (last.state == "empty")
+    return !exists(p.work() + "spent") && !exists(p.rescue + "inventory");
+  return last.state == "pending" || last.state == "undone" ||
+         last.state == "failed" || last.state == "closed" ||
+         last.state == "fetch" || last.state == "ready";
+}
+
+static void consoleCompatible(const Paths &p, const Release &r,
+                              const Record &last) {
+  require(r.prod && !r.msg.empty() && r.sig.size() == 64,
+          "Test-server updates need the PC.");
+  require(r.baseline == "local-v1", "Use the PC to verify this installation.");
+  bool resume = sameRelease(last, r);
+  require(resume || cycleOpen(p, last),
+          last.state == "empty"
+              ? "History missing. Open PKP2NX Rescue or use the PC."
+              : "Undo or finish the previous update first.");
+  preflight(p);
+  Targets files(p);
+  require(p.active == 1 || p.active == 2, conflict);
+  require(exists(files.live[p.active]), conflict);
+  if (exists(files.live[0]))
+    require(hex(reinterpret_cast<const unsigned char *>(
+                    prefix(files.live[0], 64, 8).data()),
+                8) != r.build,
+            "This version is already installed.");
+  std::array<string, 3> live;
+  for (int i = 0; i < 3; i++) {
+    live[i] = fingerprint(files.live[i]);
+    require(live[i] != (i ? r.app.hash : r.runtime.hash),
+            "Part of this version is already installed. Install the rest "
+            "with the PC.");
+  }
+  if (resume) {
+    for (int i = 0; i < 3; i++)
+      require(live[i] == last.old[i] && !exists(files.live[i] + ".prev"),
+              conflict);
+    if (last.state == "ready") {
+      auto kit = inspectKit(p);
+      require(!exists(p.rescue + "inventory.sig") &&
+                  kit.sequence == r.sequence && kit.to == r.build &&
+                  kit.fresh[0] == r.runtime.hash && kit.fresh[1] == r.app.hash &&
+                  kit.old == last.old,
+              conflict);
+    }
+    return;
+  }
+  // Shader packs record no compiler, so they are trusted to fit the runtime
+  // they were installed with. When the installed runtime is the release this
+  // console installed last, a different compiler needs rebuilt packs.
+  if (exists(p.rescue + "release.json") && exists(p.rescue + "release.sig")) {
+    try {
+      auto before = authenticate(readFile(p.rescue + "release.json", 8192),
+                                 readFile(p.rescue + "release.sig", 64), true);
+      if (live[0] == before.runtime.hash)
+        require(before.compiler == r.compiler, "compiler");
+    } catch (const std::runtime_error &e) {
+      require(string(e.what()) != "compiler",
+              "PC needed. This version has a new shader compiler: rebuild the "
+              "shader packs with the desktop app and install it from there.");
+    }
+  }
+}
+
 static void compatible(const Paths &p, const Release &r, const Record &last) {
   require(!r.pc, "PC needed. " + r.reason);
+  if (!pcProvisioned(p)) {
+    consoleCompatible(p, r, last);
+    return;
+  }
   require(!exists(p.work() + "spent") && exists(p.work() + "unused") &&
               readFile(p.work() + "unused", 24) ==
                   std::to_string(r.sequence) + "\n",
@@ -479,12 +582,113 @@ string feedBase(const string &releasesPrefix, bool testing) {
 
 static string retained(const Paths &, int);
 static void moveFile(const string &, const string &);
+static void verifySet(const Targets &, const Record &, bool);
+
+static string aside(const Paths &p, const string &name) {
+  for (int n = 0; n < 128; ++n) {
+    auto dest = p.work() + "kept-" + std::to_string(n) + "-" + name;
+    if (!exists(dest))
+      return dest;
+  }
+  throw std::runtime_error(conflict);
+}
+
+// Old kit files move into updates/, never deleted: the Rescue app stays.
+static void kitAside(const Paths &p) {
+  for (auto name : kitFiles)
+    if (exists(p.rescue + name))
+      moveFile(p.rescue + name, aside(p, name));
+}
+
+static void writeFile(const string &path, const string &data) {
+  auto h = openFile(path, "wb");
+  require(fwrite(data.data(), 1, data.size(), h.get()) == data.size(), storage);
+  flush(h);
+}
+
+// Ends a finished update so that a new one can start: the previous
+// version's .prev copies and kit move aside into updates/.
+static void closeCycle(const Paths &p, Record &tx) {
+  Targets f(p);
+  if (tx.state == "pending" || tx.state == "undone" || tx.state == "failed" ||
+      tx.state == "fetch" || tx.state == "ready") {
+    verifySet(f, tx, tx.state == "pending");
+    save(p, tx, "closed");
+  }
+  require(tx.state == "empty" || tx.state == "closed", conflict);
+  for (int i = 0; i < 3; i++) {
+    if (exists(f.live[i] + ".prev"))
+      moveFile(f.live[i] + ".prev", retained(p, i));
+    if (exists(f.part[i]))
+      moveFile(f.part[i], retained(p, i));
+  }
+}
+
+// The console's own recovery kit, as the PC's (rescue.cpp inspectKit) but
+// bound to the signed manifest instead of a PC signature. Written after the
+// "fetch" record, so an interrupted kit is rewritten on the next try.
+static void writeKit(const Paths &p, const Release &r, const Record &tx) {
+  kitAside(p);
+  require(!mkdir(p.rescue.c_str(), 0777) || errno == EEXIST, storage);
+  Targets f(p);
+  size_t bytes = r.msg.size() + 1024;
+  std::array<size_t, 3> size{};
+  for (int i = 0; i < 3; i++) {
+    struct stat st{};
+    if (tx.old[i] != "-") {
+      require(!stat(f.live[i].c_str(), &st), storage);
+      size[i] = st.st_size;
+      bytes += size[i];
+    }
+  }
+  space(bytes);
+  auto game = fingerprint(p.root + "/games/pokopia/game.ini");
+  require(game != "-", "Set up the game on the PC first.");
+  string from = "-";
+  if (tx.old[0] != "-")
+    from = hex(reinterpret_cast<const unsigned char *>(
+                   prefix(f.live[0], 64, 8).data()),
+               8);
+  string inventory = "rescue-v1 " + string(updateTitle) + " " +
+                     string(updateGame) + " " + string(updateModule) + " " +
+                     game + " " + std::to_string(r.sequence) + " " + from +
+                     " " + r.build + "\n";
+  for (int i = 0; i < 3; i++) {
+    if (tx.old[i] != "-") {
+      auto copy = p.rescue + "original-" + std::to_string(i) + ".bin";
+      auto h = openFile(copy, "wb");
+      consume(f.live[i], maxFile, [&](auto b, size_t n) {
+        require(fwrite(b, 1, n, h.get()) == n, storage);
+      });
+      flush(h);
+      require(fingerprint(copy) == tx.old[i], conflict);
+    }
+    inventory += std::to_string(i) + " " + std::to_string(size[i]) + " " +
+                 tx.old[i] + " " + tx.fresh[i] + "\n";
+  }
+  writeFile(p.rescue + "release.json", r.msg);
+  writeFile(p.rescue + "release.sig", r.sig);
+  writeFile(p.rescue + "inventory.part", inventory);
+  moveFile(p.rescue + "inventory.part", p.rescue + "inventory");
+  auto kit = inspectKit(p);
+  require(kit.sequence == r.sequence && kit.to == r.build &&
+              kit.old == tx.old && kit.fresh == tx.fresh,
+          conflict);
+}
+
 void stage(const Paths &p, const Source &src, const Release &r) {
   progressBytes = 0;
   progressTotal = r.runtime.size + r.app.size;
   auto tx = load(p);
   compatible(p, r, tx);
   space(r.runtime.size + 2 * r.app.size);
+  bool console = !pcProvisioned(p);
+  bool resume = sameRelease(tx, r);
+  if (console) {
+    require(!mkdir(p.work().c_str(), 0777) || errno == EEXIST, storage);
+    if (!resume)
+      closeCycle(p, tx);
+  }
   Targets f(p);
   auto payload = src;
   if (src.ca.empty())
@@ -502,6 +706,8 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   tx.log = logHash(p);
   tx.summary = fingerprint(p.root + "/games/pokopia/logs/last-summary.txt");
   save(p, tx, "fetch");
+  if (console)
+    writeKit(p, r, tx);
   download(payload, r.runtime, f.part[0]);
   download(payload, r.app, f.part[1]);
   require(prefix(f.part[0], 0, 4) == "NSO0" &&
@@ -618,6 +824,7 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
               offer->app.hash == tx.fresh[1] && tx.fresh[1] == tx.fresh[2] &&
               tx.build == offer->build,
           conflict);
+  bool permit = pcProvisioned(p);
   compatible(p, *offer, tx);
   verifySet(f, tx, false);
   for (int i = 0; i < 3; i++)
@@ -625,8 +832,10 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
   space(0);
   // A one-use, PC-provisioned permit survives loss of both journals. Missing
   // or consumed permits never mean a new card, even after offline Rescue.
+  // A console-provisioned card has its kit for that (cycleOpen).
   save(p, tx, "install");
-  moveFile(p.work() + "unused", p.work() + "spent");
+  if (permit)
+    moveFile(p.work() + "unused", p.work() + "spent");
   save(p, tx, "install");
   try {
     for (int i : {3 - p.active, p.active, 0}) {
@@ -693,10 +902,13 @@ string status(const Paths &p) {
       return msg.substr(tag.size()) + " Try Undo or open PKP2NX Rescue.";
   }
   if (tx.state == "empty") {
-    require(exists(p.work() + "unused") && !exists(p.work() + "spent"),
+    require((exists(p.work() + "unused") && !exists(p.work() + "spent")) ||
+                cycleOpen(p, tx),
             "History missing. Open PKP2NX Rescue or use the PC.");
     return "No previous update.";
   }
+  if (tx.state == "closed")
+    return "No update in progress.";
   if (tx.state == "install" || tx.state == "undo")
     return "Interrupted update. Choose Undo or open PKP2NX Rescue.";
   verifySet(Targets(p), tx, tx.state == "pending");

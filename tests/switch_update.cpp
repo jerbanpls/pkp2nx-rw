@@ -172,6 +172,173 @@ static void rescueTests(const Paths &p, bool absent) {
   assert(fs::exists(runtime) != absent && fs::exists(alt) != absent);
   rejected([&] { status(p); });
 }
+// A console the PC never set up: it makes its own kit for each update and
+// can update again and again (update.cpp consoleCompatible).
+static string hashOf(const string &path) {
+  return digest(readFile(path, 16777216));
+}
+static void consoleTests(const string &dir) {
+  const string plain = dir + "/plain";
+  auto fresh = [&](const string &name) {
+    Paths p{dir + "/" + name, dir + "/" + name + "-exefs", 1,
+            dir + "/" + name + "-rescue/"};
+    fs::copy(plain, p.root, fs::copy_options::recursive);
+    fs::create_directories(p.exefs);
+    put(p.exefs + "/main", string(128, 'a'));
+    put(p.root + "/PKP2NX.nro", "current");
+    put(p.root + "/Ounce2NX.nro", "legacy");
+    return p;
+  };
+  auto original = [](const Paths &p) {
+    return readFile(p.exefs + "/main", 128) == string(128, 'a') &&
+           readFile(p.root + "/PKP2NX.nro", 64) == "current" &&
+           readFile(p.root + "/Ounce2NX.nro", 64) == "legacy";
+  };
+  auto installed = [](const Paths &p, const Release &r) {
+    return hashOf(p.exefs + "/main") == r.runtime.hash &&
+           hashOf(p.root + "/PKP2NX.nro") == r.app.hash &&
+           hashOf(p.root + "/Ounce2NX.nro") == r.app.hash;
+  };
+  Source src{"https://github.com/" + string(updateRepo) + "/releases/latest/download/", ""};
+  sample = dir + "/mini";
+  auto p = fresh("console");
+  assert(status(p) == "No previous update.");
+  rejected([&] { check(p, {"https://test/", "test"}); });
+  auto r = check(p, src);
+  auto bad = r;
+  bad.sig = string(64, 'x');
+  bad.prod = false;
+  rejected([&] { stage(p, src, bad); });
+  noSpace = true;
+  rejected([&] { stage(p, src, r); });
+  noSpace = false;
+  stage(p, src, r);
+  assert(fs::exists(p.rescue + "inventory") && !fs::exists(p.rescue + "inventory.sig"));
+  assert(!fs::exists(p.work() + "unused") && original(p) && !canUndo(p));
+  assert(scan(p).changes.empty());
+  finish(p, false, &r);
+  assert(installed(p, r) && canUndo(p));
+  assert(status(p).find("not confirmed") != string::npos);
+  rejected([&] { check(p, src); }); // already installed
+  // Rescue restores from the console's kit, and only from a signed one.
+  auto report = scan(p);
+  assert(!report.changes.empty());
+  for (auto name : {"release.sig", "release.json", "inventory"}) {
+    auto path = p.rescue + name, good = readFile(path, 8192);
+    put(path, good.substr(0, good.size() - 1) + (good.back() == 'x' ? "y" : "x"));
+    rejected([&] { scan(p); });
+    put(path, good);
+  }
+  {
+    // Consistent in itself but naming another release: only the binding to
+    // the signed manifest refuses it.
+    auto path = p.rescue + "inventory", good = readFile(path, 8192);
+    auto at = good.find(" 42 ");
+    assert(at != string::npos);
+    put(path, good.substr(0, at) + " 41 " + good.substr(at + 4));
+    rejected([&] { scan(p); });
+    put(path, good);
+  }
+  fs::rename(p.rescue + "release.sig", p.rescue + "release.sig.gone");
+  rejected([&] { scan(p); });
+  fs::rename(p.rescue + "release.sig.gone", p.rescue + "release.sig");
+  {
+    Paths copy{p.root + "-rescued", p.exefs + "-rescued", 1, p.rescue};
+    fs::copy(p.root, copy.root, fs::copy_options::recursive);
+    fs::copy(p.exefs, copy.exefs, fs::copy_options::recursive);
+    repair(copy, scan(copy));
+    assert(original(copy) && scan(copy).changes.empty());
+  }
+  // Undo, then the same release again.
+  finish(p, true);
+  assert(original(p) && !canUndo(p));
+  assert(status(p).find("restored") != string::npos);
+  r = check(p, src);
+  stage(p, src, r);
+  finish(p, false, &r);
+  assert(installed(p, r));
+  // A newer release while that one is installed: the old copies move aside.
+  sample = dir + "/mini2";
+  auto r2 = check(p, src);
+  assert(r2.sequence == 43);
+  stage(p, src, r2);
+  for (auto f : {p.exefs + "/main", p.root + "/PKP2NX.nro", p.root + "/Ounce2NX.nro"})
+    assert(!fs::exists(f + ".prev"));
+  finish(p, false, &r2);
+  assert(installed(p, r2));
+  finish(p, true); // undo goes back to the first release, not further
+  assert(installed(p, r));
+  stage(p, src, check(p, src));
+  finish(p, false, &r2);
+  assert(installed(p, r2));
+  // A new shader compiler: the installed release's packs may not fit.
+  sample = dir + "/mini3";
+  try {
+    check(p, src);
+    assert(false);
+  } catch (const std::runtime_error &e) {
+    assert(string(e.what()).find("shader compiler") != string::npos);
+  }
+  // Back to an older release (test builds turned off) is allowed.
+  sample = dir + "/mini";
+  auto down = check(p, src);
+  stage(p, src, down);
+  finish(p, false, &down);
+  assert(installed(p, down));
+  assert(scan(p).kit.sequence == 42);
+  // Lost history: the kit exists but both records are gone.
+  for (auto j : {"journal.0", "journal.1"})
+    fs::remove(p.work() + j);
+  rejected([&] { status(p); });
+  rejected([&] { check(p, src); });
+  // An abandoned download of another release does not block the next one.
+  auto q = fresh("abandon");
+  sample = dir + "/mini2";
+  auto other = check(q, src);
+  stage(q, src, other);
+  sample = dir + "/mini";
+  auto first = check(q, src);
+  stage(q, src, first);
+  finish(q, false, &first);
+  assert(installed(q, first));
+  // Power cuts anywhere while staging, then the next try finishes.
+  for (int cut = 1; cut < 400; ++cut) {
+    auto c = fresh("stage-cut" + std::to_string(cut));
+    auto pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+      int count = 0;
+      injection = [&](const char *) {
+        if (++count == cut)
+          _exit(42);
+      };
+      stage(c, src, check(c, src));
+      _exit(0);
+    }
+    int result;
+    assert(waitpid(pid, &result, 0) == pid && WIFEXITED(result));
+    assert(WEXITSTATUS(result) == 0 || WEXITSTATUS(result) == 42);
+    assert(original(c) && !status(c).empty());
+    auto again = check(c, src);
+    stage(c, src, again);
+    finish(c, false, &again);
+    assert(installed(c, again));
+    if (WEXITSTATUS(result) == 0) {
+      std::cout << "Console stage restart points " << cut - 1 << std::endl;
+      break;
+    }
+    assert(cut < 399);
+  }
+  // Power cuts while installing and undoing (the same checks as the PC's).
+  auto k = fresh("console-cuts");
+  auto rk = check(k, src);
+  stage(k, src, rk);
+  cuts(k, rk, false);
+  finish(k, false, &rk);
+  cuts(k, rk, true);
+  std::cout << "CONSOLE_UPDATE_PASS" << std::endl;
+}
+
 int main(int argc, char **argv) {
   assert(argc == 3);
   sample = argv[1];
@@ -397,4 +564,5 @@ int main(int argc, char **argv) {
   }
   std::cout
       << "HTTP framing, signed package, bad inputs, rollback and replay OK\n";
+  consoleTests(dir);
 }

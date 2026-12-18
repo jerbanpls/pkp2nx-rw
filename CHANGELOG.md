@@ -7,6 +7,17 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.2-pre2 (not released yet)
+
+- **In-app updates without the PC.** Before, the Switch settings app could only install an update on a
+  console the PC had prepared for that exact release; every other console got "Use the PC". Now the
+  console prepares itself: it keeps a copy of the files it replaces (for Undo and the Rescue app) and can
+  update again later. Tested with simulated power cuts at every step; not yet tested on a console.
+- **Test builds (opt-in):** "Test builds on / off" in System → Updates on the Switch, and Settings →
+  Updates in the desktop app (which only tells you about a newer version and opens its page). Off by
+  default; nothing changes for anyone who leaves it off.
+- A release with a new shader compiler is not installed in-app: rebuild the shader packs on the PC.
+
 ## PKP1.2-pre1
 
 A pre-release for testing. You must own the game and supply your own dump. No

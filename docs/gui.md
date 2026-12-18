@@ -76,7 +76,9 @@ To run a build from source instead: after the steps in
   app. To copy the files yourself: [usage.md](usage.md#copying-by-hand).
 - **Activity**: what the tools printed. IP addresses, console serials and
   title IDs are hidden, so it can be shared.
-- **Settings**: how shader packs are built, and which games are listed.
+- **Settings**: how shader packs are built, and which games are listed. **Updates** (in apps from a
+  release download): **Check for updates** asks GitHub whether a newer version exists and offers its
+  download page; nothing is downloaded or installed. **Test builds** On also names newer test builds.
   - **Threads**: how many compiles run at once. Default: every CPU thread
     but two.
   - **Memory**: how many GiB the compiles may use. Default: the free memory

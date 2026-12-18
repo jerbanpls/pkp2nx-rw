@@ -26,6 +26,9 @@ struct Release {
   unsigned sequence;
   bool pc;
   File runtime, app;
+  bool prod = false;
+  // The signed manifest as fetched: a console-made recovery kit keeps it.
+  string msg, sig;
 };
 using Clock = std::chrono::steady_clock;
 struct Source {

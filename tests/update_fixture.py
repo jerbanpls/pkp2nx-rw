@@ -41,6 +41,36 @@ msg = json.dumps(meta, separators=(",", ":")).encode()
 (dst / u.MANIFEST).write_bytes(msg)
 (dst / (u.MANIFEST+".sig")).write_bytes(u.sign(c, sk, msg))
 
+
+def release(name, sequence, build, fill, compiler):
+    """Further releases for console-provisioned updates (mini2, mini3)."""
+    out = card / name
+    out.mkdir()
+    m = json.loads(msg)
+    m.update(sequence=sequence, version="PKP1.%d" % sequence, runtime_build_id=build)
+    m["compatibility"]["compiler"] = compiler
+    for i, item in enumerate(m["files"]):
+        data = bytearray([fill]) * 200
+        if i:
+            data[16:20] = b"NRO0"
+        else:
+            data[:4] = b"NSO0"
+            data[64:72] = bytes.fromhex(build)
+        (out / item["name"]).write_bytes(data)
+        item.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+    body = json.dumps(m, separators=(",", ":")).encode()
+    (out / u.MANIFEST).write_bytes(body)
+    (out / (u.MANIFEST+".sig")).write_bytes(u.sign(c, sk, body))
+
+
+release("mini2", 43, "1111111111111111", 0x62, req["compiler"])
+release("mini3", 44, "2222222222222222", 0x63, "9"*64)
+# A console never set up by the PC: the game's files, no updates/, no kit.
+plain = card / "plain/games/pokopia"
+plain.mkdir(parents=True)
+(plain / "game.ini").write_bytes(b"test-profile")
+(plain / "shaders.pack").write_bytes(b"O2NSHPK1" + bytes(100))
+
 for n in range(10):
     folder = card / str(n) / "games/pokopia"
     folder.mkdir(parents=True)

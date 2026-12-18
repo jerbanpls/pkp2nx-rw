@@ -96,13 +96,28 @@ Kit inspectKit(const Paths &p) {
   Kit kit{};
   auto base = p.rescue;
   auto msg = read(base + "inventory", 8192);
-  auto sig = read(base + "inventory.sig", 64);
-  require(sig.size() == 64 &&
-              crypto_ed25519_check(
-                  reinterpret_cast<const uint8_t *>(sig.data()), evidenceKey,
-                  reinterpret_cast<const uint8_t *>(msg.data()),
-                  msg.size()) == 0,
-          badKit);
+  // A PC-made kit signs its inventory. One the console made itself keeps the
+  // release-signed manifest it installs instead, and its inventory must name
+  // exactly that release (checked below); the originals are checked by hash.
+  string release;
+  if (file(base + "inventory.sig")) {
+    auto sig = read(base + "inventory.sig", 64);
+    require(sig.size() == 64 &&
+                crypto_ed25519_check(
+                    reinterpret_cast<const uint8_t *>(sig.data()), evidenceKey,
+                    reinterpret_cast<const uint8_t *>(msg.data()),
+                    msg.size()) == 0,
+            badKit);
+  } else {
+    release = read(base + "release.json", 8192);
+    auto sig = read(base + "release.sig", 64);
+    require(updateProdReady && sig.size() == 64 &&
+                crypto_ed25519_check(
+                    reinterpret_cast<const uint8_t *>(sig.data()), updateProdKey,
+                    reinterpret_cast<const uint8_t *>(release.data()),
+                    release.size()) == 0,
+            badKit);
+  }
   std::istringstream input(msg);
   string tag, title, game, module, ini;
   input >> tag >> title >> game >> module >> ini >> kit.sequence >> kit.from >>
@@ -139,6 +154,19 @@ Kit inspectKit(const Paths &p) {
   require(kit.fresh[1] == kit.fresh[2] && (kit.size[1] || kit.size[2]), badKit);
   input >> std::ws;
   require(input.eof(), badKit);
+  if (!release.empty()) {
+    // The manifest is the builder's canonical, fixed-order JSON.
+    auto has = [&](const string &part) {
+      return release.find(part) != string::npos;
+    };
+    require(has("\"channel\":\"prod\",") &&
+                has(",\"sequence\":" + std::to_string(kit.sequence) + ",") &&
+                has(",\"pc_required\":false,") &&
+                has(",\"runtime_build_id\":\"" + kit.to + "\",") &&
+                has(",\"sha256\":\"" + kit.fresh[0] + "\"}") &&
+                has(",\"sha256\":\"" + kit.fresh[1] + "\"}"),
+            badKit);
+  }
   return kit;
 }
 Scan scan(const Paths &p) {
