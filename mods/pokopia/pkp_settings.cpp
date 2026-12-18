@@ -28,6 +28,7 @@ constexpr Row kRows[] = {
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
     {"cheats", true, 0, 0, 1, true, "Simple cheats in this tab. Single-player only."},
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
+    {"skip_build", true, 0, 0, 1, true, "Buggy. Can cause crashes. Press Y twice within 3 seconds while checking building time."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
 

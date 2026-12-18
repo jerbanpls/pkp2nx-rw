@@ -1,11 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 2026-12-17: Y twice within 3 s on the remaining-time screen skips in place (check_approve/do_skip below); the Time tab row is gone.
-// Switch port only (no upstream game-layer counterpart): remembers when the building the player checked last will be done (2026-12-16, owner:
-// "when checking remaining time there should be an option to skip and complete; then it automatically time travels/reloads to the
-// finished time"). Nothing in the game is changed here: the hook is inline and only reads. The Time tab (pkp_options_time.cpp) does the
-// skip with its own time travel: the date rows go to a minute after the finish, and leaving the screen saves, goes to the title and
-// continues at that time.
-//
+// Switch-only, opt-in via Settings > Mods (mods.ini: skip_build).
+// Press Y twice within three seconds after inspecting a building to finish it in place.
 // What it relies on (main 3.0.0, SKIPBUILD.md):
 //  * 0x4e2a80 builds the arguments of the "will be done at HH:MM" text. At its `bl 0xb779f4` (0x4e2b30, finish = start + length)
 //    x21 is the building object.
@@ -20,12 +15,15 @@
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_settings.h"
 #include "nxrt/clock.h"
 #include "nxrt/log.h"
 #include "ui/pkp_key_guide.h"
 
 namespace nxrt::games::pkp::skip_build {
 namespace {
+
+bool enabled() { return settings::get_bool(settings::Key::SkipBuild); }
 
 constexpr const char* kTag = "pkp";
 constexpr uint64_t kFinishText = 0x4e2b30;   // bl 0xb779f4 in 0x4e2a80 (x21 = the building)
@@ -93,7 +91,7 @@ void do_skip(::Ctx* c, uint64_t obj, float length, bool online) {
             static_cast<int>(length), static_cast<int>(start));
 }
 
-// Y pressed twice within 3 s while the remaining-time screen shows (the text hook ran within 0.5 s).
+// Y pressed twice within 3 s during the inspection window.
 // console testing (owner: Y-Y did nothing): the finish text is built once when the building is inspected, so the pad was read once. Now
 // on_finish_text only selects the building (select()) and game_frame polls the pad every frame for kOpenTicks after it.
 void select(uint64_t obj, float length, bool done, bool online) {
@@ -126,6 +124,7 @@ void check_approve(::Ctx* c, uint64_t obj, float length, bool done, bool online)
 }
 
 void on_finish_text(::Ctx* c, uint64_t, void*) {
+    if (!enabled()) return;
     const uint64_t obj = c->x[21];
     if (!guest::ok(obj, kElapsed + 4)) return;
     const uint64_t vt = rd<uint64_t>(obj);
@@ -162,6 +161,7 @@ void on_finish_text(::Ctx* c, uint64_t, void*) {
 
 // Log only: which key guide set that screen shows, so a later round can add a Skip button there.
 void set_taken(::Ctx*, uint64_t widget, uint32_t set) {
+    if (!enabled()) return;
     const int64_t at = g.checked_at.load(std::memory_order_acquire), now = nxrt::clock::console_now();
     if (!at || !now || now - at > kGuideWindow) return;
     if (g.guide_lines.fetch_add(1, std::memory_order_relaxed) < 30)
@@ -174,12 +174,14 @@ void set_taken(::Ctx*, uint64_t widget, uint32_t set) {
 constexpr uint64_t kReasonSite = 0x925cfc, kCheckSite = 0x923d94;
 std::atomic<uint32_t> g_probe_lines{0};
 void on_reason(::Ctx* c, uint64_t, void*) {
+    if (!enabled()) return;
     if (g_probe_lines.fetch_add(1, std::memory_order_relaxed) < 40)
         NXLOG_I(kTag, "build check: reason code %u (building 0x%llx, kind %u)", static_cast<unsigned>(c->x[0] & 0xff),
                 static_cast<unsigned long long>(c->x[21]),
                 guest::ok(c->x[21] + 0x60, 2) ? static_cast<unsigned>(rd<uint8_t>(c->x[21] + 0x62)) : 0u);
 }
 void on_check(::Ctx* c, uint64_t, void*) {
+    if (!enabled()) return;
     if (g_probe_lines.fetch_add(1, std::memory_order_relaxed) < 40)
         NXLOG_I(kTag, "build check: start allowed %u (building 0x%llx)", static_cast<unsigned>(c->x[0] & 1),
                 static_cast<unsigned long long>(c->x[19]));
@@ -197,15 +199,18 @@ bool kit_once(uint64_t key) {
     return g_kit_lines.fetch_add(1, std::memory_order_relaxed) < 40;
 }
 void on_kit_count(::Ctx* c, uint64_t, void*) {
+    if (!enabled()) return;
     if (kit_once((1ull << 60) ^ (c->x[8] << 20) ^ c->x[9]))
         NXLOG_I(kTag, "kit screen: deposited count %lld, recipe needs %lld (screen 0x%llx)", static_cast<long long>(c->x[8]),
                 static_cast<long long>(c->x[9]), static_cast<unsigned long long>(c->x[19]));
 }
 void on_kit_check2(::Ctx* c, uint64_t, void*) {
+    if (!enabled()) return;
     if (kit_once((2ull << 60) ^ (c->x[0] & 1)))
         NXLOG_I(kTag, "kit screen: second Start check %u", static_cast<unsigned>(c->x[0] & 1));
 }
 void on_kit_start(::Ctx* c, uint64_t, void*) {
+    if (!enabled()) return;
     const uint64_t o = c->x[19];
     const bool ok = guest::ok(o + 0x55, 0x10);
     const unsigned st = ok ? rd<uint8_t>(o + 0x55) : 0, b56 = ok ? rd<uint8_t>(o + 0x56) : 0, b60 = ok ? rd<uint8_t>(o + 0x60) : 0;
@@ -216,6 +221,12 @@ void on_kit_start(::Ctx* c, uint64_t, void*) {
 
 void game_frame(::Ctx* c) {
     if (!g.text_at) return;
+    if (!enabled()) {
+        // A new inspection and two fresh presses are required after re-enabling.
+        g.text_at = g.first_press = g.obj = 0;
+        g.prev_y = true;
+        return;
+    }
     if (ticks() - g.text_at > kOpenTicks) { g.text_at = 0; g.first_press = 0; return; }
     check_approve(c, g.obj, g.length, g.sel_done, g.sel_online);
 }
@@ -230,7 +241,7 @@ void install(const FeatureInstall& in) {
     (void)&on_check; (void)kCheckSite;
     const bool a = in.hooks.add_inline(in.base + kFinishText, &on_finish_text);
     key_guide::add({.name = "skip build", .set_taken = &set_taken});
-    NXLOG_I(kTag, "skip build: finish-time hook %s (read only; the Time tab does the skip)", a ? "on" : "FAILED");
+    NXLOG_I(kTag, "skip build: finish-time hook %s (Y-Y controlled by Mods)", a ? "on" : "FAILED");
 }
 
 }  // namespace

@@ -59,6 +59,7 @@ constexpr Def kDefs[] = {
     {"Crafting range", Kind::Bool, Key::CraftRange, nullptr, nullptr, nullptr},
     {"Cheats", Kind::Bool, Key::Cheats, nullptr, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
+    {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, nullptr, nullptr, nullptr},
     // Actions
     // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
     {"Add 1,000 coins", Kind::Action, Key::Count, &cheats_on, &do_add_coins,

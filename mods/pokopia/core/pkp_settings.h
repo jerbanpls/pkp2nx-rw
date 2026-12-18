@@ -25,6 +25,7 @@ enum class Key : uint8_t {
     CraftRange,          // unlimited crafting storage range (cycalo)
     Cheats,              // simple cheats (Doker): the actions are rows of the Settings tab
     LinkInteract,        // Link Play: build and interact everywhere, not only in Palette Town (both players need it)
+    SkipBuild,           // Y-Y while checking building time, opt-in
     Count,
 };
 

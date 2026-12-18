@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch port only (no upstream game-layer counterpart): "Skip building time" (pkp_skip_build.cpp, 2026-12-16). When the game builds a building's
-// "will be done at HH:MM" text, the finish time is remembered; the Time tab's "Skip building time" row sets the date rows to a minute after
-// it, and leaving the screen time-travels and reloads (the Time tab's own commit).
+// Switch-only, opt-in via Settings > Mods (mods.ini: skip_build).
+// Press Y twice within three seconds after inspecting a building to finish it in place.
 #pragma once
 #include <cstdint>
 
