@@ -11,7 +11,10 @@ multi-version support, Switch 1 Link Play (`ldn_mitm`), mod hooks, dated
 event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 
 Website: [pkp2nx.com](https://pkp2nx.com/): install guide, requirements,
-performance data and the download list for every release.
+performance data, the download list for every release, a
+[game guide](https://pkp2nx.com/guide.html) for Pokopia,
+[answers to common problems](https://pkp2nx.com/help.html) and
+[tests to repeat](https://pkp2nx.com/testing.html).
 
 ## Start Here
 
@@ -87,8 +90,17 @@ maintained for Pokopia only; for other games, use upstream
 
 Measured on the maintainer's two consoles in normal play (towns, menus, Link
 Play, Cloud Islands), from PKP2NX's own logs: **55 sessions, about 5.8 hours,
-handheld, Pokopia 3.0.0, December 2026.** A reference point, not a promise:
-your numbers depend on your settings, your overclock and where you play.
+handheld, Pokopia 3.0.0, December 16 to 17, 2026.** A reference point, not a
+promise: your numbers depend on your settings, your overclock and where you play.
+
+**Newer runs at fixed clocks (December 18 to 19, 2026, Switch V1, handheld):**
+with the CPU at 1224 MHz, the GPU held at 768 MHz and RAM at 1833 MHz, and
+frame generation off, the V1 holds the 30 fps limit (about 29.9 fps on
+average, 96 to 97% of frames on the 30 fps beat). With frame generation on it
+averaged 25.7 to 27.8 fps. Every run is listed on the website's
+[performance page](https://pkp2nx.com/performance.html).
+
+The earlier survey, on both consoles:
 
 | | Switch V1 (Erista) | Switch Lite (Mariko) |
 |---|---|---|
@@ -100,7 +112,7 @@ your numbers depend on your settings, your overclock and where you play.
 
 **Settings used:** render 1280x720, Upscaling Sharp, FPS limit 30, dynamic
 resolution on (down to 704x396), texture size 512, texture detail 256 colour,
-RAM compression on. Firmware 22.5.0, Atmosphère 1.12.3.
+RAM compression on, fourth core: service. Firmware 22.5.0, Atmosphère 1.12.3.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-fps-dark.svg">
@@ -120,9 +132,10 @@ charts from your own logs: **[docs/performance.md](docs/performance.md)**.
 
 The PKP2NX settings app on the console groups each game's settings and says,
 under each row, what it does and does not do. The full list is in
-[docs/settings.md](docs/settings.md). The two **Experimental** switches are
+[docs/settings.md](docs/settings.md). The **Experimental** switches are
 off by default and unproven. These are screenshots of the app's desktop build,
-not photos of a console.
+not photos of a console, taken before PKP1.2: they do not show the Updates
+page (System → Updates) or the Save editor tab yet.
 
 ![The game's page: the top of the Pokopia tab with the Graphics rows; the title ID is blurred](docs/img/settings-top.png)
 
@@ -195,7 +208,8 @@ Ubuntu instead.
    until the folder is renamed). Then start the game from the home screen.
 
 You can change each game's settings in the **PKP2NX** app in the homebrew
-menu.
+menu. From PKP1.2 on, the same app installs later updates on the console:
+**System → Updates**.
 
 To copy the files yourself, see
 [docs/usage.md](docs/usage.md#copying-by-hand).
@@ -249,6 +263,7 @@ in [docs/usage.md](docs/usage.md).
 - [docs/building.md](docs/building.md): building from source
 - [docs/profile.md](docs/profile.md): game profiles
 - [docs/modding.md](docs/modding.md): making mods (code mods, settings, file overlays) without a title or shader rebuild
+- [docs/pokohexnx.md](docs/pokohexnx.md): how the save editor builds its name tables from your own game files
 - [docs/save-transfer.md](docs/save-transfer.md): moving your save from an emulator, a PC build or another console to a Switch 1, and back
 - [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
