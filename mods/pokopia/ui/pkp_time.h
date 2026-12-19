@@ -41,4 +41,13 @@ int clamp_pos(int pos, int count);
 int64_t posix_of(int year, int month, int day, int hour, int minute);
 void calendar_of(int64_t posix, int v[6]);
 
+// The Time tab's "Time zone" row (issue #1): the date rows show and take the time of this zone, UTC-12:00 to UTC+14:00 in 15-minute
+// steps. mods.ini keeps it as hours from UTC (time_zone = 7, 5.5, -3). zone_pos: hours -> row position (nearest step, clamped);
+// zone_minutes: row position -> minutes from UTC; zone_text: "UTC", "UTC+7", "UTC+5:30", "UTC-3:30" (n bytes at out).
+constexpr int kZoneStep = 15, kZoneFirst = -12 * 60, kZoneLast = 14 * 60;
+constexpr int kZoneCount = (kZoneLast - kZoneFirst) / kZoneStep + 1;
+int zone_pos(double hours);
+int zone_minutes(int pos);
+void zone_text(int minutes, char* out, size_t n);
+
 }  // namespace nxrt::games::pkp

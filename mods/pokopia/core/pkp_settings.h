@@ -26,6 +26,7 @@ enum class Key : uint8_t {
     Cheats,              // simple cheats (Doker): the actions are rows of the Settings tab
     LinkInteract,        // Link Play: build and interact everywhere, not only in Palette Town (both players need it)
     SkipBuild,           // Y-Y while checking building time, opt-in
+    TimeZone,            // the Time tab's time zone, hours from UTC (issue #1); not a Mods tab row
     Count,
 };
 

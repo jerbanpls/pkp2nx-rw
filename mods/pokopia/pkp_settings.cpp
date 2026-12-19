@@ -29,6 +29,7 @@ constexpr Row kRows[] = {
     {"cheats", true, 0, 0, 1, true, "Simple cheats in this tab. Single-player only."},
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
     {"skip_build", true, 0, 0, 1, true, "Buggy. Can cause crashes. Press Y twice within 3 seconds while checking building time."},
+    {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
 

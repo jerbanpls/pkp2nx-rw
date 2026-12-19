@@ -80,6 +80,29 @@ int clamp_pos(int pos, int count) {
     return pos < 0 ? 0 : pos > hi ? hi : pos;
 }
 
+int zone_pos(double hours) {
+    if (!(hours == hours)) return clamp_pos(-kZoneFirst / kZoneStep, kZoneCount);   // NaN: UTC
+    const double steps = (hours * 60.0 - kZoneFirst) / kZoneStep;
+    const double r = steps < 0 ? steps - 0.5 : steps + 0.5;
+    return clamp_pos(r < -1e6 ? -1 : r > 1e6 ? kZoneCount : static_cast<int>(r), kZoneCount);
+}
+
+int zone_minutes(int pos) { return kZoneFirst + clamp_pos(pos, kZoneCount) * kZoneStep; }
+
+void zone_text(int minutes, char* out, size_t n) {
+    if (!n) return;
+    char* const end = out + n;
+    char* o = put(out, end, "UTC");
+    if (!minutes) return;
+    o = put(o, end, minutes < 0 ? "-" : "+");
+    const int a = minutes < 0 ? -minutes : minutes;
+    o = put_num(o, end, a / 60);
+    if (a % 60) {
+        o = put(o, end, a % 60 < 10 ? ":0" : ":");
+        put_num(o, end, a % 60);
+    }
+}
+
 int64_t posix_of(int year, int month, int day, int hour, int minute) {
     if (month < 1) month = 1;
     if (month > 12) month = 12;
