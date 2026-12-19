@@ -51,6 +51,9 @@ namespace {
 
 constexpr uint32_t kSlices = 3;             /* command lists in flight */
 constexpr uint32_t kCmdSize = 0x30000;      /* command memory a list */
+constexpr uint32_t kQueueFrames = 4;        /* frames of dispatches the queue's own ring holds */
+constexpr uint32_t kJobCmdBytes = 1024;     /* queue ring bytes a compute dispatch takes in deko3d 0.5.0 */
+constexpr uint32_t kMaxQueueJobs = 1024;    /* cap on the queue's compute job slots */
 constexpr uint32_t kScratch = 0x10000;      /* per-warp scratch deko3d gives */
 constexpr uint32_t kLogEvery = 600;
 constexpr float kMidpoint = 0.5f;           /* the generated frame's time */
@@ -83,6 +86,7 @@ struct Session {
     std::array<bool, kSlices> timed{};
     uint32_t uni_size = 0, o_uni = 0, o_ts = 0, o_cmd = 0, data_size = 0;
     uint64_t total_bytes = 0;
+    uint32_t queue_cmd_bytes = 0, queue_jobs = 0; /* the private queue's ring and job slots */
     uint64_t gpu_ns = 0, gpu_max_ns = 0, runs = 0, generated_frames = 0;
     uint64_t diag_gpu_us = 0, diag_slice_wait_us = 0;
     uint32_t timed_n = 0, diag_miss_ts = 0;
@@ -561,6 +565,27 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     dkQueueMakerDefaults(&qm, dev);
     qm.flags = DkQueueFlags_Graphics | DkQueueFlags_Compute | DkQueueFlags_MediumPrio |
                DkQueueFlags_DisableZcull;
+    /* deko3d 0.5.0 copies every compute dispatch's job (QMD and driver
+       constants, 832 bytes, plus its launch commands: about 1 KiB) into the
+       queue's own command ring. The defaults (64 KiB ring, flush every
+       8 KiB, 128 job slots) hold under one frame of ~100 dispatches, so the
+       submit waited in deko3d (Queue::addCmdMemory, waitFenceRing) for the
+       GPU to run this frame's first dispatches, which wait for the game's
+       frame (fg_before): the service thread sat out the GPU frame (present
+       op ~27 ms, base 25.7 fps). Room for kQueueFrames frames instead, so
+       the submit returns at once and CPU and GPU overlap again. */
+    {
+        const uint32_t nd = std::max<uint32_t>(1u, (uint32_t)g.cache.graph.dispatches.size());
+        const uint32_t cmd = (nd * kJobCmdBytes * kQueueFrames + 0xFFFFu) & ~0xFFFFu;
+        qm.commandMemorySize = std::max<uint32_t>(cmd, DK_QUEUE_MIN_CMDMEM_SIZE);
+        qm.flushThreshold = std::max<uint32_t>(qm.commandMemorySize / kQueueFrames,
+                                               DK_QUEUE_MIN_CMDMEM_SIZE / 8);
+        qm.maxConcurrentComputeJobs =
+            std::min<uint32_t>(std::max<uint32_t>(nd * kQueueFrames, DK_DEFAULT_MAX_COMPUTE_CONCURRENT_JOBS),
+                               kMaxQueueJobs);
+        g.queue_cmd_bytes = qm.commandMemorySize;
+        g.queue_jobs = qm.maxConcurrentComputeJobs;
+    }
     const uint32_t e0 = o2n_nvn_dk_errors();
     g.q = dkQueueCreate(&qm);
     DkCmdBufMaker cbm;
@@ -576,11 +601,12 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     note_status(O2N_LSFG_STATE_WAITING, nullptr, true);
     write_status_now();
     O2N_INFO("NVN: frame gen: ready for %ux%u (flow %ux%u): %zu passes, %zu images, %u dispatches "
-             "a frame, %llu KiB of GPU memory in all, %s; set up in %llu ms",
+             "a frame, %llu KiB of GPU memory in all, %s; queue ring %u KiB, %u job slots; set up in %llu ms",
              w, h, g.plan.flow.width, g.plan.flow.height, g.cache.passes.size(),
              g.images.size(), (unsigned)g.cache.graph.dispatches.size(),
              (unsigned long long)(g.total_bytes / 1024),
              waved ? "barriers by waves" : "barriers in graph order",
+             g.queue_cmd_bytes / 1024u, g.queue_jobs,
              (unsigned long long)(armTicksToNs(armGetSystemTick() - t0) / 1000000u));
     return true;
 }
