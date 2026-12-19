@@ -50,7 +50,37 @@ bool exitInstall = false, exitUndo = false;
 brls::Box *progressBox = nullptr;
 brls::Box *progressFill = nullptr;
 brls::Label *progressText = nullptr;
+// Greyed when there is nothing to cancel, undo or keep (owner, V1 photos 2026-12-19). They stay
+// selectable: a press says why nothing happens.
+brls::Button *cancelBtn = nullptr;
+brls::Button *undoBtn = nullptr;
+brls::Button *keepBtn = nullptr;
 bool busy() { return worker.joinable() || exitInstall || exitUndo; }
+bool downloading() { return worker.joinable() && !done && !cancelled; }
+bool undoable() {
+  try {
+    return paths.active && canUndo(paths);
+  } catch (const std::exception &) {
+    return false;
+  }
+}
+bool keepable() {
+  try {
+    return canKeep(paths);
+  } catch (const std::exception &) {
+    return false;
+  }
+}
+void shade(brls::Button *b, bool on) {
+  if (b)
+    b->setState(on ? brls::ButtonState::ENABLED : brls::ButtonState::DISABLED);
+}
+// Reads the update journal, so it runs when something changed, not every frame.
+void refreshButtons() {
+  shade(cancelBtn, downloading());
+  shade(undoBtn, !busy() && undoable());
+  shade(keepBtn, !busy() && keepable());
+}
 
 string first(const string &path, long offset, size_t n) {
   string data(n, '\0');
@@ -129,6 +159,7 @@ void begin(bool install) {
       }
       done = true;
     });
+    refreshButtons();
     toast(install ? "Downloading and verifying..." : "Checking for updates...");
   } catch (const std::exception &e) {
     alert("Updates", e.what());
@@ -211,6 +242,7 @@ brls::Box *controls() {
     auto b = button(label, kind, std::move(fn));
     b->setMarginTop(10);
     box->addView(b);
+    return b;
   };
   addBtn("Turn updates on / off", ButtonKind::Plain, [state] {
     if (busy())
@@ -251,9 +283,13 @@ brls::Box *controls() {
     });
   });
   addBtn("Check for update", ButtonKind::Primary, [] { begin(false); });
-  addBtn("Cancel download", ButtonKind::Plain, [] {
-    if (worker.joinable())
-      cancelled = true;
+  cancelBtn = addBtn("Cancel download", ButtonKind::Plain, [] {
+    if (!downloading()) {
+      toast("Nothing is downloading.");
+      return;
+    }
+    cancelled = true;
+    refreshButtons();
   });
   progressBox = column();
   progressBox->setMarginTop(12);
@@ -288,7 +324,7 @@ brls::Box *controls() {
     fn->setMarginTop(10);
     box->addView(fn);
   }
-  addBtn("Keep this update", ButtonKind::Plain, [] {
+  keepBtn = addBtn("Keep this update", ButtonKind::Plain, [] {
     if (busy())
       return;
     bool pending = false;
@@ -306,15 +342,20 @@ brls::Box *controls() {
               try {
                 keep(paths);
                 prepareFolder();
+                refreshButtons();
                 alert("Keep", folderNote.empty() ? "Update kept." : "Update kept. " + folderNote);
               } catch (const std::exception &e) {
                 alert("Keep", e.what());
               }
             });
   });
-  addBtn("Undo last update", ButtonKind::Danger, [] {
+  undoBtn = addBtn("Undo last update", ButtonKind::Danger, [] {
     if (busy())
       return;
+    if (!undoable()) {
+      alert("Undo", "There is no update to go back to.");
+      return;
+    }
     confirm(
         "Restore previous files? Damaged files will be moved aside.", "Restore",
         [] {
@@ -332,6 +373,7 @@ brls::Box *controls() {
         },
         true);
   });
+  refreshButtons();
   return box;
 }
 
@@ -383,6 +425,7 @@ void sendLogs() {
       }
       done = true;
     });
+    refreshButtons();
   });
 }
 
@@ -409,6 +452,7 @@ void tick() {
   if (progressBox)
     progressBox->setVisibility(brls::Visibility::GONE);
   worker.join();
+  refreshButtons();
   if (sending) {
     sending = false;
     alert("Send logs", cancelled ? "Cancelled." : error.empty() ? "Report ID: " + reportId : error);
@@ -448,6 +492,7 @@ void shutdown() {
   progressBox = nullptr;
   progressFill = nullptr;
   progressText = nullptr;
+  cancelBtn = undoBtn = keepBtn = nullptr;
   cancelled = true;
   if (worker.joinable())
     worker.join();

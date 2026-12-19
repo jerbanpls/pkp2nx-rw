@@ -9,12 +9,80 @@ name are not part of PKP2NX.
 
 ## PKP1.2
 
-Fixes since PKP1.2-pre3 (the full PKP1.2 list is put together before release):
+You must own the game and supply your own dump. No game data is included.
 
-- **Save editor: changing Life Coins or the player name no longer closes Settings.** The new value
-  made the edit run itself over and over until the app ran out of memory.
-- **Save editor tab text no longer overlaps.** The first card had two lines drawn over each other
-  and still called the editor read-only.
+**Coming from PKP1.1:** install this version with the desktop app, as before
+(the PKP1.1 settings app cannot update itself). From PKP1.2 on, the Switch
+settings app installs later updates itself (System → Updates). **Coming from a
+PKP1.2 test build:** the Updates page offers it.
+
+### New
+
+- **In-app updates on the Switch.** System → Updates checks, downloads and installs signed updates without
+  the PC. It keeps a copy of the files it replaces, so **Undo last update** and the PKP2NX Rescue app can
+  go back. **Keep this update** ends that once you are happy. An update that needs new shader packs is
+  not offered on the Switch: install it with the desktop app. **Test builds on / off** (off by default)
+  offers early test versions to testers; the desktop app has the same switch.
+- **PokoHexNX save editor (experimental),** in its own **Save editor** tab of the Switch settings app,
+  ported from PokoHex by berichan (GPL-3.0). It opens a JKSV backup from `sdmc:/JKSV/Pokopia` and saves
+  your changes as a **new** backup next to it; your game save and the chosen backup are never changed.
+  Restore the new backup with JKSV to play with it, and keep the original until you have checked the
+  game. For game version 3.0.0 it edits the player name, Life Coins, the bag, moves and reactions, and
+  villagers (friendship and name talks), and unlocks the Pokedex, habitats, recipes and cooking lists.
+  Photo ops and the map are not available yet. Item and Pokedex names are built on the console from
+  your own game files the first time you open it. Each backup is checked when it is opened, and any
+  part of the save that does not look as expected is switched off for that save. It writes
+  `pokohexnx.log` (save version, check results as numbers, which fields changed; no names or values),
+  sent only if you use Send Logs.
+- **Time travel in your own time zone, and a simpler Time tab.** The Mods menu's Time tab starts with
+  **Back to real time**, then a **Game clock** line that says what happens when you close Settings,
+  then the events: move an event to **Travel here** and the game goes to 12:00 on its first day. A new
+  **Time zone** row (UTC-12 to UTC+14; `time_zone` in `mods.ini`, half hours there too) makes dates,
+  times and events use your local time. If you close the pause menu before the trip, it waits until you
+  next open the pause menu instead of being dropped.
+- **Cheats tab.** The cheats and the item editor have their own tab. **Add coins** is a slider (+100 up
+  to +500,000, or up to the limit), and the Water Gun area cheat is a slider too (the game's own, then
+  25 to 100 cells); both apply when you leave Settings.
+- **The game starts in the console's language** (on by default; "Console language" in the game's
+  settings, or `system_language = off`), and the HOME menu shows the title's name in every console
+  language for titles built with this version. From upstream Ounce2NX 0.1.6. Not yet tested on a
+  console.
+- **1% and 0.1% lows** in the log and `last-summary.txt`, for performance reports.
+- **Guides:** `docs/testing.md` (short tests anyone can repeat and what to send) and `docs/modding.md`
+  (for mod makers).
+
+### Changed
+
+- **The folder is now `/switch/pkp2nx`.** Older setups keep `/switch/ounce2nx` until PKP2NX renames it
+  by itself, with every file in it: the next time the game starts after an update is kept. After the
+  rename, older versions can no longer be installed from the Updates page. Details: `docs/usage.md`,
+  "The folder's old name".
+- **One settings app.** The outdated second copy `Ounce2NX.nro` from before the PKP2NX rename is put
+  aside when updating; only `PKP2NX.nro` remains in the Homebrew Menu.
+- **Clearer Mods menu.** Every row says what moving it does: action rows read **Not used | Use now**
+  and show **Done** or **No change** after use. Jump momentum and Camera aim are one slider each (the
+  far left is Off); your `mods.ini` values are kept. Turning on Cheats or Box tabs shows their rows at
+  once, the cursor stays where it was, and rows that never showed on screen now do.
+- **Windows first.** The Windows app is now the main way to use PKP2NX on Windows; the Linux app under
+  WSL2 is the fallback. The release page lists which file is for whom.
+
+### Fixed
+
+- The second and third rows of the Mods, Cheats and Time tabs showed the game's own texts about the
+  handy bag and graphics quality; they show their own descriptions now.
+- Save editor: changing Life Coins or the player name closed Settings.
+- Save editor: with no JKSV backup, a stray selection frame floated on the screen; there is now a
+  **Check again** button. The tab's first card no longer has two lines drawn over each other.
+- Updates: after PKP2NX Rescue put the previous version back, the Updates page refused to update
+  until the PC cleared it. It now shows "Previous installation restored." and can update again.
+- Updates: **Cancel download**, **Undo last update** and **Keep this update** are greyed out when
+  there is nothing to cancel, undo or keep.
+
+### Known limits
+
+- The save editor has not yet been tested by restoring an edited backup on a console. Make a backup
+  with JKSV before you restore an edited one.
+- The cooking list's place in 3.0.0 saves has not yet been seen on a save with cooked dishes.
 
 ## PKP1.2-pre3
 
