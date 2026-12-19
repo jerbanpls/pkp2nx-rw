@@ -16,5 +16,20 @@ if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
 fi
 printf '%s\n\n' "$body" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
 echo
-echo "Files: the desktop app for Linux (AppImage), for Windows x64 (zip; experimental) and for Mac with Apple silicon (zip; experimental), and the prebuilt tools for each."
-echo "hacBrewPack (GPL-2.0) is built from the source in hacbrewpack-source-*.zip."
+cat <<'EOF'
+### Which file do I need?
+
+Only one: the desktop app for your computer. It copies the Switch files to
+your console for you.
+
+| File | What it is | Who it is for |
+| --- | --- | --- |
+| `PKP2NX-windows-x86_64.zip` | The desktop app for Windows (64-bit). Unzip it to a short path such as `C:\PKP2NX` and run `bin\pkp2nx-gui.exe`. | Windows: start here. |
+| `PKP2NX-x86_64.AppImage` | The desktop app for Linux (x86-64). It also runs in WSL2 on Windows. | Linux, and Windows users for whom the Windows app does not work. |
+| `PKP2NX-macos-arm64.zip` | The desktop app for Macs with Apple silicon (experimental). | Mac. |
+| `PKP2NX.nro`, `pkp2nx-game.nso` | The Switch files: the PKP2NX settings app and the game's runtime. | Nobody needs to download these: the desktop app copies them and the console's Updates page downloads them. |
+| `pkp2nx-switch-update.json`, `pkp2nx-switch-update.json.sig` | The signed list of Switch files that the console's Updates page checks. | Used by the console on its own. |
+| `pkp2nx-toolkit-linux-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`, `pkp2nx-toolkit-macos-arm64.zip` | The command-line tools without the window, and their licences. | Scripting or building the app yourself. Not needed with the desktop app. |
+| `SHA256SUMS` | The checksum of every file. | Checking a download. |
+| `hacbrewpack-source-*.zip` | The source of hacBrewPack (GPL-2.0), which the app includes. | Provided for its licence. Not needed to use PKP2NX. |
+EOF

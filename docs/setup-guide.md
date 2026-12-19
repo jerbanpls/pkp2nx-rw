@@ -31,7 +31,7 @@ real Switch 1 hardware. Both test consoles ran this same set.
 | **Overclocking (optional)** | **Horizon OC 2.6.2** (`hoc.kip`) | Optional, not required to boot; helps hold 30 fps smoothly in demanding titles like Pokopia `3.0.0` |
 | **NSP Installer** | DBI (or any title installer) | Used to install the built `.nsp` on your Switch |
 | **File Transfer** | `sys-ftpd-light` (Wi-Fi FTP), USB, or SD card reader | Wi-Fi FTP lets the PKP2NX desktop app copy files straight to your SD card |
-| **PC Operating System** | Linux, Windows (WSL2 Ubuntu), native Windows x64 (experimental), or macOS Apple silicon (experimental) | Builds the `.nsp` and translates GPU shaders on your PC |
+| **PC Operating System** | Windows x64, Linux, or macOS Apple silicon (experimental); on Windows, WSL2 Ubuntu is the fallback | Builds the `.nsp` and translates GPU shaders on your PC |
 
 ---
 
@@ -77,9 +77,8 @@ and can cause boot crashes if they are outdated.
 ## Part 2: Build the Game on Your PC
 
 1. **Start the PKP2NX Desktop App** (`PKP2NX-x86_64.AppImage` on Linux/WSL2,
-   `bin\pkp2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on native Windows
-   [experimental, extracted to an ASCII path like
-   `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on Apple silicon Mac
+   `bin\pkp2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on Windows
+   [extracted to an ASCII path like `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on Apple silicon Mac
    [experimental; run `xattr -cr ~/Downloads/PKP2NX.app` in
    Terminal first], or `build/gui/pkp2nx-gui` built from source).
 2. **Open the `Setup` tab (top bar):**

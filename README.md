@@ -41,8 +41,8 @@ maintained for Pokopia only; for other games, use upstream
 - **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
   Measured numbers: [Performance data](#performance-data).
-- **PC side:** Linux (tested), Windows through WSL2 (dependable), native
-  Windows x64 (experimental), or macOS Apple silicon (experimental).
+- **PC side:** Windows x64, Linux, or macOS Apple silicon (experimental).
+  On Windows, WSL2 with the Linux app is the fallback.
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
 
@@ -103,8 +103,7 @@ not photos of a console.
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
   file
 - Your console's keys (`prod.keys`)
-- A PC with Linux, Windows (WSL2 or experimental native Windows x64), or Mac
-  with Apple silicon (experimental)
+- A PC with Windows x64, Linux, or a Mac with Apple silicon (experimental)
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
 - ffmpeg, if you want to re-encode a game's movies
@@ -133,9 +132,19 @@ menu.
 To copy the files yourself, see
 [docs/usage.md](docs/usage.md#copying-by-hand).
 
-## Windows (WSL2, dependable)
+## Windows
 
-Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route.
+1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
+   extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
+   spaces or non-ASCII characters in the path).
+2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
+   unsigned app, click **More info** -> **Run anyway**.
+3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
+
+## Windows through WSL2 (fallback)
+
+If the Windows app gives you trouble, run the Linux AppImage in WSL2 with
+Ubuntu instead.
 
 - The window needs the OpenGL drivers:
   `sudo apt install libgl1-mesa-dri`
@@ -148,17 +157,6 @@ Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route
 - Keep your dump in the Linux file system, for example in your home folder.
   Reading from `/mnt/c` is slow.
 - USB copying is tested on Linux, not in WSL2.
-
-## Windows (native, experimental)
-
-> **Experimental:** use **Windows (WSL2)** above if you run into trouble.
-
-1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
-   extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
-   spaces or non-ASCII characters in the path).
-2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
-   unsigned app, click **More info** -> **Run anyway**.
-3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
 
 ## macOS Apple silicon (experimental)
 

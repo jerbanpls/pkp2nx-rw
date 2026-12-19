@@ -1,9 +1,8 @@
 # The desktop app
 
 The desktop app takes a game from your dump to a title on the console and
-copies everything to the SD card. It runs on Linux (tested), on Windows in
-WSL2 (dependable), natively on Windows x64 (experimental), and on Apple silicon macOS
-(experimental).
+copies everything to the SD card. It runs on Windows x64, on Linux, and on Apple silicon macOS
+(experimental). On Windows, the Linux AppImage in WSL2 is the fallback.
 
 ## AppImage
 
@@ -18,8 +17,8 @@ and later) and FUSE. Without FUSE, start it with
 gvfs-mtp (USB copies), and zenity or kdialog for file dialogs (without one,
 paths are typed; in WSL2 a Windows path works too).
 
-On Windows it runs in WSL2 with Ubuntu. See the
-[README](../README.md#windows-wsl2-dependable) for the packages and memory settings.
+In WSL2 (the Windows fallback) it runs with Ubuntu. See the
+[README](../README.md#windows-through-wsl2-fallback) for the packages and memory settings.
 
 To run a build from source instead: after the steps in
 [building.md](building.md) (`make app` first), run `make gui`, then
