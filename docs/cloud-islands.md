@@ -37,7 +37,7 @@ To route only private Cloud Islands traffic to your own server on your LAN
    generates its own private CA and server certificate in `/certs` and outputs
    `/certs/ca.der`. Never share your `ca.key` or `server.key`.
 2. Copy `ca.der` (the public certificate only) to your Switch SD card at:
-   `sdmc:/switch/ounce2nx/cloud_ca.der`
+   `sdmc:/switch/pkp2nx/cloud_ca.der`
 3. When `cloud_ca.der` is present, PKP2NX provides it to `ssl` contexts and uses
    your console's own account ID in an unsigned local token so different consoles
    on your LAN remain distinct players on your private server.

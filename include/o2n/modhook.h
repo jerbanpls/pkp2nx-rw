@@ -79,7 +79,7 @@ typedef int (*O2nModHandler)(O2nModCtx *ctx, uint64_t addr, void *user);
 typedef struct O2nModHost {
     uint64_t main_base;  /* runtime address of the game's main */
     uint64_t main_text;  /* size of main's text */
-    const char *game_dir; /* the game's folder on the card, e.g. sdmc:/switch/ounce2nx/games/pokopia */
+    const char *game_dir; /* the game's folder on the card, e.g. sdmc:/switch/pkp2nx/games/pokopia */
     const uint8_t *main_build_id; /* 32 bytes (the module id) */
     /* Installs a hook at main+off when the word there is `word`. Returns
        false (and logs why) otherwise. */

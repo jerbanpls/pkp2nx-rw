@@ -5,7 +5,7 @@ usage: scripts/perf-summary.py LOGS_DIR --out DIR
 
 LOGS_DIR holds one folder per log pull, each with a folder per console
 (for example logs/2026-12-17-r26/v1/last.log), copied from
-sdmc:/switch/ounce2nx/games/pokopia/logs/.
+sdmc:/switch/pkp2nx/games/pokopia/logs/.
 
 Reads every */<console>/{last,prev}.log under LOGS_DIR, keeps each game
 session once (prev.log of one pull is often last.log of the one before),

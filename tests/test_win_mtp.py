@@ -28,7 +28,7 @@ def response(*rows, code=0, error=""):
 
 def storage(device=DEVICE, sid=STORAGE, *, root=False, switch=True):
     return dict(device_id=device, device_name="主机", storage_id=sid, storage_name="SD",
-                has_root=root, has_switch=switch)
+                has_root=root, has_switch=switch, root="pkp2nx" if root else "")
 
 
 def stat(exists=True, is_dir=False, size=3):
@@ -37,6 +37,8 @@ def stat(exists=True, is_dir=False, size=3):
 
 class WinMtpTests(unittest.TestCase):
     def setUp(self):
+        # Opening a card sets the folder for the process (o2n_card.use_root).
+        o2n_card.ROOT = sdftp.ROOT = ROOT
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.repo = Path(folder.name)
@@ -80,7 +82,7 @@ class WinMtpTests(unittest.TestCase):
         for result, message in [
             (response(), "no MTP device"),
             (response(storage(switch=False)), "create the switch folder"),
-            (response(storage(root=True), storage("other", root=True)), "multiple.*ounce2nx"),
+            (response(storage(root=True), storage("other", root=True)), "multiple.*pkp2nx"),
             (response(storage(), storage("other")), "multiple.*/switch"),
             (response(code=4, error="open WPD device: access denied"), "access denied"),
         ]:

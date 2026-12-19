@@ -68,4 +68,13 @@ extern std::function<void(const char *)> injection;
 #endif
 void space(size_t bytes);
 bool canUndo(const Paths &);
+// An installed update (pending) is kept: Undo ends, the next update starts a
+// new cycle and the folder rename may go ahead.
+bool canKeep(const Paths &);
+void keep(const Paths &);
+// Settings app start: allows the rename of /switch/ounce2nx to
+// /switch/pkp2nx (o2n/sdroot.h) when no update can be undone, setting the
+// recovery kit aside and installing rescueApp (empty: none) as the Rescue
+// app. Returns a note for the Updates page, empty when nothing is pending.
+string prepareMove(const Paths &, const string &rescueApp);
 } // namespace swupd

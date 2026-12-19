@@ -1,5 +1,5 @@
 // PKP2NX settings app (homebrew NRO). Lists the games under
-// sdmc:/switch/ounce2nx/games and edits each one's settings.ini. It does not
+// sdmc:/switch/pkp2nx/games and edits each one's settings.ini. It does not
 // start games: every game is its own installed title on the home screen.
 #include <borealis.hpp>
 
@@ -74,6 +74,9 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
     brls::Application::createWindow("PKP2NX");
+#ifdef PKP_SWITCH_UPDATE
+    swupd::prepareFolder();
+#endif
 #ifdef __SWITCH__
     useStandardFont();
 #endif

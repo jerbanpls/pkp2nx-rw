@@ -8,7 +8,7 @@ Everything here builds on the PC too.
 | `config.c` | INI load/save of `settings.ini` and `game.ini` (`include/o2n/config.h`) |
 | `patch.c` | Profile word patches: parse, check against the code, apply |
 | `peek.c` | `stall_dump` and probe expressions: parse and evaluate |
-| `dump.c` | Find the ExeFS/RomFS of a dump under `sdmc:/switch/ounce2nx/games` |
+| `dump.c` | Find the ExeFS/RomFS of a dump under `sdmc:/switch/pkp2nx/games` |
 | `remove.c` | What Remove deletes of a game on the SD card, the guard, the delete walk (settings app) |
 | `nso.c` | NSO0 header validation, segment decompression and hash checks |
 | `npdm.c` | META/ACI0/ACID parsing: thread info, permitted SVCs, Switch 1/2 layout |

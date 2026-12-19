@@ -4,7 +4,7 @@
 The NSP holds the PKP2NX runtime (build/pkp2nx-game.nso), an npdm and a NACP
 with the game's own title ID and name, and optionally an icon. It holds no
 game code or data. Those stay on the SD card under
-/switch/ounce2nx/games/<folder>/, uploaded with scripts/sdftp.py push-game.
+/switch/pkp2nx/games/<folder>/, uploaded with scripts/sdftp.py push-game.
 
 Everything per game comes from a game profile (docs/profile.md): a folder
 games/<folder>/ with profile.ini, patches/*.ini and the git-ignored

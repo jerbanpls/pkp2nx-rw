@@ -2110,7 +2110,7 @@ class GamesTab : public brls::Box
         if (r["reinstall"].truthy() || (chain && g["reinstall"].truthy())) {
             bool first = r["first_title"].truthy() || (chain && g["first_title"].truthy());
             s += " Install " + nsp + (first ? "" : " again") +
-                 " on the console (from /switch/ounce2nx/install).";
+                 " on the console (from /switch/pkp2nx/install; /switch/ounce2nx/install on older setups).";
         }
         if (r["icon_changed"].truthy() || (chain && g["icon_changed"].truthy())) {
             s += " Icon changed: empty the icon cache (settings app, System), then restart the "
@@ -2493,7 +2493,7 @@ class GamesTab : public brls::Box
         bool copied = copy.known && copy.game;
         c.label->setText("Copy the game to the console.");
         r.label->setText("On the console: install " + nsp +
-                         " (/switch/ounce2nx/install), start the game, wait a minute.");
+                         " (/switch/pkp2nx/install; /switch/ounce2nx/install on older setups), start the game, wait a minute.");
         f.label->setText("Fetch the modules the game saved.");
         markLine(c, copied, isNow && !copied);
         markLine(r, false, isNow && copied);

@@ -10,7 +10,8 @@ Every command works every way (scripts/o2n_card.py):
                  Linux also accepts gio URIs (mtp://..., file:///...).
   <card folder>  the SD card mounted on this computer (a card reader)
 O2N_VIA sets the way when --via is not given. Writes are confined to
-/switch/ounce2nx/; nothing else on the card is touched. Every file goes to
+/switch/pkp2nx/ (on older setups /switch/ounce2nx/, until the game renames
+it); nothing else on the card is touched. Every file goes to
 <name>.part, is checked (size and SHA-256 of sampled ranges; small files and
 --full: the whole file; over USB the size, --full reads it back into a
 temporary file in --tmp DIR) and only then replaces <name>. A file that is
@@ -126,7 +127,7 @@ Commands:
                                     (default: the system's).
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
-  rm <remote>                       delete one file under /switch/ounce2nx
+  rm <remote>                       delete one file under /switch/pkp2nx
                                     (not PKP2NX.nro or card-id)
   rm-game <profile> <part> [<part> ...] [--dry-run] [--yes]
                                     delete parts of the game on the card:
@@ -169,7 +170,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import o2n_card  # noqa: E402 (scripts/o2n_card.py)
 import o2n_profile  # noqa: E402 (scripts/o2n_profile.py)
 
-ROOT = "/switch/ounce2nx"
+# The card's PKP2NX folder: o2n_card.use_root sets it when a card opens.
+ROOT = o2n_card.ROOT
+
+
+def _use_root(root):
+    global ROOT
+    ROOT = root
+
+
+o2n_card.ROOT_USERS.append(_use_root)
 DRAWDUMP_NAME = "drawdump.txt"  # in a game's folder (include/o2n/config.h O2N_DRAWDUMP_NAME)
 REPORT_DIRS = ["/atmosphere/crash_reports", "/atmosphere/fatal_reports"]
 MODULES = ["main.npdm", "rtld", "main"] + ["subsdk%d" % i for i in range(10)] + ["sdk"]

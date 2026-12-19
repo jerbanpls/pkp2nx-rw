@@ -4,6 +4,7 @@
 #include "verification.hpp"
 extern "C" {
 #include "o2n/codec.h"
+#include "o2n/sdroot.h"
 }
 #include <array>
 #include <cerrno>
@@ -455,8 +456,29 @@ static void consoleCompatible(const Paths &p, const Release &r,
   }
 }
 
+// The folder rename (o2n/sdroot.h). Releases before this one run from
+// /switch/ounce2nx only: once the folder is /switch/pkp2nx, none of them may
+// be installed (and none can come back by Undo: the rename waits for that).
+static constexpr unsigned firstNewFolderSequence = 3;
+static bool endsWith(const string &s, const string &tail) {
+  return s.size() >= tail.size() &&
+         !s.compare(s.size() - tail.size(), tail.size(), tail);
+}
+static string moveFlag(const Paths &p) {
+  return p.root + "/" + O2N_SD_MOVE_OK;
+}
+// Any change to the installed files withdraws the permission first.
+static void withdrawMove(const Paths &p) {
+  if (exists(moveFlag(p)))
+    require(!remove(moveFlag(p).c_str()), storage);
+}
+
 static void compatible(const Paths &p, const Release &r, const Record &last) {
   require(!r.pc, "PC needed. " + r.reason);
+  require(!endsWith(p.root, "/pkp2nx") ||
+              r.sequence >= firstNewFolderSequence,
+          "This version is older than the /switch/pkp2nx folder and cannot "
+          "run from it.");
   if (!pcProvisioned(p)) {
     consoleCompatible(p, r, last);
     return;
@@ -683,6 +705,7 @@ void stage(const Paths &p, const Source &src, const Release &r) {
   progressTotal = r.runtime.size + r.app.size;
   auto tx = load(p);
   compatible(p, r, tx);
+  withdrawMove(p);
   space(r.runtime.size + 2 * r.app.size);
   bool console = !pcProvisioned(p);
   bool resume = sameRelease(tx, r);
@@ -829,6 +852,7 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
           conflict);
   bool permit = pcProvisioned(p);
   compatible(p, *offer, tx);
+  withdrawMove(p);
   verifySet(f, tx, false);
   for (int i = 0; i < 3; i++)
     require(fingerprint(f.part[i]) == tx.fresh[i], conflict);
@@ -896,6 +920,74 @@ void finish(const Paths &p, bool undo, const Release *offer) {
 bool canUndo(const Paths &p) {
   auto r = load(p);
   return r.state == "install" || r.state == "pending" || r.state == "undo";
+}
+
+bool canKeep(const Paths &p) { return load(p).state == "pending"; }
+
+void keep(const Paths &p) {
+  auto tx = load(p);
+  require(tx.state == "pending", "No installed update to keep.");
+  verifySet(Targets(p), tx, true);
+  save(p, tx, "closed");
+}
+
+// The settings app's own Rescue app, from its romfs: the one on the card
+// may predate the folder rename and would look in the old folder.
+static void installRescue(const Paths &p, const string &app) {
+  auto dest = p.rescue + "PKP2NX-Rescue.nro", part = dest + ".part";
+  auto want = fingerprint(app);
+  require(want != "-", storage);
+  if (fingerprint(dest) == want)
+    return;
+  require(!mkdir(p.rescue.c_str(), 0777) || errno == EEXIST, storage);
+  struct stat st{};
+  require(!stat(app.c_str(), &st), storage);
+  space(st.st_size);
+  {
+    auto h = openFile(part, "wb");
+    consume(app, maxFile, [&](auto b, size_t n) {
+      require(fwrite(b, 1, n, h.get()) == n, storage);
+    });
+    flush(h);
+  }
+  require(fingerprint(part) == want, storage);
+  if (exists(dest))
+    moveFile(dest, aside(p, "PKP2NX-Rescue.nro"));
+  moveFile(part, dest);
+}
+
+string prepareMove(const Paths &p, const string &rescueApp) {
+  if (!endsWith(p.root, "/ounce2nx"))
+    return "";
+  auto target = p.root.substr(0, p.root.size() - 8) + "pkp2nx";
+  struct stat st{};
+  if (!stat(target.c_str(), &st))
+    return "Folder: /switch/ounce2nx (old name). A folder /switch/pkp2nx "
+           "without games is in the way of the rename: move its files into "
+           "/switch/ounce2nx and delete it.";
+  bool settled = false;
+  try {
+    status(p); // the history is whole and matches the files
+    auto tx = load(p);
+    settled = tx.state == "closed" || tx.state == "undone" ||
+              tx.state == "failed" ||
+              (tx.state == "empty" && cycleOpen(p, tx));
+  } catch (const std::runtime_error &) {
+  }
+  if (!settled) {
+    withdrawMove(p);
+    return "Folder: /switch/ounce2nx (old name). It becomes /switch/pkp2nx "
+           "once this update is kept or undone.";
+  }
+  require(!mkdir(p.work().c_str(), 0777) || errno == EEXIST, storage);
+  // The kit restores files from before the rename; it is kept in updates/.
+  kitAside(p);
+  if (!rescueApp.empty())
+    installRescue(p, rescueApp);
+  if (!exists(moveFlag(p)))
+    writeFile(moveFlag(p), "move\n");
+  return "Folder: /switch/ounce2nx (old name). It becomes /switch/pkp2nx the "
+         "next time the game starts.";
 }
 
 string status(const Paths &p) {

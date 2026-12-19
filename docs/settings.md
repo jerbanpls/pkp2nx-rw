@@ -72,8 +72,8 @@ Scaling. No DLL or generated shaders are included.
    your own `Lossless.dll` and `--out private/lsfg-cache`.
 3. Open the exact directory printed after `cache:`. Back up any existing
    SD card cache first. Copy **the contents** (all numbered `.dksh` files
-   and `manifest.bin`) directly into `/switch/ounce2nx/lsfg/cache/`.
-   Check that `/switch/ounce2nx/lsfg/cache/manifest.bin` exists.
+   and `manifest.bin`) directly into `/switch/pkp2nx/lsfg/cache/`.
+   Check that `/switch/pkp2nx/lsfg/cache/manifest.bin` exists.
    An extra folder level or a lone `key.txt` prevents loading.
 4. In the settings app, select the game, set the frame limit to 30,
    then enable **Experimental → Frame generation** and restart the game.
@@ -103,6 +103,9 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 - **Install:** before downloading, the console copies the files it will replace into its recovery kit
   (`/switch/PKP2NX-Rescue/`). **Undo last update** puts them back; if settings itself will not open, the
   **PKP2NX Rescue** app restores from the same kit.
+- **Keep this update:** ends Undo for the installed update. On a setup that still has the old folder
+  `/switch/ounce2nx`, this lets the folder be renamed to `/switch/pkp2nx` at the next game start; the
+  page shows where that stands (`docs/usage.md`, "The folder's old name").
 - **Test builds on / off:** on, the check offers the newest test build (a pre-release, signed like a full
   release). Off, it offers the newest full release again, even when that is older than the test build you
   have; installing it replaces the test build.

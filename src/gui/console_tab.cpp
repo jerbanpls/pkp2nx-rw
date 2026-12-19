@@ -366,7 +366,7 @@ class ConsoleTab : public brls::Box
             const std::string dir = t.result["dir"].str();
             confirm("Install the LSFG cache?",
                     "Copy the validated cache to " + lsfgTarget() +
-                        " (/switch/ounce2nx/lsfg/cache/)? The current cache there is kept "
+                        " (lsfg/cache/ in /switch/pkp2nx, or /switch/ounce2nx on older setups)? The current cache there is kept "
                         "until the new one is checked. Close the game first.",
                     "Install", [dir] { startTask("lsfg-install", {"lsfg-install", dir}); },
                     false, false);
@@ -502,7 +502,7 @@ class ConsoleTab : public brls::Box
             const json::Value& games = t.result["games"];
             std::string s            = "Reached the SD card. ";
             if (!t.result["ounce2nx"].truthy()) {
-                s += "Nothing of Ounce2NX on it yet.";
+                s += "Nothing of PKP2NX on it yet.";
             } else if (games.size() == 0) {
                 s += "No games on it yet.";
             } else {
@@ -535,7 +535,7 @@ class ConsoleTab : public brls::Box
         enable(fgOpen, fg.ok && !fg.running);
         enable(fgInstall, fg.ok && !fg.running && !fgi.running && !busy && ready);
         if (fgi.running || !fgi.error.empty() || fgi.ok)
-            taskNote(fgResult, fgProblem, fgi, "Installed to /switch/ounce2nx/lsfg/cache/.");
+            taskNote(fgResult, fgProblem, fgi, "Installed to lsfg/cache/ in the PKP2NX folder.");
         else
             taskNote(fgResult, fgProblem, fg, fg.result["preview"].str());
         const Task& a = task("push-settings");

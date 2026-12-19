@@ -65,6 +65,8 @@ def release(name, sequence, build, fill, compiler):
 
 release("mini2", 43, "1111111111111111", 0x62, req["compiler"])
 release("mini3", 44, "2222222222222222", 0x63, "9"*64)
+# Older than the /switch/pkp2nx folder (update.cpp firstNewFolderSequence).
+release("mini-old", 2, "3333333333333333", 0x64, req["compiler"])
 # A console never set up by the PC: the game's files, no updates/, no kit.
 plain = card / "plain/games/pokopia"
 plain.mkdir(parents=True)

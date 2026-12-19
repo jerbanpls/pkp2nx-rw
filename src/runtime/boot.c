@@ -863,6 +863,12 @@ static void log_header(const O2nConfig *cfg, const char *game)
              attempt);
     O2N_INFO("firmware %u.%u.%u%s, game folder \"%s\"", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
              HOSVER_MICRO(hos), hosversionIsAtmosphere() ? " (Atmosphere)" : "", game);
+    if (o2n_sd_move_result() > 0)
+        O2N_INFO("moved the folder %s to %s", O2N_SD_ROOT_OLD, O2N_SD_ROOT_NEW);
+    else if (o2n_sd_move_result() < 0)
+        O2N_ERR("could not move the folder %s to %s; it stays in use", O2N_SD_ROOT_OLD,
+                 O2N_SD_ROOT_NEW);
+    O2N_INFO("PKP2NX folder %s", O2N_SD_ROOT);
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, retry_stop %u, "
              "overlay %s, video_capture %s, render %ux%u, upscaling %s, dynamic %s, "
              "dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "

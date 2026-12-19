@@ -81,6 +81,7 @@ add_library(o2n_common STATIC
     ${O2N_ROOT}/src/common/pgate.c
     ${O2N_ROOT}/src/common/upscale.c
     ${O2N_ROOT}/src/common/util.c
+    ${O2N_ROOT}/src/common/sdroot.c
     ${O2N_ROOT}/src/common/log.c
     ${O2N_ROOT}/src/common/patch.c
     ${O2N_ROOT}/src/common/peek.c
@@ -182,9 +183,13 @@ else()
     add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX.nro"
         COMMAND ${NX_NACPTOOL_EXE} --create "PKP2NX" "PKP2NX, based on Ounce2NX"
                 "${O2N_VERSION}" o2n-settings.nacp
+        # Its own Rescue app, installed with the folder rename (update.cpp
+        # prepareMove).
+        COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro"
+                "${O2N_RES}/rescue/PKP2NX-Rescue.nro"
         COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf PKP2NX.nro --icon=${O2N_ICON}
                 --nacp=o2n-settings.nacp --romfsdir=${O2N_RES}
-        DEPENDS o2n-settings "${O2N_RES_STAMP}" "${O2N_ICON}"
+        DEPENDS o2n-settings "${O2N_RES_STAMP}" "${O2N_ICON}" "${CMAKE_BINARY_DIR}/PKP2NX-Rescue.nro"
         WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
         COMMENT "Building PKP2NX.nro")
     add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro")
@@ -214,7 +219,7 @@ if(PLATFORM_SWITCH)
         "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"
         "${MONO}/optional/monocypher-ed25519.c")
     add_executable(pkp-rescue rescue_main.cpp rescue.cpp
-        "${O2N_ROOT}/src/common/codec.c" "${MONO}/monocypher.c"
+        "${O2N_ROOT}/src/common/codec.c" "${O2N_ROOT}/src/common/sdroot.c" "${MONO}/monocypher.c"
         "${MONO}/optional/monocypher-ed25519.c")
     target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include")
     target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -Wall)

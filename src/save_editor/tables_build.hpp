@@ -134,7 +134,7 @@ std::vector<uint8_t> encode_pack(const GameTables& t, const std::string& key = "
 // The key stored in a pack's bytes; empty when they are not a pack of this format.
 std::string pack_key(const std::vector<uint8_t>& pack);
 
-// The pack of one game folder (/switch/ounce2nx/games/<folder>), built from
+// The pack of one game folder (/switch/pkp2nx/games/<folder>), built from
 // the RomFS dump discovery picks there, in <game folder>/pokohex/pokohex.pack.
 // Built when missing or when its key differs; written under a temporary name
 // and renamed. Returns the pack's path; *rebuilt tells whether it was built.

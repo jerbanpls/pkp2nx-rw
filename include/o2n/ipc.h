@@ -124,7 +124,8 @@ void o2n_ipc_set_hos(uint32_t hos);
 void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size);
 /* Cloud Islands: the home server's CA (DER), kept by the caller. ssl:s
    GetCertificateBufSize / GetCertificates answer with it alone. */
-#define O2N_CLOUD_CA_PATH "sdmc:/switch/ounce2nx/cloud_ca.der"
+#include "o2n/sdroot.h"
+#define O2N_CLOUD_CA_PATH o2n_sd_cloud_ca_path()
 void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size);
 void o2n_ipc_name_handle(uint32_t handle, const char *name);
 void o2n_ipc_forget(uint32_t handle);

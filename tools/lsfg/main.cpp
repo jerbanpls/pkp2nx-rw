@@ -99,6 +99,6 @@ int main(int argc, char** argv) {
     std::printf("passes: %zu\ntotal dksh bytes: %llu\ncache: %s\n", prepared.contents.passes.size(),
                 (unsigned long long)total, cache_dir.c_str());
     std::puts("Experimental LSFG: copy manifest.bin and all .dksh files from the cache directory above "
-              "directly into /switch/ounce2nx/lsfg/cache/ on your SD card. Do not copy the enclosing folder.");
+              "directly into /switch/pkp2nx/lsfg/cache/ on your SD card. Do not copy the enclosing folder.");
     return 0;
 }

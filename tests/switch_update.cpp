@@ -3,6 +3,9 @@
 // Native exercise of the same parser and installation code as the console.
 // Run via scripts/test-switch-update.sh. All writes go to a fresh ignored tree.
 #include "update.hpp"
+extern "C" {
+#include "o2n/sdroot.h"
+}
 #include <algorithm>
 #include <cassert>
 #include <filesystem>
@@ -176,6 +179,106 @@ static void rescueTests(const Paths &p, bool absent) {
 }
 // A console the PC never set up: it makes its own kit for each update and
 // can update again and again (update.cpp consoleCompatible).
+static string hashOf(const string &path);
+// The rename of /switch/ounce2nx to /switch/pkp2nx (o2n/sdroot.h, update.cpp
+// prepareMove): allowed only when nothing can be undone, withdrawn by any
+// new update, and no release from before it installs afterwards.
+template <class Fresh, class Installed>
+static void folderTests(const string &dir, Fresh fresh, Installed installed,
+                        const Source &src) {
+  fs::create_directories(dir + "/move/switch");
+  auto m = fresh("move/switch/ounce2nx");
+  const string target = dir + "/move/switch/pkp2nx", flag = m.root + "/updates/move-ok";
+  // The choice of folder; a stray new folder without games/ does not count.
+  assert(string(o2n_sd_pick(target.c_str(), m.root.c_str())) == m.root);
+  fs::create_directories(target + "/updates");
+  assert(string(o2n_sd_pick(target.c_str(), m.root.c_str())) == m.root);
+  assert(prepareMove(m, "").find("in the way") != string::npos && !fs::exists(flag));
+  fs::create_directories(target + "/games");
+  assert(string(o2n_sd_pick(target.c_str(), m.root.c_str())) == target);
+  fs::remove_all(target);
+  assert(o2n_sd_move_dirs(target.c_str(), m.root.c_str()) == 0); // no permission
+  // A card with no history may move at once.
+  assert(prepareMove(m, "").find("next time") != string::npos && fs::exists(flag));
+  // Installing withdraws it; while Undo is possible it is not given.
+  sample = dir + "/mini";
+  auto r = check(m, src);
+  stage(m, src, r);
+  assert(!fs::exists(flag));
+  finish(m, false, &r);
+  assert(installed(m, r) && canKeep(m));
+  assert(prepareMove(m, "").find("kept or undone") != string::npos && !fs::exists(flag));
+  put(flag, "move\n"); // a stale permission is taken back too
+  prepareMove(m, "");
+  assert(!fs::exists(flag));
+  // Kept: Undo ends, the kit and the old Rescue app are set aside, the
+  // settings app's own Rescue app is installed.
+  keep(m);
+  assert(!canUndo(m) && !canKeep(m) && status(m) == "No update in progress.");
+  rejected([&] { keep(m); });
+  auto app = dir + "/move/rescue-app.nro";
+  put(app, "new rescue");
+  put(m.rescue + "PKP2NX-Rescue.nro", "old rescue");
+  assert(fs::exists(m.rescue + "inventory"));
+  assert(prepareMove(m, app).find("next time") != string::npos && fs::exists(flag));
+  assert(readFile(m.rescue + "PKP2NX-Rescue.nro", 64) == "new rescue");
+  assert(!fs::exists(m.rescue + "inventory") && !fs::exists(m.rescue + "original-0.bin"));
+  bool oldKept = false, kitKept = false;
+  for (auto &e : fs::directory_iterator(m.work())) {
+    auto name = e.path().filename().string();
+    oldKept |= name.find("PKP2NX-Rescue.nro") != string::npos &&
+               readFile(e.path().string(), 64) == "old rescue";
+    kitKept |= name.find("-inventory") != string::npos;
+  }
+  assert(oldKept && kitKept);
+  // Twice is harmless.
+  prepareMove(m, app);
+  assert(fs::exists(flag) && readFile(m.rescue + "PKP2NX-Rescue.nro", 64) == "new rescue");
+  // The game's start renames the folder, once.
+  assert(o2n_sd_move_dirs(target.c_str(), m.root.c_str()) == 1);
+  assert(!fs::exists(m.root) && !fs::exists(target + "/updates/move-ok"));
+  assert(string(o2n_sd_pick(target.c_str(), m.root.c_str())) == target);
+  assert(o2n_sd_move_dirs(target.c_str(), m.root.c_str()) == 0);
+  Paths n{target, m.exefs, 1, m.rescue};
+  assert(status(n) == "No update in progress." && prepareMove(n, app).empty());
+  // From the new folder: older releases are refused, newer ones install and
+  // undo as before.
+  sample = dir + "/mini-old";
+  try {
+    check(n, src);
+    assert(false);
+  } catch (const std::runtime_error &e) {
+    assert(string(e.what()).find("/switch/pkp2nx") != string::npos);
+  }
+  sample = dir + "/mini2";
+  auto r2 = check(n, src);
+  stage(n, src, r2);
+  finish(n, false, &r2);
+  assert(installed(n, r2));
+  finish(n, true);
+  assert(installed(n, r));
+  // The same old release still installs from the old folder (control).
+  fs::create_directories(dir + "/stay/switch");
+  auto o = fresh("stay/switch/ounce2nx");
+  sample = dir + "/mini-old";
+  auto old = check(o, src);
+  stage(o, src, old);
+  finish(o, false, &old);
+  assert(installed(o, old));
+  // A rename that fails leaves the old folder in use and is not retried.
+  fs::create_directories(dir + "/busy/switch/ounce2nx/updates");
+  put(dir + "/busy/switch/ounce2nx/updates/move-ok", "move\n");
+  fs::create_directories(dir + "/busy/switch/pkp2nx");
+  assert(o2n_sd_move_dirs((dir + "/busy/switch/pkp2nx").c_str(),
+                          (dir + "/busy/switch/ounce2nx").c_str()) == 0);
+  fs::remove(dir + "/busy/switch/pkp2nx");
+  fs::create_directories(dir + "/busy/x");
+  assert(o2n_sd_move_dirs((dir + "/busy/x/missing/pkp2nx").c_str(),
+                          (dir + "/busy/switch/ounce2nx").c_str()) == -1);
+  assert(fs::exists(dir + "/busy/switch/ounce2nx") &&
+         !fs::exists(dir + "/busy/switch/ounce2nx/updates/move-ok"));
+  std::cout << "FOLDER_MOVE_PASS" << std::endl;
+}
 static string hashOf(const string &path) {
   return digest(readFile(path, 16777216));
 }
@@ -355,6 +458,7 @@ static void consoleTests(const string &dir) {
   cuts(k, rk, false);
   finish(k, false, &rk);
   cuts(k, rk, true);
+  folderTests(dir, fresh, installed, src);
   std::cout << "CONSOLE_UPDATE_PASS" << std::endl;
 }
 

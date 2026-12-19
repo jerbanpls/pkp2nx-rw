@@ -12,7 +12,14 @@ name are not part of PKP2NX.
 - **One settings app.** Consoles set up before the PKP2NX rename still had a second, outdated copy
   called `Ounce2NX.nro` in the Homebrew Menu. An update from the settings app now backs it up and
   removes it (Undo and PKP2NX Rescue put it back), and the desktop app's **Copy settings app** moves it
-  to `/switch/ounce2nx/updates/retired/`. Only `PKP2NX.nro` is installed or updated.
+  to `updates/retired/` in the PKP2NX folder. Only `PKP2NX.nro` is installed or updated.
+- **The folder is now `/switch/pkp2nx`.** Setups made before this version keep `/switch/ounce2nx`
+  until PKP2NX renames it by itself, with every file in it: the settings app allows the rename once no
+  update can be undone (new **Keep this update** button), and the game renames the folder at its next
+  start. The old recovery kit and the old PKP2NX Rescue are kept in `updates/`; the settings app installs
+  its own Rescue, which knows the new folder. The desktop app and `sdftp.py` use whichever folder the card
+  has and never rename it. After the rename, releases from before this one are refused by the in-app
+  updater. Details: `docs/usage.md`, "The folder's old name".
 
 ## PKP1.2-pre2
 

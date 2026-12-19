@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-/* The Ounce2NX folder: sdmc:/switch/ounce2nx on the console; $O2N_SD_ROOT
+/* The PKP2NX folder: o2n_sd_root() (o2n/sdroot.h) on the console; $O2N_SD_ROOT
    on the desktop. */
 const char *o2n_ui_root(void);
 

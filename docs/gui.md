@@ -96,7 +96,7 @@ To run a build from source instead: after the steps in
   - **Experimental**: **Shown** (default) or **Hidden**: games whose
     profile is still being made.
 
-After copying, install `sdmc:/switch/ounce2nx/install/<Name>.nsp` with an
+After copying, install `sdmc:/switch/pkp2nx/install/<Name>.nsp` with an
 NSP installer. A title with a new icon or name may keep the old one on the
 home screen until the icon cache is emptied (the settings app, **System**).
 

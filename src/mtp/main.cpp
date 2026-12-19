@@ -386,11 +386,18 @@ public:
             }
             auto store = storage(value.value.pwszVal);
             auto sw = child(store, L"switch");
-            auto root = sw && sw->dir ? child(*sw, L"ounce2nx") : std::nullopt;
+            // The PKP2NX folder, or its name before PKP1.2-pre3.
+            auto root = sw && sw->dir ? child(*sw, L"pkp2nx") : std::nullopt;
+            const wchar_t* rootName = L"pkp2nx";
+            if (!(root && root->dir) && sw && sw->dir) {
+                root = child(*sw, L"ounce2nx");
+                rootName = L"ounce2nx";
+            }
             rows.push_back("{\"device_id\":" + json(id) + ",\"device_name\":" + json(friendly) +
                            ",\"storage_id\":" + json(store.id) + ",\"storage_name\":" +
                            json(store.name) + ",\"has_switch\":" + boolean(sw && sw->dir) +
-                           ",\"has_root\":" + boolean(root && root->dir) + "}");
+                           ",\"has_root\":" + boolean(root && root->dir) + ",\"root\":" +
+                           json(root && root->dir ? std::wstring_view(rootName) : std::wstring_view()) + "}");
         }
     }
 

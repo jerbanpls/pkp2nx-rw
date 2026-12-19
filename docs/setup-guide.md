@@ -92,7 +92,7 @@ and can cause boot crashes if they are outdated.
      uses FTP or an SD Card Folder), or **SD Card Folder**.
    - Click **Test connection** to confirm your PC sees the Switch.
    - Click **Upload settings app** so `PKP2NX` (`PKP2NX.nro`) is placed at
-     `/switch/ounce2nx/PKP2NX.nro` on your SD card.
+     `/switch/pkp2nx/PKP2NX.nro` on your SD card.
 4. **Open the `Games` tab (top bar):**
    - Click your game (for example, **Pokopia**).
    - **Step 1 — Game dump:** Choose your `.nup` file (**Extract a NUP…**) or
@@ -110,7 +110,7 @@ and can cause boot crashes if they are outdated.
 ## Part 3: Install & Play on Your Switch
 
 1. On your Switch, open your NSP installer (such as **DBI** -> *Browse SD Card*).
-2. Go to `/switch/ounce2nx/install/` and install `<GameName>.nsp`.
+2. Go to `/switch/pkp2nx/install/` and install `<GameName>.nsp`.
 3. Return to the HOME menu and launch the game like any normal Switch title.
 4. **To adjust resolution, FPS limit, or event clocks:** Open **Homebrew Menu**
    (`hbmenu`) -> launch **PKP2NX**. Use `L` and `R` bumpers to switch between
@@ -125,7 +125,7 @@ and can cause boot crashes if they are outdated.
   server is needed. (Tested this way only; local wireless without `ldn_mitm`
   is untested.)
 - **Private Cloud Islands:** Run `pkp2nx-cloud-server` on Docker or Unraid on
-  your home network, copy `/certs/ca.der` to `sdmc:/switch/ounce2nx/cloud_ca.der`,
+  your home network, copy `/certs/ca.der` to `sdmc:/switch/pkp2nx/cloud_ca.der`,
   and add the explicit NPLN lines **above** `127.0.0.1 *nintendo*` in
   `/atmosphere/hosts/emummc.txt`. Full instructions: [cloud-islands.md](cloud-islands.md).
 
@@ -141,7 +141,7 @@ and can cause boot crashes if they are outdated.
   `.kip` modules or mismatched `fusee.bin` / `hoc.kip` files so every CFW
   component comes from the same Atmosphère release.
 - **Error `2123-0011` in Cloud Islands:** Make sure `cloud_ca.der` is at
-  `sdmc:/switch/ounce2nx/cloud_ca.der` and your NPLN host lines in
+  `sdmc:/switch/pkp2nx/cloud_ca.der` and your NPLN host lines in
   `/atmosphere/hosts/emummc.txt` sit **above** `127.0.0.1 *nintendo*`.
 - **Something crashes or won't connect:** Open **PKP2NX** in Homebrew Menu ->
   set **Log detail** to **Normal** -> trigger the issue -> use **Console -> Fetch logs**

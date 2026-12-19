@@ -302,7 +302,7 @@ def prepare(address, state):
     openssl(tls, "x509", "-in", "ca.pem", "-outform", "DER", "-out", str(client / "logs-ca.der"))
     (client / "logs.ini").write_text("log_url=https://%s:%d/\nlog_token=%s\n" % (address, PORT, token))
     (state / "inbox").mkdir()
-    print("Ready. Copy %s to the console (/switch/ounce2nx/updates/) and the PC "
+    print("Ready. Copy %s to the console (updates/ in /switch/pkp2nx, or /switch/ounce2nx on setups not yet renamed) and the PC "
           "(private/logs-send/)." % client)
 
 

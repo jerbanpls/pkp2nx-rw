@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -514,9 +515,12 @@ extern "C" bool o2n_lsfg_setup(DkDevice dev, uint32_t w, uint32_t h)
     o2n_lsfg_cache_key(O2N_LSFG_DIR, g.cache_key, sizeof(g.cache_key));
     lsfg::ErrorCode e = lsfg::cache::read(O2N_LSFG_DIR, g.cache);
     if (!lsfg::succeeded(e)) {
-        return fail("cannot load shaders at " O2N_LSFG_DIR
-                    " (copy manifest.bin and the .dksh files directly into cache, without a subfolder)",
-                    e);
+        char what[384];
+        snprintf(what, sizeof(what),
+                 "cannot load shaders at %s (copy manifest.bin and the .dksh files directly into "
+                 "cache, without a subfolder)",
+                 O2N_LSFG_DIR);
+        return fail(what, e);
     }
     e = graph::build(g.config, g.cache.graph);
     if (!lsfg::succeeded(e)) {

@@ -9,11 +9,11 @@ your card.
 
 ## Where it comes from
 
-- The game folder: `/switch/ounce2nx/games/<folder>/`. The RomFS is the one
+- The game folder: `/switch/pkp2nx/games/<folder>/`. The RomFS is the one
   dump discovery picks (`updates/<version>/romfs`, then `base/romfs`, then
   `romfs`), loose or packed (`romfs.o2n-pack`).
 - Read: `LI_C0_R.IDX` and `LD_C0_R.BIN` (the game's LINKDATA archive).
-- Written: `/switch/ounce2nx/games/<folder>/pokohex/pokohex.pack`, under a
+- Written: `/switch/pkp2nx/games/<folder>/pokohex/pokohex.pack`, under a
   temporary name first, then renamed.
 
 It is built again when the archive's index, its data size, the language or

@@ -98,6 +98,8 @@ int main(int argc, char **argv)
     (void)argv;
     svcGetThreadId(&g_o2n_launcher_tid, CUR_THREAD_HANDLE);
     o2n_loader_launcher_image(&g_o2n_self_start, &g_o2n_self_end);
+    /* Before anything of the folder is open (o2n/sdroot.h). */
+    o2n_sd_move();
     mkdir(O2N_SD_ROOT, 0777);
     mkdir(O2N_GAMES_DIR, 0777);
     mkdir(O2N_LOG_DIR, 0777);

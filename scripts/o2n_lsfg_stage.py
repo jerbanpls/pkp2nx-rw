@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 import subprocess
 
-DEFAULT_TARGET = "/switch/ounce2nx/lsfg/cache"
+# The engine passes the card's own folder (o2n_card.use_root).
+DEFAULT_TARGET = "/switch/pkp2nx/lsfg/cache"
 MAX_CACHE_BYTES = 256 << 20
 
 

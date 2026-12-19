@@ -69,7 +69,7 @@ class LsfgStageTests(unittest.TestCase):
             card = o2n_card.LocalCard(str(card_root))
             self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "not_installed")
 
-            nested = card_root / "switch/ounce2nx/lsfg/cache/deadbeef"
+            nested = card_root / "switch/pkp2nx/lsfg/cache/deadbeef"
             nested.mkdir(parents=True)
             (nested / "manifest.bin").write_bytes(b"old")
             self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "invalid_cache")
@@ -78,14 +78,14 @@ class LsfgStageTests(unittest.TestCase):
             res = stage.stage_lsfg_cache(card, local)
             self.assertEqual(res["files"], 4)
             self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "ready")
-            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.staging").exists())
-            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.prev").exists())
-            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.journal").exists())
+            self.assertFalse((card_root / "switch/pkp2nx/lsfg/cache.staging").exists())
+            self.assertFalse((card_root / "switch/pkp2nx/lsfg/cache.prev").exists())
+            self.assertFalse((card_root / "switch/pkp2nx/lsfg/cache.journal").exists())
 
     def test_corruption_aborts_before_replacing_old_cache(self):
         with tempfile.TemporaryDirectory() as td:
             card_root = Path(td) / "sd"
-            old = make_valid_cache(card_root / "switch/ounce2nx/lsfg/cache", modules=2)
+            old = make_valid_cache(card_root / "switch/pkp2nx/lsfg/cache", modules=2)
             local = make_valid_cache(Path(td) / "local", modules=3)
             bad_card = CorruptReadCard(card_root, "01.dksh")
             with self.assertRaises(stage.StageError):
@@ -96,7 +96,7 @@ class LsfgStageTests(unittest.TestCase):
     def test_promotion_failure_restores_previous_cache(self):
         with tempfile.TemporaryDirectory() as td:
             card_root = Path(td) / "sd"
-            old = make_valid_cache(card_root / "switch/ounce2nx/lsfg/cache", modules=2)
+            old = make_valid_cache(card_root / "switch/pkp2nx/lsfg/cache", modules=2)
             (old / "00.dksh").write_bytes(b"OLD_DATA")
             local = make_valid_cache(Path(td) / "local", modules=3)
             fail_card = FailPromoteCard(card_root)
@@ -107,7 +107,7 @@ class LsfgStageTests(unittest.TestCase):
 
     def _interrupted(self, td, card_cls):
         card_root = Path(td) / "sd"
-        old = make_valid_cache(card_root / "switch/ounce2nx/lsfg/cache", modules=2)
+        old = make_valid_cache(card_root / "switch/pkp2nx/lsfg/cache", modules=2)
         (old / "00.dksh").write_bytes(b"OLD_DATA")
         local = make_valid_cache(Path(td) / "local", modules=3)
         with self.assertRaises(Killed):
@@ -119,7 +119,7 @@ class LsfgStageTests(unittest.TestCase):
     def test_recover_restores_previous_after_interrupt(self):
         with tempfile.TemporaryDirectory() as td:
             card_root, card, _ = self._interrupted(td, DieAfterOldMovedCard)
-            lsfg = card_root / "switch/ounce2nx/lsfg"
+            lsfg = card_root / "switch/pkp2nx/lsfg"
             self.assertFalse((lsfg / "cache").exists())  # the state the user would be left in
             self.assertEqual(stage.recover_interrupted(card), "restored the previous cache")
             self.assertEqual((lsfg / "cache/00.dksh").read_bytes(), b"OLD_DATA")
@@ -131,7 +131,7 @@ class LsfgStageTests(unittest.TestCase):
     def test_recover_keeps_complete_new_cache(self):
         with tempfile.TemporaryDirectory() as td:
             card_root, card, _ = self._interrupted(td, DieAfterNewPromotedCard)
-            lsfg = card_root / "switch/ounce2nx/lsfg"
+            lsfg = card_root / "switch/pkp2nx/lsfg"
             self.assertEqual(stage.recover_interrupted(card), "kept the new cache")
             self.assertTrue((lsfg / "cache/02.dksh").is_file())
             self.assertNotEqual((lsfg / "cache/00.dksh").read_bytes(), b"OLD_DATA")
@@ -141,7 +141,7 @@ class LsfgStageTests(unittest.TestCase):
     def test_recover_restores_previous_when_new_is_incomplete(self):
         with tempfile.TemporaryDirectory() as td:
             card_root, card, _ = self._interrupted(td, DieAfterNewPromotedCard)
-            lsfg = card_root / "switch/ounce2nx/lsfg"
+            lsfg = card_root / "switch/pkp2nx/lsfg"
             (lsfg / "cache/01.dksh").unlink()  # a gap: not a complete set
             self.assertEqual(stage.recover_interrupted(card), "restored the previous cache")
             self.assertEqual((lsfg / "cache/00.dksh").read_bytes(), b"OLD_DATA")
@@ -153,7 +153,7 @@ class LsfgStageTests(unittest.TestCase):
             self.assertEqual(res["repaired"], "restored the previous cache")
             self.assertEqual(res["files"], 4)
             self.assertEqual(stage.inspect_lsfg_cache(card)["status"], "ready")
-            self.assertFalse((card_root / "switch/ounce2nx/lsfg/cache.prev").exists())
+            self.assertFalse((card_root / "switch/pkp2nx/lsfg/cache.prev").exists())
 
 
 if __name__ == "__main__":

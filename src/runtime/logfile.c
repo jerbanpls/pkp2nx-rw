@@ -11,10 +11,13 @@
 #include "o2n/lsfg_status.h"
 
 /* Room left in an O2N_PATH_MAX path for a file name after it. */
-static char g_log_dir[O2N_PATH_MAX - 64] = O2N_LOG_DIR;
+static char g_log_dir[O2N_PATH_MAX - 64];
 
 const char *o2n_log_dir(void)
 {
+    /* The shared folder until o2n_log_set_dir: worked out at run time. */
+    if (!g_log_dir[0])
+        snprintf(g_log_dir, sizeof(g_log_dir), "%s", O2N_LOG_DIR);
     return g_log_dir;
 }
 
@@ -55,16 +58,16 @@ bool o2n_logfile_open(const char *path)
 {
     o2n_logfile_close();
     char prev[O2N_PATH_MAX];
-    snprintf(prev, sizeof(prev), "%s/prev.log", g_log_dir);
+    snprintf(prev, sizeof(prev), "%s/prev.log", o2n_log_dir());
     remove(prev);
     rename(path, prev);
     /* The diagnostic dumps of an earlier run (nvn_dk.c), so a pull holds
        only this run's. */
     for (int i = 1; i <= 16; i++) {
         char old[O2N_PATH_MAX];
-        snprintf(old, sizeof(old), "%s/screen-%d.bmp", g_log_dir, i);
+        snprintf(old, sizeof(old), "%s/screen-%d.bmp", o2n_log_dir(), i);
         remove(old);
-        snprintf(old, sizeof(old), "%s/rb-%d.bin", g_log_dir, i);
+        snprintf(old, sizeof(old), "%s/rb-%d.bin", o2n_log_dir(), i);
         remove(old);
     }
     g_file = fopen(path, "w");
@@ -134,7 +137,7 @@ void o2n_summary_ids(const char **build, const char **attempt)
 void o2n_summary_write(const char *text)
 {
     char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/last-summary.txt", g_log_dir);
+    snprintf(path, sizeof(path), "%s/last-summary.txt", o2n_log_dir());
     FILE *f = fopen(path, "w");
     if (!f) {
         return;
@@ -150,7 +153,7 @@ void o2n_summary_write(const char *text)
 bool o2n_summary_read(char *out, size_t outsz)
 {
     char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/last-summary.txt", g_log_dir);
+    snprintf(path, sizeof(path), "%s/last-summary.txt", o2n_log_dir());
     FILE *f = fopen(path, "r");
     if (!f) {
         return false;

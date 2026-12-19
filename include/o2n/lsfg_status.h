@@ -18,7 +18,8 @@ extern "C" {
 /* The run line last-summary.txt ends with (src/runtime/logfile.c). */
 #define O2N_RUN_ID_FMT "Build %s attempt %s\n"
 /* Where the prepared cache is installed (o2n/lsfg.h O2N_LSFG_DIR). */
-#define O2N_LSFG_CACHE_DIR "sdmc:/switch/ounce2nx/lsfg/cache"
+#include "o2n/sdroot.h"
+#define O2N_LSFG_CACHE_DIR o2n_sd_lsfg_cache_dir()
 
 typedef enum o2n_lsfg_state {
     O2N_LSFG_STATE_OFF = 0,

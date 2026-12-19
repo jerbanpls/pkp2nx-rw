@@ -1,5 +1,5 @@
 # Example game settings. The settings app writes this file itself as
-#   sdmc:/switch/ounce2nx/games/<folder>/settings.ini
+#   sdmc:/switch/pkp2nx/games/<folder>/settings.ini
 # Unknown keys and invalid values are ignored (the default is used).
 # The comment above each key says what it does (docs/usage.md lists the main ones).
 

@@ -2572,7 +2572,7 @@ def write_copied(folder, now, parts, extra=None):
     save_copied(folder, done, read_copied_doc(folder).get("card"))
 
 
-# switch/ounce2nx/card-id on the SD card: which card the copy record is for.
+# switch/pkp2nx/card-id on the SD card: which card the copy record is for.
 CARD_ID_NAME = "card-id"
 
 
@@ -3178,11 +3178,11 @@ def with_card(via, fn):
 
 def cmd_card(args, via):
     def fn(sd, card):
-        root = sd.ROOT if hasattr(sd, "ROOT") else "/switch/ounce2nx"
+        root = sd.ROOT  # the card's folder (o2n_card.use_root)
         games = sorted(n for n in card.list(root + "/games")) if card.exists(root) else []
         names = [posixpath_base(g) for g in games]
         dropped = reconcile_copied(sd, card, names) if card.exists(root) else {}
-        return {"reachable": True, "ounce2nx": card.exists(root), "games": names,
+        return {"reachable": True, "ounce2nx": card.exists(root), "root": root, "games": names,
                 "dropped": dropped}
     return with_card(via, fn)
 
@@ -3645,7 +3645,7 @@ def cmd_lsfg_preview(args):
         raise Failure("lsfg_cache", "Incomplete, corrupt or incompatible cache.",
                       "Prepare a new 720p performance cache with the current tool.")
     count, size = map(int, result.groups())
-    target = "/switch/ounce2nx/lsfg/cache/"
+    target = "/switch/pkp2nx/lsfg/cache/"
     return {"files": count, "bytes": size, "target": target, "dir": str(cache),
             "preview": f"720p 2x | {count} files | {size:,} bytes | {target}"}
 
@@ -3660,7 +3660,8 @@ def cmd_lsfg_install(args, via):
     stager = script("o2n_lsfg_stage", "o2n_lsfg_stage.py")
     sd, card = open_card(via)
     try:
-        return stager.stage_lsfg_cache(card, cache, verify_bin=verify if verify.is_file() else None)
+        return stager.stage_lsfg_cache(card, cache, target_dir=sd.ROOT + "/lsfg/cache",
+                                       verify_bin=verify if verify.is_file() else None)
     except stager.StageError as e:
         raise Failure("lsfg_install", str(e), "Check free space and target connection, then retry.") from None
     finally:
@@ -3672,7 +3673,7 @@ def cmd_lsfg_status(args, via):
     stager = script("o2n_lsfg_stage", "o2n_lsfg_stage.py")
     sd, card = open_card(via)
     try:
-        return stager.inspect_lsfg_cache(card)
+        return stager.inspect_lsfg_cache(card, sd.ROOT + "/lsfg/cache")
     finally:
         card.close()
 

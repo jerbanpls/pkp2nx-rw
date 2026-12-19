@@ -125,7 +125,7 @@ not photos of a console.
 4. In **Games**, open your game and follow its steps: choose the dump,
    build the title, build the shader pack and the movie pack, copy
    everything to the console.
-5. On the Switch, install `/switch/ounce2nx/install/<Name>.nsp` with your
+5. On the Switch, install `/switch/pkp2nx/install/<Name>.nsp` with your
    NSP installer. Then start the game from the home screen.
 
 You can change each game's settings in the **PKP2NX** app in the homebrew

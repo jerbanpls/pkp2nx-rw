@@ -1,7 +1,7 @@
 #pragma once
 
 /*
- * Per-game files under sdmc:/switch/ounce2nx/games/<folder>/:
+ * Per-game files under sdmc:/switch/pkp2nx/games/<folder>/:
  *   game.ini      which installed title boots this folder (written by
  *                 scripts/sdftp.py push-game from the game profile)
  *   settings.ini  the game's settings (edited with the settings app)
@@ -38,11 +38,13 @@
 #define O2N_OPTION_NOTE_MAX 96
 #define O2N_ROMFS_HIDE_LEN 160
 
-#define O2N_SD_ROOT "sdmc:/switch/ounce2nx"
-#define O2N_GAMES_DIR O2N_SD_ROOT "/games"
+#include "o2n/sdroot.h"
+/* The PKP2NX folder, worked out at run time (o2n/sdroot.h): not literals. */
+#define O2N_SD_ROOT o2n_sd_root()
+#define O2N_GAMES_DIR o2n_sd_games_dir()
 /* Shared logs: a title that did not find its folder, and titles built
    before each game had its own (O2N_GAME_LOG_DIR). */
-#define O2N_LOG_DIR O2N_SD_ROOT "/logs"
+#define O2N_LOG_DIR o2n_sd_log_dir()
 /* In a game's folder: its logs and captures (o2n_log_dir). */
 #define O2N_GAME_LOG_DIR "logs"
 /* In a game's folder: starts the draw dump when present ("after M frames
@@ -53,10 +55,10 @@
    scripts/sdftp.py pull-modules). */
 #define O2N_MODULE_DIR "modules"
 /* Compute shader tests run by the NVN self-test when present (nvn_cstest.c). */
-#define O2N_CSTEST_DIR O2N_SD_ROOT "/cstest"
+#define O2N_CSTEST_DIR o2n_sd_cstest_dir()
 /* The draw dump request of titles built before O2N_DRAWDUMP_NAME, still
    read when the game's folder has none. */
-#define O2N_DRAWDUMP_FILE O2N_SD_ROOT "/drawdump.txt"
+#define O2N_DRAWDUMP_FILE o2n_sd_drawdump_file()
 #define O2N_SETTINGS_NAME "settings.ini"
 #define O2N_GAME_INFO_NAME "game.ini"
 /* In a game's folder: the shaders earlier boots loaded (nvn_dk.c). */

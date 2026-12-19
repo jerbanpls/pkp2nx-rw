@@ -45,6 +45,7 @@ Source server;
 bool installing = false, sending = false;
 bool offerTesting = false; // the feed of the last check
 string reportId;
+string folderNote; // prepareFolder
 bool exitInstall = false, exitUndo = false;
 brls::Box *progressBox = nullptr;
 brls::Box *progressFill = nullptr;
@@ -191,6 +192,14 @@ void init(const char *arg) {
   paths.active = (base == "ounce2nx.nro") ? 2 : 1;
 }
 
+void prepareFolder() {
+  try {
+    folderNote = prepareMove(paths, "romfs:/rescue/PKP2NX-Rescue.nro");
+  } catch (const std::exception &e) {
+    folderNote = string("Folder rename not ready: ") + e.what();
+  }
+}
+
 brls::Box *controls() {
   auto box = card();
   auto state = note(config().enabled ? "Enabled. Checks are manual."
@@ -274,6 +283,35 @@ brls::Box *controls() {
     st->setMarginTop(10);
     box->addView(st);
   }
+  if (!folderNote.empty()) {
+    auto fn = note(folderNote, 16);
+    fn->setMarginTop(10);
+    box->addView(fn);
+  }
+  addBtn("Keep this update", ButtonKind::Plain, [] {
+    if (busy())
+      return;
+    bool pending = false;
+    try {
+      pending = canKeep(paths);
+    } catch (const std::exception &) {
+    }
+    if (!pending) {
+      alert("Keep", "No installed update to keep.");
+      return;
+    }
+    confirm("Keep the installed update? Undo and PKP2NX Rescue will no longer "
+            "go back to the version before it.",
+            "Keep", [] {
+              try {
+                keep(paths);
+                prepareFolder();
+                alert("Keep", folderNote.empty() ? "Update kept." : "Update kept. " + folderNote);
+              } catch (const std::exception &e) {
+                alert("Keep", e.what());
+              }
+            });
+  });
   addBtn("Undo last update", ButtonKind::Danger, [] {
     if (busy())
       return;

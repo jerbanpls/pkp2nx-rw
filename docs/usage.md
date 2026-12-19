@@ -34,7 +34,7 @@ python3 -I scripts/sdftp.py push-game games/<folder>
 python3 -I scripts/sdftp.py push-romfs games/<folder>
 ```
 
-Install `sdmc:/switch/ounce2nx/install/<Name>.nsp` with your NSP installer.
+Install `sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
 Without a shader pack the game runs but draws nothing.
 
 ### A dump in a NUP file
@@ -128,7 +128,7 @@ run `sdftp.py push-movies games/<folder>`.
 
 ## Copying to the console
 
-`scripts/sdftp.py` writes only under `sdmc:/switch/ounce2nx/`. It uses FTP
+`scripts/sdftp.py` writes only under `sdmc:/switch/pkp2nx/`. It uses FTP
 by default (`O2N_FTP_HOST` in `.env`). Put `--via usb` before the command for
 the console's USB file transfer app (needs `gio` and gvfs-mtp), or
 `--via <folder>` for a card reader. A copy that stopped can be run again.
@@ -144,11 +144,30 @@ the console's USB file transfer app (needs `gio` and gvfs-mtp), or
 | `push-settings` | the settings app |
 | `pull-modules <profile>` | the modules the runtime saved |
 | `pull-logs [dir] [--game <profile>]` | the logs, into `private/logs/` by default |
-| `ls [path]`, `rm <path>` | list or delete under `sdmc:/switch/ounce2nx/` |
+| `ls [path]`, `rm <path>` | list or delete under `sdmc:/switch/pkp2nx/` |
 | `rm-game <profile> <part> ... [--yes]` | delete parts of a game on the card, or `all` (lists only without `--yes`) |
 
 After a new title (`push-nsp`), install it again. Settings and save data
 stay as long as the title ID stays the same.
+
+### The folder's old name
+
+Setups made before PKP1.2-pre3 have the folder `sdmc:/switch/ounce2nx/`.
+PKP2NX renames it to `sdmc:/switch/pkp2nx/` by itself, keeping every file:
+
+1. Once no update can be undone (after **Keep this update**, or on a console
+   that never updated in the app), the settings app allows the rename. The
+   **Updates** page says so. It also sets the old recovery kit aside in
+   `updates/` and installs its own copy of PKP2NX Rescue (the old one is kept
+   in `updates/` too).
+2. The next time the game starts, it renames the folder before it opens
+   anything in it. The game's log says `moved the folder`.
+
+Until then everything keeps using the old folder, and the desktop app and
+`sdftp.py` write there. Do not make `sdmc:/switch/pkp2nx/` by hand on such a
+setup: a new folder without `games/` is ignored and stops the rename. After
+the rename, test builds from before PKP1.2-pre3 are refused, because they
+only know the old folder.
 
 ## Copying by hand
 
@@ -171,13 +190,13 @@ game's `profile.ini`; `<version>` is the dump's update number, such as
 
 | On the PC | On the SD card |
 |---|---|
-| `build/PKP2NX.nro` | `/switch/ounce2nx/PKP2NX.nro` |
-| `build/games/<Name>.nsp` | `/switch/ounce2nx/install/<Name>.nsp` |
-| `build/game.ini` (written above) | `/switch/ounce2nx/games/<folder>/game.ini` |
-| from `<dump>/updates/<version>/exefs/`: `main`, `main.npdm`, `rtld`, `sdk` and `subsdk0` to `subsdk9` (those there) | `/switch/ounce2nx/games/<folder>/updates/<version>/exefs/` |
-| everything in `<dump>/updates/<version>/romfs/` | `/switch/ounce2nx/games/<folder>/updates/<version>/romfs/` |
-| `shaders.pack` and its parts `shaders.1.pack`, `shaders.2.pack`, ... | `/switch/ounce2nx/games/<folder>/` |
-| `movies.pack` (if you made one) | `/switch/ounce2nx/games/<folder>/movies.pack` |
+| `build/PKP2NX.nro` | `/switch/pkp2nx/PKP2NX.nro` |
+| `build/games/<Name>.nsp` | `/switch/pkp2nx/install/<Name>.nsp` |
+| `build/game.ini` (written above) | `/switch/pkp2nx/games/<folder>/game.ini` |
+| from `<dump>/updates/<version>/exefs/`: `main`, `main.npdm`, `rtld`, `sdk` and `subsdk0` to `subsdk9` (those there) | `/switch/pkp2nx/games/<folder>/updates/<version>/exefs/` |
+| everything in `<dump>/updates/<version>/romfs/` | `/switch/pkp2nx/games/<folder>/updates/<version>/romfs/` |
+| `shaders.pack` and its parts `shaders.1.pack`, `shaders.2.pack`, ... | `/switch/pkp2nx/games/<folder>/` |
+| `movies.pack` (if you made one) | `/switch/pkp2nx/games/<folder>/movies.pack` |
 
 A pack built by the desktop app is in `packs/<folder>/` of the output folder
 you chose, or else in the game's work folder (the Shader pack step names
@@ -195,14 +214,14 @@ mkdir "<name>.o2n-parts"
 split -b 4294901760 -d -a 1 "<name>" "<name>.o2n-parts/"
 ```
 
-Then install `/switch/ounce2nx/install/<Name>.nsp` with your NSP installer.
+Then install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
 
 The other direction, also by hand:
 
 - Game modules (for the shader pack): copy
-  `/switch/ounce2nx/games/<folder>/modules/*.nro` from the card into
+  `/switch/pkp2nx/games/<folder>/modules/*.nro` from the card into
   `<dump>/updates/<version>/modules/`.
-- Logs: `/switch/ounce2nx/games/<folder>/logs/` (each game's own).
+- Logs: `/switch/pkp2nx/games/<folder>/logs/` (each game's own).
 
 ## Settings app
 
@@ -230,7 +249,7 @@ pack, shader fix pack, movie pack, logs, settings, and the title file in
 installed title in System Settings > Data Management.
 
 The settings are saved per game in
-`sdmc:/switch/ounce2nx/games/<folder>/settings.ini`
+`sdmc:/switch/pkp2nx/games/<folder>/settings.ini`
 (`config/settings.ini.example`):
 
 | Setting | Values | Meaning |

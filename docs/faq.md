@@ -70,7 +70,7 @@ scales that to the TV.
 
 ### What is the PKP2NX app in the homebrew menu for?
 
-It changes each game's settings (`sdmc:/switch/ounce2nx/games/`). It does not
+It changes each game's settings (`sdmc:/switch/pkp2nx/games/`). It does not
 start games: each game starts from the home screen as its own title.
 
 ### Does it run on Windows?

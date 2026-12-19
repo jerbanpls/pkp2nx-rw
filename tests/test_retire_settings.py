@@ -16,7 +16,7 @@ class Retire(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         (self.dir / "switch/ounce2nx").mkdir(parents=True)
-        self.card = o2n_card.LocalCard(str(self.dir))
+        self.card = o2n_card.open_card(str(self.dir))  # the old folder's card
 
     def tearDown(self):
         shutil.rmtree(self.dir)

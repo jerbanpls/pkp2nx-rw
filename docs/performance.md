@@ -92,7 +92,7 @@ headroom. Missed frames come from elsewhere: CPU time, loading or waits.
 
 ## Add your own numbers
 
-Copy your logs (`sdmc:/switch/ounce2nx/games/pokopia/logs/last.log` and
+Copy your logs (`sdmc:/switch/pkp2nx/games/pokopia/logs/last.log` and
 `prev.log`) to `logs/<date>/<console>/` on your PC, then:
 
 ```bash

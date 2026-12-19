@@ -4,11 +4,12 @@
                  O2N_FTP_USER, O2N_FTP_PASS in .env); the default
   usb            the console's USB file transfer app (MTP), reached through
                  Windows Portable Devices or Linux gio (GLib and gvfs-mtp).
-                 Looks for switch/ounce2nx, then a storage with a switch folder.
+                 Looks for switch/pkp2nx (or the older switch/ounce2nx), then
+                 a storage with a switch folder.
                  Linux also accepts gio URIs (mtp://..., file:///...).
   <card folder>  the card itself, mounted on this computer (a card reader)
 
-Paths are the card's, from its root (/switch/ounce2nx/...). Every way lists,
+Paths are the card's, from its root (/switch/pkp2nx/...). Every way lists,
 reads and writes the same. A file is written to <name>.part, checked, and
 then replaces <name>; one that is already there with the same bytes is left
 alone. The checks: size plus SHA-256 of sampled 1 MiB ranges (FTP and a
@@ -32,7 +33,37 @@ from ftplib import FTP, error_perm, error_temp
 
 from contextvars import ContextVar
 
-ROOT = "/switch/ounce2nx"
+# The PKP2NX folder. Setups from before PKP1.2-pre3 have the old name until
+# the game renames it (include/o2n/sdroot.h); the PC never renames it and
+# uses whichever the card has (use_root, called by open_card).
+ROOT_NEW = "/switch/pkp2nx"
+ROOT_OLD = "/switch/ounce2nx"
+ROOT = ROOT_NEW
+# Setters of modules that keep their own copy of ROOT (sdftp): use_root
+# calls each with the folder.
+ROOT_USERS = []
+
+
+def pick_root(exists):
+    """The console's rule (o2n_sd_pick): the new folder if it exists (beside
+    the old one: when it has games/), else the old one if it exists, else
+    the new one."""
+    if exists(ROOT_NEW) and (exists(ROOT_NEW + "/games") or not exists(ROOT_OLD)):
+        return ROOT_NEW
+    if exists(ROOT_OLD):
+        return ROOT_OLD
+    return ROOT_NEW
+
+
+def use_root(card):
+    """Sets ROOT to the folder this card uses; returns it."""
+    global ROOT
+    # USB on Windows: the helper's storage listing already said which.
+    ROOT = getattr(card, "root_hint", None) or pick_root(card.exists)
+    for setter in ROOT_USERS:
+        setter(ROOT)
+    return ROOT
+
 RESCUE_DIR = "/switch/PKP2NX-Rescue"
 RESCUE_APP = RESCUE_DIR + "/PKP2NX-Rescue.nro"
 _copying_rescue = ContextVar("copying_rescue", default=False)
@@ -534,11 +565,11 @@ def gio(*args, check=True):
 
 
 def pick_storage(storages, has):
-    """The storage that holds switch/ounce2nx; on a card Ounce2NX never
-    reached, the one storage with a switch folder (the homebrew SD card),
-    where the first copy makes switch/ounce2nx. None when neither is clear.
-    has(uri) tells whether a path exists."""
-    with_root = [s for s in storages if has(s + ROOT)]
+    """The storage that holds switch/pkp2nx or switch/ounce2nx; on a card
+    PKP2NX never reached, the one storage with a switch folder (the homebrew
+    SD card), where the first copy makes switch/pkp2nx. None when neither is
+    clear. has(uri) tells whether a path exists."""
+    with_root = [s for s in storages if has(s + ROOT_NEW) or has(s + ROOT_OLD)]
     if with_root:
         return with_root[0]
     with_switch = [s for s in storages if has(s + "/switch")]
@@ -571,7 +602,7 @@ def mtp_card():
         raise CardError("no console found over USB: is the console's USB file transfer app "
                         "running and the cable in?")
     # Short: gio mount -li lists every drive of this computer.
-    raise CardError("no SD card with switch/ounce2nx, and not exactly one with a switch "
+    raise CardError("no SD card with switch/pkp2nx, and not exactly one with a switch "
                     "folder, among the %d USB (MTP) storages found. On a new card, make the "
                     "folder switch on its SD card, or copy once over FTP." % len(storages))
 
@@ -735,7 +766,7 @@ class WinMtpCard(MtpCard):
         if not storages:
             raise CardError("no MTP device with storage found over USB: start the console's USB "
                             "file transfer app and connect the cable")
-        for key, folder in (("has_root", ROOT), ("has_switch", "/switch")):
+        for key, folder in (("has_root", ROOT_NEW), ("has_switch", "/switch")):
             matches = [s for s in storages if s.get(key)]
             if len(matches) > 1:
                 raise CardError("multiple USB (MTP) storages have %s; disconnect the other "
@@ -743,13 +774,18 @@ class WinMtpCard(MtpCard):
             if matches:
                 selected = matches[0]
                 self.device, self.storage = selected["device_id"], selected["storage_id"]
+                # "root": the folder's name (helpers before PKP1.2-pre3 only
+                # had has_root, for the old name).
+                name = selected.get("root")
+                self.root_hint = ("/switch/" + name if name in ("pkp2nx", "ounce2nx") else
+                                  ROOT_OLD if selected.get("has_root") else ROOT_NEW)
                 name = selected["device_name"] or self.device
                 storage_name = selected["storage_name"] or self.storage
                 self.label = "USB (%s / %s)" % (name, storage_name)
                 self.made = set()
                 return
         raise CardError("no USB (MTP) storage has %s or /switch. On a new card, create the "
-                        "switch folder or copy once over FTP." % ROOT)
+                        "switch folder or copy once over FTP." % ROOT_NEW)
 
     # Card.read downloads through get, and Card.close has no session to release.
     def list(self, path):
@@ -831,11 +867,16 @@ def open_card(via, tmpdir=None, *, repo=None):
     via = (via or "ftp").strip()
     tmpdir = tmpdir or tempfile.gettempdir()
     if via == "ftp":
-        return FtpCard(ftp_connect)
-    if via in ("usb", "mtp"):
-        if os.name == "nt":
-            return WinMtpCard(tmpdir, repo)
-        return GioCard(mtp_card(), tmpdir)
-    if "://" in via:
-        return GioCard(via, tmpdir)
-    return LocalCard(via)
+        card = FtpCard(ftp_connect)
+    elif via in ("usb", "mtp"):
+        card = WinMtpCard(tmpdir, repo) if os.name == "nt" else GioCard(mtp_card(), tmpdir)
+    elif "://" in via:
+        card = GioCard(via, tmpdir)
+    else:
+        card = LocalCard(via)
+    try:
+        use_root(card)
+    except BaseException:
+        card.close()
+        raise
+    return card
