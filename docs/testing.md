@@ -101,7 +101,9 @@ report.
 - **Steps:** load your save, stand in one busy spot of your island for
   10 minutes, then walk the same route for 5 minutes. Quit with Home, close the
   game.
-- **Expect:** nothing to judge yourself: the numbers are in the log.
+- **Expect:** nothing to judge yourself: the numbers are in the log. The log and
+  `last-summary.txt` now include the 1% and 0.1% lows (frame rate of the slowest
+  1% and 0.1% of frames).
 - **Send:** `last.log`, `last-summary.txt`, your clocks, and what felt slow
   (where and when).
 

@@ -14,6 +14,8 @@ game data is included. Consoles on PKP1.2-pre2 with Test builds on get it in the
 Switch settings app (System → Updates); from PKP1.1, install it by hand as
 before.
 
+- **1% and 0.1% lows in the log.** The frame pacing summaries and `last-summary.txt` now include the
+  frame rate of the slowest 1% and 0.1% of frames, for performance tests.
 - **One settings app.** Consoles set up before the PKP2NX rename had a second, outdated copy called
   `Ounce2NX.nro` in the Homebrew Menu. Updating now puts it aside in `updates/retired/` (Undo and
   PKP2NX Rescue bring it back). Only `PKP2NX.nro` remains.
