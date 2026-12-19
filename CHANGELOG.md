@@ -7,6 +7,17 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.2.1.1
+
+You must own the game and supply your own dump. No game data is included.
+
+### Fixed
+
+- **Desktop app: "Game data: Changed since the copy" stayed after every copy when the game has DLC.**
+  The app never counted the game data as copied, so it kept the warning and sent all the game data
+  again with each copy. It now sees the copy as done; a record from an earlier copy counts too, so the
+  warning goes away without copying again. The game itself was not affected.
+
 ## PKP1.2.1
 
 You must own the game and supply your own dump. No game data is included.
