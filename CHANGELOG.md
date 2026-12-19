@@ -76,9 +76,6 @@ PKP1.2 test build:** the Updates page offers it.
 
 - The second and third rows of the Mods, Cheats and Time tabs showed the game's own texts about the
   handy bag and graphics quality; they show their own descriptions now.
-- Save editor: changing Life Coins or the player name closed Settings.
-- Save editor: with no JKSV backup, a stray selection frame floated on the screen; there is now a
-  **Check again** button. The tab's first card no longer has two lines drawn over each other.
 - Updates: after PKP2NX Rescue put the previous version back, the Updates page refused to update
   until the PC cleared it. It now shows "Previous installation restored." and can update again.
 - Updates: **Cancel download**, **Undo last update** and **Keep this update** are greyed out when
