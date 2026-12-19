@@ -2427,7 +2427,7 @@ def cmd_pull_modules(card, args):
 SETTINGS_KEYS = ("log_level", "svc_trace", "ipc_trace", "boot_stop", "retry_stop", "overlay",
                  "video_capture", "system_language", "render", "upscaling", "dynamic", "dynamic_floor",
                  "texture_size", "ram_compression", "romfs_read_ahead", "gpu_pool_premap", "frame_gen", "fourth_core", "online_events", "clock_date", "docked_output",
-                 "fps_limit", "diagnostics", "draw_timing", "gpu_timing", "fold_cores", "draw_dump_sticks")
+                 "fps_limit", "diagnostics", "draw_timing", "gpu_timing", "draw_dump_sticks")
 
 
 def cmd_set(card, args):

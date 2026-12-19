@@ -550,9 +550,6 @@ static uint64_t fold_mask(uint64_t mask, int32_t prio)
     uint64_t main_bit = 1ULL << g_o2n_gate.main_core;
     if ((high & main_bit) && !(low & main_bit) && keep_off_main(prio)) {
         high = (high & ~main_bit) | spare_cores();
-        if (g_o2n_gate.fold_all) {
-            high |= main_bit;
-        }
     }
     return low | high;
 }
