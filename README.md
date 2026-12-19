@@ -1,19 +1,17 @@
 # PKP2NX (`pkp2nx-rw`)
 
-PKP2NX runs Pokémon Pokopia natively on a Switch 1, from your own game dump.
-It is based on [Ounce2NX](https://github.com/traumzip/Ounce2NX), and the game
-installs as its own NSP, like any other title. You must own the game and
-supply your own dump; no game data is included.
+PKP2NX runs **Pokémon Pokopia** natively on a Switch 1, from your own game
+dump. It is a fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX) made
+for Pokopia only (3.0.0 and 2.0.1a), and adds Switch 1 Link Play
+(`ldn_mitm`), self-hosted LAN Cloud Islands, time and event controls, mods,
+a save editor and updates on the console. You must own the game and supply
+your own dump; no game data is included.
 
-The game's code runs directly on the Switch 1. PKP2NX fills in what the
-Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
-multi-version support, Switch 1 Link Play (`ldn_mitm`), mod hooks, dated
-event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
+**Latest release: [PKP1.2.1](../../releases/latest)** ·
+**Website: [pkp2nx.com](https://pkp2nx.com/)** ·
+**[Report a bug](../../issues)**
 
-**Latest release: [PKP1.2.1](../../releases/latest)** (bug fixes; needs more
-testing, see [below](#new-in-pkp121)).
-
-## Website: [pkp2nx.com](https://pkp2nx.com/)
+## Website
 
 | Page | What is on it |
 |---|---|
@@ -25,9 +23,7 @@ testing, see [below](#new-in-pkp121)).
 | [Performance](https://pkp2nx.com/performance) | Every measured run, with charts and the settings used |
 | [Testing](https://pkp2nx.com/testing) | Tests to repeat on your console, and how to report them |
 
-Found a bug? [Open an issue](../../issues) with your `last.log`.
-
-## New in PKP1.2.1
+## What's new in PKP1.2.1
 
 **This release needs more testing.** Its fixes were tested on a PC but not
 yet on a Switch. If a problem listed here still happens for you, please
@@ -82,20 +78,110 @@ PKP1.2 from its [release page](../../releases/tag/vPKP1.2) with the desktop app.
 
 The full list is in [CHANGELOG.md](CHANGELOG.md).
 
-## Game
+## Getting started
 
-PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
-maintained for Pokopia only; for other games, use upstream
-[Ounce2NX](https://github.com/traumzip/Ounce2NX).
+### What you need
 
-## Start here
+- A Switch 1 with Atmosphère, signature patches and an NSP installer
+- Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
+  file
+- Your console's keys (`prod.keys`)
+- A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon
+- A way to copy files to the SD card: an FTP app on the Switch, USB, or a
+  card reader
+- ffmpeg, if you want to re-encode a game's movies
 
-New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
-**[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**,
-or the [install guide](https://pkp2nx.com/install) on the website.
+### Quick start
 
-Bringing a save from an emulator, a PC build or another console? See
-**[Moving your save](docs/save-transfer.md)**.
+1. Download the desktop app from [Releases](../../releases/latest) or the
+   [install guide](https://pkp2nx.com/install):
+   `PKP2NX-windows-x86_64.zip` (Windows), `PKP2NX-x86_64.AppImage` (Linux) or
+   `PKP2NX-macos-arm64.zip` (Mac with Apple silicon). Start it (notes for each
+   system below).
+2. In **Setup**, choose your keys file.
+3. In **Console**, choose how to reach the SD card (FTP, USB or an SD card
+   folder) and test the connection.
+4. In **Games**, open your game and follow its steps: choose the dump,
+   build the title, build the shader pack and the movie pack, copy
+   everything to the console.
+5. On the Switch, install `/switch/pkp2nx/install/<Name>.nsp` with your
+   NSP installer (on a setup made before PKP1.2, `/switch/ounce2nx/install/`
+   until the folder is renamed). Then start the game from the home screen.
+
+Each game's settings are in the **PKP2NX** app in the homebrew menu; from
+PKP1.2 on, the same app installs later updates (**System → Updates**). New to
+custom firmware? Read the
+**[Complete Beginner Setup Guide](docs/setup-guide.md)** first. Moving a save
+from an emulator, a PC build or another console:
+**[Moving your save](docs/save-transfer.md)**. Copying the files yourself:
+[docs/usage.md](docs/usage.md#copying-by-hand).
+
+<details>
+<summary><strong>Windows notes</strong></summary>
+
+1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
+   extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
+   spaces or non-ASCII characters in the path).
+2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
+   unsigned app, click **More info** -> **Run anyway**.
+3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
+
+</details>
+
+<details>
+<summary><strong>Windows through WSL2 (fallback)</strong></summary>
+
+If the Windows app gives you trouble, run the Linux AppImage in WSL2 with
+Ubuntu instead.
+
+- The window needs the OpenGL drivers:
+  `sudo apt install libgl1-mesa-dri`
+- File dialogs need zenity: `sudo apt install zenity`. Without it, you type
+  the path. A Windows path like `D:\switch\prod.keys` works too.
+- Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg`
+- WSL2 gets half of your PC's memory. If a shader pack build runs out of
+  memory, give WSL2 more in WSL Settings and restart it with
+  `wsl --shutdown`.
+- Keep your dump in the Linux file system, for example in your home folder.
+  Reading from `/mnt/c` is slow.
+- USB copying is tested on Linux, not in WSL2.
+
+</details>
+
+<details>
+<summary><strong>Linux notes</strong></summary>
+
+Make the AppImage runnable once, then start it:
+
+```bash
+chmod +x PKP2NX-x86_64.AppImage
+./PKP2NX-x86_64.AppImage
+```
+
+</details>
+
+<details>
+<summary><strong>macOS (Apple silicon) notes</strong></summary>
+
+> Requires an Apple silicon Mac (arm64) on macOS 13 or newer. The Mac download
+> can arrive a little after the Windows and Linux files, when GitHub has no Mac
+> build machine free. Nobody has reported on a real Mac yet: reports are welcome.
+
+1. Download `PKP2NX-macos-arm64.zip` from [Releases](../../releases) and unzip
+   it (moves `PKP2NX.app` into `~/Downloads` or `/Applications`).
+2. Because the app uses ad-hoc signing only, clear macOS quarantine once in
+   Terminal before opening it the first time:
+
+   ```bash
+   xattr -cr ~/Downloads/PKP2NX.app
+   ```
+
+   *(If you moved `PKP2NX.app` to `/Applications`, run
+   `xattr -cr /Applications/PKP2NX.app` instead.)*
+3. Open `PKP2NX.app`. Use **FTP** or an **SD card folder** in **Console**
+   (macOS has no built-in MTP driver for USB copying).
+
+</details>
 
 ## Pokopia game guide
 
@@ -117,33 +203,7 @@ words and checked against several player guides:
 - [Islands, events and DLC](https://pkp2nx.com/guide-islands): Dream and
   Cloud Islands, every event so far, the expansions and the game versions.
 
-## Known limits
-
-- **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported.
-- **Tested on two consoles:** a Switch V1 (Erista) and a Switch Lite (Mariko),
-  both on firmware 22.5.0 with Atmosphère 1.12.3 on emuMMC. OLED, other
-  firmware and docked play are untested.
-- **Firmware 20.5.0** works offline, but it cannot connect to a console on
-  22.5.0 for Link Play or Cloud Islands: 22.5.0 changed the network protocol
-  (it added what Switch 2 compatibility needs).
-- **Link Play** is tested only through `ldn_mitm` over home Wi-Fi, with two
-  consoles. Local wireless without `ldn_mitm` and more than two players are
-  untested.
-- **Cloud Islands** works only with your own `pkp2nx-cloud-server` on your
-  home network. There is no internet play and no connection to official
-  servers; never expose the server to the internet.
-- **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
-  picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
-  Measured numbers: [Performance data](#performance-data).
-- **PC side:** Windows x64, Linux, or macOS Apple silicon. The Mac download can arrive a little after the others, when GitHub has no Mac build machine free; nobody has reported on a real Mac yet.
-  On Windows, WSL2 with the Linux app is the fallback. The native Windows
-  app has no test record on a console yet.
-- **Save editor and console language** are experimental and not yet tested
-  on a console.
-- **You build your own title:** releases contain the tools, never the game.
-  The first shader pack build takes a while and a good amount of RAM.
-
-## Performance data
+## Performance
 
 Measured on the maintainer's two consoles in normal play (towns, menus, Link
 Play, Cloud Islands), from PKP2NX's own logs: **55 sessions, about 5.8 hours,
@@ -166,6 +226,9 @@ averaged 25.7 to 27.8 fps. Every run is listed on the website's
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-runs-beat-dark.svg">
   <img alt="Share of frames on the 30 fps beat per run: 95.9 to 96.8% for runs C to F, 15.5% and 3.9% for runs A and B with frame generation on" src="docs/img/perf-runs-beat-light.svg">
 </picture>
+
+<details>
+<summary><strong>The earlier survey on both consoles (December 16 to 17)</strong></summary>
 
 The earlier survey, on both consoles:
 
@@ -194,6 +257,61 @@ settings, so missed frames come from CPU time and loading, not the GPU.
 
 All charts, the frame-time spread, every session and how to make the same
 charts from your own logs: **[docs/performance.md](docs/performance.md)**.
+
+</details>
+
+## The settings app
+
+The PKP2NX settings app on the console groups each game's settings and says,
+under each row, what it does and does not do. The full list is in
+[docs/settings.md](docs/settings.md). The **Experimental** switches are
+off by default and unproven. These are screenshots of the PKP1.2 app's desktop
+build on a test SD card, not photos of a console (the title ID is a
+placeholder). The Updates page (System → Updates) exists only on the console,
+so it is not shown here.
+
+![The game's page: the top of the Pokopia tab with the Graphics rows](docs/img/settings-top.png)
+
+<details>
+<summary><strong>More screenshots</strong></summary>
+
+| Graphics | Memory and CPU |
+|---|---|
+| ![Graphics rows: upscaling, FPS limit, dynamic resolution, lowest resolution, texture size](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
+
+| Experimental (off by default) | Save editor |
+|---|---|
+| ![Experimental section: Read ahead, Prepare small GPU pools early (on here, as on the test console) and Frame generation](docs/img/settings-experimental.png) | ![Save editor tab: inspect the latest JKSV backup, or open the experimental save editor](docs/img/settings-save-editor.png) |
+
+![System tab: Recommended clocks, HOME menu icons and Logs](docs/img/settings-system-clocks.png)
+
+</details>
+
+## Known limits
+
+- **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported; for other games, use upstream [Ounce2NX](https://github.com/traumzip/Ounce2NX).
+- **Tested on two consoles:** a Switch V1 (Erista) and a Switch Lite (Mariko),
+  both on firmware 22.5.0 with Atmosphère 1.12.3 on emuMMC. OLED, other
+  firmware and docked play are untested.
+- **Firmware 20.5.0** works offline, but it cannot connect to a console on
+  22.5.0 for Link Play or Cloud Islands: 22.5.0 changed the network protocol
+  (it added what Switch 2 compatibility needs).
+- **Link Play** is tested only through `ldn_mitm` over home Wi-Fi, with two
+  consoles. Local wireless without `ldn_mitm` and more than two players are
+  untested.
+- **Cloud Islands** works only with your own `pkp2nx-cloud-server` on your
+  home network. There is no internet play and no connection to official
+  servers; never expose the server to the internet.
+- **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
+  picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
+  Measured numbers: [Performance data](#performance).
+- **PC side:** Windows x64, Linux, or macOS Apple silicon. The Mac download can arrive a little after the others, when GitHub has no Mac build machine free; nobody has reported on a real Mac yet.
+  On Windows, WSL2 with the Linux app is the fallback. The native Windows
+  app has no test record on a console yet.
+- **Save editor and console language** are experimental and not yet tested
+  on a console.
+- **You build your own title:** releases contain the tools, never the game.
+  The first shader pack build takes a while and a good amount of RAM.
 
 ## FAQ
 
@@ -233,133 +351,6 @@ for game files, keys or dumps are closed.
 More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
 [docs/faq.md](docs/faq.md).
 
-## The settings app
-
-The PKP2NX settings app on the console groups each game's settings and says,
-under each row, what it does and does not do. The full list is in
-[docs/settings.md](docs/settings.md). The **Experimental** switches are
-off by default and unproven. These are screenshots of the PKP1.2 app's desktop
-build on a test SD card, not photos of a console (the title ID is a
-placeholder). The Updates page (System → Updates) exists only on the console,
-so it is not shown here.
-
-![The game's page: the top of the Pokopia tab with the Graphics rows](docs/img/settings-top.png)
-
-| Graphics | Memory and CPU |
-|---|---|
-| ![Graphics rows: upscaling, FPS limit, dynamic resolution, lowest resolution, texture size](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
-
-| Experimental (off by default) | Save editor |
-|---|---|
-| ![Experimental section: Read ahead, Prepare small GPU pools early (on here, as on the test console) and Frame generation](docs/img/settings-experimental.png) | ![Save editor tab: inspect the latest JKSV backup, or open the experimental save editor](docs/img/settings-save-editor.png) |
-
-![System tab: Recommended clocks, HOME menu icons and Logs](docs/img/settings-system-clocks.png)
-
-## What you need
-
-- A Switch 1 with Atmosphère, signature patches and an NSP installer
-- Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
-  file
-- Your console's keys (`prod.keys`)
-- A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon
-- A way to copy files to the SD card: an FTP app on the Switch, USB, or a
-  card reader
-- ffmpeg, if you want to re-encode a game's movies
-
-## Getting started on Windows
-
-The same steps as on Linux below, with the Windows app.
-
-1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
-   extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
-   spaces or non-ASCII characters in the path).
-2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
-   unsigned app, click **More info** -> **Run anyway**.
-3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
-4. Then follow steps 2 to 5 of "Getting started on Linux" below: **Setup**,
-   **Console**, **Games**, and installing the title on the Switch.
-
-## Windows through WSL2 (fallback)
-
-If the Windows app gives you trouble, run the Linux AppImage in WSL2 with
-Ubuntu instead.
-
-- The window needs the OpenGL drivers:
-  `sudo apt install libgl1-mesa-dri`
-- File dialogs need zenity: `sudo apt install zenity`. Without it, you type
-  the path. A Windows path like `D:\switch\prod.keys` works too.
-- Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg`
-- WSL2 gets half of your PC's memory. If a shader pack build runs out of
-  memory, give WSL2 more in WSL Settings and restart it with
-  `wsl --shutdown`.
-- Keep your dump in the Linux file system, for example in your home folder.
-  Reading from `/mnt/c` is slow.
-- USB copying is tested on Linux, not in WSL2.
-
-## Getting started on Linux
-
-1. Download `PKP2NX-x86_64.AppImage` from [Releases](../../releases) and
-   start it:
-
-   ```bash
-   chmod +x PKP2NX-x86_64.AppImage
-   ./PKP2NX-x86_64.AppImage
-   ```
-
-2. In **Setup**, choose your keys file.
-3. In **Console**, choose how to reach the SD card and test the connection.
-4. In **Games**, open your game and follow its steps: choose the dump,
-   build the title, build the shader pack and the movie pack, copy
-   everything to the console.
-5. On the Switch, install `/switch/pkp2nx/install/<Name>.nsp` with your
-   NSP installer (on a setup made before PKP1.2, `/switch/ounce2nx/install/`
-   until the folder is renamed). Then start the game from the home screen.
-
-You can change each game's settings in the **PKP2NX** app in the homebrew
-menu. From PKP1.2 on, the same app installs later updates on the console:
-**System → Updates**.
-
-To copy the files yourself, see
-[docs/usage.md](docs/usage.md#copying-by-hand).
-
-## macOS Apple silicon
-
-> Requires an Apple silicon Mac (arm64) on macOS 13 or newer. The Mac download
-> can arrive a little after the Windows and Linux files, when GitHub has no Mac
-> build machine free. Nobody has reported on a real Mac yet: reports are welcome.
-
-1. Download `PKP2NX-macos-arm64.zip` from [Releases](../../releases) and unzip
-   it (moves `PKP2NX.app` into `~/Downloads` or `/Applications`).
-2. Because the app uses ad-hoc signing only, clear macOS quarantine once in
-   Terminal before opening it the first time:
-
-   ```bash
-   xattr -cr ~/Downloads/PKP2NX.app
-   ```
-
-   *(If you moved `PKP2NX.app` to `/Applications`, run
-   `xattr -cr /Applications/PKP2NX.app` instead.)*
-3. Open `PKP2NX.app`. Use **FTP** or an **SD card folder** in **Console**
-   (macOS has no built-in MTP driver for USB copying).
-
-## Building from source
-
-Needs Linux x86-64 (or WSL2), devkitPro with
-`sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools`, the
-host packages in [docs/building.md](docs/building.md#prerequisites) and, for
-shader packs, the .NET 10 SDK. Then:
-
-```bash
-./scripts/bootstrap.sh
-source scripts/env.sh
-make shader-tools
-make gui
-```
-
-`bootstrap.sh` already builds `build/pkp2nx-game.nso` and `build/PKP2NX.nro`.
-Details in [docs/building.md](docs/building.md). The command line tools are
-in [docs/usage.md](docs/usage.md).
-
 ## Documentation
 
 - Problems and ideas: open an issue (the Issues tab); to send a fix, see [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -377,6 +368,29 @@ in [docs/usage.md](docs/usage.md).
 - [docs/faq.md](docs/faq.md): questions and answers
 - [docs/testing.md](docs/testing.md): how to test a build and report what you find
 - [docs/licences.md](docs/licences.md): third-party licences
+
+## Building from source
+
+<details>
+<summary><strong>How to build PKP2NX yourself</strong></summary>
+
+Needs Linux x86-64 (or WSL2), devkitPro with
+`sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools`, the
+host packages in [docs/building.md](docs/building.md#prerequisites) and, for
+shader packs, the .NET 10 SDK. Then:
+
+```bash
+./scripts/bootstrap.sh
+source scripts/env.sh
+make shader-tools
+make gui
+```
+
+`bootstrap.sh` already builds `build/pkp2nx-game.nso` and `build/PKP2NX.nro`.
+Details in [docs/building.md](docs/building.md). The command line tools are
+in [docs/usage.md](docs/usage.md).
+
+</details>
 
 ## Legal
 
@@ -402,6 +416,9 @@ PKP2NX's own settings screens, drawn with an open-source font; they contain
 no game art.
 
 ## Credits
+
+<details>
+<summary><strong>Projects PKP2NX builds on</strong></summary>
 
 - [devkitPro](https://devkitpro.org/), [libnx](https://github.com/switchbrew/libnx),
   deko3d and uam: toolchain, system library and graphics
@@ -434,6 +451,8 @@ no game art.
   .NET runtime
 
 Licence texts: [docs/licences.md](docs/licences.md).
+
+</details>
 
 ## License
 

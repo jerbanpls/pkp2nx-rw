@@ -90,9 +90,9 @@ start games: each game starts from the home screen as its own title.
 
 ### Does it run on Windows?
 
-Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting-started-on-windows)).
+Yes: download `PKP2NX-windows-x86_64.zip` (see the [README](../README.md#getting-started)).
 If it gives you trouble, the Linux app in WSL2 is the fallback
-([README](../README.md#windows-through-wsl2-fallback)).
+([README](../README.md#getting-started)).
 
 ### How do I report a problem?
 

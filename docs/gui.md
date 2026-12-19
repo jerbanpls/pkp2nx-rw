@@ -18,7 +18,7 @@ gvfs-mtp (USB copies), and zenity or kdialog for file dialogs (without one,
 paths are typed; in WSL2 a Windows path works too).
 
 In WSL2 (the Windows fallback) it runs with Ubuntu. See the
-[README](../README.md#windows-through-wsl2-fallback) for the packages and memory settings.
+[README](../README.md#getting-started) for the packages and memory settings.
 
 To run a build from source instead: after the steps in
 [building.md](building.md) (`make app` first), run `make gui`, then
