@@ -82,6 +82,21 @@ PKP1.2 from its [release page](../../releases/tag/vPKP1.2) with the desktop app.
 
 The full list is in [CHANGELOG.md](CHANGELOG.md).
 
+## Game
+
+PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
+maintained for Pokopia only; for other games, use upstream
+[Ounce2NX](https://github.com/traumzip/Ounce2NX).
+
+## Start here
+
+New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
+**[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**,
+or the [install guide](https://pkp2nx.com/install) on the website.
+
+Bringing a save from an emulator, a PC build or another console? See
+**[Moving your save](docs/save-transfer.md)**.
+
 ## Pokopia game guide
 
 The website has a free player guide to Pokémon Pokopia, written in our own
@@ -101,21 +116,6 @@ words and checked against several player guides:
   recipes and which move each dish powers up.
 - [Islands, events and DLC](https://pkp2nx.com/guide-islands): Dream and
   Cloud Islands, every event so far, the expansions and the game versions.
-
-## Start here
-
-New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
-**[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**,
-or the [install guide](https://pkp2nx.com/install) on the website.
-
-Bringing a save from an emulator, a PC build or another console? See
-**[Moving your save](docs/save-transfer.md)**.
-
-## Game
-
-PKP2NX supports one game: **Pokémon Pokopia** (3.0.0, and 2.0.1a). It is
-maintained for Pokopia only; for other games, use upstream
-[Ounce2NX](https://github.com/traumzip/Ounce2NX).
 
 ## Known limits
 
