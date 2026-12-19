@@ -451,6 +451,15 @@ int hook_text_by_id(::Ctx* c, uint64_t, void*) {
     if (id < kCustomText || id >= kCustomText + kDirtySlot) return 0;
     const int row = static_cast<int>(id - kCustomText);
     const TabModel* m = g.active && row < row_count(g.tab) ? g_tab_list[g.tab].model : nullptr;
+    // Owner, 2026-12-19: some descriptions read as if they belonged to another row. Each new (tab, row) asked for is logged with
+    // the label and text it gets, so a log shows which row the game asked for when a wrong text was on screen.
+    static int last_tab = -1, last_row = -1;
+    if (g.tab != last_tab || row != last_row) {
+        last_tab = g.tab;
+        last_row = row;
+        NXLOG_I(kTag, "description: tab %d row %d (slot %u) -> %s: %.60s", g.tab, row, static_cast<unsigned>(c->x[1]),
+                m ? m->label(row) : "(none)", m ? m->desc(row) : "");
+    }
     if (!m) return 1;
     set_text(c, c->x[0], static_cast<uint32_t>(c->x[1]), m->desc(row));
     return 1;
