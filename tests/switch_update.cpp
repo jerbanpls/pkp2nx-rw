@@ -175,7 +175,7 @@ static void rescueTests(const Paths &p, bool absent) {
   repair(p, scan(p));
   assert(scan(p).changes.empty() && readFile(app, 32) == "current");
   assert(fs::exists(runtime) != absent && fs::exists(alt) != absent);
-  rejected([&] { status(p); });
+  rejected([&] { status(p); });   // here the journal itself is missing: still refused
 }
 // A console the PC never set up: it makes its own kit for each update and
 // can update again and again (update.cpp consoleCompatible).
@@ -350,11 +350,38 @@ static void consoleTests(const string &dir) {
   rejected([&] { scan(p); });
   fs::rename(p.rescue + "release.sig.gone", p.rescue + "release.sig");
   {
-    Paths copy{p.root + "-rescued", p.exefs + "-rescued", 1, p.rescue};
+    Paths copy{p.root + "-rescued", p.exefs + "-rescued", 1, p.root + "-rescued-rescue/"};
     fs::copy(p.root, copy.root, fs::copy_options::recursive);
     fs::copy(p.exefs, copy.exefs, fs::copy_options::recursive);
+    fs::copy(p.rescue, copy.rescue, fs::copy_options::recursive);
     repair(copy, scan(copy));
     assert(original(copy) && scan(copy).changes.empty());
+    // The journal still said "installed": the updater recognises the Rescue
+    // restore (files as the kit's old ones), records it as restored, offers
+    // no Undo or Keep, sets the .prev copies aside and installs again.
+    assert(!canUndo(copy) && !canKeep(copy));
+    assert(status(copy) == "Previous installation restored.");
+    for (auto f : {copy.exefs + "/main", copy.root + "/PKP2NX.nro", copy.root + "/Ounce2NX.nro"})
+      assert(!fs::exists(f + ".prev"));
+    assert(original(copy) && !canUndo(copy));
+    auto again = check(copy, src);
+    stage(copy, src, again);
+    finish(copy, false, &again);
+    assert(installed(copy, again) && canUndo(copy));
+    finish(copy, true);
+    assert(original(copy));
+    std::cout << "RESCUE_JOURNAL_PASS" << std::endl;
+  }
+  {
+    // Not a Rescue restore: the live files are neither the old nor the new
+    // ones. The journal is left alone and the card stays refused.
+    Paths odd{p.root + "-odd", p.exefs + "-odd", 1, p.root + "-odd-rescue/"};
+    fs::copy(p.root, odd.root, fs::copy_options::recursive);
+    fs::copy(p.exefs, odd.exefs, fs::copy_options::recursive);
+    fs::copy(p.rescue, odd.rescue, fs::copy_options::recursive);
+    put(odd.root + "/PKP2NX.nro", "something else");
+    assert(canUndo(odd));
+    rejected([&] { status(odd); });
   }
   // Undo, then the same release again.
   finish(p, true);
@@ -682,7 +709,10 @@ int main(int argc, char **argv) {
     if (cut == 8) {
       auto j = p.work() + "journal.";
       put(j + "0", string(1100, 'a'));
-      assert(!status(p).empty());
+      // One torn journal: the other is used. Here that one says "undo" with
+      // the old files back in place, so status records the undo as done.
+      assert(status(p) == "Previous installation restored.");
+      put(j + "0", string(1100, 'a'));
       put(j + "1", "torn");
       rejected([&] { status(p); });
       rejected([&] { check(p, src); });

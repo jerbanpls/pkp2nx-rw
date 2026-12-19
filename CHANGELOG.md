@@ -22,7 +22,13 @@ name are not part of PKP2NX.
   show and take your local time, so 00:00 in the rows is 00:00 in the game. It is saved in `mods.ini`
   as `time_zone` (hours from UTC, for example `time_zone = 7`; for a half-hour zone write it there,
   for example `time_zone = 5.5`). Changing only the time zone does not move the game's clock. UTC
-  stays the default.
+  stays the default. Moving the time zone changes the date and time rows right away.
+- **Smoother Mods menu.** Pressing a button row (an event, Event page, Back to real time) keeps the
+  cursor where it was instead of jumping back to the top. One row in each of the Mods, Items and Time
+  tabs never showed on screen (in the Time tab, Back to real time); every row shows now.
+- **Updates after PKP2NX Rescue.** After Rescue put the previous version back, the Updates page
+  refused to update until the PC cleared it. It now sees the restore, shows "Previous installation
+  restored." and can update again.
 
 ## PKP1.2-pre2
 

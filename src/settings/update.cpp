@@ -607,6 +607,7 @@ string feedBase(const string &releasesPrefix, bool testing) {
 static string retained(const Paths &, int);
 static void moveFile(const string &, const string &);
 static void verifySet(const Targets &, const Record &, bool);
+static Record loadReconciled(const Paths &p);
 
 static string aside(const Paths &p, const string &name) {
   for (int n = 0; n < 128; ++n) {
@@ -703,7 +704,7 @@ static void writeKit(const Paths &p, const Release &r, const Record &tx) {
 void stage(const Paths &p, const Source &src, const Release &r) {
   progressBytes = 0;
   progressTotal = r.runtime.size + r.app.size;
-  auto tx = load(p);
+  auto tx = loadReconciled(p);
   compatible(p, r, tx);
   withdrawMove(p);
   space(r.runtime.size + 2 * r.app.size);
@@ -797,6 +798,48 @@ static void verifySet(const Targets &f, const Record &tx, bool installed) {
   point("after verify");
 }
 
+// PKP2NX Rescue puts an update's old files back from its kit and leaves the
+// journal and the .prev copies alone (rescue.cpp has no part in the updater's
+// state), so the journal still says "installed" and every later step refused
+// the card. When the live files are exactly the journal's old ones, each .prev
+// holds the same or is gone, and the kit on the card is this update's, it was
+// a Rescue restore: it is recorded as "undone" and the .prev copies move
+// aside into updates/ (never deleted).
+static bool rescuedBack(const Paths &p, const Record &tx) {
+  if (tx.state != "pending" && tx.state != "install" && tx.state != "undo")
+    return false;
+  Targets f(p);
+  bool differs = false;
+  for (int i = 0; i < 3; i++) {
+    auto live = fingerprint(f.live[i]), prev = fingerprint(f.live[i] + ".prev");
+    if (live != tx.old[i] || (prev != "-" && prev != tx.old[i]))
+      return false;
+    differs |= tx.old[i] != tx.fresh[i];
+  }
+  if (!differs)
+    return false;
+  try {
+    auto kit = inspectKit(p);
+    return kit.old == tx.old && kit.fresh[0] == tx.fresh[0] &&
+           kit.fresh[1] == tx.fresh[1] && kit.sequence == tx.seq &&
+           kit.to == tx.build;
+  } catch (const std::runtime_error &) {
+    return false;
+  }
+}
+
+static Record loadReconciled(const Paths &p) {
+  auto tx = load(p);
+  if (!rescuedBack(p, tx))
+    return tx;
+  Targets f(p);
+  for (int i = 0; i < 3; i++)
+    if (exists(f.live[i] + ".prev"))
+      moveFile(f.live[i] + ".prev", retained(p, i));
+  save(p, tx, "undone");
+  return tx;
+}
+
 static void restore(const Paths &p, const Targets &f, Record &tx,
                     bool explicitUndo) {
   // Check the entire recovery source before displacing anything.
@@ -838,7 +881,7 @@ static void restore(const Paths &p, const Targets &f, Record &tx,
 static void apply(const Paths &p, bool undo, const Release *offer) {
   require(p.active == 1 || p.active == 2, conflict);
   idle();
-  auto tx = load(p);
+  auto tx = loadReconciled(p);
   Targets f(p);
   if (undo) {
     require(canUndo(p), "Nothing to undo.");
@@ -919,10 +962,14 @@ void finish(const Paths &p, bool undo, const Release *offer) {
 
 bool canUndo(const Paths &p) {
   auto r = load(p);
-  return r.state == "install" || r.state == "pending" || r.state == "undo";
+  return (r.state == "install" || r.state == "pending" || r.state == "undo") &&
+         !rescuedBack(p, r);
 }
 
-bool canKeep(const Paths &p) { return load(p).state == "pending"; }
+bool canKeep(const Paths &p) {
+  auto r = load(p);
+  return r.state == "pending" && !rescuedBack(p, r);
+}
 
 void keep(const Paths &p) {
   auto tx = load(p);
@@ -991,7 +1038,7 @@ string prepareMove(const Paths &p, const string &rescueApp) {
 }
 
 string status(const Paths &p) {
-  auto tx = load(p);
+  auto tx = loadReconciled(p);
   if (exists(p.work() + "exit-error")) {
     auto msg = readFile(p.work() + "exit-error", 512);
     auto tag = std::to_string(tx.gen) + " ";
