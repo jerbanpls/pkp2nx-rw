@@ -211,6 +211,7 @@ in [docs/usage.md](docs/usage.md).
 - [docs/save-transfer.md](docs/save-transfer.md): moving your save from an emulator, a PC build or another console to a Switch 1, and back
 - [docs/performance.md](docs/performance.md): measured frame rates, frame times and GPU load, with the settings used
 - [docs/faq.md](docs/faq.md): questions and answers
+- [docs/testing.md](docs/testing.md): how to test a build and report what you find
 - [docs/licences.md](docs/licences.md): third-party licences
 
 ## Legal
