@@ -2,6 +2,7 @@
 
 #include <switch.h>
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -21,6 +22,7 @@
 #include "o2n/pinfault.h"
 #include "o2n/dump.h"
 #include "o2n/gate.h"
+#include "o2n/gift.h"
 #include "o2n/gamelog.h"
 #include "o2n/gfx.h"
 #include "o2n/hook.h"
@@ -163,6 +165,77 @@ static uint32_t o2n_vib_reads_to_one(uint8_t *img, uint64_t text, uint64_t g)
         }
     }
     return n;
+}
+
+/* Mystery Gift (o2n/gift.h): the user's own gift files,
+   <game folder>/gifts/<directory>/<file>, read once here so that the game's
+   delivery cache calls never touch the SD card. Names that fail the delivery
+   cache's rule (and hidden files such as .DS_Store), folders inside a
+   directory, and files over the size limits are skipped and counted. */
+static void load_gifts(const char *game_dir)
+{
+    char root[O2N_PATH_MAX + 48];
+    snprintf(root, sizeof(root), "%s/gifts", game_dir);
+    DIR *top = opendir(root);
+    if (!top) {
+        return;
+    }
+    O2nGiftCache *c = o2n_gift_cache();
+    int skipped = 0;
+    struct dirent *de;
+    while ((de = readdir(top)) != NULL) {
+        if (de->d_name[0] == '.') {
+            continue;
+        }
+        char sub[sizeof(root) + O2N_GIFT_NAME + 2];
+        DIR *d = NULL;
+        if (o2n_gift_name_ok(de->d_name)) {
+            snprintf(sub, sizeof(sub), "%s/%.31s", root, de->d_name);
+            d = opendir(sub);
+        }
+        if (!d) {
+            skipped++;
+            continue;
+        }
+        struct dirent *fe;
+        while ((fe = readdir(d)) != NULL) {
+            if (fe->d_name[0] == '.') {
+                continue;
+            }
+            char path[sizeof(sub) + O2N_GIFT_NAME + 2];
+            struct stat st;
+            if (!o2n_gift_name_ok(fe->d_name) ||
+                snprintf(path, sizeof(path), "%s/%s", sub, fe->d_name) >= (int)sizeof(path) ||
+                stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+                (uint64_t)st.st_size > O2N_GIFT_MAX_FILE) {
+                skipped++;
+                continue;
+            }
+            size_t n = (size_t)st.st_size;
+            uint8_t *buf = NULL;
+            if (n) {
+                buf = malloc(n);
+                FILE *f = buf ? fopen(path, "rb") : NULL;
+                bool ok = f && fread(buf, 1, n, f) == n;
+                if (f) {
+                    fclose(f);
+                }
+                if (!ok) {
+                    free(buf);
+                    skipped++;
+                    continue;
+                }
+            }
+            if (o2n_gift_add(c, de->d_name, fe->d_name, buf, n) != 0) {
+                free(buf);
+                skipped++;
+            }
+        }
+        closedir(d);
+    }
+    closedir(top);
+    O2N_INFO("gifts: %s: %d directories, %d files, %llu bytes, %d skipped", root, c->dirs,
+             c->files, (unsigned long long)c->bytes, skipped);
 }
 
 static const char *const k_stop_names[] = {"none",       "exit",    "break",
@@ -2201,6 +2274,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                 ev.user_time_code = (const uint32_t *)(uintptr_t)(g_b.src + (ev.user_time - g_b.dst));
             }
             o2n_s2_events_set(&ev, cfg->online_events, cfg->clock_date);
+            if (cfg->online_events) {
+                load_gifts(g_mod_game_dir);
+            }
             if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
                 u32 ip = 0;
                 if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip != 0) {
@@ -2224,11 +2300,14 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                              strcmp(nm, O2N_S2_EV_NIFM_ADDRESS) == 0 ||
                              strcmp(nm, O2N_S2_EV_NTC_RESULT) == 0 ||
                              strcmp(nm, O2N_S2_EV_BCAT_RESULT) == 0;
+            bool on_gift = strncmp(nm, "_ZN2nn4bcat", 11) == 0 &&
+                           strcmp(nm, O2N_S2_EV_BCAT_RESULT) != 0;
             bool on_clock = strcmp(nm, O2N_S2_EV_USER_TIME) == 0;
             bool on_either = strcmp(nm, O2N_S2_EV_NET_TIME) == 0 || strcmp(nm, O2N_S2_EV_NET_NOW) == 0;
             bool live = o2n_s2_clock_live(); /* recognised: the clock hooks are always on */
             if ((on_online && !cfg->online_events) || (on_clock && !live && !cfg->clock_date) ||
-                (on_either && !live && !cfg->online_events && !cfg->clock_date)) {
+                (on_either && !live && !cfg->online_events && !cfg->clock_date) ||
+                (on_gift && !(cfg->online_events && o2n_gift_cache()->files > 0))) {
                 hooked[i] = true;
             }
         }

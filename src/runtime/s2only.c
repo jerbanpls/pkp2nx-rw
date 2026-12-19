@@ -22,6 +22,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "o2n/gift.h"
 #include "o2n/iface.h"
 #include "o2n/log.h"
 #include "o2n/s2only.h"
@@ -464,6 +465,120 @@ uint32_t o2n_s2_bcat_result(const void *progress)
     (void)progress;
     FIRST("nn::bcat delivery cache sync: synced, the cache stays empty (online events)");
     return 0;
+}
+
+/* --- Mystery Gift from the user's own gift files (o2n/gift.h) ------------------------------
+   The game's DeliveryCacheDirectory and DeliveryCacheFile objects are the
+   SDK's, at least 8 bytes (they hold a service session); while these hooks
+   are installed the constructor, every call and the destructor are ours, and
+   the first 8 bytes hold the store's directory or file (0: none open). The
+   files were read at boot; nothing here touches the SD card. A name that
+   fails the delivery cache's rule, or names nothing, answers fs PathNotFound
+   (2002), as PK-Recomp's reviewed delivery cache reader does. */
+
+#define GIFT_NOT_FOUND (2u | (1002u << 9))
+#define GIFT_LOGS 32
+
+static void gift_log(const char *what, const char *dir, const char *file, bool found)
+{
+    static uint32_t n;
+    if (__atomic_fetch_add(&n, 1, __ATOMIC_RELAXED) < GIFT_LOGS) {
+        O2N_INFO("s2only: gifts: %s %s%s%s: %s", what, dir, file ? "/" : "", file ? file : "",
+                 found ? "served" : "not found");
+    }
+}
+
+uint32_t o2n_s2_gift_mount(void)
+{
+    FIRST("nn::bcat::MountDeliveryCacheStorage: the gift folder read at boot");
+    return 0;
+}
+
+void o2n_s2_gift_unmount(void)
+{
+}
+
+void o2n_s2_gift_dir_new(void *self)
+{
+    o2n_wr64(self, 0);
+}
+
+void o2n_s2_gift_dir_end(void *self)
+{
+    o2n_wr64(self, 0);
+}
+
+uint32_t o2n_s2_gift_dir_open(void *self, const char *name)
+{
+    const O2nGiftDir *d = o2n_gift_field_ok(name) ? o2n_gift_dir(o2n_gift_cache(), name) : NULL;
+    gift_log("directory", o2n_gift_field_ok(name) ? name : "(bad name)", NULL, d != NULL);
+    o2n_wr64(self, (uint64_t)(uintptr_t)d);
+    return d ? 0 : GIFT_NOT_FOUND;
+}
+
+uint32_t o2n_s2_gift_dir_read(void *self, int32_t *out, void *entries, int32_t max)
+{
+    const O2nGiftDir *d = (const O2nGiftDir *)(uintptr_t)o2n_rd64(self);
+    if (!d || !out) {
+        return GIFT_NOT_FOUND;
+    }
+    *out = o2n_gift_list(d, (O2nGiftEntry *)entries, max);
+    return 0;
+}
+
+void o2n_s2_gift_file_new(void *self)
+{
+    o2n_wr64(self, 0);
+}
+
+void o2n_s2_gift_file_end(void *self)
+{
+    o2n_wr64(self, 0);
+}
+
+static uint32_t gift_open(void *self, const char *dir, const char *file)
+{
+    const O2nGiftFile *f = o2n_gift_file(o2n_gift_cache(), dir, file);
+    gift_log("file", dir, file, f != NULL);
+    o2n_wr64(self, (uint64_t)(uintptr_t)f);
+    return f ? 0 : GIFT_NOT_FOUND;
+}
+
+uint32_t o2n_s2_gift_file_open(void *self, const char *dir, const char *file)
+{
+    if (!o2n_gift_field_ok(dir) || !o2n_gift_field_ok(file)) {
+        gift_log("file", "(bad name)", NULL, false);
+        o2n_wr64(self, 0);
+        return GIFT_NOT_FOUND;
+    }
+    return gift_open(self, dir, file);
+}
+
+uint32_t o2n_s2_gift_file_open_path(void *self, const char *path)
+{
+    char dir[O2N_GIFT_NAME], file[O2N_GIFT_NAME];
+    if (!o2n_gift_split(path, dir, file)) {
+        gift_log("file", "(bad path)", NULL, false);
+        o2n_wr64(self, 0);
+        return GIFT_NOT_FOUND;
+    }
+    return gift_open(self, dir, file);
+}
+
+uint32_t o2n_s2_gift_file_read(void *self, uint64_t *out, int64_t offset, void *buf, uint64_t size)
+{
+    const O2nGiftFile *f = (const O2nGiftFile *)(uintptr_t)o2n_rd64(self);
+    if (!f || !out) {
+        return GIFT_NOT_FOUND;
+    }
+    *out = o2n_gift_read(f, offset, buf, size);
+    return 0;
+}
+
+int64_t o2n_s2_gift_file_size(void *self)
+{
+    const O2nGiftFile *f = (const O2nGiftFile *)(uintptr_t)o2n_rd64(self);
+    return f ? f->entry.size : 0;
 }
 
 bool o2n_s2_clock_live(void)

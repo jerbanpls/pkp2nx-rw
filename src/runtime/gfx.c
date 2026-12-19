@@ -1086,6 +1086,20 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {O2N_S2_EV_USER_TIME, FN(o2n_s2_user_time)},
     {O2N_S2_EV_NET_TIME, FN(o2n_s2_net_time)},
     {O2N_S2_EV_NET_NOW, FN(o2n_s2_net_now)},
+    /* Mystery Gift from the user's own gift files (s2only.c): installed by
+       boot.c only while Online events is on and gifts were read at boot. */
+    {O2N_S2_GIFT_MOUNT, FN(o2n_s2_gift_mount)},
+    {O2N_S2_GIFT_UNMOUNT, FN(o2n_s2_gift_unmount)},
+    {O2N_S2_GIFT_DIR_NEW, FN(o2n_s2_gift_dir_new)},
+    {O2N_S2_GIFT_DIR_END, FN(o2n_s2_gift_dir_end)},
+    {O2N_S2_GIFT_DIR_OPEN, FN(o2n_s2_gift_dir_open)},
+    {O2N_S2_GIFT_DIR_READ, FN(o2n_s2_gift_dir_read)},
+    {O2N_S2_GIFT_FILE_NEW, FN(o2n_s2_gift_file_new)},
+    {O2N_S2_GIFT_FILE_END, FN(o2n_s2_gift_file_end)},
+    {O2N_S2_GIFT_FILE_OPEN, FN(o2n_s2_gift_file_open)},
+    {O2N_S2_GIFT_FILE_OPEN_PATH, FN(o2n_s2_gift_file_open_path)},
+    {O2N_S2_GIFT_FILE_READ, FN(o2n_s2_gift_file_read)},
+    {O2N_S2_GIFT_FILE_SIZE, FN(o2n_s2_gift_file_size)},
 
     /* SDK exports that a game module imports and whose SDK code reaches
        nn::gsv::GetUserSession (the Switch 2 graphics supervisor), found with a

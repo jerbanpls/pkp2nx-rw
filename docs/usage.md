@@ -288,6 +288,27 @@ The settings are saved per game in
 | `diagnostics` | `off`, `on` | rendering dumps; slow, leave off to play |
 | `gpu_timing` | `auto`, `on`, `off` | GPU timestamps for the log's frame pacing summary; `auto` (the default) takes them only when `log_level` is `info` or more, so with no log they cost nothing |
 
+## Mystery Gift from your own gift files
+
+The game receives Mystery Gifts through the console's delivery cache, which
+Nintendo's servers fill on a Switch 2. PKP2NX has no access to those servers
+and **contains no gifts**. If you have gift files that you obtained yourself,
+PKP2NX can hand them to the game:
+
+1. Turn on **Online events** for the game in the settings app.
+2. Copy the files to `sdmc:/switch/pkp2nx/games/<folder>/gifts/<directory>/`
+   (`/switch/ounce2nx/...` on setups from before the rename). For Pokopia the
+   directory the game reads is `normal`, for example
+   `.../games/pokopia/gifts/normal/`.
+3. Start the game and open its Mystery Gift screen.
+
+Names may use `A-Z a-z 0-9 _ - .` (1 to 31 characters); other files are
+skipped. At most 8 directories of 100 files each, 1 MiB per file and 4 MiB in
+all. The files are read once when the game starts; add or remove files with
+the game closed. The log says how many were found (`gifts: ...`) and which
+ones the game opened. The game ignores files it does not recognise. To stop,
+delete the `gifts` folder or turn Online events off.
+
 ## Logs
 
 Logs are off by default. Set **Log detail** in the game's
