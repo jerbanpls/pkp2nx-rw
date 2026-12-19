@@ -22,7 +22,9 @@ PKP1.2 test build:** the Updates page offers it.
   the PC. It keeps a copy of the files it replaces, so **Undo last update** and the PKP2NX Rescue app can
   go back. **Keep this update** ends that once you are happy. An update that needs new shader packs is
   not offered on the Switch: install it with the desktop app. **Test builds on / off** (off by default)
-  offers early test versions to testers; the desktop app has the same switch.
+  offers early test versions to testers.
+- **The desktop app tells you about a new version** (Settings → Updates): it checks only when you ask,
+  says when a newer release (or, with Test builds on, a test build) is out, and opens its page.
 - **PokoHexNX save editor (experimental),** in its own **Save editor** tab of the Switch settings app,
   ported from PokoHex by berichan (GPL-3.0). It opens a JKSV backup from `sdmc:/JKSV/Pokopia` and saves
   your changes as a **new** backup next to it; your game save and the chosen backup are never changed.
@@ -48,6 +50,8 @@ PKP1.2 test build:** the Updates page offers it.
   language for titles built with this version. From upstream Ounce2NX 0.1.6. Not yet tested on a
   console.
 - **1% and 0.1% lows** in the log and `last-summary.txt`, for performance reports.
+- **Save Inspector:** Life Coins in 3.0.0 saves are now shown as checked (the place was confirmed on a
+  real save).
 - **Guides:** `docs/testing.md` (short tests anyone can repeat and what to send) and `docs/modding.md`
   (for mod makers).
 
@@ -63,6 +67,8 @@ PKP1.2 test build:** the Updates page offers it.
   and show **Done** or **No change** after use. Jump momentum and Camera aim are one slider each (the
   far left is Off); your `mods.ini` values are kept. Turning on Cheats or Box tabs shows their rows at
   once, the cursor stays where it was, and rows that never showed on screen now do.
+- **Less GPU work with no log.** The frame timing measurements now run only while a log is being
+  written (Log detail Normal or more), so players with the log off no longer pay for them.
 - **Windows first.** The Windows app is now the main way to use PKP2NX on Windows; the Linux app under
   WSL2 is the fallback. The release page lists which file is for whom.
 
