@@ -72,17 +72,17 @@ constexpr Def kDefs[] = {
     {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, kAlways, nullptr, nullptr, nullptr},
     // Actions
     // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
-    {"Add 1,000 coins", Kind::Action, Key::Count, Key::Cheats, &do_add_coins,
-     "Move left or right to add 1,000 Life Coins at once (up to the game's limit). Shows Done, or No change at the limit or in Link Play.",
+    {"Cheat: Add 1,000 coins", Kind::Action, Key::Count, Key::Cheats, &do_add_coins,
+     "Cheat. Left or right adds 1,000 Life Coins at once, up to the game's limit. Done, or No change at the limit or in Link Play.",
      nullptr},
-    {"Refill PP", Kind::Action, Key::Count, Key::Cheats, &do_refill_pp,
-     "Move left or right to refill ability PP at once, to the highest value seen since the game started. Shows Done or No change.",
+    {"Cheat: Refill PP", Kind::Action, Key::Count, Key::Cheats, &do_refill_pp,
+     "Cheat. Left or right refills ability PP at once, to the highest value seen since the game started. Done or No change.",
      nullptr},
-    {"Fill bag stacks to 99", Kind::Action, Key::Count, Key::Cheats, &do_refill_bag,
-     "Move left or right to raise every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change.",
+    {"Cheat: Bag stacks to 99", Kind::Action, Key::Count, Key::Cheats, &do_refill_bag,
+     "Cheat. Left or right raises every item stack in the bag to 99 at once. Empty slots stay empty. Done or No change.",
      nullptr},
-    {"Water Gun area", Kind::Action, Key::Count, Key::Cheats, &do_water_area,
-     "Move left or right to step the Water Gun's area: the game's own, 25, 50, 75, 100 cells, then back. Resets when the game restarts.",
+    {"Cheat: Water Gun area", Kind::Action, Key::Count, Key::Cheats, &do_water_area,
+     "Cheat. Left or right steps the Water Gun's area: the game's own, 25, 50, 75, 100 cells, then back. Resets when the game restarts.",
      &water_state},
 };
 constexpr int kDefCount = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
@@ -191,6 +191,7 @@ public:
     void pick(int i, int pos) override {
         if (slot_def_[i] >= 0) {
             vals_[slot_def_[i]] = pos ? 1 : 0;
+            keep_def_ = slot_def_[i];   // the switch stays on the page on screen, so the cursor can stay on it
             layout();
             return;
         }
@@ -253,6 +254,11 @@ private:
             if (shown_now(d)) vis[nv++] = d;
         const bool paged = nv > kDirtySlot;
         pages_ = paged ? (nv + kPerPage - 1) / kPerPage : 1;
+        if (keep_def_ >= 0) {   // a switch was moved: the page that holds it (rows above it may have come or gone)
+            for (int k = 0; k < nv; ++k)
+                if (vis[k] == keep_def_) { page_ = paged ? k / kPerPage : 0; break; }
+            keep_def_ = -1;
+        }
         if (page_ >= pages_) page_ = pages_ - 1;
         n_ = 0;
         if (paged) slot_def_[n_++] = -1;
@@ -274,6 +280,7 @@ private:
     uint8_t result_[kDefCount] = {};   // an action's last result while the screen is open
     int slot_def_[kSlots] = {-2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2};   // def of a slot; -1 the Page row
     int n_ = 0, pages_ = 1, page_ = 0;
+    int keep_def_ = -1;                // def of the switch just moved (layout() keeps its page)
 };
 
 constinit ModsTab g_mods;

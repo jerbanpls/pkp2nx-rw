@@ -308,15 +308,16 @@ int hook_store(::Ctx* c, uint64_t, void*) {
         }
         case Use::ReadOnly: return 1;
         case Use::Rows: {                            // the store's callers move the cursor next, as a tab change does last
+            int row_after = -1;
             const int at = list_selection(c);
             vector_to_store();
-            m->pick(row, pos);
+            row_after = pick_keep(*m, row, pos);   // the moved row is found again by its label: a Page row may appear above it
             // The game keeps the widgets of a list whose rows are the same, so they would not read the new values: an empty list
             // first makes the second build create them again. The cursor stays on the row it was on (owner, 2026-12-18: going back
             // to the top after each press was not usable).
             for (uint8_t* r : g.rec) if (r) r[0x12] = kNoGroup;
             call(c, g.base + kRebuildList, g.child);
-            show_tab(c, at >= 0 ? at : row);
+            show_tab(c, row_after >= 0 ? row_after : at >= 0 ? at : row);
             call(c, g.base + kCursor, g.child, 1);
             // The game marks the screen changed only when one of its widgets moves; a pick that changed values marks it here, so
             // leaving the screen commits them (Lite, 2026-12-16: an event press was lost on leaving).

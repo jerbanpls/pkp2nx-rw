@@ -62,6 +62,23 @@ public:
     }
 };
 
+// Moves row i to pos (pick()) and returns the row the same row has afterwards, found by its label, or -1 if it is gone. Rows may come
+// or go (a Page row appears once there are more rows than slots), so an index kept across pick() can land on another row.
+inline int pick_keep(TabModel& m, int i, int pos) {
+    char label[64];
+    size_t k = 0;
+    for (const char* s = m.label(i); s && *s && k < sizeof label - 1; ++s) label[k++] = *s;
+    label[k] = 0;
+    m.pick(i, pos);
+    for (int r = 0; r < m.count(); ++r) {
+        const char* s = m.label(r);
+        size_t j = 0;
+        while (s && s[j] && label[j] && s[j] == label[j]) ++j;
+        if (s && s[j] == label[j] && label[j] == 0) return r;
+    }
+    return -1;
+}
+
 TabModel& mods_tab();     // pkp_options_mods.cpp: the mod switches and values (and, TODO, the cheats' actions)
 TabModel& items_tab();    // pkp_options_items.cpp: a stack of the bag and its new count (item editor)
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
