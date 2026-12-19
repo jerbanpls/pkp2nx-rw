@@ -272,6 +272,7 @@ The settings are saved per game in
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
 | `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log |
 | `diagnostics` | `off`, `on` | rendering dumps; slow, leave off to play |
+| `gpu_timing` | `auto`, `on`, `off` | GPU timestamps for the log's frame pacing summary; `auto` (the default) takes them only when `log_level` is `info` or more, so with no log they cost nothing |
 
 ## Logs
 

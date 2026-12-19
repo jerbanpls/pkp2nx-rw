@@ -3108,6 +3108,13 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     g_o2n_gfx.diagnostics = cfg->diagnostics;
     g_o2n_gfx.draw_timing = cfg->draw_timing;
+    g_o2n_gfx.frame_timestamps =
+        cfg->gpu_timing == 1 ||
+        (cfg->gpu_timing == 0 && (cfg->diagnostics || cfg->draw_timing ||
+                                  cfg->log_level >= O2N_LOG_INFO));
+    O2N_INFO("frame pacing: GPU timestamps %s (gpu_timing %s)",
+             g_o2n_gfx.frame_timestamps ? "on" : "off",
+             cfg->gpu_timing == 1 ? "on" : cfg->gpu_timing == 2 ? "off" : "auto");
     g_o2n_gfx.draw_dump_sticks = cfg->draw_dump_sticks;
     g_o2n_gfx.record_buf = g_b.record;
     if (o2n_gfx_service_start()) {

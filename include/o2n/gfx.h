@@ -58,6 +58,7 @@ typedef struct {
     bool scene_fxaa;
     bool diagnostics;   /* diagnostics setting: rendering dumps on fixed frames */
     bool draw_timing;    /* draw_timing setting: GPU time by draw in sampled frames */
+    bool frame_timestamps; /* gpu_timing setting, resolved: frame pacing GPU timestamps */
     bool draw_dump_sticks; /* draw_dump_sticks setting: both sticks start a draw dump */
     uint64_t record_buf; /* video_capture: the recording buffer set aside at boot, 0 if none */
     uint64_t limit_ticks; /* fps_limit: ticks the presenting thread slept so far */

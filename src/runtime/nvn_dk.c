@@ -18118,7 +18118,7 @@ static bool fp_queue(const NvnQueueHost *q)
    for the submit's end). */
 static bool fp_mark(NvnQueueHost *q, uint32_t kind)
 {
-    if (!fp_queue(q)) {
+    if (!g_o2n_gfx.frame_timestamps || !fp_queue(q)) {
         return false;
     }
     FpFrame *f = fp_cur();

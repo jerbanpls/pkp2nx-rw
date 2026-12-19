@@ -195,6 +195,10 @@ typedef struct {
        frame pacing summary (o2n/passtime.h). Those frames run slower, so it
        is off unless turned on. */
     bool draw_timing;
+    /* GPU timestamps around each submit for the frame pacing summary:
+       0 auto (only when the log is at info or more, or with diagnostics:
+       with no log they would only cost GPU time), 1 on, 2 off. */
+    uint8_t gpu_timing;
     /* Both sticks pressed in at once start a draw dump of 2 frames (nvn_dk.c,
        "on sticks frames N"; once per start). Off unless turned on. */
     bool draw_dump_sticks;
