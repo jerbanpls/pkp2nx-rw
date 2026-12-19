@@ -75,7 +75,7 @@ maintained for Pokopia only; for other games, use upstream
 - **Performance:** aims for 30 fps at 720p; dynamic resolution lowers the
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
   Measured numbers: [Performance data](#performance-data).
-- **PC side:** Windows x64, Linux, or macOS Apple silicon (experimental).
+- **PC side:** Windows x64, Linux, or macOS Apple silicon. The Mac download can arrive a little after the others, when GitHub has no Mac build machine free; nobody has reported on a real Mac yet.
   On Windows, WSL2 with the Linux app is the fallback. The native Windows
   app has no test record on a console yet.
 - **Save editor and console language** are experimental and not yet tested
@@ -140,7 +140,7 @@ not photos of a console.
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
   file
 - Your console's keys (`prod.keys`)
-- A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon (experimental)
+- A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
 - ffmpeg, if you want to re-encode a game's movies
@@ -200,10 +200,11 @@ menu.
 To copy the files yourself, see
 [docs/usage.md](docs/usage.md#copying-by-hand).
 
-## macOS Apple silicon (experimental)
+## macOS Apple silicon
 
-> **Experimental.** Requires an Apple silicon Mac (arm64) on macOS 13 or
-> newer.
+> Requires an Apple silicon Mac (arm64) on macOS 13 or newer. The Mac download
+> can arrive a little after the Windows and Linux files, when GitHub has no Mac
+> build machine free. Nobody has reported on a real Mac yet: reports are welcome.
 
 1. Download `PKP2NX-macos-arm64.zip` from [Releases](../../releases) and unzip
    it (moves `PKP2NX.app` into `~/Downloads` or `/Applications`).
