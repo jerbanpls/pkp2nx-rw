@@ -68,7 +68,8 @@ int g_event_n = 0;
 int g_set_event = -1;                         // the event row last pressed: its note says the date is set
 char g_set_note[kDescLen];
 
-int saved_zone_pos() { return zone_pos(settings::get_double(settings::Key::TimeZone)); }
+// mods.ini's time zone in minutes (a half or quarter hour written there is kept) and the row position nearest it.
+int g_file_zone = 0;
 
 class TimeTab final : public TabModel {
 public:
@@ -114,7 +115,7 @@ public:
             put_int(e, static_cast<size_t>(out + n - e), pos);
             return out;
         }
-        if (i == kZoneRow) { zone_text(zone_minutes(pos), out, n); return out; }
+        if (i == kZoneRow) { zone_text(zone_min(pos), out, n); return out; }
         if (is_page(i)) {
             char* e = put_str(out, out + n, "Page ");
             e = put_int(e, static_cast<size_t>(out + n - e), pos + 1);
@@ -127,7 +128,9 @@ public:
     int def(int i) const override { return i == kZoneRow ? zone_pos(0.0) : 0; }
 
     void open(::Ctx*) override {
-        const int zp = saved_zone_pos();
+        g_file_zone = zone_file_minutes(settings::get_double(settings::Key::TimeZone));
+        const int zp = zone_pos(g_file_zone / 60.0);
+        orig[kZoneRow] = zp;   // zone_min() below reads it
         const int64_t now = console_now() + nxrt::clock::offset() + zone_seconds(zp);
         int v[6] = {kFirstYear, 1, 1, 0, 0, 0};
         if (console_now()) calendar_of(now, v);
@@ -146,13 +149,14 @@ public:
         for (int i = 0; i < kSlots; ++i) cur[i] = orig[i] = 0;
         for (int i = 0; i < kClockRows; ++i) cur[i] = orig[i] = rows[i];
         cur[kZoneRow] = orig[kZoneRow] = zp;
-        TT_LOG("time travel: Time tab open, %d events, %s, time zone %d min", g_event_n, paged() ? "paged" : "one page", zone_minutes(zp));
+        TT_LOG("time travel: Time tab open, %d events, %s, time zone %d min", g_event_n, paged() ? "paged" : "one page", g_file_zone);
     }
 
     void commit(::Ctx* c) override {
         if (cur[kZoneRow] != orig[kZoneRow]) {   // saved by the background thread (pkp_mods.cpp), like the Mods tab
-            settings::set_double(settings::Key::TimeZone, zone_minutes(cur[kZoneRow]) / 60.0);
-            TT_LOG("time travel: time zone now %d min from UTC", zone_minutes(cur[kZoneRow]));
+            settings::set_double(settings::Key::TimeZone, zone_min(cur[kZoneRow]) / 60.0);
+            g_file_zone = zone_minutes(cur[kZoneRow]);
+            TT_LOG("time travel: time zone now %d min from UTC", g_file_zone);
         }
         if (!clock_rows_changed()) return;
         // Link Play: the game allows no Save and Quit, so there would be no reload (V1, 2026-12-16: the offset went live unsaved).
@@ -197,12 +201,12 @@ public:
             e = put_int(e, static_cast<size_t>(g_set_note + kDescLen - e), date % 100);
             e = put_str(e, g_set_note + kDescLen, " 12:00 ");
             char z[16];
-            zone_text(zone_minutes(cur[kZoneRow]), z, sizeof z);
+            zone_text(zone_min(cur[kZoneRow]), z, sizeof z);
             e = put_str(e, g_set_note + kDescLen, z);
             put_str(e, g_set_note + kDescLen, ". Apply to travel.");
             g_set_event = event_of(i);
             TT_LOG("time travel: %s: the date rows are %04d-%02d-%02d %02d:00 (time zone %d min)", g_events[event_of(i)].name, date / 10000,
-                   date / 100 % 100, date % 100, kEventHour, zone_minutes(cur[kZoneRow]));
+                   date / 100 % 100, date % 100, kEventHour, zone_min(cur[kZoneRow]));
         }
         for (int s = kRealRow; s < kSlots; ++s) cur[s] = orig[s] = s == kFixed && paged() ? page_ : 0;   // the event rows stay buttons
     }
@@ -235,7 +239,7 @@ private:
         e = put_str(e, end, cur[5] < 10 ? ":0" : ":");
         e = put_int(e, static_cast<size_t>(end - e), cur[5]);
         char z[16];
-        zone_text(zone_minutes(cur[kZoneRow]), z, sizeof z);
+        zone_text(zone_min(cur[kZoneRow]), z, sizeof z);
         e = put_str(e, end, " ");
         e = put_str(e, end, z);
         if (g_set_event >= 0 && g_set_event < g_event_n) {
@@ -262,7 +266,9 @@ private:
         TT_LOG("time travel: back to real time asked (offset now %lld s)%s", static_cast<long long>(nxrt::clock::offset()),
                nxrt::clock::offset() == 0 ? ": already real time, nothing to do" : "");
     }
-    static int64_t zone_seconds(int pos) { return static_cast<int64_t>(zone_minutes(pos)) * 60; }
+    // The zone at a row position: mods.ini's own value while the row is where it opened, else the whole hour of the position.
+    int zone_min(int pos) const { return pos == orig[kZoneRow] ? g_file_zone : zone_minutes(pos); }
+    int64_t zone_seconds(int pos) const { return static_cast<int64_t>(zone_min(pos)) * 60; }
     static int date_of(int64_t posix) {
         int v[6];
         calendar_of(posix, v);

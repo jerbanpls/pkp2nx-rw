@@ -89,6 +89,15 @@ int zone_pos(double hours) {
 
 int zone_minutes(int pos) { return kZoneFirst + clamp_pos(pos, kZoneCount) * kZoneStep; }
 
+int zone_file_minutes(double hours) {
+    if (!(hours == hours)) return 0;   // NaN: UTC
+    const double q = hours * 4.0;
+    const double r = q < 0 ? q - 0.5 : q + 0.5;
+    const int quarters = r < -1e6 ? -1000000 : r > 1e6 ? 1000000 : static_cast<int>(r);
+    const int m = quarters * 15;
+    return m < kZoneFirst ? kZoneFirst : m > kZoneLast ? kZoneLast : m;
+}
+
 void zone_text(int minutes, char* out, size_t n) {
     if (!n) return;
     char* const end = out + n;

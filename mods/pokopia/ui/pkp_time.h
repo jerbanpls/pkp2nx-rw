@@ -41,13 +41,15 @@ int clamp_pos(int pos, int count);
 int64_t posix_of(int year, int month, int day, int hour, int minute);
 void calendar_of(int64_t posix, int v[6]);
 
-// The Time tab's "Time zone" row (issue #1): the date rows show and take the time of this zone, UTC-12:00 to UTC+14:00 in 15-minute
-// steps. mods.ini keeps it as hours from UTC (time_zone = 7, 5.5, -3). zone_pos: hours -> row position (nearest step, clamped);
-// zone_minutes: row position -> minutes from UTC; zone_text: "UTC", "UTC+7", "UTC+5:30", "UTC-3:30" (n bytes at out).
-constexpr int kZoneStep = 15, kZoneFirst = -12 * 60, kZoneLast = 14 * 60;
+// The Time tab's "Time zone" row (issue #1): the date rows show and take the time of this zone, UTC-12 to UTC+14 in whole hours.
+// mods.ini keeps it as hours from UTC (time_zone = 7, -3; a half or quarter hour such as 5.5 or 5.75 is kept as written until the row
+// is moved). zone_pos: hours -> row position (nearest hour, clamped); zone_minutes: row position -> minutes from UTC;
+// zone_file_minutes: mods.ini's hours -> minutes (nearest 15, clamped); zone_text: "UTC", "UTC+7", "UTC+5:30", "UTC-3:30".
+constexpr int kZoneStep = 60, kZoneFirst = -12 * 60, kZoneLast = 14 * 60;
 constexpr int kZoneCount = (kZoneLast - kZoneFirst) / kZoneStep + 1;
 int zone_pos(double hours);
 int zone_minutes(int pos);
+int zone_file_minutes(double hours);
 void zone_text(int minutes, char* out, size_t n);
 
 }  // namespace nxrt::games::pkp

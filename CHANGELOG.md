@@ -18,10 +18,11 @@ name are not part of PKP2NX.
   files are kept. After the rename, older versions can no longer be installed from the Updates page.
   Details: `docs/usage.md`, "The folder's old name".
 - **Time travel in your own time zone.** The Mods menu's Time tab has a new **Time zone** row
-  (UTC-12 to UTC+14, in 15-minute steps). Set it to your console's time zone and the date and time
-  rows show and take your local time, so 00:00 in the rows is 00:00 in the game. It is saved in
-  `mods.ini` as `time_zone` (hours from UTC, for example `time_zone = 7`). Changing only the time zone
-  does not move the game's clock. UTC stays the default.
+  (UTC-12 to UTC+14, in whole hours). Set it to your console's time zone and the date and time rows
+  show and take your local time, so 00:00 in the rows is 00:00 in the game. It is saved in `mods.ini`
+  as `time_zone` (hours from UTC, for example `time_zone = 7`; for a half-hour zone write it there,
+  for example `time_zone = 5.5`). Changing only the time zone does not move the game's clock. UTC
+  stays the default.
 
 ## PKP1.2-pre2
 
