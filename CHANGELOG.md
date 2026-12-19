@@ -9,10 +9,11 @@ name are not part of PKP2NX.
 
 ## PKP1.2-pre3
 
-A pre-release for testing. You must own the game and supply your own dump. No
-game data is included. Consoles on PKP1.2-pre2 with Test builds on get it in the
-Switch settings app (System → Updates); from PKP1.1, install it by hand as
-before.
+A test build for the developer's own update tests. You do not need it: stay on
+PKP1.1 (or PKP1.2-pre2) and wait for PKP1.2, which follows shortly with the same
+changes. You must own the game and supply your own dump. No game data is
+included. Consoles on PKP1.2-pre2 with Test builds on get it in the Switch
+settings app (System → Updates).
 
 - **1% and 0.1% lows in the log.** The frame pacing summaries and `last-summary.txt` now include the
   frame rate of the slowest 1% and 0.1% of frames, for performance tests.
