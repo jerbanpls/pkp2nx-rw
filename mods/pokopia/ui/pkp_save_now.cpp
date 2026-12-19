@@ -112,8 +112,8 @@ struct State {
     std::atomic<bool> open{false};      // the prompt's button: open the Save popup at the menu's next step
     std::atomic<uint64_t> armed{0};     // the menu whose Save and Quit popup is a Save (0 = none)
     std::atomic<bool> popup_saved{false};
-    std::atomic<int64_t> restore_offset{0};   // save_and_quit(): the clock offset to go back to when it cannot run
-    std::atomic<int> quit_frames{0};    // save_and_quit(): game frames left to start it at the idle pause menu (0 = none)   // a Save popup's save reached the write: the frame step watches it
+    std::atomic<int64_t> travel_target{0};    // travel(): the clock offset to set when the Save and Quit starts
+    std::atomic<bool> travel_wait{false};   // travel(): a Save and Quit waits for the next idle pause menu   // a Save popup's save reached the write: the frame step watches it
     bool menu_hooks = false;            // both step machine hooks are on (else the button saves at once, as before)
     int phase = 0;                      // Phase
     int phase_frames = 0;               // game frames left in Confirm / Done / Failed
@@ -122,7 +122,6 @@ struct State {
     int shown_phase = -1;               // the label the part shows now
 };
 
-constexpr int kQuitFrames = 900;   // game frames (30 s at 30 fps): save_and_quit() waits this long for the idle pause menu
 enum Phase { kIdle = 0, kConfirm, kSaving, kDone, kFailed };
 constexpr int kConfirmFrames = 120, kResultFrames = 90;   // game frames (4 s and 3 s at 30 fps)
 
@@ -252,28 +251,29 @@ void set_phase(int ph, int frames);
 // does (step 2), marked as a Save. Only from the idle menu (step 1) and only when the game allows its own Save and Quit here.
 // Switch port (time travel, 2026-12-16): the game's own Save and Quit after its Yes, without the popup: the autosave is asked to
 // save now and the menu goes to step 3, exactly as 0x10d18ac..0x10d18d4 do; steps 3, 4 and 5 then save and leave for the title.
-// Switch port: a clock change that cannot be saved and reloaded is taken back, so the game never runs on a time it did not reload for.
-void undo_offset() {
-    const int64_t back = g.restore_offset.load(std::memory_order_relaxed);
-    nxrt::clock::set_offset(back);
-    NXLOG_W(kTag, "save now: the clock offset goes back to %lld s (no reload)", static_cast<long long>(back));
-}
-
 // At the step machine's common exit (0x10d2010, step 1's own handler), so step 3 first runs on the next frame as after the game's
 // Yes. (From menu_run, before the step is read, step 3 ran in the same frame, saw the autosave still idle and took step 6, the game's
 // "save failed" message, although the save went on: V1, 2026-12-16.)
 void menu_exit(::Ctx* c, uint64_t, void*) {
     const uint64_t m = c->x[19];
-    if (g.quit_frames.load(std::memory_order_acquire) > 0 && guest::ok(m + 164, 4) && rd<uint32_t>(m + 164) == kStepIdle &&
-        !g.armed.load(std::memory_order_acquire)) {
-        g.quit_frames.store(0, std::memory_order_release);
-        if (!(guest::call(c, g.base + kActionAllowed, m, kActionSaveQuit) & 1)) {
-            NXLOG_W(kTag, "save now: save and back to the title asked for, but the game allows no Save and Quit here");
-            undo_offset();
-            return;
-        }
-        const uint64_t game = rd<uint64_t>(g.base + layout::kGameState);
-        if (!game) return;
+    if (!g.travel_wait.load(std::memory_order_acquire) || !guest::ok(m + 164, 4)) return;
+    const uint32_t step = rd<uint32_t>(m + 164);
+    static uint32_t logged = ~0u;   // game thread only
+    if (step != logged) {
+        logged = step;
+        NXLOG_I(kTag, "save now: time travel waits, pause menu step %u", step);
+    }
+    if (step != kStepIdle || g.armed.load(std::memory_order_acquire)) return;
+    const uint64_t game = rd<uint64_t>(g.base + layout::kGameState);
+    if (!game) return;
+    g.travel_wait.store(false, std::memory_order_release);
+    logged = ~0u;
+    if (!(guest::call(c, g.base + kActionAllowed, m, kActionSaveQuit) & 1)) {
+        NXLOG_W(kTag, "save now: time travel dropped: the game allows no Save and Quit here (the clock is unchanged)");
+        return;
+    }
+    {
+        nxrt::clock::set_offset(g.travel_target.load(std::memory_order_acquire));
         guest::call(c, g.base + layout::kAutosaveNow, game + layout::kStateAutosaveObj, 1, 0);
         NXLOG_I(kTag, "save now: saving and going back to the title (the game's Save and Quit, no popup)");
         title_continue::arm();   // the title then continues the save by itself
@@ -471,11 +471,6 @@ void step_save(::Ctx* c) {
 
 void game_frame(::Ctx* c) {
     if (!g.base) return;
-    if (int q = g.quit_frames.load(std::memory_order_relaxed); q > 0 && g.quit_frames.compare_exchange_strong(q, q - 1) && q == 1)
-    {
-        NXLOG_I(kTag, "save now: save and back to the title dropped (no idle pause menu in time)");
-        undo_offset();
-    }
     if (g.popup_saved.exchange(false, std::memory_order_acq_rel)) {   // Switch port: the popup's save is writing; say when it is done
         g.watch = 3600;
         g.writing = true;
@@ -493,10 +488,19 @@ void game_frame(::Ctx* c) {
 // Switch port: ask for the same save as the prompt's button (the Settings tab's Save row). Any thread.
 namespace save_now {
 void request() { g.save.store(true, std::memory_order_release); }
-void save_and_quit(int64_t restore_offset) {
-    g.restore_offset.store(restore_offset, std::memory_order_relaxed);
-    g.quit_frames.store(kQuitFrames, std::memory_order_release);
-    NXLOG_I(kTag, "save now: save and back to the title asked for (starts at the pause menu)");
+void travel(int64_t target) {
+    g.travel_target.store(target, std::memory_order_release);
+    g.travel_wait.store(true, std::memory_order_release);
+    NXLOG_I(kTag, "save now: time travel to offset %lld s waits for the pause menu (then saves and goes back to the title)",
+            static_cast<long long>(target));
+}
+void cancel_travel() {
+    if (g.travel_wait.exchange(false, std::memory_order_acq_rel)) NXLOG_I(kTag, "save now: the waiting time travel is cancelled");
+}
+bool travel_waiting(int64_t* target) {
+    if (!g.travel_wait.load(std::memory_order_acquire)) return false;
+    if (target) *target = g.travel_target.load(std::memory_order_acquire);
+    return true;
 }
 }  // namespace save_now
 

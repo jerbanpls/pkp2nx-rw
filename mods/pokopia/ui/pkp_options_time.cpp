@@ -16,8 +16,9 @@
 // row (issue #1, saved in mods.ini as time_zone, hours from UTC; UTC by default). The date rows show and take that zone's time; changing
 // only the zone never moves the game clock. The console's time cannot be
 // read on a game thread (no newlib or libnx calls there): the runtime's background thread samples it once a second (time_sample()), so the
-// rows' "now" is up to a second old. The game's clock is console + clock offset; on commit the offset is chosen - console, and the game
-// is saved and sent back to the title (save_now::save_and_quit) so that it reads the new time. A shift under a minute is not applied.
+// rows' "now" is up to a second old. The game's clock is console + clock offset; on commit the travel (offset = chosen - console) is
+// handed to save_now::travel: at the next idle pause menu the offset is set, the game saves and goes back to the title, so that it reads
+// the new time. Until then the travel waits (the tab shows "Waiting") and the clock is unchanged. A shift under a minute is not applied.
 #include "ui/pkp_options_model.h"
 
 #include "core/pkp_settings.h"
@@ -102,6 +103,12 @@ public:
             return something_to_reset() ? "Press left or right: the game goes back to the console's own date and time when you close Settings."
                                         : "The game already follows the console's date and time.";
         if (i == 1) {
+            if (!changed_clock() && waiting_) {
+                char* e = put_str(note, end, "Waiting for the pause menu: there the game saves, goes back to the title and continues on ");
+                e = now_.travel ? target_into(e, end) : put_str(e, end, "the console's own time");
+                put_str(e, end, ". Back to real time, above, cancels it.");
+                return note;
+            }
             if (!changed_clock()) {
                 if (!now_.travel) return "The game follows the console's date and time. Pick an event below, or set a custom date at the bottom.";
                 char* e = put_str(note, end, "The game runs on a travelled clock (shown in ");
@@ -109,8 +116,8 @@ public:
                 put_str(e, end, "). Back to real time, above, undoes it.");
                 return note;
             }
-            if (!now_.travel) return "Close Settings to apply: the game saves, goes back to the title and continues on the console's own time.";
-            char* e = put_str(note, end, "Close Settings to apply: the game saves, goes back to the title and continues on ");
+            if (!now_.travel) return "Close Settings and stay on the pause menu: the game saves, goes back to the title and continues on the console's own time.";
+            char* e = put_str(note, end, "Close Settings and stay on the pause menu: the game saves, goes back to the title and continues on ");
             e = target_into(e, end);
             put_str(e, end, ".");
             return note;
@@ -119,9 +126,9 @@ public:
         if (is_event(i)) {
             const int k = event_of(i);
             if (k == now_.picked) {
-                char* e = put_str(note, end, "Picked. Close Settings to travel to ");
+                char* e = put_str(note, end, "Picked. Close Settings and stay on the pause menu: the game saves, goes back to the title and continues on ");
                 e = target_into(e, end);
-                put_str(e, end, ": the game saves and goes back to the title.");
+                put_str(e, end, ".");
                 return note;
             }
             char d[64];
@@ -140,8 +147,9 @@ public:
         char* const end = out + n;
         if (i == 0) return something_to_reset() ? "Press" : "Already real time";
         if (i == 1) {
-            if (!now_.travel) return now_travelled() && changed_clock() ? "Back to console time" : "Console time";
-            char* e = put_str(out, end, changed_clock() ? "Travel to " : "");
+            const bool wait = waiting_ && !changed_clock();
+            if (!now_.travel) return wait ? "Waiting: console time" : now_travelled() && changed_clock() ? "Back to console time" : "Console time";
+            char* e = put_str(out, end, changed_clock() ? "Travel to " : wait ? "Waiting: " : "");
             target_date_into(e, end);
             return out;
         }
@@ -179,8 +187,11 @@ public:
         file_zone_pos_ = zone_pos(g_file_zone / 60.0);
         Clock c;
         c.zone = file_zone_pos_;
-        c.travel = nxrt::clock::offset() != 0;
-        if (console_now()) set_fields(c, console_now() + nxrt::clock::offset() + zone_seconds(c.zone));
+        int64_t wait = 0;
+        waiting_ = save_now::travel_waiting(&wait);   // a travel from an earlier visit still waits for the pause menu
+        const int64_t eff = waiting_ ? wait : nxrt::clock::offset();
+        c.travel = eff != 0;
+        if (console_now()) set_fields(c, console_now() + eff + zone_seconds(c.zone));
         else TT_LOG("time travel: the console time is not read yet: the date rows start at %d-01-01", kFirstYear);
         in_force_ = now_ = c;
         const int today = console_now() ? date_of(console_now() + zone_seconds(c.zone)) : 0;
@@ -188,7 +199,7 @@ public:
         page_ = 0;
         sync();
         TT_LOG("time travel: Time tab open, %d events, %s, time zone %d min, %s", g_event_n, paged() ? "paged" : "one page", g_file_zone,
-               now_.travel ? "travelled" : "console time");
+               now_.travel ? (waiting_ ? "travel waiting" : "travelled") : (waiting_ ? "back to real time waiting" : "console time"));
     }
 
     void commit(::Ctx* c) override {
@@ -203,7 +214,9 @@ public:
         if (guest::call(c, base_ + layout::kIsOnline, 0) & 1) { TT_LOG("time travel: not during Link Play: nothing changed"); return; }
         const int64_t base = console_now();
         if (!base) { TT_LOG("time travel: the console time is not read yet: nothing changed"); return; }
-        const int64_t old = nxrt::clock::offset();
+        const int64_t actual = nxrt::clock::offset();
+        int64_t old = actual;
+        save_now::travel_waiting(&old);   // the offset in force once a waiting travel happens
         int64_t target = 0;
         if (now_.travel) {
             target = moment(now_) - base;
@@ -212,9 +225,16 @@ public:
         } else if (old == 0) {
             return;
         }
-        nxrt::clock::set_offset(target);
-        TT_LOG("time travel: offset %lld s, reload asked", static_cast<long long>(target));
-        save_now::save_and_quit(old);
+        const int64_t back = target > actual ? target - actual : actual - target;
+        if (back < kMinShift) {   // back to the clock the game runs on: only a waiting travel to drop
+            save_now::cancel_travel();
+            waiting_ = false;
+            TT_LOG("time travel: back to the clock in force (offset %lld s): nothing to reload", static_cast<long long>(actual));
+            return;
+        }
+        save_now::travel(target);
+        waiting_ = true;
+        TT_LOG("time travel: offset %lld s asked for, waits for the pause menu", static_cast<long long>(target));
     }
     void accept() override {
         in_force_ = now_;
@@ -380,6 +400,7 @@ private:
     int event_of(int i) const { return (paged() ? page_ * kPerPage : 0) + i - first_event(); }
 
     Clock now_, in_force_;
+    bool waiting_ = false;   // a travel waits for the pause menu (save_now::travel_waiting)
     int page_ = 0;
     int file_zone_pos_ = 0;
 public:

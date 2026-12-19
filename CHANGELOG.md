@@ -23,8 +23,10 @@ name are not part of PKP2NX.
   to pick it: the row says **Picked** and the Game clock line shows the date, for example "Travel to
   26 Dec 2026, 12:00". Events land at 12:00 on their first day, well inside the event (events run from
   05:00 on the first day to 04:59 on the last); the event running now says **Now**. Close Settings and
-  the game saves and goes back to the title in the picked time. The custom date and time rows are at
-  the bottom.
+  stay on the pause menu: the game saves and goes back to the title in the picked time. If you close
+  the pause menu first, the trip waits (the Game clock line says **Waiting**) and happens the next time
+  you open the pause menu; the game keeps its clock until then. Before, the trip was quietly dropped
+  after 30 seconds. The custom date and time rows are at the bottom.
 - **Time travel in your own time zone.** The Time tab has a new **Time zone** row (UTC-12 to UTC+14,
   in whole hours). Set it to your console's time zone and the date, the time and the events use your
   local time. It is saved in `mods.ini` as `time_zone` (hours from UTC, for example `time_zone = 7`;

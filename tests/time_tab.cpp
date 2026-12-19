@@ -34,8 +34,22 @@ namespace nxrt {
 const O2nModHost* g_host = &g_fake;
 }
 extern "C" void pkp_native_call(Ctx* c, uint64_t, uint64_t) { c->x[0] = 0; }   // the Link Play check: not in Link Play
+// The pause menu: a travel waits there (save_now::travel); pause_menu() is the next idle pause menu, where it saves and reloads.
+static bool g_wait;
+static int64_t g_wait_target;
 namespace nxrt::games::pkp::save_now {
-void save_and_quit(int64_t) { ++g_reloads; }
+void travel(int64_t t) { g_wait = true; g_wait_target = t; }
+void cancel_travel() { g_wait = false; }
+bool travel_waiting(int64_t* t) {
+    if (g_wait && t) *t = g_wait_target;
+    return g_wait;
+}
+}
+static void pause_menu() {
+    if (!g_wait) return;
+    g_offset = g_wait_target;
+    g_wait = false;
+    ++g_reloads;
 }
 
 using namespace nxrt::games::pkp;
@@ -58,9 +72,11 @@ static std::string value(int i) {
 static std::string value(const char* label) { return value(row(label)); }
 static const char* desc(const char* label) { return tab.desc(row(label)); }
 static void press(const char* label, int pos = 1) { tab.pick(row(label), pos); }
-static void close_settings() {
+// Closing Settings; `stay` = the player stays on the pause menu it closes into (else closes that too, at once).
+static void close_settings(bool stay = true) {
     tab.commit(&ctx);
     tab.accept();
+    if (stay) pause_menu();
 }
 static void mods_ini(const char* dir, const char* text) {
     std::ofstream(std::filesystem::path(dir) / "mods.ini") << text;
@@ -103,8 +119,8 @@ int main(int argc, char** argv) {
     press("Delibird's Gift Swap Part 2");
     assert(value("Delibird's Gift Swap Part 2") == "Picked");
     assert(value("Game clock") == "Travel to 26 Dec 2026, 12:00");
-    assert(std::strstr(desc("Game clock"), "Close Settings to apply") && std::strstr(desc("Game clock"), "26 Dec 2026, 12:00 UTC-5"));
-    assert(std::strstr(desc("Delibird's Gift Swap Part 2"), "Picked. Close Settings to travel to 26 Dec 2026, 12:00 UTC-5"));
+    assert(std::strstr(desc("Game clock"), "Close Settings and stay on the pause menu") && std::strstr(desc("Game clock"), "26 Dec 2026, 12:00 UTC-5"));
+    assert(std::strstr(desc("Delibird's Gift Swap Part 2"), "Picked. Close Settings and stay on the pause menu: the game saves, goes back to the title and continues on 26 Dec 2026, 12:00 UTC-5"));
     assert(value("Day") == "26" && value("Hour") == "12" && value("Year") == "2026");
     assert(value("Back to real time") == "Press" && tab.shape(0).use == Use::Rows);
     assert(tab.changed() && g_reloads == 0);
@@ -156,6 +172,42 @@ int main(int argc, char** argv) {
     assert(g_offset == 0 && g_reloads == 3);
     tab.open(nullptr);
     assert(value("Back to real time") == "Already real time" && value("Game clock") == "Console time");
+
+    // V1, 2026-12-18: Settings closed, then the pause menu at once. The travel waits for the pause menu; the clock is unchanged.
+    const int64_t part2 = posix_of(2026, 12, 26, 3, 0) - g_console;   // 12:00 at UTC+9 = 03:00 UTC
+    press("Delibird's Gift Swap Part 2");
+    close_settings(false);
+    assert(g_wait && g_offset == 0 && g_reloads == 3);
+    tab.open(nullptr);
+    assert(value("Game clock") == "Waiting: 26 Dec 2026, 12:00" && value("Back to real time") == "Press" && !tab.changed());
+    assert(std::strstr(desc("Game clock"), "Waiting for the pause menu") && std::strstr(desc("Game clock"), "26 Dec 2026, 12:00 UTC+9"));
+    close_settings(false);                                        // nothing changed: it still waits, same target
+    assert(g_wait && g_wait_target == part2 && g_reloads == 3);
+    // Back to real time cancels a waiting travel: nothing to reload.
+    tab.open(nullptr);
+    press("Back to real time");
+    assert(value("Game clock") == "Back to console time");
+    close_settings(false);
+    assert(!g_wait && g_offset == 0 && g_reloads == 3);
+    tab.open(nullptr);
+    assert(value("Game clock") == "Console time" && value("Back to real time") == "Already real time");
+    // Picked again and the pause menu left; the next pause menu travels.
+    press("Delibird's Gift Swap Part 2");
+    close_settings(false);
+    pause_menu();
+    assert(g_offset == part2 && g_reloads == 4);
+    // Back to real time from a travelled clock, pause menu left: "Waiting: console time" until the next pause menu.
+    tab.open(nullptr);
+    press("Back to real time");
+    close_settings(false);
+    assert(g_wait && g_wait_target == 0 && g_offset == part2);
+    tab.open(nullptr);
+    assert(value("Game clock") == "Waiting: console time" && value("Back to real time") == "Already real time");
+    assert(std::strstr(desc("Game clock"), "the console's own time"));
+    pause_menu();
+    assert(g_offset == 0 && g_reloads == 5);
+    tab.open(nullptr);
+    assert(value("Game clock") == "Console time");
 
     // Discarding the screen (B without saving) forgets a pick.
     press("Delibird's Gift Swap Part 2");
