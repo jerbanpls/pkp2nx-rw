@@ -19,6 +19,14 @@ You must own the game and supply your own dump. No game data is included.
   switch shows what it is set to. A tab now holds up to 11 rows before it pages; the Time tab shows two
   events a page.
 
+### New
+
+- **A clear message when the game files on the SD card are incomplete.** When a copy of the game data
+  stopped part way, the game used to show a black screen and go back to the Home menu (GitHub issue #2).
+  The desktop app now records how many game files it is about to copy and their size, and the Switch checks
+  them at start: if any are missing, it says how many and asks you to run **Copy to the console** again.
+  Game files copied by hand are not checked.
+
 ## PKP1.2
 
 You must own the game and supply your own dump. No game data is included.

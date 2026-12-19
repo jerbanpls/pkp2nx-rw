@@ -219,6 +219,35 @@ ROMFS_PACK_SUFFIX = ".o2n-pack"
 ROMFS_PACK_DIR = "romfs" + ROMFS_PACK_SUFFIX
 ROMFS_PACK_INDEX = "index"
 ROMFS_FOLDER_MAX = 32768
+# What a RomFS folder on the card should hold (include/o2n/romfs_expect.h):
+# written beside it before its files, so the launcher can tell a copy that
+# stopped part way from a whole one.
+ROMFS_EXPECT_SUFFIX = ".o2n-expect"
+
+
+def romfs_expect_text(src):
+    """The expect file for the RomFS folder src: its files (a big file once,
+    whatever its parts) and their bytes."""
+    files = 0
+    total = 0
+    for dirpath, _dirs, names in os.walk(src):
+        for n in names:
+            files += 1
+            total += os.path.getsize(os.path.join(dirpath, n))
+    return ("# PKP2NX: what the romfs folder beside this file should hold\n"
+            "files %d\nbytes %d\n" % (files, total))
+
+
+def put_romfs_expect(card, src, dest):
+    """Writes dest + ROMFS_EXPECT_SUFFIX on the card for the folder src."""
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix="o2n-expect-")
+    try:
+        with os.fdopen(fd, "w", newline="\n") as f:
+            f.write(romfs_expect_text(src))
+        card.put(tmp, dest + ROMFS_EXPECT_SUFFIX, full=True, quiet=True)
+    finally:
+        os.remove(tmp)
 
 
 def walk_romfs_units(src):
@@ -325,6 +354,8 @@ def push_romfs_pack(card, src, dest, full):
     if card.is_dir(dest):
         print("  removing the RomFS folder %s (the pack replaces it)" % dest, flush=True)
         card.remove_tree(dest)
+    if card.exists(dest + ROMFS_EXPECT_SUFFIX):
+        card.remove(dest + ROMFS_EXPECT_SUFFIX)  # the folder's list; the pack has its index
     print("RomFS done: %.2f GiB in %d min" % (total / (1 << 30), (time.time() - t_start) / 60),
           flush=True)
 
@@ -347,6 +378,9 @@ def push_base_romfs(card, prof, full, pack=False):
     if card.is_dir(pdest):
         print("  removing the packed RomFS %s (the folder replaces it)" % pdest, flush=True)
         card.remove_tree(pdest)
+    # Before the files: a copy that stops part way then leaves a list the
+    # card does not match, and the launcher says so instead of starting.
+    put_romfs_expect(card, _src, dest)
     total = sum(u[3] for u in units)
     parts = sum(1 for u in units if PARTS_SUFFIX + "/" in u[1])
     print("RomFS -> %s on %s (%d files%s, %.2f GiB)" %

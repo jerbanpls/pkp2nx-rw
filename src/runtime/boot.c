@@ -43,6 +43,7 @@
 #include "o2n/pgate.h"
 #include "o2n/upscale.h"
 #include "o2n/romfs_io.h"
+#include "o2n/romfs_expect.h"
 #include "o2n/stall.h"
 #include "o2n/util.h"
 #include "o2n/version.h"
@@ -1991,6 +1992,25 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     O2N_INFO("exefs %s (version %u), romfs %s", g_b.dump.exefs, g_b.dump.exefs_version,
              g_b.dump.romfs[0] ? g_b.dump.romfs : "(none)");
+    {
+        /* A copy that stopped part way (o2n/romfs_expect.h): say so now, not after the game
+           closes itself on a missing file. Without a romfs folder, the one beside exefs. */
+        char rdir[O2N_PATH_MAX], why[200];
+        if (g_b.dump.romfs[0]) {
+            snprintf(rdir, sizeof(rdir), "%s", g_b.dump.romfs);
+        } else {
+            snprintf(rdir, sizeof(rdir), "%s", g_b.dump.exefs);
+            char *slash = strrchr(rdir, '/');
+            if (slash) {
+                snprintf(slash + 1, sizeof(rdir) - (size_t)(slash + 1 - rdir), "romfs");
+            } else {
+                rdir[0] = 0;
+            }
+        }
+        if (!o2n_romfs_expect_check(rdir, why, sizeof(why))) {
+            FAIL("%s", why);
+        }
+    }
     {
         size_t len;
         snprintf(path, sizeof(path), "%s/main.npdm", g_b.dump.exefs);
