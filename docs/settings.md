@@ -12,7 +12,7 @@ CPU**, **Game options**, **Events**, **Extras**, **Experimental**,
 
 Screenshots below are of the app's desktop build, not photos of a console.
 
-![The top of a game's page (title ID blurred)](img/settings-top.png)
+![The top of a game's page (placeholder title ID)](img/settings-top.png)
 
 ![Graphics rows](img/settings-graphics.png)
 

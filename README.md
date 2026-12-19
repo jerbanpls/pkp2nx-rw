@@ -133,19 +133,22 @@ charts from your own logs: **[docs/performance.md](docs/performance.md)**.
 The PKP2NX settings app on the console groups each game's settings and says,
 under each row, what it does and does not do. The full list is in
 [docs/settings.md](docs/settings.md). The **Experimental** switches are
-off by default and unproven. These are screenshots of the app's desktop build,
-not photos of a console, taken before PKP1.2: they do not show the Updates
-page (System → Updates) or the Save editor tab yet.
+off by default and unproven. These are screenshots of the PKP1.2 app's desktop
+build on a test SD card, not photos of a console (the title ID is a
+placeholder). The Updates page (System → Updates) exists only on the console,
+so it is not shown here.
 
-![The game's page: the top of the Pokopia tab with the Graphics rows; the title ID is blurred](docs/img/settings-top.png)
+![The game's page: the top of the Pokopia tab with the Graphics rows](docs/img/settings-top.png)
 
 | Graphics | Memory and CPU |
 |---|---|
-| ![Graphics rows: render resolution, upscaling, FPS limit, dynamic resolution](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
+| ![Graphics rows: upscaling, FPS limit, dynamic resolution, lowest resolution, texture size](docs/img/settings-graphics.png) | ![Memory and CPU rows: RAM compression and 4th CPU core, each with a does/does not note](docs/img/settings-memory-cpu.png) |
 
-| Experimental (off by default) | System: recommended clocks |
+| Experimental (off by default) | Save editor |
 |---|---|
-| ![Experimental section: Read ahead and Prepare small GPU pools early, both off](docs/img/settings-experimental.png) | ![System tab with the Recommended clocks card](docs/img/settings-system-clocks.png) |
+| ![Experimental section: Read ahead, Prepare small GPU pools early (on here, as on the test console) and Frame generation](docs/img/settings-experimental.png) | ![Save editor tab: inspect the latest JKSV backup, or open the experimental save editor](docs/img/settings-save-editor.png) |
+
+![System tab: Recommended clocks, HOME menu icons and Logs](docs/img/settings-system-clocks.png)
 
 ## What you need
 
