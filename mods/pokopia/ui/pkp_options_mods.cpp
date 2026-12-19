@@ -9,7 +9,7 @@
 // Values live in vals[] (one per def, all pages); the slots hold the page on screen. Changes reach the settings only when the screen
 // commits (settings::set_*; mods.ini is written by the background thread), a discard drops them.
 //
-// Cheats (src/mods/pkp_cheats.h): rows shown while the Cheats row is on. "Add coins" is a slider (owner, 2026-12-19: pick how many,
+// Cheats (src/mods/pkp_cheats.h), a tab of their own (kCheatDefs, the same model class): rows shown while the Cheats row is on. "Add coins" is a slider (owner, 2026-12-19: pick how many,
 // like the Time tab's date rows): its amount is added when the screen commits (leaving Settings), and it starts at None each time.
 // The other cheats are action rows (as the screen shows it: switching it shows or hides
 // them at once, Use::Rows). An action runs when its row is moved left or right (the game's rows have no A press), on the game thread
@@ -80,14 +80,15 @@ constexpr Def kDefs[] = {
     {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr, nullptr},
     {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr, nullptr},
     {"Crafting search", Kind::Bool, Key::CraftSearch, kAlways, nullptr, nullptr, nullptr},
-    {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr, nullptr},
     {"Save now", Kind::Bool, Key::SaveNow, kAlways, nullptr, nullptr, nullptr},
     {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr, nullptr},
-    {"Cheats", Kind::Bool, Key::Cheats, kAlways, nullptr, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
     {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, kAlways, nullptr, nullptr, nullptr},
-    // Actions
-    // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
+};
+// The Cheats tab (owner, 2026-12-19: cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
+// Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
+constexpr Def kCheatDefs[] = {
+    {"Cheats", Kind::Bool, Key::Cheats, kAlways, nullptr, nullptr, nullptr},
     {"Cheat: Add coins", Kind::Coins, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to choose how many Life Coins to add. They are added when you leave Settings, up to the game's limit.",
      nullptr},
@@ -100,8 +101,11 @@ constexpr Def kDefs[] = {
     {"Cheat: Water Gun area", Kind::Action, Key::Count, Key::Cheats, &do_water_area,
      "Cheat. Left or right steps the Water Gun's area: the game's own, 25, 50, 75, 100 cells, then back. Resets when the game restarts.",
      &water_state},
+    {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
 };
-constexpr int kDefCount = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
+constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
+constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
+constexpr int kDefCount = kModDefs > kCheatCount ? kModDefs : kCheatCount;   // the most rows one tab has
 constexpr int kPerPage = kDirtySlot - 1;   // with a Page row
 constexpr const char* kMove = "Left / Right";
 enum Result : uint8_t { kNotUsed, kDone, kNoChange };
@@ -127,12 +131,12 @@ int position_of(const Def& d, double v) {
 
 class ModsTab final : public TabModel {
 public:
-    constexpr ModsTab() = default;
+    constexpr ModsTab(const Def* defs, int count) : defs_(defs), nd_(count) {}
 
     int count() const override { return n_; }
     Shape shape(int i) const override {
         if (slot_def_[i] < 0) return Shape{0, 0, pages_ - 1, Use::Rows};
-        const Def& d = kDefs[slot_def_[i]];
+        const Def& d = defs_[slot_def_[i]];
         switch (d.kind) {
             case Kind::Bool: return Shape{2, 0, 1, has_dependents(d.key) ? Use::Rows : Use::Value};
             case Kind::Int: {
@@ -145,10 +149,10 @@ public:
         }
         return Shape{};
     }
-    const char* label(int i) const override { return slot_def_[i] < 0 ? "Page" : kDefs[slot_def_[i]].label; }
+    const char* label(int i) const override { return slot_def_[i] < 0 ? "Page" : defs_[slot_def_[i]].label; }
     const char* desc(int i) const override {
         if (slot_def_[i] < 0) return "Move left or right to see the other page. Changes on every page are kept and apply when you leave Settings.";
-        const Def& d = kDefs[slot_def_[i]];
+        const Def& d = defs_[slot_def_[i]];
         return d.kind == Kind::Action || d.kind == Kind::Coins ? d.note : srow(d).note;
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
@@ -159,7 +163,7 @@ public:
             put_int(e, static_cast<size_t>(out + n - e), pages_);
             return out;
         }
-        const Def& d = kDefs[slot_def_[i]];
+        const Def& d = defs_[slot_def_[i]];
         switch (d.kind) {
             case Kind::Bool: return kOffOn[pos ? 1 : 0];
             case Kind::Int: put_int(out, n, ilo(d) + pos); return out;
@@ -180,20 +184,20 @@ public:
     }
     int def(int i) const override {
         if (slot_def_[i] < 0) return 0;
-        const Def& d = kDefs[slot_def_[i]];
+        const Def& d = defs_[slot_def_[i]];
         return d.kind == Kind::Action || d.kind == Kind::Coins ? 0 : position_of(d, srow(d).def);
     }
 
     void open(::Ctx*) override {
-        for (int d = 0; d < kDefCount; ++d) { vals_[d] = orig_v_[d] = current(d); result_[d] = kNotUsed; }
+        for (int d = 0; d < nd_; ++d) { vals_[d] = orig_v_[d] = current(d); result_[d] = kNotUsed; }
         page_ = 0;
         layout();
     }
     void commit(::Ctx* c) override {
         store();
-        for (int d = 0; d < kDefCount; ++d) {
-            if (kDefs[d].kind == Kind::Action || vals_[d] == orig_v_[d]) continue;
-            if (kDefs[d].kind == Kind::Coins) {   // only while Cheats is on as the screen shows it
+        for (int d = 0; d < nd_; ++d) {
+            if (defs_[d].kind == Kind::Action || vals_[d] == orig_v_[d]) continue;
+            if (defs_[d].kind == Kind::Coins) {   // only while Cheats is on as the screen shows it
                 const int p = vals_[d] < 0 ? 0 : vals_[d] >= kCoinCount ? kCoinCount - 1 : vals_[d];
                 if (shown_now(d)) cheats::add_coins(c, kCoinSteps[p]);
                 vals_[d] = 0;   // added once: the slider (and its slot, if on screen) goes back to None
@@ -201,15 +205,15 @@ public:
                     if (slot_def_[i] == d) cur[i] = 0;
                 continue;
             }
-            apply(kDefs[d], vals_[d]);
+            apply(defs_[d], vals_[d]);
         }
     }
     void accept() override {
-        for (int d = 0; d < kDefCount; ++d) orig_v_[d] = vals_[d];
+        for (int d = 0; d < nd_; ++d) orig_v_[d] = vals_[d];
         for (int i = 0; i < kSlots; ++i) orig[i] = cur[i];
     }
     void revert() override {
-        for (int d = 0; d < kDefCount; ++d) vals_[d] = orig_v_[d];
+        for (int d = 0; d < nd_; ++d) vals_[d] = orig_v_[d];
         layout();   // a switch put back may hide or show rows
     }
     void store() override {   // the slots' values into vals_
@@ -219,7 +223,7 @@ public:
     void press(::Ctx* c, int i, int) override {
         cur[i] = orig[i] = 0;
         const int d = slot_def_[i];
-        if (d >= 0 && kDefs[d].action) result_[d] = kDefs[d].action(c) ? kDone : kNoChange;
+        if (d >= 0 && defs_[d].action) result_[d] = defs_[d].action(c) ? kDone : kNoChange;
     }
     // The Page row, or a switch other rows depend on (Cheats, Box tabs), moved; the screen has stored the slots (store() ran).
     void pick(int i, int pos) override {
@@ -233,22 +237,22 @@ public:
         layout();
     }
     bool hidden_changes() const override {   // rows not on the page on screen
-        for (int d = 0; d < kDefCount; ++d) {
+        for (int d = 0; d < nd_; ++d) {
             bool on_screen = false;
             for (int i = 0; i < n_; ++i) on_screen = on_screen || slot_def_[i] == d;
-            if (!on_screen && kDefs[d].kind != Kind::Action && vals_[d] != orig_v_[d]) return true;
+            if (!on_screen && defs_[d].kind != Kind::Action && vals_[d] != orig_v_[d]) return true;
         }
         return false;
     }
     bool changed() const override {
-        for (int d = 0; d < kDefCount; ++d)
-            if (kDefs[d].kind != Kind::Action && vals_[d] != orig_v_[d]) return true;
+        for (int d = 0; d < nd_; ++d)
+            if (defs_[d].kind != Kind::Action && vals_[d] != orig_v_[d]) return true;
         return false;
     }
     // Switch port: a switch as the screen shows it (the slots on screen first, then vals_), so another tab can follow it before commit.
     bool pending_bool(settings::Key key) const {
-        for (int d = 0; d < kDefCount; ++d) {
-            if (kDefs[d].kind != Kind::Bool || kDefs[d].key != key) continue;
+        for (int d = 0; d < nd_; ++d) {
+            if (defs_[d].kind != Kind::Bool || defs_[d].key != key) continue;
             for (int i = 0; i < n_; ++i)
                 if (slot_def_[i] == d) return cur[i] != 0;
             return vals_[d] != 0;
@@ -257,20 +261,21 @@ public:
     }
 
 private:
-    static bool has_dependents(Key k) {
-        for (int d = 0; d < kDefCount; ++d)
-            if (kDefs[d].needs == k) return true;
+    bool has_dependents(Key k) const {
+        if (k == Key::ItemEditor) return true;   // the item editor's rows follow it (JoinTab in pkp_options_items.cpp)
+        for (int d = 0; d < nd_; ++d)
+            if (defs_[d].needs == k) return true;
         return false;
     }
     bool shown_now(int d) const {
-        const Key k = kDefs[d].needs;
+        const Key k = defs_[d].needs;
         if (k == kAlways) return true;
-        for (int e = 0; e < kDefCount; ++e)
-            if (kDefs[e].kind == Kind::Bool && kDefs[e].key == k) return vals_[e] != 0;
+        for (int e = 0; e < nd_; ++e)
+            if (defs_[e].kind == Kind::Bool && defs_[e].key == k) return vals_[e] != 0;
         return settings::get_bool(k);
     }
-    static int current(int d) {
-        const Def& def = kDefs[d];
+    int current(int d) const {
+        const Def& def = defs_[d];
         return def.kind == Kind::Action || def.kind == Kind::Coins ? 0 : position_of(def, settings::get_double(def.key));
     }
     static void apply(const Def& d, int pos) {
@@ -285,7 +290,7 @@ private:
     // The rows shown now, in def order, split into pages; the slots of the current page, loaded from vals_.
     void layout() {
         int vis[kDefCount], nv = 0;
-        for (int d = 0; d < kDefCount; ++d)
+        for (int d = 0; d < nd_; ++d)
             if (shown_now(d)) vis[nv++] = d;
         const bool paged = nv > kDirtySlot;
         pages_ = paged ? (nv + kPerPage - 1) / kPerPage : 1;
@@ -315,15 +320,19 @@ private:
     uint8_t result_[kDefCount] = {};   // an action's last result while the screen is open
     int slot_def_[kSlots] = {-2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2};   // def of a slot; -1 the Page row
     int n_ = 0, pages_ = 1, page_ = 0;
-    int keep_def_ = -1;                // def of the switch just moved (layout() keeps its page)
+    int keep_def_ = -1;
+    const Def* defs_;
+    int nd_;                // def of the switch just moved (layout() keeps its page)
 };
 
-constinit ModsTab g_mods;
+constinit ModsTab g_mods(kDefs, kModDefs);
+constinit ModsTab g_cheats(kCheatDefs, kCheatCount);
 
 }  // namespace
 
 TabModel& mods_tab() { return g_mods; }
+TabModel& cheat_rows_tab() { return g_cheats; }
 
-bool mods_item_editor_on() { return g_mods.pending_bool(settings::Key::ItemEditor); }
+bool mods_item_editor_on() { return g_cheats.pending_bool(settings::Key::ItemEditor); }
 
 }  // namespace nxrt::games::pkp::options_detail

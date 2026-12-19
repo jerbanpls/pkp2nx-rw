@@ -40,7 +40,7 @@ struct State {
 
 // The bag's slots when it can be edited now, else 0 with the reason in *why.
 uint64_t bag_slots(::Ctx* c, const char** why, bool on = false) {
-    if (!on && !settings::get_bool(settings::Key::ItemEditor)) return *why = "Switch on Item editor in the Mods tab first.", 0;
+    if (!on && !settings::get_bool(settings::Key::ItemEditor)) return *why = "Switch on Item editor in the Cheats tab first.", 0;
     // Switch port: refused in any Link Play session (kIsOnline: host or visitor), not only as a visitor (kOnline).
     if ((call(c, g.base + layout::kIsOnline, 0) & 1) || (call(c, g.base + layout::kOnline, 0) & 1)) return *why = "Not during Link Play.", 0;
     const uint64_t save = rd<uint64_t>(g.base + layout::kSaveRoot);

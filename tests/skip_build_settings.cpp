@@ -24,6 +24,22 @@ int water_area() { return 0; }
 void set_water_area(int) {}
 }
 
+// A stand-in for the item editor's two rows (the real one reads the game's bag).
+struct FakeBag final : nxrt::games::pkp::options_detail::TabModel {
+    int committed = -1;
+    int count() const override { return 2; }
+    nxrt::games::pkp::options_detail::Shape shape(int) const override { return {0, 0, 20, nxrt::games::pkp::options_detail::Use::Value}; }
+    const char* label(int i) const override { return i == 0 ? "Item" : "New count"; }
+    const char* desc(int) const override { return "bag"; }
+    const char* value_text(int, int, char*, size_t) const override { return "x"; }
+    int def(int) const override { return 0; }
+    void open(Ctx*) override { for (int i = 0; i < nxrt::games::pkp::options_detail::kSlots; ++i) cur[i] = orig[i] = 0; }
+    void commit(Ctx*) override { committed = cur[1]; cur[1] = 0; }
+} g_bag;
+bool g_bag_on = false;
+nxrt::games::pkp::options_detail::TabModel& fake_bag() { return g_bag; }
+bool fake_bag_on() { return g_bag_on; }
+
 int main(int argc, char** argv) {
     using namespace nxrt::games::pkp;
     using settings::Key;
@@ -70,85 +86,122 @@ int main(int argc, char** argv) {
         static char b[64];
         return std::string(tab.value_text(k, tab.cur[k], b, sizeof b));
     };
+    using options_detail::TabModel;
+    using options_detail::Use;
+    auto find_in = [&](TabModel& m, const char* label) {   // turns to the page that holds it
+        const bool paged = !std::strcmp(m.label(0), "Page");
+        const int pages = paged ? m.shape(0).hi + 1 : 1;
+        for (int p = 0; p < pages; ++p) {
+            if (paged) { m.store(); m.pick(0, p); }
+            for (int k = 0; k < m.count(); ++k)
+                if (!std::strcmp(m.label(k), label)) return k;
+        }
+        return -1;
+    };
+    auto value_in = [&](TabModel& m, int k) { static char b[64]; return std::string(m.value_text(k, m.cur[k], b, sizeof b)); };
+
+    // Mods: settings only; the cheats have their own tab (owner, 2026-12-19).
     tab.open(nullptr);
-    assert(find("Box tab pages") < 0 && find("Cheat: Add coins") < 0);          // Box tabs and Cheats are off by default
-    assert(find("Jump momentum strength") >= 0);                              // Jump momentum is on by default
-    const int box = find("Box tabs"), cheat = find("Cheats");
-    assert(tab.shape(box).use == options_detail::Use::Rows && tab.shape(cheat).use == options_detail::Use::Rows);
-    tab.cur[box] = 1;
-    tab.store();
-    tab.pick(box, 1);
-    assert(find("Box tab pages") >= 0 && find("Big box tabs") >= 0 && tab.changed());
-    int c = find("Cheats");
-    tab.cur[c] = 1;
-    tab.store();
-    tab.pick(c, 1);
+    assert(find("Cheats") < 0 && find("Cheat: Add coins") < 0);
+    assert(find("Box tab pages") < 0 && find("Jump momentum strength") >= 0);   // Box tabs off, Jump momentum on by default
+    const int box = find("Box tabs");
+    assert(tab.shape(box).use == Use::Rows);
     {   // the cursor stays on the switch, on or off, for every parent switch: pick_keep() (what the screen uses) names its new row
-        const char* parents[] = {"Cheats", "Box tabs", "Jump momentum", "Camera aim"};
-        for (const char* name : parents)
-            for (int v : {0, 1, 0, 1}) {
+        for (const char* name : {"Box tabs", "Jump momentum", "Camera aim"})
+            for (int v : {1, 0, 1, 0}) {
                 const int at = find(name);
                 assert(at >= 0);
+                const bool paged_before = !std::strcmp(tab.label(0), "Page");
                 tab.cur[at] = v;
                 tab.store();
                 const int after = options_detail::pick_keep(tab, at, v);
                 assert(after >= 0 && !std::strcmp(tab.label(after), name));
+                if (!paged_before && !std::strcmp(tab.label(0), "Page")) assert(after != at);   // a Page row came above it
             }
-        // Cheats on adds rows past the 13 slots: a Page row appears at the top and the old index no longer names Cheats.
-        tab.revert();
-        tab.open(nullptr);
-        int at = find("Cheats");
-        tab.cur[at] = 1;
-        tab.store();
-        const int after = options_detail::pick_keep(tab, at, 1);
-        assert(after >= 0 && !std::strcmp(tab.label(after), "Cheats"));
-        assert(after != at);   // an index kept across the rebuild would have been wrong
-        c = find("Cheats");
-        tab.cur[c] = 1; tab.store(); tab.pick(c, 1);
     }
-    const int water = find("Cheat: Water Gun area"), coins = find("Cheat: Add coins");   // same page
-    assert(coins >= 0 && water >= 0 && tab.shape(coins).use == options_detail::Use::Value);   // a slider (owner, 2026-12-19)
-    assert(value(coins) == "None" && value(water) == "Game's own");
-    assert(std::strstr(tab.desc(coins), "how many") && std::strstr(tab.desc(coins), "leave Settings"));
+    tab.revert();
+    tab.open(nullptr);
+    assert(!tab.changed());
+
+    // Cheats tab: the switch first, its rows only while it is on.
+    auto& ch = options_detail::cheat_rows_tab();
+    ch.open(nullptr);
+    assert(ch.count() == 2 && !std::strcmp(ch.label(0), "Cheats") && ch.shape(0).use == Use::Rows);
+    assert(!std::strcmp(ch.label(1), "Item editor") && ch.shape(1).use == Use::Rows);   // its rows follow it (JoinTab)
+    assert(find("Item editor") < 0);                                                    // no longer in Mods
+    ch.cur[0] = 1;
+    ch.store();
+    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 6);       // cursor stays on Cheats, 4 cheats appear below
+    assert(!std::strcmp(ch.label(5), "Item editor"));
+    const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
+    assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider (owner, 2026-12-19)
+    assert(value_in(ch, coins) == "None" && value_in(ch, water) == "Game's own");
+    assert(std::strstr(ch.desc(coins), "how many") && std::strstr(ch.desc(coins), "leave Settings"));
     {   // the slider names each amount; nothing is added until the screen commits
-        const int hi = tab.shape(coins).hi;
-        auto at = [&](int pos) { char b[32]; return std::string(tab.value_text(coins, pos, b, sizeof b)); };
+        const int hi = ch.shape(coins).hi;
+        auto at = [&](int pos) { char b[32]; return std::string(ch.value_text(coins, pos, b, sizeof b)); };
         assert(at(0) == "None" && at(3) == "+1,000" && at(6) == "+50,000" && at(hi - 1) == "+500,000" && at(hi) == "Up to the limit");
-        tab.cur[coins] = 4;   // +5,000
-        tab.store();
-        assert(nxrt::games::pkp::cheats::g_coin_calls == 0 && tab.changed());
+        ch.cur[coins] = 4;   // +5,000
+        ch.store();
+        assert(nxrt::games::pkp::cheats::g_coin_calls == 0 && ch.changed());
     }
-    {   // every cheat action row has a label and a note of its own, and the Cheats note explains them
-        int shown_actions = 0;
-        for (int p = 0; p < (std::strcmp(tab.label(0), "Page") ? 1 : tab.shape(0).hi + 1); ++p) {
-            if (!std::strcmp(tab.label(0), "Page")) { tab.store(); tab.pick(0, p); }
-            for (int k = 0; k < tab.count(); ++k)
-                if (tab.shape(k).use == options_detail::Use::Press || !std::strncmp(tab.label(k), "Cheat: ", 7)) {
-                    ++shown_actions;
-                    assert(std::strstr(tab.label(k), "Cheat: ") == tab.label(k));
-                    assert(tab.desc(k) && std::strlen(tab.desc(k)) > 20 && std::strlen(tab.desc(k)) < 160);
-                }
-        }
-        assert(shown_actions == 4);
+    {   // every cheat row has the prefix and a note of its own, and the Cheats note explains them
+        int cheats = 0;
+        for (int k = 0; k < ch.count(); ++k)
+            if (!std::strncmp(ch.label(k), "Cheat: ", 7)) {
+                ++cheats;
+                assert(ch.desc(k) && std::strlen(ch.desc(k)) > 20 && std::strlen(ch.desc(k)) < 160);
+            }
+        assert(cheats == 4);
+        const int pp = find_in(ch, "Cheat: Refill PP");
+        assert(ch.shape(pp).use == Use::Press && value_in(ch, pp) == "Left / Right");
+        ch.press(nullptr, pp, 1);
+        assert(value_in(ch, pp) == "No change");                                    // the fake cheat changes nothing
         assert(std::strstr(settings::row(Key::Cheats).note, "at once") && std::strstr(settings::row(Key::Cheats).note, "Add coins"));
     }
     {   // leaving Settings adds the chosen amount once; the next visit starts at None
         using nxrt::games::pkp::cheats::g_coins_added;
-        tab.commit(nullptr);
-        tab.accept();
-        assert(g_coins_added == 5000 && nxrt::games::pkp::cheats::g_coin_calls == 1);
-        tab.commit(nullptr);
+        ch.commit(nullptr);
+        ch.accept();
+        assert(g_coins_added == 5000 && nxrt::games::pkp::cheats::g_coin_calls == 1 && settings::get_bool(Key::Cheats));
+        ch.commit(nullptr);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 1);   // committing again adds nothing
-        tab.open(nullptr);
-        const int k = find("Cheat: Add coins");
-        assert(k >= 0 && tab.cur[k] == 0 && value(k) == "None");
-        tab.cur[k] = 2;   // +500 chosen, then B: nothing is added
-        tab.store();
-        tab.revert();
+        ch.open(nullptr);
+        const int k = find_in(ch, "Cheat: Add coins");
+        assert(k >= 0 && ch.cur[k] == 0 && value_in(ch, k) == "None");
+        ch.cur[k] = 2;   // +500 chosen, then B: nothing is added
+        ch.store();
+        ch.revert();
         assert(nxrt::games::pkp::cheats::g_coin_calls == 1);
     }
-    settings::set_bool(Key::Cheats, false);
-    settings::set_bool(Key::BoxTabs, false);
-    tab.open(nullptr);
-    assert(find("Cheat: Add coins") < 0 && find("Box tab pages") < 0 && !tab.changed());
+    {   // Cheats off: B on the switch hides the rows again
+        ch.open(nullptr);
+        ch.cur[0] = 0;
+        ch.store();
+        assert(options_detail::pick_keep(ch, 0, 0) == 0 && ch.count() == 2);
+        ch.revert();
+        assert(ch.count() == 6 && !ch.changed());
+    }
+    {   // the Cheats tab is the cheat rows joined with the item editor's rows, shown while Item editor is on
+        options_detail::JoinTab join(&options_detail::cheat_rows_tab, &fake_bag, &fake_bag_on);
+        join.open(nullptr);
+        const int na = ch.count();
+        assert(join.count() == na);                                    // Item editor off: no bag rows
+        const int ie = find_in(join, "Item editor");
+        join.cur[ie] = 1;
+        join.store();
+        g_bag_on = true;                                               // the switch as the screen shows it
+        assert(options_detail::pick_keep(join, ie, 1) == ie && join.count() == na + 2);
+        assert(!std::strcmp(join.label(na), "Item") && !std::strcmp(join.label(na + 1), "New count"));
+        join.cur[na + 1] = 7;                                          // a new count, on the bag's row
+        join.commit(nullptr);
+        assert(g_bag.committed == 7 && settings::get_bool(Key::ItemEditor));
+        join.accept();
+        assert(!join.changed());
+        join.cur[ie] = 0;                                              // off again: the bag rows go
+        join.store();
+        g_bag_on = false;
+        assert(options_detail::pick_keep(join, ie, 0) == ie && join.count() == na);
+        join.revert();
+    }
 }

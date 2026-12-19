@@ -48,7 +48,7 @@ public:
         if (!ready()) return Shape{2, 0, 1, Use::ReadOnly};
         return i == 0 ? Shape{0, 0, max_item(), Use::Value} : Shape{0, 0, max_count(), Use::Value};
     }
-    const char* label(int i) const override { return !ready() ? "Item editor" : i == 0 ? "Item" : "New count"; }
+    const char* label(int i) const override { return !ready() ? "Bag" : i == 0 ? "Item" : "New count"; }
     const char* desc(int i) const override {
         if (!ready()) return g_bag.why && g_bag.why[0] ? g_bag.why : "The item editor is not available now.";
         return i == 0 ? "Move left or right to choose a stack in your bag. The list is read when Settings opens."
@@ -85,9 +85,12 @@ public:
 };
 
 constinit ItemsTab g_items;
+TabModel& items_model() { return g_items; }
+constinit JoinTab g_cheats_tab(&cheat_rows_tab, &items_model, &mods_item_editor_on);
 
 }  // namespace
 
 TabModel& items_tab() { return g_items; }
+TabModel& cheats_tab() { return g_cheats_tab; }
 
 }  // namespace nxrt::games::pkp::options_detail

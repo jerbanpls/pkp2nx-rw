@@ -79,13 +79,67 @@ inline int pick_keep(TabModel& m, int i, int pos) {
     return -1;
 }
 
-TabModel& mods_tab();     // pkp_options_mods.cpp: the mod switches and values (and, TODO, the cheats' actions)
-TabModel& items_tab();    // pkp_options_items.cpp: a stack of the bag and its new count (item editor)
+// Two models shown as one tab: a's rows, then b's while b_on() (owner, 2026-12-19: the item editor lives in the Cheats tab, not a
+// tab of its own). The screen talks to the join's cur / orig; they are copied to and from the two models around every call.
+// Only a may have Rows rows (pick() goes to a); b's rows follow a's.
+class JoinTab final : public TabModel {
+public:
+    // Getters, not references: the join is constant-initialised (constinit) before the models' functions can be called.
+    constexpr JoinTab(TabModel& (*a)(), TabModel& (*b)(), bool (*b_on)()) : ga_(a), gb_(b), b_on_(b_on) {}
+
+    int count() const override { const int n = ga_().count() + (b_on_() ? gb_().count() : 0); return n > kDirtySlot ? kDirtySlot : n; }
+    Shape shape(int i) const override { return i < ga_().count() ? ga_().shape(i) : gb_().shape(i - ga_().count()); }
+    const char* label(int i) const override { return i < ga_().count() ? ga_().label(i) : gb_().label(i - ga_().count()); }
+    const char* desc(int i) const override { return i < ga_().count() ? ga_().desc(i) : gb_().desc(i - ga_().count()); }
+    const char* value_text(int i, int pos, char* out, size_t n) const override {
+        return i < ga_().count() ? ga_().value_text(i, pos, out, n) : gb_().value_text(i - ga_().count(), pos, out, n);
+    }
+    int def(int i) const override { return i < ga_().count() ? ga_().def(i) : gb_().def(i - ga_().count()); }
+
+    void open(::Ctx* c) override { ga_().open(c); gb_().open(c); pull(); }
+    void commit(::Ctx* c) override { push(); ga_().commit(c); if (b_on_()) gb_().commit(c); pull(); }
+    void accept() override { push(); ga_().accept(); gb_().accept(); pull(); }
+    void revert() override { push(); ga_().revert(); gb_().revert(); pull(); }
+    void store() override { push(); ga_().store(); gb_().store(); }
+    void press(::Ctx* c, int i, int pos) override {
+        push();
+        if (i < ga_().count()) ga_().press(c, i, pos); else gb_().press(c, i - ga_().count(), pos);
+        pull();
+    }
+    void pick(int i, int pos) override { push(); if (i < ga_().count()) ga_().pick(i, pos); pull(); }
+    bool hidden_changes() const override { return ga_().hidden_changes() || (b_on_() && gb_().hidden_changes()); }
+    void shown(::Ctx* c) override { push(); ga_().shown(c); if (b_on_()) gb_().shown(c); pull(); }
+
+private:
+    void push() {   // the join's slots into the two models
+        const int na = ga_().count();
+        for (int i = 0; i < kSlots; ++i) {
+            if (i < na) { ga_().cur[i] = cur[i]; ga_().orig[i] = orig[i]; }
+            else { gb_().cur[i - na] = cur[i]; gb_().orig[i - na] = orig[i]; }
+        }
+    }
+    void pull() {   // and back (a's row count may have changed)
+        const int na = ga_().count(), nb = b_on_() ? gb_().count() : 0;
+        for (int i = 0; i < kSlots; ++i) {
+            if (i < na) { cur[i] = ga_().cur[i]; orig[i] = ga_().orig[i]; }
+            else if (i - na < nb) { cur[i] = gb_().cur[i - na]; orig[i] = gb_().orig[i - na]; }
+            else cur[i] = orig[i] = 0;
+        }
+    }
+    TabModel& (*ga_)();
+    TabModel& (*gb_)();
+    bool (*b_on_)();
+};
+
+TabModel& cheat_rows_tab();   // pkp_options_mods.cpp: the Cheats switch, the cheats it shows, the Item editor switch
+TabModel& cheats_tab();       // pkp_options_items.cpp: the Cheats tab, cheat_rows_tab() joined with the item editor's rows
+TabModel& mods_tab();         // pkp_options_mods.cpp: the mod switches and values
+TabModel& items_tab();        // pkp_options_items.cpp: a stack of the bag and its new count (item editor)
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
 TabModel& time_tab();     // pkp_options_time.cpp: time travel (the game clock offset) and the game's events
 // Switch port (time travel): the console's time, read on the runtime's background thread (pkp_mods.cpp calls it about once a second).
 void time_sample();
-// Switch port: the Mods tab's Item editor row as the screen shows it now (switched on there, even before the screen commits).
+// Switch port: the Cheats tab's Item editor row as the screen shows it now (switched on there, even before the screen commits).
 bool mods_item_editor_on();
 
 // Tiny text helper (no snprintf on game threads): writes the decimal v at out (n bytes), returns the end (at the 0).

@@ -463,7 +463,7 @@ void install(const FeatureInstall& in) {
     g_tab_list[1] = {nullptr, 2, nullptr};   // Camera
     g_tab_list[2] = {nullptr, 3, nullptr};   // Sound
     g_tab_list[3] = {"Mods", 14, &mods_tab()};
-    g_tab_list[4] = {"Items", 15, &items_tab()};
+    g_tab_list[4] = {"Cheats", 15, &cheats_tab()};   // the cheats and the item editor (owner, 2026-12-19; was the Items tab's group)
     g_tab_list[5] = {"Time", 16, &time_tab()};
     time_tab_base(base);
     g_tabs = 6;
