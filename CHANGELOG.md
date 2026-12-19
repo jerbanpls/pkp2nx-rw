@@ -7,6 +7,15 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.2
+
+Fixes since PKP1.2-pre3 (the full PKP1.2 list is put together before release):
+
+- **Save editor: changing Life Coins or the player name no longer closes Settings.** The new value
+  made the edit run itself over and over until the app ran out of memory.
+- **Save editor tab text no longer overlaps.** The first card had two lines drawn over each other
+  and still called the editor read-only.
+
 ## PKP1.2-pre3
 
 A test build for the developer's own update tests. You do not need it: stay on

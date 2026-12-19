@@ -121,6 +121,7 @@ struct EditorState {
     std::unique_ptr<o2n::save::EditSession> session;
     std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     bool busy = false;
+    int page = 0; // counts rebuilds, so a late correction never touches a view that was freed
 };
 
 class EditorPage : public Page
@@ -170,6 +171,7 @@ class EditorPage : public Page
             brls::Application::giveFocus(this);
             parking = false;
         }
+        st->page++;
         content->clearViews();
         content->addView(section(title));
     }
@@ -339,6 +341,24 @@ class EditorPage : public Page
         pendingText->setText(t);
     }
 
+    // V1 crash, 2026-12-19: borealis's InputCell/InputNumericCell::setValue fires the cell's own callback, so a
+    // callback that called setValue ran itself until memory ran out (fontstash then crashed on a failed realloc).
+    // A correction now waits for the next frame, after setValue has stored the typed value, and runs with the
+    // callback muted; it is dropped if the page was rebuilt or closed in between.
+    void showLater(const std::shared_ptr<bool>& mute, std::function<void()> show)
+    {
+        auto state = st;
+        int page = st->page;
+        brls::sync([state, page, mute, show] {
+            if (!*state->alive || state->page != page) {
+                return;
+            }
+            *mute = true;
+            show();
+            *mute = false;
+        });
+    }
+
     // Runs an edit; a refusal shows its plain message.
     void edit(const std::function<void(o2n::save::EditSession&)>& fn)
     {
@@ -375,9 +395,16 @@ class EditorPage : public Page
         auto* pc = card();
         if (s.available("Player name")) {
             auto* name = new brls::InputCell();
-            name->init("Player name", common.player_name(), [this, name](std::string v) {
+            auto mute = std::make_shared<bool>(false);
+            name->init("Player name", common.player_name(), [this, name, mute](std::string v) {
+                if (*mute) {
+                    return;
+                }
                 edit([&](o2n::save::EditSession& e) { e.set_player_name(v); });
-                name->setValue(st->session->common().player_name()); // a refused name shows the old one
+                std::string now = st->session->common().player_name();
+                if (now != v) { // a refused or shortened name shows what the copy holds
+                    showLater(mute, [name, now] { name->setValue(now); });
+                }
             }, "", "Up to 24 bytes", 24);
             pc->addView(name);
         } else {
@@ -385,14 +412,21 @@ class EditorPage : public Page
         }
         if (s.available("Life Coins")) {
             auto* coins = new brls::InputNumericCell();
-            coins->init("Life Coins", common.life_coins(), [this, coins](long v) {
+            auto mute = std::make_shared<bool>(false);
+            coins->init("Life Coins", common.life_coins(), [this, coins, mute](long v) {
+                if (*mute) {
+                    return;
+                }
                 edit([&](o2n::save::EditSession& e) {
                     if (v < 0 || v > 0x7FFFFFFF) {
                         throw o2n::save::SaveError("Enter a number from 0 up.");
                     }
                     e.set_life_coins(int32_t(v));
                 });
-                coins->setValue(st->session->common().life_coins());
+                long now = st->session->common().life_coins();
+                if (now != v) { // a refused number shows what the copy holds
+                    showLater(mute, [coins, now] { coins->setValue(now); });
+                }
             }, "Life Coins", 9);
             pc->addView(coins);
         } else {
@@ -737,9 +771,11 @@ brls::View* makeSaveEditorTab(const std::string& gameDir)
 brls::View* saveReaderCard(const std::string& gameDir)
 {
     auto* c = card();
-    c->addView(note("Experimental PokoHexNX (read-only). Inspects JKSV ZIP backups in "
-                    "sdmc:/JKSV/Pokopia without writing or sending save data."));
+    // V1 photo, 2026-12-19: two wrapping notes in a row were drawn over each other; one short note, then the
+    // status line with its own space.
+    c->addView(note("Inspect checks your newest JKSV backup and changes nothing."));
     auto* status = note("No backup inspected yet.");
+    status->setMarginTop(8);
     c->addView(status);
 
     auto* btn = button("Inspect latest JKSV backup", ButtonKind::Plain, [status] {
@@ -775,6 +811,7 @@ brls::View* saveReaderCard(const std::string& gameDir)
         }
         status->setText(buf);
     });
+    btn->setMarginTop(12);
     c->addView(btn);
     auto* edit = button("Open the save editor (experimental)", ButtonKind::Plain,
                         [gameDir] { openSaveEditor(gameDir); });
