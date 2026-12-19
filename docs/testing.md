@@ -64,14 +64,14 @@ report.
 - **Setup:** the game's Settings, **Mods** menu, **Time** tab. Set **Time
   zone** to your console's (for example UTC-5).
 - **Steps:**
-  1. Move left or right on an event: it says **Picked**, and **Game clock** says
+  1. Move an event to **Travel here**: it says **Picked**, and **Game clock** says
      "Travel to (date), 12:00".
   2. Close Settings and **stay on the pause menu**: the game saves, goes to the
      title and comes back on that date. The event should be running.
   3. Pick another event, close Settings, then close the pause menu at once.
      Open the Time tab: **Game clock** says "Waiting: (date)". Open the pause
      menu: the trip happens then.
-  4. Move **Back to real time**, close Settings, stay on the pause menu: the
+  4. Move **Back to real time** to **Use now**, close Settings, stay on the pause menu: the
      game comes back on today's date.
 - **Expect:** dates and times match your console's local time.
 - **Send:** which step differed, a photo of the Time tab, and the logs.

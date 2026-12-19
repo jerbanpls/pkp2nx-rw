@@ -2,7 +2,7 @@
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_options_time.cpp (the Extras tab's clock rows and the Events tab);
 // changes marked "Switch port".
 // In-game Options, the Time tab (pkp_options_model.h). Switch port (owner, 2026-12-18: "straightforward and easy to use"), events first:
-//   Back to real time   a button while the clock is shifted or a travel is pending, else "Already real time"
+//   Back to real time   a button while the clock is shifted or a travel is pending ("Travelled" or "Picked" | "Use now"), else "Already real time"
 //   Game clock          read-only: "Console time" or "Travel to 26 Dec 2026, 12:00"; its note says to close Settings to apply
 //   Event page          only when the events need more than one page
 //   <events>            one button per built-in event (pkp_time.cpp builtin_events(), in parse_events' order); its value is its dates,
@@ -100,7 +100,7 @@ public:
         static char note[kDescLen];
         char* const end = note + kDescLen;
         if (i == 0)
-            return something_to_reset() ? "Move left or right to go back to the console's own date and time. It happens when you close Settings and stay on the pause menu."
+            return something_to_reset() ? "Move to Use now to go back to the console's own date and time. It happens when you close Settings and stay on the pause menu."
                                         : "The game already follows the console's date and time.";
         if (i == 1) {
             if (!changed_clock() && waiting_) {
@@ -134,7 +134,7 @@ public:
             char d[64];
             event_dates(g_events[k], 0, d, sizeof d);
             char* e = put_str(note, end, d);
-            put_str(e, end, ", from 05:00 on the first day to 04:59 on the last. Move left or right to pick it: you travel to its first day at 12:00.");
+            put_str(e, end, ", from 05:00 on the first day to 04:59 on the last. Move to Travel here to pick it: you travel to its first day at 12:00.");
             return note;
         }
         const int c = i - custom_first();
@@ -145,7 +145,13 @@ public:
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
         char* const end = out + n;
-        if (i == 0) return something_to_reset() ? (now_.travel ? "Left / Right" : "Picked") : "Already real time";
+        // Owner, 2026-12-19: as the cheats' "Not used | Use now": the left value is the state, the right one the action (empty on a
+        // read-only row, so a text never shows twice).
+        if (i == 0) {
+            if (pos) return something_to_reset() ? "Use now" : "";
+            return something_to_reset() ? (now_.travel ? "Travelled" : "Picked") : "Already real time";
+        }
+        if (i == 1 && pos) return "";
         if (i == 1) {
             const bool wait = waiting_ && !changed_clock();
             if (!now_.travel) return wait ? "Waiting: console time" : now_travelled() && changed_clock() ? "Back to console time" : "Console time";
@@ -161,6 +167,7 @@ public:
             return out;
         }
         if (is_event(i)) {
+            if (pos) return "Travel here";
             const TimeEvent& ev = g_events[event_of(i)];
             if (event_of(i) == now_.picked) return "Picked";
             const int64_t at = shown_hour();   // yyyymmddhh, local

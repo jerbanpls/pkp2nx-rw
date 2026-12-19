@@ -52,6 +52,9 @@ before.
   Camera aim is one slider (Off, the game's own reach, then 1 to 4 extra cells); the separate
   strength and reach rows are gone. Your `mods.ini` values are kept. The Water Gun area cheat is a
   slider too (the game's own, then 25 to 100 cells), set when you leave Settings.
+- **Action rows say what they do.** Cheat actions read **Not used | Use now**, Back to real time reads
+  **Travelled | Use now**, and each event reads its dates (or Now, Picked) | **Travel here**, instead
+  of the same word twice. Read-only rows show their value once.
 - **Descriptions on the second and third rows.** On the Mods, Cheats and Time tabs, the second and
   third rows showed the game's own texts about the handy bag and graphics quality. They now show
   their own descriptions.
