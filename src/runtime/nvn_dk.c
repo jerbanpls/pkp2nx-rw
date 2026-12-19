@@ -20889,11 +20889,14 @@ static void fp_present(uint32_t qslot)
         g_fp.gpu = dkMemBlockGetGpuAddr(g_fp.mb);
         memset((void *)g_fp.cpu, 0, FP_REPORTS * FP_RING * g_fp.cap * sizeof(FpMark));
         o2n_pt_init(&g_fp.pt);
-        O2N_INFO("NVN: frame pacing: GPU timestamps around each submit of queue %u and at its "
-                 "render-target binds; a summary "
+        O2N_INFO("NVN: frame pacing: queue %u, %s; a summary "
                  "every %u frames, lines for each frame of %u ms or more (the first %u of each "
                  "summary)",
-                 qslot, FP_WINDOW, FP_HITCH_MS, FP_HITCH_LINES);
+                 qslot,
+                 g_o2n_gfx.frame_timestamps
+                     ? "GPU timestamps around each submit and at its render-target binds"
+                     : "no GPU timestamps (GPU busy reads 0)",
+                 FP_WINDOW, FP_HITCH_MS, FP_HITCH_LINES);
     }
     if (qslot != g_fp.q) {
         g_fp.q = qslot;
