@@ -24,6 +24,7 @@ static const char *const k_stop[] = {"selftest", "map", "run"};
 static const char *const k_level[] = {"error", "info", "debug", "trace"};
 static const char *const k_onoff[] = {"off", "on"};
 static const char *const k_gpu_timing[] = {"auto", "on", "off"};
+static const char *const k_fold_cores[] = {"spare", "all"};
 /* fourth_core, in both files: 0 off, 1 on, 2 service. */
 static const char *const k_fourth_core[] = {"off", "on", "service"};
 
@@ -683,6 +684,8 @@ bool o2n_config_load(O2nConfig *cfg, const char *path)
             cfg->diagnostics = i == 1;
         } else if (strcmp(key, "draw_timing") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
             cfg->draw_timing = i == 1;
+        } else if (strcmp(key, "fold_cores") == 0 && (i = lookup(val, k_fold_cores, 2)) >= 0) {
+            cfg->fold_cores = (uint8_t)i;
         } else if (strcmp(key, "gpu_timing") == 0 && (i = lookup(val, k_gpu_timing, 3)) >= 0) {
             cfg->gpu_timing = (uint8_t)i;
         } else if (strcmp(key, "draw_dump_sticks") == 0 && (i = lookup(val, k_onoff, 2)) >= 0) {
@@ -767,6 +770,9 @@ static bool config_write(FILE *f, const O2nConfig *cfg)
     ok &= fprintf(f, "diagnostics = %s\n", k_onoff[cfg->diagnostics ? 1 : 0]) >= 0;
     ok &= fprintf(f, "draw_timing = %s\n", k_onoff[cfg->draw_timing ? 1 : 0]) >= 0;
     ok &= fprintf(f, "draw_dump_sticks = %s\n", k_onoff[cfg->draw_dump_sticks ? 1 : 0]) >= 0;
+    if (cfg->fold_cores == 1) { /* spare is not written */
+        ok &= fprintf(f, "fold_cores = all\n") >= 0;
+    }
     if (cfg->gpu_timing && cfg->gpu_timing < 3) { /* auto is not written */
         ok &= fprintf(f, "gpu_timing = %s\n", k_gpu_timing[cfg->gpu_timing]) >= 0;
     }

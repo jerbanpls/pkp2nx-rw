@@ -199,6 +199,12 @@ typedef struct {
        0 auto (only when the log is at info or more, or with diagnostics:
        with no log they would only cost GPU time), 1 on, 2 off. */
     uint8_t gpu_timing;
+    /* fold_cores: where a thread goes that asks for a core the console's
+       application does not have, when it would land on the main thread's
+       core with a priority at or above the main thread's. 0 spare: the
+       other two cores (the main thread is never interrupted by it); 1 all:
+       all three. */
+    uint8_t fold_cores;
     /* Both sticks pressed in at once start a draw dump of 2 frames (nvn_dk.c,
        "on sticks frames N"; once per start). Off unless turned on. */
     bool draw_dump_sticks;

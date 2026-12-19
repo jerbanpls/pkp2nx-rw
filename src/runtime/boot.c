@@ -2928,6 +2928,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     g_o2n_gate.scale_ticks = np->switch2;
     g_o2n_gate.main_core = np->main_core >= 3 ? np->main_core % 3 : np->main_core;
     g_o2n_gate.main_prio = np->main_priority;
+    g_o2n_gate.fold_all = cfg->fold_cores == 1;
+    O2N_INFO("fold_cores %s: threads at or above the main thread's priority that ask for a core "
+             "the console does not have run on %s",
+             g_o2n_gate.fold_all ? "all" : "spare",
+             g_o2n_gate.fold_all ? "all three game cores" : "the two cores beside the main thread's");
     if (cfg->fourth_core) {
         /* Only when this title's NPDM allows the core. A title packed
            without it keeps to cores 0 to 2. */
