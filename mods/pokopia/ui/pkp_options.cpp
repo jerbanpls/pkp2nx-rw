@@ -41,6 +41,10 @@ constexpr uint64_t kValueNames = M(0x1129780);   // choice widget: value names
 constexpr uint64_t kRowDrawn = M(0x1124a74);     // inline, after the row's draw called its value widget (x19 = the row)
 constexpr uint64_t kSliderText = M(0x1128c54);   // inline, in the slider's update after its number was drawn (x19 = the row, w20 = the value)
 constexpr uint64_t kTextById = M(0xfb5100);      // (widget, slot, text id): sets the description
+// The description chooser (3.0.0 0x112c9xx) never reads the record's text for ids 0x26 and 0x27 (the game's handy bag and graphics
+// quality options): it sets their texts by value from these four calls, with the shown row's id in w21. Our slots 1 and 2 have those
+// ids (owner, V1 2026-12-19: rows 2 and 3 of every tab showed the handy bag and graphics texts; the log showed no call for them).
+constexpr uint64_t kDescFixed[] = {M(0x112cc1c), M(0x112cc5c), M(0x112cc88), M(0x112ccec)};   // return addresses of those calls
 constexpr uint64_t kStore = M(0x1125100);        // (screen, id, value, flag): a row's value changed
 constexpr uint64_t kCommit = M(0x11227e0);       // (screen, commit): commit or revert the value vector
 constexpr uint64_t kTabPrev = M(0x112773c), kTabNext = M(0x1127924);   // the screen's tab change
@@ -446,10 +450,21 @@ void hook_slider_text(::Ctx* c, uint64_t, void*) {
     set_slider_text(c, c->x[19], *m, row, static_cast<int>(c->x[20]));
 }
 
+bool fixed_description_call(uint64_t ret) {
+    for (uint64_t r : kDescFixed)
+        if (ret == r) return true;
+    return false;
+}
+
 int hook_text_by_id(::Ctx* c, uint64_t, void*) {
     const uint32_t id = c->x[2] & 0xffff;
-    if (id < kCustomText || id >= kCustomText + kDirtySlot) return 0;
-    const int row = static_cast<int>(id - kCustomText);
+    int row = -1;
+    if (fixed_description_call(c->x[30] - g.base)) {
+        if (!shown(static_cast<uint32_t>(c->x[21] & 0xff), &row)) return 0;   // the game's own tabs keep their texts
+    } else {
+        if (id < kCustomText || id >= kCustomText + kDirtySlot) return 0;
+        row = static_cast<int>(id - kCustomText);
+    }
     const TabModel* m = g.active && row < row_count(g.tab) ? g_tab_list[g.tab].model : nullptr;
     // Owner, 2026-12-19: some descriptions read as if they belonged to another row. Each new (tab, row) asked for is logged with
     // the label and text it gets, so a log shows which row the game asked for when a wrong text was on screen.
