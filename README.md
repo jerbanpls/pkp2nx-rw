@@ -10,40 +10,47 @@ Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
 multi-version support, Switch 1 Link Play (`ldn_mitm`), mod hooks, dated
 event/clock controls, and optional self-hosted LAN Cloud Islands connectivity.
 
-Website: [pkp2nx.com](https://pkp2nx.com/): install guide, requirements,
-performance data, the download list for every release, a
-[game guide](https://pkp2nx.com/guide.html) for Pokopia,
-[answers to common problems](https://pkp2nx.com/help.html) and
-[tests to repeat](https://pkp2nx.com/testing.html).
+**Latest release: [PKP1.2.1](../../releases/latest)** (bug fixes; needs more
+testing, see [below](#new-in-pkp121)).
 
-## Pokopia game guide
+## Website: [pkp2nx.com](https://pkp2nx.com/)
 
-The website also has a free player guide to Pokémon Pokopia, written in our
-own words and checked against several player guides:
+| Page | What is on it |
+|---|---|
+| [Install guide](https://pkp2nx.com/install) | Step by step, and the download list for every release |
+| [Requirements](https://pkp2nx.com/requirements) | What you need on the console and the PC |
+| [Features](https://pkp2nx.com/features) | What PKP2NX adds, with pictures of the settings app |
+| [Pokopia game guide](https://pkp2nx.com/guide) | A free player guide: skills, habitats, crafting, food, events |
+| [Help and FAQ](https://pkp2nx.com/help) | Answers to common questions and problems |
+| [Performance](https://pkp2nx.com/performance) | Every measured run, with charts and the settings used |
+| [Testing](https://pkp2nx.com/testing) | Tests to repeat on your console, and how to report them |
 
-- [Overview](https://pkp2nx.com/guide.html): first steps, the story areas in
-  order, Palette Town, ranks, and what opens after the credits.
-- [Skills](https://pkp2nx.com/guide-skills.html): the moves other Pokémon
-  teach your Ditto, who teaches each one, and how to unlock it.
-- [Habitats and Mosslax](https://pkp2nx.com/guide-habitats.html): how
-  habitats work, the hard ones with drawn diagrams, waking Mosslax and its
-  food boosts.
-- [Crafting and power](https://pkp2nx.com/guide-crafting.html): Lumber,
-  Bricks, Paper, Ingots, Glass, Concrete and Tinkagears, electricity and paint.
-- [Food and farming](https://pkp2nx.com/guide-food.html): crops, cooking
-  recipes and which move each dish powers up.
-- [Islands, events and DLC](https://pkp2nx.com/guide-islands.html): Dream and
-  Cloud Islands, every event so far, the expansions and the game versions.
+Found a bug? [Open an issue](../../issues) with your `last.log`.
 
-## Start Here
+## New in PKP1.2.1
 
-New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
-**[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**.
+**This release needs more testing.** Its fixes were tested on a PC but not
+yet on a Switch. If a problem listed here still happens for you, please
+[report it again](../../issues) with your new `last.log` and
+`last-summary.txt` (in the game's `logs` folder). If PKP1.2.1 makes something
+worse, go back to PKP1.2: in the PKP2NX app open **System → Updates** and
+choose **Undo last update** (until you press **Keep this update**), or install
+PKP1.2 from its [release page](../../releases/tag/vPKP1.2) with the desktop app.
 
-Bringing a save from an emulator, a PC build or another console? See
-**[Moving your save](docs/save-transfer.md)**.
+- **Item editor switch fixed.** In the Cheats tab it could stay on "Off" while
+  it was on (issue #1). Every switch now shows what it is set to.
+- **A clear message when the game files on the SD card are incomplete.** A
+  copy that stopped part way used to give a black screen and a return to the
+  Home menu (issue #2). Now the Switch says how many game files are missing
+  and asks you to run **Copy to the console** again.
+- **Frame generation (experimental): less stutter.** Each frame waited about
+  27 ms for the graphics chip; that wait should be gone. Not yet tested on a
+  Switch; frame generation stays off by default.
+- **How to get it:** on PKP1.2, open the PKP2NX app on the Switch,
+  **System → Updates**.
 
-## New in PKP1.2
+<details>
+<summary><strong>New in PKP1.2</strong></summary>
 
 - **Updates on the console.** In the PKP2NX settings app, **System → Updates**
   checks for, downloads and installs signed updates without the PC. It keeps a
@@ -71,7 +78,38 @@ Bringing a save from an emulator, a PC build or another console? See
 - **Console language (experimental).** The game starts in the console's
   language. Not yet tested on a console.
 
+</details>
+
 The full list is in [CHANGELOG.md](CHANGELOG.md).
+
+## Pokopia game guide
+
+The website has a free player guide to Pokémon Pokopia, written in our own
+words and checked against several player guides:
+
+- [Overview](https://pkp2nx.com/guide): first steps, the story areas in
+  order, Palette Town, ranks, and what opens after the credits.
+- [Skills](https://pkp2nx.com/guide-skills): the moves other Pokémon
+  teach your Ditto, who teaches each one, and how to unlock it.
+- [Habitats and Mosslax](https://pkp2nx.com/guide-habitats): how
+  habitats work, the hard ones with drawn diagrams, waking Mosslax and its
+  food boosts.
+- [Crafting and power](https://pkp2nx.com/guide-crafting): Lumber,
+  Bricks, Paper, Ingots, Glass, Concrete and Tinkagears, electricity and paint,
+  with diagrams of each crafting chain.
+- [Food and farming](https://pkp2nx.com/guide-food): crops, cooking
+  recipes and which move each dish powers up.
+- [Islands, events and DLC](https://pkp2nx.com/guide-islands): Dream and
+  Cloud Islands, every event so far, the expansions and the game versions.
+
+## Start here
+
+New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
+**[Complete Beginner Setup Guide (Switch V1 / Lite, CFW, Sysmodules, Co-op)](docs/setup-guide.md)**,
+or the [install guide](https://pkp2nx.com/install) on the website.
+
+Bringing a save from an emulator, a PC build or another console? See
+**[Moving your save](docs/save-transfer.md)**.
 
 ## Game
 
@@ -117,7 +155,17 @@ with the CPU at 1224 MHz, the GPU held at 768 MHz and RAM at 1833 MHz, and
 frame generation off, the V1 holds the 30 fps limit (about 29.9 fps on
 average, 96 to 97% of frames on the 30 fps beat). With frame generation on it
 averaged 25.7 to 27.8 fps. Every run is listed on the website's
-[performance page](https://pkp2nx.com/performance.html).
+[performance page](https://pkp2nx.com/performance).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-runs-fps-dark.svg">
+  <img alt="Average frame rate per run: runs C to F with frame generation off and clocks held at 29.9 to 30.0 fps; runs A and B with frame generation on at 27.8 and 25.7 fps" src="docs/img/perf-runs-fps-light.svg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/perf-runs-beat-dark.svg">
+  <img alt="Share of frames on the 30 fps beat per run: 95.9 to 96.8% for runs C to F, 15.5% and 3.9% for runs A and B with frame generation on" src="docs/img/perf-runs-beat-light.svg">
+</picture>
 
 The earlier survey, on both consoles:
 
@@ -146,6 +194,44 @@ settings, so missed frames come from CPU time and loading, not the GPU.
 
 All charts, the frame-time spread, every session and how to make the same
 charts from your own logs: **[docs/performance.md](docs/performance.md)**.
+
+## FAQ
+
+**How do I update PKP2NX?**
+Open the PKP2NX app in the homebrew menu, then **System → Updates**. It
+installs signed updates without the PC. Coming from PKP1.1, install PKP1.2
+once with the desktop app first.
+
+**An update made things worse. How do I go back?**
+**System → Updates → Undo last update** puts the previous files back, until
+you press **Keep this update**. If the settings app does not start at all,
+open the separate **PKP2NX Rescue** app in the homebrew menu.
+
+**The game shows a black screen and goes back to the Home menu.**
+From PKP1.2.1, the Switch tells you when game files on the SD card are
+missing: run **Copy to the console** in the desktop app again. If the screen
+just stays black, the console has no shader pack yet: build it and copy it.
+
+**The game's clock or an event starts hours off.**
+Set the **Time zone** row in the Mods menu's Time tab to your console's time
+zone (PKP1.2 and later).
+
+**Does it run docked? On an OLED?**
+Both are untested. It is tested handheld on a Switch V1 and a Switch Lite.
+
+**Does it work on stock firmware?**
+No. The game installs as an unsigned NSP, which needs Atmosphère with
+signature patches.
+
+**Why do I need my console's keys?**
+Only to pack the title (NSP) on your PC. Never share your keys.
+
+**Where can I get the game, keys or a dump?**
+Not here. Use only dumps of games you own, on a console you own. Requests
+for game files, keys or dumps are closed.
+
+More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
+[docs/faq.md](docs/faq.md).
 
 ## The settings app
 

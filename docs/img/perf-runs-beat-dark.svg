@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 370" width="720" height="370" font-family="system-ui,-apple-system,Segoe UI,sans-serif" role="img" aria-label="Share of frames on the 30 fps beat per run">
+<rect width="720" height="370" fill="#191919"/>
+<defs><pattern id="hatch" patternUnits="userSpaceOnUse" width="7" height="7" patternTransform="rotate(45)"><rect width="7" height="7" fill="#191919"/><rect width="3" height="7" fill="#e76624"/></pattern><pattern id="dots" patternUnits="userSpaceOnUse" width="7" height="7"><rect width="7" height="7" fill="#191919"/><circle cx="3.5" cy="3.5" r="1.6" fill="#8a8a8a"/></pattern></defs>
+<text x="16" y="24" font-size="14" font-weight="600" fill="#efefef">Share of frames on the 30 fps beat per run</text>
+<rect x="16" y="38" width="24" height="12" rx="2" fill="#338ced" stroke="#338ced" stroke-width="1.5"/>
+<text x="46" y="48" font-size="12" fill="#efefef">Frame generation off, clocks held</text>
+<rect x="299" y="38" width="24" height="12" rx="2" fill="url(#hatch)" stroke="#e76624" stroke-width="1.5"/>
+<text x="329" y="48" font-size="12" fill="#efefef">Frame generation on</text>
+<rect x="484" y="38" width="24" height="12" rx="2" fill="url(#dots)" stroke="#8a8a8a" stroke-width="1.5"/>
+<text x="514" y="48" font-size="12" fill="#efefef">Other build or short check</text>
+<line x1="132.0" x2="132.0" y1="78" y2="330" stroke="#333333" stroke-width="1"/>
+<text x="132.0" y="74" font-size="11" text-anchor="middle" fill="#9c9c9c">0%</text>
+<line x1="230.4" x2="230.4" y1="78" y2="330" stroke="#333333" stroke-width="1"/>
+<text x="230.4" y="74" font-size="11" text-anchor="middle" fill="#9c9c9c">20%</text>
+<line x1="328.8" x2="328.8" y1="78" y2="330" stroke="#333333" stroke-width="1"/>
+<text x="328.8" y="74" font-size="11" text-anchor="middle" fill="#9c9c9c">40%</text>
+<line x1="427.2" x2="427.2" y1="78" y2="330" stroke="#333333" stroke-width="1"/>
+<text x="427.2" y="74" font-size="11" text-anchor="middle" fill="#9c9c9c">60%</text>
+<line x1="525.6" x2="525.6" y1="78" y2="330" stroke="#333333" stroke-width="1"/>
+<text x="525.6" y="74" font-size="11" text-anchor="middle" fill="#9c9c9c">80%</text>
+<line x1="624.0" x2="624.0" y1="78" y2="330" stroke="#333333" stroke-width="1"/>
+<text x="624.0" y="74" font-size="11" text-anchor="middle" fill="#9c9c9c">100%</text>
+<text x="124" y="103" font-size="12" text-anchor="end" fill="#efefef">Run A</text>
+<rect x="132" y="89" width="76.3" height="20" rx="3" fill="url(#hatch)" stroke="#e76624" stroke-width="1.5"><title>Run A: 15.5%</title></rect>
+<text x="214.3" y="103" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">15.5%</text>
+<text x="124" y="133" font-size="12" text-anchor="end" fill="#efefef">Run B</text>
+<rect x="132" y="119" width="19.2" height="20" rx="3" fill="url(#hatch)" stroke="#e76624" stroke-width="1.5"><title>Run B: 3.9%</title></rect>
+<text x="157.2" y="133" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">3.9%</text>
+<text x="124" y="163" font-size="12" text-anchor="end" fill="#efefef">Run C</text>
+<rect x="132" y="149" width="476.3" height="20" rx="3" fill="#338ced" stroke="#338ced" stroke-width="1.5"><title>Run C: 96.8%</title></rect>
+<text x="614.3" y="163" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">96.8%</text>
+<text x="124" y="193" font-size="12" text-anchor="end" fill="#efefef">Run D</text>
+<rect x="132" y="179" width="471.8" height="20" rx="3" fill="#338ced" stroke="#338ced" stroke-width="1.5"><title>Run D: 95.9%</title></rect>
+<text x="609.8" y="193" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">95.9%</text>
+<text x="124" y="223" font-size="12" text-anchor="end" fill="#efefef">Run E</text>
+<rect x="132" y="209" width="475.8" height="20" rx="3" fill="#338ced" stroke="#338ced" stroke-width="1.5"><title>Run E: 96.7%</title></rect>
+<text x="613.8" y="223" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">96.7%</text>
+<text x="124" y="253" font-size="12" text-anchor="end" fill="#efefef">Run F</text>
+<rect x="132" y="239" width="475.3" height="20" rx="3" fill="#338ced" stroke="#338ced" stroke-width="1.5"><title>Run F: 96.6%</title></rect>
+<text x="613.3" y="253" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">96.6%</text>
+<text x="124" y="283" font-size="12" text-anchor="end" fill="#efefef">Time tab check</text>
+<rect x="132" y="269" width="454.1" height="20" rx="3" fill="url(#dots)" stroke="#8a8a8a" stroke-width="1.5"><title>Time tab check: 92.3%</title></rect>
+<text x="592.1" y="283" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">92.3%</text>
+<text x="124" y="313" font-size="12" text-anchor="end" fill="#efefef">Earlier build</text>
+<rect x="132" y="299" width="456.6" height="20" rx="3" fill="url(#dots)" stroke="#8a8a8a" stroke-width="1.5"><title>Earlier build: 92.8%</title></rect>
+<text x="594.6" y="313" font-size="12" font-weight="600" fill="#efefef" stroke="#191919" stroke-width="4" stroke-linejoin="round" paint-order="stroke">92.8%</text>
+<text x="704" y="364" font-size="10" text-anchor="end" fill="#9c9c9c">Switch V1, handheld, December 18 to 19, 2026. Every number: pkp2nx.com/performance</text>
+</svg>

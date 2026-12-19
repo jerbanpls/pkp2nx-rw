@@ -57,6 +57,21 @@ settings loses no work: it continues where it stopped.
 The console has no shader pack for the game yet. Build it and copy it to the
 console.
 
+### The game shows a black screen and goes back to the Home menu.
+
+The game files on the SD card may be incomplete, for example after a copy
+that stopped part way. From PKP1.2.1, the Switch says how many game files are
+missing: run **Copy to the console** in the desktop app again. Game files
+copied by hand are not checked.
+
+### How do I update PKP2NX, or go back after an update?
+
+Open the PKP2NX app in the homebrew menu, then **System → Updates**. **Undo
+last update** puts the previous files back until you press **Keep this
+update**. If the settings app does not start, open the separate **PKP2NX
+Rescue** app in the homebrew menu. Coming from PKP1.1, install PKP1.2 once
+with the desktop app first.
+
 ### The game shows the wrong icon or name on the home screen.
 
 The home screen caches them, even across a reinstall. Open **PKP2NX**
