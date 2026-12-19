@@ -9,17 +9,14 @@ name are not part of PKP2NX.
 
 ## PKP1.2-pre3 (not released yet)
 
-- **One settings app.** Consoles set up before the PKP2NX rename still had a second, outdated copy
-  called `Ounce2NX.nro` in the Homebrew Menu. An update from the settings app now backs it up and
-  removes it (Undo and PKP2NX Rescue put it back), and the desktop app's **Copy settings app** moves it
-  to `updates/retired/` in the PKP2NX folder. Only `PKP2NX.nro` is installed or updated.
-- **The folder is now `/switch/pkp2nx`.** Setups made before this version keep `/switch/ounce2nx`
-  until PKP2NX renames it by itself, with every file in it: the settings app allows the rename once no
-  update can be undone (new **Keep this update** button), and the game renames the folder at its next
-  start. The old recovery kit and the old PKP2NX Rescue are kept in `updates/`; the settings app installs
-  its own Rescue, which knows the new folder. The desktop app and `sdftp.py` use whichever folder the card
-  has and never rename it. After the rename, releases from before this one are refused by the in-app
-  updater. Details: `docs/usage.md`, "The folder's old name".
+- **One settings app.** Consoles set up before the PKP2NX rename had a second, outdated copy called
+  `Ounce2NX.nro` in the Homebrew Menu. Updating now puts it aside in `updates/retired/` (Undo and
+  PKP2NX Rescue bring it back). Only `PKP2NX.nro` remains.
+- **The folder is now `/switch/pkp2nx`.** Older setups keep `/switch/ounce2nx` until PKP2NX renames it
+  by itself, with every file in it. The rename happens the next time the game starts, once the update
+  can no longer be undone (new **Keep this update** button on the Updates page). Your old recovery
+  files are kept. After the rename, older versions can no longer be installed from the Updates page.
+  Details: `docs/usage.md`, "The folder's old name".
 
 ## PKP1.2-pre2
 
@@ -33,16 +30,15 @@ later updates itself: System → Updates, with Test builds on for test builds.
 - **In-app updates without the PC.** Before, the Switch settings app could only install an update on a
   console the PC had prepared for that exact release; every other console got "Use the PC". Now the
   console prepares itself: it keeps a copy of the files it replaces (for Undo and the Rescue app) and can
-  update again later. Tested with simulated power cuts at every step; not yet tested on a console.
+  update again later.
 - **Test builds (opt-in):** "Test builds on / off" in System → Updates on the Switch, and Settings →
   Updates in the desktop app (which only tells you about a newer version and opens its page). Off by
   default; nothing changes for anyone who leaves it off.
-- A release with a new shader compiler is not installed in-app: rebuild the shader packs on the PC.
+- An update that needs new shader packs is not offered on the Switch: install it with the desktop
+  app, which rebuilds the shader packs.
 - The save editor has its own **Save editor** tab in the Switch settings app
   (it was a section at the bottom of the game's tab).
 - The Save Inspector shows Life Coins for 3.0.0 saves as checked.
-- The Mac build signs its files without asking Apple's time server (the Mac
-  build had failed on GitHub).
 
 ### New (experimental, first in PKP1.2-pre1)
 
@@ -122,7 +118,7 @@ You must own the game and supply your own dump. No game data is included.
 - **Movie re-encoding with FFmpeg older than 5.1:** it stopped with
   "Unrecognized option 'fps_mode'" (for example Ubuntu 22.04's FFmpeg 4.4).
   The movie tool now asks FFmpeg which name it knows and uses `-vsync` on
-  older builds. Checked with FFmpeg 4.4.2 and 9.0.2.
+  older builds.
 
 ### Changed
 
@@ -133,8 +129,7 @@ You must own the game and supply your own dump. No game data is included.
 
 ### Added
 
-- **Issues and pull requests:** a bug report form, a pull request checklist and
-  [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Bug reports:** a form on the project's Issues page.
 
 ## PKP1.0.1
 
@@ -182,12 +177,8 @@ keys; this release contains no game data.
 - **Settings app:** rows are regrouped (Graphics, Memory and CPU, Game options,
   Events, Extras, Experimental, Troubleshooting); each note says what a setting
   does and does not do; the System tab has a Recommended clocks card.
-- **Building from source:** the build docs now follow what the release
-  workflow runs: one line of packages to install, Ounce2NX's uam built before
-  the runtime, the release build order, and troubleshooting for a runtime built
-  without uam.
-- **README:** the settings app is called PKP2NX everywhere; firmware notes
-  for Link Play and Cloud Islands between 20.5.0 and 22.5.0.
+- **README:** firmware notes for Link Play and Cloud Islands between 20.5.0
+  and 22.5.0.
 
 ## PKP1.0
 
@@ -223,8 +214,7 @@ contains no game data.
     Simple Cheats (`Doker`, e.g., water gun, coins, PP, and bag cheats).
 - **Native Windows x64 build (`PKP2NX-windows-x86_64.zip` and
   `pkp2nx-toolkit-windows-x86_64.zip`):** ported from `P4rfa1t/Ounce2NX` (MIT),
-  including native Windows USB (MTP) support (`o2n-mtp.exe`) — **experimental:
-  CI self-test only, not tested by a person**. WSL2 remains the dependable
+  including native Windows USB (MTP) support (`o2n-mtp.exe`) — **experimental**. WSL2 remains the dependable
   Windows route.
 - **Documentation:** beginner Setup Guide with the verified Switch 1 /
   Atmosphère / Hekate / Horizon OC / `ldn_mitm` checklist, Cloud Islands

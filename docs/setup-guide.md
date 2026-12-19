@@ -78,9 +78,9 @@ and can cause boot crashes if they are outdated.
 
 1. **Start the PKP2NX Desktop App** (`PKP2NX-x86_64.AppImage` on Linux/WSL2,
    `bin\pkp2nx-gui.exe` from `PKP2NX-windows-x86_64.zip` on native Windows
-   [experimental: CI self-test only, extracted to an ASCII path like
+   [experimental, extracted to an ASCII path like
    `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on Apple silicon Mac
-   [experimental: CI self-test only; run `xattr -cr ~/Downloads/PKP2NX.app` in
+   [experimental; run `xattr -cr ~/Downloads/PKP2NX.app` in
    Terminal first], or `build/gui/pkp2nx-gui` built from source).
 2. **Open the `Setup` tab (top bar):**
    - Pick your `prod.keys` file (or place it at `~/.switch/prod.keys`).

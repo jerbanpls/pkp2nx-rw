@@ -42,8 +42,7 @@ maintained for Pokopia only; for other games, use upstream
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
   Measured numbers: [Performance data](#performance-data).
 - **PC side:** Linux (tested), Windows through WSL2 (dependable), native
-  Windows x64 (experimental: CI self-test only, not tested by a person), or
-  macOS Apple silicon (experimental: CI self-test only, not tested by a person).
+  Windows x64 (experimental), or macOS Apple silicon (experimental).
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
 
@@ -152,8 +151,7 @@ Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route
 
 ## Windows (native, experimental)
 
-> **Experimental:** built and checked by automated CI self-tests only, not
-> tested by a person. Use **Windows (WSL2)** above if you run into trouble.
+> **Experimental:** use **Windows (WSL2)** above if you run into trouble.
 
 1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
    extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
@@ -164,8 +162,7 @@ Run the Linux AppImage in WSL2 with Ubuntu. This is the dependable Windows route
 
 ## macOS Apple silicon (experimental)
 
-> **Experimental:** built and checked by automated CI self-tests only, not
-> tested by a person. Requires an Apple silicon Mac (arm64) on macOS 13 or
+> **Experimental.** Requires an Apple silicon Mac (arm64) on macOS 13 or
 > newer.
 
 1. Download `PKP2NX-macos-arm64.zip` from [Releases](../../releases) and unzip
