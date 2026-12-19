@@ -2,7 +2,8 @@
 
 PKP2NX runs Pokémon Pokopia natively on a Switch 1, from your own game dump.
 It is based on [Ounce2NX](https://github.com/traumzip/Ounce2NX), and the game
-installs as its own NSP, like any other title.
+installs as its own NSP, like any other title. You must own the game and
+supply your own dump; no game data is included.
 
 The game's code runs directly on the Switch 1. PKP2NX fills in what the
 Switch 1 is missing, converts shaders for its GPU, and adds Pokopia 3.0.0
@@ -19,6 +20,36 @@ New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
 
 Bringing a save from an emulator, a PC build or another console? See
 **[Moving your save](docs/save-transfer.md)**.
+
+## New in PKP1.2
+
+- **Updates on the console.** In the PKP2NX settings app, **System → Updates**
+  checks for, downloads and installs signed updates without the PC. It keeps a
+  copy of the files it replaces, so **Undo last update** and the separate
+  **PKP2NX Rescue** app can go back, and **Keep this update** ends that once you
+  are happy. An update that needs new shader packs is installed with the
+  desktop app instead. Coming from PKP1.1, install PKP1.2 once with the
+  desktop app: the PKP1.1 settings app cannot update itself. The desktop app
+  also tells you when a newer version is out (Settings → Updates).
+- **PokoHexNX save editor (experimental).** A new **Save editor** tab, ported
+  from [PokoHex](https://github.com/berichan/PokoHex) by berichan (GPL-3.0). It
+  opens a JKSV backup and writes your changes as a **new** backup next to it;
+  your game save and the chosen backup are never changed. Keep the original
+  until you have checked the game. It has not yet been tested by restoring an
+  edited backup on a console.
+- **Time tab redone, with a time zone row,** so dates, times and events use
+  your local time. **Cheats tab** with sliders for coins and the Water Gun
+  area.
+- **Windows first.** The Windows app is now the main way to use PKP2NX on
+  Windows; the Linux app under WSL2 is the fallback.
+- **The folder is now `/switch/pkp2nx`.** Older setups keep `/switch/ounce2nx`
+  until PKP2NX renames it by itself after an update is kept (details in
+  [docs/usage.md](docs/usage.md)).
+- **1% and 0.1% lows** in the performance log, for performance reports.
+- **Console language (experimental).** The game starts in the console's
+  language. Not yet tested on a console.
+
+The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Game
 
@@ -42,7 +73,10 @@ maintained for Pokopia only; for other games, use upstream
   picture in busy scenes. Overclocking (Horizon OC) helps but is optional.
   Measured numbers: [Performance data](#performance-data).
 - **PC side:** Windows x64, Linux, or macOS Apple silicon (experimental).
-  On Windows, WSL2 with the Linux app is the fallback.
+  On Windows, WSL2 with the Linux app is the fallback. The native Windows
+  app has no test record on a console yet.
+- **Save editor and console language** are experimental and not yet tested
+  on a console.
 - **You build your own title:** releases contain the tools, never the game.
   The first shader pack build takes a while and a good amount of RAM.
 
@@ -103,36 +137,14 @@ not photos of a console.
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
   file
 - Your console's keys (`prod.keys`)
-- A PC with Windows x64, Linux, or a Mac with Apple silicon (experimental)
+- A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon (experimental)
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
 - ffmpeg, if you want to re-encode a game's movies
 
-## Getting started on Linux
+## Getting started on Windows
 
-1. Download `PKP2NX-x86_64.AppImage` from [Releases](../../releases) and
-   start it:
-
-   ```bash
-   chmod +x PKP2NX-x86_64.AppImage
-   ./PKP2NX-x86_64.AppImage
-   ```
-
-2. In **Setup**, choose your keys file.
-3. In **Console**, choose how to reach the SD card and test the connection.
-4. In **Games**, open your game and follow its steps: choose the dump,
-   build the title, build the shader pack and the movie pack, copy
-   everything to the console.
-5. On the Switch, install `/switch/pkp2nx/install/<Name>.nsp` with your
-   NSP installer. Then start the game from the home screen.
-
-You can change each game's settings in the **PKP2NX** app in the homebrew
-menu.
-
-To copy the files yourself, see
-[docs/usage.md](docs/usage.md#copying-by-hand).
-
-## Windows
+The same steps as on Linux below, with the Windows app.
 
 1. Download `PKP2NX-windows-x86_64.zip` from [Releases](../../releases) and
    extract it to a simple ASCII-only path (for example `C:\PKP2NX`, avoiding
@@ -140,6 +152,8 @@ To copy the files yourself, see
 2. Run `bin\pkp2nx-gui.exe`. If Windows Defender SmartScreen warns on an
    unsigned app, click **More info** -> **Run anyway**.
 3. Use **FTP**, **USB (MTP)**, or an **SD card folder** in **Console**.
+4. Then follow steps 2 to 5 of "Getting started on Linux" below: **Setup**,
+   **Console**, **Games**, and installing the title on the Switch.
 
 ## Windows through WSL2 (fallback)
 
@@ -157,6 +171,31 @@ Ubuntu instead.
 - Keep your dump in the Linux file system, for example in your home folder.
   Reading from `/mnt/c` is slow.
 - USB copying is tested on Linux, not in WSL2.
+
+## Getting started on Linux
+
+1. Download `PKP2NX-x86_64.AppImage` from [Releases](../../releases) and
+   start it:
+
+   ```bash
+   chmod +x PKP2NX-x86_64.AppImage
+   ./PKP2NX-x86_64.AppImage
+   ```
+
+2. In **Setup**, choose your keys file.
+3. In **Console**, choose how to reach the SD card and test the connection.
+4. In **Games**, open your game and follow its steps: choose the dump,
+   build the title, build the shader pack and the movie pack, copy
+   everything to the console.
+5. On the Switch, install `/switch/pkp2nx/install/<Name>.nsp` with your
+   NSP installer (on a setup made before PKP1.2, `/switch/ounce2nx/install/`
+   until the folder is renamed). Then start the game from the home screen.
+
+You can change each game's settings in the **PKP2NX** app in the homebrew
+menu.
+
+To copy the files yourself, see
+[docs/usage.md](docs/usage.md#copying-by-hand).
 
 ## macOS Apple silicon (experimental)
 
