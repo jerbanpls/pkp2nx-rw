@@ -1,4 +1,4 @@
-// Ounce2NX settings app (homebrew NRO). Lists the games under
+// PKP2NX settings app (homebrew NRO). Lists the games under
 // sdmc:/switch/ounce2nx/games and edits each one's settings.ini. It does not
 // start games: every game is its own installed title on the home screen.
 #include <borealis.hpp>

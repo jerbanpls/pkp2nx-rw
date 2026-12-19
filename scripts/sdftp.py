@@ -2121,7 +2121,25 @@ def push_settings_app(card):
     card.put(local, remote, full=True)
     if not card.same(local, 0, os.path.getsize(local), remote, True):
         raise o2n_card.CardError("Settings failed final verification")
+    retire_old_settings(card)
     return True
+
+
+def retire_old_settings(card):
+    """The settings app's old name (Ounce2NX.nro, before the PKP2NX rename):
+    kept on the card under updates/retired/ for a restore, not left in the
+    Homebrew Menu as a second, outdated settings app."""
+    legacy = ROOT + "/Ounce2NX.nro"
+    if not card.exists(legacy):
+        return None
+    keep = ROOT + "/updates/retired"
+    card.mkdirs(keep)
+    dest, n = keep + "/Ounce2NX.nro", 1
+    while card.exists(dest):
+        dest, n = "%s/Ounce2NX-%d.nro" % (keep, n), n + 1
+    card.rename(legacy, dest)
+    print("  old settings app Ounce2NX.nro kept as %s" % dest)
+    return dest
 
 
 def cmd_rm(card, args):

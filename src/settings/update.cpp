@@ -418,6 +418,8 @@ static void consoleCompatible(const Paths &p, const Release &r,
   std::array<string, 3> live;
   for (int i = 0; i < 3; i++) {
     live[i] = fingerprint(files.live[i]);
+    if (i == 2)
+      continue; // the old name is removed whatever it holds
     require(live[i] != (i ? r.app.hash : r.runtime.hash),
             "Part of this version is already installed. Install the rest "
             "with the PC.");
@@ -700,7 +702,10 @@ void stage(const Paths &p, const Source &src, const Release &r) {
     }
     tx.old[i] = fingerprint(f.live[i]);
   }
-  tx.fresh = {r.runtime.hash, r.app.hash, r.app.hash};
+  // The settings app has one name now: an old Ounce2NX.nro is backed up
+  // (.prev, and in the kit) and removed by the install; Undo and Rescue
+  // put it back.
+  tx.fresh = {r.runtime.hash, r.app.hash, "-"};
   tx.seq = r.sequence;
   tx.build = r.build;
   tx.log = logHash(p);
@@ -716,13 +721,11 @@ void stage(const Paths &p, const Source &src, const Release &r) {
                       prefix(f.part[0], 64, 8).data()),
                   8) == r.build,
           invalid);
-  auto copy = openFile(f.part[2], "wb");
-  consume(f.part[1], maxFile, [&](auto b, size_t n) {
-    require(fwrite(b, 1, n, copy.get()) == n, storage);
-  });
-  flush(copy);
   compatible(p, r, tx);
-  tx.fresh = {r.runtime.hash, r.app.hash, r.app.hash};
+  // The settings app has one name now: an old Ounce2NX.nro is backed up
+  // (.prev, and in the kit) and removed by the install; Undo and Rescue
+  // put it back.
+  tx.fresh = {r.runtime.hash, r.app.hash, "-"};
   for (int i = 0; i < 3; ++i) {
     require(fingerprint(f.part[i]) == tx.fresh[i], storage);
     require(tx.old[i] == fingerprint(f.live[i]), conflict);
@@ -821,7 +824,7 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
   }
   require(offer && tx.state == "ready" && offer->sequence == tx.seq &&
               offer->runtime.hash == tx.fresh[0] &&
-              offer->app.hash == tx.fresh[1] && tx.fresh[1] == tx.fresh[2] &&
+              offer->app.hash == tx.fresh[1] && tx.fresh[2] == "-" &&
               tx.build == offer->build,
           conflict);
   bool permit = pcProvisioned(p);
@@ -846,8 +849,10 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
         moveFile(path, backup);
         save(p, tx, "install");
       }
-      save(p, tx, "install");
-      moveFile(f.part[i], path);
+      if (tx.fresh[i] != "-") {
+        save(p, tx, "install");
+        moveFile(f.part[i], path);
+      }
       require(fingerprint(path) == tx.fresh[i], conflict);
       save(p, tx, "install");
     }

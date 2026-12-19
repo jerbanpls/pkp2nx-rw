@@ -133,7 +133,8 @@ Kit inspectKit(const Paths &p) {
     unsigned role = 3;
     input >> role >> kit.size[i] >> kit.old[i] >> kit.fresh[i];
     require(input && role == unsigned(i) && kit.size[i] <= maxBytes &&
-                kit.fresh[i].size() == 64 && kit.old[i] != kit.fresh[i],
+                (kit.fresh[i].size() == 64 || (i == 2 && kit.fresh[i] == "-")) &&
+                (kit.old[i] != kit.fresh[i] || kit.fresh[i] == "-"),
             badKit);
     kit.copy[i] = base + "original-" + std::to_string(i) + ".bin";
     if (!kit.size[i]) {
@@ -151,7 +152,11 @@ Kit inspectKit(const Paths &p) {
             badKit);
     }
   }
-  require(kit.fresh[1] == kit.fresh[2] && (kit.size[1] || kit.size[2]), badKit);
+  // Role 2 is the old name Ounce2NX.nro: a PC kit writes the new app there
+  // too, the console's own kit retires it ("-").
+  require((kit.fresh[2] == kit.fresh[1] || kit.fresh[2] == "-") &&
+              (kit.size[1] || kit.size[2]),
+          badKit);
   input >> std::ws;
   require(input.eof(), badKit);
   if (!release.empty()) {

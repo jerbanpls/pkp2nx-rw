@@ -7,6 +7,13 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.2-pre3 (not released yet)
+
+- **One settings app.** Consoles set up before the PKP2NX rename still had a second, outdated copy
+  called `Ounce2NX.nro` in the Homebrew Menu. An update from the settings app now backs it up and
+  removes it (Undo and PKP2NX Rescue put it back), and the desktop app's **Copy settings app** moves it
+  to `/switch/ounce2nx/updates/retired/`. Only `PKP2NX.nro` is installed or updated.
+
 ## PKP1.2-pre2
 
 A pre-release for testing. You must own the game and supply your own dump. No

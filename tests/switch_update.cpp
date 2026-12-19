@@ -3,6 +3,7 @@
 // Native exercise of the same parser and installation code as the console.
 // Run via scripts/test-switch-update.sh. All writes go to a fresh ignored tree.
 #include "update.hpp"
+#include <algorithm>
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -116,7 +117,8 @@ static void rescueTests(const Paths &p, bool absent) {
        alt = p.root + "/Ounce2NX.nro";
   fs::rename(p.work(), p.root + "/lost");
   fs::rename(app, app + ".lost");
-  fs::rename(alt, alt + ".lost");
+  if (fs::exists(alt))
+    fs::rename(alt, alt + ".lost");
   auto report = scan(p);
   assert(!report.changes.empty() && !fs::exists(app));
   blocked = true;
@@ -197,7 +199,7 @@ static void consoleTests(const string &dir) {
   auto installed = [](const Paths &p, const Release &r) {
     return hashOf(p.exefs + "/main") == r.runtime.hash &&
            hashOf(p.root + "/PKP2NX.nro") == r.app.hash &&
-           hashOf(p.root + "/Ounce2NX.nro") == r.app.hash;
+           !fs::exists(p.root + "/Ounce2NX.nro");
   };
   Source src{"https://github.com/" + string(updateRepo) + "/releases/latest/download/", ""};
   sample = dir + "/mini";
@@ -218,6 +220,8 @@ static void consoleTests(const string &dir) {
   assert(scan(p).changes.empty());
   finish(p, false, &r);
   assert(installed(p, r) && canUndo(p));
+  assert(readFile(p.root + "/Ounce2NX.nro.prev", 64) == "legacy");
+  assert(readFile(p.rescue + "original-2.bin", 64) == "legacy");
   assert(status(p).find("not confirmed") != string::npos);
   rejected([&] { check(p, src); }); // already installed
   // Rescue restores from the console's kit, and only from a signed one.
@@ -291,6 +295,21 @@ static void consoleTests(const string &dir) {
     fs::remove(p.work() + j);
   rejected([&] { status(p); });
   rejected([&] { check(p, src); });
+  // A card set up after the rename: no Ounce2NX.nro before or after.
+  {
+    auto n = fresh("one-name");
+    fs::remove(n.root + "/Ounce2NX.nro");
+    sample = dir + "/mini";
+    auto rn = check(n, src);
+    stage(n, src, rn);
+    finish(n, false, &rn);
+    assert(installed(n, rn) && !fs::exists(n.root + "/Ounce2NX.nro.prev"));
+    auto report = scan(n);
+    assert(!report.changes.empty());
+    finish(n, true);
+    assert(!fs::exists(n.root + "/Ounce2NX.nro") &&
+           readFile(n.root + "/PKP2NX.nro", 64) == "current");
+  }
   // An abandoned download of another release does not block the next one.
   auto q = fresh("abandon");
   sample = dir + "/mini2";
@@ -488,7 +507,8 @@ int main(int argc, char **argv) {
     if (cut < 6) {
       int moves = 0;
       injection = [&](const char *what) {
-        if (string(what) == "before rename" && ++moves == cut + 2)
+        // The permit move is rename 1; an install has 5 more (6 total).
+        if (string(what) == "before rename" && ++moves == std::min(cut + 2, 6))
           throw std::runtime_error("locked");
       };
       rejected([&] { finish(p, false, &r); });
@@ -501,7 +521,9 @@ int main(int argc, char **argv) {
         cuts(p, r, true);
       assert(digest(readFile(runtime, 16777216)) == r.runtime.hash);
       assert(digest(readFile(app, 16777216)) == r.app.hash);
-      assert(digest(readFile(alt, 16777216)) == r.app.hash);
+      // The old name is retired: backed up as .prev, not written again.
+      assert(!fs::exists(alt));
+      assert(absent ? !fs::exists(alt + ".prev") : readFile(alt + ".prev", 32) == "legacy");
       assert(status(p).find("not confirmed") != string::npos);
       auto logs = p.root + "/games/pokopia/logs/";
       fs::create_directories(logs);

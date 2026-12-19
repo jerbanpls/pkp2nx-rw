@@ -387,7 +387,7 @@ void tick() {
   if (installing) {
     confirm("Files verified. Close settings to install. Reopen Updates to "
             "check or undo. "
-            "If locked, launch the other settings app and choose Undo.",
+            "If settings will not open afterwards, open PKP2NX Rescue.",
             "Install and exit", [] {
               if (!busy()) {
                 exitInstall = true;
