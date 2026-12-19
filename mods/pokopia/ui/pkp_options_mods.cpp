@@ -9,7 +9,9 @@
 // Values live in vals[] (one per def, all pages); the slots hold the page on screen. Changes reach the settings only when the screen
 // commits (settings::set_*; mods.ini is written by the background thread), a discard drops them.
 //
-// Cheats (src/mods/pkp_cheats.h): action rows shown while the Cheats row is on (as the screen shows it: switching it shows or hides
+// Cheats (src/mods/pkp_cheats.h): rows shown while the Cheats row is on. "Add coins" is a slider (owner, 2026-12-19: pick how many,
+// like the Time tab's date rows): its amount is added when the screen commits (leaving Settings), and it starts at None each time.
+// The other cheats are action rows (as the screen shows it: switching it shows or hides
 // them at once, Use::Rows). An action runs when its row is moved left or right (the game's rows have no A press), on the game thread
 // inside the screen's store hook, with that hook's Ctx; the cheats refuse by themselves during Link Play and at the title. The row then
 // shows the result ("Done" / "No change") until the screen closes (owner, 2026-12-18: "functional but confusing").
@@ -25,7 +27,7 @@ namespace {
 
 using settings::Key;
 
-enum class Kind : uint8_t { Bool, Int, Percent, Action };
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins };
 
 struct Def {
     const char* label;
@@ -38,7 +40,21 @@ struct Def {
 };
 
 constexpr Key kAlways = Key::Count;
-bool do_add_coins(::Ctx* c) { return cheats::add_coins(c); }
+// Add coins: slider positions; the last adds up to the game's limit (999,999).
+constexpr uint32_t kCoinSteps[] = {0, 100, 500, 1000, 5000, 10000, 50000, 100000, 500000, 999999};
+constexpr int kCoinCount = static_cast<int>(sizeof kCoinSteps / sizeof kCoinSteps[0]);
+char* put_thousands(char* out, char* end, uint32_t v) {   // 12,345
+    char digits[12];
+    int n = 0;
+    do { digits[n++] = static_cast<char>('0' + v % 10); v /= 10; } while (v && n < 10);
+    char* o = out;
+    for (int k = n - 1; k >= 0 && o + 1 < end; --k) {
+        *o++ = digits[k];
+        if (k && k % 3 == 0 && o + 1 < end) *o++ = ',';
+    }
+    if (o < end) *o = 0;
+    return o;
+}
 bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
 bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
 bool do_water_area(::Ctx*) {   // 0 (the game's own), 25, 50, 75, 100, then back to 0
@@ -72,8 +88,8 @@ constexpr Def kDefs[] = {
     {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, kAlways, nullptr, nullptr, nullptr},
     // Actions
     // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
-    {"Cheat: Add 1,000 coins", Kind::Action, Key::Count, Key::Cheats, &do_add_coins,
-     "Cheat. Left or right adds 1,000 Life Coins at once, up to the game's limit. Done, or No change at the limit or in Link Play.",
+    {"Cheat: Add coins", Kind::Coins, Key::Count, Key::Cheats, nullptr,
+     "Cheat. Move left or right to choose how many Life Coins to add. They are added when you leave Settings, up to the game's limit.",
      nullptr},
     {"Cheat: Refill PP", Kind::Action, Key::Count, Key::Cheats, &do_refill_pp,
      "Cheat. Left or right refills ability PP at once, to the highest value seen since the game started. Done or No change.",
@@ -103,7 +119,8 @@ int position_of(const Def& d, double v) {
         case Kind::Bool: return v != 0.0 ? 1 : 0;
         case Kind::Int: { const int p = static_cast<int>(v + (v < 0 ? -0.5 : 0.5)) - ilo(d); return p < 0 ? 0 : p > ihi(d) - ilo(d) ? ihi(d) - ilo(d) : p; }
         case Kind::Percent: { const int p = static_cast<int>((v - srow(d).lo) / kPctUnit + 0.5); return p < 0 ? 0 : p > pct_hi(d) ? pct_hi(d) : p; }
-        case Kind::Action: break;
+        case Kind::Action:
+        case Kind::Coins: break;
     }
     return 0;
 }
@@ -124,6 +141,7 @@ public:
             }
             case Kind::Percent: return Shape{0, 0, pct_hi(d), Use::Value};
             case Kind::Action: return Shape{2, 0, 1, Use::Press};
+            case Kind::Coins: return Shape{0, 0, kCoinCount - 1, Use::Value};
         }
         return Shape{};
     }
@@ -131,7 +149,7 @@ public:
     const char* desc(int i) const override {
         if (slot_def_[i] < 0) return "Move left or right to see the other page. Changes on every page are kept and apply when you leave Settings.";
         const Def& d = kDefs[slot_def_[i]];
-        return d.kind == Kind::Action ? d.note : srow(d).note;
+        return d.kind == Kind::Action || d.kind == Kind::Coins ? d.note : srow(d).note;
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
         if (slot_def_[i] < 0) {
@@ -149,13 +167,21 @@ public:
             case Kind::Action:
                 if (d.state) { d.state(out, n); return out; }
                 return result_[slot_def_[i]] == kDone ? "Done" : result_[slot_def_[i]] == kNoChange ? "No change" : kMove;
+            case Kind::Coins: {
+                const int p = pos < 0 ? 0 : pos >= kCoinCount ? kCoinCount - 1 : pos;
+                if (p == 0) return "None";
+                if (p == kCoinCount - 1) return "Up to the limit";
+                out[0] = '+';
+                put_thousands(out + 1, out + n, kCoinSteps[p]);
+                return out;
+            }
         }
         return "";
     }
     int def(int i) const override {
         if (slot_def_[i] < 0) return 0;
         const Def& d = kDefs[slot_def_[i]];
-        return d.kind == Kind::Action ? 0 : position_of(d, srow(d).def);
+        return d.kind == Kind::Action || d.kind == Kind::Coins ? 0 : position_of(d, srow(d).def);
     }
 
     void open(::Ctx*) override {
@@ -163,10 +189,18 @@ public:
         page_ = 0;
         layout();
     }
-    void commit(::Ctx*) override {
+    void commit(::Ctx* c) override {
         store();
         for (int d = 0; d < kDefCount; ++d) {
             if (kDefs[d].kind == Kind::Action || vals_[d] == orig_v_[d]) continue;
+            if (kDefs[d].kind == Kind::Coins) {   // only while Cheats is on as the screen shows it
+                const int p = vals_[d] < 0 ? 0 : vals_[d] >= kCoinCount ? kCoinCount - 1 : vals_[d];
+                if (shown_now(d)) cheats::add_coins(c, kCoinSteps[p]);
+                vals_[d] = 0;   // added once: the slider (and its slot, if on screen) goes back to None
+                for (int i = 0; i < n_; ++i)
+                    if (slot_def_[i] == d) cur[i] = 0;
+                continue;
+            }
             apply(kDefs[d], vals_[d]);
         }
     }
@@ -237,14 +271,15 @@ private:
     }
     static int current(int d) {
         const Def& def = kDefs[d];
-        return def.kind == Kind::Action ? 0 : position_of(def, settings::get_double(def.key));
+        return def.kind == Kind::Action || def.kind == Kind::Coins ? 0 : position_of(def, settings::get_double(def.key));
     }
     static void apply(const Def& d, int pos) {
         switch (d.kind) {
             case Kind::Bool: settings::set_bool(d.key, pos != 0); break;
             case Kind::Int: settings::set_int(d.key, ilo(d) + pos); break;
             case Kind::Percent: settings::set_double(d.key, srow(d).lo + pos * kPctUnit); break;
-            case Kind::Action: break;
+            case Kind::Action:
+            case Kind::Coins: break;
         }
     }
     // The rows shown now, in def order, split into pages; the slots of the current page, loaded from vals_.

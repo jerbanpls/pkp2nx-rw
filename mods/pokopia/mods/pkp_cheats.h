@@ -15,8 +15,8 @@ extern const Feature kCheatsFeature;
 
 namespace cheats {
 
-// Adds 1,000 Life Coins (capped at the game's own limit, layout::kMoneyMax = 999,999). True when the coins were added.
-bool add_coins(::Ctx* c);
+// Adds `amount` Life Coins (capped at the game's own limit, layout::kMoneyMax = 999,999). True when coins were added.
+bool add_coins(::Ctx* c, uint32_t amount);
 
 // Refills the ability PP to the highest value seen this session (the feature watches it each frame while cheats are on; the game's
 // maximum is not read). True when the PP was below that value and has been raised.

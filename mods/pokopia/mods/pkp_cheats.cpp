@@ -181,14 +181,16 @@ const Feature kCheatsFeature = {.name = "cheats", .install = &install, .game_fra
 
 namespace cheats {
 
-bool add_coins(::Ctx* c) {
+bool add_coins(::Ctx* c, uint32_t amount) {
+    if (!amount) return false;
     const uint64_t save = save_if_allowed(c, "add coins");
     if (!save) return false;
     uint32_t coins = 0;
     if (!guest::read(save + layout::kSaveMoney, coins) || coins >= layout::kMoneyMax) return false;
-    const uint32_t added = coins + 1000 > layout::kMoneyMax ? layout::kMoneyMax : coins + 1000;
-    guest::wr<uint32_t>(save + layout::kSaveMoney, added);
-    notices::post("cheats", "Life Coins +1,000");
+    const uint32_t room = layout::kMoneyMax - coins;
+    guest::wr<uint32_t>(save + layout::kSaveMoney, coins + (amount > room ? room : amount));
+    notices::post("cheats", amount >= room ? "Life Coins at the limit" : "Life Coins added");
+    NXLOG_I(kTag, "add coins: %u -> %u", coins, coins + (amount > room ? room : amount));
     return true;
 }
 

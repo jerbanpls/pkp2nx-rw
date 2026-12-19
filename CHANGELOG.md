@@ -45,7 +45,8 @@ before.
   in each of the Mods, Items and Time tabs never showed on screen; every row shows now.
   Turning Cheats (or Box tabs, Jump momentum, Camera aim) on or off keeps the cursor on that switch
   (before, a new Page row could push it onto the row above), and the four cheat rows now start with
-  "Cheat:" and say what they do.
+  "Cheat:" and say what they do. **Add coins** is now a slider: choose None, +100 up to +500,000, or
+  Up to the limit, and the coins are added once when you leave Settings (before, a flat 1,000 per move).
 - **Save editor with no backups.** When there was no JKSV backup to list, a stray selection frame
   floated in the middle of the screen. The page now has a **Check again** button to list the backups
   again after making one with JKSV, and no stray frame.
