@@ -116,6 +116,33 @@ int main(int argc, char** argv) {
     tab.pick(ev, 1);
     assert(tab.cur[zone] == zone_pos(-3) && tab.cur[4] == 12);
     assert(std::strstr(tab.desc(ev), "12:00 UTC-3"));
+    // Moving the time zone row converts the date rows at once (same moment), and leaving does not reload or move the clock.
+    std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "time_zone = 7\n";
+    settings::load(argv[1]);
+    g_offset = 0;
+    tab.open(nullptr);
+    assert(tab.cur[3] == 17 && tab.cur[4] == 10 && tab.shape(zone).use == options_detail::Use::Rows);   // 10:00 at UTC+7
+    tab.pick(zone, zone_pos(-3));
+    assert(tab.cur[zone] == zone_pos(-3) && tab.cur[3] == 17 && tab.cur[4] == 0);                       // 00:00 at UTC-3
+    tab.pick(zone, zone_pos(9));
+    assert(tab.cur[3] == 17 && tab.cur[4] == 12);                                                         // 12:00 at UTC+9
+    assert(tab.changed());
+    const int reloads = g_reloads;
+    tab.commit(&ctx); tab.accept();
+    assert(g_offset == 0 && g_reloads == reloads && settings::get_double(Key::TimeZone) == 9.0);
+    // With Time travel on, a zone change alone is no new moment: no reload, the offset stays.
+    tab.open(nullptr);
+    tab.cur[0] = 1; tab.cur[4] = 20;                                                                      // 20:00 at UTC+9 = 11:00 UTC
+    tab.commit(&ctx); tab.accept();
+    const int64_t travelled = g_offset;
+    assert(travelled == posix_of(2026, 12, 18, 11, 0) - g_console && g_reloads == reloads + 1);
+    tab.open(nullptr);
+    tab.pick(zone, zone_pos(0));
+    assert(tab.cur[4] == 11 && tab.cur[0] == 1);                                                          // the same moment in UTC
+    tab.commit(&ctx); tab.accept();
+    assert(g_offset == travelled && g_reloads == reloads + 1);
+    g_offset = 0;
+
     // A half-hour zone written in mods.ini is used as written and shown as such until the row is moved.
     std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "time_zone = 5.5\n";
     settings::load(argv[1]);

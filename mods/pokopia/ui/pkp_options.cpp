@@ -47,6 +47,11 @@ constexpr uint64_t kTabPrev = M(0x112773c), kTabNext = M(0x1127924);   // the sc
 constexpr uint64_t kRebuildList = M(0x11205a0);  // (screen) row list for the current tab
 constexpr uint64_t kRedraw = M(0x11208c0);       // (screen, 1, 1, 0) as the game's tab change calls it
 constexpr uint64_t kCursor = M(0x1121c68);       // (screen, 1) as the game's tab change calls it
+// The screen's row list widget: kListOf([screen + kListHolder], 0); its selected row is the int at + kListSel. kRedraw with first
+// argument 0 skips its "back to the top" (it zeroes the list's +0x90 / +0x98 / +0xa0) and selects the row at [screen + kSavedSel]
+// (3.0.0 0x11208c0..0x11209fc).
+constexpr uint64_t kListOf = M(0xb69bdc);
+constexpr uint64_t kListHolder = 0x80, kListSel = 0x98, kSavedSel = 0x368;
 constexpr uint64_t kListCap = M(0x112c500);      // inline at the bl that sizes the tab list (w1 = capacity)
 constexpr uint64_t kBarList = M(0x112ce14);      // inline in the tab bar build: the three tabs are in the list (x0/x22 = list, w24 = mode)
 constexpr uint64_t kBarState = M(0x112ce3c);     // inline at the bl that picks the bar's layout for its tab count (x21 = bar, x9 = the table, w1 = the entry)
@@ -69,6 +74,13 @@ constexpr uint32_t kSliderSlot = 0x14, kLabelSlot = 4, kTitleSlot = 0x19;
 constexpr uint32_t kPaneWidth = 0xf0;         // int16, text pane
 constexpr int16_t kSliderTextWidth = 420;     // room for the longest value name above the slider
 constexpr uint8_t kFirstId = 0x25;
+// The game's row list shows option 0x2b (slot 6) only on a tab of its own (group 12; 3.0.0 0x1120768): on ours it never appears
+// (V1, 2026-12-18: the Time tab's Time zone row sat there and was missing). That slot is the screen's dirty slot, never a row; a
+// model's rows 0..12 use slots 0..5 and 7..13 (row_of_slot / slot_of_row). The models keep kDirtySlot (13) as their row count limit.
+constexpr int kScreenDirty = 6;
+constexpr int row_of_slot(int slot) { return slot < kScreenDirty ? slot : slot == kScreenDirty ? -1 : slot - 1; }
+constexpr int slot_of_row(int row) { return row < kScreenDirty ? row : row + 1; }
+static_assert(row_of_slot(slot_of_row(kDirtySlot - 1)) == kDirtySlot - 1 && slot_of_row(kDirtySlot - 1) == kSlots - 1);
 constexpr uint8_t kNoGroup = 0xee;            // a slot not used by the current tab
 constexpr uint8_t kFirstOrder = 40;           // after the game's own rows of the tab
 constexpr uint8_t kCellClass = 0x49;
@@ -115,7 +127,7 @@ void set_text(::Ctx* c, uint64_t widget, uint32_t slot, const char* s) {
     call(c, g.base + layout::kTextString, widget, slot, layout::kStringText, reinterpret_cast<uint64_t>(buf), 0, sp);
 }
 
-int row_slot(uint32_t id) { return id >= kFirstId && id < kFirstId + kDirtySlot ? static_cast<int>(id - kFirstId) : -1; }
+int row_slot(uint32_t id) { return id >= kFirstId && id < kFirstId + kSlots ? row_of_slot(static_cast<int>(id - kFirstId)) : -1; }
 int row_count(int tab) { return g_tab_list[tab].model ? g_tab_list[tab].model->count() : 0; }
 // The shown tab's model when the id is one of its rows, else nullptr; *row is the row.
 TabModel* shown(uint32_t id, int* row) {
@@ -142,9 +154,11 @@ void write_records(int tab) {
     for (int slot = 0; slot < kSlots; ++slot) {
         uint8_t* r = g.rec[slot];
         if (!r) continue;
-        const bool row = slot != kDirtySlot && slot < row_count(tab);
-        const Shape sh = row ? m->shape(slot) : Shape{};
-        const uint16_t text = static_cast<uint16_t>(kCustomText + slot);
+        const int ri = row_of_slot(slot);
+        const bool row = ri >= 0 && ri < row_count(tab);
+        const Shape sh = row ? m->shape(ri) : Shape{};
+        // The description's text id is 801 + the row (hook_text_by_id); the dirty slot's, 801 + 13, is not one of them.
+        const uint16_t text = static_cast<uint16_t>(kCustomText + (ri >= 0 ? ri : kDirtySlot));
         std::memcpy(r, &text, 2);
         std::memcpy(r + 2, &text, 2);
         std::memset(r + 8, 1, 10);                   // shown in every screen mode
@@ -156,7 +170,7 @@ void write_records(int tab) {
         r[6] = 1;                                    // the dirty scan skips rows with 0 here
         r[5] = r[7] = 0;
         if (!row) continue;
-        r[5] = static_cast<uint8_t>(clampi(m->def(slot), sh.lo, sh.hi));
+        r[5] = static_cast<uint8_t>(clampi(m->def(ri), sh.lo, sh.hi));
         r[6] = static_cast<uint8_t>(sh.hi);          // a choice: its value count - 1
         r[7] = static_cast<uint8_t>(sh.lo);
     }
@@ -174,7 +188,7 @@ template <class F> void each_slot_element(F&& f) {
 void vector_to_store() {
     TabModel* m = g_tab_list[g.tab].model;
     if (!m) return;
-    each_slot_element([m](int slot, uint64_t e) { if (slot != kDirtySlot) m->cur[slot] = rd<int>(e + 4); });
+    each_slot_element([m](int slot, uint64_t e) { if (row_of_slot(slot) >= 0) m->cur[row_of_slot(slot)] = rd<int>(e + 4); });
     m->store();
 }
 
@@ -182,8 +196,9 @@ void store_to_vector() {
     const bool other_tabs = has_changes(g.tab);
     const int *cur = cur_of(g.tab), *orig = orig_of(g.tab);
     each_slot_element([other_tabs, cur, orig](int slot, uint64_t e) {
-        wr<int>(e + 4, slot == kDirtySlot ? 0 : cur[slot]);
-        wr<int>(e + 8, slot == kDirtySlot ? (other_tabs ? 1 : 0) : orig[slot]);
+        const int ri = row_of_slot(slot);
+        wr<int>(e + 4, ri < 0 ? 0 : cur[ri]);
+        wr<int>(e + 8, ri < 0 ? (other_tabs ? 1 : 0) : orig[ri]);
     });
     if (other_tabs) wr<uint8_t>(g.child + kDirty, 1);
 }
@@ -230,7 +245,8 @@ int hook_open(::Ctx* c, uint64_t, void*) {
 int hook_option(::Ctx* c, uint64_t, void*) {
     const uint32_t id = c->x[1] & 0xff;
     if (!g.active || id < kFirstId || id >= kFirstId + kSlots) return 0;
-    if (static_cast<uint32_t>(c->x[2]) == 1) wr<int>(c->x[3] + kItemValue, id == kFirstId + kDirtySlot ? 0 : cur_of(g.tab)[id - kFirstId]);
+    const int ri = row_of_slot(static_cast<int>(id - kFirstId));
+    if (static_cast<uint32_t>(c->x[2]) == 1) wr<int>(c->x[3] + kItemValue, ri < 0 ? 0 : cur_of(g.tab)[ri]);
     return 1;                                        // mode 2 and 3: hook_commit applies every tab at once
 }
 
@@ -250,12 +266,26 @@ int hook_commit(::Ctx* c, uint64_t, void*) {
     return 0;                                        // the game commits its own rows
 }
 
+// The list's selected row now (-1 if the list is not there).
+int list_selection(::Ctx* c) {
+    const uint64_t holder = rd<uint64_t>(g.child + kListHolder);
+    const uint64_t list = holder ? call(c, g.base + kListOf, holder, 0) : 0;
+    return list && mem::is_mapped(list + kListSel, 4) ? rd<int>(list + kListSel) : -1;
+}
+
 // Rewrites the slot records for the shown tab's rows and swaps its values into the vector; the game's row list is then built again.
-void show_tab(::Ctx* c) {
+// keep >= 0: the cursor stays on that row (clamped to the rows there are) instead of going back to the top.
+void show_tab(::Ctx* c, int keep = -1) {
     write_records(g.tab);
     store_to_vector();
     call(c, g.base + kRebuildList, g.child);
-    call(c, g.base + kRedraw, g.child, 1, 1, 0);
+    if (keep < 0) {
+        call(c, g.base + kRedraw, g.child, 1, 1, 0);
+        return;
+    }
+    const int n = row_count(g.tab);
+    wr<int>(g.child + kSavedSel, keep < n ? keep : n > 0 ? n - 1 : 0);
+    call(c, g.base + kRedraw, g.child, 0, 0, 0);
 }
 
 int hook_store(::Ctx* c, uint64_t, void*) {
@@ -268,24 +298,28 @@ int hook_store(::Ctx* c, uint64_t, void*) {
         case Use::Press:                             // the model acts now and sets its values: the vector shows them, nothing to save
             m->press(c, row, pos);
             each_slot_element([m](int s, uint64_t e) {
-                wr<int>(e + 4, s == kDirtySlot ? 0 : m->cur[s]);
-                wr<int>(e + 8, s == kDirtySlot ? 0 : m->orig[s]);
+                const int ri = row_of_slot(s);
+                wr<int>(e + 4, ri < 0 ? 0 : m->cur[ri]);
+                wr<int>(e + 8, ri < 0 ? 0 : m->orig[ri]);
             });
             return 1;
         case Use::ReadOnly: return 1;
-        case Use::Rows:                              // the store's callers move the cursor next, as a tab change does last
+        case Use::Rows: {                            // the store's callers move the cursor next, as a tab change does last
+            const int at = list_selection(c);
             vector_to_store();
             m->pick(row, pos);
             // The game keeps the widgets of a list whose rows are the same, so they would not read the new values: an empty list
-            // first makes the second build create them again. The cursor goes back to the first row, as after a tab change.
+            // first makes the second build create them again. The cursor stays on the row it was on (owner, 2026-12-18: going back
+            // to the top after each press was not usable).
             for (uint8_t* r : g.rec) if (r) r[0x12] = kNoGroup;
             call(c, g.base + kRebuildList, g.child);
-            show_tab(c);
+            show_tab(c, at >= 0 ? at : row);
             call(c, g.base + kCursor, g.child, 1);
             // The game marks the screen changed only when one of its widgets moves; a pick that changed values marks it here, so
             // leaving the screen commits them (Lite, 2026-12-16: an event press was lost on leaving).
             if (m->changed()) wr<uint8_t>(g.child + kDirty, 1);
             return 1;
+        }
     }
     return 0;
 }

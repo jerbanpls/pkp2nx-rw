@@ -78,7 +78,7 @@ public:
     int count() const override { return kFixed + (paged() ? 1 : 0) + page_rows(); }
     Shape shape(int i) const override {
         if (i < kClockRows) return i == 0 ? Shape{2, 0, 1, Use::Value} : Shape{0, 0, kHi[i], Use::Value};
-        if (i == kZoneRow) return Shape{0, 0, kZoneCount - 1, Use::Value};
+        if (i == kZoneRow) return Shape{0, 0, kZoneCount - 1, Use::Rows};   // the date rows follow at once (pick)
         if (i == kRealRow) return Shape{2, 0, 1, Use::Rows};
         if (is_page(i)) return Shape{0, 0, pages() - 1, Use::Rows};
         return Shape{2, 0, 1, Use::Rows};
@@ -94,7 +94,7 @@ public:
         if (i < kClockRows) return kDescs[i];
         if (i == kZoneRow)
             return "The time zone of the date and time rows: set it to your console's (for example UTC+7) to travel in local time. "
-                   "Saved; changing only this does not move the game clock.";
+                   "The rows above change with it. Saved; changing only this does not move the game clock.";
         if (i == kRealRow)
             return nxrt::clock::offset() == 0 && !cur[0] ? "The game already follows the console's date and time."
                                                           : "Press, then leave Settings: the game saves and reloads on the console's own date and time.";
@@ -149,6 +149,7 @@ public:
         for (int i = 0; i < kSlots; ++i) cur[i] = orig[i] = 0;
         for (int i = 0; i < kClockRows; ++i) cur[i] = orig[i] = rows[i];
         cur[kZoneRow] = orig[kZoneRow] = zp;
+        zone_shown_ = zp;
         TT_LOG("time travel: Time tab open, %d events, %s, time zone %d min", g_event_n, paged() ? "paged" : "one page", g_file_zone);
     }
 
@@ -180,7 +181,9 @@ public:
 
     void pick(int i, int pos) override {
         TT_LOG("time travel: row %d pressed (position %d; %d events, first event row %d, page %d)", i, pos, g_event_n, first_event_slot(), page_);
-        if (i == kRealRow) {
+        if (i == kZoneRow) {
+            zone_pick(pos);
+        } else if (i == kRealRow) {
             real_pick();
         } else if (is_page(i)) {
             page_ = clamp_pos(pos, pages());
@@ -205,6 +208,7 @@ public:
             e = put_str(e, g_set_note + kDescLen, z);
             put_str(e, g_set_note + kDescLen, ". Apply to travel.");
             g_set_event = event_of(i);
+            zone_shown_ = cur[kZoneRow];
             TT_LOG("time travel: %s: the date rows are %04d-%02d-%02d %02d:00 (time zone %d min)", g_events[event_of(i)].name, date / 10000,
                    date / 100 % 100, date % 100, kEventHour, zone_min(cur[kZoneRow]));
         }
@@ -214,10 +218,30 @@ public:
     bool changed() const override { return clock_rows_changed() || cur[kZoneRow] != orig[kZoneRow]; }
 
 private:
+    // The rows' moment (UTC) with the zone they are shown in.
+    int64_t rows_moment(const int* r, int zone_pos_) const {
+        return posix_of(year_of(clamp_pos(r[1], kYearCount)), clamp_pos(r[2], 12) + 1, r[3] + 1, clamp_pos(r[4], 24), clamp_pos(r[5], 60)) -
+               zone_seconds(zone_pos_);
+    }
+    // Time travel switched, or (while On) the rows name another moment; a time zone change alone converts the rows and is not one.
     bool clock_rows_changed() const {
-        for (int i = 0; i < kClockRows; ++i)
-            if (cur[i] != orig[i]) return true;
-        return false;
+        if (cur[0] != orig[0]) return true;
+        if (!cur[0]) return false;   // Off before and after: the game stays on the console's time, the rows do nothing
+        return rows_moment(cur, zone_shown_) != rows_moment(orig, orig[kZoneRow]);
+    }
+    // The time zone row moved: the date rows show the same moment in the new zone.
+    void zone_pick(int pos) {
+        const int64_t moment = rows_moment(cur, zone_shown_);
+        zone_shown_ = clamp_pos(pos, kZoneCount);
+        cur[kZoneRow] = zone_shown_;
+        int v[6];
+        calendar_of(moment + zone_seconds(zone_shown_), v);
+        cur[1] = clamp_pos(v[0] - kFirstYear, kYearCount);
+        cur[2] = v[1] - 1;
+        cur[3] = v[2] - 1;
+        cur[4] = v[3];
+        cur[5] = v[4];
+        TT_LOG("time travel: time zone row now %d min; the date rows follow", zone_min(zone_shown_));
     }
     // Row 0's note while the rows differ from the clock in force: where leaving the screen goes (the cursor is on row 0 after a press).
     const char* pending_note() const {
@@ -253,6 +277,7 @@ private:
     // Back to real time: Time travel Off and the date rows on the console's own time; commit() sets the offset to 0 and reloads.
     void real_pick() {
         g_set_event = -1;
+        zone_shown_ = cur[kZoneRow];
         cur[0] = 0;
         if (console_now()) {
             int v[6];
@@ -286,6 +311,7 @@ private:
     int event_of(int i) const { return (paged() ? page_ * kPerPage : 0) + i - first_event_slot(); }
 
     int page_ = 0;
+    int zone_shown_ = 0;   // the time zone position the date rows are shown in now
 public:
     uint64_t base_ = 0;   // main's base (set by the options feature's install)
 };
