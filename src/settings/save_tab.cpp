@@ -136,18 +136,50 @@ class EditorPage : public Page
   private:
     std::shared_ptr<EditorState> st;
     brls::Label* pendingText = nullptr;
+    std::string namesProblem;
+    bool parking = false;
+
+    // Issue #1 (2026-12-18): with nothing to select (Preparing, no backups) borealis left the focus on a view this
+    // page does not own, and its frame showed up floating in the middle of the screen. The page itself takes the
+    // focus then (its frame is hidden), and before a rebuild the focus is parked on the page, so it never points
+    // at a view that clearViews is about to free (the crash fixed in console_tab.cpp on 2026-12-17).
+    brls::View* getDefaultFocus() override
+    {
+        if (!parking) {
+            if (brls::View* v = Page::getDefaultFocus()) {
+                return v;
+            }
+        }
+        return this;
+    }
+
+    bool ownsFocus() const
+    {
+        for (brls::View* v = brls::Application::getCurrentFocus(); v; v = v->getParent()) {
+            if (v == this) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     void reset(const std::string& title)
     {
+        if (ownsFocus()) {
+            parking = true;
+            brls::Application::giveFocus(this);
+            parking = false;
+        }
         content->clearViews();
         content->addView(section(title));
     }
 
+    // Only once the page is on screen: before that (the constructor) the focus belongs to the screen that opens it,
+    // and pushActivity hands it over through getDefaultFocus.
     void focusFirst()
     {
-        brls::View* f = getDefaultFocus();
-        if (f) {
-            brls::Application::giveFocus(f);
+        if (getParent()) {
+            brls::Application::giveFocus(this);
         }
     }
 
@@ -159,6 +191,7 @@ class EditorPage : public Page
         c->addView(note("Preparing item and Pokedex names from your game files. The first time "
                         "this can take a minute; the result is kept on your SD card."));
         content->addView(c);
+        focusFirst();
         st->busy = true;
         auto state = st;
         brls::async([this, state] {
@@ -178,6 +211,7 @@ class EditorPage : public Page
                 }
                 state->names = names;
                 state->busy = false;
+                namesProblem = problem;
                 showChooser(problem, list);
             });
         });
@@ -201,8 +235,14 @@ class EditorPage : public Page
         content->addView(info);
         if (list.empty()) {
             auto* c = card();
-            c->addView(note("No backups found in sdmc:/JKSV/Pokopia. Make one with JKSV first."));
+            c->addView(note("No backups found in sdmc:/JKSV/Pokopia. Make one with JKSV first, then "
+                            "check again."));
+            auto* again = button("Check again", ButtonKind::Plain, [this] { checkAgain(); });
+            again->setWidth(240);
+            again->setMarginTop(14);
+            c->addView(again);
             content->addView(c);
+            focusFirst();
             return;
         }
         auto* c = card();
@@ -222,6 +262,26 @@ class EditorPage : public Page
     }
 
   private:
+    // No rebuild inside the button's own click: list on a worker, rebuild on the next frame.
+    void checkAgain()
+    {
+        if (st->busy) {
+            return;
+        }
+        st->busy = true;
+        auto state = st;
+        brls::async([this, state] {
+            auto list = o2n::save::list_backups(kJksvDir);
+            brls::sync([this, state, list] {
+                if (!*state->alive) {
+                    return;
+                }
+                state->busy = false;
+                showChooser(namesProblem, list);
+            });
+        });
+    }
+
     void openBackup(const std::string& path)
     {
         if (st->busy) {
