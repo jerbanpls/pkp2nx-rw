@@ -43,7 +43,7 @@ constexpr int kCustom = 6;                    // Year, Month, Day, Hour, Minute,
 constexpr int kEventHour = 12;                // the hour of the day an event row sets (local, in the time zone)
 constexpr int kEventTurn = 5;                 // events run from 05:00 local on the first day to 04:59 on the last (official notices)
 constexpr int kMaxEvents = 12;
-constexpr int kPerPage = kDirtySlot - kTop - kCustom - 1;   // event rows beside the Page row
+constexpr int kPerPage = kMaxRows - kTop - kCustom - 1;   // event rows beside the Page row
 constexpr int kDescLen = 200;
 constexpr int64_t kMinShift = 60;             // a smaller change of the offset is not worth a reload
 
@@ -393,7 +393,7 @@ private:
         calendar_of(posix, v);
         return v[0] * 10000 + v[1] * 100 + v[2];
     }
-    static bool paged() { return g_event_n > kDirtySlot - kTop - kCustom; }
+    static bool paged() { return g_event_n > kMaxRows - kTop - kCustom; }
     static int pages() { return paged() ? (g_event_n + kPerPage - 1) / kPerPage : 1; }
     int page_rows() const {
         if (!paged()) return g_event_n;

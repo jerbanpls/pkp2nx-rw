@@ -7,6 +7,18 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.2.1 (not released yet)
+
+You must own the game and supply your own dump. No game data is included.
+
+### Fixed
+
+- **Settings menu: a switch in a tab's second row could show the wrong value.** The game draws its own
+  handy bag setting in that row, so the Cheats tab's **Item editor** switch could stay on "Off" while it was
+  on (GitHub issue #1). Our tabs no longer use the two rows the game keeps for its own options, so every
+  switch shows what it is set to. A tab now holds up to 11 rows before it pages; the Time tab shows two
+  events a page.
+
 ## PKP1.2
 
 You must own the game and supply your own dump. No game data is included.

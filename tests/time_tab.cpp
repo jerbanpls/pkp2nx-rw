@@ -101,9 +101,10 @@ int main(int argc, char** argv) {
     mods_ini(argv[1], "time_zone = -5\n");
     tab.open(nullptr);
 
-    // Layout: Back to real time, Game clock, Event page, 4 events, then the custom date and the time zone; at most 13 rows.
+    // Layout: Back to real time, Game clock, Event page, 2 events, then the custom date and the time zone; at most 11 rows
+    // (kMaxRows: the screen keeps ids 0x26, 0x27 and 0x2b for itself).
     assert(row("Back to real time") == 0 && row("Game clock") == 1 && row("Event page") == 2);
-    assert(row("Year") == 7 && row("Minute") == 11 && row("Time zone") == 12 && tab.count() == 13);
+    assert(row("Year") == 5 && row("Minute") == 9 && row("Time zone") == 10 && tab.count() == 11);
     for (int i = 0; i < tab.count(); ++i) assert(tab.shape(i).use == Use::Rows || tab.shape(i).use == Use::ReadOnly);
     assert(value("Back to real time") == "Already real time" && tab.shape(0).use == Use::ReadOnly);
     assert(value("Game clock") == "Console time" && tab.shape(1).use == Use::ReadOnly);
@@ -153,7 +154,7 @@ int main(int argc, char** argv) {
     // An event page change keeps the pick visible state and moves nothing.
     tab.open(nullptr);
     press("Event page", 1);
-    assert(value("Event page") == "Page 2 of 3" && !tab.changed());
+    assert(value("Event page") == "Page 2 of 6" && !tab.changed());   // 12 events, 2 a page (kMaxRows)
     press("Event page", 0);
 
     // A time zone change alone converts the shown date, is saved, and never reloads.

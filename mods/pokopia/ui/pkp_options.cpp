@@ -80,11 +80,26 @@ constexpr int16_t kSliderTextWidth = 420;     // room for the longest value name
 constexpr uint8_t kFirstId = 0x25;
 // The game's row list shows option 0x2b (slot 6) only on a tab of its own (group 12; 3.0.0 0x1120768): on ours it never appears
 // (V1, 2026-12-18: the Time tab's Time zone row sat there and was missing). That slot is the screen's dirty slot, never a row; a
-// model's rows 0..12 use slots 0..5 and 7..13 (row_of_slot / slot_of_row). The models keep kDirtySlot (13) as their row count limit.
+// model's rows never use it. Slots 1 and 2 (ids 0x26 and 0x27) are the game's handy bag and graphics quality options: the screen
+// takes their texts (kDescFixed) and the handy bag switch's shown value from the game's own settings, not from the value vector
+// (owner, V1 2026-12-19: the Cheats tab's Item editor switch, then row 2, stayed "Off" while on; issue #1). No row uses them either:
+// a model's rows 0..10 (kMaxRows) use slots 0, 3..5 and 7..13 (row_of_slot / slot_of_row).
 constexpr int kScreenDirty = 6;
-constexpr int row_of_slot(int slot) { return slot < kScreenDirty ? slot : slot == kScreenDirty ? -1 : slot - 1; }
-constexpr int slot_of_row(int row) { return row < kScreenDirty ? row : row + 1; }
-static_assert(row_of_slot(slot_of_row(kDirtySlot - 1)) == kDirtySlot - 1 && slot_of_row(kDirtySlot - 1) == kSlots - 1);
+constexpr bool screen_slot(int slot) { return slot == 1 || slot == 2 || slot == kScreenDirty; }
+constexpr int row_of_slot(int slot) {
+    if (slot < 0 || slot >= kSlots || screen_slot(slot)) return -1;
+    int row = 0;
+    for (int s = 0; s < slot; ++s) row += screen_slot(s) ? 0 : 1;
+    return row;
+}
+constexpr int slot_of_row(int row) {
+    for (int s = 0; s < kSlots; ++s)
+        if (row_of_slot(s) == row) return s;
+    return -1;
+}
+static_assert(row_of_slot(0) == 0 && row_of_slot(1) == -1 && row_of_slot(2) == -1 && row_of_slot(3) == 1 &&
+              row_of_slot(6) == -1 && row_of_slot(7) == 4 && row_of_slot(kSlots - 1) == kMaxRows - 1);
+static_assert(slot_of_row(kMaxRows - 1) == kSlots - 1 && slot_of_row(1) == 3 && slot_of_row(kMaxRows) == -1);
 constexpr uint8_t kNoGroup = 0xee;            // a slot not used by the current tab
 constexpr uint8_t kFirstOrder = 40;           // after the game's own rows of the tab
 constexpr uint8_t kCellClass = 0x49;

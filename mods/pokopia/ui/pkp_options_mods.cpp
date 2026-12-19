@@ -98,7 +98,7 @@ constexpr Def kCheatDefs[] = {
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
 constexpr int kDefCount = kModDefs > kCheatCount ? kModDefs : kCheatCount;   // the most rows one tab has
-constexpr int kPerPage = kDirtySlot - 1;   // with a Page row
+constexpr int kPerPage = kMaxRows - 1;   // with a Page row
 constexpr const char* kUse = "Use now";   // an action's right value; its left one shows its result
 enum Result : uint8_t { kNotUsed, kDone, kNoChange };
 constexpr const char* kOffOn[2] = {"Off", "On"};
@@ -329,7 +329,7 @@ private:
         int vis[kDefCount], nv = 0;
         for (int d = 0; d < nd_; ++d)
             if (shown_now(d)) vis[nv++] = d;
-        const bool paged = nv > kDirtySlot;
+        const bool paged = nv > kMaxRows;
         pages_ = paged ? (nv + kPerPage - 1) / kPerPage : 1;
         if (keep_def_ >= 0) {   // a switch was moved: the page that holds it (rows above it may have come or gone)
             for (int k = 0; k < nv; ++k)

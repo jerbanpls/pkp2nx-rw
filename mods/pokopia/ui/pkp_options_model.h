@@ -14,6 +14,8 @@ namespace nxrt::games::pkp::options_detail {
 
 constexpr int kSlots = 14;                // free option ids (0x25..0x32) the tabs share
 constexpr int kDirtySlot = kSlots - 1;    // never shown: the game's dirty scan sees only the vector (see pkp_options.cpp)
+// Rows a tab can show: the 14 slots less the three the screen keeps for itself (ids 0x26, 0x27 and 0x2b; pkp_options.cpp).
+constexpr int kMaxRows = kSlots - 3;
 
 // What happens when a row's value moves (the game's store).
 enum class Use : uint8_t {
@@ -34,7 +36,7 @@ class TabModel {
 public:
     int cur[kSlots] = {}, orig[kSlots] = {};   // the positions: cur as the screen shows them, orig as in force (a slot per row)
 
-    virtual int count() const = 0;   // rows shown, at most kDirtySlot
+    virtual int count() const = 0;   // rows shown, at most kMaxRows
     virtual Shape shape(int i) const = 0;
     virtual const char* label(int i) const = 0;
     virtual const char* desc(int i) const = 0;
@@ -87,7 +89,7 @@ public:
     // Getters, not references: the join is constant-initialised (constinit) before the models' functions can be called.
     constexpr JoinTab(TabModel& (*a)(), TabModel& (*b)(), bool (*b_on)()) : ga_(a), gb_(b), b_on_(b_on) {}
 
-    int count() const override { const int n = ga_().count() + (b_on_() ? gb_().count() : 0); return n > kDirtySlot ? kDirtySlot : n; }
+    int count() const override { const int n = ga_().count() + (b_on_() ? gb_().count() : 0); return n > kMaxRows ? kMaxRows : n; }
     Shape shape(int i) const override { return i < ga_().count() ? ga_().shape(i) : gb_().shape(i - ga_().count()); }
     const char* label(int i) const override { return i < ga_().count() ? ga_().label(i) : gb_().label(i - ga_().count()); }
     const char* desc(int i) const override { return i < ga_().count() ? ga_().desc(i) : gb_().desc(i - ga_().count()); }
