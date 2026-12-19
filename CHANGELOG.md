@@ -17,15 +17,24 @@ name are not part of PKP2NX.
   can no longer be undone (new **Keep this update** button on the Updates page). Your old recovery
   files are kept. After the rename, older versions can no longer be installed from the Updates page.
   Details: `docs/usage.md`, "The folder's old name".
-- **Time travel in your own time zone.** The Mods menu's Time tab has a new **Time zone** row
-  (UTC-12 to UTC+14, in whole hours). Set it to your console's time zone and the date and time rows
-  show and take your local time, so 00:00 in the rows is 00:00 in the game. It is saved in `mods.ini`
-  as `time_zone` (hours from UTC, for example `time_zone = 7`; for a half-hour zone write it there,
-  for example `time_zone = 5.5`). Changing only the time zone does not move the game's clock. UTC
-  stays the default. Moving the time zone changes the date and time rows right away.
-- **Smoother Mods menu.** Pressing a button row (an event, Event page, Back to real time) keeps the
-  cursor where it was instead of jumping back to the top. One row in each of the Mods, Items and Time
-  tabs never showed on screen (in the Time tab, Back to real time); every row shows now.
+- **A simpler Time tab.** The Mods menu's Time tab now starts with **Back to real time** (one press
+  puts the game back on the console's clock whenever the time was changed), then a **Game clock** line
+  that says what will happen when you close Settings, then the events. Press left or right on an event
+  to pick it: the row says **Picked** and the Game clock line shows the date, for example "Travel to
+  26 Dec 2026, 12:00". Events land at 12:00 on their first day, well inside the event (events run from
+  05:00 on the first day to 04:59 on the last); the event running now says **Now**. Close Settings and
+  the game saves and goes back to the title in the picked time. The custom date and time rows are at
+  the bottom.
+- **Time travel in your own time zone.** The Time tab has a new **Time zone** row (UTC-12 to UTC+14,
+  in whole hours). Set it to your console's time zone and the date, the time and the events use your
+  local time. It is saved in `mods.ini` as `time_zone` (hours from UTC, for example `time_zone = 7`;
+  for a half-hour zone write it there, for example `time_zone = 5.5`). Changing only the time zone does
+  not move the game's clock. UTC stays the default.
+- **Smoother Mods menu.** Pressing a row keeps the cursor where it was instead of jumping back to the
+  top. One row in each of the Mods, Items and Time tabs never showed on screen; every row shows now.
+- **Save editor with no backups.** When there was no JKSV backup to list, a stray selection frame
+  floated in the middle of the screen. The page now has a **Check again** button to list the backups
+  again after making one with JKSV, and no stray frame.
 - **Updates after PKP2NX Rescue.** After Rescue put the previous version back, the Updates page
   refused to update until the PC cleared it. It now sees the restore, shows "Previous installation
   restored." and can update again.

@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_options_time.cpp (the Extras tab's clock rows and the Events tab);
 // changes marked "Switch port".
-// In-game Options, the Time tab (pkp_options_model.h): rows 0..5 are "Time travel" (Off / On), Year, Month, Day, Hour and Minute; they show
-// the game's clock when the screen opens. Then, when the events do not fit, a "Page" row, then one button row per built-in event
-// (pkp_time.cpp builtin_events(), in the order parse_events gives): pressing one fills the date rows with the event's first day at 12:00
-// and turns Time travel On. Nothing of it reaches the settings or mods.ini (the clock is not saved, as in upstream game-layer).
+// In-game Options, the Time tab (pkp_options_model.h). Switch port (owner, 2026-12-18: "straightforward and easy to use"), events first:
+//   Back to real time   a button while the clock is shifted or a travel is pending, else "Already real time"
+//   Game clock          read-only: "Console time" or "Travel to 26 Dec 2026, 12:00"; its note says to close Settings to apply
+//   Event page          only when the events need more than one page
+//   <events>            one button per built-in event (pkp_time.cpp builtin_events(), in parse_events' order); its value is its dates,
+//                       "Now" while it runs on the shown clock, "Picked" once chosen; picking sets its first day at 12:00 local
+//   Year .. Minute      a custom date: moving one means travelling there
+//   Time zone           the zone the dates are shown and taken in; moving it converts the date (same moment)
+// Every row rebuilds the list (Use::Rows, the cursor stays), so the clock line and the notes follow each press. The state lives in the
+// tab (travel_, the date fields, the zone); the rows' positions are written from it. Nothing of the clock reaches the settings
+// (as in upstream game-layer); the time zone is saved in mods.ini.
 // Switch port: the mods have no time zone access (the runtime's own clock_date is UTC too), so the player picks one: the "Time zone"
 // row (issue #1, saved in mods.ini as time_zone, hours from UTC; UTC by default). The date rows show and take that zone's time; changing
 // only the zone never moves the game clock. The console's time cannot be
@@ -30,13 +37,12 @@
 namespace nxrt::games::pkp::options_detail {
 namespace {
 
-constexpr int kClockRows = 6;                 // Time travel, Year, Month, Day, Hour, Minute
-constexpr int kZoneRow = kClockRows;           // "Time zone" (issue #1)
-constexpr int kRealRow = kClockRows + 1;       // "Back to real time" (owner, 2026-12-16)
-constexpr int kFixed = kClockRows + 2;         // rows before the events
-constexpr int kEventHour = 12;                // the hour of the day an event row sets
+constexpr int kTop = 2;                       // Back to real time, Game clock
+constexpr int kCustom = 6;                    // Year, Month, Day, Hour, Minute, Time zone
+constexpr int kEventHour = 12;                // the hour of the day an event row sets (local, in the time zone)
+constexpr int kEventTurn = 5;                 // events run from 05:00 local on the first day to 04:59 on the last (official notices)
 constexpr int kMaxEvents = 12;
-constexpr int kPerPage = kDirtySlot - kFixed - 1;   // event rows beside the Page row
+constexpr int kPerPage = kDirtySlot - kTop - kCustom - 1;   // event rows beside the Page row
 constexpr int kDescLen = 200;
 constexpr int64_t kMinShift = 60;             // a smaller change of the offset is not worth a reload
 
@@ -49,126 +55,158 @@ int64_t console_now() {
     return t ? t : __atomic_load_n(&g_console_now, __ATOMIC_RELAXED);
 }
 
-const char* const kOffOn[2] = {"Off", "On"};
-const char* const kLabels[kClockRows] = {"Time travel", "Year", "Month", "Day", "Hour", "Minute"};
-const char* const kDescs[kClockRows] = {
-    "Off: the game follows the console's date and time. On: when you leave this screen the game is saved, goes back to the title and "
-    "continues on the date and time below, in the time zone set below.",
-    "The year the game clock is set to. Time travel must be On.",
-    "The month the game clock is set to.",
-    "The day of the month (a day past the end of the month becomes its last day).",
-    "The hour of the day, 0 to 23, in the time zone set below.",
-    "The minute.",
-};
-constexpr int kHi[kClockRows] = {1, kYearCount - 1, 11, 30, 23, 59};
+const char* const kCustomLabels[kCustom] = {"Year", "Month", "Day", "Hour", "Minute", "Time zone"};
+const char* const kMonths[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
 
 TimeEvent g_events[kMaxEvents];
-char g_dates[kMaxEvents][kDescLen];
 int g_event_n = 0;
-int g_set_event = -1;                         // the event row last pressed: its note says the date is set
-char g_set_note[kDescLen];
+int g_file_zone = 0;                          // mods.ini's time zone in minutes (a half or quarter hour written there is kept)
 
-// mods.ini's time zone in minutes (a half or quarter hour written there is kept) and the row position nearest it.
-int g_file_zone = 0;
+// The tab's clock: whether the game travels, to which local date and time, shown in which zone (row positions).
+struct Clock {
+    bool travel = false;
+    int year = 0, month = 0, day = 0, hour = 0, minute = 0;   // year: position from kFirstYear; month, day: 0-based
+    int zone = 0;                                            // time zone row position
+    int picked = -1;                                         // the event last picked (index into g_events), -1 none
+};
+
+char* put_two(char* o, char* end, int v) {
+    if (v < 10) o = put_str(o, end, "0");
+    return put_int(o, static_cast<size_t>(end - o), v);
+}
 
 class TimeTab final : public TabModel {
 public:
     constexpr TimeTab() = default;
 
-    int count() const override { return kFixed + (paged() ? 1 : 0) + page_rows(); }
+    int count() const override { return custom_first() + kCustom; }
     Shape shape(int i) const override {
-        if (i < kClockRows) return i == 0 ? Shape{2, 0, 1, Use::Value} : Shape{0, 0, kHi[i], Use::Value};
-        if (i == kZoneRow) return Shape{0, 0, kZoneCount - 1, Use::Rows};   // the date rows follow at once (pick)
-        if (i == kRealRow) return Shape{2, 0, 1, Use::Rows};
+        if (i == 0) return something_to_reset() ? Shape{2, 0, 1, Use::Rows} : Shape{2, 0, 1, Use::ReadOnly};
+        if (i == 1) return Shape{2, 0, 1, Use::ReadOnly};
         if (is_page(i)) return Shape{0, 0, pages() - 1, Use::Rows};
-        return Shape{2, 0, 1, Use::Rows};
+        if (is_event(i)) return Shape{2, 0, 1, Use::Rows};
+        static constexpr int kHi[kCustom] = {kYearCount - 1, 11, 30, 23, 59, kZoneCount - 1};
+        return Shape{0, 0, kHi[i - custom_first()], Use::Rows};
     }
     const char* label(int i) const override {
-        if (i < kClockRows) return kLabels[i];
-        if (i == kZoneRow) return "Time zone";
-        if (i == kRealRow) return "Back to real time";
-        return is_page(i) ? "Event page" : g_events[event_of(i)].name;
+        if (i == 0) return "Back to real time";
+        if (i == 1) return "Game clock";
+        if (is_page(i)) return "Event page";
+        if (is_event(i)) return g_events[event_of(i)].name;
+        return kCustomLabels[i - custom_first()];
     }
     const char* desc(int i) const override {
-        if (i < kClockRows && clock_rows_changed()) return pending_note();   // the cursor lands on the first rows after a press
-        if (i < kClockRows) return kDescs[i];
-        if (i == kZoneRow)
-            return "The time zone of the date and time rows: set it to your console's (for example UTC+7) to travel in local time. "
-                   "The rows above change with it. Saved; changing only this does not move the game clock.";
-        if (i == kRealRow)
-            return nxrt::clock::offset() == 0 && !cur[0] ? "The game already follows the console's date and time."
-                                                          : "Press, then leave Settings: the game saves and reloads on the console's own date and time.";
-        return is_page(i) ? "Which page of the game's events is shown." : event_of(i) == g_set_event ? g_set_note : g_dates[event_of(i)];
+        static char note[kDescLen];
+        char* const end = note + kDescLen;
+        if (i == 0)
+            return something_to_reset() ? "Press left or right: the game goes back to the console's own date and time when you close Settings."
+                                        : "The game already follows the console's date and time.";
+        if (i == 1) {
+            if (!changed_clock()) {
+                if (!now_.travel) return "The game follows the console's date and time. Pick an event below, or set a custom date at the bottom.";
+                char* e = put_str(note, end, "The game runs on a travelled clock (shown in ");
+                e = zone_into(e, end, now_.zone);
+                put_str(e, end, "). Back to real time, above, undoes it.");
+                return note;
+            }
+            if (!now_.travel) return "Close Settings to apply: the game saves, goes back to the title and continues on the console's own time.";
+            char* e = put_str(note, end, "Close Settings to apply: the game saves, goes back to the title and continues on ");
+            e = target_into(e, end);
+            put_str(e, end, ".");
+            return note;
+        }
+        if (is_page(i)) return "Which page of the game's events is shown. Press left or right.";
+        if (is_event(i)) {
+            const int k = event_of(i);
+            if (k == now_.picked) {
+                char* e = put_str(note, end, "Picked. Close Settings to travel to ");
+                e = target_into(e, end);
+                put_str(e, end, ": the game saves and goes back to the title.");
+                return note;
+            }
+            char d[64];
+            event_dates(g_events[k], 0, d, sizeof d);
+            char* e = put_str(note, end, d);
+            put_str(e, end, ", from 05:00 on the first day to 04:59 on the last. Press left or right to travel to its first day at 12:00.");
+            return note;
+        }
+        const int c = i - custom_first();
+        if (c == 5)
+            return "Your time zone: set it to your console's (for example UTC-5 or UTC+7) so the dates here are your local time. "
+                   "Saved. Changing only this does not move the game clock.";
+        return "A custom date and time to travel to (your local time). Moving it turns travel on; close Settings to apply.";
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
-        if (i == 0) return kOffOn[pos ? 1 : 0];
-        if (i == 1) { put_int(out, n, year_of(pos)); return out; }
-        if (i == 2) { put_int(out, n, pos + 1); return out; }
-        if (i == 3) {   // the day as it will be set
-            const int dim = days_in_month(year_of(clamp_pos(cur[1], kYearCount)), clamp_pos(cur[2], 12) + 1);
-            put_int(out, n, pos + 1 > dim ? dim : pos + 1);
+        char* const end = out + n;
+        if (i == 0) return something_to_reset() ? "Press" : "Already real time";
+        if (i == 1) {
+            if (!now_.travel) return now_travelled() && changed_clock() ? "Back to console time" : "Console time";
+            char* e = put_str(out, end, changed_clock() ? "Travel to " : "");
+            target_date_into(e, end);
             return out;
         }
-        if (i < kClockRows) {   // hour, minute: two digits
-            char* e = out;
-            if (pos < 10) e = put_str(e, out + n, "0");
-            put_int(e, static_cast<size_t>(out + n - e), pos);
-            return out;
-        }
-        if (i == kZoneRow) { zone_text(zone_min(pos), out, n); return out; }
         if (is_page(i)) {
-            char* e = put_str(out, out + n, "Page ");
-            e = put_int(e, static_cast<size_t>(out + n - e), pos + 1);
-            e = put_str(e, out + n, " of ");
-            put_int(e, static_cast<size_t>(out + n - e), pages());
+            char* e = put_str(out, end, "Page ");
+            e = put_int(e, static_cast<size_t>(end - e), pos + 1);
+            e = put_str(e, end, " of ");
+            put_int(e, static_cast<size_t>(end - e), pages());
             return out;
         }
-        return "Press";
+        if (is_event(i)) {
+            const TimeEvent& ev = g_events[event_of(i)];
+            if (event_of(i) == now_.picked) return "Picked";
+            const int64_t at = shown_hour();   // yyyymmddhh, local
+            if (at >= int64_t{ev.start} * 100 + kEventTurn && at < int64_t{ev.end} * 100 + kEventTurn) return "Now";
+            short_dates(ev, out, n);
+            return out;
+        }
+        switch (i - custom_first()) {
+            case 0: put_int(out, n, year_of(pos)); return out;
+            case 1: put_str(out, end, kMonths[clamp_pos(pos, 12)]); return out;
+            case 2: {   // the day as it will be set
+                const int dim = days_in_month(year_of(now_.year), now_.month + 1);
+                put_int(out, n, pos + 1 > dim ? dim : pos + 1);
+                return out;
+            }
+            case 3: case 4: put_two(out, end, pos); return out;
+            default: zone_text(zone_min(pos), out, n); return out;
+        }
     }
-    int def(int i) const override { return i == kZoneRow ? zone_pos(0.0) : 0; }
+    int def(int i) const override { return i == custom_first() + 5 ? zone_pos(0.0) : 0; }
 
     void open(::Ctx*) override {
         g_file_zone = zone_file_minutes(settings::get_double(settings::Key::TimeZone));
-        const int zp = zone_pos(g_file_zone / 60.0);
-        orig[kZoneRow] = zp;   // zone_min() below reads it
-        const int64_t now = console_now() + nxrt::clock::offset() + zone_seconds(zp);
-        int v[6] = {kFirstYear, 1, 1, 0, 0, 0};
-        if (console_now()) calendar_of(now, v);
+        file_zone_pos_ = zone_pos(g_file_zone / 60.0);
+        Clock c;
+        c.zone = file_zone_pos_;
+        c.travel = nxrt::clock::offset() != 0;
+        if (console_now()) set_fields(c, console_now() + nxrt::clock::offset() + zone_seconds(c.zone));
         else TT_LOG("time travel: the console time is not read yet: the date rows start at %d-01-01", kFirstYear);
-        const int rows[kClockRows] = {nxrt::clock::offset() != 0 ? 1 : 0, clamp_pos(v[0] - kFirstYear, kYearCount), v[1] - 1, v[2] - 1, v[3], v[4]};
-        const int cd = console_now() ? date_of(console_now()) : 0;
-        char tmp[kDescLen];
-        g_event_n = parse_events(builtin_events(), cd, g_events, kMaxEvents);
-        for (int i = 0; i < g_event_n; ++i) {
-            event_dates(g_events[i], cd, tmp, sizeof tmp);
-            char* e = put_str(g_dates[i], g_dates[i] + kDescLen, tmp);
-            put_str(e, g_dates[i] + kDescLen, ". Press to set the date rows to this day at 12:00 and turn Time travel on.");
-        }
+        in_force_ = now_ = c;
+        const int today = console_now() ? date_of(console_now() + zone_seconds(c.zone)) : 0;
+        g_event_n = parse_events(builtin_events(), today, g_events, kMaxEvents);
         page_ = 0;
-        g_set_event = -1;
-        for (int i = 0; i < kSlots; ++i) cur[i] = orig[i] = 0;
-        for (int i = 0; i < kClockRows; ++i) cur[i] = orig[i] = rows[i];
-        cur[kZoneRow] = orig[kZoneRow] = zp;
-        zone_shown_ = zp;
-        TT_LOG("time travel: Time tab open, %d events, %s, time zone %d min", g_event_n, paged() ? "paged" : "one page", g_file_zone);
+        sync();
+        TT_LOG("time travel: Time tab open, %d events, %s, time zone %d min, %s", g_event_n, paged() ? "paged" : "one page", g_file_zone,
+               now_.travel ? "travelled" : "console time");
     }
 
     void commit(::Ctx* c) override {
-        if (cur[kZoneRow] != orig[kZoneRow]) {   // saved by the background thread (pkp_mods.cpp), like the Mods tab
-            settings::set_double(settings::Key::TimeZone, zone_min(cur[kZoneRow]) / 60.0);
-            g_file_zone = zone_minutes(cur[kZoneRow]);
+        if (now_.zone != in_force_.zone) {   // saved by the background thread (pkp_mods.cpp), like the Mods tab
+            settings::set_double(settings::Key::TimeZone, zone_min(now_.zone) / 60.0);
+            g_file_zone = zone_min(now_.zone);
+            file_zone_pos_ = now_.zone;
             TT_LOG("time travel: time zone now %d min from UTC", g_file_zone);
         }
-        if (!clock_rows_changed()) return;
+        if (!changed_clock()) return;
         // Link Play: the game allows no Save and Quit, so there would be no reload (V1, 2026-12-16: the offset went live unsaved).
         if (guest::call(c, base_ + layout::kIsOnline, 0) & 1) { TT_LOG("time travel: not during Link Play: nothing changed"); return; }
         const int64_t base = console_now();
         if (!base) { TT_LOG("time travel: the console time is not read yet: nothing changed"); return; }
         const int64_t old = nxrt::clock::offset();
         int64_t target = 0;
-        if (cur[0]) {
-            const int year = year_of(clamp_pos(cur[1], kYearCount)), month = clamp_pos(cur[2], 12) + 1;
-            target = posix_of(year, month, cur[3] + 1, clamp_pos(cur[4], 24), clamp_pos(cur[5], 60)) - zone_seconds(cur[kZoneRow]) - base;
+        if (now_.travel) {
+            target = moment(now_) - base;
             const int64_t d = target > old ? target - old : old - target;
             if (d < kMinShift) { TT_LOG("time travel: offset stays %lld s (the new date is within a minute of it)", static_cast<long long>(old)); return; }
         } else if (old == 0) {
@@ -178,140 +216,172 @@ public:
         TT_LOG("time travel: offset %lld s, reload asked", static_cast<long long>(target));
         save_now::save_and_quit(old);
     }
+    void accept() override {
+        in_force_ = now_;
+        in_force_.picked = -1;
+        now_.picked = -1;
+        sync();
+    }
+    void revert() override {
+        now_ = in_force_;
+        sync();
+    }
 
     void pick(int i, int pos) override {
-        TT_LOG("time travel: row %d pressed (position %d; %d events, first event row %d, page %d)", i, pos, g_event_n, first_event_slot(), page_);
-        if (i == kZoneRow) {
-            zone_pick(pos);
-        } else if (i == kRealRow) {
-            real_pick();
+        TT_LOG("time travel: row %d (%s) pressed, position %d", i, label(i), pos);
+        if (i == 0) {
+            if (something_to_reset()) real_pick();
         } else if (is_page(i)) {
             page_ = clamp_pos(pos, pages());
-            g_set_event = -1;
-        } else if (i >= first_event_slot() && event_of(i) < g_event_n) {
-            const int date = g_events[event_of(i)].start;
-            cur[0] = 1;
-            cur[1] = clamp_pos(date / 10000 - kFirstYear, kYearCount);
-            cur[2] = date / 100 % 100 - 1;
-            cur[3] = date % 100 - 1;
-            cur[4] = kEventHour;
-            cur[5] = 0;
-            char* e = put_str(g_set_note, g_set_note + kDescLen, "Date set: ");
-            e = put_int(e, static_cast<size_t>(g_set_note + kDescLen - e), date / 10000);
-            e = put_str(e, g_set_note + kDescLen, date / 100 % 100 < 10 ? "-0" : "-");
-            e = put_int(e, static_cast<size_t>(g_set_note + kDescLen - e), date / 100 % 100);
-            e = put_str(e, g_set_note + kDescLen, date % 100 < 10 ? "-0" : "-");
-            e = put_int(e, static_cast<size_t>(g_set_note + kDescLen - e), date % 100);
-            e = put_str(e, g_set_note + kDescLen, " 12:00 ");
-            char z[16];
-            zone_text(zone_min(cur[kZoneRow]), z, sizeof z);
-            e = put_str(e, g_set_note + kDescLen, z);
-            put_str(e, g_set_note + kDescLen, ". Apply to travel.");
-            g_set_event = event_of(i);
-            zone_shown_ = cur[kZoneRow];
-            TT_LOG("time travel: %s: the date rows are %04d-%02d-%02d %02d:00 (time zone %d min)", g_events[event_of(i)].name, date / 10000,
-                   date / 100 % 100, date % 100, kEventHour, zone_min(cur[kZoneRow]));
+        } else if (is_event(i)) {
+            const int k = event_of(i);
+            const int date = g_events[k].start;
+            now_.travel = true;
+            now_.year = clamp_pos(date / 10000 - kFirstYear, kYearCount);
+            now_.month = date / 100 % 100 - 1;
+            now_.day = date % 100 - 1;
+            now_.hour = kEventHour;
+            now_.minute = 0;
+            now_.picked = k;
+            TT_LOG("time travel: %s picked: %04d-%02d-%02d %02d:00 (time zone %d min)", g_events[k].name, date / 10000, date / 100 % 100,
+                   date % 100, kEventHour, zone_min(now_.zone));
+        } else if (i >= custom_first() && i < count()) {
+            const int c = i - custom_first();
+            if (c == 5) {
+                zone_pick(pos);
+            } else {
+                int* f[5] = {&now_.year, &now_.month, &now_.day, &now_.hour, &now_.minute};
+                static constexpr int kN[5] = {kYearCount, 12, 31, 24, 60};
+                *f[c] = clamp_pos(pos, kN[c]);
+                now_.travel = true;
+                now_.picked = -1;
+            }
         }
-        for (int s = kRealRow; s < kSlots; ++s) cur[s] = orig[s] = s == kFixed && paged() ? page_ : 0;   // the event rows stay buttons
+        sync();
     }
 
-    bool changed() const override { return clock_rows_changed() || cur[kZoneRow] != orig[kZoneRow]; }
+    bool changed() const override { return changed_clock() || now_.zone != in_force_.zone; }
 
 private:
-    // The rows' moment (UTC) with the zone they are shown in.
-    int64_t rows_moment(const int* r, int zone_pos_) const {
-        return posix_of(year_of(clamp_pos(r[1], kYearCount)), clamp_pos(r[2], 12) + 1, r[3] + 1, clamp_pos(r[4], 24), clamp_pos(r[5], 60)) -
-               zone_seconds(zone_pos_);
+    // The local date and time in the fields, as a UTC moment, in the zone they are shown in.
+    int64_t moment(const Clock& c) const {
+        return posix_of(year_of(c.year), c.month + 1, c.day + 1, c.hour, c.minute) - zone_seconds(c.zone);
     }
-    // Time travel switched, or (while On) the rows name another moment; a time zone change alone converts the rows and is not one.
-    bool clock_rows_changed() const {
-        if (cur[0] != orig[0]) return true;
-        if (!cur[0]) return false;   // Off before and after: the game stays on the console's time, the rows do nothing
-        return rows_moment(cur, zone_shown_) != rows_moment(orig, orig[kZoneRow]);
-    }
-    // The time zone row moved: the date rows show the same moment in the new zone.
-    void zone_pick(int pos) {
-        const int64_t moment = rows_moment(cur, zone_shown_);
-        zone_shown_ = clamp_pos(pos, kZoneCount);
-        cur[kZoneRow] = zone_shown_;
+    void set_fields(Clock& c, int64_t local_posix) const {
         int v[6];
-        calendar_of(moment + zone_seconds(zone_shown_), v);
-        cur[1] = clamp_pos(v[0] - kFirstYear, kYearCount);
-        cur[2] = v[1] - 1;
-        cur[3] = v[2] - 1;
-        cur[4] = v[3];
-        cur[5] = v[4];
-        TT_LOG("time travel: time zone row now %d min; the date rows follow", zone_min(zone_shown_));
+        calendar_of(local_posix, v);
+        c.year = clamp_pos(v[0] - kFirstYear, kYearCount);
+        c.month = v[1] - 1;
+        c.day = v[2] - 1;
+        c.hour = v[3];
+        c.minute = v[4];
     }
-    // Row 0's note while the rows differ from the clock in force: where leaving the screen goes (the cursor is on row 0 after a press).
-    const char* pending_note() const {
-        static char note[kDescLen];
-        char* const end = note + kDescLen;
-        if (!cur[0]) {
-            put_str(note, end, "Time travel Off: when you leave Settings the game goes back to the console's date and time (it saves and reloads).");
-            return note;
-        }
-        char* e = put_str(note, end, "When you leave Settings the game saves and reloads on ");
-        const int year = year_of(clamp_pos(cur[1], kYearCount)), month = clamp_pos(cur[2], 12) + 1;
-        e = put_int(e, static_cast<size_t>(end - e), year);
-        e = put_str(e, end, month < 10 ? "-0" : "-");
-        e = put_int(e, static_cast<size_t>(end - e), month);
-        e = put_str(e, end, cur[3] + 1 < 10 ? "-0" : "-");
-        e = put_int(e, static_cast<size_t>(end - e), cur[3] + 1);
-        e = put_str(e, end, cur[4] < 10 ? " 0" : " ");
-        e = put_int(e, static_cast<size_t>(end - e), cur[4]);
-        e = put_str(e, end, cur[5] < 10 ? ":0" : ":");
-        e = put_int(e, static_cast<size_t>(end - e), cur[5]);
-        char z[16];
-        zone_text(zone_min(cur[kZoneRow]), z, sizeof z);
-        e = put_str(e, end, " ");
-        e = put_str(e, end, z);
-        if (g_set_event >= 0 && g_set_event < g_event_n) {
-            e = put_str(e, end, " (");
-            e = put_str(e, end, g_events[g_set_event].name);
-            e = put_str(e, end, ")");
-        }
-        put_str(e, end, ".");
-        return note;
+    // Travel switched, or (while travelling) another moment; a time zone change alone converts the fields and is not one.
+    bool changed_clock() const {
+        if (now_.travel != in_force_.travel) return true;
+        if (!now_.travel) return false;
+        const int64_t a = moment(now_), b = moment(in_force_);
+        return (a > b ? a - b : b - a) >= kMinShift;
     }
-    // Back to real time: Time travel Off and the date rows on the console's own time; commit() sets the offset to 0 and reloads.
+    bool now_travelled() const { return in_force_.travel; }
+    bool something_to_reset() const { return in_force_.travel || now_.travel; }
+    void zone_pick(int pos) {
+        const int64_t m = moment(now_);
+        now_.zone = clamp_pos(pos, kZoneCount);
+        set_fields(now_, m + zone_seconds(now_.zone));
+        TT_LOG("time travel: time zone row now %d min; the date follows", zone_min(now_.zone));
+    }
+    // Back to real time: no travel, the fields on the console's own local time; commit() sets the offset to 0 and reloads.
     void real_pick() {
-        g_set_event = -1;
-        zone_shown_ = cur[kZoneRow];
-        cur[0] = 0;
-        if (console_now()) {
-            int v[6];
-            calendar_of(console_now() + zone_seconds(cur[kZoneRow]), v);
-            cur[1] = clamp_pos(v[0] - kFirstYear, kYearCount);
-            cur[2] = v[1] - 1;
-            cur[3] = v[2] - 1;
-            cur[4] = v[3];
-            cur[5] = v[4];
-        }
-        TT_LOG("time travel: back to real time asked (offset now %lld s)%s", static_cast<long long>(nxrt::clock::offset()),
-               nxrt::clock::offset() == 0 ? ": already real time, nothing to do" : "");
+        now_.travel = false;
+        now_.picked = -1;
+        if (console_now()) set_fields(now_, console_now() + zone_seconds(now_.zone));
+        TT_LOG("time travel: back to real time asked (offset now %lld s)", static_cast<long long>(nxrt::clock::offset()));
     }
-    // The zone at a row position: mods.ini's own value while the row is where it opened, else the whole hour of the position.
-    int zone_min(int pos) const { return pos == orig[kZoneRow] ? g_file_zone : zone_minutes(pos); }
+    // The rows' positions from the state (cur and orig alike: the tab, not the game's vector, knows what changed).
+    void sync() {
+        for (int s = 0; s < kSlots; ++s) cur[s] = orig[s] = 0;
+        if (paged()) cur[kTop] = orig[kTop] = page_;
+        const int f = custom_first();
+        const int v[kCustom] = {now_.year, now_.month, now_.day, now_.hour, now_.minute, now_.zone};
+        for (int k = 0; k < kCustom; ++k) cur[f + k] = orig[f + k] = v[k];
+    }
+    // "26 Dec 2026, 12:00" (+ " UTC-5" in target_into).
+    char* target_date_into(char* o, char* end) const {
+        const int dim = days_in_month(year_of(now_.year), now_.month + 1);
+        o = put_int(o, static_cast<size_t>(end - o), now_.day + 1 > dim ? dim : now_.day + 1);
+        o = put_str(o, end, " ");
+        o = put_str(o, end, kMonths[clamp_pos(now_.month, 12)]);
+        o = put_str(o, end, " ");
+        o = put_int(o, static_cast<size_t>(end - o), year_of(now_.year));
+        o = put_str(o, end, ", ");
+        o = put_two(o, end, now_.hour);
+        o = put_str(o, end, ":");
+        return put_two(o, end, now_.minute);
+    }
+    char* target_into(char* o, char* end) const {
+        o = target_date_into(o, end);
+        o = put_str(o, end, " ");
+        return zone_into(o, end, now_.zone);
+    }
+    char* zone_into(char* o, char* end, int pos) const {
+        char z[16];
+        zone_text(zone_min(pos), z, sizeof z);
+        return put_str(o, end, z);
+    }
+    // "11 - 26 Dec", "26 Dec - 10 Jan", "1 Apr".
+    static void short_dates(const TimeEvent& e, char* out, size_t n) {
+        char* const end = out + n;
+        char* o = put_int(out, n, e.start % 100);
+        if (e.start == e.end) {
+            o = put_str(o, end, " ");
+            put_str(o, end, kMonths[e.start / 100 % 100 - 1]);
+            return;
+        }
+        if (e.start / 100 != e.end / 100) {
+            o = put_str(o, end, " ");
+            o = put_str(o, end, kMonths[e.start / 100 % 100 - 1]);
+        }
+        o = put_str(o, end, " - ");
+        o = put_int(o, static_cast<size_t>(end - o), e.end % 100);
+        o = put_str(o, end, " ");
+        put_str(o, end, kMonths[e.end / 100 % 100 - 1]);
+    }
+    // The local date and hour the tab shows, yyyymmddhh: the travel target, else the console's time (both in the chosen zone).
+    int64_t shown_hour() const {
+        if (now_.travel) {
+            const int dim = days_in_month(year_of(now_.year), now_.month + 1);
+            return (int64_t{year_of(now_.year)} * 10000 + (now_.month + 1) * 100 + (now_.day + 1 > dim ? dim : now_.day + 1)) * 100 + now_.hour;
+        }
+        if (!console_now()) return 0;
+        int v[6];
+        calendar_of(console_now() + zone_seconds(now_.zone), v);
+        return (int64_t{v[0]} * 10000 + v[1] * 100 + v[2]) * 100 + v[3];
+    }
+    // The zone at a row position: mods.ini's own value at the position it opened on, else the whole hour of the position.
+    int zone_min(int pos) const { return pos == file_zone_pos_ ? g_file_zone : zone_minutes(pos); }
     int64_t zone_seconds(int pos) const { return static_cast<int64_t>(zone_min(pos)) * 60; }
     static int date_of(int64_t posix) {
         int v[6];
         calendar_of(posix, v);
         return v[0] * 10000 + v[1] * 100 + v[2];
     }
-    static int pages() { return (g_event_n + kPerPage - 1) / kPerPage > 1 ? (g_event_n + kPerPage - 1) / kPerPage : 1; }
-    static bool paged() { return g_event_n > kDirtySlot - kFixed; }
+    static bool paged() { return g_event_n > kDirtySlot - kTop - kCustom; }
+    static int pages() { return paged() ? (g_event_n + kPerPage - 1) / kPerPage : 1; }
     int page_rows() const {
         if (!paged()) return g_event_n;
         const int left = g_event_n - page_ * kPerPage;
         return left < 0 ? 0 : left > kPerPage ? kPerPage : left;
     }
-    static int first_event_slot() { return kFixed + (paged() ? 1 : 0); }
-    bool is_page(int i) const { return paged() && i == kFixed; }
-    int event_of(int i) const { return (paged() ? page_ * kPerPage : 0) + i - first_event_slot(); }
+    static int first_event() { return kTop + (paged() ? 1 : 0); }
+    int custom_first() const { return first_event() + page_rows(); }
+    bool is_page(int i) const { return paged() && i == kTop; }
+    bool is_event(int i) const { return i >= first_event() && i < custom_first(); }
+    int event_of(int i) const { return (paged() ? page_ * kPerPage : 0) + i - first_event(); }
 
+    Clock now_, in_force_;
     int page_ = 0;
-    int zone_shown_ = 0;   // the time zone position the date rows are shown in now
+    int file_zone_pos_ = 0;
 public:
     uint64_t base_ = 0;   // main's base (set by the options feature's install)
 };
