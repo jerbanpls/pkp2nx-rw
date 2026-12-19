@@ -295,14 +295,17 @@ int hook_store(::Ctx* c, uint64_t, void*) {
     const int pos = static_cast<int>(c->x[2]);
     switch (m->shape(row).use) {
         case Use::Value: return 0;
-        case Use::Press:                             // the model acts now and sets its values: the vector shows them, nothing to save
+        case Use::Press: {                           // the model acts now; the list is built again so the row shows the result
+            const int at = list_selection(c);
+            vector_to_store();
             m->press(c, row, pos);
-            each_slot_element([m](int s, uint64_t e) {
-                const int ri = row_of_slot(s);
-                wr<int>(e + 4, ri < 0 ? 0 : m->cur[ri]);
-                wr<int>(e + 8, ri < 0 ? 0 : m->orig[ri]);
-            });
+            for (uint8_t* r : g.rec) if (r) r[0x12] = kNoGroup;
+            call(c, g.base + kRebuildList, g.child);
+            show_tab(c, at >= 0 ? at : row);
+            call(c, g.base + kCursor, g.child, 1);
+            if (m->changed()) wr<uint8_t>(g.child + kDirty, 1);
             return 1;
+        }
         case Use::ReadOnly: return 1;
         case Use::Rows: {                            // the store's callers move the cursor next, as a tab change does last
             const int at = list_selection(c);

@@ -37,8 +37,12 @@ before.
   local time. It is saved in `mods.ini` as `time_zone` (hours from UTC, for example `time_zone = 7`;
   for a half-hour zone write it there, for example `time_zone = 5.5`). Changing only the time zone does
   not move the game's clock. UTC stays the default.
-- **Smoother Mods menu.** Pressing a row keeps the cursor where it was instead of jumping back to the
-  top. One row in each of the Mods, Items and Time tabs never showed on screen; every row shows now.
+- **Clearer Mods menu.** The game's menu rows only react to left and right, so every action row now
+  says **Left / Right** and every description starts with what moving the row does and when it
+  takes effect. Cheat actions show **Done** or **No change** after you use them. Turning on Cheats,
+  Box tabs, Jump momentum or Camera aim shows their extra rows at once (before, only after leaving
+  Settings). Moving a row keeps the cursor where it was instead of jumping back to the top. One row
+  in each of the Mods, Items and Time tabs never showed on screen; every row shows now.
 - **Save editor with no backups.** When there was no JKSV backup to list, a stray selection frame
   floated in the middle of the screen. The page now has a **Check again** button to list the backups
   again after making one with JKSV, and no stray frame.

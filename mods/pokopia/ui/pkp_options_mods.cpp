@@ -4,13 +4,15 @@
 // Settings screen. Switch port: this is a new model, not a copy: upstream game-layer's tab edits Modtopia mods; here every row is a settings::Key.
 //
 // The row source is the table kDefs below: settings rows in Key order (bool: Off / On; whole numbers: a choice of 2..4 values or a
-// slider; jump_momentum_strength: a slider in steps of 25 %), then action rows (buttons). A row may have a shown() predicate. The tab has
+// slider; jump_momentum_strength: a slider in steps of 25 %), then action rows (buttons). A row may need a switch (Def::needs). The tab has
 // 13 slots; when more rows are shown than fit, the first row is a "Page" slider (Use::Rows) and each page holds 12 rows.
 // Values live in vals[] (one per def, all pages); the slots hold the page on screen. Changes reach the settings only when the screen
 // commits (settings::set_*; mods.ini is written by the background thread), a discard drops them.
 //
-// Cheats (src/mods/pkp_cheats.h): action rows shown while Key::Cheats is on. A button's action runs on the game thread inside the
-// screen's store hook, with that hook's Ctx; the cheats refuse by themselves during Link Play and at the title.
+// Cheats (src/mods/pkp_cheats.h): action rows shown while the Cheats row is on (as the screen shows it: switching it shows or hides
+// them at once, Use::Rows). An action runs when its row is moved left or right (the game's rows have no A press), on the game thread
+// inside the screen's store hook, with that hook's Ctx; the cheats refuse by themselves during Link Play and at the title. The row then
+// shows the result ("Done" / "No change") until the screen closes (owner, 2026-12-18: "functional but confusing").
 #include "ui/pkp_options_model.h"
 
 #include <cstring>
@@ -29,52 +31,64 @@ struct Def {
     const char* label;
     Kind kind;
     Key key;                      // Key::Count for an action
-    bool (*shown)();              // null: always
-    void (*action)(::Ctx*);       // Kind::Action
+    Key needs;                    // shown only while this Bool row is on (as the screen shows it); Key::Count: always
+    bool (*action)(::Ctx*);       // Kind::Action: true when it changed something
     const char* note;             // an action's description (a setting's is its row's note)
+    void (*state)(char*, size_t); // an action's value text when it has a state of its own (else "Left / Right", then the result)
 };
 
-bool cheats_on() { return settings::get_bool(Key::Cheats); }
-void do_add_coins(::Ctx* c) { cheats::add_coins(c); }
-void do_refill_pp(::Ctx* c) { cheats::refill_pp(c); }
-void do_refill_bag(::Ctx* c) { cheats::refill_bag(c, 99); }
-void do_water_area(::Ctx*) {   // 0 (the game's own), 25, 50, 75, 100, then back to 0
+constexpr Key kAlways = Key::Count;
+bool do_add_coins(::Ctx* c) { return cheats::add_coins(c); }
+bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
+bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
+bool do_water_area(::Ctx*) {   // 0 (the game's own), 25, 50, 75, 100, then back to 0
     const int a = cheats::water_area();
     cheats::set_water_area(a >= 100 ? 0 : a + 25);
+    return true;
+}
+void water_state(char* out, size_t n) {
+    const int a = cheats::water_area();
+    if (!a) { put_str(out, out + n, "Game's own"); return; }
+    char* e = put_int(out, n, a);
+    put_str(e, out + n, " cells");
 }
 
 constexpr Def kDefs[] = {
-    {"Jump momentum", Kind::Bool, Key::JumpMomentum, nullptr, nullptr, nullptr},
-    {"Jump momentum strength", Kind::Percent, Key::JumpMomentumStrength, nullptr, nullptr, nullptr},
-    {"Camera aim", Kind::Bool, Key::CameraAim, nullptr, nullptr, nullptr},
-    {"Camera aim reach", Kind::Int, Key::CameraAimReach, nullptr, nullptr, nullptr},
-    {"Inventory sort", Kind::Bool, Key::InventorySort, nullptr, nullptr, nullptr},
-    {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, nullptr, nullptr, nullptr},
-    {"Box tabs", Kind::Bool, Key::BoxTabs, nullptr, nullptr, nullptr},
-    {"Box tab pages", Kind::Int, Key::BoxTabPages, nullptr, nullptr, nullptr},
-    {"Big box tabs", Kind::Int, Key::BigBoxTabs, nullptr, nullptr, nullptr},
-    {"Crafting search", Kind::Bool, Key::CraftSearch, nullptr, nullptr, nullptr},
-    {"Item editor", Kind::Bool, Key::ItemEditor, nullptr, nullptr, nullptr},
-    {"Save now", Kind::Bool, Key::SaveNow, nullptr, nullptr, nullptr},
-    {"Crafting range", Kind::Bool, Key::CraftRange, nullptr, nullptr, nullptr},
-    {"Cheats", Kind::Bool, Key::Cheats, nullptr, nullptr, nullptr},
+    {"Jump momentum", Kind::Bool, Key::JumpMomentum, kAlways, nullptr, nullptr, nullptr},
+    {"Jump momentum strength", Kind::Percent, Key::JumpMomentumStrength, Key::JumpMomentum, nullptr, nullptr, nullptr},
+    {"Camera aim", Kind::Bool, Key::CameraAim, kAlways, nullptr, nullptr, nullptr},
+    {"Camera aim reach", Kind::Int, Key::CameraAimReach, Key::CameraAim, nullptr, nullptr, nullptr},
+    {"Inventory sort", Kind::Bool, Key::InventorySort, kAlways, nullptr, nullptr, nullptr},
+    {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, kAlways, nullptr, nullptr, nullptr},
+    {"Box tabs", Kind::Bool, Key::BoxTabs, kAlways, nullptr, nullptr, nullptr},
+    {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr, nullptr},
+    {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr, nullptr},
+    {"Crafting search", Kind::Bool, Key::CraftSearch, kAlways, nullptr, nullptr, nullptr},
+    {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr, nullptr},
+    {"Save now", Kind::Bool, Key::SaveNow, kAlways, nullptr, nullptr, nullptr},
+    {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr, nullptr},
+    {"Cheats", Kind::Bool, Key::Cheats, kAlways, nullptr, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
-    {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, nullptr, nullptr, nullptr},
+    {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, kAlways, nullptr, nullptr, nullptr},
     // Actions
     // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
-    {"Add 1,000 coins", Kind::Action, Key::Count, &cheats_on, &do_add_coins,
-     "Press to add 1,000 Life Coins (up to the game's limit). Single player only."},
-    {"Refill PP", Kind::Action, Key::Count, &cheats_on, &do_refill_pp,
-     "Press to refill ability PP to the highest value seen since the game started. Single player only."},
-    {"Fill bag stacks to 99", Kind::Action, Key::Count, &cheats_on, &do_refill_bag,
-     "Press to raise every item stack in the bag to 99. Empty slots stay empty. Single player only."},
-    {"Water Gun area: next size", Kind::Action, Key::Count, &cheats_on, &do_water_area,
-     "Press to step the Water Gun's area: the game's own, 25, 50, 75, 100 cells, then back. Resets when the game restarts."},
+    {"Add 1,000 coins", Kind::Action, Key::Count, Key::Cheats, &do_add_coins,
+     "Move left or right to add 1,000 Life Coins at once (up to the game's limit). Shows Done, or No change at the limit or in Link Play.",
+     nullptr},
+    {"Refill PP", Kind::Action, Key::Count, Key::Cheats, &do_refill_pp,
+     "Move left or right to refill ability PP at once, to the highest value seen since the game started. Shows Done or No change.",
+     nullptr},
+    {"Fill bag stacks to 99", Kind::Action, Key::Count, Key::Cheats, &do_refill_bag,
+     "Move left or right to raise every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change.",
+     nullptr},
+    {"Water Gun area", Kind::Action, Key::Count, Key::Cheats, &do_water_area,
+     "Move left or right to step the Water Gun's area: the game's own, 25, 50, 75, 100 cells, then back. Resets when the game restarts.",
+     &water_state},
 };
 constexpr int kDefCount = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kPerPage = kDirtySlot - 1;   // with a Page row
-constexpr int kSlotOfPage = 0;
-constexpr const char* kChoose[2] = {"Press", "Press"};
+constexpr const char* kMove = "Left / Right";
+enum Result : uint8_t { kNotUsed, kDone, kNoChange };
 constexpr const char* kOffOn[2] = {"Off", "On"};
 
 const settings::Row& srow(const Def& d) { return settings::row(d.key); }
@@ -103,7 +117,7 @@ public:
         if (slot_def_[i] < 0) return Shape{0, 0, pages_ - 1, Use::Rows};
         const Def& d = kDefs[slot_def_[i]];
         switch (d.kind) {
-            case Kind::Bool: return Shape{2, 0, 1, Use::Value};
+            case Kind::Bool: return Shape{2, 0, 1, has_dependents(d.key) ? Use::Rows : Use::Value};
             case Kind::Int: {
                 const int n = ihi(d) - ilo(d) + 1;
                 return n <= 4 ? Shape{static_cast<uint8_t>(n), 0, n - 1, Use::Value} : Shape{0, 0, n - 1 > 255 ? 255 : n - 1, Use::Value};
@@ -115,7 +129,7 @@ public:
     }
     const char* label(int i) const override { return slot_def_[i] < 0 ? "Page" : kDefs[slot_def_[i]].label; }
     const char* desc(int i) const override {
-        if (slot_def_[i] < 0) return "Which page of the mods' rows is shown. Changes on every page are kept until you leave this screen.";
+        if (slot_def_[i] < 0) return "Move left or right to see the other page. Changes on every page are kept and apply when you leave Settings.";
         const Def& d = kDefs[slot_def_[i]];
         return d.kind == Kind::Action ? d.note : srow(d).note;
     }
@@ -132,7 +146,9 @@ public:
             case Kind::Bool: return kOffOn[pos ? 1 : 0];
             case Kind::Int: put_int(out, n, ilo(d) + pos); return out;
             case Kind::Percent: { char* e = put_int(out, n, pos * 25); put_str(e, out + n, "%"); return out; }
-            case Kind::Action: return kChoose[0];
+            case Kind::Action:
+                if (d.state) { d.state(out, n); return out; }
+                return result_[slot_def_[i]] == kDone ? "Done" : result_[slot_def_[i]] == kNoChange ? "No change" : kMove;
         }
         return "";
     }
@@ -143,7 +159,7 @@ public:
     }
 
     void open(::Ctx*) override {
-        for (int d = 0; d < kDefCount; ++d) vals_[d] = orig_v_[d] = current(d);
+        for (int d = 0; d < kDefCount; ++d) { vals_[d] = orig_v_[d] = current(d); result_[d] = kNotUsed; }
         page_ = 0;
         layout();
     }
@@ -160,7 +176,7 @@ public:
     }
     void revert() override {
         for (int d = 0; d < kDefCount; ++d) vals_[d] = orig_v_[d];
-        load();
+        layout();   // a switch put back may hide or show rows
     }
     void store() override {   // the slots' values into vals_
         for (int i = 0; i < n_; ++i)
@@ -168,10 +184,16 @@ public:
     }
     void press(::Ctx* c, int i, int) override {
         cur[i] = orig[i] = 0;
-        if (slot_def_[i] >= 0 && kDefs[slot_def_[i]].action) kDefs[slot_def_[i]].action(c);
+        const int d = slot_def_[i];
+        if (d >= 0 && kDefs[d].action) result_[d] = kDefs[d].action(c) ? kDone : kNoChange;
     }
-    void pick(int i, int pos) override {   // the Page row moved (the screen has stored the slots: store() ran)
-        if (slot_def_[i] >= 0) return;
+    // The Page row, or a switch other rows depend on (Cheats, Box tabs), moved; the screen has stored the slots (store() ran).
+    void pick(int i, int pos) override {
+        if (slot_def_[i] >= 0) {
+            vals_[slot_def_[i]] = pos ? 1 : 0;
+            layout();
+            return;
+        }
         page_ = pos < 0 ? 0 : pos >= pages_ ? pages_ - 1 : pos;
         layout();
     }
@@ -200,6 +222,18 @@ public:
     }
 
 private:
+    static bool has_dependents(Key k) {
+        for (int d = 0; d < kDefCount; ++d)
+            if (kDefs[d].needs == k) return true;
+        return false;
+    }
+    bool shown_now(int d) const {
+        const Key k = kDefs[d].needs;
+        if (k == kAlways) return true;
+        for (int e = 0; e < kDefCount; ++e)
+            if (kDefs[e].kind == Kind::Bool && kDefs[e].key == k) return vals_[e] != 0;
+        return settings::get_bool(k);
+    }
     static int current(int d) {
         const Def& def = kDefs[d];
         return def.kind == Kind::Action ? 0 : position_of(def, settings::get_double(def.key));
@@ -216,7 +250,7 @@ private:
     void layout() {
         int vis[kDefCount], nv = 0;
         for (int d = 0; d < kDefCount; ++d)
-            if (!kDefs[d].shown || kDefs[d].shown()) vis[nv++] = d;
+            if (shown_now(d)) vis[nv++] = d;
         const bool paged = nv > kDirtySlot;
         pages_ = paged ? (nv + kPerPage - 1) / kPerPage : 1;
         if (page_ >= pages_) page_ = pages_ - 1;
@@ -237,6 +271,7 @@ private:
     }
 
     int vals_[kDefCount] = {}, orig_v_[kDefCount] = {};
+    uint8_t result_[kDefCount] = {};   // an action's last result while the screen is open
     int slot_def_[kSlots] = {-2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2, -2};   // def of a slot; -1 the Page row
     int n_ = 0, pages_ = 1, page_ = 0;
 };

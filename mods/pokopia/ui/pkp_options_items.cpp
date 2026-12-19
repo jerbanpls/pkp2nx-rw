@@ -51,9 +51,9 @@ public:
     const char* label(int i) const override { return !ready() ? "Item editor" : i == 0 ? "Item" : "New count"; }
     const char* desc(int i) const override {
         if (!ready()) return g_bag.why && g_bag.why[0] ? g_bag.why : "The item editor is not available now.";
-        return i == 0 ? "The stack in your bag to change. The list is read when this screen opens."
-                      : "The count the stack gets when you leave this screen. Keep changes nothing. Items made this way are not "
-                        "earned: keep a backup of your save.";
+        return i == 0 ? "Move left or right to choose a stack in your bag. The list is read when Settings opens."
+                      : "Move left or right to set the stack's new count. It changes when you leave Settings; Keep changes nothing. "
+                        "Keep a backup of your save.";
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
         if (!ready()) return "Unavailable";

@@ -14,21 +14,21 @@ namespace {
 
 constexpr Row kRows[] = {
     {"jump_momentum", true, 1, 0, 1, false, "A running jump keeps the running speed in the air."},
-    {"jump_momentum_strength", false, 1.0, 0.0, 1.0, false, "How much of the extra running speed is kept."},
+    {"jump_momentum_strength", false, 1.0, 0.0, 1.0, false, "How much of the extra running speed a jump keeps. Shown while Jump momentum is on."},
     {"camera_aim", true, 1, 0, 1, false, "Abilities and tools aim where the camera looks."},
-    {"camera_aim_reach", false, 0, 0, 4, false, "Extra cells of reach (0: the game's own range)."},
+    {"camera_aim_reach", false, 0, 0, 4, false, "Extra cells of reach for Camera aim (0: the game's own range). Shown while Camera aim is on."},
     {"inventory_sort", true, 1, 0, 1, false, "Sort in the bag and containers (the game's own sort)."},
     {"inventory_autosort", true, 0, 0, 1, false, "Sort the bag each time the bag or a container screen opens."},
-    {"box_tabs", true, 0, 0, 1, true, "Extra pages and tabs for storage boxes. Off during Link Play."},
-    {"box_tab_pages", false, 4, 2, 12, false, "Pages per standard storage box."},
-    {"big_box_tabs", false, 4, 1, 6, false, "Tabs per big storage box."},
+    {"box_tabs", true, 0, 0, 1, true, "Extra pages and tabs for storage boxes. Off during Link Play. Turning it on shows its two rows below."},
+    {"box_tab_pages", false, 4, 2, 12, false, "Pages per standard storage box (needs Box tabs on)."},
+    {"big_box_tabs", false, 4, 1, 6, false, "Tabs per big storage box (needs Box tabs on)."},
     {"craft_search", true, 0, 0, 1, true, "A Search button in the crafting screen."},
     {"item_editor", true, 0, 0, 1, true, "Experimental: change the count of a stack in the bag."},
     {"save_now", true, 1, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
-    {"cheats", true, 0, 0, 1, true, "Simple cheats in this tab. Single-player only."},
+    {"cheats", true, 0, 0, 1, true, "Cheat actions at the end of this tab, shown as soon as you turn it on. Single player only."},
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
-    {"skip_build", true, 0, 0, 1, true, "Buggy. Can cause crashes. Press Y twice within 3 seconds while checking building time."},
+    {"skip_build", true, 0, 0, 1, true, "Buggy, can crash. With it on, press Y twice within 3 seconds while looking at a building's remaining time to skip it."},
     {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));

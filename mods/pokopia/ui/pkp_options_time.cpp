@@ -100,7 +100,7 @@ public:
         static char note[kDescLen];
         char* const end = note + kDescLen;
         if (i == 0)
-            return something_to_reset() ? "Press left or right: the game goes back to the console's own date and time when you close Settings."
+            return something_to_reset() ? "Move left or right to go back to the console's own date and time. It happens when you close Settings and stay on the pause menu."
                                         : "The game already follows the console's date and time.";
         if (i == 1) {
             if (!changed_clock() && waiting_) {
@@ -122,7 +122,7 @@ public:
             put_str(e, end, ".");
             return note;
         }
-        if (is_page(i)) return "Which page of the game's events is shown. Press left or right.";
+        if (is_page(i)) return "Move left or right to see the other events.";
         if (is_event(i)) {
             const int k = event_of(i);
             if (k == now_.picked) {
@@ -134,18 +134,18 @@ public:
             char d[64];
             event_dates(g_events[k], 0, d, sizeof d);
             char* e = put_str(note, end, d);
-            put_str(e, end, ", from 05:00 on the first day to 04:59 on the last. Press left or right to travel to its first day at 12:00.");
+            put_str(e, end, ", from 05:00 on the first day to 04:59 on the last. Move left or right to pick it: you travel to its first day at 12:00.");
             return note;
         }
         const int c = i - custom_first();
         if (c == 5)
             return "Your time zone: set it to your console's (for example UTC-5 or UTC+7) so the dates here are your local time. "
                    "Saved. Changing only this does not move the game clock.";
-        return "A custom date and time to travel to (your local time). Moving it turns travel on; close Settings to apply.";
+        return "Move left or right to set a date and time of your own (in your time zone). Close Settings and stay on the pause menu to travel there.";
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
         char* const end = out + n;
-        if (i == 0) return something_to_reset() ? "Press" : "Already real time";
+        if (i == 0) return something_to_reset() ? (now_.travel ? "Left / Right" : "Picked") : "Already real time";
         if (i == 1) {
             const bool wait = waiting_ && !changed_clock();
             if (!now_.travel) return wait ? "Waiting: console time" : now_travelled() && changed_clock() ? "Back to console time" : "Console time";
