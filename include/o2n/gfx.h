@@ -429,6 +429,11 @@ uint32_t o2n_nvn_health(void *ctx);
    frames since the last one (at least 60), which a game closed from HOME
    would otherwise never log. */
 uint32_t o2n_nvn_window_flush(void *ctx);
+/* Frame pacing (nvn_dk.c): "1% low 29.8 fps, 0.1% low 29.5 fps" for the whole
+   run so far, for last-summary.txt; returns its length, 0 when no frame was
+   timed. Reads counters the graphics service thread writes (a torn read is
+   off by one frame at most). */
+size_t o2n_nvn_lows_text(char *out, size_t outsz);
 /* Overlay (nvn_dk.c), graphics service thread, between requests: when the
    game has not presented for a second, presents its last picture again with
    the status strip and a stall banner. Cheap when there is nothing to do. */

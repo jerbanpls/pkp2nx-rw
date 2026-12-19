@@ -1370,7 +1370,13 @@ static void supervise(Handle game_thread)
     o2n_nvn_pkg_status(true, o2n_commit_safe_reads() ? o2n_safe_copy : NULL);
     o2n_logfile_pump();
 
-    char summary[300], mem[64] = "";
+    char summary[400], mem[64] = "", lows[112] = "";
+    {
+        char t[96];
+        if (o2n_nvn_lows_text(t, sizeof(t))) {
+            snprintf(lows, sizeof(lows), " Frame times: %s.", t);
+        }
+    }
     if (g_o2n_gate.lazy) {
         snprintf(mem, sizeof(mem), " Lazy memory: %lu MiB mapped.",
                  (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
@@ -1380,6 +1386,10 @@ static void supervise(Handle game_thread)
              rname, s->what[0] ? " " : "", s->what, site, (unsigned long)s->code,
              (unsigned long)s->arg0,
              (unsigned long)g_o2n_gate_stats.svc_calls, (unsigned long)calls, mem);
+    {
+        size_t used = strlen(summary);
+        snprintf(summary + used, sizeof(summary) - used, "%s", lows);
+    }
     o2n_summary_write(summary);
     O2N_INFO("report written");
     leave();

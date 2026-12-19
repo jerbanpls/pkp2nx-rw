@@ -57,6 +57,7 @@
 #include "o2n/dksh_edit.h"
 #include "o2n/nvn_vmap.h"
 #include "o2n/fpsblock.h"
+#include "o2n/frametimes.h"
 #include "o2n/gamelog.h"
 #include "o2n/passtime.h"
 #include "o2n/pgate.h"
@@ -18052,6 +18053,7 @@ static struct {
     O2nPassTable pt;
     struct { /* the window: frames read since the last summary */
         uint64_t first, frames, cpu, busy, late, untimed, hist[7];
+        O2nFrameHist ft; /* frame times, for the 1% and 0.1% lows */
         uint64_t gpu0, gpu1, tick0, tick1; /* first and last frame end, GPU and CPU */
         /* A frame's GPU end (ns) minus its present on the CPU clock (ns),
            smallest and largest, and how many: with the two clocks started
@@ -19815,6 +19817,19 @@ static void fp_cpu_log(uint64_t n)
 #undef D10
 }
 
+/* The same for the whole run (the game's last-summary.txt). */
+static O2nFrameHist g_ft_all;
+
+size_t o2n_nvn_lows_text(char *out, size_t outsz)
+{
+    O2nFrameHist *h = &g_ft_all;
+    if (!h->n) {
+        return 0;
+    }
+    int k = o2n_ft_text(h, out, outsz);
+    return k > 0 && (size_t)k < outsz ? (size_t)k : 0;
+}
+
 static void fp_window_log(void)
 {
     uint64_t n = g_fp.w.frames;
@@ -19824,12 +19839,14 @@ static void fp_window_log(void)
     }
     uint64_t avg = armTicksToNs(g_fp.w.cpu) / n / 100000ull;
     const uint64_t *h = g_fp.w.hist;
+    char lows[96];
+    o2n_ft_text(&g_fp.w.ft, lows, sizeof(lows));
     O2N_INFO("frame pacing: frames %lu-%lu: %lu.%lu ms between presents on average; under 20 ms "
-             "%lu, 20-34 %lu, 34-50 %lu, 50-67 %lu, 67-100 %lu, 100-200 %lu, 200 or more %lu",
+             "%lu, 20-34 %lu, 34-50 %lu, 50-67 %lu, 67-100 %lu, 100-200 %lu, 200 or more %lu; %s",
              (unsigned long)g_fp.w.first, (unsigned long)(g_fp.w.first + n - 1),
              (unsigned long)(avg / 10), (unsigned long)(avg % 10), (unsigned long)h[0],
              (unsigned long)h[1], (unsigned long)h[2], (unsigned long)h[3], (unsigned long)h[4],
-             (unsigned long)h[5], (unsigned long)h[6]);
+             (unsigned long)h[5], (unsigned long)h[6], lows);
     if (g_vpw.frames) {
         O2N_INFO("frame pacing: scene size (each frame's viewport with the most draws on render "
                  "targets with colour and depth, at least 320 wide) in %u frames: smallest %ux%u, largest %ux%u, last %ux%u",
@@ -20637,6 +20654,11 @@ static void fp_read(uint64_t r)
         k++;
     }
     g_fp.w.hist[k]++;
+    {
+        uint64_t ft_ns = armTicksToNs(cpu);
+        o2n_ft_add(&g_fp.w.ft, ft_ns);
+        o2n_ft_add(&g_ft_all, ft_ns);
+    }
     if (late || !timed) {
         g_fp.w.late++;
         g_fp.gap_r = 0;
