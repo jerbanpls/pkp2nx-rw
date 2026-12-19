@@ -16947,10 +16947,21 @@ static bool present_upscale(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
    (the game frame at the swapchain's size) and sets *gen to the generated
    frame, or NULL while the history fills; NULL: nothing done, the caller
    presents as usual. On any error frame generation is off for the run. */
+/* Frame generation's CPU time by step, in microseconds over the frame gen diag line's 600 frames:
+   the present upscaler (its submit included), the game queue's submit before the passes, the passes'
+   recording and submit (o2n_lsfg_run), the status file, and the whole of fg_frame. */
+static uint64_t g_fgt_up_us, g_fgt_sub_us, g_fgt_run_us, g_fgt_stat_us, g_fgt_all_us;
+
+static inline uint64_t fgt_us(uint64_t t0)
+{
+    return armTicksToNs(armGetSystemTick() - t0) / 1000u;
+}
+
 static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
                                const DkImageView *sv, const DkImageRect *sr, const DkImage **gen)
 {
     *gen = NULL;
+    const uint64_t fgt0 = armGetSystemTick();
     if (!o2n_lsfg_setup(g_nvn.dev, w->width, w->height)) {
         g_frame_gen_on = false;
         return NULL;
@@ -16966,6 +16977,7 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
     O2nUpRect dst = {0, 0, w->width, w->height};
     bool filled = false;
     tc_flush(q->cb, &q->rs);
+    const uint64_t fgt_up0 = armGetSystemTick();
     if (mode && o2n_up_wants(mode, src, dst, t->format)) {
         dkCmdBufSignalFence(q->cb, &up_before, true);
         ring_submit(q);
@@ -16983,6 +16995,7 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
             dkCmdBufWaitFence(q->cb, &up_done);
         }
     }
+    g_fgt_up_us += fgt_us(fgt_up0);
     if (!filled) {
         DkImageView hv;
         dkImageViewDefaults(&hv, hist);
@@ -16990,19 +17003,26 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
         dkCmdBufBlitImage(q->cb, sv, sr, &hv, &dr, DkBlitFlag_FilterLinear, 0);
     }
     dkCmdBufSignalFence(q->cb, &fg_before, true);
+    const uint64_t fgt_sub0 = armGetSystemTick();
     ring_submit(q);
+    g_fgt_sub_us += fgt_us(fgt_sub0);
     volatile bool ok = false;
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         guard_log("frame generation");
     } else {
+        const uint64_t fgt_run0 = armGetSystemTick();
         ok = o2n_lsfg_run(&fg_before, &fg_done, gen);
+        g_fgt_run_us += fgt_us(fgt_run0);
         GUARD_END(&g);
     }
+    const uint64_t fgt_stat0 = armGetSystemTick();
     o2n_lsfg_flush_status();
+    g_fgt_stat_us += fgt_us(fgt_stat0);
     ring_begin(q);
     if (ok) {
         dkCmdBufWaitFence(q->cb, &fg_done);
+        g_fgt_all_us += fgt_us(fgt0);
         return hist;
     }
     /* Off: once this queue's work (and the upscaler's into the history
@@ -17168,11 +17188,15 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
             uint32_t miss_ts = 0;
             o2n_lsfg_diag_pull(&fg_gpu_us, &slice_wait_us, &miss_ts);
             O2N_INFO("NVN: frame gen diag: real=%u pairs=%u gen=%u skip=%u miss_ts=%u "
-                     "fg_gpu_us=%llu slice_wait_us=%llu acq2_us=%llu pres_gen_us=%llu pres_real_us=%llu",
+                     "fg_gpu_us=%llu slice_wait_us=%llu acq2_us=%llu pres_gen_us=%llu pres_real_us=%llu "
+                     "cpu: fg_frame_us=%llu up_us=%llu sub_us=%llu run_us=%llu status_us=%llu",
                      fg_diag_real, fg_diag_pairs, fg_diag_pairs, fg_diag_skip, miss_ts,
                      (unsigned long long)fg_gpu_us, (unsigned long long)slice_wait_us,
                      (unsigned long long)fg_diag_acq2_us, (unsigned long long)fg_diag_pres_gen_us,
-                     (unsigned long long)fg_diag_pres_real_us);
+                     (unsigned long long)fg_diag_pres_real_us, (unsigned long long)g_fgt_all_us,
+                     (unsigned long long)g_fgt_up_us, (unsigned long long)g_fgt_sub_us,
+                     (unsigned long long)g_fgt_run_us, (unsigned long long)g_fgt_stat_us);
+            g_fgt_all_us = g_fgt_up_us = g_fgt_sub_us = g_fgt_run_us = g_fgt_stat_us = 0;
             fg_diag_real = fg_diag_pairs = fg_diag_skip = 0;
             fg_diag_acq2_us = fg_diag_pres_gen_us = fg_diag_pres_real_us = 0;
         }
