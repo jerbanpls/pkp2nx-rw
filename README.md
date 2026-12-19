@@ -16,6 +16,25 @@ performance data, the download list for every release, a
 [answers to common problems](https://pkp2nx.com/help.html) and
 [tests to repeat](https://pkp2nx.com/testing.html).
 
+## Pokopia game guide
+
+The website also has a free player guide to Pokémon Pokopia, written in our
+own words and checked against several player guides:
+
+- [Overview](https://pkp2nx.com/guide.html): first steps, the story areas in
+  order, Palette Town, ranks, and what opens after the credits.
+- [Skills](https://pkp2nx.com/guide-skills.html): the moves other Pokémon
+  teach your Ditto, who teaches each one, and how to unlock it.
+- [Habitats and Mosslax](https://pkp2nx.com/guide-habitats.html): how
+  habitats work, the hard ones with drawn diagrams, waking Mosslax and its
+  food boosts.
+- [Crafting and power](https://pkp2nx.com/guide-crafting.html): Lumber,
+  Bricks, Paper, Ingots, Glass, Concrete and Tinkagears, electricity and paint.
+- [Food and farming](https://pkp2nx.com/guide-food.html): crops, cooking
+  recipes and which move each dish powers up.
+- [Islands, events and DLC](https://pkp2nx.com/guide-islands.html): Dream and
+  Cloud Islands, every event so far, the expansions and the game versions.
+
 ## Start Here
 
 New to Switch 2-to-Switch 1 setup? Read the complete beginner walkthrough:
