@@ -46,6 +46,40 @@ class PartBytesTests(unittest.TestCase):
         self.assertEqual(eng.card_bytes([]), [0, True])
 
 
+class RomfsWithAddonsTests(unittest.TestCase):
+    """Game data with DLC: the stamp copy_now makes holds tuples, the record
+    saved as JSON holds lists. Reddit report, PKP1.2.1: "Changed since the
+    copy" stayed after every copy."""
+
+    def test_saved_record_with_addons_counts_as_copied(self):
+        with tempfile.TemporaryDirectory() as td:
+            romfs = Path(td, "romfs")
+            romfs.mkdir()
+            (romfs / "a.bin").write_bytes(b"x" * 100)
+            aoc = [["0100000000001001", [("d.bin", [250, 1]), ("e.bin", [50, 2])]]]
+            now = {"title": [2048, 1], "code": None, "ini": "h",
+                   "romfs": [str(romfs), aoc], "pack": None, "movies": None}
+            with mock.patch.object(eng, "profile_dir", lambda folder: td):
+                eng.write_copied("g", now, ("title", "ini", "romfs"))
+                parts = {p["id"]: p for p in eng.copy_state({}, "g", now=now)}
+            self.assertEqual(parts["romfs"]["status"], "copied")
+            self.assertEqual(parts["romfs"]["bytes"], 400)
+            self.assertEqual(parts["title"]["status"], "copied")
+
+    def test_changed_addon_file_still_counts_as_changed(self):
+        with tempfile.TemporaryDirectory() as td:
+            romfs = Path(td, "romfs")
+            romfs.mkdir()
+            aoc = [["0100000000001001", [("d.bin", [250, 1])]]]
+            now = {"title": None, "code": None, "ini": "h",
+                   "romfs": [str(romfs), aoc], "pack": None, "movies": None}
+            with mock.patch.object(eng, "profile_dir", lambda folder: td):
+                eng.write_copied("g", now, ("romfs",))
+                now["romfs"] = [str(romfs), [["0100000000001001", [("d.bin", [251, 3])]]]]
+                parts = {p["id"]: p for p in eng.copy_state({}, "g", now=now)}
+            self.assertEqual(parts["romfs"]["status"], "changed")
+
+
 class RecordTests(unittest.TestCase):
     def test_write_copied_keeps_size_and_old_records_get_one(self):
         with tempfile.TemporaryDirectory() as td:

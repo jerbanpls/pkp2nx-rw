@@ -2630,7 +2630,7 @@ def copy_now(info, folder):
     if have_dump:
         units = sd.aoc_units_for(exefs, folder)
         if units:
-            aoc_stamp = [[aid, [(rel, file_stamp(p)) for p, rel, _o, _s in u]]
+            aoc_stamp = [[aid, [[rel, file_stamp(p)] for p, rel, _o, _s in u]]
                          for aid, _d, u in units]
     now = {
         "title": file_stamp(nsp_path(info)),
@@ -2674,6 +2674,12 @@ def copied_code_stamp(stamp, modules):
             if isinstance(e, list) and e and (e[0] == "version" or e[0] in modules)]
 
 
+def as_saved(stamp):
+    """A stamp as the copy record holds it once saved as JSON (tuples become
+    lists), so one made now compares equal to the one written at the copy."""
+    return None if stamp is None else json.loads(json.dumps(stamp))
+
+
 def copy_state(info, folder, now=None):
     now = now if now is not None else copy_now(info, folder)
     done = read_copied(folder)
@@ -2681,7 +2687,7 @@ def copy_state(info, folder, now=None):
     parts = []
     filled = False  # sizes added to a record made before they were kept
     for pid in COPY_PARTS:
-        cur, old = now.get(pid), done.get(pid)
+        cur, old = as_saved(now.get(pid)), done.get(pid)
         if cur is None:
             if pid == "movies" and isinstance(old, dict):
                 status = "removed"  # copied before, none now: off the card
