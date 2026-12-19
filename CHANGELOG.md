@@ -46,6 +46,8 @@ before.
 - **Save editor with no backups.** When there was no JKSV backup to list, a stray selection frame
   floated in the middle of the screen. The page now has a **Check again** button to list the backups
   again after making one with JKSV, and no stray frame.
+- **Testing guide.** `docs/testing.md` lists short tests anyone can repeat (install, updates, Rescue,
+  time travel, Mods menu, save editor, performance, Link Play, crashes) and what to send with a report.
 - **Updates after PKP2NX Rescue.** After Rescue put the previous version back, the Updates page
   refused to update until the PC cleared it. It now sees the restore, shows "Previous installation
   restored." and can update again.
