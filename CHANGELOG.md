@@ -7,9 +7,16 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## PKP1.2.1 (not released yet)
+## PKP1.2.1
 
 You must own the game and supply your own dump. No game data is included.
+
+**This release needs more testing.** Its fixes were tested on a PC but not yet on a Switch. If a problem
+listed below still happens for you, please report it again on GitHub with your new `last.log` and
+`last-summary.txt` (in the game's `logs` folder) and a short note of what you did. If PKP1.2.1 makes
+something worse, go back to PKP1.2: in the PKP2NX settings app open **System → Updates** and choose
+**Undo last update** (available until you press **Keep this update**), or install PKP1.2 from its
+release page with the desktop app.
 
 ### Fixed
 
@@ -18,6 +25,11 @@ You must own the game and supply your own dump. No game data is included.
   on (GitHub issue #1). Our tabs no longer use the two rows the game keeps for its own options, so every
   switch shows what it is set to. A tab now holds up to 11 rows before it pages; the Time tab shows two
   events a page.
+- **Frame generation (experimental): less stutter.** With frame generation on, each game frame waited
+  about 27 ms for the graphics chip before PKP2NX could add its in-between frame, so the game fell to about
+  26 frames per second and the extra frames came out uneven. The queue that carries that work now holds
+  several frames, so the wait should be gone. Not yet tested on a Switch; frame generation stays off by
+  default.
 
 ### New
 
