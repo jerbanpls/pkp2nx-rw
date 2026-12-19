@@ -79,9 +79,10 @@ report.
 ### T5. Mods menu
 
 - **Steps:** in the Mods tab, turn each switch on and off and leave Settings;
-  check that the feature changes in play. Turn on **Cheats**: its actions show
-  at once. Move left or right on an action: the row shows **Done** or **No
-  change**.
+  check that the feature changes in play. Jump momentum and Camera aim are
+  sliders: the far left is Off. In the **Cheats** tab, turn on **Cheats**: its
+  rows show at once. Move an action to **Use now**: the row shows **Done** or
+  **No change**.
 - **Expect:** every row's text says what moving it does, and it does that.
 - **Send:** the row's name, what its text says, what happened instead.
 

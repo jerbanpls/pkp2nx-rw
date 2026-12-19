@@ -40,15 +40,21 @@ before.
   for a half-hour zone write it there, for example `time_zone = 5.5`). Changing only the time zone does
   not move the game's clock. UTC stays the default.
 - **Clearer Mods menu.** The game's menu rows only react to left and right, so every action row now
-  says **Left / Right** and every description starts with what moving the row does and when it
-  takes effect. Cheat actions show **Done** or **No change** after you use them. Turning on Cheats,
-  Box tabs, Jump momentum or Camera aim shows their extra rows at once (before, only after leaving
-  Settings). Moving a row keeps the cursor where it was instead of jumping back to the top. One row
+  reads **Use now** and every description starts with what moving the row does and when it
+  takes effect. Cheat actions show **Done** or **No change** after you use them. Turning on Cheats
+  or Box tabs shows their extra rows at once (before, only after leaving Settings). Moving a row keeps the cursor where it was instead of jumping back to the top. One row
   in each of the Mods, Items and Time tabs never showed on screen; every row shows now.
-  Turning Cheats (or Box tabs, Jump momentum, Camera aim) on or off keeps the cursor on that switch
+  Turning Cheats (or Box tabs) on or off keeps the cursor on that switch
   (before, a new Page row could push it onto the row above), and the four cheat rows now start with
   "Cheat:" and say what they do. **Add coins** is now a slider: choose None, +100 up to +500,000, or
   Up to the limit, and the coins are added once when you leave Settings (before, a flat 1,000 per move).
+- **Sliders instead of a switch plus a row.** Jump momentum is one slider (Off, 25 % to 100 %) and
+  Camera aim is one slider (Off, the game's own reach, then 1 to 4 extra cells); the separate
+  strength and reach rows are gone. Your `mods.ini` values are kept. The Water Gun area cheat is a
+  slider too (the game's own, then 25 to 100 cells), set when you leave Settings.
+- **Descriptions on the second and third rows.** On the Mods, Cheats and Time tabs, the second and
+  third rows showed the game's own texts about the handy bag and graphics quality. They now show
+  their own descriptions.
 - **Cheats tab.** The cheats and the item editor moved out of the Mods tab into a Cheats tab of their own,
   in place of the Items tab. Turning on Cheats shows the four cheats under it; turning on Item editor
   shows the Item and New count rows under it.

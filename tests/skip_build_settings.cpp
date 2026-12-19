@@ -20,8 +20,9 @@ int g_coin_calls = 0;
 bool add_coins(Ctx*, uint32_t n) { g_coins_added += n; ++g_coin_calls; return n != 0; }
 bool refill_pp(Ctx*) { return false; }
 bool refill_bag(Ctx*, int) { return false; }
-int water_area() { return 0; }
-void set_water_area(int) {}
+int g_water = 0, g_water_sets = 0;
+int water_area() { return g_water; }
+void set_water_area(int a) { g_water = a; ++g_water_sets; }
 }
 
 // A stand-in for the item editor's two rows (the real one reads the game's bag).
@@ -103,11 +104,44 @@ int main(int argc, char** argv) {
     // Mods: settings only; the cheats have their own tab (owner, 2026-12-19).
     tab.open(nullptr);
     assert(find("Cheats") < 0 && find("Cheat: Add coins") < 0);
-    assert(find("Box tab pages") < 0 && find("Jump momentum strength") >= 0);   // Box tabs off, Jump momentum on by default
+    assert(find("Box tab pages") < 0);   // Box tabs off by default
+    {   // owner, 2026-12-19: a switch with one value is one slider, Off first (no "strength" / "reach" rows)
+        assert(find("Jump momentum strength") < 0 && find("Camera aim reach") < 0);
+        const int jump = find("Jump momentum"), aim = find("Camera aim");
+        assert(jump >= 0 && aim >= 0 && tab.shape(jump).choices == 0 && tab.shape(jump).use == Use::Value);
+        auto at = [&](int k, int pos) { char b[32]; return std::string(tab.value_text(k, pos, b, sizeof b)); };
+        assert(tab.shape(jump).hi == 4 && at(jump, 0) == "Off" && at(jump, 1) == "25%" && at(jump, 4) == "100%");
+        assert(tab.shape(aim).hi == 5 && at(aim, 0) == "Off" && at(aim, 1) == "Game's own reach" && at(aim, 2) == "+1 cell" &&
+               at(aim, 5) == "+4 cells");
+        assert(tab.cur[jump] == 4 && tab.def(jump) == 4 && tab.cur[aim] == 1 && tab.def(aim) == 1);   // on, 100 %; on, reach 0
+        assert(std::strstr(tab.desc(jump), "Off") && std::strstr(tab.desc(aim), "extra cells"));
+        tab.cur[jump] = 2;   // 50 %
+        tab.cur[aim] = 0;    // Off: the reach is kept
+        tab.commit(nullptr);
+        tab.accept();
+        assert(settings::get_bool(Key::JumpMomentum) && settings::get_double(Key::JumpMomentumStrength) == 0.5);
+        assert(!settings::get_bool(Key::CameraAim) && settings::get_double(Key::CameraAimReach) == 0);
+        tab.open(nullptr);
+        assert(tab.cur[find("Jump momentum")] == 2 && tab.cur[find("Camera aim")] == 0);
+        tab.cur[find("Jump momentum")] = 0;
+        tab.cur[find("Camera aim")] = 3;   // +2 cells
+        tab.commit(nullptr);
+        tab.accept();
+        assert(!settings::get_bool(Key::JumpMomentum) && settings::get_double(Key::JumpMomentumStrength) == 0.5);
+        assert(settings::get_bool(Key::CameraAim) && settings::get_double(Key::CameraAimReach) == 2);
+        tab.open(nullptr);
+        tab.cur[find("Jump momentum")] = 4;
+        tab.cur[find("Camera aim")] = 1;
+        tab.commit(nullptr);
+        tab.accept();
+        assert(settings::get_bool(Key::JumpMomentum) && settings::get_double(Key::JumpMomentumStrength) == 1.0);
+        assert(settings::get_bool(Key::CameraAim) && settings::get_double(Key::CameraAimReach) == 0);
+        tab.open(nullptr);
+    }
     const int box = find("Box tabs");
     assert(tab.shape(box).use == Use::Rows);
     {   // the cursor stays on the switch, on or off, for every parent switch: pick_keep() (what the screen uses) names its new row
-        for (const char* name : {"Box tabs", "Jump momentum", "Camera aim"})
+        for (const char* name : {"Box tabs"})
             for (int v : {1, 0, 1, 0}) {
                 const int at = find(name);
                 assert(at >= 0);
@@ -136,13 +170,21 @@ int main(int argc, char** argv) {
     const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
     assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider (owner, 2026-12-19)
     assert(value_in(ch, coins) == "None" && value_in(ch, water) == "Game's own");
+    {   // Water Gun area: a slider (owner, 2026-12-19), set when the screen commits
+        assert(ch.shape(water).use == Use::Value && ch.shape(water).choices == 0 && ch.shape(water).hi == 4);
+        char b[32];
+        assert(std::string(ch.value_text(water, 2, b, sizeof b)) == "50 cells" && std::string(ch.value_text(water, 4, b, sizeof b)) == "100 cells");
+        assert(std::strstr(ch.desc(water), "leave Settings"));
+    }
     assert(std::strstr(ch.desc(coins), "how many") && std::strstr(ch.desc(coins), "leave Settings"));
     {   // the slider names each amount; nothing is added until the screen commits
         const int hi = ch.shape(coins).hi;
         auto at = [&](int pos) { char b[32]; return std::string(ch.value_text(coins, pos, b, sizeof b)); };
         assert(at(0) == "None" && at(3) == "+1,000" && at(6) == "+50,000" && at(hi - 1) == "+500,000" && at(hi) == "Up to the limit");
         ch.cur[coins] = 4;   // +5,000
+        ch.cur[water] = 3;   // 75 cells
         ch.store();
+        assert(nxrt::games::pkp::cheats::g_water_sets == 0);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 0 && ch.changed());
     }
     {   // every cheat row has the prefix and a note of its own, and the Cheats note explains them
@@ -154,7 +196,8 @@ int main(int argc, char** argv) {
             }
         assert(cheats == 4);
         const int pp = find_in(ch, "Cheat: Refill PP");
-        assert(ch.shape(pp).use == Use::Press && value_in(ch, pp) == "Left / Right");
+        char b[32];
+        assert(ch.shape(pp).use == Use::Press && value_in(ch, pp) == "Not used" && std::string(ch.value_text(pp, 1, b, sizeof b)) == "Use now");
         ch.press(nullptr, pp, 1);
         assert(value_in(ch, pp) == "No change");                                    // the fake cheat changes nothing
         assert(std::strstr(settings::row(Key::Cheats).note, "at once") && std::strstr(settings::row(Key::Cheats).note, "Add coins"));
@@ -164,6 +207,7 @@ int main(int argc, char** argv) {
         ch.commit(nullptr);
         ch.accept();
         assert(g_coins_added == 5000 && nxrt::games::pkp::cheats::g_coin_calls == 1 && settings::get_bool(Key::Cheats));
+        assert(nxrt::games::pkp::cheats::g_water == 75 && nxrt::games::pkp::cheats::g_water_sets == 1);
         ch.commit(nullptr);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 1);   // committing again adds nothing
         ch.open(nullptr);
