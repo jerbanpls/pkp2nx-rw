@@ -349,6 +349,9 @@ bool complete_items(::Ctx* c, bool on) {
             n, changed, first, changed - first, static_cast<unsigned long long>((ticks() - t0) / 19200));
     if (!changed) return false;
     notices::post("cheats", "Item list complete");
+    return true;
+}
+
 // The move is one the game has: its row of the move table holds a record whose learn message id (the one the game's learn message
 // 0x4ad5a0 needs) is in range. Read from code only (2026-12-20): which ids pass on the owner's game is for the console log to show.
 bool real_move(::Ctx* c, uint32_t id) {
@@ -411,6 +414,8 @@ bool learn_moves(::Ctx* c, bool on) {
     if (!count && !flags_set) return false;
     notices::post("cheats", "All moves learned");
     return true;
+}
+
 // Max friendship (owner, 2026-12-20; how it was found: pkrecomp-switch-mods FRIENDSHIP.md). The game's setter 0x3f8640 needs each
 // creature's live actor, so a creature in no loaded area could not be raised with it: the points are written directly instead, only
 // up to the maximum the game's own tables give that creature (the setter's clamp). Only the own records (save root + kFriendOwn, the
