@@ -14,6 +14,10 @@ name are not part of PKP2NX.
 - **Text speed** (Testing tab): message text appears faster letter by letter: **Game's own** (the default), **Fast**
   (x2), **Faster** (x4) or **Instant**. Only the letter-by-letter reveal changes: each message still waits for your
   press and nothing is skipped. It only changes how this console draws text, so it is fine in Link Play. Game 3.0.0.
+- **Time of day** (Testing tab): pick an hour (Game's own, then every hour from 6:00) and the game's clock moves on to
+  it when you leave Settings and stay on the pause menu (the game saves and reloads, as with the Time tab's travel); if
+  that hour has passed today, it is the next day's. The Time tab shows the result, and its Back to real time undoes it.
+  Single player only.
 
 ### Changed
 

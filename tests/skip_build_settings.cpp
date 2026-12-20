@@ -42,6 +42,12 @@ bool finish_all(Ctx*) { ++g_finish_calls; return g_finish_result; }
 const char* result_text() { return g_finish_text; }
 }
 
+// The Time tab's travel to an hour (pkp_options_time.cpp), as the Testing tab's "Time of day" calls it.
+namespace nxrt::games::pkp::options_detail {
+int g_hour = -1, g_hour_calls = 0;
+bool time_of_day(Ctx*, int hour) { g_hour = hour; ++g_hour_calls; return true; }
+}
+
 namespace nxrt::games::pkp::finish_craft {
 bool g_craft_result = false;
 int g_craft_calls = 0;
@@ -119,11 +125,11 @@ int main(int argc, char** argv) {
     assert(!options_detail::mods_testing_on());
     te.cur[0] = 1;
     te.store();
-    assert(options_detail::pick_keep(te, 0, 1) == 0 && te.count() == 7 && options_detail::mods_testing_on());
+    assert(options_detail::pick_keep(te, 0, 1) == 0 && te.count() == 8 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather",
-                              "Text speed"};
-        for (int k = 0; k < 7; ++k) assert(!std::strcmp(te.label(k), want[k]));
+                              "Text speed", "Time of day"};
+        for (int k = 0; k < 8; ++k) assert(!std::strcmp(te.label(k), want[k]));
     }
     te.commit(nullptr);
     te.accept();
@@ -507,6 +513,52 @@ int main(int argc, char** argv) {
         te.accept();
         assert(settings::get_int(Key::TextSpeed) == 0 && !settings::get_bool(Key::Testing));
     }
+    {   // Time of day (owner, 2026-12-20, PKP1.3-pre2): Game's own, then every hour from 6:00; asked on commit, then Game's own again
+        using options_detail::g_hour;
+        using options_detail::g_hour_calls;
+        te.cur[0] = 1;   // Testing on again (the block above left it off)
+        te.store();
+        options_detail::pick_keep(te, 0, 1);
+        te.commit(nullptr);
+        te.accept();
+        const int hr = find_in(te, "Time of day");
+        char b[32];
+        assert(hr == te.count() - 1);   // the last row
+        assert(te.shape(hr).use == Use::Value && te.shape(hr).lo == 0 && te.shape(hr).hi == 24 && te.def(hr) == 0);
+        assert(value_in(te, hr) == "Game's own");
+        assert(std::string(te.value_text(hr, 1, b, sizeof b)) == "6:00" && std::string(te.value_text(hr, 7, b, sizeof b)) == "12:00");
+        assert(std::string(te.value_text(hr, 18, b, sizeof b)) == "23:00" && std::string(te.value_text(hr, 19, b, sizeof b)) == "0:00");
+        assert(std::string(te.value_text(hr, 24, b, sizeof b)) == "5:00");
+        const std::string d = te.desc(hr);
+        assert(!d.compare(0, 14, "Testing cheat.") && d.size() < 160 && d.find("pause menu") != std::string::npos);
+        assert(d.find("Time tab") != std::string::npos);
+        te.cur[hr] = 10;   // 15:00
+        te.store();
+        assert(g_hour_calls == 0 && te.changed());   // nothing until the screen commits
+        te.commit(nullptr);
+        te.accept();
+        assert(g_hour == 15 && g_hour_calls == 1);
+        assert(te.cur[hr] == 0 && value_in(te, hr) == "Game's own" && !te.changed());   // asked once: back to Game's own
+        te.commit(nullptr);
+        te.accept();
+        assert(g_hour_calls == 1);   // an unchanged slider asks nothing
+        te.open(nullptr);
+        assert(te.cur[find_in(te, "Time of day")] == 0);
+        te.cur[find_in(te, "Time of day")] = 19;   // 0:00, then the screen discarded: nothing asked
+        te.store();
+        te.revert();
+        te.commit(nullptr);
+        te.accept();
+        assert(g_hour_calls == 1);
+        te.cur[find_in(te, "Time of day")] = 3;   // 8:00 picked, but Testing switched off in the same visit: nothing asked
+        te.store();
+        te.cur[0] = 0;
+        te.store();
+        options_detail::pick_keep(te, 0, 0);
+        te.commit(nullptr);
+        te.accept();
+        assert(g_hour_calls == 1 && !settings::get_bool(Key::Testing) && te.count() == 1);
+    }
     // Descriptions (owner, 2026-12-20: not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
     // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
     // screen side (pkp_options.cpp) maps a tab's rows to slots that skip the game's fixed-text ids, the same for every tab.
@@ -541,7 +593,7 @@ int main(int argc, char** argv) {
             cj.revert();
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
-            assert(tj.count() == (pass ? 10 : 8));   // 7 rows, then Item list, Item to add, Add count (or one "why" row)
+            assert(tj.count() == (pass ? 11 : 9));   // 8 rows, then Item list, Item to add, Add count (or one "why" row)
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);
             tj.revert();
