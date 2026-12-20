@@ -7,7 +7,24 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## Unreleased
+## PKP1.3-pre2
+
+A pre-release for public testing. You must own the game and supply your own
+dump. No game data is included. Consoles on PKP1.2 or newer with **Test builds**
+on get it in the Switch settings app (System → Updates); everyone else can stay
+on PKP1.2.3. Seven new rows join the in-game Settings **Testing** tab (off until
+you switch **Testing features** on), and Building time skip now works for every
+building that has started.
+
+**Testers, please:**
+
+- **Always back up your save with JKSV first**, every time, and above all on the
+  save you play every day. Several of these rows change your save for good.
+- **Send your logs** with every test, whether it worked or not:
+  `/switch/pkp2nx/games/pokopia/logs/last.log` (and `prev.log` after a crash).
+  Each Testing row writes what it did there, so the log shows what happened.
+  Report in the [issues](https://github.com/jerbanpls/pkp2nx-rw/issues); "worked,
+  nothing odd" helps too.
 
 ### Added
 
