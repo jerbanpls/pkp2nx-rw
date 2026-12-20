@@ -11,14 +11,22 @@ name are not part of PKP2NX.
 
 You must own the game and supply your own dump. No game data is included.
 
-**Easier setup for new players on Windows.** Pokopia has two movies that are too big for the
-Switch 1, so the desktop app shrinks them once (the **Movie pack** step). That needs a free program
-called ffmpeg, and getting it set up on Windows was the hardest part of the setup. The Windows app
-now brings its own ffmpeg: there is nothing to install and no PATH to set up.
+**Smoother setup and updates.** Two fixes, both found thanks to a player's reports (thank you):
+
+- **The Switch's Updates page works after a desktop install.** On a game installed with the desktop
+  app, **System → Updates → Check for update** stopped with "PC needed. Check the Atmosphere
+  override folder." It now goes ahead (it makes that folder itself).
+- **ffmpeg comes with the Windows app.** Pokopia has two movies that are too big for the Switch 1,
+  so the desktop app shrinks them once (the **Movie pack** step). That needs a free program called
+  ffmpeg, and setting it up on Windows was the hardest part of the setup. The Windows app now brings
+  its own: there is nothing to install and no PATH to set up.
 
 ### Do I need it?
 
 - **New to PKP2NX, or you never made the movie pack:** yes, especially on Windows.
+- **The Switch's Updates page said "PC needed. Check the Atmosphere override folder.":** yes. Install
+  PKP1.2.2 once with the desktop app (**Copy to the console**); later updates then work from the
+  Switch.
 - **Already playing fine, with your movie pack made:** no need to update right now. Your movie pack
   stays as it is, and the game itself did not change. You can update any time later.
 - **Linux and Mac:** nothing changes for the movies. You still install ffmpeg once: the
@@ -46,15 +54,24 @@ now brings its own ffmpeg: there is nothing to install and no PATH to set up.
 - **Windows: Setup still says "ffmpeg with VP9: Not installed":** make sure you opened the new app.
   In **Setup**, the line under **Checkout** should start with **Runtime PKP1.2.2**. If it shows an
   older version, close the app and open the new one again.
-- **On the Switch, System → Updates says "PC needed. Check the Atmosphere override folder.":** this
-  is a known problem when the game was installed with the desktop app, and a fix is coming. Update
-  with the desktop app's **Copy to the console** instead; nothing is wrong with your install.
+- **The Switch's Updates page still says "PC needed":** the rest of its message now says what is
+  missing (game files, the shader pack, or another game version). Do what it says in the desktop
+  app, then check again. Nothing is wrong with your install.
 - **The Switch update fails, or the game misbehaves after it:** in the PKP2NX app open
   **System → Updates → Undo last update** to go back. If the settings app does not start, open
   **PKP2NX Rescue** from the homebrew menu.
 - **Anything else:** please open an issue on GitHub (the **Issues** tab of this project) with your
   `last.log` and `last-summary.txt` (in the game's `logs` folder) and a line on what you did. Every
   report helps, and we read them all.
+
+### Fixed
+
+- **Switch updates after a desktop install: "PC needed. Check the Atmosphere override folder."** A
+  game installed with the desktop app has its runtime in the title and no override folder, and the
+  Updates page required that folder. It now accepts a missing folder and makes it when it installs
+  an update. A game whose files sit beside an update (`updates/<version>`) is accepted too; the
+  game version is still checked.
+- **Clearer "PC needed" messages on the Updates page:** each says what is missing.
 
 ### Improved
 

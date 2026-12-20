@@ -590,11 +590,15 @@ int main(int argc, char **argv) {
             dir + "/exefs" + std::to_string(cut), cut % 2 + 1,
             dir + "/kit" + std::to_string(cut) + "/"};
     fs::create_directories(p.work());
-    fs::create_directories(p.exefs);
+    bool absent = cut == 7;
+    // A desktop install has no override folder: the install makes it.
+    if (!absent)
+      fs::create_directories(p.exefs);
+    else
+      fs::remove_all(p.exefs);
     string runtime = p.exefs + "/main", app = p.root + "/PKP2NX.nro",
            alt = p.root + "/Ounce2NX.nro";
     string old(128, 'a');
-    bool absent = cut == 7;
     if (!absent)
       put(runtime, old);
     put(app, "current");

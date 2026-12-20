@@ -878,6 +878,25 @@ static void restore(const Paths &p, const Targets &f, Record &tx,
   save(p, tx, explicitUndo ? "undone" : "failed");
 }
 
+// The runtime's override folder (atmosphere/contents/<title>/exefs) and its
+// parents: a game installed by the desktop app has none yet, its runtime is
+// in the title. The new runtime goes there and takes the title's place.
+static void makeFolders(const string &dir) {
+  auto start = dir.find(":/");
+  size_t pos = start == string::npos ? 0 : start + 1; // the root's '/'
+  for (;;) {
+    pos = dir.find('/', pos + 1);
+    auto part = pos == string::npos ? dir : dir.substr(0, pos);
+    struct stat st{};
+    if (stat(part.c_str(), &st))
+      require(errno == ENOENT && !mkdir(part.c_str(), 0777), storage);
+    else
+      require(S_ISDIR(st.st_mode), conflict);
+    if (pos == string::npos)
+      return;
+  }
+}
+
 static void apply(const Paths &p, bool undo, const Release *offer) {
   require(p.active == 1 || p.active == 2, conflict);
   idle();
@@ -900,6 +919,7 @@ static void apply(const Paths &p, bool undo, const Release *offer) {
   for (int i = 0; i < 3; i++)
     require(fingerprint(f.part[i]) == tx.fresh[i], conflict);
   space(0);
+  makeFolders(p.exefs);
   // A one-use, PC-provisioned permit survives loss of both journals. Missing
   // or consumed permits never mean a new card, even after offline Rescue.
   // A console-provisioned card has its kit for that (cycleOpen).

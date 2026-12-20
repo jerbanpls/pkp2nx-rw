@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cstring>
 #include <switch.h>
+#include <cerrno>
 #include <sys/stat.h>
 #include <thread>
 
@@ -178,8 +179,10 @@ void preflight(const Paths &p) {
   idle();
   struct stat st{};
   auto base = p.exefs.substr(0, p.exefs.rfind('/'));
-  require(hosversionIsAtmosphere() && !stat(p.exefs.c_str(), &st) &&
-              S_ISDIR(st.st_mode),
+  require(hosversionIsAtmosphere(), "PC needed. Atmosphere was not detected.");
+  // A game installed by the desktop app has no override folder yet: its
+  // runtime is in the title. The install makes the folder (update.cpp, apply).
+  require(stat(p.exefs.c_str(), &st) ? errno == ENOENT : S_ISDIR(st.st_mode),
           "PC needed. Check the Atmosphere override folder.");
   for (auto path :
        {base + "/exefs.nsp", p.exefs + "/main.npdm", p.exefs + "/main.stub"}) {
@@ -191,11 +194,18 @@ void preflight(const Paths &p) {
   O2nDump d{};
   char errorText[128];
   require(o2n_game_info_load(info.get(), (g + "/game.ini").c_str()) &&
-              info->title_id == strtoull(updateTitle, nullptr, 16) &&
-              !o2n_dump_discover(g.c_str(), &d, errorText, sizeof(errorText)) &&
-              !d.exefs_version && !d.romfs_version && d.romfs[0] &&
-              first(g + "/shaders.pack", 0, 8) == "O2NSHPK1",
-          "PC needed. Check the game and shader pack.");
+              info->title_id == strtoull(updateTitle, nullptr, 16),
+          "PC needed. Copy the game to the console again with the desktop app.");
+  // The game's files may be a merged dump or a base with an update beside it
+  // (games/pokopia/updates/<version>): the module ID below says which game
+  // version it is, whichever layout holds it.
+  require(!o2n_dump_discover(g.c_str(), &d, errorText, sizeof(errorText)) &&
+              d.romfs[0],
+          "PC needed. Game files are missing: copy the game to the console "
+          "again with the desktop app.");
+  require(first(g + "/shaders.pack", 0, 8) == "O2NSHPK1",
+          "PC needed. The shader pack is missing: build it and copy it with "
+          "the desktop app.");
   string mod = first(string(d.exefs) + "/main", 64, 16), id;
   for (unsigned char c : mod) {
     id += "0123456789abcdef"[c >> 4];
