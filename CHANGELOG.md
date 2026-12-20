@@ -11,6 +11,15 @@ name are not part of PKP2NX.
 
 ### Added
 
+- **Save editor: moves, wheels and boosts.** A new screen (Moves and reactions, then **Wheels, Dive and
+  food boosts**) sets the order of the move wheel and the reaction wheel, unlocks Dive, Liquid absorption
+  and the food boosts, and learns one move at a time. A move or reaction already on a wheel swaps places.
+  Wheel changes show as their own lines in the change list. Move names come from your game files.
+  Game 3.0.0 saves; not yet tested on a console.
+- **Save editor: single catalogue entries.** Each catalogue list (Pokedex, Habitats, Recipes, Cooking) has
+  a **choose single entries** screen that unlocks one entry at a time by name (Pokedex and Habitats can
+  also mark one as seen or found only), with **Take back last unlock**. PokoHex has no way to lock one
+  entry again, so there is none here. Not yet tested on a console.
 - **Building time skip** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
   every building under construction with a builder at work is finished at once, with the game's own
   finishing steps. The row then shows **Done** or **No change**. Still experimental, but not prone to

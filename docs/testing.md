@@ -91,7 +91,9 @@ report.
 - **Setup:** Settings app → **Save editor**.
 - **Steps:** with no JKSV backup, open it: a "No backups found" card with
   **Check again**, nothing floating on the screen. Make a backup with JKSV,
-  press Check again, open it, change one thing, save.
+  press Check again, open it, change one thing, save. Also try **Wheels, Dive
+  and food boosts** (swap two wheel slots, unlock Dive) and a list's
+  **choose single entries** (unlock one entry, then Take back last unlock).
 - **Expect:** a new backup appears next to the old one; your game save and the
   chosen backup are not changed. Restore the new one with JKSV to use it.
 - **Send:** a photo of any odd screen or error, and the logs.

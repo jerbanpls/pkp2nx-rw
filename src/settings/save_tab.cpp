@@ -139,6 +139,8 @@ class EditorPage : public Page
     brls::Label* pendingText = nullptr;
     std::string namesProblem;
     bool parking = false;
+    int listPage = 0;
+    bool partialMode = false;
 
     // Issue #1 (2026-12-18): with nothing to select (Preparing, no backups) borealis left the focus on a view this
     // page does not own, and its frame showed up floating in the middle of the screen. The page itself takes the
@@ -540,6 +542,14 @@ class EditorPage : public Page
                 return true;
             });
             ab->addView(rc);
+            auto* more = new brls::DetailCell();
+            more->setText("Wheels, Dive and food boosts");
+            more->setDetailText("open");
+            more->registerClickAction([this](brls::View*) {
+                later([this] { showAbilityExtras(); });
+                return true;
+            });
+            ab->addView(more);
         } else {
             ab->addView(note(std::string("Moves and reactions: ") + kNotConfirmed));
         }
@@ -569,6 +579,16 @@ class EditorPage : public Page
                     return true;
                 });
                 cat->addView(cell);
+                auto* pick = new brls::DetailCell();
+                pick->setText(name_of(t) + ": choose single entries");
+                pick->setDetailText("open");
+                pick->registerClickAction([this, t](brls::View*) {
+                    listPage = 0;
+                    partialMode = false;
+                    later([this, t] { showCatalogueList(t); });
+                    return true;
+                });
+                cat->addView(pick);
             }
         } else if (!st->names.loaded()) {
             cat->addView(note("The catalogue needs the names from your game files.", 15));
@@ -600,6 +620,267 @@ class EditorPage : public Page
         buttons->addView(drop);
         ch->addView(buttons);
         content->addView(ch);
+        refreshPending();
+        focusFirst();
+    }
+
+  private:
+    static std::string name_of(o2n::save::CatalogueType t) { return o2n::save::EditSession::catalogue_name(t); }
+
+    // A rebuild never runs inside the tapped row's own click: it waits for the next frame.
+    void later(std::function<void()> fn)
+    {
+        auto state = st;
+        int page = st->page;
+        brls::sync([state, page, fn] {
+            if (*state->alive && state->page == page) {
+                fn();
+            }
+        });
+    }
+
+    void backRow()
+    {
+        auto* b = row();
+        auto* back = button("Back", ButtonKind::Plain, [this] { later([this] { showEditors(); }); });
+        back->setWidth(200);
+        b->addView(back);
+        content->addView(b);
+    }
+
+    // Wheel slot: a list of "empty" and the choices; picking one swaps or fills the slot.
+    void wheelRow(brls::Box* box, bool reactions, int slot)
+    {
+        auto& s = *st->session;
+        std::vector<int> ids = { 0 };
+        std::vector<std::string> labels = { "empty" };
+        if (reactions) {
+            for (int i = 1; i < s.common().layout().reactions; i++) {
+                if (s.common().reaction_public(i) && s.common().reaction_learned(i)) {
+                    ids.push_back(i);
+                    labels.push_back(st->names.reaction(i));
+                }
+            }
+        } else {
+            for (int i = 1; i < o2n::save::kSkillCount; i++) {
+                if (o2n::save::CommonSave::skill_on_wheel(i) && s.common().skill_bit(i)) {
+                    ids.push_back(i);
+                    labels.push_back(st->names.skill(i));
+                }
+            }
+        }
+        int cur = reactions ? s.reaction_wheel(slot) : s.skill_wheel(slot);
+        int sel = 0;
+        for (size_t k = 0; k < ids.size(); k++) {
+            if (ids[k] == cur) {
+                sel = int(k);
+            }
+        }
+        auto* cell = new brls::SelectorCell();
+        cell->init((reactions ? "Reaction slot " : "Move slot ") + std::to_string(slot + 1), labels, sel,
+                   [this, ids, reactions, slot](int c) {
+                       if (c < 0 || c >= int(ids.size())) {
+                           return;
+                       }
+                       edit([&](o2n::save::EditSession& e) {
+                           if (reactions) {
+                               e.set_reaction_wheel(slot, ids[size_t(c)]);
+                           } else {
+                               e.set_skill_wheel(slot, ids[size_t(c)]);
+                           }
+                       });
+                       later([this] { showAbilityExtras(); }); // a swap changes another slot too
+                   });
+        box->addView(cell);
+    }
+
+    void unlockRow(brls::Box* box, const std::string& title, bool done, const std::string& hint,
+                   std::function<void(o2n::save::EditSession&)> act)
+    {
+        auto* cell = new brls::DetailCell();
+        cell->setText(title);
+        cell->setDetailText(done ? "unlocked" : hint);
+        cell->registerClickAction([this, title, done, act](brls::View*) {
+            if (done) {
+                return true;
+            }
+            confirm("Unlock " + title + " in this copy?", "Unlock", [this, act] {
+                edit(act);
+                later([this] { showAbilityExtras(); });
+            });
+            return true;
+        });
+        box->addView(cell);
+    }
+
+  public:
+    void showAbilityExtras()
+    {
+        auto& s = *st->session;
+        reset("Moves, wheels and boosts");
+        backRow();
+        auto* mv = card();
+        mv->addView(note("Learn one move. Surf and Glide also get the permission the game checks. A newly "
+                         "learned move takes the first empty wheel slot.", 15));
+        for (int i = 1; i < o2n::save::kSkillCount; i++) {
+            if (!o2n::save::CommonSave::skill_public(i)) {
+                continue;
+            }
+            auto* cell = new brls::DetailCell();
+            cell->setText(st->names.skill(i));
+            cell->setDetailText(s.common().skill_learned(i) ? "learned" : "not learned");
+            cell->registerClickAction([this, i](brls::View*) {
+                if (st->session->common().skill_learned(i)) {
+                    return true;
+                }
+                edit([i](o2n::save::EditSession& e) { e.learn_skill(i); });
+                later([this] { showAbilityExtras(); });
+                return true;
+            });
+            mv->addView(cell);
+        }
+        content->addView(section("Moves"));
+        content->addView(mv);
+
+        content->addView(section("Move wheel"));
+        auto* mw = card();
+        mw->addView(note("Pick which learned move sits in each slot. Choosing a move that is already on "
+                         "the wheel swaps the two slots.", 15));
+        for (int i = 0; i < o2n::save::EditSession::kSkillWheelSlots; i++) {
+            wheelRow(mw, false, i);
+        }
+        content->addView(mw);
+
+        content->addView(section("Reaction wheel"));
+        auto* rw = card();
+        rw->addView(note("Learn reactions first (Reactions: learn all), then place them here.", 15));
+        for (int i = 0; i < o2n::save::EditSession::kReactionWheelSlots; i++) {
+            wheelRow(rw, true, i);
+        }
+        content->addView(rw);
+
+        content->addView(section("Dive, absorption and food boosts"));
+        auto* ub = card();
+        ub->addView(note("Each one needs its move to be learned first. A locked row that cannot be "
+                         "unlocked yet says so.", 15));
+        const auto& c = s.common();
+        unlockRow(ub, "Dive", s.dive_unlocked(),
+                  c.skill_learned(10) ? "locked" : "needs " + st->names.skill(10),
+                  [](o2n::save::EditSession& e) { e.unlock_dive(); });
+        unlockRow(ub, "Liquid absorption", s.liquid_absorption_unlocked(),
+                  c.skill_bit(3) ? "locked" : "needs " + st->names.skill(3),
+                  [](o2n::save::EditSession& e) { e.unlock_liquid_absorption(); });
+        for (int i = 1; i < o2n::save::kSkillCount; i++) {
+            if (!o2n::save::CommonSave::has_food_boost(i)) {
+                continue;
+            }
+            bool can = s.can_unlock_food_boost(i);
+            unlockRow(ub, "Food boost: " + st->names.skill(i), s.food_boost_unlocked(i),
+                      can ? "locked" : (c.skill_learned(i) ? "needs Dive" : "needs the move"),
+                      [i](o2n::save::EditSession& e) { e.unlock_food_boost(i); });
+        }
+        content->addView(ub);
+        content->addView(section("Changes"));
+        auto* ch = card();
+        pendingText = note("", 16);
+        ch->addView(pendingText);
+        content->addView(ch);
+        backRow();
+        refreshPending();
+        focusFirst();
+    }
+
+    void showCatalogueList(o2n::save::CatalogueType t)
+    {
+        using o2n::save::CatalogueType;
+        auto& s = *st->session;
+        reset(name_of(t) + ": single entries");
+        backRow();
+        auto ids = s.catalogue_entries(t);
+        const int per = 40;
+        int pages = std::max(1, int((ids.size() + per - 1) / per));
+        listPage = std::min(std::max(listPage, 0), pages - 1);
+        auto* info = card();
+        info->addView(note("Select an entry to unlock it. Names come from your game files. There is no way "
+                           "to lock one entry again; \"Take back last unlock\" undoes the latest unlock, "
+                           "one step at a time, and Discard (on the main screen) drops all changes.", 15));
+        bool canPartial = t == CatalogueType::Pokedex || t == CatalogueType::Habitats;
+        if (canPartial) {
+            auto* mode = new brls::DetailCell();
+            mode->setText("Next tap");
+            mode->setDetailText(partialMode ? (t == CatalogueType::Pokedex ? "marks it seen" : "marks it found")
+                                            : "unlocks it fully");
+            mode->registerClickAction([this, t](brls::View*) {
+                partialMode = !partialMode;
+                later([this, t] { showCatalogueList(t); });
+                return true;
+            });
+            info->addView(mode);
+        }
+        auto* undo = new brls::DetailCell();
+        undo->setText("Take back last unlock");
+        undo->setDetailText(s.can_undo_unlock() ? "available" : "nothing to take back");
+        undo->registerClickAction([this, t](brls::View*) {
+            if (!st->session->can_undo_unlock()) {
+                return true;
+            }
+            edit([](o2n::save::EditSession& e) { e.undo_unlock(); });
+            later([this, t] { showCatalogueList(t); });
+            return true;
+        });
+        info->addView(undo);
+        content->addView(info);
+
+        auto* list = card();
+        size_t from = size_t(listPage) * per, to = std::min(ids.size(), from + per);
+        for (size_t k = from; k < to; k++) {
+            int id = ids[k];
+            auto* cell = new brls::DetailCell();
+            cell->setText(s.entry_name(t, id));
+            cell->setDetailText(s.entry_state(t, id));
+            cell->registerClickAction([this, t, id, cell](brls::View*) {
+                bool part = partialMode && (t == CatalogueType::Pokedex || t == CatalogueType::Habitats);
+                if (!st->session->can_unlock_entry(t, id, part)) {
+                    toast("Already at this step.");
+                    return true;
+                }
+                edit([&](o2n::save::EditSession& e) { e.unlock_entry(t, id, part); });
+                cell->setDetailText(st->session->entry_state(t, id));
+                return true;
+            });
+            list->addView(cell);
+        }
+        if (ids.empty()) {
+            list->addView(note("No entries are listed for this save.", 15));
+        }
+        content->addView(list);
+        auto* nav = row();
+        nav->addView(text("Page " + std::to_string(listPage + 1) + " of " + std::to_string(pages), 18));
+        if (listPage > 0) {
+            auto* prev = button("Previous", ButtonKind::Plain, [this, t] {
+                listPage--;
+                later([this, t] { showCatalogueList(t); });
+            });
+            prev->setWidth(200);
+            prev->setMarginLeft(16);
+            nav->addView(prev);
+        }
+        if (listPage + 1 < pages) {
+            auto* next = button("Next", ButtonKind::Plain, [this, t] {
+                listPage++;
+                later([this, t] { showCatalogueList(t); });
+            });
+            next->setWidth(200);
+            next->setMarginLeft(16);
+            nav->addView(next);
+        }
+        content->addView(nav);
+        content->addView(section("Changes"));
+        auto* ch = card();
+        pendingText = note("", 16);
+        ch->addView(pendingText);
+        content->addView(ch);
+        backRow();
         refreshPending();
         focusFirst();
     }

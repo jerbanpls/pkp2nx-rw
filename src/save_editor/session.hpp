@@ -96,6 +96,32 @@ class EditSession
     void learn_skill(int skill);
     std::string reactions_text() const; // "28 of 100 learned"
     void learn_all_reactions();
+    // The wheels (8 move slots, 24 reaction slots; 0 / empty is allowed). A move or reaction already
+    // on the wheel swaps places. One pending line per wheel.
+    static constexpr int kSkillWheelSlots = 8, kReactionWheelSlots = 24;
+    uint8_t skill_wheel(int slot) const;
+    uint8_t reaction_wheel(int slot) const;
+    void set_skill_wheel(int slot, int skill);
+    void set_reaction_wheel(int slot, int reaction);
+    std::string wheel_name(bool reactions, int id) const; // "empty" for 0
+    // Dive, Liquid absorption and the food boosts (each needs its move first; the library says which).
+    bool dive_unlocked() const;
+    bool liquid_absorption_unlocked() const;
+    bool food_boost_unlocked(int skill) const;
+    bool can_unlock_food_boost(int skill) const;
+    void unlock_dive();
+    void unlock_liquid_absorption();
+    void unlock_food_boost(int skill);
+    // One catalogue entry (ids are the game's; names come from the tables). `partial` marks it seen /
+    // found only (Pokedex and Habitats). PokoHex has no way back for one entry: undo_unlock() takes
+    // back the latest unlock (one entry or "unlock all"), one step at a time; Discard takes back all.
+    std::vector<int> catalogue_entries(CatalogueType t) const; // the ids the game lists
+    std::string entry_name(CatalogueType t, int id) const;
+    std::string entry_state(CatalogueType t, int id) const; // "not yet", "seen", "registered", ...
+    bool can_unlock_entry(CatalogueType t, int id, bool partial = false) const;
+    void unlock_entry(CatalogueType t, int id, bool partial = false);
+    bool can_undo_unlock() const { return !unlocks_.empty(); }
+    void undo_unlock();
     // Villagers: the indexes that hold one; friendship 0..max(170, current); the name talk.
     std::vector<int> villagers() const;
     static constexpr int kFriendshipMax = 170;
@@ -117,6 +143,12 @@ class EditSession
               const std::string& after);
     std::string item_text(uint16_t id, int count) const;
     std::string catalogue_text(CatalogueType t) const;
+    std::string wheel_text(bool reactions) const;
+    void note_wheels(const std::string& skills_before, const std::string& reactions_before);
+    struct UnlockStep {
+        CatalogueType type;
+        int id; // 0: unlock all
+    };
     void need_group(const char* group) const;
 
     std::string source_;
@@ -126,6 +158,7 @@ class EditSession
     std::unique_ptr<CommonSave> common_;
     std::vector<LayoutCheck> checks_;
     std::vector<PendingChange> pending_;
+    std::vector<UnlockStep> unlocks_;
     std::vector<std::string> first_; // the value before the first edit, per pending key
 };
 }
