@@ -1,4 +1,4 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -35,6 +35,20 @@ PKP2NX अकेला Switch 1 फ़ोर्क है जिसमें इ
 | [परफ़ॉर्मेंस](https://pkp2nx.com/performance) | हर मापा गया रन, चार्ट और इस्तेमाल की गई सेटिंग्स के साथ |
 | [टेस्टिंग](https://pkp2nx.com/testing) | अपने कंसोल पर दोहराने वाले टेस्ट, और उन्हें रिपोर्ट करने का तरीक़ा |
 
+
+<a id="whats-new-in-pkp131"></a>
+## PKP1.3.1 में नया क्या है
+
+PKP1.3.1 Switch पर (PKP2NX ऐप, **System → Updates**) या डेस्कटॉप ऐप से इंस्टॉल होता है,
+कुछ भी फिर से बिल्ड करने की ज़रूरत नहीं। अभी भी PKP1.2.3 या उससे पुराने पर हैं? पहले
+डेस्कटॉप ऐप से एक बार [PKP1.3 के स्टेप](#updating-to-pkp13) करें, ताकि आपका सेव बढ़ सके।
+
+- **दो Switch कंसोल के बीच Link Play जुड़ता है।** पहले हर लॉग में
+  "local wireless: installed ID mismatch" लिखा आता था और कंसोल एक-दूसरे को नहीं ढूँढ पाते थे। दो कंसोल पर टेस्ट किया गया: एक ने दूसरे के आइलैंड पर विज़िट किया।
+- **Building time skip** अब उन बिल्डिंग पर भी काम करता है जिन्हें एक दिन या उससे ज़्यादा लगता है, जैसे Gray Hut
+  ([#4](../../issues/4))। एक छोटी बिल्डिंग पर टेस्ट किया गया; अगर पूरे दिन वाली बिल्डिंग पूरी न हो, तो अपना लॉग भेजें।
+
+पूरी सूची (अंग्रेज़ी में): [CHANGELOG.md](CHANGELOG.md#pkp131)।
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3 पर अपडेट करना

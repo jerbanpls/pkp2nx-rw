@@ -1,4 +1,4 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -33,6 +33,20 @@ PKP2NX 使用你自己的游戏 dump，让 **Pokémon Pokopia** 在 Switch 1 上
 | [性能](https://pkp2nx.com/performance) | 每次测量结果，附图表和所用设置 |
 | [测试](https://pkp2nx.com/testing) | 可在你的主机上重复的测试，以及如何报告 |
 
+
+<a id="whats-new-in-pkp131"></a>
+## PKP1.3.1 新内容
+
+PKP1.3.1 可以在 Switch 上安装（PKP2NX 应用，**System → Updates**），也可以用桌面应用安装，
+不需要重新构建任何东西。还在用 PKP1.2.3 或更早的版本？请先用桌面应用做一次
+[PKP1.3 的步骤](#updating-to-pkp13)，这样你的存档才能变大。
+
+- **两台 Switch 主机之间的 Link Play 可以连上了**。以前每份日志都写着
+  "local wireless: installed ID mismatch"，主机之间互相找不到。已在两台主机上测试：一台拜访了另一台的岛。
+- **Building time skip** 现在也能用于需要一天或更久的建筑，例如 Gray Hut
+  （[#4](../../issues/4)）。已用一座短时间的建筑测试；如果需要一整天的建筑没有完成，请发送你的日志。
+
+完整列表（英文）：[CHANGELOG.md](CHANGELOG.md#pkp131)。
 
 <a id="updating-to-pkp13"></a>
 ## 更新到 PKP1.3

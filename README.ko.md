@@ -1,4 +1,4 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -35,6 +35,20 @@ PKP2NX가 잘 작동한다면 **이 프로젝트에 스타를 눌러 주세요**
 | [성능](https://pkp2nx.com/performance) | 모든 측정 결과, 그래프와 사용한 설정 포함 |
 | [테스트](https://pkp2nx.com/testing) | 본체에서 반복할 수 있는 테스트와 신고 방법 |
 
+
+<a id="whats-new-in-pkp131"></a>
+## PKP1.3.1의 새로운 점
+
+PKP1.3.1은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱 앱으로 설치되며,
+다시 빌드할 것이 없습니다. 아직 PKP1.2.3 이하를 쓰고 있다면, 세이브가 커질 수 있도록
+먼저 데스크톱 앱으로 [PKP1.3 단계](#updating-to-pkp13)를 한 번 진행하세요.
+
+- **두 Switch 본체 사이의 Link Play가 연결됩니다**. 이전에는 모든 로그에
+  "local wireless: installed ID mismatch"가 나오고 본체끼리 서로를 찾지 못했습니다. 두 대의 본체에서 테스트했습니다: 한 대가 다른 한 대의 섬을 방문했습니다.
+- **Building time skip**이 이제 Gray Hut처럼 하루 이상 걸리는 건물에도 작동합니다
+  ([#4](../../issues/4)). 짧은 건물로 테스트했습니다. 하루가 꼬박 걸리는 건물이 완성되지 않으면 로그를 보내 주세요.
+
+전체 목록(영어): [CHANGELOG.md](CHANGELOG.md#pkp131).
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3으로 업데이트
