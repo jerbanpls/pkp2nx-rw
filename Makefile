@@ -42,9 +42,10 @@ CAVE_SRC := $(wildcard games/*/asm/*.s games/*/versions/*/asm/*.s)
 check-cave:
 	python3 -I scripts/o2n_cave.py --check $(CAVE_SRC) && echo "check-cave: $(words $(CAVE_SRC)) source(s) match"
 
-# No private data, local paths or game files in the tree.
+# No private data, local paths or game files in the tree; README translations made from the current English text.
 check-public:
 	./scripts/check-public-tree.sh
+	python3 -I scripts/check-readme-translations.py
 
 clean:
 	$(MAKE) -C app FRONT=game clean

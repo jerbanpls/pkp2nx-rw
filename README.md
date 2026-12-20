@@ -1,5 +1,7 @@
 # PKP2NX (`pkp2nx-rw`)
 
+**Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
+
 PKP2NX runs **Pokémon Pokopia** natively on a Switch 1, from your own game
 dump. It is a fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX) made
 for Pokopia only (3.0.0 and 2.0.1a), and adds Switch 1 Link Play
