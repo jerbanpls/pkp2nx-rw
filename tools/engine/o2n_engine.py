@@ -341,10 +341,12 @@ NO_ICON = ("No icon chosen: the home screen shows a grey \"?\" for this title. "
            "Choose an icon before building it.")
 
 
-def icon_line(icon):
+def icon_line(icon, dump=""):
     """The title step's icon line: the chosen picture, or a warning that the
     title will have none (PKP2NX brings no cover art)."""
-    return "\nIcon: " + icon if icon else "\n" + NO_ICON
+    if icon:
+        return "\nIcon: " + icon
+    return "\nIcon: your dump's own (" + dump + ")" if dump else "\n" + NO_ICON
 
 
 def which_any(*names):
@@ -765,6 +767,9 @@ def game_info(folder):
         "several_versions": bool(several),
         # The dump folder the chosen exefs is in ("" for an exefs elsewhere).
         "dump_root": dump_root(local["exefs"]),
+        # The game's own icon next to the dump (a NUP's, unpacked), used when
+        # no icon is chosen.
+        "dump_icon": dump_icon(local["exefs"]),
     }
 
 
@@ -901,6 +906,23 @@ def dump_wrong(info, exefs=None, version=None):
 # A dump folder holds base/exefs (the game as sold) and updates/<version>/exefs,
 # each with its romfs beside it. The game's dump is the exefs of the version
 # the profile is made for.
+
+DUMP_ICONS = ("icon.jpg", "icon.png")
+
+
+def dump_icon(exefs):
+    """The game's own icon beside the dump: icon.jpg or icon.png in the dump
+    folder (unpacking a NUP writes it there), else in the exefs folder's
+    parent. "" when there is none."""
+    if not exefs:
+        return ""
+    e = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
+    for d in (dump_root(exefs), os.path.dirname(e)):
+        for name in DUMP_ICONS if d else ():
+            if os.path.isfile(os.path.join(d, name)):
+                return os.path.join(d, name)
+    return ""
+
 
 def dump_root(exefs):
     """The dump folder an exefs is in (<root>/base/exefs or
@@ -1109,12 +1131,15 @@ def cmd_state(args):
         else:
             stale = os.path.getmtime(nso) > os.path.getmtime(nsp)
     icon = info["local"].get("icon", "")
+    # What a build takes: the chosen icon, else the dump's own when the home
+    # screen takes it as it is (pack-game.py's rule).
+    built_icon = icon or pack_game.dump_icon(info["local"].get("exefs")) or ""
     icon_stale = ""
     if built and not stale:
         if record is not None:
-            if record.get("icon") != pack_game.icon_stamp(icon):
+            if record.get("icon") != pack_game.icon_stamp(built_icon):
                 icon_stale = "The icon changed since the last build: build it again."
-        elif icon:
+        elif built_icon:
             icon_stale = ("Built before the icon was recorded, so it may lack it: "
                           "build it again.")
     step("nsp", "Build the game's title (NSP)", built and not stale and not icon_stale,
@@ -1122,7 +1147,7 @@ def cmd_state(args):
           "The runtime changed since the last build: build it again." if stale else
           icon_stale if icon_stale else
           "Not built yet.") +
-         icon_line(icon),
+         icon_line(icon, info.get("dump_icon", "")),
          needs=("keys", "runtime", "hacbrewpack", "switch_tools"))
     if info["loads_modules"]:
         have = bool(info["local"].get("exefs")) and have_modules(info)

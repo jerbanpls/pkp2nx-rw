@@ -11,6 +11,11 @@ name are not part of PKP2NX.
 
 ### Fixed
 
+- **The game's own icon is used by itself.** When no icon is chosen, the title now takes the
+  game's own icon from your dump: unpacking a NUP saves it next to the dump as `icon.jpg` (or
+  `icon.png`), and an `icon.jpg` you already keep beside your dump counts too. No more grey "?"
+  for a title built without choosing a picture. A picture you chose yourself always wins.
+
 - **Copy what changed no longer takes the movie pack off the console when its file is gone from the PC**
   (for example after deleting the work folder). The console keeps its copy, and the Copy step says
   "Not on this PC: the console keeps its copy". Only a movie pack you stop using comes off.

@@ -540,6 +540,23 @@ def free_room(path):
     return shutil.disk_usage(p).free
 
 
+def save_icon(out, k):
+    """The game's own icon (the package's icon record, JPEG or PNG) next to
+    the dump as icon.jpg or icon.png, where the desktop app looks for it
+    when no icon is chosen. One there already stays. Its path, or None."""
+    data = k.meta().get(T_ICON) if k is not None and k.kind in (BASE, UPDATE) else None
+    if not is_image(data):
+        return None
+    for name in ("icon.jpg", "icon.png"):
+        if os.path.isfile(os.path.join(out, name)):
+            return os.path.join(out, name)
+    path = os.path.join(out, "icon.png" if data[:4] == b"\x89PNG" else "icon.jpg")
+    with open(path + PART, "wb") as f:
+        f.write(data)
+    os.replace(path + PART, path)
+    return path
+
+
 def extract(nup, out, version=None, title_id=None, only=None):
     ident = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
     marker = load_marker(out)
@@ -655,12 +672,13 @@ def extract(nup, out, version=None, title_id=None, only=None):
             extracted_addons.append("%016x" % tk.title_id)
     marker["done"].sort()
     save_marker(out, marker)
+    icon = save_icon(out, k if only != "aoc" else None)
     total_files = sum(len(tf) for _tk, tf, _td, _tr in targets)
     say("progress %d %d" % (total, total))
     say("wrote %d of %d files, %s in all" % (written, total_files, gib(total)))
     return {"folder": folder, "exefs": os.path.join(folder, "exefs"), "kind": KINDS[k.kind],
             "version": k.version, "files": total_files, "written": written, "bytes": total,
-            "addons": extracted_addons}
+            "addons": extracted_addons, "icon": icon}
 
 
 def info(nup):

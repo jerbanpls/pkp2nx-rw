@@ -8,6 +8,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -2291,6 +2292,15 @@ class GamesTab : public brls::Box
                 }
             } else if (s.id == "nsp") {
                 std::string icon = local["icon"].str();
+                // No icon chosen but the dump has its own (a NUP's, unpacked
+                // beside it): taken once, as if chosen, so the title gets it.
+                // A choice of the player's own is never replaced.
+                static std::set<std::string> tookDumpIcon;
+                std::string dumpIcon = st["game"]["dump_icon"].str();
+                if (icon.empty() && !dumpIcon.empty() && !busy &&
+                    tookDumpIcon.insert(open).second) {
+                    brls::sync([folder = open, dumpIcon] { pickedIcon(folder, dumpIcon); });
+                }
                 // Building PKP2NX itself rewrites the runtime the title holds.
                 bool building = task("build-app").running;
                 enable(s.buttons[0], !busy && !blocked && !rebuildBlocked && !building); // no dump needed

@@ -353,6 +353,32 @@ def sha256_of(path):
         return "unreadable"
 
 
+def dump_icon(exefs):
+    """The game's own icon beside the dump, for a title with no icon chosen:
+    icon.jpg in the dump folder (<root>/base/exefs, <root>/updates/<n>/exefs)
+    or in the exefs folder's parent, when the home screen takes it as it is
+    (icon_problem). A PNG or a larger picture needs the desktop app, which
+    converts it. None when there is none."""
+    if not exefs:
+        return None
+    e = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
+    up = os.path.dirname(e)
+    dirs = [up]
+    if os.path.basename(up) == "base":
+        dirs.insert(0, os.path.dirname(up))
+    elif os.path.basename(up).isdigit() and os.path.basename(os.path.dirname(up)) == "updates":
+        dirs.insert(0, os.path.dirname(os.path.dirname(up)))
+    for d in dirs:
+        path = os.path.join(d, "icon.jpg")
+        try:
+            with open(path, "rb") as f:
+                if icon_problem(f.read()) is None:
+                    return path
+        except OSError:
+            pass
+    return None
+
+
 def icon_stamp(path):
     """What <name>.nsp.json records of the icon: its SHA-256, or None."""
     return sha256_of(path) if path else None
@@ -445,7 +471,9 @@ def cmd_pack(args):
     run([nacptool, "--create", prof["name"], author, dver, nacp, "--titleid=%016x" % tid])
     save, journal = fix_nacp(nacp, tid, prof)
     print("pack-game: account save data 0x%x bytes, journal 0x%x" % (save, journal))
-    icon = prof.get("icon")
+    icon = prof.get("icon") or dump_icon(prof.get("exefs"))
+    if icon and not prof.get("icon"):
+        print("pack-game: no icon chosen; using the dump's own: %s" % icon)
     if icon:
         if not os.path.isfile(icon):
             die("icon %s not found" % icon)
