@@ -163,6 +163,7 @@ import posixpath
 import re
 import struct
 import sys
+import tempfile
 import time
 from ftplib import Error as FtpError, error_temp
 
@@ -2198,7 +2199,18 @@ def retire_old_settings(card):
     dest, n = keep + "/Ounce2NX.nro", 1
     while card.exists(dest):
         dest, n = "%s/Ounce2NX-%d.nro" % (keep, n), n + 1
-    card.rename(legacy, dest)
+    try:
+        card.rename(legacy, dest)
+    except o2n_card.CardError:
+        # Windows USB (MTP) renames only inside one folder: copy it across,
+        # check the copy, then remove the old name.
+        with tempfile.TemporaryDirectory() as tmp:
+            local = os.path.join(tmp, "Ounce2NX.nro")
+            card.get(legacy, local)
+            card.put(local, dest, full=True)
+            if not card.same(local, 0, os.path.getsize(local), dest, True):
+                raise o2n_card.CardError("The old settings app did not copy to %s" % dest)
+            card.remove(legacy)
     print("  old settings app Ounce2NX.nro kept as %s" % dest)
     return dest
 

@@ -54,6 +54,10 @@ more testing on a Switch.
   The app never counted the game data as copied, so it kept the warning and sent all the game data
   again with each copy. It now sees the copy as done; a record from an earlier copy counts too, so the
   warning goes away without copying again. The game itself was not affected.
+- **Desktop app on Windows, copying over USB: "Windows MTP rename requires the source and destination in
+  one folder".** After a copy, the app moves an old `Ounce2NX.nro` settings app into a backup folder;
+  over USB on Windows that move failed and the copy ended with this error. It now copies the old app
+  across, checks it, and removes the original.
 
 ## PKP1.2.1
 
