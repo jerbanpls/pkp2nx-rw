@@ -48,7 +48,7 @@ your own dump; no game data is included.
   save these, even with a .jpg name. The app converts them with ffmpeg (the
   Windows app brings its own; Linux and Mac use yours).
 - **Deleting the work folder no longer makes steps look undone,** and it never
-  removes the movie pack from the Switch: the console keeps its copy, and only
+  removes the movie pack from the Switch. The console keeps its copy, and only
   the title needs building again.
 - **New button: Copy the title only.** On the Title step, it sends just the
   title (with its small settings app), for example after choosing a new icon,
@@ -57,11 +57,11 @@ your own dump; no game data is included.
 **Do I need it?** Update if your game shows a grey "?" on the Switch home
 screen, if you want the desktop app to update itself from now on, or if you are
 new to PKP2NX. You can skip it if your game already shows its picture and
-everything works: the game itself did not change. Steps to fix the grey "?" are
+everything works. The game itself did not change. Steps to fix the grey "?" are
 in the [release notes](../../releases/latest).
 
-**What's next:** with these bugs out of the way, the next updates focus on
-quality-of-life and performance improvements, unless something urgent comes
+**What's next:** With these bugs out of the way, the next updates will focus
+on quality-of-life and performance improvements, unless something urgent comes
 up that needs fixing first.
 
 <details>
