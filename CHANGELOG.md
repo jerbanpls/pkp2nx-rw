@@ -21,6 +21,10 @@ name are not part of PKP2NX.
 - **Faster walking** (Testing tab): a slider that makes you walk and run faster on the ground: the game's own speed,
   or 125, 150, 175 or 200%. Off by default, set when you leave Settings. It does nothing during Link Play. Found by
   reading the game 3.0.0 code; not yet tested on a console.
+- **Max friendship** (Testing tab, cheat): move it to **Use now** and every Pokemon you have already met that lives on
+  the island you are on gets full friendship (the highest the game allows for that Pokemon). Pokemon you have not met
+  are never touched. Shows **Done** or **No change**. Single player only, not on Cloud Island; the level-up reactions
+  are skipped. Game 3.0.0, found by reading its code; not yet tested on a console. Keep a save backup.
 
 ### Changed
 
