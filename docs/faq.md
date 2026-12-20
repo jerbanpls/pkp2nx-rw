@@ -80,22 +80,22 @@ with the desktop app first.
 
 ### The game shows a grey "?" instead of its icon.
 
-The title has no icon. PKP2NX includes no cover art, so the icon is a picture
-you choose yourself, and it is built into the title. Clearing the icon cache
-does not help until the title has one:
+The title was built without an icon. From PKP1.2.3, the desktop app takes the
+game's own icon from your dump by itself: unpacking a `.nup` saves it next to
+the dump as `icon.jpg`, and an `icon.jpg` you keep beside your dump counts too.
+You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 
 1. In the desktop app, open **Games**, then your game, then the **Title
-   (NSP)** step. When the title has an icon, the step shows an **Icon:** line.
-2. No **Icon:** line? Click **Choose an icon…** and pick any picture (the app
-   converts it).
-3. Build the title again, then click **Copy what changed**.
+   (NSP)** step. The **Icon:** line shows which icon the title gets.
+2. No icon? Click **Choose an icon…** and pick a picture.
+3. Click **Build again**, then **Copy the title only** (or **Copy what
+   changed**).
 4. On the Switch, install the new NSP from `/switch/pkp2nx/install/` over the
-   old one with your NSP installer.
+   old one with your NSP installer. Your save is not touched.
 5. Clear the icon cache as in the next answer and restart the console.
 
-The icon choice comes along when you update the desktop app. It is lost when
-the earlier app's data folder is gone (for example after deleting it, or when
-a portable copy moves to another folder), and then you choose it again.
+Deleted the app's work folder? You only need to build the title again: your
+Switch keeps the shader pack and movie pack it already has.
 
 ### The game shows the wrong icon or name on the home screen.
 

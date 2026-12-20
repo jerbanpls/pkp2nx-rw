@@ -40,8 +40,11 @@ To run a build from source instead: after the steps in
      update than the profile's is refused. **Extract a NUP…** writes a dump
      folder out of a `.nup` file.
   2. **Title (NSP)**: builds the title with the runtime. It needs building
-     again only when the runtime's code changed. **Choose an icon…** takes
-     any picture and converts it.
+     again only when the runtime's code changed. Without an icon chosen, it
+     takes the game's own from your dump (`icon.jpg` or `icon.png` beside it,
+     which **Extract a NUP…** saves). **Choose an icon…** takes any picture
+     (JPG, PNG, BMP, GIF, PSD; WebP, HEIC and AVIF through ffmpeg) and
+     converts it. **Copy the title only** sends just the title.
   3. **Game modules**: only for games that load code at run time. Copy the
      game, install the title, let it run for a minute (without a shader pack
      the screen stays black), then **Fetch the modules**.
