@@ -74,7 +74,8 @@ with any report.
 
 ### Also new since PKP1.2.3
 
-Everything from the test builds PKP1.3-pre1 and pre2, listed below: the
+Everything from the test builds PKP1.3-pre1 and pre2 (full lists in
+CHANGELOG.md): the
 Testing tab, save editor additions (move and reaction wheels, Dive and food
 boosts, single catalogue entries), Building time skip for every started
 building, the Mac ffmpeg fix (issue #3), and the old Y-Y building skip removed.

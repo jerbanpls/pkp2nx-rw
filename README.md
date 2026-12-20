@@ -55,7 +55,8 @@ again**. Your save is kept. Back it up with **JKSV** first anyway.
 
 ## What's new in PKP1.3
 
-- **Save size fixed** (see above), and less memory used while loading and saving.
+- **Your save can grow** as the game needs (see above), and less memory is
+  used while loading and saving.
 - **The Testing tab** in the game's own **Settings** stays, **off by default**:
   switch on **Testing features** to see it. Building time skip, Finish
   crafting now, Auto-stack, Unlock all recipes, Weather, Text speed, Time of
