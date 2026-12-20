@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Faster walking (owner, 2026-12-20, for PKP1.3-pre2; a Testing tab row): the local player walks and runs faster on the ground.
 // [pkp] walk_speed, percent: 100 (the game's own, the default) to 200. Read from the 3.0.0 code only; not run on a console yet.
-// Notes: pkrecomp-switch-mods/WALKSPEED.md.
 //
 // How the game moves a character on the ground (main 3.0.0, static reading):
 //  * 0x75d670 (x0 = the movement object, x1 = the movement controller) is the per-frame movement code. It is the 3.0.0 copy of
