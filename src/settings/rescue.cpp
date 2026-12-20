@@ -18,6 +18,13 @@ const char *badKit = "Wrong or incomplete recovery kit. Use the PC backup.";
 const char *unsafe =
     "Unrecognized files or installation. Keep files and use the PC.";
 const char *io = "SD operation failed. Reopen Rescue or use the PC backup.";
+// No kit at all: no update was ever installed on this console, so there is
+// nothing for Rescue to put back (installs from the desktop app keep none).
+const char *nothing =
+    "Nothing to undo. Rescue only puts back files after an update installed "
+    "on this console (System > Updates). Nothing was installed that way "
+    "here, so no files were changed. To repair an install made with the "
+    "desktop app, copy it to the console again from the desktop app.";
 struct Close {
   void operator()(FILE *f) const { fclose(f); }
 };
@@ -176,6 +183,10 @@ Kit inspectKit(const Paths &p) {
 }
 Scan scan(const Paths &p) {
   Scan s{};
+  require(file(p.rescue + "inventory") || file(p.rescue + "inventory.sig") ||
+              file(p.rescue + "release.json") ||
+              file(p.rescue + "release.sig"),
+          nothing);
   s.kit = inspectKit(p);
   auto &kit = s.kit;
   for (int i = 0; i < 3; i++) {

@@ -7,6 +7,15 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+### Improved
+
+- **PKP2NX Rescue with nothing to undo:** after an install made with the
+  desktop app, Rescue said "Wrong or incomplete recovery kit. Use the PC
+  backup." It now says there is nothing to undo, because Rescue only puts back
+  files after an update installed on the console itself.
+
 ## PKP1.2.1.1
 
 You must own the game and supply your own dump. No game data is included.

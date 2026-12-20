@@ -493,6 +493,26 @@ int main(int argc, char **argv) {
   assert(argc == 3);
   sample = argv[1];
   http();
+  {
+    // A console with no recovery kit (a desktop install): Rescue says there is
+    // nothing to undo, not that the kit is wrong. A partial kit stays wrong.
+    auto base = string(argv[2]) + "/no-kit";
+    fs::remove_all(base);
+    fs::create_directories(base + "/rescue");
+    Paths none{base + "/root", base + "/exefs", 1, base + "/rescue/"};
+    auto message = [&] {
+      try {
+        scan(none);
+      } catch (const std::runtime_error &e) {
+        return string(e.what());
+      }
+      return string("no error");
+    };
+    assert(message().rfind("Nothing to undo.", 0) == 0);
+    put(none.rescue + "inventory", "rescue-v1");
+    assert(message().rfind("Wrong or incomplete recovery kit.", 0) == 0);
+    fs::remove_all(base);
+  }
   for (string bad : {"https://test:8443/", "https://192.0.2.999:8443/",
                      "https://192.168.1.1:8443/path/", "http://127.0.0.1:8443/",
                      "https://127.0.0.1:443/"}) {
