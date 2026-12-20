@@ -11,12 +11,6 @@ name are not part of PKP2NX.
 
 ### Added
 
-- **Finish crafting now**, in the in-game Settings, **Mods** tab (experimental): move it to **Use now**
-  and every item-making job in progress is sped up, so the game's own timer finishes it a moment later.
-  Your own jobs only; game 3.0.0 only; during Link Play only the host can use it.
-- **Auto-stack**, in the **Mods** tab (experimental, off by default): each time the bag or a container
-  screen opens, the game's own sort tops up partial stacks of the same item. It also puts the bag in the
-  game's sort order, as Inventory auto-sort does.
 - **Save editor: moves, wheels and boosts.** A new screen (Moves and reactions, then **Wheels, Dive and
   food boosts**) sets the order of the move wheel and the reaction wheel, unlocks Dive, Liquid absorption
   and the food boosts, and learns one move at a time. A move or reaction already on a wheel swaps places.
@@ -26,20 +20,27 @@ name are not part of PKP2NX.
   a **choose single entries** screen that unlocks one entry at a time by name (Pokedex and Habitats can
   also mark one as seen or found only), with **Take back last unlock**. PokoHex has no way to lock one
   entry again, so there is none here. Not yet tested on a console.
-- **Building time skip** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
-  every building under construction with a builder at work is finished at once, with the game's own
-  finishing steps. The row then shows **Done** or **No change**. Still experimental, but not prone to
-  crashes. Game 3.0.0 only; during Link Play only the host can use it.
-- **More cheats**, in the in-game Settings, **Cheats** tab (single player only; refused in Link Play
-  and at the title):
-  - **Unlock all recipes**: move it to **Use now** and every recipe you do not know yet is learned at
-    once. Keep a backup of your save.
-  - **Weather**: pick a weather by number (1 to 4) and it is set when you leave Settings, and held
-    until you pick **Game's own**. Experimental: what each number looks like, and how the game takes
-    the weather back, still need checking on a console.
-  - **Add any item**, in the item editor's rows: **Item list** switches between your bag's stacks and
-    pages of item numbers; pick an item by name and how many, and they go into your bag when you leave
-    Settings (existing stacks are topped up first). Experimental.
+- **Testing tab** in the in-game Settings (owner, 2026-12-20): new mods and cheats go here, behind its own
+  **Testing features** switch (off by default), until reports show they work. Keep a backup of your save.
+  The cheats here are single player only (refused in Link Play and at the title); the **Cheats** tab's
+  item editor keeps the stack counts. With the switch on, the tab shows:
+  - **Building time skip** (issue #4): move it to **Use now** and every building under construction with a
+    builder at work is finished at once, with the game's own finishing steps. The row then shows **Done**
+    or **No change**. Not prone to crashes so far. Game 3.0.0 only; during Link Play only the host can use it.
+  - **Finish crafting now**: move it to **Use now** and every item-making job in progress is sped up, so
+    the game's own timer finishes it a moment later. Your own jobs only; game 3.0.0 only; during Link Play
+    only the host can use it.
+  - **Auto-stack** (off by default): each time the bag or a container screen opens, the game's own sort
+    tops up partial stacks of the same item. It also puts the bag in the game's sort order, as Inventory
+    auto-sort does. It works only while Testing features is on.
+  - **Unlock all recipes** (cheat): move it to **Use now** and every recipe you do not know yet is learned
+    at once.
+  - **Weather** (cheat): pick a weather by number (1 to 4) and it is set when you leave Settings, and held
+    until you pick **Game's own** or switch Testing features off. What each number looks like, and how the
+    game takes the weather back, still need checking on a console.
+  - **Add an item** (cheat): **Item list** picks a page of item numbers, **Item to add** the item by name,
+    **Add count** how many; they go into your bag when you leave Settings (existing stacks are topped up
+    first).
 
 ### Fixed
 
