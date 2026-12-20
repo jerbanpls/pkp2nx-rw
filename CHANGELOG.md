@@ -11,15 +11,42 @@ name are not part of PKP2NX.
 
 You must own the game and supply your own dump. No game data is included.
 
-**This is a hotfix for PKP1.2.1 with one fix, in the desktop app only.** If your game has DLC, the
-desktop app kept showing "Game data: Changed since the copy" and copied all the game data again each
-time, no matter how often you copied (reported on Reddit). Nothing else changed: the game and the
-Switch files behave exactly as in PKP1.2.1, and they show the new version number only. If you have no
-DLC, you do not need this update, but it does no harm. Everything in the PKP1.2.1 notes still applies,
-including that its fixes need more testing on a Switch.
+**A small hotfix for PKP1.2.1.** It fixes one thing in the desktop app: if your game has DLC, the app
+kept saying "Game data: Changed since the copy" and sent all the game data to your Switch again every
+time you copied. Thanks to the player on Reddit who reported it. Nothing else changed: the game and
+the Switch side work exactly as in PKP1.2.1. Its notes still apply, including that its fixes need
+more testing on a Switch.
 
-**How to get it:** download the desktop app again from this page (or pkp2nx.com/install). The console's
-**System → Updates** also offers PKP1.2.1.1; installing it there is optional.
+### Do I need it?
+
+- **Your game has DLC and you saw that warning:** yes, please update.
+- **No DLC:** you can skip it. Updating does no harm either.
+
+### How to update
+
+1. Download the desktop app for your computer from the list below, or from
+   [pkp2nx.com/install](https://pkp2nx.com/install).
+   - **Windows:** unzip `PKP2NX-windows-x86_64.zip` to a short folder such as `C:\PKP2NX-1.2.1.1`
+     and run `bin\pkp2nx-gui.exe`.
+   - **Linux:** use the new `PKP2NX-x86_64.AppImage` in place of your old one.
+   - **Mac:** use the new `PKP2NX.app` from `PKP2NX-macos-arm64.zip` in place of your old one.
+2. Open it. Your keys, console connection and games come along by themselves.
+3. Go to **Games → Pokopia**. **Game data** should now say **Copied**. There is no need to copy the
+   game again.
+4. **On the Switch (optional):** open the PKP2NX app, **System → Updates**, and install PKP1.2.1.1. It
+   only changes the version number there, so skipping it is fine.
+
+### If something goes wrong
+
+- **Game data still says "Changed since the copy":** make sure you opened the new app, not an
+  older copy you still have. If it is the new one, copy once more; after that the warning should stay
+  away.
+- **The Switch update fails, or the game misbehaves after it:** in the PKP2NX app open
+  **System → Updates → Undo last update** to go back to PKP1.2.1. If the settings app does not start,
+  open **PKP2NX Rescue** from the homebrew menu.
+- **Anything else:** please [open an issue](https://github.com/jerbanpls/pkp2nx-rw/issues) with your
+  `last.log` and `last-summary.txt` (in the game's `logs` folder) and a line on what you did. Every
+  report helps, and we read them all.
 
 ### Fixed
 
