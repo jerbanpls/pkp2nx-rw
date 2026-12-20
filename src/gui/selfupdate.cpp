@@ -92,10 +92,31 @@ void failed(const std::string& why)
                 "release page (Settings, Updates).");
 }
 
-void install(const std::string& file)
+// A copy, build or other task running: the update waits (the app must not
+// quit in the middle of one).
+bool busyNow(const char* what)
 {
+    if (running() == 0) {
+        return false;
+    }
+    alert("Update waits",
+          std::string("A copy, build or other task is running. ") + what +
+              " Try again when it has finished (Settings, Updates).");
+    return true;
+}
+
+void install(const std::string& file, int waits = 0)
+{
+    // Called right after the download: its own task is still ending.
+    if (waits > 0 && running() > 0) {
+        brls::delay(250, [file, waits] { install(file, waits - 1); });
+        return;
+    }
+    if (busyNow("The update is downloaded and installs when you press Update now again.")) {
+        return;
+    }
     std::string why;
-    std::vector<std::string> argv;
+    std::vector<std::string> argv, drop;
 #if defined(_WIN32)
     fs::path script = engineFile("apply-update.ps1"), s, z;
     if (script.empty()) {
@@ -132,8 +153,10 @@ void install(const std::string& file)
         return failed(why);
     }
     argv = { image };
+    // The new AppImage sets its own; the old mount's must not reach it.
+    drop = { "APPDIR", "APPIMAGE", "ARGV0", "OWD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH" };
 #endif
-    if (!appupdate::startDetached(argv, why)) {
+    if (!appupdate::startDetached(argv, why, drop)) {
         return failed(why);
     }
     brls::Application::quit();
@@ -180,6 +203,9 @@ void offerAppUpdate(const std::string& version, bool test)
 
 void downloadAppUpdate(bool test)
 {
+    if (busyNow("Nothing was downloaded.")) {
+        return;
+    }
     std::vector<std::string> args = { "app-update", payloadRepo(), O2N_UI_VERSION,
                                       str(u8(dataDir()) / "updates") };
     if (test) {
@@ -196,7 +222,7 @@ void downloadAppUpdate(bool test)
             return;
         }
         std::string file = t.result["file"].str();
-        brls::sync([file] { install(file); });
+        brls::sync([file] { install(file, 20); });
     });
 }
 }

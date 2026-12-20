@@ -272,9 +272,9 @@ void switchRepo(const std::string& path)
     // before; when it is gone (its folder deleted, or a portable copy moved),
     // from the newest other checkout the app downloaded. adopt-local copies
     // only where this checkout has none, so nothing chosen here is replaced.
-    std::string from = !old.empty() && old != path && !enginePath(old).empty()
-                           ? old
-                           : newestCheckoutWithGames(path);
+    std::string from = old == path                                   ? std::string()
+                       : !old.empty() && !enginePath(old).empty() ? old
+                                                                  : newestCheckoutWithGames(path);
     if (!from.empty()) {
         startTask("adopt-local", { "adopt-local", from }, [](const Task&) { refreshGames(); });
     } else {

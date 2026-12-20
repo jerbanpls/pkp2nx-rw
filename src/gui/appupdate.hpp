@@ -17,5 +17,8 @@ bool replaceAppImage(const std::string& file, const std::string& target, std::st
 // Starts argv[0] (a full path) detached from this process: its own session
 // or process group, no console window, so it keeps running after the app
 // quits. false and why when it could not start.
-bool startDetached(const std::vector<std::string>& argv, std::string& why);
+// drop: environment variables the started program does not get (POSIX only);
+// this app's own environment is left as it is.
+bool startDetached(const std::vector<std::string>& argv, std::string& why,
+                   const std::vector<std::string>& drop = {});
 }

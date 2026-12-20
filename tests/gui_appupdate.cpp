@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -49,6 +50,17 @@ int main(int argc, char** argv)
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     check(ok && read(d / "marker") == "started\n", "a detached program runs");
+    setenv("PKP2NX_DROP_ME", "parent", 1);
+    ok = appupdate::startDetached({ "/bin/sh", "-c", "echo \"[${PKP2NX_DROP_ME:-}]\" > \"$0\"",
+                                    (d / "envmarker").string() },
+                                  why, { "PKP2NX_DROP_ME" });
+    for (int i = 0; i < 50 && !fs::exists(d / "envmarker"); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    check(ok && read(d / "envmarker") == "[]\n", "a dropped variable does not reach the program");
+    const char* kept = std::getenv("PKP2NX_DROP_ME");
+    check(kept && std::string(kept) == "parent", "the app keeps its own variable");
     check(!appupdate::startDetached({ "/nonexistent/program" }, why), "a missing program is reported");
     return bad ? 1 : 0;
 }

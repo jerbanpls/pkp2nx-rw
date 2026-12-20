@@ -627,7 +627,7 @@ def decide_update(releases, current, testing):
     if not url.startswith("https://github.com/"):
         url = ""
     return {"state": state, "current": current, "version": tag[1:] if tag.startswith("v") else tag,
-            "url": url}
+            "url": url, "tag": tag}
 
 
 def cmd_updates(args):
@@ -644,7 +644,7 @@ def cmd_updates(args):
 
 # The production key that signs the console's updates (games/pokopia/
 # swupd_key.h.in, fingerprint 6c55c3b9c8c04488) also signs each release's
-# SHA256SUMS (SHA256SUMS.sig, raw Ed25519).
+# tag and SHA256SUMS (SHA256SUMS.sig, raw Ed25519 of signed_message()).
 PROD_KEY = bytes.fromhex("6c55c3b9c8c04488d7ef8a0f5b4a428f98263abdcd4c1c2607a1fbda896bbfda")
 
 # Ed25519 verification (RFC 8032, section 6's reference algorithm): only the
@@ -727,6 +727,22 @@ def app_asset():
             ("macos", "arm64"): "PKP2NX-macos-arm64.zip"}.get((osn, arch))
 
 
+def signed_message(tag, sums):
+    """What SHA256SUMS.sig signs: the release's tag and its SHA256SUMS, so a
+    signed list of an older release cannot pass under a newer tag."""
+    return b"PKP2NX release " + tag.encode("utf-8") + b"\n" + sums
+
+
+def asset_url(asset):
+    """A release file's download address: GitHub's own (or the stand-in
+    server of the tests, O2N_GITHUB_API)."""
+    url = asset.get("browser_download_url") or ""
+    test = os.environ.get("O2N_GITHUB_API")
+    if url.startswith("https://github.com/") or (test and url.startswith(test.rstrip("/") + "/")):
+        return url
+    raise Failure("bad_answer", "GitHub named an unexpected download address: %s." % url)
+
+
 def parse_sums(text):
     sums = {}
     for line in text.splitlines():
@@ -755,7 +771,7 @@ def cmd_app_update(args, key=None):
     if want is None:
         raise Failure("no_app", "There is no desktop app download for this system.",
                       "Download it by hand from the release page.")
-    tag = "v" + found["version"]
+    tag = found["tag"]
     rel = get_json("/repos/%s/%s/releases/tags/%s" % (owner, name,
                                                      urllib.request.quote(tag, safe="")))
     assets = {a.get("name"): a for a in rel.get("assets") or []}
@@ -767,14 +783,13 @@ def cmd_app_update(args, key=None):
     out = os.path.join(os.path.abspath(os.path.expanduser(args[2])), tag)
     os.makedirs(out, exist_ok=True)
     sums_path, sig_path = os.path.join(out, "SHA256SUMS"), os.path.join(out, "SHA256SUMS.sig")
-    download(assets["SHA256SUMS"]["browser_download_url"], sums_path, "app", "SHA256SUMS")
-    download(assets["SHA256SUMS.sig"]["browser_download_url"], sig_path, "app",
-             "SHA256SUMS.sig")
+    download(asset_url(assets["SHA256SUMS"]), sums_path, "app", "SHA256SUMS")
+    download(asset_url(assets["SHA256SUMS.sig"]), sig_path, "app", "SHA256SUMS.sig")
     with open(sums_path, "rb") as f:
         sums_bytes = f.read()
     with open(sig_path, "rb") as f:
         sig = f.read()
-    if not ed25519_ok(key or PROD_KEY, sums_bytes, sig):
+    if not ed25519_ok(key or PROD_KEY, signed_message(tag, sums_bytes), sig):
         raise Failure("bad_signature", "The release's checksum list is not signed by "
                       "PKP2NX's key, so it was not installed.",
                       "Download the app by hand from the release page, and report this.")
@@ -782,7 +797,7 @@ def cmd_app_update(args, key=None):
     if want not in sums:
         raise Failure("bad_app", "SHA256SUMS of %s does not list %s." % (found["version"], want))
     path = os.path.join(out, want)
-    _, digest = download(assets[want]["browser_download_url"], path + ".part", "app",
+    _, digest = download(asset_url(assets[want]), path + ".part", "app",
                          "PKP2NX " + found["version"])
     if digest != sums[want]:
         os.remove(path + ".part")

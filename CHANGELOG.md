@@ -35,8 +35,8 @@ name are not part of PKP2NX.
 - **A deleted work folder no longer looks broken.** The Shader pack and Movie pack steps say your
   Switch keeps the packs copied before, so only the title needs building again.
 - **Release notes say how to update** (System → Updates on the Switch).
-- **Copy the title only.** A new button on the Title step sends just the title, for example after
-  choosing a new icon, without touching anything else on the console.
+- **Copy the title only.** A new button on the Title step sends just the title (with its small
+  settings app), for example after choosing a new icon, without touching the packs on the console.
 
 - **The title step warns when no icon is chosen.** PKP2NX brings no cover art, so a title built
   without a picture shows a grey "?" on the home screen. The step now says so before you build.

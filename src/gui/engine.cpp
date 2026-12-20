@@ -346,6 +346,10 @@ std::string newestCheckoutWithGames(const std::string& exclude)
         if (!it->is_directory(ec) || it->path().lexically_normal() == skip) {
             continue;
         }
+        std::error_code qec;
+        if (!skip.empty() && fs::equivalent(it->path(), skip, qec) && !qec) {
+            continue;
+        }
         std::error_code gec;
         for (fs::directory_iterator g(it->path() / "games", gec), gend; !gec && g != gend;
              g.increment(gec)) {

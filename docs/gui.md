@@ -44,7 +44,7 @@ To run a build from source instead: after the steps in
      takes the game's own from your dump (`icon.jpg` or `icon.png` beside it,
      which **Extract a NUP…** saves). **Choose an icon…** takes any picture
      (JPG, PNG, BMP, GIF, PSD; WebP, HEIC and AVIF through ffmpeg) and
-     converts it. **Copy the title only** sends just the title.
+     converts it. **Copy the title only** sends just the title (with the small settings app that goes with it).
   3. **Game modules**: only for games that load code at run time. Copy the
      game, install the title, let it run for a minute (without a shader pack
      the screen stays black), then **Fetch the modules**.

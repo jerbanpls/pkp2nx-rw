@@ -64,7 +64,13 @@ std::wstring quoted(const std::wstring& a)
 bool replaceAppImage(const std::string& file, const std::string& target, std::string& why)
 {
     std::error_code ec;
-    fs::path t = u8(target), fresh = t, prev = t;
+    // A link to the AppImage: the file it names is the one replaced.
+    fs::path t = fs::canonical(u8(target), ec);
+    if (ec) {
+        why = "cannot find " + target + " (" + ec.message() + ")";
+        return false;
+    }
+    fs::path fresh = t, prev = t;
     fresh += ".new";
     prev += ".previous";
     fs::remove(fresh, ec);
@@ -84,7 +90,14 @@ bool replaceAppImage(const std::string& file, const std::string& target, std::st
     // The old one is kept by a hard link where the drive allows it, else a copy.
     fs::create_hard_link(t, prev, ec);
     if (ec) {
+        ec.clear();
         fs::copy_file(t, prev, fs::copy_options::overwrite_existing, ec);
+    }
+    if (ec) {
+        why = "cannot keep the version before as " + prev.string() + " (" + ec.message() + ")";
+        std::error_code rm;
+        fs::remove(fresh, rm);
+        return false;
     }
     fs::rename(fresh, t, ec);
     if (ec) {
@@ -96,7 +109,8 @@ bool replaceAppImage(const std::string& file, const std::string& target, std::st
     return true;
 }
 
-bool startDetached(const std::vector<std::string>& argv, std::string& why)
+bool startDetached(const std::vector<std::string>& argv, std::string& why,
+                   const std::vector<std::string>& drop)
 {
     if (argv.empty()) {
         why = "nothing to start";
@@ -133,6 +147,19 @@ bool startDetached(const std::vector<std::string>& argv, std::string& why)
         args.push_back(const_cast<char*>(a.c_str()));
     }
     args.push_back(nullptr);
+    std::vector<char*> env;
+    for (char** e = environ; e && *e; ++e) {
+        std::string entry = *e;
+        std::string name  = entry.substr(0, entry.find('='));
+        bool skip         = false;
+        for (const std::string& d : drop) {
+            skip = skip || name == d;
+        }
+        if (!skip) {
+            env.push_back(*e);
+        }
+    }
+    env.push_back(nullptr);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
@@ -147,7 +174,7 @@ bool startDetached(const std::vector<std::string>& argv, std::string& why)
     posix_spawnattr_setpgroup(&attr, 0);
 #endif
     pid_t pid = -1;
-    int rc = posix_spawn(&pid, args[0], &fa, &attr, args.data(), environ);
+    int rc = posix_spawn(&pid, args[0], &fa, &attr, args.data(), env.data());
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&attr);
     if (rc != 0) {

@@ -344,9 +344,11 @@ NO_ICON = ("No icon chosen: the home screen shows a grey \"?\" for this title. "
 def icon_line(icon, dump=""):
     """The title step's icon line: the chosen picture, or a warning that the
     title will have none (PKP2NX brings no cover art)."""
+    if icon == NO_ICON_CHOSEN:
+        return "\n" + NO_ICON
     if icon:
         return "\nIcon: " + icon
-    return "\nIcon: your dump's own (" + dump + ")" if dump else "\n" + NO_ICON
+    return "\nIcon: your dump's own, taken when you build (" + dump + ")" if dump else "\n" + NO_ICON
 
 
 def which_any(*names):
@@ -908,19 +910,30 @@ def dump_wrong(info, exefs=None, version=None):
 # the profile is made for.
 
 DUMP_ICONS = ("icon.jpg", "icon.png")
+# local.ini's icon after Remove the icon: no icon, and not the dump's own.
+NO_ICON_CHOSEN = "none"
 
 
 def dump_icon(exefs):
     """The game's own icon beside the dump: icon.jpg or icon.png in the dump
-    folder (unpacking a NUP writes it there), else in the exefs folder's
-    parent. "" when there is none."""
+    folder (unpacking a NUP writes it there), else beside exefs/ when romfs/
+    is there too (a plain dump folder; never a shared folder such as
+    Downloads). Only a JPEG or PNG counts. "" when there is none."""
     if not exefs:
         return ""
     e = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
-    for d in (dump_root(exefs), os.path.dirname(e)):
+    up = os.path.dirname(e)
+    plain = up if os.path.isdir(os.path.join(up, "romfs")) else ""
+    for d in (dump_root(exefs), plain):
         for name in DUMP_ICONS if d else ():
-            if os.path.isfile(os.path.join(d, name)):
-                return os.path.join(d, name)
+            path = os.path.join(d, name)
+            try:
+                with open(path, "rb") as f:
+                    head = f.read(8)
+            except OSError:
+                continue
+            if head[:2] == b"\xff\xd8" or head == b"\x89PNG\r\n\x1a\n":
+                return path
     return ""
 
 
@@ -1133,7 +1146,8 @@ def cmd_state(args):
     icon = info["local"].get("icon", "")
     # What a build takes: the chosen icon, else the dump's own when the home
     # screen takes it as it is (pack-game.py's rule).
-    built_icon = icon or pack_game.dump_icon(info["local"].get("exefs")) or ""
+    built_icon = ("" if icon == NO_ICON_CHOSEN else
+                  icon or pack_game.dump_icon(info["local"].get("exefs")) or "")
     icon_stale = ""
     if built and not stale:
         if record is not None:
@@ -1170,7 +1184,7 @@ def cmd_state(args):
     # A pack to build again (another dump, a new compiler) is the step's
     # own message: the game still has one.
     spack = os.path.expanduser(info["local"].get("shader_pack") or "")
-    if (not spack or not os.path.isfile(spack)) and not on_console(args[0], "pack"):
+    if (not spack or not os.path.isfile(spack)) and not on_console(args[0], "pack", info):
         warnings.append({"id": "shaders", "text": "The game needs its shader pack: without it, "
                          "it does not run."})
     if movies_kept_on_console(info, args[0]):
@@ -1224,9 +1238,12 @@ def cmd_set_local(args):
                 raise Failure("bad_value", problem)
             want[k] = "" if v == pm.MOVIE_DEFAULTS[k] else v
             continue
+        if k == "icon" and v == NO_ICON_CHOSEN:
+            want[k] = v  # removed on purpose: not even the dump's own
+            continue
         v = pm.user_path(v)
         want[k] = os.path.abspath(v) if v else ""
-    if want.get("icon"):
+    if want.get("icon") and want["icon"] != NO_ICON_CHOSEN:
         # The same rule as make game (pack-game.py), told now rather than at
         # the build.
         try:
@@ -2534,12 +2551,28 @@ def movies_kept_on_console(info, folder):
     """A movie pack still chosen whose file is gone from this PC, copied to
     the console before: the console keeps it (copy_state's "missing")."""
     pack = os.path.expanduser((info.get("local") or {}).get("movie_pack") or "")
-    return bool(pack) and not os.path.isfile(pack) and on_console(folder, "movies")
+    return bool(pack) and not os.path.isfile(pack) and on_console(folder, "movies", info)
 
 
-def on_console(folder, part):
-    """Whether a copy of the part went to the console (the copy record)."""
-    return isinstance(read_copied(folder).get(part), dict)
+def copied_dump(info):
+    """The dump a copy is for, kept with the pack's and movie pack's copy
+    records; None when the dump is not readable now."""
+    try:
+        return as_saved(dump_stamp(info))
+    except Exception:
+        return None
+
+
+def on_console(folder, part, info=None):
+    """Whether a copy of the part went to the console (the copy record), for
+    this dump when the record names one: a pack for another game version or
+    dump does not count."""
+    rec = read_copied(folder).get(part)
+    if not isinstance(rec, dict):
+        return False
+    if info is not None and rec.get("dump") is not None:
+        return rec["dump"] == copied_dump(info)
+    return True
 
 
 def pack_state(info, folder):
@@ -2549,7 +2582,7 @@ def pack_state(info, folder):
     if not pack:
         return False, "Not built yet.", 0
     if not os.path.isfile(pack):
-        if on_console(folder, "pack"):
+        if on_console(folder, "pack", info):
             # A deleted work folder: the console keeps the copy made before.
             return True, ON_CONSOLE % "shader pack", 0
         return False, ("%s is not there. If it is on another drive, connect it, then "
@@ -3665,7 +3698,10 @@ def cmd_push(args, via):
             now = copy_now(info, folder)
             icon = title_icon(info)
             getattr(sd, PUSH[push])(card, [d])
-            write_copied(folder, now, PUSH_RECORDS[push], {"title": {"icon": icon}})
+            made_for = copied_dump(info)
+            write_copied(folder, now, PUSH_RECORDS[push],
+                         {"title": {"icon": icon}, "pack": {"dump": made_for},
+                          "movies": {"dump": made_for}})
         # The settings app goes with every copy (push-game sends it itself):
         # it shows only the rows its own code knows, so one older than the
         # runtime hides new ones. The same file is left alone.

@@ -2099,10 +2099,13 @@ def cmd_push_game(card, args):
     park_updates(card, args[0], prof)
     push_exefs(card, local_path(prof, "exefs"), prof["folder"], prof["version"])
     push_ini(card, args[0])
-    if prof.get("shader_pack"):
-        push_pack(card, prof)
-    if prof.get("movie_pack"):
-        push_movies(card, prof)
+    # A pack chosen but no longer on this PC (a deleted work folder): the
+    # console keeps the copy it has, and the rest of the game still goes.
+    for key, push in (("shader_pack", push_pack), ("movie_pack", push_movies)):
+        if prof.get(key) and not os.path.isfile(os.path.expanduser(prof[key])):
+            print("sdftp: %s is not on this PC; the console keeps its copy" % prof[key])
+        elif prof.get(key):
+            push(card, prof)
     card.put(nsp, "%s/install/%s.nsp" % (ROOT, safe), full=True)
     push_settings_app(card)
 

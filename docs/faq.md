@@ -95,7 +95,7 @@ You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 5. Clear the icon cache as in the next answer and restart the console.
 
 Deleted the app's work folder? You only need to build the title again: your
-Switch keeps the shader pack and movie pack it already has.
+Switch keeps the shader pack and movie pack you copied to it before.
 
 ### The game shows the wrong icon or name on the home screen.
 

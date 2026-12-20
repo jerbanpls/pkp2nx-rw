@@ -363,7 +363,9 @@ def dump_icon(exefs):
         return None
     e = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
     up = os.path.dirname(e)
-    dirs = [up]
+    # Beside exefs/ only in a plain dump folder (romfs/ there too), never a
+    # shared folder such as Downloads.
+    dirs = [up] if os.path.isdir(os.path.join(up, "romfs")) else []
     if os.path.basename(up) == "base":
         dirs.insert(0, os.path.dirname(up))
     elif os.path.basename(up).isdigit() and os.path.basename(os.path.dirname(up)) == "updates":
@@ -471,7 +473,8 @@ def cmd_pack(args):
     run([nacptool, "--create", prof["name"], author, dver, nacp, "--titleid=%016x" % tid])
     save, journal = fix_nacp(nacp, tid, prof)
     print("pack-game: account save data 0x%x bytes, journal 0x%x" % (save, journal))
-    icon = prof.get("icon") or dump_icon(prof.get("exefs"))
+    # "none": removed on purpose in the app, so not even the dump's own.
+    icon = None if prof.get("icon") == "none" else prof.get("icon") or dump_icon(prof.get("exefs"))
     if icon and not prof.get("icon"):
         print("pack-game: no icon chosen; using the dump's own: %s" % icon)
     if icon:

@@ -154,6 +154,9 @@ void pickedIcon(const std::string& folder, const std::string& path)
         return;
     }
     std::string keep = task("state:" + folder).result["game"]["local"]["icon"].str();
+    if (keep == "none") {
+        keep.clear();
+    }
     std::string dir  = iconDir();
     std::string ff   = ffmpegProgram();
     std::thread([folder, path, keep, dir, ff, key, run] {
@@ -1203,7 +1206,8 @@ class GamesTab : public brls::Box
                                                          : color::line());
                 }
             }
-            loadIcon(r.icon, st["game"]["local"]["icon"].str(), r.iconFor);
+            std::string chosenIcon = st["game"]["local"]["icon"].str();
+            loadIcon(r.icon, chosenIcon == "none" ? "" : chosenIcon, r.iconFor);
             auto status = [&](bool dot, NVGcolor c, const std::string& s, NVGcolor tc) {
                 r.dot->setVisibility(dot ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
                 r.dot->setColor(c);
@@ -1919,7 +1923,7 @@ class GamesTab : public brls::Box
                 // at the dump's folder (where a dump's own icon often is).
                 const json::Value& game = task("state:" + open).result["game"];
                 std::string at          = game["local"]["icon"].str();
-                if (at.empty() || at.rfind(iconDir(), 0) == 0) {
+                if (at.empty() || at == "none" || at.rfind(iconDir(), 0) == 0) {
                     at = game["dump_root"].str();
                     if (at.empty()) {
                         at = game["local"]["exefs"].str();
@@ -1932,7 +1936,7 @@ class GamesTab : public brls::Box
                          [folder](const std::string& p) { pickedIcon(folder, p); });
             });
             s.remove = button("Remove the icon", Kind::Secondary,
-                              [folder] { setLocal(folder, "icon", ""); });
+                              [folder] { setLocal(folder, "icon", "none"); });
             s.buttonRow->add(s.remove);
             // Only the title: after a new icon, with nothing else sent or
             // taken off the console (packs no longer on this PC included).
@@ -2291,13 +2295,15 @@ class GamesTab : public brls::Box
                     }
                 }
             } else if (s.id == "nsp") {
-                std::string icon = local["icon"].str();
+                // "none": removed on purpose; the dump's own is not taken either.
+                bool removed    = local["icon"].str() == "none";
+                std::string icon = removed ? "" : local["icon"].str();
                 // No icon chosen but the dump has its own (a NUP's, unpacked
                 // beside it): taken once, as if chosen, so the title gets it.
                 // A choice of the player's own is never replaced.
                 static std::set<std::string> tookDumpIcon;
                 std::string dumpIcon = st["game"]["dump_icon"].str();
-                if (icon.empty() && !dumpIcon.empty() && !busy &&
+                if (icon.empty() && !removed && !dumpIcon.empty() && !busy &&
                     tookDumpIcon.insert(open).second) {
                     brls::sync([folder = open, dumpIcon] { pickedIcon(folder, dumpIcon); });
                 }

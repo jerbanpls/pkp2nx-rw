@@ -21,9 +21,9 @@ fetch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fetch)
 
 
-def sign(sums, seed_path, fingerprint):
+def sign(sums, seed_path, fingerprint, tag="vPKP9.0"):
     return subprocess.run([sys.executable, "-I", str(ROOT / "scripts/sign-sums.py"), str(sums),
-                           "--seed", str(seed_path), "--fingerprint", fingerprint],
+                           "--tag", tag, "--seed", str(seed_path), "--fingerprint", fingerprint],
                           capture_output=True, text=True)
 
 
@@ -68,12 +68,13 @@ class AppUpdate(unittest.TestCase):
         os.environ.pop("O2N_GITHUB_API", None)
         self.td.cleanup()
 
-    def publish(self, app=b"new app", sums_extra=b"", tamper=False, prerelease=False):
+    def publish(self, app=b"new app", sums_extra=b"", tamper=False, prerelease=False,
+                signed_tag="vPKP9.0"):
         """A release vPKP9.0 with the app, SHA256SUMS and its signature."""
         sums = self.dir / "SHA256SUMS"
         sums.write_bytes(("%s  %s\n" % (hashlib.sha256(app).hexdigest(), self.asset)).encode() +
                          sums_extra)
-        r = sign(sums, self.seed, self.fp)
+        r = sign(sums, self.seed, self.fp, signed_tag)
         self.assertEqual(r.returncode, 0, r.stderr)
         sig = (self.dir / "SHA256SUMS.sig").read_bytes()
         body = sums.read_bytes() + (b"# changed\n" if tamper else b"")
@@ -121,6 +122,20 @@ class AppUpdate(unittest.TestCase):
         with self.assertRaises(fetch.Failure) as e:
             self.run_update()
         self.assertEqual(e.exception.code, "bad_signature")
+
+    def test_an_older_signed_list_under_a_newer_tag_is_refused(self):
+        self.publish(signed_tag="vPKP1.0")
+        with self.assertRaises(fetch.Failure) as e:
+            self.run_update()
+        self.assertEqual(e.exception.code, "bad_signature")
+
+    def test_a_download_address_outside_github_is_refused(self):
+        self.publish()
+        os.environ["O2N_GITHUB_API"] = "http://127.0.0.2:1"
+        with self.assertRaises(fetch.Failure) as e:
+            self.run_update()
+        os.environ["O2N_GITHUB_API"] = self.base
+        self.assertIn(e.exception.code, ("bad_answer", "network"))
 
     def test_wrong_file_is_refused_and_removed(self):
         self.publish()

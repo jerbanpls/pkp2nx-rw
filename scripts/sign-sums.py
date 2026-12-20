@@ -7,7 +7,11 @@ key the fetcher carries.
 
 Run in the release worktree, where the key is; the key never leaves it.
 
-usage: scripts/sign-sums.py SHA256SUMS [--seed private/swupd/prod.seed]
+The signature covers the release's tag and the list (o2n_fetch.signed_message),
+so an older release's signed list cannot pass under a newer tag.
+
+usage: scripts/sign-sums.py SHA256SUMS --tag vPKP1.2.3
+                            [--seed private/swupd/prod.seed]
                             [--fingerprint 6c55c3b9c8c04488]
 """
 import argparse
@@ -46,6 +50,7 @@ def fetcher():
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("sums", type=Path)
+    ap.add_argument("--tag", required=True, help="the release's tag, such as vPKP1.2.3")
     ap.add_argument("--seed", type=Path, default=ROOT / "private/swupd/prod.seed")
     ap.add_argument("--fingerprint", default=PROD_FINGERPRINT,
                     help="the public key's first 16 hex digits it must have")
@@ -53,7 +58,8 @@ def main(argv=None):
     seed = a.seed.read_bytes()
     if len(seed) != 32 or a.seed.is_symlink() or a.seed.stat().st_mode & 0o077:
         sys.exit("sign-sums: %s is not a protected 32-byte seed" % a.seed)
-    msg = a.sums.read_bytes()
+    f = fetcher()
+    msg = f.signed_message(a.tag, a.sums.read_bytes())
     with tempfile.TemporaryDirectory(prefix="o2n-sign-") as work:
         c = crypto(work)
         sk, pk = ctypes.create_string_buffer(64), ctypes.create_string_buffer(32)
@@ -64,7 +70,6 @@ def main(argv=None):
         sig = ctypes.create_string_buffer(64)
         c.crypto_ed25519_sign(sig, sk, msg, len(msg))
         ok_mono = c.crypto_ed25519_check(sig, pk.raw, msg, len(msg)) == 0
-    f = fetcher()
     ok_fetch = f.ed25519_ok(pk.raw, msg, sig.raw)
     if a.fingerprint == PROD_FINGERPRINT and pk.raw != f.PROD_KEY:
         sys.exit("sign-sums: the fetcher's key is not this key")
@@ -73,8 +78,8 @@ def main(argv=None):
                  (ok_mono, ok_fetch))
     out = a.sums.with_name(a.sums.name + ".sig")
     out.write_bytes(sig.raw)
-    print("sign-sums: %s signed by key %s; checked by monocypher and the fetcher" %
-          (out, pk.raw.hex()[:16]))
+    print("sign-sums: %s signed for %s by key %s; checked by monocypher and the fetcher" %
+          (out, a.tag, pk.raw.hex()[:16]))
 
 
 if __name__ == "__main__":
