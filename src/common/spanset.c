@@ -1,129 +1,100 @@
-/* Address spans for lookups from any thread, one writer (o2n/spanset.h). */
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jerbanpls
+#include <o2n/spanset.h>
 
-#include "o2n/spanset.h"
+/* One writer. Each field is atomic too: observing any part of an edit
+ * orders the final sequence check after the writer's odd marker. */
+#define read_field(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define publish(p, value) __atomic_store_n((p), (value), __ATOMIC_RELEASE)
 
-#define LD(p) __atomic_load_n((p), __ATOMIC_RELAXED)
-#define ST(p, v) __atomic_store_n((p), (v), __ATOMIC_RELAXED)
-
-static void w_begin(O2nSpanSet *s)
+static O2nSpan snapshot(const O2nSpan *entry)
 {
-    ST(&s->seq, LD(&s->seq) + 1);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
+    return (O2nSpan){
+        read_field(&entry->lo), read_field(&entry->hi),
+        read_field(&entry->tag), read_field(&entry->aux)
+    };
 }
 
-static void w_end(O2nSpanSet *s)
+static void replace(O2nSpan *slot, O2nSpan value)
 {
-    __atomic_store_n(&s->seq, LD(&s->seq) + 1, __ATOMIC_RELEASE);
+    publish(&slot->lo, value.lo);
+    publish(&slot->hi, value.hi);
+    publish(&slot->tag, value.tag);
+    publish(&slot->aux, value.aux);
 }
 
-static void put(O2nSpan *d, const O2nSpan *v)
+/* Count entries ending at or before address. */
+static uint32_t skip_left(const O2nSpanSet *set, uint64_t address)
 {
-    ST(&d->lo, v->lo);
-    ST(&d->hi, v->hi);
-    ST(&d->tag, v->tag);
-    ST(&d->aux, v->aux);
-}
-
-/* The first span whose lo is above a, from 0 to n. */
-static uint32_t upper(const O2nSpan *e, uint32_t n, uint64_t a)
-{
-    uint32_t lo = 0, hi = n;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        if (LD(&e[mid].lo) <= a) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
+    uint32_t begin = 0, end = read_field(&set->n);
+    while (begin != end) {
+        uint32_t pivot = begin + (end - begin) / 2;
+        if (read_field(&set->e[pivot].hi) <= address)
+            begin = pivot + 1;
+        else
+            end = pivot;
     }
-    return lo;
+    return begin;
 }
 
 bool o2n_spanset_add(O2nSpanSet *s, uint64_t lo, uint64_t hi, uint32_t tag, uint32_t aux)
 {
-    if (hi <= lo) {
-        return true;
+    if (hi <= lo) return true;
+    uint32_t position = skip_left(s, lo);
+    uint32_t count = read_field(&s->n);
+    bool fits = count < O2N_SPANSET_CAP &&
+                (position == count || read_field(&s->e[position].lo) >= hi);
+    uint32_t epoch = read_field(&s->seq);
+    publish(&s->seq, epoch + 1);
+    if (fits) {
+        for (uint32_t i = count; i > position; --i)
+            replace(&s->e[i], snapshot(&s->e[i-1]));
+        replace(&s->e[position], (O2nSpan){lo, hi, tag, aux});
+        publish(&s->n, count + 1);
+    } else {
+        publish(&s->lost, 1);
     }
-    uint32_t n = s->n;
-    uint32_t at = upper(s->e, n, lo);
-    bool overlap = (at > 0 && s->e[at - 1].hi > lo) || (at < n && s->e[at].lo < hi);
-    if (overlap || n >= O2N_SPANSET_CAP) {
-        __atomic_store_n(&s->lost, 1, __ATOMIC_RELEASE);
-        return false;
-    }
-    O2nSpan v = {lo, hi, tag, aux};
-    w_begin(s);
-    for (uint32_t i = n; i > at; i--) {
-        put(&s->e[i], &s->e[i - 1]);
-    }
-    put(&s->e[at], &v);
-    ST(&s->n, n + 1);
-    w_end(s);
-    return true;
+    publish(&s->seq, epoch + 2);
+    return fits;
 }
 
 uint32_t o2n_spanset_drop(O2nSpanSet *s, uint32_t tag)
 {
-    uint32_t n = s->n, k = 0;
-    for (uint32_t i = 0; i < n && !k; i++) {
-        k = s->e[i].tag == tag;
+    uint32_t epoch = read_field(&s->seq);
+    uint32_t count = read_field(&s->n), kept = 0;
+    publish(&s->seq, epoch + 1);
+    for (uint32_t i = 0; i < count; ++i) {
+        if (read_field(&s->e[i].tag) == tag) continue;
+        if (kept != i) replace(&s->e[kept], snapshot(&s->e[i]));
+        ++kept;
     }
-    if (!k) {
-        return 0;
-    }
-    w_begin(s);
-    uint32_t out = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (s->e[i].tag != tag) {
-            if (out != i) {
-                put(&s->e[out], &s->e[i]);
-            }
-            out++;
-        }
-    }
-    ST(&s->n, out);
-    w_end(s);
-    return n - out;
+    publish(&s->n, kept);
+    publish(&s->seq, epoch + 2);
+    return count - kept;
 }
 
 int o2n_spanset_find_span(const O2nSpanSet *s, uint64_t a, O2nSpan *out)
 {
-    for (int t = 0; t < 8; t++) {
-        uint32_t q = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
-        if (q & 1) {
-            continue;
-        }
-        if (LD(&s->lost)) {
-            return -1;
-        }
-        uint32_t n = LD(&s->n);
-        if (n > O2N_SPANSET_CAP) {
-            n = O2N_SPANSET_CAP;
-        }
-        uint32_t i = upper(s->e, n, a);
-        bool in = i > 0 && a < LD(&s->e[i - 1].hi);
-        O2nSpan v = {0, 0, 0, 0};
-        if (in) {
-            v.lo = LD(&s->e[i - 1].lo);
-            v.hi = LD(&s->e[i - 1].hi);
-            v.tag = LD(&s->e[i - 1].tag);
-            v.aux = LD(&s->e[i - 1].aux);
-        }
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (LD(&s->seq) == q) {
-            *out = v;
-            return in ? 1 : 0;
-        }
+    for (unsigned attempt = 0; attempt < 5; ++attempt) {
+        uint32_t epoch = read_field(&s->seq);
+        if (epoch & 1) continue;
+        if (read_field(&s->lost)) return -1;
+        uint32_t pos = skip_left(s, a);
+        O2nSpan candidate = {0};
+        if (pos < read_field(&s->n))
+            candidate = snapshot(&s->e[pos]);
+        if (read_field(&s->seq) != epoch) continue;
+        if (a < candidate.lo || a >= candidate.hi) return 0;
+        if (out) *out = candidate;
+        return 1;
     }
     return -1;
 }
 
 int o2n_spanset_find(const O2nSpanSet *s, uint64_t a, uint32_t *tag)
 {
-    O2nSpan v;
-    int r = o2n_spanset_find_span(s, a, &v);
-    if (r >= 0) {
-        *tag = v.tag;
-    }
-    return r;
+    O2nSpan match;
+    int result = o2n_spanset_find_span(s, a, &match);
+    if (result == 1 && tag) *tag = match.tag;
+    return result;
 }
