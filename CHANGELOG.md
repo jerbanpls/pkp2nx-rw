@@ -11,6 +11,12 @@ name are not part of PKP2NX.
 
 ### Added
 
+- **Finish crafting now**, in the in-game Settings, **Mods** tab (experimental): move it to **Use now**
+  and every item-making job in progress is sped up, so the game's own timer finishes it a moment later.
+  Your own jobs only; game 3.0.0 only; during Link Play only the host can use it.
+- **Auto-stack**, in the **Mods** tab (experimental, off by default): each time the bag or a container
+  screen opens, the game's own sort tops up partial stacks of the same item. It also puts the bag in the
+  game's sort order, as Inventory auto-sort does.
 - **Building time skip** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
   every building under construction with a builder at work is finished at once, with the game's own
   finishing steps. The row then shows **Done** or **No change**. Still experimental, but not prone to

@@ -15,6 +15,7 @@ enum class Key : uint8_t {
     CameraAimReach,
     InventorySort,
     InventoryAutosort,
+    AutoStack,
     BoxTabs,
     BoxTabPages,
     BigBoxTabs,

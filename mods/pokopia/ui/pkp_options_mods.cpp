@@ -21,6 +21,7 @@
 
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
+#include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
 
 namespace nxrt::games::pkp::options_detail {
@@ -63,6 +64,7 @@ char* put_thousands(char* out, char* end, uint32_t v) {   // 12,345
 bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
 bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
+bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 
 constexpr Def kDefs[] = {
@@ -74,6 +76,7 @@ constexpr Def kDefs[] = {
      Kind::Int, Key::CameraAimReach, 0},
     {"Inventory sort", Kind::Bool, Key::InventorySort, kAlways, nullptr, nullptr},
     {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, kAlways, nullptr, nullptr},
+    {"Auto-stack", Kind::Bool, Key::AutoStack, kAlways, nullptr, nullptr},
     {"Box tabs", Kind::Bool, Key::BoxTabs, kAlways, nullptr, nullptr},
     {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr},
     {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr},
@@ -84,6 +87,8 @@ constexpr Def kDefs[] = {
     // Owner, 2026-12-20 (issue #4): a one-press action replaces the Y-Y skip (Key::SkipBuild has no row and does nothing any more).
     {"Building time skip", Kind::Action, Key::Count, kAlways, &do_finish_buildings,
      "Experimental, but not prone to crashes. Use now finishes every building in progress with a builder at work. Game 3.0.0; Link Play: host only."},
+    {"Finish crafting now", Kind::Action, Key::Count, kAlways, &do_finish_crafting,
+     "Experimental. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
 };
 // The Cheats tab (owner, 2026-12-19: cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
 // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
