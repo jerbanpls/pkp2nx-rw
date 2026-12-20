@@ -32,6 +32,7 @@
 #include "mods/pkp_cheats.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
+#include "nxrt/log.h"
 
 namespace nxrt::games::pkp::options_detail {
 namespace {
@@ -354,6 +355,9 @@ public:
                 continue;
             }
             apply(defs_[d], vals_[d]);
+            if (defs_[d].key != Key::Count)
+                NXLOG_I("options", "set: \"%s\" position %d -> %d, setting now %d", defs_[d].label, orig_v_[d], vals_[d],
+                        settings::get_int(defs_[d].key));
         }
     }
     void accept() override {

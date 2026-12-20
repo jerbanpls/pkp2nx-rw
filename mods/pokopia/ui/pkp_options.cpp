@@ -272,6 +272,13 @@ int hook_option(::Ctx* c, uint64_t, void*) {
 int hook_commit(::Ctx* c, uint64_t, void*) {
     if (!g.active || c->x[0] != g.child) return 0;
     vector_to_store();
+    // What leaving the screen did with the mods' rows: saved, thrown away, or neither (a redraw). The value rows (speeds, text
+    // speed) log no store line of their own, so this line and the model's commit lines show where a changed value went.
+    static int leave_logs = 0;
+    if (leave_logs < 200 && ((c->x[1] & 1) || rd<int>(g.child + 0x354) != 0)) {
+        ++leave_logs;
+        NXLOG_I(kTag, "leave: %s (tab %d)", (c->x[1] & 1) ? "changes saved" : "changes discarded", g.tab);
+    }
     if (c->x[1] & 1) {
         for (int t = 0; t < g_tabs; ++t)
             if (g_tab_list[t].model) g_tab_list[t].model->commit(c);
