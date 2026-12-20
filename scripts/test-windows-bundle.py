@@ -184,7 +184,10 @@ def test(archive):
         (app / "portable.txt").write_text("", encoding="utf-8")
         apply = [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Zip"]
         run(*apply, archive, "-Root", root, "-NoStart")
-        check_files(app, ["pkp2nx-gui.exe", "engine/o2n_fetch.py", "data/marker.txt", "portable.txt"])
+        check_files(app, ["pkp2nx-gui.exe", "engine/o2n_fetch.py", "data/marker.txt"])
+        # The portable marker is usually an empty file: only that it is there counts.
+        if not (app / "portable.txt").is_file():
+            raise ValueError("the self-update lost portable.txt")
         check_files(root / ".pkp2nx-previous/bin", ["pkp2nx-gui.exe"])
         if (app / "data/marker.txt").read_text(encoding="utf-8") != "kept":
             raise ValueError("the self-update lost the portable data")
