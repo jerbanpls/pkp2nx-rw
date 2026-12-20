@@ -73,6 +73,7 @@ bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weather ids 1..4 (the ids the earlier test bridge documents)
+                                              // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
 
 constexpr Def kDefs[] = {
     {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
@@ -118,7 +119,7 @@ constexpr Def kTestingDefs[] = {
     {"Unlock all recipes", Kind::Action, Key::Count, Key::Testing, &do_unlock_recipes,
      "Testing cheat. Use now learns every recipe you do not know yet, at once. Shows Done or No change. Keep a backup of your save."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
-     "Testing cheat. Move left or right to pick a weather by number (1 to 4). Set when you leave Settings and held until you pick Game's own."},
+     "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -222,10 +223,11 @@ public:
                 put_str(e, out + n, " cells");
                 return out;
             }
-            case Kind::Weather: {
+            case Kind::Weather: {   // owner's Lite test, 2026-12-20: 3 is rain; 1, 2 and 4 showed no weather (clear skies)
                 if (pos <= 0) return "Game's own";
-                char* e = put_str(out, out + n, "Weather ");
-                put_int(e, static_cast<size_t>(out + n - e), pos);
+                char* e = put_str(out, out + n, pos == 3 ? "Rain (" : "Clear (");
+                e = put_int(e, static_cast<size_t>(out + n - e), pos);
+                put_str(e, out + n, ")");
                 return out;
             }
             case Kind::Coins: {

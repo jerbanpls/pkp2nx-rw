@@ -431,7 +431,7 @@ int main(int argc, char** argv) {
         assert(rc >= 0 && wt >= 0 && te.shape(rc).use == Use::Press && te.shape(wt).use == Use::Value && te.shape(wt).hi == 4);
         assert(!std::strncmp(te.desc(rc), "Testing cheat.", 14) && !std::strncmp(te.desc(wt), "Testing cheat.", 14));
         assert(value_in(te, rc) == "Not used" && value_in(te, wt) == "Game's own");
-        assert(std::string(te.value_text(wt, 1, b, sizeof b)) == "Weather 1" && std::string(te.value_text(wt, 4, b, sizeof b)) == "Weather 4");
+        assert(std::string(te.value_text(wt, 1, b, sizeof b)) == "Clear (1)" && std::string(te.value_text(wt, 3, b, sizeof b)) == "Rain (3)");
         g_last_on = false;
         te.press(nullptr, rc, 1);
         assert(g_recipe_calls == 1 && g_last_on && value_in(te, rc) == "No change");

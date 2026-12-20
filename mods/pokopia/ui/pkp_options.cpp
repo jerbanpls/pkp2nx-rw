@@ -307,11 +307,22 @@ void show_tab(::Ctx* c, int keep = -1) {
     call(c, g.base + kRedraw, g.child, 0, 0, 0);
 }
 
+// Owner, Lite 2026-12-20: some rows flickered or did not seem to switch. Every switch with rows under it, every Use now and every tab
+// change logs one line (what moved, the rows before and after, the cursor), so a player's log shows what the screen did.
+int g_store_logs = 0;
+constexpr int kStoreLogMax = 400;   // per game start
+
 int hook_store(::Ctx* c, uint64_t, void*) {
     int row = -1;
     TabModel* m = c->x[0] == g.child ? shown(c->x[1] & 0xff, &row) : nullptr;
     if (!m) return 0;
     const int pos = static_cast<int>(c->x[2]);
+    const Use use = m->shape(row).use;
+    if (use != Use::Value && g_store_logs < kStoreLogMax) {
+        ++g_store_logs;
+        NXLOG_I(kTag, "store: tab %d row %d \"%s\" %s to %d (rows %d, cursor %d)", g.tab, row, m->label(row),
+                use == Use::Press ? "press" : use == Use::Rows ? "rows" : "read-only", pos, m->count(), list_selection(c));
+    }
     switch (m->shape(row).use) {
         case Use::Value: return 0;
         case Use::Press: {                           // the model acts now; the list is built again so the row shows the result
@@ -332,6 +343,10 @@ int hook_store(::Ctx* c, uint64_t, void*) {
             vector_to_store();
             row_after = pick_keep(*m, row, pos);   // the moved row is found again by its label: a Page row may appear above it
             m->shown(c);   // a switch that shows the item editor's rows (Item editor, Testing features) reads the bag now
+            if (g_store_logs < kStoreLogMax) {
+                ++g_store_logs;
+                NXLOG_I(kTag, "store: tab %d now %d rows, cursor to row %d (was at %d)", g.tab, m->count(), row_after, at);
+            }
             // The game keeps the widgets of a list whose rows are the same, so they would not read the new values: an empty list
             // first makes the second build create them again. The cursor stays on the row it was on (owner, 2026-12-18: going back
             // to the top after each press was not usable).
@@ -356,7 +371,12 @@ int change_tab(::Ctx* c, int dir) {
         return 1;
     }
     vector_to_store();
+    const int from = g.tab;
     g.tab = (g.tab + dir + g_tabs) % g_tabs;
+    if (g_store_logs < kStoreLogMax) {
+        ++g_store_logs;
+        NXLOG_I(kTag, "tab %d -> %d (%s), %d rows", from, g.tab, g_tab_list[g.tab].title ? g_tab_list[g.tab].title : "game's", row_count(g.tab));
+    }
     if (g_tab_list[g.tab].model) g_tab_list[g.tab].model->shown(c);   // Switch port: the Items tab reads the bag again
     wr<int>(child + kTabIndex, g.tab);
     wr<uint8_t>(child + kGroup, g_tab_list[g.tab].group);
