@@ -137,7 +137,7 @@ constexpr Def kTestingDefs[] = {
     {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
     {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
-     "Testing cheat. Use now fills friendship for every Pokemon you have met that lives on this island. Shows Done or No change."},
+     "Testing cheat. Use now fills friendship for each Pokemon you have met that is loaded nearby, as the game raises it. Shows Done or No change."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);

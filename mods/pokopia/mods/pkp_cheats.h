@@ -34,10 +34,9 @@ bool refill_bag(::Ctx* c, int count);
 // recipe changed.
 bool unlock_recipes(::Ctx* c, bool on = false);
 
-// Max friendship (owner, 2026-12-20): every creature the player has met (its friend record holds the own user id, the game's own test)
-// and that lives on this island (its data id is in this island's character records, so its maximum can be read from the game's
-// tables) gets its friendship points raised to that maximum. Records no one has met are never touched; on Cloud Island it refuses. True
-// when any creature changed.
+// Max friendship (owner, 2026-12-20): every creature loaded nearby that the player has met gets the game's own setter asked for the
+// highest friendship, which it clamps to that creature's maximum (its level-up steps run as usual). Records of creatures not loaded or
+// not met are never touched; on Cloud Island it refuses. True when any creature changed.
 bool max_friendship(::Ctx* c, bool on = false);
 
 // Sets the weather: id 1..4 holds that weather (kSetWeather, lock 1); 0 gives it back to the game (only after one was set). True when the

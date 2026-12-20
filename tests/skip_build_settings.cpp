@@ -506,7 +506,8 @@ int main(int argc, char** argv) {
         set_testing(1);
         const int mf = find_in(te, "Max friendship");
         assert(mf >= 0 && te.shape(mf).use == Use::Press && value_in(te, mf) == "Not used");
-        assert(!std::strncmp(te.desc(mf), "Testing cheat.", 14) && std::strlen(te.desc(mf)) < 160 && std::strstr(te.desc(mf), "met"));
+        assert(!std::strncmp(te.desc(mf), "Testing cheat.", 14) && std::strlen(te.desc(mf)) < 160 && std::strstr(te.desc(mf), "met") &&
+               std::strstr(te.desc(mf), "nearby"));
         g_last_on = false;
         te.press(nullptr, mf, 1);
         assert(g_friend_calls == 1 && g_last_on && value_in(te, mf) == "No change");
