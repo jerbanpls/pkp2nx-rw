@@ -9,8 +9,7 @@ this time where they do, and time travel in the game's own Settings menu can
 even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
-**Latest release: [PKP1.2.3](../../releases/latest)** ·
-**Test build: [PKP1.3-pre2](../../releases/tag/vPKP1.3-pre2)** ·
+**Latest release: [PKP1.3](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -39,26 +38,37 @@ find PKP2NX.
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## Test build: PKP1.3-pre2
+## Updating to PKP1.3
 
-A pre-release for players who want to help test. You do not need it: PKP1.2.3
-stays the release to use. Consoles with **Test builds** on in the settings app
-get it under System → Updates.
+PKP1.3 lets your save grow as the game needs instead of stopping at 64 MiB,
+the cause of saves failing once full ([#5](../../issues/5)). The new sizes are
+part of the installed title, so **rebuild the title once and install it
+again**. Your save is kept. Back it up with **JKSV** first anyway.
 
-- **The Testing tab** in the game's own Settings, off until you switch on
-  **Testing features**. New in pre2: Faster walking, Text speed, Time of day,
-  Longer days, and the cheats Complete item list, Learn all moves and Max
-  friendship. Building time skip now works for every building that has started.
-  From pre1: Finish crafting now, Auto-stack, Unlock all recipes, Weather and
-  Add an item. Single player for the cheats.
-- **Save editor (pre1):** move and reaction wheels, Dive and food boosts, and
+| You use | Do this |
+|---|---|
+| **Desktop app 1.2.3 or newer** (Windows, Linux, Mac) | Start the app and accept the update. Open **Games → Pokopia**, build the **title** (it shows as not done), press **Copy the title only**, then install `/switch/pkp2nx/install/Pokopia.nsp` on the Switch with your NSP installer. |
+| **Desktop app older than 1.2.3** | Download the app from [Releases](../../releases/latest), start it, then the same steps. |
+| **Only the Switch** (System → Updates) | It says this update needs the PC: do the desktop app steps once. Later updates install on the Switch again. |
+| **Command line** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` and `push-game games/pokopia`, then install the title. |
+| **New to PKP2NX** | Nothing extra: [Quick start](#quick-start) builds the title with the fix. |
+
+## What's new in PKP1.3
+
+- **Save size fixed** (see above), and less memory used while loading and saving.
+- **The Testing tab** in the game's own **Settings** stays, **off by default**:
+  switch on **Testing features** to see it. Building time skip, Finish
+  crafting now, Auto-stack, Unlock all recipes, Weather, Text speed, Time of
+  day, Faster walking, Complete item list, Learn all moves, Max friendship,
+  Longer days and Add an item. Back up with JKSV before using them, and send
+  your log (`/switch/pkp2nx/games/pokopia/logs/last.log`) with reports.
+- **Save editor:** move and reaction wheels, Dive and food boosts, and
   unlocking single catalogue entries.
+- Fixes: Text speed, Faster walking and Longer days now built and switched on
+  correctly; Mac ffmpeg detection ([#3](../../issues/3)); FTP copies no longer
+  stop on "File exists".
 
-**Testers, please:** always back up your save with **JKSV** before testing,
-above all the save you play every day: several rows change it for good. And
-send your **logs** with every test (`/switch/pkp2nx/games/pokopia/logs/last.log`),
-whether it worked or not ([how to test](docs/testing.md#t10-testing-tab-pkp13-pre1-and-newer),
-[report](../../issues)). Rows move to Mods or Cheats once reports show they work.
+Full list: [CHANGELOG.md](CHANGELOG.md#pkp13).
 
 ## What's new in PKP1.2.3
 
@@ -404,7 +414,8 @@ so it is not shown here.
 **How do I update PKP2NX?**
 Open the PKP2NX app in the homebrew menu, then **System → Updates**. It
 installs signed updates without the PC. Coming from PKP1.1, install PKP1.2
-once with the desktop app first.
+once with the desktop app first. **PKP1.3 is the exception:** it needs the
+desktop app once to rebuild the title ([Updating to PKP1.3](#updating-to-pkp13)).
 
 **An update made things worse. How do I go back?**
 **System → Updates → Undo last update** puts the previous files back, until
