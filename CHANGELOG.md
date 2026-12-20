@@ -51,7 +51,7 @@ apply, including that its fixes need more testing on a Switch.
 - **The Switch update fails, or the game misbehaves after it:** in the PKP2NX app open
   **System → Updates → Undo last update** to go back to PKP1.2.1. If the settings app does not start,
   open **PKP2NX Rescue** from the homebrew menu.
-- **Anything else:** please [open an issue](https://github.com/jerbanpls/pkp2nx-rw/issues) with your
+- **Anything else:** please open an issue on GitHub (the **Issues** tab of this project) with your
   `last.log` and `last-summary.txt` (in the game's `logs` folder) and a line on what you did. Every
   report helps, and we read them all.
 
