@@ -75,7 +75,8 @@ int hook_screen_frame(::Ctx* c, uint64_t, void*) {
     const uint64_t screen = c->x[0];
     if (!screen || !mem::is_mapped(screen, 0x1a8) || rd<uint64_t>(screen) != g.base + kScreenVtable) return 0;
     const uint32_t now = g.frame.load(std::memory_order_relaxed);
-    const bool on = settings::get_bool(settings::Key::InventorySort) && settings::get_bool(settings::Key::InventoryAutosort);
+    const bool on = (settings::get_bool(settings::Key::InventorySort) && settings::get_bool(settings::Key::InventoryAutosort)) ||
+                    settings::get_bool(settings::Key::AutoStack);   // Auto-stack: the same game sort (it merges, then orders)
     if (screen != g.screen || now - g.last_frame > kReopenFrames) {   // the screen (re)opened
         g.screen = screen;
         g.auto_pending = on;

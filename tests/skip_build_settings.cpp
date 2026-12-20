@@ -4,6 +4,7 @@
 // mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp}.
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
+#include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
 #include "nxrt/host.h"
 #include "ui/pkp_options_model.h"
@@ -30,6 +31,12 @@ namespace nxrt::games::pkp::skip_build {
 bool g_finish_result = false;
 int g_finish_calls = 0;
 bool finish_all(Ctx*) { ++g_finish_calls; return g_finish_result; }
+}
+
+namespace nxrt::games::pkp::finish_craft {
+bool g_craft_result = false;
+int g_craft_calls = 0;
+bool finish_all(Ctx*) { ++g_craft_calls; return g_craft_result; }
 }
 
 // A stand-in for the item editor's two rows (the real one reads the game's bag).
@@ -90,6 +97,50 @@ int main(int argc, char** argv) {
         assert(settings::get_bool(Key::CraftRange));
     }
 
+    {   // "Finish crafting now": an action row, same shape as Building time skip
+        using options_detail::Use;
+        int i = 0;
+        while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
+        if (i == tab.count() && !std::strcmp(tab.label(0), "Page")) {   // on the other page
+            tab.store(); tab.pick(0, 0);
+            i = 0;
+            while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
+        }
+        assert(i < tab.count() && tab.shape(i).use == Use::Press);
+        const std::string d = tab.desc(i);
+        assert(d.find("Experimental") != std::string::npos && d.find("Use now") != std::string::npos && d.size() < 160);
+        char b[64];
+        assert(std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not used");
+        tab.press(nullptr, i, 1);
+        assert(finish_craft::g_craft_calls == 1 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "No change");
+        finish_craft::g_craft_result = true;
+        tab.press(nullptr, i, 1);
+        assert(finish_craft::g_craft_calls == 2 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Done");
+        tab.commit(nullptr);
+        tab.accept();
+        assert(finish_craft::g_craft_calls == 2);
+    }
+    {   // Auto-stack: a Bool row right after Inventory auto-sort, off by default, saved and loaded, note under 160 chars
+        tab.open(nullptr);
+        int k = 0, a = 0;
+        const bool paged = !std::strcmp(tab.label(0), "Page");
+        if (paged) { tab.store(); tab.pick(0, 0); }
+        while (k < tab.count() && std::strcmp(tab.label(k), "Auto-stack")) ++k;
+        while (a < tab.count() && std::strcmp(tab.label(a), "Inventory auto-sort")) ++a;
+        assert(k < tab.count() && a < tab.count() && k == a + 1);
+        assert(!settings::get_bool(Key::AutoStack) && !tab.cur[k]);
+        assert(std::strlen(settings::row(Key::AutoStack).note) < 160 && std::strstr(settings::row(Key::AutoStack).note, "Experimental"));
+        tab.cur[k] = 1;
+        tab.commit(nullptr);
+        tab.accept();
+        assert(settings::get_bool(Key::AutoStack) && settings::save());
+        settings::load(argv[1]);
+        assert(settings::get_bool(Key::AutoStack));
+        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "auto_stack = off\n";
+        settings::load(argv[1]);
+        assert(!settings::get_bool(Key::AutoStack));
+        tab.open(nullptr);
+    }
     // 2026-12-18 menu pass: a switch other rows need shows or hides them at once; action rows say Left / Right, then their result.
     auto find = [&](const char* label) {   // turns to the page that holds it (the Page row, when there is one, is row 0)
         const bool paged = !std::strcmp(tab.label(0), "Page");
@@ -118,6 +169,26 @@ int main(int argc, char** argv) {
         return -1;
     };
     auto value_in = [&](TabModel& m, int k) { static char b[64]; return std::string(m.value_text(k, m.cur[k], b, sizeof b)); };
+
+    // Paging: 11 rows fit without a Page row; with Box tabs on (2 more rows) 13 rows page at 12 per page and every row is reachable.
+    {
+        tab.open(nullptr);
+        assert(std::strcmp(tab.label(0), "Page") && tab.count() <= 13);
+        int bt = 0;
+        while (std::strcmp(tab.label(bt), "Box tabs")) ++bt;
+        tab.cur[bt] = 1;
+        tab.store();
+        options_detail::pick_keep(tab, bt, 1);
+        assert(!std::strcmp(tab.label(0), "Page") && tab.count() <= 13);
+        const int pages = tab.shape(0).hi + 1;
+        assert(pages == 2);
+        int seen = 0;
+        for (int p = 0; p < pages; ++p) { tab.store(); tab.pick(0, p); assert(tab.count() <= 13); seen += tab.count() - 1; }
+        assert(seen == 13);
+        assert(find("Finish crafting now") >= 0 && find("Auto-stack") >= 0 && find("Building time skip") >= 0);
+        tab.revert();
+        tab.open(nullptr);
+    }
 
     // Mods: settings only; the cheats have their own tab (owner, 2026-12-19).
     tab.open(nullptr);
