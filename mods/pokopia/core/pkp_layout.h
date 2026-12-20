@@ -485,6 +485,21 @@ constexpr uint64_t kFriendDaily = 0x177;     // u8 once-gate of the talk / play 
 constexpr uint64_t kFriendAcquainted = 0x178;   // u8 "ours" with no parents (0x28538c reads; 0x296770 on Cloud Island, 0x3b83c4 set)
 constexpr uint64_t kFriendFlag17a = 0x17a;   // u8 set by script callback slot 175 (0x4ab268)
 constexpr uint64_t kFriendOnce17d = 0x17d;   // u8 once-gate of 0x3a83a0's friendship (0x3a8954 reads, 0x3a8d44 sets)
+// Max friendship (pkp_cheats.cpp, owner 2026-12-20; 3.0.0 code, read statically, notes in pkrecomp-switch-mods FRIENDSHIP.md).
+// +0x8 16 bytes: the user id of the player the creature is friends with. The registration 0x2c0480 copies one in (on Cloud Island it
+// sets kFriendAcquainted instead); 0x2cd254 rewrites it to the own id (save root + kOwnUserId) when it is set and differs. 0x2ac158
+// (comp) is true when it equals the own id (and, on Cloud Island, kFriendAcquainted is clear); the game's setter refuses a creature
+// without it, so a zero id is a record no one has met.
+constexpr uint64_t kFriendUserId = 0x8;
+// The game's setter 0x3f8640 (comp, s16 points, flag): needs the live creature (its actor from comp +8), clamps to the creature's
+// maximum, writes kFriendPoints and, when the level (0x36bcd8) rises, fills kFriendMeter (0x3f9014). The level is computed from the
+// points every time (no cached level): row +0x16 .. +0x24 the thresholds of levels 1..8, +0x26 the maximum (level 10 at or above it).
+// The row for a creature: its data id -> chara data table (kCharaDataTable) row +0x12 -> monster table (kMonsterTable) row +0x20 ->
+// friendship table (kFriendTypeTable) row (0x2ac698, 0xb1fcd8); each row's record is at row + 8. Data-table manager offsets (tables::).
+constexpr uint64_t kCharaDataTable = 0x298, kCharaDataMonster = 0x12;
+constexpr uint64_t kMonsterTable = 0x9c0, kMonsterFriendType = 0x20;
+constexpr uint64_t kFriendTypeTable = 0x5d0, kFriendTypeLevel8 = 0x24, kFriendTypeMax = 0x26;
+constexpr uint64_t kCharaStatusDataId = 0x24;   // u16 at kCharaStatus + chara * kCharaStatusStride: the creature's data id (STGDAT)
 // ---- gimmick ownership (pkp_coop_owner.cpp; modding-docs coop-v2/role-census/build/owner.md) ----
 constexpr uint64_t kOwnIndexOf = M(0x27a9a8);          // () -> u8 this process's member index (NM+0xb3381), the owner byte's value
 constexpr uint64_t kGimmickOwnerApply = M(0x59d700);   // (&kind, x, y, z, &idx, take, quiet, slot): an ownership take or release

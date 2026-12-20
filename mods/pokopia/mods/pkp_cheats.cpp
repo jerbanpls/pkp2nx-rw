@@ -411,6 +411,79 @@ bool learn_moves(::Ctx* c, bool on) {
     if (!count && !flags_set) return false;
     notices::post("cheats", "All moves learned");
     return true;
+// Max friendship (owner, 2026-12-20; how it was found: pkrecomp-switch-mods FRIENDSHIP.md). The game's setter 0x3f8640 needs each
+// creature's live actor, so a creature in no loaded area could not be raised with it: the points are written directly instead, only
+// up to the maximum the game's own tables give that creature (the setter's clamp). Only the own records (save root + kFriendOwn, the
+// ones read offline away from Cloud Island) and only a record that holds the own user id (0x2ac158, the setter's gate) change. Not
+// done (the setter does them only for a live creature, or for the level-up): the level-up's thanks meter fill (kFriendMeter) and its
+// reaction; the level itself is computed from the points, so it shows the top level at once.
+// The maximum of the creature with this data id (1..kCreatureMax), from the three tables the setter reads; 0 when a row is missing.
+int16_t friend_max(::Ctx* c, uint16_t data_id) {
+    auto record = [&](uint64_t table, uint32_t id) -> uint64_t {
+        const uint64_t row = tables::row_or_first(c, g_base, table, id);
+        const uint64_t rec = row && guest::ok(row + 8, 8) ? guest::rd<uint64_t>(row + 8) : 0;
+        return rec && guest::ok(rec, 0x28) ? rec : 0;
+    };
+    const uint64_t chara = record(layout::kCharaDataTable, data_id);
+    const uint16_t monster = chara ? guest::rd<uint16_t>(chara + layout::kCharaDataMonster) : 0;
+    if (monster < 1 || monster > layout::kCreatureMax) return 0;
+    const uint64_t mon = record(layout::kMonsterTable, monster);
+    const uint16_t type = mon ? guest::rd<uint16_t>(mon + layout::kMonsterFriendType) : 0;
+    const uint64_t row = type ? record(layout::kFriendTypeTable, type) : 0;
+    if (!row) return 0;
+    const int16_t max = guest::rd<int16_t>(row + layout::kFriendTypeMax);
+    // A maximum below the level 8 threshold is not a row this reading understands: nothing is written for it.
+    return max > 0 && guest::rd<uint16_t>(row + layout::kFriendTypeLevel8) <= static_cast<uint16_t>(max) ? max : 0;
+}
+
+bool max_friendship(::Ctx* c, bool on) {
+#if PKP_GAME_BUILD != 300
+    (void)c;
+    (void)on;
+    NXLOG_I(kTag, "max friendship: only on game 3.0.0, nothing changed");
+    return false;
+#else
+    const uint64_t save = save_if_allowed(c, "max friendship", testing(on));
+    if (!save) return false;
+    if (guest::call(c, g_base + layout::kCloudIsland, 0) & 1) {   // there the game reads Cloud Island's own set, met by another test
+        notices::post("cheats", "not on Cloud Island");
+        NXLOG_I(kTag, "max friendship: refused on Cloud Island");
+        return false;
+    }
+    const uint64_t recs = save + layout::kFriendOwn, status = save + layout::kCharaStatus;
+    uint8_t own[layout::kUserIdSize];
+    if (!guest::ok(recs, uint64_t{layout::kFriendCount} * layout::kFriendSize) ||
+        !guest::ok(status, uint64_t{layout::kFriendCount} * layout::kCharaStatusStride) ||
+        !guest::read(save + layout::kOwnUserId, own, sizeof own))
+        return false;
+    bool any_id = false;
+    for (uint8_t b : own) any_id |= b != 0;
+    if (!any_id) {   // a zero own id would match every record no one has met
+        NXLOG_W(kTag, "max friendship: refused, the save's own user id is empty");
+        return false;
+    }
+    uint32_t raised = 0, full = 0, elsewhere = 0, no_row = 0, met = 0;
+    for (uint32_t chara = 0; chara < layout::kFriendCount; ++chara) {
+        const uint64_t rec = recs + uint64_t{chara} * layout::kFriendSize;
+        uint8_t id[layout::kUserIdSize];
+        std::memcpy(id, reinterpret_cast<const void*>(rec + layout::kFriendUserId), sizeof id);
+        if (std::memcmp(id, own, sizeof id) != 0) continue;   // not met (zero id), or not this player's
+        ++met;
+        const uint16_t data_id = guest::rd<uint16_t>(status + uint64_t{chara} * layout::kCharaStatusStride + layout::kCharaStatusDataId);
+        if (data_id < 1 || data_id > layout::kCreatureMax) { ++elsewhere; continue; }   // not in this island's character records
+        const int16_t max = friend_max(c, data_id);
+        if (max <= 0) { ++no_row; continue; }
+        const int16_t points = guest::rd<int16_t>(rec + layout::kFriendPoints);
+        if (points >= max) { ++full; continue; }
+        guest::wr<int16_t>(rec + layout::kFriendPoints, max);
+        if (++raised <= 8) NXLOG_I(kTag, "max friendship: chara %u (data id %u) %d -> %d", chara, data_id, points, max);
+    }
+    NXLOG_I(kTag, "max friendship: %u met, %u raised, %u already full, %u not on this island (no data id), %u without a table row", met,
+            raised, full, elsewhere, no_row);
+    if (!raised) return false;
+    notices::post("cheats", "Friendship maxed");
+    return true;
+#endif
 }
 
 // Weather (owner, 2026-12-20). kSetWeather(W, id, lock 1, s0 0, s1 -1), W = *(main + kEnvironment) + kEnvWeather (layout.h). Ids 1..4
