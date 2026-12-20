@@ -34,6 +34,12 @@ bool refill_bag(::Ctx* c, int count);
 // recipe changed.
 bool unlock_recipes(::Ctx* c, bool on = false);
 
+// Complete item list (owner, 2026-12-20, PKP1.3-pre2): marks every real item (an item record and a name in the game's language, the
+// rule of item_edit::list_addable) as obtained in the item history (m_itemHistory), as the game's own marker does it on your island.
+// Nothing goes into the bag; no item-acquire recipes are learned. Also refuses on Cloud Island (its list reads another table). True
+// when any item changed.
+bool complete_items(::Ctx* c, bool on = false);
+
 // Sets the weather: id 1..4 holds that weather (kSetWeather, lock 1); 0 gives it back to the game (only after one was set). True when the
 // game was called. weather_choice() is the last id set (0 = the game's own).
 bool set_weather(::Ctx* c, int id, bool on = false);

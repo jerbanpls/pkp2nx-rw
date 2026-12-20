@@ -21,6 +21,10 @@ name are not part of PKP2NX.
 - **Faster walking** (Testing tab): a slider that makes you walk and run faster on the ground: the game's own speed,
   or 125, 150, 175 or 200%. Off by default, set when you leave Settings. It does nothing during Link Play. Found by
   reading the game 3.0.0 code; not yet tested on a console.
+- **Complete item list** (Testing tab): **Use now** marks every real item (one with a name in the game's language)
+  as obtained in the game's item list, as picking it up on your island would; nothing goes into the bag and no
+  recipes are learned. Shows **Done** or **No change**. Single player only, not on Cloud Island; keep a save backup.
+  Found by reading the game 3.0.0 code; not yet tested on a console.
 
 ### Changed
 
