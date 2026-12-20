@@ -117,7 +117,25 @@ static const uint16_t gfx_cmds[] = {10, 1000, 1010, 1020, 1030, 1040, 1050};
    The runtime serves the dump's RomFS instead. 202 OpenDataStorageByDataId
    serves an add-on content (DLC) RomFS the runtime holds (romfs_boot.c). */
 static const uint16_t fs_rt[] = {200, 202};
-static const Child fs_child[] = {{200, O2N_IF_FS_ROM_STORAGE}, {202, O2N_IF_FS_ROM_STORAGE}};
+/* The commands that hand out an IFileSystem: 7 OpenFileSystemWithPatch, 8
+   OpenFileSystemWithId, 11 OpenBisFileSystem, 18 OpenSdCardFileSystem, 31
+   OpenGameCardFileSystem, 51 OpenSaveDataFileSystem, 52
+   OpenSaveDataFileSystemBySystemSaveDataId, 53 OpenReadOnlySaveDataFileSystem,
+   130 OpenCustomStorageFileSystem. Followed so an IFile is known as one
+   (ipc.c, file reads larger than their file). */
+static const Child fs_child[] = {{7, O2N_IF_FS_FILESYSTEM},   {8, O2N_IF_FS_FILESYSTEM},
+                                 {11, O2N_IF_FS_FILESYSTEM},  {18, O2N_IF_FS_FILESYSTEM},
+                                 {31, O2N_IF_FS_FILESYSTEM},  {51, O2N_IF_FS_FILESYSTEM},
+                                 {52, O2N_IF_FS_FILESYSTEM},  {53, O2N_IF_FS_FILESYSTEM},
+                                 {130, O2N_IF_FS_FILESYSTEM}, {200, O2N_IF_FS_ROM_STORAGE},
+                                 {202, O2N_IF_FS_ROM_STORAGE}};
+/* IFileSystem: 0 CreateFile .. 16 GetFileSystemAttribute (8 OpenFile, 9
+   OpenDirectory). IFile: 0 Read, 1 Write, 2 Flush, 3 SetSize, 4 GetSize, 5
+   OperateRange, 6 OperateRangeWithBuffer. Listed so their calls stay on the
+   path of plain Switch 1 commands. */
+static const uint16_t filesystem_s1[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+static const Child filesystem_child[] = {{8, O2N_IF_FS_FILE}};
+static const uint16_t file_s1[] = {0, 1, 2, 3, 4, 5, 6};
 /* IStorage: 0 Read, 1 Write, 2 Flush, 3 SetSize, 4 GetSize, 5 OperateRange. */
 static const uint16_t storage_cmds[] = {0, 1, 2, 3, 4, 5};
 
@@ -214,6 +232,9 @@ static const Iface k_ifaces[O2N_IF_COUNT] = {
     [O2N_IF_SSL_ROOT] = {"ISslService", false, LIST(ssl_root_s1), NOLIST, LIST(ssl_root_child)},
     [O2N_IF_SSL_CONTEXT] = {"ISslContext", false, NOLIST, NOLIST, LIST(ssl_ctx_child)},
     [O2N_IF_SSL_CONNECTION] = {"ISslConnection", false, NOLIST, NOLIST, NOLIST},
+    [O2N_IF_FS_FILESYSTEM] = {"IFileSystem", false, LIST(filesystem_s1), NOLIST,
+                              LIST(filesystem_child)},
+    [O2N_IF_FS_FILE] = {"IFile", false, LIST(file_s1), NOLIST, NOLIST},
 };
 
 static const Iface *get(O2nIface k)

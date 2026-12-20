@@ -58,6 +58,8 @@ typedef enum {
     O2N_IF_SSL_ROOT,          /* ssl:s root: ISslService */
     O2N_IF_SSL_CONTEXT,       /* ISslContext */
     O2N_IF_SSL_CONNECTION,    /* ISslConnection */
+    O2N_IF_FS_FILESYSTEM,     /* fsp-srv IFileSystem: a save, the SD card, a title's files */
+    O2N_IF_FS_FILE,           /* fsp-srv IFile, opened from an IFileSystem */
     O2N_IF_COUNT
 } O2nIface;
 

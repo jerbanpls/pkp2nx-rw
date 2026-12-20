@@ -256,7 +256,7 @@ enum { SESS_PLAIN = 0, SESS_AUD, SESS_RO, SESS_PL, SESS_FS, SESS_AOC, SESS_LDN }
 /* Domain objects whose interface is known: roots of known services, the
    objects known getters returned, and the runtime's local objects. Keyed by
    domain token; local objects (unique IDs) by ID alone. */
-#define OBJ_MAX 128
+#define OBJ_MAX 256 /* room for the fs file systems and files the game holds open */
 typedef struct {
     uint32_t domain; /* 0 = free */
     uint32_t id;
@@ -1941,15 +1941,17 @@ static void vib_log(const O2nIpcCall *c, const void *msg, size_t cap)
    writes, at the moment the game's memory is fullest.
 
    The game asks a file its size (IFile GetSize, 4) before it reads it. The
-   answers are kept here, per object of the game's fsp-srv session, and an
-   IFile Read (0) whose buffer is larger than what the file holds from the
-   read's offset is told the smaller size, descriptor and argument both. The
-   service writes the same bytes and answers the same count, so the game sees
-   no difference; only those bytes need memory.
+   answers are kept here, per IFile object of the game's fsp-srv session (an
+   object an IFileSystem's OpenFile handed out, iface.c), and an IFile Read
+   (0) whose buffer is larger than what the file holds from the read's offset
+   is told the smaller size, descriptor and argument both. The service writes
+   the same bytes and answers the same count, so the game sees no difference;
+   only those bytes need memory.
 
-   A size is dropped when it may no longer hold: the object is closed, a
-   getter hands out an object with its ID, or the game writes past it or sets
-   a size. Nothing is asked of the service, and a read with no size known is
+   A size is dropped when its object is closed or its ID handed out again.
+   Every kept size is dropped when the game writes to or resizes any file:
+   two objects may be the same file, so a write through one may grow the
+   other. Nothing is asked of the service, and a read with no size known is
    left as it is. */
 #define FILE_SIZES_MAX 32
 #define FILE_TRIM_MIN (1u << 20) /* buffers below this are mapped as they are */
@@ -2006,6 +2008,14 @@ static void file_size_forget(uint32_t handle, uint32_t id)
     o2n_spin_unlock(&g_lock);
 }
 
+/* After a write or resize anywhere: no kept size is sure any more. */
+static void file_size_forget_all(void)
+{
+    o2n_spin_lock(&g_lock);
+    o2n_memset(g_file_sizes, 0, sizeof(g_file_sizes));
+    o2n_spin_unlock(&g_lock);
+}
+
 /* The size kept for an object, or false. */
 static bool file_size_get(uint32_t handle, uint32_t id, uint64_t *size)
 {
@@ -2027,25 +2037,17 @@ static bool plain_request(const void *msg)
     return (h0 >> 16) == 0 && !(h1 >> 31);
 }
 
-/* Before a request is sent: a write past the kept size or a SetSize drops it. */
+/* Before an IFile request is sent: a GetSize is marked for its answer; a
+   Write (1) or SetSize (3) drops every kept size, before the file changes. */
 static void file_size_request(O2nIpcCall *c, const void *msg)
 {
     if (!c->parsed || !c->req.cmif || c->req.control || !c->req.domain ||
-        c->req.domain_cmd != 1 || !c->req.payload || sess_kind(c->handle) != SESS_FS) {
+        c->req.domain_cmd != 1 || c->iface != O2N_IF_FS_FILE) {
         return;
     }
     c->fs_get_size = c->req.cmd == 4 && plain_request(msg);
-    uint64_t size;
-    if (!file_size_get(c->handle, c->req.object_id, &size)) {
-        return;
-    }
-    if (c->req.cmd == 3) { /* SetSize */
-        file_size_forget(c->handle, c->req.object_id);
-    } else if (c->req.cmd == 1 && c->req.payload_size >= FILE_READ_ARGS) { /* Write */
-        uint64_t off = o2n_rd64(c->req.payload + 8), n = o2n_rd64(c->req.payload + 16);
-        if (off + n > size || off + n < off) {
-            file_size_forget(c->handle, c->req.object_id);
-        }
+    if (c->req.cmd == 1 || c->req.cmd == 3) {
+        file_size_forget_all();
     }
 }
 
@@ -2064,7 +2066,15 @@ static void file_size_reply(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIp
         return;
     }
     if (resp->num_out_objects >= 1 && resp->payload_size >= 4) {
-        file_size_forget(c->handle, o2n_rd32(resp->payload));
+        /* A new object with this ID: its old size goes, and an object of no
+           followed interface (an IDirectory, an IStorage) must not keep the
+           IFile mark of an object whose close was not seen. */
+        uint32_t id = o2n_rd32(resp->payload);
+        file_size_forget(c->handle, id);
+        uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
+        if (o2n_iface_child(c->iface, cmd) == O2N_IF_NONE) {
+            obj_del(c->handle, id);
+        }
     } else if (c->fs_get_size && resp->payload_size >= 8) {
         int64_t size = (int64_t)o2n_rd64(resp->payload);
         if (size >= 0) {
@@ -2081,7 +2091,8 @@ bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap)
     O2nIpcMsg m;
     if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || m.control || !m.domain ||
         m.domain_cmd != 1 || m.cmd != 0 || m.num_recv != 1 || m.recv_size < FILE_TRIM_MIN ||
-        !m.payload || m.payload_size < FILE_READ_ARGS) {
+        !m.payload || m.payload_size < FILE_READ_ARGS ||
+        obj_iface(handle, m.object_id) != O2N_IF_FS_FILE) {
         return false;
     }
     uint8_t *b = (uint8_t *)msg;
