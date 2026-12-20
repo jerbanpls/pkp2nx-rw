@@ -418,6 +418,15 @@ installs signed updates without the PC. Coming from PKP1.1, install PKP1.2
 once with the desktop app first. **PKP1.3 is the exception:** it needs the
 desktop app once to rebuild the title ([Updating to PKP1.3](#updating-to-pkp13)).
 
+**Do I need to do anything for PKP1.3?**
+Yes, once: rebuild the title with the desktop app and install it again, so
+your save can grow past 64 MiB. Your save is kept. Steps for each setup:
+[Updating to PKP1.3](#updating-to-pkp13).
+
+**My save failed with "not enough free storage space".**
+That is the 64 MiB limit PKP1.3 removes ([#5](../../issues/5)). Back up with
+JKSV, then update and rebuild the title as above.
+
 **An update made things worse. How do I go back?**
 **System → Updates → Undo last update** puts the previous files back, until
 you press **Keep this update**. If the settings app does not start at all,
