@@ -78,6 +78,25 @@ update**. If the settings app does not start, open the separate **PKP2NX
 Rescue** app in the homebrew menu. Coming from PKP1.1, install PKP1.2 once
 with the desktop app first.
 
+### The game shows a grey "?" instead of its icon.
+
+The title has no icon. PKP2NX includes no cover art, so the icon is a picture
+you choose yourself, and it is built into the title. Clearing the icon cache
+does not help until the title has one:
+
+1. In the desktop app, open **Games**, then your game, then the **Title
+   (NSP)** step. When the title has an icon, the step shows an **Icon:** line.
+2. No **Icon:** line? Click **Choose an icon…** and pick any picture (the app
+   converts it).
+3. Build the title again, then click **Copy what changed**.
+4. On the Switch, install the new NSP from `/switch/pkp2nx/install/` over the
+   old one with your NSP installer.
+5. Clear the icon cache as in the next answer and restart the console.
+
+The icon choice comes along when you update the desktop app. It is lost when
+the earlier app's data folder is gone (for example after deleting it, or when
+a portable copy moves to another folder), and then you choose it again.
+
 ### The game shows the wrong icon or name on the home screen.
 
 The home screen caches them, even across a reinstall. Open **PKP2NX**
