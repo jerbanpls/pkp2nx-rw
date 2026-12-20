@@ -11,10 +11,16 @@
 //  * Started ("items must be submitted and pokemon brought over for it to even start building rather than sit idle"):
 //    only a building in state 7 or 8 (the two construction ticks, kBuildTick7 / kBuildTick8, the only states whose build timer runs)
 //    with a start time is touched. A building still waiting for its materials, its Pokemon or the player's Start is left alone.
-//  * The building's vt+0x5c8 returns its build length in seconds (s0, always under a day); +0x38 is the seconds
-//    built so far, a float the ticks raise and stop at the length. Writing the length there (and moving the record's start back by it)
-//    lets the game's own ticks run the scaffold steps and the normal completion (done notice, state 0xc, record cleared). No state byte
-//    is written, no tick is called.
+//  * The building's vt+0x5c8 returns its build length in seconds (s0). It is not capped at a day: buildings that finish "next day"
+//    (the Gray Hut among them, issue #4) return exactly 86400, and nothing in the ticks limits it.
+//  * How the ticks keep time (kBuildTick7 / kBuildTick8, static reading of 3.0.0): +0x38 is the seconds built so far. While it is
+//    below the length, each tick works out the seconds since the record's start from the game clock (now - start, plus one day
+//    (0x20f854 returns 86400.0) when the clock has passed midnight) and raises +0x38 to it; it never lowers it. Once +0x38 reaches the
+//    length, that clock step is skipped and the building goes on to its scaffold steps and completion. So the clock alone can never
+//    finish a build of a day or more; writing the length into +0x38 does, for any length.
+//  * The record's start is still moved back, so the clock and +0x38 agree: by the length, or, for a day or more (which a
+//    seconds-of-the-day start cannot hold), by one second under a day, the longest it can show. The ticks no longer read it once
+//    +0x38 has reached the length. No state byte is written, no tick is called.
 //  * The builder: the timer runs whether or not a builder is at work; only the scaffold steps wait for one, except the first step and
 //    buildings whose record flags have bit 2 (0x9251a8 in the ticks). So the time is skipped either way; a building
 //    that still needs its builder finishes as soon as one is at work, and the row says so.
@@ -37,7 +43,8 @@ constexpr uint8_t kStateDone = 0xc;          // building +kBuildState when finis
 constexpr uint8_t kStateTick7 = 7, kStateTick8 = 8;   // the construction states whose build timer runs (kBuildTick7 / kBuildTick8)
 constexpr uint64_t kRecordFlags = 0x1b;      // record +: u8 flags; bit 2: the scaffold steps go on without a builder
 constexpr uint8_t kFlagNoBuilder = 0x04;
-constexpr float kMaxLength = 86400.0f;       // a length is under a day (the timer wraps once at most)
+constexpr float kDay = 86400.0f;             // the game's day, seconds (0x20f854)
+constexpr float kMaxLength = 365.0f * kDay;  // not a game limit: a length past a year is taken as a misread value
 
 using guest::ok;
 using guest::rd;
@@ -95,7 +102,8 @@ Skip finish_one(::Ctx* c, uint64_t root, uint32_t slot, uint64_t rec) {
     }
     if (result == Skip::Done || result == Skip::DoneNeedsBuilder) {
         const float now = rd<float>(root + layout::kDaytime);
-        float start = std::fmod(now - length + 86400.0f, 86400.0f);
+        const float back = length < kDay ? length : kDay - 1.0f;   // a seconds-of-the-day start can show under a day only
+        float start = std::fmod(now - back + kDay, kDay);
         if (!(start >= 0.0f)) start = 0.0f;
         guest::wr<float>(rec + layout::kBuildRecordStart, start);
         guest::wr<float>(obj + layout::kBuildObjElapsed, length);
