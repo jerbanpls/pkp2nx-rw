@@ -7,6 +7,16 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+### Changed
+
+- **Building time skip** (Testing tab, issue #4) now skips the build time of every building whose construction has
+  started, also while its builder is away: the building then finishes as soon as its builder is back at work. A
+  building still waiting for its materials or its Pokemon is left alone. The row now says what happened (**Done**,
+  **Done; needs a builder**, **Not started yet**, **Already finishing**, **Nothing being built**), and the log has a
+  line for each building in progress, so a report shows why.
+
 ## PKP1.3-pre1
 
 A pre-release for public testing. You must own the game and supply your own

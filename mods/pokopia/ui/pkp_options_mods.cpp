@@ -112,7 +112,7 @@ constexpr Def kCheatDefs[] = {
 constexpr Def kTestingDefs[] = {
     {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
     {"Building time skip", Kind::Action, Key::Count, Key::Testing, &do_finish_buildings,
-     "Testing. Use now finishes every building in progress with a builder at work. Not prone to crashes so far. Game 3.0.0; Link Play: host only."},
+     "Testing. Use now skips the build time of buildings already started (materials in, Pokemon there). Game 3.0.0; Link Play: host only."},
     {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
      "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
     {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
@@ -204,7 +204,10 @@ public:
             case Kind::Percent: { char* e = put_int(out, n, pos * 25); put_str(e, out + n, "%"); return out; }
             case Kind::Action:
                 if (pos) return kUse;
-                return result_[slot_def_[i]] == kDone ? "Done" : result_[slot_def_[i]] == kNoChange ? "No change" : "Not used";
+                if (result_[slot_def_[i]] == kNotUsed) return "Not used";
+                // Building time skip says why (owner, 2026-12-20: a "No change" report on a Gray Hut, issue #4).
+                if (d.action == &do_finish_buildings) return skip_build::result_text();
+                return result_[slot_def_[i]] == kDone ? "Done" : "No change";
             case Kind::Gated: {
                 if (pos <= 0) return "Off";
                 const Def s = sub_of(d);

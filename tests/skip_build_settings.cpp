@@ -37,7 +37,9 @@ void set_water_area(int a) { g_water = a; ++g_water_sets; }
 namespace nxrt::games::pkp::skip_build {
 bool g_finish_result = false;
 int g_finish_calls = 0;
+const char* g_finish_text = "No change";
 bool finish_all(Ctx*) { ++g_finish_calls; return g_finish_result; }
+const char* result_text() { return g_finish_text; }
 }
 
 namespace nxrt::games::pkp::finish_craft {
@@ -136,11 +138,14 @@ int main(int argc, char** argv) {
         char b[64];
         assert(std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not used");
         assert(std::string(tab.value_text(i, 1, b, sizeof b)) == "Use now");
+        assert(std::strstr(tab.desc(i), "started"));   // owner, 2026-12-20: only buildings whose construction started
+        skip_build::g_finish_text = "Not started yet";   // the row shows the skip's own reason (issue #4 report)
         tab.press(nullptr, i, 1);
-        assert(g_finish_calls == 1 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "No change");
+        assert(g_finish_calls == 1 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not started yet");
         skip_build::g_finish_result = true;
+        skip_build::g_finish_text = "Done; needs a builder";
         tab.press(nullptr, i, 1);
-        assert(g_finish_calls == 2 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Done");
+        assert(g_finish_calls == 2 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Done; needs a builder");
         tab.commit(nullptr);   // an action saves nothing and does not run again
         tab.accept();
         assert(g_finish_calls == 2 && settings::get_bool(Key::CraftRange));
