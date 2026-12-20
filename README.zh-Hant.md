@@ -98,7 +98,7 @@ PKP1.3 讓你的存檔可以依遊戲需要變大，而不是停在 64 MiB——
 
 每個遊戲的設定都在 homebrew 選單裡的 **PKP2NX** 應用程式中；從 PKP1.2 起，
 同一個應用程式也負責安裝之後的更新（**System → Updates**）。第一次接觸自製
-系統？請先閱讀**[新手完整設定指南](docs/setup-guide.md)**（英文）。從模擬器、
+系統？請先閱讀[**新手完整設定指南**](docs/setup-guide.md)（英文）。從模擬器、
 電腦版或另一台主機轉移存檔：**[Moving your save](docs/save-transfer.md)**。
 自己手動複製檔案：[docs/usage.md](docs/usage.md#copying-by-hand)。
 
