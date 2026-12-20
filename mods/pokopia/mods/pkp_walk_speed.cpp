@@ -14,7 +14,7 @@
 //    the character there (0x7991e8 records the step, 0x799200 sets the position).
 //
 // One mid hook at 0x75d994: for the local player ([main + kPlayerManager] + kManagerPlayer), on the ground (body flag bit 3 clear,
-// as pkp_jump.cpp reads it), with Testing on and no Link Play session (game state + kStateSession is 0), it multiplies s0 (the
+// as pkp_jump.cpp reads it), with Testing on and no Link Play session (game state + kStateSession bit 0 clear), it multiplies s0 (the
 // character's speed factor, just read) by walk_speed / 100 before the game uses it. The factor in memory is not written, so the
 // game's own speed effects stay as they are and the value goes back to the game's at once when the row is set to Game's own.
 // The animation plays at its own rate (the feet may slide at high values). Other characters and scripted walks are untouched.
@@ -73,8 +73,15 @@ int hook_speed_factor(::Ctx* c, uint64_t, void*) {
     if (ch != guest::deref(mgr + layout::kManagerPlayer)) return 0;   // another character: left alone, not logged
     const uint64_t state = guest::deref(g_base + layout::kGameState);
     uint8_t session = 1;
-    if (!state || !guest::read(state + layout::kStateSession, session) || session) {   // Link Play: the game's own speed
-        refused(2, state ? "a Link Play session is open (or its flag was not read)" : "the game state was not found");
+    // Link Play is bit 0 only, as the game's own IsOnline (layout::kIsOnline) and pkp_cheats.cpp's offline_now read it: other bits
+    // of this byte are set in single player too (Lite, 2026-12-20: the whole byte refused every frame offline).
+    if (!state || !guest::read(state + layout::kStateSession, session) || (session & 1)) {   // Link Play: the game's own speed
+        if (state) {
+            if (!(g_refused & 2)) NXLOG_I(kTag, "faster walking: session byte 0x%02x", session);
+            refused(2, "a Link Play session is open (or its flag was not read)");
+        } else {
+            refused(2, "the game state was not found");
+        }
         return 0;
     }
     const uint64_t body = guest::deref(ch + kBody);

@@ -51,7 +51,8 @@ void game_frame(::Ctx* c) {
         uint32_t permissions = 0;
         uint8_t session = 1;
         in_world = mgr && guest::read(mgr + kGameMgrPermissions, permissions) && permissions;
-        online = !in_world || !guest::read(mgr + layout::kStateSession, session) || session ||
+        // Link Play: bit 0 only, as the game's IsOnline reads it (other bits are set in single player; see pkp_walk_speed.cpp).
+        online = !in_world || !guest::read(mgr + layout::kStateSession, session) || (session & 1) ||
                  (guest::call(c, g_base + layout::kIsOnline, 0) & 1);
     }
     const uint32_t want = wanted(testing, setting, in_world, online);
