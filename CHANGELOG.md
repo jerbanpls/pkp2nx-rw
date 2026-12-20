@@ -13,8 +13,8 @@ name are not part of PKP2NX.
 
 - **Building time skip** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
   every building under construction with a builder at work is finished at once, with the game's own
-  finishing steps. The row then shows **Done** or **No change**. Game 3.0.0 only; during Link Play only the
-  host can use it.
+  finishing steps. The row then shows **Done** or **No change**. Still experimental, but not prone to
+  crashes. Game 3.0.0 only; during Link Play only the host can use it.
 
 ### Fixed
 

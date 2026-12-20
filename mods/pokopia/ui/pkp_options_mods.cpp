@@ -83,7 +83,7 @@ constexpr Def kDefs[] = {
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
     // Owner, 2026-12-20 (issue #4): a one-press action replaces the Y-Y skip (Key::SkipBuild has no row and does nothing any more).
     {"Building time skip", Kind::Action, Key::Count, kAlways, &do_finish_buildings,
-     "Move to Use now: every building under construction with a builder at work is finished at once. Game 3.0.0; in Link Play only the host. Shows Done or No change."},
+     "Experimental, but not prone to crashes. Use now finishes every building in progress with a builder at work. Game 3.0.0; Link Play: host only."},
 };
 // The Cheats tab (owner, 2026-12-19: cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
 // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
