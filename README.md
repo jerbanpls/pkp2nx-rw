@@ -99,8 +99,8 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
 - ffmpeg, a free program the app uses to shrink Pokopia's movies: see the
-  [movie guide](docs/movies.md) (about 5 minutes). PKP1.2.2 (coming soon) is meant to fix this on Windows: its Windows app brings its own
-  ffmpeg. If you installed PKP1.2.2 or newer on Windows, skip this.
+  [movie guide](docs/movies.md) (about 5 minutes). On Windows, PKP1.2.2 and newer bring their own ffmpeg:
+  skip this there.
 
 ### Quick start
 

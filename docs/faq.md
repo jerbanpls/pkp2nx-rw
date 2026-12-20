@@ -54,8 +54,9 @@ settings loses no work: it continues where it stopped.
 
 ### How do I get ffmpeg, or make the movie pack?
 
-Follow the [movie guide](movies.md). It shows each click for Windows, Linux
-and Mac.
+On Windows with PKP1.2.2 or newer, the app brings its own ffmpeg: just click
+**Re-encode movies**. Otherwise, follow the [movie guide](movies.md). It
+shows each click for Windows, Linux and Mac.
 
 ### The screen stays black.
 

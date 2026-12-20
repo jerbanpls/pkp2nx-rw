@@ -23,10 +23,11 @@ Pick your computer: [Windows](#windows) · [Linux](#linux) · [Mac](#mac)
 
 ### Windows
 
-> **Coming soon: PKP1.2.2** is meant to fix this on Windows. Its Windows app
-> brings its own ffmpeg, so there is nothing to install. If you installed
-> **PKP1.2.2 or newer**, skip this part and go to
-> [Part 2](#part-2-check-that-the-app-sees-it).
+> **PKP1.2.2 and newer: skip this part on Windows.** The Windows app brings
+> its own ffmpeg, so there is nothing to install. Go straight to
+> [Part 2](#part-2-check-that-the-app-sees-it). The steps below are only for
+> older versions, so the easiest fix is to
+> [get the newest app](https://pkp2nx.com/install).
 > Not sure which version you have? In the app, click the **Setup** tab: the
 > line under **Checkout** starts with **Runtime PKP1.**... and the version.
 

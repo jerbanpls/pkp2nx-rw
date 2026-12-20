@@ -49,7 +49,7 @@ and can cause boot crashes if they are outdated.
 | **Horizon OC (`hoc.kip`)** | **Optional** | Smooths out frame rate in heavy Switch 2 games |
 | **`ldn_mitm` sysmodule** (`4200000000000010`) | **Required for Link Play** | Link Play co-op was tested only through `ldn_mitm` over home Wi-Fi; local wireless without it is untested. Not needed for solo play |
 | **Private Cloud Islands Server** | **Optional (Cloud only)** | Self-hosted LAN Docker container (`pkp2nx-cloud-server`) + `cloud_ca.der` on SD card |
-| **`ffmpeg` on PC** | **Needed for Pokopia's movies** | Re-encodes videos faster than 30 fps or larger than 720p (Pokopia has two). How to get it: [movie guide](movies.md). PKP1.2.2 (coming soon) is meant to bring it in the Windows app: on Windows with PKP1.2.2 or newer, skip this |
+| **`ffmpeg` on PC** | **Needed for Pokopia's movies** | Re-encodes videos faster than 30 fps or larger than 720p (Pokopia has two). How to get it: [movie guide](movies.md). On Windows, PKP1.2.2 and newer bring their own: skip this there |
 | **`emuiibo`, `MissionControl`, `sys-con`, extra overlays** | **NOT Needed** | Safe to disable or remove — frees RAM and avoids `boot2` crashes |
 
 ---
@@ -100,9 +100,8 @@ and can cause boot crashes if they are outdated.
    - **Step 3 — Shader pack:** Click **Build the pack**. (First-time shader
      translation takes a few minutes on your PC; you can stop and continue anytime.)
    - **Step 4 — Movie pack**: Click **Re-encode movies**. It needs `ffmpeg`
-     first: the [movie guide](movies.md) shows how, step by step. (PKP1.2.2,
-     coming soon, is meant to bring ffmpeg in the Windows app. On Windows with
-     PKP1.2.2 or newer, skip getting ffmpeg.)
+     first: the [movie guide](movies.md) shows how, step by step. (On Windows,
+     PKP1.2.2 and newer bring their own ffmpeg: skip getting it.)
    - **Step 5 — Copy to the console:** Click **Copy what changed** to send the
      `.nsp`, game files, shader pack, and movie pack to your Switch.
 

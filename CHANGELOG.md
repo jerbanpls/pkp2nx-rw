@@ -7,15 +7,63 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## Unreleased
+## PKP1.2.2
+
+You must own the game and supply your own dump. No game data is included.
+
+**Easier setup for new players on Windows.** Pokopia has two movies that are too big for the
+Switch 1, so the desktop app shrinks them once (the **Movie pack** step). That needs a free program
+called ffmpeg, and getting it set up on Windows was the hardest part of the setup. The Windows app
+now brings its own ffmpeg: there is nothing to install and no PATH to set up.
+
+### Do I need it?
+
+- **New to PKP2NX, or you never made the movie pack:** yes, especially on Windows.
+- **Already playing fine, with your movie pack made:** no need to update right now. Your movie pack
+  stays as it is, and the game itself did not change. You can update any time later.
+- **Linux and Mac:** nothing changes for the movies. You still install ffmpeg once: the
+  movie guide (`docs/movies.md` in this project, also linked from pkp2nx.com/help) shows how,
+  click by click.
+
+### How to update
+
+1. Download the desktop app for your computer from the list below, or from
+   [pkp2nx.com/install](https://pkp2nx.com/install).
+   - **Windows:** unzip `PKP2NX-windows-x86_64.zip` to a short folder such as `C:\PKP2NX-1.2.2`
+     and run `bin\pkp2nx-gui.exe`.
+   - **Linux:** use the new `PKP2NX-x86_64.AppImage` in place of your old one.
+   - **Mac:** use the new `PKP2NX.app` from `PKP2NX-macos-arm64.zip` in place of your old one.
+2. Open it. It sets up its new tools by itself the first time; your keys, console connection and
+   games come along.
+3. **New players:** follow the steps on **Games → Pokopia**. At **Movie pack**, click
+   **Re-encode movies**. On Windows, **Setup** already shows **ffmpeg with VP9: Ready**.
+4. **The Switch side:** the next **Copy to the console** brings PKP1.2.2 to your Switch. It only
+   changes the version number and one message in PKP2NX Rescue, so if you skip updating, your Switch
+   is fine as it is.
+
+### If something goes wrong
+
+- **Windows: Setup still says "ffmpeg with VP9: Not installed":** make sure you opened the new app.
+  In **Setup**, the line under **Checkout** should start with **Runtime PKP1.2.2**. If it shows an
+  older version, close the app and open the new one again.
+- **On the Switch, System → Updates says "PC needed. Check the Atmosphere override folder.":** this
+  is a known problem when the game was installed with the desktop app, and a fix is coming. Update
+  with the desktop app's **Copy to the console** instead; nothing is wrong with your install.
+- **The Switch update fails, or the game misbehaves after it:** in the PKP2NX app open
+  **System → Updates → Undo last update** to go back. If the settings app does not start, open
+  **PKP2NX Rescue** from the homebrew menu.
+- **Anything else:** please open an issue on GitHub (the **Issues** tab of this project) with your
+  `last.log` and `last-summary.txt` (in the game's `logs` folder) and a line on what you did. Every
+  report helps, and we read them all.
 
 ### Improved
 
-- **Windows: ffmpeg comes with the app.** Pokopia's two movies are larger
-  than the Switch 1 plays well, so the movie step re-encodes them, and that
-  needs ffmpeg. The Windows download now brings its own, so there is nothing
-  to install or add to the PATH. An ffmpeg you installed yourself is no
-  longer needed for PKP2NX.
+- **Windows: ffmpeg comes with the app.** The Windows download brings an unmodified ffmpeg (LGPL)
+  for the movie step and uses it before any other. Its licence and the source of every library in it
+  are in the app's licence folder.
+
+- **A new movie guide** (`docs/movies.md`): getting ffmpeg and making the
+  movie pack, click by click, for Windows, Linux and Mac.
 
 - **PKP2NX Rescue with nothing to undo:** after an install made with the
   desktop app, Rescue said "Wrong or incomplete recovery kit. Use the PC
