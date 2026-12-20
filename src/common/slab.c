@@ -1,214 +1,209 @@
-#include "o2n/slab.h"
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jerbanpls
+#include <o2n/slab.h>
 
-#define KIND_FREE 0u
-#define KIND_LARGE 0x80u
-#define KIND_LARGE_TAIL 0x81u
+enum { LARGE_HEAD = 0x80, LARGE_TAIL = 0x81 };
 
-static unsigned class_of(size_t size)
+static size_t capacity(const O2nSlab *arena)
 {
-    unsigned c = 0;
-    size_t s = (size_t)1 << O2N_SLAB_MIN_SHIFT;
-    while (s < size) {
-        s <<= 1;
-        c++;
-    }
-    return c;
+    return (size_t)__atomic_load_n(&arena->pages, __ATOMIC_ACQUIRE) * O2N_SLAB_PAGE;
 }
 
-static size_t class_size(unsigned c)
+bool o2n_slab_owns(const O2nSlab *s, const void *p)
 {
-    return (size_t)1 << (O2N_SLAB_MIN_SHIFT + c);
+    return (uintptr_t)p - (uintptr_t)s->base < capacity(s);
 }
 
 bool o2n_slab_init(O2nSlab *s, void *base, size_t size)
 {
-    uint8_t *p = (uint8_t *)s;
-    for (size_t i = 0; i < sizeof(*s); i++) {
-        p[i] = 0;
-    }
-    if (((uintptr_t)base & (O2N_SLAB_PAGE - 1)) != 0) {
+    size_t count = size / O2N_SLAB_PAGE;
+    if (!base || (uintptr_t)base % O2N_SLAB_PAGE || !count ||
+        count > O2N_SLAB_MAX_PAGES)
         return false;
-    }
-    size_t pages = size >> O2N_SLAB_PAGE_SHIFT;
-    if (pages == 0) {
-        return false;
-    }
-    if (pages > O2N_SLAB_MAX_PAGES) {
-        pages = O2N_SLAB_MAX_PAGES;
-    }
+
+    atomic_init(&s->lock.v, 0);
     s->base = base;
-    s->pages = (uint32_t)pages;
+    s->pages = (uint32_t)count;
+    s->used_pages = 0;
+    s->in_use = s->peak = s->fails = 0;
+    /* Explicit stores keep freestanding builds independent of memset. */
+    void *volatile *lists = s->free_list;
+    volatile uint8_t *types = s->kind;
+    volatile uint32_t *lengths = s->run;
+    for (unsigned i = 0; i < O2N_SLAB_CLASSES; ++i)
+        lists[i] = NULL;
+    for (unsigned i = 0; i < O2N_SLAB_MAX_PAGES; ++i) {
+        types[i] = 0;
+        lengths[i] = 0;
+    }
     return true;
 }
 
 bool o2n_slab_grow(O2nSlab *s, size_t size)
 {
-    size_t pages = size >> O2N_SLAB_PAGE_SHIFT;
-    if (!s->base || pages > O2N_SLAB_MAX_PAGES || pages < s->pages) {
-        return false;
-    }
+    size_t count = size / O2N_SLAB_PAGE;
+    if (count > O2N_SLAB_MAX_PAGES) return false;
     o2n_spin_lock(&s->lock);
-    s->pages = (uint32_t)pages;
+    /* Trim only discards unused pages, so the newly exposed tags are zero. */
+    if (count > s->pages)
+        __atomic_store_n(&s->pages, (uint32_t)count, __ATOMIC_RELEASE);
     o2n_spin_unlock(&s->lock);
     return true;
 }
 
 size_t o2n_slab_trim(O2nSlab *s, size_t step)
 {
-    if (!s->base) {
-        return 0;
-    }
-    size_t sp = step >> O2N_SLAB_PAGE_SHIFT;
-    sp = sp ? sp : 1;
     o2n_spin_lock(&s->lock);
-    uint32_t used = s->pages;
-    while (used > 0 && s->kind[used - 1] == KIND_FREE) {
-        used--;
-    }
-    size_t keep = (used + sp - 1) / sp * sp;
-    if (keep < s->pages) {
-        s->pages = (uint32_t)keep;
-    }
-    size_t out = (size_t)s->pages << O2N_SLAB_PAGE_SHIFT;
-    o2n_spin_unlock(&s->lock);
-    return out;
-}
-
-bool o2n_slab_owns(const O2nSlab *s, const void *p)
-{
-    const uint8_t *b = (const uint8_t *)p;
-    return s->base && b >= s->base && b < s->base + ((size_t)s->pages << O2N_SLAB_PAGE_SHIFT);
-}
-
-/* First run of n free pages; -1 if none. Lock held. */
-static long find_run(O2nSlab *s, uint32_t n)
-{
-    uint32_t start = 0, len = 0;
-    for (uint32_t i = 0; i < s->pages; i++) {
-        if (s->kind[i] == KIND_FREE) {
-            if (len == 0) {
-                start = i;
-            }
-            if (++len == n) {
-                return (long)start;
-            }
-        } else {
-            len = 0;
+    size_t limit = capacity(s);
+    uint32_t end = s->pages;
+    while (end && !s->kind[end-1]) --end;
+    if (step >= O2N_SLAB_PAGE && !(step & (step-1))) {
+        size_t bytes = (size_t)end * O2N_SLAB_PAGE;
+        size_t rounded = (bytes + step - 1) & ~(step - 1);
+        if (rounded < limit) {
+            limit = rounded;
+            __atomic_store_n(&s->pages, limit / O2N_SLAB_PAGE, __ATOMIC_RELEASE);
         }
     }
-    return -1;
+    o2n_spin_unlock(&s->lock);
+    return limit;
 }
 
-static void account(O2nSlab *s, long delta)
+/* Caller holds the lock throughout reservation and page labelling. */
+static uint8_t *reserve(O2nSlab *arena, uint32_t needed, uint8_t label)
 {
-    s->in_use = (uint64_t)((long)s->in_use + delta);
-    if (s->in_use > s->peak) {
-        s->peak = s->in_use;
+    if (needed > arena->pages - arena->used_pages) return NULL;
+    uint32_t available = 0;
+    for (uint32_t i = 0; i < arena->pages; ++i) {
+        available = arena->kind[i] ? 0 : available + 1;
+        if (available != needed) continue;
+        uint32_t first = i + 1 - needed;
+        arena->kind[first] = label;
+        if (label == LARGE_HEAD) {
+            arena->run[first] = needed;
+            volatile uint8_t *labels = arena->kind;
+            for (uint32_t j = first+1; j <= i; ++j)
+                labels[j] = LARGE_TAIL;
+        }
+        arena->used_pages += needed;
+        return arena->base + first * O2N_SLAB_PAGE;
     }
+    return NULL;
+}
+
+/* The first word of each returned slot links it to the previous one.
+ * Copy the pointer representation so byte-array arenas also work. */
+static void link_slot(void *slot, void *next)
+{
+    __builtin_memcpy(slot, &next, sizeof next);
+}
+
+static void *successor(const void *slot)
+{
+    void *next;
+    __builtin_memcpy(&next, slot, sizeof next);
+    return next;
+}
+
+static void *take_small(O2nSlab *arena, unsigned cls, size_t width)
+{
+    void **head = &arena->free_list[cls];
+    if (!*head) {
+        uint8_t *page = reserve(arena, 1, cls + 1);
+        if (!page) return NULL;
+        for (size_t offset = O2N_SLAB_PAGE; offset; offset -= width) {
+            void *slot = page + offset - width;
+            link_slot(slot, *head);
+            *head = slot;
+        }
+    }
+    void *result = *head;
+    *head = successor(result);
+    return result;
 }
 
 void *o2n_slab_alloc(O2nSlab *s, size_t align, size_t size)
 {
-    if (align == 0) {
-        align = 16;
-    }
-    if (size == 0) {
-        size = 1;
-    }
-    if (align > O2N_SLAB_PAGE || (align & (align - 1)) != 0 || !s->base) {
-        s->fails++;
-        return NULL;
-    }
-    size_t need = size > align ? size : align;
-    void *out = NULL;
+    void *result = NULL;
+    size_t charge = 1u << O2N_SLAB_MIN_SHIFT;
     o2n_spin_lock(&s->lock);
-    if (need <= O2N_SLAB_PAGE / 2) {
-        unsigned c = class_of(need);
-        if (!s->free_list[c]) {
-            long pg = find_run(s, 1);
-            if (pg >= 0) {
-                s->kind[pg] = (uint8_t)(1 + c);
-                s->used_pages++;
-                uint8_t *page = s->base + ((size_t)pg << O2N_SLAB_PAGE_SHIFT);
-                size_t bs = class_size(c);
-                /* Thread the page's blocks onto the free list, lowest first. */
-                for (size_t off = O2N_SLAB_PAGE; off >= bs; off -= bs) {
-                    void **blk = (void **)(page + off - bs);
-                    *blk = s->free_list[c];
-                    s->free_list[c] = blk;
-                }
+    if (align <= O2N_SLAB_PAGE && size <= capacity(s)) {
+        size_t required = size > align ? size : align;
+        if (required <= O2N_SLAB_PAGE / 2) {
+            unsigned cls = 0;
+            while (charge < required) {
+                charge *= 2;
+                ++cls;
             }
-        }
-        if (s->free_list[c]) {
-            void **blk = (void **)s->free_list[c];
-            s->free_list[c] = *blk;
-            out = blk;
-            account(s, (long)class_size(c));
-        }
-    } else {
-        uint32_t n = (uint32_t)((need + O2N_SLAB_PAGE - 1) >> O2N_SLAB_PAGE_SHIFT);
-        long pg = find_run(s, n);
-        if (pg >= 0) {
-            s->kind[pg] = KIND_LARGE;
-            s->run[pg] = n;
-            for (uint32_t i = 1; i < n; i++) {
-                s->kind[pg + i] = KIND_LARGE_TAIL;
-            }
-            s->used_pages += n;
-            out = s->base + ((size_t)pg << O2N_SLAB_PAGE_SHIFT);
-            account(s, (long)((size_t)n << O2N_SLAB_PAGE_SHIFT));
+            result = take_small(s, cls, charge);
+        } else {
+            uint32_t pages = 1 + (size ? (size - 1) / O2N_SLAB_PAGE : 0);
+            result = reserve(s, pages, LARGE_HEAD);
+            charge = pages * O2N_SLAB_PAGE;
         }
     }
-    if (!out) {
-        s->fails++;
+    if (result) {
+        s->in_use += charge;
+        if (s->peak < s->in_use) s->peak = s->in_use;
+    } else {
+        ++s->fails;
     }
     o2n_spin_unlock(&s->lock);
-    return out;
+    return result;
 }
 
-size_t o2n_slab_size(O2nSlab *s, const void *p)
+static size_t block_width(const O2nSlab *arena, const void *ptr, uint32_t page)
 {
-    if (!o2n_slab_owns(s, p)) {
-        return 0;
+    unsigned label = arena->kind[page];
+    size_t width;
+    if (label == LARGE_HEAD) {
+        if ((uintptr_t)ptr % O2N_SLAB_PAGE) return 0;
+        return arena->run[page] * O2N_SLAB_PAGE;
     }
-    size_t off = (size_t)((const uint8_t *)p - s->base);
-    uint32_t pg = (uint32_t)(off >> O2N_SLAB_PAGE_SHIFT);
-    uint8_t k = s->kind[pg];
-    if (k >= 1 && k <= O2N_SLAB_CLASSES) {
-        size_t bs = class_size(k - 1u);
-        return (off & (bs - 1)) == 0 ? bs : 0;
+    if (!label || label > O2N_SLAB_CLASSES) return 0;
+    width = (size_t)1 << (O2N_SLAB_MIN_SHIFT + label - 1);
+    return (uintptr_t)ptr % width ? 0 : width;
+}
+
+static size_t inspect(O2nSlab *arena, const void *ptr, bool release)
+{
+    if (!o2n_slab_owns(arena, ptr)) return 0;
+    uint32_t page = ((uintptr_t)ptr - (uintptr_t)arena->base) / O2N_SLAB_PAGE;
+    size_t width = block_width(arena, ptr, page);
+    if (!width) return 0;
+
+    if (width < O2N_SLAB_PAGE) {
+        void **head = &arena->free_list[arena->kind[page] - 1];
+        if (!release) {
+            for (void *node = *head; node; node = successor(node))
+                if (node == ptr) return 0;
+        } else {
+            void *slot = (void *)ptr;
+            link_slot(slot, *head);
+            *head = slot;
+        }
+    } else if (release) {
+        uint32_t count = arena->run[page];
+        arena->run[page] = 0;
+        arena->used_pages -= count;
+        volatile uint8_t *labels = arena->kind + page;
+        while (count) labels[--count] = 0;
     }
-    if (k == KIND_LARGE && (off & (O2N_SLAB_PAGE - 1)) == 0) {
-        return (size_t)s->run[pg] << O2N_SLAB_PAGE_SHIFT;
-    }
-    return 0;
+    if (release) arena->in_use -= width;
+    return width;
 }
 
 void o2n_slab_free(O2nSlab *s, void *p)
 {
-    if (!p || !o2n_slab_owns(s, p)) {
-        return;
-    }
-    size_t off = (size_t)((uint8_t *)p - s->base);
-    uint32_t pg = (uint32_t)(off >> O2N_SLAB_PAGE_SHIFT);
     o2n_spin_lock(&s->lock);
-    uint8_t k = s->kind[pg];
-    if (k >= 1 && k <= O2N_SLAB_CLASSES) {
-        unsigned c = k - 1u;
-        /* Small-block pages are not returned to the free page pool: blocks
-           of one class are reused by that class. */
-        void **blk = (void **)p;
-        *blk = s->free_list[c];
-        s->free_list[c] = blk;
-        account(s, -(long)class_size(c));
-    } else if (k == KIND_LARGE && (off & (O2N_SLAB_PAGE - 1)) == 0) {
-        uint32_t n = s->run[pg];
-        for (uint32_t i = 0; i < n; i++) {
-            s->kind[pg + i] = KIND_FREE;
-        }
-        s->run[pg] = 0;
-        s->used_pages -= n;
-        account(s, -(long)((size_t)n << O2N_SLAB_PAGE_SHIFT));
-    }
+    inspect(s, p, true);
     o2n_spin_unlock(&s->lock);
+}
+
+size_t o2n_slab_size(O2nSlab *s, const void *p)
+{
+    o2n_spin_lock(&s->lock);
+    size_t bytes = inspect(s, p, false);
+    o2n_spin_unlock(&s->lock);
+    return bytes;
 }
