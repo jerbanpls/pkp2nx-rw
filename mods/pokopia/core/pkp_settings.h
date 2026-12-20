@@ -29,6 +29,7 @@ enum class Key : uint8_t {
     SkipBuild,           // retired 2026-12-20 (the Y-Y skip); no row, read by nothing; kept so old mods.ini files read
     TimeZone,            // the Time tab's time zone, hours from UTC (issue #1); not a Mods tab row
     Testing,             // the Testing tab's switch (owner, 2026-12-20): new mods and cheats live there until reports show them bug free
+    TextSpeed,           // Testing tab (owner, 2026-12-20): message text letter reveal, 0 the game's own, 1 Fast, 2 Faster, 3 Instant
     Count,
 };
 

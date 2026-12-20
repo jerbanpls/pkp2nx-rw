@@ -9,6 +9,12 @@ name are not part of PKP2NX.
 
 ## Unreleased
 
+### Added
+
+- **Text speed** (Testing tab): message text appears faster letter by letter: **Game's own** (the default), **Fast**
+  (x2), **Faster** (x4) or **Instant**. Only the letter-by-letter reveal changes: each message still waits for your
+  press and nothing is skipped. It only changes how this console draws text, so it is fine in Link Play. Game 3.0.0.
+
 ### Changed
 
 - **Building time skip** (Testing tab, issue #4) now skips the build time of every building whose construction has
