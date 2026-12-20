@@ -69,8 +69,9 @@ try {
         if (Test-Path -LiteralPath $back) { Move-Item -LiteralPath $back -Destination $cur }
     }
     if ($swapped.Count) { Say 'old files put back' }
-    Tell ("The update did not install, and the app was left as it was (" + $_ + "). " +
-          "Download the new version by hand from the release page. Details: " + $log)
+    # Tests (-NoStart) have nobody to press OK: the log is enough there.
+    if (-not $NoStart) { Tell ("The update did not install, and the app was left as it was (" + $_ + "). " +
+          "Download the new version by hand from the release page. Details: " + $log) }
 }
 if (-not $NoStart) { Start-Process -FilePath (Join-Path $Root 'bin\pkp2nx-gui.exe') }
 if (-not $ok) { exit 1 }
