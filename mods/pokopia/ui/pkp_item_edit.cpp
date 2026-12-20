@@ -135,6 +135,17 @@ bool set_count(::Ctx* c, const Stack& s, uint32_t count) {
 
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len) { name_into(c, id, out, len); }
 
+uint32_t list_addable(::Ctx* c, uint16_t* out, uint32_t max) {
+    uint32_t n = 0;
+    char nm[8];
+    for (uint32_t id = 1; id <= kAddIdMax && n < max; ++id) {
+        name_into(c, id, nm, sizeof nm);
+        if (nm[0]) out[n++] = static_cast<uint16_t>(id);
+    }
+    NXLOG_I(kTag, "item editor: %u of ids 1..%u have an item record and a name (the add list)", n, kAddIdMax);
+    return n;
+}
+
 uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on) {
     const char* why = "";
     const uint64_t arr = bag_slots(c, &why, on || settings::get_bool(settings::Key::Testing));

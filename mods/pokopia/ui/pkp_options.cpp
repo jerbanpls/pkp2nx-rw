@@ -329,7 +329,10 @@ int hook_store(::Ctx* c, uint64_t, void*) {
             const int at = list_selection(c);
             vector_to_store();
             m->press(c, row, pos);
-            for (uint8_t* r : g.rec) if (r) r[0x12] = kNoGroup;
+            // The game keeps the widgets of a list whose rows are the same, so the row would not show its result: a first build
+            // without the pressed row makes its widget new. Owner, Lite 2026-12-20: the old first build (an empty list) made the
+            // whole list flicker; now only that row is left out of it (the rows below it may move up for that one build).
+            if (const int s = slot_of_row(row); s >= 0 && g.rec[s]) g.rec[s][0x12] = kNoGroup;
             call(c, g.base + kRebuildList, g.child);
             show_tab(c, at >= 0 ? at : row);
             call(c, g.base + kCursor, g.child, 1);

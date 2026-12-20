@@ -62,6 +62,15 @@ bool set_count(Ctx*, const Stack&, uint32_t n) { g_set_count = n; return true; }
 void name_of(Ctx*, uint32_t id, char* out, size_t len) { std::snprintf(out, len, id == 150 ? "<i>wood</i> chair" : id == 151 ? "" : "thing"); }
 bool g_add_on = false;
 uint32_t add_item(Ctx*, uint32_t id, uint32_t n, bool on) { g_added_id = id; g_added_count = n; g_add_on = on; return n; }
+// The game's items in the stand-in: ids 1..250 have a record and a name, except 151 (no name); the rest have none.
+int g_list_calls = 0;
+uint32_t list_addable(Ctx*, uint16_t* out, uint32_t max) {
+    ++g_list_calls;
+    uint32_t n = 0;
+    for (uint32_t id = 1; id <= 250 && n < max; ++id)
+        if (id != 151) out[n++] = static_cast<uint16_t>(id);
+    return n;
+}
 }
 
 // A stand-in for the item editor's two rows (the real one reads the game's bag).
@@ -377,28 +386,30 @@ int main(int argc, char** argv) {
         it.commit(&fake);
         assert(item_edit::g_set_count == 7 && it.cur[1] == 0 && item_edit::g_added_id == 0);
         // Add: follows the Testing switch (on: settings and as the screen shows it), not Item editor
+        // Only real items (owner, 2026-12-20): the list holds the 249 named ids (1..250 without 151), 100 per page, read once.
         ad.open(&fake);
-        assert(ad.count() == 3 && ad.shape(0).use == Use::Rows && ad.shape(0).hi == (int)(item_edit::kAddIdMax / 100));
+        assert(item_edit::g_list_calls == 1);
+        assert(ad.count() == 3 && ad.shape(0).use == Use::Rows && ad.shape(0).hi == 2);
         assert(!std::strcmp(ad.label(0), "Item list") && !std::strcmp(ad.label(1), "Item to add") && !std::strcmp(ad.label(2), "Add count"));
-        assert(std::string(ad.value_text(0, 0, b, sizeof b)) == "Items 1-99" && std::string(ad.value_text(0, 1, b, sizeof b)) == "Items 100-199");
-        {   // the last page holds the last id
-            const int last = ad.shape(0).hi;
-            ad.pick(0, last);
-            assert(ad.cur[0] == last && (int)item_edit::kAddIdMax - last * 100 <= ad.shape(1).hi);
-        }
-        ad.pick(0, 1);   // ids 100..199
+        assert(std::string(ad.value_text(0, 0, b, sizeof b)) == "Items 1-100" && std::string(ad.value_text(0, 1, b, sizeof b)) == "Items 101-201");
+        assert(std::string(ad.value_text(0, 2, b, sizeof b)) == "Items 202-250");
+        ad.pick(0, 2);   // the last page: 49 items
+        assert(ad.cur[0] == 2 && ad.shape(1).hi == 48);
+        ad.open(&fake);   // opened again: the list is not read again
+        assert(item_edit::g_list_calls == 1);
+        ad.pick(0, 1);   // ids 101..201 (151 is not offered)
         assert(ad.cur[0] == 1 && ad.cur[1] == 0 && ad.shape(1).hi == 99);
-        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "Item");   // no draw Ctx: no name lookup
+        assert(std::string(ad.value_text(1, 49, b, sizeof b)) == "Item");   // no draw Ctx: no name lookup
         options_detail::g_draw_ctx = &fake;
-        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "wood chair (150)");
-        assert(std::string(ad.value_text(1, 51, b, sizeof b)) == "(no name) (151)");
-        assert(std::string(ad.value_text(1, 0, b, sizeof b)) == "thing (100)" && std::string(ad.value_text(2, 0, b, sizeof b)) == "None");
+        assert(std::string(ad.value_text(1, 49, b, sizeof b)) == "wood chair (150)");
+        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "thing (152)");   // 151, no name, is skipped
+        assert(std::string(ad.value_text(1, 0, b, sizeof b)) == "thing (101)" && std::string(ad.value_text(2, 0, b, sizeof b)) == "None");
         options_detail::g_draw_ctx = nullptr;
-        ad.cur[1] = 50;
+        ad.cur[1] = 49;
         ad.cur[2] = 12;
         ad.commit(&fake);
         assert(item_edit::g_added_id == 150 && item_edit::g_added_count == 12 && item_edit::g_add_on && ad.cur[2] == 0 &&
-               ad.cur[0] == 1 && ad.cur[1] == 50);
+               ad.cur[0] == 1 && ad.cur[1] == 49);
         ch.revert();
     }
     {   // the Cheats tab is the cheat rows joined with the item editor's rows, shown while Item editor is on

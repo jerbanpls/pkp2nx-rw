@@ -38,10 +38,20 @@ void build_label(const item_edit::Stack& s, char* out) {
     put_int(p, static_cast<size_t>(end - p), static_cast<int>(s.count));
 }
 
-// A page of kPage item numbers per Item list position (a slider has at most 256 positions, so the numbers are paged).
+// The add rows offer only real items (owner, 2026-12-20): the ids with an item record and a name (item_edit::list_addable), read once
+// when the add rows first open with the bag readable. In the owner's 3.0.0 game files about 3,900 of the 6,000 ids are; the others,
+// which the Lite test showed as "(no name)" and add_item refused, are not offered. kPage of them per Item list position (a slider has at
+// most 256 positions, so the list is paged).
 constexpr int kPage = 100;
-int pages() { return static_cast<int>(item_edit::kAddIdMax / kPage + 1); }   // ids 0..kAddIdMax
-int add_id(int list_pos, int pos) { return list_pos * kPage + pos; }   // list position 0 holds ids 0..99 (0 is no item: refused)
+uint16_t g_add_ids[item_edit::kAddIdMax];
+int g_add_n = 0;
+int pages() { return g_add_n > 0 ? (g_add_n + kPage - 1) / kPage : 1; }
+int page_len(int page) { const int left = g_add_n - page * kPage; return left < 0 ? 0 : left > kPage ? kPage : left; }
+int add_id(int page, int pos) {   // 0: no item there
+    const int k = page * kPage + pos;
+    return page >= 0 && pos >= 0 && pos < kPage && k < g_add_n ? g_add_ids[k] : 0;
+}
+int at_least_1(int v) { return v < 1 ? 1 : v; }   // a slider needs two positions
 
 // A name without the game's markup tags (<...>), at most max bytes, into out (0 ended). Returns the length.
 size_t plain(const char* name, char* out, size_t max) {
@@ -70,8 +80,8 @@ public:
     Shape shape(int i) const override {
         if (!ready()) return Shape{2, 0, 1, Use::ReadOnly};
         if (add()) {
-            if (i == 0) return Shape{0, 0, pages() - 1, Use::Rows};
-            if (i == 1) return Shape{0, 0, kPage - 1, Use::Value};
+            if (i == 0) return Shape{0, 0, at_least_1(pages() - 1), Use::Rows};
+            if (i == 1) return Shape{0, 0, at_least_1(page_len(cur[0]) - 1), Use::Value};
             return Shape{0, 0, max_count(), Use::Value};
         }
         return i == 0 ? Shape{0, 0, max_item(), Use::Value} : Shape{0, 0, max_count(), Use::Value};
@@ -94,11 +104,13 @@ public:
     const char* value_text(int i, int pos, char* out, size_t n) const override {
         if (!ready()) return "Unavailable";
         if (add()) {
-            if (i == 0) {
+            if (i == 0) {   // the item numbers the page holds
+                const int len = page_len(pos);
+                if (!len) return "-";
                 char* e = put_str(out, out + n, "Items ");
-                e = put_int(e, static_cast<size_t>(out + n - e), add_id(pos, 0) < 1 ? 1 : add_id(pos, 0));
+                e = put_int(e, static_cast<size_t>(out + n - e), add_id(pos, 0));
                 e = put_str(e, out + n, "-");
-                put_int(e, static_cast<size_t>(out + n - e), add_id(pos, kPage - 1));
+                put_int(e, static_cast<size_t>(out + n - e), add_id(pos, len - 1));
                 return out;
             }
             if (i == 1) return add_name(add_id(cur[0], pos), out, n);
@@ -117,6 +129,8 @@ public:
         st_->bag.n = 0;
         st_->bag.max_stack = 0;
         if (c) item_edit::read_bag(c, &st_->bag, on_());
+        if (add() && c && st_->bag.max_stack && !g_add_n) g_add_n = static_cast<int>(item_edit::list_addable(c, g_add_ids, item_edit::kAddIdMax));
+        if (add() && st_->bag.max_stack && !g_add_n) { st_->bag.max_stack = 0; st_->bag.why = "No items to add were found."; }
         if (!add())
             for (uint32_t i = 0; i < st_->bag.n; ++i) build_label(st_->bag.stacks[i], st_->labels[i]);
         for (int i = 0; i < kSlots; ++i) cur[i] = orig[i] = 0;
@@ -128,7 +142,7 @@ public:
     }
     void pick(int i, int pos) override {   // Add: the list row moved; the item row starts again
         if (!add() || i != 0 || !ready()) return;
-        cur[0] = pos < 0 ? 0 : pos > pages() - 1 ? pages() - 1 : pos;
+        cur[0] = pos < 0 ? 0 : pos > pages() - 1 ? pages() - 1 : pos;   // a position past the last page (one page: hi is 1) stays on it
         cur[1] = 0;
     }
     void commit(::Ctx* c) override {
