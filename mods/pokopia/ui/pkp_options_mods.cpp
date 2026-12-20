@@ -21,6 +21,7 @@
 
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
+#include "mods/pkp_skip_build.h"
 
 namespace nxrt::games::pkp::options_detail {
 namespace {
@@ -61,6 +62,7 @@ char* put_thousands(char* out, char* end, uint32_t v) {   // 12,345
 }
 bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
 bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
+bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 
 constexpr Def kDefs[] = {
@@ -79,7 +81,9 @@ constexpr Def kDefs[] = {
     {"Save now", Kind::Bool, Key::SaveNow, kAlways, nullptr, nullptr},
     {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
-    {"Skip building time (Y-Y)", Kind::Bool, Key::SkipBuild, kAlways, nullptr, nullptr},
+    // Owner, 2026-12-20 (issue #4): a one-press action replaces the Y-Y skip (Key::SkipBuild has no row and does nothing any more).
+    {"Finish all buildings now", Kind::Action, Key::Count, kAlways, &do_finish_buildings,
+     "Move to Use now: every building under construction with a builder at work is finished at once. Game 3.0.0; in Link Play only the host. Shows Done or No change."},
 };
 // The Cheats tab (owner, 2026-12-19: cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
 // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.

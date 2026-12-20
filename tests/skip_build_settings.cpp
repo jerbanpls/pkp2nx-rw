@@ -1,8 +1,10 @@
-// Exercise the real Mods tab and mods.ini with a new empty test directory.
+// Exercise the real Mods tab and mods.ini with a new empty test directory. Since 2026-12-20 (issue #4) the Y-Y skip is retired and
+// Mods has a "Finish all buildings now" action row (skip_build::finish_all, a stand-in here).
 // Build with -std=c++20 -Iinclude -Imods/pokopia and the two sources
 // mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp}.
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
+#include "mods/pkp_skip_build.h"
 #include "nxrt/host.h"
 #include "ui/pkp_options_model.h"
 #include <cassert>
@@ -23,6 +25,11 @@ bool refill_bag(Ctx*, int) { return false; }
 int g_water = 0, g_water_sets = 0;
 int water_area() { return g_water; }
 void set_water_area(int a) { g_water = a; ++g_water_sets; }
+}
+namespace nxrt::games::pkp::skip_build {
+bool g_finish_result = false;
+int g_finish_calls = 0;
+bool finish_all(Ctx*) { ++g_finish_calls; return g_finish_result; }
 }
 
 // A stand-in for the item editor's two rows (the real one reads the game's bag).
@@ -46,30 +53,41 @@ int main(int argc, char** argv) {
     using settings::Key;
     if (argc != 2 || !std::filesystem::create_directory(argv[1])) return 2;
     settings::load(argv[1]);
-    assert(!settings::get_bool(Key::SkipBuild));
-    std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "craft_range = on\n";
+    // The retired switch: an old mods.ini that still has it on reads as before, and no row shows it.
+    std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "craft_range = on\nskip_build = on\n";
     settings::load(argv[1]);
-    assert(settings::get_bool(Key::CraftRange) && !settings::get_bool(Key::SkipBuild));
+    assert(settings::get_bool(Key::CraftRange));
     const auto& row = settings::row(Key::SkipBuild);
-    assert(row.opt_in && !std::strcmp(row.name, "skip_build"));
+    assert(!std::strcmp(row.name, "skip_build") && std::strstr(row.note, "Retired"));
     auto& tab = options_detail::mods_tab();
-    for (int value : {1, 0}) {
-        tab.open(nullptr);
-        if (!std::strcmp(tab.label(0), "Page")) tab.pick(0, tab.shape(0).hi);   // the last page
+    tab.open(nullptr);
+    if (!std::strcmp(tab.label(0), "Page")) tab.pick(0, tab.shape(0).hi);   // the last page
+    {
         int i = 0;
         while (i < tab.count() && std::strcmp(tab.label(i), "Skip building time (Y-Y)")) ++i;
-        assert(i < tab.count() && tab.shape(i).choices == 2 && tab.def(i) == 0);
-        assert(std::strstr(tab.desc(i), "Buggy") && std::strstr(tab.desc(i), "crash"));
-        tab.cur[i] = value;
-        tab.revert();
-        assert(tab.cur[i] != value);
-        tab.cur[i] = value;
-        tab.commit(nullptr);
+        assert(i == tab.count());   // the Y-Y row is gone
+    }
+    {   // "Finish all buildings now": an action row, Not used / Use now, then the result
+        using options_detail::Use;
+        using skip_build::g_finish_calls;
+        int i = 0;
+        while (i < tab.count() && std::strcmp(tab.label(i), "Finish all buildings now")) ++i;
+        assert(i < tab.count() && tab.shape(i).use == Use::Press);
+        assert(std::strstr(tab.desc(i), "Use now") && std::strstr(tab.desc(i), "host") && std::strlen(tab.desc(i)) < 160);
+        char b[64];
+        assert(std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not used");
+        assert(std::string(tab.value_text(i, 1, b, sizeof b)) == "Use now");
+        tab.press(nullptr, i, 1);
+        assert(g_finish_calls == 1 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "No change");
+        skip_build::g_finish_result = true;
+        tab.press(nullptr, i, 1);
+        assert(g_finish_calls == 2 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Done");
+        tab.commit(nullptr);   // an action saves nothing and does not run again
         tab.accept();
-        assert(settings::get_bool(Key::SkipBuild) == value);
+        assert(g_finish_calls == 2 && settings::get_bool(Key::CraftRange));
         assert(settings::save());
         settings::load(argv[1]);
-        assert(settings::get_bool(Key::SkipBuild) == value && settings::get_bool(Key::CraftRange));
+        assert(settings::get_bool(Key::CraftRange));
     }
 
     // 2026-12-18 menu pass: a switch other rows need shows or hides them at once; action rows say Left / Right, then their result.

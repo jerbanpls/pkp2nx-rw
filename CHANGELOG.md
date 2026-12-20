@@ -9,12 +9,24 @@ name are not part of PKP2NX.
 
 ## Unreleased
 
+### Added
+
+- **Finish all buildings now** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
+  every building under construction with a builder at work is finished at once, with the game's own
+  finishing steps. The row then shows **Done** or **No change**. Game 3.0.0 only; during Link Play only the
+  host can use it.
+
 ### Fixed
 
 - **Mac: "ffmpeg with VP9: Not found" with ffmpeg installed** (issue #3). Opened from Finder, the desktop
   app only searched the folders macOS gives apps, not Homebrew's (`/opt/homebrew/bin`, `/usr/local/bin`)
   or MacPorts' (`/opt/local/bin`), so an ffmpeg that works in Terminal was not found. The app now looks
   there too.
+
+### Removed
+
+- **Skip building time (Y-Y)**, the opt-in shortcut marked buggy. Finish all buildings now replaces it; an
+  old `skip_build` line in `mods.ini` does nothing.
 
 ## PKP1.2.3
 

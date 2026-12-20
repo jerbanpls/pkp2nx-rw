@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch-only, opt-in via Settings > Mods (mods.ini: skip_build).
-// Press Y twice within three seconds after inspecting a building to finish it in place.
+// Switch-only. Settings > Mods > "Finish all buildings now" (issue #4): finishes every building under construction in place.
+// Replaces the Y-Y skip (owner, 2026-12-20).
 #pragma once
 #include <cstdint>
 
@@ -8,15 +8,9 @@
 
 namespace nxrt::games::pkp::skip_build {
 
-struct Last {
-    int64_t finish = 0;     // game time (posix seconds, console + clock offset) when the building last checked is done; 0: none yet
-    bool done = false;      // it was already done when checked
-    bool online = false;    // it was checked during a Link Play session
-    uint32_t type = 0;      // the building's type id (for the log)
-};
-
-// The building checked last (any thread).
-Last last();
+// Game thread (the Settings screen's store hook). True when at least one building was finished. Refuses (false) on a Link Play
+// visitor, at the title, on game 2.0.1a, and for buildings with no builder at work.
+bool finish_all(::Ctx* c);
 
 extern const Feature kSkipBuildFeature;
 
