@@ -318,6 +318,25 @@ def platform_name():
 
 # --- doctor -------------------------------------------------------------
 
+def bundled_ffmpeg():
+    """The folder of the ffmpeg the toolkit brings (external/bin/ffmpeg, the
+    Windows toolkit), or None. It goes first on the PATH, so the movie tool,
+    which runs ffmpeg and ffprobe by name, uses it too."""
+    d = os.path.join(REPO, "external", "bin", "ffmpeg")
+    exe = ".exe" if os.name == "nt" else ""
+    if all(os.path.isfile(os.path.join(d, n + exe)) for n in ("ffmpeg", "ffprobe")):
+        return d
+    return None
+
+
+def use_bundled_ffmpeg():
+    d = bundled_ffmpeg()
+    path = os.environ.get("PATH", "")
+    if d and d not in path.split(os.pathsep):
+        os.environ["PATH"] = d + (os.pathsep + path if path else "")
+    return d
+
+
 def which_any(*names):
     for n in names:
         p = shutil.which(n)
@@ -463,7 +482,8 @@ FIX = {
     },
     "ffmpeg": {
         "linux": "ffmpeg with libvpx (VP9): your package manager",
-        "windows": "ffmpeg with libvpx (VP9) from ffmpeg.org, on the PATH",
+        "windows": "The Windows app brings its own ffmpeg: install the app's tools again "
+                   "(Setup, Use bundled tools), or put ffmpeg with libvpx (VP9) on the PATH",
         "macos": "ffmpeg with libvpx (VP9): 'brew install ffmpeg'",
     },
     "usb": {
@@ -1327,6 +1347,7 @@ def cmd_build_app(args):
 def ffmpeg_check():
     """(ffmpeg's path, None) when ffmpeg and ffprobe are there and ffmpeg
     encodes VP9 (libvpx-vp9); else (None, why)."""
+    use_bundled_ffmpeg()
     ffmpeg, ffprobe = which_any("ffmpeg"), which_any("ffprobe")
     if not ffmpeg or not ffprobe:
         return None, "not found" if not ffmpeg else "ffprobe not found"
@@ -1595,6 +1616,7 @@ def cmd_movies_check(args):
     if info["loads_modules"] and not have_modules(info):
         raise Failure("no_modules", "The game's modules are not fetched yet.",
                       "Fetch them first (step 3).")
+    use_bundled_ffmpeg()
     if not which_any("ffprobe"):
         raise Failure("no_ffmpeg", "ffmpeg with VP9: ffprobe not found.", fix_for("ffmpeg"))
     pack = os.path.expanduser(info["local"].get("movie_pack") or "")
