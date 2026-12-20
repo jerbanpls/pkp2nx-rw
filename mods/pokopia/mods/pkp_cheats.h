@@ -26,6 +26,15 @@ bool refill_pp(::Ctx* c);
 // stay empty). True when at least one stack was raised. Refuses (false) when the bag does not look loaded.
 bool refill_bag(::Ctx* c, int count);
 
+// Learns every recipe (ids 1..layout::kRecipeMax) not yet known, giving each the next learn order after the highest one. True when any
+// recipe changed. Refuses (false) at the title and in Link Play.
+bool unlock_recipes(::Ctx* c);
+
+// Sets the weather: id 1..4 holds that weather (kSetWeather, lock 1); 0 gives it back to the game (only after one was set). True when the
+// game was called. Refuses (false) at the title and in Link Play. weather_choice() is the last id set (0 = the game's own).
+bool set_weather(::Ctx* c, int id);
+int weather_choice();
+
 // The Water Gun's area in cells: 0 the game's own, else 25, 50, 75 or 100 (other values are rounded down to one of those). Takes
 // effect on the next shot; only while Key::Cheats is on and the game is offline. Any thread. Starts as 0.
 void set_water_area(int cells);

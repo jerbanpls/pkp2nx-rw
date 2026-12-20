@@ -1,14 +1,16 @@
 // Exercise the real Mods tab and mods.ini with a new empty test directory. Since 2026-12-20 (issue #4) the Y-Y skip is retired and
 // Mods has a "Building time skip" action row (skip_build::finish_all, a stand-in here).
-// Build with -std=c++20 -Iinclude -Imods/pokopia and the two sources
-// mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp}.
+// Build with -std=c++20 -Iinclude -Imods/pokopia and the three sources
+// mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp,ui/pkp_options_items.cpp}.
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
 #include "nxrt/host.h"
+#include "ui/pkp_item_edit.h"
 #include "ui/pkp_options_model.h"
 #include <cassert>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -23,6 +25,10 @@ int g_coin_calls = 0;
 bool add_coins(Ctx*, uint32_t n) { g_coins_added += n; ++g_coin_calls; return n != 0; }
 bool refill_pp(Ctx*) { return false; }
 bool refill_bag(Ctx*, int) { return false; }
+int g_recipe_calls = 0, g_weather = 0, g_weather_sets = 0;
+bool unlock_recipes(Ctx*) { ++g_recipe_calls; return g_recipe_calls > 1; }
+bool set_weather(Ctx*, int id) { g_weather = id; ++g_weather_sets; return true; }
+int weather_choice() { return g_weather; }
 int g_water = 0, g_water_sets = 0;
 int water_area() { return g_water; }
 void set_water_area(int a) { g_water = a; ++g_water_sets; }
@@ -37,6 +43,23 @@ namespace nxrt::games::pkp::finish_craft {
 bool g_craft_result = false;
 int g_craft_calls = 0;
 bool finish_all(Ctx*) { ++g_craft_calls; return g_craft_result; }
+}
+
+// Stand-ins for the game-reading item editor, to run the real Items tab (ui/pkp_options_items.cpp) on the host.
+namespace nxrt::games::pkp::item_edit {
+uint32_t g_added_id = 0, g_added_count = 0, g_set_count = 0;
+void read_bag(Ctx*, Bag* b, bool on) {
+    b->n = 0;
+    b->max_stack = on ? 99 : 0;
+    b->why = on ? "" : "Switch on Item editor in the Cheats tab first.";
+    if (!on) return;
+    b->n = 2;
+    b->stacks[0] = {3, 11, 5, "apple"};
+    b->stacks[1] = {7, 12, 40, "<b>log</b>"};
+}
+bool set_count(Ctx*, const Stack&, uint32_t n) { g_set_count = n; return true; }
+void name_of(Ctx*, uint32_t id, char* out, size_t len) { std::snprintf(out, len, id == 150 ? "<i>wood</i> chair" : id == 151 ? "" : "thing"); }
+uint32_t add_item(Ctx*, uint32_t id, uint32_t n) { g_added_id = id; g_added_count = n; return n; }
 }
 
 // A stand-in for the item editor's two rows (the real one reads the game's bag).
@@ -254,8 +277,8 @@ int main(int argc, char** argv) {
     assert(find("Item editor") < 0);                                                    // no longer in Mods
     ch.cur[0] = 1;
     ch.store();
-    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 6);       // cursor stays on Cheats, 4 cheats appear below
-    assert(!std::strcmp(ch.label(5), "Item editor"));
+    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 8);       // cursor stays on Cheats, 6 cheats appear below
+    assert(!std::strcmp(ch.label(7), "Item editor"));
     const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
     assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider (owner, 2026-12-19)
     assert(value_in(ch, coins) == "None" && value_in(ch, water) == "Game's own");
@@ -276,6 +299,22 @@ int main(int argc, char** argv) {
         assert(nxrt::games::pkp::cheats::g_water_sets == 0);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 0 && ch.changed());
     }
+    {   // Unlock all recipes: an action row; Weather: a slider (game's own, then ids 1..4) applied on commit
+        using nxrt::games::pkp::cheats::g_recipe_calls;
+        const int rc = find_in(ch, "Cheat: Unlock all recipes"), wt = find_in(ch, "Cheat: Weather");
+        char b[32];
+        assert(rc >= 0 && wt >= 0 && ch.shape(rc).use == Use::Press && ch.shape(wt).use == Use::Value && ch.shape(wt).hi == 4);
+        assert(std::strncmp(ch.desc(rc), "Cheat.", 6) == 0 && std::strncmp(ch.desc(wt), "Cheat.", 6) == 0);
+        assert(value_in(ch, rc) == "Not used" && value_in(ch, wt) == "Game's own");
+        assert(std::string(ch.value_text(wt, 1, b, sizeof b)) == "Weather 1" && std::string(ch.value_text(wt, 4, b, sizeof b)) == "Weather 4");
+        ch.press(nullptr, rc, 1);
+        assert(g_recipe_calls == 1 && value_in(ch, rc) == "No change");
+        ch.press(nullptr, rc, 1);
+        assert(g_recipe_calls == 2 && value_in(ch, rc) == "Done");
+        ch.cur[wt] = 3;
+        ch.store();
+        assert(nxrt::games::pkp::cheats::g_weather_sets == 0);   // nothing until the screen commits
+    }
     {   // every cheat row has the prefix and a note of its own, and the Cheats note explains them
         int cheats = 0;
         for (int k = 0; k < ch.count(); ++k)
@@ -283,7 +322,7 @@ int main(int argc, char** argv) {
                 ++cheats;
                 assert(ch.desc(k) && std::strlen(ch.desc(k)) > 20 && std::strlen(ch.desc(k)) < 160);
             }
-        assert(cheats == 4);
+        assert(cheats == 6);
         const int pp = find_in(ch, "Cheat: Refill PP");
         char b[32];
         assert(ch.shape(pp).use == Use::Press && value_in(ch, pp) == "Not used" && std::string(ch.value_text(pp, 1, b, sizeof b)) == "Use now");
@@ -297,6 +336,7 @@ int main(int argc, char** argv) {
         ch.accept();
         assert(g_coins_added == 5000 && nxrt::games::pkp::cheats::g_coin_calls == 1 && settings::get_bool(Key::Cheats));
         assert(nxrt::games::pkp::cheats::g_water == 75 && nxrt::games::pkp::cheats::g_water_sets == 1);
+        assert(nxrt::games::pkp::cheats::g_weather == 3 && nxrt::games::pkp::cheats::g_weather_sets == 1);
         ch.commit(nullptr);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 1);   // committing again adds nothing
         ch.open(nullptr);
@@ -313,7 +353,45 @@ int main(int argc, char** argv) {
         ch.store();
         assert(options_detail::pick_keep(ch, 0, 0) == 0 && ch.count() == 2);
         ch.revert();
-        assert(ch.count() == 6 && !ch.changed());
+        assert(ch.count() == 8 && !ch.changed());
+    }
+    {   // the real Items tab: Item list (Bag stacks / pages of item numbers), Item, count; adding goes through add_item
+        using namespace nxrt::games::pkp;
+        auto& it = options_detail::items_tab();
+        char b[80];
+        it.open(nullptr);
+        assert(it.count() == 1 && it.shape(0).use == Use::ReadOnly);   // not editable: one row that says why
+        ch.open(nullptr);
+        const int ie = find_in(ch, "Item editor");
+        ch.cur[ie] = 1;   // the Cheats tab shows Item editor on: the real tab reads it as on
+        ch.store();
+        ch.pick(ie, 1);
+        it.open(nullptr);   // no Ctx: the stand-in reads nothing, the tab stays closed
+        assert(it.count() == 1);
+        Ctx fake{};
+        it.open(&fake);
+        assert(it.count() == 3 && it.shape(0).use == Use::Rows && it.shape(0).hi == (int)((item_edit::kAddIdMax + 99) / 100));
+        assert(!std::strcmp(it.label(0), "Item list") && !std::strcmp(it.label(2), "New count"));
+        assert(std::string(it.value_text(0, 0, b, sizeof b)) == "Bag stacks" && std::string(it.value_text(1, 1, b, sizeof b)) == "log x40");
+        assert(std::string(it.value_text(2, 0, b, sizeof b)) == "Keep");
+        it.cur[1] = 1;   // stack mode: the second stack gets 7
+        it.cur[2] = 7;
+        it.commit(&fake);
+        assert(item_edit::g_set_count == 7 && it.cur[2] == 0 && item_edit::g_added_id == 0);
+        it.pick(0, 2);   // page 2 = ids 100..199
+        assert(it.cur[0] == 2 && it.cur[1] == 0 && !std::strcmp(it.label(2), "Add count") && it.shape(1).hi == 99);
+        assert(std::string(it.value_text(0, 2, b, sizeof b)) == "Add: items 100-199" && std::string(it.value_text(0, 1, b, sizeof b)) == "Add: items 1-99");
+        assert(std::string(it.value_text(1, 50, b, sizeof b)) == "Item");   // no draw Ctx: no name lookup
+        options_detail::g_draw_ctx = &fake;
+        assert(std::string(it.value_text(1, 50, b, sizeof b)) == "wood chair (150)");
+        assert(std::string(it.value_text(1, 51, b, sizeof b)) == "(no name) (151)");
+        assert(std::string(it.value_text(1, 0, b, sizeof b)) == "thing (100)" && std::string(it.value_text(2, 0, b, sizeof b)) == "None");
+        options_detail::g_draw_ctx = nullptr;
+        it.cur[1] = 50;
+        it.cur[2] = 12;
+        it.commit(&fake);
+        assert(item_edit::g_added_id == 150 && item_edit::g_added_count == 12 && it.cur[2] == 0 && it.cur[0] == 2 && it.cur[1] == 50);
+        ch.revert();
     }
     {   // the Cheats tab is the cheat rows joined with the item editor's rows, shown while Item editor is on
         options_detail::JoinTab join(&options_detail::cheat_rows_tab, &fake_bag, &fake_bag_on);
@@ -337,4 +415,22 @@ int main(int argc, char** argv) {
         assert(options_detail::pick_keep(join, ie, 0) == ie && join.count() == na);
         join.revert();
     }
+    {   // Weather: the slider shows the weather held now; back to Game's own calls set_weather(0) once, an unchanged slider not at all
+        using namespace nxrt::games::pkp::cheats;
+        ch.open(nullptr);
+        const int wt = find_in(ch, "Cheat: Weather");
+        assert(wt >= 0 && ch.cur[wt] == 3);
+        const int sets = g_weather_sets;
+        ch.store();
+        ch.commit(nullptr);
+        ch.accept();
+        assert(g_weather_sets == sets);
+        ch.cur[wt] = 0;
+        ch.store();
+        ch.commit(nullptr);
+        ch.accept();
+        assert(g_weather == 0 && g_weather_sets == sets + 1);
+    }
+    std::puts("skip_build_settings: all passed");
+    return 0;
 }

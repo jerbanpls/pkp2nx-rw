@@ -448,7 +448,10 @@ void set_slider_text(::Ctx* c, uint64_t widget, const TabModel& model, int row, 
     if (const uint64_t pane = text_pane(c, widget, kSliderSlot))
         if (rd<int16_t>(pane + kPaneWidth) < kSliderTextWidth) wr<int16_t>(pane + kPaneWidth, kSliderTextWidth);
     char buf[64];
-    set_text(c, widget, kSliderSlot, model.value_text(row, pos, buf, sizeof buf));
+    g_draw_ctx = c;
+    const char* text = model.value_text(row, pos, buf, sizeof buf);
+    g_draw_ctx = nullptr;
+    set_text(c, widget, kSliderSlot, text);
 }
 
 void hook_row_drawn(::Ctx* c, uint64_t, void*) {

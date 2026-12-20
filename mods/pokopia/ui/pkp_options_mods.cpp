@@ -11,7 +11,7 @@
 //
 // Cheats (src/mods/pkp_cheats.h), a tab of their own (kCheatDefs, the same model class): rows shown while the Cheats row is on. "Add coins" is a slider (owner, 2026-12-19: pick how many,
 // like the Time tab's date rows): its amount is added when the screen commits (leaving Settings), and it starts at None each time.
-// Water Gun area is a slider too, set on commit. Refill PP and Bag stacks are action rows (as the screen shows it: switching Cheats shows or hides
+// Water Gun area and Weather are sliders too, set on commit. Refill PP and Bag stacks are action rows (as the screen shows it: switching Cheats shows or hides
 // them at once, Use::Rows). An action runs when its row is moved to "Use now" (the game's rows have no A press), on the game thread
 // inside the screen's store hook, with that hook's Ctx; the cheats refuse by themselves during Link Play and at the title. The row then
 // shows the result ("Done" / "No change") until the screen closes (owner, 2026-12-18: "functional but confusing").
@@ -31,7 +31,7 @@ using settings::Key;
 
 // Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
-enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water };
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather };
 
 struct Def {
     const char* label;
@@ -63,9 +63,11 @@ char* put_thousands(char* out, char* end, uint32_t v) {   // 12,345
 }
 bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
 bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
+bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
+constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weather ids 1..4 (the ids the earlier test bridge documents)
 
 constexpr Def kDefs[] = {
     {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
@@ -102,6 +104,10 @@ constexpr Def kCheatDefs[] = {
      "Cheat. Move to Use now: raises every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change."},
     {"Cheat: Water Gun area", Kind::Water, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to pick the Water Gun's area: the game's own, or 25 to 100 cells. Set when you leave Settings, until a restart."},
+    {"Cheat: Unlock all recipes", Kind::Action, Key::Count, Key::Cheats, &do_unlock_recipes,
+     "Cheat. Move to Use now: learns every recipe you do not know yet, at once. Shows Done or No change. Keep a backup of your save."},
+    {"Cheat: Weather", Kind::Weather, Key::Count, Key::Cheats, nullptr,
+     "Cheat. Move left or right to pick a weather by number (1 to 4). Set when you leave Settings and held until you pick Game's own."},
     {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
@@ -127,7 +133,8 @@ int position_of(const Def& d, double v) {
         case Kind::Action:
         case Kind::Coins:
         case Kind::Gated:
-        case Kind::Water: break;
+        case Kind::Water:
+        case Kind::Weather: break;
     }
     return 0;
 }
@@ -159,6 +166,7 @@ public:
             case Kind::Coins: return Shape{0, 0, kCoinCount - 1, Use::Value};
             case Kind::Gated: return Shape{0, 0, 1 + sub_hi(d) - d.first, Use::Value};
             case Kind::Water: return Shape{0, 0, kWaterHi, Use::Value};
+            case Kind::Weather: return Shape{0, 0, kWeatherHi, Use::Value};
         }
         return Shape{};
     }
@@ -202,6 +210,12 @@ public:
                 put_str(e, out + n, " cells");
                 return out;
             }
+            case Kind::Weather: {
+                if (pos <= 0) return "Game's own";
+                char* e = put_str(out, out + n, "Weather ");
+                put_int(e, static_cast<size_t>(out + n - e), pos);
+                return out;
+            }
             case Kind::Coins: {
                 const int p = pos < 0 ? 0 : pos >= kCoinCount ? kCoinCount - 1 : pos;
                 if (p == 0) return "None";
@@ -217,7 +231,7 @@ public:
         if (slot_def_[i] < 0) return 0;
         const Def& d = defs_[slot_def_[i]];
         if (d.kind == Kind::Gated) return gated_pos(d, srow(d).def != 0.0, settings::row(d.sub).def);
-        return d.kind == Kind::Action || d.kind == Kind::Coins || d.kind == Kind::Water ? 0 : position_of(d, srow(d).def);
+        return d.kind == Kind::Action || d.kind == Kind::Coins || d.kind == Kind::Water || d.kind == Kind::Weather ? 0 : position_of(d, srow(d).def);
     }
 
     void open(::Ctx*) override {
@@ -239,6 +253,10 @@ public:
             }
             if (defs_[d].kind == Kind::Water) {   // only while Cheats is on as the screen shows it
                 if (shown_now(d)) cheats::set_water_area(vals_[d] * kWaterStep);
+                continue;
+            }
+            if (defs_[d].kind == Kind::Weather) {   // only while Cheats is on as the screen shows it
+                if (shown_now(d)) cheats::set_weather(c, vals_[d]);
                 continue;
             }
             apply(defs_[d], vals_[d]);
@@ -317,6 +335,10 @@ private:
             const int p = cheats::water_area() / kWaterStep;
             return p < 0 ? 0 : p > kWaterHi ? kWaterHi : p;
         }
+        if (def.kind == Kind::Weather) {
+            const int p = cheats::weather_choice();
+            return p < 0 ? 0 : p > kWeatherHi ? kWeatherHi : p;
+        }
         return def.kind == Kind::Action || def.kind == Kind::Coins ? 0 : position_of(def, settings::get_double(def.key));
     }
     static void apply(const Def& d, int pos) {
@@ -330,7 +352,8 @@ private:
                 break;
             case Kind::Action:
             case Kind::Coins:
-            case Kind::Water: break;
+            case Kind::Water:
+            case Kind::Weather: break;
         }
     }
     // The rows shown now, in def order, split into pages; the slots of the current page, loaded from vals_.

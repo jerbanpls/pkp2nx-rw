@@ -6,8 +6,10 @@
 // What it relies on (main 2.0.1a; the slots are described in pkp_items.h):
 //  * Offline the bag is 120 slots at save common + layout::kBagOffline; every slot holds the slot vtable. A bag whose slots do not is not
 //    read at all, so a save that is not loaded, or another layout, shows no stacks instead of a guess.
-//  * Only the count byte of a slot that already holds an item is written, the same 8-byte store the game's own sort does when it merges
-//    stacks. An empty slot is never filled: the packed word's bits above the id are per-slot data this does not know how to make.
+//  * set_count writes only the count byte of a slot that already holds an item, the same 8-byte store the game's own sort does when it
+//    merges stacks. add_item (owner, 2026-12-20: "add any item") also fills empty slots: the packed word's bits above the id (13..30,
+//    per-item data, pkp_items.h) are copied from a stack of the same item when the bag has one, else left 0. Whether 0 is right for
+//    every item is not known; a console test should add an item the bag does not hold and use it.
 //  * The count stays within 1 and the game's max stack (layout::kMaxStack), the range the game's own stacking keeps.
 //  * While an item is held the bag screen works on a temp copy (layout::kItemTempFlag) that it copies back over the bag; the Settings
 //    screen is not the bag screen, but the flag is checked all the same.
@@ -129,6 +131,49 @@ bool set_count(::Ctx* c, const Stack& s, uint32_t count) {
     wr<uint64_t>(at, items::with_count(p, count));
     NXLOG_I(kTag, "item editor: slot %u item 0x%x count %u -> %u", s.slot, s.id, items::count_of(p), count);
     return true;
+}
+
+void name_of(::Ctx* c, uint32_t id, char* out, size_t len) { name_into(c, id, out, len); }
+
+uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count) {
+    const char* why = "";
+    const uint64_t arr = bag_slots(c, &why);
+    const uint32_t mx = arr ? max_stack(c) : 0;
+    if (!arr || !mx || id < 1 || id > kAddIdMax || count < 1) {
+        NXLOG_W(kTag, "item editor: add item 0x%x x%u refused (%s)", id, count, arr ? "out of range" : why);
+        return 0;
+    }
+    char nm[8];
+    name_into(c, id, nm, sizeof nm);
+    if (!nm[0]) {   // no record or no name: not an item to hand out
+        NXLOG_W(kTag, "item editor: add item 0x%x refused, no item record or name", id);
+        return 0;
+    }
+    if (count > mx * layout::kBagSlots) count = mx * layout::kBagSlots;
+    uint32_t left = count;
+    uint64_t templ = 0;   // the packed word of a stack of this item, when there is one
+    for (uint32_t i = 0; i < layout::kBagSlots && left; ++i) {   // top up the stacks of this item
+        const uint64_t at = arr + i * items::kSlotSize + items::kSlotPayload;
+        const uint64_t p = rd<uint64_t>(at);
+        if (items::id_of(p) != id || !items::count_of(p)) continue;
+        if (!templ) templ = p;
+        const uint32_t have = items::count_of(p);
+        if (have >= mx) continue;
+        const uint32_t put = std::min(mx - have, left);
+        wr<uint64_t>(at, items::with_count(p, have + put));
+        left -= put;
+    }
+    for (uint32_t i = 0; i < layout::kBagSlots && left; ++i) {   // then the empty slots, first first
+        const uint64_t at = arr + i * items::kSlotSize + items::kSlotPayload;
+        const uint64_t p = rd<uint64_t>(at);
+        if (items::id_of(p) || items::count_of(p)) continue;
+        const uint32_t put = std::min(mx, left);
+        const uint64_t word = templ ? items::moved_of(templ) : id;
+        wr<uint64_t>(at, items::moved_into(p, items::with_count(word, put)));
+        left -= put;
+    }
+    NXLOG_I(kTag, "item editor: add item 0x%x x%u -> %u added%s", id, count, count - left, left ? " (the bag is full)" : "");
+    return count - left;
 }
 
 }  // namespace item_edit

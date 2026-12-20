@@ -27,7 +27,7 @@ constexpr Row kRows[] = {
     {"item_editor", true, 0, 0, 1, true, "Experimental: change the count of a stack in the bag."},
     {"save_now", true, 1, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
-    {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins and Water Gun area apply when you leave Settings. Single player."},
+    {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins, Water Gun area and Weather apply when you leave Settings. Single player."},
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
     {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Mods > Building time skip replaces it. Kept so old mods.ini files still read."},
     {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
