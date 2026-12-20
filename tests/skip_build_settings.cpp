@@ -119,10 +119,11 @@ int main(int argc, char** argv) {
     assert(!options_detail::mods_testing_on());
     te.cur[0] = 1;
     te.store();
-    assert(options_detail::pick_keep(te, 0, 1) == 0 && te.count() == 6 && options_detail::mods_testing_on());
+    assert(options_detail::pick_keep(te, 0, 1) == 0 && te.count() == 7 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather"};
-        for (int k = 0; k < 6; ++k) assert(!std::strcmp(te.label(k), want[k]));
+        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather",
+                              "Faster walking"};
+        for (int k = 0; k < 7; ++k) assert(!std::strcmp(te.label(k), want[k]));
     }
     te.commit(nullptr);
     te.accept();
@@ -473,6 +474,50 @@ int main(int argc, char** argv) {
         te.commit(nullptr);
         assert(g_weather_sets == 2);
     }
+    {   // Faster walking (owner, 2026-12-20): a Testing slider, Game's own then 125..200 %, off by default, set on commit, saved and loaded
+        te.open(nullptr);
+        te.cur[0] = 1;   // Testing on again (the Weather block above turned it off)
+        te.store();
+        options_detail::pick_keep(te, 0, 1);
+        te.commit(nullptr);
+        te.accept();
+        const int ws = find_in(te, "Faster walking");
+        char b[32];
+        assert(ws >= 0 && te.shape(ws).use == Use::Value && te.shape(ws).lo == 0 && te.shape(ws).hi == 4);
+        assert(settings::get_int(Key::WalkSpeed) == 100 && settings::row(Key::WalkSpeed).opt_in && te.def(ws) == 0 && te.cur[ws] == 0);
+        assert(!std::strncmp(te.desc(ws), "Testing.", 8) && std::strstr(te.desc(ws), "Link Play") && std::strlen(te.desc(ws)) < 160);
+        assert(std::strlen(settings::row(Key::WalkSpeed).note) < 160);
+        const char* want[] = {"Game's own", "125%", "150%", "175%", "200%"};
+        for (int p = 0; p < 5; ++p) assert(std::string(te.value_text(ws, p, b, sizeof b)) == want[p]);
+        te.cur[ws] = 2;
+        te.store();
+        assert(settings::get_int(Key::WalkSpeed) == 100);   // nothing until the screen commits
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::WalkSpeed) == 150 && settings::save());
+        settings::load(argv[1]);
+        assert(settings::get_int(Key::WalkSpeed) == 150);
+        te.open(nullptr);
+        assert(te.cur[find_in(te, "Faster walking")] == 2);
+        te.cur[find_in(te, "Faster walking")] = 4;
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::WalkSpeed) == 200);
+        te.cur[find_in(te, "Faster walking")] = 0;   // back to the game's own
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::WalkSpeed) == 100);
+        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "walk_speed = 500\ntesting = on\n";   // out of range: clamped
+        settings::load(argv[1]);
+        assert(settings::get_int(Key::WalkSpeed) == 200);
+        settings::set_int(Key::WalkSpeed, 100);
+        te.cur[0] = 0;   // Testing off again for the checks below
+        te.store();
+        options_detail::pick_keep(te, 0, 0);
+        te.commit(nullptr);
+        te.accept();
+        assert(!settings::get_bool(Key::Testing) && te.count() == 1);
+    }
     // Descriptions (owner, 2026-12-20: not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
     // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
     // screen side (pkp_options.cpp) maps a tab's rows to slots that skip the game's fixed-text ids, the same for every tab.
@@ -507,7 +552,7 @@ int main(int argc, char** argv) {
             cj.revert();
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
-            assert(tj.count() == (pass ? 9 : 7));   // 6 rows, then Item list, Item to add, Add count (or one "why" row)
+            assert(tj.count() == (pass ? 10 : 8));   // 7 rows, then Item list, Item to add, Add count (or one "why" row)
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);
             tj.revert();

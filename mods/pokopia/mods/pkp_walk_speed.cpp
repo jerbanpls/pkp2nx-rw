@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Faster walking (owner, 2026-12-20, for PKP1.3-pre2; a Testing tab row): the local player walks and runs faster on the ground.
+// [pkp] walk_speed, percent: 100 (the game's own, the default) to 200. Read from the 3.0.0 code only; not run on a console yet.
+// Notes: pkrecomp-switch-mods/WALKSPEED.md.
+//
+// How the game moves a character on the ground (main 3.0.0, static reading):
+//  * 0x75d670 (x0 = the movement object, x1 = the movement controller) is the per-frame movement code. It is the 3.0.0 copy of
+//    2.0.1a's 0x6daf30, the code pkp_jump.cpp's write traps saw adding the air moves: its three controller adds (virtual +0x40,
+//    0x790364) sit at the same offsets plus 0x1c (0x75e12c, 0x75e2d0, 0x75e310).
+//  * The ground move is built before those: s8 = movement object + 0x2c times a record's + 8 (the speed the walk or run gives),
+//    then, unless the movement object's flags (+0x58) have bit 48 set (a move to a set point, as in a scripted walk: that path skips
+//    it), times the character's own speed factor, the float at character + 0x25c0 (read by 0x2a5a1c, call at 0x75d990; the game sets
+//    it to 1.0 at 0x2a2ac8 and from its tables at 0x2942f8 / 0x2944f8). The fmul at 0x75d994 applies it; x22 is the character.
+//    The move (0, 0, s8) is turned to the facing and added to the controller at 0x75df84; the controller's own update then moves
+//    the character there (0x7991e8 records the step, 0x799200 sets the position).
+//
+// One mid hook at 0x75d994: for the local player ([main + kPlayerManager] + kManagerPlayer), on the ground (body flag bit 3 clear,
+// as pkp_jump.cpp reads it), with Testing on and no Link Play session (game state + kStateSession is 0), it multiplies s0 (the
+// character's speed factor, just read) by walk_speed / 100 before the game uses it. The factor in memory is not written, so the
+// game's own speed effects stay as they are and the value goes back to the game's at once when the row is set to Game's own.
+// The animation plays at its own rate (the feet may slide at high values). Other characters and scripted walks are untouched.
+// Link Play: off. A visitor's position reaches the other console through the game's own sync, which was not read; until a test
+// shows it is safe, the hook does nothing while a session is open (host and visitor alike).
+#include "mods/pkp_walk_speed.h"
+#include "core/pkp_guest.h"
+#include "core/pkp_layout.h"
+#include "core/pkp_settings.h"
+
+#include "nxrt/log.h"
+
+namespace nxrt::games::pkp {
+namespace {
+
+constexpr const char* kTag = "pkp";
+constexpr uint64_t kSpeedFactorUse = M(0x75d994);   // fmul s8, s8, s0: s0 = character + 0x25c0, x22 = the character
+constexpr uint64_t kBody = V300(0x19c8ull, 0x18a8ull), kBodyFlags = 0xb8;   // as pkp_jump.cpp
+constexpr uint64_t kAirborne = 0x8;
+constexpr int kMaxPercent = 200;
+
+uint64_t g_base;
+bool g_said;
+
+int hook_speed_factor(::Ctx* c, uint64_t, void*) {
+    const int pct = settings::get_int(settings::Key::WalkSpeed);
+    if (pct <= 100 || !settings::get_bool(settings::Key::Testing)) return 0;
+    const uint64_t ch = c->x[22];
+    const uint64_t mgr = guest::deref(g_base + layout::kPlayerManager);
+    if (!mgr || !ch || ch != guest::deref(mgr + layout::kManagerPlayer)) return 0;
+    const uint64_t state = guest::deref(g_base + layout::kGameState);
+    uint8_t session = 1;
+    if (!state || !guest::read(state + layout::kStateSession, session) || session) return 0;   // Link Play: the game's own speed
+    const uint64_t body = guest::deref(ch + kBody);
+    uint64_t flags = 0;
+    if (!body || !guest::read(body + kBodyFlags, flags) || (flags & kAirborne)) return 0;
+    const float f = c->v[0].f[0];
+    if (!__builtin_isfinite(f)) return 0;
+    c->v[0].f[0] = f * static_cast<float>(pct > kMaxPercent ? kMaxPercent : pct) / 100.0f;
+    if (!g_said) {
+        g_said = true;
+        NXLOG_I(kTag, "faster walking: %d%% (the game's factor %ld.%02ld)", pct, NXF2(f));
+    }
+    return 0;
+}
+
+void install(const FeatureInstall& in) {
+    g_base = in.base;
+    in.hooks.add_mid(in.base + kSpeedFactorUse, &hook_speed_factor);
+    NXLOG_I(kTag, "faster walking: %d%% (mid hook main+0x%llx)", settings::get_int(settings::Key::WalkSpeed),
+            static_cast<unsigned long long>(kSpeedFactorUse));
+}
+
+}  // namespace
+
+const Feature kWalkSpeedFeature = {.name = "walk_speed", .install = &install};
+
+}  // namespace nxrt::games::pkp

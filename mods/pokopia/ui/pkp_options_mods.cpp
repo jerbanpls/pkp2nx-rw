@@ -35,7 +35,8 @@ using settings::Key;
 
 // Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
-enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather };
+// Speed (owner, 2026-12-20): Faster walking, a percent key as a slider: Game's own (100), then 125..200 in steps of 25, set on commit.
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, Speed };
 
 struct Def {
     const char* label;
@@ -74,6 +75,7 @@ bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weather ids 1..4 (the ids the earlier test bridge documents)
                                               // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
+constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking: 100 (the game's own), 125, 150, 175, 200 %
 
 constexpr Def kDefs[] = {
     {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
@@ -120,6 +122,8 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now learns every recipe the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
+    {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
+     "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -143,6 +147,7 @@ int position_of(const Def& d, double v) {
         case Kind::Bool: return v != 0.0 ? 1 : 0;
         case Kind::Int: { const int p = static_cast<int>(v + (v < 0 ? -0.5 : 0.5)) - ilo(d); return p < 0 ? 0 : p > ihi(d) - ilo(d) ? ihi(d) - ilo(d) : p; }
         case Kind::Percent: { const int p = static_cast<int>((v - srow(d).lo) / kPctUnit + 0.5); return p < 0 ? 0 : p > pct_hi(d) ? pct_hi(d) : p; }
+        case Kind::Speed: { const int p = static_cast<int>((v - kSpeedBase) / kSpeedStep + 0.5); return p < 0 ? 0 : p > kSpeedHi ? kSpeedHi : p; }
         case Kind::Action:
         case Kind::Coins:
         case Kind::Gated:
@@ -180,6 +185,7 @@ public:
             case Kind::Gated: return Shape{0, 0, 1 + sub_hi(d) - d.first, Use::Value};
             case Kind::Water: return Shape{0, 0, kWaterHi, Use::Value};
             case Kind::Weather: return Shape{0, 0, kWeatherHi, Use::Value};
+            case Kind::Speed: return Shape{0, 0, kSpeedHi, Use::Value};
         }
         return Shape{};
     }
@@ -231,6 +237,12 @@ public:
                 char* e = put_str(out, out + n, pos == 3 ? "Rain (" : "Clear (");
                 e = put_int(e, static_cast<size_t>(out + n - e), pos);
                 put_str(e, out + n, ")");
+                return out;
+            }
+            case Kind::Speed: {
+                if (pos <= 0) return "Game's own";
+                char* e = put_int(out, n, kSpeedBase + (pos > kSpeedHi ? kSpeedHi : pos) * kSpeedStep);
+                put_str(e, out + n, "%");
                 return out;
             }
             case Kind::Coins: {
@@ -369,6 +381,7 @@ private:
             case Kind::Bool: settings::set_bool(d.key, pos != 0); break;
             case Kind::Int: settings::set_int(d.key, ilo(d) + pos); break;
             case Kind::Percent: settings::set_double(d.key, srow(d).lo + pos * kPctUnit); break;
+            case Kind::Speed: settings::set_int(d.key, kSpeedBase + (pos < 0 ? 0 : pos > kSpeedHi ? kSpeedHi : pos) * kSpeedStep); break;
             case Kind::Gated:
                 settings::set_bool(d.key, pos != 0);
                 if (pos) apply(sub_of(d), pos - 1 + d.first);   // Off keeps the value for the next time it is turned on
