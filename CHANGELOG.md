@@ -11,16 +11,21 @@ name are not part of PKP2NX.
 
 You must own the game and supply your own dump. No game data is included.
 
-**A small hotfix for PKP1.2.1.** It fixes one thing in the desktop app: if your game has DLC, the app
-kept saying "Game data: Changed since the copy" and sent all the game data to your Switch again every
-time you copied. Thanks to the player on Reddit who reported it. Nothing else changed: the game and
-the Switch side work exactly as in PKP1.2.1. Its notes still apply, including that its fixes need
-more testing on a Switch.
+**A small hotfix for PKP1.2.1.** It fixes two things in the desktop app, both reported by a player on
+Reddit (thank you):
+
+- If your game has DLC, the app kept saying "Game data: Changed since the copy" and sent all the game
+  data to your Switch again every time you copied.
+- On Windows, copying over USB could end with "Windows MTP rename requires the source and destination
+  in one folder" when an old Ounce2NX settings app was still on the SD card.
+
+Nothing else changed: the game and the Switch side work exactly as in PKP1.2.1. Its notes still
+apply, including that its fixes need more testing on a Switch.
 
 ### Do I need it?
 
-- **Your game has DLC and you saw that warning:** yes, please update.
-- **No DLC:** you can skip it. Updating does no harm either.
+- **Your game has DLC, or you copy over USB on Windows:** yes, please update.
+- **Neither:** you can skip it. Updating does no harm either.
 
 ### How to update
 
@@ -38,6 +43,8 @@ more testing on a Switch.
 
 ### If something goes wrong
 
+- **The USB copy stopped with the "Windows MTP rename" error before:** just copy again with the new app;
+  it finishes the step that failed. Your game files from the earlier copy are fine.
 - **Game data still says "Changed since the copy":** make sure you opened the new app, not an
   older copy you still have. If it is the new one, copy once more; after that the warning should stay
   away.
