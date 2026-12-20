@@ -38,9 +38,9 @@ name are not part of PKP2NX.
   - **Weather** (cheat): pick a weather and it is set when you leave Settings, and held until you pick
     **Game's own** or switch Testing features off. **Rain (3)** brings rain; **Clear (1, 2, 4)** showed no
     weather in the first console test. How the game takes the weather back still needs reports.
-  - **Add an item** (cheat): **Item list** picks a page of item numbers, **Item to add** the item by name,
-    **Add count** how many; they go into your bag when you leave Settings (existing stacks are topped up
-    first).
+  - **Add an item** (cheat): **Item list** picks a page of items, **Item to add** the item by name, **Add
+    count** how many; they go into your bag when you leave Settings (existing stacks are topped up first).
+    Only items the game has a name for are offered.
 
 ### Fixed
 
