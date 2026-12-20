@@ -244,7 +244,7 @@ uint64_t galloc(::Ctx* c, uint64_t size) {
 
 // The screen shows its browsing key guide (set 26 with the Search entry) now: the widget that took set 26 has taken no other set since
 // and is shown (state 1 or 2).
-// Switch port: Link Play no longer refuses the search (owner, 2026-12-16: QoL mods for host and visitor). It only filters the list the
+// Switch port: Link Play no longer refuses the search (QoL mods for host and visitor). It only filters the list the
 // player sees. upstream game-layer refuses the visitor (kOnline); the log says when that would have happened.
 bool link_play_refused(::Ctx* c) {
     static std::atomic<bool> logged{false};

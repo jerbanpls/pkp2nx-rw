@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_options_time.cpp (the Extras tab's clock rows and the Events tab);
 // changes marked "Switch port".
-// In-game Options, the Time tab (pkp_options_model.h). Switch port (owner, 2026-12-18: "straightforward and easy to use"), events first:
+// In-game Options, the Time tab (pkp_options_model.h). Switch port ("straightforward and easy to use"), events first:
 //   Back to real time   a button while the clock is shifted or a travel is pending ("Travelled" or "Picked" | "Use now"), else "Already real time"
 //   Game clock          read-only: "Console time" or "Travel to 26 Dec 2026, 12:00"; its note says to close Settings to apply
 //   Event page          only when the events need more than one page
@@ -146,7 +146,7 @@ public:
     }
     const char* value_text(int i, int pos, char* out, size_t n) const override {
         char* const end = out + n;
-        // Owner, 2026-12-19: as the cheats' "Not used | Use now": the left value is the state, the right one the action (empty on a
+        // as the cheats' "Not used | Use now": the left value is the state, the right one the action (empty on a
         // read-only row, so a text never shows twice).
         if (i == 0) {
             if (pos) return something_to_reset() ? "Use now" : "";
@@ -421,7 +421,7 @@ constinit TimeTab g_time;
 
 TabModel& time_tab() { return g_time; }
 
-// The Testing tab's "Time of day" (owner, 2026-12-20). It moves the same clock offset as this tab (no game memory is written): the
+// The Testing tab's "Time of day". It moves the same clock offset as this tab (no game memory is written): the
 // travel waits for the pause menu like any other, and the Time tab shows it afterwards ("Waiting: ..." / the travelled clock; Back to
 // real time undoes it). The Testing tab commits after this one, so a date picked here in the same visit keeps its day and takes the
 // hour. The game's own seconds of the day (**(main + kCharaStatusRoot) + kDaytime, read by 0x451cc) give the hour in the game's time

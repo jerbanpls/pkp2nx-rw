@@ -26,7 +26,7 @@ bool refill_pp(::Ctx* c);
 // stay empty). True when at least one stack was raised. Refuses (false) when the bag does not look loaded.
 bool refill_bag(::Ctx* c, int count);
 
-// The Testing tab's cheats (owner, 2026-12-20: in a Testing tab until reports show them bug free). They follow settings Key::Testing
+// The Testing tab's cheats (in a Testing tab until reports show them bug free). They follow settings Key::Testing
 // (mods.ini "testing"), not Key::Cheats; `on` true reads it as on (the Settings screen shows it switched on, before the screen commits).
 // Otherwise they refuse like the others: at the title and in Link Play.
 
@@ -34,7 +34,7 @@ bool refill_bag(::Ctx* c, int count);
 // recipe changed.
 bool unlock_recipes(::Ctx* c, bool on = false);
 
-// Complete item list (owner, 2026-12-20, PKP1.3-pre2): marks every real item (an item record and a name in the game's language, the
+// Complete item list (PKP1.3-pre2): marks every real item (an item record and a name in the game's language, the
 // rule of item_edit::list_addable) as obtained in the item history (m_itemHistory), as the game's own marker does it on your island.
 // Nothing goes into the bag; no item-acquire recipes are learned. Also refuses on Cloud Island (its list reads another table). True
 // when any item changed.
@@ -43,7 +43,7 @@ bool complete_items(::Ctx* c, bool on = false);
 // Surf / Glide permission flags for those two. Only moves that are both in the save editor's move list (1..6, 10..13) and real in the
 // game's move table (layout::kSkillDataMessage); other ids stay alone. True when any move or flag changed.
 bool learn_moves(::Ctx* c, bool on = false);
-// Max friendship (owner, 2026-12-20): every creature loaded nearby that the player has met gets the game's own setter asked for the
+// Max friendship: every creature loaded nearby that the player has met gets the game's own setter asked for the
 // highest friendship, which it clamps to that creature's maximum (its level-up steps run as usual). Records of creatures not loaded or
 // not met are never touched; on Cloud Island it refuses. True when any creature changed.
 bool max_friendship(::Ctx* c, bool on = false);

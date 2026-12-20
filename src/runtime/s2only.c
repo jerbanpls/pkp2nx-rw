@@ -496,7 +496,7 @@ void o2n_s2_set_clock_offset(int64_t seconds)
     O2N_INFO("s2only: game clock offset now %lld s", (long long)seconds);
 }
 
-/* Longer days (owner, 2026-12-20): the game's clock runs at 100 / percent of
+/* Longer days: the game's clock runs at 100 / percent of
    the console's speed from now on (100: normal speed), starting from the
    game's time now, so nothing jumps; switching back to 100 keeps the time the
    game reached (as an offset). False when the live clock is off (the SDK's

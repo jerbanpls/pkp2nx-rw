@@ -9,19 +9,19 @@
 // Values live in vals[] (one per def, all pages); the slots hold the page on screen. Changes reach the settings only when the screen
 // commits (settings::set_*; mods.ini is written by the background thread), a discard drops them.
 //
-// Cheats (src/mods/pkp_cheats.h), a tab of their own (kCheatDefs, the same model class): rows shown while the Cheats row is on. "Add coins" is a slider (owner, 2026-12-19: pick how many,
+// Cheats (src/mods/pkp_cheats.h), a tab of their own (kCheatDefs, the same model class): rows shown while the Cheats row is on. "Add coins" is a slider (pick how many,
 // like the Time tab's date rows): its amount is added when the screen commits (leaving Settings), and it starts at None each time.
 // Water Gun area is a slider too, set on commit. Refill PP and Bag stacks are action rows (as the screen shows it: switching Cheats shows or hides
 // them at once, Use::Rows). An action runs when its row is moved to "Use now" (the game's rows have no A press), on the game thread
 // inside the screen's store hook, with that hook's Ctx; the cheats refuse by themselves during Link Play and at the title. The row then
-// shows the result ("Done" / "No change") until the screen closes (owner, 2026-12-18: "functional but confusing").
+// shows the result ("Done" / "No change") until the screen closes ("functional but confusing").
 //
-// Testing (owner, 2026-12-20, kTestingDefs, the same model class): new mods and cheats sit in a tab of their own, behind its own switch
+// Testing (kTestingDefs, the same model class): new mods and cheats sit in a tab of their own, behind its own switch
 // (Key::Testing), "at least until we prove they are bug free with reports / lack thereof"; they move to Mods or Cheats after that.
 // Its cheats (Unlock all recipes, Weather, Complete item list) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
 // Its cheats (Unlock all recipes, Weather, Max friendship) follow the Testing switch, not Cheats, and still refuse in Link Play and
 // at the title.
-// Time of day (owner, 2026-12-20, PKP1.3-pre2): a slider, Game's own then every hour from 6:00 round to 5:00. On commit it asks the
+// Time of day (PKP1.3-pre2): a slider, Game's own then every hour from 6:00 round to 5:00. On commit it asks the
 // Time tab's travel to that hour (time_of_day, pkp_options_time.cpp) and goes back to Game's own, like Add coins: the clock runs on
 // from there, the Time tab shows the travel and its Back to real time undoes it.
 #include "ui/pkp_options_model.h"
@@ -38,10 +38,10 @@ namespace {
 
 using settings::Key;
 
-// Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
+// Gated (sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
-// TextSpeed (owner, 2026-12-20): an Int setting shown with names (kTextSpeedNames) instead of numbers.
-// Days (owner, 2026-12-20): Longer days, the day's length in percent as a slider: Game's own (100), 1.5x, 2x, 3x, set on commit.
+// TextSpeed: an Int setting shown with names (kTextSpeedNames) instead of numbers.
+// Days: Longer days, the day's length in percent as a slider: Game's own (100), 1.5x, 2x, 3x, set on commit.
 enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, TextSpeed, Hour, Speed, Days };
 
 struct Def {
@@ -85,7 +85,7 @@ constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75
 constexpr const char* kTextSpeedNames[] = {"Game's own", "Fast", "Faster", "Instant"};   // Key::TextSpeed 0..3 (pkp_text_speed.cpp)
 constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weather ids 1..4 (the ids the earlier test bridge documents)
                                               // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
-constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the owner's list starts in the morning)
+constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the developer's list starts in the morning)
 int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
 constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking: 100 (the game's own), 125, 150, 175, 200 %
 constexpr int kDayPercent[] = {100, 150, 200, 300};                 // Longer days: the game's own, then 1.5x, 2x, 3x as long
@@ -115,8 +115,8 @@ constexpr Def kDefs[] = {
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
     // Building time skip, Finish crafting now and Auto-stack: the Testing tab (kTestingDefs).
 };
-// The Cheats tab (owner, 2026-12-19: cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
-// Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
+// The Cheats tab (cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
+// Switch port: no Save action here; the pause menu's Y Save (the game's own popup) does it.
 constexpr Def kCheatDefs[] = {
     {"Cheats", Kind::Bool, Key::Cheats, kAlways, nullptr, nullptr},
     {"Cheat: Add coins", Kind::Coins, Key::Count, Key::Cheats, nullptr,
@@ -129,8 +129,8 @@ constexpr Def kCheatDefs[] = {
      "Cheat. Move left or right to pick the Water Gun's area: the game's own, or 25 to 100 cells. Set when you leave Settings, until a restart."},
     {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
 };
-// The Testing tab (owner, 2026-12-20): the switch, then what it shows; the item editor's add rows follow (JoinTab).
-// Owner, 2026-12-20 (issue #4): Building time skip, a one-press action, replaces the Y-Y skip (Key::SkipBuild has no row any more).
+// The Testing tab: the switch, then what it shows; the item editor's add rows follow (JoinTab).
+// (issue #4): Building time skip, a one-press action, replaces the Y-Y skip (Key::SkipBuild has no row any more).
 constexpr Def kTestingDefs[] = {
     {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
     {"Building time skip", Kind::Action, Key::Count, Key::Testing, &do_finish_buildings,
@@ -148,7 +148,7 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
     {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
-    // Owner, 2026-12-20 (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
+    // (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
     {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
      "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},
     {"Learn all moves", Kind::Action, Key::Count, Key::Testing, &do_learn_moves,
@@ -204,7 +204,7 @@ int gated_pos(const Def& d, bool on, double v) {   // 0 Off, else 1 + the value'
 class ModsTab final : public TabModel {
 public:
     // reserve: rows another model shows after this one's on every page (JoinTab), so this tab pages early enough that they still fit
-    // (owner, 2026-12-20, PKP1.3-pre2: the Testing tab's 9 rows plus the item editor's 3 add rows are more than kMaxRows).
+    // (PKP1.3-pre2: the Testing tab's 9 rows plus the item editor's 3 add rows are more than kMaxRows).
     constexpr ModsTab(const Def* defs, int count, int reserve = 0) : defs_(defs), nd_(count), reserve_(reserve) {}
 
     int count() const override { return n_; }
@@ -256,7 +256,7 @@ public:
             case Kind::Action:
                 if (pos) return kUse;
                 if (result_[slot_def_[i]] == kNotUsed) return "Not used";
-                // Building time skip says why (owner, 2026-12-20: a "No change" report on a Gray Hut, issue #4).
+                // Building time skip says why (a "No change" report on a Gray Hut, issue #4).
                 if (d.action == &do_finish_buildings) return skip_build::result_text();
                 return result_[slot_def_[i]] == kDone ? "Done" : "No change";
             case Kind::Gated: {
@@ -277,7 +277,7 @@ public:
                 put_str(e, out + n, " cells");
                 return out;
             }
-            case Kind::Weather: {   // owner's Lite test, 2026-12-20: 3 is rain; 1, 2 and 4 showed no weather (clear skies)
+            case Kind::Weather: {   // developer's Lite test, 2026-12-20: 3 is rain; 1, 2 and 4 showed no weather (clear skies)
                 if (pos <= 0) return "Game's own";
                 char* e = put_str(out, out + n, pos == 3 ? "Rain (" : "Clear (");
                 e = put_int(e, static_cast<size_t>(out + n - e), pos);

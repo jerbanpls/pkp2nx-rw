@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch-only. Settings > Testing > "Text speed" (owner, 2026-12-20, PKP1.3-pre2): the letter-by-letter reveal of message text runs
+// Switch-only. Settings > Testing > "Text speed" (PKP1.3-pre2): the letter-by-letter reveal of message text runs
 // faster. Only the reveal: a message still waits for its button press, and the game's own pauses inside a message stay.
 #pragma once
 #include <cstdint>

@@ -3,7 +3,7 @@
 // In-game Options, the item editor's rows (pkp_options_model.h, pkp_item_edit.h), two models of one class:
 //  * Stacks (the Cheats tab, under its Item editor switch): "Item" picks one of the bag's stacks, read when the screen opens; "New count"
 //    is the count that stack gets when the screen commits (0 = "Keep" changes nothing).
-//  * Add (the Testing tab, under its Testing features switch; owner, 2026-12-20: "add any item", in Testing until reports show it bug
+//  * Add (the Testing tab, under its Testing features switch;: "add any item", in Testing until reports show it bug
 //    free): "Item list" picks a page of item numbers, "Item" the item by name, "Add count" how many go into the bag when the screen
 //    commits (0 = "None").
 // A discard drops them like every other row. While the bag cannot be edited (the switch is off, Link Play, no save) a model holds one
@@ -38,8 +38,8 @@ void build_label(const item_edit::Stack& s, char* out) {
     put_int(p, static_cast<size_t>(end - p), static_cast<int>(s.count));
 }
 
-// The add rows offer only real items (owner, 2026-12-20): the ids with an item record and a name (item_edit::list_addable), read once
-// when the add rows first open with the bag readable. In the owner's 3.0.0 game files about 3,900 of the 6,000 ids are; the others,
+// The add rows offer only real items: the ids with an item record and a name (item_edit::list_addable), read once
+// when the add rows first open with the bag readable. In the developer's 3.0.0 game files about 3,900 of the 6,000 ids are; the others,
 // which the Lite test showed as "(no name)" and add_item refused, are not offered. kPage of them per Item list position (a slider has at
 // most 256 positions, so the list is paged).
 constexpr int kPage = 100;

@@ -3,7 +3,7 @@
 // search's words, the title's and the pause menu's key guide labels; the name slot of the save).
 //
 // The game, 2.0.1: [main + layout::kLanguage] -> u32, the index of the language its text banks are in; null before the game set it.
-// The order is the game's own (the order of its text banks; the name keyboard takes 12 characters for 1..5 and 6 for the others, P0-RE):
+// The order is the game's own (the order of its text banks; the name keyboard takes 12 characters for 1..5 and 6 for the others):
 //   0 Japanese, 1 English, 2 French, 3 Italian, 4 German, 5 Spanish, 6 Traditional Chinese, 7 Korean, 8 Simplified Chinese.
 // Read at every call: the player can change it in the game's Settings. Unset, or out of range (a language pack may add a slot of its
 // own), reads as English.

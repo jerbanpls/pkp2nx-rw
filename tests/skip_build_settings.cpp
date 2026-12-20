@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
         while (i < tab.count() && std::strcmp(tab.label(i), "Skip building time (Y-Y)")) ++i;
         assert(i == tab.count());   // the Y-Y row is gone
     }
-    // Testing tab (owner, 2026-12-20): its own switch first, off by default; Building time skip, Finish crafting now, Auto-stack and the
+    // Testing tab: its own switch first, off by default; Building time skip, Finish crafting now, Auto-stack and the
     // Testing cheats only while it is on (as the screen shows it, before the screen commits).
     auto& te = options_detail::testing_rows_tab();
     // The Testing switch's row: row 0 while the tab is one page, row 1 below the Page row once it pages (PKP1.3-pre2: 9 rows and the
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
         char b[64];
         assert(std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not used");
         assert(std::string(tab.value_text(i, 1, b, sizeof b)) == "Use now");
-        assert(std::strstr(tab.desc(i), "started"));   // owner, 2026-12-20: only buildings whose construction started
+        assert(std::strstr(tab.desc(i), "started"));   //: only buildings whose construction started
         skip_build::g_finish_text = "Not started yet";   // the row shows the skip's own reason (issue #4 report)
         tab.press(nullptr, i, 1);
         assert(g_finish_calls == 1 && std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not started yet");
@@ -276,11 +276,11 @@ int main(int argc, char** argv) {
         tab.open(nullptr);
     }
 
-    // Mods: settings only; the cheats have their own tab (owner, 2026-12-19).
+    // Mods: settings only; the cheats have their own tab.
     tab.open(nullptr);
     assert(find("Cheats") < 0 && find("Cheat: Add coins") < 0);
     assert(find("Box tab pages") < 0);   // Box tabs off by default
-    {   // owner, 2026-12-19: a switch with one value is one slider, Off first (no "strength" / "reach" rows)
+    {   //: a switch with one value is one slider, Off first (no "strength" / "reach" rows)
         assert(find("Jump momentum strength") < 0 && find("Camera aim reach") < 0);
         const int jump = find("Jump momentum"), aim = find("Camera aim");
         assert(jump >= 0 && aim >= 0 && tab.shape(jump).choices == 0 && tab.shape(jump).use == Use::Value);
@@ -344,9 +344,9 @@ int main(int argc, char** argv) {
     assert(!std::strcmp(ch.label(5), "Item editor"));
     assert(find_in(ch, "Cheat: Unlock all recipes") < 0 && find_in(ch, "Cheat: Weather") < 0);   // the Testing tab's
     const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
-    assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider (owner, 2026-12-19)
+    assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider
     assert(value_in(ch, coins) == "None" && value_in(ch, water) == "Game's own");
-    {   // Water Gun area: a slider (owner, 2026-12-19), set when the screen commits
+    {   // Water Gun area: a slider, set when the screen commits
         assert(ch.shape(water).use == Use::Value && ch.shape(water).choices == 0 && ch.shape(water).hi == 4);
         char b[32];
         assert(std::string(ch.value_text(water, 2, b, sizeof b)) == "50 cells" && std::string(ch.value_text(water, 4, b, sizeof b)) == "100 cells");
@@ -426,7 +426,7 @@ int main(int argc, char** argv) {
         it.commit(&fake);
         assert(item_edit::g_set_count == 7 && it.cur[1] == 0 && item_edit::g_added_id == 0);
         // Add: follows the Testing switch (on: settings and as the screen shows it), not Item editor
-        // Only real items (owner, 2026-12-20): the list holds the 249 named ids (1..250 without 151), 100 per page, read once.
+        // Only real items: the list holds the 249 named ids (1..250 without 151), 100 per page, read once.
         ad.open(&fake);
         assert(item_edit::g_list_calls == 1);
         assert(ad.count() == 3 && ad.shape(0).use == Use::Rows && ad.shape(0).hi == 2);
@@ -506,7 +506,7 @@ int main(int argc, char** argv) {
         te.commit(nullptr);
         assert(g_weather_sets == 2);
     }
-    {   // Max friendship (owner, 2026-12-20, PKP1.3-pre2): a Testing action row, passes the switch as the screen shows it
+    {   // Max friendship (PKP1.3-pre2): a Testing action row, passes the switch as the screen shows it
         using namespace nxrt::games::pkp::cheats;
         te.open(nullptr);
         set_testing(1);
@@ -524,7 +524,7 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_friend_calls == 2);
     }
-    {   // Text speed (owner, 2026-12-20): a 4-value choice of the Testing tab, off (Game's own) by default, set on commit, saved and loaded
+    {   // Text speed: a 4-value choice of the Testing tab, off (Game's own) by default, set on commit, saved and loaded
         te.open(nullptr);
         set_testing(1);
         const int ts = find_in(te, "Text speed");
@@ -553,7 +553,7 @@ int main(int argc, char** argv) {
         te.accept();
         assert(settings::get_int(Key::TextSpeed) == 0 && !settings::get_bool(Key::Testing));
     }
-    {   // Time of day (owner, 2026-12-20, PKP1.3-pre2): Game's own, then every hour from 6:00; asked on commit, then Game's own again
+    {   // Time of day (PKP1.3-pre2): Game's own, then every hour from 6:00; asked on commit, then Game's own again
         using options_detail::g_hour;
         using options_detail::g_hour_calls;
         set_testing(1);   // Testing on again (the block above left it off)
@@ -595,7 +595,7 @@ int main(int argc, char** argv) {
         te.accept();
         assert(g_hour_calls == 1 && !settings::get_bool(Key::Testing) && te.count() == 1);
     }
-    {   // Faster walking (owner, 2026-12-20): a Testing slider, Game's own then 125..200 %, off by default, set on commit, saved and loaded
+    {   // Faster walking: a Testing slider, Game's own then 125..200 %, off by default, set on commit, saved and loaded
         te.open(nullptr);
         set_testing(1);   // Testing on again (the Weather block above turned it off)
         te.commit(nullptr);
@@ -635,7 +635,7 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1);
     }
-    {   // Complete item list (owner, 2026-12-20, PKP1.3-pre2): the last Testing row, an action that passes the switch as the screen shows it
+    {   // Complete item list (PKP1.3-pre2): the last Testing row, an action that passes the switch as the screen shows it
         using nxrt::games::pkp::cheats::g_items_calls;
         using nxrt::games::pkp::cheats::g_last_on;
         te.open(nullptr);
@@ -656,7 +656,7 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_items_calls == 2);
     }
-    {   // Learn all moves (owner, 2026-12-20, PKP1.3-pre2): a Testing action row, last in the tab, passing the switch as the screen shows it
+    {   // Learn all moves (PKP1.3-pre2): a Testing action row, last in the tab, passing the switch as the screen shows it
         using cheats::g_move_calls;
         te.open(nullptr);
         set_testing(1);   // pressed before the screen commits: the switch as shown (on) is passed
@@ -673,7 +673,7 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_move_calls == 2);
     }
-    {   // Longer days (owner, 2026-12-20, PKP1.3-pre2): a Testing slider, Game's own then 1.5x / 2x / 3x, off by default, set on commit
+    {   // Longer days (PKP1.3-pre2): a Testing slider, Game's own then 1.5x / 2x / 3x, off by default, set on commit
         te.open(nullptr);
         set_testing(1);
         te.commit(nullptr);
@@ -730,7 +730,7 @@ int main(int argc, char** argv) {
         assert(wanted(false, 200, true, false) == 100 && wanted(true, 200, false, false) == 100 && wanted(true, 200, true, true) == 100);
         assert(wanted(true, 100, true, false) == 100 && wanted(true, 50, true, false) == 100);
     }
-    // Descriptions (owner, 2026-12-20: not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
+    // Descriptions (not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
     // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
     // screen side (pkp_options.cpp) maps a tab's rows to slots that skip the game's fixed-text ids, the same for every tab.
     {

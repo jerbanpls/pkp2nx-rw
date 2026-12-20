@@ -68,7 +68,7 @@ void w32(uint64_t a, uint32_t v) { if (guest::ok(a, 4)) guest::wr<uint32_t>(a, v
 
 bool enabled() { return settings::get_bool(settings::Key::CraftRange); }
 
-// Off in Link Play (owner, 2026-12-16): the box lists are shared and a visitor's box access goes through the host, so each console
+// Off in Link Play: the box lists are shared and a visitor's box access goes through the host, so each console
 // would build its own list. Host and visitor alike (layout::kIsOnline).
 std::atomic<uint32_t> g_online_logs{0};
 bool online(::Ctx* c) {

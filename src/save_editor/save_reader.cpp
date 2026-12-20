@@ -23,7 +23,7 @@ struct LayoutSpec {
     uint32_t decoded_bytes;
     bool has_coins;
     uint32_t coins_offset;
-    // Confirmed with the owner's before/after backups (PKP2NX-SAVE-01 S3);
+    // Confirmed with the developer's before/after backups (PKP2NX-SAVE-01 S3);
     // until then a value is shown as unverified.
     bool coins_verified;
 };
@@ -31,7 +31,7 @@ struct LayoutSpec {
 constexpr LayoutSpec kLayouts[] = {
     {0x02000046u, "1.0.4", 0x3EF3DCu, false, 0u, false},
     {0x0200017Du, "2.0.1", 0x470CEDu, true, 0x46D080u, false},
-    // 3.0.0 coins: the owner's shown value, found once in the save (pair a,
+    // 3.0.0 coins: the developer's shown value, found once in the save (pair a,
     // 2026-12-18); the editor's layout uses the same place (save_fields.cpp).
     {0x02000258u, "3.0.0", 0x47BAA5u, true, 0x477A35u, true},
 };

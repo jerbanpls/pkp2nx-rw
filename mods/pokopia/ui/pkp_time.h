@@ -52,7 +52,7 @@ int zone_minutes(int pos);
 int zone_file_minutes(double hours);
 void zone_text(int minutes, char* out, size_t n);
 
-// The Testing tab's "Time of day" row (owner, 2026-12-20): the clock offset that puts the game's time of day at `hour`:00.
+// The Testing tab's "Time of day" row: the clock offset that puts the game's time of day at `hour`:00.
 // `daytime`: the game's seconds of the day now (save root + kDaytime, in the game's own time zone, so no zone is needed here) while the
 // clock offset `actual` is in force. With a travel waiting (`waiting`, its offset `wait`), the hour is set on that travel's day (the
 // Time tab's date stays, only the hour changes). Otherwise the clock moves on to the next `hour`:00, the next day once that hour has

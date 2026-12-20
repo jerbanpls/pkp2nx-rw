@@ -73,7 +73,7 @@ static inline uint32_t o2n_s2_clock_shift(uint32_t rc, int64_t *out, int64_t off
 }
 
 /*
- * Longer days (owner, 2026-12-20, PKP1.3-pre2): the game clock can run slower
+ * Longer days (PKP1.3-pre2): the game clock can run slower
  * than the console's. The game rebuilds its time of day from these clocks every
  * frame and its building timers count "now - start" (plus a day when now is
  * smaller), so the time handed to the game must never go back from one read to

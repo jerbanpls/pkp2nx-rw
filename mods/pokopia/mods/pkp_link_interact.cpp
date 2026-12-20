@@ -30,7 +30,7 @@
 
 namespace nxrt::games::pkp {
 
-// Locked on (owner, 2026-12-17): always true so a stray toggle cannot break Link Play or Cloud Islands building.
+// Locked on: always true so a stray toggle cannot break Link Play or Cloud Islands building.
 bool link_interact_on() { return true; }
 
 namespace {

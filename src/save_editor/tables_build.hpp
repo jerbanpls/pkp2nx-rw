@@ -89,7 +89,7 @@ class GameArchive
 };
 
 // The table numbers of one game version (PokoHex's constants for 11783 and
-// 12298; 12897 (game 3.0.0) found in the owner's dump by table shape and
+// 12298; 12897 (game 3.0.0) found in a dump by table shape and
 // checked against known item, move and Pokedex names, 2026-12-18).
 struct ArchiveLayout {
     int entry_count;

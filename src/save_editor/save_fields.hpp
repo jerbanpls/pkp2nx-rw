@@ -11,7 +11,7 @@
 //
 // Offsets are per layout version. A field whose offset is 0 for a version is
 // not available there: reading or writing it throws SaveError. 3.0.0 fields
-// stay at 0 until the owner's before and after backups prove them
+// stay at 0 until the developer's before and after backups prove them
 // (PKP2NX-SAVE-02 S10).
 #pragma once
 

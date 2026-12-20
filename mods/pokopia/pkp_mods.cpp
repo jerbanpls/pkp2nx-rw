@@ -31,16 +31,16 @@ PKP_FEATURE(kCraftRangeFeature)
 PKP_FEATURE(kCheatsFeature)
 PKP_FEATURE(kOptionsFeature)
 PKP_FEATURE(kLinkInteractFeature)
-PKP_FEATURE(kWalkSpeedFeature)   // Faster walking (Testing tab, owner, 2026-12-20)
+PKP_FEATURE(kWalkSpeedFeature)   // Faster walking (Testing tab)
 PKP_FEATURE(kNetBannerFeature)
 PKP_FEATURE(kHttpFeature)
 namespace skip_build { PKP_FEATURE(kSkipBuildFeature) }
 namespace finish_craft { PKP_FEATURE(kFinishCraftFeature) }
 namespace title_continue { PKP_FEATURE(kTitleContinueFeature) }
 namespace text_speed { PKP_FEATURE(kTextSpeedFeature) }
-namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab, owner, 2026-12-20)
+namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab)
 PKP_FEATURE(kPauseTraceFeature)   // log only; off: its step hook is now save_now's (2026-12-16)
-PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold (owner, 2026-12-16)
+PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
 #undef PKP_FEATURE
 }  // namespace nxrt::games::pkp
 

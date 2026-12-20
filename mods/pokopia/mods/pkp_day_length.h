@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Longer days (pkp_day_length.cpp, owner, 2026-12-20, Testing tab): the in-game day lasts longer (the game's clock runs slower).
+// Longer days (pkp_day_length.cpp, Testing tab): the in-game day lasts longer (the game's clock runs slower).
 // Setting: Key::DayLength (mods.ini "day_length", percent of a normal day, 100 = the game's own), read each frame; needs Key::Testing;
 // single player only, never at the title.
 #pragma once

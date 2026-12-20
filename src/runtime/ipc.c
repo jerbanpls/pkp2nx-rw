@@ -1760,7 +1760,7 @@ static void applet_end(const O2nIpcCall *c, uint32_t result)
     }
 }
 
-/* Vibration log (owner's third-party Joy-Con check, 2026-12-16): with
+/* Vibration log (developer's third-party Joy-Con check, 2026-12-16): with
    ipc_trace on, hid SendVibrationValues (206) and SendVibrationValue (201)
    show their device handles and values (raw float words: amplitude low,
    frequency low, amplitude high, frequency high), the first few calls and

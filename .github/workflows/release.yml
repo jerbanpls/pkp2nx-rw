@@ -25,7 +25,7 @@ jobs:
     # references, owner-quote lines or agent co-author lines in the messages of
     # the commits since the previous release. The private word list
     # (private/denylist.txt) is never committed, so it is not applied here: run
-    # `make check-public` on the owner's machine before pushing a tag.
+    # `make check-public` locally before pushing a tag.
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:

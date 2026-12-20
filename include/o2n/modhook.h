@@ -108,7 +108,7 @@ typedef struct O2nModHost {
     /* Optional self-hosted Cloud Islands time host/port from settings.ini (empty string = off). */
     const char *cloud_host;
     uint16_t cloud_time_port;
-    /* Longer days (owner, 2026-12-20): the game clock's speed in percent of a
+    /* Longer days: the game clock's speed in percent of a
        normal day's length (100: normal; 200: the day lasts twice as long). The
        change starts from the game's time now, so the game's time never jumps
        and never goes back; going back to 100 keeps the time reached (as the

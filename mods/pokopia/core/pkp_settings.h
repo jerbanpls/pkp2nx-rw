@@ -28,10 +28,10 @@ enum class Key : uint8_t {
     LinkInteract,        // Link Play: build and interact everywhere, not only in Palette Town (both players need it)
     SkipBuild,           // retired 2026-12-20 (the Y-Y skip); no row, read by nothing; kept so old mods.ini files read
     TimeZone,            // the Time tab's time zone, hours from UTC (issue #1); not a Mods tab row
-    Testing,             // the Testing tab's switch (owner, 2026-12-20): new mods and cheats live there until reports show them bug free
-    TextSpeed,           // Testing tab (owner, 2026-12-20): message text letter reveal, 0 the game's own, 1 Fast, 2 Faster, 3 Instant
-    WalkSpeed,           // Faster walking (owner, 2026-12-20, Testing tab): the player's ground speed in percent, 100 = the game's own
-    DayLength,           // Longer days (owner, 2026-12-20, Testing tab): the in-game day's length in percent of a normal one, 100 = the game's own
+    Testing,             // the Testing tab's switch: new mods and cheats live there until reports show them bug free
+    TextSpeed,           // Testing tab: message text letter reveal, 0 the game's own, 1 Fast, 2 Faster, 3 Instant
+    WalkSpeed,           // Faster walking (Testing tab): the player's ground speed in percent, 100 = the game's own
+    DayLength,           // Longer days (Testing tab): the in-game day's length in percent of a normal one, 100 = the game's own
     Count,
 };
 

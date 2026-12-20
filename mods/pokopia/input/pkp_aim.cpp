@@ -48,7 +48,7 @@
 // 0x71002f7340, whose A-button target keeps the forward cell), the swing preview's shape position at 0x71007226bc (right before
 // 0x710009db4c, x29 - 0x60) and the live hit's at 0x71006da610 (x29 - 0x80, tool path only: w22 set, x27 = the character). The shape
 // moves by whole cells, so its size, rotation, row and in-cell offset stay the game's; the row, validity, breaking and placing too.
-// The range holds up and down too (the owner's call: camera aim overrides the game's row limit): a hit past the bands the game can
+// The range holds up and down too (the developer's call: camera aim overrides the game's row limit): a hit past the bands the game can
 // select, within 1 + extra rows (never fewer than the game's own), gets band 0 and its row moved in: the query's start row
 // ([x29 - 0xb6]) and the swing shape's height (rows_down / rows_up / past_bands). The other row helper callers (the placement
 // collectors and previews) have no row to move: past the bands they keep the game's band (band 0 there was the feet row, #663).

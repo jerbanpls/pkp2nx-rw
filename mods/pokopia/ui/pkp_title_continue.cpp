@@ -2,7 +2,7 @@
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's world/shared/pkp_world_title.cpp (the title skip); changes marked "Switch port".
 // After our own Save and Quit (time travel, skip build), the title continues the save with no press, as a press of A would.
 //
-// What it relies on (main 3.0.0, RELOAD.md; the same layout as 2.0.1a):
+// What it relies on (main 3.0.0; the same layout as 2.0.1a):
 //  * The save load sequence (kind 1 of 0x1281800) reads the title's answer in its state 7 through the getter 0xb6b53c (its only
 //    caller, 0x261f1c), and stays there while the answer is -1. The getter finds the title object as title_object() does: the UI list of
 //    *(main + kUiOwner), entry kTitleClass, two pointers in; the answer is u32 +kTitleResult.

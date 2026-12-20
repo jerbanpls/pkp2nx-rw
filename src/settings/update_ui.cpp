@@ -51,7 +51,7 @@ bool exitInstall = false, exitUndo = false;
 brls::Box *progressBox = nullptr;
 brls::Box *progressFill = nullptr;
 brls::Label *progressText = nullptr;
-// Greyed when there is nothing to cancel, undo or keep (owner, V1 photos 2026-12-19). They stay
+// Greyed when there is nothing to cancel, undo or keep. They stay
 // selectable: a press says why nothing happens.
 brls::Button *cancelBtn = nullptr;
 brls::Button *undoBtn = nullptr;
