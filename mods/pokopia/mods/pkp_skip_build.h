@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch-only. Settings > Mods > "Finish all buildings now" (issue #4): finishes every building under construction in place.
+// Switch-only. Settings > Mods > "Building time skip" (issue #4): finishes every building under construction in place.
 // Replaces the Y-Y skip (owner, 2026-12-20).
 #pragma once
 #include <cstdint>

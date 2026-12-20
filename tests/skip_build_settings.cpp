@@ -1,5 +1,5 @@
 // Exercise the real Mods tab and mods.ini with a new empty test directory. Since 2026-12-20 (issue #4) the Y-Y skip is retired and
-// Mods has a "Finish all buildings now" action row (skip_build::finish_all, a stand-in here).
+// Mods has a "Building time skip" action row (skip_build::finish_all, a stand-in here).
 // Build with -std=c++20 -Iinclude -Imods/pokopia and the two sources
 // mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp}.
 #include "core/pkp_settings.h"
@@ -67,11 +67,11 @@ int main(int argc, char** argv) {
         while (i < tab.count() && std::strcmp(tab.label(i), "Skip building time (Y-Y)")) ++i;
         assert(i == tab.count());   // the Y-Y row is gone
     }
-    {   // "Finish all buildings now": an action row, Not used / Use now, then the result
+    {   // "Building time skip": an action row, Not used / Use now, then the result
         using options_detail::Use;
         using skip_build::g_finish_calls;
         int i = 0;
-        while (i < tab.count() && std::strcmp(tab.label(i), "Finish all buildings now")) ++i;
+        while (i < tab.count() && std::strcmp(tab.label(i), "Building time skip")) ++i;
         assert(i < tab.count() && tab.shape(i).use == Use::Press);
         assert(std::strstr(tab.desc(i), "Use now") && std::strstr(tab.desc(i), "host") && std::strlen(tab.desc(i)) < 160);
         char b[64];

@@ -11,7 +11,7 @@ name are not part of PKP2NX.
 
 ### Added
 
-- **Finish all buildings now** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
+- **Building time skip** (issue #4), in the in-game Settings, **Mods** tab: move it to **Use now** and
   every building under construction with a builder at work is finished at once, with the game's own
   finishing steps. The row then shows **Done** or **No change**. Game 3.0.0 only; during Link Play only the
   host can use it.
@@ -25,7 +25,7 @@ name are not part of PKP2NX.
 
 ### Removed
 
-- **Skip building time (Y-Y)**, the opt-in shortcut marked buggy. Finish all buildings now replaces it; an
+- **Skip building time (Y-Y)**, the opt-in shortcut marked buggy. Building time skip replaces it; an
   old `skip_build` line in `mods.ini` does nothing.
 
 ## PKP1.2.3

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch-only. "Finish all buildings now" (Settings > Mods, an action row; issue #4): every building under construction is finished in
+// Switch-only. "Building time skip" (Settings > Mods, an action row; issue #4): every building under construction is finished in
 // place. Owner, 2026-12-20: this replaces the Y-Y skip (press Y twice at a building's timer), which was opt-in and buggy; its hooks and
 // probes are gone, and the old skip_build switch does nothing any more.
 //
@@ -59,7 +59,7 @@ Skip finish_one(::Ctx* c, uint64_t root, uint32_t slot, uint64_t rec) {
     if (!(start >= 0.0f)) start = 0.0f;
     guest::wr<float>(rec + layout::kBuildRecordStart, start);
     guest::wr<float>(obj + layout::kBuildObjElapsed, length);
-    NXLOG_I(kTag, "finish all buildings: slot %u finished (length %d s, %d s built before, start now %d s of the day)", slot,
+    NXLOG_I(kTag, "building time skip: slot %u finished (length %d s, %d s built before, start now %d s of the day)", slot,
             static_cast<int>(length), static_cast<int>(built), static_cast<int>(start));
     return Skip::Done;
 }
@@ -71,18 +71,18 @@ void install(const FeatureInstall& in) { g_base = in.base; }
 bool finish_all(::Ctx* c) {
 #if PKP_GAME_BUILD != 300
     (void)c;
-    NXLOG_I(kTag, "finish all buildings: only on game 3.0.0, nothing changed");
+    NXLOG_I(kTag, "building time skip: only on game 3.0.0, nothing changed");
     return false;
 #else
     if (!g_base || !c) return false;
     if ((guest::call(c, g_base + layout::kIsOnline, 0) & 1) && !(guest::call(c, g_base + layout::kIsHost, 0) & 1)) {
-        NXLOG_I(kTag, "finish all buildings: refused, Link Play and this console is not the host");
+        NXLOG_I(kTag, "building time skip: refused, Link Play and this console is not the host");
         return false;
     }
     const uint64_t root = guest::deref(guest::deref(g_base + layout::kCharaStatusRoot));
     if (!root || !ok(root + layout::kDaytime, 4) ||
         !ok(root + layout::kBuildRecords, layout::kBuildRecordCount * layout::kBuildRecordSize)) {
-        NXLOG_I(kTag, "finish all buildings: no stage loaded, nothing changed");
+        NXLOG_I(kTag, "building time skip: no stage loaded, nothing changed");
         return false;
     }
     int done = 0, no_builder = 0, not_found = 0, bad = 0;
@@ -97,7 +97,7 @@ bool finish_all(::Ctx* c) {
             case Skip::AlreadyDone: break;
         }
     }
-    NXLOG_I(kTag, "finish all buildings: %d finished, %d waiting for a builder, %d not found, %d not read", done, no_builder, not_found, bad);
+    NXLOG_I(kTag, "building time skip: %d finished, %d waiting for a builder, %d not found, %d not read", done, no_builder, not_found, bad);
     return done > 0;
 #endif
 }
