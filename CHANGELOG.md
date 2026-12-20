@@ -23,7 +23,7 @@ building that has started.
 - **Send your logs** with every test, whether it worked or not:
   `/switch/pkp2nx/games/pokopia/logs/last.log` (and `prev.log` after a crash).
   Each Testing row writes what it did there, so the log shows what happened.
-  Report in the [issues](https://github.com/jerbanpls/pkp2nx-rw/issues); "worked,
+  Report in the project's GitHub issues; "worked,
   nothing odd" helps too.
 
 ### Added

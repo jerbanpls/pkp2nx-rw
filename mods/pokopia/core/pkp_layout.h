@@ -485,7 +485,7 @@ constexpr uint64_t kFriendDaily = 0x177;     // u8 once-gate of the talk / play 
 constexpr uint64_t kFriendAcquainted = 0x178;   // u8 "ours" with no parents (0x28538c reads; 0x296770 on Cloud Island, 0x3b83c4 set)
 constexpr uint64_t kFriendFlag17a = 0x17a;   // u8 set by script callback slot 175 (0x4ab268)
 constexpr uint64_t kFriendOnce17d = 0x17d;   // u8 once-gate of 0x3a83a0's friendship (0x3a8954 reads, 0x3a8d44 sets)
-// Max friendship (pkp_cheats.cpp, owner 2026-12-20; 3.0.0 code, read statically, notes in pkrecomp-switch-mods FRIENDSHIP.md).
+// Max friendship (pkp_cheats.cpp, owner 2026-12-20; 3.0.0 code, read statically).
 // +0x8 16 bytes: the user id of the player the creature is friends with. The registration 0x2c0480 copies one in (on Cloud Island it
 // sets kFriendAcquainted instead); 0x2cd254 rewrites it to the own id (save root + kOwnUserId) when it is set and differs. 0x2ac158
 // (comp) is true when it equals the own id (and, on Cloud Island, kFriendAcquainted is clear); the game's setter refuses a creature

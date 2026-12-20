@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch-only. "Text speed" (Settings > Testing, owner 2026-12-20, PKP1.3-pre2). Notes: pkrecomp-switch-mods/TEXTSPEED.md.
+// Switch-only. "Text speed" (Settings > Testing, owner 2026-12-20, PKP1.3-pre2).
 //
 // How the game reveals message text (game 3.0.0, read from the code, static only):
 //   The text object (0x1f18 bytes, made by 0xf8d5e4, its frame 0xf8ad20 reached through 0xf8d474) keeps f32 +0x208, the letters

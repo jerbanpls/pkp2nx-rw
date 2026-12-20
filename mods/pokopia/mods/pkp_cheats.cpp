@@ -416,7 +416,7 @@ bool learn_moves(::Ctx* c, bool on) {
     return true;
 }
 
-// Max friendship (owner, 2026-12-20; how it was found: pkrecomp-switch-mods FRIENDSHIP.md). Owner, 2026-12-20, second take: only the
+// Max friendship (owner, 2026-12-20). Owner, 2026-12-20, second take: only the
 // creatures loaded nearby, through the game's own setter kFriendSet, so its level-up steps (the thanks meter, the threshold flag, the
 // telemetry) happen as the game does them. Each live resident slot (kind-2 actor id 0x2000 | slot) gives its component through the
 // game's kFriendComp; the setter is asked for the highest s16 and clamps it to the creature's own maximum. It refuses a creature not

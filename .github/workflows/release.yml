@@ -19,7 +19,27 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  check:
+    # Nothing builds unless the public tree is clean (scripts/check-public-tree.sh):
+    # no game files, keys or local paths in the files, and no private-notes
+    # references, owner-quote lines or agent co-author lines in the messages of
+    # the commits since the previous release. The private word list
+    # (private/denylist.txt) is never committed, so it is not applied here: run
+    # `make check-public` on the owner's machine before pushing a tag.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Public-tree check
+        run: |
+          prev=$(git tag --list 'vPKP*' --sort=-v:refname | grep -vxF "${GITHUB_REF_NAME}" | head -n 1 || true)
+          if [ -z "$prev" ]; then echo "no earlier release tag; checking the last 20 commits"; prev=$(git rev-parse HEAD~20 2>/dev/null || git rev-list --max-parents=0 HEAD); fi
+          echo "checking commit messages after $prev"
+          PUBLIC_BASE="$prev" ./scripts/check-public-tree.sh
   switch:
+    needs: check
     # The runtime and the settings app (Switch code: the same for every
     # system), and devkitPro's npdmtool and nacptool.
     runs-on: ubuntu-22.04

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Longer days (owner, 2026-12-20, for PKP1.3-pre2; a Testing tab row): the in-game day lasts 1.5, 2 or 3 times as long.
 // [pkp] day_length, percent of a normal day: 100 (the game's own, the default) to 300. Read from the 3.0.0 code; not run on a console.
-// Notes: pkrecomp-switch-mods/LONGERDAYS.md.
 //
 // How the game keeps its time of day (main 3.0.0, static reading; SKIPBUILD.md sections 1-2, TIMEOFDAY.md):
 //  * It never counts the time itself. Each frame the clock function (about 0x20fb00..0x210124) builds a calendar from nn::time
