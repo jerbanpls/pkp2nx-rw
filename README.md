@@ -32,16 +32,26 @@ your own dump; no game data is included.
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's new in PKP1.2.1
+## What's new in PKP1.2.2
 
-**This release needs more testing.** Its fixes were tested on a PC but not
-yet on a Switch. If a problem listed here still happens for you, please
-[report it again](../../issues) with your new `last.log` and
-`last-summary.txt` (in the game's `logs` folder). If PKP1.2.1 makes something
-worse, go back to PKP1.2: in the PKP2NX app open **System → Updates** and
-choose **Undo last update** (until you press **Keep this update**), or install
-PKP1.2 from its [release page](../../releases/tag/vPKP1.2) with the desktop app.
+**Smoother setup and updates**, both found thanks to a player's reports:
 
+- **The Switch's Updates page works after a desktop install.** On a game
+  installed with the desktop app, **System → Updates** stopped with "PC needed.
+  Check the Atmosphere override folder." It now goes ahead, and every other
+  "PC needed" message says what is missing.
+- **ffmpeg comes with the Windows app,** so the movie pack needs nothing
+  installed by hand. Linux and Mac: the [movie guide](docs/movies.md).
+- **Do I need it?** New players, anyone without a movie pack, and anyone who
+  saw that "PC needed" message: yes, install it once with the desktop app.
+  Already playing fine with your movie pack made: no need to update now.
+
+<details>
+<summary><strong>New in PKP1.2.1 and PKP1.2.1.1</strong></summary>
+
+- **PKP1.2.1.1 (desktop app):** with DLC, "Game data: Changed since the copy"
+  no longer stays after every copy; copying over USB on Windows no longer
+  stops with a "Windows MTP rename" error.
 - **Item editor switch fixed.** In the Cheats tab it could stay on "Off" while
   it was on (issue #1). Every switch now shows what it is set to.
 - **A clear message when the game files on the SD card are incomplete.** A
@@ -51,8 +61,8 @@ PKP1.2 from its [release page](../../releases/tag/vPKP1.2) with the desktop app.
 - **Frame generation (experimental): less stutter.** Each frame waited about
   27 ms for the graphics chip; that wait should be gone. Not yet tested on a
   Switch; frame generation stays off by default.
-- **How to get it:** on PKP1.2, open the PKP2NX app on the Switch,
-  **System → Updates**.
+
+</details>
 
 <details>
 <summary><strong>New in PKP1.2</strong></summary>
