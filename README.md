@@ -32,7 +32,36 @@ your own dump; no game data is included.
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's new in PKP1.2.2
+## What's new in PKP1.2.3
+
+**The game's own icon, and a desktop app that updates itself:**
+
+- **The game's own icon is used by itself.** If you have not chosen an icon,
+  your dump's own icon is used when you build the title, so the home screen no
+  longer shows a grey "?". A picture you choose yourself always wins.
+- **The desktop app updates itself.** It checks for a new version when it
+  starts (turn this off in Settings, **Check at start**), asks first, then
+  installs it and starts again. Your settings and games stay, and the previous
+  version is kept. This works from PKP1.2.3 on, so download 1.2.3 itself by
+  hand one last time.
+- **WebP, HEIC and AVIF pictures work as icons.** Phones and browsers often
+  save these, even with a .jpg name. The app converts them with ffmpeg (the
+  Windows app brings its own; Linux and Mac use yours).
+- **Deleting the work folder no longer makes steps look undone,** and it never
+  removes the movie pack from the Switch: the console keeps its copy, and only
+  the title needs building again.
+- **New button: Copy the title only.** On the Title step, it sends just the
+  title (with its small settings app), for example after choosing a new icon,
+  without touching the packs on the console.
+
+**Do I need it?** Update if your game shows a grey "?" on the Switch home
+screen, if you want the desktop app to update itself from now on, or if you are
+new to PKP2NX. You can skip it if your game already shows its picture and
+everything works: the game itself did not change. Steps to fix the grey "?" are
+in the [release notes](https://github.com/jerbanpls/pkp2nx-rw/releases/latest).
+
+<details>
+<summary><strong>New in PKP1.2.2</strong></summary>
 
 **Smoother setup and updates**, both found thanks to a player's reports:
 
@@ -45,6 +74,8 @@ your own dump; no game data is included.
 - **Do I need it?** New players, anyone without a movie pack, and anyone who
   saw that "PC needed" message: yes, install it once with the desktop app.
   Already playing fine with your movie pack made: no need to update now.
+
+</details>
 
 <details>
 <summary><strong>New in PKP1.2.1 and PKP1.2.1.1</strong></summary>
