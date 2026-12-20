@@ -7,7 +7,11 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## Unreleased
+## PKP1.2.3
+
+You must own the game and supply your own dump. No game data is included.
+
+**The game's own icon, and a desktop app that updates itself.** Mostly from players' reports (thank you).
 
 ### Fixed
 
@@ -17,8 +21,8 @@ name are not part of PKP2NX.
   for a title built without choosing a picture. A picture you chose yourself always wins.
 
 - **Copy what changed no longer takes the movie pack off the console when its file is gone from the PC**
-  (for example after deleting the work folder). The console keeps its copy, and the Copy step says
-  "Not on this PC: the console keeps its copy". Only a movie pack you stop using comes off.
+  (for example after deleting the work folder). The console keeps its copy, and the step says it is
+  not on this PC any more but your Switch has it. Only a movie pack you stop using comes off.
 
 ### Improved
 
@@ -43,6 +47,25 @@ name are not part of PKP2NX.
 - **Game settings and icons survive a missing earlier app.** When the desktop app moves to a new
   version and the earlier version's files are gone, it takes the games' paths and icon from the
   newest other copy it downloaded, instead of starting empty.
+
+### Do I need it?
+
+**Update if any of these is true:**
+
+- Your game shows a grey "?" instead of its picture on the Switch home screen.
+- You want the desktop app to update itself from now on. PKP1.2.3 is the last version you download
+  by hand.
+- You are new to PKP2NX.
+
+**You can skip it if** your game already shows its picture and everything works. The game itself did
+not change, and you can update any time later.
+
+**Fixing the grey "?" after updating:**
+
+1. In the desktop app, open your game and click **Build again** on the Title step.
+2. Click **Copy the title only**.
+3. On the Switch, install the new NSP from `/switch/pkp2nx/install/` over the old one.
+4. Clear the icon cache: PKP2NX app, **System**, **HOME menu icons**.
 
 ## PKP1.2.2
 
