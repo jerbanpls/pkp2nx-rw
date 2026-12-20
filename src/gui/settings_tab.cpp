@@ -13,6 +13,7 @@
 #include "pick.hpp"
 #include "tasks.hpp"
 #include "screens.hpp"
+#include "selfupdate.hpp"
 #include "widgets.hpp"
 
 namespace o2n::gui
@@ -126,8 +127,15 @@ class SettingsTab : public brls::Box
             u->setMarginBottom(gap::m);
             p.column->addView(u);
             auto up = panel();
-            up->addView(body("This is PKP2NX " O2N_UI_VERSION ". Check asks GitHub for a newer "
-                             "version and shows its download page; nothing is installed."));
+            up->addView(body("This is PKP2NX " O2N_UI_VERSION ". The app can update itself: "
+                             "it asks before installing, and checks that each download is "
+                             "signed by PKP2NX."));
+            autoUpdate = new Segmented({ "Off", "On" }, settings().autoUpdate == "off" ? 0 : 1,
+                                       [](int i) {
+                                           settings().autoUpdate = i == 0 ? "off" : "";
+                                           saveSettings();
+                                       });
+            up->addView(formRow("Check at start", autoUpdate));
             testBuilds = new Segmented({ "Off", "On" }, settings().testBuilds == "on" ? 1 : 0, [this](int i) {
                 if (i == 1 && settings().testBuilds != "on") {
                     // Stays Off unless the question is answered yes.
@@ -168,6 +176,13 @@ class SettingsTab : public brls::Box
             });
             openPage->setMarginLeft(gap::s);
             row->addView(openPage);
+            // A test build only installs from here, never by itself.
+            updateNow = button("Update now", Kind::Primary, [] {
+                const json::Value& r = task("updates").result;
+                offerAppUpdate(r["version"].str(), r["state"].str() == "test");
+            });
+            updateNow->setMarginLeft(gap::s);
+            row->addView(updateNow);
             up->addView(row);
             updateLine = new StatusLine(2);
             updateLine->setMarginTop(gap::s);
@@ -186,6 +201,8 @@ class SettingsTab : public brls::Box
     Segmented* testBuilds = nullptr;
     Button* checkButton = nullptr;
     Button* openPage = nullptr;
+    Button* updateNow = nullptr;
+    Segmented* autoUpdate = nullptr;
     StatusLine* updateLine = nullptr;
 
     void showUpdate()
@@ -199,6 +216,7 @@ class SettingsTab : public brls::Box
         bool found = !t.running && t.ok && (state == "release" || state == "test") &&
                      !r["url"].str().empty();
         openPage->setVisibility(found ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        updateNow->setVisibility(found ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
         if (t.running) {
             updateLine->setProgress(-1, "Asking GitHub...");
         } else if (t.ran && !t.ok) {

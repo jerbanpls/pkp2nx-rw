@@ -128,7 +128,7 @@ def build(toolkit_dir, out, source_tree=None):
         shutil.copy2(exe, app / exe.name)
         shutil.copytree(gui / "resources", app / "resources", ignore=shutil.ignore_patterns("licenses"))
         (app / "engine").mkdir()
-        for script in ("o2n_fetch.py", "o2n_engine.py"):
+        for script in ("o2n_fetch.py", "o2n_engine.py", "apply-update.ps1"):
             shutil.copy2(ROOT / "tools/engine" / script, app / "engine" / script)
 
         python = bundle_python(payload)

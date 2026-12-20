@@ -4,6 +4,7 @@
 #include "desk.hpp"
 #include "engine.hpp"
 #include "screens.hpp"
+#include "selfupdate.hpp"
 #include "tasks.hpp"
 
 namespace o2n::gui
@@ -285,6 +286,8 @@ void switchRepo(const std::string& path)
 brls::Activity* mainActivity()
 {
     g_shell = new Shell();
+    // After the first frame: the question needs the window.
+    brls::sync([] { checkAppUpdateAtStart(); });
     // The version this app carries goes in by itself when no checkout works
     // yet, or when the one in use came with an older copy of the app.
     std::string cur = settings().repo;

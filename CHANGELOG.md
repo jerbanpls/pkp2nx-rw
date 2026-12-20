@@ -22,6 +22,13 @@ name are not part of PKP2NX.
 
 ### Improved
 
+- **The desktop app updates itself.** It checks for a new full release when it starts (Settings,
+  **Check at start**, turns this off) and asks before installing. Each download is checked against
+  the release's checksum list, signed with the same key as the console's updates, then the app
+  closes, installs it and starts again. Your settings and games stay, and the previous version is
+  kept. Test builds are never installed by themselves: Settings offers them by hand when **Test
+  builds** is on. This works from PKP1.2.3 on, so download 1.2.3 itself by hand once.
+
 - **Icons from WebP, HEIC and AVIF pictures.** Phones and browsers often save these, even with a
   .jpg name. The app now converts them with ffmpeg (the one the Windows app brings, or yours on
   Linux and Mac). Without ffmpeg it says to save the picture as JPG or PNG instead.

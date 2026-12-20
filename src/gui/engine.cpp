@@ -469,6 +469,8 @@ void loadSettings()
             g_settings.experimental = v;
         } else if (k == "test_builds") {
             g_settings.testBuilds = v;
+        } else if (k == "auto_update") {
+            g_settings.autoUpdate = v;
         } else if (k == "trusted" && !v.empty()) {
             g_settings.trusted.push_back(v);
         }
@@ -507,6 +509,7 @@ bool saveSettings(std::string* error)
         f << "fix_pack = " << g_settings.fixPack << "\n";
         f << "experimental = " << g_settings.experimental << "\n";
         f << "test_builds = " << g_settings.testBuilds << "\n";
+        f << "auto_update = " << g_settings.autoUpdate << "\n";
         for (const auto& t : g_settings.trusted) {
             f << "trusted = " << t << "\n";
         }

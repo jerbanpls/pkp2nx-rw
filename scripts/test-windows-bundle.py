@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -170,6 +171,34 @@ def test(archive):
         run(bin_dir / "nacptool.exe", "--create", "Ounce2NX smoke test", "Ounce2NX", "1.0", nacp)
         if nacp.stat().st_size != 0x4000 or not nacp.read_bytes().startswith(b"Ounce2NX smoke test\0"):
             raise ValueError("nacptool did not produce the requested NACP")
+
+        # The self-update's install step (src/gui/selfupdate.cpp runs it after the app
+        # closes): the same zip over this install, the portable data kept, the old
+        # files in .pkp2nx-previous; a broken zip changes nothing.
+        check_files(app, ["engine/apply-update.ps1"])
+        ps = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        script = tmp / "apply-update.ps1"
+        shutil.copy2(app / "engine/apply-update.ps1", script)
+        (app / "data").mkdir(exist_ok=True)
+        (app / "data/marker.txt").write_text("kept", encoding="utf-8")
+        (app / "portable.txt").write_text("", encoding="utf-8")
+        apply = [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Zip"]
+        run(*apply, archive, "-Root", root, "-NoStart")
+        check_files(app, ["pkp2nx-gui.exe", "engine/o2n_fetch.py", "data/marker.txt", "portable.txt"])
+        check_files(root / ".pkp2nx-previous/bin", ["pkp2nx-gui.exe"])
+        if (app / "data/marker.txt").read_text(encoding="utf-8") != "kept":
+            raise ValueError("the self-update lost the portable data")
+        broken = tmp / "broken.zip"
+        with zipfile.ZipFile(broken, "w") as z:
+            z.writestr("readme.txt", "no app here")
+        before = sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
+                        if ".pkp2nx-previous" not in p.parts)
+        run(*apply, broken, "-Root", root, "-NoStart", expected=1)
+        after = sorted(p.relative_to(root).as_posix() for p in root.rglob("*")
+                       if ".pkp2nx-previous" not in p.parts and ".pkp2nx-update-new" not in p.parts)
+        if before != after:
+            raise ValueError("a broken update changed the install")
+        print("test-windows-bundle: self-update install keeps the data and refuses a broken zip")
     print("test-windows-bundle: install, licences, Python, doctor and native tool smoke tests passed")
 
 

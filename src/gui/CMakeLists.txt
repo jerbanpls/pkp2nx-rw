@@ -116,6 +116,8 @@ add_executable(pkp2nx-gui
     setup_tab.cpp
     games_tab.cpp
     icon.cpp
+    appupdate.cpp
+    selfupdate.cpp
     console_tab.cpp
     log_tab.cpp
     settings_tab.cpp

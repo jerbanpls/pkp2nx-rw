@@ -38,6 +38,12 @@ usage: o2n_fetch.py <command> [args]
                                     state up_to_date, release or test, with
                                     its version and page; nothing is
                                     downloaded or installed
+  app-update <owner/repo> <version> <dir> [--testing]
+                                    a newer full release of the desktop app
+                                    for this system, downloaded into
+                                    <dir>/<tag>/ and checked against the
+                                    release's signed SHA256SUMS (the app
+                                    installs it)
 
 Nothing is written outside <dir> or the checkout: archives are unpacked into
 a temporary folder there and renamed into place. A name that leaves the
@@ -634,8 +640,161 @@ def cmd_updates(args):
     return decide_update(rels, args[1], testing)
 
 
+# --- Desktop app updates (download and check; the app installs) -------------
+
+# The production key that signs the console's updates (games/pokopia/
+# swupd_key.h.in, fingerprint 6c55c3b9c8c04488) also signs each release's
+# SHA256SUMS (SHA256SUMS.sig, raw Ed25519).
+PROD_KEY = bytes.fromhex("6c55c3b9c8c04488d7ef8a0f5b4a428f98263abdcd4c1c2607a1fbda896bbfda")
+
+# Ed25519 verification (RFC 8032, section 6's reference algorithm): only the
+# check, and only Python's standard library.
+_P = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_SQRT_M1 = pow(2, (_P - 1) // 4, _P)
+
+
+def _add(a, b):
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    pa = (y1 - x1) * (y2 - x2) % _P
+    pb = (y1 + x1) * (y2 + x2) % _P
+    pc = 2 * t1 * t2 * _D % _P
+    pd = 2 * z1 * z2 % _P
+    e, f, g, h = pb - pa, pd - pc, pd + pc, pb + pa
+    return (e * f % _P, g * h % _P, f * g % _P, e * h % _P)
+
+
+def _mul(s, pt):
+    q = (0, 1, 1, 0)
+    while s > 0:
+        if s & 1:
+            q = _add(q, pt)
+        pt = _add(pt, pt)
+        s >>= 1
+    return q
+
+
+def _x(y, sign):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P)
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _SQRT_M1 % _P
+    if (x * x - x2) % _P:
+        return None
+    if (x & 1) != sign:
+        x = _P - x
+    return x
+
+
+def _point(b):
+    if len(b) != 32:
+        return None
+    y = int.from_bytes(b, "little")
+    sign, y = y >> 255, y & ((1 << 255) - 1)
+    x = _x(y, sign)
+    return None if x is None else (x, y, 1, x * y % _P)
+
+
+_GY = 4 * pow(5, _P - 2, _P) % _P
+_G = (_x(_GY, 0), _GY, 1, _x(_GY, 0) * _GY % _P)
+
+
+def ed25519_ok(public, msg, sig):
+    """Whether sig is public's Ed25519 signature of msg."""
+    if len(public) != 32 or len(sig) != 64:
+        return False
+    a, r = _point(public), _point(sig[:32])
+    s = int.from_bytes(sig[32:], "little")
+    if a is None or r is None or s >= _L:
+        return False
+    h = int.from_bytes(hashlib.sha512(sig[:32] + public + msg).digest(), "little") % _L
+    left, right = _mul(s, _G), _add(r, _mul(h, a))
+    return (left[0] * right[2] - right[0] * left[2]) % _P == 0 and \
+        (left[1] * right[2] - right[1] * left[2]) % _P == 0
+
+
+def app_asset():
+    """The release file of the desktop app for this system, or None."""
+    osn, arch = system_tag()
+    return {("windows", "x86_64"): "PKP2NX-windows-x86_64.zip",
+            ("linux", "x86_64"): "PKP2NX-x86_64.AppImage",
+            ("macos", "arm64"): "PKP2NX-macos-arm64.zip"}.get((osn, arch))
+
+
+def parse_sums(text):
+    sums = {}
+    for line in text.splitlines():
+        m = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?(\S+)\s*", line)
+        if m:
+            sums[m.group(2)] = m.group(1).lower()
+    return sums
+
+
+def cmd_app_update(args, key=None):
+    """app-update <owner/repo> <version> <dir>: the newest full release newer
+    than <version>, if any, downloaded for this system into <dir>/<tag>/ and
+    checked: SHA256SUMS against SHA256SUMS.sig (the production key), the file
+    against SHA256SUMS. A test build only with --testing, which the app
+    passes only when the player asks for one in Settings: never by itself."""
+    testing = "--testing" in args
+    args = [a for a in args if a != "--testing"]
+    if len(args) != 3:
+        raise Failure("usage", "usage: app-update <owner/repo> <version> <dir> [--testing]")
+    owner, name = check_repo_name(args[0])
+    found = decide_update(get_json("/repos/%s/%s/releases?per_page=30" % (owner, name)),
+                          args[1], testing)
+    if found["state"] not in ("release", "test"):
+        return found
+    want = app_asset()
+    if want is None:
+        raise Failure("no_app", "There is no desktop app download for this system.",
+                      "Download it by hand from the release page.")
+    tag = "v" + found["version"]
+    rel = get_json("/repos/%s/%s/releases/tags/%s" % (owner, name,
+                                                     urllib.request.quote(tag, safe="")))
+    assets = {a.get("name"): a for a in rel.get("assets") or []}
+    for need in (want, "SHA256SUMS", "SHA256SUMS.sig"):
+        if need not in assets:
+            raise Failure("no_app", "Release %s has no %s, so it cannot update the app "
+                          "by itself." % (found["version"], need),
+                          "Download it by hand from the release page.")
+    out = os.path.join(os.path.abspath(os.path.expanduser(args[2])), tag)
+    os.makedirs(out, exist_ok=True)
+    sums_path, sig_path = os.path.join(out, "SHA256SUMS"), os.path.join(out, "SHA256SUMS.sig")
+    download(assets["SHA256SUMS"]["browser_download_url"], sums_path, "app", "SHA256SUMS")
+    download(assets["SHA256SUMS.sig"]["browser_download_url"], sig_path, "app",
+             "SHA256SUMS.sig")
+    with open(sums_path, "rb") as f:
+        sums_bytes = f.read()
+    with open(sig_path, "rb") as f:
+        sig = f.read()
+    if not ed25519_ok(key or PROD_KEY, sums_bytes, sig):
+        raise Failure("bad_signature", "The release's checksum list is not signed by "
+                      "PKP2NX's key, so it was not installed.",
+                      "Download the app by hand from the release page, and report this.")
+    sums = parse_sums(sums_bytes.decode("utf-8", "replace"))
+    if want not in sums:
+        raise Failure("bad_app", "SHA256SUMS of %s does not list %s." % (found["version"], want))
+    path = os.path.join(out, want)
+    _, digest = download(assets[want]["browser_download_url"], path + ".part", "app",
+                         "PKP2NX " + found["version"])
+    if digest != sums[want]:
+        os.remove(path + ".part")
+        raise Failure("hash_mismatch", "The download does not match its checksum.",
+                      "Try again; if it stays, the release is broken.")
+    os.replace(path + ".part", path)
+    return dict(found, file=path, asset=want)
+
+
 COMMANDS = {"hello": lambda a: {}, "repo": cmd_repo, "source": cmd_source,
-            "toolkit": cmd_toolkit, "bundled": cmd_bundled, "updates": cmd_updates}
+            "toolkit": cmd_toolkit, "bundled": cmd_bundled, "updates": cmd_updates,
+            "app-update": cmd_app_update}
 
 
 def main(argv):

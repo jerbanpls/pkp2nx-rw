@@ -78,8 +78,15 @@ To run a build from source instead: after the steps in
 - **Activity**: what the tools printed. IP addresses, console serials and
   title IDs are hidden, so it can be shared.
 - **Settings**: how shader packs are built, and which games are listed. **Updates** (in apps from a
-  release download): **Check for updates** asks GitHub whether a newer version exists and offers its
-  download page; nothing is downloaded or installed. **Test builds** On also names newer test builds.
+  release download): the app updates itself. With **Check at start** On (the default), it asks
+  GitHub for a newer full release each time it starts and, when no copy or build is running, asks
+  before installing it. **Update now** downloads the file for your computer, checks it against the
+  release's checksum list signed with PKP2NX's key (the same key as the console's updates), then
+  closes, installs and starts the new version. Your settings and games stay; the version before is
+  kept (`.pkp2nx-previous` next to the Windows app, `PKP2NX.app.previous` on a Mac, the AppImage
+  with `.previous` on Linux). **Check for updates** asks by hand; **Open download page** is the
+  manual way. **Test builds** On also names newer test builds, and installs one only when you press
+  **Update now** for it: test builds never install by themselves.
   - **Threads**: how many compiles run at once. Default: every CPU thread
     but two.
   - **Memory**: how many GiB the compiles may use. Default: the free memory

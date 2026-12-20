@@ -39,5 +39,6 @@ your console for you.
 | `pkp2nx-switch-update.json`, `pkp2nx-switch-update.json.sig` | The signed list of Switch files that the console's Updates page checks. | Used by the console on its own. |
 | `pkp2nx-toolkit-linux-x86_64.zip`, `pkp2nx-toolkit-windows-x86_64.zip`, `pkp2nx-toolkit-macos-arm64.zip` | The command-line tools without the window, and their licences. | Scripting or building the app yourself. Not needed with the desktop app. |
 | `SHA256SUMS` | The checksum of every file. | Checking a download. |
+| `SHA256SUMS.sig` | The signature of `SHA256SUMS`, made with PKP2NX's key. | Used by the desktop app when it updates itself. |
 | `hacbrewpack-source-*.zip` | The source of hacBrewPack (GPL-2.0), which the app includes. | Provided for its licence. Not needed to use PKP2NX. |
 EOF

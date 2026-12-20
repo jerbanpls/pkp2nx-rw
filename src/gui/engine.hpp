@@ -41,6 +41,9 @@ struct Settings
     std::string experimental;
     // "on": Settings' update check also names newer test builds (pre-releases).
     std::string testBuilds;
+    // "off": no update check when the app starts; anything else, empty
+    // included: it checks for a newer full release and offers it (the default).
+    std::string autoUpdate;
     // Downloaded checkouts whose code was confirmed: "<path>|<commit>".
     std::vector<std::string> trusted;
 };
