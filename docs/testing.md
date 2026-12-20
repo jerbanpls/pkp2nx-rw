@@ -123,3 +123,23 @@ report.
 - **Steps:** note what you were doing. Restart the console, then fetch the logs
   **before** starting the game again.
 - **Send:** `last.log` and `prev.log`, and what you did just before it.
+
+### T10. Testing tab (PKP1.3-pre1 and newer)
+
+- **Setup:** back up your save with JKSV first. In the game: Settings → the
+  **Testing** tab (the last one) → **Testing features** On. Single player for
+  the cheats: they do nothing in Link Play or at the title screen.
+- **Steps:** try one row at a time and leave Settings after each:
+  - **Building time skip** / **Finish crafting now**: start a building or an
+    item, then move the row to **Use now**.
+  - **Auto-stack**: turn it on, open the bag with two part stacks of one item.
+  - **Unlock all recipes**: **Use now**, then look through the recipe list.
+  - **Weather**: pick **Rain (3)**, then **Clear (1)**, then **Game's own**,
+    and wait a while in game.
+  - **Add an item**: pick an item you do not have, add a few, then use or
+    place one.
+- **Expect:** each row does what its text says; the rows answer at once and the
+  list does not flicker much.
+- **Send:** the row's name, what happened, a photo if the screen looked odd,
+  and the logs (each Settings press writes a line in `last.log`). Saying
+  "worked, nothing odd" helps too: that is how these rows leave Testing.

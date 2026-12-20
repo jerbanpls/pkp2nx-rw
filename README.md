@@ -10,6 +10,7 @@ even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
 **Latest release: [PKP1.2.3](../../releases/latest)** ·
+**Test build: [PKP1.3-pre1](../../releases/tag/vPKP1.3-pre1)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -37,6 +38,22 @@ find PKP2NX.
 | [Movie guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack, click by click (Windows, Linux, Mac). On Windows, PKP1.2.2 and newer bring their own ffmpeg: you can skip getting it there |
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
+
+## Test build: PKP1.3-pre1
+
+A pre-release for players who want to help test. You do not need it: PKP1.2.3
+stays the release to use. Consoles with **Test builds** on in the settings app
+get it under System → Updates.
+
+- **A new Testing tab** in the game's own Settings, off until you switch on
+  **Testing features**: Building time skip, Finish crafting now, Auto-stack,
+  and the cheats Unlock all recipes, Weather and Add an item. Single player for
+  the cheats. Keep a backup of your save.
+- **Save editor:** move and reaction wheels, Dive and food boosts, and
+  unlocking single catalogue entries.
+
+Please report what works and what does not ([how to test](docs/testing.md#t10-testing-tab-pkp13-pre1-and-newer),
+[report](../../issues)). Rows move to Mods or Cheats once reports show they work.
 
 ## What's new in PKP1.2.3
 
