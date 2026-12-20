@@ -41,7 +41,8 @@ using settings::Key;
 // Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
 // TextSpeed (owner, 2026-12-20): an Int setting shown with names (kTextSpeedNames) instead of numbers.
-enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, TextSpeed, Hour, Speed };
+// Days (owner, 2026-12-20): Longer days, the day's length in percent as a slider: Game's own (100), 1.5x, 2x, 3x, set on commit.
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, TextSpeed, Hour, Speed, Days };
 
 struct Def {
     const char* label;
@@ -87,6 +88,14 @@ constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weathe
 constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the owner's list starts in the morning)
 int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
 constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking: 100 (the game's own), 125, 150, 175, 200 %
+constexpr int kDayPercent[] = {100, 150, 200, 300};                 // Longer days: the game's own, then 1.5x, 2x, 3x as long
+constexpr const char* kDayNames[] = {"Game's own", "1.5x", "2x", "3x"};
+constexpr int kDaysHi = static_cast<int>(sizeof kDayPercent / sizeof kDayPercent[0]) - 1;
+int day_pos(double v) {   // the nearest position at or below the value (a hand-written 250 shows as 2x)
+    int p = 0;
+    for (int k = 1; k <= kDaysHi; ++k) if (v + 0.5 >= kDayPercent[k]) p = k;
+    return p;
+}
 
 constexpr Def kDefs[] = {
     {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
@@ -146,6 +155,8 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
      "Testing cheat. Use now fills friendship for every Pokemon you have met that lives on this island. Shows Done or No change."},
+    {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
+     "Testing. The in-game clock runs slower, days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -171,6 +182,7 @@ int position_of(const Def& d, double v) {
         case Kind::TextSpeed: { const int p = static_cast<int>(v + (v < 0 ? -0.5 : 0.5)) - ilo(d); return p < 0 ? 0 : p > ihi(d) - ilo(d) ? ihi(d) - ilo(d) : p; }
         case Kind::Percent: { const int p = static_cast<int>((v - srow(d).lo) / kPctUnit + 0.5); return p < 0 ? 0 : p > pct_hi(d) ? pct_hi(d) : p; }
         case Kind::Speed: { const int p = static_cast<int>((v - kSpeedBase) / kSpeedStep + 0.5); return p < 0 ? 0 : p > kSpeedHi ? kSpeedHi : p; }
+        case Kind::Days: return day_pos(v);
         case Kind::Action:
         case Kind::Coins:
         case Kind::Gated:
@@ -214,6 +226,7 @@ public:
             case Kind::Weather: return Shape{0, 0, kWeatherHi, Use::Value};
             case Kind::Hour: return Shape{0, 0, kHourHi, Use::Value};
             case Kind::Speed: return Shape{0, 0, kSpeedHi, Use::Value};
+            case Kind::Days: return Shape{0, 0, kDaysHi, Use::Value};
         }
         return Shape{};
     }
@@ -283,6 +296,7 @@ public:
                 put_str(e, out + n, "%");
                 return out;
             }
+            case Kind::Days: return kDayNames[pos < 0 ? 0 : pos > kDaysHi ? kDaysHi : pos];
             case Kind::Coins: {
                 const int p = pos < 0 ? 0 : pos >= kCoinCount ? kCoinCount - 1 : pos;
                 if (p == 0) return "None";
@@ -428,6 +442,7 @@ private:
             case Kind::TextSpeed: settings::set_int(d.key, ilo(d) + pos); break;
             case Kind::Percent: settings::set_double(d.key, srow(d).lo + pos * kPctUnit); break;
             case Kind::Speed: settings::set_int(d.key, kSpeedBase + (pos < 0 ? 0 : pos > kSpeedHi ? kSpeedHi : pos) * kSpeedStep); break;
+            case Kind::Days: settings::set_int(d.key, kDayPercent[pos < 0 ? 0 : pos > kDaysHi ? kDaysHi : pos]); break;
             case Kind::Gated:
                 settings::set_bool(d.key, pos != 0);
                 if (pos) apply(sub_of(d), pos - 1 + d.first);   // Off keeps the value for the next time it is turned on

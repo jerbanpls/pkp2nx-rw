@@ -33,6 +33,12 @@ name are not part of PKP2NX.
   the island you are on gets full friendship (the highest the game allows for that Pokemon). Pokemon you have not met
   are never touched. Shows **Done** or **No change**. Single player only, not on Cloud Island; the level-up reactions
   are skipped. Game 3.0.0, found by reading its code; not yet tested on a console. Keep a save backup.
+- **Longer days** (Testing tab): a slider that makes the in-game day last longer: the game's own, or 1.5x, 2x or 3x.
+  The game's clock runs that much slower, so everything that follows it (the sky, the day counter, building timers)
+  takes longer in real time too. The clock only ever moves forward: switching it on, off or to another speed makes no
+  jump. Setting it back to the game's own keeps the time reached; the Time tab shows the difference and its Back to
+  real time catches up. Off by default, set when you leave Settings; normal speed at the title and during Link Play,
+  and not kept when PKP2NX restarts. Not yet tested on a console.
 
 ### Changed
 

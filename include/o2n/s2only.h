@@ -85,6 +85,11 @@ typedef struct {
    clock_date sets the starting offset at the first read of the user clock. */
 int64_t o2n_s2_clock_offset(void);
 void o2n_s2_set_clock_offset(int64_t seconds);
+/* Longer days (owner, 2026-12-20): the game clock's speed, the day lasting
+   percent / 100 times longer (100: normal speed). Starts from the game's time
+   now and never goes back (s2clock.h). False when the live clock is off. */
+bool o2n_s2_set_clock_rate(uint32_t percent);
+uint32_t o2n_s2_clock_rate(void);
 /* Whether the user clock function was recognised, so that its hooks are
    always installed (boot.c). */
 bool o2n_s2_clock_live(void);
