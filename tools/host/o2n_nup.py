@@ -557,6 +557,27 @@ def save_icon(out, k):
     return path
 
 
+def save_control(out, k):
+    """The game's own control data (the package's NACP record) next to the
+    dump as control.nacp: pack-game.py takes the game's save sizes from it.
+    Written again when it differs (an update may change them). Its path, or
+    None when the package carries none."""
+    data = k.meta().get(T_NACP) if k is not None and k.kind in (BASE, UPDATE) else None
+    if data is None or len(data) != NACP_SIZE:
+        return None
+    path = os.path.join(out, "control.nacp")
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                return path
+    except OSError:
+        pass
+    with open(path + PART, "wb") as f:
+        f.write(data)
+    os.replace(path + PART, path)
+    return path
+
+
 def extract(nup, out, version=None, title_id=None, only=None):
     ident = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
     marker = load_marker(out)
@@ -673,12 +694,13 @@ def extract(nup, out, version=None, title_id=None, only=None):
     marker["done"].sort()
     save_marker(out, marker)
     icon = save_icon(out, k if only != "aoc" else None)
+    control = save_control(out, k if only != "aoc" else None)
     total_files = sum(len(tf) for _tk, tf, _td, _tr in targets)
     say("progress %d %d" % (total, total))
     say("wrote %d of %d files, %s in all" % (written, total_files, gib(total)))
     return {"folder": folder, "exefs": os.path.join(folder, "exefs"), "kind": KINDS[k.kind],
             "version": k.version, "files": total_files, "written": written, "bytes": total,
-            "addons": extracted_addons, "icon": icon}
+            "addons": extracted_addons, "icon": icon, "control": control}
 
 
 def info(nup):
@@ -708,6 +730,12 @@ def main(argv=None):
     a.add_argument("--title-id", help="the program's ID (16 hex digits)")
     a.add_argument("--only", choices=("exefs", "romfs", "aoc"))
     a.add_argument("--json", action="store_true")
+    a = sub.add_parser("control", help="write only the game's control data (control.nacp) "
+                       "beside a dump unpacked before it was kept")
+    a.add_argument("file")
+    a.add_argument("out")
+    a.add_argument("--version", type=int, help="the update's version number; 0: the base game")
+    a.add_argument("--title-id", help="the program's ID (16 hex digits)")
     args = ap.parse_args(argv)
     try:
         tid = None
@@ -733,6 +761,13 @@ def main(argv=None):
                         " romfs" if p["romfs"] else "",
                         " (no files)" if p["empty"] else " " + gib(p["bytes"]),
                         " standalone" if p["standalone"] else ""))
+                return 0
+            if args.cmd == "control":
+                k, _ = pick(nup, args.version, tid)
+                path = save_control(args.out, k)
+                if path is None:
+                    raise Error("no_control", "that package carries no control data")
+                say("wrote %s" % path)
                 return 0
             r = extract(nup, args.out, args.version, tid, args.only)
             if args.json:

@@ -38,6 +38,13 @@ Profile keys:
                    game's first EnsureSaveData, with the sizes of that time
   save_journal_size  its journal size in bytes, the most one commit may
                    write (default: nacptool's, 0x180000)
+  save_size_max, save_journal_size_max
+                   the most the game may grow the two to (ExtendSaveData);
+                   default 0, a save that never grows
+                   The four are used only when the dump has no control
+                   data of its own (control.nacp, written beside the dump
+                   when it is unpacked from a NUP): the game's own sizes
+                   win, as the console would take them from the game.
   local_comm_id    <hex>[,<hex>...] up to 8 LocalCommunicationIds the title
                    may use for local wireless (nn::ldn), written at NACP
                    0x30B0 (libnx local_communication_id). ldn:u refuses a
@@ -131,7 +138,7 @@ def read_profile(path):
     except ValueError:
         die("title_id is not a number: %r" % prof["title_id"])
     prof["version"] = int(prof.get("version", "0") or "0", 0)
-    for k in ("save_size", "save_journal_size"):
+    for k in SAVE_KEYS:
         if prof.get(k):
             try:
                 prof[k] = int(prof[k], 0)
@@ -139,6 +146,9 @@ def read_profile(path):
                 die("%s is not a number: %r" % (k, prof[k]))
             if prof[k] <= 0 or prof[k] % 0x4000:
                 die("%s must be a positive multiple of 0x4000 (got 0x%x)" % (k, prof[k]))
+    for k in ("save_size", "save_journal_size"):
+        if prof.get(k + "_max") and prof.get(k) and prof[k + "_max"] < prof[k]:
+            die("%s_max 0x%x is less than %s 0x%x" % (k, prof[k + "_max"], k, prof[k]))
     ids = [x.strip() for x in prof.get("local_comm_id", "").split(",") if x.strip()]
     if len(ids) > 8:
         die("local_comm_id holds %d ids, at most 8" % len(ids))
@@ -159,6 +169,12 @@ NACP_ADDON_BASE = 0x3070
 NACP_SAVE_OWNER = 0x3078
 NACP_USER_SAVE = 0x3080
 NACP_USER_JOURNAL = 0x3088
+NACP_USER_SAVE_MAX = 0x3148
+NACP_USER_JOURNAL_MAX = 0x3150
+NACP_SIZE = 0x4000
+# The account save fields, in the order fix_nacp returns them.
+SAVE_KEYS = ("save_size", "save_journal_size", "save_size_max", "save_journal_size_max")
+SAVE_OFFSETS = (NACP_USER_SAVE, NACP_USER_JOURNAL, NACP_USER_SAVE_MAX, NACP_USER_JOURNAL_MAX)
 NACP_LOCAL_COMM_ID = 0x30B0  # 8 x u64 LocalCommunicationId
 
 
@@ -201,10 +217,10 @@ def fix_nacp(path, tid, prof):
         got = struct.unpack_from("<Q", nacp, off)[0]
         if got != tid:
             die("nacptool wrote %s %016x, not the title ID %016x" % (name, got, tid))
-    if prof.get("save_size"):
-        struct.pack_into("<q", nacp, NACP_USER_SAVE, prof["save_size"])
-    if prof.get("save_journal_size"):
-        struct.pack_into("<q", nacp, NACP_USER_JOURNAL, prof["save_journal_size"])
+    sizes = prof.get("game_saves") or [prof.get(k) for k in SAVE_KEYS]
+    for off, v in zip(SAVE_OFFSETS, sizes):
+        if v:
+            struct.pack_into("<q", nacp, off, v)
     if all_languages(prof):
         struct.pack_into("<I", nacp, NACP_SUPPORTED_LANGUAGES, (1 << NACP_LANGUAGES) - 1)
         entry = bytes(nacp[:NACP_LANGUAGE_ENTRY])
@@ -220,8 +236,7 @@ def fix_nacp(path, tid, prof):
         "%016x" % struct.unpack_from("<Q", nacp, NACP_LOCAL_COMM_ID + 8 * i)[0]
         for i in range(8)
         if struct.unpack_from("<Q", nacp, NACP_LOCAL_COMM_ID + 8 * i)[0]))
-    return (struct.unpack_from("<q", nacp, NACP_USER_SAVE)[0],
-            struct.unpack_from("<q", nacp, NACP_USER_JOURNAL)[0])
+    return tuple(struct.unpack_from("<q", nacp, off)[0] for off in SAVE_OFFSETS)
 
 
 def game_program_id(exefs):
@@ -353,14 +368,12 @@ def sha256_of(path):
         return "unreadable"
 
 
-def dump_icon(exefs):
-    """The game's own icon beside the dump, for a title with no icon chosen:
-    icon.jpg in the dump folder (<root>/base/exefs, <root>/updates/<n>/exefs)
-    or in the exefs folder's parent, when the home screen takes it as it is
-    (icon_problem). A PNG or a larger picture needs the desktop app, which
-    converts it. None when there is none."""
+def dump_dirs(exefs):
+    """The folders beside a dump where files unpacked with it lie (its icon,
+    its control data): the dump folder (<root>/base/exefs,
+    <root>/updates/<n>/exefs), then the exefs folder's parent."""
     if not exefs:
-        return None
+        return []
     e = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
     up = os.path.dirname(e)
     # Beside exefs/ only in a plain dump folder (romfs/ there too), never a
@@ -370,7 +383,40 @@ def dump_icon(exefs):
         dirs.insert(0, os.path.dirname(up))
     elif os.path.basename(up).isdigit() and os.path.basename(os.path.dirname(up)) == "updates":
         dirs.insert(0, os.path.dirname(os.path.dirname(up)))
-    for d in dirs:
+    return dirs
+
+
+def dump_saves(exefs):
+    """The game's own account save sizes from the control data beside the
+    dump (control.nacp, o2n_nup.py writes it when it unpacks a NUP), in
+    SAVE_KEYS order, and its path; (None, None) without one. The save and
+    journal must be set and the maxima, when set, at least as large."""
+    for d in dump_dirs(exefs):
+        path = os.path.join(d, "control.nacp")
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            continue
+        if len(data) != NACP_SIZE:
+            die("%s is %d bytes, not a game's control data (%d)" % (path, len(data), NACP_SIZE))
+        sizes = [struct.unpack_from("<q", data, off)[0] for off in SAVE_OFFSETS]
+        save, journal, save_max, journal_max = sizes
+        if save <= 0 or journal <= 0 or any(v < 0 or v % 0x4000 for v in sizes) or \
+                (save_max and save_max < save) or (journal_max and journal_max < journal):
+            die("%s holds save sizes the console would refuse: %s" %
+                (path, ", ".join("%s 0x%x" % kv for kv in zip(SAVE_KEYS, sizes))))
+        return sizes, path
+    return None, None
+
+
+def dump_icon(exefs):
+    """The game's own icon beside the dump, for a title with no icon chosen:
+    icon.jpg in the dump folder or in the exefs folder's parent (dump_dirs),
+    when the home screen takes it as it is (icon_problem). A PNG or a larger
+    picture needs the desktop app, which converts it. None when there is
+    none."""
+    for d in dump_dirs(exefs):
         path = os.path.join(d, "icon.jpg")
         try:
             with open(path, "rb") as f:
@@ -471,8 +517,11 @@ def cmd_pack(args):
     dver = prof.get("display_version") or prof.get("game_version") or runtime_version()
     nacp = os.path.join(work, "control", "control.nacp")
     run([nacptool, "--create", prof["name"], author, dver, nacp, "--titleid=%016x" % tid])
-    save, journal = fix_nacp(nacp, tid, prof)
-    print("pack-game: account save data 0x%x bytes, journal 0x%x" % (save, journal))
+    prof["game_saves"], control = dump_saves(prof.get("exefs"))
+    save, journal, save_max, journal_max = fix_nacp(nacp, tid, prof)
+    print("pack-game: account save data 0x%x bytes, journal 0x%x; the game may grow them to "
+          "0x%x and 0x%x (%s)" % (save, journal, save_max, journal_max,
+                                  "the game's own, " + control if control else "the profile"))
     # "none": removed on purpose in the app, so not even the dump's own.
     icon = None if prof.get("icon") == "none" else prof.get("icon") or dump_icon(prof.get("exefs"))
     if icon and not prof.get("icon"):
