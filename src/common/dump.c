@@ -1,180 +1,134 @@
-#include "o2n/dump.h"
-
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/dump.h>
+#include <o2n/util.h>
 #include <dirent.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
-#include "o2n/romfs.h"
-#include "o2n/util.h"
-
-static bool is_dir(const char *p)
+static bool exists(const char *path, bool directory)
 {
-    struct stat st;
-    return stat(p, &st) == 0 && S_ISDIR(st.st_mode);
+    struct stat info;
+    if (stat(path, &info)) return false;
+    return directory ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode);
 }
 
-/* A romfs folder, or the packed RomFS beside its name (o2n/romfs.h). */
-static bool has_sub(const char *cand, const char *sub)
+static bool contains(const char *root, const char *name, bool directory)
 {
-    if (is_dir(cand)) {
-        return true;
-    }
-    char pack[O2N_PATH_MAX];
-    return strcmp(sub, "romfs") == 0 &&
-           snprintf(pack, sizeof(pack), "%s%s", cand, O2N_ROMFS_PACK_SUFFIX) < (int)sizeof(pack) &&
-           is_dir(pack);
+    char path[O2N_PATH_MAX];
+    return o2n_path_join(path, sizeof path, root, name) && exists(path, directory);
 }
 
-static bool is_file(const char *p)
+static int by_name(const void *left, const void *right)
 {
-    struct stat st;
-    return stat(p, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static bool child_file(const char *dir, const char *name)
-{
-    char p[O2N_PATH_MAX];
-    return o2n_path_join(p, sizeof(p), dir, name) && is_file(p);
-}
-
-static bool parse_version(const char *s, uint32_t *out)
-{
-    if (!*s) {
-        return false;
-    }
-    uint64_t v = 0;
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9') {
-            return false;
-        }
-        v = v * 10 + (uint64_t)(*s - '0');
-        if (v > 0xFFFFFFFFu) {
-            return false;
-        }
-    }
-    *out = (uint32_t)v;
-    return true;
-}
-
-/* Finds the highest numeric update that has `sub` (and, for exefs, a main). */
-static bool best_update(const char *updates, const char *sub, char *out, size_t outsz,
-                        uint32_t *version)
-{
-    DIR *d = opendir(updates);
-    if (!d) {
-        return false;
-    }
-    bool found = false;
-    uint32_t best = 0;
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        uint32_t v;
-        if (!parse_version(e->d_name, &v)) {
-            continue;
-        }
-        char base[O2N_PATH_MAX], cand[O2N_PATH_MAX];
-        if (!o2n_path_join(base, sizeof(base), updates, e->d_name) ||
-            !o2n_path_join(cand, sizeof(cand), base, sub) || !has_sub(cand, sub)) {
-            continue;
-        }
-        if (strcmp(sub, "exefs") == 0 && !child_file(cand, "main")) {
-            continue;
-        }
-        if (!found || v > best) {
-            best = v;
-            found = true;
-            o2n_strlcpy(out, cand, outsz);
-        }
-    }
-    closedir(d);
-    if (found) {
-        *version = best;
-    }
-    return found;
-}
-
-static bool pick(const char *game, const char *sub, char *out, size_t outsz, uint32_t *version)
-{
-    char updates[O2N_PATH_MAX], cand[O2N_PATH_MAX], base[O2N_PATH_MAX];
-    *version = 0;
-    out[0] = 0;
-    if (o2n_path_join(updates, sizeof(updates), game, "updates") &&
-        best_update(updates, sub, out, outsz, version)) {
-        return true;
-    }
-    if (o2n_path_join(base, sizeof(base), game, "base") &&
-        o2n_path_join(cand, sizeof(cand), base, sub) && has_sub(cand, sub)) {
-        o2n_strlcpy(out, cand, outsz);
-        return true;
-    }
-    if (o2n_path_join(cand, sizeof(cand), game, sub) && has_sub(cand, sub)) {
-        o2n_strlcpy(out, cand, outsz);
-        return true;
-    }
-    return false;
-}
-
-int o2n_dump_discover(const char *game_dir, O2nDump *dump, char *err, size_t errsz)
-{
-    memset(dump, 0, sizeof(*dump));
-    const char *slash = strrchr(game_dir, '/');
-    o2n_strlcpy(dump->name, slash ? slash + 1 : game_dir, sizeof(dump->name));
-    o2n_strlcpy(dump->dir, game_dir, sizeof(dump->dir));
-
-    if (!pick(game_dir, "exefs", dump->exefs, sizeof(dump->exefs), &dump->exefs_version) ||
-        !child_file(dump->exefs, "main")) {
-        snprintf(err, errsz, "no exefs with a main module under %s", game_dir);
-        return -1;
-    }
-    pick(game_dir, "romfs", dump->romfs, sizeof(dump->romfs), &dump->romfs_version);
-    dump->has_npdm = child_file(dump->exefs, "main.npdm");
-
-    static const char *const order[] = {"rtld",    "main",    "subsdk0", "subsdk1", "subsdk2",
-                                        "subsdk3", "subsdk4", "subsdk5", "subsdk6", "subsdk7",
-                                        "subsdk8", "subsdk9", "sdk"};
-    for (size_t i = 0; i < O2N_ARRAY_SIZE(order); i++) {
-        if (child_file(dump->exefs, order[i])) {
-            o2n_strlcpy(dump->modules[dump->module_count++], order[i], sizeof(dump->modules[0]));
-        }
-    }
-    if (!dump->has_npdm) {
-        snprintf(err, errsz, "%s has no main.npdm", dump->exefs);
-        return -1;
-    }
-    if (strcmp(dump->modules[0], "rtld") != 0) {
-        snprintf(err, errsz, "%s has no rtld; only rtld-started titles are supported",
-                 dump->exefs);
-        return -1;
-    }
-    return 0;
-}
-
-static int cmp_names(const void *a, const void *b)
-{
-    return strcmp((const char *)a, (const char *)b);
+    return strcmp(left, right);
 }
 
 int o2n_dump_list(const char *games_dir, char names[][O2N_NAME_MAX], int cap)
 {
-    DIR *d = opendir(games_dir);
-    if (!d) {
-        return 0;
+    if (cap <= 0) return 0;
+    DIR *stream = opendir(games_dir);
+    if (!stream) return 0;
+    int used = 0;
+    while (used < cap) {
+        struct dirent *item = readdir(stream);
+        if (!item) break;
+        const char *name = item->d_name;
+        if (*name == '.' || !contains(games_dir, name, true)) continue;
+        if (o2n_strlcpy(names[used], name, O2N_NAME_MAX) < O2N_NAME_MAX) ++used;
     }
-    int n = 0;
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL && n < cap) {
-        if (e->d_name[0] == '.') {
-            continue;
-        }
-        char p[O2N_PATH_MAX];
-        if (!o2n_path_join(p, sizeof(p), games_dir, e->d_name) || !is_dir(p)) {
-            continue;
-        }
-        o2n_strlcpy(names[n++], e->d_name, O2N_NAME_MAX);
+    closedir(stream);
+    qsort(names, used, sizeof *names, by_name);
+    return used;
+}
+
+static bool parse_version(const char *text, uint32_t *out)
+{
+    if (!*text) return false;
+    uint32_t result = 0;
+    while (*text) {
+        unsigned digit = (unsigned)(*text++ - '0');
+        if (digit > 9 || result > (UINT32_MAX-digit)/10) return false;
+        result = 10*result + digit;
     }
-    closedir(d);
-    qsort(names, (size_t)n, O2N_NAME_MAX, cmp_names);
-    return n;
+    *out = result;
+    return true;
+}
+
+/* A packed folder represents the unadorned RomFS path to the runtime. */
+static bool find_data(const char *root, char *path)
+{
+    return o2n_path_join(path, O2N_PATH_MAX, root, "romfs") &&
+           (exists(path, true) || contains(root, "romfs.o2n-pack", true));
+}
+
+static void updates(O2nDump *game)
+{
+    char root[O2N_PATH_MAX];
+    if (!o2n_path_join(root, sizeof root, game->dir, "updates")) return;
+    DIR *stream = opendir(root);
+    if (!stream) return;
+    struct dirent *item;
+    while ((item = readdir(stream))) {
+        uint32_t v;
+        char version[O2N_PATH_MAX], path[O2N_PATH_MAX];
+        if (!parse_version(item->d_name, &v) ||
+            !o2n_path_join(version, sizeof version, root, item->d_name)) continue;
+        if ((!game->exefs[0] || v > game->exefs_version) &&
+            o2n_path_join(path, sizeof path, version, "exefs") && contains(path,"main",false)) {
+            o2n_strlcpy(game->exefs, path, sizeof game->exefs);
+            game->exefs_version = v;
+        }
+        if ((!game->romfs[0] || v > game->romfs_version) && find_data(version, path)) {
+            o2n_strlcpy(game->romfs, path, sizeof game->romfs);
+            game->romfs_version = v;
+        }
+    }
+    closedir(stream);
+}
+
+static void fallback(O2nDump *game, const char *root)
+{
+    char path[O2N_PATH_MAX];
+    if (!game->exefs[0] && o2n_path_join(path, sizeof path, root, "exefs") && exists(path,true))
+        o2n_strlcpy(game->exefs, path, sizeof game->exefs);
+    if (!game->romfs[0] && find_data(root, path))
+        o2n_strlcpy(game->romfs, path, sizeof game->romfs);
+}
+
+static int missing(char *err, size_t cap, const char *path, const char *what)
+{
+    if (err && cap) o2n_snprintf(err, cap, "%s: %s", path, what);
+    return -1;
+}
+
+int o2n_dump_discover(const char *game_dir, O2nDump *dump, char *err, size_t errsz)
+{
+    static const char *const order[] = {
+        "rtld", "main", "subsdk0", "subsdk1", "subsdk2", "subsdk3", "subsdk4",
+        "subsdk5", "subsdk6", "subsdk7", "subsdk8", "subsdk9", "sdk"
+    };
+    *dump = (O2nDump){0};
+    const char *slash = strrchr(game_dir, '/');
+    o2n_strlcpy(dump->name, slash ? slash+1 : game_dir, sizeof dump->name);
+    if (o2n_strlcpy(dump->dir, game_dir, sizeof dump->dir) >= sizeof dump->dir)
+        return missing(err, errsz, game_dir, "game directory path too long");
+    updates(dump);
+    if (!dump->exefs[0] || !dump->romfs[0]) {
+        char base[O2N_PATH_MAX];
+        if (o2n_path_join(base, sizeof base, game_dir, "base")) fallback(dump, base);
+        fallback(dump, game_dir);
+    }
+    if (!dump->exefs[0] || !contains(dump->exefs, "main", false))
+        return missing(err, errsz, game_dir, "missing exefs/main");
+    for (size_t i = 0; i < O2N_ARRAY_SIZE(order); ++i) {
+        if (i != 1 && !contains(dump->exefs, order[i], false)) continue;
+        o2n_strlcpy(dump->modules[dump->module_count++], order[i], sizeof dump->modules[0]);
+    }
+    dump->has_npdm = contains(dump->exefs, "main.npdm", false);
+    if (!dump->has_npdm) return missing(err, errsz, dump->exefs, "missing main.npdm");
+    if (strcmp(dump->modules[0], "rtld"))
+        return missing(err, errsz, dump->exefs, "missing rtld startup module");
+    return 0;
 }
