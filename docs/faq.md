@@ -52,6 +52,11 @@ memory. In WSL2, give WSL more memory in WSL Settings rather than less, then
 run `wsl --shutdown` and start it again. Stopping the build to change these
 settings loses no work: it continues where it stopped.
 
+### How do I get ffmpeg, or make the movie pack?
+
+Follow the [movie guide](movies.md). It shows each click for Windows, Linux
+and Mac.
+
 ### The screen stays black.
 
 The console has no shader pack for the game yet. Build it and copy it to the

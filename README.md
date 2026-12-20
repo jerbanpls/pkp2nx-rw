@@ -89,7 +89,9 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 - A PC with Windows x64 (Linux under WSL2 is the fallback), Linux, or a Mac with Apple silicon
 - A way to copy files to the SD card: an FTP app on the Switch, USB, or a
   card reader
-- ffmpeg, if you want to re-encode a game's movies
+- ffmpeg, a free program the app uses to shrink Pokopia's movies: see the
+  [movie guide](docs/movies.md) (about 5 minutes). PKP1.2.2 (coming soon) is meant to fix this on Windows: its Windows app brings its own
+  ffmpeg. If you installed PKP1.2.2 or newer on Windows, skip this.
 
 ### Quick start
 
@@ -138,7 +140,7 @@ Ubuntu instead.
   `sudo apt install libgl1-mesa-dri`
 - File dialogs need zenity: `sudo apt install zenity`. Without it, you type
   the path. A Windows path like `D:\switch\prod.keys` works too.
-- Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg`
+- Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg` ([movie guide](docs/movies.md))
 - WSL2 gets half of your PC's memory. If a shader pack build runs out of
   memory, give WSL2 more in WSL Settings and restart it with
   `wsl --shutdown`.
@@ -355,6 +357,7 @@ More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
 
 - Problems and ideas: open an issue (the Issues tab); to send a fix, see [CONTRIBUTING.md](CONTRIBUTING.md)
 - [docs/setup-guide.md](docs/setup-guide.md): step-by-step beginner guide, tested CFW stack, and what is/isn't needed
+- [docs/movies.md](docs/movies.md): get ffmpeg and make the movie pack, click by click
 - [docs/cloud-islands.md](docs/cloud-islands.md): LAN Link Play and self-hosted Cloud Islands setup
 - [docs/gui.md](docs/gui.md): the desktop app
 - [docs/settings.md](docs/settings.md): what each setting in the PKP2NX app does and does not do, and recommended clocks
