@@ -173,6 +173,16 @@ static void test_lz4_decode(void)
     CHECK(dec(cut3, sizeof(cut3), out, sizeof(out)) == -1);
     /* Match running past the output end. */
     CHECK(dec(run, sizeof(run), out, 20) == -1);
+
+    /* Lenient cases callers may rely on (behaviour of the first codec.c):
+       an empty input is an empty block, and a block may end right after a
+       match without a last literals-only sequence. */
+    CHECK(dec(lit, 0, out, sizeof(out)) == 0);
+    static const uint8_t tok0[] = {0x00};
+    CHECK(dec(tok0, 1, out, sizeof(out)) == 0);
+    static const uint8_t endm[] = {0x44, 'a', 'b', 'c', 'd', 0x04, 0x00};
+    CHECK(dec(endm, sizeof(endm), out, sizeof(out)) == 12);
+    CHECK(!memcmp(out, "abcdabcdabcd", 12));
 }
 
 /* ---- LZ4 encode: round trips, size limits ---- */
@@ -206,8 +216,20 @@ static void roundtrip(const uint8_t *src, size_t n, size_t *packed)
 
 static void test_lz4_encode(void)
 {
-    static uint8_t buf[O2N_LZ4_MAX_IN];
+    static uint8_t buf[O2N_LZ4_MAX_IN + 1];
     size_t m;
+    uint8_t small[8];
+
+    /* An empty input is one empty sequence; no room means 0; more than
+       O2N_LZ4_MAX_IN is refused. */
+    CHECK(o2n_lz4_compress(buf, 0, small, sizeof(small), g_tab) == 1);
+    CHECK(small[0] == 0);
+    CHECK(o2n_lz4_compress(buf, 0, small, 0, g_tab) == 0);
+    {
+        uint8_t *big = malloc(O2N_LZ4_MAX_IN * 2);
+        CHECK(o2n_lz4_compress(buf, O2N_LZ4_MAX_IN + 1, big, O2N_LZ4_MAX_IN * 2, g_tab) == 0);
+        free(big);
+    }
     size_t sizes[] = {1, 2, 5, 12, 13, 64, 100, 1000, 4096, 4097, 30000, O2N_LZ4_MAX_IN};
 
     for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
