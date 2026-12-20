@@ -35,7 +35,8 @@ using settings::Key;
 
 // Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
-enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather };
+// TextSpeed (owner, 2026-12-20): an Int setting shown with names (kTextSpeedNames) instead of numbers.
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, TextSpeed };
 
 struct Def {
     const char* label;
@@ -72,6 +73,7 @@ bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c, mods_testing
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
+constexpr const char* kTextSpeedNames[] = {"Game's own", "Fast", "Faster", "Instant"};   // Key::TextSpeed 0..3 (pkp_text_speed.cpp)
 constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weather ids 1..4 (the ids the earlier test bridge documents)
                                               // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
 
@@ -120,6 +122,8 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now learns every recipe the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
+    {"Text speed", Kind::TextSpeed, Key::TextSpeed, Key::Testing, nullptr,
+     "Testing. Message text appears faster, letter by letter: Fast x2, Faster x4, Instant. Each message still waits for your press."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -141,7 +145,8 @@ int pct_hi(const Def& d) { return static_cast<int>((srow(d).hi - srow(d).lo) / k
 int position_of(const Def& d, double v) {
     switch (d.kind) {
         case Kind::Bool: return v != 0.0 ? 1 : 0;
-        case Kind::Int: { const int p = static_cast<int>(v + (v < 0 ? -0.5 : 0.5)) - ilo(d); return p < 0 ? 0 : p > ihi(d) - ilo(d) ? ihi(d) - ilo(d) : p; }
+        case Kind::Int:
+        case Kind::TextSpeed: { const int p = static_cast<int>(v + (v < 0 ? -0.5 : 0.5)) - ilo(d); return p < 0 ? 0 : p > ihi(d) - ilo(d) ? ihi(d) - ilo(d) : p; }
         case Kind::Percent: { const int p = static_cast<int>((v - srow(d).lo) / kPctUnit + 0.5); return p < 0 ? 0 : p > pct_hi(d) ? pct_hi(d) : p; }
         case Kind::Action:
         case Kind::Coins:
@@ -170,7 +175,8 @@ public:
         const Def& d = defs_[slot_def_[i]];
         switch (d.kind) {
             case Kind::Bool: return Shape{2, 0, 1, has_dependents(d.key) ? Use::Rows : Use::Value};
-            case Kind::Int: {
+            case Kind::Int:
+            case Kind::TextSpeed: {
                 const int n = ihi(d) - ilo(d) + 1;
                 return n <= 4 ? Shape{static_cast<uint8_t>(n), 0, n - 1, Use::Value} : Shape{0, 0, n - 1 > 255 ? 255 : n - 1, Use::Value};
             }
@@ -201,6 +207,10 @@ public:
         switch (d.kind) {
             case Kind::Bool: return kOffOn[pos ? 1 : 0];
             case Kind::Int: put_int(out, n, ilo(d) + pos); return out;
+            case Kind::TextSpeed: {
+                const int p = ilo(d) + pos;
+                return p >= 0 && p < static_cast<int>(sizeof kTextSpeedNames / sizeof kTextSpeedNames[0]) ? kTextSpeedNames[p] : "Game's own";
+            }
             case Kind::Percent: { char* e = put_int(out, n, pos * 25); put_str(e, out + n, "%"); return out; }
             case Kind::Action:
                 if (pos) return kUse;
@@ -367,7 +377,8 @@ private:
     static void apply(const Def& d, int pos) {
         switch (d.kind) {
             case Kind::Bool: settings::set_bool(d.key, pos != 0); break;
-            case Kind::Int: settings::set_int(d.key, ilo(d) + pos); break;
+            case Kind::Int:
+            case Kind::TextSpeed: settings::set_int(d.key, ilo(d) + pos); break;
             case Kind::Percent: settings::set_double(d.key, srow(d).lo + pos * kPctUnit); break;
             case Kind::Gated:
                 settings::set_bool(d.key, pos != 0);
