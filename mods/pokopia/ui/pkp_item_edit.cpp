@@ -135,9 +135,9 @@ bool set_count(::Ctx* c, const Stack& s, uint32_t count) {
 
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len) { name_into(c, id, out, len); }
 
-uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count) {
+uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on) {
     const char* why = "";
-    const uint64_t arr = bag_slots(c, &why);
+    const uint64_t arr = bag_slots(c, &why, on || settings::get_bool(settings::Key::Testing));
     const uint32_t mx = arr ? max_stack(c) : 0;
     if (!arr || !mx || id < 1 || id > kAddIdMax || count < 1) {
         NXLOG_W(kTag, "item editor: add item 0x%x x%u refused (%s)", id, count, arr ? "out of range" : why);

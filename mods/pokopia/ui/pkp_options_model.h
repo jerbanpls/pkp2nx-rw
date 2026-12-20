@@ -142,15 +142,20 @@ private:
 };
 
 TabModel& cheat_rows_tab();   // pkp_options_mods.cpp: the Cheats switch, the cheats it shows, the Item editor switch
-TabModel& cheats_tab();       // pkp_options_items.cpp: the Cheats tab, cheat_rows_tab() joined with the item editor's rows
+TabModel& cheats_tab();       // pkp_options_items.cpp: the Cheats tab, cheat_rows_tab() joined with the item editor's stack rows
+TabModel& testing_rows_tab(); // pkp_options_mods.cpp: the Testing switch and the features it shows (owner, 2026-12-20)
+TabModel& testing_tab();      // pkp_options_items.cpp: the Testing tab, testing_rows_tab() joined with the item editor's add rows
 TabModel& mods_tab();         // pkp_options_mods.cpp: the mod switches and values
-TabModel& items_tab();        // pkp_options_items.cpp: a stack of the bag and its new count (item editor)
+TabModel& items_tab();        // pkp_options_items.cpp: a stack of the bag and its new count (item editor, Cheats tab)
+TabModel& add_items_tab();    // pkp_options_items.cpp: a page of item numbers, the item and how many to add (Testing tab)
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
 TabModel& time_tab();     // pkp_options_time.cpp: time travel (the game clock offset) and the game's events
 // Switch port (time travel): the console's time, read on the runtime's background thread (pkp_mods.cpp calls it about once a second).
 void time_sample();
 // Switch port: the Cheats tab's Item editor row as the screen shows it now (switched on there, even before the screen commits).
 bool mods_item_editor_on();
+// The Testing tab's switch as the screen shows it now.
+bool mods_testing_on();
 
 // Tiny text helper (no snprintf on game threads): writes the decimal v at out (n bytes), returns the end (at the 0).
 inline char* put_int(char* out, size_t n, int v) {

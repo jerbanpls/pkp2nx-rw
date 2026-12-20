@@ -26,8 +26,9 @@ bool add_coins(Ctx*, uint32_t n) { g_coins_added += n; ++g_coin_calls; return n 
 bool refill_pp(Ctx*) { return false; }
 bool refill_bag(Ctx*, int) { return false; }
 int g_recipe_calls = 0, g_weather = 0, g_weather_sets = 0;
-bool unlock_recipes(Ctx*) { ++g_recipe_calls; return g_recipe_calls > 1; }
-bool set_weather(Ctx*, int id) { g_weather = id; ++g_weather_sets; return true; }
+bool g_last_on = false;
+bool unlock_recipes(Ctx*, bool on) { g_last_on = on; ++g_recipe_calls; return g_recipe_calls > 1; }
+bool set_weather(Ctx*, int id, bool on) { g_last_on = on; g_weather = id; ++g_weather_sets; return true; }
 int weather_choice() { return g_weather; }
 int g_water = 0, g_water_sets = 0;
 int water_area() { return g_water; }
@@ -59,7 +60,8 @@ void read_bag(Ctx*, Bag* b, bool on) {
 }
 bool set_count(Ctx*, const Stack&, uint32_t n) { g_set_count = n; return true; }
 void name_of(Ctx*, uint32_t id, char* out, size_t len) { std::snprintf(out, len, id == 150 ? "<i>wood</i> chair" : id == 151 ? "" : "thing"); }
-uint32_t add_item(Ctx*, uint32_t id, uint32_t n) { g_added_id = id; g_added_count = n; return n; }
+bool g_add_on = false;
+uint32_t add_item(Ctx*, uint32_t id, uint32_t n, bool on) { g_added_id = id; g_added_count = n; g_add_on = on; return n; }
 }
 
 // A stand-in for the item editor's two rows (the real one reads the game's bag).
@@ -97,9 +99,27 @@ int main(int argc, char** argv) {
         while (i < tab.count() && std::strcmp(tab.label(i), "Skip building time (Y-Y)")) ++i;
         assert(i == tab.count());   // the Y-Y row is gone
     }
+    // Testing tab (owner, 2026-12-20): its own switch first, off by default; Building time skip, Finish crafting now, Auto-stack and the
+    // Testing cheats only while it is on (as the screen shows it, before the screen commits).
+    auto& te = options_detail::testing_rows_tab();
+    te.open(nullptr);
+    assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
+    assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
+    assert(!options_detail::mods_testing_on());
+    te.cur[0] = 1;
+    te.store();
+    assert(options_detail::pick_keep(te, 0, 1) == 0 && te.count() == 6 && options_detail::mods_testing_on());
+    {
+        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather"};
+        for (int k = 0; k < 6; ++k) assert(!std::strcmp(te.label(k), want[k]));
+    }
+    te.commit(nullptr);
+    te.accept();
+    assert(settings::get_bool(Key::Testing));
     {   // "Building time skip": an action row, Not used / Use now, then the result
         using options_detail::Use;
         using skip_build::g_finish_calls;
+        auto& tab = te;
         int i = 0;
         while (i < tab.count() && std::strcmp(tab.label(i), "Building time skip")) ++i;
         assert(i < tab.count() && tab.shape(i).use == Use::Press);
@@ -122,6 +142,7 @@ int main(int argc, char** argv) {
 
     {   // "Finish crafting now": an action row, same shape as Building time skip
         using options_detail::Use;
+        auto& tab = te;
         int i = 0;
         while (i < tab.count() && std::strcmp(tab.label(i), "Finish crafting now")) ++i;
         if (i == tab.count() && !std::strcmp(tab.label(0), "Page")) {   // on the other page
@@ -131,7 +152,7 @@ int main(int argc, char** argv) {
         }
         assert(i < tab.count() && tab.shape(i).use == Use::Press);
         const std::string d = tab.desc(i);
-        assert(d.find("Experimental") != std::string::npos && d.find("Use now") != std::string::npos && d.size() < 160);
+        assert(d.find("Testing") != std::string::npos && d.find("Use now") != std::string::npos && d.size() < 160);
         char b[64];
         assert(std::string(tab.value_text(i, tab.cur[i], b, sizeof b)) == "Not used");
         tab.press(nullptr, i, 1);
@@ -143,25 +164,23 @@ int main(int argc, char** argv) {
         tab.accept();
         assert(finish_craft::g_craft_calls == 2);
     }
-    {   // Auto-stack: a Bool row right after Inventory auto-sort, off by default, saved and loaded, note under 160 chars
+    {   // Auto-stack: a Bool row of the Testing tab, off by default, saved and loaded, note under 160 chars
+        auto& tab = te;
         tab.open(nullptr);
-        int k = 0, a = 0;
-        const bool paged = !std::strcmp(tab.label(0), "Page");
-        if (paged) { tab.store(); tab.pick(0, 0); }
+        int k = 0;
         while (k < tab.count() && std::strcmp(tab.label(k), "Auto-stack")) ++k;
-        while (a < tab.count() && std::strcmp(tab.label(a), "Inventory auto-sort")) ++a;
-        assert(k < tab.count() && a < tab.count() && k == a + 1);
+        assert(k < tab.count());
         assert(!settings::get_bool(Key::AutoStack) && !tab.cur[k]);
-        assert(std::strlen(settings::row(Key::AutoStack).note) < 160 && std::strstr(settings::row(Key::AutoStack).note, "Experimental"));
+        assert(std::strlen(settings::row(Key::AutoStack).note) < 160 && std::strstr(settings::row(Key::AutoStack).note, "Testing"));
         tab.cur[k] = 1;
         tab.commit(nullptr);
         tab.accept();
         assert(settings::get_bool(Key::AutoStack) && settings::save());
         settings::load(argv[1]);
         assert(settings::get_bool(Key::AutoStack));
-        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "auto_stack = off\n";
+        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "auto_stack = off\ntesting = on\n";
         settings::load(argv[1]);
-        assert(!settings::get_bool(Key::AutoStack));
+        assert(!settings::get_bool(Key::AutoStack) && settings::get_bool(Key::Testing));
         tab.open(nullptr);
     }
     // 2026-12-18 menu pass: a switch other rows need shows or hides them at once; action rows say Left / Right, then their result.
@@ -193,22 +212,17 @@ int main(int argc, char** argv) {
     };
     auto value_in = [&](TabModel& m, int k) { static char b[64]; return std::string(m.value_text(k, m.cur[k], b, sizeof b)); };
 
-    // Paging: 11 rows fit without a Page row; with Box tabs on (2 more rows) 13 rows page at 12 per page and every row is reachable.
+    // Mods without the Testing rows: 8 rows, 10 with Box tabs on, both without a Page row (11 fit).
     {
         tab.open(nullptr);
-        assert(std::strcmp(tab.label(0), "Page") && tab.count() <= 13);
+        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 8);
         int bt = 0;
         while (std::strcmp(tab.label(bt), "Box tabs")) ++bt;
         tab.cur[bt] = 1;
         tab.store();
         options_detail::pick_keep(tab, bt, 1);
-        assert(!std::strcmp(tab.label(0), "Page") && tab.count() <= 13);
-        const int pages = tab.shape(0).hi + 1;
-        assert(pages == 2);
-        int seen = 0;
-        for (int p = 0; p < pages; ++p) { tab.store(); tab.pick(0, p); assert(tab.count() <= 13); seen += tab.count() - 1; }
-        assert(seen == 13);
-        assert(find("Finish crafting now") >= 0 && find("Auto-stack") >= 0 && find("Building time skip") >= 0);
+        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 10);
+        assert(find("Finish crafting now") < 0 && find("Auto-stack") < 0 && find("Building time skip") < 0);   // Testing tab
         tab.revert();
         tab.open(nullptr);
     }
@@ -277,8 +291,9 @@ int main(int argc, char** argv) {
     assert(find("Item editor") < 0);                                                    // no longer in Mods
     ch.cur[0] = 1;
     ch.store();
-    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 8);       // cursor stays on Cheats, 6 cheats appear below
-    assert(!std::strcmp(ch.label(7), "Item editor"));
+    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 6);       // cursor stays on Cheats, 4 cheats appear below
+    assert(!std::strcmp(ch.label(5), "Item editor"));
+    assert(find_in(ch, "Cheat: Unlock all recipes") < 0 && find_in(ch, "Cheat: Weather") < 0);   // the Testing tab's
     const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
     assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider (owner, 2026-12-19)
     assert(value_in(ch, coins) == "None" && value_in(ch, water) == "Game's own");
@@ -299,22 +314,6 @@ int main(int argc, char** argv) {
         assert(nxrt::games::pkp::cheats::g_water_sets == 0);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 0 && ch.changed());
     }
-    {   // Unlock all recipes: an action row; Weather: a slider (game's own, then ids 1..4) applied on commit
-        using nxrt::games::pkp::cheats::g_recipe_calls;
-        const int rc = find_in(ch, "Cheat: Unlock all recipes"), wt = find_in(ch, "Cheat: Weather");
-        char b[32];
-        assert(rc >= 0 && wt >= 0 && ch.shape(rc).use == Use::Press && ch.shape(wt).use == Use::Value && ch.shape(wt).hi == 4);
-        assert(std::strncmp(ch.desc(rc), "Cheat.", 6) == 0 && std::strncmp(ch.desc(wt), "Cheat.", 6) == 0);
-        assert(value_in(ch, rc) == "Not used" && value_in(ch, wt) == "Game's own");
-        assert(std::string(ch.value_text(wt, 1, b, sizeof b)) == "Weather 1" && std::string(ch.value_text(wt, 4, b, sizeof b)) == "Weather 4");
-        ch.press(nullptr, rc, 1);
-        assert(g_recipe_calls == 1 && value_in(ch, rc) == "No change");
-        ch.press(nullptr, rc, 1);
-        assert(g_recipe_calls == 2 && value_in(ch, rc) == "Done");
-        ch.cur[wt] = 3;
-        ch.store();
-        assert(nxrt::games::pkp::cheats::g_weather_sets == 0);   // nothing until the screen commits
-    }
     {   // every cheat row has the prefix and a note of its own, and the Cheats note explains them
         int cheats = 0;
         for (int k = 0; k < ch.count(); ++k)
@@ -322,7 +321,7 @@ int main(int argc, char** argv) {
                 ++cheats;
                 assert(ch.desc(k) && std::strlen(ch.desc(k)) > 20 && std::strlen(ch.desc(k)) < 160);
             }
-        assert(cheats == 6);
+        assert(cheats == 4);
         const int pp = find_in(ch, "Cheat: Refill PP");
         char b[32];
         assert(ch.shape(pp).use == Use::Press && value_in(ch, pp) == "Not used" && std::string(ch.value_text(pp, 1, b, sizeof b)) == "Use now");
@@ -336,7 +335,6 @@ int main(int argc, char** argv) {
         ch.accept();
         assert(g_coins_added == 5000 && nxrt::games::pkp::cheats::g_coin_calls == 1 && settings::get_bool(Key::Cheats));
         assert(nxrt::games::pkp::cheats::g_water == 75 && nxrt::games::pkp::cheats::g_water_sets == 1);
-        assert(nxrt::games::pkp::cheats::g_weather == 3 && nxrt::games::pkp::cheats::g_weather_sets == 1);
         ch.commit(nullptr);
         assert(nxrt::games::pkp::cheats::g_coin_calls == 1);   // committing again adds nothing
         ch.open(nullptr);
@@ -353,11 +351,12 @@ int main(int argc, char** argv) {
         ch.store();
         assert(options_detail::pick_keep(ch, 0, 0) == 0 && ch.count() == 2);
         ch.revert();
-        assert(ch.count() == 8 && !ch.changed());
+        assert(ch.count() == 6 && !ch.changed());
     }
-    {   // the real Items tab: Item list (Bag stacks / pages of item numbers), Item, count; adding goes through add_item
+    {   // the real item editor, Stacks (Cheats tab): Item, New count; Add (Testing tab): Item list, Item to add, Add count
         using namespace nxrt::games::pkp;
         auto& it = options_detail::items_tab();
+        auto& ad = options_detail::add_items_tab();
         char b[80];
         it.open(nullptr);
         assert(it.count() == 1 && it.shape(0).use == Use::ReadOnly);   // not editable: one row that says why
@@ -370,27 +369,36 @@ int main(int argc, char** argv) {
         assert(it.count() == 1);
         Ctx fake{};
         it.open(&fake);
-        assert(it.count() == 3 && it.shape(0).use == Use::Rows && it.shape(0).hi == (int)((item_edit::kAddIdMax + 99) / 100));
-        assert(!std::strcmp(it.label(0), "Item list") && !std::strcmp(it.label(2), "New count"));
-        assert(std::string(it.value_text(0, 0, b, sizeof b)) == "Bag stacks" && std::string(it.value_text(1, 1, b, sizeof b)) == "log x40");
-        assert(std::string(it.value_text(2, 0, b, sizeof b)) == "Keep");
-        it.cur[1] = 1;   // stack mode: the second stack gets 7
-        it.cur[2] = 7;
+        assert(it.count() == 2 && it.shape(0).use == Use::Value && it.shape(0).hi == 1);
+        assert(!std::strcmp(it.label(0), "Item") && !std::strcmp(it.label(1), "New count"));
+        assert(std::string(it.value_text(0, 1, b, sizeof b)) == "log x40" && std::string(it.value_text(1, 0, b, sizeof b)) == "Keep");
+        it.cur[0] = 1;   // the second stack gets 7
+        it.cur[1] = 7;
         it.commit(&fake);
-        assert(item_edit::g_set_count == 7 && it.cur[2] == 0 && item_edit::g_added_id == 0);
-        it.pick(0, 2);   // page 2 = ids 100..199
-        assert(it.cur[0] == 2 && it.cur[1] == 0 && !std::strcmp(it.label(2), "Add count") && it.shape(1).hi == 99);
-        assert(std::string(it.value_text(0, 2, b, sizeof b)) == "Add: items 100-199" && std::string(it.value_text(0, 1, b, sizeof b)) == "Add: items 1-99");
-        assert(std::string(it.value_text(1, 50, b, sizeof b)) == "Item");   // no draw Ctx: no name lookup
+        assert(item_edit::g_set_count == 7 && it.cur[1] == 0 && item_edit::g_added_id == 0);
+        // Add: follows the Testing switch (on: settings and as the screen shows it), not Item editor
+        ad.open(&fake);
+        assert(ad.count() == 3 && ad.shape(0).use == Use::Rows && ad.shape(0).hi == (int)(item_edit::kAddIdMax / 100));
+        assert(!std::strcmp(ad.label(0), "Item list") && !std::strcmp(ad.label(1), "Item to add") && !std::strcmp(ad.label(2), "Add count"));
+        assert(std::string(ad.value_text(0, 0, b, sizeof b)) == "Items 1-99" && std::string(ad.value_text(0, 1, b, sizeof b)) == "Items 100-199");
+        {   // the last page holds the last id
+            const int last = ad.shape(0).hi;
+            ad.pick(0, last);
+            assert(ad.cur[0] == last && (int)item_edit::kAddIdMax - last * 100 <= ad.shape(1).hi);
+        }
+        ad.pick(0, 1);   // ids 100..199
+        assert(ad.cur[0] == 1 && ad.cur[1] == 0 && ad.shape(1).hi == 99);
+        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "Item");   // no draw Ctx: no name lookup
         options_detail::g_draw_ctx = &fake;
-        assert(std::string(it.value_text(1, 50, b, sizeof b)) == "wood chair (150)");
-        assert(std::string(it.value_text(1, 51, b, sizeof b)) == "(no name) (151)");
-        assert(std::string(it.value_text(1, 0, b, sizeof b)) == "thing (100)" && std::string(it.value_text(2, 0, b, sizeof b)) == "None");
+        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "wood chair (150)");
+        assert(std::string(ad.value_text(1, 51, b, sizeof b)) == "(no name) (151)");
+        assert(std::string(ad.value_text(1, 0, b, sizeof b)) == "thing (100)" && std::string(ad.value_text(2, 0, b, sizeof b)) == "None");
         options_detail::g_draw_ctx = nullptr;
-        it.cur[1] = 50;
-        it.cur[2] = 12;
-        it.commit(&fake);
-        assert(item_edit::g_added_id == 150 && item_edit::g_added_count == 12 && it.cur[2] == 0 && it.cur[0] == 2 && it.cur[1] == 50);
+        ad.cur[1] = 50;
+        ad.cur[2] = 12;
+        ad.commit(&fake);
+        assert(item_edit::g_added_id == 150 && item_edit::g_added_count == 12 && item_edit::g_add_on && ad.cur[2] == 0 &&
+               ad.cur[0] == 1 && ad.cur[1] == 50);
         ch.revert();
     }
     {   // the Cheats tab is the cheat rows joined with the item editor's rows, shown while Item editor is on
@@ -415,21 +423,79 @@ int main(int argc, char** argv) {
         assert(options_detail::pick_keep(join, ie, 0) == ie && join.count() == na);
         join.revert();
     }
-    {   // Weather: the slider shows the weather held now; back to Game's own calls set_weather(0) once, an unchanged slider not at all
+    {   // Testing cheats: Unlock all recipes (action) and Weather (slider, applied on commit) pass the switch as the screen shows it
         using namespace nxrt::games::pkp::cheats;
-        ch.open(nullptr);
-        const int wt = find_in(ch, "Cheat: Weather");
-        assert(wt >= 0 && ch.cur[wt] == 3);
-        const int sets = g_weather_sets;
-        ch.store();
-        ch.commit(nullptr);
-        ch.accept();
-        assert(g_weather_sets == sets);
-        ch.cur[wt] = 0;
-        ch.store();
-        ch.commit(nullptr);
-        ch.accept();
-        assert(g_weather == 0 && g_weather_sets == sets + 1);
+        te.open(nullptr);
+        const int rc = find_in(te, "Unlock all recipes"), wt = find_in(te, "Weather");
+        char b[32];
+        assert(rc >= 0 && wt >= 0 && te.shape(rc).use == Use::Press && te.shape(wt).use == Use::Value && te.shape(wt).hi == 4);
+        assert(!std::strncmp(te.desc(rc), "Testing cheat.", 14) && !std::strncmp(te.desc(wt), "Testing cheat.", 14));
+        assert(value_in(te, rc) == "Not used" && value_in(te, wt) == "Game's own");
+        assert(std::string(te.value_text(wt, 1, b, sizeof b)) == "Weather 1" && std::string(te.value_text(wt, 4, b, sizeof b)) == "Weather 4");
+        g_last_on = false;
+        te.press(nullptr, rc, 1);
+        assert(g_recipe_calls == 1 && g_last_on && value_in(te, rc) == "No change");
+        te.press(nullptr, rc, 1);
+        assert(g_recipe_calls == 2 && value_in(te, rc) == "Done");
+        te.cur[wt] = 3;
+        te.store();
+        assert(g_weather_sets == 0);   // nothing until the screen commits
+        te.commit(nullptr);
+        te.accept();
+        assert(g_weather == 3 && g_weather_sets == 1 && g_last_on);
+        te.open(nullptr);   // the slider shows the weather held now; an unchanged slider calls nothing
+        assert(te.cur[find_in(te, "Weather")] == 3);
+        te.commit(nullptr);
+        te.accept();
+        assert(g_weather_sets == 1);
+        te.cur[0] = 0;   // Testing off with a weather held: its rows go and the weather is given back once
+        te.store();
+        assert(options_detail::pick_keep(te, 0, 0) == 0 && te.count() == 1);
+        te.commit(nullptr);
+        te.accept();
+        assert(g_weather == 0 && g_weather_sets == 2 && !settings::get_bool(Key::Testing));
+        te.commit(nullptr);
+        assert(g_weather_sets == 2);
+    }
+    // Descriptions (owner, 2026-12-20: not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
+    // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
+    // screen side (pkp_options.cpp) maps a tab's rows to slots that skip the game's fixed-text ids, the same for every tab.
+    {
+        auto check = [&](TabModel& m, const char* name) {
+            assert(m.count() >= 1 && m.count() <= options_detail::kMaxRows);
+            for (int k = 0; k < m.count(); ++k) {
+                const char* d = m.desc(k);
+                if (!d || !d[0] || std::strlen(d) >= 160) { std::printf("%s row %d (%s): bad description\n", name, k, m.label(k)); assert(false); }
+                for (int j = 0; j < k; ++j)
+                    if (!std::strcmp(d, m.desc(j))) { std::printf("%s rows %d and %d share a description\n", name, j, k); assert(false); }
+            }
+        };
+        auto flip = [&](TabModel& m, const char* label, int v) {
+            const int k = find_in(m, label);
+            assert(k >= 0);
+            m.cur[k] = v;
+            m.store();
+            options_detail::pick_keep(m, k, v);
+        };
+        Ctx fake{};
+        auto& cj = options_detail::cheats_tab();
+        auto& tj = options_detail::testing_tab();
+        for (int pass = 0; pass < 2; ++pass) {   // pass 1: the bag can be read (the item editor's rows are all there)
+            Ctx* c = pass ? &fake : nullptr;
+            tab.open(c); check(tab, "Mods");
+            flip(tab, "Box tabs", 1); check(tab, "Mods"); tab.revert();
+            cj.open(c); check(cj, "Cheats");
+            flip(cj, "Cheats", 1); check(cj, "Cheats");
+            flip(cj, "Item editor", 1); cj.shown(c); check(cj, "Cheats");
+            flip(cj, "Cheats", 0); check(cj, "Cheats");
+            cj.revert();
+            tj.open(c); check(tj, "Testing");
+            flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
+            assert(tj.count() == (pass ? 9 : 7));   // 6 rows, then Item list, Item to add, Add count (or one "why" row)
+            flip(tj, "Testing features", 0); check(tj, "Testing");
+            assert(tj.count() == 1);
+            tj.revert();
+        }
     }
     std::puts("skip_build_settings: all passed");
     return 0;

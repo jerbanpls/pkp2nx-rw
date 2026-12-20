@@ -11,10 +11,14 @@
 //
 // Cheats (src/mods/pkp_cheats.h), a tab of their own (kCheatDefs, the same model class): rows shown while the Cheats row is on. "Add coins" is a slider (owner, 2026-12-19: pick how many,
 // like the Time tab's date rows): its amount is added when the screen commits (leaving Settings), and it starts at None each time.
-// Water Gun area and Weather are sliders too, set on commit. Refill PP and Bag stacks are action rows (as the screen shows it: switching Cheats shows or hides
+// Water Gun area is a slider too, set on commit. Refill PP and Bag stacks are action rows (as the screen shows it: switching Cheats shows or hides
 // them at once, Use::Rows). An action runs when its row is moved to "Use now" (the game's rows have no A press), on the game thread
 // inside the screen's store hook, with that hook's Ctx; the cheats refuse by themselves during Link Play and at the title. The row then
 // shows the result ("Done" / "No change") until the screen closes (owner, 2026-12-18: "functional but confusing").
+//
+// Testing (owner, 2026-12-20, kTestingDefs, the same model class): new mods and cheats sit in a tab of their own, behind its own switch
+// (Key::Testing), "at least until we prove they are bug free with reports / lack thereof"; they move to Mods or Cheats after that.
+// Its cheats (Unlock all recipes, Weather) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
 #include "ui/pkp_options_model.h"
 
 #include <cstring>
@@ -63,7 +67,8 @@ char* put_thousands(char* out, char* end, uint32_t v) {   // 12,345
 }
 bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
 bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
-bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c); }
+bool mods_testing_pending();
+bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
@@ -78,7 +83,6 @@ constexpr Def kDefs[] = {
      Kind::Int, Key::CameraAimReach, 0},
     {"Inventory sort", Kind::Bool, Key::InventorySort, kAlways, nullptr, nullptr},
     {"Inventory auto-sort", Kind::Bool, Key::InventoryAutosort, kAlways, nullptr, nullptr},
-    {"Auto-stack", Kind::Bool, Key::AutoStack, kAlways, nullptr, nullptr},
     {"Box tabs", Kind::Bool, Key::BoxTabs, kAlways, nullptr, nullptr},
     {"Box tab pages", Kind::Int, Key::BoxTabPages, Key::BoxTabs, nullptr, nullptr},
     {"Big box tabs", Kind::Int, Key::BigBoxTabs, Key::BoxTabs, nullptr, nullptr},
@@ -86,11 +90,7 @@ constexpr Def kDefs[] = {
     {"Save now", Kind::Bool, Key::SaveNow, kAlways, nullptr, nullptr},
     {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
-    // Owner, 2026-12-20 (issue #4): a one-press action replaces the Y-Y skip (Key::SkipBuild has no row and does nothing any more).
-    {"Building time skip", Kind::Action, Key::Count, kAlways, &do_finish_buildings,
-     "Experimental, but not prone to crashes. Use now finishes every building in progress with a builder at work. Game 3.0.0; Link Play: host only."},
-    {"Finish crafting now", Kind::Action, Key::Count, kAlways, &do_finish_crafting,
-     "Experimental. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
+    // Building time skip, Finish crafting now and Auto-stack: the Testing tab (kTestingDefs).
 };
 // The Cheats tab (owner, 2026-12-19: cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
 // Switch port (owner, 2026-12-16): no Save action here; the pause menu's Y Save (the game's own popup) does it.
@@ -104,15 +104,27 @@ constexpr Def kCheatDefs[] = {
      "Cheat. Move to Use now: raises every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change."},
     {"Cheat: Water Gun area", Kind::Water, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to pick the Water Gun's area: the game's own, or 25 to 100 cells. Set when you leave Settings, until a restart."},
-    {"Cheat: Unlock all recipes", Kind::Action, Key::Count, Key::Cheats, &do_unlock_recipes,
-     "Cheat. Move to Use now: learns every recipe you do not know yet, at once. Shows Done or No change. Keep a backup of your save."},
-    {"Cheat: Weather", Kind::Weather, Key::Count, Key::Cheats, nullptr,
-     "Cheat. Move left or right to pick a weather by number (1 to 4). Set when you leave Settings and held until you pick Game's own."},
     {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
+};
+// The Testing tab (owner, 2026-12-20): the switch, then what it shows; the item editor's add rows follow (JoinTab).
+// Owner, 2026-12-20 (issue #4): Building time skip, a one-press action, replaces the Y-Y skip (Key::SkipBuild has no row any more).
+constexpr Def kTestingDefs[] = {
+    {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
+    {"Building time skip", Kind::Action, Key::Count, Key::Testing, &do_finish_buildings,
+     "Testing. Use now finishes every building in progress with a builder at work. Not prone to crashes so far. Game 3.0.0; Link Play: host only."},
+    {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
+     "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
+    {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
+    {"Unlock all recipes", Kind::Action, Key::Count, Key::Testing, &do_unlock_recipes,
+     "Testing cheat. Use now learns every recipe you do not know yet, at once. Shows Done or No change. Keep a backup of your save."},
+    {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
+     "Testing cheat. Move left or right to pick a weather by number (1 to 4). Set when you leave Settings and held until you pick Game's own."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
-constexpr int kDefCount = kModDefs > kCheatCount ? kModDefs : kCheatCount;   // the most rows one tab has
+constexpr int kTestingCount = static_cast<int>(sizeof kTestingDefs / sizeof kTestingDefs[0]);
+constexpr int kMax2(int a, int b) { return a > b ? a : b; }
+constexpr int kDefCount = kMax2(kMax2(kModDefs, kCheatCount), kTestingCount);   // the most rows one tab has
 constexpr int kPerPage = kMaxRows - 1;   // with a Page row
 constexpr const char* kUse = "Use now";   // an action's right value; its left one shows its result
 enum Result : uint8_t { kNotUsed, kDone, kNoChange };
@@ -242,6 +254,12 @@ public:
     void commit(::Ctx* c) override {
         store();
         for (int d = 0; d < nd_; ++d) {
+            // A weather still held while its switch (Testing) goes off is given back to the game (the release is a guess: pkp_cheats.cpp).
+            if (defs_[d].kind == Kind::Weather && !shown_now(d) && cheats::weather_choice()) {
+                cheats::set_weather(c, 0, true);
+                vals_[d] = 0;
+                continue;
+            }
             if (defs_[d].kind == Kind::Action || vals_[d] == orig_v_[d]) continue;
             if (defs_[d].kind == Kind::Coins) {   // only while Cheats is on as the screen shows it
                 const int p = vals_[d] < 0 ? 0 : vals_[d] >= kCoinCount ? kCoinCount - 1 : vals_[d];
@@ -255,8 +273,8 @@ public:
                 if (shown_now(d)) cheats::set_water_area(vals_[d] * kWaterStep);
                 continue;
             }
-            if (defs_[d].kind == Kind::Weather) {   // only while Cheats is on as the screen shows it
-                if (shown_now(d)) cheats::set_weather(c, vals_[d]);
+            if (defs_[d].kind == Kind::Weather) {   // only while its switch (Testing) is on as the screen shows it
+                if (shown_now(d)) cheats::set_weather(c, vals_[d], true);
                 continue;
             }
             apply(defs_[d], vals_[d]);
@@ -316,7 +334,7 @@ public:
 
 private:
     bool has_dependents(Key k) const {
-        if (k == Key::ItemEditor) return true;   // the item editor's rows follow it (JoinTab in pkp_options_items.cpp)
+        if (k == Key::ItemEditor || k == Key::Testing) return true;   // the item editor's rows follow them (JoinTab, pkp_options_items.cpp)
         for (int d = 0; d < nd_; ++d)
             if (defs_[d].needs == k) return true;
         return false;
@@ -396,12 +414,17 @@ private:
 
 constinit ModsTab g_mods(kDefs, kModDefs);
 constinit ModsTab g_cheats(kCheatDefs, kCheatCount);
+constinit ModsTab g_testing(kTestingDefs, kTestingCount);
+
+bool mods_testing_pending() { return g_testing.pending_bool(settings::Key::Testing); }
 
 }  // namespace
 
 TabModel& mods_tab() { return g_mods; }
 TabModel& cheat_rows_tab() { return g_cheats; }
+TabModel& testing_rows_tab() { return g_testing; }
 
 bool mods_item_editor_on() { return g_cheats.pending_bool(settings::Key::ItemEditor); }
+bool mods_testing_on() { return mods_testing_pending(); }
 
 }  // namespace nxrt::games::pkp::options_detail

@@ -50,8 +50,9 @@ void name_of(::Ctx* c, uint32_t id, char* out, size_t len);
 
 // Puts `count` of item `id` into the bag: first tops up stacks of that item to the game's max stack, then fills empty slots (a new
 // stack copies the packed word of an existing stack of the item, else it is the id alone). Returns how many were added (0: nothing
-// written: not editable now, Link Play, an unknown item, or no room). Reads the item editor switch live. The game thread.
-uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count);
+// written: not editable now, Link Play, an unknown item, or no room). A Testing tab row (owner, 2026-12-20): it follows the Testing
+// switch (read live; `on` true reads it as on, as the Settings screen shows it), not Item editor. The game thread.
+uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on = false);
 
 }  // namespace item_edit
 }  // namespace nxrt::games::pkp

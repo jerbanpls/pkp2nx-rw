@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_options.cpp; changes marked "Switch port".
-// In-game Options: the mods' tabs ("Mods", "Items", "Time") as tabs and rows of the game's own Settings screen. The values are the mods'
+// In-game Options: the mods' tabs ("Mods", "Cheats", "Time", "Testing") as tabs and rows of the game's own Settings screen. The values are the mods'
 // settings (core/pkp_settings.h): the rows read and write them when the screen commits; mods.ini is saved by the background thread.
 //
 // How the game's Options screen works (main 3.0.0, static reading, as upstream game-layer's):
@@ -116,7 +116,7 @@ struct Tab {
     TabModel* model;        // nullptr: none of our rows
 };
 
-// Filled when the feature installs (the models are functions of their files). Groups 1..3 are the game's; 13 is its Notes: ours 14, 15.
+// Filled when the feature installs (the models are functions of their files). Groups 1..3 are the game's; 13 is its Notes: ours 14..17.
 Tab g_tab_list[kMaxTabs];
 int g_tabs = kGameTabs;
 
@@ -331,6 +331,7 @@ int hook_store(::Ctx* c, uint64_t, void*) {
             const int at = list_selection(c);
             vector_to_store();
             row_after = pick_keep(*m, row, pos);   // the moved row is found again by its label: a Page row may appear above it
+            m->shown(c);   // a switch that shows the item editor's rows (Item editor, Testing features) reads the bag now
             // The game keeps the widgets of a list whose rows are the same, so they would not read the new values: an empty list
             // first makes the second build create them again. The cursor stays on the row it was on (owner, 2026-12-18: going back
             // to the top after each press was not usable).
@@ -498,8 +499,10 @@ void install(const FeatureInstall& in) {
     g_tab_list[3] = {"Mods", 14, &mods_tab()};
     g_tab_list[4] = {"Cheats", 15, &cheats_tab()};   // the cheats and the item editor (owner, 2026-12-19; was the Items tab's group)
     g_tab_list[5] = {"Time", 16, &time_tab()};
+    // Owner, 2026-12-20: new mods and cheats sit in a Testing tab, behind its own switch, until reports show them bug free.
+    g_tab_list[6] = {"Testing", 17, &testing_tab()};
     time_tab_base(base);
-    g_tabs = 6;
+    g_tabs = 7;
     in.hooks.add_entry(base + kOpen, &hook_open);
     in.hooks.add_entry(base + kOption, &hook_option);
     in.hooks.add_entry(base + kValueNames, &hook_value_names);

@@ -19,7 +19,7 @@ constexpr Row kRows[] = {
     {"camera_aim_reach", false, 0, 0, 4, false, "Extra cells of reach for Camera aim (0: the game's own range). Shown while Camera aim is on."},
     {"inventory_sort", true, 1, 0, 1, false, "Sort in the bag and containers (the game's own sort)."},
     {"inventory_autosort", true, 0, 0, 1, false, "Sort the bag each time the bag or a container screen opens."},
-    {"auto_stack", true, 0, 0, 1, true, "Experimental: each time the bag or a container screen opens, the game's sort tops up partial stacks of the same item (it also orders the bag)."},
+    {"auto_stack", true, 0, 0, 1, true, "Testing: each time the bag or a container screen opens, the game's sort tops up partial stacks of the same item (it also orders the bag)."},
     {"box_tabs", true, 0, 0, 1, true, "Extra pages and tabs for storage boxes. Off during Link Play. Turning it on shows its two rows below."},
     {"box_tab_pages", false, 4, 2, 12, false, "Pages per standard storage box (needs Box tabs on)."},
     {"big_box_tabs", false, 4, 1, 6, false, "Tabs per big storage box (needs Box tabs on)."},
@@ -27,10 +27,11 @@ constexpr Row kRows[] = {
     {"item_editor", true, 0, 0, 1, true, "Experimental: change the count of a stack in the bag."},
     {"save_now", true, 1, 0, 1, false, "A Save prompt in the pause menu that keeps you in the world."},
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
-    {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins, Water Gun area and Weather apply when you leave Settings. Single player."},
+    {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins and Water Gun area apply when you leave Settings. Single player."},
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
-    {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Mods > Building time skip replaces it. Kept so old mods.ini files still read."},
+    {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Testing > Building time skip replaces it. Kept so old mods.ini files still read."},
     {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
+    {"testing", true, 0, 0, 1, true, "On shows the Testing tab's features: new mods and cheats that still need reports. Single player for the cheats."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
 

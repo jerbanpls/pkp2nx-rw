@@ -96,6 +96,8 @@ void build_offsets() {
 }
 
 bool enabled() { return settings::get_bool(settings::Key::Cheats); }
+// The Testing tab's cheats (owner, 2026-12-20) follow its own switch, not Key::Cheats; `on` true: the Settings screen shows it on.
+bool testing(bool on) { return on || settings::get_bool(settings::Key::Testing); }
 
 // A world is loaded and no Link Play session is open: the game manager's permission mask is nonzero and its online flag bit 0 clear
 // (the game's own IsOnline, layout::kIsOnline, reads that flag; read here directly so a hook handler need not call game code).
@@ -107,10 +109,10 @@ bool offline_now() {
            !(online & 1);
 }
 
-// The same, for the actions: the master switch is on, and layout::kIsOnline (the game's check, Link Play host and visitor alike) says
-// offline. Returns the save root, 0 when the action must not run.
-uint64_t save_if_allowed(::Ctx* c, const char* what) {
-    if (!enabled()) return 0;
+// The same, for the actions: the master switch is on (`on`: the switch to check, Cheats by default), and layout::kIsOnline (the game's
+// check, Link Play host and visitor alike) says offline. Returns the save root, 0 when the action must not run.
+uint64_t save_if_allowed(::Ctx* c, const char* what, bool on) {
+    if (!on) return 0;
     if (!offline_now() || (guest::call(c, g_base + layout::kIsOnline, 0) & 1)) {
         notices::post("cheats", "single-player only");
         NXLOG_I(kTag, "%s: refused, no world or a Link Play session is open", what);
@@ -184,7 +186,7 @@ namespace cheats {
 
 bool add_coins(::Ctx* c, uint32_t amount) {
     if (!amount) return false;
-    const uint64_t save = save_if_allowed(c, "add coins");
+    const uint64_t save = save_if_allowed(c, "add coins", enabled());
     if (!save) return false;
     uint32_t coins = 0;
     if (!guest::read(save + layout::kSaveMoney, coins) || coins >= layout::kMoneyMax) return false;
@@ -196,7 +198,7 @@ bool add_coins(::Ctx* c, uint32_t amount) {
 }
 
 bool refill_pp(::Ctx* c) {
-    const uint64_t save = save_if_allowed(c, "refill pp");
+    const uint64_t save = save_if_allowed(c, "refill pp", enabled());
     if (!save) return false;
     const uint64_t at = save + layout::kSaveSkills + layout::kSkillPP;
     uint16_t pp[2] = {0, 0};
@@ -210,7 +212,7 @@ bool refill_pp(::Ctx* c) {
 }
 
 bool refill_bag(::Ctx* c, int count) {
-    const uint64_t save = save_if_allowed(c, "refill bag");
+    const uint64_t save = save_if_allowed(c, "refill bag", enabled());
     if (!save) return false;
     const int target = count < 1 ? 1 : count > 99 ? 99 : count;
     uint8_t bag[kBagSlots * items::kSlotSize];
@@ -239,8 +241,8 @@ bool refill_bag(::Ctx* c, int count) {
 
 // Unlock all recipes (owner, 2026-12-20). The records are set directly, not through the game's learner kRecipeLearn (layout.h: its
 // args after id are not documented): save root + kSaveRecipes + id * kRecipeSize, +2 u16 learn order, +4 flags (kRecipeKnown).
-bool unlock_recipes(::Ctx* c) {
-    const uint64_t save = save_if_allowed(c, "unlock recipes");
+bool unlock_recipes(::Ctx* c, bool on) {
+    const uint64_t save = save_if_allowed(c, "unlock recipes", testing(on));
     if (!save) return false;
     constexpr uint32_t kBytes = (layout::kRecipeMax + 1) * layout::kRecipeSize;   // ids 1..kRecipeMax (record 0 unused), 0x2328 bytes
     static uint8_t rec[kBytes];
@@ -275,10 +277,10 @@ bool unlock_recipes(::Ctx* c) {
 // are the ones the earlier test bridge documents (docs/world-servers.md `weather <id>`; its code accepts 1..5); what each looks like is
 // not recorded, so every commit logs the id the save shows before and after (kWeatherId). id 0 = the game's own: the last weather is
 // released with lock 0 (the bridge's other documented call shape; what the game does with lock 0 is a guess to check on the console).
-bool set_weather(::Ctx* c, int id) {
+bool set_weather(::Ctx* c, int id, bool on) {
     if (id < 0 || id > 5) return false;
     if (!id && !g_weather) return false;
-    const uint64_t save = save_if_allowed(c, "weather");
+    const uint64_t save = save_if_allowed(c, "weather", testing(on));
     if (!save) return false;
     const uint64_t env = guest::deref(g_base + layout::kEnvironment);
     if (!env || !guest::ok(env + layout::kEnvWeather, 0x50) || !guest::ok(save + layout::kWeatherId, 1)) return false;
