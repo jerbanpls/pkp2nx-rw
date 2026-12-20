@@ -10,7 +10,7 @@ even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
 **Latest release: [PKP1.2.3](../../releases/latest)** ·
-**Test build: [PKP1.3-pre1](../../releases/tag/vPKP1.3-pre1)** ·
+**Test build: [PKP1.3-pre2](../../releases/tag/vPKP1.3-pre2)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -39,20 +39,25 @@ find PKP2NX.
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## Test build: PKP1.3-pre1
+## Test build: PKP1.3-pre2
 
 A pre-release for players who want to help test. You do not need it: PKP1.2.3
 stays the release to use. Consoles with **Test builds** on in the settings app
 get it under System → Updates.
 
-- **A new Testing tab** in the game's own Settings, off until you switch on
-  **Testing features**: Building time skip, Finish crafting now, Auto-stack,
-  and the cheats Unlock all recipes, Weather and Add an item. Single player for
-  the cheats. Keep a backup of your save.
-- **Save editor:** move and reaction wheels, Dive and food boosts, and
+- **The Testing tab** in the game's own Settings, off until you switch on
+  **Testing features**. New in pre2: Faster walking, Text speed, Time of day,
+  Longer days, and the cheats Complete item list, Learn all moves and Max
+  friendship. Building time skip now works for every building that has started.
+  From pre1: Finish crafting now, Auto-stack, Unlock all recipes, Weather and
+  Add an item. Single player for the cheats.
+- **Save editor (pre1):** move and reaction wheels, Dive and food boosts, and
   unlocking single catalogue entries.
 
-Please report what works and what does not ([how to test](docs/testing.md#t10-testing-tab-pkp13-pre1-and-newer),
+**Testers, please:** always back up your save with **JKSV** before testing,
+above all the save you play every day: several rows change it for good. And
+send your **logs** with every test (`/switch/pkp2nx/games/pokopia/logs/last.log`),
+whether it worked or not ([how to test](docs/testing.md#t10-testing-tab-pkp13-pre1-and-newer),
 [report](../../issues)). Rows move to Mods or Cheats once reports show they work.
 
 ## What's new in PKP1.2.3

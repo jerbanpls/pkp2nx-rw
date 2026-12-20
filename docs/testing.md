@@ -126,9 +126,11 @@ report.
 
 ### T10. Testing tab (PKP1.3-pre1 and newer)
 
-- **Setup:** back up your save with JKSV first. In the game: Settings → the
-  **Testing** tab (the last one) → **Testing features** On. Single player for
-  the cheats: they do nothing in Link Play or at the title screen.
+- **Setup:** **back up your save with JKSV first, every time**, above all the
+  save you play every day: several rows change your save for good. In the game:
+  Settings → the **Testing** tab (the last one) → **Testing features** On. The
+  tab has two pages (the **Page** row at the top). Single player for the cheats:
+  they do nothing in Link Play or at the title screen.
 - **Steps:** try one row at a time and leave Settings after each:
   - **Building time skip** / **Finish crafting now**: start a building or an
     item, then move the row to **Use now**.
@@ -138,8 +140,21 @@ report.
     and wait a while in game.
   - **Add an item**: pick an item you do not have, add a few, then use or
     place one.
+  - **Faster walking** (pre2): try 150% and 200%, walk and run along walls
+    and ledges, then set Game's own again.
+  - **Text speed** (pre2): Fast, Faster and Instant in a few talks, also long
+    and multi-page ones and choice boxes.
+  - **Time of day** (pre2): pick an hour, close Settings and stay on the pause
+    menu (it saves and reloads); check the sky and the clock.
+  - **Longer days** (pre2): 2x for a while with a building in progress; then
+    Game's own. The sky must not jump and the building must not finish early.
+  - **Complete item list**, **Learn all moves** (pre2): Use now, then look at
+    the item list, the move wheel, Surf and Glide.
+  - **Max friendship** (pre2): stand near Pokemon you have met, Use now, then
+    talk to them; go elsewhere and use it again.
 - **Expect:** each row does what its text says; the rows answer at once and the
   list does not flicker much.
 - **Send:** the row's name, what happened, a photo if the screen looked odd,
-  and the logs (each Settings press writes a line in `last.log`). Saying
+  and **always the logs** (`/switch/pkp2nx/games/pokopia/logs/last.log`, and
+  `prev.log` after a crash): every Testing row writes what it did there. Saying
   "worked, nothing odd" helps too: that is how these rows leave Testing.
