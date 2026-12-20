@@ -76,7 +76,23 @@ Open the PKP2NX app in the homebrew menu, then **System → Updates**. **Undo
 last update** puts the previous files back until you press **Keep this
 update**. If the settings app does not start, open the separate **PKP2NX
 Rescue** app in the homebrew menu. Coming from PKP1.1, install PKP1.2 once
-with the desktop app first.
+with the desktop app first. PKP1.3 needs the desktop app once (next question).
+
+### Updating to PKP1.3: why does it need the PC?
+
+PKP1.3 lets your save grow as the game needs instead of stopping at 64 MiB,
+which made saves fail once full (issue #5). The save sizes are part of the
+installed title, so the title is rebuilt once and installed again; your save is
+kept. With the desktop app: accept the update, open **Games → Pokopia**, build
+the **title**, press **Copy the title only**, then install
+`/switch/pkp2nx/install/Pokopia.nsp` on the Switch with your NSP installer. The
+Switch's **System → Updates** says this update needs the PC. Every step for
+each setup: [Updating to PKP1.3](../README.md#updating-to-pkp13).
+
+### My save failed with "not enough free storage space"
+
+Update to PKP1.3 and rebuild and install the title as above: before it, the save
+could not grow past 64 MiB. Back up the save with JKSV first.
 
 ### The game shows a grey "?" instead of its icon.
 
