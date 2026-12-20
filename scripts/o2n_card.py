@@ -387,7 +387,13 @@ class FtpCard(Card):
         for p in owned(path).strip("/").split("/"):
             cur += "/" + p
             if cur not in self.made and not self.exists(cur):
-                self.ftp.mkd(cur)
+                try:
+                    self.ftp.mkd(cur)
+                except error_perm as e:
+                    # Some FTP servers answer a folder check wrongly and
+                    # then refuse to make a folder that is already there.
+                    if "exist" not in str(e).lower():
+                        raise
             self.made.add(cur)
 
     def rename(self, src, dst):
