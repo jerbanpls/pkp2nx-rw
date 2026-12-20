@@ -34,7 +34,7 @@ name are not part of PKP2NX.
     tops up partial stacks of the same item. It also puts the bag in the game's sort order, as Inventory
     auto-sort does. It works only while Testing features is on.
   - **Unlock all recipes** (cheat): move it to **Use now** and every recipe you do not know yet is learned
-    at once. It also marks recipe numbers the game does not use; no problem has been seen from that so far.
+    at once. Only recipes the game has are learned: the unused recipe numbers in the save are left alone.
   - **Weather** (cheat): pick a weather and it is set when you leave Settings, and held until you pick
     **Game's own** or switch Testing features off. **Rain (3)** brings rain; **Clear (1, 2, 4)** showed no
     weather in the first console test. How the game takes the weather back still needs reports.

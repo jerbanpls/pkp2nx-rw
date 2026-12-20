@@ -117,7 +117,7 @@ constexpr Def kTestingDefs[] = {
      "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
     {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},
     {"Unlock all recipes", Kind::Action, Key::Count, Key::Testing, &do_unlock_recipes,
-     "Testing cheat. Use now learns every recipe you do not know yet, at once. Shows Done or No change. Keep a backup of your save."},
+     "Testing cheat. Use now learns every recipe the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
 };

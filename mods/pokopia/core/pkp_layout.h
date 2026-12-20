@@ -317,6 +317,10 @@ constexpr uint64_t kRecipeSize = 6;              // record: +2 u16 the learn ord
 constexpr uint64_t kRecipeFlags = 4;
 constexpr uint8_t kRecipeKnown = 0x02;
 constexpr uint32_t kRecipeMax = 0x5db;          // the learn 0x2e7240 takes id < 0x5dc; its callers test id - 1 <= 0x5da
+// The game's recipe data table (tables::row_or_first, as ui/pkp_craft.cpp reads it): row [+8] = the record, its u16 +0x12 = the item
+// made. Owner's 3.0.0 game files (2026-12-20): about two thirds of the ids 1..kRecipeMax are real recipes; the others have no item.
+constexpr uint64_t kRecipeDataTable = V300(0x398ull, 0x330ull);
+constexpr uint64_t kRecipeDataItem = 0x12;
 // ---- m_itemHistory: save root + item id, one byte per item (0..0x11f7; modding-docs coop-v2/HAIRSTYLES-RE.md) ----
 // Bit 0 obtained (0x2e51d8 on a pickup, 0x2f6700 / 0x2f5f20 for a learned hairstyle / look); bit 1 the first obtain's mark and bit 6
 // (0x2e51d8), bit 4 tested with bit 0 (`& 0x11`) by the known tests 0x2f6580 / 0x2f5da0. A learned hairstyle is bit 0 of its hidden

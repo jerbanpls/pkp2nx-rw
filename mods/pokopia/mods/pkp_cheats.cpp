@@ -47,6 +47,7 @@
 #include "core/pkp_items.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
+#include "core/pkp_tables.h"
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
 
@@ -239,6 +240,15 @@ bool refill_bag(::Ctx* c, int count) {
     return raised;
 }
 
+// The recipe is one the game has: its data table holds a record for it that makes an item (owner, 2026-12-20: the save has room for
+// ids 1..kRecipeMax, but only about two thirds are real recipes; learning the empty ones "in the event it causes future issues on a save"
+// is not done).
+bool real_recipe(::Ctx* c, uint32_t id) {
+    const uint64_t row = tables::row_or_first(c, g_base, layout::kRecipeDataTable, id);
+    const uint64_t rec = row && guest::ok(row + 8, 8) ? guest::rd<uint64_t>(row + 8) : 0;
+    return rec && guest::ok(rec + layout::kRecipeDataItem, 2) && guest::rd<uint16_t>(rec + layout::kRecipeDataItem) != 0;
+}
+
 // Unlock all recipes (owner, 2026-12-20). The records are set directly, not through the game's learner kRecipeLearn (layout.h: its
 // args after id are not documented): save root + kSaveRecipes + id * kRecipeSize, +2 u16 learn order, +4 flags (kRecipeKnown).
 bool unlock_recipes(::Ctx* c, bool on) {
@@ -248,6 +258,10 @@ bool unlock_recipes(::Ctx* c, bool on) {
     static uint8_t rec[kBytes];
     const uint64_t at = save + layout::kSaveRecipes;
     if (!guest::ok(at, kBytes) || !guest::read(at, rec, kBytes)) return false;
+    if (!real_recipe(c, 1)) {   // recipe 1 is real on 3.0.0: no table (not loaded, other layout) means nothing is learned
+        NXLOG_W(kTag, "unlock recipes: refused, the game's recipe table is not readable");
+        return false;
+    }
     uint32_t highest = 0;
     for (uint32_t id = 1; id <= layout::kRecipeMax; ++id) {
         const uint8_t* r = rec + id * layout::kRecipeSize;
@@ -258,16 +272,20 @@ bool unlock_recipes(::Ctx* c, bool on) {
         }
     }
     // Only the two fields of a recipe that changes are written, with guest::wr (the range was checked above); the copy is only read.
-    uint32_t changed = 0, order = highest;
+    uint32_t changed = 0, order = highest, skipped = 0, real = 0;
     for (uint32_t id = 1; id <= layout::kRecipeMax && order < 0xffff; ++id) {
         const uint8_t flags = rec[id * layout::kRecipeSize + layout::kRecipeFlags];
+        const bool is_real = real_recipe(c, id);
+        real += is_real ? 1 : 0;
         if (flags & layout::kRecipeKnown) continue;
+        if (!is_real) { ++skipped; continue; }   // an id the game has no recipe for stays unlearned
         const uint64_t r = at + id * layout::kRecipeSize;
         guest::wr<uint16_t>(r + 2, static_cast<uint16_t>(++order));
         guest::wr<uint8_t>(r + layout::kRecipeFlags, static_cast<uint8_t>(flags | layout::kRecipeKnown));
         ++changed;
     }
-    NXLOG_I(kTag, "unlock recipes: %u newly learned, highest learn order was %u", changed, highest);
+    NXLOG_I(kTag, "unlock recipes: %u newly learned, highest learn order was %u; %u real recipes, %u empty ids left alone", changed, highest,
+            real, skipped);
     if (!changed) return false;
     notices::post("cheats", "All recipes unlocked");
     return true;
