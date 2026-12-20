@@ -44,8 +44,11 @@ sig = (tmp / (u.MANIFEST + ".sig")).read_bytes()
 data = u.verify(u.crypto(), pk, msg, sig, tmp)  # signature, file names, sizes, hashes
 u.require(data["channel"] == "prod", "Not a release-channel manifest")
 u.require(data["version"] == version, "Manifest is for %s, not %s" % (data["version"], version))
-u.require(not data["pc_required"], "This release needs the PC: not offered in-app")
-print("Checked:", version, "sequence", data["sequence"], "runtime build", data["runtime_build_id"])
+# A release that needs the PC is passed on as it is: the settings app shows its
+# "PC needed" message and reason (update_ui.cpp) and installs nothing, so test
+# consoles hear about it like everyone else instead of staying on the old build.
+print("Checked:", version, "sequence", data["sequence"], "runtime build", data["runtime_build_id"],
+      "(needs the PC: consoles show the reason, install nothing)" if data["pc_required"] else "")
 PY
 
 if ! gh release view testing -R "$repo" >/dev/null 2>&1; then
