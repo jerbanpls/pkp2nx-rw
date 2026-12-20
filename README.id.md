@@ -1,0 +1,261 @@
+<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+# PKP2NX (`pkp2nx-rw`)
+
+**Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
+
+> Ini adalah terjemahan bagian [README bahasa Inggris](README.md) yang ditujukan untuk pemain. Jika ada perbedaan, teks bahasa Inggris yang berlaku. Bagian teknis (build, mod, detail teknis, kredit, lisensi) hanya ada di [README bahasa Inggris](README.md).
+
+PKP2NX menjalankan **Pokémon Pokopia** secara native di Switch 1, dari dump
+game milikmu sendiri. Ini adalah fork dari [Ounce2NX](https://github.com/traumzip/Ounce2NX)
+yang dibuat khusus untuk Pokopia (3.0.0 dan 2.0.1a), dan menambahkan Link Play
+di Switch 1 (`ldn_mitm`), Cloud Islands di jaringan lokal yang kamu host
+sendiri, mod, editor save, dan pembaruan langsung dari konsol. Event di dalam
+game juga berjalan: saat ini PKP2NX adalah satu-satunya fork Switch 1 tempat
+event berjalan, dan perjalanan waktu di menu Settings milik game bahkan bisa
+membawamu ke event yang sudah lewat. Kamu harus memiliki game ini dan
+menyediakan dump sendiri; tidak ada data game yang disertakan.
+
+**Rilis terbaru: [PKP1.3](../../releases/latest)** ·
+**Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
+**[Laporkan bug](../../issues)**
+
+Kalau PKP2NX berjalan di tempatmu, **beri bintang pada proyek ini** (tombol
+☆ Star di kanan atas halaman ini). Gratis, dan membantu pemain Pokopia lain
+menemukan PKP2NX.
+
+
+## Situs
+
+| Halaman | Isinya |
+|---|---|
+| [Panduan instalasi](https://pkp2nx.com/install) | Langkah demi langkah, dan daftar unduhan setiap rilis |
+| [Persyaratan](https://pkp2nx.com/requirements) | Apa yang kamu perlukan di konsol dan PC |
+| [Fitur](https://pkp2nx.com/features) | Apa yang ditambahkan PKP2NX, dengan gambar aplikasi pengaturan |
+| [Panduan game Pokopia](https://pkp2nx.com/guide) | Panduan pemain gratis: skill, habitat, crafting, makanan, event |
+| [Bantuan dan FAQ](https://pkp2nx.com/help) | Jawaban untuk pertanyaan dan masalah umum |
+| [Performa](https://pkp2nx.com/performance) | Semua hasil pengukuran, dengan grafik dan pengaturan yang dipakai |
+| [Pengujian](https://pkp2nx.com/testing) | Tes yang bisa diulang di konsolmu, dan cara melaporkannya |
+
+
+<a id="updating-to-pkp13"></a>
+## Memperbarui ke PKP1.3
+
+PKP1.3 membuat save-mu bisa bertambah besar sesuai kebutuhan game, tidak lagi
+berhenti di 64 MiB, yang menjadi penyebab penyimpanan gagal saat save penuh
+([#5](../../issues/5)). Ukuran baru ini adalah bagian dari title yang
+terpasang, jadi **build ulang title sekali dan pasang lagi**. Save-mu tetap
+aman. Tetap buat cadangan dengan **JKSV** dulu.
+
+| Kamu memakai | Lakukan ini |
+|---|---|
+| **Aplikasi desktop 1.2.3 atau lebih baru** (Windows, Linux, Mac) | Buka aplikasi dan terima pembaruannya. Buka **Games → Pokopia**, build **title** (tampil sebagai belum selesai), tekan **Copy the title only**, lalu pasang `/switch/pkp2nx/install/Pokopia.nsp` di Switch dengan installer NSP-mu. |
+| **Aplikasi desktop lebih lama dari 1.2.3** | Unduh aplikasi dari [Releases](../../releases/latest), buka, lalu ikuti langkah yang sama. |
+| **Hanya Switch** (System → Updates) | Switch memberi tahu bahwa pembaruan ini perlu PC: lakukan langkah aplikasi desktop sekali. Pembaruan berikutnya kembali terpasang dari Switch. |
+| **Baris perintah** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` dan `push-game games/pokopia`, lalu pasang title-nya. |
+| **Baru memakai PKP2NX** | Tidak ada langkah tambahan: [Mulai cepat](#quick-start) sudah mem-build title dengan perbaikan ini. |
+
+
+## Yang baru di PKP1.3
+
+- **Save-mu bisa bertambah besar** sesuai kebutuhan game (lihat di atas), dan
+  memori yang dipakai saat memuat dan menyimpan lebih sedikit.
+- **Tab Testing** di **Settings** milik game tetap ada, **mati secara
+  bawaan**: nyalakan **Testing features** untuk melihatnya. Building time
+  skip, Finish crafting now, Auto-stack, Unlock all recipes, Weather, Text
+  speed, Time of day, Faster walking, Complete item list, Learn all moves, Max
+  friendship, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
+  memakainya, dan kirim log-mu (`/switch/pkp2nx/games/pokopia/logs/last.log`)
+  bersama laporan.
+- **Editor save:** roda jurus dan roda reaksi, Dive dan bonus makanan, serta
+  membuka entri katalog satu per satu.
+- Perbaikan: Text speed, Faster walking, dan Longer days sekarang di-build dan
+  dinyalakan dengan benar; deteksi ffmpeg di Mac ([#3](../../issues/3)); salinan
+  lewat FTP tidak lagi berhenti di "File exists".
+
+Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp13).
+
+
+### Yang kamu perlukan
+
+- Switch 1 dengan Atmosphère, patch tanda tangan, dan installer NSP
+- Dump game milikmu sendiri: folder `exefs` dan `romfs`, atau file `.nup`
+- Kunci konsolmu (`prod.keys`)
+- PC dengan Windows x64 (Linux di WSL2 sebagai cadangan), Linux, atau Mac dengan Apple silicon
+- Cara menyalin file ke kartu SD: aplikasi FTP di Switch, USB, atau pembaca
+  kartu
+- ffmpeg, program gratis yang dipakai aplikasi untuk mengecilkan video
+  Pokopia: lihat [panduan video](docs/movies.md) (sekitar 5 menit). Di Windows,
+  PKP1.2.2 dan yang lebih baru sudah membawa ffmpeg sendiri: lewati langkah ini.
+
+
+<a id="quick-start"></a>
+### Mulai cepat
+
+1. Unduh aplikasi desktop dari [Releases](../../releases/latest) atau
+   [panduan instalasi](https://pkp2nx.com/install):
+   `PKP2NX-windows-x86_64.zip` (Windows), `PKP2NX-x86_64.AppImage` (Linux),
+   atau `PKP2NX-macos-arm64.zip` (Mac dengan Apple silicon). Buka aplikasinya
+   (catatan untuk tiap sistem ada di bawah).
+2. Di **Setup**, pilih file kuncimu.
+3. Di **Console**, pilih cara menjangkau kartu SD (FTP, USB, atau folder kartu
+   SD) dan uji koneksinya.
+4. Di **Games**, buka game-mu dan ikuti langkahnya: pilih dump, build title,
+   build paket shader dan paket video, salin semuanya ke konsol. Paket video
+   memerlukan ffmpeg: **[panduan video](docs/movies.md)** menjelaskan cara
+   mendapatkannya (di Windows, PKP1.2.2 dan yang lebih baru sudah membawanya).
+5. Di Switch, pasang `/switch/pkp2nx/install/<Name>.nsp` dengan installer
+   NSP-mu (pada instalasi yang dibuat sebelum PKP1.2,
+   `/switch/ounce2nx/install/` sampai foldernya diganti nama). Lalu jalankan
+   game dari menu HOME.
+
+Pengaturan setiap game ada di aplikasi **PKP2NX** di menu homebrew; mulai
+PKP1.2, aplikasi yang sama juga memasang pembaruan berikutnya
+(**System → Updates**). Baru mengenal custom firmware? Baca dulu
+**[panduan penyiapan untuk pemula](docs/setup-guide.md)** (bahasa Inggris).
+Memindahkan save dari emulator, versi PC, atau konsol lain:
+**[Moving your save](docs/save-transfer.md)**. Menyalin file sendiri:
+[docs/usage.md](docs/usage.md#copying-by-hand).
+
+<details>
+<summary><strong>Catatan Windows</strong></summary>
+
+1. Unduh `PKP2NX-windows-x86_64.zip` dari [Releases](../../releases) dan
+   ekstrak ke path sederhana yang hanya berisi karakter ASCII (misalnya
+   `C:\PKP2NX`, tanpa spasi atau karakter non-ASCII di path).
+2. Jalankan `bin\pkp2nx-gui.exe`. Jika Windows Defender SmartScreen
+   memperingatkan aplikasi tanpa tanda tangan, klik **More info** -> **Run anyway**.
+3. Gunakan **FTP**, **USB (MTP)**, atau **folder kartu SD** di **Console**.
+
+</details>
+
+<details>
+<summary><strong>Windows lewat WSL2 (cadangan)</strong></summary>
+
+Kalau aplikasi Windows bermasalah, jalankan AppImage Linux di WSL2 dengan
+Ubuntu.
+
+- Jendela aplikasi memerlukan driver OpenGL:
+  `sudo apt install libgl1-mesa-dri`
+- Dialog file memerlukan zenity: `sudo apt install zenity`. Tanpa zenity, kamu
+  mengetik path-nya. Path Windows seperti `D:\switch\prod.keys` juga bisa.
+- Encode ulang video memerlukan ffmpeg: `sudo apt install ffmpeg` ([panduan video](docs/movies.md))
+- WSL2 mendapat setengah dari memori PC-mu. Jika build paket shader kehabisan
+  memori, beri WSL2 lebih banyak di pengaturan WSL lalu mulai ulang dengan
+  `wsl --shutdown`.
+- Simpan dump-mu di sistem file Linux, misalnya di folder home. Membaca dari
+  `/mnt/c` lambat.
+- Penyalinan lewat USB sudah diuji di Linux, belum di WSL2.
+
+</details>
+
+<details>
+<summary><strong>Catatan Linux</strong></summary>
+
+Jadikan AppImage bisa dijalankan sekali, lalu jalankan:
+
+```bash
+chmod +x PKP2NX-x86_64.AppImage
+./PKP2NX-x86_64.AppImage
+```
+
+</details>
+
+<details>
+<summary><strong>Catatan macOS (Apple silicon)</strong></summary>
+
+> Memerlukan Mac dengan Apple silicon (arm64) dan macOS 13 atau lebih baru.
+> Unduhan Mac bisa muncul sedikit lebih lambat dari file Windows dan Linux,
+> saat GitHub tidak punya mesin build Mac yang kosong. Belum ada yang
+> melaporkan pemakaian di Mac sungguhan: laporan sangat diterima.
+
+1. Unduh `PKP2NX-macos-arm64.zip` dari [Releases](../../releases) dan ekstrak
+   (`PKP2NX.app` akan ada di `~/Downloads` atau `/Applications`).
+2. Karena aplikasi hanya memakai tanda tangan ad-hoc, hapus karantina macOS
+   sekali lewat Terminal sebelum membukanya pertama kali:
+
+   ```bash
+   xattr -cr ~/Downloads/PKP2NX.app
+   ```
+
+   *(Jika kamu memindahkan `PKP2NX.app` ke `/Applications`, jalankan
+   `xattr -cr /Applications/PKP2NX.app` sebagai gantinya.)*
+3. Buka `PKP2NX.app`. Gunakan **FTP** atau **folder kartu SD** di **Console**
+   (macOS tidak punya driver MTP bawaan untuk penyalinan lewat USB).
+
+</details>
+
+
+## FAQ
+
+**Bagaimana cara memperbarui PKP2NX?**
+Buka aplikasi PKP2NX di menu homebrew, lalu **System → Updates**. Aplikasi ini
+memasang pembaruan bertanda tangan tanpa PC. Jika kamu datang dari PKP1.1,
+pasang dulu PKP1.2 sekali dengan aplikasi desktop. **PKP1.3 adalah
+pengecualian:** perlu aplikasi desktop sekali untuk mem-build ulang title
+([Memperbarui ke PKP1.3](#updating-to-pkp13)).
+
+**Apakah saya perlu melakukan sesuatu untuk PKP1.3?**
+Ya, sekali: build ulang title dengan aplikasi desktop dan pasang lagi, supaya
+save-mu bisa melewati 64 MiB. Save-mu tetap aman. Langkah untuk setiap kasus:
+[Memperbarui ke PKP1.3](#updating-to-pkp13).
+
+**Penyimpanan gagal dengan pesan "not enough free storage space".**
+Itu batas 64 MiB yang dihapus PKP1.3 ([#5](../../issues/5)). Buat cadangan
+dengan JKSV, lalu perbarui dan build ulang title seperti di atas.
+
+**Pembaruan membuat keadaan lebih buruk. Bagaimana cara kembali?**
+**System → Updates → Undo last update** mengembalikan file sebelumnya, selama
+kamu belum menekan **Keep this update**. Jika aplikasi pengaturan sama sekali
+tidak mau terbuka, buka aplikasi terpisah **PKP2NX Rescue** di menu homebrew.
+
+**Game menampilkan layar hitam lalu kembali ke menu HOME.**
+Sejak PKP1.2.1, Switch memberi tahu jika ada file game yang hilang di kartu SD:
+jalankan lagi **Copy to the console** di aplikasi desktop. Jika layarnya hanya
+tetap hitam, konsol belum punya paket shader: build lalu salin.
+
+**Jam game atau sebuah event mulai dengan selisih beberapa jam.**
+Atur baris **Time zone** di tab Time pada menu Mods ke zona waktu konsolmu
+(PKP1.2 dan yang lebih baru).
+
+**Apakah jalan saat di-dock? Di OLED?**
+Keduanya belum diuji. Sudah diuji dalam mode genggam di Switch V1 dan Switch
+Lite.
+
+**Apakah jalan di firmware bawaan?**
+Tidak. Game dipasang sebagai NSP tanpa tanda tangan, yang memerlukan
+Atmosphère dengan patch tanda tangan.
+
+**Kenapa saya perlu kunci konsol saya?**
+Hanya untuk mengemas title (NSP) di PC-mu. Jangan pernah membagikan kuncimu.
+
+**Di mana saya bisa mendapatkan game, kunci, atau dump?**
+Tidak di sini. Gunakan hanya dump dari game yang kamu miliki, di konsol milikmu
+sendiri. Permintaan file game, kunci, atau dump akan ditutup.
+
+Jawaban lain: [Bantuan dan FAQ di situs](https://pkp2nx.com/help) dan
+[docs/faq.md](docs/faq.md) (bahasa Inggris).
+
+
+## Legal
+
+Gunakan hanya dump dari game yang kamu miliki, di konsol milikmu sendiri.
+
+PKP2NX tidak berisi file game, kunci, sertifikat, atau kode Nintendo. Kuncimu
+tetap di PC-mu dan hanya dipakai untuk mengemas title. Apa yang kamu build dari
+dump-mu (title, paket shader, paket video) berisi data game, jadi jangan
+dibagikan.
+
+Dukungan Cloud Islands yang kamu host sendiri hanya untuk bermain di jaringan
+lokal pribadi, di perangkat yang kamu kendalikan; fitur ini tidak terhubung ke
+layanan online resmi Nintendo dan tidak mengakali banned konsol. Tetap blokir
+server Nintendo di emuMMC (`127.0.0.1 *nintendo*`).
+
+Pertanyaan tentang cara mendapatkan game, kunci, atau dump akan ditutup.
+
+PKP2NX adalah proyek independen. Proyek ini tidak berafiliasi dengan, didukung
+oleh, atau disponsori oleh Nintendo, Creatures Inc., GAME FREAK inc., atau The
+Pokémon Company. Nintendo Switch adalah merek dagang Nintendo. Pokémon, Pokopia,
+serta nama game dan perusahaan lain adalah merek dagang pemiliknya masing-masing;
+nama-nama itu dipakai di sini hanya untuk menyebutkan game apa yang didukung
+PKP2NX. Tangkapan layar menampilkan layar pengaturan milik PKP2NX sendiri, yang
+digambar dengan font open source; tidak ada gambar dari game di dalamnya.
