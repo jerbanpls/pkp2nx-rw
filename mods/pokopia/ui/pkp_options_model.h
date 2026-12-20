@@ -150,6 +150,10 @@ TabModel& items_tab();        // pkp_options_items.cpp: a stack of the bag and i
 TabModel& add_items_tab();    // pkp_options_items.cpp: a page of item numbers, the item and how many to add (Testing tab)
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
 TabModel& time_tab();     // pkp_options_time.cpp: time travel (the game clock offset) and the game's events
+// The Testing tab's "Time of day" (owner, 2026-12-20; pkp_options_time.cpp): asks the time travel that puts the game at `hour`:00
+// (pkp_time.h hour_offset), applied like the Time tab's at the next idle pause menu. Refuses at the title and in Link Play. True when a
+// travel was asked or a waiting one changed.
+bool time_of_day(::Ctx* c, int hour);
 // Switch port (time travel): the console's time, read on the runtime's background thread (pkp_mods.cpp calls it about once a second).
 void time_sample();
 // Switch port: the Cheats tab's Item editor row as the screen shows it now (switched on there, even before the screen commits).

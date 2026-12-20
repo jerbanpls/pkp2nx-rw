@@ -9,6 +9,13 @@ name are not part of PKP2NX.
 
 ## Unreleased
 
+### Added
+
+- **Time of day** (Testing tab): pick an hour (Game's own, then every hour from 6:00) and the game's clock moves on to
+  it when you leave Settings and stay on the pause menu (the game saves and reloads, as with the Time tab's travel); if
+  that hour has passed today, it is the next day's. The Time tab shows the result, and its Back to real time undoes it.
+  Single player only.
+
 ### Changed
 
 - **Building time skip** (Testing tab, issue #4) now skips the build time of every building whose construction has

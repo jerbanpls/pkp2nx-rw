@@ -1,7 +1,8 @@
 // The in-game Time tab (issue #1 and the owner's 2026-12-18 review): events first, Back to real time on top, a Game clock line, a
 // custom date and the time zone at the bottom. Drives the real tab (pkp_options_time.cpp), pkp_time.cpp and mods.ini (pkp_settings.cpp)
 // on the host with a fake console clock, row by row as the player sees them. Build with -std=c++20 -Iinclude -Imods/pokopia and those
-// three sources; run with a new empty directory. Prints "time tab passed".
+// three sources; run with a new empty directory. Also the Testing tab's Time of day (options_detail::time_of_day) on a faked game memory. Prints "time tab passed".
+#include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
 #include "nxrt/ctx.h"
 #include "nxrt/host.h"
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 static int64_t g_console, g_offset;
 static int g_reloads;
@@ -20,12 +22,14 @@ static int64_t fake_offset() { return g_offset; }
 static void fake_set_offset(int64_t s) { g_offset = s; }
 static int64_t fake_console() { return g_console; }
 static void fake_log(const char*, ...) {}
+static bool fake_readable(uint64_t a, uint64_t) { return a != 0; }   // the test hands the mods only pointers it made
 static O2nModHost make_host() {
     O2nModHost h{};
     h.log = fake_log;
     h.clock_offset = fake_offset;
     h.set_clock_offset = fake_set_offset;
     h.console_time = fake_console;
+    h.readable = fake_readable;
     return h;
 }
 static O2nModHost g_fake = make_host();
@@ -33,7 +37,8 @@ static O2nModHost g_fake = make_host();
 namespace nxrt {
 const O2nModHost* g_host = &g_fake;
 }
-extern "C" void pkp_native_call(Ctx* c, uint64_t, uint64_t) { c->x[0] = 0; }   // the Link Play check: not in Link Play
+static uint64_t g_online;   // the Link Play check's answer (0: not in Link Play)
+extern "C" void pkp_native_call(Ctx* c, uint64_t, uint64_t) { c->x[0] = g_online; }
 // The pause menu: a travel waits there (save_now::travel); pause_menu() is the next idle pause menu, where it saves and reloads.
 static bool g_wait;
 static int64_t g_wait_target;
@@ -258,5 +263,67 @@ int main(int argc, char** argv) {
         if (mine != builtin) std::fprintf(stderr, "profile:\n%sbuilt-in:\n%s", mine.c_str(), builtin.c_str());
         assert(!mine.empty() && mine == builtin);
     }
+
+    // The Testing tab's "Time of day" (owner, 2026-12-20, PKP1.3-pre2): the same clock offset, set so the game's time of day is the hour.
+    // Pure part first (pkp_time.cpp hour_offset): forward to the next such hour, the next day once passed; within a minute: no change;
+    // with a travel waiting, its day kept.
+    assert(hour_offset(0, false, 0, 10 * 3600.0, 15) == 5 * 3600);
+    assert(hour_offset(0, false, 0, 20 * 3600.0, 6) == 10 * 3600);                // 20:00 -> 06:00 the next day, never back
+    assert(hour_offset(500, false, 0, 9 * 3600.0 + 30, 9) == 500);                // 09:00:30 is 9:00 already
+    assert(hour_offset(500, false, 0, 9 * 3600.0 - 30, 9) == 500);
+    assert(hour_offset(0, false, 0, 9 * 3600.0 + 120, 9) == 86400 - 120);         // two minutes past: the next day's
+    assert(hour_offset(100, true, 100 + 8 * 86400 + 3 * 3600, 10 * 3600.0, 9) == 100 + 8 * 86400 - 1 * 3600);   // 13:00 there -> 09:00 same day
+    assert(hour_offset(7, false, 0, -1.0, 9) == 7 && hour_offset(7, false, 0, 86400.0, 9) == 7 && hour_offset(7, true, 9, 0.0, 24) == 9);
+    // The game's memory, faked: main's image (the globals the mods read), the game manager and the stage data's seconds of the day.
+    // The fake game keeps UTC, so its seconds of the day are (console + offset) mod one day.
+    std::vector<uint8_t> image(0x3800000);
+    const uint64_t base = reinterpret_cast<uint64_t>(image.data());
+    alignas(8) uint8_t mgr[0x100] = {};
+    float daytime = 0;
+    const uint64_t root = reinterpret_cast<uint64_t>(&daytime) - layout::kDaytime;
+    const uint64_t root_cell = root;
+    options_detail::time_tab_base(base);
+    auto game_clock = [&] { daytime = static_cast<float>(((g_console + g_offset) % 86400 + 86400) % 86400); };
+    g_offset = 0;
+    g_wait = false;
+    game_clock();
+    assert(!options_detail::time_of_day(&ctx, 6) && !g_wait);                     // at the title: no game manager, nothing asked
+    {
+        const uint64_t m = reinterpret_cast<uint64_t>(mgr), cell = reinterpret_cast<uint64_t>(&root_cell);
+        std::memcpy(image.data() + layout::kGameState, &m, 8);
+        std::memcpy(image.data() + layout::kCharaStatusRoot, &cell, 8);
+    }
+    assert(!options_detail::time_of_day(&ctx, 6) && !g_wait);                     // a game manager with no permissions: still the title
+    mgr[0xac] = 1;
+    g_online = 1;
+    assert(!options_detail::time_of_day(&ctx, 6) && !g_wait);                     // Link Play: refused
+    g_online = 0;
+    assert(options_detail::time_of_day(&ctx, 6) && g_wait && g_offset == 0);      // 03:00 UTC -> 06:00 the same day, waits for the pause menu
+    assert(g_wait_target == 3 * 3600);
+    tab.open(nullptr);                                                            // the Time tab shows the waiting travel (time zone 5.5)
+    assert(value("Game clock") == "Waiting: 18 Dec 2026, 11:30" && !tab.changed());
+    close_settings();                                                             // the Time tab commits first and keeps it; the pause menu
+    assert(g_offset == 3 * 3600 && g_reloads == 7);
+    game_clock();
+    assert(!options_detail::time_of_day(&ctx, 6) && !g_wait);                     // already 6:00
+    assert(options_detail::time_of_day(&ctx, 0) && g_wait_target == posix_of(2026, 12, 19, 0, 0) - g_console);   // 06:00 -> 0:00 next day
+    tab.open(nullptr);
+    assert(value("Game clock") == "Waiting: 19 Dec 2026, 05:30");
+    assert(options_detail::time_of_day(&ctx, 6) && g_wait_target == posix_of(2026, 12, 19, 6, 0) - g_console);   // a waiting one: its day
+    tab.revert();
+    // A date picked in the Time tab in the same visit: the Time tab commits first, then Time of day sets the hour on that day.
+    g_wait = false;
+    tab.open(nullptr);
+    press("Delibird's Gift Swap Part 2");                                         // 26 Dec 12:00 at UTC+5:30 = 06:30 UTC
+    tab.commit(&ctx);
+    assert(options_detail::time_of_day(&ctx, 21) && g_wait_target == posix_of(2026, 12, 26, 21, 0) - g_console);
+    tab.accept();
+    pause_menu();
+    assert(g_offset == posix_of(2026, 12, 26, 21, 0) - g_console);
+    tab.open(nullptr);
+    assert(value("Game clock") == "27 Dec 2026, 02:30" && value("Back to real time") == "Travelled");   // 21:00 UTC at UTC+5:30
+    // The game's time unreadable (no stage data): nothing asked.
+    std::memset(image.data() + layout::kCharaStatusRoot, 0, 8);
+    assert(!options_detail::time_of_day(&ctx, 9) && !g_wait);
     std::puts("time tab passed");
 }

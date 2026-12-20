@@ -205,4 +205,15 @@ void event_dates(const TimeEvent& e, int today, char* out, size_t n) {
     day_text(o, end, e.end, true);
 }
 
+int64_t hour_offset(int64_t actual, bool waiting, int64_t wait, double daytime, int hour) {
+    const int64_t old = waiting ? wait : actual;
+    if (hour < 0 || hour > 23 || !(daytime >= 0.0 && daytime < 86400.0)) return old;
+    int64_t local = (static_cast<int64_t>(daytime) + old - actual) % 86400;   // the time of day on the old offset
+    if (local < 0) local += 86400;
+    int64_t delta = int64_t{hour} * 3600 - local;
+    if (!waiting && delta <= -kHourSlack) delta += 86400;   // that hour has passed today: the next day's
+    if (delta > -kHourSlack && delta < kHourSlack) return old;
+    return old + delta;
+}
+
 }  // namespace nxrt::games::pkp

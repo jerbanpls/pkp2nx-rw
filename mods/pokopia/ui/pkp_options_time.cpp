@@ -29,6 +29,7 @@
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "nxrt/host.h"
+#include "nxrt/notices.h"
 #include "ui/pkp_save_now.h"
 #include "ui/pkp_time.h"
 
@@ -419,6 +420,50 @@ constinit TimeTab g_time;
 }  // namespace
 
 TabModel& time_tab() { return g_time; }
+
+// The Testing tab's "Time of day" (owner, 2026-12-20). It moves the same clock offset as this tab (no game memory is written): the
+// travel waits for the pause menu like any other, and the Time tab shows it afterwards ("Waiting: ..." / the travelled clock; Back to
+// real time undoes it). The Testing tab commits after this one, so a date picked here in the same visit keeps its day and takes the
+// hour. The game's own seconds of the day (**(main + kCharaStatusRoot) + kDaytime, read by 0x451cc) give the hour in the game's time
+// zone, which the mods cannot read; the Time tab's zone row is not used.
+bool time_of_day(::Ctx* c, int hour) {
+    const uint64_t base = g_time.base_;
+    if (!base || !c || hour < 0 || hour > 23) return false;
+    // As the cheats (pkp_cheats.cpp offline_now): a world is loaded (the game manager's permission mask is nonzero) and no Link Play.
+    constexpr uint64_t kGameMgrPermissions = V300(0xacull, 0x8cull);
+    const uint64_t mgr = guest::deref(base + layout::kGameState);
+    uint32_t permissions = 0;
+    if (!mgr || !guest::read(mgr + kGameMgrPermissions, permissions) || !permissions || (guest::call(c, base + layout::kIsOnline, 0) & 1)) {
+        notices::post("cheats", "single-player only");
+        TT_LOG("time travel: time of day %d:00 refused, no world or a Link Play session is open", hour);
+        return false;
+    }
+    const uint64_t root = guest::deref(guest::deref(base + layout::kCharaStatusRoot));
+    float daytime = -1.0f;
+    if (!root || !guest::read(root + layout::kDaytime, daytime) || !(daytime >= 0.0f && daytime < 86400.0f)) {
+        TT_LOG("time travel: time of day %d:00: the game's time of day cannot be read, nothing changed", hour);
+        return false;
+    }
+    const int64_t actual = nxrt::clock::offset();
+    int64_t wait = 0;
+    const bool waiting = save_now::travel_waiting(&wait);
+    const int64_t old = waiting ? wait : actual;
+    const int64_t target = hour_offset(actual, waiting, wait, daytime, hour);
+    if (target == old) {
+        TT_LOG("time travel: time of day %d:00: already that hour (game time %d s of the day), nothing changed", hour, static_cast<int>(daytime));
+        return false;
+    }
+    const int64_t back = target > actual ? target - actual : actual - target;
+    if (back < kMinShift) {   // back to the clock in force: only a waiting travel to drop
+        save_now::cancel_travel();
+        TT_LOG("time travel: time of day %d:00 is the clock in force: the waiting travel is dropped", hour);
+        return true;
+    }
+    save_now::travel(target);
+    TT_LOG("time travel: time of day %d:00 (game time %d s of the day, offset %lld s): offset %lld s asked for, waits for the pause menu", hour,
+           static_cast<int>(daytime), static_cast<long long>(old), static_cast<long long>(target));
+    return true;
+}
 void time_tab_base(uint64_t base) { g_time.base_ = base; }
 
 // The runtime's background thread (pkp_mods.cpp): newlib is fine there.

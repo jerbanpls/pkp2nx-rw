@@ -19,6 +19,9 @@
 // Testing (owner, 2026-12-20, kTestingDefs, the same model class): new mods and cheats sit in a tab of their own, behind its own switch
 // (Key::Testing), "at least until we prove they are bug free with reports / lack thereof"; they move to Mods or Cheats after that.
 // Its cheats (Unlock all recipes, Weather) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
+// Time of day (owner, 2026-12-20, PKP1.3-pre2): a slider, Game's own then every hour from 6:00 round to 5:00. On commit it asks the
+// Time tab's travel to that hour (time_of_day, pkp_options_time.cpp) and goes back to Game's own, like Add coins: the clock runs on
+// from there, the Time tab shows the travel and its Back to real time undoes it.
 #include "ui/pkp_options_model.h"
 
 #include <cstring>
@@ -35,7 +38,7 @@ using settings::Key;
 
 // Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
-enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather };
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, Hour };
 
 struct Def {
     const char* label;
@@ -74,6 +77,8 @@ bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
 constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weather ids 1..4 (the ids the earlier test bridge documents)
                                               // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
+constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the owner's list starts in the morning)
+int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
 
 constexpr Def kDefs[] = {
     {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
@@ -120,6 +125,8 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now learns every recipe the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Weather", Kind::Weather, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Pick a weather (3 is rain; 1, 2 and 4 looked clear so far). Set when you leave Settings, held until Game's own."},
+    {"Time of day", Kind::Hour, Key::Count, Key::Testing, nullptr,
+     "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -147,7 +154,8 @@ int position_of(const Def& d, double v) {
         case Kind::Coins:
         case Kind::Gated:
         case Kind::Water:
-        case Kind::Weather: break;
+        case Kind::Weather:
+        case Kind::Hour: break;
     }
     return 0;
 }
@@ -180,6 +188,7 @@ public:
             case Kind::Gated: return Shape{0, 0, 1 + sub_hi(d) - d.first, Use::Value};
             case Kind::Water: return Shape{0, 0, kWaterHi, Use::Value};
             case Kind::Weather: return Shape{0, 0, kWeatherHi, Use::Value};
+            case Kind::Hour: return Shape{0, 0, kHourHi, Use::Value};
         }
         return Shape{};
     }
@@ -233,6 +242,12 @@ public:
                 put_str(e, out + n, ")");
                 return out;
             }
+            case Kind::Hour: {   // "6:00"
+                if (pos <= 0 || pos > kHourHi) return "Game's own";
+                char* e = put_int(out, n, hour_of(pos));
+                put_str(e, out + n, ":00");
+                return out;
+            }
             case Kind::Coins: {
                 const int p = pos < 0 ? 0 : pos >= kCoinCount ? kCoinCount - 1 : pos;
                 if (p == 0) return "None";
@@ -248,7 +263,7 @@ public:
         if (slot_def_[i] < 0) return 0;
         const Def& d = defs_[slot_def_[i]];
         if (d.kind == Kind::Gated) return gated_pos(d, srow(d).def != 0.0, settings::row(d.sub).def);
-        return d.kind == Kind::Action || d.kind == Kind::Coins || d.kind == Kind::Water || d.kind == Kind::Weather ? 0 : position_of(d, srow(d).def);
+        return d.kind == Kind::Action || d.kind == Kind::Coins || d.kind == Kind::Water || d.kind == Kind::Weather || d.kind == Kind::Hour ? 0 : position_of(d, srow(d).def);
     }
 
     void open(::Ctx*) override {
@@ -280,6 +295,13 @@ public:
             }
             if (defs_[d].kind == Kind::Weather) {   // only while its switch (Testing) is on as the screen shows it
                 if (shown_now(d)) cheats::set_weather(c, vals_[d], true);
+                continue;
+            }
+            if (defs_[d].kind == Kind::Hour) {   // only while Testing is on as the screen shows it; asked once, then Game's own again
+                if (shown_now(d) && vals_[d] > 0 && vals_[d] <= kHourHi) time_of_day(c, hour_of(vals_[d]));
+                vals_[d] = 0;
+                for (int i = 0; i < n_; ++i)
+                    if (slot_def_[i] == d) cur[i] = 0;
                 continue;
             }
             apply(defs_[d], vals_[d]);
@@ -362,7 +384,7 @@ private:
             const int p = cheats::weather_choice();
             return p < 0 ? 0 : p > kWeatherHi ? kWeatherHi : p;
         }
-        return def.kind == Kind::Action || def.kind == Kind::Coins ? 0 : position_of(def, settings::get_double(def.key));
+        return def.kind == Kind::Action || def.kind == Kind::Coins || def.kind == Kind::Hour ? 0 : position_of(def, settings::get_double(def.key));
     }
     static void apply(const Def& d, int pos) {
         switch (d.kind) {
@@ -376,7 +398,8 @@ private:
             case Kind::Action:
             case Kind::Coins:
             case Kind::Water:
-            case Kind::Weather: break;
+            case Kind::Weather:
+            case Kind::Hour: break;
         }
     }
     // The rows shown now, in def order, split into pages; the slots of the current page, loaded from vals_.
