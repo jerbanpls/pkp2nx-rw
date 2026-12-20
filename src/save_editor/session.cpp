@@ -272,6 +272,7 @@ void EditSession::load()
     checks_ = check_layout(*common_, facts_);
     pending_.clear();
     first_.clear();
+    unlocks_.clear();
 }
 
 std::vector<EditSession::Group> EditSession::groups() const
@@ -383,7 +384,104 @@ void EditSession::unlock_all(CatalogueType t)
     }
     std::string before = catalogue_text(t);
     common_->unlock_all(t);
+    unlocks_.push_back({ t, 0 });
     note(std::string("catalogue ") + catalogue_name(t), catalogue_name(t), before, catalogue_text(t));
+}
+
+std::vector<int> EditSession::catalogue_entries(CatalogueType t) const
+{
+    std::vector<int> out;
+    if (!common_->has_catalogue() || !names_.loaded()) {
+        return out;
+    }
+    int top = t == CatalogueType::Pokedex    ? kPokedexCount
+              : t == CatalogueType::Habitats ? kHabitatCount
+              : t == CatalogueType::Crafting ? kRecipeCount
+                                             : int(kObtainedCount);
+    for (int i = 1; i < top; i++) {
+        if (common_->catalogue_public(t, i)) {
+            out.push_back(i);
+        }
+    }
+    return out;
+}
+
+std::string EditSession::entry_name(CatalogueType t, int id) const
+{
+    switch (t) {
+    case CatalogueType::Pokedex:
+        return names_.dex(id);
+    case CatalogueType::Habitats:
+        return names_.habitat(id);
+    case CatalogueType::Crafting:
+        return names_.item(facts_.recipe_item(id));
+    case CatalogueType::Cooking:
+        return names_.item(id);
+    }
+    return "";
+}
+
+std::string EditSession::entry_state(CatalogueType t, int id) const
+{
+    int s = common_->catalogue_state(t, id);
+    switch (t) {
+    case CatalogueType::Pokedex:
+        return s == 2 ? "registered" : s == 1 ? "seen" : "not yet";
+    case CatalogueType::Habitats:
+        return s == 2 ? "complete" : s == 1 ? "found" : "not yet";
+    case CatalogueType::Crafting:
+        return s == 2 ? "learned" : "not yet";
+    case CatalogueType::Cooking:
+        return s == 2 ? "cooked" : "not yet";
+    }
+    return "";
+}
+
+bool EditSession::can_unlock_entry(CatalogueType t, int id, bool partial) const
+{
+    if (!available(t == CatalogueType::Cooking ? "Cooking" : "Catalogue") || !names_.loaded() ||
+        !common_->catalogue_public(t, id)) {
+        return false;
+    }
+    return common_->can_unlock(t, id, partial);
+}
+
+void EditSession::unlock_entry(CatalogueType t, int id, bool partial)
+{
+    need_group(t == CatalogueType::Cooking ? "Cooking" : "Catalogue");
+    if (!names_.loaded()) {
+        throw SaveError("The catalogue needs the names from your game files.");
+    }
+    if (!common_->catalogue_public(t, id)) {
+        throw SaveError("Choose an entry from the list.");
+    }
+    if (!common_->can_unlock(t, id, partial)) {
+        throw SaveError("That entry is already at this step.");
+    }
+    std::string before = entry_state(t, id);
+    common_->unlock(t, id, partial);
+    unlocks_.push_back({ t, id });
+    note(std::string("catalogue ") + catalogue_name(t) + " " + std::to_string(id),
+         std::string(catalogue_name(t)) + " " + entry_name(t, id), before, entry_state(t, id));
+}
+
+void EditSession::undo_unlock()
+{
+    if (unlocks_.empty() || !common_->can_undo()) {
+        throw SaveError("Nothing to take back.");
+    }
+    UnlockStep u = unlocks_.back();
+    std::string name = u.id ? "" : catalogue_name(u.type);
+    std::string after = u.id ? entry_state(u.type, u.id) : catalogue_text(u.type);
+    common_->undo();
+    unlocks_.pop_back();
+    std::string now = u.id ? entry_state(u.type, u.id) : catalogue_text(u.type);
+    if (u.id) {
+        note(std::string("catalogue ") + catalogue_name(u.type) + " " + std::to_string(u.id),
+             std::string(catalogue_name(u.type)) + " " + entry_name(u.type, u.id), after, now);
+    } else {
+        note(std::string("catalogue ") + name, name, after, now);
+    }
 }
 
 void EditSession::note(const std::string& key, const std::string& label, const std::string& before,
@@ -444,9 +542,120 @@ void EditSession::learn_skill(int skill)
 {
     need_group("Abilities");
     std::string before = common_->skill_learned(skill) ? "learned" : "not learned";
+    std::string wb = wheel_text(false), rb = wheel_text(true);
     common_->learn_skill(skill);
     note("skill " + std::to_string(skill), "Move " + names_.skill(skill), before,
          common_->skill_learned(skill) ? "learned" : "not learned");
+    note_wheels(wb, rb);
+}
+
+std::string EditSession::wheel_name(bool reactions, int id) const
+{
+    if (id == 0) {
+        return "empty";
+    }
+    return reactions ? names_.reaction(id) : names_.skill(id);
+}
+
+std::string EditSession::wheel_text(bool reactions) const
+{
+    std::string out;
+    int n = reactions ? kReactionWheelSlots : kSkillWheelSlots;
+    for (int i = 0; i < n; i++) {
+        int id = reactions ? common_->reaction_slot(i) : common_->skill_slot(i);
+        if (id != 0) {
+            out += (out.empty() ? "" : ", ") + wheel_name(reactions, id);
+        }
+    }
+    return out.empty() ? "empty" : out;
+}
+
+void EditSession::note_wheels(const std::string& skills_before, const std::string& reactions_before)
+{
+    note("skill wheel", "Move wheel", skills_before, wheel_text(false));
+    note("reaction wheel", "Reaction wheel", reactions_before, wheel_text(true));
+}
+
+uint8_t EditSession::skill_wheel(int slot) const
+{
+    return common_->skill_slot(slot);
+}
+
+uint8_t EditSession::reaction_wheel(int slot) const
+{
+    return common_->reaction_slot(slot);
+}
+
+void EditSession::set_skill_wheel(int slot, int skill)
+{
+    need_group("Abilities");
+    if (skill < 0 || skill > 255) {
+        throw SaveError("Choose a move or leave the slot empty.");
+    }
+    std::string wb = wheel_text(false), rb = wheel_text(true);
+    common_->set_skill_slot(slot, uint8_t(skill));
+    note_wheels(wb, rb);
+}
+
+void EditSession::set_reaction_wheel(int slot, int reaction)
+{
+    need_group("Abilities");
+    if (reaction < 0 || reaction > 255) {
+        throw SaveError("Choose a reaction or leave the slot empty.");
+    }
+    std::string wb = wheel_text(false), rb = wheel_text(true);
+    common_->set_reaction_slot(slot, uint8_t(reaction));
+    note_wheels(wb, rb);
+}
+
+bool EditSession::dive_unlocked() const
+{
+    return common_->dive_unlocked();
+}
+
+bool EditSession::liquid_absorption_unlocked() const
+{
+    return common_->liquid_absorption_unlocked();
+}
+
+bool EditSession::food_boost_unlocked(int skill) const
+{
+    return common_->food_boost_unlocked(skill);
+}
+
+bool EditSession::can_unlock_food_boost(int skill) const
+{
+    return common_->can_unlock_food_boost(skill);
+}
+
+static const char* on_off(bool b)
+{
+    return b ? "unlocked" : "locked";
+}
+
+void EditSession::unlock_dive()
+{
+    need_group("Abilities");
+    bool before = common_->dive_unlocked();
+    common_->unlock_dive();
+    note("dive", "Dive", on_off(before), on_off(common_->dive_unlocked()));
+}
+
+void EditSession::unlock_liquid_absorption()
+{
+    need_group("Abilities");
+    bool before = common_->liquid_absorption_unlocked();
+    common_->unlock_liquid_absorption();
+    note("liquid absorption", "Liquid absorption", on_off(before), on_off(common_->liquid_absorption_unlocked()));
+}
+
+void EditSession::unlock_food_boost(int skill)
+{
+    need_group("Abilities");
+    bool before = common_->has_food_boost(skill) && common_->food_boost_unlocked(skill);
+    common_->unlock_food_boost(skill);
+    note("food boost " + std::to_string(skill), "Food boost (" + names_.skill(skill) + ")", on_off(before),
+         on_off(common_->food_boost_unlocked(skill)));
 }
 
 std::string EditSession::reactions_text() const
@@ -465,12 +674,14 @@ void EditSession::learn_all_reactions()
 {
     need_group("Abilities");
     std::string before = reactions_text();
+    std::string wb = wheel_text(false), rb = wheel_text(true);
     for (int i = 1; i < common_->layout().reactions; i++) {
         if (common_->reaction_public(i) && !common_->reaction_learned(i)) {
             common_->learn_reaction(i);
         }
     }
     note("reactions", "Reactions", before, reactions_text());
+    note_wheels(wb, rb);
 }
 
 std::vector<int> EditSession::villagers() const

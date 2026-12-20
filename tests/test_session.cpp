@@ -361,11 +361,67 @@ int main(int argc, char** argv)
         auto c = EditSession::open(src, rn);
         c->learn_skill(1);
         c->learn_all_reactions();
-        CHECK(c->pending().size() == 2);
-        if (c->pending().size() == 2) {
+        CHECK(c->pending().size() == 4); // move, move wheel, reactions, reaction wheel
+        if (c->pending().size() == 4) {
             CHECK(c->pending()[0].what.find("not learned -> learned") != std::string::npos);
-            CHECK(c->pending()[1].what == "Reactions: 0 of 5 learned -> 5 of 5 learned");
+            CHECK(c->pending()[2].what == "Reactions: 0 of 5 learned -> 5 of 5 learned");
         }
+        // Wheels: swap, empty, refusals; moving back leaves no line.
+        auto w = EditSession::open(src, rn);
+        w->learn_skill(1);
+        w->learn_skill(2);
+        w->learn_skill(3);
+        CHECK(w->skill_wheel(0) == 1 && w->skill_wheel(1) == 2 && w->skill_wheel(2) == 3);
+        size_t base = w->pending().size();
+        w->set_skill_wheel(0, 2); // 2 is on slot 1: they swap
+        CHECK(w->skill_wheel(0) == 2 && w->skill_wheel(1) == 1);
+        w->set_skill_wheel(0, 1);
+        CHECK(w->skill_wheel(0) == 1 && w->skill_wheel(1) == 2);
+        w->set_skill_wheel(3, 0);
+        CHECK(w->pending().size() == base);
+        CHECK(throws([&] { w->set_skill_wheel(3, 6); }));  // not learned
+        CHECK(throws([&] { w->set_skill_wheel(3, 10); })); // not a wheel move
+        CHECK(throws([&] { w->set_skill_wheel(8, 1); }));  // no such slot
+        w->set_skill_wheel(2, 0);
+        CHECK(w->skill_wheel(2) == 0 && w->wheel_name(false, 0) == "empty");
+        // Reaction wheel
+        w->learn_all_reactions();
+        CHECK(w->reaction_wheel(0) == 1 && w->reaction_wheel(4) == 5);
+        w->set_reaction_wheel(0, 5);
+        CHECK(w->reaction_wheel(0) == 5 && w->reaction_wheel(4) == 1);
+        CHECK(throws([&] { w->set_reaction_wheel(1, 99); }) && throws([&] { w->set_reaction_wheel(24, 1); }));
+        // Dive, Liquid absorption, food boost: refused until the move is learned
+        CHECK(throws([&] { w->unlock_dive(); }) && !w->dive_unlocked());
+        CHECK(!w->can_unlock_food_boost(10) && throws([&] { w->unlock_food_boost(10); }));
+        CHECK(throws([&] { w->unlock_food_boost(2); })); // no boost for this move
+        w->unlock_liquid_absorption();
+        CHECK(w->liquid_absorption_unlocked());
+        w->learn_skill(10);
+        w->unlock_dive();
+        CHECK(w->dive_unlocked() && w->can_unlock_food_boost(10));
+        w->unlock_food_boost(10);
+        w->unlock_food_boost(1);
+        CHECK(w->food_boost_unlocked(10) && w->food_boost_unlocked(1));
+        bool dive_line = false, liquid_line = false, boost_lines = false;
+        for (const auto& pc : w->pending()) {
+            dive_line |= pc.what == "Dive: locked -> unlocked";
+            liquid_line |= pc.what == "Liquid absorption: locked -> unlocked";
+            boost_lines |= pc.what.find("Food boost (") == 0;
+        }
+        CHECK(dive_line && liquid_line && boost_lines);
+        // Learned wheel on a save written and read back
+        std::string wp = jk + "/wheel.zip";
+        write_zip(wp, { { "G00/CMNDAT.BIN", make_file(full->version, raw) } });
+        auto w2 = EditSession::open(wp, rn);
+        w2->learn_skill(1);
+        w2->learn_skill(3);
+        w2->unlock_liquid_absorption();
+        w2->set_skill_wheel(0, 3);
+        std::string saved = w2->save_copy();
+        auto w3 = EditSession::open(saved, rn);
+        CHECK(w3->skill_wheel(0) == 3 && w3->skill_wheel(1) == 1 && w3->liquid_absorption_unlocked());
+        unlink(saved.c_str());
+        unlink(wp.c_str());
     }
     // Catalogue: counts, unlock all as one pending line; a dex entry on an unknown id turns it off.
     {
@@ -383,6 +439,30 @@ int main(int argc, char** argv)
         c->unlock_all(CatalogueType::Pokedex);
         CHECK(c->catalogue(CatalogueType::Pokedex).full == 3);
         CHECK(c->pending().size() == 1 && c->pending()[0].what == "Pokedex: 0 registered, 0 seen of 3 -> 3 registered, 0 seen of 3");
+        // One entry at a time, with names; partial; undo one step.
+        auto e = EditSession::open(src, cn);
+        auto ids = e->catalogue_entries(CatalogueType::Pokedex);
+        CHECK(ids == (std::vector<int>{ 1, 2, 3 }));
+        CHECK(e->entry_name(CatalogueType::Pokedex, 2) == "Mon" && e->entry_state(CatalogueType::Pokedex, 2) == "not yet");
+        CHECK(e->can_unlock_entry(CatalogueType::Pokedex, 2, true));
+        e->unlock_entry(CatalogueType::Pokedex, 2, true);
+        CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen");
+        e->unlock_entry(CatalogueType::Pokedex, 2);
+        e->unlock_entry(CatalogueType::Pokedex, 3);
+        CHECK(e->catalogue(CatalogueType::Pokedex).full == 2);
+        CHECK(e->pending().size() == 2);
+        CHECK(!e->can_unlock_entry(CatalogueType::Pokedex, 2) && throws([&] { e->unlock_entry(CatalogueType::Pokedex, 2); }));
+        CHECK(throws([&] { e->unlock_entry(CatalogueType::Pokedex, 500); }));
+        CHECK(!e->can_unlock_entry(CatalogueType::Habitats, 1)); // no names for habitats
+        e->undo_unlock();
+        CHECK(e->entry_state(CatalogueType::Pokedex, 3) == "not yet" && e->pending().size() == 1);
+        e->undo_unlock();
+        CHECK(e->entry_state(CatalogueType::Pokedex, 2) == "seen" && e->can_undo_unlock());
+        e->undo_unlock();
+        CHECK(e->pending().empty() && !e->can_undo_unlock() && throws([&] { e->undo_unlock(); }));
+        e->unlock_all(CatalogueType::Pokedex);
+        e->undo_unlock();
+        CHECK(e->pending().empty() && e->catalogue(CatalogueType::Pokedex).full == 0);
         Bytes r = raw;
         r[full->pokedex + 9] = 3; // id 9 is not in the game's list
         std::string p = jk + "/odd-dex.zip";
