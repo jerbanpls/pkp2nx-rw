@@ -50,6 +50,7 @@
 #include "core/pkp_tables.h"
 #include "nxrt/log.h"
 #include "nxrt/notices.h"
+#include "ui/pkp_item_edit.h"
 
 namespace nxrt::games::pkp {
 namespace {
@@ -288,6 +289,66 @@ bool unlock_recipes(::Ctx* c, bool on) {
             real, skipped);
     if (!changed) return false;
     notices::post("cheats", "All recipes unlocked");
+    return true;
+}
+
+// Complete item list (owner, 2026-12-20, PKP1.3-pre2). The history byte of an item (save root + kItemHistory + id), as the game's
+// marker kItemHistoryMark (main 3.0.0 0x313bb0) sets it, read from its code:
+//   bit 0 obtained: set on every call. The item list and the other readers test it with bit 4 (`& 0x11`, e.g. 0x4ef104, 0x314ca8).
+//   bit 6 set as well when the player is on their own island and not a Link Play visitor (kIsVisitor clear); read alone by 0x316198,
+//         0x6c6c18, 0x68b47c (what for is not known).
+//   bit 1 set only on the first obtain (bits 0 and 4 both clear before), with kHistoryReport(3, id): a "collect" play report sent in
+//         batches of 10 (0x127cc80 -> 0x127b3c0).
+//   bit 2 is not the marker's: 0x113aa60 sets it and the list's readers (0x113b374, 0xf4f0c0) treat it clear as "new", so the items
+//         marked here show as new until looked at, as after a real pickup.
+// On Cloud Island the marker sets bit 0 only, plus a bit in another table (R+0x1013a6e) that the list reads there instead; this row
+// refuses there. The marker is not called: 3,900 calls would send about 390 play reports, and its show_notice / w3 work (a notice
+// queue entry per item, the acquire follow-ups) is not wanted. The bytes are written directly, with the same bits it sets on your
+// island: | 0x41, and | 0x02 when bits 0 and 4 were clear. The save editor gives a newly added item 0x43 too (save_fields.cpp).
+// kItemAcquireRecipes (0x314a00), which the game calls after the marker on a pickup, is not called: this row only fills the list;
+// Unlock all recipes is its own row.
+namespace {
+uint64_t ticks() {   // cntpct_el0 (19.2 MHz), as libnx armGetSystemTick (pkp_http.cpp: EL0 reads of cntvct_el0 trap)
+    uint64_t t;
+    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
+    return t;
+}
+}  // namespace
+
+bool complete_items(::Ctx* c, bool on) {
+    const uint64_t save = save_if_allowed(c, "complete item list", testing(on));
+    if (!save) return false;
+    if (guest::call(c, g_base + layout::kCloudIsland, 0) & 1) {
+        notices::post("cheats", "not on Cloud Island");
+        NXLOG_I(kTag, "complete item list: refused on Cloud Island (its item list reads another table)");
+        return false;
+    }
+    const uint64_t t0 = ticks();
+    static uint8_t hist[layout::kItemHistoryMax];
+    static uint16_t ids[item_edit::kAddIdMax];
+    const uint64_t at = save + layout::kItemHistory;
+    if (!guest::ok(at, sizeof hist) || !guest::read(at, hist, sizeof hist)) return false;
+    const uint32_t n = item_edit::list_addable(c, ids, item_edit::kAddIdMax);   // one name lookup per id
+    if (!n) {
+        NXLOG_W(kTag, "complete item list: refused, no item has a record and a name (item data not readable)");
+        return false;
+    }
+    // Only the byte of an item that changes is written, with guest::wr (the range was checked above); the copy is only read.
+    uint32_t changed = 0, first = 0;
+    for (uint32_t k = 0; k < n; ++k) {
+        const uint32_t id = ids[k];
+        if (id >= layout::kItemHistoryMax) continue;
+        const uint8_t b = hist[id];
+        if ((b & 0x41) == 0x41) continue;   // already obtained on your island
+        const bool is_first = !(b & 0x11);
+        guest::wr<uint8_t>(at + id, static_cast<uint8_t>(b | 0x41 | (is_first ? 0x02 : 0)));
+        ++changed;
+        first += is_first ? 1 : 0;
+    }
+    NXLOG_I(kTag, "complete item list: %u real items, %u bytes changed (%u not obtained before, %u had bit 0/4 without bit 6); %llu ms",
+            n, changed, first, changed - first, static_cast<unsigned long long>((ticks() - t0) / 19200));
+    if (!changed) return false;
+    notices::post("cheats", "Item list complete");
     return true;
 }
 

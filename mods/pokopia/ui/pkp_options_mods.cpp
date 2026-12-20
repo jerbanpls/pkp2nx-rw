@@ -18,7 +18,7 @@
 //
 // Testing (owner, 2026-12-20, kTestingDefs, the same model class): new mods and cheats sit in a tab of their own, behind its own switch
 // (Key::Testing), "at least until we prove they are bug free with reports / lack thereof"; they move to Mods or Cheats after that.
-// Its cheats (Unlock all recipes, Weather) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
+// Its cheats (Unlock all recipes, Weather, Complete item list) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
 // Time of day (owner, 2026-12-20, PKP1.3-pre2): a slider, Game's own then every hour from 6:00 round to 5:00. On commit it asks the
 // Time tab's travel to that hour (time_of_day, pkp_options_time.cpp) and goes back to Game's own, like Add coins: the clock runs on
 // from there, the Time tab shows the travel and its Back to real time undoes it.
@@ -73,6 +73,7 @@ bool do_refill_pp(::Ctx* c) { return cheats::refill_pp(c); }
 bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
 bool mods_testing_pending();
 bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c, mods_testing_pending()); }
+bool do_complete_items(::Ctx* c) { return cheats::complete_items(c, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
@@ -134,6 +135,9 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
     {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
      "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
+    // Owner, 2026-12-20 (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
+    {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
+     "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
