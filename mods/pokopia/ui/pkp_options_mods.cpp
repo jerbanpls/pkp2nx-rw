@@ -154,7 +154,7 @@ constexpr Def kTestingDefs[] = {
     {"Learn all moves", Kind::Action, Key::Count, Key::Testing, &do_learn_moves,
      "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
-     "Testing cheat. Use now fills friendship for every Pokemon you have met that lives on this island. Shows Done or No change."},
+     "Testing cheat. Use now fills friendship for each Pokemon you have met that is loaded nearby, as the game raises it. Shows Done or No change."},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower, days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };

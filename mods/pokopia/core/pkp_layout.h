@@ -491,15 +491,21 @@ constexpr uint64_t kFriendOnce17d = 0x17d;   // u8 once-gate of 0x3a83a0's frien
 // (comp) is true when it equals the own id (and, on Cloud Island, kFriendAcquainted is clear); the game's setter refuses a creature
 // without it, so a zero id is a record no one has met.
 constexpr uint64_t kFriendUserId = 0x8;
-// The game's setter 0x3f8640 (comp, s16 points, flag): needs the live creature (its actor from comp +8), clamps to the creature's
-// maximum, writes kFriendPoints and, when the level (0x36bcd8) rises, fills kFriendMeter (0x3f9014). The level is computed from the
-// points every time (no cached level): row +0x16 .. +0x24 the thresholds of levels 1..8, +0x26 the maximum (level 10 at or above it).
-// The row for a creature: its data id -> chara data table (kCharaDataTable) row +0x12 -> monster table (kMonsterTable) row +0x20 ->
-// friendship table (kFriendTypeTable) row (0x2ac698, 0xb1fcd8); each row's record is at row + 8. Data-table manager offsets (tables::).
-constexpr uint64_t kCharaDataTable = 0x298, kCharaDataMonster = 0x12;
-constexpr uint64_t kMonsterTable = 0x9c0, kMonsterFriendType = 0x20;
-constexpr uint64_t kFriendTypeTable = 0x5d0, kFriendTypeLevel8 = 0x24, kFriendTypeMax = 0x26;
-constexpr uint64_t kCharaStatusDataId = 0x24;   // u16 at kCharaStatus + chara * kCharaStatusStride: the creature's data id (STGDAT)
+// The game's setter kFriendSet(comp, s16 points, flag), absolute: the clamp to the creature's own maximum is its own (friendship-type
+// row +0x26, the level 10 threshold; the level 0x36bcd8 is computed from the points every time, no cached copy). It returns at once
+// unless GM + 0xad bit 1 (0xc5ac8), the creature's live actor (from comp +8) and the met gate 0x2ac158 (Cloud Island: kFriendAcquainted).
+// Then it writes kFriendPoints and, if the level rose, sets comp + 0x1c (f32 from the config) and fills kFriendMeter (0x3f9014); if the
+// points crossed the config's threshold (cfg + 0x30 -> +0x1f8) it sets bit 0 of the actor part's +0x3cc0 object +0xe12; a rise also
+// calls 0x127dad0 (a telemetry event, behind its own switch). Flag bit 0 adds a pass over the players (0x42ceec); the game's own
+// absolute caller 0x2340d0 passes 0 (the gains 0x3dfb74 pass their caller's flag). Online-only sends are skipped offline.
+constexpr uint64_t kFriendSet = M(0x3f8640);
+// kFriendComp(&u16 actor id) -> the creature's friendship component (actor part vt+0x420 + 0x2ed8), or kNoComponent when the id has no
+// live resident (0x2a8384, vt+0x1d8). The component: u16 +8 the actor id, u32 +0xc the chara (the record index).
+constexpr uint64_t kFriendComp = M(0x366b1c);
+constexpr uint64_t kFriendCompChara = 0xc;
+// The live residents: kActorFind (PM, &id) of a kind-2 id 0x2000 | slot reads PM + kManagerKind2 + slot * 8 (0x2a8478; no bound check
+// there, kManagerKind2Count slots).
+constexpr uint16_t kResidentIdKind = 0x2000;
 // ---- gimmick ownership (pkp_coop_owner.cpp; modding-docs coop-v2/role-census/build/owner.md) ----
 constexpr uint64_t kOwnIndexOf = M(0x27a9a8);          // () -> u8 this process's member index (NM+0xb3381), the owner byte's value
 constexpr uint64_t kGimmickOwnerApply = M(0x59d700);   // (&kind, x, y, z, &idx, take, quiet, slot): an ownership take or release
