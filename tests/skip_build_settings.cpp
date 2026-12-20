@@ -344,4 +344,22 @@ int main(int argc, char** argv) {
         assert(options_detail::pick_keep(join, ie, 0) == ie && join.count() == na);
         join.revert();
     }
+    {   // Weather: the slider shows the weather held now; back to Game's own calls set_weather(0) once, an unchanged slider not at all
+        using namespace nxrt::games::pkp::cheats;
+        ch.open(nullptr);
+        const int wt = find_in(ch, "Cheat: Weather");
+        assert(wt >= 0 && ch.cur[wt] == 3);
+        const int sets = g_weather_sets;
+        ch.store();
+        ch.commit(nullptr);
+        ch.accept();
+        assert(g_weather_sets == sets);
+        ch.cur[wt] = 0;
+        ch.store();
+        ch.commit(nullptr);
+        ch.accept();
+        assert(g_weather == 0 && g_weather_sets == sets + 1);
+    }
+    std::puts("skip_build_settings: all passed");
+    return 0;
 }

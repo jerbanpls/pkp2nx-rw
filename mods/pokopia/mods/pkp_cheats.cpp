@@ -255,18 +255,18 @@ bool unlock_recipes(::Ctx* c) {
             if (order > highest) highest = order;
         }
     }
+    // Only the two fields of a recipe that changes are written, with guest::wr (the range was checked above); the copy is only read.
     uint32_t changed = 0, order = highest;
     for (uint32_t id = 1; id <= layout::kRecipeMax && order < 0xffff; ++id) {
-        uint8_t* r = rec + id * layout::kRecipeSize;
-        if (r[layout::kRecipeFlags] & layout::kRecipeKnown) continue;
-        const uint16_t next = static_cast<uint16_t>(++order);
-        std::memcpy(r + 2, &next, sizeof next);
-        r[layout::kRecipeFlags] = static_cast<uint8_t>(r[layout::kRecipeFlags] | layout::kRecipeKnown);
+        const uint8_t flags = rec[id * layout::kRecipeSize + layout::kRecipeFlags];
+        if (flags & layout::kRecipeKnown) continue;
+        const uint64_t r = at + id * layout::kRecipeSize;
+        guest::wr<uint16_t>(r + 2, static_cast<uint16_t>(++order));
+        guest::wr<uint8_t>(r + layout::kRecipeFlags, static_cast<uint8_t>(flags | layout::kRecipeKnown));
         ++changed;
     }
     NXLOG_I(kTag, "unlock recipes: %u newly learned, highest learn order was %u", changed, highest);
     if (!changed) return false;
-    std::memcpy(reinterpret_cast<void*>(at), rec, kBytes);
     notices::post("cheats", "All recipes unlocked");
     return true;
 }
@@ -287,7 +287,11 @@ bool set_weather(::Ctx* c, int id) {
     guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, use, id ? 1u : 0u}, {0.f, -1.f}, nullptr,
                          guest::scratch(c));
     const uint8_t after = guest::rd<uint8_t>(save + layout::kWeatherId);
-    NXLOG_I(kTag, "weather: asked id %d (lock %d), kWeatherId was %u, now %u", id, id ? 1 : 0, before, after);
+    if (id)
+        NXLOG_I(kTag, "weather: asked id %d (lock 1), kWeatherId was %u, now %u", id, before, after);
+    else   // the release is a guess (above), and the log says so for the console test
+        NXLOG_I(kTag, "weather: game's own asked: released with lock 0 and the id shown before (%u), a GUESS not yet checked; kWeatherId now %u",
+                before, after);
     g_weather = id;
     return true;
 }

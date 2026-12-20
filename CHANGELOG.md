@@ -15,6 +15,16 @@ name are not part of PKP2NX.
   every building under construction with a builder at work is finished at once, with the game's own
   finishing steps. The row then shows **Done** or **No change**. Still experimental, but not prone to
   crashes. Game 3.0.0 only; during Link Play only the host can use it.
+- **More cheats**, in the in-game Settings, **Cheats** tab (single player only; refused in Link Play
+  and at the title):
+  - **Unlock all recipes**: move it to **Use now** and every recipe you do not know yet is learned at
+    once. Keep a backup of your save.
+  - **Weather**: pick a weather by number (1 to 4) and it is set when you leave Settings, and held
+    until you pick **Game's own**. Experimental: what each number looks like, and how the game takes
+    the weather back, still need checking on a console.
+  - **Add any item**, in the item editor's rows: **Item list** switches between your bag's stacks and
+    pages of item numbers; pick an item by name and how many, and they go into your bag when you leave
+    Settings (existing stacks are topped up first). Experimental.
 
 ### Fixed
 
