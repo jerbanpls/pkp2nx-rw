@@ -7,7 +7,14 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## Unreleased
+## PKP1.3-pre1
+
+A pre-release for public testing. You must own the game and supply your own
+dump. No game data is included. Consoles on PKP1.2 or newer with **Test builds**
+on get it in the Switch settings app (System → Updates); everyone else can stay
+on PKP1.2.3. The new mods and cheats are in a new **Testing** tab of the in-game
+Settings, off until you switch **Testing features** on: please report what works
+and what does not in the issues, and keep a backup of your save.
 
 ### Added
 
@@ -20,7 +27,7 @@ name are not part of PKP2NX.
   a **choose single entries** screen that unlocks one entry at a time by name (Pokedex and Habitats can
   also mark one as seen or found only), with **Take back last unlock**. PokoHex has no way to lock one
   entry again, so there is none here. Not yet tested on a console.
-- **Testing tab** in the in-game Settings (owner, 2026-12-20): new mods and cheats go here, behind its own
+- **Testing tab** in the in-game Settings: new mods and cheats go here, behind its own
   **Testing features** switch (off by default), until reports show they work. Keep a backup of your save.
   The cheats here are single player only (refused in Link Play and at the title); the **Cheats** tab's
   item editor keeps the stack counts. With the switch on, the tab shows:
