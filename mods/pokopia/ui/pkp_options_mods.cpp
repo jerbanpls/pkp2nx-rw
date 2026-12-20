@@ -74,6 +74,7 @@ bool do_refill_bag(::Ctx* c) { return cheats::refill_bag(c, 99); }
 bool mods_testing_pending();
 bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c, mods_testing_pending()); }
 bool do_complete_items(::Ctx* c) { return cheats::complete_items(c, mods_testing_pending()); }
+bool do_learn_moves(::Ctx* c) { return cheats::learn_moves(c, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
@@ -138,6 +139,8 @@ constexpr Def kTestingDefs[] = {
     // Owner, 2026-12-20 (PKP1.3-pre2): every real item marked obtained in the item list; none go into the bag (cheats::complete_items).
     {"Complete item list", Kind::Action, Key::Count, Key::Testing, &do_complete_items,
      "Testing cheat. Use now marks every real item as obtained in your item list. Nothing goes into the bag. Shows Done or No change."},
+    {"Learn all moves", Kind::Action, Key::Count, Key::Testing, &do_learn_moves,
+     "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);

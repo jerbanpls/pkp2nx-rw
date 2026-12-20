@@ -39,6 +39,10 @@ bool unlock_recipes(::Ctx* c, bool on = false);
 // Nothing goes into the bag; no item-acquire recipes are learned. Also refuses on Cloud Island (its list reads another table). True
 // when any item changed.
 bool complete_items(::Ctx* c, bool on = false);
+// Learns every move the player does not know yet, through the game's own learner (layout::kSkillLearn, no learn message), and sets the
+// Surf / Glide permission flags for those two. Only moves that are both in the save editor's move list (1..6, 10..13) and real in the
+// game's move table (layout::kSkillDataMessage); other ids stay alone. True when any move or flag changed.
+bool learn_moves(::Ctx* c, bool on = false);
 
 // Sets the weather: id 1..4 holds that weather (kSetWeather, lock 1); 0 gives it back to the game (only after one was set). True when the
 // game was called. weather_choice() is the last id set (0 = the game's own).

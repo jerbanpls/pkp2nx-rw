@@ -348,6 +348,26 @@ constexpr uint64_t kSkillUses = 0x4, kSkillUsesOther = 0xf8;             // 0xf4
 constexpr uint64_t kSkillUsesMax = 0x1ec, kSkillUsesMaxOther = 0x266;    // 0x7a bytes m_EnhancedNumMax_v2 (u16 per move, likely)
 constexpr uint64_t kSkillOn = 0x2e0, kSkillOnOther = 0x31d;              // u8[0x3d] m_IsEnhanced
 constexpr uint64_t kSkillSuper = 0x35a, kSkillSuperOther = 0x397;        // u8[0x3d] m_isSuperEnhanced
+// ---- the player's learned moves (m_pokeSkillHistory + m_pokeSkillWheelHistory, CMNDAT; "Learn all moves", 2026-12-20) ----
+// Save root + kSaveSkillHistory + id * kSkillHistorySize: the record of move id 1..kSkillIdMax, + kSkillHistoryLearned bit 0 learned
+// (the save editor's skill record, 8 bytes; PK-Recomp's mouse mode reads Rock Smash's bit at 2.0.1 save + 0x6d8310 = id 4 here). The
+// move wheel's 8 bytes follow the 64 records (kSkillWheelHistory). Static reading of the owner's 3.0.0 main (2026-12-20):
+// kSkillLearn(x0 save root + kSkillLearnThis, w1 id, w2 notify) is the game's learner: id 1..0x3c or it returns, sets the learned bit
+// (`orr #1` at this + id * 8 + 0x6f5e40), with w2 bit 0 shows the learn message (0x4ad5a0), then reads the move's row of the data table
+// kSkillDataTable (as tables::row_or_first: slot 0x139) and, when record byte +0x2c bit 7 is set, puts the move on the wheel (0x62df58)
+// and hands it to the player (kAbilitySet: player + kPlayerAbility), then 0x127cc80(6, id). Callers: the contents action 0x12adb4 (w2 1),
+// 0x60e328 (ids 0x14..0x18), 0x691410, 0x3f9a9c (a command: id at [x1], learns only when the bit is clear). Ids 20..24 are counted by
+// the wheel scan 0x327c40 only with a byte of save root + 0x16f5378.. set (memory only; meaning not read).
+// The learn message 0x4ad5a0 needs record u16 + kSkillDataMessage in 1..0x18ff (a text id, likely); it is the "real move" check here.
+// Surf (10) and Glide (11) also need function flags kFlagSurf / kFlagGlide (m_functionFlag, kSaveAbilities; the save editor's flags
+// 56 / 57, byte 7 bits 0 / 1): no learner sets them.
+constexpr uint64_t kSaveSkillHistory = V300(0x6f5f44ull, 0x6d82ecull), kSkillHistorySize = 8, kSkillHistoryLearned = 4;
+constexpr uint64_t kSkillWheelHistory = V300(0x6f6144ull, 0x6d84ecull);
+constexpr uint32_t kSkillIdMax = 0x3c;
+constexpr uint64_t kSkillLearn = M(0x3f9cb0), kSkillLearnThis = 0x108;
+constexpr uint64_t kSkillDataTable = V300(0x9c8ull, 0ull), kSkillDataMessage = 0x16;
+constexpr uint32_t kSkillDataMessageMax = 0x18ff;
+constexpr uint32_t kFlagSurf = 56, kFlagGlide = 57;
 // ---- Life Coins and challenges (town goals; modding-docs coop-v2/MONEY-RE.md) ----
 constexpr uint64_t kSaveMoney = V300(0x75f794ull, 0x7416acull);        // save root: u32 Life Coins (CMNDAT; getter 0x645ee8, setter 0x645ebc caps it)
 constexpr uint32_t kMoneyMax = 999999;

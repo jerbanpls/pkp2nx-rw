@@ -25,6 +25,10 @@ name are not part of PKP2NX.
   as obtained in the game's item list, as picking it up on your island would; nothing goes into the bag and no
   recipes are learned. Shows **Done** or **No change**. Single player only, not on Cloud Island; keep a save backup.
   Found by reading the game 3.0.0 code; not yet tested on a console.
+- **Learn all moves** (Testing tab): move it to Use now and you learn every move ability you do not know yet, through
+  the game's own learner (Surf and Glide also get their permission). Only real moves are learned; unused ids are left
+  alone. Shows Done or No change. Single player only. Found by reading the game 3.0.0 code; not yet tested on a
+  console. Keep a save backup.
 
 ### Changed
 
