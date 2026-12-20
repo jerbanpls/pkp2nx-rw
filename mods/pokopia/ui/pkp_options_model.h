@@ -17,6 +17,10 @@ constexpr int kDirtySlot = kSlots - 1;    // never shown: the game's dirty scan 
 // Rows a tab can show: the 14 slots less the three the screen keeps for itself (ids 0x26, 0x27 and 0x2b; pkp_options.cpp).
 constexpr int kMaxRows = kSlots - 3;
 
+// The hook's Ctx while the screen draws a row's text (set around value_text by pkp_options.cpp), else null: a model that names items
+// reads the game's names with it. Game thread only.
+inline ::Ctx* g_draw_ctx = nullptr;
+
 // What happens when a row's value moves (the game's store).
 enum class Use : uint8_t {
     Value,      // the game stores it; it takes effect when the screen commits
@@ -83,7 +87,7 @@ inline int pick_keep(TabModel& m, int i, int pos) {
 
 // Two models shown as one tab: a's rows, then b's while b_on() (owner, 2026-12-19: the item editor lives in the Cheats tab, not a
 // tab of its own). The screen talks to the join's cur / orig; they are copied to and from the two models around every call.
-// Only a may have Rows rows (pick() goes to a); b's rows follow a's.
+// Both may have Rows rows (pick() goes to the model the row belongs to); b's rows follow a's.
 class JoinTab final : public TabModel {
 public:
     // Getters, not references: the join is constant-initialised (constinit) before the models' functions can be called.
@@ -108,7 +112,11 @@ public:
         if (i < ga_().count()) ga_().press(c, i, pos); else gb_().press(c, i - ga_().count(), pos);
         pull();
     }
-    void pick(int i, int pos) override { push(); if (i < ga_().count()) ga_().pick(i, pos); pull(); }
+    void pick(int i, int pos) override {
+        push();
+        if (i < ga_().count()) ga_().pick(i, pos); else if (b_on_()) gb_().pick(i - ga_().count(), pos);
+        pull();
+    }
     bool hidden_changes() const override { return ga_().hidden_changes() || (b_on_() && gb_().hidden_changes()); }
     void shown(::Ctx* c) override { push(); ga_().shown(c); if (b_on_()) gb_().shown(c); pull(); }
 

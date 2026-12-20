@@ -65,6 +65,7 @@ constexpr uint32_t kMaxPp = 10000;
 uint64_t g_base = 0;
 int g_water = 0;       // the Water Gun area in cells; 0 = the game's own
 int g_pp_peak = 0;     // the highest PP seen while cheats are on
+int g_weather = 0;     // the weather chosen with set_weather; 0 = the game's own
 int8_t g_offsets[100][2];
 
 // The Water Gun's cells, nearest ring first (the original's order): offsets -4..5 in x and z, sorted by ring (Chebyshev) then distance.
@@ -235,6 +236,62 @@ bool refill_bag(::Ctx* c, int count) {
     if (raised) notices::post("cheats", "Bag stacks refilled");
     return raised;
 }
+
+// Unlock all recipes (owner, 2026-12-20). The records are set directly, not through the game's learner kRecipeLearn (layout.h: its
+// args after id are not documented): save root + kSaveRecipes + id * kRecipeSize, +2 u16 learn order, +4 flags (kRecipeKnown).
+bool unlock_recipes(::Ctx* c) {
+    const uint64_t save = save_if_allowed(c, "unlock recipes");
+    if (!save) return false;
+    constexpr uint32_t kBytes = (layout::kRecipeMax + 1) * layout::kRecipeSize;   // ids 1..kRecipeMax (record 0 unused), 0x2328 bytes
+    static uint8_t rec[kBytes];
+    const uint64_t at = save + layout::kSaveRecipes;
+    if (!guest::ok(at, kBytes) || !guest::read(at, rec, kBytes)) return false;
+    uint32_t highest = 0;
+    for (uint32_t id = 1; id <= layout::kRecipeMax; ++id) {
+        const uint8_t* r = rec + id * layout::kRecipeSize;
+        if (r[layout::kRecipeFlags] & layout::kRecipeKnown) {
+            uint16_t order;
+            std::memcpy(&order, r + 2, sizeof order);
+            if (order > highest) highest = order;
+        }
+    }
+    uint32_t changed = 0, order = highest;
+    for (uint32_t id = 1; id <= layout::kRecipeMax && order < 0xffff; ++id) {
+        uint8_t* r = rec + id * layout::kRecipeSize;
+        if (r[layout::kRecipeFlags] & layout::kRecipeKnown) continue;
+        const uint16_t next = static_cast<uint16_t>(++order);
+        std::memcpy(r + 2, &next, sizeof next);
+        r[layout::kRecipeFlags] = static_cast<uint8_t>(r[layout::kRecipeFlags] | layout::kRecipeKnown);
+        ++changed;
+    }
+    NXLOG_I(kTag, "unlock recipes: %u newly learned, highest learn order was %u", changed, highest);
+    if (!changed) return false;
+    std::memcpy(reinterpret_cast<void*>(at), rec, kBytes);
+    notices::post("cheats", "All recipes unlocked");
+    return true;
+}
+
+// Weather (owner, 2026-12-20). kSetWeather(W, id, lock 1, s0 0, s1 -1), W = *(main + kEnvironment) + kEnvWeather (layout.h). Ids 1..4
+// are the ones the earlier test bridge documents (docs/world-servers.md `weather <id>`; its code accepts 1..5); what each looks like is
+// not recorded, so every commit logs the id the save shows before and after (kWeatherId). id 0 = the game's own: the last weather is
+// released with lock 0 (the bridge's other documented call shape; what the game does with lock 0 is a guess to check on the console).
+bool set_weather(::Ctx* c, int id) {
+    if (id < 0 || id > 5) return false;
+    if (!id && !g_weather) return false;
+    const uint64_t save = save_if_allowed(c, "weather");
+    if (!save) return false;
+    const uint64_t env = guest::deref(g_base + layout::kEnvironment);
+    if (!env || !guest::ok(env + layout::kEnvWeather, 0x50) || !guest::ok(save + layout::kWeatherId, 1)) return false;
+    const uint8_t before = guest::rd<uint8_t>(save + layout::kWeatherId);
+    const uint64_t use = id ? static_cast<uint64_t>(id) : before;
+    guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, use, id ? 1u : 0u}, {0.f, -1.f}, nullptr,
+                         guest::scratch(c));
+    const uint8_t after = guest::rd<uint8_t>(save + layout::kWeatherId);
+    NXLOG_I(kTag, "weather: asked id %d (lock %d), kWeatherId was %u, now %u", id, id ? 1 : 0, before, after);
+    g_weather = id;
+    return true;
+}
+int weather_choice() { return __atomic_load_n(&g_weather, __ATOMIC_RELAXED); }
 
 void set_water_area(int cells) {
     const int v = cells >= 100 ? 100 : cells >= 75 ? 75 : cells >= 50 ? 50 : cells >= 25 ? 25 : 0;

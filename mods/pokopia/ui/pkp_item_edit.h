@@ -7,6 +7,7 @@
 #include <cstdint>
 
 #include "core/pkp_feature.h"
+#include "core/pkp_layout.h"
 
 namespace nxrt::games::pkp {
 
@@ -39,6 +40,18 @@ void read_bag(::Ctx* c, Bag* out, bool on = false);
 // Sets the stack's count (1..max stack). False, and nothing written, when the bag cannot be edited now (including a Link Play
 // session) or the slot no longer holds that item. The game thread.
 bool set_count(::Ctx* c, const Stack& s, uint32_t count);
+
+// Owner, 2026-12-20: "add any item". The ids the Items tab offers: 1..kAddIdMax (the game's item history covers ids below
+// layout::kItemHistoryMax). An id with no item record or no name is refused by add_item, so a gap in the numbers is harmless.
+constexpr uint32_t kAddIdMax = layout::kItemHistoryMax - 1;
+
+// The item's name (the game's language, may hold markup tags) into out; empty when the item has none. The game thread.
+void name_of(::Ctx* c, uint32_t id, char* out, size_t len);
+
+// Puts `count` of item `id` into the bag: first tops up stacks of that item to the game's max stack, then fills empty slots (a new
+// stack copies the packed word of an existing stack of the item, else it is the id alone). Returns how many were added (0: nothing
+// written: not editable now, Link Play, an unknown item, or no room). Reads the item editor switch live. The game thread.
+uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count);
 
 }  // namespace item_edit
 }  // namespace nxrt::games::pkp
