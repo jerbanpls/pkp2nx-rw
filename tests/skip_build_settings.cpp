@@ -119,17 +119,37 @@ int main(int argc, char** argv) {
     // Testing tab (owner, 2026-12-20): its own switch first, off by default; Building time skip, Finish crafting now, Auto-stack and the
     // Testing cheats only while it is on (as the screen shows it, before the screen commits).
     auto& te = options_detail::testing_rows_tab();
+    // The Testing switch's row: row 0 while the tab is one page, row 1 below the Page row once it pages (PKP1.3-pre2: 9 rows and the
+    // item editor's 3 add rows do not fit on one screen). Sets it as the screen does and returns its row afterwards.
+    auto set_testing = [&](int v) {
+        int at = -1;
+        for (int k = 0; k < te.count() && at < 0; ++k)
+            if (!std::strcmp(te.label(k), "Testing features")) at = k;
+        if (at < 0 && !std::strcmp(te.label(0), "Page")) { te.store(); te.pick(0, 0); at = 1; }
+        assert(at >= 0 && !std::strcmp(te.label(at), "Testing features"));
+        te.cur[at] = v;
+        te.store();
+        return options_detail::pick_keep(te, at, v);
+    };
     te.open(nullptr);
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    te.cur[0] = 1;
-    te.store();
-    assert(options_detail::pick_keep(te, 0, 1) == 0 && te.count() == 8 && options_detail::mods_testing_on());
+    // Testing on: 9 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 1 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather",
-                              "Text speed", "Time of day"};
-        for (int k = 0; k < 8; ++k) assert(!std::strcmp(te.label(k), want[k]));
+                              "Text speed", "Time of day", "Faster walking"};
+        int k = 0;
+        for (int pg = 0; pg < 2; ++pg) {
+            te.store();
+            te.pick(0, pg);
+            assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
+            for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
+        }
+        assert(k == 9);
+        te.store();
+        te.pick(0, 0);
     }
     te.commit(nullptr);
     te.accept();
@@ -471,9 +491,7 @@ int main(int argc, char** argv) {
         te.commit(nullptr);
         te.accept();
         assert(g_weather_sets == 1);
-        te.cur[0] = 0;   // Testing off with a weather held: its rows go and the weather is given back once
-        te.store();
-        assert(options_detail::pick_keep(te, 0, 0) == 0 && te.count() == 1);
+        assert(set_testing(0) == 0 && te.count() == 1);   // Testing off with a weather held: its rows go and the weather is given back once
         te.commit(nullptr);
         te.accept();
         assert(g_weather == 0 && g_weather_sets == 2 && !settings::get_bool(Key::Testing));
@@ -482,9 +500,7 @@ int main(int argc, char** argv) {
     }
     {   // Text speed (owner, 2026-12-20): a 4-value choice of the Testing tab, off (Game's own) by default, set on commit, saved and loaded
         te.open(nullptr);
-        te.cur[0] = 1;
-        te.store();
-        options_detail::pick_keep(te, 0, 1);
+        set_testing(1);
         const int ts = find_in(te, "Text speed");
         char b[32];
         assert(ts >= 0 && te.shape(ts).use == Use::Value && te.shape(ts).choices == 4 && te.shape(ts).hi == 3);
@@ -506,9 +522,7 @@ int main(int argc, char** argv) {
         te.cur[find_in(te, "Text speed")] = 0;   // back to the game's own
         te.commit(nullptr);
         te.accept();
-        te.cur[0] = 0;
-        te.store();
-        options_detail::pick_keep(te, 0, 0);
+        set_testing(0);
         te.commit(nullptr);
         te.accept();
         assert(settings::get_int(Key::TextSpeed) == 0 && !settings::get_bool(Key::Testing));
@@ -516,14 +530,12 @@ int main(int argc, char** argv) {
     {   // Time of day (owner, 2026-12-20, PKP1.3-pre2): Game's own, then every hour from 6:00; asked on commit, then Game's own again
         using options_detail::g_hour;
         using options_detail::g_hour_calls;
-        te.cur[0] = 1;   // Testing on again (the block above left it off)
-        te.store();
-        options_detail::pick_keep(te, 0, 1);
+        set_testing(1);   // Testing on again (the block above left it off)
         te.commit(nullptr);
         te.accept();
         const int hr = find_in(te, "Time of day");
         char b[32];
-        assert(hr == te.count() - 1);   // the last row
+        assert(hr == te.count() - 2);   // before Faster walking
         assert(te.shape(hr).use == Use::Value && te.shape(hr).lo == 0 && te.shape(hr).hi == 24 && te.def(hr) == 0);
         assert(value_in(te, hr) == "Game's own");
         assert(std::string(te.value_text(hr, 1, b, sizeof b)) == "6:00" && std::string(te.value_text(hr, 7, b, sizeof b)) == "12:00");
@@ -552,12 +564,50 @@ int main(int argc, char** argv) {
         assert(g_hour_calls == 1);
         te.cur[find_in(te, "Time of day")] = 3;   // 8:00 picked, but Testing switched off in the same visit: nothing asked
         te.store();
-        te.cur[0] = 0;
-        te.store();
-        options_detail::pick_keep(te, 0, 0);
+        set_testing(0);
         te.commit(nullptr);
         te.accept();
         assert(g_hour_calls == 1 && !settings::get_bool(Key::Testing) && te.count() == 1);
+    }
+    {   // Faster walking (owner, 2026-12-20): a Testing slider, Game's own then 125..200 %, off by default, set on commit, saved and loaded
+        te.open(nullptr);
+        set_testing(1);   // Testing on again (the Weather block above turned it off)
+        te.commit(nullptr);
+        te.accept();
+        const int ws = find_in(te, "Faster walking");
+        char b[32];
+        assert(ws >= 0 && te.shape(ws).use == Use::Value && te.shape(ws).lo == 0 && te.shape(ws).hi == 4);
+        assert(settings::get_int(Key::WalkSpeed) == 100 && settings::row(Key::WalkSpeed).opt_in && te.def(ws) == 0 && te.cur[ws] == 0);
+        assert(!std::strncmp(te.desc(ws), "Testing.", 8) && std::strstr(te.desc(ws), "Link Play") && std::strlen(te.desc(ws)) < 160);
+        assert(std::strlen(settings::row(Key::WalkSpeed).note) < 160);
+        const char* want[] = {"Game's own", "125%", "150%", "175%", "200%"};
+        for (int p = 0; p < 5; ++p) assert(std::string(te.value_text(ws, p, b, sizeof b)) == want[p]);
+        te.cur[ws] = 2;
+        te.store();
+        assert(settings::get_int(Key::WalkSpeed) == 100);   // nothing until the screen commits
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::WalkSpeed) == 150 && settings::save());
+        settings::load(argv[1]);
+        assert(settings::get_int(Key::WalkSpeed) == 150);
+        te.open(nullptr);
+        assert(te.cur[find_in(te, "Faster walking")] == 2);
+        te.cur[find_in(te, "Faster walking")] = 4;
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::WalkSpeed) == 200);
+        te.cur[find_in(te, "Faster walking")] = 0;   // back to the game's own
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::WalkSpeed) == 100);
+        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "walk_speed = 500\ntesting = on\n";   // out of range: clamped
+        settings::load(argv[1]);
+        assert(settings::get_int(Key::WalkSpeed) == 200);
+        settings::set_int(Key::WalkSpeed, 100);
+        set_testing(0);   // Testing off again for the checks below
+        te.commit(nullptr);
+        te.accept();
+        assert(!settings::get_bool(Key::Testing) && te.count() == 1);
     }
     // Descriptions (owner, 2026-12-20: not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
     // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
@@ -593,7 +643,10 @@ int main(int argc, char** argv) {
             cj.revert();
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
-            assert(tj.count() == (pass ? 11 : 9));   // 8 rows, then Item list, Item to add, Add count (or one "why" row)
+            assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
+            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 2 rows, the add rows
+            assert(tj.count() == (pass ? 6 : 4));
+            tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);
             tj.revert();

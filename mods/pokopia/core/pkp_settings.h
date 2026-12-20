@@ -30,6 +30,7 @@ enum class Key : uint8_t {
     TimeZone,            // the Time tab's time zone, hours from UTC (issue #1); not a Mods tab row
     Testing,             // the Testing tab's switch (owner, 2026-12-20): new mods and cheats live there until reports show them bug free
     TextSpeed,           // Testing tab (owner, 2026-12-20): message text letter reveal, 0 the game's own, 1 Fast, 2 Faster, 3 Instant
+    WalkSpeed,           // Faster walking (owner, 2026-12-20, Testing tab): the player's ground speed in percent, 100 = the game's own
     Count,
 };
 

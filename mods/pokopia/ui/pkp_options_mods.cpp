@@ -39,7 +39,7 @@ using settings::Key;
 // Gated (owner, 2026-12-19: sliders, not a switch plus a row under it): one slider for a switch and its value: position 0 is Off,
 // then the value's positions from `first`. Water: the Water Gun's area as a slider (game's own, 25..100 cells), set on commit.
 // TextSpeed (owner, 2026-12-20): an Int setting shown with names (kTextSpeedNames) instead of numbers.
-enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, TextSpeed, Hour };
+enum class Kind : uint8_t { Bool, Int, Percent, Action, Coins, Gated, Water, Weather, TextSpeed, Hour, Speed };
 
 struct Def {
     const char* label;
@@ -81,6 +81,7 @@ constexpr int kWeatherHi = 4;                 // 0 (the game's own), then weathe
                                               // Lite, 2026-12-20: kWeatherId follows each id; 3 shows rain, 1, 2 and 4 no weather
 constexpr int kHourHi = 24, kHourFirst = 6;   // 0 (the game's own), then 24 hours from 6:00 (the owner's list starts in the morning)
 int hour_of(int pos) { return (pos - 1 + kHourFirst) % 24; }
+constexpr int kSpeedBase = 100, kSpeedStep = 25, kSpeedHi = 4;   // Faster walking: 100 (the game's own), 125, 150, 175, 200 %
 
 constexpr Def kDefs[] = {
     {"Jump momentum", Kind::Gated, Key::JumpMomentum, kAlways, nullptr,
@@ -131,6 +132,8 @@ constexpr Def kTestingDefs[] = {
      "Testing. Message text appears faster, letter by letter: Fast x2, Faster x4, Instant. Each message still waits for your press."},
     {"Time of day", Kind::Hour, Key::Count, Key::Testing, nullptr,
      "Testing cheat. Moves the clock on to that hour (next day if passed). Close Settings, stay on the pause menu: it saves and reloads. Time tab undoes it."},
+    {"Faster walking", Kind::Speed, Key::WalkSpeed, Key::Testing, nullptr,
+     "Testing. Walk and run faster on the ground: the game's own, or 125 to 200%. Set when you leave Settings. Off in Link Play."},
 };
 constexpr int kModDefs = static_cast<int>(sizeof kDefs / sizeof kDefs[0]);
 constexpr int kCheatCount = static_cast<int>(sizeof kCheatDefs / sizeof kCheatDefs[0]);
@@ -155,6 +158,7 @@ int position_of(const Def& d, double v) {
         case Kind::Int:
         case Kind::TextSpeed: { const int p = static_cast<int>(v + (v < 0 ? -0.5 : 0.5)) - ilo(d); return p < 0 ? 0 : p > ihi(d) - ilo(d) ? ihi(d) - ilo(d) : p; }
         case Kind::Percent: { const int p = static_cast<int>((v - srow(d).lo) / kPctUnit + 0.5); return p < 0 ? 0 : p > pct_hi(d) ? pct_hi(d) : p; }
+        case Kind::Speed: { const int p = static_cast<int>((v - kSpeedBase) / kSpeedStep + 0.5); return p < 0 ? 0 : p > kSpeedHi ? kSpeedHi : p; }
         case Kind::Action:
         case Kind::Coins:
         case Kind::Gated:
@@ -175,7 +179,9 @@ int gated_pos(const Def& d, bool on, double v) {   // 0 Off, else 1 + the value'
 
 class ModsTab final : public TabModel {
 public:
-    constexpr ModsTab(const Def* defs, int count) : defs_(defs), nd_(count) {}
+    // reserve: rows another model shows after this one's on every page (JoinTab), so this tab pages early enough that they still fit
+    // (owner, 2026-12-20, PKP1.3-pre2: the Testing tab's 9 rows plus the item editor's 3 add rows are more than kMaxRows).
+    constexpr ModsTab(const Def* defs, int count, int reserve = 0) : defs_(defs), nd_(count), reserve_(reserve) {}
 
     int count() const override { return n_; }
     Shape shape(int i) const override {
@@ -195,6 +201,7 @@ public:
             case Kind::Water: return Shape{0, 0, kWaterHi, Use::Value};
             case Kind::Weather: return Shape{0, 0, kWeatherHi, Use::Value};
             case Kind::Hour: return Shape{0, 0, kHourHi, Use::Value};
+            case Kind::Speed: return Shape{0, 0, kSpeedHi, Use::Value};
         }
         return Shape{};
     }
@@ -256,6 +263,12 @@ public:
                 if (pos <= 0 || pos > kHourHi) return "Game's own";
                 char* e = put_int(out, n, hour_of(pos));
                 put_str(e, out + n, ":00");
+                return out;
+            }
+            case Kind::Speed: {
+                if (pos <= 0) return "Game's own";
+                char* e = put_int(out, n, kSpeedBase + (pos > kSpeedHi ? kSpeedHi : pos) * kSpeedStep);
+                put_str(e, out + n, "%");
                 return out;
             }
             case Kind::Coins: {
@@ -402,6 +415,7 @@ private:
             case Kind::Int:
             case Kind::TextSpeed: settings::set_int(d.key, ilo(d) + pos); break;
             case Kind::Percent: settings::set_double(d.key, srow(d).lo + pos * kPctUnit); break;
+            case Kind::Speed: settings::set_int(d.key, kSpeedBase + (pos < 0 ? 0 : pos > kSpeedHi ? kSpeedHi : pos) * kSpeedStep); break;
             case Kind::Gated:
                 settings::set_bool(d.key, pos != 0);
                 if (pos) apply(sub_of(d), pos - 1 + d.first);   // Off keeps the value for the next time it is turned on
@@ -418,17 +432,19 @@ private:
         int vis[kDefCount], nv = 0;
         for (int d = 0; d < nd_; ++d)
             if (shown_now(d)) vis[nv++] = d;
-        const bool paged = nv > kMaxRows;
-        pages_ = paged ? (nv + kPerPage - 1) / kPerPage : 1;
+        const int cap = kMaxRows - reserve_;   // the rows this tab may use (a Page row included when paged)
+        const int per = cap - 1;               // rows per page, with the Page row
+        const bool paged = nv > cap;
+        pages_ = paged ? (nv + per - 1) / per : 1;
         if (keep_def_ >= 0) {   // a switch was moved: the page that holds it (rows above it may have come or gone)
             for (int k = 0; k < nv; ++k)
-                if (vis[k] == keep_def_) { page_ = paged ? k / kPerPage : 0; break; }
+                if (vis[k] == keep_def_) { page_ = paged ? k / per : 0; break; }
             keep_def_ = -1;
         }
         if (page_ >= pages_) page_ = pages_ - 1;
         n_ = 0;
         if (paged) slot_def_[n_++] = -1;
-        const int first = paged ? page_ * kPerPage : 0, last = paged ? first + kPerPage : nv;
+        const int first = paged ? page_ * per : 0, last = paged ? first + per : nv;
         for (int k = first; k < last && k < nv; ++k) slot_def_[n_++] = vis[k];
         for (int i = n_; i < kSlots; ++i) slot_def_[i] = -2;
         load();
@@ -449,11 +465,12 @@ private:
     int keep_def_ = -1;
     const Def* defs_;
     int nd_;                // def of the switch just moved (layout() keeps its page)
+    int reserve_ = 0;
 };
 
 constinit ModsTab g_mods(kDefs, kModDefs);
 constinit ModsTab g_cheats(kCheatDefs, kCheatCount);
-constinit ModsTab g_testing(kTestingDefs, kTestingCount);
+constinit ModsTab g_testing(kTestingDefs, kTestingCount, 3);   // 3: the item editor's add rows (Item list, Item to add, Add count)
 
 bool mods_testing_pending() { return g_testing.pending_bool(settings::Key::Testing); }
 

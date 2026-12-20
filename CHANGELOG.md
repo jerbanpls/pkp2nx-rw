@@ -18,6 +18,9 @@ name are not part of PKP2NX.
   it when you leave Settings and stay on the pause menu (the game saves and reloads, as with the Time tab's travel); if
   that hour has passed today, it is the next day's. The Time tab shows the result, and its Back to real time undoes it.
   Single player only.
+- **Faster walking** (Testing tab): a slider that makes you walk and run faster on the ground: the game's own speed,
+  or 125, 150, 175 or 200%. Off by default, set when you leave Settings. It does nothing during Link Play. Found by
+  reading the game 3.0.0 code; not yet tested on a console.
 
 ### Changed
 

@@ -31,6 +31,7 @@ PKP_FEATURE(kCraftRangeFeature)
 PKP_FEATURE(kCheatsFeature)
 PKP_FEATURE(kOptionsFeature)
 PKP_FEATURE(kLinkInteractFeature)
+PKP_FEATURE(kWalkSpeedFeature)   // Faster walking (Testing tab, owner, 2026-12-20)
 PKP_FEATURE(kNetBannerFeature)
 PKP_FEATURE(kHttpFeature)
 namespace skip_build { PKP_FEATURE(kSkipBuildFeature) }
@@ -53,7 +54,7 @@ constexpr uint8_t kMain300[16] = {0x24, 0xb7, 0xf2, 0x79, 0x35, 0x53, 0xd9, 0xd2
 // The key guide first (sort, save and craft search are its clients), the Settings tab last.
 const Feature* const kFeatures[] = {
     &key_guide::kKeyGuideFeature, &kJumpFeature, &kAimFeature, &kSortFeature, &kSaveNowFeature, &kItemEditFeature,
-    &kCraftFeature, &kBoxTabsFeature, &kCraftRangeFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kOptionsFeature,
+    &kCraftFeature, &kBoxTabsFeature, &kCraftRangeFeature, &kCheatsFeature, &kLinkInteractFeature, &kNetBannerFeature, &kHttpFeature, &skip_build::kSkipBuildFeature, &finish_craft::kFinishCraftFeature, &title_continue::kTitleContinueFeature, &text_speed::kTextSpeedFeature, &kWalkSpeedFeature, &kOptionsFeature,
 };
 constexpr size_t kCount = sizeof(kFeatures) / sizeof(kFeatures[0]);
 
