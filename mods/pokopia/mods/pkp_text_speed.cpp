@@ -20,6 +20,7 @@
 // for more than one letter a frame), so the game's per-letter steps still run. Not verified on a console.
 #include "mods/pkp_text_speed.h"
 
+#include "core/pkp_game_version.h"   // PKP_GAME_BUILD: without it the #if below reads 0 and the hook is never built
 #include "core/pkp_settings.h"
 #include "nxrt/log.h"
 
