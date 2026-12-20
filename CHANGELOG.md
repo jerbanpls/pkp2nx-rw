@@ -11,6 +11,16 @@ name are not part of PKP2NX.
 
 You must own the game and supply your own dump. No game data is included.
 
+**This is a hotfix for PKP1.2.1 with one fix, in the desktop app only.** If your game has DLC, the
+desktop app kept showing "Game data: Changed since the copy" and copied all the game data again each
+time, no matter how often you copied (reported on Reddit). Nothing else changed: the game and the
+Switch files behave exactly as in PKP1.2.1, and they show the new version number only. If you have no
+DLC, you do not need this update, but it does no harm. Everything in the PKP1.2.1 notes still applies,
+including that its fixes need more testing on a Switch.
+
+**How to get it:** download the desktop app again from this page (or pkp2nx.com/install). The console's
+**System → Updates** also offers PKP1.2.1.1; installing it there is optional.
+
 ### Fixed
 
 - **Desktop app: "Game data: Changed since the copy" stayed after every copy when the game has DLC.**
