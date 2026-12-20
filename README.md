@@ -32,6 +32,20 @@ your own dump; no game data is included.
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
+## Coming in PKP1.2.3
+
+Not released yet. Planned:
+
+- **The game's own icon by itself.** No more grey "?" on the home screen: the
+  desktop app takes the icon from your dump when you have not chosen one.
+- **The desktop app updates itself.** It checks for a new version when it
+  starts and asks before installing, like **System → Updates** on the Switch.
+  You can turn the check off in Settings.
+- **More icon pictures:** WebP, HEIC and AVIF (what phones and browsers save).
+- **Copy the title only**, for a new icon without copying anything else.
+- **Safer copies:** a movie pack deleted from your PC stays on your Switch.
+  After deleting the app's work folder, only the title needs building again.
+
 ## What's new in PKP1.2.2
 
 **Smoother setup and updates**, both found thanks to a player's reports:
