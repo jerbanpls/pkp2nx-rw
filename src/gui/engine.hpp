@@ -49,6 +49,11 @@ Settings& settings();
 // ~/.local/share/ounce2nx, %LOCALAPPDATA%\Ounce2NX, ~/Library/Application
 // Support/Ounce2NX.
 std::string dataDir();
+// The newest checkout in dataDir()/checkouts other than `exclude` that holds a
+// game's local.ini (its paths and icon), by that file's date; else empty.
+// Where a new checkout takes the games' paths from when the one used before
+// is gone (switchRepo, app.cpp).
+std::string newestCheckoutWithGames(const std::string& exclude);
 void loadSettings();
 bool saveSettings(std::string* error = nullptr);
 std::string settingsFile();

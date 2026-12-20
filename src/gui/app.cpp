@@ -267,9 +267,15 @@ void switchRepo(const std::string& path)
     forgetHello();
     gamesForget();
     refreshDoctor();
-    // The games' paths (local.ini) come along from the checkout before.
-    if (!old.empty() && old != path && !enginePath(old).empty()) {
-        startTask("adopt-local", { "adopt-local", old }, [](const Task&) { refreshGames(); });
+    // The games' paths and icons (local.ini) come along from the checkout
+    // before; when it is gone (its folder deleted, or a portable copy moved),
+    // from the newest other checkout the app downloaded. adopt-local copies
+    // only where this checkout has none, so nothing chosen here is replaced.
+    std::string from = !old.empty() && old != path && !enginePath(old).empty()
+                           ? old
+                           : newestCheckoutWithGames(path);
+    if (!from.empty()) {
+        startTask("adopt-local", { "adopt-local", from }, [](const Task&) { refreshGames(); });
     } else {
         refreshGames();
     }

@@ -7,6 +7,16 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+### Improved
+
+- **The title step warns when no icon is chosen.** PKP2NX brings no cover art, so a title built
+  without a picture shows a grey "?" on the home screen. The step now says so before you build.
+- **Game settings and icons survive a missing earlier app.** When the desktop app moves to a new
+  version and the earlier version's files are gone, it takes the games' paths and icon from the
+  newest other copy it downloaded, instead of starting empty.
+
 ## PKP1.2.2
 
 You must own the game and supply your own dump. No game data is included.

@@ -335,6 +335,35 @@ std::string dataDir()
     return str(base);
 }
 
+std::string newestCheckoutWithGames(const std::string& exclude)
+{
+    std::error_code ec;
+    fs::path skip = u8(exclude).lexically_normal();
+    fs::path best;
+    fs::file_time_type when{};
+    for (fs::directory_iterator it(u8(dataDir()) / "checkouts", ec), end; !ec && it != end;
+         it.increment(ec)) {
+        if (!it->is_directory(ec) || it->path().lexically_normal() == skip) {
+            continue;
+        }
+        std::error_code gec;
+        for (fs::directory_iterator g(it->path() / "games", gec), gend; !gec && g != gend;
+             g.increment(gec)) {
+            std::error_code fec;
+            fs::path local = g->path() / "local.ini";
+            if (!fs::is_regular_file(local, fec)) {
+                continue;
+            }
+            auto t = fs::last_write_time(local, fec);
+            if (!fec && (best.empty() || t > when)) {
+                best = it->path();
+                when = t;
+            }
+        }
+    }
+    return best.empty() ? "" : str(best);
+}
+
 std::string checkoutSource(const std::string& repo, std::string* commit)
 {
     std::ifstream f(u8(repo + "/.o2n-source.json"));

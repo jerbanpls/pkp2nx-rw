@@ -337,6 +337,16 @@ def use_bundled_ffmpeg():
     return d
 
 
+NO_ICON = ("No icon chosen: the home screen shows a grey \"?\" for this title. "
+           "Choose an icon before building it.")
+
+
+def icon_line(icon):
+    """The title step's icon line: the chosen picture, or a warning that the
+    title will have none (PKP2NX brings no cover art)."""
+    return "\nIcon: " + icon if icon else "\n" + NO_ICON
+
+
 def which_any(*names):
     for n in names:
         p = shutil.which(n)
@@ -1112,7 +1122,7 @@ def cmd_state(args):
           "The runtime changed since the last build: build it again." if stale else
           icon_stale if icon_stale else
           "Not built yet.") +
-         ("\nIcon: " + icon if icon else ""),
+         icon_line(icon),
          needs=("keys", "runtime", "hacbrewpack", "switch_tools"))
     if info["loads_modules"]:
         have = bool(info["local"].get("exefs")) and have_modules(info)
