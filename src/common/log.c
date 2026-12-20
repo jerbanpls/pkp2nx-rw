@@ -1,233 +1,183 @@
-#include "o2n/log.h"
-
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/log.h>
+#include <o2n/util.h>
 #include <stdarg.h>
-#include <stdbool.h>
+#include <stdatomic.h>
 
-#include "o2n/util.h"
-
-#define RING_SLOTS 8192u /* power of two; 8192 * 256 B = 2 MiB */
-#define RING_MASK (RING_SLOTS - 1)
-
+enum { CAPACITY = 8192, RAW_LIMIT = 246 };
+/* Tickets start at one. The low byte of a stamp is the committed
+ * length, or 255 while a writer owns the slot. */
 typedef struct {
-    uint64_t seq; /* index + 1 once committed */
-    uint16_t len;
-    char text[256 - 8 - 2];
+    _Atomic uint64_t stamp;
+    _Atomic uint64_t words[31];
 } Slot;
 
-_Static_assert(sizeof(Slot) == 256, "log slot size");
-
-static Slot g_ring[RING_SLOTS];
-static uint64_t g_head;
-static uint64_t g_tail;
-static uint64_t g_dropped;
-static int g_level = O2N_LOG_INFO;
-
-static const char *const k_prefix[] = {"E ", "I ", "D ", "T "};
+static Slot ring[CAPACITY];
+static _Atomic uint64_t skipped[CAPACITY];
+static _Alignas(64) _Atomic uint64_t issued;
+static _Alignas(64) _Atomic uint64_t discarded;
+static uint64_t consumed;
+static _Alignas(64) atomic_int threshold = O2N_LOG_INFO;
 
 void o2n_log_set_level(int level)
 {
-    __atomic_store_n(&g_level, level, __ATOMIC_RELAXED);
+    atomic_store_explicit(&threshold, level, memory_order_relaxed);
 }
 
 int o2n_log_get_level(void)
 {
-    return __atomic_load_n(&g_level, __ATOMIC_RELAXED);
-}
-
-static void commit(const char *text, size_t len)
-{
-    uint64_t idx = __atomic_fetch_add(&g_head, 1, __ATOMIC_RELAXED);
-    Slot *s = &g_ring[idx & RING_MASK];
-    /* Invalidate first so a concurrent reader of a lapped slot sees a change. */
-    __atomic_store_n(&s->seq, 0, __ATOMIC_RELAXED);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    if (len > sizeof(s->text)) {
-        len = sizeof(s->text);
-    }
-    o2n_memcpy(s->text, text, len);
-    s->len = (uint16_t)len;
-    __atomic_store_n(&s->seq, idx + 1, __ATOMIC_RELEASE);
-}
-
-void o2n_log_raw(const char *text, size_t len)
-{
-    commit(text, len);
-}
-
-void o2n_log(int level, const char *fmt, ...)
-{
-    if (level > o2n_log_get_level()) {
-        return;
-    }
-    char line[O2N_LOG_LINE_MAX];
-    int lv = level < 0 ? 0 : (level > 3 ? 3 : level);
-    size_t pre = o2n_strlcpy(line, k_prefix[lv], sizeof(line));
-    va_list ap;
-    va_start(ap, fmt);
-    int n = o2n_vsnprintf(line + pre, sizeof(line) - pre, fmt, ap);
-    va_end(ap);
-    size_t len = pre + (n < 0 ? 0 : (size_t)n);
-    if (len >= sizeof(line)) {
-        len = sizeof(line) - 1;
-    }
-    commit(line, len);
-}
-
-/* Where a piece of at most room bytes of text ends: after the last ", " or
-   "; " in its second half, else at room. */
-static size_t piece_end(const char *text, size_t len, size_t room)
-{
-    if (len <= room) {
-        return len;
-    }
-    for (size_t i = room; i > room / 2; i--) {
-        if (text[i - 1] == ' ' && (text[i - 2] == ',' || text[i - 2] == ';')) {
-            return i;
-        }
-    }
-    return room;
-}
-
-void o2n_log_long(int level, const char *fmt, ...)
-{
-    if (level > o2n_log_get_level()) {
-        return;
-    }
-    char buf[O2N_LOG_LONG_MAX];
-    va_list ap;
-    va_start(ap, fmt);
-    int n = o2n_vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    size_t len = n < 0 ? 0 : (size_t)n;
-    if (len >= sizeof(buf)) {
-        len = sizeof(buf) - 1;
-    }
-    /* The tag: the text up to and with the first ": ", if it is short. */
-    size_t tag = 0;
-    for (size_t i = 0; i + 1 < len && i < 40; i++) {
-        if (buf[i] == ':' && buf[i + 1] == ' ') {
-            tag = i + 2;
-            break;
-        }
-    }
-    int lv = level < 0 ? 0 : (level > 3 ? 3 : level);
-    size_t at = 0;
-    do {
-        char line[O2N_LOG_LINE_MAX];
-        size_t pre = o2n_strlcpy(line, k_prefix[lv], sizeof(line));
-        if (at) {
-            o2n_memcpy(line + pre, buf, tag);
-            pre += tag;
-            line[pre++] = ' ';
-            line[pre++] = ' ';
-        }
-        size_t take = piece_end(buf + at, len - at, sizeof(line) - 1 - pre);
-        o2n_memcpy(line + pre, buf + at, take);
-        size_t ll = pre + take;
-        while (ll > pre && line[ll - 1] == ' ') {
-            ll--;
-        }
-        commit(line, ll);
-        at += take;
-        while (at < len && buf[at] == ' ') {
-            at++;
-        }
-    } while (at < len);
-}
-
-size_t o2n_log_recent(char *out, size_t cols, size_t n)
-{
-    if (!n || !cols) {
-        return 0;
-    }
-    uint64_t head = __atomic_load_n(&g_head, __ATOMIC_ACQUIRE);
-    uint64_t oldest = head > RING_SLOTS ? head - RING_SLOTS : 0;
-    size_t got = 0;
-    /* Newest first into the end of out, then moved to the front. */
-    for (uint64_t idx = head; idx > oldest && got < n && head - idx < 4 * n + 8; idx--) {
-        Slot *s = &g_ring[(idx - 1) & RING_MASK];
-        uint64_t seq = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
-        if (seq != idx) {
-            continue;
-        }
-        size_t len = s->len;
-        if (len > sizeof(s->text)) {
-            len = sizeof(s->text);
-        }
-        if (len > cols - 1) {
-            len = cols - 1;
-        }
-        char *dst = out + (n - 1 - got) * cols;
-        o2n_memcpy(dst, s->text, len);
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&s->seq, __ATOMIC_RELAXED) != seq) {
-            continue;
-        }
-        while (len && (dst[len - 1] == '\n' || dst[len - 1] == '\r')) {
-            len--;
-        }
-        dst[len] = 0;
-        got++;
-    }
-    if (got < n) {
-        /* Down to the front; forward copy is safe as dst < src. */
-        const char *src = out + (n - got) * cols;
-        for (size_t i = 0; i < got * cols; i++) {
-            out[i] = src[i];
-        }
-    }
-    return got;
-}
-
-size_t o2n_log_drain(O2nLogSink sink, void *ctx)
-{
-    size_t lines = 0;
-    char buf[sizeof(((Slot *)0)->text)];
-    for (;;) {
-        uint64_t tail = g_tail;
-        uint64_t head = __atomic_load_n(&g_head, __ATOMIC_ACQUIRE);
-        if (tail == head) {
-            break;
-        }
-        if (head - tail > RING_SLOTS) {
-            /* Writers lapped us: skip to the oldest slot that can still be intact. */
-            uint64_t skip = head - tail - RING_SLOTS;
-            __atomic_fetch_add(&g_dropped, skip, __ATOMIC_RELAXED);
-            g_tail = tail + skip;
-            continue;
-        }
-        Slot *s = &g_ring[tail & RING_MASK];
-        uint64_t seq = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
-        if (seq != tail + 1) {
-            if (seq > tail + 1) {
-                /* Overwritten by a newer line. */
-                __atomic_fetch_add(&g_dropped, 1, __ATOMIC_RELAXED);
-                g_tail = tail + 1;
-                continue;
-            }
-            break; /* reserved but not committed yet */
-        }
-        size_t len = s->len;
-        if (len > sizeof(buf)) {
-            len = sizeof(buf);
-        }
-        o2n_memcpy(buf, s->text, len);
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&s->seq, __ATOMIC_RELAXED) != seq) {
-            __atomic_fetch_add(&g_dropped, 1, __ATOMIC_RELAXED);
-            g_tail = tail + 1;
-            continue;
-        }
-        g_tail = tail + 1;
-        if (sink) {
-            sink(ctx, buf, len);
-        }
-        lines++;
-    }
-    return lines;
+    return atomic_load_explicit(&threshold, memory_order_relaxed);
 }
 
 uint64_t o2n_log_dropped(void)
 {
-    return __atomic_load_n(&g_dropped, __ATOMIC_RELAXED);
+    return atomic_load_explicit(&discarded, memory_order_relaxed);
+}
+
+void o2n_log_raw(const char *text, size_t len)
+{
+    if (len > RAW_LIMIT) len = RAW_LIMIT;
+    uint64_t ticket = atomic_fetch_add_explicit(&issued, 1, memory_order_relaxed) + 1;
+    size_t index = ticket % CAPACITY;
+    Slot *slot = ring + index;
+    uint64_t prior = atomic_load_explicit(&slot->stamp, memory_order_relaxed);
+    /* A preempted producer can be lapped. Never let two producers
+     * write the same payload, or wait for the preempted thread. */
+    if ((prior >> 8) >= ticket || (prior & 255) == 255 ||
+        !atomic_compare_exchange_strong_explicit(&slot->stamp, &prior,
+            (ticket << 8) | 255, memory_order_relaxed, memory_order_relaxed)) {
+        atomic_store_explicit(&skipped[index], ticket, memory_order_release);
+        return;
+    }
+    atomic_thread_fence(memory_order_release);
+    for (size_t i = 0; i < len; i += 8) {
+        uint64_t word = 0;
+        size_t take = len-i < 8 ? len-i : 8;
+        __builtin_memcpy(&word, text+i, take);
+        atomic_store_explicit(&slot->words[i/8], word, memory_order_relaxed);
+    }
+    atomic_store_explicit(&slot->stamp, (ticket << 8) | len, memory_order_release);
+}
+
+/* -1 means overwritten, -2 means still pending. The payload itself
+ * uses atomic words so an interrupted reader can safely retry. */
+static int read_line(uint64_t ticket, char *buffer)
+{
+    size_t index = ticket % CAPACITY;
+    Slot *slot = ring + index;
+    uint64_t stamp = atomic_load_explicit(&slot->stamp, memory_order_acquire);
+    if ((stamp >> 8) > ticket) return -1;
+    unsigned len = stamp & 255;
+    if ((stamp >> 8) != ticket || len == 255)
+        return atomic_load_explicit(&skipped[index], memory_order_acquire) >= ticket ? -1 : -2;
+    for (unsigned i = 0; i < len; i += 8) {
+        uint64_t word = atomic_load_explicit(&slot->words[i/8], memory_order_relaxed);
+        __builtin_memcpy(buffer + i, &word, 8);
+    }
+    atomic_thread_fence(memory_order_acquire);
+    if (atomic_load_explicit(&slot->stamp, memory_order_relaxed) != stamp) return -1;
+    buffer[len] = 0;
+    return (int)len;
+}
+
+size_t o2n_log_drain(O2nLogSink sink, void *ctx)
+{
+    char buffer[248];
+    uint64_t end = atomic_load_explicit(&issued, memory_order_relaxed);
+    size_t sent = 0;
+    uint64_t start = consumed;
+    if (end - consumed > CAPACITY) consumed = end - CAPACITY;
+    while (consumed < end) {
+        int length = read_line(consumed+1, buffer);
+        if (length == -2) break;
+        ++consumed;
+        if (length >= 0) {
+            sink(ctx, buffer, length);
+            ++sent;
+        }
+    }
+    uint64_t lost = consumed - start - sent;
+    if (lost) atomic_fetch_add_explicit(&discarded, lost, memory_order_relaxed);
+    return sent;
+}
+
+size_t o2n_log_recent(char *out, size_t cols, size_t n)
+{
+    if (!cols || !n) return 0;
+    char buffer[248];
+    uint64_t end = atomic_load_explicit(&issued, memory_order_relaxed);
+    size_t available = end < CAPACITY ? end : CAPACITY;
+    if (available > n) available = n;
+    size_t rows = 0;
+    for (uint64_t ticket = end - available + 1; ticket <= end; ++ticket) {
+        if (read_line(ticket, buffer) < 0) continue;
+        o2n_strlcpy(out + rows*cols, buffer, cols);
+        ++rows;
+    }
+    return rows;
+}
+
+static char marker(int level)
+{
+    return (unsigned)level <= O2N_LOG_TRACE ? "EIDT"[level] : '?';
+}
+
+void o2n_log(int level, const char *fmt, ...)
+{
+    if (level > o2n_log_get_level()) return;
+    char line[O2N_LOG_LINE_MAX];
+    line[0] = marker(level);
+    line[1] = ' ';
+    va_list args;
+    va_start(args, fmt);
+    int count = o2n_vsnprintf(line+2, sizeof line-2, fmt, args);
+    va_end(args);
+    size_t length = (size_t)count + 2;
+    o2n_log_raw(line, length < sizeof line ? length : sizeof line-1);
+}
+
+void o2n_log_long(int level, const char *fmt, ...)
+{
+    if (level > o2n_log_get_level()) return;
+    char message[O2N_LOG_LONG_MAX], line[O2N_LOG_LINE_MAX];
+    va_list args;
+    va_start(args, fmt);
+    o2n_vsnprintf(message, sizeof message, fmt, args);
+    va_end(args);
+    size_t length = o2n_strlen(message);
+    size_t tag = 0;
+    for (size_t i = 0; i < 32 && i+1 < length; ++i) {
+        if (message[i] == ':' && message[i+1] == ' ') {
+            tag = i+2;
+            break;
+        }
+    }
+    line[0] = marker(level);
+    line[1] = ' ';
+    size_t prefix = 2, pos = 0;
+    do {
+        size_t room = sizeof line - prefix - 1;
+        size_t take = length - pos, skip = 0;
+        if (take > room) {
+            take = room;
+            /* Avoid splitting off a very short fragment. */
+            for (size_t i = room; i > room/2; --i) {
+                char ch = message[pos+i-1];
+                if ((ch == ',' || ch == ';') && message[pos+i] == ' ') {
+                    take = i;
+                    skip = 1;
+                    break;
+                }
+            }
+        }
+        o2n_memcpy(line+prefix, message+pos, take);
+        o2n_log_raw(line, prefix+take);
+        pos += take + skip;
+        if (prefix == 2) {
+            o2n_memcpy(line+2, message, tag);
+            line[2+tag] = line[3+tag] = ' ';
+            prefix = 4+tag;
+        }
+    } while (pos < length);
 }

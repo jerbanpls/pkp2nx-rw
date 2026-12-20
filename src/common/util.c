@@ -1,329 +1,237 @@
-#include "o2n/util.h"
-
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/util.h>
+#include <o2n/spin.h>
+#include <limits.h>
 #include <stdarg.h>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
+
+void o2n_spin_yield(void)
+{
+#ifdef __SWITCH__
+    svcSleepThread(-2);
+#endif
+}
 
 void o2n_memcpy(void *dst, const void *src, size_t n)
 {
-    uint8_t *d = (uint8_t *)dst;
-    const uint8_t *s = (const uint8_t *)src;
-    /* 8 bytes a step, aligned or not: the runtime copies only normal memory
-       (cached or uncached), where the CPU takes unaligned loads and stores.
-       Byte by byte, a copy with a pointer not 8-byte aligned (a record field
-       after a 4-byte one, a game's 4-byte array) costs game threads much
-       time. Aligned pointers still copy aligned words. */
-    while (n >= 8) {
-        uint64_t v;
-        __builtin_memcpy(&v, s, 8);
-        __builtin_memcpy(d, &v, 8);
-        d += 8;
-        s += 8;
-        n -= 8;
-    }
-    while (n--) {
-        *d++ = *s++;
-    }
+    if (n) __builtin_memcpy(dst, src, n);
 }
 
 void o2n_memset(void *dst, int value, size_t n)
 {
-    uint8_t *d = (uint8_t *)dst;
-    uint8_t v = (uint8_t)value;
-    if (((uintptr_t)d & 7) == 0) {
-        uint64_t w = v * 0x0101010101010101ULL;
-        while (n >= 8) {
-            *(uint64_t *)(void *)d = w;
-            d += 8;
-            n -= 8;
-        }
-    }
-    while (n--) {
-        *d++ = v;
-    }
+    if (n) __builtin_memset(dst, value, n);
 }
 
 int o2n_memcmp(const void *a, const void *b, size_t n)
 {
-    const uint8_t *x = (const uint8_t *)a;
-    const uint8_t *y = (const uint8_t *)b;
-    for (size_t i = 0; i < n; i++) {
-        if (x[i] != y[i]) {
-            return x[i] < y[i] ? -1 : 1;
-        }
-    }
+    const unsigned char *x = a, *y = b;
+    for (size_t i = 0; i < n; ++i)
+        if (x[i] != y[i]) return x[i] - y[i];
     return 0;
 }
 
 size_t o2n_strlen(const char *s)
 {
-    size_t n = 0;
-    while (s[n]) {
-        n++;
-    }
-    return n;
+    const char *end = s;
+    while (*end) ++end;
+    return (size_t)(end - s);
 }
 
 size_t o2n_strnlen(const char *s, size_t max)
 {
-    size_t n = 0;
-    while (n < max && s[n]) {
-        n++;
-    }
-    return n;
-}
-
-int o2n_strcmp(const char *a, const char *b)
-{
-    while (*a && *a == *b) {
-        a++;
-        b++;
-    }
-    return (unsigned char)*a - (unsigned char)*b;
+    size_t used = 0;
+    while (used < max && s[used]) ++used;
+    return used;
 }
 
 int o2n_strncmp(const char *a, const char *b, size_t n)
 {
-    for (size_t i = 0; i < n; i++) {
-        if (a[i] != b[i] || !a[i]) {
-            return (unsigned char)a[i] - (unsigned char)b[i];
-        }
+    for (size_t i = 0; i < n; ++i) {
+        int delta = (unsigned char)a[i] - (unsigned char)b[i];
+        if (delta || !a[i]) return delta;
     }
     return 0;
 }
 
+int o2n_strcmp(const char *a, const char *b)
+{
+    return o2n_strncmp(a, b, SIZE_MAX);
+}
+
 size_t o2n_strlcpy(char *dst, const char *src, size_t dstsz)
 {
-    size_t len = o2n_strlen(src);
+    size_t length = o2n_strlen(src);
     if (dstsz) {
-        size_t n = len < dstsz - 1 ? len : dstsz - 1;
-        o2n_memcpy(dst, src, n);
-        dst[n] = 0;
+        size_t fit = length < dstsz ? length : dstsz - 1;
+        o2n_memcpy(dst, src, fit);
+        dst[fit] = 0;
     }
-    return len;
+    return length;
 }
 
 size_t o2n_strlcat(char *dst, const char *src, size_t dstsz)
 {
-    size_t used = o2n_strnlen(dst, dstsz);
-    if (used == dstsz) {
-        return used + o2n_strlen(src);
-    }
-    return used + o2n_strlcpy(dst + used, src, dstsz - used);
+    size_t prefix = o2n_strnlen(dst, dstsz);
+    if (prefix == dstsz) return prefix + o2n_strlen(src);
+    return prefix + o2n_strlcpy(dst + prefix, src, dstsz - prefix);
 }
 
 bool o2n_path_join(char *dst, size_t dstsz, const char *dir, const char *name)
 {
-    size_t dl = o2n_strlen(dir);
-    while (dl > 1 && dir[dl - 1] == '/') {
-        dl--;
-    }
-    while (*name == '/') {
-        name++;
-    }
-    size_t nl = o2n_strlen(name);
-    if (dl + 1 + nl + 1 > dstsz) {
-        return false;
-    }
-    o2n_memcpy(dst, dir, dl);
-    dst[dl] = '/';
-    o2n_memcpy(dst + dl + 1, name, nl);
-    dst[dl + 1 + nl] = 0;
+    size_t left = o2n_strlen(dir);
+    while (left > 1 && dir[left-1] == '/') --left;
+    while (*name == '/') ++name;
+    size_t right = o2n_strlen(name);
+    if (dstsz <= left || dstsz - left <= right + 1) return false;
+    if (dst != dir) o2n_memcpy(dst, dir, left);
+    dst[left] = '/';
+    o2n_memcpy(dst + left + 1, name, right + 1);
     return true;
 }
 
-/* --- formatter ----------------------------------------------------------- */
-
+/* Count all requested bytes even once the output buffer is full. */
 typedef struct {
-    char *dst;
-    size_t cap;
-    size_t len;
-} Out;
+    char *next;
+    size_t room, total;
+} Output;
 
-static void out_ch(Out *o, char c)
+static inline void emit(Output *o, const char *text, char fill, size_t amount)
 {
-    if (o->len + 1 < o->cap) {
-        o->dst[o->len] = c;
+    size_t fit = amount < o->room ? amount : o->room;
+    if (fit) {
+        if (text) o2n_memcpy(o->next, text, fit);
+        else o2n_memset(o->next, fill, fit);
+        o->next += fit;
+        o->room -= fit;
     }
-    o->len++;
+    o->total += amount;
 }
 
-static void out_pad(Out *o, char c, int n)
+static unsigned decimal(const char **cursor)
 {
-    while (n-- > 0) {
-        out_ch(o, c);
+    unsigned value = 0;
+    while (**cursor >= '0' && **cursor <= '9') {
+        unsigned digit = *(*cursor)++ - '0';
+        value = value > (INT_MAX - digit) / 10 ? INT_MAX : 10 * value + digit;
     }
-}
-
-static void out_str(Out *o, const char *s, int maxlen, int width, bool left)
-{
-    if (!s) {
-        s = "(null)";
-    }
-    int n = 0;
-    while ((maxlen < 0 || n < maxlen) && s[n]) {
-        n++;
-    }
-    if (!left) {
-        out_pad(o, ' ', width - n);
-    }
-    for (int i = 0; i < n; i++) {
-        out_ch(o, s[i]);
-    }
-    if (left) {
-        out_pad(o, ' ', width - n);
-    }
-}
-
-/* sign: '-', '+' or 0 (none). */
-static void out_num(Out *o, uint64_t v, char sign, unsigned base, bool upper, int width,
-                    bool zero, bool left)
-{
-    char buf[24];
-    int n = 0;
-    const char *digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
-    do {
-        buf[n++] = digits[v % base];
-        v /= base;
-    } while (v);
-    int total = n + (sign ? 1 : 0);
-    if (!left && !zero) {
-        out_pad(o, ' ', width - total);
-    }
-    if (sign) {
-        out_ch(o, sign);
-    }
-    if (!left && zero) {
-        out_pad(o, '0', width - total);
-    }
-    while (n) {
-        out_ch(o, buf[--n]);
-    }
-    if (left) {
-        out_pad(o, ' ', width - total);
-    }
+    return value;
 }
 
 int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap)
 {
-    Out o = {dst, dstsz, 0};
-    for (; *fmt; fmt++) {
+    Output out = {dst, dstsz ? dstsz - 1 : 0, 0};
+    while (*fmt) {
         if (*fmt != '%') {
-            out_ch(&o, *fmt);
+            const char *start = fmt;
+            do ++fmt; while (*fmt && *fmt != '%');
+            emit(&out, start, 0, fmt - start);
             continue;
         }
-        fmt++;
-        bool left = false;
-        bool zero = false;
-        bool plus = false;
-        for (;; fmt++) {
-            if (*fmt == '-') {
-                left = true;
-            } else if (*fmt == '+') {
-                plus = true;
-            } else if (*fmt == '0') {
-                zero = true;
-            } else {
-                break;
-            }
+        ++fmt;
+        bool left = false, zero = false;
+        while (*fmt == '-' || *fmt == '0') {
+            if (*fmt++ == '-') left = true;
+            else zero = true;
         }
-        int width = 0;
-        if (*fmt == '*') {
-            width = va_arg(ap, int);
-            fmt++;
-        } else {
-            while (*fmt >= '0' && *fmt <= '9') {
-                width = width * 10 + (*fmt++ - '0');
-            }
-        }
-        int prec = -1;
+        unsigned width = decimal(&fmt);
+        int precision = -1;
         if (*fmt == '.') {
-            fmt++;
+            ++fmt;
             if (*fmt == '*') {
-                prec = va_arg(ap, int);
-                fmt++;
+                ++fmt;
+                precision = va_arg(ap, int);
+            } else precision = (int)decimal(&fmt);
+        }
+        enum { NORMAL, LONG, WIDE, SIZE } kind = NORMAL;
+        if (*fmt == 'l') {
+            ++fmt;
+            kind = LONG;
+            if (*fmt == 'l') { ++fmt; kind = WIDE; }
+        } else if (*fmt == 'z') { ++fmt; kind = SIZE; }
+
+        char code = *fmt;
+        if (code) ++fmt;
+        char scratch[32], *end = scratch + sizeof scratch;
+        const char *text = scratch, *prefix = "";
+        size_t length = 1, lead = 0;
+        if (code == 's') {
+            text = va_arg(ap, const char *);
+            if (!text) text = "(null)";
+            length = precision < 0 ? o2n_strlen(text) : o2n_strnlen(text, precision);
+            zero = false;
+        } else if (code == 'c') {
+            scratch[0] = (char)va_arg(ap, int);
+            zero = false;
+        } else if (code == '%' || !code) {
+            scratch[0] = '%';
+        } else if (code == 'i' || code == 'd' || code == 'u' ||
+                   code == 'p' || code == 'x' || code == 'X') {
+            uint64_t value;
+            if (code == 'p') {
+                value = (uintptr_t)va_arg(ap, void *);
+                prefix = "0x";
+                lead = 2;
+            } else if (code == 'd' || code == 'i') {
+                int64_t signed_value;
+                switch (kind) {
+                case SIZE: signed_value = va_arg(ap, ptrdiff_t); break;
+                case LONG: signed_value = va_arg(ap, long); break;
+                case WIDE: signed_value = va_arg(ap, long long); break;
+                default: signed_value = va_arg(ap, int);
+                }
+                value = (uint64_t)signed_value;
+                if (signed_value < 0) {
+                    value = 0 - value;
+                    prefix = "-";
+                    lead = 1;
+                }
             } else {
-                prec = 0;
-                while (*fmt >= '0' && *fmt <= '9') {
-                    prec = prec * 10 + (*fmt++ - '0');
+                switch (kind) {
+                case SIZE: value = va_arg(ap, size_t); break;
+                case LONG: value = va_arg(ap, unsigned long); break;
+                case WIDE: value = va_arg(ap, unsigned long long); break;
+                default: value = va_arg(ap, unsigned);
                 }
             }
+            char *digits = end;
+            if (code == 'x' || code == 'X' || code == 'p') {
+                const char *alphabet = code == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+                do {
+                    *--digits = alphabet[value & 15];
+                    value >>= 4;
+                } while (value);
+            } else {
+                do {
+                    *--digits = '0' + value % 10;
+                    value /= 10;
+                } while (value);
+            }
+            text = digits;
+            length = end - digits;
+        } else {
+            scratch[0] = '%';
+            scratch[1] = code;
+            length = 2;
         }
-        int lng = 0;
-        while (*fmt == 'l') {
-            lng++;
-            fmt++;
-        }
-        if (*fmt == 'z') {
-            lng = 2;
-            fmt++;
-        }
-        switch (*fmt) {
-        case 's':
-            out_str(&o, va_arg(ap, const char *), prec, width, left);
-            break;
-        case 'c':
-            out_ch(&o, (char)va_arg(ap, int));
-            break;
-        case 'd':
-        case 'i': {
-            int64_t v = lng ? va_arg(ap, int64_t) : va_arg(ap, int);
-            uint64_t mag = v < 0 ? (uint64_t)0 - (uint64_t)v : (uint64_t)v;
-            out_num(&o, mag, v < 0 ? '-' : plus ? '+' : 0, 10, false, width, zero, left);
-            break;
-        }
-        case 'u':
-            out_num(&o, lng ? va_arg(ap, uint64_t) : va_arg(ap, unsigned), 0, 10, false,
-                    width, zero, left);
-            break;
-        case 'x':
-        case 'X':
-            out_num(&o, lng ? va_arg(ap, uint64_t) : va_arg(ap, unsigned), 0, 16,
-                    *fmt == 'X', width, zero, left);
-            break;
-        case 'p':
-            out_ch(&o, '0');
-            out_ch(&o, 'x');
-            out_num(&o, (uint64_t)(uintptr_t)va_arg(ap, void *), 0, 16, false, width, zero,
-                    left);
-            break;
-        case '%':
-            out_ch(&o, '%');
-            break;
-        case 0:
-            fmt--;
-            break;
-        default:
-            out_ch(&o, '%');
-            out_ch(&o, *fmt);
-            break;
-        }
+        size_t pad = width > length + lead ? width - length - lead : 0;
+        if (pad && !left && !zero) emit(&out, NULL, ' ', pad);
+        if (lead) emit(&out, prefix, 0, lead);
+        if (pad && !left && zero) emit(&out, NULL, '0', pad);
+        emit(&out, text, 0, length);
+        if (pad && left) emit(&out, NULL, ' ', pad);
     }
-    if (dstsz) {
-        dst[o.len < dstsz ? o.len : dstsz - 1] = 0;
-    }
-    return (int)o.len;
+    if (dstsz) *out.next = 0;
+    return (int)out.total;
 }
 
 int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
 {
-    va_list ap;
-    va_start(ap, fmt);
-    int n = o2n_vsnprintf(dst, dstsz, fmt, ap);
-    va_end(ap);
-    return n;
+    va_list args;
+    va_start(args, fmt);
+    int written = o2n_vsnprintf(dst, dstsz, fmt, args);
+    va_end(args);
+    return written;
 }
-
-#include "o2n/spin.h"
-
-#ifdef __SWITCH__
-#include <switch/types.h>
-#include <switch/kernel/svc.h>
-
-void o2n_spin_yield(void)
-{
-    svcSleepThread(-2); /* yield to any thread, including lower priority ones */
-}
-#else
-void o2n_spin_yield(void)
-{
-}
-#endif
