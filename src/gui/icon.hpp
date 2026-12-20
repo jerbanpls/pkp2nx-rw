@@ -31,7 +31,9 @@ std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, st
 // itself when the title builder takes it as it is, else its conversion,
 // saved in `dir` as <folder>-<16 hex digits>.jpg. The folder's earlier
 // conversions there go, but `keep` (the icon chosen now). "" when there is
-// none; `why` then says why.
+// none; `why` then says why. A picture of a format this app does not read
+// itself (WebP, HEIC, AVIF) goes through `ffmpeg` (a program path or name;
+// empty: none) first.
 std::string fileFor(const std::string& path, const std::string& dir, const std::string& folder,
-                    const std::string& keep, std::string& why);
+                    const std::string& keep, const std::string& ffmpeg, std::string& why);
 }

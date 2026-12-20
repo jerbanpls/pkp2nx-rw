@@ -1,5 +1,7 @@
 #include "icon.hpp"
 
+#include "proc.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <climits>
@@ -351,10 +353,65 @@ bool conversionOf(const std::string& name, const std::string& folder)
     }
     return true;
 }
+
+// Whether stb_image reads the picture's format (JPEG, PNG, BMP, GIF, PSD).
+bool readable(const std::vector<unsigned char>& data)
+{
+    int w = 0, h = 0, n = 0;
+    return !data.empty() && data.size() <= (size_t)INT_MAX &&
+           stbi_info_from_memory(data.data(), (int)data.size(), &w, &h, &n);
+}
+
+// A picture of another format (WebP, HEIC, AVIF: what phones and browsers
+// save, often named .jpg) as a PNG made by ffmpeg, turned upright as the
+// picture says. Full size: a resize filter would clash with the one ffmpeg
+// builds for a HEIC made of tiles (what phones save); convert() scales it. Empty when that fails; `why`
+// then says why.
+std::vector<unsigned char> decodeWithFfmpeg(const std::string& path, const std::string& ffmpeg,
+                                            const std::string& dir, const std::string& folder,
+                                            std::string& why)
+{
+    const std::string noTool =
+        "a picture of a kind this app reads only with ffmpeg (WebP, HEIC or AVIF), and ffmpeg "
+        "was not found. Save the picture as JPG or PNG (in Paint: File > Save as > PNG) and "
+        "choose that, or install ffmpeg as the movie guide shows";
+    if (ffmpeg.empty()) {
+        why = noTool;
+        return {};
+    }
+    std::error_code ec;
+    fs::create_directories(u8(dir), ec);
+    fs::path tmp = u8(dir) / u8(folder + "-decode.png");
+    fs::remove(tmp, ec);
+    Process p;
+    std::string error, line, last;
+    if (!p.start({ ffmpeg, "-nostdin", "-v", "error", "-i", path, "-frames:v", "1", "-y", str(tmp) },
+                 {}, error)) {
+        why = noTool;
+        return {};
+    }
+    while (p.readLine(line)) {
+        if (!line.empty()) {
+            last = line;
+        }
+    }
+    int rc = p.wait();
+    std::ifstream f(tmp, std::ios::binary);
+    std::vector<unsigned char> png((std::istreambuf_iterator<char>(f)),
+                                   std::istreambuf_iterator<char>());
+    f.close();
+    fs::remove(tmp, ec);
+    if (rc != 0 || png.empty()) {
+        why = "not a picture this app or ffmpeg reads" + (last.empty() ? "" : " (" + last + ")") +
+              ". Save it as JPG or PNG and choose that";
+        return {};
+    }
+    return png;
+}
 }
 
 std::string fileFor(const std::string& path, const std::string& dir, const std::string& folder,
-                    const std::string& keep, std::string& why)
+                    const std::string& keep, const std::string& ffmpeg, std::string& why)
 {
     std::ifstream f(u8(path), std::ios::binary);
     std::vector<unsigned char> data((std::istreambuf_iterator<char>(f)),
@@ -367,6 +424,13 @@ std::string fileFor(const std::string& path, const std::string& dir, const std::
         return path;
     }
     std::string reason;
+    if (!readable(data)) {
+        data = decodeWithFfmpeg(path, ffmpeg, dir, folder, reason);
+        if (data.empty()) {
+            why = path + ": " + reason;
+            return "";
+        }
+    }
     std::vector<unsigned char> jpg = convert(data, reason);
     if (jpg.empty()) {
         why = path + ": " + reason;

@@ -93,6 +93,9 @@ std::string payloadRepo();
 std::string payloadCheckout();
 bool checkoutHasRuntime(const std::string& repo);
 bool bundledToolsReady();
+// The ffmpeg program for pictures and movies: the checkout's bundled one, else
+// "ffmpeg" (looked up in PATH when it runs).
+std::string ffmpegProgram();
 
 struct Call
 {

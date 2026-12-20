@@ -2712,6 +2712,11 @@ def as_saved(stamp):
     return None if stamp is None else json.loads(json.dumps(stamp))
 
 
+def movie_pack_chosen(info):
+    """Whether a movie pack is chosen for the game, its file there or not."""
+    return bool(((info or {}).get("local") or {}).get("movie_pack"))
+
+
 def copy_state(info, folder, now=None):
     now = now if now is not None else copy_now(info, folder)
     done = read_copied(folder)
@@ -2721,8 +2726,12 @@ def copy_state(info, folder, now=None):
     for pid in COPY_PARTS:
         cur, old = as_saved(now.get(pid)), done.get(pid)
         if cur is None:
-            if pid == "movies" and isinstance(old, dict):
-                status = "removed"  # copied before, none now: off the card
+            if pid == "movies" and isinstance(old, dict) and movie_pack_chosen(info):
+                # Still chosen but its file is gone from this PC (a deleted
+                # work folder): the console keeps the copy it has.
+                status = "missing"
+            elif pid == "movies" and isinstance(old, dict):
+                status = "removed"  # copied before, none chosen now: off the card
             elif pid in ("pack", "movies"):
                 continue  # none chosen or built: not part of the game yet
             else:

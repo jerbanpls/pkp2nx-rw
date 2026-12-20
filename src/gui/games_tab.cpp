@@ -154,9 +154,10 @@ void pickedIcon(const std::string& folder, const std::string& path)
     }
     std::string keep = task("state:" + folder).result["game"]["local"]["icon"].str();
     std::string dir  = iconDir();
-    std::thread([folder, path, keep, dir, key, run] {
+    std::string ff   = ffmpegProgram();
+    std::thread([folder, path, keep, dir, ff, key, run] {
         std::string why;
-        std::string file = icon::fileFor(path, dir, folder, keep, why);
+        std::string file = icon::fileFor(path, dir, folder, keep, ff, why);
         brls::sync([folder, key, run, file, why] {
             if (endLocalTask(key, run, file.empty() ? "bad_icon" : "", why) && !file.empty()) {
                 setLocal(folder, "icon", file);
@@ -810,6 +811,7 @@ struct StepView
     Button* setup = nullptr;      // Open Setup, or Open Console
     Button* show = nullptr;       // Show in folder
     Button* remove = nullptr;     // Remove the icon
+    Button* copyTitle = nullptr;  // Copy the title only (a new icon, nothing else)
     Button* work = nullptr;       // Change the work folder…
     Button* stop = nullptr;
     std::shared_ptr<std::string> stopKey = std::make_shared<std::string>();
@@ -1923,13 +1925,20 @@ class GamesTab : public brls::Box
                     }
                 }
                 pickFile("The home-screen icon", at,
-                         { "Picture", "*.jpg *.jpeg *.png *.bmp *.gif *.psd *.JPG *.JPEG *.PNG *.BMP "
-                                      "*.GIF *.PSD" },
+                         { "Picture", "*.jpg *.jpeg *.png *.bmp *.gif *.psd *.webp *.heic *.heif *.avif "
+                                      "*.JPG *.JPEG *.PNG *.BMP *.GIF *.PSD *.WEBP *.HEIC *.HEIF "
+                                      "*.AVIF" },
                          [folder](const std::string& p) { pickedIcon(folder, p); });
             });
             s.remove = button("Remove the icon", Kind::Secondary,
                               [folder] { setLocal(folder, "icon", ""); });
             s.buttonRow->add(s.remove);
+            // Only the title: after a new icon, with nothing else sent or
+            // taken off the console (packs no longer on this PC included).
+            s.copyTitle = button("Copy the title only", Kind::Secondary, [folder] {
+                startTask("push:" + folder + ":nsp", { "push", folder, "nsp" }, thenRefresh(folder));
+            });
+            s.buttonRow->add(s.copyTitle);
             s.task     = "nsp:" + folder;
             s.busyText = "Building the title…";
         } else if (nups) {
@@ -2293,6 +2302,8 @@ class GamesTab : public brls::Box
                 s.buttons[1]->setLabel(icon.empty() ? "Choose an icon…" : "Change the icon…");
                 showIf(s.remove, !icon.empty());
                 enable(s.remove, !busy);
+                showIf(s.copyTitle, done && copy.known);
+                enable(s.copyTitle, !busy && !card && !noConsole);
                 if (done) {
                     showPath = dirName(st["nsp"].str());
                 }
@@ -2618,6 +2629,7 @@ class GamesTab : public brls::Box
                 say = stat == "never"   ? "Not copied yet"
                        : id == "title"   ? "Not built yet"
                        : id == "ini"     ? "The profile cannot be read"
+                       : id == "movies"  ? "Not on this PC: the console keeps its copy"
                        : dumpSet         ? "Dump not found"
                                          : "No dump chosen";
                 l.mark->setIcon(glyph::TODO, color::text3());

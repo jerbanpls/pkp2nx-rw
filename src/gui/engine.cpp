@@ -771,6 +771,25 @@ bool checkoutHasRuntime(const std::string& repo)
     return !repo.empty() && fs::is_regular_file(u8(repo) / "build" / "pkp2nx-game.nso", ec);
 }
 
+std::string ffmpegProgram()
+{
+#ifdef _WIN32
+    const char* exe = "ffmpeg.exe";
+#else
+    const char* exe = "ffmpeg";
+#endif
+    // The engine's own rule (bundled_ffmpeg): the checkout's bundled one
+    // (the Windows tools), else the one on PATH.
+    if (!g_settings.repo.empty()) {
+        std::error_code ec;
+        fs::path bundled = u8(g_settings.repo) / "external" / "bin" / "ffmpeg" / exe;
+        if (fs::is_regular_file(bundled, ec)) {
+            return str(bundled);
+        }
+    }
+    return exe;
+}
+
 bool bundledToolsReady()
 {
     std::string repo = payloadCheckout();

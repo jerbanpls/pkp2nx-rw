@@ -134,6 +134,13 @@ def test(archive):
         check_files(licenses, ["FFmpeg-LGPL-3.0.txt", "FFmpeg-Windows-sources.txt"])
         if "libvpx-vp9" not in "".join(run(ff / "ffmpeg.exe", "-hide_banner", "-encoders")):
             raise ValueError("the bundled ffmpeg has no libvpx-vp9 encoder")
+        # The icon picker's WebP and HEIC pictures (src/gui/icon.cpp) go through it.
+        decoders = "".join(run(ff / "ffmpeg.exe", "-hide_banner", "-decoders")).split()
+        for name in ("webp", "hevc"):
+            if name not in decoders:
+                raise ValueError(f"the bundled ffmpeg has no {name} decoder")
+        print("test-windows-bundle: bundled ffmpeg decodes WebP and HEVC; AV1 (AVIF):",
+              "yes" if "libdav1d" in decoders or "av1" in decoders else "no")
         run(ff / "ffprobe.exe", "-version")
         if checks.get("ffmpeg", {}).get("status") != "ok" or \
                 Path(checks["ffmpeg"].get("detail", "")).resolve().parent != ff.resolve():

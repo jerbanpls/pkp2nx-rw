@@ -9,7 +9,19 @@ name are not part of PKP2NX.
 
 ## Unreleased
 
+### Fixed
+
+- **Copy what changed no longer takes the movie pack off the console when its file is gone from the PC**
+  (for example after deleting the work folder). The console keeps its copy, and the Copy step says
+  "Not on this PC: the console keeps its copy". Only a movie pack you stop using comes off.
+
 ### Improved
+
+- **Icons from WebP, HEIC and AVIF pictures.** Phones and browsers often save these, even with a
+  .jpg name. The app now converts them with ffmpeg (the one the Windows app brings, or yours on
+  Linux and Mac). Without ffmpeg it says to save the picture as JPG or PNG instead.
+- **Copy the title only.** A new button on the Title step sends just the title, for example after
+  choosing a new icon, without touching anything else on the console.
 
 - **The title step warns when no icon is chosen.** PKP2NX brings no cover art, so a title built
   without a picture shows a grey "?" on the home screen. The step now says so before you build.
