@@ -25,6 +25,9 @@ name are not part of PKP2NX.
 - **Icons from WebP, HEIC and AVIF pictures.** Phones and browsers often save these, even with a
   .jpg name. The app now converts them with ffmpeg (the one the Windows app brings, or yours on
   Linux and Mac). Without ffmpeg it says to save the picture as JPG or PNG instead.
+- **A deleted work folder no longer looks broken.** The Shader pack and Movie pack steps say your
+  Switch keeps the packs copied before, so only the title needs building again.
+- **Release notes say how to update** (System → Updates on the Switch).
 - **Copy the title only.** A new button on the Title step sends just the title, for example after
   choosing a new icon, without touching anything else on the console.
 
