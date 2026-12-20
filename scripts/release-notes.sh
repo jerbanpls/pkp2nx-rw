@@ -17,6 +17,14 @@ fi
 printf '%s\n\n' "$body" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
 echo
 cat <<'EOF'
+### How do I update?
+
+From PKP1.2 on, the Switch side updates itself: open the PKP2NX app in the
+homebrew menu, then **System → Updates**. **Undo last update** puts the
+previous files back until you press **Keep this update**. Coming from PKP1.1,
+install PKP1.2 or newer once with the desktop app. Source code and every
+release stay here on GitHub for anyone who prefers updating by hand.
+
 ### Which file do I need?
 
 Only one: the desktop app for your computer. It copies the Switch files to

@@ -1170,10 +1170,13 @@ def cmd_state(args):
     # A pack to build again (another dump, a new compiler) is the step's
     # own message: the game still has one.
     spack = os.path.expanduser(info["local"].get("shader_pack") or "")
-    if not spack or not os.path.isfile(spack):
+    if (not spack or not os.path.isfile(spack)) and not on_console(args[0], "pack"):
         warnings.append({"id": "shaders", "text": "The game needs its shader pack: without it, "
                          "it does not run."})
-    if movies["status"] == "missing":
+    if movies_kept_on_console(info, args[0]):
+        # Shown as done, not as a missing file: the game plays right.
+        movies.update(status="complete", text=ON_CONSOLE % "movie pack")
+    elif movies["status"] == "missing":
         warnings.append({"id": "movies", "text": "The game needs its movie pack: " +
                          movies["text"][:-1] + " to play right."})
     elif movies["status"] in ("incomplete", "no_file"):
@@ -2522,6 +2525,23 @@ def chosen_pack_advice(folder, pack):
     return None
 
 
+ON_CONSOLE = ("Not on this PC any more, but your Switch has the %s copied before, so the "
+              "game runs. Build it again only for a new game version, or when this step "
+              "asks for it.")
+
+
+def movies_kept_on_console(info, folder):
+    """A movie pack still chosen whose file is gone from this PC, copied to
+    the console before: the console keeps it (copy_state's "missing")."""
+    pack = os.path.expanduser((info.get("local") or {}).get("movie_pack") or "")
+    return bool(pack) and not os.path.isfile(pack) and on_console(folder, "movies")
+
+
+def on_console(folder, part):
+    """Whether a copy of the part went to the console (the copy record)."""
+    return isinstance(read_copied(folder).get(part), dict)
+
+
 def pack_state(info, folder):
     """(ok, detail, failed) of the game's shader pack: built by the app from
     this dump and these modules, or chosen by hand."""
@@ -2529,6 +2549,9 @@ def pack_state(info, folder):
     if not pack:
         return False, "Not built yet.", 0
     if not os.path.isfile(pack):
+        if on_console(folder, "pack"):
+            # A deleted work folder: the console keeps the copy made before.
+            return True, ON_CONSOLE % "shader pack", 0
         return False, ("%s is not there. If it is on another drive, connect it, then "
                        "Refresh." % pack), 0
     built = ((read_job_file(folder) or {}).get("built")) or {}
