@@ -7,6 +7,15 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+### Fixed
+
+- **Mac: "ffmpeg with VP9: Not found" with ffmpeg installed** (issue #3). Opened from Finder, the desktop
+  app only searched the folders macOS gives apps, not Homebrew's (`/opt/homebrew/bin`, `/usr/local/bin`)
+  or MacPorts' (`/opt/local/bin`), so an ffmpeg that works in Terminal was not found. The app now looks
+  there too.
+
 ## PKP1.2.3
 
 You must own the game and supply your own dump. No game data is included.

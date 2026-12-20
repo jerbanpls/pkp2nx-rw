@@ -329,7 +329,26 @@ def bundled_ffmpeg():
     return None
 
 
+# Where Homebrew (Apple silicon, then Intel) and MacPorts put programs. A Mac
+# app opened from Finder gets only /usr/bin:/bin:/usr/sbin:/sbin as its PATH,
+# so an ffmpeg that works in Terminal is not found there (issue #3).
+MAC_TOOL_DIRS = ("/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin")
+
+
+def add_mac_tool_dirs(dirs=None):
+    """macOS: add the package managers' folders that exist to the END of the
+    PATH, so the user's own PATH still wins. Elsewhere nothing changes."""
+    if sys.platform != "darwin":
+        return
+    path = os.environ.get("PATH", "")
+    have = path.split(os.pathsep) if path else []
+    add = [d for d in (dirs or MAC_TOOL_DIRS) if d not in have and os.path.isdir(d)]
+    if add:
+        os.environ["PATH"] = os.pathsep.join(have + add)
+
+
 def use_bundled_ffmpeg():
+    add_mac_tool_dirs()
     d = bundled_ffmpeg()
     path = os.environ.get("PATH", "")
     if d and d not in path.split(os.pathsep):

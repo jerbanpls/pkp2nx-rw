@@ -27,6 +27,23 @@ int main(int argc, char* argv[])
         }
     }
     loadSettings();
+#ifdef __APPLE__
+    // Opened from Finder, the app's PATH is only /usr/bin:/bin:/usr/sbin:/sbin, so a Homebrew or
+    // MacPorts ffmpeg that works in Terminal is "Not found" (issue #3). Add their folders that exist
+    // to the end, for this app and the engine it runs; the user's own PATH keeps first place.
+    {
+        const char* old = std::getenv("PATH");
+        std::string path = old ? old : "";
+        for (const char* d : { "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin" }) {
+            std::error_code ec;
+            bool listed = (":" + path + ":").find(std::string(":") + d + ":") != std::string::npos;
+            if (!listed && std::filesystem::is_directory(d, ec)) {
+                path += path.empty() ? d : std::string(":") + d;
+            }
+        }
+        setenv("PATH", path.c_str(), 1);
+    }
+#endif
     // O2N_GUI_REPO: a checkout for this run only (tests, screenshots).
 #ifdef _WIN32
     if (const wchar_t* r = _wgetenv(L"O2N_GUI_REPO")) {
