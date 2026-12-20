@@ -94,7 +94,7 @@ static void read_caps(O2nNpdm *n, const uint8_t *caps, uint32_t count)
 int o2n_npdm_parse(const uint8_t *data, size_t len, O2nNpdm *out, char *err, size_t errsz)
 {
     if (len < META_SIZE || memcmp(data, "META", 4) != 0) {
-        return fail(err, errsz, "NPDM: no META header");
+        return fail(err, errsz, "NPDM: the file does not start with a META block");
     }
 
     O2nNpdm n;
