@@ -133,6 +133,41 @@ done
 check_patterns "private pattern" "$TMP/path" ${scan[@]+"${scan[@]}"}
 check_patterns "title ID outside games/:" "$TMP/title" ${named[@]+"${named[@]}"}
 
+# --- commit message rules -------------------------------------------------
+# The commits that are about to go public (everything after what GitHub already
+# has) are read too: a message is published with its commit and is as hard to
+# take back as a file. Older commits are not checked (history is not rewritten).
+# PUBLIC_BASE=<commit> overrides the starting point.
+base="${PUBLIC_BASE:-}"
+if [ -z "$base" ] && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    while read -r rname rurl; do
+        case "$rurl" in
+            *github.com*)
+                if git -C "$ROOT" rev-parse -q --verify "refs/remotes/$rname/main" >/dev/null; then
+                    base="refs/remotes/$rname/main"
+                    break
+                fi ;;
+        esac
+    done < <(git -C "$ROOT" remote -v | awk '$3=="(fetch)"{print $1, $2}')
+fi
+if [ -z "$base" ]; then
+    echo "public-tree: commit messages NOT checked (no GitHub remote branch found; set PUBLIC_BASE=<commit>)" >&2
+else
+    cat "$TMP/path" "$TMP/title" > "$TMP/msgpat"
+    msgcheck() { # <commit> <what> <extended regex> <flags>
+        if printf '%s\n' "$MSG" | grep -qE$4 -- "$3"; then
+            fail "commit ${1:0:9}: $2 in its message"
+        fi
+    }
+    while IFS= read -r c; do
+        MSG=$(git -C "$ROOT" log -1 --format=%B "$c")
+        [ -s "$TMP/msgpat" ] && msgcheck "$c" "a private pattern" "$(paste -sd'|' "$TMP/msgpat")" ""
+        msgcheck "$c" "a reference to private notes (private/ or a handoff file)" '(^|[^A-Za-z])private/|HANDOFF|SKIPBUILD\.md' ""
+        msgcheck "$c" "the owner quoted or dated like a handoff line (write what changed, not who asked)" '^(Owner|Owner says|Owner asked|Owner decided)[,:]' "i"
+        msgcheck "$c" "an agent co-author or generated-with line" '^(Co-Authored-By|Generated with)' "i"
+    done < <(git -C "$ROOT" rev-list "$base..HEAD")
+fi
+
 if [ "$violations" -ne 0 ]; then
     echo "public-tree: $violations violation(s); refusing to publish." >&2
     exit 1
