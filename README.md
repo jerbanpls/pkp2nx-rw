@@ -28,7 +28,7 @@ your own dump; no game data is included.
 | Guide | What it helps with |
 |---|---|
 | [Beginner setup guide](docs/setup-guide.md) | Custom firmware, what you need on the SD card, and the first install, step by step |
-| [Movie guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack, click by click (Windows, Linux, Mac). PKP1.2.2 (coming soon) is meant to bring ffmpeg in the Windows app: on Windows with PKP1.2.2 or newer, you can skip getting ffmpeg |
+| [Movie guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack, click by click (Windows, Linux, Mac). On Windows, PKP1.2.2 and newer bring their own ffmpeg: you can skip getting it there |
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
@@ -115,8 +115,8 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 4. In **Games**, open your game and follow its steps: choose the dump,
    build the title, build the shader pack and the movie pack, copy
    everything to the console. The movie pack needs ffmpeg: the
-   **[movie guide](docs/movies.md)** shows how to get it (on Windows with
-   PKP1.2.2 or newer, the app brings its own).
+   **[movie guide](docs/movies.md)** shows how to get it (on Windows,
+   PKP1.2.2 and newer bring their own).
 5. On the Switch, install `/switch/pkp2nx/install/<Name>.nsp` with your
    NSP installer (on a setup made before PKP1.2, `/switch/ounce2nx/install/`
    until the folder is renamed). Then start the game from the home screen.
