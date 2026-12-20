@@ -4,6 +4,7 @@
 // mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp,ui/pkp_options_items.cpp}.
 #include "core/pkp_settings.h"
 #include "mods/pkp_cheats.h"
+#include "mods/pkp_day_length.h"
 #include "mods/pkp_finish_craft.h"
 #include "mods/pkp_skip_build.h"
 #include "nxrt/host.h"
@@ -135,11 +136,11 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 9 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    // Testing on: 10 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 1 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather",
-                              "Text speed", "Time of day", "Faster walking"};
+                              "Text speed", "Time of day", "Faster walking", "Longer days"};
         int k = 0;
         for (int pg = 0; pg < 2; ++pg) {
             te.store();
@@ -147,7 +148,7 @@ int main(int argc, char** argv) {
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 9);
+        assert(k == 10);
         te.store();
         te.pick(0, 0);
     }
@@ -535,7 +536,7 @@ int main(int argc, char** argv) {
         te.accept();
         const int hr = find_in(te, "Time of day");
         char b[32];
-        assert(hr == te.count() - 2);   // before Faster walking
+        assert(hr == te.count() - 3);   // before Faster walking and Longer days
         assert(te.shape(hr).use == Use::Value && te.shape(hr).lo == 0 && te.shape(hr).hi == 24 && te.def(hr) == 0);
         assert(value_in(te, hr) == "Game's own");
         assert(std::string(te.value_text(hr, 1, b, sizeof b)) == "6:00" && std::string(te.value_text(hr, 7, b, sizeof b)) == "12:00");
@@ -609,6 +610,63 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1);
     }
+    {   // Longer days (owner, 2026-12-20, PKP1.3-pre2): a Testing slider, Game's own then 1.5x / 2x / 3x, off by default, set on commit
+        te.open(nullptr);
+        set_testing(1);
+        te.commit(nullptr);
+        te.accept();
+        const int dl = find_in(te, "Longer days");
+        char b[32];
+        assert(dl == te.count() - 1);   // the last Testing row
+        assert(te.shape(dl).use == Use::Value && te.shape(dl).lo == 0 && te.shape(dl).hi == 3);
+        assert(settings::get_int(Key::DayLength) == 100 && settings::row(Key::DayLength).opt_in && te.def(dl) == 0 && te.cur[dl] == 0);
+        assert(!std::strncmp(te.desc(dl), "Testing.", 8) && std::strstr(te.desc(dl), "Link Play") && std::strlen(te.desc(dl)) < 160);
+        assert(std::strlen(settings::row(Key::DayLength).note) < 160);
+        const char* want[] = {"Game's own", "1.5x", "2x", "3x"};
+        for (int p = 0; p < 4; ++p) assert(std::string(te.value_text(dl, p, b, sizeof b)) == want[p]);
+        te.cur[dl] = 2;
+        te.store();
+        assert(settings::get_int(Key::DayLength) == 100);   // nothing until the screen commits
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::DayLength) == 200 && settings::save());
+        settings::load(argv[1]);
+        assert(settings::get_int(Key::DayLength) == 200);
+        te.open(nullptr);
+        assert(te.cur[find_in(te, "Longer days")] == 2);
+        te.cur[find_in(te, "Longer days")] = 1;
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::DayLength) == 150);
+        te.cur[find_in(te, "Longer days")] = 3;
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::DayLength) == 300);
+        te.cur[find_in(te, "Longer days")] = 0;   // back to the game's own
+        te.commit(nullptr);
+        te.accept();
+        assert(settings::get_int(Key::DayLength) == 100);
+        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "day_length = 900\ntesting = on\n";   // out of range: clamped
+        settings::load(argv[1]);
+        assert(settings::get_int(Key::DayLength) == 300);
+        te.open(nullptr);
+        assert(te.cur[find_in(te, "Longer days")] == 3);
+        std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "day_length = 250\ntesting = on\n";   // between: shown as 2x
+        settings::load(argv[1]);
+        te.open(nullptr);
+        assert(te.cur[find_in(te, "Longer days")] == 2);
+        settings::set_int(Key::DayLength, 100);
+        te.open(nullptr);
+        set_testing(0);
+        te.commit(nullptr);
+        te.accept();
+        assert(!settings::get_bool(Key::Testing) && te.count() == 1);
+        // The speed the runtime is asked for (day_length::wanted): the setting only with Testing on, in a world, outside Link Play.
+        using day_length::wanted;
+        assert(wanted(true, 200, true, false) == 200 && wanted(true, 150, true, false) == 150 && wanted(true, 900, true, false) == 300);
+        assert(wanted(false, 200, true, false) == 100 && wanted(true, 200, false, false) == 100 && wanted(true, 200, true, true) == 100);
+        assert(wanted(true, 100, true, false) == 100 && wanted(true, 50, true, false) == 100);
+    }
     // Descriptions (owner, 2026-12-20: not the earlier bug where rows showed other rows' texts): every row of every one of our tabs, in
     // every switch state, has a description of its own: present, not empty, under 160 chars, and no two rows of a tab share one. The
     // screen side (pkp_options.cpp) maps a tab's rows to slots that skip the game's fixed-text ids, the same for every tab.
@@ -644,8 +702,8 @@ int main(int argc, char** argv) {
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
             assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
-            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 2 rows, the add rows
-            assert(tj.count() == (pass ? 6 : 4));
+            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 3 rows, the add rows
+            assert(tj.count() == (pass ? 7 : 5));
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);

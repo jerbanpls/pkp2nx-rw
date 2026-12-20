@@ -34,6 +34,7 @@ constexpr Row kRows[] = {
     {"testing", true, 0, 0, 1, true, "On shows the Testing tab's features: new mods and cheats that still need reports. Single player for the cheats."},
     {"text_speed", false, 0, 0, 3, true, "Testing: message text appears faster, letter by letter (0 the game's own, 1 Fast, 2 Faster, 3 Instant). Each message still waits for you."},
     {"walk_speed", false, 100, 100, 200, true, "Testing: how fast you walk and run, in percent (100: the game's own). Single player; Link Play keeps the game's speed."},
+    {"day_length", false, 100, 100, 300, true, "Testing: how long an in-game day lasts, in percent of a normal day (100: the game's own, 200: twice as long). Single player."},
 };
 static_assert(sizeof(kRows) / sizeof(kRows[0]) == static_cast<size_t>(Key::Count));
 

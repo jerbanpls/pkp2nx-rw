@@ -21,6 +21,12 @@ name are not part of PKP2NX.
 - **Faster walking** (Testing tab): a slider that makes you walk and run faster on the ground: the game's own speed,
   or 125, 150, 175 or 200%. Off by default, set when you leave Settings. It does nothing during Link Play. Found by
   reading the game 3.0.0 code; not yet tested on a console.
+- **Longer days** (Testing tab): a slider that makes the in-game day last longer: the game's own, or 1.5x, 2x or 3x.
+  The game's clock runs that much slower, so everything that follows it (the sky, the day counter, building timers)
+  takes longer in real time too. The clock only ever moves forward: switching it on, off or to another speed makes no
+  jump. Setting it back to the game's own keeps the time reached; the Time tab shows the difference and its Back to
+  real time catches up. Off by default, set when you leave Settings; normal speed at the title and during Link Play,
+  and not kept when PKP2NX restarts. Not yet tested on a console.
 
 ### Changed
 

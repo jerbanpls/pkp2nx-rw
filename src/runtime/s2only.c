@@ -371,7 +371,7 @@ static uint64_t g_clock_tick0; /* the system tick then */
 static uint64_t g_clock_slot; /* the SDK user clock's pointer slot (s2clock.h) */
 static O2nS2ClockFn g_clock_internal;
 static bool g_clock_ok; /* the user clock function was recognised */
-static int64_t g_clock_off; /* the game clock offset, seconds (atomic) */
+static O2nS2Clock g_clock; /* the game clock offset and speed (s2clock.h; any thread) */
 static bool g_clock_pending; /* clock_date: the offset is set at the first read */
 
 /* Days from 1970-01-01 to the date (proleptic Gregorian). */
@@ -471,23 +471,52 @@ bool o2n_s2_clock_live(void)
     return g_clock_ok;
 }
 
-int64_t o2n_s2_clock_offset(void)
-{
-    return __atomic_load_n(&g_clock_off, __ATOMIC_RELAXED);
-}
-
-void o2n_s2_set_clock_offset(int64_t seconds)
-{
-    __atomic_store_n(&g_clock_pending, false, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_clock_off, seconds, __ATOMIC_RELAXED);
-    O2N_INFO("s2only: game clock offset now %lld s", (long long)seconds);
-}
-
 /* The console's own user time (the original SDK function's answer). */
 static uint32_t console_time(int64_t *out)
 {
     uint64_t g = g_clock_slot ? *(volatile uint64_t *)(uintptr_t)g_clock_slot : 0;
     return o2n_s2_clock_base(g, g_clock_internal, out);
+}
+
+/* The offset in force. With a slower clock (Longer days) it changes as time
+   passes: the game's time now minus the console's. */
+int64_t o2n_s2_clock_offset(void)
+{
+    int64_t t = 0;
+    bool have = g_clock_internal && console_time(&t) == 0;
+    return o2n_s2_rate_offset_now(&g_clock, have, t);
+}
+
+void o2n_s2_set_clock_offset(int64_t seconds)
+{
+    __atomic_store_n(&g_clock_pending, false, __ATOMIC_RELAXED);
+    int64_t t = 0;
+    bool have = g_clock_internal && console_time(&t) == 0;
+    o2n_s2_rate_offset(&g_clock, seconds, have, t);
+    O2N_INFO("s2only: game clock offset now %lld s", (long long)seconds);
+}
+
+/* Longer days (owner, 2026-12-20): the game's clock runs at 100 / percent of
+   the console's speed from now on (100: normal speed), starting from the
+   game's time now, so nothing jumps; switching back to 100 keeps the time the
+   game reached (as an offset). False when the live clock is off (the SDK's
+   user clock function was not recognised) or the console's time is not
+   known yet. Any thread; every change is logged. */
+bool o2n_s2_set_clock_rate(uint32_t percent)
+{
+    int64_t t = 0;
+    if (!g_clock_ok || !g_clock_internal || console_time(&t) != 0) {
+        return false;
+    }
+    int64_t v = o2n_s2_rate_set(&g_clock, t, percent);
+    O2N_INFO("s2only: game clock speed now 100/%u (game time %lld, offset %lld s)", percent <= 100 ? 100u : percent,
+             (long long)v, (long long)(v - t));
+    return true;
+}
+
+uint32_t o2n_s2_clock_rate(void)
+{
+    return o2n_s2_rate_percent(&g_clock);
 }
 
 /* The console's own time in seconds (0 when the SDK's clock is not set up yet
@@ -499,15 +528,20 @@ int64_t o2n_s2_console_now(void)
     return g_clock_internal && console_time(&t) == 0 ? t : 0;
 }
 
-/* The game's time: the console's plus the offset. The first read with
-   clock_date turns "noon UTC of that day" into the starting offset. */
+/* The game's time: the console's plus the offset, at the speed in force,
+   never back while slower. The first read with clock_date turns "noon UTC of
+   that day" into the starting offset. */
 static uint32_t shifted_time(int64_t *out)
 {
     uint32_t rc = console_time(out);
-    if (rc == 0 && __atomic_exchange_n(&g_clock_pending, false, __ATOMIC_RELAXED)) {
+    if (rc != 0) {
+        return rc;
+    }
+    if (__atomic_exchange_n(&g_clock_pending, false, __ATOMIC_RELAXED)) {
         o2n_s2_set_clock_offset(g_clock_target - *out);
     }
-    return o2n_s2_clock_shift(rc, out, o2n_s2_clock_offset());
+    *out = o2n_s2_rate_read(&g_clock, *out, true);
+    return 0;
 }
 
 uint32_t o2n_s2_user_time(int64_t *out)
