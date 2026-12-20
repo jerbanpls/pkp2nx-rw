@@ -7,7 +7,7 @@ for Pokopia only (3.0.0 and 2.0.1a), and adds Switch 1 Link Play
 a save editor and updates on the console. You must own the game and supply
 your own dump; no game data is included.
 
-**Latest release: [PKP1.2.1](../../releases/latest)** ·
+**Latest release: [PKP1.2.3](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -58,7 +58,11 @@ your own dump; no game data is included.
 screen, if you want the desktop app to update itself from now on, or if you are
 new to PKP2NX. You can skip it if your game already shows its picture and
 everything works: the game itself did not change. Steps to fix the grey "?" are
-in the [release notes](https://github.com/jerbanpls/pkp2nx-rw/releases/latest).
+in the [release notes](../../releases/latest).
+
+**What's next:** with these bugs out of the way, the next updates focus on
+quality-of-life and performance improvements, unless something urgent comes
+up that needs fixing first.
 
 <details>
 <summary><strong>New in PKP1.2.2</strong></summary>
