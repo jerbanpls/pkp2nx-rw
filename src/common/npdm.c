@@ -1,45 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 jerbanpls
+/*
+ * main.npdm (include/o2n/npdm.h): a program's metadata.
+ *
+ * Layout (public format):
+ *   META at 0: 0x0C flags (bit 0 64-bit, bits 1-3 address space),
+ *     0x0E main thread priority, 0x0F main thread core, 0x10 a word that is
+ *     reserved on Switch 1, 0x14 system resource size, 0x18 version,
+ *     0x1C main thread stack size, 0x20 name (16 bytes),
+ *     0x70/0x74 ACI0 offset/size, 0x78/0x7C ACID offset/size.
+ *   ACI0: 0x10 program ID, 0x30/0x34 kernel capabilities offset/size
+ *     (relative to the ACI0).
+ *   ACID: a signature area, then the "ACID" magic: 0x200 bytes of signature
+ *     and key on Switch 1, 0x300 on Switch 2.
+ *
+ * Kernel capabilities are 32-bit words; the run of ones at the bottom gives
+ * the type. Read here: 3 ones thread info, 4 ones permitted SVCs (24 per
+ * word, the top 3 bits pick which 24), 14 ones kernel version. Other types
+ * are not needed and are skipped.
+ */
 #include "o2n/npdm.h"
 
-#include "o2n/util.h"
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
 
-static int fail(char *err, size_t errsz, const char *msg)
+#define META_SIZE 0x80u
+#define ACI_HEADER 0x40u
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static uint64_t le64(const uint8_t *p)
+{
+    return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32;
+}
+
+static int fail(char *err, size_t errsz, const char *fmt, ...)
 {
     if (err && errsz) {
-        o2n_strlcpy(err, msg, errsz);
+        va_list ap;
+        va_start(ap, fmt);
+        vsnprintf(err, errsz, fmt, ap);
+        va_end(ap);
     }
     return -1;
 }
 
-static void parse_kac(const uint8_t *p, size_t len, O2nNpdm *out)
+/* [off, off + size) lies inside [0, len). */
+static int inside(uint64_t off, uint64_t size, uint64_t len)
 {
-    for (size_t off = 0; off + 4 <= len; off += 4) {
-        uint32_t v = o2n_rd32(p + off);
-        unsigned ones = 0;
-        while (ones < 32 && ((v >> ones) & 1)) {
-            ones++;
-        }
-        switch (ones) {
-        case 3: /* ThreadInfo */
-            out->has_thread_info = true;
-            out->lowest_priority = (v >> 4) & 0x3F;
-            out->highest_priority = (v >> 10) & 0x3F;
-            out->min_core = (v >> 16) & 0xFF;
-            out->max_core = (v >> 24) & 0xFF;
+    return off <= len && size <= len - off;
+}
+
+static unsigned low_ones(uint32_t w)
+{
+    unsigned n = 0;
+    while (n < 32 && (w >> n & 1)) n++;
+    return n;
+}
+
+static void read_caps(O2nNpdm *n, const uint8_t *caps, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t w = le32(caps + 4 * i);
+        switch (low_ones(w)) {
+        case 3: /* thread info */
+            n->has_thread_info = true;
+            n->lowest_priority = (w >> 4) & 0x3F;
+            n->highest_priority = (w >> 10) & 0x3F;
+            n->min_core = (w >> 16) & 0xFF;
+            n->max_core = (w >> 24) & 0xFF;
             break;
-        case 4: { /* EnableSystemCalls */
-            unsigned index = (v >> 29) & 7;
-            for (unsigned bit = 0; bit < 24; bit++) {
-                if ((v >> (5 + bit)) & 1) {
-                    unsigned svc = index * 24 + bit;
-                    if (svc < 0xC0) {
-                        out->syscalls[svc / 8] |= (uint8_t)(1u << (svc % 8));
-                    }
-                }
+        case 4: { /* permitted SVCs */
+            uint32_t mask = (w >> 5) & 0xFFFFFF, base = (w >> 29) * 24;
+            for (uint32_t b = 0; b < 24; b++) {
+                uint32_t svc = base + b;
+                if (mask >> b & 1 && svc < 0xC0) n->syscalls[svc / 8] |= (uint8_t)(1u << (svc % 8));
             }
             break;
         }
-        case 14: /* KernelVersion */
-            out->kernel_version = v >> 15;
+        case 14: /* kernel version */
+            n->kernel_version = w >> 15;
             break;
         default:
             break;
@@ -47,50 +91,61 @@ static void parse_kac(const uint8_t *p, size_t len, O2nNpdm *out)
     }
 }
 
-int o2n_npdm_parse(const uint8_t *d, size_t len, O2nNpdm *out, char *err, size_t errsz)
+int o2n_npdm_parse(const uint8_t *data, size_t len, O2nNpdm *out, char *err, size_t errsz)
 {
-    o2n_memset(out, 0, sizeof(*out));
-    if (len < 0x80 || o2n_memcmp(d, "META", 4) != 0) {
+    if (len < META_SIZE || memcmp(data, "META", 4) != 0) {
         return fail(err, errsz, "NPDM: no META header");
     }
-    out->flags = d[0x0C];
-    out->is_64bit = out->flags & 1;
-    out->address_space = (out->flags >> 1) & 7;
-    out->main_priority = d[0x0E];
-    out->main_core = d[0x0F];
-    out->meta_unknown10 = o2n_rd32(d + 0x10);
-    out->system_resource = o2n_rd32(d + 0x14);
-    out->version = o2n_rd32(d + 0x18);
-    out->main_stack_size = o2n_rd32(d + 0x1C);
-    o2n_memcpy(out->name, d + 0x20, 16);
-    out->name[16] = 0;
 
-    uint32_t aci_off = o2n_rd32(d + 0x70), aci_size = o2n_rd32(d + 0x74);
-    uint32_t acid_off = o2n_rd32(d + 0x78), acid_size = o2n_rd32(d + 0x7C);
-    if ((uint64_t)aci_off + aci_size > len || aci_size < 0x40) {
-        return fail(err, errsz, "NPDM: ACI0 out of bounds");
-    }
-    const uint8_t *aci = d + aci_off;
-    if (o2n_memcmp(aci, "ACI0", 4) != 0) {
-        return fail(err, errsz, "NPDM: bad ACI0 magic");
-    }
-    out->program_id = o2n_rd64(aci + 0x10);
-    uint32_t kac_off = o2n_rd32(aci + 0x30), kac_size = o2n_rd32(aci + 0x34);
-    if ((uint64_t)kac_off + kac_size <= aci_size) {
-        parse_kac(aci + kac_off, kac_size, out);
-    }
+    O2nNpdm n;
+    memset(&n, 0, sizeof(n));
+    n.flags = data[0x0C];
+    n.is_64bit = n.flags & 1;
+    n.address_space = (n.flags >> 1) & 7;
+    n.main_priority = data[0x0E];
+    n.main_core = data[0x0F];
+    n.meta_unknown10 = le32(data + 0x10);
+    n.system_resource = le32(data + 0x14);
+    n.version = le32(data + 0x18);
+    n.main_stack_size = le32(data + 0x1C);
+    memcpy(n.name, data + 0x20, 16);
+    n.name[16] = '\0';
 
-    if ((uint64_t)acid_off + acid_size <= len) {
-        const uint8_t *acid = d + acid_off;
-        if (acid_size >= 0x204 && o2n_memcmp(acid + 0x200, "ACID", 4) == 0) {
-            out->acid_sig_area = 0x200;
-        } else if (acid_size >= 0x304 && o2n_memcmp(acid + 0x300, "ACID", 4) == 0) {
-            out->acid_sig_area = 0x300;
-            out->switch2 = true;
+    uint32_t aci = le32(data + 0x70), aci_size = le32(data + 0x74);
+    uint32_t acid = le32(data + 0x78), acid_size = le32(data + 0x7C);
+
+    if (aci_size < ACI_HEADER || !inside(aci, aci_size, len)) {
+        return fail(err, errsz, "NPDM: ACI0 at 0x%x (0x%x bytes) does not fit", aci, aci_size);
+    }
+    if (memcmp(data + aci, "ACI0", 4) != 0) {
+        return fail(err, errsz, "NPDM: no ACI0 header at 0x%x", aci);
+    }
+    n.program_id = le64(data + aci + 0x10);
+
+    /* The ACID's magic follows its signature area; its size tells Switch 1
+       from Switch 2. The Switch 1 place is looked at first. */
+    static const uint32_t sig_areas[2] = {0x200, 0x300};
+    bool found = false;
+    if (inside(acid, acid_size, len)) {
+        for (int i = 0; i < 2 && !found; i++) {
+            uint32_t at = sig_areas[i];
+            if (at + 4 <= acid_size && memcmp(data + acid + at, "ACID", 4) == 0) {
+                n.acid_sig_area = at;
+                n.switch2 = at == 0x300;
+                found = true;
+            }
         }
     }
-    if (!out->acid_sig_area) {
-        return fail(err, errsz, "NPDM: ACID magic not found at 0x200 or 0x300");
+    if (!found) {
+        return fail(err, errsz, "NPDM: no ACID header after a 0x200 or 0x300 byte signature area");
     }
+
+    /* Capabilities outside the ACI0 are left out rather than refused. */
+    uint32_t caps_off = le32(data + aci + 0x30), caps_size = le32(data + aci + 0x34);
+    if (inside(caps_off, caps_size, aci_size)) {
+        read_caps(&n, data + aci + caps_off, caps_size / 4);
+    }
+
+    *out = n;
     return 0;
 }
