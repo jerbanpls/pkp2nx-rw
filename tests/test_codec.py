@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 jerbanpls
+# Copyright (C) 2026 PKP2NX contributors
 """Cross-checks src/common/codec.c against outside references.
 
 SHA-256 against Python's hashlib; LZ4 blocks both ways against the lz4

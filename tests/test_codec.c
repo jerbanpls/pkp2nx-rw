@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 /* Contract test for o2n/codec.h (LZ4 blocks and SHA-256).
    Written from the header, the LZ4 block format description and FIPS 180-4
    test vectors, not from codec.c.

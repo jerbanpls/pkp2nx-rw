@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 #include <o2n/spanset.h>
 
 /* One writer. Each field is atomic too: observing any part of an edit

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 /* Contract test for o2n/npdm.h. Written from the header and the public
    META / ACI0 / ACID layout and kernel capability encoding, with edge cases
    pinned to what the first npdm.c answered (found by feeding it inputs, not

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 #include <o2n/slab.h>
 #include <sched.h>
 #include <string.h>

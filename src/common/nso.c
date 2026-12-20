@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 /*
  * NSO0 modules (include/o2n/nso.h): the code files of a game's exefs.
  *

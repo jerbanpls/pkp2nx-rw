@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 /* Contract test for o2n/nso.h. Written from the header and the public NSO0
    layout, with edge cases pinned to what the first nso.c answered (found by
    feeding it inputs, not by reading it). All inputs are made here.

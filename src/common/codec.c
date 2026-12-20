@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 /*
  * LZ4 raw blocks and SHA-256 (include/o2n/codec.h).
  *

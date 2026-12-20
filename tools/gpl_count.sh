@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Copyright (C) 2026 jerbanpls
+# Copyright (C) 2026 PKP2NX contributors
 # Counts the lines still written by upstream Ounce2NX (traumzip, MIT) per file,
 # with git blame -w at HEAD. Usage: tools/gpl_count.sh [-v] [folder or file ...]
 # Default: src include. Prints "upstream total path" per file and a sum.

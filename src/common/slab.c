@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Copyright (C) 2026 jerbanpls
+// Copyright (C) 2026 PKP2NX contributors
 #include <o2n/slab.h>
 
 enum { LARGE_HEAD = 0x80, LARGE_TAIL = 0x81 };
