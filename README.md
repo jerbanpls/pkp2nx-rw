@@ -13,6 +13,10 @@ your own dump; no game data is included.
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
+If PKP2NX works for you, please **star this project** (the ☆ Star button at
+the top right of this page). It is free, and it helps other Pokopia players
+find PKP2NX.
+
 ## Website
 
 | Page | What is on it |
