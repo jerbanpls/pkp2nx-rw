@@ -9,9 +9,9 @@ from pathlib import Path, PurePosixPath
 # Windows inbox libraries used by the desktop app, the host tools, and the
 # bundled runtimes. Being installed on the build host is not enough.
 SYSTEM_DLLS = frozenset("""
-    advapi32 bcrypt bcryptprimitives cabinet cfgmgr32 comctl32 comdlg32 crypt32
-    cryptbase cryptui dbghelp dnsapi dwmapi dxgi gdi32 hid imm32 iphlpapi kernel32
-    kernelbase mf mfplat mfuuid msasn1 mscoree msi msvcrt ncrypt netapi32 normaliz
+    advapi32 avicap32 avrt bcrypt bcryptprimitives cabinet cfgmgr32 comctl32 comdlg32 crypt32
+    cryptbase cryptui d2d1 dbghelp dnsapi dwmapi dwrite dxgi gdi32 hid imm32 iphlpapi kernel32
+    kernelbase mf mfplat mfuuid msasn1 mscoree msi msimg32 msvcrt ncrypt netapi32 normaliz
     ntdll ole32 oleacc oleaut32 powrprof propsys psapi rpcrt4 secur32 setupapi
     shcore shell32 shlwapi sspicli ucrtbase user32 userenv usp10 uxtheme version
     winhttp winmm winscard winspool wintrust wlanapi ws2_32 wtsapi32

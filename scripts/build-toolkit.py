@@ -22,6 +22,9 @@ It holds what a user would otherwise build with devkitPro, meson and the
   external/bin/o2n-uam                        the shader compiler (make
                                               shader-tools)
   external/bin/o2n-mtp.exe                    Windows USB transfer helper
+  external/bin/ffmpeg/                        Windows only: ffmpeg and ffprobe for
+                                              the movie step, a pinned prebuilt
+                                              (scripts/o2n_ffmpeg_win.py)
   external/xlate/                             the shader translator with the .NET
                                               runtime beside it (O2N_XLATE_SELF_
                                               CONTAINED=1 make shader-tools): it
@@ -258,6 +261,13 @@ def collect(switch_build, osn):
     if osn == "windows":
         rel = "external/bin/o2n-mtp.exe"
         need(rel, os.path.join(ROOT, rel), "scripts/build-mtp.sh")
+        # ffmpeg for the movie step (scripts/o2n_ffmpeg_win.py): pinned, unmodified.
+        import o2n_ffmpeg_win
+        try:
+            archive = o2n_ffmpeg_win.fetch(os.path.join(ROOT, "external"))
+            out.extend(o2n_ffmpeg_win.extract(archive, os.path.join(ROOT, "build", "toolkit-ffmpeg")))
+        except (OSError, ValueError) as e:
+            die("the Windows ffmpeg is missing (%s)" % e)
     need("external/bin/o2n-uam" + EXE, os.path.join(ROOT, "external", "bin", "o2n-uam" + EXE),
          "make shader-tools")
     xlate = os.path.join(ROOT, "external", "xlate")
@@ -358,7 +368,8 @@ def licences(files, osn):
     if osn == "macos":
         parts.append("macos-switch-tools")
     elif osn == "windows":
-        parts += ["windows-mingw", "bundled-sdl2", "windows-switch-tools", "windows-mtp"]
+        parts += ["windows-mingw", "bundled-sdl2", "windows-switch-tools", "windows-mtp",
+                  "windows-ffmpeg"]
     r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "collect-licenses.py"),
                         *parts, "--out", tmp])
     if r.returncode:
@@ -420,6 +431,9 @@ def main():
         die("the Windows toolkit targets x86_64")
     files = collect(a.switch_build, osn)
     sources = {"switch_tools": source_switch_tools()} if osn in ("windows", "macos") else {}
+    if osn == "windows":
+        import o2n_ffmpeg_win
+        sources["ffmpeg"] = o2n_ffmpeg_win.SOURCE
     if osn == "linux" and not a.allow_libs:
         check_libs(files)
     if osn == "macos" and not a.allow_libs:

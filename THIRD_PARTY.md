@@ -11,6 +11,17 @@ optional Ed25519 C sources and headers. The upstream licence is included.
 Upstream archive SHA-512
 `40904ada5c7ee4f7741733e38b69a30a4b0561cbffba5ffe7c2dce16136d540251ec0d9056ff606510d3b5b708fb8a40db7e0870d4a0b2dc17ba2bfb880f8965`.
 
+The Windows toolkit carries an unmodified prebuilt FFmpeg (LGPL-3.0, from
+[BtbN's FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45),
+`ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip`, SHA-256
+`6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7`) in
+`external/bin/ffmpeg/`, used only to re-encode a game's movies.
+`scripts/o2n_ffmpeg_win.py` pins it. Its licence text and the source and
+commit of every library its build recipe holds are in
+`third_party/licenses/FFmpeg-LGPL-3.0.txt` and
+`third_party/licenses/FFmpeg-Windows-sources.txt`, and in each Windows
+build's licence folder.
+
 Public CA root certificates in `src/settings/update_roots.h` (ISRG Root X1
 and X2 from Internet Security Research Group; USERTrust ECC and RSA, and
 Sectigo Public Server Authentication Root E46 and R46, from Sectigo). They are

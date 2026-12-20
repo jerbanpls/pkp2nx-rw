@@ -34,3 +34,5 @@ the fetched sources do carry, beside each build ([docs/licences.md](../../docs/l
 | `musl.txt` | musl `v1.2.5` `COPYRIGHT` (the AppImage runtime is built against Alpine 3.21's musl) |
 | `zstd.txt` | facebook/zstd `v1.5.6` `LICENSE` |
 | `zlib.txt` | madler/zlib `v1.3.1` `LICENSE` |
+| `FFmpeg-LGPL-3.0.txt` | the `LICENSE.txt` of BtbN's `ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip` (the LGPL-3.0 text) |
+| `FFmpeg-Windows-sources.txt` | made from BtbN/FFmpeg-Builds `c749f2e` (`scripts.d/`, which libraries this variant builds, with their sources and commits) and the build's configure line |

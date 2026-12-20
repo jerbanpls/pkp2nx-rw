@@ -37,6 +37,10 @@ Texts that no fetched source carries as a file of its own are in
   nacptool (ISC), uam (zlib) with Mesa code (MIT), and the shader translator
   (Ryujinx's library and nxnative's additions, MIT) with the .NET runtime
   (MIT).
+- The Windows tools also carry an unmodified prebuilt FFmpeg (LGPL-3.0) for
+  the movie step, with the libraries its build recipe holds; the texts and
+  the source of each library are in `FFmpeg-LGPL-3.0.txt` and
+  `FFmpeg-Windows-sources.txt`.
 - The AppImage adds SDL2 (zlib), Python 3.12 (PSF-2.0) with its libraries,
   lz4, backports.zstd, and the AppImage runtime (MIT) with libfuse
   (LGPL-2.1).

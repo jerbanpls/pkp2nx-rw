@@ -127,6 +127,18 @@ def test(archive):
         o2n_pe.validate([("external/bin/o2n-mtp.exe", bin_dir / "o2n-mtp.exe")])
         run(bin_dir / "o2n-mtp.exe", "storages")
         print("test-windows-bundle: Windows USB helper initialized WPD")
+        # The movie step's ffmpeg (scripts/o2n_ffmpeg_win.py), found by the engine.
+        ff = bin_dir / "ffmpeg"
+        check_files(ff, ["ffmpeg.exe", "ffprobe.exe", "avcodec-63.dll", "avformat-63.dll"])
+        check_files(checkout / "build/licenses", ["FFmpeg-LGPL-3.0.txt", "FFmpeg-Windows-sources.txt"])
+        check_files(licenses, ["FFmpeg-LGPL-3.0.txt", "FFmpeg-Windows-sources.txt"])
+        if "libvpx-vp9" not in "".join(run(ff / "ffmpeg.exe", "-hide_banner", "-encoders")):
+            raise ValueError("the bundled ffmpeg has no libvpx-vp9 encoder")
+        run(ff / "ffprobe.exe", "-version")
+        if checks.get("ffmpeg", {}).get("status") != "ok" or \
+                Path(checks["ffmpeg"].get("detail", "")).resolve().parent != ff.resolve():
+            raise ValueError(f"doctor did not find the bundled ffmpeg: {checks.get('ffmpeg')}")
+        print("test-windows-bundle: bundled ffmpeg runs and has VP9")
         uam = bin_dir / "o2n-uam.exe"
         changes = json.loads((checkout / "tools/shaders/uam/changes.json").read_text(encoding="utf-8"))
         if run(uam, "--o2n-id")[0].strip() != changes["changes"][-1]["id"]:

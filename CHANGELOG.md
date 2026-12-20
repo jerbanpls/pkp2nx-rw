@@ -11,6 +11,12 @@ name are not part of PKP2NX.
 
 ### Improved
 
+- **Windows: ffmpeg comes with the app.** Pokopia's two movies are larger
+  than the Switch 1 plays well, so the movie step re-encodes them, and that
+  needs ffmpeg. The Windows download now brings its own, so there is nothing
+  to install or add to the PATH. An ffmpeg you installed yourself is no
+  longer needed for PKP2NX.
+
 - **PKP2NX Rescue with nothing to undo:** after an install made with the
   desktop app, Rescue said "Wrong or incomplete recovery kit. Use the PC
   backup." It now says there is nothing to undo, because Rescue only puts back

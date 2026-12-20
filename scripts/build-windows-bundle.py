@@ -134,7 +134,7 @@ def build(toolkit_dir, out, source_tree=None):
         python = bundle_python(payload)
         subprocess.run([sys.executable, "-I", ROOT / "scripts/collect-licenses.py",
                         "gui", "tools", "windows-mingw", "bundled-sdl2", "windows-switch-tools",
-                        "windows-mtp", "windows-bundle",
+                        "windows-mtp", "windows-ffmpeg", "windows-bundle",
                         "--python-dir", python,
                         "--out", app / "resources/licenses"], check=True)
         o2n_pe.validate(o2n_pe.tree_files(root), (python.relative_to(root).as_posix(),))

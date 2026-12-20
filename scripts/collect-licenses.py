@@ -15,6 +15,7 @@ usage: scripts/collect-licenses.py PART... --out DIR [--gui-build DIR] [--python
   bundled-sdl2   SDL2 built into the Windows or macOS desktop app
   windows-switch-tools   the pinned Windows npdmtool and nacptool
   windows-mtp    the Windows USB transfer helper
+  windows-ffmpeg the prebuilt FFmpeg the Windows toolkit carries for movies
   windows-bundle   the Windows portable bundle's Python (--python-dir DIR)
   macos-switch-tools   the pinned macOS npdmtool and nacptool
   macos-bundle   the macOS app bundle's Python (--python-dir DIR)
@@ -165,6 +166,15 @@ PARTS = [
      ("runtime", "tools"), {"nxnative.txt": RYU + "LICENSE-nxnative.txt"}, ""),
 
     # --- the prebuilt tools
+    ("FFmpeg for Windows (ffmpeg, ffprobe and their libraries; BtbN's FFmpeg-Builds)",
+     "n9.1-7-gb19b76de55", "LGPL-3.0 (the build as a whole); each library's licence is in its source",
+     "https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45",
+     ("windows-ffmpeg",),
+     {"FFmpeg-LGPL-3.0.txt": LIC + "FFmpeg-LGPL-3.0.txt",
+      "FFmpeg-Windows-sources.txt": LIC + "FFmpeg-Windows-sources.txt",
+      "libvpx.txt": "third_party/libvpx/LICENSE", "libvpx-PATENTS.txt": "third_party/libvpx/PATENTS"},
+     "Unmodified prebuilt (scripts/o2n_ffmpeg_win.py), in external/bin/ffmpeg/, for re-encoding "
+     "movies. FFmpeg-Windows-sources.txt lists every library with its source and commit."),
     ("o2n-mtp", "git:.", "MIT", "", ("windows-mtp",),
      {"Ounce2NX.txt": "LICENSE.Ounce2NX"},
      "Windows USB transfer helper (src/mtp). Uses Windows Portable Devices and links "
@@ -271,7 +281,7 @@ PARTS = [
 ]
 
 BUILDS = ("settings", "runtime", "tools", "gui", "appimage", "windows-mingw", "bundled-sdl2",
-          "windows-switch-tools", "windows-mtp", "windows-bundle",
+          "windows-switch-tools", "windows-mtp", "windows-ffmpeg", "windows-bundle",
           "macos-switch-tools", "macos-bundle")
 
 # The libraries the runtime links (app/build/game/pkp2nx-game.map): each one a
