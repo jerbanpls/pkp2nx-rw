@@ -51,7 +51,8 @@ constexpr uint64_t kHasParents = M(0x2ac364);       // (comp) -> bit 0: its reco
 constexpr uint64_t kCloudIsland = M(0x80a390);      // () -> bit 0: the stage is Cloud Island
 constexpr uint64_t kGameState = M(0x36e3c50);     // the game state (stage, session)
 constexpr uint64_t kStateStage = V300(0x30ull, 0x18ull);           // game state: u8, the stage the player is in
-constexpr uint64_t kStateSession = V300(0xb0ull, 0x90ull);       // game state: u8 Link Play session bits (kSession*); 0 offline
+constexpr uint64_t kStateSession = V300(0xb0ull, 0x90ull);       // game state: u8 session bits; bit 0 set: Link Play (what kIsOnline
+                                                                 // reads). Not 0 offline: other bits are set in single player too
 constexpr uint64_t kStateOwnBag = 0x11;          // game state: u8, bit 0 set: the bag selectors 0x2ecc04 / 0x2e70e0 take the offline bag
                                                  // even in a visit (0x2e70e0)
 constexpr uint8_t kSessionOnline = 0x01, kSessionHost = 0x02, kSessionVisitor = 0x04;

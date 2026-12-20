@@ -14,7 +14,7 @@
 //    the character there (0x7991e8 records the step, 0x799200 sets the position).
 //
 // One mid hook at 0x75d994: for the local player ([main + kPlayerManager] + kManagerPlayer), on the ground (body flag bit 3 clear,
-// as pkp_jump.cpp reads it), with Testing on and no Link Play session (game state + kStateSession is 0), it multiplies s0 (the
+// as pkp_jump.cpp reads it), with Testing on and no Link Play session (game state + kStateSession bit 0 clear), it multiplies s0 (the
 // character's speed factor, just read) by walk_speed / 100 before the game uses it. The factor in memory is not written, so the
 // game's own speed effects stay as they are and the value goes back to the game's at once when the row is set to Game's own.
 // The animation plays at its own rate (the feet may slide at high values). Other characters and scripted walks are untouched.
@@ -41,21 +41,61 @@ constexpr int kMaxPercent = 200;
 #if PKP_GAME_BUILD == 300
 uint64_t g_base;
 bool g_said;
+// What the hook saw, for the log: one line when it first runs, one when the setting or Testing changes, one per refusal reason.
+bool g_reached;
+int g_seen = -1;
+uint8_t g_refused;
+
+void refused(uint8_t bit, const char* why) {
+    if (g_refused & bit) return;
+    g_refused |= bit;
+    NXLOG_I(kTag, "faster walking: not applied for the player: %s", why);
+}
 
 int hook_speed_factor(::Ctx* c, uint64_t, void*) {
     const int pct = settings::get_int(settings::Key::WalkSpeed);
-    if (pct <= 100 || !settings::get_bool(settings::Key::Testing)) return 0;
+    const bool testing = settings::get_bool(settings::Key::Testing);
+    if (!g_reached) {
+        g_reached = true;
+        NXLOG_I(kTag, "faster walking: the ground move code runs (hook reached)");
+    }
+    if (const int seen = testing ? pct : -pct; seen != g_seen) {
+        g_seen = seen;
+        NXLOG_I(kTag, "faster walking: setting %d%%, Testing %s", pct, testing ? "on" : "off");
+    }
+    if (pct <= 100 || !testing) return 0;
     const uint64_t ch = c->x[22];
     const uint64_t mgr = guest::deref(g_base + layout::kPlayerManager);
-    if (!mgr || !ch || ch != guest::deref(mgr + layout::kManagerPlayer)) return 0;
+    if (!mgr || !ch) {
+        refused(1, "the player manager or the character was not found");
+        return 0;
+    }
+    if (ch != guest::deref(mgr + layout::kManagerPlayer)) return 0;   // another character: left alone, not logged
     const uint64_t state = guest::deref(g_base + layout::kGameState);
     uint8_t session = 1;
-    if (!state || !guest::read(state + layout::kStateSession, session) || session) return 0;   // Link Play: the game's own speed
+    // Link Play is bit 0 only, as the game's own IsOnline (layout::kIsOnline) and pkp_cheats.cpp's offline_now read it: other bits
+    // of this byte are set in single player too (Lite, 2026-12-20: the whole byte refused every frame offline).
+    if (!state || !guest::read(state + layout::kStateSession, session) || (session & 1)) {   // Link Play: the game's own speed
+        if (state) {
+            if (!(g_refused & 2)) NXLOG_I(kTag, "faster walking: session byte 0x%02x", session);
+            refused(2, "a Link Play session is open (or its flag was not read)");
+        } else {
+            refused(2, "the game state was not found");
+        }
+        return 0;
+    }
     const uint64_t body = guest::deref(ch + kBody);
     uint64_t flags = 0;
-    if (!body || !guest::read(body + kBodyFlags, flags) || (flags & kAirborne)) return 0;
+    if (!body || !guest::read(body + kBodyFlags, flags)) {
+        refused(4, "the body flags were not read");
+        return 0;
+    }
+    if (flags & kAirborne) return 0;   // in the air: pkp_jump.cpp's business
     const float f = c->v[0].f[0];
-    if (!__builtin_isfinite(f)) return 0;
+    if (!__builtin_isfinite(f)) {
+        refused(8, "the game's speed factor is not a number");
+        return 0;
+    }
     c->v[0].f[0] = f * static_cast<float>(pct > kMaxPercent ? kMaxPercent : pct) / 100.0f;
     if (!g_said) {
         g_said = true;

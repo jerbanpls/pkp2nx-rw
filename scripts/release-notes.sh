@@ -22,7 +22,8 @@ cat <<'EOF'
 From PKP1.2 on, the Switch side updates itself: open the PKP2NX app in the
 homebrew menu, then **System → Updates**. **Undo last update** puts the
 previous files back until you press **Keep this update**. Coming from PKP1.1,
-install PKP1.2 or newer once with the desktop app. Source code and every
+install PKP1.2 or newer once with the desktop app. When a release's notes
+above say it needs the PC (as PKP1.3 does), follow those steps instead. Source code and every
 release stay here on GitHub for anyone who prefers updating by hand.
 
 ### Which file do I need?

@@ -7,6 +7,79 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.3
+
+You must own the game and supply your own dump. No game data is included.
+
+**This update lets your save grow as the game needs, instead of stopping at
+64 MiB** (the cause of saves failing once full, issue #5). The new sizes are
+part of the installed title, so you rebuild the title once with the desktop app
+and install it again. Your save is kept. The Switch's Updates page
+cannot do this part on its own: it says the update needs the PC.
+
+### How to update
+
+First, back up your save with **JKSV** (homebrew menu → JKSV → Pokopia → back up).
+
+**Desktop app, PKP1.2.3 or newer (Windows, Linux, Mac)**
+
+1. Start the app. It offers PKP1.3: accept, and it restarts by itself. (No
+   offer? **Settings → Updates**.)
+2. Open **Games → Pokopia**. The **title** step shows as not done: build it.
+3. Press **Copy the title only** (or copy everything).
+4. On the Switch, install `/switch/pkp2nx/install/Pokopia.nsp` with your NSP
+   installer (DBI: Browse SD card → switch → pkp2nx → install), then start the game.
+
+**Desktop app older than PKP1.2.3**
+
+Download the app for your system from this release (the table below), start
+it, then steps 2 to 4 above.
+
+**Switch only**
+
+**System → Updates** shows that this update needs the PC. Follow the desktop
+app steps once; later updates install on the Switch again.
+
+**Command line**
+
+`git pull`, `make game PROFILE=games/pokopia`, then
+`python3 -I scripts/sdftp.py push-settings` and
+`python3 -I scripts/sdftp.py push-game games/pokopia`, and install the title as in step 4.
+
+**New players** need nothing extra: the setup steps build the title with the fix.
+
+### Fixed
+
+- **Save size** (issue #5). The title gave the game a 64 MiB save that could
+  never grow, so saves failed once it was full. It now gets the game's own
+  sizes: a 198 MiB save that the game may grow up to 2640 MiB as it needs.
+- **Less memory while loading and saving.** The game reads its save into a
+  220 MiB buffer; the runtime now sets aside memory only for what the file holds.
+- **Text speed** (Testing tab) did nothing: it was left out of the build.
+- **Faster walking and Longer days** (Testing tab) never applied in single
+  player: they took a flag set in single player for Link Play. They now read the
+  Link Play flag the way the game does.
+- **Copying to the Switch over FTP** no longer stops on "File exists" with some
+  FTP apps.
+
+### The Testing tab
+
+The in-game **Settings → Testing** tab from the test builds stays, and all of it
+is **off by default**: nothing changes until you switch on **Testing features**.
+Its rows: Building time skip, Finish crafting now, Auto-stack, Unlock all
+recipes, Weather, Text speed, Time of day, Faster walking, Complete item list,
+Learn all moves, Max friendship, Longer days and Add an item. Back up your save
+with JKSV before using them, and send your log (`/switch/pkp2nx/games/pokopia/logs/last.log`)
+with any report.
+
+### Also new since PKP1.2.3
+
+Everything from the test builds PKP1.3-pre1 and pre2 (full lists in
+CHANGELOG.md): the
+Testing tab, save editor additions (move and reaction wheels, Dive and food
+boosts, single catalogue entries), Building time skip for every started
+building, the Mac ffmpeg fix (issue #3), and the old Y-Y building skip removed.
+
 ## PKP1.3-pre2
 
 A pre-release for public testing. You must own the game and supply your own
