@@ -10,7 +10,7 @@
 // The library is built once per supported build (PKP_GAME_BUILD: 300, the default, or 201). On 3.0.0 the wrappers return their
 // argument. On 2.0.1a, M and A look the 3.0.0 value up in core/pkp_layout_v201.inc, which tools/version_map generates: each pair was
 // recorded when the value was moved from 2.0.1a to 3.0.0, so the table is exact for everything that existed then. A value missing from
-// it is a compile error in the 2.0.1a build: 2.0.1a is kept at the features of the move (owner call, 2026-12-10), and a newer feature
+// it is a compile error in the 2.0.1a build: 2.0.1a is kept at the features of the move (a design choice), and a newer feature
 // that needs main addresses is left out of that build (kGameBuild) instead of guessed.
 #pragma once
 #include <cstddef>

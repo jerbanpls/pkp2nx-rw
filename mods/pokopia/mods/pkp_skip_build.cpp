@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Switch-only. "Building time skip" (Settings > Testing, an action row; issue #4): the build time of every building whose construction
-// has started is skipped in place. Owner, 2026-12-20: this replaces the Y-Y skip (press Y twice at a building's timer), which was opt-in
+// has started is skipped in place. this replaces the Y-Y skip (press Y twice at a building's timer), which was opt-in
 // and buggy; its hooks and probes are gone, and the old skip_build switch does nothing any more.
 //
-// What it relies on (main 3.0.0, SKIPBUILD.md section 6 and its 2026-12-20 section; core/pkp_layout.h "building kits and construction"):
+// What it relies on (main 3.0.0, and its 2026-12-20 section; core/pkp_layout.h "building kits and construction"):
 //  * The stage data's 16 build records, **(main + kCharaStatusRoot) + kBuildRecords + slot * kBuildRecordSize: +0 the building's 6-byte
 //    key, +6 bit 0 active, +0x10 f32 start (seconds of the day; -1 before the build starts), +0x1b flags, +0x20 a builder at work.
 //  * kPlacedObjectByKey(&key) -> the building (the game's own lookup, called the same way at 0x4e2ac4). Before anything is written the
 //    building must point back: its slot byte is this slot and its key bytes (+0x18 u32, +0x1c u16) are the record's.
-//  * Started (owner, 2026-12-20: "items must be submitted and pokemon brought over for it to even start building rather than sit idle"):
+//  * Started ("items must be submitted and pokemon brought over for it to even start building rather than sit idle"):
 //    only a building in state 7 or 8 (the two construction ticks, kBuildTick7 / kBuildTick8, the only states whose build timer runs)
 //    with a start time is touched. A building still waiting for its materials, its Pokemon or the player's Start is left alone.
-//  * The building's vt+0x5c8 returns its build length in seconds (s0, always under a day: SKIPBUILD.md 2026-12-20); +0x38 is the seconds
+//  * The building's vt+0x5c8 returns its build length in seconds (s0, always under a day); +0x38 is the seconds
 //    built so far, a float the ticks raise and stop at the length. Writing the length there (and moving the record's start back by it)
 //    lets the game's own ticks run the scaffold steps and the normal completion (done notice, state 0xc, record cleared). No state byte
 //    is written, no tick is called.
 //  * The builder: the timer runs whether or not a builder is at work; only the scaffold steps wait for one, except the first step and
-//    buildings whose record flags have bit 2 (0x9251a8 in the ticks). So the time is skipped either way (owner, 2026-12-20); a building
+//    buildings whose record flags have bit 2 (0x9251a8 in the ticks). So the time is skipped either way; a building
 //    that still needs its builder finishes as soon as one is at work, and the row says so.
 //  * Only on game 3.0.0 (the length's vtable slot is the 3.0.0 one), and during Link Play only on the host (a visitor's buildings are the
 //    host's). Every record is logged (state, start, step, flags, builder, length, seconds built, what was done), so a report says why.
@@ -61,7 +61,7 @@ const char* skip_name(Skip k) {
 // The last run's result, for the row's text (the Settings screen, game thread).
 const char* g_result = "No change";
 
-// One record: skip its building's build time in place (SKIPBUILD.md section 6 A+B). rec is mapped (checked by the caller).
+// One record: skip its building's build time in place (A+B). rec is mapped (checked by the caller).
 Skip finish_one(::Ctx* c, uint64_t root, uint32_t slot, uint64_t rec) {
     const uint8_t builder = rd<uint8_t>(rec + layout::kBuildRecordWorking), flags = rd<uint8_t>(rec + kRecordFlags);
     const float rec_start = rd<float>(rec + layout::kBuildRecordStart);

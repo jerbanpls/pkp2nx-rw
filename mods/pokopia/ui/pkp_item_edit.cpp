@@ -7,7 +7,7 @@
 //  * Offline the bag is 120 slots at save common + layout::kBagOffline; every slot holds the slot vtable. A bag whose slots do not is not
 //    read at all, so a save that is not loaded, or another layout, shows no stacks instead of a guess.
 //  * set_count writes only the count byte of a slot that already holds an item, the same 8-byte store the game's own sort does when it
-//    merges stacks. add_item (owner, 2026-12-20: "add any item") also fills empty slots: the packed word's bits above the id (13..30,
+//    merges stacks. add_item ("add any item") also fills empty slots: the packed word's bits above the id (13..30,
 //    per-item data, pkp_items.h) are copied from a stack of the same item when the bag has one, else left 0. Whether 0 is right for
 //    every item is not known; a console test should add an item the bag does not hold and use it.
 //  * The count stays within 1 and the game's max stack (layout::kMaxStack), the range the game's own stacking keeps.

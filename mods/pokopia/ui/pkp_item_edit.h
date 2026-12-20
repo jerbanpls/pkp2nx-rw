@@ -41,20 +41,20 @@ void read_bag(::Ctx* c, Bag* out, bool on = false);
 // session) or the slot no longer holds that item. The game thread.
 bool set_count(::Ctx* c, const Stack& s, uint32_t count);
 
-// Owner, 2026-12-20: "add any item". The ids the Items tab offers: 1..kAddIdMax (the game's item history covers ids below
+// "add any item". The ids the Items tab offers: 1..kAddIdMax (the game's item history covers ids below
 // layout::kItemHistoryMax). An id with no item record or no name is refused by add_item, so a gap in the numbers is harmless.
 constexpr uint32_t kAddIdMax = layout::kItemHistoryMax - 1;
 
 // The item's name (the game's language, may hold markup tags) into out; empty when the item has none. The game thread.
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len);
 
-// The ids the add rows offer (owner, 2026-12-20: "offer only real items"): 1..kAddIdMax with an item record and a name in the game's
+// The ids the add rows offer ("offer only real items"): 1..kAddIdMax with an item record and a name in the game's
 // language, in id order, into out (at most max). Returns how many. The game thread (one name lookup per id).
 uint32_t list_addable(::Ctx* c, uint16_t* out, uint32_t max);
 
 // Puts `count` of item `id` into the bag: first tops up stacks of that item to the game's max stack, then fills empty slots (a new
 // stack copies the packed word of an existing stack of the item, else it is the id alone). Returns how many were added (0: nothing
-// written: not editable now, Link Play, an unknown item, or no room). A Testing tab row (owner, 2026-12-20): it follows the Testing
+// written: not editable now, Link Play, an unknown item, or no room). A Testing tab row: it follows the Testing
 // switch (read live; `on` true reads it as on, as the Settings screen shows it), not Item editor. The game thread.
 uint32_t add_item(::Ctx* c, uint32_t id, uint32_t count, bool on = false);
 

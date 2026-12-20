@@ -43,7 +43,7 @@ constexpr uint64_t kSliderText = M(0x1128c54);   // inline, in the slider's upda
 constexpr uint64_t kTextById = M(0xfb5100);      // (widget, slot, text id): sets the description
 // The description chooser (3.0.0 0x112c9xx) never reads the record's text for ids 0x26 and 0x27 (the game's handy bag and graphics
 // quality options): it sets their texts by value from these four calls, with the shown row's id in w21. Our slots 1 and 2 have those
-// ids (owner, V1 2026-12-19: rows 2 and 3 of every tab showed the handy bag and graphics texts; the log showed no call for them).
+// ids (rows 2 and 3 of every tab showed the handy bag and graphics texts; the log showed no call for them).
 constexpr uint64_t kDescFixed[] = {M(0x112cc1c), M(0x112cc5c), M(0x112cc88), M(0x112ccec)};   // return addresses of those calls
 constexpr uint64_t kStore = M(0x1125100);        // (screen, id, value, flag): a row's value changed
 constexpr uint64_t kCommit = M(0x11227e0);       // (screen, commit): commit or revert the value vector
@@ -82,7 +82,7 @@ constexpr uint8_t kFirstId = 0x25;
 // (V1, 2026-12-18: the Time tab's Time zone row sat there and was missing). That slot is the screen's dirty slot, never a row; a
 // model's rows never use it. Slots 1 and 2 (ids 0x26 and 0x27) are the game's handy bag and graphics quality options: the screen
 // takes their texts (kDescFixed) and the handy bag switch's shown value from the game's own settings, not from the value vector
-// (owner, V1 2026-12-19: the Cheats tab's Item editor switch, then row 2, stayed "Off" while on; issue #1). No row uses them either:
+// (the Cheats tab's Item editor switch, then row 2, stayed "Off" while on; issue #1). No row uses them either:
 // a model's rows 0..10 (kMaxRows) use slots 0, 3..5 and 7..13 (row_of_slot / slot_of_row).
 constexpr int kScreenDirty = 6;
 constexpr bool screen_slot(int slot) { return slot == 1 || slot == 2 || slot == kScreenDirty; }
@@ -307,7 +307,7 @@ void show_tab(::Ctx* c, int keep = -1) {
     call(c, g.base + kRedraw, g.child, 0, 0, 0);
 }
 
-// Owner, Lite 2026-12-20: some rows flickered or did not seem to switch. Every switch with rows under it, every Use now and every tab
+// some rows flickered or did not seem to switch. Every switch with rows under it, every Use now and every tab
 // change logs one line (what moved, the rows before and after, the cursor), so a player's log shows what the screen did.
 int g_store_logs = 0;
 constexpr int kStoreLogMax = 400;   // per game start
@@ -330,7 +330,7 @@ int hook_store(::Ctx* c, uint64_t, void*) {
             vector_to_store();
             m->press(c, row, pos);
             // The game keeps the widgets of a list whose rows are the same, so the row would not show its result: a first build
-            // without the pressed row makes its widget new. Owner, Lite 2026-12-20: the old first build (an empty list) made the
+            // without the pressed row makes its widget new. the old first build (an empty list) made the
             // whole list flicker; now only that row is left out of it (the rows below it may move up for that one build).
             if (const int s = slot_of_row(row); s >= 0 && g.rec[s]) g.rec[s][0x12] = kNoGroup;
             call(c, g.base + kRebuildList, g.child);
@@ -351,7 +351,7 @@ int hook_store(::Ctx* c, uint64_t, void*) {
                 NXLOG_I(kTag, "store: tab %d now %d rows, cursor to row %d (was at %d)", g.tab, m->count(), row_after, at);
             }
             // The game keeps the widgets of a list whose rows are the same, so they would not read the new values: an empty list
-            // first makes the second build create them again. The cursor stays on the row it was on (owner, 2026-12-18: going back
+            // first makes the second build create them again. The cursor stays on the row it was on (going back
             // to the top after each press was not usable).
             for (uint8_t* r : g.rec) if (r) r[0x12] = kNoGroup;
             call(c, g.base + kRebuildList, g.child);
@@ -520,9 +520,9 @@ void install(const FeatureInstall& in) {
     g_tab_list[1] = {nullptr, 2, nullptr};   // Camera
     g_tab_list[2] = {nullptr, 3, nullptr};   // Sound
     g_tab_list[3] = {"Mods", 14, &mods_tab()};
-    g_tab_list[4] = {"Cheats", 15, &cheats_tab()};   // the cheats and the item editor (owner, 2026-12-19; was the Items tab's group)
+    g_tab_list[4] = {"Cheats", 15, &cheats_tab()};   // the cheats and the item editor (was the Items tab's group)
     g_tab_list[5] = {"Time", 16, &time_tab()};
-    // Owner, 2026-12-20: new mods and cheats sit in a Testing tab, behind its own switch, until reports show them bug free.
+    // new mods and cheats sit in a Testing tab, behind its own switch, until reports show them bug free.
     g_tab_list[6] = {"Testing", 17, &testing_tab()};
     time_tab_base(base);
     g_tabs = 7;

@@ -1,4 +1,4 @@
-/* Longer days (owner, 2026-12-20, PKP1.3-pre2): the runtime's slower game clock (include/o2n/s2clock.h, used by
+/* Longer days (PKP1.3-pre2): the runtime's slower game clock (include/o2n/s2clock.h, used by
    src/runtime/s2only.c for both nn::time clocks). Checks that the game's time never goes back: at a speed change, when the
    slider goes back to normal (the time reached is kept as the offset), around a time travel, with a console time read before a
    switch, and with reading threads racing a thread that changes the speed. Build and run on the host:

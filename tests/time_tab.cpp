@@ -1,4 +1,4 @@
-// The in-game Time tab (issue #1 and the owner's 2026-12-18 review): events first, Back to real time on top, a Game clock line, a
+// The in-game Time tab (issue #1 and the developer's 2026-12-18 review): events first, Back to real time on top, a Game clock line, a
 // custom date and the time zone at the bottom. Drives the real tab (pkp_options_time.cpp), pkp_time.cpp and mods.ini (pkp_settings.cpp)
 // on the host with a fake console clock, row by row as the player sees them. Build with -std=c++20 -Iinclude -Imods/pokopia and those
 // three sources; run with a new empty directory. Also the Testing tab's Time of day (options_detail::time_of_day) on a faked game memory. Prints "time tab passed".
@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < tab.count(); ++i) assert(tab.shape(i).use == Use::Rows || tab.shape(i).use == Use::ReadOnly);
     assert(value("Back to real time") == "Already real time" && tab.shape(0).use == Use::ReadOnly);
     assert(value("Game clock") == "Console time" && tab.shape(1).use == Use::ReadOnly);
-    {   // owner, 2026-12-19: state on the left, the action on the right; read-only rows have an empty right value
+    {   //: state on the left, the action on the right; read-only rows have an empty right value
         char b[96];
         assert(std::string(tab.value_text(0, 1, b, sizeof b)).empty() && std::string(tab.value_text(1, 1, b, sizeof b)).empty());
         assert(std::string(tab.value_text(3, 1, b, sizeof b)) == "Travel here" && std::strstr(tab.desc(3), "Travel here"));
@@ -264,7 +264,7 @@ int main(int argc, char** argv) {
         assert(!mine.empty() && mine == builtin);
     }
 
-    // The Testing tab's "Time of day" (owner, 2026-12-20, PKP1.3-pre2): the same clock offset, set so the game's time of day is the hour.
+    // The Testing tab's "Time of day" (PKP1.3-pre2): the same clock offset, set so the game's time of day is the hour.
     // Pure part first (pkp_time.cpp hour_offset): forward to the next such hour, the next day once passed; within a minute: no change;
     // with a travel waiting, its day kept.
     assert(hour_offset(0, false, 0, 10 * 3600.0, 15) == 5 * 3600);

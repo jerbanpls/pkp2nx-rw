@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Switch-only. Settings > Testing > "Building time skip" (issue #4): skips the build time of every building whose construction has
 // started (materials in, Pokemon there, Start chosen) in place.
-// Replaces the Y-Y skip (owner, 2026-12-20).
+// Replaces the Y-Y skip.
 #pragma once
 #include <cstdint>
 

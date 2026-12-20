@@ -85,7 +85,7 @@ inline int pick_keep(TabModel& m, int i, int pos) {
     return -1;
 }
 
-// Two models shown as one tab: a's rows, then b's while b_on() (owner, 2026-12-19: the item editor lives in the Cheats tab, not a
+// Two models shown as one tab: a's rows, then b's while b_on() (the item editor lives in the Cheats tab, not a
 // tab of its own). The screen talks to the join's cur / orig; they are copied to and from the two models around every call.
 // Both may have Rows rows (pick() goes to the model the row belongs to); b's rows follow a's.
 class JoinTab final : public TabModel {
@@ -143,14 +143,14 @@ private:
 
 TabModel& cheat_rows_tab();   // pkp_options_mods.cpp: the Cheats switch, the cheats it shows, the Item editor switch
 TabModel& cheats_tab();       // pkp_options_items.cpp: the Cheats tab, cheat_rows_tab() joined with the item editor's stack rows
-TabModel& testing_rows_tab(); // pkp_options_mods.cpp: the Testing switch and the features it shows (owner, 2026-12-20)
+TabModel& testing_rows_tab(); // pkp_options_mods.cpp: the Testing switch and the features it shows
 TabModel& testing_tab();      // pkp_options_items.cpp: the Testing tab, testing_rows_tab() joined with the item editor's add rows
 TabModel& mods_tab();         // pkp_options_mods.cpp: the mod switches and values
 TabModel& items_tab();        // pkp_options_items.cpp: a stack of the bag and its new count (item editor, Cheats tab)
 TabModel& add_items_tab();    // pkp_options_items.cpp: a page of item numbers, the item and how many to add (Testing tab)
 void time_tab_base(uint64_t base);   // pkp_options_time.cpp: main's base, for its Link Play check
 TabModel& time_tab();     // pkp_options_time.cpp: time travel (the game clock offset) and the game's events
-// The Testing tab's "Time of day" (owner, 2026-12-20; pkp_options_time.cpp): asks the time travel that puts the game at `hour`:00
+// The Testing tab's "Time of day" (pkp_options_time.cpp): asks the time travel that puts the game at `hour`:00
 // (pkp_time.h hour_offset), applied like the Time tab's at the next idle pause menu. Refuses at the title and in Link Play. True when a
 // travel was asked or a waiting one changed.
 bool time_of_day(::Ctx* c, int hour);

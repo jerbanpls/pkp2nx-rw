@@ -98,7 +98,7 @@ void build_offsets() {
 }
 
 bool enabled() { return settings::get_bool(settings::Key::Cheats); }
-// The Testing tab's cheats (owner, 2026-12-20) follow its own switch, not Key::Cheats; `on` true: the Settings screen shows it on.
+// The Testing tab's cheats follow its own switch, not Key::Cheats; `on` true: the Settings screen shows it on.
 bool testing(bool on) { return on || settings::get_bool(settings::Key::Testing); }
 
 // A world is loaded and no Link Play session is open: the game manager's permission mask is nonzero and its online flag bit 0 clear
@@ -241,7 +241,7 @@ bool refill_bag(::Ctx* c, int count) {
     return raised;
 }
 
-// The recipe is one the game has: its data table holds a record for it that makes an item (owner, 2026-12-20: the save has room for
+// The recipe is one the game has: its data table holds a record for it that makes an item (the save has room for
 // ids 1..kRecipeMax, but only about two thirds are real recipes; learning the empty ones "in the event it causes future issues on a save"
 // is not done).
 bool real_recipe(::Ctx* c, uint32_t id) {
@@ -250,7 +250,7 @@ bool real_recipe(::Ctx* c, uint32_t id) {
     return rec && guest::ok(rec + layout::kRecipeDataItem, 2) && guest::rd<uint16_t>(rec + layout::kRecipeDataItem) != 0;
 }
 
-// Unlock all recipes (owner, 2026-12-20). The records are set directly, not through the game's learner kRecipeLearn (layout.h: its
+// Unlock all recipes. The records are set directly, not through the game's learner kRecipeLearn (layout.h: its
 // args after id are not documented): save root + kSaveRecipes + id * kRecipeSize, +2 u16 learn order, +4 flags (kRecipeKnown).
 bool unlock_recipes(::Ctx* c, bool on) {
     const uint64_t save = save_if_allowed(c, "unlock recipes", testing(on));
@@ -292,7 +292,7 @@ bool unlock_recipes(::Ctx* c, bool on) {
     return true;
 }
 
-// Complete item list (owner, 2026-12-20, PKP1.3-pre2). The history byte of an item (save root + kItemHistory + id), as the game's
+// Complete item list (PKP1.3-pre2). The history byte of an item (save root + kItemHistory + id), as the game's
 // marker kItemHistoryMark (main 3.0.0 0x313bb0) sets it, read from its code:
 //   bit 0 obtained: set on every call. The item list and the other readers test it with bit 4 (`& 0x11`, e.g. 0x4ef104, 0x314ca8).
 //   bit 6 set as well when the player is on their own island and not a Link Play visitor (kIsVisitor clear); read alone by 0x316198,
@@ -353,7 +353,7 @@ bool complete_items(::Ctx* c, bool on) {
 }
 
 // The move is one the game has: its row of the move table holds a record whose learn message id (the one the game's learn message
-// 0x4ad5a0 needs) is in range. Read from code only (2026-12-20): which ids pass on the owner's game is for the console log to show.
+// 0x4ad5a0 needs) is in range. Read from code only (2026-12-20): which ids pass on the developer's game is for the console log to show.
 bool real_move(::Ctx* c, uint32_t id) {
     const uint64_t row = tables::row_or_first(c, g_base, layout::kSkillDataTable, id);
     const uint64_t rec = row && guest::ok(row + 8, 8) ? guest::rd<uint64_t>(row + 8) : 0;
@@ -362,12 +362,12 @@ bool real_move(::Ctx* c, uint32_t id) {
     return msg >= 1 && msg <= layout::kSkillDataMessageMax;
 }
 
-// The save editor's move list (save_fields.hpp skill_public: the moves it lets a player learn, checked on the owner's save). Owner,
-// 2026-12-20: never set flags for ids the game does not use, so a move must be on this list as well as real in the table. Ids 20..24
+// The save editor's move list (save_fields.hpp skill_public: the moves it lets a player learn, checked on a test save).
+// Never set flags for ids the game does not use, so a move must be on this list as well as real in the table. Ids 20..24
 // are learned by game code too (0x60e328) but have their own Link Play handling (layout.h), so they stay out until a console test says.
 bool listed_move(uint32_t id) { return (id >= 1 && id <= 6) || (id >= 10 && id <= 13); }
 
-// Learn all moves (owner, 2026-12-20, PKP1.3-pre2). Each move goes through the game's learner kSkillLearn with no learn message (w2 0):
+// Learn all moves (PKP1.3-pre2). Each move goes through the game's learner kSkillLearn with no learn message (w2 0):
 // it sets the learned bit and, for a wheel move, does what the game does when one is learned (puts it on the wheel, hands it to the
 // player). Surf and Glide also get their permission flag (raw bit, as the save editor sets it; no learner writes it).
 bool learn_moves(::Ctx* c, bool on) {
@@ -416,7 +416,7 @@ bool learn_moves(::Ctx* c, bool on) {
     return true;
 }
 
-// Max friendship (owner, 2026-12-20). Owner, 2026-12-20, second take: only the
+// Max friendship. only the
 // creatures loaded nearby, through the game's own setter kFriendSet, so its level-up steps (the thanks meter, the threshold flag, the
 // telemetry) happen as the game does them. Each live resident slot (kind-2 actor id 0x2000 | slot) gives its component through the
 // game's kFriendComp; the setter is asked for the highest s16 and clamps it to the creature's own maximum. It refuses a creature not
@@ -490,8 +490,8 @@ bool max_friendship(::Ctx* c, bool on) {
 #endif
 }
 
-// Weather (owner, 2026-12-20). kSetWeather(W, id, lock 1, s0 0, s1 -1), W = *(main + kEnvironment) + kEnvWeather (layout.h). Ids 1..4
-// are the ones the earlier test bridge documents (docs/world-servers.md `weather <id>`; its code accepts 1..5); what each looks like is
+// Weather. kSetWeather(W, id, lock 1, s0 0, s1 -1), W = *(main + kEnvironment) + kEnvWeather (layout.h). Ids 1..4
+// are the ones the earlier test bridge documents (its code accepts 1..5); what each looks like is
 // not recorded, so every commit logs the id the save shows before and after (kWeatherId). id 0 = the game's own: the last weather is
 // released with lock 0 (the bridge's other documented call shape; what the game does with lock 0 is a guess to check on the console).
 bool set_weather(::Ctx* c, int id, bool on) {

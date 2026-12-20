@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Hide the "connection is unstable" banner (Link Play and Cloud Islands). Switch port, written for game 3.0.0 (owner, 2026-12-17).
+// Hide the "connection is unstable" banner (Link Play and Cloud Islands). Switch port, written for game 3.0.0.
 //
 // The network manager rates the session every step and keeps the result at NM + kNetQualityLevel (pkp_layout.h: 0 good, 1 and 2
 // "unstable", 3 the warning before the game's own disconnect). One small getter returns that level (main+0x59bbc4 in 3.0.0:
@@ -7,7 +7,7 @@
 // signal icon; none decides gameplay. The entry hook answers 0 (good), so the banner never shows.
 // The game's own disconnect is a separate timer (kNetQualityTimer) and the pending-send limit; both are untouched, so a really lost
 // connection still ends the session, only without the warning before it.
-// Always on, no setting: owner asked that Link Play / Cloud Islands behaviour be fixed and not toggleable.
+// Always on, no setting: Link Play / Cloud Islands behaviour is fixed and not toggleable.
 #include <cstdint>
 #include <cstring>
 

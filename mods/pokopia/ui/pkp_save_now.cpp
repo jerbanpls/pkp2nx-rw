@@ -171,7 +171,7 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
         if (v == 0 && free_slot < 0) free_slot = i;
     }
     if (!pause) return;
-    // Online (Link Play or Cloud Islands), host and visitor alike: no Save prompt (owner, 2026-12-17; was the visitor only, 2026-12-16).
+    // Online (Link Play or Cloud Islands), host and visitor alike: no Save prompt (was the visitor only, 2026-12-16).
     // Online the game saves on its own (Cloud Islands to the server); the prompt is for offline play.
     if (guest::call(c, g.base + layout::kIsOnline, 0) & 1) {
         if (at >= 0) {
