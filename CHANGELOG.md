@@ -21,6 +21,10 @@ name are not part of PKP2NX.
 - **Faster walking** (Testing tab): a slider that makes you walk and run faster on the ground: the game's own speed,
   or 125, 150, 175 or 200%. Off by default, set when you leave Settings. It does nothing during Link Play. Found by
   reading the game 3.0.0 code; not yet tested on a console.
+- **Learn all moves** (Testing tab): move it to Use now and you learn every move ability you do not know yet, through
+  the game's own learner (Surf and Glide also get their permission). Only real moves are learned; unused ids are left
+  alone. Shows Done or No change. Single player only. Found by reading the game 3.0.0 code; not yet tested on a
+  console. Keep a save backup.
 
 ### Changed
 

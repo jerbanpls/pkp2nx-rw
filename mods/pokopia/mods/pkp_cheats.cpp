@@ -291,6 +291,70 @@ bool unlock_recipes(::Ctx* c, bool on) {
     return true;
 }
 
+// The move is one the game has: its row of the move table holds a record whose learn message id (the one the game's learn message
+// 0x4ad5a0 needs) is in range. Read from code only (2026-12-20): which ids pass on the owner's game is for the console log to show.
+bool real_move(::Ctx* c, uint32_t id) {
+    const uint64_t row = tables::row_or_first(c, g_base, layout::kSkillDataTable, id);
+    const uint64_t rec = row && guest::ok(row + 8, 8) ? guest::rd<uint64_t>(row + 8) : 0;
+    if (!rec || !guest::ok(rec + layout::kSkillDataMessage, 2)) return false;
+    const uint16_t msg = guest::rd<uint16_t>(rec + layout::kSkillDataMessage);
+    return msg >= 1 && msg <= layout::kSkillDataMessageMax;
+}
+
+// The save editor's move list (save_fields.hpp skill_public: the moves it lets a player learn, checked on the owner's save). Owner,
+// 2026-12-20: never set flags for ids the game does not use, so a move must be on this list as well as real in the table. Ids 20..24
+// are learned by game code too (0x60e328) but have their own Link Play handling (layout.h), so they stay out until a console test says.
+bool listed_move(uint32_t id) { return (id >= 1 && id <= 6) || (id >= 10 && id <= 13); }
+
+// Learn all moves (owner, 2026-12-20, PKP1.3-pre2). Each move goes through the game's learner kSkillLearn with no learn message (w2 0):
+// it sets the learned bit and, for a wheel move, does what the game does when one is learned (puts it on the wheel, hands it to the
+// player). Surf and Glide also get their permission flag (raw bit, as the save editor sets it; no learner writes it).
+bool learn_moves(::Ctx* c, bool on) {
+    const uint64_t save = save_if_allowed(c, "learn moves", testing(on));
+    if (!save) return false;
+    const uint64_t hist = save + layout::kSaveSkillHistory, flags = save + layout::kSaveAbilities;
+    if (!guest::ok(hist, (layout::kSkillIdMax + 1) * layout::kSkillHistorySize) || !guest::ok(flags, layout::kAbilityBytes)) return false;
+    if (!real_move(c, 1)) {   // move 1 is on the list: no table (not loaded, other layout) means nothing is learned
+        NXLOG_W(kTag, "learn moves: refused, the game's move table is not readable");
+        return false;
+    }
+    uint64_t real = 0, learned = 0, unlisted = 0, missing = 0;   // bit id: real in the table / learned now / real, not listed / listed, not real
+    uint32_t count = 0, flags_set = 0, failed = 0;
+    for (uint32_t id = 1; id <= layout::kSkillIdMax; ++id) {
+        const bool is_real = real_move(c, id), listed = listed_move(id);
+        if (is_real) real |= 1ull << id;
+        if (is_real && !listed) unlisted |= 1ull << id;
+        if (!is_real && listed) missing |= 1ull << id;
+        if (!is_real || !listed) continue;   // an id the game or the list does not have stays as it is
+        const uint64_t bit = hist + id * layout::kSkillHistorySize + layout::kSkillHistoryLearned;
+        if (!(guest::rd<uint8_t>(bit) & 1)) {
+            guest::call(c, g_base + layout::kSkillLearn, save + layout::kSkillLearnThis, id, 0);
+            if (guest::rd<uint8_t>(bit) & 1) {
+                learned |= 1ull << id;
+                ++count;
+            } else {
+                ++failed;
+            }
+        }
+        const uint32_t flag = id == 10 ? layout::kFlagSurf : id == 11 ? layout::kFlagGlide : 0;
+        if (flag) {
+            const uint64_t at = flags + (flag >> 3);
+            const uint8_t b = guest::rd<uint8_t>(at), mask = static_cast<uint8_t>(1u << (flag & 7));
+            if (!(b & mask)) {
+                guest::wr<uint8_t>(at, static_cast<uint8_t>(b | mask));
+                ++flags_set;
+            }
+        }
+    }
+    NXLOG_I(kTag, "learn moves: %u newly learned (ids mask 0x%llx), %u not taken by the learner, %u Surf/Glide flags set; real in the table "
+            "0x%llx; real but not listed (left alone) 0x%llx; listed but not real (left alone) 0x%llx", count,
+            static_cast<unsigned long long>(learned), failed, flags_set, static_cast<unsigned long long>(real),
+            static_cast<unsigned long long>(unlisted), static_cast<unsigned long long>(missing));
+    if (!count && !flags_set) return false;
+    notices::post("cheats", "All moves learned");
+    return true;
+}
+
 // Weather (owner, 2026-12-20). kSetWeather(W, id, lock 1, s0 0, s1 -1), W = *(main + kEnvironment) + kEnvWeather (layout.h). Ids 1..4
 // are the ones the earlier test bridge documents (docs/world-servers.md `weather <id>`; its code accepts 1..5); what each looks like is
 // not recorded, so every commit logs the id the save shows before and after (kWeatherId). id 0 = the game's own: the last weather is
