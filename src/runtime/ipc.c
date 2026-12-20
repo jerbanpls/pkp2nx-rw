@@ -100,6 +100,16 @@ int o2n_ipc_buffers(const void *msg, size_t cap,
     return walk_buffers(msg, cap, false, fn, ctx);
 }
 
+void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size)
+{
+    /* A B descriptor: size bits 0-31 in its first word, 32-35 in bits 24-27
+       of its third. */
+    uint8_t *d = (uint8_t *)msg + m->recv_desc;
+    uint32_t w2 = o2n_rd32(d + 8);
+    o2n_wr32(d, (uint32_t)size);
+    o2n_wr32(d + 8, (w2 & ~(0xFu << 24)) | (uint32_t)(((size >> 32) & 0xF) << 24));
+}
+
 int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *m)
 {
     const uint8_t *base = (const uint8_t *)msg;
@@ -147,6 +157,7 @@ int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *m)
         m->recv_addr = (uint64_t)w1 | ((uint64_t)((w2 >> 28) & 0xF) << 32) |
                        ((uint64_t)((w2 >> 2) & 0x3FFFFF) << 36);
         m->recv_size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
+        m->recv_desc = (uint32_t)b;
     }
     off += n_stat * 8 + (n_send + n_recv + n_exch) * 12;
     size_t end = off + n_data * 4;
@@ -245,7 +256,7 @@ enum { SESS_PLAIN = 0, SESS_AUD, SESS_RO, SESS_PL, SESS_FS, SESS_AOC, SESS_LDN }
 /* Domain objects whose interface is known: roots of known services, the
    objects known getters returned, and the runtime's local objects. Keyed by
    domain token; local objects (unique IDs) by ID alone. */
-#define OBJ_MAX 128
+#define OBJ_MAX 256 /* room for the fs file systems and files the game holds open */
 typedef struct {
     uint32_t domain; /* 0 = free */
     uint32_t id;
@@ -1922,6 +1933,228 @@ static void vib_log(const O2nIpcCall *c, const void *msg, size_t cap)
     }
 }
 
+/* --- fsp-srv: reads into a buffer larger than the file ----------------------
+   With lazy memory the gate maps every page of a request's buffers before
+   the kernel sees them. A game may read a small file into a very large
+   buffer (Pokopia reads its save file into a buffer sized for the largest
+   save it allows), so the gate would map hundreds of MiB the service never
+   writes, at the moment the game's memory is fullest.
+
+   The game asks a file its size (IFile GetSize, 4) before it reads it. The
+   answers are kept here, per IFile object of the game's fsp-srv session (an
+   object an IFileSystem's OpenFile handed out, iface.c), and an IFile Read
+   (0) whose buffer is larger than what the file holds from the read's offset
+   is told the smaller size, descriptor and argument both. The service writes
+   the same bytes and answers the same count, so the game sees no difference;
+   only those bytes need memory.
+
+   A size is dropped when its object is closed or its ID handed out again.
+   Every kept size is dropped when the game writes to or resizes any file:
+   two objects may be the same file, so a write through one may grow the
+   other. Nothing is asked of the service, and a read with no size known is
+   left as it is. */
+#define FILE_SIZES_MAX 32
+#define FILE_TRIM_MIN (1u << 20) /* buffers below this are mapped as they are */
+#define FILE_READ_ARGS 24u       /* u32 option, u32 pad, s64 offset, s64 size */
+
+typedef struct {
+    uint32_t domain; /* 0: free */
+    uint32_t id;
+    uint64_t size;
+} FileSize;
+
+static FileSize g_file_sizes[FILE_SIZES_MAX];
+static uint32_t g_file_next;
+static uint32_t g_file_trims;
+
+static FileSize *file_size_find_locked(uint32_t domain, uint32_t id)
+{
+    for (unsigned k = 0; k < FILE_SIZES_MAX; k++) {
+        if (g_file_sizes[k].domain == domain && g_file_sizes[k].id == id) {
+            return &g_file_sizes[k];
+        }
+    }
+    return NULL;
+}
+
+static void file_size_set(uint32_t handle, uint32_t id, uint64_t size)
+{
+    o2n_spin_lock(&g_lock);
+    uint32_t d = domain_of_locked(handle);
+    if (d) {
+        FileSize *e = file_size_find_locked(d, id);
+        if (!e) {
+            e = file_size_find_locked(0, 0);
+        }
+        if (!e) { /* full: the oldest slot goes */
+            e = &g_file_sizes[g_file_next++ % FILE_SIZES_MAX];
+        }
+        e->domain = d;
+        e->id = id;
+        e->size = size;
+    }
+    o2n_spin_unlock(&g_lock);
+}
+
+static void file_size_forget(uint32_t handle, uint32_t id)
+{
+    o2n_spin_lock(&g_lock);
+    uint32_t d = domain_of_locked(handle);
+    FileSize *e = d ? file_size_find_locked(d, id) : NULL;
+    if (e) {
+        e->domain = 0;
+        e->id = 0;
+    }
+    o2n_spin_unlock(&g_lock);
+}
+
+/* After a write or resize anywhere: no kept size is sure any more. */
+static void file_size_forget_all(void)
+{
+    o2n_spin_lock(&g_lock);
+    o2n_memset(g_file_sizes, 0, sizeof(g_file_sizes));
+    o2n_spin_unlock(&g_lock);
+}
+
+/* The size kept for an object, or false. */
+static bool file_size_get(uint32_t handle, uint32_t id, uint64_t *size)
+{
+    o2n_spin_lock(&g_lock);
+    uint32_t d = domain_of_locked(handle);
+    FileSize *e = d ? file_size_find_locked(d, id) : NULL;
+    if (e) {
+        *size = e->size;
+    }
+    o2n_spin_unlock(&g_lock);
+    return e != NULL;
+}
+
+/* A plain domain request with only a CMIF payload: no buffers, handles or
+   special header (IFile GetSize; also SetSize). */
+static bool plain_request(const void *msg)
+{
+    uint32_t h0 = o2n_rd32(msg), h1 = o2n_rd32((const uint8_t *)msg + 4);
+    return (h0 >> 16) == 0 && !(h1 >> 31);
+}
+
+/* Before an IFile request is sent: a GetSize is marked for its answer; a
+   Write (1) or SetSize (3) drops every kept size, before the file changes. */
+static void file_size_request(O2nIpcCall *c, const void *msg)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || !c->req.domain ||
+        c->req.domain_cmd != 1 || c->iface != O2N_IF_FS_FILE) {
+        return;
+    }
+    c->fs_get_size = c->req.cmd == 4 && plain_request(msg);
+    if (c->req.cmd == 1 || c->req.cmd == 3) {
+        file_size_forget_all();
+    }
+}
+
+/* After a reply: GetSize answers are kept; closes and handed-out IDs drop. */
+static void file_size_reply(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp,
+                            bool have_resp, uint32_t result)
+{
+    if (kernel_rc || c->local || !c->parsed || !c->req.domain || sess_kind(c->handle) != SESS_FS) {
+        return;
+    }
+    if (c->req.domain_cmd == 2) {
+        file_size_forget(c->handle, c->req.object_id);
+        return;
+    }
+    if (!have_resp || result || !c->req.cmif || c->req.control || !resp->payload) {
+        return;
+    }
+    if (resp->num_out_objects >= 1 && resp->payload_size >= 4) {
+        /* A new object with this ID: its old size goes, and an object of no
+           followed interface (an IDirectory, an IStorage) must not keep the
+           IFile mark of an object whose close was not seen. */
+        uint32_t id = o2n_rd32(resp->payload);
+        file_size_forget(c->handle, id);
+        uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
+        if (o2n_iface_child(c->iface, cmd) == O2N_IF_NONE) {
+            obj_del(c->handle, id);
+        }
+    } else if (c->fs_get_size && resp->payload_size >= 8) {
+        int64_t size = (int64_t)o2n_rd64(resp->payload);
+        if (size >= 0) {
+            file_size_set(c->handle, c->req.object_id, (uint64_t)size);
+        }
+    }
+}
+
+bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap)
+{
+    if (sess_kind(handle) != SESS_FS) {
+        return false;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || m.control || !m.domain ||
+        m.domain_cmd != 1 || m.cmd != 0 || m.num_recv != 1 || m.recv_size < FILE_TRIM_MIN ||
+        !m.payload || m.payload_size < FILE_READ_ARGS ||
+        obj_iface(handle, m.object_id) != O2N_IF_FS_FILE) {
+        return false;
+    }
+    uint8_t *b = (uint8_t *)msg;
+    size_t args = (size_t)(m.payload - b);
+    int64_t offset = (int64_t)o2n_rd64(b + args + 8);
+    uint64_t size = o2n_rd64(b + args + 16), file;
+    /* The read's own size is its buffer's: the layout of an IFile Read. */
+    if (offset < 0 || size != m.recv_size || !file_size_get(handle, m.object_id, &file) ||
+        (uint64_t)offset >= file || file - (uint64_t)offset >= size) {
+        return false;
+    }
+    uint64_t cut = file - (uint64_t)offset;
+    o2n_ipc_set_recv_size(msg, &m, cut);
+    o2n_wr64(b + args + 16, cut);
+    uint32_t n = __atomic_add_fetch(&g_file_trims, 1, __ATOMIC_RELAXED);
+    if (n <= 8 || (n & 255) == 0) {
+        char name[O2N_IPC_NAME_MAX];
+        o2n_ipc_handle_name(handle, name, sizeof(name));
+        O2N_INFO("ipc %s.%u file read at 0x%lx: buffer of %lu KiB, the file holds %lu bytes "
+                 "from there; only those are mapped (%u reads so far)",
+                 name, m.object_id, (unsigned long)offset, (unsigned long)(size >> 10),
+                 (unsigned long)cut, n);
+    }
+    return true;
+}
+
+/* --- am: the save data sizes the console gives the game ---------------------
+   IApplicationFunctions 25 ExtendSaveData (the game grows its save), 26
+   GetSaveDataSize and 28 GetSaveDataSizeMax (save and journal, s64 each).
+   A game that grows its save as it fills fails its saves once the save is
+   full and the console refuses to grow it (a maximum of 0 in the title's
+   control data). One line per answer that differs from the last, and every
+   ExtendSaveData result. */
+static uint64_t g_save_seen[2][2];
+
+static void save_size_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, bool have_resp,
+                            uint32_t result)
+{
+    if (c->local || c->iface != O2N_IF_AM_APP_FUNCS || !c->parsed || !c->req.cmif ||
+        c->req.control) {
+        return;
+    }
+    uint32_t cmd = c->req.cmd;
+    if (cmd == 25) {
+        O2N_INFO("save data: the game asks to grow its save (ExtendSaveData): result 0x%x%s",
+                 result, result ? " (refused)" : "");
+    } else if ((cmd == 26 || cmd == 28) && result == 0 && have_resp && resp->payload &&
+               resp->payload_size >= 16) {
+        uint64_t *seen = g_save_seen[cmd == 28];
+        uint64_t save = o2n_rd64(resp->payload), journal = o2n_rd64(resp->payload + 8);
+        if (seen[0] == save && seen[1] == journal) {
+            return;
+        }
+        seen[0] = save;
+        seen[1] = journal;
+        O2N_INFO("save data: %s %lu KiB, journal %lu KiB (%s)",
+                 cmd == 28 ? "the save may grow to" : "the save is", (unsigned long)(save >> 10),
+                 (unsigned long)(journal >> 10),
+                 cmd == 28 ? "GetSaveDataSizeMax" : "GetSaveDataSize");
+    }
+}
+
 void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
 {
     o2n_memset(c, 0, sizeof(*c));
@@ -1965,6 +2198,7 @@ void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
     if (c->parsed && c->req.domain && c->req.domain_cmd == 1) {
         applet_begin(c, msg, cap);
     }
+    file_size_request(c, msg);
     vib_gain(c, (void *)(uintptr_t)msg, cap);
     if (__atomic_load_n(&g_vib_trace, __ATOMIC_RELAXED)) {
         vib_log(c, msg, cap); /* after the gain: the values as sent */
@@ -3714,6 +3948,8 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int t
             obj_set(c->handle, o2n_rd32(resp.payload), child);
         }
     }
+    file_size_reply(c, kernel_rc, &resp, have_resp, result);
+    save_size_reply(c, &resp, have_resp, result);
     if (kernel_rc == 0 && !c->local && c->req.domain && c->req.domain_cmd == 2) {
         obj_del(c->handle, c->req.object_id);
     }

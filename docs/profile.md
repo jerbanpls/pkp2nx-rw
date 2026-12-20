@@ -65,6 +65,7 @@ These go into the title (NSP). After a change, build and install it again.
 | `experimental = 1` | a profile still being made: the desktop app lists it only when asked |
 | `overclocking = required` | the game needs the console overclocked to play well; the desktop app lists it apart (default `not_required`) |
 | `save_size`, `save_journal_size` | save data sizes in bytes |
+| `save_size_max`, `save_journal_size_max` | the most the game may grow its save and journal to (`ExtendSaveData`); unset, the save never grows. The four save keys are used only when the dump has no `control.nacp` beside it: a dump unpacked from a NUP keeps the game's own control data there, and its sizes win. For a dump unpacked earlier: `python3 tools/host/o2n_nup.py control <file.nup> <dump folder>` |
 | `all_languages` | `on` (default) or `off`. Experimental: the title lists all 16 console languages, so a console set to Korean or Chinese hands the game its own language instead of falling back to English. `off` keeps nacptool's 11. Changes the NSP: rebuild and reinstall the title. |
 
 ## Game keys

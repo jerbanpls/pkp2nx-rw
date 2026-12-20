@@ -58,15 +58,25 @@ typedef struct {
     uint32_t handles[O2N_IPC_MAX_HANDLES]; /* copy handles first, then move */
     const uint8_t *payload;                /* arguments after the headers */
     size_t payload_size;                   /* bytes available (upper bound) */
-    /* The first receive (B) buffer descriptor, if any. */
+    /* The first receive (B) buffer descriptor, if any, and its byte offset
+       in the message (o2n_ipc_set_recv_size rewrites it there). */
     uint32_t num_recv;
     uint64_t recv_addr, recv_size;
     uint8_t recv_mode;
+    uint32_t recv_desc;
 } O2nIpcMsg;
 
 /* Returns 0, or -1 if the message is malformed or larger than cap. A message
  * that is valid HIPC but not CMIF/TIPC returns 0 with cmif == tipc == false. */
 int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *out);
+/* Rewrites the size of a parsed request's first B buffer in msg. */
+void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size);
+/* Before the gate maps a request's buffers: an IFile Read on the game's
+   fsp-srv session whose buffer (1 MiB or more) is larger than what the file
+   holds from the read's offset, by the size the game was last told for that
+   file, is cut to it (its B buffer and its size argument). Returns whether
+   it was cut. */
+bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap);
 
 /* Calls fn for every memory range a request's descriptors name: X (pointer),
    A, B and W (buffers) and C (receive list), skipping empty ones. Returns
@@ -96,6 +106,7 @@ typedef struct {
     bool dump;       /* log the raw request and response words */
     bool aud_open;   /* sm GetServiceHandle("aud:u"), sent as "audout:u" */
     bool fs;         /* on the game's fsp-srv session, shared by its clones */
+    bool fs_get_size; /* a plain GetSize (4) on an object of that session */
     uint32_t local_kernel_rc; /* the kernel result a local answer gives the game:
                                  0, or 0xf601 for the close of a shared session */
     /* For requests the runtime answers with sessions of its own (the aud:u
