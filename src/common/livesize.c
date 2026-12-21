@@ -1,77 +1,51 @@
-/* The live scene size (o2n/livesize.h). */
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/livesize.h>
 
-#include "o2n/livesize.h"
-
-#include <string.h>
-
-void o2n_live_init(O2nLiveSize *l, uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh,
+void o2n_live_init(O2nLiveSize *s, uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh,
                    uint32_t sw, uint32_t sh)
 {
-    memset(l, 0, sizeof(*l));
-    l->rw = rw;
-    l->rh = rh;
-    l->sw = sw;
-    l->sh = sh;
-    if (sw && sh && fw < rw && fh < rh && (rw - fw) % sw == 0 && (rh - fh) % sh == 0 &&
-        (rw - fw) / sw == (rh - fh) / sh) {
-        l->steps = (rw - fw) / sw;
-    }
+    *s = (O2nLiveSize){.rw=rw,.rh=rh,.sw=sw,.sh=sh};
+    if (!sw || !sh || rw<=fw || rh<=fh) return;
+    unsigned horizontal = (rw-fw)/sw, vertical = (rh-fh)/sh;
+    s->steps = horizontal < vertical ? horizontal : vertical;
 }
 
-uint64_t o2n_live_size(const O2nLiveSize *l)
+uint64_t o2n_live_size(const O2nLiveSize *s)
 {
-    uint64_t w = l->rw - l->at * l->sw, h = l->rh - l->at * l->sh;
-    return w | h << 32;
+    uint64_t height = s->rh - s->sh*s->at;
+    return (height<<32) | (s->rw - s->sw*s->at);
 }
 
-bool o2n_live_note(O2nLiveSize *l, uint64_t ns, uint64_t budget_ns, uint64_t of, uint64_t hold)
+static uint64_t pixels(const O2nLiveSize *s, uint32_t step)
 {
-    if (!l->steps || !ns || !budget_ns || of <= l->last_of) {
-        return false; /* fixed, or nothing new */
+    return (uint64_t)(s->rw-step*s->sw) * (s->rh-step*s->sh);
+}
+
+static uint64_t percent(uint64_t budget, unsigned share)
+{
+    return budget/100*share + budget%100*share/100;
+}
+
+bool o2n_live_note(O2nLiveSize *s, uint64_t ns, uint64_t budget, uint64_t of, uint64_t hold)
+{
+    if (!s->steps || !ns || !budget || of <= s->last_of || of < s->hold_to) return false;
+    s->last_of = of;
+    int up = o2n_sgt_step(&s->count,ns,percent(budget,O2N_LIVE_OVER),
+                          percent(budget,O2N_LIVE_UNDER),O2N_LIVE_OVER_N,O2N_LIVE_UNDER_N);
+    if (up<0 || (up ? !s->at : s->at==s->steps)) return false;
+
+    /* Compare pixel costs without floating point or a square root. */
+    uint32_t lo = up ? 0 : s->at+1, hi = up ? s->at-1 : s->steps;
+    __uint128_t target = (__uint128_t)pixels(s,s->at)*percent(budget,O2N_LIVE_AIM);
+    while (lo<hi) {
+        unsigned mid = lo+(hi-lo)/2;
+        if ((__uint128_t)pixels(s,mid)*ns > target) lo = mid+1;
+        else hi = mid;
     }
-    l->last_of = of;
-    if (of < l->hold_to) {
-        return false; /* a frame made at the size before the last step */
-    }
-    /* Frames under the budget count toward a step up only below the render
-       size. */
-    l->count.shrunk = l->at > 0;
-    int side = o2n_sgt_step(&l->count, ns, budget_ns * O2N_LIVE_OVER / 100u,
-                            budget_ns * O2N_LIVE_UNDER / 100u, O2N_LIVE_OVER_N, O2N_LIVE_UNDER_N);
-    if (side < 0 || (side == 0 && l->at >= l->steps)) {
-        return false;
-    }
-    if (side == 0) {
-        /* Down to the first step whose pixels fit the aim: the GPU time
-           taken to follow the width squared (the height keeps the ratio). */
-        uint64_t w = l->rw - l->at * l->sw;
-        uint64_t aim = budget_ns * O2N_LIVE_AIM / 100u;
-        uint32_t k = l->at + 1;
-        for (; k < l->steps; k++) {
-            uint64_t wk = l->rw - k * l->sw;
-            if (wk * wk * ns <= aim * w * w) {
-                break;
-            }
-        }
-        l->at = k;
-        l->downs++;
-    } else {
-        /* Up as far as the load says, at least one step: the largest size
-           whose pixels keep the figure at the aim (the GPU time taken to
-           follow the width squared, as down; it does not all follow, so the
-           guess is on the safe side). */
-        uint64_t w = l->rw - l->at * l->sw;
-        uint64_t aim = budget_ns * O2N_LIVE_AIM / 100u;
-        uint32_t k = l->at - 1;
-        for (; k > 0; k--) {
-            uint64_t wk = l->rw - (k - 1) * l->sw;
-            if (wk * wk * ns > aim * w * w) {
-                break;
-            }
-        }
-        l->at = k;
-        l->ups++;
-    }
-    l->hold_to = hold;
+    s->at = lo;
+    s->hold_to = hold;
+    if (up) ++s->ups;
+    else ++s->downs;
     return true;
 }

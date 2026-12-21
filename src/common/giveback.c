@@ -1,478 +1,279 @@
-/* Memory given back from the game's GPU-only pools. See o2n/giveback.h.
-   Portable; no libc. */
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/giveback.h>
 
-#include "o2n/giveback.h"
+#define CHUNK O2N_GB_CHUNK
+
+/* Half-open range of bitmap indices. Whole chunks for ownership changes,
+ * all touched chunks for faults and observations. */
+typedef struct { uint64_t first, end; } Range;
+
+static Range intersect(const O2nGiveback *g, uint64_t a, uint64_t bytes, bool touch)
+{
+    Range empty = {0,0};
+    if (!g->bits || !bytes) return empty;
+    if (a < g->base) {
+        uint64_t skip = g->base-a;
+        if (bytes <= skip) return empty;
+        bytes -= skip;
+        a = g->base;
+    }
+    uint64_t start = a-g->base;
+    if (start >= g->size) return empty;
+    uint64_t end = bytes > g->size-start ? g->size : start+bytes;
+    uint64_t lo = start/CHUNK + (!touch && start%CHUNK);
+    uint64_t hi = end/CHUNK + (touch && end%CHUNK);
+    return lo < hi ? (Range){lo,hi} : empty;
+}
+
+static bool test_bit(const uint64_t *map, uint64_t index)
+{
+    if (!map) return false;
+    uint64_t word = __atomic_load_n(map+index/64, __ATOMIC_ACQUIRE);
+    return (word >> (index%64)) & 1;
+}
+
+static bool mark(uint64_t *map, uint64_t i, bool set)
+{
+    if (!map) return false;
+    uint64_t mask = UINT64_C(1) << (i%64);
+    uint64_t *word = map+i/64;
+    if (set) return !(__atomic_fetch_or(word,mask,__ATOMIC_ACQ_REL) & mask);
+    return (__atomic_fetch_and(word,~mask,__ATOMIC_ACQ_REL) & mask) != 0;
+}
+
+static uint64_t count_bytes(Range r, const uint64_t *map, const uint64_t *filter)
+{
+    uint64_t bytes = 0;
+    for (uint64_t i=r.first; i<r.end; ++i)
+        if (test_bit(map,i) && (!filter || test_bit(filter,i))) bytes += CHUNK;
+    return bytes;
+}
 
 size_t o2n_gb_words(uint64_t size)
 {
-    return (size_t)(((size >> O2N_GB_SHIFT) + 63) / 64);
+    return (size/CHUNK + 63)/64;
 }
 
 bool o2n_gb_init(O2nGiveback *g, uint64_t base, uint64_t size, uint64_t *bits)
 {
-    if (!g || !bits || !size || ((base | size) & (O2N_GB_CHUNK - 1)) || base + size < base) {
-        return false;
-    }
-    g->base = base;
-    g->size = size;
-    g->bits = bits;
-    g->out = g->peak = g->given = g->taken = g->faults = g->reclaimed = 0;
-    g->dropped = NULL;
-    g->drop_bytes = 0;
-    return true;
-}
-
-static bool bit(const O2nGiveback *g, uint64_t idx)
-{
-    return (__atomic_load_n(&g->bits[idx / 64], __ATOMIC_ACQUIRE) >> (idx % 64)) & 1;
-}
-
-static void set_bits(O2nGiveback *g, uint64_t first, uint64_t n)
-{
-    for (uint64_t i = first; i < first + n; i++) {
-        __atomic_fetch_or(&g->bits[i / 64], 1ull << (i % 64), __ATOMIC_ACQ_REL);
-    }
-    uint64_t now = __atomic_add_fetch(&g->out, n << O2N_GB_SHIFT, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g->given, n << O2N_GB_SHIFT, __ATOMIC_RELAXED);
-    uint64_t peak = __atomic_load_n(&g->peak, __ATOMIC_RELAXED);
-    while (now > peak && !__atomic_compare_exchange_n(&g->peak, &peak, now, true,
-                                                      __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-    }
-}
-
-/* Clears the set bits of [first, first + n); returns the bytes they cover. */
-static uint64_t clear_bits(O2nGiveback *g, uint64_t first, uint64_t n)
-{
-    uint64_t was = 0;
-    for (uint64_t i = first; i < first + n; i++) {
-        uint64_t m = 1ull << (i % 64);
-        was += (__atomic_fetch_and(&g->bits[i / 64], ~m, __ATOMIC_ACQ_REL) & m) != 0;
-    }
-    uint64_t bytes = was << O2N_GB_SHIFT;
-    uint64_t cur = __atomic_load_n(&g->out, __ATOMIC_RELAXED);
-    while (!__atomic_compare_exchange_n(&g->out, &cur, cur > bytes ? cur - bytes : 0, true,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-    }
-    return bytes;
-}
-
-/* Sets or clears the dropped notes of [first, first + n). */
-static void note_drops(O2nGiveback *g, uint64_t first, uint64_t n, bool on)
-{
-    if (!g->dropped) {
-        return;
-    }
-    for (uint64_t i = first; i < first + n; i++) {
-        uint64_t m = 1ull << (i % 64);
-        if (on) {
-            __atomic_fetch_or(&g->dropped[i / 64], m, __ATOMIC_ACQ_REL);
-        } else {
-            __atomic_fetch_and(&g->dropped[i / 64], ~m, __ATOMIC_ACQ_REL);
-        }
-    }
-}
-
-/* Chunk indexes [*first, *end) of the whole chunks inside [addr, addr + size)
-   (inner) or of every chunk it touches (outer), within the covered range.
-   False if none. */
-static bool span(const O2nGiveback *g, uint64_t addr, uint64_t size, bool outer, uint64_t *first,
-                 uint64_t *end)
-{
-    if (!g || !g->bits || !size) {
-        return false;
-    }
-    uint64_t hi = addr + size < addr ? UINT64_MAX : addr + size;
-    uint64_t gend = g->base + g->size;
-    uint64_t lo = addr > g->base ? addr : g->base;
-    hi = hi < gend ? hi : gend;
-    if (lo >= hi) {
-        return false;
-    }
-    uint64_t a, b;
-    if (outer) {
-        a = (lo - g->base) >> O2N_GB_SHIFT;
-        b = (hi - g->base + O2N_GB_CHUNK - 1) >> O2N_GB_SHIFT;
-    } else {
-        a = (lo - g->base + O2N_GB_CHUNK - 1) >> O2N_GB_SHIFT;
-        b = (hi - g->base) >> O2N_GB_SHIFT;
-    }
-    if (a >= b) {
-        return false;
-    }
-    *first = a;
-    *end = b;
+    if (!bits || !size || (base|size)%CHUNK || size > UINT64_MAX-base) return false;
+    *g = (O2nGiveback){.base=base, .size=size, .bits=bits};
     return true;
 }
 
 bool o2n_gb_is_out(const O2nGiveback *g, uint64_t addr)
 {
-    uint64_t a, b;
-    return span(g, addr, 1, true, &a, &b) && bit(g, a);
+    uint64_t offset = addr-g->base;
+    return offset < g->size && test_bit(g->bits,offset/CHUNK);
 }
 
 uint64_t o2n_gb_out(const O2nGiveback *g, uint64_t addr, uint64_t size)
 {
-    uint64_t a, b, n = 0;
-    if (!span(g, addr, size, false, &a, &b)) {
-        return 0;
-    }
-    for (uint64_t i = a; i < b; i++) {
-        n += bit(g, i);
-    }
-    return n << O2N_GB_SHIFT;
-}
-
-uint64_t o2n_gb_give(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
-{
-    uint64_t a, b, given = 0;
-    if (!ops || !span(g, addr, size, false, &a, &b)) {
-        return 0;
-    }
-    uint64_t run = 0, n = 0;
-    for (uint64_t i = a; i <= b; i++) {
-        bool take = false;
-        if (i < b && !bit(g, i)) {
-            const void *p = (const void *)(uintptr_t)(g->base + (i << O2N_GB_SHIFT));
-            take = ops->all_zero(p, (size_t)O2N_GB_CHUNK) == 1;
-        }
-        if (take) {
-            if (!n) {
-                run = i;
-            }
-            n++;
-            continue;
-        }
-        if (n) {
-            uint64_t at = g->base + (run << O2N_GB_SHIFT);
-            if (ops->unmap(at, n << O2N_GB_SHIFT) == 0) {
-                set_bits(g, run, n);
-                note_drops(g, run, n, false);
-                given += n << O2N_GB_SHIFT;
-            }
-            n = 0;
-        }
-    }
-    return given;
-}
-
-uint64_t o2n_gb_drop(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
-{
-    uint64_t a, b, dropped = 0;
-    if (!ops || !span(g, addr, size, false, &a, &b)) {
-        return 0;
-    }
-    uint64_t run = 0, n = 0;
-    for (uint64_t i = a; i <= b; i++) {
-        if (i < b && !bit(g, i)) {
-            if (!n) {
-                run = i;
-            }
-            n++;
-            continue;
-        }
-        if (n) {
-            uint64_t bytes = n << O2N_GB_SHIFT;
-            set_bits(g, run, n);
-            if (ops->unmap(g->base + (run << O2N_GB_SHIFT), bytes) == 0) {
-                note_drops(g, run, n, true);
-                dropped += bytes;
-            } else {
-                clear_bits(g, run, n);
-                __atomic_sub_fetch(&g->given, bytes, __ATOMIC_RELAXED);
-            }
-            n = 0;
-        }
-    }
-    __atomic_add_fetch(&g->drop_bytes, dropped, __ATOMIC_RELAXED);
-    return dropped;
+    return count_bytes(intersect(g,addr,size,false),g->bits,NULL);
 }
 
 uint64_t o2n_gb_drop_check(const O2nGiveback *g, uint64_t addr, uint64_t size)
 {
-    uint64_t a, b, n = 0;
-    if (!g || !g->dropped || !span(g, addr, size, true, &a, &b)) {
-        return 0;
+    return count_bytes(intersect(g,addr,size,true),g->dropped,g->bits);
+}
+
+static uint64_t clear_range(O2nGiveback *g, Range r, bool forget)
+{
+    uint64_t changed = 0;
+    for (uint64_t i=r.first; i<r.end; ++i) {
+        if (forget) mark(g->dropped,i,false);
+        if (mark(g->bits,i,false)) changed += CHUNK;
     }
-    for (uint64_t i = a; i < b; i++) {
-        n += bit(g, i) && ((__atomic_load_n(&g->dropped[i / 64], __ATOMIC_ACQUIRE) >> (i % 64)) & 1);
+    __atomic_fetch_sub(&g->out,changed,__ATOMIC_RELAXED);
+    return changed;
+}
+
+uint64_t o2n_gb_forget(O2nGiveback *g, uint64_t addr, uint64_t size)
+{
+    return clear_range(g,intersect(g,addr,size,false),true);
+}
+
+/* Charge the range before publishing its bits. The exception path can
+ * consume a mark as soon as the kernel releases the mapping. */
+static bool release_run(O2nGiveback *g, Range r, O2nCommitMapFn unmap, bool drop)
+{
+    uint64_t bytes = (r.end-r.first)*CHUNK;
+    uint64_t pending = __atomic_add_fetch(&g->out,bytes,__ATOMIC_RELAXED);
+    for (uint64_t i=r.first; i<r.end; ++i) mark(g->bits,i,true);
+    if (unmap(g->base+r.first*CHUNK,bytes)) {
+        clear_range(g,r,false);
+        return false;
     }
-    return n << O2N_GB_SHIFT;
+    for (uint64_t i=r.first; i<r.end; ++i) mark(g->dropped,i,drop);
+    if (pending > g->peak) g->peak = pending;
+    g->given += bytes;
+    if (drop) g->drop_bytes += bytes;
+    return true;
+}
+
+static uint64_t give_runs(O2nGiveback *g, Range r, const O2nGbOps *ops, bool drop)
+{
+    uint64_t start = r.first, total = 0;
+    for (uint64_t i=start; i<=r.end; ++i) {
+        if (i<r.end && !test_bit(g->bits,i) &&
+            (drop || ops->all_zero((const void *)(uintptr_t)(g->base+i*CHUNK),CHUNK)==1))
+            continue;
+        if (start<i && release_run(g,(Range){start,i},ops->unmap,drop))
+            total += (i-start)*CHUNK;
+        start = i+1;
+    }
+    return total;
+}
+
+uint64_t o2n_gb_give(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
+{
+    return give_runs(g,intersect(g,addr,size,false),ops,false);
+}
+
+uint64_t o2n_gb_drop(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
+{
+    return give_runs(g,intersect(g,addr,size,false),ops,true);
 }
 
 uint32_t o2n_gb_back(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOps *ops)
 {
-    uint64_t a, b;
-    if (!ops || !span(g, addr, size, true, &a, &b)) {
-        return 0;
-    }
-    uint64_t run = 0, n = 0;
-    for (uint64_t i = a; i <= b; i++) {
-        if (i < b && bit(g, i)) {
-            if (!n) {
-                run = i;
-            }
-            n++;
-            continue;
-        }
-        if (n) {
-            uint32_t rc = ops->map(g->base + (run << O2N_GB_SHIFT), n << O2N_GB_SHIFT);
-            if (rc) {
-                return rc;
-            }
-            __atomic_add_fetch(&g->taken, clear_bits(g, run, n), __ATOMIC_RELAXED);
-            n = 0;
-        }
+    Range r = intersect(g,addr,size,true);
+    uint64_t i = r.first;
+    while (i < r.end) {
+        if (!test_bit(g->bits,i)) { ++i; continue; }
+        uint64_t first = i;
+        do ++i; while (i<r.end && test_bit(g->bits,i));
+        uint32_t rc = ops->map(g->base+first*CHUNK,(i-first)*CHUNK);
+        if (rc) return rc;
+        uint64_t bytes = clear_range(g,(Range){first,i},false);
+        __atomic_fetch_add(&g->taken,bytes,__ATOMIC_RELAXED);
     }
     return 0;
+}
+
+uint64_t o2n_gb_hash(const void *p, size_t n)
+{
+    const uint64_t *words = p;
+    uint64_t h = UINT64_C(0x9e3779b97f4a7c15);
+    /* Multiplication by an odd number is reversible modulo 2^64.
+     * A single changed input word therefore changes the result. */
+    for (size_t i=0; i<n/8; ++i)
+        h = (h ^ words[i]) * UINT64_C(1099511628211);
+    return h;
+}
+
+static O2nReclaimResult reclaim(O2nGiveback *g, const O2nGbKept *run,
+                                const O2nReclaimOps *ops, O2nGbKeep *k, O2nGbHashFn hash)
+{
+    uint64_t addr = run->addr, size = run->size;
+    Range r = intersect(g,addr,size,false);
+    if (!size || (r.end-r.first)*CHUNK != size || count_bytes(r,g->bits,NULL) ||
+        !ops->plain(addr,size) || ops->protect(addr,size,false)) return O2N_RECLAIM_BUSY;
+    const void *data = (const void *)(uintptr_t)addr;
+    bool safe = k ? hash(data,size)==run->hash : ops->all_zero(data,size)==1;
+    if (safe && release_run(g,r,ops->unmap,false)) {
+        if (k) {
+            for (uint64_t i=r.first; i<r.end; ++i)
+                mark(k->lost,i,true);
+        } else g->reclaimed += size;
+        return O2N_RECLAIM_DONE;
+    }
+    ops->protect(addr,size,true);
+    return safe ? O2N_RECLAIM_FAILED : O2N_RECLAIM_NOT_ZERO;
 }
 
 O2nReclaimResult o2n_gb_reclaim(O2nGiveback *g, uint64_t addr, uint64_t size,
                                 const O2nReclaimOps *ops)
 {
-    uint64_t a, b;
-    if (!ops || !size || ((addr | size) & (O2N_GB_CHUNK - 1)) || addr + size < addr ||
-        !span(g, addr, size, false, &a, &b) || ((b - a) << O2N_GB_SHIFT) != size) {
-        return O2N_RECLAIM_BUSY;
-    }
-    for (uint64_t i = a; i < b; i++) {
-        if (bit(g, i)) {
-            return O2N_RECLAIM_BUSY;
-        }
-    }
-    if (!ops->plain(addr, size) || ops->protect(addr, size, false)) {
-        return O2N_RECLAIM_BUSY;
-    }
-    if (ops->all_zero((const void *)(uintptr_t)addr, (size_t)size) != 1) {
-        ops->protect(addr, size, true);
-        return O2N_RECLAIM_NOT_ZERO;
-    }
-    set_bits(g, a, b - a);
-    if (ops->unmap(addr, size)) {
-        clear_bits(g, a, b - a);
-        __atomic_sub_fetch(&g->given, size, __ATOMIC_RELAXED);
-        ops->protect(addr, size, true);
-        return O2N_RECLAIM_FAILED;
-    }
-    note_drops(g, a, b - a, false);
-    __atomic_add_fetch(&g->reclaimed, size, __ATOMIC_RELAXED);
-    return O2N_RECLAIM_DONE;
-}
-
-uint64_t o2n_gb_forget(O2nGiveback *g, uint64_t addr, uint64_t size)
-{
-    uint64_t a, b;
-    if (!span(g, addr, size, false, &a, &b)) {
-        return 0;
-    }
-    note_drops(g, a, b - a, false);
-    return clear_bits(g, a, b - a);
-}
-
-/* One word into a lane: the rotate brings high bits down before the
-   multiply spreads them up (a multiply alone never moves a difference
-   down, so two flips of bit 63 would cancel). */
-static inline uint64_t hash_round(uint64_t h, uint64_t w)
-{
-    h ^= w;
-    return ((h << 29) | (h >> 35)) * 0x9E3779B97F4A7C15ull;
-}
-
-uint64_t o2n_gb_hash(const void *p, size_t n)
-{
-    const uint64_t *w = (const uint64_t *)p;
-    const uint64_t k = 0x9E3779B97F4A7C15ull;
-    uint64_t h0 = 0x243F6A8885A308D3ull, h1 = 0x13198A2E03707344ull, h2 = 0xA4093822299F31D0ull,
-             h3 = 0x082EFA98EC4E6C89ull;
-    size_t m = n / 8, i = 0;
-    for (; i + 4 <= m; i += 4) {
-        h0 = hash_round(h0, w[i]);
-        h1 = hash_round(h1, w[i + 1]);
-        h2 = hash_round(h2, w[i + 2]);
-        h3 = hash_round(h3, w[i + 3]);
-    }
-    for (; i < m; i++) {
-        h0 = hash_round(h0, w[i]);
-    }
-    uint64_t h = h0 ^ ((h1 << 17) | (h1 >> 47)) ^ ((h2 << 31) | (h2 >> 33)) ^
-                 ((h3 << 47) | (h3 >> 17)) ^ (uint64_t)n;
-    return (h ^ (h >> 29)) * k;
-}
-
-/* Sets or clears the bits of map for the whole chunks of [addr, addr + size). */
-static void map_bits(uint64_t *map, const O2nGiveback *g, uint64_t addr, uint64_t size, bool on)
-{
-    uint64_t a, b;
-    if (!map || !span(g, addr, size, false, &a, &b)) {
-        return;
-    }
-    for (uint64_t i = a; i < b; i++) {
-        uint64_t m = 1ull << (i % 64);
-        if (on) {
-            __atomic_fetch_or(&map[i / 64], m, __ATOMIC_ACQ_REL);
-        } else {
-            __atomic_fetch_and(&map[i / 64], ~m, __ATOMIC_ACQ_REL);
-        }
-    }
-}
-
-static bool map_bit(const uint64_t *map, uint64_t i)
-{
-    return map && ((__atomic_load_n(&map[i / 64], __ATOMIC_ACQUIRE) >> (i % 64)) & 1);
-}
-
-static void keep_bits(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size, bool on)
-{
-    map_bits(k->bits, g, addr, size, on);
-}
-
-uint64_t o2n_gb_keep_made_over(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size,
-                               uint64_t *lost)
-{
-    uint64_t a, b, kept = 0, gone = 0;
-    if (lost) {
-        *lost = 0;
-    }
-    if (!k || !span(g, addr, size, true, &a, &b)) {
-        return 0;
-    }
-    for (uint64_t i = a; i < b; i++) {
-        bool noted = map_bit(k->bits, i), was_lost = map_bit(k->lost, i);
-        kept += noted;
-        gone += was_lost && bit(g, i);
-        if ((noted || was_lost) && k->reused && !map_bit(k->reused, i)) {
-            __atomic_fetch_or(&k->reused[i / 64], 1ull << (i % 64), __ATOMIC_ACQ_REL);
-        }
-    }
-    if (lost) {
-        *lost = gone << O2N_GB_SHIFT;
-    }
-    return kept << O2N_GB_SHIFT;
-}
-
-bool o2n_gb_kept_reused(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size)
-{
-    uint64_t a, b;
-    if (!k || !k->reused || !span(g, addr, size, true, &a, &b)) {
-        return false;
-    }
-    for (uint64_t i = a; i < b; i++) {
-        if (map_bit(k->reused, i)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-bool o2n_gb_is_lost(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr)
-{
-    uint64_t a, b;
-    return k && k->lost && span(g, addr, 1, true, &a, &b) && map_bit(k->lost, a);
-}
-
-void o2n_gb_keep_forget(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size)
-{
-    if (!k) {
-        return;
-    }
-    map_bits(k->reused, g, addr, size, false);
-    map_bits(k->lost, g, addr, size, false);
-}
-
-uint64_t o2n_gb_kept_check(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr,
-                           uint64_t size)
-{
-    uint64_t a, b, n = 0;
-    if (!k || !k->bits || !span(g, addr, size, true, &a, &b)) {
-        return 0;
-    }
-    for (uint64_t i = a; i < b; i++) {
-        n += (__atomic_load_n(&k->bits[i / 64], __ATOMIC_ACQUIRE) >> (i % 64)) & 1;
-    }
-    return n << O2N_GB_SHIFT;
-}
-
-void o2n_gb_keep_remove(O2nGbKeep *k, const O2nGiveback *g, uint32_t i)
-{
-    if (!k || i >= k->n) {
-        return;
-    }
-    keep_bits(k, g, k->e[i].addr, k->e[i].size, false);
-    k->bytes -= k->e[i].size;
-    for (uint32_t j = i + 1; j < k->n; j++) {
-        k->e[j - 1] = k->e[j];
-    }
-    k->n--;
-}
-
-uint64_t o2n_gb_keep(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size,
-                     O2nGbHashFn hash)
-{
-    uint64_t a, b, kept = 0;
-    if (!k || !hash || !span(g, addr, size, false, &a, &b)) {
-        return 0;
-    }
-    uint64_t lo = g->base + (a << O2N_GB_SHIFT), hi = g->base + (b << O2N_GB_SHIFT);
-    for (uint32_t i = 0; i < k->n;) {
-        const O2nGbKept *e = &k->e[i];
-        if (e->addr < hi && lo < e->addr + e->size) {
-            o2n_gb_keep_remove(k, g, i);
-        } else {
-            i++;
-        }
-    }
-    const uint64_t most = O2N_GB_KEEP_RUN >> O2N_GB_SHIFT;
-    for (uint64_t i = a; i < b;) {
-        if (bit(g, i)) {
-            i++;
-            continue;
-        }
-        uint64_t j = i;
-        while (j < b && j - i < most && !bit(g, j)) {
-            j++;
-        }
-        if (k->n == O2N_GB_KEEP_MAX) {
-            k->pushed += k->e[0].size;
-            o2n_gb_keep_remove(k, g, 0);
-        }
-        uint64_t at = g->base + (i << O2N_GB_SHIFT), bytes = (j - i) << O2N_GB_SHIFT;
-        k->e[k->n++] = (O2nGbKept){at, bytes, hash((const void *)(uintptr_t)at, (size_t)bytes)};
-        keep_bits(k, g, at, bytes, true);
-        k->bytes += bytes;
-        kept += bytes;
-        i = j;
-    }
-    return kept;
+    O2nGbKept run = {addr,size,0};
+    return reclaim(g,&run,ops,NULL,NULL);
 }
 
 O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKept *e,
                                      const O2nReclaimOps *ops, O2nGbHashFn hash)
 {
-    uint64_t a, b;
-    if (!ops || !hash || !e || !e->size || ((e->addr | e->size) & (O2N_GB_CHUNK - 1)) ||
-        !span(g, e->addr, e->size, false, &a, &b) || ((b - a) << O2N_GB_SHIFT) != e->size) {
-        return O2N_RECLAIM_BUSY;
+    return reclaim(g,e,ops,k,hash);
+}
+
+uint64_t o2n_gb_kept_check(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr,
+                           uint64_t size)
+{
+    return count_bytes(intersect(g,addr,size,true),k->bits,NULL);
+}
+
+bool o2n_gb_kept_reused(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size)
+{
+    return count_bytes(intersect(g,addr,size,true),k->reused,NULL) != 0;
+}
+
+bool o2n_gb_is_lost(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr)
+{
+    uint64_t offset = addr-g->base;
+    return offset < g->size && test_bit(k->lost,offset/CHUNK);
+}
+
+uint64_t o2n_gb_keep_made_over(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size,
+                               uint64_t *lost)
+{
+    Range r = intersect(g,addr,size,true);
+    uint64_t noted = 0, gone = 0;
+    for (uint64_t i=r.first; i<r.end; ++i) {
+        bool saved = test_bit(k->bits,i), missing = test_bit(k->lost,i);
+        if (saved || missing) mark(k->reused,i,true);
+        if (saved) noted += CHUNK;
+        if (missing && test_bit(g->bits,i)) gone += CHUNK;
     }
-    for (uint64_t i = a; i < b; i++) {
-        if (bit(g, i)) {
-            return O2N_RECLAIM_BUSY;
+    if (lost) *lost = gone;
+    return noted;
+}
+
+void o2n_gb_keep_forget(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size)
+{
+    Range r = intersect(g,addr,size,false);
+    for (uint64_t i=r.first; i<r.end; ++i) {
+        mark(k->lost,i,false);
+        mark(k->reused,i,false);
+    }
+}
+
+void o2n_gb_keep_remove(O2nGbKeep *k, const O2nGiveback *g, uint32_t i)
+{
+    if (i >= k->n) return;
+    O2nGbKept run = k->e[i];
+    Range r = intersect(g,run.addr,run.size,false);
+    for (uint64_t j=r.first; j<r.end; ++j) mark(k->bits,j,false);
+    k->bytes -= run.size;
+    --k->n;
+    for (; i<k->n; ++i) k->e[i] = k->e[i+1];
+}
+
+uint64_t o2n_gb_keep(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size,
+                     O2nGbHashFn hash)
+{
+    Range r = intersect(g,addr,size,false);
+    if (r.end == r.first) return 0;
+    uint64_t lo = g->base + r.first*CHUNK, hi = g->base + r.end*CHUNK;
+    for (uint32_t i=k->n; i>0; --i) {
+        O2nGbKept *e = k->e+i-1;
+        if (e->addr < hi && e->addr+e->size > lo)
+            o2n_gb_keep_remove(k,g,i-1);
+    }
+    uint64_t total = 0, i = r.first;
+    while (i<r.end) {
+        if (test_bit(g->bits,i)) { ++i; continue; }
+        uint64_t first = i;
+        while (i<r.end && i-first < O2N_GB_KEEP_RUN/CHUNK && !test_bit(g->bits,i)) ++i;
+        uint64_t start = g->base+first*CHUNK, bytes = (i-first)*CHUNK;
+        if (k->n == O2N_GB_KEEP_MAX) {
+            k->pushed += k->e[0].size;
+            o2n_gb_keep_remove(k,g,0);
         }
+        uint64_t digest = hash((const void *)(uintptr_t)start,bytes);
+        k->e[k->n++] = (O2nGbKept){start,bytes,digest};
+        k->bytes += bytes;
+        total += bytes;
+        for (uint64_t j=first; j<i; ++j) mark(k->bits,j,true);
     }
-    if (!ops->plain(e->addr, e->size) || ops->protect(e->addr, e->size, false)) {
-        return O2N_RECLAIM_BUSY;
-    }
-    if (hash((const void *)(uintptr_t)e->addr, (size_t)e->size) != e->hash) {
-        ops->protect(e->addr, e->size, true);
-        return O2N_RECLAIM_NOT_ZERO;
-    }
-    set_bits(g, a, b - a);
-    if (ops->unmap(e->addr, e->size)) {
-        clear_bits(g, a, b - a);
-        __atomic_sub_fetch(&g->given, e->size, __ATOMIC_RELAXED);
-        ops->protect(e->addr, e->size, true);
-        return O2N_RECLAIM_FAILED;
-    }
-    if (k) {
-        map_bits(k->lost, g, e->addr, e->size, true);
-    }
-    return O2N_RECLAIM_DONE;
+    return total;
 }

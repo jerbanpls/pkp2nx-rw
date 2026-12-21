@@ -47,7 +47,13 @@ void o2n_log_raw(const char *text, size_t len)
     if ((prior >> 8) >= ticket || (prior & 255) == 255 ||
         !atomic_compare_exchange_strong_explicit(&slot->stamp, &prior,
             (ticket << 8) | 255, memory_order_relaxed, memory_order_relaxed)) {
-        atomic_store_explicit(&skipped[index], ticket, memory_order_release);
+        /* Reservations can fail out of order after multiple wraps. */
+        uint64_t mark = atomic_load_explicit(&skipped[index], memory_order_relaxed);
+        while (mark < ticket &&
+               !atomic_compare_exchange_weak_explicit(&skipped[index], &mark, ticket,
+                   memory_order_release, memory_order_relaxed)) {
+            /* A failed exchange refreshed mark. */
+        }
         return;
     }
     atomic_thread_fence(memory_order_release);

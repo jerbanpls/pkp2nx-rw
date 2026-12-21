@@ -1,87 +1,73 @@
-/* CPU time for the frame pacing report (o2n/cpuload.h). */
-
-#include "o2n/cpuload.h"
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/cpuload.h>
 
 uint32_t o2n_fw_kind(uint32_t svc)
 {
+    if (svc >= 0x21 && svc <= 0x23) return O2N_FW_IPC;
     switch (svc) {
-    case 0x1C:
-        return O2N_FW_CONDVAR;
-    case 0x1A:
-        return O2N_FW_LOCK;
-    case 0x18:
-        return O2N_FW_SYNC;
-    case 0x34:
-        return O2N_FW_ADDRESS;
-    case 0x0B:
-        return O2N_FW_SLEEP;
-    case 0x21: /* SendSyncRequest */
-    case 0x22: /* SendSyncRequestWithUserBuffer */
-    case 0x23: /* SendAsyncRequestWithUserBuffer */
-        return O2N_FW_IPC;
-    default:
-        return O2N_FW_OTHER;
+    case 0x0b: return O2N_FW_SLEEP;
+    case 0x18: return O2N_FW_SYNC;
+    case 0x1a: return O2N_FW_LOCK;
+    case 0x1c: return O2N_FW_CONDVAR;
+    case 0x34: return O2N_FW_ADDRESS;
+    default: return O2N_FW_OTHER;
     }
 }
 
 const char *o2n_fw_kind_name(uint32_t kind)
 {
-    static const char *const names[O2N_FW_KINDS] = {
-        "condition variables", "locks", "sync objects", "address waits",
-        "sleeps and yields", "IPC", "other",
+    static const char *const labels[O2N_FW_KINDS] = {
+        [O2N_FW_IPC] = "IPC",
+        [O2N_FW_SLEEP] = "sleeps and yields",
+        [O2N_FW_SYNC] = "sync objects",
+        [O2N_FW_LOCK] = "locks",
+        [O2N_FW_ADDRESS] = "address waits",
+        [O2N_FW_CONDVAR] = "condition variables",
+        [O2N_FW_OTHER] = "other"
     };
-    return kind < O2N_FW_KINDS ? names[kind] : "?";
+    return kind < O2N_FW_KINDS ? labels[kind] : "?";
 }
 
-void o2n_cpu_begin(O2nCpuTable *t)
+void o2n_cpu_begin(O2nCpuTable *table)
 {
-    t->pass++;
+    ++table->pass;
 }
 
-uint64_t o2n_cpu_delta(O2nCpuTable *t, uint64_t tid, uint64_t cpu)
+uint64_t o2n_cpu_delta(O2nCpuTable *table, uint64_t tid, uint64_t cpu)
 {
-    O2nCpuSeen *free_slot = 0;
-    for (uint32_t i = 0; i < O2N_CPU_SEEN; i++) {
-        O2nCpuSeen *e = &t->e[i];
-        if (e->pass && e->tid == tid) {
-            uint64_t d = cpu >= e->cpu ? cpu - e->cpu : 0;
-            e->cpu = cpu;
-            e->pass = t->pass;
-            return d;
-        }
-        /* Free: never used, or not seen in the last pass or this one. */
-        if (!free_slot && (!e->pass || e->pass + 1 < t->pass)) {
-            free_slot = e;
+    /* Probe from the ID to make repeat samples cheap. Holes left by
+     * expired records must not hide a still-live collision. */
+    O2nCpuSeen *vacant = 0;
+    for (unsigned i=0; i<O2N_CPU_SEEN; ++i) {
+        O2nCpuSeen *sample = table->e + (tid+i)%O2N_CPU_SEEN;
+        if (!sample->pass || table->pass-sample->pass > 1) {
+            if (!vacant) vacant = sample;
+            if (!sample->pass) break;
+        } else if (sample->tid == tid) {
+            uint64_t previous = sample->cpu;
+            sample->pass = table->pass;
+            sample->cpu = cpu;
+            return cpu > previous ? cpu-previous : 0;
         }
     }
-    if (!free_slot) {
-        t->full++;
-        return 0;
+    if (vacant) {
+        *vacant = (O2nCpuSeen){tid,cpu,table->pass};
+        return cpu;
     }
-    free_slot->tid = tid;
-    free_slot->cpu = cpu;
-    free_slot->pass = t->pass;
-    return cpu;
+    ++table->full;
+    return 0;
 }
 
 void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have, uint64_t id, uint64_t value,
                  uint32_t extra)
 {
-    uint32_t at = *have;
-    while (at > 0 && top[at - 1].value < value) {
-        at--;
+    if (!n || (*have == n && top[n-1].value >= value)) return;
+    if (*have < n) ++*have;
+    unsigned pos = *have-1;
+    while (pos && top[pos-1].value < value) {
+        top[pos] = top[pos-1];
+        --pos;
     }
-    if (at >= n) {
-        return;
-    }
-    uint32_t last = *have < n ? *have : n - 1;
-    for (uint32_t i = last; i > at; i--) {
-        top[i] = top[i - 1];
-    }
-    top[at].id = id;
-    top[at].value = value;
-    top[at].extra = extra;
-    if (*have < n) {
-        (*have)++;
-    }
+    top[pos] = (O2nTopItem){id,value,extra};
 }
