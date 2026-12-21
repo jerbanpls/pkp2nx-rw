@@ -1,295 +1,302 @@
-#include "o2n/yuv.h"
-
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/yuv.h>
 #include <string.h>
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
 #include <arm_neon.h>
-#define YUV_NEON 1
+#define HAVE_NEON 1
 #else
-#define YUV_NEON 0
+#define HAVE_NEON 0
 #endif
 
-/* --- key frame headers ------------------------------------------------------ */
-
-typedef struct {
-    const uint8_t *p;
-    size_t n, bit;
-    bool bad;
-} Bits;
-
-static uint32_t rb(Bits *b, int k)
+/* VP8 frame tag and uncompressed key-frame header (RFC 6386, section 9). */
+bool o2n_vp8_frame_size(const uint8_t *p, size_t n, int *w, int *h)
 {
-    uint32_t v = 0;
-    for (int i = 0; i < k; i++, b->bit++) {
-        if ((b->bit >> 3) >= b->n) {
-            b->bad = true;
-            return 0;
-        }
-        v = v << 1 | ((b->p[b->bit >> 3] >> (7 - (b->bit & 7))) & 1u);
-    }
-    return v;
-}
-
-/* VP9 spec 6.2: frame_marker, profile, show_existing_frame, frame_type,
-   show_frame, error_resilient_mode, sync code, color_config, frame_size. */
-bool o2n_vp9_frame_size(const uint8_t *p, size_t n, int *w, int *h)
-{
-    Bits b = {p, n, 0, false};
-    if (!p || rb(&b, 2) != 2) {
+    if (n < 10 || (p[0] & 1) || p[3] != 0x9d || p[4] != 1 || p[5] != 0x2a)
         return false;
-    }
-    uint32_t lo = rb(&b, 1), hi = rb(&b, 1), prof = hi << 1 | lo;
-    if (prof == 3) {
-        rb(&b, 1); /* reserved zero */
-    }
-    if (rb(&b, 1)) {
-        return false; /* show_existing_frame */
-    }
-    if (rb(&b, 1) != 0) {
-        return false; /* not a key frame */
-    }
-    rb(&b, 2); /* show_frame, error_resilient_mode */
-    if (rb(&b, 24) != 0x498342) {
+    int width = p[6] | ((p[7] & 63) << 8);
+    int height = p[8] | ((p[9] & 63) << 8);
+    if (!width || !height)
         return false;
-    }
-    if (prof >= 2) {
-        rb(&b, 1); /* ten_or_twelve_bit */
-    }
-    if (rb(&b, 3) != 7) { /* color_space != CS_RGB */
-        rb(&b, 1);        /* color_range */
-        if (prof == 1 || prof == 3) {
-            rb(&b, 3); /* subsampling_x, subsampling_y, reserved */
-        }
-    } else if (prof == 1 || prof == 3) {
-        rb(&b, 1);
-    }
-    uint32_t fw = rb(&b, 16) + 1, fh = rb(&b, 16) + 1;
-    if (b.bad) {
-        return false;
-    }
-    *w = (int)fw;
-    *h = (int)fh;
+    *w = width;
+    *h = height;
     return true;
 }
 
-/* RFC 6386 9.1: a key frame's 3-byte tag, the start code, then 14-bit
-   width and height. */
-bool o2n_vp8_frame_size(const uint8_t *p, size_t n, int *w, int *h)
+typedef struct {
+    const uint8_t *data;
+    size_t left;
+    unsigned bit;
+    bool exhausted;
+} HeaderReader;
+
+static unsigned read_bits(HeaderReader *r, unsigned count)
 {
-    if (!p || n < 10 || (p[0] & 1) || p[3] != 0x9d || p[4] != 0x01 || p[5] != 0x2a) {
-        return false;
+    unsigned value = 0;
+    while (count--) {
+        if (!r->left) {
+            r->exhausted = true;
+            return 0;
+        }
+        value = (value << 1) | ((*r->data >> (7 - r->bit)) & 1);
+        if (++r->bit == 8) {
+            r->bit = 0;
+            r->data++;
+            r->left--;
+        }
     }
-    int x = (p[6] | p[7] << 8) & 0x3fff, y = (p[8] | p[9] << 8) & 0x3fff;
-    if (!x || !y) {
+    return value;
+}
+
+/* VP9 uncompressed key-frame header, WebM bitstream specification. */
+bool o2n_vp9_frame_size(const uint8_t *p, size_t n, int *w, int *h)
+{
+    HeaderReader r = { .data = p, .left = n };
+    if (read_bits(&r, 2) != 2)
         return false;
+    unsigned profile = read_bits(&r, 1);
+    profile |= read_bits(&r, 1) << 1;
+    if (profile == 3)
+        read_bits(&r, 1);
+    /* A displayed reference frame or an inter frame has no key-frame size. */
+    if (read_bits(&r, 1) || read_bits(&r, 1))
+        return false;
+    read_bits(&r, 2);
+    if (read_bits(&r, 24) != 0x498342)
+        return false;
+    if (profile >= 2)
+        read_bits(&r, 1);
+    unsigned space = read_bits(&r, 3);
+    if (space != 7) {
+        read_bits(&r, 1);
+        if (profile & 1)
+            read_bits(&r, 3);
+    } else if (profile & 1) {
+        read_bits(&r, 1);
     }
-    *w = x;
-    *h = y;
+    unsigned width = 1 + read_bits(&r, 16);
+    unsigned height = 1 + read_bits(&r, 16);
+    if (r.exhausted)
+        return false;
+    *w = width;
+    *h = height;
     return true;
 }
 
 size_t o2n_nv12_size(int w, int h)
 {
-    return w > 0 && h > 0 ? (size_t)w * (size_t)h * 3 / 2 : 0;
+    if (w <= 0 || h <= 0 || (size_t)w > SIZE_MAX / (size_t)h)
+        return 0;
+    size_t luma = (size_t)w * h;
+    return luma <= SIZE_MAX - luma / 2 ? luma + luma / 2 : 0;
 }
 
-/* --- I420 to NV12 --------------------------------------------------------------- */
+static int smaller(int a, int b) { return a < b ? a : b; }
 
-static void nv12_pad(uint8_t *dst, int w, int h, int cw, int ch)
+static void planar_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us,
+                           const uint8_t *v, int vs, int pw, int ph,
+                           uint8_t *dst, int w, int h, bool fast)
 {
-    if (cw < w || ch < h) {
-        memset(dst, 16, (size_t)w * (size_t)h);
-        memset(dst + (size_t)w * (size_t)h, 128, (size_t)w * (size_t)(h / 2));
-    }
-}
-
-static void i420_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v,
-                         int vs, int pw, int ph, uint8_t *dst, int w, int h, bool fast)
-{
-    int cw = pw < w ? pw : w, ch = ph < h ? ph : h;
-    nv12_pad(dst, w, h, cw, ch);
-    for (int r = 0; r < ch; r++) {
-        memcpy(dst + (size_t)r * (size_t)w, y + (size_t)r * (size_t)ys, (size_t)cw);
-    }
-    int cw2 = (cw + 1) / 2, ch2 = (ch + 1) / 2;
-    for (int r = 0; r < ch2 && r < h / 2; r++) {
-        const uint8_t *pu = u + (size_t)r * (size_t)us, *pv = v + (size_t)r * (size_t)vs;
-        uint8_t *o = dst + (size_t)w * (size_t)h + (size_t)r * (size_t)w;
-        int x = 0;
-#if YUV_NEON
-        if (fast) {
-            /* Never past this chroma row. */
-            for (; x + 16 <= cw2 && 2 * x + 32 <= w; x += 16) {
-                uint8x16x2_t t = {{vld1q_u8(pu + x), vld1q_u8(pv + x)}};
-                vst2q_u8(o + 2 * x, t);
-            }
-        }
-#else
-        (void)fast;
-#endif
-        for (; x < cw2 && 2 * x + 1 < w; x++) {
-            o[2 * x] = pu[x];
-            o[2 * x + 1] = pv[x];
-        }
-    }
-}
-
-void o2n_i420_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v,
-                      int vs, int pw, int ph, uint8_t *dst, int w, int h)
-{
-    i420_to_nv12(y, ys, u, us, v, vs, pw, ph, dst, w, h, true);
-}
-
-void o2n_i420_to_nv12_c(const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v,
-                        int vs, int pw, int ph, uint8_t *dst, int w, int h)
-{
-    i420_to_nv12(y, ys, u, us, v, vs, pw, ph, dst, w, h, false);
-}
-
-/* --- NV12 to RGBA ------------------------------------------------------------------ */
-
-/* Q13 fixed point: luma scale, then V→R, U→G, V→G, U→B. Video range scales
-   luma by 255/219 and chroma by 255/224. */
-static const int16_t k_mat[2][2][5] = {
-    {{9539, 13075, 3209, 6660, 16525}, {8192, 11485, 2819, 5850, 14516}}, /* BT.601 */
-    {{9539, 14686, 1747, 4366, 17305}, {8192, 12901, 1535, 3835, 15201}}, /* BT.709 */
-};
-
-static inline uint8_t clamp8(int32_t v)
-{
-    return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
-}
-
-static void nv12_to_rgba(const uint8_t *nv12, int w, int h, uint8_t *dst, int ow, int oh,
-                         O2nYuvMatrix m, bool full, bool bgr, bool fast)
-{
-    if (w < 2 || h < 2 || ow <= 0 || oh <= 0) {
+    if (w <= 0 || h <= 0 || pw < 0 || ph < 0)
         return;
+
+    int cols = smaller(pw, w), rows = smaller(ph, h);
+    for (int row = 0; row < h; row++) {
+        uint8_t *out = dst + (size_t)row * w;
+        if (row < rows) {
+            memcpy(out, y + (ptrdiff_t)row * ys, cols);
+            memset(out + cols, 16, w - cols);
+        } else {
+            memset(out, 16, w);
+        }
     }
-    ow = ow < w ? ow : w;
-    oh = oh < h ? oh : h;
-    const int16_t *k = k_mat[m == O2N_YUV_BT709][full ? 1 : 0];
-    const int32_t ky = k[0], rv = k[1], gu = k[2], gv = k[3], bu = k[4];
-    const int y0 = full ? 0 : 16;
-    const int ri = bgr ? 2 : 0, bi = bgr ? 0 : 2;
-    const uint8_t *uvp = nv12 + (size_t)w * (size_t)h;
-    for (int r = 0; r < oh; r++) {
-        int cr = r >> 1 < h / 2 ? r >> 1 : h / 2 - 1;
-        const uint8_t *py = nv12 + (size_t)r * (size_t)w;
-        const uint8_t *puv = uvp + (size_t)cr * (size_t)w;
-        uint8_t *o = dst + (size_t)r * (size_t)ow * 4;
-        int x = 0;
-#if YUV_NEON
-        if (fast) {
-            const uint8x8_t vy0 = vdup_n_u8((uint8_t)y0), v128 = vdup_n_u8(128);
-            const uint8x16_t va = vdupq_n_u8(255);
-            /* 16 pixels and 8 chroma pairs a step, never past the row. */
-            for (; x + 16 <= ow && x + 16 <= w; x += 16) {
-                uint8x16_t yy = vld1q_u8(py + x);
-                uint8x8x2_t uv = vld2_u8(puv + x);
-                uint8x8x2_t uu = vzip_u8(uv.val[0], uv.val[0]);
-                uint8x8x2_t vv = vzip_u8(uv.val[1], uv.val[1]);
-                int16x8_t ys[2] = {vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(yy), vy0)),
-                                   vreinterpretq_s16_u16(vsubl_u8(vget_high_u8(yy), vy0))};
-                int16x8_t us[2] = {vreinterpretq_s16_u16(vsubl_u8(uu.val[0], v128)),
-                                   vreinterpretq_s16_u16(vsubl_u8(uu.val[1], v128))};
-                int16x8_t vs[2] = {vreinterpretq_s16_u16(vsubl_u8(vv.val[0], v128)),
-                                   vreinterpretq_s16_u16(vsubl_u8(vv.val[1], v128))};
-                uint8x8_t cr8[2], cg8[2], cb8[2];
-                for (int hh = 0; hh < 2; hh++) {
-                    int16x4_t yl = vget_low_s16(ys[hh]), yh = vget_high_s16(ys[hh]);
-                    int16x4_t ul = vget_low_s16(us[hh]), uh = vget_high_s16(us[hh]);
-                    int16x4_t vl = vget_low_s16(vs[hh]), vh = vget_high_s16(vs[hh]);
-                    int32x4_t ll = vmull_n_s16(yl, (int16_t)ky), lh = vmull_n_s16(yh, (int16_t)ky);
-                    int32x4_t rl = vmlal_n_s16(ll, vl, (int16_t)rv);
-                    int32x4_t rh = vmlal_n_s16(lh, vh, (int16_t)rv);
-                    int32x4_t gl = vmlsl_n_s16(vmlsl_n_s16(ll, ul, (int16_t)gu), vl, (int16_t)gv);
-                    int32x4_t gh = vmlsl_n_s16(vmlsl_n_s16(lh, uh, (int16_t)gu), vh, (int16_t)gv);
-                    int32x4_t bl = vmlal_n_s16(ll, ul, (int16_t)bu);
-                    int32x4_t bh = vmlal_n_s16(lh, uh, (int16_t)bu);
-                    cr8[hh] = vqmovn_u16(vcombine_u16(vqrshrun_n_s32(rl, 13), vqrshrun_n_s32(rh, 13)));
-                    cg8[hh] = vqmovn_u16(vcombine_u16(vqrshrun_n_s32(gl, 13), vqrshrun_n_s32(gh, 13)));
-                    cb8[hh] = vqmovn_u16(vcombine_u16(vqrshrun_n_s32(bl, 13), vqrshrun_n_s32(bh, 13)));
+    int chroma_cols = smaller(w / 2, pw / 2 + pw % 2);
+    int chroma_rows = smaller(h / 2, ph / 2 + ph % 2);
+    uint8_t *plane = dst + (size_t)w * h;
+    for (int row = 0; row < h / 2; row++) {
+        uint8_t *out = plane + (size_t)row * w;
+        int col = 0;
+        if (row < chroma_rows) {
+            const uint8_t *cb = u + (ptrdiff_t)row * us;
+            const uint8_t *cr = v + (ptrdiff_t)row * vs;
+#if HAVE_NEON
+            if (fast) {
+                for (; col + 16 <= chroma_cols; col += 16) {
+                    uint8x16x2_t pair = {{vld1q_u8(cb + col), vld1q_u8(cr + col)}};
+                    vst2q_u8(out + 2 * col, pair);
                 }
-                uint8x16x4_t px;
-                px.val[ri] = vcombine_u8(cr8[0], cr8[1]);
-                px.val[1] = vcombine_u8(cg8[0], cg8[1]);
-                px.val[bi] = vcombine_u8(cb8[0], cb8[1]);
-                px.val[3] = va;
-                vst4q_u8(o + 4 * x, px);
+            }
+#else
+            (void)fast;
+#endif
+            for (; col < chroma_cols; col++) {
+                out[2 * col] = cb[col];
+                out[2 * col + 1] = cr[col];
+            }
+        }
+        memset(out + 2 * col, 128, w - 2 * col);
+    }
+}
+
+void o2n_i420_to_nv12_c(const uint8_t *y, int ys, const uint8_t *u, int us,
+                       const uint8_t *v, int vs, int pw, int ph,
+                       uint8_t *dst, int w, int h)
+{
+    planar_to_nv12(y, ys, u, us, v, vs, pw, ph, dst, w, h, false);
+}
+void o2n_i420_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us,
+                     const uint8_t *v, int vs, int pw, int ph,
+                     uint8_t *dst, int w, int h)
+{
+    planar_to_nv12(y, ys, u, us, v, vs, pw, ph, dst, w, h, true);
+}
+
+/* Each matrix is derived by rounding the BT.601 or BT.709 transform to
+ * 13 fractional bits. Video levels scale luma by 255/219 and chroma
+ * by 255/224. In full range both scales are unity. */
+typedef struct {
+    int16_t y, rv, gu, gv, bu, black;
+} Transform;
+
+static Transform transform(O2nYuvMatrix matrix, bool full)
+{
+    if (matrix == O2N_YUV_BT709)
+        return full ? (Transform){8192,12901,-1535,-3835,15201,0}
+                    : (Transform){9539,14686,-1747,-4366,17305,16};
+    return full ? (Transform){8192,11485,-2819,-5850,14516,0}
+                : (Transform){9539,13075,-3209,-6660,16525,16};
+}
+
+static uint8_t quantize(int value)
+{
+    if (value < 0)
+        return 0;
+    unsigned rounded = ((unsigned)value + 4096) >> 13;
+    return rounded > 255 ? 255 : rounded;
+}
+
+#if HAVE_NEON
+/* The narrowed intermediate fits in a signed 16-bit lane, including
+ * out-of-gamut colors. Saturation to unsigned bytes then clamps to RGB. */
+static uint8x8_t channel(int16x8_t y, int16_t cy,
+                         int16x8_t u, int16_t cu, int16x8_t v, int16_t cv)
+{
+    int32x4_t lo = vmull_n_s16(vget_low_s16(y), cy);
+    int32x4_t hi = vmull_n_s16(vget_high_s16(y), cy);
+    lo = vmlal_n_s16(lo, vget_low_s16(u), cu);
+    hi = vmlal_n_s16(hi, vget_high_s16(u), cu);
+    lo = vmlal_n_s16(lo, vget_low_s16(v), cv);
+    hi = vmlal_n_s16(hi, vget_high_s16(v), cv);
+    return vqmovun_s16(vcombine_s16(vrshrn_n_s32(lo, 13), vrshrn_n_s32(hi, 13)));
+}
+#endif
+
+static void nv12_to_pixels(const uint8_t *src, int w, int h, uint8_t *dst,
+                           int ow, int oh, O2nYuvMatrix matrix, bool full,
+                           bool bgr, bool fast)
+{
+    if (w <= 0 || h <= 0 || ow <= 0 || oh <= 0 || ow > w || oh > h)
+        return;
+    Transform t = transform(matrix, full);
+    const uint8_t *uv = src + (size_t)w * h;
+    for (int row = 0; row < oh; row++) {
+        const uint8_t *luma = src + (size_t)row * w;
+        const uint8_t *chroma = uv + (size_t)(row / 2) * w;
+        uint8_t *out = dst + (size_t)row * ow * 4;
+        int col = 0;
+#if HAVE_NEON
+        if (fast && !(w & 1) && !(h & 1)) {
+            for (; col + 8 <= ow; col += 8) {
+                uint8x8_t interleaved = vld1_u8(chroma + col);
+                uint8x8_t cb = vuzp1_u8(interleaved, interleaved);
+                uint8x8_t cr = vuzp2_u8(interleaved, interleaved);
+                cb = vzip1_u8(cb, cb);
+                cr = vzip1_u8(cr, cr);
+                int16x8_t u = vreinterpretq_s16_u16(vsubl_u8(cb, vdup_n_u8(128)));
+                int16x8_t v = vreinterpretq_s16_u16(vsubl_u8(cr, vdup_n_u8(128)));
+                int16x8_t y = vreinterpretq_s16_u16(vsubl_u8(vld1_u8(luma + col), vdup_n_u8(t.black)));
+                uint8x8_t r = channel(y,t.y,u,0,v,t.rv);
+                uint8x8_t g = channel(y,t.y,u,t.gu,v,t.gv);
+                uint8x8_t b = channel(y,t.y,u,t.bu,v,0);
+                uint8x8x4_t rgba = {{bgr ? b : r, g, bgr ? r : b, vdup_n_u8(255)}};
+                vst4_u8(out + (size_t)col * 4, rgba);
             }
         }
 #else
         (void)fast;
 #endif
-        for (; x < ow; x++) {
-            int cx = (x >> 1) * 2;
-            if (cx + 1 >= w) {
-                cx = w - 2;
+        for (; col < ow; col++) {
+            /* For an odd plane with no chroma sample here, use neutral chroma. */
+            int pair = col & ~1;
+            int u = 0, v = 0;
+            if (row / 2 < h / 2 && pair + 1 < w) {
+                u = chroma[pair] - 128;
+                v = chroma[pair + 1] - 128;
             }
-            int32_t l = (py[x] - y0) * ky, u = puv[cx] - 128, v = puv[cx + 1] - 128;
-            o[4 * x + ri] = clamp8((l + rv * v + 4096) >> 13);
-            o[4 * x + 1] = clamp8((l - gu * u - gv * v + 4096) >> 13);
-            o[4 * x + bi] = clamp8((l + bu * u + 4096) >> 13);
-            o[4 * x + 3] = 255;
+            int y = (luma[col] - t.black) * t.y;
+            uint8_t r = quantize(y + v * t.rv);
+            uint8_t g = quantize(y + u * t.gu + v * t.gv);
+            uint8_t b = quantize(y + u * t.bu);
+            uint8_t *pixel = out + (size_t)col * 4;
+            pixel[0] = bgr ? b : r;
+            pixel[1] = g;
+            pixel[2] = bgr ? r : b;
+            pixel[3] = 255;
         }
     }
 }
 
-void o2n_nv12_to_rgba(const uint8_t *nv12, int w, int h, uint8_t *dst, int ow, int oh,
-                      O2nYuvMatrix m, bool full, bool bgr)
+void o2n_nv12_to_rgba_c(const uint8_t *nv12, int w, int h, uint8_t *dst,
+                       int ow, int oh, O2nYuvMatrix matrix, bool full, bool bgr)
 {
-    nv12_to_rgba(nv12, w, h, dst, ow, oh, m, full, bgr, true);
+    nv12_to_pixels(nv12,w,h,dst,ow,oh,matrix,full,bgr,false);
+}
+void o2n_nv12_to_rgba(const uint8_t *nv12, int w, int h, uint8_t *dst,
+                     int ow, int oh, O2nYuvMatrix matrix, bool full, bool bgr)
+{
+    nv12_to_pixels(nv12,w,h,dst,ow,oh,matrix,full,bgr,true);
 }
 
-void o2n_nv12_to_rgba_c(const uint8_t *nv12, int w, int h, uint8_t *dst, int ow, int oh,
-                        O2nYuvMatrix m, bool full, bool bgr)
+static size_t mismatch(const uint8_t *a, const uint8_t *b, size_t n)
 {
-    nv12_to_rgba(nv12, w, h, dst, ow, oh, m, full, bgr, false);
-}
-
-/* --- self-test ------------------------------------------------------------------------ */
-
-static size_t first_diff(const uint8_t *a, const uint8_t *b, size_t n)
-{
-    for (size_t i = 0; i < n; i++) {
-        if (a[i] != b[i]) {
+    for (size_t i = 0; i < n; i++)
+        if (a[i] != b[i])
             return i + 1;
-        }
-    }
     return 0;
 }
 
-size_t o2n_yuv_selftest(uint8_t *s)
+size_t o2n_yuv_selftest(uint8_t *scratch)
 {
-    /* A 70 × 38 picture (not a multiple of 16: the tails run too) with
-       every byte value in each plane. */
-    enum { W = 70, H = 38 };
-    uint8_t *y = s, *u = y + W * H, *v = u + (W / 2) * (H / 2);
-    uint8_t *n1 = v + (W / 2) * (H / 2), *n2 = n1 + W * H * 3 / 2;
-    uint8_t *r1 = n2 + W * H * 3 / 2, *r2 = r1 + W * H * 4;
-    for (int i = 0; i < W * H; i++) {
-        y[i] = (uint8_t)(i * 7 + (i >> 5));
+    enum { PW = 70, PH = 42, STRIDE = 80, CS = 40,
+           W = 76, H = 44, NV = W*H*3/2, RGB = W*H*4 };
+    uint8_t *y = scratch;
+    uint8_t *u = y + STRIDE*PH;
+    uint8_t *v = u + CS*(PH/2);
+    uint8_t *p = v + CS*(PH/2);
+    uint8_t *q = p + NV;
+    uint8_t *a = q + NV;
+    uint8_t *b = a + RGB;
+    _Static_assert(STRIDE*PH + CS*PH + 2*NV + 2*RGB <= O2N_YUV_SELFTEST_BYTES, "scratch");
+    unsigned state = 1;
+    for (unsigned i = 0; i < STRIDE*PH + CS*PH; i++) {
+        state = state * 1664525u + 1013904223u;
+        y[i] = state >> 24;
     }
-    for (int i = 0; i < (W / 2) * (H / 2); i++) {
-        u[i] = (uint8_t)(i * 13 + 5);
-        v[i] = (uint8_t)(255 - i * 11);
-    }
-    o2n_i420_to_nv12(y, W, u, W / 2, v, W / 2, W, H, n1, W, H);
-    o2n_i420_to_nv12_c(y, W, u, W / 2, v, W / 2, W, H, n2, W, H);
-    size_t d = first_diff(n1, n2, (size_t)W * H * 3 / 2);
-    if (d) {
-        return d;
-    }
-    for (int m = 0; m < 2; m++) {
-        for (int f = 0; f < 4; f++) {
-            o2n_nv12_to_rgba(n1, W, H, r1, W, H, (O2nYuvMatrix)m, f & 1, f & 2);
-            o2n_nv12_to_rgba_c(n1, W, H, r2, W, H, (O2nYuvMatrix)m, f & 1, f & 2);
-            d = first_diff(r1, r2, (size_t)W * H * 4);
-            if (d) {
-                return d;
+    o2n_i420_to_nv12(y,STRIDE,u,CS,v,CS,PW,PH,p,W,H);
+    o2n_i420_to_nv12_c(y,STRIDE,u,CS,v,CS,PW,PH,q,W,H);
+    size_t bad = mismatch(p,q,NV);
+    if (bad)
+        return bad;
+    for (int matrix=0; matrix<2; matrix++)
+        for (int full=0; full<2; full++)
+            for (int bgr=0; bgr<2; bgr++) {
+                int ow = W-3, oh = H-1;
+                o2n_nv12_to_rgba(p,W,H,a,ow,oh,matrix,full,bgr);
+                o2n_nv12_to_rgba_c(p,W,H,b,ow,oh,matrix,full,bgr);
+                bad = mismatch(a,b,(size_t)ow*oh*4);
+                if (bad)
+                    return bad;
             }
-        }
-    }
     return 0;
 }
