@@ -26,20 +26,20 @@ def check(cond, what):
 
 
 p = d.build("PKP1.3.1", BODY, URL, "123456789")
-c = p["content"]
-check(c.startswith("<@&123456789>\n# PKP1.3.1 is out\n"), "starts with the role ping and the heading")
-check("**Link Play between two Switch consoles, and Building time skip for buildings that take a day.**" in c, "summary is one line")
-check("You must own the game" not in c.split("**How to update**")[0], "the legal line is not used as the summary")
-check(f"<{URL}>" in c, "release link is wrapped so no preview appears")
-check(len(c) <= 2000, "within the Discord limit")
+e = p["embeds"][0]
+check(p["content"] == "<@&123456789>", "the message text is only the role ping")
+check(e["title"] == "🎉 PKP1.3.1 is out" and e["url"] == URL, "title and link")
+check(e["description"].startswith("**Link Play between two Switch consoles, and Building time skip for buildings that take a day.**"), "summary is one line and comes first")
+check("You must own the game" not in e["description"], "the legal line is not used as the summary")
+check("### 📦 How to update" in e["description"] and f"[Release notes]({URL})" in e["description"], "update steps and links")
+check(len(e["description"]) <= 4096, "within the embed limit")
 check(p["allowed_mentions"] == {"parse": [], "roles": ["123456789"]}, "only the Updates role can be pinged")
-check(p["flags"] == 4, "link previews are off")
 
-long_body = "**" + ("word " * 600) + "**"
-check(len(d.build("PKP9", long_body, URL, "1")["content"]) <= 2000, "a very long lead is cut to the limit")
-no_lead = d.build("PKP9", "Only plain text here.", URL, "1")["content"]
-check("# PKP9 is out" in no_lead and "**How to update**" in no_lead and len(no_lead) <= 2000, "works without a bold lead")
-check("@everyone" not in c and "@here" not in c, "no mass pings")
+long_body = "**" + ("word " * 1500) + "**"
+check(len(d.build("PKP9", long_body, URL, "1")["embeds"][0]["description"]) <= 4096, "a very long lead is cut to the limit")
+no_lead = d.build("PKP9", "Only plain text here.", URL, "1")["embeds"][0]["description"]
+check(no_lead.startswith("### 📦 How to update") and len(no_lead) <= 4096, "works without a bold lead")
+check("@everyone" not in str(p) and "@here" not in str(p), "no mass pings")
 
 print("test_discord_release_post: all passed" if fails == 0 else f"test_discord_release_post: {fails} failed")
 sys.exit(1 if fails else 0)

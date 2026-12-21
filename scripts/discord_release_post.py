@@ -6,13 +6,13 @@
 release.json is `gh release view <tag> --json name,body,url`. The payload is the
 JSON body for a Discord webhook: a short post in Discord formatting that pings the
 opt-in Updates role (and nobody else), with the release notes' bold lead as the
-summary and links to the full notes. Discord allows 2000 characters per message.
+summary and links to the full notes. The post is one Discord embed.
 """
 import json
 import re
 import sys
 
-LIMIT = 2000
+EMBED_LIMIT = 4096  # an embed description may hold 4096 characters
 HELP_URL = "https://pkp2nx.com/help"
 
 
@@ -27,24 +27,29 @@ def summary(body):
 
 def build(name, body, url, role_id):
     lead = summary(body)
-    head = f"<@&{role_id}>\n# {name} is out\n"
-    tail = (
-        "\n\n**How to update**\n"
+    steps = (
+        "### 📦 How to update\n"
         "- Back up your save with **JKSV** first.\n"
-        "- On the Switch, open the PKP2NX app, then **System > Updates**.\n"
+        "- On the Switch, open the PKP2NX app, then go to **System > Updates**.\n"
         "- If the release notes say the update needs the PC, follow the steps there.\n"
-        "\n**Links**\n"
-        f"- Release notes: <{url}>\n"
-        f"- Help and guides: <{HELP_URL}>\n"
-        "\n-# You need your own legally obtained copy of the game. No game data is included."
+        "\n### 🔗 Links\n"
+        f"- [Release notes]({url})\n"
+        f"- [Help and guides]({HELP_URL})"
     )
-    room = LIMIT - len(head) - len(tail) - 1
+    footer = "You need your own legally obtained copy of the game. No game data is included."
+    room = EMBED_LIMIT - len(steps) - len(footer) - 4
     if len(lead) > room:
         lead = lead[: max(room - 1, 0)].rstrip() + "…"
-    content = head + lead + tail if lead else head.rstrip("\n") + tail
+    embed = {
+        "title": f"🎉 {name} is out",
+        "url": url,
+        "description": (lead + "\n\n" if lead else "") + steps,
+        "color": 0x5FBF72,
+        "footer": {"text": footer},
+    }
     return {
-        "content": content,
-        "flags": 4,  # no link previews
+        "content": f"<@&{role_id}>",  # a ping only works in the message text, not inside an embed
+        "embeds": [embed],
         "allowed_mentions": {"parse": [], "roles": [str(role_id)]},  # the Updates role only
     }
 
