@@ -273,7 +273,7 @@ class AboutTab : public Page
         content->addView(f);
         content->addView(section("Community"));
         auto d = card();
-        d->addView(note("Join the NX2NX1 Discord for help, test results and porting talk: "
+        d->addView(note("Join the NX2NX1 Discord for help, test results, and porting talk: "
                         "discord.pkp2nx.com",
                         17));
         content->addView(d);
@@ -386,7 +386,7 @@ class PkpShell : public brls::Box
         dc->setCornerRadius(14);
         dc->setPadding(5, 14, 5, 14);
         dc->setShrink(0);
-        auto dcText = text("Discord  discord.pkp2nx.com", 16, color::accent());
+        auto dcText = text("Join the Discord: discord.pkp2nx.com", 16, color::accent());
         dcText->setSingleLine(true);
         dc->addView(dcText);
         top->addView(dc);

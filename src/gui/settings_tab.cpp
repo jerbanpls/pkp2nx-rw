@@ -80,9 +80,10 @@ class SettingsTab : public brls::Box
         cm->setMarginBottom(gap::m);
         p.column->addView(cm);
         auto cp = panel();
-        cp->addView(body("Join the NX2NX1 Discord: a study and research community for porting NX2 games to "
-                         "NX1, mostly Ounce2NX forks like PKP2NX. Ask for help, share test results, show "
-                         "your fork. Bring your own copy of the game: no game files, keys or piracy."));
+        cp->addView(body("Join the NX2NX1 Discord, a study and research community for porting NX2 games to "
+                         "NX1, mostly through Ounce2NX forks like PKP2NX. Ask for help, share test results, "
+                         "and show off your fork. Bring your own copy of the game: no game files, keys, "
+                         "or piracy."));
         auto crow = hbox();
         crow->setMarginTop(gap::m);
         crow->addView(button("Join the Discord", Kind::Primary, [] { openFolder("https://discord.pkp2nx.com"); }));
