@@ -1,41 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 #include "games.hpp"
-
-#include <dirent.h>
-#ifdef _WIN32
-#include <direct.h>
-#endif
-#include <sys/stat.h>
-
-#include <cstdio>
-#include <ctime>
-#include <utility>
-
 extern "C" {
 #include "o2n/dump.h"
 }
+#include <cstdio>
+#include <dirent.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 namespace o2n::ui
 {
 namespace
 {
-std::vector<Game> g_games;
-O2nUiApp g_app;
-int g_appGame = -1;
+std::vector<Game> listed;
+O2nUiApp active{};
+
+void ensureDirectory(const std::string& path)
+{
+#ifdef _WIN32
+    _mkdir(path.c_str());
+#else
+    mkdir(path.c_str(), 0777);
+#endif
 }
 
-std::string Game::displayName() const
+/* Stat without following links, even when measuring a folder on a PC. */
+bool fileStatus(const std::string& path,struct stat& status)
 {
-    return hasInfo && info->name[0] ? std::string(info->name) : folder;
+#ifdef _WIN32
+    return stat(path.c_str(), &status)==0;
+#else
+    return lstat(path.c_str(), &status)==0;
+#endif
 }
 
-std::string Game::dir() const
+bool isDot(const char *name)
 {
-    return root() + "/games/" + folder;
+    return name[0]=='.' && (!name[1] || (name[1]=='.' && !name[2]));
 }
 
-std::string Game::settingsPath() const
+/* Read only the immediate log directory. It may contain capture files of
+   different types, while directories belong to other features. */
+int clearFiles(const std::string& path)
 {
-    return dir() + "/" + O2N_SETTINGS_NAME;
+    DIR *stream=opendir(path.c_str());
+    if(!stream)return 0;
+    int failures=0;
+    while(auto *entry=readdir(stream)){
+        if(isDot(entry->d_name))continue;
+        std::string item=path+"/"+entry->d_name;
+        struct stat info{};
+        if(!fileStatus(item,info)){
+            ++failures;
+        }else if(!S_ISDIR(info.st_mode) && std::remove(item.c_str())!=0){
+            ++failures;
+        }
+    }
+    closedir(stream);
+    return failures;
+}
 }
 
 std::string root()
@@ -43,190 +69,151 @@ std::string root()
     return o2n_ui_root();
 }
 
-std::string Game::logDir() const
-{
-    return dir() + "/" + O2N_GAME_LOG_DIR;
-}
-
 std::string logDir()
 {
-    return root() + "/logs";
+    return root()+"/logs";
 }
 
-bool lastRun(std::string& summary, std::string& dir, std::string& game)
+std::string Game::displayName() const
 {
-    std::vector<std::pair<std::string, std::string>> dirs = { { logDir(), "" } };
-    for (const Game& g : g_games) {
-        dirs.push_back({ g.logDir(), g.displayName() });
+    return hasInfo && info && info->name[0] ? info->name : folder;
+}
+
+std::string Game::dir() const
+{
+    return root()+"/games/"+folder;
+}
+
+std::string Game::settingsPath() const
+{
+    return dir()+"/"+O2N_SETTINGS_NAME;
+}
+
+std::string Game::logDir() const
+{
+    return dir()+"/"+O2N_GAME_LOG_DIR;
+}
+
+std::string readText(const std::string& path,size_t limit)
+{
+    FILE *file=std::fopen(path.c_str(),"rb");
+    if(!file)return {};
+    std::string text(limit,'\0');
+    text.resize(std::fread(text.data(),1,text.size(),file));
+    std::fclose(file);
+    while(!text.empty()){
+        char c=text.back();
+        if(c!=' ' && c!='\n' && c!='\r')break;
+        text.pop_back();
     }
-    // A card without file times gives 0 for each: then the last game found.
-    time_t newest = 0;
-    bool found = false;
-    for (auto& [d, name] : dirs) {
-        struct stat st;
-        if (stat((d + "/last-summary.txt").c_str(), &st) == 0 &&
-            (!found || st.st_mtime >= newest)) {
-            newest = st.st_mtime;
-            dir = d;
-            game = name;
-            found = true;
-        }
-    }
-    if (!found) {
-        return false;
-    }
-    summary = readText(dir + "/last-summary.txt", 600);
+    return text;
+}
+
+bool lastRun(std::string& summary,std::string& dir,std::string& game)
+{
+    struct Candidate {
+        std::string path, name;
+        time_t stamp{};
+        bool exists=false;
+    } mostRecent;
+    auto consider=[&](const std::string& folder,const std::string& name){
+        struct stat info{};
+        std::string path=folder+"/last-summary.txt";
+        if(stat(path.c_str(),&info)!=0 || !S_ISREG(info.st_mode))return;
+        if(!mostRecent.exists || info.st_mtime>=mostRecent.stamp)
+            mostRecent={folder,name,info.st_mtime,true};
+    };
+    consider(logDir(),"");
+    for(const Game& item:listed)consider(item.logDir(),item.displayName());
+    if(!mostRecent.exists)return false;
+    dir=mostRecent.path;
+    game=mostRecent.name;
+    summary=readText(dir+"/last-summary.txt",600);
     return true;
 }
 
-uint64_t folderBytes(const std::string& dir, int depth)
+uint64_t folderBytes(const std::string& dir,int depth)
 {
-    DIR* dp = opendir(dir.c_str());
-    if (!dp) {
-        return 0;
+    DIR *stream=opendir(dir.c_str());
+    if(!stream)return 0;
+    uint64_t bytes=0;
+    while(auto *entry=readdir(stream)){
+        if(isDot(entry->d_name))continue;
+        std::string path=dir+"/"+entry->d_name;
+        struct stat info{};
+        if(!fileStatus(path,info))continue;
+        if(S_ISREG(info.st_mode))bytes+=info.st_size;
+        else if(depth>0 && S_ISDIR(info.st_mode))bytes+=folderBytes(path,depth-1);
     }
-    uint64_t total = 0;
-    std::vector<std::string> subs;
-    while (struct dirent* e = readdir(dp)) {
-        std::string n = e->d_name;
-        if (n == "." || n == "..") {
-            continue;
-        }
-        std::string p = dir + "/" + n;
-        struct stat st;
-        // lstat where there is one: a link is not followed into another tree.
-#ifdef _WIN32
-        if (stat(p.c_str(), &st) != 0) {
-#else
-        if (lstat(p.c_str(), &st) != 0) {
-#endif
-            continue;
-        }
-        if (S_ISREG(st.st_mode)) {
-            total += (uint64_t)st.st_size;
-        } else if (S_ISDIR(st.st_mode) && depth > 0) {
-            subs.push_back(p);
-        }
-    }
-    closedir(dp);
-    for (const std::string& p : subs) {
-        total += folderBytes(p, depth - 1);
-    }
-    return total;
+    closedir(stream);
+    return bytes;
 }
 
 std::string sizeText(uint64_t bytes)
 {
-    char b[32];
-    const double k = 1024.0;
-    if (bytes >= (uint64_t)(k * k * k)) {
-        std::snprintf(b, sizeof(b), "%.1f GB", bytes / (k * k * k));
-    } else if (bytes >= (uint64_t)(k * k)) {
-        std::snprintf(b, sizeof(b), "%.1f MB", bytes / (k * k));
-    } else {
-        std::snprintf(b, sizeof(b), "%.0f KB", bytes / k);
-    }
-    return b;
+    constexpr uint64_t kb=1024,mb=kb*1024,gb=mb*1024;
+    char buffer[64];
+    if(bytes>=gb)std::snprintf(buffer,sizeof buffer,"%.1f GB",static_cast<double>(bytes)/gb);
+    else if(bytes>=mb)std::snprintf(buffer,sizeof buffer,"%.1f MB",static_cast<double>(bytes)/mb);
+    else std::snprintf(buffer,sizeof buffer,"%llu KB",(unsigned long long)((bytes+kb/2)/kb));
+    return buffer;
 }
 
 int deleteLogs()
 {
-    std::vector<std::string> dirs = { logDir() };
-    for (const Game& g : g_games) {
-        dirs.push_back(g.logDir());
-    }
-    int left = 0;
-    for (const std::string& d : dirs) {
-        DIR* dp = opendir(d.c_str());
-        if (!dp) {
-            continue;
-        }
-        std::vector<std::string> files;
-        while (struct dirent* e = readdir(dp)) {
-            std::string p = d + "/" + e->d_name;
-            struct stat st;
-            if (stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode)) {
-                files.push_back(p);
-            }
-        }
-        closedir(dp);
-        for (const std::string& p : files) {
-            left += std::remove(p.c_str()) != 0;
-        }
-    }
-    return left;
+    int failures=clearFiles(logDir());
+    for(const Game& item:listed)failures+=clearFiles(item.logDir());
+    return failures;
 }
 
 void loadGames()
 {
-    std::string games = root() + "/games";
-#ifdef _WIN32
-    _mkdir(root().c_str());
-    _mkdir(games.c_str());
-#else
-    mkdir(root().c_str(), 0777);
-    mkdir(games.c_str(), 0777);
-#endif
-    static char names[32][O2N_NAME_MAX];
-    int n = o2n_dump_list(games.c_str(), names, 32);
-    g_games.clear();
-    for (int k = 0; k < n; k++) {
-        Game g;
-        g.folder = names[k];
-        g.info = std::make_unique<O2nGameInfo>();
-        std::string p = g.dir() + "/" + O2N_GAME_INFO_NAME;
-        g.hasInfo = o2n_game_info_load(g.info.get(), p.c_str());
-        g_games.push_back(std::move(g));
+    std::string folder=root()+"/games";
+    ensureDirectory(root());
+    ensureDirectory(folder);
+    char names[32][O2N_NAME_MAX];
+    int count=o2n_dump_list(folder.c_str(),names,32);
+    std::vector<Game> next;
+    for(int i=0;i<count;i++){
+        Game item;
+        item.folder=names[i];
+        item.info=std::make_unique<O2nGameInfo>();
+        std::string profile=item.dir()+"/"+O2N_GAME_INFO_NAME;
+        item.hasInfo=o2n_game_info_load(item.info.get(),profile.c_str());
+        next.push_back(std::move(item));
     }
-    refreshApp();
+    listed.swap(next);
 }
 
 std::vector<Game>& games()
 {
-    return g_games;
+    return listed;
 }
 
 const O2nUiApp& runningApp()
 {
-    return g_app;
+    return active;
 }
 
 void refreshApp()
 {
-    o2n_ui_running_app(&g_app);
-    g_appGame = -1;
-    for (size_t k = 0; k < g_games.size(); k++) {
-        if (g_app.tid && g_games[k].hasInfo && g_games[k].info->title_id == g_app.tid) {
-            g_appGame = (int)k;
-        }
-    }
+    o2n_ui_running_app(&active);
 }
 
 int runningGame()
 {
-    return g_app.self ? -1 : g_appGame;
-}
-
-std::string readText(const std::string& path, size_t limit)
-{
-    FILE* f = std::fopen(path.c_str(), "r");
-    if (!f) {
-        return "";
+    if(active.rc || !active.pid)return -1;
+    for(size_t i=listed.size();i>0;i--){
+        auto const& item=listed[i-1];
+        if(item.hasInfo && item.info && item.info->title_id==active.tid)return static_cast<int>(i-1);
     }
-    std::string s(limit, '\0');
-    size_t n = std::fread(&s[0], 1, limit, f);
-    std::fclose(f);
-    s.resize(n);
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ')) {
-        s.pop_back();
-    }
-    return s;
+    return -1;
 }
 
 std::string hex16(uint64_t v)
 {
-    char b[24];
-    std::snprintf(b, sizeof(b), "%016llX", (unsigned long long)v);
-    return b;
+    char buffer[17];
+    std::snprintf(buffer,sizeof buffer,"%016llX",(unsigned long long)v);
+    return buffer;
 }
 }
