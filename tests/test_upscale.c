@@ -39,7 +39,10 @@ int main(void)
     CHECK(!o2n_up_test_check(a,&first) && !first);
     CHECK(!o2n_up_hdr_check(h,&first));
     a[0]^=0x09000000;CHECK(o2n_up_test_check(a,&first)==1 && !first);
-    h[0]=0; CHECK(o2n_up_hdr_check(h,&first)==1);
+    a[0]^=0x09000000;
+    a[102]=O2N_UP_TEST_MARKER;CHECK(o2n_up_test_check(a,&first)==1&&first==102);
+    h[408]=O2N_UP_HDR_MARKER;CHECK(o2n_up_hdr_check(h,&first)==1&&first==102);
+    h[408]=0;h[0]=0; CHECK(o2n_up_hdr_check(h,&first)==1);
     o2n_up_fxaa_source(a);CHECK(a[0]==0xffb3cce6 && a[255]==0xff33261a);
     CHECK(!o2n_up_fxaa_check(a,&blended,&first)&&!blended);
     a[50]=(a[50]&~255u)|80; CHECK(o2n_up_fxaa_check(a,&blended,&first)==1 && first==50);

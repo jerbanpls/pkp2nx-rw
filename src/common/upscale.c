@@ -114,7 +114,7 @@ uint32_t o2n_up_test_check(const uint32_t *a,uint32_t *first)
     if(first)*first=0;
     for(unsigned p=0;p<256;p++){
         unsigned region=target_region(p%16,p/16);
-        if(region==5)continue;
+        if(region==5){if(a[p]==O2N_UP_TEST_MARKER)error_at(&bad,first,p);continue;}
         if(region==4?a[p]!=O2N_UP_TEST_MARKER:!close_pixel(a[p],quadrants[region]))error_at(&bad,first,p);
     }
     return bad;
@@ -128,11 +128,12 @@ uint32_t o2n_up_hdr_check(const uint16_t *a,uint32_t *first)
     uint32_t bad=0;if(first)*first=0;
     for(unsigned p=0;p<256;p++){
         unsigned region=target_region(p%16,p/16);
-        if(region==5)continue;
         bool ok=true;
         for(unsigned c=0;c<4;c++){
             float v=o2n_up_float(a[4*p+c]);
-            if(region==4? a[4*p+c]!=O2N_UP_HDR_MARKER : !(fabs_value(v-hdr[region][c])<=(.01f+hdr[region][c]*.03f)))ok=false;
+            if(region==4)ok &= a[4*p+c]==O2N_UP_HDR_MARKER;
+            else if(region==5)ok &= a[4*p+c]!=O2N_UP_HDR_MARKER;
+            else ok &= fabs_value(v-hdr[region][c]) <= .01f+hdr[region][c]*.03f;
         }
         if(!ok)error_at(&bad,first,p);
     }
