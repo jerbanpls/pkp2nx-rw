@@ -7,6 +7,38 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+Draft for PKP1.3.2. You must own the game and supply your own dump. No game
+data is included.
+
+**A check for unfinished dumps, and a Community link in both apps.** Nothing to
+rebuild: the Switch side installs on the Switch, and the desktop app updates
+itself.
+
+### How to update
+
+First, back up your save with **JKSV** (homebrew menu → JKSV → Pokopia → back up).
+
+**From PKP1.3 or newer:** on the Switch, open the PKP2NX app, **System →
+Updates**. Start the desktop app and accept its update too, for the dump check.
+
+**From PKP1.2.3 or older:** follow the
+[PKP1.3 steps](https://pkp2nx.com/install#update-13) once, with the desktop app.
+
+### Added
+
+- **Copy to the console checks the dump first.** For the 3.0.0 dump, a
+  `romfs` folder with fewer than its 45 files, or under 99% of its 7.65 GiB,
+  is refused before anything is copied, with a message that says how many
+  files it found. Before, a dump that never finished was copied as it was, and
+  the game showed a black screen and went back to the Home menu (issue #2).
+  Nothing changes for a complete dump. The check was tested on its own with
+  made-up files and a real dump, not yet through the desktop app's Copy button.
+- **Community link.** The desktop app's Settings has a Community section with
+  a **Join the Discord** button, and the Switch settings app shows the server's
+  address, discord.pkp2nx.com. Built, not yet run on a console.
+
 ## PKP1.3.1
 
 You must own the game and supply your own dump. No game data is included.
