@@ -15,7 +15,7 @@ static void free_spill(void *p) { (void)p; ++freed; }
 static void memory_callback(void *p,int event,size_t min,void *data)
 {
     (void)data;
-    CHECK(event==0 || event==1);
+    if(event!=0 && event!=1) { CHECK(0); return; }
     ++callbacks[event];
     if(event==0) { CHECK(min>=512); o2n_nvn_cmd_add_command(p,cmd2,sizeof cmd2); }
     else { CHECK(min>=256); o2n_nvn_cmd_add_control(p,ctl2,sizeof ctl2); }
