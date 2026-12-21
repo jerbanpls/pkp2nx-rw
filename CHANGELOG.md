@@ -69,7 +69,7 @@ First, back up your save with **JKSV** (homebrew menu → JKSV → Pokopia → b
 start the desktop app and accept the update. Nothing to rebuild or reinstall.
 
 **From PKP1.2.3 or older:** follow the
-[PKP1.3 steps](https://github.com/jerbanpls/pkp2nx-rw#updating-to-pkp13) once,
+[PKP1.3 steps](https://pkp2nx.com/install#update-13) once,
 with the desktop app. They rebuild the title so your save can grow, and they install
 PKP1.3.1 directly. The Switch's Updates page offers PKP1.3.1 too, but it cannot
 rebuild the title, so the save would keep its old 64 MiB limit.

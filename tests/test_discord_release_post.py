@@ -14,7 +14,7 @@ that take a day.** Nothing to rebuild: this update installs on the Switch.
 ### How to update
 Back up first.
 """
-URL = "https://github.com/jerbanpls/pkp2nx-rw/releases/tag/vPKP1.3.1"
+URL = "https://github.com/example/pkp2nx-rw/releases/tag/vPKP1.3.1"
 fails = 0
 
 
