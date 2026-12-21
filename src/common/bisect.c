@@ -1,67 +1,51 @@
-#include "o2n/bisect.h"
-
-static uint32_t index_bits(uint32_t n)
-{
-    uint32_t bits = 1;
-    while (bits < 31 && (1u << bits) < n) {
-        bits++;
-    }
-    return bits;
-}
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/bisect.h>
 
 uint32_t o2n_bisect_phases(uint32_t n)
 {
-    return 1 + 2 * index_bits(n);
+    uint32_t highest = n>1 ? n-1 : 1;
+    unsigned phases = 1;
+    do {
+        phases += 2;
+        highest >>= 1;
+    } while (highest);
+    return phases;
 }
 
 bool o2n_bisect_skips(uint32_t phase, uint32_t index)
 {
-    if (phase == 0) {
-        return false;
-    }
-    uint32_t b = (phase - 1) / 2;
-    if (b >= 32) {
-        return false;
-    }
-    bool set = (index >> b) & 1u;
-    return (phase - 1) % 2 == 0 ? set : !set;
+    if (!phase || phase>64) return false;
+    unsigned bit = (phase-1)/2;
+    return ((index>>bit)&1) == (phase&1);
 }
 
-static int hex_digit(char c)
+static bool separator(char c)
 {
-    if (c >= '0' && c <= '9') {
-        return c - '0';
-    }
-    if (c >= 'a' && c <= 'f') {
-        return c - 'a' + 10;
-    }
-    if (c >= 'A' && c <= 'F') {
-        return c - 'A' + 10;
-    }
-    return -1;
+    return c==',' || c==' ' || c=='\t';
 }
 
 bool o2n_bisect_add_keys(const char *s, uint64_t *keys, uint32_t *n, uint32_t max)
 {
-    for (;;) {
-        while (*s == ' ' || *s == '\t' || *s == ',') {
-            s++;
+    while (*s) {
+        if (separator(*s)) {
+            ++s;
+            continue;
         }
-        if (!*s) {
-            return true;
-        }
-        uint64_t k = 0;
-        uint32_t digits = 0;
-        for (; *s && *s != ' ' && *s != '\t' && *s != ','; s++, digits++) {
-            int d = hex_digit(*s);
-            if (d < 0 || digits >= 16) {
-                return false;
+        if (*n >= max) return false;
+        uint64_t key = 0;
+        for (unsigned j=0; j<16; ++j) {
+            unsigned c = (unsigned char)*s++;
+            unsigned value = c-'0';
+            if (value>9) {
+                unsigned letter = (c|32)-'a';
+                if (letter>5) return false;
+                value = letter+10;
             }
-            k = k << 4 | (uint64_t)d;
+            key = (key<<4) | value;
         }
-        if (digits != 16 || *n >= max) {
-            return false;
-        }
-        keys[(*n)++] = k;
+        if (*s && !separator(*s)) return false;
+        keys[(*n)++] = key;
     }
+    return true;
 }
