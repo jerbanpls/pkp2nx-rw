@@ -1,96 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include "platform.h"
+#include <o2n/sdroot.h>
 #include <switch.h>
-
 #include <stdlib.h>
 #include <string.h>
 
-#include "o2n/config.h"
-#include "platform.h"
-
 const char *o2n_ui_root(void)
 {
-    return O2N_SD_ROOT;
+    return o2n_sd_root();
 }
 
 void o2n_ui_running_app(O2nUiApp *out)
 {
-    memset(out, 0, sizeof(*out));
-    u64 self = 0;
-    svcGetProcessId(&self, CUR_PROCESS_HANDLE);
-    Result rc = pmdmntInitialize();
-    if (R_SUCCEEDED(rc)) {
-        u64 pid = 0, tid = 0;
-        rc = pmdmntGetApplicationProcessId(&pid);
-        if (R_SUCCEEDED(rc)) {
-            rc = pmdmntGetProgramId(&tid, pid);
-            if (R_SUCCEEDED(rc)) {
-                out->pid = pid;
-                out->tid = tid;
-                out->self = pid == self;
-            }
+    O2nUiApp answer = {0};
+    uint64_t process, program;
+    answer.rc = pmdmntInitialize();
+    if (R_SUCCEEDED(answer.rc)) {
+        answer.rc = pmdmntGetApplicationProcessId(&process);
+        if (R_SUCCEEDED(answer.rc))
+            answer.rc = pmdmntGetProgramId(&program, process);
+        if (R_SUCCEEDED(answer.rc)) {
+            answer.pid = process;
+            answer.tid = program;
+            uint64_t current = 0;
+            if (R_SUCCEEDED(svcGetProcessId(&current, CUR_PROCESS_HANDLE)))
+                answer.self = process == current;
         }
         pmdmntExit();
     }
-    out->rc = rc;
+    *out = answer;
 }
 
 uint32_t o2n_ui_end_app(uint64_t pid)
 {
-    Result rc = pmshellInitialize();
-    if (R_SUCCEEDED(rc)) {
-        rc = pmshellTerminateProcess(pid);
+    Result result = pmshellInitialize();
+    if (R_SUCCEEDED(result)) {
+        result = pmshellTerminateProcess(pid);
         pmshellExit();
     }
-    return rc;
+    return result;
 }
 
-/* The home screen takes each title's icon and name from ns's application
-   control cache, which keeps them across reinstalls of a title whose version
-   stays the same. Every Ounce2NX build is version 0, so a new icon stays
-   hidden even after Delete Software and a reboot. Command 401 of
-   IApplicationManagerInterface (InvalidateAllApplicationControlCache, the
-   name from an emulator's ns tables) takes no arguments: every title's
-   control data is read again from storage, and the new icon shows after a
-   reboot. */
+/* Public libnx control-data layout puts the icon after the NACP. The returned
+ * byte count includes both. Bound the icon size before comparing buffers. */
+static Result read_icon(NsApplicationControlSource source, uint64_t title,
+                        NsApplicationControlData *buffer, uint64_t *bytes)
+{
+    uint64_t total = 0;
+    Result result = nsGetApplicationControlData(source, title, buffer,
+                                               sizeof *buffer, &total);
+    *bytes = 0;
+    if (R_SUCCEEDED(result) && total > offsetof(NsApplicationControlData, icon)) {
+        uint64_t n = total - offsetof(NsApplicationControlData, icon);
+        *bytes = n > sizeof buffer->icon ? sizeof buffer->icon : n;
+    }
+    return result;
+}
+
 uint32_t o2n_ui_icon_compare(uint64_t tid, O2nUiIcon *out)
 {
-    memset(out, 0, sizeof(*out));
-    Result rc = nsInitialize();
-    if (R_FAILED(rc)) {
-        return rc;
+    *out = (O2nUiIcon){0};
+    Result result = nsInitialize();
+    if (R_FAILED(result))
+        return result;
+
+    NsApplicationControlData *cached = malloc(sizeof *cached);
+    NsApplicationControlData *installed = malloc(sizeof *installed);
+    if (cached && installed) {
+        out->rc_cache = read_icon(NsApplicationControlSource_CacheOnly, tid,
+                                 cached, &out->cache_bytes);
+        out->rc_storage = read_icon(NsApplicationControlSource_StorageOnly, tid,
+                                   installed, &out->storage_bytes);
+        out->same = out->cache_bytes > 0 && out->cache_bytes == out->storage_bytes &&
+                    memcmp(cached->icon, installed->icon, out->cache_bytes) == 0;
+    } else {
+        out->rc_cache = out->rc_storage = MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     }
-    NsApplicationControlData *a = malloc(sizeof(*a)), *b = malloc(sizeof(*b));
-    u64 na = 0, nb = 0;
-    Result oom = MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
-    out->rc_cache = a ? nsGetApplicationControlData(NsApplicationControlSource_CacheOnly, tid, a,
-                                                    sizeof(*a), &na)
-                      : oom;
-    out->rc_storage = b ? nsGetApplicationControlData(NsApplicationControlSource_StorageOnly, tid,
-                                                      b, sizeof(*b), &nb)
-                        : oom;
-    out->cache_bytes = R_SUCCEEDED(out->rc_cache) && na > sizeof(NacpStruct)
-                           ? na - sizeof(NacpStruct) : 0;
-    out->storage_bytes = R_SUCCEEDED(out->rc_storage) && nb > sizeof(NacpStruct)
-                             ? nb - sizeof(NacpStruct) : 0;
-    out->same = out->cache_bytes && out->cache_bytes == out->storage_bytes &&
-                memcmp(a->icon, b->icon, out->cache_bytes) == 0;
-    free(a);
-    free(b);
+    free(cached);
+    free(installed);
     nsExit();
     return 0;
 }
 
 uint32_t o2n_ui_icon_cache_clear(void)
 {
-    Result rc = nsInitialize();
-    if (R_FAILED(rc)) {
-        return rc;
+    Result result = nsInitialize();
+    if (R_SUCCEEDED(result)) {
+        Service manager = {0};
+        result = nsGetApplicationManagerInterface(&manager);
+        if (R_SUCCEEDED(result)) {
+            /* Switchbrew documents command 401 as cache invalidation. */
+            result = serviceDispatch(&manager, 401);
+            serviceClose(&manager);
+        }
+        nsExit();
     }
-    Service am;
-    rc = nsGetApplicationManagerInterface(&am);
-    if (R_SUCCEEDED(rc)) {
-        rc = serviceDispatch(&am, 401);
-        serviceClose(&am);
-    }
-    nsExit();
-    return rc;
+    return result;
 }

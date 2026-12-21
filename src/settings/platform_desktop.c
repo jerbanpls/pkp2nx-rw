@@ -1,51 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include "platform.h"
 #include <stdlib.h>
 #include <string.h>
 
-#include "platform.h"
-
-/* The desktop build answers from the environment, so a screenshot script
-   can show each state:
-     O2N_SD_ROOT      the Ounce2NX folder (default ./sd)
-     O2N_UI_APP_TID   a running application's program ID (hex)
-     O2N_UI_ICON      "same" or "different": the icon comparison */
-
+/* Only this implementation reads the synthetic desktop environment. */
 const char *o2n_ui_root(void)
 {
-    const char *r = getenv("O2N_SD_ROOT");
-    return r && *r ? r : "./sd";
+    const char *root = getenv("O2N_SD_ROOT");
+    return root && root[0] ? root : "./sd";
 }
 
 void o2n_ui_running_app(O2nUiApp *out)
 {
-    memset(out, 0, sizeof(*out));
-    const char *t = getenv("O2N_UI_APP_TID");
-    if (t && *t) {
-        out->tid = strtoull(t, NULL, 16);
-        out->pid = 0x51;
-    } else {
-        out->rc = 0x10f; /* what pm:dmnt says with no application */
+    const char *title = getenv("O2N_UI_APP_TID");
+    *out = (O2nUiApp){0};
+    if (!title || !title[0]) {
+        out->rc = 0x10f;
+        return;
     }
+    out->pid = 81;
+    out->tid = strtoull(title, NULL, 16);
 }
 
 uint32_t o2n_ui_end_app(uint64_t pid)
 {
     (void)pid;
 #ifdef _WIN32
-    return (uint32_t)_putenv_s("O2N_UI_APP_TID", "");
+    _putenv_s("O2N_UI_APP_TID", "");
 #else
     unsetenv("O2N_UI_APP_TID");
-    return 0;
 #endif
+    return 0;
 }
 
 uint32_t o2n_ui_icon_compare(uint64_t tid, O2nUiIcon *out)
 {
     (void)tid;
-    memset(out, 0, sizeof(*out));
-    const char *v = getenv("O2N_UI_ICON");
-    out->cache_bytes = 0x4c2a;
-    out->storage_bytes = v && strcmp(v, "different") == 0 ? 0x5180 : 0x4c2a;
-    out->same = out->cache_bytes == out->storage_bytes;
+    const char *scenario = getenv("O2N_UI_ICON");
+    bool mismatch = scenario && strcmp(scenario, "different") == 0;
+    *out = (O2nUiIcon){
+        .cache_bytes = 19498,
+        .storage_bytes = mismatch ? 20864 : 19498,
+        .same = !mismatch
+    };
     return 0;
 }
 
