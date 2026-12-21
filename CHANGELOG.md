@@ -7,6 +7,42 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## PKP1.3.1
+
+You must own the game and supply your own dump. No game data is included.
+
+**Link Play between two Switch consoles, and Building time skip for buildings
+that take a day.** Nothing to rebuild: this update installs on the Switch.
+
+### How to update
+
+First, back up your save with **JKSV** (homebrew menu → JKSV → Pokopia → back up).
+
+**From PKP1.3:** on the Switch, open the PKP2NX app, **System → Updates**. Or
+start the desktop app and accept the update. Nothing to rebuild or reinstall.
+
+**From PKP1.2.3 or older:** follow the
+[PKP1.3 steps](https://github.com/jerbanpls/pkp2nx-rw#updating-to-pkp13) once,
+with the desktop app. They rebuild the title so your save can grow, and they install
+PKP1.3.1 directly. The Switch's Updates page offers PKP1.3.1 too, but it cannot
+rebuild the title, so the save would keep its old 64 MiB limit.
+
+### Fixed
+
+- **Link Play between two Switch consoles.** hacBrewPack, the tool that packs
+  the title, writes the title ID into the title's local wireless list in place
+  of the game's ID. The runtime then left the network unnamed, consoles could
+  not find each other, and every log said "local wireless: installed ID
+  mismatch. Check the PC title build before reinstalling." The runtime now uses
+  the ID the title lists, which is the same on every console. No reinstall.
+  Tested on a Switch Lite and a Switch: one visited the other's island.
+- **Building time skip** (Testing tab) left buildings that take a day or
+  longer alone, such as the Gray Hut (issue #4); the log said "length not
+  readable, left alone". It now finishes the build time of any started
+  building. Tested on a 15-minute building, not yet on a full-day one: if one
+  does not finish, please send your log
+  (`/switch/pkp2nx/games/pokopia/logs/last.log`).
+
 ## PKP1.3
 
 You must own the game and supply your own dump. No game data is included.

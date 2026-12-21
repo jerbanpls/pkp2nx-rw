@@ -40,6 +40,22 @@ find PKP2NX.
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
+## What's new in PKP1.3.1
+
+PKP1.3.1 installs on the Switch (PKP2NX app, **System → Updates**) or with the
+desktop app, with nothing to rebuild. Still on PKP1.2.3 or older? Do the
+[PKP1.3 steps](#updating-to-pkp13) once with the desktop app first, so your
+save can grow.
+
+- **Link Play between two Switch consoles connects.** Before, every log said
+  "local wireless: installed ID mismatch" and consoles could not find each
+  other. Tested on two consoles: one visited the other's island.
+- **Building time skip** now works on buildings that take a day or longer,
+  such as the Gray Hut ([#4](../../issues/4)). Tested on a short building;
+  if a full-day one does not finish, please send your log.
+
+Full list: [CHANGELOG.md](CHANGELOG.md#pkp131).
+
 ## Updating to PKP1.3
 
 PKP1.3 lets your save grow as the game needs instead of stopping at 64 MiB,

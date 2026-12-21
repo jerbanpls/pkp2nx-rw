@@ -1,4 +1,4 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -36,6 +36,23 @@ trovare PKP2NX.
 | [Prestazioni](https://pkp2nx.com/performance) | Tutte le misurazioni, con grafici e impostazioni usate |
 | [Test](https://pkp2nx.com/testing) | Test da ripetere sulla tua console, e come segnalarli |
 
+
+<a id="whats-new-in-pkp131"></a>
+## Novità di PKP1.3.1
+
+PKP1.3.1 si installa sulla Switch (app PKP2NX, **System → Updates**) o con
+l'app desktop, senza ricostruire nulla. Sei ancora su PKP1.2.3 o precedente?
+Fai prima, una volta, i [passaggi di PKP1.3](#updating-to-pkp13) con l'app
+desktop, così il tuo salvataggio può crescere.
+
+- **Il Link Play tra due console Switch si collega.** Prima ogni log diceva
+  "local wireless: installed ID mismatch" e le console non si trovavano.
+  Provato su due console: una ha visitato l'isola dell'altra.
+- **Building time skip** ora funziona sugli edifici che richiedono un giorno o
+  più, come la Gray Hut ([#4](../../issues/4)). Provato su un edificio breve;
+  se uno da un giorno intero non si completa, invia il tuo log.
+
+Elenco completo (in inglese): [CHANGELOG.md](CHANGELOG.md#pkp131).
 
 <a id="updating-to-pkp13"></a>
 ## Aggiornare a PKP1.3
