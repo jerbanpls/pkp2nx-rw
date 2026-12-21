@@ -1,4 +1,4 @@
-<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
+<!-- i18n source: 2fc1e72eccf426898ecdf1eae421e8a219f23b6a2f59b06851a942868cc26566 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -13,7 +13,7 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款
 遊戲並提供自己的 dump；本專案不包含任何遊戲資料。
 
-**最新版本：[PKP1.3](../../releases/latest)** ·
+**最新版本：[PKP1.3.1](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[回報問題](../../issues)**
 
