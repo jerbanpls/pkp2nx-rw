@@ -47,5 +47,6 @@ int main(void)
     CHECK(maps==unmaps&&!allocated&&!locks&&!held&&!ro.mod[0].base);
     CHECK(!o2n_ro_unregister(&ro,(uintptr_t)nrr));
     CHECK(o2n_ro_unregister(&ro,(uintptr_t)nrr)==O2N_RO_RC_NOT_REGISTERED);
-    if(failures)return 1;puts("NRO_PASS");
+    if(failures)return 1;
+    puts("NRO_PASS");
 }
