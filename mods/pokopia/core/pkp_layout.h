@@ -375,6 +375,38 @@ constexpr uint32_t kFlagSurf = 56, kFlagGlide = 57;
 constexpr uint32_t kFlagJump = 82, kFlagLiquidAbsorption = 54, kFlagDive = 148;
 constexpr uint32_t kFlagBoostLeafage = 71, kFlagBoostCut = 72, kFlagBoostWaterGun = 73, kFlagBoostRockSmash = 74,
                    kFlagBoostRockSmashExtra = 125, kFlagBoostSurf = 153;
+// ---- PKP1.3.2 testing cheats: emotes, photo styles, the catalogue (static reading of the 3.0.0 main, 2026-12-21) ----
+// Emotes (m_emoteHistory, kWorldDomains "emotes"): save root + kSaveEmotes + id, bit 0 learned, id 1..kEmoteIdMax. The game's learner
+// kEmoteLearn(x0 the local player's character = *(main + kPlayerManager) + kManagerPlayer, w1 id, w2 again, w3 quiet, w4 flag) refuses
+// an id outside 1..0xfd, sets bit 0 and, with w2 and w3 clear, builds its learn notice (0x324998..); the reward giver 0xf85828
+// passes w3 1, the contents action 0x3f9c84 w3 0. A real emote is one an item gives: the item table's record (kItemTable, record =
+// *(row + 8)) with u8 + kItemUseKind == kItemUseEmote holds the emote id at u8 + kItemUseArg (the item use 0x4ef08c..0x4ef0dc).
+constexpr uint64_t kSaveEmotes = V300(0x6f614cull, 0x6d84f4ull);
+constexpr uint32_t kEmoteIdMax = 0xfd;
+constexpr uint64_t kEmoteLearn = M(0x3248e0);
+constexpr uint64_t kItemUseKind = 0x2e, kItemUseArg = 0xc;
+constexpr uint8_t kItemUseEmote = 0xc;
+constexpr uint32_t kItemIdMax = 0x176f;          // the game's item id checks: id - 1 <= 0x176e
+// Photo styles (m_photoFrameHistory, m_photoFilterHistory, after m_photoDoneHistory's 0x80 bytes): save root + kSavePhotoFrames + id
+// and + kSavePhotoFilters + id, bit 0 unlocked. The style list 0x109cf20 / 0x109d004 walks ids 1..count-1 with the counts the game's
+// table at *(main + 0x361c980) holds: 64 frames, 16 filters (read from the dump; id 0 is the one every player has).
+constexpr uint64_t kSavePhotoFrames = V300(0x718861ull, 0x6fab89ull), kSavePhotoFilters = V300(0x7188a1ull, 0x6fabc9ull);
+constexpr uint32_t kPhotoFrameCount = 64, kPhotoFilterCount = 16;
+// Catalogue. Pokedex (m_pokemonDexHistory): save root + kSaveDex + dex number, 1..kDexMax; bit 0 seen (0x3f5da8), bit 1 registered
+// (0x3f5d30); the save editor sets both. A dex number is real when a row of the creature table (kDexTable, by creature id 1..
+// kCreatureMax, record = *(row + 8)) holds it at u16 + kDexNumber (0x3f5714..0x3f5784).
+constexpr uint64_t kSaveDex = V300(0x717e7cull, 0x6fa1a4ull);
+constexpr uint64_t kDexTable = V300(0x9c0ull, 0ull), kDexNumber = 0x28;
+// Habitats (m_habitatHistory, kHabitatHistory below): save root + kHabitatHistory + id * kHabitatHistorySize, id 1..kHabitatMax;
+// bit 0 found, bit 1 registered (the getter 0x629ccc, the game's register 0xb7be00 -> 0x629d0c sets bit 1). A habitat is real when the
+// habitat table (kHabitatTable) has its row (the list 0x6a05a4..0x6a05e8).
+constexpr uint64_t kHabitatTable = V300(0x640ull, 0ull);
+// Cooking (right after m_recipeHistory): save root + kSaveCooking + id, id 1..kCookingMax, bit 0 cooked. The game's check 0xf550e0
+// reads exactly this, and takes a dish as real when the cooking table (kCookingTable) has a record whose u16 at +0 is an item id
+// 1..kItemIdMax.
+constexpr uint64_t kSaveCooking = V300(0x6ef7f4ull, 0x6d2114ull);
+constexpr uint64_t kCookingTable = V300(0x380ull, 0ull);
+constexpr uint32_t kCookingMax = 100;
 // ---- Life Coins and challenges (town goals) ----
 constexpr uint64_t kSaveMoney = V300(0x75f794ull, 0x7416acull);        // save root: u32 Life Coins (CMNDAT; getter 0x645ee8, setter 0x645ebc caps it)
 constexpr uint32_t kMoneyMax = 999999;

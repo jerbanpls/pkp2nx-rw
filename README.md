@@ -98,7 +98,7 @@ again**. Your save is kept. Back it up with **JKSV** first anyway.
 - **The Testing tab** in the game's own **Settings** stays, **off by default**:
   switch on **Testing features** to see it. Building time skip, Finish
   crafting now, Auto-stack, Unlock all recipes, Weather, Text speed, Time of
-  day, Faster walking, Complete item list, Learn all moves, Max friendship,
+  day, Faster walking, Complete item list, Learn all moves, Max friendship, Unlock all emotes, Unlock photo frames and filters, Complete Pokedex, habitats and cooking,
   Longer days and Add an item. Back up with JKSV before using them, and send
   your log (`/switch/pkp2nx/games/pokopia/logs/last.log`) with reports.
 - **Save editor:** move and reaction wheels, Dive and food boosts, and

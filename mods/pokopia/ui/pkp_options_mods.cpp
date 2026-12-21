@@ -80,6 +80,9 @@ bool do_unlock_recipes(::Ctx* c) { return cheats::unlock_recipes(c, mods_testing
 bool do_complete_items(::Ctx* c) { return cheats::complete_items(c, mods_testing_pending()); }
 bool do_learn_moves(::Ctx* c) { return cheats::learn_moves(c, mods_testing_pending()); }
 bool do_max_friendship(::Ctx* c) { return cheats::max_friendship(c, mods_testing_pending()); }
+bool do_unlock_emotes(::Ctx* c) { return cheats::unlock_emotes(c, mods_testing_pending()); }
+bool do_unlock_photo_styles(::Ctx* c) { return cheats::unlock_photo_styles(c, mods_testing_pending()); }
+bool do_complete_catalogue(::Ctx* c) { return cheats::complete_catalogue(c, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
@@ -156,6 +159,13 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
      "Testing cheat. Use now fills friendship for each Pokemon you have met that is loaded nearby, as the game raises it. Shows Done or No change."},
+    // PKP1.3.2 (issue #4): cheats::unlock_emotes, unlock_photo_styles, complete_catalogue.
+    {"Unlock all emotes", Kind::Action, Key::Count, Key::Testing, &do_unlock_emotes,
+     "Testing cheat. Use now learns every emote the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
+    {"Unlock photo frames and filters", Kind::Action, Key::Count, Key::Testing, &do_unlock_photo_styles,
+     "Testing cheat. Use now unlocks every frame and filter of the photo mode. Shows Done or No change. Keep a save backup."},
+    {"Complete Pokedex, habitats and cooking", Kind::Action, Key::Count, Key::Testing, &do_complete_catalogue,
+     "Testing cheat. Use now registers every Pokedex entry and habitat and marks every dish cooked. Shows Done or No change. Keep a save backup."},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower, days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };

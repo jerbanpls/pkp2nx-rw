@@ -12,8 +12,9 @@ name are not part of PKP2NX.
 Draft for PKP1.3.2. You must own the game and supply your own dump. No game
 data is included.
 
-**Community language packs, Mystery Gift from your own gift files, a check for
-unfinished dumps, more from Learn all moves, and a Community link in both apps.** Nothing to rebuild: the Switch side
+**Community language packs, Mystery Gift from your own gift files, three new
+testing cheats, a check for unfinished dumps, more from Learn all moves, and a
+Community link in both apps.** Nothing to rebuild: the Switch side
 installs on the Switch, and the desktop app updates itself.
 
 ### How to update
@@ -42,6 +43,11 @@ Updates**. Start the desktop app and accept its update too, for the dump check.
   **Not tested on a console by the PKP2NX developers: players test it**,
   please report how it goes. See `docs/usage.md`, "Mystery Gift from your own
   gift files".
+- **Three new testing cheats** in the Testing tab (issue #4): **Unlock all
+  emotes**, **Unlock photo frames and filters**, and **Complete Pokedex,
+  habitats and cooking**. Each sets only what the game's own tables list, and
+  emotes are learned through the game's own learner. Game 3.0.0 only. Back up
+  your save first. Built, not yet run on a console.
 - **Copy to the console checks the dump first.** For the 3.0.0 dump, a
   `romfs` folder with fewer than its 45 files, or under 99% of its 7.65 GiB,
   is refused before anything is copied, with a message that says how many

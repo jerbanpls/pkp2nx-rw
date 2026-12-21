@@ -195,6 +195,13 @@ test also needs the log steps above.
     the item list, the move wheel, Surf and Glide.
   - **Max friendship** (pre2): stand near Pokémon you have met, **Use now**, then
     talk to them. Go elsewhere and use it again.
+  - **Unlock all emotes** (1.3.2): **Use now**, then open the emote wheel and try
+    a few of the new emotes.
+  - **Unlock photo frames and filters** (1.3.2): **Use now**, then open the photo
+    mode and look through the frames and filters.
+  - **Complete Pokedex, habitats and cooking** (1.3.2): **Use now**, then look at
+    the Pokedex, the habitat list and the cooking list. Save, restart and check
+    they are still complete.
 - **Should happen:** each row does what its text says. The rows answer at once,
   and the list does not flicker much.
 - **Send:** the row's name, what happened, a photo if the screen looked odd, and

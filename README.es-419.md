@@ -1,4 +1,4 @@
-<!-- i18n source: 7b3172d286b3d0f097f2f61dc6077dca8cc4354ba41db85163e9fabb31e92558 -->
+<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -99,7 +99,7 @@ conserva. Aun así, haz primero una copia de seguridad con **JKSV**.
   **apagada por defecto**: activa **Testing features** para verla. Building
   time skip, Finish crafting now, Auto-stack, Unlock all recipes, Weather,
   Text speed, Time of day, Faster walking, Complete item list, Learn all moves,
-  Max friendship, Longer days y Add an item. Haz una copia de seguridad con
+  Max friendship, Unlock all emotes, Unlock photo frames and filters, Complete Pokedex, habitats and cooking, Longer days y Add an item. Haz una copia de seguridad con
   JKSV antes de usarlas y envía tu registro
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) con tus reportes.
 - **Editor de partidas:** ruedas de movimientos y de reacciones, Dive y

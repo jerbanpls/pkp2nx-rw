@@ -431,6 +431,151 @@ bool learn_moves(::Ctx* c, bool on) {
     return true;
 }
 
+// ---- PKP1.3.2 testing cheats (issue #4): emotes, photo styles, the catalogue. Read from the 3.0.0 main (layout.h, 2026-12-21); not
+// run on a console yet. Each sets only ids the game's own tables show as real, and refuses on game 2.0.1a. ----
+namespace {
+// The record of a table row (*(row + 8)), or 0 when the table (looked up only while the manager holds it) has no such row.
+uint64_t record_of(::Ctx* c, uint64_t table, uint32_t id) {
+    const uint64_t row = tables::row(c, g_base, table, id);
+    const uint64_t rec = row && guest::ok(row + 8, 8) ? guest::rd<uint64_t>(row + 8) : 0;
+    return rec;
+}
+// Sets `bits` in the byte at `at` (checked by the caller); true when any was clear.
+bool set_bits(uint64_t at, uint8_t bits) {
+    const uint8_t b = guest::rd<uint8_t>(at);
+    if ((b & bits) == bits) return false;
+    guest::wr<uint8_t>(at, static_cast<uint8_t>(b | bits));
+    return true;
+}
+}  // namespace
+
+// Unlock all emotes: each emote some item gives (the item table, kItemUseEmote) that is not learned yet goes through the game's own
+// learner kEmoteLearn with w3 1, as its reward giver passes it (no learn notice per emote).
+bool unlock_emotes(::Ctx* c, bool on) {
+#if PKP_GAME_BUILD != 300
+    (void)c;
+    (void)on;
+    NXLOG_I(kTag, "unlock emotes: only on game 3.0.0, nothing changed");
+    return false;
+#else
+    const uint64_t save = save_if_allowed(c, "unlock emotes", testing(on));
+    if (!save) return false;
+    const uint64_t hist = save + layout::kSaveEmotes;
+    const uint64_t pm = guest::deref(g_base + layout::kPlayerManager);
+    const uint64_t me = pm && guest::ok(pm + layout::kManagerPlayer, 8) ? guest::rd<uint64_t>(pm + layout::kManagerPlayer) : 0;
+    if (!me || !guest::ok(hist, layout::kEmoteIdMax + 1)) {
+        NXLOG_W(kTag, "unlock emotes: refused, no player character or emote list");
+        return false;
+    }
+    uint8_t real[layout::kEmoteIdMax + 1] = {};
+    uint32_t items = 0;
+    for (uint32_t id = 1; id <= layout::kItemIdMax; ++id) {
+        const uint64_t rec = record_of(c, layout::kItemTable, id);
+        if (!rec || !guest::ok(rec + layout::kItemUseKind, 1)) continue;
+        if (guest::rd<uint8_t>(rec + layout::kItemUseKind) != layout::kItemUseEmote) continue;
+        const uint8_t e = guest::rd<uint8_t>(rec + layout::kItemUseArg);
+        if (e >= 1 && e <= layout::kEmoteIdMax) real[e] = 1, ++items;
+    }
+    if (!items) {
+        NXLOG_W(kTag, "unlock emotes: refused, no emote item in the item table (table not readable)");
+        return false;
+    }
+    uint32_t kinds = 0, learned = 0, failed = 0;
+    for (uint32_t e = 1; e <= layout::kEmoteIdMax; ++e) {
+        if (!real[e]) continue;
+        ++kinds;
+        if (guest::rd<uint8_t>(hist + e) & 1) continue;
+        guest::call(c, g_base + layout::kEmoteLearn, me, e, 0, 1, 0);
+        if (guest::rd<uint8_t>(hist + e) & 1) ++learned;
+        else ++failed;
+    }
+    NXLOG_I(kTag, "unlock emotes: %u emote items, %u emotes, %u newly learned, %u not taken by the learner", items, kinds, learned, failed);
+    if (!learned) return false;
+    notices::post("cheats", "All emotes learned");
+    return true;
+#endif
+}
+
+// Unlock photo frames and filters: bit 0 of every frame 1..63 and filter 1..15 the game's style list walks.
+bool unlock_photo_styles(::Ctx* c, bool on) {
+#if PKP_GAME_BUILD != 300
+    (void)c;
+    (void)on;
+    NXLOG_I(kTag, "unlock photo styles: only on game 3.0.0, nothing changed");
+    return false;
+#else
+    const uint64_t save = save_if_allowed(c, "unlock photo styles", testing(on));
+    if (!save) return false;
+    const uint64_t frames = save + layout::kSavePhotoFrames, filters = save + layout::kSavePhotoFilters;
+    if (!guest::ok(frames, layout::kPhotoFrameCount) || !guest::ok(filters, layout::kPhotoFilterCount)) return false;
+    uint32_t nf = 0, nl = 0;
+    for (uint32_t i = 1; i < layout::kPhotoFrameCount; ++i) nf += set_bits(frames + i, 1);
+    for (uint32_t i = 1; i < layout::kPhotoFilterCount; ++i) nl += set_bits(filters + i, 1);
+    NXLOG_I(kTag, "unlock photo styles: %u frames and %u filters unlocked", nf, nl);
+    if (!nf && !nl) return false;
+    notices::post("cheats", "Photo frames and filters unlocked");
+    return true;
+#endif
+}
+
+// Complete Pokedex, habitats and cooking: every real dex number gets seen + registered (bits 0 and 1, as the save editor sets them),
+// every real habitat found + registered (bits 0 and 1), every real dish cooked (bit 0). Written directly, as complete_items does;
+// the game's per-entry calls (notices, play reports) are not made. Refuses on Cloud Island.
+bool complete_catalogue(::Ctx* c, bool on) {
+#if PKP_GAME_BUILD != 300
+    (void)c;
+    (void)on;
+    NXLOG_I(kTag, "complete catalogue: only on game 3.0.0, nothing changed");
+    return false;
+#else
+    const uint64_t save = save_if_allowed(c, "complete catalogue", testing(on));
+    if (!save) return false;
+    if (guest::call(c, g_base + layout::kCloudIsland, 0) & 1) {
+        notices::post("cheats", "not on Cloud Island");
+        NXLOG_I(kTag, "complete catalogue: refused on Cloud Island");
+        return false;
+    }
+    const uint64_t dex = save + layout::kSaveDex, hab = save + layout::kHabitatHistory, cook = save + layout::kSaveCooking;
+    if (!guest::ok(dex, layout::kDexMax + 1) || !guest::ok(hab, (layout::kHabitatMax + 1) * layout::kHabitatHistorySize) ||
+        !guest::ok(cook, layout::kCookingMax + 1))
+        return false;
+    uint32_t dex_real = 0, dex_set = 0, hab_real = 0, hab_set = 0, cook_real = 0, cook_set = 0;
+    static uint8_t seen[layout::kDexMax + 1];
+    std::memset(seen, 0, sizeof seen);
+    for (uint32_t id = 1; id <= layout::kCreatureMax; ++id) {
+        const uint64_t rec = record_of(c, layout::kDexTable, id);
+        if (!rec || !guest::ok(rec + layout::kDexNumber, 2)) continue;
+        const uint16_t n = guest::rd<uint16_t>(rec + layout::kDexNumber);
+        if (n < 1 || n > layout::kDexMax || seen[n]) continue;
+        seen[n] = 1;
+        ++dex_real;
+        dex_set += set_bits(dex + n, 3);
+    }
+    for (uint32_t id = 1; id <= layout::kHabitatMax; ++id) {
+        if (!record_of(c, layout::kHabitatTable, id)) continue;
+        ++hab_real;
+        hab_set += set_bits(hab + id * layout::kHabitatHistorySize, 3);
+    }
+    for (uint32_t id = 1; id <= layout::kCookingMax; ++id) {
+        const uint64_t rec = record_of(c, layout::kCookingTable, id);
+        if (!rec || !guest::ok(rec, 2)) continue;
+        const uint16_t item = guest::rd<uint16_t>(rec);
+        if (item < 1 || item > layout::kItemIdMax) continue;
+        ++cook_real;
+        cook_set += set_bits(cook + id, 1);
+    }
+    NXLOG_I(kTag, "complete catalogue: Pokedex %u of %u real changed, habitats %u of %u, cooking %u of %u", dex_set, dex_real, hab_set,
+            hab_real, cook_set, cook_real);
+    if (!dex_real && !hab_real && !cook_real) {
+        NXLOG_W(kTag, "complete catalogue: no table readable, nothing changed");
+        return false;
+    }
+    if (!dex_set && !hab_set && !cook_set) return false;
+    notices::post("cheats", "Pokedex, habitats and cooking complete");
+    return true;
+#endif
+}
+
 // Max friendship. only the
 // creatures loaded nearby, through the game's own setter kFriendSet, so its level-up steps (the thanks meter, the threshold flag, the
 // telemetry) happen as the game does them. Each live resident slot (kind-2 actor id 0x2000 | slot) gives its component through the
