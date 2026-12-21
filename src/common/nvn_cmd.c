@@ -1,553 +1,233 @@
-#include "o2n/nvn_cmd.h"
-
-#include "o2n/util.h"
-
-#define ADDR_MASK O2N_NVN_CTL_ADDR_MASK
-#define LEN_MASK O2N_NVN_CTL_LEN_MASK
-
-static uint64_t piece_entry(const uint8_t *addr, uint64_t len)
-{
-    return O2N_NVN_CTL_PIECE << 62 | (len >> 3) << 44 | ((uint64_t)(uintptr_t)addr >> 3);
-}
-
-static uint64_t link_entry(const uint8_t *addr)
-{
-    return O2N_NVN_CTL_LINK << 62 | ((uint64_t)(uintptr_t)addr >> 3);
-}
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/nvn_cmd.h>
+#include <o2n/util.h>
 
 O2nNvnCbStats g_o2n_nvn_cb_stats;
-uint64_t (*g_o2n_nvn_cb_clock)(void);
-bool g_o2n_nvn_cmd_remember;
+bool g_o2n_nvn_cmd_remember, g_o2n_nvn_cmd_spill, g_o2n_nvn_cmd_spill_alt;
 uint32_t g_o2n_nvn_cmd_min = O2N_NVN_CMD_MIN_DEFAULT;
-bool g_o2n_nvn_cmd_spill;
-bool g_o2n_nvn_cmd_spill_alt;
 void *(*g_o2n_nvn_spill_alloc)(void);
-void (*g_o2n_nvn_spill_free)(void *p);
-bool (*g_o2n_nvn_spill_owns)(const void *p);
+void (*g_o2n_nvn_spill_free)(void *);
+bool (*g_o2n_nvn_spill_owns)(const void *);
+uint64_t (*g_o2n_nvn_cb_clock)(void);
 
-/* Whether b is a spill block c took (the list's pointers live in the game's
-   memory). */
-static bool spill_of(const O2nNvnCmd *c, const O2nNvnSpill *b)
+static void count(uint64_t *p,uint64_t n) { __atomic_fetch_add(p,n,__ATOMIC_RELAXED); }
+static uint64_t address(const void *p) { return ((uintptr_t)p>>3)&O2N_NVN_CTL_ADDR_MASK; }
+static uint64_t piece(const void *p,size_t n) { return (O2N_NVN_CTL_PIECE<<62)|((uint64_t)(n/8)<<44)|address(p); }
+static void *decode(uint64_t word) { return (void *)(uintptr_t)((word&O2N_NVN_CTL_ADDR_MASK)<<3); }
+size_t o2n_nvn_cmd_command_free(const O2nNvnCmd *c) { return c->cur ? c->end-c->cur : 0; }
+size_t o2n_nvn_cmd_control_free(const O2nNvnCmd *c) { return c->ctl ? c->ctl_end-c->ctl : 0; }
+
+static void release_spills(O2nNvnCmd *c)
 {
-    bool (*owns)(const void *) = g_o2n_nvn_spill_owns;
-    return b && !((uintptr_t)b & 15u) && (!owns || owns(b)) && b->owner == c;
+    O2nNvnSpill *block=c->spill;
+    for(unsigned i=0;block && i<O2N_NVN_SPILL_MAX;++i) {
+        if((g_o2n_nvn_spill_owns && !g_o2n_nvn_spill_owns(block)) || block->owner!=c) break;
+        O2nNvnSpill *next=block->next;
+        if(g_o2n_nvn_spill_free) g_o2n_nvn_spill_free(block);
+        block=next;
+    }
+    c->spill=NULL;
+    c->spill_used=0;
 }
-
-/* Leaves the spill block the command memory is in, if it is in one: its
-   record bytes go to the counts. */
-static void spill_leave(O2nNvnCmd *c)
+void o2n_nvn_cmd_init(O2nNvnCmd *c,void *dev)
 {
-    if (c->spill_cmd) {
-        c->spill_cmd = 0;
-        if (c->cur && c->end) {
-            uint64_t n = (uint64_t)(c->cur - (c->end - O2N_NVN_SPILL_DATA));
-            __atomic_fetch_add(&g_o2n_nvn_cb_stats.spill_bytes, n, __ATOMIC_RELAXED);
-        }
-    }
+    bool done=c->magic==O2N_NVN_CMD_DONE;
+    bool had=done || c->magic==O2N_NVN_CMD_MAGIC;
+    uint32_t last=had ? c->round+c->cmd_used : 0;
+    if(had) release_spills(c);
+    uint64_t reserved=c->game10;
+    *c=(O2nNvnCmd){.magic=O2N_NVN_CMD_MAGIC,.game10=reserved,.dev=dev,.spill_ok=done,.last_round=last};
 }
-
-/* The data of a new spill block for c, or NULL (the game's callback then). */
-static uint8_t *spill_take(O2nNvnCmd *c)
-{
-    if (!c->spill_ok || !__atomic_load_n(&g_o2n_nvn_cmd_spill, __ATOMIC_RELAXED)) {
-        return NULL;
-    }
-    void *(*alloc)(void) = g_o2n_nvn_spill_alloc;
-    O2nNvnSpill *b =
-        alloc && c->spill_used < O2N_NVN_SPILL_MAX ? (O2nNvnSpill *)alloc() : NULL;
-    if (!b) {
-        __atomic_fetch_add(&g_o2n_nvn_cb_stats.spill_fails, 1, __ATOMIC_RELAXED);
-        return NULL;
-    }
-    b->next = (O2nNvnSpill *)c->spill;
-    b->owner = c;
-    c->spill = b;
-    c->spill_used++;
-    __atomic_fetch_add(&g_o2n_nvn_cb_stats.spills, 1, __ATOMIC_RELAXED);
-    return (uint8_t *)(b + 1);
-}
-
-/* Command memory ran out for a record of n bytes: on in a spill block. */
-static bool spill_command(O2nNvnCmd *c, size_t n)
-{
-    if (n > O2N_NVN_SPILL_DATA) {
-        return false;
-    }
-    uint8_t *d = spill_take(c);
-    if (!d) {
-        return false;
-    }
-    spill_leave(c);
-    c->cur = d;
-    c->end = d + O2N_NVN_SPILL_DATA;
-    c->spill_cmd = 1;
-    return true;
-}
-
-/* Control memory ran out: on in a spill block, a list already begun linked
-   there (as o2n_nvn_cmd_add_control does). */
-static bool spill_control(O2nNvnCmd *c)
-{
-    uint8_t *d = spill_take(c);
-    if (!d) {
-        return false;
-    }
-    if (c->recording && c->handle && c->ctl && (size_t)(c->ctl_end - c->ctl) >= 8) {
-        *(uint64_t *)c->ctl = link_entry(d);
-        c->ctl += 8;
-    }
-    c->ctl = d;
-    c->ctl_end = d + O2N_NVN_SPILL_DATA;
-    c->spill_ctl = 1;
-    return true;
-}
-
-/* Gives back c's spill blocks; the current memory leaves them first. */
-static void spill_give_back(O2nNvnCmd *c)
-{
-    spill_leave(c);
-    if (!c->spill) {
-        return;
-    }
-    if (c->spill_ctl) {
-        c->ctl = c->ctl_end = NULL;
-        c->spill_ctl = 0;
-    }
-    /* A write position in a block given back is dropped. */
-    O2nNvnSpill *b = (O2nNvnSpill *)c->spill;
-    void (*give)(void *) = g_o2n_nvn_spill_free;
-    for (uint32_t i = 0; give && i <= O2N_NVN_SPILL_MAX && spill_of(c, b); i++) {
-        O2nNvnSpill *next = b->next;
-        uint8_t *d = (uint8_t *)(b + 1);
-        if (c->cur >= d && c->cur <= d + O2N_NVN_SPILL_DATA) {
-            c->cur = c->end = c->piece = NULL;
-        }
-        b->owner = NULL;
-        give(b);
-        b = next;
-    }
-    c->spill = NULL;
-    c->spill_used = 0;
-}
-
-void o2n_nvn_cmd_init(O2nNvnCmd *c, void *dev)
-{
-    uint64_t game10 = c->game10;
-    uint32_t magic = c->magic;
-    /* Set up before: what the last round wrote stays for the next round's
-       first ask (g_o2n_nvn_cmd_remember). */
-    bool before = magic == O2N_NVN_CMD_MAGIC || magic == O2N_NVN_CMD_DONE;
-    uint64_t last = before ? (uint64_t)c->round + c->cmd_used : 0;
-    /* Initialize without Finalize: the spill blocks stay (the recordings in
-       them may still be used) until Finalize, and this round takes none. */
-    void *keep = NULL;
-    uint16_t kept = 0;
-    if (magic == O2N_NVN_CMD_MAGIC) {
-        spill_leave(c);
-        keep = c->spill;
-        kept = c->spill_used;
-    }
-    uint8_t *p = (uint8_t *)c;
-    for (size_t i = 0; i < sizeof(*c); i++) {
-        p[i] = 0;
-    }
-    c->game10 = game10;
-    c->last_round = last < O2N_NVN_REMEMBER_MAX ? (uint32_t)last : O2N_NVN_REMEMBER_MAX;
-    c->spill = keep;
-    c->spill_used = kept;
-    c->spill_ok = magic == O2N_NVN_CMD_DONE;
-    c->magic = O2N_NVN_CMD_MAGIC;
-    c->dev = dev;
-}
-
 void o2n_nvn_cmd_fini(O2nNvnCmd *c)
 {
-    if (c->magic != O2N_NVN_CMD_MAGIC) {
-        return;
-    }
-    spill_give_back(c);
-    c->recording = 0;
-    c->magic = O2N_NVN_CMD_DONE;
+    release_spills(c);
+    c->recording=0;
+    c->magic=O2N_NVN_CMD_DONE;
 }
+void o2n_nvn_cmd_set_callback(O2nNvnCmd *c,O2nNvnMemCb cb) { c->cb=cb; }
+void o2n_nvn_cmd_set_callback_data(O2nNvnCmd *c,void *data) { c->cb_data=data; }
 
-void o2n_nvn_cmd_set_callback(O2nNvnCmd *c, O2nNvnMemCb cb)
+static void raw_control(O2nNvnCmd *c,uint64_t word)
 {
-    c->cb = cb;
+    if(!c->handle) c->handle=(uint64_t *)c->ctl;
+    *(uint64_t *)c->ctl=word;
+    c->ctl+=8;
+    if(!c->spill_ctl) c->ctl_used+=8;
 }
-
-void o2n_nvn_cmd_set_callback_data(O2nNvnCmd *c, void *data)
+void o2n_nvn_cmd_add_control(O2nNvnCmd *c,void *mem,size_t size)
 {
-    c->cb_data = data;
+    if(!mem || ((uintptr_t)mem&7) || size<8) return;
+    if(c->recording && c->handle && o2n_nvn_cmd_control_free(c)>=8)
+        raw_control(c,(O2N_NVN_CTL_LINK<<62)|address(mem));
+    c->ctl=mem;
+    c->ctl_end=c->ctl+(size&~(size_t)7);
+    c->ctl_size=size;
+    c->ctl_used=0;
+    c->spill_ctl=0;
 }
-
-static bool ctl_room(const O2nNvnCmd *c, size_t n)
+static bool request(O2nNvnCmd *c,int event,size_t minimum)
 {
-    return c->ctl && (size_t)(c->ctl_end - c->ctl) >= n;
-}
-
-/* The least the Switch 2 driver asks the game's memory callback for (read in
-   its code, in Donkey Kong Bananza's SDK): the bytes it needs but at least 512
-   of command memory, and 256 of control memory. Games size their blocks from
-   it. Mario Tennis gives the larger of twice its last block and the size
-   asked, its draw jobs start again from 256 bytes at each new recording, and
-   it takes a game-wide lock for each block and again to free it. Asking for
-   the record's own size (and 16 bytes of control memory) gave each recording
-   one block more than on a Switch 2. The command memory least is
-   g_o2n_nvn_cmd_min (game.ini nvn_command_min, 512 by default). */
-#define CB_MIN_CONTROL 256u
-
-static void call_cb(O2nNvnCmd *c, int event, size_t min)
-{
-    if (!c->cb) {
-        return;
-    }
-    size_t least = event == O2N_NVN_OUT_OF_COMMAND_MEMORY ? g_o2n_nvn_cmd_min : CB_MIN_CONTROL;
-    if (min < least) {
-        min = least;
-    }
-    /* The round's first command memory ask (o2n/nvn_cmd.h). */
-    if (event == O2N_NVN_OUT_OF_COMMAND_MEMORY && c->last_round) {
-        if (g_o2n_nvn_cmd_remember && min < c->last_round) {
-            min = c->last_round;
-            __atomic_fetch_add(&g_o2n_nvn_cb_stats.raised, 1, __ATOMIC_RELAXED);
-            __atomic_fetch_add(&g_o2n_nvn_cb_stats.raised_bytes, min, __ATOMIC_RELAXED);
+    if(c->cb_depth) return false;
+    if(g_o2n_nvn_cmd_spill && c->spill_ok && minimum<=O2N_NVN_SPILL_DATA &&
+       c->spill_used<O2N_NVN_SPILL_MAX && g_o2n_nvn_spill_alloc) {
+        O2nNvnSpill *b=g_o2n_nvn_spill_alloc();
+        if(b) {
+            b->owner=c;b->next=c->spill;c->spill=b;++c->spill_used;
+            count(&g_o2n_nvn_cb_stats.spills,1);
+            if(event==O2N_NVN_OUT_OF_CONTROL_MEMORY) {
+                o2n_nvn_cmd_add_control(c,b+1,O2N_NVN_SPILL_DATA);
+                c->spill_ctl=1;
+            } else {
+                o2n_nvn_cmd_add_command(c,b+1,O2N_NVN_SPILL_DATA);
+                c->spill_cmd=1;
+            }
+            return true;
         }
-        c->last_round = 0;
+        count(&g_o2n_nvn_cb_stats.spill_fails,1);
     }
-    __atomic_fetch_add(&g_o2n_nvn_cb_stats.calls[event & 1], 1, __ATOMIC_RELAXED);
-    uint64_t (*clock)(void) = g_o2n_nvn_cb_clock;
-    uint64_t t0 = clock ? clock() : 0;
-    c->cb_depth++;
-    c->cb((void *)c, event, min, c->cb_data);
-    c->cb_depth--;
-    if (clock) {
-        uint64_t d = clock() - t0;
-        __atomic_fetch_add(&g_o2n_nvn_cb_stats.ticks, d, __ATOMIC_RELAXED);
-        uint64_t m = __atomic_load_n(&g_o2n_nvn_cb_stats.ticks_max, __ATOMIC_RELAXED);
-        while (d > m && !__atomic_compare_exchange_n(&g_o2n_nvn_cb_stats.ticks_max, &m, d, true,
-                                                     __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-        }
+    if(!c->cb) return false;
+    if(event==O2N_NVN_OUT_OF_COMMAND_MEMORY && g_o2n_nvn_cmd_remember && c->last_round) {
+        size_t ask=c->last_round>O2N_NVN_REMEMBER_MAX?O2N_NVN_REMEMBER_MAX:c->last_round;
+        if(ask>minimum){minimum=ask;count(&g_o2n_nvn_cb_stats.raised,1);count(&g_o2n_nvn_cb_stats.raised_bytes,ask);}
+        c->last_round=0;
     }
-}
-
-/* Writes one entry and keeps 8 bytes after it for the link or end that
-   follows. Asks the game for control memory when there is no room. */
-static bool ctl_put(O2nNvnCmd *c, uint64_t e)
-{
-    if (!ctl_room(c, 16)) {
-        if (!spill_control(c)) {
-            call_cb(c, O2N_NVN_OUT_OF_CONTROL_MEMORY, 16);
-        }
-        if (!ctl_room(c, 16)) {
-            return false;
-        }
-    }
-    if (!c->handle) {
-        c->handle = (uint64_t *)c->ctl;
-    }
-    *(uint64_t *)c->ctl = e;
-    c->ctl += 8;
-    if (!c->spill_ctl) {
-        c->ctl_used += 8;
+    uint64_t before=g_o2n_nvn_cb_clock?g_o2n_nvn_cb_clock():0;
+    ++c->cb_depth; c->cb(c,event,minimum,c->cb_data); --c->cb_depth;
+    count(&g_o2n_nvn_cb_stats.calls[event],1);
+    if(g_o2n_nvn_cb_clock) {
+        uint64_t elapsed=g_o2n_nvn_cb_clock()-before;
+        count(&g_o2n_nvn_cb_stats.ticks,elapsed);
+        uint64_t max=__atomic_load_n(&g_o2n_nvn_cb_stats.ticks_max,__ATOMIC_RELAXED);
+        while(elapsed>max && !__atomic_compare_exchange_n(&g_o2n_nvn_cb_stats.ticks_max,&max,elapsed,true,__ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
     }
     return true;
 }
-
-static void close_piece(O2nNvnCmd *c, bool defer)
+static bool control(O2nNvnCmd *c,uint64_t word)
 {
-    if (!c->piece) {
-        return;
-    }
-    uint64_t len = (uint64_t)(c->cur - c->piece);
-    uint64_t e = piece_entry(c->piece, len);
-    c->piece = NULL;
-    if (len == 0) {
-        return;
-    }
-    if (defer) {
-        c->pending = e;
-    } else if (!ctl_put(c, e)) {
-        c->drops++;
-    }
+    size_t need=word?16:8;
+    if(o2n_nvn_cmd_control_free(c)<need) request(c,O2N_NVN_OUT_OF_CONTROL_MEMORY,256);
+    if(o2n_nvn_cmd_control_free(c)<need) return false;
+    raw_control(c,word);
+    return true;
 }
-
-static void flush_pending(O2nNvnCmd *c)
+static bool close_piece(O2nNvnCmd *c)
 {
-    if (c->pending) {
-        uint64_t e = c->pending;
-        c->pending = 0;
-        if (!ctl_put(c, e)) {
-            c->drops++;
-        }
+    if(c->piece) {
+        if(c->cur!=c->piece) c->pending=piece(c->piece,c->cur-c->piece);
+        c->piece=NULL;
     }
+    if(!c->pending) return true;
+    if(!control(c,c->pending)) return false;
+    c->pending=0;
+    return true;
 }
-
-void o2n_nvn_cmd_add_command(O2nNvnCmd *c, void *mem, size_t size)
+void o2n_nvn_cmd_split(O2nNvnCmd *c) { if(c->recording && !close_piece(c)) ++c->drops; }
+void o2n_nvn_cmd_add_command(O2nNvnCmd *c,void *mem,size_t size)
 {
-    /* Inside a game call: the control entry of the piece this ends is
-       written at the next record, not here, so that the game's
-       control-memory callback never runs inside this call. */
-    if (c->recording) {
-        close_piece(c, true);
-    }
-    if (c->cmd_used) {
-        __atomic_fetch_add(&g_o2n_nvn_cb_stats.bytes, c->cmd_used, __ATOMIC_RELAXED);
-        uint64_t r = (uint64_t)c->round + c->cmd_used;
-        c->round = r < UINT32_MAX ? (uint32_t)r : UINT32_MAX;
-    }
-    spill_leave(c);
-    uint8_t *m = (uint8_t *)mem;
-    uintptr_t a = ((uintptr_t)m + 7) & ~(uintptr_t)7;
-    size_t skip = (size_t)(a - (uintptr_t)m);
-    c->cur = (uint8_t *)a;
-    c->end = (uint8_t *)a + (size > skip ? (size - skip) & ~(size_t)7 : 0);
-    c->cmd_size = size < UINT32_MAX ? (uint32_t)size : UINT32_MAX;
-    c->cmd_used = 0;
+    if(!mem || ((uintptr_t)mem&7)) return;
+    if(c->recording && !close_piece(c)) {++c->drops;return;}
+    if(c->spill_cmd) count(&g_o2n_nvn_cb_stats.spill_bytes,c->cur?c->cmd_size-o2n_nvn_cmd_command_free(c):0);
+    else {c->round+=c->cmd_used;count(&g_o2n_nvn_cb_stats.bytes,c->cmd_used);}
+    c->cur=mem;c->end=c->cur+(size&~(size_t)7);c->cmd_size=size&~(size_t)7;
+    c->cmd_used=0;c->spill_cmd=0;
 }
-
-void o2n_nvn_cmd_add_control(O2nNvnCmd *c, void *mem, size_t size)
-{
-    uint8_t *m = (uint8_t *)mem;
-    uintptr_t a = ((uintptr_t)m + 7) & ~(uintptr_t)7;
-    size_t skip = (size_t)(a - (uintptr_t)m);
-    size_t n = size > skip ? (size - skip) & ~(size_t)7 : 0;
-    /* A list already in the old block goes on in the new one. */
-    if (c->recording && c->handle && ctl_room(c, 8) && n >= 8) {
-        *(uint64_t *)c->ctl = link_entry((uint8_t *)a);
-        c->ctl += 8;
-    }
-    c->ctl = (uint8_t *)a;
-    c->ctl_end = (uint8_t *)a + n;
-    c->ctl_size = size < UINT32_MAX ? (uint32_t)size : UINT32_MAX;
-    c->ctl_used = 0;
-    c->spill_ctl = 0;
-}
-
 void o2n_nvn_cmd_begin(O2nNvnCmd *c)
 {
-    c->recording = 1;
-    c->handle = NULL;
-    c->piece = NULL;
-    c->pending = 0;
+    c->recording=1;c->piece=NULL;c->pending=0;c->handle=NULL;
 }
-
 uint64_t o2n_nvn_cmd_end(O2nNvnCmd *c)
 {
-    if (!c->recording) {
-        return 0;
-    }
-    flush_pending(c);
-    close_piece(c, false);
-    c->recording = 0;
-    __atomic_fetch_add(&g_o2n_nvn_cb_stats.recordings, 1, __ATOMIC_RELAXED);
-    if (!ctl_room(c, 8)) {
-        if (!spill_control(c)) {
-            call_cb(c, O2N_NVN_OUT_OF_CONTROL_MEMORY, 8);
-        }
-        if (!ctl_room(c, 8)) {
-            c->handle = NULL;
-            return 0;
-        }
-    }
-    if (!c->handle) {
-        c->handle = (uint64_t *)c->ctl;
-    }
-    *(uint64_t *)c->ctl = 0;
-    c->ctl += 8;
-    if (!c->spill_ctl) {
-        c->ctl_used += 8;
-    }
-    uint64_t h = (uint64_t)(uintptr_t)c->handle;
-    c->handle = NULL;
-    return h;
+    if(!c->recording) return 0;
+    bool ok=close_piece(c) && control(c,0);
+    c->recording=0;
+    if(!ok){++c->drops;return 0;}
+    count(&g_o2n_nvn_cb_stats.recordings,1);
+    return (uintptr_t)c->handle;
 }
-
-void *o2n_nvn_cmd_put(O2nNvnCmd *c, uint32_t op, uint32_t payload)
+void *o2n_nvn_cmd_put(O2nNvnCmd *c,uint32_t op,uint32_t payload)
 {
-    if (!c->recording) {
-        c->drops++;
-        return NULL;
+    if(!c->recording || payload>O2N_NVN_REC_MAX-8) goto fail;
+    size_t bytes=(payload+15u)&~7u;
+    if(c->pending && !close_piece(c)) goto fail;
+    if(c->piece && (size_t)(c->cur-c->piece)+bytes>O2N_NVN_PIECE_MAX && !close_piece(c)) goto fail;
+    if(o2n_nvn_cmd_command_free(c)<bytes) {
+        if(!close_piece(c)) goto fail;
+        request(c,O2N_NVN_OUT_OF_COMMAND_MEMORY,bytes>g_o2n_nvn_cmd_min?bytes:g_o2n_nvn_cmd_min);
+        if(o2n_nvn_cmd_command_free(c)<bytes) goto fail;
     }
-    size_t n = ((size_t)payload + 8 + 7) & ~(size_t)7;
-    if (n > O2N_NVN_REC_MAX) {
-        c->drops++;
-        return NULL;
-    }
-    flush_pending(c);
-    if ((size_t)(c->end - c->cur) < n || !c->cur) {
-        close_piece(c, false);
-        if (!spill_command(c, n)) {
-            call_cb(c, O2N_NVN_OUT_OF_COMMAND_MEMORY, n);
-            flush_pending(c);
-        }
-        if (!c->cur || (size_t)(c->end - c->cur) < n) {
-            c->drops++;
-            return NULL;
-        }
-    }
-    if (c->piece && (uint64_t)(c->cur - c->piece) + n > O2N_NVN_PIECE_MAX) {
-        close_piece(c, false);
-    }
-    if (!c->piece) {
-        c->piece = c->cur;
-    }
-    uint32_t *h = (uint32_t *)c->cur;
-    h[0] = op;
-    h[1] = (uint32_t)n;
-    c->cur += n;
-    if (!c->spill_cmd) {
-        c->cmd_used += n;
-    }
-    return h + 2;
+    if(!c->piece)c->piece=c->cur;
+    uint32_t *header=(uint32_t *)c->cur;
+    header[0]=op;header[1]=bytes;
+    c->cur+=bytes;
+    if(!c->spill_cmd)c->cmd_used+=bytes;
+    return header+2;
+fail:
+    ++c->drops;return NULL;
 }
-
-/* A handle that could not be called or copied is counted for the frame
-   pacing report (O2nNvnCbStats call_fails, call_zero). */
-static bool call_counted(bool ok, uint64_t handle)
+void o2n_nvn_cmd_walk(uint64_t handle,O2nNvnRecFn fn,void *ctx,O2nNvnWalk *out)
 {
-    if (!ok) {
-        __atomic_add_fetch(&g_o2n_nvn_cb_stats.call_fails, 1, __ATOMIC_RELAXED);
-        if (!handle) {
-            __atomic_add_fetch(&g_o2n_nvn_cb_stats.call_zero, 1, __ATOMIC_RELAXED);
-        }
-    }
-    return ok;
+    o2n_nvn_cmd_walk_inline(handle,fn,ctx,out);
 }
-
-static bool call_one(O2nNvnCmd *c, uint64_t handle)
+int32_t o2n_nvn_cmd_pieces(uint64_t handle,uint32_t max)
 {
-    if (!c->recording || !handle || (handle & 7)) {
-        return false;
+    const uint64_t *p=(const uint64_t *)(uintptr_t)handle;
+    int32_t n=0;
+    while(p) {
+        if((uintptr_t)p&7)return -1;
+        if(!max--)return -2;
+        uint64_t word=*p++;
+        if(!word)return n;
+        if(word>>62==O2N_NVN_CTL_LINK)p=decode(word);
+        else if(word>>62==O2N_NVN_CTL_PIECE)++n;
+        else return -1;
     }
-    flush_pending(c);
-    close_piece(c, false);
-    const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
-    for (uint32_t steps = 0; e && ((uintptr_t)e & 7) == 0; steps++) {
-        if (steps > O2N_NVN_WALK_MAX_ENTRIES) {
-            return false;
-        }
-        uint64_t v = *e;
-        if (v == 0) {
-            return true;
-        }
-        uint64_t kind = v >> 62;
-        if (kind == O2N_NVN_CTL_LINK) {
-            e = (const uint64_t *)(uintptr_t)((v & ADDR_MASK) << 3);
-            continue;
-        }
-        if (kind != O2N_NVN_CTL_PIECE) {
-            return false;
-        }
-        if (!ctl_put(c, v)) {
-            c->drops++;
-            return false;
-        }
-        e++;
+    return n;
+}
+void o2n_nvn_cmd_flatten(uint64_t handle,uint64_t *out,int32_t n)
+{
+    const uint64_t *p=(const uint64_t *)(uintptr_t)handle;
+    for(unsigned i=0;p && n>0 && i<O2N_NVN_WALK_MAX_ENTRIES;++i) {
+        uint64_t word=*p++;
+        if(word>>62==O2N_NVN_CTL_LINK)p=decode(word);
+        else if(word>>62==O2N_NVN_CTL_PIECE){*out++=word;--n;}
+        else break;
     }
+    *out=0;
+}
+static bool call_failed(O2nNvnCmd *c,uint64_t h)
+{
+    ++c->drops;count(&g_o2n_nvn_cb_stats.call_fails,1);
+    if(!h)count(&g_o2n_nvn_cb_stats.call_zero,1);
     return false;
 }
-
-void o2n_nvn_cmd_split(O2nNvnCmd *c)
+bool o2n_nvn_cmd_call(O2nNvnCmd *c,uint64_t handle)
 {
-    if (c->recording) {
-        flush_pending(c);
-        close_piece(c, false);
+    if(!c->recording || !handle || o2n_nvn_cmd_pieces(handle,O2N_NVN_WALK_MAX_ENTRIES)<0 || !close_piece(c)) return call_failed(c,handle);
+    const uint64_t *p=(const uint64_t *)(uintptr_t)handle;
+    while(p && *p) {
+        uint64_t word=*p++;
+        if(word>>62==O2N_NVN_CTL_LINK)p=decode(word);
+        else if(!control(c,word))return call_failed(c,handle);
     }
+    return true;
 }
-
-typedef struct {
-    O2nNvnCmd *c;
-    bool ok;
-    uint32_t head, prev;
-} CopyCtx;
-
-static void copy_rec(void *ctx, uint32_t op, const void *payload, uint32_t size)
+typedef struct { O2nNvnCmd *c; uint32_t head; bool ok,was_head; } Copy;
+static void copy_record(void *ctx,uint32_t op,const void *payload,uint32_t size)
 {
-    CopyCtx *k = ctx;
-    if (op == k->head && k->prev != op) {
-        o2n_nvn_cmd_split(k->c);
-    }
-    k->prev = op;
-    void *p = o2n_nvn_cmd_put(k->c, op, size);
-    if (!p) {
-        k->ok = false;
-        return;
-    }
-    o2n_memcpy(p, payload, size);
+    Copy *copy=ctx;
+    if(!copy->ok)return;
+    if(op==copy->head && !copy->was_head)o2n_nvn_cmd_split(copy->c);
+    copy->was_head=op==copy->head;
+    void *dst=o2n_nvn_cmd_put(copy->c,op,size);
+    if(dst)o2n_memcpy(dst,payload,size);
+    else copy->ok=false;
 }
-
-bool o2n_nvn_cmd_call(O2nNvnCmd *c, uint64_t handle)
+bool o2n_nvn_cmd_copy(O2nNvnCmd *c,uint64_t handle,uint32_t head_op)
 {
-    return call_counted(call_one(c, handle), handle);
-}
-
-bool o2n_nvn_cmd_copy(O2nNvnCmd *c, uint64_t handle, uint32_t head_op)
-{
-    bool ok = false;
-    if (c->recording && handle && !(handle & 7)) {
-        CopyCtx k = {c, true, head_op, ~head_op};
-        O2nNvnWalk w;
-        o2n_nvn_cmd_walk(handle, copy_rec, &k, &w);
-        ok = k.ok && !w.bad;
-    }
-    return call_counted(ok, handle);
-}
-
-size_t o2n_nvn_cmd_command_free(const O2nNvnCmd *c)
-{
-    return c->cur && c->end > c->cur ? (size_t)(c->end - c->cur) : 0;
-}
-
-size_t o2n_nvn_cmd_control_free(const O2nNvnCmd *c)
-{
-    return c->ctl && c->ctl_end > c->ctl ? (size_t)(c->ctl_end - c->ctl) : 0;
-}
-
-void o2n_nvn_cmd_walk(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *out)
-{
-    o2n_nvn_cmd_walk_inline(handle, fn, ctx, out);
-}
-
-int32_t o2n_nvn_cmd_pieces(uint64_t handle, uint32_t max)
-{
-    const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
-    int32_t n = 0;
-    if (!handle) {
-        return 0;
-    }
-    for (uint32_t steps = 0; e && !((uintptr_t)e & 7) && steps < max; steps++) {
-        uint64_t v = *e;
-        if (!v) {
-            return n;
-        }
-        if (v >> 62 == O2N_NVN_CTL_LINK) {
-            e = (const uint64_t *)(uintptr_t)((v & O2N_NVN_CTL_ADDR_MASK) << 3);
-            continue;
-        }
-        if (v >> 62 != O2N_NVN_CTL_PIECE) {
-            return -1;
-        }
-        n++;
-        e++;
-    }
-    return -2;
-}
-
-void o2n_nvn_cmd_flatten(uint64_t handle, uint64_t *out, int32_t n)
-{
-    const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
-    for (int32_t k = 0; k < n && e && !((uintptr_t)e & 7);) {
-        uint64_t v = *e;
-        if (v >> 62 == O2N_NVN_CTL_LINK) {
-            e = (const uint64_t *)(uintptr_t)((v & O2N_NVN_CTL_ADDR_MASK) << 3);
-            continue;
-        }
-        if (v >> 62 != O2N_NVN_CTL_PIECE) {
-            break;
-        }
-        *out++ = v;
-        e++;
-        k++;
-    }
-    *out = 0;
+    if(!c->recording || !handle)return call_failed(c,handle);
+    Copy copy={.c=c,.head=head_op,.ok=true};
+    O2nNvnWalk walk;
+    o2n_nvn_cmd_walk(handle,copy_record,&copy,&walk);
+    return copy.ok && !walk.bad ? true : call_failed(c,handle);
 }
