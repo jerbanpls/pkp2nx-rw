@@ -35,6 +35,10 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 
 
 <a id="whats-new-in-pkp131"></a>
+## 社群
+
+歡迎加入 NX2NX1 Discord：[discord.pkp2nx.com](https://discord.pkp2nx.com)。這是一個關於將 NX2（Switch 2）遊戲移植到 NX1（Switch 1）的學習與研究伺服器，主要面向像本專案這樣的 Ounce2NX 分支（fork）。歡迎提交錯誤回報、測試結果和分支展示。你需要自己合法取得的遊戲副本。伺服器內禁止發布遊戲檔案、金鑰、dump 以及盜版請求。
+
 ## PKP1.3.1 新內容
 
 PKP1.3.1 可以在 Switch 上安裝（PKP2NX 應用程式，**System → Updates**），也可以用桌面應用程式安裝，

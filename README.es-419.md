@@ -38,6 +38,10 @@ Pokopia a encontrar PKP2NX.
 
 
 <a id="whats-new-in-pkp131"></a>
+## Comunidad
+
+Únete al Discord de NX2NX1 en [discord.pkp2nx.com](https://discord.pkp2nx.com): un servidor de estudio e investigación sobre cómo portar juegos de NX2 (Switch 2) a NX1 (Switch 1), principalmente para forks de Ounce2NX como este. Los reportes de errores, los resultados de pruebas y las presentaciones de forks son bienvenidos. Necesitas tu propia copia del juego, obtenida legalmente. Allí no se permiten archivos del juego, claves, dumps ni pedidos de piratería.
+
 ## Novedades de PKP1.3.1
 
 PKP1.3.1 se instala en la Switch (app PKP2NX, **System → Updates**) o con la
