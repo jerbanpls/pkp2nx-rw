@@ -1,5 +1,12 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -14,7 +21,7 @@ momento, o PKP2NX é o único fork para Switch 1 em que funcionam, e a viagem no
 tempo no próprio menu Settings do jogo pode até levar-te a eventos passados.
 Tens de ter o jogo e fornecer o teu próprio dump; não inclui dados do jogo.
 
-**Versão mais recente: [PKP1.3](../../releases/latest)** ·
+**Versão mais recente: [PKP1.3.1](../../releases/latest)** ·
 **Site: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Reportar um erro](../../issues)**
 
@@ -35,6 +42,35 @@ Pokopia a encontrar o PKP2NX.
 | [Desempenho](https://pkp2nx.com/performance) | Todas as medições, com gráficos e as definições usadas |
 | [Testes](https://pkp2nx.com/testing) | Testes para repetir na tua consola e como os reportar |
 
+
+<a id="whats-new-in-pkp131"></a>
+## Comunidade
+
+Junta-te ao Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um servidor de estudo e investigação sobre a adaptação de jogos NX2 (Switch 2) para a NX1 (Switch 1), sobretudo para forks do Ounce2NX como este. Relatórios de erros, resultados de testes e apresentações de forks são bem-vindos. Precisas da tua própria cópia do jogo, obtida legalmente. Não são permitidos lá ficheiros do jogo, chaves, dumps nem pedidos de pirataria.
+
+### Ajuda o PKP2NX a crescer
+
+- **Entra no Discord** para ajuda com a instalação, avisos de novas versões e outros jogadores com quem falar.
+- **Dá uma estrela ao projeto** no GitHub (o botão ☆ Star no canto superior direito desta página).
+- **Conta a um amigo** que joga Pokopia na Switch 1: envia-lhe o link [pkp2nx.com](https://pkp2nx.com/).
+- **Mostra o que fizeste:** uma captura ou um vídeo da tua ilha a correr no PKP2NX, no Discord.
+- **Envia um resultado de teste ou um relato de erro** ([como](https://pkp2nx.com/testing)). Cada relato melhora a próxima versão.
+
+## Novidades do PKP1.3.1
+
+O PKP1.3.1 instala-se na Switch (app PKP2NX, **System → Updates**) ou com a
+app de computador, sem nada para gerar de novo. Ainda estás no PKP1.2.3 ou
+anterior? Faz primeiro, uma vez, os [passos do PKP1.3](#updating-to-pkp13) com
+a app de computador, para que o teu save possa crescer.
+
+- **O Link Play entre duas consolas Switch liga.** Antes, todos os registos
+  diziam "local wireless: installed ID mismatch" e as consolas não se
+  encontravam. Testado em duas consolas: uma visitou a ilha da outra.
+- **Building time skip** funciona agora em construções que demoram um dia ou
+  mais, como a Gray Hut ([#4](../../issues/4)). Testado numa construção curta;
+  se uma de um dia inteiro não terminar, envia o teu registo.
+
+Lista completa (em inglês): [CHANGELOG.md](CHANGELOG.md#pkp131).
 
 <a id="updating-to-pkp13"></a>
 ## Atualizar para o PKP1.3

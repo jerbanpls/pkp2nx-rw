@@ -1,5 +1,12 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -14,7 +21,7 @@ PKP2NX अकेला Switch 1 फ़ोर्क है जिसमें इ
 मेन्यू की टाइम ट्रैवल से आप पुराने इवेंट तक भी जा सकते हैं। आपके पास गेम होना
 चाहिए और अपना डंप ख़ुद देना होगा; इसमें गेम का कोई डेटा शामिल नहीं है।
 
-**नई रिलीज़: [PKP1.3](../../releases/latest)** ·
+**नई रिलीज़: [PKP1.3.1](../../releases/latest)** ·
 **वेबसाइट: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[बग रिपोर्ट करें](../../issues)**
 
@@ -35,6 +42,32 @@ PKP2NX अकेला Switch 1 फ़ोर्क है जिसमें इ
 | [परफ़ॉर्मेंस](https://pkp2nx.com/performance) | हर मापा गया रन, चार्ट और इस्तेमाल की गई सेटिंग्स के साथ |
 | [टेस्टिंग](https://pkp2nx.com/testing) | अपने कंसोल पर दोहराने वाले टेस्ट, और उन्हें रिपोर्ट करने का तरीक़ा |
 
+
+<a id="whats-new-in-pkp131"></a>
+## समुदाय
+
+NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.pkp2nx.com)। यह NX2 (Switch 2) गेम्स को NX1 (Switch 1) पर पोर्ट करने के अध्ययन और शोध के लिए एक सर्वर है, मुख्य रूप से इसी तरह के Ounce2NX फ़ोर्क्स के लिए। बग रिपोर्ट, टेस्ट के नतीजे और अपने फ़ोर्क की जानकारी साझा करने का स्वागत है। आपके पास गेम की अपनी, कानूनी तरीके से हासिल की हुई कॉपी होनी चाहिए। वहाँ गेम फ़ाइलें, कीज़, डंप और पायरेसी के अनुरोध वर्जित हैं।
+
+### PKP2NX को बढ़ने में मदद करें
+
+- **Discord से जुड़ें**: इंस्टॉल में मदद, नए वर्ज़न की घोषणाएँ और बात करने के लिए दूसरे खिलाड़ी।
+- **प्रोजेक्ट को स्टार दें**: GitHub पर इस पेज के ऊपर दाईं ओर ☆ Star बटन दबाएँ।
+- **किसी दोस्त को बताएँ** जो Switch 1 पर Pokopia खेलता है: उसे [pkp2nx.com](https://pkp2nx.com/) भेजें।
+- **अपना बनाया दिखाएँ**: PKP2NX पर चल रहे अपने द्वीप का स्क्रीनशॉट या क्लिप Discord में डालें।
+- **टेस्ट रिज़ल्ट या बग रिपोर्ट भेजें** ([कैसे](https://pkp2nx.com/testing))। हर रिपोर्ट अगले वर्ज़न को बेहतर बनाती है।
+
+## PKP1.3.1 में नया क्या है
+
+PKP1.3.1 Switch पर (PKP2NX ऐप, **System → Updates**) या डेस्कटॉप ऐप से इंस्टॉल होता है,
+कुछ भी फिर से बिल्ड करने की ज़रूरत नहीं। अभी भी PKP1.2.3 या उससे पुराने पर हैं? पहले
+डेस्कटॉप ऐप से एक बार [PKP1.3 के स्टेप](#updating-to-pkp13) करें, ताकि आपका सेव बढ़ सके।
+
+- **दो Switch कंसोल के बीच Link Play जुड़ता है।** पहले हर लॉग में
+  "local wireless: installed ID mismatch" लिखा आता था और कंसोल एक-दूसरे को नहीं ढूँढ पाते थे। दो कंसोल पर टेस्ट किया गया: एक ने दूसरे के आइलैंड पर विज़िट किया।
+- **Building time skip** अब उन बिल्डिंग पर भी काम करता है जिन्हें एक दिन या उससे ज़्यादा लगता है, जैसे Gray Hut
+  ([#4](../../issues/4))। एक छोटी बिल्डिंग पर टेस्ट किया गया; अगर पूरे दिन वाली बिल्डिंग पूरी न हो, तो अपना लॉग भेजें।
+
+पूरी सूची (अंग्रेज़ी में): [CHANGELOG.md](CHANGELOG.md#pkp131)।
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3 पर अपडेट करना

@@ -21,9 +21,9 @@ concurrency:
 jobs:
   check:
     # Nothing builds unless the public tree is clean (scripts/check-public-tree.sh):
-    # no game files, keys or local paths in the files, and no private-notes
-    # references, owner-quote lines or agent co-author lines in the messages of
-    # the commits since the previous release. The private word list
+    # no game files, keys or local paths in the files, and none of the wording
+    # rules (scripts/check-public-messages.sh) broken in the messages of the
+    # commits since the previous release. The private word list
     # (private/denylist.txt) is never committed, so it is not applied here: run
     # `make check-public` locally before pushing a tag.
     runs-on: ubuntu-22.04

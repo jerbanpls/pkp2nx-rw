@@ -137,7 +137,9 @@ check_patterns "title ID outside games/:" "$TMP/title" ${named[@]+"${named[@]}"}
 # The commits that are about to go public (everything after what GitHub already
 # has) are read too: a message is published with its commit and is as hard to
 # take back as a file. Older commits are not checked (history is not rewritten).
-# PUBLIC_BASE=<commit> overrides the starting point.
+# PUBLIC_BASE=<commit> overrides the starting point. In CI for a pull request the
+# PR_TITLE and PR_BODY variables are read with the same wording rules
+# (scripts/check-public-messages.sh), since GitHub can build a commit message from them.
 base="${PUBLIC_BASE:-}"
 if [ -z "$base" ] && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     while read -r rname rurl; do
@@ -162,11 +164,18 @@ else
     while IFS= read -r c; do
         MSG=$(git -C "$ROOT" log -1 --format=%B "$c")
         [ -s "$TMP/msgpat" ] && msgcheck "$c" "a private pattern" "$(paste -sd'|' "$TMP/msgpat")" ""
-        msgcheck "$c" "a reference to private notes (private/ or a handoff file)" '(^|[^A-Za-z])private/|HANDOFF|SKIPBUILD\.md' ""
-        msgcheck "$c" "the owner quoted or dated like a handoff line (write what changed, not who asked)" '^(Owner|Owner says|Owner asked|Owner decided)[,:]' "i"
-        msgcheck "$c" "an agent co-author or generated-with line" '^(Co-Authored-By|Generated with)' "i"
+        while IFS= read -r why; do
+            fail "commit ${c:0:9}: $why in its message"
+        done < <(printf '%s\n' "$MSG" | "$ROOT/scripts/check-public-messages.sh" || true)
     done < <(git -C "$ROOT" rev-list "$base..HEAD")
 fi
+for var in PR_TITLE PR_BODY; do
+    text="${!var:-}"
+    [ -n "$text" ] || continue
+    while IFS= read -r why; do
+        fail "pull request $([ "$var" = PR_TITLE ] && echo title || echo description): $why"
+    done < <(printf '%s\n' "$text" | "$ROOT/scripts/check-public-messages.sh" || true)
+done
 
 if [ "$violations" -ne 0 ]; then
     echo "public-tree: $violations violation(s); refusing to publish." >&2

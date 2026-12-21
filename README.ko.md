@@ -1,5 +1,12 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -14,7 +21,7 @@ Switch 1 포크는 PKP2NX뿐이며, 게임 자체의 Settings 메뉴에 있는 �
 지난 이벤트에 갈 수도 있습니다. 게임을 소유하고 직접 덤프를 준비해야 하며,
 게임 데이터는 포함되어 있지 않습니다.
 
-**최신 릴리스: [PKP1.3](../../releases/latest)** ·
+**최신 릴리스: [PKP1.3.1](../../releases/latest)** ·
 **웹사이트: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[버그 신고](../../issues)**
 
@@ -35,6 +42,32 @@ PKP2NX가 잘 작동한다면 **이 프로젝트에 스타를 눌러 주세요**
 | [성능](https://pkp2nx.com/performance) | 모든 측정 결과, 그래프와 사용한 설정 포함 |
 | [테스트](https://pkp2nx.com/testing) | 본체에서 반복할 수 있는 테스트와 신고 방법 |
 
+
+<a id="whats-new-in-pkp131"></a>
+## 커뮤니티
+
+NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.com). NX2(Switch 2) 게임을 NX1(Switch 1)으로 이식하는 방법을 공부하고 연구하는 서버이며, 주로 이 프로젝트와 같은 Ounce2NX 포크를 위한 곳입니다. 버그 보고, 테스트 결과, 포크 소개를 환영합니다. 합법적으로 구한 본인의 게임 사본이 필요합니다. 게임 파일, 키, 덤프, 불법 복제 요청은 허용되지 않습니다.
+
+### PKP2NX가 자라도록 도와주세요
+
+- **Discord에 참여하세요**: 설치 도움, 새 버전 공지, 다른 플레이어와의 대화를 얻을 수 있습니다.
+- **프로젝트에 별을 눌러 주세요**: GitHub에서 이 페이지 오른쪽 위의 ☆ Star 버튼을 누르면 됩니다.
+- **친구에게 알려 주세요**: Switch 1로 Pokopia를 하는 친구에게 [pkp2nx.com](https://pkp2nx.com/)을 보내 주세요.
+- **만든 것을 보여 주세요**: PKP2NX에서 돌아가는 섬의 스크린샷이나 영상을 Discord에 올려 주세요.
+- **테스트 결과나 버그 신고를 보내 주세요** ([방법](https://pkp2nx.com/testing)). 신고 하나하나가 다음 버전을 더 좋게 만듭니다.
+
+## PKP1.3.1의 새로운 점
+
+PKP1.3.1은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱 앱으로 설치되며,
+다시 빌드할 것이 없습니다. 아직 PKP1.2.3 이하를 쓰고 있다면, 세이브가 커질 수 있도록
+먼저 데스크톱 앱으로 [PKP1.3 단계](#updating-to-pkp13)를 한 번 진행하세요.
+
+- **두 Switch 본체 사이의 Link Play가 연결됩니다**. 이전에는 모든 로그에
+  "local wireless: installed ID mismatch"가 나오고 본체끼리 서로를 찾지 못했습니다. 두 대의 본체에서 테스트했습니다: 한 대가 다른 한 대의 섬을 방문했습니다.
+- **Building time skip**이 이제 Gray Hut처럼 하루 이상 걸리는 건물에도 작동합니다
+  ([#4](../../issues/4)). 짧은 건물로 테스트했습니다. 하루가 꼬박 걸리는 건물이 완성되지 않으면 로그를 보내 주세요.
+
+전체 목록(영어): [CHANGELOG.md](CHANGELOG.md#pkp131).
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3으로 업데이트

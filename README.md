@@ -1,5 +1,12 @@
 # PKP2NX (`pkp2nx-rw`)
 
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
+
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 PKP2NX runs **Pokémon Pokopia** natively on a Switch 1, from your own game
@@ -11,7 +18,7 @@ this time where they do, and time travel in the game's own Settings menu can
 even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
-**Latest release: [PKP1.3](../../releases/latest)** ·
+**Latest release: [PKP1.3.1](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -31,6 +38,18 @@ find PKP2NX.
 | [Performance](https://pkp2nx.com/performance) | Every measured run, with charts and the settings used |
 | [Testing](https://pkp2nx.com/testing) | Tests to repeat on your console, and how to report them |
 
+## Community
+
+Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a study and research server about porting NX2 (Switch 2) games to NX1 (Switch 1), mainly for Ounce2NX forks like this one. Bug reports, test results, and fork showcases are welcome. You need your own legally obtained copy of the game. No game files, keys, dumps, or piracy requests are allowed there.
+
+### Help PKP2NX grow
+
+- **Join the Discord** for install help, release announcements and other players to talk to.
+- **Star this project** on GitHub (the ☆ Star button at the top right of this page).
+- **Tell a friend** who plays Pokopia on a Switch 1: send them [pkp2nx.com](https://pkp2nx.com/).
+- **Share what you made:** a screenshot or clip of your island running on PKP2NX, in the Discord.
+- **Send a test result or bug report** ([how](https://pkp2nx.com/testing)). Every report makes the next release better.
+
 ## Guides
 
 | Guide | What it helps with |
@@ -39,6 +58,22 @@ find PKP2NX.
 | [Movie guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack, click by click (Windows, Linux, Mac). On Windows, PKP1.2.2 and newer bring their own ffmpeg: you can skip getting it there |
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
 | [FAQ](docs/faq.md) | Common questions and problems |
+
+## What's new in PKP1.3.1
+
+PKP1.3.1 installs on the Switch (PKP2NX app, **System → Updates**) or with the
+desktop app, with nothing to rebuild. Still on PKP1.2.3 or older? Do the
+[PKP1.3 steps](#updating-to-pkp13) once with the desktop app first, so your
+save can grow.
+
+- **Link Play between two Switch consoles connects.** Before, every log said
+  "local wireless: installed ID mismatch" and consoles could not find each
+  other. Tested on two consoles: one visited the other's island.
+- **Building time skip** now works on buildings that take a day or longer,
+  such as the Gray Hut ([#4](../../issues/4)). Tested on a short building;
+  if a full-day one does not finish, please send your log.
+
+Full list: [CHANGELOG.md](CHANGELOG.md#pkp131).
 
 ## Updating to PKP1.3
 

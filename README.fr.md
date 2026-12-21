@@ -1,5 +1,12 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -15,7 +22,7 @@ Switch 1 où ils fonctionnent, et le voyage dans le temps du menu Settings du
 jeu peut même vous ramener à des événements passés. Vous devez posséder le jeu
 et fournir votre propre dump ; aucune donnée du jeu n'est incluse.
 
-**Dernière version : [PKP1.3](../../releases/latest)** ·
+**Dernière version : [PKP1.3.1](../../releases/latest)** ·
 **Site : [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Signaler un bug](../../issues)**
 
@@ -36,6 +43,37 @@ joueurs de Pokopia à trouver PKP2NX.
 | [Performances](https://pkp2nx.com/performance) | Toutes les mesures, avec graphiques et réglages utilisés |
 | [Tests](https://pkp2nx.com/testing) | Des tests à refaire sur votre console, et comment les signaler |
 
+
+<a id="whats-new-in-pkp131"></a>
+## Communauté
+
+Rejoignez le Discord NX2NX1 sur [discord.pkp2nx.com](https://discord.pkp2nx.com) : un serveur d'étude et de recherche sur le portage de jeux NX2 (Switch 2) vers la NX1 (Switch 1), principalement pour les forks d'Ounce2NX comme celui-ci. Les rapports de bugs, les résultats de tests et les présentations de forks sont les bienvenus. Il vous faut votre propre copie du jeu, obtenue légalement. Les fichiers du jeu, les clés, les dumps et les demandes de piratage y sont interdits.
+
+### Aider PKP2NX à grandir
+
+- **Rejoins le Discord** pour de l'aide à l'installation, les annonces de versions et d'autres joueurs avec qui discuter.
+- **Mets une étoile au projet** sur GitHub (le bouton ☆ Star en haut à droite de cette page).
+- **Parles-en à un ami** qui joue à Pokopia sur Switch 1 : envoie-lui [pkp2nx.com](https://pkp2nx.com/).
+- **Montre ce que tu as fait :** une capture ou un clip de ton île sous PKP2NX, sur le Discord.
+- **Envoie un résultat de test ou un rapport de bug** ([comment](https://pkp2nx.com/testing)). Chaque rapport améliore la prochaine version.
+
+## Nouveautés de PKP1.3.1
+
+PKP1.3.1 s'installe sur la Switch (app PKP2NX, **System → Updates**) ou avec
+l'application de bureau, sans rien reconstruire. Encore sur PKP1.2.3 ou plus
+ancien ? Faites d'abord une fois les [étapes de PKP1.3](#updating-to-pkp13)
+avec l'application de bureau, pour que votre sauvegarde puisse grandir.
+
+- **Le Link Play entre deux consoles Switch se connecte.** Avant, chaque
+  journal indiquait « local wireless: installed ID mismatch » et les consoles
+  ne se trouvaient pas. Testé sur deux consoles : l'une a visité l'île de
+  l'autre.
+- **Building time skip** fonctionne désormais sur les constructions qui
+  durent un jour ou plus, comme la Gray Hut ([#4](../../issues/4)). Testé sur
+  une construction courte ; si une construction d'une journée ne se termine
+  pas, envoyez votre journal.
+
+Liste complète (en anglais) : [CHANGELOG.md](CHANGELOG.md#pkp131).
 
 <a id="updating-to-pkp13"></a>
 ## Passer à PKP1.3

@@ -1,5 +1,12 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -13,7 +20,7 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款
 遊戲並提供自己的 dump；本專案不包含任何遊戲資料。
 
-**最新版本：[PKP1.3](../../releases/latest)** ·
+**最新版本：[PKP1.3.1](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[回報問題](../../issues)**
 
@@ -33,6 +40,32 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 | [效能](https://pkp2nx.com/performance) | 每次測量結果，附圖表和所用設定 |
 | [測試](https://pkp2nx.com/testing) | 可在你的主機上重複的測試，以及如何回報 |
 
+
+<a id="whats-new-in-pkp131"></a>
+## 社群
+
+歡迎加入 NX2NX1 Discord：[discord.pkp2nx.com](https://discord.pkp2nx.com)。這是一個關於將 NX2（Switch 2）遊戲移植到 NX1（Switch 1）的學習與研究伺服器，主要面向像本專案這樣的 Ounce2NX 分支（fork）。歡迎提交錯誤回報、測試結果和分支展示。你需要自己合法取得的遊戲副本。伺服器內禁止發布遊戲檔案、金鑰、dump 以及盜版請求。
+
+### 幫助 PKP2NX 成長
+
+- **加入 Discord**:取得安裝協助、新版本公告,還能和其他玩家交流。
+- **給專案加星**:在 GitHub 上點擊本頁右上角的 ☆ Star 按鈕。
+- **告訴朋友**:如果朋友在 Switch 1 上玩 Pokopia,把 [pkp2nx.com](https://pkp2nx.com/) 傳給他們。
+- **分享你的成果**:在 Discord 發一張你在 PKP2NX 上執行的島嶼截圖或影片。
+- **提交測試結果或錯誤回報**([方法](https://pkp2nx.com/testing))。每份回報都會讓下一個版本更好。
+
+## PKP1.3.1 新內容
+
+PKP1.3.1 可以在 Switch 上安裝（PKP2NX 應用程式，**System → Updates**），也可以用桌面應用程式安裝，
+不需要重新建置任何東西。還在用 PKP1.2.3 或更早的版本？請先用桌面應用程式做一次
+[PKP1.3 的步驟](#updating-to-pkp13)，這樣你的存檔才能變大。
+
+- **兩台 Switch 主機之間的 Link Play 可以連上了**。以前每份記錄檔都寫著
+  "local wireless: installed ID mismatch"，主機之間互相找不到。已在兩台主機上測試：一台拜訪了另一台的島。
+- **Building time skip** 現在也能用於需要一天或更久的建築，例如 Gray Hut
+  （[#4](../../issues/4)）。已用一座短時間的建築測試；如果需要一整天的建築沒有完成，請傳送你的記錄檔。
+
+完整清單（英文）：[CHANGELOG.md](CHANGELOG.md#pkp131)。
 
 <a id="updating-to-pkp13"></a>
 ## 更新到 PKP1.3

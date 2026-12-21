@@ -1,5 +1,12 @@
-<!-- i18n source: 6a20268d313ea69f292255524b7e5c85c067d7e3de8ec171dc0c252b2522ccea -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -15,7 +22,7 @@ PKP2NX は、あなた自身のゲームのダンプから **Pokémon Pokopia** 
 できます。ゲームを所有し、自分のダンプを用意する必要があります。ゲームの
 データは一切含まれていません。
 
-**最新リリース：[PKP1.3](../../releases/latest)** ·
+**最新リリース：[PKP1.3.1](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -36,6 +43,32 @@ PKP2NX が動いたら、ぜひ**このプロジェクトにスターを**付け
 | [パフォーマンス](https://pkp2nx.com/performance) | すべての計測結果（グラフと使った設定つき） |
 | [テスト](https://pkp2nx.com/testing) | 自分の本体で試せるテストと報告のしかた |
 
+
+<a id="whats-new-in-pkp131"></a>
+## コミュニティ
+
+NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discord.pkp2nx.com)。NX2（Switch 2）のゲームを NX1（Switch 1）へ移植することについて学び、調べるためのサーバーで、主にこのような Ounce2NX のフォーク向けです。バグ報告、テスト結果、フォークの紹介を歓迎します。ご自身で合法的に入手したゲームのコピーが必要です。ゲームファイル、キー、ダンプ、海賊版の要求は禁止です。
+
+### PKP2NX を育てるために
+
+- **Discord に参加**:インストールのヘルプ、新バージョンのお知らせ、ほかのプレイヤーとの交流ができます。
+- **プロジェクトにスターを**:GitHub のこのページ右上の ☆ Star ボタンを押してください。
+- **友達に伝える**:Switch 1 で Pokopia を遊ぶ友達に [pkp2nx.com](https://pkp2nx.com/) を送ってください。
+- **作ったものを見せる**:PKP2NX で動く島のスクリーンショットや動画を Discord に投稿してください。
+- **テスト結果やバグ報告を送る**([方法](https://pkp2nx.com/testing))。報告のたびに次のバージョンが良くなります。
+
+## PKP1.3.1 の新機能
+
+PKP1.3.1 は Switch 上（PKP2NX アプリの **System → Updates**）でも、デスクトップアプリでも
+インストールでき、何も作り直す必要はありません。まだ PKP1.2.3 以前を使っている場合は、
+セーブデータが大きくなれるように、先にデスクトップアプリで [PKP1.3 の手順](#updating-to-pkp13)を一度行ってください。
+
+- **2 台の Switch 本体の間で Link Play がつながるようになりました**。以前はすべてのログに
+  "local wireless: installed ID mismatch" と出て、本体どうしが見つかりませんでした。2 台の本体でテスト済み：一方がもう一方の島を訪れました。
+- **Building time skip** が、Gray Hut のように 1 日以上かかる建物にも使えるようになりました
+  （[#4](../../issues/4)）。短い建物でテスト済みです。丸 1 日かかる建物が完成しない場合は、ログを送ってください。
+
+すべての変更（英語）：[CHANGELOG.md](CHANGELOG.md#pkp131)。
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3 へのアップデート

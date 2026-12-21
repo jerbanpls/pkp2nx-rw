@@ -271,6 +271,12 @@ class AboutTab : public Page
                         "folder\nLogs: logs in each game folder",
                         17));
         content->addView(f);
+        content->addView(section("Community"));
+        auto d = card();
+        d->addView(note("Join the NX2NX1 Discord for help, test results, and porting talk: "
+                        "discord.pkp2nx.com",
+                        17));
+        content->addView(d);
         content->addView(section("Open source"));
         auto l = card();
         l->addView(note("PKP2NX (GPL-3.0-or-later), based on Ounce2NX (MIT)\nborealis: Apache 2.0, with nanovg (zlib), yoga (MIT), "
@@ -371,6 +377,19 @@ class PkpShell : public brls::Box
         auto fill = new brls::Box();
         fill->setGrow(1);
         top->addView(fill);
+
+        // The community server, kept in view on every tab (text only: the console cannot open a link).
+        auto dc = row();
+        dc->setBackgroundColor(color::card());
+        dc->setBorderColor(color::accent());
+        dc->setBorderThickness(1);
+        dc->setCornerRadius(14);
+        dc->setPadding(5, 14, 5, 14);
+        dc->setShrink(0);
+        auto dcText = text("Join the Discord: discord.pkp2nx.com", 16, color::accent());
+        dcText->setSingleLine(true);
+        dc->addView(dcText);
+        top->addView(dc);
 
         anchor = new brls::Box();
         anchor->setWidth(1);

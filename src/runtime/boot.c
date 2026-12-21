@@ -1480,27 +1480,31 @@ static void handheld_clocks(const O2nGameInfo *gi)
 
 #include "ldn_control.h"
 
-/* ldn uses the cached list. Storage tells us whether refreshing can help. */
-static bool ldn_control_check(uint64_t want)
+/* ldn uses the cached list. Storage tells us whether refreshing can help.
+   Returns the ID to write in for the game's default one (ldn_pick), 0 for
+   none. */
+static uint64_t ldn_control_check(uint64_t want)
 {
     uint64_t tid = 0;
     if (!want || R_FAILED(svcGetInfo(&tid, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0))) {
-        return false;
+        return 0;
     }
     NsApplicationControlData *d = malloc(sizeof(*d));
     if (!d) {
-        return false;
+        return 0;
     }
     Result rc = nsInitialize();
     if (R_FAILED(rc)) {
         O2N_ERR("local wireless: ns not open (0x%x): control data not checked", rc);
         free(d);
-        return false;
+        return 0;
     }
     u64 n = 0;
     Result rc_c = nsGetApplicationControlData(NsApplicationControlSource_CacheOnly, tid, d, sizeof(*d), &n);
     LdnControl cached = ldn_control(R_SUCCEEDED(rc_c), n, sizeof(NacpStruct),
                                     d->nacp.local_communication_id, want);
+    uint64_t cache_ids[8];
+    memcpy(cache_ids, d->nacp.local_communication_id, sizeof(cache_ids));
     u64 cache_bytes = n;
     n = 0;
     Result rc_s = nsGetApplicationControlData(NsApplicationControlSource_StorageOnly, tid, d, sizeof(*d), &n);
@@ -1509,14 +1513,16 @@ static bool ldn_control_check(uint64_t want)
     const char *state[] = {"unread", "match", "mismatch"};
     O2N_INFO("local wireless: cache %s (0x%x, %lu bytes), installed %s (0x%x, %lu bytes)",
              state[cached], rc_c, (unsigned long)cache_bytes, state[installed], rc_s, (unsigned long)n);
-    LdnRepair fix = ldn_repair(cached, installed);
-    if (fix == LDN_REBUILD)
-        O2N_ERR("local wireless: installed ID mismatch. Check the PC title build before reinstalling.");
-    else if (fix == LDN_REFRESH)
+    uint64_t id = ldn_pick(cached, cache_ids, want);
+    if (id && id != want)
+        O2N_INFO("local wireless: the title lists 0x%016lx, not the game's 0x%016lx: its own is "
+                 "used, as on every console with this title",
+                 (unsigned long)id, (unsigned long)want);
+    if (ldn_repair(cached, installed) == LDN_REFRESH)
         O2N_ERR("local wireless: stale cache. Review the icon cache in Settings and restart after clearing.");
     nsExit();
     free(d);
-    return cached == LDN_MATCH;
+    return id;
 }
 
 /* Album pictures made 1280x720 (ipc.c): scratch memory from the GPU arena,
@@ -2548,8 +2554,8 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_ipc_set_system_language(cfg->system_language ? system_language_code() : NULL);
     o2n_ipc_set_vibration_gain(gi->vibration_gain ? gi->vibration_gain : 100);
     /* The ID is written in only where the console's cache holds it too (ldn
-       refuses it otherwise); else the console fills in its own. */
-    o2n_ipc_set_local_comm_id(ldn_control_check(gi->local_comm_id) ? gi->local_comm_id : 0);
+       refuses it otherwise): the game's, else the title's own (ldn_pick). */
+    o2n_ipc_set_local_comm_id(ldn_control_check(gi->local_comm_id));
     o2n_ipc_set_readable(o2n_gate_readable);
     o2n_ipc_set_writable(o2n_gate_writable);
     o2n_ipc_set_scratch(o2n_gpu_arena_alloc, ipc_scratch_free);
