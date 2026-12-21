@@ -432,6 +432,9 @@ def check_dump(profile, prof):
     if bad:
         die("%s Its %s is another build than module_id names." %
             (o2n_profile.wrong_update(prof["version"]), bad))
+    short = o2n_profile.romfs_shortfall(profile, exefs, prof["version"])
+    if short:
+        die(short)
 
 
 def push_romfs(card, prof, full, pack=False):

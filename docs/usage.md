@@ -221,6 +221,13 @@ A copy by hand is not checked at start. The desktop app writes
 After a copy by hand, compare the number of files and the total size of the
 `romfs` folder on the card with the one on your PC.
 
+The desktop app also checks the dump itself before it copies anything. For a
+game version whose `version.ini` lists `romfs_files` and `romfs_bytes` (the
+Pokopia 3.0.0 dump: 45 files, 7.65 GiB), a `romfs` folder with fewer files or
+under 99% of the bytes is refused with a message that says how many files it
+found. That catches a dump or an extraction that never finished, which the
+count on the card cannot (it only knows what your PC started with).
+
 Then install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
 
 The other direction, also by hand:
