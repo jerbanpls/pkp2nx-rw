@@ -1,4 +1,4 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 570ed43e50c9d956e7b347b362c2432a1400a9013b539d4cc8369cbb68bdb1e3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
@@ -134,6 +134,8 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
 请先阅读[**新手完整设置指南**](docs/setup-guide.md)（英文）。从模拟器、电脑版
 或另一台主机迁移存档：**[Moving your save](docs/save-transfer.md)**。
 自己手动复制文件：[docs/usage.md](docs/usage.md#copying-by-hand)。
+社区语言包（爱好者翻译，PKP2NX 未测试，不随附）：
+[docs/language-packs.md](docs/language-packs.md)（英文）。
 
 <details>
 <summary><strong>Windows 说明</strong></summary>

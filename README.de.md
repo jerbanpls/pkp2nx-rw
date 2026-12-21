@@ -1,4 +1,4 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 570ed43e50c9d956e7b347b362c2432a1400a9013b539d4cc8369cbb68bdb1e3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
@@ -155,6 +155,8 @@ ab PKP1.2 installiert dieselbe App auch spätere Updates
 Spielstand von einem Emulator, einer PC-Version oder einer anderen Konsole
 übernehmen: **[Moving your save](docs/save-transfer.md)**. Dateien selbst
 kopieren: [docs/usage.md](docs/usage.md#copying-by-hand).
+Sprachpakete der Community (Fan-Übersetzungen, nicht von PKP2NX getestet,
+nicht enthalten): [docs/language-packs.md](docs/language-packs.md) (auf Englisch).
 
 <details>
 <summary><strong>Hinweise für Windows</strong></summary>

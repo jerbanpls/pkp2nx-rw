@@ -1,4 +1,4 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 570ed43e50c9d956e7b347b362c2432a1400a9013b539d4cc8369cbb68bdb1e3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
@@ -150,6 +150,8 @@ PKP1.2 以降は、同じアプリが次回以降のアップデートもイン�
 ください。エミュレーター、PC 版、別の本体からセーブを移すには：
 **[Moving your save](docs/save-transfer.md)**。ファイルを手作業でコピーするには：
 [docs/usage.md](docs/usage.md#copying-by-hand)。
+コミュニティの言語パック（ファン翻訳。PKP2NX では未テスト、同梱なし）：
+[docs/language-packs.md](docs/language-packs.md)（英語）。
 
 <details>
 <summary><strong>Windows の注意点</strong></summary>

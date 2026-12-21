@@ -1,4 +1,4 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 570ed43e50c9d956e7b347b362c2432a1400a9013b539d4cc8369cbb68bdb1e3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
@@ -151,6 +151,8 @@ partir do PKP1.2, a mesma aplicação instala as atualizações seguintes
 Para trazer um save de um emulador, de uma versão de PC ou de outra consola:
 **[Moving your save](docs/save-transfer.md)**. Para copiar os ficheiros à mão:
 [docs/usage.md](docs/usage.md#copying-by-hand).
+Pacotes de idioma da comunidade (traduções de fãs, não testados pelo
+PKP2NX, não incluídos): [docs/language-packs.md](docs/language-packs.md) (em inglês).
 
 <details>
 <summary><strong>Notas para Windows</strong></summary>

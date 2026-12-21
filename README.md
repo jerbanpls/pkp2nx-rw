@@ -57,6 +57,7 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Beginner setup guide](docs/setup-guide.md) | Custom firmware, what you need on the SD card, and the first install, step by step |
 | [Movie guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack, click by click (Windows, Linux, Mac). On Windows, PKP1.2.2 and newer bring their own ffmpeg: you can skip getting it there |
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
+| [Language packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
 ## What's new in PKP1.3.1
@@ -249,6 +250,8 @@ custom firmware? Read the
 from an emulator, a PC build or another console:
 **[Moving your save](docs/save-transfer.md)**. Copying the files yourself:
 [docs/usage.md](docs/usage.md#copying-by-hand).
+Community language packs (fan translations, not tested by PKP2NX, not
+included): [docs/language-packs.md](docs/language-packs.md).
 
 <details>
 <summary><strong>Windows notes</strong></summary>

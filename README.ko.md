@@ -1,4 +1,4 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 570ed43e50c9d956e7b347b362c2432a1400a9013b539d4cc8369cbb68bdb1e3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
@@ -144,6 +144,8 @@ PKP1.3에서는 세이브가 64 MiB에서 멈추지 않고 게임이 필요한 �
 읽어 보세요. 에뮬레이터, PC 버전, 다른 본체에서 세이브를 옮기려면:
 **[Moving your save](docs/save-transfer.md)**. 파일을 직접 복사하려면:
 [docs/usage.md](docs/usage.md#copying-by-hand).
+커뮤니티 언어 팩(팬 번역, PKP2NX에서 테스트하지 않음, 포함되지 않음):
+[docs/language-packs.md](docs/language-packs.md) (영어).
 
 <details>
 <summary><strong>Windows 참고 사항</strong></summary>

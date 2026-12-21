@@ -1,6 +1,9 @@
 // One game's tab: what it is, and its settings.ini as setting rows grouped
 // by what they change. Every change is saved at once; the game reads it at
 // its next start.
+#include <dirent.h>
+#include <sys/stat.h>
+
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -15,6 +18,7 @@ extern "C" {
 #include "o2n/dump.h"
 #include "o2n/lsfg_status.h"
 #include "o2n/npdm.h"
+#include "o2n/romfs_io.h"
 #include "o2n/settings_model.h"
 #include "o2n/util.h"
 }
@@ -646,6 +650,74 @@ class GameTab : public Page
                     });
     }
 
+    // The language pack folder as the runtime will take it at the next start
+    // (src/runtime/romfs_boot.c, docs/language-packs.md): its files that the
+    // game has, or why it is not used.
+    static std::string langpackLine(std::string dir, const std::string& romfs)
+    {
+        struct stat st{};
+        if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+            return "Language pack: none";
+        }
+        std::string sub = dir + "/romfs";
+        if (stat(sub.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+            dir = sub;
+        }
+        int used = 0;
+        std::string refused;
+        std::vector<std::string> todo{""};
+        while (!todo.empty() && refused.empty()) {
+            std::string rel = todo.back();
+            todo.pop_back();
+            DIR* d = opendir((dir + (rel.empty() ? "" : "/" + rel)).c_str());
+            if (!d) {
+                continue;
+            }
+            while (dirent* e = readdir(d)) {
+                std::string name = e->d_name;
+                if (name == "." || name == "..") {
+                    continue;
+                }
+                std::string r = rel.empty() ? name : rel + "/" + name;
+                struct stat ps{}, gs{};
+                if (stat((dir + "/" + r).c_str(), &ps) != 0) {
+                    continue;
+                }
+                if (S_ISDIR(ps.st_mode)) {
+                    todo.push_back(r);
+                    continue;
+                }
+                if (romfs.empty() || stat((romfs + "/" + r).c_str(), &gs) != 0) {
+                    continue; // a file the game does not have is not added
+                }
+                size_t n = name.size();
+                bool idx = n >= 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'i' &&
+                           (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'x';
+                if (ps.st_size <= 0) {
+                    refused = r + " is empty";
+                } else if (idx && ps.st_size != gs.st_size) {
+                    refused = "made for another game version (" + r + ")";
+                } else {
+                    used++;
+                }
+            }
+            closedir(d);
+        }
+        if (!refused.empty()) {
+            return "Language pack: not used, " + refused;
+        }
+        if (used > 64) { // LANGPACK_MAX in src/runtime/romfs_boot.c
+            return "Language pack: not used, more than 64 files";
+        }
+        if (used == 0) {
+            return "Language pack: not used, it has no file the game has (copy the contents of "
+                   "the pack's romfs folder into " + std::string(O2N_LANGPACK_DIR) + ")";
+        }
+        return "Language pack: " + std::to_string(used) +
+               " files replace the game's at the next start (community pack, not tested by "
+               "PKP2NX)";
+    }
+
     brls::View* details(Game& g)
     {
         auto c = card();
@@ -678,6 +750,7 @@ class GameTab : public Page
             } else {
                 lines += std::string("\nmain.npdm: ") + (n ? err : "cannot read");
             }
+            lines += "\n" + langpackLine(g.dir() + "/" + O2N_LANGPACK_DIR, d.romfs);
         }
         c->addView(note(lines, 17));
         return c;
