@@ -1,220 +1,142 @@
-#include "o2n/nvn_vmap.h"
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 
+#include <o2n/nvn_vmap.h>
+#include <o2n/nvn_abi.h>
+#include <o2n/nvn_fmt.h>
 #include <deko3d.h>
 
-#include "o2n/nvn_abi.h"
-#include "o2n/nvn_fmt.h"
-
-/* GPU page kinds (libnx nvidia/types.h NvKind; the same values here so this
-   file needs no libnx). */
-#define KIND_PITCH 0x00u
-#define KIND_Z16 0x01u
-#define KIND_S8 0x2au
-#define KIND_Z24S8 0x46u
-#define KIND_ZF32 0x7bu
-#define KIND_ZF32_X24S8 0xc3u
-#define KIND_GENERIC_16BX2 0xfeu
-
-uint32_t o2n_vmap_check(int64_t voff, uint64_t size, uint64_t vsize, bool has_phys, int64_t poff,
-                        uint64_t psize)
+static bool fits(int64_t offset, uint64_t bytes, uint64_t capacity)
 {
-    if (voff < 0 || !size || (uint64_t)voff > vsize || size > vsize - (uint64_t)voff) {
-        return O2N_VMAP_RANGE;
-    }
-    if (has_phys && (poff < 0 || (uint64_t)poff > psize || size > psize - (uint64_t)poff)) {
-        return O2N_VMAP_RANGE;
-    }
-    if (((uint64_t)voff | size | (has_phys ? (uint64_t)poff : 0)) & (O2N_VMAP_PAGE - 1)) {
-        return O2N_VMAP_ALIGN;
-    }
-    return O2N_VMAP_OK;
+    return offset>=0 && (uint64_t)offset<=capacity &&
+           bytes<=capacity-(uint64_t)offset;
+}
+
+uint32_t o2n_vmap_check(int64_t voff, uint64_t size, uint64_t vsize,
+                        bool has_phys, int64_t poff, uint64_t psize)
+{
+    if (!size || !fits(voff,size,vsize) ||
+        (has_phys && !fits(poff,size,psize))) return O2N_VMAP_RANGE;
+    uint64_t mask=O2N_VMAP_PAGE-1;
+    return ((voff|size)&mask) || (has_phys && (poff&mask))
+           ? O2N_VMAP_ALIGN : O2N_VMAP_OK;
 }
 
 const char *o2n_vmap_why(uint32_t rc)
 {
     switch (rc) {
-    case O2N_VMAP_OK:
-        return "ok";
-    case O2N_VMAP_RANGE:
-        return "outside the virtual or the physical pool, or empty";
-    case O2N_VMAP_ALIGN:
-        return "not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)";
-    default:
-        return "unknown";
+    case O2N_VMAP_OK: return "ok";
+    case O2N_VMAP_RANGE: return "outside the virtual or the physical pool, or empty";
+    case O2N_VMAP_ALIGN: return "not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)";
+    default: return "unknown";
     }
 }
 
 bool o2n_vmap_overlaps(const O2nVmapRun *r, uint64_t lo, uint64_t hi)
 {
-    return lo < hi && r->size && r->voff < hi && lo < r->voff + r->size;
+    return lo<hi && r->size && r->voff<hi &&
+           (lo<=r->voff || lo-r->voff<r->size);
 }
 
 uint32_t o2n_vmap_cut(const O2nVmapRun *r, uint64_t lo, uint64_t hi, O2nVmapRun out[2])
 {
-    if (!o2n_vmap_overlaps(r, lo, hi)) {
-        out[0] = *r;
+    O2nVmapRun original=*r;
+    if (!o2n_vmap_overlaps(&original,lo,hi)) {
+        *out=original;
         return 1;
     }
-    uint32_t n = 0;
-    uint64_t end = r->voff + r->size;
-    if (r->voff < lo) {
-        out[n] = *r;
-        out[n].size = lo - r->voff;
-        n++;
+    unsigned n=0;
+    if (lo>original.voff) {
+        out[n]=original;
+        out[n++].size=lo-original.voff;
     }
-    if (end > hi) {
-        out[n] = *r;
-        out[n].voff = hi;
-        out[n].poff = r->poff + (hi - r->voff);
-        out[n].size = end - hi;
-        n++;
+    uint64_t skipped=hi-original.voff;
+    if (skipped<original.size) {
+        out[n]=original;
+        out[n].voff=hi;
+        out[n].poff+=skipped;
+        out[n++].size-=skipped;
     }
     return n;
 }
 
-uint32_t o2n_cpuaddr_in_pool(uint64_t a, uint64_t n, uint64_t cpu, uint64_t size, uint64_t *off)
+/* GPU memory kind identifiers are hardware ABI values, returned by the
+ * published NVN format interface and used for the Maxwell page tables. */
+enum {
+    PITCH=0x00, Z16=0x01, S8=0x2a, Z24=0x46,
+    ZF32=0x7b, ZF32S8=0xc3, GENERIC=0xfe
+};
+
+static bool linear(uint32_t flags)
 {
-    if (!cpu || !size || a < cpu || a - cpu >= size) {
-        return O2N_CPUADDR_OUT;
-    }
-    *off = a - cpu;
-    return (n ? n : 1) <= size - *off ? O2N_CPUADDR_IN : O2N_CPUADDR_CROSS;
+    return (flags&(NVN_TEX_LINEAR|NVN_TEX_LINEAR_RENDER_TARGET))!=0;
 }
 
-uint64_t o2n_copy_extent(int32_t width, int32_t height, int32_t depth, uint32_t bw, uint32_t bh,
-                         uint32_t bpb, int64_t row, int64_t image)
+uint32_t o2n_nvn_storage_class(uint32_t f, uint32_t flags, uint32_t target)
 {
-    if (width <= 0 || height <= 0 || !bpb || !bw || !bh) {
-        return 0;
-    }
-    uint64_t line = ((uint64_t)width + bw - 1) / bw * bpb;
-    uint64_t rows = ((uint64_t)height + bh - 1) / bh;
-    uint64_t r = row > 0 ? (uint64_t)row : line;
-    uint64_t im = image > 0 ? (uint64_t)image : r * rows;
-    uint64_t d = depth > 0 ? (uint64_t)depth : 1;
-    return (d - 1) * im + (rows - 1) * r + line;
+    if (linear(flags) || target==NVN_TARGET_BUFFER) return O2N_NVN_CLASS_DEFAULT;
+    /* Depth and stencil formats occupy the contiguous NVN range 31–36 hex. */
+    static const unsigned char extra[]={2,1,5,0,5,4};
+    unsigned index=f-0x31;
+    return O2N_NVN_CLASS_DEFAULT | (index<sizeof extra ? extra[index] : 0);
 }
 
-/* The newer GPUs' page kinds (NVIDIA's Turing MMU header dev_mmu.h,
-   NV_MMU_PTE_KIND_*), as the Switch 2 driver's storage classes carry them. */
-#define NKIND_PITCH 0x00u
-#define NKIND_Z16 0x01u
-#define NKIND_S8 0x02u
-#define NKIND_S8Z24 0x03u
-#define NKIND_ZF32_X24S8 0x04u
-#define NKIND_Z24S8 0x05u
-#define NKIND_GENERIC 0x06u
-#define NKIND_GENERIC_C 0x08u      /* compressible */
-#define NKIND_GENERIC_C_NOPLC 0x09u /* compressible, post-L2 compression off */
-#define NKIND_S8_C 0x0au
-#define NKIND_Z16_C 0x0bu
-#define NKIND_S8Z24_C 0x0cu
-#define NKIND_ZF32_X24S8_C 0x0du
-#define NKIND_Z24S8_C 0x0eu
-
-static uint32_t dk_image(uint32_t nvn_format)
+uint32_t o2n_nvn_raw_storage_class(uint32_t f, uint32_t flags)
 {
-    const O2nNvnFormat *f = o2n_nvn_format(nvn_format);
-    return f ? f->image : 0;
-}
-
-static bool linear(uint32_t tex_flags, uint32_t target)
-{
-    return target == NVN_TARGET_BUFFER || (tex_flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET));
-}
-
-uint32_t o2n_nvn_storage_class(uint32_t nvn_format, uint32_t tex_flags, uint32_t target)
-{
-    if (linear(tex_flags, target)) {
-        return O2N_NVN_CLASS_DEFAULT;
-    }
-    switch (dk_image(nvn_format)) {
-    case DkImageFormat_S8:
-        return O2N_NVN_CLASS_DEFAULT | NKIND_S8;
-    case DkImageFormat_Z16:
-        return O2N_NVN_CLASS_DEFAULT | NKIND_Z16;
-    case DkImageFormat_Z24X8:
-    case DkImageFormat_Z24S8:
-        return O2N_NVN_CLASS_DEFAULT | NKIND_Z24S8;
-    case DkImageFormat_ZF32_X24S8:
-        return O2N_NVN_CLASS_DEFAULT | NKIND_ZF32_X24S8;
-    default: /* colour, and ZF32 (generic memory on the newer GPUs) */
-        return O2N_NVN_CLASS_DEFAULT;
-    }
-}
-
-uint32_t o2n_nvn_raw_storage_class(uint32_t nvn_format, uint32_t tex_flags)
-{
-    if (tex_flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET)) {
-        return 1;
-    }
-    switch (nvn_format) {
-    case 0x00: /* none */
-        return 0;
-    case 0x31: /* STENCIL8 */
-    case 0x32: /* DEPTH16 */
-        return 3;
-    case 0x33: /* DEPTH24 */
-    case 0x35: /* DEPTH24_STENCIL8 */
-        return 4;
-    case 0x36: /* DEPTH32F_STENCIL8 */
-        return 5;
-    default:
-        return 2;
-    }
+    if (linear(flags)) return 1;
+    if (!f) return 0;
+    static const unsigned char raw[]={3,3,4,2,4,5};
+    unsigned index=f-0x31;
+    return index<sizeof raw ? raw[index] : 2;
 }
 
 uint32_t o2n_vmap_kind(int32_t storage_class, bool *known)
 {
-    uint32_t c = (uint32_t)storage_class;
-    *known = (c & ~0x2ffu) == O2N_NVN_CLASS_DEFAULT;
-    if (!*known) {
-        return KIND_GENERIC_16BX2;
-    }
-    switch (c & 0xffu) {
-    case NKIND_PITCH: /* the default kind (0x100 alone), or pitch: the same class */
-    case NKIND_GENERIC:
-    case NKIND_GENERIC_C:
-    case NKIND_GENERIC_C_NOPLC:
-        return KIND_GENERIC_16BX2;
-    case NKIND_Z16:
-    case NKIND_Z16_C:
-        return KIND_Z16;
-    case NKIND_S8:
-    case NKIND_S8_C:
-        return KIND_S8;
-    case NKIND_S8Z24:
-    case NKIND_S8Z24_C:
-    case NKIND_Z24S8:
-    case NKIND_Z24S8_C:
-        return KIND_Z24S8; /* deko3d's kind for both 24-bit depth formats */
-    case NKIND_ZF32_X24S8:
-    case NKIND_ZF32_X24S8_C:
-        return KIND_ZF32_X24S8;
-    default:
-        *known = false;
-        return KIND_GENERIC_16BX2;
+    uint32_t cls=(uint32_t)storage_class;
+    /* 100 and 300 are the accepted class families. Only the listed
+       page kinds occur in those families on the compatibility path. */
+    static const short kinds[]={GENERIC,Z16,S8,Z24,ZF32S8,Z24,GENERIC,-1,
+                                GENERIC,GENERIC,S8,Z16,Z24,ZF32S8,Z24};
+    unsigned page=cls&0xff;
+    bool valid=(cls>>8==1 || cls>>8==3) &&
+               page<sizeof kinds/sizeof kinds[0] && kinds[page]>=0;
+    if (known) *known=valid;
+    return valid?(uint32_t)kinds[page]:GENERIC;
+}
+
+uint32_t o2n_nvn_dk_kind(uint32_t f, uint32_t flags, uint32_t target)
+{
+    if (linear(flags) || target==NVN_TARGET_BUFFER) return PITCH;
+    const O2nNvnFormat *format=o2n_nvn_format(f);
+    if (!format) return GENERIC;
+    switch (format->image) {
+    case DkImageFormat_S8: return S8;
+    case DkImageFormat_Z16: return Z16;
+    case DkImageFormat_Z24X8:
+    case DkImageFormat_Z24S8: return Z24;
+    case DkImageFormat_ZF32: return ZF32;
+    case DkImageFormat_ZF32_X24S8: return ZF32S8;
+    default: return GENERIC;
     }
 }
 
-uint32_t o2n_nvn_dk_kind(uint32_t nvn_format, uint32_t tex_flags, uint32_t target)
+uint32_t o2n_cpuaddr_in_pool(uint64_t a, uint64_t n, uint64_t cpu, uint64_t size,
+                             uint64_t *off)
 {
-    if (linear(tex_flags, target)) {
-        return KIND_PITCH;
-    }
-    switch (dk_image(nvn_format)) {
-    case DkImageFormat_S8:
-        return KIND_S8;
-    case DkImageFormat_Z16:
-        return KIND_Z16;
-    case DkImageFormat_Z24X8:
-    case DkImageFormat_Z24S8:
-        return KIND_Z24S8;
-    case DkImageFormat_ZF32:
-        return KIND_ZF32;
-    case DkImageFormat_ZF32_X24S8:
-        return KIND_ZF32_X24S8;
-    default:
-        return KIND_GENERIC_16BX2;
-    }
+    if (!cpu || a<cpu || a-cpu>=size) return O2N_CPUADDR_OUT;
+    uint64_t offset=a-cpu;
+    if (off) *off=offset;
+    return (n?n:1)>size-offset ? O2N_CPUADDR_CROSS : O2N_CPUADDR_IN;
+}
+
+uint64_t o2n_copy_extent(int32_t width, int32_t height, int32_t depth,
+                         uint32_t bw, uint32_t bh, uint32_t bpb, int64_t row, int64_t image)
+{
+    if (width<=0 || height<=0 || depth<=0 || !bw || !bh || !bpb) return 0;
+    uint64_t columns=1+((uint64_t)width-1)/bw;
+    uint64_t rows=1+((uint64_t)height-1)/bh;
+    uint64_t last=columns*bpb;
+    uint64_t stride=row>0?(uint64_t)row:last;
+    uint64_t plane=image>0?(uint64_t)image:stride*rows;
+    return (uint64_t)(depth-1)*plane+(rows-1)*stride+last;
 }
