@@ -60,7 +60,7 @@ int main(int argc,char**argv)
     fs::create_symlink(z.logDir()+"/sub/record",z.logDir()+"/link");
     CHECK(folderBytes(z.logDir())==11);
     CHECK(folderBytes(z.logDir()+"/sub/record")==0);
-    CHECK(sizeText(0)=="0 KB" && sizeText(1536)=="2 KB");
+    CHECK(sizeText(0)=="0 KB" && sizeText(1536)=="2 KB" && sizeText(512)=="0 KB" && sizeText(2560)=="2 KB");
     CHECK(sizeText(1048576)=="1.0 MB" && sizeText(1073741824)=="1.0 GB");
     CHECK(hex16(0xabc)=="0000000000000ABC");
     refreshApp();CHECK(runningApp().pid==0&&runningGame()==-1);

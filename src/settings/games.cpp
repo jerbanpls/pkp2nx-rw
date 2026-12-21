@@ -155,7 +155,7 @@ std::string sizeText(uint64_t bytes)
     char buffer[64];
     if(bytes>=gb)std::snprintf(buffer,sizeof buffer,"%.1f GB",static_cast<double>(bytes)/gb);
     else if(bytes>=mb)std::snprintf(buffer,sizeof buffer,"%.1f MB",static_cast<double>(bytes)/mb);
-    else std::snprintf(buffer,sizeof buffer,"%llu KB",(unsigned long long)((bytes+kb/2)/kb));
+    else std::snprintf(buffer,sizeof buffer,"%.0f KB",static_cast<double>(bytes)/kb);
     return buffer;
 }
 
