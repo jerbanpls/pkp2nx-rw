@@ -1,5 +1,12 @@
-<!-- i18n source: 2fc1e72eccf426898ecdf1eae421e8a219f23b6a2f59b06851a942868cc26566 -->
+<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
 # PKP2NX (`pkp2nx-rw`)
+
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
@@ -38,6 +45,14 @@ PKP2NX 使用你自己的游戏 dump，让 **Pokémon Pokopia** 在 Switch 1 上
 ## 社区
 
 欢迎加入 NX2NX1 Discord：[discord.pkp2nx.com](https://discord.pkp2nx.com)。这是一个关于把 NX2（Switch 2）游戏移植到 NX1（Switch 1）的学习与研究服务器，主要面向像本项目这样的 Ounce2NX 分支（fork）。欢迎提交错误报告、测试结果和分支展示。你需要自己合法获得的游戏副本。服务器内禁止发布游戏文件、密钥、dump 以及盗版请求。
+
+### 帮助 PKP2NX 成长
+
+- **加入 Discord**:获得安装帮助、新版本公告,还能和其他玩家交流。
+- **给项目点星**:在 GitHub 上点击本页右上角的 ☆ Star 按钮。
+- **告诉朋友**:如果朋友在 Switch 1 上玩 Pokopia,把 [pkp2nx.com](https://pkp2nx.com/) 发给他们。
+- **分享你的成果**:在 Discord 发一张你在 PKP2NX 上运行的岛屿截图或视频。
+- **提交测试结果或错误报告**([方法](https://pkp2nx.com/testing))。每份报告都会让下一个版本更好。
 
 ## PKP1.3.1 新内容
 

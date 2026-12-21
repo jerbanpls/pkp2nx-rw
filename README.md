@@ -1,5 +1,12 @@
 # PKP2NX (`pkp2nx-rw`)
 
+[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
+[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
+[![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
+[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
+
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 PKP2NX runs **Pokémon Pokopia** natively on a Switch 1, from your own game
@@ -34,6 +41,14 @@ find PKP2NX.
 ## Community
 
 Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a study and research server about porting NX2 (Switch 2) games to NX1 (Switch 1), mainly for Ounce2NX forks like this one. Bug reports, test results, and fork showcases are welcome. You need your own legally obtained copy of the game. No game files, keys, dumps, or piracy requests are allowed there.
+
+### Help PKP2NX grow
+
+- **Join the Discord** for install help, release announcements and other players to talk to.
+- **Star this project** on GitHub (the ☆ Star button at the top right of this page).
+- **Tell a friend** who plays Pokopia on a Switch 1: send them [pkp2nx.com](https://pkp2nx.com/).
+- **Share what you made:** a screenshot or clip of your island running on PKP2NX, in the Discord.
+- **Send a test result or bug report** ([how](https://pkp2nx.com/testing)). Every report makes the next release better.
 
 ## Guides
 
