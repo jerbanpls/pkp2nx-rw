@@ -1,4 +1,4 @@
-<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -22,7 +22,7 @@ PKP2NX は、あなた自身のゲームのダンプから **Pokémon Pokopia** 
 できます。ゲームを所有し、自分のダンプを用意する必要があります。ゲームの
 データは一切含まれていません。
 
-**最新リリース：[PKP1.3.1](../../releases/latest)** ·
+**最新リリース：[PKP1.3.2](../../releases/latest)** ·
 **ウェブサイト：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[バグを報告](../../issues)**
 
@@ -57,18 +57,25 @@ NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discor
 - **作ったものを見せる**:PKP2NX で動く島のスクリーンショットや動画を Discord に投稿してください。
 - **テスト結果やバグ報告を送る**([方法](https://pkp2nx.com/testing))。報告のたびに次のバージョンが良くなります。
 
-## PKP1.3.1 の新機能
+## PKP1.3.2 の新機能
 
-PKP1.3.1 は Switch 上（PKP2NX アプリの **System → Updates**）でも、デスクトップアプリでも
+PKP1.3.2 は Switch 上（PKP2NX アプリの **System → Updates**）でも、デスクトップアプリでも
 インストールでき、何も作り直す必要はありません。まだ PKP1.2.3 以前を使っている場合は、
 セーブデータが大きくなれるように、先にデスクトップアプリで [PKP1.3 の手順](#updating-to-pkp13)を一度行ってください。
 
-- **2 台の Switch 本体の間で Link Play がつながるようになりました**。以前はすべてのログに
-  "local wireless: installed ID mismatch" と出て、本体どうしが見つかりませんでした。2 台の本体でテスト済み：一方がもう一方の島を訪れました。
-- **Building time skip** が、Gray Hut のように 1 日以上かかる建物にも使えるようになりました
-  （[#4](../../issues/4)）。短い建物でテスト済みです。丸 1 日かかる建物が完成しない場合は、ログを送ってください。
+- **コミュニティの言語パック**：RomFS MOD として作られたファン翻訳を、ゲームの `langpack` フォルダーにコピーできます。
+  PKP2NX は翻訳を同梱しません。[docs/language-packs.md](docs/language-packs.md) を参照してください。
+- **自分のギフトファイルから Mystery Gift**（Online events がオンのとき）。PKP2NX にギフトは含まれません。
+- **Copy to the console が先にダンプを確認し**、コピーが最後まで終わらなかったダンプを断ります
+  （[#2](../../issues/2)）。
+- **Testing タブ**（[#4](../../issues/4)）：Learn all moves が Jump、Dive、食べ物のブーストも解放します。
+  新しい行 **Unlock emotes and photo styles** と **Complete the catalogue**（レシピ、ポケモン図鑑、生息地、料理）。
+  先にセーブデータをバックアップしてください。
+- 両方のアプリに Discord サーバーへの **コミュニティリンク**。
 
-すべての変更（英語）：[CHANGELOG.md](CHANGELOG.md#pkp131)。
+どれもまだ PKP2NX の開発者は本体で試していません。プレイヤーがテストします。問題があればログを送ってください。
+
+すべての変更（英語）：[CHANGELOG.md](CHANGELOG.md#pkp132)。
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3 へのアップデート

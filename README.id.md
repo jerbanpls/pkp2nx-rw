@@ -1,4 +1,4 @@
-<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -22,7 +22,7 @@ event berjalan, dan perjalanan waktu di menu Settings milik game bahkan bisa
 membawamu ke event yang sudah lewat. Kamu harus memiliki game ini dan
 menyediakan dump sendiri; tidak ada data game yang disertakan.
 
-**Rilis terbaru: [PKP1.3.1](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.3.2](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -57,21 +57,30 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Tunjukkan buatanmu:** tangkapan layar atau klip pulaumu yang berjalan di PKP2NX, di Discord.
 - **Kirim hasil tes atau laporan bug** ([caranya](https://pkp2nx.com/testing)). Setiap laporan membuat versi berikutnya lebih baik.
 
-## Yang baru di PKP1.3.1
+## Yang baru di PKP1.3.2
 
-PKP1.3.1 terpasang di Switch (aplikasi PKP2NX, **System → Updates**) atau
+PKP1.3.2 terpasang di Switch (aplikasi PKP2NX, **System → Updates**) atau
 dengan aplikasi desktop, tanpa perlu membangun ulang apa pun. Masih di
 PKP1.2.3 atau lebih lama? Lakukan dulu sekali [langkah PKP1.3](#updating-to-pkp13)
 dengan aplikasi desktop, agar save-mu bisa bertambah besar.
 
-- **Link Play antara dua konsol Switch kini tersambung.** Sebelumnya setiap
-  log menulis "local wireless: installed ID mismatch" dan konsol tidak saling
-  menemukan. Diuji di dua konsol: satu mengunjungi pulau yang lain.
-- **Building time skip** kini bekerja pada bangunan yang butuh satu hari atau
-  lebih, seperti Gray Hut ([#4](../../issues/4)). Diuji pada bangunan singkat;
-  jika bangunan satu hari penuh tidak selesai, kirimkan log-mu.
+- **Paket bahasa komunitas:** terjemahan penggemar yang dibuat sebagai mod RomFS
+  bisa disalin ke folder `langpack` game. PKP2NX tidak menyertakan
+  terjemahan. Lihat [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift dari file hadiahmu sendiri**, dengan Online events aktif.
+  PKP2NX tidak berisi hadiah.
+- **Copy to the console memeriksa dump dulu** dan menolak dump yang
+  penyalinannya tidak pernah selesai ([#2](../../issues/2)).
+- **Tab Testing** ([#4](../../issues/4)): Learn all moves juga membuka Jump,
+  Dive, dan boost makanan; baris baru **Unlock emotes and photo styles** dan
+  **Complete the catalogue** (resep, Pokédex, habitat, memasak). Cadangkan
+  save-mu dulu.
+- **Tautan komunitas** ke server Discord di kedua aplikasi.
 
-Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp131).
+Belum ada satu pun yang dicoba di konsol oleh pengembang PKP2NX: pemain yang
+mengujinya. Jika ada masalah, kirimkan log-mu.
+
+Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 <a id="updating-to-pkp13"></a>
 ## Memperbarui ke PKP1.3

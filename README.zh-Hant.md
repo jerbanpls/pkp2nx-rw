@@ -1,4 +1,4 @@
-<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -20,7 +20,7 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款
 遊戲並提供自己的 dump；本專案不包含任何遊戲資料。
 
-**最新版本：[PKP1.3.1](../../releases/latest)** ·
+**最新版本：[PKP1.3.2](../../releases/latest)** ·
 **網站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[回報問題](../../issues)**
 
@@ -54,18 +54,24 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 - **分享你的成果**:在 Discord 發一張你在 PKP2NX 上執行的島嶼截圖或影片。
 - **提交測試結果或錯誤回報**([方法](https://pkp2nx.com/testing))。每份回報都會讓下一個版本更好。
 
-## PKP1.3.1 新內容
+## PKP1.3.2 新內容
 
-PKP1.3.1 可以在 Switch 上安裝（PKP2NX 應用程式，**System → Updates**），也可以用桌面應用程式安裝，
+PKP1.3.2 可以在 Switch 上安裝（PKP2NX 應用程式，**System → Updates**），也可以用桌面應用程式安裝，
 不需要重新建置任何東西。還在用 PKP1.2.3 或更早的版本？請先用桌面應用程式做一次
 [PKP1.3 的步驟](#updating-to-pkp13)，這樣你的存檔才能變大。
 
-- **兩台 Switch 主機之間的 Link Play 可以連上了**。以前每份記錄檔都寫著
-  "local wireless: installed ID mismatch"，主機之間互相找不到。已在兩台主機上測試：一台拜訪了另一台的島。
-- **Building time skip** 現在也能用於需要一天或更久的建築，例如 Gray Hut
-  （[#4](../../issues/4)）。已用一座短時間的建築測試；如果需要一整天的建築沒有完成，請傳送你的記錄檔。
+- **社群語言包**：以 RomFS 模組形式製作的粉絲翻譯，可以複製到遊戲的 `langpack` 資料夾。
+  PKP2NX 不附帶任何翻譯。參見 [docs/language-packs.md](docs/language-packs.md)。
+- **用你自己的禮物檔案領取 Mystery Gift**（需開啟 Online events）。PKP2NX 不包含任何禮物。
+- **Copy to the console 會先檢查傾印**，拒絕沒有複製完成的傾印（[#2](../../issues/2)）。
+- **Testing 分頁**（[#4](../../issues/4)）：Learn all moves 也會解鎖 Jump、Dive 和食物加成；
+  新增 **Unlock emotes and photo styles** 和 **Complete the catalogue**（食譜、寶可夢圖鑑、棲息地、料理）。
+  請先備份存檔。
+- 兩個應用程式裡都有 Discord 伺服器的**社群連結**。
 
-完整清單（英文）：[CHANGELOG.md](CHANGELOG.md#pkp131)。
+PKP2NX 開發者還沒有在主機上試過其中任何一項：由玩家來測試。如果出了問題，請傳送你的記錄檔。
+
+完整清單（英文）：[CHANGELOG.md](CHANGELOG.md#pkp132)。
 
 <a id="updating-to-pkp13"></a>
 ## 更新到 PKP1.3

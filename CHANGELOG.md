@@ -7,10 +7,9 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
-## Unreleased
+## PKP1.3.2
 
-Draft for PKP1.3.2. You must own the game and supply your own dump. No game
-data is included.
+You must own the game and supply your own dump. No game data is included.
 
 **Community language packs, Mystery Gift from your own gift files, new testing
 cheats, a check for unfinished dumps, more from Learn all moves, and a

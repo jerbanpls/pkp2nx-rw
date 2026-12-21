@@ -1,4 +1,4 @@
-<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -21,7 +21,7 @@ Switch 1 포크는 PKP2NX뿐이며, 게임 자체의 Settings 메뉴에 있는 �
 지난 이벤트에 갈 수도 있습니다. 게임을 소유하고 직접 덤프를 준비해야 하며,
 게임 데이터는 포함되어 있지 않습니다.
 
-**최신 릴리스: [PKP1.3.1](../../releases/latest)** ·
+**최신 릴리스: [PKP1.3.2](../../releases/latest)** ·
 **웹사이트: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[버그 신고](../../issues)**
 
@@ -56,18 +56,26 @@ NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.c
 - **만든 것을 보여 주세요**: PKP2NX에서 돌아가는 섬의 스크린샷이나 영상을 Discord에 올려 주세요.
 - **테스트 결과나 버그 신고를 보내 주세요** ([방법](https://pkp2nx.com/testing)). 신고 하나하나가 다음 버전을 더 좋게 만듭니다.
 
-## PKP1.3.1의 새로운 점
+## PKP1.3.2의 새로운 점
 
-PKP1.3.1은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱 앱으로 설치되며,
+PKP1.3.2은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱 앱으로 설치되며,
 다시 빌드할 것이 없습니다. 아직 PKP1.2.3 이하를 쓰고 있다면, 세이브가 커질 수 있도록
 먼저 데스크톱 앱으로 [PKP1.3 단계](#updating-to-pkp13)를 한 번 진행하세요.
 
-- **두 Switch 본체 사이의 Link Play가 연결됩니다**. 이전에는 모든 로그에
-  "local wireless: installed ID mismatch"가 나오고 본체끼리 서로를 찾지 못했습니다. 두 대의 본체에서 테스트했습니다: 한 대가 다른 한 대의 섬을 방문했습니다.
-- **Building time skip**이 이제 Gray Hut처럼 하루 이상 걸리는 건물에도 작동합니다
-  ([#4](../../issues/4)). 짧은 건물로 테스트했습니다. 하루가 꼬박 걸리는 건물이 완성되지 않으면 로그를 보내 주세요.
+- **커뮤니티 언어 팩**: RomFS 모드로 만든 팬 번역을 게임의 `langpack` 폴더에 복사할 수 있습니다.
+  PKP2NX는 번역을 포함하지 않습니다. [docs/language-packs.md](docs/language-packs.md)를 참고하세요.
+- **직접 가진 선물 파일로 Mystery Gift**(Online events를 켠 경우). PKP2NX에는 선물이 들어 있지 않습니다.
+- **Copy to the console이 먼저 덤프를 확인하고**, 복사가 끝나지 않은 덤프는 거부합니다
+  ([#2](../../issues/2)).
+- **Testing 탭** ([#4](../../issues/4)): Learn all moves가 Jump, Dive, 음식 부스트도 해제합니다.
+  새 항목 **Unlock emotes and photo styles**와 **Complete the catalogue**(레시피, 포켓몬 도감, 서식지, 요리).
+  먼저 세이브를 백업하세요.
+- 두 앱 모두에 Discord 서버 **커뮤니티 링크**.
 
-전체 목록(영어): [CHANGELOG.md](CHANGELOG.md#pkp131).
+PKP2NX 개발자는 아직 이 중 어느 것도 본체에서 시험해 보지 않았습니다. 플레이어가 테스트합니다.
+문제가 생기면 로그를 보내 주세요.
+
+전체 목록(영어): [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3으로 업데이트

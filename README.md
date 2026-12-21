@@ -18,7 +18,7 @@ this time where they do, and time travel in the game's own Settings menu can
 even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
-**Latest release: [PKP1.3.1](../../releases/latest)** ·
+**Latest release: [PKP1.3.2](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -60,21 +60,30 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Language packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's new in PKP1.3.1
+## What's new in PKP1.3.2
 
-PKP1.3.1 installs on the Switch (PKP2NX app, **System → Updates**) or with the
+PKP1.3.2 installs on the Switch (PKP2NX app, **System → Updates**) or with the
 desktop app, with nothing to rebuild. Still on PKP1.2.3 or older? Do the
 [PKP1.3 steps](#updating-to-pkp13) once with the desktop app first, so your
 save can grow.
 
-- **Link Play between two Switch consoles connects.** Before, every log said
-  "local wireless: installed ID mismatch" and consoles could not find each
-  other. Tested on two consoles: one visited the other's island.
-- **Building time skip** now works on buildings that take a day or longer,
-  such as the Gray Hut ([#4](../../issues/4)). Tested on a short building;
-  if a full-day one does not finish, please send your log.
+- **Community language packs:** a fan translation made as a RomFS mod can be
+  copied to the game's `langpack` folder. PKP2NX ships no translations. See
+  [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift from your own gift files**, with Online events on. PKP2NX
+  contains no gifts.
+- **Copy to the console checks the dump first** and refuses one that never
+  finished copying ([#2](../../issues/2)).
+- **Testing tab** ([#4](../../issues/4)): Learn all moves also unlocks Jump,
+  Dive and the food boosts; new rows **Unlock emotes and photo styles** and
+  **Complete the catalogue** (recipes, Pokedex, habitats, cooking). Back up
+  your save first.
+- **Community link** to the Discord server in both apps.
 
-Full list: [CHANGELOG.md](CHANGELOG.md#pkp131).
+None of these has been tried on a console by the PKP2NX developers yet:
+players test them. If something goes wrong, please send your log.
+
+Full list: [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 ## Updating to PKP1.3
 

@@ -1,4 +1,4 @@
-<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -22,7 +22,7 @@ viagem no tempo no próprio menu Settings do jogo pode até levar você a evento
 passados. Você precisa ter o jogo e fornecer seu próprio dump; nenhum dado do
 jogo está incluído.
 
-**Versão mais recente: [PKP1.3.1](../../releases/latest)** ·
+**Versão mais recente: [PKP1.3.2](../../releases/latest)** ·
 **Site: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Relatar um bug](../../issues)**
 
@@ -57,21 +57,30 @@ Entre no Discord NX2NX1 em [discord.pkp2nx.com](https://discord.pkp2nx.com): um 
 - **Mostre o que você fez:** uma captura ou um vídeo da sua ilha rodando no PKP2NX, no Discord.
 - **Envie um resultado de teste ou um relato de erro** ([como](https://pkp2nx.com/testing)). Cada relato melhora a próxima versão.
 
-## Novidades do PKP1.3.1
+## Novidades do PKP1.3.2
 
-O PKP1.3.1 é instalado no Switch (app PKP2NX, **System → Updates**) ou pelo
+O PKP1.3.2 é instalado no Switch (app PKP2NX, **System → Updates**) ou pelo
 app de desktop, sem precisar gerar nada de novo. Ainda está no PKP1.2.3 ou
 anterior? Faça antes, uma vez, os [passos do PKP1.3](#updating-to-pkp13) com o
 app de desktop, para que seu save possa crescer.
 
-- **O Link Play entre dois consoles Switch conecta.** Antes, todo log dizia
-  "local wireless: installed ID mismatch" e os consoles não se encontravam.
-  Testado em dois consoles: um visitou a ilha do outro.
-- **Building time skip** agora funciona em construções que levam um dia ou
-  mais, como a Gray Hut ([#4](../../issues/4)). Testado em uma construção
-  curta; se uma de um dia inteiro não terminar, envie seu log.
+- **Pacotes de idioma da comunidade:** uma tradução de fãs feita como mod de
+  RomFS pode ser copiada para a pasta `langpack` do jogo. O PKP2NX não inclui
+  traduções. Veja [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift com seus próprios arquivos de presente**, com Online events
+  ligado. O PKP2NX não contém presentes.
+- **Copy to the console confere o dump primeiro** e recusa um cuja cópia
+  nunca terminou ([#2](../../issues/2)).
+- **Aba Testing** ([#4](../../issues/4)): Learn all moves também desbloqueia
+  Jump, Dive e os bônus de comida; linhas novas **Unlock emotes and photo
+  styles** e **Complete the catalogue** (receitas, Pokédex, habitats,
+  culinária). Faça backup do seu save antes.
+- **Link da comunidade** para o servidor do Discord nos dois apps.
 
-Lista completa (em inglês): [CHANGELOG.md](CHANGELOG.md#pkp131).
+Os desenvolvedores do PKP2NX ainda não testaram nada disso em um console: os
+jogadores testam. Se algo der errado, envie seu log.
+
+Lista completa (em inglês): [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 <a id="updating-to-pkp13"></a>
 ## Atualizar para o PKP1.3
