@@ -40,7 +40,7 @@ menemukan PKP2NX.
 <a id="whats-new-in-pkp131"></a>
 ## Komunitas
 
-Bergabunglah di Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2nx.com): server untuk belajar dan meneliti cara memporting game NX2 (Switch 2) ke NX1 (Switch 1), terutama untuk fork Ounce2NX seperti proyek ini. Laporan bug, hasil pengujian, dan pameran fork sangat diterima. Kamu memerlukan salinan game milikmu sendiri yang diperoleh secara legal. File game, kunci, dump, dan permintaan pembajakan tidak diizinkan di sana.
+Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2nx.com): server untuk belajar dan meneliti cara memporting game NX2 (Switch 2) ke NX1 (Switch 1), terutama untuk fork Ounce2NX seperti proyek ini. Laporan bug, hasil pengujian, dan pameran fork dipersilakan. Kamu memerlukan salinan game milikmu sendiri yang diperoleh secara legal. File game, kunci, dump, dan permintaan pembajakan tidak diizinkan di sana.
 
 ## Yang baru di PKP1.3.1
 
