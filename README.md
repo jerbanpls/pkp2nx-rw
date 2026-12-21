@@ -31,6 +31,10 @@ find PKP2NX.
 | [Performance](https://pkp2nx.com/performance) | Every measured run, with charts and the settings used |
 | [Testing](https://pkp2nx.com/testing) | Tests to repeat on your console, and how to report them |
 
+## Community
+
+Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a study and research server about porting NX2 (Switch 2) games to NX1 (Switch 1), mainly for Ounce2NX forks like this one. Bug reports, test results and fork showcases are welcome. You need your own legally obtained copy of the game. No game files, keys, dumps or piracy requests are allowed there.
+
 ## Guides
 
 | Guide | What it helps with |
