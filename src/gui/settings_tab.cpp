@@ -119,6 +119,21 @@ class SettingsTab : public brls::Box
         gp->addView(er);
         p.column->addView(gp);
 
+        // The community server: a plain link, opened in the browser only when the button is pressed.
+        auto cm = heading("Community");
+        cm->setMarginTop(gap::xl);
+        cm->setMarginBottom(gap::m);
+        p.column->addView(cm);
+        auto cp = panel();
+        cp->addView(body("Join the NX2NX1 Discord: a study and research community for porting NX2 games to "
+                         "NX1, mostly Ounce2NX forks like PKP2NX. Ask for help, share test results, show "
+                         "your fork. Bring your own copy of the game: no game files, keys or piracy."));
+        auto crow = hbox();
+        crow->setMarginTop(gap::m);
+        crow->addView(button("Join the Discord", Kind::Secondary, [] { openFolder("https://discord.pkp2nx.com"); }));
+        cp->addView(crow);
+        p.column->addView(cp);
+
         // Notify only: nothing is downloaded or installed, and nothing is
         // asked of GitHub until Check is pressed.
         if (!payloadRepo().empty()) {

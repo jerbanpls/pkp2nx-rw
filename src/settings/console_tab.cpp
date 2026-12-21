@@ -271,6 +271,13 @@ class AboutTab : public Page
                         "folder\nLogs: logs in each game folder",
                         17));
         content->addView(f);
+        content->addView(section("Community"));
+        auto d = card();
+        d->addView(note("Join the NX2NX1 Discord: porting NX2 games to NX1, help and test results.\n"
+                        "Open discord.pkp2nx.com on your phone or PC.\n"
+                        "Bring your own copy of the game. No game files, keys or piracy.",
+                        17));
+        content->addView(d);
         content->addView(section("Open source"));
         auto l = card();
         l->addView(note("PKP2NX (GPL-3.0-or-later), based on Ounce2NX (MIT)\nborealis: Apache 2.0, with nanovg (zlib), yoga (MIT), "
