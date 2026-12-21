@@ -1,9 +1,9 @@
-<!-- i18n source: 570ed43e50c9d956e7b347b362c2432a1400a9013b539d4cc8369cbb68bdb1e3 -->
+<!-- i18n source: 7b3172d286b3d0f097f2f61dc6077dca8cc4354ba41db85163e9fabb31e92558 -->
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
-[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/badge/downloads-all%20releases-blue)](../../releases)
+[![Star this project](https://img.shields.io/badge/%E2%98%86-star%20this%20project-gold)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
 [![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
