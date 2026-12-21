@@ -1,164 +1,147 @@
-#include "o2n/vdec_core.h"
-
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/vdec_core.h>
 #include <string.h>
-
-/* The protocol core of the nn::codec video decoder (o2n/vdec_core.h). Ported
-   from nxnative's dm/host/hle_codec_video.c (MIT): its buffer, queue and
-   event rules, without its locks, threads and codecs. */
-
-static void drop_pic(O2nVdDropped *d, uint32_t pic)
-{
-    if (pic != O2N_VD_NO_PIC && d && d->n < sizeof(d->pic) / sizeof(d->pic[0])) {
-        d->pic[d->n++] = pic;
-    }
-}
-
-/* Removes i from a ring of indices, keeping the others' order. */
-static void drop_index(uint32_t *q, uint32_t *head, uint32_t *count, uint32_t cap, uint32_t i)
-{
-    uint32_t n = 0, tmp[O2N_VD_BUFS];
-    for (uint32_t k = 0; k < *count; k++) {
-        uint32_t v = q[(*head + k) % cap];
-        if (v != i) {
-            tmp[n++] = v;
-        }
-    }
-    for (uint32_t k = 0; k < n; k++) {
-        q[k] = tmp[k];
-    }
-    *head = 0;
-    *count = n;
-}
-
-static bool push(uint32_t *q, uint32_t head, uint32_t *count, uint32_t cap, uint32_t i)
-{
-    if (*count >= cap) {
-        return false;
-    }
-    q[(head + *count) % cap] = i;
-    (*count)++;
-    return true;
-}
 
 void o2n_vd_init(O2nVdCore *c)
 {
-    memset(c, 0, sizeof(*c));
-    for (uint32_t i = 0; i < O2N_VD_BUFS; i++) {
+    memset(c, 0, sizeof *c);
+    for (unsigned i = 0; i < O2N_VD_BUFS; ++i)
         c->buf[i].pic = O2N_VD_NO_PIC;
-    }
 }
 
 int o2n_vd_pending(const O2nVdCore *c)
 {
-    return (int)c->nheld + (int)c->qcount + (c->busy ? 1 : 0);
+    return c->qcount + c->nheld + c->busy;
 }
 
-/* Waiting pictures and a pending end of stream into the released buffers,
-   in release order. */
-static void fill(O2nVdCore *c, O2nVdFilled *f, O2nVdDropped *d)
+/* Both queues contain buffer indices. Compact in the existing circular
+ * storage when a registration is superseded. Keep the other indices ordered. */
+static void erase(uint32_t *queue, unsigned cap, unsigned head, uint32_t *count,
+                  unsigned index)
 {
-    while (c->pcount && (c->nheld || c->eos_pending)) {
-        uint32_t i = c->pend[c->phead];
-        c->phead = (c->phead + 1) % O2N_VD_BUFS;
-        c->pcount--;
-        O2nVdBuf *b = &c->buf[i];
-        drop_pic(d, b->pic);
-        b->pic = O2N_VD_NO_PIC;
-        if (c->nheld) {
-            O2nVdHeld h = c->held[0];
-            memmove(c->held, c->held + 1, sizeof(c->held[0]) * (O2N_VD_PICS - 1));
-            c->nheld--;
-            b->pic = h.pic;
-            b->w = h.w;
-            b->h = h.h;
-            b->ts = h.ts;
-            b->eos = h.eos;
-            c->pictures++;
-        } else {
-            b->w = b->h = 0;
-            b->ts = 0;
-            b->eos = true;
-            c->eos_pending = false;
-        }
-        b->filled = true;
-        b->filled_gen = b->gen;
-        if (f && f->n < O2N_VD_BUFS) {
-            f->idx[f->n++] = i;
-        }
+    unsigned write = 0;
+    for (unsigned read = 0; read < *count; ++read) {
+        unsigned item = queue[(head + read) % cap];
+        if (item != index)
+            queue[(head + write++) % cap] = item;
+    }
+    *count = write;
+}
+
+static void detach(O2nVdCore *c, unsigned index)
+{
+    erase(c->fifo,O2N_VD_FIFO,c->fhead,&c->fcount,index);
+    erase(c->pend,O2N_VD_BUFS,c->phead,&c->pcount,index);
+}
+
+static void discard(O2nVdDropped *d, unsigned pic)
+{
+    if (pic != O2N_VD_NO_PIC)
+        d->pic[d->n++] = pic;
+}
+
+static void clear_picture(O2nVdBuf *b, O2nVdDropped *drop)
+{
+    discard(drop,b->pic);
+    b->pic = O2N_VD_NO_PIC;
+    b->filled = false;
+    if (++b->gen == 0)
+        b->gen = 1;
+}
+
+static bool enqueue(O2nVdCore *c, unsigned index)
+{
+    c->pend[(c->phead + c->pcount++) % O2N_VD_BUFS] = index;
+    if (c->fcount == O2N_VD_FIFO)
+        return false;
+    c->fifo[(c->fhead + c->fcount++) % O2N_VD_FIFO] = index;
+    return true;
+}
+
+static unsigned pop(uint32_t *queue, unsigned cap, uint32_t *head, uint32_t *count)
+{
+    unsigned result = queue[*head];
+    *head = (*head + 1) % cap;
+    --*count;
+    return result;
+}
+
+static void fill(O2nVdCore *c, O2nVdHeld picture, O2nVdFilled *filled)
+{
+    unsigned index = pop(c->pend,O2N_VD_BUFS,&c->phead,&c->pcount);
+    O2nVdBuf *b = &c->buf[index];
+    b->pic = picture.pic;
+    b->w = picture.w;
+    b->h = picture.h;
+    b->ts = picture.ts;
+    b->eos = picture.eos;
+    b->filled_gen = b->gen;
+    b->filled = true;
+    filled->idx[filled->n++] = index;
+    c->pictures += picture.pic != O2N_VD_NO_PIC;
+}
+
+/* Hand waiting pictures to output buffers in order. EOS without a picture
+ * is a separate marker and must follow the last waiting picture. */
+static void transfer(O2nVdCore *c, O2nVdFilled *filled)
+{
+    while (c->pcount && c->nheld) {
+        O2nVdHeld next = c->held[0];
+        --c->nheld;
+        for (unsigned j = 0; j < c->nheld; ++j)
+            c->held[j] = c->held[j+1];
+        fill(c,next,filled);
+    }
+    if (c->pcount && c->eos_pending) {
+        fill(c,(O2nVdHeld){.pic=O2N_VD_NO_PIC,.eos=true},filled);
+        c->eos_pending = false;
     }
 }
 
-/* The event says a packet can come: it comes up when one was taken (took)
-   or room came back (before: the count before the change), not at every
-   release. nxnative found a player that counts each signal as one packet it
-   may send: raised at every release, its count grew while a seek held the
-   samples back, and the packets it then sent overran the queue. */
-static int ready(const O2nVdCore *c, int before, bool took)
+static int event_after(const O2nVdCore *c, int before)
 {
-    if (o2n_vd_pending(c) >= O2N_VD_READY) {
+    if (o2n_vd_pending(c) >= O2N_VD_READY)
         return O2N_VD_EV_CLEAR;
-    }
-    return took || before >= O2N_VD_READY ? O2N_VD_EV_SIGNAL : O2N_VD_EV_KEEP;
+    return before >= O2N_VD_READY ? O2N_VD_EV_SIGNAL : O2N_VD_EV_KEEP;
 }
 
 uint32_t o2n_vd_register(O2nVdCore *c, uint32_t i, uint32_t pool, uint32_t pidx, bool *fifo_full,
                          O2nVdFilled *filled, O2nVdDropped *drop, int *ev)
 {
-    *fifo_full = false;
-    *ev = O2N_VD_EV_KEEP;
-    if (i >= O2N_VD_BUFS) {
+    if (i >= O2N_VD_BUFS)
         return O2N_VD_RC_BAD_ARG;
-    }
-    O2nVdBuf *b = &c->buf[i];
-    drop_pic(drop, b->pic);
-    drop_index(c->fifo, &c->fhead, &c->fcount, O2N_VD_FIFO, i);
-    drop_index(c->pend, &c->phead, &c->pcount, O2N_VD_BUFS, i);
-    /* A new generation, as at a Release: the handle Acquire gives for it is
-       reached when a picture lands, not at once. */
-    uint32_t gen = b->gen + 1;
-    memset(b, 0, sizeof(*b));
-    b->reg = true;
-    b->pic = O2N_VD_NO_PIC;
-    b->pool = pool;
-    b->pidx = pidx;
-    b->gen = gen ? gen : 1;
-    push(c->pend, c->phead, &c->pcount, O2N_VD_BUFS, i);
-    *fifo_full = !push(c->fifo, c->fhead, &c->fcount, O2N_VD_FIFO, i);
     int before = o2n_vd_pending(c);
-    fill(c, filled, drop);
-    *ev = ready(c, before, false);
+    detach(c,i);
+    O2nVdBuf *b = &c->buf[i];
+    clear_picture(b,drop);
+    unsigned generation = b->gen;
+    *b = (O2nVdBuf){.reg=true,.gen=generation,.pic=O2N_VD_NO_PIC,.pool=pool,.pidx=pidx};
+    *fifo_full = !enqueue(c,i);
+    transfer(c,filled);
+    *ev = event_after(c,before);
     return 0;
 }
 
 uint32_t o2n_vd_unregister(O2nVdCore *c, uint32_t i, O2nVdDropped *drop)
 {
-    if (i >= O2N_VD_BUFS) {
+    if (i >= O2N_VD_BUFS)
         return O2N_VD_RC_BAD_ARG;
-    }
+    detach(c,i);
     O2nVdBuf *b = &c->buf[i];
-    drop_pic(drop, b->pic);
-    b->pic = O2N_VD_NO_PIC;
+    clear_picture(b,drop);
     b->reg = false;
-    b->filled = false;
-    b->gen++;
-    drop_index(c->fifo, &c->fhead, &c->fcount, O2N_VD_FIFO, i);
-    drop_index(c->pend, &c->phead, &c->pcount, O2N_VD_BUFS, i);
     return 0;
 }
 
 int o2n_vd_reset(O2nVdCore *c, O2nVdDropped *drop)
 {
-    /* The queue starts again at its head. A packet being decoded keeps its
-       input slot (the one before the head) until it is done: while it is
-       busy, at most O2N_VD_HOLD - 1 packets queue, and they never wrap onto
-       it. */
     c->qcount = 0;
-    for (uint32_t k = 0; k < c->nheld; k++) {
-        drop_pic(drop, c->held[k].pic);
-    }
+    for (unsigned i = 0; i < c->nheld; ++i)
+        discard(drop,c->held[i].pic);
     c->nheld = 0;
     c->eos_pending = false;
-    c->epoch++;
+    ++c->epoch;
     c->reopen = true;
     return O2N_VD_EV_SIGNAL;
 }
@@ -172,68 +155,50 @@ uint32_t o2n_vd_submit(O2nVdCore *c, uint64_t size, int64_t ts, bool eos, uint32
                        int *ev)
 {
     if (o2n_vd_pending(c) >= O2N_VD_HOLD) {
-        c->refused++;
+        ++c->refused;
         *ev = O2N_VD_EV_CLEAR;
         return O2N_VD_RC_BUSY;
     }
-    uint32_t s = (c->qhead + c->qcount) % O2N_VD_HOLD;
-    c->q[s].ts = ts;
-    c->q[s].size = size;
-    c->q[s].eos = eos;
-    c->qcount++;
-    c->submits++;
-    *slot = s;
-    *ev = ready(c, 0, true);
+    unsigned next = (c->qhead + c->qcount) % O2N_VD_HOLD;
+    c->q[next] = (O2nVdPacket){.size=size,.ts=ts,.eos=eos};
+    ++c->qcount;
+    ++c->submits;
+    *slot = next;
+    *ev = o2n_vd_pending(c) < O2N_VD_READY ? O2N_VD_EV_SIGNAL : O2N_VD_EV_CLEAR;
     return 0;
 }
 
 uint32_t o2n_vd_acquire(O2nVdCore *c, uint32_t *idx, uint32_t *gen)
 {
-    if (!c->fcount) {
+    if (!c->fcount)
         return O2N_VD_RC_NONE;
-    }
-    uint32_t i = c->fifo[c->fhead];
-    c->fhead = (c->fhead + 1) % O2N_VD_FIFO;
-    c->fcount--;
-    *idx = i;
-    *gen = c->buf[i].gen;
+    *idx = pop(c->fifo,O2N_VD_FIFO,&c->fhead,&c->fcount);
+    *gen = c->buf[*idx].gen;
     return 0;
 }
 
 uint32_t o2n_vd_release(O2nVdCore *c, uint32_t i, O2nVdFilled *filled, O2nVdDropped *drop,
                         int *ev)
 {
-    *ev = O2N_VD_EV_KEEP;
-    if (i >= O2N_VD_BUFS || !c->buf[i].reg) {
+    if (i >= O2N_VD_BUFS || !c->buf[i].reg)
         return O2N_VD_RC_BAD_ARG;
-    }
-    O2nVdBuf *b = &c->buf[i];
-    b->gen++;
-    b->filled = false;
-    /* Its picture is no longer the client's to read. */
-    drop_pic(drop, b->pic);
-    b->pic = O2N_VD_NO_PIC;
-    /* A buffer released before its picture came is still waiting for one:
-       once in the queue, under its new generation. */
-    drop_index(c->pend, &c->phead, &c->pcount, O2N_VD_BUFS, i);
-    push(c->pend, c->phead, &c->pcount, O2N_VD_BUFS, i);
-    push(c->fifo, c->fhead, &c->fcount, O2N_VD_FIFO, i);
     int before = o2n_vd_pending(c);
-    fill(c, filled, drop);
-    *ev = ready(c, before, false);
+    detach(c,i);
+    clear_picture(&c->buf[i],drop);
+    enqueue(c,i);
+    transfer(c,filled);
+    *ev = event_after(c,before);
     return 0;
 }
 
 uint32_t o2n_vd_props(const O2nVdCore *c, uint32_t i, uint16_t *w, uint16_t *h, int64_t *ts,
                       bool *eos)
 {
-    if (i >= O2N_VD_BUFS) {
+    if (i >= O2N_VD_BUFS)
         return O2N_VD_RC_BAD_ARG;
-    }
     const O2nVdBuf *b = &c->buf[i];
-    if (!b->filled) {
+    if (!b->reg || !b->filled)
         return O2N_VD_RC_NONE;
-    }
     *w = b->w;
     *h = b->h;
     *ts = b->ts;
@@ -243,25 +208,21 @@ uint32_t o2n_vd_props(const O2nVdCore *c, uint32_t i, uint16_t *w, uint16_t *h, 
 
 bool o2n_vd_sync_reached(const O2nVdCore *c, uint32_t i, uint32_t gen)
 {
-    if (i >= O2N_VD_BUFS) {
-        return true;
-    }
-    return c->buf[i].filled && c->buf[i].filled_gen >= gen;
+    return i >= O2N_VD_BUFS || (c->buf[i].filled && c->buf[i].filled_gen >= gen);
 }
 
 bool o2n_vd_take(O2nVdCore *c, uint32_t *slot, O2nVdPacket *p, uint32_t *epoch, bool *reopen)
 {
-    if (c->busy || !c->qcount || c->nheld >= O2N_VD_PICS) {
+    if (c->busy || !c->qcount || c->nheld >= O2N_VD_PICS)
         return false;
-    }
     *slot = c->qhead;
     *p = c->q[c->qhead];
-    c->qhead = (c->qhead + 1) % O2N_VD_HOLD;
-    c->qcount--;
-    c->busy = true;
     *epoch = c->epoch;
     *reopen = c->reopen;
     c->reopen = false;
+    c->qhead = (c->qhead + 1) % O2N_VD_HOLD;
+    --c->qcount;
+    c->busy = true;
     return true;
 }
 
@@ -271,23 +232,18 @@ int o2n_vd_done(O2nVdCore *c, uint32_t epoch, uint32_t pic, uint16_t w, uint16_t
     int before = o2n_vd_pending(c);
     c->busy = false;
     if (epoch != c->epoch) {
-        /* A Stop / Flush came since the packet was taken. */
-        drop_pic(drop, pic);
-    } else {
-        if (pic != O2N_VD_NO_PIC && c->nheld < O2N_VD_PICS) {
-            O2nVdHeld *x = &c->held[c->nheld++];
-            x->pic = pic;
-            x->w = w;
-            x->h = h;
-            x->ts = ts;
-            x->eos = eos;
-        } else {
-            drop_pic(drop, pic);
-            if (eos) {
-                c->eos_pending = true;
-            }
-        }
-        fill(c, filled, drop);
+        discard(drop,pic);
+        return event_after(c,before);
     }
-    return ready(c, before, false);
+    if (pic != O2N_VD_NO_PIC) {
+        O2nVdHeld picture = {.pic=pic,.w=w,.h=h,.ts=ts,.eos=eos};
+        if (c->nheld == O2N_VD_PICS)
+            discard(drop,pic);
+        else
+            c->held[c->nheld++] = picture;
+    } else if (eos) {
+        c->eos_pending = true;
+    }
+    transfer(c,filled);
+    return event_after(c,before);
 }
