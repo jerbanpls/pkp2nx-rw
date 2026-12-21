@@ -1,4 +1,4 @@
-<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
+<!-- i18n source: 2fc1e72eccf426898ecdf1eae421e8a219f23b6a2f59b06851a942868cc26566 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -15,7 +15,7 @@ viagem no tempo no próprio menu Settings do jogo pode até levar você a evento
 passados. Você precisa ter o jogo e fornecer seu próprio dump; nenhum dado do
 jogo está incluído.
 
-**Versão mais recente: [PKP1.3](../../releases/latest)** ·
+**Versão mais recente: [PKP1.3.1](../../releases/latest)** ·
 **Site: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Relatar um bug](../../issues)**
 

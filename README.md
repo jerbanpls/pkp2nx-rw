@@ -11,7 +11,7 @@ this time where they do, and time travel in the game's own Settings menu can
 even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
-**Latest release: [PKP1.3](../../releases/latest)** ·
+**Latest release: [PKP1.3.1](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 

@@ -1,4 +1,4 @@
-<!-- i18n source: d52b1d93c88797aacd080836b325920d626da9938c89e8a5e85c4516791c4ec5 -->
+<!-- i18n source: 2fc1e72eccf426898ecdf1eae421e8a219f23b6a2f59b06851a942868cc26566 -->
 # PKP2NX (`pkp2nx-rw`)
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
@@ -14,7 +14,7 @@ Switch 1 포크는 PKP2NX뿐이며, 게임 자체의 Settings 메뉴에 있는 �
 지난 이벤트에 갈 수도 있습니다. 게임을 소유하고 직접 덤프를 준비해야 하며,
 게임 데이터는 포함되어 있지 않습니다.
 
-**최신 릴리스: [PKP1.3](../../releases/latest)** ·
+**최신 릴리스: [PKP1.3.1](../../releases/latest)** ·
 **웹사이트: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[버그 신고](../../issues)**
 
