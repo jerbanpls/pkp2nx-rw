@@ -1,0 +1,47 @@
+# Announces a published release in the NX2NX1 Discord (#announcements), pinging the
+# opt-in Updates role. A release is drafted by the release workflow and made public
+# by hand; publishing it is what triggers this. Pre-releases are not announced.
+# Run it by hand (Actions > discord-release > Run workflow) for a dry run: the post
+# is printed in the log and nothing is sent.
+name: discord-release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build the post for (dry run: printed, never sent)"
+        required: true
+        default: "vPKP1.3.1"
+
+permissions:
+  contents: read
+
+jobs:
+  post:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the post
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          ROLE_ID: ${{ secrets.DISCORD_UPDATES_ROLE_ID }}
+        run: |
+          tag="${EVENT_TAG:-$INPUT_TAG}"
+          gh release view "$tag" --json name,body,url,isPrerelease > release.json
+          if [ "$(jq -r .isPrerelease release.json)" = "true" ]; then
+            echo "pre-release: not announced"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
+          fi
+          python3 scripts/discord_release_post.py release.json "$ROLE_ID" > payload.json
+          echo "---- the post ----"
+          jq -r .content payload.json
+      - name: Send to Discord
+        if: github.event_name == 'release' && env.SKIP != '1'
+        env:
+          WEBHOOK: ${{ secrets.DISCORD_ANNOUNCE_WEBHOOK }}
+        run: |
+          curl --fail-with-body -sS -H 'Content-Type: application/json' --data @payload.json "$WEBHOOK" > /dev/null
