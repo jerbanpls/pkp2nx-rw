@@ -42,6 +42,8 @@ int main(void)
     h[0]=0; CHECK(o2n_up_hdr_check(h,&first)==1);
     o2n_up_fxaa_source(a);CHECK(a[0]==0xffb3cce6 && a[255]==0xff33261a);
     CHECK(!o2n_up_fxaa_check(a,&blended,&first)&&!blended);
+    a[50]=(a[50]&~255u)|80; CHECK(o2n_up_fxaa_check(a,&blended,&first)==1 && first==50);
+    o2n_up_fxaa_source(a); a[48]=(a[48]&~255u)|80; CHECK(!o2n_up_fxaa_check(a,&blended,&first) && blended==1);
     o2n_up_fxaa_hdr_source(h);CHECK(!o2n_up_fxaa_hdr_check(h,&blended,&first)&&!blended);
     o2n_up_edge_source(a);CHECK(a[0]==0xffff00ff && a[42]==0xffc814e6);
     o2n_up_edge_expect(a);CHECK(!o2n_up_edge_check(a,&worst)&&!worst);
