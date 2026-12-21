@@ -54,9 +54,11 @@ static void sink(void *ctx, const char *line, size_t len)
     }
 }
 
-bool o2n_logfile_open(const char *path)
+static int g_busy; /* a pump, or a late start (o2n_log_force_info), is running */
+
+/* Rotates last.log to prev.log and opens a new last.log. g_file is NULL. */
+static bool open_new(const char *path)
 {
-    o2n_logfile_close();
     char prev[O2N_PATH_MAX];
     snprintf(prev, sizeof(prev), "%s/prev.log", o2n_log_dir());
     remove(prev);
@@ -79,12 +81,48 @@ bool o2n_logfile_open(const char *path)
     return g_file != NULL;
 }
 
+bool o2n_logfile_open(const char *path)
+{
+    o2n_logfile_close();
+    return open_new(path);
+}
+
+bool o2n_log_force_info(const char *why)
+{
+    const int was = o2n_log_get_level();
+    if (was >= O2N_LOG_INFO) {
+        return true;
+    }
+    bool opened = false;
+    if (!g_file) {
+        /* Log detail Off: no file yet. Take the writer so no pump runs
+           while it is opened; busy now, try again on the next call. */
+        if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQUIRE)) {
+            return false;
+        }
+        char path[O2N_PATH_MAX];
+        snprintf(path, sizeof(path), "%s/last.log", o2n_log_dir());
+        opened = open_new(path);
+        __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
+        if (!opened) {
+            return true; /* no file can be made: nothing more to try */
+        }
+    }
+    o2n_log_set_level(O2N_LOG_INFO);
+    O2N_INFO("log: Normal from now on for this run (%s); Log detail is %s and stays so in the "
+             "settings.%s", why ? why : "asked for", o2n_level_name(was),
+             opened ? " This log starts here: the boot lines and frame pacing from the start "
+                      "are missing (they come at the next game start)."
+                    : "");
+    o2n_logfile_pump();
+    return true;
+}
+
 /* The supervisor's, or the boot and run watchdogs' when the supervisor is
    stuck: one at a time (a pump already running is not waited for). */
 void o2n_logfile_pump(void)
 {
-    static int busy;
-    if (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE)) {
+    if (__atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQUIRE)) {
         return;
     }
     uint64_t dropped = o2n_log_dropped();
@@ -100,7 +138,7 @@ void o2n_logfile_pump(void)
         fflush(g_file);
         fsync(fileno(g_file));
     }
-    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
 }
 
 void o2n_logfile_close(void)

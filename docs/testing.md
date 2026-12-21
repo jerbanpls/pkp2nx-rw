@@ -11,6 +11,10 @@ keys or dumps.
 **Logs are off by default.** A report without a log tells us little, and the
 log of a run you did not record cannot be made afterwards. Before every test:
 
+**Testing tab (T10):** while **Testing features** is on, the game writes a
+Normal log by itself (PKP1.3.2 and newer). For every other test, turn the log
+on yourself:
+
 1. In the PKP2NX Settings app, open the game, then **Troubleshooting**.
 2. Set **Log detail** to **Normal**. (Not **Off**; it is slightly slower than
    Off, so switch it back when you are done testing.)

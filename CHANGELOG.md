@@ -60,6 +60,12 @@ Updates**. Start the desktop app and accept its update too, for the dump check.
   Cut, Water Gun, Rock Smash, and Surf, each once its move is learned. Before,
   it learned the moves only (issue #4). Back up your save first. Built, not yet
   run on a console.
+- **Testing features writes a log.** While the Testing tab's **Testing
+  features** switch is on, the game writes a log at **Normal**, even when
+  **Log detail** is Off, so every Testing report can include one. It starts at
+  the next game start, or within about a second when you turn the switch on in
+  the game. Your Log detail choice stays as it is, and the settings app's Log
+  detail row says when this applies. Built, not yet run on a console.
 
 ## PKP1.3.1
 

@@ -113,6 +113,19 @@ int main(int argc, char** argv) {
     std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "craft_range = on\nskip_build = on\n";
     settings::load(argv[1]);
     assert(settings::get_bool(Key::CraftRange));
+    {   // file_bool: the boot's read of Testing features (o2n_mods_want_log), before the mods load; changes no setting
+        const std::filesystem::path d = std::filesystem::path(argv[1]) / "want-log";
+        std::filesystem::create_directory(d);
+        assert(!settings::file_bool(d.c_str(), Key::Testing));   // no mods.ini: the default (off)
+        std::ofstream(d / "mods.ini") << "testing_other = on\ntesting = off\n";
+        assert(!settings::file_bool(d.c_str(), Key::Testing));
+        std::ofstream(d / "mods.ini") << "# x\n  testing   =   on\n";
+        assert(settings::file_bool(d.c_str(), Key::Testing));
+        std::ofstream(d / "mods.ini") << "testing = 1\ntesting = off\n";   // the last line wins, as in load()
+        assert(!settings::file_bool(d.c_str(), Key::Testing));
+        std::ofstream(d / "mods.ini") << "testing = true\n";
+        assert(settings::file_bool(d.c_str(), Key::Testing) && !settings::get_bool(Key::Testing));
+    }
     const auto& row = settings::row(Key::SkipBuild);
     assert(!std::strcmp(row.name, "skip_build") && std::strstr(row.note, "Retired"));
     auto& tab = options_detail::mods_tab();

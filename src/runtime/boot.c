@@ -1553,6 +1553,9 @@ static void handheld_clocks(const O2nGameInfo *gi)
 
 #include "ldn_control.h"
 
+/* A mod folder may define it (o2n/modhook.h); absent, its address is NULL. */
+extern bool o2n_mods_want_log(const char *game_dir) __attribute__((weak));
+
 /* ldn uses the cached list. Storage tells us whether refreshing can help.
    Returns the ID to write in for the game's default one (ldn_pick), 0 for
    none. */
@@ -1694,15 +1697,30 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     /* The game's own log folder; the shared one if it cannot be made. */
     o2n_log_set_dir(game);
     snprintf(log_path, sizeof(log_path), "%s/last.log", o2n_log_dir());
+    /* The mod folder can ask for a log at Normal for this run (Pokopia: its
+       Testing features switch); settings.ini keeps its own log_level. */
+    int level = cfg->log_level;
+    bool forced = false;
+    if (level < O2N_LOG_INFO && o2n_mods_want_log) {
+        snprintf(path, sizeof(path), "%s/%s", O2N_GAMES_DIR, game);
+        if (o2n_mods_want_log(path)) {
+            level = O2N_LOG_INFO;
+            forced = true;
+        }
+    }
     /* log_level off: no last.log (the earlier logs stay as they are); the
        one-line summary for the settings app is still written. */
-    if (cfg->log_level != O2N_LOG_OFF && !o2n_logfile_open(log_path)) {
+    if (level != O2N_LOG_OFF && !o2n_logfile_open(log_path)) {
         snprintf(err, errsz, "cannot create %s", log_path);
         return -1;
     }
-    o2n_log_set_level(cfg->log_level);
+    o2n_log_set_level(level);
     o2n_logfile_set_mirror(hooks ? hooks->print : NULL);
     log_header(cfg, game);
+    if (forced) {
+        O2N_INFO("log: Normal for this run because Testing features is on in the game; Log "
+                 "detail is %s and stays so in the settings", o2n_level_name(cfg->log_level));
+    }
     o2n_logfile_pump();
 
     /* 1. Self-test. */
@@ -3243,7 +3261,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     g_o2n_gfx.frame_timestamps =
         cfg->gpu_timing == 1 ||
         (cfg->gpu_timing == 0 && (cfg->diagnostics || cfg->draw_timing ||
-                                  cfg->log_level >= O2N_LOG_INFO));
+                                  o2n_log_get_level() >= O2N_LOG_INFO));
     O2N_INFO("frame pacing: GPU timestamps %s (gpu_timing %s)",
              g_o2n_gfx.frame_timestamps ? "on" : "off",
              cfg->gpu_timing == 1 ? "on" : cfg->gpu_timing == 2 ? "off" : "auto");

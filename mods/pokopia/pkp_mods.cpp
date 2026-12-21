@@ -94,10 +94,17 @@ namespace nxrt::games::pkp::version_detail {
 uint64_t value_has_no_2_0_1a_counterpart(uint64_t v300) { return v300; }
 }  // namespace nxrt::games::pkp::version_detail
 
+// At boot, before the log opens (o2n/modhook.h): Testing features on in mods.ini means this run logs at Normal.
+extern "C" bool o2n_mods_want_log(const char* game_dir) { return settings::file_bool(game_dir, settings::Key::Testing); }
+
 // The runtime's background thread (o2n/modhook.h), about once a second: settings changed in the game's Settings tab are saved
 // to mods.ini here, never on a game thread.
 extern "C" void o2n_mods_background(void) {
     nxrt::games::pkp::options_detail::time_sample();   // time travel: the console's time for the Time tab (game threads cannot read it)
+    // Testing features on: this run logs at Normal (testers' reports need the log). Once a run; the runtime never lowers it.
+    static bool log_forced;
+    if (!log_forced && nxrt::g_host && nxrt::g_host->force_log && settings::get_bool(settings::Key::Testing))
+        log_forced = nxrt::g_host->force_log("Testing features turned on");
     if (!nxrt::g_host || !settings::dirty()) return;
     NXLOG_I("mods", "settings changed: mods.ini %s", settings::save() ? "saved" : "NOT saved");
 }

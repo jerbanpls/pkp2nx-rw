@@ -16,6 +16,7 @@
 
 extern "C" {
 #include "o2n/dump.h"
+#include "o2n/log.h"
 #include "o2n/lsfg_status.h"
 #include "o2n/npdm.h"
 #include "o2n/romfs_io.h"
@@ -605,9 +606,15 @@ class GameTab : public Page
     void addLogLevel()
     {
         /* The list starts with Off (O2N_LOG_OFF, -1). */
+        const std::string dir = games()[index].dir();
         addSelector("Log detail", LOG_LEVELS, [this] { return cfg.log_level + 1; },
                     [this](int i) { cfg.log_level = i - 1; },
-                    [] {
+                    [this, dir] {
+                        /* The runtime logs at Normal anyway while the game's
+                           Testing features switch is on (o2n_mods_want_log). */
+                        if (cfg.log_level < O2N_LOG_INFO && testingOn(dir)) {
+                            return std::string("Normal while Testing features is on in the game");
+                        }
                         return std::string("Off writes no logs");
                     });
     }
@@ -648,6 +655,32 @@ class GameTab : public Page
                                                ? "Ends the game after this many failures in a row"
                                                : "");
                     });
+    }
+
+    // The game's mods.ini has "testing = on" (Pokopia's Testing features
+    // switch; other games have no such line). Same reading as the mod's
+    // settings::file_bool: on, true or 1; the last line wins.
+    static bool testingOn(const std::string& dir)
+    {
+        FILE* f = fopen((dir + "/mods.ini").c_str(), "r");
+        if (!f) {
+            return false;
+        }
+        bool on = false;
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            const char* p = line;
+            while (*p == ' ' || *p == '\t') p++;
+            if (strncmp(p, "testing", 7) != 0) continue;
+            p += 7;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p != '=') continue;
+            p++;
+            while (*p == ' ' || *p == '\t') p++;
+            on = !strncmp(p, "on", 2) || !strncmp(p, "true", 4) || *p == '1';
+        }
+        fclose(f);
+        return on;
     }
 
     // The language pack folder as the runtime will take it at the next start

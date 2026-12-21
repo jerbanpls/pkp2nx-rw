@@ -284,7 +284,7 @@ The settings are saved per game in
 | `overlay` | `off`, `on` | a status strip at the bottom of the screen |
 | `video_capture` | `off`, `on` | allow video recording (sets 96 MiB aside) |
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
-| `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log |
+| `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log; Pokopia logs at `info` or more anyway while its Testing features switch (`mods.ini` `testing = on`) is on, without changing this value |
 | `diagnostics` | `off`, `on` | rendering dumps; slow, leave off to play |
 | `gpu_timing` | `auto`, `on`, `off` | GPU timestamps for the log's frame pacing summary; `auto` (the default) takes them only when `log_level` is `info` or more, so with no log they cost nothing |
 
@@ -312,7 +312,9 @@ delete the `gifts` folder or turn Online events off.
 ## Logs
 
 Logs are off by default. Set **Log detail** in the game's
-**Troubleshooting** settings, play, then fetch them:
+**Troubleshooting** settings, play, then fetch them. (Pokopia: while the
+Testing tab's **Testing features** switch is on, the game logs at Normal
+anyway.)
 
 ```bash
 python3 -I scripts/sdftp.py pull-logs --game <profile>

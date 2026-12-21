@@ -56,5 +56,8 @@ bool dirty();
 // Boot only (newlib): reads <game_dir>/mods.ini; save() writes it (not on a game thread).
 void load(const char* game_dir);
 bool save();
+// One on/off setting straight from <game_dir>/mods.ini, as load() would read it (its default when the file or line is missing).
+// Changes nothing and logs nothing: for the runtime's boot, before the mods are installed (newlib, launcher thread).
+bool file_bool(const char* game_dir, Key k);
 
 }  // namespace nxrt::games::pkp::settings
