@@ -39,6 +39,14 @@ Updates**. Start the desktop app and accept its update too, for the dump check.
   a **Join the Discord** button, and the Switch settings app shows the server's
   address, discord.pkp2nx.com. Built, not yet run on a console.
 
+### Changed
+
+- **Learn all moves** (Testing tab) now also unlocks Jump, Liquid Absorption
+  (after Water Gun), and Dive (after Surf), plus the food boosts of Leafage,
+  Cut, Water Gun, Rock Smash, and Surf, each once its move is learned. Before,
+  it learned the moves only (issue #4). Back up your save first. Built, not yet
+  run on a console.
+
 ## PKP1.3.1
 
 You must own the game and supply your own dump. No game data is included.

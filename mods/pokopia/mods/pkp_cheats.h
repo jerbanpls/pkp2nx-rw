@@ -40,7 +40,8 @@ bool unlock_recipes(::Ctx* c, bool on = false);
 // when any item changed.
 bool complete_items(::Ctx* c, bool on = false);
 // Learns every move the player does not know yet, through the game's own learner (layout::kSkillLearn, no learn message), and sets the
-// Surf / Glide permission flags for those two. Only moves that are both in the save editor's move list (1..6, 10..13) and real in the
+// Surf / Glide permission flags for those two, then Jump, Liquid absorption, Dive and the food boosts (each once its move is
+// learned). Only moves that are both in the save editor's move list (1..6, 10..13) and real in the
 // game's move table (layout::kSkillDataMessage); other ids stay alone. True when any move or flag changed.
 bool learn_moves(::Ctx* c, bool on = false);
 // Max friendship: every creature loaded nearby that the player has met gets the game's own setter asked for the

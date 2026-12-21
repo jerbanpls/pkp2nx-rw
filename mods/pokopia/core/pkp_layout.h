@@ -369,6 +369,12 @@ constexpr uint64_t kSkillLearn = M(0x3f9cb0), kSkillLearnThis = 0x108;
 constexpr uint64_t kSkillDataTable = V300(0x9c8ull, 0ull), kSkillDataMessage = 0x16;
 constexpr uint32_t kSkillDataMessageMax = 0x18ff;
 constexpr uint32_t kFlagSurf = 56, kFlagGlide = 57;
+// More function flags the save editor sets (PokoHex FunctionFlagInfo.cs names, GPL-3.0; the same bits in 3.0.0, save_fields.cpp):
+// Jump (82, the move before Glide), Liquid absorption (54, after Water Gun), Dive (148, after Surf) and the food boosts: Leafage 71,
+// Cut 72, Water Gun 73, Rock Smash 74 with its extra effect 125, Surf 153 (after Dive). No learner writes them.
+constexpr uint32_t kFlagJump = 82, kFlagLiquidAbsorption = 54, kFlagDive = 148;
+constexpr uint32_t kFlagBoostLeafage = 71, kFlagBoostCut = 72, kFlagBoostWaterGun = 73, kFlagBoostRockSmash = 74,
+                   kFlagBoostRockSmashExtra = 125, kFlagBoostSurf = 153;
 // ---- Life Coins and challenges (town goals) ----
 constexpr uint64_t kSaveMoney = V300(0x75f794ull, 0x7416acull);        // save root: u32 Life Coins (CMNDAT; getter 0x645ee8, setter 0x645ebc caps it)
 constexpr uint32_t kMoneyMax = 999999;

@@ -367,9 +367,20 @@ bool real_move(::Ctx* c, uint32_t id) {
 // are learned by game code too (0x60e328) but have their own Link Play handling (layout.h), so they stay out until a console test says.
 bool listed_move(uint32_t id) { return (id >= 1 && id <= 6) || (id >= 10 && id <= 13); }
 
+// A function flag (save root + kSaveAbilities, bit n at byte n >> 3, bit n & 7): read, and set (true when it was clear).
+bool has_flag(uint64_t flags, uint32_t n) { return (guest::rd<uint8_t>(flags + (n >> 3)) >> (n & 7)) & 1; }
+bool set_flag(uint64_t flags, uint32_t n) {
+    if (has_flag(flags, n)) return false;
+    const uint64_t at = flags + (n >> 3);
+    guest::wr<uint8_t>(at, static_cast<uint8_t>(guest::rd<uint8_t>(at) | (1u << (n & 7))));
+    return true;
+}
+
 // Learn all moves (PKP1.3-pre2). Each move goes through the game's learner kSkillLearn with no learn message (w2 0):
 // it sets the learned bit and, for a wheel move, does what the game does when one is learned (puts it on the wheel, hands it to the
 // player). Surf and Glide also get their permission flag (raw bit, as the save editor sets it; no learner writes it).
+// PKP1.3.2 (issue #4): also the steps the move list leaves out, as raw flags the same way: Jump, Liquid absorption, Dive and the food
+// boosts (layout.h kFlagJump..). Read from the save editor and PokoHex's flag names; not run on a console yet.
 bool learn_moves(::Ctx* c, bool on) {
     const uint64_t save = save_if_allowed(c, "learn moves", testing(on));
     if (!save) return false;
@@ -398,19 +409,23 @@ bool learn_moves(::Ctx* c, bool on) {
             }
         }
         const uint32_t flag = id == 10 ? layout::kFlagSurf : id == 11 ? layout::kFlagGlide : 0;
-        if (flag) {
-            const uint64_t at = flags + (flag >> 3);
-            const uint8_t b = guest::rd<uint8_t>(at), mask = static_cast<uint8_t>(1u << (flag & 7));
-            if (!(b & mask)) {
-                guest::wr<uint8_t>(at, static_cast<uint8_t>(b | mask));
-                ++flags_set;
-            }
-        }
+        if (flag && set_flag(flags, flag)) ++flags_set;
     }
-    NXLOG_I(kTag, "learn moves: %u newly learned (ids mask 0x%llx), %u not taken by the learner, %u Surf/Glide flags set; real in the table "
-            "0x%llx; real but not listed (left alone) 0x%llx; listed but not real (left alone) 0x%llx", count,
-            static_cast<unsigned long long>(learned), failed, flags_set, static_cast<unsigned long long>(real),
+    // The steps the move list does not hold, each only once its move is learned (the save editor's order: Dive before Surf's boost).
+    auto known = [&](uint32_t id) { return (guest::rd<uint8_t>(hist + id * layout::kSkillHistorySize + layout::kSkillHistoryLearned) & 1) != 0; };
+    uint32_t extras = 0;
+    extras += set_flag(flags, layout::kFlagJump);
+    if (known(3)) extras += set_flag(flags, layout::kFlagLiquidAbsorption) + set_flag(flags, layout::kFlagBoostWaterGun);
+    if (known(10) && has_flag(flags, layout::kFlagSurf)) extras += set_flag(flags, layout::kFlagDive);
+    if (known(1)) extras += set_flag(flags, layout::kFlagBoostLeafage);
+    if (known(5)) extras += set_flag(flags, layout::kFlagBoostCut);
+    if (known(4)) extras += set_flag(flags, layout::kFlagBoostRockSmash) + set_flag(flags, layout::kFlagBoostRockSmashExtra);
+    if (known(10) && has_flag(flags, layout::kFlagDive)) extras += set_flag(flags, layout::kFlagBoostSurf);
+    NXLOG_I(kTag, "learn moves: %u newly learned (ids mask 0x%llx), %u not taken by the learner, %u Surf/Glide flags set, %u Jump/Dive/"
+            "absorption/food boost flags set; real in the table 0x%llx; real but not listed (left alone) 0x%llx; listed but not real (left "
+            "alone) 0x%llx", count, static_cast<unsigned long long>(learned), failed, flags_set, extras, static_cast<unsigned long long>(real),
             static_cast<unsigned long long>(unlisted), static_cast<unsigned long long>(missing));
+    flags_set += extras;
     if (!count && !flags_set) return false;
     notices::post("cheats", "All moves learned");
     return true;
