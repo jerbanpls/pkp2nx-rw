@@ -37,6 +37,10 @@ PKP2NX가 잘 작동한다면 **이 프로젝트에 스타를 눌러 주세요**
 
 
 <a id="whats-new-in-pkp131"></a>
+## 커뮤니티
+
+NX2NX1 Discord에 참여하세요: [discord.pkp2nx.com](https://discord.pkp2nx.com). NX2(Switch 2) 게임을 NX1(Switch 1)으로 이식하는 방법을 공부하고 연구하는 서버이며, 주로 이 프로젝트와 같은 Ounce2NX 포크를 위한 곳입니다. 버그 보고, 테스트 결과, 포크 소개를 환영합니다. 합법적으로 구한 본인의 게임 사본이 필요합니다. 게임 파일, 키, 덤프, 불법 복제 요청은 허용되지 않습니다.
+
 ## PKP1.3.1의 새로운 점
 
 PKP1.3.1은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱 앱으로 설치되며,

@@ -38,6 +38,10 @@ PKP2NX が動いたら、ぜひ**このプロジェクトにスターを**付け
 
 
 <a id="whats-new-in-pkp131"></a>
+## コミュニティ
+
+NX2NX1 の Discord にご参加ください: [discord.pkp2nx.com](https://discord.pkp2nx.com)。NX2（Switch 2）のゲームを NX1（Switch 1）へ移植することについて学び、調べるためのサーバーで、主にこのような Ounce2NX のフォーク向けです。バグ報告、テスト結果、フォークの紹介を歓迎します。ご自身で合法的に入手したゲームのコピーが必要です。ゲームファイル、キー、ダンプ、海賊版の要求は禁止です。
+
 ## PKP1.3.1 の新機能
 
 PKP1.3.1 は Switch 上（PKP2NX アプリの **System → Updates**）でも、デスクトップアプリでも
