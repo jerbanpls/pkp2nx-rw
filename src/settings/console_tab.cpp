@@ -378,6 +378,19 @@ class PkpShell : public brls::Box
         fill->setGrow(1);
         top->addView(fill);
 
+        // The community server, kept in view on every tab (text only: the console cannot open a link).
+        auto dc = row();
+        dc->setBackgroundColor(color::card());
+        dc->setBorderColor(color::accent());
+        dc->setBorderThickness(1);
+        dc->setCornerRadius(14);
+        dc->setPadding(5, 14, 5, 14);
+        dc->setShrink(0);
+        auto dcText = text("Discord  discord.pkp2nx.com", 16, color::accent());
+        dcText->setSingleLine(true);
+        dc->addView(dcText);
+        top->addView(dc);
+
         anchor = new brls::Box();
         anchor->setWidth(1);
         anchor->setHeight(1);
