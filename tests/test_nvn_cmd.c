@@ -8,6 +8,19 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr,"line %d: %s\n",__LINE__,#c); ++failures; } } while (0)
 static _Alignas(16) uint8_t cmd[4096],ctl[4096],cmd2[4096],ctl2[4096];
 static unsigned records;
+static _Alignas(16) unsigned char spill_arena[8][O2N_NVN_SPILL_BLOCK];
+static unsigned allocated, freed, callbacks[2];
+static void *alloc_spill(void) { return allocated==8 ? NULL : spill_arena[allocated++]; }
+static void free_spill(void *p) { (void)p; ++freed; }
+static void memory_callback(void *p,int event,size_t min,void *data)
+{
+    (void)data;
+    CHECK(event==0 || event==1);
+    ++callbacks[event];
+    if(event==0) { CHECK(min>=512); o2n_nvn_cmd_add_command(p,cmd2,sizeof cmd2); }
+    else { CHECK(min>=256); o2n_nvn_cmd_add_control(p,ctl2,sizeof ctl2); }
+}
+
 static void check_record(void *ctx,uint32_t op,const void *payload,uint32_t size)
 {
     CHECK(size==8 && op==10+records && *(const uint64_t *)payload==op);
@@ -72,6 +85,32 @@ int main(int argc,char **argv)
     CHECK(!o2n_nvn_cmd_put(&d,0,8));
     o2n_nvn_cmd_fini(&d);
     CHECK(d.magic==O2N_NVN_CMD_DONE);
+    O2nNvnCmd e={0};
+    o2n_nvn_cmd_init(&e,NULL);
+    o2n_nvn_cmd_set_callback(&e,memory_callback);
+    o2n_nvn_cmd_add_command(&e,cmd,16);
+    o2n_nvn_cmd_add_control(&e,ctl,16);
+    o2n_nvn_cmd_begin(&e);
+    CHECK(o2n_nvn_cmd_put(&e,10,8));
+    o2n_nvn_cmd_split(&e);
+    CHECK(o2n_nvn_cmd_put(&e,11,8));
+    handle=o2n_nvn_cmd_end(&e);
+    CHECK(handle && callbacks[0]==1 && callbacks[1]==1);
+    o2n_nvn_cmd_walk(handle,NULL,NULL,&walk);
+    CHECK(walk.links==1 && walk.records==2 && !walk.bad);
+    o2n_nvn_cmd_fini(&e);
+    g_o2n_nvn_cmd_spill=true;
+    g_o2n_nvn_spill_alloc=alloc_spill;
+    g_o2n_nvn_spill_free=free_spill;
+    o2n_nvn_cmd_init(&e,NULL);
+    o2n_nvn_cmd_begin(&e);
+    for(unsigned i=0;i<80;++i) CHECK(o2n_nvn_cmd_put(&e,1,24));
+    handle=o2n_nvn_cmd_end(&e);
+    CHECK(handle && allocated==4 && !e.cmd_used && !e.ctl_used);
+    o2n_nvn_cmd_walk(handle,NULL,NULL,&walk);
+    CHECK(walk.records==80 && walk.pieces==3 && !walk.bad);
+    o2n_nvn_cmd_fini(&e);
+    CHECK(freed==allocated);
     if(failures)return 1;
     puts("NVN_CMD_PASS");
 }
