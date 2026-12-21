@@ -52,6 +52,8 @@ int main(int argc,char**argv)
     CHECK(lastRun(summary,dir,game)&&summary=="hello"&&dir==z.logDir()&&game=="Example");
     timestamp(scratch+"/logs/last-summary.txt",101);
     CHECK(lastRun(summary,dir,game)&&summary=="shared"&&game.empty());
+    write(scratch+"/logs/last-summary.txt",std::string(700,'x'));
+    CHECK(lastRun(summary,dir,game)&&summary.size()==600);
     CHECK(readText(z.logDir()+"/last-summary.txt",3)=="hel");
     CHECK(readText(scratch+"/missing").empty());
     CHECK(folderBytes(z.logDir(),0)==8&&folderBytes(z.logDir(),1)==11);
