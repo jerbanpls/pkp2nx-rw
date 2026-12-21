@@ -1,4 +1,4 @@
-<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
+<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -95,9 +95,9 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
   ときに使うメモリも減りました。
 - ゲーム自身の **Settings** にある **Testing タブ**は残り、**初期設定ではオフ**
   です。**Testing features** をオンにすると表示されます。Building time
-  skip、Finish crafting now、Auto-stack、Unlock all recipes、Weather、Text
+  skip、Finish crafting now、Auto-stack、Weather、Text
   speed、Time of day、Faster walking、Complete item list、Learn all moves、
-  Max friendship、Unlock all emotes、Unlock photo frames and filters、Complete Pokedex, habitats and cooking、Longer days、Add an item。使う前に JKSV でバックアップし、
+  Max friendship、Unlock emotes and photo styles、Complete the catalogue、Longer days、Add an item。使う前に JKSV でバックアップし、
   報告にはログ（`/switch/pkp2nx/games/pokopia/logs/last.log`）を添えてください。
 - **セーブエディター**：わざとリアクションのホイール、Dive と食べ物のブースト、
   カタログ項目の個別解放。

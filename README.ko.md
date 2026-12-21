@@ -1,4 +1,4 @@
-<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
+<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -93,9 +93,9 @@ PKP1.3에서는 세이브가 64 MiB에서 멈추지 않고 게임이 필요한 �
   메모리를 덜 씁니다.
 - 게임 자체 **Settings**의 **Testing 탭**은 그대로 있으며 **기본값은
   꺼짐**입니다. **Testing features**를 켜야 보입니다. Building time skip,
-  Finish crafting now, Auto-stack, Unlock all recipes, Weather, Text speed,
+  Finish crafting now, Auto-stack, Weather, Text speed,
   Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock all emotes, Unlock photo frames and filters, Complete Pokedex, habitats and cooking, Longer days, Add an item. 사용하기 전에 JKSV로 백업하고,
+  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days, Add an item. 사용하기 전에 JKSV로 백업하고,
   신고할 때 로그(`/switch/pkp2nx/games/pokopia/logs/last.log`)를 함께
   보내 주세요.
 - **세이브 에디터:** 기술 휠과 리액션 휠, Dive와 음식 부스트, 도감 항목 개별

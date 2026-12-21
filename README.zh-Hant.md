@@ -1,4 +1,4 @@
-<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
+<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -88,8 +88,8 @@ PKP1.3 讓你的存檔可以依遊戲需要變大，而不是停在 64 MiB——
 - **存檔可以依遊戲需要變大**（見上文），載入和儲存時使用的記憶體也更少。
 - 遊戲內建 **Settings** 裡的 **Testing 分頁**保留，**預設關閉**：開啟
   **Testing features** 才看得到。包括 Building time skip、Finish crafting
-  now、Auto-stack、Unlock all recipes、Weather、Text speed、Time of day、
-  Faster walking、Complete item list、Learn all moves、Max friendship、Unlock all emotes、Unlock photo frames and filters、Complete Pokedex, habitats and cooking、
+  now、Auto-stack、Weather、Text speed、Time of day、
+  Faster walking、Complete item list、Learn all moves、Max friendship、Unlock emotes and photo styles、Complete the catalogue、
   Longer days 和 Add an item。使用前請用 JKSV 備份，回報問題時請附上記錄檔
   （`/switch/pkp2nx/games/pokopia/logs/last.log`）。
 - **存檔編輯器**：招式輪盤和反應輪盤、Dive 和食物加成，以及單獨解鎖圖鑑項目。

@@ -178,7 +178,6 @@ test also needs the log steps above.
     item, then move the row to **Use now**.
   - **Auto-stack:** turn it on, then open the bag with two partial stacks of one
     item.
-  - **Unlock all recipes:** **Use now**, then look through the recipe list.
   - **Weather:** pick **Rain (3)**, then **Clear (1)**, then **Game's own**, and
     wait a while in the game.
   - **Add an item:** pick an item you do not have, add a few, then use or place
@@ -195,13 +194,12 @@ test also needs the log steps above.
     the item list, the move wheel, Surf and Glide.
   - **Max friendship** (pre2): stand near Pokémon you have met, **Use now**, then
     talk to them. Go elsewhere and use it again.
-  - **Unlock all emotes** (1.3.2): **Use now**, then open the emote wheel and try
-    a few of the new emotes.
-  - **Unlock photo frames and filters** (1.3.2): **Use now**, then open the photo
-    mode and look through the frames and filters.
-  - **Complete Pokedex, habitats and cooking** (1.3.2): **Use now**, then look at
-    the Pokedex, the habitat list and the cooking list. Save, restart and check
-    they are still complete.
+  - **Unlock emotes and photo styles** (1.3.2): **Use now**, then open the emote
+    wheel and try a few new emotes, and look through the photo mode's frames
+    and filters.
+  - **Complete the catalogue** (1.3.2, replaces Unlock all recipes): **Use
+    now**, then look at the recipe list, the Pokedex, the habitat list and the
+    cooking list. Save, restart and check they are still complete.
 - **Should happen:** each row does what its text says. The rows answer at once,
   and the list does not flicker much.
 - **Send:** the row's name, what happened, a photo if the screen looked odd, and

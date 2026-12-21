@@ -159,21 +159,20 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 15 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
-    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 2 && options_detail::mods_testing_on());
+    // Testing on: 14 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 1 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather",
+        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Weather",
                               "Text speed", "Time of day", "Faster walking", "Complete item list", "Learn all moves", "Max friendship",
-                              "Unlock all emotes", "Unlock photo frames and filters", "Complete Pokedex, habitats and cooking",
-                              "Longer days"};
+                              "Unlock emotes and photo styles", "Complete the catalogue", "Longer days"};
         int k = 0;
-        for (int pg = 0; pg < 3; ++pg) {
+        for (int pg = 0; pg < 2; ++pg) {
             te.store();
             te.pick(0, pg);
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 16);
+        assert(k == 14);
         te.store();
         te.pick(0, 0);
     }
@@ -492,20 +491,15 @@ int main(int argc, char** argv) {
         assert(options_detail::pick_keep(join, ie, 0) == ie && join.count() == na);
         join.revert();
     }
-    {   // Testing cheats: Unlock all recipes (action) and Weather (slider, applied on commit) pass the switch as the screen shows it
+    {   // Testing cheat Weather (slider, applied on commit) passes the switch as the screen shows it (recipes: Complete the catalogue)
         using namespace nxrt::games::pkp::cheats;
         te.open(nullptr);
-        const int rc = find_in(te, "Unlock all recipes"), wt = find_in(te, "Weather");
+        const int wt = find_in(te, "Weather");
         char b[32];
-        assert(rc >= 0 && wt >= 0 && te.shape(rc).use == Use::Press && te.shape(wt).use == Use::Value && te.shape(wt).hi == 4);
-        assert(!std::strncmp(te.desc(rc), "Testing cheat.", 14) && !std::strncmp(te.desc(wt), "Testing cheat.", 14));
-        assert(value_in(te, rc) == "Not used" && value_in(te, wt) == "Game's own");
+        assert(wt >= 0 && te.shape(wt).use == Use::Value && te.shape(wt).hi == 4);
+        assert(!std::strncmp(te.desc(wt), "Testing cheat.", 14));
+        assert(value_in(te, wt) == "Game's own");
         assert(std::string(te.value_text(wt, 1, b, sizeof b)) == "Clear (1)" && std::string(te.value_text(wt, 3, b, sizeof b)) == "Rain (3)");
-        g_last_on = false;
-        te.press(nullptr, rc, 1);
-        assert(g_recipe_calls == 1 && g_last_on && value_in(te, rc) == "No change");
-        te.press(nullptr, rc, 1);
-        assert(g_recipe_calls == 2 && value_in(te, rc) == "Done");
         te.cur[wt] = 3;
         te.store();
         assert(g_weather_sets == 0);   // nothing until the screen commits
@@ -542,21 +536,21 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_friend_calls == 2);
     }
-    {   // PKP1.3.2 (issue #4): the emote, photo style and catalogue rows, Testing actions that pass the switch as the screen shows it
+    {   // PKP1.3.2 (issue #4): two cheats a row, both always run; Testing actions that pass the switch as the screen shows it
         using namespace nxrt::games::pkp::cheats;
         te.open(nullptr);
         set_testing(1);
-        const char* rows[] = {"Unlock all emotes", "Unlock photo frames and filters", "Complete Pokedex, habitats and cooking"};
-        int* calls[] = {&g_emote_calls, &g_style_calls, &g_catalogue_calls};
-        for (int k = 0; k < 3; ++k) {
+        const char* rows[] = {"Unlock emotes and photo styles", "Complete the catalogue"};
+        int* calls[2][2] = {{&g_emote_calls, &g_style_calls}, {&g_recipe_calls, &g_catalogue_calls}};
+        for (int k = 0; k < 2; ++k) {
             const int r = find_in(te, rows[k]);
             assert(r >= 0 && te.shape(r).use == Use::Press && value_in(te, r) == "Not used");
             assert(!std::strncmp(te.desc(r), "Testing cheat.", 14) && std::strlen(te.desc(r)) < 160 && std::strstr(te.desc(r), "backup"));
             g_last_on = false;
             te.press(nullptr, r, 1);
-            assert(*calls[k] == 1 && g_last_on && value_in(te, r) == "No change");
+            assert(*calls[k][0] == 1 && *calls[k][1] == 1 && g_last_on && value_in(te, r) == "No change");
             te.press(nullptr, r, 1);
-            assert(*calls[k] == 2 && value_in(te, r) == "Done");
+            assert(*calls[k][0] == 2 && *calls[k][1] == 2 && value_in(te, r) == "Done");
         }
         set_testing(0);
         te.commit(nullptr);
@@ -806,8 +800,6 @@ int main(int argc, char** argv) {
             assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
             tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 7 rows, the add rows
             assert(tj.count() == (pass ? 11 : 9));
-            tj.store(); tj.pick(0, 2); check(tj, "Testing");   // page 3: Page, 2 rows, the add rows
-            assert(tj.count() == (pass ? 6 : 4));
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);

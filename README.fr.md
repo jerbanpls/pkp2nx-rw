@@ -1,4 +1,4 @@
-<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
+<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -99,9 +99,9 @@ conservée. Faites quand même d'abord une copie avec **JKSV**.
   et moins de mémoire est utilisée au chargement et à la sauvegarde.
 - **L'onglet Testing** dans le menu **Settings** du jeu reste, **désactivé par
   défaut** : activez **Testing features** pour le voir. Building time skip,
-  Finish crafting now, Auto-stack, Unlock all recipes, Weather, Text speed,
+  Finish crafting now, Auto-stack, Weather, Text speed,
   Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock all emotes, Unlock photo frames and filters, Complete Pokedex, habitats and cooking, Longer days et Add an item. Faites une copie avec JKSV avant de
+  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days et Add an item. Faites une copie avec JKSV avant de
   les utiliser, et joignez votre journal
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) à vos rapports.
 - **Éditeur de sauvegarde :** roues de capacités et de réactions, Dive et

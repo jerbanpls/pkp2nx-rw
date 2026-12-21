@@ -1,4 +1,4 @@
-<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
+<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -99,9 +99,8 @@ erneut**. Dein Spielstand bleibt erhalten. Sichere ihn trotzdem vorher mit
   beim Laden und Speichern wird weniger Speicher verwendet.
 - **Der Testing-Tab** in den eigenen **Settings** des Spiels bleibt,
   **standardmäßig aus**: schalte **Testing features** ein, um ihn zu sehen.
-  Building time skip, Finish crafting now, Auto-stack, Unlock all recipes,
-  Weather, Text speed, Time of day, Faster walking, Complete item list, Learn
-  all moves, Max friendship, Unlock all emotes, Unlock photo frames and filters, Complete Pokedex, habitats and cooking, Longer days und Add an item. Sichere vor der
+  Building time skip, Finish crafting now, Auto-stack, Weather, Text speed, Time of day, Faster walking, Complete item list, Learn
+  all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days und Add an item. Sichere vor der
   Nutzung mit JKSV und schick dein Log
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) mit deinen Berichten.
 - **Spielstand-Editor:** Attacken- und Reaktionsräder, Dive und Essens-Boosts,

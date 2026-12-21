@@ -1,4 +1,4 @@
-<!-- i18n source: cb501a1b86ed4dc3b90a62d01a0c23419c3e09035929eb7e425904ae733a0674 -->
+<!-- i18n source: 0df300148c599c8aeab5ae4a35f48723b4cdf6ae866e61801f438bfd4152c2a3 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -97,9 +97,9 @@ aman. Tetap buat cadangan dengan **JKSV** dulu.
   memori yang dipakai saat memuat dan menyimpan lebih sedikit.
 - **Tab Testing** di **Settings** milik game tetap ada, **mati secara
   bawaan**: nyalakan **Testing features** untuk melihatnya. Building time
-  skip, Finish crafting now, Auto-stack, Unlock all recipes, Weather, Text
+  skip, Finish crafting now, Auto-stack, Weather, Text
   speed, Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Unlock all emotes, Unlock photo frames and filters, Complete Pokedex, habitats and cooking, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
+  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
   memakainya, dan kirim log-mu (`/switch/pkp2nx/games/pokopia/logs/last.log`)
   bersama laporan.
 - **Editor save:** roda jurus dan roda reaksi, Dive dan bonus makanan, serta
