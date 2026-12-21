@@ -38,7 +38,7 @@ jobs:
           fi
           python3 scripts/discord_release_post.py release.json "$ROLE_ID" > payload.json
           echo "---- the post ----"
-          jq -r .content payload.json
+          jq -r '.content, .embeds[0].title, .embeds[0].description, .embeds[0].footer.text' payload.json
       - name: Send to Discord
         if: github.event_name == 'release' && env.SKIP != '1'
         env:
