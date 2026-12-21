@@ -1024,7 +1024,7 @@ static void scene_line(Reader *r, char *val)
         }
         if (ok && dash) {
             uint32_t a, b;
-            char *slash = strchr(dash + 1, '/');
+            const char *slash = strchr(dash + 1, '/');
             char num[12];
             if (!slash || slash == dash + 1 || (size_t)(slash - dash - 1) >= sizeof num) {
                 ok = false;
@@ -1838,11 +1838,11 @@ bool o2n_scene_interval(const O2nGameInfo *gi)
     return has_scene_mode(gi, O2N_SCENE_INTERVAL);
 }
 
-static uint64_t g_live_addr;
+static uint64_t scene_size_address;
 
 void o2n_scene_set_live_addr(uint64_t addr)
 {
-    g_live_addr = addr;
+    scene_size_address = addr;
 }
 
 void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi)
@@ -1978,8 +1978,8 @@ static bool encode_site(const O2nSceneSite *s, uint32_t whole, float real, uint3
     uint32_t imm = bits;
     if (s->as_float) {
         if (bits & 0xffffu) {
-            o2n_snprintf(err, errsz, "scene_size %s+0x%x: %g is not exact in one 16-bit immediate",
-                         s->site.module, (unsigned)s->site.offset, (double)real);
+            o2n_snprintf(err, errsz, "scene_size %s+0x%x: float bits 0x%08x exceed a single immediate",
+                         s->site.module, (unsigned)s->site.offset, (unsigned)bits);
             return false;
         }
         imm = bits >> 16;
@@ -2011,8 +2011,8 @@ int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
             continue;
         if (n >= cap) {
             if (err)
-                o2n_snprintf(err, errsz, "scene_size %s+0x%x: no room for it (%u word(s) left)",
-                             s->site.module, (unsigned)s->site.offset, (unsigned)(cap - n));
+                o2n_snprintf(err, errsz, "scene patch table full at %s+0x%x (capacity %u)",
+                             s->site.module, (unsigned)s->site.offset, (unsigned)cap);
             return -1;
         }
         O2nPatch p = s->site;
@@ -2047,7 +2047,7 @@ int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
             break;
         }
         case O2N_SCENE_LIVE:
-            whole = s->half ? (uint32_t)(g_live_addr >> 32) : (uint32_t)g_live_addr;
+            whole = s->half ? (uint32_t)(scene_size_address >> 32) : (uint32_t)scene_size_address;
             p.new_word = 0;
             break;
         case O2N_SCENE_INTERVAL:
