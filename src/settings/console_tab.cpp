@@ -273,9 +273,8 @@ class AboutTab : public Page
         content->addView(f);
         content->addView(section("Community"));
         auto d = card();
-        d->addView(note("Join the NX2NX1 Discord: porting NX2 games to NX1, help and test results.\n"
-                        "Open discord.pkp2nx.com on your phone or PC.\n"
-                        "Bring your own copy of the game. No game files, keys or piracy.",
+        d->addView(note("Join the NX2NX1 Discord for help, test results and porting talk: "
+                        "discord.pkp2nx.com",
                         17));
         content->addView(d);
         content->addView(section("Open source"));
