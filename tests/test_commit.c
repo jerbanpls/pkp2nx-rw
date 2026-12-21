@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+#include <o2n/commit.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include <pthread.h>
+#define B 0x1000000ULL
+#define C 0x10000ULL
+#define N 256
+static O2nCommit c;
+static uint64_t bits[N/64], holes[N/64];
+static uint32_t zrec[N];
+static uint64_t calls, last_addr, last_size;
+static uint32_t result;
+static bool remap, readable=true, writable=true;
+static int fails;
+#define CHECK(x) do { if (!(x)) { fprintf(stderr,"%d: %s\n",__LINE__,#x); ++fails; } } while (0)
+static uint32_t map(uint64_t a,uint64_t n)
+{
+    ++calls; last_addr=a; last_size=n; return result;
+}
+static uint32_t unmap(uint64_t a,uint64_t n)
+{
+    ++calls; last_addr=a; last_size=n;
+    if(remap) o2n_commit_mark(&c,(a-B)/C);
+    return result;
+}
+static uint32_t zin(uint64_t a)
+{
+    zrec[(a-B)/C]=0; return map(a,C);
+}
+static void zdrop(uint64_t i){zrec[i]=0;}
+static void setup(void)
+{
+    memset(bits,0,sizeof bits);
+    memset(holes,0,sizeof holes);
+    memset(zrec,0,sizeof zrec);
+    calls=0; result=0; remap=false;
+    CHECK(o2n_commit_init(&c,B,N*C,16,bits,map));
+    CHECK(!c.limit && !c.enabled);
+    c.limit=N*C;
+    c.enabled=1;
+}
+static void mapping(void)
+{
+    CHECK(o2n_commit_bitmap_words(64*C+1,16)==1);
+    CHECK(o2n_commit_bitmap_words(65*C,16)==2);
+    CHECK(!o2n_commit_init(&c,B+1,C,16,bits,map));
+    CHECK(!o2n_commit_init(&c,B,C,11,bits,map));
+    CHECK(!o2n_commit_init(&c,B,0,16,bits,map));
+    CHECK(!o2n_commit_init(&c,B,C,16,NULL,map));
+    setup();
+    CHECK(o2n_commit_inside(&c,B) && !o2n_commit_inside(&c,B-1));
+    CHECK(!o2n_commit_inside(&c,B+N*C));
+    CHECK(!o2n_commit_range(&c,B-1,C+2));
+    CHECK(calls==2 && c.chunks==2 && c.pre==2 && bits[0]==3);
+    CHECK(o2n_commit_mapped_bytes(&c,B-1,3*C)==2*C);
+    CHECK(o2n_commit_unmapped(&c,B,C*3)==C);
+    CHECK(!o2n_commit_range(&c,B,2*C) && calls==2);
+    CHECK(o2n_commit_mark(&c,63) && !o2n_commit_mark(&c,63));
+    result=123;
+    uint64_t failed=0;
+    CHECK(o2n_commit_try_range(&c,B+2*C,1,&failed)==123 && failed==B+2*C);
+    CHECK(!c.fail_count);
+    CHECK(o2n_commit_range(&c,B+2*C,1)==123);
+    o2n_commit_note_fail(&c,B+3*C,321);
+    CHECK(c.fail_count==2 && c.fail_rc==123 && c.fail_addr==B+2*C);
+    result=0;
+    o2n_commit_set_holes(&c,holes); holes[0]=1;
+    CHECK(o2n_commit_has_holes(&c,B) && o2n_commit_unmapped(&c,B,1)==C);
+    CHECK(!o2n_commit_range(&c,B,1) && !holes[0] && c.pre==2);
+    holes[0]=1; result=77;
+    CHECK(o2n_commit_try_range(&c,B,1,&failed)==77 && holes[0]==1 && !c.filling);
+    result=0;
+    c.zrec=zrec;c.zin=zin;c.zdrop=zdrop;zrec[1]=4;
+    CHECK(o2n_commit_unmapped(&c,B+C,1)==C && !o2n_commit_range(&c,B+C,1) && !zrec[1]);
+    CHECK(o2n_commit_bytes(&c)==3*C);
+    CHECK(!o2n_commit_drop(&c,B+C+1,unmap) && c.chunks==2 && c.dropped==1);
+    CHECK(!o2n_commit_mapped(&c,B+C));
+    result=8;
+    CHECK(o2n_commit_drop(&c,B,unmap)==8 && o2n_commit_mapped(&c,B));
+    result=0;remap=true;
+    CHECK(!o2n_commit_drop(&c,B,unmap) && o2n_commit_mapped(&c,B) && last_addr==B);
+    remap=false;
+    CHECK(!o2n_commit_release(&c,unmap) && !c.chunks && !c.pre && !c.fail_count);
+}
+static uint64_t seen[8], spans[8];static unsigned runs;
+static void run(void *ctx,uint64_t a,uint64_t n){(void)ctx; if(runs<8){seen[runs]=a;spans[runs]=n;} ++runs;}
+static bool visit(void *ctx,uint64_t a){(void)ctx;run(NULL,a,0);return runs<2;}
+static int all_zero(const void *a,size_t n){(void)n;return (uintptr_t)a==B+4096?-1:1;}
+static bool plain(uint64_t a,uint64_t n){return readable;}
+static uint32_t protect(uint64_t a,uint64_t n,bool rw){writable=rw;return 0;}
+static int zero(const void *a,size_t n){return readable;}
+static void reclaims(void)
+{
+    setup();o2n_commit_mark(&c,0);o2n_commit_mark(&c,2);
+    runs=0;
+    CHECK(o2n_commit_zero_fill(&c,B+5,3*C-10,run,NULL)==1 && runs==2);
+    CHECK(seen[0]==B+5 && spans[0]==C-5 && seen[1]==B+2*C && spans[1]==C-5);
+    uint64_t cursor=1;runs=0;
+    CHECK(o2n_commit_scan(&c,&cursor,visit,NULL)==2 && runs==2);
+    CHECK(seen[0]==B+2*C && seen[1]==B && cursor==1);
+    CHECK(o2n_commit_zero_pages(&c,B,4096,all_zero)==-1);
+    runs=0;
+    CHECK(o2n_commit_zero_runs(&c,B,2,all_zero,run,NULL)==15 && runs==1 && seen[0]==B+8192);
+    CHECK(o2n_commit_zero_runs(&c,B+C,1,zero,run,NULL)==-1);
+    O2nReclaimOps ops={plain,protect,unmap,zero};
+    o2n_commit_set_holes(&c,holes);
+    writable=true;
+    CHECK(o2n_commit_reclaim(&c,B,4096,&ops)==O2N_RECLAIM_DONE);
+    CHECK(holes[0]==1 && !writable && c.reclaimed==1);
+    CHECK(!o2n_commit_range(&c,B,1));
+    result=11;
+    CHECK(o2n_commit_reclaim(&c,B,4096,&ops)==O2N_RECLAIM_FAILED && writable);
+    result=0;
+    CHECK(o2n_commit_reclaim(&c,B,C,&ops)==O2N_RECLAIM_DONE && !o2n_commit_mapped(&c,B));
+    CHECK(c.chunks==1 && c.reclaimed==17);
+}
+static void pcs(void)
+{
+    setup();
+    c.pcs[0]=(O2nCommitPc){11,5,12,2};
+    c.pcs[1]=(O2nCommitPc){22,6,23,6};
+    c.pc_other=10;c.other_seen=3;
+    O2nCommitPc out[2];uint64_t other;
+    CHECK(o2n_commit_window_pcs(&c,out,1,&other)==1 && out[0].count==3 && other==7);
+    CHECK(c.pcs[0].seen==5 && !c.pcs[1].pc && c.retired[0].count==6);
+    CHECK(o2n_commit_top_pcs(&c,out,2,&other)==2 && out[0].count==6 && out[1].count==5 && other==10);
+}
+static void *mark_thread(void *arg)
+{
+    (void)arg;
+    for(unsigned i=0;i<N;++i)o2n_commit_mark(&c,i);
+    return NULL;
+}
+static void concurrent(void)
+{
+    setup();pthread_t thread[4];
+    for(unsigned i=0;i<4;++i)CHECK(!pthread_create(&thread[i],NULL,mark_thread,NULL));
+    for(unsigned i=0;i<4;++i)CHECK(!pthread_join(thread[i],NULL));
+    CHECK(c.chunks==N);
+}
+static void bench(void)
+{
+    setup();for(unsigned i=0;i<N;++i)o2n_commit_mark(&c,i);
+    clock_t start=clock();uint64_t sum=0;
+    for(unsigned i=0;i<8000000;++i) {
+        uint64_t a=B+(i%(N-5))*C;
+        sum+=o2n_commit_try_range(&c,a,5*C,NULL);
+        sum+=o2n_commit_unmapped(&c,a,5*C);
+    }
+    printf("bench %.2f M/s checksum %llu\n",8.0*CLOCKS_PER_SEC/(clock()-start),(unsigned long long)sum);
+}
+int main(int argc,char **argv){if(argc>1){bench();return 0;}mapping();reclaims();pcs();concurrent();if(fails)return 1;puts("COMMIT_PASS");return 0;}
