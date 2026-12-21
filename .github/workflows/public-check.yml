@@ -1,0 +1,42 @@
+# Runs the public-tree check (scripts/check-public-tree.sh) on every pull request
+# and every push to main, so private wording or private files cannot be merged.
+# It reads the files, the commit messages, and the pull request title and
+# description. Add this check as required in the branch rules to make it block a merge.
+name: public-check
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: public-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Wording-rule tests
+        run: ./tests/test_public_messages.sh
+      - name: Public-tree check
+        env:
+          # Passed through the environment, never pasted into the script text.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE_SHA:-$PUSH_BEFORE_SHA}"
+          case "$base" in ""|0000000000000000000000000000000000000000) base=$(git rev-parse HEAD~1 2>/dev/null || git rev-list --max-parents=0 HEAD);; esac
+          echo "checking commit messages after $base"
+          PUBLIC_BASE="$base" ./scripts/check-public-tree.sh
