@@ -62,7 +62,6 @@
 /* fps_limit takes "off" or a number in this range */
 #define O2N_FPS_LIMIT_MIN           20u
 #define O2N_FPS_LIMIT_MAX           60u
-#define O2N_TEXTURE_SIZE_COUNT      5u
 #define O2N_VIDEO_CAPTURE_BYTES     0x6000000ull /* held back for Capture */
 #define O2N_LAZY_HEAP_MIB_DEFAULT   9728u
 #define O2N_LAZY_HEAP_MIB_MIN       512u
@@ -74,6 +73,7 @@
 #define O2N_OUTPUT_DOCKED_HEIGHT    1080u
 
 /* The sizes texture_size accepts beside "full". */
+#define O2N_TEXTURE_SIZE_COUNT      5u
 extern const uint32_t o2n_texture_sizes[O2N_TEXTURE_SIZE_COUNT];
 
 /* ---- the words a key takes ---- */
@@ -482,8 +482,8 @@ uint32_t o2n_render_size_index(const O2nGameInfo *gi, uint32_t w, uint32_t h);
 int o2n_upscaling_member(const O2nGameInfo *gi, const O2nConfig *cfg);
 /* The upscaler of the finished picture, and of the 3D scene alone. */
 uint32_t o2n_present_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
-uint32_t o2n_scene_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
 bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg);
+uint32_t o2n_scene_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
 
 /* What the profile's scene_size lines make possible. */
 bool o2n_scene_dynamic(const O2nGameInfo *gi);
