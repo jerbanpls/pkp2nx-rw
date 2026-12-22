@@ -154,7 +154,7 @@ unsigned o2n_nvn_implemented(void);     /* how many there are */
 void o2n_nvn_set_game_dir(const char *dir);
 const char *o2n_nvn_game_dir(void);
 /* at start */
-void o2n_nvn_selftest(void);
+void o2n_nvn_selftest(void); /* logged */
 void o2n_nvn_clocks_open(void);
 
 /* ---- NVN: movies ---- */
@@ -174,6 +174,7 @@ void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), voi
 /* what compression must not touch */
 void o2n_nvn_gpu_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
 bool o2n_nvn_gpu_held(uint64_t addr, uint64_t size, bool *pool);
+/* count pools as held by the GPU, or not */
 void o2n_nvn_gpu_pools_on(bool on);
 
 /* ---- NVN: reports ---- */
@@ -235,7 +236,7 @@ void o2n_nvn_set_texture_size(uint32_t size);
 void o2n_nvn_set_max_anisotropy(uint32_t max);
 /* 0: off */
 void o2n_nvn_set_shader_prefetch(uint32_t mib);
-void o2n_nvn_set_shader_swaps(const uint64_t *from, const uint64_t *to, uint32_t n);
+void o2n_nvn_set_shader_swaps(const uint64_t *from, const uint64_t *to, uint32_t n); /* shader_swap */
 void o2n_nvn_set_shader_depth_off(const uint64_t *keys, uint32_t n);
 /* command lists and barriers */
 void o2n_nvn_set_barrier_l2(uint32_t mode);
@@ -255,6 +256,7 @@ void o2n_nvn_set_serialize(uint32_t mode);
 void o2n_nvn_set_timestamps(uint32_t mode);
 /* tests */
 void o2n_nvn_set_bisect(const uint64_t *keys, uint32_t n, uint32_t phase_ms);
+/* leave these shaders out */
 void o2n_nvn_set_skip(const uint64_t *keys, uint32_t n);
 void o2n_nvn_set_marks(bool on);
 void o2n_nvn_set_readback(bool on);
