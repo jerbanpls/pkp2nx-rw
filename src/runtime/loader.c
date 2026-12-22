@@ -30,23 +30,29 @@ static void self_receiver_entry(void *arg)
     svcCloseHandle(srv);
 }
 
+/* After a call that needs one of the kernel's session slots: whether to try it
+   again, as one may come free yet. Waits first, and gives up after a second. */
+static bool slot_retry(Result rc, int *waited_ms)
+{
+    if (rc != KERNELRESULT(OutOfResource))
+        return false;
+    svcSleepThread(5000000ULL);
+    *waited_ms += 5;
+    return *waited_ms < 1000;
+}
+
 uint32_t o2n_sm_reopen(void)
 {
-    Result rc   = 0;
-    int retries = 0;
-    for (int i = 0; i < 200; ++i) {
+    Result rc;
+    int waited_ms = 0;
+    do {
         rc = smInitialize();
-        if (rc != KERNELRESULT(OutOfResource))
-            break;
-        ++retries;
-        svcSleepThread(5000000ULL);
-    }
+    } while (slot_retry(rc, &waited_ms));
 
-    if (R_FAILED(rc)) {
+    if (R_FAILED(rc))
         O2N_ERR("reconnecting to sm: failed: 0x%x (services can no longer be opened)", rc);
-    } else if (retries > 0) {
-        O2N_INFO("reconnecting to sm: the session slot came back after %d ms", retries * 5);
-    }
+    else if (waited_ms > 0)
+        O2N_INFO("reconnecting to sm: the session slot came back after %d ms", waited_ms);
     return rc;
 }
 
@@ -59,28 +65,22 @@ uint32_t o2n_loader_self(uint32_t *out_rc)
 
     smExit();
 
-    Handle srv  = INVALID_HANDLE;
-    Handle cli  = INVALID_HANDLE;
-    Result rc   = 0;
-    int retries = 0;
-    for (int i = 0; i < 200; ++i) {
+    Handle srv = INVALID_HANDLE, cli = INVALID_HANDLE;
+    Result rc;
+    int waited_ms = 0;
+    do {
         rc = svcCreateSession(&srv, &cli, 0, 0);
-        if (rc != KERNELRESULT(OutOfResource))
-            break;
-        ++retries;
-        svcSleepThread(5000000ULL);
-    }
+    } while (slot_retry(rc, &waited_ms));
 
     if (R_FAILED(rc)) {
         O2N_ERR("own process handle: svcCreateSession: 0x%x (no session slot after %d ms)", rc,
-                retries * 5);
-        o2n_sm_reopen();
+                waited_ms);
         *out_rc = rc;
+        o2n_sm_reopen();
         return 0;
     }
-
-    if (retries > 0)
-        O2N_INFO("own process handle: the session slot came back after %d ms", retries * 5);
+    if (waited_ms > 0)
+        O2N_INFO("own process handle: the session slot came back after %d ms", waited_ms);
 
     Thread thr;
     Result trc = threadCreate(&thr, self_receiver_entry, (void *)(uintptr_t)srv, NULL, 0x1000,
@@ -120,12 +120,12 @@ uint32_t o2n_heap_set_extra(uint64_t extra, uint64_t *extra_base)
     Result rc      = svcSetHeapSize(&addr, total);
     O2N_INFO("heap: SetHeapSize(0x%lx) -> 0x%x at 0x%lx", (unsigned long)total, rc,
              (unsigned long)(uintptr_t)addr);
-    if (R_SUCCEEDED(rc)) {
-        g_heap_base = (uint64_t)(uintptr_t)addr;
-        if (extra_base)
-            *extra_base = g_heap_base + O2N_LAUNCHER_HEAP;
-    }
-    return rc;
+    if (R_FAILED(rc))
+        return rc;
+    g_heap_base = (uint64_t)(uintptr_t)addr;
+    if (extra_base) /* after the launcher's part */
+        *extra_base = O2N_LAUNCHER_HEAP + g_heap_base;
+    return 0;
 }
 
 uint64_t o2n_heap_base(void)
