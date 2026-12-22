@@ -1,1809 +1,1907 @@
+diff --git a/mesa-imported/codegen/meson.build b/mesa-imported/codegen/meson.build
+index 8a69c35..df5ef80 100644
+--- a/mesa-imported/codegen/meson.build
++++ b/mesa-imported/codegen/meson.build
+@@ -5,2 +5,3 @@ uam_files += files(
+ 	'nv50_ir_build_util.cpp',
++	'nv50_ir_dom_passes.cpp',
+ 	'nv50_ir_emit_gk110.cpp',
+@@ -9,4 +10,7 @@ uam_files += files(
+ 	'nv50_ir_emit_nvc0.cpp',
++	'nv50_ir_folds.cpp',
+ 	'nv50_ir_from_tgsi.cpp',
++	'nv50_ir_generate.cpp',
+ 	'nv50_ir_graph.cpp',
++	'nv50_ir_interval.cpp',
+ 	'nv50_ir_lowering_gm107.cpp',
+@@ -17,2 +21,3 @@ uam_files += files(
+ 	'nv50_ir_ra.cpp',
++	'nv50_ir_ra_extras.cpp',
+ 	'nv50_ir_ssa.cpp',
 diff --git a/mesa-imported/codegen/nv50_ir.cpp b/mesa-imported/codegen/nv50_ir.cpp
-index a7adec0..64edd0a 100644
+index a7adec0..8acdf14 100644
 --- a/mesa-imported/codegen/nv50_ir.cpp
 +++ b/mesa-imported/codegen/nv50_ir.cpp
-@@ -59,7 +59,7 @@ Modifier Modifier::operator*(const Modifier m) const
-    return Modifier(a | c);
- }
+@@ -25,2 +25,3 @@
+ #include "codegen/nv50_ir_driver.h"
++#include "codegen/nv50_ir_generate.h"
  
--ValueRef::ValueRef(Value *v) : value(NULL), insn(NULL)
-+ValueRef::ValueRef(Value *v) : value(NULL), insn(NULL), useIdx(0)
- {
-    indirect[0] = -1;
-    indirect[1] = -1;
-@@ -67,7 +67,7 @@ ValueRef::ValueRef(Value *v) : value(NULL), insn(NULL)
-    set(v);
- }
+@@ -144,5 +145,5 @@ ValueRef::set(Value *refVal)
+    if (value)
+-      value->uses.erase(this);
++      value->uses.remove(this);
+    if (refVal)
+-      refVal->uses.insert(this);
++      refVal->uses.add(this);
  
--ValueRef::ValueRef(const ValueRef& ref) : value(NULL), insn(ref.insn)
-+ValueRef::ValueRef(const ValueRef& ref) : value(NULL), insn(ref.insn), useIdx(0)
- {
-    set(ref);
-    usedAsPtr = ref.usedAsPtr;
-@@ -1177,6 +1177,10 @@ void Program::releaseValue(Value *value)
- }
+@@ -1181,4 +1182,2 @@ void Program::releaseValue(Value *value)
  
+-extern "C" {
+-
+ static void
+@@ -1209,4 +1208,5 @@ nv50_ir_init_prog_info(struct nv50_ir_prog_info *info)
  
-+// Ounce2NX change: set and counted by condenseSrcs (nv50_ir_ra.cpp)
-+extern bool o2nNoShareMerges;
-+extern int o2nSharedMerges;
-+
- } // namespace nv50_ir
- 
- extern "C" {
-@@ -1207,8 +1211,62 @@ nv50_ir_init_prog_info(struct nv50_ir_prog_info *info)
-    info->io.backFaceColor[0] = info->io.backFaceColor[1] = 0xff;
- }
- 
-+// Ounce2NX change: warps of a program with this many registers that fit on a
-+// Maxwell SM: 4 partitions of 16384 registers and at most 16 warps each, a
-+// warp's registers taken in units of 256 (8 a thread).
-+static int
-+o2nWarps(const struct nv50_ir_prog_info *info)
-+{
-+   int gprs = info->bin.maxGPR + 1;
-+   if (gprs < 4)
-+      gprs = 4;
-+   int warps = 16384 / (((gprs + 7) & ~7) * 32);
-+   return 4 * (warps < 16 ? warps : 16);
-+}
-+
-+static int o2nGenerateCode(struct nv50_ir_prog_info *info);
-+
-+// Ounce2NX change: when the register allocator shared a texture operand
-+// tuple between instructions (condenseSrcs), the tuple stays live from the
-+// first reader to the last and can raise the register count by a unit. The
-+// program is then compiled again without sharing, and the build kept is the
-+// one with less local memory, then more warps an SM, then less code: 2 of
-+// 642 shaders of one title lost a step of warps (94 and 96 registers to 97).
-+// A failed build is never kept over one that worked.
++// Called by nv50_ir_generate_code (nv50_ir_generate.cpp), maybe twice.
  int
- nv50_ir_generate_code(struct nv50_ir_prog_info *info)
-+{
-+   const struct nv50_ir_prog_info in = *info;
-+   nv50_ir::o2nNoShareMerges = false;
-+   nv50_ir::o2nSharedMerges = 0;
-+   int ret = o2nGenerateCode(info);
-+   if (!nv50_ir::o2nSharedMerges)
-+      return ret;
-+
-+   const struct nv50_ir_prog_info first = *info;
-+   *info = in;
-+   nv50_ir::o2nNoShareMerges = true;
-+   int ret2 = o2nGenerateCode(info);
-+   nv50_ir::o2nNoShareMerges = false;
-+   if (ret2 < 0) {
-+      *info = first;
-+      return ret;
-+   }
-+   if (ret < 0)
-+      return ret2;
-+   const unsigned tls1 = first.bin.tlsSpace, tls2 = info->bin.tlsSpace;
-+   const int w1 = o2nWarps(&first), w2 = o2nWarps(info);
-+   const bool keepFirst = tls1 != tls2 ? tls1 < tls2 :
-+      w1 != w2 ? w1 > w2 : first.bin.codeSize <= info->bin.codeSize;
-+   if (keepFirst) {
-+      *info = first;
-+      return ret;
-+   }
-+   return ret2;
-+}
-+
-+static int
-+o2nGenerateCode(struct nv50_ir_prog_info *info)
+-nv50_ir_generate_code(struct nv50_ir_prog_info *info)
++nv50_ir::generateOnce(struct nv50_ir_prog_info *info, TupleSharing *tuples)
  {
-    int ret = 0;
+@@ -1246,2 +1246,3 @@ nv50_ir_generate_code(struct nv50_ir_prog_info *info)
+    prog->optLevel = info->optLevel;
++   prog->tupleSharing = tuples;
  
+@@ -1300,3 +1301 @@ out:
+ }
+-
+-} // extern "C"
 diff --git a/mesa-imported/codegen/nv50_ir.h b/mesa-imported/codegen/nv50_ir.h
-index 337aedc..31757fa 100644
+index 337aedc..cf39643 100644
 --- a/mesa-imported/codegen/nv50_ir.h
 +++ b/mesa-imported/codegen/nv50_ir.h
-@@ -633,8 +633,46 @@ public:
-    bool usedAsPtr; // for printing
- 
- private:
-+   friend class UseSet;
-    Value *value;
+@@ -33,2 +33,3 @@
+ #include "codegen/unordered_set.h"
++#include "codegen/nv50_ir_use_list.h"
+ #include "codegen/nv50_ir_util.h"
+@@ -637,2 +638,5 @@ private:
     Instruction *insn;
-+   unsigned int useIdx; // Ounce2NX change: index in value->uses
-+};
 +
-+// Ounce2NX change: the uses of a value, in the order they were added (an
-+// erase moves the last use into the gap). This was an unordered_set of
-+// pointers, whose order followed heap addresses; CSE and register coalescing
-+// take the first use that fits, so a shader compiled differently with another
-+// heap layout (another libc or machine, or any change in what is allocated).
-+class UseSet
-+{
-+public:
-+   typedef std::vector<ValueRef *>::iterator iterator;
-+   typedef std::vector<ValueRef *>::const_iterator const_iterator;
-+
-+   inline iterator begin() { return v.begin(); }
-+   inline iterator end() { return v.end(); }
-+   inline const_iterator begin() const { return v.begin(); }
-+   inline const_iterator end() const { return v.end(); }
-+   inline size_t size() const { return v.size(); }
-+   inline bool empty() const { return v.empty(); }
-+
-+   inline void insert(ValueRef *r)
-+   {
-+      r->useIdx = v.size();
-+      v.push_back(r);
-+   }
-+   inline void erase(ValueRef *r)
-+   {
-+      assert(r->useIdx < v.size() && v[r->useIdx] == r);
-+      ValueRef *last = v.back();
-+      v[r->useIdx] = last;
-+      last->useIdx = r->useIdx;
-+      v.pop_back();
-+   }
-+
-+private:
-+   std::vector<ValueRef *> v;
++   friend class UseList<ValueRef>;
++   unsigned int placeInUses = 0;
  };
- 
- class ValueDef
-@@ -698,10 +736,10 @@ public:
- 
-    static inline Value *get(Iterator&);
+@@ -700,6 +704,6 @@ public:
  
 -   unordered_set<ValueRef *> uses;
-+   UseSet uses;
++   UseList<ValueRef> uses;
     std::list<ValueDef *> defs;
 -   typedef unordered_set<ValueRef *>::iterator UseIterator;
 -   typedef unordered_set<ValueRef *>::const_iterator UseCIterator;
-+   typedef UseSet::iterator UseIterator;
-+   typedef UseSet::const_iterator UseCIterator;
++   typedef UseList<ValueRef>::iterator UseIterator;
++   typedef UseList<ValueRef>::const_iterator UseCIterator;
     typedef std::list<ValueDef *>::iterator DefIterator;
-    typedef std::list<ValueDef *>::const_iterator DefCIterator;
+@@ -1263,2 +1267,4 @@ enum CGStage
  
++struct TupleSharing; // nv50_ir_generate.h
++
+ class Program
+@@ -1332,2 +1338,3 @@ public:
+    const struct nv50_ir_prog_info *driver; // for driver configuration
++   TupleSharing *tupleSharing = NULL;
+ 
+diff --git a/mesa-imported/codegen/nv50_ir_dom_passes.cpp b/mesa-imported/codegen/nv50_ir_dom_passes.cpp
+new file mode 100644
+index 0000000..1c9f8d7
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_dom_passes.cpp
+@@ -0,0 +1,194 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++#include "codegen/nv50_ir_dom_passes.h"
++
++#include <vector>
++
++namespace nv50_ir {
++
++namespace {
++
++struct DomBlock
++{
++   BasicBlock *bb;
++   unsigned int depth; // in the dominator tree, 0 for the function's entry
++};
++
++// The blocks of a function, each behind the one that dominates it and followed
++// by all those it dominates.
++std::vector<DomBlock>
++blocksByDominance(Function *fn)
++{
++   std::vector<DomBlock> order, open;
++   if (fn->domTree && fn->domTree->getRoot())
++      open.push_back(DomBlock{ BasicBlock::get(fn->domTree->getRoot()), 0 });
++
++   std::vector<BasicBlock *> children;
++   while (!open.empty()) {
++      const DomBlock at = open.back();
++      open.pop_back();
++      order.push_back(at);
++
++      children.clear();
++      for (Graph::EdgeIterator e = at.bb->dom.outgoing(); !e.end(); e.next())
++         children.push_back(BasicBlock::get(e.getNode()));
++      for (size_t n = children.size(); n--;)
++         open.push_back(DomBlock{ children[n], at.depth + 1 });
++   }
++   return order;
++}
++
++// One result, always executed, no flags, free to move.
++bool
++isSimple(const Instruction *insn)
++{
++   return !insn->fixed && !insn->isPredicated() && insn->defCount(0xff) == 1 &&
++          insn->flagsDef < 0 && insn->flagsSrc < 0;
++}
++
++bool
++isDirect(const ValueRef& src)
++{
++   return !src.isIndirect(0) && !src.isIndirect(1);
++}
++
++void
++replaceBy(Program *prog, Instruction *insn, Instruction *equal)
++{
++   insn->def(0).replace(equal->getDef(0), false);
++   delete_Instruction(prog, insn);
++}
++
++// The interpolation of an input at the pixel's own position. Its result depends
++// on nothing but the pixel. One more source would be an offset or a sample.
++bool
++isPlainInterpolation(const Instruction *insn)
++{
++   int sources;
++   if (insn->op == OP_LINTERP)
++      sources = 1;
++   else if (insn->op == OP_PINTERP)
++      sources = 2;
++   else
++      return false;
++   return isSimple(insn) && !insn->srcExists(sources) &&
++          insn->src(0).getFile() == FILE_SHADER_INPUT && isDirect(insn->src(0));
++}
++
++// A comparison into a predicate whose sources cannot change in between.
++bool
++isSharableTest(const Instruction *insn)
++{
++   if (insn->op != OP_SET || !isSimple(insn) || insn->def(0).getFile() != FILE_PREDICATE)
++      return false;
++   for (int s = 0; insn->srcExists(s); ++s) {
++      switch (insn->src(s).getFile()) {
++      case FILE_GPR:
++      case FILE_PREDICATE:
++      case FILE_IMMEDIATE:
++      case FILE_MEMORY_CONST:
++         if (isDirect(insn->src(s)))
++            break;
++         return false;
++      default:
++         return false;
++      }
++   }
++   return true;
++}
++
++} // anonymous namespace
++
++// The GLSL front end copies a read of an input into each block that uses it, and
++// each read becomes an interpolation: one input could be interpolated dozens of
++// times. Equal ones are joined in the nearest block that dominates them all. What
++// they read (the input and 1/w, made in the entry block) dominates that block too.
++bool
++SharedInputs::visit(Function *fn)
++{
++   if (prog->getType() != Program::TYPE_FRAGMENT)
++      return true;
++
++   std::vector<Instruction *> reads;
++   for (const DomBlock& at : blocksByDominance(fn))
++      for (Instruction *insn = at.bb->getEntry(); insn; insn = insn->next)
++         if (isPlainInterpolation(insn))
++            reads.push_back(insn);
++
++   std::vector<Instruction *> equal;
++   for (size_t first = 0; first < reads.size(); ++first) {
++      if (!reads[first])
++         continue; // joined with an earlier one
++      equal.assign(1, reads[first]);
++      for (size_t n = first + 1; n < reads.size(); ++n) {
++         if (reads[n] && reads[first]->isResultEqual(reads[n])) {
++            equal.push_back(reads[n]);
++            reads[n] = NULL;
++         }
++      }
++      if (equal.size() == 1)
++         continue;
++
++      BasicBlock *home = equal[0]->bb;
++      for (Instruction *insn : equal)
++         while (!insn->bb->dominatedBy(home))
++            home = home->idom();
++
++      // The first one that is there already stays; else one moves in.
++      Instruction *kept = NULL;
++      for (size_t n = 0; n < equal.size() && !kept; ++n)
++         if (equal[n]->bb == home)
++            kept = equal[n];
++      if (!kept) {
++         kept = equal[0];
++         kept->bb->remove(kept);
++         Instruction *last = home->getExit();
++         if (last && last->asFlow())
++            home->insertBefore(last, kept);
++         else
++            home->insertTail(kept);
++      }
++
++      for (Instruction *insn : equal)
++         if (insn != kept)
++            replaceBy(prog, insn, kept);
++   }
++   return true;
++}
++
++// Each conditional instruction of the original code is an "if" of its own in the
++// translated one, so the same test is made again in many small blocks. The
++// predicate then lives longer; the register allocator can spill it.
++bool
++SharedPredicates::visit(Function *fn)
++{
++   // The tests made in the blocks that dominate the present one come first in
++   // known; endOf[d] is how many of them lie above depth d.
++   std::vector<Instruction *> known;
++   std::vector<size_t> endOf(1, 0);
++
++   for (const DomBlock& at : blocksByDominance(fn)) {
++      endOf.resize(at.depth + 1);
++      known.resize(endOf[at.depth]);
++
++      for (Instruction *insn = at.bb->getEntry(), *next; insn; insn = next) {
++         next = insn->next;
++         if (!isSharableTest(insn))
++            continue;
++
++         size_t n = 0;
++         while (n < known.size() && !known[n]->isResultEqual(insn))
++            ++n;
++         if (n == known.size())
++            known.push_back(insn);
++         else if (known[n]->bb != at.bb)
++            replaceBy(prog, insn, known[n]);
++         // Equal tests within one block are left to LocalCSE.
++      }
++      endOf.push_back(known.size());
++   }
++   return true;
++}
++
++} // namespace nv50_ir
+diff --git a/mesa-imported/codegen/nv50_ir_dom_passes.h b/mesa-imported/codegen/nv50_ir_dom_passes.h
+new file mode 100644
+index 0000000..dcf3a2c
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_dom_passes.h
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++// Passes that remove work repeated in several basic blocks. nouveau's LocalCSE
++// looks at one block at a time.
++
++#ifndef __NV50_IR_DOM_PASSES_H__
++#define __NV50_IR_DOM_PASSES_H__
++
++#include "codegen/nv50_ir.h"
++
++namespace nv50_ir {
++
++// Interpolates an input of a pixel shader once, where several blocks do it.
++class SharedInputs : public Pass
++{
++private:
++   virtual bool visit(Function *);
++};
++
++// Reuses a predicate that was computed on every path to a block.
++class SharedPredicates : public Pass
++{
++private:
++   virtual bool visit(Function *);
++};
++
++} // namespace nv50_ir
++
++#endif // __NV50_IR_DOM_PASSES_H__
 diff --git a/mesa-imported/codegen/nv50_ir_emit_gm107.cpp b/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
-index 04717c8..13613eb 100644
+index 04717c8..dfa9d05 100644
 --- a/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
 +++ b/mesa-imported/codegen/nv50_ir_emit_gm107.cpp
-@@ -3291,6 +3291,20 @@ CodeEmitterGM107::emitSULDx()
-       emitField(0x34, 1, 1);
-    emitSUTarget();
- 
-+   // Ounce2NX change: SULD.P takes a channel mask where SULD.B takes a size
-+   // (NAK sm50.rs OpSuLd): R, RG or RGBA, by the size of the one register
-+   // the results were merged into (nv50_ir_ra.cpp condenseDefs). The
-+   // hardware fills the channels the format lacks with 0, 0, 1.
+@@ -3305,3 +3305,11 @@ CodeEmitterGM107::emitSULDx()
+    emitLDSTc(0x18);
+-   emitField(0x14, 3, type);
 +   if (insn->op == OP_SULDP) {
-+      const int size = insn->getDef(0)->reg.size;
-+      emitLDSTc(0x18);
-+      emitField(0x14, 4, size > 8 ? 0xf : size > 4 ? 0x3 : 0x1);
-+      emitGPR  (0x00, insn->def(0));
-+      emitGPR  (0x08, insn->src(0));
-+      emitSUHandle(1);
-+      return;
++      // The formatted load names channels (R, RG or RGBA) where the raw one has a
++      // size. Its results are one register tuple by now (InsertConstraintsPass).
++      // Channels that the image does not have read as 0, 0 and 1.
++      const unsigned int channels = insn->getDef(0)->reg.size / 4;
++      emitField(0x14, 4, channels > 2 ? 0xf : channels > 1 ? 0x3 : 0x1);
++   } else {
++      emitField(0x14, 3, type);
 +   }
-+
-    switch (insn->dType) {
-    case TYPE_S8:   type = 1; break;
-    case TYPE_U16:  type = 2; break;
-@@ -4119,7 +4133,13 @@ SchedDataCalculatorGM107::setDelay(Instruction *insn, int delay,
-    if (delay <= GM107_MIN_ISSUE_DELAY && (wr & rd) != 7) {
-       // Barriers take one additional clock cycle to become active on top of
+    emitGPR  (0x00, insn->def(0));
+@@ -4121,3 +4129,5 @@ SchedDataCalculatorGM107::setDelay(Instruction *insn, int delay,
        // the clock consumed by the instruction producing it.
 -      if (!next) {
-+      // Ounce2NX change: the first instruction of another block waits on every
-+      // barrier (see visit), but its sched is set only when that block is
-+      // visited: this read it uninitialised, so a barrier set by a block's
-+      // last instruction could get a stall of 1 and the wait pass before the
-+      // barrier is active. Seen at 381 block entries in 127 of 217 modules a
-+      // game loaded (F2I, MUFU, AST, ALD, SHFL, TEXS, stores).
++      // The first instruction of the next block waits for all barriers. Its sched
++      // word is not made yet, so it cannot be asked here.
 +      if (!next || next->bb != insn->bb) {
           delay = 0x2;
-       } else {
-          int wt = getWtDepBar(next);
-diff --git a/mesa-imported/codegen/nv50_ir_from_tgsi.cpp b/mesa-imported/codegen/nv50_ir_from_tgsi.cpp
-index 7ac4268..34e2e3b 100644
---- a/mesa-imported/codegen/nv50_ir_from_tgsi.cpp
-+++ b/mesa-imported/codegen/nv50_ir_from_tgsi.cpp
-@@ -90,7 +90,13 @@ public:
- 
-       int getIndex(int dim) const
-       {
--         return (dim && fsr) ? fsr->Dimension.Index : reg.Index;
-+         if (dim && fsr)
-+            return fsr->Dimension.Index;
-+         // Ounce2NX change: TGSI keeps register indices in signed 16-bit fields, while temporaries are declared up to
-+         // 65535 (unsigned Range.Last) and uam skips register merging. A shader with more than 32767 temporaries read
-+         // negative indices here (tempArrayId before its start: a crash, or a garbage array id that changed the code
-+         // from run to run). Temporaries are never addressed below 0, so their indices are read unsigned.
-+         return reg.File == TGSI_FILE_TEMPORARY ? (int)(uint16_t)reg.Index : reg.Index;
-       }
- 
-       int getSwizzle(int chan) const
-@@ -149,7 +155,10 @@ public:
- 
-       int getIndex(int dim) const
-       {
--         return (dim && fdr) ? fdr->Dimension.Dimension : reg.Index;
-+         if (dim && fdr)
-+            return fdr->Dimension.Dimension;
-+         // Ounce2NX change: unsigned temporary indices, as in SrcRegister::getIndex.
-+         return reg.File == TGSI_FILE_TEMPORARY ? (int)(uint16_t)reg.Index : reg.Index;
-       }
- 
-       unsigned int getMask() const { return reg.WriteMask; }
-@@ -1512,6 +1521,7 @@ bool Source::scanDeclaration(const struct tgsi_full_declaration *decl)
-       break;
-    case TGSI_FILE_ADDRESS:
-    case TGSI_FILE_CONSTANT:
-+   case TGSI_FILE_CONSTBUF: // Ounce2NX change: byte loads from UBOs
-    case TGSI_FILE_IMMEDIATE:
-    case TGSI_FILE_SAMPLER:
-    case TGSI_FILE_IMAGE:
-@@ -1639,7 +1649,7 @@ bool Source::scanInstruction(const struct tgsi_full_instruction *inst)
-       }
-    }
- 
--   if (insn.srcCount() && (
-+   if (insn.srcCount() && insn.getSrc(0).getFile() != TGSI_FILE_CONSTBUF && (
-              insn.getSrc(0).getFile() != TGSI_FILE_MEMORY ||
-              memoryFiles[insn.getSrc(0).getIndex(0)].mem_type ==
-              TGSI_MEMORY_TYPE_GLOBAL)) {
-@@ -2730,6 +2740,27 @@ Converter::handleLOAD(Value *dst0[4])
-       ind = fetchSrc(tgsi.getSrc(0).getIndirect(0), 0, 0);
- 
-    switch (tgsi.getSrc(0).getFile()) {
-+   case TGSI_FILE_CONSTBUF:
-+      /* Ounce2NX change: LOAD from a constant buffer at a byte offset (the
-+       * buffer is the one CONST[r][] names), one 32-bit word per channel. */
-+      for (c = 0; c < 4; ++c) {
-+         if (!dst0[c])
-+            continue;
-+         uint32_t comp = tgsi.getSrc(0).getSwizzle(c) * 4;
-+         Value *off = NULL;
-+         Symbol *sym;
-+         if (tgsi.getSrc(1).getFile() == TGSI_FILE_IMMEDIATE)
-+            sym = makeSym(TGSI_FILE_CONSTANT, r, -1, c,
-+                          tgsi.getSrc(1).getValueU32(0, info) + comp);
-+         else {
-+            off = fetchSrc(1, 0);
-+            sym = makeSym(TGSI_FILE_CONSTANT, r, -1, c, comp);
-+         }
-+         Instruction *ld = mkLoad(TYPE_U32, dst0[c], sym, off);
-+         if (ind)
-+            ld->setIndirect(0, 1, ind);
-+      }
-+      break;
-    case TGSI_FILE_BUFFER:
-    case TGSI_FILE_MEMORY:
-       for (c = 0; c < 4; ++c) {
-diff --git a/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp b/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp
-index a3ff9a6..b655e50 100644
---- a/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp
-+++ b/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp
-@@ -2591,9 +2591,22 @@ NVC0LoweringPass::handleSurfaceOpGM107(TexInstruction *su)
- {
-    processSurfaceCoordsGM107(su);
- 
--   if (su->op == OP_SULDP) {
-+   // Ounce2NX change: a formatted load stays formatted (SULD.P). Maxwell
-+   // converts it by the format of the image bound, as it does a formatted
-+   // store; NVK sends every 32-bit image load as SULD.P from Maxwell on. The
-+   // unpacking by the declared format read an image of any other format
-+   // wrong. SULD.P reads the first 1, 2 or 4 channels (NAK sm50.rs): the
-+   // channels past the last one read anywhere are dropped. A load made with
-+   // fewer than four results keeps the unpacking.
-+   if (su->op == OP_SULDP && !su->defExists(3)) {
-       convertSurfaceFormat(su);
-       insertOOBSurfaceOpResult(su);
-+   } else if (su->op == OP_SULDP) {
-+      int n = 4;
-+      if (!su->getDef(3)->refCount() && !su->getDef(2)->refCount())
-+         n = su->getDef(1)->refCount() ? 2 : 1;
-+      for (int c = 3; c >= n; --c)
-+         su->setDef(c, NULL);
-    }
- 
-    if (su->op == OP_SUREDP) {
-diff --git a/mesa-imported/codegen/nv50_ir_peephole.cpp b/mesa-imported/codegen/nv50_ir_peephole.cpp
-index f12f68f..a7627fb 100644
---- a/mesa-imported/codegen/nv50_ir_peephole.cpp
-+++ b/mesa-imported/codegen/nv50_ir_peephole.cpp
-@@ -396,10 +396,214 @@ ConstantFolding::foldAll(Program *prog)
-       foldCount = 0;
-       if (!run(prog))
-          return false;
--   } while (foldCount && ++iterCount < 2);
-+   } while (foldCount && ++iterCount < 6);
-    return true;
- }
- 
-+// o2n: how many low bits of a 32-bit integer value are known to be zero (0 when
-+// unknown). Negation keeps a value's trailing zeros; a complement does not.
-+static int
-+o2nKnownTrailingZeros(Value *v, int depth)
+diff --git a/mesa-imported/codegen/nv50_ir_folds.cpp b/mesa-imported/codegen/nv50_ir_folds.cpp
+new file mode 100644
+index 0000000..f2f3f24
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_folds.cpp
+@@ -0,0 +1,456 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++#include "codegen/nv50_ir_folds.h"
++#include "codegen/nv50_ir_target.h"
++
++#include <algorithm>
++
++namespace nv50_ir {
++
++namespace {
++
++const uint32_t FLOAT_ZERO = 0x00000000;
++const uint32_t FLOAT_ONE = 0x3f800000;
++
++const int WORD_BITS = 32;
++
++// How far the searches below follow a value to the instructions behind it. Which
++// shaders get a shorter program depends on these limits.
++const int COPY_CHAIN = 8;
++const int ZERO_BITS_DEPTH = 8;
++const int VEC4_OFFSET_DEPTH = 8;
++const int TRUTH_DEPTH = 6;
++
++inline bool
++isWord(DataType ty)
++{
++   return ty == TYPE_U32 || ty == TYPE_S32;
++}
++
++// Source s as a constant, or -1 if it is none or missing.
++int64_t
++constantSource(const Instruction *insn, int s)
 +{
 +   ImmediateValue imm;
++   if (insn->srcExists(s) && insn->src(s).getImmediate(imm))
++      return imm.reg.data.u32;
++   return -1;
++}
 +
-+   if (!v || depth > 8)
-+      return 0;
-+   if (v->reg.file == FILE_IMMEDIATE) {
-+      uint32_t u = v->reg.data.u32;
-+      return u ? ffs(u) - 1 : 32;
++// An operation on 32-bit integers that does nothing beside its op: one result,
++// no condition, no flags, no saturation, no variant, sources read directly and
++// without modifiers (allowNeg: negated ones are fine too).
++bool
++isPlainWordOp(const Instruction *insn, bool allowNeg = false)
++{
++   if (typeSizeof(insn->dType) != 4 || isFloatType(insn->dType))
++      return false;
++   if (insn->defExists(1) || insn->getPredicate() || insn->usesFlags() ||
++       insn->saturate || insn->subOp)
++      return false;
++
++   for (int s = 0; insn->srcExists(s); ++s) {
++      const ValueRef& src = insn->src(s);
++      const bool modOk = src.mod == Modifier(0) ||
++                         (allowNeg && src.mod == Modifier(NV50_IR_MOD_NEG));
++      if (!modOk || src.isIndirect(0))
++         return false;
 +   }
++   return true;
++}
++
++// Where v comes from when plain register copies are left out. Constant folding
++// makes such copies; they go only in a later pass.
++Value *
++behindCopies(Value *v)
++{
++   for (int left = COPY_CHAIN; left && v && v->reg.file == FILE_GPR; --left) {
++      const Instruction *copy = v->getUniqueInsn();
++      if (!copy || copy->op != OP_MOV || copy->defExists(1) ||
++          copy->getPredicate() || typeSizeof(copy->dType) != 4)
++         break;
++      const ValueRef& from = copy->src(0);
++      if (from.mod != Modifier(0) || from.isIndirect(0) ||
++          from.getFile() != FILE_GPR || from.get()->reg.size != 4)
++         break;
++      v = from.get();
++   }
++   return v;
++}
++
++// The plain operation of kind op that makes v, or NULL.
++Instruction *
++plainSource(Value *v, operation op)
++{
++   v = behindCopies(v);
++   if (!v || v->reg.file != FILE_GPR)
++      return NULL;
++   Instruction *insn = v->getUniqueInsn();
++   return insn && insn->op == op && isPlainWordOp(insn) ? insn : NULL;
++}
++
++// v = (hi >> right) << left, as a shift pair or as the first half of a SHLADD.
++struct ShiftPair
++{
++   Value *word;
++   int64_t right;
++   int64_t left;
++
++   bool match(Value *hi, int64_t shift)
++   {
++      const Instruction *shr = plainSource(hi, OP_SHR);
++      if (!shr || shift < 0 || shift >= WORD_BITS)
++         return false;
++      left = shift;
++      right = constantSource(shr, 1);
++      word = behindCopies(shr->getSrc(0));
++      return right > 0 && right < WORD_BITS && right <= left;
++   }
++};
++
++// Whether v is the low n bits of word: AND(word, 2^n - 1), or the bit field of x
++// that folding makes of it when word is itself SHR(x, k).
++bool
++isLowPart(Value *v, Value *word, int n)
++{
++   if (const Instruction *mask = plainSource(v, OP_AND)) {
++      const int64_t low = (int64_t(1) << n) - 1;
++      return (behindCopies(mask->getSrc(0)) == word && constantSource(mask, 1) == low) ||
++             (behindCopies(mask->getSrc(1)) == word && constantSource(mask, 0) == low);
++   }
++
++   const Instruction *field = plainSource(v, OP_EXTBF);
++   const Instruction *shr = plainSource(word, OP_SHR);
++   if (!field || !shr || field->dType != TYPE_U32 ||
++       behindCopies(field->getSrc(0)) != behindCopies(shr->getSrc(0)))
++      return false;
++   const int64_t k = constantSource(shr, 1);
++   // EXTBF takes the width in bits 8 and up, the position below
++   return k > 0 && k < 256 && n + k < WORD_BITS && constantSource(field, 1) == (int64_t(n) << 8 | k);
++}
++
++// How many of the lowest bits of a word are certainly 0.
++int
++lowZeroBits(const Value *v, int depth)
++{
++   if (!v || depth > ZERO_BITS_DEPTH)
++      return 0;
++   if (v->reg.file == FILE_IMMEDIATE)
++      return v->reg.data.u32 ? ffs(v->reg.data.u32) - 1 : WORD_BITS;
 +   if (v->reg.file != FILE_GPR)
 +      return 0;
-+   Instruction *insn = v->getUniqueInsn();
-+   if (!insn || insn->defExists(1) || insn->getPredicate() ||
-+       typeSizeof(insn->dType) != 4 || isFloatType(insn->dType) ||
-+       insn->saturate || insn->usesFlags() || insn->subOp)
++
++   // -x ends in as many zeros as x; ~x and |x| are not looked at.
++   const Instruction *insn = v->getUniqueInsn();
++   if (!insn || !isPlainWordOp(insn, true))
 +      return 0;
-+   for (int s = 0; insn->srcExists(s); ++s) {
-+      Modifier m = insn->src(s).mod;
-+      if (m != Modifier(0) && m != Modifier(NV50_IR_MOD_NEG))
-+         return 0;
-+      if (insn->src(s).isIndirect(0))
-+         return 0;
-+   }
++
++   const auto zeros = [=](int s) { return lowZeroBits(insn->getSrc(s), depth + 1); };
++   const auto isNegated = [=](int s) { return insn->src(s).mod != Modifier(0); };
++
 +   switch (insn->op) {
 +   case OP_MOV:
-+      return o2nKnownTrailingZeros(insn->getSrc(0), depth + 1);
-+   case OP_SHL:
-+      if (insn->src(0).mod != Modifier(0) || !insn->src(1).getImmediate(imm) ||
-+          imm.reg.data.u32 >= 32)
-+         return 0;
-+      return MIN2(32, o2nKnownTrailingZeros(insn->getSrc(0), depth + 1) +
-+                      (int)imm.reg.data.u32);
-+   case OP_SHLADD:
-+      if (insn->src(1).mod != Modifier(0) || !insn->src(1).getImmediate(imm) ||
-+          imm.reg.data.u32 >= 32)
-+         return 0;
-+      return MIN2(MIN2(32, o2nKnownTrailingZeros(insn->getSrc(0), depth + 1) +
-+                           (int)imm.reg.data.u32),
-+                  o2nKnownTrailingZeros(insn->getSrc(2), depth + 1));
++      return zeros(0);
 +   case OP_ADD:
 +   case OP_SUB:
-+      return MIN2(o2nKnownTrailingZeros(insn->getSrc(0), depth + 1),
-+                  o2nKnownTrailingZeros(insn->getSrc(1), depth + 1));
++      return std::min(zeros(0), zeros(1));
 +   case OP_MUL:
-+      return MIN2(32, o2nKnownTrailingZeros(insn->getSrc(0), depth + 1) +
-+                      o2nKnownTrailingZeros(insn->getSrc(1), depth + 1));
++      return std::min(zeros(0) + zeros(1), WORD_BITS);
 +   case OP_AND:
-+      if (insn->src(0).mod != Modifier(0) || insn->src(1).mod != Modifier(0))
-+         return 0;
-+      return MAX2(o2nKnownTrailingZeros(insn->getSrc(0), depth + 1),
-+                  o2nKnownTrailingZeros(insn->getSrc(1), depth + 1));
 +   case OP_OR:
 +   case OP_XOR:
-+      if (insn->src(0).mod != Modifier(0) || insn->src(1).mod != Modifier(0))
++      if (isNegated(0) || isNegated(1))
 +         return 0;
-+      return MIN2(o2nKnownTrailingZeros(insn->getSrc(0), depth + 1),
-+                  o2nKnownTrailingZeros(insn->getSrc(1), depth + 1));
++      return insn->op == OP_AND ? std::max(zeros(0), zeros(1)) :
++                                  std::min(zeros(0), zeros(1));
++   case OP_SHL:
++   case OP_SHLADD: {
++      const bool adds = insn->op == OP_SHLADD;
++      const int64_t shift = constantSource(insn, 1);
++      if (isNegated(adds ? 1 : 0) || shift < 0 || shift >= WORD_BITS)
++         return 0;
++      const int shifted = std::min(zeros(0) + int(shift), WORD_BITS);
++      return adds ? std::min(shifted, zeros(2)) : shifted;
++   }
 +   default:
 +      return 0;
 +   }
 +}
 +
-+
-+// o2n: v, or the value a chain of plain copies of v starts from (folding
-+// leaves MOVs that copy propagation removes only later)
-+static Value *
-+o2nSkipMov(Value *v)
++// See isVec4Offset. Narrower than lowZeroBits() >= 4 on purpose: it decides which
++// loads are merged, and so the code of shaders that are compiled already.
++bool
++isVec4Offset(Value *v, int steps)
 +{
-+   for (int n = 0; v && v->reg.file == FILE_GPR && n < 8; ++n) {
-+      Instruction *mi = v->getUniqueInsn();
-+      if (!mi || mi->op != OP_MOV || mi->defExists(1) || mi->getPredicate() ||
-+          mi->src(0).mod != Modifier(0) || mi->src(0).isIndirect(0) ||
-+          mi->getSrc(0)->reg.file != FILE_GPR ||
-+          typeSizeof(mi->dType) != 4 || mi->getSrc(0)->reg.size != 4)
-+         break;
-+      v = mi->getSrc(0);
-+   }
-+   return v;
-+}
++   if (!v || !steps)
++      return false;
++   if (v->reg.file == FILE_IMMEDIATE)
++      return v->reg.data.u32 % 16 == 0;
 +
-+// o2n: the instruction defining v when it is a plain 32-bit integer operation
-+// of kind op (no predicate, modifiers, saturation, flags or sub-op)
-+static Instruction *
-+o2nPlainInt(Value *v, operation op)
-+{
-+   v = o2nSkipMov(v);
-+   if (!v || v->reg.file != FILE_GPR)
-+      return NULL;
-+   Instruction *insn = v->getUniqueInsn();
-+   if (!insn || insn->op != op || insn->defExists(1) || insn->getPredicate() ||
-+       typeSizeof(insn->dType) != 4 || isFloatType(insn->dType) ||
-+       insn->saturate || insn->usesFlags() || insn->subOp)
-+      return NULL;
-+   for (int s = 0; insn->srcExists(s); ++s)
-+      if (insn->src(s).mod != Modifier(0) || insn->src(s).isIndirect(0))
-+         return NULL;
-+   return insn;
-+}
++   const Instruction *insn = v->getUniqueInsn();
++   if (!insn || !isWord(insn->dType) || insn->isPredicated() || insn->saturate ||
++       insn->flagsDef >= 0 || insn->flagsSrc >= 0 || insn->defCount(0xff) != 1)
++      return false;
 +
-+// o2n: an immediate source as an unsigned number, or -1
-+static int64_t
-+o2nImm(Instruction *insn, int s)
-+{
-+   ImmediateValue imm;
-+   if (!insn->srcExists(s) || !insn->src(s).getImmediate(imm))
-+      return -1;
-+   return imm.reg.data.u32;
-+}
++   const auto isOffset = [=](int s) { return isVec4Offset(insn->getSrc(s), steps - 1); };
++   const auto isMask = [=](int s) {
++      const int64_t bits = constantSource(insn, s);
++      return bits >= 0 && bits % 16 == 0;
++   };
++   const auto shiftsBy4 = [=]() {
++      const int64_t bits = constantSource(insn, 1);
++      return bits >= 4 && bits < WORD_BITS;
++   };
 +
-+// o2n: is t (w & (2^a - 1))? As AND(w, mask), or as EXTBF(x, a bits at k)
-+// when w is SHR(x, k) (the AND of a SHR becomes an EXTBF in folding)
-+static bool
-+o2nIsLowBits(Value *t, Value *w, int a)
-+{
-+   const uint32_t mask = (1u << a) - 1;
-+   Instruction *ti;
-+   w = o2nSkipMov(w);
-+   if ((ti = o2nPlainInt(t, OP_AND))) {
-+      for (int s = 0; s < 2; ++s)
-+         if (o2nSkipMov(ti->getSrc(s)) == w && o2nImm(ti, !s) == (int64_t)mask)
-+            return true;
++   switch (insn->op) {
++   case OP_MOV:
++      return insn->srcExists(0) && !insn->srcExists(1) && isOffset(0);
++   case OP_ADD:
++      return !insn->src(0).mod && !insn->src(1).mod && isOffset(0) && isOffset(1);
++   case OP_AND:
++      return isMask(1) || isMask(0) || isOffset(0) || isOffset(1);
++   case OP_SHL:
++      return shiftsBy4() || isOffset(0);
++   case OP_SHLADD:
++      return shiftsBy4() && isOffset(2);
++   default:
 +      return false;
 +   }
-+   if ((ti = o2nPlainInt(t, OP_EXTBF)) && ti->dType == TYPE_U32) {
-+      int64_t e = o2nImm(ti, 1);
-+      Instruction *wi = o2nPlainInt(w, OP_SHR);
-+      if (e < 0 || !wi || o2nSkipMov(ti->getSrc(0)) != o2nSkipMov(wi->getSrc(0)))
-+         return false;
-+      int64_t k = o2nImm(wi, 1);
-+      return k > 0 && (e >> 8) == a && (e & 0xff) == k && a + k < 32;
-+   }
-+   return false;
 +}
 +
-+// o2n: ((w >> a) << b) + ((w & (2^a - 1)) << (b - a)) is w << (b - a), exactly
-+// (mod 2^32: the two parts have no bits in common). Shaders index constant
-+// buffers by a word address split into a vec4 index and a component, and the
-+// GLSL front end joins them again into a byte address that way.
-+static bool
-+o2nRecombine(Program *prog, Instruction *i)
++bool
++isTruthValue(Value *v, int depth)
 +{
-+   if (i->defExists(1) || i->getPredicate() || typeSizeof(i->dType) != 4 ||
-+       isFloatType(i->dType) || i->saturate || i->usesFlags() || i->subOp)
++   const Instruction *insn = v ? v->getInsn() : NULL;
++   if (!insn || depth > TRUTH_DEPTH || insn->defCount(0xff) != 1 ||
++       insn->def(0).getFile() != FILE_GPR)
 +      return false;
-+   for (int s = 0; i->srcExists(s); ++s)
-+      if (i->src(s).mod != Modifier(0) || i->src(s).isIndirect(0))
-+         return false;
 +
-+   for (int p = 0; p < 2; ++p) {
-+      Value *hiv, *y;
-+      int64_t b;
-+      if (i->op == OP_SHLADD) {
-+         if (p)
-+            break;
-+         hiv = i->getSrc(0);
-+         b = o2nImm(i, 1);
-+         y = i->getSrc(2);
-+      } else if (i->op == OP_ADD) {
-+         Instruction *sh = o2nPlainInt(i->getSrc(p), OP_SHL);
-+         if (!sh)
-+            continue;
-+         hiv = sh->getSrc(0);
-+         b = o2nImm(sh, 1);
-+         y = i->getSrc(!p);
-+      } else {
-+         return false;
-+      }
-+      Instruction *shr = o2nPlainInt(hiv, OP_SHR);
-+      if (!shr || b < 0 || b >= 32)
-+         continue;
-+      int64_t a = o2nImm(shr, 1);
-+      if (a <= 0 || a >= 32 || b < a)
-+         continue;
-+      Value *w = o2nSkipMov(shr->getSrc(0));
-+      const int c = b - a;
-+      Value *t = y;
-+      if (c) {
-+         Instruction *ysh = o2nPlainInt(y, OP_SHL);
-+         if (!ysh || o2nImm(ysh, 1) != c)
-+            continue;
-+         t = ysh->getSrc(0);
-+      }
-+      if (!o2nIsLowBits(t, w, a))
-+         continue;
-+      if (!c && w->getInsn() && w->getInsn()->op != OP_PHI)
-+         i->def(0).replace(w, false);
-+      i->setSrc(2, NULL);
-+      i->setSrc(0, w);
-+      if (c) {
-+         i->op = OP_SHL;
-+         i->setSrc(1, new_ImmediateValue(prog, (uint32_t)c));
-+      } else {
-+         i->op = OP_MOV;
-+         i->setSrc(1, NULL);
-+      }
-+      return true;
-+   }
-+   return false;
-+}
-+
- bool
- ConstantFolding::visit(BasicBlock *bb)
- {
-@@ -410,6 +614,11 @@ ConstantFolding::visit(BasicBlock *bb)
-       if (i->op == OP_MOV || i->op == OP_CALL)
-          continue;
- 
-+      if ((i->op == OP_ADD || i->op == OP_SHLADD) && o2nRecombine(prog, i)) {
-+         foldCount++;
-+         continue;
-+      }
-+
-       ImmediateValue src0, src1, src2;
- 
-       if (i->srcExists(2) &&
-@@ -436,6 +645,58 @@ ConstantFolding::visit(BasicBlock *bb)
-    return true;
- }
- 
-+// Ounce2NX: the condition of a comparison that is true exactly where the one
-+// of cc is false. inverseCondCode (cc ^ 7) gives that for integers only: for
-+// floats !(a < b) is a >= b or unordered (a or b NaN), so the unordered bit
-+// flips too. False for the conditions without an inverse here (never,
-+// always, unordered alone, flags).
-+static bool
-+invertCompare(CondCode &cc, DataType sTy)
-+{
-+   if ((cc & ~15) || (cc & 7) == 0 || (cc & 7) == 7)
-+      return false;
-+   cc = static_cast<CondCode>(isFloatType(sTy) ? cc ^ 15 : (cc & 7) ^ 7);
-+   return true;
-+}
-+
-+// Ounce2NX: v is an integer boolean, 0 or -1: a SET into a register with an
-+// integer result, or AND, OR, XOR or NOT of such values (no modifiers).
-+static bool
-+isIntBoolean(Value *v, int depth = 0)
-+{
-+   Instruction *insn = v ? v->getInsn() : NULL;
-+   if (!insn || depth > 6 || insn->defCount(0xff) != 1)
-+      return false;
-+   if (insn->getDef(0)->reg.file != FILE_GPR)
-+      return false;
++   int operands;
 +   switch (insn->op) {
 +   case OP_SET:
 +   case OP_SET_AND:
 +   case OP_SET_OR:
 +   case OP_SET_XOR:
-+      return insn->dType == TYPE_U32 || insn->dType == TYPE_S32;
++      return isWord(insn->dType); // a float result would be 1.0
 +   case OP_MOV:
-+      return insn->src(0).mod == Modifier(0) && isIntBoolean(insn->getSrc(0), depth + 1);
++      operands = 1;
++      break;
 +   case OP_NOT:
-+      return (insn->dType == TYPE_U32 || insn->dType == TYPE_S32) &&
-+             insn->src(0).mod == Modifier(0) && isIntBoolean(insn->getSrc(0), depth + 1);
++      if (!isWord(insn->dType))
++         return false;
++      operands = 1;
++      break;
 +   case OP_AND:
 +   case OP_OR:
 +   case OP_XOR:
-+      if (insn->dType != TYPE_U32 && insn->dType != TYPE_S32)
++      if (!isWord(insn->dType) || insn->subOp || insn->srcExists(2))
 +         return false;
-+      if (insn->subOp || insn->srcExists(2))
-+         return false;
-+      for (int s = 0; s < 2; ++s) {
-+         if (insn->src(s).mod != Modifier(0) || !isIntBoolean(insn->getSrc(s), depth + 1))
-+            return false;
-+      }
-+      return true;
++      operands = 2;
++      break;
 +   default:
 +      return false;
 +   }
-+}
-+
- CmpInstruction *
- ConstantFolding::findOriginForTestWithZero(Value *value)
- {
-@@ -1315,9 +1576,44 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
-        */
-       CmpInstruction *si = findOriginForTestWithZero(i->getSrc(t));
-       CondCode cc, ccZ;
-+      // Ounce2NX: a NOT of an integer boolean (0 or -1, from a SET without a
-+      // predicate combine) is that boolean's inverse: the "if (!b)" of GLSL.
-+      bool inv = false;
-+      if (!si && imm0.reg.data.u32 == 0) {
-+         Instruction *n = i->getSrc(t)->getInsn();
-+         if (n && n->op == OP_NOT && n->src(0).mod == Modifier(0) &&
-+             (n->dType == TYPE_U32 || n->dType == TYPE_S32)) {
-+            CmpInstruction *s2 = findOriginForTestWithZero(n->getSrc(0));
-+            if (s2 && s2->op == OP_SET && !s2->srcExists(2) &&
-+                (s2->dType == TYPE_U32 || s2->dType == TYPE_S32) &&
-+                s2->getDef(0)->reg.file == FILE_GPR) {
-+               si = s2;
-+               inv = true;
-+            }
-+         }
-+      }
-+      // Ounce2NX: NOT(x) != 0 is x == 0 (and NOT(x) == 0 is x != 0) for an
-+      // integer boolean x that comes from no single comparison (an OR of
-+      // comparisons): the test then reads x itself, like the "if (x)" tests
-+      // of the same boolean, so PredicateCSE can share it between blocks.
-+      if (!si && imm0.reg.data.u32 == 0 &&
-+          (i->sType == TYPE_U32 || i->sType == TYPE_S32) && !i->srcExists(2) &&
-+          i->src(t).mod == Modifier(0) &&
-+          ((i->asCmp()->setCond & 7) == CC_NE || (i->asCmp()->setCond & 7) == CC_EQ)) {
-+         Instruction *n = i->getSrc(t)->getInsn();
-+         if (n && n->op == OP_NOT && n->src(0).mod == Modifier(0) &&
-+             (n->dType == TYPE_U32 || n->dType == TYPE_S32) &&
-+             isIntBoolean(n->getSrc(0))) {
-+            i->asCmp()->setCond = (i->asCmp()->setCond & 7) == CC_NE ? CC_EQ : CC_NE;
-+            i->setSrc(t, n->getSrc(0));
-+            break;
-+         }
-+      }
-       if (imm0.reg.data.u32 != 0 || !si)
-          return false;
-       cc = si->setCond;
-+      if (inv && !invertCompare(cc, si->sType))
++   for (int s = 0; s < operands; ++s)
++      if (insn->src(s).mod != Modifier(0) || !isTruthValue(insn->getSrc(s), depth + 1))
 +         return false;
-       ccZ = (CondCode)((unsigned int)i->asCmp()->setCond & ~CC_U);
-       // We do everything assuming var (cmp) 0, reverse the condition if 0 is
-       // first.
-@@ -1337,8 +1633,13 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
-       switch (ccZ) {
-       case CC_LT: cc = CC_FL; break; // bool < 0 -- this is never true
-       case CC_GE: cc = CC_TR; break; // bool >= 0 -- this is always true
--      case CC_EQ: cc = inverseCondCode(cc); break; // bool == 0 -- !bool
--      case CC_LE: cc = inverseCondCode(cc); break; // bool <= 0 -- !bool
-+      // Ounce2NX: NaN-exact (invertCompare), and only for a SET without a
-+      // predicate combine: the inverse of (a < b) && p is not (a >= b) && p.
-+      case CC_EQ: // bool == 0 -- !bool
-+      case CC_LE: // bool <= 0 -- !bool
-+         if (si->op != OP_SET || si->srcExists(2) || !invertCompare(cc, si->sType))
-+            return false;
-+         break;
-       case CC_GT: break; // bool > 0 -- bool
-       case CC_NE: break; // bool != 0 -- bool
-       default:
-@@ -1374,6 +1675,22 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
-             i->src(0).mod = i->src(t).mod;
-          }
-          i->setSrc(1, NULL);
-+      } else if (i->src(t).mod == Modifier(0) && !i->saturate && !i->subOp &&
-+                 typeSizeof(i->dType) == 4 && !isFloatType(i->dType) &&
-+                 util_is_power_of_two_nonzero(~imm0.reg.data.u32 + 1) &&
-+                 o2nKnownTrailingZeros(i->getSrc(t), 0) >=
-+                    (int)util_logbase2(~imm0.reg.data.u32 + 1)) {
-+         // o2n: AND(x, ~(2^k - 1)) is x when the low k bits of x are known to
-+         // be zero (indirect constant addresses: vec4 index -> bytes -> index).
-+         // The uses take x itself, so that an ADD of an immediate below can
-+         // still go into a load's offset; the MOV left is dead.
-+         Instruction *xi = i->getSrc(t)->getInsn();
-+         if (xi && xi->op != OP_PHI)
-+            i->def(0).replace(i->getSrc(t), false);
-+         i->op = OP_MOV;
-+         if (t)
-+            i->setSrc(0, i->getSrc(t));
-+         i->setSrc(1, NULL);
-       } else if (src->asCmp()) {
-          CmpInstruction *cmp = src->asCmp();
-          if (!cmp || cmp->op == OP_SLCT || cmp->getDef(0)->refCount() > 1)
-@@ -1761,6 +2078,8 @@ private:
-    bool handleADD(Instruction *);
-    bool tryADDToMADOrSAD(Instruction *, operation toOp);
-    void handleMINMAX(Instruction *);
-+   void handleMINMAX_SAT(Instruction *);
-+   void handleCVT_F2U(Instruction *);
-    void handleRCP(Instruction *);
-    void handleSLCT(Instruction *);
-    void handleLOGOP(Instruction *);
-@@ -1933,6 +2252,71 @@ AlgebraicOpt::handleMINMAX(Instruction *minmax)
-    }
- }
- 
-+static bool
-+o2nIsF32Imm(const ValueRef &ref, uint32_t bits)
-+{
-+   ImmediateValue imm;
-+   return ref.getImmediate(imm) && imm.reg.data.u32 == bits;
++   return true;
 +}
 +
-+// Ounce2NX: min(max(x, +0.0), 1.0) -> sat(x), also for 'precise' code (the translator
-+// writes the game's .SAT as clamp(x, 0.0, 1.0), which reaches here as max and min).
-+// ModifierFolding then puts the saturation on the instruction that computes x. The same
-+// clamp: a NaN gives 0 both ways (FMNMX returns the number, saturation flushes NaN).
-+void
-+AlgebraicOpt::handleMINMAX_SAT(Instruction *min)
++// The instruction behind a source if it is a plain 32-bit float operation op.
++Instruction *
++floatSource(const Instruction *user, int s, operation op)
 +{
-+   if (min->op != OP_MIN || min->dType != TYPE_F32 || min->sType != TYPE_F32 ||
-+       min->saturate || min->getPredicate() || min->src(0).mod || min->src(1).mod)
-+      return;
-+   int s = o2nIsF32Imm(min->src(0), 0x3f800000) ? 0 :
-+           o2nIsF32Imm(min->src(1), 0x3f800000) ? 1 : -1;
-+   if (s < 0)
-+      return;
-+   Instruction *max = min->getSrc(s ^ 1)->getInsn();
-+   if (!max || max->op != OP_MAX || max->dType != TYPE_F32 ||
-+       max->sType != TYPE_F32 || max->saturate || max->getPredicate() ||
-+       max->defExists(1))
-+      return;
-+   int t = o2nIsF32Imm(max->src(0), 0) ? 0 : o2nIsF32Imm(max->src(1), 0) ? 1 : -1;
-+   if (t < 0)
-+      return;
-+   min->op = OP_SAT;
-+   min->setSrc(0, max->src(t ^ 1));
-+   min->setSrc(1, NULL);
-+   // Gone now, so that x has one use and ModifierFolding can saturate its instruction.
-+   if (!max->getDef(0)->refCount())
-+      delete_Instruction(prog, max);
++   Instruction *insn = user->getSrc(s)->getInsn();
++   if (!insn || insn->op != op || insn->dType != TYPE_F32 || insn->sType != TYPE_F32 ||
++       insn->saturate || insn->getPredicate())
++      return NULL;
++   return insn;
 +}
 +
-+// Ounce2NX: cvt u32 rz (max(trunc(x), +0.0)) -> cvt u32 rz x. F2I.U32 with round toward
-+// zero truncates and clamps to the u32 range, and converts NaN to 0 (PTX cvt.rzi.u32.f32);
-+// the translator writes the clamp and the truncation for host GPUs that need them.
++// Which of the two sources is a constant of these bits: 0, 1, or -1 for none.
++int
++findConstant(const Instruction *insn, uint32_t bits)
++{
++   for (int s = 0; s < 2; ++s)
++      if (constantSource(insn, s) == int64_t(bits))
++         return s;
++   return -1;
++}
++
++inline bool
++isUnused(const Instruction *insn)
++{
++   return !insn->getDef(0)->refCount();
++}
++
++} // anonymous namespace
++
 +void
-+AlgebraicOpt::handleCVT_F2U(Instruction *cvt)
++turnIntoCopy(Instruction *insn, Value *w)
++{
++   // A PHI's result may be needed in a copy of its own.
++   const Instruction *origin = w->getInsn();
++   if (origin && origin->op != OP_PHI)
++      insn->def(0).replace(w, false);
++
++   insn->op = OP_MOV;
++   insn->setSrc(0, w);
++   insn->src(0).mod = Modifier(0);
++   insn->setSrc(1, NULL);
++}
++
++// Constant buffers are indexed by words in the translated shaders: the word
++// address is taken apart into a vector index and a component, and the GLSL front
++// end puts both together again for a byte address. The halves share no bit, so
++// the sum is exact in 32 bits.
++bool
++foldSplitAddress(Program *prog, Instruction *insn)
++{
++   if (!isPlainWordOp(insn))
++      return false;
++
++   const bool isSum = insn->op == OP_ADD;
++   for (int upper = 0; upper < (isSum ? 2 : 1); ++upper) {
++      ShiftPair pair;
++      Value *low;
++      if (isSum) {
++         const Instruction *shl = plainSource(insn->getSrc(upper), OP_SHL);
++         if (!shl || !pair.match(shl->getSrc(0), constantSource(shl, 1)))
++            continue;
++         low = insn->getSrc(1 - upper);
++      } else {
++         if (!pair.match(insn->getSrc(0), constantSource(insn, 1)))
++            continue;
++         low = insn->getSrc(2);
++      }
++
++      const int64_t scale = pair.left - pair.right;
++      if (scale) {
++         const Instruction *shl = plainSource(low, OP_SHL);
++         if (!shl || constantSource(shl, 1) != scale)
++            continue;
++         low = shl->getSrc(0);
++      }
++      if (!isLowPart(low, pair.word, pair.right))
++         continue;
++
++      insn->setSrc(2, NULL);
++      if (!scale) {
++         turnIntoCopy(insn, pair.word);
++      } else {
++         insn->op = OP_SHL;
++         insn->setSrc(0, pair.word);
++         insn->setSrc(1, new_ImmediateValue(prog, uint32_t(scale)));
++      }
++      return true;
++   }
++   return false;
++}
++
++bool
++isMaskWithoutEffect(const Instruction *insn, int s, uint32_t mask)
++{
++   const uint32_t unit = -mask; // 2^k for a mask that takes the low k bits away
++   if (!unit || (unit & (unit - 1)))
++      return false;
++   if (typeSizeof(insn->dType) != 4 || isFloatType(insn->dType) ||
++       insn->saturate || insn->subOp || insn->src(s).mod != Modifier(0))
++      return false;
++   return lowZeroBits(insn->getSrc(s), 0) >= ffs(unit) - 1;
++}
++
++bool
++isVec4Offset(Value *v)
++{
++   return isVec4Offset(v, VEC4_OFFSET_DEPTH);
++}
++
++// A condition is a set of outcomes: less, equal, greater, and for floats also
++// unordered. The opposite is the set of all others. Conditions on flags, and
++// those that take all or none of the first three, are left alone.
++bool
++oppositeCondition(CondCode& cc, DataType operands)
++{
++   const unsigned int ordered = CC_LT | CC_EQ | CC_GT;
++   const unsigned int all = ordered | CC_U;
++   const unsigned int now = cc;
++
++   if (now & ~all)
++      return false;
++   if ((now & ordered) == 0 || (now & ordered) == ordered)
++      return false;
++   cc = static_cast<CondCode>(isFloatType(operands) ? all & ~now : ordered & ~now);
++   return true;
++}
++
++Value *
++complementOf(Value *v)
++{
++   const Instruction *insn = v->getInsn();
++   if (!insn || insn->op != OP_NOT || !isWord(insn->dType) ||
++       insn->src(0).mod != Modifier(0))
++      return NULL;
++   return insn->getSrc(0);
++}
++
++bool
++isTruthValue(Value *v)
++{
++   return isTruthValue(v, 0);
++}
++
++// The translator writes a saturating instruction as clamp(x, 0.0, 1.0), also in
++// 'precise' code. Both give 0 for a NaN: the maximum of a NaN and 0 is 0, and a
++// saturation turns NaN into 0. ModifierFolding then moves the saturation into the
++// instruction that makes x, if x has no other user.
++bool
++foldClamp01(Program *prog, Instruction *insn)
++{
++   if (insn->op != OP_MIN || insn->dType != TYPE_F32 || insn->sType != TYPE_F32 ||
++       insn->saturate || insn->getPredicate() || insn->src(0).mod || insn->src(1).mod)
++      return false;
++   const int one = findConstant(insn, FLOAT_ONE);
++   if (one < 0)
++      return false;
++
++   Instruction *lower = floatSource(insn, 1 - one, OP_MAX);
++   const int zero = lower && !lower->defExists(1) ? findConstant(lower, FLOAT_ZERO) : -1;
++   if (zero < 0)
++      return false;
++
++   insn->op = OP_SAT;
++   insn->setSrc(0, lower->src(1 - zero));
++   insn->setSrc(1, NULL);
++   if (isUnused(lower))
++      delete_Instruction(prog, lower);
++   return true;
++}
++
++// F2I.U32 rounding toward zero gives 0 for negative numbers and NaN. The clamp
++// and the truncation are in the GLSL for GPUs that leave those undefined.
++void
++foldClampBeforeU32(Program *prog, Instruction *cvt)
 +{
 +   if (cvt->dType != TYPE_U32 || cvt->sType != TYPE_F32 || cvt->rnd != ROUND_Z ||
 +       cvt->saturate || cvt->src(0).mod || cvt->src(0).getFile() != FILE_GPR)
 +      return;
-+   Instruction *max = cvt->getSrc(0)->getInsn();
-+   if (!max || max->op != OP_MAX || max->dType != TYPE_F32 ||
-+       max->sType != TYPE_F32 || max->saturate || max->getPredicate())
++
++   Instruction *lower = floatSource(cvt, 0, OP_MAX);
++   const int zero = lower ? findConstant(lower, FLOAT_ZERO) : -1;
++   if (zero < 0 || lower->src(1 - zero).mod)
 +      return;
-+   int t = o2nIsF32Imm(max->src(0), 0) ? 0 : o2nIsF32Imm(max->src(1), 0) ? 1 : -1;
-+   if (t < 0 || max->src(t ^ 1).mod)
++   Instruction *trunc = floatSource(lower, 1 - zero, OP_TRUNC);
++   if (!trunc)
 +      return;
-+   Instruction *tr = max->getSrc(t ^ 1)->getInsn();
-+   if (!tr || tr->op != OP_TRUNC || tr->dType != TYPE_F32 || tr->sType != TYPE_F32 ||
-+       tr->saturate || tr->getPredicate())
-+      return;
-+   cvt->setSrc(0, tr->src(0));
-+   if (!max->getDef(0)->refCount()) {
-+      delete_Instruction(prog, max);
-+      if (!tr->getDef(0)->refCount())
-+         delete_Instruction(prog, tr);
++
++   cvt->setSrc(0, trunc->src(0));
++   if (isUnused(lower)) {
++      delete_Instruction(prog, lower);
++      if (isUnused(trunc))
++         delete_Instruction(prog, trunc);
 +   }
 +}
 +
- // rcp(rcp(a)) = a
- // rcp(sqrt(a)) = rsq(a)
- void
-@@ -2337,7 +2721,9 @@ AlgebraicOpt::visit(BasicBlock *bb)
-          break;
-       case OP_MIN:
-       case OP_MAX:
--         handleMINMAX(i);
-+         handleMINMAX_SAT(i);
-+         if (i->op != OP_SAT)
-+            handleMINMAX(i);
-          break;
-       case OP_SLCT:
-          handleSLCT(i);
-@@ -2348,6 +2734,7 @@ AlgebraicOpt::visit(BasicBlock *bb)
-          handleLOGOP(i);
-          break;
-       case OP_CVT:
-+         handleCVT_F2U(i);
-          handleCVT_NEG(i);
-          handleCVT_CVT(i);
-          if (prog->getTarget()->isOpSupported(OP_EXTBF, TYPE_U32))
-@@ -2721,6 +3108,47 @@ MemoryOpt::reset()
++} // namespace nv50_ir
+diff --git a/mesa-imported/codegen/nv50_ir_folds.h b/mesa-imported/codegen/nv50_ir_folds.h
+new file mode 100644
+index 0000000..d1fb9e0
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_folds.h
+@@ -0,0 +1,55 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++// Simplifications that nouveau's peephole passes (nv50_ir_peephole.cpp) do not
++// know, for the patterns translated shaders are full of.
++
++#ifndef __NV50_IR_FOLDS_H__
++#define __NV50_IR_FOLDS_H__
++
++#include "codegen/nv50_ir.h"
++
++namespace nv50_ir {
++
++// Integer values
++
++// An ADD or SHLADD that puts the two halves of a split address together again,
++// ((w >> a) << b) + ((w & (2^a - 1)) << (b - a)), becomes w << (b - a).
++bool foldSplitAddress(Program *, Instruction *);
++
++// Whether AND(src(s), mask) gives src(s) as it is, because the bits the mask
++// takes away are known to be 0.
++bool isMaskWithoutEffect(const Instruction *, int s, uint32_t mask);
++
++// Makes insn a plain copy of w; where w allows it, all users of the result take
++// w itself.
++void turnIntoCopy(Instruction *insn, Value *w);
++
++// Whether v, an offset into a constant buffer, is certainly a multiple of 16.
++bool isVec4Offset(Value *v);
++
++// Comparisons
++
++// The condition that holds exactly where cc does not, NaN operands of a float
++// comparison included. False if there is none.
++bool oppositeCondition(CondCode& cc, DataType operands);
++
++// The value x of v = NOT x, if v is an integer complement; else NULL.
++Value *complementOf(Value *v);
++
++// Whether v can only be 0 or ~0: a comparison's integer result, or a logic
++// operation on such values.
++bool isTruthValue(Value *v);
++
++// Floats
++
++// min(max(x, 0), 1) becomes a saturation of x.
++bool foldClamp01(Program *, Instruction *);
++
++// Converting to u32 does the clamp at 0 and the truncation in
++// u32(max(trunc(x), 0)) itself: the conversion then reads x.
++void foldClampBeforeU32(Program *, Instruction *);
++
++} // namespace nv50_ir
++
++#endif // __NV50_IR_FOLDS_H__
+diff --git a/mesa-imported/codegen/nv50_ir_from_tgsi.cpp b/mesa-imported/codegen/nv50_ir_from_tgsi.cpp
+index 7ac4268..fcf89ff 100644
+--- a/mesa-imported/codegen/nv50_ir_from_tgsi.cpp
++++ b/mesa-imported/codegen/nv50_ir_from_tgsi.cpp
+@@ -44,2 +44,11 @@ static nv50_ir::ImgFormat translateImgFormat(uint format);
+ 
++// TGSI keeps the number of a register in 16 signed bits. There are up to 65536
++// temporaries, all of them counted from 0, so theirs is read without the sign.
++template <class Register>
++static inline int
++registerIndex(const Register& reg)
++{
++   return reg.File == TGSI_FILE_TEMPORARY ? uint16_t(reg.Index) : int(reg.Index);
++}
++
+ class Instruction
+@@ -92,3 +101,3 @@ public:
+       {
+-         return (dim && fsr) ? fsr->Dimension.Index : reg.Index;
++         return (dim && fsr) ? fsr->Dimension.Index : registerIndex(reg);
+       }
+@@ -151,3 +160,3 @@ public:
+       {
+-         return (dim && fdr) ? fdr->Dimension.Dimension : reg.Index;
++         return (dim && fdr) ? fdr->Dimension.Dimension : registerIndex(reg);
+       }
+@@ -1514,2 +1523,3 @@ bool Source::scanDeclaration(const struct tgsi_full_declaration *decl)
+    case TGSI_FILE_CONSTANT:
++   case TGSI_FILE_CONSTBUF:
+    case TGSI_FILE_IMMEDIATE:
+@@ -1641,3 +1651,3 @@ bool Source::scanInstruction(const struct tgsi_full_instruction *inst)
+ 
+-   if (insn.srcCount() && (
++   if (insn.srcCount() && insn.getSrc(0).getFile() != TGSI_FILE_CONSTBUF && (
+              insn.getSrc(0).getFile() != TGSI_FILE_MEMORY ||
+@@ -2732,2 +2742,19 @@ Converter::handleLOAD(Value *dst0[4])
+    switch (tgsi.getSrc(0).getFile()) {
++   case TGSI_FILE_CONSTBUF: {
++      // Words at a byte offset of constant buffer r, which need not be the start of
++      // a vector.
++      const bool isFixed = tgsi.getSrc(1).getFile() == TGSI_FILE_IMMEDIATE;
++      const uint32_t base = isFixed ? tgsi.getSrc(1).getValueU32(0, info) : 0;
++      for (c = 0; c < 4; ++c) {
++         if (!dst0[c])
++            continue;
++         Value *offset = isFixed ? NULL : fetchSrc(1, 0);
++         Symbol *word = makeSym(TGSI_FILE_CONSTANT, r, -1, c,
++                                base + 4 * tgsi.getSrc(0).getSwizzle(c));
++         Instruction *ld = mkLoad(TYPE_U32, dst0[c], word, offset);
++         if (ind)
++            ld->setIndirect(0, 1, ind);
++      }
++      break;
++   }
+    case TGSI_FILE_BUFFER:
+diff --git a/mesa-imported/codegen/nv50_ir_generate.cpp b/mesa-imported/codegen/nv50_ir_generate.cpp
+new file mode 100644
+index 0000000..dc4f4de
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_generate.cpp
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++#include "codegen/nv50_ir_generate.h"
++#include "codegen/nv50_ir_util.h"
++#include "codegen/nv50_ir_driver.h"
++
++#include <algorithm>
++#include <tuple>
++
++namespace nv50_ir {
++
++namespace {
++
++// How many warps of a program one shader processor of a Maxwell GPU can hold: in
++// each of its four partitions at most 16, as far as 16384 registers go. A warp
++// takes registers for its 32 threads, in steps of 8 for each.
++int
++warpsPerProcessor(const nv50_ir_prog_info& info)
++{
++   const int registers = std::max(info.bin.maxGPR + 1, 1);
++   const int perWarp = (registers + 7) / 8 * 8 * 32;
++   return 4 * std::min(16384 / perWarp, 16);
++}
++
++// What a build costs at run time, the worst first; the smaller one is better.
++std::tuple<uint32_t, int, uint32_t>
++costOf(const nv50_ir_prog_info& info)
++{
++   return std::make_tuple(uint32_t(info.bin.tlsSpace), -warpsPerProcessor(info),
++                          uint32_t(info.bin.codeSize));
++}
++
++} // anonymous namespace
++
++} // namespace nv50_ir
++
++// A shared tuple saves moves, but it stays in its registers from the first user to
++// the last, and a program that crosses a step of 8 registers that way loses warps.
++// So a program with shared tuples is built once more without, and the better build
++// is kept; the first one if they are equal, and always one that worked.
++extern "C" int
++nv50_ir_generate_code(struct nv50_ir_prog_info *info)
++{
++   using namespace nv50_ir;
++
++   const nv50_ir_prog_info request = *info;
++   TupleSharing tuples = { true, 0 };
++   const int sharedResult = generateOnce(info, &tuples);
++   if (!tuples.count)
++      return sharedResult;
++   const nv50_ir_prog_info shared = *info;
++
++   *info = request;
++   tuples.allowed = false;
++   const int plainResult = generateOnce(info, &tuples);
++
++   const bool plainIsBetter = plainResult >= 0 &&
++      (sharedResult < 0 || costOf(*info) < costOf(shared));
++   if (plainIsBetter)
++      return plainResult;
++   *info = shared;
++   return sharedResult;
++}
+diff --git a/mesa-imported/codegen/nv50_ir_generate.h b/mesa-imported/codegen/nv50_ir_generate.h
+new file mode 100644
+index 0000000..0b22fb8
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_generate.h
+@@ -0,0 +1,24 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++#ifndef __NV50_IR_GENERATE_H__
++#define __NV50_IR_GENERATE_H__
++
++struct nv50_ir_prog_info;
++
++namespace nv50_ir {
++
++// Texture instructions that read the same operands can share one register tuple
++// (InsertConstraintsPass::condenseSrcs in nv50_ir_ra.cpp).
++struct TupleSharing
++{
++   bool allowed;       // set before a compile
++   unsigned int count; // how often it happened
++};
++
++// Mesa's nv50_ir_generate_code: one compile (nv50_ir.cpp).
++int generateOnce(struct nv50_ir_prog_info *, TupleSharing *);
++
++} // namespace nv50_ir
++
++#endif // __NV50_IR_GENERATE_H__
+diff --git a/mesa-imported/codegen/nv50_ir_interval.cpp b/mesa-imported/codegen/nv50_ir_interval.cpp
+new file mode 100644
+index 0000000..d966196
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_interval.cpp
+@@ -0,0 +1,101 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++#include "codegen/nv50_ir_util.h"
++
++#include <algorithm>
++#include <cassert>
++
++namespace nv50_ir {
++
++bool
++Interval::extend(int from, int to)
++{
++   assert(from <= to);
++
++   // Most calls add behind everything there is.
++   if (spans.empty() || spans.back().to < from) {
++      spans.push_back(Span{ from, to });
++      return true;
++   }
++
++   // [first, last): the spans the new one reaches or touches
++   const Spans::iterator first =
++      std::partition_point(spans.begin(), spans.end(),
++                           [from](const Span& s) { return s.to < from; });
++   Spans::iterator last = first;
++   while (last != spans.end() && last->from <= to)
++      ++last;
++
++   if (first == last) {
++      spans.insert(first, Span{ from, to });
++      return true;
++   }
++   first->from = std::min(first->from, from);
++   first->to = std::max((last - 1)->to, to);
++   spans.erase(first + 1, last);
++   return true;
++}
++
++void
++Interval::insert(const Interval& other)
++{
++   if (spans.empty()) {
++      spans = other.spans;
++      return;
++   }
++   for (const Span& s : other.spans)
++      extend(s.from, s.to);
++}
++
++void
++Interval::unify(Interval& other)
++{
++   assert(&other != this);
++   insert(other);
++   other.clear();
++}
++
++// For each span of the shorter list, the first span of the longer one that ends
++// behind its start is the only one to look at: those before it end too early,
++// those after it start later still.
++bool
++Interval::anyShared(const Spans& few, const Spans& many)
++{
++   Spans::const_iterator at = many.begin();
++   for (const Span& s : few) {
++      if (at->to <= s.from) {
++         at = std::partition_point(at, many.end(),
++                                   [&s](const Span& m) { return m.to <= s.from; });
++         if (at == many.end())
++            return false;
++      }
++      if (at->from < s.to)
++         return true;
++   }
++   return false;
++}
++
++bool
++Interval::overlaps(const Interval& other) const
++{
++   if (isEmpty() || other.isEmpty() ||
++       end() <= other.begin() || other.end() <= begin())
++      return false;
++   return spans.size() <= other.spans.size() ?
++      anyShared(spans, other.spans) : anyShared(other.spans, spans);
++}
++
++void
++Interval::print() const
++{
++   const char *gap = "";
++   for (const Span& s : spans) {
++      INFO("%s[%i %i)", gap, s.from, s.to);
++      gap = " ";
++   }
++   if (*gap)
++      INFO("\n");
++}
++
++} // namespace nv50_ir
+diff --git a/mesa-imported/codegen/nv50_ir_interval.h b/mesa-imported/codegen/nv50_ir_interval.h
+new file mode 100644
+index 0000000..694a0df
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_interval.h
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++// The instruction positions at which a value is live.
++
++#ifndef __NV50_IR_INTERVAL_H__
++#define __NV50_IR_INTERVAL_H__
++
++#include <vector>
++
++namespace nv50_ir {
++
++// Half-open spans, kept in one array in rising order. Two spans never touch:
++// extend() joins those that would. A span may be empty (from == to), which marks
++// a point only: fixed registers get such marks as hazards.
++//
++// The register allocator asks for overlaps of the same values over and over, so
++// every search here is a binary one.
++class Interval
++{
++public:
++   bool extend(int from, int to); // always true
++   void insert(const Interval&);
++   void unify(Interval&); // empties the argument
++   void clear() { spans.clear(); }
++
++   int begin() const { return spans.empty() ? -1 : spans.front().from; }
++   int end() const { return spans.empty() ? -1 : spans.back().to; }
++   int extent() const { return end() - begin(); }
++   bool isEmpty() const { return spans.empty(); }
++
++   bool overlaps(const Interval&) const;
++
++   void print() const;
++
++private:
++   struct Span
++   {
++      int from;
++      int to;
++   };
++   typedef std::vector<Span> Spans;
++
++   static bool anyShared(const Spans& few, const Spans& many);
++
++   Spans spans;
++};
++
++} // namespace nv50_ir
++
++#endif // __NV50_IR_INTERVAL_H__
+diff --git a/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp b/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp
+index a3ff9a6..97037ee 100644
+--- a/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp
++++ b/mesa-imported/codegen/nv50_ir_lowering_nvc0.cpp
+@@ -2594,4 +2594,14 @@ NVC0LoweringPass::handleSurfaceOpGM107(TexInstruction *su)
+    if (su->op == OP_SULDP) {
+-      convertSurfaceFormat(su);
+-      insertOOBSurfaceOpResult(su);
++      if (su->defExists(3)) {
++         // Maxwell converts from the format of the image that is bound, which need
++         // not be the one the shader declares; so leave it to the GPU. It gives 1,
++         // 2 or 4 channels: drop those behind the last one in use.
++         const bool needsAll = su->getDef(2)->refCount() || su->getDef(3)->refCount();
++         const int channels = needsAll ? 4 : su->getDef(1)->refCount() ? 2 : 1;
++         for (int c = channels; c < 4; ++c)
++            su->setDef(c, NULL);
++      } else {
++         convertSurfaceFormat(su);
++         insertOOBSurfaceOpResult(su);
++      }
     }
- }
+diff --git a/mesa-imported/codegen/nv50_ir_peephole.cpp b/mesa-imported/codegen/nv50_ir_peephole.cpp
+index f12f68f..05e08ab 100644
+--- a/mesa-imported/codegen/nv50_ir_peephole.cpp
++++ b/mesa-imported/codegen/nv50_ir_peephole.cpp
+@@ -25,2 +25,4 @@
+ #include "codegen/nv50_ir_build_util.h"
++#include "codegen/nv50_ir_dom_passes.h"
++#include "codegen/nv50_ir_folds.h"
  
-+// Ounce2NX: v is known to be a multiple of 16: an immediate, x << n (n >= 4),
-+// x & m (m a multiple of 16), x * 2^n + c or a + b of such values, or a copy
-+// of one. depth bounds the search.
-+static bool
-+isMultipleOf16(Value *v, int depth)
+@@ -381,2 +383,4 @@ private:
+    CmpInstruction *findOriginForTestWithZero(Value *);
++   CmpInstruction *findOriginBehindNot(Value *);
++   bool dropNotFromTest(CmpInstruction *, int s);
+ 
+@@ -398,3 +402,3 @@ ConstantFolding::foldAll(Program *prog)
+          return false;
+-   } while (foldCount && ++iterCount < 2);
++   } while (foldCount && ++iterCount < 6);
+    return true;
+@@ -412,2 +416,7 @@ ConstantFolding::visit(BasicBlock *bb)
+ 
++      if ((i->op == OP_ADD || i->op == OP_SHLADD) && foldSplitAddress(prog, i)) {
++         ++foldCount;
++         continue;
++      }
++
+       ImmediateValue src0, src1, src2;
+@@ -438,2 +447,33 @@ ConstantFolding::visit(BasicBlock *bb)
+ 
++// The comparison whose integer result v is the complement of ("if (!(a < b))"), as
++// long as its condition alone can be turned round.
++CmpInstruction *
++ConstantFolding::findOriginBehindNot(Value *v)
 +{
-+   if (!v || depth <= 0)
-+      return false;
-+   if (v->reg.file == FILE_IMMEDIATE)
-+      return !(v->reg.data.u32 & 15);
-+   Instruction *di = v->getUniqueInsn();
-+   if (!di || di->isPredicated() || di->defCount(0xff) != 1 ||
-+       di->flagsSrc >= 0 || di->flagsDef >= 0 || di->saturate ||
-+       (di->dType != TYPE_U32 && di->dType != TYPE_S32))
-+      return false;
-+   ImmediateValue imm;
-+   switch (di->op) {
-+   case OP_MOV:
-+      return di->srcExists(0) && !di->srcExists(1) &&
-+         isMultipleOf16(di->getSrc(0), depth - 1);
-+   case OP_SHL:
-+      return (di->src(1).getImmediate(imm) && imm.reg.data.u32 >= 4 &&
-+              imm.reg.data.u32 < 32) ||
-+         isMultipleOf16(di->getSrc(0), depth - 1);
-+   case OP_AND:
-+      return (di->src(1).getImmediate(imm) && !(imm.reg.data.u32 & 15)) ||
-+         (di->src(0).getImmediate(imm) && !(imm.reg.data.u32 & 15)) ||
-+         isMultipleOf16(di->getSrc(0), depth - 1) ||
-+         isMultipleOf16(di->getSrc(1), depth - 1);
-+   case OP_SHLADD:
-+      return di->src(1).getImmediate(imm) && imm.reg.data.u32 >= 4 &&
-+         imm.reg.data.u32 < 32 && isMultipleOf16(di->getSrc(2), depth - 1);
-+   case OP_ADD:
-+      return !di->src(0).mod && !di->src(1).mod &&
-+         isMultipleOf16(di->getSrc(0), depth - 1) &&
-+         isMultipleOf16(di->getSrc(1), depth - 1);
-+   default:
-+      return false;
-+   }
++   CmpInstruction *cmp = findOriginForTestWithZero(complementOf(v));
++   if (!cmp || cmp->op != OP_SET || cmp->srcExists(2) ||
++       (cmp->dType != TYPE_U32 && cmp->dType != TYPE_S32) || !cmp->getDef(0)->inFile(FILE_GPR))
++      return NULL;
++   return cmp;
 +}
 +
- bool
- MemoryOpt::combineLd(Record *rec, Instruction *ld)
- {
-@@ -2731,7 +3159,17 @@ MemoryOpt::combineLd(Record *rec, Instruction *ld)
-    int size = sizeRc + sizeLd;
-    int d, j;
- 
--   if (!prog->getTarget()->
-+   // Ounce2NX change: two 32-bit constant loads behind the same register
-+   // index may become one 64-bit LDC (alignment checked below), outside
-+   // fragment shaders. isAccessSupported keeps constant loads at 32 bits on
-+   // GM107 so that those at a fixed offset become instruction operands, which
-+   // need no barrier; an indexed load is an LDC either way. A vertex shader
-+   // indexes its constants per vertex (bone matrices); in fragment shaders
-+   // the pairs saved few instructions and the 64-bit values cost registers.
-+   bool ldc64 = size == 8 && rec->rel[0] &&
-+      ld->getSrc(0)->reg.file == FILE_MEMORY_CONST &&
-+      prog->getType() != Program::TYPE_FRAGMENT;
-+   if (!ldc64 && !prog->getTarget()->
-        isAccessSupported(ld->getSrc(0)->reg.file, typeOfSize(size)))
-       return false;
-    // no unaligned loads
-@@ -2741,6 +3179,17 @@ MemoryOpt::combineLd(Record *rec, Instruction *ld)
-    // for compute indirect loads are not guaranteed to be aligned
-    if (prog->getType() == Program::TYPE_COMPUTE && rec->rel[0])
-       return false;
-+   // Ounce2NX change: constant loads at a byte offset (LOAD from CONSTBUF)
-+   // have an indirect aligned only to 4; merge only behind an indirect made
-+   // 16-aligned (index << 4, or masked with ~15, as vec4 indexing makes it).
-+   if (rec->rel[0] && ld->getSrc(0)->reg.file == FILE_MEMORY_CONST) {
-+      bool aligned = isMultipleOf16(const_cast<Value *>(rec->rel[0]), 8);
-+      if (!aligned) {
-+         if (getenv("O2N_UAM_MERGE_NOTE"))
-+            fprintf(stderr, "o2n: constant load merge refused (indirect not 16-aligned)\n");
-+         return false;
-+      }
-+   }
- 
-    assert(sizeRc + sizeLd <= 16 && offRc != offLd);
- 
-@@ -3623,6 +4072,171 @@ private:
-    virtual bool visit(BasicBlock *);
- };
- 
-+// Ounce2NX: a comparison into a predicate that a dominating block already
-+// made from the same values is replaced by that one. A translated shader
-+// tests one boolean in many small conditional blocks (each predicated
-+// instruction of the original code is its own "if"), and LocalCSE only
-+// merges the tests within a block: each block made its own (about 2
-+// instructions each, a fifth of some pixel shaders). The predicate then
-+// lives across those blocks; the register allocator spills predicates like
-+// other values if it must.
-+class PredicateCSE : public Pass
-+{
-+private:
-+   virtual bool visit(Function *);
-+   void search(BasicBlock *);
-+   static bool candidate(const Instruction *);
-+   std::vector<Instruction *> avail;
-+};
-+
++// NOT(x) != 0 is x == 0 for a truth value x, and the other way round. Tests of x and
++// of NOT(x) then read the same value, and SharedPredicates can join them.
 +bool
-+PredicateCSE::candidate(const Instruction *i)
++ConstantFolding::dropNotFromTest(CmpInstruction *test, int s)
 +{
-+   if (i->op != OP_SET || i->isPredicated() || i->defCount(0xff) != 1 ||
-+       i->flagsDef >= 0 || i->flagsSrc >= 0 || i->fixed)
++   if ((test->sType != TYPE_U32 && test->sType != TYPE_S32) || test->srcExists(2) ||
++       test->src(s).mod != Modifier(0))
 +      return false;
-+   if (i->getDef(0)->reg.file != FILE_PREDICATE)
++   const unsigned int relation = test->setCond & CC_TR;
++   if (relation != CC_EQ && relation != CC_NE)
 +      return false;
-+   for (int s = 0; i->srcExists(s); ++s) {
-+      DataFile f = i->src(s).getFile();
-+      if (f != FILE_GPR && f != FILE_IMMEDIATE && f != FILE_PREDICATE &&
-+          f != FILE_MEMORY_CONST)
-+         return false;
-+      if (i->src(s).isIndirect(0) || i->src(s).isIndirect(1))
-+         return false;
-+   }
++   Value *x = complementOf(test->getSrc(s));
++   if (!x || !isTruthValue(x))
++      return false;
++   test->setCond = relation == CC_EQ ? CC_NE : CC_EQ;
++   test->setSrc(s, x);
 +   return true;
 +}
 +
-+void
-+PredicateCSE::search(BasicBlock *bb)
-+{
-+   const size_t base = avail.size();
-+   Instruction *next;
-+   for (Instruction *i = bb->getEntry(); i; i = next) {
-+      next = i->next;
-+      if (!candidate(i))
-+         continue;
-+      Instruction *k = NULL;
-+      for (size_t n = 0; n < avail.size() && !k; ++n) {
-+         if (avail[n]->isResultEqual(i))
-+            k = avail[n];
-+      }
-+      if (k && k->bb != bb) {
-+         i->def(0).replace(k->getDef(0), false);
-+         delete_Instruction(prog, i);
-+         continue;
-+      }
-+      if (!k)
-+         avail.push_back(i);
-+   }
-+   for (Graph::EdgeIterator ei = bb->dom.outgoing(); !ei.end(); ei.next())
-+      search(BasicBlock::get(ei.getNode()));
-+   avail.resize(base);
-+}
-+
-+bool
-+PredicateCSE::visit(Function *fn)
-+{
-+   if (!fn->domTree || !fn->domTree->getRoot())
-+      return true;
-+   avail.clear();
-+   search(BasicBlock::get(fn->domTree->getRoot()));
-+   return true;
-+}
-+
-+// Ounce2NX: an input that several blocks interpolate is interpolated once,
-+// in the nearest block that dominates all of them. The GLSL front end copies
-+// a read of an input into every block that uses the copy, and the TGSI
-+// converter interpolates at each read: a translated pixel shader that read an
-+// input once at its start interpolated it in up to 60 blocks, an IPA each.
-+// LocalCSE only merges interpolations within a block. An interpolation has no
-+// side effects and its result depends only on the pixel and its sources, so
-+// the one in the dominating block gives every use the same value.
-+class InterpHoist : public Pass
-+{
-+private:
-+   virtual bool visit(Function *);
-+   void collect(BasicBlock *);
-+   static bool candidate(const Instruction *);
-+   std::vector<Instruction *> found;
-+};
-+
-+bool
-+InterpHoist::candidate(const Instruction *i)
-+{
-+   if ((i->op != OP_LINTERP && i->op != OP_PINTERP) || i->isPredicated() ||
-+       i->defCount(0xff) != 1 || i->flagsDef >= 0 || i->flagsSrc >= 0 || i->fixed)
-+      return false;
-+   if (i->src(0).getFile() != FILE_SHADER_INPUT || i->src(0).isIndirect(0) ||
-+       i->src(0).isIndirect(1))
-+      return false;
-+   // an interpolation at an offset or sample (one more source) stays put
-+   return !i->srcExists(i->op == OP_LINTERP ? 1 : 2);
-+}
-+
-+void
-+InterpHoist::collect(BasicBlock *bb)
-+{
-+   for (Instruction *i = bb->getEntry(); i; i = i->next)
-+      if (candidate(i))
-+         found.push_back(i);
-+   for (Graph::EdgeIterator ei = bb->dom.outgoing(); !ei.end(); ei.next())
-+      collect(BasicBlock::get(ei.getNode()));
-+}
-+
-+bool
-+InterpHoist::visit(Function *fn)
-+{
-+   if (prog->getType() != Program::TYPE_FRAGMENT || !fn->domTree ||
-+       !fn->domTree->getRoot())
-+      return true;
-+   found.clear();
-+   collect(BasicBlock::get(fn->domTree->getRoot()));
-+   std::vector<bool> taken(found.size(), false);
-+   for (size_t a = 0; a < found.size(); ++a) {
-+      if (taken[a])
-+         continue;
-+      std::vector<Instruction *> grp(1, found[a]);
-+      for (size_t b = a + 1; b < found.size(); ++b) {
-+         if (!taken[b] && found[a]->isResultEqual(found[b])) {
-+            grp.push_back(found[b]);
-+            taken[b] = true;
+ CmpInstruction *
+@@ -1317,5 +1357,16 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
+       CondCode cc, ccZ;
+-      if (imm0.reg.data.u32 != 0 || !si)
++      if (imm0.reg.data.u32 != 0)
+          return false;
++      const bool isComplement = !si;
++      if (isComplement) {
++         si = findOriginBehindNot(i->getSrc(t));
++         if (!si) {
++            if (dropNotFromTest(i->asCmp(), t))
++               break;
++            return false;
 +         }
 +      }
-+      if (grp.size() < 2)
-+         continue;
-+      // nearest common dominator; the sources (an input and the 1/w that the
-+      // converter makes in the entry block) dominate every member, so also it
-+      BasicBlock *top = grp[0]->bb;
-+      for (size_t g = 1; g < grp.size(); ++g)
-+         while (!grp[g]->bb->dominatedBy(top))
-+            top = top->idom();
-+      Instruction *keep = NULL;
-+      for (Instruction *i = top->getEntry(); i && !keep; i = i->next) {
-+         for (size_t g = 0; g < grp.size() && !keep; ++g)
-+            if (grp[g] == i)
-+               keep = i;
-+      }
-+      if (!keep) {
-+         keep = grp[0];
-+         keep->bb->remove(keep);
-+         Instruction *exit = top->getExit();
-+         if (exit && exit->asFlow())
-+            top->insertBefore(exit, keep);
-+         else
-+            top->insertTail(keep);
-+      }
-+      for (size_t g = 0; g < grp.size(); ++g) {
-+         if (grp[g] == keep)
-+            continue;
-+         grp[g]->def(0).replace(keep->getDef(0), false);
-+         delete_Instruction(prog, grp[g]);
-+      }
-+   }
-+   return true;
-+}
-+
- bool
- Instruction::isActionEqual(const Instruction *that) const
- {
-@@ -4007,13 +4621,77 @@ private:
-    virtual bool visit(BasicBlock *);
- };
+       cc = si->setCond;
++      if (isComplement && !oppositeCondition(cc, si->sType))
++         return false;
+       ccZ = (CondCode)((unsigned int)i->asCmp()->setCond & ~CC_U);
+@@ -1339,4 +1390,8 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
+       case CC_GE: cc = CC_TR; break; // bool >= 0 -- this is always true
+-      case CC_EQ: cc = inverseCondCode(cc); break; // bool == 0 -- !bool
+-      case CC_LE: cc = inverseCondCode(cc); break; // bool <= 0 -- !bool
++      case CC_EQ: // bool == 0 -- !bool
++      case CC_LE: // bool <= 0 -- !bool
++         // Not for (a < b) && p: the opposite of that is no single comparison.
++         if (si->op != OP_SET || si->srcExists(2) || !oppositeCondition(cc, si->sType))
++            return false;
++         break;
+       case CC_GT: break; // bool > 0 -- bool
+@@ -1376,2 +1431,4 @@ ConstantFolding::opnd(Instruction *i, ImmediateValue &imm0, int s)
+          i->setSrc(1, NULL);
++      } else if (isMaskWithoutEffect(i, t, imm0.reg.data.u32)) {
++         turnIntoCopy(i, i->getSrc(t));
+       } else if (src->asCmp()) {
+@@ -2339,3 +2396,4 @@ AlgebraicOpt::visit(BasicBlock *bb)
+       case OP_MAX:
+-         handleMINMAX(i);
++         if (!foldClamp01(prog, i))
++            handleMINMAX(i);
+          break;
+@@ -2350,2 +2408,3 @@ AlgebraicOpt::visit(BasicBlock *bb)
+       case OP_CVT:
++         foldClampBeforeU32(prog, i);
+          handleCVT_NEG(i);
+@@ -2733,3 +2792,12 @@ MemoryOpt::combineLd(Record *rec, Instruction *ld)
  
-+// Ounce2NX change: whether an instruction writes or reads memory that another
-+// may access (constant buffers and vertex attributes are read-only; local
-+// memory, the allocator's spill slots included, is per thread but still
-+// memory). isCommutationLegal compares registers only.
-+static bool
-+writesMemory(const Instruction *i)
-+{
-+   switch (i->op) {
-+   case OP_STORE:
-+   case OP_ATOM:
-+   case OP_SUSTB:
-+   case OP_SUSTP:
-+   case OP_SUREDB:
-+   case OP_SUREDP:
-+   case OP_MEMBAR:
-+   case OP_BAR:
-+   case OP_CCTL:
-+      return true;
-+   default:
+-   if (!prog->getTarget()->
++   // Constants behind a register offset. The target says no to 64-bit loads of
++   // constants, because at a fixed offset they are best read as operands of the
++   // instructions that use them. Behind a register each is an LDC of its own, and
++   // one for two words saves a load. Not in pixel shaders: it helped little there,
++   // and the register pairs cost more.
++   const bool isIndexed = rec->rel[0] && ld->getSrc(0)->reg.file == FILE_MEMORY_CONST;
++   const bool isPair = isIndexed && size == 8 &&
++                       prog->getType() != Program::TYPE_FRAGMENT;
++
++   if (!isPair && !prog->getTarget()->
+        isAccessSupported(ld->getSrc(0)->reg.file, typeOfSize(size)))
+@@ -2743,2 +2811,5 @@ MemoryOpt::combineLd(Record *rec, Instruction *ld)
+       return false;
++   // nor are they for a constant read at any word of a buffer
++   if (isIndexed && !isVec4Offset(const_cast<Value *>(rec->rel[0])))
 +      return false;
-+   }
-+}
-+
-+static bool
-+readsMemory(const Instruction *i)
-+{
-+   if (i->op == OP_LOAD)
-+      return i->src(0).getFile() != FILE_MEMORY_CONST;
-+   return i->op == OP_SULDB || i->op == OP_SULDP || i->asTex() != NULL;
-+}
-+
-+// Output space: exports write it, emit and restart consume it, a VFETCH from
-+// it (tessellation control) reads it. Two exports to different fixed
-+// addresses commute.
-+static bool
-+outputAccess(const Instruction *i)
-+{
-+   return i->op == OP_EXPORT || i->op == OP_EMIT || i->op == OP_RESTART ||
-+          (i->op == OP_VFETCH && i->src(0).getFile() == FILE_SHADER_OUTPUT);
-+}
-+
-+static bool
-+outputsCommute(const Instruction *a, const Instruction *b)
-+{
-+   if (!outputAccess(a) || !outputAccess(b))
-+      return true;
-+   if (a->op == OP_VFETCH && b->op == OP_VFETCH)
-+      return true;
-+   return a->op == OP_EXPORT && b->op == OP_EXPORT &&
-+          !a->src(0).isIndirect(0) && !b->src(0).isIndirect(0) &&
-+          a->getSrc(0)->reg.data.offset != b->getSrc(0)->reg.data.offset;
-+}
-+
- static bool
- isChainedCommutationLegal(Instruction *a, Instruction *b)
- {
-+   // Ounce2NX change: b moves up past every instruction between a and b. A
-+   // load must not pass a store (a spill reload passed the store that fills
-+   // its slot), nor a store a load or a store, nor an output access another
-+   // one of the same output.
-+   const bool bReads = readsMemory(b), bWrites = writesMemory(b);
-    Instruction *it = b->prev;
-    do {
-       if (!it->isCommutationLegal(b))
-          return false;
-+      if ((bReads || bWrites) && writesMemory(it))
-+         return false;
-+      if (bWrites && readsMemory(it))
-+         return false;
-+      if (!outputsCommute(it, b))
-+         return false;
-       it = it->prev;
-    } while (it != a);
-    return true;
-@@ -4028,6 +4706,11 @@ PostRADualIssue::visit(BasicBlock *bb)
-    for (i = bb->getEntry(); i; i = next) {
-       next = i->next;
  
-+      // Ounce2NX change: no pair can start at i, so the scan below would find
-+      // nothing (it ran to the end of the block for every such instruction).
-+      if (!target->mayDualIssueFirst(i))
-+         continue;
-+
-       if (!next || next->fixed || next->join || next->asFlow() || target->canDualIssue(i, next))
-          continue;
- 
-@@ -4036,7 +4719,10 @@ PostRADualIssue::visit(BasicBlock *bb)
-          if (!check || check->fixed || check->join || check->asFlow())
-             break;
- 
--         if (isChainedCommutationLegal(i, check) && target->canDualIssue(i, check)) {
-+         // Ounce2NX change: the cheap pair check first (both are const). The
-+         // walk back to i ran for every candidate and made this pass cubic
-+         // in the length of a block: hours on the largest compute shaders.
-+         if (target->canDualIssue(i, check) && isChainedCommutationLegal(i, check)) {
-             while (check->prev != i)
-                bb->permuteAdjacent(check->prev, check);
-             next = check;
-@@ -4064,6 +4750,7 @@ Program::optimizeSSA(int level)
-    RUN_PASS(1, DeadCodeElim, buryAll);
-    RUN_PASS(1, CopyPropagation, run);
+@@ -4066,2 +4137,3 @@ Program::optimizeSSA(int level)
     RUN_PASS(1, MergeSplits, run);
-+   RUN_PASS(2, InterpHoist, run);
++   RUN_PASS(2, SharedInputs, run);
     RUN_PASS(2, GlobalCSE, run);
-    RUN_PASS(1, LocalCSE, run);
-    RUN_PASS(2, AlgebraicOpt, run);
-@@ -4075,6 +4762,7 @@ Program::optimizeSSA(int level)
-    RUN_PASS(1, IndirectPropagation, run);
-    RUN_PASS(2, MemoryOpt, run);
+@@ -4077,2 +4149,3 @@ Program::optimizeSSA(int level)
     RUN_PASS(2, LocalCSE, run);
-+   RUN_PASS(2, PredicateCSE, run);
++   RUN_PASS(2, SharedPredicates, run);
     RUN_PASS(0, DeadCodeElim, buryAll);
+@@ -4087,3 +4160,4 @@ Program::optimizePostRA(int level)
+    RUN_PASS(2, PostRaLoadPropagation, run);
+-   RUN_PASS(2, PostRADualIssue, run);
++   if (getTarget()->getChipset() < 0x110) // see TargetGM107::canDualIssue
++      RUN_PASS(2, PostRADualIssue, run);
  
-    return true;
-diff --git a/mesa-imported/codegen/nv50_ir_print.cpp b/mesa-imported/codegen/nv50_ir_print.cpp
-index 5dcbf3c..3715423 100644
---- a/mesa-imported/codegen/nv50_ir_print.cpp
-+++ b/mesa-imported/codegen/nv50_ir_print.cpp
-@@ -300,6 +300,7 @@ static const char *SemanticStr[SV_LAST + 1] =
-    "VERTEX_COUNT",
-    "LAYER",
-    "VIEWPORT_INDEX",
-+   "VIEWPORT_MASK", // Ounce2NX change: was missing, so later names were off by one
-    "Y_DIR",
-    "FACE",
-    "POINT_SIZE",
 diff --git a/mesa-imported/codegen/nv50_ir_ra.cpp b/mesa-imported/codegen/nv50_ir_ra.cpp
-index 6df2664..cfc4727 100644
+index 6df2664..819ee14 100644
 --- a/mesa-imported/codegen/nv50_ir_ra.cpp
 +++ b/mesa-imported/codegen/nv50_ir_ra.cpp
-@@ -20,6 +20,7 @@
-  * OTHER DEALINGS IN THE SOFTWARE.
-  */
- 
-+#include <cstdlib>
- #include "codegen/nv50_ir.h"
+@@ -24,2 +24,4 @@
  #include "codegen/nv50_ir_target.h"
++#include "codegen/nv50_ir_generate.h"
++#include "codegen/nv50_ir_ra_extras.h"
  
-@@ -118,12 +119,34 @@ RegisterSet::reset(DataFile f, bool resetMax)
-       fill[f] = -1;
- }
- 
-+// Ounce2NX change: the O2N_UAM_MAXREG cap, or 0 for none.
-+static int
-+o2nGprCap()
-+{
-+   static int cap = -1;
-+   if (cap < 0) {
-+      const char *e = getenv("O2N_UAM_MAXREG");
-+      cap = e ? atoi(e) : 0;
-+      if (cap < 16)
-+         cap = 0;
-+   }
-+   return cap;
-+}
-+
- void
- RegisterSet::init(const Target *targ)
- {
-    for (unsigned int rf = 0; rf <= FILE_ADDRESS; ++rf) {
-       DataFile f = static_cast<DataFile>(rf);
+@@ -126,2 +128,4 @@ RegisterSet::init(const Target *targ)
        last[rf] = targ->getFileSize(f) - 1;
-+      // Ounce2NX change: O2N_UAM_MAXREG=n allocates at most n registers
-+      // (r0..r(n-1)); what does not fit is spilled. Fewer registers let more
-+      // warps share an SM (o2n_shbuild --maxregs sets it per shader).
-+      if (f == FILE_GPR) {
-+         const int cap = o2nGprCap();
-+         if (cap && cap - 1 < (int)last[rf])
-+            last[rf] = cap - 1;
-+      }
++      if (f == FILE_GPR && RegAllocLimits::get().registers)
++         last[rf] = std::min<int>(last[rf], RegAllocLimits::get().registers - 1);
        unit[rf] = targ->getFileUnit(f);
-       fill[rf] = -1;
-       assert(last[rf] < MAX_REGISTER_FILE_SIZE);
-@@ -277,6 +300,9 @@ private:
-       void handleScalarTexGM107(TexInstruction *);
+@@ -263,2 +267,3 @@ private:
+       void condenseSrcs(Instruction *, const int first, const int last);
++      bool reuseTuple(Instruction *, const int first, const int last);
  
+@@ -279,2 +284,3 @@ private:
        std::list<Instruction *> constrList;
-+      // Ounce2NX change: the merges condenseSrcs may give another
-+      // instruction (see there)
-+      std::list<Instruction *> shareMerges;
++      std::vector<Instruction *> tuples; // the merges reuseTuple may hand out
  
-       const Target *targ;
-    };
-@@ -305,6 +331,9 @@ public:
-    Symbol *assignSlot(const Interval&, const unsigned int size);
-    Value *offsetSlot(Value *, const LValue *);
+@@ -307,2 +313,4 @@ public:
     inline int32_t getStackSize() const { return stackSize; }
-+   // Ounce2NX change: drop the slots of an attempt given up before run()
-+   // (GCRA::allocateRegisters, loop-weighted redo), so they take no stack.
-+   void forgetSlots() { slots.clear(); stackSize = stackBase; }
++   // give back the slots assigned since the last run()
++   void dropSlots() { slots.clear(); stackSize = stackBase; }
  
- private:
-    Function *func;
-@@ -666,9 +695,11 @@ RegAlloc::BuildIntervalsPass::visit(BasicBlock *bb)
- 
-    // remaining live-outs are live until end
+@@ -668,5 +676,5 @@ RegAlloc::BuildIntervalsPass::visit(BasicBlock *bb)
     if (bb->getExit()) {
 -      for (unsigned int j = 0; j < bb->liveSet.getSize(); ++j)
 -         if (bb->liveSet.test(j))
 -            addLiveRange(func->getLValue(j), bb, bb->getExit()->serial + 1);
-+      // Ounce2NX change: set bits only (was a test of every value per block)
-+      const int end = bb->getExit()->serial + 1;
-+      bb->liveSet.forEachSet([&](unsigned int j) {
-+         addLiveRange(func->getLValue(j), bb, end);
-+      });
++      const BitSet& live = bb->liveSet;
++      for (unsigned int j = live.nextSet(0); j < live.getSize(); j = live.nextSet(j + 1))
++         addLiveRange(func->getLValue(j), bb, bb->getExit()->serial + 1);
     }
+@@ -715,2 +723,6 @@ public:
  
-    for (Instruction *i = bb->getExit(); i && i->op != OP_PHI; i = i->prev) {
-@@ -713,6 +744,10 @@ public:
- 
-    bool allocateRegisters(ArrayList& insns);
- 
-+   // Ounce2NX change: true once, when an attempt that needed spills was
-+   // given up to be made again with loop-weighted spill costs.
-+   bool takeRedo() { bool r = redo; redo = false; return r; }
++   // The last attempt failed without changing the program; the next one weighs
++   // spills by loops and may succeed.
++   bool isRestart() const { return restart; }
 +
     void printNodeInfo() const;
- 
- private:
-@@ -770,6 +805,7 @@ private:
-    void buildRIG(ArrayList&);
-    bool coalesce(ArrayList&);
+@@ -772,3 +784,5 @@ private:
     bool doCoalesce(ArrayList&, unsigned int mask);
-+   float loopFactor(const Instruction *) const; // Ounce2NX change
++   float countAccesses(const LValue *) const;
     void calculateSpillWeights();
++   RIG_Node *pickSpill(bool onlyPossible) const;
     bool simplify();
-    bool selectRegisters();
-@@ -801,6 +837,11 @@ private:
-    Function *func;
-    Program *prog;
+@@ -803,2 +817,5 @@ private:
  
-+   // Ounce2NX change: spill costs weighted by loop depth (calculateSpillWeights).
-+   bool loopWeights;
-+   bool redo;
-+   std::vector<unsigned int> loopDepth; // by block id
++   LoopWeights loopWeights; // empty until an attempt asks for them
++   bool restart = false;
 +
     struct RelDegree {
-       uint8_t data[17][17];
+@@ -1245,2 +1262,20 @@ GCRA::buildRIG(ArrayList& insns)
  
-@@ -1163,12 +1204,56 @@ GCRA::RIG_Node::addRegPreference(RIG_Node *node)
- 
- GCRA::GCRA(Function *fn, SpillCodeInserter& spill) :
-    func(fn),
-+   loopWeights(false),
-+   redo(false),
-    regs(fn->getProgram()->getTarget()),
-    spill(spill)
- {
-    prog = func->getProgram();
- }
- 
-+// Ounce2NX change: how many loops hold each block (by block id): the
-+// natural loop of each loop header, from its back edges' origins up to it.
-+static std::vector<unsigned int>
-+blockLoopDepths(Function *func)
-+{
-+   const size_t n = func->allBBlocks.getSize();
-+   std::vector<unsigned int> depth(n, 0);
-+   std::vector<char> in(n);
-+   std::vector<Graph::Node *> work;
-+   for (ArrayList::Iterator bi = func->allBBlocks.iterator(); !bi.end(); bi.next()) {
-+      BasicBlock *hdr = BasicBlock::get(bi);
-+      std::fill(in.begin(), in.end(), 0);
-+      work.clear();
-+      in[hdr->getId()] = 1;
-+      for (Graph::EdgeIterator ei = hdr->cfg.incident(); !ei.end(); ei.next()) {
-+         if (ei.getType() != Graph::Edge::BACK)
-+            continue;
-+         BasicBlock *latch = BasicBlock::get(ei.getNode());
-+         if (!in[latch->getId()]) {
-+            in[latch->getId()] = 1;
-+            work.push_back(&latch->cfg);
-+         }
-+      }
-+      if (work.empty())
-+         continue; // not a loop header
-+      while (!work.empty()) {
-+         Graph::Node *nd = work.back();
-+         work.pop_back();
-+         for (Graph::EdgeIterator pi = nd->incident(); !pi.end(); pi.next()) {
-+            BasicBlock *p = BasicBlock::get(pi.getNode());
-+            if (!in[p->getId()]) {
-+               in[p->getId()] = 1;
-+               work.push_back(&p->cfg);
-+            }
-+         }
-+      }
-+      for (size_t k = 0; k < n; ++k)
-+         depth[k] += in[k];
-+   }
-+   return depth;
-+}
-+
- GCRA::~GCRA()
- {
-    if (nodes)
-@@ -1243,9 +1328,23 @@ GCRA::buildRIG(ArrayList& insns)
-    }
- }
- 
-+// Ounce2NX change: 8^(the loop depth of the instruction's block, at most 5).
++// How often a spilled value would be stored and loaded: once for each definition
++// and use, or weighted by the loops around them.
 +float
-+GCRA::loopFactor(const Instruction *insn) const
++GCRA::countAccesses(const LValue *val) const
 +{
-+   if (!insn || !insn->bb || insn->bb->getId() < 0 ||
-+       (size_t)insn->bb->getId() >= loopDepth.size())
-+      return 1.0f;
-+   unsigned int d = std::min(loopDepth[insn->bb->getId()], 5u);
-+   return (float)(1u << (3 * d));
++   int uses = 0;
++   float weighted = 0.0f;
++   for (const ValueDef *def : val->defs) {
++      uses += def->get()->refCount();
++      if (!loopWeights.known())
++         continue;
++      weighted += loopWeights.of(def->getInsn());
++      for (const ValueRef *use : def->get()->uses)
++         weighted += loopWeights.of(use->getInsn());
++   }
++   return loopWeights.known() ? weighted : (float)uses;
 +}
 +
  void
- GCRA::calculateSpillWeights()
- {
-+   if (loopWeights)
-+      loopDepth = blockLoopDepths(func);
-+
-    for (unsigned int i = 0; i < nodeCount; ++i) {
-       RIG_Node *const n = &nodes[i];
-       if (!nodes[i].colors || nodes[i].livei.isEmpty())
-@@ -1257,7 +1356,23 @@ GCRA::calculateSpillWeights()
+@@ -1260,10 +1295,4 @@ GCRA::calculateSpillWeights()
+       if (!val->noSpill) {
+-         int rc = 0;
+-         for (Value::DefIterator it = val->defs.begin();
+-              it != val->defs.end();
+-              ++it)
+-            rc += (*it)->get()->refCount();
+-
+-         nodes[i].weight =
+-            (float)rc * (float)rc / (float)nodes[i].livei.extent();
++         const float n = countAccesses(val);
++         nodes[i].weight = n * n / (float)nodes[i].livei.extent();
        }
-       LValue *val = nodes[i].getValue();
+@@ -1320,2 +1349,23 @@ GCRA::simplifyNode(RIG_Node *node)
  
--      if (!val->noSpill) {
-+      if (!val->noSpill && loopWeights) {
-+         // Ounce2NX change: a spilled value is stored after each def and
-+         // loaded before each use. A use in a loop runs once per iteration,
-+         // which the plain use count below takes as once: spills went into
-+         // the loops of lighting shaders. Here each def and use weighs
-+         // 8^(its loop depth, at most 5).
-+         float w = 0.0f;
-+         for (Value::DefIterator it = val->defs.begin();
-+              it != val->defs.end();
-+              ++it) {
-+            w += loopFactor((*it)->getInsn());
-+            const Value *dv = (*it)->get();
-+            for (Value::UseCIterator u = dv->uses.begin(); u != dv->uses.end(); ++u)
-+               w += loopFactor((*u)->getInsn());
-+         }
-+         nodes[i].weight = w * w / (float)nodes[i].livei.extent();
-+      } else if (!val->noSpill) {
-          int rc = 0;
-          for (Value::DefIterator it = val->defs.begin();
-               it != val->defs.end();
-@@ -1346,8 +1461,30 @@ GCRA::simplify()
-             }
-          }
-          if (isinf(bestScore)) {
--            ERROR("no viable spill candidates left\n");
--            return false;
-+            // Ounce2NX change: the loop above takes a higher maxReg over a
-+            // lower score, so it can end on a node that cannot be spilled
-+            // while others can, and the attempt failed with nothing spilled
-+            // (each retry the same). Only then, choose among the nodes that
-+            // can be spilled, by the same rule: a pick the loop made before
-+            // is never changed.
-+            RIG_Node *alt = NULL;
-+            unsigned altMaxReg = 0;
-+            float altScore = 0.0f;
-+            for (RIG_Node *it = hi.next; it != &hi; it = it->next) {
-+               float score = it->weight / (float)it->degree;
-+               if (isinf(score))
-+                  continue;
-+               if (!alt || score < altScore || it->maxReg > altMaxReg) {
-+                  alt = it;
-+                  altScore = score;
-+                  altMaxReg = it->maxReg;
-+               }
-+            }
-+            if (!alt) {
-+               ERROR("no viable spill candidates left\n");
-+               return false;
-+            }
-+            best = alt;
-          }
-          simplifyNode(best);
-       } else {
-@@ -1534,6 +1671,25 @@ GCRA::allocateRegisters(ArrayList& insns)
-       goto out;
- 
-    ret = selectRegisters();
-+   if (!ret && !loopWeights && func->loopNestingBound > 0 && o2nGprCap() &&
-+       !getenv("O2N_UAM_FLAT_SPILL")) {
-+      // Ounce2NX change: under a register cap (O2N_UAM_MAXREG), the first
-+      // attempt that needs spills is made again, before any spill code goes
-+      // in, with spill costs weighted by loop depth (calculateSpillWeights);
-+      // cleanup(false) undoes this attempt's coalescing. A function that
-+      // fits never gets here, and without a cap nothing changes: on three
-+      // lighting shaders the weighting took every spill out of the light
-+      // loop at 80 registers (for ~20 more outside it), but spilled more
-+      // than the plain costs at 64 (as yet untested on uncapped shaders that
-+      // spill). O2N_UAM_FLAT_SPILL keeps the plain costs.
-+      INFO_DBG(prog->dbgFlags, REG_ALLOC,
-+               "selectRegisters failed, again with loop-weighted spill costs\n");
-+      loopWeights = true;
-+      redo = true;
-+      regs.reset(FILE_GPR, true);
-+      spill.forgetSlots();
-+      goto out;
++// The next value to spill, if it gets no register. First go through the ones with
++// the highest max register, then the ones with lower. That way the ones with the
++// lowest requirement will be allocated first, since it's a stack.
++// onlyPossible leaves out the values that cannot be spilled.
++GCRA::RIG_Node *
++GCRA::pickSpill(bool onlyPossible) const
++{
++   RIG_Node *best = NULL;
++   float bestScore = 0.0f;
++   for (RIG_Node *it = hi.next; it != &hi; it = it->next) {
++      const float score = it->weight / (float)it->degree;
++      if (onlyPossible && isinf(score))
++         continue;
++      if (!best || score < bestScore || it->maxReg > best->maxReg) {
++         best = it;
++         bestScore = score;
++      }
 +   }
-    if (!ret) {
-       INFO_DBG(prog->dbgFlags, REG_ALLOC,
-                "selectRegisters failed, inserting spill code ...\n");
-@@ -1567,13 +1723,25 @@ GCRA::cleanup(const bool success)
-       if (lval->join == lval)
-          continue;
++   return best;
++}
++
+ bool
+@@ -1333,17 +1383,8 @@ GCRA::simplify()
+       if (!DLLIST_EMPTY(&hi)) {
+-         RIG_Node *best = hi.next;
+-         unsigned bestMaxReg = best->maxReg;
+-         float bestScore = best->weight / (float)best->degree;
+-         // Spill candidate. First go through the ones with the highest max
+-         // register, then the ones with lower. That way the ones with the
+-         // lowest requirement will be allocated first, since it's a stack.
+-         for (RIG_Node *it = best->next; it != &hi; it = it->next) {
+-            float score = it->weight / (float)it->degree;
+-            if (score < bestScore || it->maxReg > bestMaxReg) {
+-               best = it;
+-               bestScore = score;
+-               bestMaxReg = it->maxReg;
+-            }
+-         }
+-         if (isinf(bestScore)) {
++         // A higher max register beats a lower score, so the choice can fall on
++         // a value that cannot be spilled while others can.
++         RIG_Node *best = pickSpill(false);
++         if (isinf(best->weight / (float)best->degree))
++            best = pickSpill(true);
++         if (!best) {
+             ERROR("no viable spill candidates left\n");
+@@ -1473,2 +1514,3 @@ GCRA::allocateRegisters(ArrayList& insns)
+    bool ret;
++   restart = false;
  
--      if (success) {
-+      if (success)
-          lval->reg.data.id = lval->join->reg.data.id;
--      } else {
+@@ -1536,2 +1578,12 @@ GCRA::allocateRegisters(ArrayList& insns)
+    ret = selectRegisters();
++   restart = !ret && !loopWeights.known() && func->loopNestingBound > 0 &&
++             RegAllocLimits::get().registers;
++   if (restart) {
++      // With a register limit, something in a loop may be about to be spilled. The
++      // plain weights take a use in a loop for one access; choose again with
++      // weights that know loops. cleanup() undoes the rest of this attempt.
++      loopWeights.compute(func);
++      regs.reset(FILE_GPR, true);
++      spill.dropSlots();
++   } else
+    if (!ret) {
+@@ -1566,2 +1618,7 @@ GCRA::cleanup(const bool success)
+ 
++      // Joining (coalesceValues) copied the definitions of other values into the
++      // list, also into those of values that were joined themselves later on.
++      if (!success)
++         lval->defs.remove_if([lval](const ValueDef *def) { return def->get() != lval; });
++
+       if (lval->join == lval)
+@@ -1572,5 +1629,2 @@ GCRA::cleanup(const bool success)
+       } else {
 -         for (Value::DefIterator d = lval->defs.begin(); d != lval->defs.end();
 -              ++d)
 -            lval->join->defs.remove(*d);
-+      else
           lval->join = lval;
-+   }
-+   if (!success) {
-+      // Ounce2NX change: each value's definitions back to its own, as before
-+      // the attempt. coalesceValues copies a joined value's definitions to
-+      // the group's first value and leaves them in the joined value's list
-+      // too, so a value that had others joined to it before it was joined
-+      // itself kept their definitions after a failed attempt (only the
-+      // group's first value was emptied, one list scan per definition). The
-+      // next attempt then joined those other values along with it, into a
-+      // group whose live range did not cover theirs, and the lists grew with
-+      // each attempt (giant compute shaders past 30 GB).
-+      for (ArrayList::Iterator it = func->allLValues.iterator();
-+           !it.end(); it.next()) {
-+         LValue *lval =  reinterpret_cast<LValue *>(it.get());
-+         lval->defs.remove_if([lval](ValueDef *d) { return d->get() != lval; });
-       }
-    }
- 
-@@ -1593,6 +1761,38 @@ Symbol *
- SpillCodeInserter::assignSlot(const Interval &livei, const unsigned int size)
+@@ -1759,2 +1813,4 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
  {
-    SpillSlot slot;
-+
-+   // Ounce2NX change (UAM_SPILL_SLOT_REUSE=1): the search below starts at
-+   // stackSize, so it never runs and every spilled value gets a slot of its
-+   // own (giant compute shaders: ~30 KB per thread). With the variable set, a
-+   // value shares a slot of the same size whose residents' live ranges do
-+   // not overlap its own; slots of different sizes never share memory. This
-+   // is the rule that lets two such values share a register. Slots belong to
-+   // one round (spill.run clears them), as before.
-+   static int reuse = -1;
-+   if (reuse < 0)
-+      reuse = getenv("UAM_SPILL_SLOT_REUSE") != NULL;
-+   if (reuse) {
-+      for (std::list<SpillSlot>::iterator it = slots.begin(); it != slots.end(); ++it) {
-+         if (it->size() == size && !it->occup.overlaps(livei)) {
-+            it->occup.insert(livei);
-+            return it->sym;
-+         }
-+      }
-+      int32_t offset = stackSize;
-+      if (offset % size)
-+         offset += size - (offset % size);
-+      stackSize = offset + size;
-+      slot.offset = offset;
-+      slot.sym = new_Symbol(func->getProgram(), FILE_MEMORY_LOCAL);
-+      if (!func->stackPtr)
-+         offset += func->tlsBase;
-+      slot.sym->setAddress(NULL, offset);
-+      slot.sym->reg.size = size;
-+      slots.insert(slots.end(), slot)->occup.insert(livei);
-+      return slot.sym;
-+   }
-+
-    int32_t offsetBase = stackSize;
-    int32_t offset;
-    std::list<SpillSlot>::iterator pos = slots.end(), it = slots.begin();
-@@ -1757,6 +1957,17 @@ value_cmp(ValueRef *a, ValueRef *b) {
- bool
- SpillCodeInserter::run(const std::list<ValuePair>& lst)
- {
-+   // Ounce2NX change: which values' def lists hold each def, built once per
-+   // round for the deletions below. A def joins a list after this only as
-+   // its own value's (ValueDef::set), and the instruction's destructor takes
-+   // it out of that one.
-+   std::unordered_map<const ValueDef *, std::vector<Value *> > holders;
-+   for (ArrayList::Iterator lv = func->allLValues.iterator(); !lv.end(); lv.next()) {
-+      Value *v = reinterpret_cast<Value *>(lv.get());
-+      for (Value::DefIterator d = v->defs.begin(); d != v->defs.end(); ++d)
-+         holders[*d].push_back(v);
-+   }
++   const DefinitionHolders holders(func);
 +
     for (std::list<ValuePair>::const_iterator it = lst.begin(); it != lst.end();
-         ++it) {
-       LValue *lval = it->first->asLValue();
-@@ -1815,8 +2026,30 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
-       }
- 
+@@ -1817,4 +1873,6 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
        for (unordered_set<Instruction *>::const_iterator it = to_del.begin();
 -           it != to_del.end(); ++it)
--         delete_Instruction(func->getProgram(), *it);
 +           it != to_del.end(); ++it) {
-+         // Ounce2NX change: coalescing copied each joined value's defs into
-+         // its join's list (coalesceValues). A def removes itself only from
-+         // its own value's list when the instruction goes, and cleanup()
-+         // finds a join's copies through that list, so the join kept a
-+         // pointer into the freed instruction: a use-after-free in the next
-+         // pass (checkInterference). Drop those copies first.
-+         // Every list that holds one, not only the joins': a def can sit
-+         // in more than one list (an earlier join, a failed round). The lists
-+         // come from the index above; scanning every value's list for every
-+         // deleted instruction took hours on the largest compute shaders.
-+         Instruction *insn = *it;
-+         for (unsigned int i = 0; i < insn->defCount(); ++i) {
-+            const ValueDef *vd = &insn->def(i);
-+            std::unordered_map<const ValueDef *, std::vector<Value *> >::iterator h =
-+               holders.find(vd);
-+            if (h == holders.end())
-+               continue;
-+            for (size_t k = 0; k < h->second.size(); ++k)
-+               h->second[k]->defs.remove(const_cast<ValueDef *>(vd));
-+            holders.erase(h);
-+         }
-+         delete_Instruction(func->getProgram(), insn);
++         holders.forget(*it);
+          delete_Instruction(func->getProgram(), *it);
 +      }
     }
- 
-    // TODO: We're not trying to reuse old slots in a potential next iteration.
-@@ -1854,6 +2087,12 @@ RegAlloc::execFunc()
- 
-    unsigned int i, retries;
-    bool ret;
-+   unsigned int max_retries = 3; /* Ounce2NX change: see the retry loop */
-+   if (const char *e = getenv("UAM_RA_RETRIES")) {
-+      int n = atoi(e);
-+      if (n > 0 && n <= 64)
-+         max_retries = (unsigned int)n;
-+   }
- 
-    if (!func->ins.empty()) {
-       // Insert a nop at the entry so inputs only used by the first instruction
-@@ -1875,7 +2114,10 @@ RegAlloc::execFunc()
-       goto out;
- 
+@@ -1877,3 +1935,5 @@ RegAlloc::execFunc()
     // TODO: need to fix up spill slot usage ranges to support > 1 retry
 -   for (retries = 0; retries < 3; ++retries) {
-+   // Ounce2NX change: UAM_RA_RETRIES (default 3) sets the number of
-+   // spill-and-retry rounds. Each round spills to new slots (see the TODO
-+   // above), so more rounds cost local memory; not reviewed beyond that.
-+   for (retries = 0; retries < max_retries; ++retries) {
++   // (each round spills to new slots)
++   for (retries = 0; retries < RegAllocLimits::get().rounds;
++        retries += gcra.isRestart() ? 0 : 1) {
        if (retries && (prog->dbgFlags & NV50_IR_DEBUG_REG_ALLOC))
-          INFO("Retry: %i\n", retries);
-       if (prog->dbgFlags & NV50_IR_DEBUG_REG_ALLOC)
-@@ -1901,6 +2143,10 @@ RegAlloc::execFunc()
-       ret = gcra.allocateRegisters(insns);
-       if (ret)
-          break; // success
-+      // Ounce2NX change: the same round again (nothing was spilled), with
-+      // loop-weighted spill costs; it does not count as a retry.
-+      if (gcra.takeRedo())
-+         ++max_retries;
-    }
-    INFO_DBG(prog->dbgFlags, REG_ALLOC, "RegAlloc done: %i\n", ret);
- 
-@@ -1962,6 +2208,7 @@ bool
- RegAlloc::InsertConstraintsPass::exec(Function *ir)
- {
+@@ -1964,2 +2024,3 @@ RegAlloc::InsertConstraintsPass::exec(Function *ir)
     constrList.clear();
-+   shareMerges.clear();
++   tuples.clear();
  
-    bool ret = run(ir, true, true);
-    if (ret)
-@@ -2105,6 +2352,32 @@ RegAlloc::InsertConstraintsPass::condenseDefs(Instruction *insn,
-    constrList.push_back(split);
- }
+@@ -2107,2 +2168,28 @@ RegAlloc::InsertConstraintsPass::condenseDefs(Instruction *insn,
  
-+// Ounce2NX change: whether two merge sources hold the same value: the same
-+// value, or two unpredicated moves of the same immediate (each texgrad's zero
-+// padding is a move of its own).
-+static bool
-+sameMergeSource(Value *x, Value *y)
++// Lets insn read a tuple that was already put together from the same operands, if
++// there is one in a block that dominates it. False if not.
++bool
++RegAlloc::InsertConstraintsPass::reuseTuple(Instruction *insn,
++                                            const int a, const int b)
 +{
-+   if (x == y)
-+      return true;
-+   if (x->reg.file != y->reg.file || x->reg.size != y->reg.size ||
-+       x->defs.size() != 1 || y->defs.size() != 1)
++   const auto isSame = [=](const Instruction *merge) {
++      int n = 0;
++      while (a + n <= b && merge->srcExists(n) &&
++             isSameOperand(merge->getSrc(n), insn->getSrc(a + n)))
++         ++n;
++      return a + n > b && !merge->srcExists(n) && insn->bb->dominatedBy(merge->bb);
++   };
++   const auto found = std::find_if(tuples.begin(), tuples.end(), isSame);
++   if (found == tuples.end())
 +      return false;
-+   Instruction *dx = x->getInsn(), *dy = y->getInsn();
-+   if (!dx || !dy || dx->op != OP_MOV || dy->op != OP_MOV ||
-+       dx->getPredicate() || dy->getPredicate() || dx->dType != dy->dType)
-+      return false;
-+   ImmediateValue *ix = dx->getSrc(0)->asImm(), *iy = dy->getSrc(0)->asImm();
-+   return ix && iy && ix->reg.size == iy->reg.size &&
-+      ix->reg.data.u64 == iy->reg.data.u64;
++
++   Value *extra[3];
++   insn->takeExtraSources(0, extra);
++   insn->moveSources(b + 1, a - b);
++   insn->setSrc(a, (*found)->getDef(0));
++   insn->putExtraSources(0, extra);
++   ++prog->tupleSharing->count;
++   return true;
 +}
 +
-+// Ounce2NX change: condenseSrcs shares no merge when o2nNoShareMerges is set
-+// (nv50_ir_generate_code compiles again that way and keeps the build with
-+// more warps, see there); o2nSharedMerges counts the merges it shared.
-+bool o2nNoShareMerges = false;
-+int o2nSharedMerges = 0;
-+
  void
- RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
-                                               const int a, const int b)
-@@ -2116,6 +2389,40 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
-       size += insn->getSrc(s)->reg.size;
-    if (!size)
+@@ -2118,2 +2205,10 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
        return;
 +
-+   // Ounce2NX change: a merge of the same sources as an earlier merge in a
-+   // dominating position is the same value (still SSA): use it, as
-+   // addConstraint does for its constraints. Its sources are then copied into
-+   // place once (insertConstraintMoves) instead of again before every
-+   // instruction that reads them: a relief shader's 28 texgrads of the same
-+   // four gradients each copied them into a new tuple (5 moves each).
-+   // Only for a source with no definition at its index, in every instruction
-+   // that reads the merge: GCRA::doCoalesce joins a texture instruction's
-+   // definition c with its source c even where both live on (force), so the
-+   // result would overwrite a tuple another instruction still reads (two
-+   // reads at the same coordinates). A texgrad's gradients are its source 1,
-+   // and its result one definition.
-+   const bool share = !o2nNoShareMerges && !insn->defExists(a);
-+   for (std::list<Instruction *>::iterator it = shareMerges.begin();
-+        share && it != shareMerges.end(); ++it) {
-+      Instruction *m = *it;
-+      if (m->getDef(0)->reg.size != size || !insn->bb->dominatedBy(m->bb))
-+         continue;
-+      int s = a, i = 0;
-+      for (; s <= b; ++s, ++i)
-+         if (!m->srcExists(i) || !sameMergeSource(m->getSrc(i), insn->getSrc(s)))
-+            break;
-+      if (s <= b || m->srcExists(i))
-+         continue;
-+      Value *save[3];
-+      insn->takeExtraSources(0, save);
-+      insn->moveSources(b + 1, a - b);
-+      insn->setSrc(a, m->getDef(0));
-+      insn->putExtraSources(0, save);
-+      ++o2nSharedMerges;
++   // A texture instruction's definition n is joined with its source n even if the
++   // source lives on (GCRA::doCoalesce). A tuple in such a place gets overwritten,
++   // so it has to be the instruction's own.
++   const bool isShared = prog->tupleSharing->allowed && !insn->defExists(a);
++   if (isShared && reuseTuple(insn, a, b))
 +      return;
-+   }
 +
     LValue *lval = new_LValue(func, FILE_GPR);
-    lval->reg.size = size;
- 
-@@ -2134,6 +2441,8 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
-    insn->putExtraSources(0, save);
- 
+@@ -2136,2 +2231,4 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
     constrList.push_back(merge);
-+   if (share)
-+      shareMerges.push_back(merge);
++   if (isShared)
++      tuples.push_back(merge);
  }
- 
- bool
-diff --git a/mesa-imported/codegen/nv50_ir_target.h b/mesa-imported/codegen/nv50_ir_target.h
-index afeca14..4d3c70c 100644
---- a/mesa-imported/codegen/nv50_ir_target.h
-+++ b/mesa-imported/codegen/nv50_ir_target.h
-@@ -232,6 +232,9 @@ public:
-    // whether @insn can be issued together with @next (order matters)
-    virtual bool canDualIssue(const Instruction *insn,
-                              const Instruction *next) const { return false; }
-+   // Ounce2NX change: false only if canDualIssue(insn, x) is false for every x,
-+   // so PostRADualIssue can skip insn without scanning the rest of its block.
-+   virtual bool mayDualIssueFirst(const Instruction *insn) const { return true; }
-    virtual int getLatency(const Instruction *) const { return 1; }
-    virtual int getThroughput(const Instruction *) const { return 1; }
- 
+diff --git a/mesa-imported/codegen/nv50_ir_ra_extras.cpp b/mesa-imported/codegen/nv50_ir_ra_extras.cpp
+new file mode 100644
+index 0000000..0bbb5d8
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_ra_extras.cpp
+@@ -0,0 +1,125 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++#include "codegen/nv50_ir_ra_extras.h"
++
++#include <algorithm>
++#include <cstdlib>
++
++namespace nv50_ir {
++
++static int
++numberFromEnvironment(const char *name)
++{
++   const char *text = getenv(name);
++   return text ? atoi(text) : 0;
++}
++
++const RegAllocLimits&
++RegAllocLimits::get()
++{
++   static const RegAllocLimits limits = [] {
++      const int registers = numberFromEnvironment("O2N_UAM_MAXREG");
++      const int rounds = numberFromEnvironment("UAM_RA_RETRIES");
++      RegAllocLimits l;
++      l.registers = registers >= 16 ? registers : 0;
++      l.rounds = rounds >= 1 && rounds <= 64 ? rounds : 3;
++      return l;
++   }();
++   return limits;
++}
++
++// A loop is its header and all blocks that lead to a back edge of the header
++// without passing it. A block that only jumps back to itself is not counted.
++void
++LoopWeights::compute(Function *fn)
++{
++   const unsigned int blocks = fn->allBBlocks.getSize();
++   std::vector<int> lastLoop(blocks, -1); // the header a block was last counted for
++   std::vector<BasicBlock *> pending;
++
++   depth.assign(blocks, 0);
++   for (ArrayList::Iterator it = fn->allBBlocks.iterator(); !it.end(); it.next()) {
++      BasicBlock *header = BasicBlock::get(it);
++      const int loop = header->getId();
++      const auto enter = [&](BasicBlock *bb) {
++         if (bb == header || lastLoop[bb->getId()] == loop)
++            return;
++         lastLoop[bb->getId()] = loop;
++         ++depth[bb->getId()];
++         pending.push_back(bb);
++      };
++
++      for (Graph::EdgeIterator e = header->cfg.incident(); !e.end(); e.next())
++         if (e.getType() == Graph::Edge::BACK)
++            enter(BasicBlock::get(e.getNode()));
++      if (!pending.empty())
++         ++depth[loop];
++      while (!pending.empty()) {
++         BasicBlock *bb = pending.back();
++         pending.pop_back();
++         for (Graph::EdgeIterator e = bb->cfg.incident(); !e.end(); e.next())
++            enter(BasicBlock::get(e.getNode()));
++      }
++   }
++}
++
++float
++LoopWeights::of(const Instruction *insn) const
++{
++   if (!insn || !insn->bb)
++      return 1.0f;
++   const int id = insn->bb->getId();
++   if (id < 0 || unsigned(id) >= depth.size())
++      return 1.0f;
++   static const float weights[] = { 1.0f, 8.0f, 64.0f, 512.0f, 4096.0f, 32768.0f };
++   return weights[std::min(depth[id], 5u)];
++}
++
++DefinitionHolders::DefinitionHolders(Function *fn)
++{
++   for (ArrayList::Iterator it = fn->allLValues.iterator(); !it.end(); it.next()) {
++      Value *holder = reinterpret_cast<Value *>(it.get());
++      for (const ValueDef *def : holder->defs)
++         entries.push_back(std::make_pair(def, holder));
++   }
++   std::sort(entries.begin(), entries.end());
++}
++
++void
++DefinitionHolders::forget(Instruction *insn) const
++{
++   for (unsigned int d = 0; d < insn->defCount(); ++d) {
++      ValueDef *def = &insn->def(d);
++      for (auto e = std::lower_bound(entries.begin(), entries.end(),
++                                     std::make_pair((const ValueDef *)def, (Value *)NULL));
++           e != entries.end() && e->first == def; ++e)
++         e->second->defs.remove(def);
++   }
++}
++
++bool
++isSameOperand(const Value *a, const Value *b)
++{
++   if (a == b)
++      return true;
++   if (a->reg.file != b->reg.file || a->reg.size != b->reg.size)
++      return false;
++
++   const ImmediateValue *number[2];
++   DataType type[2];
++   for (int n = 0; n < 2; ++n) {
++      const Value *v = n ? b : a;
++      const Instruction *mov = v->defs.size() == 1 ? v->getInsn() : NULL;
++      if (!mov || mov->op != OP_MOV || mov->getPredicate())
++         return false;
++      number[n] = mov->getSrc(0)->asImm();
++      type[n] = mov->dType;
++      if (!number[n])
++         return false;
++   }
++   return type[0] == type[1] && number[0]->reg.size == number[1]->reg.size &&
++          number[0]->reg.data.u64 == number[1]->reg.data.u64;
++}
++
++} // namespace nv50_ir
+diff --git a/mesa-imported/codegen/nv50_ir_ra_extras.h b/mesa-imported/codegen/nv50_ir_ra_extras.h
+new file mode 100644
+index 0000000..0513ae7
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_ra_extras.h
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++// Helpers of the register allocator (nv50_ir_ra.cpp).
++
++#ifndef __NV50_IR_RA_EXTRAS_H__
++#define __NV50_IR_RA_EXTRAS_H__
++
++#include "codegen/nv50_ir.h"
++
++#include <utility>
++#include <vector>
++
++namespace nv50_ir {
++
++// What the caller of uam asked for in the environment.
++struct RegAllocLimits
++{
++   // O2N_UAM_MAXREG=n: use only r0 to r(n-1) and spill what does not fit, so that
++   // more warps run at once. 0 for no limit; one below 16 is ignored.
++   int registers;
++
++   // UAM_RA_RETRIES=n, 1 to 64: how often to spill and try again before giving up
++   // (Mesa's 3 without it). Each round takes new local memory for what it spills.
++   unsigned int rounds;
++
++   static const RegAllocLimits& get();
++};
++
++// Weighs an access by how often it runs: eight times as much for each loop around
++// it, up to five loops.
++class LoopWeights
++{
++public:
++   void compute(Function *);
++   bool known() const { return !depth.empty(); }
++   float of(const Instruction *) const;
++
++private:
++   std::vector<unsigned int> depth; // by block id
++};
++
++// Joining values copies the definitions of one into the list of another, so a
++// definition can stand in several values' lists, but takes only itself out of its
++// own value's when its instruction goes. This knows all lists that hold it.
++class DefinitionHolders
++{
++public:
++   DefinitionHolders(Function *);
++   void forget(Instruction *) const; // before it is deleted
++
++private:
++   std::vector<std::pair<const ValueDef *, Value *> > entries; // sorted
++};
++
++// Whether two values are the same number: one value, or two unconditional moves of
++// the same immediate.
++bool isSameOperand(const Value *, const Value *);
++
++} // namespace nv50_ir
++
++#endif // __NV50_IR_RA_EXTRAS_H__
 diff --git a/mesa-imported/codegen/nv50_ir_target_gm107.cpp b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
-index 50d0e80..3300dd0 100644
+index 50d0e80..6a7c006 100644
 --- a/mesa-imported/codegen/nv50_ir_target_gm107.cpp
 +++ b/mesa-imported/codegen/nv50_ir_target_gm107.cpp
-@@ -195,7 +195,8 @@ enum DualIssueClass
-    SFU,
- };
- 
--static enum DualIssueClass
-+// Ounce2NX change: inline, as nothing calls it with dual issue off
-+static inline enum DualIssueClass
- getDualIssueClass(const Instruction *insn)
+@@ -293,2 +293,11 @@ TargetGM107::canDualIssue(const Instruction *a, const Instruction *b) const
  {
-    switch (insn->op) {
-@@ -289,16 +290,24 @@ getDualIssueClass(const Instruction *insn)
- }
- 
- bool
--TargetGM107::canDualIssue(const Instruction *a, const Instruction *b) const
-+TargetGM107::canDualIssue(const Instruction *, const Instruction *) const
- {
--   if (!a->canCommuteDefDef(b) || !a->canCommuteDefSrc(b))
--      return false;
--
--   DualIssueClass ac = getDualIssueClass(a);
--   DualIssueClass bc = getDualIssueClass(b);
-+   // Ounce2NX: no dual issue at all. Every class of second instruction tried
-+   // broke something on the console when paired with the ALU instruction
-+   // before it, and right without the pairs, all else the same: textures (an
-+   // FSR upscaling shader wrong in every fourth pixel), conversions, special
-+   // functions and attribute interpolation (black specks flickering in a
-+   // cloud pass), memory accesses (single vertices of skinned characters
-+   // thrown sideways for a frame). Which pairs break is not known, so the
-+   // branches left as seconds are not paired either. Where GPU time was
-+   // measured (the cloud and the skinning runs) it was the same without them.
-+   return false;
-+}
- 
--   // Dual issue is allowed if the first instruction is ALU, and the second is not
--   return ac == ALU && bc != ALU;
-+bool
-+TargetGM107::mayDualIssueFirst(const Instruction *) const
++   // Never on the console. An arithmetic instruction paired with the one behind it
++   // gave wrong pictures for every class of second instruction that was tried
++   // (texture reads, conversions, special functions, interpolation, memory), and
++   // right ones as soon as only the pairing was off. Which pairs are at fault is not
++   // known. The GPU was not measurably slower without them.
++   static const bool pairsWork = false;
++   if (!pairsWork)
++      return false;
++
+    if (!a->canCommuteDefDef(b) || !a->canCommuteDefSrc(b))
+diff --git a/mesa-imported/codegen/nv50_ir_use_list.h b/mesa-imported/codegen/nv50_ir_use_list.h
+new file mode 100644
+index 0000000..030edf3
+--- /dev/null
++++ b/mesa-imported/codegen/nv50_ir_use_list.h
+@@ -0,0 +1,59 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++
++// The references to a value.
++
++#ifndef __NV50_IR_USE_LIST_H__
++#define __NV50_IR_USE_LIST_H__
++
++#include <cassert>
++#include <cstddef>
++#include <vector>
++
++namespace nv50_ir {
++
++// Mesa keeps the references in a hash set of pointers, so the order in which
++// passes see them follows the heap: the same shader could compile differently
++// on another computer. Here the order depends only on what was added and taken
++// out: a new reference goes to the back, and the one at the back fills the place
++// of a reference that leaves. Compiled shaders depend on exactly this order;
++// shader packs keep modules of earlier builds, so it must not change.
++//
++// Ref holds its place in the list it is in (Ref::placeInUses).
++template <class Ref>
++class UseList
 +{
-+   return false;
- }
- 
- // Return the number of stall counts needed to complete a single instruction.
-diff --git a/mesa-imported/codegen/nv50_ir_target_gm107.h b/mesa-imported/codegen/nv50_ir_target_gm107.h
-index 10f06d2..53eb86f 100644
---- a/mesa-imported/codegen/nv50_ir_target_gm107.h
-+++ b/mesa-imported/codegen/nv50_ir_target_gm107.h
-@@ -21,6 +21,7 @@ public:
-    virtual bool isBarrierRequired(const Instruction *) const;
- 
-    virtual bool canDualIssue(const Instruction *, const Instruction *) const;
-+   virtual bool mayDualIssueFirst(const Instruction *) const;
-    virtual int getLatency(const Instruction *) const;
-    virtual int getReadLatency(const Instruction *) const;
- 
++public:
++   typedef typename std::vector<Ref *>::iterator iterator;
++   typedef typename std::vector<Ref *>::const_iterator const_iterator;
++
++   iterator begin() { return refs.begin(); }
++   iterator end() { return refs.end(); }
++   const_iterator begin() const { return refs.begin(); }
++   const_iterator end() const { return refs.end(); }
++
++   std::size_t size() const { return refs.size(); }
++   bool empty() const { return refs.empty(); }
++
++   void add(Ref *ref)
++   {
++      ref->placeInUses = refs.size();
++      refs.push_back(ref);
++   }
++
++   void remove(Ref *ref)
++   {
++      const unsigned int place = ref->placeInUses;
++      assert(place < refs.size() && refs[place] == ref);
++      refs[place] = refs.back();
++      refs[place]->placeInUses = place;
++      refs.pop_back();
++   }
++
++private:
++   std::vector<Ref *> refs;
++};
++
++} // namespace nv50_ir
++
++#endif // __NV50_IR_USE_LIST_H__
 diff --git a/mesa-imported/codegen/nv50_ir_util.cpp b/mesa-imported/codegen/nv50_ir_util.cpp
-index dc4ebd5..afb9fe3 100644
+index dc4ebd5..31c8da1 100644
 --- a/mesa-imported/codegen/nv50_ir_util.cpp
 +++ b/mesa-imported/codegen/nv50_ir_util.cpp
-@@ -88,136 +88,150 @@ Stack::moveTo(Stack& that)
-    this->size = 0;
- }
+@@ -90,135 +90,2 @@ Stack::moveTo(Stack& that)
  
 -Interval::Interval(const Interval& that) : head(NULL), tail(NULL)
-+Interval::Interval(const Interval& that) : r(that.r)
- {
+-{
 -   this->insert(that);
- }
- 
- Interval::~Interval()
- {
+-}
+-
+-Interval::~Interval()
+-{
 -   clear();
- }
- 
- void
- Interval::clear()
- {
+-}
+-
+-void
+-Interval::clear()
+-{
 -   for (Range *next, *r = head; r; r = next) {
 -      next = r->next;
 -      delete r;
 -   }
 -   head = tail = NULL;
-+   r.clear();
- }
- 
- bool
- Interval::extend(int a, int b)
- {
+-}
+-
+-bool
+-Interval::extend(int a, int b)
+-{
 -   Range *r, **nextp = &head;
 -
-    // NOTE: we need empty intervals for fixed registers
+-   // NOTE: we need empty intervals for fixed registers
 -   // if (a == b)
 -   //   return false;
-    assert(a <= b);
- 
+-   assert(a <= b);
+-
 -   for (r = head; r; r = r->next) {
 -      if (b < r->bgn)
 -         break; // insert before
@@ -1811,22 +1909,8 @@ index dc4ebd5..afb9fe3 100644
 -         // insert after
 -         nextp = &r->next;
 -         continue;
-+   // The first range that does not end before a (ends are sorted too).
-+   size_t n = r.size(), i;
-+   if (n == 0 || a > r[n - 1].end) {
-+      i = n;
-+   } else {
-+      size_t lo = 0, hi = n - 1;
-+      while (lo < hi) {
-+         size_t mid = lo + (hi - lo) / 2;
-+         if (r[mid].end < a)
-+            lo = mid + 1;
-+         else
-+            hi = mid;
-       }
-+      i = lo;
-+   }
- 
+-      }
+-
 -      // overlap
 -      if (a < r->bgn) {
 -         r->bgn = a;
@@ -1842,98 +1926,40 @@ index dc4ebd5..afb9fe3 100644
 -      }
 -      assert(a >= r->bgn);
 -      assert(b <= r->end);
-+   if (i == n || b < r[i].bgn) {
-+      Range nr = { a, b };
-+      r.insert(r.begin() + i, nr);
-       return true;
-    }
- 
+-      return true;
+-   }
+-
 -   (*nextp) = new Range(a, b);
 -   (*nextp)->next = r;
 -
 -   for (r = (*nextp); r->next; r = r->next);
 -   tail = r;
-+   // overlap: grow r[i], then merge the ranges it now reaches
-+   if (a < r[i].bgn)
-+      r[i].bgn = a;
-+   if (b > r[i].end) {
-+      r[i].end = b;
-+      size_t j = i + 1;
-+      while (j < n && r[i].end >= r[j].bgn) {
-+         r[i].end = MAX2(r[i].end, r[j].end);
-+         ++j;
-+      }
-+      if (j > i + 1)
-+         r.erase(r.begin() + i + 1, r.begin() + j);
-+   }
-    return true;
- }
- 
- bool Interval::contains(int pos) const
- {
+-   return true;
+-}
+-
+-bool Interval::contains(int pos) const
+-{
 -   for (Range *r = head; r && r->bgn <= pos; r = r->next)
 -      if (r->end > pos)
-+   for (size_t i = 0; i < r.size() && r[i].bgn <= pos; ++i)
-+      if (r[i].end > pos)
-          return true;
-    return false;
- }
- 
- bool Interval::overlaps(const Interval &that) const
- {
+-         return true;
+-   return false;
+-}
+-
+-bool Interval::overlaps(const Interval &that) const
+-{
 -#if 1
 -   Range *a = this->head;
 -   Range *b = that.head;
-+   const std::vector<Range> &A = this->r, &B = that.r;
-+   if (A.empty() || B.empty())
-+      return false;
-+   if (B.front().bgn >= A.back().end || A.front().bgn >= B.back().end)
-+      return false;
- 
+-
 -   while (a && b) {
 -      if (b->bgn < a->end &&
 -          b->end > a->bgn)
-+   // Skip, by binary search, the ranges the merge below would step over
-+   // before reaching the other interval's first range.
-+   size_t ia = 0, ib = 0;
-+   {
-+      size_t lo = 0, hi = A.size();
-+      while (lo < hi) {
-+         size_t mid = lo + (hi - lo) / 2;
-+         if (A[mid].end <= B.front().bgn)
-+            lo = mid + 1;
-+         else
-+            hi = mid;
-+      }
-+      ia = lo;
-+   }
-+   if (ia < A.size()) {
-+      size_t lo = 0, hi = B.size();
-+      while (lo < hi) {
-+         size_t mid = lo + (hi - lo) / 2;
-+         if (B[mid].end <= A[ia].bgn)
-+            lo = mid + 1;
-+         else
-+            hi = mid;
-+      }
-+      ib = lo;
-+   }
-+
-+   const int aEnd = A.back().end, bEnd = B.back().end;
-+   while (ia < A.size() && ib < B.size()) {
-+      const Range &ra = A[ia], &rb = B[ib];
-+      if (rb.bgn < ra.end && rb.end > ra.bgn)
-          return true;
+-         return true;
 -      if (a->end <= b->bgn)
 -         a = a->next;
-+      if (ra.bgn >= bEnd || rb.bgn >= aEnd)
-+         return false;
-+      if (ra.end <= rb.bgn)
-+         ++ia;
-       else
+-      else
 -         b = b->next;
-+         ++ib;
-    }
+-   }
 -#else
 -   for (Range *rA = this->head; rA; rA = rA->next)
 -      for (Range *rB = iv.head; rB; rB = rB->next)
@@ -1941,114 +1967,90 @@ index dc4ebd5..afb9fe3 100644
 -             rB->end > rA->bgn)
 -            return true;
 -#endif
-    return false;
- }
- 
- void Interval::insert(const Interval &that)
- {
+-   return false;
+-}
+-
+-void Interval::insert(const Interval &that)
+-{
 -   for (Range *r = that.head; r; r = r->next)
 -      this->extend(r->bgn, r->end);
-+   for (size_t i = 0; i < that.r.size(); ++i)
-+      this->extend(that.r[i].bgn, that.r[i].end);
- }
- 
- void Interval::unify(Interval &that)
- {
-    assert(this != &that);
+-}
+-
+-void Interval::unify(Interval &that)
+-{
+-   assert(this != &that);
 -   for (Range *next, *r = that.head; r; r = next) {
 -      next = r->next;
 -      this->extend(r->bgn, r->end);
 -      delete r;
 -   }
 -   that.head = NULL;
-+   for (size_t i = 0; i < that.r.size(); ++i)
-+      this->extend(that.r[i].bgn, that.r[i].end);
-+   that.r.clear();
- }
- 
- int Interval::length() const
- {
-    int len = 0;
+-}
+-
+-int Interval::length() const
+-{
+-   int len = 0;
 -   for (Range *r = head; r; r = r->next)
 -      len += r->bgn - r->end;
-+   for (size_t i = 0; i < r.size(); ++i)
-+      len += r[i].bgn - r[i].end;
-    return len;
- }
- 
- void Interval::print() const
- {
+-   return len;
+-}
+-
+-void Interval::print() const
+-{
 -   if (!head)
-+   if (r.empty())
-       return;
+-      return;
 -   INFO("[%i %i)", head->bgn, head->end);
 -   for (const Range *r = head->next; r; r = r->next)
 -      INFO(" [%i %i)", r->bgn, r->end);
-+   INFO("[%i %i)", r[0].bgn, r[0].end);
-+   for (size_t i = 1; i < r.size(); ++i)
-+      INFO(" [%i %i)", r[i].bgn, r[i].end);
-    INFO("\n");
- }
- 
+-   INFO("\n");
+-}
+-
+ void
 diff --git a/mesa-imported/codegen/nv50_ir_util.h b/mesa-imported/codegen/nv50_ir_util.h
-index d6d5da7..06e0da1 100644
+index d6d5da7..5e10cd3 100644
 --- a/mesa-imported/codegen/nv50_ir_util.h
 +++ b/mesa-imported/codegen/nv50_ir_util.h
-@@ -28,6 +28,7 @@
- #include <stdio.h>
- #include <memory>
- #include <map>
-+#include <vector>
+@@ -38,2 +38,4 @@
  
- #ifndef NDEBUG
- # include <typeinfo>
-@@ -419,10 +420,15 @@ private:
-    unsigned int size;
- };
++#include "codegen/nv50_ir_interval.h"
++
+ #define ERROR(args...) debug_printf("ERROR: " args)
+@@ -421,57 +423,2 @@ private:
  
-+// Ounce2NX change: the ranges are a sorted array instead of a linked list.
-+// extend() and overlaps() walked the list from its head on every call, which
-+// made register allocation quadratic in large shaders (about 70% of uam's
-+// time on a 550 KB pixel shader). Same ranges, same merging rules, same
-+// results; only the search is faster (binary search, appends in O(1)).
- class Interval
- {
- public:
+-class Interval
+-{
+-public:
 -   Interval() : head(0), tail(0) { }
-+   Interval() { }
-    Interval(const Interval&);
-    ~Interval();
- 
-@@ -431,9 +437,9 @@ public:
-    void unify(Interval&); // clears source interval
-    void clear();
- 
+-   Interval(const Interval&);
+-   ~Interval();
+-
+-   bool extend(int, int);
+-   void insert(const Interval&);
+-   void unify(Interval&); // clears source interval
+-   void clear();
+-
 -   inline int begin() const { return head ? head->bgn : -1; }
 -   inline int end() const { checkTail(); return tail ? tail->end : -1; }
 -   inline bool isEmpty() const { return !head; }
-+   inline int begin() const { return r.empty() ? -1 : r.front().bgn; }
-+   inline int end() const { return r.empty() ? -1 : r.back().end; }
-+   inline bool isEmpty() const { return r.empty(); }
-    bool overlaps(const Interval&) const;
-    bool contains(int pos) const;
- 
-@@ -442,36 +448,17 @@ public:
- 
-    void print() const;
- 
+-   bool overlaps(const Interval&) const;
+-   bool contains(int pos) const;
+-
+-   inline int extent() const { return end() - begin(); }
+-   int length() const;
+-
+-   void print() const;
+-
 -   inline void checkTail() const;
-+   inline void checkTail() const { }
- 
- private:
+-
+-private:
 -   class Range
-+   struct Range
-    {
+-   {
 -   public:
 -      Range(int a, int b) : next(0), bgn(a), end(b) { }
 -
 -      Range *next;
-       int bgn;
-       int end;
+-      int bgn;
+-      int end;
 -
 -      void coalesce(Range **ptail)
 -      {
@@ -2064,38 +2066,29 @@ index d6d5da7..06e0da1 100644
 -         if (!next)
 -            *ptail = this;
 -      }
-    };
- 
+-   };
+-
 -   Range *head;
 -   Range *tail;
-+   // sorted by bgn; r[i].end < r[i + 1].bgn (touching ranges are merged)
-+   std::vector<Range> r;
- };
- 
+-};
+-
  class BitSet
-@@ -566,6 +553,19 @@ public:
+@@ -568,2 +515,14 @@ public:
  
-    unsigned int popCount() const;
- 
-+   // Ounce2NX change: f(i) for every set bit i below size, in increasing
-+   // order, a word at a time (a loop over test(i) costs a test per value).
-+   template <typename F> inline void forEachSet(F f) const
++   // The first set bit at or behind i; getSize() if there is none.
++   inline unsigned int nextSet(unsigned int i) const
 +   {
-+      for (unsigned int w = 0; w < (size + 31) / 32; ++w)
-+         for (uint32_t m = data[w]; m; m &= m - 1) {
-+            const unsigned int i = w * 32 + __builtin_ctz(m);
-+            if (i >= size)
-+               return;
-+            f(i);
-+         }
++      while (i < size) {
++         const uint32_t rest = data[i / 32] >> (i % 32);
++         if (rest)
++            return MIN2(i + __builtin_ctz(rest), size);
++         i = (i | 31) + 1;
++      }
++      return size;
 +   }
 +
     void print() const;
- 
- public:
-@@ -576,16 +576,6 @@ private:
-    unsigned int size;
- };
+@@ -578,12 +537,2 @@ private:
  
 -void Interval::checkTail() const
 -{
@@ -2108,96 +2101,254 @@ index d6d5da7..06e0da1 100644
 -}
 -
  class MemoryPool
- {
- private:
 diff --git a/mesa-imported/glsl/opt_algebraic.cpp b/mesa-imported/glsl/opt_algebraic.cpp
-index ff4be26..a83eb46 100644
+index ff4be26..c5f4ae2 100644
 --- a/mesa-imported/glsl/opt_algebraic.cpp
 +++ b/mesa-imported/glsl/opt_algebraic.cpp
-@@ -437,9 +437,16 @@ ir_algebraic_visitor::handle_expression(ir_expression *ir)
-       if (op_expr[0] == NULL)
- 	 break;
+@@ -439,2 +439,12 @@ ir_algebraic_visitor::handle_expression(ir_expression *ir)
  
-+      /* Ounce2NX: not for floats: !(a < b) is true where a or b is NaN and
-+       * a >= b is not. The Ounce2NX translator writes an unordered guest
-+       * comparison (FSETP.GEU) as !(a < b); the backend folds the NOT into
-+       * the comparison with the NaN-exact inverse (one FSETP).
++      /* With a NaN, !(a < b) is true and a >= b is not. The code generator can
++       * turn the comparison round without losing that (oppositeCondition in
++       * nv50_ir_folds.cpp).
 +       */
-+      const bool fp = op_expr[0]->operands[0]->type->is_float() ||
-+                      op_expr[0]->operands[0]->type->is_double();
-       switch (op_expr[0]->operation) {
--      case ir_binop_less:    new_op = ir_binop_gequal;  break;
--      case ir_binop_gequal:  new_op = ir_binop_less;    break;
-+      case ir_binop_less:    if (!fp) new_op = ir_binop_gequal;  break;
-+      case ir_binop_gequal:  if (!fp) new_op = ir_binop_less;    break;
-       case ir_binop_equal:   new_op = ir_binop_nequal;  break;
-       case ir_binop_nequal:  new_op = ir_binop_equal;   break;
-       case ir_binop_all_equal:   new_op = ir_binop_any_nequal;  break;
-diff --git a/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp b/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
-index 8ee1094..871a0a4 100644
---- a/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
-+++ b/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
-@@ -32,6 +32,8 @@
- 
- #include "st_glsl_to_tgsi.h"
- 
-+#include <vector> // Ounce2NX change: copy_propagate indexes
++      if ((op_expr[0]->operation == ir_binop_less ||
++           op_expr[0]->operation == ir_binop_gequal) &&
++          (op_expr[0]->operands[0]->type->is_float() ||
++           op_expr[0]->operands[0]->type->is_double()))
++         break;
 +
- #include "glsl/glsl_parser_extras.h" // fincs-edit
- #include "glsl/ir_optimization.h" // fincs-edit
- #include "glsl/program.h" // fincs-edit
-@@ -156,6 +158,38 @@ st_translate_texture_type(enum glsl_base_type type)
-    }
- }
- 
-+/* Ounce2NX change: true when every non-constant term of a UBO byte offset
-+ * is a multiple of 16, so the constant term alone names the component. */
-+static bool
-+ubo_offset_mult16(ir_rvalue *r)
+       switch (op_expr[0]->operation) {
+diff --git a/mesa-imported/state_tracker/meson.build b/mesa-imported/state_tracker/meson.build
+index 9b441ae..8bd360b 100644
+--- a/mesa-imported/state_tracker/meson.build
++++ b/mesa-imported/state_tracker/meson.build
+@@ -2,2 +2,3 @@
+ uam_files += files(
++	'st_channel_lists.cpp',
+ 	'st_format.c',
+@@ -8,2 +9,3 @@ uam_files += files(
+ 	'st_glsl_types.cpp',
++	'st_ubo_offset.cpp',
+ )
+diff --git a/mesa-imported/state_tracker/st_channel_lists.cpp b/mesa-imported/state_tracker/st_channel_lists.cpp
+new file mode 100644
+index 0000000..5a0c573
+--- /dev/null
++++ b/mesa-imported/state_tracker/st_channel_lists.cpp
+@@ -0,0 +1,110 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Copyright (C) 2026 PKP2NX contributors
++ */
++#include "st_channel_lists.h"
++
++#include "program/prog_instruction.h"
++
++void
++channel_lists::put(int channel, int list)
 +{
-+   if (ir_constant *c = r->as_constant())
-+      return c->type->is_scalar() && (c->value.u[0] & 15) == 0;
-+   ir_expression *e = r->as_expression();
-+   if (!e)
-+      return false;
-+   switch (e->operation) {
-+   case ir_binop_add:
-+      return ubo_offset_mult16(e->operands[0]) && ubo_offset_mult16(e->operands[1]);
-+   case ir_binop_mul:
-+      return ubo_offset_mult16(e->operands[0]) || ubo_offset_mult16(e->operands[1]);
-+   case ir_unop_i2u:
-+   case ir_unop_u2i:
-+      return ubo_offset_mult16(e->operands[0]);
-+   default:
-+      return false;
++   take_out(channel);
++   if (list >= num_lists())
++      heads.resize(list + 1, NONE);
++
++   link &l = links[channel];
++   l.list = list;
++   l.next = heads[list];
++   if (l.next != NONE)
++      links[l.next].prev = channel;
++   heads[list] = channel;
++}
++
++void
++channel_lists::take_out(int channel)
++{
++   link &l = links[channel];
++   if (l.list == NONE)
++      return;
++   if (l.next != NONE)
++      links[l.next].prev = l.prev;
++   if (l.prev != NONE)
++      links[l.prev].next = l.next;
++   else
++      heads[l.list] = l.next;
++   l = link();
++}
++
++copy_table::copy_table(int num_temps) :
++   num_temps(num_temps),
++   copies(num_temps * 4),
++   by_level(num_temps * 4),
++   by_source(num_temps * 4)
++{
++}
++
++/* The list of the copies that read a register, or NONE for the files that
++ * nothing writes while copies of them are known. */
++int
++copy_table::source_list(gl_register_file file, int index) const
++{
++   if (index < 0)
++      return channel_lists::NONE;
++   if (file == PROGRAM_TEMPORARY && index < num_temps)
++      return index;
++   if (file == PROGRAM_OUTPUT)
++      return num_temps + index;
++   return channel_lists::NONE;
++}
++
++void
++copy_table::add(int channel, glsl_to_tgsi_instruction *copy, int level)
++{
++   copies[channel] = copy;
++   by_level.put(channel, level);
++
++   const int list = source_list(copy->src[0].file, copy->src[0].index);
++   if (list != channel_lists::NONE)
++      by_source.put(channel, list);
++   else
++      by_source.take_out(channel);
++}
++
++void
++copy_table::forget(int channel)
++{
++   copies[channel] = NULL;
++   by_level.take_out(channel);
++   by_source.take_out(channel);
++}
++
++void
++copy_table::forget_since(int level)
++{
++   for (int l = level; l < by_level.num_lists(); l++)
++      while (by_level.first(l) != channel_lists::NONE)
++         forget(by_level.first(l));
++}
++
++void
++copy_table::forget_outputs()
++{
++   for (int l = num_temps; l < by_source.num_lists(); l++)
++      while (by_source.first(l) != channel_lists::NONE)
++         forget(by_source.first(l));
++}
++
++void
++copy_table::forget_readers(gl_register_file file, int index, unsigned mask)
++{
++   const int list = source_list(file, index);
++   if (list == channel_lists::NONE)
++      return;
++   for (int channel = by_source.first(list), next; channel != channel_lists::NONE;
++        channel = next) {
++      next = by_source.after(channel);
++      const unsigned read = GET_SWZ(copies[channel]->src[0].swizzle, channel % 4);
++      if (mask & (1u << read))
++         forget(channel);
 +   }
 +}
+diff --git a/mesa-imported/state_tracker/st_channel_lists.h b/mesa-imported/state_tracker/st_channel_lists.h
+new file mode 100644
+index 0000000..3734e75
+--- /dev/null
++++ b/mesa-imported/state_tracker/st_channel_lists.h
+@@ -0,0 +1,76 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Copyright (C) 2026 PKP2NX contributors
++ *
++ * Bookkeeping for the passes over the TGSI instructions that remember something
++ * for every channel of every temporary (four a register). Mesa's passes look
++ * through all channels at each write and at the end of each branch, which takes
++ * minutes in shaders with tens of thousands of temporaries. Here a pass gets
++ * straight to the channels that matter.
++ */
++#ifndef ST_CHANNEL_LISTS_H
++#define ST_CHANNEL_LISTS_H
 +
-+static bool
-+ubo_offset_vec4_aligned(ir_rvalue *off)
-+{
-+   ir_expression *e = off->as_expression();
-+   if (e && e->operation == ir_binop_add && e->operands[1]->as_constant())
-+      return ubo_offset_mult16(e->operands[0]);
-+   return ubo_offset_mult16(off);
-+}
++#include <vector>
 +
- #define PROGRAM_ANY_CONST ((1 << PROGRAM_STATE_VAR) |    \
-                            (1 << PROGRAM_CONSTANT) |     \
-                            (1 << PROGRAM_UNIFORM))
-@@ -1642,27 +1676,15 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
-    case ir_unop_dFdy_coarse:
-    case ir_unop_dFdy_fine:
++#include "st_glsl_to_tgsi_private.h"
++
++/* Numbered lists of channels; a channel is in one of them or in none. All
++ * operations take the same time however long the lists are. */
++class channel_lists {
++public:
++   enum { NONE = -1 };
++
++   explicit channel_lists(int num_channels) : links(num_channels) {}
++
++   void put(int channel, int list); /* leaves the list it was in */
++   void take_out(int channel);
++
++   int list_of(int channel) const { return links[channel].list; }
++
++   /* Going through a list; NONE at its end. */
++   int first(int list) const { return list < num_lists() ? heads[list] : int(NONE); }
++   int after(int channel) const { return links[channel].next; }
++
++   int num_lists() const { return int(heads.size()); }
++
++private:
++   struct link {
++      int list = NONE;
++      int prev = NONE;
++      int next = NONE;
++   };
++   std::vector<link> links;
++   std::vector<int> heads;
++};
++
++/* The copies ("MOV TEMP[a], b") that copy propagation may use at the present
++ * instruction, by the channel they write. */
++class copy_table {
++public:
++   explicit copy_table(int num_temps);
++
++   glsl_to_tgsi_instruction *operator[](int channel) const { return copies[channel]; }
++   int level_of(int channel) const { return by_level.list_of(channel); }
++
++   /* A new copy, made inside of level IFs. */
++   void add(int channel, glsl_to_tgsi_instruction *copy, int level);
++
++   void forget(int channel);
++   void forget_all() { forget_since(0); }
++   /* Those made inside of level IFs or more. */
++   void forget_since(int level);
++   /* Those that read an output. */
++   void forget_outputs();
++   /* Those that read one of the channels in mask of a register. */
++   void forget_readers(gl_register_file file, int index, unsigned mask);
++
++private:
++   int source_list(gl_register_file file, int index) const;
++
++   const int num_temps;
++   std::vector<glsl_to_tgsi_instruction *> copies;
++   channel_lists by_level;
++   channel_lists by_source; /* the temporaries, then the outputs */
++};
++
++#endif
+diff --git a/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp b/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
+index 8ee1094..6d558ba 100644
+--- a/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
++++ b/mesa-imported/state_tracker/st_glsl_to_tgsi.cpp
+@@ -33,2 +33,4 @@
+ #include "st_glsl_to_tgsi.h"
++#include "st_channel_lists.h"
++#include "st_ubo_offset.h"
+ 
+@@ -59,2 +61,3 @@
+ #include "st_format.h"
++#include <numeric>
+ //#include "st_nir.h" // fincs-edit
+@@ -1644,23 +1647,8 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
     {
 -      /* The X component contains 1 or -1 depending on whether the framebuffer
 -       * is a FBO or the window system buffer, respectively.
 -       * It is then multiplied with the source operand of DDY.
-+      /* Ounce2NX change: DDY of the source as it is. Mesa multiplies the
-+       * source by STATE_FB_WPOS_Y_TRANSFORM.x (1 for a FBO, -1 for the
-+       * window system buffer), a state variable a GL driver fills at draw
-+       * time. uam has no draw time: the value stayed 0 in the shader's
-+       * constant data, so every dFdy was 0. deko3d renders like a FBO
-+       * (no flip), as the gl_FragCoord transform below already assumes.
++      /* Mesa flips the source for a window's framebuffer with a state variable
++       * that a GL driver sets at each draw. There is no driver behind uam and no
++       * flip in deko3d, and an unset variable is 0.
         */
 -      static const gl_state_index16 transform_y_state[STATE_LENGTH]
 -         = { STATE_INTERNAL, STATE_FB_WPOS_Y_TRANSFORM };
@@ -2218,48 +2369,30 @@ index 8ee1094..871a0a4 100644
 -           TGSI_OPCODE_DDY_FINE : TGSI_OPCODE_DDY, result_dst, temp);
 +           TGSI_OPCODE_DDY_FINE : TGSI_OPCODE_DDY, result_dst, op[0]);
        break;
-    }
+@@ -2200,2 +2188,22 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
  
-@@ -2133,6 +2155,14 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
-          ir_constant *const_offset_ir = ir->operands[1]->as_constant();
-          unsigned const_offset = const_offset_ir ?
-             const_offset_ir->value.u[0] : 0;
-+         /* Ounce2NX change: a scalar at a non-constant offset can be any
-+          * component of its vec4 (translated c[bank][reg] loads read
-+          * data[off >> 2][off & 3]), not only the one the constant part of
-+          * the offset names; it is selected at run time below. */
-+         const bool dyn_scalar = !const_offset_ir && ir->type->is_scalar() &&
-+                                 !glsl_base_type_is_64bit(ir->type->base_type) &&
-+                                 const_uniform_block &&
-+                                 !ubo_offset_vec4_aligned(ir->operands[1]);
-          unsigned const_block = const_uniform_block ?
-             const_uniform_block->value.u[0] + 1 : 1;
-          st_src_reg index_reg = get_temp(glsl_type::uint_type);
-@@ -2198,6 +2228,21 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
-          }
-          cbuf.has_index2 = true;
- 
-+         if (dyn_scalar) {
-+            /* Ounce2NX change: one 32-bit load at the full byte offset
-+             * (LOAD from CONSTBUF; the converter turns it into an LDC with
-+             * a register byte offset). */
-+            st_src_reg cb(PROGRAM_CONSTANT, const_block, ir->type->base_type);
-+            cb.has_index2 = true;
-+            glsl_to_tgsi_instruction *ld =
-+               emit_asm(ir, TGSI_OPCODE_LOAD, result_dst, op[1]);
-+            add_buffer_to_load_and_stores(ld, &cb, &this->instructions, NULL);
-+            if (ir->type->is_boolean())
-+               emit_asm(ir, TGSI_OPCODE_USNE, result_dst, st_src_reg(result_dst),
-+                        st_src_reg_for_int(0));
++         /* Below, the constant part of the offset picks the component. A shader
++          * that goes through its constants word by word only knows it when it
++          * runs: load a word from the byte offset instead.
++          */
++         if (const_uniform_block && ir->type->is_scalar() &&
++             !glsl_base_type_is_64bit(ir->type->base_type) &&
++             !ir->operands[1]->as_constant() &&
++             !st_ubo_offset_has_known_component(ir->operands[1])) {
++            st_src_reg buffer(PROGRAM_CONSTANT, const_block, ir->type->base_type);
++            buffer.has_index2 = true;
++            add_buffer_to_load_and_stores(
++               emit_asm(ir, TGSI_OPCODE_LOAD, result_dst, op[1]),
++               &buffer, &this->instructions, NULL);
++            if (ir->type->is_boolean()) {
++               const st_src_reg word(result_dst), zero = st_src_reg_for_int(0);
++               emit_asm(ir, TGSI_OPCODE_USNE, result_dst, word, zero);
++            }
 +            break;
 +         }
 +
           cbuf.swizzle = swizzle_for_size(ir->type->vector_elements);
-          if (glsl_base_type_is_64bit(cbuf.type))
-             cbuf.swizzle += MAKE_SWIZZLE4(const_offset % 16 / 8,
-@@ -2262,29 +2307,13 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
-    case ir_unop_interpolate_at_centroid:
-       emit_asm(ir, TGSI_OPCODE_INTERP_CENTROID, result_dst, op[0]);
+@@ -2264,25 +2272,6 @@ glsl_to_tgsi_visitor::visit_expression(ir_expression* ir, st_src_reg *op)
        break;
 -   case ir_binop_interpolate_at_offset: {
 -      /* The y coordinate needs to be flipped for the default fb */
@@ -2283,62 +2416,30 @@ index 8ee1094..871a0a4 100644
 -      emit_asm(ir, TGSI_OPCODE_MUL, temp_dst, transform_y, op[1]);
 -      emit_asm(ir, TGSI_OPCODE_INTERP_OFFSET, result_dst, op[0], temp);
 +   case ir_binop_interpolate_at_offset:
-+      /* Ounce2NX change: the offset as it is, for the reason given at
-+       * ir_unop_dFdy (Mesa multiplied its y by a state variable that uam
-+       * leaves 0).
-+       */
++      /* No flip here either, see ir_unop_dFdy. */
 +      emit_asm(ir, TGSI_OPCODE_INTERP_OFFSET, result_dst, op[0], op[1]);
        break;
 -   }
     case ir_binop_interpolate_at_sample:
-       emit_asm(ir, TGSI_OPCODE_INTERP_SAMPLE, result_dst, op[0], op[1]);
-       break;
-@@ -5147,6 +5176,33 @@ glsl_to_tgsi_visitor::copy_propagate(void)
-    int *acp_level = rzalloc_array(mem_ctx, int, this->next_temp * 4);
+@@ -5143,6 +5132,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+ {
+-   glsl_to_tgsi_instruction **acp = rzalloc_array(mem_ctx,
+-                                                  glsl_to_tgsi_instruction *,
+-                                                  this->next_temp * 4);
+-   int *acp_level = rzalloc_array(mem_ctx, int, this->next_temp * 4);
++   copy_table acp(this->next_temp);
     int level = 0;
+@@ -5177,3 +5163,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
  
-+   /* Ounce2NX change: the ACP slots are also indexed by the register their
-+    * copy reads (temporaries and outputs) and by the IF level they were set
-+    * at, so a write or an ENDIF/ELSE visits only the slots it can clear
-+    * instead of all next_temp * 4 (quadratic in large shaders). Entries are
-+    * checked when visited (a slot may have been cleared or reused since),
-+    * and the clearing conditions are the original ones.
-+    */
-+   std::vector<std::vector<int> > by_temp(this->next_temp), by_output, by_level;
-+   const auto src_list = [&](gl_register_file f, int index) -> std::vector<int> * {
-+      if (index < 0)
-+         return NULL;
-+      if (f == PROGRAM_TEMPORARY)
-+         return index < (int)by_temp.size() ? &by_temp[index] : NULL;
-+      if (f == PROGRAM_OUTPUT) {
-+         if (index >= (int)by_output.size())
-+            by_output.resize(index + 1);
-+         return &by_output[index];
-+      }
-+      return NULL;
-+   };
-+   const auto clear_all = [&]() {
-+      memset(acp, 0, sizeof(*acp) * this->next_temp * 4);
-+      for (auto &l : by_temp) l.clear();
-+      for (auto &l : by_output) l.clear();
-+      for (auto &l : by_level) l.clear();
-+   };
-+
-    foreach_in_list(glsl_to_tgsi_instruction, inst, &this->instructions) {
-       assert(inst->dst[0].file != PROGRAM_TEMPORARY
-              || inst->dst[0].index < this->next_temp);
-@@ -5215,7 +5271,7 @@ glsl_to_tgsi_visitor::copy_propagate(void)
-       case TGSI_OPCODE_BGNLOOP:
-       case TGSI_OPCODE_ENDLOOP:
+-            assert(acp_level[acp_base + src_chan] <= level);
++            assert(acp.level_of(acp_base + src_chan) <= level);
+ 
+@@ -5217,3 +5203,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
           /* End of a basic block, clear the ACP entirely. */
 -         memset(acp, 0, sizeof(*acp) * this->next_temp * 4);
-+         clear_all();
++         acp.forget_all();
           break;
- 
-       case TGSI_OPCODE_IF:
-@@ -5228,14 +5284,12 @@ glsl_to_tgsi_visitor::copy_propagate(void)
-          /* Clear all channels written inside the block from the ACP, but
-           * leaving those that were not touched.
+@@ -5230,11 +5216,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
            */
 -         for (int r = 0; r < this->next_temp; r++) {
 -            for (int c = 0; c < 4; c++) {
@@ -2347,44 +2448,39 @@ index 8ee1094..871a0a4 100644
 -
 -               if (acp_level[4 * r + c] >= level)
 -                  acp[4 * r + c] = NULL;
-+         for (int l = level; l < (int)by_level.size(); l++) {
-+            for (int slot : by_level[l]) {
-+               if (acp[slot] && acp_level[slot] >= level)
-+                  acp[slot] = NULL;
-             }
-+            by_level[l].clear();
-          }
+-            }
+-         }
++         acp.forget_since(level);
           if (inst->op == TGSI_OPCODE_ENDIF)
-             --level;
-@@ -5250,7 +5304,7 @@ glsl_to_tgsi_visitor::copy_propagate(void)
-                /* Any temporary might be written, so no copy propagation
-                 * across this instruction.
+@@ -5252,3 +5230,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
                  */
 -               memset(acp, 0, sizeof(*acp) * this->next_temp * 4);
-+               clear_all();
++               acp.forget_all();
              } else if (inst->dst[d].file == PROGRAM_OUTPUT &&
-                        inst->dst[d].reladdr) {
-                /* Any output might be written, so no copy propagation
-@@ -5276,19 +5330,23 @@ glsl_to_tgsi_visitor::copy_propagate(void)
-                }
- 
+@@ -5258,11 +5236,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+                 */
+-               for (int r = 0; r < this->next_temp; r++) {
+-                  for (int c = 0; c < 4; c++) {
+-                     if (!acp[4 * r + c])
+-                        continue;
+-
+-                     if (acp[4 * r + c]->src[0].file == PROGRAM_OUTPUT)
+-                        acp[4 * r + c] = NULL;
+-                  }
+-               }
++               acp.forget_outputs();
+             } else if (inst->dst[d].file == PROGRAM_TEMPORARY ||
+@@ -5273,3 +5243,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
+                      if (inst->dst[d].writemask & (1 << c))
+-                        acp[4 * inst->dst[d].index + c] = NULL;
++                        acp.forget(4 * inst->dst[d].index + c);
+                   }
+@@ -5278,16 +5248,4 @@ glsl_to_tgsi_visitor::copy_propagate(void)
                 /* Clear where it's used as src. */
 -               for (int r = 0; r < this->next_temp; r++) {
 -                  for (int c = 0; c < 4; c++) {
 -                     if (!acp[4 * r + c])
-+               std::vector<int> *list = src_list(inst->dst[d].file, inst->dst[d].index);
-+               if (list) {
-+                  size_t keep = 0;
-+                  for (size_t k = 0; k < list->size(); k++) {
-+                     const int slot = (*list)[k];
-+                     glsl_to_tgsi_instruction *copy = acp[slot];
-+                     if (!copy || copy->src[0].file != inst->dst[d].file ||
-+                         copy->src[0].index != inst->dst[d].index)
-+                        continue; /* cleared or reused: drop the entry */
-+                     int src_chan = GET_SWZ(copy->src[0].swizzle, slot & 3);
-+                     if (inst->dst[d].writemask & (1 << src_chan)) {
-+                        acp[slot] = NULL;
-                         continue;
+-                        continue;
 -
 -                     int src_chan = GET_SWZ(acp[4 * r + c]->src[0].swizzle, c);
 -
@@ -2392,482 +2488,459 @@ index 8ee1094..871a0a4 100644
 -                         acp[4 * r + c]->src[0].index == inst->dst[d].index &&
 -                         inst->dst[d].writemask & (1 << src_chan)) {
 -                        acp[4 * r + c] = NULL;
-                      }
-+                     (*list)[keep++] = slot;
-                   }
-+                  list->resize(keep);
-                }
+-                     }
+-                  }
+-               }
++               acp.forget_readers(inst->dst[d].file, inst->dst[d].index,
++                                  inst->dst[d].writemask);
              }
-          }
-@@ -5310,10 +5368,16 @@ glsl_to_tgsi_visitor::copy_propagate(void)
-           !inst->src[0].reladdr2 &&
-           !inst->src[0].negate &&
-           !inst->src[0].abs) {
-+         std::vector<int> *list = src_list(inst->src[0].file, inst->src[0].index);
-+         if (level >= (int)by_level.size())
-+            by_level.resize(level + 1);
-          for (int i = 0; i < 4; i++) {
+@@ -5314,4 +5272,3 @@ glsl_to_tgsi_visitor::copy_propagate(void)
              if (inst->dst[0].writemask & (1 << i)) {
-                acp[4 * inst->dst[0].index + i] = inst;
-                acp_level[4 * inst->dst[0].index + i] = level;
-+               if (list)
-+                  list->push_back(4 * inst->dst[0].index + i);
-+               by_level[level].push_back(4 * inst->dst[0].index + i);
+-               acp[4 * inst->dst[0].index + i] = inst;
+-               acp_level[4 * inst->dst[0].index + i] = level;
++               acp.add(4 * inst->dst[0].index + i, inst, level);
              }
-          }
-       }
-@@ -5358,6 +5422,11 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
-    int *write_level = rzalloc_array(mem_ctx, int, this->next_temp * 4);
-    int level = 0;
-    int removed = 0;
-+   /* Ounce2NX change: the channels written (or promoted) at each if level,
-+    * so ELSE and ENDIF promote those instead of scanning every temporary
-+    * (that scan made the pass cost ifs x temporaries). Entries may be stale;
-+    * each is checked as the scan checked it. */
-+   std::vector<std::vector<int> > level_chans(1);
+@@ -5321,4 +5278,2 @@ glsl_to_tgsi_visitor::copy_propagate(void)
  
-    foreach_in_list(glsl_to_tgsi_instruction, inst, &this->instructions) {
-       assert(inst->dst[0].file != PROGRAM_TEMPORARY
-@@ -5384,13 +5453,25 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
-          /* Promote the recorded level of all channels written inside the
-           * preceding if or else block to the level above the if/else block.
+-   ralloc_free(acp_level);
+-   ralloc_free(acp);
+ }
+@@ -5357,3 +5312,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+                                                      this->next_temp * 4);
+-   int *write_level = rzalloc_array(mem_ctx, int, this->next_temp * 4);
++   channel_lists written_at(this->next_temp * 4); /* the lists: IF levels */
+    int level = 0;
+@@ -5386,11 +5341,5 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
            */
 -         for (int r = 0; r < this->next_temp; r++) {
 -            for (int c = 0; c < 4; c++) {
 -               if (!writes[4 * r + c])
 -                  continue;
-+         if (level >= 1 && (size_t)level < level_chans.size()) {
-+            std::vector<int> &at = level_chans[level];
-+            for (size_t k = 0; k < at.size(); k++) {
-+               const int ch = at[k];
-+               if (writes[ch] && write_level[ch] == level) {
-+                  write_level[ch] = level-1;
-+                  level_chans[level-1].push_back(ch);
-+               }
-+            }
-+            at.clear();
-+         } else if (level < 1) {
-+            for (int r = 0; r < this->next_temp; r++) {
-+               for (int c = 0; c < 4; c++) {
-+                  if (!writes[4 * r + c])
-+                     continue;
- 
+-
 -               if (write_level[4 * r + c] == level)
 -                  write_level[4 * r + c] = level-1;
-+                  if (write_level[4 * r + c] == level)
-+                     write_level[4 * r + c] = level-1;
-+               }
-             }
-          }
+-            }
+-         }
++         assert(level > 0);
++         for (int c; (c = written_at.first(level)) != channel_lists::NONE; )
++            written_at.put(c, level - 1);
           if (inst->op == TGSI_OPCODE_ENDIF)
-@@ -5400,6 +5481,8 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
-       case TGSI_OPCODE_IF:
-       case TGSI_OPCODE_UIF:
-          ++level;
-+         if ((size_t)level >= level_chans.size())
-+            level_chans.resize(level + 1);
-          /* fallthrough to default case to mark the condition as read */
-       default:
-          /* Continuing the block, clear any channels from the write array that
-@@ -5488,6 +5571,8 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
-                   }
+@@ -5483,3 +5432,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
+                   if (writes[4 * inst->dst[i].index + c]) {
+-                     if (write_level[4 * inst->dst[i].index + c] < level)
++                     if (written_at.list_of(4 * inst->dst[i].index + c) < level)
+                         continue;
+@@ -5489,3 +5438,3 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
                    writes[4 * inst->dst[i].index + c] = inst;
-                   write_level[4 * inst->dst[i].index + c] = level;
-+                  if (level >= 0 && (size_t)level < level_chans.size())
-+                     level_chans[level].push_back(4 * inst->dst[i].index + c);
+-                  write_level[4 * inst->dst[i].index + c] = level;
++                  written_at.put(4 * inst->dst[i].index + c, level);
                 }
-             }
-          }
-@@ -7258,6 +7343,37 @@ get_mesa_program_tgsi(struct gl_context *ctx,
+@@ -5529,3 +5478,2 @@ glsl_to_tgsi_visitor::eliminate_dead_code(void)
  
-    v->renumber_registers();
+-   ralloc_free(write_level);
+    ralloc_free(writes);
+@@ -7155,2 +7103,35 @@ out:
  
-+   /* Ounce2NX change: TGSI register indices have 16 bits. Temporaries (plain and arrays) are declared up to 65535 and
-+      read unsigned (nv50_ir_from_tgsi.cpp); immediates are signed. Fail with a message instead of wrapping. */
-+   {
-+      unsigned long temps = v->next_temp;
-+      for (unsigned i = 0; i < v->next_array; i++)
-+         temps += v->array_sizes[i];
-+      /* uam skips merging temporaries by live range (skip_merge_registers above: the backend builds SSA values from
-+         the temporaries anyway), so every value keeps a temporary of its own. A shader with more than the indexes
-+         hold gets Mesa's merge, the passes a driver without the skip runs; every other shader is compiled as
-+         before. */
-+      if (temps + 64 > 65536) {
-+         v->split_arrays();
-+         v->copy_propagate();
-+         while (v->eliminate_dead_code());
++/* uam skips the merge of registers by live range: the code generator makes values
++ * of its own from the temporaries. But TGSI cannot number more than 65536 of them
++ * (nv50_ir_from_tgsi.cpp, registerIndex), nor more than 32767 immediates.
++ */
++static const unsigned long max_temporaries = 65536 - 64;
++static const unsigned max_immediates = INT16_MAX;
 +
-+         v->merge_registers();
-+         v->copy_propagate();
-+         while (v->eliminate_dead_code());
++static unsigned long
++count_temporaries(const glsl_to_tgsi_visitor *v)
++{
++   return std::accumulate(v->array_sizes, v->array_sizes + v->next_array,
++                          (unsigned long)v->next_temp);
++}
 +
-+         v->renumber_registers();
-+         temps = v->next_temp;
-+         for (unsigned i = 0; i < v->next_array; i++)
-+            temps += v->array_sizes[i];
-+      }
-+      if (temps + 64 > 65536 || v->num_immediates > 32767) {
-+         fprintf(stderr, "error: the shader needs %lu temporaries and %u immediates; TGSI indexes at most 65472 "
-+                 "and 32767\n", temps, v->num_immediates);
-+         exit(1);
-+      }
++static void
++clean_up_copies(glsl_to_tgsi_visitor *v)
++{
++   v->copy_propagate();
++   int removed;
++   do
++      removed = v->eliminate_dead_code();
++   while (removed);
++}
++
++static void
++merge_temporaries(glsl_to_tgsi_visitor *v)
++{
++   v->split_arrays();
++   clean_up_copies(v);
++   v->merge_registers();
++   clean_up_copies(v);
++}
++
+ /**
+@@ -7248,11 +7229,4 @@ get_mesa_program_tgsi(struct gl_context *ctx,
+ 
+-   if (!skip_merge_registers) {
+-      v->split_arrays();
+-      v->copy_propagate();
+-      while (v->eliminate_dead_code());
+-
+-      v->merge_registers();
+-      v->copy_propagate();
+-      while (v->eliminate_dead_code());
+-   }
++   if (!skip_merge_registers)
++      merge_temporaries(v);
+ 
+@@ -7260,2 +7234,13 @@ get_mesa_program_tgsi(struct gl_context *ctx,
+ 
++   if (skip_merge_registers && count_temporaries(v) > max_temporaries) {
++      merge_temporaries(v);
++      v->renumber_registers();
++   }
++   if (count_temporaries(v) > max_temporaries || v->num_immediates > max_immediates) {
++      fprintf(stderr, "error: the shader needs %lu temporaries and %u immediates; "
++              "TGSI indexes at most %lu and %u\n", count_temporaries(v),
++              v->num_immediates, max_temporaries, max_immediates);
++      exit(EXIT_FAILURE);
 +   }
 +
     /* Write the END instruction. */
-    v->emit_asm(NULL, TGSI_OPCODE_END);
- 
 diff --git a/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp b/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp
-index 210c25e..1cb7fdf 100644
+index 210c25e..47a7a5d 100644
 --- a/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp
 +++ b/mesa-imported/state_tracker/st_glsl_to_tgsi_temprename.cpp
-@@ -1130,11 +1130,14 @@ get_temp_registers_required_live_ranges(void *mem_ctx, exec_list *instructions,
-    int switch_id = 0;
-    bool is_at_end = false;
+@@ -1132,2 +1132,3 @@ get_temp_registers_required_live_ranges(void *mem_ctx, exec_list *instructions,
     int n_scopes = 1;
-+   bool has_sub = false;
++   bool has_subroutines = false;
  
-    /* Count scopes to allocate the needed space without the need for
-     * re-allocation
-     */
+@@ -1137,2 +1138,3 @@ get_temp_registers_required_live_ranges(void *mem_ctx, exec_list *instructions,
     foreach_in_list(glsl_to_tgsi_instruction, inst, instructions) {
-+      if (inst->op == TGSI_OPCODE_CAL || inst->op == TGSI_OPCODE_BGNSUB)
-+         has_sub = true;
++      has_subroutines |= inst->op == TGSI_OPCODE_CAL || inst->op == TGSI_OPCODE_BGNSUB;
        if (inst->op == TGSI_OPCODE_BGNLOOP ||
-           inst->op == TGSI_OPCODE_SWITCH ||
-           inst->op == TGSI_OPCODE_CASE ||
-@@ -1257,8 +1260,15 @@ get_temp_registers_required_live_ranges(void *mem_ctx, exec_list *instructions,
-          }
-          break;
-       }
--      case TGSI_OPCODE_CAL:
+@@ -1261,2 +1263,7 @@ get_temp_registers_required_live_ranges(void *mem_ctx, exec_list *instructions,
        case TGSI_OPCODE_RET:
-+         /* Ounce2NX change: in a program without subroutines (GLSL inlines
-+          * every function) RET only ends the thread early, so each real path
-+          * is a prefix of the order the ranges follow: it reads and writes
-+          * nothing and needs no bail-out. */
-+         if (!has_sub)
++         /* Without subroutines (GLSL functions are inlined) this ends the shader.
++          * It touches no register, and what was live before it stays so.
++          */
++         if (!has_subroutines)
 +            break;
-+         /* fallthrough */
-+      case TGSI_OPCODE_CAL:
           /* These opcodes are not supported and if a subroutine would
- 	  * be called in a shader, then the live_range tracking would have
-           * to follow that call to see which registers are used there.
+diff --git a/mesa-imported/state_tracker/st_ubo_offset.cpp b/mesa-imported/state_tracker/st_ubo_offset.cpp
+new file mode 100644
+index 0000000..583ecfd
+--- /dev/null
++++ b/mesa-imported/state_tracker/st_ubo_offset.cpp
+@@ -0,0 +1,39 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Copyright (C) 2026 PKP2NX contributors
++ */
++#include "st_ubo_offset.h"
++
++#include "glsl/ir.h"
++
++static bool
++is_multiple_of_16(ir_rvalue *value)
++{
++   if (ir_constant *number = value->as_constant())
++      return number->type->is_scalar() && number->value.u[0] % 16 == 0;
++
++   ir_expression *expr = value->as_expression();
++   if (!expr)
++      return false;
++   ir_rvalue **operand = expr->operands;
++   switch (expr->operation) {
++   case ir_unop_u2i:
++   case ir_unop_i2u:
++      return is_multiple_of_16(operand[0]);
++   case ir_binop_mul:
++      return is_multiple_of_16(operand[0]) || is_multiple_of_16(operand[1]);
++   case ir_binop_add:
++      return is_multiple_of_16(operand[0]) && is_multiple_of_16(operand[1]);
++   default:
++      return false;
++   }
++}
++
++bool
++st_ubo_offset_has_known_component(ir_rvalue *offset)
++{
++   /* The loads are lowered to "(+ expr constant)" where there is a constant. */
++   ir_expression *sum = offset->as_expression();
++   if (sum && sum->operation == ir_binop_add && sum->operands[1]->as_constant())
++      offset = sum->operands[0];
++   return is_multiple_of_16(offset);
++}
+diff --git a/mesa-imported/state_tracker/st_ubo_offset.h b/mesa-imported/state_tracker/st_ubo_offset.h
+new file mode 100644
+index 0000000..59ce3c0
+--- /dev/null
++++ b/mesa-imported/state_tracker/st_ubo_offset.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later
++ * Copyright (C) 2026 PKP2NX contributors
++ */
++#ifndef ST_UBO_OFFSET_H
++#define ST_UBO_OFFSET_H
++
++class ir_rvalue;
++
++/* Whether the component that a load from a uniform block reads is known now: the
++ * byte offset is a constant plus something that is certainly a multiple of 16. */
++bool st_ubo_offset_has_known_component(ir_rvalue *offset);
++
++#endif
 diff --git a/meson.build b/meson.build
-index 1486cbc..f33f7be 100644
+index 1486cbc..ac8dade 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -8,9 +8,7 @@ prog_python = import('python3').find_python()
- has_mako = run_command(
- 	prog_python, '-c',
+@@ -10,5 +10,3 @@ has_mako = run_command(
  	'''
 -from distutils.version import StrictVersion
  import mako
 -assert StrictVersion(mako.__version__) > StrictVersion("0.8.0")
  	''')
- if has_mako.returncode() != 0
- 	error('Python (3.x) mako module >= 0.8.0 required to build uam.')
-@@ -78,9 +76,15 @@ uam_incs = []
- subdir('source')
- subdir('mesa-imported')
+@@ -80,2 +78,6 @@ subdir('mesa-imported')
  
-+# Ounce2NX change: jemalloc where it is installed. The compiler's passes
-+# allocate a lot: a typical shader compiles about a quarter faster alone,
-+# 7% faster with six compiles at once. The output does not depend on it.
-+jemalloc_dep = dependency('jemalloc', required: false)
++# A compile is mostly small allocations, which jemalloc does faster. It changes
++# nothing in the output.
++jemalloc = dependency('jemalloc', required: false)
 +
  uam = executable(
- 	'uam',
- 	uam_files,
+@@ -84,2 +86,3 @@ uam = executable(
  	include_directories: uam_incs,
-+	dependencies: jemalloc_dep,
++	dependencies: jemalloc,
  	install: true,
- )
 diff --git a/source/compiler_iface.cpp b/source/compiler_iface.cpp
-index 7ce5809..19e5567 100644
+index 7ce5809..f2bcba5 100644
 --- a/source/compiler_iface.cpp
 +++ b/source/compiler_iface.cpp
-@@ -202,7 +202,7 @@ nvc0_program_assign_varying_slots(struct nv50_ir_prog_info *info)
- 
- DekoCompiler::DekoCompiler(pipeline_stage stage, int optLevel) :
- 	m_stage{stage}, m_glsl{}, m_tgsi{}, m_tgsiNumTokens{}, m_info{}, m_code{}, m_codeSize{},
--	m_nvsh{}, m_dkph{}
-+	m_nvsh{}, m_dkph{}, m_fastGs{}, m_hasOmap{}, m_omap{}
+@@ -293,2 +293,9 @@ bool DekoCompiler::CompileGlsl(const char* glsl)
  {
- 	m_nvsh.version = 3;
- 	m_nvsh.sass_version = 3;
-@@ -289,8 +289,87 @@ DekoCompiler::~DekoCompiler()
- 	glsl_frontend_exit();
- }
- 
-+// Ounce2NX change: whether a line of the source is "#pragma <name>" (spaces
-+// allowed around '#' and after the name). Mesa ignores pragmas it does not
-+// know, so the line only tells uam something.
-+static bool line_is_pragma(const char* q, const char* name)
-+{
-+	size_t n = strlen(name);
-+	while (*q == ' ' || *q == '\t') q ++;
-+	if (*q ++ != '#') return false;
-+	while (*q == ' ' || *q == '\t') q ++;
-+	if (strncmp(q, "pragma", 6) != 0 || (q[6] != ' ' && q[6] != '\t')) return false;
-+	q += 6;
-+	while (*q == ' ' || *q == '\t') q ++;
-+	if (strncmp(q, name, n) != 0) return false;
-+	q += n;
-+	while (*q == ' ' || *q == '\t' || *q == '\r') q ++;
-+	return *q == '\n' || *q == '\0';
-+}
-+
-+static bool has_pragma(const char* src, const char* name)
-+{
-+	for (const char* p = src; p; )
++	m_pragmas = ShaderPragmas::Find(glsl);
++	if (m_stage == pipeline_stage_geometry && m_pragmas.gsPassthrough && strstr(glsl, "EmitVertex"))
 +	{
-+		if (line_is_pragma(p, name)) return true;
-+		p = strchr(p, '\n');
-+		if (p) p ++;
-+	}
-+	return false;
-+}
-+
-+// Ounce2NX change: the value of a line "#pragma <name> <hex>" (0x optional),
-+// if the source has one.
-+static bool pragma_hex(const char* src, const char* name, uint32_t* value)
-+{
-+	size_t n = strlen(name);
-+	for (const char* p = src; p; )
-+	{
-+		const char* q = p;
-+		while (*q == ' ' || *q == '\t') q ++;
-+		if (*q ++ == '#')
-+		{
-+			while (*q == ' ' || *q == '\t') q ++;
-+			if (strncmp(q, "pragma", 6) == 0 && (q[6] == ' ' || q[6] == '\t'))
-+			{
-+				q += 6;
-+				while (*q == ' ' || *q == '\t') q ++;
-+				if (strncmp(q, name, n) == 0 && (q[n] == ' ' || q[n] == '\t'))
-+				{
-+					char* end;
-+					unsigned long v = strtoul(q + n, &end, 16);
-+					while (*end == ' ' || *end == '\t' || *end == '\r') end ++;
-+					if (end != q + n && (*end == '\n' || *end == '\0'))
-+					{
-+						*value = (uint32_t)v;
-+						return true;
-+					}
-+				}
-+			}
-+		}
-+		p = strchr(p, '\n');
-+		if (p) p ++;
-+	}
-+	return false;
-+}
-+
- bool DekoCompiler::CompileGlsl(const char* glsl)
- {
-+	m_omap = 0;
-+	m_hasOmap = m_stage == pipeline_stage_fragment && pragma_hex(glsl, "o2n_omap", &m_omap);
-+
-+	// Ounce2NX change: a pass-through ("fast") geometry shader, as the
-+	// offline translator writes one for a Switch 2 shader of that kind
-+	// (GenerateHeaders). It must not emit vertices: the GPU forwards each
-+	// input primitive with its vertices' attributes, and the shader only
-+	// writes per-primitive values (the viewport mask, which can drop it).
-+	m_fastGs = m_stage == pipeline_stage_geometry && has_pragma(glsl, "o2n_gs_passthrough");
-+	if (m_fastGs && strstr(glsl, "EmitVertex"))
-+	{
-+		fprintf(stderr, "error: a pass-through geometry shader (#pragma o2n_gs_passthrough) emits vertices\n");
++		fputs("error: a pass-through geometry shader (#pragma o2n_gs_passthrough) emits vertices\n", stderr);
 +		return false;
 +	}
 +
  	m_glsl = glsl_program_create(glsl, m_stage);
- 	if (!m_glsl) return false;
- 
-@@ -432,9 +511,24 @@ void DekoCompiler::GenerateHeaders()
- 
- 			// Generate output map (Omap)
+@@ -434,5 +441,8 @@ void DekoCompiler::GenerateHeaders()
  			//-----------------------------------------------------------------
-+			// Ounce2NX change: "#pragma o2n_omap <hex>" (the offline
-+			// translator's, from the Switch 2 shader's header) lists the
-+			// components of each colour target the shader writes; the GPU
-+			// leaves the others of the target as they are (a G-buffer pass
-+			// that writes only some channels of a target). TGSI cannot tell:
-+			// glsl_to_tgsi copies each output from a temporary with all four
-+			// components, so without the map the GPU wrote whatever the
-+			// unwritten registers held. Registers stay four per target
-+			// (nvc0_fp_assign_output_slots), so a target the map leaves out
-+			// keeps all four: dropping it would move the registers of the
-+			// targets after it.
++			// Components that are not in the map stay as they are in the target.
++			// TGSI does not say which ones the shader writes: Mesa always copies
++			// whole vectors to the outputs, whatever is in the rest of them.
  			for (unsigned i = 0; i < m_info.numOutputs; i ++)
  				if (m_info.out[i].sn == TGSI_SEMANTIC_COLOR)
 -					m_nvsh.SetPsOmapTarget(m_info.out[i].si, 0xf);
-+				{
-+					unsigned si = m_info.out[i].si;
-+					unsigned mask = m_hasOmap && si < 8 ? (m_omap >> (4*si)) & 0xf : 0;
-+					m_nvsh.SetPsOmapTarget(si, mask ? mask : 0xf);
-+				}
++					m_nvsh.SetPsOmapTarget(m_info.out[i].si, m_pragmas.TargetMask(m_info.out[i].si));
  
- 			// There are no "regular" attachments, but the shader still needs to be
- 			// executed. It seems like it wants to think that it has some color
-@@ -557,6 +651,21 @@ void DekoCompiler::GenerateHeaders()
- 							break;
- 					}
+@@ -559,2 +569,3 @@ void DekoCompiler::GenerateHeaders()
  
-+					// Ounce2NX change: a pass-through ("fast") geometry shader
-+					// (CompileGlsl): header bit 24, one thread and one output
-+					// vertex per primitive, a triangle strip and no stream
-+					// mask, as in the header of a Switch 2 pass-through shader
-+					// (one title's triangle culling shader). Its attribute
-+					// skip mask is set below.
-+					if (m_fastGs)
-+					{
-+						m_nvsh.is_fast_gs         = 1;
-+						m_nvsh.thr_per_input_prim = 1;
-+						m_nvsh.max_out_vtx_cnt    = 1;
-+						m_nvsh.output_topology    = NvOutputTopology_TriangleStrip;
-+						m_nvsh.stream_out_mask    = 0;
-+					}
-+
++					m_pragmas.ApplyToGeometry(m_nvsh, m_dkph);
  					m_dkph.geom.flag_47c = m_info.io.layer_viewport_relative;
- 					break;
- 				}
-@@ -618,6 +727,24 @@ void DekoCompiler::GenerateHeaders()
- 					}
- 				}
- 			}
-+
-+			// Ounce2NX change: a pass-through geometry shader's attribute
-+			// skip mask, one bit per attribute word (address / 4) of
-+			// 0x000..0x3ff. deko3d sends it with the program (3D method
-+			// 0x490, register 0x1240: NVIDIA's
-+			// SET_POST_VTG_SHADER_ATTRIBUTE_SKIP_MASK), as the Switch 1 NVN
-+			// driver sends the table of a program's control section. All 0:
-+			// the GPU forwards every word of the stage before. That is the
-+			// table in the control section of every Switch 2 pass-through
-+			// shader seen, also of those that write the viewport mask or
-+			// the layer. A bit is not set for a word the shader writes
-+			// itself: with the viewport mask's bit set, a Switch 1 ignored
-+			// the mask the shader wrote (the runtime's boot GPU bench).
-+			if (m_fastGs)
-+			{
-+				m_dkph.geom.has_table_490 = true;
-+				memset(m_dkph.geom.table_490, 0, sizeof(m_dkph.geom.table_490));
-+			}
- 		}
- 	}
- }
 diff --git a/source/compiler_iface.h b/source/compiler_iface.h
-index 63e1042..aa1abeb 100644
+index 63e1042..8067046 100644
 --- a/source/compiler_iface.h
 +++ b/source/compiler_iface.h
-@@ -30,6 +30,15 @@ class DekoCompiler
- 	NvShaderHeader m_nvsh;
- 	DkshProgramHeader m_dkph;
+@@ -12,2 +12,3 @@
+ #include "glsl_frontend.h"
++#include "shader_pragmas.h"
  
-+	// Ounce2NX change: a geometry shader whose GLSL has the line
-+	// "#pragma o2n_gs_passthrough" is a pass-through ("fast") one.
-+	bool m_fastGs;
-+	// Ounce2NX change: a pixel shader whose GLSL has the line
-+	// "#pragma o2n_omap <hex>": the colour components it writes, 4 bits per
-+	// target (the Switch 2 header's output map).
-+	bool m_hasOmap;
-+	uint32_t m_omap;
-+
- 	void RetrieveAndPadCode();
- 	void GenerateHeaders();
+@@ -31,2 +32,3 @@ class DekoCompiler
+ 	DkshProgramHeader m_dkph;
++	ShaderPragmas m_pragmas;
  
 diff --git a/source/glsl_frontend.cpp b/source/glsl_frontend.cpp
-index 5e940ca..ecd260c 100644
+index 5e940ca..6558de1 100644
 --- a/source/glsl_frontend.cpp
 +++ b/source/glsl_frontend.cpp
-@@ -263,7 +263,13 @@ initialize_context(struct gl_context *ctx, gl_api api)
- 		pc->LowInt.RangeMax = 30;
- 		pc->LowInt.Precision = 0;
+@@ -265,3 +265,6 @@ initialize_context(struct gl_context *ctx, gl_api api)
  		pc->MediumInt = pc->HighInt = pc->LowInt;
 -		options->MaxIfDepth = 16;
-+		// Ounce2NX: Mesa turns every if nested deeper than MaxIfDepth into
-+		// selects: both sides run, texture reads included, and all their
-+		// values stay live (one 64-thread compute shader spilled 13.7 KiB
-+		// per thread). The GPU nests deeper through its call-return stack,
-+		// which compute shaders get (crs_sz in compiler_iface.cpp) and
-+		// graphics stages do not: those keep nouveau's 16.
++		// Mesa makes selects of the IFs below this depth: then both sides run, and
++		// all their values are live at once. The hardware can nest deeper with a
++		// call-return stack, which only compute shaders get (compiler_iface.cpp).
 +		options->MaxIfDepth = sh == PIPE_SHADER_COMPUTE ? UINT_MAX : 16;
  		options->EmitNoIndirectOutput = sh == PIPE_SHADER_FRAGMENT ? GL_TRUE : GL_FALSE;
- 		options->MaxUnrollIterations = 16384;
- 		options->LowerCombinedClipCullDistance = GL_TRUE;
-@@ -511,6 +517,20 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
- 				has_uniforms_in_driver_cbuf = true;
- 			}
- 		}
-+		// Ounce2NX change: a state variable is a value a GL driver fills at
-+		// draw time. uam has no draw time, so it would stay 0 in the shader's
-+		// constant data (dFdy multiplied by such a 0 until it was removed in
-+		// st_glsl_to_tgsi.cpp): refuse it instead of compiling a wrong shader.
-+		for (unsigned i = 0; i < pl->NumParameters; i ++)
+@@ -350,2 +353,20 @@ bool tgsi_translate_compute(struct gl_context *ctx, struct gl_program *prog);
+ 
++// State variables are filled by a GL driver at draw time. Nothing fills them here,
++// so a shader that reads one would silently get 0. Returns whether there are any.
++static bool report_state_variables(const gl_program_parameter_list *list)
++{
++	bool found = false;
++	for (unsigned i = 0; i < list->NumParameters; i ++)
++	{
++		const gl_program_parameter& p = list->Parameters[i];
++		if (p.Type == PROGRAM_STATE_VAR)
 +		{
-+			if (pl->Parameters[i].Type != PROGRAM_STATE_VAR)
-+				continue;
 +			fprintf(stderr, "error: state variable '%s' (Mesa state %d %d) in driver constbuf (c[0x1][0x%03x]) not supported\n",
-+				pl->Parameters[i].Name ? pl->Parameters[i].Name : "",
-+				pl->Parameters[i].StateIndexes[0], pl->Parameters[i].StateIndexes[1],
-+				4*pl->ParameterValueOffset[i]);
-+			has_uniforms_in_driver_cbuf = true;
++				p.Name ? p.Name : "", p.StateIndexes[0], p.StateIndexes[1], 4*list->ParameterValueOffset[i]);
++			found = true;
 +		}
++	}
++	return found;
++}
++
+ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+@@ -513,2 +534,3 @@ glsl_program glsl_program_create(const char* source, pipeline_stage stage)
+ 		}
++		has_uniforms_in_driver_cbuf |= report_state_variables(pl);
  		if (has_uniforms_in_driver_cbuf)
- 			goto _fail;
- 	}
 diff --git a/source/main.cpp b/source/main.cpp
-index 146e065..480f508 100644
+index 146e065..2146b66 100644
 --- a/source/main.cpp
 +++ b/source/main.cpp
-@@ -1,6 +1,22 @@
- #include "compiler_iface.h"
- #include <getopt.h>
+@@ -3,2 +3,10 @@
  
-+// Ounce2NX change: --o2n-id prints the source this binary was built from:
-+// scripts/build-shader-tools.sh writes source/o2n_id.h with uam's commit and
-+// the hash of tools/shaders/uam/o2n-uam.patch (its stamp). Shader pack builds
-+// keep each compiled shader with it (tools/shaders/o2n_shbuild.py), so a new
-+// uam compiles again only the shaders its changes reach
-+// (tools/shaders/uam/changes.json). A build without the header prints
-+// nothing and exits with 1.
-+#if defined(__has_include)
++// The version of the sources, for --o2n-id. scripts/build-shader-tools.sh writes the
++// header with it; tools/shaders/uam/changes.json says what each version changed.
 +#if __has_include("o2n_id.h")
 +#include "o2n_id.h"
-+#endif
-+#endif
-+#ifndef O2N_UAM_ID
-+#define O2N_UAM_ID ""
++#else
++#define O2N_UAM_ID "" // built without the script
 +#endif
 +
  static int usage(const char* prog)
- {
- 	fprintf(stderr,
-@@ -12,6 +28,7 @@ static int usage(const char* prog)
- 		"  -s, --stage=<name> Specifies the pipeline stage of the shader\n"
- 		"                     (vert, tess_ctrl, tess_eval, geom, frag, comp)\n"
+@@ -14,2 +22,3 @@ static int usage(const char* prog)
  		"  -v, --version      Displays version information\n"
 +		"  --o2n-id           Displays the source identity (Ounce2NX)\n"
  		, prog);
- 	return EXIT_FAILURE;
- }
-@@ -28,6 +45,7 @@ int main(int argc, char* argv[])
- 		{ "stage",   required_argument, NULL, 's' },
- 		{ "help",    no_argument,       NULL, '?' },
+@@ -30,2 +39,3 @@ int main(int argc, char* argv[])
  		{ "version", no_argument,       NULL, 'v' },
 +		{ "o2n-id",  no_argument,       NULL, 'I' },
  		{ NULL, 0, NULL, 0 }
- 	};
- 
-@@ -42,6 +60,11 @@ int main(int argc, char* argv[])
- 			case 's': stageName = optarg; break;
- 			case '?': usage(argv[0]); return EXIT_SUCCESS;
+@@ -44,2 +54,7 @@ int main(int argc, char* argv[])
  			case 'v': printf("%s - Built on %s %s\n", PACKAGE_STRING, __DATE__, __TIME__); return EXIT_SUCCESS;
 +			case 'I':
-+				if (!O2N_UAM_ID[0])
-+					return EXIT_FAILURE;
-+				printf("%s\n", O2N_UAM_ID);
-+				return EXIT_SUCCESS;
++			{
++				const char* id = O2N_UAM_ID;
++				return *id && puts(id) >= 0 ? EXIT_SUCCESS : EXIT_FAILURE;
++			}
  			default:  return usage(argv[0]);
- 		}
- 	}
+diff --git a/source/meson.build b/source/meson.build
+index ea60677..2e5aa09 100644
+--- a/source/meson.build
++++ b/source/meson.build
+@@ -6,2 +6,3 @@ uam_files += files(
+ 	'mini-os.c',
++	'shader_pragmas.cpp',
+ 	'tgsi_support.cpp',
+diff --git a/source/shader_pragmas.cpp b/source/shader_pragmas.cpp
+new file mode 100644
+index 0000000..4f83299
+--- /dev/null
++++ b/source/shader_pragmas.cpp
+@@ -0,0 +1,74 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++#include "shader_pragmas.h"
++
++#include <stdlib.h>
++
++#include <sstream>
++#include <string>
++#include <vector>
++
++// The words behind "#pragma" in a line; none if the line is something else.
++static std::vector<std::string> PragmaWords(const std::string& line)
++{
++	const size_t start = line.find_first_not_of(" \t");
++	if (start == std::string::npos || line[start] != '#')
++		return {};
++
++	std::istringstream rest(line.substr(start + 1));
++	std::vector<std::string> words;
++	std::string word;
++	if (rest >> word && word == "pragma")
++		while (rest >> word)
++			words.push_back(word);
++	return words;
++}
++
++ShaderPragmas ShaderPragmas::Find(const char* glsl)
++{
++	ShaderPragmas found;
++	std::istringstream source{std::string(glsl)};
++	for (std::string line; std::getline(source, line); )
++	{
++		const std::vector<std::string> words = PragmaWords(line);
++		if (words.size() == 1 && words[0] == "o2n_gs_passthrough")
++			found.gsPassthrough = true;
++		else if (words.size() == 2 && words[0] == "o2n_omap" && !found.hasOutputMap)
++		{
++			char* end;
++			found.outputMap = uint32_t(strtoul(words[1].c_str(), &end, 16));
++			found.hasOutputMap = *end == '\0';
++		}
++	}
++	return found;
++}
++
++unsigned ShaderPragmas::TargetMask(unsigned target) const
++{
++	const unsigned all = 0xf;
++	if (!hasOutputMap || target >= 8)
++		return all;
++	const unsigned mask = (outputMap >> (4 * target)) & all;
++	return mask ? mask : all;
++}
++
++void ShaderPragmas::ApplyToGeometry(NvShaderHeader& sph, DkshProgramHeader& program) const
++{
++	if (!gsPassthrough)
++		return;
++
++	// The values such a shader has in its original header.
++	sph.is_fast_gs = true;
++	sph.output_topology = NvOutputTopology_TriangleStrip;
++	sph.stream_out_mask = 0;
++	sph.thr_per_input_prim = sph.max_out_vtx_cnt = 1;
++
++	// A bit for each attribute word of the stage before that is not handed on;
++	// deko3d sends the table as method 0x490. All are 0 in every original shader
++	// seen. With the bit of the viewport mask set, the console ignored the mask the
++	// shader itself had written.
++	auto& geometry = program.geom;
++	geometry.has_table_490 = true;
++	for (uint32_t& skipped : geometry.table_490)
++		skipped = 0;
++}
+diff --git a/source/shader_pragmas.h b/source/shader_pragmas.h
+new file mode 100644
+index 0000000..f65e967
+--- /dev/null
++++ b/source/shader_pragmas.h
+@@ -0,0 +1,34 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++#pragma once
++
++#include <stdint.h>
++
++#include "nv_shader_header.h"
++#include "dksh.h"
++
++// What the translator (tools/shaders/xlate) knows from the header of the original
++// shader and GLSL has no words for. Each is a line of its own in the source; Mesa
++// skips pragmas it does not know.
++struct ShaderPragmas
++{
++	// "#pragma o2n_gs_passthrough": a geometry shader that emits nothing. The GPU
++	// hands each primitive on as it is, and the shader only writes values for the
++	// whole primitive.
++	bool gsPassthrough = false;
++
++	// "#pragma o2n_omap <hex>": the components a pixel shader writes, 4 bits for
++	// each colour target.
++	bool hasOutputMap = false;
++	uint32_t outputMap = 0;
++
++	static ShaderPragmas Find(const char* glsl);
++
++	// The components of a colour target the shader writes. All four if the map
++	// leaves the target out: each target before it takes four registers, so it has
++	// to stay in the header.
++	unsigned TargetMask(unsigned target) const;
++
++	// Makes the headers of a geometry shader those of a pass-through one, if it is one.
++	void ApplyToGeometry(NvShaderHeader& sph, DkshProgramHeader& program) const;
++};
