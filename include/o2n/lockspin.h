@@ -6,9 +6,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Waiting a moment for a mutex of the game before asking the kernel to sleep. */
 #define O2N_LOCK_WAIT_BIT 0x40000000u
-#define O2N_LOCK_SPIN_NS  20000u
+#define O2N_LOCK_SPIN_NS  20000u     /* longest spin */
 
+/* spin while *word is want; true: it changed. spent: time taken, seen: the last value. */
 static inline bool o2n_lock_spin(const volatile uint32_t *word, uint32_t want, uint64_t limit,
                                  uint64_t (*clock)(void), uint64_t *spent, uint32_t *seen)
 {

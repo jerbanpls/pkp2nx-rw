@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* State the game set on a command buffer that has not been recorded yet. Several calls in a row are collected here and sent as one. */
 #pragma once
 
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
+/* bits of O2nHeld.held: what is waiting */
 #define O2N_HELD_VBUF 1u
 #define O2N_HELD_VATTRIB 2u
 #define O2N_HELD_BLEND 4u
@@ -15,18 +17,19 @@
 #define O2N_HELD_DEPTH_BIAS 32u
 #define O2N_HELD_SCISSOR 64u
 
+/* how many of each there are */
 #define O2N_HELD_VBUFS 16u
 #define O2N_HELD_ATTRIBS 32u
 #define O2N_HELD_TARGETS 8u
 #define O2N_HELD_SCISSORS 16u
 
 typedef struct {
-    uint32_t held;
-    uint16_t vbuf;
-    uint16_t scissor;
-    uint8_t blend;
-    uint8_t stencil;
-    uint8_t nattrib;
+    uint32_t held;                   /* O2N_HELD_* bits */
+    uint16_t vbuf;                   /* buffers set */
+    uint16_t scissor;                /* scissors set */
+    uint8_t blend;                   /* targets set */
+    uint8_t stencil;                 /* faces set */
+    uint8_t nattrib;                 /* attributes */
     uint64_t vbuf_addr[O2N_HELD_VBUFS];
     uint32_t vbuf_size[O2N_HELD_VBUFS];
     uint32_t blend_word[O2N_HELD_TARGETS];
@@ -36,6 +39,7 @@ typedef struct {
     uint32_t scissor_rect[O2N_HELD_SCISSORS][4];
 } O2nHeld;
 
+/* all of it has been recorded */
 static inline void o2n_held_sent(O2nHeld *h) {
     h->held = 0;
     h->vbuf = 0;
@@ -44,6 +48,7 @@ static inline void o2n_held_sent(O2nHeld *h) {
     h->stencil = 0;
 }
 
+/* one function per kind of state */
 static inline void o2n_held_vbuf(O2nHeld *h, uint32_t slot, uint64_t addr, uint32_t size) {
     if (slot >= O2N_HELD_VBUFS)
         return;

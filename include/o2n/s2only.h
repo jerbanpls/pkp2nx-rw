@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* SDK functions that only a Switch 2 game imports: their names, and our own
+   versions of them for the older console. */
+
 #pragma once
 
 #include <stdbool.h>
@@ -49,65 +52,96 @@ typedef struct {
     const uint32_t *user_time_code;
 } O2nS2Events;
 
+/* ---- multiplayer and controllers (stpl) ---- */
+
 uint64_t o2n_s2_stpl_memory_size(int type, int mode, int n);
 uint32_t o2n_s2_stpl_initialize(int type, int mode, void *work, size_t size);
 void o2n_s2_stpl_finalize(void);
+/* screens and windows of players */
 void o2n_s2_stpl_create_displays(int n);
 void *o2n_s2_stpl_native_window(int guest);
 void o2n_s2_stpl_connection_state(uint32_t *state);
+/* what controllers are accepted */
 void o2n_s2_stpl_set_styles(uint32_t styles);
 void o2n_s2_stpl_set_hold(uint32_t hold);
 void o2n_s2_stpl_set_features(uint32_t features);
+/* a matchmaking session */
 uint32_t o2n_s2_stpl_open_matchmake(void *session, const void *config);
 void o2n_s2_stpl_close_session(void);
+/* the controller of a player */
 uint32_t o2n_s2_stpl_pad_styles(const void *id);
 int o2n_s2_stpl_pad_states(void *out, int n, const void *id);
 uint32_t o2n_s2_stpl_guest_hold(void);
 
+/* ---- controller motor service (jcms) ---- */
+
 void o2n_s2_jcms_initialize(void *work, size_t size);
 void o2n_s2_jcms_finalize(void);
 uint32_t o2n_s2_jcms_handle(const uint32_t *id, const uint32_t *type);
+/* by handle */
 void o2n_s2_jcms_start(const uint32_t *handle);
 void o2n_s2_jcms_state(void *out, const uint32_t *handle);
+/* several at once */
 int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle);
 void o2n_s2_jcms_stop(const uint32_t *handle);
 
+/* ---- the controllers used as mice (nmouse) ---- */
+
 void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h);
 void o2n_s2_nmouse_finalize(void);
+/* which devices count */
 void o2n_s2_nmouse_sources(uint32_t types);
 bool o2n_s2_nmouse_merged(uint64_t *out);
 int o2n_s2_nmouse_handles(void *out, int n, uint32_t id);
+/* of one handle */
 bool o2n_s2_nmouse_types(uint32_t *out, uint64_t handle);
 bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle);
 void o2n_s2_nmouse_config(const void *config);
+
+/* ---- network status (nifm) ---- */
 
 void o2n_s2_nifm_set_sdk(const O2nS2Nifm *sdk);
 bool o2n_s2_nifm_is_cmd5(const uint32_t *thunk);
 uint32_t o2n_s2_nifm_current_profile(void *out);
 
+/* ---- clock ---- */
+
+/* shift and speed of the time the game is told */
 int64_t o2n_s2_clock_offset(void);
 void o2n_s2_set_clock_offset(int64_t seconds);
+/* in percent */
 bool o2n_s2_set_clock_rate(uint32_t percent);
 uint32_t o2n_s2_clock_rate(void);
 bool o2n_s2_clock_live(void);
+/* ---- online events ---- */
+
+/* sdk: the real functions; online and clock_date: the settings */
 void o2n_s2_events_set(const O2nS2Events *sdk, bool online, uint32_t clock_date);
 bool o2n_s2_nifm_available(void);
 void o2n_s2_nifm_set_ip(uint32_t ip);
 uint32_t o2n_s2_nifm_address(uint32_t *out);
+/* results of the game's time and delivery tasks */
 uint32_t o2n_s2_ntc_result(void *task);
 uint32_t o2n_s2_bcat_result(const void *progress);
+/* the delivery cache served from the gift folder */
 uint32_t o2n_s2_gift_mount(void);
 void o2n_s2_gift_unmount(void);
+/* a directory object */
 void o2n_s2_gift_dir_new(void *self);
 void o2n_s2_gift_dir_end(void *self);
+/* list it */
 uint32_t o2n_s2_gift_dir_open(void *self, const char *name);
 uint32_t o2n_s2_gift_dir_read(void *self, int32_t *out, void *entries, int32_t max);
+/* a file object */
 void o2n_s2_gift_file_new(void *self);
 void o2n_s2_gift_file_end(void *self);
+/* by names or by path */
 uint32_t o2n_s2_gift_file_open(void *self, const char *dir, const char *file);
 uint32_t o2n_s2_gift_file_open_path(void *self, const char *path);
+/* its contents */
 uint32_t o2n_s2_gift_file_read(void *self, uint64_t *out, int64_t offset, void *buf, uint64_t size);
 int64_t o2n_s2_gift_file_size(void *self);
+/* the user and network clocks, in seconds */
 uint32_t o2n_s2_user_time(int64_t *out);
 int64_t o2n_s2_console_now(void);
 uint32_t o2n_s2_net_time(int64_t *out);
