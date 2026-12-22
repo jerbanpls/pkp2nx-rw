@@ -612,10 +612,11 @@ static bool kick_busy(Result rc, u32 status)
             R_DESCRIPTION(rc) == LibnxNvidiaError_Timeout);
 }
 
-static Result kick_ask(u32 fd, uint32_t request, KickArg *a, const nvioctl_gpfifo_entry *entries)
+/* n: the caller's count, as the driver writes *a too. */
+static Result kick_ask(u32 fd, uint32_t request, KickArg *a, const nvioctl_gpfifo_entry *entries,
+                       u32 n)
 {
-    return nvIoctl2(fd, _NV_IOWR(0x48, request, *a), a, entries,
-                    a->num_entries * sizeof(*entries));
+    return nvIoctl2(fd, _NV_IOWR(0x48, request, *a), a, entries, n * sizeof(*entries));
 }
 
 /* The driver answered "not now" (rc, in *a) to the request `first`: asks
@@ -635,13 +636,13 @@ static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
         } else {
             *a = *first;
         }
-        rc = kick_ask(fd, g_kick_again, a, entries);
+        rc = kick_ask(fd, g_kick_again, a, entries, first->num_entries);
         if (++asked == 1 && g_kick_again == KICK_RETRY && R_FAILED(rc) &&
             a->flags == first->flags && !kick_busy(rc, a->flags)) {
             /* An untouched argument: the driver does not know that request. */
             g_kick_again = KICK_SUBMIT;
             *a = *first;
-            rc = kick_ask(fd, KICK_SUBMIT, a, entries);
+            rc = kick_ask(fd, KICK_SUBMIT, a, entries, first->num_entries);
         }
         ticks = armGetSystemTick() - start;
     } while (kick_busy(rc, a->flags) && armTicksToNs(ticks) < KICK_WAIT_NS);
@@ -670,7 +671,7 @@ Result __wrap_nvioctlChannel_KickoffPb(u32 fd, nvioctl_gpfifo_entry *entries, u3
 {
     const KickArg first = {(u64)(uintptr_t)entries, num_entries, flags, *fence_inout};
     KickArg a = first;
-    Result rc = kick_ask(fd, KICK_SUBMIT, &a, entries);
+    Result rc = kick_ask(fd, KICK_SUBMIT, &a, entries, num_entries);
     if (kick_busy(rc, a.flags)) {
         rc = kick_retry(fd, &a, &first, entries, rc);
     }
@@ -3682,8 +3683,6 @@ void o2n_nvn_gb_forget(uint64_t addr, uint64_t size)
     (void)o2n_gb_forget(&g_o2n_gb, addr, size);
     o2n_gb_keep_forget(&g_o2n_gb_keep, &g_o2n_gb, addr, size);
 }
-
-/* For log lines. */
 
 /* The lines about finalized pools in gb_status. */
 static void gb_status_finalized(void)
