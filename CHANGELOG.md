@@ -29,6 +29,14 @@ included.
   pause menu. Inventory sort's text says what it does.
 - **Save editor:** saving a changed backup failed on the console ("Could not
   name the new backup").
+- **Settings app:** going up a long list (the save editor's most of all) moves
+  one row per press again, and the chosen row stays on the screen.
+- **The game's Settings on 3.0.0:** the tab with the volumes is called Sound
+  again and has its speaker; it said Screen, and our Mods tab had the speaker.
+- **Time travel:** the title's "(-) Settings" no longer stays on the screen in
+  the world.
+- **Desktop app:** a dump with an update merged into the base game shows its
+  version instead of "The base game".
 - **Desktop app: 3.0.0 as a separate update was refused.** A `.nup` or dump
   folder with the base game and the 3.0.0 update beside it (with or without
   DLC) said "the profile is made for version 3.0.0 (the base game)". The app

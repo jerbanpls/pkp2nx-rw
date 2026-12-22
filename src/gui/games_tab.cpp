@@ -1490,6 +1490,13 @@ class DumpStep : public EngineStep
     {
         const std::string name = splitPath(dirName(exefs)).second;
         if (name == "base") {
+            // Its number, if the choices have it: an update can be merged into it.
+            const json::Value& found = g.all["dump_choices"];
+            for (size_t i = 0; i < found.size(); i++) {
+                if (found[i]["exefs"].str() == exefs) {
+                    return versionLabel(g.game, (long long)found[i]["version"].num());
+                }
+            }
             return "The base game";
         }
         const bool number = !name.empty() && name.size() <= 18 &&
