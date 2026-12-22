@@ -82,10 +82,10 @@ def list_folder(root):
     for entry in found:
         length = len(entry.path.encode("utf-8"))
         if length >= PATH_LIMIT:
-            raise Error("%s: the path has %d bytes, the most is %d" % (
+            raise Error("%s: the path is %d bytes, a RomFS path at most %d" % (
                 entry.path, length, PATH_LIMIT - 1))
     if len(found) > MOST_ENTRIES:
-        raise Error("%d files and folders are more than a packed RomFS can hold (%d)" % (
+        raise Error("%d files and folders, a packed RomFS holds at most %d" % (
             len(found), MOST_ENTRIES))
     return found
 
@@ -103,7 +103,7 @@ def make_plan(entries):
     whole, rest = divmod(total, PART_BYTES)
     parts = [PART_BYTES] * whole + ([rest] if rest else [])
     if len(parts) > MOST_PARTS:
-        raise Error("the data needs %d parts, the console reads %d" % (len(parts), MOST_PARTS))
+        raise Error("%d parts of data, the runtime reads at most %d" % (len(parts), MOST_PARTS))
     return Plan(entries, offsets, total, parts)
 
 
@@ -150,7 +150,7 @@ def data_pieces(root, plan):
             while left:
                 piece = f.read(min(left, COPY_BYTES))
                 if not piece:
-                    raise Error("%s became shorter while it was packed" % path)
+                    raise Error("%s changed while it was packed" % path)
                 left -= len(piece)
                 yield piece
         at = offset + entry.size
@@ -231,24 +231,24 @@ def read_index(path):
     _magic, count, nparts, total = HEAD.unpack_from(data)
     at = HEAD.size + 8 * nparts
     need(1 <= nparts <= MOST_PARTS and count <= MOST_ENTRIES and at <= len(data),
-         "its counts are wrong")
+         "bad counts")
     parts = list(struct.unpack_from("<%dQ" % nparts, data, HEAD.size))
     need(all(0 < size < 2**32 for size in parts) and sum(parts) == total,
-         "its part sizes are wrong")
+         "the part sizes do not add up")
 
     entries = []
     for number in range(count):
         at = up(at, 8)
-        need(at + PLACE.size <= len(data), "it ends inside entry %d" % number)
+        need(at + PLACE.size <= len(data), "entry %d is cut short" % number)
         offset, size, flags, length = PLACE.unpack_from(data, at)
         at += PLACE.size
         name = data[at:at + length]
         at += length
         good = 0 < length == len(name) and flags in (0, IS_FOLDER)
         need(good and (offset + size <= total if not flags else offset == size == 0),
-             "entry %d is wrong" % number)
+             "entry %d is damaged" % number)
         entries.append((name.decode("utf-8"), offset, size, flags == IS_FOLDER))
-    need(at == len(data), "there is more after its last entry")
+    need(at == len(data), "bytes after the last entry")
     return parts, entries
 
 
