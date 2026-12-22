@@ -4,10 +4,11 @@
 #include "o2n/rewrite.h"
 #include "o2n/util.h"
 
+/* Instructions without operands. */
+#define A64_UDF 0x00000000u
+#define A64_CLREX 0xD5033F5Fu
 #define A64_NOP 0xD503201Fu
 #define A64_RET 0xD65F03C0u
-#define A64_CLREX 0xD5033F5Fu
-#define A64_UDF 0x00000000u
 
 #define REG_ZR 31u
 #define REG_SP 31u
@@ -187,15 +188,12 @@ static int pick_scratch(unsigned *out, int count, unsigned a0, unsigned a1, unsi
     return pick_scratch_mask(out, count, (1u << a0) | (1u << a1) | (1u << a2));
 }
 
+/* The scratch registers go to the stack in pairs, the odd one with xzr. */
 static int save_scratch(Asm *a, const unsigned *regs, int count) {
-    int pairs = (count + 1) / 2;
-    int frame = pairs * 16;
-    for (int p = 0; p < pairs; p++) {
-        unsigned r2 = (p * 2 + 1 < count) ? regs[p * 2 + 1] : REG_ZR;
-        if (p == 0)
-            put(a, e_stp_pre(regs[0], r2, -frame));
-        else
-            put(a, e_stp_off(regs[p * 2], r2, p * 16));
+    const int frame = (count + 1) / 2 * 16;
+    for (int k = 0; k < count; k += 2) {
+        const unsigned second = k + 1 < count ? regs[k + 1] : REG_ZR;
+        put(a, k == 0 ? e_stp_pre(regs[0], second, -frame) : e_stp_off(regs[k], second, k * 8));
     }
     return frame;
 }
@@ -217,6 +215,40 @@ static void restore_scratch(Asm *a, const unsigned *regs, int count, int frame) 
                 put(a, e_ldp_off(r1, regs[p * 2 + 1], p * 16));
         }
     }
+}
+
+/* A stub around an exclusive pair begins and ends alike: enter saves r and,
+   as the stack pointer moved, puts what it was into addr if the site's address
+   is sp; leave puts r back and branches to ret. */
+static int enter(Asm *a, const unsigned *r, int count, bool on_sp, unsigned addr) {
+    const int frame = save_scratch(a, r, count);
+    if (on_sp)
+        put(a, e_add_imm(addr, REG_SP, (unsigned)frame));
+    return frame;
+}
+
+static bool leave(Asm *a, const unsigned *r, int count, int frame, uint64_t ret) {
+    restore_scratch(a, r, count, frame);
+    return put_b(a, ret);
+}
+
+/* A branch whose target comes later: hole leaves its word out, and branch_here
+   writes it, to where the stub has got to (cond COND_ALWAYS: b, or else b.cond). */
+#define COND_ALWAYS 0xEu
+
+static size_t hole(Asm *a) {
+    put(a, 0u);
+    return a->n - 1u;
+}
+
+static void branch_here(Asm *a, size_t at, unsigned cond) {
+    const uint32_t words = (uint32_t)(a->n - at);
+    if (at >= a->cap)
+        return;
+    if (cond == COND_ALWAYS)
+        a->out[at] = 0x14000000u | (words & 0x3FFFFFFu);
+    else
+        a->out[at] = 0x54000000u | ((words & 0x7FFFFu) << 5) | cond;
 }
 
 static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
@@ -247,52 +279,32 @@ static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
     unsigned t_ca = (minmax && narrow) ? r[idx++] : 0;
     unsigned t_cb = (minmax && narrow) ? r[idx++] : 0;
 
-    int frame = save_scratch(a, r, count);
-    if (rn == REG_SP)
-        put(a, e_add_imm(t_addr, REG_SP, (unsigned)frame));
+    const int frame = enter(a, r, count, rn == REG_SP, t_addr);
     if (minmax)
-        put(a, E_MRS_NZCV(t_flags));
+        put(a, E_MRS_NZCV(t_flags)); /* the compare below is not the game's */
 
-    uint64_t loop = pc(a);
+    const uint64_t again = pc(a);
     put(a, e_ldxr(sz, acq, t_old, t_addr));
-
-    unsigned src;
-    if (swp) {
-        src = rs;
-    } else {
-        src = t_new;
-        switch (opc) {
-        case 0: put(a, e_alu(OP_ADD, sf, t_new, t_old, rs)); break;
-        case 1: put(a, e_alu(OP_BIC, sf, t_new, t_old, rs)); break;
-        case 2: put(a, e_alu(OP_EOR, sf, t_new, t_old, rs)); break;
-        case 3: put(a, e_alu(OP_ORR, sf, t_new, t_old, rs)); break;
-        default: {
-            bool sign = (opc == 4u || opc == 5u);
-            if (narrow) {
-                if (sign)
-                    put(a, e_ext(true, sz, t_ca, t_old));
-                else
-                    put(a, e_mov(false, t_ca, t_old));
-                put(a, e_ext(sign, sz, t_cb, rs));
-                put(a, e_cmp(false, t_ca, t_cb));
-            } else {
-                put(a, e_cmp(sf, t_old, rs));
-            }
-            put(a, e_csel(sf, t_new, t_old, rs, cond[opc - 4u]));
-            break;
+    static const uint32_t op[4] = {OP_ADD, OP_BIC, OP_EOR, OP_ORR}; /* ldadd, ldclr, ldeor, ldset */
+    if (minmax) {
+        const bool sign = opc < 6u; /* ldsmax, ldsmin; then ldumax, ldumin */
+        if (narrow) {
+            put(a, sign ? e_ext(true, sz, t_ca, t_old) : e_mov(false, t_ca, t_old));
+            put(a, e_ext(sign, sz, t_cb, rs));
         }
-        }
+        put(a, narrow ? e_cmp(false, t_ca, t_cb) : e_cmp(sf, t_old, rs));
+        put(a, e_csel(sf, t_new, t_old, rs, cond[opc - 4u]));
+    } else if (!swp) {
+        put(a, e_alu(op[opc], sf, t_new, t_old, rs));
     }
-
-    put(a, e_stxr(sz, rel, t_st, src, t_addr));
-    put_cbnz_w(a, t_st, loop);
+    put(a, e_stxr(sz, rel, t_st, swp ? rs : t_new, t_addr));
+    put_cbnz_w(a, t_st, again);
 
     if (rt != REG_ZR)
         put(a, e_mov(sf, rt, t_old));
     if (minmax)
         put(a, E_MSR_NZCV(t_flags));
-    restore_scratch(a, r, count, frame);
-    return put_b(a, ret);
+    return leave(a, r, count, frame, ret);
 }
 
 static bool emit_cas(Asm *a, uint32_t i, uint64_t ret) {
@@ -317,47 +329,27 @@ static bool emit_cas(Asm *a, uint32_t i, uint64_t ret) {
     unsigned t_addr = (rn == REG_SP) ? r[idx++] : rn;
     unsigned t_cmp = narrow ? r[idx++] : rs;
 
-    int frame = save_scratch(a, r, count);
-    if (rn == REG_SP)
-        put(a, e_add_imm(t_addr, REG_SP, (unsigned)frame));
+    const int frame = enter(a, r, count, rn == REG_SP, t_addr);
     put(a, E_MRS_NZCV(t_flags));
-    if (narrow)
+    if (narrow) /* the load zero-extends, so must what it is compared with be */
         put(a, e_ext(false, sz, t_cmp, rs));
 
-    uint64_t loop = pc(a);
+    const uint64_t again = pc(a);
     put(a, e_ldxr(sz, acq, t_old, t_addr));
     put(a, e_cmp(sf, t_old, t_cmp));
-
-    size_t bne_idx = a->n;
-    uint64_t bne_at = pc(a);
-    put(a, 0u);
-
+    const size_t to_differs = hole(a);
     put(a, e_stxr(sz, rel, t_st, rt, t_addr));
-    put_cbnz_w(a, t_st, loop);
+    put_cbnz_w(a, t_st, again);
+    const size_t to_end = hole(a);
 
-    size_t bd_idx = a->n;
-    uint64_t bd_at = pc(a);
-    put(a, 0u);
+    branch_here(a, to_differs, COND_NE);
+    put(a, A64_CLREX); /* no store ends the exclusive access */
 
-    uint64_t fail = pc(a);
-    put(a, A64_CLREX);
-
-    uint64_t done = pc(a);
+    branch_here(a, to_end, COND_ALWAYS);
     if (rs != REG_ZR)
         put(a, e_mov(sf, rs, t_old));
     put(a, E_MSR_NZCV(t_flags));
-    restore_scratch(a, r, count, frame);
-    bool ok = put_b(a, ret);
-
-    if (bne_idx < a->cap) {
-        int64_t d = (int64_t)(fail - bne_at);
-        a->out[bne_idx] = 0x54000000u | (((uint32_t)(d >> 2) & 0x7FFFFu) << 5) | COND_NE;
-    }
-    if (bd_idx < a->cap) {
-        int64_t d = (int64_t)(done - bd_at);
-        a->out[bd_idx] = 0x14000000u | ((uint32_t)(d >> 2) & 0x3FFFFFFu);
-    }
-    return ok;
+    return leave(a, r, count, frame, ret);
 }
 
 static bool emit_casp(Asm *a, uint32_t i, uint64_t ret) {
@@ -385,47 +377,29 @@ static bool emit_casp(Asm *a, uint32_t i, uint64_t ret) {
     unsigned t_flags = r[idx++];
     unsigned t_addr = (rn == REG_SP) ? r[idx++] : rn;
 
-    int frame = save_scratch(a, r, count);
-    if (rn == REG_SP)
-        put(a, e_add_imm(t_addr, REG_SP, (unsigned)frame));
+    const int frame = enter(a, r, count, rn == REG_SP, t_addr);
     put(a, E_MRS_NZCV(t_flags));
 
-    uint64_t loop = pc(a);
+    const uint64_t again = pc(a);
     put(a, e_ldxp(x, acq, t_lo, t_hi, t_addr));
     put(a, e_cmp(x, t_lo, rs));
-    put(a, e_ccmp(x, t_hi, rs2, 0u, COND_EQ));
-
-    size_t bne_idx = a->n;
-    uint64_t bne_at = pc(a);
-    put(a, 0u);
-
+    put(a, e_ccmp(x, t_hi, rs2, 0u, COND_EQ)); /* equal only if both halves are */
+    const size_t to_differs = hole(a);
     put(a, e_stxp(x, rel, t_st, rt, rt2, t_addr));
-    put_cbnz_w(a, t_st, loop);
+    put_cbnz_w(a, t_st, again);
+    const size_t to_end = hole(a);
 
-    size_t bd_idx = a->n;
-    uint64_t bd_at = pc(a);
-    put(a, 0u);
-
-    uint64_t fail = pc(a);
+    /* The pair was read as one only if a store of it succeeds: write it back. */
+    branch_here(a, to_differs, COND_NE);
     put(a, e_stxp(x, rel, t_st, t_lo, t_hi, t_addr));
-    put_cbnz_w(a, t_st, loop);
+    put_cbnz_w(a, t_st, again);
 
-    uint64_t done = pc(a);
-    put(a, e_mov(x, rs, t_lo));
-    put(a, e_mov(x, rs2, t_hi));
+    branch_here(a, to_end, COND_ALWAYS);
+    const unsigned was[2] = {t_lo, t_hi}; /* what memory held goes to rs, rs + 1 */
+    for (unsigned k = 0; k < 2u; k++)
+        put(a, e_mov(x, rs + k, was[k]));
     put(a, E_MSR_NZCV(t_flags));
-    restore_scratch(a, r, count, frame);
-    bool ok = put_b(a, ret);
-
-    if (bne_idx < a->cap) {
-        int64_t d = (int64_t)(fail - bne_at);
-        a->out[bne_idx] = 0x54000000u | (((uint32_t)(d >> 2) & 0x7FFFFu) << 5) | COND_NE;
-    }
-    if (bd_idx < a->cap) {
-        int64_t d = (int64_t)(done - bd_at);
-        a->out[bd_idx] = 0x14000000u | ((uint32_t)(d >> 2) & 0x3FFFFFFu);
-    }
-    return ok;
+    return leave(a, r, count, frame, ret);
 }
 
 static bool emit_tick(Asm *a, uint32_t i, uint64_t ret) {
@@ -439,7 +413,7 @@ static bool emit_tick(Asm *a, uint32_t i, uint64_t ret) {
     put(a, e_movz(true, r[0], 625u));
     put(a, e_mul(rd, rd, r[0]));
     put(a, e_movz(true, r[0], 384u));
-    put(a, e_udiv(rd, rd, r[0]));
+    put(a, e_udiv(rd, rd, r[0])); /* 625 / 384: 19.2 MHz to 31.25 MHz */
     put(a, e_ldp_post(r[0], r[1], 16));
     return put_b(a, ret);
 }
@@ -544,27 +518,19 @@ long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
     long entry = 0;
     bool ok = false;
 
-    switch (o2n_rewrite_classify(insn, opt)) {
-    case O2N_SITE_LSE:
-        if (is_casp(insn))
-            ok = emit_casp(&a, insn, ret);
-        else if (is_cas(insn))
-            ok = emit_cas(&a, insn, ret);
-        else
-            ok = emit_lse_amo(&a, insn, ret);
-        break;
-    case O2N_SITE_TICK:
+    const int kind = o2n_rewrite_classify(insn, opt);
+    if (kind == O2N_SITE_LSE) {
+        bool (*const emit)(Asm *, uint32_t, uint64_t) =
+            is_casp(insn) ? emit_casp : is_cas(insn) ? emit_cas : emit_lse_amo;
+        ok = emit(&a, insn, ret);
+    } else if (kind == O2N_SITE_TICK) {
         ok = emit_tick(&a, insn, ret);
-        break;
-    case O2N_SITE_SVC:
+    } else if (kind == O2N_SITE_SVC) {
+        /* Its first two words are data, on an 8-byte boundary. */
         if ((pc(&a) & 7u) != 0u)
             put(&a, A64_UDF);
         entry = (long)a.n + 2;
         ok = emit_svc(&a, insn, ret, opt ? opt->gate_entry : 0u);
-        break;
-    default:
-        ok = false;
-        break;
     }
 
     *used = a.n;
@@ -573,22 +539,21 @@ long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
 
 void o2n_rewrite_scan(const uint32_t *text, size_t words,
                       const O2nRewriteOptions *opt, O2nRewriteStats *st) {
-    o2n_memset(st, 0, sizeof(*st));
+    *st = (O2nRewriteStats){0};
     for (size_t k = 0; k < words; k++) {
-        uint32_t i = text[k];
-        int kind = o2n_rewrite_classify(i, opt);
+        const uint32_t i = text[k];
+        const int kind = o2n_rewrite_classify(i, opt);
         if (kind == O2N_SITE_NONE)
             continue;
         if (kind == O2N_SITE_UNSUPPORTED) {
-            if (st->unsupported == 0u) {
-                st->first_unsupported_off = (uint32_t)(k * 4u);
+            if (st->unsupported++ == 0u) {
                 st->first_unsupported_insn = i;
+                st->first_unsupported_off = (uint32_t)(k * 4u);
             }
-            st->unsupported++;
             continue;
         }
-        st->sites[kind]++;
         st->patch_words += o2n_rewrite_stub_words(i, opt);
+        st->sites[kind]++;
         if (kind == O2N_SITE_SVC) {
             unsigned imm = (i >> 5) & 0xFFu;
             st->svc_seen[imm / 8u] |= (uint8_t)(1u << (imm % 8u));
@@ -605,16 +570,16 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
         return -1;
     }
 
-    size_t start_used = t->patch_used;
+    const size_t before = t->patch_used;
     for (size_t k = 0; k < t->text_words; k++) {
-        uint32_t i = t->text[k];
-        int kind = o2n_rewrite_classify(i, opt);
-        if (kind < 0)
-            continue;
-        if (kind == O2N_SITE_RET_PAC || kind == O2N_SITE_NOP || kind == O2N_SITE_RCPC) {
+        const uint32_t i = t->text[k];
+        const int kind = o2n_rewrite_classify(i, opt);
+        const bool one_word = kind == O2N_SITE_RCPC || kind == O2N_SITE_NOP ||
+                              kind == O2N_SITE_RET_PAC;
+        if (one_word)
             t->text[k] = o2n_rewrite_inplace(i);
+        if (one_word || kind < 0)
             continue;
-        }
         uint64_t site = t->text_addr + (uint64_t)k * 4u;
         uint64_t stub = t->patch_addr + (uint64_t)t->patch_used * 4u;
         size_t used = 0u;
@@ -634,11 +599,10 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
             o2n_snprintf(err, errsz, "stub for text+0x%zx is out of branch range", k * 4u);
             return -1;
         }
-        t->text[k] = 0x14000000u | ((uint32_t)(d >> 2) & 0x3FFFFFFu);
         t->patch_used += used;
+        t->text[k] = 0x14000000u | ((uint32_t)(d >> 2) & 0x3FFFFFFu); /* b entry */
     }
-
-    st->patch_words = t->patch_used - start_used;
+    st->patch_words = t->patch_used - before;
     return 0;
 }
 
