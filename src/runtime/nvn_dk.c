@@ -64,6 +64,7 @@
 #include "o2n/clearskip.h"
 #include "o2n/diagfile.h"
 #include "o2n/romfs_io.h"
+#include "o2n/romfs_start.h"
 #include "o2n/slab.h"
 #include "o2n/textdraw.h"
 #include "o2n/texkeep.h"
@@ -17397,6 +17398,8 @@ static void crop_log(const NvnWinHost *w)
  * loading_screen = light or dark: while the game starts, its presents are
  * black but for a small figure in a corner. Until it draws a real picture,
  * ours goes over it, with a bar (o2n/loading.h has the rules and the drawing).
+ * That moment is also the end of the start's reads ahead (o2n/romfs_start.h),
+ * so the game's picture is looked at with loading_screen = off too.
  * Two copies of it: the CPU draws the bar into the one the GPU is done with.
  * The game's picture is looked at through a few of its texels, on every
  * LOAD_LOOK_EVERY-th present. When it is over, its memory goes. */
@@ -17412,6 +17415,7 @@ static struct {
     DkImage img[2];
     DkFence fence[2], look_fence;
     bool fenced[2], looking, started, failed;
+    bool draws; /* it has a picture to show */
     uint32_t cur;
     O2nLoading state;
     uint32_t *back; /* the picture's rows behind the bar */
@@ -17449,7 +17453,6 @@ static bool lscr_make(void)
     dkMemBlockMakerDefaults(&mm, g_nvn.dev, 2 * LOAD_SLOT);
     mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     if (dkImageLayoutGetSize(&layout) > LOAD_SLOT || !(g_load.mem = memblock_create(&mm)) ||
-        !(g_load.look = probe_block(LOAD_LOOK_SIZE)) ||
         !(g_load.back = malloc(O2N_LOADING_BAR_H * O2N_LOADING_W * 4u))) {
         O2N_ERR("NVN: loading screen: no memory; the game's own picture stays");
         return false;
@@ -17513,11 +17516,10 @@ static void lscr_look(NvnQueueHost *q, const NvnTexHost *t, uint64_t ms)
     g_load.look_ms = ms;
 }
 
-static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w, uint64_t ms)
+static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w, uint64_t ms,
+                      uint32_t done)
 {
-    uint64_t reads, bytes;
-    o2n_romfs_io_stats(&reads, &bytes);
-    const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms), to = !g_load.cur;
+    const uint32_t to = !g_load.cur;
     if (lscr_idle(to)) {
         static uint32_t bar[O2N_LOADING_BAR_W * O2N_LOADING_BAR_H];
         o2n_loading_bar(bar, g_load.back,
@@ -17545,14 +17547,15 @@ static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHo
 static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w,
                         const NvnTexHost *t)
 {
-    if (g_o2n_gfx.loading_screen >= O2N_LOADING_OFF || g_load.failed) {
+    if (g_load.failed) {
         return;
     }
     if (g_load.started && g_load.state.over) {
         lscr_seen();
-        if (g_load.mem && !g_load.looking && lscr_idle(0) && lscr_idle(1)) {
+        if (g_load.look && !g_load.looking && lscr_idle(0) && lscr_idle(1)) {
             O2N_INFO("NVN: loading screen: over, its memory is given back");
             lscr_fini();
+            o2n_start_reads_end();
         }
         return;
     }
@@ -17561,16 +17564,18 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         guard_log("the loading screen");
         O2N_ERR("NVN: loading screen: off after that error");
         g_load.failed = true;
+        o2n_start_reads_end();
         return;
     }
     const uint64_t now = armGetSystemTick();
     if (!g_load.started) {
         g_load.started = true;
         g_load.first = now;
-        o2n_loading_start(&g_load.state, 0);
-        g_load.failed = !lscr_make();
+        o2n_loading_start(&g_load.state, o2n_start_reads_total());
+        g_load.failed = !(g_load.look = probe_block(LOAD_LOOK_SIZE));
+        g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
         O2N_INFO("NVN: loading screen: %s, %s after %lu ms",
-                 o2n_loading_names[g_o2n_gfx.loading_screen], g_load.failed ? "failed" : "up",
+                 o2n_loading_names[g_o2n_gfx.loading_screen], g_load.draws ? "up" : "not shown",
                  LU(armTicksToNs(armGetSystemTick() - now) / 1000000u));
     }
     if (!g_load.failed) {
@@ -17580,8 +17585,11 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
             lscr_look(q, t, ms);
         }
         g_load.presents++;
-        if (g_load.state.up) {
-            lscr_draw(q, screen, w, ms);
+        uint64_t reads, bytes;
+        o2n_romfs_io_stats(&reads, &bytes);
+        const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms);
+        if (g_load.state.up && g_load.draws) {
+            lscr_draw(q, screen, w, ms, done);
         }
     }
     GUARD_END(&g);

@@ -10,6 +10,7 @@
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/romfs_io.h"
+#include "o2n/romfs_start.h"
 #include "o2n/spin.h"
 #include "o2n/util.h"
 #include "romfs_ahead.h"
@@ -371,8 +372,13 @@ static uint32_t pack_read(uint32_t entry, uint32_t k, uint64_t off,
     return 0;
 }
 
+/* Whose read it is: of an add-on, of the game's image, or of that but ahead
+   of the game, which is not counted. */
+typedef enum { READ_SLOT, READ_GAME, READ_AHEAD } Reader;
+
 static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handles,
-                          bool primary, uint64_t off, uint64_t addr, uint64_t size) {
+                          Reader reader, uint64_t off, uint64_t addr, uint64_t size) {
+    const bool primary = reader == READ_GAME;
     if (!img || !handles)
         return O2N_FS_RC_OUT_OF_RANGE;
     uint64_t asked = size;
@@ -382,6 +388,8 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
 
     if (primary)
         note_recent(off, addr, size);
+    if (primary && o2n_start_reads_serve(off, addr, size))
+        size = 0;
 
     while (size != 0u) {
         O2nRomfsSpan s;
@@ -403,14 +411,15 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
                          (unsigned long)start, (unsigned long)asked, (unsigned long)s.len,
                          (unsigned long)off, e >= 0 ? name_of((uint32_t)e) : "the header");
             }
-        } else if (!primary) {
+        } else if (reader == READ_SLOT) {
             uint32_t e = img->files[s.file].entry;
             uint32_t rc = read_with(&handles[e], e, s.file_off, addr, s.len);
             if (rc != 0u)
                 return rc;
         } else {
             uint32_t e = img->files[s.file].entry;
-            count_file(img, &s, last_entry != (int64_t)e);
+            if (primary)
+                count_file(img, &s, last_entry != (int64_t)e);
             last_entry = (int64_t)e;
             const O2nRovl *ov = __atomic_load_n(&g_ovl, __ATOMIC_ACQUIRE);
             uint64_t done = 0;
@@ -638,7 +647,26 @@ uint32_t o2n_romfs_io_read_file(uint32_t entry, uint64_t off, uint64_t addr, uin
 
 uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size) {
     const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
-    return span_read(img, g_handles, true, off, addr, size);
+    return span_read(img, g_handles, READ_GAME, off, addr, size);
+}
+
+uint32_t o2n_romfs_io_read_ahead(uint64_t off, uint64_t addr, uint64_t size) {
+    const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
+    return span_read(img, g_handles, READ_AHEAD, off, addr, size);
+}
+
+bool o2n_romfs_io_image(uint64_t *size, uint64_t *key) {
+    const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
+    if (!img)
+        return false;
+    uint64_t k = 0xcbf29ce484222325ull; /* FNV-1a, a word at a time */
+    for (uint32_t i = 0; i < img->file_count; i++) {
+        k = (k ^ img->files[i].offset) * 0x100000001b3ull;
+        k = (k ^ img->files[i].size) * 0x100000001b3ull;
+    }
+    *size = img->size;
+    *key = k;
+    return true;
 }
 
 uint32_t o2n_romfs_io_read_slot(uint32_t slot, uint64_t off, uint64_t addr, uint64_t size) {
@@ -647,5 +675,5 @@ uint32_t o2n_romfs_io_read_slot(uint32_t slot, uint64_t off, uint64_t addr, uint
     if (slot > O2N_IPC_AOC_MAX)
         return O2N_FS_RC_OUT_OF_RANGE;
     const O2nRomfsImage *img = __atomic_load_n(&g_slots[slot].img, __ATOMIC_ACQUIRE);
-    return span_read(img, g_slots[slot].handles, false, off, addr, size);
+    return span_read(img, g_slots[slot].handles, READ_SLOT, off, addr, size);
 }
