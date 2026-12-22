@@ -1,204 +1,179 @@
-# The prebuilt tools, desktop bundles and AppImage for a release (docs/gui.md).
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
 #
-# Runs for a pushed tag v*, and by hand (Actions > release > Run workflow).
-# Pushes to branches start nothing. The results go up as workflow
-# artifacts; only a tag's run makes a release, and that one is a DRAFT:
-# nothing is public until someone publishes it.
+# Builds every file of a release. A pushed tag that starts with v runs it, and
+# so does the button "Run workflow" on the Actions page; ordinary pushes do
+# not. What it makes can be downloaded from the run. For a tag it also prepares
+# the release, as a draft: a person looks at it and publishes it.
+#
+#   check -> switch -> linux -> appimage -> release
+#                   -> windows ----------->
+#                   -> macos ------------->
 name: release
 
 on:
+  push: { tags: ["v*"] }
   workflow_dispatch:
-  push:
-    tags: ["v*"]
 
-permissions:
-  contents: read
+concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: true }
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: true
+permissions: { contents: read }
 
 jobs:
+  # Is everything fit to be public? The messages of all commits since the last
+  # release count too. The list of private words is on nobody's GitHub, so for
+  # that one `make check-public` must be run at home before a tag is pushed.
   check:
-    # Nothing builds unless the public tree is clean (scripts/check-public-tree.sh):
-    # no game files, keys or local paths in the files, and none of the wording
-    # rules (scripts/check-public-messages.sh) broken in the messages of the
-    # commits since the previous release. The private word list
-    # (private/denylist.txt) is never committed, so it is not applied here: run
-    # `make check-public` locally before pushing a tag.
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
+      - { uses: actions/checkout@v7, with: { fetch-depth: 0 } }
       - name: Public-tree check
         run: |
-          prev=$(git tag --list 'vPKP*' --sort=-v:refname | grep -vxF "${GITHUB_REF_NAME}" | head -n 1 || true)
-          if [ -z "$prev" ]; then echo "no earlier release tag; checking the last 20 commits"; prev=$(git rev-parse HEAD~20 2>/dev/null || git rev-list --max-parents=0 HEAD); fi
-          echo "checking commit messages after $prev"
-          PUBLIC_BASE="$prev" ./scripts/check-public-tree.sh
+          since=$(git tag --list 'vPKP*' --sort=-v:refname | grep -vxF "$GITHUB_REF_NAME" | head -n 1 || true)
+          if [ -z "$since" ]; then
+            echo "no earlier release tag; checking the last 20 commits"
+            since=$(git rev-parse HEAD~20 2>/dev/null || git rev-list --max-parents=0 HEAD)
+          fi
+          echo "checking commit messages after $since"
+          PUBLIC_BASE="$since" ./scripts/check-public-tree.sh
+
+  # What runs on the console. It is the same for everybody, so it is built once,
+  # in devkitPro's container, and handed on with two tools from there.
   switch:
     needs: check
-    # The runtime and the settings app (Switch code: the same for every
-    # system), and devkitPro's npdmtool and nacptool.
+    container: devkitpro/devkita64:latest
     runs-on: ubuntu-22.04
     timeout-minutes: 30
-    container: devkitpro/devkita64:latest
     steps:
       - name: Host tools
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates \
-            g++ meson python3-mako bison flex
-          need=""
-          for p in deko3d uam switch-glm; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
-          if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
+          apt-get install -y --no-install-recommends \
+            bison ca-certificates cmake flex g++ git make meson ninja-build patch python3-mako
+          lacking=""
+          for package in deko3d uam switch-glm; do
+            dkp-pacman -Q "$package" >/dev/null 2>&1 || lacking="$lacking $package"
+          done
+          [ -z "$lacking" ] || dkp-pacman -Sy --noconfirm $lacking
       - uses: actions/checkout@v7
       - name: Build
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           ./scripts/fetch-borealis.sh
-          # Ounce2NX's uam first: the runtime compiles its present upscaler
-          # shaders with it, and turns the upscalers off without it.
+          # Our uam before the runtime. Without it the build works as well, but
+          # with the upscalers off, and that must not be released.
           ./scripts/build-shader-tools.sh --uam-only
           make app
           test -f build/pkp2nx-game.elf
-          if grep -aq "built without Ounce2NX's uam" build/pkp2nx-game.elf; then
-            echo "the runtime was built without Ounce2NX's uam" >&2
-            exit 1
-          fi
-          # Every library the runtime links has its licence text listed.
+          ! grep -aq "built without Ounce2NX's uam" build/pkp2nx-game.elf || {
+            echo "the runtime was built without Ounce2NX's uam" >&2; exit 1; }
+          # Is there a licence text for each library that was linked?
           python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/pkp2nx-game.map
-          # The versions behind third_party/licenses' libnx and newlib texts.
+          # For the record: third_party/licenses has the texts of these versions.
           dkp-pacman -Q devkitA64 libnx deko3d switch-tools || true
           grep -h "_NEWLIB_VERSION " "$DEVKITPRO/devkitA64/aarch64-none-elf/include/_newlib_version.h" || true
       - name: Collect
         run: |
-          mkdir -p out/build out/external/bin
           python3 -I tests/release_contents.py build
-          cp build/pkp2nx-game.nso build/PKP2NX.nro build/PKP2NX-Rescue.nro build/switch-files.json out/build/
-          cp "$DEVKITPRO/tools/bin/npdmtool" "$DEVKITPRO/tools/bin/nacptool" out/external/bin/
+          mkdir -p out/build out/external/bin
+          (cd build && cp pkp2nx-game.nso PKP2NX.nro PKP2NX-Rescue.nro switch-files.json ../out/build/)
+          (cd "$DEVKITPRO/tools/bin" && cp npdmtool nacptool "$GITHUB_WORKSPACE/out/external/bin/")
       - uses: actions/upload-artifact@v7
-        with:
-          name: switch
-          path: out/
-          if-no-files-found: error
+        with: { name: switch, path: out/, if-no-files-found: error }
 
+  # The three desktop systems each build their own tools.
   linux:
     needs: switch
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
+      - { uses: actions/setup-dotnet@v6, with: { dotnet-version: "10.0.x" } }
       - name: Host tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends meson ninja-build python3-mako python3-venv
-          # No jemalloc: the toolkit's uam may link only the C and C++ runtimes.
-          if pkg-config --exists jemalloc; then
-            echo "jemalloc is installed; uam would link it" >&2
-            exit 1
-          fi
-      - uses: actions/download-artifact@v8
-        with:
-          name: switch
-          path: .
+          # uam links jemalloc where it finds it, and then needs it everywhere.
+          ! pkg-config --exists jemalloc || { echo "jemalloc is installed; uam would link it" >&2; exit 1; }
+      - { uses: actions/download-artifact@v8, with: { name: switch, path: . } }
       - name: Build
         run: |
+          # A download has lost who may run what.
           chmod +x external/bin/npdmtool external/bin/nacptool
           ./scripts/build-hacbrewpack.sh
-          # The translator with the .NET runtime beside it: users need no .NET.
           bash scripts/build-lsfg-verify.sh
+          # With its own .NET, so that nobody has to install one.
           O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
-          # The settings app's licence texts come from borealis's checkout.
+          # For the licence texts in it.
           ./scripts/fetch-borealis.sh
           python3 scripts/build-toolkit.py --out dist
-      - name: Check the translator of the toolkit
-        run: external/xlate/o2n_xlate selftest
+      - { name: Check the translator of the toolkit, run: external/xlate/o2n_xlate selftest }
       - uses: actions/upload-artifact@v7
-        with:
-          name: toolkit-linux-x86_64
-          path: dist/
-          if-no-files-found: error
+        with: { name: toolkit-linux-x86_64, path: dist/, if-no-files-found: error }
 
-  appimage:
-    # The desktop app with its Python and the toolkit of this commit; built
-    # on the oldest system it is for, then checked there and in bare
-    # containers of other distributions (no Python, no .NET in them).
-    needs: linux
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
+  macos:
+    needs: switch
+    runs-on: macos-15
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - { uses: actions/setup-dotnet@v6, with: { dotnet-version: "10.0.x" } }
+      - { uses: actions/setup-python@v5, with: { python-version: "3.12" } }
       - name: Host tools
         run: |
-          sudo apt-get update
-          # SDL2 is built into the app; it needs these headers to open a
-          # window on X11 and Wayland with OpenGL (it loads the libraries
-          # themselves at run time).
-          sudo apt-get install -y --no-install-recommends cmake ninja-build g++ curl \
-            squashfs-tools imagemagick libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
-            libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libwayland-dev \
-            wayland-protocols libdecor-0-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libgles2-mesa-dev libdrm-dev libgbm-dev libdbus-1-dev libudev-dev
-      - uses: actions/download-artifact@v8
-        with:
-          name: toolkit-linux-x86_64
-          path: dist
-      - name: Build
-        run: ./scripts/build-appimage.sh --toolkit dist --out out
-      - name: Test on Ubuntu 22.04
-        run: ./scripts/test-appimage.sh out/PKP2NX-x86_64.AppImage
-      - name: Test on other distributions
+          brew install ninja cmake bison flex
+          # The Mac's own bison and flex are too old for uam. Homebrew does not
+          # put its new ones in their place; this does, for the next steps.
+          for tool in bison flex; do echo "$(brew --prefix "$tool")/bin" >> "$GITHUB_PATH"; done
+          python3 -m pip install --quiet meson mako
+      - { uses: actions/download-artifact@v8, with: { name: switch, path: . } }
+      - name: Build macOS tools and GUI
         run: |
-          for img in debian:12 fedora:41 archlinux:latest; do
-            docker run --rm -v "$PWD:/w:ro" -w /w "$img" \
-              bash /w/scripts/test-appimage.sh /w/out/PKP2NX-x86_64.AppImage
-          done
+          set -euo pipefail
+          # What came along are Linux programs.
+          rm -f external/bin/npdmtool external/bin/nacptool
+          ./scripts/build-switch-tools.sh
+          ./scripts/build-hacbrewpack.sh
+          bash scripts/build-lsfg-verify.sh
+          O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
+          external/xlate/o2n_xlate selftest
+          O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
+      - name: Package and test
+        run: |
+          set -euo pipefail
+          python3 -I scripts/build-toolkit.py --out dist
+          python3 -I scripts/build-macos-bundle.py --toolkit dist --out out
+          python3 -I scripts/test-macos-bundle.py out/PKP2NX-macos-arm64.zip
       - uses: actions/upload-artifact@v7
-        with:
-          name: appimage-linux-x86_64
-          path: out/PKP2NX-x86_64.AppImage
-          if-no-files-found: error
+        with: { name: toolkit-macos-arm64, path: dist/, if-no-files-found: error }
+      - uses: actions/upload-artifact@v7
+        with: { name: bundle-macos-arm64, path: out/PKP2NX-macos-arm64.zip, if-no-files-found: error }
 
   windows:
     needs: switch
     runs-on: windows-latest
     timeout-minutes: 60
-    defaults:
-      run:
-        shell: msys2 {0}
+    defaults: { run: { shell: "msys2 {0}" } }
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
+      - { uses: actions/setup-dotnet@v6, with: { dotnet-version: "10.0.x" } }
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          path-type: inherit
           update: true
+          path-type: inherit
           install: >-
-            git make curl tar patch bison flex
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-meson
-            mingw-w64-ucrt-x86_64-python-mako
-            mingw-w64-ucrt-x86_64-python-pip
-      - uses: actions/download-artifact@v8
-        with:
-          name: switch
-          path: .
+            git make curl tar patch bison flex mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-meson
+            mingw-w64-ucrt-x86_64-python-mako mingw-w64-ucrt-x86_64-python-pip
+      - { uses: actions/download-artifact@v8, with: { name: switch, path: . } }
       - name: Build Windows tools and GUI
         run: |
           set -euo pipefail
           source scripts/env.sh
           ./scripts/fetch-borealis.sh
+          # What came along are Linux programs.
           rm -f external/bin/npdmtool external/bin/nacptool
           chmod +x scripts/build-switch-tools.sh scripts/build-mtp.sh
           ./scripts/build-switch-tools.sh
@@ -217,110 +192,63 @@ jobs:
           python3 -I scripts/build-windows-bundle.py --toolkit dist --out out
           python3 -I scripts/test-windows-bundle.py out/PKP2NX-windows-x86_64.zip
       - uses: actions/upload-artifact@v7
-        with:
-          name: toolkit-windows-x86_64
-          path: dist/
-          if-no-files-found: error
+        with: { name: toolkit-windows-x86_64, path: dist/, if-no-files-found: error }
       - uses: actions/upload-artifact@v7
-        with:
-          name: bundle-windows-x86_64
-          path: out/PKP2NX-windows-x86_64.zip
-          if-no-files-found: error
+        with: { name: bundle-windows-x86_64, path: out/PKP2NX-windows-x86_64.zip, if-no-files-found: error }
 
-  macos:
-    needs: switch
-    runs-on: macos-15
-    timeout-minutes: 60
+  # The Linux app in one file. The oldest Linux it is for builds it; then it has
+  # to work there and on three others that have nothing installed.
+  appimage:
+    needs: linux
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: "10.0.x"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - name: Host tools
         run: |
-          # macOS ships bison 2.3 and an old flex; Mesa's parsers need current
-          # ones. Both are keg-only, so put them first on PATH.
-          brew install ninja cmake bison flex
-          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
-          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
-          python3 -m pip install --quiet meson mako
-      - uses: actions/download-artifact@v8
-        with:
-          name: switch
-          path: .
-      - name: Build macOS tools and GUI
+          sudo apt-get update
+          # Everything with -dev is for SDL2, which is built from source here. It
+          # leaves out what it finds no headers for, and the app needs its
+          # windows for X11 and for Wayland, and OpenGL.
+          sudo apt-get install -y --no-install-recommends \
+            cmake curl g++ imagemagick ninja-build squashfs-tools wayland-protocols \
+            libdbus-1-dev libdecor-0-dev libdrm-dev libegl1-mesa-dev libgbm-dev libgl1-mesa-dev \
+            libgles2-mesa-dev libudev-dev libwayland-dev libx11-dev libxcursor-dev libxext-dev \
+            libxfixes-dev libxi-dev libxkbcommon-dev libxrandr-dev libxss-dev
+      - { uses: actions/download-artifact@v8, with: { name: toolkit-linux-x86_64, path: dist } }
+      - { name: Build, run: ./scripts/build-appimage.sh --toolkit dist --out out }
+      - { name: Test on Ubuntu 22.04, run: ./scripts/test-appimage.sh out/PKP2NX-x86_64.AppImage }
+      - name: Test on other distributions
         run: |
-          set -euo pipefail
-          rm -f external/bin/npdmtool external/bin/nacptool
-          ./scripts/build-switch-tools.sh
-          ./scripts/build-hacbrewpack.sh
-          bash scripts/build-lsfg-verify.sh
-          O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
-          external/xlate/o2n_xlate selftest
-          O2N_GUI_SYSTEM_SDL2=OFF ./scripts/build-gui.sh
-      - name: Package and test
-        run: |
-          set -euo pipefail
-          python3 -I scripts/build-toolkit.py --out dist
-          python3 -I scripts/build-macos-bundle.py --toolkit dist --out out
-          python3 -I scripts/test-macos-bundle.py out/PKP2NX-macos-arm64.zip
+          for system in debian:12 fedora:41 archlinux:latest; do
+            docker run --rm -v "$PWD:/w:ro" -w /w "$system" bash /w/scripts/test-appimage.sh /w/out/PKP2NX-x86_64.AppImage
+          done
       - uses: actions/upload-artifact@v7
-        with:
-          name: toolkit-macos-arm64
-          path: dist/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: bundle-macos-arm64
-          path: out/PKP2NX-macos-arm64.zip
-          if-no-files-found: error
+        with: { name: appimage-linux-x86_64, path: out/PKP2NX-x86_64.AppImage, if-no-files-found: error }
 
   release:
-    # Only for a tag, and only as a draft.
-    if: startsWith(github.ref, 'refs/tags/')
     needs: [linux, appimage, windows, macos]
+    if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-22.04
     timeout-minutes: 10
-    permissions:
-      contents: write
+    permissions: { contents: write }
     steps:
       - uses: actions/checkout@v7
-      # Every system's toolkit zip straight into parts/. Without
-      # merge-multiple, v8 puts a single match there too, but several in
-      # subfolders (v4 always used subfolders), so the path would depend on
-      # how many systems there are.
+      # merge-multiple: all of them into parts/ itself. Otherwise each would get
+      # a folder of its own there, but only if there is more than one.
       - uses: actions/download-artifact@v8
-        with:
-          pattern: toolkit-*
-          path: parts
-          merge-multiple: true
-      - uses: actions/download-artifact@v8
-        with:
-          name: appimage-linux-x86_64
-          path: appimage
-      - uses: actions/download-artifact@v8
-        with:
-          name: bundle-windows-x86_64
-          path: windows
-      - uses: actions/download-artifact@v8
-        with:
-          name: bundle-macos-arm64
-          path: macos
+        with: { pattern: toolkit-*, path: parts, merge-multiple: true }
+      - { uses: actions/download-artifact@v8, with: { name: appimage-linux-x86_64, path: appimage } }
+      - { uses: actions/download-artifact@v8, with: { name: bundle-windows-x86_64, path: windows } }
+      - { uses: actions/download-artifact@v8, with: { name: bundle-macos-arm64, path: macos } }
       - name: Draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          mkdir dist
-          cp parts/*.zip dist/
-          cp appimage/*.AppImage dist/
-          cp windows/PKP2NX-windows-x86_64.zip dist/
-          cp macos/PKP2NX-macos-arm64.zip dist/
-          # The sums of exactly these files (each system's job wrote its own).
-          (cd dist && sha256sum *.zip *.AppImage > SHA256SUMS)
-          # The version's list in CHANGELOG.md; without one, no release.
+          # First the text: a version without a list in CHANGELOG.md is no release.
           ./scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft \
-            --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
+          mkdir dist
+          cp parts/*.zip appimage/*.AppImage windows/PKP2NX-windows-x86_64.zip macos/PKP2NX-macos-arm64.zip dist/
+          # Each system wrote sums of its own files; this is the list of all.
+          (cd dist && sha256sum *.zip *.AppImage > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
