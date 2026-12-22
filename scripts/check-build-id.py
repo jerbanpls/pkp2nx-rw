@@ -1,6 +1,6 @@
 """check-build-id.py <pkp2nx-game.elf> <pkp2nx-game.nso>
 
-The runtime logs its build ID (src/runtime/boot.c, own_build_id): it searches
+The runtime logs its build ID (src/runtime/boot_log.c, build_id): it searches
 back from __relro_start, at most 0x1000 bytes, in steps of 4, for the GNU
 build-id note. This checks the linked runtime has the note where that search
 looks, and that the note's first 8 bytes are the start of the NSO's module ID
