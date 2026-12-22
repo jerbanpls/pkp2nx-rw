@@ -76,12 +76,12 @@ GSFOLD = os.path.join(ROOT, "tools", "shaders", "o2n_gsfold.py")
 
 def read_extraction(opts):
     """The table, the chosen keys and what is known of their bindings."""
-    rows = load_extract(opts.extract)
+    opts.rows = rows = load_extract(opts.extract)
     keys, unknown = wanted(opts, rows)
     if unknown:
+        first, count = unknown[0], len(unknown)
         print("o2n_shbuild: %d listed key(s) are not in the extraction (first: %s)" % (
-            len(unknown), unknown[0]), flush=True)
-    opts.rows = rows
+            count, first), flush=True)
     opts.image_lines, added = known_images(opts, rows)
     if opts.image_lines:
         print("o2n_shbuild: %d image format line(s) known for this extraction (%d new; "

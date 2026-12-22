@@ -128,25 +128,32 @@ def check_work(pair, work, jobs, limit):
     return len(missed)
 
 
-def main():
-    jobs, limit, old_uam, new_uam, works = arguments(sys.argv[1:])
-    new = compiler(new_uam, None)
-    if not new.uam_id:
+def stop_unless_checkable(new_uam, old_uam):
+    """The newer compiler, the older binary's hash and version, and the rules
+    between them; ends the run where there is nothing to check."""
+    newer = compiler(new_uam, None)
+    target = newer.uam_id
+    if not target:
         sys.exit("%s prints no source id (--o2n-id): build it with "
                  "scripts/build-shader-tools.sh" % new_uam)
-    rules = new.changes
-    old_hash = sb.file_hash([old_uam])
-    old_id = rules.id_of(old_hash, sb.uam_source_id(old_uam))
-    if not old_id:
+    binary = sb.file_hash([old_uam])
+    version = newer.changes.id_of(binary, sb.uam_source_id(old_uam))
+    if not version:
         sys.exit("%s (binary %s): its version is not known (changes.json binaries, %s.history)"
-                 % (old_uam, old_hash, new_uam))
-    steps = rules.steps(old_id)
-    if steps is None:
+                 % (old_uam, binary, new_uam))
+    between = newer.changes.steps(version)
+    if between is None:
         sys.exit("from %s to %s a change has no rule (or a version is not listed): every "
-                 "shader is compiled again, nothing to check" % (old_id, new.uam_id))
-    print("o2n_uamcheck: %s -> %s, %d change(s)" % (old_id, new.uam_id, len(steps)), flush=True)
+                 "shader is compiled again, nothing to check" % (version, target))
+    print("o2n_uamcheck: %s -> %s, %d change(s)" % (version, target, len(between)), flush=True)
+    return newer, binary, version
+
+
+def main():
+    jobs, limit, old_uam, new_uam, works = arguments(sys.argv[1:])
+    new, old_hash, old_id = stop_unless_checkable(new_uam, old_uam)
     with tempfile.TemporaryDirectory(prefix="o2n-uamcheck-") as tmp:
-        pair = Pair(compiler(old_uam, tmp), new, rules, old_hash, old_id, tmp)
+        pair = Pair(compiler(old_uam, tmp), new, new.changes, old_hash, old_id, tmp)
         missed = sum(check_work(pair, work, jobs, limit) for work in works)
     return 1 if missed else 0
 
