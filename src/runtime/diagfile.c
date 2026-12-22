@@ -92,6 +92,17 @@ bool o2n_diagfile_post(O2nDiagFile *d)
     return true;
 }
 
+/* Opens d's file. It is written in steps, which need no buffer of newlib's. */
+static bool open_file(O2nDiagFile *d)
+{
+    d->f = fopen(d->path, "wb");
+    if (!d->f)
+        return false;
+    (void)setvbuf(d->f, NULL, _IONBF, 0);
+    d->t_open = armGetSystemTick();
+    return true;
+}
+
 void o2n_diagfile_tick(void)
 {
     uint32_t head = atomic_load_explicit(&g_head, memory_order_relaxed);
@@ -100,17 +111,11 @@ void o2n_diagfile_tick(void)
         return;
 
     O2nDiagFile *d = g_queue[head & (DIAG_QUEUE_CAP - 1u)];
-    if (!d->f) {
-        FILE *f = fopen(d->path, "wb");
-        if (!f) {
-            O2N_ERR("diagnostic file: cannot open %s", d->path);
-            d->ok = false;
-            finish_entry(d, true);
-            return;
-        }
-        setvbuf(f, NULL, _IONBF, 0);
-        d->f      = f;
-        d->t_open = armGetSystemTick();
+    if (!d->f && !open_file(d)) {
+        O2N_ERR("diagnostic file: cannot open %s", d->path);
+        d->ok = false;
+        finish_entry(d, true);
+        return;
     }
 
     if (d->at < d->size) {
