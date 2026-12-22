@@ -12213,18 +12213,17 @@ static void hl_dump(const NvnQueueHost *q, uint64_t lo, uint64_t hi)
 
 /* --- destination-alpha snapshots (diagnostic, once a run) ---------------------------
  *
- * With the destination-alpha capture: a window texture (the presented
- * picture) as it is at the first blend state into it that keeps the colour
- * and writes only alpha, or reads the destination's alpha, and after each
- * of the next draws into it (up to HLS_MAX pictures in all, HLS_LIMIT
- * bytes), copied whole into a block from the runtime's heap; with the
- * vertex and fragment stages' uniform buffer slot 0 (the first HLS_UBO
- * bytes) and up to HLS_VERTS vertices of each of those draws. hl-snap.bin
- * is written once the GPU is past the copies: it shows which draw leaves
- * the alpha that a later blend reads. Only with the diagnostics setting:
- * it takes up to HLS_LIMIT bytes of heap and writes them to the card. */
+ * Which draw leaves the alpha that a later blend reads? With the
+ * destination-alpha capture, and only with the diagnostics setting: pictures
+ * of the texture that is presented, at the first blend state into it that
+ * reads its alpha or writes alpha alone, and after each draw into it from
+ * there on, HLS_MAX in all; and of those draws uniform buffer 0 of the
+ * vertex and fragment stages and some vertices. Once the GPU has made the
+ * copies they go to hl-snap.bin: {"O2HL", 1, pictures, draws, sizeof(HlsSnap),
+ * sizeof(HlsDraw), HLS_UBO, HLS_VSTRIDE}, the HlsSnaps, the HlsDraws, the
+ * pictures. */
 #define HLS_MAX 5u
-#define HLS_LIMIT (12u << 20)
+#define HLS_LIMIT (12u << 20) /* bytes of the pictures, on the runtime's heap */
 #define HLS_UBO 256u
 #define HLS_VERTS 16u
 #define HLS_VSTRIDE 64u
@@ -12240,30 +12239,31 @@ typedef struct {
     int64_t vertex[HLS_VERTS];
     uint8_t vert[HLS_VERTS][HLS_VSTRIDE];
 } HlsDraw;
-static DkMemBlock g_hls;
-static void *g_hls_storage;
-static uint32_t g_hls_state; /* 0 watching, 1 taking, 2 waiting for the GPU, 3 done,
-                                4 the file being written (o2n/diagfile.h) */
+
+static uint32_t g_hls_state; /* 0 waits for the blend state, 1 takes pictures, 2 waits for the
+                                GPU, 4 the file is written (o2n/diagfile.h), 3 done */
+static DkMemBlock g_hls;     /* the pictures, */
+static void *g_hls_storage;  /* and its memory */
+static RecTarget g_hls_rt;
+static uint32_t g_hls_q;
+static uint32_t g_hls_bpp, g_hls_each, g_hls_cap; /* bytes of a texel, of a picture; so many fit */
+static HlsSnap g_hls_snap[HLS_MAX];
+static HlsDraw g_hls_draw[HLS_MAX];
+static uint32_t g_hls_n, g_hls_ndraw;
+static DkFence g_hls_fence;
+static uint64_t g_hls_ready; /* the present at which that was sent */
 static O2nDiagFile g_hls_df;
 static uint32_t g_hls_hdr[8];
 static O2nDiagSeg g_hls_seg[3 + HLS_MAX];
 static bool g_hls_df_gpu_done;
-static uint32_t g_hls_n, g_hls_cap, g_hls_each, g_hls_bpp, g_hls_ndraw, g_hls_q;
-static uint64_t g_hls_ready;
-static RecTarget g_hls_rt;
-static HlsSnap g_hls_snap[HLS_MAX];
-static HlsDraw g_hls_draw[HLS_MAX];
-static DkFence g_hls_fence;
 
-/* A texture of the game's window: the picture that is presented, where an
-   interface draws last (the 3D passes also write alpha alone into their own
-   targets, which are not the ones asked about). */
+/* Whether the texture is one of a window's. There the interface is drawn
+   last; the targets of 3D passes get alpha alone too, and are not meant. */
 static bool hls_window_tex(uint32_t slot)
 {
-    for (uint32_t w = 0; w < NVN_MAX_WINDOWS; w++) {
-        const NvnWinHost *h = &g_nvn.wins[w];
-        for (int32_t i = 0; i < h->ntex && i < NVN_WINDOW_TEXTURES; i++) {
-            if (h->tex[i] == slot) {
+    for (const NvnWinHost *w = g_nvn.wins; w < g_nvn.wins + NVN_MAX_WINDOWS; w++) {
+        for (int32_t i = 0; i < w->ntex && i < NVN_WINDOW_TEXTURES; i++) {
+            if (w->tex[i] == slot) {
                 return true;
             }
         }
@@ -12275,13 +12275,13 @@ static void hls_free(void)
 {
     if (g_hls) {
         dkMemBlockDestroy(g_hls);
-        g_hls = NULL;
     }
     free(g_hls_storage);
+    g_hls = NULL;
     g_hls_storage = NULL;
 }
 
-/* One picture of the target, in q's command stream at this point. */
+/* A picture of the target as it is at this place in q's commands. */
 static void hls_take(NvnQueueHost *q)
 {
     const NvnTexHost *t = nvn_tex_host(g_hls_rt.tex);
@@ -12289,50 +12289,46 @@ static void hls_take(NvnQueueHost *q)
     if (g_hls_n >= g_hls_cap || !t || !t->ok || !target_view(&g_hls_rt, &v)) {
         return;
     }
-    uint32_t lw = t->width >> v.mipLevelOffset, lh = t->height >> v.mipLevelOffset;
+    const uint32_t w = level_side(t->width, v.mipLevelOffset);
+    const uint32_t h = level_side(t->height, v.mipLevelOffset);
     HlsSnap *s = &g_hls_snap[g_hls_n];
-    *s = (HlsSnap){q->records, g_hls_n * g_hls_each, (lw ? lw : 1) * (lh ? lh : 1) * g_hls_bpp,
-                   lw ? lw : 1, lh ? lh : 1, t->format, g_hls_bpp, g_hls_rt.tex,
-                   v.layerOffset};
-    /* The copy reads what the draws before it wrote, and the draws after it
-       must not write before it read. */
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    DkImageRect r = {0, 0, v.layerOffset, s->w, s->h, 1};
-    DkCopyBuf d = {dkMemBlockGetGpuAddr(g_hls) + s->off, 0, 0}; /* packed rows */
-    dkCmdBufCopyImageToBuffer(q->cb, &v, &r, &d, 0);
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    *s = (HlsSnap){.record = q->records, .off = g_hls_n * g_hls_each, .size = w * h * g_hls_bpp,
+                   .w = w, .h = h, .fmt = t->format, .bpp = g_hls_bpp, .tex = g_hls_rt.tex,
+                   .layer = v.layerOffset};
     g_hls_n++;
+    /* Behind the draws before it, and before those behind it. */
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    rb_copy(q, &v, 0, 0, w, h, dkMemBlockGetGpuAddr(g_hls) + s->off);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
 }
 
+/* Starts with the target queue qi has bound. One try. */
 static void hls_arm(NvnQueueHost *q, uint32_t qi)
 {
-    g_hls_state = 3; /* once, whatever happens below */
+    g_hls_state = 3;
     const RecTarget *rt = &g_hl_cur_target[qi];
     const NvnTexHost *t = nvn_tex_host(rt->tex);
-    const O2nNvnFormat *nf = t ? o2n_nvn_format(t->format) : NULL;
-    uint32_t bw = 0, bh = 0;
-    uint32_t bpp = nf ? o2n_dk_format_block(nf->image, &bw, &bh) : 0;
-    if (!t || !t->ok || !bpp || bw != 1 || bh != 1 || !t->width || !t->height) {
+    g_hls_bpp = t ? texel_bytes(t->format) : 0;
+    if (!g_hls_bpp || !t->ok || !t->width || !t->height) {
         O2N_INFO("NVN hl: the target (texture %u) cannot be copied; no snapshots", rt->tex);
         return;
     }
-    g_hls_bpp = bpp;
-    g_hls_each = (t->width * t->height * bpp + 255u) & ~255u;
-    g_hls_cap = HLS_LIMIT / g_hls_each < HLS_MAX ? HLS_LIMIT / g_hls_each : HLS_MAX;
+    g_hls_each = (t->width * t->height * g_hls_bpp + 255) & ~255u;
+    g_hls_cap = HLS_LIMIT / g_hls_each;
+    g_hls_cap = g_hls_cap < HLS_MAX ? g_hls_cap : HLS_MAX;
     if (!g_hls_cap) {
         O2N_INFO("NVN hl: texture %u (%ux%u) is too large for the snapshots", rt->tex,
                  t->width, t->height);
         return;
     }
-    uint32_t size = (g_hls_cap * g_hls_each + DK_MEMBLOCK_ALIGNMENT - 1) &
-                    ~(DK_MEMBLOCK_ALIGNMENT - 1);
-    g_hls_storage = memalign(DK_MEMBLOCK_ALIGNMENT, size);
-    if (g_hls_storage) {
-        memset(g_hls_storage, 0xEE, size); /* 0xee: the copy did not happen */
-        DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, size); /* CPU uncached, GPU cached */
-        mm.storage = g_hls_storage;
-        g_hls = memblock_create(&mm);
+    const uint32_t size =
+        (g_hls_cap * g_hls_each + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1);
+    DkMemBlockMaker mk;
+    dkMemBlockMakerDefaults(&mk, g_nvn.dev, size);
+    mk.storage = g_hls_storage = memalign(DK_MEMBLOCK_ALIGNMENT, size);
+    if (mk.storage) {
+        memset(mk.storage, RB_NONE, size);
+        g_hls = memblock_create(&mk);
     }
     if (!g_hls) {
         hls_free();
@@ -12346,216 +12342,225 @@ static void hls_arm(NvnQueueHost *q, uint32_t qi)
     hls_take(q);
     O2N_INFO("NVN hl: snapshots of texture %u (%ux%u fmt 0x%x) from record %lu of queue %u: "
              "now and after each of the next %u draws into it",
-             rt->tex, t->width, t->height, t->format, (unsigned long)q->records, qi + 1,
-             g_hls_cap - 1);
+             rt->tex, t->width, t->height, t->format, LU(q->records), qi + 1, g_hls_cap - 1);
 }
 
-/* Ends the pictures: the GPU signals when it is past them. */
+/* No more pictures: a fence behind them, in q's commands or on its own. */
 static void hls_end(NvnQueueHost *q, bool in_stream)
 {
+    g_hls_state = 2;
+    g_hls_ready = g_presents_seen;
     if (in_stream) {
         dkCmdBufSignalFence(q->cb, &g_hls_fence, true);
-    } else {
-        dkQueueSignalFence(q->q, &g_hls_fence, true);
-        dkQueueFlush(q->q);
-        queue_sent(q->q);
+        return;
     }
-    g_hls_ready = g_presents_seen;
-    g_hls_state = 2;
+    dkQueueSignalFence(q->q, &g_hls_fence, true);
+    dkQueueFlush(q->q);
+    queue_sent(q->q);
 }
 
-/* After a draw into the target: what it read (uniform buffers, vertices),
-   then a picture. */
+/* The numbers of a draw's first vertices; of an indexed one different ones,
+   from its first 256 indices. */
+static void hls_vertices(HlsDraw *d, uint32_t op, const void *pl)
+{
+    if (op != OP_DRAW_IDX) {
+        const RecDraw *r = pl;
+        d->count = r->count;
+        d->nverts = r->count < HLS_VERTS ? r->count : HLS_VERTS;
+        for (uint32_t i = 0; i < d->nverts; i++) {
+            d->vertex[i] = (int64_t)r->first + i;
+        }
+        return;
+    }
+    const RecDrawIdx *r = pl;
+    const uint32_t size = index_size(r->type), n = r->count < 256 ? r->count : 256;
+    const uint8_t *ib = n ? cap_cpu(r->ib, (uint64_t)n * size) : NULL;
+    d->count = r->count;
+    for (uint32_t i = 0; ib && i < n && d->nverts < HLS_VERTS; i++) {
+        const int64_t v = (int64_t)index_at(ib, size, i) + r->base_vertex;
+        uint32_t k = 0;
+        while (k < d->nverts && d->vertex[k] != v) {
+            k++;
+        }
+        if (k == d->nverts) {
+            d->vertex[d->nverts++] = v;
+        }
+    }
+}
+
+/* After a draw while pictures are taken: if it was into the target, what it
+   read and a picture. */
 static void hls_after_draw(NvnQueueHost *q, uint32_t op, const void *pl)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    if (qi != g_hls_q || g_hl_cur_rt[qi] != g_hls_rt.tex || g_hls_ndraw >= HLS_MAX) {
+    const uint32_t qi = queue_index(q);
+    if (qi != g_hls_q || g_hls_ndraw == HLS_MAX || g_hl_cur_rt[qi] != g_hls_rt.tex) {
         return;
     }
     HlsDraw *d = &g_hls_draw[g_hls_ndraw++];
     memset(d, 0, sizeof(*d));
     d->record = q->records;
     d->op = op;
+    d->stride = g_cap_vb_stride;
     for (uint32_t st = 0; st < 2; st++) {
-        uint64_t a = q->rs.ubo[st][0][0], n = q->rs.ubo[st][0][1];
-        uint32_t take = n < HLS_UBO ? (uint32_t)n : HLS_UBO;
-        const uint8_t *src = a && take ? cap_cpu(a, take) : NULL;
-        if (src) {
-            memcpy(d->ubo[st], src, take);
-            d->ubo_size[st] = take;
+        const uint64_t addr = q->rs.ubo[st][0][0], size = q->rs.ubo[st][0][1];
+        const uint32_t n = size < HLS_UBO ? (uint32_t)size : HLS_UBO;
+        const uint8_t *from = addr && n ? cap_cpu(addr, n) : NULL;
+        if (from) {
+            memcpy(d->ubo[st], from, n);
+            d->ubo_size[st] = n;
         }
     }
-    uint32_t stride = g_cap_vb_stride, nb = stride < HLS_VSTRIDE ? stride : HLS_VSTRIDE;
-    d->stride = stride;
-    if (op == OP_DRAW_IDX) {
-        const RecDrawIdx *r = pl;
-        uint32_t isz = r->type == 0 ? 1 : r->type == 1 ? 2 : 4;
-        uint32_t take = r->count < 256 ? r->count : 256;
-        const uint8_t *ib = take ? cap_cpu(r->ib, (uint64_t)take * isz) : NULL;
-        d->count = r->count;
-        for (uint32_t i = 0; ib && i < take && d->nverts < HLS_VERTS; i++) {
-            uint32_t ix = isz == 1 ? ib[i] : isz == 2 ? ((const uint16_t *)ib)[i]
-                                                      : ((const uint32_t *)ib)[i];
-            int64_t v = (int64_t)ix + r->base_vertex;
-            bool dup = false;
-            for (uint32_t j = 0; j < d->nverts && !dup; j++) {
-                dup = d->vertex[j] == v;
-            }
-            if (!dup) {
-                d->vertex[d->nverts++] = v;
-            }
-        }
-    } else {
-        const RecDraw *r = pl;
-        d->count = r->count;
-        for (uint32_t i = 0; i < r->count && d->nverts < HLS_VERTS; i++) {
-            d->vertex[d->nverts++] = (int64_t)r->first + i;
-        }
-    }
-    for (uint32_t i = 0; i < d->nverts; i++) {
-        int64_t v = d->vertex[i];
-        const uint8_t *w = v >= 0 && stride && (uint64_t)v * stride + nb <= g_cap_vb_size
-                               ? cap_cpu(g_cap_vb + (uint64_t)v * stride, nb)
-                               : NULL;
-        if (w) {
-            memcpy(d->vert[i], w, nb);
+    hls_vertices(d, op, pl);
+    const uint32_t bytes = d->stride < HLS_VSTRIDE ? d->stride : HLS_VSTRIDE;
+    for (uint32_t i = 0; d->stride && i < d->nverts; i++) {
+        const uint64_t off = (uint64_t)d->vertex[i] * d->stride;
+        const uint8_t *from = d->vertex[i] >= 0 && off + bytes <= g_cap_vb_size
+                                  ? cap_cpu(g_cap_vb + off, bytes)
+                                  : NULL;
+        if (from) {
+            memcpy(d->vert[i], from, bytes);
         }
     }
     hls_take(q);
-    if (g_hls_n >= g_hls_cap || g_hls_ndraw >= HLS_MAX) {
+    if (g_hls_n >= g_hls_cap || g_hls_ndraw == HLS_MAX) {
         hls_end(q, true);
     }
 }
 
-/* At each present: ends an unfinished set, then writes the file once the
-   GPU is past the copies (or after 120 presents, with what was copied). */
 static void hls_done(O2nDiagFile *d, bool ok)
 {
     O2N_INFO("NVN hl: %s %u snapshot(s) and %u draw(s) to %s%s", ok ? "wrote" : "could not write",
              g_hls_n, g_hls_ndraw, d->path, g_hls_df_gpu_done ? "" : " (the GPU had not signalled)");
 }
 
-static void hls_present(void)
+/* Hands the file to the launcher's main thread. False: it takes no more. */
+static bool hls_write(void)
 {
-    if (g_hls_state == 4) {
-        if (!o2n_diagfile_busy(&g_hls_df)) {
-            hls_free();
-            g_hls_state = 3;
-        }
-        return;
-    }
-    if (g_hls_state == 1) {
-        NvnQueueHost *q = &g_nvn.queues[g_hls_q];
-        if (!q->q) {
-            hls_free();
-            g_hls_state = 3;
-            return;
-        }
-        hls_end(q, false);
-        return;
-    }
-    if (g_hls_state != 2) {
-        return;
-    }
-    bool done = dkFenceWait(&g_hls_fence, 0) == DkResult_Success;
-    if (!done && g_presents_seen < g_hls_ready + 120) {
-        return;
-    }
-    /* The file, written by the launcher main thread; the memory is freed at
-       the first present after it is done (state 4). */
-    O2nDiagFile *d = &g_hls_df;
-    o2n_snprintf(d->path, sizeof(d->path), "%s/hl-snap.bin", o2n_log_dir());
-    const uint32_t hdr[8] = {0x4c48324fu /* "O2HL" */, 1u, g_hls_n, g_hls_ndraw,
-                             (uint32_t)sizeof(HlsSnap), (uint32_t)sizeof(HlsDraw),
-                             HLS_UBO, HLS_VSTRIDE};
+    const uint32_t hdr[8] = {0x4c48324fu /* "O2HL" */, 1, g_hls_n, g_hls_ndraw, sizeof(HlsSnap),
+                             sizeof(HlsDraw), HLS_UBO, HLS_VSTRIDE};
     memcpy(g_hls_hdr, hdr, sizeof(hdr));
-    uint32_t ns = 0;
-    g_hls_seg[ns++] = (O2nDiagSeg){g_hls_hdr, sizeof(g_hls_hdr)};
-    g_hls_seg[ns++] = (O2nDiagSeg){g_hls_snap, (uint64_t)sizeof(HlsSnap) * g_hls_n};
-    g_hls_seg[ns++] = (O2nDiagSeg){g_hls_draw, (uint64_t)sizeof(HlsDraw) * g_hls_ndraw};
-    const uint8_t *b = dkMemBlockGetCpuAddr(g_hls);
+    g_hls_seg[0] = (O2nDiagSeg){g_hls_hdr, sizeof(g_hls_hdr)};
+    g_hls_seg[1] = (O2nDiagSeg){g_hls_snap, g_hls_n * sizeof(HlsSnap)};
+    g_hls_seg[2] = (O2nDiagSeg){g_hls_draw, g_hls_ndraw * sizeof(HlsDraw)};
+    O2nDiagFile *d = &g_hls_df;
+    d->size = g_hls_seg[0].size + g_hls_seg[1].size + g_hls_seg[2].size;
+    const uint8_t *pictures = dkMemBlockGetCpuAddr(g_hls);
     for (uint32_t i = 0; i < g_hls_n; i++) {
-        g_hls_seg[ns++] = (O2nDiagSeg){b + g_hls_snap[i].off, g_hls_snap[i].size};
+        g_hls_seg[3 + i] = (O2nDiagSeg){pictures + g_hls_snap[i].off, g_hls_snap[i].size};
+        d->size += g_hls_snap[i].size;
     }
-    d->size = 0;
-    for (uint32_t i = 0; i < ns; i++) {
-        d->size += g_hls_seg[i].size;
-    }
-    d->fill = NULL;
+    o2n_snprintf(d->path, sizeof(d->path), "%s/hl-snap.bin", o2n_log_dir());
     d->segs = g_hls_seg;
-    d->nsegs = ns;
+    d->nsegs = 3 + g_hls_n;
+    d->fill = NULL;
     d->done = hls_done;
     d->ctx = NULL;
-    g_hls_df_gpu_done = done;
     if (o2n_diagfile_post(d)) {
-        g_hls_state = 4;
-    } else {
-        O2N_ERR("NVN hl: the diagnostic file queue is full; %s is left out", d->path);
-        g_hls_state = 3;
+        return true;
+    }
+    O2N_ERR("NVN hl: the diagnostic file queue is full; %s is left out", d->path);
+    return false;
+}
+
+/* At each present: goes on to the next state when it can. */
+static void hls_present(void)
+{
+    bool over = false;
+    if (g_hls_state == 1) {
+        /* The frame had fewer draws. */
+        NvnQueueHost *q = &g_nvn.queues[g_hls_q];
+        over = !q->q;
+        if (!over) {
+            hls_end(q, false);
+        }
+    } else if (g_hls_state == 2) {
+        g_hls_df_gpu_done = dkFenceWait(&g_hls_fence, 0) == DkResult_Success;
+        if (g_hls_df_gpu_done || g_presents_seen >= g_hls_ready + 120) {
+            over = !hls_write();
+            g_hls_state = 4;
+        }
+    } else if (g_hls_state == 4) {
+        over = !o2n_diagfile_busy(&g_hls_df);
+    }
+    if (over) {
         hls_free();
+        g_hls_state = 3;
     }
 }
 
-/* Until the destination-alpha capture is done (g_hl): each queue's colour
-   target 0, vertex buffer 0 and stream 0's stride, and the first blend state
-   with a destination-alpha factor. */
+/* The destination-alpha capture starts with the record in replay, a blend
+   state. */
+static void hl_start(const NvnQueueHost *q, uint32_t qi)
+{
+    g_hl = 2;
+    g_hl_rt = g_hl_cur_rt[qi];
+    O2N_INFO("NVN cap: first blend with destination alpha (record %lu of queue %u, "
+             "colour target texture %u): the %u records before it and the rest of "
+             "this frame's records into that target follow",
+             LU(q->records), qi + 1, g_hl_rt, HL_BEFORE);
+    if (g_cap_on) {
+        return; /* the capture that runs logs them */
+    }
+    g_cap_rt_only = true;
+    g_cap_skip = g_cap_3d = g_cap_compute = false;
+    cap_start(g_presents_seen + 1, CAP_HL_LINES);
+    hl_dump(q, q->records > HL_BEFORE ? q->records - HL_BEFORE : 1, q->records - 1);
+}
+
+/* For each record until that capture is over: follows the colour target 0 and
+   vertex buffer 0, and looks for the blend state. */
 static void hl_watch(const NvnQueueHost *q, uint32_t op, const void *pl)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    if (op == OP_RENDER_TARGETS) {
+    static const RecTarget none;
+    const uint32_t qi = queue_index(q);
+    switch (op) {
+    case OP_RENDER_TARGETS: {
         const RecRenderTargets *r = pl;
+        g_hl_cur_target[qi] = r->ncolor ? r->color[0] : none;
         g_hl_cur_rt[qi] = r->ncolor ? r->color[0].tex : 0;
-        g_hl_cur_target[qi] = r->ncolor ? r->color[0] : (RecTarget){0};
-    } else if (op == OP_VBUF) {
+        break;
+    }
+    case OP_VBUF: {
         const RecBuffer *r = pl;
-        if (r->slot == 0) {
+        if (!r->slot) {
             g_cap_vb = r->addr;
             g_cap_vb_size = r->size;
         }
-    } else if (op == OP_VSTREAM) {
+        break;
+    }
+    case OP_VSTREAM: {
         const RecWords *r = pl;
         g_cap_vb_stride = r->n ? r->words[0] : 0;
-    } else if (op == OP_BLEND && g_hl == 0) {
-        const RecWords *r = pl;
-        DkBlendState b;
-        memcpy(&b, &r->words[1], 4);
-        bool da = false;
-        const uint32_t f[4] = {b.srcColorBlendFactor, b.dstColorBlendFactor,
-                               b.srcAlphaBlendFactor, b.dstAlphaBlendFactor};
-        for (int i = 0; i < 4; i++) {
-            da = da || f[i] == DkBlendFactor_DstAlpha || f[i] == DkBlendFactor_InvDstAlpha;
+        break;
+    }
+    case OP_BLEND: {
+        if (g_hl || !g_hl_cur_rt[qi]) {
+            break;
         }
-        /* Colour kept, alpha written: the mask's own draws, before the blend
-           that reads it. */
-        bool keep = b.srcColorBlendFactor == DkBlendFactor_Zero &&
-                    b.dstColorBlendFactor == DkBlendFactor_One && b.colorBlendOp == DkBlendOp_Add;
-        if ((da || keep) && g_o2n_gfx.diagnostics && g_hl_cur_rt[qi] && g_hls_state == 0 &&
+        DkBlendState b;
+        _Static_assert(sizeof(b) == 4, "a blend state in a record");
+        memcpy(&b, &((const RecWords *)pl)->words[1], sizeof(b));
+        const uint32_t factor[4] = {b.srcColorBlendFactor, b.dstColorBlendFactor,
+                                    b.srcAlphaBlendFactor, b.dstAlphaBlendFactor};
+        bool reads = false;
+        for (uint32_t i = 0; i < 4; i++) {
+            reads |= factor[i] == DkBlendFactor_DstAlpha || factor[i] == DkBlendFactor_InvDstAlpha;
+        }
+        /* The draws of the mask itself keep the colour; they come before. */
+        const bool mask = b.colorBlendOp == DkBlendOp_Add &&
+                          b.srcColorBlendFactor == DkBlendFactor_Zero &&
+                          b.dstColorBlendFactor == DkBlendFactor_One;
+        if ((reads || mask) && !g_hls_state && g_o2n_gfx.diagnostics &&
             hls_window_tex(g_hl_cur_rt[qi])) {
             hls_arm((NvnQueueHost *)q, qi);
         }
-        if (da && g_hl_cur_rt[qi]) {
-            /* A 2D interface may draw into its target only when it changes:
-               the records before this one (the mask's clearing quad) come
-               from the flight recorder, the rest of this frame's records into
-               the target follow. */
-            g_hl = 2;
-            g_hl_rt = g_hl_cur_rt[qi];
-            O2N_INFO("NVN cap: first blend with destination alpha (record %lu of queue %u, "
-                     "colour target texture %u): the %u records before it and the rest of "
-                     "this frame's records into that target follow",
-                     (unsigned long)q->records, qi + 1, g_hl_rt, HL_BEFORE);
-            if (g_cap_on) {
-                return; /* another capture runs: it logs what follows */
-            }
-            g_cap_on = true;
-            g_cap_rt_only = true;
-            g_cap_skip = false;
-            g_cap_3d = g_cap_compute = false;
-            g_cap_max = CAP_HL_LINES;
-            g_cap_lines = g_cap_records = 0;
-            g_cap_frame = g_presents_seen + 1;
-            hl_dump(q, q->records > HL_BEFORE ? q->records - HL_BEFORE : 1, q->records - 1);
+        if (reads) {
+            hl_start(q, qi);
         }
+        break;
+    }
+    default:
+        break;
     }
 }
 
