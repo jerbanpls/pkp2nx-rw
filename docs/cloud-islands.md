@@ -35,8 +35,7 @@ To route only private Cloud Islands traffic to your own server on your LAN
 
 1. Start `pkp2nx-cloud-server` (`Docker` / `Unraid` / Python). Step-by-step
    instructions for Unraid, Linux or Raspberry Pi, Windows or Mac, and Synology or
-   other NAS are in its setup guide, `docs/SETUP.md` in the `pkp2nx-cloud-server`
-   repository.
+   other NAS are in its [setup guide](https://pkp2nx.com/cloud-server).
    On first boot it
    generates its own private CA and server certificate in `/certs` and outputs
    `/certs/ca.der`. Never share your `ca.key` or `server.key`.
