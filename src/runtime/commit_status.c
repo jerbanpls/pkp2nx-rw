@@ -1,0 +1,282 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
+
+/* Lazy memory's lines in the status log, and the look at the address space
+   that they and the set-up need. */
+
+#include <stdio.h>
+#include <string.h>
+
+#include "commit_priv.h"
+#include "o2n/commit_boot.h"
+#include "o2n/gate.h"
+#include "o2n/heapalias.h"
+#include "o2n/log.h"
+#include "o2n/pinfault.h"
+#include "o2n/zerofill.h"
+
+#define MIB(bytes) LU((bytes) >> 20)
+
+/* --- the address space ----------------------------------------------------------- */
+
+uint64_t o2n_mem_info(uint32_t id)
+{
+    u64 value = 0;
+    return R_SUCCEEDED(svcGetInfo(&value, id, CUR_PROCESS_HANDLE, 0)) ? value : 0;
+}
+
+bool o2n_mem_query(uint64_t addr, MemoryInfo *mi)
+{
+    u32 page;
+    if (R_SUCCEEDED(svcQueryMemory(mi, &page, addr))) {
+        return true;
+    }
+    memset(mi, 0, sizeof(*mi));
+    return false;
+}
+
+bool o2n_mem_next(uint64_t *at, MemoryInfo *mi)
+{
+    if (*at == UINT64_MAX || !o2n_mem_query(*at, mi) || !mi->size) {
+        return false;
+    }
+    const uint64_t end = mi->addr + mi->size;
+    *at = end > *at ? end : UINT64_MAX; /* the last block ends at 2^64 */
+    return true;
+}
+
+/* --- memory outside the heap ------------------------------------------------------- */
+
+/* By the low byte of svcQueryMemory's type. */
+static const char *const k_states[] = {
+    [0x00] = "unmapped",     [0x01] = "io",          [0x02] = "static",
+    [0x03] = "code",         [0x04] = "code data",   [0x05] = "heap",
+    [0x06] = "shared",       [0x07] = "alias",       [0x08] = "module code",
+    [0x09] = "module data",  [0x0a] = "ipc0",        [0x0b] = "stack",
+    [0x0c] = "tls",          [0x0d] = "transfer (isolated)", [0x0e] = "transfer",
+    [0x0f] = "process",      [0x10] = "reserved",    [0x11] = "ipc1",
+    [0x12] = "ipc3",         [0x13] = "kernel stack", [0x14] = "code ro",
+    [0x15] = "code rw",      [0x16] = "coverage",    [0x17] = "insecure",
+};
+#define STATES (sizeof(k_states) / sizeof(k_states[0]))
+
+/* The part of [from, to) inside [lo, lo + size). */
+static uint64_t overlap(uint64_t from, uint64_t to, uint64_t lo, uint64_t size)
+{
+    from = from > lo ? from : lo;
+    to = to < lo + size ? to : lo + size;
+    return from < to ? to - from : 0;
+}
+
+/* Logged when the total moved by 4 MiB since it was last, and at the end. */
+static void log_outside(const O2nCommit *c, bool final)
+{
+    static uint64_t logged;
+    uint64_t bytes[STATES + 1] = {0}; /* the last: states without a name here */
+    uint64_t total = 0, addr = 0;
+    const uint64_t heap = c->base, behind = o2n_heap_b(heap); /* the same if it is not aliased */
+    MemoryInfo mi;
+    for (int blocks = 0; blocks < 8192; blocks++) {
+        /* Each chunk of the heap can be a block: both ranges are passed over. */
+        if (addr - heap < c->cap) {
+            addr = heap + c->cap;
+        } else if (addr - behind < c->cap) {
+            addr = behind + c->cap;
+        } else if (o2n_mem_next(&addr, &mi)) {
+            const uint32_t state = o2n_mem_state(&mi);
+            if (state != MemType_Unmapped && state != MemType_Io && state != MemType_Reserved) {
+                const uint64_t n =
+                    mi.size - overlap(mi.addr, mi.addr + mi.size, heap, c->cap);
+                bytes[state < STATES ? state : STATES] += n;
+                total += n;
+            }
+        } else {
+            break;
+        }
+    }
+    const uint64_t moved = total > logged ? total - logged : logged - total;
+    if (!final && moved < 4ull << 20) {
+        return;
+    }
+    logged = total;
+    char line[256] = "";
+    size_t len = 0;
+    for (size_t s = 0; s <= STATES && len < sizeof(line); s++) {
+        if (bytes[s] >> 20) {
+            len += (size_t)snprintf(line + len, sizeof(line) - len, ", %s %lu",
+                                    s < STATES ? k_states[s] : "other", MIB(bytes[s]));
+        }
+    }
+    O2N_INFO("memory: outside lazy memory %lu MiB mapped (MiB by state%s; io and reserved "
+             "not counted)",
+             MIB(total), len ? line : ": none");
+}
+
+/* --- who touched it ---------------------------------------------------------------- */
+
+#define WINDOW_MIN (16ull << 20) /* mapped since the last status: worth a list */
+#define WINDOW_PAIRS 6
+#define TOP_PAIRS 12
+
+typedef struct {
+    unsigned long whole, tenth;
+} Mib;
+
+static Mib chunks_mib(const O2nCommit *c, uint64_t chunks)
+{
+    const uint64_t tenths = ((chunks << c->shift) * 10) >> 20;
+    return (Mib){LU(tenths / 10), LU(tenths % 10)};
+}
+
+static void log_pairs(const O2nCommit *c, const O2nCommitPc *pair, uint32_t n)
+{
+    for (const O2nCommitPc *end = pair + n; pair < end; pair++) {
+        char pc[48], lr[48];
+        const Mib mib = chunks_mib(c, pair->count);
+        o2n_gate_describe(pair->pc, pc, sizeof(pc));
+        o2n_gate_describe(pair->lr, lr, sizeof(lr));
+        O2N_INFO("  %s (lr %s): %lu (%lu.%lu MiB)", pc, lr, LU(pair->count), mib.whole, mib.tenth);
+    }
+}
+
+/* Since the last status. A save or a load takes hundreds of MiB at once, and
+   the list of the whole run is full of the first minutes' pairs. */
+static void log_window(O2nCommit *c)
+{
+    O2nCommitPc pair[WINDOW_PAIRS];
+    uint64_t rest = 0;
+    const uint32_t n = o2n_commit_window_pcs(c, pair, WINDOW_PAIRS, &rest);
+    uint64_t all = rest;
+    for (uint32_t i = 0; i < n; i++) {
+        all += pair[i].count;
+    }
+    if (all << c->shift < WINDOW_MIN) {
+        return;
+    }
+    const Mib mib = chunks_mib(c, all), rest_mib = chunks_mib(c, rest);
+    O2N_INFO("lazy memory: %lu.%lu MiB mapped on fault since the last status line, "
+             "by faulting pc and lr (approximate; %lu.%lu MiB at pairs not counted):",
+             mib.whole, mib.tenth, rest_mib.whole, rest_mib.tenth);
+    log_pairs(c, pair, n);
+}
+
+static void log_whole_run(const O2nCommit *c)
+{
+    O2nCommitPc pair[TOP_PAIRS];
+    uint64_t rest = 0;
+    const uint32_t n = o2n_commit_top_pcs(c, pair, TOP_PAIRS, &rest);
+    if (n) {
+        O2N_INFO("lazy memory: chunks mapped on fault, by faulting pc and lr (approximate):");
+        log_pairs(c, pair, n);
+    }
+    if (rest) {
+        O2N_INFO("  other pairs: %lu", LU(rest));
+    }
+}
+
+/* --- the status --------------------------------------------------------------------- */
+
+/* A thread's TLS page inside the game's heap is what the set-up tries to
+   prevent (find_tls_span in commit_boot.c): an error each time there are more. */
+static void check_tls_pages(const O2nCommit *c)
+{
+    static uint32_t most;
+    static uint64_t most_met;
+    uint64_t first = 0, addr = c->base;
+    uint32_t inside = 0;
+    MemoryInfo mi;
+    while (addr < c->base + c->cap && o2n_mem_next(&addr, &mi)) {
+        if (o2n_mem_state(&mi) == MemType_ThreadLocal && !inside++) {
+            first = mi.addr;
+        }
+    }
+    const uint64_t met = __atomic_load_n(&g_o2n_heap_stat.tls_pages, __ATOMIC_RELAXED);
+    if (inside <= most && met <= most_met) {
+        return;
+    }
+    most = inside > most ? inside : most;
+    most_met = met;
+    O2N_ERR("lazy memory: %u thread TLS page(s) inside the game's heap range now (the "
+            "first at 0x%lx); %lu met while showing chunks (the first at 0x%lx): the "
+            "game's heap can write over those threads' TLS",
+            inside, LU(first), LU(met),
+            LU(__atomic_load_n(&g_o2n_heap_stat.tls_first, __ATOMIC_RELAXED)));
+}
+
+static void log_alias(const O2nCommit *c)
+{
+    const O2nHeapAliasStat *h = &g_o2n_heap_stat;
+    if (!o2n_heap_alias_on()) {
+        return;
+    }
+    O2N_INFO("lazy memory: heap aliases: %lu shown whole, %lu in pieces, %lu taken back whole, "
+             "%lu in pieces; %u failed (first 0x%x)",
+             LU(h->shown), LU(h->pieced), LU(h->taken), LU(h->taken_pieced), h->fails,
+             h->fail_rc);
+    check_tls_pages(c);
+}
+
+static void log_pinned(void)
+{
+    const O2nPinStat *p = &g_o2n_pin_stat;
+    if (p->faults || p->refused || p->gave_up) {
+        O2N_INFO("lazy memory: %lu faults inside SDK critical sections mapped by a helper "
+                 "(longest wait %lu us), %lu not handled (last at 0x%lx)",
+                 LU(p->faults), LU(p->longest_ns / 1000), LU(p->refused + p->gave_up),
+                 LU(p->last_far));
+    }
+}
+
+static void log_waits(const O2nCommit *c)
+{
+    const uint64_t waits = __atomic_load_n(&c->oom_waits, __ATOMIC_RELAXED);
+    uint64_t woken = __atomic_load_n(&g_o2n_oom_woken, __ATOMIC_RELAXED);
+    if (!waits) {
+        return;
+    }
+    woken = woken < waits ? woken : waits; /* counted at another moment */
+    O2N_INFO("lazy memory: game threads waited %lu times for memory after a failed map "
+             "(each wait asks for a reclaim pass): %lu ran the full %lu ms, %lu ended early "
+             "when memory was given back",
+             LU(waits), LU(waits - woken), LU(O2N_COMMIT_OOM_WAIT_NS / 1000000), LU(woken));
+}
+
+void o2n_commit_log_status(bool final)
+{
+    O2nCommit *c = &g_o2n_commit;
+    if (!g_o2n_gate.lazy) {
+        return;
+    }
+    O2N_INFO("lazy memory: %lu MiB mapped (%lu chunks: %lu on fault, %lu before SVCs; %lu "
+             "repeats) of a %lu MiB heap; system resource %lu of %lu KiB; process %lu of %lu "
+             "MiB",
+             MIB(o2n_commit_bytes(c)), LU(c->chunks), LU(c->faults), LU(c->pre), LU(c->repeats),
+             MIB(__atomic_load_n(&c->limit, __ATOMIC_RELAXED)),
+             LU(o2n_mem_info(InfoType_SystemResourceSizeUsed) >> 10),
+             LU(o2n_mem_info(InfoType_SystemResourceSizeTotal) >> 10),
+             MIB(o2n_mem_info(InfoType_UsedMemorySize)),
+             MIB(o2n_mem_info(InfoType_TotalMemorySize)));
+    log_alias(c);
+    log_pinned();
+    log_outside(c, final);
+    const uint64_t skipped = __atomic_load_n(&g_o2n_zero_fill.skipped, __ATOMIC_RELAXED);
+    const uint64_t dropped = __atomic_load_n(&c->dropped, __ATOMIC_RELAXED);
+    if (skipped || dropped) {
+        O2N_INFO("lazy memory: zero fills left %lu MiB unmapped so far; %lu MiB given back "
+                 "(content no longer needed)",
+                 MIB(skipped << c->shift), MIB(dropped << c->shift));
+    }
+    log_waits(c);
+    if (c->fail_count) {
+        O2N_ERR("lazy memory: %u map(s) failed, the first for the chunk at 0x%lx: 0x%x",
+                c->fail_count, LU(c->fail_addr), c->fail_rc);
+    }
+    if (c->gave_up) {
+        O2N_ERR("lazy memory: %u fault(s) kept repeating on a chunk marked mapped", c->gave_up);
+    }
+    if (final) {
+        log_whole_run(c);
+    } else {
+        log_window(c);
+    }
+}

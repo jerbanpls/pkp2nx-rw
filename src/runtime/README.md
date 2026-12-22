@@ -16,7 +16,7 @@ Everything from the title's start to the game's stop.
 | `logfile.c` | Drains the log ring to the SD card |
 | `stall.c` | Stall report: thread registers and call chains when the game stops presenting |
 | `gamelog.c` | The game's debug print and probes |
-| `commit_boot.c`, `commit_asm.s` | Lazy memory: setup, self-test, the fault entry |
+| `commit_boot.c`, `commit_test.c`, `commit_status.c`, `commit_wait.c`, `commit_asm.s` | Lazy memory: setup, self-test, status lines, waiting for memory, the fault entry |
 | `reclaim.c` | Gives all-zero lazy memory back when the process runs short |
 | `zerofill.c` | Zero fills of lazy memory |
 | `romfs_boot.c`, `romfs_io.c` | RomFS from the SD card: image build at boot, reads on game threads |
