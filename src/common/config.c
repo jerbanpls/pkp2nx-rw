@@ -1910,40 +1910,44 @@ bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path)
 
 bool o2n_scene_choice(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *ch)
 {
+    memset(ch, 0, sizeof *ch);
+    if (!gi->scene_site_count)
+        return false;
     O2nConfig own;
     if (!cfg) {
         o2n_config_defaults(&own);
         o2n_config_game_defaults(&own, gi);
         cfg = &own;
     }
-    memset(ch, 0, sizeof *ch);
-    ch->on = gi->scene_site_count > 0;
 
+    /* The list starts at the largest size. */
     O2nSize list[O2N_RENDER_SIZE_MAX];
-    o2n_render_sizes(gi, list, O2N_RENDER_SIZE_MAX);
-    const O2nSize rs = list[o2n_render_size_index(gi, cfg->render_w, cfg->render_h)];
-    const O2nSize fs = list[o2n_render_size_index(gi, cfg->floor_w, cfg->floor_h)];
-    ch->rw = rs.w;
-    ch->rh = rs.h;
-    ch->upscaler = o2n_upscaling_member(gi, cfg) >= 0;
-    if (ch->upscaler && !gi->upscale_always) {
-        ch->pw = O2N_OUTPUT_WIDTH;
-        ch->ph = O2N_OUTPUT_HEIGHT;
-    } else {
-        ch->pw = rs.w;
-        ch->ph = rs.h;
-    }
+    uint32_t count = o2n_render_sizes(gi, list, O2N_RENDER_SIZE_MAX);
+    uint32_t at = o2n_render_size_index(gi, cfg->render_w, cfg->render_h);
+    uint32_t low = o2n_render_size_index(gi, cfg->floor_w, cfg->floor_h);
+    if (!low && count > 1)
+        low = 1; /* the largest size is no floor */
+    ch->on = true;
     ch->fps = (uint16_t)cfg->fps_limit;
     ch->aim = gi->scene_aim ? gi->scene_aim : 100;
     ch->fps_budget = (float)ch->fps * 100.0f / (float)ch->aim;
-    ch->dyn = cfg->dynamic && ch->fps && (fs.w < rs.w || fs.h < rs.h) && o2n_scene_dynamic(gi);
-    ch->fw = ch->dyn ? fs.w : rs.w;
-    ch->fh = ch->dyn ? fs.h : rs.h;
+    ch->dyn = cfg->dynamic && ch->fps && low > at && o2n_scene_dynamic(gi);
+    if (!ch->dyn)
+        low = at;
+    ch->rw = list[at].w;
+    ch->rh = list[at].h;
+    ch->fw = list[low].w;
+    ch->fh = list[low].h;
+
+    ch->upscaler = o2n_upscaling_member(gi, cfg) >= 0;
+    const O2nSize *picture = ch->upscaler && !gi->upscale_always ? &list[0] : &list[at];
+    ch->pw = picture->w;
+    ch->ph = picture->h;
     if (gi->scene_step_w) {
         ch->cap = (uint16_t)((ch->pw - ch->rw) / gi->scene_step_w);
         ch->steps = (uint16_t)((ch->pw - ch->fw) / gi->scene_step_w);
     }
-    return ch->on;
+    return true;
 }
 
 /* The immediate of a mov wide word, replaced. */

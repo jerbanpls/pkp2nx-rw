@@ -218,6 +218,7 @@ uint64_t o2n_rovl_piece(const O2nRovl *ov, uint32_t n, uint32_t entry, uint64_t 
                         uint64_t *pack, uint32_t *index)
 {
     *pack = UINT64_MAX;
+    *index = UINT32_MAX;
     uint32_t begin = 0, count = n;
     while (begin < n) {
         uint32_t mid = begin + (n-begin)/2;

@@ -37,7 +37,7 @@ void o2n_up_uniforms(O2nUpUniforms *u,O2nUpRect s,uint32_t tw,uint32_t th,
 }
 O2nUpRect o2n_up_window_rect(O2nUpRect d,uint32_t h,bool flip)
 {
-    if(flip)d.y=h-d.y-d.h;
+    if(flip)d.y=(uint64_t)d.y+d.h<=h?h-d.y-d.h:0;
     return d;
 }
 

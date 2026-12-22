@@ -13,7 +13,7 @@
 /* VP8 frame tag and uncompressed key-frame header (RFC 6386, section 9). */
 bool o2n_vp8_frame_size(const uint8_t *p, size_t n, int *w, int *h)
 {
-    if (n < 10 || (p[0] & 1) || p[3] != 0x9d || p[4] != 1 || p[5] != 0x2a)
+    if (!p || n < 10 || (p[0] & 1) || p[3] != 0x9d || p[4] != 1 || p[5] != 0x2a)
         return false;
     int width = p[6] | ((p[7] & 63) << 8);
     int height = p[8] | ((p[9] & 63) << 8);
@@ -53,7 +53,7 @@ static unsigned read_bits(HeaderReader *r, unsigned count)
 bool o2n_vp9_frame_size(const uint8_t *p, size_t n, int *w, int *h)
 {
     HeaderReader r = { .data = p, .left = n };
-    if (read_bits(&r, 2) != 2)
+    if (!p || read_bits(&r, 2) != 2)
         return false;
     unsigned profile = read_bits(&r, 1);
     profile |= read_bits(&r, 1) << 1;
@@ -86,10 +86,7 @@ bool o2n_vp9_frame_size(const uint8_t *p, size_t n, int *w, int *h)
 
 size_t o2n_nv12_size(int w, int h)
 {
-    if (w <= 0 || h <= 0 || (size_t)w > SIZE_MAX / (size_t)h)
-        return 0;
-    size_t luma = (size_t)w * h;
-    return luma <= SIZE_MAX - luma / 2 ? luma + luma / 2 : 0;
+    return w > 0 && h > 0 ? (size_t)w * h * 3 / 2 : 0;
 }
 
 static int smaller(int a, int b) { return a < b ? a : b; }
@@ -102,41 +99,45 @@ static void planar_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us,
         return;
 
     int cols = smaller(pw, w), rows = smaller(ph, h);
-    for (int row = 0; row < h; row++) {
+    bool pad = cols < w || rows < h;
+    for (int row = 0; row < rows; row++) {
         uint8_t *out = dst + (size_t)row * w;
-        if (row < rows) {
-            memcpy(out, y + (ptrdiff_t)row * ys, cols);
+        memcpy(out, y + (ptrdiff_t)row * ys, cols);
+        if (pad)
             memset(out + cols, 16, w - cols);
-        } else {
-            memset(out, 16, w);
-        }
     }
-    int chroma_cols = smaller(w / 2, pw / 2 + pw % 2);
-    int chroma_rows = smaller(h / 2, ph / 2 + ph % 2);
+    if (rows < h)
+        memset(dst + (size_t)rows * w, 16, (size_t)(h - rows) * w);
+
+    /* The last pair of an odd row has no room for its second byte: it stays
+     * as it was, or neutral when the picture is padded. */
+    int chroma_cols = smaller(w / 2, (cols + 1) / 2);
+    int chroma_rows = smaller(h / 2, (rows + 1) / 2);
     uint8_t *plane = dst + (size_t)w * h;
-    for (int row = 0; row < h / 2; row++) {
+    for (int row = 0; row < chroma_rows; row++) {
         uint8_t *out = plane + (size_t)row * w;
+        const uint8_t *cb = u + (ptrdiff_t)row * us;
+        const uint8_t *cr = v + (ptrdiff_t)row * vs;
         int col = 0;
-        if (row < chroma_rows) {
-            const uint8_t *cb = u + (ptrdiff_t)row * us;
-            const uint8_t *cr = v + (ptrdiff_t)row * vs;
 #if HAVE_NEON
-            if (fast) {
-                for (; col + 16 <= chroma_cols; col += 16) {
-                    uint8x16x2_t pair = {{vld1q_u8(cb + col), vld1q_u8(cr + col)}};
-                    vst2q_u8(out + 2 * col, pair);
-                }
-            }
-#else
-            (void)fast;
-#endif
-            for (; col < chroma_cols; col++) {
-                out[2 * col] = cb[col];
-                out[2 * col + 1] = cr[col];
+        if (fast) {
+            for (; col + 16 <= chroma_cols; col += 16) {
+                uint8x16x2_t pair = {{vld1q_u8(cb + col), vld1q_u8(cr + col)}};
+                vst2q_u8(out + 2 * col, pair);
             }
         }
-        memset(out + 2 * col, 128, w - 2 * col);
+#else
+        (void)fast;
+#endif
+        for (; col < chroma_cols; col++) {
+            out[2 * col] = cb[col];
+            out[2 * col + 1] = cr[col];
+        }
+        if (pad)
+            memset(out + 2 * col, 128, w - 2 * col);
     }
+    if (pad && chroma_rows < h / 2)
+        memset(plane + (size_t)chroma_rows * w, 128, (size_t)(h / 2 - chroma_rows) * w);
 }
 
 void o2n_i420_to_nv12_c(const uint8_t *y, int ys, const uint8_t *u, int us,
@@ -179,7 +180,7 @@ static uint8_t quantize(int value)
 #if HAVE_NEON
 /* The narrowed intermediate fits in a signed 16-bit lane, including
  * out-of-gamut colors. Saturation to unsigned bytes then clamps to RGB. */
-static uint8x8_t channel(int16x8_t y, int16_t cy,
+static inline uint8x8_t channel(int16x8_t y, int16_t cy,
                          int16x8_t u, int16_t cu, int16x8_t v, int16_t cv)
 {
     int32x4_t lo = vmull_n_s16(vget_low_s16(y), cy);
@@ -196,44 +197,44 @@ static void nv12_to_pixels(const uint8_t *src, int w, int h, uint8_t *dst,
                            int ow, int oh, O2nYuvMatrix matrix, bool full,
                            bool bgr, bool fast)
 {
-    if (w <= 0 || h <= 0 || ow <= 0 || oh <= 0 || ow > w || oh > h)
+    if (w < 2 || h < 2 || ow <= 0 || oh <= 0)
         return;
+    ow = smaller(ow, w);
+    oh = smaller(oh, h);
     Transform t = transform(matrix, full);
     const uint8_t *uv = src + (size_t)w * h;
     for (int row = 0; row < oh; row++) {
         const uint8_t *luma = src + (size_t)row * w;
-        const uint8_t *chroma = uv + (size_t)(row / 2) * w;
+        /* An odd last row or column takes the chroma of the pair before it. */
+        const uint8_t *chroma = uv + (size_t)smaller(row / 2, h / 2 - 1) * w;
         uint8_t *out = dst + (size_t)row * ow * 4;
         int col = 0;
 #if HAVE_NEON
-        if (fast && !(w & 1) && !(h & 1)) {
-            for (; col + 8 <= ow; col += 8) {
-                uint8x8_t interleaved = vld1_u8(chroma + col);
-                uint8x8_t cb = vuzp1_u8(interleaved, interleaved);
-                uint8x8_t cr = vuzp2_u8(interleaved, interleaved);
-                cb = vzip1_u8(cb, cb);
-                cr = vzip1_u8(cr, cr);
-                int16x8_t u = vreinterpretq_s16_u16(vsubl_u8(cb, vdup_n_u8(128)));
-                int16x8_t v = vreinterpretq_s16_u16(vsubl_u8(cr, vdup_n_u8(128)));
-                int16x8_t y = vreinterpretq_s16_u16(vsubl_u8(vld1_u8(luma + col), vdup_n_u8(t.black)));
-                uint8x8_t r = channel(y,t.y,u,0,v,t.rv);
-                uint8x8_t g = channel(y,t.y,u,t.gu,v,t.gv);
-                uint8x8_t b = channel(y,t.y,u,t.bu,v,0);
-                uint8x8x4_t rgba = {{bgr ? b : r, g, bgr ? r : b, vdup_n_u8(255)}};
-                vst4_u8(out + (size_t)col * 4, rgba);
-            }
+        for (; fast && col + 16 <= ow; col += 16) {
+            uint8x16_t black = vdupq_n_u8(t.black), middle = vdupq_n_u8(128);
+            uint8x16_t light = vld1q_u8(luma + col), pairs = vld1q_u8(chroma + col);
+            uint8x16_t cb = vtrn1q_u8(pairs, pairs), cr = vtrn2q_u8(pairs, pairs);
+            int16x8_t y[2] = {vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(light), vget_low_u8(black))),
+                              vreinterpretq_s16_u16(vsubl_high_u8(light, black))};
+            int16x8_t u[2] = {vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(cb), vget_low_u8(middle))),
+                              vreinterpretq_s16_u16(vsubl_high_u8(cb, middle))};
+            int16x8_t v[2] = {vreinterpretq_s16_u16(vsubl_u8(vget_low_u8(cr), vget_low_u8(middle))),
+                              vreinterpretq_s16_u16(vsubl_high_u8(cr, middle))};
+            uint8x16_t r = vcombine_u8(channel(y[0], t.y, u[0], 0, v[0], t.rv),
+                                       channel(y[1], t.y, u[1], 0, v[1], t.rv));
+            uint8x16_t g = vcombine_u8(channel(y[0], t.y, u[0], t.gu, v[0], t.gv),
+                                       channel(y[1], t.y, u[1], t.gu, v[1], t.gv));
+            uint8x16_t b = vcombine_u8(channel(y[0], t.y, u[0], t.bu, v[0], 0),
+                                       channel(y[1], t.y, u[1], t.bu, v[1], 0));
+            uint8x16x4_t rgba = {{bgr ? b : r, g, bgr ? r : b, vdupq_n_u8(255)}};
+            vst4q_u8(out + (size_t)col * 4, rgba);
         }
 #else
         (void)fast;
 #endif
         for (; col < ow; col++) {
-            /* For an odd plane with no chroma sample here, use neutral chroma. */
-            int pair = col & ~1;
-            int u = 0, v = 0;
-            if (row / 2 < h / 2 && pair + 1 < w) {
-                u = chroma[pair] - 128;
-                v = chroma[pair + 1] - 128;
-            }
+            int pair = smaller(col & ~1, w - 2);
+            int u = chroma[pair] - 128, v = chroma[pair + 1] - 128;
             int y = (luma[col] - t.black) * t.y;
             uint8_t r = quantize(y + v * t.rv);
             uint8_t g = quantize(y + u * t.gu + v * t.gv);

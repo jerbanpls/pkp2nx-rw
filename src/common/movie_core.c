@@ -34,19 +34,28 @@ uint32_t o2n_mv_acquire_input(O2nMvCore *c,uint64_t now,int32_t *idx,int32_t *le
     }
     return O2N_MV_NO_INPUT;
 }
+/* A client may send an input it acquired before a flush, or one it never
+ * acquired. Only an input that waits already is refused. */
 uint32_t o2n_mv_send(O2nMvCore *c,int32_t i,int32_t off,int32_t size,int64_t pts,uint32_t flags,uint32_t *what)
 {
     *what=0;
-    if(i<0 || i>=O2N_MV_NIN || off<0 || size<0 || (uint64_t)off+size>c->in_cap ||
-       !c->started || c->in_eos || (!c->inown[i] && !c->instale[i]) || c->npend>=O2N_MV_NIN)
+    if(i<0 || i>=O2N_MV_NIN || off<0 || size<0 || (uint64_t)off+size>c->in_cap)
         return O2N_MV_BAD_ARG;
-    if(c->instale[i]) {
-        for(int k=0;k<c->ninfree;++k)if(c->infree[k]==i){erase_input(c,k);break;}
-        c->instale[i]=0;
+    for(int k=0;k<c->npend;++k)if(c->pend[k].in==i)return O2N_MV_BAD_ARG;
+    bool owned=c->inown[i];
+    if(c->in_eos) {
+        /* Nothing is decoded after the end. The input goes back once. A stale
+         * one is in the free list since the flush. */
+        if(!owned && !c->instale[i])return O2N_MV_BAD_ARG;
+        if(owned)c->infree[c->ninfree++]=i;
+        c->inown[i]=false;c->instale[i]=0;
+        return 0;
     }
-    c->inown[i]=false;
-    c->pend[c->npend++]=(O2nMvPacket){i,off,size,flags,pts};
-    c->in_eos=(flags&O2N_MV_FLAG_EOS)!=0;
+    if(c->npend==O2N_MV_NIN)return O2N_MV_BAD_ARG;
+    for(int k=0;k<c->ninfree;++k)if(c->infree[k]==i){erase_input(c,k);break;}
+    c->inown[i]=false;c->instale[i]=0;
+    c->pend[c->npend++]=(O2nMvPacket){.in=i,.off=off,.size=size,.pts=pts,.flags=flags};
+    if(flags&O2N_MV_FLAG_EOS)c->in_eos=true;
     *what=O2N_MV_SENT_QUEUED;
     return 0;
 }
@@ -58,14 +67,17 @@ bool o2n_mv_take(O2nMvCore *c,O2nMvPacket *pk,int32_t *slot)
         *pk=c->pend[0];*slot=i;
         --c->npend;
         for(int k=0;k<c->npend;++k)c->pend[k]=c->pend[k+1];
-        c->out[i]=(O2nMvOut){.used=1};
+        c->out[i].used=1;
+        /* An end packet without a time, or as long as the buffer, has no data. */
+        if((pk->flags&O2N_MV_FLAG_EOS) && (pk->pts<0 || (uint32_t)pk->size>=c->in_cap))
+            pk->size=0;
         return true;
     }
     return false;
 }
 uint32_t o2n_mv_done(O2nMvCore *c,const O2nMvPacket *pk,int32_t slot,bool got)
 {
-    c->infree[c->ninfree++]=pk->in;
+    if(pk->in>=0 && pk->in<O2N_MV_NIN && c->ninfree<O2N_MV_NIN)c->infree[c->ninfree++]=pk->in;
     unsigned events=c->in_eos?0:1u<<O2N_MV_EV_INPUT;
     O2nMvOut *out=c->out+slot;
     if(!got && !(pk->flags&O2N_MV_FLAG_EOS)){out->used=0;return events;}
@@ -77,7 +89,7 @@ uint32_t o2n_mv_done(O2nMvCore *c,const O2nMvPacket *pk,int32_t slot,bool got)
 uint32_t o2n_mv_acquire_output(O2nMvCore *c,int32_t *idx,int64_t *pts,uint32_t *flags,int32_t *left,bool *next)
 {
     *idx=-1;*left=0;*next=false;
-    if(!c->noutq)return O2N_MV_NO_OUTPUT;
+    if(!c->noutq || !c->started)return O2N_MV_NO_OUTPUT;
     int i=c->outq[0];--c->noutq;
     for(int k=0;k<c->noutq;++k)c->outq[k]=c->outq[k+1];
     O2nMvOut *out=c->out+i;
@@ -90,22 +102,22 @@ uint32_t o2n_mv_acquire_output(O2nMvCore *c,int32_t *idx,int64_t *pts,uint32_t *
 static bool release_slot(O2nMvCore *c,int32_t i)
 {
     if(i<0 || i>=c->nout || !c->out[i].cli)return false;
-    c->out[i].cli=0;c->out[i].used=0;c->out[i].rnd=0;
-    --c->held;
+    c->out[i].cli=0;c->out[i].used=0;c->out[i].rnd=0;c->out[i].pic=0;
+    if(c->held)--c->held;
     return true;
 }
 bool o2n_mv_release(O2nMvCore *c,int32_t i)
 {
-    if(i>=0 && i<c->nout && c->out[i].rnd) c->tex_rel=true;
+    if(i>=0 && i<c->nout && c->out[i].cli && c->out[i].rnd)c->tex_rel=true;
     return release_slot(c,i);
 }
 int o2n_mv_rendered(O2nMvCore *c,int32_t i)
 {
-    if(i<0 || i>=c->nout || !c->out[i].cli)return 0;
+    if(i<0 || i>=c->nout)return 0;
     int released=0;
     if(!c->tex_rel)for(int k=0;k<c->nout;++k)
         if(k!=i && c->out[k].rnd && release_slot(c,k))++released;
-    c->out[i].rnd=1;
+    if(c->out[i].cli)c->out[i].rnd=1;
     return released;
 }
 void o2n_mv_reset(O2nMvCore *c,uint64_t now,bool close)
@@ -114,19 +126,22 @@ void o2n_mv_reset(O2nMvCore *c,uint64_t now,bool close)
     c->in_eos=c->out_signaled=false;
     for(int i=0;i<O2N_MV_NIN;++i){
         c->infree[i]=i;
-        if(c->inown[i])c->instale[i]=now;
+        /* Zero means "not stale", so a flush at time 0 is kept as 1. */
+        c->instale[i]=c->inown[i]?(now?now:1):0;
         c->inown[i]=false;
     }
     for(int i=0;i<c->nout;++i) {
-        bool pic=c->out[i].pic && !close;
-        c->out[i]=(O2nMvOut){.pic=pic};
+        /* The picture stays readable after a flush. */
+        O2nMvOut *out=c->out+i;
+        out->used=out->cli=out->rnd=0;
+        if(close)out->pic=0;
     }
 }
 bool o2n_mv_pending(const O2nMvCore *c){return c->npend!=0;}
 
 bool o2n_mv_defer_add(O2nMvDefer *d,uint32_t dec,int32_t ev,uint64_t due)
 {
-    if(ev==O2N_MV_EV_INPUT)for(int i=0;i<d->n;++i)
+    if(ev!=O2N_MV_EV_OUTPUT)for(int i=0;i<d->n;++i)
         if(d->q[i].dec==dec && d->q[i].ev==ev && d->q[i].due<=due)return true;
     if(d->n==O2N_MV_DEFER_MAX)return false;
     d->q[d->n].dec=dec;d->q[d->n].ev=ev;d->q[d->n++].due=due;
