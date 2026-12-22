@@ -2,31 +2,31 @@
 
 ### How does it work?
 
-The game's own code runs directly on the Switch 1 CPU. PKP2NX fills in
-what the Switch 1 is missing: a few newer CPU instructions, some system
-calls and services, and the graphics.
+A Switch 1 can run most of a Switch 2 game's code as it is, so nothing is
+emulated. PKP2NX replaces the rest: some CPU instructions the older chip does
+not know, the system calls and services that are new, and all of the graphics.
 
 ### Which games work?
 
-Pokopia only (its profile is in [`games/`](../games/)). PKP2NX is
-maintained for Pokopia; for other games, use upstream
-[Ounce2NX](https://github.com/traumzip/Ounce2NX).
+One: Pokopia, with its profile in [`games/`](../games/). For any other game look
+at [Ounce2NX](https://github.com/traumzip/Ounce2NX), which PKP2NX comes from.
 
 ### Does it work on stock firmware?
 
-No. Each game is installed as an unsigned NSP, which needs Atmosphère with
-signature patches.
+No. You need Atmosphère with signature patches. The title you install is one you
+made yourself, and the stock firmware takes only what Nintendo has signed.
 
 ### Why do I need my console's keys?
 
-Only to pack the title (NSP) on your PC. Reading the dump needs no keys.
-Never share your keyset.
+A title (NSP) is encrypted, and your PC needs the keys to pack it. Nothing else
+uses them, not even reading your dump. Do not give them to anybody.
 
 ### Why does building the shader pack take so long?
 
-Every shader of the game is translated and compiled for the Switch 1 GPU on
-your PC, once per game and update. How long that takes depends on the game
-and your PC. A build that stops continues where it stopped.
+The GPU of the Switch 1 does not understand the game's shaders. Your PC has to
+translate and compile all of them, thousands in a large game. It does that once,
+and again when the game gets an update. You can stop at any time: next time it
+goes on from there.
 
 ### The compile part counts very slowly. Is that normal?
 
@@ -60,8 +60,8 @@ shows each click for Windows, Linux and Mac.
 
 ### The screen stays black.
 
-The console has no shader pack for the game yet. Build it and copy it to the
-console.
+Is the shader pack on the console? Without it the game runs, but nothing can be
+drawn. Build it in the desktop app and copy it.
 
 ### The game shows a black screen and goes back to the Home menu.
 
@@ -115,19 +115,22 @@ Switch keeps the shader pack and movie pack you copied to it before.
 
 ### The game shows the wrong icon or name on the home screen.
 
-The home screen caches them, even across a reinstall. Open **PKP2NX**
-from the homebrew menu, press `R` to open **System**, go to **HOME menu icons**,
-press **Check icons**, empty the cache and restart the console.
+The console keeps old icons and names, even if you delete the title and install
+it again. To make it forget them:
+
+1. Start **PKP2NX** from the homebrew menu and press `R`, for **System**.
+2. Under **HOME menu icons** press **Check icons**, and empty the cache.
+3. Restart the console.
 
 ### Does it run docked?
 
-It is untested. The runtime always draws 1280x720; docked, the console
-scales that to the TV.
+Nobody has tested it. The picture is 1280x720 there, too; the console enlarges it
+for the TV.
 
 ### What is the PKP2NX app in the homebrew menu for?
 
-It changes each game's settings (`sdmc:/switch/pkp2nx/games/`). It does not
-start games: each game starts from the home screen as its own title.
+For the settings of your games, which it keeps in `sdmc:/switch/pkp2nx/games/`, and
+for updates. You start a game from the home screen, like every other title.
 
 ### Does it run on Windows?
 
@@ -137,11 +140,15 @@ If it gives you trouble, the Linux app in WSL2 is the fallback
 
 ### How do I report a problem?
 
-Turn on **Log detail** in the game's **Troubleshooting** settings, play
-until the problem shows, then fetch the logs (**Console**, fetch logs in the
-desktop app, or `sdftp.py pull-logs`). Share `last.log`, never game files.
+1. In the PKP2NX app, open the game's **Troubleshooting** settings and turn on
+   **Log detail**.
+2. Play until it happens again.
+3. Fetch the logs: in the desktop app on the **Console** page, or with
+   `sdftp.py pull-logs`.
+4. Send `last.log` with your report. Never send game files.
 
 ### Does it support piracy?
 
-No. Use only dumps of games you own, on a console you own. PKP2NX ships no
-keys, no certificates, no game files and no download links.
+No. It is for games you have bought, dumped by yourself, on your own console. You
+find no game files, keys or certificates here, and nobody will tell you where to
+download any.

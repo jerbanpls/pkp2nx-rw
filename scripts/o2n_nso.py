@@ -1,76 +1,81 @@
-"""Reads the runtime's NSO (build/pkp2nx-game.nso) for the build and pack scripts:
-its segments, and whether it was built with the stock uam."""
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Looks into the runtime, build/pkp2nx-game.nso: does it have its upscalers?
 
-# The runtime says this when built with the stock uam (app/Makefile builds
-# its upscaler shaders with external/bin/o2n-uam only when that exists).
-STOCK_UAM_TEXT = b"built without Ounce2NX's uam"
+The upscaler shaders need the patched uam (external/bin/o2n-uam). Built with
+the stock one, the runtime leaves them out and has a sentence in it that says
+so. pack-game.py and build-toolkit.py look for that sentence before they put
+a runtime into something a player gets. NSO segments are LZ4 blocks; only
+Python's own library is used, so the desktop app needs nothing more.
+"""
+import struct
+
+STOCK_UAM_TEXT = b"built without Ounce2NX's uam"  # app/Makefile, nvn_upscale.c
+
+NSO_HEADER = 0x100
+LZ4_MORE = 15     # a length in a token that goes on in the bytes after it
+LZ4_MATCH = 4     # the shortest match, not counted in its length
 
 
 def lz4_block(src, size):
-    """An LZ4 block, decompressed (the NSO's segments; stdlib only)."""
-    dst = bytearray()
-    i, n = 0, len(src)
-    while i < n:
-        tok = src[i]
-        i += 1
-        lit = tok >> 4
-        if lit == 15:
-            while True:
-                b = src[i]
-                i += 1
-                lit += b
-                if b != 255:
-                    break
-        dst += src[i:i + lit]
-        i += lit
-        if i >= n:
-            break
-        off = src[i] | src[i + 1] << 8
-        i += 2
-        ml = tok & 15
-        if ml == 15:
-            while True:
-                b = src[i]
-                i += 1
-                ml += b
-                if b != 255:
-                    break
-        ml += 4
-        start = len(dst) - off
-        if off <= 0 or start < 0:
+    """The `size` bytes an LZ4 block unpacks to. ValueError if it does not;
+    IndexError for a block cut off in the middle of a match."""
+    out, at = bytearray(), 0
+
+    def length(first):
+        nonlocal at
+        total, last = first, 255 if first == LZ4_MORE else 0
+        while last == 255:
+            last = src[at]
+            total += last
+            at += 1
+        return total
+
+    while at < len(src):
+        token = src[at]
+        at += 1
+        plain = length(token >> 4)
+        out += src[at:at + plain]
+        at += plain
+        if at >= len(src):
+            break  # the last piece has no match
+        distance = src[at] + 256 * src[at + 1]
+        at += 2
+        count = length(token & 15) + LZ4_MATCH
+        if not 0 < distance <= len(out):
             raise ValueError("bad LZ4 offset")
-        if off >= ml:
-            dst += dst[start:start + ml]
-        else:
-            for k in range(ml):
-                dst.append(dst[start + k])
-    if len(dst) != size:
+        start = len(out) - distance
+        piece = out[start:start + count]
+        if distance < count:  # it reaches into itself: a pattern that repeats
+            piece = (piece * (count // distance + 1))[:count]
+        out += piece
+    if len(out) != size:
         raise ValueError("LZ4 block of the wrong size")
-    return bytes(dst)
+    return bytes(out)
 
 
 def nso_segments(path):
-    """The text, ro and data segments of an NSO, decompressed."""
+    """An NSO's text, ro and data, unpacked, one after the other."""
     with open(path, "rb") as f:
-        d = f.read()
-    if d[:4] != b"NSO0" or len(d) < 0x100:
+        nso = f.read()
+    if len(nso) < NSO_HEADER or not nso.startswith(b"NSO0"):
         raise ValueError("not an NSO")
-    flags = int.from_bytes(d[0xc:0x10], "little")
-    out = b""
-    for s in range(3):
-        off = int.from_bytes(d[0x10 + 0x10 * s:0x14 + 0x10 * s], "little")
-        size = int.from_bytes(d[0x18 + 0x10 * s:0x1c + 0x10 * s], "little")
-        csize = int.from_bytes(d[0x60 + 4 * s:0x64 + 4 * s], "little")
-        seg = d[off:off + csize]
-        out += lz4_block(seg, size) if flags & (1 << s) else seg
-    return out
+    packed, = struct.unpack_from("<I", nso, 0xC)
+    stored = struct.unpack_from("<3I", nso, 0x60)
+    parts = []
+    for i, length in enumerate(stored):
+        start, _address, size = struct.unpack_from("<3I", nso, 0x10 + 0x10 * i)
+        part = nso[start:start + length]
+        parts.append(lz4_block(part, size) if packed >> i & 1 else part)
+    return b"".join(parts)
 
 
 def built_with_stock_uam(path):
-    """True when the runtime at path was built without Ounce2NX's uam: its
-    present upscalers, the scene FXAA and the DLSS stand-in's filter are off.
-    Raises OSError or ValueError when the file cannot be read as an NSO."""
+    """Whether the runtime at `path` lacks its upscalers, its scene FXAA and
+    the filter of its DLSS stand-in. OSError or ValueError if the file cannot
+    be read as an NSO."""
     try:
-        return STOCK_UAM_TEXT in nso_segments(path)
-    except IndexError as e:
-        raise ValueError("truncated NSO") from e
+        image = nso_segments(path)
+    except IndexError:
+        raise ValueError("truncated NSO") from None
+    return STOCK_UAM_TEXT in image

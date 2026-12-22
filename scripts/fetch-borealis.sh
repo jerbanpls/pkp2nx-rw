@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# Clones borealis (xfangfang's fork, Apache 2.0), the settings app's UI
-# library, to external/borealis at a fixed commit. bootstrap.sh runs it.
-# Pass --with-sdl2 to also fetch the pinned SDL2 submodule.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# Our two apps draw with borealis, in xfangfang's version (Apache-2.0). This
+# puts the commit we use into external/borealis, and with --with-sdl2 also the
+# SDL2 that borealis brings, for desktop builds without a system SDL2.
 set -euo pipefail
-if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --with-sdl2 ]; }; then
-    echo "usage: $0 [--with-sdl2]" >&2
-    exit 2
+case "$#:${1:-}" in
+    0:) sdl2=no ;;
+    1:--with-sdl2) sdl2=yes ;;
+    *) echo "usage: $0 [--with-sdl2]" >&2; exit 2 ;;
+esac
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+commit=a130966b0f8069f38397ccde5c14b0e9d64ae63e
+borealis() { git -C external/borealis "$@"; }
+
+if [ ! -d external/borealis/.git ]; then
+    mkdir -p external
+    git clone --quiet https://github.com/xfangfang/borealis external/borealis
 fi
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-URL=https://github.com/xfangfang/borealis
-COMMIT=a130966b0f8069f38397ccde5c14b0e9d64ae63e
-DIR="$ROOT/external/borealis"
-if [ ! -d "$DIR/.git" ]; then
-    mkdir -p "$ROOT/external"
-    git clone --quiet "$URL" "$DIR"
+if [ "$(borealis rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
+    # Not every git server hands out a single commit; then all of it.
+    borealis fetch --quiet origin "$commit" 2>/dev/null || borealis fetch --quiet origin
+    borealis checkout --quiet --force "$commit"
 fi
-if [ "$(git -C "$DIR" rev-parse HEAD 2>/dev/null)" != "$COMMIT" ]; then
-    git -C "$DIR" fetch --quiet origin "$COMMIT" 2>/dev/null || git -C "$DIR" fetch --quiet origin
-    git -C "$DIR" checkout --quiet --force "$COMMIT"
+if [ "$sdl2" = yes ]; then
+    borealis submodule update --init --depth 1 library/lib/extern/SDL
 fi
-if [ "${1:-}" = --with-sdl2 ]; then
-    git -C "$DIR" submodule update --init --depth 1 library/lib/extern/SDL
-fi
-echo "  borealis:  $(git -C "$DIR" rev-parse --short HEAD) (external/borealis)"
+echo "  borealis:  $(borealis rev-parse --short HEAD) (external/borealis)"

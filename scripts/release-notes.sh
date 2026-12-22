@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Prints the release notes of one version: its list in CHANGELOG.md and the
-# line about the release's files. Fails when the version has no list.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# The text of a release on GitHub: what CHANGELOG.md lists for the version, and
+# which file is for whom.
 # usage: scripts/release-notes.sh <version, such as 0.1.2>
 set -euo pipefail
-ver="${1:?usage: scripts/release-notes.sh <version>}"
-ver="${ver#v}"
-root="$(cd "$(dirname "$0")/.." && pwd)"
-body="$(awk -v v="## $ver" '
-    $0 == v { on = 1; next }
-    on && /^## / { exit }
-    on { print }' "$root/CHANGELOG.md" | sed -e '/./,$!d')"
-if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
-    echo "release-notes: CHANGELOG.md has no list for $ver" >&2
+version="${1:?usage: scripts/release-notes.sh <version>}"
+version="${version#v}"
+# The lines between "## <version>" and the next "## ", without empty ones at
+# either end. Nothing there: no release.
+awk -v heading="## $version" '
+    /^## / { inside = ($0 == heading && !seen); seen = seen || inside; next }
+    !inside { next }
+    /[^ \t\r]/ { printf "%s%s\n", (any ? gap : ""), $0; any = 1; gap = ""; next }
+    { gap = gap $0 "\n" }
+    END { exit !any }' "$(dirname "$0")/../CHANGELOG.md" || {
+    echo "release-notes: CHANGELOG.md has no list for $version" >&2
     exit 1
-fi
-printf '%s\n\n' "$body" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}'
+}
 echo
 cat <<'EOF'
 ### How do I update?

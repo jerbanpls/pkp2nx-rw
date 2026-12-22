@@ -276,6 +276,14 @@ def download(url, dest, task, text):
 
 # --- Archives -----------------------------------------------------------------
 
+def opened(archive, *failure):
+    """A zip file, or the Failure with these words if it is none."""
+    try:
+        return zipfile.ZipFile(archive)
+    except zipfile.BadZipFile:
+        raise Failure(*failure)
+
+
 def safe_name(name):
     """The parts of an archive entry's path; a Failure if it could end up
     outside the folder it is unpacked into."""
@@ -335,12 +343,8 @@ def recorded_commit(checkout):
 def install_source(archive, sha, target, work, record, what):
     """Unpacks the archive of commit `sha` as the checkout `target`, by way of
     `work` (a folder on the same drive), and records `record` in it."""
-    try:
-        zf = zipfile.ZipFile(archive)
-    except zipfile.BadZipFile:
-        raise Failure("bad_archive", "The source archive is damaged.", "Try again.")
     tree = os.path.join(work, "tree")
-    with zf:
+    with opened(archive, "bad_archive", "The source archive is damaged.", "Try again.") as zf:
         # GitHub and "git archive" put the commit into the archive's comment.
         comment = zf.comment.decode("ascii", "replace").strip()
         if comment != sha:
@@ -415,12 +419,8 @@ def check_file_list(entries, listed, asset):
 def install_toolkit(archive, want, digest, checkout, src, work):
     """Verifies the toolkit archive `want` and moves its files into the
     checkout. Returns their names. `src` has the checkout's commit and ref."""
-    try:
-        zf = zipfile.ZipFile(archive)
-    except zipfile.BadZipFile:
-        raise Failure("bad_toolkit", "%s is damaged." % want)
     tree = os.path.join(work, "tree")
-    with zf:
+    with opened(archive, "bad_toolkit", "%s is damaged." % want) as zf:
         entries = check_entries(zf)
         manifest = read_manifest(zf, want)
         check_manifest(manifest, want, src["commit"])

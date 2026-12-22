@@ -218,8 +218,9 @@ def build(toolkit_dir, out, source_tree=None):
         os.chmod(macos_dir / "pkp2nx-gui", 0o755)
         shutil.copytree(gui / "resources", res_dir / "resources", ignore=shutil.ignore_patterns("licenses"))
         (res_dir / "engine").mkdir()
-        for script in ("o2n_fetch.py", "o2n_engine.py", "apply-update.sh"):
-            shutil.copy2(ROOT / "tools/engine" / script, res_dir / "engine" / script)
+        # All of its modules: o2n_engine.py imports the engine_*.py beside it.
+        for script in (*sorted((ROOT / "tools/engine").glob("*.py")), ROOT / "tools/engine/apply-update.sh"):
+            shutil.copy2(script, res_dir / "engine" / script.name)
 
         python = bundle_python(payload)
         subprocess.run([sys.executable, "-I", ROOT / "scripts/collect-licenses.py",

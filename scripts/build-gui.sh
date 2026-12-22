@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
 # Builds the desktop app (src/gui) and its resources into build/gui/.
 # ASAN=1 builds it with AddressSanitizer for checks.
 set -euo pipefail
@@ -35,11 +37,11 @@ case "$(printf '%s' "$system_sdl2" | tr '[:lower:]' '[:upper:]')" in
         ;;
     *) echo "build-gui: O2N_GUI_SYSTEM_SDL2 must be ON or OFF" >&2; exit 2 ;;
 esac
-"$ROOT/scripts/fetch-borealis.sh" ${fetch_args[@]+"${fetch_args[@]}"} >/dev/null
-"$ROOT/scripts/fetch-pfd.sh" >/dev/null
-"$ROOT/scripts/fetch-fonts.sh" >/dev/null
-out=build/gui
-build_type=Release
+./scripts/fetch-borealis.sh ${fetch_args[@]+"${fetch_args[@]}"} >/dev/null
+for part in pfd fonts; do
+    "./scripts/fetch-$part.sh" >/dev/null
+done
+out=build/gui build_type=Release
 
 if [ "${ASAN:-0}" = 1 ]; then
     out=build/gui-asan

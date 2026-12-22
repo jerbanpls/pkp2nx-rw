@@ -1,121 +1,153 @@
 # The desktop app
 
-The desktop app takes a game from your dump to a title on the console and
-copies everything to the SD card. It runs on Windows x64, on Linux, and on Apple silicon macOS
-(experimental). On Windows, the Linux AppImage in WSL2 is the fallback.
+You give it your dump of a game, and it does everything up to the game on the
+SD card: it builds the title and the shader pack and copies the files. There is
+one for Windows (x64), one for Linux, and one for Macs with Apple silicon, which
+is experimental. If the Windows one gives you trouble, the Linux one also runs
+in Windows, with WSL2.
 
 ## AppImage
 
-`PKP2NX-x86_64.AppImage` needs nothing else installed: it carries the
-source of its own version, that version's prebuilt tools and a Python for
-the shader extractor. At its first start it installs them into
-`~/.local/share/ounce2nx/` and runs from there.
+For Linux the app is one file, `PKP2NX-x86_64.AppImage`. There is nothing to
+install. At its first start it unpacks its tools, a Python and its own source
+into `~/.local/share/ounce2nx/` and works from there.
 
-It needs a graphics driver with OpenGL, glibc 2.35 or newer (Ubuntu 22.04
-and later) and FUSE. Without FUSE, start it with
-`--appimage-extract-and-run`. Optional: `ffmpeg` (movies), `gio` with
-gvfs-mtp (USB copies), and zenity or kdialog for file dialogs (without one,
-paths are typed; in WSL2 a Windows path works too).
+Your Linux has to have
 
-In WSL2 (the Windows fallback) it runs with Ubuntu. See the
-[README](../README.md#getting-started) for the packages and memory settings.
+- glibc 2.35 or newer, which means Ubuntu 22.04 or something later,
+- a graphics driver with OpenGL,
+- FUSE. Without it, start the file with `--appimage-extract-and-run`.
 
-To run a build from source instead: after the steps in
-[building.md](building.md) (`make app` first), run `make gui`, then
-`build/gui/pkp2nx-gui`.
+Three things are good to have: `ffmpeg` for movies, `gio` with gvfs-mtp for
+copies over USB, and zenity or kdialog to choose files in a window. Without
+the last you type paths; in WSL2 that can be a path of Windows.
+
+What WSL2 needs is in the [README](../README.md#getting-started).
+
+From source, the app is `build/gui/pkp2nx-gui`, made by `make app` and then
+`make gui` ([building.md](building.md)).
 
 ## The pages
 
-- **Setup**: what this PC has, and what is missing with how to get it. Choose
-  your keyset here. Without a choice, the app looks for
-  `~/.switch/prod.keys`. **Where files go** sets the output folder (titles and
-  packs) and the work folder (where shader packs are built).
-- **Games**: the games with a profile (every game needs patches made for
-  it, so the app adds none), each with the version its profile is made for
-  ("Version 1.1.1 (update 327680)"), under two headings: **Overclocking not
-  required** and **Overclocking required**. Experimental profiles are
-  listed only when **Settings** shows them. A game's page shows its steps:
-  1. **Game dump**: your dump folder, holding `base/` and/or
-     `updates/<version>/`, each with `exefs` and `romfs`. A dump of another
-     update than the profile's is refused. **Extract a NUP…** writes a dump
-     folder out of a `.nup` file.
-  2. **Title (NSP)**: builds the title with the runtime. It needs building
-     again only when the runtime's code changed. Without an icon chosen, it
-     takes the game's own from your dump (`icon.jpg` or `icon.png` beside it,
-     which **Extract a NUP…** saves). **Choose an icon…** takes any picture
-     (JPG, PNG, BMP, GIF, PSD; WebP, HEIC and AVIF through ffmpeg) and
-     converts it. **Copy the title only** sends just the title (with the small settings app that goes with it).
-  3. **Game modules**: only for games that load code at run time. Copy the
-     game, install the title, let it run for a minute (without a shader pack
-     the screen stays black), then **Fetch the modules**.
-  4. **Shader pack**: extracts, translates and compiles the game's shaders.
-     While it translates and compiles, the progress line says about how long
-     is left.
-     **Stop** and **Continue** pick up where it stopped. After an app update
-     whose shader compiler changes some of the pack's shaders, the step
-     opens again: the new build compiles only those. A pack you picked
-     yourself gets the same check.
-  5. **Copy to the console**: what was copied, and what changed since.
-     **Copy what changed** sends only that.
+### Setup
 
-  **Handheld clocks** (before the title) picks the clocks the game asks for
-  in handheld mode. **Movie pack** (after the shader pack) re-encodes the
-  movies larger than 1280x720 or faster than 30 fps (needs ffmpeg): to
-  1280x720 at most, at 30 fps. The step checks that the pack holds every
-  movie that needs it and says how many it lacks.
+Lists what the app needs on this PC. If something is missing, it says how to get
+it. Your keyset is chosen here too; the app looks for `~/.switch/prod.keys` by
+itself. Under **Where files go** you decide where finished titles and packs go,
+and where there is room for the work on a shader pack.
 
-  The shader pack and the movie pack are needed for the game to run right:
-  while one is missing, the game's page and the list say so in amber.
+### Games
 
-  **Remove…** at the top of a game's page deletes parts of the game on the
-  SD card, or all of them (**Uninstall game**), and what the app made for it
-  on this PC: the title, its own shader pack, the shader work files and the
-  movie pack. Your dump and the game's profile are never deleted. Parts
-  removed from the card are sent again by the next copy.
-- **Console**: how files reach the SD card (Wi-Fi with an FTP app, USB, or a
-  card folder), a connection test, fetching logs, and copying the settings
-  app. To copy the files yourself: [usage.md](usage.md#copying-by-hand).
-- **Activity**: what the tools printed. IP addresses, console serials and
-  title IDs are hidden, so it can be shared.
-- **Settings**: how shader packs are built, and which games are listed. **Updates** (in apps from a
-  release download): the app updates itself. With **Check at start** On (the default), it asks
-  GitHub for a newer full release each time it starts and, when no copy or build is running, asks
-  before installing it. **Update now** downloads the file for your computer, checks it against the
-  release's checksum list signed with PKP2NX's key (the same key as the console's updates), then
-  closes, installs and starts the new version. Your settings and games stay; the version before is
-  kept (`.pkp2nx-previous` next to the Windows app, `PKP2NX.app.previous` on a Mac, the AppImage
-  with `.previous` on Linux). **Check for updates** asks by hand; **Open download page** is the
-  manual way. **Test builds** On also names newer test builds, and installs one only when you press
-  **Update now** for it: test builds never install by themselves.
-  - **Threads**: how many compiles run at once. Default: every CPU thread
-    but two.
-  - **Memory**: how many GiB the compiles may use. Default: the free memory
-    minus 2 GiB.
-  - **Best of two**: builds each shader two ways and keeps the faster one.
-    The build takes much longer and the game gets only a little faster.
-    Off by default.
-  - **Rebuilds**: what happens when a pack is built again, for example
-    after an update of the tools.
-    - **Full pack** (default): the whole pack is written and copied again.
-      Uses less space on the SD card.
-    - **Fix pack**: only the changed shaders go into a small extra file,
-      `shaders.fix.pack`, and only that file is copied. Copies faster, uses
-      more space on the card.
-  - **Experimental**: **Shown** (default) or **Hidden**: games whose
-    profile is still being made.
+Every game that has a profile, and with it the version you need, such as
+"Version 1.1.1 (update 327680)". You cannot add a game here, because somebody has
+to make patches for it first. **Overclocking required** and **Overclocking not
+required** are listed apart. **Settings** can hide games that are not finished.
 
-After copying, install `sdmc:/switch/pkp2nx/install/<Name>.nsp` with an
-NSP installer. A title with a new icon or name may keep the old one on the
-home screen until the icon cache is emptied (the settings app, **System**).
+Open a game and go through its steps:
 
-The app's settings are kept in `~/.config/ounce2nx/desktop.ini`.
+1. **Game dump**. Choose the folder with your dump: in it are `base/`, or
+   `updates/<version>/`, or both, and in each of these `exefs` and `romfs`. Do
+   you have a `.nup` file? **Extract a NUP…** makes such a folder of it. The app
+   takes only the update that the profile is for.
+2. **Title (NSP)**. Builds what you install on the console. That is needed once,
+   and again when the runtime's code changes; the step then says so. The icon is
+   the game's own if there is an `icon.jpg` or `icon.png` next to your dump, and
+   **Extract a NUP…** puts one there. Or use **Choose an icon…** with any
+   picture: JPG, PNG, BMP, GIF, PSD, and with ffmpeg also WebP, HEIC and AVIF.
+   **Copy the title only** copies the title, and the settings app, which is
+   small.
+3. **Game modules**. You see this only for a game that loads more code while it
+   runs. Its shaders are in that code, and only the console can get at it: copy
+   the game, install the title and start it. The screen stays black, for there
+   is no shader pack yet. After a minute close it and press **Fetch the
+   modules**.
+4. **Shader pack**. The long step: all of the game's shaders are extracted,
+   translated and compiled. The app says about how much time is left. You may
+   **Stop** it whenever you want; **Continue** goes on from there. When an
+   update of the app brings a shader compiler that does some of them
+   differently, the step opens again and does just these. It looks at a pack
+   that you chose yourself in the same way.
+5. **Copy to the console**. Shows what is on the console and what is newer here.
+   **Copy what changed** copies the difference.
+
+Before the title there is **Handheld clocks**: how fast the game asks the console
+to run when it is not docked. After the shader pack there is **Movie pack**, for
+which you need ffmpeg. A Switch 1 cannot play movies that are larger than
+1280x720 or have more than 30 pictures a second, so these are made over to fit.
+If the pack lacks some, the step says how many.
+
+Without its shader pack, or a movie pack it needs, a game does not run right. As
+long as one is missing, a line in amber on the game's page and in the list
+reminds you.
+
+**Remove…**, at the top of the page, deletes from the SD card what you choose, or
+the whole game with **Uninstall game**. It can also delete what the app has made
+on this PC: the title, the packs, the files of the shader build. It never touches
+your dump or the profile. If you deleted something on the card that the game
+needs, the next copy brings it back.
+
+### Console
+
+Here you say how the app gets to the SD card: over Wi-Fi with an FTP app on the
+console, over USB, or a card reader. A button tries it. You can also fetch the
+logs, and copy the settings app by itself. If you want to copy the files
+yourself, see [usage.md](usage.md#copying-by-hand).
+
+### Activity
+
+All that the tools have said. You can give it to others: IP addresses, title IDs
+and the console's serial number are taken out.
+
+### Settings
+
+How shader packs are built:
+
+- **Threads**: how many shaders are compiled at the same time. If you do not
+  choose, two less than your processor has.
+- **Memory**: how many GiB they may use together. If you do not choose, 2 GiB less
+  than is free.
+- **Best of two**: every shader is compiled in two ways, and the faster one is
+  taken. The build takes far longer and the game gets a little faster. Normally
+  off.
+- **Rebuilds**: when some shaders of a finished pack are new, should all of it be
+  written again (**Full pack**, the default), or the new ones into a small file
+  next to it, `shaders.fix.pack` (**Fix pack**)? The small one is copied faster,
+  but the old shaders stay on the card and take room.
+
+**Experimental** shows or hides games whose profile is not finished. They are
+shown if you do not change it.
+
+**Updates** is there if you downloaded a release:
+
+- With **Check at start** (normally on) the app asks GitHub for a newer release
+  when it starts. It then asks you, but not while it is copying or building.
+- **Update now** downloads the file for your computer and compares it with the
+  release's checksums. Those are signed with PKP2NX's key, the one that the
+  console's updates use as well. Then the app closes, and the new version starts.
+- Your settings and games stay. The version before stays, too: on Windows as
+  `.pkp2nx-previous` next to the app, on a Mac as `PKP2NX.app.previous`, on Linux
+  as the AppImage with `.previous` at the end.
+- **Check for updates** asks now. **Open download page** is for doing it by hand.
+- **Test builds** tells you about versions for testing as well. The app installs
+  one only if you press **Update now** for it.
+
+## Afterwards
+
+Install `sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP installer. If the
+home screen shows an old icon or name, empty the console's icon cache: the
+settings app can do that, under **System**.
+
+What you set in the desktop app is in `~/.config/ounce2nx/desktop.ini`.
 
 ## Prebuilt tools
 
-A release carries the AppImage and the prebuilt tools it contains: the
-runtime, the settings app, hacBrewPack, npdmtool, nacptool, uam and the
-shader translator with its own .NET runtime. The release workflow
-(`.github/workflows/release.yml`) builds them on Ubuntu 22.04 and tests the
-AppImage there and on Debian, Fedora and Arch Linux. It runs for a pushed
-`v*` tag (a draft release) and by hand. See
-[building.md](building.md#release-builds).
+The AppImage does not build its tools on your PC, it brings them: the runtime,
+the settings app, hacBrewPack, npdmtool, nacptool, uam, and the shader
+translator, which has a .NET of its own. A release has them also in a zip, the
+toolkit, for people who use the [command line](usage.md).
+
+GitHub builds all this when a tag that starts with `v` is pushed, or when
+somebody starts it by hand (`.github/workflows/release.yml`). The Linux files are
+built on Ubuntu 22.04. The AppImage has to pass a test there, and on Debian,
+Fedora and Arch Linux, before a draft of the release is made. How to do the same
+at home: [building.md](building.md#release-builds).

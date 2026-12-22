@@ -1,98 +1,90 @@
 #!/usr/bin/env bash
-# Development environment setup for the public tree.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# The first command in a new checkout: looks whether everything needed is
+# installed, gets and builds the rest, and builds PKP2NX. Fine to run again.
 set -euo pipefail
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck disable=SC1091
-source scripts/env.sh
+. scripts/env.sh
 
 fail() {
     echo "bootstrap: $*" >&2
     exit 1
 }
+installed() { command -v "$1" >/dev/null 2>&1; }
+
+system="$(uname -s)"
+case "$system" in
+    MINGW*|MSYS*|CYGWIN*) windows=yes exe=.exe ;;
+    *) windows=no exe="" ;;
+esac
 
 echo "== PKP2NX bootstrap =="
 
-HOST_OS="$(uname -s)"
-EXE=""
-case "$HOST_OS" in
-    MINGW*|MSYS*|CYGWIN*) EXE=.exe ;;
-esac
-
-if [ ! -d "$DEVKITPRO" ]; then
+# --- devkitPro ---
+[ -d "$DEVKITPRO" ] ||
     fail "devkitPro not found at $DEVKITPRO (set DEVKITPRO to the installation directory)"
-fi
-if [ ! -x "$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc$EXE" ]; then
-    fail "devkitA64 not found under $DEVKITPRO"
-fi
-if [ ! -d "$DEVKITPRO/libnx" ]; then
-    fail "libnx not found under $DEVKITPRO"
-fi
-# The game runtime's graphics use deko3d, and its own shaders are compiled
-# with uam (devkitPro packages deko3d and uam, both in the switch-dev group).
-if [ ! -f "$DEVKITPRO/libnx/lib/libdeko3d.a" ]; then
-    fail "deko3d not found under $DEVKITPRO/libnx (install the devkitPro package deko3d)"
-fi
-if [ ! -x "$DEVKITPRO/tools/bin/uam$EXE" ]; then
-    fail "uam not found under $DEVKITPRO/tools/bin (install the devkitPro package uam)"
-fi
-# The settings app's graphics (borealis's deko3d renderer) include glm from
-# devkitPro's portlibs: a glm installed for the host (apt, pacman) does not
-# reach the Switch compiler.
-if [ ! -f "$DEVKITPRO/portlibs/switch/include/glm/vec2.hpp" ]; then
-    fail "glm not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-glm)"
-fi
-echo "  devkitA64: $("$DEVKITPRO/devkitA64/bin/aarch64-none-elf-gcc$EXE" -dumpversion)"
+part() { # <-x|-d|-f> <path in devkitPro> <what to say without it>
+    test "$1" "$DEVKITPRO/$2" || fail "$3"
+}
+gcc="devkitA64/bin/aarch64-none-elf-gcc$exe"
+part -x "$gcc" "devkitA64 not found under $DEVKITPRO"
+part -d libnx "libnx not found under $DEVKITPRO"
+# The group switch-dev brings both: the runtime draws with deko3d, and its own
+# shaders go through uam.
+part -f libnx/lib/libdeko3d.a \
+    "deko3d not found under $DEVKITPRO/libnx (install the devkitPro package deko3d)"
+part -x "tools/bin/uam$exe" \
+    "uam not found under $DEVKITPRO/tools/bin (install the devkitPro package uam)"
+# For borealis on the console. The PC's own glm is of no use to this compiler.
+part -f portlibs/switch/include/glm/vec2.hpp \
+    "glm not found under $DEVKITPRO/portlibs/switch (install the devkitPro package switch-glm)"
+echo "  devkitA64: $("$DEVKITPRO/$gcc" -dumpversion)"
 echo "  libnx:     $DEVKITPRO/libnx"
 
-# cmake and ninja build the settings app (src/settings, borealis); patch
-# applies third_party/deko3d/o2n-deko3d.patch.
-for tool in make git cc cmake ninja patch; do
-    command -v "$tool" >/dev/null 2>&1 || fail "missing host tool: $tool"
+# --- the PC's programs ---
+# cmake and ninja: the settings app. patch: our changes to deko3d.
+for program in make git cc cmake ninja patch; do
+    installed "$program" || fail "missing host tool: $program"
 done
-"$ROOT/scripts/fetch-borealis.sh" || fail "could not fetch borealis (the settings app's UI library)"
 
-if [ ! -f "$ROOT/.env" ]; then
-    cp "$ROOT/.env.example" "$ROOT/.env"
+# --- what we fetch and build ---
+./scripts/fetch-borealis.sh || fail "could not fetch borealis (the settings app's UI library)"
+if [ ! -f .env ]; then
+    cp .env.example .env
     echo "  created .env from .env.example; edit O2N_KEYS and O2N_FTP_HOST"
 fi
-
-case "$HOST_OS" in
-    Linux|MINGW*|MSYS*|CYGWIN*)
-        "$ROOT/scripts/build-hacbrewpack.sh" || \
-            echo "  warning: hacBrewPack was not built; 'make game' will not work" >&2
-        ;;
-esac
-
-# The shader tools (make shader-tools) are optional: only building a shader
-# pack needs them. Ounce2NX's uam among them is built below, before the
-# runtime, when meson, ninja, bison and flex are there.
-missing=""
-for tool in dotnet meson ninja bison flex; do
-    command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
-done
-if [ -n "$missing" ]; then
-    echo "  note: missing$missing; 'make shader-tools' (shader packs) needs them"
+if [ "$system" = Linux ] || [ "$windows" = yes ]; then
+    ./scripts/build-hacbrewpack.sh ||
+        echo "  warning: hacBrewPack was not built; 'make game' will not work" >&2
 fi
 
-if [ -d "$ROOT/.git" ]; then
-    git -C "$ROOT" config core.hooksPath .githooks
+lacking=()
+for program in dotnet meson ninja bison flex; do
+    installed "$program" || lacking+=("$program")
+done
+if [ "${#lacking[@]}" -gt 0 ]; then
+    echo "  note: missing ${lacking[*]}; 'make shader-tools' (shader packs) needs them"
+fi
+
+if [ -d .git ]; then
+    git config core.hooksPath .githooks
 fi
 
 echo "== checks =="
 make check-public
-# The runtime compiles its present upscaler shaders with Ounce2NX's uam and
-# keeps the upscalers off without it.
-if ! "$ROOT/scripts/build-shader-tools.sh" --uam-only; then
+# Before the runtime: its present upscalers' shaders need our uam. It can do
+# without, but then has these upscalers off.
+./scripts/build-shader-tools.sh --uam-only ||
     echo "  warning: Ounce2NX's uam was not built: the runtime keeps its present upscalers off until 'make shader-tools' and 'make'" >&2
-fi
 make app
 
-echo
-echo "bootstrap: done."
-echo "  source scripts/env.sh"
-echo "  make shader-tools"
-echo "  make gui"
-echo "  make game PROFILE=games/<folder>"
+cat <<'EOF'
+
+bootstrap: done.
+  source scripts/env.sh
+  make shader-tools
+  make gui
+  make game PROFILE=games/<folder>
+EOF

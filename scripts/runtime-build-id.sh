@@ -1,35 +1,41 @@
 #!/usr/bin/env bash
-# runtime-build-id.sh <pkp2nx-game.nso>: adds the runtime build's ID and its
-# commit to private/runtime-builds.txt, so a log's "runtime (build <id>)" can
-# be looked up. app/Makefile runs it after each runtime build.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
 #
-# The ID is the first 8 bytes of the NSO's module ID (the linker's build ID,
-# which the runtime prints). The commit is the last one that changed the
-# runtime's sources, with "-dirty" when they have uncommitted changes.
+# usage: runtime-build-id.sh <pkp2nx-game.nso>
+#
+# A runtime's log says "runtime (build <id>)" but not which commit it is from.
+# app/Makefile calls this after each build to keep that answer: one line
+# "<id> <commit>" per build in private/runtime-builds.txt, which stays on this
+# computer. <commit> is the newest one that touched anything the runtime is
+# made of; "-dirty" is added if some of that is changed and not committed.
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-NSO=$1
-LIST="$ROOT/private/runtime-builds.txt"
-# The folders the runtime is built from (app/Makefile SOURCES, the headers,
-# the build files and the vendored libraries).
-SRC=(src/runtime src/game src/common include app config mods third_party/libvpx third_party/deko3d)
+# The first 8 bytes of the module ID, 0x40 into the NSO; the log prints the same.
+build=$(od -An -v -tx1 -j 0x40 -N 8 "$1" | tr -dc '0-9a-f')
+cd "$(dirname "$0")/.."
+book=private/runtime-builds.txt
 
-# Bytes 0x40 to 0x47 of the NSO header: the start of the module ID.
-id=$(od -An -tx1 -j64 -N8 "$NSO" | tr -d ' \n')
+# What app/Makefile compiles, and what it compiles it with.
+made_of=(app config include mods
+         src/common src/game src/runtime
+         third_party/deko3d third_party/libvpx)
 
-commit=unknown
-last=$(git -C "$ROOT" log -1 --format=%H -- "${SRC[@]}" 2>/dev/null || true)
-if [ -n "$last" ]; then
-    commit=$(git -C "$ROOT" describe --always --abbrev=7 "$last")
-    if ! git -C "$ROOT" diff --quiet HEAD -- "${SRC[@]}"; then
-        commit="$commit-dirty"
+commit_name() {
+    local newest changed=
+    newest=$(git log -1 --format=%H -- "${made_of[@]}" 2>/dev/null) || newest=
+    if [ -z "$newest" ]; then
+        echo unknown # no git here, or a tree without its history
+        return
     fi
-fi
+    git diff --quiet HEAD -- "${made_of[@]}" || changed=-dirty
+    echo "$(git describe --always --abbrev=7 "$newest")$changed"
+}
 
-line="$id $commit"
-mkdir -p "$(dirname "$LIST")"
-if ! grep -qxF "$line" "$LIST" 2>/dev/null; then
-    echo "$line" >> "$LIST"
+entry="$build $(commit_name)"
+
+mkdir -p private
+if ! { [ -f "$book" ] && grep -Fxq -- "$entry" "$book"; }; then
+    printf '%s\n' "$entry" >>"$book"
 fi
-echo "runtime build $line"
+echo "runtime build $entry"

@@ -1,132 +1,143 @@
 # Game profiles
 
-A game profile holds everything specific to one game: its name, title ID,
-the update it is made for, and its patches and settings rows. Each is a
-folder in `games/`:
+What PKP2NX knows about a game is written in the game's profile: which update
+of the game it fits, how the title looks on the home screen, how the runtime
+treats the game, and what to change in the game's code. Pokopia's is
+`games/pokopia/`. A profile is a folder with these files; only the first one is
+always there:
 
-```
-games/<folder>/
-├─ profile.ini        name, title ID, version, memory, settings defaults
-├─ patches/*.ini      patches and option sets, read in name order
-├─ asm/*.s            cave code, turned into patches/*.ini (optional)
-├─ custom_shaders/    replacement shaders (optional)
-├─ local.ini          your paths (git-ignored)
-└─ copied.json        what the desktop app copied (git-ignored)
-```
+| File | Holds | In git |
+|---|---|---|
+| `profile.ini` | what the game is: names, IDs, save sizes, memory, defaults | yes |
+| `patches/*.ini` | changes to the code, and the options that switch them | yes |
+| `asm/*.s` | longer new code, as source for some of the patch files | yes |
+| `custom_shaders/` | shaders to use in place of the game's | yes |
+| `versions/<version>/` | what differs from update to update ([below](#several-updates)) | yes |
+| `local.ini` | where things are on your computer | no |
+| `copied.json` | what the desktop app has put on the SD card | no |
 
-The files read as one: `profile.ini`, then `patches/*.ini` in name order,
-then `local.ini`. A key in the wrong file stops the tools with the file and
-line.
+To the tools all the `.ini` files are one long text, in this order:
+`profile.ini`, the patch files by name, `local.ini`. Each key has its file,
+though. If one is somewhere else, the tools say in which file and line, and
+stop.
 
-## A new profile
-
-The desktop app makes no profiles: a game needs patches made for it. By
-hand:
+## Starting one
 
 ```bash
 python3 -I scripts/pack-game.py new <dump>/updates/<version>/exefs "<Name>" <folder>
 ```
 
-This writes `profile.ini` with a new title ID and `local.ini` with the dump
-path. A new profile has no patches: whether the game runs is up to the
-runtime.
+You get `games/<folder>/` with a `profile.ini`, in which the title has an ID of
+its own, and a `local.ini` that knows your dump. There are no patches in it, so
+the game may or may not run. The desktop app cannot do this: it only lists
+games that somebody has made patches for.
 
-## local.ini
+## Your paths: local.ini
 
-Your own paths, never committed. Copy `games/local.ini.template` to
-`games/<folder>/local.ini` and fill in what you need:
+`games/local.ini.template` explains every key. Copied to
+`games/<folder>/local.ini`, with the lines you need filled in, it tells the
+tools:
 
-| Key | Meaning |
+| Key | Value |
 |---|---|
-| `exefs` | the dump's `exefs` folder; the `romfs` folder beside it is used too |
-| `icon` | the home-screen icon: a 256x256 baseline JPEG, at most 128 KiB |
-| `shader_pack` | the game's shader pack |
-| `movie_pack` | the game's movie pack |
-| `handheld_clocks` | `retail` (default), `memory_1600` or `system` |
-| `movie_size`, `movie_fps` | from older desktop apps, no longer read |
+| `exefs` | the folder `exefs` of your dump. `romfs` is expected next to it |
+| `shader_pack`, `movie_pack` | the packs you built for the game |
+| `icon` | a picture for the home screen: JPEG (baseline, not progressive), 256x256, 128 KiB or less |
+| `handheld_clocks` | `retail`, `memory_1600` or `system`. Without the key: `retail` |
 
-The dump must be the update the profile is made for. Its modules are
-compared with the profile's `module_id` lines, and another update is
-refused.
+`movie_size` and `movie_fps`, which older desktop apps wrote, have no effect
+any more.
 
-## Title keys
+A patch fits one build of the code only. So the tools look at the build IDs in
+your dump, and refuse it if they are not those of the profile's `module_id`.
 
-These go into the title (NSP). After a change, build and install it again.
+## Keys of the title
 
-| Key | Meaning |
+What these say is built into the NSP. If you change one, build the title and
+install it again.
+
+| Key | Value |
 |---|---|
-| `name` | the home-screen name |
-| `folder` | the game's folder on the SD card (letters, digits, `._-`) |
-| `title_id` | the title's ID, `0100xxxxxxxxx000`. Keep it: save data follows it |
-| `version` | the update the patches are made for (`0` for the base game) |
-| `module_id` | `<module> <build ID>`: the code the patches are made for |
-| `author`, `display_version` | shown in the title's details |
-| `game_version` | the game's own name of that update (`1.1.1`), shown in the desktop app |
-| `experimental = 1` | a profile still being made: the desktop app lists it only when asked |
-| `overclocking = required` | the game needs the console overclocked to play well; the desktop app lists it apart (default `not_required`) |
-| `save_size`, `save_journal_size` | save data sizes in bytes |
-| `save_size_max`, `save_journal_size_max` | the most the game may grow its save and journal to (`ExtendSaveData`); unset, the save never grows. The four save keys are used only when the dump has no `control.nacp` beside it: a dump unpacked from a NUP keeps the game's own control data there, and its sizes win. For a dump unpacked earlier: `python3 tools/host/o2n_nup.py control <file.nup> <dump folder>` |
-| `all_languages` | `on` (default) or `off`. Experimental: the title lists all 16 console languages, so a console set to Korean or Chinese hands the game its own language instead of falling back to English. `off` keeps nacptool's 11. Changes the NSP: rebuild and reinstall the title. |
+| `title_id` | 16 digits, `0100` first and `000` last. The console keeps save data by this ID, so never change it |
+| `name`, `author`, `display_version` | what the console shows |
+| `folder` | the game's folder on the card. Letters, digits, `.`, `_` and `-` |
+| `version` | the number of the update that the patches fit; `0` is the game without one |
+| `module_id` | `<module> <build ID>`, a line for each module with patches |
+| `game_version` | what the game calls that update (`1.1.1`). The desktop app shows it |
+| `experimental = 1` | not finished: the desktop app hides it if you ask for that |
+| `overclocking = required` | plays well only on an overclocked console. The desktop app lists such games apart. Otherwise `not_required` |
+| `save_size`, `save_journal_size` | how large the save and its journal are, in bytes |
+| `save_size_max`, `save_journal_size_max` | how large the game may make them later (`ExtendSaveData`). Without these it cannot |
+| `all_languages` | `on` (the default) or `off`. Experimental: with `on` the title names all 16 languages of the console. A console set to Korean or Chinese then passes that on; otherwise the game gets English. `off` leaves the 11 that nacptool writes |
 
-## Game keys
+The four save keys are only for dumps without a `control.nacp`. A dump that was
+unpacked from a NUP has the game's own, next to its `exefs`, and that one
+decides. Unpacked with an older version? This adds it:
+`python3 tools/host/o2n_nup.py control <file.nup> <dump folder>`
 
-Everything else goes to the console in `game.ini` (`sdftp.py push-ini`, no
-new title needed). A key `sdftp.py` does not know stops the write, so none
-is left out:
+## Keys of the game
 
-- memory: `memory = lazy | real`, `lazy_heap_mib`, `lazy_chunk_kib`;
-- settings defaults: `render`, `dynamic_floor`, `texture_size` and the
-  like, as in `config/settings.ini.example`;
-- patches, options, scene sizes, shader swaps and GPU switches.
+All others are for the runtime. `sdftp.py push-ini` writes them to the card as
+`game.ini`, and they count from the next start, with the title as it is.
+A misspelled key does not get lost on the way: `sdftp.py` names it and writes
+nothing.
 
-The profiles in `games/` show them in use, each with a comment. Some of
-the GPU and timing keys:
+They set how much memory the game gets and when (`memory = lazy` or `real`,
+`lazy_heap_mib`, `lazy_chunk_kib`), what the settings app starts with
+(`render`, `dynamic_floor`, `texture_size` and more, see
+`config/settings.ini.example`), and the patches, options, scene sizes, shader
+swaps and graphics switches. To see one at work, look into `games/pokopia/`;
+there is a comment at each. These need more words than fit there:
 
-| Key | What it does |
-|---|---|
-| `gpu_render_condition = on \| off` | the game's occlusion tests reach the GPU, so hidden objects are not drawn (default `on`) |
-| `present_pacing = on \| off` | the game starts its next frame later when it would only wait for the screen, so input shows up sooner (default `off`) |
-| `gpu_swapchain_images = game \| 2 \| 3 \| 4` | how many screen images the game gets (default `game`, its own count). Fewer means less input lag, and a late frame shows the last picture once more |
-| `nvn_command_min = 512 \| 1024 \| 2048 \| 4096 \| 8192` | the smallest piece of command memory the game asks for at a time (default `512`) |
-| `frame_steps = <module>+0x<offset> 0x<word> x<n> [max<k>]` | at a frame limit below the game's own rate, the game runs several steps of play in each frame instead of drawing frames nobody sees. It needs a hook in the game's code and changes the order of the game's logic, so it can stop a game mode; the Pokopia profile does not use it |
+| Key | Values | Effect |
+|---|---|---|
+| `gpu_render_condition` | `on` (default), `off` | the GPU gets the game's tests for what is hidden behind something else, and skips drawing it |
+| `gpu_swapchain_images` | `game` (default), `2`, `3`, `4` | how many pictures go round between game and screen. With fewer, a button press shows sooner, but a late picture means that the last one is shown twice |
+| `present_pacing` | `off` (default), `on` | where a frame would only wait for the screen at its end, it waits at its start instead: a button press shows sooner |
+| `nvn_command_min` | `512` (default), `1024`, `2048`, `4096`, `8192` | the least memory for GPU commands that the game asks for in one go |
+| `frame_steps` | `<module>+0x<offset> 0x<word> x<n> [max<k>]` | for a frame limit below the game's own rate: `n` steps of play for each picture, instead of pictures that nobody sees. It hooks into the game's code and mixes up the order of its logic, which can break a part of the game. Pokopia's profile leaves it out |
 
-## Patches
-
-A patch replaces one 32-bit word in the game's code or read-only data. The
-old word is checked first; a mismatch stops the boot with the reason.
+## Changing code
 
 ```
 patch = <module>+0x<offset> 0x<old word> 0x<new word> [note]
 ```
 
-`<module>` is `main`, `rtld`, `sdk`, `subsdk0` to `subsdk9`, or `nro<n>` for
-a module the game loads later. Code that does not fit in place goes into the
-code cave, module `cave`:
+replaces 4 bytes in a module's code or constants. `<module>` is one of `main`,
+`rtld`, `sdk`, `subsdk0` ... `subsdk9`, or `nro<n>` for one that is loaded
+while the game runs. If `<old word>` is not what is there, the game does not
+start, and the log tells where.
+
+There is an empty module, `cave`, for code that needs more room. Jump to it
+and write it there:
 
 ```
 patch = main+0x<offset> 0x<old word> b:cave+0x<offset> [note]
 patch = cave+0x<offset> 0x0 0x<new word> [note]
 ```
 
-Longer cave code is written as `asm/<name>.s` and turned into
-`patches/<name>.ini` with `scripts/o2n_cave.py`. `make check-cave` checks
-that the two match.
+More than a few lines are better written as assembly, in `asm/<name>.s`:
 
 ```bash
 python3 -I scripts/o2n_cave.py games/<folder>/asm/<name>.s
 ```
 
-## Options
+makes `patches/<name>.ini` of it. Commit both; `make check-cave` tells when
+they are not the same any more.
 
-An option is a row in the settings app that turns patches on or off:
+## Letting the player choose
+
+An option gives the game a row of its own in the settings app. Patches with
+`@` and its name are applied while it is on:
 
 ```
 option = <name> <on|off> <Label>
 patch = @<name> main+0x<offset> 0x<old word> 0x<new word> [note]
 ```
 
-A name `<group>:<value>` makes the option one choice of a row, and a label
-`<Row>: <Choice>` names both. At most one choice of a group is on:
+`on` or `off` is what it is before the player chooses. For more than two
+choices give several options the same first part, up to a `:`, in name and
+label. They become one row, and at most one of them may be on:
 
 ```
 option = shadow:full off Shadow map: 2048 (the game's)
@@ -134,53 +145,58 @@ option = shadow:half off Shadow map: 1024
 option = shadow:off on Shadow map: Off
 ```
 
-A choice can also turn on the runtime's FXAA. A game that anti-aliases
-with DLSS gets none on the Switch 1, because the runtime's DLSS stand-in
-reads no motion vectors. With this line the stand-in runs FXAA on the scene
-before it upscales it, while that choice is on:
+Anti-aliasing is a special case. Many games leave it to DLSS. What the runtime
+does in DLSS's place knows nothing about movement and cannot smooth edges, but
+it can run FXAA over the picture before enlarging it. `scene_fxaa` says with
+which choice:
 
 ```
-option = aa:fxaa on Anti-aliasing: Forced FXAA
 option = aa:off off Anti-aliasing: Off
+option = aa:fxaa on Anti-aliasing: Forced FXAA
 scene_fxaa = @aa:fxaa on
 ```
 
-If the game also has an anti-aliasing pass of its own, patch it off in the
-same choice, so the two don't both run.
+Does the game have an anti-aliasing of its own as well? Then let the same
+choice patch that away, or both will run.
 
-## Thread priorities after a graphics wait
-
-A game thread that waits for the runtime's graphics service thread runs one
-priority step higher while it waits, and gets its priority back after. By
-default that is the priority it ran at when the wait began. While a thread
-holds a mutex a higher thread waits for, the kernel lends it that higher
-priority, and a wait that began then keeps the lent one for good. Over a
-long session low workers can climb to the priority of the game's frame jobs
-and take their cores. If a game's log shows threads at priorities the game
-never gave them, this line puts back the one the game gave each thread:
+## When threads climb
 
 ```
 caller_priority = own
 ```
 
-The runtime then also raises a low thread one step above the game's main
-thread while it holds the service's mailbox, so it does not hold it back
-for others at a low priority.
+is for a game whose log shows threads at priorities that it never gave them,
+usually after hours, and with frames getting late.
+
+Here is why. A game thread that waits for the runtime's graphics thread is
+raised by one step meanwhile, and then put back to where it was before. "Where
+it was" can be wrong: a thread that holds a lock which a more important thread
+wants is lent that thread's priority by the console. If the wait begins just
+then, the loan becomes permanent, and one day the least important workers
+compete with the threads that make the frames.
+
+With the line, a thread goes back to what the game last gave it. In addition, a
+less important thread is put just above the game's main thread for as long as
+it occupies the graphics thread's mailbox, so that nobody has to wait for it.
 
 ## Several updates
 
-A profile can cover more than one update of a game. Each update gets a
-folder `versions/<version>/` with its own `version.ini` (its `module_id`
-lines) and `patches/`; `profile.ini` then has no `version` and no
-`module_id`. The update in use is the one of the chosen dump: the one whose
-`module_id` its code matches, whatever number the dump carries (an update
-merged into its base game is in `base/`). `earlier_version` in `version.ini`
-is the number an older release called the update by: folders made under it,
-on the card and on the PC, stay in use.
+One profile can fit more than one update of its game. What they share stays in
+the profile; `version` and `module_id` leave `profile.ini`, and each update
+gets `versions/<version>/` with
 
-## What a profile may hold
+- `version.ini`, for its `module_id` lines and other keys of its own, and
+- `patches/`.
 
-Names, title IDs, offsets, patch words, shader keys, option labels and short
-comments. Never the game's code or data, its icon or other art, or logs.
-`make check-public` refuses images under `games/`, a committed `local.ini`
-and local paths.
+Which one is used depends on the code in the dump and nothing else. The number
+of the dump's folder does not matter; an update that was merged into the game
+is in `base/`, for example. If an older release knew the update by another
+number, `earlier_version` has that number, and folders with it, here and on the
+card, go on being used.
+
+## Not in a profile
+
+It is public, so it must contain nothing of the game itself: no code, no data,
+no icon or other picture, no log. Names, IDs, offsets, single patch words,
+shader keys and short remarks are fine. `make check-public` finds pictures in
+`games/`, a `local.ini` that was added to git, and paths of your computer.

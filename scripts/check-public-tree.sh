@@ -1,184 +1,183 @@
 #!/usr/bin/env bash
-# Reject private data, local paths and oversized/game files from the public
-# tree. Works with or without a git repository.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# The last look before something goes public: no game files, no keys, no paths of
+# somebody's computer, nothing private. It reads the files that git has or would
+# add, their text, and the messages of the commits GitHub does not have yet.
+# Every find is one line; with any find the exit status is 1. The commit hook,
+# `make check-public` and GitHub's own checks run this.
+#
+# Optional, for what must not be named here: private/denylist.txt, one regular
+# expression (grep -E) a line, `#` starts a comment, and `title:` in front makes
+# it a title ID.
+#
+# Variables, which GitHub's checks set:
+#   PUBLIC_BASE           the messages of commits after this one are read;
+#                         without it, after main of the GitHub remote
+#   PR_TITLE, PR_BODY     a pull request's words. They can become a commit
+#                         message, so the same rules hold for them
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+LARGEST=$((4 * 1024 * 1024))
 
-violations=0
-fail() {
+finds=0
+found() {
     echo "public-tree: $*" >&2
-    violations=$((violations + 1))
+    finds=$((finds + 1))
 }
+in_git() { git rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 
+work=$(mktemp -d)
+trap 'rm -rf -- "${work:?}"' EXIT
+
+# --- which files ---
+
+# Each name ends with a zero byte: names may hold anything else.
+all_files() {
+    if in_git; then
+        git ls-files -z --cached --others --exclude-standard
+    else
+        # An unpacked source archive: leave out what .gitignore would.
+        find . \( -path ./.git -o -path ./.venv -o -path ./build -o -path ./app/build -o -path ./data \
+                -o -path ./external -o -path ./private \) -prune \
+            -o -type f ! -path ./.env ! -path './games/*/local.ini' ! -path './games/*/copied.json' \
+            -print0 | sed -z 's#^\./##'
+    fi | sort -zu
+}
 files=()
-if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    while IFS= read -r f; do files+=("$f"); done < <(
-        { git -C "$ROOT" ls-files; git -C "$ROOT" ls-files --others --exclude-standard; } | sort -u
-    )
-else
-    while IFS= read -r f; do
-        files+=("${f#"$ROOT/"}")
-    done < <(find "$ROOT" -type f \
-        -not -path "$ROOT/.git/*" \
-        -not -path "$ROOT/.venv/*" \
-        -not -path "$ROOT/build/*" \
-        -not -path "$ROOT/data/*" \
-        -not -path "$ROOT/external/*" \
-        -not -path "$ROOT/private/*" \
-        -not -path "$ROOT/app/build/*" \
-        -not -path "$ROOT/games/*/local.ini" \
-        -not -path "$ROOT/games/*/copied.json" \
-        -not -path "$ROOT/.env")
-fi
+while IFS= read -r -d '' file; do
+    files+=("$file")
+done < <(all_files)
 
-# --- path rules ------------------------------------------------------------
-for f in "${files[@]}"; do
-    case "$f" in
-        .env|private/*|data/*|external/*)
-            fail "private file is tracked: $f" ;;
-        *.nsp|*.nup|*.nca|*.xci|*.kip|*.romfs|*.exefs|*.tik|*.sav|*.save|*.cnmt|*.nro)
-            fail "game/package file is tracked: $f" ;;
-        prod.keys|title.keys|dev.keys|keys.dat|keys.txt|keys.ini|*.keys)
-            fail "key file is tracked: $f" ;;
-        games/*/local.ini|games/*/copied.json)
-            fail "a profile's local paths are tracked: $f" ;;
-        games/*.jpg|games/*.jpeg|games/*.png|games/*.bmp|games/*.webp)
-            fail "game art is tracked: $f" ;;
+# --- names and sizes ---
+
+for file in "${files[@]}"; do
+    case "$file" in
+        private/*|data/*|external/*|.env)
+            found "private file is tracked: $file" ;;
+        *.nsp|*.nup|*.xci|*.nca|*.cnmt|*.tik|*.nro|*.kip|*.romfs|*.exefs|*.sav|*.save)
+            found "game/package file is tracked: $file" ;;
+        *.keys|keys.txt|keys.dat|keys.ini)
+            found "key file is tracked: $file" ;;
+        games/*/copied.json|games/*/local.ini)
+            found "a profile's local paths are tracked: $file" ;;
+        games/*.png|games/*.jpg|games/*.jpeg|games/*.webp|games/*.bmp)
+            found "game art is tracked: $file" ;;
     esac
-    size=$(stat -c %s "$ROOT/$f" 2>/dev/null || echo 0)
-    if [ "$size" -gt 4194304 ]; then
-        fail "file larger than 4 MiB: $f ($size bytes)"
-    fi
+    # Deleted but not committed yet: nothing to measure.
+    size=$(stat -c %s -- "$file" 2>/dev/null || echo 0)
+    [ "$size" -le "$LARGEST" ] || found "file larger than 4 MiB: $file ($size bytes)"
 done
 
-# --- content rules ---------------------------------------------------------
-# Generic local-path patterns. They are split with '' so this script does not
-# match itself. Project-specific patterns (reference checkouts, build IDs)
-# live in private/denylist.txt, which is never committed. A game's title ID
-# (each profile's title_id, and a denylist line that starts with "title:")
-# may appear only in game profiles under games/ (and unmodified upstream
-# files under third_party/). Game names are allowed everywhere.
-patterns=(
-    '/ho''me/'
-    '/run/me''dia/'
-    '/Us''ers/'
-)
-title_patterns=()
-# private/ is git-ignored, so it exists only in the main checkout; a git
-# worktree shares the main checkout's .git, which leads to it.
-MAIN="$ROOT"
-common="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
-[ -n "$common" ] && MAIN="$(dirname "$common")"
-DENY="$MAIN/private/denylist.txt"
-if [ -f "$DENY" ]; then
-    while IFS= read -r line; do
-        [ -z "$line" ] && continue
+# --- text ---
+
+# Two lists of expressions. Paths may stand nowhere. A game's title ID may
+# stand in its profile, and in other people's files, which we do not change.
+# (The quotes in the middle keep this script from finding itself.)
+printf '%s\n' '/ho''me/' '/Us''ers/' '/run/me''dia/' >"$work/paths"
+: >"$work/titles"
+
+add_denylist() {
+    # Git ignores private/, so a second worktree has none. The first one,
+    # where the shared .git is, does.
+    local main=. shared line
+    shared=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && main=$(dirname "$shared")
+    [ -f "$main/private/denylist.txt" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
         case "$line" in
-            \#*) continue ;;
-            title:*) title_patterns+=("${line#title:}") ;;
-            *) patterns+=("$line") ;;
+            ''|\#*) ;;
+            title:*) printf '%s\n' "${line#title:}" >>"$work/titles" ;;
+            *) printf '%s\n' "$line" >>"$work/paths" ;;
         esac
-    done < "$DENY"
-fi
-
-for prof in "$ROOT"/games/*/profile.ini; do
-    [ -f "$prof" ] || continue
-    while IFS= read -r id; do
-        # Either case: a hex letter matches as [aA].
-        title_patterns+=("$(printf '%s' "$id" | tr 'A-F' 'a-f' | sed -E 's/([a-f])/[\1\U\1]/g')")
-    done < <(sed -nE 's/^[[:space:]]*title_id[[:space:]]*=[[:space:]]*(0[xX])?([0-9A-Fa-f]{16}).*/\2/p' "$prof")
-done
-
-# One grep over all files per class of patterns; then name the pattern in
-# each file that matched.
-TMP=$(mktemp -d)
-trap 'rm -rf -- "${TMP:?}"' EXIT
-scan=() # text checked for every pattern
-named=() # text checked for game names and IDs as well
-for f in "${files[@]}"; do
-    case "$f" in
-        private/*|.env) continue ;;
-    esac
-    [ -f "$ROOT/$f" ] || continue
-    scan+=("$f")
-    case "$f" in
-        games/*|third_party/*) ;; # profiles; unmodified upstream files
-        *) named+=("$f") ;;
-    esac
-done
-check_patterns() { # <message> <pattern file> <files...>
-    local what=$1 pf=$2 f p
-    shift 2
-    [ -s "$pf" ] && [ $# -gt 0 ] || return 0
-    local rc=0
-    grep -qE -f "$pf" /dev/null || rc=$?
-    if [ "$rc" -eq 2 ]; then
-        fail "a ${pf##*/} pattern in private/denylist.txt does not compile as a regex; nothing was checked against that list"
-        return 0
-    fi
-    while IFS= read -r -d '' f; do
-        while IFS= read -r p; do
-            if grep -IqE -- "$p" "$ROOT/$f"; then
-                fail "$what '$p' in $f"
-            fi
-        done < "$pf"
-    done < <(cd "$ROOT" && printf '%s\0' "$@" | xargs -0 grep -IlZE -f "$pf" -- || true)
+    done <"$main/private/denylist.txt"
 }
-printf '%s\n' "${patterns[@]}" > "$TMP/path"
-: > "$TMP/title"
-for p in ${title_patterns[@]+"${title_patterns[@]}"}; do
-    printf '%s\n' "$p" >> "$TMP/title"
-done
-check_patterns "private pattern" "$TMP/path" ${scan[@]+"${scan[@]}"}
-check_patterns "title ID outside games/:" "$TMP/title" ${named[@]+"${named[@]}"}
+add_denylist
 
-# --- commit message rules -------------------------------------------------
-# The commits that are about to go public (everything after what GitHub already
-# has) are read too: a message is published with its commit and is as hard to
-# take back as a file. Older commits are not checked (history is not rewritten).
-# PUBLIC_BASE=<commit> overrides the starting point. In CI for a pull request the
-# PR_TITLE and PR_BODY variables are read with the same wording rules
-# (scripts/check-public-messages.sh), since GitHub can build a commit message from them.
-base="${PUBLIC_BASE:-}"
-if [ -z "$base" ] && git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    while read -r rname rurl; do
-        case "$rurl" in
-            *github.com*)
-                if git -C "$ROOT" rev-parse -q --verify "refs/remotes/$rname/main" >/dev/null; then
-                    base="refs/remotes/$rname/main"
-                    break
-                fi ;;
-        esac
-    done < <(git -C "$ROOT" remote -v | awk '$3=="(fetch)"{print $1, $2}')
-fi
-if [ -z "$base" ]; then
-    echo "public-tree: commit messages NOT checked (no GitHub remote branch found; set PUBLIC_BASE=<commit>)" >&2
-else
-    cat "$TMP/path" "$TMP/title" > "$TMP/msgpat"
-    msgcheck() { # <commit> <what> <extended regex> <flags>
-        if printf '%s\n' "$MSG" | grep -qE$4 -- "$3"; then
-            fail "commit ${1:0:9}: $2 in its message"
+for profile in games/*/profile.ini; do
+    [ -f "$profile" ] || continue
+    # Its 16 digits, each letter as [aA]: it counts in either spelling.
+    sed -nE 's/^[[:space:]]*title_id[[:space:]]*=[[:space:]]*(0[xX])?([0-9A-Fa-f]{16}).*/\2/p' "$profile" |
+        sed 's/[aA]/[aA]/g; s/[bB]/[bB]/g; s/[cC]/[cC]/g; s/[dD]/[dD]/g; s/[eE]/[eE]/g; s/[fF]/[fF]/g' \
+            >>"$work/titles"
+done
+
+search() { # <list> <what a find is> <files...>
+    local list=$1 what=$2 file expression status=0
+    shift 2
+    if [ ! -s "$list" ] || [ $# = 0 ]; then return; fi
+    grep -qE -f "$list" /dev/null || status=$?
+    if [ "$status" -gt 1 ]; then
+        found "an expression in private/denylist.txt is not valid; nothing was checked against its list (${list##*/})"
+        return
+    fi
+    # First which files have any, all at once; then, for these, which one.
+    while IFS= read -r -d '' file; do
+        while IFS= read -r expression; do
+            if grep -qIE -e "$expression" -- "$file"; then
+                found "$what '$expression' in $file"
+            fi
+        done <"$list"
+    done < <(printf '%s\0' "$@" | xargs -0 grep -lIZE -f "$list" -- || true)
+}
+
+texts=() texts_without_titles=()
+for file in "${files[@]}"; do
+    case "$file" in private/*|.env) continue ;; esac # reported above
+    [ -f "$file" ] || continue
+    texts+=("$file")
+    case "$file" in
+        games/*|third_party/*) ;;
+        *) texts_without_titles+=("$file") ;;
+    esac
+done
+search "$work/paths" "private pattern" ${texts[@]+"${texts[@]}"}
+search "$work/titles" "title ID outside games/:" ${texts_without_titles[@]+"${texts_without_titles[@]}"}
+
+# --- commit messages and pull requests ---
+
+# Once public, a message is as hard to take back as a file. What is public
+# already is not looked at again; history stays as it is.
+judge() { # <whose words, the text on stdin> [what to add to each find]
+    local problem
+    while IFS= read -r problem; do
+        found "$1: $problem${2:-}"
+    done < <(./scripts/check-public-messages.sh || true)
+}
+
+github_main() { # its name here, if there is one
+    local remote url
+    while read -r remote url _; do
+        case "$url" in *github.com*) ;; *) continue ;; esac
+        if git rev-parse -q --verify "refs/remotes/$remote/main" >/dev/null; then
+            echo "refs/remotes/$remote/main"
+            return
         fi
-    }
-    while IFS= read -r c; do
-        MSG=$(git -C "$ROOT" log -1 --format=%B "$c")
-        [ -s "$TMP/msgpat" ] && msgcheck "$c" "a private pattern" "$(paste -sd'|' "$TMP/msgpat")" ""
-        while IFS= read -r why; do
-            fail "commit ${c:0:9}: $why in its message"
-        done < <(printf '%s\n' "$MSG" | "$ROOT/scripts/check-public-messages.sh" || true)
-    done < <(git -C "$ROOT" rev-list "$base..HEAD")
-fi
-for var in PR_TITLE PR_BODY; do
-    text="${!var:-}"
-    [ -n "$text" ] || continue
-    while IFS= read -r why; do
-        fail "pull request $([ "$var" = PR_TITLE ] && echo title || echo description): $why"
-    done < <(printf '%s\n' "$text" | "$ROOT/scripts/check-public-messages.sh" || true)
-done
+    done < <(git remote -v | grep '(fetch)$')
+}
 
-if [ "$violations" -ne 0 ]; then
-    echo "public-tree: $violations violation(s); refusing to publish." >&2
+since=${PUBLIC_BASE:-}
+if [ -z "$since" ] && in_git; then
+    since=$(github_main)
+fi
+if [ -n "$since" ]; then
+    cat "$work/paths" "$work/titles" >"$work/words"
+    git rev-list "$since..HEAD" >"$work/commits" ||
+        found "the commits after $since cannot be listed, so their messages were not read"
+    while IFS= read -r commit; do
+        git log -1 --format=%B "$commit" >"$work/message"
+        if grep -qaE -f "$work/words" "$work/message"; then
+            found "commit ${commit:0:9}: a private pattern in its message"
+        fi
+        judge "commit ${commit:0:9}" " in its message" <"$work/message"
+    done <"$work/commits"
+else
+    echo "public-tree: commit messages NOT checked (no GitHub remote branch found; set PUBLIC_BASE=<commit>)" >&2
+fi
+if [ -n "${PR_TITLE:-}" ]; then judge "pull request title" <<<"$PR_TITLE"; fi
+if [ -n "${PR_BODY:-}" ]; then judge "pull request description" <<<"$PR_BODY"; fi
+
+if [ "$finds" -gt 0 ]; then
+    echo "public-tree: $finds violation(s); refusing to publish." >&2
     exit 1
 fi
 echo "public-tree: clean"

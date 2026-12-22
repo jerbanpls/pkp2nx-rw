@@ -30,7 +30,7 @@ request after the maintainer approves it.
   or a leak. Facts about formats and hardware are fine.
 - Third-party code only under a licence compatible with GPL-3.0-or-later,
   with its licence file and notices kept, listed in
-  [docs/licences.md](docs/licences.md) and `scripts/collect-licenses.py`.
+  [docs/licences.md](docs/licences.md) and `scripts/licences.ini`.
 - Say what you tested and on what. Do not claim a test you did not run.
 
 By contributing you agree that your work is licensed under the project's
