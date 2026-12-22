@@ -119,6 +119,20 @@ def hacbrewpack():
     return os.path.abspath(path) if path else ""
 
 
+# --- the console's keyset ------------------------------------------------------
+
+def keys_path():
+    """O2N_KEYS as typed, else ~/.switch/prod.keys."""
+    typed = core.profile_mod().user_path(os.environ.get("O2N_KEYS", ""))
+    return typed or os.path.expanduser(os.path.join("~", ".switch", "prod.keys"))
+
+
+def keys_names(path):
+    """The names in a keyset, never the values."""
+    with open(path, errors="replace") as f:
+        return {line.partition("=")[0].strip().lower() for line in f if "=" in line}
+
+
 # --- ffmpeg -----------------------------------------------------------------
 
 # Programs of Homebrew (both kinds of Mac) and MacPorts. An app started from

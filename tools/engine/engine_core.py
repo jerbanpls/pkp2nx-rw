@@ -297,3 +297,18 @@ def load_env_file():
             value = value[1:-1]
         os.environ[name] = os.path.expanduser(os.path.expandvars(value))
         from_env_file.add(name)
+
+
+def time_left_text(secs, this_part=False):
+    """"about 1 h 35 min left"; from 10 minutes on in steps of 5."""
+    secs = max(int(secs), 0)
+    if secs < 60:
+        said = "less than a minute"
+    else:
+        minutes = (secs + 30) // 60
+        if minutes >= 10:
+            minutes = 5 * ((minutes + 2) // 5)
+        hours, minutes = divmod(minutes, 60)
+        parts = [("%d h", hours), ("%d min", minutes)]
+        said = "about " + " ".join(unit % n for unit, n in parts if n)
+    return "%s left%s" % (said, " in this part" if this_part else "")
