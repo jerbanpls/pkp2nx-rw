@@ -142,9 +142,11 @@ static inline bool o2n_commit_rc_waits(uint32_t rc) {
 
 /* ---- set up and release ---- */
 
+/* bitmap_words says how large the bitmap must be */
 size_t o2n_commit_bitmap_words(uint64_t cap, uint32_t shift);
 bool o2n_commit_init(O2nCommit *c, uint64_t base, uint64_t cap, uint32_t shift,
                      uint64_t *bitmap, O2nCommitMapFn map);
+/* a second bitmap: chunks that lost pages */
 void o2n_commit_set_holes(O2nCommit *c, uint64_t *holes);
 /* unmaps everything */
 uint32_t o2n_commit_release(O2nCommit *c, O2nCommitMapFn unmap);
@@ -168,6 +170,7 @@ O2nReclaimResult o2n_commit_reclaim(O2nCommit *c, uint64_t addr, uint64_t size,
 
 bool o2n_commit_oom_wait(O2nCommit *c);
 void o2n_commit_oom_freed(O2nCommit *c);
+/* wake the waiters instead of letting them poll */
 void o2n_commit_set_oom_wake(bool on);
 bool o2n_commit_oom_wake(void);
 
