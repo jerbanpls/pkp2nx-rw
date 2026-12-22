@@ -281,7 +281,7 @@ def check_dump(path, prof):
         die(str(e))
     if bad:
         die("%s Its %s is another build than module_id names." %
-            (o2n_profile.wrong_update(prof["version"]), bad))
+            (o2n_profile.wrong_update(prof["version"], prof.get("game_version")), bad))
 
 
 def runtime_version():

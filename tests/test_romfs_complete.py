@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
 import o2n_profile  # noqa: E402
 
 PROFILE = os.path.join(HERE, "..", "games", "pokopia")
+V300 = 720896
 FILES, BYTES = 45, 8209708666
 
 
@@ -36,29 +37,29 @@ class RomfsComplete(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def test_the_profile_lists_what_a_full_dump_holds(self):
-        self.assertEqual(o2n_profile.romfs_expected(PROFILE, 0), (FILES, BYTES))
+        self.assertEqual(o2n_profile.romfs_expected(PROFILE, V300), (FILES, BYTES))
 
     def test_a_complete_dump_passes(self):
-        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES, BYTES), 0))
+        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES, BYTES), V300))
 
     def test_six_files_is_refused(self):  # the black-screen report: 6 files, about 0.9 GB
-        msg = o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, 6, 900_000_000), 0)
+        msg = o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, 6, 900_000_000), V300)
         self.assertIn("holds 6 files", msg)
         self.assertIn("45 files", msg)
         self.assertIn("incomplete", msg)
 
     def test_all_files_but_one_big_file_cut_short_is_refused(self):
-        self.assertIn("incomplete", o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES, BYTES // 2), 0))
+        self.assertIn("incomplete", o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES, BYTES // 2), V300))
 
     def test_a_little_under_is_tolerated(self):
-        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES, int(BYTES * 0.995)), 0))
+        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES, int(BYTES * 0.995)), V300))
 
     def test_extra_files_are_fine(self):
-        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES + 3, BYTES + 1000), 0))
+        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, make_dump(self.tmp, FILES + 3, BYTES + 1000), V300))
 
     def test_no_romfs_folder_says_nothing_here(self):  # other checks cover a missing folder
         os.makedirs(os.path.join(self.tmp, "exefs"))
-        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, os.path.join(self.tmp, "exefs"), 0))
+        self.assertIsNone(o2n_profile.romfs_shortfall(PROFILE, os.path.join(self.tmp, "exefs"), V300))
 
     def test_a_version_without_numbers_is_not_checked(self):
         self.assertIsNone(o2n_profile.romfs_expected(PROFILE, 655360))
@@ -67,7 +68,7 @@ class RomfsComplete(unittest.TestCase):
     def test_the_profile_still_loads(self):  # the new keys are known title keys, not runtime settings
         self.assertIn("romfs_files", o2n_profile.TITLE_KEYS)
         self.assertIn("romfs_files", o2n_profile.VERSION_TITLE_KEYS)
-        o2n_profile.lines(PROFILE, 0)
+        o2n_profile.lines(PROFILE, V300)
 
 
 if __name__ == "__main__":

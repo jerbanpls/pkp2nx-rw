@@ -279,15 +279,35 @@ def walk_romfs_units(src):
     return units
 
 
-def romfs_units(prof):
+def version_sub(version):
+    """A version's folder in the game's folder on the card."""
+    return "updates/%d" % version if version else "base"
+
+
+def card_sub(card, prof):
+    """The chosen version's folder in the game's folder on the card: the one
+    a copy by an older release made under the version's earlier number
+    (o2n_profile.earlier_version), parked or not, while the card has none
+    under its number. The runtime takes either, and nothing is sent twice."""
+    sub, was = version_sub(prof["version"]), prof.get("earlier_version", "")
+    if was.isdigit():
+        top = "%s/games/%s/" % (ROOT, prof["folder"])
+        old = version_sub(int(was))
+        there = [s for s in (sub, old) if card.exists(top + s) or card.exists(top + s + PARKED)]
+        if there == [old]:
+            return old
+    return sub
+
+
+def romfs_units(card, prof):
     """The dump's RomFS folder, its folder on the card (under ROOT) and what
     goes there: (local file, card path relative to the RomFS folder, offset,
     size), a big file as its parts; smallest first."""
     src = os.path.join(os.path.dirname(os.path.normpath(local_path(prof, "exefs"))), "romfs")
     if not os.path.isdir(src):
         die("no romfs folder next to the profile's exefs (%s)" % src)
-    sub = "updates/%d/romfs" % prof["version"] if prof["version"] else "base/romfs"
-    return src, "%s/games/%s/%s" % (ROOT, prof["folder"], sub), walk_romfs_units(src)
+    return src, "%s/games/%s/%s/romfs" % (ROOT, prof["folder"], card_sub(card, prof)), \
+        walk_romfs_units(src)
 
 
 def romfs_pack_mod():
@@ -370,11 +390,11 @@ def push_base_romfs(card, prof, full, pack=False):
         print("RomFS: %d files and empty folders, more than the %d a RomFS folder on the card "
               "can hold: packed" % (n, ROMFS_FOLDER_MAX), flush=True)
         pack = True
-    sub = "updates/%d/romfs" % prof["version"] if prof["version"] else "base/romfs"
     if pack:
-        push_romfs_pack(card, src, "%s/games/%s/%s" % (ROOT, prof["folder"], sub), full)
+        push_romfs_pack(card, src, "%s/games/%s/%s/romfs" % (ROOT, prof["folder"],
+                                                             card_sub(card, prof)), full)
         return
-    _src, dest, units = romfs_units(prof)
+    _src, dest, units = romfs_units(card, prof)
     pdest = dest + ROMFS_PACK_SUFFIX
     if card.is_dir(pdest):
         print("  removing the packed RomFS %s (the folder replaces it)" % pdest, flush=True)
@@ -431,7 +451,7 @@ def check_dump(profile, prof):
         die(str(e))
     if bad:
         die("%s Its %s is another build than module_id names." %
-            (o2n_profile.wrong_update(prof["version"]), bad))
+            (o2n_profile.wrong_update(prof["version"], prof.get("game_version")), bad))
     short = o2n_profile.romfs_shortfall(profile, exefs, prof["version"])
     if short:
         die(short)
@@ -1520,7 +1540,7 @@ def park_updates(card, profile, prof):
     if not o2n_profile.versions(profile):
         return
     top = "%s/games/%s" % (ROOT, prof["folder"])
-    want = "updates/%d" % prof["version"] if prof["version"] else "base"
+    want = card_sub(card, prof)
     here = ["base"] if "base" in card.list(top) else []
     here += ["updates/" + n for n in card.list(top + "/updates") if n.isdigit()]
 
@@ -1544,14 +1564,13 @@ def park_updates(card, profile, prof):
         print("  restored %s" % want)
 
 
-def push_exefs(card, exefs, game, version):
+def push_exefs(card, exefs, game, sub):
     if not re.fullmatch(r"[A-Za-z0-9 ._()\-]+", game) or game in (".", ".."):
         die("game name may only use letters, digits, space and ._()-")
-    sub = "updates/%d/exefs" % version if version else "base/exefs"
     files = [m for m in MODULES if os.path.isfile(os.path.join(exefs, m))]
     if "main" not in files or "main.npdm" not in files:
         die("%s does not look like an ExeFS (main and main.npdm required)" % exefs)
-    dest = "%s/games/%s/%s" % (ROOT, game, sub)
+    dest = "%s/games/%s/%s/exefs" % (ROOT, game, sub)
     print("ExeFS -> %s" % dest)
     for m in files:
         card.put(os.path.join(exefs, m), dest + "/" + m, full=True)
@@ -1560,7 +1579,7 @@ def push_exefs(card, exefs, game, version):
 def cmd_push_exefs(card, args):
     if len(args) < 2:
         die("usage: push-exefs <exefs dir> <game name> [update version]")
-    push_exefs(card, args[0], args[1], int(args[2]) if len(args) > 2 else 0)
+    push_exefs(card, args[0], args[1], version_sub(int(args[2]) if len(args) > 2 else 0))
 
 
 ROMFS_HIDE_MAX = 16   # O2N_ROMFS_HIDE_MAX
@@ -2100,7 +2119,7 @@ def cmd_push_game(card, args):
     check_swap_targets(args[0])
     check_dump(args[0], prof)
     park_updates(card, args[0], prof)
-    push_exefs(card, local_path(prof, "exefs"), prof["folder"], prof["version"])
+    push_exefs(card, local_path(prof, "exefs"), prof["folder"], card_sub(card, prof))
     push_ini(card, args[0])
     # A pack chosen but no longer on this PC (a deleted work folder): the
     # console keeps the copy it has, and the rest of the game still goes.
@@ -2148,7 +2167,7 @@ def cmd_push_code(card, args):
     check_swap_targets(args[0])
     check_dump(args[0], prof)
     park_updates(card, args[0], prof)
-    push_exefs(card, local_path(prof, "exefs"), prof["folder"], prof["version"])
+    push_exefs(card, local_path(prof, "exefs"), prof["folder"], card_sub(card, prof))
 
 
 def nsp_of(profile):

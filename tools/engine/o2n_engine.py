@@ -882,13 +882,15 @@ def exefs_check(info, exefs, version=None):
     if info is None:
         return True, exefs
     m = re.search(r"[/\\]updates[/\\](\d+)[/\\]exefs[/\\]?$", exefs)
-    if m and info["versions"] and int(m.group(1)) not in info["versions"]:
+    if m and info["versions"] and not info["several_versions"] and \
+            int(m.group(1)) not in info["versions"]:
         return False, ("This dump is update %s; the profile is made for %s." %
                        (m.group(1), made_for(info)))
     if version is None and info["several_versions"]:
-        # Which of the profile's versions this dump is. None: it is another
-        # build than each of them, or its code cannot be read (then it
-        # passes, as a dump of one version's would).
+        # Which of the profile's versions this dump is, by its code: 3.0.0
+        # merged into its base game is in base/, beside one in updates/<n>/.
+        # None: it is another build than each of them, or its code cannot be
+        # read (then it passes, as a dump of one version's would).
         pm = profile_mod()
         d = profile_dir(info["folder"])
         version = pm.matching_version(d, exefs)
@@ -898,8 +900,8 @@ def exefs_check(info, exefs, version=None):
             except pm.ProfileError as e:
                 return False, str(e)
             if bad:
-                return False, "This dump is not %s, the ones the profile is made for." % (
-                    made_for(info))
+                return False, "This dump%s is not %s, the ones the profile is made for." % (
+                    " (update %s)" % m.group(1) if m else "", made_for(info))
             return True, exefs
     wrong = dump_wrong(info, exefs, version)
     if wrong:
@@ -920,7 +922,8 @@ def dump_wrong(info, exefs=None, version=None):
         bad = pm.dump_mismatch(profile_dir(info["folder"]), exefs, version)
     except pm.ProfileError as e:
         return str(e)
-    return pm.wrong_update(info["version"] if version is None else version) if bad else None
+    v = info["version"] if version is None else version
+    return pm.wrong_update(v, info["version_names"].get(str(v))) if bad else None
 
 
 # --- the dump's folder ---------------------------------------------------
@@ -982,25 +985,38 @@ def version_name(v, info=None):
     return num
 
 
+def dump_folders(root):
+    """[(number, folder)] of a dump folder: base/ (0), then updates/<n>/."""
+    out = [(0, os.path.join(root, "base"))]
+    upd = os.path.join(root, "updates")
+    try:
+        out += sorted((int(n), os.path.join(upd, n)) for n in os.listdir(upd) if n.isdigit())
+    except OSError:
+        pass
+    return out
+
+
 def scan_dump(info, path):
     """(root, candidates, named) for a folder picked as the dump: its dump
     folder (the folder picked, or the one it is in when an exefs,
     updates/<n>, updates or base folder was picked), each version in it, as
-    {"version", "exefs", "ok", "detail"}, and the version the folder picked
-    names (base, updates/<n> or their exefs; else None). A hand-made exefs
-    elsewhere is its own one candidate (version None)."""
+    {"version", "exefs", "ok", "detail"}, and the exefs of the folder picked
+    when it is one version's (base, updates/<n> or their exefs; else None).
+    A version is the profile's when the code is one of its (its number may
+    be another), else the folder's number. A hand-made exefs elsewhere is
+    its own one candidate (version None)."""
     p = os.path.abspath(os.path.expanduser(path)).rstrip("/\\") or path
     if os.path.isfile(os.path.join(p, "main.npdm")) and not dump_root(p):
         ok, detail = exefs_check(info, p)
         return p, [{"version": None, "exefs": p, "ok": ok, "detail": detail}], None
     root = dump_root(p)
-    named = profile_mod().dump_version(p) if root else None
+    named = p if root else None
     if not root:
         name, up = os.path.basename(p), os.path.dirname(p)
         if name.isdigit() and os.path.basename(up) == "updates":
-            root, named = os.path.dirname(up), int(name)
+            root, named = os.path.dirname(up), os.path.join(p, "exefs")
         elif name in ("updates", "base"):
-            root, named = up, (0 if name == "base" else None)
+            root, named = up, (os.path.join(p, "exefs") if name == "base" else None)
         else:
             root = p
     # A hand-made folder holding exefs and romfs itself is one dump.
@@ -1009,16 +1025,14 @@ def scan_dump(info, path):
             os.path.isdir(os.path.join(root, "romfs")):
         ok, detail = exefs_check(info, own)
         return root, [{"version": None, "exefs": own, "ok": ok, "detail": detail}], None
-    places = [(0, os.path.join(root, "base"))]
-    upd = os.path.join(root, "updates")
-    try:
-        places += sorted((int(n), os.path.join(upd, n)) for n in os.listdir(upd) if n.isdigit())
-    except OSError:
-        pass
     out = []
     sup = info["versions"] if info else []
-    for v, d in places:
+    several = bool(info and info["several_versions"])
+    for v, d in dump_folders(root):
         exefs = os.path.join(d, "exefs")
+        if several:
+            known = profile_mod().matching_version(profile_dir(info["folder"]), exefs)
+            v = v if known is None else known
         # What looks like a dump: an exefs with main.npdm, its romfs beside
         # it. A version the profile is made for counts whenever its exefs is
         # there, so the checks say what it lacks.
@@ -1030,8 +1044,7 @@ def scan_dump(info, path):
             ok, detail = False, "%s; the profile is made for %s." % (
                 version_name(v, info)[0].upper() + version_name(v, info)[1:], made_for(info))
         else:
-            ok, detail = exefs_check(info, exefs,
-                                     v if info and info["several_versions"] else None)
+            ok, detail = exefs_check(info, exefs, v if several else None)
         out.append({"version": v, "exefs": exefs, "ok": ok, "detail": detail})
     return root, out, named
 
@@ -1042,13 +1055,20 @@ def dump_choices(info):
     root = dump_root(info["local"].get("exefs") or "")
     if not root or not info["several_versions"]:
         return []
-    out = []
-    for v in info["versions"]:
-        d = os.path.join(root, "base") if v == 0 else os.path.join(root, "updates", str(v))
-        if os.path.isfile(os.path.join(d, "exefs", "main.npdm")) and \
-                os.path.isdir(os.path.join(d, "romfs")):
-            out.append({"version": v, "exefs": os.path.join(d, "exefs")})
-    return out
+    pm, d = profile_mod(), profile_dir(info["folder"])
+    chosen = os.path.abspath(os.path.expanduser(info["local"]["exefs"]))
+    out = {}
+    for _n, place in dump_folders(root):
+        exefs = os.path.join(place, "exefs")
+        if not os.path.isfile(os.path.join(exefs, "main.npdm")) or \
+                not os.path.isdir(os.path.join(place, "romfs")):
+            continue
+        # One choice for each version: the dump in use when two folders hold it.
+        v = pm.matching_version(d, exefs)
+        if v is not None and (v not in out or os.path.abspath(exefs) == chosen) and \
+                pm.dump_mismatch(d, exefs, v) is None:
+            out[v] = {"version": v, "exefs": exefs}
+    return [out[v] for v in sorted(out)]
 
 
 def cmd_dump_root(args):
@@ -1067,13 +1087,11 @@ def cmd_dump_root(args):
     root, cands, named = scan_dump(info, path)
     good = [c for c in cands if c["ok"]]
     pick = None
-    if info["several_versions"] and named in info["versions"]:
+    if info["several_versions"] and named:
         # A version's own folder picked: that version, or why not.
-        c = next((c for c in cands if c["version"] == named), None)
+        c = next((c for c in cands if os.path.abspath(c["exefs"]) == os.path.abspath(named)), None)
         if c is None:
-            d = os.path.join(root, "base") if named == 0 else \
-                os.path.join(root, "updates", str(named))
-            c = {"ok": False, "detail": exefs_check(info, os.path.join(d, "exefs"), named)[1]}
+            c = {"ok": False, "detail": exefs_check(info, named)[1]}
         if not c["ok"]:
             raise Failure("bad_dump", c["detail"])
         pick = c
@@ -1223,7 +1241,7 @@ def cmd_state(args):
             "movies": movies, "warnings": warnings,
             "work": job_dir(args[0]), "copy": copy, "nsp": nsp_path(info),
             "dump_choices": dump_choices(info),
-            "pack_target": profile_mod().pack_path(args[0], work_version(args[0])) or
+            "pack_target": pack_target(args[0], work_version(args[0])) or
             os.path.join(job_dir(args[0]), "shaders.pack"),
             # Remove: the card's parts (all offered) and the app's files here.
             "remove": {"card": [{"id": p, "title": t} for p, t in REMOVE_TITLES],
@@ -1439,7 +1457,7 @@ def ffmpeg_check():
 def movie_target(folder):
     """Where the movie pack goes: packs/<folder>/movies.pack of the output
     folder, else the game's movie work folder."""
-    pack = profile_mod().pack_path(folder, work_version(folder))
+    pack = pack_target(folder, work_version(folder))
     if pack:
         return os.path.join(os.path.dirname(pack), "movies.pack")
     return os.path.join(job_dir(folder), "movies", "movies.pack")
@@ -1860,67 +1878,84 @@ def cmd_nup(args):
     out = os.path.join(parent, nup_folder_name(nup))
     pm = profile_mod()
     emit("progress", task="nup", done=0, total=0, unit="bytes", text="Reading the NUP")
+    d, several = profile_dir(folder), info["several_versions"]
     weight = {}
-    if info["several_versions"]:
-        # Each version the profile is made for that the NUP holds (none: the
-        # newest, and the tool says what the NUP holds).
+    if several:
+        # Every game package it holds: which are the profile's versions, the
+        # code says, not their numbers.
         held = nup_tool(["info", nup], need_zstd=False)["packages"]
         for p in held:
             if p["kind"] in ("base", "update") and not p["empty"]:
                 v = 0 if p["kind"] == "base" else p["version"]
-                if v in info["versions"]:
-                    weight[v] = weight.get(v, 0) + max(1, p["bytes"])
-            elif p["kind"] == "addon" and not p["empty"]:
-                pids = {int(q["program_id"], 16) for q in held
-                        if q["kind"] in ("base", "update") and q.get("program_id")}
-                if any((int(p["title_id"], 16) & ~0xFFF) == pid + 0x1000 for pid in pids):
-                    weight["aoc"] = weight.get("aoc", 0) + max(1, p["bytes"])
-        vers = sorted(k for k in weight if isinstance(k, int))
-        if not vers:
-            have = sorted({0 if p["kind"] == "base" else p["version"] for p in held
-                           if p["kind"] in ("base", "update") and not p["empty"]})
-            names = [version_name(v, info) for v in have]
-            names = ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else \
-                "".join(names) or "no game"
-            raise Failure("no_package", "This NUP holds %s; the profile is made for %s." % (
-                names, made_for(info)), "Choose a NUP of %s." % made_for(info))
+                weight[v] = weight.get(v, 0) + max(1, p["bytes"])
+        nums = sorted(weight)
+        if not nums:
+            raise Failure("no_package", "This NUP holds no game; the profile is made for %s." %
+                          made_for(info), "Choose a NUP of %s." % made_for(info))
     else:
-        vers = [info["version"]]
-    made = {}  # version: the package folder this run made (removed on a wrong update)
+        nums = [info["version"]]
+    made = {}  # number: the package folder this run made (removed on a wrong update)
     new_out = not os.path.lexists(out)  # then all of it is this run's
 
     def sel(v):
         return ["--version", str(v)] if v is not None else []
 
+    def drop(v):
+        """Removes the package folder this run made."""
+        m = made.pop(v, None)
+        if m:
+            shutil.rmtree(m, ignore_errors=True)
+            try:
+                os.rmdir(os.path.dirname(m))  # updates/, when empty
+            except OSError:
+                pass
+
+    def drop_all():
+        if new_out:
+            shutil.rmtree(out, ignore_errors=True)
+        for v in list(made):
+            drop(v)
+
     def refuse_wrong(r, v):
         try:
-            bad = pm.dump_mismatch(profile_dir(folder), r["exefs"],
-                                   v if info["several_versions"] else None)
+            bad = pm.dump_mismatch(d, r["exefs"], v)
         except pm.ProfileError as e:
             raise Failure("bad_profile", str(e))
         if bad:
-            if new_out:
-                shutil.rmtree(out, ignore_errors=True)
-            else:
-                for m in made.values():
-                    shutil.rmtree(m, ignore_errors=True)
-                    try:
-                        os.rmdir(os.path.dirname(m))  # updates/, when empty
-                    except OSError:
-                        pass
+            drop_all()
+            name = info["version_names"].get(str(info["version"] if v is None else v))
             raise Failure("wrong_update", "%s Its %s is another build." %
-                          (pm.wrong_update(v).replace("This dump", "This NUP"), bad),
-                          NUP_FIX["no_package"])
+                          (pm.wrong_update(info["version"] if v is None else v, name)
+                           .replace("This dump", "This NUP"), bad), NUP_FIX["no_package"])
 
     # The code of each first, so nothing large is written for another build.
-    for v in vers:
-        target = None if v is None else os.path.join(out, "updates", str(v)) if v else \
+    use = {}  # the profile's version (None: its only one): the package's number
+    for n in nums:
+        target = None if n is None else os.path.join(out, "updates", str(n)) if n else \
             os.path.join(out, "base")
         fresh = target is not None and not os.path.lexists(target)
-        r = nup_tool(["extract", nup, out, "--only", "exefs"] + sel(v))
+        r = nup_tool(["extract", nup, out, "--only", "exefs"] + sel(n))
         if fresh:
-            made[v] = r["folder"]
-        refuse_wrong(r, v)
+            made[n] = r["folder"]
+        if not several:
+            refuse_wrong(r, None)
+            use[None] = n
+            continue
+        v = pm.matching_version(d, r["exefs"])
+        if v is None or pm.dump_mismatch(d, r["exefs"], v):
+            drop(n)  # such as the 1.0.0 base game an update belongs to
+        else:
+            if v in use:
+                drop(use[v])
+            use[v] = n
+    if not use:
+        drop_all()
+        names = [version_name(n) for n in nums]
+        names = ", ".join(names[:-1]) + " and " + names[-1] if len(names) > 1 else names[0]
+        raise Failure("no_package", "This NUP holds %s, but not %s, the ones the profile is made "
+                      "for." % (names, made_for(info)), "Choose a NUP of %s." % made_for(info))
+    vers = sorted(use) if several else [None]
+    weight = {v: weight.get(n, 0) for v, n in use.items()}
     total = sum(weight.values())
     before, results = 0, []
     for v in vers:
@@ -1931,7 +1966,7 @@ def cmd_nup(args):
             else:  # each version's share of the whole
                 emit("progress", task="nup", done=before + weight[v] * done // max(1, whole),
                      total=total, unit="bytes", text="Extracting")
-        r = nup_tool(["extract", nup, out] + sel(v), progress)
+        r = nup_tool(["extract", nup, out] + sel(use[v]), progress)
         refuse_wrong(r, v)  # NRO modules are checked through the RomFS
         results.append(r)
         before += weight.get(v, 0)
@@ -1940,7 +1975,7 @@ def cmd_nup(args):
     return {"exefs": r["exefs"], "root": dump_root(r["exefs"]), "folder": r["folder"],
             "bytes": sum(x["bytes"] for x in results),
             "written": sum(x["written"] for x in results),
-            "versions": [x["version"] for x in results],
+            "versions": vers if several else [x["version"] for x in results],
             "addons": sorted({a for x in results for a in x.get("addons", [])})}
 
 
@@ -2092,7 +2127,14 @@ def job_dir(folder, version=None):
     profile of several (default: the one in use)."""
     d = os.path.join(work_root(), folder)
     v = work_version(folder) if version is None else version
-    return d if v is None else os.path.join(d, str(v))
+    return d if v is None else \
+        profile_mod().version_folder(d, os.path.join(games_dir(), folder), v)
+
+
+def pack_target(folder, version=None):
+    """Where the game's shader pack goes in the output folder, or None
+    (o2n_profile.pack_path)."""
+    return profile_mod().pack_path(folder, version, os.path.join(games_dir(), folder))
 
 
 def job_version(folder):
@@ -2796,14 +2838,17 @@ def title_icon(info):
         return None
 
 
-def copied_code_stamp(stamp, modules):
+def copied_code_stamp(stamp, modules, folder):
     """A game code copy record's stamp with only the files push copies (and the version
-    entry): records from before the stamp left the other files out still
-    list them."""
+    entry, by the number the profile has now): records from before the stamp
+    left the other files out still list them."""
     if not isinstance(stamp, list):
         return stamp
-    return [e for e in stamp
-            if isinstance(e, list) and e and (e[0] == "version" or e[0] in modules)]
+    pm = profile_mod()
+    out = [e for e in stamp
+           if isinstance(e, list) and e and (e[0] == "version" or e[0] in modules)]
+    return [["version", pm.known_version(profile_dir(folder), e[1])]
+            if e[0] == "version" and len(e) == 2 else e for e in out]
 
 
 def as_saved(stamp):
@@ -2838,7 +2883,7 @@ def copy_state(info, folder, now=None):
                 status = "missing"
         elif not isinstance(old, dict):
             status = "never"
-        elif (copied_code_stamp(old.get("stamp"), modules) if pid == "code"
+        elif (copied_code_stamp(old.get("stamp"), modules, folder) if pid == "code"
               else old.get("stamp")) != cur:
             status = "changed"
         else:
@@ -3098,7 +3143,7 @@ def cmd_job_run(args):
         keep_built_uam(folder, build_dir)
         # Into the output folder when one is chosen (kept for this build
         # even if the choice changes meanwhile).
-        pack = profile_mod().pack_path(folder, work_version(folder)) or \
+        pack = pack_target(folder, work_version(folder)) or \
             os.path.join(d, "shaders.pack")
         os.makedirs(os.path.dirname(pack), exist_ok=True)
         extract, build, vpy = tool_paths()
@@ -3550,7 +3595,7 @@ def local_targets(folder, info, parts):
             dirs = {job_dir(folder, v)}
             if built:
                 dirs.add(os.path.dirname(os.path.abspath(built)))
-            p = profile_mod().pack_path(folder, v)
+            p = pack_target(folder, v)
             if p:
                 dirs.add(os.path.dirname(p))
             for d in sorted(dirs):
@@ -3578,7 +3623,7 @@ def local_targets(folder, info, parts):
     if "movies" in parts:
         for v in versions:
             add("movies", os.path.join(job_dir(folder, v), "movies"))
-            p = profile_mod().pack_path(folder, v)
+            p = pack_target(folder, v)
             if p:
                 m = os.path.join(os.path.dirname(p), "movies.pack")
                 add("movies", m)

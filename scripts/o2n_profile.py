@@ -31,7 +31,7 @@ PATCH_DIR = "patches"
 VERSIONS_DIR = "versions"  # versions/<version>/ of a profile of several updates
 VERSION_NAME = "version.ini"
 # The title keys a version's version.ini may hold (the others are shared).
-VERSION_TITLE_KEYS = ("module_id", "game_version", "romfs_files", "romfs_bytes")
+VERSION_TITLE_KEYS = ("module_id", "game_version", "earlier_version", "romfs_files", "romfs_bytes")
 # games/local.ini.template: what local.ini holds, with comments; copied by
 # hand for a game already in games/, filled in by pack-game.py new.
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -40,7 +40,7 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 TITLE_KEYS = ("name", "folder", "title_id", "version", "author", "display_version",
               "save_size", "save_journal_size", "save_size_max", "save_journal_size_max",
               "module_id", "game_version", "experimental", "overclocking", "local_comm_id",
-              "romfs_files", "romfs_bytes")
+              "earlier_version", "romfs_files", "romfs_bytes")
 # overclocking = required: the game needs the console overclocked to play
 # well (the desktop app lists such games apart); the default not_required.
 OVERCLOCKING = ("not_required", "required")
@@ -129,6 +129,38 @@ def game_versions(path):
     return out
 
 
+def version_keys(path, version):
+    """The keys of a version's version.ini, {key: value}; {} without one."""
+    vdir = version_dir(path, version)
+    out = {}
+    try:
+        with open(os.path.join(vdir, VERSION_NAME), encoding="utf-8") as f:
+            for line in f:
+                k, eq, v = line.split("#", 1)[0].partition("=")
+                if eq:
+                    out[k.strip()] = v.strip()
+    except (OSError, TypeError):
+        pass
+    return out
+
+
+def earlier_version(path, version):
+    """The number an older release called this version by (earlier_version in
+    its version.ini), or None. Folders named by it stay in use."""
+    v = version_keys(path, version).get("earlier_version", "")
+    return int(v) if v.isdigit() else None
+
+
+def version_folder(parent, path, version):
+    """<parent>/<version>, a folder the tools keep for one version; the one an
+    older release made under the version's earlier number while only that
+    one is there, so nothing in it is built again."""
+    new = os.path.join(parent, str(version))
+    was = earlier_version(path, version)
+    old = os.path.join(parent, str(was))
+    return old if was is not None and not os.path.isdir(new) and os.path.isdir(old) else new
+
+
 def local_exefs(path):
     """The exefs path local.ini names, or ""."""
     folder = profile_folder(path)
@@ -185,8 +217,7 @@ def local_version(path):
 
 def version_for(path, exefs):
     """The version a profile of several versions is read for with the dump
-    at `exefs`: its updates/<n> or base folder's, else the one whose
-    module_id lines its code matches, else the newest."""
+    at `exefs` (matching_version), else the newest."""
     vs = versions(path)
     v = matching_version(path, os.path.expanduser(exefs)) if exefs else None
     return vs[-1] if v is None else v
@@ -194,18 +225,23 @@ def version_for(path, exefs):
 
 def matching_version(path, exefs):
     """The version of a profile of several versions that the dump at `exefs`
-    is: its updates/<n> or base folder's, else the one whose module_id
-    lines its code matches (a code it can read), else None."""
+    is: the one whose module_id lines its code matches (a code it can read),
+    whatever number the dump carries; else its updates/<n> or base folder's;
+    else None."""
     vs = versions(path)
-    v = dump_version(exefs)
-    if v in vs:
-        return v
     for v in reversed(vs):
         ids = [m for m, _ in module_ids(path, v) if not m.startswith("nro")]
         if ids and dump_mismatch(path, exefs, v) is None and \
                 any(nso_module_id(os.path.join(exefs, m)) is not None for m in ids):
             return v
-    return None
+    return known_version(path, dump_version(exefs))
+
+
+def known_version(path, number):
+    """The profile's version that a number names, its own or its earlier one;
+    None for a number of none of them."""
+    return next((v for v in versions(path)
+                 if number is not None and number in (v, earlier_version(path, v))), None)
 
 
 def files(path, version=None):
@@ -388,14 +424,15 @@ def nsp_path(repo, name, folder):
     return os.path.join(d, title_name(name, folder) + ".nsp")
 
 
-def pack_path(folder, version=None):
+def pack_path(folder, version=None, profile=None):
     """Where a game's shader pack is built into the output folder, or None
-    (packs/<folder>/<version>/ for one version of a profile of several)."""
+    (packs/<folder>/<version>/ for one version of a profile of several, the
+    one at `profile`)."""
     root = output_root()
     if not root:
         return None
     d = os.path.join(root, "packs", folder)
-    return os.path.join(d if version is None else os.path.join(d, str(version)), "shaders.pack")
+    return os.path.join(d if version is None else version_folder(d, profile, version), "shaders.pack")
 
 
 # --- the dump's update --------------------------------------------------------
@@ -513,19 +550,10 @@ def dump_mismatch(path, exefs, version=None):
 def romfs_expected(path, version=None):
     """What a complete RomFS of this version holds, from romfs_files and romfs_bytes in its version.ini:
     (files, bytes), or None when the version does not say (then nothing is checked)."""
-    vdir = version_dir(path, version)
-    if not vdir:
-        return None
-    keys = {}
+    keys = version_keys(path, version)
     try:
-        with open(os.path.join(vdir, VERSION_NAME)) as f:
-            for line in f:
-                line = line.split("#", 1)[0].strip()
-                if "=" in line:
-                    k, v = [x.strip() for x in line.split("=", 1)]
-                    keys[k] = v
         return int(keys["romfs_files"], 0), int(keys["romfs_bytes"], 0)
-    except (OSError, KeyError, ValueError):
+    except (KeyError, ValueError):
         return None
 
 
@@ -552,8 +580,11 @@ def romfs_shortfall(path, exefs, version=None):
             (romfs, files, size / (1 << 30), want[0], want[1] / (1 << 30)))
 
 
-def wrong_update(version):
-    """What is said about a dump of another update."""
+def wrong_update(version, name=""):
+    """What is said about a dump of another update; `name`: the game's own
+    name of the one the profile is made for (game_version)."""
+    if name:
+        return "This dump is not version %s, the one the profile is made for." % name
     if version:
         return "This dump is not update %d, the one the profile is made for." % version
     return "This dump is not the base game, which the profile is made for."

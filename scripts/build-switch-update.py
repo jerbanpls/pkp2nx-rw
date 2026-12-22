@@ -71,7 +71,7 @@ def profile():
     src = ROOT / "games/pokopia"
     tid = re.search(r"(?m)^title_id\s*=\s*0x([0-9a-fA-F]{16})\s*$",
                     (src / "profile.ini").read_text())[1].lower()
-    ver = (src / "versions/0/version.ini").read_text()
+    ver = (src / "versions/720896/version.ini").read_text()
     game = re.search(r"(?m)^game_version\s*=\s*([\d.]+)", ver)[1]
     module = re.search(r"(?m)^module_id\s*=\s*main\s+([a-fA-F0-9]+)", ver)[1]
     return tid, game, module.lower()
@@ -88,7 +88,7 @@ def requirements():
     return dict(compiler=hashlib.sha256((ROOT / "external/bin/o2n-uam").read_bytes()).hexdigest(),
                 npdm=stamp("config/game.npdm.json", "scripts/pack-game.py", "games/pokopia/profile.ini"),
                 nacp=stamp("scripts/pack-game.py", "games/pokopia/profile.ini",
-                           "games/pokopia/versions/0/version.ini"))
+                           "games/pokopia/versions/720896/version.ini"))
 
 
 PACKS = ["shaders.pack"] + [f"shaders.{i}.pack" for i in range(1, 8)] + [

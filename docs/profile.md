@@ -172,7 +172,11 @@ for others at a low priority.
 A profile can cover more than one update of a game. Each update gets a
 folder `versions/<version>/` with its own `version.ini` (its `module_id`
 lines) and `patches/`; `profile.ini` then has no `version` and no
-`module_id`. The update in use is the one of the chosen dump.
+`module_id`. The update in use is the one of the chosen dump: the one whose
+`module_id` its code matches, whatever number the dump carries (an update
+merged into its base game is in `base/`). `earlier_version` in `version.ini`
+is the number an older release called the update by: folders made under it,
+on the card and on the PC, stay in use.
 
 ## What a profile may hold
 

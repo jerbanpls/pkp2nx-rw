@@ -28,6 +28,15 @@ included.
   install it on every console that plays together:** a console with the old
   title and one with the new title do not see each other in Link Play.
 
+### Fixed
+
+- **Desktop app: 3.0.0 as a separate update was refused.** A `.nup` or dump
+  folder with the base game and the 3.0.0 update beside it (with or without
+  DLC) said "the profile is made for version 3.0.0 (the base game)". The app
+  now knows 3.0.0 by the game's code: merged into the base game or as an
+  update, under any update number, with or without DLC, as a `.nup` or as
+  folders. Nothing is copied or built again for a game that already works.
+
 ## PKP1.3.2
 
 You must own the game and supply your own dump. No game data is included.

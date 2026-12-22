@@ -45,7 +45,8 @@ python3 -I tools/host/o2n_nup.py extract <game>.nup <dump> [--version <version>]
 ```
 
 `extract` writes one update (the newest by default; `0` is the base game) to
-`<dump>/updates/<version>/`. A file with two programs gives the Switch 2
+`<dump>/updates/<version>/`. The desktop app writes the update the profile
+is made for by itself, merged into the base game or not. A file with two programs gives the Switch 2
 one; `--title-id` picks another. zstd needs Python 3.14 or the
 `backports.zstd` package (the extractor's Python from `make shader-tools`
 has it).
