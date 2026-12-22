@@ -6,9 +6,11 @@
 #include <utility>
 #include <vector>
 
+// The little JSON the engine's lines need: read only.
 namespace o2n::gui::json
 {
 
+// One value. Asking it for what it is not gives a default, never an error.
 struct Value
 {
     enum class Type
@@ -21,23 +23,27 @@ struct Value
         Object,
     };
 
+    // What it is, and the member that then holds it.
     Type type = Type::Null;
-    bool b    = false;
-    double n  = 0.0;
     std::string s;
-    std::vector<Value> a;
+    double n = 0.0;
+    bool b   = false;
+    // An object's members keep the order they came in.
     std::vector<std::pair<std::string, Value>> o;
+    std::vector<Value> a;
 
-    const Value& operator[](const std::string& key) const;
-    const Value& operator[](size_t index) const;
-    bool has(const std::string& key) const;
     bool isNull() const;
+    bool truthy() const;
     std::string str(const std::string& def = "") const;
     double num(double def = 0.0) const;
-    bool truthy() const;
+
     size_t size() const;
+    bool has(const std::string& key) const;
+    const Value& operator[](size_t index) const;
+    const Value& operator[](const std::string& key) const;
 };
 
+// False with `error` set when the text is not one JSON value.
 bool parse(const std::string& text, Value& out, std::string* error = nullptr);
 
 } // namespace o2n::gui::json
