@@ -25,17 +25,17 @@
  * set-up finds it by trying the passes on a small pattern; if none of the
  * four ways gives the right texels, the caller keeps its plain copy. */
 
-#include "nvn_priv.h"
-
 #include <stddef.h>
 #include <string.h>
 
-#include <deko3d.h>
 #include <switch.h>
 
-#include "o2n/upscale.h"
-#include "o2n/log.h"
+#include <deko3d.h>
+
+#include "nvn_priv.h"
 #include "o2n/gfx.h"
+#include "o2n/log.h"
+#include "o2n/upscale.h"
 
 /* The shaders, built into the runtime (app/Makefile); tm: with the
    tone map. */
