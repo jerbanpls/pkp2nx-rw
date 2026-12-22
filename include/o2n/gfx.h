@@ -258,5 +258,6 @@ void o2n_nvn_set_timestamps(uint32_t mode);
 void o2n_nvn_set_bisect(const uint64_t *keys, uint32_t n, uint32_t phase_ms);
 /* leave these shaders out */
 void o2n_nvn_set_skip(const uint64_t *keys, uint32_t n);
+/* command marks and readback checks */
 void o2n_nvn_set_marks(bool on);
 void o2n_nvn_set_readback(bool on);
