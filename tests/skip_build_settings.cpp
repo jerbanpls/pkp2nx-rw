@@ -278,16 +278,17 @@ int main(int argc, char** argv) {
     };
     auto value_in = [&](TabModel& m, int k) { static char b[64]; return std::string(m.value_text(k, m.cur[k], b, sizeof b)); };
 
-    // Mods without the Testing rows: 8 rows, 10 with Box tabs on, both without a Page row (11 fit).
+    // Mods without the Testing rows: 9 rows, 11 with Box tabs on, both without a Page row (11 fit).
     {
         tab.open(nullptr);
-        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 8);
+        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 9);
+        assert(find("Skip the title") >= 0 && !settings::get_bool(Key::TitleSkip) && std::strlen(settings::row(Key::TitleSkip).note) < 160);
         int bt = 0;
         while (std::strcmp(tab.label(bt), "Box tabs")) ++bt;
         tab.cur[bt] = 1;
         tab.store();
         options_detail::pick_keep(tab, bt, 1);
-        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 10);
+        assert(std::strcmp(tab.label(0), "Page") && tab.count() == 11);
         assert(find("Finish crafting now") < 0 && find("Auto-stack") < 0 && find("Building time skip") < 0);   // Testing tab
         tab.revert();
         tab.open(nullptr);

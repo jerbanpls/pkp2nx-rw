@@ -10,13 +10,15 @@
 //    "continue" (state 9 of the sequence then loads the save: GM+104 = 0x1ffffffff, then the world load, kind 3).
 //  * The game stores the answer together with state kTitleClosed through kTitleSetState, which also hides the title's key guide.
 //  * 0x10848b0 (kTitleNameMissing) bit 0: the player has no name yet; the title then goes to the name entry, which is left to the player.
-// Switch port: armed only by save_now::save_and_quit() (one title), not for every title as on the world server.
+// Switch port: armed by save_now::save_and_quit() and, with "Skip the title" on, for the first title of a run; each time for one title,
+// not for every title as on the world server.
 #include "ui/pkp_title_continue.h"
 
 #include <atomic>
 
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
+#include "core/pkp_settings.h"
 #include "nxrt/log.h"
 
 namespace nxrt::games::pkp::title_continue {
@@ -24,6 +26,7 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr uint32_t kWaiting = 1, kNoResult = 0xffffffffu, kContinue = 1;
+constexpr int kNoDeadline = 0x7fffffff;  // the run's first title: the start takes as long as it takes
 constexpr int kArmedFrames = 30 * 180;   // about 3 minutes of game frames: the save and the way to the title take far less
 
 namespace L = layout;
@@ -73,14 +76,16 @@ int on_title_result(::Ctx* c, uint64_t, void*) {
 }
 
 void game_frame(::Ctx*) {
-    if (int a = g_armed.load(std::memory_order_relaxed); a > 0 && g_armed.compare_exchange_strong(a, a - 1) && a == 1)
+    if (int a = g_armed.load(std::memory_order_relaxed); a > 0 && a != kNoDeadline && g_armed.compare_exchange_strong(a, a - 1) && a == 1)
         NXLOG_W(kTag, "title continue: no title within about 3 minutes: disarmed (a later title waits for a press)");
 }
 
 void install(const FeatureInstall& in) {
     g_base = in.base;
     const bool a = in.hooks.add_entry(in.base + L::kTitleResultGetter, &on_title_result);
-    NXLOG_I(kTag, "title continue: title answer hook %s (armed only by our own reload)", a ? "on" : "FAILED");
+    const bool first = settings::get_bool(settings::Key::TitleSkip);
+    if (first) g_armed.store(kNoDeadline, std::memory_order_release);
+    NXLOG_I(kTag, "title continue: title answer hook %s (armed by our own reload%s)", a ? "on" : "FAILED", first ? " and for the first title: Skip the title is on" : "");
 }
 
 }  // namespace

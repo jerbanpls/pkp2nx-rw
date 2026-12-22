@@ -32,6 +32,7 @@ enum class Key : uint8_t {
     TextSpeed,           // Testing tab: message text letter reveal, 0 the game's own, 1 Fast, 2 Faster, 3 Instant
     WalkSpeed,           // Faster walking (Testing tab): the player's ground speed in percent, 100 = the game's own
     DayLength,           // Longer days (Testing tab): the in-game day's length in percent of a normal one, 100 = the game's own
+    TitleSkip,           // the first title screen after the start continues the save with no press
     Count,
 };
 

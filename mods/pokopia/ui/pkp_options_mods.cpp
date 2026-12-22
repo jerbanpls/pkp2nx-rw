@@ -125,6 +125,7 @@ constexpr Def kDefs[] = {
     {"Crafting search", Kind::Bool, Key::CraftSearch, kAlways, nullptr, nullptr},
     {"Save now", Kind::Bool, Key::SaveNow, kAlways, nullptr, nullptr},
     {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
+    {"Skip the title", Kind::Bool, Key::TitleSkip, kAlways, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
     // Building time skip, Finish crafting now and Auto-stack: the Testing tab (kTestingDefs).
 };
