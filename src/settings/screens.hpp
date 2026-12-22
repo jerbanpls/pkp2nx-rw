@@ -1,4 +1,5 @@
-// The tabs of the settings app and the activity that holds them.
+// The settings app's pages: the activity around them, its tabs, and the cards
+// and views that other files build for them.
 #pragma once
 
 #include <borealis.hpp>
@@ -6,23 +7,32 @@
 
 namespace o2n::ui
 {
+// ---- The screen ----
+
+// The one activity: header, tabs at the left, footer.
+brls::Activity* mainActivity();
+// After something was removed: the games are read again and the tabs made anew,
+// with the focus on tab `focus` (or on the last game's).
+void reloadTabs(int focus);
+
+// ---- Tabs ----
+
+brls::View* makeNoGamesTab();
 brls::View* makeGameTab(int index);
 brls::View* makeConsoleTab();
 brls::View* makeAboutTab();
-// The PokoHexNX tab of a game that has a save editor (save_tab.cpp).
-brls::View* makeSaveEditorTab(const std::string& gameDir);
-brls::View* makeNoGamesTab();
 
-// The app's one screen: a header, the tabs on the left and the footer.
-brls::Activity* mainActivity();
-// Reads the games again and makes the tabs anew (after a removal), with
-// the focus on tab `focus` (or the last game's).
-void reloadTabs(int focus);
+// ---- A game tab's cards ----
 
-// A game tab's Remove card: Remove files and Uninstall game (remove_page.cpp).
+// Remove files and Uninstall game (remove_page.cpp).
 brls::View* removeCard(int index);
-// Read-only JKSV backup inspector (save_tab.cpp).
+
+// ---- The save editor (save_tab.cpp) ----
+
+// The PokoHexNX tab of a game that has one.
+brls::View* makeSaveEditorTab(const std::string& gameDir);
+// Looks into a JKSV backup without changing it.
 brls::View* saveReaderCard(const std::string& gameDir);
-// The PokoHexNX save editor page for the game in gameDir (save_tab.cpp).
+// The editor's page for the game in gameDir.
 void openSaveEditor(const std::string& gameDir);
 }
