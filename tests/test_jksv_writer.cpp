@@ -156,6 +156,18 @@ static long peak_kib()
 
 struct Killed {}; // the console losing power: no clean-up code runs
 
+// This process's open files whose name ends in .tmp (Linux).
+static int open_copies()
+{
+    int n = 0;
+    for (int fd = 0; fd < 1024; fd++) {
+        char to[4096];
+        const ssize_t len = readlink(("/proc/self/fd/" + std::to_string(fd)).c_str(), to, sizeof to);
+        n += len > 4 && !std::memcmp(to + len - 4, ".tmp", 4);
+    }
+    return n;
+}
+
 int main(int argc, char** argv)
 {
     std::string dir = argc > 1 ? argv[1] : ".";
@@ -171,8 +183,13 @@ int main(int argc, char** argv)
     write_zip(src, items);
     const auto before = slurp(src);
 
-    // 1. No edits: a new copy, same entries, same stored bytes.
+    // 1. No edits: a new copy, same entries, same stored bytes. At the rename no
+    // file may be open under the new copy's name: the console refuses it then.
+    jksv_fault_hook = [](const char* p) {
+        if (!std::strcmp(p, "before-rename")) CHECK(open_copies() == 0);
+    };
     std::string c1 = write_edited_copy(src, {});
+    jksv_fault_hook = nullptr;
     CHECK(c1 == dir + "/b-pokohexnx-1.zip");
     CHECK(python_accepts(c1));
     {

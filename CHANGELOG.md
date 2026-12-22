@@ -17,6 +17,8 @@ included.
 - **Mods tab:** Inventory auto-sort can be turned on again; it fell back to Off
   and was never saved. Turning Save now off also takes "Y Save" out of the
   pause menu. Inventory sort's text says what it does.
+- **Save editor:** saving a changed backup failed on the console ("Could not
+  name the new backup").
 - **Desktop app: 3.0.0 as a separate update was refused.** A `.nup` or dump
   folder with the base game and the 3.0.0 update beside it (with or without
   DLC) said "the profile is made for version 3.0.0 (the base game)". The app

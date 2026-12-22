@@ -413,34 +413,37 @@ std::string write_edited_copy(const std::string& source,
 
         // Read the copy back: same entries in the same order, the same stored
         // bytes for each unedited one, the new data for each edited one.
-        ZipArchive copy(temp);
-        if (copy.entries().size() != src.entries().size()) {
-            throw SaveError("The new backup did not read back the same.");
-        }
-        for (size_t i = 0; i < placed.size(); i++) {
-            const ZipEntry& a = src.entries()[i];
-            const ZipEntry& b = copy.entries()[i];
-            if (a.name != b.name || b.crc != placed[i].crc || b.size != placed[i].size) {
+        // In a block of its own: the console renames no file that is still open.
+        {
+            ZipArchive copy(temp);
+            if (copy.entries().size() != src.entries().size()) {
                 throw SaveError("The new backup did not read back the same.");
             }
-            auto ed = edits.find(&a);
-            if (ed != edits.end()) {
-                if (copy.read(b, ed->second->size()) != *ed->second) {
+            for (size_t i = 0; i < placed.size(); i++) {
+                const ZipEntry& a = src.entries()[i];
+                const ZipEntry& b = copy.entries()[i];
+                if (a.name != b.name || b.crc != placed[i].crc || b.size != placed[i].size) {
                     throw SaveError("The new backup did not read back the same.");
                 }
-                continue;
-            }
-            // Compare the stored bytes piece by piece.
-            if (a.comp != b.comp || a.method != b.method) {
-                throw SaveError("The new backup did not read back the same.");
-            }
-            std::vector<uint8_t> x(64 * 1024), y(64 * 1024);
-            for (uint64_t at = 0; at < a.comp; at += x.size()) {
-                size_t n = size_t(std::min<uint64_t>(x.size(), a.comp - at));
-                src.raw_at(a, at, x.data(), n);
-                copy.raw_at(b, at, y.data(), n);
-                if (std::memcmp(x.data(), y.data(), n) != 0) {
+                auto ed = edits.find(&a);
+                if (ed != edits.end()) {
+                    if (copy.read(b, ed->second->size()) != *ed->second) {
+                        throw SaveError("The new backup did not read back the same.");
+                    }
+                    continue;
+                }
+                // Compare the stored bytes piece by piece.
+                if (a.comp != b.comp || a.method != b.method) {
                     throw SaveError("The new backup did not read back the same.");
+                }
+                std::vector<uint8_t> x(64 * 1024), y(64 * 1024);
+                for (uint64_t at = 0; at < a.comp; at += x.size()) {
+                    size_t n = size_t(std::min<uint64_t>(x.size(), a.comp - at));
+                    src.raw_at(a, at, x.data(), n);
+                    copy.raw_at(b, at, y.data(), n);
+                    if (std::memcmp(x.data(), y.data(), n) != 0) {
+                        throw SaveError("The new backup did not read back the same.");
+                    }
                 }
             }
         }
