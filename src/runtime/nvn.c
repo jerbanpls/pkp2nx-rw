@@ -4947,421 +4947,465 @@ static void nvnSamplerFinalize(NvnSampler *s)
     s->magic = 0;
 }
 
-/* --- programs ---------------------------------------------------------------------------- */
+/* --- shader keys -----------------------------------------------------------------------------------------
+ *
+ * The runtime runs its own translation of each shader and finds it by a key:
+ * the first 8 bytes of SHA-256 over the first CTL_HEAD bytes of the shader's
+ * control section (bytes 0x30..0x33 taken as zero) and its code.
+ *
+ * Control section, what is read of it (NVN2's magic and version at +0, +4):
+ * a variant ID at +0x20..0x2F, where in the code area the shader's own
+ * constants start (c1) at +0x40, the size of the code area at +0x44. */
+#define CTL_HEAD 0x48u
+#define CTL_MAGIC 0x98761234u
+#define CTL_VERSION 0xC9u
 
-static bool nvnProgramInitialize(NvnProg *p, void *d)
-{
-    (void)d;
-    FIRST("nvnProgramInitialize");
-    o2n_memset(p, 0, sizeof(*p));
-    p->magic = NVN_PROG_MAGIC;
-    return true;
-}
-
-static uint32_t take_prog_slot(void)
-{
-    o2n_spin_lock(&g_nvn.lock);
-    for (uint32_t b = 0; b < NVN_PROG_BLOCKS; b++) {
-        NvnProgHost *blk = g_nvn.prog[b];
-        if (!blk) {
-            o2n_spin_unlock(&g_nvn.lock);
-            /* A new block of the table: made on the service thread. */
-            NvnCall c = {.op = NC_PROG_BLOCK, .a = {b}};
-            rpc(&c);
-            o2n_spin_lock(&g_nvn.lock);
-            blk = g_nvn.prog[b];
-            if (!blk) {
-                break;
-            }
-        }
-        for (uint32_t i = 0; i < NVN_PROG_BLOCK; i++) {
-            if (!blk[i].used) {
-                o2n_memset(&blk[i], 0, sizeof(blk[i]));
-                blk[i].used = 1;
-                o2n_spin_unlock(&g_nvn.lock);
-                return b * NVN_PROG_BLOCK + i + 1;
-            }
-        }
-    }
-    o2n_spin_unlock(&g_nvn.lock);
-    return 0;
-}
-
-/* Shader keys by where the code was and its control header. The code of a
-   keyed shader may be given back (NC_SHADER_SEEN: the runtime runs its own
-   translated shaders), so setting the same shader again must take the key
-   from here instead of hashing what is there now. Only shaders that made it
-   into this table are reported as seen. */
-#define SHADER_CACHE_BITS 16
-#define SHADER_CACHE_PROBES 32
+/* Keys already worked out, by the code's GPU address and its control
+   section. Not only for speed: the console never runs the game's code, so the
+   memory of keyed code may be given back (NC_SHADER_SEEN), and then the key
+   can only come from here. So only shaders that got a place here are reported
+   to the service thread. */
+#define KEYS_BITS 16
+#define KEYS_MAX (1u << KEYS_BITS)
+#define KEYS_PROBES 32u
+enum { KEY_FREE = 0, KEY_SET = 1, KEY_AHEAD = 2 /* by code_pool_prekey, not set by the game yet */ };
 typedef struct {
-    uint64_t data, head, key;
-    uint64_t cpu;  /* the code's CPU address if it may be given back, else 0 */
-    uint64_t same; /* head's hash without the variant ID (shader_key) */
-    uint32_t ncode, used;
-} ShaderCacheEnt;
-static ShaderCacheEnt g_shader_cache[1u << SHADER_CACHE_BITS];
-static O2nSpin g_shader_cache_lock = O2N_SPIN_INIT;
-static uint32_t g_shader_cache_used, g_shader_cache_full;
+    uint64_t data;    /* GPU address of the code */
+    uint64_t control; /* CtlHash.all */
+    uint64_t key;
+    uint64_t cpu;     /* the code's CPU address if its memory may be given back, else 0 */
+    uint64_t family;  /* CtlHash.family */
+    uint32_t ncode, state;
+} KeyEntry;
+static KeyEntry g_keys[KEYS_MAX];
+static O2nSpin g_keys_lock = O2N_SPIN_INIT;
+static uint32_t g_keys_used, g_keys_full; /* entries; inserts that found no place */
 
 void o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full)
 {
-    *used = __atomic_load_n(&g_shader_cache_used, __ATOMIC_RELAXED);
-    *full = __atomic_load_n(&g_shader_cache_full, __ATOMIC_RELAXED);
+    *used = COUNTED(g_keys_used);
+    *full = COUNTED(g_keys_full);
 }
+
+/* A control section as the table and the key take it. */
+typedef struct {
+    uint8_t head[CTL_HEAD]; /* its first bytes, as they are hashed for the key */
+    uint64_t all;           /* a hash of them */
+    uint64_t family;        /* the same without the variant ID: an archive's variants of
+                               a shader share its code and differ only there */
+} CtlHash;
 
 static uint64_t fnv1a(const uint8_t *p, size_t n)
 {
     uint64_t h = 0xcbf29ce484222325ull;
-    for (size_t i = 0; i < n; i++) {
-        h = (h ^ p[i]) * 0x100000001b3ull;
+    while (n--) {
+        h = (h ^ *p++) * 0x100000001b3ull;
     }
     return h;
 }
 
-/* Looks (data, ncode, head) up; inserts key (and cpu, same) if insert and it
-   is missing. True if found (*key set) or inserted. insert 2: a shader keyed
-   ahead (code_pool_prekey), an entry left as it is if there; such an entry
-   is marked until a lookup finds it, which sets *pre (pre may be NULL). */
-static bool shader_cache(uint64_t data, uint32_t ncode, uint64_t head, uint64_t *key, int insert,
-                         uint64_t cpu, uint64_t same, bool *pre)
+static void ctl_hash(CtlHash *h, const uint8_t *ctl)
 {
-    uint64_t h = (data ^ head ^ ncode) * 0x9e3779b97f4a7c15ull;
-    uint32_t mask = (1u << SHADER_CACHE_BITS) - 1, i = (uint32_t)(h >> 40) & mask;
-    bool done = false;
-    o2n_spin_lock(&g_shader_cache_lock);
-    for (uint32_t n = 0; n < SHADER_CACHE_PROBES && !done; n++, i = (i + 1) & mask) {
-        ShaderCacheEnt *e = &g_shader_cache[i];
-        if (e->used && e->data == data && e->ncode == ncode && e->head == head) {
-            if (insert == 2) {
-                *key = e->key;
-            } else if (insert) {
-                e->used = 1;
-                e->key = *key;
-                e->cpu = cpu;
-                e->same = same;
-            } else {
-                *key = e->key;
-                if (pre && e->used == 2) {
-                    e->used = 1;
-                    *pre = true;
-                }
-            }
-            done = true;
-        } else if (!e->used) {
-            if (insert) {
-                e->data = data;
-                e->ncode = ncode;
-                e->head = head;
-                e->key = *key;
-                e->cpu = cpu;
-                e->same = same;
-                e->used = insert == 2 ? 2 : 1;
-                g_shader_cache_used++;
-                done = true;
-            }
-            break;
-        }
-    }
-    if (insert && !done) {
-        g_shader_cache_full++;
-    }
-    o2n_spin_unlock(&g_shader_cache_lock);
-    return done;
+    uint8_t anonymous[CTL_HEAD];
+    o2n_memcpy(h->head, ctl, CTL_HEAD);
+    o2n_memset(h->head + 0x30, 0, 4);
+    o2n_memcpy(anonymous, h->head, CTL_HEAD);
+    o2n_memset(anonymous + 0x20, 0, 0x10);
+    h->all = fnv1a(h->head, CTL_HEAD);
+    h->family = fnv1a(anonymous, CTL_HEAD);
 }
 
-/* The key of code given back at cpu (an entry that kept its CPU address): a
-   pool made again over the same memory names it by a new GPU address, and an
-   archive's variants of one shader share its code, their control sections
-   differing only in bytes 0x20..0x2f (an ID). Nothing wrote the code since, so
-   it is that entry's code: same compares the control without the ID. Scans the
-   table, which happens only then. */
-static bool shader_cache_by_cpu(uint64_t cpu, uint32_t ncode, uint64_t same, uint64_t *key)
+static uint64_t shader_sha(const CtlHash *h, const uint8_t *code, uint32_t ncode)
 {
-    bool found = false;
-    o2n_spin_lock(&g_shader_cache_lock);
-    for (uint32_t i = 0; i < (1u << SHADER_CACHE_BITS) && !found; i++) {
-        const ShaderCacheEnt *e = &g_shader_cache[i];
-        if (e->used && e->cpu == cpu && e->ncode == ncode && e->same == same) {
-            *key = e->key;
-            found = true;
-        }
-    }
-    o2n_spin_unlock(&g_shader_cache_lock);
-    return found;
-}
-
-/* The first 8 bytes of SHA-256 over head (0x48 bytes) and code. */
-static uint64_t key_of(const uint8_t *head, const uint8_t *code, uint32_t ncode)
-{
-    O2nSha256 h;
-    o2n_sha256_init(&h);
-    o2n_sha256_update(&h, head, 0x48);
-    o2n_sha256_update(&h, code, ncode);
-    uint8_t md[32];
-    o2n_sha256_final(&h, md);
-    uint64_t k = 0;
+    O2nSha256 sha;
+    uint8_t digest[32];
+    o2n_sha256_init(&sha);
+    o2n_sha256_update(&sha, h->head, CTL_HEAD);
+    o2n_sha256_update(&sha, code, ncode);
+    o2n_sha256_final(&sha, digest);
+    uint64_t key = 0;
     for (int i = 0; i < 8; i++) {
-        k = k << 8 | md[i];
+        key = key << 8 | digest[i];
     }
-    return k;
+    return key;
 }
 
-/* The key cache's two hashes of a control section: of its first 0x48 bytes
-   (0x30..0x33 as zero, *head the bytes hashed) and of them without the
-   variant ID (0x20..0x2f). */
-static void ctl_hashes(const uint8_t *ctl, uint8_t head[0x48], uint64_t *hh, uint64_t *same)
+/* The entry of a shader, or the free one where it would go (KEY_FREE); NULL
+   if there is neither within KEYS_PROBES. Lock held. */
+static KeyEntry *key_place(uint64_t data, uint32_t ncode, uint64_t control)
 {
-    uint8_t idless[0x48];
-    o2n_memcpy(head, ctl, 0x48);
-    o2n_memset(head + 0x30, 0, 4);
-    o2n_memcpy(idless, head, sizeof(idless));
-    o2n_memset(idless + 0x20, 0, 0x10);
-    *hh = fnv1a(head, 0x48);
-    *same = fnv1a(idless, sizeof(idless));
-}
-
-static uint64_t rd64(const uint8_t *p)
-{
-    uint64_t v;
-    o2n_memcpy(&v, p, 8);
-    return v;
-}
-
-static uint32_t rd32(const uint8_t *p)
-{
-    uint32_t v;
-    o2n_memcpy(&v, p, 4);
-    return v;
-}
-
-/* Shader code is given back where keyed code fills a chunk of its pool
-   (NC_SHADER_SEEN), but most shaders in a game's files are never set, so most
-   code would stay. A code pool may be one BNSH file's code section (section 4
-   of its relocation table, the pool's exact size). So at the first shader
-   keyed in a pool, its file is looked for before that shader's control
-   section: the nearest BNSH header on a mapped, readable 4 KiB page (files
-   load 4 KiB aligned). If one of its stage records names that control section,
-   every other shader of the file whose code lies in the pool is keyed now and
-   handed to the service thread (its constants kept, its code given back).
-   Anything else changes nothing. */
-#define PREKEY_BACK (16ull << 20)
-static uint32_t g_prekey_pools, g_prekey_missed;
-
-/* A pointer field of a BNSH file as an offset into it: stored as one, an
-   address once the game relocated the file (nn::util: every field read here
-   is in the file's relocation table). ~0 if it points elsewhere. */
-static uint64_t bn_off(uint64_t fa, uint64_t fsz, uint64_t v)
-{
-    return v < fsz ? v : v - fa < fsz ? v - fa : ~0ull;
-}
-
-static bool bn_in(uint64_t off, uint64_t n, uint64_t fsz)
-{
-    return off <= fsz && n <= fsz - off;
-}
-
-/* Whether [a, a + n) can be read: readable now (svcQueryMemory), or lazy
-   memory not mapped yet (a read maps it). A chunk counted as mapped may
-   still not be readable: another pool's memory the CPU may not touch. */
-static bool prekey_readable(const O2nCommit *c, uint64_t a, uint64_t n)
-{
-    uint64_t ch = 1ull << c->shift;
-    for (uint64_t p = a & ~0xfffull; p < a + n;) {
-        MemoryInfo mi;
-        u32 pi;
-        if (!o2n_commit_inside(c, p) || R_FAILED(svcQueryMemory(&mi, &pi, p)) ||
-            mi.addr + mi.size <= p) {
-            return false;
-        }
-        uint64_t next = mi.addr + mi.size;
-        for (uint64_t q = p; !(mi.perm & Perm_R) && q < next && q < a + n;
-             q = (q & ~(ch - 1)) + ch) {
-            if (o2n_commit_mapped(c, q)) {
-                return false;
-            }
-        }
-        p = next;
-    }
-    return true;
-}
-
-/* The BNSH file holding the control section at ctl: its start and size,
-   NULL if none (see above). *hdr: the header found, valid or not. */
-static const uint8_t *prekey_file(const O2nCommit *c, uint64_t ctl, uint64_t *fsz,
-                                  uint64_t *hdr)
-{
-    uint64_t rlo = 0, rhi = 0;
-    bool rok = false;
-    for (uint64_t b = ctl & ~0xfffull; ctl - b <= PREKEY_BACK && o2n_commit_inside(c, b);
-         b -= 0x1000) {
-        const uint8_t *p = (const uint8_t *)(uintptr_t)b;
-        if (!o2n_commit_mapped(c, b)) {
-            continue;
-        }
-        if (b < rlo || b >= rhi) {
-            MemoryInfo mi;
-            u32 pi;
-            if (R_FAILED(svcQueryMemory(&mi, &pi, b))) {
-                return NULL;
-            }
-            rlo = mi.addr;
-            rhi = mi.addr + mi.size;
-            rok = mi.perm & Perm_R;
-        }
-        if (rok && !memcmp(p, "BNSH\0\0\0\0", 8) && !memcmp(p + 0x60, "grsc", 4)) {
-            *hdr = b;
-            *fsz = rd32(p + 0x1c);
-            return *fsz > ctl + 0x48 - b && *fsz < (1ull << 31) && prekey_readable(c, b, *fsz)
-                       ? p
-                       : NULL;
+    uint32_t at = (uint32_t)(((data ^ control ^ ncode) * 0x9e3779b97f4a7c15ull) >> 40);
+    for (uint32_t n = 0; n < KEYS_PROBES; n++) {
+        KeyEntry *e = &g_keys[(at + n) % KEYS_MAX];
+        if (!e->state || (e->data == data && e->ncode == ncode && e->control == control)) {
+            return e;
         }
     }
     return NULL;
 }
 
-static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
+/* Takes a shader's key from the table. *first (may be NULL): the key was
+   worked out ahead, and this is the game's first use of it. */
+static bool key_get(uint64_t data, uint32_t ncode, uint64_t control, uint64_t *key, bool *first)
 {
-    NvnPoolHost *h = NULL;
-    uint32_t slot = 0;
-    for (uint32_t i = 0, ptop = nvn_pools_top(); i < ptop && !h; i++) {
-        NvnPoolHost *p = &g_nvn.pools[i];
-        uint64_t lo = (uint64_t)(uintptr_t)p->cpu;
-        if (p->used && lo && (p->flags & NVN_POOL_SHADER_CODE) &&
-            __atomic_load_n(&p->state, __ATOMIC_ACQUIRE) == 1 && cpu - lo < p->size) {
-            h = p;
-            slot = i + 1;
+    o2n_spin_lock(&g_keys_lock);
+    KeyEntry *e = key_place(data, ncode, control);
+    bool found = e && e->state;
+    if (found) {
+        *key = e->key;
+        if (first && e->state == KEY_AHEAD) {
+            e->state = KEY_SET;
+            *first = true;
         }
     }
+    o2n_spin_unlock(&g_keys_lock);
+    return found;
+}
+
+/* Puts a shader's key in the table; false if it has no place there. An entry
+   that is there is written over, but by KEY_AHEAD left alone. */
+static bool key_put(uint64_t data, uint32_t ncode, const CtlHash *ctl, uint64_t key, uint64_t cpu,
+                    uint32_t state)
+{
+    o2n_spin_lock(&g_keys_lock);
+    KeyEntry *e = key_place(data, ncode, ctl->all);
+    if (!e) {
+        g_keys_full++;
+    } else if (!e->state || state != KEY_AHEAD) {
+        g_keys_used += !e->state;
+        *e = (KeyEntry){.data = data,
+                        .control = ctl->all,
+                        .key = key,
+                        .cpu = cpu,
+                        .family = ctl->family,
+                        .ncode = ncode,
+                        .state = state};
+    }
+    o2n_spin_unlock(&g_keys_lock);
+    return e != NULL;
+}
+
+/* The key of code whose memory was given back, by its CPU address: a pool
+   made again over the same memory gives it a new GPU address, and a variant
+   has another control section. Nothing has written there since, so an entry
+   for that place and family is of this very code. Looks through the whole
+   table, but this is rare. */
+static bool key_by_memory(uint64_t cpu, uint32_t ncode, uint64_t family, uint64_t *key)
+{
+    bool found = false;
+    o2n_spin_lock(&g_keys_lock);
+    for (uint32_t i = 0; i < KEYS_MAX && !found; i++) {
+        const KeyEntry *e = &g_keys[i];
+        if (e->state && e->cpu == cpu && e->ncode == ncode && e->family == family) {
+            *key = e->key;
+            found = true;
+        }
+    }
+    o2n_spin_unlock(&g_keys_lock);
+    return found;
+}
+
+/* --- keys for a whole shader file ahead of time --------------------------------------------
+ *
+ * Code goes back to the system where whole chunks of a pool are keyed, but
+ * a game sets only a few of the shaders in its files, so most chunks would
+ * never be. Often a code pool is exactly the code section of one BNSH file.
+ * So the first shader keyed in a pool makes this look for that file: the
+ * nearest BNSH header before the shader's control section, on a page start
+ * (files are loaded 4 KiB aligned). If the file indeed lists that shader, all
+ * its others whose code is in the pool are keyed too and handed to the
+ * service thread, which keeps their constants and gives the code back. In
+ * any other case nothing happens. */
+#define BNSH_MAGIC 0x48534E42ull /* "BNSH\0\0\0\0" */
+#define BNSH_GRSC 0x63737267u    /* "grsc", its first block, at +0x60 */
+#define BNSH_BACK 0x1000000u     /* how far back a header is looked for */
+#define BNSH_STAGES 6u
+
+static bool fits(uint64_t off, uint64_t n, uint64_t size)
+{
+    return off <= size && n <= size - off;
+}
+
+/* Whether [a, a + n) can be read: it is readable, or lazy memory that a read
+   would map. A chunk that counts as mapped may still not be, if it is
+   another pool's that the CPU may not touch. */
+static bool lazy_readable(const O2nCommit *c, uint64_t a, uint64_t n)
+{
+    const uint64_t chunk = 1ull << c->shift, end = a + n;
+    for (uint64_t at = a & ~0xFFFull; at < end;) {
+        MemoryInfo mi;
+        u32 page;
+        if (!o2n_commit_inside(c, at) || R_FAILED(svcQueryMemory(&mi, &page, at)) ||
+            mi.addr + mi.size <= at) {
+            return false;
+        }
+        uint64_t next = mi.addr + mi.size, stop = next < end ? next : end;
+        if (!(mi.perm & Perm_R)) {
+            for (; at < stop; at = (at & ~(chunk - 1)) + chunk) {
+                if (o2n_commit_mapped(c, at)) {
+                    return false;
+                }
+            }
+        }
+        at = next;
+    }
+    return true;
+}
+
+/* A BNSH file in memory, and where a walk over its stage records is. */
+typedef struct {
+    const uint8_t *file;
+    uint64_t at, size;
+    uint64_t variants; /* offset of its table of nvariant */
+    uint32_t nvariant;
+    uint64_t pool, pool_size; /* the code pool's CPU memory */
+    uint32_t variant, stage;  /* the next record */
+    uint32_t skipped;         /* records that make no sense */
+} BnshWalk;
+
+/* One of them. */
+typedef struct {
+    const uint8_t *ctl;
+    uint64_t code; /* CPU address, in the pool or in the file */
+    uint32_t ncode;
+    bool in_file;
+} BnshStage;
+
+/* A pointer in the file as an offset into it: it is stored as one, and is an
+   address once the game has relocated the file. ~0: it points elsewhere. */
+static uint64_t bnsh_off(const BnshWalk *w, uint64_t field)
+{
+    uint64_t v = o2n_rd64(w->file + field);
+    return v < w->size ? v : v - w->at < w->size ? v - w->at : ~0ull;
+}
+
+static bool bnsh_stage(const BnshWalk *w, uint64_t rec, BnshStage *s)
+{
+    uint64_t ctl = bnsh_off(w, rec + 8), raw = o2n_rd64(w->file + rec + 0x10);
+    if (!fits(ctl, CTL_HEAD, w->size)) {
+        return false;
+    }
+    uint64_t off = bnsh_off(w, rec + 0x10);
+    s->ctl = w->file + ctl;
+    s->ncode = o2n_rd32(w->file + rec + 0x18);
+    s->code = raw - w->pool < w->pool_size ? raw : off != ~0ull ? w->at + off : 0;
+    s->in_file = s->code && fits(s->code - w->at, s->ncode, w->size);
+    return s->code && s->ncode &&
+           (s->in_file || fits(s->code - w->pool, s->ncode, w->pool_size)) &&
+           o2n_rd32(s->ctl) == CTL_MAGIC && o2n_rd32(s->ctl + 4) == CTL_VERSION &&
+           o2n_rd32(s->ctl + 0x44) == s->ncode;
+}
+
+/* The next valid stage record; false at the end. */
+static bool bnsh_next(BnshWalk *w, BnshStage *s)
+{
+    for (; w->variant < w->nvariant; w->variant++, w->stage = 0) {
+        uint64_t prog = bnsh_off(w, w->variants + 0x40ull * w->variant + 0x10);
+        if (!prog || !fits(prog, 0x38, w->size)) {
+            continue;
+        }
+        while (w->stage < BNSH_STAGES) {
+            uint64_t rec = bnsh_off(w, prog + 8 + 8 * w->stage++);
+            if (!rec || !fits(rec, 0x20, w->size)) {
+                continue; /* the program has no such stage */
+            }
+            if (bnsh_stage(w, rec, s)) {
+                return true;
+            }
+            w->skipped++;
+        }
+    }
+    return false;
+}
+
+/* Finds the file with the control section at ctl. The result: NULL, and *w is
+   ready to walk; or why not. *header: the header found, whatever is wrong
+   with it. */
+static const char *bnsh_find(const O2nCommit *c, uint64_t ctl, BnshWalk *w, uint64_t *header)
+{
+    uint64_t lo = 0, hi = 0; /* the mapping looked up last */
+    bool readable = false;
+    for (uint64_t at = ctl & ~0xFFFull; ctl - at <= BNSH_BACK && o2n_commit_inside(c, at);
+         at -= 0x1000) {
+        if (!o2n_commit_mapped(c, at)) {
+            continue;
+        }
+        if (at < lo || at >= hi) {
+            MemoryInfo mi;
+            u32 page;
+            if (R_FAILED(svcQueryMemory(&mi, &page, at))) {
+                break;
+            }
+            lo = mi.addr;
+            hi = mi.addr + mi.size;
+            readable = mi.perm & Perm_R;
+        }
+        const uint8_t *p = (const uint8_t *)(uintptr_t)at;
+        if (!readable || o2n_rd64(p) != BNSH_MAGIC || o2n_rd32(p + 0x60) != BNSH_GRSC) {
+            continue;
+        }
+        *header = at;
+        w->file = p;
+        w->at = at;
+        w->size = o2n_rd32(p + 0x1C);
+        if (w->size <= ctl + CTL_HEAD - at || w->size >= (1ull << 31) ||
+            !lazy_readable(c, at, w->size)) {
+            return "the BNSH header before its first shader's control section does "
+                   "not cover it";
+        }
+        w->nvariant = o2n_rd32(p + 0x7C);
+        w->variants = bnsh_off(w, 0x80);
+        if (w->nvariant > (1u << 20) || !fits(w->variants, 0x40ull * w->nvariant, w->size)) {
+            return "its BNSH file's variation table is not valid";
+        }
+        return NULL;
+    }
+    return "no BNSH header before its first shader's control section";
+}
+
+/* The shader code pool, with a GPU address, around CPU address a: its slot,
+   0 if there is none. */
+static uint32_t code_pool_at(uint64_t a)
+{
+    uint32_t top = nvn_pools_top();
+    for (uint32_t slot = 1; slot <= top; slot++) {
+        const NvnPoolHost *h = &g_nvn.pools[slot - 1];
+        if (h->used && h->cpu && (h->flags & NVN_POOL_SHADER_CODE) && pool_whole(h) &&
+            a - (uint64_t)(uintptr_t)h->cpu < h->size) {
+            return slot;
+        }
+    }
+    return 0;
+}
+
+/* Shaders on their way to the service thread: a few at a time, as game
+   threads have no heap. */
+typedef struct {
+    NvnPrekey e[64];
+    uint32_t n, slot;
+    uint64_t given; /* bytes of code given back for them */
+} PrekeyBatch;
+
+static void prekey_send(PrekeyBatch *b)
+{
+    if (b->n) {
+        NvnCall c = {.op = NC_SHADER_POOL, .a = {b->n, b->slot}, .p = {b->e}};
+        rpc(&c);
+        b->given += c.a[2];
+        b->n = 0;
+    }
+}
+
+typedef enum { PREKEY_DONE, PREKEY_HAD, PREKEY_NO } Prekeyed;
+
+/* Keys one stage of the file whose code is at cpu in pool h. copied: the pool
+   holds a copy of the file's code, which must be the same. */
+static Prekeyed prekey_stage(PrekeyBatch *b, const NvnPoolHost *h, const BnshStage *s,
+                             uint64_t cpu, bool copied)
+{
+    const uint64_t off = cpu - (uint64_t)(uintptr_t)h->cpu;
+    if (!fits(off, s->ncode, h->size) || (copied && !s->in_file)) {
+        return PREKEY_NO;
+    }
+    CtlHash ctl;
+    uint64_t key;
+    ctl_hash(&ctl, s->ctl);
+    if (key_get(h->gpu + off, s->ncode, ctl.all, &key, NULL)) {
+        return PREKEY_HAD;
+    }
+    const uint8_t *code = (const uint8_t *)(uintptr_t)cpu;
+    if (o2n_nvn_code_gone(cpu, s->ncode)) {
+        /* A variant of one keyed before. */
+        if (!key_by_memory(cpu, s->ncode, ctl.family, &key)) {
+            return PREKEY_NO;
+        }
+    } else {
+        if (copied && o2n_memcmp(code, (const void *)(uintptr_t)s->code, s->ncode)) {
+            return PREKEY_NO;
+        }
+        key = shader_sha(&ctl, code, s->ncode);
+    }
+    if (!key_put(h->gpu + off, s->ncode, &ctl, key, cpu, KEY_AHEAD)) {
+        return PREKEY_NO; /* the table is full: its code has to stay */
+    }
+    uint32_t c1 = o2n_rd32(s->ctl + 0x40);
+    b->e[b->n++] = (NvnPrekey){cpu, s->ncode, c1 < s->ncode ? c1 : s->ncode, key};
+    if (b->n == sizeof(b->e) / sizeof(b->e[0])) {
+        prekey_send(b);
+    }
+    return PREKEY_DONE;
+}
+
+/* A shader with its code at cpu and its control section at ctl was keyed: if
+   it is the first in its pool, keys the rest of its file. */
+static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
+{
+    static uint32_t found_files, missed_files;
+    uint32_t slot = code_pool_at(cpu);
+    NvnPoolHost *h = pool_at(slot);
     if (!h || __atomic_exchange_n(&h->prekeyed, 1, __ATOMIC_ACQ_REL)) {
         return;
     }
     const O2nCommit *c = &g_o2n_commit;
-    uint64_t cta = (uint64_t)(uintptr_t)ctl, hdr = 0;
-    uint64_t lo = (uint64_t)(uintptr_t)h->cpu, fsz = 0;
-    const uint8_t *f = prekey_file(c, cta, &fsz, &hdr);
-    uint64_t fa = (uint64_t)(uintptr_t)f;
-    uint32_t nvar = f ? rd32(f + 0x7c) : 0;
-    uint64_t pvar = f ? bn_off(fa, fsz, rd64(f + 0x80)) : 0;
-    const char *why = !hdr  ? "no BNSH header before its first shader's control section"
-                      : !f ? "the BNSH header before its first shader's control section does "
-                             "not cover it"
-                           : NULL;
-    if (f && (nvar > (1u << 20) || !bn_in(pvar, 0x40ull * nvar, fsz))) {
-        why = "its BNSH file's variation table is not valid";
-        f = NULL;
+    const uint64_t at = (uint64_t)(uintptr_t)ctl;
+    const uint64_t pool = (uint64_t)(uintptr_t)h->cpu;
+    BnshWalk start = {.pool = pool, .pool_size = h->size};
+    BnshStage s;
+    uint64_t header = 0;
+    uint32_t seen = 0;
+
+    /* First the record of this very shader: without it the file is not known
+       to be the pool's. It also tells where the code is in the pool: the
+       records either point there, or into the file, of whose code the pool
+       has a copy, `moved` bytes on. */
+    const char *why = bnsh_find(c, at, &start, &header);
+    bool ours = false;
+    for (BnshWalk w = start; !why && !ours && bnsh_next(&w, &s); seen++) {
+        ours = s.ctl == ctl;
     }
-    /* Two passes: the stage record of this shader (nothing is given back
-       without it), then the keys, handed over in batches (no heap on game
-       threads). A code pointer in the pool is the code (the file's code
-       section placed there, in place or not); one into the file is a copy,
-       found in the pool where this shader's code lies (delta) and keyed only
-       where the pool holds the same bytes. */
-    NvnPrekey v[64];
-    uint32_t n = 0, keyed = 0, skipped = 0, recs = 0;
-    uint64_t gave = 0, delta = 0;
-    bool mine = false;
-    for (int pass = 0; f && pass < 2 && (pass == 0 || mine); pass++) {
-        for (uint32_t i = 0; i < nvar; i++) {
-            uint64_t prog = bn_off(fa, fsz, rd64(f + pvar + 0x40ull * i + 0x10));
-            for (uint32_t st = 0; prog && bn_in(prog, 0x38, fsz) && st < 6; st++) {
-                uint64_t sc = bn_off(fa, fsz, rd64(f + prog + 8 + 8 * st));
-                if (!sc || !bn_in(sc, 0x20, fsz)) {
-                    continue;
-                }
-                uint64_t pctl = bn_off(fa, fsz, rd64(f + sc + 8)), raw = rd64(f + sc + 0x10);
-                uint64_t co = bn_off(fa, fsz, raw);
-                uint64_t ca = raw - lo < h->size ? raw : co != ~0ull ? fa + co : 0;
-                uint32_t ncode = rd32(f + sc + 0x18);
-                bool in_file = ca && bn_in(ca - fa, ncode, fsz);
-                const uint8_t *sctl = f + pctl;
-                if (!bn_in(pctl, 0x48, fsz) || !ncode || !ca ||
-                    !(in_file || bn_in(ca - lo, ncode, h->size)) ||
-                    rd32(sctl) != 0x98761234u || rd32(sctl + 4) != 0xc9 ||
-                    rd32(sctl + 0x44) != ncode) {
-                    skipped += pass;
-                    continue;
-                }
-                if (pass == 0) {
-                    recs++;
-                    if (sctl == ctl && !mine) {
-                        mine = true;
-                        delta = cpu - ca;
-                    }
-                    continue;
-                }
-                uint64_t scpu = ca + delta;
-                const uint8_t *code = (const uint8_t *)(uintptr_t)scpu;
-                if (!bn_in(scpu - lo, ncode, h->size) || (delta && !in_file)) {
-                    skipped++;
-                    continue;
-                }
-                uint8_t head[0x48];
-                uint64_t hh, same, k, data = h->gpu + (scpu - lo);
-                ctl_hashes(sctl, head, &hh, &same);
-                if (shader_cache(data, ncode, hh, &k, 0, 0, 0, NULL)) {
-                    continue; /* keyed already (by the game, or another stage record) */
-                }
-                if (o2n_nvn_code_gone(scpu, ncode)) {
-                    /* A variant of a shader keyed and given back (shader_key). */
-                    if (!shader_cache_by_cpu(scpu, ncode, same, &k)) {
-                        skipped++;
-                        continue;
-                    }
-                } else if (delta && o2n_memcmp(code, (const void *)(uintptr_t)ca, ncode)) {
-                    skipped++; /* not the file's code: left alone */
-                    continue;
-                } else {
-                    k = key_of(head, code, ncode);
-                }
-                if (!shader_cache(data, ncode, hh, &k, 2, scpu, same, NULL)) {
-                    skipped++; /* the table is full: its code stays */
-                    continue;
-                }
-                uint32_t c1a = rd32(sctl + 0x40);
-                v[n++] = (NvnPrekey){scpu, ncode, c1a < ncode ? c1a : ncode, k};
-                keyed++;
-                if (n == sizeof(v) / sizeof(v[0])) {
-                    NvnCall call = {.op = NC_SHADER_POOL, .a = {n, slot}, .p = {v}};
-                    rpc(&call);
-                    gave += call.a[2];
-                    n = 0;
-                }
-            }
-        }
-    }
-    if (n) {
-        NvnCall call = {.op = NC_SHADER_POOL, .a = {n, slot}, .p = {v}};
-        rpc(&call);
-        gave += call.a[2];
-    }
-    uint32_t told = mine ? __atomic_fetch_add(&g_prekey_pools, 1, __ATOMIC_RELAXED)
-                         : __atomic_fetch_add(&g_prekey_missed, 1, __ATOMIC_RELAXED);
-    if (told < 8 || (told & (told - 1)) == 0) {
-        if (mine) {
-            O2N_INFO("NVN: shader code pool %u (%lu KiB): %u shaders of its BNSH file (%s) "
-                     "keyed ahead (%u not), %lu KiB of code given back (%u pools so far)",
-                     slot, (unsigned long)(h->size >> 10), keyed,
-                     delta ? "a copy of its code" : "its code section", skipped,
-                     (unsigned long)(gave >> 10), told + 1);
-        } else {
-            /* Where things were, for the next try: the control section,
-               the header and the pool. */
+    if (!ours) {
+        uint32_t n = __atomic_fetch_add(&missed_files, 1, __ATOMIC_RELAXED);
+        if (n < 8 || (n & (n - 1)) == 0) {
             O2N_INFO("NVN: shader code pool %u (%lu KiB at 0x%lx): %s (control section at "
                      "0x%lx, %s lazy memory; header at 0x%lx; %u stage records; %u pools so "
                      "far); its code is given back only as shaders are set",
-                     slot, (unsigned long)(h->size >> 10), (unsigned long)lo,
+                     slot, (unsigned long)(h->size >> 10), (unsigned long)pool,
                      why ? why : "no stage record of its BNSH file names its first shader",
-                     (unsigned long)cta, o2n_commit_inside(c, cta) ? "in" : "outside",
-                     (unsigned long)hdr, recs, told + 1);
+                     (unsigned long)at, o2n_commit_inside(c, at) ? "in" : "outside",
+                     (unsigned long)header, seen, n + 1);
         }
+        return;
+    }
+
+    const uint64_t moved = cpu - s.code;
+    PrekeyBatch b;
+    b.n = 0;
+    b.slot = slot;
+    b.given = 0;
+    uint32_t keyed = 0, not_keyed = 0;
+    BnshWalk w = start;
+    while (bnsh_next(&w, &s)) {
+        Prekeyed r = prekey_stage(&b, h, &s, s.code + moved, moved != 0);
+        keyed += r == PREKEY_DONE;
+        not_keyed += r == PREKEY_NO;
+    }
+    prekey_send(&b);
+    not_keyed += w.skipped;
+    uint32_t n = __atomic_fetch_add(&found_files, 1, __ATOMIC_RELAXED);
+    if (n < 8 || (n & (n - 1)) == 0) {
+        O2N_INFO("NVN: shader code pool %u (%lu KiB): %u shaders of its BNSH file (%s) "
+                 "keyed ahead (%u not), %lu KiB of code given back (%u pools so far)",
+                 slot, (unsigned long)(h->size >> 10), keyed,
+                 moved ? "a copy of its code" : "its code section", not_keyed,
+                 (unsigned long)(b.given >> 10), n + 1);
     }
 }
 
-/* The shader key: SHA-256 of the control section's first 0x48 bytes (bytes
-   0x30..0x33 as zero) and the code area (its length at control +0x44).
-   *c1, *c1n: the CPU address and size of the shader's own constants (the
-   c1 segment, code area offsets at control +0x40..+0x44), 0 if none. */
+/* --- programs ---------------------------------------------------------------------------------- */
+
+/* The key of a shader the game sets. *c1, *c1n: where the CPU finds its own
+   constants, the end of the code area; 0 if it has none. False: it has no
+   key, and what it would draw is left out. */
 static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uint32_t *c1n)
 {
     *c1 = 0;
@@ -5370,71 +5414,100 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
     if (!ctl) {
         return false;
     }
-    uint32_t magic, ver, ncode;
-    o2n_memcpy(&magic, ctl, 4);
-    o2n_memcpy(&ver, ctl + 4, 4);
-    o2n_memcpy(&ncode, ctl + 0x44, 4);
-    if (magic != 0x98761234u || ver != 0xc9) {
+    uint32_t magic = o2n_rd32(ctl), version = o2n_rd32(ctl + 4);
+    if (magic != CTL_MAGIC || version != CTL_VERSION) {
         ONCE("NVN: a shader control section is not NVN2's (magic 0x%x, version 0x%x)", magic,
-             ver);
+             version);
         return false;
     }
-    const uint8_t *code = ncode && ncode < (1u << 24) ? o2n_nvn_gpu_to_cpu(sd->data, ncode) : 0;
+    uint32_t ncode = o2n_rd32(ctl + 0x44), consts = o2n_rd32(ctl + 0x40);
+    const uint8_t *code =
+        ncode && ncode < (1u << 24) ? o2n_nvn_gpu_to_cpu(sd->data, ncode) : NULL;
     if (!code) {
         return false;
     }
-    uint32_t c1a;
-    o2n_memcpy(&c1a, ctl + 0x40, 4);
-    c1a = c1a < ncode ? c1a : ncode;
-    if (c1a < ncode) {
-        *c1 = (uint64_t)(uintptr_t)(code + c1a);
-        *c1n = ncode - c1a;
+    uint64_t cpu = (uint64_t)(uintptr_t)code;
+    if (consts < ncode) {
+        *c1 = cpu + consts;
+        *c1n = ncode - consts;
+    } else {
+        consts = ncode;
     }
-    uint8_t head[0x48];
-    uint64_t hh, same;
-    ctl_hashes(ctl, head, &hh, &same);
-    bool pre = false;
-    if (shader_cache(sd->data, ncode, hh, key, 0, 0, 0, &pre)) {
-        if (pre) {
-            /* Keyed ahead (code_pool_prekey), set for the first time: the
-               prefetch NC_SHADER_SEEN would have asked for (constants kept
-               already, code given back already). */
+
+    CtlHash h;
+    bool first = false;
+    ctl_hash(&h, ctl);
+    if (key_get(sd->data, ncode, h.all, key, &first)) {
+        if (first) {
+            /* The service thread has its constants, and its code is gone
+               already; what is left is to fetch its translation. */
             NvnCall c = {.op = NC_SHADER_SEEN, .a = {0, 0, 0, *key, 0}};
             rpc(&c);
         }
         return true;
     }
-    uint64_t cpu = (uint64_t)(uintptr_t)code;
     if (o2n_nvn_code_gone(cpu, ncode)) {
-        /* Keyed before and given back since (shader_seen), now under another
-           GPU address: its entry kept the CPU address. */
-        if (shader_cache_by_cpu(cpu, ncode, same, key)) {
-            (void)shader_cache(sd->data, ncode, hh, key, 1, cpu, same, NULL);
+        if (key_by_memory(cpu, ncode, h.family, key)) {
+            key_put(sd->data, ncode, &h, *key, cpu, KEY_SET);
             return true;
         }
-        static uint32_t gone_logged;
-        if (__atomic_fetch_add(&gone_logged, 1, __ATOMIC_RELAXED) < 8) {
+        static uint32_t lines;
+        if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 8) {
             O2N_ERR("NVN: shader code at 0x%lx (0x%x bytes) was given back after it was keyed and "
                     "no key is kept for it: this shader is left unkeyed",
                     (unsigned long)cpu, ncode);
         }
         return false;
     }
-    uint64_t k = key_of(head, code, ncode);
-    *key = k;
+    *key = shader_sha(&h, code, ncode);
     bool may_go = o2n_nvn_may_drop(cpu);
-    if (shader_cache(sd->data, ncode, hh, key, 1, may_go ? cpu : 0, same, NULL)) {
-        /* The service thread keeps the shader's own constants (the code
-           pages may be given back after this) and gives back the code if
-           its entry kept the CPU address (a[4]). */
-        NvnCall c = {.op = NC_SHADER_SEEN,
-                     .a = {(uint64_t)(uintptr_t)code, ncode, c1a, k, may_go}};
+    if (key_put(sd->data, ncode, &h, *key, may_go ? cpu : 0, KEY_SET)) {
+        /* The service thread copies the constants, and then may give the
+           code's memory back (a[4]). */
+        NvnCall c = {.op = NC_SHADER_SEEN, .a = {cpu, ncode, consts, *key, may_go}};
         rpc(&c);
         if (may_go) {
             code_pool_prekey(cpu, ctl);
         }
     }
     return true;
+}
+
+static bool nvnProgramInitialize(NvnProg *p, void *d)
+{
+    (void)d;
+    FIRST("nvnProgramInitialize");
+    *p = (NvnProg){.magic = NVN_PROG_MAGIC};
+    return true;
+}
+
+/* Claims a cleared record of the program table; 0: all taken. */
+static uint32_t take_prog_slot(void)
+{
+    uint32_t slot = 0;
+    o2n_spin_lock(&g_nvn.lock);
+    for (uint32_t b = 0; b < NVN_PROG_BLOCKS && !slot; b++) {
+        if (!g_nvn.prog[b]) { /* the service thread has a heap and makes the next block */
+            o2n_spin_unlock(&g_nvn.lock);
+            NvnCall c = {.op = NC_PROG_BLOCK, .a = {b}};
+            rpc(&c);
+            o2n_spin_lock(&g_nvn.lock);
+        }
+        NvnProgHost *block = g_nvn.prog[b];
+        if (!block) {
+            break;
+        }
+        for (uint32_t i = 0; i < NVN_PROG_BLOCK; i++) {
+            if (!block[i].used) {
+                o2n_memset(&block[i], 0, sizeof(block[i]));
+                block[i].used = 1;
+                slot = b * NVN_PROG_BLOCK + i + 1;
+                break;
+            }
+        }
+    }
+    o2n_spin_unlock(&g_nvn.lock);
+    return slot;
 }
 
 static void free_prog(NvnProg *p)
@@ -5444,6 +5517,25 @@ static void free_prog(NvnProg *p)
         rpc(&c);
         p->slot = 0;
     }
+}
+
+/* Stage `stage` of a program got no key. The code address tells the pool it
+   is in, if it is a made-up one. */
+static void unkeyed_log(uint32_t slot, int stage, const NvnShaderData *sd)
+{
+    static uint32_t count;
+    uint32_t n = __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED);
+    if (n > 8 && (n & (n - 1))) {
+        return;
+    }
+    uint64_t a = sd->data;
+    bool made_up = a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO;
+    O2N_ERR("NVN: shader %d of program %u could not be keyed (%u so far): code "
+            "address 0x%lx (%s %lu), control %s; its draws are skipped",
+            stage, slot, n, (unsigned long)a,
+            made_up ? "made up, shader code pool" : "not made up; pools in use",
+            made_up ? (unsigned long)((a - (1ull << 40)) >> 32) : (unsigned long)nvn_pools_top(),
+            sd->control ? "given" : "missing");
 }
 
 static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *sd)
@@ -5464,29 +5556,13 @@ static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *sd)
     for (int i = 0; i < n; i++) {
         h->keyed[i] = shader_key(&sd[i], &h->key[i], &h->c1[i], &h->c1n[i]);
         if (!h->keyed[i]) {
-            /* Its draws are skipped: the first 8 and every power of two
-               after, with the code address (a made-up shader code pool
-               address names its pool). */
-            static uint32_t unkeyed;
-            uint32_t k = __atomic_add_fetch(&unkeyed, 1, __ATOMIC_RELAXED);
-            if (k <= 8 || (k & (k - 1)) == 0) {
-                uint64_t a = sd[i].data;
-                bool named = a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO;
-                O2N_ERR("NVN: shader %d of program %u could not be keyed (%u so far): code "
-                        "address 0x%lx (%s %lu), control %s; its draws are skipped",
-                        i, slot, k, (unsigned long)a,
-                        named ? "made up, shader code pool" : "not made up; pools in use",
-                        named ? (unsigned long)((a - (1ull << 40)) >> 32)
-                              : (unsigned long)nvn_pools_top(),
-                        sd[i].control ? "given" : "missing");
-            }
+            unkeyed_log(slot, i, &sd[i]);
         }
     }
-    __atomic_add_fetch(&g_nvn.programs, 1, __ATOMIC_RELAXED);
     p->magic = NVN_PROG_MAGIC;
     p->slot = slot;
     p->nstage = (uint32_t)n;
-    if (g_nvn.programs <= 4) {
+    if (COUNT(g_nvn.programs, 1) <= 4) {
         O2N_INFO("NVN: program %u: %d stage(s), first key %016lx", slot, n,
                  n && h->keyed[0] ? (unsigned long)h->key[0] : 0ul);
     }
