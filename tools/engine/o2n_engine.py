@@ -201,24 +201,29 @@ def _dispatch(argv):
                               "commands: " + ", ".join([*COMMANDS, *CARD_COMMANDS]))
 
 
-def main(argv):
-    emit = engine_core.emit
-    ok = False
+def _answer(argv):
+    """Writes the command's result or error line; True for a result."""
     try:
-        emit("result", data=_dispatch(argv))
-        ok = True
+        engine_core.emit("result", data=_dispatch(argv))
+        return True
     except engine_core.Failure as e:
-        emit("error", code=e.code, text=e.text, fix=e.fix)
+        code, text, fix = e.code, e.text, e.fix
     except KeyboardInterrupt:
-        emit("error", code="stopped", text="stopped", fix="")
+        code, text, fix = "stopped", "stopped", ""
     except Exception as e:  # a bug: say where, and keep the protocol
         import traceback
-        emit("error", code="internal",
-             text=engine_core.redact("%s: %s" % (type(e).__name__, e)),
-             fix=engine_core.redact(traceback.format_exc(limit=4)))
-    emit("end", ok=ok)
-    return 0 if ok else 1
+        code = "internal"
+        text = engine_core.redact("%s: %s" % (type(e).__name__, e))
+        fix = engine_core.redact(traceback.format_exc(limit=4))
+    engine_core.emit("error", code=code, text=text, fix=fix)
+    return False
+
+
+def main(argv):
+    ok = _answer(argv)
+    engine_core.emit("end", ok=ok)
+    return int(not ok)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    raise SystemExit(main(sys.argv[1:]))
