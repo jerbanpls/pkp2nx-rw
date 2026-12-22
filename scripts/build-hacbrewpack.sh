@@ -1,152 +1,158 @@
 #!/usr/bin/env bash
-# Build hacBrewPack (GPL-2.0) under external/. It is a tool, not a vendored
-# dependency; the repository never contains it.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# Builds hacBrewPack, which packs a title, into external/bin.
 #
-# hacBrewPack carries Mbed TLS 2.6.1, which is Apache-2.0 only; the FSF holds
-# that Apache-2.0 code cannot go into a GPL-2.0 program. So it is built
-# against Mbed TLS 2.16.12 instead, which is "Apache-2.0 OR GPL-2.0-or-later"
-# in every file: the official release archive, checked against the SHA-256 in
-# its release notes, with two settings of its own config.h turned on (see
-# below; the AES-XTS hacBrewPack also needs is on by default). The copy in
-# hacBrewPack's checkout is not compiled.
+# hacBrewPack is GPL-2.0 and stays a program of its own: we neither link it
+# nor keep it in the repository. Who gets the program gets its source, which is
+# what is named here: build-toolkit.py puts that and this script into a zip.
+#
+# It is built with another Mbed TLS than the one it brings. That 2.6.1 is
+# Apache-2.0 only, which the FSF says does not go together with the GPL-2.0;
+# every file of 2.16.12 may also be used under the GPL-2.0 or later.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+top=$PWD
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-
-SRC="$ROOT/external/hacBrewPack-src"
-EXE=""
-link_options=()
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*)
-        EXE=.exe
-        link_options=("LDFLAGS=-static -lmbedtls -lmbedx509 -lmbedcrypto")
-        ;;
-esac
-BIN="$ROOT/external/bin/hacbrewpack$EXE"
-BUILT="$SRC/src/hacbrewpack$EXE"
-# A fixed commit: a release ships this binary with the source of exactly
-# this commit (scripts/build-toolkit.py), as GPL-2.0 asks.
+# scripts/toolkit_hacbrewpack.py reads these three.
 HBP_URL=https://github.com/gayhearts/hacBrewPack
 HBP_COMMIT=1a5f378c1b5747c603f4a50a4a97d86cc7c05fd4
-# The Mbed TLS it is built against (scripts/build-toolkit.py ships this
-# archive in the source zip).
 MBED_VERSION=2.16.12
-MBED_URL=https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v$MBED_VERSION.tar.gz
-MBED_SHA256=294871ab1864a65d0b74325e9219d5bcd6e91c34a3c59270c357bb9ae4d5c393
-MBED_TAR="$ROOT/external/mbedtls-$MBED_VERSION.tar.gz"
-MBED="$ROOT/external/mbedtls-src"
-# One change on top of the pinned commit, shipped beside it in the source zip
-# (scripts/build-toolkit.py): hacBrewPack's NACP step writes the title ID into
-# all 8 LocalCommunicationId slots, which wiped the game's own id that
-# pack-game.py writes into slot 0 (profile local_comm_id), so ldn:u refused the
-# game's local wireless network id. Patched, it fills only empty slots.
-HBP_PATCH="$ROOT/scripts/hacbrewpack-local-comm-id.patch"
+mbed_url=https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v$MBED_VERSION.tar.gz
+# As its release notes give it.
+mbed_sha256=294871ab1864a65d0b74325e9219d5bcd6e91c34a3c59270c357bb9ae4d5c393
+# Our one change. hacBrewPack writes the title ID into each of the 8
+# LocalCommunicationIds. pack-game.py puts the game's own there (a profile's
+# local_comm_id), and without it ldn:u refuses the game's local wireless.
+# With the patch only the empty ones are filled.
+change=$top/scripts/hacbrewpack-local-comm-id.patch
 
-sha256_file() {
-    if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$1" | cut -d' ' -f1
-    else
-        shasum -a 256 "$1" | cut -d' ' -f1
-    fi
+source=$top/external/hacBrewPack-src
+mbed=$top/external/mbedtls-src
+mbed_archive=$top/external/mbedtls-$MBED_VERSION.tar.gz
+
+system=$(uname -s)
+exe=""
+make_options=("INCLUDE=-I $mbed/include" "LIBDIR=$mbed/library")
+case "$system" in
+    MINGW*|MSYS*|CYGWIN*)
+        exe=.exe
+        make_options+=("LDFLAGS=-static -lmbedtls -lmbedx509 -lmbedcrypto")
+        ;;
+    Darwin) export MACOSX_DEPLOYMENT_TARGET=13.0 ;;
+esac
+program=$top/external/bin/hacbrewpack$exe
+
+say() { echo "hacbrewpack: $*"; }
+fail() {
+    say "$@" >&2
+    exit 1
 }
-command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || {
-    echo "hacbrewpack: sha256sum or shasum is required" >&2; exit 1; }
-[ -f "$HBP_PATCH" ] || { echo "hacbrewpack: $HBP_PATCH is missing" >&2; exit 1; }
-HBP_PATCH_SHA256="$(sha256_file "$HBP_PATCH")"
+have() { command -v "$1" >/dev/null 2>&1; }
 
-if [ -x "$BIN" ] && [ "$(cat "$BIN.commit" 2>/dev/null)" = "$HBP_COMMIT" ] \
-        && [ "$(cat "$BIN.mbedtls" 2>/dev/null)" = "$MBED_VERSION" ] \
-        && [ "$(cat "$BIN.patch" 2>/dev/null)" = "$HBP_PATCH_SHA256" ]; then
-    echo "hacbrewpack: already built at $BIN"
+if have sha256sum; then
+    sha256_of() { sha256sum <"$1" | cut -d' ' -f1; }
+elif have shasum; then
+    sha256_of() { shasum -a 256 <"$1" | cut -d' ' -f1; }
+else
+    fail "sha256sum or shasum is required"
+fi
+[ -f "$change" ] || fail "$change is missing"
+change_sha256=$(sha256_of "$change")
+
+# Beside the program stands what it was built from.
+made_from() { [ "$(cat "$program.$1" 2>/dev/null)" = "$2" ]; }
+if [ -x "$program" ] && made_from commit "$HBP_COMMIT" && made_from mbedtls "$MBED_VERSION" &&
+        made_from patch "$change_sha256"; then
+    say "already built at $program"
     exit 0
 fi
 
-command -v git >/dev/null || { echo "hacbrewpack: git is required" >&2; exit 1; }
-command -v make >/dev/null || { echo "hacbrewpack: make is required" >&2; exit 1; }
-command -v cc >/dev/null || { echo "hacbrewpack: a C compiler is required" >&2; exit 1; }
-command -v curl >/dev/null || { echo "hacbrewpack: curl is required" >&2; exit 1; }
-if [ "$(uname -s)" = Darwin ]; then
-    export MACOSX_DEPLOYMENT_TARGET=13.0
-fi
-JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+have git || fail "git is required"
+have make || fail "make is required"
+have cc || fail "a C compiler is required"
+have curl || fail "curl is required"
+at_once=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-mkdir -p "$ROOT/external/bin"
-if [ ! -d "$SRC/.git" ]; then
-    echo "hacbrewpack: fetching into external/hacBrewPack-src"
-    git init --quiet "$SRC"
-    git -C "$SRC" remote add origin "$HBP_URL"
-fi
-if [ "$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null)" != "$HBP_COMMIT" ]; then
-    git -C "$SRC" fetch --quiet --depth 1 origin "$HBP_COMMIT"
-    git -C "$SRC" checkout --quiet --force FETCH_HEAD
-fi
-# The tree is reset to the commit and the patch applied again, so a patch
-# change never stacks on an older one.
-git -C "$SRC" checkout --quiet --force HEAD -- .
-git -C "$SRC" apply "$HBP_PATCH"
-
-if [ ! -f "$SRC/src/config.mk" ]; then
-    cp "$SRC/src/config.mk.template" "$SRC/src/config.mk"
-fi
-
-# --- Mbed TLS -----------------------------------------------------------------
-if [ ! -f "$MBED_TAR" ] || [ "$(sha256_file "$MBED_TAR")" != "$MBED_SHA256" ]; then
-    echo "hacbrewpack: fetching Mbed TLS $MBED_VERSION"
-    curl -sSfL -o "$MBED_TAR.tmp" "$MBED_URL"
-    if [ "$(sha256_file "$MBED_TAR.tmp")" != "$MBED_SHA256" ]; then
-        rm -f "$MBED_TAR.tmp"
-        echo "hacbrewpack: the Mbed TLS archive does not have the pinned SHA-256" >&2
-        exit 1
+get_source() {
+    if [ ! -d "$source/.git" ]; then
+        say "fetching into external/hacBrewPack-src"
+        git init --quiet "$source"
+        git -C "$source" remote add origin "$HBP_URL"
     fi
-    mv -f "$MBED_TAR.tmp" "$MBED_TAR"
-fi
-rm -rf "${MBED:?}"
-mkdir -p "$MBED"
-tar -xzf "$MBED_TAR" -C "$MBED" --strip-components=1
-CONFIG="$MBED/include/mbedtls/config.h"
-# CMAC: hacBrewPack checks keyblob MACs with it when it derives keys from a
-# keyset's encrypted keyblobs. The parameter checks: hacBrewPack calls
-# mbedtls_cipher_finish without an output length, which 2.6.1 refused with
-# an error and 2.16.12 checks only with MBEDTLS_CHECK_PARAMS (otherwise it
-# writes through the null pointer). A failed check returns the error, as in
-# 2.6.1.
-sed -e 's|^//#define MBEDTLS_CMAC_C$|#define MBEDTLS_CMAC_C|' \
-    -e 's|^//#define MBEDTLS_CHECK_PARAMS$|#define MBEDTLS_CHECK_PARAMS|' \
-    -e 's|^//#define MBEDTLS_PARAM_FAILED( cond ) *assert( cond )$|#define MBEDTLS_PARAM_FAILED( cond ) ((void) 0)|' \
-    "$CONFIG" > "$CONFIG.tmp"
-mv -f "$CONFIG.tmp" "$CONFIG"
-for opt in MBEDTLS_CMAC_C MBEDTLS_CHECK_PARAMS MBEDTLS_CIPHER_MODE_XTS MBEDTLS_CIPHER_MODE_CTR \
-        MBEDTLS_PKCS1_V21; do
-    grep -q "^#define $opt\$" "$CONFIG" || {
-        echo "hacbrewpack: Mbed TLS's config.h does not turn on $opt" >&2; exit 1; }
-done
-grep -q "^#define MBEDTLS_PARAM_FAILED( cond ) ((void) 0)$" "$CONFIG" || {
-    echo "hacbrewpack: Mbed TLS's config.h does not set MBEDTLS_PARAM_FAILED" >&2; exit 1; }
-make -C "$MBED" -j"$JOBS" lib >/dev/null
-
-# --- hacBrewPack --------------------------------------------------------------
-# Its own objects are rebuilt every time (they depend on the headers above).
-( cd "$SRC/src" && rm -f ./*.o "hacbrewpack$EXE" )
-make -C "$SRC/src" -j"$JOBS" hacbrewpack \
-    INCLUDE="-I $MBED/include" LIBDIR="$MBED/library" ${link_options[@]+"${link_options[@]}"}
-# Linked against the new Mbed TLS, not the copy in the checkout: the former
-# has mbedtls_platform_zeroize, only the latter mbedtls_gf128mul_x_ble.
-if command -v nm >/dev/null; then
-    syms=$(nm "$BUILT")
-    if ! grep -Eq " T _?mbedtls_platform_zeroize$" <<<"$syms" \
-            || grep -Eq " T _?mbedtls_gf128mul_x_ble$" <<<"$syms"; then
-        echo "hacbrewpack: the binary is not linked against Mbed TLS $MBED_VERSION" >&2
-        exit 1
+    if [ "$(git -C "$source" rev-parse -q --verify HEAD 2>/dev/null)" != "$HBP_COMMIT" ]; then
+        git -C "$source" fetch --quiet --depth 1 origin "$HBP_COMMIT"
+        git -C "$source" checkout --quiet --force FETCH_HEAD
     fi
+    # Undo the patch of an earlier build, which may have been another one.
+    git -C "$source" checkout --quiet --force HEAD -- .
+    git -C "$source" apply "$change"
+    [ -f "$source/src/config.mk" ] || cp "$source/src/config.mk.template" "$source/src/config.mk"
+}
+
+get_mbedtls() {
+    if [ ! -f "$mbed_archive" ] || [ "$(sha256_of "$mbed_archive")" != "$mbed_sha256" ]; then
+        say "fetching Mbed TLS $MBED_VERSION"
+        curl -sSfL -o "$mbed_archive.tmp" "$mbed_url"
+        if [ "$(sha256_of "$mbed_archive.tmp")" != "$mbed_sha256" ]; then
+            rm -f "$mbed_archive.tmp"
+            fail "the Mbed TLS archive does not have the pinned SHA-256"
+        fi
+        mv -f "$mbed_archive.tmp" "$mbed_archive"
+    fi
+    rm -rf "${mbed:?}"
+    mkdir -p "$mbed"
+    tar -xzf "$mbed_archive" -C "$mbed" --strip-components=1
+}
+
+# Turns on in Mbed TLS's config.h what hacBrewPack needs and is off:
+#   CMAC           for the MACs of a keyset's encrypted keyblobs
+#   CHECK_PARAMS   hacBrewPack calls mbedtls_cipher_finish with no place for
+#                  the length. 2.6.1 answered with an error; 2.16.12 does so
+#                  only with this on, and else writes to address 0
+#   PARAM_FAILED   and that error is returned, instead of an assert
+configure_mbedtls() {
+    local config=$mbed/include/mbedtls/config.h option
+    sed -e 's|^//\(#define MBEDTLS_CMAC_C\)$|\1|' -e 's|^//\(#define MBEDTLS_CHECK_PARAMS\)$|\1|' \
+        -e 's|^//\(#define MBEDTLS_PARAM_FAILED( cond )\) *assert( cond )$|\1 ((void) 0)|' \
+        "$config" >"$config.tmp"
+    mv -f "$config.tmp" "$config"
+    for option in CMAC_C CHECK_PARAMS CIPHER_MODE_XTS CIPHER_MODE_CTR PKCS1_V21; do
+        grep -qx "#define MBEDTLS_$option" "$config" ||
+            fail "Mbed TLS's config.h does not turn on MBEDTLS_$option"
+    done
+    grep -qxF '#define MBEDTLS_PARAM_FAILED( cond ) ((void) 0)' "$config" ||
+        fail "Mbed TLS's config.h does not set MBEDTLS_PARAM_FAILED"
+}
+
+# Each Mbed TLS has a function that the other lacks.
+check_linked_mbedtls() { # <program>
+    local names
+    have nm || return 0
+    names=$(nm "$1")
+    if ! grep -Eq ' T _?mbedtls_platform_zeroize$' <<<"$names" ||
+            grep -Eq ' T _?mbedtls_gf128mul_x_ble$' <<<"$names"; then
+        fail "the binary is not linked against Mbed TLS $MBED_VERSION"
+    fi
+}
+
+mkdir -p external/bin
+get_source
+get_mbedtls
+configure_mbedtls
+make -C "$mbed" -j"$at_once" lib >/dev/null
+# make does not see that other headers are used now, so nothing old may stay.
+rm -f "$source"/src/*.o "$source/src/hacbrewpack$exe"
+make -C "$source/src" -j"$at_once" hacbrewpack "${make_options[@]}"
+check_linked_mbedtls "$source/src/hacbrewpack$exe"
+
+cp "$source/src/hacbrewpack$exe" "$program.tmp"
+chmod +x "$program.tmp"
+mv -f "$program.tmp" "$program"
+if [ "$system" = Darwin ] && have codesign; then
+    codesign --force --timestamp=none --sign - "$program"
 fi
-cp "$BUILT" "$BIN.tmp"
-chmod +x "$BIN.tmp"
-mv -f "$BIN.tmp" "$BIN"
-if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
-    codesign --force --timestamp=none --sign - "$BIN"
-fi
-echo "$HBP_COMMIT" > "$BIN.commit"
-echo "$MBED_VERSION" > "$BIN.mbedtls"
-echo "$HBP_PATCH_SHA256" > "$BIN.patch"
-echo "hacbrewpack: built $BIN (commit ${HBP_COMMIT:0:12}, Mbed TLS $MBED_VERSION)"
+echo "$HBP_COMMIT" >"$program.commit"
+echo "$MBED_VERSION" >"$program.mbedtls"
+echo "$change_sha256" >"$program.patch"
+say "built $program (commit ${HBP_COMMIT:0:12}, Mbed TLS $MBED_VERSION)"
