@@ -89,6 +89,9 @@ constexpr int kScreenDirty = 6;
 // Slot 5 (id 0x2a) shows as a row, but the screen leaves it out of its value vector (3.0.0 0x1120210) and draws the game's own value
 // for it (0x1123f18): its value lives in the model alone (hook_store, hook_shown_value). Lite, 2026-12-22: auto-sort never saved.
 constexpr int kNoVector = 5;
+// Slot 1 (id 0x26, the handy bag switch) is the game's own row, shown once the player has a handy bag: its record, value and texts
+// stay the game's.
+constexpr int kGameSlot = 1;
 constexpr bool screen_slot(int slot) { return slot == 1 || slot == 2 || slot == kScreenDirty; }
 constexpr int row_of_slot(int slot) {
     if (slot < 0 || slot >= kSlots || screen_slot(slot)) return -1;
@@ -216,7 +219,7 @@ template <class F> void each_slot_element(F&& f) {
     for (uint64_t i = 0; i < n; ++i) {
         const uint64_t e = ptr + i * 12;
         const uint8_t id = rd<uint8_t>(e);
-        if (id >= kFirstId && id < kFirstId + kSlots) f(id - kFirstId, e);
+        if (id >= kFirstId && id < kFirstId + kSlots && id != kFirstId + kGameSlot) f(id - kFirstId, e);
     }
 }
 
@@ -246,13 +249,14 @@ bool find_records(::Ctx* c) {
     if (t) t = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x38), t);
     if (!t) return false;
     for (int s = 0; s < kSlots; ++s) {
+        if (s == kGameSlot) continue;
         const uint64_t entry = call(c, rd<uint64_t>(rd<uint64_t>(t) + 0x30), t, kFirstId + s);
         const uint64_t rec = entry ? rd<uint64_t>(entry + 8) : 0;
         if (!rec || !mem::is_mapped(rec, 24)) return false;
         g.rec[s] = reinterpret_cast<uint8_t*>(rec);
     }
-    // The game's own handy bag and graphics quality rows lose their records to our slots: what they were.
-    NXLOG_I(kTag, "the game's rows 0x26 and 0x27: tab group %u and %u, order %u and %u", g.rec[1][0x12], g.rec[2][0x12], g.rec[1][0x15], g.rec[2][0x15]);
+    // The game's own graphics mode (0x27) and second Screen row (0x28) lose their records to our slots: what they were.
+    NXLOG_I(kTag, "the game's rows 0x27 and 0x28: tab group %u and %u, order %u and %u", g.rec[2][0x12], g.rec[3][0x12], g.rec[2][0x15], g.rec[3][0x15]);
     return true;
 }
 
@@ -265,7 +269,7 @@ int hook_open(::Ctx* c, uint64_t, void*) {
     }
     g.active = rd<uint8_t>(child + kCategory) == 2 && rd<int>(child + kMode) != 9;
     if (!g.active) {                                 // the second player's screen and the online screens keep the game's rows only
-        for (uint8_t* r : g.rec) r[0x12] = kNoGroup;
+        for (uint8_t* r : g.rec) if (r) r[0x12] = kNoGroup;
         return 0;
     }
     const bool returning = rd<uint8_t>(child + V300(0x388ull, 0x386ull)) != 0;   // back from Button Assignments: the changes so far stay
@@ -281,7 +285,7 @@ int hook_open(::Ctx* c, uint64_t, void*) {
 
 int hook_option(::Ctx* c, uint64_t, void*) {
     const uint32_t id = c->x[1] & 0xff;
-    if (!g.active || id < kFirstId || id >= kFirstId + kSlots) return 0;
+    if (!g.active || id < kFirstId || id >= kFirstId + kSlots || id == kFirstId + kGameSlot) return 0;
     const int ri = row_of_slot(static_cast<int>(id - kFirstId));
     if (static_cast<uint32_t>(c->x[2]) == 1) wr<int>(c->x[3] + kItemValue, ri < 0 ? 0 : cur_of(g.tab)[ri]);
     return 1;                                        // mode 2 and 3: hook_commit applies every tab at once
