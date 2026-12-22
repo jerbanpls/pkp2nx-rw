@@ -1,76 +1,89 @@
 # Licences
 
-PKP2NX (`pkp2nx-rw`) is GPL-3.0-or-later ([LICENSE](../LICENSE)), based on
-[Ounce2NX](https://github.com/traumzip/Ounce2NX) (MIT,
-[LICENSE.Ounce2NX](../LICENSE.Ounce2NX)). Its builds contain parts made by
-others, under their own licences. The optional companion Cloud Islands backend
-(`pkp2nx-cloud-server`, derived from `Raikaru/pokopia-cloud-server`) lives in
-a separate GPL-3.0-or-later repository and communicates only over LAN sockets.
+PKP2NX is free software under the GPL, version 3 or later: [LICENSE](../LICENSE).
+It began as a copy of [Ounce2NX](https://github.com/traumzip/Ounce2NX), and what
+is still from there is under the MIT licence: [LICENSE.Ounce2NX](../LICENSE.Ounce2NX).
 
-## Where the texts are
+What you download is more than our own code. This page says whose work is in
+it. The licences themselves are in every download, in a folder with a
+`README.txt` that lists them:
 
-Every build carries the licence texts of what it contains, with a
-`README.txt` index (made by `scripts/collect-licenses.py`):
-
-| Build | Licence texts |
+| Download | Folder |
 |---|---|
-| The settings app (`PKP2NX.nro`) | `romfs:/licenses/` inside the NRO |
-| The desktop app | `resources/licenses/` beside the program |
-| The prebuilt tools | `build/licenses/` in the toolkit zip |
-| The AppImage | `usr/bin/resources/licenses/` inside it |
+| the settings app, `PKP2NX.nro` | `romfs:/licenses/`, inside the file |
+| the desktop app | `resources/licenses/`, next to the program |
+| the AppImage | `usr/bin/resources/licenses/`, inside the file |
+| the toolkit | `build/licenses/`, in the zip |
 
-Texts that no fetched source carries as a file of its own are in
-[`third_party/licenses/`](../third_party/licenses/README.md).
+`scripts/collect-licenses.py` puts them there, by the list in
+`scripts/licences.ini`. Most texts come with the source of the part they are
+for. The others are kept in [`third_party/licenses/`](../third_party/licenses/README.md).
 
-## What the builds contain
+## Who made what
 
-- The runtime: libnx (ISC), newlib (BSD-style), deko3d (zlib), libgcc (GCC
-  Runtime Library Exception), libvpx (BSD-3-Clause), the FSR 1 shaders (MIT)
-  and nxnative's decoder protocol (MIT).
-- The settings app: [Monocypher 4.0.3](../third_party/monocypher/LICENCE.md)
-  (core and optional Ed25519, BSD-2-Clause), libnx, newlib, deko3d, libstdc++ and borealis
-  (Apache-2.0) with the libraries it carries (nanovg, yoga, {fmt}, tweeny,
-  TinyXML-2, GLM, stb and others).
-- The desktop app: borealis, portable-file-dialogs (WTFPL), IBM Plex
-  (OFL-1.1) and stb (MIT or public domain).
-- The tools: hacBrewPack (GPL-2.0) with Mbed TLS 2.16.12, npdmtool and
-  nacptool (ISC), uam (zlib) with Mesa code (MIT), and the shader translator
-  (Ryujinx's library and nxnative's additions, MIT) with the .NET runtime
-  (MIT).
-- The Windows tools also carry an unmodified prebuilt FFmpeg (LGPL-3.0) for
-  the movie step, with the libraries its build recipe holds; the texts and
-  the source of each library are in `FFmpeg-LGPL-3.0.txt` and
-  `FFmpeg-Windows-sources.txt`.
-- The AppImage adds SDL2 (zlib), Python 3.12 (PSF-2.0) with its libraries,
-  lz4, backports.zstd, and the AppImage runtime (MIT) with libfuse
-  (LGPL-2.1).
+**The runtime**, which is in every title:
 
-- Runtime (frame generation): `third_party/lsfg-deko3d` (GPL-3.0-or-later,
-  by PalindromicBreadLoaf, adapted from Dolphin-NX; build files
-  GPL-2.0-or-later), copied unchanged from NetherSX2_nx
-  (`third_party/lsfg-deko3d/SOURCE.txt`). Its run-time parts are compiled into
-  the runtime. The shaders are prepared on the user's PC by `tools/lsfg`
-  (its uam glue GPL-2.0-or-later), which fetches uam (PalindromicBreadLoaf's
-  fork; fincs' zlib-style licence, Mesa parts MIT) and SPIRV-Cross
-  (Apache-2.0). Nothing of Lossless Scaling ships: the user prepares the
-  shaders from their own `Lossless.dll`.
+- libnx (ISC), newlib (BSD and similar), libgcc (GPL with the GCC Runtime
+  Library Exception)
+- deko3d (zlib), for the graphics
+- libvpx (BSD-3-Clause), for movies, with nxnative's decoder protocol (MIT)
+- AMD's FSR 1 shaders (MIT)
+- lsfg-deko3d (GPL-3.0-or-later; its build files GPL-2.0-or-later), for frame
+  generation. PalindromicBreadLoaf made it from Dolphin-NX's; ours is an
+  unchanged copy from NetherSX2_nx (`third_party/lsfg-deko3d/SOURCE.txt`), of
+  which the runtime has the parts that work on the console. The shaders it
+  needs are **not** in any download. You make them from your own
+  `Lossless.dll` with `tools/lsfg` (parts of it GPL-2.0-or-later). For that it
+  downloads SPIRV-Cross (Apache-2.0) and PalindromicBreadLoaf's version of uam
+  (fincs' licence, like zlib's, and MIT for what is from Mesa)
 
-## Source that goes with them
+**The settings app**:
 
-- hacBrewPack (GPL-2.0): `hacbrewpack-source-<commit>.zip` in each release
-  and in the AppImage, with the Mbed TLS archive and the build script.
-- libfuse (LGPL-2.1): its source and the AppImage runtime's are in the
-  AppImage, under `usr/share/ounce2nx/source/`.
-- PKP2NX (`pkp2nx-rw`) itself: GPL-3.0-or-later ([LICENSE](../LICENSE));
-  upstream Ounce2NX portions carry MIT ([LICENSE.Ounce2NX](../LICENSE.Ounce2NX));
-  the AppImage carries the full repository source as `source.zip`.
+- libnx, newlib, deko3d as above, and libstdc++
+- borealis (Apache-2.0) and what it brings: nanovg, yoga, {fmt}, tweeny,
+  TinyXML-2, GLM, stb and others
+- [Monocypher 4.0.3](../third_party/monocypher/LICENCE.md) with its Ed25519
+  (BSD-2-Clause), to check the signature of updates
 
-## Choices made
+**The desktop app**: borealis again, stb (MIT or public domain),
+portable-file-dialogs (WTFPL), and the typeface IBM Plex (OFL-1.1). The AppImage
+also has
 
-- borealis is Apache-2.0, which is compatible with PKP2NX's GPL-3.0-or-later.
-  borealis's own notification manager is GPL-3.0; both apps still use
-  `src/borealis_notify/` (MIT).
-- hacBrewPack is GPL-2.0, which the Apache-2.0 Mbed TLS in its checkout
-  cannot be combined with. It is built against Mbed TLS 2.16.12 instead,
-  used under the GPL-2.0-or-later.
-- The AppImage's Python has no `dbm`, `tkinter` or IDLE.
+- SDL2 (zlib)
+- Python 3.12 (PSF-2.0) and its libraries, with lz4 and backports.zstd
+- the AppImage runtime (MIT), and in it libfuse (LGPL-2.1)
+
+**The toolkit**:
+
+- hacBrewPack (GPL-2.0) with Mbed TLS 2.16.12
+- npdmtool and nacptool (ISC)
+- uam (zlib) with code from Mesa (MIT)
+- the shader translator, made of Ryujinx's shader library and additions from
+  nxnative (both MIT), with the .NET runtime (MIT)
+- on Windows FFmpeg (LGPL-3.0), as others built it. `FFmpeg-LGPL-3.0.txt` has
+  the licence; `FFmpeg-Windows-sources.txt` says for each library in it where
+  the source is
+
+The server for Cloud Islands, `pkp2nx-cloud-server`, is in none of them. It is
+made from `Raikaru/pokopia-cloud-server`, has a repository of its own
+(GPL-3.0-or-later), and PKP2NX talks to it only over your network.
+
+## Where the source is
+
+- of PKP2NX: here, and complete as `source.zip` in the AppImage
+- of hacBrewPack: `hacbrewpack-source-<commit>.zip`, a file of each release that
+  the AppImage has as well. Mbed TLS and the script that builds it are in it
+- of the AppImage runtime and libfuse: `usr/share/ounce2nx/source/` in the
+  AppImage
+
+## Where two licences had to fit
+
+- Apache-2.0 code may be used in a program under the GPL-3.0, so borealis is
+  no problem. One file of it, the notification manager, is under the GPL-3.0
+  itself; both apps use our own in its place (`src/borealis_notify/`,
+  GPL-3.0-or-later).
+- Apache-2.0 code may not be used in a program under the GPL-2.0. hacBrewPack
+  is one, and comes with an Mbed TLS under the Apache-2.0. We build it with
+  2.16.12, which one may also use under the GPL-2.0-or-later.
+- Berkeley DB and Tcl/Tk come with Python, but nothing here needs them: `dbm`,
+  `tkinter` and IDLE are taken out.
