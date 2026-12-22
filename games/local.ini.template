@@ -1,42 +1,44 @@
-# The paths on this machine for one game (docs/profile.md).
+# Settings of this computer for one game: where your files are (docs/profile.md).
 #
-# Copy this file next to the game's profile.ini as local.ini:
+# Make your own copy beside the game's profile.ini and name it local.ini:
 #   cp games/local.ini.template games/<folder>/local.ini
-# then remove the '# ' in front of each line you need and write your own
-# path after '='. Use full paths. local.ini is git-ignored: it never goes
-# into the repository. pack-game.py new writes it from this file, with exefs
-# filled in.
+# In the copy, take the '# ' off each line you want and put a full path or a
+# value after '='. git ignores local.ini, so it is never committed. The
+# command pack-game.py new creates the file from this one, with exefs already
+# set.
 #
-# Nothing here is needed for the patches: write-ini, push-ini, set and
-# make game work without this file. A command that needs a path you have not
-# set names the key and this file.
+# The patches need none of it: write-ini, push-ini, set and make game run
+# without a local.ini. A command that needs a missing path says which key and
+# which file.
 
-# Your dump's ExeFS directory, of the update profile.ini's 'version' names
-# (the patches are made for that update). The romfs folder next to it is the
-# game's data. Needed by push-game, push-romfs and stage-romfs.
+# The ExeFS folder of your own dump. It must be the update the profile is made
+# for (its 'version'), and the romfs folder beside it holds the game's data.
+# Used by push-game, push-romfs and stage-romfs.
 # exefs = /path/to/dump/updates/<version>/exefs
 
-# The home-screen icon: a 256x256 baseline JPEG of at most 128 KiB, read by
-# make game. Without it the title has no icon.
+# Picture for the home screen, taken by make game: a baseline JPEG, 256x256,
+# 128 KiB at most. A title without one has no icon.
 # icon = /path/to/icon.jpg
 
-# The shader pack built from your dump (docs/usage.md, "Shader pack"). Its
-# parts, shaders.sbuf and shaders.fix.pack in the same folder go with it.
-# Uploaded by push-game, push-sbuf and push-fix.
+# The shader pack you built from your dump (docs/usage.md, "Shader pack").
+# Keep its other parts, shaders.sbuf and shaders.fix.pack in the same folder;
+# push-game, push-sbuf and push-fix send them.
 # shader_pack = /path/to/shaders.pack
 
-# The clocks the runtime asks for in handheld mode, written to game.ini:
-# retail (the default: CPU 1020, GPU 460.8, memory 1331.2 MHz, the fastest
-# a Switch game can ask for; the desktop app's "System Default"), memory_1600
-# (the same with memory at 1600 MHz, not tested on a console yet; "Default
-# RAM 1600") or system (no request: the system's clocks, GPU 307.2 MHz; not
-# offered by the desktop app). Docked mode always keeps the system's clocks.
+# Clocks asked for in handheld mode; goes into game.ini. Docked, the system's
+# clocks are always kept.
+#   retail       (default) CPU 1020, GPU 460.8, memory 1331.2 MHz: the most a
+#                Switch game may request. "System Default" in the desktop app.
+#   memory_1600  as retail with 1600 MHz memory; untested on a console so far.
+#                "Default RAM 1600" in the desktop app.
+#   system       nothing is requested (GPU 307.2 MHz); the desktop app does
+#                not offer it.
 # handheld_clocks = retail
 
-# Only for a game with movies larger than 1280x720 or faster than 30 fps:
-# those movies re-encoded by tools/host/o2n_movies.py (docs/usage.md,
-# "Movies"; the desktop app makes it). Uploaded by push-game and push-movies.
+# Needed only when the game has movies above 1280x720 or 30 fps: the copies
+# re-encoded by tools/host/o2n_movies.py (docs/usage.md, "Movies"), which the
+# desktop app also makes. push-game and push-movies send this file.
 # movie_pack = /path/to/movies.pack
 
-# movie_size and movie_fps lines of older desktop apps are not read: the app
-# always re-encodes to at most 1280x720 at 30 fps.
+# Older desktop apps wrote movie_size and movie_fps here. Nothing reads them
+# now: movies are always re-encoded to 1280x720 and 30 fps at most.
