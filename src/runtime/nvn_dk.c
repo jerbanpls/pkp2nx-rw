@@ -1,22 +1,19 @@
-/*
- * The NVN layer's deko3d side: everything that runs on the graphics service
- * thread (a libnx thread, so libnx, newlib and IPC are fine here).
- *
- *  - the deko3d device, made at the first NVN call that needs it, with the
- *    game's window origin and depth modes;
- *  - memory blocks over the game's memory pools, made at the first GPU use
- *    of a pool (lazy memory is mapped first: the GPU cannot fault pages in);
- *  - queues, and the replay of recorded command buffers into deko3d at
- *    nvnQueueSubmitCommands (every submit is flushed);
- *  - windows: an own RGBA8 swapchain; a presented game texture is copied to
- *    it with the 2D engine (any format, any size);
- *  - translated shaders from the per-game shader pack, loaded at the first
- *    bind of a program.
- *
- * deko3d's own large allocations (shader code, command rings, swapchain
- * images) come from a GPU arena past the runtime's heap when lazy memory is
- * on (the runtime's newlib heap is 64 MiB).
- */
+/* SPDX-License-Identifier: GPL-3.0-or-later AND MIT */
+/* Copyright (C) 2026 PKP2NX contributors */
+
+/* NVN on deko3d: all that runs on the graphics service thread, which is a
+   libnx thread and may use libnx, newlib and IPC. nvn.c has the game's side.
+
+   In the order of the file: memory (blocks over the game's pools, made and
+   mapped at their first use by the GPU, which cannot fault pages in), shaders
+   from the game's pack, textures, the state each draw needs, the replay of
+   recorded commands into deko3d, windows and presents, syncs, the service
+   calls, and the reports.
+
+   With lazy memory deko3d's big allocations come from the GPU arena, as the
+   runtime's heap is too small for them.
+
+   MIT applies to the section gpu_pool_premap, which names its source. */
 
 #include <switch.h>
 
