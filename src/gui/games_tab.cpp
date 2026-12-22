@@ -591,25 +591,34 @@ struct Removal
 
     void start(const std::string& folder) const
     {
-        if (!pcIds.empty()) {
-            startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") },
-                      [folder](const Task& t) {
-                          refreshGame(folder);
-                          if (!t.ok) {
-                              alert("Couldn't remove everything", errorText(t));
-                          }
-                      });
-        }
-        if (!cardIds.empty()) {
-            startTask("remove:" + folder, { "remove", folder, joined(cardIds, ",") },
-                      [folder, all = uninstall](const Task& t) {
-                          refreshGame(folder);
-                          if (all && t.ok) {
-                              alert("Uninstalled",
-                                    "Delete the title in System Settings > Data Management.");
-                          }
-                      });
-        }
+        removeHere(folder);
+        removeFromCard(folder);
+    }
+
+  private:
+    void removeHere(const std::string& folder) const
+    {
+        if (pcIds.empty())
+            return;
+        const auto over = [folder](const Task& t) {
+            refreshGame(folder);
+            if (t.ok)
+                return;
+            alert("Couldn't remove everything", errorText(t));
+        };
+        startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") }, over);
+    }
+
+    void removeFromCard(const std::string& folder) const
+    {
+        if (cardIds.empty())
+            return;
+        const auto over = [folder, whole = uninstall](const Task& t) {
+            refreshGame(folder);
+            if (whole && t.ok)
+                alert("Uninstalled", "Delete the title in System Settings > Data Management.");
+        };
+        startTask("remove:" + folder, { "remove", folder, joined(cardIds, ",") }, over);
     }
 };
 
