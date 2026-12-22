@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 #include "widgets.hpp"
 
 #include <cstdio>
@@ -7,158 +10,191 @@ namespace o2n::gui
 {
 namespace
 {
-std::string mb(double bytes)
+
+std::string decimalBytes(double bytes)
 {
-    char t[32];
-    if (bytes >= 1e9) {
-        std::snprintf(t, sizeof(t), "%.2f GB", bytes / 1e9);
-    } else if (bytes >= 1e6) {
-        std::snprintf(t, sizeof(t), "%.0f MB", bytes / 1e6);
-    } else {
-        // A small file (a game.ini) in KB, not as "0 MB"; one under 1 KB is 1 KB.
-        std::snprintf(t, sizeof(t), "%.0f KB", bytes > 0 && bytes < 1e3 ? 1.0 : bytes / 1e3);
+    char buf[64];
+    if (bytes >= 1e9)
+        std::snprintf(buf, sizeof(buf), "%.2f GB", bytes / 1e9);
+    else if (bytes >= 1e6)
+        std::snprintf(buf, sizeof(buf), "%.0f MB", bytes / 1e6);
+    else
+    {
+        double kb = bytes / 1e3;
+        if (bytes > 0.0 && kb < 1.0)
+            kb = 1.0;
+        std::snprintf(buf, sizeof(buf), "%.0f KB", kb);
     }
-    return t;
+    return buf;
 }
+
+bool isHomeBoundaryBefore(char c)
+{
+    return c == ' ' || c == '\n' || c == '(';
 }
+
+bool isHomeBoundaryAfter(char c)
+{
+    return c == '/' || c == '\\';
+}
+
+} // namespace
 
 std::string consoleSize(double bytes)
 {
-    char t[32];
-    const double k = 1024.0;
-    if (bytes >= k * k * k) {
-        std::snprintf(t, sizeof(t), "%.1f GB", bytes / (k * k * k));
-    } else if (bytes >= k * k) {
-        std::snprintf(t, sizeof(t), "%.1f MB", bytes / (k * k));
-    } else {
-        std::snprintf(t, sizeof(t), "%.0f KB", bytes / k);
-    }
-    return t;
+    constexpr double kb = 1024.0;
+    constexpr double mb = kb * 1024.0;
+    constexpr double gb = mb * 1024.0;
+    char buf[64];
+    if (bytes >= gb)
+        std::snprintf(buf, sizeof(buf), "%.1f GB", bytes / gb);
+    else if (bytes >= mb)
+        std::snprintf(buf, sizeof(buf), "%.1f MB", bytes / mb);
+    else
+        std::snprintf(buf, sizeof(buf), "%.0f KB", bytes / kb);
+    return buf;
 }
 
 std::string progressText(const Task& t)
 {
-    std::string s = t.text;
-    if (t.total > 0) {
-        std::string n;
-        if (t.unit == "bytes") {
-            n = mb(t.done) + " of " + mb(t.total);
-        } else {
-            char b[64];
-            std::snprintf(b, sizeof(b), "%.0f of %.0f", t.done, t.total);
-            n = b;
-            if (!t.unit.empty()) {
-                n += " " + t.unit;
-            }
+    std::string out = t.text;
+    if (t.total > 0.0)
+    {
+        std::string counts;
+        if (t.unit == "bytes")
+        {
+            counts = decimalBytes(t.done) + " of " + decimalBytes(t.total);
         }
-        s = s.empty() ? n : s + ": " + n;
+        else
+        {
+            char buf[96];
+            std::snprintf(buf, sizeof(buf), "%.0f of %.0f", t.done, t.total);
+            counts = buf;
+            if (!t.unit.empty())
+                counts += " " + t.unit;
+        }
+        out = out.empty() ? counts : (out + ": " + counts);
     }
-    if (!t.left.empty() && !s.empty()) {
-        s += ", " + t.left;
-    }
-    return s.empty() ? "Working…" : s;
+
+    if (!t.left.empty() && !out.empty())
+        out += ", " + t.left;
+
+    return out.empty() ? "Working\u2026" : out;
 }
 
 float progressFraction(const Task& t)
 {
-    return t.total > 0 ? (float)(t.done / t.total) : -1.f;
+    if (t.total > 0.0)
+        return static_cast<float>(t.done / t.total);
+    return -1.0f;
 }
 
 std::string tidy(const std::string& text)
 {
 #ifdef _WIN32
-    const char* home = std::getenv("USERPROFILE");
+    const char* rawHome = std::getenv("USERPROFILE");
 #else
-    const char* home = std::getenv("HOME");
+    const char* rawHome = std::getenv("HOME");
 #endif
-    if (!home || std::string(home).size() < 2) {
+    if (!rawHome)
         return text;
-    }
-    std::string h = home, out;
-    while (h.size() > 1 && (h.back() == '/' || h.back() == '\\')) {
-        h.pop_back();
-    }
+    std::string home(rawHome);
+    while (home.size() > 1 && (home.back() == '/' || home.back() == '\\'))
+        home.pop_back();
+    if (home.size() < 2)
+        return text;
+
+    std::string out;
+    out.reserve(text.size());
     size_t i = 0;
-    while (i < text.size()) {
-        bool start = i == 0 || text[i - 1] == ' ' || text[i - 1] == '\n' || text[i - 1] == '(';
-        if (start && text.compare(i, h.size(), h) == 0 &&
-            (i + h.size() == text.size() || text[i + h.size()] == '/' ||
-             text[i + h.size()] == '\\')) {
-            out += "~";
-            i += h.size();
-        } else {
-            out += text[i++];
+    while (i < text.size())
+    {
+        if (i + home.size() <= text.size() && text.compare(i, home.size(), home) == 0)
+        {
+            bool okBefore = (i == 0) || isHomeBoundaryBefore(text[i - 1]);
+            bool okAfter =
+                (i + home.size() == text.size()) || isHomeBoundaryAfter(text[i + home.size()]);
+            if (okBefore && okAfter)
+            {
+                out.push_back('~');
+                i += home.size();
+                continue;
+            }
         }
+        out.push_back(text[i]);
+        ++i;
     }
+    return out;
+}
+
+std::string sentence(const std::string& s)
+{
+    std::string out = s;
+    while (!out.empty() && (out.back() == ' ' || out.back() == '\n'))
+        out.pop_back();
+    if (out.empty())
+        return out;
+    if (out[0] >= 'a' && out[0] <= 'z')
+        out[0] = static_cast<char>(out[0] - ('a' - 'A'));
+    char last = out.back();
+    if (last != '.' && last != '?' && last != '!' && last != ':' && last != ')')
+        out.push_back('.');
+    return out;
+}
+
+std::string capital(const std::string& s)
+{
+    size_t i = 0;
+    while (i < s.size() && s[i] >= 'a' && s[i] <= 'z')
+        ++i;
+    if (i == 0)
+        return s;
+    if (i < s.size() && s[i] != ' ' && s[i] != ',')
+        return s;
+    std::string out = s;
+    out[0]          = static_cast<char>(out[0] - ('a' - 'A'));
     return out;
 }
 
 std::string errorText(const Task& t)
 {
-    return tidy(sentence(t.error) + (t.fix.empty() ? "" : "\n" + sentence(t.fix)));
+    std::string joined = sentence(t.error);
+    if (!t.fix.empty())
+        joined += "\n" + sentence(t.fix);
+    return tidy(joined);
 }
 
-std::string sentence(const std::string& in)
+Problem::Problem() : brls::Box(brls::Axis::COLUMN)
 {
-    std::string s = in;
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\n')) {
-        s.pop_back();
-    }
-    if (s.empty()) {
-        return s;
-    }
-    if (s[0] >= 'a' && s[0] <= 'z') {
-        s[0] = (char)(s[0] - 'a' + 'A');
-    }
-    char e = s.back();
-    if (e != '.' && e != '?' && e != '!' && e != ':' && e != ')') {
-        s += ".";
-    }
-    return s;
-}
+    setAlignItems(brls::AlignItems::STRETCH);
+    whatText = desk::body("");
+    whatText->setTextColor(desk::color::bad());
+    addView(whatText);
 
-std::string capital(const std::string& in)
-{
-    size_t n = 0;
-    while (n < in.size() && in[n] >= 'a' && in[n] <= 'z') {
-        n++;
-    }
-    if (n == 0 || (n < in.size() && in[n] != ' ' && in[n] != ',')) {
-        return in;
-    }
-    std::string s = in;
-    s[0]          = (char)(s[0] - 'a' + 'A');
-    return s;
-}
+    fixText = desk::body("");
+    fixText->setTextColor(desk::color::text());
+    fixText->setMarginTop(desk::gap::xs);
+    addView(fixText);
 
-Problem::Problem()
-    : Box(brls::Axis::COLUMN)
-{
-    using namespace o2n::desk;
-    what = body("");
-    what->setTextColor(color::bad());
-    addView(what);
-    fix = body("");
-    fix->setTextColor(color::text());
-    fix->setMarginTop(gap::xs);
-    addView(fix);
     setVisibility(brls::Visibility::GONE);
 }
 
-void Problem::set(const Task* t)
+void Problem::set(const Task* failed)
 {
-    if (!t) {
+    if (!failed)
         setText("", "");
-    } else {
-        setText(t->error, t->fix);
-    }
+    else
+        setText(failed->error, failed->fix);
 }
 
-void Problem::setText(const std::string& w, const std::string& f)
+void Problem::setText(const std::string& what, const std::string& fix)
 {
-    what->setText(tidy(sentence(w)));
-    fix->setText(tidy(sentence(f)));
-    fix->setVisibility(f.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-    setVisibility(w.empty() && f.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    std::string w = tidy(sentence(what));
+    std::string f = tidy(sentence(fix));
+    whatText->setText(w);
+    fixText->setText(f);
+    fixText->setVisibility(f.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    setVisibility((w.empty() && f.empty()) ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
 }
-}
+
+} // namespace o2n::gui

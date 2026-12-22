@@ -1,592 +1,705 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 #include "engine.hpp"
 
-#include <borealis.hpp>
+#include "proc.hpp"
 
 #include <algorithm>
 #include <atomic>
+#include <borealis.hpp>
+#include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
-#include <memory>
 #include <mutex>
 #include <regex>
-#include <sstream>
 #include <thread>
 
-#include "json.hpp"
-#include "proc.hpp"
-
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
 
-namespace fs = std::filesystem;
-
 namespace o2n::gui
 {
 namespace
 {
-Settings g_settings;
-json::Value g_hello;
-std::deque<LogLine> g_log;
-std::function<void()> g_logListener;
-std::atomic<int> g_generation{0};
-const size_t LOG_MAX = 3000;
+
+constexpr size_t kMaxLogLines = 3000;
 
 struct Job
 {
     int id = 0;
     Process proc;
-    std::thread thread;
+    std::thread worker;
     std::atomic<bool> finished{false};
-    std::atomic<bool> stopAsked{false}; // ended by Stop, not by itself
+    std::atomic<bool> stopAsked{false};
 };
-std::mutex g_jobsLock;
-std::vector<std::shared_ptr<Job>> g_jobs;
-int g_nextId = 1;
 
-fs::path u8(const std::string& s)
+Settings g_settings;
+json::Value g_hello;
+std::deque<LogLine> g_log;
+std::function<void()> g_logListener;
+
+std::mutex g_jobsMutex;
+std::vector<std::shared_ptr<Job>> g_jobs;
+int g_nextJobId = 1;
+std::atomic<int> g_generation{0};
+
+std::filesystem::path fromUtf8(const std::string& s)
 {
 #if defined(_WIN32) && defined(__cpp_char8_t)
-    return fs::path(std::u8string(s.begin(), s.end()));
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
 #else
-    return fs::u8path(s);
+    return std::filesystem::u8path(s);
 #endif
 }
 
-std::string str(const fs::path& p)
+std::string toUtf8(const std::filesystem::path& p)
 {
-#if defined(__cpp_char8_t)
-    auto s = p.u8string();
-    return std::string(s.begin(), s.end());
-#else
-    return p.u8string();
-#endif
+    auto u = p.u8string();
+    return std::string(u.begin(), u.end());
 }
 
-std::string env(const char* name)
+std::string getEnv(const char* name)
 {
 #ifdef _WIN32
-    const wchar_t* v = _wgetenv(u8(name).c_str());
-    return v ? str(fs::path(v)) : "";
+    std::wstring wname(name, name + std::strlen(name));
+    const wchar_t* val = _wgetenv(wname.c_str());
+    if (!val || !val[0])
+        return {};
+    auto u = std::filesystem::path(val).u8string();
+    return std::string(u.begin(), u.end());
 #else
-    const char* v = std::getenv(name);
-    return v ? v : "";
+    const char* val = std::getenv(name);
+    return (val && val[0]) ? std::string(val) : std::string{};
 #endif
 }
 
 std::string trim(const std::string& s)
 {
-    size_t a = s.find_first_not_of(" \t\r\n");
-    if (a == std::string::npos) {
-        return "";
-    }
-    size_t b = s.find_last_not_of(" \t\r\n");
-    return s.substr(a, b - a + 1);
+    auto ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    size_t a = 0;
+    while (a < s.size() && ws(static_cast<unsigned char>(s[a])))
+        ++a;
+    size_t b = s.size();
+    while (b > a && ws(static_cast<unsigned char>(s[b - 1])))
+        --b;
+    return s.substr(a, b - a);
 }
 
-std::string exePath()
+std::string joinArgs(const std::vector<std::string>& args)
+{
+    std::string out;
+    for (size_t i = 0; i < args.size(); ++i)
+    {
+        if (i > 0)
+            out.push_back(' ');
+        out += args[i];
+    }
+    return out;
+}
+
+bool isRegularFile(const std::filesystem::path& p)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(p, ec);
+}
+
+std::filesystem::path exePath()
 {
 #ifdef _WIN32
-    wchar_t buf[32768];
-    DWORD n = GetModuleFileNameW(nullptr, buf, 32768);
-    return n ? str(fs::path(std::wstring(buf, n))) : "";
+    std::wstring buf(32768, L'\0');
+    DWORD n = GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+    if (n == 0 || n >= buf.size())
+        return {};
+    buf.resize(n);
+    return std::filesystem::path(buf);
 #elif defined(__APPLE__)
     char buf[4096];
-    uint32_t size = sizeof(buf);
-    return _NSGetExecutablePath(buf, &size) == 0 ? std::string(buf) : "";
+    uint32_t sz = sizeof(buf);
+    if (_NSGetExecutablePath(buf, &sz) != 0)
+        return {};
+    return std::filesystem::path(buf);
 #else
     std::error_code ec;
-    return str(fs::read_symlink("/proc/self/exe", ec));
+    auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
+    return ec ? std::filesystem::path{} : p;
 #endif
 }
 
-void logFor(const Call& call, LogLevel level, const std::string& text);
-
-// Every engine line on the UI thread, in order.
-void dispatch(int gen, const Call& call, const json::Value& v)
+std::filesystem::path portableDataDir()
 {
-    std::string t = v["t"].str();
-    if (t == "log") {
-        logFor(call, v["level"].str() == "warn" ? LogLevel::Warn : LogLevel::Info,
-               v["text"].str());
-        return;
-    }
-    if (t == "hello") {
-        // Not the download helper's, and not one of a checkout used before:
-        // a command of the old checkout that answers after a switch (the
-        // app's own version put in at its first start) would show the old
-        // runtime and protocol again.
-        if (v["engine"].str() == "o2n-engine" && call.repo == g_settings.repo) {
-            g_hello = v;
-        }
-        return;
-    }
-    if (t == "error") {
-        logFor(call, LogLevel::Error, v["text"].str());
-        if (!v["fix"].str().empty()) {
-            logFor(call, LogLevel::Fix, v["fix"].str());
-        }
-    }
-    if (gen != g_generation.load()) {
-        return;
-    }
-    if (t == "progress" && call.progress) {
-        call.progress(v);
-    } else if (t == "result" && call.result) {
-        call.result(v["data"]);
-    } else if (t == "error" && call.error) {
-        call.error(v["code"].str(), v["text"].str(), v["fix"].str());
-    }
+    static const std::filesystem::path cached = []() -> std::filesystem::path {
+        std::string envDir = getEnv("O2N_DATA_DIR");
+        if (!envDir.empty())
+            return fromUtf8(envDir).lexically_normal();
+
+        std::string dir = appDir();
+        if (dir.empty())
+            return {};
+        std::filesystem::path ad = fromUtf8(dir);
+        if (isRegularFile(ad / "portable.txt"))
+            return ad / "data";
+#ifdef __APPLE__
+        std::filesystem::path bundle = ad.parent_path().parent_path();
+        if (bundle.extension() == ".app" && isRegularFile(bundle.parent_path() / "portable.txt"))
+            return bundle.parent_path() / "data";
+#endif
+        return {};
+    }();
+    return cached;
 }
 
-void post(std::function<void()> f)
+const json::Value& payloadJson()
 {
-    brls::sync(f);
-}
-
-// A line from one command: a background query's command line goes first.
-void logFor(const Call& call, LogLevel level, const std::string& text)
-{
-    if (call.header && !call.header->empty()) {
-        addLog(LogLevel::Command, *call.header);
-        call.header->clear();
-    }
-    addLog(level, text);
-}
-
-void reader(std::shared_ptr<Job> job, std::vector<std::string> argv, EnvList envs,
-            std::string cwd, Call call, int gen)
-{
-    std::string why;
-    if (!job->proc.start(argv, envs, why, cwd)) {
-        post([gen, call, why] {
-            logFor(call, LogLevel::Error, why);
-            if (gen != g_generation.load()) {
-                return;
-            }
-            if (call.error) {
-                call.error("no_python", "Python could not be started (" + why + ").",
-                           "Install Python 3.10 or newer, or set its path under Setup.");
-            }
-            if (call.done) {
-                call.done(false);
-            }
-        });
-        job->finished = true;
-        return;
-    }
-    if (job->stopAsked) {
-        // Stop came while the program was being started (no process to
-        // end yet then).
-        job->proc.stop();
-    }
-    std::string line;
-    bool first = true, ended = false, ok = false, refused = false;
-    while (job->proc.readLine(line)) {
+    static const json::Value cached = []() {
         json::Value v;
-        if (line.empty()) {
-            continue;
-        }
-        if (!json::parse(line, v) || v["t"].isNull()) {
-            // Python's own messages (a crash before the protocol started).
-            std::string text = redact(line);
-            post([call, text] { logFor(call, LogLevel::Warn, text); });
-            continue;
-        }
-        if (first) {
-            first = false;
-            std::string proto = v["protocol"].str();
-            int major = std::atoi(proto.c_str());
-            if (v["t"].str() != "hello" || major != PROTOCOL_MAJOR) {
-                refused = true;
-                job->proc.stop();
-                post([gen, call, proto] {
-                    std::string text = "This checkout's engine speaks protocol " +
-                                       (proto.empty() ? std::string("(none)") : proto) +
-                                       "; this app understands " +
-                                       std::to_string(PROTOCOL_MAJOR) + ".x.";
-                    logFor(call, LogLevel::Error, text);
-                    if (gen == g_generation.load() && call.error) {
-                        call.error("protocol", text,
-                                   "Use the app release that matches this checkout.");
-                    }
-                });
-                break;
-            }
-        }
-        if (v["t"].str() == "end") {
-            ended = true;
-            ok = v["ok"].truthy();
-        }
-        post([gen, call, v] { dispatch(gen, call, v); });
-    }
-    int code   = job->proc.wait();
-    bool asked = job->stopAsked;
-    post([gen, call, ended, ok, refused, code, asked] {
-        if (!ended && !refused && asked) {
-            // A stop asked for is no failure: the task says it stopped
-            // (its error callback marks it so).
-            logFor(call, LogLevel::Info, "Stopped.");
-            if (gen == g_generation.load() && call.error) {
-                call.error("stopped", "Stopped.", "");
-            }
-        } else if (!ended && !refused) {
-            std::string text = "The engine stopped without an answer (exit " +
-                               std::to_string(code) + ").";
-            logFor(call, LogLevel::Error, text);
-            if (gen == g_generation.load() && call.error) {
-                call.error("engine_stopped", text, "The Activity page shows what it printed.");
-            }
-        }
-        if (gen == g_generation.load() && call.done) {
-            call.done(ended && ok);
-        }
-    });
-    job->finished = true;
+        std::string dir = payloadDir();
+        if (dir.empty())
+            return v;
+        std::ifstream in(fromUtf8(dir) / "payload.json");
+        if (!in)
+            return v;
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        json::parse(text, v);
+        return v;
+    }();
+    return cached;
 }
 
-void reap()
+bool isQuietCommand(const std::vector<std::string>& args)
 {
-    std::lock_guard<std::mutex> lock(g_jobsLock);
-    for (auto it = g_jobs.begin(); it != g_jobs.end();) {
-        if ((*it)->finished) {
-            if ((*it)->thread.joinable()) {
-                (*it)->thread.join();
-            }
+    if (args.empty())
+        return false;
+    const std::string& c = args[0];
+    return c == "doctor" || c == "games" || c == "state" || c == "job-status" || c == "hello" ||
+           c == "movies-check";
+}
+
+void reapFinishedLocked()
+{
+    for (auto it = g_jobs.begin(); it != g_jobs.end();)
+    {
+        if ((*it)->finished.load())
+        {
+            if ((*it)->worker.joinable())
+                (*it)->worker.join();
             it = g_jobs.erase(it);
-        } else {
+        }
+        else
+        {
             ++it;
         }
     }
 }
+
+void flushHeader(const std::shared_ptr<std::string>& header)
+{
+    if (!header || header->empty())
+        return;
+    std::string line = *header;
+    header->clear();
+    brls::sync([line]() { addLog(LogLevel::Command, line); });
 }
+
+int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call call,
+             bool suppressErrorLog)
+{
+    int gen = g_generation.load();
+    auto job = std::make_shared<Job>();
+    int id = 0;
+
+    {
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        reapFinishedLocked();
+        id      = g_nextJobId++;
+        job->id = id;
+        g_jobs.push_back(job);
+    }
+
+    job->worker = std::thread([job, cmd = std::move(cmd), env = std::move(env), cwd = std::move(cwd),
+                               call = std::move(call), gen, suppressErrorLog]() mutable {
+        std::string startErr;
+        if (!job->proc.start(cmd, env, startErr, cwd))
+        {
+            flushHeader(call.header);
+            brls::sync([call, startErr, gen, suppressErrorLog]() {
+                if (!suppressErrorLog)
+                    addLog(LogLevel::Error, startErr);
+                if (gen == g_generation.load())
+                {
+                    if (call.error)
+                        call.error("no_python", "Python could not be started (" + startErr + ").",
+                                   "Install Python 3.10 or newer, or set its path under Setup.");
+                    if (call.done)
+                        call.done(false);
+                }
+            });
+            job->finished.store(true);
+            return;
+        }
+
+        if (job->stopAsked.load())
+            job->proc.stop();
+
+        bool sawHello = false;
+        bool refused  = false;
+        bool ended    = false;
+        bool ok       = false;
+        std::string line;
+
+        while (job->proc.readLine(line))
+        {
+            if (line.empty())
+                continue;
+            flushHeader(call.header);
+
+            json::Value v;
+            std::string perr;
+            if (!json::parse(line, v, &perr) || v["t"].isNull())
+            {
+                std::string redacted = redact(line);
+                brls::sync([redacted]() { addLog(LogLevel::Warn, redacted); });
+                continue;
+            }
+
+            std::string type = v["t"].str();
+            if (!sawHello)
+            {
+                sawHello          = true;
+                std::string proto = v["protocol"].str();
+                if (type != "hello" || std::atoi(proto.c_str()) != PROTOCOL_MAJOR)
+                {
+                    refused = true;
+                    job->proc.stop();
+                    std::string msg = "This checkout's engine speaks protocol " +
+                                      (proto.empty() ? std::string("(none)") : proto) +
+                                      "; this app understands 1.x.";
+                    brls::sync([call, msg, gen]() {
+                        addLog(LogLevel::Error, msg);
+                        if (gen == g_generation.load() && call.error)
+                            call.error("protocol", msg,
+                                       "Use the app release that matches this checkout.");
+                    });
+                    break;
+                }
+            }
+
+            if (type == "end")
+            {
+                ended = true;
+                ok    = v["ok"].truthy();
+                continue;
+            }
+
+            brls::sync([call, v, type, gen, suppressErrorLog]() {
+                if (type == "log")
+                {
+                    LogLevel lvl =
+                        (v["level"].str() == "warn") ? LogLevel::Warn : LogLevel::Info;
+                    addLog(lvl, v["text"].str());
+                }
+                else if (type == "hello")
+                {
+                    if (v["engine"].str() == "o2n-engine" && call.repo == g_settings.repo)
+                        g_hello = v;
+                }
+                else if (type == "error")
+                {
+                    std::string code = v["code"].str();
+                    std::string text = v["text"].str();
+                    std::string fix  = v["fix"].str();
+                    if (!suppressErrorLog)
+                    {
+                        addLog(LogLevel::Error, text);
+                        if (!fix.empty())
+                            addLog(LogLevel::Fix, fix);
+                    }
+                    if (gen == g_generation.load() && call.error)
+                        call.error(code, text, fix);
+                }
+                else if (type == "progress")
+                {
+                    if (gen == g_generation.load() && call.progress)
+                        call.progress(v);
+                }
+                else if (type == "result")
+                {
+                    if (gen == g_generation.load() && call.result)
+                        call.result(v["data"]);
+                }
+            });
+        }
+
+        int exitCode = job->proc.wait();
+        bool stopped = job->stopAsked.load();
+        brls::sync([call, ended, refused, ok, stopped, exitCode, gen, suppressErrorLog]() {
+            if (!ended && !refused && stopped)
+            {
+                addLog(LogLevel::Info, "Stopped.");
+                if (gen == g_generation.load() && call.error)
+                    call.error("stopped", "Stopped.", "");
+            }
+            else if (!ended && !refused)
+            {
+                std::string msg =
+                    "The engine stopped without an answer (exit " + std::to_string(exitCode) + ").";
+                if (!suppressErrorLog)
+                    addLog(LogLevel::Error, msg);
+                if (gen == g_generation.load() && call.error)
+                    call.error("engine_stopped", msg, "The Activity page shows what it printed.");
+            }
+            if (gen == g_generation.load() && call.done)
+                call.done(ended && ok);
+        });
+
+        job->finished.store(true);
+    });
+
+    return id;
+}
+
+} // namespace
 
 Settings& settings()
 {
     return g_settings;
 }
 
-static const fs::path& portableDataDir()
+std::string appDir()
 {
-    static const fs::path dir = [] {
-        std::string path = env("O2N_DATA_DIR");
-        if (!path.empty()) {
-            return fs::absolute(u8(path)).lexically_normal();
-        }
-        std::string app = appDir();
-        std::error_code ec;
-        if (!app.empty()) {
-            if (fs::is_regular_file(u8(app) / "portable.txt", ec)) {
-                return u8(app) / "data";
-            }
-#ifdef __APPLE__
-            fs::path bundleDir = u8(app).parent_path().parent_path();
-            if (bundleDir.extension() == ".app" &&
-                fs::is_regular_file(bundleDir.parent_path() / "portable.txt", ec)) {
-                return bundleDir.parent_path() / "data";
-            }
-#endif
-        }
-        return fs::path();
-    }();
-    return dir;
+    auto p = exePath();
+    return p.empty() ? std::string{} : toUtf8(p.parent_path());
 }
 
 std::string settingsFile()
 {
-    if (!portableDataDir().empty()) {
-        return str(portableDataDir() / "desktop.ini");
-    }
-    fs::path base;
+    auto port = portableDataDir();
+    if (!port.empty())
+        return toUtf8(port / "desktop.ini");
 #ifdef _WIN32
-    std::string appdata = env("APPDATA");
-    base = appdata.empty() ? u8(env("USERPROFILE")) : u8(appdata);
-    base /= "Ounce2NX";
+    std::string base = getEnv("APPDATA");
+    if (base.empty())
+        base = getEnv("USERPROFILE");
+    return toUtf8(fromUtf8(base) / "Ounce2NX" / "desktop.ini");
 #elif defined(__APPLE__)
-    base = u8(env("HOME")) / "Library" / "Application Support" / "Ounce2NX";
+    return toUtf8(fromUtf8(getEnv("HOME")) / "Library/Application Support/Ounce2NX/desktop.ini");
 #else
-    std::string xdg = env("XDG_CONFIG_HOME");
-    base = (xdg.empty() ? u8(env("HOME")) / ".config" : u8(xdg)) / "ounce2nx";
+    std::string base = getEnv("XDG_CONFIG_HOME");
+    if (base.empty())
+        base = getEnv("HOME") + "/.config";
+    return toUtf8(fromUtf8(base) / "ounce2nx/desktop.ini");
 #endif
-    return str(base / "desktop.ini");
 }
 
 std::string dataDir()
 {
-    if (!portableDataDir().empty()) {
-        return str(portableDataDir());
-    }
-    fs::path base;
+    auto port = portableDataDir();
+    if (!port.empty())
+        return toUtf8(port);
 #ifdef _WIN32
-    std::string local = env("LOCALAPPDATA");
-    base = (local.empty() ? u8(env("USERPROFILE")) : u8(local)) / "Ounce2NX";
+    std::string base = getEnv("LOCALAPPDATA");
+    if (base.empty())
+        base = getEnv("USERPROFILE");
+    return toUtf8(fromUtf8(base) / "Ounce2NX");
 #elif defined(__APPLE__)
-    base = u8(env("HOME")) / "Library" / "Application Support" / "Ounce2NX";
+    return toUtf8(fromUtf8(getEnv("HOME")) / "Library/Application Support/Ounce2NX");
 #else
-    std::string xdg = env("XDG_DATA_HOME");
-    base = (xdg.empty() ? u8(env("HOME")) / ".local" / "share" : u8(xdg)) / "ounce2nx";
+    std::string base = getEnv("XDG_DATA_HOME");
+    if (base.empty())
+        base = getEnv("HOME") + "/.local/share";
+    return toUtf8(fromUtf8(base) / "ounce2nx");
 #endif
-    return str(base);
-}
-
-std::string newestCheckoutWithGames(const std::string& exclude)
-{
-    std::error_code ec;
-    fs::path skip = u8(exclude).lexically_normal();
-    fs::path best;
-    fs::file_time_type when{};
-    for (fs::directory_iterator it(u8(dataDir()) / "checkouts", ec), end; !ec && it != end;
-         it.increment(ec)) {
-        if (!it->is_directory(ec) || it->path().lexically_normal() == skip) {
-            continue;
-        }
-        std::error_code qec;
-        if (!skip.empty() && fs::equivalent(it->path(), skip, qec) && !qec) {
-            continue;
-        }
-        std::error_code gec;
-        for (fs::directory_iterator g(it->path() / "games", gec), gend; !gec && g != gend;
-             g.increment(gec)) {
-            std::error_code fec;
-            fs::path local = g->path() / "local.ini";
-            if (!fs::is_regular_file(local, fec)) {
-                continue;
-            }
-            auto t = fs::last_write_time(local, fec);
-            if (!fec && (best.empty() || t > when)) {
-                best = it->path();
-                when = t;
-            }
-        }
-    }
-    return best.empty() ? "" : str(best);
-}
-
-std::string checkoutSource(const std::string& repo, std::string* commit)
-{
-    std::ifstream f(u8(repo + "/.o2n-source.json"));
-    if (!f) {
-        return "";
-    }
-    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    json::Value v;
-    if (!json::parse(text, v) || v["commit"].str().empty()) {
-        // Unreadable: treat it as downloaded and unknown, never as trusted.
-        if (commit) {
-            *commit = "?";
-        }
-        return "an unknown source";
-    }
-    if (commit) {
-        *commit = v["commit"].str();
-    }
-    return v["owner"].str("?") + "/" + v["repo"].str("?") + " at " + v["commit"].str().substr(0, 12);
-}
-
-std::string checkoutOrigin(const std::string& repo)
-{
-    std::ifstream f(u8(repo + "/.o2n-source.json"));
-    if (!f) {
-        return "";
-    }
-    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-    json::Value v;
-    return json::parse(text, v) ? v["origin"].str() : "";
-}
-
-bool checkoutTrusted(const std::string& repo)
-{
-    std::string commit;
-    if (checkoutSource(repo, &commit).empty()) {
-        return true;
-    }
-    std::string key = repo + "|" + commit;
-    for (const auto& t : g_settings.trusted) {
-        if (t == key) {
-            return true;
-        }
-    }
-    return false;
-}
-
-void trustCheckout(const std::string& repo)
-{
-    std::string commit;
-    if (checkoutSource(repo, &commit).empty() || checkoutTrusted(repo)) {
-        return;
-    }
-    // One entry per checkout folder: its newest confirmed commit.
-    auto& t = g_settings.trusted;
-    std::string prefix = repo + "|";
-    t.erase(std::remove_if(t.begin(), t.end(),
-                           [&](const std::string& e) { return e.rfind(prefix, 0) == 0; }),
-            t.end());
-    t.push_back(repo + "|" + commit);
-    saveSettings();
 }
 
 void loadSettings()
 {
-    std::ifstream f(u8(settingsFile()));
+    g_settings = Settings{};
+    std::ifstream in(fromUtf8(settingsFile()));
+    if (!in)
+        return;
+
     std::string line;
-    while (std::getline(f, line)) {
-        size_t eq = line.find('=');
-        if (line.empty() || line[0] == '#' || eq == std::string::npos) {
+    while (std::getline(in, line))
+    {
+        std::string t = trim(line);
+        if (t.empty() || t[0] == '#')
             continue;
-        }
-        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
-        if (k == "repo") {
+        size_t eq = t.find('=');
+        if (eq == std::string::npos)
+            continue;
+        std::string k = trim(t.substr(0, eq));
+        std::string v = trim(t.substr(eq + 1));
+
+        if (k == "repo")
             g_settings.repo = v;
-        } else if (k == "python") {
+        else if (k == "python")
             g_settings.python = v;
-        } else if (k == "via") {
+        else if (k == "via")
             g_settings.via = v;
-        } else if (k == "host") {
+        else if (k == "host")
             g_settings.host = v;
-        } else if (k == "port") {
+        else if (k == "port")
             g_settings.port = v;
-        } else if (k == "user") {
+        else if (k == "user")
             g_settings.user = v;
-        } else if (k == "pass") {
+        else if (k == "pass")
             g_settings.pass = v;
-        } else if (k == "keys") {
+        else if (k == "keys")
             g_settings.keys = v;
-        } else if (k == "work") {
+        else if (k == "work")
             g_settings.work = v;
-        } else if (k == "output") {
+        else if (k == "output")
             g_settings.output = v;
-        } else if (k == "threads") {
+        else if (k == "threads")
             g_settings.threads = v;
-        } else if (k == "memory") {
+        else if (k == "memory")
             g_settings.memory = v;
-        } else if (k == "best_of_two") {
+        else if (k == "best_of_two")
             g_settings.bestOfTwo = v;
-        } else if (k == "fix_pack") {
+        else if (k == "fix_pack")
             g_settings.fixPack = v;
-        } else if (k == "experimental") {
+        else if (k == "experimental")
             g_settings.experimental = v;
-        } else if (k == "test_builds") {
+        else if (k == "test_builds")
             g_settings.testBuilds = v;
-        } else if (k == "auto_update") {
+        else if (k == "auto_update")
             g_settings.autoUpdate = v;
-        } else if (k == "trusted" && !v.empty()) {
+        else if (k == "trusted" && !v.empty())
             g_settings.trusted.push_back(v);
-        }
     }
 }
 
 bool saveSettings(std::string* error)
 {
-    fs::path p = u8(settingsFile());
+    std::filesystem::path finalPath = fromUtf8(settingsFile());
     std::error_code ec;
-    fs::create_directories(p.parent_path(), ec);
-    fs::path tmp = p;
-    tmp += ".tmp";
+    std::filesystem::create_directories(finalPath.parent_path(), ec);
+    std::filesystem::path tmpPath = finalPath;
+    tmpPath += ".tmp";
+
     {
-        std::ofstream f(tmp, std::ios::trunc);
-        if (!f) {
-            if (error) {
-                *error = "cannot write " + str(tmp);
-            }
+        std::ofstream out(tmpPath, std::ios::trunc);
+        if (!out)
+        {
+            if (error)
+                *error = "cannot write " + toUtf8(tmpPath);
             return false;
         }
-        f << "# Ounce2NX desktop app settings. The keyset's path only, never keys.\n";
-        f << "repo = " << g_settings.repo << "\n";
-        f << "python = " << g_settings.python << "\n";
-        f << "via = " << g_settings.via << "\n";
-        f << "host = " << g_settings.host << "\n";
-        f << "port = " << g_settings.port << "\n";
-        f << "user = " << g_settings.user << "\n";
-        f << "pass = " << g_settings.pass << "\n";
-        f << "keys = " << g_settings.keys << "\n";
-        f << "work = " << g_settings.work << "\n";
-        f << "output = " << g_settings.output << "\n";
-        f << "threads = " << g_settings.threads << "\n";
-        f << "memory = " << g_settings.memory << "\n";
-        f << "best_of_two = " << g_settings.bestOfTwo << "\n";
-        f << "fix_pack = " << g_settings.fixPack << "\n";
-        f << "experimental = " << g_settings.experimental << "\n";
-        f << "test_builds = " << g_settings.testBuilds << "\n";
-        f << "auto_update = " << g_settings.autoUpdate << "\n";
-        for (const auto& t : g_settings.trusted) {
-            f << "trusted = " << t << "\n";
-        }
-        f.close();
-        if (f.fail()) {
-            // A full disk: keep the settings file as it was.
-            fs::remove(tmp, ec);
-            if (error) {
-                *error = "cannot write " + str(tmp);
-            }
+        out << "# Ounce2NX desktop app settings. The keyset's path only, never keys.\n";
+        out << "repo = " << g_settings.repo << "\n";
+        out << "python = " << g_settings.python << "\n";
+        out << "via = " << g_settings.via << "\n";
+        out << "host = " << g_settings.host << "\n";
+        out << "port = " << g_settings.port << "\n";
+        out << "user = " << g_settings.user << "\n";
+        out << "pass = " << g_settings.pass << "\n";
+        out << "keys = " << g_settings.keys << "\n";
+        out << "work = " << g_settings.work << "\n";
+        out << "output = " << g_settings.output << "\n";
+        out << "threads = " << g_settings.threads << "\n";
+        out << "memory = " << g_settings.memory << "\n";
+        out << "best_of_two = " << g_settings.bestOfTwo << "\n";
+        out << "fix_pack = " << g_settings.fixPack << "\n";
+        out << "experimental = " << g_settings.experimental << "\n";
+        out << "test_builds = " << g_settings.testBuilds << "\n";
+        out << "auto_update = " << g_settings.autoUpdate << "\n";
+        for (const auto& entry : g_settings.trusted)
+            out << "trusted = " << entry << "\n";
+        out.close();
+        if (out.fail())
+        {
+            std::filesystem::remove(tmpPath, ec);
+            if (error)
+                *error = "cannot write " + toUtf8(tmpPath);
             return false;
         }
     }
-    fs::rename(tmp, p, ec);
-    if (ec) {
-        if (error) {
-            *error = "cannot write " + str(p) + ": " + ec.message();
-        }
+
+    std::filesystem::rename(tmpPath, finalPath, ec);
+    if (ec)
+    {
+        if (error)
+            *error = "cannot write " + toUtf8(finalPath) + ": " + ec.message();
         return false;
     }
     return true;
 }
 
+std::string newestCheckoutWithGames(const std::string& exclude)
+{
+    std::filesystem::path checkouts = fromUtf8(dataDir()) / "checkouts";
+    std::error_code ec;
+    if (!std::filesystem::is_directory(checkouts, ec))
+        return {};
+
+    std::filesystem::path exclPath = exclude.empty() ? std::filesystem::path{} : fromUtf8(exclude);
+    std::filesystem::path exclNorm = exclPath.lexically_normal();
+
+    bool found = false;
+    std::filesystem::file_time_type newest{};
+    std::string best;
+
+    for (const auto& co : std::filesystem::directory_iterator(checkouts, ec))
+    {
+        if (ec)
+            break;
+        std::error_code dec;
+        if (!co.is_directory(dec))
+            continue;
+        if (!exclude.empty())
+        {
+            if (co.path().lexically_normal() == exclNorm)
+                continue;
+            std::error_code eec;
+            if (std::filesystem::equivalent(co.path(), exclPath, eec) && !eec)
+                continue;
+        }
+        std::filesystem::path gamesDir = co.path() / "games";
+        if (!std::filesystem::is_directory(gamesDir, dec))
+            continue;
+        for (const auto& gm : std::filesystem::directory_iterator(gamesDir, dec))
+        {
+            if (dec)
+                break;
+            std::filesystem::path ini = gm.path() / "local.ini";
+            if (!isRegularFile(ini))
+                continue;
+            std::error_code tec;
+            auto wt = std::filesystem::last_write_time(ini, tec);
+            if (tec)
+                continue;
+            if (!found || wt > newest)
+            {
+                found  = true;
+                newest = wt;
+                best   = toUtf8(co.path());
+            }
+        }
+    }
+    return best;
+}
+
+std::string checkoutSource(const std::string& repo, std::string* commit)
+{
+    if (repo.empty())
+        return {};
+    std::ifstream in(fromUtf8(repo) / ".o2n-source.json");
+    if (!in)
+        return {};
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    json::Value v;
+    if (!json::parse(text, v) || v["commit"].str().empty())
+    {
+        if (commit)
+            *commit = "?";
+        return "an unknown source";
+    }
+    std::string full = v["commit"].str();
+    if (commit)
+        *commit = full;
+    std::string owner = v["owner"].str();
+    std::string name  = v["repo"].str();
+    return (owner.empty() ? "?" : owner) + "/" + (name.empty() ? "?" : name) + " at " +
+           full.substr(0, 12);
+}
+
+std::string checkoutOrigin(const std::string& repo)
+{
+    if (repo.empty())
+        return {};
+    std::ifstream in(fromUtf8(repo) / ".o2n-source.json");
+    if (!in)
+        return {};
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    json::Value v;
+    if (!json::parse(text, v))
+        return {};
+    return v["origin"].str();
+}
+
+bool checkoutTrusted(const std::string& repo)
+{
+    std::string commit;
+    if (checkoutSource(repo, &commit).empty())
+        return true;
+    std::string token = repo + "|" + commit;
+    return std::find(g_settings.trusted.begin(), g_settings.trusted.end(), token) !=
+           g_settings.trusted.end();
+}
+
+void trustCheckout(const std::string& repo)
+{
+    std::string commit;
+    if (checkoutSource(repo, &commit).empty())
+        return;
+    std::string token = repo + "|" + commit;
+    if (std::find(g_settings.trusted.begin(), g_settings.trusted.end(), token) !=
+        g_settings.trusted.end())
+    {
+        return;
+    }
+    std::string prefix = repo + "|";
+    g_settings.trusted.erase(
+        std::remove_if(g_settings.trusted.begin(), g_settings.trusted.end(),
+                       [&prefix](const std::string& s) {
+                           return s.compare(0, prefix.size(), prefix) == 0;
+                       }),
+        g_settings.trusted.end());
+    g_settings.trusted.push_back(token);
+    saveSettings();
+}
+
 std::string enginePath(const std::string& repo)
 {
-    if (repo.empty()) {
-        return "";
-    }
-    fs::path p = u8(repo) / "tools" / "engine" / "o2n_engine.py";
-    std::error_code ec;
-    return fs::is_regular_file(p, ec) ? str(p) : "";
+    if (repo.empty())
+        return {};
+    auto p = fromUtf8(repo) / "tools/engine/o2n_engine.py";
+    return isRegularFile(p) ? toUtf8(p) : std::string{};
 }
 
 std::string findRepo()
 {
-    // An app that carries its own version (an AppImage, mounted read-only
-    // somewhere new at each start) installs that one instead.
-    if (!payloadDir().empty()) {
-        return "";
-    }
-    std::vector<fs::path> starts;
-    std::string exe = exePath();
-    if (!exe.empty()) {
-        starts.push_back(u8(exe).parent_path());
+    if (!payloadDir().empty())
+        return {};
+
+    auto searchUp = [](std::filesystem::path p) -> std::string {
+        for (int i = 0; i <= 5 && !p.empty(); ++i)
+        {
+            std::string s = toUtf8(p);
+            if (!enginePath(s).empty())
+                return s;
+            auto parent = p.parent_path();
+            if (parent == p)
+                break;
+            p = parent;
+        }
+        return {};
+    };
+
+    std::string ad = appDir();
+    if (!ad.empty())
+    {
+        std::string found = searchUp(fromUtf8(ad));
+        if (!found.empty())
+            return found;
     }
     std::error_code ec;
-    starts.push_back(fs::current_path(ec));
-    for (fs::path p : starts) {
-        for (int i = 0; i < 5 && !p.empty(); i++) {
-            if (!enginePath(str(p)).empty()) {
-                return str(p);
-            }
-            fs::path up = p.parent_path();
-            if (up == p) {
-                break;
-            }
-            p = up;
-        }
-    }
-    return "";
-}
-
-std::string appDir()
-{
-    std::string exe = exePath();
-    return exe.empty() ? "" : str(u8(exe).parent_path());
+    auto cwd = std::filesystem::current_path(ec);
+    if (!ec)
+        return searchUp(cwd);
+    return {};
 }
 
 std::vector<std::string> pythonCommand()
 {
-    if (!g_settings.python.empty()) {
+    if (!g_settings.python.empty())
         return {g_settings.python};
-    }
 #ifdef _WIN32
     return {"py", "-3"};
 #else
@@ -594,188 +707,71 @@ std::vector<std::string> pythonCommand()
 #endif
 }
 
-// Commands run in `cwd`, never in the app's own folder: an AppImage's goes
-// away when the app closes, and a shader pack build goes on after it.
-static int launch(const std::vector<std::string>& argv, const EnvList& envs,
-                  const std::string& cwd, Call call, int gen)
-{
-    auto job = std::make_shared<Job>();
-    std::lock_guard<std::mutex> lock(g_jobsLock);
-    job->id = g_nextId++;
-    g_jobs.push_back(job);
-    job->thread = std::thread(reader, job, argv, envs, cwd, call, gen);
-    return job->id;
-}
-
-int run(const std::vector<std::string>& args, Call call)
-{
-    reap();
-    std::string engine = enginePath(g_settings.repo);
-    call.repo = g_settings.repo;
-    int gen = g_generation.load();
-    std::string shown;
-    for (const auto& a : args) {
-        shown += (shown.empty() ? "" : " ") + a;
-    }
-    // The questions the pages ask on their own show only when they say
-    // something; what the user started shows at once.
-    static const char* quiet[] = { "doctor", "games", "state", "job-status", "hello",
-                                   "movies-check" };
-    bool isQuiet = false;
-    for (const char* q : quiet) {
-        isQuiet = isQuiet || (!args.empty() && args[0] == q);
-    }
-    if (isQuiet) {
-        call.header = std::make_shared<std::string>(shown);
-    } else {
-        addLog(LogLevel::Command, shown);
-    }
-    if (engine.empty() || !checkoutTrusted(g_settings.repo)) {
-        // Wrapped so the reason is logged too, under the command; the
-        // pages' own questions before any checkout is chosen stay quiet.
-        auto err = call.error;
-        bool silent = isQuiet && g_settings.repo.empty();
-        call.error = [call, err, silent](const std::string& code, const std::string& text,
-                                         const std::string& fix) {
-            if (!silent) {
-                logFor(call, LogLevel::Error, text);
-            }
-            if (err) {
-                err(code, text, fix);
-            }
-        };
-        if (call.error) {
-            if (engine.empty() && g_settings.repo.empty()) {
-                call.error("no_repo", "No Ounce2NX checkout is chosen.",
-                           "Choose its folder under Setup.");
-            } else if (engine.empty()) {
-                call.error("repo_gone",
-                           g_settings.repo + " is no longer an Ounce2NX checkout (it has no "
-                                             "tools/engine/o2n_engine.py).",
-                           "Choose its folder again under Setup, or another one.");
-            } else {
-                call.error("untrusted",
-                           "This checkout was downloaded from " +
-                               checkoutSource(g_settings.repo) + " and is not confirmed yet.",
-                           "Confirm it under Setup before its code runs.");
-            }
-        }
-        if (call.done) {
-            call.done(false);
-        }
-        return 0;
-    }
-    std::vector<std::string> argv = pythonCommand();
-    argv.push_back("-I"); // isolated: ignores PYTHON* variables, so UTF-8 by -X
-    argv.push_back("-X");
-    argv.push_back("utf8");
-    argv.push_back(engine);
-    if (!g_settings.via.empty()) {
-        argv.push_back("--via");
-        argv.push_back(g_settings.via);
-    }
-    argv.insert(argv.end(), args.begin(), args.end());
-    EnvList envs;
-    if (!g_settings.keys.empty()) {
-        envs.emplace_back("O2N_KEYS", g_settings.keys);
-    }
-    if (!g_settings.work.empty()) {
-        envs.emplace_back("O2N_WORK", g_settings.work);
-    } else if (!portableDataDir().empty() && env("O2N_WORK").empty()) {
-        envs.emplace_back("O2N_WORK", str(portableDataDir() / "work"));
-    }
-    if (!g_settings.output.empty()) {
-        envs.emplace_back("O2N_OUTPUT", g_settings.output);
-    } else if (!portableDataDir().empty() && env("O2N_OUTPUT").empty()) {
-        envs.emplace_back("O2N_OUTPUT", str(portableDataDir() / "output"));
-    }
-    if (!g_settings.threads.empty()) {
-        envs.emplace_back("O2N_SHADER_JOBS", g_settings.threads);
-    }
-    if (!g_settings.memory.empty()) {
-        envs.emplace_back("O2N_SHADER_MEM_GIB", g_settings.memory);
-    }
-    if (g_settings.bestOfTwo == "on") {
-        envs.emplace_back("O2N_SHADER_BEST_OF_TWO", "1");
-    }
-    if (g_settings.fixPack == "on") {
-        envs.emplace_back("O2N_SHADER_FIX_PACK", "1");
-    }
-    for (const auto& kv : {std::make_pair("O2N_FTP_HOST", &g_settings.host),
-                           std::make_pair("O2N_FTP_PORT", &g_settings.port),
-                           std::make_pair("O2N_FTP_USER", &g_settings.user),
-                           std::make_pair("O2N_FTP_PASS", &g_settings.pass)}) {
-        if (!kv.second->empty()) {
-            envs.emplace_back(kv.first, *kv.second);
-        }
-    }
-    return launch(argv, envs, g_settings.repo, call, gen);
-}
-
 std::string payloadDir()
 {
-    std::string dir = appDir();
-    if (dir.empty()) {
-        return "";
-    }
-    std::error_code ec;
-    fs::path p = u8(dir).parent_path() / "share" / "ounce2nx" / "payload";
-    if (fs::is_regular_file(p / "payload.json", ec)) {
-        return str(p);
-    }
+    std::string ad = appDir();
+    if (ad.empty())
+        return {};
+    std::filesystem::path parent = fromUtf8(ad).parent_path();
+    std::filesystem::path p1     = parent / "share/ounce2nx/payload";
+    if (isRegularFile(p1 / "payload.json"))
+        return toUtf8(p1);
 #ifdef __APPLE__
-    fs::path r = u8(dir).parent_path() / "Resources" / "share" / "ounce2nx" / "payload";
-    if (fs::is_regular_file(r / "payload.json", ec)) {
-        return str(r);
-    }
+    std::filesystem::path p2 = parent / "Resources/share/ounce2nx/payload";
+    if (isRegularFile(p2 / "payload.json"))
+        return toUtf8(p2);
 #endif
-    return "";
-}
-
-static const json::Value& payloadJson()
-{
-    static json::Value v;
-    static bool read = false;
-    if (!read) {
-        read = true;
-        std::string dir = payloadDir();
-        std::ifstream f(u8(dir + "/payload.json"));
-        if (!dir.empty() && f) {
-            std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-            if (!json::parse(text, v)) {
-                v = json::Value();
-            }
-        }
-    }
-    return v;
+    return {};
 }
 
 std::string payloadRepo()
 {
-    std::string owner = payloadJson()["owner"].str(), repo = payloadJson()["repo"].str();
-    return owner.empty() || repo.empty() ? "" : owner + "/" + repo;
+    const auto& j     = payloadJson();
+    std::string owner = j["owner"].str();
+    std::string repo  = j["repo"].str();
+    if (owner.empty() || repo.empty())
+        return {};
+    return owner + "/" + repo;
 }
 
 std::string payloadCommit()
 {
     std::string c = payloadJson()["commit"].str();
-    return c.size() == 40 ? c : "";
+    return c.size() == 40 ? c : std::string{};
 }
 
 std::string payloadCheckout()
 {
-    std::string c = payloadCommit();
+    std::string c    = payloadCommit();
     std::string repo = payloadJson()["repo"].str();
-    if (c.empty() || repo.empty()) {
-        return "";
-    }
-    return str(u8(dataDir()) / "checkouts" / u8(repo + "-" + c.substr(0, 12)));
+    if (c.empty() || repo.empty())
+        return {};
+    return toUtf8(fromUtf8(dataDir()) / "checkouts" / (repo + "-" + c.substr(0, 12)));
 }
 
 bool checkoutHasRuntime(const std::string& repo)
 {
-    std::error_code ec;
-    return !repo.empty() && fs::is_regular_file(u8(repo) / "build" / "pkp2nx-game.nso", ec);
+    return !repo.empty() && isRegularFile(fromUtf8(repo) / "build/pkp2nx-game.nso");
+}
+
+bool bundledToolsReady()
+{
+    std::string pc = payloadCheckout();
+    if (!checkoutHasRuntime(pc))
+        return false;
+    if (!isRegularFile(fromUtf8(pc) / "build/PKP2NX.nro"))
+        return false;
+    if (!isRegularFile(fromUtf8(pc) / "build/PKP2NX-Rescue.nro"))
+        return false;
+    std::string pyDir = payloadJson()["python"].str();
+    if (pyDir.empty())
+        return false;
+#ifdef _WIN32
+    const char* pyExe = "python.exe";
+#else
+    const char* pyExe = "bin/python3";
+#endif
+    return isRegularFile(fromUtf8(dataDir()) / "python" / pyDir / pyExe);
 }
 
 std::string ffmpegProgram()
@@ -785,123 +781,197 @@ std::string ffmpegProgram()
 #else
     const char* exe = "ffmpeg";
 #endif
-    // The engine's own rule (bundled_ffmpeg): the checkout's bundled one
-    // (the Windows tools), else the one on PATH.
-    if (!g_settings.repo.empty()) {
-        std::error_code ec;
-        fs::path bundled = u8(g_settings.repo) / "external" / "bin" / "ffmpeg" / exe;
-        if (fs::is_regular_file(bundled, ec)) {
-            return str(bundled);
-        }
+    if (!g_settings.repo.empty())
+    {
+        auto p = fromUtf8(g_settings.repo) / "external/bin/ffmpeg" / exe;
+        if (isRegularFile(p))
+            return toUtf8(p);
     }
     return exe;
 }
 
-bool bundledToolsReady()
-{
-    std::string repo = payloadCheckout();
-    std::string python = payloadJson()["python"].str();
-    std::error_code ec;
-#ifdef _WIN32
-    const char* exe = "python.exe";
-#else
-    const char* exe = "bin/python3";
-#endif
-    return checkoutHasRuntime(repo) &&
-           fs::is_regular_file(u8(repo) / "build" / "PKP2NX.nro", ec) &&
-           fs::is_regular_file(u8(repo) / "build" / "PKP2NX-Rescue.nro", ec) &&
-           !python.empty() && fs::is_regular_file(u8(dataDir()) / "python" / u8(python) / exe, ec);
-}
-
 std::string fetcherPath()
 {
-    std::string dir = appDir();
-    if (dir.empty()) {
-        return "";
-    }
-    std::error_code ec;
-    fs::path p = u8(dir) / "engine" / "o2n_fetch.py";
-    if (fs::is_regular_file(p, ec)) {
-        return str(p);
-    }
+    std::string ad = appDir();
+    if (ad.empty())
+        return {};
+    std::filesystem::path p1 = fromUtf8(ad) / "engine/o2n_fetch.py";
+    if (isRegularFile(p1))
+        return toUtf8(p1);
 #ifdef __APPLE__
-    fs::path r = u8(dir).parent_path() / "Resources" / "engine" / "o2n_fetch.py";
-    if (fs::is_regular_file(r, ec)) {
-        return str(r);
-    }
+    std::filesystem::path p2 = fromUtf8(ad).parent_path() / "Resources/engine/o2n_fetch.py";
+    if (isRegularFile(p2))
+        return toUtf8(p2);
 #endif
-    return "";
+    return {};
+}
+
+int run(const std::vector<std::string>& args, Call call)
+{
+    bool quiet       = isQuietCommand(args);
+    bool suppressErr = quiet && g_settings.repo.empty();
+
+    std::string eng = enginePath(g_settings.repo);
+    if (eng.empty())
+    {
+        std::string code = g_settings.repo.empty() ? "no_repo" : "repo_gone";
+        std::string text =
+            g_settings.repo.empty()
+                ? "No Ounce2NX checkout is chosen."
+                : g_settings.repo +
+                      " is no longer an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).";
+        std::string fix = g_settings.repo.empty()
+                              ? "Choose its folder under Setup."
+                              : "Choose its folder again under Setup, or another one.";
+        if (!suppressErr)
+            addLog(LogLevel::Error, text);
+        if (call.error)
+            call.error(code, text, fix);
+        if (call.done)
+            call.done(false);
+        return 0;
+    }
+
+    if (!checkoutTrusted(g_settings.repo))
+    {
+        std::string text = "This checkout was downloaded from " + checkoutSource(g_settings.repo) +
+                           " and is not confirmed yet.";
+        if (!suppressErr)
+            addLog(LogLevel::Error, text);
+        if (call.error)
+            call.error("untrusted", text, "Confirm it under Setup before its code runs.");
+        if (call.done)
+            call.done(false);
+        return 0;
+    }
+
+    std::vector<std::string> cmd = pythonCommand();
+    cmd.emplace_back("-I");
+    cmd.emplace_back("-X");
+    cmd.emplace_back("utf8");
+    cmd.push_back(eng);
+    if (!g_settings.via.empty())
+    {
+        cmd.emplace_back("--via");
+        cmd.push_back(g_settings.via);
+    }
+    cmd.insert(cmd.end(), args.begin(), args.end());
+
+    std::string summary = joinArgs(args);
+    if (quiet)
+        call.header = std::make_shared<std::string>(summary);
+    else
+        addLog(LogLevel::Command, summary);
+
+    EnvList env;
+    auto pushIf = [&](const char* k, const std::string& v) {
+        if (!v.empty())
+            env.emplace_back(k, v);
+    };
+    pushIf("O2N_KEYS", g_settings.keys);
+    auto portDir = portableDataDir();
+    if (!g_settings.work.empty())
+        env.emplace_back("O2N_WORK", g_settings.work);
+    else if (!portDir.empty() && getEnv("O2N_WORK").empty())
+        env.emplace_back("O2N_WORK", toUtf8(portDir / "work"));
+
+    if (!g_settings.output.empty())
+        env.emplace_back("O2N_OUTPUT", g_settings.output);
+    else if (!portDir.empty() && getEnv("O2N_OUTPUT").empty())
+        env.emplace_back("O2N_OUTPUT", toUtf8(portDir / "output"));
+
+    pushIf("O2N_SHADER_JOBS", g_settings.threads);
+    pushIf("O2N_SHADER_MEM_GIB", g_settings.memory);
+    if (g_settings.bestOfTwo == "on")
+        env.emplace_back("O2N_SHADER_BEST_OF_TWO", "1");
+    if (g_settings.fixPack == "on")
+        env.emplace_back("O2N_SHADER_FIX_PACK", "1");
+    pushIf("O2N_FTP_HOST", g_settings.host);
+    pushIf("O2N_FTP_PORT", g_settings.port);
+    pushIf("O2N_FTP_USER", g_settings.user);
+    pushIf("O2N_FTP_PASS", g_settings.pass);
+
+    call.repo = g_settings.repo;
+    return spawnJob(std::move(cmd), std::move(env), g_settings.repo, std::move(call), suppressErr);
 }
 
 int runFetch(const std::vector<std::string>& args, Call call)
 {
-    reap();
-    int gen = g_generation.load();
-    std::string shown = "download:";
-    for (const auto& a : args) {
-        shown += " " + a;
-    }
-    addLog(LogLevel::Command, shown);
-    std::string script = fetcherPath();
-    if (script.empty()) {
-        if (call.error) {
-            call.error("no_fetcher", "The download helper is missing (engine/o2n_fetch.py next "
-                                     "to the app).",
-                       "Install the app again.");
-        }
-        if (call.done) {
+    addLog(LogLevel::Command, "download: " + joinArgs(args));
+
+    std::string fetcher = fetcherPath();
+    if (fetcher.empty())
+    {
+        std::string text = "The download helper is missing (engine/o2n_fetch.py next to the app).";
+        addLog(LogLevel::Error, text);
+        if (call.error)
+            call.error("no_fetcher", text, "Install the app again.");
+        if (call.done)
             call.done(false);
-        }
         return 0;
     }
-    std::vector<std::string> argv = pythonCommand();
-    // The app's own version installs with the app's own Python: there may be
-    // no other yet.
-    if (!args.empty() && args[0] == "bundled" && !payloadDir().empty()) {
+
+    std::vector<std::string> cmd;
+    if (!args.empty() && args[0] == "bundled" && !payloadDir().empty())
+    {
 #ifdef _WIN32
-        argv = {payloadDir() + "/python/python.exe"};
+        cmd.push_back(toUtf8(fromUtf8(payloadDir()) / "python/python.exe"));
 #else
-        argv = {payloadDir() + "/python/bin/python3"};
+        cmd.push_back(toUtf8(fromUtf8(payloadDir()) / "python/bin/python3"));
 #endif
     }
-    argv.push_back("-I"); // isolated: ignores PYTHON* variables, so UTF-8 by -X
-    argv.push_back("-X");
-    argv.push_back("utf8");
-    argv.push_back(script);
-    argv.insert(argv.end(), args.begin(), args.end());
-    EnvList envs;
+    else
+    {
+        cmd = pythonCommand();
+    }
+    cmd.emplace_back("-I");
+    cmd.emplace_back("-X");
+    cmd.emplace_back("utf8");
+    cmd.push_back(fetcher);
+    cmd.insert(cmd.end(), args.begin(), args.end());
+
     std::error_code ec;
-    fs::create_directories(u8(dataDir()), ec);
-    return launch(argv, envs, ec ? "" : dataDir(), call, gen);
+    std::string dd = dataDir();
+    std::filesystem::create_directories(fromUtf8(dd), ec);
+    std::string cwd = ec ? std::string{} : dd;
+
+    return spawnJob(std::move(cmd), {}, std::move(cwd), std::move(call), false);
 }
 
 void stop(int id)
 {
-    std::lock_guard<std::mutex> lock(g_jobsLock);
-    for (auto& j : g_jobs) {
-        if (j->id == id && !j->finished) {
-            j->stopAsked = true;
+    std::lock_guard<std::mutex> lock(g_jobsMutex);
+    for (auto& j : g_jobs)
+    {
+        if (j->id == id && !j->finished.load())
+        {
+            j->stopAsked.store(true);
             j->proc.stop();
+            break;
         }
     }
 }
 
 int running()
 {
-    std::lock_guard<std::mutex> lock(g_jobsLock);
-    int n = 0;
-    for (auto& j : g_jobs) {
-        n += j->finished ? 0 : 1;
+    std::lock_guard<std::mutex> lock(g_jobsMutex);
+    int count = 0;
+    for (auto& j : g_jobs)
+    {
+        if (!j->finished.load())
+            ++count;
     }
-    return n;
+    return count;
 }
 
 void stopAll()
 {
-    std::lock_guard<std::mutex> lock(g_jobsLock);
-    for (auto& j : g_jobs) {
-        if (!j->finished) {
-            j->stopAsked = true;
+    std::lock_guard<std::mutex> lock(g_jobsMutex);
+    for (auto& j : g_jobs)
+    {
+        if (!j->finished.load())
+        {
+            j->stopAsked.store(true);
             j->proc.stop();
         }
     }
@@ -909,25 +979,24 @@ void stopAll()
 
 void forgetViews()
 {
-    g_generation++;
+    g_generation.fetch_add(1);
 }
 
 void shutdown()
 {
     forgetViews();
     stopAll();
-    std::lock_guard<std::mutex> lock(g_jobsLock);
-    for (auto& j : g_jobs) {
-        if (j->thread.joinable()) {
-            j->thread.join();
-        }
+    std::vector<std::shared_ptr<Job>> copy;
+    {
+        std::lock_guard<std::mutex> lock(g_jobsMutex);
+        copy = std::move(g_jobs);
+        g_jobs.clear();
     }
-    g_jobs.clear();
-}
-
-void forgetHello()
-{
-    g_hello = json::Value();
+    for (auto& j : copy)
+    {
+        if (j->worker.joinable())
+            j->worker.join();
+    }
 }
 
 const json::Value& hello()
@@ -935,11 +1004,18 @@ const json::Value& hello()
     return g_hello;
 }
 
+void forgetHello()
+{
+    g_hello = json::Value{};
+}
+
 int protocolMinor()
 {
     std::string p = g_hello["protocol"].str();
     size_t dot    = p.find('.');
-    return dot == std::string::npos ? -1 : std::atoi(p.c_str() + dot + 1);
+    if (dot == std::string::npos)
+        return -1;
+    return std::atoi(p.c_str() + dot + 1);
 }
 
 const std::deque<LogLine>& logLines()
@@ -950,25 +1026,28 @@ const std::deque<LogLine>& logLines()
 void addLog(LogLevel level, const std::string& text)
 {
     std::time_t now = std::time(nullptr);
-    char when[16] = "";
-    if (std::tm* tm = std::localtime(&now)) {
-        std::strftime(when, sizeof(when), "%H:%M:%S", tm);
-    }
-    g_log.push_back({level, redact(text), when});
-    while (g_log.size() > LOG_MAX) {
+    std::tm tmBuf{};
+#ifdef _WIN32
+    localtime_s(&tmBuf, &now);
+#else
+    localtime_r(&now, &tmBuf);
+#endif
+    char stamp[16];
+    std::strftime(stamp, sizeof(stamp), "%H:%M:%S", &tmBuf);
+
+    g_log.push_back({level, redact(text), stamp});
+    while (g_log.size() > kMaxLogLines)
         g_log.pop_front();
-    }
-    if (g_logListener) {
+
+    if (g_logListener)
         g_logListener();
-    }
 }
 
 void clearLog()
 {
     g_log.clear();
-    if (g_logListener) {
+    if (g_logListener)
         g_logListener();
-    }
 }
 
 void setLogListener(std::function<void()> listener)
@@ -978,11 +1057,13 @@ void setLogListener(std::function<void()> listener)
 
 std::string redact(const std::string& text)
 {
-    static const std::regex ip(R"(\b\d{1,3}(?:\.\d{1,3}){3}\b)");
-    static const std::regex serial(R"(\bXA[A-Z]\d{8,}\b)");
-    static const std::regex tid(R"(\b(?:0x)?0100[0-9A-Fa-f]{12}\b)");
-    std::string s = std::regex_replace(text, ip, "<ip>");
-    s = std::regex_replace(s, serial, "<serial>");
-    return std::regex_replace(s, tid, "<tid>");
+    static const std::regex kIp(R"(\b\d{1,3}(?:\.\d{1,3}){3}\b)");
+    static const std::regex kSerial(R"(\bXA[A-Z]\d{8,}\b)");
+    static const std::regex kTid(R"(\b(?:0x)?0100[0-9A-Fa-f]{12}\b)");
+    std::string out = std::regex_replace(text, kIp, "<ip>");
+    out             = std::regex_replace(out, kSerial, "<serial>");
+    out             = std::regex_replace(out, kTid, "<tid>");
+    return out;
 }
-}
+
+} // namespace o2n::gui

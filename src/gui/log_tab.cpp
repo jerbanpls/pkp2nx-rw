@@ -1,28 +1,27 @@
-// Activity: what the engine commands printed, newest last. Addresses,
-// serials and title IDs are already replaced, so it can be shared as it is.
-#include <fstream>
-#include <memory>
-
-#ifdef _WIN32
-#include <filesystem>
-#endif
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 
 #include "desk.hpp"
 #include "engine.hpp"
 #include "pick.hpp"
 #include "screens.hpp"
 
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+
 namespace o2n::gui
 {
 namespace
 {
-using namespace o2n::desk;
 
-const size_t SHOWN = 300;
+constexpr size_t kMaxShownLines = 300;
 
-std::string prefix(LogLevel l)
+const char* levelPrefix(LogLevel lvl)
 {
-    switch (l) {
+    switch (lvl)
+    {
     case LogLevel::Command:
         return "> ";
     case LogLevel::Error:
@@ -36,118 +35,165 @@ std::string prefix(LogLevel l)
     }
 }
 
+NVGcolor levelColor(LogLevel lvl)
+{
+    switch (lvl)
+    {
+    case LogLevel::Command:
+        return desk::color::text();
+    case LogLevel::Error:
+        return desk::color::bad();
+    case LogLevel::Warn:
+    case LogLevel::Fix:
+        return desk::color::warn();
+    default:
+        return desk::color::text2();
+    }
+}
+
 class LogTab : public brls::Box
 {
   public:
-    LogTab()
-        : Box(brls::Axis::COLUMN)
+    LogTab() : brls::Box(brls::Axis::COLUMN), alive(std::make_shared<bool>(true))
     {
-        Page p = page(true);
-        p.root->setGrow(1);
-        addView(p.root);
-        PageHead h = pageHead(p.header, "Activity");
-        // Where the log went, beside the buttons (nothing moves).
-        saved = new StatusLine();
-        saved->setWidth(320);
-        saved->setShrink(1); // a narrow window cuts the path, not the buttons
-        saved->setMinWidth(0);
-        saved->setMarginRight(gap::m);
-        h.actions->setShrink(1);
-        h.actions->setMinWidth(0);
-        h.title->setShrink(0);
-        h.actions->addView(saved);
-        auto save = button("Save…", Kind::Secondary, [this] {
-            pickSaveFile("Save the activity", "ounce2nx-activity.txt", [this, a = alive](const std::string& f) {
-                if (f.empty()) {
-                    return;
-                }
+        desk::Page pg = desk::page(true);
+        pg.root->setGrow(1.0f);
+        addView(pg.root);
+
+        desk::PageHead head = desk::pageHead(pg.header, "Activity");
+        head.title->setShrink(0.0f);
+        head.actions->setShrink(1.0f);
+        head.actions->setMinWidth(0.0f);
+
+        statusLine = new desk::StatusLine();
+        statusLine->setWidth(320.0f);
+        statusLine->setShrink(1.0f);
+        statusLine->setMinWidth(0.0f);
+        statusLine->setMarginRight(desk::gap::m);
+        head.actions->addView(statusLine);
+
+        auto guard = alive;
+        auto* saveBtn =
+            desk::button("Save\u2026", desk::Kind::Secondary, [this, guard]() {
+                pickSaveFile("Save the activity", "ounce2nx-activity.txt",
+                             [this, guard](const std::string& file) {
+                                 if (file.empty())
+                                     return;
 #ifdef _WIN32
-                std::ofstream out(std::filesystem::u8path(f));
+                                 std::ofstream out(std::filesystem::u8path(file));
 #else
-                std::ofstream out(f);
+                                 std::ofstream out(file);
 #endif
-                for (const auto& l : logLines()) {
-                    out << (l.level == LogLevel::Command ? l.when + " " : "") << prefix(l.level)
-                        << l.text << "\n";
-                }
-                if (*a) { // the page may be gone (a tab change while the dialog was open)
-                    saved->setText(out ? "Saved to " + homeShort(f) : "Could not write " + homeShort(f),
-                                   out ? color::text3() : color::bad());
-                }
+                                 bool ok = static_cast<bool>(out);
+                                 if (ok)
+                                 {
+                                     for (const auto& entry : logLines())
+                                     {
+                                         if (entry.level == LogLevel::Command)
+                                             out << entry.when << " ";
+                                         out << levelPrefix(entry.level) << entry.text << "\n";
+                                     }
+                                     out.close();
+                                     ok = !out.fail();
+                                 }
+                                 if (!*guard)
+                                     return;
+                                 if (ok)
+                                     statusLine->setText("Saved to " + desk::homeShort(file),
+                                                         desk::color::text3());
+                                 else
+                                     statusLine->setText("Could not write " + desk::homeShort(file),
+                                                         desk::color::bad());
+                             });
             });
-        });
-        h.actions->addView(save);
-        auto clr = button("Clear", Kind::Secondary, [] { clearLog(); });
-        clr->setMarginLeft(gap::s);
-        h.actions->addView(clr);
-        auto box = panel();
-        empty = text("Nothing yet.", size::body, color::text3());
-        box->addView(empty);
-        lines = vbox();
-        box->addView(lines);
-        p.column->addView(box);
-        for (const auto& l : logLines()) {
-            addLine(l);
-        }
-        sync();
-        setLogListener([this] {
-            const auto& all = logLines();
-            if (all.empty()) {
-                clear(lines);
-            } else {
-                addLine(all.back());
-            }
-            sync();
-        });
+        head.actions->addView(saveBtn);
+
+        auto* clearBtn = desk::button("Clear", desk::Kind::Secondary, []() { clearLog(); });
+        clearBtn->setMarginLeft(desk::gap::s);
+        head.actions->addView(clearBtn);
+
+        auto* box = desk::panel();
+        emptyNote = desk::text("Nothing yet.", desk::size::body, desk::color::text3());
+        box->addView(emptyNote);
+
+        linesBox = desk::vbox();
+        box->addView(linesBox);
+        pg.column->addView(box);
+
+        rebuildAll();
+        setLogListener([this]() { onLogChanged(); });
     }
 
     ~LogTab() override
     {
         *alive = false;
-        setLogListener(nullptr);
+        setLogListener({});
     }
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
 
   private:
-    brls::Box* lines;
-    Text* empty;
-    StatusLine* saved;
+    std::shared_ptr<bool> alive;
+    desk::StatusLine* statusLine = nullptr;
+    desk::Text* emptyNote        = nullptr;
+    brls::Box* linesBox          = nullptr;
+    size_t shownCount            = 0;
 
-    void addLine(const LogLine& l)
+    void appendEntry(const LogLine& entry)
     {
-        NVGcolor c = color::text2();
-        if (l.level == LogLevel::Command) {
-            c = color::text();
-        } else if (l.level == LogLevel::Error) {
-            c = color::bad();
-        } else if (l.level == LogLevel::Warn || l.level == LogLevel::Fix) {
-            c = color::warn();
-        }
-        auto t = text((l.level == LogLevel::Command ? l.when + "  " : "") + prefix(l.level) +
-                          l.text,
-                      12.5f, c, Face::Mono);
-        t->setIsWrapping(true);
-        t->setLineHeight(1.45f);
-        // A command starts a group; its output lines sit close under it.
-        if (!lines->getChildren().empty()) {
-            t->setMarginTop(l.level == LogLevel::Command ? gap::m : gap::xs);
-        }
-        lines->addView(t);
-        while (lines->getChildren().size() > SHOWN) {
-            lines->removeView(lines->getChildren().front(), true);
-        }
+        std::string line;
+        if (entry.level == LogLevel::Command)
+            line = entry.when + "  ";
+        line += levelPrefix(entry.level);
+        line += entry.text;
+
+        auto* lbl = desk::text(line, 12.5f, levelColor(entry.level), desk::Face::Mono);
+        lbl->setSingleLine(false);
+        lbl->setLineHeight(1.45f);
+        if (shownCount > 0)
+            lbl->setMarginTop(entry.level == LogLevel::Command ? desk::gap::m : desk::gap::xs);
+        linesBox->addView(lbl);
+        ++shownCount;
+
+        if (linesBox->getChildren().size() > kMaxShownLines)
+            linesBox->removeView(linesBox->getChildren().front(), true);
     }
 
-    void sync()
+    void updateEmpty()
     {
-        empty->setVisibility(lines->getChildren().empty() ? brls::Visibility::VISIBLE
-                                                          : brls::Visibility::GONE);
+        emptyNote->setVisibility(shownCount == 0 ? brls::Visibility::VISIBLE
+                                                 : brls::Visibility::GONE);
+    }
+
+    void rebuildAll()
+    {
+        desk::clear(linesBox);
+        shownCount        = 0;
+        const auto& all   = logLines();
+        size_t startIndex = all.size() > kMaxShownLines ? all.size() - kMaxShownLines : 0;
+        for (size_t i = startIndex; i < all.size(); ++i)
+            appendEntry(all[i]);
+        updateEmpty();
+    }
+
+    void onLogChanged()
+    {
+        const auto& all = logLines();
+        if (all.empty())
+        {
+            desk::clear(linesBox);
+            shownCount = 0;
+            updateEmpty();
+            return;
+        }
+        appendEntry(all.back());
+        updateEmpty();
     }
 };
+
 } // namespace
 
 brls::View* makeLogTab()
 {
     return new LogTab();
 }
+
 } // namespace o2n::gui

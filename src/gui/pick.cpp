@@ -1,119 +1,137 @@
-#include "pick.hpp"
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 
-#include <borealis.hpp>
+#include "pick.hpp"
 
 #include "desk.hpp"
 #include "paths.hpp"
 
 #include <atomic>
+#include <borealis.hpp>
+#include <portable-file-dialogs.h>
 #include <thread>
 
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
+#include <filesystem>
 #include <windows.h>
 #include <shellapi.h>
 #else
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 extern char** environ;
 #endif
-
-#include <portable-file-dialogs.h>
 
 namespace o2n::gui
 {
 namespace
 {
-std::atomic<bool> g_open{false};
 
-void runPicker(const std::string& title, const std::string& start,
-               std::function<std::string()> ask, std::function<void(const std::string&)> done)
+std::atomic<bool> g_pickerOpen{false};
+
+void askFallback(const std::string& title, const std::string& start,
+                 std::function<void(const std::string&)> done)
 {
-    // Without a system file dialog (no zenity, kdialog, ...): the path is
-    // typed instead, and made usable the way the engine does (typedPath:
-    // quotes, ~, a Windows path in WSL).
-    if (!pickersAvailable()) {
-        desk::ask(title, "", start, "Choose",
-                  [done](const std::string& text) { done(typedPath(text)); });
+    desk::ask(title, "", start, "Choose", [done](const std::string& raw) {
+        if (done)
+            done(typedPath(raw));
+    });
+}
+
+template <typename Fn>
+void runNative(std::function<void(const std::string&)> done, Fn&& fn)
+{
+    bool expected = false;
+    if (!g_pickerOpen.compare_exchange_strong(expected, true))
         return;
-    }
-    // One picker at a time: a second click while one is open does nothing.
-    if (g_open.exchange(true)) {
-        return;
-    }
-    std::thread([ask, done] {
-        std::string path = ask();
-        g_open = false;
-        brls::sync([done, path] { done(path); });
+
+    std::thread([done, fn = std::forward<Fn>(fn)]() mutable {
+        std::string result = fn();
+        g_pickerOpen.store(false);
+        brls::sync([done, result]() {
+            if (done)
+                done(result);
+        });
     }).detach();
 }
-}
+
+} // namespace
 
 bool pickersAvailable()
 {
-    static const bool there = pfd::settings::available();
-    return there;
+    static const bool avail = pfd::settings::available();
+    return avail;
 }
 
 void pickFolder(const std::string& title, const std::string& start,
                 std::function<void(const std::string&)> done)
 {
-    runPicker(title, start, [title, start] { return pfd::select_folder(title, start).result(); },
-              done);
+    if (!pickersAvailable())
+    {
+        askFallback(title, start, std::move(done));
+        return;
+    }
+    runNative(std::move(done), [title, start]() { return pfd::select_folder(title, start).result(); });
 }
 
 void pickFile(const std::string& title, const std::string& start,
               const std::vector<std::string>& filters,
               std::function<void(const std::string&)> done)
 {
-    runPicker(
-        title, start,
-        [title, start, filters] {
-            std::vector<std::string> f = filters;
-            f.push_back("All files");
-            f.push_back("*");
-            auto r = pfd::open_file(title, start, f, pfd::opt::none).result();
-            return r.empty() ? std::string() : r[0];
-        },
-        done);
+    if (!pickersAvailable())
+    {
+        askFallback(title, start, std::move(done));
+        return;
+    }
+    std::vector<std::string> combined = filters;
+    combined.emplace_back("All files");
+    combined.emplace_back("*");
+    runNative(std::move(done), [title, start, combined]() {
+        auto picked = pfd::open_file(title, start, combined, pfd::opt::none).result();
+        return picked.empty() ? std::string{} : picked.front();
+    });
 }
 
 void pickSaveFile(const std::string& title, const std::string& start,
                   std::function<void(const std::string&)> done)
 {
-    runPicker(title, start, [title, start] { return pfd::save_file(title, start).result(); }, done);
+    if (!pickersAvailable())
+    {
+        askFallback(title, start, std::move(done));
+        return;
+    }
+    runNative(std::move(done), [title, start]() { return pfd::save_file(title, start).result(); });
 }
 
 void openFolder(const std::string& path)
 {
 #ifdef _WIN32
-    int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
-    std::wstring w(n > 0 ? n - 1 : 0, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), n);
-    ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    std::wstring wpath = std::filesystem::u8path(path).wstring();
+    ShellExecuteW(nullptr, L"open", wpath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 #else
+    std::thread([path]() {
 #ifdef __APPLE__
-    const char* opener = "open";
+        const char* cmd = "open";
 #else
-    const char* opener = "xdg-open";
+        const char* cmd = "xdg-open";
 #endif
-    // Its output goes nowhere: the file manager it starts may keep running.
-    std::string p = path;
-    std::thread([opener, p] {
-        posix_spawn_file_actions_t fa;
-        posix_spawn_file_actions_init(&fa);
-        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
-        posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
-        posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-        std::string a0 = opener, a1 = p;
-        char* argv[] = {a0.data(), a1.data(), nullptr};
-        pid_t pid;
-        if (posix_spawnp(&pid, opener, &fa, nullptr, argv, environ) == 0) {
-            waitpid(pid, nullptr, 0);
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+        char* argv[] = {const_cast<char*>(cmd), const_cast<char*>(path.c_str()), nullptr};
+        pid_t pid    = -1;
+        if (posix_spawnp(&pid, cmd, &actions, nullptr, argv, environ) == 0 && pid > 0)
+        {
+            int status = 0;
+            waitpid(pid, &status, 0);
         }
-        posix_spawn_file_actions_destroy(&fa);
+        posix_spawn_file_actions_destroy(&actions);
     }).detach();
 #endif
 }
-}
+
+} // namespace o2n::gui

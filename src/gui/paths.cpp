@@ -1,87 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 #include "paths.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
-#include <iterator>
 
 namespace o2n::gui
 {
 namespace
 {
-bool slash(char c)
+
+std::string trimWs(const std::string& s)
+{
+    auto isWs = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    size_t a  = 0;
+    while (a < s.size() && isWs(static_cast<unsigned char>(s[a])))
+        ++a;
+    size_t b = s.size();
+    while (b > a && isWs(static_cast<unsigned char>(s[b - 1])))
+        --b;
+    return s.substr(a, b - a);
+}
+
+bool isSlash(char c)
 {
     return c == '/' || c == '\\';
 }
 
-// rest with every \ made / and no slash at either end.
-std::string unixRest(std::string rest)
+bool startsWithNoCase(const std::string& s, size_t offset, const char* prefix)
 {
-    std::replace(rest.begin(), rest.end(), '\\', '/');
-    size_t a = rest.find_first_not_of('/');
-    if (a == std::string::npos) {
-        return "";
-    }
-    size_t b = rest.find_last_not_of('/');
-    return rest.substr(a, b - a + 1);
-}
-
-bool startsNoCase(const std::string& s, size_t at, const std::string& word)
-{
-    if (s.size() < at + word.size()) {
-        return false;
-    }
-    for (size_t i = 0; i < word.size(); i++) {
-        if (std::tolower((unsigned char)s[at + i]) != word[i]) {
+    size_t i = 0;
+    while (prefix[i] != '\0')
+    {
+        if (offset + i >= s.size())
             return false;
-        }
+        unsigned char a = static_cast<unsigned char>(s[offset + i]);
+        unsigned char b = static_cast<unsigned char>(prefix[i]);
+        if (std::tolower(a) != std::tolower(b))
+            return false;
+        ++i;
     }
     return true;
 }
+
+std::string normalizeSlashesTrim(std::string s)
+{
+    std::replace(s.begin(), s.end(), '\\', '/');
+    size_t a = 0;
+    while (a < s.size() && s[a] == '/')
+        ++a;
+    size_t b = s.size();
+    while (b > a && s[b - 1] == '/')
+        --b;
+    return s.substr(a, b - a);
 }
+
+} // namespace
 
 std::string typedPath(const std::string& text, const std::string& home, bool wsl)
 {
-    const char* space = " \t\r\n";
-    size_t a = text.find_first_not_of(space);
-    if (a == std::string::npos) {
-        return "";
+    std::string p = trimWs(text);
+    if (p.empty())
+        return {};
+
+    if (p.size() >= 2 && (p.front() == '"' || p.front() == '\'') && p.front() == p.back())
+    {
+        p = trimWs(p.substr(1, p.size() - 2));
+        if (p.empty())
+            return {};
     }
-    std::string p = text.substr(a, text.find_last_not_of(space) - a + 1);
-    if (p.size() >= 2 && p.front() == p.back() && (p.front() == '"' || p.front() == '\'')) {
-        p = p.substr(1, p.size() - 2);
-        a = p.find_first_not_of(space);
-        if (a == std::string::npos) {
-            return "";
+
+    if (wsl)
+    {
+        if (p.size() >= 2 && std::isalpha(static_cast<unsigned char>(p[0])) && p[1] == ':' &&
+            (p.size() == 2 || isSlash(p[2])))
+        {
+            char drive = static_cast<char>(std::tolower(static_cast<unsigned char>(p[0])));
+            std::string rest = normalizeSlashesTrim(p.substr(2));
+            std::string out  = std::string("/mnt/") + drive;
+            if (!rest.empty())
+                out += "/" + rest;
+            return out;
         }
-        p = p.substr(a, p.find_last_not_of(space) - a + 1);
-    }
-    if (wsl) {
-        // C:, C:\... or C:/...
-        if (p.size() >= 2 && std::isalpha((unsigned char)p[0]) && p[1] == ':' &&
-            (p.size() == 2 || slash(p[2]))) {
-            std::string drive(1, (char)std::tolower((unsigned char)p[0]));
-            std::string rest = unixRest(p.substr(2));
-            return "/mnt/" + drive + (rest.empty() ? "" : "/" + rest);
-        }
-        // \\wsl.localhost\<distro>\... or \\wsl$\<distro>\...
-        if (p.size() > 2 && slash(p[0]) && slash(p[1])) {
-            size_t n = startsNoCase(p, 2, "wsl.localhost") ? 13 : startsNoCase(p, 2, "wsl$") ? 4 : 0;
-            if (n && p.size() > 2 + n && slash(p[2 + n])) {
-                size_t end = p.find_first_of("/\\", 3 + n);
-                std::string rest = end == std::string::npos ? "" : unixRest(p.substr(end));
+
+        if (p.size() > 2 && isSlash(p[0]) && isSlash(p[1]))
+        {
+            size_t hostLen = 0;
+            if (startsWithNoCase(p, 2, "wsl.localhost"))
+                hostLen = 13;
+            else if (startsWithNoCase(p, 2, "wsl$"))
+                hostLen = 4;
+
+            if (hostLen > 0 && p.size() > 2 + hostLen && isSlash(p[2 + hostLen]))
+            {
+                size_t distroStart = 2 + hostLen + 1;
+                size_t slashPos    = distroStart;
+                while (slashPos < p.size() && !isSlash(p[slashPos]))
+                    ++slashPos;
+                std::string rest =
+                    slashPos < p.size() ? normalizeSlashesTrim(p.substr(slashPos)) : std::string{};
                 return "/" + rest;
             }
         }
     }
-    if (!home.empty() && p[0] == '~' && (p.size() == 1 || slash(p[1]))) {
+
+    if (!home.empty() && p[0] == '~' && (p.size() == 1 || isSlash(p[1])))
+    {
         std::string h = home;
-        while (h.size() > 1 && slash(h.back())) {
+        while (h.size() > 1 && isSlash(h.back()))
             h.pop_back();
-        }
         return h + p.substr(1);
     }
+
     return p;
 }
 
@@ -90,28 +123,31 @@ bool inWsl()
 #ifdef _WIN32
     return false;
 #else
-    static const bool there = [] {
-        const char* d = std::getenv("WSL_DISTRO_NAME");
-        if (d && *d) {
+    static const bool detected = []() {
+        const char* distro = std::getenv("WSL_DISTRO_NAME");
+        if (distro && distro[0] != '\0')
             return true;
-        }
         std::ifstream f("/proc/sys/kernel/osrelease");
-        std::string r((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        std::transform(r.begin(), r.end(), r.begin(),
-                       [](unsigned char c) { return (char)std::tolower(c); });
-        return r.find("microsoft") != std::string::npos;
+        if (!f)
+            return false;
+        std::string line;
+        std::getline(f, line);
+        std::transform(line.begin(), line.end(), line.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return line.find("microsoft") != std::string::npos;
     }();
-    return there;
+    return detected;
 #endif
 }
 
 std::string typedPath(const std::string& text)
 {
 #ifdef _WIN32
-    const char* home = std::getenv("USERPROFILE");
+    const char* envHome = std::getenv("USERPROFILE");
 #else
-    const char* home = std::getenv("HOME");
+    const char* envHome = std::getenv("HOME");
 #endif
-    return typedPath(text, home ? home : "", inWsl());
+    return typedPath(text, envHome ? envHome : "", inWsl());
 }
-}
+
+} // namespace o2n::gui

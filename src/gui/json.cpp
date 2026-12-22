@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 #include "json.hpp"
 
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 
@@ -7,277 +11,389 @@ namespace o2n::gui::json
 {
 namespace
 {
-const Value NONE;
 
-struct Reader
+const Value& nullSentinel()
 {
-    const char* p;
-    const char* end;
-    std::string error;
-    int depth = 0;
+    static const Value kNull;
+    return kNull;
+}
 
-    bool fail(const char* why)
+class Parser
+{
+  public:
+    explicit Parser(const std::string& src) : text(src)
     {
-        if (error.empty()) {
-            error = why;
-        }
+    }
+
+    bool run(Value& out)
+    {
+        out = Value{};
+        skipWs();
+        if (!parseValue(out))
+            return false;
+        skipWs();
+        if (pos < text.size())
+            return fail("text after the value");
+        return true;
+    }
+
+    const std::string& error() const
+    {
+        return err;
+    }
+
+  private:
+    const std::string& text;
+    size_t pos = 0;
+    int depth  = 0;
+    std::string err;
+
+    bool fail(const char* msg)
+    {
+        if (err.empty())
+            err = msg;
         return false;
     }
 
-    void space()
+    void skipWs()
     {
-        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) {
-            p++;
+        while (pos < text.size())
+        {
+            char c = text[pos];
+            if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+                ++pos;
+            else
+                break;
         }
     }
 
-    bool literal(const char* word)
+    bool matchLiteral(const char* lit, size_t len)
     {
-        size_t n = std::strlen(word);
-        if ((size_t)(end - p) < n || std::memcmp(p, word, n) != 0) {
+        if (text.size() - pos < len)
             return fail("unknown word");
-        }
-        p += n;
+        if (std::memcmp(text.data() + pos, lit, len) != 0)
+            return fail("unknown word");
+        pos += len;
         return true;
     }
 
-    static void utf8(std::string& out, unsigned cp)
+    bool parseHex4(uint32_t& out)
     {
-        if (cp < 0x80) {
-            out += (char)cp;
-        } else if (cp < 0x800) {
-            out += (char)(0xC0 | (cp >> 6));
-            out += (char)(0x80 | (cp & 0x3F));
-        } else if (cp < 0x10000) {
-            out += (char)(0xE0 | (cp >> 12));
-            out += (char)(0x80 | ((cp >> 6) & 0x3F));
-            out += (char)(0x80 | (cp & 0x3F));
-        } else {
-            out += (char)(0xF0 | (cp >> 18));
-            out += (char)(0x80 | ((cp >> 12) & 0x3F));
-            out += (char)(0x80 | ((cp >> 6) & 0x3F));
-            out += (char)(0x80 | (cp & 0x3F));
-        }
-    }
-
-    bool hex4(unsigned& cp)
-    {
-        if (end - p < 4) {
+        if (text.size() - pos < 4)
             return fail("short \\u escape");
-        }
-        cp = 0;
-        for (int i = 0; i < 4; i++) {
-            char c = *p++;
-            cp <<= 4;
-            if (c >= '0' && c <= '9') {
-                cp |= (unsigned)(c - '0');
-            } else if (c >= 'a' && c <= 'f') {
-                cp |= (unsigned)(c - 'a' + 10);
-            } else if (c >= 'A' && c <= 'F') {
-                cp |= (unsigned)(c - 'A' + 10);
-            } else {
+        uint32_t val = 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            char c = text[pos + static_cast<size_t>(i)];
+            val <<= 4;
+            if (c >= '0' && c <= '9')
+                val |= static_cast<uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f')
+                val |= static_cast<uint32_t>(10 + (c - 'a'));
+            else if (c >= 'A' && c <= 'F')
+                val |= static_cast<uint32_t>(10 + (c - 'A'));
+            else
                 return fail("bad \\u escape");
-            }
         }
+        pos += 4;
+        out = val;
         return true;
     }
 
-    bool string(std::string& out)
+    static void appendUtf8(std::string& dst, uint32_t cp)
     {
-        p++; // the opening quote
-        while (p < end) {
-            char c = *p++;
-            if (c == '"') {
+        if (cp <= 0x7F)
+        {
+            dst.push_back(static_cast<char>(cp));
+        }
+        else if (cp <= 0x7FF)
+        {
+            dst.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else if (cp <= 0xFFFF)
+        {
+            dst.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+            dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+        else
+        {
+            dst.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+            dst.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+            dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        }
+    }
+
+    bool parseString(std::string& out)
+    {
+        ++pos; // opening '"'
+        out.clear();
+        while (pos < text.size())
+        {
+            unsigned char ch = static_cast<unsigned char>(text[pos]);
+            if (ch == '"')
+            {
+                ++pos;
                 return true;
             }
-            if ((unsigned char)c < 0x20) {
+            if (ch < 0x20)
                 return fail("control character in a string");
-            }
-            if (c != '\\') {
-                out += c;
+            if (ch != '\\')
+            {
+                out.push_back(static_cast<char>(ch));
+                ++pos;
                 continue;
             }
-            if (p >= end) {
+
+            ++pos;
+            if (pos >= text.size())
+                return fail("unterminated string");
+            char esc = text[pos++];
+            switch (esc)
+            {
+            case '"':
+            case '\\':
+            case '/':
+                out.push_back(esc);
+                break;
+            case 'b':
+                out.push_back('\b');
+                break;
+            case 'f':
+                out.push_back('\f');
+                break;
+            case 'n':
+                out.push_back('\n');
+                break;
+            case 'r':
+                out.push_back('\r');
+                break;
+            case 't':
+                out.push_back('\t');
+                break;
+            case 'u':
+            {
+                uint32_t cp = 0;
+                if (!parseHex4(cp))
+                    return false;
+                if (cp >= 0xD800 && cp <= 0xDBFF)
+                {
+                    if (text.size() - pos < 6 || text[pos] != '\\' || text[pos + 1] != 'u')
+                        return fail("lone surrogate");
+                    pos += 2;
+                    uint32_t lo = 0;
+                    if (!parseHex4(lo))
+                        return false;
+                    if (lo < 0xDC00 || lo > 0xDFFF)
+                        return fail("bad surrogate pair");
+                    cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
+                }
+                else if (cp >= 0xDC00 && cp <= 0xDFFF)
+                {
+                    return fail("lone surrogate");
+                }
+                appendUtf8(out, cp);
                 break;
             }
-            char e = *p++;
-            switch (e) {
-                case '"': out += '"'; break;
-                case '\\': out += '\\'; break;
-                case '/': out += '/'; break;
-                case 'b': out += '\b'; break;
-                case 'f': out += '\f'; break;
-                case 'n': out += '\n'; break;
-                case 'r': out += '\r'; break;
-                case 't': out += '\t'; break;
-                case 'u': {
-                    unsigned cp;
-                    if (!hex4(cp)) {
-                        return false;
-                    }
-                    if (cp >= 0xD800 && cp < 0xDC00) {
-                        unsigned lo;
-                        if (end - p < 6 || p[0] != '\\' || p[1] != 'u') {
-                            return fail("lone surrogate");
-                        }
-                        p += 2;
-                        if (!hex4(lo) || lo < 0xDC00 || lo >= 0xE000) {
-                            return fail("bad surrogate pair");
-                        }
-                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
-                    } else if (cp >= 0xDC00 && cp < 0xE000) {
-                        return fail("lone surrogate");
-                    }
-                    utf8(out, cp);
-                    break;
-                }
-                default: return fail("bad escape");
+            default:
+                return fail("bad escape");
             }
         }
         return fail("unterminated string");
     }
 
-    bool number(Value& v)
+    bool parseNumber(double& out)
     {
-        const char* start = p;
-        if (p < end && *p == '-') {
-            p++;
+        size_t start = pos;
+        if (pos < text.size() && text[pos] == '-')
+            ++pos;
+        size_t digitsStart = pos;
+        while (pos < text.size())
+        {
+            char c = text[pos];
+            if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')
+                ++pos;
+            else
+                break;
         }
-        bool digits = false;
-        while (p < end && ((*p >= '0' && *p <= '9') || *p == '.' || *p == 'e' || *p == 'E' ||
-                           *p == '+' || *p == '-')) {
-            digits = true;
-            p++;
-        }
-        if (!digits) {
+        if (pos == digitsStart)
             return fail("bad number");
-        }
-        std::string t(start, p);
-        char* stop = nullptr;
-        v.type = Value::Type::Number;
-        v.n = std::strtod(t.c_str(), &stop);
-        if (!stop || *stop) {
+        std::string slice = text.substr(start, pos - start);
+        char* end         = nullptr;
+        out               = std::strtod(slice.c_str(), &end);
+        if (!end || end != slice.c_str() + slice.size())
             return fail("bad number");
-        }
         return true;
     }
 
-    bool value(Value& v)
+    bool parseArray(Value& out)
     {
-        space();
-        if (p >= end) {
-            return fail("unexpected end");
+        out.type = Value::Type::Array;
+        ++pos; // '['
+        skipWs();
+        if (pos < text.size() && text[pos] == ']')
+        {
+            ++pos;
+            return true;
         }
-        if (++depth > 64) {
+        while (true)
+        {
+            Value elem;
+            if (!parseValue(elem))
+                return false;
+            out.a.push_back(std::move(elem));
+            skipWs();
+            if (pos >= text.size())
+                return fail("expected , or ]");
+            if (text[pos] == ']')
+            {
+                ++pos;
+                return true;
+            }
+            if (text[pos] != ',')
+                return fail("expected , or ]");
+            ++pos;
+            skipWs();
+        }
+    }
+
+    bool parseObject(Value& out)
+    {
+        out.type = Value::Type::Object;
+        ++pos; // '{'
+        skipWs();
+        if (pos < text.size() && text[pos] == '}')
+        {
+            ++pos;
+            return true;
+        }
+        while (true)
+        {
+            if (pos >= text.size() || text[pos] != '"')
+                return fail("expected a key");
+            std::string key;
+            if (!parseString(key))
+                return false;
+            skipWs();
+            if (pos >= text.size() || text[pos] != ':')
+                return fail("expected :");
+            ++pos;
+            skipWs();
+            Value val;
+            if (!parseValue(val))
+                return false;
+            out.o.emplace_back(std::move(key), std::move(val));
+            skipWs();
+            if (pos >= text.size())
+                return fail("expected , or }");
+            if (text[pos] == '}')
+            {
+                ++pos;
+                return true;
+            }
+            if (text[pos] != ',')
+                return fail("expected , or }");
+            ++pos;
+            skipWs();
+        }
+    }
+
+    bool parseValue(Value& out)
+    {
+        if (depth >= 64)
             return fail("nested too deeply");
+        ++depth;
+
+        bool ok = false;
+        if (pos >= text.size())
+        {
+            fail("unexpected end");
         }
-        bool ok = true;
-        switch (*p) {
-            case 'n': ok = literal("null"); break;
-            case 't':
-                ok = literal("true");
-                v.type = Value::Type::Bool;
-                v.b = true;
-                break;
-            case 'f':
-                ok = literal("false");
-                v.type = Value::Type::Bool;
-                break;
-            case '"':
-                v.type = Value::Type::String;
-                ok = string(v.s);
-                break;
-            case '[':
-                v.type = Value::Type::Array;
-                p++;
-                space();
-                if (p < end && *p == ']') {
-                    p++;
-                    break;
+        else
+        {
+            char c = text[pos];
+            if (c == 'n')
+            {
+                if (matchLiteral("null", 4))
+                {
+                    out.type = Value::Type::Null;
+                    ok       = true;
                 }
-                for (;;) {
-                    v.a.emplace_back();
-                    if (!value(v.a.back())) {
-                        return false;
-                    }
-                    space();
-                    if (p < end && *p == ',') {
-                        p++;
-                        continue;
-                    }
-                    if (p < end && *p == ']') {
-                        p++;
-                        break;
-                    }
-                    return fail("expected , or ]");
+            }
+            else if (c == 't')
+            {
+                if (matchLiteral("true", 4))
+                {
+                    out.type = Value::Type::Bool;
+                    out.b    = true;
+                    ok       = true;
                 }
-                break;
-            case '{':
-                v.type = Value::Type::Object;
-                p++;
-                space();
-                if (p < end && *p == '}') {
-                    p++;
-                    break;
+            }
+            else if (c == 'f')
+            {
+                if (matchLiteral("false", 5))
+                {
+                    out.type = Value::Type::Bool;
+                    out.b    = false;
+                    ok       = true;
                 }
-                for (;;) {
-                    space();
-                    if (p >= end || *p != '"') {
-                        return fail("expected a key");
-                    }
-                    std::string key;
-                    if (!string(key)) {
-                        return false;
-                    }
-                    space();
-                    if (p >= end || *p != ':') {
-                        return fail("expected :");
-                    }
-                    p++;
-                    v.o.emplace_back(std::move(key), Value());
-                    if (!value(v.o.back().second)) {
-                        return false;
-                    }
-                    space();
-                    if (p < end && *p == ',') {
-                        p++;
-                        continue;
-                    }
-                    if (p < end && *p == '}') {
-                        p++;
-                        break;
-                    }
-                    return fail("expected , or }");
-                }
-                break;
-            default: ok = number(v);
+            }
+            else if (c == '"')
+            {
+                out.type = Value::Type::String;
+                ok       = parseString(out.s);
+            }
+            else if (c == '[')
+            {
+                ok = parseArray(out);
+            }
+            else if (c == '{')
+            {
+                ok = parseObject(out);
+            }
+            else
+            {
+                out.type = Value::Type::Number;
+                ok       = parseNumber(out.n);
+            }
         }
-        depth--;
+
+        --depth;
         return ok;
     }
 };
-}
+
+} // namespace
 
 const Value& Value::operator[](const std::string& key) const
 {
-    if (type == Type::Object) {
-        for (const auto& kv : o) {
-            if (kv.first == key) {
-                return kv.second;
-            }
-        }
+    if (type != Type::Object)
+        return nullSentinel();
+    for (const auto& entry : o)
+    {
+        if (entry.first == key)
+            return entry.second;
     }
-    return NONE;
+    return nullSentinel();
 }
 
 const Value& Value::operator[](size_t index) const
 {
-    return type == Type::Array && index < a.size() ? a[index] : NONE;
+    if (type != Type::Array || index >= a.size())
+        return nullSentinel();
+    return a[index];
 }
 
 bool Value::has(const std::string& key) const
 {
-    return &(*this)[key] != &NONE;
+    return &((*this)[key]) != &nullSentinel();
+}
+
+bool Value::isNull() const
+{
+    return type == Type::Null;
 }
 
 std::string Value::str(const std::string& def) const
@@ -292,35 +408,40 @@ double Value::num(double def) const
 
 bool Value::truthy() const
 {
-    switch (type) {
-        case Type::Bool: return b;
-        case Type::Number: return n != 0;
-        case Type::String: return !s.empty();
-        case Type::Array: return !a.empty();
-        case Type::Object: return !o.empty();
-        default: return false;
+    switch (type)
+    {
+    case Type::Bool:
+        return b;
+    case Type::Number:
+        return n != 0.0;
+    case Type::String:
+        return !s.empty();
+    case Type::Array:
+        return !a.empty();
+    case Type::Object:
+        return !o.empty();
+    default:
+        return false;
     }
 }
 
 size_t Value::size() const
 {
-    return type == Type::Array ? a.size() : type == Type::Object ? o.size() : 0;
+    if (type == Type::Array)
+        return a.size();
+    if (type == Type::Object)
+        return o.size();
+    return 0;
 }
 
 bool parse(const std::string& text, Value& out, std::string* error)
 {
-    Reader r{text.data(), text.data() + text.size(), {}};
-    out = Value();
-    bool ok = r.value(out);
-    if (ok) {
-        r.space();
-        if (r.p != r.end) {
-            ok = r.fail("text after the value");
-        }
-    }
-    if (!ok && error) {
-        *error = r.error;
-    }
-    return ok;
+    Parser parser(text);
+    if (parser.run(out))
+        return true;
+    if (error)
+        *error = parser.error();
+    return false;
 }
-}
+
+} // namespace o2n::gui::json

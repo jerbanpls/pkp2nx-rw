@@ -1,15 +1,5 @@
-// Ounce2NX desktop app: everything from a game dump to a title on the
-// console, with the checkout's own tools doing the work
-// (tools/engine/o2n_engine.py). Linux first; Windows and macOS build too.
-#include <borealis.hpp>
-
-#ifdef _WIN32
-#include <SDL_main.h>
-#endif
-
-#include <cstdlib>
-#include <cstring>
-#include <filesystem>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 
 #include "desk.hpp"
 #include "engine.hpp"
@@ -18,100 +8,154 @@
 #include "script.hpp"
 #include "tasks.hpp"
 
+#include <borealis.hpp>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#include <SDL_main.h>
+#endif
+
+namespace
+{
+
+std::string getEnvUtf8(const char* name)
+{
+#ifdef _WIN32
+    std::wstring wname(name, name + std::strlen(name));
+    const wchar_t* val = _wgetenv(wname.c_str());
+    if (!val || !val[0])
+        return {};
+    return std::filesystem::path(val).u8string();
+#else
+    const char* val = std::getenv(name);
+    return (val && val[0]) ? std::string(val) : std::string{};
+#endif
+}
+
+#ifdef __APPLE__
+void extendMacPath()
+{
+    const char* cur = std::getenv("PATH");
+    std::string path(cur ? cur : "");
+    const char* extra[] = {"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"};
+    for (const char* dir : extra)
+    {
+        std::error_code ec;
+        if (!std::filesystem::is_directory(dir, ec))
+            continue;
+        std::string needle(dir);
+        bool found = false;
+        size_t pos = 0;
+        while (pos <= path.size())
+        {
+            size_t colon = path.find(':', pos);
+            size_t end   = (colon == std::string::npos) ? path.size() : colon;
+            if (path.compare(pos, end - pos, needle) == 0)
+            {
+                found = true;
+                break;
+            }
+            if (colon == std::string::npos)
+                break;
+            pos = colon + 1;
+        }
+        if (!found)
+        {
+            if (!path.empty())
+                path.push_back(':');
+            path += needle;
+        }
+    }
+    setenv("PATH", path.c_str(), 1);
+}
+#endif
+
+} // namespace
+
 int main(int argc, char* argv[])
 {
-    using namespace o2n::gui;
-    for (int i = 1; i < argc; i++) {
-        if (std::strcmp(argv[i], "-d") == 0) {
-            brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
-        }
-    }
-    loadSettings();
-#ifdef __APPLE__
-    // Opened from Finder, the app's PATH is only /usr/bin:/bin:/usr/sbin:/sbin, so a Homebrew or
-    // MacPorts ffmpeg that works in Terminal is "Not found" (issue #3). Add their folders that exist
-    // to the end, for this app and the engine it runs; the user's own PATH keeps first place.
+    for (int i = 1; i < argc; ++i)
     {
-        const char* old = std::getenv("PATH");
-        std::string path = old ? old : "";
-        for (const char* d : { "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin" }) {
-            std::error_code ec;
-            bool listed = (":" + path + ":").find(std::string(":") + d + ":") != std::string::npos;
-            if (!listed && std::filesystem::is_directory(d, ec)) {
-                path += path.empty() ? d : std::string(":") + d;
-            }
-        }
-        setenv("PATH", path.c_str(), 1);
+        if (std::strcmp(argv[i], "-d") == 0)
+            brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
     }
-#endif
-    // O2N_GUI_REPO: a checkout for this run only (tests, screenshots).
-#ifdef _WIN32
-    if (const wchar_t* r = _wgetenv(L"O2N_GUI_REPO")) {
-        auto s = std::filesystem::path(r).u8string();
-        settings().repo = std::string(s.begin(), s.end());
-    } else if (enginePath(settings().repo).empty() && payloadDir().empty()) {
-#else
-    if (const char* r = std::getenv("O2N_GUI_REPO")) {
-        settings().repo = r;
-    } else if (enginePath(settings().repo).empty() && payloadDir().empty()) {
-#endif
-        std::string found = findRepo();
-        if (!found.empty()) {
-            settings().repo = found;
-            saveSettings();
-        }
-    }
-    // borealis reads ./resources/: next to the executable, or Contents/Resources in a macOS .app.
-    std::string dir = appDir();
-    if (!dir.empty()) {
-        std::error_code ec;
-        std::filesystem::path resDir = std::filesystem::u8path(dir);
+
+    o2n::gui::loadSettings();
+
 #ifdef __APPLE__
-        std::filesystem::path bundleRes = resDir.parent_path() / "Resources";
-        if (std::filesystem::is_directory(bundleRes / "resources", ec)) {
-            resDir = bundleRes;
-        }
+    extendMacPath();
 #endif
-        std::filesystem::current_path(resDir, ec);
+
+    std::string envRepo = getEnvUtf8("O2N_GUI_REPO");
+    if (!envRepo.empty())
+    {
+        o2n::gui::settings().repo = envRepo;
+    }
+    else if (o2n::gui::enginePath(o2n::gui::settings().repo).empty() &&
+             o2n::gui::payloadDir().empty())
+    {
+        std::string found = o2n::gui::findRepo();
+        if (!found.empty())
+        {
+            o2n::gui::settings().repo = found;
+            o2n::gui::saveSettings();
+        }
+    }
+
+    std::string exeDir = o2n::gui::appDir();
+    if (!exeDir.empty())
+    {
+        std::error_code ec;
+        std::filesystem::path cwd(exeDir);
+#ifdef __APPLE__
+        std::filesystem::path bundleRes = cwd / "../Resources";
+        if (std::filesystem::is_directory(bundleRes / "resources", ec))
+            cwd = bundleRes;
+#endif
+        std::filesystem::current_path(cwd, ec);
     }
 
     brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_EN_US;
-    // borealis loads a font of the Switch's button symbols for its button
-    // hints and warns when resources/ has none. The window shows no button
-    // hints, so the regular font stands in.
-    brls::FontLoader::USER_ICON_PATH = brls::FontLoader::USER_FONT_PATH;
-    if (!brls::Application::init()) {
+    brls::FontLoader::USER_ICON_PATH   = brls::FontLoader::USER_FONT_PATH;
+
+    if (!brls::Application::init())
+    {
         brls::Logger::error("borealis did not start");
         return EXIT_FAILURE;
     }
+
     brls::Application::createWindow("PKP2NX");
     o2n::ui::applyStyle();
     brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
     o2n::desk::install();
-    // Closing stops the app's commands (a shader pack build goes on): ask
-    // first while one does work.
-    o2n::desk::setCloseGuard([] {
-        std::vector<std::string> work = o2n::gui::runningWork();
-        if (work.empty()) {
+
+    o2n::desk::setCloseGuard([]() {
+        auto work = o2n::gui::runningWork();
+        if (work.empty())
             return false;
-        }
-        // Asked already, or another question is open: that one first.
-        if (o2n::desk::dialogOpen()) {
+        if (o2n::desk::dialogOpen())
             return true;
-        }
-        o2n::desk::confirm("Close PKP2NX?",
-                           o2n::gui::joinAnd(work) + " would stop.",
-                           "Stop and close", [] { o2n::desk::closeWindow(); }, true);
+        o2n::desk::confirm("Close PKP2NX?", o2n::gui::joinAnd(work) + " would stop.",
+                           "Stop and close", []() { o2n::desk::closeWindow(); }, true);
         return true;
     });
-    o2n::desk::setEscapeHandler([] { o2n::gui::gamesShowList(); });
-    brls::Application::pushActivity(mainActivity());
-    o2n::ui::script::start();
-    refreshDoctor();
-    refreshGames();
 
-    while (brls::Application::mainLoop()) {
+    o2n::desk::setEscapeHandler([]() { o2n::gui::gamesShowList(); });
+
+    brls::Application::pushActivity(o2n::gui::mainActivity());
+    o2n::ui::script::start();
+
+    o2n::gui::refreshDoctor();
+    o2n::gui::refreshGames();
+
+    while (brls::Application::mainLoop())
+    {
     }
-    shutdown();
+
+    o2n::gui::shutdown();
     return EXIT_SUCCESS;
 }

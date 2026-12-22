@@ -1,37 +1,140 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 #include "tasks.hpp"
 
-#include <map>
-#include <memory>
-#include <set>
-
 #include "engine.hpp"
+
+#include <map>
+#include <set>
+#include <unordered_map>
 
 namespace o2n::gui
 {
 namespace
 {
-std::map<std::string, Task> g_tasks;
-std::map<std::string, int> g_ids;
-std::map<int, std::function<void(const std::string&)>> g_listeners;
-int g_nextListener = 1;
-int g_epoch = 0; // resetTasks() drops the answers of commands still running
 
-void changed(const std::string& key)
+int g_epoch                         = 0;
+unsigned long long g_finishSeq      = 0;
+unsigned long long g_localSeq       = 0;
+int g_nextListenerId                = 0;
+
+std::unordered_map<std::string, Task> g_tasks;
+std::unordered_map<std::string, int> g_jobIds;
+std::unordered_map<std::string, unsigned long long> g_localRuns;
+std::set<std::string> g_pendingReruns;
+std::set<std::string> g_watchedJobs;
+std::map<int, std::function<void(const std::string&)>> g_listeners;
+
+bool startsWith(const std::string& s, const char* prefix)
 {
-    // A listener may add or remove listeners (a page rebuilt).
+    return s.rfind(prefix, 0) == 0;
+}
+
+void notify(const std::string& key)
+{
     std::vector<int> ids;
-    for (const auto& kv : g_listeners) {
-        ids.push_back(kv.first);
-    }
-    for (int id : ids) {
+    ids.reserve(g_listeners.size());
+    for (const auto& [id, _] : g_listeners)
+        ids.push_back(id);
+
+    for (int id : ids)
+    {
         auto it = g_listeners.find(id);
-        if (it != g_listeners.end()) {
-            auto f = it->second;
-            f(key);
-        }
+        if (it == g_listeners.end())
+            continue;
+        auto cb = it->second;
+        if (cb)
+            cb(key);
     }
 }
+
+void resetRunFields(Task& t)
+{
+    t.running   = true;
+    t.stopAsked = false;
+    t.done      = 0.0;
+    t.total     = 0.0;
+    t.unit.clear();
+    t.text.clear();
+    t.left.clear();
+    t.code.clear();
+    t.error.clear();
+    t.fix.clear();
 }
+
+void startEngineTask(const std::string& key, const std::vector<std::string>& args,
+                     std::function<void(const Task&)> then, bool fetch, bool rerunnable)
+{
+    if (running(key))
+    {
+        if (rerunnable)
+            g_pendingReruns.insert(key);
+        return;
+    }
+
+    int epoch = g_epoch;
+    Task& t   = g_tasks[key];
+    resetRunFields(t);
+
+    Call call;
+    call.progress = [key, epoch](const json::Value& line) {
+        if (epoch != g_epoch)
+            return;
+        Task& entry = g_tasks[key];
+        entry.done  = line["done"].num(0.0);
+        entry.total = line["total"].num(0.0);
+        entry.unit  = line["unit"].str();
+        entry.text  = line["text"].str();
+        entry.left  = line["left"].str();
+        notify(key);
+    };
+    call.result = [key, epoch](const json::Value& data) {
+        if (epoch != g_epoch)
+            return;
+        g_tasks[key].result = data;
+    };
+    call.error = [key, epoch](const std::string& code, const std::string& text,
+                              const std::string& fix) {
+        if (epoch != g_epoch)
+            return;
+        Task& entry = g_tasks[key];
+        if (entry.stopAsked)
+        {
+            entry.code  = "stopped";
+            entry.error = "Stopped.";
+            entry.fix.clear();
+        }
+        else
+        {
+            entry.code  = code;
+            entry.error = text;
+            entry.fix   = fix;
+        }
+    };
+    call.done = [key, args, then, fetch, rerunnable, epoch](bool ok) {
+        if (epoch != g_epoch)
+            return;
+        Task& entry    = g_tasks[key];
+        entry.running  = false;
+        entry.ran      = true;
+        entry.ok       = ok;
+        entry.finished = ++g_finishSeq;
+        g_jobIds.erase(key);
+        notify(key);
+        if (then)
+            then(entry);
+        if (rerunnable && g_pendingReruns.erase(key) > 0)
+            startEngineTask(key, args, then, fetch, true);
+    };
+
+    notify(key);
+    int id = fetch ? runFetch(args, std::move(call)) : run(args, std::move(call));
+    if (g_jobIds.find(key) == g_jobIds.end() && g_tasks[key].running)
+        g_jobIds[key] = id;
+}
+
+} // namespace
 
 const Task& task(const std::string& key)
 {
@@ -44,230 +147,137 @@ bool running(const std::string& key)
     return it != g_tasks.end() && it->second.running;
 }
 
-bool isCardTask(const std::string& k)
+void startTask(const std::string& key, const std::vector<std::string>& args,
+               std::function<void(const Task&)> then)
 {
-    return k == "card" || k == "pull-logs" || k == "send-logs" || k == "push-settings" ||
-           k == "lsfg-install" || k.rfind("push:", 0) == 0 ||
-           k.rfind("pull:", 0) == 0 || k.rfind("remove:", 0) == 0;
+    startEngineTask(key, args, std::move(then), false, false);
+}
+
+void startFetchTask(const std::string& key, const std::vector<std::string>& args,
+                    std::function<void(const Task&)> then)
+{
+    startEngineTask(key, args, std::move(then), true, false);
+}
+
+unsigned long long beginLocalTask(const std::string& key, const std::string& text)
+{
+    if (running(key))
+        return 0;
+    Task& t = g_tasks[key];
+    resetRunFields(t);
+    t.text = text;
+    unsigned long long token = ++g_localSeq;
+    g_localRuns[key]         = token;
+    notify(key);
+    return token;
+}
+
+bool endLocalTask(const std::string& key, unsigned long long runToken, const std::string& code,
+                  const std::string& error, const std::string& fix)
+{
+    auto it = g_localRuns.find(key);
+    if (it == g_localRuns.end() || it->second != runToken)
+        return false;
+    g_localRuns.erase(it);
+
+    Task& t    = g_tasks[key];
+    t.running  = false;
+    t.ran      = true;
+    t.ok       = code.empty();
+    t.code     = code;
+    t.error    = error;
+    t.fix      = fix;
+    t.finished = ++g_finishSeq;
+    notify(key);
+    return true;
+}
+
+void stopTask(const std::string& key)
+{
+    auto it = g_jobIds.find(key);
+    if (it == g_jobIds.end())
+        return;
+    g_tasks[key].stopAsked = true;
+    stop(it->second);
+}
+
+bool isCardTask(const std::string& key)
+{
+    return key == "card" || key == "pull-logs" || key == "send-logs" || key == "push-settings" ||
+           key == "lsfg-install" || startsWith(key, "push:") || startsWith(key, "pull:") ||
+           startsWith(key, "remove:");
 }
 
 bool cardBusy()
 {
-    for (const auto& kv : g_tasks) {
-        if (kv.second.running && isCardTask(kv.first)) {
+    for (const auto& [k, t] : g_tasks)
+    {
+        if (t.running && isCardTask(k))
             return true;
-        }
+    }
+    return false;
+}
+
+bool anyRunning(const std::string& prefix)
+{
+    for (const auto& [k, t] : g_tasks)
+    {
+        if (t.running && startsWith(k, prefix.c_str()))
+            return true;
     }
     return false;
 }
 
 std::vector<std::string> runningWork()
 {
-    // Key prefixes and what they do; a shader pack job runs on its own.
-    static const std::pair<const char*, const char*> names[] = {
-        { "push:", "A copy to the console" },
-        { "pull:", "Fetching the modules" },
-        { "remove:", "Removing files from the console" },
-        { "remove-local:", "Removing files" },
-        { "nsp:", "A title build" },
-        { "movies:", "Re-encoding movies" },
-        { "nup:", "Extracting a NUP" },
-        { "build-app", "The build of PKP2NX" },
-        { "pull-logs", "Fetching the logs" },
-        { "lsfg-preview", "Checking experimental LSFG" },
-        { "lsfg-install", "Installing experimental LSFG" },
-        { "send-logs", "Sending the logs" },
-        { "push-settings", "Copying the settings app" },
-        { "card", "The connection test" },
-        { "setup-python", "Setting up the extractor's Python" },
-        { "bundled", "Setting up this app's version" },
-        { "adopt-local", "Taking over the games' paths" },
+    struct Entry
+    {
+        const char* prefix;
+        const char* label;
     };
+    static constexpr Entry kTable[] = {
+        {"push:", "A copy to the console"},
+        {"pull:", "Fetching the modules"},
+        {"remove:", "Removing files from the console"},
+        {"remove-local:", "Removing files"},
+        {"nsp:", "A title build"},
+        {"movies:", "Re-encoding movies"},
+        {"nup:", "Extracting a NUP"},
+        {"build-app", "The build of PKP2NX"},
+        {"pull-logs", "Fetching the logs"},
+        {"lsfg-preview", "Checking experimental LSFG"},
+        {"lsfg-install", "Installing experimental LSFG"},
+        {"send-logs", "Sending the logs"},
+        {"push-settings", "Copying the settings app"},
+        {"card", "The connection test"},
+        {"setup-python", "Setting up the extractor's Python"},
+        {"bundled", "Setting up this app's version"},
+        {"adopt-local", "Taking over the games' paths"},
+    };
+
     std::vector<std::string> out;
-    for (const auto& n : names) {
-        for (const auto& kv : g_tasks) {
-            if (kv.second.running && kv.first.rfind(n.first, 0) == 0) {
-                out.push_back(n.second);
-                break;
-            }
-        }
+    for (const auto& entry : kTable)
+    {
+        if (anyRunning(entry.prefix))
+            out.emplace_back(entry.label);
     }
     return out;
-}
-
-bool anyRunning(const std::string& prefix)
-{
-    for (const auto& kv : g_tasks) {
-        if (kv.second.running && kv.first.rfind(prefix, 0) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-namespace
-{
-// Queries asked for again while they ran: they run once more at the end,
-// so an answer never predates the change that asked for it.
-std::set<std::string> g_again;
-// Ends of tasks so far (Task::finished).
-unsigned long long g_finishes = 0;
-// The run of each task the app does itself (beginLocalTask).
-std::map<std::string, unsigned long long> g_local;
-unsigned long long g_nextLocal = 1;
-
-void begin(Task& t)
-{
-    t.running = true;
-    t.stopAsked = false;
-    t.done = t.total = 0;
-    t.unit.clear();
-    t.text.clear();
-    t.left.clear();
-    t.code.clear();
-    t.error.clear();
-    t.fix.clear();
-}
-
-void startWith(const std::string& key, const std::vector<std::string>& args,
-               std::function<void(const Task&)> then, bool fetch, bool again = false)
-{
-    Task& t = g_tasks[key];
-    if (t.running) {
-        if (again) {
-            g_again.insert(key);
-        }
-        return;
-    }
-    begin(t);
-    int epoch = g_epoch;
-    Call call;
-    call.progress = [key, epoch](const json::Value& v) {
-        if (epoch != g_epoch) {
-            return;
-        }
-        Task& t = g_tasks[key];
-        t.done = v["done"].num();
-        t.total = v["total"].num();
-        t.unit = v["unit"].str();
-        t.text = v["text"].str();
-        t.left = v["left"].str();
-        changed(key);
-    };
-    call.result = [key, epoch](const json::Value& data) {
-        if (epoch == g_epoch) {
-            g_tasks[key].result = data;
-        }
-    };
-    call.error = [key, epoch](const std::string& code, const std::string& text,
-                              const std::string& fix) {
-        if (epoch != g_epoch) {
-            return;
-        }
-        Task& t = g_tasks[key];
-        if (t.stopAsked) {
-            // However the engine ended, the user stopped it.
-            t.code  = "stopped";
-            t.error = "Stopped.";
-            t.fix.clear();
-            return;
-        }
-        t.code = code;
-        t.error = text;
-        t.fix = fix;
-    };
-    call.done = [key, epoch, then, args, fetch, again](bool ok) {
-        if (epoch != g_epoch) {
-            return;
-        }
-        Task& t = g_tasks[key];
-        t.running = false;
-        t.ran = true;
-        t.ok = ok;
-        t.finished = ++g_finishes;
-        g_ids.erase(key);
-        changed(key);
-        if (then) {
-            then(t);
-        }
-        if (again && g_again.erase(key)) {
-            startWith(key, args, then, fetch, true);
-        }
-    };
-    changed(key);
-    g_ids[key] = fetch ? runFetch(args, call) : run(args, call);
-}
-}
-
-void startTask(const std::string& key, const std::vector<std::string>& args,
-               std::function<void(const Task&)> then)
-{
-    startWith(key, args, std::move(then), false);
-}
-
-void startFetchTask(const std::string& key, const std::vector<std::string>& args,
-                    std::function<void(const Task&)> then)
-{
-    startWith(key, args, std::move(then), true);
-}
-
-unsigned long long beginLocalTask(const std::string& key, const std::string& text)
-{
-    Task& t = g_tasks[key];
-    if (t.running) {
-        return 0;
-    }
-    begin(t);
-    t.text = text;
-    unsigned long long run = g_nextLocal++;
-    g_local[key] = run;
-    changed(key);
-    return run;
-}
-
-bool endLocalTask(const std::string& key, unsigned long long run, const std::string& code,
-                  const std::string& error, const std::string& fix)
-{
-    auto it = g_local.find(key);
-    if (it == g_local.end() || it->second != run) {
-        return false; // forgotten meanwhile (resetTasks)
-    }
-    g_local.erase(it);
-    Task& t = g_tasks[key];
-    t.running = false;
-    t.ran = true;
-    t.ok = code.empty();
-    t.code = code;
-    t.error = error;
-    t.fix = fix;
-    t.finished = ++g_finishes;
-    changed(key);
-    return true;
-}
-
-void stopTask(const std::string& key)
-{
-    auto it = g_ids.find(key);
-    if (it != g_ids.end()) {
-        g_tasks[key].stopAsked = true;
-        stop(it->second);
-    }
 }
 
 void resetTasks()
 {
     stopAll();
-    g_epoch++;
+    ++g_epoch;
     g_tasks.clear();
-    g_ids.clear();
-    g_again.clear();
-    g_local.clear();
-    changed("");
+    g_jobIds.clear();
+    g_localRuns.clear();
+    g_pendingReruns.clear();
+    notify("");
 }
 
 TaskListener::TaskListener(std::function<void(const std::string& key)> f)
+    : id(++g_nextListenerId)
 {
-    id = g_nextListener++;
     g_listeners[id] = std::move(f);
 }
 
@@ -278,20 +288,41 @@ TaskListener::~TaskListener()
 
 void refreshDoctor()
 {
-    startWith("doctor", {"doctor"}, nullptr, false, true);
+    startEngineTask("doctor", {"doctor"}, {}, false, true);
 }
 
 void refreshGames()
 {
-    startWith("games", {"games"}, [](const Task& t) {
-        const json::Value& games = t.result["games"];
-        for (size_t i = 0; i < games.size(); i++) {
-            std::string folder = games[i]["folder"].str();
-            if (!folder.empty() && games[i]["error"].isNull()) {
-                refreshGame(folder);
+    startEngineTask(
+        "games", {"games"},
+        [](const Task& t) {
+            const auto& list = t.result["games"];
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                std::string folder = list[i]["folder"].str();
+                if (!folder.empty() && list[i]["error"].isNull())
+                    refreshGame(folder);
             }
-        }
-    }, false, true);
+        },
+        false, true);
+}
+
+void refreshGame(const std::string& folder)
+{
+    startEngineTask(
+        "state:" + folder, {"state", folder},
+        [folder](const Task& t) {
+            if (!t.ok)
+                return;
+            const auto& job = t.result["job"];
+            std::string jid = job["job_id"].str();
+            if (job["state"].str() == "running" && !running("watch:" + folder))
+            {
+                if (g_watchedJobs.insert(folder + "/" + jid).second)
+                    watchShaders(folder);
+            }
+        },
+        false, true);
 }
 
 void watchShaders(const std::string& folder)
@@ -302,30 +333,15 @@ void watchShaders(const std::string& folder)
 
 void buildShaders(const std::string& folder)
 {
-    // Already running (the follow ended early): follow it again.
-    if (task("state:" + folder).result["job"]["state"].str() == "running") {
+    if (task("state:" + folder).result["job"]["state"].str() == "running")
+    {
         watchShaders(folder);
         return;
     }
     startTask("shaders:" + folder, {"shaders", folder}, [folder](const Task& t) {
-        if (t.ok) {
+        if (t.ok)
             watchShaders(folder);
-        }
     });
 }
 
-void refreshGame(const std::string& folder)
-{
-    startWith("state:" + folder, {"state", folder}, [folder](const Task& t) {
-        // A build still running (started before the app was): follow it,
-        // once per build, so a follow that fails does not loop.
-        static std::set<std::string> followed;
-        const json::Value& job = t.result["job"];
-        std::string id = folder + "/" + job["id"].str();
-        if (t.ok && job["state"].str() == "running" && !running("watch:" + folder) &&
-            followed.insert(id).second) {
-            watchShaders(folder);
-        }
-    }, false, true);
-}
-}
+} // namespace o2n::gui
