@@ -16,22 +16,25 @@
 #include "o2n/spin.h"
 #include "o2n/util.h"
 
-/* What is read ahead waits in a ring, oldest first. A piece goes when the game
-   has read all it reads of it, or is BEHIND pieces further on. */
+/* What is read ahead waits in a ring, oldest first. When the ring is full, a
+   piece goes if the game has read all it reads of it, or is BEHIND further
+   on. Distances are bytes of the list: its pieces are of 1 KiB as well as
+   1 MiB, and thousands of the small ones pass in a second. */
 #define RING_BYTES (24u << 20)
-#define BEHIND 48u
+#define BEHIND (10u << 20)
 /* The game reads in nearly the same order each time, but not quite: once it is
-   past the piece to read next, reading goes on this many pieces ahead of it. */
-#define LEAD 6u
+   past the piece to read next, reading goes on LEAD ahead of it. */
+#define LEAD (1u << 20)
 /* Some data is read again much later. A piece this far past the reader is not
    where the game is now, and says nothing of how far it got. */
-#define WINDOW 128u
+#define WINDOW (6u << 20)
 #define NAP_NS 200000
 #define WAIT_NAPS 100u /* a read waits this long for its piece at most: 20 ms */
 
 enum { P_TODO, P_READING, P_READY, P_GONE };
 
 typedef struct {
+    uint64_t from;   /* bytes of the list before it */
     uint32_t at;     /* in the ring */
     uint32_t served; /* bytes */
     uint16_t refs;   /* copies going on */
@@ -70,41 +73,40 @@ static bool spent(uint32_t i)
     if (l->state == P_READING || l->refs) {
         return false;
     }
-    return l->state != P_READY || l->served >= g.piece[i].used || g.furthest > i + BEHIND;
+    return l->state != P_READY || l->served >= g.piece[i].used || g.live[g.furthest].from > l->from + BEHIND;
 }
 
-/* Under the lock: a place for len bytes, or false while the ring is full. */
-static bool place(uint32_t len, uint32_t *at)
+/* Under the lock: whether len bytes fit behind the last piece, or at the
+   ring's start, without touching the pieces kept. */
+static bool fits(uint32_t len, uint32_t *at)
 {
-    while (g.oldest < g.next && spent(g.oldest)) {
-        Live *l = &g.live[g.oldest];
-        if (l->state == P_READY) {
-            g.wasted += l->served ? 0 : g.piece[g.oldest].len;
-            l->state = P_GONE;
-        }
+    while (g.oldest < g.next && g.live[g.oldest].state == P_GONE) {
         g.oldest++;
     }
-    /* The pieces still kept lie from the oldest one's place up to g.write. */
-    uint32_t first = g.oldest;
-    while (first < g.next && g.live[first].state == P_GONE) {
-        first++;
-    }
-    if (first == g.next) {
-        g.write = 0;
+    if (g.oldest == g.next) {
         *at = 0;
         return true;
     }
-    const uint32_t tail = g.live[first].at;
+    const uint32_t tail = g.live[g.oldest].at;
     if (g.write > tail) {
-        if (len <= RING_BYTES - g.write) {
-            *at = g.write;
-            return true;
-        }
-        *at = 0;
-        return len < tail;
+        *at = len <= RING_BYTES - g.write ? g.write : 0;
+        return *at || len < tail;
     }
     *at = g.write;
     return len < tail - g.write;
+}
+
+/* Under the lock: a place for len bytes; false while the ring is full. */
+static bool place(uint32_t len, uint32_t *at)
+{
+    while (!fits(len, at)) {
+        if (!spent(g.oldest)) {
+            return false;
+        }
+        g.wasted += g.live[g.oldest].served ? 0 : g.piece[g.oldest].len;
+        g.live[g.oldest].state = P_GONE;
+    }
+    return true;
 }
 
 static void reader_main(void *arg)
@@ -116,7 +118,8 @@ static void reader_main(void *arg)
         o2n_spin_lock(&g_lock);
         if (g.furthest > g.next) {
             /* The game overtook the reader: what lies behind it is not needed. */
-            for (; g.next < g.furthest + LEAD && g.next < g.head.count; g.next++) {
+            const uint64_t goal = g.live[g.furthest].from + LEAD;
+            for (; g.next < g.head.count && g.live[g.next].from < goal; g.next++) {
                 g.live[g.next].state = P_GONE;
                 g.skipped++;
             }
@@ -168,7 +171,8 @@ bool o2n_start_reads_serve(uint64_t off, uint64_t addr, uint64_t size)
             return false;
         }
         int i = o2n_readplan_find(g.piece, g.head.count, g.order, g.oldest, off, size);
-        if (i >= 0 && (uint32_t)i > (g.next > g.furthest ? g.next : g.furthest) + WINDOW) {
+        const uint32_t now = g.next > g.furthest && g.next < g.head.count ? g.next : g.furthest;
+        if (i >= 0 && g.live[i].from > g.live[now].from + WINDOW) {
             i = -1;
         }
         Live *l = i < 0 ? NULL : &g.live[i];
@@ -272,6 +276,9 @@ void o2n_start_reads_begin(const char *dir, uint64_t image_size, uint64_t key)
         return;
     }
     o2n_readplan_sort(g.piece, g.head.count, g.order);
+    for (uint32_t i = 1; i < g.head.count; i++) {
+        g.live[i].from = g.live[i - 1].from + g.piece[i - 1].len;
+    }
     /* Above the game's threads: it waits for the card nearly all the time. */
     Result rc = threadCreate(&g.thread, reader_main, NULL, NULL, 0x4000, 0x1B, -2);
     if (R_SUCCEEDED(rc)) {
