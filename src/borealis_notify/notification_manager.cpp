@@ -83,15 +83,13 @@ float paintCard(NVGcontext* vg, const Metrics& m, const char* body, float x, flo
 
 } // namespace
 
-// Nothing to set up or tear down beyond the members.
-NotificationManager::NotificationManager()  = default;
-NotificationManager::~NotificationManager() = default;
-
 void NotificationManager::notify(const std::string& text)
 {
-    if (messages.size() >= CARD_LIMIT)
-        messages.erase(messages.begin());
     messages.push_back({ text, getCPUTimeUsec() });
+    // over the limit: the oldest card gives way
+    if (messages.size() > CARD_LIMIT)
+        messages.erase(messages.begin());
+    // wake the app so that the card shows at once
     Application::setActiveEvent(true);
 }
 
