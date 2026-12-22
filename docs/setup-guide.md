@@ -123,7 +123,9 @@ and can cause boot crashes if they are outdated.
 - **Local Co-op (`Link Play`):** Enable `ldn_mitm` on both Switches, ensure both
   consoles are on the same home Wi-Fi network, and launch the game. No external
   server is needed. (Tested this way only; local wireless without `ldn_mitm`
-  is untested.)
+  is untested.) Every console that plays together needs the title built by
+  the same PKP2NX release line: titles built before the Link Play network id
+  change (see CHANGELOG.md, Unreleased) do not see titles built after it.
 - **Private Cloud Islands:** Run `pkp2nx-cloud-server` on Docker or Unraid on
   your home network, copy `/certs/ca.der` to `sdmc:/switch/pkp2nx/cloud_ca.der`,
   and add the explicit NPLN lines **above** `127.0.0.1 *nintendo*` in

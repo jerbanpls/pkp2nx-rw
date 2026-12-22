@@ -163,10 +163,17 @@ HBP_SOURCE_README = """The source of the hacBrewPack in the Ounce2NX toolkit (GP
                               built)
   mbedtls-{mbed}.tar.gz      Mbed TLS {mbed}, the official release archive
                               (Apache-2.0 OR GPL-2.0-or-later)
-  build-hacbrewpack.sh        how the binary was built from these two: the
-                              settings it turns on in Mbed TLS's config.h,
-                              and the make calls
+  hacbrewpack-local-comm-id.patch
+                              the one change applied to that commit before
+                              it is built (git apply): the NACP step keeps a
+                              LocalCommunicationId slot already filled
+  build-hacbrewpack.sh        how the binary was built from these: the
+                              patch, the settings it turns on in Mbed TLS's
+                              config.h, and the make calls
 """
+
+
+HBP_PATCH = "hacbrewpack-local-comm-id.patch"  # in scripts/, applied by build-hacbrewpack.sh
 
 
 def hacbrewpack_source(out):
@@ -180,9 +187,11 @@ def hacbrewpack_source(out):
                 return f.read().strip()
         except OSError:
             return ""
-    if stamp(".commit") != commit or stamp(".mbedtls") != mbed:
-        die("external/bin/hacbrewpack was not built from commit %s with Mbed TLS %s (run "
-            "scripts/build-hacbrewpack.sh)" % (commit[:12], mbed))
+    patch = Path(ROOT, "scripts", HBP_PATCH).read_bytes()
+    if stamp(".commit") != commit or stamp(".mbedtls") != mbed \
+            or stamp(".patch") != hashlib.sha256(patch).hexdigest():
+        die("external/bin/hacbrewpack was not built from commit %s with Mbed TLS %s and "
+            "scripts/%s (run scripts/build-hacbrewpack.sh)" % (commit[:12], mbed, HBP_PATCH))
     src = os.path.join(ROOT, "external", "hacBrewPack-src")
     r = subprocess.run(["git", "-C", src, "rev-parse", "HEAD"], capture_output=True, text=True)
     if r.stdout.strip() != commit:
@@ -217,11 +226,12 @@ def hacbrewpack_source(out):
             elif not member.isdir():
                 die("unexpected hacBrewPack source entry: %s" % member.name)
         add("README.txt", readme.encode("utf-8"))
+        add(HBP_PATCH, patch)
         add("build-hacbrewpack.sh", Path(ROOT, "scripts", "build-hacbrewpack.sh").read_bytes())
         add(os.path.basename(tar), Path(tar).read_bytes())
     os.replace(path + ".tmp", path)
     return name, {"url": url, "commit": commit, "license": "GPL-2.0", "source": name,
-                  "mbedtls": mbed}
+                  "mbedtls": mbed, "patch": HBP_PATCH}
 
 
 def collect(switch_build, osn):

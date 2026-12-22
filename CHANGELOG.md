@@ -7,6 +7,21 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+Draft. You must own the game and supply your own dump. No game data is
+included.
+
+### Changed
+
+- **Link Play uses the game's own network id.** The title now lists the id
+  the game passes for local wireless (0x0400A3A01EE4C000) in its first slot,
+  as the profile always asked: the NSP tool used to overwrite every slot with
+  the PKP2NX title ID. This lets consoles meet other clients that speak the
+  `ldn_mitm` protocol on the same home Wi-Fi. **Rebuild the title once and
+  install it on every console that plays together:** a console with the old
+  title and one with the new title do not see each other in Link Play.
+
 ## PKP1.3.2
 
 You must own the game and supply your own dump. No game data is included.

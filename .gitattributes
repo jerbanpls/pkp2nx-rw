@@ -16,3 +16,6 @@
 
 # Unified-diff context adds a space before upstream tab indentation.
 tools/shaders/uam/o2n-uam.patch whitespace=-space-before-tab
+
+# hacBrewPack patches: src/*.c there is CRLF, so the patch is kept byte for byte.
+scripts/hacbrewpack-*.patch -text
