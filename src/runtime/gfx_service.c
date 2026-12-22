@@ -134,21 +134,20 @@ static void record_start(void)
     svcCloseHandle(buffer); /* am has its own */
     if (R_FAILED(rc)) {
         O2N_ERR("video_capture: am refused the recording buffer (InitializeGamePlayRecording on "
-                "the game's object %u: 0x%x); recording is off. Likely causes: the installed NSP "
-                "was packed before VideoCapture was enabled (rebuild and reinstall it), or the "
-                "system still has the old NSP's cached data (settings app: System, Home screen "
-                "icons, then reboot)",
+                "the game's object %u: 0x%x); recording is off. Either the installed NSP is from "
+                "before VideoCapture was on: build and install it again. Or the system still has "
+                "the old one's data: settings app, System, Home screen icons, then reboot",
                 am.object_id, rc);
         return;
     }
     rc = serviceDispatchIn(&am, 67, on);
-    if (R_FAILED(rc)) {
+    if (R_SUCCEEDED(rc)) {
+        O2N_INFO("video_capture: recording is on, with the buffer at am (through the game's "
+                 "IApplicationFunctions, object %u): hold Capture to save a clip",
+                 am.object_id);
+    } else {
         O2N_ERR("video_capture: SetGamePlayRecordingState(1): 0x%x; recording is off", rc);
-        return;
     }
-    O2N_INFO("video_capture: am has the recording buffer and recording is on (the game's "
-             "IApplicationFunctions, object %u); hold Capture to save a clip",
-             am.object_id);
 }
 
 /* --- the game's window ------------------------------------------------------------ */
@@ -240,9 +239,9 @@ void *o2n_gfx_take_window(void)
     }
     if (g_home == HOME_GAME) {
         framebufferClose(&g_game_fb);
-        g_home = HOME_NVN;
         g_o2n_gfx.nvn_window = true;
-        O2N_INFO("gfx: the game layer's framebuffer is closed; NVN presents on it from now on "
+        g_home = HOME_NVN;
+        O2N_INFO("gfx: from now on NVN presents on the game layer, whose framebuffer is closed "
                  "(uptime %lu ms)",
                  LU(ms_since(0)));
     }
@@ -451,9 +450,9 @@ bool o2n_nv_out_of_memory(const char *what)
         return false;
     }
     if (!__atomic_exchange_n(&stopped, true, __ATOMIC_ACQ_REL)) {
-        O2N_ERR("gfx: the GPU driver's memory for this process (%u MiB) is used up (GetStatus "
-                "0x1000, %u/%u/%u/%u KiB) after %s; the Switch 1 SDK stops a game here, and so "
-                "does the runtime, before the GPU driver stops the whole system",
+        O2N_ERR("gfx: the %u MiB that the GPU driver has for this process are used up (GetStatus "
+                "0x1000, %u/%u/%u/%u KiB) after %s. The game stops here, as with the Switch 1 "
+                "SDK: going on would let the GPU driver stop the whole system",
                 __nx_nv_transfermem_size >> 20, s[0] >> 10, s[1] >> 10, s[2] >> 10, s[3] >> 10,
                 what);
         o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, error, s[0], 0, "GPU driver memory used up");
@@ -488,6 +487,13 @@ static Result open_nv(void)
 
 /* --- the start -------------------------------------------------------------------------- */
 
+/* The start's failures: what did not work, and with what. */
+static bool no_graphics(const char *what, Result rc)
+{
+    O2N_ERR("gfx: %s: 0x%x; no graphics", what, rc);
+    return false;
+}
+
 bool o2n_gfx_service_start(void)
 {
     int core;
@@ -495,8 +501,7 @@ bool o2n_gfx_service_start(void)
     g_applet = appletGetAppletResourceUserId();
     Result rc = open_nv();
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: nv services: 0x%x; no graphics", rc);
-        return false;
+        return no_graphics("nv services", rc);
     }
     NWindow *window = nwindowGetDefault();
     if (!nwindowIsValid(window)) {
@@ -505,16 +510,14 @@ bool o2n_gfx_service_start(void)
     }
     rc = framebufferCreate(&g_boot_fb, window, WIDTH, HEIGHT, PIXEL_FORMAT_RGBA_8888, IMAGES);
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: framebuffer on the default window: 0x%x; no graphics", rc);
-        return false;
+        return no_graphics("framebuffer on the default window", rc);
     }
     g_home = HOME_BOOT; /* before the thread: it reads it */
     rc = make_thread(&core, &cores);
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: service thread: 0x%x; no graphics", rc);
         g_home = HOME_NONE;
         framebufferClose(&g_boot_fb);
-        return false;
+        return no_graphics("service thread", rc);
     }
     __atomic_store_n(&g_o2n_gfx.ready, true, __ATOMIC_RELEASE);
     O2N_INFO("gfx: aruid 0x%lx; %ux%u framebuffer x%u on the boot layer (%u bytes each), "
