@@ -4,10 +4,33 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## Unreleased
+## PKP1.4-pre1
 
-Draft. You must own the game and supply your own dump. No game data is
-included.
+A test build for everyone who wants to try the next version early. You must own
+the game and supply your own dump. No game data is included. Everyone else can
+stay on PKP1.3.2.
+
+**The rewrite.** PKP2NX has been written again for Pokopia only, as our own code:
+the runtime, the settings app, the desktop app and the tools. What still equals
+Ounce2NX's text is mostly names, addresses and licence texts that have to be the
+same; its credit and its licence notice stay. It should play as before. Anything
+that does not is a bug we want to hear about.
+
+### How to update
+
+1. **Back up your save with JKSV first** (homebrew menu → JKSV → Pokopia → back up).
+2. On the Switch, open the PKP2NX app, switch **Test builds** on, then **System →
+   Updates**. From PKP1.3 or newer this needs no PC, and your shader packs stay.
+3. **Only if you use Link Play:** build the title once more with the desktop app and
+   install it on every console that plays together (see *Changed* below).
+
+If you run the shader build again in the desktop app, it translates the shaders
+once more first. Finished shaders are kept.
+
+**Please send your log** if something is worse than before:
+`/switch/pkp2nx/games/pokopia/logs/last.log` (and `prev.log` after a crash), in the
+issues here on GitHub. **Undo last update** in the PKP2NX app brings the previous
+version back.
 
 ### Added
 
