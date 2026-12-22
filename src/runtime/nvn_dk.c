@@ -5916,195 +5916,212 @@ static uint32_t sampler_desc(NvnCall *c)
 
 /* --- queues and replay ---------------------------------------------------------------- */
 
-/* Service thread time (ticks) spent waiting: for a swapchain image in
-   present, for the GPU to free command memory (a ring slice; any submit),
-   of that in presents, and in dkQueuePresentImage. */
+/* Ticks the service thread waited: in dkQueueAcquireImage (present), for
+   command memory the GPU still reads (any submit; the part of it in
+   presents), and in dkQueuePresentImage. */
 static uint64_t g_acquire_ticks, g_ringwait_ticks, g_pring_ticks, g_qpresent_ticks;
-static uint64_t g_ring_taken; /* command ring slices taken, all queues */
-static uint32_t g_sc_nimg; /* swapchain images of the window presented last */
+static uint64_t g_ring_taken; /* command ring slices handed to deko3d, every queue */
+static uint32_t g_sc_nimg;    /* how many swapchain images the last presented window has */
 
-/* gpu_swapchain_images (o2n/config.h): 0 as many as the window's textures. */
+/* gpu_swapchain_images (o2n/config.h); 0: one for each texture of the window. */
 static uint32_t g_sc_images;
 
 void o2n_nvn_set_swapchain_images(uint32_t n)
 {
-    g_sc_images = n >= 2 && n <= NVN_SC_IMAGES_MAX ? n : 0;
+    bool valid = n >= 2 && n <= NVN_SC_IMAGES_MAX;
+    g_sc_images = valid ? n : 0;
 }
 
-/* Each queue's command ring: 16 MiB. The ring, not the game's own frame
-   pacing, limits how far ahead of the GPU the commands can be: with a
-   small ring the GPU holds only a few milliseconds of work after a present
-   and can run dry while the game prepares its next submit. The frame
-   pacing summary gives the command memory a frame.
-   Only the first queue gets that much, like the scratch memory: games draw
-   on one queue, and the others carry copies and fences, so they get
-   RING_SLICES_SMALL slices (4 MiB), 36 MiB less in all. A queue that runs
-   out waits for the GPU to pass its oldest slice; the frame pacing summary
-   gives that wait ("other submits waited"). */
+/* A queue's command memory is a ring of slices. How far the replay can run
+   ahead of the GPU depends on its size, not on the game's frame pacing: too
+   small, and the GPU has only a few milliseconds of work left after a
+   present and idles until the game's next submit. So the first queue, which
+   the game draws on, has 16 MiB. The rest only see copies and fences and
+   make do with 4 MiB (36 MiB saved over all queues). When a ring is full
+   the replay waits until the GPU is past its oldest slice, which the frame
+   pacing summary shows as "other submits waited"; it also shows the command
+   memory a frame takes. */
+#define RING_SLICE (256u << 10)
 #define RING_SLICES 64
 #define RING_SLICES_SMALL 16
-#define RING_SLICE (256u << 10)
-#define QB_OLD 8 /* replaced QueueBlock blocks a queue keeps until it closes */
 
-/* A GPU memory block of a queue's own (queue_block), its size, and the
-   smaller blocks it replaced: commands not yet run may still use them, so
-   they go at queue_fini. */
+/* A GPU block one queue uses for itself and enlarges on demand. Commands on
+   their way to the GPU may still name the blocks it had before, so those
+   stay until queue_fini. */
+#define QB_OLD 8
 typedef struct {
     DkMemBlock mem;
     uint32_t size;
-    DkMemBlock old[QB_OLD];
     uint32_t nold;
+    DkMemBlock old[QB_OLD];
 } QueueBlock;
-#define PROG_N 256u /* list progress slots per queue (list_passed) */
 
+/* What deko3d's counter report writes: the counter, then the GPU's time. */
 typedef struct {
-    uint64_t value, ts; /* a deko3d counter report: the counter, then the GPU timestamp */
+    uint64_t value, ts;
 } ProgSlot;
+#define PROG_N 256u /* list reports a queue has room for */
+
+/* The newest use of a ring slice: the list it was in, and which end marks
+   of that list came after everything in the slice. */
+typedef struct {
+    uint32_t seq;
+    bool reported; /* the list's progress report */
+    bool fenced;   /* the slice's fence */
+} SliceUse;
 
 typedef struct {
-    DkMemBlock ring;
-    DkMemBlock c0; /* the queue's graphics bank 0 block (c0_stage) */
-    uint32_t nslices; /* RING_SLICES or RING_SLICES_SMALL */
-    uint32_t slice;
-    bool armed[RING_SLICES];
-    DkFence fence[RING_SLICES];
+    DkMemBlock ring, c0;       /* command memory; graphics bank 0 (c0_stage) */
+    uint32_t nslices, slice;   /* slices in the ring; the next one to hand out */
+    uint32_t ntouched;         /* slices the open list has, in touched[] */
     uint32_t touched[RING_SLICES];
-    uint32_t ntouched;
+    bool armed[RING_SLICES];   /* the GPU may still read the slice */
+    DkFence fence[RING_SLICES];
+    SliceUse use[RING_SLICES];
     DkFence finish;
-    /* List progress (list_passed): the seq-th list this queue ends
-       (ring_submit) ends with a timestamp report into slot seq % PROG_N of
-       prog, which the CPU reads uncached. The GPU writes it through its L2
-       cache: its last reports can stay there until the next submission's
-       flush (deko3d's postSubmitFlush), so a queue that gets no further
-       submission can show a list it finished as not passed. */
+    /* Progress of the queue's lists. A list's number is seq when it ends
+       (ring_submit); it then writes a timestamp report to entry number %
+       PROG_N of prog, CPU uncached. The report passes through the GPU's L2
+       and may sit there until deko3d's flush after the next submission
+       (postSubmitFlush), so the last list of a queue that goes quiet can
+       look unfinished although it is done. */
     DkMemBlock prog;
     volatile ProgSlot *prog_cpu;
-    /* A copy of the fence after the newest list's last slice, and that
-       list's seq + 1 (0: the list wrote no slice). Its semaphore is in
-       memory neither the CPU nor the GPU caches (deko3d), so it shows the
-       GPU passed the list at once, where the progress report can wait in
-       the GPU's L2 until the next submission: the early lists' "nothing to
-       do" check (ring_dry) would miss a GPU that has run dry. */
+    DkGpuAddr prog_gpu;
+    uint32_t seq;              /* lists ended so far */
+    uint8_t prog_ok[PROG_N];   /* the entry belongs to a list that reports */
+    uint64_t list_rec[PROG_N]; /* the list's last record: brackets a GPU fault */
+    /* The fence behind the last slice of the newest list, for ring_dry: a
+       fence's semaphore is in memory no cache holds (deko3d), so unlike the
+       report it shows at once that the GPU ran dry. last_fence_seq is that
+       list's number + 1, 0 when the list wrote no slice. */
     DkFence last_fence;
     uint32_t last_fence_seq;
-    DkGpuAddr prog_gpu;
-    uint32_t seq;                    /* lists ended so far */
-    uint8_t prog_ok[PROG_N];         /* that list's slot got its report */
-    uint64_t list_rec[PROG_N];       /* that list's last record (a GPU fault's bracket) */
-    uint32_t slice_seq[RING_SLICES]; /* the list a slice was last in */
-    bool slice_prog[RING_SLICES];    /* ... and that list's report came after all of it */
-    bool slice_fenced[RING_SLICES];  /* ... and a fence came after all of it too */
-    /* clear_slices: the block of the 2D image the queue clears and copies
-       into slices of 3D textures. copy_slices: the block a slice of a 3D
-       texture passes through. blit_image: the 2D images of a blit's source
-       and destination slices. */
+    uint32_t ev_list; /* number + 1 of the newest list that waits for an event */
+    bool sent;        /* the queue got work after gpu_serialize's last wait for it */
+    /* Blocks for copies that need a detour: the 2D image clear_slices
+       clears and copies into a 3D texture's slices, copy_slices' buffer
+       between two 3D slices, and the 2D images for the source and
+       destination slice of a blit. */
     QueueBlock clr, stg, bsrc, bdst;
-    /* What the image holds after the queue's commands so far: the format,
-       size and colour of its last clear of every channel (clr_ok), so a
-       clear of the next slice with the same only copies it again. */
+    /* clear_slices: what its image was last cleared to on every channel. The
+       same clear for another slice needs only the copy. */
     bool clr_ok;
     uint32_t clr_fmt, clr_w, clr_h, clr_rgba[4];
-    uint32_t ev_list; /* the newest list with an event wait, + 1 (0: none) */
-    bool sent; /* work went to the queue since gpu_serialize last waited for it */
 } QueueRing;
 
 static QueueRing g_rings[NVN_MAX_QUEUES];
 
-/* A queue block of at least need bytes (64 KiB steps; GPU cached, CPU
-   uncached, for images too). A larger one replaces it, the old one kept
-   until the queue closes. False (logged once) without one; *grown when it
-   was replaced. */
+static inline uint32_t queue_index(const NvnQueueHost *q)
+{
+    return (uint32_t)(q - g_nvn.queues);
+}
+
+/* Makes sure b has need bytes, rounded up to 64 KiB, usable for images too.
+   *grown tells that a new block took the old one's place (its contents did
+   not move over). False when that is not possible. */
 static bool queue_block(QueueBlock *b, uint64_t need, const char *what, bool *grown)
 {
-    need = (need + 0xFFFF) & ~(uint64_t)0xFFFF;
+    const uint64_t size = (need + 0xFFFF) & ~(uint64_t)0xFFFF;
     *grown = false;
-    if (need <= b->size) {
+    if (size <= b->size) {
         return true;
     }
-    if (b->mem && b->nold == QB_OLD) {
+    if (b->mem && b->nold >= QB_OLD) {
         ONCE("NVN: %s: the queue replaced its block %u times; larger ones refused", what,
              QB_OLD);
         return false;
     }
-    if (need > 0xFFFFFFFFull) {
-        return false;
+    if (size >> 32) {
+        return false; /* deko3d takes 32-bit sizes */
     }
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)need);
-    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
-    DkMemBlock mb = memblock_create(&mm);
-    if (!mb) {
-        ONCE("NVN: %s: no memory for a %lu KiB block", what, (unsigned long)(need >> 10));
+    DkMemBlockMaker mk;
+    dkMemBlockMakerDefaults(&mk, g_nvn.dev, (uint32_t)size);
+    mk.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+    DkMemBlock fresh = memblock_create(&mk);
+    if (!fresh) {
+        ONCE("NVN: %s: no memory for a %lu KiB block", what, (unsigned long)(size >> 10));
         return false;
     }
     if (b->mem) {
         b->old[b->nold++] = b->mem;
     }
-    b->mem = mb;
-    b->size = (uint32_t)need;
+    b->mem = fresh;
+    b->size = (uint32_t)size;
     *grown = true;
     return true;
 }
 
 static void queue_block_free(QueueBlock *b)
 {
+    while (b->nold) {
+        dkMemBlockDestroy(b->old[--b->nold]);
+    }
     if (b->mem) {
         dkMemBlockDestroy(b->mem);
     }
-    for (uint32_t i = 0; i < b->nold; i++) {
-        dkMemBlockDestroy(b->old[i]);
-    }
-    memset(b, 0, sizeof(*b));
+    *b = (QueueBlock){0};
 }
-static uint64_t g_prog_skipped, g_prog_waited; /* slice and report waits left out / made */
 
-/* Has the GPU passed the end of list seq of ring r? 1 yes, 0 no, -1 not
-   known from memory (no report for that list, or its slot already holds a
-   later list's): the caller then waits on a fence. A fence wait is a call
-   into the GPU driver even for a fence long passed, which this saves. The
-   report is a timestamp at the crop unit, like the frame pacing ones:
-   written once the work before it has gone through. */
+/* Questions about the GPU's progress answered by a report alone, and those
+   that took a fence. */
+static uint64_t g_prog_skipped, g_prog_waited;
+
+/* Whether the GPU is past the end of list seq: 1 yes, 0 no, -1 when memory
+   does not tell (the list wrote no report, or a later list has its entry)
+   and only a fence can. Worth asking first: even a wait on a fence long
+   passed is a call into the GPU driver. The report is taken at the crop
+   unit, so it lands after all work ahead of it. */
 static int list_passed(const QueueRing *r, uint32_t seq)
 {
-    uint32_t age = r->seq - seq;
-    if (!r->prog_cpu || age == 0 || age > PROG_N || !r->prog_ok[seq % PROG_N]) {
-        return -1;
+    const uint32_t k = seq % PROG_N;
+    const uint32_t back = r->seq - seq; /* 1 for the newest ended list */
+    if (r->prog_cpu && back - 1 < PROG_N && r->prog_ok[k]) {
+        return r->prog_cpu[k].ts != 0;
     }
-    return r->prog_cpu[seq % PROG_N].ts != 0;
+    return -1;
 }
 
-/* Whether the queue's newest list with an event wait may be ahead of the
-   GPU (not known counts, unless PROG_N lists went out since): gpu_serialize
-   does not wait for the queue then, as another queue's later list may
-   signal it. Not only the list just sent: an empty list after a waiting
-   one would make the service thread wait for a queue that waits for a
-   signal it has not sent yet. */
+/* Whether the GPU may still have to get past the queue's newest event wait.
+   gpu_serialize must not wait for such a queue: the signal may be in a list
+   of another queue that the service thread has yet to send. Looking only at
+   the last list would miss an empty one sent after the waiting one. "Does
+   not tell" counts as ahead, but not once PROG_N lists went out since. */
 static bool ev_wait_ahead(const QueueRing *r)
 {
-    uint32_t s = r->ev_list - 1;
-    return r->ev_list && r->seq - s <= PROG_N && list_passed(r, s) != 1;
+    if (!r->ev_list) {
+        return false;
+    }
+    const uint32_t waiting = r->ev_list - 1;
+    return r->seq - waiting <= PROG_N && list_passed(r, waiting) != 1;
 }
 
+/* Waits until the GPU no longer reads slice s of q's ring. */
+static void slice_wait(NvnQueueHost *q, QueueRing *r, uint32_t s)
+{
+    const SliceUse *u = &r->use[s];
+    if (u->reported && list_passed(r, u->seq) == 1) {
+        g_prog_skipped++;
+        return;
+    }
+    const uint64_t start = armGetSystemTick();
+    if (u->fenced) {
+        dkFenceWait(&r->fence[s], -1);
+    } else {
+        /* The slice was taken for its list's report, after the last fence.
+           Rare: the ring has to come round before the GPU ends that list. */
+        dkQueueWaitIdle(q->q);
+    }
+    g_ringwait_ticks += armGetSystemTick() - start;
+    g_prog_waited++;
+}
+
+/* Gives q's command buffer the next slice of its ring. */
 static void ring_take(NvnQueueHost *q, QueueRing *r)
 {
-    uint32_t s = r->slice;
+    const uint32_t s = r->slice;
     if (r->armed[s]) {
-        if (r->slice_prog[s] && list_passed(r, r->slice_seq[s]) == 1) {
-            g_prog_skipped++;
-        } else {
-            uint64_t t0 = armGetSystemTick();
-            if (r->slice_fenced[s]) {
-                dkFenceWait(&r->fence[s], -1);
-            } else {
-                /* Only the list's last report came after this slice (the
-                   report itself needed it): nothing to wait on but the
-                   queue. Only when the ring comes round to it before the
-                   GPU passed that list. */
-                dkQueueWaitIdle(q->q);
-            }
-            g_ringwait_ticks += armGetSystemTick() - t0;
-            g_prog_waited++;
-        }
+        slice_wait(q, r, s);
         r->armed[s] = false;
     }
     dkCmdBufAddMemory(q->cb, r->ring, s * RING_SLICE, RING_SLICE);
@@ -6112,74 +6129,77 @@ static void ring_take(NvnQueueHost *q, QueueRing *r)
     if (r->ntouched < r->nslices) {
         r->touched[r->ntouched++] = s;
     }
-    r->slice = (s + 1) % r->nslices;
+    r->slice = s + 1 < r->nslices ? s + 1 : 0;
 }
 
+/* deko3d's callback: the command buffer is out of memory in mid list. */
 static void cb_add_mem(void *user, DkCmdBuf cb, size_t min)
 {
     (void)cb;
     NvnQueueHost *q = user;
-    QueueRing *r = &g_rings[q - g_nvn.queues];
+    QueueRing *r = &g_rings[queue_index(q)];
     if (min > RING_SLICE) {
         O2N_ERR("NVN: deko3d asked for 0x%lx bytes of command memory at once",
                 (unsigned long)min);
     }
     if (r->ntouched >= r->nslices) {
-        /* Cannot happen while replay_rec splits at half the ring. */
+        /* replay_rec starts a new list at half a ring, long before this. */
         O2N_ERR("NVN: one command list used the whole command ring");
     }
     ring_take(q, r);
 }
 
-/* Work went to a game queue (a list, fence, wait or present): its next
-   gpu_serialize wait is needed. */
+/* Notes that a game queue got work (list, fence, wait, present), for
+   gpu_serialize. */
 static void queue_sent(DkQueue dq)
 {
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        if (g_nvn.queues[i].q == dq) {
-            g_rings[i].sent = true;
-        }
+        g_rings[i].sent |= g_nvn.queues[i].q == dq;
     }
 }
 
-/* Sends what the queue's own command buffer holds (fences, waits). A queue
-   in its error state is left alone: deko3d reports a flush there as an
-   error. */
+/* Sends the fences and waits a queue holds back. Not on a failed queue,
+   where deko3d reports the flush itself as an error. */
 static void queue_flush(DkQueue dq)
 {
-    if (!dkQueueIsInErrorState(dq)) {
-        dkQueueFlush(dq);
-        queue_sent(dq);
+    if (dkQueueIsInErrorState(dq)) {
+        return;
     }
+    dkQueueFlush(dq);
+    queue_sent(dq);
 }
 
+/* Opens a new list on q. */
 static void ring_begin(NvnQueueHost *q)
 {
-    QueueRing *r = &g_rings[q - g_nvn.queues];
-    dkCmdBufClear(q->cb);
+    QueueRing *r = &g_rings[queue_index(q)];
     r->ntouched = 0;
+    dkCmdBufClear(q->cb);
     ring_take(q, r);
 }
 
 static void ts_submitted(const NvnQueueHost *q, DkFence *f, uint32_t seq, bool prog);
 static void ts_poll(void);
+static void compute_wait(NvnQueueHost *q);
 
-/* gpu_serialize (o2n_nvn_set_serialize): 1 the service thread waits for the
-   GPU after each list; 2 before queued calls other than queue work, once a
-   list went out since the last wait (serialize_wait); 3 before each list,
-   for the other queues (no two queues' lists on the GPU at once); 4 as 3,
-   but an idle queue only gets the fence, so the GPU switches to it while
-   the service thread goes on; 5 before each list, for the queue's own
-   earlier work only (no two lists of one queue on the GPU at once). A
-   diagnostic: whether a hang needs the replay to run ahead of the GPU. */
+/* gpu_serialize (o2n_nvn_set_serialize), a diagnostic for hangs that need
+   the replay to run ahead of the GPU. The service thread waits for the GPU:
+     1  after each list;
+     2  before queued calls that are no queue work, if a list went out since
+        the last wait (serialize_wait);
+     3  before each list, on all other queues: never lists of two queues on
+        the GPU together;
+     4  like 3, except that a queue with nothing new gets a fence nobody
+        waits for: the GPU switches to it while the replay goes on;
+     5  before each list, on its own queue: never two lists of one queue on
+        the GPU together. */
 static uint32_t g_serialize;
 static bool g_serialize_sent;
-/* gpu_serialize's waits: ticks and waits for queues work went to since
-   their last wait [1] and for idle ones [0], queues left out (an event
-   wait ahead). */
+/* Its waits, [1] on queues that got work since the one before and [0] on
+   the others: ticks and count. Then the queues it passed over. */
 static uint64_t g_ser_ticks[2], g_ser_waits[2], g_ser_skips;
-/* gpu_serialize kick: the last fence each idle queue got, never waited
-   for; a queue gets the next one only once the GPU passed it. */
+/* Mode 4's fence of each idle queue. The next is sent once the GPU is past
+   it. */
 static DkFence g_ser_kick[NVN_MAX_QUEUES];
 static bool g_ser_kicked[NVN_MAX_QUEUES];
 
@@ -6188,10 +6208,10 @@ void o2n_nvn_set_serialize(uint32_t mode)
     g_serialize = mode;
 }
 
-/* gpu_zcull (o2n_nvn_set_zcull): 0 every game queue has a zcull context,
-   1 the first queue only, 2 none. Each deko3d queue with zcull binds its
-   own context and the same zcull region; the GPU saves and restores it when
-   it switches between queues (a queue waiting for another's event). */
+/* gpu_zcull (o2n_nvn_set_zcull): which game queues get a zcull context: 0
+   all, 1 the first, 2 none. In deko3d each has its own context over one
+   shared zcull region, which the GPU saves and restores whenever it changes
+   queues (one waits for an event of another). */
 static uint32_t g_zcull;
 
 void o2n_nvn_set_zcull(uint32_t mode)
@@ -6199,21 +6219,24 @@ void o2n_nvn_set_zcull(uint32_t mode)
     g_zcull = mode;
 }
 
-static uint32_t g_target_barrier_mode; /* gpu_target_barrier, O2N_TARGET_BARRIER_* */
+/* gpu_target_barrier: O2N_TARGET_BARRIER_*, whether it is on at all, the
+   barriers it added and how many of them the last summary had. */
+static uint32_t g_target_barrier_mode;
 static bool g_target_barrier = true;
-static uint64_t g_tb_added, g_tb_logged; /* barriers added; added at the last summary */
+static uint64_t g_tb_added, g_tb_logged;
 
 void o2n_nvn_set_target_barrier(uint32_t mode)
 {
-    g_target_barrier_mode = mode;
     g_target_barrier = mode != O2N_TARGET_BARRIER_OFF;
+    g_target_barrier_mode = mode;
 }
 
-/* gpu_l2_wait (o2n_nvn_set_l2_wait): bit 1 L2 flushes inside a list (game
-   barriers, the runtime's own), bit 2 list ends and lone fences. The
-   Switch 1 driver sends SetReference before its L2 cache flush (and none at
-   a queue flush); deko3d sends the flush alone, and after every flush. A
-   DkBarrier_Full puts SetReference before it. */
+/* gpu_l2_wait (o2n_nvn_set_l2_wait): where a SetReference goes before
+   deko3d's L2 flush. Bit 1: flushes in a list (the game's barriers and ours);
+   bit 2: at the end of lists and at fences sent alone. The Switch 1 driver
+   has SetReference ahead of its L2 flush and none at a queue flush; deko3d
+   has none ahead of it and one behind every flush. DkBarrier_Full is the
+   barrier that puts one first. */
 static uint32_t g_l2_wait;
 
 void o2n_nvn_set_l2_wait(uint32_t mode)
@@ -6221,36 +6244,35 @@ void o2n_nvn_set_l2_wait(uint32_t mode)
     g_l2_wait = mode;
 }
 
-/* gpu_serialize waits for game queue i to go idle, also for a queue
-   nothing went to since its last wait: each wait is a fence with a cache
-   flush on that queue, a driver call and the wait. Leaving out the waits
-   for such queues can bring back a GPU hang. */
+/* gpu_serialize's wait for one game queue. Each is a fence with a cache
+   flush, a driver call and the wait itself, and queues that got no work
+   since the last one need it too: without it the GPU hang can come back. */
 static void serialize_idle(uint32_t i)
 {
-    DkQueue dq = g_nvn.queues[i].q;
+    const DkQueue dq = g_nvn.queues[i].q;
+    QueueRing *r = &g_rings[i];
     if (!dq) {
         return;
     }
-    if (ev_wait_ahead(&g_rings[i]) || dkQueueIsInErrorState(dq)) {
+    if (ev_wait_ahead(r) || dkQueueIsInErrorState(dq)) {
         g_ser_skips++;
         return;
     }
-    bool sent = g_rings[i].sent;
-    uint64_t t0 = armGetSystemTick();
-    if (g_serialize == 4 && !sent) {
-        if (g_ser_kicked[i] && dkFenceWait(&g_ser_kick[i], 0) != DkResult_Success) {
-            g_ser_skips++;
-            return;
-        }
+    const uint64_t start = armGetSystemTick();
+    const bool busy = r->sent;
+    if (busy || g_serialize != 4) {
+        dkQueueWaitIdle(dq);
+    } else if (!g_ser_kicked[i] || dkFenceWait(&g_ser_kick[i], 0) == DkResult_Success) {
         dkQueueSignalFence(dq, &g_ser_kick[i], true);
         dkQueueFlush(dq);
         g_ser_kicked[i] = true;
     } else {
-        dkQueueWaitIdle(dq);
+        g_ser_skips++;
+        return;
     }
-    g_ser_ticks[sent] += armGetSystemTick() - t0;
-    g_ser_waits[sent]++;
-    g_rings[i].sent = false;
+    r->sent = false;
+    g_ser_waits[busy]++;
+    g_ser_ticks[busy] += armGetSystemTick() - start;
 }
 
 static void serialize_wait(void)
@@ -6261,126 +6283,148 @@ static void serialize_wait(void)
     g_serialize_sent = false;
 }
 
-static void compute_wait(NvnQueueHost *q);
-
-/* Hand-offs of finished lists to the GPU (dkQueueSubmitCommands and the
-   flush, which can wait in deko3d for its own fences): ticks and count,
-   for the frame trace's split of a replay (NC_SUBMIT). */
+/* Lists given to the GPU: the ticks that took (deko3d's submit and flush
+   may wait for its own fences) and their number. NC_SUBMIT's share in the
+   frame trace. */
 static uint64_t g_handoff_ticks, g_handoff_n;
 
+/* Fences for the slices of the open list from the i-th on; signalling one
+   can itself take another slice, which then gets one too. Returns how many
+   slices have one. */
+static uint32_t slices_fence(NvnQueueHost *q, QueueRing *r, uint32_t i)
+{
+    for (; i < r->ntouched; i++) {
+        const uint32_t s = r->touched[i];
+        dkCmdBufSignalFence(q->cb, &r->fence[s], false);
+        r->use[s].fenced = true;
+        r->armed[s] = true;
+    }
+    return i;
+}
+
+/* Clears the open list's progress entry for its report. Not when the list
+   that had it before has not reported yet: that report may still come. */
+static bool report_open(QueueRing *r)
+{
+    const uint32_t k = r->seq % PROG_N;
+    r->prog_ok[k] = 0;
+    if (!r->prog_cpu || (r->seq >= PROG_N && !r->prog_cpu[k].ts)) {
+        return false;
+    }
+    r->prog_cpu[k].value = 0;
+    r->prog_cpu[k].ts = 0;
+    __asm__ volatile("dsb st" ::: "memory");
+    r->prog_ok[k] = 1;
+    return true;
+}
+
+/* Notes a queue that went into its error state, and logs the first one. */
+static void queue_error_check(NvnQueueHost *q)
+{
+    static bool told;
+    if (!q->in_error && dkQueueIsInErrorState(q->q)) {
+        __atomic_store_n(&q->in_error, 1, __ATOMIC_RELEASE);
+    }
+    if (q->in_error && !told) {
+        told = true;
+        O2N_ERR("NVN: deko3d queue %u is in its error state (a GPU fault) at submit %lu; "
+                "%lu draws so far, %u deko3d errors",
+                queue_index(q) + 1, (unsigned long)q->submits, (unsigned long)q->draws,
+                g_dk_errors);
+    }
+}
+
+/* Ends q's open list and sends it. The order at the end of the list matters:
+   the waits for its work, the fences of what the list used (they free it for
+   reuse), and last the progress report, which covers all of that. */
 static void ring_submit(NvnQueueHost *q)
 {
-    QueueRing *r = &g_rings[q - g_nvn.queues];
+    const uint32_t qi = queue_index(q);
+    QueueRing *r = &g_rings[qi];
     ts_poll();
-    /* This list's progress slot, if the list before in it is done (its
-       report is in): cleared now, its report goes last in the list. */
-    uint32_t k = r->seq % PROG_N;
-    r->prog_ok[k] = 0;
-    if (r->prog_cpu && (r->seq < PROG_N || r->prog_cpu[k].ts)) {
-        r->prog_cpu[k].value = 0;
-        r->prog_cpu[k].ts = 0;
-        __asm__ volatile("dsb st" ::: "memory");
-        r->prog_ok[k] = 1;
-    }
-    /* gpu_l2_wait = lists: SetReference ends the list, ahead of deko3d's L2
-       flush after the submit. First, so a slice it takes gets its fence. */
+    const uint32_t k = r->seq % PROG_N;
+    const bool reports = report_open(r);
+    /* gpu_l2_wait: the SetReference for deko3d's flush after the submit.
+       Ahead of the fences, as it can take a slice. */
     if (g_l2_wait & 2) {
         dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
     }
-    /* Every slice this submit wrote is free again once the GPU passed here,
-       and so are the compute ring's parts it took slots in (cs_part_wait);
-       compute jobs at the list's end are waited for first (compute_wait). */
+    /* The fences also free parts of the compute constant ring
+       (cs_part_wait), so jobs still running must finish first. */
     compute_wait(q);
-    for (uint32_t i = 0; i < r->ntouched; i++) {
-        uint32_t s = r->touched[i];
-        dkCmdBufSignalFence(q->cb, &r->fence[s], false);
-        r->armed[s] = true;
-        r->slice_fenced[s] = true;
-    }
-    for (uint32_t p = 0, qi = (uint32_t)(q - g_nvn.queues); p < C0_RING_PARTS; p++) {
+    uint32_t fenced = slices_fence(q, r, 0);
+    for (uint32_t p = 0; p < C0_RING_PARTS; p++) {
         if (g_cs_state[p][qi] & 1) {
             dkCmdBufSignalFence(q->cb, &g_cs_fence[p][qi], false);
             g_cs_state[p][qi] = 2;
         }
     }
-    if (r->ntouched) {
-        ts_submitted(q, &r->fence[r->touched[r->ntouched - 1]], r->seq, r->prog_ok[k]);
+    fenced = slices_fence(q, r, fenced); /* a slice those fences took */
+    DkFence *last = fenced ? &r->fence[r->touched[fenced - 1]] : NULL;
+    if (last) {
+        ts_submitted(q, last, r->seq, reports);
     }
-    uint32_t fenced = r->ntouched;
-    /* The fence after the list's last fenced slice (not a slice the report
-       took after it). Copied after the submit: deko3d fills a fence in when
-       the list is submitted (Queue::signalFence), and a copy made before
-       holds the slice's previous fence, long passed. */
-    const uint32_t last_slice = fenced ? r->touched[fenced - 1] : UINT32_MAX;
-    if (r->prog_ok[k]) {
+    if (reports) {
         dkCmdBufReportCounter(q->cb, DkCounter_Timestamp, r->prog_gpu + k * sizeof(ProgSlot));
     }
     for (uint32_t i = 0; i < r->ntouched; i++) {
-        uint32_t s = r->touched[i];
-        r->slice_seq[s] = r->seq;
-        r->slice_prog[s] = r->prog_ok[k];
-        if (i >= fenced) {
-            /* Taken for the report: no fence after it. */
+        const uint32_t s = r->touched[i];
+        r->use[s].seq = r->seq;
+        r->use[s].reported = reports;
+        if (i >= fenced) { /* the report took it: no fence behind it */
+            r->use[s].fenced = false;
             r->armed[s] = true;
-            r->slice_fenced[s] = false;
         }
     }
-    r->list_rec[r->seq % PROG_N] = q->records;
+    r->list_rec[k] = q->records;
     r->seq++;
-    DkCmdList list = dkCmdBufFinishList(q->cb);
-    gpu_error_poll(q, g_ring_rec_lo[q - g_nvn.queues]);
-    g_ring_rec_lo[q - g_nvn.queues] = q->records;
-    for (uint32_t i = 0; (g_serialize == 3 || g_serialize == 4) && i < NVN_MAX_QUEUES; i++) {
-        if (g_nvn.queues[i].q != q->q) {
-            serialize_idle(i);
+    const DkCmdList list = dkCmdBufFinishList(q->cb);
+    gpu_error_poll(q, g_ring_rec_lo[qi]);
+    g_ring_rec_lo[qi] = q->records;
+    if (g_serialize == 3 || g_serialize == 4) {
+        for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
+            if (i != qi) {
+                serialize_idle(i);
+            }
         }
+    } else if (g_serialize == 5 && r->sent) {
+        serialize_idle(qi);
     }
-    if (g_serialize == 5 && r->sent) {
-        serialize_idle((uint32_t)(q - g_nvn.queues));
-    }
-    const uint64_t h0 = armGetSystemTick();
+    const uint64_t start = armGetSystemTick();
     dkQueueSubmitCommands(q->q, list);
     dkQueueFlush(q->q);
-    if (last_slice != UINT32_MAX) {
-        r->last_fence = r->fence[last_slice];
-        r->last_fence_seq = r->seq; /* the list just sent (seq - 1), + 1 */
-    } else {
-        r->last_fence_seq = 0;
+    /* Only now: deko3d fills in a list's fences as it submits the list
+       (Queue::signalFence). Before, this was still the slice's last fence,
+       passed long ago. */
+    r->last_fence_seq = last ? r->seq : 0;
+    if (last) {
+        r->last_fence = *last;
     }
     r->sent = true;
-    g_handoff_ticks += armGetSystemTick() - h0;
+    g_serialize_sent = true;
+    g_handoff_ticks += armGetSystemTick() - start;
     g_handoff_n++;
     q->submits++;
-    g_serialize_sent = true;
+    /* Bit 0: a wait went into this list. Bit 1: into the one just sent. */
     q->ev_wait = (uint8_t)((q->ev_wait & 1) << 1);
     if (q->ev_wait) {
-        r->ev_list = r->seq; /* the list just sent (seq - 1), + 1 */
+        r->ev_list = r->seq;
     }
     if (g_serialize == 1 && !ev_wait_ahead(r) && !dkQueueIsInErrorState(q->q)) {
         dkQueueWaitIdle(q->q);
     }
-    static bool error_logged;
-    if (!q->in_error && dkQueueIsInErrorState(q->q)) {
-        __atomic_store_n(&q->in_error, 1, __ATOMIC_RELEASE);
-    }
-    if (!error_logged && q->in_error) {
-        error_logged = true;
-        O2N_ERR("NVN: deko3d queue %u is in its error state (a GPU fault) at submit %lu; "
-                "%lu draws so far, %u deko3d errors",
-                (unsigned)(q - g_nvn.queues) + 1, (unsigned long)q->submits,
-                (unsigned long)q->draws, g_dk_errors);
-    }
+    queue_error_check(q);
 }
 
-/* gpu_l2_wait = lists: a fence or finish the service thread sends alone
-   (outside a submit) gets an empty list first, which ends with
-   SetReference, so deko3d's L2 flush at that flush comes after it too. */
+/* gpu_l2_wait bit 2 for a fence or finish sent outside a list: an empty
+   list first, whose end has the SetReference ahead of deko3d's L2 flush. */
 static void l2_wait_list(NvnQueueHost *q)
 {
-    if ((g_l2_wait & 2) && q->q && !dkQueueIsInErrorState(q->q)) {
-        ring_begin(q);
-        ring_submit(q);
+    if (!(g_l2_wait & 2) || !q->q || dkQueueIsInErrorState(q->q)) {
+        return;
     }
+    ring_begin(q);
+    ring_submit(q);
 }
 
 /* --- report timestamps in nanoseconds (gpu_timestamps) ----------------------
