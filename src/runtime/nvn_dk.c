@@ -12763,206 +12763,233 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     }
 }
 
-/* Frames the present gate does not show (o2n/pgate.h O2nRepeat). Such a
-   frame leaves out what every one of the last UNSHOWN_EVERY shown frames did
-   too, which the next shown frame does again: a pass (its render targets and
-   viewport 0's origin: the draws, clears and occlusion counts there), a
-   compute shader (by its key alone: a grid that follows the scene size
-   would start its count again at each resize), a texture clear, a resolve.
-   The rest runs: work the shown frames do not repeat, such as a cache filled
-   once (a game may make each glyph once, in whatever frame first needs it,
-   and leaving that out would lose the glyph for good) or work done every
-   second frame. A game that alternates targets by frame parity in step
-   with the gate never repeats them in shown frames: its frames not shown
-   then draw those passes (the counts in the present gate summary show
-   it). */
+/* Frames the present gate does not show (o2n/pgate.h O2nRepeat) can leave
+   out work that the next shown frame does again. Without present_gate_keep
+   that is whatever each of the last UNSHOWN_EVERY shown frames did: passes
+   (the draws, clears and occlusion counts with the same render targets and
+   origin of viewport 0), dispatches (told apart by the shader alone, as a
+   grid that follows the scene's size would count from 0 at every resize),
+   texture clears and resolves. Everything else runs, since no later frame
+   need repeat it: a cache may be filled once, in whatever frame first wants
+   a glyph, and some work is done every second frame. If a game swaps targets
+   by frame parity and the gate falls in step with it, shown frames never
+   repeat a pass and the others draw it; the present gate summary's counts
+   tell. */
 #define UNSHOWN_EVERY 30u
 #define UNSHOWN_WARM 300u /* shown frames before keep mode names dropped work */
-static O2nRepeat g_rep;
-static uint32_t g_shown_gen; /* presents so far: the shown frames made */
+static O2nRepeat g_rep;      /* what shown frames did: passes, dispatches, clears, resolves */
+static O2nRepeat g_rep_rt;   /* present_gate_keep: the targets they drew into (rt_key) */
+static uint32_t g_shown_gen; /* the shown frames so far */
 
-/* What frames not shown keep and drop, each once (UNSHOWN_NOTES of each
-   kind): compute shaders, cleared textures and passes that run. */
-#define UNSHOWN_NOTES 32
-static uint64_t g_un_cs[UNSHOWN_NOTES], g_un_pass[UNSHOWN_NOTES];
-static uint32_t g_un_tex[UNSHOWN_NOTES], g_un_ncs, g_un_ntex, g_un_npass;
-/* What frames not shown ran and dropped, for the present gate summary:
-   passes (one each time a pass's targets are bound), dispatches, texture
-   clears and resolves. */
+/* The parts of the frames not shown, as the present gate summary counts
+   them; a pass counts when its targets are bound. UN_DRAW is the draws of
+   kept shaders, UN_KINDS a record that always runs. */
 enum { UN_PASS, UN_CS, UN_CLEAR, UN_RESOLVE, UN_BUF, UN_DRAW, UN_KINDS };
 static uint64_t g_un_ran[UN_KINDS], g_un_dropped[UN_KINDS], g_un_evicted;
 
-static bool un_noted(uint64_t *list, uint32_t *n, uint64_t key)
+/* Lines about what those frames do, at most UNSHOWN_NOTES of each kind and
+   each thing once. */
+#define UNSHOWN_NOTES 32
+#define UNSHOWN_NEW 8u /* frames that new work was in none of (unshown_new) */
+typedef struct {
+    uint64_t key[UNSHOWN_NOTES];
+    uint32_t n;
+} UnNotes;
+static UnNotes g_un_cs, g_un_clears, g_un_passes, g_un_news;
+
+/* Is key's line due? Then it is taken as written. */
+static bool un_note_due(UnNotes *l, uint64_t key)
 {
-    for (uint32_t i = 0; i < *n; i++) {
-        if (list[i] == key) {
-            return true;
+    for (uint32_t i = 0; i < l->n; i++) {
+        if (l->key[i] == key) {
+            return false;
         }
     }
-    if (*n >= UNSHOWN_NOTES) {
-        return true;
+    if (l->n == UNSHOWN_NOTES) {
+        return false;
     }
-    list[(*n)++] = key;
-    return false;
+    l->key[l->n++] = key;
+    return true;
+}
+
+typedef struct {
+    uint32_t w, h, format;
+} TexFacts;
+
+/* For the lines: a slot's size and format, zeros if it has no texture. */
+static TexFacts tex_facts(uint32_t slot)
+{
+    const NvnTexHost *t = slot ? nvn_tex_host(slot) : NULL;
+    return t ? (TexFacts){t->width, t->height, t->format} : (TexFacts){0, 0, 0};
+}
+
+/* The texture a pass is named by: colour target 0, else the depth target. */
+static uint32_t pass_tex(const RecRenderTargets *r)
+{
+    return r->ncolor && r->color[0].tex ? r->color[0].tex : r->depth.tex;
 }
 
 static void unshown_note_cs(uint64_t key)
 {
-    if (un_noted(g_un_cs, &g_un_ncs, key)) {
+    if (!un_note_due(&g_un_cs, key)) {
         return;
     }
     if (g_pg_nkeep) {
         O2N_INFO("NVN: present gate: frames not shown leave out compute shader %016lx: not in "
                  "present_gate_keep (%u of at most %u such lines)",
-                 (unsigned long)key, g_un_ncs, UNSHOWN_NOTES);
-        return;
+                 (unsigned long)key, g_un_cs.n, UNSHOWN_NOTES);
+    } else {
+        O2N_INFO("NVN: present gate: frames not shown run compute shader %016lx: the last shown "
+                 "frame did not run it (%u of at most %u such lines)",
+                 (unsigned long)key, g_un_cs.n, UNSHOWN_NOTES);
     }
-    O2N_INFO("NVN: present gate: frames not shown run compute shader %016lx: the last shown "
-             "frame did not run it (%u of at most %u such lines)",
-             (unsigned long)key, g_un_ncs, UNSHOWN_NOTES);
 }
 
 static void unshown_note_clear(uint32_t slot, bool ran)
 {
-    for (uint32_t i = 0; i < g_un_ntex; i++) {
-        if (g_un_tex[i] == slot) {
-            return;
-        }
-    }
-    if (g_un_ntex >= UNSHOWN_NOTES) {
+    if (!un_note_due(&g_un_clears, slot)) {
         return;
     }
-    g_un_tex[g_un_ntex++] = slot;
-    const NvnTexHost *t = slot ? nvn_tex_host(slot) : NULL;
+    const TexFacts t = tex_facts(slot);
     O2N_INFO("NVN: present gate: frames not shown %s texture clears of texture %u (%ux%u, NVN "
              "format 0x%x): the last shown frame did not clear it (%u of at most %u such lines)",
-             ran ? "run" : "leave out", slot, t ? t->width : 0, t ? t->height : 0,
-             t ? t->format : 0, g_un_ntex, UNSHOWN_NOTES);
+             ran ? "run" : "leave out", slot, t.w, t.h, t.format, g_un_clears.n, UNSHOWN_NOTES);
 }
 
 static void unshown_note_pass(const NvnReplayState *rs, bool ran)
 {
-    if (un_noted(g_un_pass, &g_un_npass, rs->pass_key)) {
+    if (!un_note_due(&g_un_passes, rs->pass_key)) {
         return;
     }
-    const RecRenderTargets *r = &rs->last_rt;
-    uint32_t slot = r->ncolor && r->color[0].tex ? r->color[0].tex : r->depth.tex;
-    const NvnTexHost *t = slot ? nvn_tex_host(slot) : NULL;
+    const uint32_t slot = pass_tex(&rs->last_rt);
+    const TexFacts t = tex_facts(slot);
+    const DkViewport *v = &rs->vp[0];
     O2N_INFO("NVN: present gate: frames not shown %s the draws into texture %u (%ux%u, NVN "
              "format 0x%x, %u colour target(s)) at viewport %d,%d %dx%d: the last shown frame did "
              "not draw there (%u of at most %u such lines)",
-             ran ? "run" : "leave out", slot, t ? t->width : 0, t ? t->height : 0,
-             t ? t->format : 0, r->ncolor,
-             (int)rs->vp[0].x, (int)rs->vp[0].y, (int)rs->vp[0].width, (int)rs->vp[0].height,
-             g_un_npass, UNSHOWN_NOTES);
+             ran ? "run" : "leave out", slot, t.w, t.h, t.format, rs->last_rt.ncolor, (int)v->x,
+             (int)v->y, (int)v->width, (int)v->height, g_un_passes.n, UNSHOWN_NOTES);
 }
 
-/* A target's part of a pass key: the texture and the level and layer the
-   view starts at. */
+/* New work that ran (unshown_new). One line for a texture, not for each layer
+   or level: a load can draw a great many. */
+static void unshown_note_new(uint32_t slot, bool clear, const NvnReplayState *rs)
+{
+    if (g_shown_gen < UNSHOWN_WARM || !un_note_due(&g_un_news, (uint64_t)slot << 1 | clear)) {
+        return;
+    }
+    const TexFacts t = tex_facts(slot);
+    O2N_INFO("NVN: present gate: frames not shown run new work (done in none of the last %u "
+             "frames): %s texture %u (%ux%u, NVN format 0x%x)%s, shown frame %u (%u of at most "
+             "%u such lines)",
+             UNSHOWN_NEW, clear ? "a clear of" : "draws into", slot, t.w, t.h, t.format,
+             !clear && rs->last_rt.ncolor > 1 ? " and more colour targets" : "", g_shown_gen,
+             g_un_news.n, UNSHOWN_NOTES);
+}
+
+/* A target in a key: its texture and where the view starts. */
 static uint64_t target_key(const RecTarget *t, uint64_t h)
 {
-    uint32_t w[3] = {t->tex, t->view.set & NVN_VIEW_LEVELS ? t->view.base_level : 0u,
-                     t->view.set & NVN_VIEW_LAYERS ? t->view.min_layer : 0u};
-    return o2n_repeat_hash(w, sizeof(w), h);
+    const uint32_t at[3] = {t->tex, (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0u,
+                            (t->view.set & NVN_VIEW_LAYERS) ? t->view.min_layer : 0u};
+    return o2n_repeat_hash(at, sizeof(at), h);
 }
 
+/* Viewport 0 or the targets changed: another pass, not decided yet. */
 static void pass_key_update(NvnReplayState *rs)
 {
-    float o[2] = {rs->vp[0].x, rs->vp[0].y};
-    rs->pass_key = o2n_repeat_hash(o, sizeof(o), rs->rt_key);
+    const float origin[2] = {rs->vp[0].x, rs->vp[0].y};
     rs->pass_gen = 0;
+    rs->pass_key = o2n_repeat_hash(origin, sizeof(origin), rs->rt_key);
 }
 
 static void pass_targets(NvnReplayState *rs, const RecRenderTargets *r)
 {
-    uint64_t h = target_key(&r->depth, (uint64_t)r->ncolor);
-    for (uint32_t i = 0; i < r->ncolor && i < 8; i++) {
-        h = target_key(&r->color[i], h);
+    uint64_t key = target_key(&r->depth, r->ncolor);
+    for (uint32_t i = 0; i < 8 && i < r->ncolor; i++) {
+        key = target_key(&r->color[i], key);
     }
-    rs->rt_key = h;
+    rs->rt_key = key;
     pass_key_update(rs);
 }
 
-/* The bound compute program's key (0: none loaded). */
+/* The key of the compute shader a dispatch would run, 0 without one. */
 static uint64_t cs_key(const NvnReplayState *rs)
 {
-    NvnProgHost *p = nvn_prog_host(rs->cprog);
-    if (!p || p->state != 1) {
-        return 0;
-    }
-    for (uint32_t i = 0; i < p->n; i++) {
-        if (p->sh[i]->dk_stage == DkStage_Compute) {
-            return p->sh[i]->key;
+    const NvnProgHost *p = nvn_prog_host(rs->cprog);
+    if (p && p->state == 1) {
+        for (uint32_t i = 0; i < p->n; i++) {
+            if (p->sh[i]->dk_stage == DkStage_Compute) {
+                return p->sh[i]->key;
+            }
         }
     }
     return 0;
 }
 
-/* The key of a record that is not a pass's (0: a pass's, or one that always
-   runs). */
-static uint64_t unshown_key(const NvnReplayState *rs, uint32_t op, const void *pl)
+/* Which part of a frame (UN_*) a record is. Of the counters only occlusion
+   counts go with their pass; timestamps and the others always run. */
+static uint32_t un_part(uint32_t op, const void *pl)
 {
     switch (op) {
-    case OP_DISPATCH:
-    case OP_DISPATCH_INDIRECT: {
-        uint64_t k = cs_key(rs);
-        return o2n_repeat_hash(&k, sizeof(k), 0x43);
-    }
-    case OP_CLEAR_TEX: {
-        const RecClearTex *r = pl;
-        return target_key(&r->dst, 0x54);
-    }
-    case OP_RESOLVE: {
-        const RecResolve *r = pl;
-        return target_key(&r->dst, target_key(&r->src, 0x52));
-    }
-    default:
-        return 0;
-    }
-}
-
-/* Whether op belongs to its pass: draws, render-target clears and the
-   occlusion counts (other counters, such as timestamps, always run). */
-static bool pass_op(uint32_t op, const void *pl)
-{
-    switch (op) {
-    case OP_CLEAR_COLOR:
-    case OP_CLEAR_DS:
     case OP_DRAW:
     case OP_DRAW_IDX:
     case OP_DRAW_INDIRECT:
     case OP_DRAW_IDX_INDIRECT:
     case OP_MULTI_DRAW_COUNT:
-        return true;
+    case OP_CLEAR_COLOR:
+    case OP_CLEAR_DS:
+        return UN_PASS;
     case OP_COUNTER: {
-        const RecBuffer *r = pl;
-        return r->slot != 1 && r->stage != 0 && r->stage != 16;
+        const RecBuffer *c = pl;
+        return c->slot == 1 || c->stage == 0 || c->stage == 16 ? UN_KINDS : UN_PASS;
     }
+    case OP_DISPATCH:
+    case OP_DISPATCH_INDIRECT:
+        return UN_CS;
+    case OP_CLEAR_TEX:
+        return UN_CLEAR;
+    case OP_RESOLVE:
+        return UN_RESOLVE;
+    case OP_CLEAR_BUF:
+        return UN_BUF;
     default:
-        return false;
+        return UN_KINDS;
     }
 }
 
-/* A shown frame (with the present gate on): what it does. */
-static O2nRepeat g_rep_rt; /* with present_gate_keep: the render targets shown frames drew into */
+/* The key in g_rep of a dispatch, texture clear or resolve. */
+static uint64_t part_key(const NvnReplayState *rs, uint32_t part, const void *pl)
+{
+    if (part == UN_CLEAR) {
+        return target_key(&((const RecClearTex *)pl)->dst, 0x54);
+    }
+    if (part == UN_RESOLVE) {
+        const RecResolve *r = pl;
+        return target_key(&r->dst, target_key(&r->src, 0x52));
+    }
+    const uint64_t shader = cs_key(rs);
+    return o2n_repeat_hash(&shader, sizeof(shader), 0x43);
+}
 
+/* A record of a shown frame, with the present gate on: what it does is
+   remembered, a pass at its first record. */
 static void unshown_mark(NvnReplayState *rs, uint32_t op, const void *pl)
 {
-    uint32_t gen = g_shown_gen + 1;
+    const uint32_t gen = g_shown_gen + 1;
+    const uint32_t part = un_part(op, pl);
     bool evicted = false;
-    if (pass_op(op, pl)) {
-        if (rs->pass_gen != gen) {
-            evicted = o2n_repeat_seen(&g_rep, rs->pass_key, gen);
-            if (g_pg_nkeep) {
-                evicted |= o2n_repeat_seen(&g_rep_rt, rs->rt_key, gen);
-            }
-            rs->pass_gen = gen;
+    if (part == UN_PASS) {
+        if (rs->pass_gen == gen) {
+            return;
         }
-    } else {
-        uint64_t k = unshown_key(rs, op, pl);
-        if (k) {
-            evicted = o2n_repeat_seen(&g_rep, k, gen);
+        rs->pass_gen = gen;
+        evicted = o2n_repeat_seen(&g_rep, rs->pass_key, gen);
+        if (g_pg_nkeep && o2n_repeat_seen(&g_rep_rt, rs->rt_key, gen)) {
+            evicted = true;
         }
+    } else if (part == UN_CS || part == UN_CLEAR || part == UN_RESOLVE) {
+        evicted = o2n_repeat_seen(&g_rep, part_key(rs, part, pl), gen);
     }
     if (evicted && g_un_evicted++ == 0) {
         O2N_INFO("NVN: present gate: the table of work shown frames repeat is full (%u keys): a "
@@ -12972,35 +12999,64 @@ static void unshown_mark(NvnReplayState *rs, uint32_t op, const void *pl)
     }
 }
 
-/* With present_gate_keep, frames not shown also run new work: a pass or a
-   texture clear that neither the shown frames nor the frames not shown did
-   in their last UNSHOWN_NEW (shown frames, and the groups of frames not
-   shown before each). A game may draw some textures once and then read
-   them for a while, and such a pass left out may leave old memory on
-   screen. Work a game does in every frame, or in every frame not shown,
-   stays out after its first time. A pass is told by its render targets
-   alone (texture, level, layer; rt_key), not by its viewport: a shadow map
-   drawn at a viewport that moves each frame would otherwise look new in
-   every frame not shown. Once new in a group of frames not shown, a key
-   stays new for the rest of the group (a pass drawn at several
-   viewports). Passes into window textures stay out: a game takes them in
-   turn, so their keys look new each time. Compute stays as
-   present_gate_keep says: a frame not shown has not made the targets its
-   compute may read. */
-#define UNSHOWN_NEW 8u
+/* New work, which frames not shown run even with present_gate_keep: a pass or
+   texture clear that was in none of the last UNSHOWN_NEW shown frames, nor in
+   the frames not shown before each of them. Some textures are drawn once and
+   then read for a while; left out, old memory would be on the screen. What
+   comes in every frame, or in every frame not shown, is new once only.
+     Passes go by their targets here (rt_key), not the viewport: a shadow map
+   drawn at a viewport that moves would look new in every frame. Window
+   textures never count as new: the game takes them in turn, so theirs would
+   as well. Neither does compute, which present_gate_keep decides alone: it
+   may read targets that a frame not shown has not made. */
 #define UNSHOWN_NEW_KEYS 64u
-static O2nRepeat g_rep_un;  /* what frames not shown did; gen: the shown frame after them */
-static uint64_t g_un_new_key[UNSHOWN_NEW_KEYS]; /* keys new in this group */
-static uint32_t g_un_new_n, g_un_new_gen;
-static uint64_t g_un_new_full; /* new keys past UNSHOWN_NEW_KEYS in one group */
-static uint64_t g_un_note_new[UNSHOWN_NOTES];
-static uint32_t g_un_nnote_new;
+static O2nRepeat g_rep_un; /* what frames not shown did, by the shown frame after them */
+/* The new keys of this group of frames not shown: they stay new to its end,
+   as a pass may be drawn at several viewports. */
+static struct {
+    uint64_t key[UNSHOWN_NEW_KEYS];
+    uint32_t n, gen;
+} g_un_new;
+static uint64_t g_un_new_full; /* new keys past UNSHOWN_NEW_KEYS in a group */
+
+/* Is key new work? shown is the table shown frames mark it in. The key counts
+   as done by this group from here on. */
+static bool unshown_new(const O2nRepeat *shown, uint64_t key)
+{
+    const uint32_t gen = g_shown_gen + 1;
+    if (g_un_new.gen != gen) {
+        g_un_new.gen = gen;
+        g_un_new.n = 0;
+    }
+    for (uint32_t i = 0; i < g_un_new.n; i++) {
+        if (g_un_new.key[i] == key) {
+            return true;
+        }
+    }
+    const bool in_shown = o2n_repeat_age(shown, key, g_shown_gen) <= UNSHOWN_NEW;
+    const bool in_unshown = !in_shown && o2n_repeat_age(&g_rep_un, key, gen) <= UNSHOWN_NEW;
+    (void)o2n_repeat_seen(&g_rep_un, key, gen);
+    if (in_shown || in_unshown) {
+        return false;
+    }
+    if (g_un_new.n < UNSHOWN_NEW_KEYS) {
+        g_un_new.key[g_un_new.n++] = key;
+    } else {
+        g_un_new_full++;
+    }
+    return true;
+}
 
 static bool window_tex(uint32_t slot)
 {
-    for (uint32_t i = 0; slot && i < NVN_MAX_WINDOWS; i++) {
+    if (!slot) {
+        return false;
+    }
+    for (uint32_t i = 0; i < NVN_MAX_WINDOWS; i++) {
         const NvnWinHost *w = &g_nvn.wins[i];
-        for (int32_t k = 0; w->used && k < w->ntex && k < NVN_WINDOW_TEXTURES; k++) {
+        const int32_t n = !w->used ? 0 : w->ntex < NVN_WINDOW_TEXTURES ? w->ntex
+                                                                       : NVN_WINDOW_TEXTURES;
+        for (int32_t k = 0; k < n; k++) {
             if (w->tex[k] == slot) {
                 return true;
             }
@@ -13009,81 +13065,28 @@ static bool window_tex(uint32_t slot)
     return false;
 }
 
-static bool pass_into_window(const NvnReplayState *rs)
+static bool pass_into_window(const RecRenderTargets *r)
 {
-    const RecRenderTargets *r = &rs->last_rt;
-    for (uint32_t i = 0; i < r->ncolor && i < 8; i++) {
-        if (window_tex(r->color[i].tex)) {
-            return true;
-        }
+    bool into = window_tex(r->depth.tex);
+    for (uint32_t i = 0; !into && i < 8 && i < r->ncolor; i++) {
+        into = window_tex(r->color[i].tex);
     }
-    return window_tex(r->depth.tex);
+    return into;
 }
 
-/* Whether key is new work for this frame not shown (UNSHOWN_NEW): shown
-   frames (table shown) and frames not shown did not do it in their last
-   UNSHOWN_NEW, or it was new earlier in this group. Marks it as done by
-   this group either way. */
-static bool unshown_new(const O2nRepeat *shown, uint64_t key)
+static bool key_kept(uint64_t key)
 {
-    uint32_t gen = g_shown_gen + 1;
-    if (g_un_new_gen != gen) {
-        g_un_new_gen = gen;
-        g_un_new_n = 0;
-    }
-    for (uint32_t i = 0; i < g_un_new_n; i++) {
-        if (g_un_new_key[i] == key) {
-            return true;
-        }
-    }
-    bool fresh = o2n_repeat_age(shown, key, g_shown_gen) > UNSHOWN_NEW &&
-                 o2n_repeat_age(&g_rep_un, key, gen) > UNSHOWN_NEW;
-    (void)o2n_repeat_seen(&g_rep_un, key, gen);
-    if (fresh) {
-        if (g_un_new_n < UNSHOWN_NEW_KEYS) {
-            g_un_new_key[g_un_new_n++] = key;
-        } else {
-            g_un_new_full++;
-        }
-    }
-    return fresh;
-}
-
-/* New work that ran, once per texture drawn into or cleared (slot; not
-   per layer or level, of which a load can draw many), after the first
-   UNSHOWN_WARM shown frames, UNSHOWN_NOTES lines. */
-static void unshown_note_new(uint32_t slot, bool clear, const NvnReplayState *rs)
-{
-    if (g_shown_gen < UNSHOWN_WARM ||
-        un_noted(g_un_note_new, &g_un_nnote_new, ((uint64_t)slot << 1) | (clear ? 1u : 0u))) {
-        return;
-    }
-    const NvnTexHost *t = slot ? nvn_tex_host(slot) : NULL;
-    O2N_INFO("NVN: present gate: frames not shown run new work (done in none of the last %u "
-             "frames): %s texture %u (%ux%u, NVN format 0x%x)%s, shown frame %u (%u of at most "
-             "%u such lines)",
-             UNSHOWN_NEW, clear ? "a clear of" : "draws into", slot, t ? t->width : 0,
-             t ? t->height : 0, t ? t->format : 0,
-             !clear && rs->last_rt.ncolor > 1 ? " and more colour targets" : "", g_shown_gen,
-             g_un_nnote_new, UNSHOWN_NOTES);
-}
-
-/* With present_gate_keep: whether the bound compute shader is a kept one. */
-static bool keep_cs(const NvnReplayState *rs)
-{
-    uint64_t k = cs_key(rs);
-    for (uint32_t i = 0; k && i < g_pg_nkeep; i++) {
-        if (g_pg_keep[i] == k) {
+    for (uint32_t i = 0; i < g_pg_nkeep; i++) {
+        if (g_pg_keep[i] == key) {
             return true;
         }
     }
     return false;
 }
 
-/* Whether a shader of program slot is on the present_gate_keep list, looked
-   up once after each load: frames not shown ask for every draw, and a
-   lookup over the list's keys and the programs' shaders each time is
-   costly. */
+/* Has slot's program a shader of present_gate_keep? Every draw of a frame not
+   shown asks, so the answer is kept with the program until it is loaded again
+   (pg_keep: 0 not asked, 1 yes, 2 no). */
 static bool prog_kept(uint32_t slot)
 {
     NvnProgHost *p = nvn_prog_host(slot);
@@ -13091,158 +13094,150 @@ static bool prog_kept(uint32_t slot)
         return false;
     }
     if (!p->pg_keep) {
-        bool k = false;
-        for (uint32_t i = 0; i < p->n && !k; i++) {
-            for (uint32_t j = 0; p->sh[i] && j < g_pg_nkeep && !k; j++) {
-                k = p->sh[i]->key == g_pg_keep[j];
+        p->pg_keep = 2;
+        for (uint32_t i = 0; i < p->n; i++) {
+            if (p->sh[i] && key_kept(p->sh[i]->key)) {
+                p->pg_keep = 1;
+                break;
             }
         }
-        p->pg_keep = k ? 1 : 2;
     }
     return p->pg_keep == 1;
 }
 
-/* Whether the bound vertex or fragment program has a kept shader. */
 static bool keep_draw(const NvnReplayState *rs)
 {
     return prog_kept(rs->gprog[DkStage_Vertex]) || prog_kept(rs->gprog[DkStage_Fragment]);
 }
 
-/* With present_gate_keep: a frame not shown runs the dispatches of the
-   kept compute shaders, the draws whose vertex or fragment shader is a
-   kept one, its copies, the synchronisation (barriers, fences, events,
-   report values, timestamps), the state and new work (UNSHOWN_NEW); other
-   draws, clears, resolves, occlusion counts and other compute stay out. A
-   kept draw's pass runs without its clears (a pass drawn over the whole
-   target, such as a movie frame one draw converts from YUV planes). Kept
-   shaders are for work a frame not shown must still do: a font cache
-   built by compute (a glyph is built once, in whatever frame first shows
-   it) or blend shapes (made when a model's weights change). Other compute
-   stays out: a frame not shown has not made the targets it may read. */
-static bool unshown_keep_drops(NvnReplayState *rs, uint32_t op, const void *pl)
+/* rs->pass_gen of a pass decided in this group of frames not shown. */
+static uint32_t pass_gen_unshown(void)
 {
-    /* Work the last shown frame did not do is named once (may be work done
-       once, which is then lost, as with a game's own skip mode), after the
-       first UNSHOWN_WARM shown frames (until then everything is new). */
-    if (pass_op(op, pl)) {
+    return g_shown_gen | 0x80000000u;
+}
+
+/* A pass's first record in a frame not shown, with present_gate_keep: left
+   out unless it is new, or the last shown frame did not draw into its
+   targets. No shown frame redoes the latter, and what it draws may be read
+   for long (pictures a game builds over a few frames). */
+static bool keep_pass_drops(const NvnReplayState *rs)
+{
+    const bool window = pass_into_window(&rs->last_rt);
+    if (!window && unshown_new(&g_rep_rt, rs->rt_key)) {
+        unshown_note_new(pass_tex(&rs->last_rt), false, rs);
+        return false;
+    }
+    const bool alone = !window && !o2n_repeat_streak(&g_rep_rt, rs->rt_key, g_shown_gen);
+    /* Work that the last shown frame did not do is named, run or not: it may
+       be done once only, and then it is lost, as with a game's own frame
+       skip. At the start all of it is new. */
+    if (g_shown_gen >= UNSHOWN_WARM &&
+        (alone || !o2n_repeat_streak(&g_rep, rs->pass_key, g_shown_gen))) {
+        unshown_note_pass(rs, alone);
+    }
+    return !alone;
+}
+
+/* present_gate_keep: of the work above a frame not shown does the dispatches
+   and draws of the kept shaders and new work. Those shaders are for what
+   cannot wait for a shown frame: a font cache built by compute (each glyph
+   once, in the frame that first shows it), blend shapes (made when a model's
+   weights change). A kept draw's pass goes without its clears, so it should
+   fill its target, like a movie frame converted from YUV planes. */
+static bool unshown_keep_drops(NvnReplayState *rs, uint32_t part, uint32_t op, const void *pl)
+{
+    bool drop = true;
+    switch (part) {
+    case UN_CS: {
+        const uint64_t shader = cs_key(rs);
+        drop = !shader || !key_kept(shader);
+        if (drop) {
+            unshown_note_cs(shader);
+        }
+        break;
+    }
+    case UN_CLEAR: {
+        const uint64_t key = part_key(rs, UN_CLEAR, pl);
+        const uint32_t tex = ((const RecClearTex *)pl)->dst.tex;
+        drop = window_tex(tex) || !unshown_new(&g_rep, key);
+        if (!drop) {
+            unshown_note_new(tex, true, rs);
+        } else if (g_shown_gen >= UNSHOWN_WARM && !o2n_repeat_streak(&g_rep, key, g_shown_gen)) {
+            unshown_note_clear(tex, false);
+        }
+        break;
+    }
+    case UN_PASS:
         if (op != OP_CLEAR_COLOR && op != OP_CLEAR_DS && op != OP_COUNTER && keep_draw(rs)) {
             g_un_ran[UN_DRAW]++;
             return false;
         }
-        uint32_t g = g_shown_gen | 0x80000000u;
-        if (rs->pass_gen != g) {
-            rs->pass_gen = g;
-            bool window = pass_into_window(rs);
-            bool fresh = !window && unshown_new(&g_rep_rt, rs->rt_key);
-            /* Not new, but the last shown frame did not draw into these
-               targets: no shown frame redoes it, and what it draws may be
-               read for long (pictures a game builds in passes over a few
-               frames). */
-            bool unrepeated = !fresh && !window &&
-                              !o2n_repeat_streak(&g_rep_rt, rs->rt_key, g_shown_gen);
-            rs->pass_drop = !fresh && !unrepeated;
-            (rs->pass_drop ? g_un_dropped : g_un_ran)[UN_PASS]++;
-            if (fresh) {
-                const RecRenderTargets *r = &rs->last_rt;
-                unshown_note_new(r->ncolor && r->color[0].tex ? r->color[0].tex : r->depth.tex,
-                                 false, rs);
-            } else if (g_shown_gen >= UNSHOWN_WARM && unrepeated) {
-                unshown_note_pass(rs, true);
-            } else if (g_shown_gen >= UNSHOWN_WARM &&
-                       !o2n_repeat_streak(&g_rep, rs->pass_key, g_shown_gen)) {
-                unshown_note_pass(rs, false);
-            }
+        if (rs->pass_gen == pass_gen_unshown()) {
+            return rs->pass_drop;
         }
-        return rs->pass_drop;
+        rs->pass_gen = pass_gen_unshown();
+        rs->pass_drop = drop = keep_pass_drops(rs);
+        break;
+    default: /* resolves and buffer clears */
+        break;
     }
-    switch (op) {
-    case OP_DISPATCH:
-    case OP_DISPATCH_INDIRECT: {
-        bool keep = keep_cs(rs);
-        (keep ? g_un_ran : g_un_dropped)[UN_CS]++;
-        if (!keep) {
-            unshown_note_cs(cs_key(rs));
-        }
-        return !keep;
-    }
-    case OP_CLEAR_TEX: {
-        uint64_t k = unshown_key(rs, op, pl);
-        uint32_t tex = ((const RecClearTex *)pl)->dst.tex;
-        bool fresh = !window_tex(tex) && unshown_new(&g_rep, k);
-        (fresh ? g_un_ran : g_un_dropped)[UN_CLEAR]++;
-        if (fresh) {
-            unshown_note_new(tex, true, rs);
-        } else if (g_shown_gen >= UNSHOWN_WARM && !o2n_repeat_streak(&g_rep, k, g_shown_gen)) {
-            unshown_note_clear(tex, false);
-        }
-        return !fresh;
-    }
-    case OP_RESOLVE:
-        g_un_dropped[UN_RESOLVE]++;
-        return true;
-    case OP_CLEAR_BUF:
-        g_un_dropped[UN_BUF]++;
-        return true;
-    default:
-        return false;
-    }
+    (drop ? g_un_dropped : g_un_ran)[part]++;
+    return drop;
 }
 
-/* Whether a frame not shown leaves this record out. */
+/* Does a frame not shown leave this record out? */
 static bool unshown_drops(NvnReplayState *rs, uint32_t op, const void *pl)
 {
-    if (g_pg_nkeep) {
-        return unshown_keep_drops(rs, op, pl);
-    }
-    if (pass_op(op, pl)) {
-        uint32_t g = g_shown_gen | 0x80000000u;
-        if (rs->pass_gen != g) {
-            uint32_t streak = o2n_repeat_streak(&g_rep, rs->pass_key, g_shown_gen);
-            rs->pass_drop = streak >= UNSHOWN_EVERY;
-            rs->pass_gen = g;
-            (rs->pass_drop ? g_un_dropped : g_un_ran)[UN_PASS]++;
-            if (!streak) {
-                unshown_note_pass(rs, true);
-            }
-        }
-        return rs->pass_drop;
-    }
-    uint64_t k = unshown_key(rs, op, pl);
-    if (!k) {
-        g_un_ran[UN_BUF] += op == OP_CLEAR_BUF;
+    const uint32_t part = un_part(op, pl);
+    if (part == UN_KINDS) {
         return false;
     }
-    uint32_t streak = o2n_repeat_streak(&g_rep, k, g_shown_gen);
-    bool drop = streak >= UNSHOWN_EVERY;
-    uint32_t kind = op == OP_CLEAR_TEX ? UN_CLEAR : op == OP_RESOLVE ? UN_RESOLVE : UN_CS;
-    (drop ? g_un_dropped : g_un_ran)[kind]++;
-    if (!streak && kind == UN_CLEAR) {
-        unshown_note_clear(((const RecClearTex *)pl)->dst.tex, true);
-    } else if (!streak && kind == UN_CS) {
-        unshown_note_cs(cs_key(rs));
+    if (g_pg_nkeep) {
+        return unshown_keep_drops(rs, part, op, pl);
+    }
+    if (part == UN_BUF) {
+        g_un_ran[UN_BUF]++;
+        return false;
+    }
+    if (part == UN_PASS && rs->pass_gen == pass_gen_unshown()) {
+        return rs->pass_drop;
+    }
+    const uint64_t key = part == UN_PASS ? rs->pass_key : part_key(rs, part, pl);
+    const uint32_t streak = o2n_repeat_streak(&g_rep, key, g_shown_gen);
+    const bool drop = streak >= UNSHOWN_EVERY;
+    (drop ? g_un_dropped : g_un_ran)[part]++;
+    if (part == UN_PASS) {
+        rs->pass_gen = pass_gen_unshown();
+        rs->pass_drop = drop;
+    }
+    if (!streak) {
+        if (part == UN_PASS) {
+            unshown_note_pass(rs, true);
+        } else if (part == UN_CLEAR) {
+            unshown_note_clear(((const RecClearTex *)pl)->dst.tex, true);
+        } else if (part == UN_CS) {
+            unshown_note_cs(cs_key(rs));
+        }
     }
     return drop;
 }
 
-/* Early lists: a game submit's replay hands what it has to the GPU after
-   SPLIT_FIRST_TICKS and then every SPLIT_NEXT_TICKS of replay, so the GPU
-   starts on a frame while the rest is still being replayed: with one list
-   per submit the GPU would idle for the whole replay. deko3d keeps no GPU
-   state in a command buffer (its lists only hold memory), and GPU state
-   carries over between lists on a queue, so a list can end at any record.
-   With frame pacing timing the submit, each list gets its own end and start
-   timestamps, so a GPU waiting for the next list is not counted as busy. */
-#define SPLIT_FIRST_TICKS 9600u  /* 0.5 ms of the 19.2 MHz system tick */
-#define SPLIT_NEXT_TICKS 28800u  /* 1.5 ms */
-/* Sooner when the GPU has done every list the queue sent (its last list's
-   fence or progress report is in, ring_dry): it has nothing to do, so what
-   the replay has after 0.3 ms goes at once. Not sooner than 0.3 ms: each
-   list is a submit to the GPU driver. */
-#define SPLIT_DRY_TICKS 5760u    /* 0.3 ms */
-/* Has the GPU done every list the queue sent? The newest list's fence (one
-   uncached read, no driver call with a zero timeout) or its report. */
+/* Early lists. With one list for a submit the GPU would have nothing to do
+   while a frame is replayed, so the replay of a game's submit sends what it
+   has after SPLIT_FIRST_TICKS and then every SPLIT_NEXT_TICKS. A list may end
+   at any record: deko3d keeps no GPU state in a command buffer, and the GPU's
+   own carries over to the queue's next list. While frame pacing times the
+   submit, each list has its own end and start timestamps, or the GPU would
+   count as busy while it waits for the next one.
+     Once the GPU has done all the queue sent (ring_dry), what there is goes
+   after SPLIT_DRY_TICKS already; not at once, as each list is a call to the
+   GPU driver. */
+#define SPLIT_FIRST_TICKS 9600u /* 0.5 ms of the 19.2 MHz system tick */
+#define SPLIT_NEXT_TICKS 28800u /* 1.5 ms */
+#define SPLIT_DRY_TICKS 5760u   /* 0.3 ms */
 static bool g_dry_fence_off;   /* gpu_dry_fence off */
 static bool g_replay_rare_off; /* gpu_replay_rare off */
+static bool g_split_off;       /* gpu_list_split off */
 
 void o2n_nvn_set_dry_fence(bool on)
 {
@@ -13254,32 +13249,35 @@ void o2n_nvn_set_replay_rare(bool on)
     g_replay_rare_off = !on;
 }
 
-static bool ring_dry(QueueRing *r)
-{
-    if (!g_dry_fence_off && r->last_fence_seq == r->seq &&
-        dkFenceWait(&r->last_fence, 0) == DkResult_Success) {
-        return true;
-    }
-    return list_passed(r, r->seq - 1) == 1;
-}
-
-static struct {
-    uint64_t t0;
-    uint32_t n;
-    bool on;
-    bool timed; /* the submit's timing is open (its start written, its end not) */
-} g_split[NVN_MAX_QUEUES];
-static bool g_split_off; /* gpu_list_split off */
-
 void o2n_nvn_set_list_split(bool on)
 {
     g_split_off = !on;
 }
-static uint64_t g_split_lists;    /* lists ended early, all queues */
-static uint64_t g_split_dry;      /* the part of them ended for a GPU with nothing to do */
-static uint64_t g_split_lists_un; /* the part of them in submits of frames not shown */
-/* The game's submits replayed, in frames shown [0] and not shown [1]: how
-   many, their replay's ticks and records (all queues). */
+
+/* Has the GPU done every list the queue sent? The newest list's fence says so
+   in one uncached read (no driver call without a timeout), its report maybe
+   later. */
+static bool ring_dry(QueueRing *r)
+{
+    const bool fenced = !g_dry_fence_off && r->last_fence_seq == r->seq;
+    return (fenced && dkFenceWait(&r->last_fence, 0) == DkResult_Success) ||
+           list_passed(r, r->seq - 1) == 1;
+}
+
+/* The submit each queue replays: when its last list ended, how many it ended
+   early, whether it may, and whether frame pacing times it (its start is
+   written, its end is not). */
+static struct {
+    uint64_t t0;
+    uint32_t n;
+    bool on;
+    bool timed;
+} g_split[NVN_MAX_QUEUES];
+/* Lists ended early on all queues: all of them, those for a GPU with nothing
+   to do, and those of frames not shown. */
+static uint64_t g_split_lists, g_split_dry, g_split_lists_un;
+/* The game's submits replayed for frames shown [0] and not shown [1]: their
+   number, ticks and records, all queues. */
 static struct {
     uint64_t n, ticks, recs;
 } g_rp[2];
@@ -13288,40 +13286,82 @@ static bool fp_split_end(NvnQueueHost *q);
 static bool fp_mark(NvnQueueHost *q, uint32_t kind);
 static void fp_mark_from(uint8_t from);
 
-static void list_split(NvnQueueHost *q)
+/* The timing of q's submit around a gap between two of its lists. If there is
+   no room for both marks the open start stays, and the gap counts as busy. */
+static bool split_time_stop(NvnQueueHost *q)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    /* Without room for both timestamps the open start stays open: the gap
-       between the lists then counts as busy. */
-    bool marked = g_split[qi].timed && fp_split_end(q);
-    ring_submit(q);
-    ring_begin(q);
-    if (marked) {
-        g_split[qi].timed = fp_mark(q, O2N_PT_SUBMIT_START);
-        if (g_split[qi].timed) {
-            fp_mark_from(O2N_PT_FROM_SPLIT);
+    return g_split[q - g_nvn.queues].timed && fp_split_end(q);
+}
+
+static void split_time_go(NvnQueueHost *q, bool stopped, uint8_t from)
+{
+    if (stopped) {
+        const bool timed = fp_mark(q, O2N_PT_SUBMIT_START);
+        g_split[q - g_nvn.queues].timed = timed;
+        if (timed) {
+            fp_mark_from(from);
         }
     }
-    /* A game thread waiting for a sync the GPU has passed need not wait for
-       the rest of this replay (queued queue work). */
+}
+
+/* Sends the queue's list and starts the next. */
+static void list_split(NvnQueueHost *q)
+{
+    const bool stopped = split_time_stop(q);
+    ring_submit(q);
+    ring_begin(q);
+    split_time_go(q, stopped, O2N_PT_FROM_SPLIT);
+    /* A sync the GPU has passed by now may be all a game thread waits for: it
+       need not wait for the rest of this replay as well. */
     (void)o2n_nvn_serve_early();
 }
 
-/* scene_upscale (o2n_scene_upscale): the game's stretch of its scene to
-   the picture is drawn at the scene's size instead, in the corner of the
-   target viewport 0 starts at, and the runtime's upscaler then fills the
-   whole target from there on its own queue. The stretch is a small draw
-   (a full-screen triangle or quad) into one colour target, viewport 0 over
-   all of it, whose fragment shader reads a texture made again smaller in
-   place (NvnTexHost full_w: the scene lowered by the render size or by
-   dynamic resolution) with that target's size as its first size. Such a
-   shader can reach the lowered scene through its texture coordinates only
-   (the game's own picture would be wrong otherwise), so a smaller viewport
-   draws the same picture smaller. With scene_fxaa the runtime's FXAA runs
-   on the scene first, then the upscale (the runtime's bilinear pass in
-   place of the game's own stretch when no upscaler is chosen). A scene at
-   the target's size is no lowered texture: no stretch is found, and no
-   FXAA runs. */
+/* The runtime's upscaler inside a submit: the list so far is sent with a
+   fence at its end, the upscaler works on its own queue between the two
+   fences, and the next list waits for the second. */
+typedef struct {
+    DkFence before, done;
+} UpFences;
+
+static bool up_list_end(NvnQueueHost *q, UpFences *f)
+{
+    const bool stopped = split_time_stop(q);
+    dkCmdBufSignalFence(q->cb, &f->before, true);
+    ring_submit(q);
+    return stopped;
+}
+
+static void up_list_begin(NvnQueueHost *q, UpFences *f, bool ran, bool stopped)
+{
+    ring_begin(q);
+    if (ran) {
+        dkCmdBufWaitFence(q->cb, &f->done);
+        /* The queue's texture cache may have the picture from before. */
+        dkCmdBufBarrier(q->cb, DkBarrier_None, DkInvalidateFlags_Image);
+    }
+    split_time_go(q, stopped, O2N_PT_FROM_RESUME);
+}
+
+static void up_settings_off(void)
+{
+    g_o2n_gfx.scene_upscale = 0;
+    g_o2n_gfx.scene_fxaa = false;
+}
+
+/* scene_upscale (o2n_scene_upscale). The game stretches its scene to the
+   picture with one small draw. That draw is made at the scene's size, in the
+   corner of the target where viewport 0 starts, and the runtime's upscaler
+   fills the target from there on its own queue. scene_fxaa puts the runtime's
+   FXAA in front (with its bilinear pass for the game's stretch when there is
+   no upscaler).
+     The draw is known by what it reads and writes: a full-screen triangle or
+   quad, viewport 0 over the whole of one colour target, and a fragment
+   shader that reads a texture which was made smaller in its place (NvnTexHost
+   full_w: lowered by the render size or dynamic resolution) and was first of
+   the target's size. The game knows nothing of the smaller size, so the
+   shader can only read it by texture coordinates, and a smaller viewport
+   gives the same picture smaller. A scene that is not lowered is no stretch,
+   and gets no FXAA. */
 typedef struct {
     const NvnTexHost *t; /* the target */
     uint32_t w, h;       /* the scene's size */
@@ -13329,32 +13369,70 @@ typedef struct {
     uint32_t mode;       /* the upscaler (scene_upscale) */
     bool fxaa;           /* FXAA first (scene_fxaa) */
 } SceneStretch;
+static uint32_t g_ss_done; /* stretches the upscaler did */
 
-/* The scene upscaler is off after an error: the game's own stretch, and
-   without the runtime's FXAA no anti-aliasing (the game's own is off). */
+/* The scene upscaler failed: the game's own stretch from now on, and no
+   anti-aliasing where the runtime's FXAA stood in for the game's. */
 static void scene_stretch_off(void)
 {
     O2N_ERR("NVN: upscale: off after that error; the game's stretch of its scene stays%s",
             g_o2n_gfx.scene_fxaa ? ", without FXAA (no anti-aliasing)" : "");
     o2n_up_failed();
-    g_o2n_gfx.scene_upscale = 0;
-    g_o2n_gfx.scene_fxaa = false;
+    up_settings_off();
 }
 
-static uint32_t g_ss_done;
-
-/* A scene stretched over the whole target keeps the target's shape (the
-   render size and dynamic resolution's steps keep it, give or take their
-   rounding): a w x h picture of another shape drawn from a lowered texture
-   is something else, such as a menu's preview panel drawn into part of the
-   target. */
+/* A lowered scene has its target's shape but for rounding. A lowered texture
+   of another shape is something else, such as a preview panel in a menu. */
 static bool scene_shape_ok(uint32_t w, uint32_t h, uint32_t tw, uint32_t th)
 {
-    uint64_t want = ((uint64_t)w * th + tw / 2u) / tw; /* h at the target's shape */
-    uint64_t off = want > h ? want - h : h - want;
-    return off <= 2u + h / 64u;
+    const uint64_t fits = ((uint64_t)w * th + tw / 2u) / tw;
+    const uint64_t slack = 2u + h / 64u;
+    return fits <= h + slack && h <= fits + slack;
 }
 
+/* The bound fragment program's shader of that stage. */
+static const NvnShader *fragment_shader(const NvnReplayState *rs)
+{
+    const NvnProgHost *p = nvn_prog_host(rs->gprog[DkStage_Fragment]);
+    if (p && p->state == 1) {
+        for (uint32_t i = 0; i < p->n; i++) {
+            if (p->sh[i]->dk_stage == DkStage_Fragment) {
+                return p->sh[i];
+            }
+        }
+    }
+    return NULL;
+}
+
+/* The slot of the lowered scene that s reads for target t, its size in ss;
+   0: none. UINT32_MAX: two of different sizes. */
+static uint32_t stretch_source(const NvnReplayState *rs, const NvnShader *s, const NvnTexHost *t,
+                               SceneStretch *ss)
+{
+    uint32_t found = 0;
+    for (uint32_t k = 0; k < s->ntex; k++) {
+        const uint32_t slot = s->tex[k].slot;
+        const uint64_t handle = rs->tex[NVN_STAGE_FRAGMENT][slot & 31];
+        if ((slot & O2N_PACK_TEX_FROM_IMAGE) || !handle) {
+            continue;
+        }
+        const NvnRegEntry *e = nvn_reg_find(false, (uint32_t)(handle & 0xFFFFFu));
+        const NvnTexHost *x = e ? nvn_tex_host(e->slot) : NULL;
+        if (!x || !x->ok || x->full_w != t->width || x->full_h != t->height) {
+            continue;
+        }
+        if (found && (x->width != ss->w || x->height != ss->h)) {
+            return UINT32_MAX;
+        }
+        found = e->slot;
+        ss->w = x->width;
+        ss->h = x->height;
+    }
+    return found;
+}
+
+/* Is this draw the scene's stretch? A small draw that reads the lowered scene
+   and is not says why, twice for each reason. */
 static bool scene_stretch_find(const NvnReplayState *rs, uint32_t count, uint32_t instances,
                                SceneStretch *ss)
 {
@@ -13366,138 +13444,124 @@ static bool scene_stretch_find(const NvnReplayState *rs, uint32_t count, uint32_
     if (!t || !t->ok || t->full_w) {
         return false;
     }
-    NvnProgHost *p = nvn_prog_host(rs->gprog[DkStage_Fragment]);
-    if (!p || p->state != 1) {
+    const NvnShader *s = fragment_shader(rs);
+    ss->t = t;
+    ss->w = ss->h = 0;
+    ss->src = s ? stretch_source(rs, s, t, ss) : 0;
+    if (!ss->src) {
         return false;
     }
-    const NvnShader *s = NULL;
-    for (uint32_t i = 0; i < p->n && !s; i++) {
-        if (p->sh[i]->dk_stage == DkStage_Fragment) {
-            s = p->sh[i];
-        }
-    }
-    if (!s) {
-        return false;
-    }
-    uint32_t w = 0, h = 0, src = 0;
-    for (uint32_t k = 0; k < s->ntex; k++) {
-        uint32_t sl = s->tex[k].slot;
-        uint64_t hd = rs->tex[NVN_STAGE_FRAGMENT][sl & 31];
-        const NvnRegEntry *e = (sl & O2N_PACK_TEX_FROM_IMAGE) || !hd
-                                   ? NULL
-                                   : nvn_reg_find(false, (uint32_t)(hd & 0xFFFFFu));
-        const NvnTexHost *x = e ? nvn_tex_host(e->slot) : NULL;
-        if (!x || !x->ok || x->full_w != t->width || x->full_h != t->height) {
-            continue;
-        }
-        if (src && (x->width != w || x->height != h)) {
-            src = UINT32_MAX; /* two scene sizes: not a stretch this knows */
-            break;
-        }
-        w = x->width;
-        h = x->height;
-        src = e->slot;
-    }
-    if (!src) {
-        return false;
-    }
-    /* A small draw reads the lowered scene into a target of its first size:
-       the stretch, or why not (twice for each reason). A depth target bound
-       beside it is no matter while the draw can neither read nor write it
-       (no depth test, depth write, stencil test or depth bounds test; with
-       no depth/stencil state seen, unknown: refused): its picture does not
-       change with the viewport, and the upscaler writes the colour target
-       alone. */
+    /* A depth target may be bound as long as the draw leaves it alone: then
+       the viewport changes nothing about it, and the upscaler writes the
+       colour target only. With no depth/stencil state seen it might not. */
+    const uint32_t depth = rs->last_rt.depth.tex;
+    const bool depth_used = !rs->have_ds || rs->ds.depthTestEnable || rs->ds.depthWriteEnable ||
+                            rs->ds.stencilTestEnable || rs->depth_bounds;
     const DkViewport *v = &rs->vp[0];
-    const NvnTexHost *zt = rs->last_rt.depth.tex ? nvn_tex_host(rs->last_rt.depth.tex) : NULL;
-    bool z_used = !rs->have_ds || rs->ds.depthTestEnable || rs->ds.depthWriteEnable ||
-                  rs->ds.stencilTestEnable || rs->depth_bounds;
-    static const char *const k_why[] = {
-        "reads two lowered textures of different sizes",
-        "has more than one colour target",
-        "has a depth target it tests or writes",
-        "draws into a level other than the first",
-        "has viewport 0 not over the whole target",
-        "reads a scene larger than the target",
-        "reads a picture not of the target's shape",
+    enum { SIZES, COLOURS, DEPTH, LEVEL, VIEWPORT, LARGER, SHAPE, NREFUSED };
+    static const char *const k_why[NREFUSED] = {
+        [SIZES] = "reads two lowered textures of different sizes",
+        [COLOURS] = "has more than one colour target",
+        [DEPTH] = "has a depth target it tests or writes",
+        [LEVEL] = "draws into a level other than the first",
+        [VIEWPORT] = "has viewport 0 not over the whole target",
+        [LARGER] = "reads a scene larger than the target",
+        [SHAPE] = "reads a picture not of the target's shape",
     };
-    int why = -1;
-    if (src == UINT32_MAX) {
-        why = 0;
+    uint32_t why;
+    if (ss->src == UINT32_MAX) {
+        why = SIZES;
     } else if (rs->last_rt.ncolor != 1) {
-        why = 1;
-    } else if (rs->last_rt.depth.tex && z_used) {
-        why = 2;
+        why = COLOURS;
+    } else if (depth && depth_used) {
+        why = DEPTH;
     } else if ((ct->view.set & NVN_VIEW_LEVELS) && ct->view.base_level) {
-        why = 3;
+        why = LEVEL;
     } else if (v->x != 0.0f || v->y != 0.0f || v->width != (float)t->width ||
                v->height != (float)t->height) {
-        why = 4;
-    } else if (!w || !h || w > t->width || h > t->height) {
-        why = 5;
-    } else if (!scene_shape_ok(w, h, t->width, t->height)) {
-        why = 6;
+        why = VIEWPORT;
+    } else if (!ss->w || !ss->h || ss->w > t->width || ss->h > t->height) {
+        why = LARGER;
+    } else if (!scene_shape_ok(ss->w, ss->h, t->width, t->height)) {
+        why = SHAPE;
+    } else {
+        return true;
     }
-    if (why >= 0) {
-        static uint8_t told[sizeof(k_why) / sizeof(k_why[0])];
-        if (told[why] < 2) {
-            told[why]++;
-            O2N_INFO("NVN: upscale: a draw of %u vertices reads a lowered scene (%ux%u) into "
-                     "texture %u (%ux%u) but %s (viewport 0 %d,%d %dx%d; depth target %u %ux%u, "
-                     "depth/stencil state %s: test %u write %u stencil %u, bounds %u): the "
-                     "game's stretch stays for it",
-                     count, w, h, ct->tex, t->width, t->height, k_why[why], (int)v->x, (int)v->y,
-                     (int)v->width, (int)v->height, rs->last_rt.depth.tex, zt ? zt->width : 0u,
-                     zt ? zt->height : 0u, rs->have_ds ? "seen" : "not seen",
-                     (unsigned)rs->ds.depthTestEnable, (unsigned)rs->ds.depthWriteEnable,
-                     (unsigned)rs->ds.stencilTestEnable, (unsigned)rs->depth_bounds);
-        }
-        return false;
+    static uint8_t told[NREFUSED];
+    if (told[why] < 2) {
+        told[why]++;
+        const TexFacts z = tex_facts(depth);
+        O2N_INFO("NVN: upscale: a draw of %u vertices reads a lowered scene (%ux%u) into "
+                 "texture %u (%ux%u) but %s (viewport 0 %d,%d %dx%d; depth target %u %ux%u, "
+                 "depth/stencil state %s: test %u write %u stencil %u, bounds %u): the "
+                 "game's stretch stays for it",
+                 count, ss->w, ss->h, ct->tex, t->width, t->height, k_why[why], (int)v->x,
+                 (int)v->y, (int)v->width, (int)v->height, depth, z.w, z.h,
+                 rs->have_ds ? "seen" : "not seen", (unsigned)rs->ds.depthTestEnable,
+                 (unsigned)rs->ds.depthWriteEnable, (unsigned)rs->ds.stencilTestEnable,
+                 (unsigned)rs->depth_bounds);
     }
-    ss->t = t;
-    ss->w = w;
-    ss->h = h;
-    ss->src = src;
-    return true;
+    return false;
 }
 
-/* Before the draw: whether it is the stretch and the upscaler takes it;
-   then viewport 0 (and scissor 0) shrink to the scene's size. */
-static bool scene_stretch_begin(NvnQueueHost *q, uint32_t count, uint32_t instances,
-                                SceneStretch *ss)
+/* The guarded calls into the upscaler are functions of their own: after a
+   jump back no local of theirs is read. */
+static __attribute__((noinline)) bool scene_ready(const SceneStretch *ss)
 {
-    NvnReplayState *rs = &q->rs;
-    uint32_t mode = g_o2n_gfx.scene_upscale;
-    bool fxaa = g_o2n_gfx.scene_fxaa;
-    if (!scene_stretch_find(rs, count, instances, ss)) {
-        return false;
-    }
-    ss->mode = mode;
-    ss->fxaa = fxaa;
-    if (ss->t->format != 0x25 && ss->t->format != 0x38) {
-        /* RGBA8 or its sRGB form only (nvn_upscale.c). */
-        ONCE("NVN: upscale: the game stretches its scene into a target of format 0x%x, not one "
-             "the scene upscaler takes; its own stretch stays for it%s",
-             ss->t->format, fxaa ? ", without FXAA" : "");
-        return false;
-    }
-    bool ok = false;
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         guard_log("the scene upscaler's set-up");
         scene_stretch_off();
         return false;
     }
-    ok = o2n_up_scene_ready(mode, fxaa, ss->t->format, ss->t->width, ss->t->height);
+    const bool ok =
+        o2n_up_scene_ready(ss->mode, ss->fxaa, ss->t->format, ss->t->width, ss->t->height);
     GUARD_END(&g);
     if (!ok) {
-        /* The set-up failed: told once by the upscaler. */
-        if (fxaa) {
+        /* The upscaler has said why. */
+        if (ss->fxaa) {
             ONCE("NVN: upscale: the game's stretch of its scene stays, without FXAA (no "
                  "anti-aliasing)");
         }
-        g_o2n_gfx.scene_upscale = 0;
-        g_o2n_gfx.scene_fxaa = false;
+        up_settings_off();
+    }
+    return ok;
+}
+
+static __attribute__((noinline)) bool scene_run(const SceneStretch *ss, UpFences *f)
+{
+    NvnGuard g;
+    if (GUARD_TRY(&g)) {
+        guard_log("the scene upscaler");
+        scene_stretch_off();
+        return false;
+    }
+    const O2nUpRect scene = {0, 0, ss->w, ss->h};
+    const bool ok = o2n_up_scene(ss->mode, ss->fxaa, &f->before, &ss->t->img, ss->t->width,
+                                 ss->t->height, scene, &f->done);
+    GUARD_END(&g);
+    return ok;
+}
+
+/* Before a draw: true if it is the stretch and the upscaler takes it. Then
+   viewport 0, and scissor 0 if the game set one, end at the scene's size. */
+static bool scene_stretch_begin(NvnQueueHost *q, uint32_t count, uint32_t instances,
+                                SceneStretch *ss)
+{
+    const NvnReplayState *rs = &q->rs;
+    if (!scene_stretch_find(rs, count, instances, ss)) {
+        return false;
+    }
+    ss->mode = g_o2n_gfx.scene_upscale;
+    ss->fxaa = g_o2n_gfx.scene_fxaa;
+    /* RGBA8 and its sRGB form, the targets nvn_upscale.c has. */
+    if (ss->t->format != 0x25 && ss->t->format != 0x38) {
+        ONCE("NVN: upscale: the game stretches its scene into a target of format 0x%x, not one "
+             "the scene upscaler takes; its own stretch stays for it%s",
+             ss->t->format, ss->fxaa ? ", without FXAA" : "");
+        return false;
+    }
+    if (!scene_ready(ss)) {
         return false;
     }
     DkViewport v = rs->vp[0];
@@ -13506,140 +13570,134 @@ static bool scene_stretch_begin(NvnQueueHost *q, uint32_t count, uint32_t instan
     dkCmdBufSetViewports(q->cb, 0, &v, 1);
     if (rs->have_sc0) {
         DkScissor sc = rs->sc0;
-        uint32_t x1 = sc.x + sc.width < ss->w ? sc.x + sc.width : ss->w;
-        uint32_t y1 = sc.y + sc.height < ss->h ? sc.y + sc.height : ss->h;
-        sc.width = x1 > sc.x ? x1 - sc.x : 0;
-        sc.height = y1 > sc.y ? y1 - sc.y : 0;
+        const uint32_t right = sc.x + sc.width < ss->w ? sc.x + sc.width : ss->w;
+        const uint32_t bottom = sc.y + sc.height < ss->h ? sc.y + sc.height : ss->h;
+        sc.width = right > sc.x ? right - sc.x : 0;
+        sc.height = bottom > sc.y ? bottom - sc.y : 0;
         dkCmdBufSetScissors(q->cb, 0, &sc, 1);
     }
-    if (!g_ss_done) {
-        const NvnTexHost *src = nvn_tex_host(ss->src);
-        char zn[64] = "";
-        if (rs->last_rt.depth.tex) {
-            o2n_snprintf(zn, sizeof(zn), "; depth target %u bound, neither tested nor written",
-                         rs->last_rt.depth.tex);
-        }
-        O2N_INFO("NVN: upscale: the game stretches its scene (texture %u, %ux%u, first made "
-                 "%ux%u) into texture %u (%ux%u, format 0x%x%s): %s takes it",
-                 ss->src, ss->w, ss->h, src ? src->full_w : 0u, src ? src->full_h : 0u,
-                 rs->last_rt.color[0].tex, ss->t->width, ss->t->height, ss->t->format, zn,
-                 o2n_up_passes(mode, fxaa));
+    if (g_ss_done) {
+        return true;
     }
+    const NvnTexHost *src = nvn_tex_host(ss->src);
+    char depth[64] = "";
+    if (rs->last_rt.depth.tex) {
+        o2n_snprintf(depth, sizeof(depth), "; depth target %u bound, neither tested nor written",
+                     rs->last_rt.depth.tex);
+    }
+    O2N_INFO("NVN: upscale: the game stretches its scene (texture %u, %ux%u, first made "
+             "%ux%u) into texture %u (%ux%u, format 0x%x%s): %s takes it",
+             ss->src, ss->w, ss->h, src ? src->full_w : 0u, src ? src->full_h : 0u,
+             rs->last_rt.color[0].tex, ss->t->width, ss->t->height, ss->t->format, depth,
+             o2n_up_passes(ss->mode, ss->fxaa));
     return true;
 }
 
-/* After the draw: viewport 0 and scissor 0 back, the list ends, the
-   upscaler runs, and the next list waits for it. */
+/* After it: viewport and scissor as they were, then the upscaler. */
 static void scene_stretch_end(NvnQueueHost *q, const SceneStretch *ss)
 {
-    NvnReplayState *rs = &q->rs;
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    dkCmdBufSetViewports(q->cb, 0, &rs->vp[0], 1);
-    if (rs->have_sc0) {
-        dkCmdBufSetScissors(q->cb, 0, &rs->sc0, 1);
+    dkCmdBufSetViewports(q->cb, 0, &q->rs.vp[0], 1);
+    if (q->rs.have_sc0) {
+        dkCmdBufSetScissors(q->cb, 0, &q->rs.sc0, 1);
     }
-    static DkFence before, done;
-    bool marked = g_split[qi].timed && fp_split_end(q);
-    dkCmdBufSignalFence(q->cb, &before, true);
-    ring_submit(q);
-    bool ok = false;
-    NvnGuard g;
-    if (GUARD_TRY(&g)) {
-        guard_log("the scene upscaler");
-        scene_stretch_off();
-    } else {
-        O2nUpRect vr = {0, 0, ss->w, ss->h};
-        ok = o2n_up_scene(ss->mode, ss->fxaa, &before, &ss->t->img, ss->t->width, ss->t->height,
-                          vr, &done);
-        GUARD_END(&g);
-    }
-    ring_begin(q);
-    if (ok) {
-        dkCmdBufWaitFence(q->cb, &done);
-        /* What this queue's texture cache holds of the target is old now. */
-        dkCmdBufBarrier(q->cb, DkBarrier_None, DkInvalidateFlags_Image);
+    static UpFences f;
+    const bool stopped = up_list_end(q, &f);
+    const bool ran = scene_run(ss, &f);
+    up_list_begin(q, &f, ran, stopped);
+    if (ran) {
         g_ss_done++;
     } else {
         ONCE("NVN: upscale: the scene upscaler did not run after its draw was shrunk: that "
              "frame shows the scene small in a corner");
     }
-    if (marked) {
-        g_split[qi].timed = fp_mark(q, O2N_PT_SUBMIT_START);
-        if (g_split[qi].timed) {
-            fp_mark_from(O2N_PT_FROM_RESUME);
-        }
-    }
 }
 
-/* The DLSS stand-in's copy (nvn.c nvnCommandBufferEvaluateDlss, marked
-   REC_T2T_DLSS) with Bilinear + sharpening or FSR 1 for the scene
-   (scene_upscale), FXAA first with scene_fxaa: the list ends, the upscaler
-   runs from the network's input to its output on its own queue, and the
-   next list waits for it, as for the scene's stretch. An evaluation that
-   does not enlarge (1:1) stays a copy, or with FXAA gets FXAA alone.
-   False: the filtered copy runs. Each guarded call has a frame of its own:
-   nothing is read after a jump back. */
-static __attribute__((noinline)) bool dlss_ready(uint32_t mode, bool fxaa, const NvnTexHost *in,
-                                                 const NvnTexHost *out, bool same)
+/* The DLSS stand-in's copy (nvnCommandBufferEvaluateDlss in nvn.c, marked
+   REC_T2T_DLSS) through the upscaler: from the network's input to its output,
+   FXAA first with scene_fxaa. An evaluation that does not enlarge gets the
+   FXAA alone, or stays the copy. */
+typedef struct {
+    const NvnTexHost *in, *out;
+    O2nUpRect from, to;
+    uint32_t mode;
+    bool fxaa;
+} DlssJob;
+
+static void dlss_off(const char *what)
+{
+    guard_log(what);
+    O2N_ERR("NVN: upscale: off after that error; the DLSS stand-in keeps its filtered copy");
+    o2n_up_failed();
+    up_settings_off();
+}
+
+static __attribute__((noinline)) bool dlss_ready(const DlssJob *j, bool same_size)
 {
     NvnGuard g;
     if (GUARD_TRY(&g)) {
-        guard_log("the DLSS stand-in's upscaler set-up");
-        O2N_ERR("NVN: upscale: off after that error; the DLSS stand-in keeps its filtered copy");
-        o2n_up_failed();
-        g_o2n_gfx.scene_upscale = 0;
-        g_o2n_gfx.scene_fxaa = false;
+        dlss_off("the DLSS stand-in's upscaler set-up");
         return false;
     }
-    bool ok = o2n_up_dlss_ready(mode, fxaa, in->format, out->format, out->width, out->height,
-                                same ? 0 : in->width, same ? 0 : in->height);
+    const bool ok = o2n_up_dlss_ready(j->mode, j->fxaa, j->in->format, j->out->format,
+                                      j->out->width, j->out->height,
+                                      same_size ? 0 : j->in->width, same_size ? 0 : j->in->height);
     GUARD_END(&g);
     return ok;
 }
 
-static __attribute__((noinline)) bool dlss_run(uint32_t mode, bool fxaa, const DkFence *before,
-                                               const NvnTexHost *in, const NvnTexHost *out,
-                                               const O2nUpRect *crop, const O2nUpRect *dst,
-                                               DkFence *done)
+static __attribute__((noinline)) bool dlss_run(const DlssJob *j, UpFences *f)
 {
     NvnGuard g;
     if (GUARD_TRY(&g)) {
-        guard_log("the DLSS stand-in's upscaler");
-        O2N_ERR("NVN: upscale: off after that error; the DLSS stand-in keeps its filtered copy");
-        o2n_up_failed();
-        g_o2n_gfx.scene_upscale = 0;
-        g_o2n_gfx.scene_fxaa = false;
+        dlss_off("the DLSS stand-in's upscaler");
         return false;
     }
-    bool ran = o2n_up_dlss(mode, fxaa, before, &in->img, in->format, in->width, in->height, *crop,
-                           &out->img, out->format, out->width, out->height, *dst, done);
+    const NvnTexHost *in = j->in, *out = j->out;
+    const bool ok = o2n_up_dlss(j->mode, j->fxaa, &f->before, &in->img, in->format, in->width,
+                                in->height, j->from, &out->img, out->format, out->width,
+                                out->height, j->to, &f->done);
     GUARD_END(&g);
-    return ran;
+    return ok;
 }
 
+/* What of an evaluation the upscaler cannot take, NULL if nothing. */
+static const char *dlss_refused(const RecCopyT2T *r, const NvnTexHost *in, const NvnTexHost *out)
+{
+    if (!in || !out || !in->ok || !out->ok) {
+        return "a texture without an image";
+    }
+    if (in->cut || out->cut) {
+        return "a texture with levels left out (texture_size)";
+    }
+    if (in->buffer || out->buffer || in->target != NVN_TARGET_2D ||
+        out->target != NVN_TARGET_2D) {
+        return "a texture that is not 2D";
+    }
+    if (in->samples > 1 || out->samples > 1) {
+        return "a multisampled texture";
+    }
+    if (r->src.view.set || r->dst.view.set) {
+        return "a texture view";
+    }
+    const NvnCopyRegion *s = &r->sr, *d = &r->dr;
+    if (s->x < 0 || s->y < 0 || s->width <= 0 || s->height <= 0 || d->x < 0 || d->y < 0 ||
+        d->width <= 0 || d->height <= 0) {
+        return "an empty or negative rectangle";
+    }
+    if (s->width > d->width || s->height > d->height) {
+        return "an output smaller than its input";
+    }
+    return NULL;
+}
+
+/* False: the caller makes the filtered copy. */
 static bool dlss_upscale(NvnQueueHost *q, const RecCopyT2T *r)
 {
-    uint32_t mode = g_o2n_gfx.scene_upscale;
-    bool fxaa = g_o2n_gfx.scene_fxaa;
-    const NvnTexHost *in = nvn_tex_host(r->src.tex), *out = nvn_tex_host(r->dst.tex);
-    const char *why = NULL;
-    if (!in || !out || !in->ok || !out->ok) {
-        why = "a texture without an image";
-    } else if (in->cut || out->cut) {
-        why = "a texture with levels left out (texture_size)";
-    } else if (in->buffer || out->buffer || in->target != NVN_TARGET_2D ||
-               out->target != NVN_TARGET_2D) {
-        why = "a texture that is not 2D";
-    } else if (in->samples > 1 || out->samples > 1) {
-        why = "a multisampled texture";
-    } else if (r->src.view.set || r->dst.view.set) {
-        why = "a texture view";
-    } else if (r->sr.x < 0 || r->sr.y < 0 || r->sr.width <= 0 || r->sr.height <= 0 ||
-               r->dr.x < 0 || r->dr.y < 0 || r->dr.width <= 0 || r->dr.height <= 0) {
-        why = "an empty or negative rectangle";
-    } else if (r->sr.width > r->dr.width || r->sr.height > r->dr.height) {
-        why = "an output smaller than its input";
-    }
+    DlssJob j = {.in = nvn_tex_host(r->src.tex),
+                 .out = nvn_tex_host(r->dst.tex),
+                 .mode = g_o2n_gfx.scene_upscale,
+                 .fxaa = g_o2n_gfx.scene_fxaa};
+    const char *why = dlss_refused(r, j.in, j.out);
     if (why) {
         static uint32_t told;
         if (told++ < 4) {
@@ -13650,38 +13708,22 @@ static bool dlss_upscale(NvnQueueHost *q, const RecCopyT2T *r)
         }
         return false;
     }
-    O2nUpRect crop = {(uint32_t)r->sr.x, (uint32_t)r->sr.y, (uint32_t)r->sr.width,
-                      (uint32_t)r->sr.height};
-    O2nUpRect dst = {(uint32_t)r->dr.x, (uint32_t)r->dr.y, (uint32_t)r->dr.width,
-                     (uint32_t)r->dr.height};
-    bool same = crop.w == dst.w && crop.h == dst.h;
-    if (same && !fxaa) {
-        return false; /* 1:1: the copy is the same picture */
+    j.from = (O2nUpRect){(uint32_t)r->sr.x, (uint32_t)r->sr.y, (uint32_t)r->sr.width,
+                         (uint32_t)r->sr.height};
+    j.to = (O2nUpRect){(uint32_t)r->dr.x, (uint32_t)r->dr.y, (uint32_t)r->dr.width,
+                       (uint32_t)r->dr.height};
+    const bool same_size = j.from.w == j.to.w && j.from.h == j.to.h;
+    if ((same_size && !j.fxaa) || !dlss_ready(&j, same_size)) {
+        return false;
     }
-    if (!dlss_ready(mode, fxaa, in, out, same)) {
-        return false; /* told by the upscaler */
-    }
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    static DkFence before, done;
-    bool marked = g_split[qi].timed && fp_split_end(q);
-    dkCmdBufSignalFence(q->cb, &before, true);
-    ring_submit(q);
-    bool ran = dlss_run(mode, fxaa, &before, in, out, &crop, &dst, &done);
-    ring_begin(q);
-    if (ran) {
-        dkCmdBufWaitFence(q->cb, &done);
-        /* What this queue's texture cache holds of the output is old now. */
-        dkCmdBufBarrier(q->cb, DkBarrier_None, DkInvalidateFlags_Image);
-    } else {
+    static UpFences f;
+    const bool stopped = up_list_end(q, &f);
+    const bool ran = dlss_run(&j, &f);
+    up_list_begin(q, &f, ran, stopped);
+    if (!ran) {
         ONCE("NVN: upscale: the DLSS stand-in's upscaler did not run (%ux%u to %ux%u, formats "
              "0x%x to 0x%x); its filtered copy stays for it",
-             crop.w, crop.h, dst.w, dst.h, in->format, out->format);
-    }
-    if (marked) {
-        g_split[qi].timed = fp_mark(q, O2N_PT_SUBMIT_START);
-        if (g_split[qi].timed) {
-            fp_mark_from(O2N_PT_FROM_RESUME);
-        }
+             j.from.w, j.from.h, j.to.w, j.to.h, j.in->format, j.out->format);
     }
     return ran;
 }
@@ -14038,7 +14080,7 @@ static inline uint32_t un_short(const NvnQueueHost *q, const QueueRing *ring, ui
         return NS_RUN;
     case NS_DRAW:
         return rs->pass_drop && !rs->render_off &&
-                       rs->pass_gen == (g_shown_gen | 0x80000000u) &&
+                       rs->pass_gen == pass_gen_unshown() &&
                        !(g_pg_nkeep && keep_draw(rs))
                    ? NS_LEFT_OUT
                    : NS_FULL;
