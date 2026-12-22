@@ -4,9 +4,12 @@
 
 #include <string>
 
+// Paths as people type or paste them.
 namespace o2n::gui
 {
-std::string typedPath(const std::string& text, const std::string& home, bool wsl);
-std::string typedPath(const std::string& text);
+// Whether this runs under the Windows Subsystem for Linux.
 bool inWsl();
+// The path meant by the text, for this computer, or for one named by home and wsl.
+std::string typedPath(const std::string& text);
+std::string typedPath(const std::string& text, const std::string& home, bool wsl);
 } // namespace o2n::gui

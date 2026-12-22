@@ -88,25 +88,35 @@ static bool trusted(const O2nNvnCmd *c, const O2nNvnSpill *b)
     return b->owner == c;
 }
 
+/* The write position does not stay inside a block that is given back. */
+static void forget_position_in(O2nNvnCmd *c, O2nNvnSpill *block)
+{
+    const uint8_t *from = (const uint8_t *)(block + 1), *to = from + O2N_NVN_SPILL_DATA;
+    if (c->cur < from || c->cur > to) return;
+    c->cur = c->end = c->piece = NULL;
+}
+
 static void return_spills(O2nNvnCmd *c)
 {
     leave_spill(c);
-    O2nNvnSpill *block = c->spill;
-    if (!block) return;
+    O2nNvnSpill *head = c->spill;
+    if (!head) return;
+    /* Control memory taken from a block goes with the blocks. */
     if (c->spill_ctl) {
-        c->ctl = c->ctl_end = NULL;
         c->spill_ctl = 0;
+        c->ctl_end = c->ctl = NULL;
     }
-    for (unsigned left = O2N_NVN_SPILL_MAX; left && g_o2n_nvn_spill_free && trusted(c, block); --left) {
-        O2nNvnSpill *next = block->next;
-        uint8_t *data = (uint8_t *)(block + 1);
-        if (c->cur >= data && c->cur <= data + O2N_NVN_SPILL_DATA) c->cur = c->end = c->piece = NULL;
-        block->owner = NULL;
-        g_o2n_nvn_spill_free(block);
-        block = next;
+    /* The list lies in the game's memory: bounded, and ended at the first block not ours. */
+    for (unsigned given = 0; given != O2N_NVN_SPILL_MAX; ++given) {
+        if (!g_o2n_nvn_spill_free || !trusted(c, head)) break;
+        O2nNvnSpill *const rest = head->next;
+        forget_position_in(c, head);
+        head->owner = NULL;
+        g_o2n_nvn_spill_free(head);
+        head = rest;
     }
-    c->spill = NULL;
     c->spill_used = 0;
+    c->spill = NULL;
 }
 
 /* --- life of a command buffer ---------------------------------------------- */

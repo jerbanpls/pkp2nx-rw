@@ -299,39 +299,58 @@ uint64_t o2n_commit_scan(const O2nCommit *c,uint64_t *cursor,O2nCommitChunkFn fn
     }
     return count;
 }
+/* A whole chunk: it leaves the map, and comes back if that does not work. */
+static O2nReclaimResult drop_chunk(O2nCommit *c,uint64_t addr,uint64_t size,const O2nReclaimOps *ops)
+{
+    const uint64_t at=index_of(c,addr);
+    clear(c->bitmap,at);
+    const bool stuck=ops->unmap(addr,size)!=0;
+    if(stuck) {
+        set(c->bitmap,at);
+        ops->protect(addr,size,true);
+        return O2N_RECLAIM_FAILED;
+    }
+    SUB(&c->chunks,1);
+    /* Claimed again in the meantime (as in o2n_commit_drop): it has to be mapped. */
+    if(test(c->bitmap,at))c->map(addr,size);
+    return O2N_RECLAIM_DONE;
+}
+/* Part of a chunk: the chunk stays and is marked as having a hole. */
+static O2nReclaimResult punch_hole(uint64_t *holes,uint64_t at,uint64_t addr,uint64_t size,
+                                   const O2nReclaimOps *ops)
+{
+    set(holes,at);
+    if(ops->unmap(addr,size)!=0) {
+        ops->protect(addr,size,true);
+        return O2N_RECLAIM_FAILED;
+    }
+    /* Once more: a refill may have cleared the mark while the pages were going. */
+    set(holes,at);
+    return O2N_RECLAIM_DONE;
+}
 O2nReclaimResult o2n_commit_reclaim(O2nCommit *c,uint64_t addr,uint64_t size,const O2nReclaimOps *ops)
 {
-    if(!size || (addr|size)&(O2N_COMMIT_PAGE-1) || !o2n_commit_mapped(c,addr))
-        return O2N_RECLAIM_BUSY;
-    uint64_t chunk=chunk_size(c),i=index_of(c,addr),offset=(addr-c->base)&(chunk-1);
-    uint64_t *holes=LOAD(&c->holes);
-    if(size>chunk-offset||size>LOAD(&c->limit)-(addr-c->base)||
-       (size!=chunk&&!holes)||record(c,i)||
-       !ops->plain(addr,size)||ops->protect(addr,size,false))return O2N_RECLAIM_BUSY;
-    if(ops->all_zero((const void *)(uintptr_t)addr,size)!=1){
-        ops->protect(addr,size,true);return O2N_RECLAIM_NOT_ZERO;
+    const bool pages=size && !((addr|size)&(O2N_COMMIT_PAGE-1));
+    if(!pages || !o2n_commit_mapped(c,addr))return O2N_RECLAIM_BUSY;
+
+    /* Only what lies in one chunk and under the limit; less than a chunk needs the hole map. */
+    const uint64_t chunk=chunk_size(c),at=index_of(c,addr),from=addr-c->base;
+    uint64_t *const holes=LOAD(&c->holes);
+    const bool whole=size==chunk;
+    const bool inside=size<=chunk-(from&(chunk-1)) && size<=LOAD(&c->limit)-from;
+    if(!inside || (!whole && !holes) || record(c,at))return O2N_RECLAIM_BUSY;
+
+    /* No writes while the pages are looked at. */
+    if(!ops->plain(addr,size) || ops->protect(addr,size,false))return O2N_RECLAIM_BUSY;
+    if(ops->all_zero((const void *)(uintptr_t)addr,size)!=1) {
+        ops->protect(addr,size,true);
+        return O2N_RECLAIM_NOT_ZERO;
     }
-    if(size==chunk) {
-        clear(c->bitmap,i);
-        if(ops->unmap(addr,size)) {
-            set(c->bitmap,i);
-            ops->protect(addr,size,true);
-            return O2N_RECLAIM_FAILED;
-        }
-        SUB(&c->chunks,1);
-        /* As in o2n_commit_drop: claimed again meanwhile means mapped. */
-        if(test(c->bitmap,i))c->map(addr,size);
-    } else {
-        set(holes,i);
-        if(ops->unmap(addr,size)) {
-            ops->protect(addr,size,true);
-            return O2N_RECLAIM_FAILED;
-        }
-        /* A refill may have cleared the bit before these pages went. */
-        set(holes,i);
-    }
-    ADD(&c->reclaimed,size/O2N_COMMIT_PAGE);
-    return O2N_RECLAIM_DONE;
+
+    const O2nReclaimResult result=whole?drop_chunk(c,addr,size,ops)
+                                       :punch_hole(holes,at,addr,size,ops);
+    if(result==O2N_RECLAIM_DONE)ADD(&c->reclaimed,size/O2N_COMMIT_PAGE);
+    return result;
 }
 uint32_t o2n_commit_release(O2nCommit *c,O2nCommitMapFn unmap)
 {

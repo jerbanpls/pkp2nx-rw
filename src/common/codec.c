@@ -280,47 +280,45 @@ static inline uint32_t ror(uint32_t x, int r)
     return (x >> r) | (x << (32 - r));
 }
 
-static void compress_block(uint32_t h[8], const uint8_t *p)
+/* One 64-byte block into the state. The schedule is kept in a ring of 16 words, and the eight
+   working variables stay where they are while their names go round. */
+static void compress_block(uint32_t state[8], const uint8_t *block)
 {
-    uint32_t w[64];
-    for (int t = 0; t < 16; t++)
-        w[t] = (uint32_t)p[4 * t] << 24 | (uint32_t)p[4 * t + 1] << 16 | (uint32_t)p[4 * t + 2] << 8 |
-               (uint32_t)p[4 * t + 3];
-    for (int t = 16; t < 64; t++) {
-        uint32_t s0 = ror(w[t - 15], 7) ^ ror(w[t - 15], 18) ^ (w[t - 15] >> 3);
-        uint32_t s1 = ror(w[t - 2], 17) ^ ror(w[t - 2], 19) ^ (w[t - 2] >> 10);
-        w[t] = w[t - 16] + s0 + w[t - 7] + s1;
+    uint32_t sched[16], work[8];
+    for (unsigned i = 0; i < 8; i++)
+        work[i] = state[i];
+    for (unsigned t = 0; t < 64; t++) {
+        uint32_t *word = &sched[t & 15];
+        if (t < 16) {
+            const uint8_t *in = block + 4 * t;
+            *word = (uint32_t)in[0] << 24 | (uint32_t)in[1] << 16 | (uint32_t)in[2] << 8 | in[3];
+        } else {
+            const uint32_t far = sched[(t + 1) & 15], near = sched[(t + 14) & 15];
+            *word += (ror(far, 7) ^ ror(far, 18) ^ (far >> 3)) + sched[(t + 9) & 15] +
+                     (ror(near, 17) ^ ror(near, 19) ^ (near >> 10));
+        }
+#define VAR(n) work[((n) - t) & 7]
+        const uint32_t a = VAR(0), b = VAR(1), c = VAR(2);
+        const uint32_t e = VAR(4), f = VAR(5), g = VAR(6);
+        const uint32_t chosen = g ^ (e & (f ^ g));
+        const uint32_t majority = (a & (b | c)) | (b & c);
+        const uint32_t mixed = VAR(7) + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + chosen + K[t] + *word;
+        VAR(3) += mixed;
+        VAR(7) = mixed + (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + majority;
+#undef VAR
     }
-    uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
-    for (int t = 0; t < 64; t++) {
-        uint32_t t1 = k + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t];
-        uint32_t t2 = (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-        k = g;
-        g = f;
-        f = e;
-        e = d + t1;
-        d = c;
-        c = b;
-        b = a;
-        a = t1 + t2;
-    }
-    h[0] += a;
-    h[1] += b;
-    h[2] += c;
-    h[3] += d;
-    h[4] += e;
-    h[5] += f;
-    h[6] += g;
-    h[7] += k;
+    for (unsigned i = 0; i < 8; i++)
+        state[i] += work[i];
 }
+
 
 void o2n_sha256_init(O2nSha256 *c)
 {
-    static const uint32_t iv[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-                                   0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
-    for (int i = 0; i < 8; i++) c->h[i] = iv[i];
-    c->total = 0;
-    c->fill = 0;
+    /* The standard's starting state, nothing hashed and nothing waiting. */
+    *c = (O2nSha256){
+        .h = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+              0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19},
+    };
 }
 
 void o2n_sha256_update(O2nSha256 *c, const void *data, size_t len)
@@ -349,23 +347,18 @@ void o2n_sha256_update(O2nSha256 *c, const void *data, size_t len)
 
 void o2n_sha256_final(O2nSha256 *c, uint8_t out[32])
 {
-    uint64_t bits = c->total * 8;
-    size_t f = c->fill;
-    c->buf[f++] = 0x80;
-    if (f > 56) {
-        while (f < 64) c->buf[f++] = 0;
-        compress_block(c->h, c->buf);
-        f = 0;
-    }
-    while (f < 56) c->buf[f++] = 0;
-    for (int i = 0; i < 8; i++) c->buf[56 + i] = (uint8_t)(bits >> (56 - 8 * i));
-    compress_block(c->h, c->buf);
-    for (int i = 0; i < 8; i++) {
-        out[4 * i] = (uint8_t)(c->h[i] >> 24);
-        out[4 * i + 1] = (uint8_t)(c->h[i] >> 16);
-        out[4 * i + 2] = (uint8_t)(c->h[i] >> 8);
-        out[4 * i + 3] = (uint8_t)c->h[i];
-    }
+    /* The padding: a one bit, zeros, and the length in bits in a block's last eight bytes. */
+    static const uint8_t padding[64] = {0x80};
+    uint8_t length[8];
+    const uint64_t bits = c->total * 8;
+    for (unsigned i = 0; i < 8; i++)
+        length[i] = (uint8_t)(bits >> (8 * (7 - i)));
+    const size_t upto = c->fill < 56 ? 56 : 64 + 56;
+    o2n_sha256_update(c, padding, upto - c->fill);
+    o2n_sha256_update(c, length, sizeof length);
+    /* The state, big end first. */
+    for (unsigned i = 0; i < 32; i++)
+        out[i] = (uint8_t)(c->h[i / 4] >> (8 * (3 - i % 4)));
 }
 
 void o2n_sha256(const void *data, size_t len, uint8_t out[32])

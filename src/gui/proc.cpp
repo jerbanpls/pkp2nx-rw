@@ -153,6 +153,58 @@ std::vector<std::string> buildEnv(const EnvList& overrides)
     return entries;
 }
 
+// The list of C strings a spawn takes: pointers into `texts`, closed by a null.
+std::vector<char*> pointerList(std::vector<std::string>& texts)
+{
+    std::vector<char*> list;
+    list.reserve(texts.size() + 1);
+    for (std::string& text : texts)
+        list.push_back(text.data());
+    list.push_back(nullptr);
+    return list;
+}
+
+// Starts the program, its output and errors into `output`, nothing to read, in a process group
+// of its own so that stop() reaches what it starts too. False with `error` set.
+bool spawnProgram(const std::vector<std::string>& argv, const EnvList& env, const std::string& cwd,
+                  int output, pid_t& child, std::string& error)
+{
+    posix_spawn_file_actions_t streams;
+    posix_spawn_file_actions_init(&streams);
+    posix_spawn_file_actions_addopen(&streams, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    for (const int stream : {STDOUT_FILENO, STDERR_FILENO})
+        posix_spawn_file_actions_adddup2(&streams, output, stream);
+
+    if (!cwd.empty())
+    {
+#if defined(__APPLE__) || (defined(__GLIBC__) && __GLIBC_PREREQ(2, 29))
+        posix_spawn_file_actions_addchdir_np(&streams, cwd.c_str());
+#else
+        posix_spawn_file_actions_destroy(&streams);
+        error = "this system cannot start a program in another folder";
+        return false;
+#endif
+    }
+
+    posix_spawnattr_t group;
+    posix_spawnattr_init(&group);
+    posix_spawnattr_setpgroup(&group, 0);
+    posix_spawnattr_setflags(&group, POSIX_SPAWN_SETPGROUP);
+
+    std::vector<std::string> words    = argv;
+    std::vector<std::string> settings = buildEnv(env);
+    const std::vector<char*> args     = pointerList(words);
+    const std::vector<char*> environment = pointerList(settings);
+    const int failed =
+        posix_spawnp(&child, args[0], &streams, &group, args.data(), environment.data());
+
+    posix_spawnattr_destroy(&group);
+    posix_spawn_file_actions_destroy(&streams);
+    if (failed != 0)
+        error = "could not start " + argv[0] + ": " + std::strerror(failed);
+    return failed == 0;
+}
+
 #endif
 
 } // namespace
@@ -295,67 +347,27 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
     out     = readPipe;
     return true;
 #else
-    int pfd[2];
-    if (pipe(pfd) != 0)
+    int ends[2];
+    if (pipe(ends) != 0)
     {
         error = std::string("no pipe: ") + std::strerror(errno);
         return false;
     }
-    fcntl(pfd[0], F_SETFD, FD_CLOEXEC);
-    fcntl(pfd[1], F_SETFD, FD_CLOEXEC);
+    for (const int end : ends)
+        fcntl(end, F_SETFD, FD_CLOEXEC);
 
-    posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    posix_spawn_file_actions_adddup2(&actions, pfd[1], STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, pfd[1], STDERR_FILENO);
-
-    if (!cwd.empty())
+    pid_t child        = -1;
+    const bool started = spawnProgram(argv, env, cwd, ends[1], child, error);
+    // Only the program writes into the pipe, so that its end shows here.
+    close(ends[1]);
+    if (!started)
     {
-#if defined(__APPLE__) || (defined(__GLIBC__) && __GLIBC_PREREQ(2, 29))
-        posix_spawn_file_actions_addchdir_np(&actions, cwd.c_str());
-#else
-        posix_spawn_file_actions_destroy(&actions);
-        close(pfd[0]);
-        close(pfd[1]);
-        error = "this system cannot start a program in another folder";
-        return false;
-#endif
-    }
-
-    posix_spawnattr_t attr;
-    posix_spawnattr_init(&attr);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETPGROUP);
-    posix_spawnattr_setpgroup(&attr, 0);
-
-    std::vector<std::string> envStrings = buildEnv(env);
-    std::vector<char*> envp;
-    envp.reserve(envStrings.size() + 1);
-    for (auto& e : envStrings)
-        envp.push_back(e.data());
-    envp.push_back(nullptr);
-
-    std::vector<char*> cargv;
-    cargv.reserve(argv.size() + 1);
-    for (const auto& a : argv)
-        cargv.push_back(const_cast<char*>(a.c_str()));
-    cargv.push_back(nullptr);
-
-    pid_t child = -1;
-    int rc      = posix_spawnp(&child, cargv[0], &actions, &attr, cargv.data(), envp.data());
-    posix_spawnattr_destroy(&attr);
-    posix_spawn_file_actions_destroy(&actions);
-    close(pfd[1]);
-
-    if (rc != 0)
-    {
-        close(pfd[0]);
-        error = "could not start " + argv[0] + ": " + std::strerror(rc);
+        close(ends[0]);
         return false;
     }
 
+    fd = ends[0];
     pid.store(static_cast<int>(child));
-    fd = pfd[0];
     return true;
 #endif
 }

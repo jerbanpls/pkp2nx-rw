@@ -10,20 +10,27 @@
 namespace o2n::gui
 {
 
-std::string progressText(const Task& t);
-std::string consoleSize(double bytes);
-float progressFraction(const Task& t);
-std::string tidy(const std::string& text);
-std::string errorText(const Task& t);
-std::string sentence(const std::string& s);
+// ---- Wording ----
+
 std::string capital(const std::string& s);
+std::string sentence(const std::string& s);
+std::string tidy(const std::string& text);
+std::string consoleSize(double bytes);
+
+// ---- What a task says about itself ----
+
+float progressFraction(const Task& t);
+std::string progressText(const Task& t);
+std::string errorText(const Task& t);
+
+// ---- A box for what went wrong and what to do about it ----
 
 class Problem : public brls::Box
 {
   public:
     Problem();
-    void set(const Task* failed);
     void setText(const std::string& what, const std::string& fix);
+    void set(const Task* failed);
 
   private:
     desk::Text* whatText = nullptr;

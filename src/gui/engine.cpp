@@ -32,6 +32,20 @@ namespace
 
 constexpr size_t kMaxLogLines = 3000;
 
+#ifdef _WIN32
+constexpr const char* kSystemPython[] = {"py", "-3"};
+#else
+constexpr const char* kSystemPython[] = {"python3"};
+#endif
+
+// Where the version that comes with the app can be, seen from the folder above the program's.
+constexpr const char* kPayloadPlaces[] = {
+    "share/ounce2nx/payload",
+#ifdef __APPLE__
+    "Resources/share/ounce2nx/payload",
+#endif
+};
+
 // A command that runs: its process, and the thread that reads what it says.
 struct Job
 {
@@ -688,29 +702,24 @@ std::string findRepo()
 
 std::vector<std::string> pythonCommand()
 {
-    if (!g_settings.python.empty())
-        return {g_settings.python};
-#ifdef _WIN32
-    return {"py", "-3"};
-#else
-    return {"python3"};
-#endif
+    // The one named under Setup, else the system's.
+    if (g_settings.python.empty())
+        return {std::begin(kSystemPython), std::end(kSystemPython)};
+    return {g_settings.python};
 }
 
 std::string payloadDir()
 {
-    std::string ad = appDir();
-    if (ad.empty())
+    const std::string app = appDir();
+    if (app.empty())
         return {};
-    std::filesystem::path parent = fromUtf8(ad).parent_path();
-    std::filesystem::path p1     = parent / "share/ounce2nx/payload";
-    if (isRegularFile(p1 / "payload.json"))
-        return toUtf8(p1);
-#ifdef __APPLE__
-    std::filesystem::path p2 = parent / "Resources/share/ounce2nx/payload";
-    if (isRegularFile(p2 / "payload.json"))
-        return toUtf8(p2);
-#endif
+    const std::filesystem::path above = fromUtf8(app).parent_path();
+    for (const char* place : kPayloadPlaces)
+    {
+        const std::filesystem::path candidate = above / place;
+        if (isRegularFile(candidate / "payload.json"))
+            return toUtf8(candidate);
+    }
     return {};
 }
 
@@ -732,11 +741,13 @@ std::string payloadCommit()
 
 std::string payloadCheckout()
 {
-    std::string c    = payloadCommit();
-    std::string repo = payloadJson()["repo"].str();
-    if (c.empty() || repo.empty())
+    const std::string commit = payloadCommit();
+    const std::string name   = payloadJson()["repo"].str();
+    if (name.empty() || commit.empty())
         return {};
-    return toUtf8(fromUtf8(dataDir()) / "checkouts" / fromUtf8(repo + "-" + c.substr(0, 12)));
+    // One folder for each version that came with the app.
+    const std::string folder = name + "-" + commit.substr(0, 12);
+    return toUtf8(fromUtf8(dataDir()) / "checkouts" / fromUtf8(folder));
 }
 
 bool checkoutHasRuntime(const std::string& repo)
@@ -974,52 +985,68 @@ int protocolMinor()
     return dot == std::string::npos ? -1 : std::atoi(protocol.c_str() + dot + 1);
 }
 
-const std::deque<LogLine>& logLines()
+std::string redact(const std::string& text)
 {
-    return g_log;
+    // What names a person's console or game, and what stands there instead.
+    struct Private
+    {
+        std::regex found;
+        const char* instead;
+    };
+    static const Private kPrivate[] = {
+        {std::regex(R"(\b\d{1,3}(?:\.\d{1,3}){3}\b)"), "<ip>"},
+        {std::regex(R"(\bXA[A-Z]\d{8,}\b)"), "<serial>"},
+        {std::regex(R"(\b(?:0x)?0100[0-9A-Fa-f]{12}\b)"), "<tid>"},
+    };
+    std::string clean = text;
+    for (const auto& kind : kPrivate)
+        clean = std::regex_replace(clean, kind.found, kind.instead);
+    return clean;
 }
 
-void addLog(LogLevel level, const std::string& text)
+namespace
 {
-    std::time_t now = std::time(nullptr);
-    std::tm tmBuf{};
+// The local time of day, as the Activity page shows it.
+std::string clockNow()
+{
+    const std::time_t seconds = std::time(nullptr);
+    std::tm local{};
 #ifdef _WIN32
-    localtime_s(&tmBuf, &now);
+    localtime_s(&local, &seconds);
 #else
-    localtime_r(&now, &tmBuf);
+    localtime_r(&seconds, &local);
 #endif
-    char stamp[16];
-    std::strftime(stamp, sizeof(stamp), "%H:%M:%S", &tmBuf);
+    char text[16];
+    std::strftime(text, sizeof(text), "%H:%M:%S", &local);
+    return text;
+}
 
-    g_log.push_back({level, redact(text), stamp});
-    while (g_log.size() > kMaxLogLines)
-        g_log.pop_front();
-
+void logChanged()
+{
     if (g_logListener)
         g_logListener();
+}
+} // namespace
+
+// Kept redacted, the newest kMaxLogLines of them.
+void addLog(LogLevel level, const std::string& text)
+{
+    const std::string when = clockNow();
+    g_log.push_back({level, redact(text), when});
+    if (g_log.size() > kMaxLogLines)
+        g_log.erase(g_log.begin(), g_log.end() - kMaxLogLines);
+    logChanged();
 }
 
 void clearLog()
 {
     g_log.clear();
-    if (g_logListener)
-        g_logListener();
+    logChanged();
 }
 
-void setLogListener(std::function<void()> listener)
-{
-    g_logListener = std::move(listener);
-}
+void setLogListener(std::function<void()> listener) { g_logListener = std::move(listener); }
 
-std::string redact(const std::string& text)
-{
-    static const std::regex kIp(R"(\b\d{1,3}(?:\.\d{1,3}){3}\b)");
-    static const std::regex kSerial(R"(\bXA[A-Z]\d{8,}\b)");
-    static const std::regex kTid(R"(\b(?:0x)?0100[0-9A-Fa-f]{12}\b)");
-    std::string out = std::regex_replace(text, kIp, "<ip>");
-    out             = std::regex_replace(out, kSerial, "<serial>");
-    out             = std::regex_replace(out, kTid, "<tid>");
-    return out;
-}
+const std::deque<LogLine>& logLines() { return g_log; }
+
 
 } // namespace o2n::gui

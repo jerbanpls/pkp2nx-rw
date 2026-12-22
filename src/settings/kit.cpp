@@ -61,44 +61,27 @@ NVGcolor withAlpha(NVGcolor c, float a)
     return c;
 }
 
-const brls::ButtonStyle kPrimaryStyle = {
-    .shadowType              = brls::ShadowType::NONE,
-    .hideHighlightBackground = true,
-    .highlightPadding        = "brls/button/primary_highlight_padding",
-    .borderThickness         = "o2n/button/border_thickness",
-    .enabledBackgroundColor  = "o2n/accent",
-    .enabledLabelColor       = "o2n/on_accent",
-    .enabledBorderColor      = "o2n/accent",
-    .disabledBackgroundColor = "o2n/tonal",
-    .disabledLabelColor      = "brls/text_disabled",
-    .disabledBorderColor     = "o2n/tonal",
-};
+// A flat button of one fill. The ones that cannot be pressed share the label's grey.
+brls::ButtonStyle flatStyle(const char* fill, const char* label, const char* dimmed)
+{
+    return {
+        .shadowType              = brls::ShadowType::NONE,
+        .hideHighlightBackground = true,
+        .highlightPadding        = "brls/button/primary_highlight_padding",
+        .borderThickness         = "o2n/button/border_thickness",
+        .enabledBackgroundColor  = fill,
+        .enabledLabelColor       = label,
+        .enabledBorderColor      = fill,
+        .disabledBackgroundColor = dimmed,
+        .disabledLabelColor      = "brls/text_disabled",
+        .disabledBorderColor     = dimmed,
+    };
+}
 
-const brls::ButtonStyle kPlainStyle = {
-    .shadowType              = brls::ShadowType::NONE,
-    .hideHighlightBackground = true,
-    .highlightPadding        = "brls/button/primary_highlight_padding",
-    .borderThickness         = "o2n/button/border_thickness",
-    .enabledBackgroundColor  = "o2n/tonal",
-    .enabledLabelColor       = "brls/text",
-    .enabledBorderColor      = "o2n/tonal",
-    .disabledBackgroundColor = "o2n/raised",
-    .disabledLabelColor      = "brls/text_disabled",
-    .disabledBorderColor     = "o2n/raised",
-};
+const brls::ButtonStyle kPrimaryStyle = flatStyle("o2n/accent", "o2n/on_accent", "o2n/tonal");
+const brls::ButtonStyle kPlainStyle   = flatStyle("o2n/tonal", "brls/text", "o2n/raised");
+const brls::ButtonStyle kDangerStyle  = flatStyle("o2n/danger_bg", "o2n/danger_fg", "o2n/raised");
 
-const brls::ButtonStyle kDangerStyle = {
-    .shadowType              = brls::ShadowType::NONE,
-    .hideHighlightBackground = true,
-    .highlightPadding        = "brls/button/primary_highlight_padding",
-    .borderThickness         = "o2n/button/border_thickness",
-    .enabledBackgroundColor  = "o2n/danger_bg",
-    .enabledLabelColor       = "o2n/danger_fg",
-    .enabledBorderColor      = "o2n/danger_bg",
-    .disabledBackgroundColor = "o2n/raised",
-    .disabledLabelColor      = "brls/text_disabled",
-    .disabledBorderColor     = "o2n/raised",
-};
 
 void populateTheme(brls::Theme& th)
 {
@@ -267,19 +250,23 @@ Page::Page()
     content = column();
     content->setPadding(24.0f, SIDE, 40.0f, SIDE);
     setContentView(content);
-    setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
-    setFocusable(true);
-    setHideHighlight(true);
-    setHideClickAnimation(true);
 
-    // Hidden from the hints, and repeating while the direction is held.
-    registerAction(
-        "", brls::BUTTON_NAV_UP,
-        [this](brls::View*) { return handleVertical(brls::FocusDirection::UP); }, true, true);
-    registerAction(
-        "", brls::BUTTON_NAV_DOWN,
-        [this](brls::View*) { return handleVertical(brls::FocusDirection::DOWN); }, true, true);
+    // The page itself can take the focus, for one with nothing to select; it is not seen.
+    setFocusable(true);
+    setHideClickAnimation(true);
+    setHideHighlight(true);
+    setScrollingBehavior(brls::ScrollingBehavior::CENTERED);
+
+    // Up and down scroll: no hints for them, and they repeat while held.
+    const auto onVertical = [this](brls::ControllerButton pressed, brls::FocusDirection towards) {
+        registerAction(
+            "", pressed, [this, towards](brls::View*) { return handleVertical(towards); }, true,
+            true);
+    };
+    onVertical(brls::BUTTON_NAV_UP, brls::FocusDirection::UP);
+    onVertical(brls::BUTTON_NAV_DOWN, brls::FocusDirection::DOWN);
 }
+
 
 brls::View* Page::getDefaultFocus()
 {
@@ -356,57 +343,61 @@ bool Page::stepScroll(int sign)
 
 void addSetting(brls::Box* box, Setting& s)
 {
-    auto* wrap = column();
-    wrap->setLineColor(color::stroke());
-    wrap->setLineBottom(1.0f);
-
-    s.cell->setLineBottom(0.0f);
     s.cell->setHeight(64.0f);
-    wrap->addView(s.cell);
+    s.cell->setLineBottom(0.0f);
 
+    // The line under a setting goes below its note, not between the two.
     s.noteLabel = note("");
-    s.noteLabel->setMarginLeft(INSET);
-    s.noteLabel->setMarginRight(INSET);
-    s.noteLabel->setMarginTop(8.0f);
-    s.noteLabel->setMarginBottom(16.0f);
     s.noteLabel->setLineHeight(1.35f);
-    wrap->addView(s.noteLabel);
+    s.noteLabel->setMargins(8.0f, INSET, 16.0f, INSET);
 
-    box->addView(wrap);
+    auto* both = column();
+    both->setLineBottom(1.0f);
+    both->setLineColor(color::stroke());
+    both->addView(s.cell);
+    both->addView(s.noteLabel);
+    box->addView(both);
 }
 
 void setNote(Setting& s, const std::string& value, NVGcolor c)
 {
-    if (!s.noteLabel)
+    brls::Label* const under = s.noteLabel;
+    if (!under)
         return;
-    s.noteLabel->setText(value);
-    s.noteLabel->setTextColor(c);
-    s.noteLabel->setVisibility(value.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    // Nothing to say takes no room either.
+    under->setVisibility(value.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+    under->setTextColor(c);
+    under->setText(value);
 }
 
-void toast(const std::string& message)
+void toast(const std::string& message) { brls::Application::notify(message); }
+
+namespace
 {
-    brls::Application::notify(message);
+// A dialog with its first button, which only closes it.
+brls::Dialog* dialogWith(const std::string& body, const char* dismiss)
+{
+    auto* box = new brls::Dialog(body);
+    box->addButton(dismiss, [] {});
+    return box;
 }
+} // namespace
 
 void alert(const std::string& title, const std::string& message)
 {
-    std::string body = title.empty() ? message : (title + "\n\n" + message);
-    auto* dlg        = new brls::Dialog(body);
-    dlg->addButton("OK", [] {});
-    dlg->open();
+    // borealis' dialog has no title of its own.
+    dialogWith(title.empty() ? message : title + "\n\n" + message, "OK")->open();
 }
 
 void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes,
              bool /*destructive*/)
 {
-    auto* dlg = new brls::Dialog(message);
-    dlg->addButton("Cancel", [] {});
-    dlg->addButton(yes, [onYes] {
+    auto* question = dialogWith(message, "Cancel");
+    question->addButton(yes, [onYes] {
         if (onYes)
             onYes();
     });
-    dlg->open();
+    question->open();
 }
 
 } // namespace o2n::ui

@@ -13,27 +13,43 @@ extern "C" {
 }
 
 namespace o2n::ui {
+
+// One folder under games/ on the SD card.
 struct Game {
-    std::string folder;
+    // game.ini, where the folder has one that reads.
     std::unique_ptr<O2nGameInfo> info;
     bool hasInfo = false;
-    std::string displayName() const;
+    std::string folder;
+
     std::string dir() const;
-    std::string settingsPath() const;
     std::string logDir() const;
+    std::string settingsPath() const;
+    std::string displayName() const;
 };
+
+// ---- The games ----
+
+void loadGames();
+std::vector<Game>& games();
+// The one that runs now, as an index into games().
+int runningGame();
+
+// ---- The running application, asked when refreshApp() is called ----
+
+void refreshApp();
+const O2nUiApp& runningApp();
+
+// ---- The SD card and the logs ----
 
 std::string root();
 std::string logDir();
-bool lastRun(std::string& summary, std::string& dir, std::string& game);
-uint64_t folderBytes(const std::string& dir, int depth = 32);
-std::string sizeText(uint64_t bytes);
-int deleteLogs();
-void loadGames();
-std::vector<Game>& games();
-const O2nUiApp& runningApp();
-void refreshApp();
-int runningGame();
 std::string readText(const std::string& path, size_t limit = 4096);
+uint64_t folderBytes(const std::string& dir, int depth = 32);
+int deleteLogs();
+bool lastRun(std::string& summary, std::string& dir, std::string& game);
+
+// ---- Writing numbers ----
+
+std::string sizeText(uint64_t bytes);
 std::string hex16(uint64_t v);
 }

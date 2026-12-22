@@ -1766,45 +1766,51 @@ static const O2nSize k_sizes[O2N_RENDER_SIZE_MAX] = {
     {704, 396},  {640, 360},  {576, 324},  {512, 288}, {448, 252}, {416, 234},
 };
 
+/* A size the game's scene can be drawn at: the same whole number of its steps below the
+   largest in width and height. A game without steps has the largest only. */
+static bool on_scene_step(const O2nGameInfo *gi, const O2nSize *size)
+{
+    const uint32_t less_w = k_sizes[0].w - size->w, less_h = k_sizes[0].h - size->h;
+    const uint32_t step_w = gi->scene_step_w, step_h = gi->scene_step_h;
+    if (!step_w || !step_h)
+        return !less_w && !less_h;
+    if (less_w % step_w || less_h % step_h)
+        return false;
+    return less_w / step_w == less_h / step_h;
+}
+
 uint32_t o2n_render_sizes(const O2nGameInfo *gi, O2nSize *out, uint32_t cap)
 {
-    uint32_t n = 0;
-    for (uint32_t i = 0; i < O2N_RENDER_SIZE_MAX && n < cap; i++) {
-        uint32_t dw = k_sizes[0].w - k_sizes[i].w, dh = k_sizes[0].h - k_sizes[i].h;
-        bool fits = i == 0;
-        if (!fits && gi->scene_step_w && gi->scene_step_h) {
-            fits = dw % gi->scene_step_w == 0 && dh % gi->scene_step_h == 0 &&
-                   dw / gi->scene_step_w == dh / gi->scene_step_h;
-        }
-        if (fits)
-            out[n++] = k_sizes[i];
+    uint32_t count = 0;
+    for (const O2nSize *size = k_sizes; count < cap && size != k_sizes + O2N_RENDER_SIZE_MAX; size++) {
+        if (on_scene_step(gi, size))
+            out[count++] = *size;
     }
-    return n;
+    return count;
 }
 
 uint32_t o2n_render_size_index(const O2nGameInfo *gi, uint32_t w, uint32_t h)
 {
-    O2nSize list[O2N_RENDER_SIZE_MAX];
-    uint32_t n = o2n_render_sizes(gi, list, O2N_RENDER_SIZE_MAX);
-    for (uint32_t i = 0; i < n; i++) {
-        if (list[i].w <= w && list[i].h <= h)
-            return i;
-    }
-    return n - 1;
+    O2nSize offered[O2N_RENDER_SIZE_MAX];
+    const uint32_t count = o2n_render_sizes(gi, offered, O2N_RENDER_SIZE_MAX);
+    /* The first, from the largest down, that is not above w x h; else the smallest. */
+    uint32_t at = 0;
+    while (at + 1 < count && (offered[at].w > w || offered[at].h > h))
+        at++;
+    return at;
 }
 
 uint32_t o2n_present_upscale(const O2nGameInfo *gi, const O2nConfig *cfg)
 {
-    if (!cfg || gi->upscale_group[0])
-        return O2N_UP_NONE;
-    return o2n_up_from_name(cfg->upscaling);
+    /* A game with upscaling among its own options does it in its scene, not at present. */
+    const bool at_present = cfg && !gi->upscale_group[0];
+    return at_present ? o2n_up_from_name(cfg->upscaling) : O2N_UP_NONE;
 }
 
 uint32_t o2n_scene_upscale(const O2nGameInfo *gi, const O2nConfig *cfg)
 {
-    if (!gi->scene_upscale || o2n_upscaling_member(gi, cfg) < 0)
-        return O2N_UP_NONE;
-    return o2n_up_from_name(cfg->upscaling);
+    const bool in_scene = gi->scene_upscale && o2n_upscaling_member(gi, cfg) >= 0;
+    return in_scene ? o2n_up_from_name(cfg->upscaling) : O2N_UP_NONE;
 }
 
 bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg)

@@ -136,35 +136,47 @@ uint32_t o2n_vd_unregister(O2nVdCore *c, uint32_t i, O2nVdDropped *drop)
 
 int o2n_vd_reset(O2nVdCore *c, O2nVdDropped *drop)
 {
-    c->qcount = 0;
-    for (unsigned i = 0; i < c->nheld; ++i)
-        discard(drop,c->held[i].pic);
-    c->nheld = 0;
-    c->eos_pending = false;
-    ++c->epoch;
+    /* What the decoder is working on is of the old epoch and dropped when it comes back. */
+    c->epoch++;
     c->reopen = true;
+
+    /* Waiting packets and pictures are forgotten; the buffers stay registered. */
+    for (unsigned i = 0; i != c->nheld; i++)
+        discard(drop, c->held[i].pic);
+    c->qcount = c->nheld = 0;
+    c->eos_pending = false;
     return O2N_VD_EV_SIGNAL;
+}
+
+/* Whether the game should be told to send more. */
+static bool wants_more(const O2nVdCore *c)
+{
+    return o2n_vd_pending(c) < O2N_VD_READY;
 }
 
 int o2n_vd_start(const O2nVdCore *c)
 {
-    return o2n_vd_pending(c) < O2N_VD_READY ? O2N_VD_EV_SIGNAL : O2N_VD_EV_KEEP;
+    if (wants_more(c))
+        return O2N_VD_EV_SIGNAL;
+    return O2N_VD_EV_KEEP;
 }
 
 uint32_t o2n_vd_submit(O2nVdCore *c, uint64_t size, int64_t ts, bool eos, uint32_t *slot,
                        int *ev)
 {
     if (o2n_vd_pending(c) >= O2N_VD_HOLD) {
-        ++c->refused;
+        c->refused++;
         *ev = O2N_VD_EV_CLEAR;
         return O2N_VD_RC_BUSY;
     }
-    unsigned next = (c->qhead + c->qcount) % O2N_VD_HOLD;
-    c->q[next] = (O2nVdPacket){.size=size,.ts=ts,.eos=eos};
-    ++c->qcount;
-    ++c->submits;
-    *slot = next;
-    *ev = o2n_vd_pending(c) < O2N_VD_READY ? O2N_VD_EV_SIGNAL : O2N_VD_EV_CLEAR;
+
+    const uint32_t at = (c->qhead + c->qcount) % O2N_VD_HOLD;
+    c->q[at] = (O2nVdPacket){.size = size, .ts = ts, .eos = eos};
+    c->qcount++;
+    c->submits++;
+
+    *slot = at;
+    *ev = wants_more(c) ? O2N_VD_EV_SIGNAL : O2N_VD_EV_CLEAR;
     return 0;
 }
 
@@ -213,37 +225,42 @@ bool o2n_vd_sync_reached(const O2nVdCore *c, uint32_t i, uint32_t gen)
 
 bool o2n_vd_take(O2nVdCore *c, uint32_t *slot, O2nVdPacket *p, uint32_t *epoch, bool *reopen)
 {
-    if (c->busy || !c->qcount || c->nheld >= O2N_VD_PICS)
+    /* One packet at a time, and only while a picture could still be kept. */
+    const bool idle = !c->busy && c->nheld < O2N_VD_PICS;
+    if (!idle || c->qcount == 0)
         return false;
-    *slot = c->qhead;
-    *p = c->q[c->qhead];
+
+    const uint32_t front = c->qhead;
+    c->qhead = (front + 1) % O2N_VD_HOLD;
+    c->qcount--;
+    c->busy = true;
+
+    *p = c->q[front];
+    *slot = front;
     *epoch = c->epoch;
+    /* The first packet after a reset asks for a new start of the decoder, once. */
     *reopen = c->reopen;
     c->reopen = false;
-    c->qhead = (c->qhead + 1) % O2N_VD_HOLD;
-    --c->qcount;
-    c->busy = true;
     return true;
 }
 
 int o2n_vd_done(O2nVdCore *c, uint32_t epoch, uint32_t pic, uint16_t w, uint16_t h, int64_t ts,
                 bool eos, O2nVdFilled *filled, O2nVdDropped *drop)
 {
-    int before = o2n_vd_pending(c);
+    const int before = o2n_vd_pending(c);
+    const bool stale = epoch != c->epoch; /* decoded before a reset */
+    const bool shows = pic != O2N_VD_NO_PIC;
     c->busy = false;
-    if (epoch != c->epoch) {
-        discard(drop,pic);
-        return event_after(c,before);
-    }
-    if (pic != O2N_VD_NO_PIC) {
-        O2nVdHeld picture = {.pic=pic,.w=w,.h=h,.ts=ts,.eos=eos};
-        if (c->nheld == O2N_VD_PICS)
-            discard(drop,pic);
-        else
-            c->held[c->nheld++] = picture;
-    } else if (eos) {
+
+    /* A picture nobody will see goes back to the decoder. */
+    if (stale || (shows && c->nheld == O2N_VD_PICS))
+        discard(drop, pic);
+    else if (shows)
+        c->held[c->nheld++] = (O2nVdHeld){.pic = pic, .w = w, .h = h, .ts = ts, .eos = eos};
+    else if (eos)
         c->eos_pending = true;
-    }
-    transfer(c,filled);
-    return event_after(c,before);
+
+    if (!stale)
+        transfer(c, filled);
+    return event_after(c, before);
 }

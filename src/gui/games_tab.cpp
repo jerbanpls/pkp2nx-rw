@@ -591,120 +591,143 @@ struct Removal
 
     void start(const std::string& folder) const
     {
-        if (!pcIds.empty()) {
-            startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") },
-                      [folder](const Task& t) {
-                          refreshGame(folder);
-                          if (!t.ok) {
-                              alert("Couldn't remove everything", errorText(t));
-                          }
-                      });
-        }
-        if (!cardIds.empty()) {
-            startTask("remove:" + folder, { "remove", folder, joined(cardIds, ",") },
-                      [folder, all = uninstall](const Task& t) {
-                          refreshGame(folder);
-                          if (all && t.ok) {
-                              alert("Uninstalled",
-                                    "Delete the title in System Settings > Data Management.");
-                          }
-                      });
-        }
+        removeHere(folder);
+        removeFromCard(folder);
+    }
+
+  private:
+    void removeHere(const std::string& folder) const
+    {
+        if (pcIds.empty())
+            return;
+        const auto over = [folder](const Task& t) {
+            refreshGame(folder);
+            if (t.ok)
+                return;
+            alert("Couldn't remove everything", errorText(t));
+        };
+        startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") }, over);
+    }
+
+    void removeFromCard(const std::string& folder) const
+    {
+        if (cardIds.empty())
+            return;
+        const auto over = [folder, whole = uninstall](const Task& t) {
+            refreshGame(folder);
+            if (whole && t.ok)
+                alert("Uninstalled", "Delete the title in System Settings > Data Management.");
+        };
+        startTask("remove:" + folder, { "remove", folder, joined(cardIds, ",") }, over);
     }
 };
 
-void openRemove(const std::string& folder)
+// The dialog's button leads to one more question, with all that was ticked.
+void askBeforeRemoving(const std::shared_ptr<Removal>& removal, const std::string& folder,
+                       const std::string& name)
 {
-    constexpr float COLUMN = 250;
-    const GameState g(folder);
-    const json::Value& card  = g.all["remove"]["card"];
-    const json::Value& local = g.all["remove"]["local"];
-    const std::string name   = g.name();
-    const bool cardFree      = !g.needsConsole() && !cardBusy();
-    // The files here stay while something makes or copies them.
-    const bool filesFree = !running("nsp:" + folder) && !running("movies:" + folder) &&
-                           !anyRunning("push:" + folder + ":") &&
-                           g.all["job"]["state"].str() != "running";
-    auto removal = std::make_shared<Removal>();
+    Strings lines;
+    if (!removal->cardIds.empty())
+        lines.push_back("On the console: " + joined(removal->cardTitles, ", "));
+    if (!removal->pcIds.empty())
+        lines.push_back("On this computer: " + joined(removal->pcTitles, ", "));
+    if (lines.empty())
+        return;
+    const bool whole           = removal->uninstall;
+    const std::string question = (whole ? "Uninstall " : "Remove from ") + name + "?";
+    confirm(question, joined(lines, "\n"), whole ? "Uninstall" : "Remove",
+            [removal, folder] { removal->start(folder); }, true);
+}
 
-    const auto column = [](const std::string& title) {
-        auto box  = vbox();
-        auto head = text(title, size::body, color::text2(), Face::SemiBold);
-        box->setWidth(COLUMN);
-        head->setMarginBottom(gap::xs);
-        box->addView(head);
-        return box;
-    };
-    const auto addPart = [&removal](brls::Box* box, const json::Value& part, bool onCard, bool on) {
-        auto check = new Check(part["title"].str(), false);
-        check->setEnabled(on);
-        box->addView(check);
-        removal->parts.push_back({ onCard, part["id"].str(), part["title"].str(), check });
-        return check;
-    };
-    const auto remark = [](brls::Box* box, const std::string& say) {
-        auto line = caption(say);
-        line->setMarginTop(gap::s);
-        box->addView(line);
-    };
+// One side of the Remove dialog, under its heading.
+brls::Box* removalColumn(const std::string& title, float width)
+{
+    auto heading = text(title, size::body, color::text2(), Face::SemiBold);
+    heading->setMarginBottom(gap::xs);
+    auto side = vbox();
+    side->setWidth(width);
+    side->addView(heading);
+    return side;
+}
 
-    auto left = column("On the console");
-    for (size_t i = 0; i < card.size(); i++) {
-        addPart(left, card[i], true, cardFree);
-    }
-    // All of the game includes its parts.
-    removal->everything = new Check("Uninstall game", false, [removal](bool on) {
-        for (auto& p : removal->parts) {
-            if (p.onCard) {
-                p.check->setEnabled(!on);
-            }
+void removalRemark(brls::Box* side, const std::string& say)
+{
+    auto note = caption(say);
+    note->setMarginTop(gap::s);
+    side->addView(note);
+}
+
+// A box to tick for one part the engine names, remembered for Removal::collect.
+Check* removalPart(Removal& removal, brls::Box* side, const json::Value& part, bool onCard,
+                   bool free)
+{
+    const std::string title = part["title"].str();
+    auto box                = new Check(title, false);
+    box->setEnabled(free);
+    side->addView(box);
+    removal.parts.push_back({ onCard, part["id"].str(), title, box });
+    return box;
+}
+
+// The box for all of the game, which includes the console's parts.
+void addEverything(const std::shared_ptr<Removal>& removal, brls::Box* side, bool free)
+{
+    auto box = new Check("Uninstall game", false, [removal](bool ticked) {
+        for (auto& part : removal->parts) {
+            if (part.onCard)
+                part.check->setEnabled(!ticked);
         }
     });
-    removal->everything->setEnabled(cardFree);
-    removal->everything->setMarginTop(gap::s);
-    left->addView(removal->everything);
-    if (!cardFree) {
-        remark(left, g.needsConsole() ? "Needs the console connection." : "SD card busy.");
-    }
-
-    auto right = column("On this computer");
-    right->setMarginLeft(gap::xl);
-    for (size_t i = 0; i < local.size(); i++) {
-        Strings paths;
-        for (size_t k = 0; k < local[i]["paths"].size(); k++) {
-            paths.push_back(homeShort(local[i]["paths"][k].str()));
-        }
-        addPart(right, local[i], false, filesFree)->tip = joined(paths, "\n");
-    }
-    if (local.size() == 0) {
-        remark(right, "Nothing made by the app.");
-    } else if (!filesFree) {
-        remark(right, "Waits for the game's build or copy.");
-    }
-
-    auto content = hbox();
-    content->setAlignItems(brls::AlignItems::FLEX_START);
-    content->addView(left);
-    content->addView(right);
-    form("Remove from " + name, content, 2 * COLUMN + 3 * gap::xl, "Remove", Kind::Danger,
-         [removal] { removal->collect(); },
-         [removal, folder, name] {
-             Strings what;
-             if (!removal->cardIds.empty()) {
-                 what.push_back("On the console: " + joined(removal->cardTitles, ", "));
-             }
-             if (!removal->pcIds.empty()) {
-                 what.push_back("On this computer: " + joined(removal->pcTitles, ", "));
-             }
-             if (what.empty()) {
-                 return;
-             }
-             const bool all = removal->uninstall;
-             confirm(all ? "Uninstall " + name + "?" : "Remove from " + name + "?",
-                     joined(what, "\n"), all ? "Uninstall" : "Remove",
-                     [removal, folder] { removal->start(folder); }, true);
-         });
+    removal->everything = box;
+    box->setEnabled(free);
+    box->setMarginTop(gap::s);
+    side->addView(box);
 }
+
+void openRemove(const std::string& folder)
+{
+    constexpr float kWidth = 250;
+    const GameState g(folder);
+    const std::string name  = g.name();
+    const json::Value& card = g.all["remove"]["card"];
+    const json::Value& here = g.all["remove"]["local"];
+    const bool cardFree     = !g.needsConsole() && !cardBusy();
+    // The files here stay while something makes or copies them.
+    const bool hereFree = !running("nsp:" + folder) && !running("movies:" + folder) &&
+                          !anyRunning("push:" + folder + ":") &&
+                          g.all["job"]["state"].str() != "running";
+    auto removal = std::make_shared<Removal>();
+
+    auto console = removalColumn("On the console", kWidth);
+    for (size_t i = 0; i < card.size(); i++)
+        removalPart(*removal, console, card[i], true, cardFree);
+    addEverything(removal, console, cardFree);
+    if (!cardFree)
+        removalRemark(console, g.needsConsole() ? "Needs the console connection." : "SD card busy.");
+
+    auto computer = removalColumn("On this computer", kWidth);
+    computer->setMarginLeft(gap::xl);
+    for (size_t i = 0; i < here.size(); i++) {
+        const json::Value& files = here[i]["paths"];
+        Strings paths;
+        for (size_t k = 0; k < files.size(); k++)
+            paths.push_back(homeShort(files[k].str()));
+        removalPart(*removal, computer, here[i], false, hereFree)->tip = joined(paths, "\n");
+    }
+    if (here.size() == 0)
+        removalRemark(computer, "Nothing made by the app.");
+    else if (!hereFree)
+        removalRemark(computer, "Waits for the game's build or copy.");
+
+    auto both = hbox();
+    both->setAlignItems(brls::AlignItems::FLEX_START);
+    for (brls::Box* side : { console, computer })
+        both->addView(side);
+    form("Remove from " + name, both, 2 * kWidth + 3 * gap::xl, "Remove", Kind::Danger,
+         [removal] { removal->collect(); },
+         [removal, folder, name] { askBeforeRemoving(removal, folder, name); });
+}
+
 
 // --- drawn parts ----------------------------------------------------------
 
@@ -716,26 +739,31 @@ void fillCircle(NVGcontext* vg, float cx, float cy, float r, NVGcolor c)
     nvgFill(vg);
 }
 
+// A drawn part that keeps one size in its row.
+void keepSquare(brls::View* view, float side)
+{
+    view->setShrink(0);
+    view->setWidth(side);
+    view->setHeight(side);
+}
+
 // The small light before a game's status in the list.
 class Dot : public brls::View
 {
   public:
-    Dot()
-    {
-        setWidth(8);
-        setHeight(8);
-        setShrink(0);
-    }
+    Dot() { keepSquare(this, 8); }
     void setColor(NVGcolor c) { light = c; }
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
+    void draw(NVGcontext* vg, float left, float top, float across, float down, brls::Style,
               brls::FrameContext*) override
     {
-        fillCircle(vg, x + width / 2, y + height / 2, width / 2, a(light));
+        const float radius = across / 2;
+        fillCircle(vg, left + radius, top + down / 2, radius, a(light));
     }
 
   private:
     NVGcolor light{};
 };
+
 
 enum class Mark
 {
@@ -754,78 +782,92 @@ class StepMarker : public brls::View
     explicit StepMarker(int number)
         : number(number)
     {
-        setWidth(24);
-        setHeight(24);
-        setShrink(0);
+        keepSquare(this, 24);
     }
     void set(Mark m) { mark = m; }
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
               brls::FrameContext*) override
     {
-        const float cx = x + width / 2, cy = y + height / 2, r = width / 2;
-        switch (mark) {
-        case Mark::Done:
-            sign(vg, cx, cy, r, glyph::TICK, color::ok());
-            break;
-        case Mark::Problem:
-            sign(vg, cx, cy, r, glyph::BANG, color::bad());
-            break;
-        case Mark::Now:
-            fillCircle(vg, cx, cy, r, a(color::text()));
-            count(vg, cx, cy, color::window());
-            break;
-        case Mark::Later:
-            nvgBeginPath(vg);
-            nvgCircle(vg, cx, cy, r - 0.75f);
-            stroke(vg, 1.5f, color::line());
-            count(vg, cx, cy, color::text3());
-            break;
-        case Mark::Busy: {
-            nvgBeginPath(vg);
-            nvgCircle(vg, cx, cy, r - 1);
-            stroke(vg, 2, color::line());
-            // A piece of the ring goes round once in 1.2 s.
-            const double turn = std::fmod(brls::getCPUTimeUsec() / 1e6, 1.2) / 1.2;
-            const float from  = (float)(turn * 2 * NVG_PI);
-            nvgBeginPath(vg);
-            nvgArc(vg, cx, cy, r - 1, from, from + NVG_PI * 0.6f, NVG_CW);
-            nvgLineCap(vg, NVG_ROUND);
-            stroke(vg, 2, color::accent());
-            count(vg, cx, cy, color::text2());
-            brls::Application::setActiveEvent(true); // keep drawing
-            break;
-        }
-        }
+        const Disc at{ x + width / 2, y + height / 2, width / 2 };
+        if (mark == Mark::Busy)
+            busy(vg, at);
+        else if (mark == Mark::Now)
+            current(vg, at);
+        else if (mark == Mark::Later)
+            waiting(vg, at);
+        else if (mark == Mark::Done)
+            sign(vg, at, glyph::TICK, color::ok());
+        else
+            sign(vg, at, glyph::BANG, color::bad());
     }
 
   private:
+    // Where the circle is and how large.
+    struct Disc
+    {
+        float cx, cy, r;
+    };
+
+    void current(NVGcontext* vg, const Disc& at)
+    {
+        fillCircle(vg, at.cx, at.cy, at.r, a(color::text()));
+        count(vg, at, color::window());
+    }
+    void waiting(NVGcontext* vg, const Disc& at)
+    {
+        ring(vg, at, at.r - 0.75f, 1.5f);
+        count(vg, at, color::text3());
+    }
+    void busy(NVGcontext* vg, const Disc& at)
+    {
+        const float inner = at.r - 1;
+        ring(vg, at, inner, 2);
+        // A piece of the ring goes round once in 1.2 s.
+        const double turn = std::fmod(brls::getCPUTimeUsec() / 1e6, 1.2) / 1.2;
+        const float from  = (float)(turn * 2 * NVG_PI);
+        nvgBeginPath(vg);
+        nvgArc(vg, at.cx, at.cy, inner, from, from + NVG_PI * 0.6f, NVG_CW);
+        nvgLineCap(vg, NVG_ROUND);
+        stroke(vg, 2, color::accent());
+        count(vg, at, color::text2());
+        brls::Application::setActiveEvent(true); // keep drawing
+    }
+    // The grey circle's line.
+    void ring(NVGcontext* vg, const Disc& at, float radius, float thick)
+    {
+        nvgBeginPath(vg);
+        nvgCircle(vg, at.cx, at.cy, radius);
+        stroke(vg, thick, color::line());
+    }
     void stroke(NVGcontext* vg, float width, NVGcolor c)
     {
         nvgStrokeColor(vg, a(c));
         nvgStrokeWidth(vg, width);
         nvgStroke(vg);
     }
-    void sign(NVGcontext* vg, float cx, float cy, float r, uint32_t glyph, NVGcolor c)
+    // A finished or failed step: a sign on a pale disc.
+    void sign(NVGcontext* vg, const Disc& at, uint32_t glyph, NVGcolor c)
     {
-        fillCircle(vg, cx, cy, r, a(color::alpha(c, 0.16f)));
-        drawGlyph(vg, glyph, cx, cy, 16, a(c));
+        fillCircle(vg, at.cx, at.cy, at.r, a(color::alpha(c, 0.16f)));
+        drawGlyph(vg, glyph, at.cx, at.cy, 16, a(c));
     }
-    void count(NVGcontext* vg, float cx, float cy, NVGcolor c)
+    void count(NVGcontext* vg, const Disc& at, NVGcolor c)
     {
         if (number <= 0) {
-            fillCircle(vg, cx, cy, 3, a(c));
+            fillCircle(vg, at.cx, at.cy, 3, a(c));
             return;
         }
         nvgFontFaceId(vg, fontId(Face::SemiBold));
         nvgFontSize(vg, 12);
         nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
         nvgFillColor(vg, a(c));
-        nvgText(vg, cx, cy + 0.5f, std::to_string(number).c_str(), nullptr);
+        nvgText(vg, at.cx, at.cy + 0.5f, std::to_string(number).c_str(), nullptr);
     }
 
     int number;
     Mark mark = Mark::Later;
 };
+
 
 // The panel around the steps, with a line from each step's circle to the next.
 class StepsPanel : public brls::Box
@@ -2050,30 +2092,37 @@ class MovieStep : public GameStep
     void look(const GameState& g, const Run& run, Look& l) override
     {
         const json::Value& movies = g.all["movies"];
-        const std::string status  = movies["status"].str(), pack = g.local["movie_pack"].str();
+        const std::string pack    = g.local["movie_pack"].str();
+        const std::string status  = movies["status"].str();
         const std::string wait    = moviesWait(g);
-        if (!run.busy) {
+        const bool idle           = !run.busy;
+        if (idle)
             checkMovies(g);
-        }
+        l.ready     = wait.empty();
+        l.noteColor = color::text2();
         // Older engines cannot tell what a pack holds.
-        l.done  = g.all.has("movies") ? g.moviesDone() : !pack.empty();
-        l.ready = wait.empty();
-        if (!pack.empty()) {
+        l.done = g.all.has("movies") ? g.moviesDone() : !pack.empty();
+        if (!pack.empty())
             l.folder = dirName(pack);
-        }
         // A run that was stopped, or that the app was closed on, keeps the
         // movies it finished.
-        const bool goOn = run.stopped || movies["unfinished"].truthy();
-        actions[0]->setLabel(goOn                     ? "Continue"
-                             : pack.empty()           ? "Re-encode movies"
-                             : status == "incomplete" ? "Re-encode"
-                                                      : "Re-encode again");
-        enable(actions[0], !run.busy && wait.empty() && !running(checkKey()));
-        l.noteColor = color::text2();
-        if (!run.busy && !run.failed) {
+        const bool resumes = run.stopped || movies["unfinished"].truthy();
+        actions[0]->setLabel(runLabel(resumes, pack.empty(), status));
+        enable(actions[0], idle && wait.empty() && !running(checkKey()));
+        if (idle && !run.failed)
             lookAtResult(movies, status, wait, pack.empty() ? "" : homeShort(pack), run, l);
-        }
     }
+
+  private:
+    static const char* runLabel(bool resumes, bool noPack, const std::string& status)
+    {
+        if (resumes)
+            return "Continue";
+        if (noPack)
+            return "Re-encode movies";
+        return status == "incomplete" ? "Re-encode" : "Re-encode again";
+    }
+
 
   private:
     std::string checkKey() const { return "movies-check:" + folder; }
@@ -3047,6 +3096,13 @@ class GamesTab : public brls::Box
     std::unique_ptr<GamePage> game;
 };
 
+// Calls one of the page's updates, while the page is shown.
+void tellPage(void (GamesTab::*update)())
+{
+    if (g_live)
+        (g_live->*update)();
+}
+
 } // namespace
 
 brls::View* makeGamesTab()
@@ -3054,19 +3110,9 @@ brls::View* makeGamesTab()
     return new GamesTab();
 }
 
-void gamesShowList()
-{
-    if (g_live) {
-        g_live->showList();
-    }
-}
+void gamesShowList() { tellPage(&GamesTab::showList); }
 
-void gamesChanged()
-{
-    if (g_live) {
-        g_live->listChanged();
-    }
-}
+void gamesChanged() { tellPage(&GamesTab::listChanged); }
 
 void gamesForget()
 {

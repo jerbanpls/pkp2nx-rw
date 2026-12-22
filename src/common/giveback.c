@@ -264,32 +264,50 @@ void o2n_gb_keep_remove(O2nGbKeep *k, const O2nGiveback *g, uint32_t i)
     for (; i<k->n; ++i) k->e[i] = k->e[i+1];
 }
 
+/* Entries that share memory with [from, to) are about to be replaced. */
+static void forget_overlapping(O2nGbKeep *k, const O2nGiveback *g, uint64_t from, uint64_t to)
+{
+    /* From the newest down, so that a removal moves only entries already looked at. */
+    for (uint32_t n = k->n; n != 0; --n) {
+        const O2nGbKept *old = &k->e[n - 1];
+        if (old->addr < to && from < old->addr + old->size)
+            o2n_gb_keep_remove(k, g, n - 1);
+    }
+}
+
+/* One entry for `count` chunks from chunk `at`; a full list drops its oldest first. */
+static uint64_t remember_run(O2nGbKeep *k, const O2nGiveback *g, uint64_t at, uint64_t count,
+                             O2nGbHashFn hash)
+{
+    const uint64_t addr = g->base + at * CHUNK;
+    const uint64_t size = count * CHUNK;
+    if (k->n == O2N_GB_KEEP_MAX) {
+        k->pushed += k->e[0].size;
+        o2n_gb_keep_remove(k, g, 0);
+    }
+    O2nGbKept *fresh = &k->e[k->n];
+    *fresh = (O2nGbKept){addr, size, hash((const void *)(uintptr_t)addr, size)};
+    k->n++;
+    k->bytes += size;
+    for (uint64_t j = 0; j != count; ++j) mark(k->bits, at + j, true);
+    return size;
+}
+
 uint64_t o2n_gb_keep(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr, uint64_t size,
                      O2nGbHashFn hash)
 {
-    Range r = intersect(g,addr,size,false);
-    if (r.end == r.first) return 0;
-    uint64_t lo = g->base + r.first*CHUNK, hi = g->base + r.end*CHUNK;
-    for (uint32_t i=k->n; i>0; --i) {
-        O2nGbKept *e = k->e+i-1;
-        if (e->addr < hi && e->addr+e->size > lo)
-            o2n_gb_keep_remove(k,g,i-1);
+    const Range r = intersect(g, addr, size, false);
+    if (r.first == r.end) return 0;
+    forget_overlapping(k, g, g->base + r.first * CHUNK, g->base + r.end * CHUNK);
+
+    /* The chunks that are not given out, in runs no longer than one entry takes. */
+    uint64_t kept = 0;
+    for (uint64_t at = r.first, next; at < r.end; at = next) {
+        next = at + 1;
+        if (test_bit(g->bits, at)) continue;
+        while (next < r.end && next - at < O2N_GB_KEEP_RUN / CHUNK && !test_bit(g->bits, next))
+            ++next;
+        kept += remember_run(k, g, at, next - at, hash);
     }
-    uint64_t total = 0, i = r.first;
-    while (i<r.end) {
-        if (test_bit(g->bits,i)) { ++i; continue; }
-        uint64_t first = i;
-        while (i<r.end && i-first < O2N_GB_KEEP_RUN/CHUNK && !test_bit(g->bits,i)) ++i;
-        uint64_t start = g->base+first*CHUNK, bytes = (i-first)*CHUNK;
-        if (k->n == O2N_GB_KEEP_MAX) {
-            k->pushed += k->e[0].size;
-            o2n_gb_keep_remove(k,g,0);
-        }
-        uint64_t digest = hash((const void *)(uintptr_t)start,bytes);
-        k->e[k->n++] = (O2nGbKept){start,bytes,digest};
-        k->bytes += bytes;
-        total += bytes;
-        for (uint64_t j=first; j<i; ++j) mark(k->bits,j,true);
-    }
-    return total;
+    return kept;
 }
