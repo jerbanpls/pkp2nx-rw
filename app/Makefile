@@ -1,324 +1,259 @@
-#---------------------------------------------------------------------------------
-# Ounce2NX — devkitA64 + libnx build of the game front end:
-#   FRONT=game      pkp2nx-game.nso + .npdm: the runtime that every game's installed
-#                   title runs (scripts/pack-game.py packs it per game)
-# The settings app (PKP2NX.nro) is a CMake build: scripts/build-settings.sh.
-#---------------------------------------------------------------------------------
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+#
+# Builds the runtime: build/pkp2nx-game.nso and .npdm, which run inside every game's title
+# (scripts/pack-game.py makes the titles). It uses devkitA64, libnx and deko3d. The settings app
+# is built with CMake instead (scripts/build-settings.sh).
+#
+# make runs this file twice. The first time, here in app/, it only makes the build folder, and
+# then starts a second make in that folder which does the work, so that objects, dependency files
+# and generated sources stay there.
+
+ifndef DEVKITPRO
+$(error DEVKITPRO is not set. Say where devkitPro is, for example: export DEVKITPRO=/opt/devkitpro)
+endif
+
 .SUFFIXES:
+.PHONY: all clean
 
-ifeq ($(strip $(DEVKITPRO)),)
-$(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
-endif
+HERE   := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+ROOT   := $(HERE)/..
+OUTPUT := $(ROOT)/build/pkp2nx-game
+BUILD  := $(HERE)/build/game
 
-TOPDIR ?= $(CURDIR)
-include $(DEVKITPRO)/libnx/switch_rules
+# A folder of mods, relative to app/, that is built into the runtime (docs/modding.md); it and
+# the folders in it are searched for sources. One of them defines o2n_mods_install
+# (o2n/modhook.h). `make app MODS=` builds without any.
+MODS ?= ../mods/pokopia
 
-FRONT       ?= game
-INCLUDES    := ../include ../third_party/lsfg-deko3d/include
-DATA        := ../src/runtime/pictures
-APP_AUTHOR  := PKP2NX, based on Ounce2NX
-APP_VERSION := 0.1.5
-NO_ICON     := 1
+ifndef O2N_INNER
+# ==================================== the first make =============================================
 
-ifeq ($(FRONT),game)
-TARGET      := pkp2nx-game
-BUILD       := build/game
-SOURCES     := ../src/game ../src/runtime ../src/common
-# A mod folder (include/o2n/modhook.h), its path relative to app/ (e.g.
-# MODS=../../my-mods/src): make app MODS=<dir> builds its .c,
-# .cpp and .s files into the runtime; it defines o2n_mods_install. Mod code
-# runs on game threads: no newlib or libnx calls but memcpy / memset.
-MODS        ?= ../mods/pokopia
-ifneq ($(strip $(MODS)),)
-SOURCES     += $(MODS) $(patsubst %/,%,$(wildcard $(MODS)/*/))
-INCLUDES    += $(MODS)
-endif
-# Template; scripts/pack-game.py writes each game's npdm with its title ID.
-CONFIG_JSON := ../config/game.npdm.json
-APP_TITLE   := PKP2NX game runtime
-# Lazy memory's exception entry runs before libnx's (src/runtime/commit_asm.s).
-# The GPU command submission ioctl is wrapped to ask again while the driver
-# is busy, as the Switch 1 SDK does, and to keep the driver's result of a
-# refused submission (src/runtime/nvn_dk.c), which deko3d does not report.
-# The append of a submission entry is wrapped to hand the driver at most
-# KICK_ENTRIES at a time (nvn_dk.c), not libnx's 2040.
-# deko3d's memory block destroy is wrapped to note the GPU range that goes,
-# for the GPU fault report (nvn_dk.c).
-# The default display open is wrapped to keep libnx's display: vi opens a
-# display once per client, and the game's vsync event needs it (gfx_service.c).
-# deko3d's 2D engine blit is wrapped to give it an image's true width
-# (third_party/deko3d/o2n_dk_blit.cpp).
-DK_BLIT2D     := _ZN2dk6detail12Blit2DEngineEPNS0_6CmdBufERKNS0_9ImageInfoES5_RKNS0_10BlitParamsEiijj
-FRONT_LDFLAGS := -Wl,--wrap=__libnx_exception_entry -Wl,--wrap=nvioctlChannel_KickoffPb \
-                 -Wl,--wrap=nvGpuChannelAppendEntry \
-                 -Wl,--wrap=dkMemBlockDestroy -Wl,--wrap=viOpenDisplay -Wl,--wrap=$(DK_BLIT2D)
-# GLSL compiled for Maxwell with uam and embedded (*_vsh.glsl vertex,
-# *_fsh.glsl fragment, *_gsh.glsl geometry, *_csh.glsl compute): the
-# graphics self-test's own shaders.
-SHADERS     := ../src/runtime/shaders
-# libvpx's decoder subset, built below as a static library of its own.
-FRONT_LIBS  := -lo2nvpx -ldeko3d -lm
-else
-$(error FRONT must be game; the settings app is scripts/build-settings.sh)
-endif
-
-ARCH        := -march=armv8-a -mtune=cortex-a57 -mtp=soft -fPIE
-
-CFLAGS      := -g -Wall -Wextra -Wno-unused-parameter -O2 \
-               -ffunction-sections -fdata-sections -std=gnu11 \
-               -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
-               $(ARCH) $(DEFINES)
-CFLAGS      += $(INCLUDE) -D__SWITCH__
-ifeq ($(OS),Windows_NT)
-HOST_EXE := .exe
-endif
-O2N_UAM := $(wildcard $(abspath $(TOPDIR)/../external/bin/o2n-uam$(HOST_EXE)))
-ifneq ($(O2N_UAM),)
-CFLAGS      += -DO2N_UAM_PATCHED=1
-endif
-# C++ (a mod folder's, o2n/modhook.h): its own standard, no static-init guards
-# (they would need threads at boot).
-CXXFLAGS    := $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++20 -fno-rtti -fno-exceptions \
-               -fno-threadsafe-statics -fno-math-errno
-ASFLAGS     := -g $(ARCH)
-LDFLAGS     = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) \
-              -Wl,-Map,$(notdir $*.map) $(FRONT_LDFLAGS)
-
-LIBS        := $(FRONT_LIBS) -lnx
-LIBDIRS     := $(PORTLIBS) $(LIBNX)
-
-ifeq ($(O2N_INNER),)
-#---------------------------------------------------------------------------------
-export OUTPUT       := $(CURDIR)/../build/$(TARGET)
-export TOPDIR       := $(CURDIR)
-export VPATH        := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
-                       $(foreach dir,$(DATA),$(CURDIR)/$(dir)) \
-                       $(foreach dir,$(SHADERS),$(CURDIR)/$(dir))
-export DEPSDIR      := $(CURDIR)/$(BUILD)
-
-CFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES    := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
-SFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
-BINFILES    := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
-GLSLFILES   := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.glsl)))
-BINFILES    += $(GLSLFILES:.glsl=.dksh)
-# The upscaler passes' tone-mapped variants (o2n/upscale.h): each
-# up*_fsh.glsl again with O2N_TM defined, as up*tm_fsh (rule below).
-BINFILES    += $(patsubst %_fsh.glsl,%tm_fsh.dksh,$(filter up%_fsh.glsl,$(GLSLFILES)))
-
-ifeq ($(strip $(CPPFILES)),)
-    export LD := $(CC)
-else
-    export LD := $(CXX)
-endif
-
-export OFILES_BIN  := $(addsuffix .o,$(BINFILES))
-export OFILES_SRC  := $(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
-export OFILES      := $(OFILES_BIN) $(OFILES_SRC)
-export HFILES_BIN  := $(addsuffix .h,$(subst .,_,$(BINFILES)))
-
-export INCLUDE     := $(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
-                      $(foreach dir,$(LIBDIRS),-I$(dir)/include) \
-                      -I$(CURDIR)/$(BUILD)
-export LIBPATHS    := $(foreach dir,$(LIBDIRS),-L$(dir)/lib)
-
-ifeq ($(FRONT),game)
-export APP_JSON    := $(TOPDIR)/$(CONFIG_JSON)
-endif
-export NROFLAGS    += --nacp=$(OUTPUT).nacp
-export FRONT
-
-.PHONY: $(BUILD) clean all
-
-all: $(BUILD)
-
-# The runtime holds no commit name: its log names the build by its linker
-# build ID (the NSO's module ID). A commit that leaves the runtime's code
-# alone then leaves its bytes alone, and the desktop app asks for no title
-# rebuild. scripts/runtime-build-id.sh lists each build ID with its commit.
-$(BUILD):
-	@mkdir -p $@ $(dir $(OUTPUT))
-	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile FRONT=$(FRONT) O2N_INNER=1
-ifeq ($(FRONT),game)
-	@$(CURDIR)/../scripts/runtime-build-id.sh $(OUTPUT).nso
-endif
+# The runtime's log names it by the linker's build ID. The commit is not in it on purpose: a
+# commit that changes nothing in the runtime must give the same file, or the desktop app would
+# ask everyone to build their titles again. The script notes which commit an ID belongs to.
+all:
+	@mkdir -p $(BUILD) $(ROOT)/build
+	@$(MAKE) --no-print-directory -C $(BUILD) -f $(HERE)/Makefile O2N_INNER=1
+	@$(ROOT)/scripts/runtime-build-id.sh $(OUTPUT).nso
 
 clean:
 	@echo clean ...
-	@rm -rf $(BUILD) $(OUTPUT).nro $(OUTPUT).nso $(OUTPUT).npdm \
-	        $(OUTPUT).nacp $(OUTPUT).pfs0 $(OUTPUT).elf
+	@rm -rf $(BUILD) $(addprefix $(OUTPUT).,elf nso npdm)
 
 else
-#---------------------------------------------------------------------------------
-.PHONY: all
+# ==================================== the second make ============================================
 
-DEPENDS := $(OFILES:.o=.d)
+# devkitPro's rules: .c, .cpp and .s to .o, and .elf to .nso; the .npdm is made from APP_JSON.
+# pack-game.py puts each game's own title ID into a copy of that file.
+APP_JSON := $(HERE)/../config/game.npdm.json
+DEPSDIR  := $(BUILD)
+include $(DEVKITPRO)/libnx/switch_rules
 
-ifeq ($(FRONT),game)
 all: $(OUTPUT).nso $(OUTPUT).npdm
-$(OUTPUT).nso:  $(OUTPUT).elf
+
+# --- what is compiled -----------------------------------------------------------------------------
+
+CODE     := $(addprefix $(ROOT)/src/,game runtime common)
+ifneq ($(strip $(MODS)),)
+MOD_CODE := $(HERE)/$(strip $(MODS))
+CODE     += $(MOD_CODE) $(patsubst %/,%,$(wildcard $(MOD_CODE)/*/))
+endif
+PICTURES := $(ROOT)/src/runtime/pictures
+SHADERS  := $(ROOT)/src/runtime/shaders
+VPATH    := $(CODE) $(PICTURES) $(SHADERS)
+
+# The names of the files that end in $1 in the folders $2.
+named     = $(foreach folder,$2,$(notdir $(wildcard $(folder)/*$1)))
+OBJECTS  := $(patsubst %.cpp,%.o,$(call named,.cpp,$(CODE))) \
+            $(patsubst %.c,%.o,$(call named,.c,$(CODE))) \
+            $(patsubst %.s,%.o,$(call named,.s,$(CODE)))
+
+# Data that is linked in: the loading pictures, and shaders compiled to .dksh (see below).
+GLSL     := $(call named,.glsl,$(SHADERS))
+UPSCALER := $(filter up%,$(GLSL))
+TONEMAP  := $(patsubst %_fsh.glsl,%tm_fsh.dksh,$(filter %_fsh.glsl,$(UPSCALER)))
+DATA     := $(call named,.*,$(PICTURES)) $(GLSL:.glsl=.dksh) $(TONEMAP)
+# Each file x.y comes with a header x_y.h, which has to be there before its user is compiled.
+$(OBJECTS): $(addsuffix .h,$(subst .,_,$(DATA)))
+
+OFILES   := $(addsuffix .o,$(DATA)) $(OBJECTS)
+
+# --- flags ----------------------------------------------------------------------------------------
+
+LIBDIRS  := $(PORTLIBS) $(LIBNX)
+SYSTEM   := $(foreach folder,$(LIBDIRS),-I$(folder)/include)
+INCLUDE  := -I$(ROOT)/include -I$(ROOT)/third_party/lsfg-deko3d/include \
+            $(addprefix -I,$(MOD_CODE)) $(SYSTEM) -I$(BUILD)
+ARCH     := -march=armv8-a -mtune=cortex-a57 -mtp=soft -fPIE
+SECTIONS := -ffunction-sections -fdata-sections
+
+CFLAGS   := -g -Wall -Wextra -Wno-unused-parameter -O2 $(SECTIONS) -std=gnu11 \
+            -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 $(ARCH) $(INCLUDE) -D__SWITCH__
+ASFLAGS  := -g $(ARCH)
+
+# uam compiles the shaders. devkitPro's own pairs a texture instruction with the one before it,
+# which breaks shaders that read many textures, as the upscalers do. Those need the patched uam
+# (make shader-tools). Without it the runtime is still built, but keeps its upscalers off.
+ifeq ($(OS),Windows_NT)
+EXE      := .exe
+endif
+UAM      := $(DEVKITPRO)/tools/bin/uam$(EXE)
+O2N_UAM  := $(wildcard $(abspath $(ROOT)/external/bin/o2n-uam$(EXE)))
+ifdef O2N_UAM
+UAM_KIND := o2n
+CFLAGS   += -DO2N_UAM_PATCHED=1
 else
-all: $(OUTPUT).nro
-$(OUTPUT).nro:  $(OUTPUT).elf $(OUTPUT).nacp
-endif
-$(OUTPUT).elf:  $(OFILES)
-
-$(OFILES_SRC): $(HFILES_BIN)
-
-# Code that runs on game threads (SVC gate, IPC trace, crash handler and the
-# helpers they call) must not touch SIMD/FP registers or call newlib. The RomFS
-# builder in romfs.o calls newlib, but only on the launcher thread at boot;
-# its span lookup runs on game threads.
-GAME_THREAD_OBJS := gate.o ipc.o ipc_msg.o ipc_table.o ipc_am.o ipc_media.o ipc_fs.o ipc_net.o \
-                    iface.o gfx.o crash.o log.o util.o romfs.o romfs_io.o commit.o nvn_cmd.o \
-                    s2only.o gamelog.o zerofill.o commit_wait.o gift.o romfs_start.o readplan.o
-$(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-patterns
-# The NVN entry points (nvn.o, with the format table) run on game threads too,
-# but take floats, so they keep FP registers. They call no libnx or newlib
-# function other than memcpy/memset. The movie
-# decoder's methods (movie.o, with the protocol core and the picture
-# conversion, which uses NEON) likewise, and so do nn::codec's decoder entry
-# points (vdec.o, with their protocol core).
-nvn.o nvn_fmt.o nvn_vmap.o movie.o movie_core.o yuv.o vdec.o vdec_event.o \
-vdec_image.o vdec_core.o: CFLAGS += -fno-tree-loop-distribute-patterns
-# Graphics hooks log their caller's backtrace from their own frame record.
-gfx.o: CFLAGS += -fno-omit-frame-pointer
-
-ifeq ($(FRONT),game)
-# libvpx (third_party/libvpx: upstream's VP8 / VP9 decoder subset, unmodified),
-# as libo2nvpx.a. Upstream code: its warnings are off and so are its
-# assertions. vpx_thread.c is left out: movie_vpx.c defines libvpx's worker
-# interface on libnx threads (and newlib's unistd.h declares a sync() that
-# clashes with that file's). vpx_mem.c's malloc / free become movie_vpx.c's
-# o2n_vpx_malloc / o2n_vpx_free, which take big blocks from the GPU arena.
-VPX_DIR    := $(TOPDIR)/../third_party/libvpx
-VPX_SRC    := $(filter-out $(VPX_DIR)/vpx_util/vpx_thread.c,$(shell find $(VPX_DIR) -name '*.c'))
-VPX_OBJ    := $(patsubst $(VPX_DIR)/%.c,vpx/%.o,$(VPX_SRC))
-VPX_CFLAGS := -O2 $(ARCH) -ffunction-sections -fdata-sections -D__SWITCH__ -DNDEBUG -w \
-              -I$(VPX_DIR) -I$(VPX_DIR)/config $(foreach dir,$(LIBDIRS),-I$(dir)/include)
-vpx/vpx_mem/vpx_mem.o: VPX_CFLAGS += -Dmalloc=o2n_vpx_malloc -Dfree=o2n_vpx_free
-vpx/%.o: $(VPX_DIR)/%.c
-	@mkdir -p $(dir $@)
-	@$(CC) $(VPX_CFLAGS) -MMD -MP -c $< -o $@
-libo2nvpx.a: $(VPX_OBJ)
-	@echo $(notdir $@)
-	@rm -f $@
-	@$(AR) rcs $@ $^
-$(OUTPUT).elf: libo2nvpx.a
-LIBPATHS   += -L$(CURDIR)
-movie_vpx.o vdec_vpx.o: CFLAGS += -I$(VPX_DIR) -I$(VPX_DIR)/config
--include $(VPX_OBJ:.o=.d)
-
-# deko3d 0.5.0's command buffer (third_party/deko3d, upstream's file) with
-# o2n-deko3d.patch applied here (its clear fix), built with the flags of
-# deko3d's release build. Linked ahead of -ldeko3d, it replaces the
-# library's dk_cmdbuf.o (it defines all of that member's symbols).
-DK_DIR      := $(TOPDIR)/../third_party/deko3d
-DK_CXXFLAGS := -g -Wall -ffunction-sections -fdata-sections -O2 $(ARCH) \
-               -fpredictive-commoning -fgcse-after-reload -ftree-loop-distribution \
-               -ftree-loop-distribute-patterns -ftree-vectorize -floop-interchange \
-               -fsplit-paths -fvect-cost-model=cheap -ftree-partial-pre \
-               -DNDEBUG=1 -D__SWITCH__ -D__DK_INTERNAL__ -fno-rtti -fno-exceptions \
-               -std=gnu++17 -I$(DK_DIR)/source $(foreach dir,$(LIBDIRS),-I$(dir)/include)
-o2n_dk_cmdbuf.cpp: $(DK_DIR)/source/dk_cmdbuf.cpp $(DK_DIR)/o2n-deko3d.patch
-	@echo o2n-deko3d.patch
-	@patch -s --fuzz=0 --no-backup-if-mismatch -r - -o $@ $< $(DK_DIR)/o2n-deko3d.patch
-o2n_dk_cmdbuf.o: o2n_dk_cmdbuf.cpp
-	@echo $(notdir $<)
-	@$(CXX) $(DK_CXXFLAGS) -MMD -MP -c $< -o $@
-OFILES      += o2n_dk_cmdbuf.o
-$(OUTPUT).elf: o2n_dk_cmdbuf.o
--include o2n_dk_cmdbuf.d
-# deko3d's zcull size (maxwell/gpu_3d_zcull.cpp, the library's
-# gpu_3d_zcull.o: one function) with o2n-deko3d-zcull.patch: the layer size
-# in 16 bits, as Switch 1 NVN writes it.
-o2n_dk_zcull.cpp: $(DK_DIR)/source/maxwell/gpu_3d_zcull.cpp $(DK_DIR)/o2n-deko3d-zcull.patch
-	@echo o2n-deko3d-zcull.patch
-	@patch -s --fuzz=0 --no-backup-if-mismatch -r - -o $@ $< $(DK_DIR)/o2n-deko3d-zcull.patch
-o2n_dk_zcull.o: o2n_dk_zcull.cpp
-	@echo $(notdir $<)
-	@$(CXX) $(DK_CXXFLAGS) -I$(DK_DIR)/source/maxwell -MMD -MP -c $< -o $@
-OFILES      += o2n_dk_zcull.o
-$(OUTPUT).elf: o2n_dk_zcull.o
--include o2n_dk_zcull.d
-# deko3d's 2D engine blit with an image's true width (o2n_dk_blit.cpp, our
-# wrapper of the library's dk::detail::Blit2DEngine).
-o2n_dk_blit.o: $(DK_DIR)/o2n_dk_blit.cpp
-	@echo $(notdir $<)
-	@$(CXX) $(DK_CXXFLAGS) -I$(DK_DIR)/source/maxwell -MMD -MP -c $< -o $@
-OFILES      += o2n_dk_blit.o
-$(OUTPUT).elf: o2n_dk_blit.o
--include o2n_dk_blit.d
-# A queue fence's GPU semaphore (o2n_dk_fence.cpp, our own reader): the
-# service thread hands it to game threads that wait for a sync.
-o2n_dk_fence.o: $(DK_DIR)/o2n_dk_fence.cpp
-	@echo $(notdir $<)
-	@$(CXX) $(DK_CXXFLAGS) -MMD -MP -c $< -o $@
-OFILES      += o2n_dk_fence.o
-$(OUTPUT).elf: o2n_dk_fence.o
--include o2n_dk_fence.d
-
-# lsfg-deko3d (third_party/lsfg-deko3d, GPL-3.0-or-later): the parts frame
-# generation needs at run time (o2n/lsfg.h, nvn_lsfg.cpp). Preparing the
-# shaders (prepare, translate, compile_uam) is the PC tool's (tools/lsfg).
-LSFG_DIR    := $(TOPDIR)/../third_party/lsfg-deko3d
-LSFG_SRCS   := binding cache_format cache_load cache_store dksh error image_graph layout \
-               pe_resources schedule sha256 shader_set spirv_module
-LSFG_OBJS   := $(addprefix lsfg_,$(addsuffix .o,$(LSFG_SRCS)))
-lsfg_%.o: $(LSFG_DIR)/src/%.cpp
-	@echo $(notdir $<)
-	@$(CXX) $(CXXFLAGS) -w -I$(LSFG_DIR)/include -MMD -MP -c $< -o $@
-OFILES      += $(LSFG_OBJS)
-$(OUTPUT).elf: $(LSFG_OBJS)
--include $(LSFG_OBJS:.o=.d)
-endif
-
-%.bin.o %_bin.h : %.bin
-	@echo $(notdir $<)
-	@$(bin2o)
-
-# The present upscalers' shaders (up*.glsl) are compiled with Ounce2NX's
-# uam (make shader-tools) when it is built: the stock uam dual-issues
-# texture instructions as the second of a pair, which miscompiles
-# texture-heavy shaders (docs/building.md). The runtime turns the upscalers
-# off when built without it (O2N_UAM_PATCHED).
-UAM := $(DEVKITPRO)/tools/bin/uam$(HOST_EXE)
-up%.dksh: UAM := $(or $(O2N_UAM),$(UAM))
-# Which uam that is ("o2n" or "stock") stays in the file uam-kind, written
-# only when it changes. The upscaler shaders and nvn_upscale.o (the one user
-# of O2N_UAM_PATCHED) depend on it: Ounce2NX's uam built after a first make
-# rebuilds them at the next make.
-O2N_UAM_KIND := $(if $(O2N_UAM),o2n,stock)
-ifneq ($(file < uam-kind),$(O2N_UAM_KIND))
-$(file > uam-kind,$(O2N_UAM_KIND))
-endif
-ifeq ($(O2N_UAM_KIND),stock)
+UAM_KIND := stock
 $(info Ounce2NX's uam is not built (make shader-tools): this runtime keeps its present upscalers off)
 endif
-UP_DKSH := $(patsubst %.glsl,%.dksh,$(notdir $(wildcard $(TOPDIR)/../src/runtime/shaders/up*.glsl)))
-UP_DKSH += $(patsubst %_fsh.glsl,%tm_fsh.dksh,$(notdir $(wildcard $(TOPDIR)/../src/runtime/shaders/up*_fsh.glsl)))
-$(UP_DKSH) nvn_upscale.o: uam-kind
-# A tone-mapped variant's source: the pass's, with O2N_TM defined after
-# its #version line. Kept in the build folder.
+
+# C++ here has no exceptions and no run-time types. Statics are not guarded: a guard needs
+# threads, and the runtime starts before there are any.
+CXXFLAGS := $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++20 -fno-rtti -fno-exceptions \
+            -fno-threadsafe-statics -fno-math-errno
+
+# --- calls that lead to our code instead of the library's --------------------------------------------
+#
+#   __libnx_exception_entry     lazy memory looks at a fault first (src/runtime/commit_asm.s)
+#   nvioctlChannel_KickoffPb    the GPU submission: asks again while the driver is busy, like
+#                               the console's own library, and keeps the reason of a refusal,
+#                               which deko3d does not tell (nvn_dk.c)
+#   nvGpuChannelAppendEntry     gives the driver fewer entries at a time than libnx's 2040:
+#                               KICK_ENTRIES (nvn_dk.c)
+#   dkMemBlockDestroy           notes which GPU memory goes, for the report of a GPU fault (nvn_dk.c)
+#   viOpenDisplay               keeps libnx's display. One program can open it only once, and
+#                               the game's vsync needs it too (gfx_service.c)
+#   dk::detail::Blit2DEngine    copies with an image's true width (third_party/deko3d/o2n_dk_blit.cpp)
+WRAPPED  := __libnx_exception_entry nvioctlChannel_KickoffPb nvGpuChannelAppendEntry \
+            dkMemBlockDestroy viOpenDisplay \
+            _ZN2dk6detail12Blit2DEngineEPNS0_6CmdBufERKNS0_9ImageInfoES5_RKNS0_10BlitParamsEiijj
+
+LD       := $(CXX)
+LDFLAGS   = -specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
+            $(addprefix -Wl$(comma)--wrap=,$(WRAPPED))
+comma    := ,
+LIBS     := -lo2nvpx -ldeko3d -lm -lnx
+LIBPATHS := $(foreach folder,$(LIBDIRS),-L$(folder)/lib) -L$(BUILD)
+
+# --- flags of single files -----------------------------------------------------------------------------
+
+# These run on the game's threads, whose floating point registers belong to the game and which have
+# no newlib. The compiler must not use such a register, nor make a loop into a call of memset.
+# (romfs.o does call newlib, in what boot does before the game runs.)
+# tests/test_game_thread_objects.py looks through the objects of this list.
+GAME_THREAD_OBJS := gate.o ipc.o ipc_msg.o ipc_table.o ipc_am.o ipc_media.o ipc_fs.o ipc_net.o \
+                    iface.o gfx.o crash.o s2only.o gamelog.o gift.o readplan.o zerofill.o \
+                    commit.o commit_wait.o nvn_cmd.o romfs.o romfs_io.o romfs_start.o log.o util.o
+$(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-patterns
+# On the game's threads as well, but these take or make floating point numbers, as their callers
+# expect: NVN's functions, the movie decoder and nn::codec's. Of libraries they may call memcpy
+# and memset, nothing more.
+FLOAT_OBJS := nvn.o nvn_fmt.o nvn_vmap.o movie.o movie_core.o yuv.o \
+              vdec.o vdec_core.o vdec_event.o vdec_image.o
+$(FLOAT_OBJS): CFLAGS += -fno-tree-loop-distribute-patterns
+# Finds out who called it by following the frames.
+gfx.o: CFLAGS += -fno-omit-frame-pointer
+
+# --- shaders ---------------------------------------------------------------------------------------------
+
+STAGE_vsh := vert
+STAGE_fsh := frag
+STAGE_gsh := geom
+STAGE_csh := comp
+up%.dksh: UAM := $(or $(O2N_UAM),$(UAM))
+%.dksh: %.glsl
+	@echo $(notdir $<)
+	@$(UAM) -s $(STAGE_$(lastword $(subst _, ,$*))) -o $@ $<
+
+# The upscalers' passes exist twice (o2n/upscale.h): upx_fsh, and upxtm_fsh for a tone-mapped
+# picture, which is the same source with O2N_TM defined below its #version line.
 .PRECIOUS: %tm_fsh.glsl
 %tm_fsh.glsl: %_fsh.glsl
-	@{ head -n 1 $<; echo '#define O2N_TM'; tail -n +2 $<; } > $@
-%_vsh.dksh: %_vsh.glsl
+	@awk '1; NR == 1 { print "#define O2N_TM" }' $< > $@
+
+# Which uam it was is kept in a file that changes only when the answer does. What depends on it
+# is built again once the patched uam is there; scripts/build-switch-update.py reads it too.
+ifneq ($(file < uam-kind),$(UAM_KIND))
+$(file > uam-kind,$(UAM_KIND))
+endif
+$(UPSCALER:.glsl=.dksh) $(TONEMAP) nvn_upscale.o: uam-kind
+
+%.bin.o %_bin.h: %.bin
 	@echo $(notdir $<)
-	@$(UAM) -s vert -o $@ $<
-%_fsh.dksh: %_fsh.glsl
-	@echo $(notdir $<)
-	@$(UAM) -s frag -o $@ $<
-%_gsh.dksh: %_gsh.glsl
-	@echo $(notdir $<)
-	@$(UAM) -s geom -o $@ $<
-%_csh.dksh: %_csh.glsl
-	@echo $(notdir $<)
-	@$(UAM) -s comp -o $@ $<
-%.dksh.o %_dksh.h : %.dksh
+	@$(bin2o)
+%.dksh.o %_dksh.h: %.dksh
 	@echo $(notdir $<)
 	@$(bin2o)
 
--include $(DEPENDS)
+# --- libvpx: the VP8 and VP9 decoders, as they come (third_party/libvpx/README.md) ----------------------------
+
+# Without vpx_thread.c: movie_vpx.c has its functions, on libnx's threads. It also has the
+# malloc and free that vpx_mem.c is given here, which take large pieces from the GPU's memory.
+VPX      := $(ROOT)/third_party/libvpx
+VPX_C    := $(filter-out %/vpx_util/vpx_thread.c,$(shell find $(VPX) -name '*.c'))
+VPX_OBJ  := $(VPX_C:$(VPX)/%.c=vpx/%.o)
+VPX_INC  := -I$(VPX) -I$(VPX)/config
+VPX_FLAGS = -O2 $(ARCH) $(SECTIONS) -D__SWITCH__ -DNDEBUG -w $(VPX_INC) $(SYSTEM)
+vpx/vpx_mem/vpx_mem.o: VPX_FLAGS += -Dmalloc=o2n_vpx_malloc -Dfree=o2n_vpx_free
+movie_vpx.o vdec_vpx.o: CFLAGS += $(VPX_INC)
+
+$(VPX_OBJ): vpx/%.o: $(VPX)/%.c
+	@mkdir -p $(@D)
+	@$(CC) $(VPX_FLAGS) -MMD -MP -c $< -o $@
+libo2nvpx.a: $(VPX_OBJ)
+	@echo $@
+	@rm -f $@
+	@$(AR) rcs $@ $^
+
+# --- parts of deko3d 0.5.0 (third_party/deko3d/README.md) ---------------------------------------------------------
+
+# Linked before -ldeko3d, the first two replace members of that library:
+#   cmdbuf   its command buffer, with a clear that is put right
+#   zcull    its zcull size, with the layer size in 16 bits as the console's own NVN has it
+#   blit     ours: the 2D engine with an image's true width
+#   fence    ours: a fence's GPU semaphore, for game threads that wait for a sync
+DK       := $(ROOT)/third_party/deko3d
+DK_OBJ   := $(patsubst %,o2n_dk_%.o,cmdbuf zcull blit fence)
+# The flags deko3d's own release is built with.
+DK_FLAGS := -g -Wall $(SECTIONS) -O2 $(ARCH) \
+            -fpredictive-commoning -fgcse-after-reload -ftree-loop-distribution \
+            -ftree-loop-distribute-patterns -ftree-vectorize -floop-interchange \
+            -fsplit-paths -fvect-cost-model=cheap -ftree-partial-pre \
+            -DNDEBUG=1 -D__SWITCH__ -D__DK_INTERNAL__ -fno-rtti -fno-exceptions \
+            -std=gnu++17 -I$(DK)/source $(SYSTEM)
+o2n_dk_zcull.o o2n_dk_blit.o: DK_FLAGS += -I$(DK)/source/maxwell
+
+o2n_dk_cmdbuf.cpp: $(DK)/source/dk_cmdbuf.cpp $(DK)/o2n-deko3d.patch
+o2n_dk_zcull.cpp: $(DK)/source/maxwell/gpu_3d_zcull.cpp $(DK)/o2n-deko3d-zcull.patch
+o2n_dk_cmdbuf.cpp o2n_dk_zcull.cpp:
+	@echo $(notdir $(lastword $^))
+	@patch -s --fuzz=0 --no-backup-if-mismatch -r - -o $@ $^
+
+define compile_dk
+@echo $(notdir $<)
+@$(CXX) $(DK_FLAGS) -MMD -MP -c $< -o $@
+endef
+o2n_dk_cmdbuf.o o2n_dk_zcull.o: %.o: %.cpp
+	$(compile_dk)
+o2n_dk_blit.o o2n_dk_fence.o: %.o: $(DK)/%.cpp
+	$(compile_dk)
+
+# --- frame generation: the run-time half of third_party/lsfg-deko3d (o2n/lsfg.h) --------------------------------------
+
+# The other half prepares the shaders on the PC (tools/lsfg).
+LSFG     := $(ROOT)/third_party/lsfg-deko3d
+LSFG_OBJ := $(patsubst %,lsfg_%.o,binding cache_format cache_load cache_store dksh error \
+              image_graph layout pe_resources schedule sha256 shader_set spirv_module)
+$(LSFG_OBJ): lsfg_%.o: $(LSFG)/src/%.cpp
+	@echo $(notdir $<)
+	@$(CXX) $(CXXFLAGS) -w -I$(LSFG)/include -MMD -MP -c $< -o $@
+
+# --- the whole ------------------------------------------------------------------------------------------------------------
+
+OFILES   += $(DK_OBJ) $(LSFG_OBJ)
+$(OUTPUT).elf: $(OFILES) libo2nvpx.a
+
+-include $(OFILES:.o=.d) $(VPX_OBJ:.o=.d)
 
 endif
