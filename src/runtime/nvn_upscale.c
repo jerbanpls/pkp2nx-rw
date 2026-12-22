@@ -1283,7 +1283,8 @@ static bool float_checks(uint32_t mode, bool fxaa)
     if (wrong) {
         O2N_ERR("NVN: upscale: %s float check failed (%s, first wrong texel at %u,%u); the "
                 "DLSS stand-in keeps its filtered copy for float colour",
-                o2n_up_label(mode), wrong == UINT32_MAX ? "the GPU work did not run" : "wrong texels",
+                o2n_up_label(mode),
+                wrong == UINT32_MAX ? "the GPU work did not run" : "wrong texels",
                 first % O2N_UP_TEST_DST, first / O2N_UP_TEST_DST);
         return false;
     }
