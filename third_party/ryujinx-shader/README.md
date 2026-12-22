@@ -28,6 +28,10 @@ The code changes are listed below.
 
 Marked `Ounce2NX:` in the code.
 
+- `Ryujinx.Graphics.Shader.csproj`: the three GLSL helper files have their
+  resource names written out. Built through a linked folder (such as `/home`
+  on Fedora Atomic), MSBuild left the folders out of the names, and every
+  shader that needs a helper failed to translate.
 - `CodeGen/Glsl/Instructions/InstGen.cs`: a negation is written in
   parentheses. Its node adds none and neither does its parent, so
   `x * -(y)` came out as `x * 0 - y` and a ternary source as

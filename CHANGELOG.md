@@ -68,6 +68,10 @@ version back.
   now knows 3.0.0 by the game's code: merged into the base game or as an
   update, under any update number, with or without DLC, as a `.nup` or as
   folders. Nothing is copied or built again for a game that already works.
+- **Building from source** on a system whose home folder is a link (Bazzite,
+  Fedora Atomic): the shader translator lost 1,681 of the game's 131,505
+  shaders ("N shaders failed"). The downloads here were not affected. If yours
+  was built that way, build the shader tools and the shader pack again.
 
 ### Changed
 

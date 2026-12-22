@@ -212,6 +212,17 @@ sign_translator() {
     rm -f "$rights"
 }
 
+# The translator finds its GLSL helpers by their full names. With a wrong name it
+# starts, but gives up on each shader that needs one.
+check_helper_names() {
+    local library=third_party/ryujinx-shader/src/Ryujinx.Graphics.Shader file name
+    for file in "$top/$library"/CodeGen/Glsl/HelperFunctions/*.glsl; do
+        name=Ryujinx.Graphics.Shader.CodeGen.Glsl.HelperFunctions.${file##*/}
+        LC_ALL=C grep -aqF "$name" "$xlate/Ryujinx.Graphics.Shader.dll" ||
+            fail "the translator was built without its helper $name"
+    done
+}
+
 build_translator() {
     local own_dotnet=${O2N_XLATE_SELF_CONTAINED:-0} stamp target options=()
     stamp=$(stamp_of tools/shaders/xlate third_party/ryujinx-shader)-sc$own_dotnet
@@ -238,6 +249,7 @@ build_translator() {
     rm -rf "${xlate:?}"
     dotnet publish "$top/tools/shaders/xlate/o2n_xlate.csproj" -c Release --nologo \
         -o "$xlate" --artifacts-path "$top/external/xlate-build" "${options[@]}"
+    check_helper_names
     if [ "$own_dotnet" = 1 ]; then
         # Only for tracing, and it asks for a library that not everybody has.
         [ "$system" != Linux ] || rm -f "$xlate/libcoreclrtraceptprovider.so"
