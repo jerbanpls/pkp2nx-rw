@@ -141,6 +141,46 @@ static void concurrent(void)
     for(unsigned i=0;i<4;++i)CHECK(!pthread_join(thread[i],NULL));
     CHECK(c.chunks==N);
 }
+/* A thread touches memory in the middle of taking it away. Its own map call may
+ * come before the unmap, so the chunk has to be mapped again afterwards. */
+static uint64_t mapped_at, unmapped_at, step;
+static uint32_t map_step(uint64_t a,uint64_t n){(void)a;(void)n;mapped_at=++step;return 0;}
+static uint32_t touched(uint64_t a,uint64_t n)
+{
+    (void)n;o2n_commit_range(&c,a,1);
+    unmapped_at=++step;
+    return 0;
+}
+static void races(void)
+{
+    O2nReclaimOps ops={plain,protect,touched,zero};
+    for(unsigned kind=0;kind<3;++kind){
+        setup();c.map=map_step;o2n_commit_set_holes(&c,holes);
+        readable=true;o2n_commit_range(&c,B,1);
+        if(kind==0)CHECK(!o2n_commit_drop(&c,B,touched));
+        else CHECK(o2n_commit_reclaim(&c,B,kind==1?C:4096,&ops)==O2N_RECLAIM_DONE);
+        if(kind<2)CHECK(o2n_commit_mapped(&c,B) && mapped_at>unmapped_at);
+        /* Part of a chunk: the hole is known, so the next touch refills it. */
+        else CHECK(o2n_commit_has_holes(&c,B) && o2n_commit_unmapped(&c,B,1)==C);
+        CHECK(!c.filling);
+    }
+}
+/* Whole words of the bitmap are skipped: compare with a look at every chunk. */
+static void words(void)
+{
+    uint32_t seed=1;
+    for(unsigned t=0;t<4000;++t){
+        setup();
+        for(unsigned i=0;i<N;++i){seed=seed*1664525u+1013904223u;if((seed>>24)<(t%4)*85)o2n_commit_mark(&c,i);}
+        uint64_t first=seed%N,n=1+(seed>>9)%(N-first),want=0;
+        for(uint64_t i=first;i<first+n;++i)want+=o2n_commit_mapped(&c,B+i*C)?C:0;
+        CHECK(o2n_commit_mapped_bytes(&c,B+first*C,n*C)==want);
+        CHECK(o2n_commit_unmapped(&c,B+first*C,n*C)==n*C-want);
+        uint64_t before=c.chunks;
+        CHECK(!o2n_commit_range(&c,B+first*C,n*C) && c.chunks==before+n-want/C);
+        CHECK(o2n_commit_mapped_bytes(&c,B+first*C,n*C)==n*C);
+    }
+}
 static void bench(void)
 {
     setup();for(unsigned i=0;i<N;++i)o2n_commit_mark(&c,i);
@@ -152,4 +192,4 @@ static void bench(void)
     }
     printf("bench %.2f M/s checksum %llu\n",8.0*CLOCKS_PER_SEC/(clock()-start),(unsigned long long)sum);
 }
-int main(int argc,char **argv){if(argc>1){bench();return 0;}mapping();reclaims();pcs();concurrent();if(fails)return 1;puts("COMMIT_PASS");return 0;}
+int main(int argc,char **argv){if(argc>1){bench();return 0;}mapping();reclaims();pcs();concurrent();races();words();if(fails)return 1;puts("COMMIT_PASS");return 0;}
