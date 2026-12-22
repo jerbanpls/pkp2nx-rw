@@ -1,11 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
+#include <o2n/log.h>
 #include <o2n/nvn_abi.h>
 #include <o2n/nvn_fmt.h>
 #include <o2n/nvn_state.h>
 #include <o2n/nvn_vmap.h>
 #include <o2n/util.h>
+#include <stddef.h>
 #include <stdbool.h>
+
+/* NVN passes a boolean in one byte. The rest of the register is not defined. */
+static inline uint32_t truth(uint32_t value) { return (value & 0xffu) != 0; }
+
+static inline void give(int *out, int value) {
+  if (out)
+    *out = value;
+}
+
+static inline void give_bool(uint8_t *out, uint32_t value) {
+  if (out)
+    *out = value != 0;
+}
+
+static inline void give_float(float *out, float value) {
+  if (out)
+    *out = value;
+}
+
+static inline void give_four(int *a, int *b, int *c, int *d,
+                             const uint8_t *from) {
+  give(a, from[0]);
+  give(b, from[1]);
+  give(c, from[2]);
+  give(d, from[3]);
+}
+
+/* Red, green, blue, alpha in their own places. */
+static const uint8_t straight[4] = {2, 3, 4, 5};
+
+static uint32_t limit32(size_t size) {
+  return size > UINT32_MAX ? UINT32_MAX : (uint32_t)size;
+}
+
+#define SAY_ONCE(level, ...)                                                   \
+  do {                                                                         \
+    static bool said;                                                          \
+    if (!__atomic_exchange_n(&said, true, __ATOMIC_RELAXED))                   \
+      level(__VA_ARGS__);                                                      \
+  } while (0)
 
 static void nvnBlendStateSetDefaults(NvnBlendState *s) {
   const uint32_t words[] = {0xc0000u, 0x1088c29u};
@@ -60,6 +102,11 @@ static int nvnBlendStateGetAdvancedMode(const NvnBlendState *s) {
 }
 
 static void nvnBlendStateSetAdvancedMode(NvnBlendState *s, int value) {
+  if (value)
+    SAY_ONCE(O2N_ERR,
+             "NVN: advanced blend mode %d: the Switch 1 backend has no "
+             "advanced blending; the state's regular blend function is used",
+             value);
   s->target = (s->target & ~(255u << 8)) | (((uint32_t)value & 255u) << 8);
 }
 
@@ -77,7 +124,7 @@ static int nvnBlendStateGetAdvancedPremultipliedSrc(const NvnBlendState *s) {
 
 static void nvnBlendStateSetAdvancedPremultipliedSrc(NvnBlendState *s,
                                                      int value) {
-  s->target = (s->target & ~(1u << 18)) | ((!!value & 1u) << 18);
+  s->target = (s->target & ~(1u << 18)) | (truth(value) << 18);
 }
 
 static int nvnBlendStateGetAdvancedNormalizedDst(const NvnBlendState *s) {
@@ -85,7 +132,7 @@ static int nvnBlendStateGetAdvancedNormalizedDst(const NvnBlendState *s) {
 }
 
 static void nvnBlendStateSetAdvancedNormalizedDst(NvnBlendState *s, int value) {
-  s->target = (s->target & ~(1u << 19)) | ((!!value & 1u) << 19);
+  s->target = (s->target & ~(1u << 19)) | (truth(value) << 19);
 }
 
 static int nvnColorStateGetAlphaTest(const NvnColorState *s) {
@@ -120,7 +167,7 @@ nvnDepthStencilStateGetDepthTestEnable(const NvnDepthStencilState *s) {
 
 static void nvnDepthStencilStateSetDepthTestEnable(NvnDepthStencilState *s,
                                                    int value) {
-  s->words[0] = (s->words[0] & ~(1u << 0)) | ((!!value & 1u) << 0);
+  s->words[0] = (s->words[0] & ~(1u << 0)) | (truth(value) << 0);
 }
 
 static int
@@ -130,7 +177,7 @@ nvnDepthStencilStateGetDepthWriteEnable(const NvnDepthStencilState *s) {
 
 static void nvnDepthStencilStateSetDepthWriteEnable(NvnDepthStencilState *s,
                                                     int value) {
-  s->words[0] = (s->words[0] & ~(1u << 1)) | ((!!value & 1u) << 1);
+  s->words[0] = (s->words[0] & ~(1u << 1)) | (truth(value) << 1);
 }
 
 static int
@@ -140,7 +187,7 @@ nvnDepthStencilStateGetStencilTestEnable(const NvnDepthStencilState *s) {
 
 static void nvnDepthStencilStateSetStencilTestEnable(NvnDepthStencilState *s,
                                                      int value) {
-  s->words[0] = (s->words[0] & ~(1u << 2)) | ((!!value & 1u) << 2);
+  s->words[0] = (s->words[0] & ~(1u << 2)) | (truth(value) << 2);
 }
 
 static int nvnPolygonStateGetCullFace(const NvnPolygonState *s) {
@@ -185,12 +232,13 @@ static void nvnVertexAttribStateSetStreamIndex(NvnVertexAttribState *s,
   s->words[0] = (s->words[0] & ~(31u << 0)) | (((uint32_t)value & 31u) << 0);
 }
 
-static int nvnVertexStreamStateGetStride(const NvnVertexStreamState *s) {
+static ptrdiff_t nvnVertexStreamStateGetStride(const NvnVertexStreamState *s) {
   return s->stride;
 }
 
-static void nvnVertexStreamStateSetStride(NvnVertexStreamState *s, int value) {
-  s->stride = value;
+static void nvnVertexStreamStateSetStride(NvnVertexStreamState *s,
+                                          int64_t value) {
+  s->stride = (uint32_t)value;
 }
 
 static int nvnVertexStreamStateGetDivisor(const NvnVertexStreamState *s) {
@@ -208,7 +256,7 @@ nvnMultisampleStateGetAlphaToCoverageDither(const NvnMultisampleState *s) {
 
 static void nvnMultisampleStateSetAlphaToCoverageDither(NvnMultisampleState *s,
                                                         int value) {
-  s->a2c_dither = !!value;
+  s->a2c_dither = truth(value);
 }
 
 static int
@@ -218,7 +266,7 @@ nvnMultisampleStateGetAlphaToCoverageEnable(const NvnMultisampleState *s) {
 
 static void nvnMultisampleStateSetAlphaToCoverageEnable(NvnMultisampleState *s,
                                                         int value) {
-  s->alpha_to_coverage = !!value;
+  s->alpha_to_coverage = truth(value);
 }
 
 static int
@@ -238,7 +286,7 @@ nvnMultisampleStateGetMultisampleEnable(const NvnMultisampleState *s) {
 
 static void nvnMultisampleStateSetMultisampleEnable(NvnMultisampleState *s,
                                                     int value) {
-  s->enable = !!value;
+  s->enable = truth(value);
 }
 
 static int nvnMultisampleStateGetRasterSamples(const NvnMultisampleState *s) {
@@ -266,7 +314,7 @@ nvnMultisampleStateGetCoverageToColorEnable(const NvnMultisampleState *s) {
 static void nvnMultisampleStateSetCoverageToColorEnable(NvnMultisampleState *s,
                                                         int value) {
   s->coverage_to_color =
-      (s->coverage_to_color & ~(1u << 7)) | ((!!value & 1u) << 7);
+      (s->coverage_to_color & ~(1u << 7)) | (truth(value) << 7);
 }
 
 static int
@@ -288,7 +336,7 @@ nvnMultisampleStateGetCoverageTruncationEnable(const NvnMultisampleState *s) {
 static void
 nvnMultisampleStateSetCoverageTruncationEnable(NvnMultisampleState *s,
                                                int value) {
-  s->flags = (s->flags & ~(1u << 2)) | ((!!value & 1u) << 2);
+  s->flags = (s->flags & ~(1u << 2)) | (truth(value) << 2);
 }
 
 static int
@@ -298,7 +346,7 @@ nvnMultisampleStateGetSampleLocationsEnable(const NvnMultisampleState *s) {
 
 static void nvnMultisampleStateSetSampleLocationsEnable(NvnMultisampleState *s,
                                                         int value) {
-  s->flags = (s->flags & ~(1u << 0)) | ((!!value & 1u) << 0);
+  s->flags = (s->flags & ~(1u << 0)) | (truth(value) << 0);
 }
 
 static int
@@ -309,24 +357,33 @@ nvnMultisampleStateGetSampleLocationsGridEnable(const NvnMultisampleState *s) {
 static void
 nvnMultisampleStateSetSampleLocationsGridEnable(NvnMultisampleState *s,
                                                 int value) {
-  s->flags = (s->flags & ~(1u << 1)) | ((!!value & 1u) << 1);
+  s->flags = (s->flags & ~(1u << 1)) | (truth(value) << 1);
 }
 
 static void nvnMultisampleStateSetSampleLocations(NvnMultisampleState *s,
                                                   int start, int count,
                                                   const float *loc) {
   (void)s;
-  (void)start;
-  (void)count;
   (void)loc;
+  SAY_ONCE(O2N_ERR,
+           "NVN: programmable sample locations (%d from %d) are not kept; the "
+           "standard locations are used",
+           count, start);
 }
 
+/* The GPU has 16 programmable locations. With the grid on they cover
+ * 16 / samples pixels, at most four across. */
 static void
 nvnMultisampleStateGetSampleLocationsGrid(const NvnMultisampleState *s, int *w,
                                           int *h) {
-  (void)s;
-  *w = 1;
-  *h = 1;
+  int pixels = 1;
+  if (s->flags & 2u) {
+    int samples = s->samples ? s->samples : 1;
+    pixels = samples < 16 ? 16 / samples : 1;
+  }
+  int across = pixels < 4 ? pixels : 4;
+  give(w, across);
+  give(h, pixels / across);
 }
 
 static void nvnBlendStateSetBlendEquation(NvnBlendState *s, int color,
@@ -337,8 +394,8 @@ static void nvnBlendStateSetBlendEquation(NvnBlendState *s, int color,
 
 static void nvnBlendStateGetBlendEquation(const NvnBlendState *s, int *color,
                                           int *alpha) {
-  *color = s->state & 7;
-  *alpha = (s->state >> 15) & 7;
+  give(color, s->state & 7);
+  give(alpha, (s->state >> 15) & 7);
 }
 
 static void nvnBlendStateSetBlendFunc(NvnBlendState *s, int sc, int dc, int sa,
@@ -348,20 +405,27 @@ static void nvnBlendStateSetBlendFunc(NvnBlendState *s, int sc, int dc, int sa,
              (((uint32_t)da & 63) << 24);
 }
 
+/* The four constant factors are 0x61 to 0x64 in NVN. The state word has six
+ * bits a factor, where they are 0x21 to 0x24. */
+static int blend_factor(uint32_t word, unsigned shift) {
+  int factor = (word >> shift) & 63;
+  return factor >= 0x21 && factor <= 0x24 ? factor + 0x40 : factor;
+}
+
 static void nvnBlendStateGetBlendFunc(const NvnBlendState *s, int *sc, int *dc,
                                       int *sa, int *da) {
-  *sc = (s->state >> 3) & 63;
-  *dc = (s->state >> 9) & 63;
-  *sa = (s->state >> 18) & 63;
-  *da = (s->state >> 24) & 63;
+  uint32_t word = s->state;
+  give(sc, blend_factor(word, 3));
+  give(dc, blend_factor(word, 9));
+  give(sa, blend_factor(word, 18));
+  give(da, blend_factor(word, 24));
 }
 
 static void nvnColorStateSetBlendEnable(NvnColorState *s, int target,
-                                        int enable) {
-  if ((unsigned)target < 8) {
-    uint32_t m = 1u << target;
-    s->words[0] = (s->words[0] & ~m) | (enable ? m : 0);
-  }
+                                        uint32_t enable) {
+  if ((unsigned)target < 8)
+    s->words[0] =
+        (s->words[0] & ~(1u << target)) | (truth(enable) << target);
 }
 
 static bool nvnColorStateGetBlendEnable(const NvnColorState *s, int target) {
@@ -369,22 +433,24 @@ static bool nvnColorStateGetBlendEnable(const NvnColorState *s, int target) {
 }
 
 static void nvnChannelMaskStateSetChannelMask(NvnChannelMaskState *s, int t,
-                                              int r, int g, int b, int a) {
+                                              uint32_t r, uint32_t g,
+                                              uint32_t b, uint32_t a) {
   if ((unsigned)t < 8) {
     unsigned sh = 4 * t;
-    unsigned mask = (!!r) | ((!!g) << 1) | ((!!b) << 2) | ((!!a) << 3);
+    uint32_t mask =
+        truth(r) | truth(g) << 1 | truth(b) << 2 | truth(a) << 3;
     s->masks = (s->masks & ~(15u << sh)) | (mask << sh);
   }
 }
 
 static void nvnChannelMaskStateGetChannelMask(const NvnChannelMaskState *s,
-                                              int t, bool *r, bool *g, bool *b,
-                                              bool *a) {
+                                              int t, uint8_t *r, uint8_t *g,
+                                              uint8_t *b, uint8_t *a) {
   unsigned m = (unsigned)t < 8 ? s->masks >> (4 * t) : 0;
-  *r = m & 1;
-  *g = m & 2;
-  *b = m & 4;
-  *a = m & 8;
+  give_bool(r, m & 1);
+  give_bool(g, m & 2);
+  give_bool(b, m & 4);
+  give_bool(a, m & 8);
 }
 
 static void nvnDepthStencilStateSetStencilFunc(NvnDepthStencilState *s,
@@ -418,32 +484,43 @@ static void nvnDepthStencilStateGetStencilOp(const NvnDepthStencilState *s,
                                              int face, int *fail,
                                              int *depth_fail, int *pass) {
   uint32_t w = s->words[1] >> (face == 2 ? 16 : 0);
-  *fail = w & 15;
-  *pass = (w >> 4) & 15;
-  *depth_fail = (w >> 8) & 15;
+  give(fail, w & 15);
+  give(pass, (w >> 4) & 15);
+  give(depth_fail, (w >> 8) & 15);
 }
 
 static void nvnVertexAttribStateSetFormat(NvnVertexAttribState *s, int format,
-                                          int offset) {
+                                          int64_t offset) {
   const O2nNvnFormat *f = o2n_nvn_format((uint32_t)format);
-  unsigned stream = s->words[0] & 0x4000003fu;
-  uint32_t packed = stream | (((uint32_t)offset & 0x3fff) << 7);
-  if (!f || !f->vsize || !f->vtype)
-    packed |= 0x3a400040u;
-  else
+  uint32_t packed =
+      (s->words[0] & 0x4000003fu) | (((uint32_t)offset & 0x3fff) << 7);
+  if (offset < 0 || offset > 0x3fff)
+    SAY_ONCE(O2N_ERR,
+             "NVN: vertex attribute offset 0x%lx is past deko3d's 14 bits",
+             (unsigned long)offset);
+  if (f && f->vsize) {
     packed |= (uint32_t)f->vsize << 21 | (uint32_t)f->vtype << 27 |
               ((f->flags & O2N_FMT_BGRA) ? 0x80000000u : 0);
+  } else {
+    if (format)
+      SAY_ONCE(O2N_ERR,
+               "NVN: vertex format 0x%x has no Switch 1 counterpart; the "
+               "attribute reads 0",
+               format);
+    packed |= 0x3a400040u;
+  }
   s->words[0] = packed;
 }
 
 static void nvnVertexAttribStateGetFormat(const NvnVertexAttribState *s,
-                                          int *fmt, int *offset) {
+                                          int *fmt, ptrdiff_t *offset) {
   uint32_t w = s->words[0];
-  *offset = (w >> 7) & 0x3fff;
-  *fmt = 0;
-  if (w & 64)
+  if (offset)
+    *offset = (w >> 7) & 0x3fff;
+  give(fmt, NVN_FORMAT_NONE);
+  if ((w & 64) || !fmt)
     return;
-  for (unsigned i = 1; i < 0x9d; ++i) {
+  for (unsigned i = 1; i < NVN_FORMAT_COUNT; ++i) {
     const O2nNvnFormat *f = o2n_nvn_format(i);
     if (f && f->vsize == ((w >> 21) & 63) && f->vtype == ((w >> 27) & 7) &&
         !!(f->flags & O2N_FMT_BGRA) == !!(w >> 31)) {
@@ -517,19 +594,19 @@ static uint64_t nvnMemoryPoolGetSize(const NvnPool *s) {
   return s->magic == NVN_POOL_MAGIC ? s->size : 0;
 }
 
-static int nvnQueueBuilderGetCommandFlushThreshold(const NvnQueueBuilder *s) {
+static size_t nvnQueueBuilderGetCommandFlushThreshold(const NvnQueueBuilder *s) {
   return s->flush;
 }
 
-static int nvnQueueBuilderGetCommandMemorySize(const NvnQueueBuilder *s) {
+static size_t nvnQueueBuilderGetCommandMemorySize(const NvnQueueBuilder *s) {
   return s->cmd_size;
 }
 
-static int nvnQueueBuilderGetComputeMemorySize(const NvnQueueBuilder *s) {
+static size_t nvnQueueBuilderGetComputeMemorySize(const NvnQueueBuilder *s) {
   return s->comp_size;
 }
 
-static int nvnQueueBuilderGetControlMemorySize(const NvnQueueBuilder *s) {
+static size_t nvnQueueBuilderGetControlMemorySize(const NvnQueueBuilder *s) {
   return s->ctl_size;
 }
 
@@ -545,7 +622,7 @@ static void *nvnQueueBuilderGetMemory(const NvnQueueBuilder *s) {
   return (void *)s->mem;
 }
 
-static int nvnQueueBuilderGetMemorySize(const NvnQueueBuilder *s) {
+static size_t nvnQueueBuilderGetMemorySize(const NvnQueueBuilder *s) {
   return s->mem_size;
 }
 
@@ -557,7 +634,7 @@ static int nvnQueueBuilderGetQueuePriority(const NvnQueueBuilder *s) {
   return s->priority;
 }
 
-static int nvnQueueBuilderGetRayTracingMemorySize(const NvnQueueBuilder *s) {
+static size_t nvnQueueBuilderGetRayTracingMemorySize(const NvnQueueBuilder *s) {
   return s->rt_size;
 }
 
@@ -655,12 +732,9 @@ static int nvnTextureBuilderGetRawStorageClass(const NvnTexBuilder *s) {
   return o2n_nvn_raw_storage_class(s->format, s->flags);
 }
 
-static void nvnTextureBuilderGetSwizzle(const NvnTexBuilder *s, int *r, int *g,
-                                        int *b, int *a) {
-  *r = s->has_swizzle ? s->swizzle[0] : 2;
-  *g = s->has_swizzle ? s->swizzle[1] : 3;
-  *b = s->has_swizzle ? s->swizzle[2] : 4;
-  *a = s->has_swizzle ? s->swizzle[3] : 5;
+static void nvnTextureBuilderGetSwizzle(const NvnTexBuilder *s, int *r, int *g, int *b,
+                        int *a) {
+  give_four(r, g, b, a, s->has_swizzle ? s->swizzle : straight);
 }
 
 static int nvnTextureGetDepth(const NvnTex *s) { return s->depth; }
@@ -694,11 +768,8 @@ static int nvnTextureGetRawStorageClass(const NvnTex *s) {
 }
 
 static void nvnTextureGetSwizzle(const NvnTex *s, int *r, int *g, int *b,
-                                 int *a) {
-  *r = s->has_swizzle ? s->swizzle[0] : 2;
-  *g = s->has_swizzle ? s->swizzle[1] : 3;
-  *b = s->has_swizzle ? s->swizzle[2] : 4;
-  *a = s->has_swizzle ? s->swizzle[3] : 5;
+                        int *a) {
+  give_four(r, g, b, a, s->has_swizzle ? s->swizzle : straight);
 }
 
 static void nvnEventBuilderSetDefaults(NvnEventBuilder *s) {
@@ -716,17 +787,22 @@ static void nvnQueueBuilderSetQueuePriority(NvnQueueBuilder *s, int value) {
 }
 
 static void nvnQueueBuilderSetRayTracingMemorySize(NvnQueueBuilder *s,
-                                                   int value) {
-  s->rt_size = value;
+                                                   size_t size) {
+  s->rt_size = limit32(size);
 }
 
 static void nvnQueueBuilderSetQueueMemory(NvnQueueBuilder *s, void *mem,
                                           size_t size) {
   s->mem = mem;
-  s->mem_size = size;
+  s->mem_size = limit32(size);
 }
 
 static void nvnWindowBuilderSetColorSpace(NvnWinBuilder *s, int value) {
+  if (value)
+    SAY_ONCE(O2N_INFO,
+             "NVN: window colour space %d asked for; the Switch 1 output is "
+             "SDR (kept for the getter only)",
+             value);
   s->color_space = value;
 }
 
@@ -741,18 +817,22 @@ static const NvnTex *nvnWindowBuilderGetTexture(const NvnWinBuilder *s,
              : 0;
 }
 
-static void nvnWindowGetCrop(const NvnWin *s, int *x, int *y, int *w, int *h) {
-  *x = s->crop[0];
-  *y = s->crop[1];
-  *w = s->crop[2];
-  *h = s->crop[3];
+/* The rectangle is four ints: x, y, width, height. */
+static void nvnWindowGetCrop(const NvnWin *s, int *rect) {
+  if (rect)
+    o2n_memcpy(rect, s->crop, 4 * sizeof *rect);
 }
 
 static void nvnTextureBuilderSetDepthStencilMode(NvnTexBuilder *s, int value) {
   s->dsmode = value;
 }
 
-static void nvnTextureBuilderSetGLTextureName(NvnTexBuilder *s, int value) {
+static void nvnTextureBuilderSetGLTextureName(NvnTexBuilder *s,
+                                              uint32_t value) {
+  if (value)
+    SAY_ONCE(O2N_INFO,
+             "NVN: a GL texture name was given to a texture builder; there is "
+             "no GL here (kept for the getter only)");
   s->gl_name = value;
 }
 
@@ -763,59 +843,52 @@ static void nvnTextureBuilderSetPackagedTextureData(NvnTexBuilder *s,
 
 static void nvnTextureBuilderSetSwizzle(NvnTexBuilder *s, int r, int g, int b,
                                         int a) {
-  s->has_swizzle = 1;
-  s->swizzle[0] = r;
-  s->swizzle[1] = g;
-  s->swizzle[2] = b;
-  s->swizzle[3] = a;
+  const uint8_t order[4] = {(uint8_t)r, (uint8_t)g, (uint8_t)b, (uint8_t)a};
+  uint8_t changed = 0;
+  for (unsigned i = 0; i < 4; ++i) {
+    s->swizzle[i] = order[i];
+    changed |= order[i] ^ straight[i];
+  }
+  s->has_swizzle = changed != 0;
 }
 
 static bool nvnTextureViewGetDepthStencilMode(const NvnView *s, int *out) {
-  if (!(s->set & NVN_VIEW_DSMODE))
-    return false;
-  *out = s->dsmode;
-  return true;
+  bool set = s->set & NVN_VIEW_DSMODE;
+  give(out, set ? s->dsmode : 0);
+  return set;
 }
 
 static bool nvnTextureViewGetFormat(const NvnView *s, int *out) {
-  if (!(s->set & NVN_VIEW_FORMAT))
-    return false;
-  *out = s->format;
-  return true;
+  bool set = s->set & NVN_VIEW_FORMAT;
+  give(out, set ? s->format : NVN_FORMAT_NONE);
+  return set;
 }
 
 static bool nvnTextureViewGetTarget(const NvnView *s, int *out) {
-  if (!(s->set & NVN_VIEW_TARGET))
-    return false;
-  *out = s->target;
-  return true;
+  bool set = s->set & NVN_VIEW_TARGET;
+  give(out, set ? s->target : 0);
+  return set;
 }
 
-static bool nvnTextureViewGetLevels(const NvnView *s, int *a, int *b) {
-  if (!(s->set & NVN_VIEW_LEVELS))
-    return false;
-  *a = s->base_level;
-  *b = s->nlevels;
-  return true;
+static bool nvnTextureViewGetLevels(const NvnView *s, int *first, int *count) {
+  bool set = s->set & NVN_VIEW_LEVELS;
+  give(first, set ? s->base_level : 0);
+  give(count, set ? s->nlevels : 0);
+  return set;
 }
 
-static bool nvnTextureViewGetLayers(const NvnView *s, int *a, int *b) {
-  if (!(s->set & NVN_VIEW_LAYERS))
-    return false;
-  *a = s->min_layer;
-  *b = s->nlayers;
-  return true;
+static bool nvnTextureViewGetLayers(const NvnView *s, int *first, int *count) {
+  bool set = s->set & NVN_VIEW_LAYERS;
+  give(first, set ? s->min_layer : 0);
+  give(count, set ? s->nlayers : 0);
+  return set;
 }
 
 static bool nvnTextureViewGetSwizzle(const NvnView *s, int *r, int *g, int *b,
                                      int *a) {
-  if (!(s->set & NVN_VIEW_SWIZZLE))
-    return false;
-  *r = s->swizzle[0];
-  *g = s->swizzle[1];
-  *b = s->swizzle[2];
-  *a = s->swizzle[3];
-  return true;
+  bool set = s->set & NVN_VIEW_SWIZZLE;
+  give_four(r, g, b, a, set ? s->swizzle : straight);
+  return set;
 }
 
 static float nvnSamplerBuilderGetLodBias(const NvnSamplerBuilder *s) {
@@ -832,42 +905,45 @@ static int nvnSamplerBuilderGetReductionFilter(const NvnSamplerBuilder *s) {
 
 static void nvnSamplerBuilderGetLodClamp(const NvnSamplerBuilder *s, float *v0,
                                          float *v1) {
-  *v0 = s->p.lod_min;
-  *v1 = s->p.lod_max;
+  give_float(v0, s->p.lod_min);
+  give_float(v1, s->p.lod_max);
 }
 
 static void nvnSamplerBuilderGetCompare(const NvnSamplerBuilder *s, int *v0,
                                         int *v1) {
-  *v0 = s->p.compare_mode;
-  *v1 = s->p.compare_func;
+  give(v0, s->p.compare_mode);
+  give(v1, s->p.compare_func);
 }
 
 static void nvnSamplerBuilderGetMinMagFilter(const NvnSamplerBuilder *s,
                                              int *v0, int *v1) {
-  *v0 = s->p.min_filter;
-  *v1 = s->p.mag_filter;
+  give(v0, s->p.min_filter);
+  give(v1, s->p.mag_filter);
 }
 
 static void nvnSamplerBuilderGetWrapMode(const NvnSamplerBuilder *s, int *v0,
                                          int *v1, int *v2) {
-  *v0 = s->p.wrap_s;
-  *v1 = s->p.wrap_t;
-  *v2 = s->p.wrap_r;
+  give(v0, s->p.wrap_s);
+  give(v1, s->p.wrap_t);
+  give(v2, s->p.wrap_r);
 }
 
 static void nvnSamplerBuilderGetBorderColor(const NvnSamplerBuilder *s,
                                             float *out) {
-  o2n_memcpy(out, s->p.border, sizeof s->p.border);
+  if (out)
+    o2n_memcpy(out, s->p.border, sizeof s->p.border);
 }
 
 static void nvnSamplerBuilderGetBorderColori(const NvnSamplerBuilder *s,
                                              int32_t *out) {
-  o2n_memcpy(out, s->p.border, sizeof s->p.border);
+  if (out)
+    o2n_memcpy(out, s->p.border, sizeof s->p.border);
 }
 
 static void nvnSamplerBuilderGetBorderColorui(const NvnSamplerBuilder *s,
                                               uint32_t *out) {
-  o2n_memcpy(out, s->p.border, sizeof s->p.border);
+  if (out)
+    o2n_memcpy(out, s->p.border, sizeof s->p.border);
 }
 
 static float nvnSamplerGetLodBias(const NvnSampler *s) { return s->p.lod_bias; }
@@ -881,48 +957,52 @@ static int nvnSamplerGetReductionFilter(const NvnSampler *s) {
 }
 
 static void nvnSamplerGetLodClamp(const NvnSampler *s, float *v0, float *v1) {
-  *v0 = s->p.lod_min;
-  *v1 = s->p.lod_max;
+  give_float(v0, s->p.lod_min);
+  give_float(v1, s->p.lod_max);
 }
 
 static void nvnSamplerGetCompare(const NvnSampler *s, int *v0, int *v1) {
-  *v0 = s->p.compare_mode;
-  *v1 = s->p.compare_func;
+  give(v0, s->p.compare_mode);
+  give(v1, s->p.compare_func);
 }
 
 static void nvnSamplerGetMinMagFilter(const NvnSampler *s, int *v0, int *v1) {
-  *v0 = s->p.min_filter;
-  *v1 = s->p.mag_filter;
+  give(v0, s->p.min_filter);
+  give(v1, s->p.mag_filter);
 }
 
 static void nvnSamplerGetWrapMode(const NvnSampler *s, int *v0, int *v1,
                                   int *v2) {
-  *v0 = s->p.wrap_s;
-  *v1 = s->p.wrap_t;
-  *v2 = s->p.wrap_r;
+  give(v0, s->p.wrap_s);
+  give(v1, s->p.wrap_t);
+  give(v2, s->p.wrap_r);
 }
 
 static void nvnSamplerGetBorderColor(const NvnSampler *s, float *out) {
-  o2n_memcpy(out, s->p.border, sizeof s->p.border);
+  if (out)
+    o2n_memcpy(out, s->p.border, sizeof s->p.border);
 }
 
 static void nvnSamplerGetBorderColori(const NvnSampler *s, int32_t *out) {
-  o2n_memcpy(out, s->p.border, sizeof s->p.border);
+  if (out)
+    o2n_memcpy(out, s->p.border, sizeof s->p.border);
 }
 
 static void nvnSamplerGetBorderColorui(const NvnSampler *s, uint32_t *out) {
-  o2n_memcpy(out, s->p.border, sizeof s->p.border);
+  if (out)
+    o2n_memcpy(out, s->p.border, sizeof s->p.border);
 }
 
+/* The device is set before the defaults and has to survive them. */
 static void nvnSamplerBuilderSetDefaults(NvnSamplerBuilder *s) {
-  s->p = (NvnSamplerParams){.min_filter = 1,
-                            .mag_filter = 1,
-                            .wrap_s = 1,
-                            .wrap_t = 1,
-                            .wrap_r = 1,
-                            .compare_func = 2,
-                            .lod_max = 1000,
-                            .aniso = 1};
+  void *device = s->dev;
+  o2n_memset(s, 0, sizeof *s);
+  s->dev = device;
+  s->p.min_filter = s->p.mag_filter = 1;
+  s->p.wrap_s = s->p.wrap_t = s->p.wrap_r = 1;
+  s->p.compare_func = 2;
+  s->p.lod_max = 1000;
+  s->p.aniso = 1;
 }
 
 static void *nvnSamplerBuilderGetDevice(const NvnSamplerBuilder *s) {
@@ -935,17 +1015,23 @@ static float nvnSamplerBuilderGetLodSnap(const NvnSamplerBuilder *s) {
 
 static void nvnSamplerBuilderSetLodSnap(NvnSamplerBuilder *s, float value) {
   (void)s;
-  (void)value;
+  if (value != 0)
+    SAY_ONCE(O2N_ERR,
+             "NVN: sampler LOD snap %d/1000 is not kept; trilinear filtering "
+             "stays exact",
+             (int)(value * 1000));
 }
 
 static void nvnSamplerBuilderSetBorderColori(NvnSamplerBuilder *s,
                                              const int32_t *in) {
-  o2n_memcpy(s->p.border, in, sizeof s->p.border);
+  if (in)
+    o2n_memcpy(s->p.border, in, sizeof s->p.border);
 }
 
 static void nvnSamplerBuilderSetBorderColorui(NvnSamplerBuilder *s,
                                               const uint32_t *in) {
-  o2n_memcpy(s->p.border, in, sizeof s->p.border);
+  if (in)
+    o2n_memcpy(s->p.border, in, sizeof s->p.border);
 }
 
 static uint64_t nvnSamplerGetDebugID(const NvnSampler *s) {
@@ -953,8 +1039,7 @@ static uint64_t nvnSamplerGetDebugID(const NvnSampler *s) {
 }
 
 static bool nvnSamplerCompare(const NvnSampler *a, const NvnSampler *b) {
-  return a->magic != NVN_SAMPLER_MAGIC || b->magic != NVN_SAMPLER_MAGIC ||
-         o2n_memcmp(&a->p, &b->p, sizeof a->p) == 0;
+  return o2n_memcmp(&a->p, &b->p, sizeof a->p) == 0;
 }
 
 static bool nvnTextureViewCompare(const NvnView *a, const NvnView *b) {
@@ -992,9 +1077,17 @@ nvnTextureBuilderGetPackagedTextureLayout(const NvnTexBuilder *s) {
   return s->has_layout ? s->layout : NULL;
 }
 
+static void sparse_layout(void *out) {
+  SAY_ONCE(O2N_ERR,
+           "NVN: a sparse texture tile layout was asked for; the Switch 1 "
+           "backend has no sparse textures (no tiled levels returned)");
+  if (out)
+    o2n_memset(out, 0, 32);
+}
+
 static void nvnTextureGetSparseTileLayout(const NvnTex *s, void *out) {
   (void)s;
-  o2n_memset(out, 0, 32);
+  sparse_layout(out);
 }
 
 static size_t nvnTextureGetZCullStorageSize(const NvnTex *s) {
@@ -1005,7 +1098,7 @@ static size_t nvnTextureGetZCullStorageSize(const NvnTex *s) {
 static void nvnTextureBuilderGetSparseTileLayout(const NvnTexBuilder *s,
                                                  void *out) {
   (void)s;
-  o2n_memset(out, 0, 32);
+  sparse_layout(out);
 }
 
 static size_t nvnTextureBuilderGetZCullStorageSize(const NvnTexBuilder *s) {
