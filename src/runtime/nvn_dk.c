@@ -11894,90 +11894,98 @@ static void hl_watch(const NvnQueueHost *q, uint32_t op, const void *pl)
     }
 }
 
-/* Whether t's texture (its view's format, if the view names one) has a
-   depth or stencil format. */
+/* Does t name a depth or stencil texture? The view's format counts, where it
+   has one. */
 static bool target_is_depth(const RecTarget *t)
 {
     const NvnTexHost *h = t->tex ? nvn_tex_host(t->tex) : NULL;
-    const O2nNvnFormat *f =
-        h ? o2n_nvn_format(t->view.set & NVN_VIEW_FORMAT ? t->view.format : h->format) : NULL;
-    return f && (f->flags & O2N_FMT_DEPTH);
+    if (!h) {
+        return false;
+    }
+    const uint32_t format = (t->view.set & NVN_VIEW_FORMAT) ? t->view.format : h->format;
+    const O2nNvnFormat *f = o2n_nvn_format(format);
+    return f && (f->flags & O2N_FMT_DEPTH) != 0;
 }
 
-/* The views of a render target record: the colour targets bound (the list
-   ends at the first target without an image: deko3d dereferences every
-   entry, so later targets are not bound) and the depth target, only if its
-   texture has a depth or stencil format. A record names textures by slot,
-   so one kept as the bound targets (put back after a texture clear) can
-   name a slot that a finalized depth texture left and another texture
-   took. A colour format bound as depth fails the GPU channel (method 0x3fa
-   DepthTargetFormat), and every later command of the list is lost. The
-   put-back leaves out a target whose slot holds another texture
-   (last_rt_gen); this test stays behind it. */
+/* Why target_view had nothing for a texture the record names. */
+static const char *no_image_why(const NvnTexHost *h)
+{
+    if (!h) {
+        return "no such texture";
+    }
+    if (!h->used) {
+        return "the game finalized it long before this command ran";
+    }
+    return h->ok ? "the view asked for could not be made" : "its image was not made";
+}
+
+/* Makes the views of a record's targets; the number of colour targets to
+   bind. deko3d reads every entry it is given, so the list stops at the first
+   colour target without an image and the ones behind it are not bound.
+     The depth target must have a depth or stencil format. Records name
+   textures by slot: targets kept to be bound again (after a texture clear)
+   can name a slot that went from a finalized depth texture to another
+   texture, and a colour format as the depth target fails the GPU channel
+   (method 0x3fa DepthTargetFormat) with everything after it in the list
+   lost. targets_restore leaves such slots out by their generation
+   (last_rt_gen); this test is the second line. */
 static uint32_t rt_views(const RecRenderTargets *r, DkImageView cv[8], const DkImageView *pc[8],
                          DkImageView *dv, bool *has_depth)
 {
+    const uint32_t want = r->ncolor < 8 ? r->ncolor : 8;
     uint32_t n = 0;
-    for (uint32_t i = 0; i < r->ncolor && i < 8; i++) {
-        if (!target_view(&r->color[i], &cv[i])) {
-            if (r->color[i].tex) {
-                const NvnTexHost *h = nvn_tex_host(r->color[i].tex);
-                ONCE("NVN: render target %u (texture %u, NVN format 0x%x, %ux%u, pool %u: %s) "
-                     "has no image; it and later targets are not bound",
-                     i, r->color[i].tex, h ? h->format : 0u, h ? h->width : 0u,
-                     h ? h->height : 0u, h ? h->pool : 0u,
-                     !h         ? "no such texture"
-                     : !h->used ? "the game finalized it long before this command ran"
-                     : !h->ok   ? "its image was not made"
-                                : "the view asked for could not be made");
-            }
-            break;
-        }
-        pc[i] = &cv[i];
-        n = i + 1;
-        const NvnTexHost *th = g_o2n_gfx.diagnostics ? nvn_tex_host(r->color[i].tex) : NULL;
-        if (th) {
-            note_uncached(th->pool, 1ull << 63 | (uint64_t)th->width << 24 | th->height << 8 | th->format,
-                          "colour target %u (%ux%u, NVN format 0x%x)", i, th->width, th->height,
-                          th->format);
+    for (; n < want && target_view(&r->color[n], &cv[n]); n++) {
+        pc[n] = &cv[n];
+        const NvnTexHost *h = g_o2n_gfx.diagnostics ? nvn_tex_host(r->color[n].tex) : NULL;
+        if (h) {
+            const uint64_t key = 1ull << 63 | (uint64_t)h->width << 24 | h->height << 8 | h->format;
+            note_uncached(h->pool, key, "colour target %u (%ux%u, NVN format 0x%x)", n, h->width,
+                          h->height, h->format);
         }
     }
+    if (n < want && r->color[n].tex) {
+        const NvnTexHost *h = nvn_tex_host(r->color[n].tex);
+        ONCE("NVN: render target %u (texture %u, NVN format 0x%x, %ux%u, pool %u: %s) "
+             "has no image; it and later targets are not bound",
+             n, r->color[n].tex, h ? h->format : 0u, h ? h->width : 0u, h ? h->height : 0u,
+             h ? h->pool : 0u, no_image_why(h));
+    }
     *has_depth = target_view(&r->depth, dv);
-    if (*has_depth && !target_is_depth(&r->depth)) {
-        static uint32_t told;
-        if (told < 4) {
-            told++;
-            const NvnTexHost *h = nvn_tex_host(r->depth.tex);
-            O2N_ERR("NVN: the depth target names texture %u (NVN format 0x%x, %ux%u%s), not a "
-                    "depth or stencil format; no depth target is bound (the GPU would stop the "
-                    "channel)",
-                    r->depth.tex, h ? h->format : 0u, h ? h->width : 0u, h ? h->height : 0u,
-                    h && h->fini ? ", finalized" : "");
-        }
-        *has_depth = false;
+    if (!*has_depth || target_is_depth(&r->depth)) {
+        return n;
+    }
+    *has_depth = false;
+    static uint32_t told;
+    if (told < 4) {
+        told++;
+        const NvnTexHost *h = nvn_tex_host(r->depth.tex);
+        O2N_ERR("NVN: the depth target names texture %u (NVN format 0x%x, %ux%u%s), not a "
+                "depth or stencil format; no depth target is bound (the GPU would stop the "
+                "channel)",
+                r->depth.tex, h ? h->format : 0u, h ? h->width : 0u, h ? h->height : 0u,
+                h && h->fini ? ", finalized" : "");
     }
     return n;
 }
 
-/* The GPU memory block and offset of a GPU address in a game pool (a whole
-   pool block or a window). Service thread only. */
-static bool gpu_block(uint64_t gpu, uint64_t size, DkMemBlock *mb, uint32_t *off)
+/* An event's 32-bit word at gpu as a deko3d variable: its block is a whole
+   pool's or one of a pool's windows. Service thread only (the window lists). */
+static bool event_word(uint64_t gpu, DkVariable *v)
 {
-    for (uint32_t i = 0, ptop = nvn_pools_top(); i < ptop; i++) {
-        NvnPoolHost *h = &g_nvn.pools[i];
-        if (!h->used) {
+    const uint32_t top = nvn_pools_top();
+    for (uint32_t i = 0; i < top; i++) {
+        const NvnPoolHost *p = &g_nvn.pools[i];
+        if (!p->used) {
             continue;
         }
-        if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && h->mb && gpu >= h->gpu &&
-            gpu - h->gpu + size <= h->size) {
-            *mb = h->mb;
-            *off = (uint32_t)(gpu - h->gpu);
+        if (__atomic_load_n(&p->state, __ATOMIC_ACQUIRE) == 1 && p->mb && gpu >= p->gpu &&
+            gpu - p->gpu + 4 <= p->size) {
+            dkVariableInitialize(v, p->mb, (uint32_t)(gpu - p->gpu));
             return true;
         }
-        for (const NvnRange *r = h->ranges; r; r = r->next) {
-            if (r->mb && gpu >= r->gpu && gpu - r->gpu + size <= r->hi - r->lo) {
-                *mb = r->mb;
-                *off = (uint32_t)(gpu - r->gpu);
+        for (const NvnRange *w = p->ranges; w; w = w->next) {
+            if (w->mb && gpu >= w->gpu && gpu - w->gpu + 4 <= w->hi - w->lo) {
+                dkVariableInitialize(v, w->mb, (uint32_t)(gpu - w->gpu));
                 return true;
             }
         }
@@ -11985,123 +11993,146 @@ static bool gpu_block(uint64_t gpu, uint64_t size, DkMemBlock *mb, uint32_t *off
     return false;
 }
 
-/* The first slice a view of a 3D texture names, which target_view leaves
-   out of the deko3d view: copies add it to their region's z. */
+static bool is_3d(const NvnTexHost *h)
+{
+    return h && h->target == NVN_TARGET_3D;
+}
+
+/* target_view gives a 3D texture's whole volume; this is the first slice the
+   game's view asked for, which copies add to z and rt_bind binds. */
 static uint32_t view_slice(const RecTarget *t)
 {
-    const NvnTexHost *h = t->tex ? nvn_tex_host(t->tex) : NULL;
-    return h && h->target == NVN_TARGET_3D && (t->view.set & NVN_VIEW_LAYERS) ? t->view.min_layer
-                                                                            : 0;
+    if (!(t->view.set & NVN_VIEW_LAYERS) || !t->tex || !is_3d(nvn_tex_host(t->tex))) {
+        return 0;
+    }
+    return t->view.min_layer;
 }
 
 void o2nCmdBufSetColorTargetLayer(DkCmdBuf obj, uint32_t id, uint32_t first, uint32_t count);
 
-/* Binds render targets. deko3d binds a 3D colour target at its first slice
-   and never writes a target's base layer register; this writes the first
-   slice and the slice count of r's 3D targets (o2n-deko3d-zcull.patch) and
-   puts the base layer back to 0 where an earlier bind of the queue set one.
-   r is NULL for the runtime's own targets. */
+/* Binds targets; r is their record, NULL for the runtime's own. deko3d binds
+   a 3D colour target at slice 0 and leaves the hardware's base layer register
+   alone, so the slices of r's 3D targets are written behind it
+   (o2n-deko3d-zcull.patch). The register keeps its value over a bind: targets
+   that had a slice before and have none now get 0. */
 static void rt_bind(DkCmdBuf cb, NvnReplayState *rs, const RecRenderTargets *r,
                     const DkImageView *const *pc, uint32_t n, const DkImageView *dv)
 {
     dkCmdBufBindRenderTargets(cb, pc, n, dv);
-    uint8_t set = 0;
-    for (uint32_t i = 0; r && i < n; i++) {
-        uint32_t s = view_slice(&r->color[i]);
-        if (s) {
-            uint32_t k = r->color[i].view.nlayers;
-            o2nCmdBufSetColorTargetLayer(cb, i, s, k ? k : 1);
-            set |= (uint8_t)(1u << i);
+    uint32_t sliced = 0;
+    if (r) {
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t first = view_slice(&r->color[i]);
+            if (first) {
+                const uint32_t count = r->color[i].view.nlayers;
+                o2nCmdBufSetColorTargetLayer(cb, i, first, count ? count : 1);
+                sliced |= 1u << i;
+            }
         }
     }
-    for (uint32_t i = 0; i < 8; i++) {
-        if ((rs->rt_layer & ~set) >> i & 1) {
-            o2nCmdBufSetColorTargetLayer(cb, i, 0, 0);
-        }
+    for (uint32_t left = rs->rt_layer & ~sliced; left; left &= left - 1) {
+        o2nCmdBufSetColorTargetLayer(cb, (uint32_t)__builtin_ctz(left), 0, 0);
     }
-    rs->rt_layer = set;
+    rs->rt_layer = (uint8_t)sliced;
 }
 void o2nCmdBufSetRenderCondition(DkCmdBuf obj, DkGpuAddr addr, uint32_t mode);
 
-/* gpu_render_condition (o2n/config.h): whether the game's render
-   conditions reach the GPU. Off, a condition draws always. */
+/* gpu_render_condition (o2n/config.h). Off: the game's render conditions do
+   not reach the GPU and everything is drawn. */
 static uint32_t g_render_cond_mode;
 static bool g_render_cond = true;
-/* Conditions the game set since the last frame pacing summary. */
-static uint64_t g_rc_sets;
+static uint64_t g_rc_sets; /* conditions set since the last frame pacing summary */
 
 void o2n_nvn_set_render_cond(uint32_t mode)
 {
-    g_render_cond_mode = mode;
     g_render_cond = mode != O2N_RENDER_COND_OFF;
+    g_render_cond_mode = mode;
 }
 
-/* deko3d 0.5.0's dkCmdBufCopyImage reads its source from the view's first
-   layer or slice whatever the source rectangle's z (dk_image.cpp: srcZ = z;
-   its copy into a buffer adds srcRect->z). copy_slices: slices of a 3D
-   source pass through the queue's staging block one at a time, image to
-   buffer (which reads the slice asked for) and buffer to image. The
-   rectangles count blocks (sb*, db*: each side's block size in texels,
-   1 x 1 uncompressed; the buffer copies count texels); bpb is the source's
-   bytes per block. flip_z takes the source's slices last first, as
-   dkCmdBufCopyImage does. */
+/* One slice of a rectangle in blocks of bw x bh texels, in texels. */
+static DkImageRect slice_texels(const DkImageRect *r, uint32_t bw, uint32_t bh, uint32_t z)
+{
+    return (DkImageRect){r->x * bw, r->y * bh, z, r->width * bw, r->height * bh, 1};
+}
+
+/* Copies sr.depth slices one by one through the queue's staging block: image
+   to buffer, buffer to image. For 3D textures, where dkCmdBufCopyImage of
+   deko3d 0.5.0 takes the source from the view's first slice whatever
+   srcRect->z says (dk_image.cpp: srcZ = z); its buffer copies do add z.
+     Rectangles count blocks, sbw x sbh and dbw x dbh texels big (1 x 1
+   uncompressed), since the buffer copies want texels; bpb is a source
+   block's bytes. flip_z takes the source's last slice first, as
+   dkCmdBufCopyImage does. False: no staging memory. */
 static bool copy_slices(NvnQueueHost *q, const DkImageView *sv, DkImageRect sr, uint32_t sbw,
                         uint32_t sbh, const DkImageView *dv, DkImageRect dr, uint32_t dbw,
                         uint32_t dbh, uint32_t bpb, bool flip_z)
 {
-    QueueRing *r = &g_rings[q - g_nvn.queues];
-    uint64_t one = (uint64_t)sr.width * sr.height * bpb;
+    QueueBlock *stage = &g_rings[q - g_nvn.queues].stg;
+    const uint64_t bytes = (uint64_t)sr.width * sr.height * bpb;
     bool grown;
-    if (!one || !queue_block(&r->stg, one, "a copy from slices of a 3D texture", &grown)) {
+    if (!bytes || !queue_block(stage, bytes, "a copy from slices of a 3D texture", &grown)) {
         return false;
     }
-    DkCmdBuf cb = q->cb;
-    const DkCopyBuf b = {dkMemBlockGetGpuAddr(r->stg.mem), 0, 0}; /* packed rows */
-    uint32_t n = sr.depth ? sr.depth : 1;
-    for (uint32_t i = 0; i < n; i++) {
-        const DkImageRect s1 = {sr.x * sbw,     sr.y * sbh,      sr.z + (flip_z ? n - 1 - i : i),
-                                sr.width * sbw, sr.height * sbh, 1};
-        const DkImageRect d1 = {dr.x * dbw,     dr.y * dbh,      dr.z + i,
-                                dr.width * dbw, dr.height * dbh, 1};
-        /* The staging block's last reader is done before it is written. */
-        dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-        dkCmdBufCopyImageToBuffer(cb, sv, &s1, &b, 0);
-        dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-        dkCmdBufCopyBufferToImage(cb, &b, dv, &d1, 0);
+    const DkCopyBuf buf = {.addr = dkMemBlockGetGpuAddr(stage->mem)}; /* strides 0: packed */
+    const uint32_t last = sr.depth ? sr.depth - 1 : 0;
+    for (uint32_t i = 0; i <= last; i++) {
+        const DkImageRect from = slice_texels(&sr, sbw, sbh, sr.z + (flip_z ? last - i : i));
+        const DkImageRect to = slice_texels(&dr, dbw, dbh, dr.z + i);
+        /* First nobody may still read the block, then the slice is in it. */
+        dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+        dkCmdBufCopyImageToBuffer(q->cb, sv, &from, &buf, 0);
+        dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+        dkCmdBufCopyBufferToImage(q->cb, &buf, dv, &to, 0);
     }
     return true;
 }
 
-/* The DkImageFormat a copy view of t reads or writes: the view's, else its
-   texture's (0: unknown). */
+/* The DkImageFormat t's copy view v works with, 0 if unknown. */
 static uint32_t view_dk_format(const RecTarget *t, const DkImageView *v)
 {
-    const O2nNvnFormat *f = v->format ? NULL : o2n_nvn_format(copy_format(t));
-    return v->format ? (uint32_t)v->format : f ? f->image : 0;
+    if (v->format) {
+        return (uint32_t)v->format;
+    }
+    const O2nNvnFormat *f = o2n_nvn_format(copy_format(t));
+    return f ? f->image : 0;
+}
+
+/* Bytes of one of its blocks. */
+static uint32_t view_block_bytes(const RecTarget *t, const DkImageView *v)
+{
+    uint32_t bw, bh;
+    return o2n_dk_format_block(view_dk_format(t, v), &bw, &bh);
 }
 
 static bool layered_target(uint32_t target)
 {
-    return target == NVN_TARGET_1D_ARRAY || target == NVN_TARGET_2D_ARRAY ||
-           target == NVN_TARGET_CUBEMAP || target == NVN_TARGET_CUBEMAP_ARRAY ||
-           target == NVN_TARGET_2D_MULTISAMPLE_ARRAY;
+    switch (target) {
+    case NVN_TARGET_1D_ARRAY:
+    case NVN_TARGET_2D_ARRAY:
+    case NVN_TARGET_CUBEMAP:
+    case NVN_TARGET_CUBEMAP_ARRAY:
+    case NVN_TARGET_2D_MULTISAMPLE_ARRAY:
+        return true;
+    default:
+        return false;
+    }
 }
 
-/* dkCmdBufCopyImage with the source rectangle's z applied (see
-   copy_slices): a layered source's view starts at that layer instead
-   (deko3d moves a layered view by whole layers); a copy from a 3D source's
-   later slices, or into a 3D destination, goes through copy_slices (an
-   image-to-image copy does not write a 3D destination's later slices).
-   The rectangles count blocks (sb*, db*: each side's block size). Of the
-   flags only FlipZ counts, as in dkCmdBufCopyImage. */
+/* dkCmdBufCopyImage that heeds the source's z, which deko3d ignores (see
+   copy_slices). A layered source: its view is moved to that layer, whole
+   layers being what deko3d does move by. With a 3D texture on a side (and,
+   for a 3D source alone, a slice past the first): copy_slices, as an image to
+   image copy does not write a 3D destination's later slices either.
+   Rectangles in blocks, as for copy_slices; FlipZ is the one flag
+   dkCmdBufCopyImage has. */
 static void copy_image(NvnQueueHost *q, const RecTarget *src, DkImageView *sv, DkImageRect sr,
                        uint32_t sbw, uint32_t sbh, const RecTarget *dst, const DkImageView *dv,
                        DkImageRect dr, uint32_t dbw, uint32_t dbh, uint32_t flags)
 {
-    const NvnTexHost *dh = nvn_tex_host(dst->tex);
-    const NvnTexHost *h = sr.z || (dh && dh->target == NVN_TARGET_3D) ? nvn_tex_host(src->tex)
-                                                                       : NULL;
-    if (h && (h->target == NVN_TARGET_3D || (dh && dh->target == NVN_TARGET_3D))) {
+    const uint32_t flip_z = flags & DkBlitFlag_FlipZ;
+    const bool into_3d = is_3d(nvn_tex_host(dst->tex));
+    const NvnTexHost *h = sr.z || into_3d ? nvn_tex_host(src->tex) : NULL;
+    if (h && (into_3d || is_3d(h))) {
         static bool logged;
         if (!logged) {
             logged = true;
@@ -12109,72 +12140,82 @@ static void copy_image(NvnQueueHost *q, const RecTarget *src, DkImageView *sv, D
                      "slice %u): one slice at a time through a buffer",
                      sr.width, sr.height, sr.depth, sr.z, dr.z);
         }
-        uint32_t bw, bh, bpb = o2n_dk_format_block(view_dk_format(src, sv), &bw, &bh);
-        if (copy_slices(q, sv, sr, sbw, sbh, dv, dr, dbw, dbh, bpb, flags & DkBlitFlag_FlipZ)) {
-            return;
+        if (!copy_slices(q, sv, sr, sbw, sbh, dv, dr, dbw, dbh, view_block_bytes(src, sv),
+                         flip_z != 0)) {
+            ONCE("NVN: a copy with slices of a 3D texture (from slice %u, format 0x%x) had no "
+                 "staging memory; skipped",
+                 sr.z, h->format);
         }
-        ONCE("NVN: a copy with slices of a 3D texture (from slice %u, format 0x%x) had no "
-             "staging memory; skipped",
-             sr.z, h->format);
         return;
     }
     if (h && layered_target(h->target)) {
-        uint32_t n = sr.depth ? sr.depth : 1, at = (uint32_t)sv->layerOffset + sr.z;
-        if (h->layers && at + n > h->layers) {
-            ONCE("NVN: a copy from layers %u to %u of a texture with %u layers; skipped", at,
-                 at + n - 1, h->layers);
+        const uint32_t count = sr.depth ? sr.depth : 1;
+        const uint32_t first = (uint32_t)sv->layerOffset + sr.z;
+        if (h->layers && first + count > h->layers) {
+            ONCE("NVN: a copy from layers %u to %u of a texture with %u layers; skipped", first,
+                 first + count - 1, h->layers);
             return;
         }
-        sv->layerCount = (uint16_t)n;
-        sv->layerOffset = (uint16_t)at;
+        sv->layerOffset = (uint16_t)first;
+        sv->layerCount = (uint16_t)count;
         sr.z = 0;
     }
-    dkCmdBufCopyImage(q->cb, sv, &sr, dv, &dr, flags & DkBlitFlag_FlipZ);
+    dkCmdBufCopyImage(q->cb, sv, &sr, dv, &dr, flip_z);
 }
 
-/* A 2D image of a queue block (2D engine use) of the view's format, w x h,
-   for blit_image. False when it cannot be had. */
-static bool blit_tmp(QueueBlock *b, uint32_t fmt, uint32_t w, uint32_t h, DkImage *img,
-                     DkImageView *v)
+/* A w x h 2D image in a queue block, for the slices of 3D textures. *align
+   gets the layout's alignment when that is what a block cannot give, else 0.
+   Any earlier use of the block is the caller's to wait for. */
+static bool slice_image(QueueBlock *b, uint32_t format, uint32_t flags, uint32_t w, uint32_t h,
+                        const char *what, DkImage *img, DkImageView *view, bool *grown,
+                        uint32_t *align)
 {
-    DkImageLayoutMaker lm;
-    dkImageLayoutMakerDefaults(&lm, g_nvn.dev);
-    lm.flags = DkImageFlags_Usage2DEngine;
-    if (!fmt) {
+    DkImageLayoutMaker maker;
+    dkImageLayoutMakerDefaults(&maker, g_nvn.dev);
+    maker.format = (DkImageFormat)format;
+    maker.flags = flags;
+    maker.dimensions[0] = w;
+    maker.dimensions[1] = h;
+    DkImageLayout layout;
+    dkImageLayoutInitialize(&layout, &maker);
+    *align = dkImageLayoutGetAlignment(&layout);
+    if (*align > DK_MEMBLOCK_ALIGNMENT) {
         return false;
     }
-    lm.format = (DkImageFormat)fmt;
-    lm.dimensions[0] = w;
-    lm.dimensions[1] = h;
-    DkImageLayout l;
-    dkImageLayoutInitialize(&l, &lm);
-    bool grown;
-    if (dkImageLayoutGetAlignment(&l) > DK_MEMBLOCK_ALIGNMENT ||
-        !queue_block(b, dkImageLayoutGetSize(&l), "a blit with slices of a 3D texture", &grown)) {
+    *align = 0;
+    if (!queue_block(b, dkImageLayoutGetSize(&layout), what, grown)) {
         return false;
     }
-    dkImageInitialize(img, &l, b->mem, 0);
-    dkImageViewDefaults(v, img);
+    dkImageInitialize(img, &layout, b->mem, 0);
+    dkImageViewDefaults(view, img);
     return true;
 }
 
-/* dkCmdBufBlitImage moves a 3D image's slices by its layer size, which is
-   the whole volume (fromImageView: m_layerStride = m_layerSize), so a blit
-   from or into a slice past the first, or of more than one slice, reads or
-   writes past the texture; and 3D images have no 2D engine use (nvn.c). A
-   blit with a 3D texture goes one slice at a time: a 3D source's slice is
-   first copied into a 2D image of the queue's (copy_slices), and the blit
-   into a 3D destination lands in another, which the copy engine copies
-   into the slice (dkCmdBufCopyImage places a 3D destination's slice
-   itself). Other blits are deko3d's. */
+/* slice_image for blits, of the format t's view has. */
+static bool blit_slice_image(QueueBlock *b, const RecTarget *t, const DkImageView *v,
+                             const DkImageRect *r, DkImage *img, DkImageView *view)
+{
+    const uint32_t format = view_dk_format(t, v);
+    bool grown;
+    uint32_t align;
+    return format && slice_image(b, format, DkImageFlags_Usage2DEngine, r->width, r->height,
+                                 "a blit with slices of a 3D texture", img, view, &grown, &align);
+}
+
+/* dkCmdBufBlitImage, or for 3D textures a blit for every slice through 2D
+   images of the queue's. deko3d steps from slice to slice of a 3D image by
+   its layer size, the size of the whole volume (fromImageView: m_layerStride
+   = m_layerSize), and so leaves the texture at the second slice or with a
+   first one past 0; and nvn.c gives 3D images no 2D engine use at all. A 3D
+   source's slice is copied into the one image before the blit, a 3D
+   destination's comes out of the other after it (copy_slices). */
 static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView *sv,
                        DkImageRect sr, const RecTarget *dst, const DkImageView *dv, DkImageRect dr,
                        uint32_t flags)
 {
-    const NvnTexHost *sh = nvn_tex_host(src->tex), *dh = nvn_tex_host(dst->tex);
-    bool s3 = sh && sh->target == NVN_TARGET_3D, d3 = dh && dh->target == NVN_TARGET_3D;
+    const bool from_3d = is_3d(nvn_tex_host(src->tex)), into_3d = is_3d(nvn_tex_host(dst->tex));
     DkCmdBuf cb = q->cb;
-    if (!s3 && !d3) {
+    if (!from_3d && !into_3d) {
         dkCmdBufBlitImage(cb, sv, &sr, dv, &dr, flags, 0);
         return;
     }
@@ -12185,42 +12226,35 @@ static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView 
                  "at slice %u): one slice at a time through 2D images",
                  sr.width, sr.height, sr.depth, sr.z, dr.width, dr.height, dr.depth, dr.z);
     }
-    QueueRing *r = &g_rings[q - g_nvn.queues];
-    DkImage si, di;
-    DkImageView stv, dtv;
-    uint32_t sfmt = view_dk_format(src, sv), bw, bh;
-    if ((s3 && !blit_tmp(&r->bsrc, sfmt, sr.width, sr.height, &si, &stv)) ||
-        (d3 && !blit_tmp(&r->bdst, view_dk_format(dst, dv), dr.width, dr.height, &di, &dtv))) {
+    QueueRing *ring = &g_rings[q - g_nvn.queues];
+    DkImage simg, dimg;
+    DkImageView sflat, dflat;
+    if ((from_3d && !blit_slice_image(&ring->bsrc, src, sv, &sr, &simg, &sflat)) ||
+        (into_3d && !blit_slice_image(&ring->bdst, dst, dv, &dr, &dimg, &dflat))) {
         ONCE("NVN: a blit with slices of a 3D texture had no memory for its 2D images; skipped");
         return;
     }
-    uint32_t n = dr.depth ? dr.depth : 1, bpb = o2n_dk_format_block(sfmt, &bw, &bh);
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t z = sr.z + ((flags & DkBlitFlag_FlipZ) ? n - 1 - i : i);
-        DkImageRect s1 = {sr.x, sr.y, z, sr.width, sr.height, 1};
-        DkImageRect d1 = {dr.x, dr.y, dr.z + i, dr.width, dr.height, 1};
-        const DkImageView *from = sv, *to = dv;
+    const uint32_t last = dr.depth ? dr.depth - 1 : 0;
+    const uint32_t sbytes = view_block_bytes(src, sv), dbytes = view_block_bytes(dst, dv);
+    const DkImageRect sall = {0, 0, 0, sr.width, sr.height, 1};
+    const DkImageRect dall = {0, 0, 0, dr.width, dr.height, 1};
+    for (uint32_t i = 0; i <= last; i++) {
+        const DkImageRect s1 =
+            slice_texels(&sr, 1, 1, sr.z + ((flags & DkBlitFlag_FlipZ) ? last - i : i));
+        const DkImageRect d1 = slice_texels(&dr, 1, 1, dr.z + i);
         dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-        if (s3) {
-            DkImageRect t = {0, 0, 0, sr.width, sr.height, 1};
-            if (!copy_slices(q, sv, s1, 1, 1, &stv, t, 1, 1, bpb, false)) {
+        if (from_3d) {
+            if (!copy_slices(q, sv, s1, 1, 1, &sflat, sall, 1, 1, sbytes, false)) {
                 return;
             }
             dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-            from = &stv;
-            s1 = t;
         }
-        if (d3) {
-            to = &dtv;
-            d1 = (DkImageRect){0, 0, 0, dr.width, dr.height, 1};
-        }
-        dkCmdBufBlitImage(cb, from, &s1, to, &d1, flags & ~(uint32_t)DkBlitFlag_FlipZ, 0);
-        if (d3) {
-            const DkImageRect s2 = {0, 0, 0, dr.width, dr.height, 1};
-            const DkImageRect d2 = {dr.x, dr.y, dr.z + i, dr.width, dr.height, 1};
-            uint32_t dbw, dbh, dbpb = o2n_dk_format_block(view_dk_format(dst, dv), &dbw, &dbh);
+        dkCmdBufBlitImage(cb, from_3d ? &sflat : sv, from_3d ? &sall : &s1,
+                          into_3d ? &dflat : dv, into_3d ? &dall : &d1,
+                          flags & ~(uint32_t)DkBlitFlag_FlipZ, 0);
+        if (into_3d) {
             dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-            if (!copy_slices(q, &dtv, s2, 1, 1, dv, d2, 1, 1, dbpb, false)) {
+            if (!copy_slices(q, &dflat, dall, 1, 1, dv, d1, 1, 1, dbytes, false)) {
                 return;
             }
         }
@@ -12228,132 +12262,202 @@ static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView 
     dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image);
 }
 
-/* The first few texture clears are logged as they reach the replay. */
+/* The first few texture clears are logged as the replay gets to them. */
 static uint32_t g_ct_told;
 #define CT_TOLD 8
 
-/* A colour clear of slices first..first + n - 1 of a 3D texture (v: the
-   whole volume at its level) in the rectangle x, y, w, h. The rectangle of
-   the queue's own 2D image of the clear's format is cleared by the 3D
-   engine, then copied into each slice through the queue's staging buffer
-   (copy_slices), as texel uploads write slices. With channels masked out,
-   each slice is first copied into the image, so the channels the clear
-   leaves keep their values. False when the image cannot be had (nothing
-   is cleared). */
-static bool clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, uint32_t mask,
-                         const uint32_t rgba[4], uint32_t x, uint32_t y, uint32_t w, uint32_t h,
-                         uint32_t first, uint32_t n)
+/* The whole of view v's level cleared to rgba inside sc, with v alone bound.
+   The game's targets and scissor 0 are the caller's to put back. */
+static void clear_view(NvnQueueHost *q, const DkImageView *v, const DkScissor *sc, uint32_t mask,
+                       const uint32_t rgba[4])
+{
+    rt_bind(q->cb, &q->rs, NULL, &v, 1, NULL);
+    dkCmdBufSetScissors(q->cb, 0, sc, 1);
+    dkCmdBufClearColor(q->cb, 0, mask & 0xF, rgba);
+}
+
+/* Clears box (z the first slice, depth how many) of a 3D texture's level v.
+   deko3d has no render target of one slice here, and an image to image copy
+   does not write the later slices of a 3D texture: a 2D image of the queue's
+   is cleared instead and goes into every slice by copy_slices, as texel
+   uploads do. With only some channels to clear, each slice comes into the
+   image first, for the channels that stay. */
+static void clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, uint32_t mask,
+                         const uint32_t rgba[4], const DkImageRect *box)
 {
     QueueRing *r = &g_rings[q - g_nvn.queues];
-    DkImageLayoutMaker lm;
-    dkImageLayoutMakerDefaults(&lm, g_nvn.dev);
-    lm.flags = DkImageFlags_UsageRender;
-    lm.format = (DkImageFormat)fmt;
-    lm.dimensions[0] = w;
-    lm.dimensions[1] = h;
-    DkImageLayout l;
-    dkImageLayoutInitialize(&l, &lm);
-    if (dkImageLayoutGetAlignment(&l) > DK_MEMBLOCK_ALIGNMENT) {
-        ONCE("NVN: ClearTexture of 3D slices: an image of format %u wants %u-byte alignment; "
-             "skipped",
-             fmt, dkImageLayoutGetAlignment(&l));
-        return false;
-    }
-    bool grown;
-    if (!queue_block(&r->clr, dkImageLayoutGetSize(&l), "ClearTexture of 3D slices", &grown)) {
-        return false;
+    const uint32_t w = box->width, h = box->height, n = box->depth;
+    DkImage img;
+    DkImageView flat;
+    bool grown = false;
+    uint32_t align;
+    if (!slice_image(&r->clr, fmt, DkImageFlags_UsageRender, w, h, "ClearTexture of 3D slices",
+                     &img, &flat, &grown, &align)) {
+        if (align) {
+            ONCE("NVN: ClearTexture of 3D slices: an image of format %u wants %u-byte alignment; "
+                 "skipped",
+                 fmt, align);
+        }
+        return;
     }
     if (grown) {
         r->clr_ok = false;
     }
-    /* How often titles clear slices (at a scene's load or every frame): at
-       each power of two from 64, with the presents so far. */
+    /* Does the game clear slices when it loads a scene, or every frame? A line
+       at 64 slices and whenever the count reaches the next power of two. */
     static uint32_t cleared;
-    uint32_t c = __atomic_add_fetch(&cleared, n, __ATOMIC_RELAXED), before = c - n;
-    if (c >= 64 && (!before || __builtin_clz(c) != __builtin_clz(before))) {
-        O2N_INFO("NVN: %u slices of 3D textures cleared so far (%lu presents)", c,
+    const uint32_t now = __atomic_add_fetch(&cleared, n, __ATOMIC_RELAXED), before = now - n;
+    if (now >= 64 && (now ^ before) > (now & before)) {
+        O2N_INFO("NVN: %u slices of 3D textures cleared so far (%lu presents)", now,
                  (unsigned long)g_presents_seen);
     }
-    uint32_t bw = 1, bh = 1, bpb = o2n_dk_format_block(fmt, &bw, &bh);
-    DkImage img;
-    dkImageInitialize(&img, &l, r->clr.mem, 0);
-    DkImageView tv;
-    dkImageViewDefaults(&tv, &img);
-    const DkImageView *pv = &tv;
-    DkCmdBuf cb = q->cb;
-    const DkImageRect tr = {0, 0, 0, w, h, 1};
-    const DkScissor sc = {0, 0, w, h};
-    bool part = (mask & 0xF) != 0xF;
-    bool same = !part && r->clr_ok && r->clr_fmt == fmt && r->clr_w == w && r->clr_h == h &&
-                memcmp(r->clr_rgba, rgba, sizeof(r->clr_rgba)) == 0;
+    const bool part = (mask & 0xF) != 0xF;
+    /* The image still has this very clear in it (volumes are often cleared
+       slice by slice). */
+    const bool same = !part && r->clr_ok && r->clr_fmt == fmt && r->clr_w == w &&
+                      r->clr_h == h && memcmp(r->clr_rgba, rgba, sizeof(r->clr_rgba)) == 0;
     if (g_ct_told < CT_TOLD) {
         O2N_INFO("NVN:   texture clear %u: slices %u+%u, %ux%u at %u,%u, %s, 2D image at gpu "
                  "0x%lx%s",
-                 g_ct_told, first, n, w, h, x, y,
+                 g_ct_told, box->z, n, w, h, box->x, box->y,
                  part ? "channels masked (each slice read first)" : "all channels",
                  (unsigned long)dkMemBlockGetGpuAddr(r->clr.mem),
                  same ? ", same colour as the last (not cleared again)" : "");
     }
-    for (uint32_t i = 0; i < (part ? n : 1); i++) {
-        if (!same) {
-            /* The image's copies before are done before it is written again. */
-            dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+    uint32_t bw, bh;
+    const uint32_t bytes = o2n_dk_format_block(fmt, &bw, &bh);
+    const DkImageRect all = {0, 0, 0, w, h, 1};
+    const DkScissor sc = {0, 0, w, h};
+    bool ok = true;
+    for (uint32_t i = 0; ok && i < n; i++) {
+        const DkImageRect slice = slice_texels(box, 1, 1, box->z + i);
+        if (part || (i == 0 && !same)) {
+            /* Earlier copies out of the image end before it changes. */
+            dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
             if (part) {
-                /* The slice's own channels first (copy_slices: deko3d's
-                   image copy would read slice 0). */
-                const DkImageRect sr = {x, y, first + i, w, h, 1};
-                if (!copy_slices(q, v, sr, 1, 1, &tv, tr, 1, 1, bpb, false)) {
-                    O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
-                    r->clr_ok = false;
-                    return false;
+                ok = copy_slices(q, v, slice, 1, 1, &flat, all, 1, 1, bytes, false);
+                if (!ok) {
+                    break;
                 }
-                dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+                dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
             }
-            rt_bind(cb, &q->rs, NULL, &pv, 1, NULL);
-            dkCmdBufSetScissors(cb, 0, &sc, 1);
-            dkCmdBufClearColor(cb, 0, mask & 0xF, rgba);
-            /* Rendered before the copy engine reads it. */
-            dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+            clear_view(q, &flat, &sc, mask, rgba);
+            /* The copy engine reads what was rendered. */
+            dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
         }
-        /* Into the slices through the staging buffer, as texel uploads
-           write them: an image-to-image copy does not write a 3D
-           destination's later slices. */
-        const DkImageRect dr = {x, y, first + (part ? i : 0), w, h, part ? 1 : n};
-        if (part || n == 1) {
-            if (!copy_slices(q, &tv, tr, 1, 1, v, dr, 1, 1, bpb, false)) {
-                O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
-                r->clr_ok = false;
-                return false;
-            }
-        } else {
-            for (uint32_t k = 0; k < n; k++) {
-                const DkImageRect d1 = {x, y, first + k, w, h, 1};
-                if (!copy_slices(q, &tv, tr, 1, 1, v, d1, 1, 1, bpb, false)) {
-                    O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
-                    r->clr_ok = false;
-                    return false;
-                }
-            }
-        }
+        ok = copy_slices(q, &flat, all, 1, 1, v, slice, 1, 1, bytes, false);
     }
-    r->clr_ok = !part;
+    r->clr_ok = ok && !part;
+    if (!ok) {
+        O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
+        return;
+    }
     r->clr_fmt = fmt;
     r->clr_w = w;
     r->clr_h = h;
     memcpy(r->clr_rgba, rgba, sizeof(r->clr_rgba));
-    /* Later sampling must not hit texture cache lines from before. */
-    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image);
+    /* Samplers must not see texture cache lines from before. */
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image);
+}
+
+/* The part of a clear's region that lies in the level its view names of the
+   3D texture th, slices as z and depth; false (logged) if there is none or
+   the format is block-compressed. */
+static bool clear_box(const RecClearTex *r, const NvnTexHost *th, uint32_t image_format,
+                      DkImageRect *box)
+{
+    uint32_t bw = 1, bh = 1;
+    o2n_dk_format_block(image_format, &bw, &bh);
+    if (bw > 1 || bh > 1) {
+        ONCE("NVN: ClearTexture of a 3D texture of the block-compressed format 0x%x; skipped",
+             th->format);
+        return false;
+    }
+    /* Levels count from the game's first; the host image may lack th->cut. */
+    uint32_t level = (r->dst.view.set & NVN_VIEW_LEVELS) ? r->dst.view.base_level : 0;
+    level = level > th->cut ? level - th->cut : 0;
+    level = level < 31 ? level : 31;
+    uint32_t w = (uint32_t)th->width >> level, h = (uint32_t)th->height >> level;
+    uint32_t depth = th->layers >> level;
+    w = w ? w : 1;
+    h = h ? h : 1;
+    depth = depth ? depth : 1;
+    const uint32_t base = (r->dst.view.set & NVN_VIEW_LAYERS) ? r->dst.view.min_layer : 0;
+    const uint32_t x = (uint32_t)r->r.x, y = (uint32_t)r->r.y;
+    const uint32_t first = (uint16_t)(base + (uint32_t)r->r.z);
+    if (first >= depth || x >= w || y >= h) {
+        ONCE("NVN: ClearTexture of slice %u at %d,%d of a 3D texture of %ux%ux%u at that "
+             "level; skipped",
+             first, r->r.x, r->r.y, w, h, depth);
+        return false;
+    }
+    uint32_t n = (uint16_t)(r->r.depth > 0 ? r->r.depth : 1);
+    n = n ? n : 1;
+    const uint32_t rw = (uint32_t)r->r.width, rh = (uint32_t)r->r.height;
+    *box = (DkImageRect){x, y, first, rw < w - x ? rw : w - x, rh < h - y ? rh : h - y,
+                         n < depth - first ? n : depth - first};
+    static bool told;
+    if (!told) {
+        told = true;
+        O2N_INFO("NVN: first clear of slices of a 3D texture: texture %u (%ux%ux%u, format "
+                 "0x%x), slices %u to %u, cleared in a 2D image and copied into each slice",
+                 r->dst.tex, th->width, th->height, th->layers, th->format, first,
+                 first + box->depth - 1);
+    }
     return true;
 }
 
-/* nvnCommandBufferClearTexture: the texture is bound alone as colour target
-   0 (the region's layers), scissor 0 is the region, it is cleared, and the
-   game's targets and scissor 0 are put back. */
-static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
+/* A target of the game's that is bound again: false if its slot has another
+   texture since it was bound. The game finalized the one it meant, and has to
+   bind others before it can draw again. */
+static bool target_still(const RecTarget *t, uint32_t gen, const char *kind)
+{
+    const NvnTexHost *h = nvn_tex_host(t->tex);
+    if (h && h->gen == gen) {
+        return true;
+    }
+    static bool told;
+    if (!told) {
+        told = true;
+        O2N_INFO("NVN: a texture clear puts back the game's render targets, but the "
+                 "%s target's slot %u holds another texture now (the game finalized "
+                 "the one it bound): it is left out",
+                 kind, t->tex);
+    }
+    return false;
+}
+
+/* The game's targets and scissor 0 again, after a clear of the runtime's. */
+static void targets_restore(NvnQueueHost *q)
 {
     NvnReplayState *rs = &q->rs;
-    DkCmdBuf cb = q->cb;
-    NvnTexHost *th = nvn_tex_host(r->dst.tex);
+    if (rs->have_rt) {
+        RecRenderTargets r = rs->last_rt;
+        if (r.depth.tex && !target_still(&r.depth, rs->last_rt_gen[0], "depth")) {
+            r.depth.tex = 0;
+        }
+        for (uint32_t i = 0; i < 8 && i < r.ncolor; i++) {
+            if (r.color[i].tex && !target_still(&r.color[i], rs->last_rt_gen[i + 1], "colour")) {
+                r.color[i].tex = 0;
+            }
+        }
+        DkImageView color[8], depth;
+        const DkImageView *bound[8];
+        bool has_depth;
+        const uint32_t n = rt_views(&r, color, bound, &depth, &has_depth);
+        rt_bind(q->cb, rs, &r, bound, n, has_depth ? &depth : NULL);
+    }
+    /* Before the game's first: deko3d's, 0 to 0xFFFF (its queue setup makes
+       clears follow the scissor as well). */
+    static const DkScissor whole = {0, 0, 0xFFFF, 0xFFFF};
+    dkCmdBufSetScissors(q->cb, 0, rs->have_sc0 ? &rs->sc0 : &whole, 1);
+}
+
+/* nvnCommandBufferClearTexture: the region's layers of the texture are bound
+   as the only target and cleared inside a scissor; 3D textures by slice. */
+static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
+{
+    const NvnTexHost *th = nvn_tex_host(r->dst.tex);
     if (g_ct_told < CT_TOLD) {
         g_ct_told++;
         O2N_INFO("NVN: texture clear %u on queue %u: texture %u (target %u), region %d,%d,%d "
@@ -12366,8 +12470,8 @@ static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
         ONCE("NVN: ClearTexture on a texture with no image (or a texture buffer); skipped");
         return;
     }
-    const O2nNvnFormat *f = o2n_nvn_format(r->dst.view.set & NVN_VIEW_FORMAT ? r->dst.view.format
-                                                                            : th->format);
+    const O2nNvnFormat *f = o2n_nvn_format(
+        (r->dst.view.set & NVN_VIEW_FORMAT) ? r->dst.view.format : th->format);
     if (!f || (f->flags & O2N_FMT_DEPTH)) {
         ONCE("NVN: ClearTexture on a depth/stencil format 0x%x: not a colour clear; skipped",
              th->format);
@@ -12379,141 +12483,66 @@ static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
         }
         return;
     }
+    const bool volume = is_3d(th);
     RecTarget t = r->dst;
-    if (th->target == NVN_TARGET_1D_ARRAY || th->target == NVN_TARGET_2D_ARRAY ||
-        th->target == NVN_TARGET_CUBEMAP || th->target == NVN_TARGET_CUBEMAP_ARRAY ||
-        th->target == NVN_TARGET_2D_MULTISAMPLE_ARRAY || th->target == NVN_TARGET_3D) {
-        uint32_t base = (t.view.set & NVN_VIEW_LAYERS) ? t.view.min_layer : 0;
-        t.view.set |= NVN_VIEW_LAYERS;
+    if (volume || layered_target(th->target)) {
+        const uint32_t base = (t.view.set & NVN_VIEW_LAYERS) ? t.view.min_layer : 0;
         t.view.min_layer = (uint16_t)(base + (uint32_t)r->r.z);
         t.view.nlayers = (uint16_t)(r->r.depth > 0 ? r->r.depth : 1);
+        t.view.set |= NVN_VIEW_LAYERS;
     }
     DkImageView v;
     if (!target_view(&t, &v)) {
         ONCE("NVN: ClearTexture: no view of the texture; skipped");
         return;
     }
-    /* A 3D texture: the view is the whole volume at its level (no slice
-       select in deko3d), and only the slices asked for are cleared
-       (clear_slices), those past the level's depth and the region past its
-       width and height left out. */
-    bool vol = th->target == NVN_TARGET_3D;
-    uint32_t first = 0, nsl = 0, cw = 0, ch = 0;
-    if (vol) {
-        uint32_t bw = 1, bh = 1;
-        o2n_dk_format_block(f->image, &bw, &bh);
-        if (bw > 1 || bh > 1) {
-            ONCE("NVN: ClearTexture of a 3D texture of the block-compressed format 0x%x; skipped",
-                 th->format);
-            return;
-        }
-        uint32_t lv = (t.view.set & NVN_VIEW_LEVELS) ? t.view.base_level : 0;
-        lv = th->cut ? (lv > th->cut ? lv - th->cut : 0) : lv;
-        uint32_t sh = lv < 31 ? lv : 31;
-        uint32_t depth = th->layers >> sh, lw = (uint32_t)th->width >> sh,
-                 lh = (uint32_t)th->height >> sh;
-        depth = depth ? depth : 1;
-        lw = lw ? lw : 1;
-        lh = lh ? lh : 1;
-        first = t.view.min_layer;
-        nsl = t.view.nlayers ? t.view.nlayers : 1;
-        if (first >= depth || (uint32_t)r->r.x >= lw || (uint32_t)r->r.y >= lh) {
-            ONCE("NVN: ClearTexture of slice %u at %d,%d of a 3D texture of %ux%ux%u at that "
-                 "level; skipped",
-                 first, r->r.x, r->r.y, lw, lh, depth);
-            return;
-        }
-        nsl = first + nsl > depth ? depth - first : nsl;
-        cw = (uint32_t)r->r.width < lw - (uint32_t)r->r.x ? (uint32_t)r->r.width
-                                                          : lw - (uint32_t)r->r.x;
-        ch = (uint32_t)r->r.height < lh - (uint32_t)r->r.y ? (uint32_t)r->r.height
-                                                           : lh - (uint32_t)r->r.y;
-        static bool told;
-        if (!told) {
-            told = true;
-            O2N_INFO("NVN: first clear of slices of a 3D texture: texture %u (%ux%ux%u, format "
-                     "0x%x), slices %u to %u, cleared in a 2D image and copied into each slice",
-                     t.tex, th->width, th->height, th->layers, th->format, first,
-                     first + nsl - 1);
-        }
+    DkImageRect box;
+    if (volume && !clear_box(r, th, f->image, &box)) {
+        return;
     }
     fp_note(q, false);
     color_seen_note(q, t.tex, &t.view);
     wlog_tex(q, W_CLEAR, t.tex, &t.view, &r->r);
-    if (vol) {
-        clear_slices(q, &v, f->image, r->mask, r->rgba, (uint32_t)r->r.x, (uint32_t)r->r.y, cw,
-                     ch, first, nsl);
+    if (volume) {
+        clear_slices(q, &v, f->image, r->mask, r->rgba, &box);
     } else {
-        const DkImageView *pv = &v;
-        rt_bind(cb, rs, NULL, &pv, 1, NULL);
-        DkScissor sc = {(uint32_t)r->r.x, (uint32_t)r->r.y, (uint32_t)r->r.width,
-                        (uint32_t)r->r.height};
-        dkCmdBufSetScissors(cb, 0, &sc, 1);
-        dkCmdBufClearColor(cb, 0, r->mask & 0xF, r->rgba);
+        const DkScissor sc = {(uint32_t)r->r.x, (uint32_t)r->r.y, (uint32_t)r->r.width,
+                              (uint32_t)r->r.height};
+        clear_view(q, &v, &sc, r->mask, r->rgba);
     }
-    /* Put back what the game bound, less a target whose slot was given to
-       another texture since (the game finalized the one it bound: its
-       draws need targets bound again before they could use it). */
-    if (rs->have_rt) {
-        RecRenderTargets back = rs->last_rt;
-        for (uint32_t i = 0; i < 9; i++) {
-            RecTarget *bt =
-                i ? (i <= back.ncolor && i <= 8 ? &back.color[i - 1] : NULL) : &back.depth;
-            const NvnTexHost *bh = bt && bt->tex ? nvn_tex_host(bt->tex) : NULL;
-            if (bt && bt->tex && (!bh || bh->gen != rs->last_rt_gen[i])) {
-                static bool told;
-                if (!told) {
-                    told = true;
-                    O2N_INFO("NVN: a texture clear puts back the game's render targets, but the "
-                             "%s target's slot %u holds another texture now (the game finalized "
-                             "the one it bound): it is left out",
-                             i ? "colour" : "depth", bt->tex);
-                }
-                bt->tex = 0;
-            }
-        }
-        DkImageView cv[8], dv;
-        const DkImageView *pc[8];
-        bool has_depth;
-        uint32_t n = rt_views(&back, cv, pc, &dv, &has_depth);
-        rt_bind(cb, rs, &back, pc, n, has_depth ? &dv : NULL);
-    }
-    /* No scissor set yet: deko3d's initial one, 0 to 0xFFFF (its queue
-       setup also makes clears follow the scissor). */
-    DkScissor s0 = rs->have_sc0 ? rs->sc0 : (DkScissor){0, 0, 0xFFFF, 0xFFFF};
-    dkCmdBufSetScissors(cb, 0, &s0, 1);
+    targets_restore(q);
 }
 
-/* nvnCommandBufferClearBuffer: 4 KiB of the value written inline, then
-   doubled by copies inside the buffer (each after the one before it). */
+/* nvnCommandBufferClearBuffer. The value goes inline into the list for the
+   first 4 KiB; the rest is copies of what is there already, twice as much
+   each time, each after a barrier for the one before. */
 static void clear_buffer(NvnQueueHost *q, const RecClearBuf *r)
 {
-    DkCmdBuf cb = q->cb;
-    if (!r->dst || !r->size || (r->dst & 3) || (r->size & 3) || r->size > 0xFFFFFFFFull) {
+    const uint64_t dst = r->dst, size = r->size;
+    if (!dst || !size || ((dst | size) & 3) || size > UINT32_MAX) {
         ONCE("NVN: ClearBuffer of 0x%lx bytes at 0x%lx (not 4-byte aligned, or too large); "
              "skipped",
-             (unsigned long)r->size, (unsigned long)r->dst);
+             (unsigned long)size, (unsigned long)dst);
         return;
     }
+    fp_note(q, true);
+    wlog_buf(q, W_BUF, dst, size);
     static uint32_t fill[1024];
-    for (uint32_t i = 0; i < 1024; i++) {
+    uint64_t done = size < sizeof(fill) ? size : sizeof(fill);
+    for (uint32_t i = 0; i < done / 4; i++) {
         fill[i] = r->value;
     }
-    fp_note(q, true);
-    wlog_buf(q, W_BUF, r->dst, r->size);
-    uint64_t done = r->size < sizeof(fill) ? r->size : sizeof(fill);
-    dkCmdBufPushData(cb, r->dst, fill, (uint32_t)done);
-    while (done < r->size) {
-        uint64_t n = r->size - done < done ? r->size - done : done;
-        dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-        dkCmdBufCopyBuffer(cb, r->dst, r->dst + done, (uint32_t)n);
-        done += n;
+    dkCmdBufPushData(q->cb, dst, fill, (uint32_t)done);
+    for (uint64_t n; done < size; done += n) {
+        n = done < size - done ? done : size - done;
+        dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+        dkCmdBufCopyBuffer(q->cb, dst, dst + done, (uint32_t)n);
     }
 }
 
-/* nvnCommandBufferMultiDraw*IndirectCount: deko3d draws a known number of
-   indirect draws only, so the count is read on the CPU: the commands so far
-   are submitted and waited for. A stall; logged once. */
+/* nvnCommandBufferMultiDraw*IndirectCount. The number of draws is in GPU
+   memory and deko3d wants it from the CPU, so everything recorded so far is
+   sent and waited for, and the count read. */
 static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
 {
     ONCE("NVN: MultiDraw*IndirectCount: the draw count is read on the CPU (the queue waits for "
@@ -12521,207 +12550,205 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
     ring_submit(q);
     dkQueueWaitIdle(q->q);
     ring_begin(q);
-    DkCmdBuf cb = q->cb;
-    const uint8_t *p = cap_cpu(r->count, 4); /* a whole block or a partial one */
-    if (!p) {
+    const void *at = cap_cpu(r->count, sizeof(uint32_t));
+    if (!at) {
         ONCE("NVN: MultiDraw*IndirectCount: the count buffer has no CPU address; no draws");
         return;
     }
-    armDCacheFlush((void *)(uintptr_t)p, 4); /* if the pool is CPU-cached */
-    uint32_t n;
-    memcpy(&n, p, 4);
-    if (n > r->max) {
-        n = r->max;
-    }
-    bool idx = r->type != ~0u;
-    uint32_t stride = r->stride ? r->stride : (idx ? 20u : 16u);
-    for (uint32_t i = 0; i < n; i++) {
-        if (!draw_ready(q, r->prim)) {
-            break;
-        }
-        uint64_t a = r->indirect + (uint64_t)i * stride;
-        mk_indirect(q, a);
-        if (idx) {
-            dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
-        }
-        if (idx) {
-            dkCmdBufDrawIndexedIndirect(cb, (DkPrimitive)r->prim, a);
+    uint32_t count;
+    armDCacheFlush((void *)(uintptr_t)at, sizeof(count)); /* the pool may be CPU-cached */
+    memcpy(&count, at, sizeof(count));
+    const bool indexed = r->type != UINT32_MAX;
+    const uint32_t step = r->stride ? r->stride : indexed ? 20u : 16u;
+    uint64_t args = r->indirect;
+    for (uint32_t i = 0; i < count && i < r->max && draw_ready(q, r->prim); i++, args += step) {
+        mk_indirect(q, args);
+        if (indexed) {
+            dkCmdBufBindIdxBuffer(q->cb, (DkIdxFormat)r->type, r->ib);
+            dkCmdBufDrawIndexedIndirect(q->cb, (DkPrimitive)r->prim, args);
         } else {
-            dkCmdBufDrawIndirect(cb, (DkPrimitive)r->prim, a);
+            dkCmdBufDrawIndirect(q->cb, (DkPrimitive)r->prim, args);
         }
     }
 }
 
-/* Each queue's last event wait [0] and signal [1] (event_op), for the
-   watchdog's report: a queue stuck at a wait its word never satisfies. */
+/* The last event each queue waited for [0] and signalled [1]: the watchdog's
+   report names the word a stuck queue may be waiting on. */
 typedef struct {
     uint64_t gpu, rec;
     uint32_t value, mode;
 } EvSeen;
 static EvSeen g_ev_seen[NVN_MAX_QUEUES][2];
 
-/* NVN event signals and waits: GPU semaphores on the event's word. */
+/* NVN events are GPU semaphores on the event's word. */
 static void event_op(NvnQueueHost *q, const RecEvent *r)
 {
-    DkMemBlock mb;
-    uint32_t off;
-    if (!gpu_block(r->gpu, 4, &mb, &off)) {
+    DkVariable word;
+    if (!event_word(r->gpu, &word)) {
         ONCE("NVN: an event's memory at 0x%lx is in no GPU block; its signals and waits are "
              "skipped",
              (unsigned long)r->gpu);
         return;
     }
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
+    const uint32_t qi = (uint32_t)(q - g_nvn.queues);
     if (qi < NVN_MAX_QUEUES) {
-        g_ev_seen[qi][!r->wait] = (EvSeen){r->gpu, q->records, r->value, r->mode};
+        g_ev_seen[qi][r->wait ? 0 : 1] = (EvSeen){r->gpu, q->records, r->value, r->mode};
     }
-    DkVariable v;
-    dkVariableInitialize(&v, mb, off);
     if (r->wait) {
+        /* NVNeventWaitMode: 0 equal, 1 greater or equal with wrap. */
+        const DkVarCompareOp op = r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal;
         q->ev_wait |= 1;
-        /* NVNeventWaitMode: 0 equal, 1 greater or equal (with wrap). */
-        dkCmdBufWaitVariable(q->cb, &v, r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal,
-                             r->value);
-    } else {
-        /* NVNeventSignalMode: 0 write, 1 add; NVNeventSignalLocation: top,
-           vertex pipe, bottom. */
-        DkPipelinePos pos = r->loc == 0   ? DkPipelinePos_Top
-                            : r->loc == 1 ? DkPipelinePos_Rasterizer
-                                          : DkPipelinePos_Bottom;
-        if (pos != DkPipelinePos_Top) {
-            compute_wait(q);
-        }
-        dkCmdBufSignalVariable(q->cb, &v, r->mode ? DkVarOp_Add : DkVarOp_Set, r->value, pos);
+        dkCmdBufWaitVariable(q->cb, &word, op, r->value);
+        return;
     }
+    /* NVNeventSignalLocation: 0 top, 1 vertex pipe, else bottom; the later two
+       come after open compute work. NVNeventSignalMode: 0 write, 1 add. */
+    DkPipelinePos pos = DkPipelinePos_Top;
+    if (r->loc) {
+        pos = r->loc == 1 ? DkPipelinePos_Rasterizer : DkPipelinePos_Bottom;
+        compute_wait(q);
+    }
+    dkCmdBufSignalVariable(q->cb, &word, r->mode ? DkVarOp_Add : DkVarOp_Set, r->value, pos);
 }
 
-static float st_f(const RecWords *r, uint32_t i)
+/* The n floats behind a state record's kind; 0 for those it does not have. */
+static inline void state_floats(const RecWords *r, float *f, uint32_t n)
 {
-    float f = 0.0f;
-    if (i < r->n) {
-        memcpy(&f, &r->words[i], 4);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t bits = i + 1 < r->n ? r->words[i + 1] : 0;
+        memcpy(&f[i], &bits, sizeof(bits));
     }
-    return f;
 }
 
-static void state_op(NvnQueueHost *q, const RecWords *r)
+/* Draws no longer depend on a render condition's memory. */
+static void cond_end(NvnQueueHost *q)
+{
+    if (q->rs.cond_mode) {
+        q->rs.cond_mode = 0;
+        o2nCmdBufSetRenderCondition(q->cb, 0, 1);
+    }
+}
+
+static void state_cond(NvnQueueHost *q, const RecWords *r)
 {
     NvnReplayState *rs = &q->rs;
-    DkCmdBuf cb = q->cb;
+    g_rc_sets++;
+    if (!g_render_cond) {
+        rs->render_off = 0;
+        cond_end(q); /* one from before the setting went off */
+    } else if (r->n >= 4) {
+        rs->render_off = 0;
+        rs->cond_mode = (uint8_t)(3 + (r->words[1] & 1));
+        rs->cond_addr = (uint64_t)r->words[3] << 32 | r->words[2];
+        o2nCmdBufSetRenderCondition(q->cb, rs->cond_addr, rs->cond_mode);
+    }
+}
+
+static void state_swizzles(NvnQueueHost *q, const RecWords *r)
+{
+    const uint32_t first = r->n > 1 ? r->words[1] : 0, n = r->n > 2 ? r->words[2] : 0;
+    if (first >= 16 || n > 16 - first || r->n < 3 + n) {
+        return;
+    }
+    DkViewportSwizzle sw[16];
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t w = r->words[3 + i] & 0x07070707u; /* x, y, z, w: a byte each */
+        q->rs.vp_swz[first + i] = w;
+        sw[i] = (DkViewportSwizzle){(DkSwizzle)(w & 0xFF), (DkSwizzle)(w >> 8 & 0xFF),
+                                    (DkSwizzle)(w >> 16 & 0xFF), (DkSwizzle)(w >> 24)};
+    }
+    dkCmdBufSetViewportSwizzles(q->cb, first, sw, n);
+}
+
+/* A state record: words[0] is its kind (ST_*), the values follow. */
+static void state_op(NvnQueueHost *q, const RecWords *r)
+{
     if (!r->n) {
         return;
     }
-    uint32_t k = r->words[0];
-    uint32_t w1 = r->n > 1 ? r->words[1] : 0;
-    switch (k) {
+    NvnReplayState *rs = &q->rs;
+    DkCmdBuf cb = q->cb;
+    const uint32_t v = r->n > 1 ? r->words[1] : 0;
+    float f[16];
+    switch (r->words[0]) {
     case ST_ALPHA_REF:
-        dkCmdBufSetAlphaRef(cb, st_f(r, 1));
+        state_floats(r, f, 1);
+        dkCmdBufSetAlphaRef(cb, f[0]);
         break;
     case ST_BLEND_COLOR:
-        dkCmdBufSetBlendConst(cb, st_f(r, 1), st_f(r, 2), st_f(r, 3), st_f(r, 4));
+        state_floats(r, f, 4);
+        dkCmdBufSetBlendConst(cb, f[0], f[1], f[2], f[3]);
         break;
     case ST_LINE_WIDTH:
-        dkCmdBufSetLineWidth(cb, st_f(r, 1));
+        state_floats(r, f, 1);
+        dkCmdBufSetLineWidth(cb, f[0]);
         break;
     case ST_POINT_SIZE:
-        dkCmdBufSetPointSize(cb, st_f(r, 1));
-        break;
-    case ST_SAMPLE_MASK:
-        /* The X1's sample mask registers take 16 bits (deko3d's own default
-           is 0xFFFF): SetSampleMask(-1) would fail the GPU channel with a
-           method error at MultisampleSampleMask. The bits above sample 15
-           select no sample here. */
-        dkCmdBufSetSampleMask(cb, w1 & 0xffffu);
-        break;
-    case ST_CONSERVATIVE:
-        dkCmdBufSetConservativeRasterEnable(cb, w1 != 0);
+        state_floats(r, f, 1);
+        dkCmdBufSetPointSize(cb, f[0]);
         break;
     case ST_DILATE:
-        dkCmdBufSetConservativeRasterDilate(cb, st_f(r, 1));
+        state_floats(r, f, 1);
+        dkCmdBufSetConservativeRasterDilate(cb, f[0]);
+        break;
+    case ST_TESS_OUTER:
+        state_floats(r, f, 4);
+        dkCmdBufSetTessOuterLevels(cb, f[0], f[1], f[2], f[3]);
+        break;
+    case ST_TESS_INNER:
+        state_floats(r, f, 2);
+        dkCmdBufSetTessInnerLevels(cb, f[0], f[1]);
+        break;
+    case ST_COVERAGE_TABLE:
+        state_floats(r, f, 16);
+        dkCmdBufSetCoverageModulationTable(cb, f);
+        break;
+    case ST_SAMPLE_MASK:
+        /* 16 bits on the X1: with more (a game's -1) the method
+           MultisampleSampleMask errors and the channel is gone. There are no
+           samples past 15 for the other bits. */
+        dkCmdBufSetSampleMask(cb, v & 0xFFFF);
+        break;
+    case ST_CONSERVATIVE:
+        dkCmdBufSetConservativeRasterEnable(cb, v != 0);
         break;
     case ST_SUBPIXEL_BIAS: {
-        /* NVN and deko3d take 0..31 bits each; deko3d checks that only in
-           its debug build, and a larger value would spill into the other
-           field of the register. */
-        uint32_t y = r->n > 2 ? r->words[2] : 0;
-        if (w1 > 31 || y > 31) {
-            ONCE("NVN: SetSubpixelPrecisionBias(%u, %u): above 31 bits; clamped to 31", w1, y);
+        /* Five bits each in one register. deko3d checks that in its debug
+           build only; more would run into the other field. */
+        const uint32_t y = r->n > 2 ? r->words[2] : 0;
+        if (v > 31 || y > 31) {
+            ONCE("NVN: SetSubpixelPrecisionBias(%u, %u): above 31 bits; clamped to 31", v, y);
         }
-        dkCmdBufSetSubpixelPrecisionBias(cb, w1 > 31 ? 31 : w1, y > 31 ? 31 : y);
+        dkCmdBufSetSubpixelPrecisionBias(cb, v < 31 ? v : 31, y < 31 ? y : 31);
         break;
     }
-    case ST_DEPTH_CLAMP: {
-        rs->depth_clamp = w1 != 0;
+    case ST_DEPTH_CLAMP:
+        rs->depth_clamp = v != 0;
         rast_bind(cb, rs);
         break;
     case ST_PROVOKING:
-        rs->provoking = (w1 & 1) ? 2 : 1;
+        rs->provoking = (v & 1) ? 2 : 1;
         rast_bind(cb, rs);
         break;
-    }
-    case ST_TESS_OUTER:
-        dkCmdBufSetTessOuterLevels(cb, st_f(r, 1), st_f(r, 2), st_f(r, 3), st_f(r, 4));
+    case ST_VIEWPORT_SWIZZLE:
+        state_swizzles(q, r);
         break;
-    case ST_TESS_INNER:
-        dkCmdBufSetTessInnerLevels(cb, st_f(r, 1), st_f(r, 2));
-        break;
-    case ST_COVERAGE_TABLE: {
-        float t[16] = {0};
-        for (uint32_t i = 0; i < 16; i++) {
-            t[i] = st_f(r, 1 + i);
-        }
-        dkCmdBufSetCoverageModulationTable(cb, t);
-        break;
-    }
-    case ST_VIEWPORT_SWIZZLE: {
-        uint32_t first = w1, n = r->n > 2 ? r->words[2] : 0;
-        if (first >= 16 || n > 16 - first || r->n < 3 + n) {
-            break;
-        }
-        DkViewportSwizzle sw[16];
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t w = r->words[3 + i];
-            sw[i] = (DkViewportSwizzle){(DkSwizzle)(w & 7), (DkSwizzle)(w >> 8 & 7),
-                                        (DkSwizzle)(w >> 16 & 7), (DkSwizzle)(w >> 24 & 7)};
-            rs->vp_swz[first + i] = w & 0x07070707u;
-        }
-        dkCmdBufSetViewportSwizzles(cb, first, sw, n);
-        break;
-    }
     case ST_RENDER_ENABLE:
-        rs->render_off = w1 == 0;
-        if (rs->cond_mode) {
-            rs->cond_mode = 0;
-            o2nCmdBufSetRenderCondition(cb, 0, 1);
-        }
+        rs->render_off = v == 0;
+        cond_end(q);
         break;
     case ST_RENDER_COND:
-        g_rc_sets++;
-        if (!g_render_cond) {
-            /* Off: draws always (a condition set while it was on ends). */
-            rs->render_off = 0;
-            if (rs->cond_mode) {
-                rs->cond_mode = 0;
-                o2nCmdBufSetRenderCondition(cb, 0, 1);
-            }
-            break;
-        }
-        if (r->n >= 4) {
-            rs->cond_mode = (uint8_t)(3 + (w1 & 1));
-            rs->cond_addr = (uint64_t)r->words[3] << 32 | r->words[2];
-            rs->render_off = 0;
-            o2nCmdBufSetRenderCondition(cb, rs->cond_addr, rs->cond_mode);
-        }
+        state_cond(q, r);
         break;
     case ST_COMPUTE_ENABLE:
-        rs->compute_off = w1 == 0;
+        rs->compute_off = v == 0;
         break;
     case ST_COPY_ENABLE:
-        rs->copy_off = w1 == 0;
+        rs->copy_off = v == 0;
         break;
     case ST_DISCARD_COLOR:
-        if (w1 < 8) {
-            dkCmdBufDiscardColor(cb, w1);
+        if (v < 8) {
+            dkCmdBufDiscardColor(cb, v);
         }
         break;
     case ST_DISCARD_DS:
@@ -12731,7 +12758,7 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
         dkCmdBufResolveDepthValues(cb);
         break;
     default:
-        ONCE("NVN: state record kind %u is unknown; skipped", k);
+        ONCE("NVN: state record kind %u is unknown; skipped", r->words[0]);
         break;
     }
 }
