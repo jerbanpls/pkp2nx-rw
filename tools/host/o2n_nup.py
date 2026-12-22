@@ -36,6 +36,7 @@ Exit status 0 when done, 1 on an error (the last line is
 result."""
 
 import argparse
+import contextlib
 import errno
 import json
 import os
@@ -84,11 +85,11 @@ def of_program(nup, packages, title_id):
         title_id = switch2[0]
     mine = [p for p in packages if p.program_id() == title_id]
     nameless_bases = [p for p in packages if p.kind == BASE and p.program_id() is None]
-    if not mine:
-        name = nup.label()[0]
-        raise Error("other_game", "this NUP holds another game" +
-                    (" (%s)" % name if name else ""))
-    return mine + nameless_bases if len(nameless_bases) == 1 else mine
+    if mine:
+        return mine + nameless_bases if len(nameless_bases) == 1 else mine
+    name = nup.label()[0]
+    suffix = " (%s)" % name if name else ""
+    raise Error("other_game", "this NUP holds another game" + suffix)
 
 
 def held(updates, base=None):
@@ -108,7 +109,7 @@ def pick(nup, version=None, title_id=None):
         raise damaged("this NUP holds %d base games" % len(bases))
     if len({p.version for p in updates}) != len(updates):
         raise damaged("this NUP holds two updates of one version")
-    base = bases[0] if bases else None
+    base = next(iter(bases), None)
     name = nup.label()[0]
     this = "this NUP" + (" (%s)" % name if name else "")
     if version == 0:
@@ -121,11 +122,10 @@ def pick(nup, version=None, title_id=None):
                 return package, base
         raise Error("no_package", "%s holds no update %d, only %s"
                     % (this, version, held(updates, base)))
-    if updates:
-        return updates[-1], base
-    if base:
-        return base, None
-    raise Error("no_package", "%s holds no game, only DLC" % this)
+    newest = updates[-1] if updates else base
+    if newest is None:
+        raise Error("no_package", "%s holds no game, only DLC" % this)
+    return newest, base if updates else None
 
 
 def addons_for(nup, pid):
@@ -305,18 +305,19 @@ class Progress:
 def write_file(nup, index, path, when, progress):
     """One file of the container to `path`, dated `when`."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    if os.path.isdir(path) and not os.path.islink(path):
+    if not os.path.islink(path) and os.path.isdir(path):
         raise Error("exists", "%s is a folder" % path)
+    unfinished = path + PART
+    complete = False
     try:
-        with open(path + PART, "wb") as f:
-            nup.copy(index, f, progress.tick)
-    except BaseException:
-        try:
-            os.remove(path + PART)
-        except OSError:
-            pass
-        raise
-    os.replace(path + PART, path)
+        with open(unfinished, "wb") as out:
+            nup.copy(index, out, progress.tick)
+        complete = True
+    finally:
+        if not complete:
+            with contextlib.suppress(OSError):
+                os.remove(unfinished)
+    os.replace(unfinished, path)
     os.utime(path, ns=(when, when))
 
 
