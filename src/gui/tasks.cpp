@@ -8,197 +8,200 @@
 #include <map>
 #include <set>
 #include <unordered_map>
+#include <utility>
 
 namespace o2n::gui
 {
 namespace
 {
 
-int g_epoch                         = 0;
-unsigned long long g_finishSeq      = 0;
-unsigned long long g_localSeq       = 0;
-int g_nextListenerId                = 0;
+// What there is to know of a task besides what the pages see.
+struct Entry
+{
+    Task task;
+    int job                      = 0; // to stop it; 0: none
+    unsigned long long local     = 0; // the run of a task without a job; 0: none
+    bool again                   = false; // asked for while it ran: runs once more
+};
 
-std::unordered_map<std::string, Task> g_tasks;
-std::unordered_map<std::string, int> g_jobIds;
-std::unordered_map<std::string, unsigned long long> g_localRuns;
-std::set<std::string> g_pendingReruns;
+// By key. An entry stays where it is until resetTasks, so pages may keep a reference for as long
+// as they do not wait.
+std::unordered_map<std::string, Entry> g_tasks;
+unsigned long long g_finished = 0; // counts the runs that ended
+unsigned long long g_locals   = 0; // and the local ones that began
+// Another checkout: what still comes from the commands before is not for these tasks.
+int g_epoch = 0;
+
+// Shader builds that were watched, as "folder/id": each only once by itself.
 std::set<std::string> g_watchedJobs;
-std::map<int, std::function<void(const std::string&)>> g_listeners;
 
-bool startsWith(const std::string& s, const char* prefix)
+std::map<int, std::function<void(const std::string&)>> g_listeners;
+int g_lastListener = 0;
+
+bool startsWith(const std::string& s, const std::string& prefix)
 {
     return s.rfind(prefix, 0) == 0;
 }
 
+// A listener may add and remove others, itself too.
 void notify(const std::string& key)
 {
     std::vector<int> ids;
-    ids.reserve(g_listeners.size());
-    for (const auto& [id, _] : g_listeners)
-        ids.push_back(id);
-
+    for (const auto& listener : g_listeners)
+        ids.push_back(listener.first);
     for (int id : ids)
     {
-        auto it = g_listeners.find(id);
+        const auto it = g_listeners.find(id);
         if (it == g_listeners.end())
             continue;
-        auto cb = it->second;
-        if (cb)
-            cb(key);
+        const auto tell = it->second;
+        tell(key);
     }
 }
 
-void resetRunFields(Task& t)
+// The result of the run before stays until there is another: a page keeps what it shows.
+Task& begin(const std::string& key, const std::string& text = "")
 {
-    t.running   = true;
-    t.stopAsked = false;
-    t.done      = 0.0;
-    t.total     = 0.0;
-    t.unit.clear();
-    t.text.clear();
-    t.left.clear();
-    t.code.clear();
-    t.error.clear();
-    t.fix.clear();
+    Task& t = g_tasks[key].task;
+    Task next;
+    next.running  = true;
+    next.text     = text;
+    next.ran      = t.ran;
+    next.ok       = t.ok;
+    next.finished = t.finished;
+    next.result   = std::move(t.result);
+    t             = std::move(next);
+    return t;
 }
 
-void startEngineTask(const std::string& key, const std::vector<std::string>& args,
-                     std::function<void(const Task&)> then, bool fetch, bool rerunnable)
+void finish(Task& t, bool ok)
+{
+    t.running  = false;
+    t.ran      = true;
+    t.ok       = ok;
+    t.finished = ++g_finished;
+}
+
+using Runner = int (*)(const std::vector<std::string>&, Call);
+using Then   = std::function<void(const Task&)>;
+
+// A state asked for while it is read is read once more after that (`repeats`): what changed may
+// not be in the answer that comes. Any other command is not started twice.
+void start(const std::string& key, const std::vector<std::string>& args, const Then& then,
+           Runner runner, bool repeats)
 {
     if (running(key))
     {
-        if (rerunnable)
-            g_pendingReruns.insert(key);
+        g_tasks[key].again |= repeats;
         return;
     }
+    begin(key);
 
-    int epoch = g_epoch;
-    Task& t   = g_tasks[key];
-    resetRunFields(t);
-
+    const auto current = [epoch = g_epoch]() { return epoch == g_epoch; };
     Call call;
-    call.progress = [key, epoch](const json::Value& line) {
-        if (epoch != g_epoch)
+    call.progress = [key, current](const json::Value& m) {
+        if (!current())
             return;
-        Task& entry = g_tasks[key];
-        entry.done  = line["done"].num(0.0);
-        entry.total = line["total"].num(0.0);
-        entry.unit  = line["unit"].str();
-        entry.text  = line["text"].str();
-        entry.left  = line["left"].str();
+        Task& t = g_tasks[key].task;
+        t.text  = m["text"].str();
+        t.left  = m["left"].str();
+        t.unit  = m["unit"].str();
+        t.total = m["total"].num();
+        t.done  = m["done"].num();
         notify(key);
     };
-    call.result = [key, epoch](const json::Value& data) {
-        if (epoch != g_epoch)
-            return;
-        g_tasks[key].result = data;
+    call.result = [key, current](const json::Value& data) {
+        if (current())
+            g_tasks[key].task.result = data;
     };
-    call.error = [key, epoch](const std::string& code, const std::string& text,
-                              const std::string& fix) {
-        if (epoch != g_epoch)
+    call.error = [key, current](const std::string& code, const std::string& text,
+                                const std::string& fix) {
+        if (!current())
             return;
-        Task& entry = g_tasks[key];
-        if (entry.stopAsked)
-        {
-            entry.code  = "stopped";
-            entry.error = "Stopped.";
-            entry.fix.clear();
-        }
-        else
-        {
-            entry.code  = code;
-            entry.error = text;
-            entry.fix   = fix;
-        }
+        // Whatever a command says that was stopped here, that is why it failed.
+        Task& t = g_tasks[key].task;
+        t.code  = t.stopAsked ? "stopped" : code;
+        t.error = t.stopAsked ? "Stopped." : text;
+        t.fix   = t.stopAsked ? "" : fix;
     };
-    call.done = [key, args, then, fetch, rerunnable, epoch](bool ok) {
-        if (epoch != g_epoch)
+    call.done = [key, args, then, runner, repeats, current](bool ok) {
+        if (!current())
             return;
-        Task& entry    = g_tasks[key];
-        entry.running  = false;
-        entry.ran      = true;
-        entry.ok       = ok;
-        entry.finished = ++g_finishSeq;
-        g_jobIds.erase(key);
+        Entry& e = g_tasks[key];
+        e.job    = 0;
+        finish(e.task, ok);
         notify(key);
         if (then)
-            then(entry);
-        if (rerunnable && g_pendingReruns.erase(key) > 0)
-            startEngineTask(key, args, then, fetch, true);
+            then(g_tasks[key].task);
+        // Looked up again: `then` may have reset all tasks.
+        if (std::exchange(g_tasks[key].again, false))
+            start(key, args, then, runner, repeats);
     };
 
     notify(key);
-    int id = fetch ? runFetch(args, std::move(call)) : run(args, std::move(call));
-    if (g_jobIds.find(key) == g_jobIds.end() && g_tasks[key].running)
-        g_jobIds[key] = id;
+    const int job = runner(args, std::move(call));
+    Entry& e      = g_tasks[key];
+    if (!e.job && e.task.running) // it may have failed, and run again, before this
+        e.job = job;
 }
 
 } // namespace
 
 const Task& task(const std::string& key)
 {
-    return g_tasks[key];
+    return g_tasks[key].task;
 }
 
 bool running(const std::string& key)
 {
-    auto it = g_tasks.find(key);
-    return it != g_tasks.end() && it->second.running;
+    const auto it = g_tasks.find(key);
+    return it != g_tasks.end() && it->second.task.running;
 }
 
-void startTask(const std::string& key, const std::vector<std::string>& args,
-               std::function<void(const Task&)> then)
+void startTask(const std::string& key, const std::vector<std::string>& args, Then then)
 {
-    startEngineTask(key, args, std::move(then), false, false);
+    start(key, args, then, run, false);
 }
 
-void startFetchTask(const std::string& key, const std::vector<std::string>& args,
-                    std::function<void(const Task&)> then)
+void startFetchTask(const std::string& key, const std::vector<std::string>& args, Then then)
 {
-    startEngineTask(key, args, std::move(then), true, false);
+    start(key, args, then, runFetch, false);
 }
 
 unsigned long long beginLocalTask(const std::string& key, const std::string& text)
 {
     if (running(key))
         return 0;
-    Task& t = g_tasks[key];
-    resetRunFields(t);
-    t.text = text;
-    unsigned long long token = ++g_localSeq;
-    g_localRuns[key]         = token;
+    begin(key, text);
+    const unsigned long long number = ++g_locals;
+    g_tasks[key].local              = number;
     notify(key);
-    return token;
+    return number;
 }
 
-bool endLocalTask(const std::string& key, unsigned long long runToken, const std::string& code,
+bool endLocalTask(const std::string& key, unsigned long long number, const std::string& code,
                   const std::string& error, const std::string& fix)
 {
-    auto it = g_localRuns.find(key);
-    if (it == g_localRuns.end() || it->second != runToken)
-        return false;
-    g_localRuns.erase(it);
-
-    Task& t    = g_tasks[key];
-    t.running  = false;
-    t.ran      = true;
-    t.ok       = code.empty();
-    t.code     = code;
-    t.error    = error;
-    t.fix      = fix;
-    t.finished = ++g_finishSeq;
+    const auto it = g_tasks.find(key);
+    if (!number || it == g_tasks.end() || it->second.local != number)
+        return false; // all was reset since
+    it->second.local = 0;
+    Task& t          = it->second.task;
+    t.code           = code;
+    t.error          = error;
+    t.fix            = fix;
+    finish(t, code.empty());
     notify(key);
     return true;
 }
 
 void stopTask(const std::string& key)
 {
-    auto it = g_jobIds.find(key);
-    if (it == g_jobIds.end())
+    const auto it = g_tasks.find(key);
+    if (it == g_tasks.end() || !it->second.job)
         return;
-    g_tasks[key].stopAsked = true;
-    stop(it->second);
+    it->second.task.stopAsked = true;
+    stop(it->second.job);
 }
 
 bool isCardTask(const std::string& key)
@@ -210,9 +213,9 @@ bool isCardTask(const std::string& key)
 
 bool cardBusy()
 {
-    for (const auto& [k, t] : g_tasks)
+    for (const auto& [key, entry] : g_tasks)
     {
-        if (t.running && isCardTask(k))
+        if (entry.task.running && isCardTask(key))
             return true;
     }
     return false;
@@ -220,9 +223,9 @@ bool cardBusy()
 
 bool anyRunning(const std::string& prefix)
 {
-    for (const auto& [k, t] : g_tasks)
+    for (const auto& [key, entry] : g_tasks)
     {
-        if (t.running && startsWith(k, prefix.c_str()))
+        if (entry.task.running && startsWith(key, prefix))
             return true;
     }
     return false;
@@ -269,16 +272,12 @@ void resetTasks()
     stopAll();
     ++g_epoch;
     g_tasks.clear();
-    g_jobIds.clear();
-    g_localRuns.clear();
-    g_pendingReruns.clear();
     notify("");
 }
 
-TaskListener::TaskListener(std::function<void(const std::string& key)> f)
-    : id(++g_nextListenerId)
+TaskListener::TaskListener(std::function<void(const std::string& key)> f) : id(++g_lastListener)
 {
-    g_listeners[id] = std::move(f);
+    g_listeners.emplace(id, std::move(f));
 }
 
 TaskListener::~TaskListener()
@@ -288,60 +287,56 @@ TaskListener::~TaskListener()
 
 void refreshDoctor()
 {
-    startEngineTask("doctor", {"doctor"}, {}, false, true);
+    start("doctor", {"doctor"}, {}, run, true);
 }
 
 void refreshGames()
 {
-    startEngineTask(
-        "games", {"games"},
-        [](const Task& t) {
-            const auto& list = t.result["games"];
-            for (size_t i = 0; i < list.size(); ++i)
-            {
-                std::string folder = list[i]["folder"].str();
-                if (!folder.empty() && list[i]["error"].isNull())
-                    refreshGame(folder);
-            }
-        },
-        false, true);
+    const auto readStates = [](const Task& t) {
+        const json::Value& games = t.result["games"];
+        for (size_t i = 0; i < games.size(); ++i)
+        {
+            // A profile with an error in it has no state.
+            const std::string folder = games[i]["folder"].str();
+            if (games[i]["error"].isNull() && !folder.empty())
+                refreshGame(folder);
+        }
+    };
+    start("games", {"games"}, readStates, run, true);
 }
 
 void refreshGame(const std::string& folder)
 {
-    startEngineTask(
-        "state:" + folder, {"state", folder},
-        [folder](const Task& t) {
-            if (!t.ok)
-                return;
-            const auto& job = t.result["job"];
-            std::string jid = job["id"].str();
-            if (job["state"].str() == "running" && !running("watch:" + folder))
-            {
-                if (g_watchedJobs.insert(folder + "/" + jid).second)
-                    watchShaders(folder);
-            }
-        },
-        false, true);
+    // A shader build goes on without the app, so there may be one to follow.
+    const auto findBuild = [folder](const Task& t) {
+        const json::Value& job = t.result["job"];
+        if (!t.ok || job["state"].str() != "running" || running("watch:" + folder))
+            return;
+        if (g_watchedJobs.insert(folder + "/" + job["id"].str()).second)
+            watchShaders(folder);
+    };
+    start("state:" + folder, {"state", folder}, findBuild, run, true);
 }
 
 void watchShaders(const std::string& folder)
 {
-    startTask("watch:" + folder, {"job-watch", folder},
-              [folder](const Task&) { refreshGame(folder); });
+    const auto over = [folder](const Task&) { refreshGame(folder); };
+    startTask("watch:" + folder, {"job-watch", folder}, over);
 }
 
 void buildShaders(const std::string& folder)
 {
-    if (task("state:" + folder).result["job"]["state"].str() == "running")
+    const bool builds = task("state:" + folder).result["job"]["state"].str() == "running";
+    if (builds)
     {
         watchShaders(folder);
         return;
     }
-    startTask("shaders:" + folder, {"shaders", folder}, [folder](const Task& t) {
+    const auto begun = [folder](const Task& t) {
         if (t.ok)
             watchShaders(folder);
-    });
+    };
+    startTask("shaders:" + folder, {"shaders", folder}, begun);
 }
 
 } // namespace o2n::gui
