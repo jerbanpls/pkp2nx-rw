@@ -18,6 +18,9 @@ included.
   game starts. Choose it under Extras in the settings app or on the Console
   page of the desktop app; *Off* leaves the game's own. The pictures are our
   own.
+- **A shorter start.** The first start writes down which game files it reads;
+  from the second on they are read ahead. On a Switch Lite the title came after
+  about 69 seconds instead of about 100.
 
 ### Changed
 

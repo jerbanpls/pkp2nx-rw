@@ -17234,7 +17234,8 @@ static bool present_interval(NvnWinHost *w, uint64_t stall_ms, uint32_t hold)
     }
     bool fg = false;
     if (g_frame_gen_on) {
-        fg = !stall_ms && w->nimg >= 3 &&
+        /* Not over the loading screen: generated pictures would lack it. */
+        fg = !stall_ms && w->nimg >= 3 && !__atomic_load_n(&g_o2n_gfx.starting, __ATOMIC_RELAXED) &&
              (want == 2 || (want == 1 && g_o2n_gfx.fps_limit == 30));
         static uint32_t fg_told;
         if (!fg && fg_told++ < 3) {
@@ -17555,7 +17556,7 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         if (g_load.look && !g_load.looking && lscr_idle(0) && lscr_idle(1)) {
             O2N_INFO("NVN: loading screen: over, its memory is given back");
             lscr_fini();
-            o2n_start_reads_end();
+            o2n_start_reads_end(true);
         }
         return;
     }
@@ -17564,7 +17565,8 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         guard_log("the loading screen");
         O2N_ERR("NVN: loading screen: off after that error");
         g_load.failed = true;
-        o2n_start_reads_end();
+        __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
+        o2n_start_reads_end(false);
         return;
     }
     const uint64_t now = armGetSystemTick();
@@ -17573,6 +17575,9 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         g_load.first = now;
         o2n_loading_start(&g_load.state, o2n_start_reads_total());
         g_load.failed = !(g_load.look = probe_block(LOAD_LOOK_SIZE));
+        if (g_load.failed) {
+            o2n_start_reads_end(false);
+        }
         g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
         O2N_INFO("NVN: loading screen: %s, %s after %lu ms",
                  o2n_loading_names[g_o2n_gfx.loading_screen], g_load.draws ? "up" : "not shown",
@@ -17588,6 +17593,7 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         uint64_t reads, bytes;
         o2n_romfs_io_stats(&reads, &bytes);
         const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms);
+        __atomic_store_n(&g_o2n_gfx.starting, g_load.state.up, __ATOMIC_RELAXED);
         if (g_load.state.up && g_load.draws) {
             lscr_draw(q, screen, w, ms, done);
         }
@@ -18283,7 +18289,11 @@ static uint32_t device_reset(void)
     g_standin_tried = false;
     ovl_fini();
     lscr_fini();
-    g_load.failed = g_load.started; /* a second device: the game is past its start */
+    if (g_load.started) { /* a second device: the game is past its start */
+        g_load.failed = true;
+        __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
+        o2n_start_reads_end(false);
+    }
     o2n_up_fini();
     texel_fini();
     stall_queue_fini();

@@ -282,6 +282,7 @@ The settings are saved per game in
 | `cloud_time_port` | `1` to `65535` | optional HTTP port for island time sync on your `cloud_host` (default `8080`) |
 | `option` | `<name> on` or `<name> off` | one of the game's options |
 | `overlay` | `off`, `on` | a status strip at the bottom of the screen |
+| `loading_screen` | `light`, `dark`, `off` | the picture while the game starts; `off` leaves the game's own black screen |
 | `video_capture` | `off`, `on` | allow video recording (sets 96 MiB aside) |
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
 | `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log; Pokopia logs at `info` or more anyway while its Testing features switch (`mods.ini` `testing = on`) is on, without changing this value |

@@ -18,7 +18,8 @@ void o2n_start_reads_begin(const char *dir, uint64_t image_size, uint64_t key);
 /* A read of the game, on its thread. True: done, from memory. */
 bool o2n_start_reads_serve(uint64_t off, uint64_t addr, uint64_t size);
 /* The game has started: the thread and its memory go, the list is written
-   if there was none that fits. */
-void o2n_start_reads_end(void);
+   if there was none that fits. whole: false when the start was cut short, by
+   an error say; then no list is written. More calls do nothing. */
+void o2n_start_reads_end(bool whole);
 /* What the last start read in all; 0: not known. */
 uint64_t o2n_start_reads_total(void);

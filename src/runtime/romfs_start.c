@@ -115,7 +115,12 @@ static void reader_main(void *arg)
     while (!__atomic_load_n(&g.stop, __ATOMIC_ACQUIRE)) {
         uint32_t i = 0, at = 0;
         bool got = false;
-        o2n_spin_lock(&g_lock);
+        /* Not o2n_spin_lock: this thread runs above the game's, and one of
+           those that holds the lock would never get the core back. */
+        if (!o2n_spin_trylock(&g_lock)) {
+            nap();
+            continue;
+        }
         if (g.furthest > g.next) {
             /* The game overtook the reader: what lies behind it is not needed. */
             const uint64_t goal = g.live[g.furthest].from + LEAD;
@@ -299,21 +304,37 @@ void o2n_start_reads_begin(const char *dir, uint64_t image_size, uint64_t key)
              RING_BYTES >> 20);
 }
 
+/* This is the graphics service's thread, above the game's as the reader is. */
+static void stop_flag(bool *flag)
+{
+    while (!o2n_spin_trylock(&g_lock)) {
+        nap();
+    }
+    *flag = false;
+    o2n_spin_unlock(&g_lock);
+}
+
 static void saved(O2nDiagFile *d, bool ok)
 {
     (void)d;
+    free(g.notes.piece);
+    g.notes.piece = NULL;
     O2N_INFO("start reads: %u pieces %s %s", g.head.count, ok ? "are in" : "could not be written to",
              O2N_START_READS_NAME);
 }
 
-void o2n_start_reads_end(void)
+void o2n_start_reads_end(bool whole)
 {
     static O2nDiagFile file;
     static O2nDiagSeg seg[2];
     if (__atomic_load_n(&g.noting, __ATOMIC_ACQUIRE)) {
-        o2n_spin_lock(&g_lock);
-        g.noting = false;
-        o2n_spin_unlock(&g_lock);
+        stop_flag(&g.noting);
+        if (!whole) {
+            free(g.notes.piece);
+            g.notes.piece = NULL;
+            O2N_INFO("start reads: the start was cut short; the list is not written");
+            return;
+        }
         uint64_t reads, bytes;
         o2n_romfs_io_stats(&reads, &bytes);
         memcpy(g.head.magic, "PKR1", 4);
@@ -335,15 +356,20 @@ void o2n_start_reads_end(void)
     if (!__atomic_load_n(&g.on, __ATOMIC_ACQUIRE)) {
         return;
     }
-    o2n_spin_lock(&g_lock);
-    g.on = false;
-    o2n_spin_unlock(&g_lock);
+    stop_flag(&g.on);
     __atomic_store_n(&g.stop, true, __ATOMIC_RELEASE);
     threadWaitForExit(&g.thread);
     threadClose(&g.thread);
-    for (uint32_t i = 0; i < g.head.count; i++) {
-        while (__atomic_load_n(&g.live[i].refs, __ATOMIC_ACQUIRE)) {
+    for (uint32_t i = 0; i < g.head.count;) {
+        bool busy = true;
+        if (o2n_spin_trylock(&g_lock)) {
+            busy = g.live[i].refs != 0;
+            o2n_spin_unlock(&g_lock);
+        }
+        if (busy) {
             nap();
+        } else {
+            i++;
         }
     }
     O2N_INFO("start reads: %lu reads (%lu MiB) served from memory, %lu not, %lu waited; %lu MiB "

@@ -388,8 +388,7 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
 
     if (primary)
         note_recent(off, addr, size);
-    if (primary && o2n_start_reads_serve(off, addr, size))
-        size = 0;
+    const bool have = primary && o2n_start_reads_serve(off, addr, size);
 
     while (size != 0u) {
         O2nRomfsSpan s;
@@ -401,9 +400,11 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
             return O2N_FS_RC_OUT_OF_RANGE;
         }
         if (s.kind == O2N_ROMFS_SPAN_MEM) {
-            o2n_memcpy((void *)(uintptr_t)addr, s.mem, s.len);
+            if (!have)
+                o2n_memcpy((void *)(uintptr_t)addr, s.mem, s.len);
         } else if (s.kind == O2N_ROMFS_SPAN_ZERO) {
-            o2n_memset((void *)(uintptr_t)addr, 0, s.len);
+            if (!have)
+                o2n_memset((void *)(uintptr_t)addr, 0, s.len);
             if (primary && off >= O2N_ROMFS_PARTITION &&
                 __atomic_fetch_add(&g_pad_logged, 1u, __ATOMIC_RELAXED) < ODD_LOGS) {
                 int64_t e = file_before(img, off);
@@ -422,7 +423,7 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
                 count_file(img, &s, last_entry != (int64_t)e);
             last_entry = (int64_t)e;
             const O2nRovl *ov = __atomic_load_n(&g_ovl, __ATOMIC_ACQUIRE);
-            uint64_t done = 0;
+            uint64_t done = have ? s.len : 0u; /* it is in memory already */
             while (done < s.len) {
                 uint64_t pack = UINT64_MAX;
                 uint64_t n = s.len - done;
@@ -657,7 +658,7 @@ uint32_t o2n_romfs_io_read_ahead(uint64_t off, uint64_t addr, uint64_t size) {
 
 bool o2n_romfs_io_image(uint64_t *size, uint64_t *key) {
     const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
-    if (!img)
+    if (!img || g_lazy)
         return false;
     uint64_t k = 0xcbf29ce484222325ull; /* FNV-1a, a word at a time */
     for (uint32_t i = 0; i < img->file_count; i++) {
