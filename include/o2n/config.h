@@ -13,10 +13,10 @@
 #include <stdint.h>
 
 /* parts of a profile with a parser of their own */
-#include "o2n/patch.h"
-#include "o2n/peek.h"
-#include "o2n/pgate.h"
-#include "o2n/sdroot.h"
+#include "o2n/patch.h"  /* O2nPatch, O2nCode */
+#include "o2n/peek.h"   /* O2nPeek, O2nPeekCond */
+#include "o2n/pgate.h"  /* O2N_PGATE_KEEP_MAX */
+#include "o2n/sdroot.h" /* the SD card folders */
 
 /* ---- files and folders ---- */
 
@@ -59,6 +59,7 @@
 #define O2N_CONFIG_VERSION          3
 #define O2N_RETRY_STOP_DEFAULT      0      /* 0: never stop */
 #define O2N_RETRY_STOP_MAX          100000
+/* fps_limit takes "off" or a number in this range */
 #define O2N_FPS_LIMIT_MIN           20u
 #define O2N_FPS_LIMIT_MAX           60u
 #define O2N_TEXTURE_SIZE_COUNT      5u
@@ -407,7 +408,7 @@ typedef struct {
     bool has_frame_steps;
     uint32_t frame_steps_bad_line;
     O2nPatch scene_gpu_time;             /* tells the game the GPU time */
-    uint8_t scene_gpu_time_reg;
+    uint8_t scene_gpu_time_reg;          /* holds the value */
     bool has_scene_gpu_time;
     uint32_t scene_gpu_time_bad_line;
     uint16_t scene_gpu_over, scene_gpu_under, scene_gpu_hold; /* 0.1 % */
@@ -479,12 +480,14 @@ uint32_t o2n_render_sizes(const O2nGameInfo *gi, O2nSize *out, uint32_t cap);
 uint32_t o2n_render_size_index(const O2nGameInfo *gi, uint32_t w, uint32_t h);
 /* The option of the upscale group that cfg->upscaling names, or -1. */
 int o2n_upscaling_member(const O2nGameInfo *gi, const O2nConfig *cfg);
+/* The upscaler of the finished picture, and of the 3D scene alone. */
 uint32_t o2n_present_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
 uint32_t o2n_scene_upscale(const O2nGameInfo *gi, const O2nConfig *cfg);
 bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg);
 
 /* What the profile's scene_size lines make possible. */
 bool o2n_scene_dynamic(const O2nGameInfo *gi);
+/* (sizes the game reads while running; a frame interval) */
 bool o2n_scene_live(const O2nGameInfo *gi);
 bool o2n_scene_interval(const O2nGameInfo *gi);
 /* Where the size is kept that live sites read. */
