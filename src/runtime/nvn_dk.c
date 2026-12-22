@@ -665,10 +665,9 @@ static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
     const uint32_t n = ++g_kick_busy;
     const bool taken = R_SUCCEEDED(rc) && (a->flags < 1 || a->flags > 3);
     if (!taken || n <= 4 || !(n & (n - 1))) {
-        O2N_INFO("NVN: a command submission found the GPU driver busy (result 0x%x, flags word "
-                 "%u, %u entries, flags 0x%x): %s after %u more requests (0x%x) in %lu us, with "
-                 "result 0x%x, flags word %u. Until now %u submissions like it, %lu ms in all, "
-                 "and %u parts handed over at %u entries",
+        O2N_INFO("NVN: the GPU driver was busy for a submission (0x%x, flags word %u; %u entries, "
+                 "flags 0x%x): %s after %u more requests (0x%x), %lu us (0x%x, flags word %u); so "
+                 "far %u such, %lu ms, %u parts of %u entries",
                  rc0, status0, first->num_entries, first->flags, taken ? "taken" : "not taken",
                  asked, g_kick_again, LU(armTicksToNs(ticks) / 1000ull), rc, a->flags,
                  n, LU(armTicksToNs(g_kick_busy_ticks) / 1000000ull), g_kick_parts,
@@ -3274,9 +3273,9 @@ static void pool_attr_check(uint32_t slot, const uint8_t *cpu, uint64_t size, ui
         } else {
             o2n_nvn_cached_pool_left();
             if (bad++ < 8) {
-                O2N_ERR("NVN: memory pool %u: 0x%lx is still in the CPU's cache (query 0x%x, state "
-                        "0x%x, permission %u, attributes 0x%x), so the GPU may miss what the game "
-                        "writes there; from now on the game's flushes of CPU-cached pools run",
+                O2N_ERR("NVN: memory pool %u: 0x%lx is still CPU-cached (query 0x%x, state 0x%x, "
+                        "permission %u, attributes 0x%x) and the GPU may miss what the game writes "
+                        "there; its flushes of such pools run from now on",
                         slot, (unsigned long)page, rc, mi.type, mi.perm, mi.attr);
             }
         }
@@ -3919,9 +3918,10 @@ static void map_wait(GpuMap *m, uint32_t slot)
     bool slow;
     const uint64_t ms = map_ms(start, &told, &slow);
     if (slow) {
-        O2N_INFO("NVN: memory pool %u: new memory for the GPU took %lu ms to map: %lu KiB were "
-                 "needed and %lu KiB free; first the service thread's own pass, %lu ms, then %u "
-                 "waits, with %u pieces mapped meanwhile; now %s",
+        /* Read by scripts/runlines.py, to the last word. */
+        O2N_INFO("NVN: memory pool %u: a GPU map of new memory waited %lu ms: %lu KiB needed with "
+                 "%lu KiB free; the service thread's own pass %lu ms, then %u waits; %u pieces "
+                 "mapped meanwhile; %s",
                  slot, LU(ms), LU(need0 >> 10), LU(free0 >> 10),
                  LU(armTicksToNs(passed - start) / 1000000ull), waits, pieces,
                  room ? "mapped" : "still no room");
@@ -4931,9 +4931,9 @@ void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t o
         return;
     }
     full = true;
-    O2N_INFO("NVN: no more room in the index of GPU memory blocks (%u blocks; the first left out "
-             "is pool %u's at GPU 0x%lx, 0x%lx bytes). A buffer address in the 2 MiB pieces that "
-             "the game's pools share is now looked up by a walk over every pool",
+    O2N_INFO("NVN: the index of GPU memory blocks is full (%u; first left out: pool %u's at GPU "
+             "0x%lx, 0x%lx bytes): buffer addresses in 2 MiB pieces that pools share are looked up "
+             "by a walk over all pools",
              g_nvn_gpu_spans.n, slot, LU(gpu), LU(size));
 }
 
@@ -8884,9 +8884,9 @@ static SELDOM void gs_short_check(const NvnReplayState *rs, NvnShader *gs)
     }
     gs->gs_short = 1;
     if (++told <= 8) {
-        O2N_ERR("NVN: pass-through geometry shader %016lx hands on the attributes 0x%x only, "
-                "but shader %016lx before it writes and pixel shader %016lx reads 0x%x more: they "
-                "have undefined values (the extraction's programs.tsv lacks this program)%s",
+        O2N_ERR("NVN: pass-through geometry shader %016lx passes attributes 0x%x only; shader "
+                "%016lx writes and pixel shader %016lx reads 0x%x more, undefined now (not in the "
+                "extraction's programs.tsv)%s",
                 (unsigned long)gs->key, gs->attr_out, (unsigned long)before->key,
                 (unsigned long)ps->key, lost, told == 8 ? " (later ones are not logged)" : "");
     }
@@ -14239,15 +14239,15 @@ static bool scene_stretch_find(const NvnReplayState *rs, uint32_t count, uint32_
     if (told[why] < 2) {
         told[why]++;
         const TexFacts z = tex_facts(depth);
-        O2N_INFO("NVN: upscale: the game's own stretch stays for a draw of %u vertices that reads "
-                 "a lowered scene (%ux%u) into texture %u (%ux%u), because %s (viewport 0 %d,%d "
-                 "%dx%d; depth target %u %ux%u, depth/stencil state %s: test %u write %u stencil "
-                 "%u, bounds %u)",
-                 count, ss->w, ss->h, ct->tex, t->width, t->height, k_why[why], (int)v->x,
-                 (int)v->y, (int)v->width, (int)v->height, depth, z.w, z.h,
-                 rs->have_ds ? "seen" : "not seen", (unsigned)rs->ds.depthTestEnable,
-                 (unsigned)rs->ds.depthWriteEnable, (unsigned)rs->ds.stencilTestEnable,
-                 (unsigned)rs->depth_bounds);
+        O2N_INFO_LONG("NVN: upscale: the game's own stretch stays for a draw of %u vertices that "
+                      "reads a lowered scene (%ux%u) into texture %u (%ux%u), because %s "
+                      "(viewport 0 %d,%d %dx%d; depth target %u %ux%u, depth/stencil state %s: "
+                      "test %u write %u stencil %u, bounds %u)",
+                      count, ss->w, ss->h, ct->tex, t->width, t->height, k_why[why], (int)v->x,
+                      (int)v->y, (int)v->width, (int)v->height, depth, z.w, z.h,
+                      rs->have_ds ? "seen" : "not seen", (unsigned)rs->ds.depthTestEnable,
+                      (unsigned)rs->ds.depthWriteEnable, (unsigned)rs->ds.stencilTestEnable,
+                      (unsigned)rs->depth_bounds);
     }
     return false;
 }
@@ -16086,13 +16086,13 @@ static void rw_trial_end(void)
         g_rw.copied_won += copied;
         g_rw.trial_recs = (rc + rp) * RW_WATCH / RW_TRIAL;
         if (g_rw.trials <= 4 || g_rw.trials % 16 == 0) {
-            O2N_INFO("NVN: replay reads, trial %u (%u frames each way, %lu records a frame): %lu "
-                     "ns a record if copied first, %lu ns in place. For up to %u frames: %s "
-                     "(%u of %u trials were for copying first; %u holds ended early, as the "
-                     "records a frame changed)",
-                     g_rw.trials, RW_TRIAL / 2, LU((rc + rp) / RW_TRIAL), rw_ns(tc, rc),
-                     rw_ns(tp, rp), RW_HOLD, copied ? "copied first" : "in place", g_rw.copied_won,
-                     g_rw.trials, g_rw.ended_early);
+            O2N_INFO_LONG("NVN: replay reads, trial %u (%u frames each way, %lu records a frame): "
+                          "%lu ns a record if copied first, %lu ns in place. For up to %u frames: "
+                          "%s (%u of %u trials were for copying first; %u holds ended early, as "
+                          "the records a frame changed)",
+                          g_rw.trials, RW_TRIAL / 2, LU((rc + rp) / RW_TRIAL), rw_ns(tc, rc),
+                          rw_ns(tp, rp), RW_HOLD, copied ? "copied first" : "in place",
+                          g_rw.copied_won, g_rw.trials, g_rw.ended_early);
         }
     }
     memset(g_rw.way, 0, sizeof(g_rw.way));
@@ -16537,11 +16537,11 @@ static void probe_read(void)
         px[i] = *(const volatile uint32_t *)&b[PROBE_STRIDE * i];
     }
     const volatile uint8_t *const t = &b[PROBE_STRIDE * PROBE_TEX];
-    O2N_INFO("NVN: present %lu on the screen, as 0xAABBGGRR: %08x in the centre, %08x %08x %08x "
-             "%08x at the quarter points, %08x in the status strip. The game's texture (slot %u, "
-             "format 0x%x) has %02x%02x%02x%02x %02x%02x%02x%02x in its centre",
-             LU(g_probe_present), px[0], px[1], px[2], px[3], px[4], px[PROBE_STRIP], g_probe_tslot,
-             g_probe_format, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
+    O2N_INFO_LONG("NVN: present %lu on the screen, as 0xAABBGGRR: %08x in the centre, %08x %08x "
+                  "%08x %08x at the quarter points, %08x in the status strip. The game's texture "
+                  "(slot %u, format 0x%x) has %02x%02x%02x%02x %02x%02x%02x%02x in its centre",
+                  LU(g_probe_present), px[0], px[1], px[2], px[3], px[4], px[PROBE_STRIP],
+                  g_probe_tslot, g_probe_format, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
     if (g_probe_grid_armed) {
         probe_grid_log();
     }
@@ -19338,11 +19338,12 @@ static void ds_log(void)
                  UL(g_ds.dropped));
         return;
     }
-    O2N_INFO("frame pacing: GPU time by draw (draw_timing), most first, from %lu frames with a "
-             "timestamp at each draw. They had %lu marks each, which slow them: the GPU was busy "
-             "for %lu.%02lu ms a frame. %lu draws were not timed; dropped so far: %lu frames",
-             UL(nf), UL(g_ds.marks_read / nf), HUNDREDTHS(gpu_ms100(t->busy, nf)), UL(t->lost),
-             UL(g_ds.dropped));
+    O2N_INFO_LONG("frame pacing: GPU time by draw (draw_timing), most first, from %lu frames with "
+                  "a timestamp at each draw. They had %lu marks each, which slow them: the GPU "
+                  "was busy for %lu.%02lu ms a frame. %lu draws were not timed; dropped so far: "
+                  "%lu frames",
+                  UL(nf), UL(g_ds.marks_read / nf), HUNDREDTHS(gpu_ms100(t->busy, nf)), UL(t->lost),
+                  UL(g_ds.dropped));
     char name[72];
     uint16_t order[DS_LINES];
     const uint32_t draws = o2n_dt_order(t, order, DS_LINES);
@@ -19506,12 +19507,12 @@ static void oq_log(void)
 {
     const uint64_t nf = g_oq.frames ? g_oq.frames : 1;
     if (g_oq.dispatches || g_oq.untimed || g_oq.big) {
-        O2N_INFO("frame pacing: compute on the queues that do not present, most first: %lu.%lu "
-                 "dispatches a frame, %lu.%02lu ms a frame in %lu timed frames. A dispatch counts "
-                 "from its start to its end, and the presenting queue may work in between. Not "
-                 "timed: %lu, and %lu on the big-scratch queue",
-                 TENTHS(g_oq.dispatches * 10 / nf), HUNDREDTHS(gpu_ms100(g_oq.ticks, nf)),
-                 UL(g_oq.frames), UL(g_oq.untimed), UL(g_oq.big));
+        O2N_INFO_LONG("frame pacing: compute on the queues that do not present, most first: "
+                      "%lu.%lu dispatches a frame, %lu.%02lu ms a frame in %lu timed frames. A "
+                      "dispatch counts from its start to its end, and the presenting queue may "
+                      "work in between. Not timed: %lu, and %lu on the big-scratch queue",
+                      TENTHS(g_oq.dispatches * 10 / nf), HUNDREDTHS(gpu_ms100(g_oq.ticks, nf)),
+                      UL(g_oq.frames), UL(g_oq.untimed), UL(g_oq.big));
     }
     for (;;) {
         uint32_t best = 0;
@@ -19730,14 +19731,16 @@ static void fp_lock_spin_log(uint64_t n)
     const uint64_t moved = grown_at(&last[3], &g->lock_spin_moved);
     const uint64_t ticks = grown_at(&last[4], &g->lock_spin_ticks);
     const bool on = __atomic_load_n(&g_o2n_lock_spin_on, __ATOMIC_RELAXED);
-    O2N_INFO_LONG("frame pacing: lock spin (lock_spin %s, %s in these frames): the game waited "
-                  "for a lock %lu.%lu times a frame (ArbitrateLock). The gate looked at %lu.%lu of "
-                  "those locks itself first: %lu.%lu came free without a kernel wait, %lu.%lu got "
-                  "another owner (the game's own loop then looks again). That took %lu.%lu ms a "
-                  "frame, all threads together",
+    /* scripts/pacing.py reads the first part. */
+    O2N_INFO_LONG("frame pacing: lock spin: %lu.%lu ms a frame checking on all threads; it was %s "
+                  "in these frames (lock_spin %s). The game waited for a lock %lu.%lu times a "
+                  "frame (ArbitrateLock), the gate looked at %lu.%lu of those locks itself first, "
+                  "%lu.%lu came free without a kernel wait, %lu.%lu got another owner (the game's "
+                  "own loop then looks again)",
+                  TENTHS(ms10(ticks, n)), on ? "on" : "off",
                   mode_name(g_o2n_lock_spin_mode, O2N_LOCK_SPIN_OFF, O2N_LOCK_SPIN_ALTERNATE),
-                  on ? "on" : "off", TENTHS(locks * 10 / n), TENTHS(spins * 10 / n),
-                  TENTHS(freed * 10 / n), TENTHS(moved * 10 / n), TENTHS(ms10(ticks, n)));
+                  TENTHS(locks * 10 / n), TENTHS(spins * 10 / n), TENTHS(freed * 10 / n),
+                  TENTHS(moved * 10 / n));
 }
 
 /* gpu_frame_ahead and gpu_sync_ahead. */
@@ -19764,27 +19767,30 @@ static void fp_ahead_log(uint64_t n)
             left[best] = 0;
         }
         const bool on = __atomic_load_n(&g_nvn_fa_on, __ATOMIC_RELAXED);
-        O2N_INFO("frame pacing: frame ahead (gpu_frame_ahead %s, %s in these frames): %lu.%lu "
-                 "waits a frame for the frame's fence (sync %u) ended before the GPU passed it; "
-                 "%lu.%lu waited for the frame before, %lu.%lu as a later fence was on its queue. "
-                 "%lu.%lu service calls a frame, %lu.%lu ms, had to wait for that GPU work (most: "
-                 "%s)",
-                 mode_name(g_fa_mode, O2N_FRAME_AHEAD_OFF, O2N_FRAME_AHEAD_ALTERNATE),
-                 on ? "on" : "off",
+        /* scripts/pacing.py reads this one, so it has to fit one log line. */
+        O2N_INFO("frame pacing: frame fence waits answered before the GPU had passed their fence "
+                 "%lu.%lu a frame (sync %u); %lu.%lu service calls a frame waited for that GPU "
+                 "work first, %lu.%lu ms; it was %s in these frames (gpu_frame_ahead %s)",
                  TENTHS(__atomic_load_n(&g_nvn_fa_answers, __ATOMIC_RELAXED) * 10 / n),
                  (unsigned)__atomic_load_n(&g_nvn_fa_slot, __ATOMIC_RELAXED),
+                 TENTHS(g_nvn_fa_settles * 10 / n), TENTHS(ms10(g_nvn_fa_settle_ticks, n)),
+                 on ? "on" : "off",
+                 mode_name(g_fa_mode, O2N_FRAME_AHEAD_OFF, O2N_FRAME_AHEAD_ALTERNATE));
+        O2N_INFO("frame pacing: frame ahead: not answered early: %lu.%lu waits a frame as the frame "
+                 "before was not done, %lu.%lu as a later fence was on its queue; the service "
+                 "calls that waited most: %s",
                  TENTHS(__atomic_load_n(&g_nvn_fa_prev_waits, __ATOMIC_RELAXED) * 10 / n),
                  TENTHS(__atomic_load_n(&g_nvn_fa_later, __ATOMIC_RELAXED) * 10 / n),
-                 TENTHS(g_nvn_fa_settles * 10 / n), TENTHS(ms10(g_nvn_fa_settle_ticks, n)),
                  ops.len ? buf : "none");
     }
     if (g_sync_ahead_mode != O2N_SYNC_AHEAD_OFF) {
-        O2N_INFO("frame pacing: sync ahead (gpu_sync_ahead %s, %s in these frames): %lu.%lu waits "
-                 "a frame on the syncs of frames not shown ended before the GPU passed their "
-                 "fence; %lu.%lu service calls a frame, %lu.%lu ms, had to wait for that GPU work",
-                 mode_name(g_sync_ahead_mode, O2N_SYNC_AHEAD_OFF, O2N_SYNC_AHEAD_ALTERNATE),
-                 g_sync_ahead ? "on" : "off", TENTHS(g_sa_answers * 10 / n),
-                 TENTHS(g_sa_settles * 10 / n), TENTHS(ms10(g_sa_ticks, n)));
+        O2N_INFO_LONG("frame pacing: sync ahead (gpu_sync_ahead %s, %s in these frames): %lu.%lu "
+                      "waits a frame on the syncs of frames not shown ended before the GPU passed "
+                      "their fence; %lu.%lu service calls a frame, %lu.%lu ms, had to wait for "
+                      "that GPU work",
+                      mode_name(g_sync_ahead_mode, O2N_SYNC_AHEAD_OFF, O2N_SYNC_AHEAD_ALTERNATE),
+                      g_sync_ahead ? "on" : "off", TENTHS(g_sa_answers * 10 / n),
+                      TENTHS(g_sa_settles * 10 / n), TENTHS(ms10(g_sa_ticks, n)));
     }
 }
 
@@ -19925,14 +19931,14 @@ static void fp_pass_log(uint64_t n)
                  UL(g_c0_groups_sent), UL(g_c0_groups_copied));
     }
     fp_cmdmem_log();
-    O2N_INFO_LONG("frame pacing: draws after compute work no barrier waited for %lu.%lu a frame (game "
-             "barriers between: none %lu.%lu, cache invalidations only %lu.%lu, fragments or "
-             "tiles %lu.%lu); compute work a game barrier waited for %lu.%lu a frame; "
-             "dispatches after compute work no barrier waited for %lu.%lu a frame",
-             TENTHS((g_co_open[0] + g_co_open[1] + g_co_open[2]) * 10 / n),
-             TENTHS(g_co_open[0] * 10 / n), TENTHS(g_co_open[1] * 10 / n),
-             TENTHS(g_co_open[2] * 10 / n), TENTHS(g_co_waited * 10 / n),
-             TENTHS(g_co_cs * 10 / n));
+    O2N_INFO_LONG("frame pacing: draws after compute work no barrier waited for %lu.%lu a frame "
+                  "(game barriers between: none %lu.%lu, cache invalidations only %lu.%lu, "
+                  "fragments or tiles %lu.%lu); compute work a game barrier waited for %lu.%lu a "
+                  "frame; dispatches after compute work no barrier waited for %lu.%lu a frame",
+                  TENTHS((g_co_open[0] + g_co_open[1] + g_co_open[2]) * 10 / n),
+                  TENTHS(g_co_open[0] * 10 / n), TENTHS(g_co_open[1] * 10 / n),
+                  TENTHS(g_co_open[2] * 10 / n), TENTHS(g_co_waited * 10 / n),
+                  TENTHS(g_co_cs * 10 / n));
     O2N_INFO("frame pacing: graphics bind calls %lu.%lu a frame", TENTHS(g_bc_calls * 10 / n));
     O2N_INFO("frame pacing: vertex attribute and stream states sent %lu.%lu a frame, %lu.%lu a "
              "frame left out as repeats",
@@ -20251,14 +20257,14 @@ static void fp_feed_log(uint64_t n)
     if (waits) {
         const uint64_t waiter = __atomic_load_n(&g_nvn_feed.wait_tid, __ATOMIC_RELAXED);
         const uint64_t feeder = __atomic_load_n(&g_nvn_feed.feed_tid, __ATOMIC_RELAXED);
-        O2N_INFO("frame pacing: frame hand-off: thread %lu waited for the frame fence for "
-                 "%lu.%lu ms a frame (%lu waits), and thread %lu%s fenced it again after %lu.%lu "
-                 "ms on average. By time: under 1 ms %lu, 1-3 %lu, 3-6 %lu, 6-10 %lu, 10-20 %lu, "
-                 "more %lu",
-                 UL(waiter), TENTHS(ms10(wait_ticks, n)), UL(waits), UL(feeder),
-                 waiter == feeder ? " (the same)" : "",
-                 TENTHS(fences ? ms10(gap_ticks, fences) : 0), UL(gaps[0]), UL(gaps[1]),
-                 UL(gaps[2]), UL(gaps[3]), UL(gaps[4]), UL(gaps[5]));
+        O2N_INFO_LONG("frame pacing: frame hand-off: thread %lu waited for the frame fence for "
+                      "%lu.%lu ms a frame (%lu waits), and thread %lu%s fenced it again after "
+                      "%lu.%lu ms on average. By time: under 1 ms %lu, 1-3 %lu, 3-6 %lu, 6-10 "
+                      "%lu, 10-20 %lu, more %lu",
+                      UL(waiter), TENTHS(ms10(wait_ticks, n)), UL(waits), UL(feeder),
+                      waiter == feeder ? " (the same)" : "",
+                      TENTHS(fences ? ms10(gap_ticks, fences) : 0), UL(gaps[0]), UL(gaps[1]),
+                      UL(gaps[2]), UL(gaps[3]), UL(gaps[4]), UL(gaps[5]));
 #define FW(k) o2n_fw_kind_name(k), TENTHS(ms10(fw[k], n))
         O2N_INFO("frame pacing: the fencing thread's SVCs, ms a frame: all %lu.%lu; %s "
                  "%lu.%lu, %s %lu.%lu, %s %lu.%lu, %s %lu.%lu, %s %lu.%lu, %s %lu.%lu, %s "
@@ -20269,19 +20275,19 @@ static void fp_feed_log(uint64_t n)
         if (ran_known) {
             /* At least: the CPU time of its SVCs is in both figures. */
             const uint64_t ready = wall > ran + in_svcs ? wall - ran - in_svcs : 0;
-            O2N_INFO("frame pacing: of the thread that fences: %lu.%lu ms a frame on the CPU, "
-                     "%lu.%lu ms in its SVCs, and at least %lu.%lu ms ready to run but without a "
-                     "core (or paused, or in the runtime outside SVCs)",
+            O2N_INFO("frame pacing: the fencing thread ran %lu.%lu ms a frame on the CPU, %lu.%lu "
+                     "in its SVCs; ready without a core (paused or in the runtime outside SVCs "
+                     "counts too) at least %lu.%lu", /* read by scripts/runlines.py */
                      TENTHS(ms10(ran, n)), TENTHS(ms10(in_svcs, n)), TENTHS(ms10(ready, n)));
         }
     }
     if (ctl_waits) {
-        O2N_INFO("frame pacing: some games pick their frame rate by the time from the end of a "
-                 "window texture wait to the end of the same thread's next GPU wait. By time: "
-                 "under 25 ms %lu, 25-30 %lu, 30-32 %lu, 32-33 %lu, 33-34 %lu, 34-40 %lu, 40-50 "
-                 "%lu, more %lu",
-                 UL(ctl[0]), UL(ctl[1]), UL(ctl[2]), UL(ctl[3]), UL(ctl[4]), UL(ctl[5]),
-                 UL(ctl[6]), UL(ctl[7]));
+        O2N_INFO_LONG("frame pacing: some games pick their frame rate by the time from the end of "
+                      "a window texture wait to the end of the same thread's next GPU wait. By "
+                      "time: under 25 ms %lu, 25-30 %lu, 30-32 %lu, 32-33 %lu, 33-34 %lu, 34-40 "
+                      "%lu, 40-50 %lu, more %lu",
+                      UL(ctl[0]), UL(ctl[1]), UL(ctl[2]), UL(ctl[3]), UL(ctl[4]), UL(ctl[5]),
+                      UL(ctl[6]), UL(ctl[7]));
     }
     if (win_waits) {
         /* Some games return from 20 to 30 frames a second only after a wait
@@ -20529,41 +20535,43 @@ static void fp_gate_log(void)
         return;
     }
     static uint64_t unshown_last, dropped_last, recs_last, full_last, held_last, sent_last;
-    O2N_INFO_LONG("frame pacing: present gate: 1 frame in %u shown now (fps_limit %u: at least "
-             "1 in %u, at most 1 in %u); shown frames that ended 1, 2, 3, 4 frames: %lu, %lu, %lu, %lu; "
-             "raised %lu, lowered %lu times so far (%lu hitches not counted); %lu submits "
-             "of frames not shown, %lu of their records dropped",
-             __atomic_load_n(&g_pg_k, __ATOMIC_RELAXED), g_o2n_gfx.fps_limit,
-             o2n_pgate_k_min(g_o2n_gfx.fps_limit, g_pg_kmax), g_pg_kmax, UL(g_pg_groups[1]),
-             UL(g_pg_groups[2]), UL(g_pg_groups[3]), UL(g_pg_groups[4]), UL(g_pg_ctl.ups),
-             UL(g_pg_ctl.downs), UL(g_pg_ctl.hitches), UL(grown(&unshown_last, g_pg_unshown)),
-             UL(grown(&dropped_last, g_pg_dropped)));
-    memset(g_pg_groups, 0, sizeof(g_pg_groups));
     uint64_t waited, forced;
     nvn_pgate_cycle(&waited, &forced);
+    O2N_INFO_LONG("frame pacing: present gate: it now shows 1 frame in %u (for fps_limit %u: from "
+                  "1 in %u to 1 in %u; raised %lu times so far, lowered %lu, %lu hitches not "
+                  "counted). Shown frames that ended a group of 1: %lu, of 2: %lu, of 3: %lu, of "
+                  "4: %lu. Frames not shown made %lu submits, and %lu of their records were left "
+                  "out",
+                  __atomic_load_n(&g_pg_k, __ATOMIC_RELAXED), g_o2n_gfx.fps_limit,
+                  o2n_pgate_k_min(g_o2n_gfx.fps_limit, g_pg_kmax), g_pg_kmax, UL(g_pg_ctl.ups),
+                  UL(g_pg_ctl.downs), UL(g_pg_ctl.hitches), UL(g_pg_groups[1]), UL(g_pg_groups[2]),
+                  UL(g_pg_groups[3]), UL(g_pg_groups[4]), UL(grown(&unshown_last, g_pg_unshown)),
+                  UL(grown(&dropped_last, g_pg_dropped)));
+    memset(g_pg_groups, 0, sizeof(g_pg_groups));
     /* In two lines: a log line holds O2N_LOG_LINE_MAX. */
 #define PART(p) UL(g_un_ran[p]), UL(g_un_dropped[p])
-    O2N_INFO_LONG("frame pacing: present gate: frames not shown ran / dropped: passes %lu / %lu, "
-             "dispatches %lu / %lu, texture clears %lu / %lu, resolves %lu / %lu, buffer "
-             "clears %lu / %lu",
-             PART(UN_PASS), PART(UN_CS), PART(UN_CLEAR), PART(UN_RESOLVE), PART(UN_BUF));
+    O2N_INFO_LONG("frame pacing: present gate: work of frames not shown, run / left out: passes "
+                  "%lu / %lu, dispatches %lu / %lu, clears of textures %lu / %lu and of buffers "
+                  "%lu / %lu, resolves %lu / %lu",
+                  PART(UN_PASS), PART(UN_CS), PART(UN_CLEAR), PART(UN_BUF), PART(UN_RESOLVE));
 #undef PART
-    O2N_INFO("frame pacing: present gate: run: %s (%lu kept draws); so far %lu frames "
-             "waited for one the game shows itself, %lu shown that it would not",
-             g_pg_nkeep ? "the shaders of present_gate_keep and new work (the passes and "
-                          "texture clears run above)"
-                        : "what the last 30 shown frames did not all do",
-             UL(g_un_ran[UN_DRAW]), UL(waited), UL(forced));
+    const char *const rule = g_pg_nkeep ? "the shaders of present_gate_keep, and new work (it is "
+                                          "among the passes and texture clears above)"
+                                        : "all that not each of the last 30 shown frames did";
+    O2N_INFO("frame pacing: present gate: what runs is %s (%lu kept draws). So far %lu frames had "
+             "to wait for one the game shows itself, and %lu were shown for the gate alone",
+             rule, UL(g_un_ran[UN_DRAW]), UL(waited), UL(forced));
     const uint64_t recs = grown(&recs_last, g_rp[1].recs), full = grown(&full_last, g_un_full);
-    O2N_INFO("frame pacing: present gate: frames not shown took %lu of their %lu "
-             "records the short way (state, bindings, draws left out) and held %lu "
-             "state records, of which %lu values were sent",
-             UL(recs > full ? recs - full : 0), UL(recs), UL(grown(&held_last, g_held_recs)),
+    const uint64_t quick = recs > full ? recs - full : 0;
+    O2N_INFO("frame pacing: present gate: of the %lu records of frames not shown %lu only passed "
+             "by (state, bindings and draws left out); %lu state records were held back, and %lu "
+             "of the values in them sent later",
+             UL(recs), UL(quick), UL(grown(&held_last, g_held_recs)),
              UL(grown(&sent_last, g_held_sent)));
     if (g_un_new_full) {
-        O2N_INFO("frame pacing: present gate: %lu times so far a group of frames not shown "
-                 "had more than %u new keys; the later ones were new only once",
-                 UL(g_un_new_full), UNSHOWN_NEW_KEYS);
+        O2N_INFO("frame pacing: present gate: a group of frames not shown had more than %u new "
+                 "keys %lu times so far, and those past that were new only once",
+                 UNSHOWN_NEW_KEYS, UL(g_un_new_full));
     }
     if (g_un_evicted) {
         O2N_INFO("frame pacing: present gate: %lu keys of shown frames lost from a full table "
@@ -20595,9 +20603,9 @@ static void fp_steps_log(void)
     for (uint32_t i = 0; i <= O2N_PGATE_KMAX; i++) {
         steps[i] = grown(&steps_last[i], steps[i]);
     }
-    O2N_INFO("frame pacing: frame steps: frames of 1, 2, 3, 4 steps of the game: %lu, %lu, "
-             "%lu, %lu (fps_limit %u: at least %u, at most %u; each held for %u "
-             "refresh(es)); %lu started again after a gap",
+    O2N_INFO("frame pacing: frame steps: %lu frames of one step of the game, %lu of two, %lu of "
+             "three, %lu of four (fps_limit %u: from %u to %u steps, a frame held for %u "
+             "refresh(es)); after a gap %lu began anew",
              UL(steps[1]), UL(steps[2]), UL(steps[3]), UL(steps[4]), g_o2n_gfx.fps_limit, k_min,
              k_max, k_min, UL(grown(&gaps_last, gaps)));
     enum { PLACES = 8 };
@@ -20611,9 +20619,9 @@ static void fp_steps_log(void)
     for (uint32_t i = 0; i < places; i++) {
         text_add(&t, "%s0x%x %u", i ? ", " : "", where[i], frames[i]);
     }
-    O2N_INFO_LONG("frame pacing: frame steps: frames of one step by where they come "
-                  "from (an offset the profile's code gives): %s%sno place %u, more "
-                  "places %u; frames the present gate began as not shown %u",
+    O2N_INFO_LONG("frame pacing: frame steps: where the frames of one step come from, as an offset "
+                  "the profile's code gives: %s%sno place %u, places past these %u; the present "
+                  "gate had begun %u of the frames as not shown",
                   buf, places ? "; " : "", none, other, skipped);
 }
 
@@ -20624,20 +20632,20 @@ static void fp_scene_log(void)
         const uint32_t fps = sgt_fps_now();
         const uint64_t reads = __atomic_load_n(&g_sgt_reads, __ATOMIC_RELAXED);
         const uint64_t frames = g_sgt.n ? g_sgt.n : 1;
-        O2N_INFO_LONG("frame pacing: scene GPU time: %lu shown frames timed for the %s resolution "
-                 "controller, GPU %lu.%lu ms a shown frame on average, most %lu.%lu ms, of the "
-                 "%lu.%lu ms a frame at %u fps allows, plus %lu.%lu ms on average for the part "
-                 "of a frame the GPU does not run (measured on the %lu that came late; %lu "
-                 "hitches left out, %lu with too many timestamps to time); the controller read "
-                 "the figure %lu times; holds so far: %lu for frames over the budget, %lu under "
-                 "it",
-                 UL(g_sgt.n), g_live_on ? "runtime's" : "game's",
-                 TENTHS(g_sgt.sum_us / frames / 100), TENTHS(g_sgt.max_us / 100),
-                 TENTHS(1000000u / fps / 100), fps, TENTHS(g_sgt.rest_us / frames / 100),
-                 UL(g_sgt.late), UL(g_sgt.hitches), UL(g_sgt.full),
-                 UL(grown(&g_sgt.reads0, reads)),
-                 UL(__atomic_load_n(&g_sgt_holds[0], __ATOMIC_RELAXED)),
-                 UL(__atomic_load_n(&g_sgt_holds[1], __ATOMIC_RELAXED)));
+        O2N_INFO_LONG("frame pacing: scene GPU time for the %s resolution controller: %lu shown "
+                      "frames were timed, with %lu.%lu ms on the GPU on average and %lu.%lu ms at "
+                      "most, where %u fps leave %lu.%lu ms. %lu.%lu ms on average came on top for "
+                      "the time the GPU does not run (from the %lu frames that were late). Not "
+                      "timed: %lu hitches, and %lu frames with too many timestamps. The controller "
+                      "read the figure %lu times. Holds so far: %lu for frames over the budget, "
+                      "%lu under it",
+                      g_live_on ? "runtime's" : "game's", UL(g_sgt.n),
+                      TENTHS(g_sgt.sum_us / frames / 100), TENTHS(g_sgt.max_us / 100), fps,
+                      TENTHS(1000000u / fps / 100), TENTHS(g_sgt.rest_us / frames / 100),
+                      UL(g_sgt.late), UL(g_sgt.hitches), UL(g_sgt.full),
+                      UL(grown(&g_sgt.reads0, reads)),
+                      UL(__atomic_load_n(&g_sgt_holds[0], __ATOMIC_RELAXED)),
+                      UL(__atomic_load_n(&g_sgt_holds[1], __ATOMIC_RELAXED)));
         g_sgt.n = g_sgt.sum_us = g_sgt.max_us = g_sgt.rest_us = 0;
         g_sgt.late = g_sgt.hitches = g_sgt.full = 0;
     }
@@ -20658,11 +20666,11 @@ static void fp_replay_log(uint64_t n)
     const uint64_t lists = grown(&lists_last, g_split_lists);
     const uint64_t lists_un = grown(&lists_un_last, g_split_lists_un);
     const uint64_t dry = grown(&dry_last, g_split_dry);
-    O2N_INFO("frame pacing: early lists: %lu.%lu a frame, %lu.%lu of them in frames not "
-             "shown, %lu.%lu sent sooner because the GPU had done every earlier list (a "
-             "submit's replay hands its commands to the GPU after 0.5 ms, then every "
-             "1.5 ms, or after 0.3 ms when the GPU has nothing to do)",
-             TENTHS(lists * 10 / n), TENTHS(lists_un * 10 / n), TENTHS(dry * 10 / n));
+    O2N_INFO_LONG("frame pacing: early lists (the replay of a submit gives the GPU what it has "
+                  "after 0.5 ms and then each 1.5 ms, or after 0.3 ms if the GPU has run dry): "
+                  "%lu.%lu a frame, of which %lu.%lu in frames not shown and %lu.%lu sent early "
+                  "for a dry GPU",
+                  TENTHS(lists * 10 / n), TENTHS(lists_un * 10 / n), TENTHS(dry * 10 / n));
     static uint64_t rp_last[2][3];
     uint64_t submits[2], ticks[2], recs[2];
     for (uint32_t k = 0; k < 2; k++) {
@@ -20676,25 +20684,25 @@ static void fp_replay_log(uint64_t n)
 #define SIDE(k)                                                                                    \
     TENTHS(submits[k] * 10 / n), TENTHS(ticks[k] / 1920 / n), UL(recs[k] / n),                     \
         UL(recs[k] ? ticks[k] * 625 / 12 / recs[k] : 0)
-    O2N_INFO_LONG("frame pacing: replay of the game's submits a frame: frames shown %lu.%lu "
-                  "submits, %lu.%lu ms, %lu records (%lu ns a record); frames not shown "
-                  "%lu.%lu submits, %lu.%lu ms, %lu records (%lu ns a record); fence waits "
-                  "read from list progress reports %lu.%lu, made %lu.%lu",
+    O2N_INFO_LONG("frame pacing: replay of the game's submits, in a frame: %lu.%lu submits took "
+                  "%lu.%lu ms with %lu records (each %lu ns) for frames shown, %lu.%lu submits "
+                  "%lu.%lu ms with %lu records (each %lu ns) for frames not shown. Of the waits "
+                  "for fences %lu.%lu were known to be over by the lists' progress reports, and "
+                  "%lu.%lu were made",
                   SIDE(0), SIDE(1), TENTHS(skipped * 10 / n), TENTHS(waited * 10 / n));
 #undef SIDE
     const FpWindow *w = &g_fp.w;
     const uint64_t gaps = w->gap_n ? w->gap_n : 1, edges = w->edge_n ? w->edge_n : 1;
-    O2N_INFO_LONG("frame pacing: GPU gaps: the queue that presents had no timed work "
-                  "%lu.%lu ms a frame between the early lists of a submit (the replay "
-                  "behind the GPU; %lu.%lu of it in frames not shown), %lu.%lu between the "
-                  "game's submits in a frame, %lu.%lu "
-                  "from a frame's end to the next one's first submit (%lu and %lu frames "
-                  "read); the gaps also hold work on other queues, the present copy and "
-                  "waits for fences",
-                  TENTHS(fp_gpu_x10(w->gap_split / gaps)),
-                  TENTHS(fp_gpu_x10(w->gap_split_un / gaps)),
+    /* scripts/pacing.py reads the first figure. */
+    O2N_INFO_LONG("frame pacing: GPU gaps, ms a frame without timed work on the queue that "
+                  "presents: %lu.%lu from a frame's end to the next one's first submit, %lu.%lu "
+                  "between submits, %lu.%lu between a submit's early lists, as the replay was "
+                  "behind the GPU (%lu.%lu of that in frames not shown). Work of other queues, the "
+                  "present's copy and waits for fences are in them too (%lu and %lu frames read)",
+                  TENTHS(fp_gpu_x10(w->gap_edge / edges)),
                   TENTHS(fp_gpu_x10(w->gap_submit / gaps)),
-                  TENTHS(fp_gpu_x10(w->gap_edge / edges)), UL(w->gap_n), UL(w->edge_n));
+                  TENTHS(fp_gpu_x10(w->gap_split / gaps)),
+                  TENTHS(fp_gpu_x10(w->gap_split_un / gaps)), UL(w->edge_n), UL(w->gap_n));
 }
 
 /* How busy the GPU and the service thread were, and the GPU's clock. */
@@ -20712,18 +20720,19 @@ static void fp_busy_log(uint64_t n)
         in_top[i] = top[i] < NC_OPS ? ns_ms10(op_ns[top[i]], n) : 0;
     }
     const uint64_t read = n - w->late;
-    O2N_INFO("frame pacing: GPU busy %lu.%lu %s a frame (%lu GPU ticks per ms over these "
-             "frames; %lu frames unread, %lu submits untimed); service thread %lu.%lu ms a "
-             "frame, most in %s %lu.%lu, %s %lu.%lu, %s %lu.%lu",
-             TENTHS(read ? fp_gpu_x10(w->busy / read) : 0), g_fp.tpm ? "ms" : "kticks",
-             UL(g_fp.tpm), UL(w->late), UL(w->untimed), TENTHS(ns_ms10(service, n)),
-             fp_op_name(top[0]), TENTHS(in_top[0]), fp_op_name(top[1]), TENTHS(in_top[1]),
-             fp_op_name(top[2]), TENTHS(in_top[2]));
+    O2N_INFO_LONG("frame pacing: GPU busy %lu.%lu %s a frame (at %lu GPU ticks per ms; not read: "
+                  "%lu frames, not timed: %lu submits); the service thread worked %lu.%lu ms a "
+                  "frame, the most of it on %s %lu.%lu, %s %lu.%lu and %s %lu.%lu",
+                  TENTHS(read ? fp_gpu_x10(w->busy / read) : 0), g_fp.tpm ? "ms" : "kticks",
+                  UL(g_fp.tpm), UL(w->late), UL(w->untimed), TENTHS(ns_ms10(service, n)),
+                  fp_op_name(top[0]), TENTHS(in_top[0]), fp_op_name(top[1]), TENTHS(in_top[1]),
+                  fp_op_name(top[2]), TENTHS(in_top[2]));
     if (w->clk_n) {
         const int64_t lo = w->clk_min / 100000, hi = w->clk_max / 100000;
-        O2N_INFO("frame pacing: GPU clock: a frame's GPU end minus its present on the CPU "
-                 "clock %s%ld.%ld to %s%ld.%ld ms over %lu frames (near 0 to a few ms when the "
-                 "two clocks start together)",
+        /* Up to the ms read by scripts/pacing.py. */
+        O2N_INFO("frame pacing: GPU clock: a frame's GPU end minus its present on the CPU clock "
+                 "%s%ld.%ld to %s%ld.%ld ms in %lu frames (0 to a few ms if both clocks started "
+                 "together)",
                  lo < 0 ? "-" : "", labs((long)lo) / 10, labs((long)lo) % 10, hi < 0 ? "-" : "",
                  labs((long)hi) / 10, labs((long)hi) % 10, UL(w->clk_n));
     }
@@ -20734,38 +20743,41 @@ static void fp_waits_log(uint64_t n)
 {
     const uint64_t *t = g_fp.w.tot;
     if (g_serialize) {
-        O2N_INFO("frame pacing: gpu_serialize waited %lu.%lu ms a frame in %lu.%lu waits for "
-                 "queues work went to since their last wait, %lu.%lu ms in %lu.%lu waits for "
-                 "idle ones",
-                 TENTHS(ms10(t[TOT_SER_SENT], n)), TENTHS(t[TOT_SER_SENT_N] * 10 / n),
-                 TENTHS(ms10(t[TOT_SER_IDLE], n)), TENTHS(t[TOT_SER_IDLE_N] * 10 / n));
+        O2N_INFO("frame pacing: gpu_serialize, in a frame: %lu.%lu waits of %lu.%lu ms together "
+                 "for queues with work since the wait before, %lu.%lu of %lu.%lu ms for queues "
+                 "without",
+                 TENTHS(t[TOT_SER_SENT_N] * 10 / n), TENTHS(ms10(t[TOT_SER_SENT], n)),
+                 TENTHS(t[TOT_SER_IDLE_N] * 10 / n), TENTHS(ms10(t[TOT_SER_IDLE], n)));
     }
+    const uint64_t present_ns = t[TOT_NC + NC_PRESENT];
+    /* Two lines, each whole for scripts/pacing.py. */
+    O2N_INFO("frame pacing: lazy memory: %lu GPU blocks mapped, %lu faults, %lu reclaim pauses, "
+             "%lu compressed chunks brought back (%lu.%lu ms a frame), %lu starvation relief "
+             "pauses",
+             UL(t[TOT_BLOCKS]), UL(t[TOT_FAULTS]), UL(t[TOT_PAUSES]), UL(t[TOT_ZBACK]),
+             TENTHS(ns_ms10(t[TOT_ZBACK_NS], n)), UL(t[TOT_RELIEF]));
     O2N_INFO("frame pacing: game threads waited %lu.%lu ms a frame in service calls, %lu.%lu ms "
-             "for the GPU or the display (service: present %lu.%lu, sync poll %lu.%lu); %lu GPU "
-             "blocks mapped, %lu lazy-memory faults, %lu reclaim pauses, %lu compressed chunks "
-             "brought back (%lu.%lu ms a frame), %lu starvation relief pauses",
+             "for the GPU or the display (in the service: present %lu.%lu, sync poll %lu.%lu)",
              TENTHS(ms10(t[TOT_WAIT_RPC], n)), TENTHS(ms10(t[TOT_WAIT_GPU], n)),
-             TENTHS(ns_ms10(t[TOT_NC + NC_PRESENT], n)),
-             TENTHS(ns_ms10(t[TOT_NC + NC_SYNC_POLL], n)), UL(t[TOT_BLOCKS]), UL(t[TOT_FAULTS]),
-             UL(t[TOT_PAUSES]), UL(t[TOT_ZBACK]), TENTHS(ns_ms10(t[TOT_ZBACK_NS], n)),
-             UL(t[TOT_RELIEF]));
+             TENTHS(ns_ms10(present_ns, n)), TENTHS(ns_ms10(t[TOT_NC + NC_SYNC_POLL], n)));
     if (g_nvn_present_game) {
+        const uint64_t aside = t[TOT_PP_N];
+        /* The start and the first figure are for scripts/pacing.py and runlines.py. */
         O2N_INFO("frame pacing:   of those, waits for a window texture (gpu_present_wait game): "
-                 "%lu.%lu ms a frame in %lu.%lu waits a frame; presents that waited for a "
-                 "swapchain image while later work ran %lu.%lu a frame, %lu.%lu ms each",
+                 "%lu.%lu ms a frame (%lu.%lu waits); %lu.%lu presents a frame were put behind "
+                 "later work for want of a swapchain image, for %lu.%lu ms each",
                  TENTHS(ms10(t[TOT_WIN_TICKS], n)), TENTHS(t[TOT_WIN_N] * 10 / n),
-                 TENTHS(t[TOT_PP_N] * 10 / n),
-                 TENTHS(t[TOT_PP_N] ? ms10(t[TOT_PP_TICKS], t[TOT_PP_N]) : 0));
+                 TENTHS(aside * 10 / n), TENTHS(aside ? ms10(t[TOT_PP_TICKS], aside) : 0));
     }
-    O2N_INFO_LONG("frame pacing: present op %lu.%lu ms a frame: waiting for a swapchain image (%u "
-             "images) %lu.%lu, for command memory %lu.%lu, in dkQueuePresentImage %lu.%lu, the "
-             "rest is the copy; other submits waited %lu.%lu ms a frame for command memory; "
-             "%lu KiB of command memory a frame (rings of %u KiB on the first queue, %u KiB on "
-             "the others)",
-             TENTHS(ns_ms10(t[TOT_NC + NC_PRESENT], n)), g_sc_nimg, TENTHS(ms10(t[TOT_ACQUIRE], n)),
-             TENTHS(ms10(t[TOT_PRING], n)), TENTHS(ms10(t[TOT_QPRESENT], n)),
-             TENTHS(ms10(t[TOT_RINGWAIT] - t[TOT_PRING], n)),
-             UL(t[TOT_RING] * (RING_SLICE >> 10) / n), RING_SLICES * RING_SLICE >> 10,
+    O2N_INFO_LONG("frame pacing: a present took %lu.%lu ms a frame in the service: %lu.%lu for a "
+                  "free swapchain image (there are %u), %lu.%lu for command memory, %lu.%lu in "
+                  "dkQueuePresentImage, and the copy. Other submits waited %lu.%lu ms a frame for "
+                  "command memory. A frame uses %lu KiB of it, from a ring of %u KiB on the first "
+                  "queue and %u KiB on the others",
+                  TENTHS(ns_ms10(present_ns, n)), TENTHS(ms10(t[TOT_ACQUIRE], n)), g_sc_nimg,
+                  TENTHS(ms10(t[TOT_PRING], n)), TENTHS(ms10(t[TOT_QPRESENT], n)),
+                  TENTHS(ms10(t[TOT_RINGWAIT] - t[TOT_PRING], n)),
+                  UL(t[TOT_RING] * (RING_SLICE >> 10) / n), RING_SLICES * RING_SLICE >> 10,
              RING_SLICES_SMALL * RING_SLICE >> 10);
     O2N_INFO("frame pacing: RomFS reads %lu.%lu ms, reclaim pauses %lu.%lu ms, fps_limit sleep "
              "%lu.%lu ms a frame",
@@ -20792,12 +20804,11 @@ static void fp_recorder_log(uint64_t n)
     O2N_INFO("frame pacing: the presenting game thread ran %lu.%lu ms a frame on the CPU, from "
              "present to present (without its waits and the fps_limit sleep)",
              TENTHS(ms10(t[TOT_PCPU], n)));
-    O2N_INFO_LONG("frame pacing: the game's SVC calls a frame: %lu.%lu (ArbitrateLock %lu.%lu, "
-                  "ArbitrateUnlock %lu.%lu, WaitForAddress %lu.%lu, SignalToAddress %lu.%lu, "
-                  "SleepThread %lu.%lu); recordings ended %lu.%lu a frame, %lu KiB of records "
-                  "a frame; the game's memory callbacks %lu.%lu a frame (control memory "
-                  "%lu.%lu), %lu.%lu ms a frame in them on all threads together (the longest "
-                  "%lu.%lu ms)",
+    O2N_INFO_LONG("frame pacing: the game, in a frame: %lu.%lu SVC calls (of them ArbitrateLock "
+                  "%lu.%lu, ArbitrateUnlock %lu.%lu, WaitForAddress %lu.%lu, SignalToAddress "
+                  "%lu.%lu, SleepThread %lu.%lu), %lu.%lu recordings ended with %lu KiB of "
+                  "records, and %lu.%lu calls of its memory callbacks (%lu.%lu more for control "
+                  "memory) that took %lu.%lu ms, all threads together, the longest %lu.%lu ms",
                   TENTHS(t[TOT_SVC_ALL] * 10 / n), TENTHS(t[TOT_SVC] * 10 / n),
                   TENTHS(t[TOT_SVC + 1] * 10 / n), TENTHS(t[TOT_SVC + 2] * 10 / n),
                   TENTHS(t[TOT_SVC + 3] * 10 / n), TENTHS(t[TOT_SVC + 4] * 10 / n),
@@ -20817,15 +20828,15 @@ static void fp_recorder_log(uint64_t n)
         const uint64_t spills = grown_at(&spills_last, &s->spills);
         const uint64_t bytes = grown_at(&bytes_last, &s->spill_bytes);
         const uint64_t fails = grown_at(&fails_last, &s->spill_fails);
-        O2N_INFO_LONG("frame pacing: command memory: %lu.%lu blocks of the runtime's own a frame "
-                      "instead of the game's memory callback, %lu KiB of records a frame in "
-                      "them; %u blocks held now, at most %u since the start; %lu.%lu asks a "
-                      "frame got none; it was %s in these frames (nvn_command_ask %s)",
-                      TENTHS(spills * 10 / n), UL((bytes >> 10) / n),
+        const bool on = __atomic_load_n(&g_o2n_nvn_cmd_spill, __ATOMIC_RELAXED);
+        O2N_INFO_LONG("frame pacing: command memory (nvn_command_ask %s, %s in these frames): "
+                      "%lu.%lu times a frame the runtime gave a block of its own and did not call "
+                      "the game's memory callback, for %lu KiB of records a frame; %lu.%lu times "
+                      "it had none. It holds %u blocks now, and held %u at most",
+                      g_o2n_nvn_cmd_spill_alt ? "alternate" : "spill", on ? "on" : "off",
+                      TENTHS(spills * 10 / n), UL((bytes >> 10) / n), TENTHS(fails * 10 / n),
                       __atomic_load_n(&g_spill_live, __ATOMIC_RELAXED),
-                      __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED), TENTHS(fails * 10 / n),
-                      __atomic_load_n(&g_o2n_nvn_cmd_spill, __ATOMIC_RELAXED) ? "on" : "off",
-                      g_o2n_nvn_cmd_spill_alt ? "alternate" : "spill");
+                      __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED));
     }
     static uint64_t bad_last, zero_last;
     const uint64_t bad = grown_at(&bad_last, &s->call_fails);
@@ -20835,13 +20846,13 @@ static void fp_recorder_log(uint64_t n)
                  "%lu in these frames, %lu of them handle 0 (a recording not ended)",
                  UL(bad), UL(zero));
     }
-    if (g_fp.w.scpu_n) {
-        O2N_INFO_LONG("frame pacing: present gate: a shown frame alone ran %lu.%lu ms on the "
-                      "presenting thread's CPU (from its start at the gate to its present: "
-                      "one step of the game and its draw; %lu groups); a group of one frame "
-                      "fewer fit in its refreshes with a quarter to spare %u groups in a row, "
-                      "%u needed",
-                      TENTHS(ms10(g_fp.w.scpu, g_fp.w.scpu_n)), UL(g_fp.w.scpu_n), g_pg_ctl.spare,
+    const uint64_t alone = g_fp.w.scpu_n;
+    if (alone) {
+        O2N_INFO_LONG("frame pacing: present gate: the presenting thread ran %lu.%lu ms for a "
+                      "shown frame alone, which is one step of the game and its draw, from the "
+                      "gate to the present (%lu groups). For %u groups in a row one frame fewer "
+                      "would have fit in the refreshes with a quarter to spare; it takes %u",
+                      TENTHS(ms10(g_fp.w.scpu, alone)), UL(alone), g_pg_ctl.spare,
                       g_pg_ctl.spare_need);
     }
 }
@@ -20869,48 +20880,49 @@ static void fp_post_log(uint64_t n)
     const uint32_t queued_most =
         __atomic_exchange_n(&g_nvn_post.presents_most, 0u, __ATOMIC_RELAXED);
     const uint32_t list_most = __atomic_exchange_n(&g_nvn_post.long_most, 0u, __ATOMIC_RELAXED);
-    O2N_INFO_LONG("frame pacing: queued queue work %s: submits %lu.%lu, fences %lu.%lu, queue "
-             "waits %lu.%lu, presents %lu.%lu, finalizes %lu.%lu a frame (%lu made "
-             "synchronously: %lu with a control list too long to copy, %lu with one that "
-             "does not read as one, %lu not fitting the copy ring; the longest list copied "
-             "%u pieces; %lu waited for room); presents queued at most %u at once, %lu "
-             "waited for an earlier one to run; ahead of queued work: sync waits answered "
-             "%lu.%lu, pool ranges and textures made %lu.%lu a frame; sync waits that let "
-             "later queued work run while the GPU had not passed their fence %lu.%lu a "
-             "frame; service calls that waited for queued work:%s",
-             __atomic_load_n(&g_nvn_post.on, __ATOMIC_RELAXED) ? "on" : "off", TENTHS(posts[0]),
-             TENTHS(posts[1]), TENTHS(posts[2]), TENTHS(posts[3]), TENTHS(posts[4]),
-             UL(grown_at(&sync_last, &g_nvn_post.sync_calls)),
-             UL(grown_at(&long_last, &g_nvn_post.sync_long)),
-             UL(grown_at(&broken_last, &g_nvn_post.sync_broken)),
-             UL(grown_at(&ring_last, &g_nvn_post.sync_ring)), list_most,
-             UL(grown_at(&full_last, &g_nvn_post.full_waits)), queued_most,
-             UL(grown_at(&present_last, &g_nvn_post.present_waits)),
-             TENTHS(early * 10 / n), TENTHS(made * 10 / n), TENTHS(deferred * 10 / n),
-             t.len ? buf : " none");
+    const uint64_t sync = grown_at(&sync_last, &g_nvn_post.sync_calls);
+    const uint64_t too_long = grown_at(&long_last, &g_nvn_post.sync_long);
+    const uint64_t broken = grown_at(&broken_last, &g_nvn_post.sync_broken);
+    const uint64_t no_room = grown_at(&ring_last, &g_nvn_post.sync_ring);
+    const uint64_t full = grown_at(&full_last, &g_nvn_post.full_waits);
+    const uint64_t behind = grown_at(&present_last, &g_nvn_post.present_waits);
+    O2N_INFO_LONG("frame pacing: queue work the game does not wait for is %s: %lu.%lu submits, "
+                  "%lu.%lu fences, %lu.%lu queue waits, %lu.%lu presents and %lu.%lu finalizes a "
+                  "frame. The game did wait for %lu: %lu had a control list too long to copy, %lu "
+                  "one that does not read as a list, %lu no room in the copy ring (the longest "
+                  "copied has %u pieces). %lu waited for a free place. At most %u presents were "
+                  "queued at once, %lu waited for one before. Answered ahead of the queue, in a "
+                  "frame: %lu.%lu sync waits, %lu.%lu pool ranges and textures. %lu.%lu sync "
+                  "waits a frame let later work run before the GPU passed their fence. Service "
+                  "calls that waited for the queue:%s",
+                  __atomic_load_n(&g_nvn_post.on, __ATOMIC_RELAXED) ? "on" : "off",
+                  TENTHS(posts[0]), TENTHS(posts[1]), TENTHS(posts[2]), TENTHS(posts[3]),
+                  TENTHS(posts[4]), UL(sync), UL(too_long), UL(broken), UL(no_room), list_most,
+                  UL(full), queued_most, UL(behind), TENTHS(early * 10 / n), TENTHS(made * 10 / n),
+                  TENTHS(deferred * 10 / n), t.len ? buf : " none");
 }
 
 /* Shader loads, and the thread that reads them ahead (g_pf). */
 static void fp_loads_log(uint64_t n)
 {
     const uint64_t *t = g_fp.w.tot;
-    O2N_INFO("frame pacing: %lu shader loads took %lu.%lu ms a frame (%lu.%lu reading the shader "
-             "pack); making %lu GPU blocks %lu.%lu ms a frame; since the start %lu of %lu loads "
-             "reused a shader loaded before (%u kept)",
+    O2N_INFO("frame pacing: %lu shaders were loaded, in %lu.%lu ms a frame, of which %lu.%lu went "
+             "to reading the shader pack; %lu GPU blocks were made, in %lu.%lu ms a frame. Since "
+             "the start %lu of %lu loads found theirs loaded before (%u kept)",
              UL(t[TOT_LOAD_N]), TENTHS(ms10(t[TOT_LOAD], n)), TENTHS(ms10(t[TOT_LOAD_READ], n)),
              UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_ld_reused), UL(g_ld_n),
              g_sh_table_n);
-    const bool locked = g_pf.up;
+    const bool locked = g_pf.up; /* its thread runs */
     if (locked) {
         mutexLock(&g_pf.lock);
     }
-    O2N_INFO("frame pacing: shader prefetch since the start: %lu read ahead, %lu loads found "
-             "them read, %lu waited for the read (%lu ms in all), %lu read their own, %lu "
-             "dropped, %lu evicted unused, %lu reads failed, %lu left out for the runtime "
-             "heap's room",
-             UL(g_pf.asked), UL(g_pf.found), UL(g_pf.waited), UL(fp_ms(g_pf.wait_ticks)),
-             UL(g_pf.own), UL(g_pf.dropped), UL(g_pf.evicted), UL(g_pf.failed_reads),
-             UL(g_pf.heap_skips));
+    O2N_INFO_LONG("frame pacing: shaders read ahead since the start: %lu, and %lu reads that "
+                  "failed; %lu loads had theirs ready, %lu waited for it (%lu ms in all), %lu "
+                  "read it themselves. Not used: %lu dropped, %lu evicted, and %lu not read as "
+                  "the runtime's heap was short",
+                  UL(g_pf.asked), UL(g_pf.failed_reads), UL(g_pf.found), UL(g_pf.waited),
+                  UL(fp_ms(g_pf.wait_ticks)), UL(g_pf.own), UL(g_pf.dropped), UL(g_pf.evicted),
+                  UL(g_pf.heap_skips));
     if (g_pf.reads) {
         const uint64_t queued = armTicksToNs(g_pf.queue_ticks) / g_pf.reads / 1000u;
         const uint64_t reading = armTicksToNs(g_pf.read_ticks) / g_pf.reads / 1000u;
@@ -20950,10 +20962,10 @@ static void fp_window_next(void)
     windows++;
     memset(&g_fp.w, 0, sizeof(g_fp.w));
     g_fp.hitches = 0;
-    g_cs_skipped = 0;
-    memset(g_cs_disarm, 0, sizeof(g_cs_disarm));
-    memset(g_co_open, 0, sizeof(g_co_open));
     g_co_waited = g_co_cs = 0;
+    memset(g_co_open, 0, sizeof(g_co_open));
+    memset(g_cs_disarm, 0, sizeof(g_cs_disarm));
+    g_cs_skipped = 0;
     g_bc_calls = 0;
     g_vs_sent = g_vs_repeats = 0;
     g_sa_answers = g_sa_settles = g_sa_ticks = 0;
@@ -21077,32 +21089,36 @@ static void sgt_note(uint64_t r, uint64_t gpu_us, uint64_t took_us)
         return;
     }
     const uint64_t budget_us = 1000000u / fps;
-    if (gpu_us > 3 * budget_us || took_us > 3 * budget_us) {
+    const uint64_t most = 3 * budget_us;
+    if (gpu_us > most || took_us > most) {
         g_sgt.hitches++;
         return;
     }
-    if (took_us > budget_us + budget_us / 16) {
+    const bool late = took_us > budget_us + budget_us / 16;
+    if (late) {
         uint64_t rest = took_us > gpu_us ? took_us - gpu_us : 0;
         rest = rest < budget_us / 2 ? rest : budget_us / 2;
-        g_sgt_rest_us = (3 * g_sgt_rest_us + rest + 3) / 4;
         g_sgt.late++;
+        g_sgt_rest_us = (3 * g_sgt_rest_us + rest + 3) / 4;
     } else {
         g_sgt_rest_us -= (g_sgt_rest_us + 31) / 32;
     }
     const uint64_t ns = (gpu_us + g_sgt_rest_us) * 1000u * fps / 60u * 100u / g_sgt_aim;
     __atomic_store_n(&g_sgt_ns, ns, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_sgt_of, r, __ATOMIC_RELEASE);
-    g_sgt.n++;
+    __atomic_store_n(&g_sgt_of, r, __ATOMIC_RELEASE); /* after the figure it is of */
+    if (g_sgt.max_us < gpu_us) {
+        g_sgt.max_us = gpu_us;
+    }
     g_sgt.sum_us += gpu_us;
     g_sgt.rest_us += g_sgt_rest_us;
-    g_sgt.max_us = gpu_us > g_sgt.max_us ? gpu_us : g_sgt.max_us;
+    g_sgt.n++;
     if (!g_sgt.logged) {
+        O2N_INFO("NVN: scene GPU time: each shown frame's GPU time goes to the %s resolution "
+                 "controller now. The first is %lu.%lu ms, where fps_limit %u leaves %lu.%lu ms, "
+                 "and is passed on as %lu.%lu ms of a 60 Hz refresh",
+                 g_live_on ? "runtime's" : "game's", TENTHS(gpu_us / 100), fps,
+                 TENTHS(budget_us / 100), TENTHS(ns / 100000));
         g_sgt.logged = true;
-        O2N_INFO("NVN: scene GPU time: the %s resolution controller gets the GPU time of "
-                 "each shown frame from now on (first: %lu.%lu ms of the %lu.%lu ms fps_limit %u "
-                 "allows, given as %lu.%lu ms of a 60 Hz refresh)",
-                 g_live_on ? "runtime's" : "game's", TENTHS(gpu_us / 100), TENTHS(budget_us / 100),
-                 fps, TENTHS(ns / 100000));
     }
 }
 
@@ -21129,10 +21145,11 @@ static uint64_t max_u64(uint64_t a, uint64_t b)
 static void pgate_note(uint32_t group, const GateFrame *f)
 {
     if (!g_pg_ctl_up) {
-        o2n_pgate_ctl_init(&g_pg_ctl, g_o2n_gfx.fps_limit, g_pg_kmax);
         g_pg_ctl_up = true;
+        o2n_pgate_ctl_init(&g_pg_ctl, g_o2n_gfx.fps_limit, g_pg_kmax);
     }
-    g_pg_groups[group < O2N_PGATE_KMAX ? group : O2N_PGATE_KMAX]++;
+    const uint32_t at = group < O2N_PGATE_KMAX ? group : O2N_PGATE_KMAX;
+    g_pg_groups[at]++;
     uint64_t need = 0, fewer = 0; /* unknown without the GPU's part */
     if (f->gpu) {
         need = max_u64(f->gpu, max_u64(f->cpu, f->replay));
@@ -21151,10 +21168,10 @@ static void pgate_note(uint32_t group, const GateFrame *f)
     static uint32_t lines;
     if (lines < 16) {
         lines++;
-        O2N_INFO("NVN: present gate: 1 frame in %u shown now (was 1 in %u): a shown frame took "
-                 "%lu.%lu ms for %u refresh(es), GPU %lu.%lu ms (0: not known), presenting "
-                 "thread %lu.%lu ms, replay %lu.%lu ms",
-                 k, was, TENTHS(f->took / 100), group, TENTHS(f->gpu / 100), TENTHS(f->cpu / 100),
+        O2N_INFO("NVN: present gate: from 1 frame in %u shown to 1 in %u. A shown frame took "
+                 "%lu.%lu ms, for %u refresh(es): %lu.%lu ms on the GPU (0: not known), %lu.%lu "
+                 "ms on the presenting thread, %lu.%lu ms of replay",
+                 was, k, TENTHS(f->took / 100), group, TENTHS(f->gpu / 100), TENTHS(f->cpu / 100),
                  TENTHS(f->replay / 100));
     }
 }
@@ -21178,20 +21195,20 @@ static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t
              TENTHS(read ? fp_gpu_x10(busy) : 0), g_fp.tpm ? "ms" : "kticks", timed,
              UL(service / 1000000u), fp_op_name(top),
              UL(top < NC_OPS ? op_ns[top] / 1000000u : 0), UL(op_ns[NC_PRESENT] / 1000000u));
-    O2N_INFO("frame pacing: frame %lu: game threads waited %lu ms in service calls (longest "
-             "%lu ms) and %lu ms for the GPU or the display; %lu GPU blocks mapped, %lu "
-             "lazy-memory faults, %lu reclaim pauses, %lu compressed chunks brought back "
-             "(%lu ms), %lu starvation relief pauses",
-             r, UL(fp_ms(d[TOT_WAIT_RPC])), UL(fp_ms(b->wait_max)), UL(fp_ms(d[TOT_WAIT_GPU])),
-             UL(d[TOT_BLOCKS]), UL(d[TOT_FAULTS]), UL(d[TOT_PAUSES]), UL(d[TOT_ZBACK]),
-             UL(d[TOT_ZBACK_NS] / 1000000u), UL(d[TOT_RELIEF]));
-    O2N_INFO_LONG("frame pacing: frame %lu ended at uptime %lu ms: the service thread waited %lu "
-             "ms for a swapchain image, %lu ms in dkQueuePresentImage and %lu ms for command "
-             "memory; %lu RomFS reads took %lu ms; reclaim pauses %lu ms; fps_limit sleep "
-             "%lu ms",
-             r, UL(fp_ms(b->tick)), UL(fp_ms(d[TOT_ACQUIRE])), UL(fp_ms(d[TOT_QPRESENT])),
-             UL(fp_ms(d[TOT_RINGWAIT])), UL(d[TOT_ROMFS_READS]), UL(fp_ms(d[TOT_ROMFS])),
-             UL(d[TOT_PAUSE_NS] / 1000000u), UL(fp_ms(d[TOT_LIMIT])));
+    O2N_INFO_LONG("frame pacing: frame %lu: the game's threads waited %lu ms for service calls "
+                  "(%lu ms for one) and %lu ms for the GPU or the display; %lu GPU blocks were "
+                  "mapped; lazy memory had %lu faults, %lu reclaim pauses, %lu starvation relief "
+                  "pauses and %lu compressed chunks to bring back (%lu ms)",
+                  r, UL(fp_ms(d[TOT_WAIT_RPC])), UL(fp_ms(b->wait_max)), UL(fp_ms(d[TOT_WAIT_GPU])),
+                  UL(d[TOT_BLOCKS]), UL(d[TOT_FAULTS]), UL(d[TOT_PAUSES]), UL(d[TOT_RELIEF]),
+                  UL(d[TOT_ZBACK]), UL(d[TOT_ZBACK_NS] / 1000000u));
+    O2N_INFO_LONG("frame pacing: frame %lu, to uptime %lu ms: the service thread was %lu ms "
+                  "without a swapchain image, %lu ms in dkQueuePresentImage and %lu ms without "
+                  "command memory; reclaim paused threads for %lu ms, the fps_limit sleep took "
+                  "%lu ms, and %lu RomFS reads %lu ms",
+                  r, UL(fp_ms(b->tick)), UL(fp_ms(d[TOT_ACQUIRE])), UL(fp_ms(d[TOT_QPRESENT])),
+                  UL(fp_ms(d[TOT_RINGWAIT])), UL(d[TOT_PAUSE_NS] / 1000000u),
+                  UL(fp_ms(d[TOT_LIMIT])), UL(d[TOT_ROMFS_READS]), UL(fp_ms(d[TOT_ROMFS])));
     if (b->ipc_long) {
         char service_name[O2N_IPC_NAME_MAX];
         o2n_ipc_handle_name(b->ipc_handle, service_name, sizeof(service_name));
@@ -21219,21 +21236,21 @@ static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t
              "thread waiting for memory or a failed map)",
              r, UL(d[TOT_URGENT]), UL(d[TOT_URGENT_WAITED]));
     if (g_serialize) {
-        O2N_INFO("frame pacing: frame %lu: gpu_serialize waited %lu ms in %lu waits for "
-                 "queues work went to since their last wait, %lu ms in %lu waits for idle "
-                 "ones; %lu queues left out (an event wait ahead)",
-                 r, UL(fp_ms(d[TOT_SER_SENT])), UL(d[TOT_SER_SENT_N]), UL(fp_ms(d[TOT_SER_IDLE])),
-                 UL(d[TOT_SER_IDLE_N]), UL(d[TOT_SER_SKIPS]));
+        O2N_INFO("frame pacing: frame %lu: gpu_serialize made %lu waits (%lu ms) for queues with "
+                 "work since the wait before and %lu (%lu ms) for queues without; %lu queues were "
+                 "passed over, as they wait for an event",
+                 r, UL(d[TOT_SER_SENT_N]), UL(fp_ms(d[TOT_SER_SENT])), UL(d[TOT_SER_IDLE_N]),
+                 UL(fp_ms(d[TOT_SER_IDLE])), UL(d[TOT_SER_SKIPS]));
     }
     O2N_INFO("frame pacing: frame %lu: %lu shader loads took %lu ms (%lu ms reading the "
              "shader pack); making %lu GPU blocks took %lu ms",
              r, UL(d[TOT_LOAD_N]), UL(fp_ms(d[TOT_LOAD])), UL(fp_ms(d[TOT_LOAD_READ])),
              UL(d[TOT_BLOCKS]), UL(fp_ms(d[TOT_BLOCK_TICKS])));
-    O2N_INFO_LONG("frame pacing: frame %lu: the game made %lu SVC calls (ArbitrateLock %lu, "
-                  "ArbitrateUnlock %lu, WaitForAddress %lu, SignalToAddress %lu, SleepThread "
-                  "%lu); %lu recordings ended, %lu KiB of records; the game's memory "
-                  "callbacks %lu (command memory %lu, control memory %lu), %lu ms in them on "
-                  "all threads together (the longest %lu ms)",
+    O2N_INFO_LONG("frame pacing: frame %lu: %lu SVC calls of the game (among them ArbitrateLock "
+                  "%lu, ArbitrateUnlock %lu, WaitForAddress %lu, SignalToAddress %lu, SleepThread "
+                  "%lu); %lu recordings ended with %lu KiB of records; %lu calls of its memory "
+                  "callbacks (%lu for command memory, %lu for control memory) took %lu ms, all "
+                  "threads together, the longest %lu ms",
                   r, UL(d[TOT_SVC_ALL]), UL(d[TOT_SVC]), UL(d[TOT_SVC + 1]), UL(d[TOT_SVC + 2]),
                   UL(d[TOT_SVC + 3]), UL(d[TOT_SVC + 4]), UL(d[TOT_RECS]),
                   UL(d[TOT_REC_BYTES] >> 10), UL(d[TOT_CB_CMD] + d[TOT_CB_CTL]),
@@ -21470,8 +21487,9 @@ static bool fp_make(uint32_t qslot)
 {
     g_fp.cap = g_o2n_gfx.diagnostics ? FP_MARKS_DIAG : FP_MARKS;
     if (!marks_make(&g_fp.marks, FP_REPORTS * FP_RING * g_fp.cap)) {
+        O2N_ERR("NVN: frame pacing: there is no report, as there is no memory block for the GPU "
+                "timestamps");
         g_fp.failed = true;
-        O2N_ERR("NVN: frame pacing: no memory block for the GPU timestamps; no report");
         return false;
     }
     o2n_pt_init(&g_fp.pt);
@@ -21494,16 +21512,16 @@ static void fp_present(uint32_t qslot)
         return;
     }
     if (g_fp.q != qslot) {
-        g_fp.q = qslot;
-        g_fp.open = false;
-        g_fp.cur = O2N_PT_NONE;
-        for (uint32_t i = 0; i < FP_RING; i++) {
-            g_fp.f[i].valid = false;
+        for (FpFrame *old = g_fp.f; old < g_fp.f + FP_RING; old++) {
+            old->valid = false; /* another queue's */
         }
+        g_fp.q = qslot;
+        g_fp.cur = O2N_PT_NONE;
+        g_fp.open = false;
     }
-    FpFrame *f = fp_cur();
-    f->no = g_fp.frame;
+    FpFrame *const f = fp_cur();
     f->tick = armGetSystemTick();
+    f->no = g_fp.frame;
     fp_totals(f->tot);
     f->wait_max = __atomic_exchange_n(&g_nvn_wait_max, 0, __ATOMIC_RELAXED);
     f->cb_max = __atomic_exchange_n(&g_o2n_nvn_cb_stats.ticks_max, 0, __ATOMIC_RELAXED);
@@ -21522,13 +21540,14 @@ static void fp_present(uint32_t qslot)
        times say nothing about k. */
     f->group = g_present_steps ? 0 : g_present_group;
     f->valid = true;
-    if (g_fp.frame > FP_LAG) {
-        fp_read(g_fp.frame - FP_LAG);
-        oq_read(g_fp.frame - FP_LAG);
+    const uint64_t shown = g_fp.frame;
+    if (shown > FP_LAG) { /* the GPU is through with that one, as a rule */
+        fp_read(shown - FP_LAG);
+        oq_read(shown - FP_LAG);
     }
     ds_read();
 
-    g_fp.frame++;
+    g_fp.frame = shown + 1;
     __atomic_store_n(&g_sgt_now, g_fp.frame, __ATOMIC_RELEASE);
     /* What the next frame does before it binds targets (the game's report at
        the start of the GPU's work, its texture pool) is not the last pass's.
@@ -21561,9 +21580,10 @@ static bool fence_passed(DkFence *f)
 uint32_t o2n_nvn_window_flush(void *ctx)
 {
     (void)ctx;
-    if (!g_fp.failed && g_fp.w.frames >= FP_PARTIAL_MIN) {
-        O2N_INFO("frame pacing: the game went to the background; the summary of the %lu frames "
-                 "since the last one follows",
+    const bool enough = !g_fp.failed && g_fp.w.frames >= FP_PARTIAL_MIN;
+    if (enough) {
+        O2N_INFO("frame pacing: as the game went to the background, here is the summary of the "
+                 "%lu frames since the last",
                  UL(g_fp.w.frames));
         fp_window_log();
     }
@@ -21599,11 +21619,11 @@ uint32_t o2n_nvn_health(void *ctx)
     }
     O2N_INFO("stall: NVN service calls since the last report:%s", t.len ? buf : " none");
     if (!g_nvn.device_up) {
-        O2N_INFO("stall: NVN: no deko3d device");
+        O2N_INFO("stall: NVN: the game has no deko3d device");
         return 0;
     }
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        const NvnQueueHost *q = &g_nvn.queues[i];
+        const NvnQueueHost *const q = &g_nvn.queues[i];
         if (!q->q) {
             continue;
         }
@@ -21612,21 +21632,19 @@ uint32_t o2n_nvn_health(void *ctx)
         for (uint32_t s = 0; s < ring->nslices; s++) {
             waiting += ring->armed[s] && !fence_passed(&ring->fence[s]);
         }
-        O2N_INFO("stall: NVN queue %u: %lu submits, %lu records, %lu draws; %u command "
-                 "slice(s) the GPU has not passed; %s",
+        const bool failed = dkQueueIsInErrorState(q->q);
+        O2N_INFO("stall: NVN queue %u: %lu submits with %lu records and %lu draws; the GPU has not "
+                 "passed %u of its command slices; deko3d queue %s",
                  i + 1, UL(q->submits), UL(q->records), UL(q->draws), waiting,
-                 dkQueueIsInErrorState(q->q) ? "deko3d queue IN ERROR STATE (GPU fault)"
-                                             : "deko3d queue not in error");
+                 failed ? "IN ERROR STATE (GPU fault)" : "not in error");
     }
-    unsigned fenced = 0, open = 0;
+    uint32_t open = 0, fenced = 0;
     t = text_in(buf, sizeof(buf));
     for (uint32_t s = 0; s < NVN_MAX_SYNCS; s++) {
-        NvnSyncHost *h = &g_nvn.syncs[s];
-        if (!h->used || h->state != 1) {
-            continue;
-        }
-        fenced++;
-        if (!fence_passed(&h->fence)) {
+        NvnSyncHost *const h = &g_nvn.syncs[s];
+        const bool on = h->used && h->state == 1;
+        fenced += on;
+        if (on && !fence_passed(&h->fence)) {
             open++;
             if (text_room(&t, 12)) {
                 text_add(&t, " %u", s + 1);
@@ -21730,12 +21748,12 @@ static void add_textures_there(Text *out, uint32_t pool, uint64_t lo, uint64_t h
     } best[SHOWN];
     uint32_t n = 0, all = 0, slot = 0;
     for (const NvnTexHost *t; (t = next_tex(&slot)) != NULL;) {
-        if (t->pool != pool || !t->bytes || t->poff < 0 || (uint64_t)t->poff >= hi ||
-            (uint64_t)t->poff + t->bytes <= lo) {
+        const bool placed = t->pool == pool && t->bytes && t->poff >= 0;
+        if (!placed || (uint64_t)t->poff >= hi || (uint64_t)t->poff + t->bytes <= lo) {
             continue;
         }
+        const O2nNvnFormat *const f = o2n_nvn_format(t->format);
         all++;
-        const O2nNvnFormat *f = o2n_nvn_format(t->format);
         uint64_t rank = span_gap(at, (uint64_t)t->poff, t->bytes) & (not_depth - 1);
         rank |= f && (f->flags & O2N_FMT_DEPTH) ? 0 : not_depth;
         uint32_t i = n < SHOWN ? n++ : SHOWN;
@@ -22031,12 +22049,12 @@ static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why
     const NvnRegEntry *tex = nvn_reg_find(false, id), *img = nvn_reg_find(true, id);
     uint32_t size[3];
     tic_size(w, size);
-    O2N_ERR("NVN:   queue %u texture descriptor %u %s: image at 0x%lx (up to 0x%lx bytes), header "
-            "kind %u, %ux%ux%u; last registered as texture %u, as image %u; words %08x %08x %08x "
-            "%08x %08x %08x %08x %08x",
-            qi + 1, id, why, UL(tic_addr(w)), UL(tic_span(w)), tic_kind(w), size[0], size[1],
-            size[2], tex ? tex->slot : 0, img ? img->slot : 0, w[0], w[1], w[2], w[3], w[4], w[5],
-            w[6], w[7]);
+    O2N_ERR("NVN:   queue %u texture descriptor %u %s: %ux%ux%u at 0x%lx (up to 0x%lx bytes), "
+            "kind %u; last registered: texture %u, image %u; words %08x %08x %08x %08x %08x %08x "
+            "%08x %08x",
+            qi + 1, id, why, size[0], size[1], size[2], UL(tic_addr(w)), UL(tic_span(w)),
+            tic_kind(w), tex ? tex->slot : 0, img ? img->slot : 0, w[0], w[1], w[2], w[3], w[4],
+            w[5], w[6], w[7]);
 }
 
 /* One queue's bound descriptors after a page fault at addr. What a texture
@@ -22074,10 +22092,10 @@ static void tic_scan_queue(uint32_t qi, uint64_t base, uint64_t ids, uint64_t ad
             below_id = id;
         }
     }
-    O2N_ERR("NVN:   queue %u's texture descriptors at 0x%lx (%lu ids): %u in use, %u cover the "
-            "faulting address, %u with image address 0; the highest image at or below it is "
-            "descriptor %u's at 0x%lx",
-            qi + 1, UL(base), UL(ids), used, cover, at_zero, below_id, UL(below));
+    O2N_ERR("NVN:   queue %u has %lu texture descriptors at 0x%lx: %u are used, the images of %u "
+            "cover the faulting address, those of %u are at 0; the last image that starts at or "
+            "below it is of descriptor %u, at 0x%lx",
+            qi + 1, UL(ids), UL(base), used, cover, at_zero, below_id, UL(below));
 }
 
 static void tic_scan_log(uint64_t addr)
@@ -22111,11 +22129,25 @@ static const char *fault_unit(uint32_t info)
 
 static const char *fault_type(uint32_t info)
 {
+    /* The GMMU's fault types, by number. */
     static const char *const k_type[16] = {
-        "no page directory entry", "page directory size", "no page table entry",
-        "past the address space", "unbound instance", "privilege", "read-only page",
-        "write-only page", "pitch mask", "work creation", "bad aperture", "compression",
-        "page kind not supported", "region", "dual page tables", "poisoned"};
+        "no page directory entry",
+        "page directory size",
+        "no page table entry",
+        "past the address space",
+        "unbound instance",
+        "privilege",
+        "read-only page",
+        "write-only page",
+        "pitch mask",
+        "work creation",
+        "bad aperture",
+        "compression",
+        "page kind not supported",
+        "region",
+        "dual page tables",
+        "poisoned",
+    };
     return k_type[info & 0xFu];
 }
 
@@ -22168,10 +22200,11 @@ static void gpu_channel_log(const char *who, DkQueue dq)
     NvError e = {0};
     const Result rn = nvioctlChannel_GetErrorNotification(ch->base.fd, &n);
     const Result re = nvioctlChannel_GetErrorInfo(ch->base.fd, &e);
-    O2N_ERR("NVN: %s: the GPU channel failed: notification 0x%x (status 0x%x, info32 %u, info16 "
-            "%u), error 0x%x type %u info %08x %08x %08x %08x %08x %08x %08x %08x",
-            who, rn, n.status, n.info32, n.info16, re, e.type, e.info[0], e.info[1], e.info[2],
-            e.info[3], e.info[4], e.info[5], e.info[6], e.info[7]);
+    const u32 *const w = e.info;
+    O2N_ERR("NVN: %s: a failed GPU channel: error 0x%x type %u info %08x %08x %08x %08x %08x %08x "
+            "%08x %08x, notification 0x%x (status 0x%x, info32 %u, info16 %u)",
+            who, re, e.type, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], rn, n.status, n.info32,
+            n.info16);
     if (R_FAILED(re)) {
         return;
     }
@@ -22180,13 +22213,13 @@ static void gpu_channel_log(const char *who, DkQueue dq)
         page_fault_log(who, &e);
         break;
     case 2:
-        O2N_ERR("NVN: %s: GPU method error (irq 0x%08x): [%04x:%03x] = 0x%08x", who, e.info[0],
-                e.info[4], (e.info[1] & 0xffff) / 4, e.info[3]);
+        O2N_ERR("NVN: %s: the GPU refused a method: [%04x:%03x] = 0x%08x (irq 0x%08x)", who, w[4],
+                (w[1] & 0xffff) / 4, w[3], w[0]);
         break;
     case 4:
-        O2N_ERR("NVN: %s: GPU timeout (a command or shader ran too long)", who);
+        O2N_ERR("NVN: %s: a GPU timeout: a shader or command took too long", who);
         break;
-    default:
+    default: /* The line above has the type. */
         break;
     }
 }
@@ -22277,7 +22310,7 @@ uint32_t o2n_nvn_gpu_stall_ticks(void)
     } seen[NVN_MAX_QUEUES];
     uint32_t most = 0;
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const QueueRing *r = &g_rings[qi];
+        const QueueRing *const r = &g_rings[qi];
         const uint32_t seq = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
         const uint32_t passed = newest_passed(r, seq);
         /* A newest list without a report slot is not known to be waited for. */
@@ -22387,22 +22420,23 @@ void o2n_nvn_hang_report(void)
 {
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
         const int e = g_rings[qi].seq ? channel_error(qi) : -1;
-        if (e > 0) {
+        if (!e) {
+            O2N_ERR("NVN: watchdog: queue %u: no error on its GPU channel, so the GPU still works "
+                    "on it or waits",
+                    qi + 1);
+        } else if (e > 0) {
             char who[24];
             snprintf(who, sizeof(who), "watchdog: queue %u", qi + 1);
             gpu_channel_log(who, g_nvn.queues[qi].q);
-        } else if (e == 0) {
-            O2N_ERR("NVN: watchdog: queue %u: its GPU channel reports no error (the GPU is "
-                    "still on its work, or waits)",
-                    qi + 1);
         }
     }
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        if (g_rings[qi].seq) {
-            O2N_ERR("NVN: watchdog: queue %u: %u lists sent, the newest 16:", qi + 1,
-                    g_rings[qi].seq);
-            list_table_log(qi, &g_rings[qi], false);
+        const QueueRing *const ring = &g_rings[qi];
+        if (!ring->seq) {
+            continue;
         }
+        O2N_ERR("NVN: watchdog: queue %u has sent %u lists; the newest 16:", qi + 1, ring->seq);
+        list_table_log(qi, ring, false);
     }
     /* Each queue's oldest list not passed is where it stopped, known without
        gpu_marks too. All its records (not only FR_DUMP_MAX): room is made in
@@ -22522,10 +22556,9 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
             fr_dump_writes(qi, sent, "the last records submitted before the GPU channel signalled "
                            "its error");
         } else {
-            fr_dump_writes(qi, sent,
-                           "the last records submitted before the GPU channel signalled its "
-                           "error (no progress report brackets it); the GPU runs behind, so the "
-                           "failed one is among them");
+            fr_dump_writes(qi, sent, "the last records submitted before the GPU channel signalled "
+                           "its error (no progress report tells which): the GPU is behind, so the "
+                           "one that failed is one of them");
         }
         list_table_log(qi, r, true);
         wlog_dump(qi, sent > 4000 ? sent - 4000 : 1, g_fault_addr);
@@ -22579,13 +22612,15 @@ static void service_guard_hit(NvnCall *c)
         g_replaying = false;
         const uint32_t slot = (uint32_t)c->a[0];
         DkQueue dq = slot && slot <= NVN_MAX_QUEUES ? g_nvn.queues[slot - 1].q : NULL;
-        O2N_ERR("NVN: ... at record %lu of queue %u (record op %u); the rest of this submit "
-                "is dropped; the GPU channel %s",
-                UL(g_rec_index), slot, g_rec_op,
-                !dq ? "is gone" : dkQueueIsInErrorState(dq) ? "has failed" : "is fine");
+        const char *const chan = !dq                         ? "is gone"
+                                 : dkQueueIsInErrorState(dq) ? "has failed"
+                                                             : "is fine";
+        O2N_ERR("NVN: ... in queue %u at record %lu (record op %u): the submit ends there, and "
+                "what follows is dropped; the GPU channel %s",
+                slot, UL(g_rec_index), g_rec_op, chan);
     }
-    gpu_error_report();
     c->result = k_fail;
+    gpu_error_report();
 }
 
 /* Every service call comes through here, on the service thread. */
@@ -22731,11 +22766,12 @@ static void post_note_waiting(void)
    image, or the oldest call. False: there is none. */
 bool o2n_nvn_post_step(void)
 {
-    NvnPost *p = &g_nvn_post;
-    if (pp_ready()) {
+    const bool image = pp_ready();
+    if (image) {
         pp_run();
         return true;
     }
+    NvnPost *const p = &g_nvn_post;
     const uint32_t at = p->tail;
     if (at == __atomic_load_n(&p->head, __ATOMIC_ACQUIRE)) {
         return false;
@@ -22785,8 +22821,8 @@ bool o2n_nvn_post_step(void)
    queued. The layout asked about is tex_init's. */
 static bool tex_init_rekinds(const NvnCall *c)
 {
-    const NvnTex *t = c->p[0];
-    const O2nNvnFormat *f = t ? o2n_nvn_format(t->format) : NULL;
+    const NvnTex *const t = c->p[0];
+    const O2nNvnFormat *const f = t ? o2n_nvn_format(t->format) : NULL;
     if (!f) {
         return true; /* not known: careful */
     }
@@ -22845,21 +22881,22 @@ static bool tex_init_waits(const NvnCall *c, uint32_t seq)
      to answer: it has passed, or it has not and the call gives no time. */
 bool o2n_nvn_serve_early(void)
 {
-    o2n_nvn_ts_serve();
-    uint64_t a[2];
     uint32_t seq;
+    uint64_t a[2];
+    o2n_nvn_ts_serve();
     NvnCall *c = req_call(o2n_gfx_peek(a, &seq), a);
     if (!c) {
         return false;
     }
-    if (c->op == NC_RANGE || c->op == NC_TEX_INIT) {
-        if (g_serialize || (c->op == NC_TEX_INIT && tex_init_waits(c, seq))) {
-            return false;
+    const bool tex = c->op == NC_TEX_INIT;
+    if (tex || c->op == NC_RANGE) {
+        const bool in_turn = g_serialize || (tex && tex_init_waits(c, seq));
+        if (!in_turn) {
+            (void)o2n_nvn_service(c);
+            g_post_early_made++;
+            o2n_gfx_serve_done(0);
         }
-        g_post_early_made++;
-        (void)o2n_nvn_service(c);
-        o2n_gfx_serve_done(0);
-        return true;
+        return !in_turn;
     }
     if (!sync_answerable(c)) {
         return false;
@@ -22877,10 +22914,10 @@ bool o2n_nvn_serve_early(void)
     if (r == NVN_SYNC_ALREADY_SIGNALED) {
         ts_poll(); /* the reports before it are done, as for NC_SYNC_POLL */
     }
-    g_nc_calls[NC_SYNC_POLL]++;
-    g_post_early++;
     c->result = r;
     o2n_gfx_serve_done(0);
+    g_post_early++;
+    g_nc_calls[NC_SYNC_POLL]++;
     return true;
 }
 
@@ -22975,27 +23012,29 @@ static void texel_fini(void)
  * later flush on the GPU a finished list can read "not passed", so the report
  * cannot tell a GPU that stopped inside a list from one that never began it
  * or runs nothing at all. */
-static DkQueue g_stall_q;
 static bool g_stall_probed;
+static DkQueue g_stall_q;
 
 static void stall_queue_make(void)
 {
-    if (g_o2n_gfx.diagnostics && !g_stall_q) {
-        g_stall_q = copy_queue_make("dkQueueCreate (stall probe queue)");
-        if (!g_stall_q) {
-            O2N_ERR("NVN: the stall probe queue could not be made: a GPU stall report will not "
-                    "say whether the GPU still runs other queues");
-        }
+    if (!g_o2n_gfx.diagnostics || g_stall_q) {
+        return;
+    }
+    g_stall_q = copy_queue_make("dkQueueCreate (stall probe queue)");
+    if (!g_stall_q) {
+        O2N_ERR("NVN: the stall probe queue could not be made: a GPU stall report will not say "
+                "whether the GPU still runs other queues");
     }
 }
 
 static void stall_queue_fini(void)
 {
-    if (g_stall_q) {
-        dkQueueDestroy(g_stall_q);
-        g_stall_q = NULL;
+    const DkQueue old = g_stall_q;
+    g_stall_q = NULL;
+    g_stall_probed = false; /* once more on the next device */
+    if (old) {
+        dkQueueDestroy(old);
     }
-    g_stall_probed = false;
 }
 
 /* What the GPU driver says of the queue's last submission. */
@@ -23030,13 +23069,14 @@ static void stall_driver_log(uint32_t qi)
    thread's: a deko3d error ends this thread and nothing else. */
 void o2n_nvn_stall_probe(void)
 {
-    if (g_stall_probed) {
+    const bool again = g_stall_probed;
+    g_stall_probed = true;
+    if (again) {
         return;
     }
-    g_stall_probed = true;
     g_stall_tls = armGetTls();
     fp_stall_where();
-    uint32_t before[NVN_MAX_QUEUES];
+    uint32_t before[NVN_MAX_QUEUES]; /* the newest list passed */
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
         const uint32_t made = __atomic_load_n(&g_rings[qi].seq, __ATOMIC_ACQUIRE);
         before[qi] = newest_passed(&g_rings[qi], made);
@@ -23045,11 +23085,11 @@ void o2n_nvn_stall_probe(void)
         }
     }
     if (!g_stall_q) {
-        O2N_ERR("NVN: stall probe: no probe queue (made with diagnostics on only)");
+        O2N_ERR("NVN: stall probe: there is no queue to probe with, as diagnostics were off");
         return;
     }
-    O2N_ERR("NVN: stall probe: sending a fence with a cache flush on a queue of the runtime's "
-            "own (no result line after this one: the driver or deko3d did not take it)");
+    O2N_ERR("NVN: stall probe: a fence with a cache flush goes out on a queue of the runtime's own "
+            "(without a line on how it ended, the driver or deko3d did not take it)");
     o2n_logfile_pump();
     const uint64_t t0 = armGetSystemTick();
     DkFence fence;
@@ -23062,9 +23102,9 @@ void o2n_nvn_stall_probe(void)
                 "%lu us (result %d): it runs nothing else, the stalled queue's work holds it",
                 us, (int)r);
     } else {
-        O2N_ERR("NVN: stall probe: the GPU ran a fence with a cache flush on a queue of the "
-                "runtime's own in %lu us: it still runs other queues, so the stalled queue waits "
-                "or its work can be put aside",
+        O2N_ERR("NVN: stall probe: other queues still run, as the GPU did a fence with a cache "
+                "flush on the runtime's own in %lu us: the stalled queue waits for something, or "
+                "its work can be put aside",
                 us);
     }
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
@@ -23125,14 +23165,13 @@ static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnC
     const char *what = read ? "read" : "write";
     const NvnTexHost *h = nvn_tex_host(slot);
     NvnQueueHost *q = first_queue();
-    RecTarget t = {.tex = slot};
-    if (view) {
-        t.view = *view;
-    }
+    RecTarget t = {.tex = slot, .view = view ? *view : (NvnView){0}};
     DkImageView v;
-    if (!h || !h->ok || !q || !rg || !(read ? dst : src) || rg->width <= 0 || rg->height <= 0 ||
-        rg->depth <= 0 || !target_view(&t, &v)) {
-        ONCE("NVN: texel %s on texture %u: no image, no queue or an empty region; skipped",
+    const bool some = rg && rg->width > 0 && rg->height > 0 && rg->depth > 0;
+    const void *const mine = read ? dst : src;
+    if (!h || !h->ok || !q || !some || !mine || !target_view(&t, &v)) {
+        ONCE("NVN: skipped: a texel %s on texture %u, which needs an image, a queue of the game "
+             "and a region that is not empty",
              what, slot);
         return k_fail;
     }
@@ -23174,8 +23213,8 @@ static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnC
         dkQueueWaitIdle(g_texel.q);
         if (dkQueueIsInErrorState(g_texel.q)) {
             g_texel.bad = true;
-            O2N_ERR("NVN: the texel read queue failed (a GPU fault) copying texture %u: this "
-                    "read fails, later ones go on the first game queue",
+            O2N_ERR("NVN: the texel read queue is lost to a GPU fault while it copied texture %u; "
+                    "this read fails, and the ones after it go on the game's first queue",
                     slot);
             return k_fail;
         }
@@ -23506,12 +23545,14 @@ static uint32_t service_call(NvnCall *c)
         r = nvn_tex_host((uint32_t)c->a[0]) ? 0 : k_fail;
         tex_fini((uint32_t)c->a[0]);
         break;
+    case NC_TEXELS: {
+        const bool read = c->a[2] != 0;
+        r = texels((uint32_t)c->a[1], read, c->p[0], c->p[1], c->p[2], c->out[0], c->a[3], c->a[4],
+                   c->out[1]);
+        break;
+    }
     case NC_SAMPLER_DESC:
         r = sampler_desc(c);
-        break;
-    case NC_TEXELS:
-        r = texels((uint32_t)c->a[1], c->a[2] != 0, c->p[0], c->p[1], c->p[2], c->out[0], c->a[3],
-                   c->a[4], c->out[1]);
         break;
     case NC_POOL_BLOCK:
         r = call_pool(c);
@@ -23533,12 +23574,14 @@ static uint32_t service_call(NvnCall *c)
         }
         break;
     }
-    case NC_SHADER_SEEN:
-        if (c1_keep(c->a[3], c->a[0], c->a[1], c->a[2]) && c->a[4]) {
+    case NC_SHADER_SEEN: {
+        const bool kept = c1_keep(c->a[3], c->a[0], c->a[1], c->a[2]);
+        if (kept && c->a[4]) {
             shader_seen(c->a[0], c->a[1]);
         }
         pf_request(c->a[3]);
         break;
+    }
     case NC_SHADER_POOL:
         call_shader_pool(c);
         break;
@@ -23686,7 +23729,8 @@ static bool gpu_pool_parts(const NvnPoolHost *h, uint64_t lo, uint64_t hi, SpanF
 /* The memory RAM compression must not touch. */
 void o2n_nvn_gpu_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
 {
-    if (!g_gpu_pools_on) {
+    const bool whole = !g_gpu_pools_on; /* not known by their parts */
+    if (whole) {
         o2n_nvn_pool_spans(fn, ctx);
         return;
     }
@@ -23748,13 +23792,13 @@ static void census_print(const char *name, const NvnCensus *k)
 {
     const uint64_t *side = k->side_bytes;
     if (k->tex) {
-        O2N_INFO("memory: %s textures: %lu of %lu live, %lu MiB made, %lu freed, top at "
-                 "%lu; mipped %lu, compressible %lu; by largest side <=256 %lu, 512 %lu, 1K "
-                 "%lu, 2K %lu, 4K %lu, more %lu (MiB)",
-                 name, UL(k->tex - k->tex_freed), UL(k->tex), IN_MIB(k->tex_bytes),
-                 IN_MIB(k->tex_freed_bytes), IN_MIB(k->tex_high), IN_MIB(k->tex_mipped_bytes),
-                 IN_MIB(k->tex_compressible_bytes), IN_MIB(side[0]), IN_MIB(side[1]), IN_MIB(side[2]),
-                 IN_MIB(side[3]), IN_MIB(side[4]), IN_MIB(side[5]));
+        O2N_INFO("memory: %s textures: %lu made (%lu MiB) and %lu MiB of them freed, so %lu live; "
+                 "the highest ends at %lu MiB. In MiB: with mip levels %lu, compressible %lu; by "
+                 "the largest side up to 256 %lu, 512 %lu, 1K %lu, 2K %lu, 4K %lu, more %lu",
+                 name, UL(k->tex), IN_MIB(k->tex_bytes), IN_MIB(k->tex_freed_bytes),
+                 UL(k->tex - k->tex_freed), IN_MIB(k->tex_high), IN_MIB(k->tex_mipped_bytes),
+                 IN_MIB(k->tex_compressible_bytes), IN_MIB(side[0]), IN_MIB(side[1]),
+                 IN_MIB(side[2]), IN_MIB(side[3]), IN_MIB(side[4]), IN_MIB(side[5]));
     }
     if (k->buf) {
         O2N_INFO("memory: %s buffers: %lu of %lu live, %lu MiB made, %lu freed, top at "
@@ -23776,10 +23820,11 @@ static struct {
     struct {
         uint32_t id, hash; /* id: chunk index + 1 */
     } was[4096];
-    uint16_t tab[1u << O2N_LZ4_HASH_LOG];
-    uint8_t out[O2N_LZ4_MAX_IN];
+    uint8_t out[O2N_LZ4_MAX_IN];               /* the compressor's: its result, */
+    uint16_t tab[1u << O2N_LZ4_HASH_LOG];      /* its table */
 } g_trial;
 
+/* Chunk idx of the game's memory, n bytes at p. */
 static void trial_chunk(uint64_t idx, const uint8_t *p, size_t n)
 {
     const size_t packed = o2n_lz4_compress(p, n, g_trial.out, n * 3 / 4, g_trial.tab);
@@ -23814,13 +23859,14 @@ static void trial_log(void)
     if (!g_trial.sum.chunks) {
         return;
     }
-    O2N_INFO("memory: compression trial outside the pools: %lu chunks not all zero (%lu MiB), "
-             "LZ4 in 64 KiB blocks stored in 4 KiB pages: %lu%% of the size; %lu%% of the "
-             "chunks compress below 3/4; %lu%% of %lu seen at the last status line unchanged",
-             UL(g_trial.sum.chunks), IN_MIB(g_trial.sum.raw),
-             percent(g_trial.sum.stored, g_trial.sum.raw),
-             percent(g_trial.sum.small, g_trial.sum.chunks),
-             percent(g_trial.sum.same, g_trial.sum.seen), UL(g_trial.sum.seen));
+    O2N_INFO_LONG("memory: compression trial outside the pools, with LZ4 in blocks of 64 KiB kept "
+                  "in pages of 4 KiB: %lu chunks not all zero (%lu MiB) come to %lu%% of their "
+                  "size; %lu%% of them get below 3/4. Of %lu there at the status line before, "
+                  "%lu%% are unchanged",
+                  UL(g_trial.sum.chunks), IN_MIB(g_trial.sum.raw),
+                  percent(g_trial.sum.stored, g_trial.sum.raw),
+                  percent(g_trial.sum.small, g_trial.sum.chunks), UL(g_trial.sum.seen),
+                  percent(g_trial.sum.same, g_trial.sum.seen));
     trial_clear();
 }
 
@@ -23924,8 +23970,9 @@ static uint32_t own_zero_pages(void)
    its plain memory. */
 static void own_census(bool final)
 {
-    if (!g_o2n_gfx.diagnostics || !o2n_commit_safe_reads() ||
-        !__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE)) {
+    const bool can = g_o2n_gfx.diagnostics && o2n_commit_safe_reads() &&
+                     __atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE);
+    if (!can) {
         return;
     }
     const SampleGate gate = sample_gate();
@@ -23997,9 +24044,10 @@ static void own_census(bool final)
    not. A chunk over two of the kernel's blocks is passed over. */
 static bool ms_readable(uint64_t a, uint64_t n)
 {
+    u32 page;
     MemoryInfo mi;
-    u32 pi;
-    if (R_FAILED(svcQueryMemory(&mi, &pi, a)) || a + n > mi.addr + mi.size) {
+    const Result rc = svcQueryMemory(&mi, &page, a);
+    if (R_FAILED(rc) || a + n > mi.addr + mi.size) {
         return false;
     }
     const u32 harmless = MemAttr_IsDeviceMapped | MemAttr_IsUncached;
@@ -24067,9 +24115,9 @@ static bool ms_sample(MsSample *m, const SampleGate *gate)
         /* Never a chunk compressed or with holes. While a map fills, one with
            pages missing looks as if it had none (commit.c
            o2n_commit_try_range). */
-        if ((c->zrec && __atomic_load_n(&c->zrec[idx], __ATOMIC_ACQUIRE)) ||
-            __atomic_load_n(&c->filling, __ATOMIC_ACQUIRE) || o2n_commit_has_holes(c, a) ||
-            !o2n_commit_mapped(c, a)) {
+        const bool packed = c->zrec && __atomic_load_n(&c->zrec[idx], __ATOMIC_ACQUIRE);
+        if (packed || __atomic_load_n(&c->filling, __ATOMIC_ACQUIRE) ||
+            o2n_commit_has_holes(c, a) || !o2n_commit_mapped(c, a)) {
             continue;
         }
         uint32_t i = 0;
@@ -24155,11 +24203,12 @@ static uint64_t ms_all_pools_log(void)
         const uint64_t m = o2n_commit_mapped_bytes(&g_o2n_commit, pool_addr(h), h->size);
         pools++;
         mapped += m;
-        if (h->flags & NVN_POOL_SHADER_CODE) {
-            code++;
-            code_size += h->size;
-            code_mapped += m;
+        const bool shaders = h->flags & NVN_POOL_SHADER_CODE;
+        if (shaders) {
             code_dropped += h->dropped;
+            code_mapped += m;
+            code_size += h->size;
+            code++;
         }
         uint32_t i = nmost < MOST ? nmost++ : MOST;
         for (; i > 0 && most[i - 1].mapped < m; i--) {
@@ -24190,11 +24239,11 @@ static uint64_t ms_all_pools_log(void)
     }
     for (uint32_t i = 0; i < nmost; i++) {
         const NvnPoolHost *h = &g_nvn.pools[most[i].slot - 1];
-        char where[48];
-        o2n_gate_describe(h->lr, where, sizeof(where));
-        O2N_INFO("memory: most mapped %u: pool %u (%lu MiB, flags 0x%x, made from %s): %lu MiB "
-                 "mapped, GPU windows %lu MiB, %lu MiB given back",
-                 i + 1, most[i].slot, IN_MIB(h->size), h->flags, where, IN_MIB(most[i].mapped),
+        char from[48];
+        o2n_gate_describe(h->lr, from, sizeof(from));
+        O2N_INFO("memory: most mapped %u: %lu MiB in pool %u, made from %s (%lu MiB, flags 0x%x); "
+                 "GPU windows %lu MiB, given back %lu MiB",
+                 i + 1, IN_MIB(most[i].mapped), most[i].slot, from, IN_MIB(h->size), h->flags,
                  IN_MIB(h->win_bytes), IN_MIB(h->dropped));
     }
     return mapped;
