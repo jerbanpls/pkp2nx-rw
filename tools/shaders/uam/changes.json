@@ -1,68 +1,40 @@
 {
   "about": [
-    "Each version of the patched uam (o2n-uam.patch) and the shaders its change reaches.",
-    "id: the version's source id, printed by 'o2n-uam --o2n-id' (scripts/build-shader-tools.sh",
-    "stamp_of: uam's commit and the patch's SHA-256). A new patch needs a new last entry, or",
-    "shader pack builds take the new uam for an unknown one and compile everything again.",
-    "rule: the shaders whose module the change can make different, as a list of tests (any",
-    "one is enough):",
-    "  {\"glsl\": regex}            the GLSL source given to uam has a match",
-    "  {\"constant_data\": true}    the module made by the version before has constant data",
-    "                              (constbuf1 of its program)",
-    "An empty list: no module changes. An entry without rule: every shader is compiled again.",
-    "tools/shaders/o2n_shbuild.py keeps a compiled shader of an earlier version when no rule",
-    "after it reaches the shader; tools/shaders/o2n_uamcheck.py compiles work folders with both",
-    "versions to check a rule before it goes in.",
-    "binaries: uam binaries built before uam printed its id (their hash as o2n_shbuild.py",
-    "file_hash takes it) and the id they were built from. external/bin/o2n-uam.history adds the",
-    "binaries this computer built (scripts/build-shader-tools.sh)."
+    "The versions of our uam and what each did to the modules it makes, oldest first.",
+    "Players keep their compiled shaders when the tools change: o2n_shbuild.py goes through the",
+    "entries behind the version that made a module, and compiles the shader again only if one of",
+    "their rules applies to it. A version that is not listed here, or has no rule, means that",
+    "everything is compiled again, which takes hours. So a new patch needs a new entry at the end.",
+    "",
+    "id    what 'o2n-uam --o2n-id' prints: a hash of uam's commit and o2n-uam.patch",
+    "      (UAM_STAMP in scripts/build-shader-tools.sh; tests/test_uam_changes.py checks it)",
+    "rule  tests, of which one is enough: {\"glsl\": a regular expression found in the source} or",
+    "      {\"constant_data\": true}, the module at hand has constants of its own (constbuf1).",
+    "      An empty list says that no module changes. o2n_uamcheck.py compares two versions on",
+    "      real shaders and shows what a rule misses.",
+    "what  for people",
+    "",
+    "binaries: hashes (file_hash in o2n_shbuild.py) of uam binaries that could not print an id yet,",
+    "with their id. Those built on this computer are in external/bin/o2n-uam.history."
   ],
-  "binaries": {
-    "ba985d48441400ed": "fb141eb4223094fb"
-  },
+  "binaries": {"ba985d48441400ed": "fb141eb4223094fb"},
   "changes": [
-    {
-      "id": "fb141eb4223094fb",
-      "what": "uam of releases 0.1.0 and 0.1.1"
-    },
-    {
-      "id": "e015ad728c5b1a80",
-      "what": "dFdy and interpolateAtOffset no longer use a state variable that stayed 0; a shader that reads another state variable is refused",
-      "rule": [
-        {"constant_data": true},
-        {"glsl": "\\b(dFdy|dFdyFine|dFdyCoarse|interpolateAtOffset)\\s*\\("}
-      ]
-    },
-    {
-      "id": "6f5c8745a605bd60",
-      "what": "uam --o2n-id prints the source id",
-      "rule": []
-    },
-    {
-      "id": "c58abcd065ab8d34",
-      "what": "a shader with more temporaries than TGSI indexes gets Mesa's merge by live range instead of failing; every other shader compiles as before",
-      "rule": []
-    },
-    {
-      "id": "2bf21eb582484388",
-      "what": "a geometry shader with the line '#pragma o2n_gs_passthrough' is a pass-through one (header bit 24 and the attribute skip mask); every other shader compiles as before",
-      "rule": [
-        {"glsl": "o2n_gs_passthrough"}
-      ]
-    },
-    {
-      "id": "6ce34ac323909363",
-      "what": "a pass-through geometry shader's attribute skip mask is all 0 (it had a bit for each attribute word the shader writes, and a Switch 1 then ignored the viewport mask the shader wrote); every other shader compiles as before",
-      "rule": [
-        {"glsl": "o2n_gs_passthrough"}
-      ]
-    },
-    {
-      "id": "5b915a8c7a831351",
-      "what": "a pixel shader with the line '#pragma o2n_omap <map>' (the translator's, from the Switch 2 header's output map) lists only the colour components the map lists: the GPU leaves the others of a target as they are (it listed all four and wrote whatever the unwritten registers held into the others); every other shader compiles as before",
-      "rule": [
-        {"glsl": "o2n_omap"}
-      ]
-    }
+    {"id": "fb141eb4223094fb",
+     "what": "the first one, in releases 0.1.0 and 0.1.1"},
+    {"id": "e015ad728c5b1a80",
+     "rule": [{"constant_data": true}, {"glsl": "\\b(dFdy|dFdyFine|dFdyCoarse|interpolateAtOffset)\\s*\\("}],
+     "what": "dFdy and interpolateAtOffset work (a variable nobody set made them 0); other such variables are an error"},
+    {"id": "6f5c8745a605bd60", "rule": [],
+     "what": "option --o2n-id"},
+    {"id": "c58abcd065ab8d34", "rule": [],
+     "what": "shaders with too many temporaries for TGSI compile, with merged registers; before, they failed"},
+    {"id": "2bf21eb582484388", "rule": [{"glsl": "o2n_gs_passthrough"}],
+     "what": "pass-through geometry shaders (#pragma o2n_gs_passthrough)"},
+    {"id": "6ce34ac323909363", "rule": [{"glsl": "o2n_gs_passthrough"}],
+     "what": "their skip mask is empty, so a Switch 1 obeys the viewport mask they write"},
+    {"id": "5b915a8c7a831351", "rule": [{"glsl": "o2n_omap"}],
+     "what": "pixel shaders leave the colour components alone that '#pragma o2n_omap' does not list"},
+    {"id": "ce9331b3ed9f14d2", "rule": [],
+     "what": "the changes to uam written again as our own code; every module stays the same"}
   ]
 }
