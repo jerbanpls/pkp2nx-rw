@@ -8,6 +8,7 @@
 //    *(main + kUiOwner), entry kTitleClass, two pointers in; the answer is u32 +kTitleResult.
 //  * The title waits for a press while its input is on (+kTitleInput), its state is 1 (+kTitleState) and its answer is still -1. 1 is
 //    "continue" (state 9 of the sequence then loads the save: GM+104 = 0x1ffffffff, then the world load, kind 3).
+//  * The game stores the answer together with state kTitleClosed through kTitleSetState, which also hides the title's key guide.
 //  * 0x10848b0 (kTitleNameMissing) bit 0: the player has no name yet; the title then goes to the name entry, which is left to the player.
 // Switch port: armed only by save_now::save_and_quit() (one title), not for every title as on the world server.
 #include "ui/pkp_title_continue.h"
@@ -66,6 +67,7 @@ int on_title_result(::Ctx* c, uint64_t, void*) {
         return 0;
     }
     guest::wr<uint32_t>(obj + L::kTitleResult, kContinue);
+    guest::call(c, g_base + L::kTitleSetState, obj, L::kTitleClosed);   // else its "(-) Settings" stays on screen in the world
     NXLOG_I(kTag, "title continue: past the title with no press (the save continues)");
     return 0;
 }

@@ -705,6 +705,10 @@ constexpr uint64_t kPauseMenuEnter = M(0x10d13f8), kPauseMenuState = 0xa4, kPaus
 // title object: u32 +kTitleState, u32 +kTitleResult (-1 until answered; 1 continue), u8 +kTitleInput (input on).
 constexpr uint64_t kUiOwner = M(0x36e3ca8), kUiList = 0x18, kUiCount = 0x20, kTitleClass = 0x65;
 constexpr uint64_t kTitleState = 0xa4, kTitleResult = 0xa8, kTitleInput = 0xb8;
+// kTitleSetState(title object, state): stores the state, runs its start and takes the title's key guide away (state 1 shows it). After a
+// press of A the title plays its animation (state 2) and then stores the answer 1 with state kTitleClosed.
+constexpr uint64_t kTitleSetState = M(0x10831e8);
+constexpr uint32_t kTitleClosed = 12;
 constexpr uint64_t kTitleNameMissing = M(0x10848b0); // () -> bit 0: the player's name needs the name entry before the save continues
 // Save root + kSaveFlags (the CMNDAT header copy): bit kSaveUncleanExit = the last save was written online ("did not disconnect").
 constexpr uint64_t kSaveFlags = 0xa0;
