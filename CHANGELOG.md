@@ -12,6 +12,13 @@ name are not part of PKP2NX.
 Draft. You must own the game and supply your own dump. No game data is
 included.
 
+### Added
+
+- **A loading screen**, light or dark, in place of the black screen while the
+  game starts. Choose it under Extras in the settings app or on the Console
+  page of the desktop app; *Off* leaves the game's own. The pictures are our
+  own.
+
 ### Changed
 
 - **Link Play uses the game's own network id.** The title now lists the id

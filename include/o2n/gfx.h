@@ -33,6 +33,7 @@ typedef struct {
     void *window;
     uint32_t frames;
     bool overlay;
+    uint32_t loading_screen;
     uint32_t fps_limit;
     uint32_t docked_output;
     uint32_t upscale;

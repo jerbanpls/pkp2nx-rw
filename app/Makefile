@@ -15,7 +15,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 FRONT       ?= game
 INCLUDES    := ../include ../third_party/lsfg-deko3d/include
-DATA        :=
+DATA        := ../src/runtime/pictures
 APP_AUTHOR  := PKP2NX, based on Ounce2NX
 APP_VERSION := 0.1.5
 NO_ICON     := 1

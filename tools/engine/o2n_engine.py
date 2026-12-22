@@ -54,6 +54,9 @@ Commands:
   pull-logs                   each game's logs and crash reports, into
                               private/logs/<time> (scripts/sdftp.py pull-logs)
   push-settings               the settings app, build/PKP2NX.nro
+  loading-screen <folder> <light|dark|off>
+                              the game's loading screen, in its settings on
+                              the card (scripts/sdftp.py set)
   nup-info <file.nup>         what a NUP container holds (tools/host/o2n_nup.py)
   nup <folder> <file.nup> [<parent>]
                               write the update the profile is made for (each
@@ -3900,6 +3903,20 @@ def cmd_push_settings(_args, via):
     return with_card(via, fn)
 
 
+LOADING_SCREENS = ("light", "dark", "off")
+
+
+def cmd_loading_screen(args, via):
+    if len(args) != 2 or args[1] not in LOADING_SCREENS:
+        raise Failure("usage", "usage: loading-screen <folder> <%s>" % "|".join(LOADING_SCREENS))
+    d = profile_dir(args[0])
+
+    def fn(sd, card):
+        sd.cmd_set(card, [d, "loading_screen=" + args[1]])
+        return {"loading_screen": args[1], "game": args[0]}
+    return with_card(via, fn)
+
+
 # --- main ---------------------------------------------------------------
 
 FROM_ENV_FILE = set()
@@ -3954,6 +3971,7 @@ COMMANDS = {
 }
 CARD_COMMANDS = {"card": cmd_card, "push": cmd_push, "pull": cmd_pull,
                  "pull-logs": cmd_pull_logs, "push-settings": cmd_push_settings,
+                 "loading-screen": cmd_loading_screen,
                  "remove": cmd_remove, "lsfg-install": cmd_lsfg_install,
                  "lsfg-status": cmd_lsfg_status}
 

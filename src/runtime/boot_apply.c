@@ -700,6 +700,7 @@ void boot_apply_display(void)
     const O2nGameInfo *gi = g_boot.gi;
     O2nGfxRuntime *gfx = &g_o2n_gfx;
     gfx->overlay = cfg->overlay;
+    gfx->loading_screen = cfg->loading_screen;
     gfx->fps_limit = cfg->fps_limit;
     gfx->docked_output = cfg->docked_output;
     gfx->upscale = o2n_present_upscale(gi, cfg);

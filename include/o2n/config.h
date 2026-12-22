@@ -177,6 +177,10 @@ enum {
 
 extern const uint32_t o2n_texture_sizes[O2N_TEXTURE_SIZE_COUNT];
 
+/* loading_screen (o2n/loading.h) */
+enum { O2N_LOADING_LIGHT, O2N_LOADING_DARK, O2N_LOADING_OFF, O2N_LOADING_CHOICES };
+extern const char *const o2n_loading_names[O2N_LOADING_CHOICES];
+
 typedef struct {
     int version;
     int log_level;
@@ -187,6 +191,7 @@ typedef struct {
     bool overlay;
     bool video_capture;
     bool system_language;
+    uint32_t loading_screen; /* O2N_LOADING_* */
     uint32_t fps_limit;
     uint16_t render_w, render_h;
     bool render_set;
