@@ -9626,535 +9626,659 @@ static const char *const k_unsupported[U_COUNT] = {
 
 /* --- frame capture (diagnostic) ------------------------------------------------------
  *
- * After game presents CAP_AT[], every record replayed on any queue until the
- * next game present is logged, one line each with its main values: what the
- * game draws in one frame (render targets, clears, shader keys, constant
- * buffers with their first words from game memory, textures, draws). Service
- * thread only, like replay and present. */
-static const uint64_t k_cap_at[] = {60, 1800};
-#define CAP_MAX_LINES 600u
-/* After the game's first image registration: the compute work (programs,
-   images, storage buffers, dispatches, barriers, copies) of the next
-   CAP_IMAGE_FRAMES frames, up to CAP_IMAGE_LINES lines. */
+ * Logs the records replayed between two game presents, a line or more each:
+ * what the game draws in a frame. Service thread, as replay and present are.
+ * The kinds of capture, and when they start: */
+static const uint64_t k_cap_at[] = {60, 1800}; /* all records after these presents, */
+#define CAP_MAX_LINES 600u                     /* up to this many lines */
+/* The compute work (cap_compute_op) of CAP_IMAGE_FRAMES frames once the game
+   has registered its first image. */
 #define CAP_IMAGE_FRAMES 3u
 #define CAP_IMAGE_LINES 1500u
-static bool g_cap_compute, g_cap_image_done;
-/* On the periodic diagnostic frames (diag_index): the capture skips the
-   records of passes with no colour target or with 4 or more (shadow maps,
-   depth prepass, G-buffer: thousands of draws) and logs the rest of the
-   frame (the lighting and post-processing passes) up to CAP_3D_LINES
-   lines. */
+/* The periodic diagnostic frames (diag_index), without the passes that have
+   no colour target or 4 and more: shadow maps, depth prepass and G-buffer
+   are thousands of draws, lighting and post-processing are the rest. */
 #define CAP_3D_LINES 4000u /* the log ring has 8192 lines */
-static bool g_cap_3d, g_cap_skip;
-static uint32_t g_cap_image_left, g_cap_max = CAP_MAX_LINES;
-static bool g_cap_on;
-static uint32_t g_cap_lines, g_cap_records;
-static uint64_t g_cap_frame;
-/* The first blend state with a destination-alpha factor (a 2D interface
-   draws masks this way: a quad clears the target's alpha, a shape writes
-   it, then a colour is blended by it): the HL_BEFORE records before it
-   (from the flight recorder) and the rest of that frame's records into that
-   colour target, with the vertices of small draws and the samplers of the
-   textures bound, with the diagnostics setting (once a run, up to
-   CAP_HL_LINES lines; the snapshots it writes stop the game for seconds).
-   The interface may draw into its target only when it changes, so a later
-   frame may not have these draws. g_hl: 0 watching, 2 capturing (until the
-   next present), 3 done. The bound vertex buffer 0 and its stride are kept
-   meanwhile. */
+/* The destination-alpha capture: once a run, with the diagnostics setting,
+   the first blend state with a destination-alpha factor. 2D interfaces draw
+   masks with that: a quad clears the target's alpha, a shape writes it, and
+   a colour is blended by it. Logged are the HL_BEFORE records before (from
+   the flight recorder) and the frame's other records for that target, with
+   the samplers and the vertices of small draws. Not in a later frame: the
+   interface may draw into its target only when it changes. Its snapshots
+   stop the game for seconds. */
 #define CAP_HL_LINES 900u
-#define HL_BEFORE 96u /* records before the blend, from the flight recorder */
+#define HL_BEFORE 96u
+
+static bool g_cap_on;
+static bool g_cap_compute, g_cap_3d, g_cap_rt_only; /* the kind; rt_only: destination alpha */
+static bool g_cap_skip;                             /* this pass is left out */
+static uint32_t g_cap_lines, g_cap_records, g_cap_max = CAP_MAX_LINES;
+static uint64_t g_cap_frame;
+static bool g_cap_image_done;
+static uint32_t g_cap_image_left;
+
+/* The destination-alpha capture: 0 waits for its blend state, 2 runs until
+   the next present, 3 done; its target. While it is not done, the target
+   each queue has bound and the last vertex buffer 0. */
 static uint32_t g_hl, g_hl_rt;
 static uint32_t g_hl_cur_rt[NVN_MAX_QUEUES];
 static RecTarget g_hl_cur_target[NVN_MAX_QUEUES];
-static bool g_cap_rt_only;
 static uint64_t g_cap_vb, g_cap_vb_size;
 static uint32_t g_cap_vb_stride;
+
 static void fr_dump(uint32_t qi, uint64_t lo, uint64_t hi, const char *why);
 static void fr_dump_writes(uint32_t qi, uint64_t hi, const char *why);
 
 static const char *const k_op_name[OP_COUNT] = {
-    [OP_RENDER_TARGETS] = "render targets", [OP_VIEWPORTS] = "viewports",
-    [OP_DEPTH_RANGES] = "depth ranges",     [OP_SCISSORS] = "scissors",
-    [OP_CLEAR_COLOR] = "clear colour",      [OP_CLEAR_DS] = "clear depth/stencil",
-    [OP_PROGRAM] = "program",               [OP_UBO] = "uniform buffer",
-    [OP_SSBO] = "storage buffer",           [OP_TEXTURE] = "texture",
-    [OP_IMAGE] = "image",                   [OP_VBUF] = "vertex buffer",
-    [OP_VATTRIB] = "vertex attributes",     [OP_VSTREAM] = "vertex streams",
-    [OP_BLEND] = "blend",                   [OP_COLOR] = "colour state",
-    [OP_CHMASK] = "channel mask",           [OP_DEPTH_STENCIL] = "depth/stencil state",
-    [OP_POLYGON] = "polygon state",         [OP_MULTISAMPLE] = "multisample",
-    [OP_TEX_POOL] = "texture pool",         [OP_SAMP_POOL] = "sampler pool",
-    [OP_DRAW] = "DRAW",                     [OP_DRAW_IDX] = "DRAW indexed",
-    [OP_DRAW_INDIRECT] = "DRAW indirect",   [OP_DRAW_IDX_INDIRECT] = "DRAW indexed indirect",
-    [OP_DISPATCH] = "DISPATCH",             [OP_BARRIER] = "barrier",
-    [OP_FENCE] = "fence",                   [OP_WAIT] = "wait",
-    [OP_COPY_BUF] = "copy buffer",          [OP_COPY_B2T] = "copy buffer to texture",
-    [OP_COPY_T2T] = "copy texture",         [OP_PRIM_RESTART] = "primitive restart",
-    [OP_PATCH_SIZE] = "patch size",         [OP_POLY_OFFSET] = "polygon offset",
-    [OP_STENCIL] = "stencil",               [OP_RAST_DISCARD] = "rasterizer discard",
-    [OP_COUNTER] = "counter",               [OP_UNSUPPORTED] = "unsupported",
-    [OP_COPY_T2B] = "copy texture to buffer",
-    [OP_DEPTH_BOUNDS] = "depth bounds",
-    [OP_STATE] = "state",                   [OP_CLEAR_TEX] = "clear texture",
-    [OP_DISPATCH_INDIRECT] = "DISPATCH indirect",
+    /* targets and clears */
+    [OP_RENDER_TARGETS] = "render targets",
+    [OP_CLEAR_COLOR] = "clear colour",
+    [OP_CLEAR_DS] = "clear depth/stencil",
+    [OP_CLEAR_TEX] = "clear texture",
+    [OP_CLEAR_BUF] = "clear buffer",
+    [OP_RESOLVE] = "multisample resolve",
+    /* bindings */
+    [OP_PROGRAM] = "program",
+    [OP_UBO] = "uniform buffer",
     [OP_UPDATE_UBO] = "uniform buffer update",
-    [OP_REPORT_VALUE] = "report value",     [OP_RESOLVE] = "multisample resolve",
-    [OP_EVENT] = "event",                   [OP_CLEAR_BUF] = "clear buffer",
+    [OP_PUSH_CONST] = "push constants",
+    [OP_SSBO] = "storage buffer",
+    [OP_TEXTURE] = "texture",
+    [OP_IMAGE] = "image",
+    [OP_SEP_TEXTURE] = "separate texture",
+    [OP_SEP_SAMPLER] = "separate sampler",
+    [OP_TEX_POOL] = "texture pool",
+    [OP_SAMP_POOL] = "sampler pool",
+    [OP_VBUF] = "vertex buffer",
+    [OP_DEFER] = "deferred bind",
+    /* state */
+    [OP_VATTRIB] = "vertex attributes",
+    [OP_VSTREAM] = "vertex streams",
+    [OP_VIEWPORTS] = "viewports",
+    [OP_DEPTH_RANGES] = "depth ranges",
+    [OP_SCISSORS] = "scissors",
+    [OP_BLEND] = "blend",
+    [OP_COLOR] = "colour state",
+    [OP_CHMASK] = "channel mask",
+    [OP_DEPTH_STENCIL] = "depth/stencil state",
+    [OP_DEPTH_BOUNDS] = "depth bounds",
+    [OP_STENCIL] = "stencil",
+    [OP_POLYGON] = "polygon state",
+    [OP_POLY_OFFSET] = "polygon offset",
+    [OP_RAST_DISCARD] = "rasterizer discard",
+    [OP_MULTISAMPLE] = "multisample",
+    [OP_PRIM_RESTART] = "primitive restart",
+    [OP_PATCH_SIZE] = "patch size",
+    [OP_STATE] = "state",
+    /* work */
+    [OP_DRAW] = "DRAW",
+    [OP_DRAW_IDX] = "DRAW indexed",
+    [OP_DRAW_INDIRECT] = "DRAW indirect",
+    [OP_DRAW_IDX_INDIRECT] = "DRAW indexed indirect",
     [OP_MULTI_DRAW_COUNT] = "DRAW indirect count",
-    [OP_SEP_TEXTURE] = "separate texture",  [OP_SEP_SAMPLER] = "separate sampler",
-    [OP_DEFER] = "deferred bind",   [OP_PUSH_CONST] = "push constants",
+    [OP_DISPATCH] = "DISPATCH",
+    [OP_DISPATCH_INDIRECT] = "DISPATCH indirect",
+    [OP_COPY_BUF] = "copy buffer",
+    [OP_COPY_B2T] = "copy buffer to texture",
+    [OP_COPY_T2T] = "copy texture",
+    [OP_COPY_T2B] = "copy texture to buffer",
+    /* order and reports */
+    [OP_BARRIER] = "barrier",
+    [OP_FENCE] = "fence",
+    [OP_WAIT] = "wait",
+    [OP_EVENT] = "event",
+    [OP_COUNTER] = "counter",
+    [OP_REPORT_VALUE] = "report value",
+    [OP_UNSUPPORTED] = "unsupported",
 };
 
-/* The CPU address of a GPU address: a pool's whole block, or one of its
-   partial blocks (windows). Service thread only (gpu_cpu_span). */
+static const char *op_name(uint32_t op)
+{
+    return op < OP_COUNT && k_op_name[op] ? k_op_name[op] : "?";
+}
+
+/* Where the CPU reads the size bytes at a GPU address; NULL if they are in no
+   pool's block. Service thread (gpu_cpu_span). */
 static const uint8_t *cap_cpu(uint64_t gpu, uint64_t size)
 {
     GpuCpuSpan s;
-    return gpu_cpu_span(gpu, size, &s) ? s.cpu + (gpu - s.lo) : NULL;
-}
-
-/* "w0 w1 ..." of up to n words. */
-static void cap_words(char *out, size_t cap, const uint32_t *w, uint32_t n)
-{
-    size_t len = 0;
-    out[0] = 0;
-    for (uint32_t i = 0; i < n && len + 10 < cap; i++) {
-        len += (size_t)o2n_snprintf(out + len, cap - len, "%s%x", i ? " " : "", w[i]);
+    if (!gpu_cpu_span(gpu, size, &s)) {
+        return NULL;
     }
+    return s.cpu + (gpu - s.lo);
 }
 
-/* Where a texture's image lies on the GPU: in image mappings of the
-   runtime's own (most block-linear textures) not at its storage's pitch
-   address t->gpu. 0: no image. */
+/* The GPU address of a texture's image, 0 if it has none. Not t->gpu, the
+   address of its storage: most block-linear textures are in image mappings
+   of the runtime's own. */
 static uint64_t tex_img_gpu(const NvnTexHost *t)
 {
-    /* A finalized texture (used and ok cleared) keeps its image. */
-    if (!t || (t->used && !t->ok) || t->buffer || !t->bytes) {
+    if (!t || t->buffer || !t->bytes || (t->used && !t->ok)) {
+        return 0; /* neither used nor ok: finalized, and the image is still there */
+    }
+    const DkGpuAddr gpu = dkImageGetGpuAddr(&t->img);
+    return gpu != DK_GPU_ADDR_INVALID ? gpu : 0;
+}
+
+/* The texture a handle's id was last registered with, NULL if none. */
+static const NvnRegEntry *handle_reg(uint32_t op, uint64_t handle)
+{
+    const uint32_t id = (uint32_t)handle & 0xFFFFFu;
+    return op == OP_IMAGE ? nvn_reg_find_image(id) : nvn_reg_find(false, id);
+}
+
+/* Text put together from pieces; what does not fit is cut off. */
+typedef struct {
+    char *s;
+    size_t size, len;
+} Text;
+
+static void text_add(Text *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void text_add(Text *t, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = o2n_vsnprintf(t->s + t->len, t->size - t->len, fmt, ap);
+    va_end(ap);
+    t->len += n > 0 ? (size_t)n : 0;
+    t->len = t->len < t->size ? t->len : t->size - 1;
+}
+
+/* n words in hex, as many as fit whole. */
+static void text_words(Text *t, const uint32_t *w, uint32_t n)
+{
+    for (uint32_t i = 0; i < n && t->len + 10 < t->size; i++) {
+        text_add(t, "%s%x", i ? " " : "", w[i]);
+    }
+}
+
+static uint32_t view_level(const NvnView *v)
+{
+    return (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
+}
+
+static uint32_t view_layer(const NvnView *v)
+{
+    return (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;
+}
+
+/* One end of a copy, or a clear: slot, size, format (and the view's), image
+   address and size, level and layer, region. */
+static void text_side(Text *t, const RecTarget *side, const NvnCopyRegion *r)
+{
+    static const NvnTexHost none;
+    const NvnTexHost *h = nvn_tex_host(side->tex);
+    h = h ? h : &none;
+    text_add(t, "%u %ux%u f%x", side->tex, h->width, h->height, h->format);
+    if (side->view.set & NVN_VIEW_FORMAT) {
+        text_add(t, " as %x", side->view.format);
+    }
+    text_add(t, " @0x%lx+%lx L%u/%u [%d,%d,%d %dx%dx%d]", LU(tex_img_gpu(h)), LU(h->ibytes),
+             view_level(&side->view), view_layer(&side->view), r->x, r->y, r->z, r->width,
+             r->height, r->depth);
+}
+
+/* The bound targets, with where their images are: a GPU fault names an
+   address. */
+static void text_targets(Text *t, const RecRenderTargets *r)
+{
+    static const NvnTexHost none;
+    text_add(t, "%u colour:", r->ncolor);
+    for (uint32_t i = 0; i < r->ncolor && i < 8 && t->len + 72 < t->size; i++) {
+        const RecTarget *c = &r->color[i];
+        if (!c->tex) {
+            text_add(t, " -");
+            continue;
+        }
+        const NvnTexHost *h = nvn_tex_host(c->tex);
+        h = h ? h : &none;
+        text_add(t, " tex %u (%ux%u fmt 0x%x", c->tex, h->width, h->height, h->format);
+        if (c->view.set & NVN_VIEW_FORMAT) {
+            text_add(t, " as 0x%x", c->view.format);
+        }
+        text_add(t, " at 0x%lx+0x%lx L%u/%u)", LU(tex_img_gpu(h)), LU(h->ibytes),
+                 view_level(&c->view), view_layer(&c->view));
+    }
+    const NvnTexHost *d = nvn_tex_host(r->depth.tex);
+    d = d ? d : &none;
+    text_add(t, "; depth tex %u (fmt 0x%x at 0x%lx+0x%lx L%u/%u)", r->depth.tex, d->format,
+             LU(tex_img_gpu(d)), LU(d->ibytes), view_level(&r->depth.view),
+             view_layer(&r->depth.view));
+}
+
+static void text_program(Text *t, const RecProgram *r)
+{
+    const NvnProgHost *p = nvn_prog_host(r->prog);
+    text_add(t, "slot %u stages 0x%x state %u:", r->prog, r->stages, p ? p->state : 0);
+    for (uint32_t s = 0; p && s < NVN_STAGES && t->len + 24 < t->size; s++) {
+        if (p->keyed[s]) {
+            text_add(t, " s%u %016lx%s", s, LU(p->key[s]), p->sh[s] ? "" : " (none)");
+        }
+    }
+}
+
+static void text_buffer(Text *t, uint32_t op, const RecBuffer *r)
+{
+    text_add(t, "stage %u slot %u addr 0x%lx size 0x%lx", r->stage, r->slot, LU(r->addr),
+             LU(r->size));
+    if (op != OP_UBO || r->size < 32) {
+        return;
+    }
+    const uint32_t *w = (const uint32_t *)cap_cpu(r->addr, 32);
+    if (w) {
+        text_add(t, "; words ");
+        text_words(t, w, 8);
+    } else {
+        text_add(t, "; not in any pool block");
+    }
+}
+
+static void text_handle(Text *t, uint32_t op, const RecHandle *r)
+{
+    text_add(t, "stage %u slot %u handle 0x%lx", r->stage, r->slot, LU(r->handle));
+    if (op == OP_SEP_SAMPLER) {
+        text_add(t, " (sampler %u)", (uint32_t)(r->handle >> 20) & 0xFFFu);
+        return;
+    }
+    const NvnRegEntry *e = handle_reg(op, r->handle);
+    const NvnTexHost *h = e ? nvn_tex_host(e->slot) : NULL;
+    if (h && t->len + 90 < t->size) {
+        text_add(t,
+                 " -> tex %u (%ux%u fmt 0x%x at 0x%lx, view set 0x%x fmt 0x%x level %u "
+                 "layer %u)",
+                 e->slot, h->width, h->height, h->format, LU(h->gpu), e->view.set, e->view.format,
+                 e->view.base_level, e->view.min_layer);
+    }
+}
+
+/* The records that may be shorter than their struct, as the flight recorder
+   keeps only the beginning of a record. */
+static uint32_t cap_whole(uint32_t op)
+{
+    switch (op) {
+    case OP_CLEAR_TEX:
+        return sizeof(RecClearTex);
+    case OP_COPY_T2T:
+        return sizeof(RecCopyT2T);
+    case OP_COPY_B2T:
+        return sizeof(RecCopyB2T);
+    case OP_COPY_T2B:
+        return sizeof(RecCopyT2B);
+    case OP_RESOLVE:
+        return sizeof(RecResolve);
+    default:
         return 0;
     }
-    DkGpuAddr a = dkImageGetGpuAddr(&t->img);
-    return a == DK_GPU_ADDR_INVALID ? 0 : a;
 }
 
-/* A copy's or clear's texture side, short: slot, size, format, image
-   address + storage size, view level/layer, then the region. */
-static size_t cap_side(char *d, size_t dsz, const RecTarget *t, const NvnCopyRegion *r)
-{
-    const NvnTexHost *h = nvn_tex_host(t->tex);
-    char as[16] = "";
-    if (t->view.set & NVN_VIEW_FORMAT) {
-        o2n_snprintf(as, sizeof(as), " as %x", t->view.format);
-    }
-    size_t len = (size_t)o2n_snprintf(
-        d, dsz, "%u %ux%u f%x%s @0x%lx+%lx L%u/%u [%d,%d,%d %dx%dx%d]", t->tex, h ? h->width : 0,
-        h ? h->height : 0, h ? h->format : 0, as, (unsigned long)tex_img_gpu(h),
-        h ? (unsigned long)h->ibytes : 0ul,
-        (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0u,
-        (t->view.set & NVN_VIEW_LAYERS) ? t->view.min_layer : 0u, r->x, r->y, r->z, r->width,
-        r->height, r->depth);
-    return len < dsz ? len : (dsz ? dsz - 1 : 0);
-}
-
-/* One record's main values, as text. */
+/* The main values of a record, as text. */
 static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_t size)
 {
+    static const NvnCopyRegion no_region;
+    Text t = {d, dsz, 0};
     d[0] = 0;
-    switch (op) {
+    switch (size < cap_whole(op) ? OP_COUNT : op) {
+    case OP_RENDER_TARGETS:
+        text_targets(&t, pl);
+        break;
+    case OP_CLEAR_COLOR: {
+        const RecClearColor *r = pl;
+        text_add(&t, "target %u mask 0x%x rgba bits %08x %08x %08x %08x", r->index, r->mask,
+                 r->rgba[0], r->rgba[1], r->rgba[2], r->rgba[3]);
+        break;
+    }
+    case OP_CLEAR_DS: {
+        const RecClearDs *r = pl;
+        text_add(&t, "depth %d/1000 mask %u, stencil %u mask 0x%x", (int)(r->depth * 1000.0f),
+                 r->depth_mask, r->stencil, r->stencil_mask);
+        break;
+    }
     case OP_CLEAR_TEX: {
         const RecClearTex *r = pl;
-        if (size < sizeof(*r)) {
-            goto words;
-        }
-        size_t len = cap_side(d, dsz, &r->dst, &r->r);
-        o2n_snprintf(d + len, dsz - len, " mask 0x%x", r->mask);
+        text_side(&t, &r->dst, &r->r);
+        text_add(&t, " mask 0x%x", r->mask);
         break;
     }
     case OP_COPY_T2T: {
         const RecCopyT2T *r = pl;
-        if (size < sizeof(*r)) {
-            goto words;
-        }
-        size_t len = cap_side(d, dsz, &r->src, &r->sr);
-        len += (size_t)o2n_snprintf(d + len, dsz - len, " -> ");
-        len = len < dsz ? len : dsz - 1;
-        len += cap_side(d + len, dsz - len, &r->dst, &r->dr);
-        len = len < dsz ? len : dsz - 1;
-        o2n_snprintf(d + len, dsz - len, " fl %x m%u", r->flags, r->mark);
+        text_side(&t, &r->src, &r->sr);
+        text_add(&t, " -> ");
+        text_side(&t, &r->dst, &r->dr);
+        text_add(&t, " fl %x m%u", r->flags, r->mark);
         break;
     }
     case OP_COPY_B2T: {
         const RecCopyB2T *r = pl;
-        if (size < sizeof(*r)) {
-            goto words;
-        }
-        size_t len = (size_t)o2n_snprintf(d, dsz, "0x%lx -> ", (unsigned long)r->src);
-        len = len < dsz ? len : dsz - 1;
-        cap_side(d + len, dsz - len, &r->dst, &r->r);
+        text_add(&t, "0x%lx -> ", LU(r->src));
+        text_side(&t, &r->dst, &r->r);
         break;
     }
     case OP_COPY_T2B: {
         const RecCopyT2B *r = pl;
-        if (size < sizeof(*r)) {
-            goto words;
-        }
-        size_t len = cap_side(d, dsz, &r->src, &r->r);
-        o2n_snprintf(d + len, dsz - len, " -> 0x%lx", (unsigned long)r->dst);
+        text_side(&t, &r->src, &r->r);
+        text_add(&t, " -> 0x%lx", LU(r->dst));
         break;
     }
     case OP_RESOLVE: {
         const RecResolve *r = pl;
-        if (size < sizeof(*r)) {
-            goto words;
-        }
-        const NvnCopyRegion z = {0, 0, 0, 0, 0, 0};
-        size_t len = cap_side(d, dsz, &r->src, &z);
-        len += (size_t)o2n_snprintf(d + len, dsz - len, " -> ");
-        len = len < dsz ? len : dsz - 1;
-        cap_side(d + len, dsz - len, &r->dst, &z);
-        break;
-    }
-    case OP_RENDER_TARGETS: {
-        const RecRenderTargets *r = pl;
-        size_t len = (size_t)o2n_snprintf(d, dsz, "%u colour:", r->ncolor);
-        for (uint32_t i = 0; i < r->ncolor && i < 8 && len + 72 < dsz; i++) {
-            const NvnTexHost *t = nvn_tex_host(r->color[i].tex);
-            if (!r->color[i].tex) {
-                len += (size_t)o2n_snprintf(d + len, dsz - len, " -");
-                continue;
-            }
-            /* With its image's GPU address and size (a GPU fault names an
-               address; most images lie in image mappings of the runtime's
-               own, not at their storage's pitch address), and the view's
-               level and layer. */
-            const NvnView *vw = &r->color[i].view;
-            char as[16] = "";
-            if (vw->set & NVN_VIEW_FORMAT) {
-                o2n_snprintf(as, sizeof(as), " as 0x%x", vw->format);
-            }
-            len += (size_t)o2n_snprintf(d + len, dsz - len,
-                                        " tex %u (%ux%u fmt 0x%x%s at 0x%lx+0x%lx L%u/%u)",
-                                        r->color[i].tex, t ? t->width : 0, t ? t->height : 0,
-                                        t ? t->format : 0, as, (unsigned long)tex_img_gpu(t),
-                                        t ? (unsigned long)t->ibytes : 0ul,
-                                        (vw->set & NVN_VIEW_LEVELS) ? vw->base_level : 0u,
-                                        (vw->set & NVN_VIEW_LAYERS) ? vw->min_layer : 0u);
-        }
-        if (len >= dsz) { /* o2n_snprintf gives the length it would have written */
-            len = dsz - 1;
-        }
-        const NvnTexHost *dt = nvn_tex_host(r->depth.tex);
-        const NvnView *dw = &r->depth.view;
-        o2n_snprintf(d + len, dsz - len, "; depth tex %u (fmt 0x%x at 0x%lx+0x%lx L%u/%u)",
-                     r->depth.tex, dt ? dt->format : 0, (unsigned long)tex_img_gpu(dt),
-                     dt ? (unsigned long)dt->ibytes : 0ul,
-                     (dw->set & NVN_VIEW_LEVELS) ? dw->base_level : 0u,
-                     (dw->set & NVN_VIEW_LAYERS) ? dw->min_layer : 0u);
+        text_side(&t, &r->src, &no_region);
+        text_add(&t, " -> ");
+        text_side(&t, &r->dst, &no_region);
         break;
     }
     case OP_VIEWPORTS:
     case OP_DEPTH_RANGES: {
         const RecFloats *r = pl;
-        uint32_t k = op == OP_VIEWPORTS ? 4 : 2;
+        const bool four = op == OP_VIEWPORTS;
         if (r->n) {
-            o2n_snprintf(d, dsz, "first %u, %u; [0] %d %d %d %d", r->first, r->n,
-                         (int)r->v[0], (int)r->v[1], k > 2 ? (int)r->v[2] : 0,
-                         k > 2 ? (int)r->v[3] : 0);
+            text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, (int)r->v[0],
+                     (int)r->v[1], four ? (int)r->v[2] : 0, four ? (int)r->v[3] : 0);
         }
         break;
     }
     case OP_SCISSORS: {
         const RecInts *r = pl;
         if (r->n) {
-            o2n_snprintf(d, dsz, "first %u, %u; [0] %d %d %d %d", r->first, r->n, r->v[0],
-                         r->v[1], r->v[2], r->v[3]);
+            text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, r->v[0], r->v[1],
+                     r->v[2], r->v[3]);
         }
         break;
     }
-    case OP_CLEAR_COLOR: {
-        const RecClearColor *r = pl;
-        o2n_snprintf(d, dsz, "target %u mask 0x%x rgba bits %08x %08x %08x %08x", r->index,
-                     r->mask, r->rgba[0], r->rgba[1], r->rgba[2], r->rgba[3]);
+    case OP_PROGRAM:
+        text_program(&t, pl);
         break;
-    }
-    case OP_CLEAR_DS: {
-        const RecClearDs *r = pl;
-        o2n_snprintf(d, dsz, "depth %d/1000 mask %u, stencil %u mask 0x%x",
-                     (int)(r->depth * 1000.0f), r->depth_mask, r->stencil, r->stencil_mask);
-        break;
-    }
-    case OP_PROGRAM: {
-        const RecProgram *r = pl;
-        const NvnProgHost *p = nvn_prog_host(r->prog);
-        size_t len = (size_t)o2n_snprintf(d, dsz, "slot %u stages 0x%x state %u:", r->prog,
-                                          r->stages, p ? p->state : 0);
-        for (uint32_t s = 0; p && s < NVN_STAGES && len + 24 < dsz; s++) {
-            if (p->keyed[s]) {
-                len += (size_t)o2n_snprintf(d + len, dsz - len, " s%u %016lx%s", s,
-                                            (unsigned long)p->key[s], p->sh[s] ? "" : " (none)");
-            }
-        }
-        break;
-    }
     case OP_UBO:
     case OP_SSBO:
-    case OP_VBUF: {
-        const RecBuffer *r = pl;
-        size_t len = (size_t)o2n_snprintf(d, dsz, "stage %u slot %u addr 0x%lx size 0x%lx",
-                                          r->stage, r->slot, (unsigned long)r->addr,
-                                          (unsigned long)r->size);
-        if (op == OP_UBO && r->size >= 32) {
-            const uint32_t *w = (const uint32_t *)cap_cpu(r->addr, 32);
-            if (w) {
-                char ws[96];
-                cap_words(ws, sizeof(ws), w, 8);
-                o2n_snprintf(d + len, dsz - len, "; words %s", ws);
-            } else {
-                o2n_snprintf(d + len, dsz - len, "; not in any pool block");
-            }
-        }
+    case OP_VBUF:
+        text_buffer(&t, op, pl);
         break;
-    }
-    case OP_SEP_SAMPLER: {
-        const RecHandle *r = pl;
-        o2n_snprintf(d, dsz, "stage %u slot %u handle 0x%lx (sampler %u)", r->stage, r->slot,
-                     (unsigned long)r->handle, (unsigned)(r->handle >> 20) & 0xFFFu);
-        break;
-    }
     case OP_TEXTURE:
     case OP_SEP_TEXTURE:
-    case OP_IMAGE: {
-        const RecHandle *r = pl;
-        size_t len = (size_t)o2n_snprintf(d, dsz, "stage %u slot %u handle 0x%lx", r->stage,
-                                          r->slot, (unsigned long)r->handle);
-        /* The texture behind it, as last registered at that id. */
-        uint32_t id = (uint32_t)(r->handle & 0xFFFFFu);
-        const NvnRegEntry *e = op == OP_IMAGE ? nvn_reg_find_image(id) : nvn_reg_find(false, id);
-        const NvnTexHost *t = e ? nvn_tex_host(e->slot) : NULL;
-        if (t && len + 90 < dsz) {
-            o2n_snprintf(d + len, dsz - len,
-                         " -> tex %u (%ux%u fmt 0x%x at 0x%lx, view set 0x%x fmt 0x%x level %u "
-                         "layer %u)",
-                         e->slot, t->width, t->height, t->format,
-                         (unsigned long)t->gpu, e->view.set, e->view.format, e->view.base_level,
-                         e->view.min_layer);
-        }
+    case OP_SEP_SAMPLER:
+    case OP_IMAGE:
+        text_handle(&t, op, pl);
         break;
-    }
     case OP_TEX_POOL:
     case OP_SAMP_POOL: {
         const RecPool *r = pl;
-        o2n_snprintf(d, dsz, "addr 0x%lx, %u entries", (unsigned long)r->addr, r->n);
+        text_add(&t, "addr 0x%lx, %u entries", LU(r->addr), r->n);
         break;
     }
     case OP_DRAW: {
         const RecDraw *r = pl;
-        o2n_snprintf(d, dsz, "prim %u first %u count %u instances %u", r->prim, r->first,
-                     r->count, r->instances);
+        text_add(&t, "prim %u first %u count %u instances %u", r->prim, r->first, r->count,
+                 r->instances);
         break;
     }
     case OP_DRAW_IDX: {
         const RecDrawIdx *r = pl;
-        o2n_snprintf(d, dsz, "prim %u type %u count %u instances %u base vertex %d ib 0x%lx",
-                     r->prim, r->type, r->count, r->instances, r->base_vertex,
-                     (unsigned long)r->ib);
+        text_add(&t, "prim %u type %u count %u instances %u base vertex %d ib 0x%lx", r->prim,
+                 r->type, r->count, r->instances, r->base_vertex, LU(r->ib));
         break;
     }
     default:
-    words: {
-        /* RecWords payloads and the rest: the first words as they are. */
-        uint32_t n = size / 4 < 8 ? size / 4 : 8;
-        cap_words(d, dsz, (const uint32_t *)pl, n);
+        text_words(&t, pl, size / 4 < 8 ? size / 4 : 8);
         break;
-    }
     }
 }
 
-/* Logs record idx of queue q and what it points to: a small texture's
-   bytes, a uniform buffer's first words and, in the destination-alpha
-   capture, samplers and the vertices of small draws. */
+/* A record's bytes per index. */
+static uint32_t index_size(uint32_t type)
+{
+    return type == 0 ? 1 : type == 1 ? 2 : 4;
+}
+
+static uint32_t index_at(const uint8_t *ib, uint32_t size, uint32_t i)
+{
+    switch (size) {
+    case 1:
+        return ib[i];
+    case 2:
+        return ((const uint16_t *)ib)[i];
+    default:
+        return ((const uint32_t *)ib)[i];
+    }
+}
+
+/* Lines about record idx of q, all counted. */
+typedef struct {
+    uint32_t queue;
+    uint64_t idx;
+} CapAt;
+
+static void cap_line(const CapAt *at, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void cap_line(const CapAt *at, const char *fmt, ...)
+{
+    char s[O2N_LOG_LINE_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    o2n_vsnprintf(s, sizeof(s), fmt, ap);
+    va_end(ap);
+    g_cap_lines++;
+    O2N_INFO("NVN cap q%u #%lu %s", at->queue, LU(at->idx), s);
+}
+
+static bool cap_room(void)
+{
+    return g_cap_lines < g_cap_max;
+}
+
+/* A line with n words from w. */
+static void cap_words(const CapAt *at, const char *what, const uint32_t *w, uint32_t n)
+{
+    char s[200];
+    Text t = {s, sizeof(s), 0};
+    s[0] = 0;
+    text_words(&t, w, n);
+    cap_line(at, "%s: %s", what, s);
+}
+
+/* The bytes of a small texture, often a fill or a mask, which decide what a
+   draw with it does. Up to 256 bytes (a histogram, the exposure) all of it;
+   up to 64x64 texels a few: +0, +16 and +64 are rows of a row-major layout
+   and of a GOB. The destination-alpha capture gets 128 bytes: the first two
+   rows of sectors of a GOB, which are all blocks of a small mask. */
+static void cap_texture(const CapAt *at, uint32_t op, const RecHandle *r)
+{
+    const NvnRegEntry *e = handle_reg(op, r->handle);
+    const NvnTexHost *t = e ? nvn_tex_host(e->slot) : NULL;
+    if (!t || !cap_room()) {
+        return;
+    }
+    char what[64];
+    const uint32_t *w = t->bytes && t->bytes <= 256
+                            ? (const uint32_t *)cap_cpu(t->gpu, t->bytes)
+                            : NULL;
+    if (w) {
+        const uint32_t words = (uint32_t)(t->bytes / 4);
+        for (uint32_t i = 0; i < words && cap_room(); i += 16) {
+            const uint32_t n = words - i < 16 ? words - i : 16;
+            o2n_snprintf(what, sizeof(what), "texture %u words %u..%u", e->slot, i, i + n - 1);
+            cap_words(at, what, w + i, n);
+        }
+        return;
+    }
+    if (t->width * t->height > 64 * 64) {
+        return;
+    }
+    w = (const uint32_t *)cap_cpu(t->gpu, g_cap_rt_only ? 128 : 80);
+    if (w && g_cap_rt_only) {
+        for (uint32_t b = 0; b < 128 && cap_room(); b += 64) {
+            o2n_snprintf(what, sizeof(what), "texture %u bytes %u..%u", e->slot, b, b + 63);
+            cap_words(at, what, w + b / 4, 16);
+        }
+    } else if (w) {
+        cap_line(at,
+                 "texture %u bytes: +0 %08x %08x %08x %08x, +16 %08x %08x "
+                 "%08x %08x, +64 %08x %08x %08x %08x",
+                 e->slot, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[16], w[17], w[18],
+                 w[19]);
+    }
+}
+
+/* The descriptor of a texture handle's sampler. */
+static void cap_sampler(const CapAt *at, const NvnReplayState *rs, const RecHandle *r)
+{
+    const uint32_t id = (uint32_t)(r->handle >> 20) & 0xFFFu;
+    if (!rs->samp_pool[0] || id >= rs->samp_pool[1] || !cap_room()) {
+        return;
+    }
+    const uint32_t *w = (const uint32_t *)cap_cpu(rs->samp_pool[0] + id * 32u, 32);
+    if (w) {
+        char what[40];
+        o2n_snprintf(what, sizeof(what), "sampler %u descriptor", id);
+        cap_words(at, what, w, 8);
+    }
+}
+
+/* The vertices of a small draw: the first 4 different ones, 16 words each at
+   most, from vertex buffer 0. */
+static void cap_vertices(const CapAt *at, const RecDrawIdx *r)
+{
+    const uint32_t size = index_size(r->type);
+    const uint8_t *ib = r->count && r->count <= 12 ? cap_cpu(r->ib, r->count * size) : NULL;
+    if (!ib || !g_cap_vb || !g_cap_vb_stride) {
+        return;
+    }
+    const uint32_t bytes = g_cap_vb_stride < 64 ? g_cap_vb_stride : 64;
+    uint32_t seen[4], nseen = 0;
+    for (uint32_t i = 0; i < r->count && nseen < 4; i++) {
+        const uint32_t ix = index_at(ib, size, i);
+        uint32_t k = 0;
+        while (k < nseen && seen[k] != ix) {
+            k++;
+        }
+        if (k < nseen) {
+            continue;
+        }
+        seen[nseen++] = ix;
+        const int64_t v = (int64_t)ix + r->base_vertex;
+        const uint64_t off = (uint64_t)v * g_cap_vb_stride;
+        if (v < 0 || off + bytes > g_cap_vb_size || !cap_room()) {
+            continue;
+        }
+        const uint32_t *w = (const uint32_t *)cap_cpu(g_cap_vb + off, bytes);
+        if (w) {
+            char what[64];
+            o2n_snprintf(what, sizeof(what), "vertex %ld (stride %u)", (long)v, g_cap_vb_stride);
+            cap_words(at, what, w, bytes / 4);
+        }
+    }
+}
+
+/* Words 8 to 31 of a uniform buffer: compute passes have bounds and scales
+   in the first 8, materials an alpha test's threshold and the like behind
+   those, fullscreen passes their depth in word 30. */
+static void cap_uniforms(const CapAt *at, const RecBuffer *r)
+{
+    const uint32_t *w = r->size >= 128 && cap_room()
+                            ? (const uint32_t *)cap_cpu(r->addr + 32, 96)
+                            : NULL;
+    if (w) { /* a line has O2N_LOG_LINE_MAX characters at most */
+        cap_words(at, "uniform buffer words 8..15", w, 8);
+        cap_words(at, "uniform buffer words 16..31", w + 8, 16);
+    }
+}
+
+/* Logs record idx of queue q, and what it points to. */
 static void cap_log(const NvnQueueHost *q, uint64_t idx, uint32_t op, const void *pl,
                     uint32_t size)
 {
-    g_cap_lines++;
+    const CapAt at = {queue_index(q) + 1, idx};
     char d[200];
     cap_format(d, sizeof(d), op, pl, size);
-    O2N_INFO("NVN cap q%u #%lu %s: %s", (unsigned)(q - g_nvn.queues) + 1,
-             (unsigned long)idx, op < OP_COUNT && k_op_name[op] ? k_op_name[op] : "?", d);
-    if (op == OP_TEXTURE || op == OP_IMAGE) {
-        /* A small texture's bytes at 0, 16 and 64 (a fill or a mask is often
-           one, and what a draw with it does depends on them; rows of a
-           tiled layout are 64 bytes apart in a GOB, 16 in a row-major one). */
-        const RecHandle *r = pl;
-        uint32_t id = (uint32_t)(r->handle & 0xFFFFFu);
-        const NvnRegEntry *e = op == OP_IMAGE ? nvn_reg_find_image(id) : nvn_reg_find(false, id);
-        const NvnTexHost *t = e ? nvn_tex_host(e->slot) : NULL;
-        /* Storage of up to 256 bytes (a texel buffer of a histogram or of a
-           frame's exposure): every word, 16 to a line. */
-        const uint32_t *all = t && t->bytes && t->bytes <= 256 && g_cap_lines < g_cap_max
-                                  ? (const uint32_t *)cap_cpu(t->gpu, t->bytes)
-                                  : NULL;
-        for (uint32_t o = 0, nw = all ? (uint32_t)(t->bytes / 4) : 0;
-             o < nw && g_cap_lines < g_cap_max; o += 16) {
-            uint32_t n = nw - o < 16 ? nw - o : 16;
-            char ws[160];
-            cap_words(ws, sizeof(ws), all + o, n);
-            g_cap_lines++;
-            O2N_INFO("NVN cap q%u #%lu texture %u words %u..%u: %s",
-                     (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, e->slot, o,
-                     o + n - 1, ws);
+    cap_line(&at, "%s: %s", op_name(op), d);
+    switch (op) {
+    case OP_TEXTURE:
+    case OP_IMAGE:
+        cap_texture(&at, op, pl);
+        if (g_cap_rt_only && op == OP_TEXTURE) {
+            cap_sampler(&at, &q->rs, pl);
         }
-        const uint32_t *b = !all && t && t->width * t->height <= 64 * 64 &&
-                                    g_cap_lines < g_cap_max
-                                ? (const uint32_t *)cap_cpu(t->gpu, g_cap_rt_only ? 128 : 80)
-                                : NULL;
-        if (b && g_cap_rt_only) {
-            /* The destination-alpha capture: the first 128 bytes (a GOB's
-               first two rows of sectors: a small mask's every block). */
-            for (uint32_t o = 0; o < 32 && g_cap_lines < g_cap_max; o += 16) {
-                char ws[160];
-                cap_words(ws, sizeof(ws), b + o, 16);
-                g_cap_lines++;
-                O2N_INFO("NVN cap q%u #%lu texture %u bytes %u..%u: %s",
-                         (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, e->slot,
-                         o * 4, o * 4 + 63, ws);
-            }
-        } else if (b) {
-            g_cap_lines++;
-            O2N_INFO("NVN cap q%u #%lu texture %u bytes: +0 %08x %08x %08x %08x, +16 %08x %08x "
-                     "%08x %08x, +64 %08x %08x %08x %08x",
-                     (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, e->slot, b[0],
-                     b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[16], b[17], b[18], b[19]);
+        break;
+    case OP_DRAW_IDX:
+        if (g_cap_rt_only) {
+            cap_vertices(&at, pl);
         }
-    }
-    if (g_cap_rt_only && op == OP_TEXTURE) {
-        /* The sampler: its descriptor in the last sampler pool bound. */
-        const RecHandle *r = pl;
-        uint32_t sid = (uint32_t)(r->handle >> 20) & 0xFFFu;
-        const uint32_t *s = q->rs.samp_pool[0] && sid < q->rs.samp_pool[1] &&
-                                    g_cap_lines < g_cap_max
-                                ? (const uint32_t *)cap_cpu(q->rs.samp_pool[0] + sid * 32u, 32)
-                                : NULL;
-        if (s) {
-            g_cap_lines++;
-            cap_words(d, sizeof(d), s, 8);
-            O2N_INFO("NVN cap q%u #%lu sampler %u descriptor: %s",
-                     (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, sid, d);
-        }
-    }
-    if (g_cap_rt_only && op == OP_DRAW_IDX) {
-        /* The vertices of a small draw: up to 4 distinct ones, the first 16
-           words of each. */
-        const RecDrawIdx *r = pl;
-        uint32_t isz = r->type == 0 ? 1 : r->type == 1 ? 2 : 4;
-        const uint8_t *ib = r->count && r->count <= 12 ? cap_cpu(r->ib, r->count * isz) : NULL;
-        uint32_t seen[4], ns = 0;
-        for (uint32_t i = 0; ib && g_cap_vb && g_cap_vb_stride && i < r->count && ns < 4; i++) {
-            uint32_t ix = isz == 1 ? ib[i] : isz == 2 ? ((const uint16_t *)ib)[i]
-                                                      : ((const uint32_t *)ib)[i];
-            bool dup = false;
-            for (uint32_t j = 0; j < ns; j++) {
-                dup = dup || seen[j] == ix;
-            }
-            if (dup) {
-                continue;
-            }
-            seen[ns++] = ix;
-            int64_t v = (int64_t)ix + r->base_vertex;
-            uint32_t nb = g_cap_vb_stride < 64 ? g_cap_vb_stride : 64;
-            const uint32_t *w = v >= 0 && (uint64_t)v * g_cap_vb_stride + nb <= g_cap_vb_size &&
-                                        g_cap_lines < g_cap_max
-                                    ? (const uint32_t *)cap_cpu(g_cap_vb + (uint64_t)v *
-                                                                               g_cap_vb_stride,
-                                                                nb)
-                                    : NULL;
-            if (w) {
-                g_cap_lines++;
-                cap_words(d, sizeof(d), w, nb / 4);
-                O2N_INFO("NVN cap q%u #%lu vertex %ld (stride %u): %s",
-                         (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, (long)v,
-                         g_cap_vb_stride, d);
-            }
-        }
-    }
-    if (op == OP_UBO) {
-        /* Words 8..31 too (fullscreen passes take their depth from word 30
-           of a uniform buffer, materials keep thresholds such as an alpha
-           test's in words 16..23, and compute passes their bounds and
-           scales in words 8..15); two lines of their own (O2N_LOG_LINE_MAX),
-           counted. */
-        const RecBuffer *r = pl;
-        const uint32_t *w = r->size >= 128 && g_cap_lines < g_cap_max
-                                ? (const uint32_t *)cap_cpu(r->addr + 32, 96)
-                                : NULL;
-        if (w) {
-            g_cap_lines += 2;
-            cap_words(d, sizeof(d), w, 8);
-            O2N_INFO("NVN cap q%u #%lu uniform buffer words 8..15: %s",
-                     (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, d);
-            cap_words(d, sizeof(d), w + 8, 16);
-            O2N_INFO("NVN cap q%u #%lu uniform buffer words 16..31: %s",
-                     (unsigned)(q - g_nvn.queues) + 1, (unsigned long)idx, d);
-        }
+        break;
+    case OP_UBO:
+        cap_uniforms(&at, pl);
+        break;
+    default:
+        break;
     }
 }
 
+/* The records a capture of compute work logs. */
+static bool cap_compute_op(uint32_t op)
+{
+    switch (op) {
+    case OP_PROGRAM:
+    case OP_TEX_POOL:
+    case OP_IMAGE:
+    case OP_SSBO:
+    case OP_DISPATCH:
+    case OP_DISPATCH_INDIRECT:
+    case OP_BARRIER:
+    case OP_COPY_BUF:
+    case OP_COPY_B2T:
+    case OP_COPY_T2T:
+    case OP_COPY_T2B:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* For each record replayed during a capture. */
 static void cap_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_t size)
 {
     g_cap_records++;
-    if (g_cap_compute && op != OP_PROGRAM && op != OP_IMAGE && op != OP_SSBO &&
-        op != OP_DISPATCH && op != OP_DISPATCH_INDIRECT && op != OP_BARRIER &&
-        op != OP_COPY_BUF && op != OP_COPY_B2T &&
-        op != OP_COPY_T2T && op != OP_COPY_T2B && op != OP_TEX_POOL) {
+    if (g_cap_compute && !cap_compute_op(op)) {
         return;
     }
-    if (g_cap_3d && op == OP_RENDER_TARGETS) {
+    if (op == OP_RENDER_TARGETS) {
         const RecRenderTargets *r = pl;
-        g_cap_skip = r->ncolor == 0 || r->ncolor >= 4;
-    }
-    if (g_cap_rt_only) {
-        if (op == OP_RENDER_TARGETS) {
-            const RecRenderTargets *r = pl;
-            g_cap_skip = !(r->ncolor && r->color[0].tex == g_hl_rt);
-        }
-        if (g_cap_skip) {
-            return;
+        if (g_cap_rt_only) {
+            g_cap_skip = !r->ncolor || r->color[0].tex != g_hl_rt;
+        } else if (g_cap_3d) {
+            g_cap_skip = r->ncolor == 0 || r->ncolor >= 4;
         }
     }
-    if (g_cap_lines >= g_cap_max || (g_cap_skip && op != OP_RENDER_TARGETS)) {
-        return;
+    /* A left out pass of the periodic capture still shows its targets. */
+    const bool skip = g_cap_skip && (g_cap_rt_only || op != OP_RENDER_TARGETS);
+    if (!skip && cap_room()) {
+        cap_log(q, q->records, op, pl, size);
     }
-    cap_log(q, q->records, op, pl, size);
 }
 
 /* --- record extras -------------------------------------------------------------------
  *
- * What replaying a record does besides translating it, as bits in one word
- * on a cache line of its own. It is written only when one of them changes
- * (from any thread, so atomically) and read once a record: reading the
- * flags themselves for every record, from lines other threads write (the
- * shader cache's lock, the image registrations), and the draw dump's
- * checks take a large part of the graphics service thread's time. */
-#define RX_DIAG 1u  /* diagnostics: the highlight watch, captures, the pass summary */
-#define RX_FIRST 2u /* the game registered its first image (the capture after it) */
-#define RX_DD 4u    /* the draw dump reads every record (dd_record, dd_gate) */
-#define RX_DD_VB 8u /* the draw dump is armed: it keeps the vertex buffer bindings */
-#define RX_FR 16u   /* the log takes info lines: the flight recorder keeps records */
-/* The extras done out of line (rec_extras). */
-#define RX_SLOW (RX_DIAG | RX_FIRST | RX_DD)
+ * What the replay of a record does besides its commands. The replay reads
+ * one word for that, on a cache line that is written only when one of the
+ * bits changes: the flags themselves are on lines that other threads write
+ * all the time (the shader cache's lock, the image registrations), and to
+ * read those and the draw dump's state for each record took a large part of
+ * the graphics service thread's time. */
+#define RX_DIAG 1u  /* diagnostics: the destination-alpha watch, captures, the pass summary */
+#define RX_FIRST 2u /* the first image is registered, its capture is to start */
+#define RX_DD 4u    /* the draw dump wants all records (dd_record, dd_gate), */
+#define RX_DD_VB 8u /* or, armed, only the vertex buffer bindings */
+#define RX_FR 16u   /* the flight recorder keeps records: the log takes info lines */
+#define RX_SLOW (RX_DIAG | RX_FIRST | RX_DD) /* those done in rec_extras */
 static struct {
     uint32_t bits;
     uint8_t pad[60];
 } g_rx __attribute__((aligned(64)));
 
+/* From any thread. */
 static void rx_set(uint32_t bit, bool on)
 {
-    /* Unchanged: no write (the replay keeps the line in its cache). */
-    if (((__atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED) & bit) != 0) == on) {
-        return;
-    }
-    if (on) {
+    const bool is = __atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED) & bit;
+    if (on && !is) {
         __atomic_or_fetch(&g_rx.bits, bit, __ATOMIC_RELAXED);
-    } else {
+    } else if (is && !on) {
         __atomic_and_fetch(&g_rx.bits, ~bit, __ATOMIC_RELAXED);
     }
 }
