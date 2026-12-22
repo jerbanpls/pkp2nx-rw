@@ -46,6 +46,7 @@ constexpr uint64_t kTextById = M(0xfb5100);      // (widget, slot, text id): set
 // ids (rows 2 and 3 of every tab showed the handy bag and graphics texts; the log showed no call for them).
 constexpr uint64_t kDescFixed[] = {M(0x112cc1c), M(0x112cc5c), M(0x112cc88), M(0x112ccec)};   // return addresses of those calls
 constexpr uint64_t kStore = M(0x1125100);        // (screen, id, value, flag): a row's value changed
+constexpr uint64_t kShownValue = M(0x1123c40);       // (screen, id): the value a drawn row shows
 constexpr uint64_t kCommit = M(0x11227e0);       // (screen, commit): commit or revert the value vector
 constexpr uint64_t kTabPrev = M(0x112773c), kTabNext = M(0x1127924);   // the screen's tab change
 constexpr uint64_t kRebuildList = M(0x11205a0);  // (screen) row list for the current tab
@@ -85,6 +86,9 @@ constexpr uint8_t kFirstId = 0x25;
 // (the Cheats tab's Item editor switch, then row 2, stayed "Off" while on; issue #1). No row uses them either:
 // a model's rows 0..10 (kMaxRows) use slots 0, 3..5 and 7..13 (row_of_slot / slot_of_row).
 constexpr int kScreenDirty = 6;
+// Slot 5 (id 0x2a) shows as a row, but the screen leaves it out of its value vector (3.0.0 0x1120210) and draws the game's own value
+// for it (0x1123f18): its value lives in the model alone (hook_store, hook_shown_value). Lite, 2026-12-22: auto-sort never saved.
+constexpr int kNoVector = 5;
 constexpr bool screen_slot(int slot) { return slot == 1 || slot == 2 || slot == kScreenDirty; }
 constexpr int row_of_slot(int slot) {
     if (slot < 0 || slot >= kSlots || screen_slot(slot)) return -1;
@@ -158,11 +162,16 @@ int g_no_values[kSlots];
 const int* cur_of(int tab) { return g_tab_list[tab].model ? g_tab_list[tab].model->cur : g_no_values; }
 const int* orig_of(int tab) { return g_tab_list[tab].model ? g_tab_list[tab].model->orig : g_no_values; }
 
+bool no_vector_changed(const TabModel* m) {
+    const int row = row_of_slot(kNoVector);
+    return row < m->count() && m->cur[row] != m->orig[row];
+}
+
 // Changes the vector does not hold: every other tab's, and the shown tab's rows that are not on screen.
 bool has_changes(int shown_tab) {
     for (int t = 0; t < g_tabs; ++t)
         if (const TabModel* m = g_tab_list[t].model)
-            if (t == shown_tab ? m->hidden_changes() : m->changed()) return true;
+            if (t == shown_tab ? m->hidden_changes() || no_vector_changed(m) : m->changed()) return true;
     return false;
 }
 
@@ -269,6 +278,14 @@ int hook_option(::Ctx* c, uint64_t, void*) {
     return 1;                                        // mode 2 and 3: hook_commit applies every tab at once
 }
 
+int hook_shown_value(::Ctx* c, uint64_t, void*) {
+    int row = -1;
+    const TabModel* m = c->x[0] == g.child ? shown(c->x[1] & 0xff, &row) : nullptr;
+    if (!m || slot_of_row(row) != kNoVector) return 0;
+    c->x[0] = static_cast<uint32_t>(m->cur[row]);
+    return 1;
+}
+
 int hook_commit(::Ctx* c, uint64_t, void*) {
     if (!g.active || c->x[0] != g.child) return 0;
     vector_to_store();
@@ -331,7 +348,13 @@ int hook_store(::Ctx* c, uint64_t, void*) {
                 use == Use::Press ? "press" : use == Use::Rows ? "rows" : "read-only", pos, m->count(), list_selection(c));
     }
     switch (m->shape(row).use) {
-        case Use::Value: return 0;
+        case Use::Value:
+            if (slot_of_row(row) == kNoVector) {     // the game's store finds no element for it; its dirty scan sees the screen slots
+                vector_to_store();
+                m->cur[row] = pos;
+                store_to_vector();
+            }
+            return 0;
         case Use::Press: {                           // the model acts now; the list is built again so the row shows the result
             const int at = list_selection(c);
             vector_to_store();
@@ -539,6 +562,7 @@ void install(const FeatureInstall& in) {
     in.hooks.add_inline(base + kRowDrawn, &hook_row_drawn);
     in.hooks.add_inline(base + kSliderText, &hook_slider_text);
     in.hooks.add_entry(base + kTextById, &hook_text_by_id);
+    in.hooks.add_entry(base + kShownValue, &hook_shown_value);
     in.hooks.add_entry(base + kCommit, &hook_commit);
     in.hooks.add_entry(base + kStore, &hook_store);
     in.hooks.add_entry(base + kTabPrev, &hook_tab_prev);

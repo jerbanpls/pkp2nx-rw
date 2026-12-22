@@ -17,7 +17,7 @@ constexpr Row kRows[] = {
     {"jump_momentum_strength", false, 1.0, 0.0, 1.0, false, "How much of the extra running speed a jump keeps. Shown while Jump momentum is on."},
     {"camera_aim", true, 1, 0, 1, false, "Abilities and tools aim where the camera looks."},
     {"camera_aim_reach", false, 0, 0, 4, false, "Extra cells of reach for Camera aim (0: the game's own range). Shown while Camera aim is on."},
-    {"inventory_sort", true, 1, 0, 1, false, "Sort in the bag and containers (the game's own sort)."},
+    {"inventory_sort", true, 1, 0, 1, false, "Allows Inventory auto-sort below; does nothing by itself. Holding the sort button always works."},
     {"inventory_autosort", true, 0, 0, 1, false, "Sort the bag each time the bag or a container screen opens."},
     {"auto_stack", true, 0, 0, 1, true, "Testing: each time the bag or a container screen opens, the game's sort tops up partial stacks of the same item (it also orders the bag)."},
     {"box_tabs", true, 0, 0, 1, true, "Extra pages and tabs for storage boxes. Off during Link Play. Turning it on shows its two rows below."},

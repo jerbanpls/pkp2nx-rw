@@ -12,6 +12,12 @@ name are not part of PKP2NX.
 Draft. You must own the game and supply your own dump. No game data is
 included.
 
+### Fixed
+
+- **Mods tab:** Inventory auto-sort can be turned on again; it fell back to Off
+  and was never saved. Turning Save now off also takes "Y Save" out of the
+  pause menu. Inventory sort's text says what it does.
+
 ### Changed
 
 - **Link Play uses the game's own network id.** The title now lists the id

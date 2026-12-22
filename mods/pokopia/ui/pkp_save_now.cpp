@@ -159,7 +159,6 @@ bool pause_shown() {
 // A widget takes a set: a pause set gets the Save guide in its first free slot. The ids row is looked up again on every call: a scene
 // change (the home) can move it. Guest thread, at the entry of the fill, so the widget reads the set with the guide in it.
 void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
-    if (!settings::get_bool(settings::Key::SaveNow)) return;   // Switch port: live switch (a set already given the prompt keeps it until the menu is rebuilt)
     const uint64_t ids = key_guide::set_ids(c, set);
     if (!ids) return;
     bool pause = false;
@@ -173,11 +172,13 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
     if (!pause) return;
     // Online (Link Play or Cloud Islands), host and visitor alike: no Save prompt (was the visitor only, 2026-12-16).
     // Online the game saves on its own (Cloud Islands to the server); the prompt is for offline play.
-    if (guest::call(c, g.base + layout::kIsOnline, 0) & 1) {
+    // Switched off: the same. The set is the game's table, so a prompt added before stays until it is taken out.
+    const bool off = !settings::get_bool(settings::Key::SaveNow);
+    if (off || (guest::call(c, g.base + layout::kIsOnline, 0) & 1)) {
         if (at >= 0) {
             for (int i = at; i + 1 < key_guide::kSetSlots; ++i) wr<uint16_t>(ids + 2 * i, rd<uint16_t>(ids + 2 * (i + 1)));
             wr<uint16_t>(ids + 2 * (key_guide::kSetSlots - 1), 0);
-            NXLOG_I(kTag, "save now: no Save prompt while online (set %u, slot %d removed)", set, at);
+            NXLOG_I(kTag, "save now: no Save prompt while %s (set %u, slot %d removed)", off ? "off" : "online", set, at);
         }
         return;
     }
