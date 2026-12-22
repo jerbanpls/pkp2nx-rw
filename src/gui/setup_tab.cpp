@@ -1,89 +1,22 @@
-// Setup: the checkout whose tools run, and what this computer has for each
-// part of the work (the engine's doctor), with how to get what is missing.
-// Ready items fold into one line per group.
-#include <map>
-#include <memory>
-#include <set>
-#include <vector>
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 
 #include "desk.hpp"
 #include "engine.hpp"
 #include "pick.hpp"
 #include "screens.hpp"
+#include "tasks.hpp"
 #include "widgets.hpp"
+
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 namespace o2n::gui
 {
 namespace
 {
-using namespace o2n::desk;
-
-struct Group
-{
-    const char* title;
-    const char* about;
-    std::vector<std::string> ids;
-};
-
-const std::vector<Group>& groups()
-{
-    static const std::vector<Group> g = {
-        { "Build a game's title", "What makes the NSP you install on the console.",
-          { "keys", "runtime", "hacbrewpack", "switch_tools" } },
-        { "Copy to the console", "", { "console", "settings_app", "usb" } },
-        { "Build shader packs", "The game's shaders, translated for the Switch 1 GPU.",
-          { "shader_tools", "dotnet", "shader_python", "memory" } },
-        { "Re-encode movies", "", { "ffmpeg" } },
-        { "Where files go", "Titles and shader packs, and the room to build packs in.",
-          { "output", "work" } },
-        { "Build PKP2NX itself",
-          "The runtime and the settings app from source, instead of the prebuilt tools.",
-          { "devkitpro", "make", "cmake", "ninja" } },
-    };
-    return g;
-}
-
-std::string checkWord(const std::string& s)
-{
-    if (s == "ok") {
-        return "Ready";
-    }
-    if (s == "missing") {
-        return "Missing";
-    }
-    if (s == "warn") {
-        return "Low";
-    }
-    return "Not installed";
-}
-
-NVGcolor checkColor(const std::string& s)
-{
-    if (s == "ok") {
-        return color::ok();
-    }
-    if (s == "missing") {
-        return color::bad();
-    }
-    if (s == "warn") {
-        return color::warn();
-    }
-    return color::text3();
-}
-
-uint32_t checkGlyph(const std::string& s)
-{
-    if (s == "ok") {
-        return glyph::CHECK;
-    }
-    if (s == "missing") {
-        return glyph::ERROR;
-    }
-    if (s == "warn") {
-        return glyph::WARN;
-    }
-    return glyph::TODO;
-}
 
 void afterTools()
 {
@@ -91,334 +24,697 @@ void afterTools()
     refreshGames();
 }
 
-bool checkOk(const std::string& id)
+struct StatusLook
 {
-    const json::Value& c = task("doctor").result["checks"];
-    for (size_t i = 0; i < c.size(); i++) {
-        if (c[i]["id"].str() == id) {
-            return c[i]["status"].str() == "ok";
-        }
-    }
-    return false;
+    const char* word;
+    NVGcolor color;
+    uint32_t glyph;
+};
+
+StatusLook statusLook(const std::string& status)
+{
+    if (status == "ok")
+        return {"Ready", desk::color::ok(), desk::glyph::CHECK};
+    if (status == "missing")
+        return {"Missing", desk::color::bad(), desk::glyph::ERROR};
+    if (status == "warn")
+        return {"Low", desk::color::warn(), desk::glyph::WARN};
+    return {"Not installed", desk::color::text3(), desk::glyph::TODO};
 }
 
-// The engine builds Ounce2NX from source (protocol 1.3, not on Windows),
-// and devkitPro and the build tools are here.
+std::string checkStatusById(const std::string& id)
+{
+    const auto& checks = task("doctor").result["checks"];
+    for (size_t i = 0; i < checks.size(); ++i)
+    {
+        if (checks[i]["id"].str() == id)
+            return checks[i]["status"].str();
+    }
+    return {};
+}
+
 bool canBuildApp()
 {
-    return protocolMinor() >= 3 && hello()["platform"].str() != "windows" &&
-           checkOk("devkitpro") && checkOk("make") && checkOk("cmake") && checkOk("ninja");
+    if (protocolMinor() < 3)
+        return false;
+    if (hello()["platform"].str() == "windows")
+        return false;
+    return checkStatusById("devkitpro") == "ok" && checkStatusById("make") == "ok" &&
+           checkStatusById("cmake") == "ok" && checkStatusById("ninja") == "ok";
 }
 
-void startBuildApp()
+void triggerBuildApp()
 {
-    // Every button that starts it: not twice, not under a title build
-    // (it reads the runtime this rewrites).
-    if (running("build-app") || anyRunning("nsp:")) {
+    if (running("build-app") || anyRunning("nsp:"))
         return;
-    }
-    startTask("build-app", { "build-app" }, [](const Task&) { afterTools(); });
-}
-
-// Choose folder…, and Use the default once one is chosen.
-brls::View* folderActions(std::string* value, const std::string& title)
-{
-    auto row = hbox();
-    row->addView(button("Choose folder…", Kind::Secondary, [value, title] {
-        pickFolder(title, *value, [value](const std::string& p) {
-            if (!p.empty()) {
-                *value = p;
-                saveSettings();
-                afterTools();
-            }
-        });
-    }));
-    if (!value->empty()) {
-        auto d = button("Use the default", Kind::Secondary, [value] {
-            value->clear();
-            saveSettings();
-            afterTools();
-        });
-        d->setMarginLeft(gap::s);
-        row->addView(d);
-    }
-    return row;
-}
-
-void setPython(const std::string& p)
-{
-    if (!p.empty()) {
-        settings().python = p;
-        saveSettings();
-        afterTools();
-    }
-}
-
-Text* sectionTitle(const std::string& s)
-{
-    auto t = heading(s);
-    t->setMarginTop(gap::xxl);
-    t->setMarginBottom(gap::m);
-    return t;
+    startTask("build-app", {"build-app"}, [](const Task&) { afterTools(); });
 }
 
 class SetupTab : public brls::Box
 {
   public:
-    // A file dialog answers on its own time: after a tab change this page
-    // is gone, and only the parts without it run.
-    std::shared_ptr<bool> alive = std::make_shared<bool>(true);
-    ~SetupTab() override { *alive = false; }
-
     SetupTab()
-        : Box(brls::Axis::COLUMN)
-        , listener([this](const std::string& key) {
-            if (key.empty() || key == "doctor" || key == "setup-python") {
-                fillChecks();
-            }
-            if (key == "build-app" || key.rfind("nsp:", 0) == 0) {
-                fillBuild();
-            }
-            if (key.empty() || key == "doctor" || key == "games" || key == "bundled") {
-                fillRepo();
-            }
-        })
+        : brls::Box(brls::Axis::COLUMN),
+          alive(std::make_shared<bool>(true)),
+          listener([this](const std::string& key) {
+              if (key.empty() || key == "doctor" || key == "setup-python")
+                  refreshChecks();
+              if (key == "build-app" || key.rfind("nsp:", 0) == 0)
+                  refreshBuildBox();
+              if (key.empty() || key == "doctor" || key == "games" || key == "bundled")
+                  refreshCheckout();
+          })
     {
-        Page p = page();
-        p.root->setGrow(1);
-        addView(p.root);
-        brls::Box* col = p.column;
-        PageHead h = pageHead(p.header, "Setup");
-        again      = button("Refresh", Kind::Secondary, [] { refreshDoctor(); });
-        h.actions->addView(again);
+        desk::Page pg = desk::page();
+        pg.root->setGrow(1.0f);
+        addView(pg.root);
+        auto head = desk::pageHead(pg.header, "Setup");
+        refreshBtn = desk::button("Refresh", desk::Kind::Secondary, []() { refreshDoctor(); });
+        head.actions->addView(refreshBtn);
 
-        // --- the checkout ---
-        auto t1 = sectionTitle("Checkout");
-        t1->setMarginTop(0);
-        col->addView(t1);
-        auto c = panel();
-        repo = pathField(
-            "The folder of a PKP2NX clone",
-            [](std::function<void(const std::string&)> done) {
-                pickFolder("The PKP2NX folder", settings().repo, done);
-            },
-            [this, a = alive](const std::string& path) {
-                if (*a) {
-                    setRepo(path);
-                } else if (!path.empty()) {
-                    std::string why;
-                    useRepo(path, why);
-                }
-            });
-        c->addView(repo.box);
-        repoNote = caption("");
-        repoNote->setTextColor(color::text2());
-        repoNote->setIsWrapping(true);
-        repoNote->setMarginTop(gap::s);
-        c->addView(repoNote);
-        // The version this app carries (the AppImage): one line, the
-        // button keeps its place while it is set up.
-        appBox = vbox();
-        appBox->setMarginTop(gap::m);
-        auto appLine = hbox();
-        appLine->setHeight(CONTROL_HEIGHT);
-        appNote = new StatusLine();
-        appNote->setGrow(1);
-        appLine->addView(appNote);
-        appUse = button("Use it", Kind::Secondary, [] { useBundled(); });
-        appUse->setMarginLeft(gap::m);
-        appLine->addView(appUse);
-        appBox->addView(appLine);
-        appProblem = new Problem();
-        appProblem->setMarginTop(gap::s);
-        appBox->addView(appProblem);
-        c->addView(appBox);
-        col->addView(c);
+        buildCheckoutSection(pg.column);
 
-        // --- this computer ---
-        auto head = hbox();
-        head->setHeight(LINE_HEIGHT + 2);
-        head->setMarginTop(gap::xxl);
-        head->setMarginBottom(gap::m);
-        head->addView(heading("This computer"));
-        status = caption("");
-        status->setMarginLeft(gap::m);
-        head->addView(status);
-        col->addView(head);
-        checks = vbox();
-        col->addView(checks);
-        fillRepo();
-        fillChecks();
+        auto* compHeadRow = desk::hbox();
+        compHeadRow->setHeight(desk::LINE_HEIGHT + 2.0f);
+        compHeadRow->setMarginTop(desk::gap::xxl);
+        compHeadRow->setMarginBottom(desk::gap::m);
+        compHeadRow->addView(desk::heading("This computer"));
+        compSummary = desk::caption("");
+        compSummary->setMarginLeft(desk::gap::m);
+        compHeadRow->addView(compSummary);
+        pg.column->addView(compHeadRow);
+
+        checksArea = desk::vbox();
+        pg.column->addView(checksArea);
+
+        refreshCheckout();
+        refreshChecks();
+    }
+
+    ~SetupTab() override
+    {
+        *alive = false;
     }
 
   private:
+    std::shared_ptr<bool> alive;
     TaskListener listener;
-    PathField repo;
-    Text* repoNote;
-    brls::Box* appBox;
-    StatusLine* appNote;
-    Button* appUse;
-    Problem* appProblem;
-    Text* status;
-    Button* again;
-    brls::Box* checks;
-    std::string checksFor; // the doctor answer the rows were made for
-    // Build Ounce2NX itself: its button, progress and result (made again
-    // with the rows).
-    Button* buildButton = nullptr;
-    std::vector<Button*> buildIts; // "Build it" on the runtime and settings app rows
-    StatusLine* buildLine = nullptr; // progress, then the result
-    Problem* buildProblem = nullptr;
-    Button* buildStop = nullptr;
 
-    void fillBuild()
+    desk::Button* refreshBtn = nullptr;
+    desk::PathField repoPf{};
+    desk::Text* repoNote       = nullptr;
+    brls::Box* bundledBox      = nullptr;
+    desk::StatusLine* bundSt   = nullptr;
+    desk::Button* bundUseBtn   = nullptr;
+    Problem* bundProb          = nullptr;
+
+    desk::Text* compSummary = nullptr;
+    brls::Box* checksArea   = nullptr;
+    std::string checksKey;
+
+    desk::Button* buildAppBtn    = nullptr;
+    desk::Button* stopBuildBtn   = nullptr;
+    desk::StatusLine* buildSt    = nullptr;
+    Problem* buildProb           = nullptr;
+    std::vector<desk::Button*> buildItBtns;
+
+    void buildCheckoutSection(brls::Box* col)
     {
-        if (!buildButton) {
-            return;
-        }
-        const Task& t = task("build-app");
-        bool can      = canBuildApp();
-        // A title build reads the runtime that this build rewrites.
-        bool titles = anyRunning("nsp:");
-        enable(buildButton, can && !t.running && !titles);
-        for (auto* b : buildIts) {
-            enable(b, !t.running && !titles);
-        }
-        // Stop takes the button's place; the line under them never moves.
-        buildButton->setVisibility(t.running ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
-        buildButton->setKind(can && (!checkOk("runtime") || !checkOk("settings_app"))
-                                 ? Kind::Primary
-                                 : Kind::Secondary);
-        buildStop->setVisibility(t.running ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-        bool stopped = t.ran && !t.running && !t.ok && t.code == "stopped";
-        // A failure stays while the build runs again, until its result.
-        if (!t.running) {
-            buildProblem->set(t.ran && !t.ok && !stopped ? &t : nullptr);
-        }
-        if (t.running) {
-            buildLine->setProgress(progressFraction(t), t.text.empty() ? "Starting…" : t.text);
-        } else {
-            std::string note = titles             ? "Waits for the title build."
-                               : !t.ran          ? ""
-                               : stopped         ? "Stopped."
-                               : t.ok            ? "Built."
-                                                 : "";
-            buildLine->setText(note, t.ok && !titles ? color::ok() : color::text2());
-        }
+        auto* h = desk::heading("Checkout");
+        h->setMarginBottom(desk::gap::m);
+        col->addView(h);
+
+        auto* p    = desk::panel();
+        auto guard = alive;
+        repoPf     = desk::pathField(
+            "The folder of a PKP2NX clone",
+            [this, guard](std::function<void(const std::string&)> cb) {
+                pickFolder("The PKP2NX folder", settings().repo,
+                           [this, guard, cb](const std::string& path) {
+                               if (!path.empty())
+                               {
+                                   std::string why;
+                                   bool ok = useRepo(path, why);
+                                   if (*guard)
+                                   {
+                                       refreshCheckout();
+                                       if (!ok)
+                                       {
+                                           repoNote->setText(tidy(why));
+                                           repoNote->setTextColor(desk::color::bad());
+                                       }
+                                   }
+                               }
+                               if (cb)
+                                   cb(path);
+                           });
+            },
+            [this](const std::string& path) {
+                std::string why;
+                bool ok = useRepo(path, why);
+                refreshCheckout();
+                if (!ok)
+                {
+                    repoNote->setText(tidy(why));
+                    repoNote->setTextColor(desk::color::bad());
+                }
+            });
+        p->addView(repoPf.box);
+
+        repoNote = desk::caption("");
+        repoNote->setSingleLine(false);
+        repoNote->setMarginTop(desk::gap::s);
+        repoNote->setTextColor(desk::color::text2());
+        p->addView(repoNote);
+
+        bundledBox = desk::vbox();
+        bundledBox->setMarginTop(desk::gap::m);
+        auto* br = desk::hbox();
+        br->setHeight(desk::CONTROL_HEIGHT);
+        bundSt = new desk::StatusLine();
+        bundSt->setGrow(1.0f);
+        br->addView(bundSt);
+        bundUseBtn = desk::button("Use it", desk::Kind::Secondary, []() { useBundled(); });
+        bundUseBtn->setMarginLeft(desk::gap::m);
+        br->addView(bundUseBtn);
+        bundledBox->addView(br);
+
+        bundProb = new Problem();
+        bundProb->setMarginTop(desk::gap::s);
+        bundledBox->addView(bundProb);
+        p->addView(bundledBox);
+
+        col->addView(p);
     }
 
-    brls::View* buildBox()
+    void refreshCheckout()
     {
-        auto b = vbox();
-        b->setMarginTop(gap::s);
-        b->setMarginBottom(gap::l);
-        auto row = hbox();
-        row->setHeight(CONTROL_HEIGHT);
-        buildButton = button("Build PKP2NX", Kind::Secondary,
-                             [] { startBuildApp(); });
-        row->addView(buildButton);
-        buildStop = button("Stop", Kind::Danger, [] { stopTask("build-app"); });
-        row->addView(buildStop);
-        b->addView(row);
-        buildLine = new StatusLine();
-        buildLine->setMarginTop(gap::s);
-        b->addView(buildLine);
-        buildProblem = new Problem();
-        buildProblem->setMarginTop(gap::s);
-        b->addView(buildProblem);
-        return b;
-    }
+        desk::enable(refreshBtn, !running("doctor") && !settings().repo.empty());
+        repoPf.field->setText(settings().repo);
+        repoPf.browse->setKind(settings().repo.empty() ? desk::Kind::Primary
+                                                       : desk::Kind::Secondary);
 
-    void setRepo(const std::string& path)
-    {
-        if (path.empty()) {
-            return;
-        }
-        std::string why;
-        bool ok = useRepo(path, why);
-        // The field shows the checkout in use (a question may still be
-        // open; its yes fills it again).
-        fillRepo();
-        if (!ok) {
-            repoNote->setText(tidy(why));
-            repoNote->setTextColor(color::bad());
-        }
-    }
-
-    void fillApp()
-    {
-        std::string commit = payloadCommit();
-        const Task& b      = task("bundled");
-        bool show          = !commit.empty() &&
-                             (b.running || (b.ran && !b.ok) || !usingBundled() || !bundledToolsReady());
-        appBox->setVisibility(show ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-        if (!show) {
-            return;
-        }
-        enable(appUse, !b.running);
-        if (!b.running) { // a failure stays until the next result
-            appProblem->set(b.ran && !b.ok ? &b : nullptr);
-        }
-        if (b.running) {
-            appNote->setProgress(progressFraction(b),
-                                 b.text.empty() && b.total <= 0 ? "Setting up this app's version…"
-                                                                : progressText(b));
-        } else {
-            appNote->setText("This app's version: commit " + commit.substr(0, 12) + ".",
-                             color::text2());
-        }
-    }
-
-    void fillRepo()
-    {
-        fillApp();
-        const std::string& r = settings().repo;
-        repo.field->setText(r);
-        repoNote->setTextColor(color::text2());
-        repo.browse->setKind(r.empty() ? Kind::Primary : Kind::Secondary);
-        if (r.empty()) {
+        if (settings().repo.empty())
+        {
             repoNote->setText("Choose the folder of a PKP2NX checkout (a git clone).");
-            return;
+            repoNote->setTextColor(desk::color::text2());
         }
-        const json::Value& h = hello();
-        if (h["repo"].str().empty()) {
+        else if (hello()["repo"].str().empty())
+        {
             repoNote->setText("");
-            return;
+            repoNote->setTextColor(desk::color::text2());
         }
-        std::string s       = "Runtime " + h["version"].str("?");
-        const json::Value& src = h["source"];
-        if (!src.isNull() && src["origin"].str() == "app") {
-            std::string c = src["commit"].str();
-            s += (c == payloadCommit() ? ", this app's version (commit "
-                                       : ", from another version of the app (commit ") +
-                 c.substr(0, 12) + ")";
-        } else if (!src.isNull()) {
-            s += ", downloaded from " + src["owner"].str("?") + "/" + src["repo"].str("?") + " (" +
-                 src["ref"].str("?") + ", commit " + src["commit"].str().substr(0, 12) + ")";
-        } else if (!h["commit"].str().empty()) {
-            s += ", commit " + h["commit"].str();
+        else
+        {
+            std::string ver = hello()["version"].str();
+            if (ver.empty())
+                ver = "?";
+            std::string line = "Runtime " + ver;
+            const auto& src  = hello()["source"];
+            if (!src.isNull())
+            {
+                std::string origin = src["origin"].str();
+                std::string commit = src["commit"].str().substr(0, 12);
+                if (origin == "app")
+                {
+                    if (src["commit"].str() == payloadCommit())
+                        line += ", this app's version (commit " + commit + ").";
+                    else
+                        line += ", from another version of the app (commit " + commit + ").";
+                }
+                else
+                {
+                    std::string owner = src["owner"].str();
+                    std::string repo  = src["repo"].str();
+                    std::string ref   = src["ref"].str();
+                    line += ", downloaded from " + (owner.empty() ? "?" : owner) + "/" +
+                            (repo.empty() ? "?" : repo) + " (" + (ref.empty() ? "?" : ref) +
+                            ", commit " + commit + ").";
+                }
+            }
+            else
+            {
+                std::string commit = hello()["commit"].str();
+                if (!commit.empty())
+                    line += ", commit " + commit + ".";
+                else
+                    line += ".";
+            }
+            repoNote->setText(line);
+            repoNote->setTextColor(desk::color::text2());
         }
-        repoNote->setText(s + ".");
+
+        const Task& bundT = task("bundled");
+        bool showBund = !payloadCommit().empty() &&
+                        (bundT.running || (bundT.ran && !bundT.ok) || !usingBundled() ||
+                         !bundledToolsReady());
+        bundledBox->setVisibility(showBund ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        if (showBund)
+        {
+            if (bundT.running)
+            {
+                std::string txt = (bundT.text.empty() && bundT.total <= 0.0)
+                                      ? "Setting up this app's version\u2026"
+                                      : progressText(bundT);
+                bundSt->setProgress(progressFraction(bundT), txt);
+            }
+            else
+            {
+                bundSt->setText("This app's version: commit " + payloadCommit().substr(0, 12) + ".",
+                                desk::color::text2());
+            }
+            desk::enable(bundUseBtn, !bundT.running);
+            if (!bundT.running)
+                bundProb->set((bundT.ran && !bundT.ok) ? &bundT : nullptr);
+        }
     }
 
-    // --- the checks ---------------------------------------------------
-
-    brls::View* actionFor(const std::string& id, const std::string& st)
+    void refreshBuildBox()
     {
-        if (id == "output") {
-            return folderActions(&settings().output, "Where titles and shader packs go");
+        bool can       = canBuildApp();
+        bool building  = running("build-app");
+        bool nspBusy   = anyRunning("nsp:");
+        bool needBuild = (checkStatusById("runtime") != "ok" ||
+                          checkStatusById("settings_app") != "ok");
+
+        for (auto* b : buildItBtns)
+            desk::enable(b, !building && !nspBusy);
+
+        if (!buildAppBtn)
+            return;
+
+        buildAppBtn->setKind((can && needBuild) ? desk::Kind::Primary : desk::Kind::Secondary);
+        desk::enable(buildAppBtn, can && !building && !nspBusy);
+        buildAppBtn->setVisibility(building ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
+        stopBuildBtn->setVisibility(building ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+
+        const Task& t = task("build-app");
+        if (building)
+            buildSt->setProgress(progressFraction(t), t.text.empty() ? "Starting\u2026" : t.text);
+        else if (nspBusy)
+            buildSt->setText("Waits for the title build.", desk::color::text2());
+        else if (!t.ran)
+            buildSt->clear();
+        else if (!t.ok && t.code == "stopped")
+            buildSt->setText("Stopped.", desk::color::text2());
+        else if (t.ok)
+            buildSt->setText("Built.", desk::color::ok());
+        else
+            buildSt->clear();
+
+        if (!building)
+            buildProb->set((t.ran && !t.ok && t.code != "stopped") ? &t : nullptr);
+    }
+
+    void refreshChecks()
+    {
+        const Task& doc   = task("doctor");
+        const Task& sp    = task("setup-python");
+        const auto& list  = doc.result["checks"];
+
+        // Update summary caption
+        if (doc.running)
+        {
+            compSummary->setText("Checking\u2026");
+            compSummary->setTextColor(desk::color::text3());
+            compSummary->setVisibility(brls::Visibility::VISIBLE);
         }
-        if ((id == "runtime" || id == "settings_app") && st != "ok" && canBuildApp()) {
-            auto b = button("Build it", Kind::Secondary, [] { startBuildApp(); });
-            enable(b, !running("build-app") && !anyRunning("nsp:"));
-            buildIts.push_back(b);
-            return b;
+        else if (!doc.ok)
+        {
+            compSummary->setText("");
+            compSummary->setVisibility(brls::Visibility::GONE);
         }
-        if (id == "keys") {
-            return button("Choose keyset…", Kind::Secondary, [] {
-                pickFile("Your console's keyset (prod.keys)", settings().keys, { "Keyset", "*.keys" },
-                         [](const std::string& p) {
-                             if (!p.empty()) {
+        else
+        {
+            int missing = 0;
+            for (size_t i = 0; i < list.size(); ++i)
+            {
+                if (list[i]["status"].str() == "missing")
+                    ++missing;
+            }
+            if (missing == 0)
+            {
+                compSummary->setText("Everything needed is here");
+                compSummary->setTextColor(desk::color::text3());
+            }
+            else if (missing == 1)
+            {
+                compSummary->setText("1 missing");
+                compSummary->setTextColor(desk::color::warn());
+            }
+            else
+            {
+                compSummary->setText(std::to_string(missing) + " missing");
+                compSummary->setTextColor(desk::color::warn());
+            }
+            compSummary->setVisibility(brls::Visibility::VISIBLE);
+        }
+
+        // Build cache key
+        std::string key;
+        if (doc.ran && !doc.ok)
+            key += "!" + doc.code + doc.error;
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            key += list[i]["id"].str() + "=" + list[i]["status"].str() +
+                   list[i]["detail"].str() + ";";
+        }
+        if (sp.running)
+            key += "sp+";
+        else if (sp.ran && !sp.ok)
+            key += "sp!";
+        key += "|p" + std::to_string(protocolMinor());
+
+        if (key == checksKey)
+        {
+            refreshBuildBox();
+            return;
+        }
+        checksKey = key;
+
+        buildAppBtn  = nullptr;
+        stopBuildBtn = nullptr;
+        buildSt      = nullptr;
+        buildProb    = nullptr;
+        buildItBtns.clear();
+        desk::clear(checksArea);
+
+        if (doc.ran && !doc.ok)
+        {
+            if (doc.code == "no_repo")
+            {
+                auto* p = desk::panel();
+                auto* b = desk::body("Choose a checkout first.");
+                b->setTextColor(desk::color::text2());
+                p->addView(b);
+                checksArea->addView(p);
+                return;
+            }
+
+            auto* p = desk::panel();
+            p->addView(desk::text("The check could not run", desk::size::lead, desk::color::bad(),
+                                  desk::Face::SemiBold));
+            auto* pr = new Problem();
+            pr->setMarginTop(desk::gap::s);
+            pr->set(&doc);
+            p->addView(pr);
+
+            if (doc.code == "no_python")
+            {
+                auto pf = desk::pathField(
+                    "Python 3.10 or newer",
+                    [](std::function<void(const std::string&)> cb) {
+                        pickFile("Python 3", "", {"Python", "python*"},
+                                 [cb](const std::string& f) {
+                                     if (!f.empty())
+                                     {
+                                         settings().python = f;
+                                         saveSettings();
+                                         afterTools();
+                                     }
+                                     if (cb)
+                                         cb(f);
+                                 });
+                    },
+                    [](const std::string& f) {
+                        settings().python = f;
+                        saveSettings();
+                        afterTools();
+                    });
+                pf.field->setText(settings().python);
+                pf.browse->setKind(desk::Kind::Primary);
+                pf.box->setMarginTop(desk::gap::m);
+                p->addView(pf.box);
+            }
+            else if (doc.code == "untrusted")
+            {
+                auto* btn = desk::button("Confirm\u2026", desk::Kind::Primary,
+                                         []() { askTrust(settings().repo, []() { afterTools(); }); });
+                btn->setMarginTop(desk::gap::m);
+                btn->setAlignSelf(brls::AlignSelf::FLEX_START);
+                p->addView(btn);
+            }
+            checksArea->addView(p);
+            return;
+        }
+
+        if (list.size() == 0)
+            return;
+
+        std::unordered_map<std::string, const json::Value*> byId;
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            std::string id = list[i]["id"].str();
+            if (!id.empty() && id != "python")
+                byId[id] = &list[i];
+        }
+
+        struct GroupDef
+        {
+            const char* title;
+            const char* subtitle;
+            std::vector<std::string> ids;
+        };
+        std::vector<GroupDef> defs = {
+            {"Build a game's title", "What makes the NSP you install on the console.",
+             {"keys", "runtime", "hacbrewpack", "switch_tools"}},
+            {"Copy to the console", "", {"console", "settings_app", "usb"}},
+            {"Build shader packs", "The game's shaders, translated for the Switch 1 GPU.",
+             {"shader_tools", "dotnet", "shader_python", "memory"}},
+            {"Re-encode movies", "", {"ffmpeg"}},
+            {"Where files go", "Titles and shader packs, and the room to build packs in.",
+             {"output", "work"}},
+            {"Build PKP2NX itself",
+             "The runtime and the settings app from source, instead of the prebuilt tools.",
+             {"devkitpro", "make", "cmake", "ninja"}},
+        };
+
+        std::unordered_map<std::string, bool> claimed;
+        for (const auto& g : defs)
+            for (const auto& id : g.ids)
+                claimed[id] = true;
+
+        GroupDef other{"Other", "", {}};
+        for (size_t i = 0; i < list.size(); ++i)
+        {
+            std::string id = list[i]["id"].str();
+            if (!id.empty() && id != "python" && !claimed[id])
+                other.ids.push_back(id);
+        }
+        if (!other.ids.empty())
+            defs.push_back(std::move(other));
+
+        std::vector<GroupDef> shown;
+        for (const auto& g : defs)
+        {
+            bool any = false;
+            for (const auto& id : g.ids)
+                if (byId.count(id))
+                    any = true;
+            if (any)
+                shown.push_back(g);
+        }
+
+        auto* cols   = new desk::Columns(1000.0f, 0.0f, 0.0f);
+        size_t split = (shown.size() + 1) / 2;
+        for (size_t gi = 0; gi < shown.size(); ++gi)
+        {
+            const auto& g  = shown[gi];
+            brls::Box* col = (gi < split) ? cols->main : cols->side;
+
+            auto* p = desk::panel();
+            p->setMarginBottom(desk::gap::m);
+            p->setPadding(desk::gap::l, desk::gap::xl, desk::gap::xs, desk::gap::xl);
+
+            bool allOk = true;
+            for (const auto& id : g.ids)
+            {
+                auto it = byId.find(id);
+                if (it == byId.end())
+                    continue;
+                if (it->second->operator[]("status").str() != "ok")
+                    allOk = false;
+                if (id == "shader_python" && (sp.running || (sp.ran && !sp.ok)))
+                    allOk = false;
+            }
+
+            auto* hdr = desk::hbox();
+            hdr->addView(desk::heading(g.title));
+            hdr->addView(desk::spacer());
+            if (allOk)
+                hdr->addView(desk::text("Ready", 13.0f, desk::color::ok()));
+            p->addView(hdr);
+
+            if (g.subtitle[0] != '\0')
+            {
+                auto* sub = desk::caption(g.subtitle);
+                sub->setMarginTop(2.0f);
+                sub->setTextColor(desk::color::text2());
+                p->addView(sub);
+            }
+
+            auto* rows = desk::vbox();
+            rows->setMarginTop(desk::gap::s);
+            bool firstRow = true;
+            for (const auto& id : g.ids)
+            {
+                auto it = byId.find(id);
+                if (it == byId.end())
+                    continue;
+                rows->addView(makeCheckRow(id, *it->second, firstRow));
+                firstRow = false;
+            }
+            p->addView(rows);
+
+            if (std::string(g.title) == "Build PKP2NX itself" && protocolMinor() >= 3)
+            {
+                auto* box = desk::vbox();
+                box->setMarginTop(desk::gap::s);
+                box->setMarginBottom(desk::gap::l);
+
+                auto* br = desk::hbox();
+                br->setHeight(desk::CONTROL_HEIGHT);
+                buildAppBtn =
+                    desk::button("Build PKP2NX", desk::Kind::Secondary, []() { triggerBuildApp(); });
+                br->addView(buildAppBtn);
+                stopBuildBtn = desk::button("Stop", desk::Kind::Danger,
+                                            []() { stopTask("build-app"); });
+                br->addView(stopBuildBtn);
+                box->addView(br);
+
+                buildSt = new desk::StatusLine();
+                buildSt->setMarginTop(desk::gap::s);
+                box->addView(buildSt);
+
+                buildProb = new Problem();
+                buildProb->setMarginTop(desk::gap::s);
+                box->addView(buildProb);
+
+                p->addView(box);
+            }
+
+            col->addView(p);
+        }
+
+        checksArea->addView(cols);
+        refreshBuildBox();
+    }
+
+    brls::View* makeCheckRow(const std::string& id, const json::Value& chk, bool first)
+    {
+        const Task& sp   = task("setup-python");
+        bool pyBusy      = (id == "shader_python" && sp.running);
+        bool pyFailed    = (id == "shader_python" && !sp.running && sp.ran && !sp.ok);
+        std::string stat = pyFailed ? "missing" : chk["status"].str();
+        StatusLook look  = statusLook(stat);
+
+        auto* r = desk::hbox();
+        r->setAlignItems(brls::AlignItems::FLEX_START);
+        r->setPadding(desk::gap::m, 0.0f, desk::gap::m, 0.0f);
+        if (!first)
+        {
+            r->setLineColor(desk::color::line());
+            r->setLineTop(1.0f);
+        }
+
+        auto* icon = new desk::Icon(pyBusy ? desk::glyph::BUSY : look.glyph, 18.0f,
+                                    pyBusy ? desk::color::accent() : look.color);
+        icon->setWidth(18.0f);
+        icon->setHeight(18.0f);
+        icon->setShrink(0.0f);
+        icon->setMarginTop(1.0f);
+        r->addView(icon);
+
+        auto* col = desk::vbox();
+        col->setGrow(1.0f);
+        col->setShrink(1.0f);
+        col->setMinWidth(0.0f);
+        col->setMarginLeft(desk::gap::m);
+
+        auto* top = desk::hbox();
+        std::string title = chk["title"].str();
+        top->addView(desk::text(title.empty() ? id : title, desk::size::body, desk::color::text(),
+                                desk::Face::SemiBold));
+        top->addView(desk::spacer());
+        top->addView(desk::text(pyBusy ? "Setting up" : look.word, 13.0f,
+                                pyBusy ? desk::color::accent() : look.color));
+        col->addView(top);
+
+        std::string detail = pyBusy ? "Making the extractor's Python and fetching its packages."
+                                    : tidy(capital(chk["detail"].str()));
+        if (!detail.empty())
+        {
+            auto* d = desk::body(detail);
+            d->setFontSize(13.0f);
+            d->setMarginTop(2.0f);
+            col->addView(d);
+        }
+
+        if (stat != "ok")
+        {
+            std::string fix;
+            if (id == "console")
+                fix = "Enter it under Console.";
+            else if (pyFailed)
+                fix = errorText(sp);
+            else
+                fix = tidy(sentence(chk["fix"].str()));
+            if (!fix.empty())
+            {
+                auto* f = desk::body(fix);
+                f->setFontSize(13.0f);
+                f->setMarginTop(desk::gap::xs);
+                f->setTextColor((stat == "missing" && !pyBusy) ? desk::color::text()
+                                                               : desk::color::text2());
+                col->addView(f);
+            }
+        }
+
+        brls::View* action = nullptr;
+        if (id == "output" || id == "work")
+        {
+            auto* ar    = desk::hbox();
+            bool isOut  = (id == "output");
+            auto* field = isOut ? &settings().output : &settings().work;
+            const char* ptitle =
+                isOut ? "Where titles and shader packs go" : "Where shader packs are built";
+            auto* pickBtn = desk::button("Choose folder\u2026", desk::Kind::Secondary,
+                                         [field, ptitle]() {
+                                             pickFolder(ptitle, *field, [field](const std::string& p) {
+                                                 if (!p.empty())
+                                                 {
+                                                     *field = p;
+                                                     saveSettings();
+                                                     afterTools();
+                                                 }
+                                             });
+                                         });
+            ar->addView(pickBtn);
+            if (!field->empty())
+            {
+                auto* defBtn = desk::button("Use the default", desk::Kind::Secondary, [field]() {
+                    field->clear();
+                    saveSettings();
+                    afterTools();
+                });
+                defBtn->setMarginLeft(desk::gap::s);
+                ar->addView(defBtn);
+            }
+            action = ar;
+        }
+        else if ((id == "runtime" || id == "settings_app") && stat != "ok" && canBuildApp())
+        {
+            auto* b = desk::button("Build it", desk::Kind::Secondary, []() { triggerBuildApp(); });
+            buildItBtns.push_back(b);
+            action = b;
+        }
+        else if (id == "keys")
+        {
+            action = desk::button("Choose keyset\u2026", desk::Kind::Secondary, []() {
+                pickFile("Your console's keyset (prod.keys)", settings().keys,
+                         {"Keyset", "*.keys"}, [](const std::string& p) {
+                             if (!p.empty())
+                             {
                                  settings().keys = p;
                                  saveSettings();
                                  refreshDoctor();
@@ -426,259 +722,37 @@ class SetupTab : public brls::Box
                          });
             });
         }
-        if (id == "work") {
-            return folderActions(&settings().work, "Where shader packs are built");
-        }
-        if (id == "shader_python" && st != "ok") {
-            return button("Set it up", Kind::Secondary, [] {
-                startTask("setup-python", { "setup-python" }, [](const Task&) { afterTools(); });
+        else if (id == "shader_python" && stat != "ok")
+        {
+            auto* b = desk::button("Set it up", desk::Kind::Secondary, []() {
+                startTask("setup-python", {"setup-python"}, [](const Task&) { afterTools(); });
             });
+            desk::enable(b, !pyBusy);
+            action = b;
         }
-        if (id == "console" && st != "ok") {
-            return button("Open Console", Kind::Secondary, [] { goTo(Screen::Console); });
+        else if (id == "console" && stat != "ok")
+        {
+            action =
+                desk::button("Open Console", desk::Kind::Secondary, []() { goTo(Screen::Console); });
         }
-        return nullptr;
-    }
 
-    brls::Box* checkRow(const json::Value& c, bool first)
-    {
-        std::string id = c["id"].str();
-        std::string st = c["status"].str();
-        std::string detail = tidy(capital(c["detail"].str()));
-        std::string fix    = tidy(sentence(c["fix"].str()));
-        if (id == "console" && st != "ok") {
-            fix = "Enter it under Console.";
+        if (action)
+        {
+            action->setAlignSelf(brls::AlignSelf::FLEX_START);
+            action->setMarginTop(desk::gap::m);
+            col->addView(action);
         }
-        const Task& sp = task("setup-python");
-        bool busy      = id == "shader_python" && sp.running;
-        if (id == "shader_python" && !busy && sp.ran && !sp.ok) {
-            fix = errorText(sp);
-            st  = "missing";
-        }
-        auto row = hbox();
-        row->setAlignItems(brls::AlignItems::FLEX_START);
-        row->setPadding(gap::m, 0, gap::m, 0);
-        if (!first) {
-            row->setLineTop(1);
-            row->setLineColor(color::line());
-        }
-        auto icon = new Icon(busy ? glyph::BUSY : checkGlyph(st), 18,
-                             busy ? color::accent() : checkColor(st));
-        icon->setMarginTop(1);
-        row->addView(icon);
-        auto texts = vbox();
-        texts->setGrow(1);
-        texts->setShrink(1);
-        texts->setMinWidth(0);
-        texts->setMarginLeft(gap::m);
-        auto top = hbox();
-        top->addView(text(c["title"].str(id), size::body, color::text(), Face::SemiBold));
-        top->addView(spacer());
-        top->addView(text(busy ? "Setting up" : checkWord(st), 13,
-                          busy ? color::accent() : checkColor(st)));
-        texts->addView(top);
-        std::string shownDetail =
-            busy ? "Making the extractor's Python and fetching its packages." : detail;
-        if (!shownDetail.empty()) {
-            auto d = body(shownDetail);
-            d->setFontSize(13);
-            d->setMarginTop(2);
-            texts->addView(d);
-        }
-        // While it is set up the row keeps its lines and its button
-        // (waiting), so it keeps its height.
-        if (!fix.empty() && st != "ok") {
-            auto f = body(fix);
-            f->setFontSize(13);
-            f->setTextColor(st == "missing" && !busy ? color::text() : color::text2());
-            f->setMarginTop(gap::xs);
-            texts->addView(f);
-        }
-        if (brls::View* b = actionFor(id, st)) {
-            b->setAlignSelf(brls::AlignSelf::FLEX_START);
-            b->setMarginTop(gap::m);
-            if (busy) {
-                enable(dynamic_cast<Button*>(b), false);
-            }
-            texts->addView(b);
-        }
-        row->addView(texts);
-        return row;
-    }
 
-    void failureCard(const Task& t)
-    {
-        auto c = panel();
-        c->addView(text("The check could not run", size::lead, color::bad(), Face::SemiBold));
-        auto e = new Problem();
-        e->set(&t);
-        e->setMarginTop(gap::s);
-        c->addView(e);
-        if (t.code == "no_python") {
-            auto f = pathField(
-                "Python 3.10 or newer",
-                [](std::function<void(const std::string&)> done) {
-                    pickFile("Python 3", "", { "Python", "python*" }, done);
-                },
-                [](const std::string& p) { setPython(p); });
-            f.field->setText(settings().python);
-            f.browse->setKind(Kind::Primary);
-            f.box->setMarginTop(gap::m);
-            c->addView(f.box);
-        }
-        if (t.code == "untrusted") {
-            auto ok = button("Confirm…", Kind::Primary,
-                             [] { askTrust(settings().repo, [] { afterTools(); }); });
-            ok->setAlignSelf(brls::AlignSelf::FLEX_START);
-            ok->setMarginTop(gap::m);
-            c->addView(ok);
-        }
-        checks->addView(c);
-    }
-
-    void fillChecks()
-    {
-        const Task& t = task("doctor");
-        const json::Value& list = t.result["checks"];
-        int missing = 0;
-        for (size_t i = 0; i < list.size(); i++) {
-            missing += list[i]["status"].str() == "missing";
-        }
-        status->setText(t.running              ? "Checking…"
-                        : !t.ok                ? ""
-                        : missing == 1         ? "1 missing"
-                        : missing              ? std::to_string(missing) + " missing"
-                                               : "Everything needed is here");
-        status->setTextColor(missing ? color::warn() : color::text3());
-        // An empty label breaks the row's layout (borealis): hidden instead.
-        status->setVisibility(status->getFullText().empty() ? brls::Visibility::GONE
-                                                            : brls::Visibility::VISIBLE);
-        enable(again, !t.running && !settings().repo.empty());
-
-        // Rebuilt when the answer changed (statuses fold and unfold rows).
-        std::string key = t.ran && !t.ok ? "!" + t.code + t.error : "";
-        for (size_t i = 0; i < list.size(); i++) {
-            key += list[i]["id"].str() + "=" + list[i]["status"].str() + list[i]["detail"].str() +
-                   ";";
-        }
-        const Task& sp = task("setup-python");
-        key += sp.running ? "sp+" : sp.ran && !sp.ok ? "sp!" : "";
-        key += "|p" + std::to_string(protocolMinor());
-        if (key == checksFor) {
-            fillBuild();
-            return;
-        }
-        checksFor = key;
-        buildButton = nullptr;
-        clear(checks);
-        buildIts.clear();
-        if (t.ran && !t.ok && t.code == "no_repo") {
-            // Nothing is wrong yet: the checkout comes first.
-            auto c = panel();
-            auto n = body("Choose a checkout first.");
-            n->setTextColor(color::text2());
-            c->addView(n);
-            checks->addView(c);
-            return;
-        }
-        if (t.ran && !t.ok) {
-            failureCard(t);
-            return;
-        }
-        if (list.size() == 0) {
-            return;
-        }
-        std::map<std::string, const json::Value*> byId;
-        for (size_t i = 0; i < list.size(); i++) {
-            byId[list[i]["id"].str()] = &list[i];
-        }
-        std::vector<Group> all = groups();
-        Group other{ "Other", "", {} };
-        for (size_t i = 0; i < list.size(); i++) {
-            std::string id = list[i]["id"].str();
-            bool known     = id == "python";
-            for (const auto& g : all) {
-                for (const auto& k : g.ids) {
-                    known = known || k == id;
-                }
-            }
-            if (!known) {
-                other.ids.push_back(id);
-            }
-        }
-        if (!other.ids.empty()) {
-            all.push_back(other);
-        }
-        // Side by side on a wide window: the first half of the groups left,
-        // the rest right (stacked, they keep their order).
-        size_t shown = 0;
-        for (const auto& g : all) {
-            for (const auto& id : g.ids) {
-                if (byId.count(id)) {
-                    shown++;
-                    break;
-                }
-            }
-        }
-        auto cols = new Columns(1000, 0, 0);
-        checks->addView(cols);
-        size_t placed = 0;
-        for (const auto& g : all) {
-            // Rows keep the group's order whatever their state: a row that
-            // gets ready stays where it is.
-            std::vector<const json::Value*> rowsOf;
-            bool allOk = true;
-            for (const auto& id : g.ids) {
-                auto it = byId.find(id);
-                if (it == byId.end()) {
-                    continue;
-                }
-                bool ok = (*it->second)["status"].str() == "ok" &&
-                          !(id == "shader_python" && (sp.running || (sp.ran && !sp.ok)));
-                allOk = allOk && ok;
-                rowsOf.push_back(it->second);
-            }
-            if (rowsOf.empty()) {
-                continue;
-            }
-            std::string title = g.title;
-            auto p            = panel();
-            p->setMarginBottom(gap::m);
-            p->setPadding(gap::l, gap::xl, gap::xs, gap::xl);
-            auto head = hbox();
-            head->addView(heading(g.title));
-            head->addView(spacer());
-            if (allOk) {
-                auto okText = text("Ready", 13, color::ok());
-                head->addView(okText);
-            }
-            p->addView(head);
-            if (*g.about) {
-                auto a = caption(g.about);
-                a->setTextColor(color::text2());
-                a->setMarginTop(2);
-                p->addView(a);
-            }
-            auto rows = vbox();
-            rows->setMarginTop(gap::s);
-            bool first = true;
-            for (auto* c : rowsOf) {
-                rows->addView(checkRow(*c, first));
-                first = false;
-            }
-            p->addView(rows);
-            if (title == "Build PKP2NX itself" && protocolMinor() >= 3) {
-                p->addView(buildBox());
-            }
-            (placed++ < (shown + 1) / 2 ? cols->main : cols->side)->addView(p);
-        }
-        fillBuild();
+        r->addView(col);
+        return r;
     }
 };
+
 } // namespace
 
 brls::View* makeSetupTab()
 {
     return new SetupTab();
 }
+
 } // namespace o2n::gui
