@@ -20,38 +20,32 @@
  * logs the first.
  */
 
+#include <deko3d.h>
 #include <stdbool.h>
+#include <switch/arm/counter.h>
+#include <switch/kernel/svc.h>
+#include <switch/result.h>
 #include <stdint.h>
 
-#include <switch/result.h>
-#include <switch/kernel/svc.h>
-#include <switch/arm/counter.h>
-#include <deko3d.h>
-
-/* NVN: objects and records shared with the service thread, format and state
-   tables, virtual memory. */
 #include "nvn_priv.h"
 #include "nvn_premap.h"
-#include "o2n/nvn_state.h"
-#include "o2n/nvn_fmt.h"
-#include "o2n/nvn_cmd.h"
-#include "o2n/nvn_vmap.h"
-/* Texture data as a Switch 2 game brings it. */
-#include "o2n/levelshift.h"
 #include "o2n/blocklinear.h"
 #include "o2n/codec.h"
-/* Presents: pace, frame count, live resolution. */
-#include "o2n/rpace.h"
-#include "o2n/pgate.h"
-#include "o2n/livesize.h"
-#include "o2n/fpsblock.h"
-/* What the runtime offers everywhere. */
-#include "o2n/gate.h"
-#include "o2n/gfx.h"
-#include "o2n/config.h"
 #include "o2n/commit.h"
-#include "o2n/util.h"
+#include "o2n/config.h"
+#include "o2n/gfx.h"
+#include "o2n/fpsblock.h"
 #include "o2n/log.h"
+#include "o2n/nvn_cmd.h"
+#include "o2n/nvn_fmt.h"
+#include "o2n/nvn_state.h"
+#include "o2n/nvn_vmap.h"
+#include "o2n/gate.h"
+#include "o2n/levelshift.h"
+#include "o2n/livesize.h"
+#include "o2n/pgate.h"
+#include "o2n/rpace.h"
+#include "o2n/util.h"
 
 /* What the memory pools hold, for the log (service thread). */
 NvnCensus g_nvn_census[NVN_CENSUS_POOLS];

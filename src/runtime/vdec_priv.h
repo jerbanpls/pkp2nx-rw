@@ -3,12 +3,12 @@
 
 #pragma once
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
-#include "o2n/vdec_core.h"
-#include "o2n/vdec.h"
 #include "o2n/spin.h"
+#include "o2n/vdec.h"
+#include "o2n/vdec_core.h"
 
 /* How many of each there can be. */
 #define VD_MAX_SPT    64 /* sync handle waiters */

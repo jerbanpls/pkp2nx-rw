@@ -15,25 +15,23 @@
 
 #include <switch.h>
 
-#include <string.h>
-#include <stdlib.h>
 #include <malloc.h>
+#include <stdlib.h>
+#include <string.h>
 
-/* The memory passes take from, and what decides how much. */
-#include "o2n/zram.h"
-#include "o2n/zlap.h"
-#include "o2n/rpace.h"
-#include "o2n/reclaim.h"
-#include "o2n/heapalias.h"
-#include "o2n/giveback.h"
-#include "o2n/commit_boot.h"
+#include "o2n/boot.h"
 #include "o2n/commit.h"
-/* The game's threads, its NVN pools, the log. */
+#include "o2n/commit_boot.h"
+#include "o2n/gate.h"
+#include "o2n/gfx.h"
+#include "o2n/giveback.h"
+#include "o2n/heapalias.h"
 #include "o2n/loader.h"
 #include "o2n/log.h"
-#include "o2n/gfx.h"
-#include "o2n/gate.h"
-#include "o2n/boot.h"
+#include "o2n/reclaim.h"
+#include "o2n/rpace.h"
+#include "o2n/zlap.h"
+#include "o2n/zram.h"
 
 #define MIB(n) ((uint64_t)(n) << 20)
 #define MS(n) ((uint64_t)(n) * 1000000ull)

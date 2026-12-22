@@ -8,21 +8,18 @@
 
 #pragma once
 
-#include <stdint.h>
-#include <stdbool.h>
-
 #include <deko3d.h>
+#include <stdbool.h>
+#include <stdint.h>
 
-/* What the game's side of NVN is made of. */
+#include "o2n/gfx.h"
+#include "o2n/held.h"
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h"
-/* Parts these files share with others. */
-#include "o2n/upscale.h"
-#include "o2n/spin.h"
-#include "o2n/spanset.h"
 #include "o2n/pgate.h"
-#include "o2n/held.h"
-#include "o2n/gfx.h"
+#include "o2n/spanset.h"
+#include "o2n/spin.h"
+#include "o2n/upscale.h"
 
 /* Object table capacities (1-based slots in game records; 0 means none). */
 #define NVN_MAX_WINDOWS  2

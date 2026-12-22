@@ -3,18 +3,18 @@
 
 #include <stddef.h>
 #include <string.h>
-#include <switch/types.h>
-#include <switch/result.h>
-#include <switch/kernel/svc.h>
 #include <switch/arm/counter.h>
+#include <switch/kernel/svc.h>
+#include <switch/result.h>
+#include <switch/types.h>
 
-#include "o2n/yuv.h"
-#include "o2n/util.h"
-#include "o2n/log.h"
-#include "o2n/gfx.h"
-#include "o2n/commit.h"
-#include "o2n/arena.h"
 #include "movie_priv.h"
+#include "o2n/arena.h"
+#include "o2n/commit.h"
+#include "o2n/gfx.h"
+#include "o2n/log.h"
+#include "o2n/util.h"
+#include "o2n/yuv.h"
 
 /* The SDK's functions these hooks call (O2nMovieSdk), by what they do:
    raise an event; an ABuffer's data, capacity and range; its MediaCodec

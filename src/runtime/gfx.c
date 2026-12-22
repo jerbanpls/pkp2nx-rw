@@ -2,10 +2,10 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 
 #include <limits.h>
-#include <switch/types.h>
-#include <switch/result.h>
-#include <switch/kernel/svc.h>
 #include <switch/arm/counter.h>
+#include <switch/kernel/svc.h>
+#include <switch/result.h>
+#include <switch/types.h>
 
 #include "o2n/gate.h"
 #include "o2n/gfx.h"

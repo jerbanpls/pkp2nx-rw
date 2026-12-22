@@ -37,19 +37,17 @@
 #include "o2n/log.h"
 #include "o2n/upscale.h"
 
-/* The shaders, built into the runtime (app/Makefile); tm: with the
-   tone map. */
+#include "upeasa_fsh_dksh.h"
+#include "upeasatm_fsh_dksh.h"
+#include "upeasu_fsh_dksh.h"
+#include "upeasutm_fsh_dksh.h"
+#include "upfxaa_fsh_dksh.h"
+#include "upfxaatm_fsh_dksh.h"
+#include "uprcas_fsh_dksh.h"
+#include "uprcastm_fsh_dksh.h"
 #include "upscale_vsh_dksh.h"
 #include "upsharp_fsh_dksh.h"
-#include "upeasu_fsh_dksh.h"
-#include "uprcas_fsh_dksh.h"
-#include "upeasa_fsh_dksh.h"
-#include "upfxaa_fsh_dksh.h"
 #include "upsharptm_fsh_dksh.h"
-#include "upeasutm_fsh_dksh.h"
-#include "uprcastm_fsh_dksh.h"
-#include "upeasatm_fsh_dksh.h"
-#include "upfxaatm_fsh_dksh.h"
 
 /* The vertex shader, the passes, and the passes again with the tone map. */
 enum {

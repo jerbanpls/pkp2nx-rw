@@ -3,12 +3,12 @@
 
 #pragma once
 
-#include <stdint.h>
 #include <stdbool.h>
+#include <stdint.h>
 
-#include "o2n/spin.h"
-#include "o2n/movie_core.h"
 #include "o2n/movie.h"
+#include "o2n/movie_core.h"
+#include "o2n/spin.h"
 
 #define MV_MAX_DEC  4           /* decoders at once */
 #define MV_INCAP    (4u << 20)  /* bytes of one input buffer */

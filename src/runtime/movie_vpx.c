@@ -1,23 +1,21 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-#include <malloc.h>
-#include <string.h>
-#include <stdlib.h>
 #include <errno.h>
+#include <malloc.h>
+#include <stdlib.h>
+#include <string.h>
 #include <switch.h>
 #include <unistd.h>
 
-/* libvpx: the decoder, and the interface its threads go through. */
-#include "vpx/vpx_decoder.h"
-#include "vpx/vp8dx.h"
-#include "vpx_util/vpx_thread.h"
-
-#include "o2n/yuv.h"
-#include "o2n/log.h"
-#include "o2n/arena.h"
-#include "vpx_glue.h"
 #include "movie_priv.h"
+#include "o2n/arena.h"
+#include "o2n/log.h"
+#include "o2n/yuv.h"
+#include "vpx/vp8dx.h"
+#include "vpx/vpx_decoder.h"
+#include "vpx_glue.h"
+#include "vpx_util/vpx_thread.h"
 
 #define VPX_STACK      (512u << 10) /* of each of libvpx's threads */
 #define WORKER_STACK   (1u << 20)

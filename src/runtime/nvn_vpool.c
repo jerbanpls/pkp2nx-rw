@@ -5,10 +5,10 @@
 #include <string.h>
 #include <switch.h>
 
-#include "o2n/nvn_vmap.h"
-#include "o2n/log.h"
-#include "o2n/gfx.h"
 #include "nvn_priv.h"
+#include "o2n/gfx.h"
+#include "o2n/log.h"
+#include "o2n/nvn_vmap.h"
 
 /* The result of what cannot be done. */
 static const Result k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput);

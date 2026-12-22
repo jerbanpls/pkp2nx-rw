@@ -1,18 +1,17 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
 #include <switch.h>
 
-#include <sys/stat.h>
-#include <dirent.h>
-#include <string.h>
-#include <stdlib.h>
-#include <stdio.h>
-
-#include "o2n/romfs_io.h"
-#include "o2n/ipc.h"
 #include "o2n/config.h"
+#include "o2n/ipc.h"
 #include "o2n/log.h"
+#include "o2n/romfs_io.h"
 
 #define ROMFS_MAX_ENTRIES 32768u
 #define CHECK_BYTES 64u

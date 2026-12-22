@@ -1,25 +1,24 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-#include <switch.h>
-
-#include <sys/stat.h>
-#include <string.h>
-#include <stdlib.h>
-#include <stdio.h>
-#include <malloc.h>
 #include <errno.h>
+#include <malloc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <switch.h>
+#include <sys/stat.h>
 
-#include "o2n/util.h"
-#include "o2n/nro.h"
-#include "o2n/log.h"
-#include "o2n/loader.h"
-#include "o2n/ipc.h"
-#include "o2n/heapalias.h"
-#include "o2n/gfx.h"
-#include "o2n/gate.h"
-#include "o2n/gamelog.h"
 #include "o2n/config.h"
+#include "o2n/gamelog.h"
+#include "o2n/gate.h"
+#include "o2n/gfx.h"
+#include "o2n/heapalias.h"
+#include "o2n/ipc.h"
+#include "o2n/loader.h"
+#include "o2n/log.h"
+#include "o2n/nro.h"
+#include "o2n/util.h"
 
 #define SAVE_CHUNK    (1u << 20) /* written at once by op_save */
 #define CODE_GUARD    0x10000u
