@@ -293,6 +293,7 @@ void *o2n_gpu_arena_alloc(size_t align, size_t size)
     return size ? arena_alloc(align ? align : 16, size) : NULL;
 }
 
+/* Whether p is in the arena. */
 bool o2n_gpu_arena_owns(const void *p)
 {
     return arena_up() && o2n_slab_owns(&g_arena, p);
@@ -1017,9 +1018,9 @@ static FILE *open_unbuffered(const char *path)
 /* Logs and captures go to the game's log folder (o2n_log_dir). */
 static FILE *log_fopen(const char *name, const char *mode)
 {
-    char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/%s", o2n_log_dir(), name);
-    return fopen(path, mode);
+    char where[O2N_PATH_MAX];
+    const int n = snprintf(where, sizeof(where), "%s/%s", o2n_log_dir(), name);
+    return n > 0 ? fopen(where, mode) : NULL;
 }
 
 /* The log *f, opened when it is first needed; NULL with log_level off, or if
@@ -1586,11 +1587,11 @@ static void pf_main(void *arg)
         g_pf.reads++;
         g_pf.read_ticks += armGetSystemTick() - start;
         if (buf) {
-            e->buf = buf;
-            e->size = size;
-            e->seq = ++g_pf.seq;
-            e->state = PF_READY;
             g_pf.bytes += size;
+            e->size = size;
+            e->buf = buf;
+            e->state = PF_READY;
+            e->seq = ++g_pf.seq;
             for (PfEnt *old; g_pf.bytes > g_pf_bytes && (old = pf_oldest(PF_READY, e));) {
                 pf_drop(old);
                 g_pf.evicted++;
@@ -2295,11 +2296,10 @@ static DkMemBlock g_c1[C1_BLOCKS];
    segment's, used is 1 for an entry with a key. */
 #define C1_MAP (1u << 15)
 typedef struct {
-    uint64_t key;
-    uint64_t gpu;
+    uint64_t key, gpu;
     uint32_t size, used;
 } C1Ent;
-static C1Ent *g_c1_map;
+static C1Ent *g_c1_map; /* C1_MAP of them */
 
 static uint32_t g_dither; /* gpu_ordered_dither */
 
@@ -3207,12 +3207,13 @@ static uint64_t g_map_headroom = 128ull << 20;
 /* After the time of this many waits (O2N_COMMIT_OOM_WAIT_NS each, 100 ms in
    all) a GPU map leaves only GPU_MAP_WAIT_KEEP free, and takes its memory
    piece by piece (gpu_commit). */
+#define GPU_MAP_WAIT_KEEP MIB(4)
 #define GPU_MAP_WAIT_EARLY 20u
-#define GPU_MAP_WAIT_KEEP (4ull << 20)
 
+/* game.ini gpu_map_headroom */
 void o2n_nvn_set_map_headroom(uint32_t mib)
 {
-    g_map_headroom = (uint64_t)mib << 20;
+    g_map_headroom = MIB((uint64_t)mib);
 }
 
 void o2n_nvn_set_shader_prefetch(uint32_t mib)
@@ -3266,8 +3267,8 @@ static void pool_attr_check(uint32_t slot, const uint8_t *cpu, uint64_t size, ui
         const Result rc = svcQueryMemory(&mi, &pi, page);
         if (R_SUCCEEDED(rc) && (mi.attr & MemAttr_IsUncached)) {
             if (!looked) {
-                O2N_INFO("NVN: memory pool %u: its memory block is uncached for the CPU (state 0x%x, "
-                         "attributes 0x%x)",
+                O2N_INFO("NVN: memory pool %u: the CPU reaches its memory block uncached (state "
+                         "0x%x, attributes 0x%x)",
                          slot, mi.type, mi.attr);
             }
         } else {
@@ -3334,10 +3335,11 @@ static inline bool gb_up(void)
 /* Sets g_o2n_gb up at the first call; true if that went well. */
 static bool gb_ready(void)
 {
-    if (g_gb_tried) {
+    const bool tried = g_gb_tried;
+    g_gb_tried = true; /* no second try */
+    if (tried) {
         return g_gb_up;
     }
-    g_gb_tried = true; /* no second try */
     u64 base = 0, size = 0;
     if (R_FAILED(svcGetInfo(&base, InfoType_AliasRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
         R_FAILED(svcGetInfo(&size, InfoType_AliasRegionSize, CUR_PROCESS_HANDLE, 0))) {
@@ -4677,10 +4679,10 @@ static bool wlog_line(const WlogEntry *e, uint64_t addr)
 {
     char what[96], region[64] = "", rel[64] = "", as[16] = "";
     what[0] = 0;
-    if (e->tex && e->vfmt) {
-        snprintf(as, sizeof(as), " as 0x%x", e->vfmt);
-    }
     if (e->tex) {
+        if (e->vfmt) {
+            snprintf(as, sizeof(as), " as 0x%x", e->vfmt);
+        }
         snprintf(what, sizeof(what), " texture %u (%ux%u format 0x%x%s L%u/%u)", e->tex, e->w,
                  e->h, e->fmt, as, e->level, e->layer);
     }
@@ -5663,9 +5665,10 @@ static bool g_rt_scene;
    it only counts in a frame without draws. Service thread. */
 #define VP_DRAW_SIZES 4
 #define VP_SCENE_MIN_W 320
-static struct {
+typedef struct {
     uint32_t w, h, draws;
-} g_vpd[VP_DRAW_SIZES];       /* this frame's */
+} VpDraw;
+static VpDraw g_vpd[VP_DRAW_SIZES]; /* this frame's */
 static uint32_t g_vpf_w, g_vpf_h; /* the largest viewport set in this frame */
 static struct {
     uint32_t min_w, min_h, max_w, max_h, last_w, last_h, frames;
@@ -5684,10 +5687,11 @@ static void vp_scene_draw(const DkViewport *v)
     while (i < VP_DRAW_SIZES && g_vpd[i].draws && (g_vpd[i].w != w || g_vpd[i].h != h)) {
         i++;
     }
-    if (i < VP_DRAW_SIZES) {
-        g_vpd[i].w = w;
-        g_vpd[i].h = h;
-        g_vpd[i].draws++;
+    VpDraw *const e = i < VP_DRAW_SIZES ? &g_vpd[i] : NULL;
+    if (e) {
+        e->draws++;
+        e->h = h;
+        e->w = w;
     }
 }
 
@@ -6166,9 +6170,9 @@ static void aniso_note(float a)
     }
 }
 
-/* Logs each different sampler state, the first SAMPLER_LOG: wrong filtering
-   or wrapping on the screen starts here. */
-#define SAMPLER_LOG 48u
+/* Logs each different sampler state, up to SAMPLER_LOG of them: wrong
+   filtering or wrapping on the screen starts here. */
+enum { SAMPLER_LOG = 48 };
 static void sampler_note(const NvnSamplerParams *p)
 {
     static uint32_t n;
@@ -6747,12 +6751,12 @@ static void l2_wait_list(NvnQueueHost *q)
 {
     const bool wanted = (g_l2_wait & 2) && q->q;
     if (wanted && !dkQueueIsInErrorState(q->q)) {
-        ring_begin(q);
+        ring_begin(q); /* nothing is recorded */
         ring_submit(q);
     }
 }
 
-/* --- report timestamps in nanoseconds (gpu_timestamps) ----------------------
+/* --- report timestamps in nanoseconds (gpu_timestamps) -----------------------------
  *
  * A counter report the game asks for goes from the GPU straight into the
  * game's memory: 64 bits of counter, then 64 bits of time. On Switch 1 that
@@ -7379,9 +7383,9 @@ static void compute_open(NvnQueueHost *q, uint64_t key)
 {
     uint32_t n = q->cs_open ? q->cs_nkeys : 0;
     if (!q->cs_open) {
-        q->cs_bits = 0;
-        q->cs_nkeys = 0;
         q->cs_open = true;
+        q->cs_nkeys = 0;
+        q->cs_bits = 0;
     }
     if (key_note(q->cs_keys, &n, sizeof(q->cs_keys) / sizeof(q->cs_keys[0]), key)) {
         q->cs_nkeys = (uint8_t)n;
@@ -8436,12 +8440,12 @@ static inline void emit_handles(DkCmdBuf cb, const NvnReplayState *rs, StageBind
     }
     for (const NvnC2Tex *t = s->c2tex, *end = t + s->nc2tex; t < end; t++) {
         const uint32_t h = c2_handle(rs, ns, t);
+        mk_tex(qi, compute, h, false);
         if (diag) {
+            note_pitch(rs, s, t->binding, h);
             /* 0x100: named by bank 2, not by a slot. */
             tex0_check(rs, s, t->binding, 0x100u | t->tex, h, false);
-            note_pitch(rs, s, t->binding, h);
         }
-        mk_tex(qi, compute, h, false);
         bind_tex(cb, w, st, t->binding, (DkResHandle)h);
     }
     for (uint32_t k = 0; k < s->nimg; k++) {
@@ -8618,10 +8622,10 @@ static bool big_release(BigQueue *b)
         big_abandon(b);
         return false;
     }
-    dkQueueWaitIdle(b->q);
+    dkQueueWaitIdle(b->q); /* deko3d still has its last submit */
     dkQueueDestroy(b->q);
     dkCmdBufDestroy(b->cb);
-    dkMemBlockDestroy(b->mem);
+    dkMemBlockDestroy(b->mem); /* the commands were in it */
     GUARD_END(&guard);
     b->mem = NULL;
     b->cb = NULL;
@@ -8750,12 +8754,13 @@ static void big_send(BigQueue *b, uint32_t s, NvnReplayState *rs, uint32_t qi,
     DkCmdBuf cb = b->cb;
     dkCmdBufClear(cb);
     dkCmdBufAddMemory(cb, b->mem, s * BIG_SLICE, BIG_SLICE);
+    const uint64_t *const tex = rs->tex_pool, *const samp = rs->samp_pool; /* address, count */
     dkCmdBufWaitFence(cb, &b->before[qi]);
-    if (rs->tex_pool[0]) {
-        dkCmdBufBindImageDescriptorSet(cb, rs->tex_pool[0], (uint32_t)rs->tex_pool[1]);
+    if (tex[0]) {
+        dkCmdBufBindImageDescriptorSet(cb, tex[0], (uint32_t)tex[1]);
     }
-    if (rs->samp_pool[0]) {
-        dkCmdBufBindSamplerDescriptorSet(cb, rs->samp_pool[0], (uint32_t)rs->samp_pool[1]);
+    if (samp[0]) {
+        dkCmdBufBindSamplerDescriptorSet(cb, samp[0], (uint32_t)samp[1]);
     }
     const DkShader *shader = &cs->shader;
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &shader, 1);
@@ -8966,9 +8971,9 @@ static SELDOM bool mk_init(void)
     if (!g_mk.mb) {
         g_mk_want = false;
         g_mk.failed = true;
+        O2N_ERR("NVN: gpu_marks is off, as there is no memory for the marks");
         free(g_mk.w);
         g_mk.w = NULL;
-        O2N_ERR("NVN: gpu_marks: no memory for the marks; gpu_marks is off");
         return false;
     }
     g_mk.gpu = dkMemBlockGetGpuAddr(g_mk.mb);
@@ -9456,8 +9461,8 @@ static uint32_t g_barrier_l2_mode;
 
 void o2n_nvn_set_barrier_l2(uint32_t mode)
 {
-    g_barrier_l2_mode = mode;
     g_barrier_l2 = mode != O2N_BARRIER_L2_OFF;
+    g_barrier_l2_mode = mode;
 }
 
 /* The deko3d barrier for the four order bits of a game barrier: the
@@ -10368,10 +10373,10 @@ static void rx_set(uint32_t bit, bool on)
 /* nvn.c: the game has just registered its first image. */
 void o2n_nvn_rx_first_image(void)
 {
-    rx_set(RX_FIRST, true);
+    rx_set(RX_FIRST, true); /* rec_extras starts the capture */
 }
 
-/* --- draw dump (diagnostic) ------------------------------------------------------------
+/* --- draw dump (diagnostic) ---------------------------------------------------------
  *
  * Writes all that is replayed in N presents to logs/draw-dump.bin, whatever
  * the diagnostics setting is: each record as a line of text (cap_format),
@@ -10477,10 +10482,10 @@ typedef struct {
    whose first reader starts it: the lines of the last DD_RING records of
    dd_ring_op. */
 #define DD_RING_TEXT 152u /* a line, cut to this */
-#define DD_RING 2048u
+#define DD_RING 2048u     /* lines */
 typedef struct {
-    char text[DD_RING_TEXT];
     DdRec rec;
+    char text[DD_RING_TEXT];
 } DdRing;
 
 enum { DD_NEW, DD_ARMED, DD_RUNS, DD_OFF };
@@ -12827,34 +12832,41 @@ static DkImageRect slice_texels(const DkImageRect *r, uint32_t bw, uint32_t bh, 
     return (DkImageRect){r->x * bw, r->y * bh, z, r->width * bw, r->height * bh, 1};
 }
 
-/* Copies sr.depth slices one by one through the queue's staging block: image
-   to buffer, buffer to image. For 3D textures, where dkCmdBufCopyImage of
-   deko3d 0.5.0 takes the source from the view's first slice whatever
-   srcRect->z says (dk_image.cpp: srcZ = z); its buffer copies do add z.
-     Rectangles count blocks, sbw x sbh and dbw x dbh texels big (1 x 1
-   uncompressed), since the buffer copies want texels; bpb is a source
-   block's bytes. flip_z takes the source's last slice first, as
+/* A side of a copy: the rectangle r of view v of a texture, in blocks of
+   bw x bh texels (1 x 1 uncompressed). */
+typedef struct {
+    const RecTarget *t; /* the texture; copy_slices does not need it */
+    const DkImageView *v;
+    DkImageRect r;
+    uint32_t bw, bh;
+} CopySide;
+
+/* Copies src's slices one by one through the queue's staging block: image to
+   buffer, buffer to image. For 3D textures, where dkCmdBufCopyImage of deko3d
+   0.5.0 takes the source from the view's first slice whatever srcRect->z says
+   (dk_image.cpp: srcZ = z); its buffer copies do add z, and want texels. bpb
+   is a source block's bytes. flip_z takes the source's last slice first, as
    dkCmdBufCopyImage does. False: no staging memory. */
-static bool copy_slices(NvnQueueHost *q, const DkImageView *sv, DkImageRect sr, uint32_t sbw,
-                        uint32_t sbh, const DkImageView *dv, DkImageRect dr, uint32_t dbw,
-                        uint32_t dbh, uint32_t bpb, bool flip_z)
+static bool copy_slices(NvnQueueHost *q, const CopySide *src, const CopySide *dst, uint32_t bpb,
+                        bool flip_z)
 {
-    QueueBlock *const stage = &g_rings[q - g_nvn.queues].stg;
-    const uint64_t bytes = (uint64_t)sr.width * sr.height * bpb;
+    QueueBlock *const stage = &g_rings[queue_index(q)].stg;
+    const uint64_t bytes = (uint64_t)src->r.width * src->r.height * bpb;
     bool grown;
     if (!bytes || !queue_block(stage, bytes, "a copy from slices of a 3D texture", &grown)) {
         return false;
     }
     const DkCopyBuf buf = {.addr = dkMemBlockGetGpuAddr(stage->mem)}; /* strides 0: packed */
-    const uint32_t last = sr.depth ? sr.depth - 1 : 0;
-    for (uint32_t i = 0; i <= last; i++) {
-        const DkImageRect from = slice_texels(&sr, sbw, sbh, sr.z + (flip_z ? last - i : i));
-        const DkImageRect to = slice_texels(&dr, dbw, dbh, dr.z + i);
+    const uint32_t n = src->r.depth ? src->r.depth : 1;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t z = src->r.z + (flip_z ? n - 1 - i : i);
+        const DkImageRect from = slice_texels(&src->r, src->bw, src->bh, z);
+        const DkImageRect to = slice_texels(&dst->r, dst->bw, dst->bh, dst->r.z + i);
         /* First nobody may still read the block, then the slice is in it. */
         dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-        dkCmdBufCopyImageToBuffer(q->cb, sv, &from, &buf, 0);
+        dkCmdBufCopyImageToBuffer(q->cb, src->v, &from, &buf, 0);
         dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-        dkCmdBufCopyBufferToImage(q->cb, &buf, dv, &to, 0);
+        dkCmdBufCopyBufferToImage(q->cb, &buf, dst->v, &to, 0);
     }
     return true;
 }
@@ -12895,40 +12907,38 @@ static bool layered_target(uint32_t target)
    layers being what deko3d does move by. With a 3D texture on a side (and,
    for a 3D source alone, a slice past the first): copy_slices, as an image to
    image copy does not write a 3D destination's later slices either.
-   Rectangles in blocks, as for copy_slices; FlipZ is the one flag
-   dkCmdBufCopyImage has. */
-static void copy_image(NvnQueueHost *q, const RecTarget *src, DkImageView *sv, DkImageRect sr,
-                       uint32_t sbw, uint32_t sbh, const RecTarget *dst, const DkImageView *dv,
-                       DkImageRect dr, uint32_t dbw, uint32_t dbh, uint32_t flags)
+   FlipZ is the one flag dkCmdBufCopyImage has. */
+static void copy_image(NvnQueueHost *q, const CopySide *src, const CopySide *dst, uint32_t flags)
 {
     const uint32_t flip_z = flags & DkBlitFlag_FlipZ;
-    const bool into_3d = is_3d(nvn_tex_host(dst->tex));
-    const NvnTexHost *h = sr.z || into_3d ? nvn_tex_host(src->tex) : NULL;
+    DkImageRect sr = src->r;
+    const bool into_3d = is_3d(nvn_tex_host(dst->t->tex));
+    const NvnTexHost *h = sr.z || into_3d ? nvn_tex_host(src->t->tex) : NULL;
     if (h && (into_3d || is_3d(h))) {
         ONCE_INFO("NVN: slices of 3D textures are copied one by one through a buffer (first copy: "
                   "%ux%ux%u, slice %u to slice %u)",
-                  sr.width, sr.height, sr.depth, sr.z, dr.z);
-        const uint32_t bpb = view_block_bytes(src, sv);
-        if (!copy_slices(q, sv, sr, sbw, sbh, dv, dr, dbw, dbh, bpb, flip_z != 0)) {
+                  sr.width, sr.height, sr.depth, sr.z, dst->r.z);
+        if (!copy_slices(q, src, dst, view_block_bytes(src->t, src->v), flip_z != 0)) {
             ONCE("NVN: skipped for lack of staging memory: a copy with slices of a 3D texture "
                  "(format 0x%x, from slice %u)",
                  h->format, sr.z);
         }
         return;
     }
+    DkImageView sv = *src->v;
     if (h && layered_target(h->target)) {
         const uint32_t count = sr.depth ? sr.depth : 1;
-        const uint32_t first = (uint32_t)sv->layerOffset + sr.z;
+        const uint32_t first = (uint32_t)sv.layerOffset + sr.z;
         if (h->layers && first + count > h->layers) {
             ONCE("NVN: a copy from layers %u to %u of a texture with %u layers; skipped", first,
                  first + count - 1, h->layers);
             return;
         }
-        sv->layerOffset = (uint16_t)first;
-        sv->layerCount = (uint16_t)count;
+        sv.layerOffset = (uint16_t)first;
+        sv.layerCount = (uint16_t)count;
         sr.z = 0;
     }
-    dkCmdBufCopyImage(q->cb, sv, &sr, dv, &dr, flip_z);
+    dkCmdBufCopyImage(q->cb, &sv, &sr, dst->v, &dst->r, flip_z);
 }
 
 /* A w x h 2D image in a queue block, for the slices of 3D textures. *align
@@ -12977,48 +12987,51 @@ static bool blit_slice_image(QueueBlock *b, const RecTarget *t, const DkImageVie
    first one past 0; and nvn.c gives 3D images no 2D engine use at all. A 3D
    source's slice is copied into the one image before the blit, a 3D
    destination's comes out of the other after it (copy_slices). */
-static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView *sv,
-                       DkImageRect sr, const RecTarget *dst, const DkImageView *dv, DkImageRect dr,
-                       uint32_t flags)
+static void blit_image(NvnQueueHost *q, const CopySide *src, const CopySide *dst, uint32_t flags)
 {
-    DkCmdBuf cb = q->cb;
-    const bool from_3d = is_3d(nvn_tex_host(src->tex)), into_3d = is_3d(nvn_tex_host(dst->tex));
+    const DkCmdBuf cb = q->cb;
+    const DkImageRect *const sr = &src->r, *const dr = &dst->r;
+    const bool from_3d = is_3d(nvn_tex_host(src->t->tex));
+    const bool into_3d = is_3d(nvn_tex_host(dst->t->tex));
     if (!from_3d && !into_3d) {
-        dkCmdBufBlitImage(cb, sv, &sr, dv, &dr, flags, 0);
+        dkCmdBufBlitImage(cb, src->v, sr, dst->v, dr, flags, 0);
         return;
     }
     ONCE_INFO("NVN: slices of 3D textures are blitted one by one through 2D images (first blit: "
               "%ux%ux%u at slice %u to %ux%ux%u at slice %u)",
-              sr.width, sr.height, sr.depth, sr.z, dr.width, dr.height, dr.depth, dr.z);
-    QueueRing *ring = &g_rings[q - g_nvn.queues];
+              sr->width, sr->height, sr->depth, sr->z, dr->width, dr->height, dr->depth, dr->z);
+    QueueRing *ring = &g_rings[queue_index(q)];
     DkImage simg, dimg;
     DkImageView sflat, dflat;
-    if ((from_3d && !blit_slice_image(&ring->bsrc, src, sv, &sr, &simg, &sflat)) ||
-        (into_3d && !blit_slice_image(&ring->bdst, dst, dv, &dr, &dimg, &dflat))) {
+    if ((from_3d && !blit_slice_image(&ring->bsrc, src->t, src->v, sr, &simg, &sflat)) ||
+        (into_3d && !blit_slice_image(&ring->bdst, dst->t, dst->v, dr, &dimg, &dflat))) {
         ONCE("NVN: a blit with slices of a 3D texture had no memory for its 2D images; skipped");
         return;
     }
-    const uint32_t last = dr.depth ? dr.depth - 1 : 0;
-    const uint32_t sbytes = view_block_bytes(src, sv), dbytes = view_block_bytes(dst, dv);
-    const DkImageRect sall = {0, 0, 0, sr.width, sr.height, 1};
-    const DkImageRect dall = {0, 0, 0, dr.width, dr.height, 1};
-    for (uint32_t i = 0; i <= last; i++) {
-        const DkImageRect s1 =
-            slice_texels(&sr, 1, 1, sr.z + ((flags & DkBlitFlag_FlipZ) ? last - i : i));
-        const DkImageRect d1 = slice_texels(&dr, 1, 1, dr.z + i);
+    const uint32_t sbytes = view_block_bytes(src->t, src->v);
+    const uint32_t dbytes = view_block_bytes(dst->t, dst->v);
+    const CopySide s2d = {.v = &sflat, .r = {0, 0, 0, sr->width, sr->height, 1}, .bw = 1, .bh = 1};
+    const CopySide d2d = {.v = &dflat, .r = {0, 0, 0, dr->width, dr->height, 1}, .bw = 1, .bh = 1};
+    const uint32_t n = dr->depth ? dr->depth : 1;
+    for (uint32_t i = 0; i < n; i++) {
+        /* This slice of each side, in the texture itself. */
+        const uint32_t z = sr->z + ((flags & DkBlitFlag_FlipZ) ? n - 1 - i : i);
+        const CopySide s1 = {.v = src->v, .r = slice_texels(sr, 1, 1, z), .bw = 1, .bh = 1};
+        const CopySide d1 = {
+            .v = dst->v, .r = slice_texels(dr, 1, 1, dr->z + i), .bw = 1, .bh = 1};
         dkCmdBufBarrier(cb, DkBarrier_Full, 0);
         if (from_3d) {
-            if (!copy_slices(q, sv, s1, 1, 1, &sflat, sall, 1, 1, sbytes, false)) {
+            if (!copy_slices(q, &s1, &s2d, sbytes, false)) {
                 return;
             }
             dkCmdBufBarrier(cb, DkBarrier_Full, 0);
         }
-        dkCmdBufBlitImage(cb, from_3d ? &sflat : sv, from_3d ? &sall : &s1,
-                          into_3d ? &dflat : dv, into_3d ? &dall : &d1,
+        const CopySide *const from = from_3d ? &s2d : &s1, *const to = into_3d ? &d2d : &d1;
+        dkCmdBufBlitImage(cb, from->v, &from->r, to->v, &to->r,
                           flags & ~(uint32_t)DkBlitFlag_FlipZ, 0);
         if (into_3d) {
             dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-            if (!copy_slices(q, &dflat, dall, 1, 1, dv, d1, 1, 1, dbytes, false)) {
+            if (!copy_slices(q, &d2d, &d1, dbytes, false)) {
                 return;
             }
         }
@@ -13089,16 +13102,17 @@ static void clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, ui
     }
     uint32_t bw, bh;
     const uint32_t bytes = o2n_dk_format_block(fmt, &bw, &bh);
-    const DkImageRect all = {0, 0, 0, w, h, 1};
+    const CopySide image = {.v = &flat, .r = {0, 0, 0, w, h, 1}, .bw = 1, .bh = 1};
     const DkScissor sc = {0, 0, w, h};
     bool ok = true;
     for (uint32_t i = 0; ok && i < n; i++) {
-        const DkImageRect slice = slice_texels(box, 1, 1, box->z + i);
+        const CopySide slice = {
+            .v = v, .r = slice_texels(box, 1, 1, box->z + i), .bw = 1, .bh = 1};
         if (part || (i == 0 && !same)) {
             /* Earlier copies out of the image end before it changes. */
             dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
             if (part) {
-                ok = copy_slices(q, v, slice, 1, 1, &flat, all, 1, 1, bytes, false);
+                ok = copy_slices(q, &slice, &image, bytes, false);
                 if (!ok) {
                     break;
                 }
@@ -13108,7 +13122,7 @@ static void clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, ui
             /* The copy engine reads what was rendered. */
             dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
         }
-        ok = copy_slices(q, &flat, all, 1, 1, v, slice, 1, 1, bytes, false);
+        ok = copy_slices(q, &image, &slice, bytes, false);
     }
     r->clr_ok = ok && !part;
     if (!ok) {
@@ -14498,13 +14512,16 @@ static __attribute__((noinline)) void rec_extras(NvnQueueHost *q, uint32_t want,
     }
     if (want & RX_DIAG) {
         /* In this order: the watch can change whether a capture runs. */
-        if (g_hl < 3) {
+        const bool watch = g_hl < 3;
+        if (watch) {
             hl_watch(q, op, pl);
         }
-        if (g_cap_on) {
+        const bool capture = g_cap_on;
+        if (capture) {
             cap_record(q, op, pl, size);
         }
-        if (g_pass_on) {
+        const bool passes = g_pass_on;
+        if (passes) {
             pass_note(q, op, pl);
         }
     }
@@ -15234,9 +15251,9 @@ static DkMsMode ms_mode(uint32_t n, DkMsMode none)
 static __attribute__((noinline)) void op_multisample(NvnQueueHost *q, const RecWords *r)
 {
     NvnMultisampleState m;
-    DkMultisampleState d;
-    dkMultisampleStateDefaults(&d);
     memcpy(&m, r->words, sizeof(m));
+    DkMultisampleState d; /* what NVN has no setting for keeps deko3d's default */
+    dkMultisampleStateDefaults(&d);
     d.mode = ms_mode(m.samples, DkMsMode_1x);
     /* NVN SetRasterSamples: more coverage samples than the target has colour
        samples; 0 is the target's own count. */
@@ -15602,28 +15619,27 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
    dkCmdBufBlitImage is no way out: it overwrites the source origin with the
    destination's. Each side is converted by its own block size, so a raw copy
    between a compressed texture and one whose texel is a block lines up. */
-static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, DkImageView *sv, DkImageRect sr,
-                        const uint32_t sb[2], DkImageView *dv, DkImageRect dr,
-                        const uint32_t db[2])
+static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, CopySide *dst)
 {
-    sr = block_rect(sr, sb[0], sb[1]);
-    dr = block_rect(dr, db[0], db[1]);
-    if (sr.width != dr.width || sr.height != dr.height) {
+    src->r = block_rect(src->r, src->bw, src->bh);
+    dst->r = block_rect(dst->r, dst->bw, dst->bh);
+    DkImageRect *const sr = &src->r, *const dr = &dst->r;
+    if (sr->width != dr->width || sr->height != dr->height) {
         ONCE("NVN: a copy between block-compressed textures cannot scale (%ux%u blocks to %ux%u): "
              "only what both have is copied",
-             sr.width, sr.height, dr.width, dr.height);
-        dr.width = sr.width = sr.width < dr.width ? sr.width : dr.width;
-        dr.height = sr.height = sr.height < dr.height ? sr.height : dr.height;
+             sr->width, sr->height, dr->width, dr->height);
+        dr->width = sr->width = sr->width < dr->width ? sr->width : dr->width;
+        dr->height = sr->height = sr->height < dr->height ? sr->height : dr->height;
     }
     if (!g_copy_blocks_seen) {
         O2N_INFO("NVN: block-compressed textures are copied in blocks (first copy: %ux%u of them, "
                  "texels a block %ux%u -> %ux%u, from %u,%u to %u,%u)",
-                 sr.width, sr.height, sb[0], sb[1], db[0], db[1], sr.x, sr.y, dr.x, dr.y);
+                 sr->width, sr->height, src->bw, src->bh, dst->bw, dst->bh, sr->x, sr->y, dr->x,
+                 dr->y);
         g_copy_blocks_seen = true;
     }
     wlog_tex(q, W_COPY, r->dst.tex, &r->dst.view, &r->dr);
-    copy_image(q, &r->src, sv, sr, sb[0], sb[1], &r->dst, dv, dr, db[0], db[1],
-               copy_flags(r->flags));
+    copy_image(q, src, dst, copy_flags(r->flags));
 }
 
 static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopyT2T *r)
@@ -15647,21 +15663,21 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
     }
     sr.z += view_slice(s);
     dr.z += view_slice(d);
-    uint32_t sb[2], db[2];
-    copy_block(s, &sb[0], &sb[1]);
-    copy_block(d, &db[0], &db[1]);
+    CopySide from = {.t = s, .v = &sv, .r = sr}, to = {.t = d, .v = &dv, .r = dr};
+    copy_block(s, &from.bw, &from.bh);
+    copy_block(d, &to.bw, &to.bh);
     const bool converts = copy_converts(r); /* logs a pair of formats once, blocks or not */
-    if (sb[0] * sb[1] > 1 || db[0] * db[1] > 1) {
-        copy_blocks(q, r, &sv, sr, sb, &dv, dr, db);
+    if (from.bw * from.bh > 1 || to.bw * to.bh > 1) {
+        copy_blocks(q, r, &from, &to);
         return;
     }
     const bool raw = !converts && !(r->flags & NVN_COPY_ENGINE_2D) && sr.width == dr.width &&
                      sr.height == dr.height;
     wlog_tex(q, dlss ? W_DLSS : raw ? W_COPY : W_BLIT, d->tex, &d->view, &r->dr);
     if (raw) {
-        copy_image(q, s, &sv, sr, 1, 1, d, &dv, dr, 1, 1, copy_flags(r->flags));
+        copy_image(q, &from, &to, copy_flags(r->flags));
     } else {
-        blit_image(q, s, &sv, sr, d, &dv, dr, copy_flags(r->flags));
+        blit_image(q, &from, &to, copy_flags(r->flags));
     }
 }
 
@@ -15966,17 +15982,17 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     case OP_RENDER_TARGETS:
         op_targets(q, pl);
         break;
-    case OP_CLEAR_COLOR:
+    case OP_CLEAR_COLOR: /* of the bound targets */
         op_clear_color(q, pl);
         break;
     case OP_CLEAR_DS:
         op_clear_ds(q, pl);
         break;
-    case OP_CLEAR_TEX:
-        clear_texture(q, pl);
-        break;
     case OP_CLEAR_BUF:
         clear_buffer(q, pl);
+        break;
+    case OP_CLEAR_TEX:
+        clear_texture(q, pl);
         break;
     case OP_COPY_BUF:
         op_copy_buf(q, pl);
@@ -16192,9 +16208,9 @@ static __attribute__((noinline)) void replay_list(NvnQueueHost *q, uint64_t hand
 }
 
 /* From the reports below: GPU timestamps and the present. */
-enum { DS_START, DS_MID, DS_END };
-static void ds_mark(NvnQueueHost *q, uint16_t ent, int kind);
 static void fp_present(uint32_t qslot);
+enum { DS_START, DS_MID, DS_END }; /* a mark for draw_timing: where in a submit */
+static void ds_mark(NvnQueueHost *q, uint16_t ent, int kind);
 static bool fp_mark(NvnQueueHost *q, uint32_t kind);
 /* For the present being run: the present gate group it ends (taken by nvn.c
    nvnQueuePresentTexture when the game presents), or the refreshes a frame of
@@ -16423,10 +16439,10 @@ static uint32_t win_init(uint32_t slot)
     w->sc_interval = w->interval > 0 ? w->interval : 1;
     dkSwapchainSetSwapInterval(w->sc, (uint32_t)w->sc_interval);
     /* Nothing is shown yet. */
-    w->shown_interval = w->interval;
     memset(w->shown_crop, 0, sizeof(w->shown_crop));
-    w->height = SC_HEIGHT;
+    w->shown_interval = w->interval;
     w->width = SC_WIDTH;
+    w->height = SC_HEIGHT;
     O2N_INFO("NVN: window %u has a swapchain of %u images of %ux%u (the docked output's size) for "
              "the game's %d texture(s), at interval %d",
              slot, w->nimg, w->img_w, w->img_h, w->ntex, w->interval);
@@ -17180,6 +17196,7 @@ static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnW
 /* Device reset: all starts anew but the font, which is the process's. */
 static void ovl_fini(void)
 {
+    /* gpu_bisect's labels go with it. */
     if (g_bis.mem) {
         dkMemBlockDestroy(g_bis.mem);
     }
@@ -18152,19 +18169,20 @@ static void fence_settle(DkFence *f)
    submit, so the GPU is one shown frame behind at most. g_sa_fence keeps the
    fences answered for: a service call that could take memory from the GPU's
    work or read its results waits for them (all but sync_ahead_free's). */
-#define SA_FENCES 4u
-static DkFence g_sa_fence[SA_FENCES];
+enum { SA_FENCES = 4 };
 static uint32_t g_sa_n;
-static bool g_sync_ahead; /* in the frames now */
+static DkFence g_sa_fence[SA_FENCES];
 static uint32_t g_sync_ahead_mode;
+static bool g_sync_ahead; /* in the frames now */
 /* For the frame pacing summary: waits answered so, calls that then had to
    wait, and for how many ticks. */
 static uint64_t g_sa_answers, g_sa_settles, g_sa_ticks;
 
+/* gpu_sync_ahead */
 void o2n_nvn_set_sync_ahead(uint32_t mode)
 {
-    g_sync_ahead = mode == O2N_SYNC_AHEAD_ON;
     g_sync_ahead_mode = mode;
+    g_sync_ahead = mode == O2N_SYNC_AHEAD_ON;
 }
 
 /* Waits for all of g_sa_fence. */
@@ -18218,7 +18236,8 @@ static bool tex_init_rekinds(const NvnCall *c);
    leaves alone the images queued commands use (o2n/texkeep.h). */
 static bool frame_ahead_free(const NvnCall *c)
 {
-    switch (c->op) {
+    const uint32_t op = c->op;
+    switch (op) {
     case NC_TEX_INIT:
         /* But not a depth set-up that may change the page kind under the
            frame's draws (rekind does not wait for the GPU). */
@@ -18322,10 +18341,10 @@ static uint32_t sync_poll(uint32_t slot, uint64_t ns, bool ahead)
     if (now && rc != DkResult_Success) {
         /* Answered all the same, and the fence is kept for later. */
         if (g_sa_n == SA_FENCES) {
-            sync_ahead_settle();
+            sync_ahead_settle(); /* makes room */
         }
-        g_sa_answers++;
         g_sa_fence[g_sa_n++] = s->fence;
+        g_sa_answers++;
     }
     if (now || rc == DkResult_Success) {
         return NVN_SYNC_ALREADY_SIGNALED;
@@ -18339,12 +18358,6 @@ static void stall_queue_fini(void);
 static void texel_fini(void);
 
 /* Frees a block, if there is one, and forgets it. */
-
-/* --- device reset (after the boot self-test) ------------------------------------------- */
-
-static void texel_fini(void);
-static void stall_queue_fini(void);
-
 static void block_free(DkMemBlock *mb)
 {
     if (*mb) {
@@ -18624,10 +18637,10 @@ enum {
 
 /* The busiest game threads of the last CPU report (fp_cpu_log). Presents note
    their CPU time, for the lines of a long frame. */
-#define FP_FRAME_TOP 8
+enum { FP_FRAME_TOP = 8 };
 static struct {
-    uint64_t id;
     Handle h;
+    uint64_t id; /* the thread's */
 } g_fp_top[FP_FRAME_TOP];
 
 /* What a present notes of its frame. */
@@ -19191,11 +19204,10 @@ static void fp_pass_name(uint32_t i, char *name, size_t size)
    flush of each report makes that frame slower than others: the summary says
    how long it was. */
 #define DS_EVERY 150u
-#define DS_MARKS 4096u              /* in one frame at most */
+#define DS_MARKS 4096u                /* in one frame at most */
 #define DS_REPORTS (1u + O2N_DT_CTRS) /* at each mark */
-/* A summary's lines of draws and of passes: */
-#define DS_LINES 24u
-#define DS_PASS_LINES 16u
+enum { DS_LINES = 24, DS_PASS_LINES = 16 }; /* a summary's lines of draws and of passes */
+
 static struct {
     MarkBlock marks; /* DS_REPORTS x DS_MARKS */
     bool failed;
@@ -20314,12 +20326,14 @@ static void fp_own_threads_log(uint64_t n, uint32_t count, const char *const *na
             text_add(&t, "%s%s %lu.%lu", t.len ? ", " : "", names[i], TENTHS(ms10(ran[i], n)));
         }
     }
+    const uint64_t slept = s->sleeps ? s->sleep_ns / s->sleeps / 100ull : 0;
+    /* Up to "game yields" for scripts/runlines.py. */
     O2N_INFO_LONG("frame pacing:   runtime threads, ms a frame: %s; game yields %lu.%lu a frame "
-             "(each made a %u us sleep), timed sleeps %lu.%lu a frame asking %lu.%lu us "
-             "each on average",
-             count ? buf : "none", TENTHS(s->yields * 10 / n),
-             (unsigned)(O2N_GATE_YIELD_SLEEP_NS / 1000ull), TENTHS(s->sleeps * 10 / n),
-             TENTHS(s->sleeps ? s->sleep_ns / s->sleeps / 100ull : 0));
+                  "(a sleep of %u us each); %lu.%lu timed sleeps a frame, for %lu.%lu us on "
+                  "average",
+                  count ? buf : "none", TENTHS(s->yields * 10 / n),
+                  (unsigned)(O2N_GATE_YIELD_SLEEP_NS / 1000ull), TENTHS(s->sleeps * 10 / n),
+                  TENTHS(slept));
 }
 
 /* The busiest game threads of a report. */
@@ -22120,9 +22134,13 @@ static void tic_scan_log(uint64_t addr)
 static const char *fault_unit(uint32_t info)
 {
     static const char *const k_unit[] = {
-        "L1 0", "texture 0", "PE 0", "L1 1", "texture 1", "PE 1", "L1 2", "texture 2", "PE 2",
-        "L1 3", "texture 3", "PE 3", "raster", "constant cache", "GPC control", "PROP 0",
-        "PROP 1", "PROP 2", "PROP 3"};
+        "L1 0", "texture 0", "PE 0",
+        "L1 1", "texture 1", "PE 1",
+        "L1 2", "texture 2", "PE 2",
+        "L1 3", "texture 3", "PE 3",
+        "raster", "constant cache", "GPC control",
+        "PROP 0", "PROP 1", "PROP 2", "PROP 3",
+    };
     const uint32_t client = info >> 8 & 0xFFu;
     return client < sizeof(k_unit) / sizeof(k_unit[0]) ? k_unit[client] : "?";
 }
@@ -22155,9 +22173,9 @@ static void page_fault_log(const char *who, const NvError *e)
 {
     const uint32_t info = e->info[0];
     const uint64_t addr = (uint64_t)(e->info[1] & 0xFF) << 32 | e->info[2];
-    g_fault_addr = addr;
-    g_fault_addr_set = true;
     char what[1024];
+    g_fault_addr_set = true;
+    g_fault_addr = addr;
     Text t = text_in(what, sizeof(what));
     if (!addr_in_texture(addr, &t) && !addr_in_image_mapping(addr, &t) &&
         !addr_in_pool(addr, &t) && !addr_was_there(addr, &t)) {
@@ -22176,11 +22194,11 @@ static void page_fault_log(const char *who, const NvError *e)
     }
     /* What happened around the page. The depth targets bound lately may be
        older than what the recorder still holds. */
-    o2n_nvn_kind_log(addr);
-    space_log(addr);
     img_near_log(addr);
-    color_seen_log(addr);
+    space_log(addr);
+    o2n_nvn_kind_log(addr);
     depth_seen_log();
+    color_seen_log(addr);
 }
 
 /* Why the GPU channel of dq failed; who names the queue in the log. */
@@ -22425,9 +22443,9 @@ void o2n_nvn_hang_report(void)
                     "on it or waits",
                     qi + 1);
         } else if (e > 0) {
-            char who[24];
-            snprintf(who, sizeof(who), "watchdog: queue %u", qi + 1);
-            gpu_channel_log(who, g_nvn.queues[qi].q);
+            char name[24];
+            snprintf(name, sizeof(name), "watchdog: queue %u", qi + 1);
+            gpu_channel_log(name, g_nvn.queues[qi].q);
         }
     }
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
@@ -23021,12 +23039,14 @@ static void stall_queue_make(void)
         return;
     }
     g_stall_q = copy_queue_make("dkQueueCreate (stall probe queue)");
-    if (!g_stall_q) {
-        O2N_ERR("NVN: the stall probe queue could not be made: a GPU stall report will not say "
-                "whether the GPU still runs other queues");
+    if (g_stall_q) {
+        return;
     }
+    O2N_ERR("NVN: there is no stall probe queue: a report of a GPU stall cannot say whether the "
+            "GPU still runs other queues");
 }
 
+/* Device reset. */
 static void stall_queue_fini(void)
 {
     const DkQueue old = g_stall_q;
@@ -23069,12 +23089,11 @@ static void stall_driver_log(uint32_t qi)
    thread's: a deko3d error ends this thread and nothing else. */
 void o2n_nvn_stall_probe(void)
 {
-    const bool again = g_stall_probed;
-    g_stall_probed = true;
-    if (again) {
+    if (g_stall_probed) {
         return;
     }
-    g_stall_tls = armGetTls();
+    g_stall_tls = armGetTls(); /* before deko3d is asked anything */
+    g_stall_probed = true;
     fp_stall_where();
     uint32_t before[NVN_MAX_QUEUES]; /* the newest list passed */
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
@@ -23929,9 +23948,9 @@ static SampleGate sample_gate(void)
     SampleGate g = {.waits = __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE)};
     g.waited = g.waits != waits_last;
     waits_last = g.waits;
-    u64 used = 0, total = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    u64 total = 0, used = 0;
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     g.low = total < used + O2N_RPACE_LOW;
     return g;
 }
