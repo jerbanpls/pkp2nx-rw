@@ -5224,8 +5224,10 @@ static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uin
 
 /* --- textures ---------------------------------------------------------------------- */
 
-/* --- diagnostics: discarded textures, largest textures ----------------------- */
-
+/* --- diagnostics: discarded textures ------------------------------------------
+ *
+ * nvn_discard_pool: the textures of one pool that are not render targets are
+ * not drawn, and their texels need no memory. */
 static uint32_t g_discard_pool;
 static uint64_t g_discarded, g_discarded_bytes, g_discard_sweeps;
 
@@ -5234,95 +5236,107 @@ void o2n_nvn_set_discard_pool(uint32_t slot)
     g_discard_pool = slot;
 }
 
-/* When the process has less than DISCARD_FLOOR left, gives back the discard
-   pool's lazy memory outside GPU blocks: what is there is texel data of
-   discarded textures (render targets and the pool's descriptors get blocks).
-   Service thread, which also makes the blocks (gpu_commit), so a chunk is not
-   given back while a block is being made over it. At most once per
-   DISCARD_EVERY discarded textures. */
-#define DISCARD_FLOOR (512ull << 20)
+/* Whether a partial block lies under the pool's window at offset off. */
+static bool window_used(const NvnPoolHost *h, uint64_t off)
+{
+    const uint64_t w = off >> NVN_RANGE_SHIFT;
+    return h->win && w < h->nwin && h->win[w];
+}
+
+/* A sweep after each DISCARD_EVERY such textures, if the process has less
+   than DISCARD_FLOOR left: lazy memory of the pool outside GPU blocks goes
+   (its render targets and descriptors have blocks). Service thread: blocks
+   are made there too, so none is being made over a chunk that goes. */
 #define DISCARD_EVERY 16
+#define DISCARD_FLOOR (512ull << 20)
 static void discard_sweep(NvnPoolHost *h)
 {
-    if (g_discarded % DISCARD_EVERY || !h->cpu) {
+    if (!h->cpu || g_discarded % DISCARD_EVERY) {
         return;
     }
-    u64 used = 0, total = 0;
+    u64 total = 0, used = 0;
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    if (used + DISCARD_FLOOR < total) {
+    if (total > used + DISCARD_FLOOR) {
         return;
     }
-    O2nCommit *c = &g_o2n_commit;
-    uint64_t chunk = 1ull << c->shift, lo = (uint64_t)(uintptr_t)h->cpu;
-    uint64_t before = c->dropped;
-    for (uint64_t a = (lo + chunk - 1) & ~(chunk - 1); a + chunk <= lo + h->size; a += chunk) {
-        uint64_t w0 = (a - lo) >> NVN_RANGE_SHIFT, w1 = (a + chunk - 1 - lo) >> NVN_RANGE_SHIFT;
-        if (!o2n_commit_mapped(c, a) || (h->win && ((w0 < h->nwin && h->win[w0]) ||
-                                                    (w1 < h->nwin && h->win[w1])))) {
-            continue;
-        }
-        if (o2n_commit_drop(c, a, o2n_heap_unmap) == 0) {
+    const uint64_t chunk = 1ull << g_o2n_commit.shift, before = g_o2n_commit.dropped;
+    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
+    uint64_t at = ((cpu + chunk - 1) & ~(chunk - 1)) - cpu;
+    for (; at + chunk <= h->size; at += chunk) {
+        if (o2n_commit_mapped(&g_o2n_commit, cpu + at) && !window_used(h, at) &&
+            !window_used(h, at + chunk - 1) &&
+            o2n_commit_drop(&g_o2n_commit, cpu + at, o2n_heap_unmap) == 0) {
             h->dropped += chunk;
         }
     }
     if (g_discard_sweeps++ < 8) {
         O2N_INFO("NVN: discard pool: %lu MiB given back (%lu of %lu MiB used, %lu textures "
                  "discarded)",
-                 (unsigned long)(((c->dropped - before) << c->shift) >> 20),
-                 (unsigned long)(used >> 20), (unsigned long)(total >> 20),
-                 (unsigned long)g_discarded);
+                 LU(((g_o2n_commit.dropped - before) << g_o2n_commit.shift) >> 20), LU(used >> 20),
+                 LU(total >> 20), LU(g_discarded));
     }
 }
 
-/* The largest kinds of texture (same size, format, flags, target and pool),
-   by total storage, with the game's call site of the first. Service thread;
-   the supervisor reads it for the census (a torn read skews one line). */
-#define TOP_KINDS NVN_TOP_KINDS
+/* --- diagnostics: what textures hold ------------------------------------------ */
+
+/* Textures alike in all of these are one kind. The table has the kinds with
+   the most storage; `from` is where the game made the first of a kind, the
+   call first and its callers behind it. The service thread writes it. The
+   supervisor reads it for the census too, where a torn read only spoils a
+   line. */
 #define TOP_SHOWN 24
 typedef struct {
     int32_t w, h, d, levels;
-    uint32_t format, flags, target, pool, count;
-    uint64_t bytes, lr, up[NVN_TEX_CALLERS]; /* up: the game's callers above lr */
+    uint32_t format, flags, target, pool;
+    uint32_t count;
+    uint64_t bytes;
+    uint64_t from[1 + NVN_TEX_CALLERS];
 } TopKind;
-static TopKind g_top[TOP_KINDS];
+static TopKind g_top[NVN_TOP_KINDS];
 static uint32_t g_top_n, g_top_changes;
 
-/* Counts texture t (bytes of storage) in its kind; returns the kind + 1
-   for its host (0: not counted). */
+static uint32_t top_find(const NvnTex *t, uint32_t pool)
+{
+    uint32_t i = 0;
+    for (const TopKind *k = g_top; i < g_top_n; i++, k++) {
+        if (k->format == t->format && k->w == t->width && k->h == t->height &&
+            k->d == t->depth && k->levels == t->levels && k->flags == t->flags &&
+            k->target == t->target && k->pool == pool) {
+            break;
+        }
+    }
+    return i;
+}
+
+/* Counts the new texture t with its bytes of storage. Returns its kind + 1,
+   0 if the table is full of larger ones. */
 static uint32_t top_add(const NvnTex *t, uint64_t bytes, uint32_t pool, uint64_t lr,
                         const uint64_t *up)
 {
-    for (uint32_t i = 0; i < g_top_n; i++) {
-        TopKind *k = &g_top[i];
-        if (k->w == t->width && k->h == t->height && k->d == t->depth &&
-            k->levels == t->levels && k->format == t->format && k->flags == t->flags &&
-            k->target == t->target && k->pool == pool) {
-            k->count++;
-            k->bytes += bytes;
-            g_top_changes += bytes >= (1u << 20);
-            return i + 1;
-        }
+    uint32_t i = top_find(t, pool);
+    if (i < g_top_n) {
+        g_top[i].count++;
+        g_top[i].bytes += bytes;
+        g_top_changes += bytes >= (1u << 20);
+        return i + 1;
     }
-    uint32_t i = g_top_n;
-    if (i == TOP_KINDS) {
-        /* Full: replace the smallest kind if this one is larger. */
-        i = 0;
-        for (uint32_t j = 1; j < TOP_KINDS; j++) {
-            if (g_top[j].bytes < g_top[i].bytes) {
-                i = j;
-            }
+    if (g_top_n < NVN_TOP_KINDS) {
+        g_top_n++;
+    } else {
+        i = 0; /* the smallest makes room */
+        for (uint32_t j = 1; j < NVN_TOP_KINDS; j++) {
+            i = g_top[j].bytes < g_top[i].bytes ? j : i;
         }
         if (g_top[i].bytes >= bytes) {
             return 0;
         }
-    } else {
-        g_top_n++;
     }
-    g_top[i] = (TopKind){t->width, t->height, t->depth, t->levels, t->format, t->flags,
-                         t->target, pool, 1, bytes, lr, {0}};
+    g_top[i] = (TopKind){.w = t->width, .h = t->height, .d = t->depth, .levels = t->levels,
+                         .format = t->format, .flags = t->flags, .target = t->target,
+                         .pool = pool, .count = 1, .bytes = bytes, .from = {lr}};
     if (up) {
-        memcpy(g_top[i].up, up, sizeof(g_top[i].up));
+        memcpy(&g_top[i].from[1], up, NVN_TEX_CALLERS * sizeof(*up));
     }
     __atomic_fetch_add(&g_nvn_top_gen[i], 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_nvn_top_freed[i], 0, __ATOMIC_RELAXED);
@@ -5331,46 +5345,99 @@ static uint32_t top_add(const NvnTex *t, uint64_t bytes, uint32_t pool, uint64_t
     return i + 1;
 }
 
-/* The GPU driver's memory for this process (gfx_service.c), when it
-   changed. */
-static void nv_mem_log(void)
+/* The game's callers of a kind's first texture: "a < b < c". */
+static void top_from(const TopKind *k, char *s, size_t n)
 {
-    static char last[96];
-    char st[96];
-    o2n_nv_status_text(st, sizeof(st));
-    if (!strcmp(st, last)) {
+    size_t at = 0;
+    for (uint32_t i = 0; i <= NVN_TEX_CALLERS && at < n - 1; i++) {
+        if (i) {
+            if (!k->from[i]) {
+                break;
+            }
+            at += (size_t)o2n_snprintf(s + at, n - at, " < ");
+            at = at < n - 1 ? at : n - 1;
+        }
+        o2n_gate_describe(k->from[i], s + at, n - at);
+        at += strlen(s + at);
+    }
+}
+
+/* The TOP_SHOWN kinds that hold the most now, if any changed since. */
+static void top_kinds_log(void)
+{
+    static uint32_t logged = ~0u;
+    const uint32_t n = g_top_n;
+    if (!n || logged == g_top_changes) {
         return;
     }
-    memcpy(last, st, sizeof(last));
-    if (g_map_quick) {
+    logged = g_top_changes;
+    struct {
+        uint64_t made, live;
+        uint32_t count, nlive;
+        bool shown;
+    } s[NVN_TOP_KINDS];
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t gone = RLX(g_nvn_top_freed[i]);
+        const uint64_t gone_bytes = RLX(g_nvn_top_freed_bytes[i]);
+        s[i].shown = false;
+        s[i].count = g_top[i].count;
+        s[i].made = g_top[i].bytes;
+        s[i].nlive = s[i].count > gone ? s[i].count - gone : 0;
+        s[i].live = s[i].made > gone_bytes ? s[i].made - gone_bytes : 0;
+    }
+    for (uint32_t rank = 1; rank <= n && rank <= TOP_SHOWN; rank++) {
+        uint32_t m = n;
+        for (uint32_t i = 0; i < n; i++) {
+            if (!s[i].shown && (m == n || s[i].live > s[m].live ||
+                                (s[i].live == s[m].live && s[i].made > s[m].made))) {
+                m = i;
+            }
+        }
+        s[m].shown = true;
+        const TopKind *k = &g_top[m];
+        char from[48 * (NVN_TEX_CALLERS + 1)];
+        top_from(k, from, sizeof(from));
+        O2N_INFO("memory: textures #%u: %u live of %u made, %dx%dx%d, %d level(s), format 0x%x, "
+                 "flags 0x%x, target %u, pool %u: %lu MiB live, %lu MiB made (first made from %s)",
+                 rank, s[m].nlive, s[m].count, k->w, k->h, k->d, k->levels, k->format, k->flags,
+                 k->target, k->pool, LU(s[m].live >> 20), LU(s[m].made >> 20), from);
+    }
+}
+
+/* The GPU driver's memory for this process (gfx_service.c), if it changed. */
+static void nv_mem_log(void)
+{
+    static char told[96];
+    char now[sizeof(told)];
+    o2n_nv_status_text(now, sizeof(now));
+    if (strcmp(now, told) == 0) {
+        return;
+    }
+    memcpy(told, now, sizeof(told));
+    if (!g_map_quick) {
+        O2N_INFO("memory: GPU driver memory %s; %lu GPU memory blocks made", now,
+                 LU(g_nvn_blocks_made));
+    } else {
         O2N_INFO("memory: GPU driver memory %s; %lu GPU memory blocks made; %u small GPU maps "
                  "made at once (gpu_map_quick), %u of them refused by the kernel and made after "
                  "waiting",
-                 st, (unsigned long)g_nvn_blocks_made,
-                 __atomic_load_n(&g_map_quick_n, __ATOMIC_RELAXED),
-                 __atomic_load_n(&g_map_quick_back, __ATOMIC_RELAXED));
-        return;
+                 now, LU(g_nvn_blocks_made), RLX(g_map_quick_n), RLX(g_map_quick_back));
     }
-    O2N_INFO("memory: GPU driver memory %s; %lu GPU memory blocks made", st,
-             (unsigned long)g_nvn_blocks_made);
 }
 
-/* The Texture size setting's work so far, when it changed. */
+/* What the Texture size setting has done, if it did more since. */
 static void cut_log(void)
 {
-    static uint64_t last;
-    uint64_t n = __atomic_load_n(&g_cut_tex, __ATOMIC_RELAXED);
-    if (n == last) {
-        return;
+    static uint64_t told;
+    const uint64_t n = RLX(g_cut_tex);
+    if (n != told) {
+        told = n;
+        O2N_INFO("memory: %lu textures drawn at most %u pixels on a side (texture_size): %lu MiB "
+                 "of larger levels left out, %lu MiB of that given back; %u copies or targets of "
+                 "such levels skipped, %u textures over them",
+                 LU(n), o2n_nvn_texture_size(), LU(RLX(g_cut_bytes) >> 20),
+                 LU(RLX(g_cut_given) >> 20), RLX(g_cut_refused), g_cut_over);
     }
-    last = n;
-    O2N_INFO("memory: %lu textures drawn at most %u pixels on a side (texture_size): %lu MiB "
-             "of larger levels left out, %lu MiB of that given back; %u copies or targets of "
-             "such levels skipped, %u textures over them",
-             (unsigned long)n, o2n_nvn_texture_size(),
-             (unsigned long)(__atomic_load_n(&g_cut_bytes, __ATOMIC_RELAXED) >> 20),
-             (unsigned long)(__atomic_load_n(&g_cut_given, __ATOMIC_RELAXED) >> 20),
-             __atomic_load_n(&g_cut_refused, __ATOMIC_RELAXED), g_cut_over);
 }
 
 static void top_log(void)
@@ -5378,619 +5445,660 @@ static void top_log(void)
     gb_status();
     cut_log();
     nv_mem_log();
-    static uint32_t logged = ~0u;
-    if (logged == g_top_changes || !g_top_n) {
-        return;
-    }
-    logged = g_top_changes;
-    TopKind s[TOP_KINDS];
-    uint64_t live[TOP_KINDS];
-    uint32_t nlive[TOP_KINDS];
-    uint32_t n = g_top_n;
-    memcpy(s, g_top, n * sizeof(s[0]));
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t fc = __atomic_load_n(&g_nvn_top_freed[i], __ATOMIC_RELAXED);
-        uint64_t fb = __atomic_load_n(&g_nvn_top_freed_bytes[i], __ATOMIC_RELAXED);
-        nlive[i] = s[i].count > fc ? s[i].count - fc : 0;
-        live[i] = s[i].bytes > fb ? s[i].bytes - fb : 0;
-    }
-    /* Largest live storage first: what the textures hold now. */
-    for (uint32_t i = 0; i < n && i < TOP_SHOWN; i++) {
-        uint32_t m = i;
-        for (uint32_t j = i + 1; j < n; j++) {
-            if (live[j] > live[m] || (live[j] == live[m] && s[j].bytes > s[m].bytes)) {
-                m = j;
-            }
-        }
-        TopKind tmp = s[i];
-        s[i] = s[m];
-        s[m] = tmp;
-        uint64_t tl = live[i];
-        live[i] = live[m];
-        live[m] = tl;
-        uint32_t tn = nlive[i];
-        nlive[i] = nlive[m];
-        nlive[m] = tn;
-        char where[48 * (NVN_TEX_CALLERS + 1)];
-        uint32_t wl = 0;
-        for (uint32_t k = 0; k <= NVN_TEX_CALLERS && wl < sizeof(where) - 1; k++) {
-            uint64_t a = k ? s[i].up[k - 1] : s[i].lr;
-            if (k && !a) {
-                break;
-            }
-            wl += (uint32_t)o2n_snprintf(where + wl, sizeof(where) - wl, k ? " < " : "");
-            wl = wl < sizeof(where) - 1 ? wl : (uint32_t)sizeof(where) - 1;
-            o2n_gate_describe(a, where + wl, sizeof(where) - wl);
-            wl += (uint32_t)strlen(where + wl);
-        }
-        O2N_INFO("memory: textures #%u: %u live of %u made, %dx%dx%d, %d level(s), format 0x%x, "
-                 "flags 0x%x, target %u, pool %u: %lu MiB live, %lu MiB made (first made from %s)",
-                 i + 1, nlive[i], s[i].count, s[i].w, s[i].h, s[i].d, s[i].levels, s[i].format,
-                 s[i].flags, s[i].target, s[i].pool, (unsigned long)(live[i] >> 20),
-                 (unsigned long)(s[i].bytes >> 20), where);
-    }
+    top_kinds_log();
 }
 
-/* Viewport against render target size, each distinct pair once: whether the
-   game's viewports follow its render targets' sizes (they must for render
-   targets made smaller than the game asks to keep the picture whole). */
-#define VP_PAIRS 24
-static uint32_t g_rt_w, g_rt_h;
-static bool g_rt_scene; /* the bound targets have colour and depth */
-static uint32_t g_vp_pairs[VP_PAIRS][4], g_vp_npairs;
+/* --- diagnostics: sizes of render targets and viewports ------------------------- */
 
-/* A bound target's size at its view's base level; 0x0 without a texture. */
+/* Pairs of sizes, each to be logged once. True: this one is new, and there
+   was room for it (max). */
+typedef struct {
+    uint32_t w0, h0, w1, h1;
+} SizePair;
+static bool size_pair_new(SizePair *list, uint32_t *n, uint32_t max, SizePair p)
+{
+    if (*n >= max) {
+        return false;
+    }
+    for (const SizePair *s = list; s < list + *n; s++) {
+        if (s->w0 == p.w0 && s->h0 == p.h0 && s->w1 == p.w1 && s->h1 == p.h1) {
+            return false;
+        }
+    }
+    list[(*n)++] = p;
+    return true;
+}
+
+static inline uint32_t level_side(uint32_t side, uint32_t level)
+{
+    return side >> level ? side >> level : 1;
+}
+
+/* The size of the level a target is bound at; 0x0 for no texture. */
 static void target_size(const RecTarget *t, uint32_t *w, uint32_t *h)
 {
     const NvnTexHost *th = nvn_tex_host(t->tex);
-    uint32_t lv = (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0;
-    *w = th && lv < 16 ? (th->width >> lv ? th->width >> lv : 1) : 0;
-    *h = th && lv < 16 ? (th->height >> lv ? th->height >> lv : 1) : 0;
+    const uint32_t level = (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0;
+    const bool any = th && level < 16;
+    *w = any ? level_side(th->width, level) : 0;
+    *h = any ? level_side(th->height, level) : 0;
 }
 
-/* Targets of different sizes bound together, each distinct case once: the
-   hardware draws into the common part only, so a pass whose sizes were
-   changed in part (by a profile option, o2n/config.h) shows here. */
+/* Targets of different sizes were bound together: colour 0 and colour
+   `which`, or the depth target (-1). The GPU draws only where all of them
+   are, so this shows a pass where a profile option (o2n/config.h) changed
+   the size of only some. */
 #define RT_MISMATCHES 8
-static uint32_t g_rt_mis[RT_MISMATCHES][4], g_rt_nmis;
-
 static void rt_mismatch(uint32_t w0, uint32_t h0, uint32_t w, uint32_t h, int which)
 {
-    if (g_rt_nmis >= RT_MISMATCHES) {
+    static SizePair seen[RT_MISMATCHES];
+    static uint32_t n;
+    if (!size_pair_new(seen, &n, RT_MISMATCHES, (SizePair){w0, h0, w, h})) {
         return;
     }
-    for (uint32_t i = 0; i < g_rt_nmis; i++) {
-        const uint32_t *p = g_rt_mis[i];
-        if (p[0] == w0 && p[1] == h0 && p[2] == w && p[3] == h) {
-            return;
-        }
-    }
-    uint32_t *p = g_rt_mis[g_rt_nmis++];
-    p[0] = w0;
-    p[1] = h0;
-    p[2] = w;
-    p[3] = h;
-    if (which < 0) {
-        O2N_INFO("NVN: render targets of different sizes bound together: colour 0 %ux%u, "
-                 "depth %ux%u",
-                 w0, h0, w, h);
-    } else {
+    if (which >= 0) {
         O2N_INFO("NVN: render targets of different sizes bound together: colour 0 %ux%u, "
                  "colour %d %ux%u",
                  w0, h0, which, w, h);
+    } else {
+        O2N_INFO("NVN: render targets of different sizes bound together: colour 0 %ux%u, "
+                 "depth %ux%u",
+                 w0, h0, w, h);
     }
 }
 
-/* The scene's size in each frame pacing summary: per frame, the viewport
-   (clamped to its target) that the most draws used on render targets with
-   colour and depth at least 320 wide. Depth-only targets are shadow maps,
-   often larger than the scene, and colour-only ones are post effects, the
-   interface and movies at the output size. Not the largest viewport: a
-   single full-target pass (an occlusion blur, a stencil fill) would make
-   it the target size in every frame. Without draws, the largest viewport
-   set. Per summary, the smallest, largest and last of those. The distinct
-   pairs above stop at VP_PAIRS, long before a dynamic resolution settles.
-   Service thread. */
+/* The bound targets' size, and whether they are colour with depth. */
+static uint32_t g_rt_w, g_rt_h;
+static bool g_rt_scene;
+
+/* The size the scene is drawn at, for the frame pacing summary: a dynamic
+   resolution goes on long after the pairs of vp_seen are full. In a frame it
+   is the viewport most draws used, on targets with colour and depth 320 or
+   wider: depth alone is a shadow map, which can be larger than the scene,
+   and colour alone a post effect, the interface or a movie at the output
+   size. The largest viewport would not do, as one pass over the whole target
+   (occlusion blur, stencil fill) makes that the target's size in all frames;
+   it only counts in a frame without draws. Service thread. */
 #define VP_DRAW_SIZES 4
-static uint32_t g_vpf_w, g_vpf_h;
+#define VP_SCENE_MIN_W 320
 static struct {
     uint32_t w, h, draws;
-} g_vpd[VP_DRAW_SIZES];
+} g_vpd[VP_DRAW_SIZES];       /* this frame's */
+static uint32_t g_vpf_w, g_vpf_h; /* the largest viewport set in this frame */
 static struct {
     uint32_t min_w, min_h, max_w, max_h, last_w, last_h, frames;
-} g_vpw;
+} g_vpw; /* over the frames of a summary */
 
+/* For each draw. */
 static void vp_scene_draw(const DkViewport *v)
 {
-    if (!g_rt_scene || g_rt_w < 320 || v->width < 1.0f || v->height < 1.0f) {
+    if (!g_rt_scene || g_rt_w < VP_SCENE_MIN_W || v->width < 1.0f || v->height < 1.0f) {
         return;
     }
     uint32_t w = (uint32_t)v->width, h = (uint32_t)v->height;
-    w = w < g_rt_w ? w : g_rt_w;
-    h = h < g_rt_h ? h : g_rt_h;
-    for (int i = 0; i < VP_DRAW_SIZES; i++) {
+    w = w > g_rt_w ? g_rt_w : w;
+    h = h > g_rt_h ? g_rt_h : h;
+    for (uint32_t i = 0; i < VP_DRAW_SIZES; i++) {
         if (!g_vpd[i].draws) {
             g_vpd[i].w = w;
             g_vpd[i].h = h;
+        } else if (g_vpd[i].w != w || g_vpd[i].h != h) {
+            continue;
         }
-        if (g_vpd[i].w == w && g_vpd[i].h == h) {
-            g_vpd[i].draws++;
-            return;
-        }
+        g_vpd[i].draws++;
+        return;
     }
 }
 
+/* At the end of a frame. */
 static void vp_scene_frame(void)
 {
-    uint32_t best = 0;
-    for (int i = 0; i < VP_DRAW_SIZES; i++) {
-        if (g_vpd[i].draws > best) {
-            best = g_vpd[i].draws;
-            g_vpf_w = g_vpd[i].w;
-            g_vpf_h = g_vpd[i].h;
+    uint32_t w = g_vpf_w, h = g_vpf_h, most = 0;
+    for (uint32_t i = 0; i < VP_DRAW_SIZES; i++) {
+        if (g_vpd[i].draws > most) {
+            most = g_vpd[i].draws;
+            w = g_vpd[i].w;
+            h = g_vpd[i].h;
         }
     }
     memset(g_vpd, 0, sizeof(g_vpd));
-    if (!g_vpf_w) {
+    if (!w) {
         return;
     }
-    uint64_t a = (uint64_t)g_vpf_w * g_vpf_h;
-    if (!g_vpw.frames || a < (uint64_t)g_vpw.min_w * g_vpw.min_h) {
-        g_vpw.min_w = g_vpf_w;
-        g_vpw.min_h = g_vpf_h;
-    }
-    if (a > (uint64_t)g_vpw.max_w * g_vpw.max_h) {
-        g_vpw.max_w = g_vpf_w;
-        g_vpw.max_h = g_vpf_h;
-    }
-    g_vpw.last_w = g_vpf_w;
-    g_vpw.last_h = g_vpf_h;
-    g_vpw.frames++;
     g_vpf_w = g_vpf_h = 0;
+    const uint64_t area = (uint64_t)w * h;
+    if (!g_vpw.frames || area < (uint64_t)g_vpw.min_w * g_vpw.min_h) {
+        g_vpw.min_w = w;
+        g_vpw.min_h = h;
+    }
+    if (area > (uint64_t)g_vpw.max_w * g_vpw.max_h) {
+        g_vpw.max_w = w;
+        g_vpw.max_h = h;
+    }
+    g_vpw.last_w = w;
+    g_vpw.last_h = h;
+    g_vpw.frames++;
 }
 
+/* A viewport was set. Each new pair of viewport and target size is logged:
+   with render targets made smaller than the game asks, its viewports have to
+   follow, or the picture is cut off. */
+#define VP_PAIRS 24
 static void vp_seen(uint32_t w, uint32_t h)
 {
-    if (g_rt_scene && g_rt_w >= 320) {
-        uint32_t cw = w < g_rt_w ? w : g_rt_w, ch = h < g_rt_h ? h : g_rt_h;
+    static SizePair seen[VP_PAIRS];
+    static uint32_t n;
+    if (g_rt_scene && g_rt_w >= VP_SCENE_MIN_W) {
+        const uint32_t cw = w > g_rt_w ? g_rt_w : w, ch = h > g_rt_h ? g_rt_h : h;
         if ((uint64_t)cw * ch > (uint64_t)g_vpf_w * g_vpf_h) {
             g_vpf_w = cw;
             g_vpf_h = ch;
         }
     }
-    if (!g_rt_w || g_vp_npairs >= VP_PAIRS) {
-        return;
+    if (g_rt_w && size_pair_new(seen, &n, VP_PAIRS, (SizePair){w, h, g_rt_w, g_rt_h})) {
+        O2N_INFO("NVN: viewport %ux%u on a %ux%u render target%s", w, h, g_rt_w, g_rt_h,
+                 w == g_rt_w && h == g_rt_h ? "" : " (sizes differ)");
     }
-    for (uint32_t i = 0; i < g_vp_npairs; i++) {
-        const uint32_t *p = g_vp_pairs[i];
-        if (p[0] == w && p[1] == h && p[2] == g_rt_w && p[3] == g_rt_h) {
-            return;
-        }
-    }
-    uint32_t *p = g_vp_pairs[g_vp_npairs++];
-    p[0] = w;
-    p[1] = h;
-    p[2] = g_rt_w;
-    p[3] = g_rt_h;
-    O2N_INFO("NVN: viewport %ux%u on a %ux%u render target%s", w, h, g_rt_w, g_rt_h,
-             w == g_rt_w && h == g_rt_h ? "" : " (sizes differ)");
 }
 
-/* A texture with levels left out has its image: what they held goes. */
-static void tex_cut_done(const NvnTexHost *h, NvnPoolHost *ph, uint64_t off, uint64_t lead)
+/* --- textures: nvnTextureInitialize ----------------------------------------------- */
+
+/* A free texture slot, cleared and marked used; 0: none. Its block of the
+   table is made on first need, outside the lock, as only this thread makes
+   them. */
+static uint32_t tex_slot_take(void)
 {
-    if (!h->cut || !lead || __atomic_load_n(&g_nvn_cut_test, __ATOMIC_ACQUIRE) == 3) {
+    static uint32_t gen;
+    uint32_t slot = 0;
+    o2n_spin_lock(&g_nvn.lock);
+    for (uint32_t at = g_tex_low; at < NVN_TEX_BLOCKS * NVN_TEX_BLOCK; at++) {
+        NvnTexHost *blk = g_nvn.tex[at / NVN_TEX_BLOCK];
+        if (!blk) {
+            o2n_spin_unlock(&g_nvn.lock);
+            blk = calloc(NVN_TEX_BLOCK, sizeof(*blk));
+            o2n_spin_lock(&g_nvn.lock);
+            if (!blk) {
+                break;
+            }
+            __atomic_store_n(&g_nvn.tex[at / NVN_TEX_BLOCK], blk, __ATOMIC_RELEASE);
+        }
+        NvnTexHost *h = &blk[at % NVN_TEX_BLOCK];
+        if (!h->used) {
+            memset(h, 0, sizeof(*h));
+            h->used = 1;
+            gen += gen == UINT32_MAX ? 2 : 1; /* never 0 */
+            h->gen = gen;
+            g_tex_low = slot = at + 1;
+            break;
+        }
+    }
+    o2n_spin_unlock(&g_nvn.lock);
+    return slot;
+}
+
+/* Bytes in a texel of a buffer texture; 0 for a format the replay cannot
+   read from a buffer. */
+static uint8_t texbuf_bpp(uint32_t format)
+{
+    const O2nNvnFormat *f = o2n_nvn_format(format);
+    uint32_t bw = 1, bh = 1;
+    const uint32_t b = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
+    return b <= 16 && bw == 1 && bh == 1 ? (uint8_t)b : 0;
+}
+
+/* Its array layers (faces of a cube, slices of a 3D texture). */
+static uint32_t tex_layers(const NvnTex *t)
+{
+    bool partial = false;
+    const uint32_t depth = o2n_nvn_dk_depth(t->target, t->depth, &partial);
+    switch (t->target) {
+    case NVN_TARGET_CUBEMAP:
+        return 6;
+    case NVN_TARGET_CUBEMAP_ARRAY:
+        return depth * 6;
+    case NVN_TARGET_1D_ARRAY:
+    case NVN_TARGET_2D_ARRAY:
+    case NVN_TARGET_2D_MULTISAMPLE_ARRAY:
+    case NVN_TARGET_3D:
+        return depth;
+    default:
+        return 1;
+    }
+}
+
+/* What the replay has to know of the game's texture t, with or without an
+   image. */
+static void tex_describe(NvnTexHost *h, const NvnTex *t)
+{
+    const uint32_t made = t->levels > 0 ? (uint32_t)t->levels : 1;
+    const uint32_t levels = made > t->cut ? made - t->cut : 1;
+    const int samples = t->samples > 16 ? 16 : t->samples;
+    h->format = t->format;
+    h->target = (uint8_t)t->target;
+    h->buffer = t->target == NVN_TARGET_BUFFER;
+    h->tbuf_bpp = h->buffer ? texbuf_bpp(t->format) : 0;
+    h->width = t->width > 0 ? (uint32_t)t->width : 1;
+    h->height = t->height > 0 ? (uint32_t)t->height : 1;
+    h->full_w = t->full_w;
+    h->full_h = t->full_h;
+    h->levels = (uint8_t)(levels > 255 ? 255 : levels);
+    h->layers = tex_layers(t);
+    h->samples = (uint8_t)(samples > 1 ? samples : 1);
+    h->pool = t->pool && t->pool->magic == NVN_POOL_MAGIC ? t->pool->slot : 0;
+    h->poff = t->off;
+    h->has_swizzle = t->has_swizzle;
+    memcpy(h->swizzle, t->swizzle, sizeof(h->swizzle));
+    h->dsmode = t->dsmode;
+}
+
+/* A texture in the making. */
+typedef struct {
+    const NvnTex *t;
+    NvnTexHost *h;
+    NvnPoolHost *ph;
+    const DkImageLayout *layout; /* of its image, without the levels left out */
+    uint64_t size;               /* of the storage the game knows */
+    uint64_t lead, isize;        /* the levels left out, and the image behind them */
+    uint32_t slot;
+    bool off_page;               /* a depth texture not on a 64 KiB page of its pool */
+} TexNew;
+
+/* Counts it in its pool's census. */
+static void tex_census(const TexNew *n)
+{
+    NvnCensus *k = nvn_census(n->t->pool);
+    const uint32_t side = n->h->width > n->h->height ? n->h->width : n->h->height;
+    uint32_t cls = 0;
+    while (cls + 1 < NVN_CENSUS_SIDES && (256u << cls) < side) {
+        cls++;
+    }
+    k->tex++;
+    k->tex_bytes += n->size;
+    k->side_bytes[cls] += n->size;
+    if (n->t->levels > 1) {
+        k->tex_mipped_bytes += n->size;
+    }
+    if (n->t->flags & NVN_TEX_COMPRESSIBLE) {
+        k->tex_compressible_bytes += n->size;
+    }
+    const uint64_t end = (uint64_t)n->t->off + n->size;
+    if (n->t->off >= 0 && end > k->tex_high) {
+        k->tex_high = end;
+    }
+}
+
+/* nvn_discard_pool: whether it is one that is not drawn. */
+static bool tex_discard(const TexNew *n)
+{
+    const NvnTex *t = n->t;
+    if (n->h->pool != g_discard_pool ||
+        (t->flags & (NVN_TEX_COMPRESSIBLE | NVN_TEX_DISPLAY | NVN_TEX_LINEAR_RENDER_TARGET))) {
+        return false;
+    }
+    g_discarded_bytes += n->size;
+    if (++g_discarded == 1) {
+        O2N_INFO("NVN: pool %u discards its textures that are not render targets "
+                 "(nvn_discard_pool): the first, %dx%d format 0x%x, is not drawn",
+                 n->h->pool, t->width, t->height, t->format);
+    }
+    discard_sweep(n->ph);
+    return true;
+}
+
+/* Whether an image can start at its offset.
+   deko3d gives a block's whole 64 KiB pages the kind a depth texture needs,
+   so such a texture has to start on one, and the alignment nvn.c tells the
+   game says so. But the game may align the texture's CPU address, which on
+   a Switch 2 is the pool's GPU address too: in a pool that starts inside a
+   64 KiB page the texture then starts inside a page of the block. The
+   runtime's own image mappings take that, if the self-test at boot found it
+   to work (g_nvn_ximg_offpage): only in the depth mapping do the pages it
+   lies in get its kind (nvn_vpool.c). Each kind of depth has a mapping of
+   its own, so two kinds can share a page. */
+static bool tex_offset_ok(TexNew *n, uint32_t align)
+{
+    const int64_t off = n->t->off;
+    n->off_page = (off & (align - 1)) != 0;
+    if (!n->off_page) {
+        return true;
+    }
+    const uint8_t tested = __atomic_load_n(&g_nvn_ximg_offpage, __ATOMIC_ACQUIRE);
+    const char *why;
+    if (align != O2N_VMAP_PAGE || (off & 0x1FF)) {
+        why = "no image can start there";
+    } else if (tested == 2) {
+        why = "the boot self-test found such depth textures not working";
+    } else if (!o2n_nvn_own_images()) {
+        why = "only image mappings of the runtime's own take such textures, and they are off";
+    } else if (tested != 1 && tested != 3) {
+        why = "the boot self-test did not test such depth textures";
+    } else {
+        return true;
+    }
+    ONCE("NVN: texture at pool offset 0x%lx (format 0x%x) does not start on a multiple of "
+         "0x%x (%s); it is not drawn",
+         LU(off), n->t->format, align, why);
+    return false;
+}
+
+/* The block a texture's image lies in. */
+typedef struct {
+    DkMemBlock mb;
+    uint64_t lo, size, gpu; /* the pool offsets it is over, from its GPU address */
+    struct NvnXImg **ximg;  /* the runtime's image mappings of it, NULL: it has deko3d's */
+} TexHome;
+
+/* The block over the whole pool if there is one, else a partial one over the
+   image (made if needed; a shader code pool only has such). mb NULL: not
+   possible. */
+static TexHome tex_home(const TexNew *n)
+{
+    NvnPoolHost *ph = n->ph;
+    if (n->t->cut) {
+        pool_premap_discard(ph);
+    } else {
+        pool_premap_take(n->h->pool, ph);
+    }
+    if (ph->state == 1 && ph->mb) {
+        return (TexHome){ph->mb, 0, ph->size, ph->gpu, ph->noimage ? &ph->ximg : NULL};
+    }
+    NvnRange *r = range_get(n->h->pool, (uint64_t)n->t->off + n->lead, n->isize);
+    if (!r) {
+        return (TexHome){0};
+    }
+    return (TexHome){r->mb, r->lo, r->hi - r->lo, r->gpu, r->image ? NULL : &r->ximg};
+}
+
+/* The image is made, at pitch address gpu. */
+static void tex_made(const TexNew *n, NvnCall *c, uint64_t gpu)
+{
+    n->h->gpu = gpu;
+    n->h->bytes = n->size;
+    n->h->ibytes = n->isize;
+    c->a[2] = gpu;
+}
+
+/* Nobody reads the levels it left out any more: their memory goes. */
+static void tex_cut_done(const TexNew *n)
+{
+    if (!n->h->cut || !n->lead || __atomic_load_n(&g_nvn_cut_test, __ATOMIC_ACQUIRE) == 3) {
         return;
     }
     __atomic_add_fetch(&g_cut_tex, 1, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_cut_bytes, lead, __ATOMIC_RELAXED);
-    cut_drop(h->pool, ph, off, lead);
+    __atomic_add_fetch(&g_cut_bytes, n->lead, __ATOMIC_RELAXED);
+    cut_drop(n->h->pool, n->ph, (uint64_t)n->t->off, n->lead);
 }
 
+/* Logs where the image of a depth texture is, for a GPU fault on a write in a
+   depth mapping. */
+static void tex_depth_note(const TexNew *n, const TexHome *in)
+{
+    static uint32_t told;
+    const NvnTexHost *h = n->h;
+    const O2nNvnFormat *f = o2n_nvn_format(n->t->format);
+    if (!f || !(f->flags & O2N_FMT_DEPTH) || told >= 1024) {
+        return;
+    }
+    told++;
+    O2N_INFO("NVN: depth texture %u (%ux%u format 0x%x) in memory pool %u at +0x%lx: "
+             "image of 0x%lx bytes at 0x%lx, in the block over 0x%lx..0x%lx%s, submit "
+             "%lu",
+             n->slot, h->width, h->height, h->format, h->pool, LU(n->t->off), LU(n->isize),
+             LU(tex_img_gpu(h)), LU(in->lo), LU(in->lo + in->size),
+             n->off_page ? " (not on a 64 KiB page of it)" : "", LU(submits_all()));
+}
+
+/* The image of a texture in a virtual pool. */
+static void tex_image_virtual(const TexNew *n, NvnCall *c)
+{
+    NvnTexHost *h = n->h;
+    if (n->off_page) {
+        ONCE("NVN: a depth texture at offset 0x%lx of virtual memory pool %u does not start "
+             "on a 64 KiB page; it is not drawn",
+             LU(n->t->off), h->pool);
+        return;
+    }
+    const uint64_t at = (uint64_t)n->t->off + n->lead;
+    const uint32_t errors = g_dk_errors;
+    h->ok = o2n_nvn_vtex(&h->img, n->layout, h->pool, at) && g_dk_errors == errors;
+    if (!h->ok) {
+        ONCE("NVN: a texture in virtual memory pool %u (offset 0x%lx) has no image; it is not "
+             "drawn",
+             h->pool, LU(n->t->off));
+        return;
+    }
+    tex_made(n, c, n->ph->gpu + at);
+}
+
+/* The image of any other. */
+static void tex_image(const TexNew *n, NvnCall *c)
+{
+    NvnTexHost *h = n->h;
+    const uint64_t off = (uint64_t)n->t->off;
+    const TexHome in = tex_home(n);
+    if (!in.mb) {
+        ONCE("NVN: a texture's storage has no GPU memory block (pool %u, flags 0x%x, offset "
+             "0x%lx, 0x%lx bytes); the texture is not drawn",
+             h->pool, n->ph->flags, LU(off), LU(n->size));
+        return;
+    }
+    const uint64_t at = off + n->lead - in.lo;
+    if (!in.ximg) {
+        if (n->off_page) {
+            ONCE("NVN: a depth texture at pool offset 0x%lx does not start on a 64 KiB page, and "
+                 "its block has deko3d's image mappings, which cannot take it; it is not drawn",
+                 LU(off));
+            return;
+        }
+        const uint32_t errors = g_dk_errors;
+        dkImageInitialize(&h->img, n->layout, in.mb, (uint32_t)at);
+        h->ok = g_dk_errors == errors;
+        tex_made(n, c, in.gpu + at);
+        if (h->ok) {
+            tex_cut_done(n);
+        }
+        return;
+    }
+    if (!*in.ximg) {
+        *in.ximg = o2n_nvn_ximg_create(h->pool, in.mb, n->ph->cpu + in.lo, in.size, n->ph->flags);
+    }
+    const uint32_t errors = g_dk_errors;
+    h->ok = *in.ximg && o2n_nvn_ximg_tex(&h->img, n->layout, h->pool, *in.ximg, in.gpu, at) &&
+            g_dk_errors == errors;
+    if (!h->ok) {
+        ONCE("NVN: a texture in memory pool %u (offset 0x%lx) has no image; it is not drawn",
+             h->pool, LU(off));
+        return;
+    }
+    tex_made(n, c, in.gpu + at);
+    tex_cut_done(n);
+    tex_depth_note(n, &in);
+}
+
+/* p[0] the game's texture, p[1] and a[3] its callers; out: a[0] the slot,
+   a[1] the size of the storage, a[2] its GPU address. One without an image
+   is no error: the game goes on, and what uses it is not drawn. */
 static uint32_t tex_init(NvnCall *c)
 {
     const NvnTex *t = c->p[0];
     if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
         return k_fail;
     }
-    /* A slot, in a block of the table made here on first need. */
-    uint32_t slot = 0;
-    o2n_spin_lock(&g_nvn.lock);
-    for (uint32_t b = g_tex_low / NVN_TEX_BLOCK; b < NVN_TEX_BLOCKS && !slot; b++) {
-        NvnTexHost *blk = g_nvn.tex[b];
-        if (!blk) {
-            o2n_spin_unlock(&g_nvn.lock);
-            blk = calloc(NVN_TEX_BLOCK, sizeof(NvnTexHost));
-            o2n_spin_lock(&g_nvn.lock);
-            if (!blk) {
-                break;
-            }
-            __atomic_store_n(&g_nvn.tex[b], blk, __ATOMIC_RELEASE);
-        }
-        uint32_t i = b == g_tex_low / NVN_TEX_BLOCK ? g_tex_low % NVN_TEX_BLOCK : 0;
-        for (; i < NVN_TEX_BLOCK; i++) {
-            if (!blk[i].used) {
-                static uint32_t gen; /* under g_nvn.lock */
-                memset(&blk[i], 0, sizeof(blk[i]));
-                blk[i].used = 1;
-                blk[i].gen = ++gen ? gen : ++gen; /* never 0 */
-                slot = b * NVN_TEX_BLOCK + i + 1;
-                g_tex_low = slot;
-                break;
-            }
-        }
-    }
-    o2n_spin_unlock(&g_nvn.lock);
+    const uint32_t slot = tex_slot_take();
     if (!slot) {
         ONCE("NVN: texture table full");
         return k_fail;
     }
     NvnTexHost *h = nvn_tex_host(slot);
-    h->format = t->format;
-    h->buffer = t->target == NVN_TARGET_BUFFER;
-    {
-        const O2nNvnFormat *f = h->buffer ? o2n_nvn_format(t->format) : NULL;
-        uint32_t bw = 1, bh = 1;
-        uint32_t b = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-        h->tbuf_bpp = (uint8_t)(b <= 16 && bw == 1 && bh == 1 ? b : 0);
-    }
-    h->width = (uint32_t)(t->width > 0 ? t->width : 1);
-    h->height = (uint32_t)(t->height > 0 ? t->height : 1);
-    h->full_w = t->full_w;
-    h->full_h = t->full_h;
-    h->pool = t->pool && t->pool->magic == NVN_POOL_MAGIC ? t->pool->slot : 0;
-    h->poff = t->off;
-    memcpy(h->swizzle, t->swizzle, 4);
-    h->has_swizzle = t->has_swizzle;
-    h->dsmode = t->dsmode;
-    h->samples = (uint8_t)(t->samples > 1 ? (t->samples > 16 ? 16 : t->samples) : 1);
-    h->target = (uint8_t)t->target;
-    {
-        uint32_t lv = (uint32_t)(t->levels > 0 ? t->levels : 1);
-        lv = lv > t->cut ? lv - t->cut : 1;
-        h->levels = (uint8_t)(lv < 255 ? lv : 255);
-        bool partial = false;
-        uint32_t d = o2n_nvn_dk_depth(t->target, t->depth, &partial);
-        h->layers = t->target == NVN_TARGET_CUBEMAP         ? 6
-                    : t->target == NVN_TARGET_CUBEMAP_ARRAY ? d * 6
-                    : t->target == NVN_TARGET_1D_ARRAY || t->target == NVN_TARGET_2D_ARRAY ||
-                            t->target == NVN_TARGET_2D_MULTISAMPLE_ARRAY ||
-                            t->target == NVN_TARGET_3D
-                        ? d
-                        : 1;
-    }
+    tex_describe(h, t);
     g_nvn.textures++;
     c->a[0] = slot;
     c->a[1] = 0;
-    DkImageLayout l;
-    if (!o2n_nvn_layout(t, &l)) {
+    DkImageLayout whole, rest;
+    if (!o2n_nvn_layout(t, &whole)) {
         ONCE("NVN: texture format 0x%x (target %u) has no deko3d image; such textures are not "
              "drawn",
              t->format, t->target);
         return 0;
     }
-    c->a[1] = dkImageLayoutGetSize(&l);
+    const uint64_t size = dkImageLayoutGetSize(&whole);
+    c->a[1] = size;
     c->a[2] = 0;
-    /* Levels left out (texture_size): the image is the chain from the cut
-       on, lead bytes into the storage; the game keeps the whole chain's
-       size (c->a[1]). */
-    DkImageLayout lc;
-    const DkImageLayout *il = &l;
-    uint64_t lead = 0, isize = c->a[1];
+    TexNew n = {.t = t, .h = h, .layout = &whole, .size = size, .isize = size, .slot = slot};
     if (t->cut) {
-        if (!o2n_nvn_layout_cut(t, &lc) || dkImageLayoutGetSize(&lc) >= c->a[1]) {
+        /* Without its first levels (texture_size). The game still has the
+           whole size, and the image is the end of that. */
+        if (!o2n_nvn_layout_cut(t, &rest) || dkImageLayoutGetSize(&rest) >= size) {
             ONCE("NVN: a texture with levels left out (texture_size) has no image for them; it "
                  "is not drawn");
             return 0;
         }
-        il = &lc;
-        isize = dkImageLayoutGetSize(&lc);
-        lead = c->a[1] - isize;
+        n.layout = &rest;
+        n.isize = dkImageLayoutGetSize(&rest);
+        n.lead = size - n.isize;
         h->cut = t->cut;
-        h->width = h->width >> t->cut ? h->width >> t->cut : 1;
-        h->height = h->height >> t->cut ? h->height >> t->cut : 1;
+        h->width = level_side(h->width, t->cut);
+        h->height = level_side(h->height, t->cut);
     }
     if (!h->pool) {
         ONCE("NVN: a texture has no memory pool; it is not drawn");
         return 0;
     }
-    NvnPoolHost *ph = &g_nvn.pools[h->pool - 1];
-    {
-        uint32_t tk = top_add(t, c->a[1], h->pool, c->a[3], c->p[1]);
-        h->top_kind = (uint16_t)tk;
-        h->top_gen = tk ? (uint16_t)__atomic_load_n(&g_nvn_top_gen[tk - 1], __ATOMIC_RELAXED) : 0;
-    }
-    {
-        NvnCensus *k = nvn_census(t->pool);
-        uint64_t bytes = c->a[1];
-        uint32_t side = h->width > h->height ? h->width : h->height, cls = 0;
-        while (cls < NVN_CENSUS_SIDES - 1 && side > (256u << cls)) {
-            cls++;
-        }
-        k->tex++;
-        k->tex_bytes += bytes;
-        k->tex_mipped_bytes += t->levels > 1 ? bytes : 0;
-        k->tex_compressible_bytes += (t->flags & NVN_TEX_COMPRESSIBLE) ? bytes : 0;
-        k->side_bytes[cls] += bytes;
-        if (t->off >= 0 && (uint64_t)t->off + bytes > k->tex_high) {
-            k->tex_high = (uint64_t)t->off + bytes;
-        }
-    }
-    if (h->pool == g_discard_pool && !(t->flags & (NVN_TEX_COMPRESSIBLE | NVN_TEX_DISPLAY |
-                                                   NVN_TEX_LINEAR_RENDER_TARGET))) {
-        g_discarded++;
-        g_discarded_bytes += c->a[1];
-        if (g_discarded == 1) {
-            O2N_INFO("NVN: pool %u discards its textures that are not render targets "
-                     "(nvn_discard_pool): the first, %dx%d format 0x%x, is not drawn",
-                     h->pool, t->width, t->height, t->format);
-        }
-        discard_sweep(ph);
+    n.ph = &g_nvn.pools[h->pool - 1];
+    const uint32_t kind = top_add(t, size, h->pool, c->a[3], c->p[1]);
+    h->top_kind = (uint16_t)kind;
+    h->top_gen = kind ? (uint16_t)RLX(g_nvn_top_gen[kind - 1]) : 0;
+    tex_census(&n);
+    if (tex_discard(&n)) {
         return 0;
     }
-    uint32_t align = dkImageLayoutGetAlignment(&l);
-    if (t->off < 0 || (uint64_t)t->off + c->a[1] > ph->size) {
+    if (t->off < 0 || (uint64_t)t->off + size > n.ph->size) {
         ONCE("NVN: texture at pool offset 0x%lx (size 0x%lx) does not fit its pool of 0x%lx "
              "bytes",
-             (unsigned long)t->off, (unsigned long)c->a[1], (unsigned long)ph->size);
+             LU(t->off), LU(size), LU(n.ph->size));
         return 0;
     }
-    /* deko3d wants a texture of a page kind of its own (depth) to start on
-       a 64 KiB page of its block, as it changes the kind of whole pages,
-       and the storage alignment the game is told says so. A Switch 2 title
-       aligns the texture's CPU address to it: on the Switch 2 a pool's GPU
-       address is its CPU address. A pool that starts inside a 64 KiB page
-       then puts such a texture inside one of its block's pages. Image
-       mappings of the runtime's own take it: they give its kind to the
-       whole pages it lies in, in their depth mapping only (nvn_vpool.c),
-       once the boot self-test found such a texture working
-       (g_nvn_ximg_offpage). A depth texture of another kind in the same
-       page lies in that kind's own depth mapping, so the page keeps both
-       kinds. */
-    bool off_page = (t->off & (align - 1)) != 0;
-    uint8_t offpage_ok = __atomic_load_n(&g_nvn_ximg_offpage, __ATOMIC_ACQUIRE);
-    if (off_page && (align != O2N_VMAP_PAGE || (t->off & 0x1FF) ||
-                     (offpage_ok != 1 && offpage_ok != 3) || !o2n_nvn_own_images())) {
-        ONCE("NVN: texture at pool offset 0x%lx (format 0x%x) does not start on a multiple of "
-             "0x%x (%s); it is not drawn",
-             (unsigned long)t->off, t->format, align,
-             align != O2N_VMAP_PAGE || (t->off & 0x1FF) ? "no image can start there"
-             : offpage_ok == 2 ? "the boot self-test found such depth textures not working"
-             : !o2n_nvn_own_images() ? "only image mappings of the runtime's own take such "
-                                       "textures, and they are off"
-                                     : "the boot self-test did not test such depth textures");
+    if (!tex_offset_ok(&n, dkImageLayoutGetAlignment(&whole))) {
         return 0;
     }
-    /* The pool's whole block if it has one, else a block over the windows
-       this texture's storage lies in (from the cut on). */
-    DkMemBlock mb = NULL;
-    uint64_t moff = 0, gpu = 0, ioff = (uint64_t)t->off + lead;
-    if (!t->cut && ph->cut_hi && (uint64_t)t->off < ph->cut_hi &&
-        ph->cut_lo < (uint64_t)t->off + c->a[1]) {
-        if (g_cut_over++ < 4) {
-            O2N_INFO("NVN: a texture in memory pool %u (+ 0x%lx, %ux%u, format 0x%x) lies over "
-                     "levels another texture left out (texture_size): it reads zero there",
-                     h->pool, (unsigned long)t->off, h->width, h->height, h->format);
-        }
+    if (!t->cut && n.ph->cut_hi && (uint64_t)t->off < n.ph->cut_hi &&
+        (uint64_t)t->off + size > n.ph->cut_lo && g_cut_over++ < 4) {
+        O2N_INFO("NVN: a texture in memory pool %u (+ 0x%lx, %ux%u, format 0x%x) lies over "
+                 "levels another texture left out (texture_size): it reads zero there",
+                 h->pool, LU(t->off), h->width, h->height, h->format);
     }
-    if ((ph->flags & NVN_POOL_VIRTUAL) && ph->state == 0) {
-        pool_block(h->pool, false); /* its GPU range */
+    if (!n.ph->state && (n.ph->flags & NVN_POOL_VIRTUAL)) {
+        pool_block(h->pool, false); /* for its address range */
     }
-    if (ph->vp) {
-        if (off_page) {
-            ONCE("NVN: a depth texture at offset 0x%lx of virtual memory pool %u does not start "
-                 "on a 64 KiB page; it is not drawn",
-                 (unsigned long)t->off, h->pool);
-            return 0;
-        }
-        uint32_t err0 = g_dk_errors;
-        h->ok = o2n_nvn_vtex(&h->img, il, h->pool, ioff) && g_dk_errors == err0;
-        if (!h->ok) {
-            ONCE("NVN: a texture in virtual memory pool %u (offset 0x%lx) has no image; it is not "
-                 "drawn",
-                 h->pool, (unsigned long)t->off);
-            return 0;
-        }
-        h->gpu = ph->gpu + ioff;
-        h->bytes = c->a[1];
-        h->ibytes = isize;
-        c->a[2] = h->gpu;
-        return 0;
-    }
-    /* A block without deko3d's image mappings: image mappings of the
-       runtime's own over it (nvn_vpool.c). */
-    struct NvnXImg **xi = NULL;
-    uint8_t *xcpu = NULL;
-    uint64_t xsize = 0, xgpu = 0;
-    if (t->cut) {
-        pool_premap_discard(ph);
+    if (n.ph->vp) {
+        tex_image_virtual(&n, c);
     } else {
-        pool_premap_take(h->pool, ph);
-    }
-    if (ph->state == 1 && ph->mb) {
-        mb = ph->mb;
-        moff = ioff;
-        gpu = ph->gpu + moff;
-        if (ph->noimage) {
-            xi = &ph->ximg;
-            xcpu = ph->cpu;
-            xsize = ph->size;
-            xgpu = ph->gpu;
-        }
-    } else {
-        /* Partial blocks, also in a shader code pool (its whole-pool
-           address only names shaders). */
-        NvnRange *e = range_get(h->pool, ioff, isize);
-        if (e) {
-            mb = e->mb;
-            moff = ioff - e->lo;
-            gpu = e->gpu + moff;
-            if (!e->image) {
-                xi = &e->ximg;
-                xcpu = ph->cpu + e->lo;
-                xsize = e->hi - e->lo;
-                xgpu = e->gpu;
-            }
-        }
-    }
-    if (off_page && mb && !xi) {
-        ONCE("NVN: a depth texture at pool offset 0x%lx does not start on a 64 KiB page, and "
-             "its block has deko3d's image mappings, which cannot take it; it is not drawn",
-             (unsigned long)t->off);
-        return 0;
-    }
-    if (mb && xi) {
-        if (!*xi) {
-            *xi = o2n_nvn_ximg_create(h->pool, mb, xcpu, xsize, ph->flags);
-        }
-        uint32_t err0 = g_dk_errors;
-        h->ok = *xi && o2n_nvn_ximg_tex(&h->img, il, h->pool, *xi, xgpu, moff) &&
-                g_dk_errors == err0;
-        if (!h->ok) {
-            ONCE("NVN: a texture in memory pool %u (offset 0x%lx) has no image; it is not drawn",
-                 h->pool, (unsigned long)t->off);
-            return 0;
-        }
-        h->gpu = gpu; /* the storage's pitch address, as for every texture */
-        h->bytes = c->a[1];
-        h->ibytes = isize;
-        c->a[2] = h->gpu;
-        tex_cut_done(h, ph, (uint64_t)t->off, lead);
-        /* Depth textures: where each one's image went (for a GPU write
-           fault in a depth mapping). */
-        const O2nNvnFormat *df = o2n_nvn_format(t->format);
-        static uint32_t depth_noted;
-        if (df && (df->flags & O2N_FMT_DEPTH) && depth_noted < 1024) {
-            depth_noted++;
-            uint64_t blo = (uint64_t)(xcpu - ph->cpu);
-            O2N_INFO("NVN: depth texture %u (%ux%u format 0x%x) in memory pool %u at +0x%lx: "
-                     "image of 0x%lx bytes at 0x%lx, in the block over 0x%lx..0x%lx%s, submit "
-                     "%lu",
-                     slot, h->width, h->height, h->format, h->pool, (unsigned long)t->off,
-                     (unsigned long)isize, (unsigned long)tex_img_gpu(h), (unsigned long)blo,
-                     (unsigned long)(blo + xsize),
-                     off_page ? " (not on a 64 KiB page of it)" : "",
-                     (unsigned long)submits_all());
-        }
-        return 0;
-    }
-    if (!mb) {
-        ONCE("NVN: a texture's storage has no GPU memory block (pool %u, flags 0x%x, offset "
-             "0x%lx, 0x%lx bytes); the texture is not drawn",
-             h->pool, ph->flags, (unsigned long)t->off, (unsigned long)c->a[1]);
-        return 0;
-    }
-    c->a[2] = gpu;
-    uint32_t err0 = g_dk_errors;
-    dkImageInitialize(&h->img, il, mb, (uint32_t)moff);
-    h->ok = g_dk_errors == err0;
-    h->gpu = gpu;
-    h->bytes = c->a[1];
-    h->ibytes = isize;
-    if (h->ok) {
-        tex_cut_done(h, ph, (uint64_t)t->off, lead);
+        tex_image(&n, c);
     }
     return 0;
 }
 
-/* gpu_max_anisotropy (0: the game's own), and the samplers made so far by
-   the anisotropy the game asked for: 1, 2, 4, 8, 16 or more. */
-static float g_max_aniso;
-static uint32_t g_aniso_n[5], g_samplers_n;
+/* --- samplers ---------------------------------------------------------------------- */
+
+static float g_max_aniso; /* gpu_max_anisotropy; 0: as the game asks */
 
 void o2n_nvn_set_max_anisotropy(uint32_t max)
 {
     g_max_aniso = (float)max;
 }
 
+/* Counts what the game asked for: 1, 2, 4, 8, and 16 or more. */
 static void aniso_note(float a)
 {
-    uint32_t k = a >= 16.0f ? 4 : a >= 8.0f ? 3 : a >= 4.0f ? 2 : a >= 2.0f ? 1 : 0;
-    g_aniso_n[k]++;
-    g_samplers_n++;
-    if (g_aniso_n[k] == 1 || (g_samplers_n & (g_samplers_n - 1)) == 0) {
+    static uint32_t by[5], all;
+    uint32_t k = 0;
+    while (k < 4 && a >= (float)(2u << k)) {
+        k++;
+    }
+    all++;
+    if (++by[k] == 1 || !(all & (all - 1))) {
         O2N_INFO("NVN: %u samplers so far by the anisotropic filtering the game asked for: 1x %u, "
                  "2x %u, 4x %u, 8x %u, 16x %u%s",
-                 g_samplers_n, g_aniso_n[0], g_aniso_n[1], g_aniso_n[2], g_aniso_n[3],
-                 g_aniso_n[4], g_max_aniso > 0.0f ? " (capped by gpu_max_anisotropy)" : "");
+                 all, by[0], by[1], by[2], by[3], by[4],
+                 g_max_aniso > 0.0f ? " (capped by gpu_max_anisotropy)" : "");
     }
 }
 
-static uint32_t float_bits(float f)
-{
-    uint32_t u;
-    memcpy(&u, &f, sizeof(u));
-    return u;
-}
-
-/* Each distinct sampler state once (SAMPLER_LOG at most), for glitches that
-   come from filtering or wrapping. */
+/* Logs each different sampler state, the first SAMPLER_LOG: wrong filtering
+   or wrapping on the screen starts here. */
 #define SAMPLER_LOG 48u
-
 static void sampler_note(const NvnSamplerParams *p)
 {
     static NvnSamplerParams seen[SAMPLER_LOG];
     static uint32_t n;
     for (uint32_t i = 0; i < n; i++) {
-        if (!memcmp(&seen[i], p, sizeof(*p))) {
+        if (memcmp(&seen[i], p, sizeof(*p)) == 0) {
             return;
         }
     }
-    if (n >= SAMPLER_LOG) {
+    if (n == SAMPLER_LOG) {
         return;
     }
     seen[n++] = *p;
+    uint32_t border[4];
+    _Static_assert(sizeof(border) == sizeof(p->border), "words of a border colour");
+    memcpy(border, p->border, sizeof(border));
     O2N_INFO("NVN: sampler state %u: filter min %u mag %u, wrap %u %u %u, compare %u func %u, "
              "lod %d..%d bias %d (x100), anisotropy %d, reduction %u, border %08x %08x %08x %08x",
              n, p->min_filter, p->mag_filter, p->wrap_s, p->wrap_t, p->wrap_r, p->compare_mode,
              p->compare_func, (int)(p->lod_min * 100.0f), (int)(p->lod_max * 100.0f),
-             (int)(p->lod_bias * 100.0f), (int)p->aniso, p->reduction,
-             (unsigned)float_bits(p->border[0]), (unsigned)float_bits(p->border[1]),
-             (unsigned)float_bits(p->border[2]), (unsigned)float_bits(p->border[3]));
+             (int)(p->lod_bias * 100.0f), (int)p->aniso, p->reduction, border[0], border[1],
+             border[2], border[3]);
 }
 
+/* p[0] the game's sampler, out[0] its descriptor. */
 static uint32_t sampler_desc(NvnCall *c)
 {
-    const NvnSamplerParams *p = c->p[0];
-    sampler_note(p);
-    static const uint8_t wrap[8] = {
-        DkWrapMode_Clamp,             /* CLAMP */
-        DkWrapMode_Repeat,            /* REPEAT */
-        DkWrapMode_MirrorClamp,       /* MIRROR_CLAMP */
-        DkWrapMode_MirrorClampToEdge, /* MIRROR_CLAMP_TO_EDGE */
-        DkWrapMode_MirrorClampToBorder, DkWrapMode_ClampToBorder, DkWrapMode_MirroredRepeat,
+    /* By NVN's numbers. */
+    static const uint8_t k_wrap[8] = {
+        DkWrapMode_Clamp,
+        DkWrapMode_Repeat,
+        DkWrapMode_MirrorClamp,
+        DkWrapMode_MirrorClampToEdge,
+        DkWrapMode_MirrorClampToBorder,
+        DkWrapMode_ClampToBorder,
+        DkWrapMode_MirroredRepeat,
         DkWrapMode_ClampToEdge,
     };
+    static const struct {
+        uint8_t min, mip;
+    } k_filter[6] = {
+        {DkFilter_Nearest, DkMipFilter_None},    {DkFilter_Linear, DkMipFilter_None},
+        {DkFilter_Nearest, DkMipFilter_Nearest}, {DkFilter_Linear, DkMipFilter_Nearest},
+        {DkFilter_Nearest, DkMipFilter_Linear},  {DkFilter_Linear, DkMipFilter_Linear},
+    };
+    const NvnSamplerParams *p = c->p[0];
+    sampler_note(p);
+    const uint32_t filter = (uint32_t)p->min_filter < 5 ? (uint32_t)p->min_filter : 5;
+    float aniso = p->aniso < 1.0f ? 1.0f : p->aniso;
+    aniso_note(aniso);
+    if (g_max_aniso > 0.0f && aniso > g_max_aniso) {
+        aniso = g_max_aniso;
+    }
     DkSampler s;
     dkSamplerDefaults(&s);
-    switch (p->min_filter) {
-    case 0: s.minFilter = DkFilter_Nearest; s.mipFilter = DkMipFilter_None; break;
-    case 1: s.minFilter = DkFilter_Linear; s.mipFilter = DkMipFilter_None; break;
-    case 2: s.minFilter = DkFilter_Nearest; s.mipFilter = DkMipFilter_Nearest; break;
-    case 3: s.minFilter = DkFilter_Linear; s.mipFilter = DkMipFilter_Nearest; break;
-    case 4: s.minFilter = DkFilter_Nearest; s.mipFilter = DkMipFilter_Linear; break;
-    default: s.minFilter = DkFilter_Linear; s.mipFilter = DkMipFilter_Linear; break;
-    }
+    s.minFilter = (DkFilter)k_filter[filter].min;
+    s.mipFilter = (DkMipFilter)k_filter[filter].mip;
     s.magFilter = p->mag_filter ? DkFilter_Linear : DkFilter_Nearest;
-    s.wrapMode[0] = (DkWrapMode)wrap[p->wrap_s & 7];
-    s.wrapMode[1] = (DkWrapMode)wrap[p->wrap_t & 7];
-    s.wrapMode[2] = (DkWrapMode)wrap[p->wrap_r & 7];
+    s.wrapMode[0] = (DkWrapMode)k_wrap[p->wrap_s & 7];
+    s.wrapMode[1] = (DkWrapMode)k_wrap[p->wrap_t & 7];
+    s.wrapMode[2] = (DkWrapMode)k_wrap[p->wrap_r & 7];
     s.lodClampMin = p->lod_min;
     s.lodClampMax = p->lod_max;
     s.lodBias = p->lod_bias;
+    s.maxAnisotropy = aniso;
     s.compareEnable = p->compare_mode != 0;
-    s.compareOp = p->compare_func >= 1 && p->compare_func <= 8 ? (DkCompareOp)p->compare_func
-                                                                : DkCompareOp_Less;
-    for (int i = 0; i < 4; i++) {
-        /* Raw words: floats, or integers from the i/ui setters. */
-        memcpy(&s.borderColor[i].value_ui, &p->border[i], 4);
-    }
-    s.maxAnisotropy = p->aniso < 1.0f ? 1.0f : p->aniso;
-    aniso_note(s.maxAnisotropy);
-    if (g_max_aniso > 0.0f && s.maxAnisotropy > g_max_aniso) {
-        s.maxAnisotropy = g_max_aniso;
-    }
-    s.reductionMode = (DkSamplerReduction)(p->reduction <= 2 ? p->reduction : 0);
+    const bool op = p->compare_func >= 1 && p->compare_func <= 8; /* the same numbers */
+    s.compareOp = op ? (DkCompareOp)p->compare_func : DkCompareOp_Less;
+    s.reductionMode = (DkSamplerReduction)(p->reduction > 2 ? 0 : p->reduction);
+    /* The words as they are: floats, or integers from the i and ui setters. */
+    _Static_assert(sizeof(s.borderColor) == sizeof(p->border), "words of a border colour");
+    memcpy(s.borderColor, p->border, sizeof(s.borderColor));
     dkSamplerDescriptorInitialize((DkSamplerDescriptor *)c->out[0], &s);
     return 0;
 }
