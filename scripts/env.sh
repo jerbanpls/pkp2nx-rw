@@ -1,31 +1,27 @@
 #!/usr/bin/env bash
-# Source from the repository root:
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# The shell's settings for building. In the checkout's folder:
 #   source scripts/env.sh
-# Sourced into the caller's shell, so it must not change shell options.
+# It runs in your own shell: it only sets variables, and no shell options.
 
-O2N_ROOT="${O2N_ROOT:-$(pwd)}"
-export O2N_ROOT
-
+export O2N_ROOT="${O2N_ROOT:-$PWD}"
 if [ -f "$O2N_ROOT/.env" ]; then
-    set -a
+    set -a # everything in .env is for the programs we start, too
     # shellcheck disable=SC1091
     . "$O2N_ROOT/.env"
     set +a
 fi
 
-if [ -z "${DEVKITPRO:-}" ]; then
-    for candidate in /opt/devkitpro "$HOME/devkitpro"; do
-        if [ -d "$candidate" ]; then
-            DEVKITPRO="$candidate"
-            break
-        fi
-    done
+# devkitPro: what is set, or else where its installers put it.
+if [ -z "${DEVKITPRO:-}" ] && [ -d /opt/devkitpro ]; then
+    DEVKITPRO=/opt/devkitpro
+elif [ -z "${DEVKITPRO:-}" ] && [ -d "$HOME/devkitpro" ]; then
+    DEVKITPRO=$HOME/devkitpro
 fi
 case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*) DEVKITPRO="$(cygpath -u "${DEVKITPRO:-C:/devkitPro}")" ;;
-    *) DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}" ;;
+    MINGW*|MSYS*|CYGWIN*) DEVKITPRO=$(cygpath -u "${DEVKITPRO:-C:/devkitPro}") ;;
 esac
-export DEVKITPRO
-export DEVKITARM="$DEVKITPRO/devkitARM"
-export DEVKITA64="$DEVKITPRO/devkitA64"
-export PATH="$DEVKITPRO/tools/bin:$DEVKITPRO/devkitA64/bin:$PATH"
+export DEVKITPRO="${DEVKITPRO:-/opt/devkitpro}"
+export DEVKITA64="$DEVKITPRO/devkitA64" DEVKITARM="$DEVKITPRO/devkitARM"
+export PATH="$DEVKITPRO/tools/bin:$DEVKITA64/bin:$PATH"

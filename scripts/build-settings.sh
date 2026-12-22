@@ -1,62 +1,63 @@
 #!/usr/bin/env bash
-# Builds the settings app (src/settings, borealis) with CMake and Ninja.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# Builds the apps of src/settings: for the console (the default; make does it),
 #
-#   scripts/build-settings.sh switch    build/PKP2NX.nro (make runs this)
-#   scripts/build-settings.sh desktop   build/settings-desktop/o2n-settings
-#                                       (PKP2NX.exe on Windows)
+#   scripts/build-settings.sh switch     build/PKP2NX.nro and build/PKP2NX-Rescue.nro
+#
+# or in a window on this computer, to try the settings app without a console:
+#
+#   scripts/build-settings.sh desktop    build/settings-desktop/o2n-settings
+#                                        (on Windows PKP2NX.exe)
+#
+# On Linux and macOS the desktop one has AddressSanitizer in it; ASAN=0 or
+# ASAN=1 decides otherwise.
 set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
-target=${1:-switch}
-if [ ! -f external/borealis/library/CMakeLists.txt ]; then
-    if [ "$target" = desktop ]; then
-        "$ROOT/scripts/fetch-borealis.sh" >/dev/null
-    else
-        echo "build-settings: external/borealis is missing; run ./scripts/bootstrap.sh" >&2
-        exit 1
-    fi
-fi
-for tool in cmake ninja; do
-    command -v "$tool" >/dev/null 2>&1 || { echo "build-settings: missing $tool" >&2; exit 1; }
-done
-case "$target" in
-switch)
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+fail() {
+    echo "build-settings: $2" >&2
+    exit "$1"
+}
+configure() { # <build folder> <cmake options...>
+    cmake -S src/settings -B "$1" -G Ninja "${@:2}" >/dev/null
+}
+
+for_switch() {
+    local out=app/build/settings-ui app
     # shellcheck disable=SC1091
-    source scripts/env.sh
-    out=app/build/settings-ui
-    if [ ! -f "$out/build.ninja" ]; then
-        cmake -S src/settings -B "$out" -G Ninja -DPLATFORM_SWITCH=ON \
-            -DCMAKE_BUILD_TYPE=Release >/dev/null
-    fi
+    . scripts/env.sh
+    [ -f "$out/build.ninja" ] || configure "$out" -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release
     ninja -C "$out" o2n_settings_nro
     mkdir -p build
-    cp "$out/PKP2NX.nro" build/PKP2NX.nro
-    cp "$out/PKP2NX-Rescue.nro" build/PKP2NX-Rescue.nro
-    ;;
-desktop)
-    out=build/settings-desktop
-    exe=o2n-settings
-    asan_default=1
+    for app in PKP2NX.nro PKP2NX-Rescue.nro; do
+        cp "$out/$app" "build/$app"
+    done
+}
+
+for_desktop() {
+    local out=build/settings-desktop name=o2n-settings sanitize=1 compile="" link=""
     case "$(uname -s)" in
-        MINGW*|MSYS*|CYGWIN*)
-            exe=PKP2NX.exe
-            asan_default=0
-            ;;
+        MINGW*|MSYS*|CYGWIN*) name=PKP2NX.exe sanitize=0 ;;
     esac
-    asan=
-    link_flags=
-    if [ "${ASAN:-$asan_default}" = 1 ]; then
-        asan="-fsanitize=address -fno-omit-frame-pointer"
-        link_flags="-fsanitize=address"
+    if [ "${ASAN:-$sanitize}" = 1 ]; then
+        link=-fsanitize=address
+        compile="$link -fno-omit-frame-pointer"
     fi
-    cmake -S src/settings -B "$out" -G Ninja -DPLATFORM_DESKTOP=ON -DPLATFORM_SWITCH=OFF \
-        -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS="$asan" -DCMAKE_CXX_FLAGS="$asan" \
-        -DCMAKE_EXE_LINKER_FLAGS="$link_flags" >/dev/null
+    configure "$out" -DPLATFORM_DESKTOP=ON -DPLATFORM_SWITCH=OFF -DCMAKE_BUILD_TYPE=Debug \
+        -DCMAKE_C_FLAGS="$compile" -DCMAKE_CXX_FLAGS="$compile" -DCMAKE_EXE_LINKER_FLAGS="$link"
     ninja -C "$out" o2n-settings
-    echo "build-settings: $out/$exe"
-    ;;
-*)
-    echo "build-settings: switch or desktop" >&2
-    exit 2
-    ;;
-esac
+    echo "build-settings: $out/$name"
+}
+
+kind=${1:-switch}
+case "$kind" in switch|desktop) ;; *) fail 2 "switch or desktop" ;; esac
+if [ ! -f external/borealis/library/CMakeLists.txt ]; then
+    # The console build is a step of make, which does not download anything.
+    [ "$kind" = desktop ] || fail 1 "external/borealis is missing; run ./scripts/bootstrap.sh"
+    ./scripts/fetch-borealis.sh >/dev/null
+fi
+for program in cmake ninja; do
+    command -v "$program" >/dev/null 2>&1 || fail 1 "missing $program"
+done
+"for_$kind"
