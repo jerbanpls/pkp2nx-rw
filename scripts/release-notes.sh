@@ -12,7 +12,7 @@ version="${version#v}"
 awk -v heading="## $version" '
     /^## / { inside = ($0 == heading && !seen); seen = seen || inside; next }
     !inside { next }
-    /[^[:space:]]/ { printf "%s%s\n", (any ? gap : ""), $0; any = 1; gap = ""; next }
+    /[^ \t\r]/ { printf "%s%s\n", (any ? gap : ""), $0; any = 1; gap = ""; next }
     { gap = gap $0 "\n" }
     END { exit !any }' "$(dirname "$0")/../CHANGELOG.md" || {
     echo "release-notes: CHANGELOG.md has no list for $version" >&2
