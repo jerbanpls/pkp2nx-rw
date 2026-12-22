@@ -1,63 +1,56 @@
-"""Reads game profiles (docs/profile.md) for scripts/pack-game.py and
-scripts/sdftp.py.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Game profiles: finding, reading and checking them (format: docs/profile.md).
 
-A profile is a folder, games/<folder>/ in the repository:
+pack-game.py, sdftp.py, the shader builder and the desktop app all go through
+this module, so they agree on what a profile says. It covers four things:
 
-  profile.ini        the title keys (name, title ID, save sizes) and the
-                     game's own keys (memory, switches)
-  patches/*.ini      more of the game's keys: patches, option sets, sizes;
-                     read in name order, which is the order of the settings
-                     app's rows
-  local.ini          git-ignored: the paths on this machine (the dump's
-                     ExeFS, the icon, the shader and movie packs)
+  reading     which files make up a profile, and their `key = value` lines
+  versions    which update of the game a profile is read for
+  outputs     where titles and shader packs of a game are written
+  dumps       whether a dump is the update a profile was made for
 
-A profile made for several updates of the game keeps what belongs to one
-update in versions/<version>/ (0: the base game): version.ini (its
-module_id lines, and keys of its own), patches/*.ini (a file named like a
-shared one takes its place), asm/ and custom_shaders/. profile.ini then
-names no version: the files are read for the version of the chosen dump
-(chosen_version), as if profile.ini said `version = <version>`.
-
-The files read as one, in that order. One .ini file not named profile.ini
-holding all of it is a profile too.
+A profile is normally a folder of games/. profile.ini describes the title;
+patches/ adds keys file by file, in name order; local.ini (never in git) has
+this computer's paths. If the game has several updates, versions/<number>/
+holds version.ini, patches/, asm/ and custom_shaders/ of each one, and a patch
+file there wins over the shared one of the same name. A lone .ini file with
+everything in it also works.
 """
 import os
 import re
 import struct
 
-PROFILE_NAME = "profile.ini"
-LOCAL_NAME = "local.ini"
-PATCH_DIR = "patches"
-VERSIONS_DIR = "versions"  # versions/<version>/ of a profile of several updates
-VERSION_NAME = "version.ini"
-# The title keys a version's version.ini may hold (the others are shared).
+PROFILE_NAME, LOCAL_NAME, VERSION_NAME = "profile.ini", "local.ini", "version.ini"
+PATCH_DIR, VERSIONS_DIR = "patches", "versions"
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# The commented local.ini a new profile starts from.
+TEMPLATE = os.path.join(_REPO, "games", "local.ini.template")
+
+# --- which key belongs in which file ---
+
+# Keys that differ from one update to the next: a version's version.ini.
 VERSION_TITLE_KEYS = ("module_id", "game_version", "earlier_version", "romfs_files", "romfs_bytes")
-# games/local.ini.template: what local.ini holds, with comments; copied by
-# hand for a game already in games/, filled in by pack-game.py new.
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "games", LOCAL_NAME + ".template")
-# Only in profile.ini of a profile folder: make game reads them.
-TITLE_KEYS = ("name", "folder", "title_id", "version", "author", "display_version",
-              "save_size", "save_journal_size", "save_size_max", "save_journal_size_max",
-              "module_id", "game_version", "experimental", "overclocking", "local_comm_id",
-              "earlier_version", "romfs_files", "romfs_bytes")
-# overclocking = required: the game needs the console overclocked to play
-# well (the desktop app lists such games apart); the default not_required.
-OVERCLOCKING = ("not_required", "required")
-# Only in local.ini of a profile folder: paths on this machine, the
-# handheld clocks asked for on this console (game.ini's handheld_clocks) and
-# how the movies are re-encoded (the desktop app's Movies row).
+# Keys for building the title, never sent to the console: profile.ini.
+TITLE_KEYS = (
+    "name", "author", "folder", "title_id", "local_comm_id",
+    "version", "display_version", "experimental", "overclocking",
+    "save_size", "save_size_max", "save_journal_size", "save_journal_size_max",
+) + VERSION_TITLE_KEYS
+# Keys about this computer or this console: local.ini.
 PATH_KEYS = ("exefs", "icon", "shader_pack", "movie_pack")
-CLOCKS = ("retail", "memory_1600", "system")  # the first is the default
-MOVIE_DEFAULTS = {"movie_size": "1280x720", "movie_fps": "30"}
-MOVIE_MAX = (1280, 720)  # the largest movie_size (o2n_movies.py --max)
-LOCAL_KEYS = PATH_KEYS + ("handheld_clocks", "movie_size", "movie_fps")
-# Local keys older desktop apps wrote: still taken, no longer read (the app
-# always re-encodes to MOVIE_DEFAULTS).
+# Written by older desktop apps. Accepted so their files still load; the app
+# itself always re-encodes with MOVIE_DEFAULTS.
 UNUSED_LOCAL_KEYS = ("movie_size", "movie_fps")
-# Profile keys that are gone, and what replaced them; a line with one is
-# refused. The runtime refuses those a game.ini could carry too (k_gone in
-# src/common/config.c).
+LOCAL_KEYS = PATH_KEYS + ("handheld_clocks",) + UNUSED_LOCAL_KEYS
+
+CLOCKS = ("retail", "memory_1600", "system")  # handheld_clocks; [0] unless said otherwise
+OVERCLOCKING = ("not_required", "required")   # "required": listed apart in the desktop app
+MOVIE_DEFAULTS = dict(movie_size="1280x720", movie_fps="30")
+MOVIE_MAX = (1280, 720)
+
+# Keys that no longer exist, each with the reason shown to whoever still has
+# one. src/common/config.c (k_gone) does the same for game.ini.
 GONE_KEYS = {
     "reclaim_own": "the runtime gives back what the game maps itself on its own now",
     "gpu_compute_order": "the runtime no longer adds those barriers",
@@ -65,526 +58,559 @@ GONE_KEYS = {
 }
 
 
+class ProfileError(Exception):
+    """A profile that cannot be used; the text is for the person who wrote it."""
+
+
+def _split(line):
+    """`key = value  # note` as (key, value)."""
+    key, _, rest = line.partition("=")
+    return key.strip(), rest.split(" #", 1)[0].strip()
+
+
 def movie_problem(k, v):
-    """Why v is not a value of movie_size or movie_fps, or None."""
+    """What is wrong with the value v of movie_size or movie_fps; None if nothing."""
+    if k == "movie_fps":
+        good = v == "original" or v.isdigit() and 0 < int(v) <= 240
+        return None if good else "movie_fps must be a frame rate (such as 30) or original"
     if k == "movie_size":
-        m = re.fullmatch(r"(\d+)x(\d+)", v)
-        if not m or not all(16 <= int(x) <= mx for x, mx in zip(m.groups(), MOVIE_MAX)):
+        size = re.fullmatch(r"(\d+)x(\d+)", v)
+        w, h = map(int, size.groups()) if size else (0, 0)
+        if not (16 <= w <= MOVIE_MAX[0] and 16 <= h <= MOVIE_MAX[1]):
             return "movie_size must be WIDTHxHEIGHT, at most %dx%d, such as 960x540" % MOVIE_MAX
-    elif k == "movie_fps":
-        if v != "original" and not (v.isdigit() and 1 <= int(v) <= 240):
-            return "movie_fps must be a frame rate (such as 30) or original"
     return None
 
 
-class ProfileError(Exception):
-    pass
+def _bad_value(key, value):
+    """The complaint about a value from a fixed set, or None."""
+    if key == "experimental":
+        switch = ("0", "1", "yes", "no", "true", "false", "on", "off")
+        return None if value.lower() in switch else "experimental must be 1 or 0"
+    for name, allowed in (("overclocking", OVERCLOCKING), ("handheld_clocks", CLOCKS)):
+        if key == name and value not in allowed:
+            return "%s must be %s or %s" % (name, ", ".join(allowed[:-1]), allowed[-1])
+    return movie_problem(key, value)
 
+
+def _misplaced(key, kind, several):
+    """The complaint about a key that stands in the wrong kind of file, or None."""
+    if kind == "title" and several and (key == "version" or key in VERSION_TITLE_KEYS):
+        return ("%s goes in %s/<version>/%s of a profile with %s/ (the version is the folder's name)"
+                % (key, VERSIONS_DIR, VERSION_NAME, VERSIONS_DIR))
+    if key in TITLE_KEYS:
+        if kind == "patches":
+            return "%s goes in %s" % (key, PROFILE_NAME)
+        if kind == "version" and key not in VERSION_TITLE_KEYS:
+            return "%s goes in %s (shared by the versions)" % (key, PROFILE_NAME)
+    return None
+
+
+def _complaint(key, value, kind, several):
+    """Why this line may not stand in a file of this kind, or None."""
+    if key in GONE_KEYS:
+        return "%s is gone: %s. Delete the line (docs/profile.md)" % (key, GONE_KEYS[key])
+    is_local = key in LOCAL_KEYS
+    if kind == "local" and not is_local:
+        return ("%s does not go in %s, which holds only this machine's paths and choices (%s)"
+                % (key, LOCAL_NAME, ", ".join(LOCAL_KEYS)))
+    if is_local and kind in ("title", "patches"):
+        what = "a path on this machine" if key in PATH_KEYS else "a choice for this console"
+        return "%s is %s: put it in %s next to %s (git-ignored)" % (key, what, LOCAL_NAME, PROFILE_NAME)
+    return _bad_value(key, value) or _misplaced(key, kind, several)
+
+
+# --- reading ---
 
 def profile_folder(path):
-    """The profile folder of `path` (a folder or its profile.ini), or None
-    for a profile of one file."""
+    """The folder of a profile given by its folder or its profile.ini; None
+    for a profile that is a single file."""
     if os.path.isdir(path):
         return path
-    return os.path.dirname(path) if os.path.basename(path) == PROFILE_NAME else None
+    folder, name = os.path.split(path)
+    return folder if name == PROFILE_NAME else None
 
 
-def versions(path):
-    """The versions a profile folder holds in versions/<version>/, in order;
-    [] for a profile made for one version (profile.ini's version)."""
+def _patch_files(folders):
+    """{name: path} of the .ini files in these folders, later folders winning."""
+    found = {}
+    for folder in filter(os.path.isdir, folders):
+        for name in os.listdir(folder):
+            if name.endswith(".ini") and name[0] != ".":
+                found[name] = os.path.join(folder, name)
+    return found
+
+
+def files(path, version=None):
+    """[(file, kind)] of a profile in the order they are read. kind is
+    "title", "version", "patches", "local", or "single" for a lone file.
+    `version` picks the update; left out, it is chosen_version(path)."""
     folder = profile_folder(path)
-    vdir = os.path.join(folder, VERSIONS_DIR) if folder else None
+    if folder is None:
+        return [(path, "single")]
+    order = [(os.path.join(folder, PROFILE_NAME), "title")]
+    patch_dirs = [os.path.join(folder, PATCH_DIR)]
+    if versions(path):
+        own = version_dir(path, version)
+        order.append((os.path.join(own, VERSION_NAME), "version"))
+        patch_dirs.append(os.path.join(own, PATCH_DIR))
+    # By name: the settings app shows its rows in the order of these files.
+    order.extend((file, "patches") for _name, file in sorted(_patch_files(patch_dirs).items()))
+    local = os.path.join(folder, LOCAL_NAME)
+    return order + ([(local, "local")] if os.path.exists(local) else [])
+
+
+def _key_lines(file):
+    """(line number, text) of the lines of a file that set a key."""
     try:
-        names = os.listdir(vdir) if vdir else []
-    except OSError:
-        return []
-    return sorted(int(n) for n in names
-                  if n.isdigit() and os.path.isdir(os.path.join(vdir, n)))
+        with open(file) as f:
+            content = f.read()
+    except OSError as e:
+        raise ProfileError("cannot read profile %s (%s)" % (file, e))
+    for number, raw in enumerate(content.splitlines(), 1):
+        text = raw.strip()
+        if "=" in text and text[0] not in "#;":
+            yield number, text
 
 
-def version_dir(path, version=None):
-    """versions/<version>/ of the version the profile is read for, or None
-    for a profile of one version."""
-    v = chosen_version(path) if version is None else version
+def lines(path, version=None):
+    """[(where, "key = value")] of the whole profile, where being
+    "<file> line <n>". Raises ProfileError for a file that cannot be read, a
+    key that stands in the wrong file or is gone, and a value that is none of
+    the allowed ones. A version's folder counts as a line `version = <its name>`."""
+    several = bool(versions(path))
+    found = []
+    for file, kind in files(path, version):
+        if kind == "version":
+            folder = os.path.dirname(file)
+            found.append((folder + " (the folder's name)", "version = " + os.path.basename(folder)))
+            if not os.path.exists(file):  # nothing to say beyond its number
+                continue
+        for number, text in _key_lines(file):
+            where = "%s line %d" % (file, number)
+            why = _complaint(*_split(text), kind, several)
+            if why:
+                raise ProfileError("%s: %s" % (where, why))
+            found.append((where, text))
+    return found
+
+
+def local_from_template(exefs):
+    """The text of a new local.ini for the dump at `exefs`."""
+    with open(TEMPLATE) as f:
+        text = f.read()
+    filled, hits = re.subn(r"(?m)^# exefs = .*$", lambda _m: "exefs = " + exefs, text)
+    if hits != 1:
+        raise ProfileError("%s has no single '# exefs = ' line" % TEMPLATE)
+    return filled
+
+
+def where_local(path):
+    """The file a message should name for this machine's paths."""
     folder = profile_folder(path)
-    return None if v is None or not folder else os.path.join(folder, VERSIONS_DIR, str(v))
-
-
-def game_versions(path):
-    """The game's own name of each version the profile is made for
-    (game_version, such as 1.1.1), {version: name}; a version without one is
-    left out."""
-    out = {}
-    for v in versions(path) or [None]:
-        keys = {}
-        for _at, line in lines(path, v):
-            k, val = [x.strip() for x in line.split("=", 1)]
-            keys[k] = val.split(" #", 1)[0].strip()
-        try:
-            ver = int(keys.get("version", ""), 0)
-        except ValueError:
-            continue
-        if keys.get("game_version"):
-            out[ver] = keys["game_version"]
-    return out
-
-
-def version_keys(path, version):
-    """The keys of a version's version.ini, {key: value}; {} without one."""
-    vdir = version_dir(path, version)
-    out = {}
-    try:
-        with open(os.path.join(vdir, VERSION_NAME), encoding="utf-8") as f:
-            for line in f:
-                k, eq, v = line.split("#", 1)[0].partition("=")
-                if eq:
-                    out[k.strip()] = v.strip()
-    except (OSError, TypeError):
-        pass
-    return out
-
-
-def earlier_version(path, version):
-    """The number an older release called this version by (earlier_version in
-    its version.ini), or None. Folders named by it stay in use."""
-    v = version_keys(path, version).get("earlier_version", "")
-    return int(v) if v.isdigit() else None
-
-
-def version_folder(parent, path, version):
-    """<parent>/<version>, a folder the tools keep for one version; the one an
-    older release made under the version's earlier number while only that
-    one is there, so nothing in it is built again."""
-    new = os.path.join(parent, str(version))
-    was = earlier_version(path, version)
-    old = os.path.join(parent, str(was))
-    return old if was is not None and not os.path.isdir(new) and os.path.isdir(old) else new
+    return path if folder is None else os.path.join(folder, LOCAL_NAME)
 
 
 def local_exefs(path):
-    """The exefs path local.ini names, or ""."""
-    folder = profile_folder(path)
+    """The dump's exefs folder as local.ini has it, or ""."""
     try:
-        with open(os.path.join(folder, LOCAL_NAME)) as f:
-            for line in f:
-                k, _, v = line.partition("=")
-                if k.strip() == "exefs":
-                    return v.split(" #", 1)[0].strip()
-    except (OSError, TypeError):
-        pass
-    return ""
+        with open(os.path.join(profile_folder(path) or "", LOCAL_NAME)) as f:
+            return next((v for k, v in map(_split, f) if k == "exefs"), "")
+    except OSError:
+        return ""
 
 
-def dump_version(exefs):
-    """The version an exefs path names (<root>/base/exefs: 0,
-    <root>/updates/<n>/exefs: n), or None."""
-    e = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
-    up = os.path.dirname(e)
-    if os.path.basename(e) != "exefs":
-        return None
-    if os.path.basename(up) == "base":
-        return 0
-    if os.path.basename(up).isdigit() and os.path.basename(os.path.dirname(up)) == "updates":
-        return int(os.path.basename(up))
-    return None
+# --- versions ---
 
-
-# A build keeps the version it started with while the choice changes
-# (O2N_PROFILE_VERSION=<folder>:<version>, set by the desktop app's engine
-# for itself and the tools it starts).
+# "<folder>:<version>": reads that profile for that version whatever local.ini
+# says. The desktop app sets it, so that a build under way does not change
+# course when another dump is chosen.
 PIN_ENV = "O2N_PROFILE_VERSION"
 
 
-def chosen_version(path):
-    """The version a profile of several versions is read for: the pinned
-    one (PIN_ENV), else the chosen dump's (local_version). None for a
-    profile of one version."""
-    vs = versions(path)
-    if not vs:
+def versions(path):
+    """The numbers of the updates a profile covers, lowest first; [] if it
+    has no versions/ folder."""
+    folder = profile_folder(path)
+    if not folder:
+        return []
+    try:
+        with os.scandir(os.path.join(folder, VERSIONS_DIR)) as entries:
+            return sorted(int(e.name) for e in entries if e.name.isdigit() and e.is_dir())
+    except OSError:
+        return []
+
+
+def version_dir(path, version=None):
+    """The folder of one version (left out: the chosen one), or None for a
+    profile without versions."""
+    folder = profile_folder(path)
+    if version is None:
+        version = chosen_version(path)
+    if version is None or not folder:
         return None
-    folder, _, v = os.environ.get(PIN_ENV, "").rpartition(":")
-    if folder and folder == os.path.basename(os.path.normpath(profile_folder(path))) and \
-            v.isdigit() and int(v) in vs:
-        return int(v)
-    return local_version(path)
+    return os.path.join(folder, VERSIONS_DIR, str(version))
 
 
-def local_version(path):
-    """The version of the dump local.ini chooses, for a profile of several
-    versions (version_for), else None."""
-    return version_for(path, local_exefs(path)) if versions(path) else None
+def version_keys(path, version):
+    """{key: value} of one version's version.ini ({} without the file)."""
+    folder = version_dir(path, version)
+    try:
+        with open(os.path.join(folder or "", VERSION_NAME), encoding="utf-8") as f:
+            pairs = [line.split("#", 1)[0].split("=", 1) for line in f]
+    except OSError:
+        return {}
+    return {p[0].strip(): p[1].strip() for p in pairs if len(p) == 2}
 
 
-def version_for(path, exefs):
-    """The version a profile of several versions is read for with the dump
-    at `exefs` (matching_version), else the newest."""
-    vs = versions(path)
-    v = matching_version(path, os.path.expanduser(exefs)) if exefs else None
-    return vs[-1] if v is None else v
+def game_versions(path):
+    """{version: the name players know it by, such as 1.1.1}, for the
+    versions that give one (game_version)."""
+    names = {}
+    for asked in versions(path) or [None]:
+        keys = dict(_split(line) for _where, line in lines(path, asked))
+        try:
+            number = int(keys.get("version", ""), 0)
+        except ValueError:
+            continue
+        if keys.get("game_version"):
+            names[number] = keys["game_version"]
+    return names
+
+
+def earlier_version(path, version):
+    """The number this version had in an older release (its earlier_version),
+    or None. Folders made then carry it."""
+    was = version_keys(path, version).get("earlier_version", "")
+    return int(was) if was.isdigit() else None
+
+
+def version_folder(parent, path, version):
+    """The folder in `parent` for things of one version. An older release's
+    folder is used on as long as no new one exists, so nothing is made twice."""
+    folder = os.path.join(parent, str(version))
+    if not os.path.isdir(folder):
+        before = earlier_version(path, version)
+        if before is not None and os.path.isdir(os.path.join(parent, str(before))):
+            return os.path.join(parent, str(before))
+    return folder
+
+
+def dump_version(exefs):
+    """The version a dump's path tells: base/exefs is 0, updates/<n>/exefs
+    is n, anything else None."""
+    path = os.path.abspath(os.path.expanduser(exefs)).rstrip("/\\")
+    above, name = os.path.split(path)
+    above, number = os.path.split(above)
+    if name == "exefs":
+        if number == "base":
+            return 0
+        if number.isdigit() and os.path.basename(above) == "updates":
+            return int(number)
+    return None
+
+
+def known_version(path, number):
+    """The profile's version that goes, or went, by this number; else None."""
+    if number is not None:
+        for v in versions(path):
+            if number in (v, earlier_version(path, v)):
+                return v
+    return None
+
+
+def _is_build(path, exefs, version):
+    """Whether the dump's code is this version's, by a module ID that was read."""
+    boot = [name for name, _id in module_ids(path, version) if not name.startswith("nro")]
+    if not boot or dump_mismatch(path, exefs, version) is not None:
+        return False
+    return any(nso_module_id(os.path.join(exefs, name)) for name in boot)
 
 
 def matching_version(path, exefs):
-    """The version of a profile of several versions that the dump at `exefs`
-    is: the one whose module_id lines its code matches (a code it can read),
-    whatever number the dump carries; else its updates/<n> or base folder's;
-    else None."""
-    vs = versions(path)
-    for v in reversed(vs):
-        ids = [m for m, _ in module_ids(path, v) if not m.startswith("nro")]
-        if ids and dump_mismatch(path, exefs, v) is None and \
-                any(nso_module_id(os.path.join(exefs, m)) is not None for m in ids):
+    """Which of the profile's versions a dump is. Its code decides; the number
+    in its path counts only when no version's code fits. None if neither does."""
+    for v in reversed(versions(path)):
+        if _is_build(path, exefs, v):
             return v
     return known_version(path, dump_version(exefs))
 
 
-def known_version(path, number):
-    """The profile's version that a number names, its own or its earlier one;
-    None for a number of none of them."""
-    return next((v for v in versions(path)
-                 if number is not None and number in (v, earlier_version(path, v))), None)
+def version_for(path, exefs):
+    """matching_version for a dump, or the newest version if there is no dump
+    or it fits none."""
+    found = matching_version(path, os.path.expanduser(exefs)) if exefs else None
+    return versions(path)[-1] if found is None else found
 
 
-def files(path, version=None):
-    """The profile's files in reading order: [(file, kind)], kind 'single',
-    'title', 'version', 'patches' or 'local'. A profile of several versions
-    is read for `version`, else the chosen one (chosen_version)."""
-    if os.path.isdir(path):
-        path = os.path.join(path, PROFILE_NAME)
-    if os.path.basename(path) != PROFILE_NAME:
-        return [(path, "single")]
-    folder = os.path.dirname(path)
-    out = [(path, "title")]
-    vdir = version_dir(path, version) if versions(path) else None
-    if vdir:
-        out.append((os.path.join(vdir, VERSION_NAME), "version"))
-    # Shared patches, and the version's (a file of the same name replaces
-    # the shared one), in name order: the order of the settings app's rows.
-    patch = {}
-    for d in [os.path.join(folder, PATCH_DIR)] + ([os.path.join(vdir, PATCH_DIR)] if vdir else []):
-        if os.path.isdir(d):
-            patch.update((n, os.path.join(d, n)) for n in os.listdir(d)
-                         if n.endswith(".ini") and not n.startswith("."))
-    out += [(patch[n], "patches") for n in sorted(patch)]
-    local = os.path.join(folder, LOCAL_NAME)
-    if os.path.exists(local):
-        out.append((local, "local"))
-    return out
+def local_version(path):
+    """The version of the dump named in local.ini (None without versions/)."""
+    if not versions(path):
+        return None
+    return version_for(path, local_exefs(path))
 
 
-def lines(path, version=None):
-    """The profile's key lines in reading order: [(at, line)], line stripped,
-    at '<file> line <n>' for messages. A key in the wrong file of a profile
-    folder raises ProfileError. A profile of several versions gets a line
-    `version = <version>` for the version it is read for."""
-    out = []
-    several = bool(versions(path)) and profile_folder(path) is not None
-    for fpath, kind in files(path, version):
-        if kind == "version":
-            v = os.path.basename(os.path.dirname(fpath))
-            out.append(("%s (the folder's name)" % os.path.dirname(fpath), "version = %s" % v))
-            if not os.path.exists(fpath):
-                continue  # a version may have no keys of its own
-        try:
-            with open(fpath) as f:
-                text = f.read().splitlines()
-        except OSError as e:
-            raise ProfileError("cannot read profile %s (%s)" % (fpath, e))
-        for n, line in enumerate(text, 1):
-            line = line.strip()
-            if not line or line[0] in "#;" or "=" not in line:
-                continue
-            at = "%s line %d" % (fpath, n)
-            k = line.split("=", 1)[0].strip()
-            if k in GONE_KEYS:
-                raise ProfileError("%s: %s is gone: %s. Delete the line (docs/profile.md)" %
-                                   (at, k, GONE_KEYS[k]))
-            if kind == "local" and k not in LOCAL_KEYS:
-                raise ProfileError("%s: %s does not go in %s, which holds only this machine's "
-                                   "paths and choices (%s)" % (at, k, LOCAL_NAME,
-                                                               ", ".join(LOCAL_KEYS)))
-            if kind in ("title", "patches") and k in LOCAL_KEYS:
-                raise ProfileError("%s: %s is %s: put it in %s next to %s (git-ignored)" %
-                                   (at, k, "a path on this machine" if k in PATH_KEYS
-                                    else "a choice for this console", LOCAL_NAME, PROFILE_NAME))
-            if k == "experimental":
-                v = line.split("=", 1)[1].split(" #", 1)[0].strip().lower()
-                if v not in ("0", "1", "yes", "no", "true", "false", "on", "off"):
-                    raise ProfileError("%s: experimental must be 1 or 0" % at)
-            if k == "overclocking":
-                v = line.split("=", 1)[1].split(" #", 1)[0].strip()
-                if v not in OVERCLOCKING:
-                    raise ProfileError("%s: overclocking must be %s or %s" %
-                                       (at, OVERCLOCKING[0], OVERCLOCKING[1]))
-            if k == "handheld_clocks":
-                v = line.split("=", 1)[1].split(" #", 1)[0].strip()
-                if v not in CLOCKS:
-                    raise ProfileError("%s: handheld_clocks must be %s or %s" %
-                                       (at, ", ".join(CLOCKS[:-1]), CLOCKS[-1]))
-            if k in MOVIE_DEFAULTS:
-                problem = movie_problem(k, line.split("=", 1)[1].split(" #", 1)[0].strip())
-                if problem:
-                    raise ProfileError("%s: %s" % (at, problem))
-            if kind == "patches" and k in TITLE_KEYS:
-                raise ProfileError("%s: %s goes in %s" % (at, k, PROFILE_NAME))
-            if kind == "title" and several and k in ("version",) + VERSION_TITLE_KEYS:
-                raise ProfileError("%s: %s goes in %s/<version>/%s of a profile with %s/ "
-                                   "(the version is the folder's name)" % (
-                                       at, k, VERSIONS_DIR, VERSION_NAME, VERSIONS_DIR))
-            if kind == "version" and k in TITLE_KEYS and k not in VERSION_TITLE_KEYS:
-                raise ProfileError("%s: %s goes in %s (shared by the versions)" % (
-                    at, k, PROFILE_NAME))
-            out.append((at, line))
-    return out
+def chosen_version(path):
+    """The version a profile is read for: PIN_ENV's when it names this profile,
+    else local_version. None without versions/."""
+    known = versions(path)
+    if not known:
+        return None
+    pinned, _, number = os.environ.get(PIN_ENV, "").rpartition(":")
+    this = os.path.basename(os.path.normpath(profile_folder(path)))
+    if pinned and pinned == this and number.isdigit() and int(number) in known:
+        return int(number)
+    return local_version(path)
 
 
-def local_from_template(exefs):
-    """local.ini's text: the template with its exefs line filled in."""
-    with open(TEMPLATE) as f:
-        lines = f.read().splitlines(keepends=True)
-    hits = [i for i, l in enumerate(lines) if l.startswith("# exefs = ")]
-    if len(hits) != 1:
-        raise ProfileError("%s has no single '# exefs = ' line" % TEMPLATE)
-    lines[hits[0]] = "exefs = %s\n" % exefs
-    return "".join(lines)
+# --- outputs ---
 
-
-def where_local(path):
-    """Where a profile's paths go, for messages."""
-    fs = files(path)
-    if fs[0][1] == "single":
-        return fs[0][0]
-    return os.path.join(os.path.dirname(fs[0][0]), LOCAL_NAME)
-
-
-# --- where the outputs go ---------------------------------------------------
-# O2N_OUTPUT, when set, is one folder for what is made per game: titles in
-# titles/<name>.nsp and the shader packs the desktop app builds in
-# packs/<folder>/shaders.pack (a folder each: the fix pack and the storage
-# table sit beside a pack under fixed names). Unset, titles go to
-# <repo>/build/games and packs stay where they are built. The runtime and
-# the settings app are Ounce2NX's own and stay in <repo>/build.
+# A folder for everything made per game. Without it titles are written to
+# build/games in the repository and packs stay where they were built. The
+# runtime and the settings app never go there: they are the same for each game.
 OUTPUT_ENV = "O2N_OUTPUT"
+
+_WIN_PATH = re.compile(r"([A-Za-z]):(?:[\\/](.*))?", re.S)
+_WSL_PATH = re.compile(r"[\\/]{2}wsl(?:\$|\.localhost)[\\/][^\\/]+(?:[\\/](.*))?", re.I | re.S)
 
 
 def in_wsl():
-    """Whether this runs in WSL (Linux on Windows)."""
+    """True on Linux inside Windows (WSL)."""
     if os.environ.get("WSL_DISTRO_NAME"):
         return True
     try:
         with open("/proc/sys/kernel/osrelease") as f:
-            return "microsoft" in f.read().lower()
+            release = f.read()
     except OSError:
         return False
+    return "microsoft" in release.lower()
 
 
-WIN_DRIVE_RE = re.compile(r"^([A-Za-z]):(?:[\\/](.*))?$")
-WSL_SHARE_RE = re.compile(r"^[\\/]{2}wsl(?:\$|\.localhost)[\\/][^\\/]+(?:[\\/](.*))?$", re.I)
+def _from_windows(path):
+    """The Linux name, inside WSL, of a Windows path; None for other paths."""
+    drive, share = _WIN_PATH.fullmatch(path), _WSL_PATH.fullmatch(path)
+    if drive:
+        root, inside = "/mnt/" + drive.group(1).lower(), drive.group(2)
+    elif share:
+        root, inside = "", share.group(1)
+    else:
+        return None
+    inside = (inside or "").replace("\\", "/").strip("/")
+    return root + "/" + inside if inside or not root else root
 
 
 def user_path(text, wsl=None):
-    """A path as a person typed or pasted it, made usable: spaces and one
-    pair of quotes around it dropped (Windows' "Copy as path" adds them), ~
-    expanded, and in WSL a Windows path turned into its Linux one
-    (C:\\Games\\prod.keys -> /mnt/c/Games/prod.keys,
-    \\\\wsl.localhost\\Ubuntu\\srv\\dumps -> /srv/dumps). "" stays "". wsl: None
-    to look (in_wsl)."""
-    p = (text or "").strip()
-    if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'":
-        p = p[1:-1].strip()
-    if not p:
+    """A path someone typed or pasted, ready to open: without the spaces and
+    the one pair of quotes around it, with ~ filled in, and in WSL with
+    D:\\Dumps as /mnt/d/Dumps and \\\\wsl$\\Name\\srv as /srv. Nothing typed gives
+    "". `wsl` says whether this is WSL; None finds out."""
+    path = (text or "").strip()
+    if len(path) > 1 and path[0] in "'\"" and path[-1] == path[0]:
+        path = path[1:-1].strip()
+    if not path:
         return ""
     if wsl is None:
         wsl = os.name != "nt" and in_wsl()
-    if wsl:
-        m = WIN_DRIVE_RE.match(p)
-        if m:
-            rest = (m.group(2) or "").replace("\\", "/").strip("/")
-            return "/mnt/%s/%s" % (m.group(1).lower(), rest) if rest else \
-                "/mnt/%s" % m.group(1).lower()
-        m = WSL_SHARE_RE.match(p)
-        if m:
-            return "/" + (m.group(1) or "").replace("\\", "/").strip("/")
-    return os.path.expanduser(p)
+    return (_from_windows(path) if wsl else None) or os.path.expanduser(path)
 
 
 def output_root():
-    """The chosen output folder, or None."""
-    o = user_path(os.environ.get(OUTPUT_ENV, ""))
-    return os.path.abspath(o) if o else None
+    """The folder OUTPUT_ENV names, or None."""
+    chosen = user_path(os.environ.get(OUTPUT_ENV))
+    return os.path.abspath(chosen) if chosen else None
 
 
 def title_name(name, folder):
-    """The title's file name (without .nsp) from the profile's name."""
-    return re.sub(r"[^A-Za-z0-9 ._()\-]", "", name).strip() or folder
+    """A title's name as a file name, without what file systems and the
+    console's loaders dislike; `folder` if that leaves nothing."""
+    return "".join(re.findall(r"[A-Za-z0-9 ._()\-]", name)).strip() or folder
 
 
 def nsp_path(repo, name, folder):
+    """The file a game's title is written to."""
     root = output_root()
-    d = os.path.join(root, "titles") if root else os.path.join(repo, "build", "games")
-    return os.path.join(d, title_name(name, folder) + ".nsp")
+    parts = (root, "titles") if root else (repo, "build", "games")
+    return os.path.join(*parts, title_name(name, folder) + ".nsp")
 
 
 def pack_path(folder, version=None, profile=None):
-    """Where a game's shader pack is built into the output folder, or None
-    (packs/<folder>/<version>/ for one version of a profile of several, the
-    one at `profile`)."""
+    """The shader pack's place in the output folder, or None without one:
+    each game has its own folder there, and in it each version of `profile`,
+    because files that belong to a pack lie beside it under fixed names."""
     root = output_root()
     if not root:
         return None
-    d = os.path.join(root, "packs", folder)
-    return os.path.join(d if version is None else version_folder(d, profile, version), "shaders.pack")
+    place = os.path.join(root, "packs", folder)
+    if version is not None:
+        place = version_folder(place, profile, version)
+    return os.path.join(place, "shaders.pack")
 
 
-# --- the dump's update --------------------------------------------------------
-# module_id = <module> <hex> in profile.ini names a module the profile's words
-# are made for: a boot module (rtld, main, sdk, subsdk0..9) by its build ID
-# (the start of the NSO header's module ID; the runtime logs 16 bytes), a
-# module the game loads at run time (nro<n>) by its SHA-256, which the game's
-# NRR in the romfs lists. Another update has other builds, so its dump is
-# refused before anything goes to the console (whose boot would refuse the
-# words). What cannot be read (no such file, no NSO, no NRR) does not count.
-MODULE_ID_RE = re.compile(r"(rtld|main|sdk|subsdk[0-9]|nro[0-9]{1,2})\s+([0-9a-fA-F]+)")
-NRR_MAX = 16 << 20
+# --- dumps ---
+#
+# Patches fit one build of the game only. module_id lines name the builds: a
+# module loaded at boot by the build ID in its NSO header, one loaded later
+# (nro<n>) by its SHA-256, which the game's registration files (NRR) list.
+# Tools compare before they copy or build anything, because the console would
+# refuse at start. A file that is missing or unreadable is no evidence.
+
+_MODULE_ID = re.compile(r"(rtld|main|sdk|subsdk\d|nro\d{1,2})\s+([0-9a-fA-F]+)", re.A)
+_NRR_LIMIT = 16 * 1024 * 1024
+_NSO_ID = slice(0x40, 0x60)
 
 
 def module_ids(path, version=None):
-    """The profile's module_id lines: [(module, hex)], hex in lower case (of
-    `version`, else the chosen one, for a profile of several versions)."""
-    out, seen = [], set()
-    for at, line in lines(path, version):
-        k, v = line.split("=", 1)
-        if k.strip() != "module_id":
+    """[(module, lower-case hex)] of the profile's module_id lines."""
+    ids = {}
+    for where, line in lines(path, version):
+        key, value = _split(line)
+        if key != "module_id":
             continue
-        m = MODULE_ID_RE.fullmatch(v.split(" #", 1)[0].strip())
-        if not m:
-            raise ProfileError("%s: module_id must be <module> <hex>: a boot module (main, "
-                               "sdk, ...) and its build ID, or nro<n> and its SHA-256" % at)
-        mod, hexs = m.group(1), m.group(2).lower()
-        want = (64, 64) if mod.startswith("nro") else (16, 64)
-        if not want[0] <= len(hexs) <= want[1] or len(hexs) % 2:
-            raise ProfileError("%s: module_id %s needs %s" % (
-                at, mod, "a SHA-256 (64 hex digits)" if mod.startswith("nro")
-                else "a build ID of 8 to 32 bytes in hex"))
-        if mod in seen:
-            raise ProfileError("%s: a second module_id for %s" % (at, mod))
-        seen.add(mod)
-        out.append((mod, hexs))
-    return out
+        match = _MODULE_ID.fullmatch(value)
+        if not match:
+            raise ProfileError("%s: module_id must be <module> <hex>: a boot module (main, sdk, ...) "
+                               "and its build ID, or nro<n> and its SHA-256" % where)
+        module, digits = match.groups()
+        if module.startswith("nro"):
+            fits, needs = len(digits) == 64, "a SHA-256 (64 hex digits)"
+        else:
+            fits = 16 <= len(digits) <= 64 and len(digits) % 2 == 0
+            needs = "a build ID of 8 to 32 bytes in hex"
+        if not fits:
+            raise ProfileError("%s: module_id %s needs %s" % (where, module, needs))
+        if module in ids:
+            raise ProfileError("%s: a second module_id for %s" % (where, module))
+        ids[module] = digits.lower()
+    return list(ids.items())
+
+
+def _nso_head(path, size):
+    """(the first `size` bytes, the file's length) of an NSO, else None."""
+    try:
+        with open(path, "rb") as f:
+            head, length = f.read(size), os.fstat(f.fileno()).st_size
+    except OSError:
+        return None
+    return (head, length) if len(head) == size and head.startswith(b"NSO0") else None
 
 
 def nso_module_id(path):
-    """The NSO's module ID (32 bytes), or None when path is not an NSO."""
-    try:
-        with open(path, "rb") as f:
-            head = f.read(0x60)
-    except OSError:
-        return None
-    return head[0x40:0x60] if len(head) == 0x60 and head[:4] == b"NSO0" else None
+    """The 32 bytes of the module ID in an NSO's header; None for other files."""
+    nso = _nso_head(path, _NSO_ID.stop)
+    return nso and nso[0][_NSO_ID]
 
 
 def nso_cut_short(path):
-    """(bytes the file has, bytes its header says it holds) when the NSO at
-    path ends before its segments do, as a copy that did not finish does,
-    else None (also when path is not an NSO). Reads only the header."""
-    try:
-        with open(path, "rb") as f:
-            head = f.read(0x70)
-            have = os.fstat(f.fileno()).st_size
-    except OSError:
+    """(length, length it should have) of an NSO that ends before its three
+    segments do, as after a copy that broke off; None for a whole one and for
+    other files. Only the header is read."""
+    nso = _nso_head(path, 0x70)
+    if nso is None:
         return None
-    if len(head) < 0x70 or head[:4] != b"NSO0":
+    head, length = nso
+    starts = struct.unpack_from("<I12xI12xI", head, 0x10)
+    stored = struct.unpack_from("<3I", head, 0x60)
+    end = max(map(sum, zip(starts, stored)))
+    return (length, end) if length < end else None
+
+
+def _nrr_table(data):
+    """The SHA-256s one NRR lists, as hex; None if it is not a whole NRR."""
+    if len(data) < 0x4c8 or not data.startswith(b"NRR0"):
         return None
-    need = max(struct.unpack_from("<I", head, 0x10 + 0x10 * i)[0] +
-               struct.unpack_from("<I", head, 0x60 + 4 * i)[0] for i in range(3))
-    return (have, need) if have < need else None
+    # Where offset and count stand depends on the console: byte 5 is 1 for Switch 2.
+    start, count = struct.unpack_from("<2I", data, 0x4c0 if data[5] == 1 else 0x340)
+    end = start + count * 32
+    if end > len(data):
+        return None
+    return {data[at:at + 32].hex() for at in range(start, end, 32)}
 
 
 def nrr_hashes(romfs):
-    """The SHA-256s (hex) the NRRs in romfs/.nrr list, or None without one."""
-    d = os.path.join(romfs, ".nrr")
+    """The SHA-256s (hex) of the modules that romfs/.nrr allows; None when no
+    NRR could be read there."""
+    tables = []
     try:
-        names = sorted(os.listdir(d))
+        with os.scandir(os.path.join(romfs, ".nrr")) as entries:
+            files_here = [e.path for e in entries]
     except OSError:
         return None
-    out, found = set(), False
-    for n in names:
-        p = os.path.join(d, n)
+    for file in files_here:
         try:
-            if not os.path.isfile(p) or os.path.getsize(p) > NRR_MAX:
-                continue
-            with open(p, "rb") as f:
-                data = f.read()
+            if os.path.isfile(file) and os.path.getsize(file) <= _NRR_LIMIT:
+                with open(file, "rb") as f:
+                    tables.append(_nrr_table(f.read()))
         except OSError:
-            continue
-        if len(data) < 0x4c8 or data[:4] != b"NRR0":
-            continue
-        # Switch 2 NRRs have byte 5 = 1 and the hash table's offset and
-        # count at 0x4c0 (Switch 1: 0x340).
-        off, count = struct.unpack_from("<II", data, 0x4c0 if data[5] == 1 else 0x340)
-        if off + 32 * count > len(data):
-            continue
-        found = True
-        out.update(data[off + 32 * i:off + 32 * i + 32].hex() for i in range(count))
-    return out if found else None
+            pass
+    tables = [t for t in tables if t is not None]
+    return set().union(*tables) if tables else None
+
+
+def _romfs_beside(exefs):
+    return os.path.join(os.path.dirname(os.path.normpath(exefs)), "romfs")
 
 
 def dump_mismatch(path, exefs, version=None):
-    """The first module of the profile's module_id lines (of `version`, for a
-    profile of several versions) that this dump holds in another build, or
-    None."""
-    romfs = os.path.join(os.path.dirname(os.path.normpath(exefs)), "romfs")
-    listed = False  # read once
-    for mod, want in module_ids(path, version):
-        if mod.startswith("nro"):
-            if listed is False:
-                listed = nrr_hashes(romfs)
-            if listed is not None and want not in listed:
-                return mod
+    """The first module that this dump has in another build than the profile
+    wants, or None."""
+    wanted = module_ids(path, version)
+    listed = None
+    if any(module.startswith("nro") for module, _id in wanted):
+        listed = nrr_hashes(_romfs_beside(exefs))
+    for module, build in wanted:
+        if module.startswith("nro"):
+            other = listed is not None and build not in listed
         else:
-            have = nso_module_id(os.path.join(exefs, mod))
-            if have is not None and have[:len(want) // 2].hex() != want:
-                return mod
+            have = nso_module_id(os.path.join(exefs, module))
+            other = have is not None and not have.hex().startswith(build)
+        if other:
+            return module
     return None
 
 
+def wrong_update(version, name=""):
+    """The sentence for a dump of another update than `version`, which players
+    know as `name`."""
+    if not name and not version:
+        return "This dump is not the base game, which the profile is made for."
+    which = "version %s" % name if name else "update %d" % version
+    return "This dump is not %s, the one the profile is made for." % which
+
+
 def romfs_expected(path, version=None):
-    """What a complete RomFS of this version holds, from romfs_files and romfs_bytes in its version.ini:
-    (files, bytes), or None when the version does not say (then nothing is checked)."""
+    """(files, bytes) of this version's whole RomFS, from its romfs_files and
+    romfs_bytes; None when they are not given."""
     keys = version_keys(path, version)
     try:
-        return int(keys["romfs_files"], 0), int(keys["romfs_bytes"], 0)
+        return tuple(int(keys[k], 0) for k in ("romfs_files", "romfs_bytes"))
     except (KeyError, ValueError):
         return None
 
 
-def romfs_shortfall(path, exefs, version=None):
-    """A sentence when the RomFS beside this exefs is clearly incomplete (fewer files than the version has, or
-    under 99% of its bytes), else None. A copy that stopped part way, or a dump that never finished, shows here
-    before anything is sent to the console. Nothing is said when the version does not list what it holds."""
-    want = romfs_expected(path, version)
-    romfs = os.path.join(os.path.dirname(os.path.normpath(exefs)), "romfs")
-    if not want or not os.path.isdir(romfs):
-        return None
-    files = size = 0
-    for dirpath, _dirs, names in os.walk(romfs):
-        for n in names:
-            files += 1
+def _folder_size(folder):
+    """(files, bytes) in a folder and all below it."""
+    count = total = 0
+    for parent, _folders, names in os.walk(folder):
+        count += len(names)
+        for name in names:
             try:
-                size += os.path.getsize(os.path.join(dirpath, n))
+                total += os.path.getsize(os.path.join(parent, name))
             except OSError:
                 pass
-    if files >= want[0] and size >= want[1] * 0.99:
+    return count, total
+
+
+def romfs_shortfall(path, exefs, version=None):
+    """What to tell someone whose dump has a RomFS with files missing, or with
+    less than 99% of the bytes it should have: an unfinished dump or copy,
+    better found before anything is sent. None if it is whole, not there, or
+    the version does not say what belongs in it."""
+    whole = romfs_expected(path, version)
+    romfs = _romfs_beside(exefs)
+    if whole is None or not os.path.isdir(romfs):
+        return None
+    have = _folder_size(romfs)
+    if have[0] >= whole[0] and have[1] >= 0.99 * whole[1]:
         return None
     return ("The romfs folder %s holds %d files (%.2f GiB), but this version has %d files (%.2f GiB). "
-            "The dump is incomplete: dump or extract it again, then try again." %
-            (romfs, files, size / (1 << 30), want[0], want[1] / (1 << 30)))
-
-
-def wrong_update(version, name=""):
-    """What is said about a dump of another update; `name`: the game's own
-    name of the one the profile is made for (game_version)."""
-    if name:
-        return "This dump is not version %s, the one the profile is made for." % name
-    if version:
-        return "This dump is not update %d, the one the profile is made for." % version
-    return "This dump is not the base game, which the profile is made for."
+            "The dump is incomplete: dump or extract it again, then try again."
+            % (romfs, have[0], have[1] / 2 ** 30, whole[0], whole[1] / 2 ** 30))
