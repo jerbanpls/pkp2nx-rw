@@ -3,28 +3,34 @@
 
 #include <stddef.h>
 #include <string.h>
-#include <switch/arm/counter.h>
-#include <switch/kernel/svc.h>
-#include <switch/result.h>
 #include <switch/types.h>
+#include <switch/result.h>
+#include <switch/kernel/svc.h>
+#include <switch/arm/counter.h>
 
-#include "movie_priv.h"
-#include "o2n/arena.h"
-#include "o2n/commit.h"
-#include "o2n/gfx.h"
-#include "o2n/log.h"
-#include "o2n/util.h"
 #include "o2n/yuv.h"
+#include "o2n/util.h"
+#include "o2n/log.h"
+#include "o2n/gfx.h"
+#include "o2n/commit.h"
+#include "o2n/arena.h"
+#include "movie_priv.h"
 
-typedef void (*FnSignal)(void *ev);
-typedef void (*FnSetData)(void *buf, void *data, size_t cap);
-typedef void (*FnSetRange)(void *buf, int off, int size);
-typedef void *(*FnData)(const void *buf);
-typedef size_t (*FnCap)(const void *buf);
-typedef void *(*FnSync)(const void *buf);
-typedef void (*FnSetI32)(void *md, const char *k, int v);
-typedef void (*FnSetRect)(void *md, const char *k, int l, int t, int r, int b);
-typedef bool (*FnFindI32)(const void *md, const char *k, int *v);
+/* The SDK's functions these hooks call (O2nMovieSdk), by what they do:
+   raise an event; an ABuffer's data, capacity and range; its MediaCodec
+   entries' sync fence; a metadata's numbers and rectangles; a thread. */
+typedef void (*FnSignal)(void *event);
+
+typedef void *(*FnData)(const void *abuf);
+typedef size_t (*FnCap)(const void *abuf);
+typedef void (*FnSetData)(void *abuf, void *bytes, size_t cap);
+typedef void (*FnSetRange)(void *abuf, int from, int len);
+typedef void *(*FnSync)(const void *abuf);
+
+typedef bool (*FnFindI32)(const void *meta, const char *key, int *value);
+typedef void (*FnSetI32)(void *meta, const char *key, int value);
+typedef void (*FnSetRect)(void *meta, const char *key, int left, int top, int right, int bottom);
+
 typedef uint32_t (*FnCreate)(void *tt, void (*fn)(void *), void *arg,
                              void *stack, size_t size, int prio);
 typedef void (*FnStart)(void *tt);
@@ -57,8 +63,10 @@ static const char *const k_ev_name[4] = { "input", "output", "format", "error" }
 
 O2nMovieState g_o2n_movie;
 
-static O2nSpin g_dq_lk = O2N_SPIN_INIT;
+/* Events to raise later: the queue, its lock, and a number that changes with
+   each entry, which the notifier thread sleeps on. */
 static O2nMvDefer g_dq;
+static O2nSpin g_dq_lk = O2N_SPIN_INIT;
 static uint32_t g_dq_seq;
 static O2nMovieDec *g_sig_dec;
 static _Alignas(16) uint8_t g_nt_thread[0x400];
@@ -126,45 +134,51 @@ static void deliver(O2nMovieDec *d, int32_t i) {
 
 void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due) {
     o2n_spin_lock(&g_dq_lk);
-    bool ok = o2n_mv_defer_add(&g_dq, d->key, ev, due);
+    const bool queued = o2n_mv_defer_add(&g_dq, d->key, ev, due);
     __atomic_add_fetch(&g_dq_seq, 1u, __ATOMIC_RELEASE);
     o2n_spin_unlock(&g_dq_lk);
-    if (!ok && once(d, 1u << 12)) {
-        O2N_ERR("movie: decoder %u: deferred event queue full, a %s event dropped",
+    if (!queued && once(d, 1u << 12))
+        O2N_ERR("movie: decoder %u: a %s event is dropped, the queue of deferred events is full",
                 dec_index(d), k_ev_name[ev & 3]);
-    }
-    svcSignalToAddress(&g_dq_seq, SignalType_Signal, 0, -1);
+    svcSignalToAddress(&g_dq_seq, SignalType_Signal, 0, -1); /* the notifier looks again */
+}
+
+/* The decoder an event's key stands for, or NULL if that one is gone (its slot
+   may have a new one) or stopped. */
+static O2nMovieDec *event_owner(uint32_t key) {
+    const uint32_t slot = (key & 0xFFu) - 1u;
+    O2nMovieDec *d = slot < MV_MAX_DEC ? &g_o2n_movie.dec[slot] : NULL;
+    return d && d->key == key && d->c.started ? d : NULL;
 }
 
 static void notifier_main(void *arg) {
     (void)arg;
     O2N_INFO("movie: event notifier running");
     for (;;) {
-        uint64_t now = o2n_movie_now();
+        const uint64_t now = o2n_movie_now();
+        uint64_t next = 0;
         uint32_t key = 0;
         int32_t ev = 0;
-        uint64_t next = 0;
         o2n_spin_lock(&g_dq_lk);
-        bool ready = o2n_mv_defer_next(&g_dq, now, &key, &ev, &next);
-        if (ready) {
-            uint32_t k = (key & 0xFFu) - 1u;
-            if (k < MV_MAX_DEC) {
-                O2nMovieDec *d = &g_o2n_movie.dec[k];
-                if (d->key == key && d->c.started) {
-                    __atomic_store_n(&g_sig_dec, d, __ATOMIC_RELEASE);
-                    o2n_spin_unlock(&g_dq_lk);
-                    deliver(d, ev);
-                    __atomic_store_n(&g_sig_dec, NULL, __ATOMIC_RELEASE);
-                    continue;
-                }
+        if (o2n_mv_defer_next(&g_dq, now, &key, &ev, &next)) {
+            O2nMovieDec *owner = event_owner(key);
+            if (owner == NULL) {
+                o2n_spin_unlock(&g_dq_lk);
+                continue;
             }
+            /* events_off waits until g_sig_dec is NULL again. */
+            __atomic_store_n(&g_sig_dec, owner, __ATOMIC_RELEASE);
             o2n_spin_unlock(&g_dq_lk);
-            continue;
+            deliver(owner, ev);
+            __atomic_store_n(&g_sig_dec, NULL, __ATOMIC_RELEASE);
+        } else {
+            /* Read under the lock: an entry added from here on changes it, and
+               the wait returns at once. */
+            const uint32_t seen = g_dq_seq;
+            o2n_spin_unlock(&g_dq_lk);
+            const int64_t ns = next == 0u ? -1 : (int64_t)(next - now);
+            svcWaitForAddress(&g_dq_seq, ArbitrationType_WaitIfEqual, (s32)seen, ns);
         }
-        uint32_t seq = g_dq_seq;
-        o2n_spin_unlock(&g_dq_lk);
-        int64_t timeout = next ? (int64_t)(next - now) : -1;
-        svcWaitForAddress(&g_dq_seq, ArbitrationType_WaitIfEqual, (s32)seq, timeout);
     }
 }
 
@@ -191,20 +205,25 @@ static bool notifier_up(void) {
     return st == 2u;
 }
 
+/* No event of d is raised once this returns. */
 static void events_off(O2nMovieDec *d) {
     o2n_spin_lock(&g_dq_lk);
+    const uint32_t key = d->key;
+    /* The notifier reads started under g_dq_lk, all others under d->lk. */
     o2n_spin_lock(&d->lk);
-    d->c.started = false;
+    O2nMvCore *core = &d->c;
+    core->started = false;
     o2n_spin_unlock(&d->lk);
-    o2n_mv_defer_drop(&g_dq, d->key);
+    o2n_mv_defer_drop(&g_dq, key);
     o2n_spin_unlock(&g_dq_lk);
     while (__atomic_load_n(&g_sig_dec, __ATOMIC_ACQUIRE) == d)
         svcSleepThread(100000ll);
 }
 
+/* Those queued are not raised; new ones may come. */
 static void events_drop(O2nMovieDec *d) {
     o2n_spin_lock(&g_dq_lk);
-    o2n_mv_defer_drop(&g_dq, d->key);
+    o2n_mv_defer_drop(&g_dq, d->key); /* all of this decoder's */
     o2n_spin_unlock(&g_dq_lk);
 }
 
@@ -213,19 +232,28 @@ void o2n_movie_wake_worker(void) {
     svcSignalToAddress(&g_o2n_movie.work, SignalType_Signal, 0, -1);
 }
 
+/* Has the worker do req for d and waits for it, however long; one at a time. */
 static void request(O2nMovieDec *d, uint32_t req) {
+    uint32_t *word = &d->req; /* the worker makes it 0 and wakes us */
     o2n_spin_lock(&d->rq);
-    __atomic_store_n(&d->req, req, __ATOMIC_RELEASE);
+    __atomic_store_n(word, req, __ATOMIC_RELEASE);
     o2n_movie_wake_worker();
-    uint32_t s = 1u;
-    while (__atomic_load_n(&d->req, __ATOMIC_ACQUIRE) != 0u) {
-        Result rc = svcWaitForAddress(&d->req, ArbitrationType_WaitIfEqual, (s32)req, 1000000000ll);
-        if (R_FAILED(rc) && __atomic_load_n(&d->req, __ATOMIC_ACQUIRE) != 0u && s <= 5u)
-            O2N_ERR("movie: decoder %u: the worker has not done request %u after %u s",
-                    dec_index(d), req, s);
-        s++;
+    for (uint32_t s = 1u; __atomic_load_n(word, __ATOMIC_ACQUIRE) != 0u; s++) {
+        const Result rc = svcWaitForAddress(word, ArbitrationType_WaitIfEqual, (s32)req,
+                                            1000000000ll);
+        const bool late = R_FAILED(rc) && __atomic_load_n(word, __ATOMIC_ACQUIRE) != 0u;
+        if (late && s <= 5u)
+            O2N_ERR("movie: decoder %u: request %u waits for the worker since %u s", dec_index(d),
+                    req, s);
     }
     o2n_spin_unlock(&d->rq);
+}
+
+/* The same, with what is queued before and what the worker still adds dropped. */
+static void request_quiet(O2nMovieDec *d, uint32_t req) {
+    events_drop(d);
+    request(d, req);
+    events_drop(d);
 }
 
 static void size_of(O2nMovieDec *d, int *w, int *h) {
@@ -272,23 +300,20 @@ static void hk_ctor(void **self, int type, int fmt, int mode, int prio) {
     }
     if (!notifier_up()) return;
 
+    /* A free slot: no key, and its input buffers given back by the worker. */
     O2nMovieDec *d = NULL;
-    uint32_t idx = 0;
-    for (uint32_t i = 0; i < MV_MAX_DEC; i++) {
-        O2nMovieDec *e = &g_o2n_movie.dec[i];
-        o2n_spin_lock(&e->lk);
-        if (!e->key && !e->in[0]) {
-            memset((uint8_t *)e + offsetof(O2nMovieDec, self), 0,
-                   sizeof(*e) - offsetof(O2nMovieDec, self));
-            e->gen = (e->gen + 1u) & 0xFFFFFFu;
-            e->key = (i + 1u) | (e->gen << 8);
-            o2n_mv_init(&e->c, MV_INCAP, O2N_MV_NOUT);
-            d = e;
-            idx = i;
-            o2n_spin_unlock(&e->lk);
-            break;
+    for (uint32_t i = 0; i < MV_MAX_DEC && !d; i++) {
+        O2nMovieDec *slot = &g_o2n_movie.dec[i];
+        o2n_spin_lock(&slot->lk);
+        if (slot->key == 0u && slot->in[0] == NULL) {
+            memset((uint8_t *)slot + offsetof(O2nMovieDec, self), 0,
+                   sizeof(*slot) - offsetof(O2nMovieDec, self));
+            slot->gen = (slot->gen + 1u) & 0xFFFFFFu;
+            slot->key = (slot->gen << 8) | (i + 1u);
+            o2n_mv_init(&slot->c, MV_INCAP, O2N_MV_NOUT);
+            d = slot;
         }
-        o2n_spin_unlock(&e->lk);
+        o2n_spin_unlock(&slot->lk);
     }
     if (!d) {
         O2N_ERR("movie: decoder %p: more than %u decoders at once; every method fails",
@@ -296,32 +321,32 @@ static void hk_ctor(void **self, int type, int fmt, int mode, int prio) {
         return;
     }
 
-    for (uint32_t k = 0; k < O2N_MV_NIN; k++) {
-        d->in[k] = (uint8_t *)o2n_gpu_arena_alloc(0x1000u, MV_INCAP);
-        if (!d->in[k]) {
-            O2N_ERR("movie: decoder %p: no memory for its %u MiB of input buffers (the GPU arena needs lazy memory and room); every method fails",
-                    (void *)self, (unsigned)((O2N_MV_NIN * MV_INCAP) >> 20));
-            o2n_spin_lock(&d->lk);
-            for (uint32_t j = 0; j < k; j++) {
-                o2n_gpu_arena_free(d->in[j]);
-                d->in[j] = NULL;
-            }
-            d->key = 0u;
-            o2n_spin_unlock(&d->lk);
-            return;
+    uint32_t have = 0;
+    while (have < O2N_MV_NIN &&
+           (d->in[have] = (uint8_t *)o2n_gpu_arena_alloc(0x1000u, MV_INCAP)) != NULL)
+        have++;
+    if (have < O2N_MV_NIN) {
+        O2N_ERR("movie: decoder %p: no memory for its %u MiB of input buffers (the GPU arena needs lazy memory and room); every method fails",
+                (void *)self, (unsigned)((O2N_MV_NIN * MV_INCAP) >> 20));
+        o2n_spin_lock(&d->lk);
+        for (uint32_t j = 0; j < have; j++) {
+            o2n_gpu_arena_free(d->in[j]);
+            d->in[j] = NULL;
         }
+        d->key = 0u; /* the slot is free again */
+        o2n_spin_unlock(&d->lk);
+        return;
     }
 
-    d->self = self;
-    d->type = type;
-    d->fmt = fmt;
-    d->mode = mode;
+    d->bt709 = true; /* until a key frame says otherwise */
     d->prio = prio;
-    d->bt709 = true;
-    self[1] = d;
-    O2N_INFO("movie: decoder %u (%p): %s, output format %d (%s), mode %d (%s), priority %d",
-             idx, (void *)self, (type >= 0 && type < 6) ? k_type[type] : "?",
-             fmt, fmt == MV_FMT_NV12 ? "NV12" : "RGBA",
+    d->mode = mode;
+    d->fmt = fmt;
+    d->type = type;
+    d->self = self;
+    self[1] = d; /* dec_of finds it from here on */
+    O2N_INFO("movie: decoder %u (%p) is %s to format %d (%s), mode %d (%s), priority %d",
+             dec_index(d), (void *)self, k_type[type], fmt, fmt == MV_FMT_NV12 ? "NV12" : "RGBA",
              mode, mode == MV_MODE_TEX ? "native texture" : "CPU", prio);
 }
 
@@ -360,10 +385,11 @@ static uint32_t hk_configure(void **self, void *md) {
         SDK_FN(FnFindI32, md_find_i32)(md, "width", &w);
         SDK_FN(FnFindI32, md_find_i32)(md, "height", &h);
     }
+    const bool given = w > 0 && h > 0;
     o2n_spin_lock(&d->lk);
-    if (w > 0 && h > 0 && !d->fmt_sent) {
-        d->w = w;
+    if (given && !d->fmt_sent) { /* the client knows the size after that */
         d->h = h;
+        d->w = w;
     }
     o2n_spin_unlock(&d->lk);
     if (trace(d, C_CONFIGURE))
@@ -397,7 +423,7 @@ static uint32_t hk_start(void **self) {
     O2nMovieDec *d = dec_of(self);
     if (!d) return 0x2002u;
     o2n_spin_lock(&d->lk);
-    o2n_mv_start(&d->c);
+    o2n_mv_start(&d->c); /* buffers can be taken from here on */
     o2n_spin_unlock(&d->lk);
     if (trace(d, C_START)) O2N_INFO("movie: decoder %u: Start", dec_index(d));
     o2n_movie_post(d, O2N_MV_EV_INPUT, o2n_movie_now() + DEFER_INPUT_NS);
@@ -409,7 +435,7 @@ static uint32_t hk_stop(void **self) {
     if (!d) return 0x2003u;
     if (trace(d, C_STOP)) O2N_INFO("movie: decoder %u: Stop", dec_index(d));
     events_off(d);
-    request(d, MV_REQ_CLOSE);
+    request(d, MV_REQ_CLOSE); /* the worker closes libvpx's decoder */
     events_drop(d);
     return 0u;
 }
@@ -418,11 +444,9 @@ static uint32_t hk_reset(void **self) {
     O2nMovieDec *d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (trace(d, C_RESET)) O2N_INFO("movie: decoder %u: Reset", dec_index(d));
-    events_drop(d);
-    request(d, MV_REQ_CLOSE);
-    events_drop(d);
+    request_quiet(d, MV_REQ_CLOSE);
     o2n_spin_lock(&d->lk);
-    d->fmt_sent = false;
+    d->fmt_sent = false; /* the next picture's size is told anew */
     o2n_spin_unlock(&d->lk);
     return 0u;
 }
@@ -431,9 +455,7 @@ static uint32_t hk_flush(void **self) {
     O2nMovieDec *d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (trace(d, C_FLUSH)) O2N_INFO("movie: decoder %u: Flush", dec_index(d));
-    events_drop(d);
-    request(d, MV_REQ_FLUSH);
-    events_drop(d);
+    request_quiet(d, MV_REQ_FLUSH);
     return 0u;
 }
 
@@ -441,9 +463,9 @@ static uint32_t hk_acquire_input(void **self, int32_t *idx, int32_t *left) {
     O2nMovieDec *d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (!idx || !left) return O2N_MV_BAD_ARG;
-    uint64_t wake = 0;
+    uint64_t wake = 0; /* when to tell the client to try again, if none is free */
     o2n_spin_lock(&d->lk);
-    uint32_t r = o2n_mv_acquire_input(&d->c, o2n_movie_now(), idx, left, &wake);
+    const uint32_t r = o2n_mv_acquire_input(&d->c, o2n_movie_now(), idx, left, &wake);
     o2n_spin_unlock(&d->lk);
     if (wake) o2n_movie_post(d, O2N_MV_EV_INPUT, wake);
     if (trace(d, C_ACQ_IN))
@@ -465,8 +487,8 @@ static uint32_t hk_send_input(void **self, int32_t i, int32_t off, int32_t size,
                               int64_t pts, uint32_t flags) {
     O2nMovieDec *d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
-    bool sized = false, first = false;
-    uint32_t what = 0;
+    uint32_t what = 0; /* O2N_MV_SENT_* */
+    bool first = false, sized = false;
     o2n_spin_lock(&d->lk);
     bool in_range = (i >= 0 && i < O2N_MV_NIN && off >= 0 && size > 0 &&
                      (uint64_t)(uint32_t)off + (uint32_t)size <= MV_INCAP);
@@ -497,8 +519,8 @@ static uint32_t hk_send_input(void **self, int32_t i, int32_t off, int32_t size,
     if (trace(d, C_SEND))
         O2N_INFO("movie: decoder %u: SendInputBufferForDecode index %d offset %d length %d time %ld us flags 0x%x -> 0x%x (%d queued)",
                  dec_index(d), i, off, size, (long)pts, flags, r, queued);
-    if (first) {
-        O2N_INFO("movie: decoder %u: output %d x %d, format changed", dec_index(d), w, h);
+    if (first) { /* the client asks for the format, then takes pictures */
+        O2N_INFO("movie: decoder %u: format changed, output %d x %d", dec_index(d), w, h);
         deliver(d, O2N_MV_EV_FORMAT);
     }
     if (what & O2N_MV_SENT_QUEUED) o2n_movie_wake_worker();
@@ -510,9 +532,9 @@ static uint32_t hk_acquire_output(void **self, int32_t *idx, int64_t *pts,
     O2nMovieDec *d = dec_of(self);
     if (!d) return O2N_MV_NO_IMPL;
     if (!idx || !pts || !flags || !left) return O2N_MV_BAD_ARG;
-    bool next = false;
+    bool next = false; /* another picture is ready */
     o2n_spin_lock(&d->lk);
-    uint32_t r = o2n_mv_acquire_output(&d->c, idx, pts, flags, left, &next);
+    const uint32_t r = o2n_mv_acquire_output(&d->c, idx, pts, flags, left, &next);
     o2n_spin_unlock(&d->lk);
     if (r != 0u) return r;
     uint64_t now = o2n_movie_now();
@@ -520,11 +542,12 @@ static uint32_t hk_acquire_output(void **self, int32_t *idx, int64_t *pts,
     if (trace(d, C_ACQ_OUT))
         O2N_INFO("movie: decoder %u: AcquireOutputBufferIndex -> index %d time %ld us flags 0x%x, %d left",
                  dec_index(d), *idx, (long)*pts, *flags, *left);
-    if (!d->pace_n) {
-        d->pace_t0 = now;
+    if (d->pace_n == 0u) {
         d->pace_pts0 = *pts;
+        d->pace_t0 = now;
     }
-    if (++d->pace_n > PACE_PICS) {
+    d->pace_n++;
+    if (d->pace_n > PACE_PICS) {
         uint64_t ms = (now - d->pace_t0) / 1000000ull;
         uint64_t pps = ms ? (PACE_PICS * 1000ull / ms) : 0ull;
         O2N_INFO("movie: decoder %u: %u pictures in %lu ms (%lu per second), stream %ld ms",
@@ -657,13 +680,13 @@ static uint32_t hk_get_output(void **self, int32_t i, void *buf) {
     size_t need = o2n_nv12_size(w, h);
     if (!p || cap < need) {
         if (once(d, 1u << 6))
-            O2N_ERR("movie: decoder %u: client output buffer is %lu bytes, a frame needs %lu",
-                    dec_index(d), (unsigned long)cap, (unsigned long)need);
+            O2N_ERR("movie: decoder %u: a frame needs %lu bytes, the client's output buffer has %lu",
+                    dec_index(d), (unsigned long)need, (unsigned long)cap);
         return O2N_MV_BAD_ARG;
     }
-    bool pic = d->c.out[i].pic && d->frm[i] && d->frm_cap[i] >= need;
+    const bool pic = d->c.out[i].pic && d->frm[i] && need <= d->frm_cap[i];
     if (pic) {
-        memcpy(p, d->frm[i], need);
+        memcpy(p, d->frm[i], need); /* o2n_nv12_size's layout, as the worker wrote it */
     } else {
         size_t ys = (size_t)w * (size_t)h;
         memset(p, 16, ys);
