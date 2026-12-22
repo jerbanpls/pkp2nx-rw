@@ -110,6 +110,13 @@ constexpr uint8_t kCellClass = 0x49;
 constexpr uint32_t kFirstCell = 0x62b;        // the bar's cell widgets, 16 of them
 constexpr uint32_t kGameOn = 0x88, kGameOff = 0x87, kOnSlot = 5, kOffSlot = 6;   // the Game tab's icon pair (our cells show it)
 constexpr int kGameTabs = 3;
+// 3.0.0 has a fourth tab of its own, Screen, before Sound (groups 1, 2, 4, 3; titles 32, 33, 77, 34); its one row is option 0x27, a slot
+// of ours. We show Game, Camera and Sound: the bar gets Sound's title and icon for our third tab, and its loop over kBarGameTabs cells
+// the Game tab's pair for the first of ours.
+constexpr int kBarGameTabs = V300(4, 3);
+constexpr int kSoundTab = 2, kBarSound = kBarGameTabs - 1;
+constexpr uint8_t kSoundTitle = 34;
+constexpr uint64_t kBarIconPairs = V300(0x2949e82ull, 0ull);   // the loop's table: {u16 on, u16 off} per tab, x20 = the current pair + 2
 constexpr int kMaxTabs = 16;
 
 // ---- tabs ------------------------------------------------------------------------------------------------------------------------
@@ -244,6 +251,8 @@ bool find_records(::Ctx* c) {
         if (!rec || !mem::is_mapped(rec, 24)) return false;
         g.rec[s] = reinterpret_cast<uint8_t*>(rec);
     }
+    // The game's own handy bag and graphics quality rows lose their records to our slots: what they were.
+    NXLOG_I(kTag, "the game's rows 0x26 and 0x27: tab group %u and %u, order %u and %u", g.rec[1][0x12], g.rec[2][0x12], g.rec[1][0x15], g.rec[2][0x15]);
     return true;
 }
 
@@ -262,7 +271,7 @@ int hook_open(::Ctx* c, uint64_t, void*) {
     const bool returning = rd<uint8_t>(child + V300(0x388ull, 0x386ull)) != 0;   // back from Button Assignments: the changes so far stay
     g.child = child;
     g.tab = clampi(rd<int>(child + kTabIndex), 0, g_tabs - 1);
-    if (g.tab >= kGameTabs) wr<uint8_t>(child + kGroup, g_tab_list[g.tab].group);   // the game's table only knows its own three tabs
+    wr<uint8_t>(child + kGroup, g_tab_list[g.tab].group);   // the game's table knows its own tabs only, with Screen third on 3.0.0
     if (!returning)
         for (int t = 0; t < g_tabs; ++t)
             if (g_tab_list[t].model) g_tab_list[t].model->open(c);
@@ -429,7 +438,7 @@ void hook_bar_list(::Ctx* c, uint64_t, void*) {
     if (!g.bar_extended) return;
     const uint64_t list = rd<uint64_t>(c->x[0] + 8);
     if (!list) return;
-    for (uint64_t i = kGameTabs; i < static_cast<uint64_t>(g_tabs); ++i) {   // the list's {ptr, size, capacity} of {u64 (index << 32 | 0x2f), u32 0}
+    for (uint64_t i = kBarGameTabs; i < static_cast<uint64_t>(g_tabs); ++i) {   // the list's {ptr, size, capacity} of {u64 (index << 32 | 0x2f), u32 0}
         const uint64_t size = rd<uint64_t>(list + 8);
         if (size == rd<uint64_t>(list + 0x10)) break;
         const uint64_t e = rd<uint64_t>(list) + size * 12;
@@ -448,6 +457,10 @@ void hook_bar_state(::Ctx* c, uint64_t, void*) {
 // The game sets the icons of its own three cells after this; our cells get the Game tab's pair (Switch port: no icon art of our own).
 void hook_bar_icons(::Ctx* c, uint64_t, void*) {
     if (!g.bar_extended) return;
+    if constexpr (kBarGameTabs > kGameTabs) {   // this runs before each cell (x27)
+        const int cell = static_cast<int>(c->x[27]);
+        if (cell >= kSoundTab) c->x[20] = g.base + kBarIconPairs + 4 * (cell == kSoundTab ? kBarSound : 0);
+    }
     const uint64_t bar = c->x[21];
     const uint64_t sp = guest::scratch(c, 0x100);   // Switch port: the class buffer and the calls' stack are in the scratch stack
     const uint64_t cls = sp + 0x10;
@@ -466,6 +479,7 @@ int hook_bar_title(::Ctx* c, uint64_t, void*) {
     const uint64_t ret = c->x[30] - g.base;
     if (!g.bar_extended || (ret != kBarTitleBuild && ret != kBarTitleChange && ret != kBarTitleChangeAlt)) return 0;
     const int tab = rd<int>(c->x[19] + 0xac);
+    if (tab == kSoundTab) c->x[1] = kSoundTitle;
     if (tab < kGameTabs || tab >= g_tabs) return 0;
     set_text(c, c->x[0], kTitleSlot, g_tab_list[tab].title);
     return 1;
