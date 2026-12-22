@@ -1,163 +1,171 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* What runs when an installed game title is started. The game on the SD card
+ * that belongs to this title is the one whose game.ini has our program ID; it
+ * is booted right away, without a menu. Only when it cannot start does this
+ * put anything on the screen: a text console with the reason. */
+
 #include <switch.h>
 
+/* files on the card */
 #include <dirent.h>
-#include <stdio.h>
-#include <string.h>
 #include <sys/stat.h>
 
-#include "o2n/boot.h"
-#include "o2n/config.h"
-#include "o2n/loader.h"
-#include "o2n/log.h"
-#include "o2n/util.h"
-#include "o2n/version.h"
+#include <stdio.h>
+#include <string.h>
 
-/*
- * Main of an installed game title. It looks for the game folder on the SD card whose game.ini names
- * this title's program ID and starts it. There is no menu: the screen is used only to say why a
- * game did not start.
- */
+#include "o2n/version.h" /* O2N_VERSION */
+#include "o2n/util.h"    /* o2n_strlcpy */
+#include "o2n/log.h"     /* log level and folder */
+#include "o2n/loader.h"  /* our own image */
+#include "o2n/config.h"  /* profile and settings */
+#include "o2n/boot.h"    /* o2n_boot */
 
+/* the runtime's notes about the launching thread and our own code */
 extern uint64_t g_o2n_launcher_tid;
 extern uint64_t g_o2n_self_start;
 extern uint64_t g_o2n_self_end;
 
-static bool s_console_active;
+/* ---- the text console ---- */
 
-static void console_put_line(const char *text, size_t len)
+static bool console_up;
+
+static void close_console(void)
 {
-    if (!s_console_active) {
-        return;
+    if (console_up) {
+        consoleExit(NULL);
+        console_up = false;
     }
-    int capped = (len > 79u) ? 79 : (int)len;
-    printf("%.*s\n", capped, text);
-    consoleUpdate(NULL);
 }
 
-static void console_shutdown(void)
+/* The boot's progress lines, cut to the console's width. */
+static void boot_line(const char *text, size_t len)
 {
-    if (!s_console_active) {
-        return;
+    if (console_up) {
+        printf("%.*s\n", (int)(len < 80u ? len : 79u), text);
+        consoleUpdate(NULL);
     }
-    consoleExit(NULL);
-    s_console_active = false;
 }
 
-static void show_notice_and_wait(const char *heading, const char *body)
+static void wait_for_button(void)
 {
-    if (!s_console_active) {
+    PadState input;
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    padInitializeDefault(&input);
+    while (appletMainLoop()) {
+        padUpdate(&input);
+        if (padGetButtonsDown(&input))
+            return;
+        svcSleepThread(16000000ULL); /* one frame */
+    }
+}
+
+/* A screen with a title, a message and where the log is, until a button. */
+static void tell_player(const char *title, const char *message)
+{
+    if (!console_up) {
         consoleInit(NULL);
-        s_console_active = true;
+        console_up = true;
     }
     consoleClear();
-    printf("%s\n", heading);
-    printf("==============================================================================\n");
-    printf("%s\n\n", body);
-    printf("Log: %s/last.log\n\nPress any button to close.\n", o2n_log_dir());
+    printf("%s\n==============================================================================\n",
+           title);
+    printf("%s\n\nLog: %s/last.log\n\nPress any button to close.\n", message, o2n_log_dir());
     consoleUpdate(NULL);
 
-    PadState pad;
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    padInitializeDefault(&pad);
-    while (appletMainLoop()) {
-        padUpdate(&pad);
-        if (padGetButtonsDown(&pad) != 0) {
-            break;
-        }
-        svcSleepThread(16000000ULL);
-    }
-    console_shutdown();
+    wait_for_button();
+    close_console();
 }
 
-static bool locate_game_folder(uint64_t program_id, char *out_name, size_t out_cap,
-                               O2nGameInfo *info)
+/* ---- finding the game ---- */
+
+/* Looks through the game folders for the profile with this title ID. On
+   success the folder's name is in folder and its profile in *profile. */
+static bool find_game(uint64_t title_id, O2nGameInfo *profile, char *folder, size_t cap)
 {
-    DIR *dir = opendir(O2N_GAMES_DIR);
-    if (!dir) {
-        return false;
-    }
-    struct dirent *ent;
-    while ((ent = readdir(dir)) != NULL) {
-        if (ent->d_name[0] == '.') {
+    bool found = false;
+    DIR *games = opendir(O2N_GAMES_DIR);
+    if (!games)
+        return found;
+
+    for (const struct dirent *item; !found && (item = readdir(games)) != NULL;) {
+        const char *name = item->d_name;
+        if (name[0] == '.') /* hidden, "." and ".." */
             continue;
-        }
-        char ini_path[O2N_PATH_MAX];
-        snprintf(ini_path, sizeof(ini_path), "%s/%s/%s",
-                 O2N_GAMES_DIR, ent->d_name, O2N_GAME_INFO_NAME);
-        if (o2n_game_info_load(info, ini_path) && info->title_id == program_id) {
-            o2n_strlcpy(out_name, ent->d_name, out_cap);
-            closedir(dir);
-            return true;
-        }
+        char ini[O2N_PATH_MAX];
+        snprintf(ini, sizeof ini, "%s/%s/%s", O2N_GAMES_DIR, name, O2N_GAME_INFO_NAME);
+        found = o2n_game_info_load(profile, ini) && profile->title_id == title_id;
+        if (found)
+            o2n_strlcpy(folder, name, cap);
     }
-    closedir(dir);
-    return false;
+    closedir(games);
+    return found;
 }
 
-static void ensure_base_dirs(void)
+static void report_no_game(uint64_t title_id)
 {
-    mkdir(O2N_SD_ROOT, 0777);
-    mkdir(O2N_GAMES_DIR, 0777);
-    mkdir(O2N_LOG_DIR, 0777);
+    char message[400];
+    snprintf(message, sizeof message,
+             "No game files for this title (program ID %016lx).\n\n"
+             "No folder in %s has a %s with that title_id.\n"
+             "Upload the game with: scripts/sdftp.py push-game <profile>",
+             (unsigned long)title_id, O2N_GAMES_DIR, O2N_GAME_INFO_NAME);
+    tell_player("PKP2NX " O2N_VERSION, message);
+}
+
+/* ---- start ---- */
+
+/* Runs the game. Returns only if the game was never entered, after saying why. */
+static void start_game(const char *folder, const O2nGameInfo *profile)
+{
+    /* the player's settings, with the profile's values where unset */
+    O2nConfig settings;
+    char path[O2N_PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s/%s", O2N_GAMES_DIR, folder, O2N_SETTINGS_NAME);
+    o2n_config_load(&settings, path);
+    o2n_config_game_defaults(&settings, profile);
+    o2n_log_set_level(settings.log_level);
+
+    O2nBootHooks screen = {.print = boot_line, .release_display = close_console};
+    char why[256];
+    const int result = o2n_boot(&settings, profile, folder, &screen, why, sizeof why);
+
+    /* back here: something failed, or boot_stop said to end early */
+    char title[200], message[400];
+    snprintf(title, sizeof title, "%s - PKP2NX %s",
+             profile->name[0] ? profile->name : folder, O2N_VERSION);
+    if (result)
+        snprintf(message, sizeof message, "The game could not start:\n%s", why);
+    else
+        snprintf(message, sizeof message,
+                 "Stopped before the game, as set (boot_stop = %s).\n"
+                 "Change it in the PKP2NX settings app.",
+                 o2n_stop_name(settings.boot_stop));
+    tell_player(title, message);
 }
 
 int main(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    (void)argc, (void)argv;
 
     svcGetThreadId(&g_o2n_launcher_tid, CUR_THREAD_HANDLE);
     o2n_loader_launcher_image(&g_o2n_self_start, &g_o2n_self_end);
-    o2n_sd_move(); /* first: nothing on the card may be open yet */
-    ensure_base_dirs();
 
-    u64 program_id = 0;
-    svcGetInfo(&program_id, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
+    /* moves the folder of an older version; no file may be open before */
+    o2n_sd_move();
+    mkdir(O2N_SD_ROOT, 0777);
+    mkdir(O2N_GAMES_DIR, 0777);
+    mkdir(O2N_LOG_DIR, 0777);
 
-    static O2nGameInfo s_game; /* too large for this stack */
+    u64 title_id = 0;
+    svcGetInfo(&title_id, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
+
+    static O2nGameInfo profile; /* too big for the stack */
     char folder[O2N_NAME_MAX];
-    if (!locate_game_folder(program_id, folder, sizeof(folder), &s_game)) {
-        char body[400];
-        snprintf(body, sizeof(body),
-                 "No game files for this title (program ID %016lx).\n\n"
-                 "No folder in %s has a %s with that title_id.\n"
-                 "Upload the game with: scripts/sdftp.py push-game <profile>",
-                 (unsigned long)program_id, O2N_GAMES_DIR, O2N_GAME_INFO_NAME);
-        show_notice_and_wait("PKP2NX " O2N_VERSION, body);
-        return 0;
-    }
-
-    char cfg_path[O2N_PATH_MAX];
-    snprintf(cfg_path, sizeof(cfg_path), "%s/%s/%s",
-             O2N_GAMES_DIR, folder, O2N_SETTINGS_NAME);
-    O2nConfig cfg;
-    o2n_config_load(&cfg, cfg_path);
-    o2n_config_game_defaults(&cfg, &s_game);
-    o2n_log_set_level(cfg.log_level);
-
-    char err_msg[256];
-    O2nBootHooks hooks = {
-        .print = console_put_line,
-        .release_display = console_shutdown,
-    };
-    int status = o2n_boot(&cfg, &s_game, folder, &hooks, err_msg, sizeof(err_msg));
-
-    /* Reached only when the game was not entered. */
-    const char *label = s_game.name[0] ? s_game.name : folder;
-    char heading[200];
-    char body[400];
-    snprintf(heading, sizeof(heading), "%s - PKP2NX %s", label, O2N_VERSION);
-    if (status != 0) {
-        snprintf(body, sizeof(body), "The game could not start:\n%s", err_msg);
-    } else {
-        snprintf(body, sizeof(body),
-                 "Stopped before the game, as set (boot_stop = %s).\n"
-                 "Change it in the PKP2NX settings app.",
-                 o2n_stop_name(cfg.boot_stop));
-    }
-    show_notice_and_wait(heading, body);
+    if (find_game(title_id, &profile, folder, sizeof folder))
+        start_game(folder, &profile);
+    else
+        report_no_game(title_id);
     return 0;
 }

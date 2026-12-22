@@ -1,13 +1,18 @@
 # Game title
 
-`main.c` is the main of every game's installed title (the ExeFS `main`, built as
-`build/pkp2nx-game.nso`). It finds its game files and boots the game directly, as
-the game's own title would.
+Each game gets its own title on the HOME menu, and all of them run the same
+program: `main.c` here, built as `build/pkp2nx-game.nso` and installed as the
+ExeFS `main`.
 
-- The title's program ID comes from `svcGetInfo(ProgramId)`. The folder under
-  `sdmc:/switch/pkp2nx/games/` whose `game.ini` names that ID is the game.
-- Settings come from that folder's `settings.ini` (`include/o2n/config.h`).
-- The boot is `o2n_boot` in `src/runtime/boot.c`. The screen is used only when
-  the game cannot start: the reason and the log path, then a normal exit.
-- No title IDs or game-specific values here. They come from the private game
-  profile through `scripts/pack-game.py` and `scripts/sdftp.py push-game`.
+How it knows which game it is: it asks for its own program ID
+(`svcGetInfo(ProgramId)`) and takes the folder under
+`sdmc:/switch/pkp2nx/games/` whose `game.ini` names that ID. It reads the
+player's `settings.ini` from the same folder (`include/o2n/config.h`) and hands
+both to `o2n_boot` (`src/runtime/boot.c`).
+
+There is no menu. A text screen appears only when the game cannot start; it
+gives the reason and where the log is, and closing it ends the title normally.
+
+Nothing game-specific belongs in this folder. Title IDs and the like come from
+the private game profile by way of `scripts/pack-game.py` and
+`scripts/sdftp.py push-game`.
