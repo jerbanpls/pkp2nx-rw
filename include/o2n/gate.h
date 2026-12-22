@@ -136,6 +136,7 @@ typedef void (*O2nGateRangeFn)(void *ctx, uint64_t addr, uint64_t size);
 
 /* Which call keeps the memory, for a report. */
 typedef struct {
+    /* as o2n_gate_inflight_namer() fills it */
     uint32_t svc;      /* call number */
     uint32_t kind;     /* O2N_GATE_NAMED_* */
     uint64_t owner;    /* thread */
@@ -173,7 +174,7 @@ extern bool g_o2n_lock_spin_on;          /* in effect now */
 /* TLS values of the frame and feed threads, and their waits */
 extern uint64_t g_o2n_frame_tls;
 extern O2nFrameWaits g_o2n_frame_waits;
-extern uint64_t g_o2n_feed_tls;
+extern uint64_t g_o2n_feed_tls;        /* the feed thread */
 extern O2nFrameWaits g_o2n_feed_waits;
 
 extern uint64_t g_o2n_hid_shmem;         /* where input is mapped */
@@ -217,7 +218,7 @@ void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without);
 
 /* game memory: may it be read or written, and what is at an address */
 bool o2n_gate_readable(uint64_t addr, uint64_t size);
-bool o2n_gate_writable(uint64_t addr, uint64_t size);
+bool o2n_gate_writable(uint64_t addr, uint64_t size); /* too */
 void o2n_gate_describe(uint64_t addr, char *out, unsigned outsz);
 
 /* ---- stopping ---- */
