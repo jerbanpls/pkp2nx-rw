@@ -1,131 +1,129 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
+
 #include "o2n/loader.h"
 
 #include <switch.h>
 
-#include "o2n/gate.h"
 #include "o2n/log.h"
 
-size_t __nx_heap_size = O2N_LAUNCHER_HEAP;
-/* The launcher's SD card access: 2 fsp-srv sessions, not libnx's 3.
-   Atmosphère's ams.mitm takes at most 61 fsp-srv sessions at once for every
-   program it intercepts, and too few are left for hbmenu over the game (see
-   fs_clone in ipc.c). The RomFS reads use the first session directly. The
-   second keeps the shader pack's prefetch reads apart from the runtime's
-   file writes. */
+size_t __nx_heap_size    = O2N_LAUNCHER_HEAP;
 u32 __nx_fs_num_sessions = 2;
 
-static Handle g_self;
-static uint64_t g_heap_base;
+extern void o2n_svc_trampoline(void);
 
-static void self_receive_thread(void *arg)
+static Handle g_self_handle = 0;
+static uint64_t g_heap_base = 0;
+
+static void self_receiver_entry(void *arg)
 {
-    Handle session = (Handle)(uintptr_t)arg;
-    void *base = armGetTls();
-    hipcMakeRequestInline(base);
+    Handle srv = (Handle)(uintptr_t)arg;
+    HipcRequest req = hipcMakeRequestInline(armGetTls(), .num_copy_handles = 0);
+    (void)req;
+
     s32 idx = 0;
-    Result rc = svcReplyAndReceive(&idx, &session, 1, INVALID_HANDLE, UINT64_MAX);
-    if (R_SUCCEEDED(rc)) {
-        HipcParsedRequest r = hipcParseRequest(base);
-        if (r.meta.num_copy_handles == 1) {
-            g_self = r.data.copy_handles[0];
-        }
+    if (R_SUCCEEDED(svcReplyAndReceive(&idx, &srv, 1, INVALID_HANDLE, UINT64_MAX))) {
+        HipcParsedRequest parsed = hipcParseRequest(armGetTls());
+        if (parsed.meta.num_copy_handles == 1)
+            g_self_handle = parsed.data.copy_handles[0];
     }
-    svcCloseHandle(session);
+    svcCloseHandle(srv);
 }
 
-/* A session's slot in the process's session limit comes back when the
-   kernel destroys the session, after both of its ends are closed (mesosphere
-   KSession::PostDestroy). Closing the runtime's end of a service session does
-   not do that by itself: the service closes its end in its own loop, later.
-   So a new session right after smExit() can fail at first. Each try waits
-   5 ms, up to 1 s in all. 0x10801 is mesosphere's LimitReached. */
-#define O2N_SESSION_TRIES 200
-
-/* Reconnect to sm: after o2n_loader_self released it. */
 uint32_t o2n_sm_reopen(void)
 {
-    Result rc = 0;
-    int i;
-    for (i = 0; i < O2N_SESSION_TRIES; i++) {
+    Result rc   = 0;
+    int retries = 0;
+    for (int i = 0; i < 200; ++i) {
         rc = smInitialize();
-        if (R_VALUE(rc) != KERNELRESULT(OutOfResource)) {
+        if (rc != KERNELRESULT(OutOfResource))
             break;
-        }
+        ++retries;
         svcSleepThread(5000000ULL);
     }
+
     if (R_FAILED(rc)) {
         O2N_ERR("reconnecting to sm: failed: 0x%x (services can no longer be opened)", rc);
-    } else if (i) {
-        O2N_INFO("reconnecting to sm: the session slot came back after %d ms", i * 5);
+    } else if (retries > 0) {
+        O2N_INFO("reconnecting to sm: the session slot came back after %d ms", retries * 5);
     }
     return rc;
 }
 
 uint32_t o2n_loader_self(uint32_t *out_rc)
 {
-    if (g_self) {
+    if (g_self_handle) {
         *out_rc = 0;
-        return g_self;
+        return g_self_handle;
     }
-    /* pm gives the application resource group exactly one session
-       (SessionCountMax = 1), and libnx's sm: connection holds it. Release
-       sm: while the private session exists, as nx-hbloader does. */
+
     smExit();
-    Handle server, client;
-    Result rc = 0;
-    int i;
-    for (i = 0; i < O2N_SESSION_TRIES; i++) {
-        rc = svcCreateSession(&server, &client, 0, 0);
-        if (R_VALUE(rc) != KERNELRESULT(OutOfResource)) {
+
+    Handle srv  = INVALID_HANDLE;
+    Handle cli  = INVALID_HANDLE;
+    Result rc   = 0;
+    int retries = 0;
+    for (int i = 0; i < 200; ++i) {
+        rc = svcCreateSession(&srv, &cli, 0, 0);
+        if (rc != KERNELRESULT(OutOfResource))
             break;
-        }
+        ++retries;
         svcSleepThread(5000000ULL);
     }
-    if (R_SUCCEEDED(rc) && i) {
-        O2N_INFO("own process handle: the session slot came back after %d ms", i * 5);
-    }
+
     if (R_FAILED(rc)) {
         O2N_ERR("own process handle: svcCreateSession: 0x%x (no session slot after %d ms)", rc,
-                i * 5);
+                retries * 5);
         o2n_sm_reopen();
         *out_rc = rc;
         return 0;
     }
-    Thread t;
-    rc = threadCreate(&t, self_receive_thread, (void *)(uintptr_t)server, NULL, 0x1000, 0x2C,
-                      -2);
-    if (R_SUCCEEDED(rc)) {
-        rc = threadStart(&t);
-        if (R_SUCCEEDED(rc)) {
-            hipcMakeRequestInline(armGetTls(), .num_copy_handles = 1, )
-                .copy_handles[0] = CUR_PROCESS_HANDLE;
-            svcSendSyncRequest(client);
-            threadWaitForExit(&t);
+
+    if (retries > 0)
+        O2N_INFO("own process handle: the session slot came back after %d ms", retries * 5);
+
+    Thread thr;
+    Result trc = threadCreate(&thr, self_receiver_entry, (void *)(uintptr_t)srv, NULL, 0x1000,
+                              0x2C, -2);
+    if (R_SUCCEEDED(trc)) {
+        trc = threadStart(&thr);
+        if (R_SUCCEEDED(trc)) {
+            HipcRequest req = hipcMakeRequestInline(armGetTls(), .num_copy_handles = 1);
+            req.copy_handles[0] = CUR_PROCESS_HANDLE;
+            svcSendSyncRequest(cli);
+            threadWaitForExit(&thr);
         }
-        threadClose(&t);
+        threadClose(&thr);
     } else {
-        svcCloseHandle(server);
+        svcCloseHandle(srv);
     }
-    svcCloseHandle(client);
-    if (R_FAILED(rc)) {
-        O2N_ERR("own process handle: receiver thread: 0x%x", rc);
-    }
+
+    svcCloseHandle(cli);
+    if (R_FAILED(trc))
+        O2N_ERR("own process handle: receiver thread: 0x%x", trc);
+
     o2n_sm_reopen();
-    *out_rc = g_self ? 0 : (R_FAILED(rc) ? rc : MAKERESULT(Module_Libnx, LibnxError_NotFound));
-    return g_self;
+
+    if (g_self_handle)
+        *out_rc = 0;
+    else if (R_FAILED(trc))
+        *out_rc = trc;
+    else
+        *out_rc = MAKERESULT(Module_Libnx, LibnxError_NotFound);
+    return g_self_handle;
 }
 
 uint32_t o2n_heap_set_extra(uint64_t extra, uint64_t *extra_base)
 {
-    void *addr = NULL;
-    Result rc = svcSetHeapSize(&addr, O2N_LAUNCHER_HEAP + extra);
-    O2N_INFO("heap: SetHeapSize(0x%lx) -> 0x%x at 0x%lx", (unsigned long)(O2N_LAUNCHER_HEAP + extra),
-             rc, (unsigned long)(uintptr_t)addr);
+    void *addr     = NULL;
+    uint64_t total = O2N_LAUNCHER_HEAP + extra;
+    Result rc      = svcSetHeapSize(&addr, total);
+    O2N_INFO("heap: SetHeapSize(0x%lx) -> 0x%x at 0x%lx", (unsigned long)total, rc,
+             (unsigned long)(uintptr_t)addr);
     if (R_SUCCEEDED(rc)) {
         g_heap_base = (uint64_t)(uintptr_t)addr;
-        if (extra_base) {
+        if (extra_base)
             *extra_base = g_heap_base + O2N_LAUNCHER_HEAP;
-        }
     }
     return rc;
 }
@@ -133,85 +131,92 @@ uint32_t o2n_heap_set_extra(uint64_t extra, uint64_t *extra_base)
 uint64_t o2n_heap_base(void)
 {
     if (!g_heap_base) {
-        u64 v = 0;
-        svcGetInfo(&v, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0);
-        g_heap_base = v;
+        u64 val = 0;
+        if (R_SUCCEEDED(svcGetInfo(&val, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0)))
+            g_heap_base = val;
     }
     return g_heap_base;
 }
 
 void o2n_loader_launcher_image(uint64_t *start, uint64_t *end)
 {
-    MemoryInfo mi;
-    u32 pi;
-    svcQueryMemory(&mi, &pi, (u64)(uintptr_t)&o2n_svc_trampoline);
-    *start = mi.addr;
-    uint64_t a = mi.addr + mi.size;
-    for (;;) {
-        if (R_FAILED(svcQueryMemory(&mi, &pi, a))) {
+    MemoryInfo mi = {0};
+    u32 pi        = 0;
+    if (R_FAILED(svcQueryMemory(&mi, &pi, (uint64_t)(uintptr_t)&o2n_svc_trampoline)))
+        return;
+
+    *start        = mi.addr;
+    uint64_t cur  = mi.addr + mi.size;
+    uint64_t last = cur;
+    while (R_SUCCEEDED(svcQueryMemory(&mi, &pi, cur))) {
+        u32 t = mi.type & 0xFFu;
+        if (t != MemType_CodeStatic && t != MemType_CodeMutable)
             break;
-        }
-        if ((mi.type & 0xFF) != MemType_CodeStatic && (mi.type & 0xFF) != MemType_CodeMutable) {
+        last = mi.addr + mi.size;
+        if (last <= cur)
             break;
-        }
-        a = mi.addr + mi.size;
+        cur = last;
     }
-    *end = a;
+    *end = last;
 }
 
 uint32_t o2n_loader_protect_module(uint64_t base, const O2nNsoHeader *h, uint64_t size)
 {
-    Result rc;
-    uint32_t self_rc;
-    Handle self = o2n_loader_self(&self_rc);
-    if (!self) {
-        return self_rc;
-    }
-    uint64_t ro = h->seg[1].mem_off, rw = h->seg[2].mem_off;
-    struct {
-        uint64_t off, len;
+    uint32_t rc = 0;
+    Handle self = o2n_loader_self(&rc);
+    if (!self)
+        return rc;
+
+    uint64_t ro = h->seg[1].mem_off;
+    uint64_t rw = h->seg[2].mem_off;
+    const struct {
+        uint64_t off, end;
         u32 perm;
-    } parts[3] = {
+    } segs[3] = {
         {0, ro, Perm_Rx},
-        {ro, rw - ro, Perm_R},
-        {rw, size - rw, Perm_Rw},
+        {ro, rw, Perm_R},
+        {rw, size, Perm_Rw},
     };
-    for (int k = 0; k < 3; k++) {
-        if (!parts[k].len) {
+
+    for (int i = 0; i < 3; ++i) {
+        if (segs[i].end <= segs[i].off)
             continue;
-        }
-        rc = svcSetProcessMemoryPermission(self, base + parts[k].off, parts[k].len,
-                                           parts[k].perm);
-        if (R_FAILED(rc)) {
+        uint64_t len = segs[i].end - segs[i].off;
+        Result prc   = svcSetProcessMemoryPermission(self, base + segs[i].off, len, segs[i].perm);
+        if (R_FAILED(prc)) {
             O2N_ERR("SetProcessMemoryPermission(0x%lx, 0x%lx, %u) -> 0x%x",
-                    (unsigned long)(base + parts[k].off), (unsigned long)parts[k].len,
-                    parts[k].perm, rc);
-            return rc;
+                    (unsigned long)(base + segs[i].off), (unsigned long)len, segs[i].perm, prc);
+            return prc;
         }
     }
     return 0;
 }
 
-uint32_t o2n_loader_unmap_module(uint64_t dst, uint64_t src, const O2nNsoHeader *h,
-                                 uint64_t size)
+uint32_t o2n_loader_unmap_module(uint64_t dst, uint64_t src, const O2nNsoHeader *h, uint64_t size)
 {
-    uint32_t self_rc;
-    Handle self = o2n_loader_self(&self_rc);
-    if (!self) {
-        return self_rc;
-    }
-    uint64_t ro = h->seg[1].mem_off, rw = h->seg[2].mem_off;
-    uint64_t parts[3][2] = {{0, ro}, {ro, rw - ro}, {rw, size - rw}};
-    Result first = 0;
-    for (int k = 0; k < 3; k++) {
-        if (!parts[k][1]) {
+    uint32_t rc = 0;
+    Handle self = o2n_loader_self(&rc);
+    if (!self)
+        return rc;
+
+    uint64_t ro = h->seg[1].mem_off;
+    uint64_t rw = h->seg[2].mem_off;
+    const struct {
+        uint64_t off, end;
+    } segs[3] = {
+        {0, ro},
+        {ro, rw},
+        {rw, size},
+    };
+
+    uint32_t first_err = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (segs[i].end <= segs[i].off)
             continue;
-        }
-        Result rc = svcUnmapProcessCodeMemory(self, dst + parts[k][0], src + parts[k][0],
-                                              parts[k][1]);
-        if (R_FAILED(rc) && !first) {
-            first = rc;
-        }
+        uint64_t len = segs[i].end - segs[i].off;
+        Result urc   = svcUnmapProcessCodeMemory(self, dst + segs[i].off, src + segs[i].off, len);
+        if (R_FAILED(urc) && !first_err)
+            first_err = urc;
     }
-    return first;
+    return first_err;
 }

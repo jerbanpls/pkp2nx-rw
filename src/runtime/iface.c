@@ -1,306 +1,255 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
+
 #include "o2n/iface.h"
 
 #include "o2n/util.h"
 
-/* Runs on game threads (see GAME_THREAD_OBJS): data and lookups only. */
-
 typedef struct {
     uint16_t cmd;
-    uint8_t child;
-} Child;
+    uint8_t iface;
+} ChildMap;
 
 typedef struct {
     const char *name;
     bool local;
-    const uint16_t *s1;
-    uint16_t n_s1;
+    const uint16_t *rt;
+    uint16_t rt_n;
     const uint16_t *s2;
-    uint16_t n_s2;
-    const Child *child;
-    uint16_t n_child;
-    const uint16_t *rt; /* Switch 1 commands the runtime answers */
-    uint16_t n_rt;
-} Iface;
+    uint16_t s2_n;
+    const uint16_t *s1;
+    uint16_t s1_n;
+    const ChildMap *children;
+    uint16_t child_n;
+} IfaceDesc;
 
-#define N(a) (uint16_t)(sizeof(a) / sizeof((a)[0]))
-#define LIST(a) a, N(a)
-#define NOLIST NULL, 0
+#define LIST(a) (a), (uint16_t)(sizeof(a) / sizeof((a)[0]))
+#define NONE    NULL, 0
 
-/* appletOE. Command 10 (Switch 2 OpenApplicationProxy2) is renumbered to 0
-   by o2n_ipc_translate before it is classified. */
-static const uint16_t svc_s1[] = {0};
-static const uint16_t svc_s2[] = {10, 2000};
-static const Child svc_child[] = {{0, O2N_IF_AM_PROXY}};
+static const uint16_t s1_am_svc[]  = {0};
+static const uint16_t s2_am_svc[]  = {10, 2000};
+static const ChildMap ch_am_svc[]  = {{0, O2N_IF_AM_PROXY}};
 
-/* The game SDK's IApplicationProxy proxy has exactly these 11 commands. */
-static const uint16_t proxy_s1[] = {0, 1, 2, 3, 4, 10, 11, 20, 1000};
-static const uint16_t proxy_s2[] = {40, 60};
-static const Child proxy_child[] = {
-    {0, O2N_IF_AM_COMMON_STATE}, {1, O2N_IF_AM_SELF},
-    {2, O2N_IF_AM_WINDOW},       {3, O2N_IF_AM_AUDIO},
-    {4, O2N_IF_AM_DISPLAY},      {10, O2N_IF_AM_WINDING},
-    {11, O2N_IF_AM_APPLET_CREATOR}, {20, O2N_IF_AM_APP_FUNCS},
-    {1000, O2N_IF_AM_DEBUG},     {40, O2N_IF_AM_PERFORMANCE},
-    {60, O2N_IF_AM_GFX_SCALING},
+static const uint16_t s1_am_proxy[] = {0, 1, 2, 3, 4, 10, 11, 20, 1000};
+static const uint16_t s2_am_proxy[] = {40, 60};
+static const ChildMap ch_am_proxy[] = {
+    {0, O2N_IF_AM_COMMON_STATE},   {1, O2N_IF_AM_SELF},        {2, O2N_IF_AM_WINDOW},
+    {3, O2N_IF_AM_AUDIO},          {4, O2N_IF_AM_DISPLAY},     {10, O2N_IF_AM_WINDING},
+    {11, O2N_IF_AM_APPLET_CREATOR}, {20, O2N_IF_AM_APP_FUNCS}, {1000, O2N_IF_AM_DEBUG},
+    {40, O2N_IF_AM_PERFORMANCE},   {60, O2N_IF_AM_GFX_SCALING},
 };
 
-static const uint16_t common_s1[] = {
-    0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,   13,   14,   15,   20,
-    30,  31,  32,  40,  50,  51,  52,  53,  54,  55,  59,  60,  61,   62,   63,   64,   65,
-    66,  67,  68,  80,  90,  91,  100, 110, 120, 130, 200, 300, 310,  320,  400,  401,  500,
-    501, 502, 503, 600, 610, 611, 900, 910, 1000, 1001, 1002, 1003, 1004, 1005};
-static const uint16_t common_s2[] = {650, 651, 2000, 2010};
+static const uint16_t s1_common[] = {
+    0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,  11,  12,  13,  14,  15,  20,
+    30,  31,  32,  40,  50,  51,  52,  53,  54,  55,  59,  60,  61,  62,  63,  64,  65,
+    66,  67,  68,  80,  90,  91,  100, 110, 120, 130, 200, 300, 310, 320, 400, 401, 500,
+    501, 502, 503, 600, 610, 611, 900, 910, 1000, 1001, 1002, 1003, 1004, 1005,
+};
+static const uint16_t s2_common[] = {650, 651, 2000, 2010};
 
-static const uint16_t self_s1[] = {0,  1,  2,  3,  4,  9,  10,  11,  12,  13,  14,  15,  16,
-                                   17, 18, 19, 20, 21, 22, 23,  24,  40,  41,  42,  43,  44,
-                                   45, 46, 50, 51, 60, 61, 62,  63,  64,  65,  66,  67,  68,
-                                   69, 70, 71, 72, 73, 80, 90,  91,  100, 110, 120, 130, 200,
-                                   210, 211, 220, 221, 230, 240, 1000};
-/* 2000 is GetGraphicsSupervisor: it returns a session, not a domain object. */
-static const uint16_t self_s2[] = {2000, 2100, 2200, 2300, 2400, 2401, 2402};
+static const uint16_t s1_self[] = {
+    0,   1,   2,   3,   4,   9,   10,  11,  12,  13,  14,  15,  16,  17,  18,  19,  20,
+    21,  22,  23,  24,  40,  41,  42,  43,  44,  45,  46,  50,  51,  60,  61,  62,  63,
+    64,  65,  66,  67,  68,  69,  70,  71,  72,  73,  80,  90,  91,  100, 110, 120, 130,
+    200, 210, 211, 220, 221, 230, 240, 1000,
+};
+static const uint16_t s2_self[] = {2000, 2100, 2200, 2300, 2400, 2401, 2402};
 
-static const uint16_t window_s1[] = {0, 1, 2, 10, 11, 12, 20, 21};
-static const uint16_t audio_s1[] = {0, 1, 2, 3, 4, 5};
-static const uint16_t display_s1[] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13,
-                                      14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25, 26, 27, 28};
-static const uint16_t winding_s1[] = {0, 11, 21, 22, 23, 30, 40, 41};
-static const uint16_t creator_s1[] = {0, 1, 2, 3, 10, 11, 12};
-/* CreateLibraryApplet (0) and CreateLibraryAppletEx (3) return the applet's
-   accessor; CreateStorage, CreateTransferMemoryStorage and
-   CreateHandleStorage (10-12) a storage. */
-static const Child creator_child[] = {{0, O2N_IF_AM_LA_ACCESSOR},
-                                      {3, O2N_IF_AM_LA_ACCESSOR},
-                                      {10, O2N_IF_AM_STORAGE},
-                                      {11, O2N_IF_AM_STORAGE},
-                                      {12, O2N_IF_AM_STORAGE}};
-/* ILibraryAppletAccessor, as the reference HLE lists it (90 and 170 are
-   firmware 20 and 22 additions). PopOutData (101) and PopInteractiveOutData
-   (104) return a storage. Followed so the library applet log can name the
-   applet's steps; every command is still sent. */
-static const uint16_t la_s1[] = {0,  1,  10, 20,  25,  30,  50,  60,  70,  80,  81, 90,
-                                 100, 101, 102, 103, 104, 105, 106, 110, 120, 150, 160, 170};
-static const Child la_child[] = {{101, O2N_IF_AM_STORAGE}, {104, O2N_IF_AM_STORAGE}};
-/* am IStorage: 0 Open (its accessor), 1 OpenTransferStorage. */
-static const uint16_t am_storage_s1[] = {0, 1};
-static const Child am_storage_child[] = {{0, O2N_IF_AM_STORAGE_ACCESSOR}};
-/* am IStorageAccessor: 0 GetSize, 10 Write, 11 Read. */
-static const uint16_t am_storage_acc_s1[] = {0, 10, 11};
+static const uint16_t s1_window[]  = {0, 1, 2, 10, 11, 12, 20, 21};
+static const uint16_t s1_audio[]   = {0, 1, 2, 3, 4, 5};
+static const uint16_t s1_display[] = {
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    20, 21, 22, 23, 24, 25, 26, 27, 28,
+};
+static const uint16_t s1_winding[] = {0, 11, 21, 22, 23, 30, 40, 41};
 
-static const uint16_t funcs_s1[] = {
-    1,   10,  11,  12,  13,  14,  15,  20,  21,  22,  23,  24,  25,  26,   27,  28,  29,  30,
-    31,  32,  33,  34,  35,  36,  37,  40,  50,  60,  65,  66,  67,  68,  70,   71,  72,  80,
-    90,  100, 101, 102, 110, 111, 112, 113, 120, 121, 122, 123, 124, 130, 131,  140, 141, 150,
-    151, 160, 170, 180, 181, 190, 200, 210, 220, 300, 310, 320, 330, 500, 1000, 1001};
-static const uint16_t funcs_s2[] = {230, 321};
-
-static const uint16_t debug_s1[] = {0,   1,   10,  20,  30,  31,  40,  50,  51,  52,  53,  100,
-                                    101, 110, 111, 120, 121, 122, 130, 131, 132, 140, 150, 200,
-                                    210, 300, 410, 411, 412, 430, 431, 900, 910, 1000, 1001};
-static const uint16_t debug_s2[] = {400, 401, 402, 403, 2000, 10000};
-
-/* Local interfaces: the commands of the game SDK's proxy classes, named after
-   the nn::oe functions that send them. ipc.c implements graphics scaling 10
-   and 1050; the others are answered with O2N_IPC_RC_UNKNOWN_COMMAND.
-     performance: 0 IsCpuOverclockEnabled, 1 SetCpuOverclockEnabled(bool)
-     graphics scaling: 10 GetGraphicsScalingParameters (12 bytes out),
-       1000 SetSupportingGraphicsScalingParametersForDebug, 1010
-       SetGpuQuotaForDebug, 1020 ClearGpuQuotaForDebug, 1030
-       SetScreenRatioForDebug, 1040 ClearScreenRatioForDebug, 1050
-       SetGraphicsScaleChangedNotificationEnabled(bool) */
-static const uint16_t perf_cmds[] = {0, 1};
-static const uint16_t gfx_cmds[] = {10, 1000, 1010, 1020, 1030, 1040, 1050};
-
-/* fsp-srv IFileSystemProxy. Not classified command by command: unlike am, fs
-   answers a command it does not know with an error. 200
-   OpenDataStorageByCurrentProcess returns the title's RomFS, which the
-   installed NSP does not carry (fs answers 2-1001, partition not found).
-   The runtime serves the dump's RomFS instead. 202 OpenDataStorageByDataId
-   serves an add-on content (DLC) RomFS the runtime holds (romfs_boot.c). */
-static const uint16_t fs_rt[] = {200, 202};
-/* The commands that hand out an IFileSystem: 7 OpenFileSystemWithPatch, 8
-   OpenFileSystemWithId, 11 OpenBisFileSystem, 18 OpenSdCardFileSystem, 31
-   OpenGameCardFileSystem, 51 OpenSaveDataFileSystem, 52
-   OpenSaveDataFileSystemBySystemSaveDataId, 53 OpenReadOnlySaveDataFileSystem,
-   130 OpenCustomStorageFileSystem. Followed so an IFile is known as one
-   (ipc.c, file reads larger than their file). */
-static const Child fs_child[] = {{7, O2N_IF_FS_FILESYSTEM},   {8, O2N_IF_FS_FILESYSTEM},
-                                 {11, O2N_IF_FS_FILESYSTEM},  {18, O2N_IF_FS_FILESYSTEM},
-                                 {31, O2N_IF_FS_FILESYSTEM},  {51, O2N_IF_FS_FILESYSTEM},
-                                 {52, O2N_IF_FS_FILESYSTEM},  {53, O2N_IF_FS_FILESYSTEM},
-                                 {130, O2N_IF_FS_FILESYSTEM}, {200, O2N_IF_FS_ROM_STORAGE},
-                                 {202, O2N_IF_FS_ROM_STORAGE}};
-/* IFileSystem: 0 CreateFile .. 16 GetFileSystemAttribute (8 OpenFile, 9
-   OpenDirectory). IFile: 0 Read, 1 Write, 2 Flush, 3 SetSize, 4 GetSize, 5
-   OperateRange, 6 OperateRangeWithBuffer. Listed so their calls stay on the
-   path of plain Switch 1 commands. */
-static const uint16_t filesystem_s1[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
-static const Child filesystem_child[] = {{8, O2N_IF_FS_FILE}};
-static const uint16_t file_s1[] = {0, 1, 2, 3, 4, 5, 6};
-/* IStorage: 0 Read, 1 Write, 2 Flush, 3 SetSize, 4 GetSize, 5 OperateRange. */
-static const uint16_t storage_cmds[] = {0, 1, 2, 3, 4, 5};
-
-/* ldn:u (local wireless). IUserServiceCreator 0 CreateUserLocalCommunicationService.
-   IUserLocalCommunicationService, Switch 1 commands: 0 GetState, 1
-   GetNetworkInfo, 2 GetIpv4Address, 3 GetDisconnectReason, 4 GetSecurityParameter,
-   5 GetNetworkConfig, 100 AttachStateChangeEvent, 101 GetNetworkInfoLatestUpdate,
-   102 Scan, 103 ScanPrivate, 104 SetWirelessControllerRestriction, 200
-   OpenAccessPoint, 201 CloseAccessPoint, 202 CreateNetwork, 203
-   CreateNetworkPrivate, 204 DestroyNetwork, 205 Reject, 206
-   SetAdvertiseData, 207 SetStationAcceptPolicy, 208 AddAcceptFilterEntry,
-   209 ClearAcceptFilter, 300 OpenStation, 301 CloseStation, 302 Connect, 303
-   ConnectPrivate, 304 Disconnect, 400 Finalize, 401 Initialize, 402
-   Initialize2. Switch 2: 106 SetProtocol (the Switch 2 SDK's nn::ldn::Initialize
-   sends it after 402 and gives up if it fails; firmware 20.5 refuses it with
-   2203-0029, 22.5 accepts it). ipc.c answers 106 with success on every
-   firmware, so both consoles of a session keep the default protocol. */
-static const uint16_t ldn_creator_s1[] = {0};
-static const Child ldn_creator_child[] = {{0, O2N_IF_LDN_USER}};
-static const uint16_t ldn_user_s1[] = {0,   1,   2,   3,   4,   5,   100, 101, 102, 103, 104,
-                                       200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 300,
-                                       301, 302, 303, 304, 400, 401, 402};
-static const uint16_t ldn_user_s2[] = {106};
-
-/* acc:u0 (Cloud Islands, ipc.c acc_fix). IAccountServiceForApplication: 0
-   GetUserCount, 1 GetUserExistence, 2 ListAllUsers, 3 ListOpenUsers, 4
-   GetLastOpenedUser, 5 GetProfile, 50 IsUserRegistrationRequestPermitted, 51
-   TrySelectUserWithoutInteraction, 100/140/160 initialize / ListQualifiedUsers /
-   store, 101 GetBaasAccountManagerForApplication, 102 AuthenticateApplicationAsync,
-   110/111 save data thumbnails, 120 CreateGuestLoginRequest, 130/131 open users,
-   150 IsUserAccountSwitchLocked. IManagerForApplication: 0 CheckAvailability, 1
-   GetAccountId, 2 EnsureIdTokenCacheAsync, 3 LoadIdTokenCache (Switch 2 also 4, which
-   is left unclassified so it is sent and ipc.c rewrites the reply), 130
-   GetNintendoAccountUserResourceCacheForApplication, 150 CreateAuthorizationRequest,
-   160 StoreOpenContext, 170 LoadNetworkServiceLicenseKindAsync. IAsyncContext: 0
-   GetSystemEvent, 1 Cancel, 2 HasDone, 3 GetResult; the licence one adds 100
-   GetNetworkServiceLicenseKind. */
-static const uint16_t acc_root_s1[] = {0, 1, 2, 3, 4, 5, 50, 51, 100, 101, 102, 103, 110,
-                                       111, 120, 130, 131, 140, 141, 150, 160};
-static const Child acc_root_child[] = {{101, O2N_IF_ACC_MANAGER}};
-static const uint16_t acc_mgr_s1[] = {0, 1, 2, 3, 130, 150, 160, 170};
-static const Child acc_mgr_child[] = {{2, O2N_IF_ACC_ASYNC}, {170, O2N_IF_ACC_LICENSE_ASYNC}};
-static const uint16_t acc_async_s1[] = {0, 1, 2, 3};
-static const uint16_t acc_lic_s1[] = {0, 1, 2, 3, 100};
-/* ssl:s (Cloud Islands, ipc.c ssl_fix). ISslService: 0 CreateContext, 1
-   GetContextCount, 2 GetCertificates, 3 GetCertificateBufSize, 4 DebugIoctl, 5
-   SetInterfaceVersion, 6 FlushSessionCache, 7 SetDebugOption, 8 GetDebugOption,
-   9 ClearTls12FallbackFlag, 100 CreateContextForSystem, 101 SetThreadCoreMask, 102
-   GetThreadCoreMask, 103 VerifySignature. ISslContext 2 CreateConnection. */
-static const uint16_t ssl_root_s1[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 101, 102, 103};
-static const Child ssl_root_child[] = {{0, O2N_IF_SSL_CONTEXT}, {100, O2N_IF_SSL_CONTEXT}};
-static const Child ssl_ctx_child[] = {{2, O2N_IF_SSL_CONNECTION}};
-
-static const Iface k_ifaces[O2N_IF_COUNT] = {
-    [O2N_IF_NONE] = {"?", false, NOLIST, NOLIST, NOLIST},
-    [O2N_IF_AM_SERVICE] = {"IApplicationProxyService", false, LIST(svc_s1), LIST(svc_s2),
-                           LIST(svc_child)},
-    [O2N_IF_AM_PROXY] = {"IApplicationProxy", false, LIST(proxy_s1), LIST(proxy_s2),
-                         LIST(proxy_child)},
-    [O2N_IF_AM_COMMON_STATE] = {"ICommonStateGetter", false, LIST(common_s1), LIST(common_s2),
-                                NOLIST},
-    [O2N_IF_AM_SELF] = {"ISelfController", false, LIST(self_s1), LIST(self_s2), NOLIST},
-    [O2N_IF_AM_WINDOW] = {"IWindowController", false, LIST(window_s1), NOLIST, NOLIST},
-    [O2N_IF_AM_AUDIO] = {"IAudioController", false, LIST(audio_s1), NOLIST, NOLIST},
-    [O2N_IF_AM_DISPLAY] = {"IDisplayController", false, LIST(display_s1), NOLIST, NOLIST},
-    [O2N_IF_AM_WINDING] = {"IProcessWindingController", false, LIST(winding_s1), NOLIST, NOLIST},
-    [O2N_IF_AM_APPLET_CREATOR] = {"ILibraryAppletCreator", false, LIST(creator_s1), NOLIST,
-                                  LIST(creator_child)},
-    [O2N_IF_AM_APP_FUNCS] = {"IApplicationFunctions", false, LIST(funcs_s1), LIST(funcs_s2),
-                             NOLIST},
-    [O2N_IF_AM_DEBUG] = {"IDebugFunctions", false, LIST(debug_s1), LIST(debug_s2), NOLIST},
-    [O2N_IF_AM_PERFORMANCE] = {"IPerformanceFunctions", true, NOLIST, LIST(perf_cmds), NOLIST},
-    [O2N_IF_AM_GFX_SCALING] = {"IGraphicsScalingParametersFunctions", true, NOLIST,
-                               LIST(gfx_cmds), NOLIST},
-    [O2N_IF_FS_PROXY] = {"IFileSystemProxy", false, NOLIST, NOLIST, LIST(fs_child), LIST(fs_rt)},
-    [O2N_IF_FS_ROM_STORAGE] = {"IStorage (RomFS)", true, NOLIST, LIST(storage_cmds), NOLIST},
-    [O2N_IF_AM_LA_ACCESSOR] = {"ILibraryAppletAccessor", false, LIST(la_s1), NOLIST,
-                               LIST(la_child)},
-    [O2N_IF_AM_STORAGE] = {"IStorage", false, LIST(am_storage_s1), NOLIST,
-                           LIST(am_storage_child)},
-    [O2N_IF_AM_STORAGE_ACCESSOR] = {"IStorageAccessor", false, LIST(am_storage_acc_s1), NOLIST,
-                                    NOLIST},
-    [O2N_IF_LDN_CREATOR] = {"IUserServiceCreator", false, LIST(ldn_creator_s1), NOLIST,
-                            LIST(ldn_creator_child)},
-    [O2N_IF_LDN_USER] = {"IUserLocalCommunicationService", false, LIST(ldn_user_s1),
-                         LIST(ldn_user_s2), NOLIST},
-    [O2N_IF_ACC_ROOT] = {"IAccountServiceForApplication", false, LIST(acc_root_s1), NOLIST,
-                         LIST(acc_root_child)},
-    [O2N_IF_ACC_MANAGER] = {"IManagerForApplication", false, LIST(acc_mgr_s1), NOLIST,
-                            LIST(acc_mgr_child)},
-    [O2N_IF_ACC_ASYNC] = {"IAsyncContext", false, LIST(acc_async_s1), NOLIST, NOLIST},
-    [O2N_IF_ACC_LICENSE_ASYNC] = {"IAsyncNetworkServiceLicenseKindContext", false,
-                                  LIST(acc_lic_s1), NOLIST, NOLIST},
-    [O2N_IF_SSL_ROOT] = {"ISslService", false, LIST(ssl_root_s1), NOLIST, LIST(ssl_root_child)},
-    [O2N_IF_SSL_CONTEXT] = {"ISslContext", false, NOLIST, NOLIST, LIST(ssl_ctx_child)},
-    [O2N_IF_SSL_CONNECTION] = {"ISslConnection", false, NOLIST, NOLIST, NOLIST},
-    [O2N_IF_FS_FILESYSTEM] = {"IFileSystem", false, LIST(filesystem_s1), NOLIST,
-                              LIST(filesystem_child)},
-    [O2N_IF_FS_FILE] = {"IFile", false, LIST(file_s1), NOLIST, NOLIST},
+static const uint16_t s1_la_creator[] = {0, 1, 2, 3, 10, 11, 12};
+static const ChildMap ch_la_creator[] = {
+    {0, O2N_IF_AM_LA_ACCESSOR}, {3, O2N_IF_AM_LA_ACCESSOR},
+    {10, O2N_IF_AM_STORAGE},    {11, O2N_IF_AM_STORAGE},    {12, O2N_IF_AM_STORAGE},
 };
 
-static const Iface *get(O2nIface k)
+static const uint16_t s1_app_funcs[] = {
+    1,   10,  11,  12,  13,  14,  15,  20,  21,  22,  23,  24,  25,  26,  27,  28,  29,
+    30,  31,  32,  33,  34,  35,  36,  37,  40,  50,  60,  65,  66,  67,  68,  70,  71,
+    72,  80,  90,  100, 101, 102, 110, 111, 112, 113, 120, 121, 122, 123, 124, 130, 131,
+    140, 141, 150, 151, 160, 170, 180, 181, 190, 200, 210, 220, 300, 310, 320, 330, 500,
+    1000, 1001,
+};
+static const uint16_t s2_app_funcs[] = {230, 321};
+
+static const uint16_t s1_debug[] = {
+    0,   1,   10,  20,  30,  31,  40,  50,  51,  52,  53,  100, 101, 110, 111, 120, 121,
+    122, 130, 131, 132, 140, 150, 200, 210, 300, 410, 411, 412, 430, 431, 900, 910, 1000,
+    1001,
+};
+static const uint16_t s2_debug[] = {400, 401, 402, 403, 2000, 10000};
+
+static const uint16_t s2_perf[] = {0, 1};
+static const uint16_t s2_gfx[]  = {10, 1000, 1010, 1020, 1030, 1040, 1050};
+
+static const uint16_t rt_fs_proxy[] = {200, 202};
+static const ChildMap ch_fs_proxy[] = {
+    {7, O2N_IF_FS_FILESYSTEM},  {8, O2N_IF_FS_FILESYSTEM},   {11, O2N_IF_FS_FILESYSTEM},
+    {18, O2N_IF_FS_FILESYSTEM}, {31, O2N_IF_FS_FILESYSTEM},  {51, O2N_IF_FS_FILESYSTEM},
+    {52, O2N_IF_FS_FILESYSTEM}, {53, O2N_IF_FS_FILESYSTEM},  {130, O2N_IF_FS_FILESYSTEM},
+    {200, O2N_IF_FS_ROM_STORAGE}, {202, O2N_IF_FS_ROM_STORAGE},
+};
+
+static const uint16_t s2_fs_rom[] = {0, 1, 2, 3, 4, 5};
+
+static const uint16_t s1_la_acc[] = {
+    0, 1, 10, 20, 25, 30, 50, 60, 70, 80, 81, 90, 100, 101, 102, 103, 104, 105, 106,
+    110, 120, 150, 160, 170,
+};
+static const ChildMap ch_la_acc[] = {{101, O2N_IF_AM_STORAGE}, {104, O2N_IF_AM_STORAGE}};
+
+static const uint16_t s1_storage[] = {0, 1};
+static const ChildMap ch_storage[] = {{0, O2N_IF_AM_STORAGE_ACCESSOR}};
+static const uint16_t s1_st_acc[]  = {0, 10, 11};
+
+static const uint16_t s1_ldn_cr[] = {0};
+static const ChildMap ch_ldn_cr[] = {{0, O2N_IF_LDN_USER}};
+static const uint16_t s1_ldn_u[]  = {
+    0, 1, 2, 3, 4, 5, 100, 101, 102, 103, 104,
+    200, 201, 202, 203, 204, 205, 206, 207, 208, 209,
+    300, 301, 302, 303, 304, 400, 401, 402,
+};
+static const uint16_t s2_ldn_u[] = {106};
+
+static const uint16_t s1_acc_r[] = {
+    0, 1, 2, 3, 4, 5, 50, 51, 100, 101, 102, 103, 110, 111, 120, 130, 131, 140, 141, 150, 160,
+};
+static const ChildMap ch_acc_r[] = {{101, O2N_IF_ACC_MANAGER}};
+static const uint16_t s1_acc_m[] = {0, 1, 2, 3, 130, 150, 160, 170};
+static const ChildMap ch_acc_m[] = {
+    {2, O2N_IF_ACC_ASYNC},
+    {170, O2N_IF_ACC_LICENSE_ASYNC},
+};
+static const uint16_t s1_acc_a[]  = {0, 1, 2, 3};
+static const uint16_t s1_acc_la[] = {0, 1, 2, 3, 100};
+
+static const uint16_t s1_ssl_r[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 100, 101, 102, 103};
+static const ChildMap ch_ssl_r[] = {{0, O2N_IF_SSL_CONTEXT}, {100, O2N_IF_SSL_CONTEXT}};
+static const ChildMap ch_ssl_c[] = {{2, O2N_IF_SSL_CONNECTION}};
+
+static const uint16_t s1_fs_fs[] = {
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+};
+static const ChildMap ch_fs_fs[] = {{8, O2N_IF_FS_FILE}};
+static const uint16_t s1_fs_f[]  = {0, 1, 2, 3, 4, 5, 6};
+
+static const IfaceDesc g_table[O2N_IF_COUNT] = {
+    [O2N_IF_NONE]               = {"?", false, NONE, NONE, NONE, NONE},
+    [O2N_IF_AM_SERVICE]         = {"IApplicationProxyService", false, NONE, LIST(s2_am_svc),
+                                   LIST(s1_am_svc), LIST(ch_am_svc)},
+    [O2N_IF_AM_PROXY]           = {"IApplicationProxy", false, NONE, LIST(s2_am_proxy),
+                                   LIST(s1_am_proxy), LIST(ch_am_proxy)},
+    [O2N_IF_AM_COMMON_STATE]    = {"ICommonStateGetter", false, NONE, LIST(s2_common),
+                                   LIST(s1_common), NONE},
+    [O2N_IF_AM_SELF]            = {"ISelfController", false, NONE, LIST(s2_self),
+                                   LIST(s1_self), NONE},
+    [O2N_IF_AM_WINDOW]          = {"IWindowController", false, NONE, NONE, LIST(s1_window), NONE},
+    [O2N_IF_AM_AUDIO]           = {"IAudioController", false, NONE, NONE, LIST(s1_audio), NONE},
+    [O2N_IF_AM_DISPLAY]         = {"IDisplayController", false, NONE, NONE, LIST(s1_display), NONE},
+    [O2N_IF_AM_WINDING]         = {"IProcessWindingController", false, NONE, NONE,
+                                   LIST(s1_winding), NONE},
+    [O2N_IF_AM_APPLET_CREATOR]  = {"ILibraryAppletCreator", false, NONE, NONE,
+                                   LIST(s1_la_creator), LIST(ch_la_creator)},
+    [O2N_IF_AM_APP_FUNCS]       = {"IApplicationFunctions", false, NONE, LIST(s2_app_funcs),
+                                   LIST(s1_app_funcs), NONE},
+    [O2N_IF_AM_DEBUG]           = {"IDebugFunctions", false, NONE, LIST(s2_debug), LIST(s1_debug),
+                                   NONE},
+    [O2N_IF_AM_PERFORMANCE]     = {"IPerformanceFunctions", true, NONE, LIST(s2_perf), NONE, NONE},
+    [O2N_IF_AM_GFX_SCALING]     = {"IGraphicsScalingParametersFunctions", true, NONE, LIST(s2_gfx),
+                                   NONE, NONE},
+    [O2N_IF_FS_PROXY]           = {"IFileSystemProxy", false, LIST(rt_fs_proxy), NONE, NONE,
+                                   LIST(ch_fs_proxy)},
+    [O2N_IF_FS_ROM_STORAGE]     = {"IStorage (RomFS)", true, NONE, LIST(s2_fs_rom), NONE, NONE},
+    [O2N_IF_AM_LA_ACCESSOR]     = {"ILibraryAppletAccessor", false, NONE, NONE, LIST(s1_la_acc),
+                                   LIST(ch_la_acc)},
+    [O2N_IF_AM_STORAGE]         = {"IStorage", false, NONE, NONE, LIST(s1_storage),
+                                   LIST(ch_storage)},
+    [O2N_IF_AM_STORAGE_ACCESSOR] = {"IStorageAccessor", false, NONE, NONE, LIST(s1_st_acc), NONE},
+    [O2N_IF_LDN_CREATOR]        = {"IUserServiceCreator", false, NONE, NONE, LIST(s1_ldn_cr),
+                                   LIST(ch_ldn_cr)},
+    [O2N_IF_LDN_USER]           = {"IUserLocalCommunicationService", false, NONE, LIST(s2_ldn_u),
+                                   LIST(s1_ldn_u), NONE},
+    [O2N_IF_ACC_ROOT]           = {"IAccountServiceForApplication", false, NONE, NONE,
+                                   LIST(s1_acc_r), LIST(ch_acc_r)},
+    [O2N_IF_ACC_MANAGER]        = {"IManagerForApplication", false, NONE, NONE, LIST(s1_acc_m),
+                                   LIST(ch_acc_m)},
+    [O2N_IF_ACC_ASYNC]          = {"IAsyncContext", false, NONE, NONE, LIST(s1_acc_a), NONE},
+    [O2N_IF_ACC_LICENSE_ASYNC]  = {"IAsyncNetworkServiceLicenseKindContext", false, NONE, NONE,
+                                   LIST(s1_acc_la), NONE},
+    [O2N_IF_SSL_ROOT]           = {"ISslService", false, NONE, NONE, LIST(s1_ssl_r),
+                                   LIST(ch_ssl_r)},
+    [O2N_IF_SSL_CONTEXT]        = {"ISslContext", false, NONE, NONE, NONE, LIST(ch_ssl_c)},
+    [O2N_IF_SSL_CONNECTION]     = {"ISslConnection", false, NONE, NONE, NONE, NONE},
+    [O2N_IF_FS_FILESYSTEM]      = {"IFileSystem", false, NONE, NONE, LIST(s1_fs_fs),
+                                   LIST(ch_fs_fs)},
+    [O2N_IF_FS_FILE]            = {"IFile", false, NONE, NONE, LIST(s1_fs_f), NONE},
+};
+
+static const IfaceDesc *desc_of(O2nIface k)
 {
-    return (unsigned)k < O2N_IF_COUNT ? &k_ifaces[k] : &k_ifaces[O2N_IF_NONE];
+    if ((unsigned)k >= O2N_IF_COUNT)
+        return &g_table[O2N_IF_NONE];
+    return &g_table[k];
 }
 
-static bool in(const uint16_t *list, uint16_t n, uint32_t cmd)
+static bool has_cmd(const uint16_t *arr, uint16_t n, uint32_t cmd)
 {
-    for (uint16_t k = 0; k < n; k++) {
-        if (list[k] == cmd) {
+    for (uint16_t i = 0; i < n; ++i) {
+        if (arr[i] == cmd)
             return true;
-        }
     }
     return false;
 }
 
 const char *o2n_iface_name(O2nIface k)
 {
-    return get(k)->name;
+    return desc_of(k)->name;
 }
 
 bool o2n_iface_local(O2nIface k)
 {
-    return get(k)->local;
+    return desc_of(k)->local;
 }
 
 O2nCmdClass o2n_iface_classify(O2nIface k, uint32_t cmd)
 {
-    const Iface *f = get(k);
-    if (in(f->rt, f->n_rt, cmd)) {
+    const IfaceDesc *d = desc_of(k);
+    if (has_cmd(d->rt, d->rt_n, cmd))
         return O2N_CMD_RUNTIME;
-    }
-    if (f->local || in(f->s2, f->n_s2, cmd)) {
+    if (d->local || has_cmd(d->s2, d->s2_n, cmd))
         return O2N_CMD_SWITCH2;
-    }
-    return in(f->s1, f->n_s1, cmd) ? O2N_CMD_SWITCH1 : O2N_CMD_UNCLASSIFIED;
+    if (has_cmd(d->s1, d->s1_n, cmd))
+        return O2N_CMD_SWITCH1;
+    return O2N_CMD_UNCLASSIFIED;
 }
 
 O2nIface o2n_iface_child(O2nIface k, uint32_t cmd)
 {
-    const Iface *f = get(k);
-    for (uint16_t i = 0; i < f->n_child; i++) {
-        if (f->child[i].cmd == cmd) {
-            return (O2nIface)f->child[i].child;
-        }
+    const IfaceDesc *d = desc_of(k);
+    for (uint16_t i = 0; i < d->child_n; ++i) {
+        if (d->children[i].cmd == cmd)
+            return (O2nIface)d->children[i].iface;
     }
     return O2N_IF_NONE;
 }
 
 O2nIface o2n_iface_root(const char *service)
 {
-    if (o2n_strcmp(service, "appletOE") == 0) {
+    if (o2n_strcmp(service, "appletOE") == 0)
         return O2N_IF_AM_SERVICE;
-    }
-    if (o2n_strcmp(service, "fsp-srv") == 0) {
+    if (o2n_strcmp(service, "fsp-srv") == 0)
         return O2N_IF_FS_PROXY;
-    }
-    if (o2n_strcmp(service, "ldn:u") == 0) {
+    if (o2n_strcmp(service, "ldn:u") == 0)
         return O2N_IF_LDN_CREATOR;
-    }
-    if (o2n_strcmp(service, "acc:u0") == 0) {
+    if (o2n_strcmp(service, "acc:u0") == 0)
         return O2N_IF_ACC_ROOT;
-    }
-    if (o2n_strcmp(service, "ssl:s") == 0) {
+    if (o2n_strcmp(service, "ssl:s") == 0)
         return O2N_IF_SSL_ROOT;
-    }
     return O2N_IF_NONE;
 }
