@@ -511,17 +511,21 @@ def os_error_line(e):
     return "error: %s: %s%s" % (code, e.strerror or e, where)
 
 
+def chosen_title(args):
+    """The title ID of --title-id; None without one. Not each command has it."""
+    digits = getattr(args, "title_id", None)
+    try:
+        return int(digits, 16) if digits else None
+    except ValueError:
+        raise Error("usage", "--title-id takes 16 hex digits") from None
+
+
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        title_id = None
-        if getattr(args, "title_id", None):
-            try:
-                title_id = int(args.title_id, 16)
-            except ValueError:
-                raise Error("usage", "--title-id takes 16 hex digits") from None
+        title = chosen_title(args)
         with Nup(args.file) as nup:
-            COMMANDS[args.cmd](nup, args, title_id)
+            COMMANDS[args.cmd](nup, args, title)
     except Error as e:
         say("error: %s: %s" % (e.code, e.text))
         return 1

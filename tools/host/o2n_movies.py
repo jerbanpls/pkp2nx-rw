@@ -491,17 +491,24 @@ def extract(romfs, m, src):
     replace_with(src, data)
 
 
-def encode_opts(a, m, src):
-    """What decides an encode of src; recorded in <encode>.json."""
-    return {"max": list(a.max), "crf": a.crf, "speed": a.speed, "fps": a.fps,
-            "max_rate": cap_kbps(a, m.info["video"]) / 1000, "src": os.path.getsize(src)}
+def recipe(a, m, src):
+    """All that an encode of src depends on. <encode>.json holds the recipe it
+    was made by; with another one it is made again."""
+    wanted = {name: getattr(a, name) for name in ("max", "crf", "speed", "fps")}
+    wanted["max"] = list(a.max)
+    wanted["max_rate"] = cap_kbps(a, m.info["video"]) / 1000
+    wanted["src"] = os.path.getsize(src)
+    return wanted
 
 
 def kept(a, m, src, dst):
-    """Whether dst is an encode of src made with these options."""
+    """Is dst there, and made of src by the recipe that these options give?"""
+    if not os.path.isfile(dst):
+        return False
     try:
         with open(dst + ".json") as f:
-            return json.load(f) == encode_opts(a, m, src) and os.path.isfile(dst)
+            made_by = json.load(f)
+        return made_by == recipe(a, m, src)
     except (OSError, ValueError):
         return False
 
@@ -539,7 +546,7 @@ def encode(a, m, src, dst):
     if not kept(a, m, src, dst):
         encode_now(a, m, src, dst)
         with open(dst + ".json", "w") as f:
-            json.dump(encode_opts(a, m, src), f)
+            json.dump(recipe(a, m, src), f)
 
 
 class TimeLeft:
@@ -645,16 +652,17 @@ def parse_args():
     add("--list", action="store_true", help="list the movies and stop")
     add("--pack", help="output (default WORK/movies.pack)")
     add("--check", metavar="PACK",
-        help="whether PACK holds every movie these options re-encode, for this "
-             "dump; prints one line 'o2n_movies: check: {json}' and stops")
+        help="look only: does PACK have every movie that these options would re-encode from "
+             "this dump? The answer is a line 'o2n_movies: check: {json}'")
     a = ap.parse_args()
+    size = a.max.lower().split("x")
     try:
-        a.max = tuple(map(int, a.max.lower().split("x")))
+        width, height = a.max = tuple(int(side) for side in size)
     except ValueError:
-        a.max = ()
-    if len(a.max) != 2 or min(a.max) < 16:
         ap.error("--max takes WxH")
-    if a.max[0] > MAX_SIZE[0] or a.max[1] > MAX_SIZE[1]:
+    if width < 16 or height < 16:
+        ap.error("--max takes WxH")
+    if width > MAX_SIZE[0] or height > MAX_SIZE[1]:
         ap.error("--max takes at most %dx%d" % MAX_SIZE)
     if a.max_rate is not None and not 0 <= a.max_rate <= 100:
         ap.error("--max-rate takes 0..100 (Mbit/s)")
