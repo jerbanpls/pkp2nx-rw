@@ -1,64 +1,64 @@
 #version 460
-// FSR 1's first pass, part one (o2n/upscale.h): the edge analysis of EASU
-// (AMD FidelityFX FSR 1, MIT, notice in LICENSE-FSR1.txt) for each texel of
-// the crop. EASU adds, for each of the four texels nearest an output
-// pixel, that texel's direction and edge length weighted by the pixel's
-// bilinear weights; both depend only on the texel and its four neighbours.
-// So they are made here once per source texel, and the second part reads
-// the four of them blended with one bilinear fetch instead of working them
-// out again for each output pixel. Output (RGBA16F): x, y the direction, z
-// the edge length squared (x and y parts summed), for the crop and a ring
-// of one texel around it: EASU clamps each of its twelve texels to the
-// crop, so near the edge its four nearest can lie outside, with the
-// clamped texels' colours (the ring gives them, as the fetches here clamp
-// each texel too).
+// FSR 1's upscale, first half: the edges of the source (o2n/upscale.h).
+//
+// EASU, from AMD FidelityFX FSR 1 (MIT, notice in LICENSE-FSR1.txt), wants to know
+// how strong an edge is at an output pixel and where it points. It takes that from
+// the four source texels around the pixel, each by its bilinear weight. A texel's
+// own share needs nothing but the texel and the four beside it, so this pass works
+// it out once per source texel, and upeasu_fsh.glsl gets the weighted sum with one
+// bilinear fetch.
+//
+// Written, as RGBA16F: xy the direction, z the squared strength (that along x plus
+// that along y). The target is the crop with one more texel on each side, because
+// EASU repeats the crop's edge texels outward and a pixel near the edge has such
+// repeated ones among its four. Reads here repeat them the same way.
 
-layout (location = 0) out vec4 out_colour;
-layout (binding = 0) uniform sampler2D src;
-layout (std140, binding = 0) uniform Up {
-    vec4 frag; // output position: x = fc.x + frag.x, y = fc.y * frag.y + frag.z
-    vec4 map;  // source texel coordinate = output position * map.xy + map.zw
-    vec4 lim;  // texel centres of the crop's edges
-    vec4 misc; // xy: 1 / texture size, z: RCAS strength
-    ivec4 box; // first and last texel of the crop
+layout (location = 0) out vec4 result;
+layout (binding = 0) uniform sampler2D picture;
+
+// O2nUpUniforms (o2n/upscale.h), the same for every pass.
+layout (std140, binding = 0) uniform Block {
+    vec4 pixel;   // gl_FragCoord to output position: x + pixel.x, y * pixel.y + pixel.z
+    vec4 scale;   // output position to source texel: * scale.xy + scale.zw
+    vec4 centres; // not used here
+    vec4 extra;   // not used here
+    ivec4 crop;   // its first texel and its last
 };
 
+// One texel's luma, by FSR 1's cheap weights (twice the usual scale).
+float luma_at(ivec2 texel)
+{
+    vec3 c = texelFetch(picture, clamp(texel, crop.xy, crop.zw), 0).rgb;
 #ifdef O2N_TM
-// The tone-mapped variant (o2n/upscale.h; app/Makefile defines O2N_TM):
-// the source is linear light, read through c / (1 + max(r, g, b)).
-vec3 tonemap(vec3 c)
-{
+    // Linear light: c / (1 + its largest part), as in all the variants with O2N_TM,
+    // which app/Makefile defines.
     c = max(c, vec3(0.0));
-    return c / (1.0 + max(max(c.r, c.g), c.b));
-}
+    c = c / (1.0 + max(max(c.r, c.g), c.b));
 #endif
-
-float luma2(vec3 c)
-{
     return c.b * 0.5 + (c.r * 0.5 + c.g);
 }
 
-float lum(ivec2 p)
+// How much of an edge there is between `before` and `after`, 0 to 1: 1 on an even
+// slope, 0 when the middle is a peak.
+float strength(float before, float middle, float after, float slope)
 {
-#ifdef O2N_TM
-    return luma2(tonemap(texelFetch(src, clamp(p, box.xy, box.zw), 0).rgb));
-#else
-    return luma2(texelFetch(src, clamp(p, box.xy, box.zw), 0).rgb);
-#endif
+    float steepest = max(abs(after - middle), abs(middle - before));
+    return clamp(abs(slope) / max(steepest, 1.0 / 65536.0), 0.0, 1.0);
 }
 
 void main()
 {
-    vec2 o = vec2(gl_FragCoord.x + frag.x, gl_FragCoord.y * frag.y + frag.z);
-    ivec2 p = ivec2(floor(o * map.xy + map.zw));
-    // c the texel, a above, b left, d right, e below.
-    float la = lum(p + ivec2(0, -1)), lb = lum(p + ivec2(-1, 0)), lc = lum(p);
-    float ld = lum(p + ivec2(1, 0)), le = lum(p + ivec2(0, 1));
-    float dirx = ld - lb;
-    float lenx = max(abs(ld - lc), abs(lc - lb));
-    lenx = clamp(abs(dirx) / max(lenx, 1.0 / 65536.0), 0.0, 1.0);
-    float diry = le - la;
-    float leny = max(abs(le - lc), abs(lc - la));
-    leny = clamp(abs(diry) / max(leny, 1.0 / 65536.0), 0.0, 1.0);
-    out_colour = vec4(dirx, diry, lenx * lenx + leny * leny, 0.0);
+    vec2 pos = vec2(gl_FragCoord.x + pixel.x, gl_FragCoord.y * pixel.y + pixel.z);
+    ivec2 here = ivec2(floor(pos * scale.xy + scale.zw));
+    float up = luma_at(here + ivec2(0, -1));
+    float left = luma_at(here + ivec2(-1, 0));
+    float middle = luma_at(here);
+    float right = luma_at(here + ivec2(1, 0));
+    float down = luma_at(here + ivec2(0, 1));
+
+    float slope_x = right - left;
+    float sx = strength(left, middle, right, slope_x);
+    float slope_y = down - up;
+    float sy = strength(up, middle, down, slope_y);
+    result = vec4(slope_x, slope_y, sx * sx + sy * sy, 0.0);
 }
