@@ -2292,14 +2292,15 @@ static NvnShader *load_shader(uint64_t key)
 static uint32_t g_c1_n, g_c1_used; /* blocks, and bytes used in the last */
 static DkMemBlock g_c1[C1_BLOCKS];
 
-/* Where the copy of a key's segment is, an open table; size is the
-   segment's, used is 1 for an entry with a key. */
+/* Where the copy of a key's segment is: an open table of C1_MAP entries. */
 #define C1_MAP (1u << 15)
 typedef struct {
-    uint64_t key, gpu;
-    uint32_t size, used;
+    uint64_t key;
+    uint64_t gpu;  /* the copy */
+    uint32_t size; /* the segment's */
+    uint32_t used; /* 1: there is a key here */
 } C1Ent;
-static C1Ent *g_c1_map; /* C1_MAP of them */
+static C1Ent *g_c1_map;
 
 static uint32_t g_dither; /* gpu_ordered_dither */
 
@@ -4677,14 +4678,14 @@ static void wlog_buf(const NvnQueueHost *q, uint8_t kind, uint64_t a, uint64_t n
 /* One write in a fault report. True: it is near the fault address addr. */
 static bool wlog_line(const WlogEntry *e, uint64_t addr)
 {
-    char what[96], region[64] = "", rel[64] = "", as[16] = "";
-    what[0] = 0;
+    char what[96] = "", region[64] = "", rel[64] = "";
     if (e->tex) {
-        if (e->vfmt) {
-            snprintf(as, sizeof(as), " as 0x%x", e->vfmt);
-        }
-        snprintf(what, sizeof(what), " texture %u (%ux%u format 0x%x%s L%u/%u)", e->tex, e->w,
-                 e->h, e->fmt, as, e->level, e->layer);
+        /* The view: its own format, if it has one, and its place. */
+        char view[40];
+        const int at = e->vfmt ? snprintf(view, sizeof(view), " as 0x%x", e->vfmt) : 0;
+        snprintf(view + at, sizeof(view) - (size_t)at, " L%u/%u)", e->level, e->layer);
+        snprintf(what, sizeof(what), " texture %u (%ux%u format 0x%x%s", e->tex, e->w, e->h,
+                 e->fmt, view);
     }
     if (e->rw) {
         snprintf(region, sizeof(region), " region %d,%d %ux%u", e->rx, e->ry, e->rw, e->rh);
@@ -7381,12 +7382,11 @@ static uint32_t compute_gap(const NvnQueueHost *q)
 /* q dispatches compute shader key: part of the open stretch, or a new one. */
 static void compute_open(NvnQueueHost *q, uint64_t key)
 {
-    uint32_t n = q->cs_open ? q->cs_nkeys : 0;
     if (!q->cs_open) {
-        q->cs_open = true;
-        q->cs_nkeys = 0;
-        q->cs_bits = 0;
+        q->cs_bits = q->cs_nkeys = 0;
     }
+    q->cs_open = true;
+    uint32_t n = q->cs_nkeys;
     if (key_note(q->cs_keys, &n, sizeof(q->cs_keys) / sizeof(q->cs_keys[0]), key)) {
         q->cs_nkeys = (uint8_t)n;
     }
@@ -16436,8 +16436,9 @@ static uint32_t win_init(uint32_t slot)
         O2N_ERR("NVN: deko3d made no swapchain, so the window stays without one");
         return k_fail;
     }
-    w->sc_interval = w->interval > 0 ? w->interval : 1;
-    dkSwapchainSetSwapInterval(w->sc, (uint32_t)w->sc_interval);
+    const int32_t first = w->interval > 0 ? w->interval : 1;
+    w->sc_interval = first;
+    dkSwapchainSetSwapInterval(w->sc, (uint32_t)first);
     /* Nothing is shown yet. */
     memset(w->shown_crop, 0, sizeof(w->shown_crop));
     w->shown_interval = w->interval;
@@ -17193,14 +17194,19 @@ static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnW
     GUARD_END(&guard);
 }
 
+/* Device reset, with ovl_fini. */
+static void bisect_fini(void)
+{
+    const DkMemBlock labels = g_bis.mem;
+    memset(&g_bis, 0, sizeof(g_bis));
+    if (labels) {
+        dkMemBlockDestroy(labels);
+    }
+}
+
 /* Device reset: all starts anew but the font, which is the process's. */
 static void ovl_fini(void)
 {
-    /* gpu_bisect's labels go with it. */
-    if (g_bis.mem) {
-        dkMemBlockDestroy(g_bis.mem);
-    }
-    memset(&g_bis, 0, sizeof(g_bis));
     if (g_ovl.mem) {
         dkMemBlockDestroy(g_ovl.mem);
     }
@@ -18417,6 +18423,7 @@ static uint32_t device_reset(void)
     block_free(&g_support);
     block_free(&g_standin);
     g_standin_tried = false;
+    bisect_fini();
     ovl_fini();
     lscr_fini();
     if (g_load.started) { /* a second device: the game is past its start */
@@ -20431,21 +20438,21 @@ static void fp_cpu_log(uint64_t n)
                  TENTHS(ms10(service, n)), idle_rc);
     } else {
         const uint64_t known = game.ticks + service;
-        O2N_INFO("frame pacing: CPU a frame: cores 0, 1, 2 busy %lu.%lu, %lu.%lu, %lu.%lu ms of "
-                 "%lu.%lu; game threads %lu.%lu ms (%u ran), the service thread %lu.%lu, the "
-                 "rest %lu.%lu (runtime threads, ended threads, other processes)",
-                 TENTHS(ms10(busy[0], n)), TENTHS(ms10(busy[1], n)), TENTHS(ms10(busy[2], n)),
-                 TENTHS(ms10(wall, n)), TENTHS(ms10(game.ticks, n)), game.ran,
+        O2N_INFO("frame pacing: CPU a frame, of %lu.%lu ms: core 0 busy %lu.%lu, core 1 %lu.%lu, "
+                 "core 2 %lu.%lu; that is %lu.%lu ms of game threads (%u ran), %lu.%lu of the "
+                 "service thread and %lu.%lu of others (runtime, ended threads, other processes)",
+                 TENTHS(ms10(wall, n)), TENTHS(ms10(busy[0], n)), TENTHS(ms10(busy[1], n)),
+                 TENTHS(ms10(busy[2], n)), TENTHS(ms10(game.ticks, n)), game.ran,
                  TENTHS(ms10(service, n)), TENTHS(ms10(busy_all > known ? busy_all - known : 0, n)));
         if (has3) {
-            O2N_INFO("frame pacing:   core 3 busy %lu.%lu ms: the system's services%s",
-                     TENTHS(ms10(busy[3], n)),
-                     g_o2n_gate.core3 ? ", the graphics service thread and the threads the game "
-                                        "pins to its core 3 (in the figures above; fourth_core "
-                                        "on)"
-                     : use3 ? " and the graphics service thread (in the figures above; "
-                              "fourth_core service)"
-                            : "; no thread of the game's process runs there (fourth_core off)");
+            const char *const whose =
+                g_o2n_gate.core3 ? "and, in the figures above too, the graphics service thread "
+                                   "and what the game pins to its core 3 (fourth_core on)"
+                : use3 ? "and, in the figures above too, the graphics service thread (fourth_core "
+                         "service)"
+                       : "and nothing of the game's process (fourth_core off)";
+            O2N_INFO("frame pacing:   core 3 busy %lu.%lu ms, with the system's services %s",
+                     TENTHS(ms10(busy[3], n)), whose);
         }
     }
     {
