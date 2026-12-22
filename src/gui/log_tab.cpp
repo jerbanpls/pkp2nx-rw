@@ -20,19 +20,9 @@ constexpr size_t kMaxShownLines = 300;
 
 const char* levelPrefix(LogLevel lvl)
 {
-    switch (lvl)
-    {
-    case LogLevel::Command:
-        return "> ";
-    case LogLevel::Error:
-        return "error: ";
-    case LogLevel::Warn:
-        return "warning: ";
-    case LogLevel::Fix:
-        return "fix: ";
-    default:
-        return "";
-    }
+    // In LogLevel's order: Info, Warn, Error, Command, Fix.
+    static constexpr const char* kMarks[] = {"", "warning: ", "error: ", "> ", "fix: "};
+    return kMarks[static_cast<size_t>(lvl)];
 }
 
 NVGcolor levelColor(LogLevel lvl)

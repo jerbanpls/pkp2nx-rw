@@ -391,39 +391,20 @@ bool Value::has(const std::string& key) const
     return &((*this)[key]) != &nullSentinel();
 }
 
-bool Value::isNull() const
-{
-    return type == Type::Null;
-}
+bool Value::isNull() const { return type == Type::Null; }
 
-std::string Value::str(const std::string& def) const
-{
-    return type == Type::String ? s : def;
-}
-
-double Value::num(double def) const
-{
-    return type == Type::Number ? n : def;
-}
-
+// Arrays and objects count by what they hold (size() is 0 for everything else).
 bool Value::truthy() const
 {
-    switch (type)
-    {
-    case Type::Bool:
-        return b;
-    case Type::Number:
-        return n != 0.0;
-    case Type::String:
-        return !s.empty();
-    case Type::Array:
-        return !a.empty();
-    case Type::Object:
-        return !o.empty();
-    default:
-        return false;
-    }
+    const bool yes    = type == Type::Bool && b;
+    const bool number = type == Type::Number && n != 0.0;
+    const bool text   = type == Type::String && !s.empty();
+    return yes || number || text || size() != 0;
 }
+
+std::string Value::str(const std::string& def) const { return type == Type::String ? s : def; }
+
+double Value::num(double def) const { return type == Type::Number ? n : def; }
 
 size_t Value::size() const
 {
