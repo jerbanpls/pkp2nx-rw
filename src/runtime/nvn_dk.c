@@ -69,75 +69,61 @@
 
 #define SC_WIDTH O2N_OUTPUT_WIDTH
 #define SC_HEIGHT O2N_OUTPUT_HEIGHT
-/* Shader code goes into blocks of CODE_BLOCK made as shaders load, and a
-   shader larger than that into a block of its own. Small blocks leave code
-   memory no shader needs to the game's pools. */
+/* Shader code memory: blocks of CODE_BLOCK are added while shaders load. They
+   are small so that the game's pools can use what shaders do not need. A
+   shader over CODE_BLOCK has a block to itself. */
 #define CODE_BLOCK (4u << 20)
-#define CODE_ARENAS 64
 #define CODE_SHADER_MAX (64u << 20)
+#define CODE_ARENAS 64
 #define SUPPORT_SIZE 0x1000u
+
+/* Memory behind the deko3d queues: scratch, commands and code. deko3d asks for
+   it bit by bit and we commit GPU_ARENA_STEP at a time, because the game loses
+   every byte committed here. */
 #define GPU_ARENA_STEP (8ull << 20)
-/* Queue scratch comes from here: the game queues (the first sized from the
-   shader pack, 26 MiB for packs that do not say), and 8 or 128 MiB for each
-   big-scratch queue once a compute shader runs that needs one, besides
-   command and code memory. It grows only as deko3d asks, in GPU_ARENA_STEP
-   steps (heap memory is committed: a large step is memory the game cannot
-   have). */
 #define GPU_ARENA_MAX (512ull << 20)
 #define BIG_ALLOC (256u << 10)
-/* GPU local memory ("scratch") per warp that each queue reserves. A shader's
-   module states what it needs (per_warp_scratch_sz: local memory per thread
-   x 32, plus 0x800 call/return stack for compute); one that needs more than
-   the queue has would overrun into other warps' scratch, so load_shader
-   refuses it. deko3d reserves this x warps per SM x SMs for every queue
-   (queue_workbuf.cpp; libnx documents 128 x 2 for the Switch's GM20B and
-   make_device logs the values). The first queue gets what the pack's
-   largest graphics module needs (its parts' headers say, nvn_pack.h
-   O2N_PACK_SCRATCH_SET), so every graphics module loads, up to
-   QUEUE_SCRATCH_CEIL; packs whose headers do not say get
-   QUEUE_SCRATCH_DEFAULT, 0x1a000 x 256 = 26 MiB.
-   tools/host/o2n_shpack.py mirrors these and names any module the runtime
-   would refuse.
-   A compute shader that needs more than its queue has, up to BIG_SCRATCH_MAX,
-   runs on an extra queue made on first use (big_dispatch): only the largest
-   compute shaders spill that much, and their memory is then taken once
-   instead of for every queue. */
+
+/* Scratch per warp (GPU local memory). A queue reserves its value for all 256
+   warps of the Switch 1, and a shader that uses more than its queue reserved
+   writes into another warp's scratch, so the size is checked first
+   (load_shader).
+     first queue   what the pack's largest graphics module states
+                   (O2N_PACK_SCRATCH_SET in nvn_pack.h), at most
+                   QUEUE_SCRATCH_CEIL (32 MiB in total); QUEUE_SCRATCH_DEFAULT
+                   (26 MiB) for a pack that states nothing
+     other queues  SMALL_SCRATCH_PER_WARP (2 MiB): these copy and signal; a
+                   draw that needs more is skipped with a log line
+     big_dispatch  BIG_SCRATCH_MID or BIG_SCRATCH_MAX, on an extra queue made
+                   when the first compute shader needs it
+   tools/host/o2n_shpack.py has the same numbers: change both. */
 #define QUEUE_SCRATCH_DEFAULT (0x1a000u)
-/* 32 MiB on the Switch 1's 2 x 128 warps: a graphics module that needs more
-   is refused at load. */
 #define QUEUE_SCRATCH_CEIL (0x20000u)
-/* Only the first live queue gets that much: games draw on one queue and use
-   the others for copies and fences, and each queue's scratch is memory the
-   Switch 1 does not have to spare. The other queues get
-   SMALL_SCRATCH_PER_WARP (2 MiB a queue); a draw there that needs more is
-   skipped and logged, and a dispatch goes to the big-scratch queue. */
 #define SMALL_SCRATCH_PER_WARP (0x2000u)
-/* Each deko3d queue's own command memory, where it writes compute jobs (about
-   1 KiB a dispatch), fences and waits while it processes a submit. With
-   deko3d's default (64 KiB, flushing past 8 KiB in flight) running out
-   mid-submit makes Queue::onCmdBufAddMem (deko3d 0.5.0) flush instead of
-   adding memory, and requestCmdMem fails with "out of memory" if that flush
-   added none: when nothing was pending, or when the kickoff failed on a GPU
-   channel that had already failed (gpu_error_report tells). Flushing only
-   once the whole ring is in flight keeps it to adding memory: the first
-   queue gets room for some 2000 dispatches in flight, the others for 250. */
+#define BIG_SCRATCH_MID (0x10000u)
+#define BIG_SCRATCH_MAX (0x100000u)
+#define SCRATCH_ALIGNED(x) ((x) % DK_PER_WARP_SCRATCH_MEM_ALIGNMENT == 0)
+_Static_assert(SCRATCH_ALIGNED(QUEUE_SCRATCH_DEFAULT) && SCRATCH_ALIGNED(QUEUE_SCRATCH_CEIL) &&
+                   SCRATCH_ALIGNED(SMALL_SCRATCH_PER_WARP) && SCRATCH_ALIGNED(BIG_SCRATCH_MID) &&
+                   SCRATCH_ALIGNED(BIG_SCRATCH_MAX),
+               "scratch align");
+
+/* Command memory of a deko3d queue: compute jobs (near 1 KiB each), fences and
+   waits. It must not run out inside a submit: deko3d 0.5.0 then flushes, and
+   reports "out of memory" if the flush gives nothing back. So a queue flushes
+   only with its whole ring in flight; these sizes hold about 2000 jobs on the
+   first queue and 250 on the others. */
 #define QUEUE_CMDMEM (2u << 20)
 #define SMALL_QUEUE_CMDMEM (256u << 10)
-_Static_assert(QUEUE_CMDMEM % DK_MEMBLOCK_ALIGNMENT == 0, "cmdmem align");
-_Static_assert(SMALL_QUEUE_CMDMEM % DK_MEMBLOCK_ALIGNMENT == 0, "cmdmem align");
-#define BIG_SCRATCH_MAX (0x100000u)
-/* The smaller big-scratch queue's limit: enough for most compute modules. */
-#define BIG_SCRATCH_MID (0x10000u)
-_Static_assert(QUEUE_SCRATCH_DEFAULT % DK_PER_WARP_SCRATCH_MEM_ALIGNMENT == 0, "scratch align");
-_Static_assert(QUEUE_SCRATCH_CEIL % DK_PER_WARP_SCRATCH_MEM_ALIGNMENT == 0, "scratch align");
-/* The first queue's scratch per warp: set by pack_open, before any queue
-   is made (make_device opens the pack), and fixed from then on. */
+_Static_assert(QUEUE_CMDMEM % DK_MEMBLOCK_ALIGNMENT == 0 &&
+                   SMALL_QUEUE_CMDMEM % DK_MEMBLOCK_ALIGNMENT == 0,
+               "cmdmem align");
+
+/* First queue's scratch per warp. pack_open sets it before any queue exists;
+   it never changes after that. */
 static uint32_t g_queue_scratch = QUEUE_SCRATCH_DEFAULT;
-/* The largest graphics need the opened parts state (0: none opened). */
+/* Largest graphics scratch the opened pack parts state; 0 before any is open. */
 static uint32_t g_pack_gfx_scratch;
-_Static_assert(BIG_SCRATCH_MAX % DK_PER_WARP_SCRATCH_MEM_ALIGNMENT == 0, "scratch align");
-_Static_assert(BIG_SCRATCH_MID % DK_PER_WARP_SCRATCH_MEM_ALIGNMENT == 0, "scratch align");
-_Static_assert(SMALL_SCRATCH_PER_WARP % DK_PER_WARP_SCRATCH_MEM_ALIGNMENT == 0, "scratch align");
 
 #define ONCE(...)                                                                                  \
     do {                                                                                           \
