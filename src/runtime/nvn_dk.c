@@ -5246,16 +5246,17 @@ static void pool_close(uint32_t slot, NvnPoolHost *h)
 {
     pool_premap_discard(h);
     o2n_nvn_gpu_span_drop(slot); /* first: other blocks can get its addresses next */
-    __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
     (void)o2n_tex_keep_drop(&g_tex_keep, tex_kept_in_pool, &slot);
     /* The virtual pool's mappings, then what the runtime made over it. */
     o2n_nvn_vpool_destroy(slot);
     ranges_destroy(h);
-    o2n_nvn_ximg_destroy(h->ximg);
     free(h->seen);
+    h->seen = NULL;
+    /* A game thread may name the shaders of a pool here again: after both. */
+    __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
+    o2n_nvn_ximg_destroy(h->ximg);
     h->noimage = false;
     h->ximg = NULL;
-    h->seen = NULL;
     if (h->mb && h->state == 1) {
         g_nvn.pool_bytes -= h->size;
         o2n_nvn_gone_note(slot, h->gpu, h->size);
@@ -17009,7 +17010,7 @@ static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uin
     ovl_memory();
     if (stall_ms) {
         o2n_snprintf(t, sizeof(t),
-                     " THE GAME HAS SHOWN NO NEW FRAME FOR %lu s (its last: %lu)  GPU errors %u",
+                     " NO NEW FRAME FROM THE GAME FOR %lu s (last frame %lu)  GPU errors %u",
                      LU(stall_ms / 1000), LU(w->presents), g_dk_errors);
         ovl_line(px, row++, t, INK_WHITE, PAPER_STALL);
     } else {
