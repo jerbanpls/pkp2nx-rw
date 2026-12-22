@@ -4,6 +4,9 @@
 #include "desk.hpp"
 
 #include <SDL.h>
+#ifdef _WIN32
+#undef main // SDL renames it, and Columns has a member of that name
+#endif
 #include <yoga/Yoga.h>
 #include <algorithm>
 #include <chrono>
@@ -308,6 +311,7 @@ std::string findSystemCjkFont()
     const char* extra[] = {
         "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/droid/DroidSansFallbackFull.ttf",
+        "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
         "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
     };
@@ -366,13 +370,14 @@ void scrollIntoView(brls::View* target)
     {
         if (auto* sf = dynamic_cast<brls::ScrollingFrame*>(p))
         {
-            brls::Rect vis = sf->getVisibleFrame();
+            brls::Rect vis = sf->getFrame(); // on screen, as the target's frame is
             brls::Rect tf  = target->getFrame();
             float cur      = sf->getContentOffsetY();
             if (tf.getMinY() < vis.getMinY() + gap::l)
                 sf->setContentOffsetY(std::max(0.0f, cur - (vis.getMinY() + gap::l - tf.getMinY())), true);
             else if (tf.getMaxY() > vis.getMaxY() - gap::l)
                 sf->setContentOffsetY(std::max(0.0f, cur + (tf.getMaxY() - (vis.getMaxY() - gap::l))), true);
+            return;
         }
     }
 }
@@ -391,7 +396,7 @@ void moveFocus(int delta)
     int idx         = -1;
     for (size_t i = 0; i < list.size(); ++i)
     {
-        if (list[i] == cur)
+        if (cur && isDescendantOf(cur, list[i]))
         {
             idx = static_cast<int>(i);
             break;
@@ -438,14 +443,11 @@ void closeTopDialog(int choice)
     if (g_editing && isDescendantOf(g_editing, entry.root))
         g_editing->endEdit(false);
 
-    brls::Application::popActivity(brls::TransitionAnimation::NONE);
-
-    if (choice == 1 && entry.onYes)
-        entry.onYes();
-    else if (choice == 2 && entry.onOther)
-        entry.onOther();
-    else if (choice == 0 && entry.onNo)
-        entry.onNo();
+    std::function<void()> answer = choice == 1 ? entry.onYes : choice == 2 ? entry.onOther : entry.onNo;
+    brls::Application::popActivity(brls::TransitionAnimation::NONE, [answer]() {
+        if (answer)
+            answer();
+    });
 }
 
 int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
@@ -522,6 +524,8 @@ int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
             if (g_focusVisible)
             {
                 brls::View* cur = brls::Application::getCurrentFocus();
+                if (!cur || !isDescendantOf(cur, topRoot()))
+                    cur = nullptr;
                 if (auto* p = dynamic_cast<Pressable*>(cur))
                 {
                     if (p->isEnabled())
@@ -802,11 +806,11 @@ void install()
             NVGcontext* vg = brls::Application::getNVGContext();
             if (vg && g_fontRegular >= 0 && cjkId >= 0)
                 nvgAddFallbackFontId(vg, g_fontRegular, cjkId);
-            brls::Logger::info("desk: CJK fallback font {}", cjkPath);
+            brls::Logger::info("desk: CJK text from {}", cjkPath);
         }
         else
         {
-            brls::Logger::warning("desk: no CJK fallback font found");
+            brls::Logger::warning("desk: no CJK font found; such text shows as boxes");
         }
     }
 
@@ -903,7 +907,7 @@ void beginFrame(brls::View* root)
             for (brls::View* p = hit; p; p = p->getParent())
             {
                 brls::Rect r = p->getFrame();
-                brls::Logger::info("layout: {} ({},{} {}x{})", p->describe(), r.getMinX(),
+                brls::Logger::info("layout {} {:.0f},{:.0f} {:.0f}x{:.0f}", p->describe(), r.getMinX(),
                                    r.getMinY(), r.getWidth(), r.getHeight());
             }
         }
@@ -1039,7 +1043,7 @@ Text::Text(const std::string& value, float sz, NVGcolor c, Face face)
     setFontSize(sz);
     setTextColor(c);
     setLineHeight(1.45f);
-    setAnimated(false);
+    setAutoAnimate(false);
     setFace(face);
 }
 
@@ -1069,7 +1073,7 @@ Text* heading(const std::string& value)
 Text* body(const std::string& value)
 {
     auto* t = text(value, size::body, color::text2(), Face::Regular);
-    t->setSingleLine(false);
+    t->setIsWrapping(true);
     return t;
 }
 

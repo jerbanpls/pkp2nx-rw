@@ -185,8 +185,7 @@ class Shell : public brls::Box
 
         auto* chip = desk::vbox();
         chip->setShrink(0.0f);
-        chip->setWidth(240.0f);
-        chip->setJustifyContent(brls::JustifyContent::CENTER);
+        chip->setMaxWidth(260.0f);
         chip->setBackgroundColor(desk::color::panel());
         chip->setBorderColor(desk::color::line());
         chip->setBorderThickness(1.0f);
@@ -195,13 +194,10 @@ class Shell : public brls::Box
 
         repoPath = new desk::PathText("", desk::size::caption, desk::color::text2());
         repoPath->setGrow(0.0f);
-        repoPath->setShrink(0.0f);
-        repoPath->setHeight(16.0f);
         chip->addView(repoPath);
 
         repoNote = desk::text("", desk::size::caption, desk::color::text3());
         repoNote->setSingleLine(true);
-        repoNote->setHeight(16.0f);
         chip->addView(repoNote);
         header->addView(chip);
 
@@ -224,6 +220,14 @@ class Shell : public brls::Box
 
     void show(Screen s)
     {
+        if (opened && s == currentScreen)
+        {
+            // Already there: keep the page and what was typed in it.
+            if (s == Screen::Games)
+                gamesShowList();
+            return;
+        }
+        opened        = true;
         currentScreen = s;
         size_t idx    = static_cast<size_t>(s);
         for (size_t i = 0; i < navTabs.size(); ++i)
@@ -274,6 +278,7 @@ class Shell : public brls::Box
     desk::PathText* repoPath = nullptr;
     desk::Text* repoNote    = nullptr;
     Screen currentScreen    = Screen::Games;
+    bool opened             = false;
 
     void updateChrome()
     {
@@ -336,19 +341,11 @@ void performSwitchRepo(const std::string& newPath, std::function<void()> after)
     }
 
     if (!from.empty())
-    {
-        startTask("adopt-local", {"adopt-local", from}, [after](const Task&) {
-            refreshGames();
-            if (after)
-                after();
-        });
-    }
+        startTask("adopt-local", {"adopt-local", from}, [](const Task&) { refreshGames(); });
     else
-    {
         refreshGames();
-        if (after)
-            after();
-    }
+    if (after)
+        after();
 }
 
 } // namespace

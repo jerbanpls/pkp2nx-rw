@@ -133,7 +133,8 @@ class ConsoleTab : public brls::Box
                   refresh();
           })
     {
-        if (activeModeId() == "folder")
+        mode = activeModeId();
+        if (mode == "folder")
             rememberedFolder = settings().via;
 
         desk::Page pg = desk::page();
@@ -160,6 +161,9 @@ class ConsoleTab : public brls::Box
   private:
     std::shared_ptr<bool> alive;
     TaskListener listener;
+    // The way chosen on this page. "folder" with no folder yet is saved as FTP, so the setting
+    // alone does not say it.
+    std::string mode;
     std::string rememberedFolder;
 
     desk::Segmented* modeSeg  = nullptr;
@@ -206,11 +210,12 @@ class ConsoleTab : public brls::Box
         labels.emplace_back("SD card folder");
 
         auto* mr = formRow("Copy over", true);
-        modeSeg  = new desk::Segmented(labels, modeIndex(activeModeId()), [this](int idx) {
+        modeSeg  = new desk::Segmented(labels, modeIndex(mode), [this](int idx) {
             auto ids = transportIds();
             if (idx < 0 || static_cast<size_t>(idx) >= ids.size())
                 return;
             const std::string& id = ids[idx];
+            mode                  = id;
             if (id == "usb")
                 settings().via = "usb";
             else if (id == "folder")
@@ -304,28 +309,19 @@ class ConsoleTab : public brls::Box
             auto* r    = formRow("Card folder");
             folderPf   = desk::pathField(
                 "The SD card, or a folder that stands in for it",
-                [this, guard](std::function<void(const std::string&)> cb) {
-                    pickFolder("The SD card", rememberedFolder, [this, guard, cb](const std::string& f) {
-                        if (!f.empty())
-                        {
-                            settings().via = f;
-                            saveSettings();
-                            refreshDoctor();
-                            if (*guard)
-                            {
-                                rememberedFolder = f;
-                                refresh();
-                            }
-                        }
-                        if (cb)
-                            cb(f);
-                    });
+                [this](std::function<void(const std::string&)> cb) {
+                    pickFolder("The SD card", rememberedFolder, cb);
                 },
-                [this](const std::string& f) {
-                    rememberedFolder = f;
-                    settings().via   = f;
+                [this, guard](const std::string& f) {
+                    // The page may be gone by the time a folder is picked.
+                    if (f.empty())
+                        return;
+                    settings().via = f;
                     saveSettings();
                     refreshDoctor();
+                    if (!*guard)
+                        return;
+                    rememberedFolder = f;
                     refresh();
                 });
             folderPf.box->setGrow(1.0f);
@@ -547,9 +543,6 @@ class ConsoleTab : public brls::Box
 
     void refresh()
     {
-        std::string mode = activeModeId();
-        if (mode == "folder" && !settings().via.empty())
-            rememberedFolder = settings().via;
         std::string reason = readinessReason(mode, rememberedFolder);
         bool ready         = reason.empty();
         bool busy          = cardBusy();

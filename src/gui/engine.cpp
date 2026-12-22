@@ -137,7 +137,7 @@ std::filesystem::path portableDataDir()
     static const std::filesystem::path cached = []() -> std::filesystem::path {
         std::string envDir = getEnv("O2N_DATA_DIR");
         if (!envDir.empty())
-            return fromUtf8(envDir).lexically_normal();
+            return std::filesystem::absolute(fromUtf8(envDir)).lexically_normal();
 
         std::string dir = appDir();
         if (dir.empty())
@@ -166,7 +166,8 @@ const json::Value& payloadJson()
         if (!in)
             return v;
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        json::parse(text, v);
+        if (!json::parse(text, v))
+            return json::Value{};
         return v;
     }();
     return cached;
@@ -198,17 +199,20 @@ void reapFinishedLocked()
     }
 }
 
-void flushHeader(const std::shared_ptr<std::string>& header)
+// Writes a line of a command to the log (UI thread only). A background query keeps its command
+// line in call.header; it is logged only once there is something to show under it.
+void logLine(const Call& call, LogLevel level, const std::string& text)
 {
-    if (!header || header->empty())
-        return;
-    std::string line = *header;
-    header->clear();
-    brls::sync([line]() { addLog(LogLevel::Command, line); });
+    if (call.header && !call.header->empty())
+    {
+        std::string commandLine;
+        commandLine.swap(*call.header);
+        addLog(LogLevel::Command, commandLine);
+    }
+    addLog(level, text);
 }
 
-int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call call,
-             bool suppressErrorLog)
+int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call call)
 {
     int gen = g_generation.load();
     auto job = std::make_shared<Job>();
@@ -223,14 +227,12 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
     }
 
     job->worker = std::thread([job, cmd = std::move(cmd), env = std::move(env), cwd = std::move(cwd),
-                               call = std::move(call), gen, suppressErrorLog]() mutable {
+                               call = std::move(call), gen]() mutable {
         std::string startErr;
         if (!job->proc.start(cmd, env, startErr, cwd))
         {
-            flushHeader(call.header);
-            brls::sync([call, startErr, gen, suppressErrorLog]() {
-                if (!suppressErrorLog)
-                    addLog(LogLevel::Error, startErr);
+            brls::sync([call, startErr, gen]() {
+                logLine(call, LogLevel::Error, startErr);
                 if (gen == g_generation.load())
                 {
                     if (call.error)
@@ -257,14 +259,13 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
         {
             if (line.empty())
                 continue;
-            flushHeader(call.header);
 
             json::Value v;
             std::string perr;
             if (!json::parse(line, v, &perr) || v["t"].isNull())
             {
                 std::string redacted = redact(line);
-                brls::sync([redacted]() { addLog(LogLevel::Warn, redacted); });
+                brls::sync([call, redacted]() { logLine(call, LogLevel::Warn, redacted); });
                 continue;
             }
 
@@ -279,9 +280,10 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
                     job->proc.stop();
                     std::string msg = "This checkout's engine speaks protocol " +
                                       (proto.empty() ? std::string("(none)") : proto) +
-                                      "; this app understands 1.x.";
+                                      "; this app understands " + std::to_string(PROTOCOL_MAJOR) +
+                                      ".x.";
                     brls::sync([call, msg, gen]() {
-                        addLog(LogLevel::Error, msg);
+                        logLine(call, LogLevel::Error, msg);
                         if (gen == g_generation.load() && call.error)
                             call.error("protocol", msg,
                                        "Use the app release that matches this checkout.");
@@ -297,12 +299,12 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
                 continue;
             }
 
-            brls::sync([call, v, type, gen, suppressErrorLog]() {
+            brls::sync([call, v, type, gen]() {
                 if (type == "log")
                 {
                     LogLevel lvl =
                         (v["level"].str() == "warn") ? LogLevel::Warn : LogLevel::Info;
-                    addLog(lvl, v["text"].str());
+                    logLine(call, lvl, v["text"].str());
                 }
                 else if (type == "hello")
                 {
@@ -314,12 +316,9 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
                     std::string code = v["code"].str();
                     std::string text = v["text"].str();
                     std::string fix  = v["fix"].str();
-                    if (!suppressErrorLog)
-                    {
-                        addLog(LogLevel::Error, text);
-                        if (!fix.empty())
-                            addLog(LogLevel::Fix, fix);
-                    }
+                    logLine(call, LogLevel::Error, text);
+                    if (!fix.empty())
+                        logLine(call, LogLevel::Fix, fix);
                     if (gen == g_generation.load() && call.error)
                         call.error(code, text, fix);
                 }
@@ -338,10 +337,10 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
 
         int exitCode = job->proc.wait();
         bool stopped = job->stopAsked.load();
-        brls::sync([call, ended, refused, ok, stopped, exitCode, gen, suppressErrorLog]() {
+        brls::sync([call, ended, refused, ok, stopped, exitCode, gen]() {
             if (!ended && !refused && stopped)
             {
-                addLog(LogLevel::Info, "Stopped.");
+                logLine(call, LogLevel::Info, "Stopped.");
                 if (gen == g_generation.load() && call.error)
                     call.error("stopped", "Stopped.", "");
             }
@@ -349,8 +348,7 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
             {
                 std::string msg =
                     "The engine stopped without an answer (exit " + std::to_string(exitCode) + ").";
-                if (!suppressErrorLog)
-                    addLog(LogLevel::Error, msg);
+                logLine(call, LogLevel::Error, msg);
                 if (gen == g_generation.load() && call.error)
                     call.error("engine_stopped", msg, "The Activity page shows what it printed.");
             }
@@ -545,10 +543,10 @@ std::string newestCheckoutWithGames(const std::string& exclude)
     std::filesystem::file_time_type newest{};
     std::string best;
 
-    for (const auto& co : std::filesystem::directory_iterator(checkouts, ec))
+    std::filesystem::directory_iterator coIt(checkouts, ec), end;
+    for (; !ec && coIt != end; coIt.increment(ec))
     {
-        if (ec)
-            break;
+        const auto& co = *coIt;
         std::error_code dec;
         if (!co.is_directory(dec))
             continue;
@@ -563,11 +561,10 @@ std::string newestCheckoutWithGames(const std::string& exclude)
         std::filesystem::path gamesDir = co.path() / "games";
         if (!std::filesystem::is_directory(gamesDir, dec))
             continue;
-        for (const auto& gm : std::filesystem::directory_iterator(gamesDir, dec))
+        std::filesystem::directory_iterator gmIt(gamesDir, dec);
+        for (; !dec && gmIt != end; gmIt.increment(dec))
         {
-            if (dec)
-                break;
-            std::filesystem::path ini = gm.path() / "local.ini";
+            std::filesystem::path ini = gmIt->path() / "local.ini";
             if (!isRegularFile(ini))
                 continue;
             std::error_code tec;
@@ -669,7 +666,7 @@ std::string findRepo()
         return {};
 
     auto searchUp = [](std::filesystem::path p) -> std::string {
-        for (int i = 0; i <= 5 && !p.empty(); ++i)
+        for (int i = 0; i < 5 && !p.empty(); ++i)
         {
             std::string s = toUtf8(p);
             if (!enginePath(s).empty())
@@ -746,7 +743,7 @@ std::string payloadCheckout()
     std::string repo = payloadJson()["repo"].str();
     if (c.empty() || repo.empty())
         return {};
-    return toUtf8(fromUtf8(dataDir()) / "checkouts" / (repo + "-" + c.substr(0, 12)));
+    return toUtf8(fromUtf8(dataDir()) / "checkouts" / fromUtf8(repo + "-" + c.substr(0, 12)));
 }
 
 bool checkoutHasRuntime(const std::string& repo)
@@ -771,7 +768,7 @@ bool bundledToolsReady()
 #else
     const char* pyExe = "bin/python3";
 #endif
-    return isRegularFile(fromUtf8(dataDir()) / "python" / pyDir / pyExe);
+    return isRegularFile(fromUtf8(dataDir()) / "python" / fromUtf8(pyDir) / pyExe);
 }
 
 std::string ffmpegProgram()
@@ -808,8 +805,15 @@ std::string fetcherPath()
 
 int run(const std::vector<std::string>& args, Call call)
 {
-    bool quiet       = isQuietCommand(args);
-    bool suppressErr = quiet && g_settings.repo.empty();
+    // The app asks these by itself: with no checkout chosen yet that is no news for the log.
+    bool quiet    = isQuietCommand(args);
+    bool unlogged = quiet && g_settings.repo.empty();
+
+    std::string summary = joinArgs(args);
+    if (quiet)
+        call.header = std::make_shared<std::string>(summary);
+    else
+        addLog(LogLevel::Command, summary);
 
     std::string eng = enginePath(g_settings.repo);
     if (eng.empty())
@@ -823,8 +827,8 @@ int run(const std::vector<std::string>& args, Call call)
         std::string fix = g_settings.repo.empty()
                               ? "Choose its folder under Setup."
                               : "Choose its folder again under Setup, or another one.";
-        if (!suppressErr)
-            addLog(LogLevel::Error, text);
+        if (!unlogged)
+            logLine(call, LogLevel::Error, text);
         if (call.error)
             call.error(code, text, fix);
         if (call.done)
@@ -836,8 +840,8 @@ int run(const std::vector<std::string>& args, Call call)
     {
         std::string text = "This checkout was downloaded from " + checkoutSource(g_settings.repo) +
                            " and is not confirmed yet.";
-        if (!suppressErr)
-            addLog(LogLevel::Error, text);
+        if (!unlogged)
+            logLine(call, LogLevel::Error, text);
         if (call.error)
             call.error("untrusted", text, "Confirm it under Setup before its code runs.");
         if (call.done)
@@ -856,12 +860,6 @@ int run(const std::vector<std::string>& args, Call call)
         cmd.push_back(g_settings.via);
     }
     cmd.insert(cmd.end(), args.begin(), args.end());
-
-    std::string summary = joinArgs(args);
-    if (quiet)
-        call.header = std::make_shared<std::string>(summary);
-    else
-        addLog(LogLevel::Command, summary);
 
     EnvList env;
     auto pushIf = [&](const char* k, const std::string& v) {
@@ -892,7 +890,7 @@ int run(const std::vector<std::string>& args, Call call)
     pushIf("O2N_FTP_PASS", g_settings.pass);
 
     call.repo = g_settings.repo;
-    return spawnJob(std::move(cmd), std::move(env), g_settings.repo, std::move(call), suppressErr);
+    return spawnJob(std::move(cmd), std::move(env), g_settings.repo, std::move(call));
 }
 
 int runFetch(const std::vector<std::string>& args, Call call)
@@ -935,7 +933,7 @@ int runFetch(const std::vector<std::string>& args, Call call)
     std::filesystem::create_directories(fromUtf8(dd), ec);
     std::string cwd = ec ? std::string{} : dd;
 
-    return spawnJob(std::move(cmd), {}, std::move(cwd), std::move(call), false);
+    return spawnJob(std::move(cmd), {}, std::move(cwd), std::move(call));
 }
 
 void stop(int id)

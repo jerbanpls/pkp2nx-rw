@@ -256,11 +256,12 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
     DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED;
     BOOL ok     = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, TRUE, flags,
                                  envBlock.data(), wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+    DWORD startCode = ok ? 0 : GetLastError();
     CloseHandle(nulIn);
     CloseHandle(writePipe);
     if (!ok)
     {
-        error = "could not start " + argv[0] + ": " + winErrorText(GetLastError());
+        error = "could not start " + argv[0] + ": " + winErrorText(startCode);
         CloseHandle(readPipe);
         CloseHandle(j);
         return false;

@@ -91,7 +91,7 @@ int main(int argc, char* argv[])
 #endif
 
     std::string envRepo = getEnvUtf8("O2N_GUI_REPO");
-    if (!envRepo.empty())
+    if (std::getenv("O2N_GUI_REPO")) // set but empty: start with no checkout
     {
         o2n::gui::settings().repo = envRepo;
     }
@@ -110,7 +110,7 @@ int main(int argc, char* argv[])
     if (!exeDir.empty())
     {
         std::error_code ec;
-        std::filesystem::path cwd(exeDir);
+        std::filesystem::path cwd = std::filesystem::u8path(exeDir);
 #ifdef __APPLE__
         std::filesystem::path bundleRes = cwd / "../Resources";
         if (std::filesystem::is_directory(bundleRes / "resources", ec))

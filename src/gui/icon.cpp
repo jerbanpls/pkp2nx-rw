@@ -15,6 +15,18 @@
 #include <filesystem>
 #include <fstream>
 
+// stb's own code, not ours: its warnings are left out.
+#ifdef __GNUC__
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#ifndef __clang__
+#pragma GCC diagnostic ignored "-Wreturn-local-addr"
+#endif
+#endif
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -29,6 +41,9 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #define STBI_WRITE_NO_STDIO
 #include "stb_image_write.h"
+#ifdef __GNUC__
+#pragma GCC diagnostic pop
+#endif
 
 namespace o2n::gui::icon
 {
@@ -344,7 +359,9 @@ std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, st
     int offX    = (dispW - side) / 2;
     int offY    = (dispH - side) / 2;
 
-    std::vector<float> sq(static_cast<size_t>(side) * static_cast<size_t>(side) * 3);
+    // One row of the square at a time: a full-size float copy of a large photo takes over 1 GB.
+    std::vector<float> line(static_cast<size_t>(side) * 3);
+    std::vector<float> tmp(static_cast<size_t>(side) * kSide * 3);
     for (int y = 0; y < side; ++y)
     {
         for (int x = 0; x < side; ++x)
@@ -366,7 +383,7 @@ std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, st
             sx = std::clamp(sx, 0, dw - 1);
             sy = std::clamp(sy, 0, dh - 1);
             const unsigned char* p = raw + (static_cast<size_t>(sy) * dw + sx) * wantCh;
-            float* d = sq.data() + (static_cast<size_t>(y) * side + x) * 3;
+            float* d = line.data() + static_cast<size_t>(x) * 3;
             if (wantCh == 4)
             {
                 float a = p[3] / 255.0f;
@@ -379,13 +396,10 @@ std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, st
                     d[c] = static_cast<float>(p[c]);
             }
         }
+        resampleAxis(line.data(), side, 3, tmp.data() + static_cast<size_t>(y) * kSide * 3, kSide,
+                     3);
     }
     stbi_image_free(raw);
-
-    std::vector<float> tmp(static_cast<size_t>(side) * kSide * 3);
-    for (int y = 0; y < side; ++y)
-        resampleAxis(sq.data() + static_cast<size_t>(y) * side * 3, side, 3,
-                     tmp.data() + static_cast<size_t>(y) * kSide * 3, kSide, 3);
 
     std::vector<float> outF(static_cast<size_t>(kSide) * kSide * 3);
     for (int x = 0; x < kSide; ++x)
@@ -445,7 +459,7 @@ std::string fileFor(const std::string& path, const std::string& dir, const std::
         std::error_code ec;
         std::filesystem::path dirPath = fromUtf8(dir);
         std::filesystem::create_directories(dirPath, ec);
-        std::filesystem::path tmpPng = dirPath / (folder + "-decode.png");
+        std::filesystem::path tmpPng = dirPath / fromUtf8(folder + "-decode.png");
         std::filesystem::remove(tmpPng, ec);
 
         Process proc;
@@ -495,8 +509,8 @@ std::string fileFor(const std::string& path, const std::string& dir, const std::
     std::error_code ec;
     std::filesystem::path dirPath = fromUtf8(dir);
     std::filesystem::create_directories(dirPath, ec);
-    std::filesystem::path outPath = dirPath / outName;
-    std::filesystem::path tmpPath = dirPath / (outName + ".tmp");
+    std::filesystem::path outPath = dirPath / fromUtf8(outName);
+    std::filesystem::path tmpPath = dirPath / fromUtf8(outName + ".tmp");
 
     {
         std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);

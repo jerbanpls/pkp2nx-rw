@@ -315,7 +315,7 @@ void refreshGame(const std::string& folder)
             if (!t.ok)
                 return;
             const auto& job = t.result["job"];
-            std::string jid = job["job_id"].str();
+            std::string jid = job["id"].str();
             if (job["state"].str() == "running" && !running("watch:" + folder))
             {
                 if (g_watchedJobs.insert(folder + "/" + jid).second)

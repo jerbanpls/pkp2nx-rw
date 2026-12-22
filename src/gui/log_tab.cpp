@@ -146,7 +146,7 @@ class LogTab : public brls::Box
         line += entry.text;
 
         auto* lbl = desk::text(line, 12.5f, levelColor(entry.level), desk::Face::Mono);
-        lbl->setSingleLine(false);
+        lbl->setIsWrapping(true);
         lbl->setLineHeight(1.45f);
         if (shownCount > 0)
             lbl->setMarginTop(entry.level == LogLevel::Command ? desk::gap::m : desk::gap::xs);

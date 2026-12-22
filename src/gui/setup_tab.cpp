@@ -148,30 +148,17 @@ class SetupTab : public brls::Box
         auto guard = alive;
         repoPf     = desk::pathField(
             "The folder of a PKP2NX clone",
-            [this, guard](std::function<void(const std::string&)> cb) {
-                pickFolder("The PKP2NX folder", settings().repo,
-                           [this, guard, cb](const std::string& path) {
-                               if (!path.empty())
-                               {
-                                   std::string why;
-                                   bool ok = useRepo(path, why);
-                                   if (*guard)
-                                   {
-                                       refreshCheckout();
-                                       if (!ok)
-                                       {
-                                           repoNote->setText(tidy(why));
-                                           repoNote->setTextColor(desk::color::bad());
-                                       }
-                                   }
-                               }
-                               if (cb)
-                                   cb(path);
-                           });
+            [](std::function<void(const std::string&)> cb) {
+                pickFolder("The PKP2NX folder", settings().repo, cb);
             },
-            [this](const std::string& path) {
+            [this, guard](const std::string& path) {
+                // The page may be gone by the time a folder is picked.
+                if (path.empty())
+                    return;
                 std::string why;
                 bool ok = useRepo(path, why);
+                if (!*guard)
+                    return;
                 refreshCheckout();
                 if (!ok)
                 {
@@ -182,7 +169,7 @@ class SetupTab : public brls::Box
         p->addView(repoPf.box);
 
         repoNote = desk::caption("");
-        repoNote->setSingleLine(false);
+        repoNote->setIsWrapping(true);
         repoNote->setMarginTop(desk::gap::s);
         repoNote->setTextColor(desk::color::text2());
         p->addView(repoNote);
@@ -424,19 +411,11 @@ class SetupTab : public brls::Box
                 auto pf = desk::pathField(
                     "Python 3.10 or newer",
                     [](std::function<void(const std::string&)> cb) {
-                        pickFile("Python 3", "", {"Python", "python*"},
-                                 [cb](const std::string& f) {
-                                     if (!f.empty())
-                                     {
-                                         settings().python = f;
-                                         saveSettings();
-                                         afterTools();
-                                     }
-                                     if (cb)
-                                         cb(f);
-                                 });
+                        pickFile("Python 3", "", {"Python", "python*"}, cb);
                     },
                     [](const std::string& f) {
+                        if (f.empty())
+                            return;
                         settings().python = f;
                         saveSettings();
                         afterTools();
