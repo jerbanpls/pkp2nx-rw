@@ -6429,52 +6429,56 @@ static void l2_wait_list(NvnQueueHost *q)
 
 /* --- report timestamps in nanoseconds (gpu_timestamps) ----------------------
  *
- * The GPU writes each counter report the game asks for straight into the
- * game's memory: a 64-bit counter, then a 64-bit timestamp in Switch 1
- * ticks (614.4 a microsecond). NVN 2 titles take that timestamp for
- * nanoseconds (one that divides it by 10^9 to steer its dynamic resolution
- * sees 0.61 of its real GPU time). So the service thread notes each
- * report's address as it sends it; once the submit that wrote it is done,
- * the timestamp is converted in place. It looks at each submit and each
- * present, oldest first. A game that reads a report before that sees the
- * raw ticks; one that reads it a frame or more later sees nanoseconds.
- * Only the two timestamp counters are converted: the timestamp word of
- * every other report stays in ticks. Service thread only.
+ * A counter report the game asks for goes from the GPU straight into the
+ * game's memory: 64 bits of counter, then 64 bits of time. On Switch 1 that
+ * time counts ticks (614.4 a microsecond), but an NVN 2 title reads
+ * nanoseconds; one that turns it into seconds to steer its dynamic
+ * resolution would see 0.61 of the GPU time it really used. So the service
+ * thread remembers where each report goes and rewrites its time word once
+ * the submit that wrote it is over. It checks at every submit and present,
+ * oldest report first: a game that reads right away still finds ticks, one
+ * that reads a frame later finds nanoseconds. Only the two timestamp
+ * counters are rewritten; the time word of any other report stays in ticks.
  *
- * Sample counts (the game's occlusion queries) are noted in every mode and
- * left as they are: once the submit of one is done, the service thread reads
- * it where the game reads it, for the frame pacing summary (sc_done). A
- * count the game acts on cannot be seen in a picture; the line shows what it
- * was given. */
+ * Sample counts (the game's occlusion queries) are remembered in every mode
+ * but never changed. After their submit the value is read back from where
+ * the game reads it, for the frame pacing summary (sc_done): a wrong count
+ * steers what the game draws and no picture shows it.
+ *
+ * All of it on the service thread. */
 #define TS_PENDING 256u
-typedef struct {
-    uint64_t gpu;   /* the report; 0: converted or given up */
-    DkFence *fence; /* passed once its submit is done; NULL: not submitted yet */
-    uint32_t queue;
-    uint32_t seq; /* the list it went in (list_passed) */
-    bool prog;    /* that list ends with a progress report */
-    bool ns;      /* its timestamp is converted */
-    bool count;   /* a sample count: read for the frame pacing summary */
-    bool old_ok;  /* old_ts was read */
-    uint32_t gen; /* presents before it was sent */
-    uint64_t old_ts; /* a sample count's timestamp word before the GPU wrote it */
-} TsPending;
-static TsPending g_ts[TS_PENDING];
-static uint32_t g_ts_head, g_ts_tail; /* a ring; the tail is the oldest */
-static uint32_t g_ts_mode;            /* O2N_TS_* */
-static uint64_t g_ts_done, g_ts_lost, g_ts_nocpu;
-static uint32_t g_shown_gen; /* presents so far (below) */
 
-/* The game's sample counts since the last frame pacing summary, as read
-   once the GPU was past each; the last SC_LAST with the presents before
-   them. */
+/* The NVNcounterType values that matter here. */
+enum { TS_TYPE_TIMESTAMP = 0, TS_TYPE_SAMPLES = 1, TS_TYPE_TIMESTAMP_TOP = 16 };
+
+/* A report on its way. */
+typedef struct {
+    uint64_t gpu;    /* where it goes; 0: dealt with */
+    DkFence *fence;  /* passed after its submit; NULL while the list is open */
+    uint64_t old_ts; /* a sample count's time word before the GPU's write */
+    uint32_t queue, seq; /* the list it is in, for list_passed */
+    uint32_t gen;    /* g_shown_gen when it was recorded */
+    bool prog;       /* that list writes a progress report */
+    bool ns, count;  /* to be rewritten; a sample count */
+    bool old_ok;     /* old_ts could be read */
+} TsPending;
+
+/* Entries tail to head - 1, oldest first; the indices wrap at 32 bits. */
+static TsPending g_ts[TS_PENDING];
+static uint32_t g_ts_head, g_ts_tail;
+static uint32_t g_ts_mode; /* O2N_TS_* */
+static uint64_t g_ts_done, g_ts_lost, g_ts_nocpu;
+static uint32_t g_shown_gen; /* presents so far */
+
+/* Sample counts read since the last frame pacing summary, and the last
+   SC_LAST of them with the present count they were recorded at. */
 #define SC_LAST 24u
 static struct {
     uint64_t n, zero, min, max;
-    uint64_t same_ts; /* the timestamp word had not changed: the GPU's write did not show */
-    uint64_t nocpu, lost;
-    uint32_t lag_max; /* presents from sending one to finding it done */
-    uint32_t nlast;   /* values put in the ring below so far */
+    uint64_t same_ts;      /* time word unchanged: the GPU's write is not visible */
+    uint64_t nocpu, lost;  /* no CPU address; pushed out of the ring */
+    uint32_t lag_max;      /* most presents between recording and reading one */
+    uint32_t nlast;        /* counts ever put into last[] */
     uint64_t last[SC_LAST];
     uint32_t last_gen[SC_LAST];
 } g_sc;
@@ -6484,7 +6488,7 @@ void o2n_nvn_set_timestamps(uint32_t mode)
     g_ts_mode = mode;
 }
 
-/* Any thread (a read of the boot setting). */
+/* For any thread: the mode is set once at boot. */
 uint32_t o2n_nvn_ts_mode(void)
 {
     return g_ts_mode;
@@ -6492,20 +6496,23 @@ uint32_t o2n_nvn_ts_mode(void)
 
 static bool fence_passed(DkFence *f);
 
-/* NVNcounterType values told apart here. */
-enum { TS_TYPE_TIMESTAMP = 0, TS_TYPE_SAMPLES = 1, TS_TYPE_TIMESTAMP_TOP = 16 };
+/* A pool in use whose memory the CPU can reach. */
+static inline bool pool_cpu_readable(const NvnPoolHost *h)
+{
+    return h->used && h->cpu && !(h->flags & (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_VIRTUAL));
+}
 
-/* The CPU address of the n bytes at gpu in a pool the CPU can reach, or
-   NULL: a walk over every pool and its partial blocks. */
+/* Where the CPU finds the n bytes at gpu, NULL if it cannot: looks through
+   each pool's whole block and partial blocks. */
 static uint8_t *ts_cpu(uint64_t gpu, uint64_t n)
 {
-    for (uint32_t i = 0, ptop = nvn_pools_top(); i < ptop; i++) {
-        NvnPoolHost *h = &g_nvn.pools[i];
-        if (!h->used || !h->cpu || (h->flags & (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_VIRTUAL))) {
+    const uint32_t top = nvn_pools_top();
+    for (NvnPoolHost *h = g_nvn.pools; h < g_nvn.pools + top; h++) {
+        if (!pool_cpu_readable(h)) {
             continue;
         }
-        if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && gpu >= h->gpu &&
-            gpu - h->gpu + n <= h->size) {
+        const bool whole = __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1;
+        if (whole && gpu >= h->gpu && gpu - h->gpu + n <= h->size) {
             return h->cpu + (gpu - h->gpu);
         }
         for (const NvnRange *r = h->ranges; r; r = r->next) {
@@ -6517,309 +6524,211 @@ static uint8_t *ts_cpu(uint64_t gpu, uint64_t n)
     return NULL;
 }
 
-/* The same for the 16 bytes of a sample count: by the GPU block index (a
-   binary search), by the walk only where the index cannot tell (a game can
-   have thousands of pools). */
+/* ts_cpu for a sample count's 16 bytes. A game can have thousands of pools,
+   so the index of GPU blocks answers, and the walk only when that index does
+   not know. */
 static const uint8_t *sc_cpu(uint64_t gpu)
 {
-    O2nSpan sp;
-    const int r = o2n_spanset_find_span(&g_nvn_gpu_spans, gpu, &sp);
-    if (r == 0) {
+    O2nSpan at;
+    const int known = o2n_spanset_find_span(&g_nvn_gpu_spans, gpu, &at);
+    if (known == 0) {
         return NULL;
     }
-    if (r != 1 || sp.aux == NVN_SPAN_OFF_NONE) {
+    if (known != 1 || at.aux == NVN_SPAN_OFF_NONE) {
         return ts_cpu(gpu, 16);
     }
-    if (!sp.tag || sp.tag > NVN_MAX_POOLS || sp.hi - gpu < 16) {
+    if (at.tag - 1u >= NVN_MAX_POOLS || at.hi - gpu < 16) {
         return NULL;
     }
-    const NvnPoolHost *h = &g_nvn.pools[sp.tag - 1];
-    const uint64_t off = (uint64_t)sp.aux << 12, n = sp.hi - sp.lo;
-    if (!h->used || !h->cpu || (h->flags & (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_VIRTUAL)) ||
-        off > h->size || n > h->size - off) {
+    const NvnPoolHost *h = &g_nvn.pools[at.tag - 1];
+    const uint64_t start = (uint64_t)at.aux << 12, len = at.hi - at.lo;
+    if (!pool_cpu_readable(h) || start > h->size || h->size - start < len) {
         return NULL;
     }
-    return h->cpu + off + (gpu - sp.lo);
+    return h->cpu + start + (gpu - at.lo);
 }
 
-/* A report of NVN counter type the GPU is about to write at gpu. */
+/* Notes a report of an NVN counter type that q's open list writes to gpu. */
 static void ts_note(const NvnQueueHost *q, uint64_t gpu, uint32_t type)
 {
-    bool ns = g_ts_mode == O2N_TS_NS &&
-              (type == TS_TYPE_TIMESTAMP || type == TS_TYPE_TIMESTAMP_TOP);
-    bool count = type == TS_TYPE_SAMPLES;
-    if ((!ns && !count) || !gpu) {
-        return;
-    }
-    if (g_ts_head - g_ts_tail >= TS_PENDING && !ns) {
-        /* Full, and this one is only for the summary: it does not push out
-           a timestamp that waits for its conversion. */
-        g_sc.lost++;
+    const bool count = type == TS_TYPE_SAMPLES;
+    const bool ns = (type == TS_TYPE_TIMESTAMP || type == TS_TYPE_TIMESTAMP_TOP) &&
+                    g_ts_mode == O2N_TS_NS;
+    if (!gpu || !(ns || count)) {
         return;
     }
     if (g_ts_head - g_ts_tail >= TS_PENDING) {
-        /* The oldest is still not done (a stuck queue): it stays raw, a
-           sample count unread. */
-        const TsPending *o = &g_ts[g_ts_tail % TS_PENDING];
-        if (o->gpu) {
-            g_ts_lost += o->ns;
-            g_sc.lost += o->count;
+        if (!ns) {
+            /* Wanted for the summary only: not worth a timestamp that still
+               has to be rewritten. */
+            g_sc.lost++;
+            return;
         }
-        g_ts_tail++;
+        /* A queue is stuck. Its oldest report goes: a time stays in ticks, a
+           count is never read. */
+        const TsPending *old = &g_ts[g_ts_tail++ % TS_PENDING];
+        if (old->gpu) {
+            g_ts_lost += old->ns;
+            g_sc.lost += old->count;
+        }
     }
     TsPending *e = &g_ts[g_ts_head++ % TS_PENDING];
-    e->gpu = gpu;
-    e->fence = NULL;
-    e->queue = (uint32_t)(q - g_nvn.queues);
-    e->ns = ns;
-    e->count = count;
-    e->old_ok = false;
-    e->gen = g_shown_gen;
-    if (count) {
-        /* What lies there now: the GPU's report brings a later timestamp. */
-        const uint8_t *p = sc_cpu(gpu);
-        if (p) {
-            memcpy(&e->old_ts, p + 8, 8);
-            e->old_ok = true;
-        }
+    *e = (TsPending){.gpu = gpu, .queue = queue_index(q), .gen = g_shown_gen, .ns = ns,
+                     .count = count};
+    /* The GPU's report will bring a later time than what is there now. */
+    const uint8_t *now = count ? sc_cpu(gpu) : NULL;
+    if (now) {
+        memcpy(&e->old_ts, now + 8, sizeof(e->old_ts));
+        e->old_ok = true;
     }
 }
 
-/* A sample count whose submit is done, as the game finds it now: read with
-   no cache flush, so it is what a game thread reads. Before its timestamp
-   is converted. */
+/* Reads a sample count whose submit is over. Without a cache flush, on
+   purpose: this is the value a game thread gets. */
 static void sc_done(const TsPending *e)
 {
-    const uint8_t *p = sc_cpu(e->gpu);
-    if (!p) {
+    const uint8_t *at = sc_cpu(e->gpu);
+    if (!at) {
         g_sc.nocpu++;
         return;
     }
-    uint64_t v, t;
-    memcpy(&v, p, 8);
-    memcpy(&t, p + 8, 8);
-    g_sc.same_ts += e->old_ok && t == e->old_ts;
-    g_sc.min = g_sc.n && g_sc.min < v ? g_sc.min : v;
-    g_sc.max = g_sc.n && g_sc.max > v ? g_sc.max : v;
-    g_sc.n++;
-    g_sc.zero += v == 0;
-    uint32_t lag = g_shown_gen - e->gen;
-    g_sc.lag_max = lag > g_sc.lag_max ? lag : g_sc.lag_max;
-    g_sc.last[g_sc.nlast % SC_LAST] = v;
-    g_sc.last_gen[g_sc.nlast % SC_LAST] = e->gen;
-    g_sc.nlast++;
+    uint64_t rep[2]; /* the count, the time */
+    memcpy(rep, at, sizeof(rep));
+    if (!g_sc.n++) {
+        g_sc.min = g_sc.max = rep[0];
+    } else if (rep[0] < g_sc.min) {
+        g_sc.min = rep[0];
+    } else if (rep[0] > g_sc.max) {
+        g_sc.max = rep[0];
+    }
+    if (!rep[0]) {
+        g_sc.zero++;
+    }
+    if (e->old_ok && rep[1] == e->old_ts) {
+        g_sc.same_ts++;
+    }
+    const uint32_t lag = g_shown_gen - e->gen;
+    if (lag > g_sc.lag_max) {
+        g_sc.lag_max = lag;
+    }
+    const uint32_t k = g_sc.nlast++ % SC_LAST;
+    g_sc.last[k] = rep[0];
+    g_sc.last_gen[k] = e->gen;
 }
 
-/* The queue's noted reports are in the submit that signals f, its list
-   seq (with a progress report if prog). */
+/* q's open list ends as number seq, with f behind it, and with a progress
+   report if prog: the reports noted in it can now be asked after. */
 static void ts_submitted(const NvnQueueHost *q, DkFence *f, uint32_t seq, bool prog)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
+    const uint32_t qi = queue_index(q);
     for (uint32_t i = g_ts_tail; i != g_ts_head; i++) {
         TsPending *e = &g_ts[i % TS_PENDING];
-        if (e->gpu && !e->fence && e->queue == qi) {
-            e->fence = f;
-            e->seq = seq;
-            e->prog = prog;
+        if (!e->gpu || e->fence || e->queue != qi) {
+            continue;
         }
+        e->fence = f;
+        e->seq = seq;
+        e->prog = prog;
     }
 }
 
-/* The submit of a noted report (e->fence set) is done. */
+/* Whether the GPU is past the list of e, a submitted report. */
 static bool ts_done(const TsPending *e)
 {
-    int p = e->prog ? list_passed(&g_rings[e->queue], e->seq) : -1;
-    if (p >= 0) {
-        g_prog_skipped++;
-        return p == 1;
+    const int passed = e->prog ? list_passed(&g_rings[e->queue], e->seq) : -1;
+    if (passed < 0) {
+        g_prog_waited++;
+        return fence_passed(e->fence);
     }
-    g_prog_waited++;
-    return fence_passed(e->fence);
+    g_prog_skipped++;
+    return passed;
 }
 
-/* Converts the timestamps of the reports whose submits are done. A queue
-   with a report not done yet is not looked at further: its later reports
-   are not done either. */
+/* Whether a report after entry i (whose list is over) went to the same
+   place and is there already. Then the memory holds the later one's time,
+   and it alone may rewrite it, or it would be converted twice. */
+static bool ts_overwritten(uint32_t i)
+{
+    const TsPending *e = &g_ts[i % TS_PENDING];
+    while (++i != g_ts_head) {
+        const TsPending *later = &g_ts[i % TS_PENDING];
+        if (later->gpu != e->gpu || !later->fence) {
+            continue;
+        }
+        const bool same_list = later->queue == e->queue && later->seq == e->seq;
+        if (same_list || ts_done(later)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Rewrites the time word at gpu from ticks to nanoseconds. */
+static void ts_convert(uint64_t gpu)
+{
+    uint8_t *at = ts_cpu(gpu, 8);
+    if (!at) {
+        g_ts_nocpu++;
+        return;
+    }
+    /* The GPU wrote behind the CPU's cache: the first flush drops a stale
+       line, the second puts the result in memory for a reader that
+       invalidates its cache. */
+    uint64_t t;
+    armDCacheFlush(at, sizeof(t));
+    memcpy(&t, at, sizeof(t));
+    t = o2n_gpu_ticks_to_ns(t);
+    memcpy(at, &t, sizeof(t));
+    armDCacheFlush(at, sizeof(t));
+    g_ts_done++;
+}
+
+/* Deals with every noted report whose list is over. */
 static void ts_poll(void)
 {
-    uint32_t blocked = 0;
+    /* Queues whose oldest open report is not there yet: nor are their later
+       ones. */
+    uint32_t behind = 0;
     for (uint32_t i = g_ts_tail; i != g_ts_head; i++) {
         TsPending *e = &g_ts[i % TS_PENDING];
-        uint32_t bit = 1u << e->queue;
-        if (!e->gpu || (blocked & bit)) {
+        const uint32_t queue_bit = 1u << e->queue;
+        if (!e->gpu || (behind & queue_bit)) {
             continue;
         }
         if (!e->fence || !ts_done(e)) {
-            blocked |= bit;
+            behind |= queue_bit;
             continue;
         }
-        /* A later report to the same place that has landed too (in the same
-           submit, or a later one that is done) wrote over this one: only
-           that one is converted, or the value would be converted twice. */
-        bool over = false;
-        for (uint32_t j = i + 1; j != g_ts_head && !over; j++) {
-            const TsPending *l = &g_ts[j % TS_PENDING];
-            over = l->gpu == e->gpu && l->fence &&
-                   ((l->queue == e->queue && l->seq == e->seq) || ts_done(l));
-        }
-        if (over) {
-            e->gpu = 0;
-            continue;
-        }
-        if (e->count) {
-            sc_done(e);
-        }
-        if (!e->ns) {
-            e->gpu = 0;
-            continue;
-        }
-        uint8_t *p = ts_cpu(e->gpu + 8, 8);
-        if (p) {
-            /* The GPU wrote to memory: drop any cached copy before the read,
-               and write the result back to memory for a reader that
-               invalidates its cache. */
-            armDCacheFlush(p, 8);
-            uint64_t t;
-            memcpy(&t, p, sizeof(t));
-            t = o2n_gpu_ticks_to_ns(t);
-            memcpy(p, &t, sizeof(t));
-            armDCacheFlush(p, 8);
-            g_ts_done++;
-        } else {
-            g_ts_nocpu++;
+        if (!ts_overwritten(i)) {
+            if (e->count) {
+                sc_done(e);
+            }
+            if (e->ns) {
+                ts_convert(e->gpu + 8);
+            }
         }
         e->gpu = 0;
     }
-    while (g_ts_tail != g_ts_head && !g_ts[g_ts_tail % TS_PENDING].gpu) {
-        g_ts_tail++;
+    for (; g_ts_tail != g_ts_head && !g_ts[g_ts_tail % TS_PENDING].gpu; g_ts_tail++) {
     }
 }
 
-static uint32_t queue_init(uint32_t slot, uint32_t flags)
+/* A block of at least size bytes for one queue; flags 0: deko3d's default. */
+static DkMemBlock queue_mem(uint32_t size, uint32_t flags)
 {
-    (void)flags;
-    if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
-        return k_fail;
+    DkMemBlockMaker mk;
+    dkMemBlockMakerDefaults(&mk, g_nvn.dev,
+                            (size + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1));
+    if (flags) {
+        mk.flags = flags;
     }
-    NvnQueueHost *q = &g_nvn.queues[slot - 1];
-    QueueRing *r = &g_rings[slot - 1];
-    memset(r, 0, sizeof(*r));
-    memset(&q->rs, 0, sizeof(q->rs));
-    q->in_error = 0;
-    bool main_taken = false;
-    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        if (i != slot - 1 && g_nvn.queues[i].q && g_nvn.queues[i].main) {
-            main_taken = true;
-        }
-    }
-    r->nslices = main_taken ? RING_SLICES_SMALL : RING_SLICES;
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, r->nslices * RING_SLICE);
-    r->ring = memblock_create(&mm);
-    /* Banks 0 and 2 for the graphics stages, zeroed: words nothing sets
-       read 0. */
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev,
-                            (C0_GFX_BLOCK + DK_MEMBLOCK_ALIGNMENT - 1) &
-                                ~(DK_MEMBLOCK_ALIGNMENT - 1));
-    r->c0 = memblock_create(&mm);
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev,
-                            (PROG_N * sizeof(ProgSlot) + DK_MEMBLOCK_ALIGNMENT - 1) &
-                                ~(DK_MEMBLOCK_ALIGNMENT - 1));
-    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-    r->prog = memblock_create(&mm);
-    if (r->prog) {
-        r->prog_cpu = dkMemBlockGetCpuAddr(r->prog);
-        r->prog_gpu = dkMemBlockGetGpuAddr(r->prog);
-        memset((void *)r->prog_cpu, 0, PROG_N * sizeof(ProgSlot));
-    } else {
-        O2N_ERR("NVN: deko3d queue %u: no block for its list progress reports (each command "
-                "slice waits on a fence instead)",
-                slot);
-    }
-    if (r->c0) {
-        memset(dkMemBlockGetCpuAddr(r->c0), 0, C0_GFX_BLOCK);
-        q->rs.c0_gpu = dkMemBlockGetGpuAddr(r->c0);
-    } else {
-        O2N_ERR("NVN: deko3d queue %u: its constant bank 0 and 2 block failed (graphics "
-                "shaders reading them read nothing)",
-                slot);
-    }
-    DkCmdBufMaker cm;
-    dkCmdBufMakerDefaults(&cm, g_nvn.dev);
-    cm.userData = q;
-    cm.cbAddMem = cb_add_mem;
-    q->cb = r->ring ? dkCmdBufCreate(&cm) : NULL;
-    uint32_t scratch = main_taken ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
-    DkQueueMaker qm;
-    dkQueueMakerDefaults(&qm, g_nvn.dev);
-    qm.perWarpScratchMemorySize = scratch;
-    qm.commandMemorySize = main_taken ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
-    qm.flushThreshold = qm.commandMemorySize;
-    if (g_zcull == 2 || (g_zcull == 1 && main_taken)) {
-        qm.flags |= DkQueueFlags_DisableZcull;
-    }
-    q->q = q->cb ? dkQueueCreate(&qm) : NULL;
-    q->scratch = q->q ? scratch : 0;
-    q->main = q->q && !main_taken;
-    if (q->q) {
-        uint32_t sms = g_gpu_sms ? g_gpu_sms : 2, warps = g_gpu_warps ? g_gpu_warps : 128;
-        O2N_INFO("NVN: deko3d queue %u: scratch 0x%x per warp (%lu KiB), command ring %u KiB%s%s",
-                 slot, scratch, (unsigned long)(((uint64_t)scratch * sms * warps) >> 10),
-                 r->nslices * RING_SLICE >> 10,
-                 main_taken ? "; the first queue has scratch for every shader" : "",
-                 qm.flags & DkQueueFlags_DisableZcull ? "; no zcull (gpu_zcull)" : "");
-    }
-    if (!q->q) {
-        O2N_ERR("NVN: deko3d queue %u: failed", slot);
-        if (q->cb) {
-            dkCmdBufDestroy(q->cb);
-        }
-        if (r->ring) {
-            dkMemBlockDestroy(r->ring);
-        }
-        if (r->c0) {
-            dkMemBlockDestroy(r->c0);
-        }
-        __atomic_store_n(&r->prog_cpu, NULL, __ATOMIC_RELEASE); /* the run watchdog reads it */
-        if (r->prog) {
-            dkMemBlockDestroy(r->prog);
-        }
-        q->cb = NULL;
-        r->ring = NULL;
-        r->c0 = NULL;
-        r->prog = NULL;
-        q->rs.c0_gpu = 0;
-        return k_fail;
-    }
-    q->rs.rast_discard = 0;
-    dkRasterizerStateDefaults(&q->rs.rast);
-    for (int i = 0; i < 16; i++) {
-        q->rs.vp[i].near = 0.0f;
-        q->rs.vp[i].far = 1.0f;
-        /* deko3d's first scissors and viewport swizzles (x, y, z, w). */
-        q->rs.sc[i] = (DkScissor){0, 0, 0xFFFF, 0xFFFF};
-        q->rs.vp_swz[i] = DkSwizzle_PositiveX | DkSwizzle_PositiveY << 8 |
-                          DkSwizzle_PositiveZ << 16 | (uint32_t)DkSwizzle_PositiveW << 24;
-    }
-    q->rs.stencil_mask[0] = q->rs.stencil_mask[1] = 0xFF;
-    q->rs.stencil_vmask[0] = q->rs.stencil_vmask[1] = 0xFF;
-    return 0;
+    return memblock_create(&mk);
 }
 
-static uint32_t queue_fini(uint32_t slot)
+/* Frees what queue_init made, once the queue itself is gone or was never
+   made. */
+static void queue_parts_free(NvnQueueHost *q, QueueRing *r)
 {
-    NvnQueueHost *q = &g_nvn.queues[slot - 1];
-    QueueRing *r = &g_rings[slot - 1];
-    if (q->q) {
-        dkQueueWaitIdle(q->q);
-        /* A failed channel is seen at the next submit only; one that failed
-           in the last submit before the close would go unlogged. */
-        if (dkQueueIsInErrorState(q->q)) {
-            O2N_ERR("NVN: queue %u is closed with its GPU channel failed (after %lu submits)",
-                    slot, (unsigned long)q->submits);
-        }
-        dkQueueDestroy(q->q);
-    }
     if (q->cb) {
         dkCmdBufDestroy(q->cb);
     }
@@ -6828,135 +6737,246 @@ static uint32_t queue_fini(uint32_t slot)
     }
     if (r->c0) {
         dkMemBlockDestroy(r->c0);
-        r->c0 = NULL;
     }
+    __atomic_store_n(&r->prog_cpu, NULL, __ATOMIC_RELEASE); /* the run watchdog reads it */
     if (r->prog) {
-        __atomic_store_n(&r->prog_cpu, NULL, __ATOMIC_RELEASE); /* the run watchdog reads it */
         dkMemBlockDestroy(r->prog);
-        r->prog = NULL;
     }
-    for (uint32_t p = 0; p < C0_RING_PARTS; p++) {
-        g_cs_state[p][q - g_nvn.queues] = 0;
-    }
-    queue_block_free(&r->clr);
-    queue_block_free(&r->stg);
-    queue_block_free(&r->bsrc);
-    queue_block_free(&r->bdst);
-    r->clr_ok = false;
+    q->cb = NULL;
+    r->ring = r->c0 = r->prog = NULL;
     q->rs.c0_gpu = 0;
+}
+
+/* The state a deko3d queue starts with, where it is not all zero. */
+static void replay_state_defaults(NvnReplayState *rs)
+{
+    dkRasterizerStateDefaults(&rs->rast);
+    const uint32_t straight = DkSwizzle_PositiveX | DkSwizzle_PositiveY << 8 |
+                              DkSwizzle_PositiveZ << 16 | (uint32_t)DkSwizzle_PositiveW << 24;
+    for (uint32_t i = 0; i < 16; i++) {
+        rs->vp[i].far = 1.0f;
+        rs->vp_swz[i] = straight;
+        rs->sc[i] = (DkScissor){.width = 0xFFFF, .height = 0xFFFF};
+    }
+    memset(rs->stencil_mask, 0xFF, sizeof(rs->stencil_mask));
+    memset(rs->stencil_vmask, 0xFF, sizeof(rs->stencil_vmask));
+}
+
+static uint32_t queue_init(uint32_t slot, uint32_t flags)
+{
+    (void)flags;
+    if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
+        return k_fail;
+    }
+    const uint32_t qi = slot - 1;
+    NvnQueueHost *q = &g_nvn.queues[qi];
+    QueueRing *r = &g_rings[qi];
+    memset(r, 0, sizeof(*r));
+    memset(&q->rs, 0, sizeof(q->rs));
+    q->in_error = 0;
+    /* The first live queue is the one the game draws on: it gets the big
+       ring, command memory and scratch. */
+    bool small = false;
+    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
+        small |= i != qi && g_nvn.queues[i].q && g_nvn.queues[i].main;
+    }
+    r->nslices = small ? RING_SLICES_SMALL : RING_SLICES;
+    r->ring = queue_mem(r->nslices * RING_SLICE, 0);
+    r->c0 = queue_mem(C0_GFX_BLOCK, 0);
+    r->prog = queue_mem(PROG_N * sizeof(ProgSlot),
+                        DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+    if (r->prog) {
+        ProgSlot *slots = dkMemBlockGetCpuAddr(r->prog);
+        r->prog_gpu = dkMemBlockGetGpuAddr(r->prog);
+        r->prog_cpu = slots;
+        memset(slots, 0, PROG_N * sizeof(ProgSlot));
+    } else {
+        O2N_ERR("NVN: deko3d queue %u: no block for its list progress reports (each command "
+                "slice waits on a fence instead)",
+                slot);
+    }
+    if (r->c0) {
+        /* Banks 0 and 2 of the graphics stages: words nobody sets read 0. */
+        memset(dkMemBlockGetCpuAddr(r->c0), 0, C0_GFX_BLOCK);
+        q->rs.c0_gpu = dkMemBlockGetGpuAddr(r->c0);
+    } else {
+        O2N_ERR("NVN: deko3d queue %u: its constant bank 0 and 2 block failed (graphics "
+                "shaders reading them read nothing)",
+                slot);
+    }
+    q->cb = NULL;
+    if (r->ring) {
+        DkCmdBufMaker cm;
+        dkCmdBufMakerDefaults(&cm, g_nvn.dev);
+        cm.cbAddMem = cb_add_mem;
+        cm.userData = q;
+        q->cb = dkCmdBufCreate(&cm);
+    }
+    const uint32_t scratch = small ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
+    const bool no_zcull = g_zcull == 2 || (g_zcull == 1 && small);
+    q->q = NULL;
+    if (q->cb) {
+        DkQueueMaker qm;
+        dkQueueMakerDefaults(&qm, g_nvn.dev);
+        qm.commandMemorySize = small ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
+        qm.flushThreshold = qm.commandMemorySize; /* why: at QUEUE_CMDMEM */
+        qm.perWarpScratchMemorySize = scratch;
+        if (no_zcull) {
+            qm.flags |= DkQueueFlags_DisableZcull;
+        }
+        q->q = dkQueueCreate(&qm);
+    }
+    q->scratch = q->q ? scratch : 0;
+    q->main = q->q && !small;
+    if (!q->q) {
+        O2N_ERR("NVN: deko3d queue %u: failed", slot);
+        queue_parts_free(q, r);
+        return k_fail;
+    }
+    const uint64_t warps = (uint64_t)(g_gpu_sms ? g_gpu_sms : 2) * (g_gpu_warps ? g_gpu_warps : 128);
+    O2N_INFO("NVN: deko3d queue %u: scratch 0x%x per warp (%lu KiB), command ring %u KiB%s%s",
+             slot, scratch, (unsigned long)((scratch * warps) >> 10),
+             r->nslices * RING_SLICE >> 10,
+             small ? "; the first queue has scratch for every shader" : "",
+             no_zcull ? "; no zcull (gpu_zcull)" : "");
+    replay_state_defaults(&q->rs);
+    return 0;
+}
+
+static uint32_t queue_fini(uint32_t slot)
+{
+    const uint32_t qi = slot - 1;
+    NvnQueueHost *q = &g_nvn.queues[qi];
+    QueueRing *r = &g_rings[qi];
+    if (q->q) {
+        dkQueueWaitIdle(q->q);
+        /* The error check is otherwise at submits only, so a channel that
+           failed in the very last one would leave no trace. */
+        if (dkQueueIsInErrorState(q->q)) {
+            O2N_ERR("NVN: queue %u is closed with its GPU channel failed (after %lu submits)",
+                    slot, (unsigned long)q->submits);
+        }
+        dkQueueDestroy(q->q);
+        q->q = NULL;
+    }
+    queue_parts_free(q, r);
+    for (uint32_t p = 0; p < C0_RING_PARTS; p++) {
+        g_cs_state[p][qi] = 0;
+    }
+    QueueBlock *const own[] = {&r->clr, &r->stg, &r->bsrc, &r->bdst};
+    for (uint32_t i = 0; i < 4; i++) {
+        queue_block_free(own[i]);
+    }
+    r->clr_ok = false;
     O2N_INFO("NVN: queue %u closed:%lu submits, %lu records, %lu draws (%lu skipped)", slot,
              (unsigned long)q->submits, (unsigned long)q->records, (unsigned long)q->draws,
              (unsigned long)q->skipped_draws);
-    q->q = NULL;
     q->scratch = 0;
     q->main = false;
-    q->cb = NULL;
-    r->ring = NULL;
     __atomic_store_n(&q->used, 0, __ATOMIC_RELEASE);
     return 0;
 }
 
 static void dd_kept(uint32_t slot, const NvnTexHost *h);
 
-/* Whether view (of texture slot h) stays inside its image as a render
-   target, clear or copy. deko3d's release build checks nothing of the
-   view (dk_image.cpp ImageInfo::fromImageView, debug-only checks): a
-   format of more bytes a block than the image's makes the target that
-   much wider in memory, and a level or layer past the image's starts past
-   its end. The GPU then writes past the image, into other textures or
-   unmapped space, where it faults. A layer count past the last layer is
-   cut in target_view. */
+/* Whether a view of a format has the memory layout of the image's own: as
+   many bytes in blocks as large. Formats we do not know pass. */
+static bool view_format_fits(uint32_t image, uint32_t view, char *why, size_t n)
+{
+    const O2nNvnFormat *fi = o2n_nvn_format(image), *fv = o2n_nvn_format(view);
+    uint32_t iw = 1, ih = 1, vw = 1, vh = 1;
+    const uint32_t ib = fi && fi->image ? o2n_dk_format_block(fi->image, &iw, &ih) : 0;
+    const uint32_t vb = fv && fv->image ? o2n_dk_format_block(fv->image, &vw, &vh) : 0;
+    if (!ib || !vb || (ib == vb && iw == vw && ih == vh)) {
+        return true;
+    }
+    snprintf(why, n, "format 0x%x (%u bytes a %ux%u block, the image's %u a %ux%u)", view, vb, vw,
+             vh, ib, iw, ih);
+    return false;
+}
+
+/* Whether a target, clear or copy through view stays inside the image of
+   texture slot h. deko3d checks views only in its debug build (dk_image.cpp
+   ImageInfo::fromImageView). In the release build a format with more bytes
+   a block makes the target wider in memory, and a level or layer that does
+   not exist starts behind the image: the GPU writes over other textures or
+   faults on unmapped space. Too many layers are no reason to refuse;
+   target_view cuts them. */
 static bool view_fits(uint32_t slot, const NvnTexHost *h, const NvnView *view)
 {
     char why[96];
-    why[0] = 0;
-    if (view->set & NVN_VIEW_FORMAT) {
-        const O2nNvnFormat *tf = o2n_nvn_format(h->format), *vf = o2n_nvn_format(view->format);
-        uint32_t bw = 1, bh = 1, vbw = 1, vbh = 1;
-        uint32_t b = tf && tf->image ? o2n_dk_format_block(tf->image, &bw, &bh) : 0;
-        uint32_t vb = vf && vf->image ? o2n_dk_format_block(vf->image, &vbw, &vbh) : 0;
-        if (b && vb && (b != vb || bw != vbw || bh != vbh)) {
-            snprintf(why, sizeof(why), "format 0x%x (%u bytes a %ux%u block, the image's %u a %ux%u)",
-                     view->format, vb, vbw, vbh, b, bw, bh);
-        }
-    }
-    if (!why[0] && (view->set & NVN_VIEW_LEVELS) && h->levels) {
-        uint32_t base = view->base_level;
-        base = h->cut ? (base > h->cut ? base - h->cut : 0) : base;
-        if (base >= h->levels) {
+    bool fits = !(view->set & NVN_VIEW_FORMAT) ||
+                view_format_fits(h->format, view->format, why, sizeof(why));
+    if (fits && (view->set & NVN_VIEW_LEVELS) && h->levels) {
+        /* The image starts at the game's level h->cut (texture_size). */
+        const uint32_t level = view->base_level > h->cut ? view->base_level - h->cut : 0;
+        if (level >= h->levels) {
             snprintf(why, sizeof(why), "level %u (the image has %u from level %u on)",
                      view->base_level, h->levels, h->cut);
+            fits = false;
         }
     }
-    if (!why[0] && (view->set & NVN_VIEW_LAYERS) && h->layers && view->min_layer >= h->layers) {
+    if (fits && (view->set & NVN_VIEW_LAYERS) && h->layers && view->min_layer >= h->layers) {
         snprintf(why, sizeof(why), "layer %u (the image has %u)", view->min_layer, h->layers);
+        fits = false;
     }
-    if (!why[0]) {
-        return true;
-    }
-    static uint32_t refused;
-    if (refused < 16) {
-        refused++;
+    static uint32_t told;
+    if (!fits && told < 16) {
+        told++;
         O2N_ERR("NVN: a render target, clear or copy view of texture %u (%ux%u format 0x%x, "
                 "pool %u +0x%lx) asks for %s: deko3d would address past the image, so it is "
                 "skipped",
                 slot, h->width, h->height, h->format, h->pool, (unsigned long)h->poff, why);
     }
-    return false;
+    return fits;
 }
 
+/* The deko3d view of a render target or of one side of a copy or clear.
+   False: there is nothing to draw into or copy, and the work is skipped. */
 static bool target_view(const RecTarget *t, DkImageView *v)
 {
-    if (!t->tex) {
+    const NvnTexHost *h = t->tex ? nvn_tex_host(t->tex) : NULL;
+    if (!h || !h->ok) {
         return false;
     }
-    NvnTexHost *h = nvn_tex_host(t->tex);
-    if (h && h->ok && h->cut &&
-        (!(t->view.set & NVN_VIEW_LEVELS) || t->view.base_level < h->cut)) {
-        /* A level the texture left out (texture_size): nothing to copy or
-           draw into. */
+    const uint32_t level = (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0;
+    if (level < h->cut) {
+        /* texture_size left this level out of the image. */
         if (__atomic_fetch_add(&g_cut_refused, 1, __ATOMIC_RELAXED) < 4) {
             O2N_INFO("NVN: a copy or target use of level %u of texture %u, which draws from "
                      "level %u on (texture_size), is skipped",
-                     (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0, t->tex, h->cut);
+                     level, t->tex, h->cut);
         }
-        return false;
-    }
-    if (!h || !h->ok) {
         return false;
     }
     if (h->fini) {
         dd_kept(t->tex, h);
+        /* A few are enough: the self-test makes one at each start. */
+        static uint32_t told;
+        if (told < 3) {
+            told++;
+            O2N_INFO("NVN: render target texture %u (%ux%u, NVN format 0x%x) was finalized by the "
+                     "game before a command it recorded earlier ran; its image is kept for such "
+                     "commands (on the console a command holds the texture's address)",
+                     t->tex, h->width, h->height, h->format);
+        }
     }
-    /* The first few (the self-test makes one at every start). */
-    static uint32_t kept_noted;
-    if (h->fini && kept_noted < 3) {
-        kept_noted++;
-        O2N_INFO("NVN: render target texture %u (%ux%u, NVN format 0x%x) was finalized by the "
-                 "game before a command it recorded earlier ran; its image is kept for such "
-                 "commands (on the console a command holds the texture's address)",
-                 t->tex, h->width, h->height, h->format);
-    }
-    if (t->view.set && !view_fits(t->tex, h, &t->view)) {
+    const NvnView *view = t->view.set ? &t->view : NULL;
+    if ((view && !view_fits(t->tex, h, view)) || !o2n_nvn_view(t->tex, view, v)) {
         return false;
     }
-    if (!o2n_nvn_view(t->tex, t->view.set ? &t->view : NULL, v)) {
-        return false;
-    }
-    /* A 3D texture as a target or copy side is the whole volume, as 3D: for
-       a 3D image deko3d's release build moves a target view's start by
-       layerOffset whole volumes (a 3D image's layer size; its debug build
-       refuses the offset) and targets every slice anyway, and as another
-       type it steps layers by the whole volume, so per-slice clears would
-       write whole volumes past it. The caller picks the slices:
-       clear_texture clears them by layer, copies move the region's z
-       (view_slice). Texture and image registrations keep the view as it is
-       (deko3d's descriptors do not move a 3D image's address by its
-       layer). */
     if (h->target == NVN_TARGET_3D) {
+        /* Always the whole volume, typed as 3D. deko3d's release build takes
+           a layer offset on a 3D target as whole volumes to skip (its debug
+           build refuses one) and targets all slices anyway; typed as
+           anything else, a step of one layer is again a whole volume. Clears
+           per slice would land far behind the texture. The callers choose
+           the slices: clear_texture by layer, copies by the region's z
+           (view_slice). Registered textures and images do not come through
+           here: a descriptor's address does not move with the layer of a 3D
+           image. */
         v->type = DkImageType_None;
-        v->layerOffset = 0;
-        v->layerCount = 0;
+        v->layerOffset = v->layerCount = 0;
     }
     if (v->layerCount && h->layers && v->layerOffset + (uint32_t)v->layerCount > h->layers) {
         v->layerCount = (uint16_t)(h->layers - v->layerOffset);
