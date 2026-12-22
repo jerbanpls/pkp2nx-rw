@@ -3134,64 +3134,79 @@ static void pool_attr_check(uint32_t slot, const uint8_t *cpu, uint64_t size, ui
 /* --- memory given back from the game's GPU-only pools (o2n/giveback.h) -------
  *
  * Pools the CPU may not touch that hold render targets or back virtual pools
- * (compressible or physical) give back their all-zero chunks when they are
- * made, if the game mapped their memory itself (the alias region below the
- * lazy heap); gpu_commit maps them again under each GPU memory block, and
- * pool_block maps the rest again when the pool is finalized. Service
- * thread. */
+ * (compressible or physical), in memory the game mapped itself (the alias
+ * region, below the lazy heap): what of them still is all zero when they are
+ * made goes back to the system, in chunks of O2N_GB_CHUNK. gpu_commit maps
+ * the chunks under a GPU block again before it is made, and pool_block maps
+ * the rest when the pool is finalized. All on the service thread. */
 #define GB_MIN_POOL (4ull << 20)
 #define GB_MAX_ALIAS (64ull << 30)
-O2nGiveback g_o2n_gb; /* the exception entry reads it too (commit_asm.s) */
-static uint64_t g_gb_bits[(GB_MAX_ALIAS >> O2N_GB_SHIFT) / 64];
-static uint64_t g_gb_drop_bits[(GB_MAX_ALIAS >> O2N_GB_SHIFT) / 64]; /* O2nGiveback.dropped */
-static uint64_t g_gb_keep_bits[(GB_MAX_ALIAS >> O2N_GB_SHIFT) / 64]; /* O2nGbKeep.bits */
-static uint64_t g_gb_reused_bits[(GB_MAX_ALIAS >> O2N_GB_SHIFT) / 64]; /* O2nGbKeep.reused */
-static uint64_t g_gb_lost_bits[(GB_MAX_ALIAS >> O2N_GB_SHIFT) / 64]; /* O2nGbKeep.lost */
+
+/* The state (the exception entry reads it too: commit_asm.s), with a bit
+   for each chunk of the region in each map. */
+O2nGiveback g_o2n_gb;
+O2nGbKeep g_o2n_gb_keep;
+typedef uint64_t GbMap[(GB_MAX_ALIAS >> O2N_GB_SHIFT) / 64];
+static GbMap g_gb_bits, g_gb_drop_bits;                      /* g_o2n_gb: bits, dropped */
+static GbMap g_gb_keep_bits, g_gb_reused_bits, g_gb_lost_bits; /* g_o2n_gb_keep's */
 static bool g_gb_up, g_gb_tried;
-uint8_t g_nvn_gb_test, g_nvn_force_noimage;
-static uint32_t g_gb_pools, g_gb_take_fail;
-static const O2nGbOps k_gb_ops = {o2n_commit_svc_unmap, o2n_commit_svc_map, o2n_safe_all_zero};
+
+static const O2nGbOps k_gb_ops = {
+    .unmap = o2n_commit_svc_unmap, .map = o2n_commit_svc_map, .all_zero = o2n_safe_all_zero};
+
+uint8_t g_nvn_gb_test, g_nvn_force_noimage; /* the boot self-test's */
+static uint32_t g_gb_pools, g_gb_take_fail; /* logged: pools that gave, takes that failed */
 
 bool o2n_nvn_own_images(void)
 {
-    return __atomic_load_n(&g_nvn_force_noimage, __ATOMIC_ACQUIRE) ||
-           __atomic_load_n(&g_nvn_ximg_test, __ATOMIC_ACQUIRE) == 1;
+    return __atomic_load_n(&g_nvn_ximg_test, __ATOMIC_ACQUIRE) == 1 ||
+           __atomic_load_n(&g_nvn_force_noimage, __ATOMIC_ACQUIRE);
 }
 
+/* A chunk's start at or below, and at or above, an address. */
+static inline uint64_t gb_floor(uint64_t a)
+{
+    return a & ~(O2N_GB_CHUNK - 1);
+}
+
+static inline uint64_t gb_ceil(uint64_t a)
+{
+    return gb_floor(a + O2N_GB_CHUNK - 1);
+}
+
+static inline bool gb_up(void)
+{
+    return __atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE);
+}
+
+/* Sets g_o2n_gb up at the first call. */
 static bool gb_ready(void)
 {
     if (g_gb_tried) {
         return g_gb_up;
     }
     g_gb_tried = true;
-    u64 alias = 0, size = 0;
-    if (R_FAILED(svcGetInfo(&alias, InfoType_AliasRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
+    u64 base = 0, size = 0;
+    if (R_FAILED(svcGetInfo(&base, InfoType_AliasRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
         R_FAILED(svcGetInfo(&size, InfoType_AliasRegionSize, CUR_PROCESS_HANDLE, 0))) {
         return false;
     }
-    /* Up to the lazy heap: the side range below it (the runtime's own maps,
-       never a pool's) is covered too, for the boot self-test's pool. */
-    uint64_t end = alias + size;
-    if (g_o2n_gate.lazy) {
-        end = g_o2n_gate.lazy_b;
-    }
-    if (end > alias + GB_MAX_ALIAS) {
-        end = alias + GB_MAX_ALIAS;
-    }
-    bool up = end > alias && o2n_gb_init(&g_o2n_gb, alias, end - alias, g_gb_bits);
-    if (up) {
-        g_o2n_gb.dropped = g_gb_drop_bits;
-        g_o2n_gb_keep.bits = g_gb_keep_bits;
-        g_o2n_gb_keep.reused = g_gb_reused_bits;
-        g_o2n_gb_keep.lost = g_gb_lost_bits;
-    }
-    __atomic_store_n(&g_gb_up, up, __ATOMIC_RELEASE);
-    if (!g_gb_up) {
+    /* It ends at the lazy heap. The side range below that is the runtime's
+       and never a pool's, except for the boot self-test's. */
+    uint64_t end = g_o2n_gate.lazy ? g_o2n_gate.lazy_b : base + size;
+    end = end < base + GB_MAX_ALIAS ? end : base + GB_MAX_ALIAS;
+    if (end <= base || !o2n_gb_init(&g_o2n_gb, base, end - base, g_gb_bits)) {
         O2N_ERR("NVN: the alias region 0x%lx+0x%lx cannot be covered: GPU-only pools give no "
                 "memory back",
-                (unsigned long)alias, (unsigned long)size);
+                (unsigned long)base, (unsigned long)size);
+        return false;
     }
-    return g_gb_up;
+    g_o2n_gb.dropped = g_gb_drop_bits;
+    g_o2n_gb_keep.bits = g_gb_keep_bits;
+    g_o2n_gb_keep.lost = g_gb_lost_bits;
+    g_o2n_gb_keep.reused = g_gb_reused_bits;
+    __atomic_store_n(&g_gb_up, true, __ATOMIC_RELEASE);
+    return true;
 }
 
 bool o2n_nvn_gb_ready(void)
@@ -3199,96 +3214,105 @@ bool o2n_nvn_gb_ready(void)
     return gb_ready();
 }
 
+/* Whether a pool gives memory back when it is made. */
 static bool gb_pool(const NvnPoolHost *h)
 {
-    uint64_t a = (uint64_t)(uintptr_t)h->cpu;
-    return (h->flags & NVN_POOL_CPU_NO_ACCESS) &&
-           (h->flags & (NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL)) &&
-           !(h->flags & (NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE)) && h->cpu &&
-           h->size >= GB_MIN_POOL && !o2n_commit_inside(&g_o2n_commit, a);
+    const uint32_t f = h->flags;
+    if (!(f & NVN_POOL_CPU_NO_ACCESS) || (f & (NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE)) ||
+        !(f & (NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL))) {
+        return false;
+    }
+    return h->cpu && h->size >= GB_MIN_POOL &&
+           !o2n_commit_inside(&g_o2n_commit, (uint64_t)(uintptr_t)h->cpu);
 }
 
-/* nvnMemoryPoolInitialize of such a pool (NC_POOL_BLOCK, a[1] = 2): gives
-   back its all-zero chunks before anything maps them for the GPU. */
+/* A new pool (nvnMemoryPoolInitialize: NC_POOL_BLOCK with a[1] = 2) gives
+   back its zero chunks, before any GPU block needs them mapped. */
 static void gb_give_pool(uint32_t slot)
 {
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
-    if (g_nvn_gb_test == 2 || !h->used || !gb_pool(h) || h->state != 0 || h->ranges ||
-        !gb_ready()) {
+    if (!h->used || h->state || h->ranges || g_nvn_gb_test == 2 || !gb_pool(h) || !gb_ready()) {
         return;
     }
-    uint64_t t0 = armGetSystemTick();
-    uint64_t got = o2n_gb_give(&g_o2n_gb, (uint64_t)(uintptr_t)h->cpu, h->size, &k_gb_ops);
+    const uint64_t start = armGetSystemTick();
+    const uint64_t got = o2n_gb_give(&g_o2n_gb, (uint64_t)(uintptr_t)h->cpu, h->size, &k_gb_ops);
     __atomic_store_n(&h->gb_bytes, got, __ATOMIC_RELEASE);
-    if (got && g_gb_pools++ < 16) {
-        O2N_INFO("NVN: memory pool %u (flags 0x%x): %lu of %lu MiB were never written and are given "
-                 "back until the GPU uses them (%lu ms); %lu MiB of such pools given back now",
-                 slot, h->flags, (unsigned long)(got >> 20), (unsigned long)(h->size >> 20),
-                 (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000),
-                 (unsigned long)(g_o2n_gb.out >> 20));
+    if (!got || g_gb_pools++ >= 16) {
+        return;
     }
+    O2N_INFO("NVN: memory pool %u (flags 0x%x): %lu of %lu MiB were never written and are given "
+             "back until the GPU uses them (%lu ms); %lu MiB of such pools given back now",
+             slot, h->flags, (unsigned long)(got >> 20), (unsigned long)(h->size >> 20),
+             (unsigned long)(armTicksToNs(armGetSystemTick() - start) / 1000000),
+             (unsigned long)(g_o2n_gb.out >> 20));
 }
 
-/* Bytes given back that a GPU block over [addr, addr + size) needs mapped. */
+/* How much of the chunks under [addr, addr + size) is given back. */
 static uint64_t gb_need(uint64_t addr, uint64_t size)
 {
-    if (!g_gb_up || !size) {
+    if (!size || !g_gb_up) {
         return 0;
     }
-    uint64_t lo = addr & ~(O2N_GB_CHUNK - 1);
-    uint64_t hi = (addr + size + O2N_GB_CHUNK - 1) & ~(O2N_GB_CHUNK - 1);
-    return o2n_gb_out(&g_o2n_gb, lo, hi - lo);
+    const uint64_t lo = gb_floor(addr);
+    return o2n_gb_out(&g_o2n_gb, lo, gb_ceil(addr + size) - lo);
 }
 
-/* Maps what [addr, addr + size) gave back again, asking for a reclaim pass
-   and waiting O2N_COMMIT_OOM_WAIT_NS between tries while the process has no
-   room. With memory_wait_wake the wait is o2n_commit_oom_wait (it ends when
-   memory is given back, and then does not count as one of tries). Returns
-   the last map's result. */
+/* Maps what is given back in [addr, addr + size). While the process has no
+   room it asks for a reclaim pass and waits, tries times at most: 5 ms, or
+   with memory_wait_wake until memory comes back, which is then no try used
+   up. Returns the last result. */
 static uint32_t gb_back_wait(uint64_t addr, uint64_t size, uint32_t tries)
 {
-    uint32_t rc = 0;
-    for (uint32_t i = 0; i < tries;) {
-        rc = o2n_gb_back(&g_o2n_gb, addr, size, &k_gb_ops);
-        if (!rc || !o2n_commit_rc_waits(rc) || i + 1 == tries) {
-            break;
+    uint32_t used = 0;
+    for (;;) {
+        const uint32_t rc = o2n_gb_back(&g_o2n_gb, addr, size, &k_gb_ops);
+        if (!rc || !o2n_commit_rc_waits(rc) || used + 1 >= tries) {
+            return rc;
         }
         o2n_reclaim_now(gb_need(addr, size) + (32ull << 20), true);
-        if (o2n_commit_oom_wake()) {
-            i += o2n_commit_oom_wait(&g_o2n_commit);
-        } else {
-            svcSleepThread(O2N_COMMIT_OOM_WAIT_NS); /* no memory_wait_wake: no oom_want */
-            i++;
+        if (!o2n_commit_oom_wake()) {
+            svcSleepThread(O2N_COMMIT_OOM_WAIT_NS);
+            used++;
+        } else if (o2n_commit_oom_wait(&g_o2n_commit)) {
+            used++;
         }
     }
-    return rc;
 }
 
-/* With own-memory reclaims (o2n/giveback.h own): the exception entry, the SVC gate
-   and the pointers in IPC requests (gate.c own_pointers) map given-back
-   chunks of the game's memory again wherever something uses them. */
+/* Whether own-memory reclaims run (o2n/giveback.h own). Then any use of a chunk
+   given back maps it again: the exception entry for the CPU's, the SVC gate
+   and gate.c own_pointers for pointers in system calls and IPC requests. */
 static bool gb_own_on(void)
 {
-    return __atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE) &&
-           __atomic_load_n(&g_o2n_gb.own, __ATOMIC_ACQUIRE) != 0;
+    return gb_up() && __atomic_load_n(&g_o2n_gb.own, __ATOMIC_ACQUIRE);
 }
 
-static uint64_t g_fin_kept, g_code_drop;
-static uint32_t g_drop_hits;
-static uint64_t g_drop_hit_bytes;
+/* --- what finalized pools leave --------------------------------------------------- */
 
-/* The data finalized pools left (o2n/giveback.h O2nGbKeep). Under
-   g_keep_lock: the list. Relaxed atomics (the status line): bytes noted in
-   all, pools noted, the time the hashes took, bytes reclaims gave back, and
-   pools made over noted data (and the bytes noted under them); pools made
-   over data a reclaim gave back (and the bytes that read zero there), and
-   textures that read zero there (and their bytes). */
-O2nGbKeep g_o2n_gb_keep;
+/* Data of finalized pools (fin_keep): the list of it, with its lock. */
 static O2nSpin g_keep_lock = O2N_SPIN_INIT;
+
+/* For gb_status, relaxed atomics, all in bytes unless they count.
+   g_keep_*: noted, by how many pools, the hashes' time; given back by
+   reclaims; under pools made later, and how many of those.
+   g_lost_*: a reclaim had given it back, a later pool or texture has it.
+   g_drop_*: chunks given back with their data otherwise, under later pools.
+   g_fin_kept: given back by live pools and left so when they ended.
+   g_code_drop: shader code. */
 static uint64_t g_keep_noted, g_keep_ns, g_keep_given, g_keep_hit_bytes;
 static uint32_t g_keep_pools, g_keep_hits;
 static uint64_t g_lost_hit_bytes, g_lost_tex_bytes;
 static uint32_t g_lost_hits, g_lost_tex;
+static uint64_t g_drop_hit_bytes, g_fin_kept, g_code_drop;
+static uint32_t g_drop_hits;
+
+/* Adds n bytes and one to a pair of the counters above; how many it was
+   before. */
+static uint32_t gb_count(uint64_t *bytes, uint32_t *count, uint64_t n)
+{
+    __atomic_add_fetch(bytes, n, __ATOMIC_RELAXED);
+    return __atomic_fetch_add(count, 1, __ATOMIC_RELAXED);
+}
 
 bool o2n_nvn_kept_trylock(void)
 {
@@ -3307,557 +3331,579 @@ void o2n_nvn_kept_given(uint64_t n)
 
 bool o2n_nvn_gb_out(uint64_t addr)
 {
-    return __atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE) && o2n_gb_is_out(&g_o2n_gb, addr);
+    return gb_up() && o2n_gb_is_out(&g_o2n_gb, addr);
 }
 
-/* nvnTextureInitialize of a texture with data in a CPU-inaccessible pool
-   (game threads; atomics only, and reads of mapped memory only): the bytes
-   of its storage [p, p + size) in chunks a reclaim gave back from data a
-   finalized pool left that read zero now (still given back, or mapped
-   again and all zero there; the game may still write them later). A chunk
-   given back between the check and the read is mapped again by the
-   exception entry and reads zero. */
+/* Whether the words of [lo, hi) are all 0; lo is rounded down to a word. */
+static bool words_zero(uint64_t lo, uint64_t hi)
+{
+    const volatile uint64_t *w = (const volatile uint64_t *)(uintptr_t)(lo & ~7ull);
+    for (const volatile uint64_t *end = (const volatile uint64_t *)(uintptr_t)(hi & ~7ull);
+         w < end; w++) {
+        if (*w) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A texture was made with its data at [p, p + size) in a pool the CPU cannot
+   access (nvnTextureInitialize; game threads, so atomics and reads of memory
+   only). How many bytes of it are in chunks where a reclaim gave a finalized
+   pool's data back, and read zero now: still given back, or mapped again and
+   not written since. The game may yet write them. A chunk that goes just
+   before it is read here comes back as zeros through the exception entry. */
 uint64_t o2n_nvn_lost_zero(const uint8_t *p, uint64_t size)
 {
-    if (!p || !size || !__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE) ||
-        !__atomic_load_n(&g_keep_given, __ATOMIC_RELAXED)) {
+    if (!p || !size || !gb_up() || !__atomic_load_n(&g_keep_given, __ATOMIC_RELAXED)) {
         return 0;
     }
-    uint64_t a = (uint64_t)(uintptr_t)p, end = a + size, n = 0;
-    for (uint64_t c = a & ~(O2N_GB_CHUNK - 1); c < end; c += O2N_GB_CHUNK) {
+    const uint64_t start = (uint64_t)(uintptr_t)p, end = start + size;
+    uint64_t zero = 0;
+    for (uint64_t c = gb_floor(start); c < end; c += O2N_GB_CHUNK) {
         if (!o2n_gb_is_lost(&g_o2n_gb_keep, &g_o2n_gb, c)) {
             continue;
         }
-        uint64_t lo = c > a ? c : a, hi = c + O2N_GB_CHUNK < end ? c + O2N_GB_CHUNK : end;
-        bool zero = true;
-        if (!o2n_gb_is_out(&g_o2n_gb, c)) {
-            for (uint64_t w = lo & ~7ull; w + 8 <= hi && zero; w += 8) {
-                zero = *(const volatile uint64_t *)(uintptr_t)w == 0;
-            }
-        }
-        if (zero) {
-            n += hi - lo;
+        const uint64_t lo = c < start ? start : c;
+        const uint64_t hi = c + O2N_GB_CHUNK < end ? c + O2N_GB_CHUNK : end;
+        if (o2n_gb_is_out(&g_o2n_gb, c) || words_zero(lo, hi)) {
+            zero += hi - lo;
         }
     }
-    if (n) {
-        __atomic_add_fetch(&g_lost_tex, 1, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_lost_tex_bytes, n, __ATOMIC_RELAXED);
+    if (zero) {
+        gb_count(&g_lost_tex_bytes, &g_lost_tex, zero);
     }
-    return n;
+    return zero;
 }
 
-/* nvnMemoryPoolFinalize: the game's allocator owns the memory again (it may
-   hand it to a service or the CPU). With own-memory reclaims what the pool gave back
-   stays given back: it read zero and a touch maps it again as zero, so
-   mapping it now would only take memory at the moment the game loads its
-   next scene. Without own-memory reclaims it is mapped again (pointers in IPC
-   requests are not followed then). A chunk that does not fit now stays
-   given back: the GPU block or CPU access (the exception entry) that needs
-   it maps it, and the game's own map or unmap over it ends that
-   (o2n_nvn_gb_forget). */
+/* nvnMemoryPoolFinalize: the game's allocator has the memory back, and may
+   give it to the CPU or a service. With own-memory reclaims what the pool
+   gave back stays so: it was zero and is zero again when touched, and to
+   map it now would take memory just when the game loads its next scene.
+   Without them it must be mapped, since nobody would follow a pointer to it
+   in an IPC request. What does not fit stays given back: the next GPU block
+   or CPU access that needs it maps it (the exception entry), or the game
+   maps or unmaps over it itself (o2n_nvn_gb_forget). */
 static void gb_take_pool(uint32_t slot)
 {
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
-    if (!g_gb_up || !h->cpu || (h->flags & NVN_POOL_VIRTUAL)) {
+    if (!h->cpu || (h->flags & NVN_POOL_VIRTUAL) || !g_gb_up) {
         return;
     }
-    uint64_t a = (uint64_t)(uintptr_t)h->cpu;
+    const uint64_t a = (uint64_t)(uintptr_t)h->cpu;
     if (gb_own_on()) {
         __atomic_add_fetch(&g_fin_kept, gb_need(a, h->size), __ATOMIC_RELAXED);
-        __atomic_store_n(&h->gb_bytes, 0, __ATOMIC_RELEASE);
-        return;
-    }
-    uint32_t rc = gb_back_wait(a, h->size, 2);
-    if (rc && g_gb_take_fail++ < 8) {
-        O2N_INFO("NVN: memory pool %u is finalized; %lu MiB it gave back do not fit now (0x%x) "
-                 "and stay given back until something uses them",
-                 slot, (unsigned long)(gb_need(a, h->size) >> 20), rc);
+    } else {
+        const uint32_t rc = gb_back_wait(a, h->size, 2);
+        if (rc && g_gb_take_fail++ < 8) {
+            O2N_INFO("NVN: memory pool %u is finalized; %lu MiB it gave back do not fit now (0x%x) "
+                     "and stay given back until something uses them",
+                     slot, (unsigned long)(gb_need(a, h->size) >> 20), rc);
+        }
     }
     __atomic_store_n(&h->gb_bytes, 0, __ATOMIC_RELEASE);
 }
 
-/* nvnMemoryPoolFinalize of a pool the CPU could not touch (render targets,
-   textures), with own-memory reclaims: the game's allocator owns the
-   memory again. It may hand it out for new data, or make a pool over it
-   again and use what it holds without writing it: textures there would
-   read zero if the data had been given back at finalize. So the data
-   stays: the whole chunks are noted with a hash of their bytes
-   (o2n/giveback.h O2nGbKeep), and only a reclaim that must find memory
-   gives them back (src/runtime/reclaim.c), if nothing uses or wrote them
-   since. Without this, such memory would stay in use until the game wrote
-   over it, often never. Not for physical pools (virtual pools map their
-   pages), aliases (inside a live physical pool), command memory, lazy
-   memory, or chunks another live pool shares. Service thread, after the
-   pool's GPU blocks are gone and its converted textures are back in the
-   Switch 2's order (o2n_nvn_nocpu_pool_gone). */
+/* fin_keep. A finalized pool the CPU could not touch held textures and
+   render targets. The game's allocator may give the memory out for new data,
+   but may also make a pool there again and use what it finds: zeros, if the
+   data were given back right away. If nothing is given back, on the other
+   hand, that memory stays in use until the game writes over it, often
+   never. So the data stays for now, its whole chunks noted with a hash
+   (o2n/giveback.h O2nGbKeep), and only a reclaim that has to find memory
+   takes those nobody has used or written since (src/runtime/reclaim.c).
+
+   Left out: physical pools (virtual pools map their pages), aliases (inside
+   a physical pool that lives), command memory, lazy memory, and chunks that
+   another live pool has a part of. */
 #define FIN_DROP_MIN (1ull << 20)
 #define FIN_DROP_SHARED 16
 
 bool o2n_nvn_fin_drop_wanted(uint32_t flags, const void *mem, uint64_t size)
 {
-    uint64_t a = (uint64_t)(uintptr_t)mem;
-    return (flags & NVN_POOL_CPU_NO_ACCESS) &&
-           !(flags & (NVN_POOL_VIRTUAL | NVN_POOL_PHYSICAL | NVN_POOL_SHADER_CODE)) && a &&
-           size >= FIN_DROP_MIN && gb_own_on() && a - g_o2n_gb.base < g_o2n_gb.size &&
+    const uint32_t kinds = NVN_POOL_CPU_NO_ACCESS | NVN_POOL_VIRTUAL | NVN_POOL_PHYSICAL |
+                           NVN_POOL_SHADER_CODE;
+    const uint64_t a = (uint64_t)(uintptr_t)mem;
+    return (flags & kinds) == NVN_POOL_CPU_NO_ACCESS && a && size >= FIN_DROP_MIN &&
+           gb_own_on() && a - g_o2n_gb.base < g_o2n_gb.size &&
            !o2n_commit_inside(&g_o2n_commit, a);
 }
 
-/* Notes the plain memory of [lo, hi): mapped, read-write and with no
-   attribute (the hash reads it). Lock held. */
+/* Notes [lo, hi) as far as it is memory from MapPhysicalMemory (type 5),
+   read-write and without attributes: the hash reads it. Under g_keep_lock.
+   Returns the bytes noted. */
 static uint64_t keep_range(uint64_t lo, uint64_t hi)
 {
-    uint64_t got = 0, at = lo;
-    while (at < hi) {
+    uint64_t noted = 0;
+    for (uint64_t end; lo < hi; lo = end) {
         MemoryInfo mi;
         u32 pi;
-        if (R_FAILED(svcQueryMemory(&mi, &pi, at)) || mi.addr + mi.size <= at) {
+        if (R_FAILED(svcQueryMemory(&mi, &pi, lo)) || mi.addr + mi.size <= lo) {
             break;
         }
-        uint64_t end = mi.addr + mi.size < hi ? mi.addr + mi.size : hi;
-        if (mi.type == 0x05 /* Normal: MapPhysicalMemory's */ && mi.perm == Perm_Rw &&
-            mi.attr == 0) {
-            got += o2n_gb_keep(&g_o2n_gb_keep, &g_o2n_gb, at, end - at, o2n_gb_hash);
+        end = mi.addr + mi.size < hi ? mi.addr + mi.size : hi;
+        if (mi.type == 5 && mi.perm == Perm_Rw && !mi.attr) {
+            noted += o2n_gb_keep(&g_o2n_gb_keep, &g_o2n_gb, lo, end - lo, o2n_gb_hash);
         }
-        at = end;
     }
-    return got;
+    return noted;
 }
 
+/* After the pool's GPU blocks are gone and its converted textures are back in
+   the Switch 2's order (o2n_nvn_nocpu_pool_gone). Service thread. */
 static void fin_keep(uint32_t slot)
 {
-    NvnPoolHost *h = &g_nvn.pools[slot - 1];
+    const NvnPoolHost *h = &g_nvn.pools[slot - 1];
     if (h->alias || h->cmdmem || !o2n_nvn_fin_drop_wanted(h->flags, h->cpu, h->size)) {
         return;
     }
-    uint64_t a = (uint64_t)(uintptr_t)h->cpu;
-    uint64_t lo = (a + O2N_GB_CHUNK - 1) & ~(O2N_GB_CHUNK - 1);
-    uint64_t hi = (a + h->size) & ~(O2N_GB_CHUNK - 1);
+    const uint64_t a = (uint64_t)(uintptr_t)h->cpu;
+    const uint64_t lo = gb_ceil(a), hi = gb_floor(a + h->size);
     if (lo >= hi) {
         return;
     }
-    /* Live pools over the same memory keep their chunks (outward to whole
-       chunks); more than a few: nothing is noted. */
+    /* The chunks of live pools in there, by start. Too many: leave it be. */
     struct {
         uint64_t lo, hi;
-    } keep[FIN_DROP_SHARED];
-    uint32_t nk = 0;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *o = &g_nvn.pools[s - 1];
-        uint64_t oa = (uint64_t)(uintptr_t)o->cpu;
-        if (s == slot || !o->used || !oa || !o->size || oa >= hi || oa + o->size <= lo) {
+    } other[FIN_DROP_SHARED];
+    uint32_t n = 0;
+    const uint32_t top = nvn_pools_top();
+    for (const NvnPoolHost *o = g_nvn.pools; o < g_nvn.pools + top; o++) {
+        const uint64_t start = (uint64_t)(uintptr_t)o->cpu;
+        if (o == h || !o->used || !start || !o->size || start >= hi || start + o->size <= lo) {
             continue;
         }
-        if (nk == FIN_DROP_SHARED) {
+        if (n == FIN_DROP_SHARED) {
             return;
         }
-        uint64_t klo = oa & ~(O2N_GB_CHUNK - 1);
-        uint64_t khi = (oa + o->size + O2N_GB_CHUNK - 1) & ~(O2N_GB_CHUNK - 1);
-        uint32_t i = nk++;
-        for (; i > 0 && keep[i - 1].lo > klo; i--) {
-            keep[i] = keep[i - 1];
+        const uint64_t from = gb_floor(start);
+        uint32_t i = n++;
+        while (i && other[i - 1].lo > from) {
+            other[i] = other[i - 1];
+            i--;
         }
-        keep[i].lo = klo;
-        keep[i].hi = khi;
+        other[i].lo = from;
+        other[i].hi = gb_ceil(start + o->size);
     }
-    u64 t0 = armGetSystemTick();
-    uint64_t got = 0, at = lo;
+    const uint64_t start = armGetSystemTick();
+    uint64_t noted = 0, at = lo;
     o2n_spin_lock(&g_keep_lock);
-    for (uint32_t i = 0; i <= nk && at < hi; i++) {
-        uint64_t end = i < nk ? (keep[i].lo < hi ? keep[i].lo : hi) : hi;
-        if (end > at) {
-            got += keep_range(at, end);
-        }
-        if (i < nk && keep[i].hi > at) {
-            at = keep[i].hi;
-        }
+    for (uint32_t i = 0; i < n && at < hi; i++) {
+        noted += keep_range(at, other[i].lo < hi ? other[i].lo : hi);
+        at = other[i].hi > at ? other[i].hi : at;
     }
+    noted += keep_range(at, hi);
     o2n_spin_unlock(&g_keep_lock);
-    __atomic_add_fetch(&g_keep_ns, armTicksToNs(armGetSystemTick() - t0), __ATOMIC_RELAXED);
-    if (got) {
-        __atomic_add_fetch(&g_keep_noted, got, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_keep_pools, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_keep_ns, armTicksToNs(armGetSystemTick() - start), __ATOMIC_RELAXED);
+    if (noted) {
+        gb_count(&g_keep_noted, &g_keep_pools, noted);
     }
 }
 
-/* nvnMemoryPoolInitialize (game threads; atomics only). A pool made over
-   data a finalized pool left (fin_keep) uses that memory again, as it held
-   it: counted, and the first ones logged (the sign of a game that makes
-   pools again over what it left); those chunks become reused. A pool made
-   over such data a reclaim gave back (o2n_gb_reclaim_kept, lost) while it is
-   still given back reads zero there: an error for each (the first 256), as
-   the game may draw it as it left it. A pool made over chunks given back
-   with their data otherwise (o2n_gb_drop: keyed shader code, levels a
-   texture size cut) before anything wrote them reads zero there too:
-   expected when the game fills the new pool itself, so only the first ones
-   are logged. */
+/* nvnMemoryPoolInitialize (game threads: atomics only): what the memory of a
+   new pool held before.
+    - Data a finalized pool left, still there (fin_keep): a game that makes
+      pools again and counts on it. The first ones are logged; the chunks
+      count as reused, and reclaims take them last.
+    - Such data that a reclaim gave back, not mapped again yet: it reads
+      zero, and the game may draw it as if it were there. An error, up to
+      256 of them.
+    - Chunks given back with their data for another reason (o2n_gb_drop:
+      shader code already keyed, levels texture_size cut) and not written
+      since: zero as well, which is fine if the game fills the new pool. The
+      first ones are logged. */
 void o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t size)
 {
-    if (!mem || !__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE)) {
+    if (!mem || !gb_up()) {
         return;
     }
-    /* Noted or lost chunks under it become reused: a reclaim gives them back
-       last (src/runtime/reclaim.c). */
+    const uint64_t a = (uint64_t)(uintptr_t)mem;
     uint64_t lost = 0;
-    uint64_t kept = o2n_gb_keep_made_over(&g_o2n_gb_keep, &g_o2n_gb, (uint64_t)(uintptr_t)mem,
-                                          size, &lost);
-    if (lost) {
-        __atomic_add_fetch(&g_lost_hit_bytes, lost, __ATOMIC_RELAXED);
-        if (__atomic_fetch_add(&g_lost_hits, 1, __ATOMIC_RELAXED) < 256) {
-            O2N_ERR("NVN: memory pool %u (0x%lx bytes, flags 0x%x) is made over %lu KiB that a "
-                    "reclaim gave back from data a finalized pool left: it reads zero there",
-                    slot, (unsigned long)size, flags, (unsigned long)(lost >> 10));
-        }
+    const uint64_t kept = o2n_gb_keep_made_over(&g_o2n_gb_keep, &g_o2n_gb, a, size, &lost);
+    if (lost && gb_count(&g_lost_hit_bytes, &g_lost_hits, lost) < 256) {
+        O2N_ERR("NVN: memory pool %u (0x%lx bytes, flags 0x%x) is made over %lu KiB that a "
+                "reclaim gave back from data a finalized pool left: it reads zero there",
+                slot, (unsigned long)size, flags, (unsigned long)(lost >> 10));
     }
-    if (kept) {
-        __atomic_add_fetch(&g_keep_hit_bytes, kept, __ATOMIC_RELAXED);
-        if (__atomic_fetch_add(&g_keep_hits, 1, __ATOMIC_RELAXED) < 16) {
-            O2N_INFO("NVN: memory pool %u is made over %lu KiB of data a finalized pool left "
-                     "(kept as it was)",
-                     slot, (unsigned long)(kept >> 10));
-        }
+    if (kept && gb_count(&g_keep_hit_bytes, &g_keep_hits, kept) < 16) {
+        O2N_INFO("NVN: memory pool %u is made over %lu KiB of data a finalized pool left "
+                 "(kept as it was)",
+                 slot, (unsigned long)(kept >> 10));
     }
-    if (!__atomic_load_n(&g_o2n_gb.drop_bytes, __ATOMIC_RELAXED)) {
-        return;
-    }
-    uint64_t n = o2n_gb_drop_check(&g_o2n_gb, (uint64_t)(uintptr_t)mem, size);
-    if (!n) {
-        return;
-    }
-    __atomic_add_fetch(&g_drop_hit_bytes, n, __ATOMIC_RELAXED);
-    if (__atomic_fetch_add(&g_drop_hits, 1, __ATOMIC_RELAXED) < 16) {
+    const uint64_t dropped = __atomic_load_n(&g_o2n_gb.drop_bytes, __ATOMIC_RELAXED)
+                                 ? o2n_gb_drop_check(&g_o2n_gb, a, size)
+                                 : 0;
+    if (dropped && gb_count(&g_drop_hit_bytes, &g_drop_hits, dropped) < 16) {
         O2N_INFO("NVN: memory pool %u is made over %lu KiB that levels a texture size cut or "
                  "shader code gave back with its data and nothing wrote since: it reads zero there",
-                 slot, (unsigned long)(n >> 10));
+                 slot, (unsigned long)(dropped >> 10));
     }
 }
 
-/* Whether shader code at [addr, addr + size) was given back (shader_seen) and
-   not written since: hashing it now would hash zeros (game threads; atomics
-   only). */
+/* Whether any of the shader code at [addr, addr + size) was given back
+   (shader_seen) and not written since. Its hash would be one of zeros. Game
+   threads: atomics only. */
 bool o2n_nvn_code_gone(uint64_t addr, uint64_t size)
 {
     const O2nCommit *c = &g_o2n_commit;
-    if (!size) {
+    const bool lazy = o2n_commit_inside(c, addr);
+    if (!size || (!lazy && !gb_up())) {
         return false;
     }
-    if (o2n_commit_inside(c, addr)) {
-        uint64_t ch = 1ull << c->shift;
-        for (uint64_t a = addr & ~(ch - 1); a < addr + size; a += ch) {
-            if (!o2n_commit_mapped(c, a)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (!__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE)) {
-        return false;
-    }
-    for (uint64_t a = addr & ~(O2N_GB_CHUNK - 1); a < addr + size; a += O2N_GB_CHUNK) {
-        if (o2n_gb_is_out(&g_o2n_gb, a)) {
+    const uint64_t chunk = lazy ? 1ull << c->shift : O2N_GB_CHUNK, end = addr + size;
+    for (uint64_t a = addr & ~(chunk - 1); a < end; a += chunk) {
+        if (lazy ? !o2n_commit_mapped(c, a) : o2n_gb_is_out(&g_o2n_gb, a)) {
             return true;
         }
     }
     return false;
 }
 
-/* Whether memory at addr may be given back with its data (lazy memory, or
-   the game's own memory with own-memory reclaims): keyed shader code (so
-   nvnProgramSetShaders also keeps its key by CPU address) and the levels a
-   texture leaves out (nvn.c tex_cut). Game threads; atomics only. */
+/* Whether memory at addr may be given back with data in it, for shader code
+   that has its key (nvnProgramSetShaders then keeps the key by CPU address)
+   and levels a texture leaves out (nvn.c tex_cut): lazy memory, and the
+   game's own with own-memory reclaims. Game threads: atomics only. */
 bool o2n_nvn_may_drop(uint64_t addr)
 {
-    return o2n_commit_inside(&g_o2n_commit, addr) ||
-           (gb_own_on() && addr - g_o2n_gb.base < g_o2n_gb.size);
+    if (o2n_commit_inside(&g_o2n_commit, addr)) {
+        return true;
+    }
+    return gb_own_on() && addr - g_o2n_gb.base < g_o2n_gb.size;
 }
 
-/* The game mapped or unmapped memory itself (gate.c, game threads; atomics
-   only): what it covers whole is no longer given back. */
+/* The game mapped or unmapped [addr, addr + size) itself (gate.c, game
+   threads: atomics only): chunks wholly inside are not ours any more. */
 void o2n_nvn_gb_forget(uint64_t addr, uint64_t size)
 {
-    if (__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE)) {
-        (void)o2n_gb_forget(&g_o2n_gb, addr, size);
-        o2n_gb_keep_forget(&g_o2n_gb_keep, &g_o2n_gb, addr, size);
+    if (!gb_up()) {
+        return;
+    }
+    (void)o2n_gb_forget(&g_o2n_gb, addr, size);
+    o2n_gb_keep_forget(&g_o2n_gb_keep, &g_o2n_gb, addr, size);
+}
+
+/* For log lines. */
+#define RLX(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
+#define LU(v) ((unsigned long)(v))
+
+/* The lines about finalized pools in gb_status. */
+static void gb_status_finalized(void)
+{
+    const uint64_t noted = RLX(g_keep_noted), left = RLX(g_fin_kept),
+                   code = RLX(g_code_drop);
+    if (!(noted | left | code)) {
+        return;
+    }
+    uint32_t used = 0, full = 0;
+    o2n_nvn_shader_cache_stats(&used, &full);
+    o2n_spin_lock(&g_keep_lock);
+    const uint64_t now = g_o2n_gb_keep.bytes, pushed = g_o2n_gb_keep.pushed;
+    const uint32_t runs = g_o2n_gb_keep.n;
+    o2n_spin_unlock(&g_keep_lock);
+    O2N_INFO_LONG("memory: finalized pools: %lu MiB of data kept now (%u runs; %lu MiB noted "
+                  "in all from %u pools, hashed in %lu ms; %lu MiB given back by reclaims; "
+                  "%lu MiB no longer noted, list full), %lu MiB under pools made later (%u "
+                  "pools); %lu MiB they gave back while they lived left given back; game "
+                  "shader code: %lu MiB given back (key table %u used, %u not kept); %lu KiB "
+                  "that cut levels or shader code gave back with their data under pools made "
+                  "later (%u pools)",
+                  LU(now >> 20), runs, LU(noted >> 20), RLX(g_keep_pools),
+                  LU(RLX(g_keep_ns) / 1000000), LU(RLX(g_keep_given) >> 20),
+                  LU(pushed >> 20), LU(RLX(g_keep_hit_bytes) >> 20), RLX(g_keep_hits),
+                  LU(left >> 20), LU(code >> 20), used, full,
+                  LU(RLX(g_drop_hit_bytes) >> 10), RLX(g_drop_hits));
+    const uint32_t pools = RLX(g_lost_hits), textures = RLX(g_lost_tex);
+    if (pools || textures) {
+        O2N_INFO("memory: data reclaims gave back from finalized pools: under %u pools made "
+                 "later (%lu KiB read zero there); %u textures read zero there (%lu KiB)",
+                 pools, LU(RLX(g_lost_hit_bytes) >> 10), textures,
+                 LU(RLX(g_lost_tex_bytes) >> 10));
     }
 }
 
+/* The status lines about memory given back, when something moved since the
+   last ones. */
 static void gb_status(void)
 {
-    static uint64_t last_given, last_taken;
-    uint64_t given = __atomic_load_n(&g_o2n_gb.given, __ATOMIC_RELAXED),
-             taken = __atomic_load_n(&g_o2n_gb.taken, __ATOMIC_RELAXED);
-    if (!g_gb_up || (given == last_given && taken == last_taken)) {
+    static uint64_t given_told, taken_told;
+    const uint64_t given = RLX(g_o2n_gb.given), taken = RLX(g_o2n_gb.taken);
+    if (!g_gb_up || (given == given_told && taken == taken_told)) {
         return;
     }
-    last_given = given;
-    last_taken = taken;
-    uint64_t faults = __atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED);
-    char touched[96] = "";
+    given_told = given;
+    taken_told = taken;
+    char touched[96] = "", by_reclaims[96] = "";
+    const uint64_t faults = RLX(g_o2n_gb.faults), own = RLX(g_o2n_gb.reclaimed);
     if (faults) {
         snprintf(touched, sizeof(touched), "; %lu chunks mapped again because the CPU touched them",
-                 (unsigned long)faults);
+                 LU(faults));
     }
-    uint64_t own = __atomic_load_n(&g_o2n_gb.reclaimed, __ATOMIC_RELAXED);
-    char own_note[96] = "";
-    if (__atomic_load_n(&g_o2n_gb.own, __ATOMIC_RELAXED)) {
-        snprintf(own_note, sizeof(own_note), "; %lu MiB of that by own-memory reclaims",
-                 (unsigned long)(own >> 20));
+    if (RLX(g_o2n_gb.own)) {
+        snprintf(by_reclaims, sizeof(by_reclaims), "; %lu MiB of that by own-memory reclaims",
+                 LU(own >> 20));
     }
     O2N_INFO("memory: %lu MiB of the game's %s given back now (peak %lu MiB; %lu MiB given back "
              "and %lu MiB mapped again in all%s%s)",
-             (unsigned long)(__atomic_load_n(&g_o2n_gb.out, __ATOMIC_RELAXED) >> 20),
+             LU(RLX(g_o2n_gb.out) >> 20),
              own ? "GPU-only pools and own memory" : "GPU-only pools",
-             (unsigned long)(__atomic_load_n(&g_o2n_gb.peak, __ATOMIC_RELAXED) >> 20),
-             (unsigned long)(given >> 20), (unsigned long)(taken >> 20), touched, own_note);
-    uint64_t kn = __atomic_load_n(&g_keep_noted, __ATOMIC_RELAXED),
-             fk = __atomic_load_n(&g_fin_kept, __ATOMIC_RELAXED),
-             cd = __atomic_load_n(&g_code_drop, __ATOMIC_RELAXED);
-    if (kn || fk || cd) {
-        uint32_t used = 0, full = 0;
-        o2n_nvn_shader_cache_stats(&used, &full);
-        uint64_t now = 0, pushed = 0;
-        uint32_t runs = 0;
-        o2n_spin_lock(&g_keep_lock);
-        now = g_o2n_gb_keep.bytes;
-        pushed = g_o2n_gb_keep.pushed;
-        runs = g_o2n_gb_keep.n;
-        o2n_spin_unlock(&g_keep_lock);
-        O2N_INFO_LONG("memory: finalized pools: %lu MiB of data kept now (%u runs; %lu MiB noted "
-                      "in all from %u pools, hashed in %lu ms; %lu MiB given back by reclaims; "
-                      "%lu MiB no longer noted, list full), %lu MiB under pools made later (%u "
-                      "pools); %lu MiB they gave back while they lived left given back; game "
-                      "shader code: %lu MiB given back (key table %u used, %u not kept); %lu KiB "
-                      "that cut levels or shader code gave back with their data under pools made "
-                      "later (%u pools)",
-                      (unsigned long)(now >> 20), runs, (unsigned long)(kn >> 20),
-                      __atomic_load_n(&g_keep_pools, __ATOMIC_RELAXED),
-                      (unsigned long)(__atomic_load_n(&g_keep_ns, __ATOMIC_RELAXED) / 1000000),
-                      (unsigned long)(__atomic_load_n(&g_keep_given, __ATOMIC_RELAXED) >> 20),
-                      (unsigned long)(pushed >> 20),
-                      (unsigned long)(__atomic_load_n(&g_keep_hit_bytes, __ATOMIC_RELAXED) >> 20),
-                      __atomic_load_n(&g_keep_hits, __ATOMIC_RELAXED), (unsigned long)(fk >> 20),
-                      (unsigned long)(cd >> 20), used, full,
-                      (unsigned long)(__atomic_load_n(&g_drop_hit_bytes, __ATOMIC_RELAXED) >> 10),
-                      __atomic_load_n(&g_drop_hits, __ATOMIC_RELAXED));
-        uint32_t lh = __atomic_load_n(&g_lost_hits, __ATOMIC_RELAXED),
-                 lt = __atomic_load_n(&g_lost_tex, __ATOMIC_RELAXED);
-        if (lh || lt) {
-            O2N_INFO("memory: data reclaims gave back from finalized pools: under %u pools made "
-                     "later (%lu KiB read zero there); %u textures read zero there (%lu KiB)",
-                     lh, (unsigned long)(__atomic_load_n(&g_lost_hit_bytes, __ATOMIC_RELAXED) >> 10),
-                     lt, (unsigned long)(__atomic_load_n(&g_lost_tex_bytes, __ATOMIC_RELAXED) >> 10));
-        }
-    }
+             LU(RLX(g_o2n_gb.peak) >> 20), LU(given >> 20), LU(taken >> 20), touched,
+             by_reclaims);
+    gb_status_finalized();
 }
 
-/* Maps the lazy memory and the given-back memory in [addr, addr + size) for
-   a GPU memory block, if the process has room for it (and the headroom) and
-   logs why not. */
+/* --- maps of the game's memory for the GPU ------------------------------------------ */
+
 static void gpu_pend_set(uint64_t addr, uint64_t size);
-static bool g_gpu_pools_on; /* zram_pools: see o2n_nvn_gpu_spans */
-static uint32_t g_gpu_map_waited; /* GPU maps made after waiting for memory */
-static bool g_map_quick;           /* gpu_map_quick (o2n/gpumap.h) */
-static uint32_t g_map_quick_n;     /* maps it made at once */
-static uint32_t g_map_quick_back;  /* of them refused by the kernel, then waited for */
-#define GPU_MAP_SLOW_MS 20u     /* a GPU map that waited this long gets its own line */
-#define GPU_MAP_SLOW_LINES 256u /* such lines in a run at most */
-static uint32_t gpu_commit_as(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size,
-                              bool quick_ok);
-static uint32_t gpu_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size)
+static bool g_gpu_pools_on;       /* zram_pools: o2n_nvn_gpu_spans */
+static uint32_t g_gpu_map_waited; /* maps that had to wait for memory */
+/* gpu_map_quick (o2n/gpumap.h): the maps it made at once, and those the
+   kernel then refused, so that they waited after all. */
+static bool g_map_quick;
+static uint32_t g_map_quick_n, g_map_quick_back;
+/* Maps that take this long are logged, so many of each kind in a run. */
+#define GPU_MAP_SLOW_MS 20u
+#define GPU_MAP_SLOW_LINES 256u
+
+/* Milliseconds since tick start; *slow: long enough for a line, and *told
+   has room for one more. */
+static uint64_t map_ms(uint64_t start, uint32_t *told, bool *slow)
 {
-    return gpu_commit_as(h, slot, addr, size, true);
+    const uint64_t ms = armTicksToNs(armGetSystemTick() - start) / 1000000ull;
+    *slow = ms >= GPU_MAP_SLOW_MS && *told < GPU_MAP_SLOW_LINES;
+    *told += *slow;
+    return ms;
 }
 
-static uint32_t gpu_commit_as(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size,
-                              bool quick_ok)
+static uint64_t process_used(void)
 {
-    bool lazy = o2n_commit_inside(&g_o2n_commit, addr);
-    if (lazy) {
-        gpu_pend_set(addr, size); /* before any chunk's state is read (o2n_nvn_gpu_held) */
+    u64 used = 0;
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    return used;
+}
+
+/* What a map needs and what there is. */
+typedef struct {
+    uint64_t addr, size;
+    uint64_t need;        /* bytes in there not mapped yet */
+    uint64_t used, total; /* the process's memory */
+    uint64_t keep;        /* to be left free */
+} GpuMap;
+
+static inline bool map_fits(const GpuMap *m)
+{
+    return m->used + m->need + m->keep <= m->total;
+}
+
+/* Maps chunks of m from *at on, as many as the free memory holds. False: none
+   now, though the kernel may allow it after the next wait. */
+static bool map_piece(GpuMap *m, uint64_t *at)
+{
+    const uint64_t chunk = 1ull << g_o2n_commit.shift, end = m->addr + m->size;
+    if (*at >= end || m->used + m->keep + chunk > m->total) {
+        return false;
     }
-    uint64_t gb = lazy ? 0 : gb_need(addr, size);
-    uint64_t need = (lazy ? o2n_commit_unmapped(&g_o2n_commit, addr, size) : 0) + gb;
-    if (!need) {
-        if (lazy && g_gpu_pools_on) {
-            /* Chunks on probation count as mapped (a touch shows them, no
-               memory needed), but the game is shown out of them: the block
-               needs them shown first, which the range's map does (zin). */
-            uint32_t rc = o2n_commit_range(&g_o2n_commit, addr, size);
-            if (rc) {
-                O2N_ERR("NVN: memory pool %u: showing 0x%lx bytes of lazy memory again "
-                        "failed: 0x%x",
-                        slot, (unsigned long)size, rc);
+    const uint64_t room = (m->total - m->used - m->keep) & ~(chunk - 1);
+    uint64_t to = (*at & ~(chunk - 1)) + room;
+    if (to > end || to <= *at) {
+        to = end;
+    }
+    uint64_t failed = 0;
+    if (o2n_commit_try_range(&g_o2n_commit, *at, to - *at, &failed)) {
+        return false;
+    }
+    *at = to;
+    m->used = process_used();
+    m->need = o2n_commit_unmapped(&g_o2n_commit, m->addr, m->size);
+    return true;
+}
+
+/* Makes room for m: a reclaim pass at once (zero pages, then RAM
+   compression; o2n/reclaim.h), then waits like a game thread's map, each of
+   which has the supervisor start another pass (oom_want). It does not give
+   up early, because a refusal lasts: a whole pool's map is never tried
+   again, and a buffer without memory keeps the stand-in's address, and
+   draws wrong, as long as it lives.
+
+   Later on the headroom is given up, and m is mapped in pieces as passes
+   free memory: otherwise the game's loading threads can take each page
+   before there is room for all of m and the headroom at one time.
+
+   The two limits are times, not numbers of waits: with memory_wait_wake a
+   wait ends with each batch a pass gives back, well before its 5 ms. */
+static void map_wait(GpuMap *m, uint32_t slot)
+{
+    const uint64_t early_ns = GPU_MAP_WAIT_EARLY * O2N_COMMIT_OOM_WAIT_NS;
+    const uint64_t limit_ns = O2N_COMMIT_OOM_TRIES * O2N_COMMIT_OOM_WAIT_NS;
+    const uint64_t need0 = m->need, free0 = m->total > m->used ? m->total - m->used : 0;
+    const uint64_t start = armGetSystemTick();
+    o2n_reclaim_now(m->used + m->need + m->keep - m->total + (32ull << 20), true);
+    const uint64_t passed = armGetSystemTick();
+    m->used = process_used();
+    uint64_t at = m->addr;
+    uint32_t pieces = 0, waits = 0;
+    const uint64_t first = armGetSystemTick();
+    while (m->need && !map_fits(m)) {
+        const uint64_t ns = armTicksToNs(armGetSystemTick() - first);
+        if (ns >= limit_ns) {
+            break;
+        }
+        if (ns >= early_ns) {
+            if (m->keep > GPU_MAP_WAIT_KEEP) {
+                m->keep = GPU_MAP_WAIT_KEEP;
+                continue;
             }
-            return rc;
+            if (map_piece(m, &at)) {
+                pieces++;
+                continue;
+            }
         }
-        return 0;
+        (void)o2n_commit_oom_wait(&g_o2n_commit);
+        waits++;
+        m->used = process_used();
+        m->need = o2n_commit_unmapped(&g_o2n_commit, m->addr, m->size);
     }
-    if (gb) {
-        /* Memory the game mapped itself: mapped again however full the
-           process is (no headroom kept), after reclaim passes for up to
-           about half a second. */
-        uint64_t g0 = armGetSystemTick();
-        uint32_t rc = gb_back_wait(addr, size, 100);
-        static uint32_t gb_slow_told;
-        uint64_t gb_ms = armTicksToNs(armGetSystemTick() - g0) / 1000000ull;
-        if (gb_ms >= GPU_MAP_SLOW_MS && gb_slow_told < GPU_MAP_SLOW_LINES) {
-            gb_slow_told++;
-            O2N_INFO("NVN: memory pool %u: mapping %lu KiB it gave back again for the GPU took "
-                     "%lu ms (0x%x)",
-                     slot, (unsigned long)(gb >> 10), (unsigned long)gb_ms, rc);
-        }
+    const bool room = !m->need || map_fits(m);
+    static uint32_t told;
+    bool slow;
+    const uint64_t ms = map_ms(start, &told, &slow);
+    if (slow) {
+        O2N_INFO("NVN: memory pool %u: a GPU map of new memory waited %lu ms: %lu KiB "
+                 "needed with %lu KiB free; the service thread's own pass %lu ms, then "
+                 "%u waits; %u pieces mapped meanwhile; %s",
+                 slot, LU(ms), LU(need0 >> 10), LU(free0 >> 10),
+                 LU(armTicksToNs(passed - start) / 1000000ull), waits, pieces,
+                 room ? "mapped" : "still no room");
+    }
+    if (!waits || !room) {
+        return;
+    }
+    const uint32_t n = __atomic_add_fetch(&g_gpu_map_waited, 1, __ATOMIC_RELAXED);
+    if (n <= 8 || !(n & (n - 1))) {
+        O2N_INFO("NVN: memory pool %u: 0x%lx bytes mapped for the GPU after waiting %lu "
+                 "ms for memory (%u waits so far; %u pieces mapped while waiting, %lu "
+                 "MiB kept for the game at the end)",
+                 slot, LU(m->size), LU(armTicksToNs(armGetSystemTick() - start) / 1000000), n,
+                 pieces, LU(m->keep >> 20));
+    }
+}
+
+/* gpu_commit for memory the game mapped itself, gb bytes of it given back:
+   mapped however full the process is, with reclaim passes for about half a
+   second. */
+static uint32_t gpu_commit_back(uint32_t slot, uint64_t addr, uint64_t size, uint64_t gb)
+{
+    static uint32_t told;
+    const uint64_t start = armGetSystemTick();
+    const uint32_t rc = gb_back_wait(addr, size, 100);
+    bool slow;
+    const uint64_t ms = map_ms(start, &told, &slow);
+    if (slow) {
+        O2N_INFO("NVN: memory pool %u: mapping %lu KiB it gave back again for the GPU took "
+                 "%lu ms (0x%x)",
+                 slot, LU(gb >> 10), LU(ms), rc);
+    }
+    if (rc) {
+        O2N_ERR("NVN: memory pool %u: mapping 0x%lx bytes it gave back again failed: 0x%x; "
+                "what uses them is not drawn",
+                slot, LU(size), rc);
+    }
+    return rc;
+}
+
+/* gpu_commit for lazy memory. */
+static uint32_t gpu_commit_lazy(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size,
+                                bool quick_ok)
+{
+    gpu_pend_set(addr, size); /* before a chunk's state is read (o2n_nvn_gpu_held) */
+    GpuMap m = {.addr = addr, .size = size, .keep = GPU_MAP_HEADROOM};
+    m.need = o2n_commit_unmapped(&g_o2n_commit, addr, size);
+    if (!m.need) {
+        /* All mapped, but chunks on probation (zram_pools) are hidden from
+           the game until it touches them. The block needs them shown, which
+           mapping the range does (zin); that takes no memory. */
+        const uint32_t rc = g_gpu_pools_on ? o2n_commit_range(&g_o2n_commit, addr, size) : 0;
         if (rc) {
-            O2N_ERR("NVN: memory pool %u: mapping 0x%lx bytes it gave back again failed: 0x%x; "
-                    "what uses them is not drawn",
-                    slot, (unsigned long)size, rc);
+            O2N_ERR("NVN: memory pool %u: showing 0x%lx bytes of lazy memory again "
+                    "failed: 0x%x",
+                    slot, LU(size), rc);
         }
         return rc;
     }
-    u64 used = 0, total = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    u64 total = 0;
+    m.used = process_used();
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    uint64_t keep = GPU_MAP_HEADROOM;
-    /* gpu_map_quick: a block small next to the headroom that fits above the
-       floor the waits below end at is mapped now, without the service
-       thread's own pass and the 100 ms of waits (o2n/gpumap.h). */
-    const bool quick = quick_ok && g_map_quick && used + need + keep > total &&
-                       o2n_gpu_map_now(used, total, need, keep, GPU_MAP_WAIT_KEEP);
-    const uint64_t need_in = need, free_in = total > used ? total - used : 0;
-    if (quick) {
-        keep = GPU_MAP_WAIT_KEEP;
-        __atomic_add_fetch(&g_map_quick_n, 1, __ATOMIC_RELAXED);
-    }
-    if (used + need + keep > total) {
-        /* A pass now (zero pages, then RAM compression; o2n/reclaim.h), then
-           the waits a game thread's map makes: each asks the supervisor for
-           a pass at once (oom_want), for up to O2N_COMMIT_OOM_TRIES waits. A
-           map refused here is never made again for a whole pool, and a
-           buffer it leaves without memory keeps the stand-in block's address
-           for its life (and draws wrong for as long).
-           After GPU_MAP_WAIT_EARLY waits the headroom drops to
-           GPU_MAP_WAIT_KEEP and the block's memory is mapped piece by piece
-           as passes free it: the game's loading threads can take each freed
-           page before the whole block plus the headroom is free at once. */
-        uint64_t t0 = armGetSystemTick();
-        const uint64_t need0 = need, free0 = total > used ? total - used : 0;
-        o2n_reclaim_now(used + need + keep - total + (32ull << 20), true);
-        const uint64_t t_pass = armGetSystemTick();
-        svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-        const uint64_t piece = 1ull << g_o2n_commit.shift;
-        const uint64_t end = addr + size;
-        uint64_t at = addr; /* pieces mapped up to here */
-        uint32_t pieces = 0, rounds = 0;
-        /* By the time waited after that pass, not by the waits: with
-           memory_wait_wake a wait ends at each batch a pass gives back, so
-           the waits come faster than 5 ms apart. GPU_MAP_WAIT_EARLY waits'
-           time drops the headroom, O2N_COMMIT_OOM_TRIES waits' time ends it. */
-        const uint64_t t1 = armGetSystemTick();
-        const uint64_t early_ns = GPU_MAP_WAIT_EARLY * O2N_COMMIT_OOM_WAIT_NS;
-        const uint64_t limit_ns = O2N_COMMIT_OOM_TRIES * O2N_COMMIT_OOM_WAIT_NS;
-        for (uint64_t el = 0; el < limit_ns && need && used + need + keep > total;
-             el = armTicksToNs(armGetSystemTick() - t1)) {
-            if (el >= early_ns && keep > GPU_MAP_WAIT_KEEP) {
-                keep = GPU_MAP_WAIT_KEEP;
-                continue;
-            }
-            if (el >= early_ns && used + keep + piece <= total && at < end) {
-                /* As much of the rest as the free memory holds, in whole
-                   chunks from at (the kernel's limit can still refuse it:
-                   the next wait tries again). */
-                uint64_t room = (total - used - keep) & ~(piece - 1);
-                uint64_t to = (at & ~(piece - 1)) + room;
-                to = to > end || to <= at ? end : to;
-                if (!o2n_commit_try_range(&g_o2n_commit, at, to - at, &(uint64_t){0})) {
-                    at = to;
-                    pieces++;
-                    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-                    need = o2n_commit_unmapped(&g_o2n_commit, addr, size);
-                    continue;
-                }
-            }
-            (void)o2n_commit_oom_wait(&g_o2n_commit);
-            rounds++;
-            svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-            need = o2n_commit_unmapped(&g_o2n_commit, addr, size);
-        }
-        {
-            /* Every slow one, up to a limit: which part of the time was the
-               service thread's own pass and which the waits after it. */
-            static uint32_t slow_told;
-            uint64_t all_ms = armTicksToNs(armGetSystemTick() - t0) / 1000000ull;
-            if (all_ms >= GPU_MAP_SLOW_MS && slow_told < GPU_MAP_SLOW_LINES) {
-                slow_told++;
-                O2N_INFO("NVN: memory pool %u: a GPU map of new memory waited %lu ms: %lu KiB "
-                         "needed with %lu KiB free; the service thread's own pass %lu ms, then "
-                         "%u waits; %u pieces mapped meanwhile; %s",
-                         slot, (unsigned long)all_ms, (unsigned long)(need0 >> 10),
-                         (unsigned long)(free0 >> 10),
-                         (unsigned long)(armTicksToNs(t_pass - t0) / 1000000ull), rounds, pieces,
-                         need && used + need + keep > total ? "still no room" : "mapped");
-            }
-        }
-        if (rounds && (!need || used + need + keep <= total)) {
-            uint32_t n = __atomic_add_fetch(&g_gpu_map_waited, 1, __ATOMIC_RELAXED);
-            if (n <= 8 || (n & (n - 1)) == 0) {
-                O2N_INFO("NVN: memory pool %u: 0x%lx bytes mapped for the GPU after waiting %lu "
-                         "ms for memory (%u waits so far; %u pieces mapped while waiting, %lu "
-                         "MiB kept for the game at the end)",
-                         slot, (unsigned long)size,
-                         (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000), n,
-                         pieces, (unsigned long)(keep >> 20));
-            }
+    m.total = total;
+    const uint64_t need = m.need, free = m.total > m.used ? m.total - m.used : 0;
+    bool quick = false;
+    if (!map_fits(&m)) {
+        /* gpu_map_quick: a small block that leaves what the waits would
+           leave in the end is mapped without them (o2n/gpumap.h). */
+        quick = quick_ok && g_map_quick &&
+                o2n_gpu_map_now(m.used, m.total, m.need, m.keep, GPU_MAP_WAIT_KEEP);
+        if (quick) {
+            m.keep = GPU_MAP_WAIT_KEEP;
+            __atomic_add_fetch(&g_map_quick_n, 1, __ATOMIC_RELAXED);
+        } else {
+            map_wait(&m, slot);
         }
     }
-    if (need && used + need + keep > total) {
+    if (m.need && !map_fits(&m)) {
         if (!h->warned) {
             h->warned = true;
             O2N_ERR("NVN: memory pool %u: no room to map 0x%lx bytes at pool offset 0x%lx for "
                     "the GPU (needs %lu MiB more, %lu of %lu MiB used, %lu MiB kept for the "
                     "game); what uses it is not drawn (logged once per pool)",
-                    slot, (unsigned long)size, (unsigned long)(addr - (uint64_t)(uintptr_t)h->cpu),
-                    (unsigned long)(need >> 20), (unsigned long)(used >> 20),
-                    (unsigned long)(total >> 20), (unsigned long)(keep >> 20));
+                    slot, LU(size), LU(addr - (uint64_t)(uintptr_t)h->cpu), LU(m.need >> 20),
+                    LU(m.used >> 20), LU(m.total >> 20), LU(m.keep >> 20));
         }
         return k_fail;
     }
-    const uint64_t m0 = armGetSystemTick();
+    const uint64_t start = armGetSystemTick();
     if (quick) {
-        /* Without the failure record (o2n_commit_range keeps the first
-           failed map for the crash report): if another thread took the
-           memory first, the waits, as without gpu_map_quick. */
-        uint32_t qrc = o2n_commit_try_range(&g_o2n_commit, addr, size, &(uint64_t){0});
-        if (qrc && o2n_commit_rc_waits(qrc)) {
+        /* Another thread can be faster. A try, since o2n_commit_range keeps
+           its first failure for the crash report. */
+        uint64_t failed = 0;
+        const uint32_t rc = o2n_commit_try_range(&g_o2n_commit, addr, size, &failed);
+        if (rc && o2n_commit_rc_waits(rc)) {
             __atomic_add_fetch(&g_map_quick_back, 1, __ATOMIC_RELAXED);
-            return gpu_commit_as(h, slot, addr, size, false);
+            return gpu_commit_lazy(h, slot, addr, size, false);
         }
     }
-    /* Maps what is left and shows chunks on probation (zin). */
-    uint32_t rc = o2n_commit_range(&g_o2n_commit, addr, size);
-    {
-        /* The map itself (compressed chunks brought back, the kernel's map),
-           which neither slow line above times: a quick map skips them. */
-        static uint32_t map_slow_told;
-        uint64_t map_ms = armTicksToNs(armGetSystemTick() - m0) / 1000000ull;
-        if (map_ms >= GPU_MAP_SLOW_MS && map_slow_told < GPU_MAP_SLOW_LINES) {
-            map_slow_told++;
-            O2N_INFO("NVN: memory pool %u: mapping %lu KiB of new memory for the GPU itself took "
-                     "%lu ms (%lu KiB free at the start%s; 0x%x)",
-                     slot, (unsigned long)(need_in >> 10), (unsigned long)map_ms,
-                     (unsigned long)(free_in >> 10), quick ? ", made at once (gpu_map_quick)" : "",
-                     rc);
-        }
+    const uint32_t rc = o2n_commit_range(&g_o2n_commit, addr, size); /* the rest, and zin */
+    /* Compressed chunks and the kernel take time as well, which no line above
+       has, and a quick map has no other line. */
+    static uint32_t told;
+    bool slow;
+    const uint64_t ms = map_ms(start, &told, &slow);
+    if (slow) {
+        O2N_INFO("NVN: memory pool %u: mapping %lu KiB of new memory for the GPU itself took "
+                 "%lu ms (%lu KiB free at the start%s; 0x%x)",
+                 slot, LU(need >> 10), LU(ms), LU(free >> 10),
+                 quick ? ", made at once (gpu_map_quick)" : "", rc);
     }
     if (rc) {
         O2N_ERR("NVN: memory pool %u: mapping 0x%lx bytes of lazy memory failed: 0x%x", slot,
-                (unsigned long)size, rc);
+                LU(size), rc);
     }
     return rc;
+}
+
+/* Gets the memory at [addr, addr + size) mapped for a GPU block over it: the
+   GPU cannot fault pages in. 0, or an error result (logged) when there is no
+   room. */
+static uint32_t gpu_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size)
+{
+    if (o2n_commit_inside(&g_o2n_commit, addr)) {
+        return gpu_commit_lazy(h, slot, addr, size, true);
+    }
+    const uint64_t gb = gb_need(addr, size);
+    return gb ? gpu_commit_back(slot, addr, size, gb) : 0;
 }
 
 void o2n_nvn_set_map_quick(bool on)
 {
     g_map_quick = on;
 }
-
 
 uint32_t o2n_nvn_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size)
 {
@@ -3866,15 +3912,11 @@ uint32_t o2n_nvn_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t s
 
 uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size)
 {
-    if (o2n_commit_inside(&g_o2n_commit, addr)) {
-        return o2n_commit_unmapped(&g_o2n_commit, addr, size);
-    }
-    return gb_need(addr, size);
+    return o2n_commit_inside(&g_o2n_commit, addr) ? o2n_commit_unmapped(&g_o2n_commit, addr, size)
+                                                  : gb_need(addr, size);
 }
 
-/* Partial blocks made so far (the frame pacing report). */
-static uint64_t g_nvn_blocks_made;
-
+static uint64_t g_nvn_blocks_made; /* partial blocks made so far, for the frame pacing report */
 
 /* --- gpu_pool_premap (nvn_premap.h): P4rfa1t/Ounce2NX 7a5d1d2 (MIT, Copyright (c) 2026
    Ounce2NX contributors), without its large pool tracing ------------------------- */
