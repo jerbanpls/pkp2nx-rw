@@ -1,18 +1,20 @@
 /*
- * NVN entry points, as the game calls them (on its own threads).
+ * NVN as the game calls it, on the game's own threads.
  *
- * Rules for this file: no libnx and no newlib calls (the game's threads have
- * no libnx thread state); memcpy/memset only through o2n_mem*. It is built
- * with floating point (NVN takes floats), so it must not run inside the SVC
- * gate. Work that needs libnx goes to the service thread (nvn_dk.c) through
- * o2n_gfx_run. The only deko3d calls here are its image layout and
- * descriptor code, which call nothing (checked with nm; see the Makefile's
- * game-thread symbol check).
+ * Those threads have no libnx thread state. So there are no libnx and no
+ * newlib calls here, and memory is copied and set with o2n_mem*. Everything
+ * that needs libnx or deko3d is done by the service thread (nvn_dk.c), which
+ * o2n_gfx_run asks and post() hands work to. Of deko3d only the image layout
+ * and descriptor functions are called, which call nothing else; the
+ * Makefile's check of game thread symbols makes sure of it.
  *
- * Every entry point the game looked up and this file does not implement
- * keeps its stop stub (gfx.c): calling it names the function and stops.
- * Commands the replay cannot do yet are recorded as OP_UNSUPPORTED, counted,
- * and logged once when replayed.
+ * NVN passes floats, so this file is compiled with floating point and must
+ * not run inside the SVC gate.
+ *
+ * An NVN function that is not in the table at the end stops the game with
+ * its name in the log when it is called (gfx.c). A command that can be
+ * recorded but not replayed is an OP_UNSUPPORTED: the replay counts those and
+ * logs the first.
  */
 
 #include <deko3d.h>
