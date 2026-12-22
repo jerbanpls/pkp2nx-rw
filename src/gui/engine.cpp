@@ -17,6 +17,7 @@
 #include <mutex>
 #include <regex>
 #include <thread>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -31,13 +32,20 @@ namespace
 
 constexpr size_t kMaxLogLines = 3000;
 
+// A command that runs: its process, and the thread that reads what it says.
 struct Job
 {
     int id = 0;
     Process proc;
     std::thread worker;
-    std::atomic<bool> finished{false};
     std::atomic<bool> stopAsked{false};
+    std::atomic<bool> finished{false};
+
+    void stop()
+    {
+        stopAsked = true;
+        proc.stop();
+    }
 };
 
 Settings g_settings;
@@ -182,184 +190,230 @@ bool isQuietCommand(const std::vector<std::string>& args)
            c == "movies-check";
 }
 
-void reapFinishedLocked()
-{
-    for (auto it = g_jobs.begin(); it != g_jobs.end();)
-    {
-        if ((*it)->finished.load())
-        {
-            if ((*it)->worker.joinable())
-                (*it)->worker.join();
-            it = g_jobs.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
-}
-
 // Writes a line of a command to the log (UI thread only). A background query keeps its command
 // line in call.header; it is logged only once there is something to show under it.
 void logLine(const Call& call, LogLevel level, const std::string& text)
 {
     if (call.header && !call.header->empty())
-    {
-        std::string commandLine;
-        commandLine.swap(*call.header);
-        addLog(LogLevel::Command, commandLine);
-    }
+        addLog(LogLevel::Command, std::exchange(*call.header, {}));
     addLog(level, text);
+}
+
+// The app's side of a command, for the UI thread. The log gets everything; the callbacks nothing
+// more once the views they are for are gone (forgetViews).
+struct Listener
+{
+    Call call;
+    const int generation = g_generation;
+
+    explicit Listener(Call c) : call(std::move(c)) {}
+    bool wanted() const { return generation == g_generation; }
+
+    void log(LogLevel level, const std::string& text) const { logLine(call, level, text); }
+    void tell(const std::string& code, const std::string& text, const std::string& fix) const
+    {
+        if (wanted() && call.error)
+            call.error(code, text, fix);
+    }
+    // A failure the app found itself. What to do about it is for the page, not for the log.
+    void fail(const std::string& code, const std::string& text, const std::string& fix) const
+    {
+        log(LogLevel::Error, text);
+        tell(code, text, fix);
+    }
+    void done(bool ok) const
+    {
+        if (wanted() && call.done)
+            call.done(ok);
+    }
+
+    // A message of the engine's.
+    void hear(const std::string& type, const json::Value& m) const
+    {
+        if (type == "progress")
+        {
+            if (wanted() && call.progress)
+                call.progress(m);
+        }
+        else if (type == "log")
+        {
+            log(m["level"].str() == "warn" ? LogLevel::Warn : LogLevel::Info, m["text"].str());
+        }
+        else if (type == "result")
+        {
+            if (wanted() && call.result)
+                call.result(m["data"]);
+        }
+        else if (type == "error")
+        {
+            const std::string text = m["text"].str(), fix = m["fix"].str();
+            log(LogLevel::Error, text);
+            if (!fix.empty())
+                log(LogLevel::Fix, fix);
+            tell(m["code"].str(), text, fix);
+        }
+        else if (type == "hello")
+        {
+            // The fetcher says hello too, and another checkout may be chosen by now.
+            if (m["engine"].str() == "o2n-engine" && call.repo == g_settings.repo)
+                g_hello = m;
+        }
+    }
+};
+
+// Reads a started command to its end (its own thread). True if it said how it went: with "end",
+// or by a protocol this app does not know, which ends it.
+bool follow(Job& job, const std::shared_ptr<const Listener>& app, bool& ok)
+{
+    bool greeted = false, ended = false;
+    for (std::string line; job.proc.readLine(line);)
+    {
+        if (line.empty())
+            continue;
+        json::Value message;
+        if (!json::parse(line, message) || message["t"].isNull())
+        {
+            // Not for the app: something Python printed, a traceback.
+            brls::sync([app, text = redact(line)]() { app->log(LogLevel::Warn, text); });
+            continue;
+        }
+        const std::string type = message["t"].str();
+        if (!greeted)
+        {
+            const std::string protocol = message["protocol"].str();
+            if (type != "hello" || std::atoi(protocol.c_str()) != PROTOCOL_MAJOR)
+            {
+                job.proc.stop();
+                const std::string text = "This checkout's engine speaks protocol " +
+                                         (protocol.empty() ? "(none)" : protocol) +
+                                         "; this app understands " +
+                                         std::to_string(PROTOCOL_MAJOR) + ".x.";
+                brls::sync([app, text]() {
+                    app->fail("protocol", text, "Use the app release that matches this checkout.");
+                });
+                ok = false;
+                return true;
+            }
+            greeted = true;
+        }
+        if (type == "end")
+        {
+            ended = true;
+            ok    = message["ok"].truthy();
+        }
+        else
+        {
+            brls::sync([app, type, message = std::move(message)]() { app->hear(type, message); });
+        }
+    }
+    return ended;
+}
+
+void work(Job& job, const std::vector<std::string>& cmd, const EnvList& env, const std::string& cwd,
+          const std::shared_ptr<const Listener>& app)
+{
+    std::string why;
+    if (!job.proc.start(cmd, env, why, cwd))
+    {
+        brls::sync([app, why]() {
+            app->log(LogLevel::Error, why);
+            app->tell("no_python", "Python could not be started (" + why + ").",
+                      "Install Python 3.10 or newer, or set its path under Setup.");
+            app->done(false);
+        });
+        return;
+    }
+    if (job.stopAsked) // while it started
+        job.proc.stop();
+
+    bool ok            = false;
+    const bool said    = follow(job, app, ok);
+    const int exitCode = job.proc.wait();
+    const bool stopped = job.stopAsked;
+    brls::sync([app, ok, said, stopped, exitCode]() {
+        if (!said && stopped)
+        {
+            app->log(LogLevel::Info, "Stopped.");
+            app->tell("stopped", "Stopped.", "");
+        }
+        else if (!said)
+        {
+            app->fail("engine_stopped",
+                      "The engine stopped without an answer (exit " + std::to_string(exitCode) + ").",
+                      "The Activity page shows what it printed.");
+        }
+        app->done(ok);
+    });
 }
 
 int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call call)
 {
-    int gen = g_generation.load();
+    auto app = std::make_shared<const Listener>(std::move(call));
     auto job = std::make_shared<Job>();
-    int id = 0;
-
     {
         std::lock_guard<std::mutex> lock(g_jobsMutex);
-        reapFinishedLocked();
-        id      = g_nextJobId++;
-        job->id = id;
+        // The threads of commands that ended are joined here.
+        const auto over = std::stable_partition(g_jobs.begin(), g_jobs.end(),
+                                                [](const auto& j) { return !j->finished; });
+        for (auto it = over; it != g_jobs.end(); ++it)
+        {
+            if ((*it)->worker.joinable())
+                (*it)->worker.join();
+        }
+        g_jobs.erase(over, g_jobs.end());
+        job->id = g_nextJobId++;
         g_jobs.push_back(job);
     }
-
-    job->worker = std::thread([job, cmd = std::move(cmd), env = std::move(env), cwd = std::move(cwd),
-                               call = std::move(call), gen]() mutable {
-        std::string startErr;
-        if (!job->proc.start(cmd, env, startErr, cwd))
-        {
-            brls::sync([call, startErr, gen]() {
-                logLine(call, LogLevel::Error, startErr);
-                if (gen == g_generation.load())
-                {
-                    if (call.error)
-                        call.error("no_python", "Python could not be started (" + startErr + ").",
-                                   "Install Python 3.10 or newer, or set its path under Setup.");
-                    if (call.done)
-                        call.done(false);
-                }
-            });
-            job->finished.store(true);
-            return;
-        }
-
-        if (job->stopAsked.load())
-            job->proc.stop();
-
-        bool sawHello = false;
-        bool refused  = false;
-        bool ended    = false;
-        bool ok       = false;
-        std::string line;
-
-        while (job->proc.readLine(line))
-        {
-            if (line.empty())
-                continue;
-
-            json::Value v;
-            std::string perr;
-            if (!json::parse(line, v, &perr) || v["t"].isNull())
-            {
-                std::string redacted = redact(line);
-                brls::sync([call, redacted]() { logLine(call, LogLevel::Warn, redacted); });
-                continue;
-            }
-
-            std::string type = v["t"].str();
-            if (!sawHello)
-            {
-                sawHello          = true;
-                std::string proto = v["protocol"].str();
-                if (type != "hello" || std::atoi(proto.c_str()) != PROTOCOL_MAJOR)
-                {
-                    refused = true;
-                    job->proc.stop();
-                    std::string msg = "This checkout's engine speaks protocol " +
-                                      (proto.empty() ? std::string("(none)") : proto) +
-                                      "; this app understands " + std::to_string(PROTOCOL_MAJOR) +
-                                      ".x.";
-                    brls::sync([call, msg, gen]() {
-                        logLine(call, LogLevel::Error, msg);
-                        if (gen == g_generation.load() && call.error)
-                            call.error("protocol", msg,
-                                       "Use the app release that matches this checkout.");
-                    });
-                    break;
-                }
-            }
-
-            if (type == "end")
-            {
-                ended = true;
-                ok    = v["ok"].truthy();
-                continue;
-            }
-
-            brls::sync([call, v, type, gen]() {
-                if (type == "log")
-                {
-                    LogLevel lvl =
-                        (v["level"].str() == "warn") ? LogLevel::Warn : LogLevel::Info;
-                    logLine(call, lvl, v["text"].str());
-                }
-                else if (type == "hello")
-                {
-                    if (v["engine"].str() == "o2n-engine" && call.repo == g_settings.repo)
-                        g_hello = v;
-                }
-                else if (type == "error")
-                {
-                    std::string code = v["code"].str();
-                    std::string text = v["text"].str();
-                    std::string fix  = v["fix"].str();
-                    logLine(call, LogLevel::Error, text);
-                    if (!fix.empty())
-                        logLine(call, LogLevel::Fix, fix);
-                    if (gen == g_generation.load() && call.error)
-                        call.error(code, text, fix);
-                }
-                else if (type == "progress")
-                {
-                    if (gen == g_generation.load() && call.progress)
-                        call.progress(v);
-                }
-                else if (type == "result")
-                {
-                    if (gen == g_generation.load() && call.result)
-                        call.result(v["data"]);
-                }
-            });
-        }
-
-        int exitCode = job->proc.wait();
-        bool stopped = job->stopAsked.load();
-        brls::sync([call, ended, refused, ok, stopped, exitCode, gen]() {
-            if (!ended && !refused && stopped)
-            {
-                logLine(call, LogLevel::Info, "Stopped.");
-                if (gen == g_generation.load() && call.error)
-                    call.error("stopped", "Stopped.", "");
-            }
-            else if (!ended && !refused)
-            {
-                std::string msg =
-                    "The engine stopped without an answer (exit " + std::to_string(exitCode) + ").";
-                logLine(call, LogLevel::Error, msg);
-                if (gen == g_generation.load() && call.error)
-                    call.error("engine_stopped", msg, "The Activity page shows what it printed.");
-            }
-            if (gen == g_generation.load() && call.done)
-                call.done(ended && ok);
+    job->worker = std::thread(
+        [job, app, cmd = std::move(cmd), env = std::move(env), cwd = std::move(cwd)]() {
+            work(*job, cmd, env, cwd, app);
+            job->finished = true;
         });
+    return job->id;
+}
 
-        job->finished.store(true);
-    });
+// The keys of desktop.ini in the order they are written; "trusted" can be there several times.
+constexpr struct
+{
+    const char* key;
+    std::string Settings::*value;
+} kSettings[] = {
+    {"repo", &Settings::repo},
+    {"python", &Settings::python},
+    {"via", &Settings::via},
+    {"host", &Settings::host},
+    {"port", &Settings::port},
+    {"user", &Settings::user},
+    {"pass", &Settings::pass},
+    {"keys", &Settings::keys},
+    {"work", &Settings::work},
+    {"output", &Settings::output},
+    {"threads", &Settings::threads},
+    {"memory", &Settings::memory},
+    {"best_of_two", &Settings::bestOfTwo},
+    {"fix_pack", &Settings::fixPack},
+    {"experimental", &Settings::experimental},
+    {"test_builds", &Settings::testBuilds},
+    {"auto_update", &Settings::autoUpdate},
+};
 
-    return id;
+// A command that cannot even start.
+int refuse(const Call& call, const std::string& code, const std::string& text, const std::string& fix,
+           bool logged = true)
+{
+    if (logged)
+        logLine(call, LogLevel::Error, text);
+    if (call.error)
+        call.error(code, text, fix);
+    if (call.done)
+        call.done(false);
+    return 0;
+}
+
+// Isolated: neither the environment nor the folder it starts in can add modules.
+void addScript(std::vector<std::string>& cmd, const std::string& script)
+{
+    cmd.insert(cmd.end(), {"-I", "-X", "utf8", script});
 }
 
 } // namespace
@@ -419,114 +473,53 @@ void loadSettings()
 {
     g_settings = Settings{};
     std::ifstream in(fromUtf8(settingsFile()));
-    if (!in)
-        return;
-
-    std::string line;
-    while (std::getline(in, line))
+    for (std::string line; std::getline(in, line);)
     {
-        std::string t = trim(line);
-        if (t.empty() || t[0] == '#')
+        line            = trim(line);
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos || line[0] == '#')
             continue;
-        size_t eq = t.find('=');
-        if (eq == std::string::npos)
-            continue;
-        std::string k = trim(t.substr(0, eq));
-        std::string v = trim(t.substr(eq + 1));
-
-        if (k == "repo")
-            g_settings.repo = v;
-        else if (k == "python")
-            g_settings.python = v;
-        else if (k == "via")
-            g_settings.via = v;
-        else if (k == "host")
-            g_settings.host = v;
-        else if (k == "port")
-            g_settings.port = v;
-        else if (k == "user")
-            g_settings.user = v;
-        else if (k == "pass")
-            g_settings.pass = v;
-        else if (k == "keys")
-            g_settings.keys = v;
-        else if (k == "work")
-            g_settings.work = v;
-        else if (k == "output")
-            g_settings.output = v;
-        else if (k == "threads")
-            g_settings.threads = v;
-        else if (k == "memory")
-            g_settings.memory = v;
-        else if (k == "best_of_two")
-            g_settings.bestOfTwo = v;
-        else if (k == "fix_pack")
-            g_settings.fixPack = v;
-        else if (k == "experimental")
-            g_settings.experimental = v;
-        else if (k == "test_builds")
-            g_settings.testBuilds = v;
-        else if (k == "auto_update")
-            g_settings.autoUpdate = v;
-        else if (k == "trusted" && !v.empty())
-            g_settings.trusted.push_back(v);
+        const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        if (key == "trusted" && !value.empty())
+            g_settings.trusted.push_back(value);
+        for (const auto& known : kSettings)
+        {
+            if (key == known.key)
+                g_settings.*known.value = value;
+        }
     }
 }
 
+// Written beside the old file, which stays as it is if that fails.
 bool saveSettings(std::string* error)
 {
-    std::filesystem::path finalPath = fromUtf8(settingsFile());
-    std::error_code ec;
-    std::filesystem::create_directories(finalPath.parent_path(), ec);
-    std::filesystem::path tmpPath = finalPath;
-    tmpPath += ".tmp";
-
-    {
-        std::ofstream out(tmpPath, std::ios::trunc);
-        if (!out)
-        {
-            if (error)
-                *error = "cannot write " + toUtf8(tmpPath);
-            return false;
-        }
-        out << "# Ounce2NX desktop app settings. The keyset's path only, never keys.\n";
-        out << "repo = " << g_settings.repo << "\n";
-        out << "python = " << g_settings.python << "\n";
-        out << "via = " << g_settings.via << "\n";
-        out << "host = " << g_settings.host << "\n";
-        out << "port = " << g_settings.port << "\n";
-        out << "user = " << g_settings.user << "\n";
-        out << "pass = " << g_settings.pass << "\n";
-        out << "keys = " << g_settings.keys << "\n";
-        out << "work = " << g_settings.work << "\n";
-        out << "output = " << g_settings.output << "\n";
-        out << "threads = " << g_settings.threads << "\n";
-        out << "memory = " << g_settings.memory << "\n";
-        out << "best_of_two = " << g_settings.bestOfTwo << "\n";
-        out << "fix_pack = " << g_settings.fixPack << "\n";
-        out << "experimental = " << g_settings.experimental << "\n";
-        out << "test_builds = " << g_settings.testBuilds << "\n";
-        out << "auto_update = " << g_settings.autoUpdate << "\n";
-        for (const auto& entry : g_settings.trusted)
-            out << "trusted = " << entry << "\n";
-        out.close();
-        if (out.fail())
-        {
-            std::filesystem::remove(tmpPath, ec);
-            if (error)
-                *error = "cannot write " + toUtf8(tmpPath);
-            return false;
-        }
-    }
-
-    std::filesystem::rename(tmpPath, finalPath, ec);
-    if (ec)
-    {
+    const auto file = fromUtf8(settingsFile());
+    auto fresh      = file;
+    fresh += ".tmp";
+    const auto failed = [error](const std::string& why) {
         if (error)
-            *error = "cannot write " + toUtf8(finalPath) + ": " + ec.message();
+            *error = "cannot write " + why;
         return false;
+    };
+
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::ofstream out(fresh, std::ios::trunc);
+    if (!out)
+        return failed(toUtf8(fresh));
+    out << "# Ounce2NX desktop app settings. The keyset's path only, never keys.\n";
+    for (const auto& known : kSettings)
+        out << known.key << " = " << g_settings.*known.value << "\n";
+    for (const auto& checkout : g_settings.trusted)
+        out << "trusted = " << checkout << "\n";
+    out.close();
+    if (!out)
+    {
+        std::filesystem::remove(fresh, ec);
+        return failed(toUtf8(fresh));
     }
-    return true;
+    std::filesystem::rename(fresh, file, ec);
+    return ec ? failed(toUtf8(file) + ": " + ec.message()) : true;
 }
 
 std::string newestCheckoutWithGames(const std::string& exclude)
@@ -805,60 +798,39 @@ std::string fetcherPath()
 
 int run(const std::vector<std::string>& args, Call call)
 {
-    // The app asks these by itself: with no checkout chosen yet that is no news for the log.
-    bool quiet    = isQuietCommand(args);
-    bool unlogged = quiet && g_settings.repo.empty();
-
-    std::string summary = joinArgs(args);
+    const std::string& repo = g_settings.repo;
+    const bool quiet        = isQuietCommand(args);
     if (quiet)
-        call.header = std::make_shared<std::string>(summary);
+        call.header = std::make_shared<std::string>(joinArgs(args));
     else
-        addLog(LogLevel::Command, summary);
+        addLog(LogLevel::Command, joinArgs(args));
 
-    std::string eng = enginePath(g_settings.repo);
-    if (eng.empty())
+    const std::string engine = enginePath(repo);
+    if (repo.empty())
     {
-        std::string code = g_settings.repo.empty() ? "no_repo" : "repo_gone";
-        std::string text =
-            g_settings.repo.empty()
-                ? "No Ounce2NX checkout is chosen."
-                : g_settings.repo +
-                      " is no longer an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).";
-        std::string fix = g_settings.repo.empty()
-                              ? "Choose its folder under Setup."
-                              : "Choose its folder again under Setup, or another one.";
-        if (!unlogged)
-            logLine(call, LogLevel::Error, text);
-        if (call.error)
-            call.error(code, text, fix);
-        if (call.done)
-            call.done(false);
-        return 0;
+        // What the app asks by itself fails too on a first start: no news for the log.
+        return refuse(call, "no_repo", "No Ounce2NX checkout is chosen.",
+                      "Choose its folder under Setup.", !quiet);
     }
-
-    if (!checkoutTrusted(g_settings.repo))
+    if (engine.empty())
     {
-        std::string text = "This checkout was downloaded from " + checkoutSource(g_settings.repo) +
-                           " and is not confirmed yet.";
-        if (!unlogged)
-            logLine(call, LogLevel::Error, text);
-        if (call.error)
-            call.error("untrusted", text, "Confirm it under Setup before its code runs.");
-        if (call.done)
-            call.done(false);
-        return 0;
+        return refuse(call, "repo_gone",
+                      repo + " is no longer an Ounce2NX checkout (it has no "
+                             "tools/engine/o2n_engine.py).",
+                      "Choose its folder again under Setup, or another one.");
+    }
+    if (!checkoutTrusted(repo))
+    {
+        return refuse(call, "untrusted",
+                      "This checkout was downloaded from " + checkoutSource(repo) +
+                          " and is not confirmed yet.",
+                      "Confirm it under Setup before its code runs.");
     }
 
     std::vector<std::string> cmd = pythonCommand();
-    cmd.emplace_back("-I");
-    cmd.emplace_back("-X");
-    cmd.emplace_back("utf8");
-    cmd.push_back(eng);
+    addScript(cmd, engine);
     if (!g_settings.via.empty())
-    {
-        cmd.emplace_back("--via");
-        cmd.push_back(g_settings.via);
-    }
+        cmd.insert(cmd.end(), {"--via", g_settings.via});
     cmd.insert(cmd.end(), args.begin(), args.end());
 
     EnvList env;
@@ -896,83 +868,70 @@ int run(const std::vector<std::string>& args, Call call)
 int runFetch(const std::vector<std::string>& args, Call call)
 {
     addLog(LogLevel::Command, "download: " + joinArgs(args));
-
-    std::string fetcher = fetcherPath();
+    const std::string fetcher = fetcherPath();
     if (fetcher.empty())
     {
-        std::string text = "The download helper is missing (engine/o2n_fetch.py next to the app).";
-        addLog(LogLevel::Error, text);
-        if (call.error)
-            call.error("no_fetcher", text, "Install the app again.");
-        if (call.done)
-            call.done(false);
-        return 0;
+        return refuse(call, "no_fetcher",
+                      "The download helper is missing (engine/o2n_fetch.py next to the app).",
+                      "Install the app again.");
     }
 
-    std::vector<std::string> cmd;
-    if (!args.empty() && args[0] == "bundled" && !payloadDir().empty())
+    // The app's own version is set up with the Python that comes with it: there may be no other.
+    std::vector<std::string> cmd = pythonCommand();
+    const std::string payload    = payloadDir();
+    if (!payload.empty() && !args.empty() && args[0] == "bundled")
     {
 #ifdef _WIN32
-        cmd.push_back(toUtf8(fromUtf8(payloadDir()) / "python/python.exe"));
+        const char* python = "python/python.exe";
 #else
-        cmd.push_back(toUtf8(fromUtf8(payloadDir()) / "python/bin/python3"));
+        const char* python = "python/bin/python3";
 #endif
+        cmd = {toUtf8(fromUtf8(payload) / python)};
     }
-    else
-    {
-        cmd = pythonCommand();
-    }
-    cmd.emplace_back("-I");
-    cmd.emplace_back("-X");
-    cmd.emplace_back("utf8");
-    cmd.push_back(fetcher);
+    addScript(cmd, fetcher);
     cmd.insert(cmd.end(), args.begin(), args.end());
 
+    std::string folder = dataDir();
     std::error_code ec;
-    std::string dd = dataDir();
-    std::filesystem::create_directories(fromUtf8(dd), ec);
-    std::string cwd = ec ? std::string{} : dd;
-
-    return spawnJob(std::move(cmd), {}, std::move(cwd), std::move(call));
+    std::filesystem::create_directories(fromUtf8(folder), ec);
+    if (ec)
+        folder.clear();
+    return spawnJob(std::move(cmd), {}, std::move(folder), std::move(call));
 }
+
+namespace
+{
+// Calls f for each command that still runs.
+template <typename F>
+void eachRunning(F f)
+{
+    std::lock_guard<std::mutex> lock(g_jobsMutex);
+    for (const auto& job : g_jobs)
+    {
+        if (!job->finished)
+            f(*job);
+    }
+}
+} // namespace
 
 void stop(int id)
 {
-    std::lock_guard<std::mutex> lock(g_jobsMutex);
-    for (auto& j : g_jobs)
-    {
-        if (j->id == id && !j->finished.load())
-        {
-            j->stopAsked.store(true);
-            j->proc.stop();
-            break;
-        }
-    }
+    eachRunning([id](Job& job) {
+        if (job.id == id)
+            job.stop();
+    });
 }
 
 int running()
 {
-    std::lock_guard<std::mutex> lock(g_jobsMutex);
     int count = 0;
-    for (auto& j : g_jobs)
-    {
-        if (!j->finished.load())
-            ++count;
-    }
+    eachRunning([&count](Job&) { ++count; });
     return count;
 }
 
 void stopAll()
 {
-    std::lock_guard<std::mutex> lock(g_jobsMutex);
-    for (auto& j : g_jobs)
-    {
-        if (!j->finished.load())
-        {
-            j->stopAsked.store(true);
-            j->proc.stop();
-        }
-    }
+    eachRunning([](Job& job) { job.stop(); });
 }
 
 void forgetViews()
@@ -984,16 +943,16 @@ void shutdown()
 {
     forgetViews();
     stopAll();
-    std::vector<std::shared_ptr<Job>> copy;
+    // Joined without the lock, as a thread may need it to end.
+    std::vector<std::shared_ptr<Job>> jobs;
     {
         std::lock_guard<std::mutex> lock(g_jobsMutex);
-        copy = std::move(g_jobs);
-        g_jobs.clear();
+        jobs.swap(g_jobs);
     }
-    for (auto& j : copy)
+    for (const auto& job : jobs)
     {
-        if (j->worker.joinable())
-            j->worker.join();
+        if (job->worker.joinable())
+            job->worker.join();
     }
 }
 
@@ -1007,13 +966,12 @@ void forgetHello()
     g_hello = json::Value{};
 }
 
+// -1 while the engine has not said it.
 int protocolMinor()
 {
-    std::string p = g_hello["protocol"].str();
-    size_t dot    = p.find('.');
-    if (dot == std::string::npos)
-        return -1;
-    return std::atoi(p.c_str() + dot + 1);
+    const std::string protocol = g_hello["protocol"].str();
+    const size_t dot           = protocol.find('.');
+    return dot == std::string::npos ? -1 : std::atoi(protocol.c_str() + dot + 1);
 }
 
 const std::deque<LogLine>& logLines()

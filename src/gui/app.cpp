@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace o2n::gui
@@ -23,327 +24,257 @@ std::string stripTrailingSlashes(std::string p)
     return p;
 }
 
+// A tab in the window's top bar.
 class NavTab : public desk::Pressable
 {
   public:
-    NavTab(uint32_t codepoint, const std::string& label, std::function<void()> onClick)
-        : Pressable(std::move(onClick))
+    NavTab(uint32_t glyph, const std::string& name, std::function<void()> onClick)
+        : Pressable(std::move(onClick)), glyph(glyph),
+          icon(new desk::Icon(glyph, 16.0f, desk::color::text3())),
+          label(desk::text(name, desk::size::body, desk::color::text2()))
     {
         setAxis(brls::Axis::ROW);
         setAlignItems(brls::AlignItems::CENTER);
+        setShrink(0.0f);
         setHeight(desk::CONTROL_HEIGHT);
         setPadding(0.0f, 14.0f, 0.0f, 12.0f);
-        setShrink(0.0f);
-
-        icon = new desk::Icon(codepoint, 16.0f, desk::color::text3());
-        icon->setWidth(16.0f);
-        icon->setHeight(16.0f);
-        icon->setShrink(0.0f);
-        addView(icon);
-
-        text = desk::text(label, desk::size::body, desk::color::text2(), desk::Face::Regular);
-        text->setSingleLine(true);
-        text->setMarginLeft(desk::gap::s);
-        addView(text);
+        label->setSingleLine(true);
+        desk::add(this, icon);
+        desk::add(this, label, desk::gap::s);
     }
 
     void setActive(bool on)
     {
         active = on;
-        icon->setIcon(glyphId, on ? desk::color::accent() : desk::color::text3());
-        text->setTextColor(on ? desk::color::text() : desk::color::text2());
-        text->setFace(on ? desk::Face::SemiBold : desk::Face::Regular);
+        icon->setIcon(glyph, on ? desk::color::accent() : desk::color::text3());
+        label->setTextColor(on ? desk::color::text() : desk::color::text2());
+        label->setFace(on ? desk::Face::SemiBold : desk::Face::Regular);
     }
 
-    void setGlyph(uint32_t cp)
-    {
-        glyphId = cp;
-        icon->setIcon(cp, active ? desk::color::accent() : desk::color::text3());
-    }
-
-    void setBadge(bool show)
-    {
-        badge = show;
-    }
+    // A small light: there is something to do on that page.
+    void setBadge(bool on) { badge = on; }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override
     {
-        bool hov = desk::hovered(this);
-        if (active || hov)
-        {
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, y, width, height, desk::CONTROL_RADIUS);
-            nvgFillColor(vg, active ? desk::color::field() : desk::color::hover());
-            nvgFill(vg);
-        }
-
+        if (active || desk::hovered(this))
+            bar(vg, x, y, width, height, desk::CONTROL_RADIUS,
+                active ? desk::color::field() : desk::color::hover());
         Pressable::draw(vg, x, y, width, height, style, ctx);
-
         if (active)
-        {
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x + 8.0f, y + height - 2.5f, width - 16.0f, 2.5f, 1.25f);
-            nvgFillColor(vg, desk::color::accent());
-            nvgFill(vg);
-        }
-
+            bar(vg, x + 8.0f, y + height - 2.5f, width - 16.0f, 2.5f, 1.25f, desk::color::accent());
         if (badge)
-        {
-            nvgBeginPath(vg);
-            nvgCircle(vg, x + width - 6.0f, y + 7.0f, 3.5f);
-            nvgFillColor(vg, desk::color::warn());
-            nvgFill(vg);
-        }
-
+            bar(vg, x + width - 9.5f, y + 3.5f, 7.0f, 7.0f, 3.5f, desk::color::warn());
         if (isFocused() && desk::focusVisible())
             desk::drawFocusRing(vg, x + 1.0f, y + 1.0f, width - 2.0f, height - 2.0f,
                                 desk::CONTROL_RADIUS);
     }
 
   private:
-    uint32_t glyphId   = 0;
-    desk::Icon* icon   = nullptr;
-    desk::Text* text   = nullptr;
-    bool active        = false;
-    bool badge         = false;
+    static void bar(NVGcontext* vg, float x, float y, float w, float h, float radius, NVGcolor c)
+    {
+        nvgBeginPath(vg);
+        nvgRoundedRect(vg, x, y, w, h, radius);
+        nvgFillColor(vg, c);
+        nvgFill(vg);
+    }
+
+    uint32_t glyph;
+    desk::Icon* icon;
+    desk::Text* label;
+    bool active = false;
+    bool badge  = false;
 };
 
+// All of the window: the bar with the tabs and the chosen checkout, and the page below.
 class Shell : public brls::Box
 {
   public:
-    Shell()
-        : brls::Box(brls::Axis::COLUMN),
-          listener([this](const std::string& key) {
-              if (key.empty() || key == "doctor" || key == "games")
-                  updateChrome();
-          })
+    Shell() : brls::Box(brls::Axis::COLUMN), listener([this](const std::string& key) {
+        if (key.empty() || key == "doctor" || key == "games")
+            showCheckout();
+    })
     {
-        setBackgroundColor(desk::color::window());
         setAlignItems(brls::AlignItems::STRETCH);
+        setBackgroundColor(desk::color::window());
 
-        auto* header = desk::hbox();
-        header->setHeight(56.0f);
-        header->setShrink(0.0f);
-        header->setBackgroundColor(nvgRGB(13, 17, 22));
-        header->setPadding(0.0f, desk::gap::xl, 0.0f, desk::gap::xl);
-
-        auto* brand = desk::hbox();
-        brand->setShrink(0.0f);
-        auto* logo = new brls::Image();
-        logo->setImageFromRes("img/o2n_icon.png");
-        logo->setWidth(26.0f);
-        logo->setHeight(26.0f);
-        logo->setCornerRadius(6.0f);
-        brand->addView(logo);
-
-        auto* brandText = desk::text("PKP2NX", 15.0f, desk::color::text(), desk::Face::SemiBold);
-        brandText->setSingleLine(true);
-        brandText->setMarginLeft(desk::gap::s);
-        brand->addView(brandText);
-        header->addView(brand);
-
-        auto* sep = new brls::Box();
-        sep->setWidth(1.0f);
-        sep->setHeight(20.0f);
-        sep->setShrink(0.0f);
-        sep->setMarginLeft(desk::gap::l);
-        sep->setMarginRight(desk::gap::m);
-        sep->setBackgroundColor(desk::color::line());
-        header->addView(sep);
-
-        struct NavDef
-        {
-            uint32_t glyph;
-            const char* label;
-            Screen screen;
-        };
-        const NavDef defs[] = {
-            {desk::glyph::GAMES, "Games", Screen::Games},
-            {desk::glyph::SETUP, "Setup", Screen::Setup},
-            {desk::glyph::CONSOLE, "Console", Screen::Console},
-            {desk::glyph::ACTIVITY, "Activity", Screen::Activity},
-            {desk::glyph::SETTINGS, "Settings", Screen::Settings},
-        };
-        for (size_t i = 0; i < 5; ++i)
-        {
-            Screen target = defs[i].screen;
-            auto* tab     = new NavTab(defs[i].glyph, defs[i].label, [this, target]() {
-                if (target == Screen::Games && currentScreen == Screen::Games)
-                    gamesShowList();
-                else
-                    show(target);
-            });
-            tab->setGlyph(defs[i].glyph);
-            if (i > 0)
-                tab->setMarginLeft(desk::gap::xs);
-            header->addView(tab);
-            navTabs.push_back(tab);
-        }
-
-        header->addView(desk::spacer());
-
-        auto* chip = desk::vbox();
-        chip->setShrink(0.0f);
-        chip->setMaxWidth(260.0f);
-        chip->setBackgroundColor(desk::color::panel());
-        chip->setBorderColor(desk::color::line());
-        chip->setBorderThickness(1.0f);
-        chip->setCornerRadius(desk::CONTROL_RADIUS);
-        chip->setPadding(4.0f, desk::gap::m, 4.0f, desk::gap::m);
-
-        repoPath = new desk::PathText("", desk::size::caption, desk::color::text2());
-        repoPath->setGrow(0.0f);
-        chip->addView(repoPath);
-
-        repoNote = desk::text("", desk::size::caption, desk::color::text3());
-        repoNote->setSingleLine(true);
-        chip->addView(repoNote);
-        header->addView(chip);
-
-        addView(header);
-
-        auto* edge = new brls::Box();
-        edge->setHeight(1.0f);
-        edge->setShrink(0.0f);
-        edge->setBackgroundColor(desk::color::line());
-        addView(edge);
+        auto* top = desk::hbox();
+        top->setBackgroundColor(nvgRGB(13, 17, 22));
+        top->setPadding(0.0f, desk::gap::xl, 0.0f, desk::gap::xl);
+        top->setHeight(56.0f);
+        top->setShrink(0.0f);
+        top->addView(makeBrand());
+        desk::add(top, line(1.0f, 20.0f), desk::gap::l);
+        addTabs(top);
+        top->addView(desk::spacer());
+        top->addView(makeCheckout());
+        addView(top);
+        addView(line(brls::View::AUTO, 1.0f));
 
         content = desk::vbox();
+        content->setMinWidth(0.0f);
         content->setGrow(1.0f);
         content->setShrink(1.0f);
-        content->setMinWidth(0.0f);
         addView(content);
-
-        updateChrome();
+        showCheckout();
     }
 
     void show(Screen s)
     {
-        if (opened && s == currentScreen)
+        if (opened && s == screen)
         {
             // Already there: keep the page and what was typed in it.
             if (s == Screen::Games)
                 gamesShowList();
             return;
         }
-        opened        = true;
-        currentScreen = s;
-        size_t idx    = static_cast<size_t>(s);
-        for (size_t i = 0; i < navTabs.size(); ++i)
-            navTabs[i]->setActive(i == idx);
-
-        if (idx < navTabs.size())
-            desk::setParkingFocus(navTabs[idx]);
-
-        desk::clear(content, idx < navTabs.size() ? navTabs[idx] : nullptr);
-        brls::View* page = nullptr;
-        switch (s)
-        {
-        case Screen::Games:
-            page = makeGamesTab();
-            break;
-        case Screen::Setup:
-            page = makeSetupTab();
-            break;
-        case Screen::Console:
-            page = makeConsoleTab();
-            break;
-        case Screen::Activity:
-            page = makeLogTab();
-            break;
-        case Screen::Settings:
-            page = makeSettingsTab();
-            break;
-        }
-        if (page)
-        {
-            page->setGrow(1.0f);
-            content->addView(page);
-        }
+        NavTab* tab = tabs[static_cast<size_t>(s)];
+        for (NavTab* t : tabs)
+            t->setActive(t == tab);
+        // The focus goes there from the page that is taken away.
+        desk::setParkingFocus(tab);
+        desk::clear(content, tab);
+        screen     = s;
+        opened     = true;
+        auto* page = makePage(s);
+        page->setGrow(1.0f);
+        content->addView(page);
     }
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override
     {
         desk::beginFrame(this);
-        brls::Box::draw(vg, x, y, width, height, style, ctx);
+        Box::draw(vg, x, y, width, height, style, ctx);
         desk::drawOverlay(vg, this);
     }
 
   private:
-    TaskListener listener;
-    std::vector<NavTab*> navTabs;
-    brls::Box* content      = nullptr;
-    desk::PathText* repoPath = nullptr;
-    desk::Text* repoNote    = nullptr;
-    Screen currentScreen    = Screen::Games;
-    bool opened             = false;
-
-    void updateChrome()
+    static brls::View* makePage(Screen s)
     {
-        const std::string& repo = settings().repo;
-        repoPath->setPath(repo);
-        if (repo.empty())
+        switch (s)
         {
-            repoNote->setText("No checkout chosen");
+        case Screen::Setup: return makeSetupTab();
+        case Screen::Console: return makeConsoleTab();
+        case Screen::Activity: return makeLogTab();
+        case Screen::Settings: return makeSettingsTab();
+        case Screen::Games: break;
         }
-        else
-        {
-            std::string commit = hello()["commit"].str();
-            if (!commit.empty())
-                repoNote->setText("Commit " + commit.substr(0, 12));
-            else
-                repoNote->setText("");
-        }
-
-        const Task& doc = task("doctor");
-        bool warn       = (doc.ran && !doc.ok);
-        if (!warn)
-        {
-            const auto& checks = doc.result["checks"];
-            for (size_t i = 0; i < checks.size(); ++i)
-            {
-                if (checks[i]["status"].str() == "missing")
-                {
-                    warn = true;
-                    break;
-                }
-            }
-        }
-        if (navTabs.size() > static_cast<size_t>(Screen::Setup))
-            navTabs[static_cast<size_t>(Screen::Setup)]->setBadge(warn);
+        return makeGamesTab();
     }
+
+    static brls::View* line(float width, float height)
+    {
+        auto* rule = new brls::Box();
+        rule->setBackgroundColor(desk::color::line());
+        rule->setDimensions(width, height);
+        rule->setShrink(0.0f);
+        return rule;
+    }
+
+    static brls::View* makeBrand()
+    {
+        auto* logo = new brls::Image();
+        logo->setImageFromRes("img/o2n_icon.png");
+        logo->setDimensions(26.0f, 26.0f);
+        logo->setCornerRadius(6.0f);
+        auto* name = desk::text("PKP2NX", 15.0f, desk::color::text(), desk::Face::SemiBold);
+        name->setSingleLine(true);
+        auto* brand = desk::hbox();
+        brand->setShrink(0.0f);
+        desk::add(brand, logo);
+        desk::add(brand, name, desk::gap::s);
+        return brand;
+    }
+
+    void addTabs(brls::Box* top)
+    {
+        // In the order of Screen.
+        const std::pair<uint32_t, const char*> all[] = {
+            {desk::glyph::GAMES, "Games"},       {desk::glyph::SETUP, "Setup"},
+            {desk::glyph::CONSOLE, "Console"},   {desk::glyph::ACTIVITY, "Activity"},
+            {desk::glyph::SETTINGS, "Settings"},
+        };
+        for (const auto& [glyph, name] : all)
+        {
+            const Screen s = static_cast<Screen>(tabs.size());
+            tabs.push_back(new NavTab(glyph, name, [this, s]() { show(s); }));
+            desk::add(top, tabs.back(), tabs.size() > 1 ? desk::gap::xs : desk::gap::m);
+        }
+    }
+
+    brls::View* makeCheckout()
+    {
+        repoPath = new desk::PathText("", desk::size::caption);
+        repoPath->setGrow(0.0f);
+        repoNote = desk::caption("");
+        repoNote->setSingleLine(true);
+        auto* chip = desk::panel();
+        chip->setCornerRadius(desk::CONTROL_RADIUS);
+        chip->setPadding(desk::gap::xs, desk::gap::m, desk::gap::xs, desk::gap::m);
+        chip->setMaxWidth(260.0f);
+        chip->setShrink(0.0f);
+        chip->addView(repoPath);
+        chip->addView(repoNote);
+        return chip;
+    }
+
+    // Does Setup have something missing, or could that not even be looked for?
+    static bool setupNeeded()
+    {
+        const Task& doctor = task("doctor");
+        if (doctor.ran && !doctor.ok)
+            return true;
+        const json::Value& checks = doctor.result["checks"];
+        for (size_t i = 0; i < checks.size(); ++i)
+        {
+            if (checks[i]["status"].str() == "missing")
+                return true;
+        }
+        return false;
+    }
+
+    void showCheckout()
+    {
+        const std::string& repo  = settings().repo;
+        const std::string commit = hello()["commit"].str().substr(0, 12);
+        repoPath->setPath(repo);
+        repoNote->setText(repo.empty()     ? "No checkout chosen"
+                          : commit.empty() ? ""
+                                           : "Commit " + commit);
+        tabs[static_cast<size_t>(Screen::Setup)]->setBadge(setupNeeded());
+    }
+
+    TaskListener listener;
+    std::vector<NavTab*> tabs; // by Screen
+    brls::Box* content       = nullptr;
+    Screen screen            = Screen::Games;
+    bool opened              = false; // a page is there
+    desk::PathText* repoPath = nullptr;
+    desk::Text* repoNote     = nullptr;
 };
 
 Shell* g_shell = nullptr;
 
-void performSwitchRepo(const std::string& newPath, std::function<void()> after)
+// Another checkout: all that is known is about the old one.
+void performSwitchRepo(std::string path, std::function<void()> after)
 {
-    std::string oldRepo = settings().repo;
-    std::string oldNorm = stripTrailingSlashes(oldRepo);
-    std::string newNorm = stripTrailingSlashes(newPath);
-
-    settings().repo = newPath;
+    const std::string old = std::exchange(settings().repo, path);
     saveSettings();
     resetTasks();
     forgetHello();
     gamesForget();
     refreshDoctor();
 
+    // The paths chosen for the games come along, from the old checkout or else from the one of
+    // the app's own that was used last.
     std::string from;
-    if (oldNorm != newNorm)
-    {
-        if (!oldRepo.empty() && !enginePath(oldRepo).empty())
-            from = oldRepo;
-        else
-            from = newestCheckoutWithGames(newPath);
-    }
-
-    if (!from.empty())
-        startTask("adopt-local", {"adopt-local", from}, [](const Task&) { refreshGames(); });
-    else
+    if (stripTrailingSlashes(old) != stripTrailingSlashes(path))
+        from = enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
+    if (from.empty())
         refreshGames();
+    else
+        startTask("adopt-local", {"adopt-local", from}, [](const Task&) { refreshGames(); });
     if (after)
         after();
 }
