@@ -106,9 +106,11 @@ static bool release_run(O2nGiveback *g, Range r, O2nCommitMapFn unmap, bool drop
         return false;
     }
     for (uint64_t i=r.first; i<r.end; ++i) mark(g->dropped,i,drop);
-    if (pending > g->peak) g->peak = pending;
-    g->given += bytes;
-    if (drop) g->drop_bytes += bytes;
+    uint64_t peak = __atomic_load_n(&g->peak, __ATOMIC_RELAXED);
+    while (peak < pending && !__atomic_compare_exchange_n(&g->peak, &peak, pending, true,
+                                                          __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    __atomic_fetch_add(&g->given, bytes, __ATOMIC_RELAXED);
+    if (drop) __atomic_fetch_add(&g->drop_bytes, bytes, __ATOMIC_RELAXED);
     return true;
 }
 
@@ -152,15 +154,29 @@ uint32_t o2n_gb_back(O2nGiveback *g, uint64_t addr, uint64_t size, const O2nGbOp
     return 0;
 }
 
+/* Every step can be undone for a given word, so changing one word always
+ * changes the result. The shift carries high bits down: with a multiply alone,
+ * two words that both flip their top bit (two floats changing sign) would
+ * cancel out. Four lanes keep the CPU's multiplier busy on large runs. */
+static inline uint64_t mix(uint64_t lane, uint64_t word)
+{
+    lane = (lane ^ word) * UINT64_C(0xd6e8feb86659fd93);
+    return lane ^ (lane >> 32);
+}
+
 uint64_t o2n_gb_hash(const void *p, size_t n)
 {
     const uint64_t *words = p;
-    uint64_t h = UINT64_C(0x9e3779b97f4a7c15);
-    /* Multiplication by an odd number is reversible modulo 2^64.
-     * A single changed input word therefore changes the result. */
-    for (size_t i=0; i<n/8; ++i)
-        h = (h ^ words[i]) * UINT64_C(1099511628211);
-    return h;
+    uint64_t a = 1, b = 2, c = 3, d = 4;
+    size_t count = n/8, i = 0;
+    for (; count-i >= 4; i += 4) {
+        a = mix(a,words[i]);
+        b = mix(b,words[i+1]);
+        c = mix(c,words[i+2]);
+        d = mix(d,words[i+3]);
+    }
+    for (; i<count; ++i) a = mix(a,words[i]);
+    return mix(mix(mix(mix(n,a),b),c),d);
 }
 
 static O2nReclaimResult reclaim(O2nGiveback *g, const O2nGbKept *run,
@@ -176,7 +192,7 @@ static O2nReclaimResult reclaim(O2nGiveback *g, const O2nGbKept *run,
         if (k) {
             for (uint64_t i=r.first; i<r.end; ++i)
                 mark(k->lost,i,true);
-        } else g->reclaimed += size;
+        } else __atomic_fetch_add(&g->reclaimed, size, __ATOMIC_RELAXED);
         return O2N_RECLAIM_DONE;
     }
     ops->protect(addr,size,true);

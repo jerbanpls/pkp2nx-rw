@@ -2,9 +2,10 @@
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/spanset.h>
 
-/* One writer. Each field is atomic too: observing any part of an edit
- * orders the final sequence check after the writer's odd marker. */
-#define read_field(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+/* One writer, any number of readers. The writer's stores are releases, so its
+ * odd marker is visible before any part of an edit. Readers load plainly (a
+ * lookup runs for each texture bound) and fence once before the final check. */
+#define read_field(p) __atomic_load_n((p), __ATOMIC_RELAXED)
 #define publish(p, value) __atomic_store_n((p), (value), __ATOMIC_RELEASE)
 
 static O2nSpan snapshot(const O2nSpan *entry)
@@ -60,14 +61,12 @@ bool o2n_spanset_add(O2nSpanSet *s, uint64_t lo, uint64_t hi, uint32_t tag, uint
 
 uint32_t o2n_spanset_drop(O2nSpanSet *s, uint32_t tag)
 {
-    uint32_t epoch = read_field(&s->seq);
-    uint32_t count = read_field(&s->n), kept = 0;
+    uint32_t epoch = read_field(&s->seq), count = read_field(&s->n), kept = 0;
+    while (kept < count && read_field(&s->e[kept].tag) != tag) ++kept;
+    if (kept == count) return 0; /* nothing to edit: readers go on undisturbed */
     publish(&s->seq, epoch + 1);
-    for (uint32_t i = 0; i < count; ++i) {
-        if (read_field(&s->e[i].tag) == tag) continue;
-        if (kept != i) replace(&s->e[kept], snapshot(&s->e[i]));
-        ++kept;
-    }
+    for (uint32_t i = kept + 1; i < count; ++i)
+        if (read_field(&s->e[i].tag) != tag) replace(&s->e[kept++], snapshot(&s->e[i]));
     publish(&s->n, kept);
     publish(&s->seq, epoch + 2);
     return count - kept;
@@ -75,26 +74,26 @@ uint32_t o2n_spanset_drop(O2nSpanSet *s, uint32_t tag)
 
 int o2n_spanset_find_span(const O2nSpanSet *s, uint64_t a, O2nSpan *out)
 {
-    for (unsigned attempt = 0; attempt < 5; ++attempt) {
-        uint32_t epoch = read_field(&s->seq);
+    for (unsigned attempt = 0; attempt < 8; ++attempt) {
+        uint32_t epoch = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
         if (epoch & 1) continue;
         if (read_field(&s->lost)) return -1;
-        uint32_t pos = skip_left(s, a);
-        O2nSpan candidate = {0};
-        if (pos < read_field(&s->n))
-            candidate = snapshot(&s->e[pos]);
+        uint32_t at = skip_left(s, a);
+        O2nSpan found = {0};
+        if (at < O2N_SPANSET_CAP && at < read_field(&s->n)) found = snapshot(&s->e[at]);
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
         if (read_field(&s->seq) != epoch) continue;
-        if (a < candidate.lo || a >= candidate.hi) return 0;
-        if (out) *out = candidate;
-        return 1;
+        bool inside = a >= found.lo && a < found.hi;
+        if (out) *out = inside ? found : (O2nSpan){0};
+        return inside;
     }
     return -1;
 }
 
 int o2n_spanset_find(const O2nSpanSet *s, uint64_t a, uint32_t *tag)
 {
-    O2nSpan match;
-    int result = o2n_spanset_find_span(s, a, &match);
-    if (result == 1 && tag) *tag = match.tag;
+    O2nSpan found;
+    int result = o2n_spanset_find_span(s, a, &found);
+    if (result >= 0 && tag) *tag = found.tag;
     return result;
 }

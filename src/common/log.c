@@ -60,7 +60,8 @@ void o2n_log_raw(const char *text, size_t len)
     for (size_t i = 0; i < len; i += 8) {
         uint64_t word = 0;
         size_t take = len-i < 8 ? len-i : 8;
-        __builtin_memcpy(&word, text+i, take);
+        if (take == 8) __builtin_memcpy(&word, text+i, 8);
+        else o2n_memcpy(&word, text+i, take);
         atomic_store_explicit(&slot->words[i/8], word, memory_order_relaxed);
     }
     atomic_store_explicit(&slot->stamp, (ticket << 8) | len, memory_order_release);

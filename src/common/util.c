@@ -17,12 +17,39 @@ void o2n_spin_yield(void)
 
 void o2n_memcpy(void *dst, const void *src, size_t n)
 {
-    if (n) __builtin_memcpy(dst, src, n);
+    /* Not the C library's: game threads come here from places where every
+       SIMD register still holds the game's values, and its memset uses them.
+       Word moves, aligned or not, are fine on the memory the runtime copies. */
+    unsigned char *to = dst;
+    const unsigned char *from = src;
+    if (n < 8) {
+        while (n--) *to++ = *from++;
+        return;
+    }
+    size_t at = 0;
+    for (; n - at >= 32; at += 32) {
+        uint64_t w[4];
+        __builtin_memcpy(w, from + at, sizeof w);
+        __builtin_memcpy(to + at, w, sizeof w);
+    }
+    for (; n - at >= 8; at += 8) {
+        uint64_t w;
+        __builtin_memcpy(&w, from + at, sizeof w);
+        __builtin_memcpy(to + at, &w, sizeof w);
+    }
+    for (; at < n; ++at) to[at] = from[at];
 }
 
 void o2n_memset(void *dst, int value, size_t n)
 {
-    if (n) __builtin_memset(dst, value, n);
+    unsigned char *to = dst;
+    while (n && (uintptr_t)to % 8) {
+        *to++ = (unsigned char)value;
+        --n;
+    }
+    uint64_t word = (unsigned char)value * UINT64_C(0x0101010101010101);
+    for (; n >= 8; n -= 8, to += 8) __builtin_memcpy(to, &word, sizeof word);
+    while (n--) *to++ = (unsigned char)value;
 }
 
 int o2n_memcmp(const void *a, const void *b, size_t n)
@@ -132,11 +159,20 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
         }
         ++fmt;
         bool left = false, zero = false;
-        while (*fmt == '-' || *fmt == '0') {
-            if (*fmt++ == '-') left = true;
-            else zero = true;
+        bool plus = false;
+        for (;; ++fmt) {
+            if (*fmt == '-') left = true;
+            else if (*fmt == '0') zero = true;
+            else if (*fmt == '+') plus = true;
+            else break;
         }
-        unsigned width = decimal(&fmt);
+        unsigned width;
+        if (*fmt == '*') {
+            int given = va_arg(ap, int);
+            ++fmt;
+            if (given < 0) left = true;
+            width = given < 0 ? 0u - (unsigned)given : (unsigned)given;
+        } else width = decimal(&fmt);
         int precision = -1;
         if (*fmt == '.') {
             ++fmt;
@@ -186,6 +222,9 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
                 if (signed_value < 0) {
                     value = 0 - value;
                     prefix = "-";
+                    lead = 1;
+                } else if (plus) {
+                    prefix = "+";
                     lead = 1;
                 }
             } else {

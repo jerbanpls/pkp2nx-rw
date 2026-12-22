@@ -17,9 +17,8 @@ bool o2n_slab_owns(const O2nSlab *s, const void *p)
 bool o2n_slab_init(O2nSlab *s, void *base, size_t size)
 {
     size_t count = size / O2N_SLAB_PAGE;
-    if (!base || (uintptr_t)base % O2N_SLAB_PAGE || !count ||
-        count > O2N_SLAB_MAX_PAGES)
-        return false;
+    if (!base || (uintptr_t)base % O2N_SLAB_PAGE || !count) return false;
+    if (count > O2N_SLAB_MAX_PAGES) count = O2N_SLAB_MAX_PAGES;
 
     atomic_init(&s->lock.v, 0);
     s->base = base;
@@ -42,7 +41,8 @@ bool o2n_slab_init(O2nSlab *s, void *base, size_t size)
 bool o2n_slab_grow(O2nSlab *s, size_t size)
 {
     size_t count = size / O2N_SLAB_PAGE;
-    if (count > O2N_SLAB_MAX_PAGES) return false;
+    if (count > O2N_SLAB_MAX_PAGES || count < __atomic_load_n(&s->pages, __ATOMIC_ACQUIRE))
+        return false;
     o2n_spin_lock(&s->lock);
     /* Trim only discards unused pages, so the newly exposed tags are zero. */
     if (count > s->pages)
@@ -127,7 +127,7 @@ void *o2n_slab_alloc(O2nSlab *s, size_t align, size_t size)
     void *result = NULL;
     size_t charge = 1u << O2N_SLAB_MIN_SHIFT;
     o2n_spin_lock(&s->lock);
-    if (align <= O2N_SLAB_PAGE && size <= capacity(s)) {
+    if (align <= O2N_SLAB_PAGE && !(align & (align - 1)) && size <= capacity(s)) {
         size_t required = size > align ? size : align;
         if (required <= O2N_SLAB_PAGE / 2) {
             unsigned cls = 0;
@@ -165,45 +165,42 @@ static size_t block_width(const O2nSlab *arena, const void *ptr, uint32_t page)
     return (uintptr_t)ptr % width ? 0 : width;
 }
 
-static size_t inspect(O2nSlab *arena, const void *ptr, bool release)
+static uint32_t page_of(const O2nSlab *arena, const void *ptr)
 {
-    if (!o2n_slab_owns(arena, ptr)) return 0;
-    uint32_t page = ((uintptr_t)ptr - (uintptr_t)arena->base) / O2N_SLAB_PAGE;
+    return (uint32_t)(((uintptr_t)ptr - (uintptr_t)arena->base) / O2N_SLAB_PAGE);
+}
+
+static void give_back(O2nSlab *arena, void *ptr)
+{
+    uint32_t page = page_of(arena, ptr);
     size_t width = block_width(arena, ptr, page);
-    if (!width) return 0;
+    if (!width) return;
 
     if (width < O2N_SLAB_PAGE) {
         void **head = &arena->free_list[arena->kind[page] - 1];
-        if (!release) {
-            for (void *node = *head; node; node = successor(node))
-                if (node == ptr) return 0;
-        } else {
-            void *slot = (void *)ptr;
-            link_slot(slot, *head);
-            *head = slot;
-        }
-    } else if (release) {
+        link_slot(ptr, *head);
+        *head = ptr;
+    } else {
         uint32_t count = arena->run[page];
         arena->run[page] = 0;
         arena->used_pages -= count;
         volatile uint8_t *labels = arena->kind + page;
         while (count) labels[--count] = 0;
     }
-    if (release) arena->in_use -= width;
-    return width;
+    arena->in_use -= width;
 }
 
 void o2n_slab_free(O2nSlab *s, void *p)
 {
+    if (!p || !o2n_slab_owns(s, p)) return;
     o2n_spin_lock(&s->lock);
-    inspect(s, p, true);
+    give_back(s, p);
     o2n_spin_unlock(&s->lock);
 }
 
 size_t o2n_slab_size(O2nSlab *s, const void *p)
 {
-    o2n_spin_lock(&s->lock);
-    size_t bytes = inspect(s, p, false);
-    o2n_spin_unlock(&s->lock);
-    return bytes;
+    /* No lock: the caller holds the block, so its page's label cannot change.
+       realloc asks this on every call. */
+    return o2n_slab_owns(s, p) ? block_width(s, p, page_of(s, p)) : 0;
 }
