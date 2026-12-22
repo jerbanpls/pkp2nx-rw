@@ -19,7 +19,7 @@ def cut(name,first,last):
 @unittest.skipUnless(shutil.which('cc'), 'host C compiler required')
 class CallerPriority(unittest.TestCase):
     def test_a_caller_gets_its_own_priority_back(self):
-        parts={'gate_own.inc':cut('src/runtime/gate.c','/* The place of the thread with that id',
+        parts={'gate_own.inc':cut('src/runtime/gate.c',"/* Where the thread's priority is kept",
                                   'uint32_t o2n_gate_threads('),
                'gfx_boost.inc':'static bool g_own_prio;\nstatic uint64_t g_own_kept;\n'+
                    cut('src/runtime/gfx.c','static int32_t wait_floor(','int32_t o2n_gfx_boost(')}

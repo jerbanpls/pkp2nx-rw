@@ -23,6 +23,7 @@ const char *o2n_level_name(int level)
     return level >= -1 && level <= 3 ? n[level + 1] : "?";
 }
 void o2n_memcpy(void *dst, const void *src, size_t n) { memcpy(dst, src, n); }
+size_t o2n_strlen(const char *s) { return strlen(s); }
 size_t o2n_strlcpy(char *dst, const char *src, size_t dstsz)
 {
     snprintf(dst, dstsz, "%s", src);

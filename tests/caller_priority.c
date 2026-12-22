@@ -50,9 +50,11 @@ static Result svcGetThreadId(u64 *tid, u32 h)
     return 0;
 }
 
-static uint32_t g_threads[O2N_GATE_MAX_THREADS];
-static uint64_t g_thread_id[O2N_GATE_MAX_THREADS];
-static int32_t g_thread_prio[O2N_GATE_MAX_THREADS];
+static struct {
+    uint32_t handle;
+    int32_t prio;
+    uint64_t id;
+} g_thread[O2N_GATE_MAX_THREADS];
 #include "gate_own.inc"
 #include "gfx_boost.inc"
 
@@ -70,9 +72,9 @@ static void thread(uint64_t tid, s32 prio)
     self = tid;
     own = prio;
     waiter = 59;
-    g_threads[7] = 0x1234;
-    g_thread_prio[7] = prio;
-    g_thread_id[7] = tid;
+    g_thread[7].handle = 0x1234;
+    g_thread[7].prio = prio;
+    g_thread[7].id = tid;
 }
 
 /* One wait for the service thread: who waits for the caller's mutex before it
@@ -94,7 +96,7 @@ static s32 call(s32 before, s32 during)
 
 static void game_sets_50(void)
 {
-    g_thread_prio[7] = 50; /* gate.c, svc 0x0D: the table first, then the call */
+    g_thread[7].prio = 50; /* gate.c, svc 0x0D: the table first, then the call */
     own = 50;
 }
 
@@ -139,11 +141,11 @@ int main(void)
        waits and back, as without the switch. */
     told_lines = 0;
     thread(2501, 24);
-    g_thread_id[7] = 0;
+    g_thread[7].id = 0;
     CHECK(boost_low() == -1 && own == 24);
     CHECK(call(59, 59) == 23 && own == 24);
     thread(2501, 56);
-    g_thread_id[7] = 0;
+    g_thread[7].id = 0;
     CHECK(call(59, 59) == 55 && own == 56);
     unboost_caller(-1);
     CHECK(own == 56);
@@ -151,7 +153,7 @@ int main(void)
     thread(2502, 56);
     int32_t f = boost_low();
     CHECK(f == 56 && own == 43);
-    g_thread_id[7] = 0;
+    g_thread[7].id = 0;
     unboost_caller(f);
     CHECK(own == 56 && told_lines == 0);
     /* The game sets its priority during the wait, or while it is put back. */
