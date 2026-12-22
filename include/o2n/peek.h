@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* Small expressions of a profile that read the game's memory: start at a register, add and follow pointers, for stall reports and probes. */
 #pragma once
 
 #include <stdbool.h>
@@ -8,13 +9,15 @@
 
 #include "o2n/patch.h"
 
+/* limits */
 #define O2N_PEEK_MAX 16
 #define O2N_PEEK_STEPS 8
 #define O2N_PEEK_SIZE_MAX 0x100u
 #define O2N_PEEK_FILE_MAX 0x100000u
 #define O2N_PEEK_TEXT_MAX 64
-#define O2N_PEEK_REG_SP 31
+#define O2N_PEEK_REG_SP 31           /* the stack pointer as a register */
 
+/* comparisons of a condition */
 enum {
     O2N_PEEK_OP_EQ = 0,
     O2N_PEEK_OP_NE,
@@ -23,37 +26,42 @@ enum {
 };
 
 typedef struct {
-    bool load;
-    int64_t add;
+    bool load;                       /* follow the pointer, then */
+    int64_t add;                     /* add this */
 } O2nPeekStep;
 
 typedef struct {
-    char module[O2N_PATCH_MODULE_MAX];
-    uint32_t offset;
-    uint8_t reg;
-    uint8_t nsteps;
+    char module[O2N_PATCH_MODULE_MAX]; /* where it is evaluated */
+    uint32_t offset;                 /* in that module */
+    uint8_t reg;                     /* register to start from */
+    uint8_t nsteps;                  /* steps used */
     O2nPeekStep step[O2N_PEEK_STEPS];
-    uint32_t size;
-    char text[O2N_PEEK_TEXT_MAX];
+    uint32_t size;                   /* bytes to print */
+    char text[O2N_PEEK_TEXT_MAX];    /* as written */
 } O2nPeek;
 
 typedef struct {
+    /* a condition: (value & mask) op value */
     O2nPeek at;
-    uint64_t mask;
-    uint64_t value;
-    uint8_t op;
+    uint64_t mask;                   /* bits compared */
+    uint64_t value;                  /* with this */
+    uint8_t op;                      /* O2N_PEEK_OP_* */
     char text[O2N_PEEK_TEXT_MAX];
 } O2nPeekCond;
 
+/* reads 8 bytes, false if it cannot */
 typedef bool (*O2nPeekRead)(void *ctx, uint64_t addr, uint64_t *out);
 
+/* x19 to x28 keep their value across calls */
 static inline bool o2n_peek_callee_saved(const O2nPeek *p) {
     return p->reg >= 19 && p->reg <= 28;
 }
 
+/* ---- parsing ---- */
 bool o2n_peek_parse(const char *value, O2nPeek *out);
 bool o2n_peek_parse_value(const char *value, O2nPeek *out);
 bool o2n_peek_parse_cond(const char *value, O2nPeekCond *out);
+/* ---- evaluating ---- */
 bool o2n_peek_eval(const O2nPeek *p, uint64_t reg_value,
                    O2nPeekRead read, void *ctx,
                    uint64_t *addr, uint32_t *failed_step);

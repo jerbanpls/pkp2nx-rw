@@ -6,15 +6,16 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* How often RAM compression goes over the memory, by how short it is. */
 typedef enum {
-    O2N_ZLAP_CALM,
-    O2N_ZLAP_SHORT,
-    O2N_ZLAP_WAITING,
+    O2N_ZLAP_CALM,                   /* enough free */
+    O2N_ZLAP_SHORT,                  /* getting short */
+    O2N_ZLAP_WAITING,                /* someone waits */
 } O2nZlapLevel;
 
 typedef struct {
-    uint64_t every;
-    uint64_t force;
+    uint64_t every;                  /* ns until a lap that found little */
+    uint64_t force;                  /* ns until a lap in any case */
 } O2nZlapTimes;
 
 static inline O2nZlapTimes o2n_zlap_times(O2nZlapLevel level)
@@ -27,6 +28,7 @@ static inline O2nZlapTimes o2n_zlap_times(O2nZlapLevel level)
     return (O2nZlapTimes){30 * s, 60 * s};
 }
 
+/* found: work seen so far; since_ns: time since the last lap */
 static inline bool o2n_zlap_due(O2nZlapLevel level, uint32_t found, uint32_t batch,
                                 uint64_t since_ns)
 {
