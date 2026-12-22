@@ -16,7 +16,6 @@
 #include "o2n/commit.h"
 
 uint8_t g_o2n_oom_wake; /* memory_wait_wake: signals are sent; commit_asm.s reads the byte */
-uint32_t g_o2n_oom_gen_seen; /* commit_asm.s: oom_gen before its signal, one thread at a time */
 uint64_t g_o2n_oom_woken;
 static uint64_t g_waits_signalled; /* oom_waits at the last signal */
 
