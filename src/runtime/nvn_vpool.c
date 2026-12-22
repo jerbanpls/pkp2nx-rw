@@ -348,11 +348,12 @@ static uint32_t alias_first(uint32_t vslot, NvnPoolHost *v, const NvnVmapReq *q,
              vslot, (unsigned long)f->size, (unsigned long)f->voff);
         return k_fail;
     }
-    /* From here on it is an ordinary pool over the other one's memory. */
-    v->flags &= ~NVN_POOL_VIRTUAL;
+    /* An ordinary pool over the other one's memory from here on. The flag goes
+       last: game threads look at cpu of every pool without it. */
+    v->cpu = p->cpu + f->poff;
     v->alias_off = (uint64_t)f->poff;
     v->alias = f->pslot;
-    v->cpu = p->cpu + f->poff;
+    v->flags &= ~NVN_POOL_VIRTUAL;
     O2N_INFO("NVN: virtual memory pool %u aliased onto memory pool %u + 0x%lx "
              "(no GPU page mapping: a later swap of its memory is refused)",
              vslot, f->pslot, (unsigned long)f->poff);
