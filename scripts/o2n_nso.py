@@ -75,6 +75,7 @@ def built_with_stock_uam(path):
     the filter of its DLSS stand-in. OSError or ValueError if the file cannot
     be read as an NSO."""
     try:
-        return STOCK_UAM_TEXT in nso_segments(path)
-    except IndexError as e:
-        raise ValueError("truncated NSO") from e
+        image = nso_segments(path)
+    except IndexError:
+        raise ValueError("truncated NSO") from None
+    return STOCK_UAM_TEXT in image

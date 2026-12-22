@@ -48,6 +48,7 @@ import shutil
 import struct
 import subprocess
 import sys
+from pathlib import Path
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(_HERE)
@@ -354,8 +355,7 @@ def dump_icon(exefs):
 def sha256_of(path):
     """A file's SHA-256 in hex; "unreadable" if it is."""
     try:
-        with open(path, "rb") as f:
-            return hashlib.file_digest(f, "sha256").hexdigest()
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
     except OSError:
         return "unreadable"
 
@@ -371,6 +371,12 @@ def runtime_version():
     return found.group(1) if found else "0.0.0"
 
 
+NO_UPSCALERS = (
+    "%s was built without Ounce2NX's uam, so its upscalers are off: build external/bin/o2n-uam "
+    "(scripts/build-shader-tools.sh --uam-only), then run 'make' again (O2N_STOCK_UAM=1 packs it "
+    "anyway)")
+
+
 def check_runtime(nso):
     """The runtime must be there, and not lack its upscalers by accident."""
     if not os.path.isfile(nso):
@@ -380,9 +386,7 @@ def check_runtime(nso):
     except (OSError, ValueError) as e:
         die("%s cannot be read (%s)" % (nso, e))
     if lacking and os.environ.get("O2N_STOCK_UAM") != "1":
-        die("%s was built without Ounce2NX's uam, so its upscalers are off: build "
-            "external/bin/o2n-uam (scripts/build-shader-tools.sh --uam-only), then run "
-            "'make' again (O2N_STOCK_UAM=1 packs it anyway)" % nso)
+        die(NO_UPSCALERS % nso)
 
 
 def host_tool(name, devkitpro=True):
@@ -545,11 +549,11 @@ def _place_icon(work, prof):
         if not icon:
             return None
         print("pack-game: no icon chosen; using the dump's own: %s" % icon)
-    if not os.path.isfile(icon):
+    found = os.path.isfile(icon)
+    why = icon_problem(Path(icon).read_bytes()) if found else ""
+    if not found:
         die("icon %s not found" % icon)
-    with open(icon, "rb") as f:
-        why = icon_problem(f.read())
-    if why:
+    elif why:
         die("icon %s is %s; convert it, for example: %s" % (icon, why, CONVERT))
     shutil.copyfile(icon, os.path.join(work, "control", "icon_AmericanEnglish.dat"))
     return icon
@@ -565,12 +569,13 @@ def _make_nsp(packer, keys, work, tid):
     for option, name in folders.items():
         command += [option, os.path.join(work, name)]
     run(command)
-    made = [n for n in os.listdir(os.path.join(work, "nsp")) if n.endswith(".nsp")]
+    made = list(Path(work, "nsp").glob("*.nsp"))
     if len(made) != 1:
         die("hacbrewpack produced %d NSPs" % len(made))
-    if ident not in made[0].lower():
-        die("hacbrewpack named its NSP %s, not after title %s" % (made[0], ident))
-    return os.path.join(work, "nsp", made[0])
+    nsp = made.pop()
+    if ident not in nsp.name.lower():
+        die("hacbrewpack named its NSP %s, not after title %s" % (nsp.name, ident))
+    return nsp
 
 
 def cmd_pack(args):
