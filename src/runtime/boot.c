@@ -17,7 +17,6 @@
 #include "o2n/fpsblock.h"
 #include "o2n/reclaim.h"
 #include "o2n/zram.h"
-#include "o2n/zalias_probe.h"
 #include "o2n/pinfault.h"
 #include "o2n/dump.h"
 #include "o2n/gate.h"
@@ -2658,22 +2657,6 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_nvn_set_frame_gen(true);
     }
     o2n_nvn_set_barrier_l2(gi->barrier_l2);
-    o2n_nvn_set_bind_cache(gi->bind_cache);
-    if (gi->bind_cache != O2N_BIND_CACHE_OFF) {
-        O2N_INFO("%s: draws send only the graphics bindings that changed%s (gpu_bind_cache %s)",
-                 O2N_GAME_INFO_NAME,
-                 gi->bind_cache == O2N_BIND_CACHE_ON ? "" : ", in turns (alternate)",
-                 gi->bind_cache == O2N_BIND_CACHE_ON ? "on" : "alternate");
-    }
-    o2n_nvn_set_gs_fold(gi->gs_fold);
-    if (gi->gs_fold != O2N_GS_FOLD_OFF) {
-        O2N_INFO("%s: draws through pass-through geometry shaders with a recipe go out once "
-                 "per viewport with no geometry stage%s, once the GPU test shows the layer "
-                 "register at work (gpu_gs_fold %s)",
-                 O2N_GAME_INFO_NAME,
-                 gi->gs_fold == O2N_GS_FOLD_ON ? "" : ", in turns (alternate)",
-                 gi->gs_fold == O2N_GS_FOLD_ON ? "on" : "alternate");
-    }
     g_o2n_lock_spin_mode = gi->lock_spin;
     g_o2n_lock_spin_on = gi->lock_spin == O2N_LOCK_SPIN_ON;
     if (gi->lock_spin != O2N_LOCK_SPIN_OFF) {
@@ -2757,13 +2740,6 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         O2N_INFO("%s: repeated clears are %s (gpu_clear_skip %s)", O2N_GAME_INFO_NAME,
                  gi->clear_skip == O2N_CLEAR_SKIP_OFF ? "sent" : "left out in turns (alternate)",
                  gi->clear_skip == O2N_CLEAR_SKIP_OFF ? "off" : "alternate");
-    }
-    o2n_nvn_set_tiled_cache(gi->tiled_cache);
-    if (gi->tiled_cache != O2N_TILED_CACHE_OFF) {
-        O2N_INFO("%s: the game's tiled cache actions reach the GPU%s (gpu_tiled_cache %s)",
-                 O2N_GAME_INFO_NAME,
-                 gi->tiled_cache == O2N_TILED_CACHE_ON ? "" : ", in turns (alternate)",
-                 gi->tiled_cache == O2N_TILED_CACHE_ON ? "on" : "alternate");
     }
     o2n_nvn_set_cached_pools(gi->cached_pools);
     o2n_nvn_set_uncached_pools(gi->uncached_pools);
@@ -2856,10 +2832,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  "while later work runs; the game waits for its window texture instead",
                  O2N_GAME_INFO_NAME);
     }
-    if (gi->passthrough_test) {
-        o2n_nvn_set_passthrough_test(true);
-        O2N_INFO("%s: gpu_passthrough_test: the boot GPU bench draws through a hardware "
-                 "pass-through geometry shader", O2N_GAME_INFO_NAME);
+    /* Still read, so a profile that has them starts: they did nothing for Pokopia. */
+    if (gi->bind_cache || gi->tiled_cache || gi->passthrough_test || gi->zalias_probe) {
+        O2N_INFO("%s: gpu_bind_cache, gpu_tiled_cache, gpu_passthrough_test and zalias_probe no "
+                 "longer do anything", O2N_GAME_INFO_NAME);
     }
     if (gi->marks) {
         o2n_nvn_set_marks(true);
@@ -3068,9 +3044,6 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         if (!o2n_commit_start((uint64_t)gi->lazy_heap_mib << 20, shift, gi->lazy_alias)) {
             O2N_ERR("lazy memory is not available; the game gets the real heap");
         } else {
-            if (gi->zalias_probe) {
-                o2n_zalias_probe();
-            }
             o2n_reclaim_own();
             o2n_pin_start();
             /* Only with the heap as aliases: its takes all go through

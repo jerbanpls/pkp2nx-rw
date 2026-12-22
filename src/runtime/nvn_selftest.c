@@ -36,7 +36,6 @@
 #define FINI_CMD_OFF (CMD_OFF + CMD_SIZE)
 #define FINI_CMD_SIZE (16u << 10)
 /* Up to 32 compute tests with their file reads and writes. */
-#define CSTEST_RPC_MS 120000u
 /* The virtual pool test (vpool_test): two pages of physical memory, a
    readback area and command memory in the self-test's pool. */
 #define VP_PAGE 0x10000u
@@ -2859,33 +2858,6 @@ static bool run(uint32_t *pixel)
             O2N_ERR("NVN self-test: clears, copies and blits of single slices of a 3D texture "
                     "FAILED at \"%s\" (0x%08x); a title's volume effects may show wrong slices",
                     lstep, lgot);
-        }
-    }
-    if (g_o2n_gfx.diagnostics) {
-        /* Compute shader tests on the card, if there are any (nvn_cstest.c).
-           Their result is their own log lines: it does not fail the self-test. */
-        NvnCall tc = {.op = NC_CS_TEST};
-        uint32_t trc = o2n_gfx_run(o2n_nvn_service, &tc, CSTEST_RPC_MS);
-        if (trc || tc.result) {
-            O2N_ERR("NVN self-test: compute shader tests: 0x%x, %u failed", trc, tc.result);
-        }
-    }
-    if (g_o2n_gfx.diagnostics || o2n_nvn_passthrough_test()) {
-        /* The GPU cost of draw commands (nvn_bench.c): log lines only. With
-           gpu_passthrough_test also without diagnostics. */
-        NvnCall bc = {.op = NC_GPU_BENCH};
-        uint32_t brc = o2n_gfx_run(o2n_nvn_service, &bc, CSTEST_RPC_MS);
-        if (brc || bc.result) {
-            O2N_ERR("NVN self-test: GPU bench: 0x%x / 0x%x", brc, bc.result);
-        }
-    } else if (o2n_nvn_gs_fold_wanted()) {
-        /* The geometry shader fold waits for the bench's layer probes: run
-           those alone, or the fold stays off in every boot without
-           Diagnostics. */
-        NvnCall bc = {.op = NC_GPU_BENCH, .a = {1}};
-        uint32_t brc = o2n_gfx_run(o2n_nvn_service, &bc, CSTEST_RPC_MS);
-        if (brc || bc.result) {
-            O2N_ERR("NVN self-test: layer probes: 0x%x / 0x%x", brc, bc.result);
         }
     }
 out:

@@ -7487,17 +7487,19 @@ static void nvnCommandBufferSetDepthBounds(O2nNvnCmd *c, uint32_t en, float n, f
     put2(c, OP_DEPTH_BOUNDS, (en & 0xFFu) != 0, a.u, b.u); /* NVNboolean: low byte */
 }
 
-/* Tiled cache (binning) control: recorded; the replay passes the action on
-   only with gpu_tiled_cache (nvn_dk.c tc_action). Word 0: 0 an action
-   (NVNtiledCacheAction in word 1), 1 a tile size (width, height). */
+/* Tiled cache (binning) control: deko3d never turns the tiled cache on, so
+   there is nothing to record. */
 static void nvnCommandBufferSetTiledCacheAction(O2nNvnCmd *c, int action)
 {
-    put2(c, OP_TILED_CACHE, 0, (uint32_t)action, 0);
+    (void)c;
+    (void)action;
 }
 
 static void nvnCommandBufferSetTiledCacheTileSize(O2nNvnCmd *c, int w, int h)
 {
-    put2(c, OP_TILED_CACHE, 1, (uint32_t)w, (uint32_t)h);
+    (void)c;
+    (void)w;
+    (void)h;
 }
 
 static void nvnCommandBufferSetPolygonOffsetClamp(O2nNvnCmd *c, float fa, float un, float cl)

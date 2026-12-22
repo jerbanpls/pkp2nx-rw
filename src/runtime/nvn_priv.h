@@ -8,7 +8,6 @@
 #include <stdint.h>
 
 #include "o2n/gfx.h"
-#include "o2n/gsfold.h"
 #include "o2n/held.h"
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h"
@@ -124,7 +123,6 @@ enum {
     OP_RAST_DISCARD,
     OP_COUNTER,
     OP_DEPTH_BOUNDS,
-    OP_TILED_CACHE,
     OP_UNSUPPORTED,
     OP_COPY_T2B,
     OP_STATE,
@@ -218,8 +216,6 @@ enum {
     NC_SYNC_SIGNAL,
     NC_SHADER_SEEN,
     NC_SHADER_POOL,
-    NC_CS_TEST,
-    NC_GPU_BENCH,
     NC_VMAP,
     NC_SYNC_FINI
 };
@@ -621,10 +617,6 @@ typedef struct NvnShader {
     uint32_t          attr_out;
     uint8_t           gs_pt;
     uint8_t           gs_short;
-    uint8_t           sv_in;
-    uint8_t           sv_out;
-    uint8_t           clip_out;
-    const O2nGsFold  *fold;
     NvnC2Tex          c2tex[];
 } NvnShader;
 
@@ -685,9 +677,6 @@ typedef struct NvnReplayState {
     uint32_t            c0_rows[DkStage_MaxGraphics][16][4];
     uint8_t             c0_valid[DkStage_MaxGraphics];
     uint32_t            c0_base_instance;
-    uint8_t             tc_req;
-    uint8_t             tc_hw;
-    uint32_t            tc_gen;
     uint8_t             rt_layer;
     uint8_t             push_cs[O2N_PUSH_GROUP];
     union {
@@ -698,9 +687,7 @@ typedef struct NvnReplayState {
             uint8_t copy_off;
             uint8_t unshown;
             uint8_t pgate;
-            uint8_t fold_live;
-            uint8_t gs_off;
-            uint8_t rare_pad;
+            uint8_t rare_pad[3];
         };
     };
     uint8_t             depth_clamp;
@@ -718,13 +705,7 @@ typedef struct NvnReplayState {
     DkScissor           sc0;
     DkScissor           sc[16];
     uint16_t            vp_set;
-    uint16_t            rt_layers;
     uint32_t            vp_swz[16];
-    uint8_t             fold_n;
-    uint8_t             fold_hw_vp;
-    uint8_t             fold_vp[16];
-    uint16_t            fold_layer[16];
-    uint32_t            fold_hw_layer;
     uint8_t             have_ds;
     uint8_t             depth_bounds;
     DkDepthStencilState ds;
@@ -1009,11 +990,6 @@ uint32_t        o2n_nvn_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uin
 uint32_t   o2n_nvn_service(void *call);
 DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mm);
 uint32_t   o2n_nvn_dk_errors(void);
-uint32_t   o2n_nvn_cstest(DkDevice dev);
-void       o2n_nvn_bench(DkDevice dev, bool layers_only);
-bool       o2n_nvn_gs_fold_wanted(void);
-bool       o2n_nvn_passthrough_test(void);
-bool       o2n_nvn_bench_layer_register_ok(void);
 
 bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_format);
 bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src, uint32_t src_nvn_format,

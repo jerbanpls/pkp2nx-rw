@@ -279,14 +279,9 @@ endif
 # uam (make shader-tools) when it is built: the stock uam dual-issues
 # texture instructions as the second of a pair, which miscompiles
 # texture-heavy shaders (docs/building.md). The runtime turns the upscalers
-# off when built without it (O2N_UAM_PATCHED). The self-test and bench
-# shaders keep the stock uam they were checked with on the console.
+# off when built without it (O2N_UAM_PATCHED).
 UAM := $(DEVKITPRO)/tools/bin/uam$(HOST_EXE)
 up%.dksh: UAM := $(or $(O2N_UAM),$(UAM))
-# The bench's hardware pass-through geometry shaders (benchfast*) need it
-# for their "#pragma o2n_gs_passthrough": built by the stock uam they are
-# plain shaders, and the bench leaves them out (nvn_bench.c).
-benchfast%.dksh: UAM := $(or $(O2N_UAM),$(UAM))
 # Which uam that is ("o2n" or "stock") stays in the file uam-kind, written
 # only when it changes. The upscaler shaders and nvn_upscale.o (the one user
 # of O2N_UAM_PATCHED) depend on it: Ounce2NX's uam built after a first make
@@ -301,28 +296,11 @@ endif
 UP_DKSH := $(patsubst %.glsl,%.dksh,$(notdir $(wildcard $(TOPDIR)/../src/runtime/shaders/up*.glsl)))
 UP_DKSH += $(patsubst %_fsh.glsl,%tm_fsh.dksh,$(notdir $(wildcard $(TOPDIR)/../src/runtime/shaders/up*_fsh.glsl)))
 $(UP_DKSH) nvn_upscale.o: uam-kind
-# The benchfast shaders also depend on that uam itself: what they test is
-# the module it writes (the header and the attribute skip mask), so a uam
-# built again (make shader-tools) compiles them again.
-$(patsubst %.glsl,%.dksh,$(notdir $(wildcard $(TOPDIR)/../src/runtime/shaders/benchfast*.glsl))): uam-kind $(wildcard $(O2N_UAM))
 # A tone-mapped variant's source: the pass's, with O2N_TM defined after
 # its #version line. Kept in the build folder.
 .PRECIOUS: %tm_fsh.glsl
 %tm_fsh.glsl: %_fsh.glsl
 	@{ head -n 1 $<; echo '#define O2N_TM'; tail -n +2 $<; } > $@
-# Shaders whose uam output is not the same at every build: uam's register
-# choice follows heap addresses, so selftest_fsh.glsl comes out in one of
-# two forms (one byte apart, about half the time each). The form checked on
-# the console is kept in shaders/pinned/ with the hash of the source it was
-# made from; a changed source stops the build until it is pinned again
-# (scripts/pin-shaders.sh). Rebuilds of a release then match byte for byte.
-PINNED      := $(TOPDIR)/../src/runtime/shaders/pinned
-PINNED_DKSH := $(patsubst %.glsl.sha256,%.dksh,$(notdir $(wildcard $(PINNED)/*.glsl.sha256)))
-$(PINNED_DKSH): %.dksh: %.glsl $(PINNED)/%.dksh $(PINNED)/%.glsl.sha256
-	@echo $(notdir $<) "(pinned)"
-	@test "$$(sha256sum $< | cut -d' ' -f1)" = "$$(cat $(PINNED)/$*.glsl.sha256)" || \
-	  { echo "$(notdir $<) changed since its pinned build: run scripts/pin-shaders.sh $*" >&2; exit 1; }
-	@cp $(PINNED)/$*.dksh $@
 %_vsh.dksh: %_vsh.glsl
 	@echo $(notdir $<)
 	@$(UAM) -s vert -o $@ $<
