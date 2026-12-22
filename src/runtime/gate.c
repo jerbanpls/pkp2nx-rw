@@ -157,14 +157,14 @@ void o2n_gate_describe(uint64_t addr, char *out, unsigned outsz)
 
 /* ---- Memory the game's addresses name ---- */
 
-/* Whole range mapped with these permissions. */
+/* Whether every page of the range is mapped, with at least these permissions. */
 static bool mapped_with(uint64_t addr, uint64_t size, u32 perm)
 {
     const uint64_t end = addr + size;
     if (end <= addr) {
         return false; /* empty, or past the end of the address space */
     }
-    while (addr < end) {
+    do {
         MemoryInfo mi;
         u32 page;
         if (R_FAILED(svcQueryMemory(&mi, &page, addr)) || mi.type == MemType_Unmapped ||
@@ -172,7 +172,7 @@ static bool mapped_with(uint64_t addr, uint64_t size, u32 perm)
             return false;
         }
         addr = mi.addr + mi.size;
-    }
+    } while (addr < end);
     return true;
 }
 
@@ -222,14 +222,15 @@ static void stop(int reason, uint64_t code, uint64_t arg0, uint64_t arg1, uint64
     if (__atomic_exchange_n(&g_stop_claimed, 1, __ATOMIC_ACQ_REL)) {
         return;
     }
-    u64 tid = 0;
-    svcGetThreadId(&tid, CUR_THREAD_HANDLE);
-    g_o2n_stop.code = code;
-    g_o2n_stop.arg0 = arg0;
-    g_o2n_stop.arg1 = arg1;
-    g_o2n_stop.site = site;
-    g_o2n_stop.thread_id = tid;
-    o2n_strlcpy(g_o2n_stop.what, what, sizeof(g_o2n_stop.what));
+    u64 self = 0;
+    svcGetThreadId(&self, CUR_THREAD_HANDLE);
+    O2nStopInfo *const s = &g_o2n_stop;
+    o2n_strlcpy(s->what, what, sizeof(s->what));
+    s->code = code;
+    s->arg0 = arg0;
+    s->arg1 = arg1;
+    s->site = site;
+    s->thread_id = self;
     __atomic_store_n(&g_o2n_stop.reason, reason, __ATOMIC_RELEASE);
 }
 
@@ -246,15 +247,18 @@ void o2n_gate_stop_what(int reason, uint64_t code, uint64_t arg0, uint64_t site,
 
 void o2n_gate_park(void)
 {
-    for (;;) {
-        svcSleepThread(1000000000000000000ll);
+    const s64 long_time = 1000000000000000000ll; /* 31 years */
+    while (true) {
+        svcSleepThread(long_time);
     }
 }
 
+/* gate_asm.s calls it when the module's entry function returns, which the
+   game's never does by itself. */
 void o2n_gate_on_return(void);
 void o2n_gate_on_return(void)
 {
-    O2N_ERR("game entry returned to the launcher");
+    O2N_ERR("the game's entry function returned");
     o2n_gate_stop(O2N_STOP_RETURNED, 0, 0, 0, 0);
     o2n_gate_park();
 }
@@ -739,14 +743,15 @@ static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
 
 static uint32_t map_lazy(uint64_t addr, uint64_t size)
 {
+    O2nCommit *const lazy = &g_o2n_commit;
     uint64_t chunk = 0;
-    uint32_t rc = o2n_commit_try_range(&g_o2n_commit, addr, size, &chunk);
-    for (uint32_t t = 0; o2n_commit_rc_waits(rc) && t < O2N_COMMIT_OOM_TRIES;) {
-        t += o2n_commit_oom_wait(&g_o2n_commit);
-        rc = o2n_commit_try_range(&g_o2n_commit, addr, size, &chunk);
+    uint32_t rc, waits = 0;
+    while (o2n_commit_rc_waits(rc = o2n_commit_try_range(lazy, addr, size, &chunk)) &&
+           waits < O2N_COMMIT_OOM_TRIES) {
+        waits += o2n_commit_oom_wait(lazy);
     }
     if (rc) {
-        o2n_commit_note_fail(&g_o2n_commit, chunk, rc);
+        o2n_commit_note_fail(lazy, chunk, rc);
     }
     return rc;
 }
@@ -882,13 +887,14 @@ static Flight *flight_begin(uint32_t svc, const uint64_t *r)
     for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS; i++) {
         Flight *e = &g_flight[((tls >> 9) + i) % O2N_GATE_MAX_THREADS];
         uint64_t none = __atomic_load_n(&e->owner, __ATOMIC_RELAXED);
-        if (!none && __atomic_compare_exchange_n(&e->owner, &none, tls, false, __ATOMIC_ACQ_REL,
+        if (none || !__atomic_compare_exchange_n(&e->owner, &none, tls, false, __ATOMIC_ACQ_REL,
                                                  __ATOMIC_RELAXED)) {
-            e->svc = svc;
-            o2n_memcpy(e->r, r, sizeof(e->r));
-            __atomic_store_n(&e->ready, 1, __ATOMIC_RELEASE);
-            return e;
+            continue; /* another thread's */
         }
+        o2n_memcpy(e->r, r, sizeof(e->r));
+        e->svc = svc;
+        __atomic_store_n(&e->ready, 1, __ATOMIC_RELEASE);
+        return e;
     }
     __atomic_fetch_add(&g_flights_unknown, 1, __ATOMIC_ACQ_REL);
     return NULL;
@@ -1452,9 +1458,9 @@ static void phys_failed(const Call *c)
     }
     char where[48];
     describe_site(c, where);
-    O2N_ERR("game memory: MapPhysicalMemory(0x%lx, %lu KiB) at %s failed with 0x%x "
-            "(failure %lu%s); the game has %lu MiB mapped itself (%lu MiB of it given "
-            "back by the runtime), lazy memory %lu MiB; %lu MiB free in the process",
+    O2N_ERR("game memory: MapPhysicalMemory(0x%lx, %lu KiB) at %s failed with 0x%x (failure "
+            "%lu%s). Mapped by the game itself: %lu MiB, of which the runtime has given back "
+            "%lu MiB; lazy memory: %lu MiB; free in the process: %lu MiB",
             LU(c->in[0]), LU(c->in[1] >> 10), where, rc, LU(count),
             again ? ", the map before failed too" : "", LU(get64(&p->mapped) >> 20),
             LU(given_back_mib()), LU(o2n_commit_bytes(&g_o2n_commit) >> 20), LU(free_mib()));
@@ -1536,9 +1542,9 @@ void o2n_gate_phys_status(bool final)
         return;
     }
     told = calls;
-    O2N_INFO("game memory: %lu MiB mapped by the game itself (MapPhysicalMemory; peak %lu MiB; "
-             "%lu maps, %lu unmaps, %lu failed maps%s; %lu maps waited for a reclaim pass and "
-             "then succeeded); %lu MiB free in the process",
+    O2N_INFO("game memory: the game itself has %lu MiB mapped (MapPhysicalMemory; at most %lu "
+             "MiB so far), with %lu maps, %lu unmaps and %lu failed maps%s; %lu maps worked "
+             "after a wait for a reclaim pass; %lu MiB free in the process",
              LU(get64(&p->mapped) >> 20), LU(get64(&p->peak) >> 20), LU(maps), LU(unmaps),
              LU(failed), failed ? ", see the first ones above" : "", LU(get64(&p->oom_waited)),
              LU(free_mib()));

@@ -1,74 +1,81 @@
 #version 460
-// FSR 1's second pass (o2n/upscale.h): RCAS, the sharpening of AMD
-// FidelityFX FSR 1 (MIT, notice in LICENSE-FSR1.txt), on the EASU
-// result, which has the output's size. Its tone-mapped variant reads
-// EASU's tone-mapped result and carries its alpha.
+// FSR 1's sharpening on its upscale (o2n/upscale.h): RCAS, from AMD FidelityFX FSR 1
+// (MIT, notice in LICENSE-FSR1.txt). It runs at the output's size on what
+// upeasu_fsh.glsl made. With O2N_TM that is tone-mapped light, which goes back to
+// linear here, and its alpha goes through.
 
-layout (location = 0) out vec4 out_colour;
-layout (binding = 0) uniform sampler2D src;
-layout (std140, binding = 0) uniform Up {
-    vec4 frag; // output position: x = fc.x + frag.x, y = fc.y * frag.y + frag.z
-    vec4 map;  // source texel coordinate = output position * map.xy + map.zw
-    vec4 lim;  // texel centres of the crop's edges
-    vec4 misc; // xy: 1 / texture size, z: RCAS strength
-    ivec4 box; // first and last texel of the crop
+layout (location = 0) out vec4 result;
+layout (binding = 0) uniform sampler2D picture;
+
+// O2nUpUniforms (o2n/upscale.h), the same for every pass.
+layout (std140, binding = 0) uniform Block {
+    vec4 pixel;   // gl_FragCoord to output position: x + pixel.x, y * pixel.y + pixel.z
+    vec4 scale;   // output position to texel: * scale.xy + scale.zw
+    vec4 centres; // not used here
+    vec4 extra;   // z: how strong
+    ivec4 crop;   // the picture's first texel and its last
 };
 
-#ifdef O2N_TM
-// The tone-mapped variant (o2n/upscale.h; app/Makefile defines O2N_TM):
-// the result goes back to linear light through c / (1 - max(r, g, b)).
-vec3 untonemap(vec3 c)
-{
-    c = clamp(c, vec3(0.0), vec3(1.0 - 1.0 / 4096.0));
-    return c / (1.0 - max(max(c.r, c.g), c.b));
-}
-#endif
-
-float luma2(vec3 c)
+// By FSR 1's cheap weights, on twice the usual scale.
+float luma(vec3 c)
 {
     return c.b * 0.5 + (c.r * 0.5 + c.g);
 }
 
-// RCAS on the cross b (above), d (left), e (centre), f (right), h (below).
-vec3 rcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float strength)
+float least(float a, float b, float c, float d)
 {
-    float bL = luma2(b), dL = luma2(d), eL = luma2(e), fL = luma2(f), hL = luma2(h);
-    // Noise: the centre against its ring, relative to the range.
-    float nz = 0.25 * (bL + dL + fL + hL) - eL;
-    float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
-    nz = clamp(abs(nz) / max(range, 1.0 / 1024.0), 0.0, 1.0);
-    nz = -0.5 * nz + 1.0;
-    // The largest negative lobe that neither clips below 0 nor above 1.
-    vec3 mn4 = min(min(b, d), min(f, h));
-    vec3 mx4 = max(max(b, d), max(f, h));
-    vec3 hit_min = mn4 / max(4.0 * mx4, vec3(1.0 / 1024.0));
-    vec3 hit_max = (1.0 - mx4) / min(4.0 * mn4 - 4.0, vec3(-1.0 / 1024.0));
-    vec3 lobe3 = max(-hit_min, hit_max);
-    float lobe = max(-0.1875, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * strength;
-    lobe *= nz;
-    return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+    return min(min(a, b), min(c, d));
+}
+
+float most(float a, float b, float c, float d)
+{
+    return max(max(a, b), max(c, d));
+}
+
+// A pixel and the four beside it. The result is the pixel with a share (`lobe`, never
+// positive) of each of the four, scaled back to a sum of 1. (upsharp_fsh.glsl has it too.)
+vec3 sharpened(vec3 up, vec3 left, vec3 middle, vec3 right, vec3 down, float how_strong)
+{
+    float l_up = luma(up), l_left = luma(left), l_middle = luma(middle);
+    float l_right = luma(right), l_down = luma(down);
+
+    // A pixel that stands out from all four is likely noise: down to half as much.
+    float stands_out = 0.25 * (l_up + l_left + l_right + l_down) - l_middle;
+    float span = max(most(l_up, l_left, l_middle, l_right), l_down) -
+                 min(least(l_up, l_left, l_middle, l_right), l_down);
+    float noise = clamp(abs(stands_out) / max(span, 1.0 / 1024.0), 0.0, 1.0);
+    float trust = -0.5 * noise + 1.0;
+
+    // As far as no channel can leave 0 to 1, and never beyond 3/16.
+    vec3 low = min(min(up, left), min(right, down));
+    vec3 high = max(max(up, left), max(right, down));
+    vec3 to_black = low / max(4.0 * high, vec3(1.0 / 1024.0));
+    vec3 to_white = (1.0 - high) / min(4.0 * low - 4.0, vec3(-1.0 / 1024.0));
+    vec3 room = max(-to_black, to_white);
+    float lobe = max(-0.1875, min(max(room.r, max(room.g, room.b)), 0.0)) * how_strong;
+    lobe *= trust;
+    return (lobe * (up + left + right + down) + middle) / (4.0 * lobe + 1.0);
 }
 
 void main()
 {
-    vec2 o = vec2(gl_FragCoord.x + frag.x, gl_FragCoord.y * frag.y + frag.z);
-    ivec2 p = clamp(ivec2(floor(o * map.xy + map.zw)), box.xy, box.zw);
-    // The neighbours' columns and rows, clamped once.
-    int x0 = max(p.x - 1, box.x), x2 = min(p.x + 1, box.z);
-    int y0 = max(p.y - 1, box.y), y2 = min(p.y + 1, box.w);
+    vec2 pos = vec2(gl_FragCoord.x + pixel.x, gl_FragCoord.y * pixel.y + pixel.z);
+    ivec2 here = clamp(ivec2(floor(pos * scale.xy + scale.zw)), crop.xy, crop.zw);
+    // The edge texels repeat outward.
+    int column_left = max(here.x - 1, crop.x), column_right = min(here.x + 1, crop.z);
+    int row_up = max(here.y - 1, crop.y), row_down = min(here.y + 1, crop.w);
+
+    vec4 middle = texelFetch(picture, here, 0);
+    vec3 up = texelFetch(picture, ivec2(here.x, row_up), 0).rgb;
+    vec3 left = texelFetch(picture, ivec2(column_left, here.y), 0).rgb;
+    vec3 right = texelFetch(picture, ivec2(column_right, here.y), 0).rgb;
+    vec3 down = texelFetch(picture, ivec2(here.x, row_down), 0).rgb;
+    vec3 c = sharpened(up, left, middle.rgb, right, down, extra.z);
 #ifdef O2N_TM
-    vec4 e4 = texelFetch(src, p, 0);
-    vec3 e = e4.rgb;
+    // c / (1 - its largest part), which must stay below 1.
+    c = clamp(c, vec3(0.0), vec3(1.0 - 1.0 / 4096.0));
+    result = vec4(c / (1.0 - max(max(c.r, c.g), c.b)), middle.a);
 #else
-    vec3 e = texelFetch(src, p, 0).rgb;
-#endif
-    vec3 b = texelFetch(src, ivec2(p.x, y0), 0).rgb;
-    vec3 d = texelFetch(src, ivec2(x0, p.y), 0).rgb;
-    vec3 f = texelFetch(src, ivec2(x2, p.y), 0).rgb;
-    vec3 h = texelFetch(src, ivec2(p.x, y2), 0).rgb;
-#ifdef O2N_TM
-    out_colour = vec4(untonemap(rcas(b, d, e, f, h, misc.z)), e4.a);
-#else
-    out_colour = vec4(rcas(b, d, e, f, h, misc.z), 1.0);
+    result = vec4(c, 1.0);
 #endif
 }

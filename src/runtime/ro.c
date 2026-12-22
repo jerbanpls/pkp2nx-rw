@@ -20,12 +20,12 @@
 #include "o2n/nro.h"
 #include "o2n/util.h"
 
-#define RO_TIMEOUT_MS 30000u
+#define SAVE_CHUNK    (1u << 20) /* written at once by op_save */
 #define CODE_GUARD    0x10000u
-#define SAVE_CHUNK    (1u << 20)
+#define RO_TIMEOUT_MS 30000u     /* for the service thread to answer */
 
-static O2nRo g_ro;
 static uint32_t g_plain_logged;
+static O2nRo g_ro; /* the modules and NRRs, and what each module gets */
 
 static uint32_t op_commit(void *ctx, uint64_t addr, uint64_t size) {
     (void)ctx;
@@ -55,7 +55,7 @@ static bool op_plain(void *ctx, uint64_t addr, uint64_t size) {
             }
             return false;
         }
-        at = mi.addr + mi.size;
+        at = mi.addr + mi.size; /* the next memory block */
     }
     return true;
 }
@@ -130,55 +130,75 @@ static uint32_t op_protect(void *ctx, uint64_t addr, uint64_t size, uint32_t per
     return self ? svcSetProcessMemoryPermission(self, addr, size, perm) : rc;
 }
 
+/* The parts of op_save's names; false if one does not fit. */
+static bool save_paths(const char *bid, char dir[O2N_PATH_MAX], char path[O2N_PATH_MAX],
+                       char part[O2N_PATH_MAX]) {
+    const char *game = o2n_nvn_game_dir();
+    if (game[0] == '\0')
+        return false;
+    int n = snprintf(dir, O2N_PATH_MAX, "%s/%s", game, O2N_MODULE_DIR);
+    if (n < O2N_PATH_MAX)
+        n = snprintf(path, O2N_PATH_MAX, "%s/%s.nro", dir, bid);
+    if (n < O2N_PATH_MAX)
+        n = snprintf(part, O2N_PATH_MAX, "%s.part", path);
+    return n < O2N_PATH_MAX;
+}
+
+/* Writes the module to part, then gives it its name. Returns the bytes on the
+   card, size only if all went well; *e: errno if not. */
+static uint64_t save_write(const char *part, const char *path, const uint8_t *img,
+                           uint64_t size, int *e) {
+    uint64_t done = 0;
+    FILE *fp = fopen(part, "wb");
+    *e = errno;
+    if (fp) {
+        for (size_t w = 1u; w != 0u && done < size; done += w) {
+            const uint64_t left = size - done;
+            w = fwrite(img + done, 1u, left < SAVE_CHUNK ? left : SAVE_CHUNK, fp);
+            if (w == 0u)
+                *e = errno;
+        }
+        /* What was buffered may fail only now. */
+        if (fclose(fp) != 0 && done == size) {
+            *e = errno;
+            done = 0;
+        }
+    }
+    if (done == size) {
+        remove(path); /* rename does not replace a file on the SD card */
+        if (rename(part, path) != 0) {
+            *e = errno;
+            done = 0;
+        }
+    }
+    if (done != size)
+        remove(part);
+    return done;
+}
+
 static void op_save(void *ctx, const void *img, uint64_t size,
                     const uint8_t build_id[32], const char *name) {
     (void)ctx;
-    const char *game = o2n_nvn_game_dir();
     char bid[33];
     o2n_build_id_hex(build_id, bid);
     char dir[O2N_PATH_MAX], path[O2N_PATH_MAX], part[O2N_PATH_MAX];
-    if (!game[0] ||
-        snprintf(dir, sizeof(dir), "%s/%s", game, O2N_MODULE_DIR) >= (int)sizeof(dir) ||
-        snprintf(path, sizeof(path), "%s/%s.nro", dir, bid) >= (int)sizeof(path) ||
-        snprintf(part, sizeof(part), "%s.part", path) >= (int)sizeof(part)) {
+    if (!save_paths(bid, dir, path, part)) {
         O2N_ERR("ldr:ro: %s (build %s) is not saved: no game folder, or its path is too long",
                 name, bid);
         return;
     }
     struct stat st;
-    if (stat(path, &st) == 0 && (uint64_t)st.st_size == size) return;
+    if (stat(path, &st) == 0 && (uint64_t)st.st_size == size) return; /* it was before */
 
-    uint64_t t0 = armGetSystemTick();
+    const uint64_t t0 = armGetSystemTick();
     if (mkdir(dir, 0777) != 0 && errno != EEXIST) {
         O2N_ERR("ldr:ro: %s (build %s) is not saved: making %s failed (errno %d)",
                 name, bid, dir, errno);
         return;
     }
-    FILE *fp = fopen(part, "wb");
-    uint64_t done = 0;
-    int e = errno;
-    if (fp) {
-        const uint8_t *p = (const uint8_t *)img;
-        while (done < size) {
-            size_t chunk = (size - done > SAVE_CHUNK) ? SAVE_CHUNK : (size - done);
-            size_t w = fwrite(p + done, 1u, chunk, fp);
-            if (!w) { e = errno; break; }
-            done += w;
-        }
-        if (fclose(fp) != 0 && done == size) {
-            done = 0;
-            e = errno;
-        }
-    }
-    if (done == size) {
-        remove(path);
-        if (rename(part, path) != 0) {
-            done = 0;
-            e = errno;
-        }
-    }
+    int e = 0;
+    const uint64_t done = save_write(part, path, (const uint8_t *)img, size, &e);
     if (done != size) {
-        remove(part);
         O2N_ERR("ldr:ro: %s (build %s) is not saved: writing %s stopped after %lu of %lu bytes (errno %d); the PC shader extractor reads it (sdftp.py pull-modules)",
                 name, bid, path, (unsigned long)done, (unsigned long)size, e);
         return;
@@ -225,15 +245,15 @@ static void gate_name(const char *name, uint64_t start, uint64_t end) {
         gm->end = 0u;
         __atomic_store_n(&g_o2n_gate.module_count, n + 1u, __ATOMIC_RELEASE);
     }
-    o2n_strlcpy(gm->name, name, sizeof(gm->name));
     gm->start = start;
-    __atomic_store_n(&gm->end, end, __ATOMIC_RELEASE);
+    o2n_strlcpy(gm->name, name, sizeof(gm->name));
+    __atomic_store_n(&gm->end, end, __ATOMIC_RELEASE); /* it counts from here on */
 }
 
+/* All of it that is in [start, end): the module and its patch area. */
 static void gate_unname(uint64_t start, uint64_t end) {
-    uint32_t n = __atomic_load_n(&g_o2n_gate.module_count, __ATOMIC_ACQUIRE);
-    for (uint32_t k = 0; k < n; k++) {
-        O2nGateModule *gm = &g_o2n_gate.modules[k];
+    const uint32_t n = __atomic_load_n(&g_o2n_gate.module_count, __ATOMIC_ACQUIRE);
+    for (O2nGateModule *gm = g_o2n_gate.modules; gm < g_o2n_gate.modules + n; gm++) {
         if (gm->start >= start && gm->end <= end && gm->end != 0u)
             __atomic_store_n(&gm->end, 0u, __ATOMIC_RELEASE);
     }
@@ -253,18 +273,19 @@ static uint32_t load(O2nIpcRoReq *q) {
                 (unsigned long)q->arg[3], (unsigned long)q->arg[2], ms, err, rc);
         return rc;
     }
+    /* Named in the log and in backtraces: the module, and its patch area. */
     const O2nRoModule *m = &g_ro.mod[info.slot];
-    char bid[33];
+    const uint64_t module_end = m->base + m->nro_size + m->bss_size;
+    char patch_name[12], bid[33];
+    gate_name(m->name, m->base, module_end);
+    o2n_snprintf(patch_name, sizeof(patch_name), "%s.patch", m->name);
+    gate_name(patch_name, m->start, m->base);
     o2n_build_id_hex(m->build_id, bid);
-    gate_name(m->name, m->base, m->base + m->nro_size + m->bss_size);
-    char pn[12];
-    o2n_snprintf(pn, sizeof(pn), "%s.patch", m->name);
-    gate_name(pn, m->start, m->base);
     const O2nRewriteStats *st = &info.st;
+    const unsigned long data_size = (unsigned long)(m->nro_size - m->text_size - m->ro_size);
     O2N_INFO_LONG("ldr:ro: %s build %s from 0x%lx (0x%lx bytes; text 0x%lx, ro 0x%lx, data 0x%lx; bss 0x%lx bytes from 0x%lx): its SHA-256 is in a registered NRR; ret_pac %u nop %u rcpc %u lse %u svc %u tick %u; patch area 0x%lx bytes, %lu words used; %d hook(s); %d game_log/probe(s); %d profile patch(es); %u map retr%s; %lu ms",
                   m->name, bid, (unsigned long)m->nro_src, (unsigned long)m->nro_size,
-                  (unsigned long)m->text_size, (unsigned long)m->ro_size,
-                  (unsigned long)(m->nro_size - m->text_size - m->ro_size),
+                  (unsigned long)m->text_size, (unsigned long)m->ro_size, data_size,
                   (unsigned long)m->bss_size, (unsigned long)m->bss_src,
                   st->sites[O2N_SITE_RET_PAC], st->sites[O2N_SITE_NOP],
                   st->sites[O2N_SITE_RCPC], st->sites[O2N_SITE_LSE],
@@ -277,78 +298,79 @@ static uint32_t load(O2nIpcRoReq *q) {
     return 0u;
 }
 
+static uint32_t unload(uint64_t base) {
+    /* o2n_ro_unmap forgets where it was. */
+    uint64_t start = 0, end = 0;
+    for (const O2nRoModule *m = g_ro.mod; m < g_ro.mod + O2N_RO_MAX_NRO && !end; m++) {
+        if (m->base == base) {
+            start = m->start;
+            end = m->base + m->nro_size + m->bss_size;
+        }
+    }
+    char err[160] = "";
+    int slot = 0;
+    const uint32_t rc = o2n_ro_unmap(&g_ro, &k_ops, base, &slot, err, sizeof(err));
+    if (rc) {
+        O2N_ERR("ldr:ro: unloading the module at 0x%lx: %s -> 0x%x", (unsigned long)base, err, rc);
+        return rc;
+    }
+    gate_unname(start, end);
+    O2N_INFO("ldr:ro: the module at 0x%lx is unloaded; its memory is the game's again",
+             (unsigned long)base);
+    return 0u;
+}
+
+static uint32_t register_nrr(uint64_t at, uint64_t size) {
+    char err[160] = ""; /* what it holds, if it is good */
+    const uint32_t rc = o2n_ro_register(&g_ro, &k_ops, at, size, err, sizeof(err));
+    if (rc == 0u)
+        O2N_INFO("ldr:ro: NRR at 0x%lx (0x%lx bytes) registered: %s",
+                 (unsigned long)at, (unsigned long)size, err);
+    else
+        O2N_ERR("ldr:ro: registering the NRR at 0x%lx (0x%lx bytes): %s -> 0x%x",
+                (unsigned long)at, (unsigned long)size, err, rc);
+    return rc;
+}
+
+/* The commands of the game's ldr:ro session, on the service thread: 0 loads a
+   module, 1 unloads it, 2 and 10 register an NRR, 3 takes one back. */
 static uint32_t serve(void *ctx) {
     O2nIpcRoReq *q = (O2nIpcRoReq *)ctx;
-    char err[160] = "";
-    switch (q->cmd) {
-    case 0u:
-        return load(q);
-    case 1u: {
-        uint64_t start = 0, end = 0;
-        for (uint32_t i = 0; i < O2N_RO_MAX_NRO; i++) {
-            if (g_ro.mod[i].base == q->arg[0]) {
-                start = g_ro.mod[i].start;
-                end = g_ro.mod[i].base + g_ro.mod[i].nro_size + g_ro.mod[i].bss_size;
-                break;
-            }
-        }
-        int slot = 0;
-        uint32_t rc = o2n_ro_unmap(&g_ro, &k_ops, q->arg[0], &slot, err, sizeof(err));
-        if (rc) {
-            O2N_ERR("ldr:ro: unloading the module at 0x%lx: %s -> 0x%x",
-                    (unsigned long)q->arg[0], err, rc);
-        } else {
-            gate_unname(start, end);
-            O2N_INFO("ldr:ro: the module at 0x%lx is unloaded; its memory is the game's again",
-                     (unsigned long)q->arg[0]);
-        }
-        return rc;
-    }
-    case 2u:
-    case 10u: {
-        uint32_t rc = o2n_ro_register(&g_ro, &k_ops, q->arg[0], q->arg[1], err, sizeof(err));
-        if (rc) {
-            O2N_ERR("ldr:ro: registering the NRR at 0x%lx (0x%lx bytes): %s -> 0x%x",
-                    (unsigned long)q->arg[0], (unsigned long)q->arg[1], err, rc);
-        } else {
-            O2N_INFO("ldr:ro: NRR at 0x%lx (0x%lx bytes) registered: %s",
-                     (unsigned long)q->arg[0], (unsigned long)q->arg[1], err);
-        }
-        return rc;
-    }
-    case 3u: {
-        uint32_t rc = o2n_ro_unregister(&g_ro, q->arg[0]);
+    uint32_t rc = O2N_IPC_RC_UNKNOWN_COMMAND;
+    if (q->cmd == 0u) {
+        rc = load(q);
+    } else if (q->cmd == 1u) {
+        rc = unload(q->arg[0]);
+    } else if (q->cmd == 2u || q->cmd == 10u) {
+        rc = register_nrr(q->arg[0], q->arg[1]);
+    } else if (q->cmd == 3u) {
+        rc = o2n_ro_unregister(&g_ro, q->arg[0]);
         O2N_INFO("ldr:ro: unregistering the NRR at 0x%lx -> 0x%x",
                  (unsigned long)q->arg[0], rc);
-        return rc;
     }
-    default:
-        return O2N_IPC_RC_UNKNOWN_COMMAND;
-    }
+    return rc;
 }
 
 void o2n_ro_setup(const O2nRewriteOptions *opt) {
-    memset(&g_ro, 0, sizeof(g_ro));
-    g_ro.opt = *opt;
-    g_ro.hooks = g_o2n_gfx_hooks;
-    g_ro.hook_count = g_o2n_gfx_hook_count;
+    g_ro = (O2nRo){.opt = *opt, .hooks = g_o2n_gfx_hooks, .hook_count = g_o2n_gfx_hook_count};
     o2n_ipc_set_ro(serve, o2n_gfx_run, RO_TIMEOUT_MS);
 }
 
 void o2n_ro_set_entries(const O2nPatch *game_log, uint32_t game_log_count,
                         const O2nPatch *probe, uint32_t probe_count) {
-    g_ro.game_log = game_log;
-    g_ro.game_log_count = game_log_count;
-    g_ro.game_log_target = (uint64_t)(uintptr_t)o2n_game_log_entry;
-    g_ro.probe = probe;
-    g_ro.probe_count = probe_count;
     g_ro.probe_target = (uint64_t)(uintptr_t)o2n_probe_entry;
+    g_ro.probe_count = probe_count;
+    g_ro.probe = probe;
+    g_ro.game_log_target = (uint64_t)(uintptr_t)o2n_game_log_entry;
+    g_ro.game_log_count = game_log_count;
+    g_ro.game_log = game_log;
 }
 
 void o2n_ro_set_patches(const O2nPatch *patches, uint32_t count,
                         O2nPatchTextFn text, void *ctx) {
-    g_ro.patches = patches;
-    g_ro.patch_count = count;
-    g_ro.text = text;
+    /* text finds a patch's place in the module's code. */
     g_ro.text_ctx = ctx;
+    g_ro.text = text;
+    g_ro.patch_count = count;
+    g_ro.patches = patches;
 }

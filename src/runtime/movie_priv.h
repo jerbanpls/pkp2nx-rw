@@ -10,76 +10,72 @@
 #include "o2n/movie_core.h"
 #include "o2n/spin.h"
 
-#define MV_MAX_DEC  4
-#define MV_INCAP    (4u << 20)
+#define MV_MAX_DEC  4           /* decoders at once */
+#define MV_INCAP    (4u << 20)  /* bytes of one input buffer */
 
-#define MV_TYPE_AVC 1
-#define MV_TYPE_VP8 2
+/* The game's numbers: codec, output format, output mode. */
 #define MV_TYPE_VP9 3
+#define MV_TYPE_VP8 2
+#define MV_TYPE_AVC 1
 
-#define MV_FMT_ABGR 3
 #define MV_FMT_NV12 4
+#define MV_FMT_ABGR 3
 
+#define MV_MODE_TEX 2 /* into the game's texture */
 #define MV_MODE_CPU 1
-#define MV_MODE_TEX 2
 
+/* What a game thread asks of the worker (O2nMovieDec.req). */
 enum {
     MV_REQ_NONE = 0,
-    MV_REQ_FLUSH,
-    MV_REQ_CLOSE,
-    MV_REQ_FREE
+    MV_REQ_FLUSH, /* drop what is queued */
+    MV_REQ_CLOSE, /* and libvpx's decoder with it */
+    MV_REQ_FREE   /* and all memory: the client is gone */
 };
 
+/* One decoder. lk: for c, the size and the slot itself; rq: one request at a
+   time. In use while key is not 0. */
 typedef struct {
     O2nSpin lk;
-    uint32_t key;
-    uint32_t gen;
-    void *self;
-    int32_t type;
-    int32_t fmt;
-    int32_t mode;
-    int32_t prio;
+    uint32_t key, gen; /* key: slot + 1, and gen above it */
+    void *self;        /* the client's object, whose [1] is this */
+    int32_t type, fmt, mode, prio;
+    /* the client's four events, and its list of them */
     void **evc;
     void *ev[4];
-    int32_t w;
-    int32_t h;
+    int32_t w, h;      /* 0 until known */
     bool fmt_sent;
+    /* buffers: what is where, the packets in, the pictures (NV12) out */
     O2nMvCore c;
-    uint8_t *in[O2N_MV_NIN];
-    uint8_t *frm[O2N_MV_NOUT];
+    uint8_t *in[O2N_MV_NIN], *frm[O2N_MV_NOUT];
     uint32_t frm_cap[O2N_MV_NOUT];
-    bool bt709;
-    bool full;
-    uint32_t req;
+    bool bt709, full; /* the stream's colours */
+    uint32_t req;     /* MV_REQ_*, 0 again when done */
     O2nSpin rq;
-    uint8_t *rgba;
+    uint8_t *rgba;    /* a picture on its way to a texture */
     uint32_t rgba_cap;
-    uint64_t dec_n;
-    uint64_t dec_ns;
-    uint64_t dec_max;
-    uint64_t cvt_ns;
-    uint64_t tex_n;
-    uint64_t rgb_ns;
-    uint64_t up_ns;
-    uint64_t up_max;
-    uint64_t pace_t0;
-    uint64_t pics;
+    /* for the log: packets and pictures, and the time each step took */
+    uint64_t dec_n, dec_ns, dec_max, cvt_ns;
+    uint64_t tex_n, rgb_ns, up_ns, up_max;
+    uint64_t pace_t0, pics; /* and how fast pictures are taken */
     int64_t pace_pts0;
     uint32_t pace_n;
-    uint32_t ncall[20];
+    uint32_t ncall[20]; /* by C_* */
     uint32_t once;
 } O2nMovieDec;
 
+/* The decoders, the SDK's functions, and the worker thread: work changes when
+   there is some, and is what it sleeps on. */
 typedef struct {
-    O2nMovieSdk sdk;
-    O2nMovieDec dec[MV_MAX_DEC];
-    uint32_t work;
-    bool worker_up;
+    O2nMovieSdk sdk; /* its functions */
+    O2nMovieDec dec[MV_MAX_DEC]; /* by slot */
+    uint32_t work;  /* one more for each thing to do */
+    bool worker_up; /* at boot; without it no movie plays */
 } O2nMovieState;
 
-extern O2nMovieState g_o2n_movie;
+extern O2nMovieState g_o2n_movie; /* movie.c */
 
-uint64_t o2n_movie_now(void);
-void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due);
-void o2n_movie_wake_worker(void);
 bool o2n_movie_worker_start(void);
+void o2n_movie_wake_worker(void);
+/* Event ev of d is raised at due, a time of o2n_movie_now (ns). */
+void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due);
+uint64_t o2n_movie_now(void);

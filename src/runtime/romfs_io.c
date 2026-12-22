@@ -47,12 +47,14 @@ static uint64_t g_bytes;
 static uint64_t g_read_ticks;
 static uint64_t g_read_max;
 
-static const O2nRovl *g_ovl;
+/* The overlay: ranges of files that come from a pack file instead. */
 static uint32_t g_novl;
+static const O2nRovl *g_ovl;
 static O2nRomfsHandle g_ovl_pack;
-static uint8_t g_ovl_seen[O2N_ROVL_MAX];
-static uint64_t g_ovl_bytes;
+static uint64_t g_ovl_bytes;             /* read from it */
+static uint8_t g_ovl_seen[O2N_ROVL_MAX]; /* a range's first read is logged */
 
+/* Read-ahead: one buffer, for the file that is read in order. */
 static uint32_t g_ahead_on;
 static O2nSpin g_ahead_lock = O2N_SPIN_INIT;
 static O2nRomfsAhead g_ahead;
@@ -61,13 +63,14 @@ static uint64_t g_ahead_hits;
 static uint64_t g_ahead_fills;
 static uint64_t g_ahead_hit_bytes;
 
+/* Files that are opened at a read, and closed when others need the place. */
 static O2nRomfsLazy *g_lazy;
+static const char *g_root; /* the folder they are in */
 static uint32_t g_fs_session;
 static uint32_t g_fs_object;
-static const char *g_root;
 static O2nSpin g_lazy_lock = O2N_SPIN_INIT;
+static uint32_t g_hand; /* the next place to look at */
 static int32_t g_slot[O2N_ROMFS_LAZY_OPEN];
-static uint32_t g_hand;
 static uint32_t g_lazy_opens;
 static uint32_t g_lazy_closes;
 static uint32_t g_open_failed;
@@ -304,9 +307,11 @@ static uint32_t lazy_take(uint32_t entry, O2nRomfsLazy *z, O2nRomfsHandle *h) {
         return rc;
     }
     __atomic_store_n(&z->used, 1u, __ATOMIC_RELAXED);
-    o2n_memset(h, 0, sizeof(*h));
-    h->session = g_fs_session;
-    h->object = obj;
+    O2nRomfsHandle open;
+    o2n_memset(&open, 0, sizeof(open));
+    open.object = obj;
+    open.session = g_fs_session;
+    *h = open;
     return 0;
 }
 
@@ -316,10 +321,10 @@ static void lazy_give(O2nRomfsLazy *z) {
 
 static uint32_t read_with(const O2nRomfsHandle *h, uint32_t entry,
                           uint64_t off, uint64_t addr, uint64_t size) {
-    uint64_t done = 0;
-    while (done < size) {
-        uint64_t got = 0;
-        uint32_t rc = ahead_read(h, entry, off + done, addr + done, size - done, &got);
+    for (uint64_t done = 0, got; done < size; done += got) {
+        got = 0;
+        const uint32_t rc =
+            ahead_read(h, entry, off + done, addr + done, size - done, &got);
         if (rc != 0u) {
             O2N_ERR("romfs: IFile Read of file %u at 0x%lx (0x%lx bytes): 0x%x",
                     entry, (unsigned long)(off + done), (unsigned long)(size - done), rc);
@@ -332,41 +337,41 @@ static uint32_t read_with(const O2nRomfsHandle *h, uint32_t entry,
             }
             return O2N_FS_RC_OUT_OF_RANGE;
         }
-        done += got;
     }
     return 0;
 }
 
+/* From the file itself, whether it is open all the time or at reads. */
 static uint32_t own_read(uint32_t entry, uint64_t off, uint64_t addr, uint64_t size) {
-    O2nRomfsLazy *z = (g_lazy && g_lazy[entry].lazy) ? &g_lazy[entry] : NULL;
-    if (!z)
+    O2nRomfsLazy *z = g_lazy ? &g_lazy[entry] : NULL;
+    if (!z || !z->lazy)
         return read_with(&g_handles[entry], entry, off, addr, size);
-    O2nRomfsHandle h;
-    uint32_t rc = lazy_take(entry, z, &h);
-    if (rc != 0u)
-        return rc;
-    rc = read_with(&h, entry, off, addr, size);
+    O2nRomfsHandle taken;
+    const uint32_t no = lazy_take(entry, z, &taken);
+    if (no != 0u)
+        return no;
+    const uint32_t rc = read_with(&taken, entry, off, addr, size);
     lazy_give(z);
     return rc;
 }
 
+/* From the overlay's pack file, at `pack`; k: the range, for the log. */
 static uint32_t pack_read(uint32_t entry, uint32_t k, uint64_t off,
                           uint64_t pack, uint64_t addr, uint64_t size) {
     if (k < O2N_ROVL_MAX && __atomic_exchange_n(&g_ovl_seen[k], 1u, __ATOMIC_RELAXED) == 0u) {
-        O2N_INFO("romfs: %s: first read of overlay range %u (at +0x%lx), served from %s",
-                 name_of(entry), k, (unsigned long)off, O2N_ROVL_NAME);
+        O2N_INFO("romfs: overlay range %u is in use: %s is read from %s at +0x%lx",
+                 k, name_of(entry), O2N_ROVL_NAME, (unsigned long)off);
     }
-    uint64_t done = 0;
-    while (done < size) {
-        uint64_t got = 0;
-        uint32_t rc = o2n_romfs_file_read(&g_ovl_pack, pack + done, addr + done, size - done, &got);
-        if (rc != 0u || got == 0u) {
-            O2N_ERR("romfs: %s read at 0x%lx (0x%lx bytes, for %s): 0x%x, %lu bytes",
-                    O2N_ROVL_NAME, (unsigned long)(pack + done), (unsigned long)(size - done),
-                    name_of(entry), rc, (unsigned long)got);
-            return rc ? rc : O2N_FS_RC_OUT_OF_RANGE;
-        }
-        done += got;
+    for (uint64_t done = 0, got; done < size; done += got) {
+        got = 0;
+        const uint32_t rc =
+            o2n_romfs_file_read(&g_ovl_pack, pack + done, addr + done, size - done, &got);
+        if (rc == 0u && got != 0u)
+            continue;
+        O2N_ERR("romfs: %s: reading 0x%lx bytes at 0x%lx for %s: 0x%x, and %lu bytes came",
+                O2N_ROVL_NAME, (unsigned long)(size - done), (unsigned long)(pack + done),
+                name_of(entry), rc, (unsigned long)got);
+        return rc ? rc : O2N_FS_RC_OUT_OF_RANGE;
     }
     __atomic_fetch_add(&g_ovl_bytes, size, __ATOMIC_RELAXED);
     return 0;
@@ -394,17 +399,18 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
         O2nRomfsSpan s;
         if (!o2n_romfs_span(img, off, size, &s)) {
             if (primary && __atomic_fetch_add(&g_end_logged, 1u, __ATOMIC_RELAXED) < ODD_LOGS) {
-                O2N_ERR("romfs: a read of [0x%lx, +0x%lx) runs past the image end (0x%lx)",
-                        (unsigned long)start, (unsigned long)asked, (unsigned long)img->size);
+                O2N_ERR("romfs: the image is 0x%lx bytes long; a read of [0x%lx, +0x%lx) wants more",
+                        (unsigned long)img->size, (unsigned long)start, (unsigned long)asked);
             }
             return O2N_FS_RC_OUT_OF_RANGE;
         }
+        void *const to = (void *)(uintptr_t)addr;
         if (s.kind == O2N_ROMFS_SPAN_MEM) {
             if (!have)
-                o2n_memcpy((void *)(uintptr_t)addr, s.mem, s.len);
+                o2n_memcpy(to, s.mem, s.len);
         } else if (s.kind == O2N_ROMFS_SPAN_ZERO) {
             if (!have)
-                o2n_memset((void *)(uintptr_t)addr, 0, s.len);
+                o2n_memset(to, 0, s.len);
             if (primary && off >= O2N_ROMFS_PARTITION &&
                 __atomic_fetch_add(&g_pad_logged, 1u, __ATOMIC_RELAXED) < ODD_LOGS) {
                 int64_t e = file_before(img, off);
@@ -430,17 +436,17 @@ static uint32_t span_read(const O2nRomfsImage *img, const O2nRomfsHandle *handle
                 uint32_t k = UINT32_MAX;
                 if (ov)
                     n = o2n_rovl_piece(ov, g_novl, e, s.file_off + done, n, &pack, &k);
-                uint32_t rc = (pack == UINT64_MAX)
-                                  ? own_read(e, s.file_off + done, addr + done, n)
-                                  : pack_read(e, k, s.file_off + done, pack, addr + done, n);
+                const uint64_t at = s.file_off + done, dst = addr + done;
+                const uint32_t rc = pack != UINT64_MAX ? pack_read(e, k, at, pack, dst, n)
+                                                       : own_read(e, at, dst, n);
                 if (rc != 0u)
                     return rc;
                 done += n;
             }
         }
-        off += s.len;
-        addr += s.len;
         size -= s.len;
+        addr += s.len;
+        off += s.len;
     }
 
     if (primary) {

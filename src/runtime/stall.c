@@ -187,6 +187,22 @@ static void snap_gate(Snap *s)
     peek_thread(s);
 }
 
+/* What the paused thread's registers say. In an svc the kernel gives the svc's
+   own address, and zeros for x0..x18. */
+static void snap_registers(Snap *s, const ThreadContext *ctx)
+{
+    const CpuRegister *const x = ctx->cpu_gprs;
+    s->x19 = x[19].x;
+    for (int i = 0; i < 4; i++) {
+        s->x[i] = x[i].x;
+    }
+    s->lr = ctx->lr;
+    s->pc = ctx->pc.x;
+    s->word = instruction_at(s->pc);
+    snap_gate(s);
+    s->nret = stall_frames(ctx->fp, s->ret, FRAMES);
+}
+
 static void snap_thread(Snap *s)
 {
     s->tid = 0;
@@ -198,25 +214,14 @@ static void snap_thread(Snap *s)
     svcGetThreadCoreMask(&s->ideal, &s->cores, s->handle);
     s->cpu = thread_cpu(s->handle, UINT64_MAX);
     s->rc = svcSetThreadActivity(s->handle, ThreadActivity_Paused);
-    if (R_FAILED(s->rc)) {
-        return;
-    }
-    ThreadContext ctx;
-    s->rc = svcGetThreadContext3(&ctx, s->handle);
-    if (R_SUCCEEDED(s->rc)) {
-        /* In an svc the kernel gives the svc's own address and zeros for
-           x0..x18. */
-        s->pc = ctx.pc.x;
-        s->lr = ctx.lr;
-        for (int i = 0; i < 4; i++) {
-            s->x[i] = ctx.cpu_gprs[i].x;
+    if (R_SUCCEEDED(s->rc)) { /* else it is gone, or not to be paused */
+        ThreadContext ctx;
+        s->rc = svcGetThreadContext3(&ctx, s->handle);
+        if (R_SUCCEEDED(s->rc)) {
+            snap_registers(s, &ctx);
         }
-        s->x19 = ctx.cpu_gprs[19].x;
-        s->word = instruction_at(s->pc);
-        snap_gate(s);
-        s->nret = stall_frames(ctx.fp, s->ret, FRAMES);
+        svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
     }
-    svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
 }
 
 /* Every game thread; the graphics service first if it runs. Returns the place

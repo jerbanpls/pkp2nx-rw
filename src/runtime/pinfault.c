@@ -20,20 +20,22 @@ extern uint64_t g_o2n_zstack_top;
 
 O2nPinStat g_o2n_pin_stat;
 
+/* The one fault at a time that is asked about: the kernel lets in no second one.
+   The faulting thread writes it and then a new seq; a helper that gets `taken` up
+   to seq has the job, and writes rc and then done = seq. */
 static struct {
     uint64_t far;
     uint64_t pc;
     uint64_t lr;
     uint32_t esr;
-    uint32_t report;
-    uint32_t seq;
-    uint32_t taken;
-    uint32_t done;
+    uint32_t report; /* 0: handle it; 1, 2: log why the game stops (give_up) */
+    uint32_t seq, taken, done;
     uint32_t rc;
 } g_req;
 
-static bool g_on;
 static Thread g_helpers[O2N_PIN_HELPERS];
+static bool g_on; /* they run */
+/* The last address handled and how often in a row it came back (o2n_pinned_fault). */
 static uint64_t g_rep_far;
 static uint32_t g_rep_run;
 
@@ -83,40 +85,48 @@ static uint32_t handle(uint64_t far, uint32_t esr) {
     return rc;
 }
 
+/* What a helper does for a request it has taken. */
+static uint32_t serve(void) {
+    if (!g_req.report) return handle(g_req.far, g_req.esr);
+    O2N_ERR("lazy memory: a fault at 0x%lx (esr 0x%x, pc 0x%lx, lr 0x%lx) inside an SDK critical section was not handled (%s); the game stops",
+            (unsigned long)g_req.far, g_req.esr,
+            (unsigned long)g_req.pc, (unsigned long)g_req.lr,
+            g_req.report == 1u ? "outside the lazy heap" : "the map failed");
+    o2n_logfile_pump();
+    return 0u;
+}
+
 static void helper_main(void *arg) {
     (void)arg;
-    for (;;) {
-        uint32_t s = __atomic_load_n(&g_req.seq, __ATOMIC_ACQUIRE);
+    while (true) {
+        const uint32_t s = __atomic_load_n(&g_req.seq, __ATOMIC_ACQUIRE);
         uint32_t t = __atomic_load_n(&g_req.taken, __ATOMIC_ACQUIRE);
-        if (s != t && __atomic_compare_exchange_n(&g_req.taken, &t, s, false,
-                                                  __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-            uint32_t rc = 0u;
-            if (g_req.report != 0u) {
-                O2N_ERR("lazy memory: a fault at 0x%lx (esr 0x%x, pc 0x%lx, lr 0x%lx) inside an SDK critical section was not handled (%s); the game stops",
-                        (unsigned long)g_req.far, g_req.esr,
-                        (unsigned long)g_req.pc, (unsigned long)g_req.lr,
-                        g_req.report == 1u ? "outside the lazy heap" : "the map failed");
-                o2n_logfile_pump();
-            } else {
-                rc = handle(g_req.far, g_req.esr);
-            }
-            __atomic_store_n(&g_req.rc, rc, __ATOMIC_RELAXED);
+        const bool mine = s != t &&
+                          __atomic_compare_exchange_n(&g_req.taken, &t, s, false,
+                                                      __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        if (!mine) {
+            svcSleepThread((s64)O2N_PIN_POLL_NS);
+        } else {
+            const uint32_t answer = serve();
+            __atomic_store_n(&g_req.rc, answer, __ATOMIC_RELAXED);
             __atomic_store_n(&g_req.done, s, __ATOMIC_RELEASE);
-            continue;
         }
-        svcSleepThread((s64)O2N_PIN_POLL_NS);
     }
 }
 
+/* On the faulting thread, which may be pinned to its core and so may not sleep.
+   False: no helper answered in wait_ns. */
 static bool ask(uint32_t report, uint64_t wait_ns, uint32_t *rc) {
-    uint64_t t0 = armGetSystemTick();
-    uint32_t seq = g_req.seq + 1u;
+    const uint64_t t0 = armGetSystemTick();
+    const uint32_t last = g_req.seq, seq = last + 1u;
     g_req.report = report;
     __atomic_store_n(&g_req.seq, seq, __ATOMIC_RELEASE);
     while (__atomic_load_n(&g_req.done, __ATOMIC_ACQUIRE) != seq) {
-        if (armTicksToNs(armGetSystemTick() - t0) > wait_ns) {
-            uint32_t exp = seq - 1u;
-            __atomic_compare_exchange_n(&g_req.taken, &exp, seq, false,
+        const uint64_t waited = armTicksToNs(armGetSystemTick() - t0);
+        if (waited > wait_ns) {
+            /* So that none takes it later, when it means nothing any more. */
+            uint32_t untaken = last;
+            __atomic_compare_exchange_n(&g_req.taken, &untaken, seq, false,
                                         __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
             return false;
         }

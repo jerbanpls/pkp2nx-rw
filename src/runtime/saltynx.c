@@ -31,13 +31,13 @@ void o2n_saltynx_find(void)
             ++shared;
             O2N_INFO("SaltyNX: shared memory 0x%lx+0x%lx, permission %u", (unsigned long)mi.addr,
                      (unsigned long)mi.size, (unsigned)mi.perm);
-            if (!g_fps_block && (mi.perm & Perm_Rw) == Perm_Rw) {
-                int64_t off = o2n_fps_find((const void *)(uintptr_t)mi.addr, mi.size);
-                if (off >= 0) {
-                    g_fps_block = (void *)(uintptr_t)(mi.addr + (uint64_t)off);
-                    O2N_INFO("SaltyNX: NX-FPS block at +0x%lx of it: overlays get the frame rate",
-                             (unsigned long)off);
-                }
+            const bool wanted = !g_fps_block && (mi.perm & Perm_Rw) == Perm_Rw;
+            const int64_t off =
+                wanted ? o2n_fps_find((const void *)(uintptr_t)mi.addr, mi.size) : -1;
+            if (off >= 0) {
+                O2N_INFO("SaltyNX: NX-FPS block at +0x%lx of it: overlays get the frame rate",
+                         (unsigned long)off);
+                g_fps_block = (void *)(uintptr_t)((uint64_t)off + mi.addr);
             }
         }
 

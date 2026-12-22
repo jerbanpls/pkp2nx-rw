@@ -14,10 +14,11 @@
 #include "o2n/s2only.h"
 #include "o2n/util.h"
 
-#define RC_BAD_INPUT MAKERESULT(Module_Libnx, LibnxError_BadInput)
-#define RC_NOT_INITIALIZED MAKERESULT(Module_Libnx, LibnxError_NotInitialized)
-#define RC_ONE_LAYER MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)
+/* Results the game gets from the calls below. */
 #define RC_TIMED_OUT MAKERESULT(Module_Kernel, KernelError_TimedOut)
+#define RC_ONE_LAYER MAKERESULT(Module_Libnx, LibnxError_AlreadyInitialized)
+#define RC_NOT_INITIALIZED MAKERESULT(Module_Libnx, LibnxError_NotInitialized)
+#define RC_BAD_INPUT MAKERESULT(Module_Libnx, LibnxError_BadInput)
 
 #define CALL_SPIN_NS 20000ull
 #define SLOW_CALL_MS 100u
@@ -33,13 +34,13 @@ enum {
     MB_DONE = 2
 };
 
+/* One request at a time from a game thread to the service thread. lock: held
+   by the caller for the whole call; state: MB_*, and what both sleep on. */
 typedef struct {
-    uint32_t lock;
-    uint32_t state;
-    uint32_t op;
-    uint32_t result;
+    uint32_t lock, state;
+    uint32_t op, result;
     uint64_t arg[2];
-    uint32_t seq;
+    uint32_t seq; /* counts the requests */
 } Mailbox;
 
 enum {
@@ -268,62 +269,69 @@ static void note_slow_call(uint32_t op, u64 t0, u64 t_locked, u64 t_done, int32_
              boosted >= 0 ? ", raised one step while waiting" : "");
 }
 
+/* The deadline passed: the service thread hangs. Nobody waits for it again,
+   and those asleep on the mailbox are let go. */
+static uint32_t call_gave_up(uint32_t op, uint32_t timeout_ms, int32_t boosted) {
+    unboost_caller(boosted);
+    __atomic_store_n(&g_stuck, true, __ATOMIC_RELEASE);
+    wake(&g_mb.lock, -1);
+    const uint32_t shown = __atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED);
+    O2N_ERR("gfx: operation %u did not finish in %u ms (%u frames presented so far); "
+            "presenting is stuck, later graphics service calls fail",
+            op, timeout_ms, shown);
+    return RC_TIMED_OUT;
+}
+
 uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeout_ms) {
     if (!__atomic_load_n(&g_o2n_gfx.ready, __ATOMIC_ACQUIRE))
         return RC_NOT_INITIALIZED;
-    u64 t0 = armGetSystemTick();
+    const u64 t0 = armGetSystemTick();
     int32_t boosted = boost_low();
-    if (!lock_mailbox(&g_mb.lock, &boosted)) {
+    const bool mine = lock_mailbox(&g_mb.lock, &boosted);
+    if (!mine) {
         unboost_caller(boosted);
         return RC_TIMED_OUT;
     }
-    g_mb.op = op;
-    g_mb.arg[0] = arg0;
-    g_mb.arg[1] = arg1;
+
     g_mb.seq++;
+    g_mb.arg[1] = arg1;
+    g_mb.arg[0] = arg0;
+    g_mb.op = op;
     __atomic_store_n(&g_mb.state, MB_REQUEST, __ATOMIC_RELEASE);
     ring_bell();
 
-    u64 start = armGetSystemTick();
-    u64 deadline = start + armNsToTicks((u64)timeout_ms * 1000000ull);
-    u64 spin_end = start + armNsToTicks(CALL_SPIN_NS);
-    bool blocked = (boosted >= 0);
-
-    for (;;) {
-        uint32_t s = __atomic_load_n(&g_mb.state, __ATOMIC_ACQUIRE);
-        if (s == MB_DONE)
-            break;
-        u64 now = armGetSystemTick();
-        if (now >= deadline) {
-            unboost_caller(boosted);
-            __atomic_store_n(&g_stuck, true, __ATOMIC_RELEASE);
-            wake(&g_mb.lock, -1);
-            O2N_ERR("gfx: operation %u did not finish in %u ms (%u frames presented so far); "
-                    "presenting is stuck, later graphics service calls fail",
-                    op, timeout_ms, __atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED));
-            return RC_TIMED_OUT;
-        }
-        if (now < spin_end) {
+    /* Most answers come within the first microseconds; after those, sleep. */
+    const u64 posted = armGetSystemTick();
+    const u64 deadline = posted + armNsToTicks((u64)timeout_ms * 1000000ull);
+    const u64 spin_end = posted + armNsToTicks(CALL_SPIN_NS);
+    bool may_sleep = boosted >= 0;
+    uint32_t s;
+    while ((s = __atomic_load_n(&g_mb.state, __ATOMIC_ACQUIRE)) != MB_DONE) {
+        const u64 t = armGetSystemTick();
+        if (t >= deadline)
+            return call_gave_up(op, timeout_ms, boosted);
+        if (t < spin_end) {
             __asm__ volatile("yield");
-            continue;
+        } else {
+            if (!may_sleep)
+                boosted = boost_caller();
+            may_sleep = true;
+            (void)svcWaitForAddress(&g_mb.state, ArbitrationType_WaitIfEqual, (s32)s,
+                                    (s64)armTicksToNs(deadline - t));
         }
-        if (!blocked) {
-            blocked = true;
-            boosted = boost_caller();
-        }
-        (void)svcWaitForAddress(&g_mb.state, ArbitrationType_WaitIfEqual, (s32)s,
-                                (s64)armTicksToNs(deadline - now));
     }
 
-    if (!g_own_prio)
+    /* A priority of our own goes back only once the mailbox is free. */
+    const bool own = g_own_prio;
+    if (!own)
         unboost_caller(boosted);
-    uint32_t rc = g_mb.result;
+    const uint32_t answer = g_mb.result;
     __atomic_store_n(&g_mb.state, MB_IDLE, __ATOMIC_RELAXED);
     unlock(&g_mb.lock);
-    if (g_own_prio)
+    if (own)
         unboost_caller(boosted);
-    note_slow_call(op, t0, start, armGetSystemTick(), boosted);
-    return rc;
+    note_slow_call(op, t0, posted, armGetSystemTick(), boosted);
+    return answer;
 }
 
 bool o2n_gfx_stuck(void) {
@@ -342,18 +350,20 @@ uint32_t o2n_gfx_run(O2nGfxFn fn, void *ctx, uint32_t timeout_ms) {
 }
 
 uint32_t o2n_gfx_peek(uint64_t arg[2], uint32_t *seq) {
-    if (__atomic_load_n(&g_mb.state, __ATOMIC_ACQUIRE) != MB_REQUEST)
-        return O2N_GFX_OP_NONE;
-    arg[0] = g_mb.arg[0];
-    arg[1] = g_mb.arg[1];
-    *seq = g_mb.seq;
-    return g_mb.op;
+    const uint32_t state = __atomic_load_n(&g_mb.state, __ATOMIC_ACQUIRE);
+    if (state == MB_REQUEST) {
+        *seq = g_mb.seq;
+        o2n_memcpy(arg, g_mb.arg, sizeof(g_mb.arg));
+        return g_mb.op;
+    }
+    return O2N_GFX_OP_NONE;
 }
 
 void o2n_gfx_serve_done(uint32_t result) {
-    g_mb.result = result;
-    __atomic_store_n(&g_mb.state, MB_DONE, __ATOMIC_RELEASE);
-    wake(&g_mb.state, -1);
+    Mailbox *mb = &g_mb;
+    mb->result = result;
+    __atomic_store_n(&mb->state, MB_DONE, __ATOMIC_RELEASE);
+    wake(&mb->state, -1);
 }
 
 static bool first_call(uint32_t idx) {
@@ -362,7 +372,8 @@ static bool first_call(uint32_t idx) {
 }
 
 static void note_first(uint32_t idx, uint64_t fp) {
-    O2N_INFO("gfx: first call of %s; backtrace:", g_o2n_gfx_hooks[idx].name);
+    const O2nHookDef *hook = &g_o2n_gfx_hooks[idx];
+    O2N_INFO("gfx: first call of %s; backtrace:", hook->name);
     o2n_gate_log_backtrace(O2N_LOG_INFO, fp);
 }
 
@@ -398,33 +409,34 @@ static void hk_initialize_graphics(void *mem, size_t size) {
                  : "graphics did NOT start at boot (see above); calls will fail");
 }
 
+/* The SDK ends the game when its graphics are not set up; so does this. */
 static void hk_nv_init_check(void) {
     FIRST_CALL(H_NV_INIT_CHECK);
-    bool init = __atomic_load_n(&g_nv_initialized, __ATOMIC_ACQUIRE);
+    const bool init = __atomic_load_n(&g_nv_initialized, __ATOMIC_ACQUIRE);
     if (init && g_o2n_gfx.ready)
         return;
-    uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
-    uint64_t fp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
-    char where[48];
-    o2n_gate_describe(lr, where, sizeof(where));
+    const uint64_t fp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
+    const uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
+    const char *why = init ? "the runtime's graphics did not start at boot (see above)"
+                           : "the game has not called nv::InitializeGraphics";
+    char caller[48];
+    o2n_gate_describe(lr, caller, sizeof(caller));
     O2N_ERR("nv::InitCheck from %s: %s; the SDK stops the game here, and so does the runtime",
-            where,
-            init ? "the runtime's graphics did not start at boot (see above)"
-                 : "the game has not called nv::InitializeGraphics");
+            caller, why);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
     o2n_gate_stop_what(O2N_STOP_BREAK, 0u, H_NV_INIT_CHECK, lr, "nv::InitCheck");
     o2n_gate_park();
 }
 
-static void hk_set_graphics_allocator(void *(*a)(size_t, size_t, void *),
-                                      void (*f)(void *, void *),
-                                      void *(*r)(void *, size_t, void *),
+static void hk_set_graphics_allocator(void *(*alloc)(size_t, size_t, void *),
+                                      void (*release)(void *, void *),
+                                      void *(*resize)(void *, size_t, void *),
                                       void *user) {
     FIRST_CALL(H_SET_ALLOCATOR);
-    g_allocator.alloc = a;
-    g_allocator.free = f;
-    g_allocator.realloc = r;
     g_allocator.user = user;
+    g_allocator.realloc = resize;
+    g_allocator.free = release;
+    g_allocator.alloc = alloc;
     O2N_INFO("nv::SetGraphicsAllocator: recorded (not used yet)");
 }
 
@@ -435,6 +447,28 @@ static void *hk_nvn_get_proc_address(const void *device, const char *name) {
     return name ? nvn_proc(name) : NULL;
 }
 
+/* The number of the stub for a function the runtime lacks: the one the name
+   had before, or a new one. O2N_NVN_STUBS: there is none left. */
+static uint32_t stub_for(const char *name) {
+    uint32_t i = 0;
+    bool tell = false;
+    lock(&g_nvn_lock);
+    while (i < g_nvn_count && o2n_strcmp(g_nvn_names[i], name) != 0)
+        i++;
+    if (i == O2N_NVN_STUBS) {
+        tell = !g_nvn_full_logged;
+        g_nvn_full_logged = true;
+    } else if (i == g_nvn_count) {
+        o2n_strlcpy(g_nvn_names[i], name, NVN_NAME_MAX);
+        g_nvn_count = i + 1u;
+        O2N_DEBUG("NVN: %s -> stub %u", name, i);
+    }
+    unlock(&g_nvn_lock);
+    if (tell)
+        O2N_ERR("NVN: more than %u function names; %s gets NULL", O2N_NVN_STUBS, name);
+    return i;
+}
+
 static void *nvn_proc(const char *name) {
     void *fn = o2n_nvn_lookup(name);
     if (fn) {
@@ -443,44 +477,28 @@ static void *nvn_proc(const char *name) {
     }
     if (o2n_strcmp(name, "nvnDeviceGetProcAddress") == 0)
         return (void *)(uintptr_t)&hk_nvn_get_proc_address;
-    size_t len = o2n_strlen(name);
-    if (len == 0u || len >= NVN_NAME_MAX) {
+    const size_t len = o2n_strlen(name);
+    if (len - 1u >= NVN_NAME_MAX - 1u) { /* empty, or too long to keep */
         O2N_ERR("NVN: refusing a function name of %u bytes", (unsigned)len);
         return NULL;
     }
-    lock(&g_nvn_lock);
-    uint32_t i;
-    for (i = 0; i < g_nvn_count; i++) {
-        if (o2n_strcmp(g_nvn_names[i], name) == 0)
-            break;
-    }
-    if (i == g_nvn_count) {
-        if (g_nvn_count == O2N_NVN_STUBS) {
-            bool tell = !g_nvn_full_logged;
-            g_nvn_full_logged = true;
-            unlock(&g_nvn_lock);
-            if (tell)
-                O2N_ERR("NVN: more than %u function names; %s gets NULL", O2N_NVN_STUBS, name);
-            return NULL;
-        }
-        o2n_strlcpy(g_nvn_names[i], name, NVN_NAME_MAX);
-        g_nvn_count++;
-        O2N_DEBUG("NVN: %s -> stub %u", name, i);
-    }
-    unlock(&g_nvn_lock);
-    return (void *)(uintptr_t)((uint64_t)(uintptr_t)o2n_nvn_missing_stubs +
-                               (uint64_t)i * O2N_NVN_STUB_BYTES);
+    const uint64_t stub = stub_for(name);
+    if (stub == O2N_NVN_STUBS)
+        return NULL;
+    return (void *)((uintptr_t)o2n_nvn_missing_stubs + stub * O2N_NVN_STUB_BYTES);
 }
 
 static void *hk_nvn_bootstrap_loader(const char *name) {
     FIRST_CALL(H_NVN_BOOTSTRAP);
-    O2N_INFO("nvnBootstrapLoader(\"%.63s\")", name ? name : "(null)");
+    const char *shown = name ? name : "(null)";
+    O2N_INFO("nvnBootstrapLoader(\"%.63s\")", shown);
     show_hook_colour("nvnBootstrapLoader");
-    if (!name)
-        return NULL;
-    if (o2n_strcmp(name, "nvnDeviceGetProcAddress") == 0)
-        return (void *)(uintptr_t)&hk_nvn_get_proc_address;
-    return o2n_strncmp(name, "nvn", 3) == 0 ? nvn_proc(name) : NULL;
+    void *fn = NULL;
+    if (name && o2n_strcmp(name, "nvnDeviceGetProcAddress") == 0)
+        fn = (void *)(uintptr_t)&hk_nvn_get_proc_address;
+    else if (name && o2n_strncmp(name, "nvn", 3) == 0)
+        fn = nvn_proc(name);
+    return fn;
 }
 
 _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
@@ -530,16 +548,15 @@ static void hk_vi_finalize(void) {
 
 static uint32_t hk_vi_open_default_display(void **out) {
     FIRST_CALL(H_VI_OPEN_DEFAULT_DISPLAY);
-    if (!out)
-        return RC_BAD_INPUT;
-    if (!g_o2n_gfx.ready) {
-        O2N_ERR("nn::vi::OpenDefaultDisplay: graphics did not start at boot");
-        return RC_NOT_INITIALIZED;
+    if (out && g_o2n_gfx.ready) {
+        __atomic_fetch_add(&g_display_opens, 1u, __ATOMIC_RELAXED);
+        *out = &g_display;
+        O2N_INFO("nn::vi::OpenDefaultDisplay: the application's Switch 1 display");
+        return 0u;
     }
-    __atomic_fetch_add(&g_display_opens, 1u, __ATOMIC_RELAXED);
-    *out = &g_display;
-    O2N_INFO("nn::vi::OpenDefaultDisplay: the application's Switch 1 display");
-    return 0u;
+    if (out)
+        O2N_ERR("nn::vi::OpenDefaultDisplay: graphics did not start at boot");
+    return out ? RC_NOT_INITIALIZED : RC_BAD_INPUT;
 }
 
 static uint32_t hk_vi_buffer_max(uint32_t *out, const void *display) {
@@ -567,20 +584,23 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     FIRST_CALL(H_VI_VSYNC_EVENT);
     if (display != &g_display)
         return 0xc72u;
-    if (!ev || !g_attach_event) {
-        O2N_ERR("nn::vi::GetDisplayVsyncEvent: %s",
-                ev ? "the game has no nn::os::AttachReadableHandleToSystemEvent" : "no event");
+    const AttachEventFn attach = (AttachEventFn)(uintptr_t)g_attach_event;
+    if (!ev || !attach) {
+        const char *lacks = "no event";
+        if (ev)
+            lacks = "the game has no nn::os::AttachReadableHandleToSystemEvent";
+        O2N_ERR("nn::vi::GetDisplayVsyncEvent: %s", lacks);
         return RC_BAD_INPUT;
     }
     uint32_t handle = 0u;
-    uint32_t rc = o2n_gfx_run(o2n_gfx_vsync_handle, &handle, O2N_GFX_OPEN_TIMEOUT_MS);
-    if (rc != 0u) {
+    const uint32_t rc = o2n_gfx_run(o2n_gfx_vsync_handle, &handle, O2N_GFX_OPEN_TIMEOUT_MS);
+    if (rc == 0u) {
+        attach(ev, handle, false, 1); /* the game waits on it; vi clears it */
+        O2N_INFO("nn::vi::GetDisplayVsyncEvent: the display's vsync event");
+    } else {
         O2N_ERR("nn::vi::GetDisplayVsyncEvent: no vsync event from vi (0x%x)", rc);
-        return rc;
     }
-    ((AttachEventFn)(uintptr_t)g_attach_event)(ev, handle, false, 1);
-    O2N_INFO("nn::vi::GetDisplayVsyncEvent: the display's vsync event");
-    return 0u;
+    return rc;
 }
 
 static void hk_vi_close_display(void *display) {
@@ -600,21 +620,20 @@ static uint32_t hk_vi_create_layer(void **out, void *display) {
         return RC_BAD_INPUT;
     if (!g_o2n_gfx.ready)
         return RC_NOT_INITIALIZED;
-    bool exp = false;
-    if (!__atomic_compare_exchange_n(&g_layer_taken, &exp, true, false,
-                                     __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (__atomic_exchange_n(&g_layer_taken, true, __ATOMIC_ACQ_REL)) {
         O2N_ERR("nn::vi::CreateLayer: a second layer; the runtime has one (the application's)");
         return RC_ONE_LAYER;
     }
-    uint32_t rc = open_layer("nn::vi::CreateLayer");
-    if (rc != 0u) {
-        __atomic_store_n(&g_layer_taken, false, __ATOMIC_RELEASE);
-        return rc;
+    static const char me[] = "nn::vi::CreateLayer";
+    const uint32_t rc = open_layer(me);
+    if (rc == 0u) {
+        O2N_INFO("nn::vi::CreateLayer: the application's Switch 1 layer");
+        show_hook_colour(me);
+        *out = &g_layer;
+    } else {
+        __atomic_store_n(&g_layer_taken, false, __ATOMIC_RELEASE); /* it may try again */
     }
-    O2N_INFO("nn::vi::CreateLayer: the application's Switch 1 layer");
-    show_hook_colour("nn::vi::CreateLayer");
-    *out = &g_layer;
-    return 0u;
+    return rc;
 }
 
 static void hk_vi_destroy_layer(void *layer) {
@@ -664,14 +683,12 @@ static void hk_vi_swap_ext_clear(void *layer) {
 }
 
 static uint32_t hk_vi_hdr_status(bool *on, void *format, uint16_t *value, const void *display) {
-    (void)format;
-    (void)value;
-    (void)display;
+    (void)display, (void)value, (void)format; /* read by nobody while HDR is off */
     if (!on)
         return RC_BAD_INPUT;
-    *on = false;
     if (first_call(H_VI_HDR_STATUS))
         O2N_INFO("nn::vi::QueryDisplayHdrStatus: no HDR output on the Switch 1");
+    *on = false;
     return 0u;
 }
 
@@ -734,22 +751,31 @@ static void hk_vi_hdr_tone_clear(void *layer) {
 }
 
 _Noreturn void o2n_hook_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
-    const char *name = idx < g_o2n_gfx_hook_count ? g_o2n_gfx_hooks[idx].name : "?";
-    char where[48];
-    o2n_gate_describe(lr, where, sizeof(where));
+    char caller[48];
+    o2n_gate_describe(lr, caller, sizeof(caller));
+    const char *what = "?";
+    if (idx < g_o2n_gfx_hook_count)
+        what = g_o2n_gfx_hooks[idx].name;
     O2N_ERR("%s is not implemented (the SDK's version needs the Switch 2 graphics supervisor); called from %s",
-            name, where);
+            what, caller);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
-    o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 1u, idx, lr, name);
+    o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 1u, idx, lr, what);
     o2n_gate_park();
 }
+
+/* Rows of the table by namespace: the rest of the mangled name, our function. */
+#define VI(n, f) {"_ZN2nn2vi" n, FN(hk_vi_##f)}
+#define STPL(n, f) {"_ZN2nn10streamplay" n, FN(o2n_s2_stpl_##f)}
+#define HID(n, f) {"_ZN2nn3hid" n, FN(o2n_s2_##f)}
+/* One the game never calls as far as is known: it stops with its name. */
+#define NONE(n) {n, MISSING}
 
 const O2nHookDef g_o2n_gfx_hooks[] = {
     [H_INIT_GRAPHICS] = {"_ZN2nv18InitializeGraphicsEPvm", FN(hk_initialize_graphics)},
     [H_SET_ALLOCATOR] = {"_ZN2nv20SetGraphicsAllocatorEPFPvmmS0_EPFvS0_S0_EPFS0_S0_mS0_ES0_", FN(hk_set_graphics_allocator)},
     [H_NVN_BOOTSTRAP] = {"nvnBootstrapLoader", FN(hk_nvn_bootstrap_loader)},
-    [H_VI_INITIALIZE] = {"_ZN2nn2vi10InitializeEv", FN(hk_vi_initialize)},
-    [H_VI_FINALIZE] = {"_ZN2nn2vi8FinalizeEv", FN(hk_vi_finalize)},
+    [H_VI_INITIALIZE] = VI("10InitializeEv", initialize),
+    [H_VI_FINALIZE] = VI("8FinalizeEv", finalize),
     [H_VI_OPEN_DEFAULT_DISPLAY] = {"_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE", FN(hk_vi_open_default_display)},
     [H_VI_CLOSE_DISPLAY] = {"_ZN2nn2vi12CloseDisplayEPNS0_7DisplayE", FN(hk_vi_close_display)},
     [H_VI_CREATE_LAYER] = {"_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE", FN(hk_vi_create_layer)},
@@ -772,9 +798,9 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
 
     {"_ZN2nn10streamplay21GetRequiredMemorySizeENS0_14StreamPlayTypeENS0_13StreamingModeEi", FN(o2n_s2_stpl_memory_size)},
     {"_ZN2nn10streamplay10InitializeENS0_14StreamPlayTypeENS0_13StreamingModeEPvm", FN(o2n_s2_stpl_initialize)},
-    {"_ZN2nn10streamplay8FinalizeEv", FN(o2n_s2_stpl_finalize)},
-    {"_ZN2nn10streamplay24CreateIndividualDisplaysEi", FN(o2n_s2_stpl_create_displays)},
-    {"_ZN2nn10streamplay21GetNativeWindowHandleENS0_7GuestIdE", FN(o2n_s2_stpl_native_window)},
+    STPL("8FinalizeEv", finalize),
+    STPL("24CreateIndividualDisplaysEi", create_displays),
+    STPL("21GetNativeWindowHandleENS0_7GuestIdE", native_window),
     {"_ZN2nn10streamplay18GetConnectionStateEPNS0_15ConnectionStateE", FN(o2n_s2_stpl_connection_state)},
     {"_ZN2nn10streamplay29SetSupportedGuestNpadStyleSetENS_4util10BitFlagSetILi32ENS_3hid12NpadStyleTagEEE", FN(o2n_s2_stpl_set_styles)},
     {"_ZN2nn10streamplay23SetGuestNpadJoyHoldTypeENS_3hid15NpadJoyHoldTypeE", FN(o2n_s2_stpl_set_hold)},
@@ -783,23 +809,23 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn10streamplay17GetGuestPadStatesEPNS0_13GuestPadStateINS_3hid16NpadFullKeyStateEEEiRKNS0_10GuestPadIdE", FN(o2n_s2_stpl_pad_states)},
     {"_ZN2nn10streamplay17GetGuestPadStatesEPNS0_13GuestPadStateINS_3hid17NpadHandheldStateEEEiRKNS0_10GuestPadIdE", FN(o2n_s2_stpl_pad_states)},
     {"_ZN2nn10streamplay31OpenSessionWithMatchmakeSupportEPNS0_11SessionInfoERKNS0_15MatchmakeConfigE", FN(o2n_s2_stpl_open_matchmake)},
-    {"_ZN2nn10streamplay12CloseSessionEv", FN(o2n_s2_stpl_close_session)},
-    {"_ZN2nn10streamplay23GetGuestNpadJoyHoldTypeEv", FN(o2n_s2_stpl_guest_hold)},
-    {"_ZN2nn10streamplay14StartStreamingEv", MISSING},
-    {"_ZN2nn10streamplay13GetGuestNsaIdEPNS_7account23NetworkServiceAccountIdENS0_7GuestIdE", MISSING},
-    {"_ZN2nn10streamplay16GetGuestNicknameEPNS_7account8NicknameENS0_7GuestIdE", MISSING},
-    {"_ZN2nn10streamplay21WriteGuestAudioStreamENS0_7GuestIdEPKvi", MISSING},
-    {"_ZN2nn10streamplay30GetConnectionStateChangedEventEv", MISSING},
+    STPL("12CloseSessionEv", close_session),
+    STPL("23GetGuestNpadJoyHoldTypeEv", guest_hold),
+    NONE("_ZN2nn10streamplay14StartStreamingEv"),
+    NONE("_ZN2nn10streamplay13GetGuestNsaIdEPNS_7account23NetworkServiceAccountIdENS0_7GuestIdE"),
+    NONE("_ZN2nn10streamplay16GetGuestNicknameEPNS_7account8NicknameENS0_7GuestIdE"),
+    NONE("_ZN2nn10streamplay21WriteGuestAudioStreamENS0_7GuestIdEPKvi"),
+    NONE("_ZN2nn10streamplay30GetConnectionStateChangedEventEv"),
 
-    {"_ZN2nn3hid14InitializeJcmsEPvm", FN(o2n_s2_jcms_initialize)},
-    {"_ZN2nn3hid12FinalizeJcmsEv", FN(o2n_s2_jcms_finalize)},
-    {"_ZN2nn3hid13GetJcmsHandleERKjRKNS0_8JcmsTypeE", FN(o2n_s2_jcms_handle)},
-    {"_ZN2nn3hid9StartJcmsERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_start)},
-    {"_ZN2nn3hid12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_state)},
-    {"_ZN2nn3hid13GetJcmsStatesEPNS0_9JcmsStateEiRKNS0_10JcmsHandleE", FN(o2n_s2_jcms_states)},
-    {"_ZN2nn3hid8StopJcmsERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_stop)},
-    {"_ZN2nn3hid16InitializeNmouseEPvmii", FN(o2n_s2_nmouse_initialize)},
-    {"_ZN2nn3hid14FinalizeNmouseEv", FN(o2n_s2_nmouse_finalize)},
+    HID("14InitializeJcmsEPvm", jcms_initialize),
+    HID("12FinalizeJcmsEv", jcms_finalize),
+    HID("13GetJcmsHandleERKjRKNS0_8JcmsTypeE", jcms_handle),
+    HID("9StartJcmsERKNS0_10JcmsHandleE", jcms_start),
+    HID("12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE", jcms_state),
+    HID("13GetJcmsStatesEPNS0_9JcmsStateEiRKNS0_10JcmsHandleE", jcms_states),
+    HID("8StopJcmsERKNS0_10JcmsHandleE", jcms_stop),
+    HID("16InitializeNmouseEPvmii", nmouse_initialize),
+    HID("14FinalizeNmouseEv", nmouse_finalize),
     {"_ZN2nn3hid26SetMergedNmouseSourceTypesENS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEE", FN(o2n_s2_nmouse_sources)},
     {"_ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE", FN(o2n_s2_nmouse_merged)},
     {"_ZN2nn3hid16GetNmouseHandlesEPNS0_12NmouseHandleEij", FN(o2n_s2_nmouse_handles)},
@@ -842,9 +868,9 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEjttttPvmmS4_mm", MISSING},
     {"_ZN2nn5codec26ReadDecoderOutputImageRgbaEPKNS0_25VideoDecoderImagePoolTypeEjttttPvmm", MISSING},
     {"_ZN2nn5codec26WriteEncoderInputImageNv12EPKNS0_25VideoEncoderImagePoolTypeEjPKvmmS5_mmtttt", MISSING},
-    {"_Z24nvnNativeImageInitializeP14NVNnativeImagePK21NVNnativeImageBuilder", MISSING},
-    {"_Z22nvnNativeImageFinalizeP14NVNnativeImage", MISSING},
-    {"_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage", MISSING},
+    NONE("_Z24nvnNativeImageInitializeP14NVNnativeImagePK21NVNnativeImageBuilder"),
+    NONE("_Z22nvnNativeImageFinalizeP14NVNnativeImage"),
+    NONE("_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage"),
 };
 
 const uint32_t g_o2n_gfx_hook_count = O2N_ARRAY_SIZE(g_o2n_gfx_hooks);

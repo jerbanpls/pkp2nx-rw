@@ -71,10 +71,12 @@ void vd_leave(void)
 bool vd_apply(VdDec *d, const O2nVdFilled *f, const O2nVdDropped *drop, int ev, bool sdk)
 {
     bool left = false;
-    for (uint32_t k = 0; drop && k < drop->n; k++) {
+    const uint32_t gone = drop ? drop->n : 0;
+    for (uint32_t k = 0; k < gone; k++) {
         const uint32_t p = drop->pic[k];
-        if (p < VD_MAX_FRAMES && g_vd.frm[p].refs) {
-            g_vd.frm[p].refs--;
+        uint32_t *const refs = p < VD_MAX_FRAMES ? &g_vd.frm[p].refs : NULL;
+        if (refs && *refs) {
+            --*refs;
         }
     }
     for (uint32_t k = 0; f && k < f->n; k++) {
@@ -95,10 +97,10 @@ void vd_wake_worker(void)
 static bool ask_worker(VdDec *d, uint32_t what, uint32_t slot, uint64_t size)
 {
     uint32_t still, seconds = 0;
-    o2n_spin_lock(&d->rq);
-    d->req_slot = slot;
-    d->req_size = size;
+    o2n_spin_lock(&d->rq); /* one request at a time */
     d->req_ok = 0;
+    d->req_size = size;
+    d->req_slot = slot;
     __atomic_store_n(&d->req, what, __ATOMIC_RELEASE);
     vd_wake_worker();
     while ((still = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE))) {
@@ -180,20 +182,20 @@ static uint32_t make(void *t, int codec, uint16_t w, uint16_t h, uint32_t in, ui
     memset(t, 0, VD_EVENT_OFF + 0x30);
     const bool made = vd_event_make(d->event, "a decoder's submission-ready event");
     o2n_spin_lock(&g_vd.lk);
-    if (made) {
+    if (!made) {
+        d->key = 0; /* the place is free again */
+    } else {
         *(VdTypeHead *)t = (VdTypeHead){.magic = VD_MAGIC, .key = key};
         /* Set from the start, as the SDK's; a game may clear it before Start. */
         vd_event_set(d->event, O2N_VD_EV_SIGNAL);
-    } else {
-        d->key = 0;
     }
     o2n_spin_unlock(&g_vd.lk);
     if (!made) {
         return O2N_VD_RC_BAD_ARG;
     }
-    O2N_INFO("vdec: %s decoder %u: %ux%u, input format %u, output format %u (libvpx on the "
-             "runtime's worker)",
-             g_vd_codec[codec], shown(key), w, h, in, out);
+    O2N_INFO("vdec: decoder %u is for %s, %ux%u, input format %u, output format %u (decoded with "
+             "libvpx, by the runtime's worker)",
+             shown(key), g_vd_codec[codec], w, h, in, out);
     return 0;
 }
 
@@ -216,8 +218,8 @@ INITIALIZE(vd_init_vp9, VD_VP9)
 static uint32_t vd_init_unsupported(void)
 {
     if (vd_once(VD_ONCE_UNSUPPORTED)) {
-        O2N_ERR("vdec: an H.264 or AV1 decoder: not served (the runtime decodes VP8 and VP9 "
-                "only); its movie cannot play");
+        O2N_ERR("vdec: the game wants to play an H.264 or AV1 movie; it cannot, as the runtime "
+                "decodes only VP8 and VP9");
     }
     return O2N_VD_RC_BAD_ARG;
 }

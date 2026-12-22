@@ -13,17 +13,19 @@
 
 /* --- the game's memory ----------------------------------------------------- */
 
-static bool (*g_readable)(uint64_t addr, uint64_t size);
-static bool (*g_writable)(uint64_t addr, uint64_t size);
+/* Whether the game's memory at an address may be read, and written: the gate's
+   answers (boot.c sets them). Without them none may. */
+typedef bool (*RangeTest)(uint64_t addr, uint64_t size);
+static RangeTest g_readable, g_writable;
 
-void o2n_ipc_set_readable(bool (*fn)(uint64_t addr, uint64_t size))
+void o2n_ipc_set_readable(RangeTest test)
 {
-    g_readable = fn;
+    g_readable = test;
 }
 
-void o2n_ipc_set_writable(bool (*fn)(uint64_t addr, uint64_t size))
+void o2n_ipc_set_writable(RangeTest test)
 {
-    g_writable = fn;
+    g_writable = test;
 }
 
 bool ipc_can_read(uint64_t addr, uint64_t size)

@@ -686,16 +686,19 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     if (!make_thread(&thread)) {
         return finish_failed();
     }
-    o2n_summary_write("Game entered but the runtime did not write a final report "
-                      "(hang, or the app was closed). See last.log.");
+    /* What the user reads if the game never comes back here; the app knows the text. */
+    static const char k_unfinished[] = "Game entered but the runtime did not write a final report "
+                                       "(hang, or the app was closed). See last.log.";
+    o2n_summary_write(k_unfinished);
     o2n_logfile_pump();
     start_graphics(hooks);
     hand_over();
     run_game(thread);
 }
 
+/* From libnx's exception handler, on the launcher's side. */
 void o2n_on_launcher_crash(void)
 {
-    o2n_summary_write("The Ounce2NX runtime itself crashed; see last.log.");
+    o2n_summary_write("The runtime itself crashed, not the game; see last.log.");
     o2n_logfile_close();
 }

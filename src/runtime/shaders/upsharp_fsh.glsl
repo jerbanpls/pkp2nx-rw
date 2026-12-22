@@ -1,98 +1,86 @@
 #version 460
-// "Bilinear + sharpening" (o2n/upscale.h): five bilinear taps of the
-// source at this output pixel and its four neighbours, then RCAS, the
-// sharpening of AMD FidelityFX FSR 1 (MIT, notice in
-// LICENSE-FSR1.txt), on them. One pass. Its tone-mapped variant carries
-// the source's alpha.
+// The "bilinear + sharpening" upscaler (o2n/upscale.h), in one pass: the bilinear
+// upscale at an output pixel and the four beside it, and RCAS, from AMD FidelityFX
+// FSR 1 (MIT, notice in LICENSE-FSR1.txt), on those five. With O2N_TM (from
+// app/Makefile) the source is linear light, the sharpening works on tone-mapped
+// light, and the source's alpha goes through.
 
-layout (location = 0) out vec4 out_colour;
-layout (binding = 0) uniform sampler2D src;
-layout (std140, binding = 0) uniform Up {
-    vec4 frag; // output position: x = fc.x + frag.x, y = fc.y * frag.y + frag.z
-    vec4 map;  // source texel coordinate = output position * map.xy + map.zw
-    vec4 lim;  // texel centres of the crop's edges
-    vec4 misc; // xy: 1 / texture size, z: RCAS strength
-    ivec4 box; // first and last texel of the crop
+layout (location = 0) out vec4 result;
+layout (binding = 0) uniform sampler2D picture;
+
+// O2nUpUniforms (o2n/upscale.h), the same for every pass.
+layout (std140, binding = 0) uniform Block {
+    vec4 pixel;   // gl_FragCoord to output position: x + pixel.x, y * pixel.y + pixel.z
+    vec4 scale;   // output position to source texel: * scale.xy + scale.zw
+    vec4 centres; // of the crop's first texel and its last
+    vec4 extra;   // xy: 1 / the picture's size; z: how strong
+    ivec4 crop;   // not used here
 };
 
+// The upscaled picture at an output position, nothing from outside the crop in it.
+vec4 upscaled(vec2 pos)
+{
+    vec2 at = clamp(pos * scale.xy + scale.zw, centres.xy, centres.zw);
+    vec4 c = textureLod(picture, at * extra.xy, 0.0);
 #ifdef O2N_TM
-// The tone-mapped variant (o2n/upscale.h; app/Makefile defines O2N_TM):
-// the source is linear light, read through c / (1 + max(r, g, b)), and
-// the result goes back through c / (1 - max(r, g, b)).
-vec3 tonemap(vec3 c)
-{
-    c = max(c, vec3(0.0));
-    return c / (1.0 + max(max(c.r, c.g), c.b));
-}
-
-vec3 untonemap(vec3 c)
-{
-    c = clamp(c, vec3(0.0), vec3(1.0 - 1.0 / 4096.0));
-    return c / (1.0 - max(max(c.r, c.g), c.b));
-}
+    vec3 light = max(c.rgb, vec3(0.0));
+    c.rgb = light / (1.0 + max(max(light.r, light.g), light.b));
 #endif
-
-#ifdef O2N_TM
-vec4 tap4(vec2 o)
-{
-    vec2 s = clamp(o * map.xy + map.zw, lim.xy, lim.zw);
-    vec4 c = textureLod(src, s * misc.xy, 0.0);
-    return vec4(tonemap(c.rgb), c.a);
+    return c;
 }
 
-vec3 tap(vec2 o)
-{
-    return tap4(o).rgb;
-}
-#else
-vec3 tap(vec2 o)
-{
-    vec2 s = clamp(o * map.xy + map.zw, lim.xy, lim.zw);
-    return textureLod(src, s * misc.xy, 0.0).rgb;
-}
-#endif
-
-float luma2(vec3 c)
+// By FSR 1's cheap weights, on twice the usual scale.
+float luma(vec3 c)
 {
     return c.b * 0.5 + (c.r * 0.5 + c.g);
 }
 
-// RCAS on the cross b (above), d (left), e (centre), f (right), h (below).
-vec3 rcas(vec3 b, vec3 d, vec3 e, vec3 f, vec3 h, float strength)
+float least(float a, float b, float c, float d)
 {
-    float bL = luma2(b), dL = luma2(d), eL = luma2(e), fL = luma2(f), hL = luma2(h);
-    // Noise: the centre against its ring, relative to the range.
-    float nz = 0.25 * (bL + dL + fL + hL) - eL;
-    float range = max(max(max(bL, dL), max(eL, fL)), hL) - min(min(min(bL, dL), min(eL, fL)), hL);
-    nz = clamp(abs(nz) / max(range, 1.0 / 1024.0), 0.0, 1.0);
-    nz = -0.5 * nz + 1.0;
-    // The largest negative lobe that neither clips below 0 nor above 1.
-    vec3 mn4 = min(min(b, d), min(f, h));
-    vec3 mx4 = max(max(b, d), max(f, h));
-    vec3 hit_min = mn4 / max(4.0 * mx4, vec3(1.0 / 1024.0));
-    vec3 hit_max = (1.0 - mx4) / min(4.0 * mn4 - 4.0, vec3(-1.0 / 1024.0));
-    vec3 lobe3 = max(-hit_min, hit_max);
-    float lobe = max(-0.1875, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * strength;
-    lobe *= nz;
-    return (lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0);
+    return min(min(a, b), min(c, d));
+}
+
+float most(float a, float b, float c, float d)
+{
+    return max(max(a, b), max(c, d));
+}
+
+// uprcas_fsh.glsl explains it.
+vec3 sharpened(vec3 up, vec3 left, vec3 middle, vec3 right, vec3 down, float how_strong)
+{
+    float l_up = luma(up), l_left = luma(left), l_middle = luma(middle);
+    float l_right = luma(right), l_down = luma(down);
+
+    float stands_out = 0.25 * (l_up + l_left + l_right + l_down) - l_middle;
+    float span = max(most(l_up, l_left, l_middle, l_right), l_down) -
+                 min(least(l_up, l_left, l_middle, l_right), l_down);
+    float noise = clamp(abs(stands_out) / max(span, 1.0 / 1024.0), 0.0, 1.0);
+    float trust = -0.5 * noise + 1.0;
+
+    vec3 low = min(min(up, left), min(right, down));
+    vec3 high = max(max(up, left), max(right, down));
+    vec3 to_black = low / max(4.0 * high, vec3(1.0 / 1024.0));
+    vec3 to_white = (1.0 - high) / min(4.0 * low - 4.0, vec3(-1.0 / 1024.0));
+    vec3 room = max(-to_black, to_white);
+    float lobe = max(-0.1875, min(max(room.r, max(room.g, room.b)), 0.0)) * how_strong;
+    lobe *= trust;
+    return (lobe * (up + left + right + down) + middle) / (4.0 * lobe + 1.0);
 }
 
 void main()
 {
-    vec2 o = vec2(gl_FragCoord.x + frag.x, gl_FragCoord.y * frag.y + frag.z);
+    vec2 pos = vec2(gl_FragCoord.x + pixel.x, gl_FragCoord.y * pixel.y + pixel.z);
+    vec4 middle = upscaled(pos);
+    vec3 up = upscaled(pos + vec2(0.0, -1.0)).rgb;
+    vec3 left = upscaled(pos + vec2(-1.0, 0.0)).rgb;
+    vec3 right = upscaled(pos + vec2(1.0, 0.0)).rgb;
+    vec3 down = upscaled(pos + vec2(0.0, 1.0)).rgb;
+    vec3 c = sharpened(up, left, middle.rgb, right, down, extra.z);
 #ifdef O2N_TM
-    vec4 e4 = tap4(o);
-    vec3 e = e4.rgb;
+    // Back to linear light: c / (1 - its largest part), which must stay below 1.
+    c = clamp(c, vec3(0.0), vec3(1.0 - 1.0 / 4096.0));
+    result = vec4(c / (1.0 - max(max(c.r, c.g), c.b)), middle.a);
 #else
-    vec3 e = tap(o);
-#endif
-    vec3 b = tap(o + vec2(0.0, -1.0));
-    vec3 d = tap(o + vec2(-1.0, 0.0));
-    vec3 f = tap(o + vec2(1.0, 0.0));
-    vec3 h = tap(o + vec2(0.0, 1.0));
-#ifdef O2N_TM
-    out_colour = vec4(untonemap(rcas(b, d, e, f, h, misc.z)), e4.a);
-#else
-    out_colour = vec4(rcas(b, d, e, f, h, misc.z), 1.0);
+    result = vec4(c, 1.0);
 #endif
 }

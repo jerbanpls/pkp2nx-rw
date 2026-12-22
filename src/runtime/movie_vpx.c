@@ -17,8 +17,8 @@
 #include "vpx_glue.h"
 #include "vpx_util/vpx_thread.h"
 
+#define VPX_STACK      (512u << 10) /* of each of libvpx's threads */
 #define WORKER_STACK   (1u << 20)
-#define VPX_STACK      (512u << 10)
 #define WORKER_PRIO    0x2C
 #define WORKER_CORES   0x7
 #define BIG_VPX_ALLOC  (256u << 10)
@@ -30,9 +30,10 @@ struct VPxWorkerImpl {
     CondVar c;
 };
 
+/* The worker thread, and for each decoder slot libvpx's decoder if _on. */
 static Thread g_worker;
-static vpx_codec_ctx_t g_vpx[MV_MAX_DEC];
 static bool g_vpx_on[MV_MAX_DEC];
+static vpx_codec_ctx_t g_vpx[MV_MAX_DEC];
 static O2nVpxFbSet g_fb[MV_MAX_DEC];
 static O2nSpin g_fb_lk = O2N_SPIN_INIT;
 static uint32_t g_vt_next;
@@ -95,15 +96,16 @@ int o2n_vpx_get_fb(void *priv, size_t min, vpx_codec_frame_buffer_t *fb) {
         }
     }
     size_t total = set->bytes;
-    if (e && e->p) {
-        e->used = true;
-        fb->data = e->p;
+    const bool ok = e && e->p;
+    if (ok) {
+        fb->priv = e; /* o2n_vpx_release_fb gets it back */
         fb->size = e->size;
-        fb->priv = e;
-        o2n_spin_unlock(&g_fb_lk);
-        return 0;
+        fb->data = e->p;
+        e->used = true;
     }
     o2n_spin_unlock(&g_fb_lk);
+    if (ok)
+        return 0;
     O2N_ERR("%s: decoder %u: no frame buffer of %lu bytes (%lu MiB in frame buffers)",
             set->who ? set->who : "vpx", set->k,
             (unsigned long)min, (unsigned long)(total >> 20));
@@ -159,25 +161,24 @@ static void vt_loop(void *arg) {
             condvarWait(&im->c, &im->m);
         if (w->status_ != VPX_WORKER_STATUS_WORKING) break;
         mutexUnlock(&im->m);
-        vt_execute(w);
+        vt_execute(w); /* the job itself runs without the lock */
         mutexLock(&im->m);
         w->status_ = VPX_WORKER_STATUS_OK;
-        condvarWakeAll(&im->c);
+        condvarWakeAll(&im->c); /* whoever syncs with it */
     }
-    mutexUnlock(&im->m);
+    mutexUnlock(&im->m); /* told to end */
 }
 
 static void vt_change(VPxWorker *w, VPxWorkerStatus st) {
     VPxWorkerImpl *im = w->impl_;
     if (!im) return;
     mutexLock(&im->m);
-    if (w->status_ >= VPX_WORKER_STATUS_OK) {
-        while (w->status_ != VPX_WORKER_STATUS_OK)
-            condvarWait(&im->c, &im->m);
-        if (st != VPX_WORKER_STATUS_OK) {
-            w->status_ = st;
-            condvarWakeAll(&im->c);
-        }
+    const bool alive = w->status_ >= VPX_WORKER_STATUS_OK;
+    while (alive && w->status_ != VPX_WORKER_STATUS_OK)
+        condvarWait(&im->c, &im->m); /* its last job is not done */
+    if (alive && st != VPX_WORKER_STATUS_OK) {
+        w->status_ = st; /* a job for its loop, or the end of it */
+        condvarWakeAll(&im->c);
     }
     mutexUnlock(&im->m);
 }
@@ -209,14 +210,13 @@ static int vt_reset(VPxWorker *w) {
         rc = threadStart(&im->t);
         if (R_FAILED(rc)) threadClose(&im->t);
     }
-    if (R_FAILED(rc)) {
-        O2N_ERR("movie: libvpx thread: 0x%x", rc);
-        w->status_ = VPX_WORKER_STATUS_NOT_OK;
-        w->impl_ = NULL;
-        free(im);
-        return 0;
-    }
-    return 1;
+    if (R_SUCCEEDED(rc))
+        return 1;
+    w->impl_ = NULL;
+    w->status_ = VPX_WORKER_STATUS_NOT_OK;
+    free(im);
+    O2N_ERR("movie: libvpx thread: 0x%x", rc);
+    return 0;
 }
 
 static void vt_launch(VPxWorker *w) {
@@ -226,13 +226,14 @@ static void vt_launch(VPxWorker *w) {
 static void vt_end(VPxWorker *w) {
     VPxWorkerImpl *im = w->impl_;
     if (im) {
-        vt_change(w, VPX_WORKER_STATUS_NOT_OK);
-        threadWaitForExit(&im->t);
-        threadClose(&im->t);
-        free(im);
+        Thread *t = &im->t;
+        vt_change(w, VPX_WORKER_STATUS_NOT_OK); /* its loop ends */
+        threadWaitForExit(t);
+        threadClose(t);
         w->impl_ = NULL;
+        free(im);
     }
-    w->status_ = VPX_WORKER_STATUS_NOT_OK;
+    w->status_ = VPX_WORKER_STATUS_NOT_OK; /* also of one that had no thread */
 }
 
 static VPxWorkerInterface g_wi = {
@@ -256,11 +257,11 @@ static uint64_t now_ns(void) {
 }
 
 static void codec_close(uint32_t k) {
-    if (g_vpx_on[k]) {
+    const bool open = g_vpx_on[k];
+    g_vpx_on[k] = false;
+    if (open)
         vpx_codec_destroy(&g_vpx[k]);
-        g_vpx_on[k] = false;
-    }
-    o2n_vpx_fb_unuse(&g_fb[k]);
+    o2n_vpx_fb_unuse(&g_fb[k]); /* kept for the next stream */
 }
 
 static bool codec_open(O2nMovieDec *d, uint32_t k, int w, int h) {
@@ -282,11 +283,12 @@ static bool codec_open(O2nMovieDec *d, uint32_t k, int w, int h) {
         if (er != VPX_CODEC_OK)
             O2N_ERR("movie: decoder %u: libvpx frame buffer callbacks: %s; its own allocation is used",
                     k, vpx_codec_err_to_string(er));
+        /* Rows and the loop filter on several threads. */
         vpx_codec_control(&g_vpx[k], VP9D_SET_ROW_MT, 1);
         vpx_codec_control(&g_vpx[k], VP9D_SET_LOOP_FILTER_OPT, 1);
     }
+    const struct mallinfo m1 = mallinfo();
     g_vpx_on[k] = true;
-    struct mallinfo m1 = mallinfo();
     O2N_INFO("movie: decoder %u: libvpx %s, %s decoder, %d threads; newlib heap in use %lu -> %lu KiB",
              k, vpx_codec_version_str(), cname, O2N_VPX_THREADS,
              (unsigned long)(m0.uordblks >> 10), (unsigned long)(m1.uordblks >> 10));
@@ -377,67 +379,77 @@ static bool pump_one(O2nMovieDec *d, uint32_t k) {
 
     bool got = (pk.size > 0) && decode(d, k, d->in[pk.in] + pk.off, pk.size, s, w, h);
     o2n_spin_lock(&d->lk);
-    uint32_t ev = o2n_mv_done(&d->c, &pk, s, got);
+    const uint32_t ev = o2n_mv_done(&d->c, &pk, s, got); /* a bit per event to raise */
     o2n_spin_unlock(&d->lk);
-    uint64_t now = o2n_movie_now();
+    const uint64_t now = o2n_movie_now();
     if (ev & (1u << O2N_MV_EV_INPUT)) o2n_movie_post(d, O2N_MV_EV_INPUT, now);
     if (ev & (1u << O2N_MV_EV_OUTPUT)) o2n_movie_post(d, O2N_MV_EV_OUTPUT, now);
     return true;
 }
 
-static void do_request(O2nMovieDec *d, uint32_t k, uint32_t req) {
-    if (req == MV_REQ_FLUSH || req == MV_REQ_CLOSE) {
-        o2n_spin_lock(&d->lk);
-        o2n_mv_reset(&d->c, o2n_movie_now(), req == MV_REQ_CLOSE);
-        o2n_spin_unlock(&d->lk);
-        if (req == MV_REQ_CLOSE) codec_close(k);
-    } else if (req == MV_REQ_FREE) {
-        codec_close(k);
-        uint32_t nfb = o2n_vpx_fb_count(&g_fb[k]);
-        size_t fbb = g_fb[k].bytes;
-        o2n_vpx_fb_free_all(&g_fb[k]);
-        size_t slots = 0;
-        for (uint32_t i = 0; i < O2N_MV_NOUT; i++) {
-            if (d->frm[i]) {
-                slots += d->frm_cap[i];
-                o2n_gpu_arena_free(d->frm[i]);
-                d->frm[i] = NULL;
-                d->frm_cap[i] = 0;
-            }
-        }
-        for (uint32_t i = 0; i < O2N_MV_NIN; i++) {
-            if (d->in[i]) o2n_gpu_arena_free(d->in[i]);
-        }
-        if (d->rgba) {
-            o2n_gpu_arena_free(d->rgba);
-            d->rgba = NULL;
-            d->rgba_cap = 0;
-        }
-        O2N_INFO("movie: decoder %u: freed %u frame buffers (%lu MiB), %lu MiB of output slots",
-                 k, nfb, (unsigned long)(fbb >> 20), (unsigned long)(slots >> 20));
-        o2n_gpu_arena_trim();
+/* The client is gone: all of its slot's memory goes back. */
+static void free_slot(O2nMovieDec *d, uint32_t k) {
+    O2nVpxFbSet *set = &g_fb[k];
+    codec_close(k);
+    const uint32_t frames = o2n_vpx_fb_count(set);
+    const size_t frame_bytes = set->bytes;
+    o2n_vpx_fb_free_all(set);
+
+    size_t out_bytes = 0;
+    for (uint32_t i = 0; i < O2N_MV_NOUT; i++) {
+        if (!d->frm[i])
+            continue;
+        o2n_gpu_arena_free(d->frm[i]);
+        out_bytes += d->frm_cap[i];
+        d->frm_cap[i] = 0;
+        d->frm[i] = NULL;
     }
+    for (uint32_t i = 0; i < O2N_MV_NIN; i++) {
+        if (d->in[i]) o2n_gpu_arena_free(d->in[i]); /* hk_dtor forgets them */
+    }
+    if (d->rgba) {
+        o2n_gpu_arena_free(d->rgba);
+        d->rgba_cap = 0;
+        d->rgba = NULL;
+    }
+    O2N_INFO("movie: decoder %u: freed %lu MiB of output slots and %lu MiB in %u frame buffers",
+             k, (unsigned long)(out_bytes >> 20), (unsigned long)(frame_bytes >> 20), frames);
+    o2n_gpu_arena_trim();
+}
+
+static void do_request(O2nMovieDec *d, uint32_t k, uint32_t req) {
+    const bool closes = req == MV_REQ_CLOSE;
+    if (closes || req == MV_REQ_FLUSH) {
+        o2n_spin_lock(&d->lk);
+        o2n_mv_reset(&d->c, o2n_movie_now(), closes);
+        o2n_spin_unlock(&d->lk);
+    }
+    if (closes)
+        codec_close(k);
+    if (req == MV_REQ_FREE)
+        free_slot(d, k);
 }
 
 static void worker_main(void *arg) {
     (void)arg;
     for (;;) {
-        uint32_t seq = __atomic_load_n(&g_o2n_movie.work, __ATOMIC_ACQUIRE);
+        /* Before the look around: work added during it ends the wait at once. */
+        const uint32_t seen = __atomic_load_n(&g_o2n_movie.work, __ATOMIC_ACQUIRE);
         bool did = false;
         for (uint32_t k = 0; k < MV_MAX_DEC; k++) {
-            O2nMovieDec *d = &g_o2n_movie.dec[k];
-            uint32_t req = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE);
-            if (req) {
-                do_request(d, k, req);
-                __atomic_store_n(&d->req, 0u, __ATOMIC_RELEASE);
-                svcSignalToAddress(&d->req, SignalType_Signal, 0, -1);
-                did = true;
+            O2nMovieDec *const d = g_o2n_movie.dec + k;
+            const uint32_t asked = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE);
+            if (asked == MV_REQ_NONE) {
+                did |= pump_one(d, k);
                 continue;
             }
-            if (pump_one(d, k)) did = true;
+            do_request(d, k, asked);
+            __atomic_store_n(&d->req, 0u, __ATOMIC_RELEASE);
+            svcSignalToAddress(&d->req, SignalType_Signal, 0, -1);
+            did = true;
         }
         if (!did)
-            svcWaitForAddress(&g_o2n_movie.work, ArbitrationType_WaitIfEqual, (s32)seq, -1);
+            svcWaitForAddress(&g_o2n_movie.work, ArbitrationType_WaitIfEqual, (s32)seen, -1);
     }
 }
 
@@ -453,16 +465,18 @@ bool o2n_movie_worker_start(void) {
                 (unsigned long)(bad - 1u));
 
     Result rc = threadCreate(&g_worker, worker_main, NULL, NULL, WORKER_STACK, WORKER_PRIO, -2);
-    if (R_SUCCEEDED(rc)) {
+    const bool made = R_SUCCEEDED(rc);
+    if (made) {
         svcSetThreadCoreMask(g_worker.handle, -3, WORKER_CORES);
         rc = threadStart(&g_worker);
-        if (R_FAILED(rc)) threadClose(&g_worker);
     }
-    if (R_FAILED(rc)) {
+    const bool running = R_SUCCEEDED(rc);
+    if (!running) {
+        if (made) threadClose(&g_worker);
         O2N_ERR("movie: decoder worker thread: 0x%x; movies cannot play", rc);
         return false;
     }
-    __atomic_store_n(&g_o2n_movie.worker_up, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_o2n_movie.worker_up, true, __ATOMIC_RELEASE); /* hk_ctor looks */
     O2N_INFO("movie: decoder worker up (priority 0x%x, cores 0x%x, %d libvpx threads); picture conversion self-test %s",
              WORKER_PRIO, WORKER_CORES, O2N_VPX_THREADS, bad ? "FAILED" : "ok");
     return true;
