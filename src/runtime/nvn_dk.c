@@ -12210,6 +12210,22 @@ static void hl_dump(const NvnQueueHost *q, uint64_t lo, uint64_t hi)
     }
 }
 
+/* Whether slot is a texture of one of the game's windows. */
+static bool window_tex(uint32_t slot)
+{
+    for (const NvnWinHost *w = g_nvn.wins; slot && w < g_nvn.wins + NVN_MAX_WINDOWS; w++) {
+        const int32_t n = !w->used                       ? 0
+                          : w->ntex < NVN_WINDOW_TEXTURES ? w->ntex
+                                                          : NVN_WINDOW_TEXTURES;
+        for (int32_t i = 0; i < n; i++) {
+            if (w->tex[i] == slot) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 /* --- destination-alpha snapshots (diagnostic, once a run) ---------------------------
  *
  * Which draw leaves the alpha that a later blend reads? With the
@@ -12239,121 +12255,116 @@ typedef struct {
     uint8_t vert[HLS_VERTS][HLS_VSTRIDE];
 } HlsDraw;
 
-static uint32_t g_hls_state; /* 0 waits for the blend state, 1 takes pictures, 2 waits for the
-                                GPU, 4 the file is written (o2n/diagfile.h), 3 done */
-static DkMemBlock g_hls;     /* the pictures, */
-static void *g_hls_storage;  /* and its memory */
-static RecTarget g_hls_rt;
-static uint32_t g_hls_q;
-static uint32_t g_hls_bpp, g_hls_each, g_hls_cap; /* bytes of a texel, of a picture; so many fit */
-static HlsSnap g_hls_snap[HLS_MAX];
-static HlsDraw g_hls_draw[HLS_MAX];
-static uint32_t g_hls_n, g_hls_ndraw;
-static DkFence g_hls_fence;
-static uint64_t g_hls_ready; /* the present at which that was sent */
-static O2nDiagFile g_hls_df;
-static uint32_t g_hls_hdr[8];
-static O2nDiagSeg g_hls_seg[3 + HLS_MAX];
-static bool g_hls_df_gpu_done;
+enum {
+    HLS_WATCHING, /* for the blend state */
+    HLS_TAKING,   /* the pictures */
+    HLS_COPYING,  /* the GPU has not made all of them yet */
+    HLS_WRITING,  /* the file (o2n/diagfile.h) */
+    HLS_OVER,
+};
 
-/* Whether the texture is one of a window's. There the interface is drawn
-   last; the targets of 3D passes get alpha alone too, and are not meant. */
-static bool hls_window_tex(uint32_t slot)
-{
-    for (const NvnWinHost *w = g_nvn.wins; w < g_nvn.wins + NVN_MAX_WINDOWS; w++) {
-        for (int32_t i = 0; i < w->ntex && i < NVN_WINDOW_TEXTURES; i++) {
-            if (w->tex[i] == slot) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
+static struct {
+    uint32_t state;
+    uint32_t qi;             /* the queue, */
+    RecTarget rt;            /* and its target that is followed */
+    DkMemBlock block;        /* the pictures, */
+    void *heap;              /* and the block's memory */
+    uint32_t bpp, each, cap; /* bytes of a texel, of a picture; so many fit */
+    uint32_t nsnap, ndraw;
+    HlsSnap snap[HLS_MAX];
+    HlsDraw draw[HLS_MAX];
+    DkFence copied;
+    uint64_t sent;           /* the present at which that fence was sent */
+    bool signalled;          /* it was seen in time */
+    O2nDiagFile file;
+    uint32_t hdr[8];
+    O2nDiagSeg seg[3 + HLS_MAX];
+} g_hls;
 
 static void hls_free(void)
 {
-    if (g_hls) {
-        dkMemBlockDestroy(g_hls);
+    if (g_hls.block) {
+        dkMemBlockDestroy(g_hls.block);
     }
-    free(g_hls_storage);
-    g_hls = NULL;
-    g_hls_storage = NULL;
+    free(g_hls.heap);
+    g_hls.block = NULL;
+    g_hls.heap = NULL;
 }
 
 /* A picture of the target as it is at this place in q's commands. */
 static void hls_take(NvnQueueHost *q)
 {
-    const NvnTexHost *t = nvn_tex_host(g_hls_rt.tex);
+    const NvnTexHost *t = nvn_tex_host(g_hls.rt.tex);
     DkImageView v;
-    if (g_hls_n >= g_hls_cap || !t || !t->ok || !target_view(&g_hls_rt, &v)) {
+    if (g_hls.nsnap >= g_hls.cap || !t || !t->ok || !target_view(&g_hls.rt, &v)) {
         return;
     }
     const uint32_t w = level_side(t->width, v.mipLevelOffset);
     const uint32_t h = level_side(t->height, v.mipLevelOffset);
-    HlsSnap *s = &g_hls_snap[g_hls_n];
-    *s = (HlsSnap){.record = q->records, .off = g_hls_n * g_hls_each, .size = w * h * g_hls_bpp,
-                   .w = w, .h = h, .fmt = t->format, .bpp = g_hls_bpp, .tex = g_hls_rt.tex,
-                   .layer = v.layerOffset};
-    g_hls_n++;
+    HlsSnap *s = &g_hls.snap[g_hls.nsnap];
+    *s = (HlsSnap){.record = q->records, .off = g_hls.nsnap * g_hls.each,
+                   .size = w * h * g_hls.bpp, .w = w, .h = h, .fmt = t->format, .bpp = g_hls.bpp,
+                   .tex = g_hls.rt.tex, .layer = v.layerOffset};
+    g_hls.nsnap++;
     /* Behind the draws before it, and before those behind it. */
     dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    rb_copy(q, &v, 0, 0, w, h, dkMemBlockGetGpuAddr(g_hls) + s->off);
+    rb_copy(q, &v, 0, 0, w, h, dkMemBlockGetGpuAddr(g_hls.block) + s->off);
     dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
 }
 
 /* Starts with the target queue qi has bound. One try. */
 static void hls_arm(NvnQueueHost *q, uint32_t qi)
 {
-    g_hls_state = 3;
+    g_hls.state = HLS_OVER;
     const RecTarget *rt = &g_hl_cur_target[qi];
     const NvnTexHost *t = nvn_tex_host(rt->tex);
-    g_hls_bpp = t ? texel_bytes(t->format) : 0;
-    if (!g_hls_bpp || !t->ok || !t->width || !t->height) {
+    g_hls.bpp = t ? texel_bytes(t->format) : 0;
+    if (!g_hls.bpp || !t->ok || !t->width || !t->height) {
         O2N_INFO("NVN hl: the target (texture %u) cannot be copied; no snapshots", rt->tex);
         return;
     }
-    g_hls_each = (t->width * t->height * g_hls_bpp + 255) & ~255u;
-    g_hls_cap = HLS_LIMIT / g_hls_each;
-    g_hls_cap = g_hls_cap < HLS_MAX ? g_hls_cap : HLS_MAX;
-    if (!g_hls_cap) {
+    g_hls.each = (t->width * t->height * g_hls.bpp + 255) & ~255u;
+    g_hls.cap = HLS_LIMIT / g_hls.each;
+    g_hls.cap = g_hls.cap < HLS_MAX ? g_hls.cap : HLS_MAX;
+    if (!g_hls.cap) {
         O2N_INFO("NVN hl: texture %u (%ux%u) is too large for the snapshots", rt->tex,
                  t->width, t->height);
         return;
     }
     const uint32_t size =
-        (g_hls_cap * g_hls_each + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1);
+        (g_hls.cap * g_hls.each + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1);
     DkMemBlockMaker mk;
     dkMemBlockMakerDefaults(&mk, g_nvn.dev, size);
-    mk.storage = g_hls_storage = memalign(DK_MEMBLOCK_ALIGNMENT, size);
+    mk.storage = g_hls.heap = memalign(DK_MEMBLOCK_ALIGNMENT, size);
     if (mk.storage) {
         memset(mk.storage, RB_NONE, size);
-        g_hls = memblock_create(&mk);
+        g_hls.block = memblock_create(&mk);
     }
-    if (!g_hls) {
+    if (!g_hls.block) {
         hls_free();
         O2N_INFO("NVN hl: no memory for the snapshots (%u KiB)", size >> 10);
         return;
     }
-    g_hls_rt = *rt;
-    g_hls_q = qi;
-    g_hls_n = g_hls_ndraw = 0;
-    g_hls_state = 1;
+    g_hls.rt = *rt;
+    g_hls.qi = qi;
+    g_hls.nsnap = g_hls.ndraw = 0;
+    g_hls.state = HLS_TAKING;
     hls_take(q);
     O2N_INFO("NVN hl: snapshots of texture %u (%ux%u fmt 0x%x) from record %lu of queue %u: "
              "now and after each of the next %u draws into it",
-             rt->tex, t->width, t->height, t->format, LU(q->records), qi + 1, g_hls_cap - 1);
+             rt->tex, t->width, t->height, t->format, LU(q->records), qi + 1, g_hls.cap - 1);
 }
 
 /* No more pictures: a fence behind them, in q's commands or on its own. */
 static void hls_end(NvnQueueHost *q, bool in_stream)
 {
-    g_hls_state = 2;
-    g_hls_ready = g_presents_seen;
+    g_hls.state = HLS_COPYING;
+    g_hls.sent = g_presents_seen;
     if (in_stream) {
-        dkCmdBufSignalFence(q->cb, &g_hls_fence, true);
+        dkCmdBufSignalFence(q->cb, &g_hls.copied, true);
         return;
     }
-    dkQueueSignalFence(q->q, &g_hls_fence, true);
+    dkQueueSignalFence(q->q, &g_hls.copied, true);
     dkQueueFlush(q->q);
     queue_sent(q->q);
 }
@@ -12392,10 +12403,10 @@ static void hls_vertices(HlsDraw *d, uint32_t op, const void *pl)
 static void hls_after_draw(NvnQueueHost *q, uint32_t op, const void *pl)
 {
     const uint32_t qi = queue_index(q);
-    if (qi != g_hls_q || g_hls_ndraw == HLS_MAX || g_hl_cur_rt[qi] != g_hls_rt.tex) {
+    if (qi != g_hls.qi || g_hls.ndraw == HLS_MAX || g_hl_cur_rt[qi] != g_hls.rt.tex) {
         return;
     }
-    HlsDraw *d = &g_hls_draw[g_hls_ndraw++];
+    HlsDraw *d = &g_hls.draw[g_hls.ndraw++];
     memset(d, 0, sizeof(*d));
     d->record = q->records;
     d->op = op;
@@ -12421,7 +12432,7 @@ static void hls_after_draw(NvnQueueHost *q, uint32_t op, const void *pl)
         }
     }
     hls_take(q);
-    if (g_hls_n >= g_hls_cap || g_hls_ndraw == HLS_MAX) {
+    if (g_hls.nsnap >= g_hls.cap || g_hls.ndraw == HLS_MAX) {
         hls_end(q, true);
     }
 }
@@ -12429,28 +12440,29 @@ static void hls_after_draw(NvnQueueHost *q, uint32_t op, const void *pl)
 static void hls_done(O2nDiagFile *d, bool ok)
 {
     O2N_INFO("NVN hl: %s %u snapshot(s) and %u draw(s) to %s%s", ok ? "wrote" : "could not write",
-             g_hls_n, g_hls_ndraw, d->path, g_hls_df_gpu_done ? "" : " (the GPU had not signalled)");
+             g_hls.nsnap, g_hls.ndraw, d->path,
+             g_hls.signalled ? "" : " (the GPU had not signalled)");
 }
 
 /* Hands the file to the launcher's main thread. False: it takes no more. */
 static bool hls_write(void)
 {
-    const uint32_t hdr[8] = {0x4c48324fu /* "O2HL" */, 1, g_hls_n, g_hls_ndraw, sizeof(HlsSnap),
-                             sizeof(HlsDraw), HLS_UBO, HLS_VSTRIDE};
-    memcpy(g_hls_hdr, hdr, sizeof(hdr));
-    g_hls_seg[0] = (O2nDiagSeg){g_hls_hdr, sizeof(g_hls_hdr)};
-    g_hls_seg[1] = (O2nDiagSeg){g_hls_snap, g_hls_n * sizeof(HlsSnap)};
-    g_hls_seg[2] = (O2nDiagSeg){g_hls_draw, g_hls_ndraw * sizeof(HlsDraw)};
-    O2nDiagFile *d = &g_hls_df;
-    d->size = g_hls_seg[0].size + g_hls_seg[1].size + g_hls_seg[2].size;
-    const uint8_t *pictures = dkMemBlockGetCpuAddr(g_hls);
-    for (uint32_t i = 0; i < g_hls_n; i++) {
-        g_hls_seg[3 + i] = (O2nDiagSeg){pictures + g_hls_snap[i].off, g_hls_snap[i].size};
-        d->size += g_hls_snap[i].size;
+    const uint32_t hdr[8] = {0x4c48324fu /* "O2HL" */, 1, g_hls.nsnap, g_hls.ndraw,
+                             sizeof(HlsSnap), sizeof(HlsDraw), HLS_UBO, HLS_VSTRIDE};
+    memcpy(g_hls.hdr, hdr, sizeof(hdr));
+    g_hls.seg[0] = (O2nDiagSeg){g_hls.hdr, sizeof(g_hls.hdr)};
+    g_hls.seg[1] = (O2nDiagSeg){g_hls.snap, g_hls.nsnap * sizeof(HlsSnap)};
+    g_hls.seg[2] = (O2nDiagSeg){g_hls.draw, g_hls.ndraw * sizeof(HlsDraw)};
+    O2nDiagFile *d = &g_hls.file;
+    d->size = g_hls.seg[0].size + g_hls.seg[1].size + g_hls.seg[2].size;
+    const uint8_t *pictures = dkMemBlockGetCpuAddr(g_hls.block);
+    for (uint32_t i = 0; i < g_hls.nsnap; i++) {
+        g_hls.seg[3 + i] = (O2nDiagSeg){pictures + g_hls.snap[i].off, g_hls.snap[i].size};
+        d->size += g_hls.snap[i].size;
     }
     o2n_snprintf(d->path, sizeof(d->path), "%s/hl-snap.bin", o2n_log_dir());
-    d->segs = g_hls_seg;
-    d->nsegs = 3 + g_hls_n;
+    d->segs = g_hls.seg;
+    d->nsegs = 3 + g_hls.nsnap;
     d->fill = NULL;
     d->done = hls_done;
     d->ctx = NULL;
@@ -12465,25 +12477,32 @@ static bool hls_write(void)
 static void hls_present(void)
 {
     bool over = false;
-    if (g_hls_state == 1) {
+    switch (g_hls.state) {
+    case HLS_TAKING: {
         /* The frame had fewer draws. */
-        NvnQueueHost *q = &g_nvn.queues[g_hls_q];
+        NvnQueueHost *q = &g_nvn.queues[g_hls.qi];
         over = !q->q;
         if (!over) {
             hls_end(q, false);
         }
-    } else if (g_hls_state == 2) {
-        g_hls_df_gpu_done = dkFenceWait(&g_hls_fence, 0) == DkResult_Success;
-        if (g_hls_df_gpu_done || g_presents_seen >= g_hls_ready + 120) {
+        break;
+    }
+    case HLS_COPYING:
+        g_hls.signalled = dkFenceWait(&g_hls.copied, 0) == DkResult_Success;
+        if (g_hls.signalled || g_presents_seen >= g_hls.sent + 120) {
+            g_hls.state = HLS_WRITING;
             over = !hls_write();
-            g_hls_state = 4;
         }
-    } else if (g_hls_state == 4) {
-        over = !o2n_diagfile_busy(&g_hls_df);
+        break;
+    case HLS_WRITING:
+        over = !o2n_diagfile_busy(&g_hls.file);
+        break;
+    default:
+        break;
     }
     if (over) {
         hls_free();
-        g_hls_state = 3;
+        g_hls.state = HLS_OVER;
     }
 }
 
@@ -12549,8 +12568,10 @@ static void hl_watch(const NvnQueueHost *q, uint32_t op, const void *pl)
         const bool mask = b.colorBlendOp == DkBlendOp_Add &&
                           b.srcColorBlendFactor == DkBlendFactor_Zero &&
                           b.dstColorBlendFactor == DkBlendFactor_One;
-        if ((reads || mask) && !g_hls_state && g_o2n_gfx.diagnostics &&
-            hls_window_tex(g_hl_cur_rt[qi])) {
+        /* Only in a window's texture, where the interface is drawn last: the
+           targets of 3D passes get alpha alone too, and are not meant. */
+        if ((reads || mask) && g_hls.state == HLS_WATCHING && g_o2n_gfx.diagnostics &&
+            window_tex(g_hl_cur_rt[qi])) {
             hls_arm((NvnQueueHost *)q, qi);
         }
         if (reads) {
@@ -13714,24 +13735,6 @@ static bool unshown_new(const O2nRepeat *shown, uint64_t key)
         g_un_new_full++;
     }
     return true;
-}
-
-static bool window_tex(uint32_t slot)
-{
-    if (!slot) {
-        return false;
-    }
-    for (uint32_t i = 0; i < NVN_MAX_WINDOWS; i++) {
-        const NvnWinHost *w = &g_nvn.wins[i];
-        const int32_t n = !w->used ? 0 : w->ntex < NVN_WINDOW_TEXTURES ? w->ntex
-                                                                       : NVN_WINDOW_TEXTURES;
-        for (int32_t k = 0; k < n; k++) {
-            if (w->tex[k] == slot) {
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 static bool pass_into_window(const RecRenderTargets *r)
@@ -15249,7 +15252,7 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
     if (stretch) {
         scene_stretch_end(q, &ss);
     }
-    if (g_hls_state == 1) {
+    if (g_hls.state == HLS_TAKING) {
         hls_after_draw(q, op, pl);
     }
 }
@@ -18108,13 +18111,13 @@ static uint32_t device_reset(void)
     g_rb_state = 0;
     g_rb_failed = g_rbc_failed = false;
     memset(g_rb_fenced, 0, sizeof(g_rb_fenced));
-    if (!o2n_diagfile_busy(&g_hls_df)) {
+    if (!o2n_diagfile_busy(&g_hls.file)) {
         hls_free();
     }
-    g_hls = NULL;
-    g_hls_storage = NULL;
-    if (g_hls_state != 0) {
-        g_hls_state = 3;
+    g_hls.block = NULL;
+    g_hls.heap = NULL;
+    if (g_hls.state != HLS_WATCHING) {
+        g_hls.state = HLS_OVER;
     }
 
     dkDeviceDestroy(g_nvn.dev);
