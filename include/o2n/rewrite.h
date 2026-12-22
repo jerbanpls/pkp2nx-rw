@@ -1,36 +1,14 @@
-#pragma once
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
 
-/*
- * A64 rewriter: makes Switch 2 module text executable on the Cortex-A57
- * (ARMv8.0-A).
- *
- * What changes, and why:
- *
- *   ret_pac  RETAA/RETAB -> RET; BRAA/BLRAA/... -> BR/BLR       in place
- *   nop      register forms of PAC, AUT and XPAC; STG (no writeback); SB -> NOP
- *   rcpc     LDAPR/LDAPRB/LDAPRH -> LDAR/LDARB/LDARH              in place
- *   lse      LD<op>/SWP/CAS (all sizes and orderings) -> LDXR/STXR stub;
- *            CASP (both sizes, all orderings) -> LDXP/STXP stub
- *   svc      SVC #imm -> stub that calls the runtime's SVC gate
- *   tick     MRS CNTPCT_EL0/CNTVCT_EL0 -> stub that rescales the counter
- *            (Switch 2 SDKs convert ticks at 31.25 MHz; the Switch 1
- *            counter runs at 19.2 MHz)
- *
- * HINT-space instructions (PACIASP, PACIBSP, AUTIASP, AUTIBSP, PACIAZ, ...,
- * XPACLRI, BTI) already execute as NOP on ARMv8.0 and are left untouched.
- *
- * In-place rewrites keep the instruction size. Stubs live in a patch area
- * within B range (+-128 MiB) of every site: the site becomes `b stub`, and
- * the stub ends with `b site+4`. Stubs preserve every register and the
- * condition flags except the instruction's architectural outputs.
- *
- * Any other ARMv8.1+ encoding the rewriter recognises but cannot translate is
- * counted as unsupported; the caller must refuse to run such a module.
- */
+#pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+#define O2N_SITE_NONE (-1)
+#define O2N_SITE_UNSUPPORTED (-2)
 
 typedef enum {
     O2N_SITE_RET_PAC = 0,
@@ -39,60 +17,41 @@ typedef enum {
     O2N_SITE_LSE,
     O2N_SITE_SVC,
     O2N_SITE_TICK,
-    O2N_SITE_KINDS,
+    O2N_SITE_KINDS
 } O2nSiteKind;
 
-#define O2N_SITE_NONE (-1)
-#define O2N_SITE_UNSUPPORTED (-2)
-
 typedef struct {
-    bool scale_ticks;    /* rewrite counter reads (Switch 2 modules) */
-    uint64_t gate_entry; /* absolute address of o2n_svc_trampoline */
+    bool scale_ticks;
+    uint64_t gate_entry;
 } O2nRewriteOptions;
 
 typedef struct {
     uint32_t sites[O2N_SITE_KINDS];
     uint32_t unsupported;
-    uint32_t first_unsupported_off; /* byte offset into text */
+    uint32_t first_unsupported_off;
     uint32_t first_unsupported_insn;
-    uint64_t patch_words; /* pass 1: upper bound; pass 2: used */
+    uint64_t patch_words;
     uint8_t svc_seen[0x100 / 8];
 } O2nRewriteStats;
 
 typedef struct {
-    uint32_t *text;      /* writable view of the module text */
+    uint32_t *text;
     size_t text_words;
-    uint64_t text_addr;  /* runtime address of text[0] */
-    uint32_t *patch;     /* writable view of the patch area */
-    size_t patch_cap;    /* words */
-    size_t patch_used;   /* words; advanced by o2n_rewrite_apply */
-    uint64_t patch_addr; /* runtime address of patch[0] */
+    uint64_t text_addr;
+    uint32_t *patch;
+    size_t patch_cap;
+    size_t patch_used;
+    uint64_t patch_addr;
 } O2nRewriteTarget;
 
-/* Classifies one instruction: an O2nSiteKind, O2N_SITE_NONE or
- * O2N_SITE_UNSUPPORTED. */
 int o2n_rewrite_classify(uint32_t insn, const O2nRewriteOptions *opt);
-
-/* Upper bound of patch words one site needs (0 for in-place rewrites). */
 size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt);
-
-/* Pass 1: counts sites and patch words. Does not write. */
-void o2n_rewrite_scan(const uint32_t *text, size_t words, const O2nRewriteOptions *opt,
-                      O2nRewriteStats *st);
-
-/* Pass 2: rewrites text in place and appends stubs to the patch area.
- * Fails without a partial result being usable: on error the caller discards
- * the image. */
-int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt, O2nRewriteStats *st,
-                      char *err, size_t errsz);
-
-/* Emits the stub for one site at stub_addr. Returns the entry offset (words)
- * of the stub's first instruction, or -1. *used receives the words written.
- * Exposed for tests. */
+void o2n_rewrite_scan(const uint32_t *text, size_t words,
+                      const O2nRewriteOptions *opt, O2nRewriteStats *st);
+int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
+                      O2nRewriteStats *st, char *err, size_t errsz);
 long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
-                      const O2nRewriteOptions *opt, uint32_t *out, size_t cap, size_t *used);
-
-/* In-place replacement for RET_PAC / NOP / RCPC sites. */
+                      const O2nRewriteOptions *opt,
+                      uint32_t *out, size_t cap, size_t *used);
 uint32_t o2n_rewrite_inplace(uint32_t insn);
-
 const char *o2n_site_kind_name(int kind);
