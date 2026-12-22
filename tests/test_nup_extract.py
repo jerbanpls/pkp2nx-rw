@@ -13,23 +13,24 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host"))
 import o2n_nup as nup  # noqa: E402
+import o2n_nupfile as fmt  # noqa: E402
 
 
 def container(data=b"program"):
     """One base game whose only file is exefs/main.npdm."""
     pool = b"rootexefsmain.npdm"
-    toc_size = nup.TOC.size + nup.PKG.size + 2 * nup.DIR.size + nup.FILE.size + 2 * 4 + len(pool)
-    blob = (nup.SUPER.size + toc_size + 15) & ~15
-    records = nup.TOC.size + nup.PKG.size + 2 * nup.DIR.size + nup.FILE.size
+    toc_size = fmt.TOC.size + fmt.PKG.size + 2 * fmt.DIR.size + fmt.FILE.size + 2 * 4 + len(pool)
+    blob = (fmt.SUPER.size + toc_size + 15) & ~15
+    records = fmt.TOC.size + fmt.PKG.size + 2 * fmt.DIR.size + fmt.FILE.size
     toc = b"".join((
-        nup.TOC.pack(b"TOC\x01", 1, 2, 1, records + 8, len(pool), 0),
-        nup.PKG.pack(1, 0, 1, nup.NO_DIR, 0, nup.BASE, 0, 0, 0, 0, 0),
-        nup.DIR.pack(0, 4, 0, 1, 0), nup.DIR.pack(4, 5, 1, 1, 0),
-        nup.FILE.pack(9, 9, len(data), blob, len(data), hashlib.sha256(data).digest(), 0, 0, 0),
+        fmt.TOC.pack(b"TOC\x01", 1, 2, 1, records + 8, len(pool), 0),
+        fmt.PKG.pack(1, 0, 1, fmt.NO_DIR, 0, fmt.BASE, 0, 0, 0, 0, 0),
+        fmt.DIR.pack(0, 4, 0, 1, 0), fmt.DIR.pack(4, 5, 1, 1, 0),
+        fmt.FILE.pack(9, 9, len(data), blob, len(data), hashlib.sha256(data).digest(), 0, 0, 0),
         struct.pack("<2I", 1, 2), pool))
-    body = toc + bytes(blob - nup.SUPER.size - len(toc)) + data
-    return nup.SUPER.pack(b"NUP\x01", nup.SUPER.size, 0, nup.SUPER.size, len(toc),
-                          hashlib.sha256(toc).digest(), blob, nup.SUPER.size + len(body), 1, 0,
+    body = toc + bytes(blob - fmt.SUPER.size - len(toc)) + data
+    return fmt.SUPER.pack(b"NUP\x01", fmt.SUPER.size, 0, fmt.SUPER.size, len(toc),
+                          hashlib.sha256(toc).digest(), blob, fmt.SUPER.size + len(body), 1, 0,
                           bytes(16), bytes(32)) + body
 
 
