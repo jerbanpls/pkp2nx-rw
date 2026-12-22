@@ -15,20 +15,21 @@
  * All objects are gone at the end and deko3d is closed, since the game's
  * device may want another window origin and depth mode. */
 
-#include <malloc.h>
+#include "nvn_priv.h"
+
 #include <math.h>
-#include <stdio.h>
+#include <malloc.h>
 #include <string.h>
+#include <stdio.h>
 
 #include <switch.h>
 
-#include "nvn_priv.h"
-#include "o2n/commit_boot.h"
-#include "o2n/gate.h"
-#include "o2n/gfx.h"
-#include "o2n/giveback.h"
-#include "o2n/log.h"
 #include "o2n/nvn_vmap.h"
+#include "o2n/log.h"
+#include "o2n/giveback.h"
+#include "o2n/gfx.h"
+#include "o2n/gate.h"
+#include "o2n/commit_boot.h"
 
 /* --- the calls ------------------------------------------------------------- */
 
@@ -1883,10 +1884,10 @@ static void decide_virtual_pools(void)
     O2N_INFO("NVN self-test: virtual memory pools work (GPU range, page map, remap, "
              "texture in the pool, all read back by the GPU)");
     if (depth.ok) {
-        O2N_INFO_LONG("NVN self-test: a depth texture in a virtual memory pool gets its page "
-                      "kind in the pool's depth range and is read back by the GPU, %s the same "
-                      "depth texture in a normal pool (first differing word 0x%08x); a colour "
-                      "texture on the same page then reads %s",
+        O2N_INFO_LONG("NVN self-test: depth textures in a virtual memory pool work: the pages "
+                      "get the depth kind, and the GPU reads %s what it reads from one in a "
+                      "normal pool (first differing word 0x%08x); a colour texture put on the "
+                      "same page afterwards reads %s",
                       depth.words.same ? "exactly as" : "NOT as",
                       depth.words.same ? 0u : depth.words.word,
                       depth.colour_ok ? "the same" : "WRONG");
@@ -1900,13 +1901,13 @@ static void decide_virtual_pools(void)
     ok = test_run(gb_test, NULL);
     g_nvn_gb_test = verdict(ok);
     if (ok) {
-        O2N_INFO("NVN self-test: memory given back from GPU-only pools works (zero pages "
-                 "given back, a virtual pool's map waiting for its first use, a "
-                 "texture's window mapped, a CPU touch mapped again, all read back by "
-                 "the GPU)");
+        O2N_INFO("NVN self-test: memory given back from GPU-only pools works: the GPU read the "
+                 "right data after zero pages were given back, a virtual pool's map had waited "
+                 "for its first use, a texture's window was mapped, and the CPU's touch had "
+                 "mapped a page again");
     } else {
-        O2N_ERR("NVN self-test: memory given back from GPU-only pools FAILED at \"%s\" "
-                "(0x%x); games' pools keep all their memory mapped",
+        O2N_ERR("NVN self-test: memory given back from GPU-only pools FAILED at \"%s\" (0x%x); "
+                "none is given back from the games' pools",
                 test.step, test.got);
     }
 }
@@ -1924,9 +1925,9 @@ static void decide_image_mappings(void)
                   g_nv_steps.text);
     g_nvn_ximg_test = verdict(ok);
     if (ok) {
-        O2N_INFO("NVN self-test: image mappings of the runtime's own work (\"%s\"; a colour "
-                 "texture reads as in a normal pool, a depth texture %s, first differing "
-                 "word 0x%08x)",
+        O2N_INFO("NVN self-test: image mappings of the runtime's own work (\"%s\"): colour "
+                 "textures read as in a normal pool, depth textures %s (first differing word "
+                 "0x%08x)",
                  test.step, depth.same ? "too" : "differently", depth.same ? 0u : depth.word);
     } else {
         O2N_ERR("NVN self-test: image mappings of the runtime's own FAILED at \"%s\" "
@@ -1942,14 +1943,13 @@ static void decide_image_mappings(void)
     ok = test_run(ximg_offpage_test, NULL);
     g_nvn_ximg_offpage = verdict(ok);
     if (ok) {
-        O2N_INFO("NVN self-test: a depth texture that does not start on a 64 KiB page "
-                 "works in image mappings of the runtime's own (cleared by the GPU it "
-                 "reads as one on its page; colour textures in its first and last page "
-                 "keep their words)");
+        O2N_INFO("NVN self-test: a depth texture that does not start on a 64 KiB page works in "
+                 "image mappings of the runtime's own: the GPU clears and reads it like one "
+                 "that does, and the colour textures beside it on its first and last page are "
+                 "intact");
     } else {
-        O2N_ERR("NVN self-test: a depth texture that does not start on a 64 KiB page "
-                "FAILED at \"%s\" (0x%08x); games' depth textures that lie so are not "
-                "drawn",
+        O2N_ERR("NVN self-test: a depth texture that does not start on a 64 KiB page FAILED at "
+                "\"%s\" (0x%08x); the runtime does not draw such depth textures of games",
                 test.step, test.got);
     }
 }
@@ -1964,11 +1964,11 @@ static void decide_cut_textures(void)
         cpu = true;
         cpu_ok = test_run(cut_test, &cpu);
         if (cpu_ok) {
-            O2N_INFO("NVN self-test: textures with levels left out work in a pool the CPU "
-                     "may touch (its data converted at init from the cut on)");
+            O2N_INFO("NVN self-test: textures with levels left out work in a pool the CPU may "
+                     "touch, too (what is there at init is converted from the cut on)");
         } else {
-            O2N_ERR("NVN self-test: textures with levels left out in a pool the CPU may "
-                    "touch FAILED at \"%s\" (0x%08x); such textures keep their full size",
+            O2N_ERR("NVN self-test: textures with levels left out in a pool the CPU may touch "
+                    "FAILED at \"%s\" (0x%08x); no level is left out of those",
                     test.step, test.got);
         }
     } else {
@@ -1985,11 +1985,11 @@ static void decide_cut_textures(void)
 static void report_shader_pool(void)
 {
     if (test_run(shader_pool_test, NULL)) {
-        O2N_INFO("NVN self-test: data in a shader code pool works (a GPU copy from the "
-                 "pool's made-up address reads the words the CPU wrote)");
+        O2N_INFO("NVN self-test: data in a shader code pool works: what the CPU wrote is what "
+                 "the GPU copies from the address made up for the pool");
     } else {
-        O2N_ERR("NVN self-test: data in a shader code pool FAILED at \"%s\" (0x%08x); "
-                "buffers, descriptors and textures in such pools read wrong",
+        O2N_ERR("NVN self-test: data in a shader code pool FAILED at \"%s\" (0x%08x); a game "
+                "that keeps buffers, descriptors or textures in one gets wrong data",
                 test.step, test.got);
     }
 }
@@ -1997,25 +1997,23 @@ static void report_shader_pool(void)
 static void report_converted_data(void)
 {
     if (test_run(remake_test, NULL)) {
-        O2N_INFO("NVN self-test: a pool made again over a finalized pool's texture data "
-                 "reads it as before (converted textures go back to the Switch 2's order "
-                 "at finalize)");
+        O2N_INFO("NVN self-test: texture data outlives its pool: finalize puts converted "
+                 "textures back in the Switch 2's order, and a new pool over them reads the "
+                 "same");
     } else {
-        O2N_ERR("NVN self-test: a pool made again over a finalized pool's texture data "
-                "FAILED at \"%s\" (0x%08x); textures in such pools may show swapped "
-                "32-byte chunks",
+        O2N_ERR("NVN self-test: texture data does not outlive its pool: FAILED at \"%s\" "
+                "(0x%08x); where a game makes a pool over an old one's textures, their 32-byte "
+                "chunks may be swapped",
                 test.step, test.got);
     }
     if (test_run(rawinit_test, NULL)) {
-        O2N_INFO("NVN self-test: Switch 2 tiled data already in a CPU-visible texture at "
-                 "init is converted there (it reads as the same data flushed after init; "
-                 "a texture made again over either leaves it as it is, one with more levels "
-                 "converts only its added levels, and mostly flat data written again "
-                 "is converted again)");
+        O2N_INFO("NVN self-test: Switch 2 tiled data already in a CPU-visible texture at init "
+                 "is converted there, and reads like data flushed later; a second texture "
+                 "over it converts nothing again but levels that the first did not have; "
+                 "mostly flat data is converted again when it is written again");
     } else {
-        O2N_ERR("NVN self-test: Switch 2 tiled data already in a CPU-visible texture at "
-                "init FAILED at \"%s\" (0x%08x); such textures may show swapped 32-byte "
-                "chunks",
+        O2N_ERR("NVN self-test: Switch 2 tiled data already in a CPU-visible texture at init "
+                "FAILED at \"%s\" (0x%08x); in such textures 32-byte chunks may be swapped",
                 test.step, test.got);
     }
 }
@@ -2025,24 +2023,23 @@ static void report_effects(void)
     for (int i = 0; i < 2; i++) {
         DlssFormat f = k_dlss_formats[i];
         if (test_run(dlss_test, &f)) {
-            O2N_INFO("NVN self-test: the DLSS stand-in works in format 0x%x (an 8x8 picture "
-                     "evaluated onto a 16x16 output covers it, filtered, the right way up)",
+            O2N_INFO("NVN self-test: the DLSS stand-in works in format 0x%x: an 8x8 picture "
+                     "fills a 16x16 output, filtered and the right way up",
                      f.format);
         } else {
-            O2N_ERR("NVN self-test: the DLSS stand-in FAILED in format 0x%x at \"%s\" "
-                    "(0x%08x); a title's DLSS output may show old frames or nothing",
+            O2N_ERR("NVN self-test: the DLSS stand-in FAILED in format 0x%x at \"%s\" (0x%08x); "
+                    "where a game uses DLSS, old frames or nothing may show",
                     f.format, test.step, test.got);
         }
     }
     if (test_run(slice_test, NULL)) {
-        O2N_INFO("NVN self-test: clears, copies and blits of single slices of a 3D "
-                 "texture work (slices 1 to 3 of 4 cleared by the region, a view and a "
-                 "channel mask; slice 1 copied out, slice 3 blitted out, a blit into "
-                 "slice 2; slice 0 and the memory around the texture kept; slice 1 "
-                 "cleared as a render target)");
+        O2N_INFO("NVN self-test: clears, copies and blits of single slices of a 3D texture work "
+                 "(of 4 slices, 1 to 3 cleared by region, by view and with a channel mask, 1 "
+                 "copied out, 3 blitted out, 2 blitted into, 1 cleared as a render target; 0 "
+                 "and the memory around stay)");
     } else {
-        O2N_ERR("NVN self-test: clears, copies and blits of single slices of a 3D texture "
-                "FAILED at \"%s\" (0x%08x); a title's volume effects may show wrong slices",
+        O2N_ERR("NVN self-test: clears, copies and blits of single slices of a 3D texture FAILED "
+                "at \"%s\" (0x%08x); volume effects of games may show wrong slices",
                 test.step, test.got);
     }
 }
@@ -2161,10 +2158,10 @@ static bool run(void)
 
 void o2n_nvn_selftest(void)
 {
-    u64 start = armGetSystemTick();
-    bool ok = run();
-    O2N_INFO("NVN self-test: %s (%lu ms)",
-             ok ? "PASSED: record -> deko3d replay -> GPU clear -> sync -> CPU read back"
-                : "FAILED (see above)",
-             (unsigned long)(armTicksToNs(armGetSystemTick() - start) / 1000000ULL));
+    const u64 begin = armGetSystemTick();
+    const char *result = run() ? "PASSED (the GPU ran recorded commands, and the CPU read back "
+                                 "what they made)"
+                               : "FAILED (see above)";
+    O2N_INFO("NVN self-test: %s, in %lu ms", result,
+             (unsigned long)(armTicksToNs(armGetSystemTick() - begin) / 1000000ULL));
 }
