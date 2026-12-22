@@ -25,11 +25,14 @@ static class Program
 {
     static int Main(string[] args)
     {
-        if (args.Length == 1 && args[0] == "selftest")
-        {
-            return HalfLaneTest.Run() | PredLutTest.Run() | TextureQuerySizeTest.Run();
-        }
+        return args is ["selftest"] ? SelfTest() : TranslateAll(args);
+    }
 
+    // Every test runs, so all of their lines are printed.
+    static int SelfTest() => HalfLaneTest.Run() | PredLutTest.Run() | TextureQuerySizeTest.Run();
+
+    static int TranslateAll(string[] args)
+    {
         bool glsl = args[0] == "glsl";
         JsonArray jobs = JsonNode.Parse(File.ReadAllText(args[1])).AsArray();
         JsonObject host = args.Length > 3 ? JsonNode.Parse(File.ReadAllText(args[3])).AsObject() : null;

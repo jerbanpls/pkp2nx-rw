@@ -337,9 +337,9 @@ def read(f, entry):
     _, path, size, offset, checksum = entry
     f.seek(offset)
     plain, total = unscramble(path, f.read(-(-size // BLOCK) * BLOCK))
-    if (total >> 32 ^ total) & LOW32 != checksum:
-        raise Error("%s: the checksum differs" % path)
-    return plain[:size]
+    if (total >> 32 ^ total) & LOW32 == checksum:
+        return plain[:size]
+    raise Error("%s: the checksum differs" % path)
 
 
 def head(f, entry):

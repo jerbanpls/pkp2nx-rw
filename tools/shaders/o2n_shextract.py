@@ -85,6 +85,21 @@ def _arguments(args):
     return workers, modules, args
 
 
+def _main_of(exefs):
+    path = os.path.join(exefs, "main")
+    if os.path.isfile(path):
+        return path
+    sys.exit("o2n_shextract: no main in %s" % exefs)
+
+
+def _empty_parts(out):
+    """Makes <out>/parts, without the parts of an earlier run."""
+    folder = os.path.join(out, "parts")
+    os.makedirs(folder, exist_ok=True)
+    for name in os.listdir(folder):
+        os.unlink(os.path.join(folder, name))
+
+
 def _run(jobs, workers, out, skipped):
     """{label: (part, shaders)} and the programs, from a pool of workers."""
     results, programs = {}, set()
@@ -145,16 +160,11 @@ def _summary(kept, programs, sources, skipped, conflicts):
 
 def main():
     workers, modules, (exefs, romfs, out) = _arguments(sys.argv[1:])
-    main_nso = os.path.join(exefs, "main")
-    if not os.path.isfile(main_nso):
-        sys.exit("o2n_shextract: no main in %s" % exefs)
-    modules += saved_modules(exefs, modules)
     skipped = collections.Counter()
+    main_nso = _main_of(exefs)
+    modules += saved_modules(exefs, modules)
     jobs = files.plan(main_nso, modules, romfs, workers, skipped)
-    parts = os.path.join(out, "parts")
-    os.makedirs(parts, exist_ok=True)
-    for old in os.listdir(parts):
-        os.unlink(os.path.join(parts, old))
+    _empty_parts(out)
     results, programs = _run(jobs, workers, out, skipped)
     kept, sources, conflicts = _merge(jobs, results)
     _write(out, "shaders.tsv", ["key\tstage\tpart\toffset\tcontrol\tcode\tsource"] +
