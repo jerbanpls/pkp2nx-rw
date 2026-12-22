@@ -1,56 +1,45 @@
 #!/usr/bin/env python3
-"""Downloads an Ounce2NX checkout and its prebuilt tools from GitHub, for the
-desktop app. It ships with the app (next to the executable, in engine/) and
-never runs from a checkout: it is what makes one. Only Python's standard
-library is used.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The desktop app's download helper: it fetches a checkout, that checkout's
+prebuilt tools and newer versions of the app from GitHub. The app ships it in
+engine/ beside the executable, so it runs without a checkout and needs nothing
+but Python's standard library.
 
-It answers in the engine's JSON lines (o2n_engine.py): hello first, end last,
-log / progress / result / error between.
+Its output is the engine's JSON lines (o2n_engine.py): "hello", then any
+number of "log" and "progress", one "result" or "error", and "end".
 
 usage: o2n_fetch.py <command> [args]
 
   hello
-  repo <owner/repo>                 the repository: its default branch and its
-                                    releases (tag, name, date, and whether the
-                                    release has prebuilt tools for this system)
-  source <owner/repo> <ref> <dir>   the checkout of <ref> (a tag or a branch):
-                                    the ref is resolved to a commit first, the
-                                    archive of that commit is downloaded and
-                                    must name it, and it is unpacked to
-                                    <dir>/<repo>-<commit>; .o2n-source.json
-                                    there records owner, repo, ref and commit
-  toolkit <checkout>                the prebuilt tools of the checkout's release
-                                    (its ref must be a release tag) for this
-                                    system, checked against the release's
-                                    SHA256SUMS and the toolkit's manifest
-                                    (the checkout's commit, a hash per file)
-  bundled <payload> <dir>           what the app carries (the AppImage's
-                                    payload: payload.json, the source archive
-                                    of its commit, the prebuilt tools and a
-                                    Python with the extractor's packages),
-                                    checked against payload.json, installed
-                                    below <dir>: python/<name> and
-                                    checkouts/<repo>-<commit> with its tools
+  repo <owner/repo>
+      default branch and releases (tag, name, date, pre-release, and whether
+      the release carries prebuilt tools for this system)
+  source <owner/repo> <ref> <dir>
+      the checkout of a tag or branch, as <dir>/<repo>-<12 digits of commit>.
+      The ref becomes a commit first; the archive of that commit must name it.
+      .o2n-source.json in the checkout records where it came from.
+  toolkit <checkout>
+      the prebuilt tools of the release the checkout was made from, verified
+      against the release's SHA256SUMS and the toolkit's manifest (same commit,
+      same system, one hash per file)
+  bundled <payload> <dir>
+      installs what the app carries (payload.json, source archive, tools and a
+      Python), verified against payload.json, into <dir>/python/<name> and
+      <dir>/checkouts/<repo>-<commit>
   updates <owner/repo> <version> [--testing]
-                                    whether a newer full release (or, with
-                                    --testing, a newer test build) than
-                                    <version> (PKP1.1, PKP1.2-pre1) exists:
-                                    state up_to_date, release or test, with
-                                    its version and page; nothing is
-                                    downloaded or installed
+      only says whether a newer release (with --testing also a newer test
+      build) than <version> exists
   app-update <owner/repo> <version> <dir> [--testing]
-                                    a newer full release of the desktop app
-                                    for this system, downloaded into
-                                    <dir>/<tag>/ and checked against the
-                                    release's signed SHA256SUMS (the app
-                                    installs it)
+      downloads that newer build of the desktop app into <dir>/<tag>/ and
+      verifies the signed SHA256SUMS; installing is the app's job
 
-Nothing is written outside <dir> or the checkout: archives are unpacked into
-a temporary folder there and renamed into place. A name that leaves the
-folder, an absolute name, a link and a target that exists are refused.
+Writes stay inside <dir> or the checkout. Archives are unpacked into a
+temporary folder next to the target and renamed into place; links, absolute
+names, names that climb out and existing targets are refused.
 
-Environment (tests): O2N_GITHUB_API (default https://api.github.com) and
-O2N_GITHUB_CODELOAD (default https://codeload.github.com).
+For the tests, O2N_GITHUB_API and O2N_GITHUB_CODELOAD replace GitHub's
+addresses.
 """
 
 import hashlib
@@ -65,27 +54,139 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
 PROTOCOL = "1.1"
 VERSION = "1.1"
-UA = "Ounce2NX-desktop"  # a generic client name: no user or machine details
+UA = "Ounce2NX-desktop"  # says nothing about the player or the computer
+
 SOURCE_FILE = ".o2n-source.json"
-PAYLOAD_FILE = "payload.json"  # what an app that carries its own version holds
+PAYLOAD_FILE = "payload.json"
 TOOLKIT_FILE = os.path.join("external", "toolkit.json")
-TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro", "build/PKP2NX-Rescue.nro", "build/switch-files.json")
-# What a toolkit may put into a checkout.
+# A toolkit without these is useless; a toolkit holds nothing outside these.
+TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro",
+                    "build/PKP2NX-Rescue.nro", "build/switch-files.json")
 TOOLKIT_DIRS = ("build/", "external/bin/", "external/xlate/")
+
 MAX_ENTRIES = 100000
 MAX_UNPACKED = 4 << 30
-CHUNK = 1 << 16
-try:  # UTF-8 lines whatever the system's code page
+CHUNK = 64 * 1024
+PROGRESS_EVERY = 0.25  # seconds
+
+SYSTEMS = {"win32": "windows", "darwin": "macos"}
+MACHINES = {"amd64": "x86_64", "x64": "x86_64", "aarch64": "arm64"}
+APP_ASSETS = {("windows", "x86_64"): "PKP2NX-windows-x86_64.zip",
+              ("linux", "x86_64"): "PKP2NX-x86_64.AppImage",
+              ("macos", "arm64"): "PKP2NX-macos-arm64.zip"}
+
+COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+PLAIN_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+\-]*")
+SUM_LINE_RE = re.compile(r"([0-9a-fA-F]{64})\s+\*?(\S+)\s*")
+VERSION_RE = re.compile(r"v?PKP(\d+(?:\.\d+){0,3})(?:-pre(\d+))?")
+
+try:  # the app reads UTF-8, whatever the console's code page is
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except (AttributeError, ValueError):
     pass
 OUT = sys.stdout
 
+
+class Failure(Exception):
+    """Ends the command with an "error" line."""
+
+    def __init__(self, code, text, fix=""):
+        super().__init__(text)
+        self.code = code
+        self.text = text
+        self.fix = fix
+
+
+def emit(kind, **fields):
+    line = {"t": kind}
+    line.update(fields)
+    OUT.write(json.dumps(line, ensure_ascii=False) + "\n")
+    OUT.flush()
+
+
+def progress(task, done, total, unit, text):
+    emit("progress", task=task, done=done, total=total, unit=unit, text=text)
+
+
+# --- Small helpers ------------------------------------------------------------
+
+def system_tag():
+    """(os, arch), spelled as in the names of the release files."""
+    name = "linux" if sys.platform.startswith("linux") else SYSTEMS.get(sys.platform, sys.platform)
+    machine = platform.machine().lower()
+    return name, MACHINES.get(machine, machine)
+
+
+def toolkit_asset():
+    return "pkp2nx-toolkit-%s-%s.zip" % system_tag()
+
+
+def app_asset():
+    """The desktop app's release file for this system, or None."""
+    return APP_ASSETS.get(system_tag())
+
+
+def check_repo_name(name):
+    if ".." in (name or "") or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name or ""):
+        raise Failure("usage", "%r is not a GitHub repository (owner/name)." % name)
+    return name.split("/", 1)
+
+
+def user_path(path):
+    return os.path.abspath(os.path.expanduser(path))
+
+
+def stamp():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            block = f.read(CHUNK)
+            if not block:
+                return digest.hexdigest()
+            digest.update(block)
+
+
+def read_json(path):
+    """The file's JSON, or None when it cannot be read as such."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def parse_sums(lines):
+    """{file name: lower-case SHA-256} of the lines of a SHA256SUMS."""
+    matches = (SUM_LINE_RE.fullmatch(line) for line in lines)
+    return {m.group(2): m.group(1).lower() for m in matches if m}
+
+
+class scratch_dir:
+    """A temporary folder inside `parent`, removed on the way out."""
+
+    def __init__(self, prefix, parent):
+        self.prefix, self.parent = prefix, parent
+
+    def __enter__(self):
+        self.path = tempfile.mkdtemp(prefix=self.prefix, dir=self.parent)
+        return self.path
+
+    def __exit__(self, *exc):
+        shutil.rmtree(self.path, ignore_errors=True)
+        return False
+
+
+# --- GitHub over HTTP ---------------------------------------------------------
 
 def api_base():
     return os.environ.get("O2N_GITHUB_API", "https://api.github.com").rstrip("/")
@@ -95,738 +196,725 @@ def codeload_base():
     return os.environ.get("O2N_GITHUB_CODELOAD", "https://codeload.github.com").rstrip("/")
 
 
-def emit(kind, **fields):
-    OUT.write(json.dumps(dict({"t": kind}, **fields), ensure_ascii=False) + "\n")
-    OUT.flush()
+def http_failure(err, url):
+    """The Failure for an HTTP error status."""
+    headers = err.headers
+    if err.code in (403, 429) and headers and headers.get("X-RateLimit-Remaining") == "0":
+        reset = headers.get("X-RateLimit-Reset")
+        when = "an hour"
+        if reset and reset.isdigit():
+            when = time.strftime("%H:%M", time.localtime(int(reset)))
+        return Failure("rate_limited",
+                       "GitHub's limit for downloads without an account was reached.",
+                       "Try again after %s." % when)
+    page = url.split("?")[0]
+    if err.code == 404:
+        return Failure("not_found", "Not found on GitHub: %s." % page,
+                       "A private repository cannot be downloaded: choose a local folder "
+                       "with a clone instead.")
+    return Failure("http_error", "GitHub answered %d for %s." % (err.code, page))
 
-
-class Failure(Exception):
-    def __init__(self, code, text, fix=""):
-        super().__init__(text)
-        self.code, self.text, self.fix = code, text, fix
-
-
-def system_tag():
-    """(os, arch) as the toolkit's asset names spell them."""
-    if sys.platform.startswith("linux"):
-        osn = "linux"
-    elif sys.platform == "win32":
-        osn = "windows"
-    elif sys.platform == "darwin":
-        osn = "macos"
-    else:
-        osn = sys.platform
-    m = platform.machine().lower()
-    arch = {"amd64": "x86_64", "x64": "x86_64", "aarch64": "arm64"}.get(m, m)
-    return osn, arch
-
-
-def toolkit_asset():
-    osn, arch = system_tag()
-    return "pkp2nx-toolkit-%s-%s.zip" % (osn, arch)
-
-
-def check_repo_name(name):
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name or "") or ".." in name:
-        raise Failure("usage", "%r is not a GitHub repository (owner/name)." % name)
-    return name.split("/", 1)
-
-
-# --- HTTP -------------------------------------------------------------------
 
 def request(url, accept="application/vnd.github+json"):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
     try:
         return urllib.request.urlopen(req, timeout=60)
     except urllib.error.HTTPError as e:
-        remaining = e.headers.get("X-RateLimit-Remaining") if e.headers else None
-        if e.code in (403, 429) and remaining == "0":
-            reset = e.headers.get("X-RateLimit-Reset")
-            when = time.strftime("%H:%M", time.localtime(int(reset))) if reset and \
-                reset.isdigit() else "an hour"
-            raise Failure("rate_limited", "GitHub's limit for downloads without an account "
-                          "was reached.", "Try again after %s." % when)
-        if e.code == 404:
-            raise Failure("not_found", "Not found on GitHub: %s." % url.split("?")[0],
-                          "A private repository cannot be downloaded: choose a local folder "
-                          "with a clone instead.")
-        raise Failure("http_error", "GitHub answered %d for %s." % (e.code, url.split("?")[0]))
-    except urllib.error.URLError as e:
-        raise Failure("network", "GitHub could not be reached (%s)." % e.reason,
-                      "Check the network connection.")
-    except OSError as e:
-        raise Failure("network", "GitHub could not be reached (%s)." % e,
+        raise http_failure(e, url)
+    except OSError as e:  # URLError is one; it carries the cause in .reason
+        cause = e.reason if isinstance(e, urllib.error.URLError) else e
+        raise Failure("network", "GitHub could not be reached (%s)." % cause,
                       "Check the network connection.")
 
 
 def get_json(path):
-    with request(api_base() + path) as r:
+    with request(api_base() + path) as reply:
         try:
-            return json.loads(r.read().decode("utf-8"))
+            return json.loads(reply.read().decode("utf-8"))
         except ValueError:
             raise Failure("bad_answer", "GitHub's answer for %s was not JSON." % path)
 
 
+def repo_api(owner, name, rest=""):
+    return get_json("/repos/%s/%s%s" % (owner, name, rest))
+
+
+def quoted(ref):
+    return urllib.parse.quote(ref, safe="")
+
+
 def download(url, dest, task, text):
-    """Streams url to dest; (size, sha256). A cut-off download is refused."""
-    h = hashlib.sha256()
-    done, last = 0, 0.0
-    with request(url, accept="application/octet-stream") as r, open(dest, "wb") as f:
-        total = r.headers.get("Content-Length")
-        total = int(total) if total and total.isdigit() else 0
+    """Streams url into dest and returns (size, sha256). A download shorter or
+    longer than the announced length is refused."""
+    digest = hashlib.sha256()
+    size = 0
+    shown = 0.0
+    with request(url, accept="application/octet-stream") as reply, open(dest, "wb") as out:
+        length = reply.headers.get("Content-Length")
+        expected = int(length) if length and length.isdigit() else 0
         while True:
             try:
-                chunk = r.read(CHUNK)
+                block = reply.read(CHUNK)
             except (OSError, ValueError, http.client.HTTPException) as e:
                 raise Failure("incomplete", "The download of %s broke off (%s)." % (text, e),
                               "Try again.")
-            if not chunk:
+            if not block:
                 break
-            f.write(chunk)
-            h.update(chunk)
-            done += len(chunk)
+            out.write(block)
+            digest.update(block)
+            size += len(block)
             now = time.time()
-            if now - last >= 0.25:
-                last = now
-                emit("progress", task=task, done=done, total=total, unit="bytes", text=text)
-    if total and done != total:
-        raise Failure("incomplete", "The download of %s broke off (%d of %d bytes)." % (
-            text, done, total), "Try again.")
-    emit("progress", task=task, done=done, total=total or done, unit="bytes", text=text)
-    return done, h.hexdigest()
+            if now - shown >= PROGRESS_EVERY:
+                shown = now
+                progress(task, size, expected, "bytes", text)
+    if expected and size != expected:
+        raise Failure("incomplete", "The download of %s broke off (%d of %d bytes)."
+                      % (text, size, expected), "Try again.")
+    progress(task, size, expected or size, "bytes", text)
+    return size, digest.hexdigest()
 
 
-# --- archives -----------------------------------------------------------------
+# --- Archives -----------------------------------------------------------------
 
 def safe_name(name):
-    """The entry's path parts, or a Failure when it would leave the folder."""
+    """The parts of an archive entry's path; a Failure if it could end up
+    outside the folder it is unpacked into."""
     if "\0" in name or "\\" in name:
         raise Failure("unsafe_archive", "The archive holds a strange name: %r." % name)
     if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
         raise Failure("unsafe_archive", "The archive holds an absolute name: %r." % name)
-    parts = [p for p in name.split("/") if p not in ("", ".")]
-    if any(p == ".." for p in parts):
-        raise Failure("unsafe_archive", "The archive holds a name that leaves its folder: "
-                      "%r." % name)
+    parts = [part for part in name.split("/") if part and part != "."]
+    if ".." in parts:
+        raise Failure("unsafe_archive",
+                      "The archive holds a name that leaves its folder: %r." % name)
     return parts
 
 
-def is_link(info):
-    return stat.S_ISLNK(info.external_attr >> 16)
-
-
 def check_entries(zf):
-    infos = zf.infolist()
-    if len(infos) > MAX_ENTRIES:
-        raise Failure("unsafe_archive", "The archive holds %d entries." % len(infos))
-    if sum(i.file_size for i in infos) > MAX_UNPACKED:
-        raise Failure("unsafe_archive", "The archive unpacks to more than %d GiB." % (
-            MAX_UNPACKED >> 30))
-    for i in infos:
-        safe_name(i.filename)
-        if is_link(i):
-            raise Failure("unsafe_archive", "The archive holds a link: %r." % i.filename)
-    return infos
+    """All entries of the archive, after its limits, names and types passed."""
+    entries = zf.infolist()
+    if len(entries) > MAX_ENTRIES:
+        raise Failure("unsafe_archive", "The archive holds %d entries." % len(entries))
+    if sum(entry.file_size for entry in entries) > MAX_UNPACKED:
+        raise Failure("unsafe_archive",
+                      "The archive unpacks to more than %d GiB." % (MAX_UNPACKED >> 30))
+    for entry in entries:
+        safe_name(entry.filename)
+        if stat.S_ISLNK(entry.external_attr >> 16):
+            raise Failure("unsafe_archive", "The archive holds a link: %r." % entry.filename)
+    return entries
 
 
 def unpack(zf, infos, into, strip=0):
-    """Unpacks the checked entries below `into`, dropping `strip` leading parts."""
-    for i in infos:
-        parts = safe_name(i.filename)[strip:]
+    """Writes checked entries below `into` without their first `strip` parts.
+    A file that is there already is an error."""
+    for entry in infos:
+        parts = safe_name(entry.filename)[strip:]
         if not parts:
             continue
-        target = os.path.join(into, *parts)
-        if i.is_dir():
-            os.makedirs(target, exist_ok=True)
+        path = os.path.join(into, *parts)
+        folder = path if entry.is_dir() else os.path.dirname(path)
+        os.makedirs(folder, exist_ok=True)
+        if entry.is_dir():
             continue
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with zf.open(i) as src, open(target, "xb") as dst:
-            shutil.copyfileobj(src, dst, CHUNK)
-        mode = (i.external_attr >> 16) & 0o777
+        with zf.open(entry) as data, open(path, "xb") as out:
+            shutil.copyfileobj(data, out, CHUNK)
         if os.name != "nt":
-            os.chmod(target, 0o755 if mode & 0o111 else 0o644)
+            executable = (entry.external_attr >> 16) & 0o111
+            os.chmod(path, 0o755 if executable else 0o644)
 
 
-# --- commands -------------------------------------------------------------------
+# --- Source -------------------------------------------------------------------
 
-def cmd_repo(args):
-    if len(args) != 1:
-        raise Failure("usage", "usage: repo <owner/repo>")
-    owner, name = check_repo_name(args[0])
-    info = get_json("/repos/%s/%s" % (owner, name))
-    rels = get_json("/repos/%s/%s/releases?per_page=30" % (owner, name))
-    asset = toolkit_asset()
-    out = []
-    for r in rels if isinstance(rels, list) else []:
-        if r.get("draft"):
-            continue
-        names = {a.get("name") for a in r.get("assets") or []}
-        out.append({"tag": r.get("tag_name"), "name": r.get("name") or r.get("tag_name"),
-                    "date": (r.get("published_at") or "")[:10],
-                    "prerelease": bool(r.get("prerelease")),
-                    "toolkit": asset in names and "SHA256SUMS" in names})
-    return {"owner": owner, "repo": name, "default_branch": info.get("default_branch"),
-            "releases": out, "toolkit_asset": asset}
-
-
-def cmd_source(args):
-    if len(args) != 3:
-        raise Failure("usage", "usage: source <owner/repo> <ref> <dir>")
-    owner, name = check_repo_name(args[0])
-    ref, parent = args[1], os.path.abspath(os.path.expanduser(args[2]))
-    if not ref or ref.startswith("-") or "\0" in ref:
-        raise Failure("usage", "%r is not a tag or a branch." % ref)
-    commit = get_json("/repos/%s/%s/commits/%s" % (owner, name, urllib.request.quote(ref,
-                                                                                  safe="")))
-    sha = commit.get("sha") if isinstance(commit, dict) else None
-    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise Failure("bad_answer", "GitHub named no commit for %s." % ref)
-    emit("log", level="info", text="%s/%s %s is commit %s" % (owner, name, ref, sha))
-    target = os.path.join(parent, "%s-%s" % (name, sha[:12]))
-    if os.path.exists(target):
-        try:
-            with open(os.path.join(target, SOURCE_FILE), encoding="utf-8") as f:
-                have = json.load(f)
-        except (OSError, ValueError):
-            have = {}
-        if have.get("commit") == sha:
-            return {"dir": target, "commit": sha, "existing": True}
-        raise Failure("exists", "%s exists already." % target,
-                      "Choose it as a folder, or delete it first.")
-    os.makedirs(parent, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=".o2n-fetch-", dir=parent)
-    try:
-        archive = os.path.join(work, "source.zip")
-        size, digest = download("%s/%s/%s/zip/%s" % (codeload_base(), owner, name, sha), archive,
-                                "source", "the source")
-        install_source(archive, sha, target, work,
-                       {"owner": owner, "repo": name, "ref": ref, "commit": sha,
-                        "archive_sha256": digest, "archive_size": size},
-                       "%s/%s at %s" % (owner, name, ref))
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    return {"dir": target, "commit": sha, "existing": False}
+def recorded_commit(checkout):
+    """The commit in the checkout's source record, or None."""
+    record = read_json(os.path.join(checkout, SOURCE_FILE))
+    return None if record is None else record.get("commit")
 
 
 def install_source(archive, sha, target, work, record, what):
-    """Unpacks the source archive of commit `sha` into `target` (through
-    `work`, a folder on the same drive), with SOURCE_FILE from `record`."""
+    """Unpacks the archive of commit `sha` as the checkout `target`, by way of
+    `work` (a folder on the same drive), and records `record` in it."""
     try:
         zf = zipfile.ZipFile(archive)
     except zipfile.BadZipFile:
         raise Failure("bad_archive", "The source archive is damaged.", "Try again.")
+    tree = os.path.join(work, "tree")
     with zf:
-        # GitHub writes the commit into the archive's comment (git archive too).
-        named = zf.comment.decode("ascii", "replace").strip()
-        if named != sha:
-            raise Failure("bad_archive", "The archive names commit %s, not %s." % (
-                named or "(none)", sha))
-        infos = check_entries(zf)
-        roots = {safe_name(i.filename)[0] for i in infos if safe_name(i.filename)}
-        if len(roots) != 1:
+        # GitHub and "git archive" put the commit into the archive's comment.
+        comment = zf.comment.decode("ascii", "replace").strip()
+        if comment != sha:
+            raise Failure("bad_archive", "The archive names commit %s, not %s."
+                          % (comment or "(none)", sha))
+        entries = check_entries(zf)
+        paths = (safe_name(entry.filename) for entry in entries)
+        if len({parts[0] for parts in paths if parts}) != 1:
             raise Failure("bad_archive", "The archive does not hold one folder.")
-        bad = zf.testzip()
-        if bad:
-            raise Failure("bad_archive", "The archive is damaged at %s." % bad, "Try again.")
-        tree = os.path.join(work, "tree")
+        damaged = zf.testzip()
+        if damaged:
+            raise Failure("bad_archive", "The archive is damaged at %s." % damaged, "Try again.")
         os.makedirs(tree)
-        unpack(zf, infos, tree, strip=1)
+        unpack(zf, entries, tree, strip=1)
     if not os.path.isfile(os.path.join(tree, "tools", "engine", "o2n_engine.py")):
-        raise Failure("not_ounce2nx", "%s is not an Ounce2NX checkout (no "
-                      "tools/engine/o2n_engine.py)." % what)
+        raise Failure("not_ounce2nx",
+                      "%s is not an Ounce2NX checkout (no tools/engine/o2n_engine.py)." % what)
     with open(os.path.join(tree, SOURCE_FILE), "w") as f:
-        json.dump(dict(record, fetched=time.strftime("%Y-%m-%dT%H:%M:%S")), f, indent=1)
+        json.dump(dict(record, fetched=stamp()), f, indent=1)
     os.rename(tree, target)
 
 
 def read_source(checkout):
     try:
         with open(os.path.join(checkout, SOURCE_FILE)) as f:
-            src = json.load(f)
+            record = json.load(f)
     except (OSError, ValueError):
-        raise Failure("not_downloaded", "%s was not downloaded by this app (no %s)." % (
-            checkout, SOURCE_FILE), "Build the tools from source instead (Setup).")
-    for k in ("owner", "repo", "ref", "commit"):
-        if not isinstance(src.get(k), str) or not src[k]:
-            raise Failure("not_downloaded", "%s in %s has no %s." % (SOURCE_FILE, checkout, k))
-    return src
+        raise Failure("not_downloaded", "%s was not downloaded by this app (no %s)."
+                      % (checkout, SOURCE_FILE), "Build the tools from source instead (Setup).")
+    for key in ("owner", "repo", "ref", "commit"):
+        value = record.get(key)
+        if not isinstance(value, str) or not value:
+            raise Failure("not_downloaded", "%s in %s has no %s." % (SOURCE_FILE, checkout, key))
+    return record
+
+
+# --- Toolkit ------------------------------------------------------------------
+
+def read_manifest(zf, asset):
+    try:
+        return json.loads(zf.read("manifest.json").decode("utf-8"))
+    except (KeyError, ValueError):
+        raise Failure("bad_toolkit", "%s has no readable manifest.json." % asset)
+
+
+def check_manifest(manifest, asset, commit):
+    """The toolkit must be of the checkout's commit and of this system."""
+    system, arch = system_tag()
+    if manifest.get("commit") != commit:
+        raise Failure("bad_toolkit", "%s was built from commit %s, the checkout is %s."
+                      % (asset, str(manifest.get("commit"))[:12], commit[:12]))
+    if (manifest.get("os"), manifest.get("arch")) != (system, arch):
+        raise Failure("bad_toolkit", "%s is for %s-%s."
+                      % (asset, manifest.get("os"), manifest.get("arch")))
+
+
+def check_file_list(entries, listed, asset):
+    """Archive and manifest must name the same files, all in allowed places."""
+    present = {"/".join(safe_name(e.filename)) for e in entries if not e.is_dir()}
+    for name in sorted(present - {"manifest.json"}):
+        if not name.startswith(TOOLKIT_DIRS):
+            raise Failure("unsafe_archive", "%s holds %s, outside %s."
+                          % (asset, name, ", ".join(TOOLKIT_DIRS)))
+        if name not in listed:
+            raise Failure("bad_toolkit", "%s holds %s, which its manifest does not list."
+                          % (asset, name))
+    absent = (set(listed) | set(TOOLKIT_CRITICAL)) - present
+    if absent:
+        raise Failure("bad_toolkit", "%s lacks %s." % (asset, min(absent)))
+
+
+def install_toolkit(archive, want, digest, checkout, src, work):
+    """Verifies the toolkit archive `want` and moves its files into the
+    checkout. Returns their names. `src` has the checkout's commit and ref."""
+    try:
+        zf = zipfile.ZipFile(archive)
+    except zipfile.BadZipFile:
+        raise Failure("bad_toolkit", "%s is damaged." % want)
+    tree = os.path.join(work, "tree")
+    with zf:
+        entries = check_entries(zf)
+        manifest = read_manifest(zf, want)
+        check_manifest(manifest, want, src["commit"])
+        hashes = manifest.get("files") or {}
+        check_file_list(entries, hashes, want)
+        os.makedirs(tree)
+        unpack(zf, [e for e in entries if e.filename != "manifest.json"], tree)
+
+    def unpacked(name):
+        return os.path.join(tree, *name.split("/"))
+
+    # Every hash is checked before the first file moves.
+    for name, expected in hashes.items():
+        if file_sha256(unpacked(name)) != expected:
+            raise Failure("hash_mismatch", "%s in %s does not match its manifest." % (name, want))
+    names = sorted(hashes)
+    for name in names:
+        final = os.path.join(checkout, *name.split("/"))
+        os.makedirs(os.path.dirname(final), exist_ok=True)
+        if os.path.isdir(final) and not os.path.islink(final):
+            raise Failure("exists", "%s is a folder." % final)
+        os.replace(unpacked(name), final)
+
+    record_path = os.path.join(checkout, TOOLKIT_FILE)
+    os.makedirs(os.path.dirname(record_path), exist_ok=True)
+    with open(record_path + ".tmp", "w") as f:
+        json.dump(dict(manifest, asset=want, asset_sha256=digest, ref=src["ref"],
+                       installed=stamp()), f, indent=1)
+    os.replace(record_path + ".tmp", record_path)
+    return names
+
+
+def toolkit_installed(target, sha, digest):
+    """Whether the checkout already has the toolkit with this commit and archive
+    hash: all its files are there and the critical ones are unchanged."""
+    record = read_json(os.path.join(target, TOOLKIT_FILE))
+    if not isinstance(record, dict):
+        return False
+    if record.get("commit") != sha or record.get("asset_sha256") != digest:
+        return False
+    hashes = record.get("files")
+    if not isinstance(hashes, dict):
+        return False
+
+    def path(name):
+        return os.path.join(target, *safe_name(name))
+
+    try:
+        if not all(os.path.isfile(path(name)) for name in hashes):
+            return False
+        return all(name in hashes and file_sha256(path(name)) == hashes[name]
+                   for name in TOOLKIT_CRITICAL)
+    except (Failure, OSError):
+        return False
+
+
+# --- What the app carries -----------------------------------------------------
+
+def install_python(payload, parent, name):
+    """Copies the payload's Python to <parent>/python/<name>, unless a finished
+    copy is there; returns the interpreter's path."""
+    if not isinstance(name, str) or not PLAIN_NAME_RE.fullmatch(name):
+        raise Failure("bad_payload", "%s names no Python." % PAYLOAD_FILE)
+    interpreter = ("python.exe",) if os.name == "nt" else ("bin", "python3")
+    source = os.path.join(payload, "python")
+    if not os.path.isfile(os.path.join(source, *interpreter)):
+        raise Failure("bad_payload", "The app's Python is missing.", "Download the app again.")
+    final = os.path.join(parent, "python", name)
+    marker = os.path.join(final, ".o2n-complete")
+    program = os.path.join(final, *interpreter)
+    if os.path.isfile(marker) and os.path.isfile(program):
+        return program
+    os.makedirs(os.path.dirname(final), exist_ok=True)
+    with scratch_dir(".o2n-python-", os.path.dirname(final)) as work:
+        total = sum(len(files) for _, _, files in os.walk(source))
+        copied = 0
+
+        def copy_one(src, dst):
+            nonlocal copied
+            shutil.copy2(src, dst)
+            copied += 1
+            if not copied % 250:
+                progress("python", copied, total, "files", "Copying Python")
+
+        progress("python", 0, total, "files", "Copying Python")
+        tree = os.path.join(work, "python")
+        shutil.copytree(source, tree, symlinks=True, copy_function=copy_one)
+        with open(os.path.join(tree, ".o2n-complete"), "w") as f:
+            f.write(name + "\n")
+        if os.path.exists(final):  # left over from a copy that was cut off
+            shutil.rmtree(final)
+        os.rename(tree, final)
+        progress("python", total, total, "files", "Python copied")
+    return program
+
+
+def payload_file(payload, doc, key):
+    """The path of the payload's file `key`, once its hash matched."""
+    name = doc.get(key)
+    if not isinstance(name, str) or not PLAIN_NAME_RE.fullmatch(name):
+        raise Failure("bad_payload", "%s names no %s." % (PAYLOAD_FILE, key))
+    path = os.path.join(payload, name)
+    if not os.path.isfile(path) or file_sha256(path) != doc.get(key + "_sha256"):
+        raise Failure("hash_mismatch", "%s does not match %s." % (name, PAYLOAD_FILE),
+                      "Download the app again.")
+    return path
+
+
+def cmd_bundled(args):
+    """Nothing is run from the app's own folder afterwards: an AppImage's
+    vanishes when the app closes, and a shader pack build lasts longer."""
+    if len(args) != 2:
+        raise Failure("usage", "usage: bundled <payload> <dir>")
+    payload, parent = map(user_path, args)
+    try:
+        with open(os.path.join(payload, PAYLOAD_FILE), encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        raise Failure("no_payload", "This app carries no version of its own.")
+    sha = doc.get("commit") if isinstance(doc, dict) else None
+    if not isinstance(sha, str) or not COMMIT_RE.fullmatch(sha):
+        raise Failure("bad_payload", "%s names no commit." % PAYLOAD_FILE)
+    owner, name = check_repo_name("%s/%s" % (doc.get("owner"), doc.get("repo")))
+    ref = doc.get("ref")
+    if not isinstance(ref, str) or not ref:
+        ref = sha
+    source = payload_file(payload, doc, "source")
+    toolkit = payload_file(payload, doc, "toolkit")
+    python = install_python(payload, parent, doc.get("python"))
+
+    checkouts = os.path.join(parent, "checkouts")
+    target = os.path.join(checkouts, "%s-%s" % (name, sha[:12]))
+    existing = os.path.exists(target)
+    if existing:
+        if recorded_commit(target) != sha:
+            raise Failure("exists", "%s exists already." % target, "Delete it first.")
+    else:
+        os.makedirs(checkouts, exist_ok=True)
+        with scratch_dir(".o2n-app-", checkouts) as work:
+            progress("source", 0, 0, "", "Unpacking the source")
+            record = {"owner": owner, "repo": name, "ref": ref, "commit": sha, "origin": "app",
+                      "archive_sha256": doc["source_sha256"],
+                      "archive_size": os.path.getsize(source)}
+            install_source(source, sha, target, work, record, "The app's source")
+    if not toolkit_installed(target, sha, doc["toolkit_sha256"]):
+        with scratch_dir(".o2n-toolkit-", target) as work:
+            progress("toolkit", 0, 0, "", "Unpacking the tools")
+            install_toolkit(toolkit, os.path.basename(toolkit), doc["toolkit_sha256"], target,
+                            {"commit": sha, "ref": ref}, work)
+    return {"dir": target, "commit": sha, "python": python, "existing": existing}
+
+
+# --- Commands that talk to GitHub ---------------------------------------------
+
+def release_row(release, asset):
+    attached = {a.get("name") for a in release.get("assets") or []}
+    tag = release.get("tag_name")
+    return {"tag": tag, "name": release.get("name") or tag,
+            "date": (release.get("published_at") or "")[:10],
+            "prerelease": bool(release.get("prerelease")),
+            "toolkit": asset in attached and "SHA256SUMS" in attached}
+
+
+def cmd_repo(args):
+    if len(args) != 1:
+        raise Failure("usage", "usage: repo <owner/repo>")
+    owner, name = check_repo_name(args[0])
+    info = repo_api(owner, name)
+    releases = repo_api(owner, name, "/releases?per_page=30")
+    asset = toolkit_asset()
+    if not isinstance(releases, list):
+        releases = []
+    rows = [release_row(r, asset) for r in releases if not r.get("draft")]
+    return {"owner": owner, "repo": name, "default_branch": info.get("default_branch"),
+            "releases": rows, "toolkit_asset": asset}
+
+
+def cmd_source(args):
+    if len(args) != 3:
+        raise Failure("usage", "usage: source <owner/repo> <ref> <dir>")
+    owner, name = check_repo_name(args[0])
+    ref, parent = args[1], user_path(args[2])
+    if not ref or ref.startswith("-") or "\0" in ref:
+        raise Failure("usage", "%r is not a tag or a branch." % ref)
+    answer = repo_api(owner, name, "/commits/%s" % quoted(ref))
+    sha = answer.get("sha") if isinstance(answer, dict) else None
+    if not sha or not COMMIT_RE.fullmatch(sha):
+        raise Failure("bad_answer", "GitHub named no commit for %s." % ref)
+    emit("log", level="info", text="%s/%s %s is commit %s" % (owner, name, ref, sha))
+    target = os.path.join(parent, "%s-%s" % (name, sha[:12]))
+    result = {"dir": target, "commit": sha, "existing": os.path.exists(target)}
+    if result["existing"]:
+        if recorded_commit(target) != sha:
+            raise Failure("exists", "%s exists already." % target,
+                          "Choose it as a folder, or delete it first.")
+        return result
+    os.makedirs(parent, exist_ok=True)
+    with scratch_dir(".o2n-fetch-", parent) as work:
+        archive = os.path.join(work, "source.zip")
+        url = "%s/%s/%s/zip/%s" % (codeload_base(), owner, name, sha)
+        size, digest = download(url, archive, "source", "the source")
+        record = {"owner": owner, "repo": name, "ref": ref, "commit": sha,
+                  "archive_sha256": digest, "archive_size": size}
+        install_source(archive, sha, target, work, record, "%s/%s at %s" % (owner, name, ref))
+    return result
+
+
+def assets_by_name(release):
+    return {a.get("name"): a for a in release.get("assets") or []}
 
 
 def cmd_toolkit(args):
     if len(args) != 1:
         raise Failure("usage", "usage: toolkit <checkout>")
-    checkout = os.path.abspath(os.path.expanduser(args[0]))
+    checkout = user_path(args[0])
     src = read_source(checkout)
     owner, name = check_repo_name("%s/%s" % (src["owner"], src["repo"]))
+    ref = src["ref"]
+    build_it = "Build the tools from source (Setup)."
     try:
-        rel = get_json("/repos/%s/%s/releases/tags/%s" % (owner, name,
-                                                         urllib.request.quote(src["ref"],
-                                                                              safe="")))
+        release = repo_api(owner, name, "/releases/tags/%s" % quoted(ref))
     except Failure as e:
         if e.code != "not_found":
             raise
-        raise Failure("no_toolkit", "%s is not a release of %s/%s, so it has no prebuilt "
-                      "tools." % (src["ref"], owner, name), "Build the tools from source (Setup).")
-    assets = {a.get("name"): a for a in rel.get("assets") or []}
+        raise Failure("no_toolkit", "%s is not a release of %s/%s, so it has no prebuilt tools."
+                      % (ref, owner, name), build_it)
+    assets = assets_by_name(release)
     want = toolkit_asset()
     if want not in assets or "SHA256SUMS" not in assets:
-        raise Failure("no_toolkit", "Release %s has no %s." % (src["ref"], want),
-                      "Build the tools from source (Setup).")
-    work = tempfile.mkdtemp(prefix=".o2n-toolkit-", dir=checkout)
-    try:
-        sums_path = os.path.join(work, "SHA256SUMS")
-        download(assets["SHA256SUMS"]["browser_download_url"], sums_path, "toolkit", "SHA256SUMS")
-        sums = {}
-        with open(sums_path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                m = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?(\S+)\s*", line)
-                if m:
-                    sums[m.group(2)] = m.group(1).lower()
+        raise Failure("no_toolkit", "Release %s has no %s." % (ref, want), build_it)
+    with scratch_dir(".o2n-toolkit-", checkout) as work:
+        listing = os.path.join(work, "SHA256SUMS")
+        download(assets["SHA256SUMS"]["browser_download_url"], listing, "toolkit", "SHA256SUMS")
+        with open(listing, encoding="utf-8", errors="replace") as f:
+            sums = parse_sums(f)
         if want not in sums:
-            raise Failure("bad_toolkit", "SHA256SUMS of %s does not list %s." % (src["ref"], want))
+            raise Failure("bad_toolkit", "SHA256SUMS of %s does not list %s." % (ref, want))
         archive = os.path.join(work, want)
-        _, digest = download(assets[want]["browser_download_url"], archive, "toolkit",
-                             "the prebuilt tools")
+        url = assets[want]["browser_download_url"]
+        digest = download(url, archive, "toolkit", "the prebuilt tools")[1]
         if digest != sums[want]:
             raise Failure("hash_mismatch", "%s does not match its SHA256SUMS line." % want,
                           "Try again; if it stays, the release is broken.")
         files = install_toolkit(archive, want, digest, checkout, src, work)
-    finally:
-        shutil.rmtree(work, ignore_errors=True)
-    return {"installed": files, "commit": src["commit"], "ref": src["ref"]}
+    return {"installed": files, "commit": src["commit"], "ref": ref}
 
 
-def install_toolkit(archive, want, digest, checkout, src, work):
-    """Checks the toolkit archive against its manifest and the checkout's
-    commit, and puts its files into the checkout; their names."""
-    try:
-        zf = zipfile.ZipFile(archive)
-    except zipfile.BadZipFile:
-        raise Failure("bad_toolkit", "%s is damaged." % want)
-    with zf:
-        infos = check_entries(zf)
-        try:
-            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
-        except (KeyError, ValueError):
-            raise Failure("bad_toolkit", "%s has no readable manifest.json." % want)
-        osn, arch = system_tag()
-        if manifest.get("commit") != src["commit"]:
-            raise Failure("bad_toolkit", "%s was built from commit %s, the checkout is %s." % (
-                want, str(manifest.get("commit"))[:12], src["commit"][:12]))
-        if manifest.get("os") != osn or manifest.get("arch") != arch:
-            raise Failure("bad_toolkit", "%s is for %s-%s." % (want, manifest.get("os"),
-                                                               manifest.get("arch")))
-        files = manifest.get("files") or {}
-        names = {"/".join(safe_name(i.filename)) for i in infos if not i.is_dir()}
-        for n in names - {"manifest.json"}:
-            if not n.startswith(TOOLKIT_DIRS):
-                raise Failure("unsafe_archive", "%s holds %s, outside %s." % (
-                    want, n, ", ".join(TOOLKIT_DIRS)))
-            if n not in files:
-                raise Failure("bad_toolkit", "%s holds %s, which its manifest does not "
-                              "list." % (want, n))
-        missing = (set(files) | set(TOOLKIT_CRITICAL)) - names
-        if missing:
-            raise Failure("bad_toolkit", "%s lacks %s." % (want, sorted(missing)[0]))
-        tree = os.path.join(work, "tree")
-        os.makedirs(tree)
-        unpack(zf, [i for i in infos if i.filename != "manifest.json"], tree)
-    for n, h in files.items():
-        if file_sha256(os.path.join(tree, *n.split("/"))) != h:
-            raise Failure("hash_mismatch", "%s in %s does not match its manifest." % (n, want))
-    # Into place, file by file (a checkout has its own files beside them).
-    for n in sorted(files):
-        dst = os.path.join(checkout, *n.split("/"))
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if os.path.isdir(dst) and not os.path.islink(dst):
-            raise Failure("exists", "%s is a folder." % dst)
-        os.replace(os.path.join(tree, *n.split("/")), dst)
-    record = dict(manifest, asset=want, asset_sha256=digest, ref=src["ref"],
-                  installed=time.strftime("%Y-%m-%dT%H:%M:%S"))
-    tk = os.path.join(checkout, TOOLKIT_FILE)
-    os.makedirs(os.path.dirname(tk), exist_ok=True)
-    with open(tk + ".tmp", "w") as f:
-        json.dump(record, f, indent=1)
-    os.replace(tk + ".tmp", tk)
-    return sorted(files)
-
-
-def cmd_bundled(args):
-    """Installs the version the app carries: its Python, the checkout of its
-    commit and that commit's prebuilt tools. Nothing runs from the app's own
-    folder afterwards (an AppImage's goes away when it closes, and a shader
-    pack build outlives the app)."""
-    if len(args) != 2:
-        raise Failure("usage", "usage: bundled <payload> <dir>")
-    payload, parent = (os.path.abspath(os.path.expanduser(a)) for a in args)
-    try:
-        with open(os.path.join(payload, PAYLOAD_FILE), encoding="utf-8") as f:
-            p = json.load(f)
-    except (OSError, ValueError):
-        raise Failure("no_payload", "This app carries no version of its own.")
-    sha = p.get("commit") if isinstance(p, dict) else None
-    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
-        raise Failure("bad_payload", "%s names no commit." % PAYLOAD_FILE)
-    owner, name = check_repo_name("%s/%s" % (p.get("owner"), p.get("repo")))
-    ref = p.get("ref") if isinstance(p.get("ref"), str) and p.get("ref") else sha
-
-    def item(key):
-        n = p.get(key)
-        if not isinstance(n, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]*", n):
-            raise Failure("bad_payload", "%s names no %s." % (PAYLOAD_FILE, key))
-        path = os.path.join(payload, n)
-        if not os.path.isfile(path) or file_sha256(path) != p.get(key + "_sha256"):
-            raise Failure("hash_mismatch", "%s does not match %s." % (n, PAYLOAD_FILE),
-                          "Download the app again.")
-        return path
-    source, toolkit = item("source"), item("toolkit")
-    py = install_python(payload, parent, p.get("python"))
-
-    target = os.path.join(parent, "checkouts", "%s-%s" % (name, sha[:12]))
-    existing = os.path.exists(target)
-    if existing:
-        try:
-            with open(os.path.join(target, SOURCE_FILE), encoding="utf-8") as f:
-                have = json.load(f)
-        except (OSError, ValueError):
-            have = {}
-        if have.get("commit") != sha:
-            raise Failure("exists", "%s exists already." % target, "Delete it first.")
-    else:
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        work = tempfile.mkdtemp(prefix=".o2n-app-", dir=os.path.dirname(target))
-        try:
-            emit("progress", task="source", done=0, total=0, unit="", text="Unpacking the source")
-            install_source(source, sha, target, work,
-                           {"owner": owner, "repo": name, "ref": ref, "commit": sha,
-                            "origin": "app", "archive_sha256": p["source_sha256"],
-                            "archive_size": os.path.getsize(source)}, "The app's source")
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-    if not toolkit_installed(target, sha, p["toolkit_sha256"]):
-        work = tempfile.mkdtemp(prefix=".o2n-toolkit-", dir=target)
-        try:
-            emit("progress", task="toolkit", done=0, total=0, unit="",
-                 text="Unpacking the tools")
-            install_toolkit(toolkit, os.path.basename(toolkit), p["toolkit_sha256"], target,
-                            {"commit": sha, "ref": ref}, work)
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-    return {"dir": target, "commit": sha, "python": py, "existing": existing}
-
-
-def toolkit_installed(target, sha, digest):
-    try:
-        with open(os.path.join(target, TOOLKIT_FILE), encoding="utf-8") as f:
-            tk = json.load(f)
-    except (OSError, ValueError):
-        return False
-    if not isinstance(tk, dict) or tk.get("commit") != sha or tk.get("asset_sha256") != digest:
-        return False
-    files = tk.get("files")
-    if not isinstance(files, dict):
-        return False
-    try:
-        return (all(os.path.isfile(os.path.join(target, *safe_name(name))) for name in files)
-                and all(name in files and file_sha256(os.path.join(target, *safe_name(name))) == files[name]
-                        for name in TOOLKIT_CRITICAL))
-    except (Failure, OSError):
-        return False
-
-
-def install_python(payload, parent, name):
-    """Copies the payload's Python to <parent>/python/<name> once; its
-    executable."""
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+\-]*", name):
-        raise Failure("bad_payload", "%s names no Python." % PAYLOAD_FILE)
-    exe = ["python.exe"] if os.name == "nt" else ["bin", "python3"]
-    src = os.path.join(payload, "python")
-    if not os.path.isfile(os.path.join(src, *exe)):
-        raise Failure("bad_payload", "The app's Python is missing.", "Download the app again.")
-    dest = os.path.join(parent, "python", name)
-    if not (os.path.isfile(os.path.join(dest, ".o2n-complete")) and
-            os.path.isfile(os.path.join(dest, *exe))):
-        os.makedirs(os.path.dirname(dest), exist_ok=True)
-        work = tempfile.mkdtemp(prefix=".o2n-python-", dir=os.path.dirname(dest))
-        try:
-            total = sum(len(files) for _, _, files in os.walk(src))
-            done = [0]
-
-            def copy(a, b):
-                shutil.copy2(a, b)
-                done[0] += 1
-                if done[0] % 250 == 0:
-                    emit("progress", task="python", done=done[0], total=total, unit="files",
-                         text="Copying Python")
-            emit("progress", task="python", done=0, total=total, unit="files",
-                 text="Copying Python")
-            tree = os.path.join(work, "python")
-            shutil.copytree(src, tree, symlinks=True, copy_function=copy)
-            with open(os.path.join(tree, ".o2n-complete"), "w") as f:
-                f.write(name + "\n")
-            if os.path.exists(dest):  # a copy that did not finish
-                shutil.rmtree(dest)
-            os.rename(tree, dest)
-            emit("progress", task="python", done=total, total=total, unit="files",
-                 text="Python copied")
-        finally:
-            shutil.rmtree(work, ignore_errors=True)
-    return os.path.join(dest, *exe)
-
-
-def file_sha256(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(CHUNK), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-# --- Update check (notify only) -----------------------------------------------
-
-VERSION_RE = re.compile(r"v?PKP(\d+(?:\.\d+){0,3})(?:-pre(\d+))?")
-
+# --- Newer versions -----------------------------------------------------------
 
 def version_key(text):
-    """Sort key of PKP1.1 / vPKP1.2-pre1, or None: a full release sorts after
-    its test builds (PKP1.2-pre3 < PKP1.2 < PKP1.2.1-pre1)."""
+    """A sortable key for PKP1.1 or vPKP1.2-pre1, else None. Test builds come
+    before their full release: PKP1.2-pre3 < PKP1.2 < PKP1.2.1-pre1."""
     m = VERSION_RE.fullmatch(text or "")
     if not m:
         return None
-    nums = [int(n) for n in m.group(1).split(".")]
-    nums += [0] * (4 - len(nums))
-    pre = m.group(2)
-    return tuple(nums) + ((0, int(pre)) if pre is not None else (1, 0))
+    numbers = [int(part) for part in m.group(1).split(".")]
+    numbers.extend([0] * (4 - len(numbers)))
+    test = m.group(2)
+    tail = [1, 0] if test is None else [0, int(test)]
+    return tuple(numbers + tail)
 
 
-def decide_update(releases, current, testing):
-    """releases: GitHub's release list. The fixed tag "testing" (the
-    console's test feed), drafts and tags that are no version are left out."""
-    have = version_key(current)
-    if have is None:
-        raise Failure("usage", "%r is not a PKP2NX version." % current)
-    best = {}
-    for r in releases if isinstance(releases, list) else []:
-        if not isinstance(r, dict) or r.get("draft"):
+def newest_releases(releases):
+    """{"release" / "test": (key, tag, page)} of the newest of each kind.
+    Drafts and tags that are no version (the "testing" feed) do not count."""
+    newest = {}
+    for entry in releases if isinstance(releases, list) else []:
+        if not isinstance(entry, dict) or entry.get("draft"):
             continue
-        tag = r.get("tag_name") or ""
+        tag = entry.get("tag_name") or ""
         key = version_key(tag)
         if key is None:
             continue
-        kind = "test" if r.get("prerelease") else "release"
-        if kind not in best or key > best[kind][0]:
-            best[kind] = (key, tag, r.get("html_url") or "")
-    pick = None
-    if "release" in best and best["release"][0] > have:
-        pick = ("release",) + best["release"]
-    if testing and "test" in best and best["test"][0] > max(have, pick[1] if pick else have):
-        pick = ("test",) + best["test"]
-    if not pick:
+        kind = "test" if entry.get("prerelease") else "release"
+        if kind not in newest or newest[kind][0] < key:
+            newest[kind] = (key, tag, entry.get("html_url") or "")
+    return newest
+
+
+def decide_update(releases, current, testing):
+    """What, in GitHub's release list, is newer than the version `current`."""
+    have = version_key(current)
+    if have is None:
+        raise Failure("usage", "%r is not a PKP2NX version." % current)
+    newest = newest_releases(releases)
+    state, best = None, have
+    for kind in ("release", "test") if testing else ("release",):
+        if kind in newest and newest[kind][0] > best:
+            state, best = kind, newest[kind][0]
+    if state is None:
         return {"state": "up_to_date", "current": current}
-    state, _, tag, url = pick
-    if not url.startswith("https://github.com/"):
-        url = ""
-    return {"state": state, "current": current, "version": tag[1:] if tag.startswith("v") else tag,
-            "url": url, "tag": tag}
+    _, tag, page = newest[state]
+    return {"state": state, "current": current,
+            "version": tag[1:] if tag.startswith("v") else tag,
+            "url": page if page.startswith("https://github.com/") else "", "tag": tag}
+
+
+def split_testing(args):
+    return "--testing" in args, [a for a in args if a != "--testing"]
 
 
 def cmd_updates(args):
-    testing = "--testing" in args
-    args = [a for a in args if a != "--testing"]
+    testing, args = split_testing(args)
     if len(args) != 2:
         raise Failure("usage", "usage: updates <owner/repo> <version> [--testing]")
     owner, name = check_repo_name(args[0])
-    rels = get_json("/repos/%s/%s/releases?per_page=30" % (owner, name))
-    return decide_update(rels, args[1], testing)
+    return decide_update(repo_api(owner, name, "/releases?per_page=30"), args[1], testing)
 
 
-# --- Desktop app updates (download and check; the app installs) -------------
+# --- The release signature ----------------------------------------------------
+# The key that signs the console's updates (games/pokopia/swupd_key.h.in,
+# fingerprint 6c55c3b9c8c04488) signs each release's tag and SHA256SUMS too:
+# SHA256SUMS.sig is the raw Ed25519 signature of signed_message().
 
-# The production key that signs the console's updates (games/pokopia/
-# swupd_key.h.in, fingerprint 6c55c3b9c8c04488) also signs each release's
-# tag and SHA256SUMS (SHA256SUMS.sig, raw Ed25519 of signed_message()).
 PROD_KEY = bytes.fromhex("6c55c3b9c8c04488d7ef8a0f5b4a428f98263abdcd4c1c2607a1fbda896bbfda")
 
-# Ed25519 verification (RFC 8032, section 6's reference algorithm): only the
-# check, and only Python's standard library.
-_P = 2 ** 255 - 19
-_L = 2 ** 252 + 27742317777372353535851937790883648493
-_D = -121665 * pow(121666, _P - 2, _P) % _P
-_SQRT_M1 = pow(2, (_P - 1) // 4, _P)
+# Ed25519 verification after RFC 8032, with the standard library only. Points
+# are (X, Y, Z) on -x^2 + y^2 = 1 + d x^2 y^2; the addition law used has no
+# exceptional cases on this curve, so it doubles too.
+_P = (1 << 255) - 19
+_L = (1 << 252) + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, -1, _P) % _P
+_ROOT_MINUS_ONE = pow(2, (_P - 1) // 4, _P)
+_NEUTRAL = (0, 1, 1)
 
 
-def _add(a, b):
-    x1, y1, z1, t1 = a
-    x2, y2, z2, t2 = b
-    pa = (y1 - x1) * (y2 - x2) % _P
-    pb = (y1 + x1) * (y2 + x2) % _P
-    pc = 2 * t1 * t2 * _D % _P
-    pd = 2 * z1 * z2 % _P
-    e, f, g, h = pb - pa, pd - pc, pd + pc, pb + pa
-    return (e * f % _P, g * h % _P, f * g % _P, e * h % _P)
+def _add(first, second):
+    x1, y1, z1 = first
+    x2, y2, z2 = second
+    zz = z1 * z2 % _P
+    square = zz * zz % _P
+    xx = x1 * x2 % _P
+    yy = y1 * y2 % _P
+    dxy = _D * xx * yy % _P
+    low, high = square - dxy, square + dxy
+    cross = (x1 + y1) * (x2 + y2) - xx - yy
+    return (zz * low * cross % _P, zz * high * (yy + xx) % _P, low * high % _P)
 
 
-def _mul(s, pt):
-    q = (0, 1, 1, 0)
-    while s > 0:
-        if s & 1:
-            q = _add(q, pt)
-        pt = _add(pt, pt)
-        s >>= 1
-    return q
+def _times(scalar, point):
+    total = _NEUTRAL
+    for bit in bin(scalar)[2:]:
+        total = _add(total, total)
+        if bit == "1":
+            total = _add(total, point)
+    return total
 
 
-def _x(y, sign):
+def _same(a, b):
+    return not ((a[0] * b[2] - b[0] * a[2]) % _P or (a[1] * b[2] - b[1] * a[2]) % _P)
+
+
+def _decode(encoded):
+    """The point of a 32-byte encoding, or None if there is none."""
+    number = int.from_bytes(encoded, "little")
+    odd, y = divmod(number, 1 << 255)
     if y >= _P:
         return None
-    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P)
-    if x2 == 0:
-        return None if sign else 0
-    x = pow(x2, (_P + 3) // 8, _P)
-    if (x * x - x2) % _P:
-        x = x * _SQRT_M1 % _P
-    if (x * x - x2) % _P:
-        return None
-    if (x & 1) != sign:
+    if y == 1:  # x = 0, which has no odd form
+        return None if odd else (0, 1, 1)
+    x_squared = (y * y - 1) * pow(_D * y * y + 1, -1, _P) % _P
+    x = pow(x_squared, (_P + 3) // 8, _P)
+    if x * x % _P != x_squared:
+        x = x * _ROOT_MINUS_ONE % _P
+        if x * x % _P != x_squared:
+            return None
+    # For y = -1 an odd x = 0 passes, as _P, which is 0 in the field.
+    if x & 1 != odd:
         x = _P - x
-    return x
+    return (x, y, 1)
 
 
-def _point(b):
-    if len(b) != 32:
-        return None
-    y = int.from_bytes(b, "little")
-    sign, y = y >> 255, y & ((1 << 255) - 1)
-    x = _x(y, sign)
-    return None if x is None else (x, y, 1, x * y % _P)
-
-
-_GY = 4 * pow(5, _P - 2, _P) % _P
-_G = (_x(_GY, 0), _GY, 1, _x(_GY, 0) * _GY % _P)
+_BASE = _decode((4 * pow(5, -1, _P) % _P).to_bytes(32, "little"))
 
 
 def ed25519_ok(public, msg, sig):
     """Whether sig is public's Ed25519 signature of msg."""
     if len(public) != 32 or len(sig) != 64:
         return False
-    a, r = _point(public), _point(sig[:32])
-    s = int.from_bytes(sig[32:], "little")
-    if a is None or r is None or s >= _L:
+    encoded_r, s = sig[:32], int.from_bytes(sig[32:], "little")
+    key, r = _decode(public), _decode(encoded_r)
+    if key is None or r is None or s >= _L:
         return False
-    h = int.from_bytes(hashlib.sha512(sig[:32] + public + msg).digest(), "little") % _L
-    left, right = _mul(s, _G), _add(r, _mul(h, a))
-    return (left[0] * right[2] - right[0] * left[2]) % _P == 0 and \
-        (left[1] * right[2] - right[1] * left[2]) % _P == 0
-
-
-def app_asset():
-    """The release file of the desktop app for this system, or None."""
-    osn, arch = system_tag()
-    return {("windows", "x86_64"): "PKP2NX-windows-x86_64.zip",
-            ("linux", "x86_64"): "PKP2NX-x86_64.AppImage",
-            ("macos", "arm64"): "PKP2NX-macos-arm64.zip"}.get((osn, arch))
+    challenge = hashlib.sha512(encoded_r + public + msg).digest()
+    k = int.from_bytes(challenge, "little") % _L
+    return _same(_times(s, _BASE), _add(r, _times(k, key)))
 
 
 def signed_message(tag, sums):
-    """What SHA256SUMS.sig signs: the release's tag and its SHA256SUMS, so a
-    signed list of an older release cannot pass under a newer tag."""
-    return b"PKP2NX release " + tag.encode("utf-8") + b"\n" + sums
+    """The signed bytes: the tag is part of them, so that the signed list of an
+    older release does not pass under a newer tag."""
+    return b"".join((b"PKP2NX release ", tag.encode("utf-8"), b"\n", sums))
 
+
+# --- Desktop app update: download and verify; the app installs ----------------
 
 def asset_url(asset):
-    """A release file's download address: GitHub's own (or the stand-in
-    server of the tests, O2N_GITHUB_API)."""
+    """Where a release file is: on github.com, or on the tests' stand-in."""
     url = asset.get("browser_download_url") or ""
-    test = os.environ.get("O2N_GITHUB_API")
-    if url.startswith("https://github.com/") or (test and url.startswith(test.rstrip("/") + "/")):
-        return url
-    raise Failure("bad_answer", "GitHub named an unexpected download address: %s." % url)
+    allowed = ["https://github.com/"]
+    stand_in = os.environ.get("O2N_GITHUB_API")
+    if stand_in:
+        allowed.append(stand_in.rstrip("/") + "/")
+    if not url.startswith(tuple(allowed)):
+        raise Failure("bad_answer", "GitHub named an unexpected download address: %s." % url)
+    return url
 
 
-def parse_sums(text):
-    sums = {}
-    for line in text.splitlines():
-        m = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?(\S+)\s*", line)
-        if m:
-            sums[m.group(2)] = m.group(1).lower()
-    return sums
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def cmd_app_update(args, key=None):
-    """app-update <owner/repo> <version> <dir>: the newest full release newer
-    than <version>, if any, downloaded for this system into <dir>/<tag>/ and
-    checked: SHA256SUMS against SHA256SUMS.sig (the production key), the file
-    against SHA256SUMS. A test build only with --testing, which the app
-    passes only when the player asks for one in Settings: never by itself."""
-    testing = "--testing" in args
-    args = [a for a in args if a != "--testing"]
+    """A test build only with --testing, which the app passes only when the
+    player asked for test builds in Settings."""
+    testing, args = split_testing(args)
     if len(args) != 3:
         raise Failure("usage", "usage: app-update <owner/repo> <version> <dir> [--testing]")
     owner, name = check_repo_name(args[0])
-    found = decide_update(get_json("/repos/%s/%s/releases?per_page=30" % (owner, name)),
-                          args[1], testing)
+    found = decide_update(repo_api(owner, name, "/releases?per_page=30"), args[1], testing)
     if found["state"] not in ("release", "test"):
         return found
     want = app_asset()
     if want is None:
         raise Failure("no_app", "There is no desktop app download for this system.",
                       "Download it by hand from the release page.")
-    tag = found["tag"]
-    rel = get_json("/repos/%s/%s/releases/tags/%s" % (owner, name,
-                                                     urllib.request.quote(tag, safe="")))
-    assets = {a.get("name"): a for a in rel.get("assets") or []}
-    for need in (want, "SHA256SUMS", "SHA256SUMS.sig"):
-        if need not in assets:
-            raise Failure("no_app", "Release %s has no %s, so it cannot update the app "
-                          "by itself." % (found["version"], need),
-                          "Download it by hand from the release page.")
-    out = os.path.join(os.path.abspath(os.path.expanduser(args[2])), tag)
-    os.makedirs(out, exist_ok=True)
-    sums_path, sig_path = os.path.join(out, "SHA256SUMS"), os.path.join(out, "SHA256SUMS.sig")
-    download(asset_url(assets["SHA256SUMS"]), sums_path, "app", "SHA256SUMS")
-    download(asset_url(assets["SHA256SUMS.sig"]), sig_path, "app", "SHA256SUMS.sig")
-    with open(sums_path, "rb") as f:
-        sums_bytes = f.read()
-    with open(sig_path, "rb") as f:
-        sig = f.read()
-    if not ed25519_ok(key or PROD_KEY, signed_message(tag, sums_bytes), sig):
-        raise Failure("bad_signature", "The release's checksum list is not signed by "
-                      "PKP2NX's key, so it was not installed.",
+    tag, version = found["tag"], found["version"]
+    assets = assets_by_name(repo_api(owner, name, "/releases/tags/%s" % quoted(tag)))
+    for needed in (want, "SHA256SUMS", "SHA256SUMS.sig"):
+        if needed not in assets:
+            raise Failure("no_app", "Release %s has no %s, so it cannot update the app by itself."
+                          % (version, needed), "Download it by hand from the release page.")
+    folder = os.path.join(user_path(args[2]), tag)
+    os.makedirs(folder, exist_ok=True)
+
+    def fetch(filename, text):
+        dest = os.path.join(folder, filename)
+        if filename == want:  # takes its name only once it is verified
+            dest += ".part"
+        return dest, download(asset_url(assets[filename]), dest, "app", text)[1]
+
+    lists = [fetch(n, n)[0] for n in ("SHA256SUMS", "SHA256SUMS.sig")]
+    sums_bytes, signature = map(read_bytes, lists)
+    if not ed25519_ok(key or PROD_KEY, signed_message(tag, sums_bytes), signature):
+        raise Failure("bad_signature", "The release's checksum list is not signed by PKP2NX's "
+                      "key, so it was not installed.",
                       "Download the app by hand from the release page, and report this.")
-    sums = parse_sums(sums_bytes.decode("utf-8", "replace"))
+    sums = parse_sums(sums_bytes.decode("utf-8", "replace").splitlines())
     if want not in sums:
-        raise Failure("bad_app", "SHA256SUMS of %s does not list %s." % (found["version"], want))
-    path = os.path.join(out, want)
-    _, digest = download(asset_url(assets[want]), path + ".part", "app",
-                         "PKP2NX " + found["version"])
+        raise Failure("bad_app", "SHA256SUMS of %s does not list %s." % (version, want))
+    partial, digest = fetch(want, "PKP2NX " + version)
     if digest != sums[want]:
-        os.remove(path + ".part")
+        os.remove(partial)
         raise Failure("hash_mismatch", "The download does not match its checksum.",
                       "Try again; if it stays, the release is broken.")
-    os.replace(path + ".part", path)
+    path = os.path.join(folder, want)
+    os.replace(partial, path)
     return dict(found, file=path, asset=want)
 
 
-COMMANDS = {"hello": lambda a: {}, "repo": cmd_repo, "source": cmd_source,
-            "toolkit": cmd_toolkit, "bundled": cmd_bundled, "updates": cmd_updates,
-            "app-update": cmd_app_update}
+# --- Command line -------------------------------------------------------------
+
+COMMANDS = {
+    "hello": lambda args: {},
+    "repo": cmd_repo,
+    "source": cmd_source,
+    "toolkit": cmd_toolkit,
+    "bundled": cmd_bundled,
+    "updates": cmd_updates,
+    "app-update": cmd_app_update,
+}
+
+
+def run(argv):
+    command = COMMANDS.get(argv[0]) if argv else None
+    if command is None:
+        raise Failure("usage", "commands: " + ", ".join(COMMANDS))
+    return command(argv[1:])
 
 
 def main(argv):
     emit("hello", protocol=PROTOCOL, engine="o2n-fetch", version=VERSION,
          platform="-".join(system_tag()))
-    ok = False
+    status = 1
     try:
-        if not argv or argv[0] not in COMMANDS:
-            raise Failure("usage", "commands: " + ", ".join(COMMANDS))
-        emit("result", data=COMMANDS[argv[0]](argv[1:]))
-        ok = True
+        emit("result", data=run(argv))
+        status = 0
     except Failure as e:
         emit("error", code=e.code, text=e.text, fix=e.fix)
-    except Exception as e:  # never a bare traceback on the protocol's stdout
+    except Exception as e:  # the app must get JSON, never a traceback
         emit("error", code="internal", text="%s: %s" % (type(e).__name__, e), fix="")
-    emit("end", ok=ok)
-    return 0 if ok else 1
+    emit("end", ok=status == 0)
+    return status
 
 
 if __name__ == "__main__":

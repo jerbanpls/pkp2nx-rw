@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The movie pack maker's own parts (tools/host/o2n_movies.py): the padded WebM,
+the pack's table and the check of a pack. No ffmpeg, made-up bytes only."""
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/host"))
+import o2n_movies as movies  # noqa: E402
+
+
+def webm(payload):
+    size = (1 << 56 | len(payload)).to_bytes(8, "big")
+    return movies.EBML + b"\x81\x00" + movies.SEGMENT + size + payload
+
+
+class Pack(unittest.TestCase):
+    def test_fill(self):
+        new = webm(b"v" * 40)
+        out = movies.fill_to(new, 4096, 16)
+        self.assertEqual(len(out) % 16, 0)
+        _, _, contents, size, _ = movies.segment(out)
+        self.assertEqual(contents + size, 4096)
+        self.assertEqual(out[len(new)], movies.VOID)
+        with self.assertRaises(movies.Error):
+            movies.fill_to(new, len(new) + 16, 16)
+
+    def test_pack_and_check(self):
+        with tempfile.TemporaryDirectory() as temp:
+            rom = Path(temp)
+            (rom / "a.webm").write_bytes(b"old movie" * 100)
+            ranges = [{"path": "a.webm", "file_size": 900, "offset": 0, "data": b"new" * 7,
+                       "check": movies.fnv64((b"old movie" * 100)[:21])}]
+            pack = str(rom / "movies.pack")
+            movies.write_pack(pack, ranges)
+            self.assertEqual(movies.read_pack(pack)[0]["length"], 21)
+            wanted = [movies.Movie(n, n, 900, 0, 900) for n in ("a.webm", "b.webm")]
+            report = movies.check_pack(temp, wanted, pack)
+            self.assertEqual((report["missing"], report["stale"]), (["b.webm"], []))
+            with self.assertRaises(movies.Error):
+                movies.write_pack(pack, ranges + ranges)
+
+
+if __name__ == "__main__":
+    unittest.main()

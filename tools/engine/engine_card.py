@@ -1,0 +1,366 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The console's SD card: reaching it (FTP, USB or a folder), what is on it,
+copying to it and from it."""
+import contextlib
+import os
+import time
+
+import engine_copied as record
+import engine_core as core
+import engine_profiles as profiles
+import engine_tools as tools
+
+# The sdftp.py command of each push.
+PUSH = {name: "cmd_push_" + name
+        for name in ("game", "ini", "nsp", "fix", "movies", "romfs", "pack", "code")}
+# The parts each one records as copied. The pack's record holds the fix pack
+# with it, so fix alone records nothing.
+PUSH_RECORDS = {"game": ("title", "code", "ini", "pack", "movies"), "nsp": ("title",),
+                "ini": ("ini",), "movies": ("movies",), "romfs": ("romfs",), "fix": (),
+                "pack": ("pack",), "code": ("code",)}
+# push changed: (part, the push that sends it), in the order sent.
+_CHANGED_ORDER = (("code", "code"), ("title", "nsp"), ("ini", "ini"), ("pack", "pack"),
+                  ("movies", "movies"), ("romfs", "romfs"))
+PULL = {"modules": "cmd_pull_modules"}
+LOADING_SCREENS = ("light", "dark", "off")
+_MODULES_FIX = ("Install the title on the console, start the game and let it run for a minute "
+                "(without a shader pack it draws nothing), then fetch again. If it ran and none "
+                "appear: turn on the log in the settings app (Troubleshooting), start the game "
+                "again, then fetch the logs on the Console page.")
+
+
+# --- reaching it ------------------------------------------------------------------------
+
+class CardProgress:
+    """o2n_card's progress as progress lines, at most four a second over all
+    files (files already the same come many a second), and always the last."""
+
+    last = 0.0  # the last line of any file
+
+    def __init__(self, name, size, done_before, total):
+        self.name, self.size, self.total = name, size, total
+        self.before = done_before
+        self.sent = self.skip = 0
+
+    def __call__(self, n):
+        self.sent += n
+        done = self.before + self.skip + self.sent
+        now = time.time()
+        if done >= self.total or now - CardProgress.last >= 0.25:
+            CardProgress.last = now
+            core.progress("copy", done, self.total, "bytes", self.name)
+
+
+def _way_help(way):
+    """What helps depends on how the card is reached."""
+    if way == "ftp":
+        return tools.fix_for("console")
+    return tools.fix_for("console_usb" if way in ("usb", "mtp") else "console_folder")
+
+
+def open_card(via):
+    """(sdftp, the card)"""
+    sd = core.sdftp()
+    sd.REPO = core.REPO  # build/ and games/ of the checkout read
+    cards = sd.o2n_card
+    cards.Progress = CardProgress
+    via = via or os.environ.get("O2N_VIA")
+    try:
+        return sd, cards.open_card(via, repo=core.REPO)
+    except cards.CardError as e:
+        raise core.Failure("no_card", core.redact(str(e)), _way_help((via or "ftp").strip()))
+
+
+def with_card(via, work_on):
+    """work_on(sdftp, card), its prints logged, the card closed after."""
+    sd, card = open_card(via)
+    try:
+        with core.scripts_output():
+            return work_on(sd, card)
+    except sd.o2n_card.CardError as e:
+        raise core.Failure("card_error", core.redact(str(e)))
+    finally:
+        with contextlib.suppress(Exception):
+            card.close()
+
+
+# --- what is on it -------------------------------------------------------------------------
+
+def posixpath_base(p):
+    return p.rstrip("/").split("/")[-1]
+
+
+def _parts_there(sd, card, profile, here):
+    """The parts of a game the card still has. here: its folder is on it."""
+    folder = profile["folder"]
+    title = sd.o2n_profile.title_name(profile["name"], folder)
+    parts = [p for p in sd.RM_PARTS if p != "fix"] if here else ["title"]
+    # A half copy's .part file and the modules the game saved are not the part.
+    have = {part for part, path in sd.rm_targets(card, folder, title, parts)
+            if not path.endswith((".part", "/modules"))}
+    if here:
+        names = card.list("%s/games/%s" % (sd.ROOT, folder))
+        if "game.ini" in names:
+            have.add("ini")
+        if "shaders.pack" not in names:
+            have.discard("pack")
+    return have
+
+
+def reconcile_copied(sd, card, on_card, folders=None):
+    """Parts removed on the console (the settings app's Remove) come off the
+    record of each game, or of `folders`, when the record is this card's.
+    Only reads the card. {folder: parts taken off}"""
+    cid = record.read_card_id(sd, card)
+    top = profiles.games_dir()
+    if folders is None:
+        folders = sorted(os.listdir(top)) if os.path.isdir(top) else []
+    dropped = {}
+    for folder in folders:
+        place = os.path.join(top, folder)
+        if not os.path.isfile(os.path.join(place, "profile.ini")):
+            continue
+        done = record.read_copied(folder) if os.path.isfile(record.copied_path(folder)) else {}
+        if not (done and cid and record.read_copied_doc(folder).get("card") == cid):
+            continue
+        try:
+            profile = sd.read_profile(place)
+        except SystemExit:  # a profile sdftp refuses
+            continue
+        have = _parts_there(sd, card, profile, profile["folder"] in on_card)
+        gone = [part for part in record.COPY_PARTS if part in done and part not in have]
+        if gone:
+            record.drop_copied(folder, gone)
+            dropped[folder] = gone
+    return dropped
+
+
+def cmd_card(args, via):
+    def look(sd, card):
+        root = sd.ROOT  # the app's folder on the card
+        there = card.exists(root)
+        names = sorted(card.list(root + "/games")) if there else []
+        names = [posixpath_base(name) for name in names]
+        dropped = reconcile_copied(sd, card, names) if there else {}
+        return {"reachable": True, "ounce2nx": there, "root": root, "games": names,
+                "dropped": dropped}
+
+    return with_card(via, look)
+
+
+# --- push ----------------------------------------------------------------------------
+
+def changed_pushes(parts):
+    """The pushes that bring the card up to date."""
+    status = {p["id"]: p["status"] for p in parts}
+    # Each part on its own, so that one that cannot go (no dump connected, no
+    # title built yet) does not hold the others back.
+    todo = [push for part, push in _CHANGED_ORDER if status.get(part) in ("never", "changed")]
+    if status.get("movies") == "removed":
+        todo.append("unmovies")
+    if not todo and status.get("title") == "missing":
+        raise core.Failure("no_nsp", "The title is not built yet.", "Build the title first.")
+    return todo
+
+
+def remove_movies(sd, card, d, folder):
+    """No movie pack is chosen any more: off the card and off the record."""
+    name = profiles.read_keys(d)[0].get("folder", folder)
+    path = "%s/games/%s/%s" % (sd.ROOT, name, sd.MOVIES_NAME)
+    if card.exists(path):
+        card.remove(path)
+    done = record.read_copied(folder)
+    done.pop("movies", None)
+    record.save_copied(folder, done, record.read_copied_doc(folder).get("card"))
+
+
+class _Push:
+    """One push command."""
+
+    def __init__(self, folder, what):
+        self.folder, self.what = folder, what
+        self.place = profiles.profile_dir(folder)
+        self.info = profiles.game_info(folder)
+        self.before = record.read_copied(folder)
+        # The title as copied before its file was removed on the card.
+        self.removed_title = record.read_copied_doc(folder).get("removed_title")
+        self.sent = []  # card paths really sent, not found the same already
+        self.todo = self.changed() if what == "changed" else [what]
+        if what == "game" and any(p["id"] == "movies" and p["status"] == "removed"
+                                  for p in self.state()):
+            self.todo.append("unmovies")
+
+    def state(self):
+        return record.copy_state(self.info, self.folder)
+
+    def changed(self):
+        return changed_pushes(self.state())
+
+    def check_card(self, sd, card):
+        """What the card itself changes about the plan."""
+        changed = self.what == "changed"
+        if not record.same_card(self.folder, record.card_id(sd, card)):
+            core.emit("log", level="info",
+                      text="Another SD card than the last copy: the record starts over.")
+            self.before, self.removed_title = {}, None
+            again = changed
+        else:  # parts removed on the console go again
+            again = changed and reconcile_copied(sd, card, card.list(sd.ROOT + "/games"),
+                                                 [self.folder])
+        if again:
+            self.todo = self.changed()
+
+    def copy(self, sd, card):
+        self.check_card(sd, card)
+        send = card.send
+
+        def counted(local, base, size, part, progress):
+            self.sent.append(part)
+            return send(local, base, size, part, progress)
+
+        card.send = counted
+        for push in self.todo:
+            if push == "unmovies":
+                remove_movies(sd, card, self.place, self.folder)
+                continue
+            # Looked at before the copy: a file that changes while it goes (a
+            # build ending) then shows as changed since the copy.
+            now = record.copy_now(self.info, self.folder)
+            icon = record.title_icon(self.info)
+            getattr(sd, PUSH[push])(card, [self.place])
+            dump = record.copied_dump(self.info)
+            record.write_copied(self.folder, now, PUSH_RECORDS[push],
+                                {"title": {"icon": icon}, "pack": {"dump": dump},
+                                 "movies": {"dump": dump}})
+        # The settings app goes with every copy (push game sends it itself):
+        # an old one would hide the rows of a newer runtime.
+        if "game" not in self.todo:
+            sd.push_settings_app(card)
+
+    def answer(self):
+        # A title that was sent has to be installed again, unless it is the
+        # one copied before (its file removed on the console since).
+        title = any("/install/" in path for path in self.sent)
+        old = self.before.get("title")
+        if not isinstance(old, dict):
+            old = self.removed_title if isinstance(self.removed_title, dict) else None
+        same = old is not None and \
+            old.get("stamp") == record.copy_now(self.info, self.folder).get("title")
+        missing = [p["id"] for p in self.state() if p["status"] == "missing"]
+        app = any(posixpath_base(path).startswith("PKP2NX.nro") for path in self.sent)
+        return {"pushed": self.todo, "game": self.folder, "missing": missing,
+                "reinstall": title and not same, "settings_app": app,
+                "first_title": title and old is None,
+                # The home menu keeps the old icon until its cache is emptied.
+                "icon_changed": title and old is not None and
+                old.get("icon") != record.title_icon(self.info)}
+
+
+def cmd_push(args, via):
+    if len(args) != 2 or args[1] not in (*PUSH, "changed"):
+        raise core.Failure("usage", "usage: push <folder> <%s|changed>" % "|".join(PUSH))
+    push = _Push(*args)
+    if any(name in ("game", "code", "romfs") for name in push.todo):
+        profiles.refuse_wrong_dump(push.info)
+    with_card(via, push.copy)
+    return push.answer()
+
+
+def cmd_push_settings(_args, via):
+    nro = core.repo_path("build", "PKP2NX.nro")
+    if not os.path.isfile(nro):
+        raise core.Failure("no_settings_app", "The settings app is not built yet (%s)." % nro,
+                           tools.fix_for("settings_app_elsewhere"))
+
+    def send(sd, card):
+        sd.cmd_push_settings(card, [])
+        return {"pushed": "settings"}
+
+    return with_card(via, send)
+
+
+def cmd_loading_screen(args, via):
+    if len(args) != 2 or args[1] not in LOADING_SCREENS:
+        raise core.Failure("usage", "usage: loading-screen <folder> <%s>" %
+                           "|".join(LOADING_SCREENS))
+    folder, screen = args
+    place = profiles.profile_dir(folder)
+
+    def change(sd, card):
+        sd.cmd_set(card, [place, "loading_screen=" + screen])
+        return {"loading_screen": screen, "game": folder}
+
+    return with_card(via, change)
+
+
+# --- pull ----------------------------------------------------------------------------------
+
+def _pull_modules(sd, card, place):
+    saved = "%s/games/%s/%s" % (sd.ROOT, sd.read_profile(place)["folder"], sd.MODULE_DIR)
+
+    def none_yet(of_what):
+        return core.Failure("no_modules_yet",
+                            "The console has saved no modules for this %s yet." % of_what,
+                            _MODULES_FIX)
+
+    if not any(name.endswith(".nro") for name in card.list(saved)):
+        raise none_yet("game")
+    count = sd.pull_modules(card, place)
+    if not count:  # several updates, and only another one's are there
+        raise none_yet("update")
+    return count
+
+
+def cmd_pull(args, via):
+    if len(args) != 2 or args[1] not in PULL:
+        raise core.Failure("usage", "usage: pull <folder> <%s>" % "|".join(PULL))
+    folder, what = args
+    place = profiles.profile_dir(folder)
+    info = profiles.game_info(folder)
+    modules = what == "modules"
+    if modules:
+        good, detail = profiles.dump_check(info)
+        if not good:
+            raise core.Failure("no_dump", detail,
+                               "Choose the dump first: the modules go next to it.")
+
+    def fetch(sd, card):
+        count = None
+        if modules:
+            count = _pull_modules(sd, card, place)
+        else:
+            getattr(sd, PULL[what])(card, [place])
+        return {"pulled": what, "game": folder, "count": count,
+                "dir": profiles.dump_paths(info)[2] if modules else None}
+
+    return with_card(via, fetch)
+
+
+# --- logs -----------------------------------------------------------------------------------
+
+def cmd_pull_logs(args, via):
+    """The runtime's logs and the crash reports, into private/logs/<time> of
+    the checkout. "files": the paths under "dir"."""
+    dest = core.repo_path("private", "logs", time.strftime("%Y%m%d-%H%M%S"))
+
+    def fetch(sd, card):
+        sd.cmd_pull_logs(card, [dest])
+        files = [os.path.relpath(os.path.join(place, name), dest)
+                 for place, _dirs, names in os.walk(dest) for name in names]
+        ready = all(os.path.isfile(core.repo_path("private", "logs-send", name))
+                    for name in ("logs.ini", "logs-ca.der"))
+        return {"dir": dest, "files": sorted(files), "send_ready": ready}
+
+    return with_card(via, fetch)
+
+
+def cmd_send_logs(args):
+    core.usage(args, 1, "Choose one fetched log folder.")
+    try:
+        sd = core.sdftp()
+        sd.REPO = core.REPO
+        sent = sd.send_logs(args[0], core.runtime_version() or "unknown")
+    except (OSError, ValueError) as e:
+        raise core.Failure("send-logs", str(e), "Check the home server and private/logs-send.")
+    return {"id": sent, "dir": args[0]}

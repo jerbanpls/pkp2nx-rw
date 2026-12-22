@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The shader build (tools/shaders/o2n_shbuild.py) with stand-ins for the
+translator and uam, and the fold table (o2n_gsfold.py). No game data."""
+import json
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHADERS = os.path.join(ROOT, "tools", "shaders")
+sys.path.insert(0, SHADERS)
+import o2n_gsfold  # noqa: E402
+import o2n_gsfold_read  # noqa: E402
+
+XLATE = """#!/usr/bin/env python3
+import json, os, sys
+for job in json.load(open(sys.argv[2])):
+    key = job["key"]
+    if key.startswith("f"):
+        print("FAIL\\t%s\\t%s\\tboom\\there" % (key, job["stage"]), file=sys.stderr)
+        continue
+    open(os.path.join(sys.argv[3], key + ".glsl"), "w").write("// " + job["stage"] + "\\n")
+    json.dump({"stage": job["stage"]}, open(os.path.join(sys.argv[3], key + ".json"), "w"))
+"""
+UAM = """#!/usr/bin/env python3
+import sys
+if sys.argv[1:] == ["--o2n-id"]:
+    sys.exit(1)
+open(sys.argv[-2], "wb").write(open(sys.argv[-1], "rb").read())
+"""
+
+
+def script(path, text):
+    with open(path, "w") as out:
+        out.write(text)
+    os.chmod(path, 0o755)
+
+
+@unittest.skipIf(os.name == "nt", "the stand-ins are scripts")
+class Build(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = self.tmp.name
+        self.work, self.extract = os.path.join(d, "work"), os.path.join(d, "ex")
+        os.makedirs(os.path.join(self.extract, "parts"))
+        os.makedirs(os.path.join(d, "bin"))
+        script(os.path.join(d, "bin", "o2n_xlate"), XLATE)
+        for name in ("o2n_xlate.dll", "libcoreclr.so"):
+            open(os.path.join(d, "bin", name), "w").close()
+        script(os.path.join(d, "uam"), UAM)
+        # setarch may be refused inside a container.
+        script(os.path.join(d, "bin", "setarch"), "#!/bin/sh\nshift\nexec \"$@\"\n")
+        control = bytearray(0x100)
+        struct.pack_into("<I", control, 0x38, 32)
+        struct.pack_into("<II", control, 0x40, 32, 64)
+        rows = ["key\tstage\tpart\toffset\tcontrol\tcode\tsource"]
+        blob = b""
+        for key, stage in (("a" * 16, "vs"), ("b" * 16, "ps"), ("f" * 16, "cs")):
+            rows.append("%s\t%s\t0.bin\t%d\t256\t64\tx" % (key, stage, len(blob)))
+            blob += bytes(control) + bytes(64)
+        with open(os.path.join(self.extract, "shaders.tsv"), "w") as out:
+            out.write("\n".join(rows) + "\n")
+        with open(os.path.join(self.extract, "parts", "0.bin"), "wb") as out:
+            out.write(blob)
+
+    def build(self):
+        d = self.tmp.name
+        env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"])
+        return subprocess.run(
+            [sys.executable, "-I", os.path.join(SHADERS, "o2n_shbuild.py"), "--no-profile",
+             "-j", "2", "--uam", os.path.join(d, "uam"), "--xlate",
+             os.path.join(d, "bin", "o2n_xlate.dll"), self.extract, self.work],
+            capture_output=True, text=True, env=env)
+
+    def load(self, *path):
+        with open(os.path.join(self.work, *path)) as stream:
+            return stream.read()
+
+    def test_build_and_rerun(self):
+        done = self.build()
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("o2n_shbuild: 3 shaders, 3 to translate", done.stdout)
+        self.assertIn("all: 3, ok 2, failed 1 (failed.txt)", done.stdout)
+        self.assertIn("translate_failed\tboom @ here", self.load("failed.txt"))
+        jobs = json.loads(self.load("jobs.json"))
+        self.assertEqual(list(jobs[0])[:4], ["key", "stage", "code", "c1"])
+        self.assertFalse(os.path.exists(os.path.join(self.work, "xlate_done.txt")))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "in")))
+        memo = self.load("comp", "a" * 16 + ".json")
+        again = self.build()
+        self.assertIn("o2n_shbuild: 3 shaders, 0 to translate", again.stdout)
+        self.assertEqual(self.load("comp", "a" * 16 + ".json"), memo)
+
+
+class Fold(unittest.TestCase):
+    GLSL = ("layout (invocations = 1, triangles) in;\n"
+            "layout (triangle_strip, max_vertices = 3) out;\nvoid main()\n{\n"
+            "    gl_Layer = floatBitsToInt(gp_c3.data[1].y) + 1;\n" +
+            "".join("".join("    gl_Position.%s = gl_in[%d].gl_Position.%s;\n" % (c, v, c)
+                            for c in "xyzw") + "    EmitVertex();\n" for v in range(3)) +
+            "    EndPrimitive();\n}\n")
+
+    def test_recipe_and_table(self):
+        flags, mask, layer = o2n_gsfold.recipe(self.GLSL)
+        self.assertIsNone(mask)
+        self.assertEqual(o2n_gsfold.describe(flags, mask, layer),
+                         "no mask (viewport 0), layer (c3[0x14] + 0x1)")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "t")
+            o2n_gsfold.write_table(path, {7: o2n_gsfold.entry(7, flags, mask, layer)})
+            with open(path, "rb") as stream:
+                data = stream.read()
+            self.assertEqual(data[:16], b"O2NGSFD1" + struct.pack("<II", 1, 0))
+            self.assertEqual(data[16:27], struct.pack("<QBBB", 7, 2, 0, 13))
+            self.assertEqual(len(data), 144)
+            self.assertEqual(o2n_gsfold.update_table(path, []), 1)
+
+    def test_no_recipe(self):
+        with self.assertRaisesRegex(o2n_gsfold_read.NoRecipe, "a division"):
+            o2n_gsfold.recipe(self.GLSL.replace("+ 1;", "/ 2;"))
+
+
+if __name__ == "__main__":
+    unittest.main()
