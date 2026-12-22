@@ -15453,65 +15453,60 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     return 0;
 }
 
-/* --- windows ------------------------------------------------------------------------- */
+/* --- windows -------------------------------------------------------------------------
+ *
+ * A window's swapchain. With docked_output = 1080 its images have the docked
+ * size, and a crop shows their top-left 1280x720 while the game last read
+ * handheld as the console mode; with 720 they are 1280x720 and need none. */
 
-/* The picture's size for the console mode the game last read: 1920x1080
-   docked with docked_output = 1080, else 1280x720. The swapchain images
-   then have the docked size, and the crop shows 1280x720 of them in
-   handheld; with docked_output = 720 they are 1280x720 and get no crop. */
-static void output_size(const NvnWinHost *w, uint32_t *ow, uint32_t *oh)
+static bool docked(void)
 {
-    bool docked = o2n_ipc_operation_mode() == 1;
-    *ow = docked ? w->img_w : SC_WIDTH;
-    *oh = docked ? w->img_h : SC_HEIGHT;
+    return o2n_ipc_operation_mode() == 1;
 }
 
-/* Follows the console mode: the crop and the present's target. Only for
-   images larger than the handheld picture. The crop is in the image's
-   memory coordinates, like the 2D engine's copy (deko3d's origin mode only
-   affects rasterizing), so both name the top-left part of memory. With a
-   lower-left origin deko3d flips the window vertically; the flip then
-   applies to that part. */
+/* Brings the picture's size (w->width, w->height: what a present fills) in
+   line with the console mode. The swapchain's crop is in the image's memory
+   coordinates, as the 2D engine's copy is (deko3d's origin mode concerns
+   rasterizing only), so both name the same part of memory; with a lower-left
+   origin deko3d flips the window vertically, that part included. */
 static void output_follow(NvnWinHost *w, bool first)
 {
     if (w->img_w == SC_WIDTH && w->img_h == SC_HEIGHT) {
-        return;
+        return; /* no room for another size */
     }
-    uint32_t ow, oh;
-    output_size(w, &ow, &oh);
-    if (!first && ow == w->width && oh == w->height) {
-        return;
-    }
-    dkSwapchainSetCrop(w->sc, 0, 0, (int32_t)ow, (int32_t)oh);
-    w->width = ow;
-    w->height = oh;
-    static uint32_t lines;
-    if (lines++ < 16) {
-        O2N_INFO("NVN: present %lu: the picture is now %ux%u (%s), crop of %ux%u images",
-                 (unsigned long)w->presents + 1, ow, oh,
-                 o2n_ipc_operation_mode() == 1 ? "docked" : "handheld", w->img_w, w->img_h);
+    const bool big = docked();
+    const uint32_t width = big ? w->img_w : SC_WIDTH, height = big ? w->img_h : SC_HEIGHT;
+    if (first || w->width != width || w->height != height) {
+        static uint32_t told;
+        dkSwapchainSetCrop(w->sc, 0, 0, (int32_t)width, (int32_t)height);
+        w->width = width;
+        w->height = height;
+        if (told++ < 16) {
+            O2N_INFO("NVN: present %lu: the picture is now %ux%u (%s), crop of %ux%u images",
+                     (unsigned long)w->presents + 1, width, height, big ? "docked" : "handheld",
+                     w->img_w, w->img_h);
+        }
     }
 }
 
-/* One try at a swapchain of n images. deko3d reports a refused one
-   (nwindowSetDimensions or nwindowConfigureBuffer failed) through
-   diagAbortWithResult, not as NULL: without a guard of its own the error
-   would go back to the service call's guard and fail the whole window, and
-   win_init's tries with fewer images would never run. deko3d deletes the
-   half-made swapchain first, which releases the window's buffers, so the
-   next try starts clean. */
-static DkSwapchain swapchain_try(void *nwin, const DkImage *const *pi, uint32_t n)
+/* A swapchain of the first n images, NULL when it is refused. deko3d tells
+   of a refusal (nwindowSetDimensions, nwindowConfigureBuffer) with
+   diagAbortWithResult and not with NULL, so the try has a guard of its own:
+   the one around the service call would fail the window before fewer images
+   were tried. deko3d takes the half-made swapchain down first, which gives
+   the window's buffers back, so another try can follow. */
+static DkSwapchain swapchain_try(void *nwin, const DkImage *const *images, uint32_t n)
 {
-    DkSwapchainMaker sm;
-    dkSwapchainMakerDefaults(&sm, g_nvn.dev, nwin, pi, n);
+    DkSwapchainMaker maker;
+    dkSwapchainMakerDefaults(&maker, g_nvn.dev, nwin, images, n);
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         guard_log("dkSwapchainCreate");
         return NULL;
     }
-    DkSwapchain sc = dkSwapchainCreate(&sm);
+    DkSwapchain made = dkSwapchainCreate(&maker);
     GUARD_END(&g);
-    return sc;
+    return made;
 }
 
 static uint32_t win_init(uint32_t slot)
@@ -15525,32 +15520,29 @@ static uint32_t win_init(uint32_t slot)
         O2N_ERR("NVN: no window for the swapchain");
         return k_fail;
     }
+    const bool full = g_o2n_gfx.docked_output != 720;
+    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH;
+    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT;
     DkImageLayoutMaker lm;
     dkImageLayoutMakerDefaults(&lm, g_nvn.dev);
     lm.flags = DkImageFlags_UsageRender | DkImageFlags_UsagePresent | DkImageFlags_Usage2DEngine;
     lm.format = DkImageFormat_RGBA8_Unorm;
-    /* docked_output = 720: 1280x720 images, no crop. 1080: images of the
-       docked size, cropped by the mode. */
-    bool big = g_o2n_gfx.docked_output != 720;
-    w->img_w = big ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH;
-    w->img_h = big ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT;
     lm.dimensions[0] = w->img_w;
     lm.dimensions[1] = w->img_h;
-    DkImageLayout l;
-    dkImageLayoutInitialize(&l, &lm);
-    uint32_t align = dkImageLayoutGetAlignment(&l);
-    uint32_t size = ((uint32_t)dkImageLayoutGetSize(&l) + align - 1) & ~(align - 1);
-    /* As many images as the game has window textures (2 or 3), as the game
-       asked. The frame pacing report splits the present op, which every
-       game thread's NVN calls wait behind. gpu_swapchain_images sets
-       another number; the memory holds the game's count too, for the way
-       back to it when the system refuses that number. */
-    uint32_t game_n = w->ntex < 2 ? 2 : w->ntex > 3 ? 3 : (uint32_t)w->ntex;
-    w->nimg = g_sc_images ? g_sc_images : game_n;
-    uint32_t room = w->nimg > game_n ? w->nimg : game_n;
+    DkImageLayout layout;
+    dkImageLayoutInitialize(&layout, &lm);
+    const uint32_t align = dkImageLayoutGetAlignment(&layout);
+    const uint32_t each = ((uint32_t)dkImageLayoutGetSize(&layout) + align - 1) & ~(align - 1);
+
+    /* The game's own number of window textures, 2 or 3, unless
+       gpu_swapchain_images names another. The memory has room for the game's
+       number as well, for when the system refuses the other one. */
+    const uint32_t asked = w->ntex <= 2 ? 2 : 3;
+    w->nimg = g_sc_images ? g_sc_images : asked;
+    const uint32_t room = w->nimg > asked ? w->nimg : asked;
     DkMemBlockMaker mm;
     dkMemBlockMakerDefaults(&mm, g_nvn.dev,
-                            (room * size + DK_MEMBLOCK_ALIGNMENT - 1) &
+                            (room * each + DK_MEMBLOCK_ALIGNMENT - 1) &
                                 ~(DK_MEMBLOCK_ALIGNMENT - 1));
     mm.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     w->mem = memblock_create(&mm);
@@ -15558,22 +15550,23 @@ static uint32_t win_init(uint32_t slot)
         O2N_ERR("NVN: swapchain image memory failed");
         return k_fail;
     }
-    const DkImage *pi[NVN_SC_IMAGES_MAX];
+    const DkImage *list[NVN_SC_IMAGES_MAX];
     for (uint32_t i = 0; i < room; i++) {
-        dkImageInitialize(&w->images[i], &l, w->mem, (uint32_t)i * size);
-        pi[i] = &w->images[i];
+        list[i] = &w->images[i];
+        dkImageInitialize(&w->images[i], &layout, w->mem, i * each);
     }
-    w->sc = swapchain_try(nwin, pi, w->nimg);
-    if (!w->sc && w->nimg != game_n) {
+
+    w->sc = swapchain_try(nwin, list, w->nimg);
+    if (!w->sc && w->nimg != asked) {
         O2N_ERR("NVN: a swapchain of %u images (gpu_swapchain_images) failed; trying %u",
-                w->nimg, game_n);
-        w->nimg = game_n;
-        w->sc = swapchain_try(nwin, pi, w->nimg);
+                w->nimg, asked);
+        w->nimg = asked;
+        w->sc = swapchain_try(nwin, list, asked);
     }
     if (!w->sc && w->nimg > 2) {
         O2N_ERR("NVN: a swapchain of %u images failed; trying 2", w->nimg);
         w->nimg = 2;
-        w->sc = swapchain_try(nwin, pi, w->nimg);
+        w->sc = swapchain_try(nwin, list, 2);
     }
     if (!w->sc) {
         O2N_ERR("NVN: deko3d swapchain failed");
@@ -15581,16 +15574,15 @@ static uint32_t win_init(uint32_t slot)
         w->mem = NULL;
         return k_fail;
     }
-    w->sc_interval = w->interval > 0 ? w->interval : 1;
     w->shown_interval = w->interval;
-    memset(w->shown_crop, 0, sizeof(w->shown_crop));
+    w->sc_interval = w->interval > 0 ? w->interval : 1;
     dkSwapchainSetSwapInterval(w->sc, (uint32_t)w->sc_interval);
+    memset(w->shown_crop, 0, sizeof(w->shown_crop));
     w->width = SC_WIDTH;
     w->height = SC_HEIGHT;
     O2N_INFO("NVN: window %u: %d game texture(s), swapchain %ux%u x%u (interval %d), docked "
              "output %ux%u",
-             slot, w->ntex, w->img_w, w->img_h, w->nimg, w->interval,
-             big ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH, big ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT);
+             slot, w->ntex, w->img_w, w->img_h, w->nimg, w->interval, w->img_w, w->img_h);
     output_follow(w, true);
     return 0;
 }
@@ -15598,199 +15590,200 @@ static uint32_t win_init(uint32_t slot)
 static uint32_t win_fini(uint32_t slot)
 {
     NvnWinHost *w = &g_nvn.wins[slot - 1];
-    for (int i = 0; i < NVN_MAX_QUEUES; i++) {
-        if (g_nvn.queues[i].q) {
-            dkQueueWaitIdle(g_nvn.queues[i].q);
+    /* Any queue may still draw into the images. */
+    for (NvnQueueHost *q = g_nvn.queues; q < g_nvn.queues + NVN_MAX_QUEUES; q++) {
+        if (q->q) {
+            dkQueueWaitIdle(q->q);
         }
     }
     if (w->sc) {
         dkSwapchainDestroy(w->sc);
+        w->sc = NULL;
     }
     if (w->mem) {
         dkMemBlockDestroy(w->mem);
+        w->mem = NULL;
     }
     O2N_INFO("NVN: window %u closed after %lu presents", slot, (unsigned long)w->presents);
-    w->sc = NULL;
-    w->mem = NULL;
     __atomic_store_n(&w->used, 0, __ATOMIC_RELEASE);
     return 0;
 }
 
-/* --- present probe: what the screen shows ------------------------------------------- */
-
-/* A black screen is either the game drawing black or a copy that does not
-   work. On a few presents the runtime copies five pixels of the swapchain
-   image after the copy into it (RGBA8, as scanned out) and the centre texel
-   of the game texture (raw bytes) to a CPU-visible block, and logs them at
-   a later present once the GPU is past them. Presents 1-3, 60, then every
-   600 (about 10 s). */
-#define PROBE_POINTS 5
+/* --- present probe: what the screen shows -------------------------------------------
+ *
+ * Tells a game that draws black from a copy that fails: some presents copy a
+ * few texels to blocks the CPU reads, and a later present logs them once the
+ * GPU is past them. In g_probe: five points and one texel of the status strip
+ * from the swapchain image, as it goes to the display (RGBA8), then the
+ * centre texel of the game's window texture (its raw bytes). In g_probe_grid:
+ * a grid of the window texture's texels, since a loading screen can be black
+ * but for a small icon. A texel that still has the filling was not copied. */
+#define PROBE_POINTS 5u
+enum { PROBE_STRIP = PROBE_POINTS, PROBE_TEX, PROBE_COPIES };
 #define PROBE_STRIDE 0x100u /* one copy destination each */
-#define PROBE_STRIP PROBE_POINTS        /* a texel inside the status strip */
-#define PROBE_TEX (PROBE_POINTS + 1)      /* the game texture's centre texel */
-#define PROBE_SIZE ((PROBE_POINTS + 2) * PROBE_STRIDE)
-static DkMemBlock g_probe;
-/* A grid of the game texture's texels: a loading screen that is black but
-   for a small icon reads black at the five points above. */
+#define PROBE_BLOCK 0x1000u
+_Static_assert(PROBE_COPIES * PROBE_STRIDE <= PROBE_BLOCK, "probe block");
 #define GRID_W 32u
 #define GRID_H 18u
 #define GRID_STRIDE 16u
 #define GRID_SIZE ((GRID_W * GRID_H * GRID_STRIDE + 0xFFFu) & ~0xFFFu)
-static DkMemBlock g_probe_grid;
-static bool g_probe_grid_armed;
+#define PROBE_FILL 0xEE
+static DkMemBlock g_probe, g_probe_grid;
 static DkFence g_probe_fence;
-static bool g_probe_armed, g_probe_failed;
+static bool g_probe_armed, g_probe_grid_armed, g_probe_failed;
 static uint64_t g_probe_present;
 static uint32_t g_probe_tslot, g_probe_format;
 
 static bool pass_frame(uint64_t after_present);
 
+/* The first presents, one a second in, then one about every 10 s; and those
+   of the frames with pass summaries. */
 static bool probe_due(uint64_t n)
 {
-    return n <= 3 || n == 60 || n % 600 == 0 || (n && pass_frame(n - 1));
+    return n <= 3 || n == 60 || n % 600 == 0 || pass_frame(n - 1);
 }
 
+/* The first three bytes of a texel, added up: R, G and B of RGBA8. */
+static uint32_t texel_sum(uint32_t v)
+{
+    return (v & 0xFF) + (v >> 8 & 0xFF) + (v >> 16 & 0xFF);
+}
+
+static void probe_grid_log(void)
+{
+    const volatile uint32_t *g = dkMemBlockGetCpuAddr(g_probe_grid);
+    uint32_t lit = 0, missing = 0, best = 0;
+    uint32_t left = GRID_W, right = 0, upper = GRID_H, lower = 0;
+    for (uint32_t i = 0; i < GRID_W * GRID_H; i++, g += GRID_STRIDE / sizeof(*g)) {
+        const uint32_t v = *g, x = i % GRID_W, y = i / GRID_W;
+        if (v == PROBE_FILL * 0x01010101u) {
+            missing++;
+        } else if (texel_sum(v)) {
+            lit++;
+            left = x < left ? x : left;
+            right = x > right ? x : right;
+            upper = y < upper ? y : upper;
+            lower = y; /* rows only go up */
+            best = texel_sum(v) > texel_sum(best) ? v : best;
+        }
+    }
+    if (!lit) {
+        O2N_INFO("NVN: present %lu: the game picture is black at all %u grid samples%s",
+                 (unsigned long)g_probe_present, GRID_W * GRID_H - missing,
+                 missing ? " (the rest were not copied)" : "");
+        return;
+    }
+    O2N_INFO("NVN: present %lu: the game picture has %u of %u grid samples not black (columns "
+             "%u-%u, rows %u-%u of %ux%u; brightest %08x)%s",
+             (unsigned long)g_probe_present, lit, GRID_W * GRID_H, left, right, upper, lower,
+             GRID_W, GRID_H, best, missing ? "; some samples not copied" : "");
+}
+
+/* Logs an earlier present's probe once the GPU has written it. */
 static void probe_read(void)
 {
     if (!g_probe_armed || dkFenceWait(&g_probe_fence, 0) != DkResult_Success) {
         return;
     }
-    g_probe_armed = false;
-    const volatile uint8_t *b = (const volatile uint8_t *)dkMemBlockGetCpuAddr(g_probe);
-    uint32_t px[PROBE_POINTS];
-    for (int i = 0; i < PROBE_POINTS; i++) {
+    const volatile uint8_t *b = dkMemBlockGetCpuAddr(g_probe);
+    uint32_t px[PROBE_STRIP + 1];
+    for (uint32_t i = 0; i <= PROBE_STRIP; i++) {
         px[i] = *(const volatile uint32_t *)(b + i * PROBE_STRIDE);
     }
-    uint32_t strip = *(const volatile uint32_t *)(b + PROBE_STRIP * PROBE_STRIDE);
     const volatile uint8_t *t = b + PROBE_TEX * PROBE_STRIDE;
     O2N_INFO("NVN: present %lu shows (RGBA8 as 0xAABBGGRR) centre %08x, quarter points %08x "
              "%08x %08x %08x, status strip %08x; game texture slot %u (format 0x%x) centre "
              "texel bytes %02x%02x%02x%02x %02x%02x%02x%02x",
-             (unsigned long)g_probe_present, px[0], px[1], px[2], px[3], px[4], strip,
+             (unsigned long)g_probe_present, px[0], px[1], px[2], px[3], px[4], px[PROBE_STRIP],
              g_probe_tslot, g_probe_format, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
-    if (!g_probe_grid_armed) {
-        return;
+    if (g_probe_grid_armed) {
+        probe_grid_log();
     }
-    g_probe_grid_armed = false;
-    const volatile uint8_t *g = (const volatile uint8_t *)dkMemBlockGetCpuAddr(g_probe_grid);
-    uint32_t lit = 0, unwritten = 0, x0 = GRID_W, x1 = 0, y0 = GRID_H, y1 = 0, top = 0;
-    for (uint32_t y = 0; y < GRID_H; y++) {
-        for (uint32_t x = 0; x < GRID_W; x++) {
-            uint32_t v = *(const volatile uint32_t *)(g + (y * GRID_W + x) * GRID_STRIDE);
-            if (v == 0xEEEEEEEEu) {
-                unwritten++;
-                continue;
-            }
-            /* The first three bytes (RGB for RGBA8): not black. */
-            if (v & 0x00FFFFFFu) {
-                lit++;
-                x0 = x < x0 ? x : x0;
-                x1 = x > x1 ? x : x1;
-                y0 = y < y0 ? y : y0;
-                y1 = y > y1 ? y : y1;
-                uint32_t sum = (v & 0xFF) + ((v >> 8) & 0xFF) + ((v >> 16) & 0xFF);
-                uint32_t best = (top & 0xFF) + ((top >> 8) & 0xFF) + ((top >> 16) & 0xFF);
-                top = sum > best ? v : top;
-            }
-        }
-    }
-    if (lit) {
-        O2N_INFO("NVN: present %lu: the game picture has %u of %u grid samples not black (columns "
-                 "%u-%u, rows %u-%u of %ux%u; brightest %08x)%s",
-                 (unsigned long)g_probe_present, lit, GRID_W * GRID_H, x0, x1, y0, y1, GRID_W,
-                 GRID_H, top, unwritten ? "; some samples not copied" : "");
-    } else {
-        O2N_INFO("NVN: present %lu: the game picture is black at all %u grid samples%s",
-                 (unsigned long)g_probe_present, GRID_W * GRID_H - unwritten,
-                 unwritten ? " (the rest were not copied)" : "");
-    }
+    g_probe_armed = g_probe_grid_armed = false;
 }
 
-/* Records the probe copies after the present's copies (q->cb, before submit).
-   strip_y: a row inside the status strip (its texel reads the strip's
-   background when the copy landed; without the strip, the game's picture). */
+static void texel_copy(DkCmdBuf cb, const DkImageView *v, uint32_t x, uint32_t y, DkGpuAddr to)
+{
+    const DkImageRect r = {x, y, 0, 1, 1, 1};
+    const DkCopyBuf d = {to, 0, 0};
+    dkCmdBufCopyImageToBuffer(cb, v, &r, &d, 0);
+}
+
+/* A block for the CPU to read copies from (CPU uncached, GPU cached). */
+static DkMemBlock probe_block(uint32_t size)
+{
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev, size);
+    return memblock_create(&mm);
+}
+
+/* The probe of present n, in q's commands after the picture's copy. strip_y:
+   a row of the status strip, whose texel has the strip's background once its
+   copy landed (without a strip it has the game's picture). t: the window
+   texture, NULL when it has no image. */
 static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w, uint32_t h,
                          uint32_t strip_y, const NvnTexHost *t, uint32_t tslot, uint64_t n)
 {
     if (g_probe_armed || g_probe_failed || !probe_due(n)) {
         return;
     }
-    if (!g_probe) {
-        DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, 0x1000); /* CPU uncached, GPU cached */
-        g_probe = memblock_create(&mm);
-        if (!g_probe) {
-            g_probe_failed = true;
-            ONCE("NVN: present probe: no memory block; presents are not probed");
-            return;
-        }
+    if (!g_probe && !(g_probe = probe_block(PROBE_BLOCK))) {
+        g_probe_failed = true;
+        ONCE("NVN: present probe: no memory block; presents are not probed");
+        return;
     }
-    _Static_assert(PROBE_SIZE <= 0x1000, "probe block");
-    uint8_t *cpu = dkMemBlockGetCpuAddr(g_probe);
-    memset(cpu, 0xEE, PROBE_SIZE); /* 0xeeeeeeee in the log: the copy did not happen */
-    DkGpuAddr gpu = dkMemBlockGetGpuAddr(g_probe);
-    /* The copy into the screen image comes first. */
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    const uint32_t pts[PROBE_POINTS][2] = {
-        {w / 2, h / 2}, {w / 4, h / 4}, {3 * w / 4, h / 4}, {w / 4, 3 * h / 4}, {3 * w / 4, 3 * h / 4}};
-    for (int i = 0; i < PROBE_POINTS; i++) {
-        DkImageRect r = {pts[i][0], pts[i][1], 0, 1, 1, 1};
-        DkCopyBuf d = {gpu + (DkGpuAddr)i * PROBE_STRIDE, 0, 0};
-        dkCmdBufCopyImageToBuffer(q->cb, screen, &r, &d, 0);
+    const DkCmdBuf cb = q->cb;
+    const DkGpuAddr to = dkMemBlockGetGpuAddr(g_probe);
+    memset(dkMemBlockGetCpuAddr(g_probe), PROBE_FILL, PROBE_COPIES * PROBE_STRIDE);
+    dkCmdBufBarrier(cb, DkBarrier_Full, 0); /* the picture's copy comes first */
+    /* In quarters of the picture: the centre, then the quarter points. */
+    static const uint8_t k_at[PROBE_POINTS][2] = {{2, 2}, {1, 1}, {3, 1}, {1, 3}, {3, 3}};
+    for (uint32_t i = 0; i < PROBE_POINTS; i++) {
+        texel_copy(cb, screen, k_at[i][0] * w / 4, k_at[i][1] * h / 4, to + i * PROBE_STRIDE);
     }
-    {
-        DkImageRect r = {4, strip_y < h ? strip_y : h - 1, 0, 1, 1, 1};
-        DkCopyBuf d = {gpu + (DkGpuAddr)PROBE_STRIP * PROBE_STRIDE, 0, 0};
-        dkCmdBufCopyImageToBuffer(q->cb, screen, &r, &d, 0);
-    }
+    texel_copy(cb, screen, 4, strip_y < h ? strip_y : h - 1, to + PROBE_STRIP * PROBE_STRIDE);
     g_probe_tslot = tslot;
     g_probe_format = t ? t->format : 0;
     if (t && t->ok && t->width && t->height) {
-        DkImageView tv;
-        dkImageViewDefaults(&tv, &t->img);
-        DkImageRect r = {t->width / 2, t->height / 2, 0, 1, 1, 1};
-        DkCopyBuf d = {gpu + (DkGpuAddr)PROBE_TEX * PROBE_STRIDE, 0, 0};
-        dkCmdBufCopyImageToBuffer(q->cb, &tv, &r, &d, 0);
+        DkImageView v;
+        dkImageViewDefaults(&v, &t->img);
+        texel_copy(cb, &v, t->width / 2, t->height / 2, to + PROBE_TEX * PROBE_STRIDE);
         if (!g_probe_grid) {
-            DkMemBlockMaker gm;
-            dkMemBlockMakerDefaults(&gm, g_nvn.dev, GRID_SIZE);
-            g_probe_grid = memblock_create(&gm);
+            g_probe_grid = probe_block(GRID_SIZE);
         }
         if (g_probe_grid) {
-            memset(dkMemBlockGetCpuAddr(g_probe_grid), 0xEE, GRID_SIZE);
-            DkGpuAddr gg = dkMemBlockGetGpuAddr(g_probe_grid);
-            for (uint32_t y = 0; y < GRID_H; y++) {
-                for (uint32_t x = 0; x < GRID_W; x++) {
-                    DkImageRect gr = {(2 * x + 1) * t->width / (2 * GRID_W),
-                                      (2 * y + 1) * t->height / (2 * GRID_H), 0, 1, 1, 1};
-                    DkCopyBuf gd = {gg + (DkGpuAddr)(y * GRID_W + x) * GRID_STRIDE, 0, 0};
-                    dkCmdBufCopyImageToBuffer(q->cb, &tv, &gr, &gd, 0);
-                }
+            memset(dkMemBlockGetCpuAddr(g_probe_grid), PROBE_FILL, GRID_SIZE);
+            DkGpuAddr cell = dkMemBlockGetGpuAddr(g_probe_grid);
+            for (uint32_t i = 0; i < GRID_W * GRID_H; i++, cell += GRID_STRIDE) {
+                /* The middle of each cell. */
+                texel_copy(cb, &v, (2 * (i % GRID_W) + 1) * t->width / (2 * GRID_W),
+                           (2 * (i / GRID_W) + 1) * t->height / (2 * GRID_H), cell);
             }
             g_probe_grid_armed = true;
         }
     }
-    dkCmdBufSignalFence(q->cb, &g_probe_fence, true);
+    dkCmdBufSignalFence(cb, &g_probe_fence, true);
     g_probe_armed = true;
     g_probe_present = n;
 }
 
 /* --- screen dump (diagnostic) -------------------------------------------------------
  *
- * The presented window texture, copied by the 2D engine into a pitch-linear
- * image of three SHOT_W x SHOT_PANE panes, is written to the log folder as a
- * 24-bit BMP: screen-1.bmp at present 600, screen-2..4.bmp 301, 1201 and 2401
- * presents after the first image registration (the capture and readback
- * frames), screen-5.bmp and on for the periodic diagnostic frames
- * (diag_index). The top pane is the whole texture scaled down; below it two
- * pixel-exact crops: one from a fifth of the width and a quarter of the
- * height (a menu's middle), one from the top-left corner. The log line gives
- * the crops and the window's crop. */
+ * screen-<k>.bmp in the log folder: the presented window texture in three
+ * panes of SHOT_W x SHOT_PANE, one above the other. The top one is all of it,
+ * scaled; then two pixel for pixel, one from a fifth of the width and a
+ * quarter of the height (the middle of a menu), one from the top-left corner.
+ * The 2D engine copies them into a pitch-linear image, the CPU writes that as
+ * a 24-bit BMP. File 1 is present 600; 2, 3 and 4 are 301, 1201 and 2401
+ * presents after the first image registration (the frames of the capture and
+ * the readback); 5 and on are the periodic diagnostic frames (diag_index).
+ * The log line gives the crops and the window's own crop. */
 #define SHOT_W 640u
 #define SHOT_PANE 360u
 #define SHOT_PANES 3u
 #define SHOT_H (SHOT_PANE * SHOT_PANES)
-#define SHOT_PITCH (SHOT_W * 4u)
+#define SHOT_ROW (SHOT_W * 3u) /* a row in the file; a multiple of 4, as BMP wants */
+_Static_assert(SHOT_ROW % 4 == 0, "BMP rows");
 static struct {
     DkMemBlock mem;
     DkImage img;
@@ -15799,15 +15792,16 @@ static struct {
     uint64_t present;
     uint32_t file, tslot, tw, th;
     int32_t crop[4];
-    DkImageRect pane[SHOT_PANES]; /* source rectangle of each pane */
+    DkImageRect pane[SHOT_PANES]; /* what each pane shows of the texture */
 } g_shot;
-/* The file, written by the launcher main thread (o2n/diagfile.h): while it
-   is busy no dump is recorded into g_shot.mem. */
+/* The file is written by the launcher main thread (o2n/diagfile.h), which
+   reads g_shot.mem as it goes: nothing new is copied there while it is busy. */
 static O2nDiagFile g_shot_df;
 static uint8_t g_shot_hdr[54];
-static uint8_t g_shot_line[SHOT_W * 3u];
+static uint8_t g_shot_line[SHOT_ROW];
 static const volatile uint32_t *g_shot_cpu;
 
+/* The file present n goes to, counted from 0; -1: none. */
 static int shot_due(uint64_t n)
 {
     if (!g_o2n_gfx.diagnostics) {
@@ -15819,93 +15813,106 @@ static int shot_due(uint64_t n)
     if (!g_pass_first || n < g_pass_first) {
         return -1;
     }
-    uint64_t d = n - g_pass_first;
-    uint32_t k = diag_index(n - 1);
-    return d == 301 ? 1 : d == 1201 ? 2 : d == 2401 ? 3 : k ? 3 + (int)k : -1;
+    switch (n - g_pass_first) {
+    case 301:
+        return 1;
+    case 1201:
+        return 2;
+    case 2401:
+        return 3;
+    default: {
+        const uint32_t k = diag_index(n - 1);
+        return k ? 3 + (int)k : -1;
+    }
+    }
 }
 
-/* The BMP's bytes from at: the header, then the rows bottom-up as BGR (the
-   launcher main thread, while g_shot_df is busy). */
+/* Up to max bytes of the file from byte at on: the header, then the rows
+   from the bottom up as B, G, R. Runs on the launcher main thread. */
 static size_t shot_fill(O2nDiagFile *d, uint64_t at, uint8_t *buf, size_t max)
 {
     (void)d;
-    const uint32_t row = SHOT_W * 3u;
     if (at < sizeof(g_shot_hdr)) {
-        size_t n = sizeof(g_shot_hdr) - (size_t)at;
-        n = n < max ? n : max;
+        const size_t left = sizeof(g_shot_hdr) - (size_t)at, n = left < max ? left : max;
         memcpy(buf, g_shot_hdr + at, n);
         return n;
     }
-    uint64_t img_at = at - sizeof(g_shot_hdr);
-    uint32_t y = (uint32_t)(img_at / row), skip = (uint32_t)(img_at % row);
-    size_t n = 0;
-    while (n < max && y < SHOT_H) {
-        size_t left = max - n, k = row - skip < left ? row - skip : left;
-        bool direct = !skip && k == row;
-        uint8_t *dst = direct ? buf + n : g_shot_line;
-        const volatile uint32_t *r = g_shot_cpu + (size_t)(SHOT_H - 1 - y) * (SHOT_PITCH / 4u);
+    at -= sizeof(g_shot_hdr);
+    size_t done = 0;
+    while (done < max && at < (uint64_t)SHOT_ROW * SHOT_H) {
+        const uint32_t row = (uint32_t)(at / SHOT_ROW), skip = (uint32_t)(at % SHOT_ROW);
+        size_t n = SHOT_ROW - skip;
+        n = n < max - done ? n : max - done;
+        /* A whole row goes straight into buf, a part of one by way of
+           g_shot_line. */
+        uint8_t *out = n == SHOT_ROW ? buf + done : g_shot_line;
+        const volatile uint32_t *px = g_shot_cpu + (size_t)(SHOT_H - 1 - row) * SHOT_W;
         for (uint32_t x = 0; x < SHOT_W; x++) {
-            uint32_t px = r[x]; /* R, G, B, A bytes */
-            dst[3 * x] = (uint8_t)(px >> 16);
-            dst[3 * x + 1] = (uint8_t)(px >> 8);
-            dst[3 * x + 2] = (uint8_t)px;
+            const uint32_t v = px[x];
+            out[3 * x + 0] = (uint8_t)(v >> 16);
+            out[3 * x + 1] = (uint8_t)(v >> 8);
+            out[3 * x + 2] = (uint8_t)v;
         }
-        if (!direct) {
-            memcpy(buf + n, g_shot_line + skip, k);
+        if (out == g_shot_line) {
+            memcpy(buf + done, g_shot_line + skip, n);
         }
-        n += k;
-        skip = 0;
-        y++;
+        done += n;
+        at += n;
     }
-    return n;
+    return done;
 }
 
 static void shot_done(O2nDiagFile *d, bool ok)
 {
     (void)d;
+    const DkImageRect *mid = &g_shot.pane[1], *corner = &g_shot.pane[2];
     O2N_INFO("NVN: present %lu: window texture slot %u (%ux%u; window crop %d,%d %dx%d) %s "
              "screen-%u.bmp (%ux%u: scaled, then 1:1 from %u,%u and %u,%u)",
              (unsigned long)g_shot.present, g_shot.tslot, g_shot.tw, g_shot.th, g_shot.crop[0],
              g_shot.crop[1], g_shot.crop[2], g_shot.crop[3], ok ? "is in" : "could not be written to",
-             g_shot.file + 1, SHOT_W, SHOT_H, g_shot.pane[1].x, g_shot.pane[1].y, g_shot.pane[2].x,
-             g_shot.pane[2].y);
+             g_shot.file + 1, SHOT_W, SHOT_H, mid->x, mid->y, corner->x, corner->y);
 }
 
-/* Once the GPU's copy is done: hands the file to the launcher main thread. */
+static void put_le32(uint8_t *p, uint32_t v)
+{
+    memcpy(p, &v, sizeof(v));
+}
+
+/* Hands the file over once the GPU has made the picture. */
 static void shot_write(void)
 {
     if (!g_shot.armed || dkFenceWait(&g_shot.fence, 0) != DkResult_Success) {
         return;
     }
     g_shot.armed = false;
-    O2nDiagFile *d = &g_shot_df;
-    o2n_snprintf(d->path, sizeof(d->path), "%s/screen-%u.bmp", o2n_log_dir(), g_shot.file + 1);
-    const uint32_t row = SHOT_W * 3u, img = row * SHOT_H;
+    const uint32_t bytes = SHOT_ROW * SHOT_H;
     uint8_t *h = g_shot_hdr;
     memset(h, 0, sizeof(g_shot_hdr));
-    const uint32_t v[] = {54u + img, 0, 54, 40, SHOT_W, SHOT_H};
     h[0] = 'B';
     h[1] = 'M';
-    memcpy(h + 2, &v[0], 4);
-    memcpy(h + 10, &v[2], 4);
-    memcpy(h + 14, &v[3], 4);
-    memcpy(h + 18, &v[4], 4);
-    memcpy(h + 22, &v[5], 4);
+    put_le32(h + 2, sizeof(g_shot_hdr) + bytes); /* the file's size */
+    put_le32(h + 10, sizeof(g_shot_hdr));        /* where the pixels start */
+    put_le32(h + 14, 40);                        /* BITMAPINFOHEADER */
+    put_le32(h + 18, SHOT_W);
+    put_le32(h + 22, SHOT_H);
     h[26] = 1;  /* planes */
-    h[28] = 24; /* bits per pixel */
-    memcpy(h + 34, &img, 4);
-    g_shot_cpu = (const volatile uint32_t *)dkMemBlockGetCpuAddr(g_shot.mem);
-    d->size = sizeof(g_shot_hdr) + img;
+    h[28] = 24; /* bits a pixel */
+    put_le32(h + 34, bytes);
+    g_shot_cpu = dkMemBlockGetCpuAddr(g_shot.mem);
+    O2nDiagFile *d = &g_shot_df;
+    o2n_snprintf(d->path, sizeof(d->path), "%s/screen-%u.bmp", o2n_log_dir(), g_shot.file + 1);
+    d->size = sizeof(g_shot_hdr) + bytes;
     d->fill = shot_fill;
-    d->segs = NULL;
-    d->nsegs = 0;
     d->done = shot_done;
     d->ctx = NULL;
+    d->segs = NULL;
+    d->nsegs = 0;
     if (!o2n_diagfile_post(d)) {
         O2N_ERR("NVN: screen dump: the diagnostic file queue is full; %s is left out", d->path);
     }
 }
 
+/* The image the panes are copied into. */
 static bool shot_make(void)
 {
     DkImageLayoutMaker lm;
@@ -15914,28 +15921,33 @@ static bool shot_make(void)
     lm.format = DkImageFormat_RGBA8_Unorm;
     lm.dimensions[0] = SHOT_W;
     lm.dimensions[1] = SHOT_H;
-    lm.pitchStride = SHOT_PITCH;
-    DkImageLayout l;
-    dkImageLayoutInitialize(&l, &lm);
-    uint32_t size = ((uint32_t)dkImageLayoutGetSize(&l) + DK_MEMBLOCK_ALIGNMENT - 1) &
-                    ~(DK_MEMBLOCK_ALIGNMENT - 1);
+    lm.pitchStride = SHOT_W * 4u;
+    DkImageLayout layout;
+    dkImageLayoutInitialize(&layout, &lm);
     DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, size);
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev,
+                            ((uint32_t)dkImageLayoutGetSize(&layout) + DK_MEMBLOCK_ALIGNMENT - 1) &
+                                ~(DK_MEMBLOCK_ALIGNMENT - 1));
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     g_shot.mem = memblock_create(&mm);
-    if (!g_shot.mem) {
-        return false;
+    if (g_shot.mem) {
+        dkImageInitialize(&g_shot.img, &layout, g_shot.mem, 0);
     }
-    dkImageInitialize(&g_shot.img, &l, g_shot.mem, 0);
-    return true;
+    return g_shot.mem != NULL;
 }
 
-/* Records the dump after the present's copy (q->cb, before submit). */
+/* The start of a crop of n texels that wants to begin at `at` of `size`. */
+static uint32_t crop_start(uint32_t at, uint32_t n, uint32_t size)
+{
+    return at + n <= size ? at : size - n;
+}
+
+/* The dump of present n, in q's commands after the picture's copy. */
 static void shot_record(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *t, uint32_t tslot,
                         uint64_t n)
 {
-    int k = shot_due(n);
-    if (k < 0 || g_shot.armed || g_shot.failed || !t || !t->ok || !t->width || !t->height) {
+    const int file = shot_due(n);
+    if (file < 0 || g_shot.armed || g_shot.failed || !t || !t->ok || !t->width || !t->height) {
         return;
     }
     if (o2n_diagfile_busy(&g_shot_df)) {
@@ -15944,51 +15956,53 @@ static void shot_record(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *
     }
     if (!g_shot.made) {
         g_shot.made = true;
-        if (!shot_make()) {
-            g_shot.failed = true;
+        g_shot.failed = !shot_make();
+        if (g_shot.failed) {
             ONCE("NVN: screen dump: no memory block; the screen is not dumped");
             return;
         }
     }
-    DkImageView sv, dv;
-    dkImageViewDefaults(&sv, &t->img);
-    sv.format = nvn_window_raw_format(t->format); /* as the present copies it */
-    dkImageViewDefaults(&dv, &g_shot.img);
-    uint32_t cw = t->width < SHOT_W ? t->width : SHOT_W;
-    uint32_t ch = t->height < SHOT_PANE ? t->height : SHOT_PANE;
-    uint32_t cx = t->width / 5 + cw <= t->width ? t->width / 5 : t->width - cw;
-    uint32_t cy = t->height / 4 + ch <= t->height ? t->height / 4 : t->height - ch;
+    DkImageView from, to;
+    dkImageViewDefaults(&from, &t->img);
+    from.format = nvn_window_raw_format(t->format); /* as the present copies it */
+    dkImageViewDefaults(&to, &g_shot.img);
+    const uint32_t cw = t->width < SHOT_W ? t->width : SHOT_W;
+    const uint32_t ch = t->height < SHOT_PANE ? t->height : SHOT_PANE;
     g_shot.pane[0] = (DkImageRect){0, 0, 0, t->width, t->height, 1};
-    g_shot.pane[1] = (DkImageRect){cx, cy, 0, cw, ch, 1};
+    g_shot.pane[1] = (DkImageRect){crop_start(t->width / 5, cw, t->width),
+                                   crop_start(t->height / 4, ch, t->height), 0, cw, ch, 1};
     g_shot.pane[2] = (DkImageRect){0, 0, 0, cw, ch, 1};
     dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
     for (uint32_t i = 0; i < SHOT_PANES; i++) {
-        DkImageRect dr = {0, i * SHOT_PANE, 0, i ? cw : SHOT_W, i ? ch : SHOT_PANE, 1};
-        dkCmdBufBlitImage(q->cb, &sv, &g_shot.pane[i], &dv, &dr, i ? 0 : DkBlitFlag_FilterLinear,
-                          0);
+        DkImageRect at = {0, i * SHOT_PANE, 0, cw, ch, 1};
+        uint32_t flags = 0;
+        if (i == 0) {
+            at.width = SHOT_W;
+            at.height = SHOT_PANE;
+            flags = DkBlitFlag_FilterLinear;
+        }
+        dkCmdBufBlitImage(q->cb, &from, &g_shot.pane[i], &to, &at, flags, 0);
     }
     dkCmdBufSignalFence(q->cb, &g_shot.fence, true);
     g_shot.armed = true;
     g_shot.present = n;
-    g_shot.file = (uint32_t)k;
+    g_shot.file = (uint32_t)file;
     g_shot.tslot = tslot;
     g_shot.tw = t->width;
     g_shot.th = t->height;
     memcpy(g_shot.crop, w->shown_crop, sizeof(g_shot.crop));
 }
 
-/* --- status overlay ------------------------------------------------------------------ */
-
-/* overlay = on (the default): every present ends with a status strip at the
-   bottom of the screen: frames, frame rate, draws, shaders, the game's
-   system call and IPC rates and the newest log lines. When the game has not
-   presented for OVL_STALL_NS, the service thread presents the game's last
-   picture again with the strip and a stall banner (o2n_nvn_idle), so a
-   stalled game shows as one. The CPU draws the strip into one of two
-   buffers; the GPU copies it over the bottom of the swapchain image after
-   the game's picture. The font is libnx's console font (16x16). */
+/* --- status overlay ------------------------------------------------------------------
+ *
+ * overlay = on: a strip of text at the bottom of every present, with frames,
+ * rates, memory and the newest log lines. When the game stops presenting for
+ * OVL_STALL_NS, the service thread shows its last picture again with a stall
+ * banner in the strip (o2n_nvn_idle), so that a stall looks like one. The CPU
+ * draws the strip into one of two buffers and the GPU copies that over the
+ * swapchain image after the game's picture. Font: libnx's console font. */
 #define OVL_LINES 8u
-#define OVL_LOG_LINES (OVL_LINES - 3u) /* after the status, rates and memory lines */
+#define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */
 #define OVL_COLS (SC_WIDTH / O2N_GLYPH_W)
 #define OVL_W SC_WIDTH
 #define OVL_H (OVL_LINES * O2N_GLYPH_H)
@@ -15996,25 +16010,38 @@ static void shot_record(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *
 #define OVL_REDRAW_NS 250000000ull
 #define OVL_RATE_NS 1000000000ull
 #define OVL_STALL_NS 1000000000ull
-/* 0xRRGGBB as the RGBA8 texel in memory (little endian 0xAABBGGRR). */
-#define OVL_RGB(rgb)                                                                               \
-    (0xff000000u | (((rgb) & 0xffu) << 16) | ((rgb) & 0xff00u) | (((rgb) >> 16) & 0xffu))
 _Static_assert(OVL_H <= SC_HEIGHT && OVL_W <= SC_WIDTH, "overlay size");
+/* A 0xRRGGBB colour as an opaque RGBA8 texel. */
+#define OVL_RGB(c) (0xff000000u | ((c) & 0xffu) << 16 | ((c) & 0xff00u) | ((c) >> 16 & 0xffu))
+#define INK_WHITE OVL_RGB(0xFFFFFF)
+#define INK_BLACK OVL_RGB(0x000000)
+#define INK_TEXT OVL_RGB(0xD8DEE8)
+#define INK_LOG OVL_RGB(0x9AA4B2)
+#define INK_ALARM OVL_RGB(0xFF8A80)
+#define PAPER OVL_RGB(0x0E1116)
+#define PAPER_STATUS OVL_RGB(0x1D3557)
+#define PAPER_STALL OVL_RGB(0x8A5A00)
+
+/* The counters the rates are taken from. */
+typedef struct {
+    uint64_t tick, svc, ipc, presents, draws, rom_reads, rom_bytes;
+} OvlCounts;
 
 static struct {
     DkMemBlock mem;
     DkFence fence[2];
     bool fenced[2];
-    uint32_t cur; /* buffer the next copy reads */
+    uint32_t cur; /* the buffer the GPU copies next */
     bool drawn, failed, font_tried;
     O2nFont font;
     uint64_t last_draw;
-    /* Rates over the last OVL_RATE_NS. */
-    uint64_t rate_tick, rate_svc, rate_ipc, rate_presents, rate_draws, rate_rreads, rate_rbytes;
+    /* Taken every OVL_RATE_NS: the counters then, and the rates since the
+       time before (a 10 in the name: in tenths). */
+    OvlCounts at;
     uint32_t svc_s, ipc_s, fps10, draws10, rreads_s, rmb10_s;
-    /* Memory: the process's (each redraw), the lowest free seen since the
-       first redraw, and the runtime's own heap and GPU arena (each rate). */
-    uint64_t mem_used, mem_total, mem_low_free, rt_heap, rt_arena;
+    uint64_t rt_heap, rt_arena; /* the runtime's own heap and GPU arena */
+    /* The process's memory at the last redraw, and the least that was free. */
+    uint64_t mem_used, mem_total, mem_low_free;
     /* The game's last present, for the stall present. */
     bool have_last;
     uint32_t last_q, last_w, last_idx;
@@ -16024,136 +16051,148 @@ static struct {
 
 static bool ovl_font(void)
 {
-    if (!g_ovl.font_tried) {
-        g_ovl.font_tried = true;
-        const PrintConsole *c = consoleGetDefault();
-        if (c && c->font.gfx && c->font.tileWidth == O2N_GLYPH_W &&
-            c->font.tileHeight == O2N_GLYPH_H) {
-            g_ovl.font.glyphs = c->font.gfx;
-            g_ovl.font.first = c->font.asciiOffset;
-            g_ovl.font.count = c->font.numChars;
-        } else {
-            O2N_ERR("NVN: overlay: libnx's console font is not 16x16; no status strip");
-        }
+    O2nFont *f = &g_ovl.font;
+    if (g_ovl.font_tried) {
+        return f->glyphs != NULL;
     }
-    return g_ovl.font.glyphs != NULL;
+    g_ovl.font_tried = true;
+    const PrintConsole *c = consoleGetDefault();
+    if (!c || !c->font.gfx || c->font.tileWidth != O2N_GLYPH_W ||
+        c->font.tileHeight != O2N_GLYPH_H) {
+        O2N_ERR("NVN: overlay: libnx's console font is not 16x16; no status strip");
+        return false;
+    }
+    f->glyphs = c->font.gfx;
+    f->first = c->font.asciiOffset;
+    f->count = c->font.numChars;
+    return true;
 }
 
-static uint32_t per_second(uint64_t d, uint64_t ns, uint32_t scale)
+/* n in ns nanoseconds as a rate a second, scaled; it stops at the top. */
+static uint32_t per_second(uint64_t n, uint64_t ns, uint32_t scale)
 {
-    uint64_t v = ns ? d * scale * 1000000000ull / ns : 0;
-    return v > 0xffffffffull ? 0xffffffffu : (uint32_t)v;
+    const uint64_t rate = ns ? n * scale * 1000000000ull / ns : 0;
+    return rate < UINT32_MAX ? (uint32_t)rate : UINT32_MAX;
 }
 
 static void ovl_rates(uint64_t now, uint64_t presents)
 {
-    uint64_t ns = armTicksToNs(now - g_ovl.rate_tick);
-    if (g_ovl.rate_tick && ns < OVL_RATE_NS) {
+    const OvlCounts was = g_ovl.at;
+    const uint64_t ns = armTicksToNs(now - was.tick);
+    if (was.tick && ns < OVL_RATE_NS) {
         return;
     }
-    uint64_t svc = __atomic_load_n(&g_o2n_gate_stats.svc_calls, __ATOMIC_RELAXED);
+    OvlCounts at = {.tick = now, .presents = presents};
+    at.svc = __atomic_load_n(&g_o2n_gate_stats.svc_calls, __ATOMIC_RELAXED);
     uint32_t keys;
-    uint64_t ipc, fails;
-    o2n_ipc_stats(&keys, &ipc, &fails);
-    uint64_t draws = 0;
-    for (int i = 0; i < NVN_MAX_QUEUES; i++) {
-        draws += g_nvn.queues[i].draws;
+    uint64_t fails;
+    o2n_ipc_stats(&keys, &at.ipc, &fails);
+    o2n_romfs_io_stats(&at.rom_reads, &at.rom_bytes);
+    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
+        at.draws += g_nvn.queues[i].draws;
     }
-    uint64_t rreads, rbytes;
-    o2n_romfs_io_stats(&rreads, &rbytes);
-    if (g_ovl.rate_tick) {
-        uint64_t frames = presents - g_ovl.rate_presents;
-        g_ovl.svc_s = per_second(svc - g_ovl.rate_svc, ns, 1);
-        g_ovl.ipc_s = per_second(ipc - g_ovl.rate_ipc, ns, 1);
+    if (was.tick) {
+        const uint64_t frames = at.presents - was.presents;
+        g_ovl.svc_s = per_second(at.svc - was.svc, ns, 1);
+        g_ovl.ipc_s = per_second(at.ipc - was.ipc, ns, 1);
         g_ovl.fps10 = per_second(frames, ns, 10);
-        g_ovl.draws10 = frames ? (uint32_t)((draws - g_ovl.rate_draws) * 10 / frames) : 0;
-        g_ovl.rreads_s = per_second(rreads - g_ovl.rate_rreads, ns, 1);
-        g_ovl.rmb10_s = per_second((rbytes - g_ovl.rate_rbytes) / 100000u, ns, 1);
+        g_ovl.draws10 = frames ? (uint32_t)((at.draws - was.draws) * 10 / frames) : 0;
+        g_ovl.rreads_s = per_second(at.rom_reads - was.rom_reads, ns, 1);
+        g_ovl.rmb10_s = per_second((at.rom_bytes - was.rom_bytes) / 100000u, ns, 1);
     }
-    struct mallinfo mi = mallinfo();
-    g_ovl.rt_heap = (uint64_t)mi.uordblks;
-    g_ovl.rt_arena = __atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)
-                         ? __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED)
-                         : 0;
-    g_ovl.rate_rreads = rreads;
-    g_ovl.rate_rbytes = rbytes;
-    g_ovl.rate_tick = now;
-    g_ovl.rate_svc = svc;
-    g_ovl.rate_ipc = ipc;
-    g_ovl.rate_presents = presents;
-    g_ovl.rate_draws = draws;
+    g_ovl.at = at;
+    g_ovl.rt_heap = (uint64_t)mallinfo().uordblks;
+    g_ovl.rt_arena = 0;
+    if (__atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)) {
+        g_ovl.rt_arena = __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED);
+    }
 }
 
-/* One line of text, padded with spaces so its background spans the width. */
-static void ovl_line(uint32_t *px, uint32_t row, const char *text, uint32_t fg, uint32_t bg)
+static uint64_t ovl_free(void)
 {
-    char line[OVL_COLS + 1];
-    size_t n = o2n_strlcpy(line, text, sizeof(line));
-    for (; n < OVL_COLS; n++) {
-        line[n] = ' ';
-    }
-    line[OVL_COLS] = 0;
-    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, row * O2N_GLYPH_H, line, &g_ovl.font, fg, bg);
+    return g_ovl.mem_total > g_ovl.mem_used ? g_ovl.mem_total - g_ovl.mem_used : 0;
 }
 
-/* The process's memory now (what the kernel lets it map: its limit for
-   running out), and the lowest free seen. */
+/* What the kernel says of the process's memory (its total is what it lets
+   the process map, so what counts for running out). */
 static void ovl_memory(void)
 {
+    const bool first = !g_ovl.mem_total;
     u64 used = 0, total = 0;
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    uint64_t avail = total > used ? total - used : 0;
-    if (!g_ovl.mem_total || avail < g_ovl.mem_low_free) {
-        g_ovl.mem_low_free = avail;
-    }
     g_ovl.mem_used = used;
     g_ovl.mem_total = total;
+    if (first || ovl_free() < g_ovl.mem_low_free) {
+        g_ovl.mem_low_free = ovl_free();
+    }
+}
+
+/* A row of the strip, its background over the whole width. */
+static void ovl_line(uint32_t *px, uint32_t row, const char *text, uint32_t ink, uint32_t paper)
+{
+    char line[OVL_COLS + 1];
+    const size_t n = o2n_strlcpy(line, text, sizeof(line));
+    if (n < OVL_COLS) {
+        memset(line + n, ' ', OVL_COLS - n);
+    }
+    line[OVL_COLS] = 0;
+    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, row * O2N_GLYPH_H, line, &g_ovl.font, ink, paper);
 }
 
 static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
 {
-    const uint32_t bg = OVL_RGB(0x0E1116);
-    ovl_memory();
     char t[OVL_COLS + 1];
-    uint64_t run = g_ovl.first_present ? armTicksToNs(now - g_ovl.first_present) / 1000000000ull : 0;
+    uint32_t row = 0;
+    ovl_memory();
     if (stall_ms) {
         o2n_snprintf(t, sizeof(t), " NO NEW FRAME FROM THE GAME FOR %lu s (last frame %lu)  "
                                    "GPU errors %u",
                      (unsigned long)(stall_ms / 1000), (unsigned long)w->presents, g_dk_errors);
-        ovl_line(px, 0, t, OVL_RGB(0xFFFFFF), OVL_RGB(0x8A5A00));
+        ovl_line(px, row++, t, INK_WHITE, PAPER_STALL);
     } else {
+        const uint64_t run =
+            g_ovl.first_present ? armTicksToNs(now - g_ovl.first_present) / 1000000000ull : 0;
         o2n_snprintf(t, sizeof(t), " Ounce2NX %lu:%02lu  frame %lu  %u.%u fps  %u.%u "
                                    "draws/frame  GPU errors %u",
                      (unsigned long)(run / 60), (unsigned long)(run % 60),
                      (unsigned long)w->presents, g_ovl.fps10 / 10, g_ovl.fps10 % 10,
                      g_ovl.draws10 / 10, g_ovl.draws10 % 10, g_dk_errors);
-        ovl_line(px, 0, t, OVL_RGB(0xFFFFFF), OVL_RGB(0x1D3557));
+        ovl_line(px, row++, t, INK_WHITE, PAPER_STATUS);
     }
     o2n_snprintf(t, sizeof(t), " game %u svc/s  %u IPC/s  RomFS %u reads/s %u.%u MB/s  "
                                "shaders %u",
                  g_ovl.svc_s, g_ovl.ipc_s, g_ovl.rreads_s, g_ovl.rmb10_s / 10,
                  g_ovl.rmb10_s % 10, g_shaders_loaded);
-    ovl_line(px, 1, t, OVL_RGB(0xD8DEE8), bg);
-    /* Red once less is free than the GPU maps keep for the game. */
-    uint64_t avail = g_ovl.mem_total > g_ovl.mem_used ? g_ovl.mem_total - g_ovl.mem_used : 0;
+    ovl_line(px, row++, t, INK_TEXT, PAPER);
+    const uint64_t left = ovl_free();
     o2n_snprintf(t, sizeof(t), " memory %lu/%lu MiB used  free %lu (lowest %lu)  runtime heap "
                                "%lu + GPU %lu MiB",
                  (unsigned long)(g_ovl.mem_used >> 20), (unsigned long)(g_ovl.mem_total >> 20),
-                 (unsigned long)(avail >> 20), (unsigned long)(g_ovl.mem_low_free >> 20),
+                 (unsigned long)(left >> 20), (unsigned long)(g_ovl.mem_low_free >> 20),
                  (unsigned long)(g_ovl.rt_heap >> 20), (unsigned long)(g_ovl.rt_arena >> 20));
-    ovl_line(px, 2, t, avail < GPU_MAP_HEADROOM ? OVL_RGB(0xFF8A80) : OVL_RGB(0xD8DEE8), bg);
+    /* An alarm once less is free than the GPU maps keep for the game. */
+    ovl_line(px, row++, t, left < GPU_MAP_HEADROOM ? INK_ALARM : INK_TEXT, PAPER);
     char recent[OVL_LOG_LINES][OVL_COLS + 1];
-    size_t n = o2n_log_recent(&recent[0][0], sizeof(recent[0]), OVL_LOG_LINES);
-    for (size_t i = 0; i < OVL_LOG_LINES; i++) {
+    const size_t n = o2n_log_recent(&recent[0][0], sizeof(recent[0]), OVL_LOG_LINES);
+    for (size_t i = 0; row < OVL_LINES; i++) {
         const char *l = i < n ? recent[i] : "";
-        ovl_line(px, 3 + (uint32_t)i, l, l[0] == 'E' ? OVL_RGB(0xFF8A80) : OVL_RGB(0x9AA4B2),
-                 bg);
+        ovl_line(px, row++, l, *l == 'E' ? INK_ALARM : INK_LOG, PAPER);
     }
 }
 
-/* Copies the strip over the bottom of the swapchain image (q->cb, after the
-   game's picture). stall_ms != 0: the stall banner. */
+/* Memory the CPU draws pictures into for the GPU to copy: both sides cached,
+   so what was drawn is flushed. */
+static DkMemBlock drawing_block(uint32_t size)
+{
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev, size);
+    mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
+    return memblock_create(&mm);
+}
+
+/* The strip over the bottom of the swapchain image, in q's commands after
+   the game's picture. stall_ms: with the stall banner, unless 0. */
 static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w,
                        uint64_t stall_ms)
 {
@@ -16162,10 +16201,7 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
         return;
     }
     if (!g_ovl.mem) {
-        DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, 2 * OVL_SLOT);
-        mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
-        g_ovl.mem = memblock_create(&mm);
+        g_ovl.mem = drawing_block(2 * OVL_SLOT);
         if (!g_ovl.mem) {
             g_ovl.failed = true;
             O2N_ERR("NVN: overlay: no memory block for the status strip; it stays off");
@@ -16174,16 +16210,17 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
         O2N_INFO("NVN: overlay: status strip %ux%u at the bottom of the screen (overlay = on)",
                  OVL_W, OVL_H);
     }
-    uint64_t now = armGetSystemTick();
+    const uint64_t now = armGetSystemTick();
     ovl_rates(now, w->presents);
     if (!g_ovl.drawn || stall_ms || armTicksToNs(now - g_ovl.last_draw) >= OVL_REDRAW_NS) {
-        uint32_t t = g_ovl.drawn ? g_ovl.cur ^ 1u : 0u;
-        /* The buffer the GPU last copied from must be done; else keep the old one. */
-        if (!g_ovl.fenced[t] || dkFenceWait(&g_ovl.fence[t], 0) == DkResult_Success) {
-            uint8_t *cpu = (uint8_t *)dkMemBlockGetCpuAddr(g_ovl.mem) + (size_t)t * OVL_SLOT;
-            ovl_render((uint32_t *)cpu, w, stall_ms, now);
-            dkMemBlockFlushCpuCache(g_ovl.mem, t * OVL_SLOT, OVL_SLOT);
-            g_ovl.cur = t;
+        /* Drawn into the other buffer, if the GPU is done with that one; else
+           the strip stays as it is for now. */
+        const uint32_t to = g_ovl.drawn ? !g_ovl.cur : 0;
+        if (!g_ovl.fenced[to] || dkFenceWait(&g_ovl.fence[to], 0) == DkResult_Success) {
+            uint8_t *base = dkMemBlockGetCpuAddr(g_ovl.mem);
+            ovl_render((uint32_t *)(void *)(base + (size_t)to * OVL_SLOT), w, stall_ms, now);
+            dkMemBlockFlushCpuCache(g_ovl.mem, to * OVL_SLOT, OVL_SLOT);
+            g_ovl.cur = to;
             g_ovl.drawn = true;
             g_ovl.last_draw = now;
         }
@@ -16191,8 +16228,8 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
     if (!g_ovl.drawn) {
         return;
     }
-    /* Its own guard: an error here turns the strip off and the frame is
-       still presented, instead of failing every present from now on. */
+    /* With a guard of its own: an error costs the strip, not every present
+       from here on. */
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         guard_log("the overlay's status strip");
@@ -16200,76 +16237,82 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
         g_ovl.failed = true;
         return;
     }
-    /* After the copy of the game's picture into the same image. */
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    DkCopyBuf src = {dkMemBlockGetGpuAddr(g_ovl.mem) + (DkGpuAddr)g_ovl.cur * OVL_SLOT, 0, 0};
-    DkImageRect r = {0, w->height - OVL_H, 0, OVL_W, OVL_H, 1};
-    dkCmdBufCopyBufferToImage(q->cb, &src, screen, &r, 0);
+    const DkCopyBuf from = {dkMemBlockGetGpuAddr(g_ovl.mem) + (DkGpuAddr)g_ovl.cur * OVL_SLOT, 0,
+                            0};
+    const DkImageRect at = {0, w->height - OVL_H, 0, OVL_W, OVL_H, 1};
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0); /* the game's picture is copied first */
+    dkCmdBufCopyBufferToImage(q->cb, &from, screen, &at, 0);
     dkCmdBufSignalFence(q->cb, &g_ovl.fence[g_ovl.cur], false);
     g_ovl.fenced[g_ovl.cur] = true;
     GUARD_END(&g);
 }
 
-/* gpu_bisect's phase label: "P <phase>" twice the font's size in the
-   top-left corner, and under it one block per bit of the phase (white set,
-   black clear, 32 pixels wide each, bit 0 first) for scripts. One label per
-   phase, drawn once into its own block (it never changes). */
+/* gpu_bisect's label in the picture's top-left corner: "P <phase>" at twice
+   the font's size and, for scripts that read recordings, a row of BIS_BIT
+   wide blocks under it, one for each bit of the phase from bit 0 (white: 1).
+   All phases' labels are drawn once. */
 #define BIS_COLS 6u
 #define BIS_W (BIS_COLS * O2N_GLYPH_W * 2u)
 #define BIS_TEXT_H (O2N_GLYPH_H * 2u)
 #define BIS_H (BIS_TEXT_H + 8u)
 #define BIS_SLOT ((BIS_W * BIS_H * 4u + 0xfffu) & ~0xfffu)
-_Static_assert(BIS_W <= SC_WIDTH && BIS_H <= SC_HEIGHT && 5u * 32u <= BIS_W, "bisect label");
+#define BIS_BIT 32u
+#define BIS_BITS 5u
+_Static_assert(BIS_W <= SC_WIDTH && BIS_H <= SC_HEIGHT && BIS_BITS * BIS_BIT <= BIS_W,
+               "bisect label");
 
 static struct {
     DkMemBlock mem;
     bool failed;
 } g_bis;
 
+static void bisect_label(uint32_t *px, uint32_t phase)
+{
+    enum { W = BIS_COLS * O2N_GLYPH_W };
+    static uint32_t text[O2N_GLYPH_H][W];
+    char t[BIS_COLS + 1];
+    o2n_snprintf(t, sizeof(t), "P %-4u", phase);
+    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
+    for (uint32_t y = 0; y < BIS_H; y++) {
+        for (uint32_t x = 0; x < BIS_W; x++) {
+            if (y < BIS_TEXT_H) {
+                *px++ = text[y / 2][x / 2];
+            } else {
+                const uint32_t bit = x / BIS_BIT;
+                *px++ = bit < BIS_BITS && (phase >> bit & 1) ? INK_WHITE : INK_BLACK;
+            }
+        }
+    }
+}
+
 static bool bisect_labels(void)
 {
-    if (g_bis.mem || g_bis.failed) {
-        return g_bis.mem != NULL;
-    }
-    if (!ovl_font()) {
-        g_bis.failed = true;
+    if (g_bis.failed) {
         return false;
     }
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, g_bisect_phases * BIS_SLOT);
-    mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
-    g_bis.mem = memblock_create(&mm);
+    if (g_bis.mem) {
+        return true;
+    }
+    g_bis.failed = true;
+    if (!ovl_font()) {
+        return false;
+    }
+    g_bis.mem = drawing_block(g_bisect_phases * BIS_SLOT);
     if (!g_bis.mem) {
-        g_bis.failed = true;
         O2N_ERR("NVN: bisect: no memory block for the phase labels; the pictures have none");
         return false;
     }
-    static uint32_t text[O2N_GLYPH_H][BIS_COLS * O2N_GLYPH_W];
-    for (uint32_t ph = 0; ph < g_bisect_phases; ph++) {
-        uint32_t *px = (uint32_t *)((uint8_t *)dkMemBlockGetCpuAddr(g_bis.mem) + ph * BIS_SLOT);
-        char t[BIS_COLS + 1];
-        o2n_snprintf(t, sizeof(t), "P %-4u", ph);
-        o2n_draw_text(&text[0][0], BIS_COLS * O2N_GLYPH_W, BIS_COLS * O2N_GLYPH_W, O2N_GLYPH_H, 0,
-                      0, t, &g_ovl.font, OVL_RGB(0xFFFFFF), OVL_RGB(0x000000));
-        for (uint32_t y = 0; y < BIS_TEXT_H; y++) {
-            for (uint32_t x = 0; x < BIS_W; x++) {
-                px[y * BIS_W + x] = text[y / 2][x / 2];
-            }
-        }
-        for (uint32_t y = BIS_TEXT_H; y < BIS_H; y++) {
-            for (uint32_t x = 0; x < BIS_W; x++) {
-                uint32_t bit = x / 32u;
-                bool on = bit < 5 && ((ph >> bit) & 1u);
-                px[y * BIS_W + x] = on ? OVL_RGB(0xFFFFFF) : OVL_RGB(0x000000);
-            }
-        }
+    g_bis.failed = false;
+    uint8_t *base = dkMemBlockGetCpuAddr(g_bis.mem);
+    for (uint32_t phase = 0; phase < g_bisect_phases; phase++) {
+        bisect_label((uint32_t *)(void *)(base + phase * BIS_SLOT), phase);
     }
     dkMemBlockFlushCpuCache(g_bis.mem, 0, g_bisect_phases * BIS_SLOT);
     return true;
 }
 
-/* Copies the label of the phase the picture was drawn in over its top-left
-   corner (q->cb, after the game's picture). */
+/* The label of the phase the picture was drawn in, in q's commands after the
+   game's picture. */
 static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w)
 {
     if (!g_bisect_n || w->width < BIS_W || w->height < BIS_H || !bisect_labels()) {
@@ -16282,63 +16325,63 @@ static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnW
         g_bis.failed = true;
         return;
     }
+    const DkCopyBuf from = {
+        dkMemBlockGetGpuAddr(g_bis.mem) + (DkGpuAddr)g_bisect_phase * BIS_SLOT, 0, 0};
+    const DkImageRect at = {0, 0, 0, BIS_W, BIS_H, 1};
     dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    DkCopyBuf src = {dkMemBlockGetGpuAddr(g_bis.mem) + (DkGpuAddr)g_bisect_phase * BIS_SLOT, 0,
-                     0};
-    DkImageRect r = {0, 0, 0, BIS_W, BIS_H, 1};
-    dkCmdBufCopyBufferToImage(q->cb, &src, screen, &r, 0);
+    dkCmdBufCopyBufferToImage(q->cb, &from, screen, &at, 0);
     GUARD_END(&g);
 }
 
+/* Device reset: all starts anew but the font, which is the process's. */
 static void ovl_fini(void)
 {
-    if (g_ovl.mem) {
-        dkMemBlockDestroy(g_ovl.mem);
-    }
     if (g_bis.mem) {
         dkMemBlockDestroy(g_bis.mem);
     }
+    if (g_ovl.mem) {
+        dkMemBlockDestroy(g_ovl.mem);
+    }
+    const O2nFont font = g_ovl.font;
+    const bool tried = g_ovl.font_tried;
     memset(&g_bis, 0, sizeof(g_bis));
-    O2nFont font = g_ovl.font;
-    bool tried = g_ovl.font_tried;
     memset(&g_ovl, 0, sizeof(g_ovl));
     g_ovl.font = font;
     g_ovl.font_tried = tried;
 }
 
-/* The present upscaler (o2n/upscale.h, nvn_upscale.c): scales the crop sr
-   of window texture t into swapchain image img on the upscale queue
-   instead of the blit. The game's queue signals a fence after its frame
-   (the tiled cache flushed first), the upscale queue waits for it and
-   signals one the game's queue waits for before the overlay and the
-   present; the game queue's own state is not touched. False: nothing done,
-   the caller blits. */
+/* The present upscaler (o2n/upscale.h, nvn_upscale.c) in place of the blit:
+   it fills the picture's part of swapchain image img from the crop sr of
+   window texture t, on a queue of its own. The frame's commands so far are
+   submitted with a fence that queue waits for, and the game's queue goes on
+   once the upscaler's fence is signalled; none of its state is touched.
+   False: nothing was done, the caller blits. */
 static bool present_upscale(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
                             const DkImageRect *sr, int img)
 {
-    uint32_t mode = g_o2n_gfx.upscale;
-    O2nUpRect src = {sr->x, sr->y, sr->width, sr->height};
-    O2nUpRect dst = {0, 0, w->width, w->height};
-    if (!mode || img < 0 || (uint32_t)img >= w->nimg || !o2n_up_wants(mode, src, dst, t->format)) {
+    static DkFence frame_done, scaled;
+    const uint32_t mode = g_o2n_gfx.upscale;
+    const O2nUpRect from = {sr->x, sr->y, sr->width, sr->height};
+    const O2nUpRect to = {0, 0, w->width, w->height};
+    if (!mode || (uint32_t)img >= w->nimg || !o2n_up_wants(mode, from, to, t->format)) {
         return false;
     }
-    static DkFence before, done;
-    dkCmdBufSignalFence(q->cb, &before, true);
+    dkCmdBufSignalFence(q->cb, &frame_done, true);
     ring_submit(q);
-    bool ok = false;
+    volatile bool ok = false;
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         guard_log("the present upscaler");
         O2N_ERR("NVN: upscale: off after that error; the present keeps the 2D engine's stretch");
         o2n_up_failed();
     } else {
-        ok = o2n_up_present(mode, &before, &t->img, t->format, t->width, t->height, src,
-                            &w->images[img], w->img_w, w->img_h, dst, &done);
+        ok = o2n_up_present(mode, &frame_done, &t->img, t->format, t->width, t->height, from,
+                            &w->images[img], w->img_w, w->img_h, to, &scaled);
         GUARD_END(&g);
     }
     ring_begin(q);
     if (ok) {
-        dkCmdBufWaitFence(q->cb, &done);
+        dkCmdBufWaitFence(q->cb, &scaled);
     }
     return ok;
 }
@@ -16439,72 +16482,200 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
     return NULL;
 }
 
-/* Presents by the present interval they set (1, 2, 3, 4 or more) and the
-   interval changes, for the frame pacing report (the change lines stop
-   after 8, the counts go on). */
+/* Presents by the interval they set (1, 2, 3, 4 and more; frame pacing
+   report), and how often it changed: the log line for that stops after 8. */
 static uint64_t g_sc_int_n[5], g_sc_int_changes;
 
-/* Acquires a swapchain image, copies window texture idx into it (or dark
-   grey), adds the probe (game presents only) and the strip, and presents.
-   hold: the gated frames this present ends (present gate; 0: none). */
-static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t stall_ms,
-                          uint32_t hold, uint32_t *tslot_out, bool *copied)
+/* The interval of this present, in refreshes, set on the swapchain. The
+   game's own (nvnWindowSetPresentInterval takes effect at the next present),
+   or hold, the gated frames it ends, when that is more: a game that leaves
+   frames out while its interval stays 1 would run hold steps in fewer
+   refreshes and be too fast.
+
+   Returns whether frame generation (o2n/lsfg.h) makes two presents of one
+   refresh out of it, the generated frame first: a game present that stays for
+   2 refreshes at the 30 fps limit, by an interval of 2 (the present gate) or
+   by the game thread's wait before each present (interval 1 with fps_limit;
+   not g_sgt_fps, which is set only while the runtime feeds a resolution
+   controller), with a third swapchain image. */
+static bool present_interval(NvnWinHost *w, uint64_t stall_ms, uint32_t hold)
 {
-    /* nvnWindowSetPresentInterval takes effect at the next present. A
-       present that ends k gated frames stays up for k refreshes, or the
-       game's own interval when that is longer: a game whose interval stays
-       1 while its skip mode leaves frames out would otherwise show each
-       frame as soon as it is done and run k steps in fewer refreshes, too
-       fast. */
-    int32_t want = w->shown_interval > 0 ? w->shown_interval : 1;
+    int32_t want = w->shown_interval > 1 ? w->shown_interval : 1;
     if (hold > (uint32_t)want && hold < 2u * O2N_PGATE_KMAX) {
         want = (int32_t)hold;
     }
-    /* Frame generation (o2n/lsfg.h): at the 30 fps limit each game frame
-       is shown for 2 refreshes, either by an interval of 2 (the present
-       gate) or by the game thread's wait before each present (fps_limit
-       with interval 1; g_o2n_gfx.fps_limit, not g_sgt_fps, which is set
-       only when the runtime feeds a resolution controller). It becomes two
-       presents of one refresh, the
-       generated frame first. Game presents only, with a third swapchain
-       image. */
-    const bool fg = g_frame_gen_on && !stall_ms && w->nimg >= 3 &&
-                    (want == 2 || (want == 1 && g_o2n_gfx.fps_limit == 30));
-    if (fg) {
-        want = 1;
-    } else if (g_frame_gen_on) {
+    bool fg = false;
+    if (g_frame_gen_on) {
+        fg = !stall_ms && w->nimg >= 3 &&
+             (want == 2 || (want == 1 && g_o2n_gfx.fps_limit == 30));
         static uint32_t fg_told;
-        if (fg_told++ < 3) {
+        if (!fg && fg_told++ < 3) {
             O2N_INFO("NVN: frame gen: not this present (%lu): stall %lu ms, swapchain images %u, "
                      "interval %d, fps_limit %u",
                      (unsigned long)w->presents + 1, (unsigned long)stall_ms, w->nimg, want,
                      g_o2n_gfx.fps_limit);
         }
     }
-    if (want != w->sc_interval) {
+    if (fg) {
+        want = 1;
+    }
+    if (w->sc_interval != want) {
         static uint32_t told;
         if (told++ < 8) {
             O2N_INFO("NVN: present %lu: the present interval is now %d (was %d; the game's %d, "
                      "gated frames it ends %u)",
                      (unsigned long)w->presents + 1, want, w->sc_interval, w->shown_interval, hold);
         }
+        g_sc_int_changes++;
         w->sc_interval = want;
         dkSwapchainSetSwapInterval(w->sc, (uint32_t)want);
-        g_sc_int_changes++;
     }
     g_sc_int_n[want < 4 ? want : 4]++;
-    output_follow(w, false);
-    uint64_t t0 = armGetSystemTick();
-    /* The wait for a free image is the display's pace (the present
-       interval). Calls that may go ahead of queued work are answered
-       meanwhile (o2n_nvn_serve_early): a game thread that sets up a
-       texture then does not wait for the display. After 100 ms without an
-       image the acquire waits by itself. */
-    for (uint32_t i = 0; i < 200 && !o2n_gfx_image_wait(500000); i++) {
+    return fg;
+}
+
+/* The next swapchain image. Waiting for a free one is the display's pace, so
+   calls that may go ahead of queued work are answered in the meantime
+   (o2n_nvn_serve_early): a texture set-up on a game thread must not wait for
+   the display. After 100 ms deko3d waits by itself. */
+static int image_take(NvnQueueHost *q, NvnWinHost *w)
+{
+    for (uint32_t tries = 200; tries && !o2n_gfx_image_wait(500000); tries--) {
         (void)o2n_nvn_serve_early();
     }
-    int img = dkQueueAcquireImage(q->q, w->sc);
+    const int img = dkQueueAcquireImage(q->q, w->sc);
     queue_sent(q->q);
+    return img;
+}
+
+static void image_present(NvnQueueHost *q, NvnWinHost *w, int img)
+{
+    dkQueuePresentImage(q->q, w->sc, img);
+    queue_sent(q->q);
+}
+
+/* The frame gen diag line's counts and times over its 600 frames. */
+static struct {
+    uint32_t real, pairs, skip;
+    uint64_t acq2_us, pres_gen_us, pres_real_us;
+} g_fgd;
+
+static void fg_diag_log(void)
+{
+    if (g_fgd.real < 600) {
+        return;
+    }
+    extern void o2n_lsfg_diag_pull(uint64_t *, uint64_t *, uint32_t *);
+    uint64_t gpu_us = 0, slice_us = 0;
+    uint32_t miss_ts = 0;
+    o2n_lsfg_diag_pull(&gpu_us, &slice_us, &miss_ts);
+    O2N_INFO("NVN: frame gen diag: real=%u pairs=%u gen=%u skip=%u miss_ts=%u "
+             "fg_gpu_us=%llu slice_wait_us=%llu acq2_us=%llu pres_gen_us=%llu pres_real_us=%llu "
+             "cpu: fg_frame_us=%llu up_us=%llu sub_us=%llu run_us=%llu status_us=%llu",
+             g_fgd.real, g_fgd.pairs, g_fgd.pairs, g_fgd.skip, miss_ts, (unsigned long long)gpu_us,
+             (unsigned long long)slice_us, (unsigned long long)g_fgd.acq2_us,
+             (unsigned long long)g_fgd.pres_gen_us, (unsigned long long)g_fgd.pres_real_us,
+             (unsigned long long)g_fgt_all_us, (unsigned long long)g_fgt_up_us,
+             (unsigned long long)g_fgt_sub_us, (unsigned long long)g_fgt_run_us,
+             (unsigned long long)g_fgt_stat_us);
+    g_fgt_all_us = g_fgt_up_us = g_fgt_sub_us = g_fgt_run_us = g_fgt_stat_us = 0;
+    memset(&g_fgd, 0, sizeof(g_fgd));
+}
+
+/* Frame generation's part of a present: with a generated frame that one is
+   presented on *img now, and *img and *screen become the next image, which
+   gets the game's frame. False: fg_frame did nothing, the caller goes on as
+   without it. */
+static bool present_generated(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
+                              const DkImageView *sv, const DkImageRect *sr, int *img,
+                              DkImageView *screen)
+{
+    const DkImageRect all = {0, 0, 0, w->width, w->height, 1};
+    const DkImage *gen = NULL;
+    const DkImage *hist = fg_frame(q, w, t, sv, sr, &gen);
+    DkImageView v;
+    g_fgd.real++;
+    g_fgd.skip += !hist || !gen;
+    if (!hist) {
+        return false;
+    }
+    if (gen) {
+        const uint64_t t_gen = armGetSystemTick();
+        dkImageViewDefaults(&v, gen);
+        dkCmdBufBlitImage(q->cb, &v, &all, screen, &all, 0, 0);
+        ring_submit(q);
+        image_present(q, w, *img);
+        g_fg_pairs++;
+        g_fgd.pairs++;
+        g_fgd.pres_gen_us += fgt_us(t_gen);
+        const uint64_t t_acquire = armGetSystemTick();
+        *img = image_take(q, w);
+        ring_begin(q);
+        dkImageViewDefaults(screen, &w->images[*img]);
+        g_fgd.acq2_us += fgt_us(t_acquire);
+    }
+    const uint64_t t_real = armGetSystemTick();
+    dkImageViewDefaults(&v, hist);
+    dkCmdBufBlitImage(q->cb, &v, &all, screen, &all, 0, 0);
+    g_fgd.pres_real_us += fgt_us(t_real);
+    return true;
+}
+
+/* Window texture t as the game cropped it, over the whole picture. */
+static void present_picture(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t, bool fg, int *img,
+                            DkImageView *screen)
+{
+    /* Its bytes go to the display as they are, as on the console: read in its
+       own sRGB format the 2D engine would decode them on the way and the
+       picture would be far too dark. */
+    DkImageView sv;
+    dkImageViewDefaults(&sv, &t->img);
+    sv.format = nvn_window_raw_format(t->format);
+    const int32_t *crop = w->shown_crop;
+    const bool whole = crop[2] <= 0 || crop[3] <= 0;
+    const DkImageRect sr = {crop[0] > 0 ? (uint32_t)crop[0] : 0,
+                            crop[1] > 0 ? (uint32_t)crop[1] : 0,
+                            0,
+                            whole ? t->width : (uint32_t)crop[2],
+                            whole ? t->height : (uint32_t)crop[3],
+                            1};
+    const DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
+    mk_present(q, 1);
+    /* Never flipped: for a lower-left origin the hardware flips Y while it
+       rasterizes (deko3d's OriginLowerLeft), so memory is top down. */
+    if (!(fg && present_generated(q, w, t, &sv, &sr, img, screen)) &&
+        !present_upscale(q, w, t, &sr, *img)) {
+        dkCmdBufBlitImage(q->cb, &sv, &sr, screen, &dr, DkBlitFlag_FilterLinear, 0);
+    }
+    fg_diag_log();
+    mk_present(q, 2);
+}
+
+/* The window's crop, logged when the game changes it (8 times). */
+static void crop_log(const NvnWinHost *w)
+{
+    static int32_t last[4];
+    static uint32_t told;
+    const int32_t *c = w->shown_crop;
+    if (told < 8 && memcmp(last, c, sizeof(last))) {
+        told++;
+        memcpy(last, c, sizeof(last));
+        O2N_INFO("NVN: present %lu: the window's crop is now %d,%d %dx%d",
+                 (unsigned long)w->presents + 1, c[0], c[1], c[2], c[3]);
+    }
+}
+
+/* One picture on the screen: window texture idx (dark grey if it has no
+   image) with the strip over it, and for a present of the game the
+   diagnostics that go with one. stall_ms: 0, or how long the game has not
+   presented (o2n_nvn_idle). hold: the gated frames it ends (0: none). */
+static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t stall_ms,
+                          uint32_t hold, uint32_t *tslot_out, bool *copied)
+{
+    const bool fg = present_interval(w, stall_ms, hold);
+    output_follow(w, false);
+    const uint64_t t0 = armGetSystemTick();
+    int img = image_take(q, w);
     const uint64_t waited = armGetSystemTick() - t0;
     g_acquire_ticks += waited;
     if (!stall_ms) {
@@ -16512,186 +16683,99 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
         __atomic_add_fetch(&g_o2n_gfx.acq_seq, 1u, __ATOMIC_RELEASE);
     }
     nvn_ft_service(NVN_FT_SV_ACQUIRE, (uint32_t)(armTicksToNs(waited) / 1000u), (uint32_t)img);
+
     const uint64_t ring0 = g_ringwait_ticks;
     ring_begin(q);
-    uint32_t tslot = idx < NVN_WINDOW_TEXTURES ? w->tex[idx] : 0;
-    NvnTexHost *t = nvn_tex_host(tslot);
-    DkImageView dv;
-    dkImageViewDefaults(&dv, &w->images[img]);
-    if (t && t->ok) {
-        /* The bytes the game wrote, as the console's display shows them: an
-           sRGB window texture is read through its plain format, or the 2D
-           engine would decode it on the way and the picture would show far
-           too dark. */
-        DkImageView sv;
-        dkImageViewDefaults(&sv, &t->img);
-        sv.format = nvn_window_raw_format(t->format);
-        const int32_t *crop = w->shown_crop;
-        uint32_t sw = crop[2] > 0 ? (uint32_t)crop[2] : 0;
-        uint32_t sh = crop[3] > 0 ? (uint32_t)crop[3] : 0;
-        if (!sw || !sh) {
-            sw = t->width;
-            sh = t->height;
-        }
-        DkImageRect sr = {(uint32_t)(crop[0] > 0 ? crop[0] : 0),
-                          (uint32_t)(crop[1] > 0 ? crop[1] : 0), 0, sw, sh, 1};
-        DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
-        /* No flip: with the lower-left origin the hardware flips Y while
-           rasterizing (deko3d's OriginLowerLeft), so memory is already top
-           down for scanout. */
-        mk_present(q, 1);
-        const DkImage *gen = NULL;
-        const DkImage *hist = fg ? fg_frame(q, w, t, &sv, &sr, &gen) : NULL;
-        static uint32_t fg_diag_real = 0, fg_diag_pairs = 0, fg_diag_skip = 0;
-        static uint64_t fg_diag_acq2_us = 0, fg_diag_pres_gen_us = 0, fg_diag_pres_real_us = 0;
-        if (fg) {
-            fg_diag_real++;
-            if (!hist || !gen) fg_diag_skip++;
-        }
-        if (hist) {
-            if (gen) {
-                /* The generated frame on this image, presented now; the
-                   game frame goes on the next one. */
-                uint64_t tp0 = armGetSystemTick();
-                DkImageView gv;
-                dkImageViewDefaults(&gv, gen);
-                dkCmdBufBlitImage(q->cb, &gv, &dr, &dv, &dr, 0, 0);
-                ring_submit(q);
-                dkQueuePresentImage(q->q, w->sc, img);
-                queue_sent(q->q);
-                g_fg_pairs++;
-                fg_diag_pairs++;
-                fg_diag_pres_gen_us += armTicksToNs(armGetSystemTick() - tp0) / 1000u;
-                uint64_t ta0 = armGetSystemTick();
-                for (uint32_t i = 0; i < 200 && !o2n_gfx_image_wait(500000); i++) {
-                    (void)o2n_nvn_serve_early();
-                }
-                img = dkQueueAcquireImage(q->q, w->sc);
-                queue_sent(q->q);
-                ring_begin(q);
-                dkImageViewDefaults(&dv, &w->images[img]);
-                fg_diag_acq2_us += armTicksToNs(armGetSystemTick() - ta0) / 1000u;
-            }
-            uint64_t tr0 = armGetSystemTick();
-            DkImageView hv;
-            dkImageViewDefaults(&hv, hist);
-            dkCmdBufBlitImage(q->cb, &hv, &dr, &dv, &dr, 0, 0);
-            fg_diag_pres_real_us += armTicksToNs(armGetSystemTick() - tr0) / 1000u;
-        } else if (!present_upscale(q, w, t, &sr, img)) {
-            uint32_t flags = DkBlitFlag_FilterLinear;
-            dkCmdBufBlitImage(q->cb, &sv, &sr, &dv, &dr, flags, 0);
-        }
-        if (fg_diag_real >= 600) {
-            extern void o2n_lsfg_diag_pull(uint64_t *, uint64_t *, uint32_t *);
-            uint64_t fg_gpu_us = 0, slice_wait_us = 0;
-            uint32_t miss_ts = 0;
-            o2n_lsfg_diag_pull(&fg_gpu_us, &slice_wait_us, &miss_ts);
-            O2N_INFO("NVN: frame gen diag: real=%u pairs=%u gen=%u skip=%u miss_ts=%u "
-                     "fg_gpu_us=%llu slice_wait_us=%llu acq2_us=%llu pres_gen_us=%llu pres_real_us=%llu "
-                     "cpu: fg_frame_us=%llu up_us=%llu sub_us=%llu run_us=%llu status_us=%llu",
-                     fg_diag_real, fg_diag_pairs, fg_diag_pairs, fg_diag_skip, miss_ts,
-                     (unsigned long long)fg_gpu_us, (unsigned long long)slice_wait_us,
-                     (unsigned long long)fg_diag_acq2_us, (unsigned long long)fg_diag_pres_gen_us,
-                     (unsigned long long)fg_diag_pres_real_us, (unsigned long long)g_fgt_all_us,
-                     (unsigned long long)g_fgt_up_us, (unsigned long long)g_fgt_sub_us,
-                     (unsigned long long)g_fgt_run_us, (unsigned long long)g_fgt_stat_us);
-            g_fgt_all_us = g_fgt_up_us = g_fgt_sub_us = g_fgt_run_us = g_fgt_stat_us = 0;
-            fg_diag_real = fg_diag_pairs = fg_diag_skip = 0;
-            fg_diag_acq2_us = fg_diag_pres_gen_us = fg_diag_pres_real_us = 0;
-        }
-        mk_present(q, 2);
+    const uint32_t tslot = idx < NVN_WINDOW_TEXTURES ? w->tex[idx] : 0;
+    const NvnTexHost *t = nvn_tex_host(tslot);
+    const bool has_image = t && t->ok;
+    DkImageView screen;
+    dkImageViewDefaults(&screen, &w->images[img]);
+    if (has_image) {
+        present_picture(q, w, t, fg, &img, &screen);
     } else {
         ONCE("NVN: a presented window texture has no image; presenting dark grey instead");
-        rt_bind(q->cb, &q->rs, NULL, (const DkImageView *[]){&dv}, 1, NULL);
-        float grey[4] = {0.1f, 0.1f, 0.1f, 1.0f};
-        dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, grey);
+        static const float k_grey[4] = {0.1f, 0.1f, 0.1f, 1.0f};
+        rt_bind(q->cb, &q->rs, NULL, (const DkImageView *[]){&screen}, 1, NULL);
+        dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, k_grey);
     }
-    ovl_record(q, &dv, w, stall_ms);
-    bisect_record(q, &dv, w);
+    ovl_record(q, &screen, w, stall_ms);
+    bisect_record(q, &screen, w);
     if (!stall_ms) {
+        const uint64_t n = w->presents + 1;
         probe_read();
-        probe_record(q, &dv, w->width, w->height, w->height - OVL_H + 4, t && t->ok ? t : NULL,
-                     tslot, w->presents + 1);
+        probe_record(q, &screen, w->width, w->height, w->height - OVL_H + 4, has_image ? t : NULL,
+                     tslot, n);
         shot_write();
-        shot_record(q, w, t, tslot, w->presents + 1);
-        /* The game's crop of its window: logged when it changes (8 times). */
-        static int32_t last_crop[4];
-        static uint32_t crop_lines;
-        if (memcmp(last_crop, w->shown_crop, sizeof(last_crop)) && crop_lines < 8) {
-            crop_lines++;
-            memcpy(last_crop, w->shown_crop, sizeof(last_crop));
-            O2N_INFO("NVN: present %lu: the window's crop is now %d,%d %dx%d",
-                     (unsigned long)w->presents + 1, w->shown_crop[0], w->shown_crop[1],
-                     w->shown_crop[2], w->shown_crop[3]);
-        }
+        shot_record(q, w, t, tslot, n);
+        crop_log(w);
     }
     mk_present(q, 3);
     ring_submit(q);
     g_pring_ticks += g_ringwait_ticks - ring0;
-    t0 = armGetSystemTick();
-    dkQueuePresentImage(q->q, w->sc, img);
-    queue_sent(q->q);
-    g_qpresent_ticks += armGetSystemTick() - t0;
+
+    const uint64_t t1 = armGetSystemTick();
+    image_present(q, w, img);
+    g_qpresent_ticks += armGetSystemTick() - t1;
     *tslot_out = tslot;
-    *copied = t && t->ok;
+    *copied = has_image;
 }
 
-/* NC_PRESENT's crop (a[4], a[5]; nvn.c nvnQueuePresentTexture). */
+/* The crop an NC_PRESENT call carries in a[4] and a[5], two halves each
+   (nvn.c nvnQueuePresentTexture). */
 static void present_crop(const NvnCall *c, int32_t crop[4])
 {
-    crop[0] = (int32_t)(uint32_t)c->a[4];
-    crop[1] = (int32_t)(uint32_t)(c->a[4] >> 32);
-    crop[2] = (int32_t)(uint32_t)c->a[5];
-    crop[3] = (int32_t)(uint32_t)(c->a[5] >> 32);
+    _Static_assert(sizeof(c->a[0]) == 2 * sizeof(crop[0]), "two to a word");
+    memcpy(crop, &c->a[4], 4 * sizeof(crop[0]));
 }
 
-/* Shows window texture idx with the crop and present interval the game
-   had at its present. */
+/* A present of the game, with the crop and the interval of the moment it was
+   asked for, and everything that counts by presents. */
 static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int32_t crop[4],
                         int32_t interval)
 {
-    NvnQueueHost *q = &g_nvn.queues[qslot - 1];
     NvnWinHost *w = &g_nvn.wins[wslot - 1];
-    if (!q->q || !w->sc) {
+    NvnQueueHost *q = &g_nvn.queues[qslot - 1];
+    if (!w->sc || !q->q) {
         return k_fail;
     }
-    memcpy(w->shown_crop, crop, sizeof(w->shown_crop));
-    w->shown_interval = interval;
     uint32_t tslot;
     bool copied;
+    w->shown_interval = interval;
+    memcpy(w->shown_crop, crop, sizeof(w->shown_crop));
     present_frame(q, w, idx, 0, g_present_group, &tslot, &copied);
-    w->presents++;
+    const uint64_t n = ++w->presents;
     g_shown_gen++;
-    bisect_tick(w->presents);
+    bisect_tick(n);
     g_sc_nimg = w->nimg;
     fp_present(qslot);
     ts_poll();
     o2n_saltynx_present();
-    pass_present(w->presents);
-    cap_present(w->presents);
-    dd_present(w->presents);
-    big_idle(w->presents);
-    uint32_t frame_no = __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
+    pass_present(n);
+    cap_present(n);
+    dd_present(n);
+    big_idle(n);
+    const uint32_t frame = __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
     if (g_premap_live) {
-        pool_premap_age(frame_no);
+        pool_premap_age(frame);
     }
-    uint64_t now = armGetSystemTick();
-    g_ovl.have_last = true;
-    g_ovl.last_q = qslot;
-    g_ovl.last_w = wslot;
-    g_ovl.last_idx = idx;
-    g_ovl.last_present = now;
-    g_ovl.gpu_busy_logged = false;
+    const uint64_t now = armGetSystemTick();
     if (!g_ovl.first_present) {
         g_ovl.first_present = now;
     }
-    if ((w->presents & 63) == 0) {
+    g_ovl.last_present = now;
+    g_ovl.last_q = qslot;
+    g_ovl.last_w = wslot;
+    g_ovl.last_idx = idx;
+    g_ovl.have_last = true;
+    g_ovl.gpu_busy_logged = false;
+    if (n % 64 == 0) {
         flush_missing();
     }
-    if (w->presents <= 3 || (w->presents & (w->presents - 1)) == 0) {
+    if (n <= 3 || !(n & (n - 1))) {
         O2N_INFO("NVN: present %lu (texture slot %u, %s); %u deko3d errors so far, uptime %lu "
                  "ms",
-                 (unsigned long)w->presents, tslot, copied ? "copied" : "no image", g_dk_errors,
+                 (unsigned long)n, tslot, copied ? "copied" : "no image", g_dk_errors,
                  (unsigned long)(armTicksToNs(now) / 1000000ULL));
     }
     return 0;
