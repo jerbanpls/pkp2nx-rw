@@ -3,17 +3,18 @@
 
 #pragma once
 
-#include <stdbool.h>
 #include <stdint.h>
+#include <stdbool.h>
 
-#include "o2n/spin.h"
-#include "o2n/vdec.h"
 #include "o2n/vdec_core.h"
+#include "o2n/vdec.h"
+#include "o2n/spin.h"
 
-#define VD_MAX_DEC    8
-#define VD_MAX_POOL   64
+/* How many of each there can be. */
+#define VD_MAX_SPT    64 /* sync handle waiters */
 #define VD_MAX_FRAMES 48
-#define VD_MAX_SPT    64
+#define VD_MAX_POOL   64
+#define VD_MAX_DEC    8
 
 #define VD_MAGIC      0x4456324Fu /* "O2VD" */
 #define VD_SYNC_MAGIC 0x5356324Fu /* "O2VS" */
@@ -30,82 +31,74 @@ enum {
 };
 
 enum {
-    VD_REQ_NONE = 0,
-    VD_REQ_GROW = 1,
-    VD_REQ_FREE = 2
+    VD_REQ_NONE = 0, VD_REQ_GROW = 1, VD_REQ_FREE = 2 /* what VdDec.req asks of the worker */
 };
 
+/* A decoded picture (NV12); free while refs is 0. */
 typedef struct {
     uint8_t *mem;
     uint32_t cap;
-    uint16_t w;
-    uint16_t h;
-    bool bt709;
-    bool full;
+    uint16_t w, h;     /* of the picture; cap is mem's size */
+    bool bt709, full;  /* its colours */
     uint32_t refs;
 } VdFrame;
 
+/* An image pool the game made. */
 typedef struct {
     uint32_t magic;
-    uint16_t w;
-    uint16_t h;
-    uint32_t fmt;
-    uint32_t count;
+    uint16_t w, h; /* of its images, */
+    uint32_t fmt, count; /* their format, and how many */
     void *type;
 } VdPool;
 
+/* What the runtime keeps in the SDK's own objects, known by the magic: a
+   DecoderType, and the entry that waits for a sync handle. */
 typedef struct {
-    uint32_t magic;
-    uint32_t key;
+    uint32_t magic, key; /* VD_MAGIC; VdDec.key */
 } VdTypeHead;
 
 typedef struct {
-    uint32_t magic;
-    uint32_t armed;
+    uint32_t magic, armed;
     uint32_t want[4];
     uint32_t sig;
 } VdSpt;
 
+/* One decoder; in use while key is not 0. */
 typedef struct {
-    uint32_t key;
-    uint32_t gen;
-    int codec;
-    uint16_t w;
-    uint16_t h;
-    void *type;
-    void *event;
+    uint32_t key, gen;
+    int codec; /* VD_VP8 ... */
+    uint16_t w, h;
+    void *type, *event;
     int ev_want;
     bool ev_pend;
+    /* the buffers the game sent, and copies of what is in them */
     O2nVdCore c;
     uint8_t *in[O2N_VD_HOLD];
     uint32_t in_cap[O2N_VD_HOLD];
     bool quit;
-    uint32_t req;
-    uint32_t req_slot;
+    /* a request to the worker: rq for one at a time, then its numbers */
+    uint32_t req, req_slot;
     uint64_t req_size;
     uint32_t req_ok;
     O2nSpin rq;
-    uint64_t dec_n;
-    uint64_t dec_ns;
-    uint64_t dec_max;
-    uint64_t cvt_ns;
-    uint64_t nopic;
-    uint32_t once;
-    uint32_t props_early;
+    /* for the log */
+    uint64_t dec_n, dec_ns, dec_max, cvt_ns, nopic;
+    uint32_t once, props_early;
 } VdDec;
 
+/* lk covers all of it but the memory the worker decodes from and into. */
 typedef struct {
-    O2nVdecSdk sdk;
+    O2nVdecSdk sdk; /* its functions */
     O2nSpin lk;
     VdDec dec[VD_MAX_DEC];
     VdPool pool[VD_MAX_POOL];
+    /* pictures of all decoders */
     VdFrame frm[VD_MAX_FRAMES];
     void *spt[VD_MAX_SPT];
-    uint32_t work;
-    uint32_t nseq;
+    uint32_t work; /* changes with work for the worker, which sleeps on it */
+    uint32_t nseq; /* the same for the notifier */
     bool worker_up;
-    uint32_t reads;
-    uint32_t reads_black;
+    uint32_t reads, reads_black; /* pictures copied out */
 } VdState;
 
 extern VdState g_vd;
