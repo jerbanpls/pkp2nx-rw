@@ -284,6 +284,13 @@ def pack_files(pack):
         yield path
 
 
+class NotAPack(ValueError):
+    """The file does not begin as a shader pack does."""
+
+    def __str__(self):
+        return "%s: not a shader pack" % self.args[0]
+
+
 class PackReader:
     """One open pack file: its scratch word and its shaders' places."""
 
@@ -293,7 +300,7 @@ class PackReader:
         try:
             head = self.file.read(PACK_HEAD.size)
             if len(head) < PACK_HEAD.size or not head.startswith(PACK_MAGIC):
-                raise ValueError("%s: not a shader pack" % path)
+                raise NotAPack(path)
             _magic, count, self.scratch = PACK_HEAD.unpack(head)
             places = self.file.read(count * PLACE.size)
             if len(places) != count * PLACE.size:
@@ -407,6 +414,8 @@ def changed_shaders(pack, shaders, limit):
                         raise NeedsWhole("a shader in the pack is no longer built (%s)" % key)
                     if size == len(now[key]) and part.read(at, size) == now[key]:
                         same.add(key)
+    except NotAPack as e:
+        raise NeedsWhole("%s is not a shader pack" % e.args[0]) from None
     except (OSError, ValueError) as e:
         raise NeedsWhole("the pack there cannot be read (%s)" % e) from None
     if not needs:
@@ -457,8 +466,7 @@ def old_dfdy_count(pack):
     are the ones to build again."""
     constants = {}
     for source in (beside(pack, FIX_NAME), pack):   # the console's order: first one counts
-        for path in pack_files(source) if source == pack else \
-                filter(os.path.exists, [source]):
+        for path in pack_files(source):
             with PackReader(path) as part:
                 for key, at, size in part.places:
                     if key not in constants:
