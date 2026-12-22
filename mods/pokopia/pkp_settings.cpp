@@ -31,7 +31,7 @@ constexpr Row kRows[] = {
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
     {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Testing > Building time skip replaces it. Kept so old mods.ini files still read."},
     {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
-    {"testing", true, 0, 0, 1, true, "On shows the Testing tab's features: new mods and cheats that still need reports. Single player for the cheats."},
+    {"testing", true, 0, 0, 1, true, "On shows the Testing tab: new mods and cheats that need reports (cheats: single player). While on, the game also writes a log."},
     {"text_speed", false, 0, 0, 3, true, "Testing: message text appears faster, letter by letter (0 the game's own, 1 Fast, 2 Faster, 3 Instant). Each message still waits for you."},
     {"walk_speed", false, 100, 100, 200, true, "Testing: how fast you walk and run, in percent (100: the game's own). Single player; Link Play keeps the game's speed."},
     {"day_length", false, 100, 100, 300, true, "Testing: how long an in-game day lasts, in percent of a normal day (100: the game's own, 200: twice as long). Single player."},
@@ -70,6 +70,34 @@ void set_double(Key k, double v) {
 }
 bool dirty() { return g_dirty; }
 
+namespace {
+bool text_is_on(const char* v) { return !std::strncmp(v, "on", 2) || !std::strncmp(v, "true", 4) || *v == '1'; }
+}  // namespace
+
+bool file_bool(const char* game_dir, Key k) {
+    const Row& r = kRows[static_cast<size_t>(k)];
+    bool on = r.def != 0.0;
+    char path[sizeof g_path];
+    std::snprintf(path, sizeof path, "%s/mods.ini", game_dir ? game_dir : ".");
+    FILE* f = std::fopen(path, "r");
+    if (!f) return on;
+    char line[256];
+    const size_t n = std::strlen(r.name);
+    while (std::fgets(line, sizeof line, f)) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t') ++p;
+        if (std::strncmp(p, r.name, n)) continue;
+        const char* q = p + n;
+        while (*q == ' ' || *q == '\t') ++q;
+        if (*q != '=') continue;
+        ++q;
+        while (*q == ' ' || *q == '\t') ++q;
+        on = text_is_on(q);  // the last line wins, as in load()
+    }
+    std::fclose(f);
+    return on;
+}
+
 void load(const char* game_dir) {
     defaults();
     std::snprintf(g_path, sizeof g_path, "%s/mods.ini", game_dir ? game_dir : ".");
@@ -95,9 +123,7 @@ void load(const char* game_dir) {
         for (size_t i = 0; i < kN; ++i) {
             if (std::strcmp(p, kRows[i].name)) continue;
             found = true;
-            const double d = kRows[i].is_bool
-                                 ? ((!std::strncmp(v, "on", 2) || !std::strncmp(v, "true", 4) || *v == '1') ? 1.0 : 0.0)
-                                 : std::strtod(v, nullptr);
+            const double d = kRows[i].is_bool ? (text_is_on(v) ? 1.0 : 0.0) : std::strtod(v, nullptr);
             set_double(static_cast<Key>(i), d);
             ++n;
         }

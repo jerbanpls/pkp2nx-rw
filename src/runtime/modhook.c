@@ -279,6 +279,7 @@ int o2n_mods_boot(uint8_t *img, uint64_t text_size, uint64_t img_addr,
     host.cloud_time_port = g_cloud_time_port;
     host.set_clock_rate = o2n_s2_set_clock_rate;
     host.clock_rate = o2n_s2_clock_rate;
+    host.force_log = o2n_log_force_info;
 
     O2N_INFO("mods: install begins");
     o2n_logfile_pump();

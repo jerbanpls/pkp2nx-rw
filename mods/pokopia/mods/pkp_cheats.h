@@ -40,9 +40,18 @@ bool unlock_recipes(::Ctx* c, bool on = false);
 // when any item changed.
 bool complete_items(::Ctx* c, bool on = false);
 // Learns every move the player does not know yet, through the game's own learner (layout::kSkillLearn, no learn message), and sets the
-// Surf / Glide permission flags for those two. Only moves that are both in the save editor's move list (1..6, 10..13) and real in the
+// Surf / Glide permission flags for those two, then Jump, Liquid absorption, Dive and the food boosts (each once its move is
+// learned). Only moves that are both in the save editor's move list (1..6, 10..13) and real in the
 // game's move table (layout::kSkillDataMessage); other ids stay alone. True when any move or flag changed.
 bool learn_moves(::Ctx* c, bool on = false);
+// PKP1.3.2 (issue #4), game 3.0.0 only, not run on a console yet:
+// Unlock all emotes: every emote an item of the game gives, through the game's own learner (no notice per emote). True when any was learned.
+bool unlock_emotes(::Ctx* c, bool on = false);
+// Unlock photo frames and filters: every frame (1..63) and filter (1..15) of the photo mode. True when any changed.
+bool unlock_photo_styles(::Ctx* c, bool on = false);
+// Complete Pokedex, habitats and cooking: every real Pokedex entry seen and registered, every real habitat found and registered, every
+// real dish cooked (the game's own tables say which are real). Refuses on Cloud Island. True when any changed.
+bool complete_catalogue(::Ctx* c, bool on = false);
 // Max friendship: every creature loaded nearby that the player has met gets the game's own setter asked for the
 // highest friendship, which it clamps to that creature's maximum (its level-up steps run as usual). Records of creatures not loaded or
 // not met are never touched; on Cloud Island it refuses. True when any creature changed.

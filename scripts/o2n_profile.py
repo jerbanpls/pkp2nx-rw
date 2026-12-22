@@ -31,7 +31,7 @@ PATCH_DIR = "patches"
 VERSIONS_DIR = "versions"  # versions/<version>/ of a profile of several updates
 VERSION_NAME = "version.ini"
 # The title keys a version's version.ini may hold (the others are shared).
-VERSION_TITLE_KEYS = ("module_id", "game_version")
+VERSION_TITLE_KEYS = ("module_id", "game_version", "romfs_files", "romfs_bytes")
 # games/local.ini.template: what local.ini holds, with comments; copied by
 # hand for a game already in games/, filled in by pack-game.py new.
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -39,7 +39,8 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 # Only in profile.ini of a profile folder: make game reads them.
 TITLE_KEYS = ("name", "folder", "title_id", "version", "author", "display_version",
               "save_size", "save_journal_size", "save_size_max", "save_journal_size_max",
-              "module_id", "game_version", "experimental", "overclocking", "local_comm_id")
+              "module_id", "game_version", "experimental", "overclocking", "local_comm_id",
+              "romfs_files", "romfs_bytes")
 # overclocking = required: the game needs the console overclocked to play
 # well (the desktop app lists such games apart); the default not_required.
 OVERCLOCKING = ("not_required", "required")
@@ -507,6 +508,48 @@ def dump_mismatch(path, exefs, version=None):
             if have is not None and have[:len(want) // 2].hex() != want:
                 return mod
     return None
+
+
+def romfs_expected(path, version=None):
+    """What a complete RomFS of this version holds, from romfs_files and romfs_bytes in its version.ini:
+    (files, bytes), or None when the version does not say (then nothing is checked)."""
+    vdir = version_dir(path, version)
+    if not vdir:
+        return None
+    keys = {}
+    try:
+        with open(os.path.join(vdir, VERSION_NAME)) as f:
+            for line in f:
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    k, v = [x.strip() for x in line.split("=", 1)]
+                    keys[k] = v
+        return int(keys["romfs_files"], 0), int(keys["romfs_bytes"], 0)
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def romfs_shortfall(path, exefs, version=None):
+    """A sentence when the RomFS beside this exefs is clearly incomplete (fewer files than the version has, or
+    under 99% of its bytes), else None. A copy that stopped part way, or a dump that never finished, shows here
+    before anything is sent to the console. Nothing is said when the version does not list what it holds."""
+    want = romfs_expected(path, version)
+    romfs = os.path.join(os.path.dirname(os.path.normpath(exefs)), "romfs")
+    if not want or not os.path.isdir(romfs):
+        return None
+    files = size = 0
+    for dirpath, _dirs, names in os.walk(romfs):
+        for n in names:
+            files += 1
+            try:
+                size += os.path.getsize(os.path.join(dirpath, n))
+            except OSError:
+                pass
+    if files >= want[0] and size >= want[1] * 0.99:
+        return None
+    return ("The romfs folder %s holds %d files (%.2f GiB), but this version has %d files (%.2f GiB). "
+            "The dump is incomplete: dump or extract it again, then try again." %
+            (romfs, files, size / (1 << 30), want[0], want[1] / (1 << 30)))
 
 
 def wrong_update(version):

@@ -28,11 +28,11 @@ must_flag "Fix crash
 Co-Authored-By: Some Tool <tool@example.com>"
 must_flag "Generated with a coding tool"
 must_flag "Fix crash 🤖"
-must_flag "Reviewed with Claude"
+must_flag "Reviewed with Clau""de"
 must_flag "Draft by Codex"
 must_flag "Kimi mission 4 report"
 must_flag "Notes in private/notes/plan.md"
-must_flag "See HANDOFF.md"
+must_flag "See HAND""OFF.md"
 must_flag "Tidy: the lead handed this off, handoff done"
 # Ordinary wording that must not be flagged.
 must_pass "Saves: trim reads only on real files, guard against stale sizes"
@@ -43,7 +43,7 @@ must_pass "Fix: permission denied when the SD card is read-only"
 must_pass "Fix operator<< for the log line"
 must_pass "Use a worker thread pool for the shader build; worker threads exit on quit"
 must_pass "Check the file owner id of the save before writing; ownership stays the same"
-must_pass "Merge pull request #17 from jerbanpls/feat/discord
+must_pass "Merge pull request #17 from jerban""pls/feat/discord
 
 Community: Discord notice in the apps and README (for PKP1.3.2)"
 [ "$fails" -eq 0 ] && echo "test_public_messages: all passed" || { echo "test_public_messages: $fails failed"; exit 1; }

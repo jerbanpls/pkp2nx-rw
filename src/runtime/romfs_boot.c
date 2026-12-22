@@ -25,6 +25,7 @@ typedef struct {
     const char *const *hide;
     uint32_t nhide;
     bool hit[O2N_ROMFS_HIDE_MAX];
+    uint8_t *lp; /* per entry: served from the language pack (NULL: no pack) */
 } Walk;
 
 typedef struct {
@@ -205,7 +206,7 @@ static bool self_check(const char *root, const Walk *w) {
     uint32_t i;
     for (i = 0; i < w->n; i++) {
         if (!w->e[i].dir && w->nparts[i] == 0u && w->e[i].size >= CHECK_BYTES &&
-            !(g_lazy && g_lazy[i].lazy))
+            !(g_lazy && g_lazy[i].lazy) && !(w->lp && w->lp[i]))
             break;
     }
     if (i == w->n) {
@@ -308,6 +309,7 @@ static void free_walk(Walk *w) {
     }
     free(w->e);
     free(w->nparts);
+    free(w->lp);
 }
 
 static bool open_parts_into(FsFileSystem *sd, const char *path, const Walk *w,
@@ -477,7 +479,7 @@ static bool pack_check(const char *pack, const Walk *w,
     uint32_t i = 0, k = 0;
     uint64_t in = 0, left = 0;
     for (i = 0; i < w->n; i++) {
-        if (!w->e[i].dir && w->e[i].size >= CHECK_BYTES &&
+        if (!w->e[i].dir && w->e[i].size >= CHECK_BYTES && !(w->lp && w->lp[i]) &&
             o2n_romfs_part_at(ix->sizes, ix->parts, bases[i], &k, &in, &left) &&
             left >= CHECK_BYTES)
             break;
@@ -507,7 +509,171 @@ static bool pack_check(const char *pack, const Walk *w,
     return same;
 }
 
-bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide) {
+/* Language packs (docs/language-packs.md). A pack is a folder of whole RomFS
+   files, laid out as in the romfs folder (the layout emulator RomFS mods
+   use): each file the game has is served from the pack instead, at the
+   pack file's size; a file the game does not have is not added. The pack
+   is refused as a whole when one of its archive indexes (a name ending in
+   ".IDX") has another size than the game's: an index's size gives its
+   entry count, so such a pack was made for another game version. */
+#define LANGPACK_MAX 64
+static FsFile g_lp_files[LANGPACK_MAX];
+static uint32_t g_lp_open;
+
+static bool ends_idx(const char *path)
+{
+    size_t n = strlen(path);
+    return n >= 4 && path[n - 4] == '.' && (path[n - 3] | 0x20) == 'i' &&
+           (path[n - 2] | 0x20) == 'd' && (path[n - 1] | 0x20) == 'x';
+}
+
+/* The pack folder to use: dir, or dir/romfs when the pack was copied with its
+   own romfs folder; "" when there is none. */
+static void langpack_dir(const char *dir, char *out, size_t cap)
+{
+    struct stat st;
+    out[0] = 0;
+    if (!dir || !dir[0] || stat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return;
+    }
+    snprintf(out, cap, "%s/romfs", dir);
+    if (stat(out, &st) == 0 && S_ISDIR(st.st_mode)) {
+        return;
+    }
+    snprintf(out, cap, "%s", dir);
+}
+
+/* Marks the walk's files the pack at lp replaces and takes their sizes.
+   Returns how many; 0 when there is no pack or it is refused. */
+static uint32_t langpack_scan(Walk *w, const char *lp)
+{
+    if (!lp[0]) {
+        return 0;
+    }
+    uint64_t *size = (uint64_t *)calloc(w->n ? w->n : 1, sizeof(uint64_t));
+    w->lp = (uint8_t *)calloc(w->n ? w->n : 1, 1);
+    if (!size || !w->lp) {
+        O2N_ERR("langpack: out of memory; the game's own files are served");
+        free(size);
+        free(w->lp);
+        w->lp = NULL;
+        return 0;
+    }
+    uint32_t n = 0;
+    const char *refused = NULL;
+    for (uint32_t i = 0; i < w->n && !refused; i++) {
+        if (w->e[i].dir) {
+            continue;
+        }
+        char full[O2N_PATH_MAX + O2N_ROMFS_PATH_MAX + 2];
+        struct stat st;
+        int fl = snprintf(full, sizeof(full), "%s/%s", lp, w->e[i].path);
+        if (fl < 0 || (size_t)fl >= sizeof(full) || stat(full, &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;
+        }
+        if (st.st_size <= 0) {
+            O2N_ERR("langpack: %s is empty; the pack is not used", full);
+            refused = "an empty file";
+        } else if (ends_idx(w->e[i].path) && (uint64_t)st.st_size != w->e[i].size) {
+            O2N_ERR("langpack: %s has 0x%lx bytes, the game's has 0x%lx: the pack was made for "
+                    "another game version; it is not used",
+                    w->e[i].path, (unsigned long)st.st_size, (unsigned long)w->e[i].size);
+            refused = "another game version";
+        } else if (n >= LANGPACK_MAX) {
+            O2N_ERR("langpack: more than %u files; the pack is not used", LANGPACK_MAX);
+            refused = "too many files";
+        } else {
+            w->lp[i] = 1;
+            size[i] = (uint64_t)st.st_size;
+            n++;
+        }
+    }
+    if (refused || n == 0) {
+        if (!refused) {
+            O2N_ERR("langpack: %s has no file the game has (copy the contents of the pack's "
+                    "romfs folder there); the game's own files are served",
+                    lp);
+        }
+        free(size);
+        free(w->lp);
+        w->lp = NULL;
+        return 0;
+    }
+    for (uint32_t i = 0; i < w->n; i++) {
+        if (w->lp[i]) {
+            O2N_INFO("langpack: %s from the pack (0x%lx bytes; the game's 0x%lx)", w->e[i].path,
+                     (unsigned long)size[i], (unsigned long)w->e[i].size);
+            w->e[i].size = size[i];
+            w->nparts[i] = 0;
+        }
+    }
+    free(size);
+    return n;
+}
+
+/* Opens the pack's files and points their entries' handles at them, then
+   checks the first one of CHECK_BYTES against stdio. */
+static bool langpack_open(FsFileSystem *sd, const char *lp, const Walk *w)
+{
+    const char *dev = "sdmc:";
+    bool checked = false;
+    for (uint32_t i = 0; i < w->n; i++) {
+        if (!w->lp[i]) {
+            continue;
+        }
+        char path[FS_MAX_PATH];
+        int pl = snprintf(path, sizeof(path), "%s/%s", lp + strlen(dev), w->e[i].path);
+        FsFile *f = &g_lp_files[g_lp_open];
+        s64 size = 0;
+        Result rc = pl > 0 && (size_t)pl < sizeof(path) ? fsFsOpenFile(sd, path, FsOpenMode_Read, f)
+                                                        : MAKERESULT(Module_Libnx, LibnxError_BadInput);
+        if (R_SUCCEEDED(rc)) {
+            g_lp_open++;
+            rc = fsFileGetSize(f, &size);
+        }
+        if (R_FAILED(rc) || (uint64_t)size != w->e[i].size) {
+            O2N_ERR("langpack: open %s: 0x%x, 0x%lx bytes; not served", path, rc,
+                    (unsigned long)size);
+            return false;
+        }
+        g_handles[i] = (O2nRomfsHandle){.session = f->s.session, .object = f->s.object_id};
+        if (g_lazy) {
+            g_lazy[i].lazy = 0;
+        }
+        if (!checked && w->e[i].size >= CHECK_BYTES) {
+            checked = true;
+            uint8_t raw[CHECK_BYTES], want[CHECK_BYTES];
+            char full[O2N_PATH_MAX + O2N_ROMFS_PATH_MAX + 2];
+            snprintf(full, sizeof(full), "%s/%s", lp, w->e[i].path);
+            FILE *sf = fopen(full, "rb");
+            bool have = sf && fread(want, 1, CHECK_BYTES, sf) == CHECK_BYTES;
+            if (sf) {
+                fclose(sf);
+            }
+            uint64_t got = 0;
+            uint32_t rrc = o2n_romfs_file_read(&g_handles[i], 0, (uint64_t)(uintptr_t)raw,
+                                               CHECK_BYTES, &got);
+            bool same = have && rrc == 0 && got == CHECK_BYTES && memcmp(raw, want, CHECK_BYTES) == 0;
+            O2N_INFO("langpack: raw read check on %s: result 0x%x, %s", w->e[i].path, rrc,
+                     same ? "same as stdio" : "DIFFERENT from stdio");
+            if (!same) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static void langpack_close(void)
+{
+    for (uint32_t k = 0; k < g_lp_open; k++) {
+        fsFileClose(&g_lp_files[k]);
+    }
+    g_lp_open = 0;
+}
+
+bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide,
+                     const char *langpack) {
     if (!dir || !dir[0]) {
         O2N_INFO("romfs: the dump has no romfs folder; fsp-srv 200 goes to the service");
         return false;
@@ -563,6 +729,10 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide) {
         }
     }
 
+    char lp[O2N_PATH_MAX];
+    langpack_dir(langpack, lp, sizeof(lp));
+    const uint32_t lp_files = langpack_scan(&w, lp);
+
     char err[160];
     if (o2n_romfs_build(w.e, w.n, &g_img, err, sizeof(err)) != 0) {
         O2N_ERR("romfs: %s; not served", err);
@@ -583,7 +753,7 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide) {
     uint32_t want = 0;
     if (!packed) {
         for (uint32_t i = 0; i < w.n; i++) {
-            if (!w.e[i].dir)
+            if (!w.e[i].dir && !(w.lp && w.lp[i]))
                 want += w.nparts[i] ? w.nparts[i] : 1u;
         }
     }
@@ -623,8 +793,8 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide) {
         opened = parts_open;
     } else if (ok) {
         for (uint32_t i = 0; i < w.n; i++) {
-            if (w.e[i].dir)
-                continue;
+            if (w.e[i].dir || (w.lp && w.lp[i]))
+                continue; /* a language pack file: opened below */
             char path[FS_MAX_PATH];
             snprintf(path, sizeof(path), "%s/%s", dir + 5, w.e[i].path);
             if (w.nparts[i]) {
@@ -655,6 +825,11 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide) {
         }
     }
 
+    if (ok && lp_files) {
+        ok = langpack_open(sd, lp, &w);
+        if (ok)
+            O2N_INFO("langpack: %u files served from %s in place of the game's", lp_files, lp);
+    }
     if (ok && !(packed ? pack_check(pack, &w, bases, &ix) : self_check(dir, &w))) {
         O2N_ERR("romfs: the raw read path does not match stdio; not served");
         ok = false;
@@ -685,6 +860,7 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide) {
                     fsFileClose(&g_files[i]);
             }
         }
+        langpack_close();
         if (g_part_files) {
             for (uint32_t k = 0; k < parts_open; k++)
                 fsFileClose(&g_part_files[k]);

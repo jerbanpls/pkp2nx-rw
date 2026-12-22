@@ -55,6 +55,15 @@ uint64_t o2n_romfs_io_ticks(void);
 uint64_t o2n_romfs_io_take_max(void);
 void o2n_romfs_io_report(void);
 void o2n_romfs_io_log_recent(uint64_t lo, uint64_t hi, uint32_t max, uint32_t latest);
-bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide);
+/* romfs_boot.c. dir is the dump's romfs folder ("sdmc:/..."), or empty.
+   hide: nhide paths relative to it (files or directories) left out of the
+   image, each logged (game.ini romfs_hide). langpack: the game folder's
+   language pack folder ("sdmc:/..."; missing or empty: none), whose files
+   replace the game's own of the same path, whole and at any size
+   (docs/language-packs.md). Returns whether the RomFS is served; logs why
+   not. */
+#define O2N_LANGPACK_DIR "langpack"
+bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide,
+                     const char *langpack);
 bool o2n_aoc_start(const char *aoc_dir, uint64_t program_id);
 void o2n_romfs_overlay_start(const char *path);

@@ -36,17 +36,13 @@ MBED_URL=https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v$MBED_VERSION.ta
 MBED_SHA256=294871ab1864a65d0b74325e9219d5bcd6e91c34a3c59270c357bb9ae4d5c393
 MBED_TAR="$ROOT/external/mbedtls-$MBED_VERSION.tar.gz"
 MBED="$ROOT/external/mbedtls-src"
+# One change on top of the pinned commit, shipped beside it in the source zip
+# (scripts/build-toolkit.py): hacBrewPack's NACP step writes the title ID into
+# all 8 LocalCommunicationId slots, which wiped the game's own id that
+# pack-game.py writes into slot 0 (profile local_comm_id), so ldn:u refused the
+# game's local wireless network id. Patched, it fills only empty slots.
+HBP_PATCH="$ROOT/scripts/hacbrewpack-local-comm-id.patch"
 
-if [ -x "$BIN" ] && [ "$(cat "$BIN.commit" 2>/dev/null)" = "$HBP_COMMIT" ] \
-        && [ "$(cat "$BIN.mbedtls" 2>/dev/null)" = "$MBED_VERSION" ]; then
-    echo "hacbrewpack: already built at $BIN"
-    exit 0
-fi
-
-command -v git >/dev/null || { echo "hacbrewpack: git is required" >&2; exit 1; }
-command -v make >/dev/null || { echo "hacbrewpack: make is required" >&2; exit 1; }
-command -v cc >/dev/null || { echo "hacbrewpack: a C compiler is required" >&2; exit 1; }
-command -v curl >/dev/null || { echo "hacbrewpack: curl is required" >&2; exit 1; }
 sha256_file() {
     if command -v sha256sum >/dev/null 2>&1; then
         sha256sum "$1" | cut -d' ' -f1
@@ -56,6 +52,20 @@ sha256_file() {
 }
 command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || {
     echo "hacbrewpack: sha256sum or shasum is required" >&2; exit 1; }
+[ -f "$HBP_PATCH" ] || { echo "hacbrewpack: $HBP_PATCH is missing" >&2; exit 1; }
+HBP_PATCH_SHA256="$(sha256_file "$HBP_PATCH")"
+
+if [ -x "$BIN" ] && [ "$(cat "$BIN.commit" 2>/dev/null)" = "$HBP_COMMIT" ] \
+        && [ "$(cat "$BIN.mbedtls" 2>/dev/null)" = "$MBED_VERSION" ] \
+        && [ "$(cat "$BIN.patch" 2>/dev/null)" = "$HBP_PATCH_SHA256" ]; then
+    echo "hacbrewpack: already built at $BIN"
+    exit 0
+fi
+
+command -v git >/dev/null || { echo "hacbrewpack: git is required" >&2; exit 1; }
+command -v make >/dev/null || { echo "hacbrewpack: make is required" >&2; exit 1; }
+command -v cc >/dev/null || { echo "hacbrewpack: a C compiler is required" >&2; exit 1; }
+command -v curl >/dev/null || { echo "hacbrewpack: curl is required" >&2; exit 1; }
 if [ "$(uname -s)" = Darwin ]; then
     export MACOSX_DEPLOYMENT_TARGET=13.0
 fi
@@ -71,6 +81,10 @@ if [ "$(git -C "$SRC" rev-parse -q --verify HEAD 2>/dev/null)" != "$HBP_COMMIT" 
     git -C "$SRC" fetch --quiet --depth 1 origin "$HBP_COMMIT"
     git -C "$SRC" checkout --quiet --force FETCH_HEAD
 fi
+# The tree is reset to the commit and the patch applied again, so a patch
+# change never stacks on an older one.
+git -C "$SRC" checkout --quiet --force HEAD -- .
+git -C "$SRC" apply "$HBP_PATCH"
 
 if [ ! -f "$SRC/src/config.mk" ]; then
     cp "$SRC/src/config.mk.template" "$SRC/src/config.mk"
@@ -134,4 +148,5 @@ if [ "$(uname -s)" = Darwin ] && command -v codesign >/dev/null 2>&1; then
 fi
 echo "$HBP_COMMIT" > "$BIN.commit"
 echo "$MBED_VERSION" > "$BIN.mbedtls"
+echo "$HBP_PATCH_SHA256" > "$BIN.patch"
 echo "hacbrewpack: built $BIN (commit ${HBP_COMMIT:0:12}, Mbed TLS $MBED_VERSION)"

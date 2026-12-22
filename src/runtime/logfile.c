@@ -17,7 +17,7 @@ static char g_log_dir[O2N_PATH_MAX - 64];
 static FILE *g_log_file = NULL;
 static void (*g_mirror)(const char *line, size_t len) = NULL;
 static uint64_t g_seen_dropped = 0;
-static atomic_int g_pumping    = 0;
+static atomic_int g_pumping    = 0; /* a pump, or o2n_log_force_info's open, runs */
 
 static char g_attempt_line[64];
 static char g_run_build[24];
@@ -55,10 +55,9 @@ void o2n_log_set_dir(const char *game)
         snprintf(g_log_dir, sizeof(g_log_dir), "%s", dir);
 }
 
-bool o2n_logfile_open(const char *path)
+/* last.log becomes prev.log, and a new one is opened; none is open now. */
+static bool open_new(const char *path)
 {
-    o2n_logfile_close();
-
     const char *dir = o2n_log_dir();
     char tmp[O2N_PATH_MAX];
     snprintf(tmp, sizeof(tmp), "%s/prev.log", dir);
@@ -76,6 +75,43 @@ bool o2n_logfile_open(const char *path)
     if (!g_log_file)
         return false;
     setvbuf(g_log_file, NULL, _IOFBF, 16384);
+    return true;
+}
+
+bool o2n_logfile_open(const char *path)
+{
+    o2n_logfile_close();
+    return open_new(path);
+}
+
+bool o2n_log_force_info(const char *why)
+{
+    const int was = o2n_log_get_level();
+    if (was >= O2N_LOG_INFO) {
+        return true;
+    }
+    bool opened = false;
+    if (!g_log_file) {
+        /* Log detail Off: no file yet. Take the writer so no pump runs
+           while it is opened; busy now, try again on the next call. */
+        if (atomic_exchange_explicit(&g_pumping, 1, memory_order_acquire)) {
+            return false;
+        }
+        char path[O2N_PATH_MAX];
+        snprintf(path, sizeof(path), "%s/last.log", o2n_log_dir());
+        opened = open_new(path);
+        atomic_store_explicit(&g_pumping, 0, memory_order_release);
+        if (!opened) {
+            return true; /* no file can be made: nothing more to try */
+        }
+    }
+    o2n_log_set_level(O2N_LOG_INFO);
+    O2N_INFO("log: Normal from now on for this run (%s); Log detail is %s and stays so in the "
+             "settings.%s", why ? why : "asked for", o2n_level_name(was),
+             opened ? " This log starts here: the boot lines and frame pacing from the start "
+                      "are missing (they come at the next game start)."
+                    : "");
+    o2n_logfile_pump();
     return true;
 }
 

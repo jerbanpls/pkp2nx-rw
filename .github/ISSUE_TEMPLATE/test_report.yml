@@ -1,0 +1,72 @@
+name: Test report
+description: The result of one test from the testing guide (a pass is as useful as a failure).
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing. **Never attach game files, keys, saves, NSPs, title keys or dumps**: such issues are closed.
+        Steps for every test: [testing guide](https://pkp2nx.com/testing). For a bug outside a test, use **Bug report** instead.
+
+        **Logs are off by default.** Before the test, set **Log detail** to **Normal** in the game's **Troubleshooting** settings.
+        Fetch the logs before you start the game again, or they are replaced.
+  - type: input
+    id: test
+    attributes:
+      label: Test number
+      description: For example T4. Several tests? One report each.
+      placeholder: T4
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: PKP2NX version
+      description: Settings app, System page.
+      placeholder: PKP1.3.2
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Worked, nothing odd
+        - Worked, with a problem
+        - Failed
+        - Crash or freeze
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Your setup
+      description: Console model, firmware, Atmosphère version, handheld or docked, any overclock and its clocks.
+      placeholder: Switch Lite, 22.5.0, Atmosphère 1.12.3, handheld, 1785 MHz
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What you did, what you expected, what happened
+      description: "For a pass, one line is enough. For a problem: the step where it differed, and a photo of the screen if you can."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        Drag `last.log` and `last-summary.txt` into this box to attach them (add `prev.log` after a crash).
+        They are in `/switch/pkp2nx/games/pokopia/logs/` on the SD card, or use the desktop app, Console, Fetch logs.
+        Check that `last.log` is not empty before you send it.
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Checklist
+      options:
+        - label: Log detail was set to Normal (or higher) before this test.
+          required: true
+        - label: I attached the logs, and nothing here is game data.
+          required: true

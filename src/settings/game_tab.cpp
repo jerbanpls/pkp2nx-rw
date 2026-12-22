@@ -5,7 +5,11 @@
 #include "kit.hpp"
 #include "screens.hpp"
 
+#include <dirent.h>
+#include <sys/stat.h>
+
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <memory>
 #include <string>
@@ -14,8 +18,10 @@
 extern "C" {
 #include "o2n/config.h"
 #include "o2n/dump.h"
+#include "o2n/log.h"
 #include "o2n/lsfg_status.h"
 #include "o2n/npdm.h"
+#include "o2n/romfs_io.h"
 #include "o2n/settings_model.h"
 #include "o2n/util.h"
 }
@@ -93,6 +99,100 @@ std::vector<uint8_t> readBinaryPrefix(const std::string& path, size_t maxBytes)
     return data;
 }
 
+// The game's mods.ini has "testing = on" (Pokopia's Testing features
+// switch; other games have no such line). Same reading as the mod's
+// settings::file_bool: on, true or 1; the last line wins.
+bool testingOn(const std::string& dir)
+{
+    FILE* f = fopen((dir + "/mods.ini").c_str(), "r");
+    if (!f) {
+        return false;
+    }
+    bool on = false;
+    char line[256];
+    while (fgets(line, sizeof(line), f)) {
+        const char* p = line;
+        while (*p == ' ' || *p == '\t') p++;
+        if (strncmp(p, "testing", 7) != 0) continue;
+        p += 7;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p != '=') continue;
+        p++;
+        while (*p == ' ' || *p == '\t') p++;
+        on = !strncmp(p, "on", 2) || !strncmp(p, "true", 4) || *p == '1';
+    }
+    fclose(f);
+    return on;
+}
+
+// The language pack folder as the runtime will take it at the next start
+// (src/runtime/romfs_boot.c, docs/language-packs.md): its files that the
+// game has, or why it is not used.
+std::string langpackLine(std::string dir, const std::string& romfs)
+{
+    struct stat st{};
+    if (stat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) {
+        return "Language pack: none";
+    }
+    std::string sub = dir + "/romfs";
+    if (stat(sub.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+        dir = sub;
+    }
+    int used = 0;
+    std::string refused;
+    std::vector<std::string> todo{""};
+    while (!todo.empty() && refused.empty()) {
+        std::string rel = todo.back();
+        todo.pop_back();
+        DIR* d = opendir((dir + (rel.empty() ? "" : "/" + rel)).c_str());
+        if (!d) {
+            continue;
+        }
+        while (dirent* e = readdir(d)) {
+            std::string name = e->d_name;
+            if (name == "." || name == "..") {
+                continue;
+            }
+            std::string r = rel.empty() ? name : rel + "/" + name;
+            struct stat ps{}, gs{};
+            if (stat((dir + "/" + r).c_str(), &ps) != 0) {
+                continue;
+            }
+            if (S_ISDIR(ps.st_mode)) {
+                todo.push_back(r);
+                continue;
+            }
+            if (romfs.empty() || stat((romfs + "/" + r).c_str(), &gs) != 0) {
+                continue; // a file the game does not have is not added
+            }
+            size_t n = name.size();
+            bool idx = n >= 4 && name[n - 4] == '.' && (name[n - 3] | 0x20) == 'i' &&
+                       (name[n - 2] | 0x20) == 'd' && (name[n - 1] | 0x20) == 'x';
+            if (ps.st_size <= 0) {
+                refused = r + " is empty";
+            } else if (idx && ps.st_size != gs.st_size) {
+                refused = "made for another game version (" + r + ")";
+            } else {
+                used++;
+            }
+        }
+        closedir(d);
+    }
+    if (!refused.empty()) {
+        return "Language pack: not used, " + refused;
+    }
+    if (used > 64) { // LANGPACK_MAX in src/runtime/romfs_boot.c
+        return "Language pack: not used, more than 64 files";
+    }
+    if (used == 0) {
+        return "Language pack: not used, it has no file the game has (copy the contents of "
+               "the pack's romfs folder into " + std::string(O2N_LANGPACK_DIR) + ")";
+    }
+    return "Language pack: " + std::to_string(used) +
+           " files replace the game's at the next start (community pack, not tested by "
+           "PKP2NX)";
+}
+
 std::string buildDetailsText(const Game& game)
 {
     std::string out = "Folder: " + game.folder;
@@ -117,11 +217,13 @@ std::string buildDetailsText(const Game& game)
         out += dump.modules[i];
     }
 
+    const std::string pack =
+        "\n" + langpackLine(game.dir() + "/" + O2N_LANGPACK_DIR, dump.romfs);
     std::string npdmPath = std::string(dump.exefs) + "/main.npdm";
     auto bytes           = readBinaryPrefix(npdmPath, 0x4000);
     if (bytes.empty())
     {
-        out += "\nmain.npdm: cannot read";
+        out += "\nmain.npdm: cannot read" + pack;
         return out;
     }
 
@@ -131,6 +233,7 @@ std::string buildDetailsText(const Game& game)
     {
         out += "\nmain.npdm: ";
         out += npdmErr;
+        out += pack;
         return out;
     }
 
@@ -139,6 +242,7 @@ std::string buildDetailsText(const Game& game)
                   npdm.switch2 ? "Switch 2" : "Switch 1", npdm.main_priority, npdm.main_core,
                   npdm.main_stack_size);
     out += line;
+    out += pack;
     return out;
 }
 
@@ -723,7 +827,12 @@ class GameTab : public Page
             addSetting(content, s);
             s.refresh = [this, cell, &s]() {
                 cell->setSelection(cfg.log_level + 1, true);
-                setNote(s, "Off writes no logs");
+                /* The runtime logs at Normal anyway while the game's Testing
+                   features switch is on (o2n_mods_want_log). */
+                const bool forced = cfg.log_level < O2N_LOG_INFO &&
+                                    testingOn(games()[gameIndex].dir());
+                setNote(s, forced ? "Normal while Testing features is on in the game"
+                                  : "Off writes no logs");
             };
         }
 

@@ -221,6 +221,13 @@ A copy by hand is not checked at start. The desktop app writes
 After a copy by hand, compare the number of files and the total size of the
 `romfs` folder on the card with the one on your PC.
 
+The desktop app also checks the dump itself before it copies anything. For a
+game version whose `version.ini` lists `romfs_files` and `romfs_bytes` (the
+Pokopia 3.0.0 dump: 45 files, 7.65 GiB), a `romfs` folder with fewer files or
+under 99% of the bytes is refused with a message that says how many files it
+found. That catches a dump or an extraction that never finished, which the
+count on the card cannot (it only knows what your PC started with).
+
 Then install `/switch/pkp2nx/install/<Name>.nsp` with your NSP installer.
 
 The other direction, also by hand:
@@ -277,14 +284,37 @@ The settings are saved per game in
 | `overlay` | `off`, `on` | a status strip at the bottom of the screen |
 | `video_capture` | `off`, `on` | allow video recording (sets 96 MiB aside) |
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
-| `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log |
+| `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log; Pokopia logs at `info` or more anyway while its Testing features switch (`mods.ini` `testing = on`) is on, without changing this value |
 | `diagnostics` | `off`, `on` | rendering dumps; slow, leave off to play |
 | `gpu_timing` | `auto`, `on`, `off` | GPU timestamps for the log's frame pacing summary; `auto` (the default) takes them only when `log_level` is `info` or more, so with no log they cost nothing |
+
+## Mystery Gift from your own gift files
+
+The game receives Mystery Gifts through the console's delivery cache, which
+Nintendo's servers fill on a Switch 2. PKP2NX has no access to those servers
+and **contains no gifts**. If you have gift files that you obtained yourself,
+PKP2NX can hand them to the game:
+
+1. Turn on **Online events** for the game in the settings app.
+2. Copy the files to `sdmc:/switch/pkp2nx/games/<folder>/gifts/<directory>/`
+   (`/switch/ounce2nx/...` on setups from before the rename). For Pokopia the
+   directory the game reads is `normal`, for example
+   `.../games/pokopia/gifts/normal/`.
+3. Start the game and open its Mystery Gift screen.
+
+Names may use `A-Z a-z 0-9 _ - .` (1 to 31 characters); other files are
+skipped. At most 8 directories of 100 files each, 1 MiB per file and 4 MiB in
+all. The files are read once when the game starts; add or remove files with
+the game closed. The log says how many were found (`gifts: ...`) and which
+ones the game opened. The game ignores files it does not recognise. To stop,
+delete the `gifts` folder or turn Online events off.
 
 ## Logs
 
 Logs are off by default. Set **Log detail** in the game's
-**Troubleshooting** settings, play, then fetch them:
+**Troubleshooting** settings, play, then fetch them. (Pokopia: while the
+Testing tab's **Testing features** switch is on, the game logs at Normal
+anyway.)
 
 ```bash
 python3 -I scripts/sdftp.py pull-logs --game <profile>

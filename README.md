@@ -1,8 +1,8 @@
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
-[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/badge/downloads-all%20releases-blue)](../../releases)
+[![Star this project](https://img.shields.io/badge/%E2%98%86-star%20this%20project-gold)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
 [![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -18,7 +18,7 @@ this time where they do, and time travel in the game's own Settings menu can
 even take you to past events. You must own the game and supply
 your own dump; no game data is included.
 
-**Latest release: [PKP1.3.1](../../releases/latest)** ·
+**Latest release: [PKP1.3.2](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Report a bug](../../issues)**
 
@@ -57,23 +57,33 @@ Join the NX2NX1 Discord at [discord.pkp2nx.com](https://discord.pkp2nx.com): a s
 | [Beginner setup guide](docs/setup-guide.md) | Custom firmware, what you need on the SD card, and the first install, step by step |
 | [Movie guide (ffmpeg)](docs/movies.md) | Getting ffmpeg and making the movie pack, click by click (Windows, Linux, Mac). On Windows, PKP1.2.2 and newer bring their own ffmpeg: you can skip getting it there |
 | [Moving your save](docs/save-transfer.md) | Bringing a save from an emulator, a PC build or another console |
+| [Language packs](docs/language-packs.md) | Using a community fan translation (not tested by PKP2NX, not included) |
 | [FAQ](docs/faq.md) | Common questions and problems |
 
-## What's new in PKP1.3.1
+## What's new in PKP1.3.2
 
-PKP1.3.1 installs on the Switch (PKP2NX app, **System → Updates**) or with the
+PKP1.3.2 installs on the Switch (PKP2NX app, **System → Updates**) or with the
 desktop app, with nothing to rebuild. Still on PKP1.2.3 or older? Do the
 [PKP1.3 steps](#updating-to-pkp13) once with the desktop app first, so your
 save can grow.
 
-- **Link Play between two Switch consoles connects.** Before, every log said
-  "local wireless: installed ID mismatch" and consoles could not find each
-  other. Tested on two consoles: one visited the other's island.
-- **Building time skip** now works on buildings that take a day or longer,
-  such as the Gray Hut ([#4](../../issues/4)). Tested on a short building;
-  if a full-day one does not finish, please send your log.
+- **Community language packs:** a fan translation made as a RomFS mod can be
+  copied to the game's `langpack` folder. PKP2NX ships no translations. See
+  [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift from your own gift files**, with Online events on. PKP2NX
+  contains no gifts.
+- **Copy to the console checks the dump first** and refuses one that never
+  finished copying ([#2](../../issues/2)).
+- **Testing tab** ([#4](../../issues/4)): Learn all moves also unlocks Jump,
+  Dive and the food boosts; new rows **Unlock emotes and photo styles** and
+  **Complete the catalogue** (recipes, Pokedex, habitats, cooking). Back up
+  your save first.
+- **Community link** to the Discord server in both apps.
 
-Full list: [CHANGELOG.md](CHANGELOG.md#pkp131).
+None of these has been tried on a console by the PKP2NX developers yet:
+players test them. If something goes wrong, please send your log.
+
+Full list: [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 ## Updating to PKP1.3
 
@@ -96,8 +106,8 @@ again**. Your save is kept. Back it up with **JKSV** first anyway.
   used while loading and saving.
 - **The Testing tab** in the game's own **Settings** stays, **off by default**:
   switch on **Testing features** to see it. Building time skip, Finish
-  crafting now, Auto-stack, Unlock all recipes, Weather, Text speed, Time of
-  day, Faster walking, Complete item list, Learn all moves, Max friendship,
+  crafting now, Auto-stack, Weather, Text speed, Time of
+  day, Faster walking, Complete item list, Learn all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue,
   Longer days and Add an item. Back up with JKSV before using them, and send
   your log (`/switch/pkp2nx/games/pokopia/logs/last.log`) with reports.
 - **Save editor:** move and reaction wheels, Dive and food boosts, and
@@ -249,6 +259,8 @@ custom firmware? Read the
 from an emulator, a PC build or another console:
 **[Moving your save](docs/save-transfer.md)**. Copying the files yourself:
 [docs/usage.md](docs/usage.md#copying-by-hand).
+Community language packs (fan translations, not tested by PKP2NX, not
+included): [docs/language-packs.md](docs/language-packs.md).
 
 <details>
 <summary><strong>Windows notes</strong></summary>

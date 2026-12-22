@@ -7,6 +7,89 @@ PKP2NX keeps only the Pokopia profile. The entries below (0.1.5 and older) are
 upstream Ounce2NX's release history, kept as it was; the other games they
 name are not part of PKP2NX.
 
+## Unreleased
+
+Draft. You must own the game and supply your own dump. No game data is
+included.
+
+### Changed
+
+- **Link Play uses the game's own network id.** The title now lists the id
+  the game passes for local wireless (0x0400A3A01EE4C000) in its first slot,
+  as the profile always asked: the NSP tool used to overwrite every slot with
+  the PKP2NX title ID. This lets consoles meet other clients that speak the
+  `ldn_mitm` protocol on the same home Wi-Fi. **Rebuild the title once and
+  install it on every console that plays together:** a console with the old
+  title and one with the new title do not see each other in Link Play.
+
+## PKP1.3.2
+
+You must own the game and supply your own dump. No game data is included.
+
+**Community language packs, Mystery Gift from your own gift files, new testing
+cheats, a check for unfinished dumps, more from Learn all moves, and a
+Community link in both apps.** Nothing to rebuild: the Switch side
+installs on the Switch, and the desktop app updates itself.
+
+### How to update
+
+First, back up your save with **JKSV** (homebrew menu → JKSV → Pokopia → back up).
+
+**From PKP1.3 or newer:** on the Switch, open the PKP2NX app, **System →
+Updates**. Start the desktop app and accept its update too, for the dump check.
+
+**From PKP1.2.3 or older:** follow the
+[PKP1.3 steps](https://pkp2nx.com/install#update-13) once, with the desktop app.
+
+### Added
+
+- **Community language packs.** A fan translation made as a RomFS mod can be
+  copied to `/switch/pkp2nx/games/pokopia/langpack/`: its files are used in
+  place of the game's own, which stay as they are. A pack made for another
+  game version is refused, and the game's settings (**Details**) say why.
+  PKP2NX ships no translations. **Not tested on a console by the PKP2NX
+  developers: players test it**, please report how it goes. See
+  [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift from your own gift files.** With **Online events** on, gift
+  files you obtained yourself and copied to
+  `/switch/pkp2nx/games/pokopia/gifts/normal/` are handed to the game as its delivery
+  cache, so its Mystery Gift screen can read them. PKP2NX contains no gifts.
+  **Not tested on a console by the PKP2NX developers: players test it**,
+  please report how it goes. See `docs/usage.md`, "Mystery Gift from your own
+  gift files".
+- **Two new testing rows** in the Testing tab (issue #4): **Unlock emotes and
+  photo styles** (every emote, photo frame and filter) and **Complete the
+  catalogue** (recipes, Pokedex, habitats and cooking). Each sets only what the
+  game's own tables list, and emotes are learned through the game's own
+  learner. Game 3.0.0 only. Back up your save first. Built, not yet run on a
+  console.
+- **Copy to the console checks the dump first.** For the 3.0.0 dump, a
+  `romfs` folder with fewer than its 45 files, or under 99% of its 7.65 GiB,
+  is refused before anything is copied, with a message that says how many
+  files it found. Before, a dump that never finished was copied as it was, and
+  the game showed a black screen and went back to the Home menu (issue #2).
+  Nothing changes for a complete dump. The check was tested on its own with
+  made-up files and a real dump, not yet through the desktop app's Copy button.
+- **Community link.** The desktop app's Settings has a Community section with
+  a **Join the Discord** button, and the Switch settings app shows the server's
+  address, discord.pkp2nx.com. Built, not yet run on a console.
+
+### Changed
+
+- **Unlock all recipes** is now part of **Complete the catalogue**, so the
+  Testing tab fits on two pages.
+- **Learn all moves** (Testing tab) now also unlocks Jump, Liquid Absorption
+  (after Water Gun), and Dive (after Surf), plus the food boosts of Leafage,
+  Cut, Water Gun, Rock Smash, and Surf, each once its move is learned. Before,
+  it learned the moves only (issue #4). Back up your save first. Built, not yet
+  run on a console.
+- **Testing features writes a log.** While the Testing tab's **Testing
+  features** switch is on, the game writes a log at **Normal**, even when
+  **Log detail** is Off, so every Testing report can include one. It starts at
+  the next game start, or within about a second when you turn the switch on in
+  the game. Your Log detail choice stays as it is, and the settings app's Log
+  detail row says when this applies. Built, not yet run on a console.
+
 ## PKP1.3.1
 
 You must own the game and supply your own dump. No game data is included.
@@ -22,7 +105,7 @@ First, back up your save with **JKSV** (homebrew menu → JKSV → Pokopia → b
 start the desktop app and accept the update. Nothing to rebuild or reinstall.
 
 **From PKP1.2.3 or older:** follow the
-[PKP1.3 steps](https://github.com/jerbanpls/pkp2nx-rw#updating-to-pkp13) once,
+[PKP1.3 steps](https://pkp2nx.com/install#update-13) once,
 with the desktop app. They rebuild the title so your save can grow, and they install
 PKP1.3.1 directly. The Switch's Updates page offers PKP1.3.1 too, but it cannot
 rebuild the title, so the save would keep its old 64 MiB limit.

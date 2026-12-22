@@ -1,9 +1,9 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
-[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/badge/downloads-all%20releases-blue)](../../releases)
+[![Star this project](https://img.shields.io/badge/%E2%98%86-star%20this%20project-gold)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
 [![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -21,7 +21,7 @@ PKP2NX अकेला Switch 1 फ़ोर्क है जिसमें इ
 मेन्यू की टाइम ट्रैवल से आप पुराने इवेंट तक भी जा सकते हैं। आपके पास गेम होना
 चाहिए और अपना डंप ख़ुद देना होगा; इसमें गेम का कोई डेटा शामिल नहीं है।
 
-**नई रिलीज़: [PKP1.3.1](../../releases/latest)** ·
+**नई रिलीज़: [PKP1.3.2](../../releases/latest)** ·
 **वेबसाइट: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[बग रिपोर्ट करें](../../issues)**
 
@@ -56,18 +56,26 @@ NX2NX1 Discord से जुड़ें: [discord.pkp2nx.com](https://discord.p
 - **अपना बनाया दिखाएँ**: PKP2NX पर चल रहे अपने द्वीप का स्क्रीनशॉट या क्लिप Discord में डालें।
 - **टेस्ट रिज़ल्ट या बग रिपोर्ट भेजें** ([कैसे](https://pkp2nx.com/testing))। हर रिपोर्ट अगले वर्ज़न को बेहतर बनाती है।
 
-## PKP1.3.1 में नया क्या है
+## PKP1.3.2 में नया क्या है
 
-PKP1.3.1 Switch पर (PKP2NX ऐप, **System → Updates**) या डेस्कटॉप ऐप से इंस्टॉल होता है,
+PKP1.3.2 Switch पर (PKP2NX ऐप, **System → Updates**) या डेस्कटॉप ऐप से इंस्टॉल होता है,
 कुछ भी फिर से बिल्ड करने की ज़रूरत नहीं। अभी भी PKP1.2.3 या उससे पुराने पर हैं? पहले
 डेस्कटॉप ऐप से एक बार [PKP1.3 के स्टेप](#updating-to-pkp13) करें, ताकि आपका सेव बढ़ सके।
 
-- **दो Switch कंसोल के बीच Link Play जुड़ता है।** पहले हर लॉग में
-  "local wireless: installed ID mismatch" लिखा आता था और कंसोल एक-दूसरे को नहीं ढूँढ पाते थे। दो कंसोल पर टेस्ट किया गया: एक ने दूसरे के आइलैंड पर विज़िट किया।
-- **Building time skip** अब उन बिल्डिंग पर भी काम करता है जिन्हें एक दिन या उससे ज़्यादा लगता है, जैसे Gray Hut
-  ([#4](../../issues/4))। एक छोटी बिल्डिंग पर टेस्ट किया गया; अगर पूरे दिन वाली बिल्डिंग पूरी न हो, तो अपना लॉग भेजें।
+- **कम्युनिटी भाषा पैक:** RomFS मॉड के रूप में बना फ़ैन अनुवाद गेम के `langpack` फ़ोल्डर में कॉपी किया जा सकता है।
+  PKP2NX कोई अनुवाद साथ नहीं देता। देखें [docs/language-packs.md](docs/language-packs.md)।
+- **आपकी अपनी गिफ़्ट फ़ाइलों से Mystery Gift**, Online events चालू होने पर। PKP2NX में कोई गिफ़्ट नहीं है।
+- **Copy to the console पहले डंप जाँचता है** और ऐसे डंप को मना कर देता है जिसकी कॉपी कभी पूरी नहीं हुई
+  ([#2](../../issues/2))।
+- **Testing टैब** ([#4](../../issues/4)): Learn all moves अब Jump, Dive और खाने के बूस्ट भी अनलॉक करता है;
+  नई पंक्तियाँ **Unlock emotes and photo styles** और **Complete the catalogue** (रेसिपी, Pokédex, हैबिटैट, कुकिंग)।
+  पहले अपने सेव का बैकअप लें।
+- दोनों ऐप में Discord सर्वर का **कम्युनिटी लिंक**।
 
-पूरी सूची (अंग्रेज़ी में): [CHANGELOG.md](CHANGELOG.md#pkp131)।
+PKP2NX डेवलपर्स ने इनमें से कुछ भी अभी तक कंसोल पर नहीं आज़माया है: खिलाड़ी इन्हें टेस्ट करते हैं।
+अगर कुछ गड़बड़ हो, तो कृपया अपना लॉग भेजें।
+
+पूरी सूची (अंग्रेज़ी में): [CHANGELOG.md](CHANGELOG.md#pkp132)।
 
 <a id="updating-to-pkp13"></a>
 ## PKP1.3 पर अपडेट करना
@@ -93,9 +101,9 @@ PKP1.3 में आपका सेव 64 MiB पर रुकने के ब
   समय कम मेमोरी लगती है।
 - गेम की अपनी **Settings** में **Testing टैब** बना रहता है, **डिफ़ॉल्ट रूप से
   बंद**: इसे देखने के लिए **Testing features** चालू करें। Building time skip,
-  Finish crafting now, Auto-stack, Unlock all recipes, Weather, Text speed,
+  Finish crafting now, Auto-stack, Weather, Text speed,
   Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Longer days और Add an item। इस्तेमाल से पहले JKSV से बैकअप लें,
+  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days और Add an item। इस्तेमाल से पहले JKSV से बैकअप लें,
   और रिपोर्ट के साथ अपना लॉग (`/switch/pkp2nx/games/pokopia/logs/last.log`)
   भेजें।
 - **सेव एडिटर:** मूव और रिएक्शन व्हील, Dive और खाने के बूस्ट, और कैटलॉग की
@@ -145,6 +153,8 @@ PKP1.3 में आपका सेव 64 MiB पर रुकने के ब
 (अंग्रेज़ी में) पढ़ें। किसी एमुलेटर, PC वर्ज़न या दूसरे कंसोल से सेव लाने के
 लिए: **[Moving your save](docs/save-transfer.md)**। फ़ाइलें ख़ुद कॉपी करने के
 लिए: [docs/usage.md](docs/usage.md#copying-by-hand)।
+समुदाय के भाषा पैक (प्रशंसकों के अनुवाद, PKP2NX ने परखे नहीं, शामिल नहीं):
+[docs/language-packs.md](docs/language-packs.md) (अंग्रेज़ी में)।
 
 <details>
 <summary><strong>Windows के नोट</strong></summary>

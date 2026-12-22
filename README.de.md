@@ -1,9 +1,9 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
-[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/badge/downloads-all%20releases-blue)](../../releases)
+[![Star this project](https://img.shields.io/badge/%E2%98%86-star%20this%20project-gold)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
 [![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -22,7 +22,7 @@ laufen, und die Zeitreise im eigenen Settings-Menü des Spiels bringt dich
 sogar zu vergangenen Events. Du musst das Spiel besitzen und deinen eigenen
 Dump mitbringen; es sind keine Spieldaten enthalten.
 
-**Neueste Version: [PKP1.3.1](../../releases/latest)** ·
+**Neueste Version: [PKP1.3.2](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Fehler melden](../../issues)**
 
@@ -57,22 +57,30 @@ Tritt dem NX2NX1-Discord unter [discord.pkp2nx.com](https://discord.pkp2nx.com) 
 - **Zeig, was du gemacht hast:** ein Screenshot oder Clip deiner Insel unter PKP2NX, im Discord.
 - **Schick ein Testergebnis oder einen Fehlerbericht** ([so geht's](https://pkp2nx.com/testing)). Jeder Bericht macht die nächste Version besser.
 
-## Neu in PKP1.3.1
+## Neu in PKP1.3.2
 
-PKP1.3.1 installiert sich auf der Switch (PKP2NX-App, **System → Updates**)
+PKP1.3.2 installiert sich auf der Switch (PKP2NX-App, **System → Updates**)
 oder mit der Desktop-App, ohne etwas neu zu bauen. Noch auf PKP1.2.3 oder
 älter? Mach zuerst einmal die [Schritte für PKP1.3](#updating-to-pkp13) mit der
 Desktop-App, damit dein Spielstand wachsen kann.
 
-- **Link Play zwischen zwei Switch-Konsolen verbindet.** Vorher stand in jedem
-  Log "local wireless: installed ID mismatch", und die Konsolen fanden sich
-  nicht. Getestet auf zwei Konsolen: eine hat die Insel der anderen besucht.
-- **Building time skip** funktioniert jetzt auch bei Gebäuden, die einen Tag
-  oder länger brauchen, etwa der Gray Hut ([#4](../../issues/4)). Getestet mit
-  einem kurzen Gebäude; wenn eines mit einem ganzen Tag nicht fertig wird,
-  schick bitte dein Log.
+- **Sprachpakete der Community:** Eine Fan-Übersetzung als RomFS-Mod kann in
+  den Ordner `langpack` des Spiels kopiert werden. PKP2NX liefert keine
+  Übersetzungen mit. Siehe [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift aus deinen eigenen Geschenkdateien**, mit Online events an.
+  PKP2NX enthält keine Geschenke.
+- **Copy to the console prüft zuerst den Dump** und lehnt einen ab, dessen
+  Kopie nie fertig wurde ([#2](../../issues/2)).
+- **Testing-Tab** ([#4](../../issues/4)): Learn all moves schaltet auch Jump,
+  Dive und die Essens-Boosts frei; neue Zeilen **Unlock emotes and photo
+  styles** und **Complete the catalogue** (Rezepte, Pokédex, Lebensräume,
+  Kochen). Sichere vorher deinen Spielstand.
+- **Community-Link** zum Discord-Server in beiden Apps.
 
-Vollständige Liste (auf Englisch): [CHANGELOG.md](CHANGELOG.md#pkp131).
+Nichts davon wurde von den PKP2NX-Entwicklern schon auf einer Konsole
+ausprobiert: Spieler testen es. Wenn etwas schiefgeht, schick bitte dein Log.
+
+Vollständige Liste (auf Englisch): [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 <a id="updating-to-pkp13"></a>
 ## Update auf PKP1.3
@@ -99,9 +107,8 @@ erneut**. Dein Spielstand bleibt erhalten. Sichere ihn trotzdem vorher mit
   beim Laden und Speichern wird weniger Speicher verwendet.
 - **Der Testing-Tab** in den eigenen **Settings** des Spiels bleibt,
   **standardmäßig aus**: schalte **Testing features** ein, um ihn zu sehen.
-  Building time skip, Finish crafting now, Auto-stack, Unlock all recipes,
-  Weather, Text speed, Time of day, Faster walking, Complete item list, Learn
-  all moves, Max friendship, Longer days und Add an item. Sichere vor der
+  Building time skip, Finish crafting now, Auto-stack, Weather, Text speed, Time of day, Faster walking, Complete item list, Learn
+  all moves, Max friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days und Add an item. Sichere vor der
   Nutzung mit JKSV und schick dein Log
   (`/switch/pkp2nx/games/pokopia/logs/last.log`) mit deinen Berichten.
 - **Spielstand-Editor:** Attacken- und Reaktionsräder, Dive und Essens-Boosts,
@@ -155,6 +162,8 @@ ab PKP1.2 installiert dieselbe App auch spätere Updates
 Spielstand von einem Emulator, einer PC-Version oder einer anderen Konsole
 übernehmen: **[Moving your save](docs/save-transfer.md)**. Dateien selbst
 kopieren: [docs/usage.md](docs/usage.md#copying-by-hand).
+Sprachpakete der Community (Fan-Übersetzungen, nicht von PKP2NX getestet,
+nicht enthalten): [docs/language-packs.md](docs/language-packs.md) (auf Englisch).
 
 <details>
 <summary><strong>Hinweise für Windows</strong></summary>

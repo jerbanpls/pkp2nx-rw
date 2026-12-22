@@ -1,0 +1,17 @@
+diff --git a/src/nacp.c b/src/nacp.c
+index 61b59e8..812cc25 100644
+--- a/src/nacp.c
++++ b/src/nacp.c
+@@ -94,8 +94,11 @@ void nacp_process(hbp_settings_t *settings)
+         nacp.PresenceGroupId = settings->title_id;
+         nacp.SaveDataOwnerId = settings->title_id;
+         nacp.AddOnContentBaseId = settings->title_id + 0x1000;
++        // Only empty slots get the title ID: a slot the caller filled (a
++        // game's own LocalCommunicationId) is kept.
+         for (int x = 0; x < 8; x++)
+-            nacp.LocalCommunicationId[x] = settings->title_id;
++            if (nacp.LocalCommunicationId[x] == 0)
++                nacp.LocalCommunicationId[x] = settings->title_id;
+     }
+ 
+     // Backup and re-write NACP

@@ -735,7 +735,7 @@ void boot_apply_display(void)
     gfx->record_buf = g_boot.record;
     gfx->frame_timestamps =
         cfg->gpu_timing == 1 || (!cfg->gpu_timing && (cfg->diagnostics || cfg->draw_timing ||
-                                                      cfg->log_level >= O2N_LOG_INFO));
+                                                      o2n_log_get_level() >= O2N_LOG_INFO));
     O2N_INFO("frame pacing: GPU timestamps %s (gpu_timing %s)",
              gfx->frame_timestamps ? "on" : "off",
              cfg->gpu_timing == 1   ? "on"

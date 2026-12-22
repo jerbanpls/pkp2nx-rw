@@ -3,4 +3,4 @@
 
 #pragma once
 
-#define O2N_VERSION "PKP1.3.1"
+#define O2N_VERSION "PKP1.3.2"

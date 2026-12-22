@@ -1,9 +1,9 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
-[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/badge/downloads-all%20releases-blue)](../../releases)
+[![Star this project](https://img.shields.io/badge/%E2%98%86-star%20this%20project-gold)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
 [![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -22,7 +22,7 @@ event berjalan, dan perjalanan waktu di menu Settings milik game bahkan bisa
 membawamu ke event yang sudah lewat. Kamu harus memiliki game ini dan
 menyediakan dump sendiri; tidak ada data game yang disertakan.
 
-**Rilis terbaru: [PKP1.3.1](../../releases/latest)** ·
+**Rilis terbaru: [PKP1.3.2](../../releases/latest)** ·
 **Situs: [pkp2nx.com](https://pkp2nx.com/)** ·
 **[Laporkan bug](../../issues)**
 
@@ -57,21 +57,30 @@ Bergabunglah dengan Discord NX2NX1 di [discord.pkp2nx.com](https://discord.pkp2n
 - **Tunjukkan buatanmu:** tangkapan layar atau klip pulaumu yang berjalan di PKP2NX, di Discord.
 - **Kirim hasil tes atau laporan bug** ([caranya](https://pkp2nx.com/testing)). Setiap laporan membuat versi berikutnya lebih baik.
 
-## Yang baru di PKP1.3.1
+## Yang baru di PKP1.3.2
 
-PKP1.3.1 terpasang di Switch (aplikasi PKP2NX, **System → Updates**) atau
+PKP1.3.2 terpasang di Switch (aplikasi PKP2NX, **System → Updates**) atau
 dengan aplikasi desktop, tanpa perlu membangun ulang apa pun. Masih di
 PKP1.2.3 atau lebih lama? Lakukan dulu sekali [langkah PKP1.3](#updating-to-pkp13)
 dengan aplikasi desktop, agar save-mu bisa bertambah besar.
 
-- **Link Play antara dua konsol Switch kini tersambung.** Sebelumnya setiap
-  log menulis "local wireless: installed ID mismatch" dan konsol tidak saling
-  menemukan. Diuji di dua konsol: satu mengunjungi pulau yang lain.
-- **Building time skip** kini bekerja pada bangunan yang butuh satu hari atau
-  lebih, seperti Gray Hut ([#4](../../issues/4)). Diuji pada bangunan singkat;
-  jika bangunan satu hari penuh tidak selesai, kirimkan log-mu.
+- **Paket bahasa komunitas:** terjemahan penggemar yang dibuat sebagai mod RomFS
+  bisa disalin ke folder `langpack` game. PKP2NX tidak menyertakan
+  terjemahan. Lihat [docs/language-packs.md](docs/language-packs.md).
+- **Mystery Gift dari file hadiahmu sendiri**, dengan Online events aktif.
+  PKP2NX tidak berisi hadiah.
+- **Copy to the console memeriksa dump dulu** dan menolak dump yang
+  penyalinannya tidak pernah selesai ([#2](../../issues/2)).
+- **Tab Testing** ([#4](../../issues/4)): Learn all moves juga membuka Jump,
+  Dive, dan boost makanan; baris baru **Unlock emotes and photo styles** dan
+  **Complete the catalogue** (resep, Pokédex, habitat, memasak). Cadangkan
+  save-mu dulu.
+- **Tautan komunitas** ke server Discord di kedua aplikasi.
 
-Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp131).
+Belum ada satu pun yang dicoba di konsol oleh pengembang PKP2NX: pemain yang
+mengujinya. Jika ada masalah, kirimkan log-mu.
+
+Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp132).
 
 <a id="updating-to-pkp13"></a>
 ## Memperbarui ke PKP1.3
@@ -97,9 +106,9 @@ aman. Tetap buat cadangan dengan **JKSV** dulu.
   memori yang dipakai saat memuat dan menyimpan lebih sedikit.
 - **Tab Testing** di **Settings** milik game tetap ada, **mati secara
   bawaan**: nyalakan **Testing features** untuk melihatnya. Building time
-  skip, Finish crafting now, Auto-stack, Unlock all recipes, Weather, Text
+  skip, Finish crafting now, Auto-stack, Weather, Text
   speed, Time of day, Faster walking, Complete item list, Learn all moves, Max
-  friendship, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
+  friendship, Unlock emotes and photo styles, Complete the catalogue, Longer days, dan Add an item. Buat cadangan dengan JKSV sebelum
   memakainya, dan kirim log-mu (`/switch/pkp2nx/games/pokopia/logs/last.log`)
   bersama laporan.
 - **Editor save:** roda jurus dan roda reaksi, Dive dan bonus makanan, serta
@@ -151,6 +160,8 @@ PKP1.2, aplikasi yang sama juga memasang pembaruan berikutnya
 Memindahkan save dari emulator, versi PC, atau konsol lain:
 **[Moving your save](docs/save-transfer.md)**. Menyalin file sendiri:
 [docs/usage.md](docs/usage.md#copying-by-hand).
+Paket bahasa dari komunitas (terjemahan penggemar, belum diuji PKP2NX,
+tidak disertakan): [docs/language-packs.md](docs/language-packs.md) (bahasa Inggris).
 
 <details>
 <summary><strong>Catatan Windows</strong></summary>

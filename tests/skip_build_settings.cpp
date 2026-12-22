@@ -37,6 +37,10 @@ bool set_weather(Ctx*, int id, bool on) { g_last_on = on; g_weather = id; ++g_we
 int weather_choice() { return g_weather; }
 int g_friend_calls = 0;
 bool max_friendship(Ctx*, bool on) { g_last_on = on; ++g_friend_calls; return g_friend_calls > 1; }
+int g_emote_calls = 0, g_style_calls = 0, g_catalogue_calls = 0;
+bool unlock_emotes(Ctx*, bool on) { g_last_on = on; ++g_emote_calls; return g_emote_calls > 1; }
+bool unlock_photo_styles(Ctx*, bool on) { g_last_on = on; ++g_style_calls; return g_style_calls > 1; }
+bool complete_catalogue(Ctx*, bool on) { g_last_on = on; ++g_catalogue_calls; return g_catalogue_calls > 1; }
 int g_water = 0, g_water_sets = 0;
 int water_area() { return g_water; }
 void set_water_area(int a) { g_water = a; ++g_water_sets; }
@@ -113,6 +117,19 @@ int main(int argc, char** argv) {
     std::ofstream(std::filesystem::path(argv[1]) / "mods.ini") << "craft_range = on\nskip_build = on\n";
     settings::load(argv[1]);
     assert(settings::get_bool(Key::CraftRange));
+    {   // file_bool: the boot's read of Testing features (o2n_mods_want_log), before the mods load; changes no setting
+        const std::filesystem::path d = std::filesystem::path(argv[1]) / "want-log";
+        std::filesystem::create_directory(d);
+        assert(!settings::file_bool(d.c_str(), Key::Testing));   // no mods.ini: the default (off)
+        std::ofstream(d / "mods.ini") << "testing_other = on\ntesting = off\n";
+        assert(!settings::file_bool(d.c_str(), Key::Testing));
+        std::ofstream(d / "mods.ini") << "# x\n  testing   =   on\n";
+        assert(settings::file_bool(d.c_str(), Key::Testing));
+        std::ofstream(d / "mods.ini") << "testing = 1\ntesting = off\n";   // the last line wins, as in load()
+        assert(!settings::file_bool(d.c_str(), Key::Testing));
+        std::ofstream(d / "mods.ini") << "testing = true\n";
+        assert(settings::file_bool(d.c_str(), Key::Testing) && !settings::get_bool(Key::Testing));
+    }
     const auto& row = settings::row(Key::SkipBuild);
     assert(!std::strcmp(row.name, "skip_build") && std::strstr(row.note, "Retired"));
     auto& tab = options_detail::mods_tab();
@@ -142,12 +159,12 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 10 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    // Testing on: 14 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 1 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Unlock all recipes", "Weather",
+        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Weather",
                               "Text speed", "Time of day", "Faster walking", "Complete item list", "Learn all moves", "Max friendship",
-                              "Longer days"};
+                              "Unlock emotes and photo styles", "Complete the catalogue", "Longer days"};
         int k = 0;
         for (int pg = 0; pg < 2; ++pg) {
             te.store();
@@ -155,7 +172,7 @@ int main(int argc, char** argv) {
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 13);
+        assert(k == 14);
         te.store();
         te.pick(0, 0);
     }
@@ -474,20 +491,15 @@ int main(int argc, char** argv) {
         assert(options_detail::pick_keep(join, ie, 0) == ie && join.count() == na);
         join.revert();
     }
-    {   // Testing cheats: Unlock all recipes (action) and Weather (slider, applied on commit) pass the switch as the screen shows it
+    {   // Testing cheat Weather (slider, applied on commit) passes the switch as the screen shows it (recipes: Complete the catalogue)
         using namespace nxrt::games::pkp::cheats;
         te.open(nullptr);
-        const int rc = find_in(te, "Unlock all recipes"), wt = find_in(te, "Weather");
+        const int wt = find_in(te, "Weather");
         char b[32];
-        assert(rc >= 0 && wt >= 0 && te.shape(rc).use == Use::Press && te.shape(wt).use == Use::Value && te.shape(wt).hi == 4);
-        assert(!std::strncmp(te.desc(rc), "Testing cheat.", 14) && !std::strncmp(te.desc(wt), "Testing cheat.", 14));
-        assert(value_in(te, rc) == "Not used" && value_in(te, wt) == "Game's own");
+        assert(wt >= 0 && te.shape(wt).use == Use::Value && te.shape(wt).hi == 4);
+        assert(!std::strncmp(te.desc(wt), "Testing cheat.", 14));
+        assert(value_in(te, wt) == "Game's own");
         assert(std::string(te.value_text(wt, 1, b, sizeof b)) == "Clear (1)" && std::string(te.value_text(wt, 3, b, sizeof b)) == "Rain (3)");
-        g_last_on = false;
-        te.press(nullptr, rc, 1);
-        assert(g_recipe_calls == 1 && g_last_on && value_in(te, rc) == "No change");
-        te.press(nullptr, rc, 1);
-        assert(g_recipe_calls == 2 && value_in(te, rc) == "Done");
         te.cur[wt] = 3;
         te.store();
         assert(g_weather_sets == 0);   // nothing until the screen commits
@@ -523,6 +535,27 @@ int main(int argc, char** argv) {
         te.commit(nullptr);
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_friend_calls == 2);
+    }
+    {   // PKP1.3.2 (issue #4): two cheats a row, both always run; Testing actions that pass the switch as the screen shows it
+        using namespace nxrt::games::pkp::cheats;
+        te.open(nullptr);
+        set_testing(1);
+        const char* rows[] = {"Unlock emotes and photo styles", "Complete the catalogue"};
+        int* calls[2][2] = {{&g_emote_calls, &g_style_calls}, {&g_recipe_calls, &g_catalogue_calls}};
+        for (int k = 0; k < 2; ++k) {
+            const int r = find_in(te, rows[k]);
+            assert(r >= 0 && te.shape(r).use == Use::Press && value_in(te, r) == "Not used");
+            assert(!std::strncmp(te.desc(r), "Testing cheat.", 14) && std::strlen(te.desc(r)) < 160 && std::strstr(te.desc(r), "backup"));
+            g_last_on = false;
+            te.press(nullptr, r, 1);
+            assert(*calls[k][0] == 1 && *calls[k][1] == 1 && g_last_on && value_in(te, r) == "No change");
+            te.press(nullptr, r, 1);
+            assert(*calls[k][0] == 2 && *calls[k][1] == 2 && value_in(te, r) == "Done");
+        }
+        set_testing(0);
+        te.commit(nullptr);
+        te.accept();
+        assert(!settings::get_bool(Key::Testing) && te.count() == 1);
     }
     {   // Text speed: a 4-value choice of the Testing tab, off (Game's own) by default, set on commit, saved and loaded
         te.open(nullptr);
@@ -561,7 +594,7 @@ int main(int argc, char** argv) {
         te.accept();
         const int hr = find_in(te, "Time of day");
         char b[32];
-        assert(hr == te.count() - 6);   // before Faster walking, Complete item list, Learn all moves, Max friendship and Longer days
+        assert(hr > 0 && (hr + 1 == te.count() || !std::strcmp(te.label(hr + 1), "Faster walking")));   // Faster walking follows it
         assert(te.shape(hr).use == Use::Value && te.shape(hr).lo == 0 && te.shape(hr).hi == 24 && te.def(hr) == 0);
         assert(value_in(te, hr) == "Game's own");
         assert(std::string(te.value_text(hr, 1, b, sizeof b)) == "6:00" && std::string(te.value_text(hr, 7, b, sizeof b)) == "12:00");
@@ -642,7 +675,7 @@ int main(int argc, char** argv) {
         set_testing(1);
         const int ci = find_in(te, "Complete item list");
         char b[32];
-        assert(ci == te.count() - 4 && te.shape(ci).use == Use::Press && value_in(te, ci) == "Not used");
+        assert(ci > 0 && !std::strcmp(te.label(ci + 1), "Learn all moves") && te.shape(ci).use == Use::Press && value_in(te, ci) == "Not used");
         assert(std::string(te.value_text(ci, 1, b, sizeof b)) == "Use now");
         const std::string d = te.desc(ci);
         assert(!d.compare(0, 14, "Testing cheat.") && d.size() < 160 && d.find("bag") != std::string::npos);
@@ -661,7 +694,7 @@ int main(int argc, char** argv) {
         te.open(nullptr);
         set_testing(1);   // pressed before the screen commits: the switch as shown (on) is passed
         const int lm = find_in(te, "Learn all moves");
-        assert(lm == te.count() - 3 && te.shape(lm).use == Use::Press && value_in(te, lm) == "Not used");
+        assert(lm > 0 && !std::strcmp(te.label(lm + 1), "Max friendship") && te.shape(lm).use == Use::Press && value_in(te, lm) == "Not used");
         assert(!std::strncmp(te.desc(lm), "Testing cheat.", 14) && std::strlen(te.desc(lm)) < 160);
         cheats::g_last_on = false;
         te.press(nullptr, lm, 1);
@@ -765,8 +798,8 @@ int main(int argc, char** argv) {
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
             assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
-            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 3 rows, the add rows
-            assert(tj.count() == (pass ? 10 : 8));
+            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 7 rows, the add rows
+            assert(tj.count() == (pass ? 11 : 9));
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);

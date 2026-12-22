@@ -11,11 +11,15 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <dirent.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "o2n/gamelog.h"
 #include "o2n/gate.h"
 #include "o2n/gfx.h"
+#include "o2n/gift.h"
 #include "o2n/hook.h"
 #include "o2n/modhook.h"
 #include "o2n/movie.h"
@@ -263,6 +267,9 @@ static bool hook_wanted(const char *name)
                    {O2N_S2_EV_NET_TIME, true, true},
                    {O2N_S2_EV_NET_NOW, true, true}};
     const O2nConfig *cfg = g_boot.cfg;
+    if (strncmp(name, "_ZN2nn4bcat", 11) == 0) { /* Mystery Gift (o2n/gift.h) */
+        return cfg->online_events && o2n_gift_cache()->files > 0;
+    }
     for (size_t k = 0; k < O2N_ARRAY_SIZE(k_needs); k++) {
         if (strcmp(name, k_needs[k].name) == 0) {
             return (k_needs[k].online && cfg->online_events) ||
@@ -299,6 +306,77 @@ static bool install_graphics(bool runtime_vdec)
     return true;
 }
 
+/* Mystery Gift (o2n/gift.h): the user's own gift files,
+   <game folder>/gifts/<directory>/<file>, read once here so that the game's
+   delivery cache calls never touch the SD card. Names that fail the delivery
+   cache's rule (and hidden files such as .DS_Store), folders inside a
+   directory, and files over the size limits are skipped and counted. */
+static void load_gifts(void)
+{
+    char root[O2N_PATH_MAX + 48];
+    snprintf(root, sizeof(root), "%s/gifts", g_boot.dir);
+    DIR *top = opendir(root);
+    if (!top) {
+        return;
+    }
+    O2nGiftCache *c = o2n_gift_cache();
+    int skipped = 0;
+    struct dirent *de;
+    while ((de = readdir(top)) != NULL) {
+        if (de->d_name[0] == '.') {
+            continue;
+        }
+        char sub[sizeof(root) + O2N_GIFT_NAME + 2];
+        DIR *d = NULL;
+        if (o2n_gift_name_ok(de->d_name)) {
+            snprintf(sub, sizeof(sub), "%s/%.31s", root, de->d_name);
+            d = opendir(sub);
+        }
+        if (!d) {
+            skipped++;
+            continue;
+        }
+        struct dirent *fe;
+        while ((fe = readdir(d)) != NULL) {
+            if (fe->d_name[0] == '.') {
+                continue;
+            }
+            char path[sizeof(sub) + O2N_GIFT_NAME + 2];
+            struct stat st;
+            if (!o2n_gift_name_ok(fe->d_name) ||
+                snprintf(path, sizeof(path), "%s/%s", sub, fe->d_name) >= (int)sizeof(path) ||
+                stat(path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+                (uint64_t)st.st_size > O2N_GIFT_MAX_FILE) {
+                skipped++;
+                continue;
+            }
+            size_t n = (size_t)st.st_size;
+            uint8_t *buf = NULL;
+            if (n) {
+                buf = malloc(n);
+                FILE *f = buf ? fopen(path, "rb") : NULL;
+                bool ok = f && fread(buf, 1, n, f) == n;
+                if (f) {
+                    fclose(f);
+                }
+                if (!ok) {
+                    free(buf);
+                    skipped++;
+                    continue;
+                }
+            }
+            if (o2n_gift_add(c, de->d_name, fe->d_name, buf, n) != 0) {
+                free(buf);
+                skipped++;
+            }
+        }
+        closedir(d);
+    }
+    closedir(top);
+    O2N_INFO("gifts: %s: %d directories, %d files, %llu bytes, %d skipped", root, c->dirs,
+             c->files, (unsigned long long)c->bytes, skipped);
+}
+
 /* What the runtime's stand-ins for SDK functions need to know of the SDK. */
 static void sdk_functions(void)
 {
@@ -311,6 +389,9 @@ static void sdk_functions(void)
             (const uint32_t *)(uintptr_t)(g_boot.src + (ev.user_time - g_boot.dst));
     }
     o2n_s2_events_set(&ev, g_boot.cfg->online_events, g_boot.cfg->clock_date);
+    if (g_boot.cfg->online_events) {
+        load_gifts();
+    }
     if (R_SUCCEEDED(nifmInitialize(NifmServiceType_User))) {
         u32 ip = 0;
         if (R_SUCCEEDED(nifmGetCurrentIpAddress(&ip)) && ip) {

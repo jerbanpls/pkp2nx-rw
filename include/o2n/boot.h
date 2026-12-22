@@ -19,6 +19,8 @@ int o2n_selftest(char *err, size_t errsz);
 const char *o2n_log_dir(void);
 void o2n_log_set_dir(const char *game);
 bool o2n_logfile_open(const char *path);
+/* O2nModHost.force_log (o2n/modhook.h): this run's log at Normal or more. */
+bool o2n_log_force_info(const char *why);
 void o2n_logfile_pump(void);
 void o2n_logfile_close(void);
 void o2n_logfile_set_mirror(void (*print)(const char *line, size_t len));

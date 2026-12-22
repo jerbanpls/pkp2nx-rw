@@ -57,11 +57,22 @@ typedef struct O2nModHost {
     uint16_t cloud_time_port;
     bool (*set_clock_rate)(uint32_t percent);
     uint32_t (*clock_rate)(void);
+    /* Raises this run's log to Normal (O2N_LOG_INFO) when it is lower,
+       opening last.log if Log detail was Off; never lowers it and never
+       changes settings.ini. `why` goes into the log. False when the log
+       writer was busy: call again later. Not on game threads. */
+    bool (*force_log)(const char *why);
 } O2nModHost;
 
 uint64_t o2n_boot_sdk_symbol(const char *name);
 void o2n_mods_install(const O2nModHost *host);
 void o2n_mods_background(void);
+/* Defined weak (absent) in the runtime; a mod folder may define it. Called at
+ * boot before the log opens (launcher thread, newlib is fine; the mod is not
+ * installed yet, so no host calls): true when this run must log at Normal
+ * whatever Log detail says (Pokopia: the Testing features switch in
+ * mods.ini). game_dir is as O2nModHost.game_dir. */
+bool o2n_mods_want_log(const char *game_dir);
 uint64_t o2n_mod_reserve_words(void);
 const char *o2n_mod_unmovable(uint32_t insn);
 bool o2n_mod_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr,

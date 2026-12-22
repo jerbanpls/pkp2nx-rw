@@ -21,6 +21,23 @@
 #define O2N_S2_EV_NET_TIME \
     "_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE"
 #define O2N_S2_EV_NET_NOW "_ZN2nn4time26StandardNetworkSystemClock3nowEv"
+/* Mystery Gift from the user's own gift files (o2n/gift.h): the delivery
+   cache's storage, directory and file calls. Installed only while Online
+   events is on and the gift folder held at least one file at boot (boot.c). */
+#define O2N_S2_GIFT_MOUNT "_ZN2nn4bcat25MountDeliveryCacheStorageEv"
+#define O2N_S2_GIFT_UNMOUNT "_ZN2nn4bcat27UnmountDeliveryCacheStorageEv"
+#define O2N_S2_GIFT_DIR_NEW "_ZN2nn4bcat22DeliveryCacheDirectoryC1Ev"
+#define O2N_S2_GIFT_DIR_END "_ZN2nn4bcat22DeliveryCacheDirectoryD1Ev"
+#define O2N_S2_GIFT_DIR_OPEN "_ZN2nn4bcat22DeliveryCacheDirectory4OpenERKNS0_13DirectoryNameE"
+#define O2N_S2_GIFT_DIR_READ                                                                       \
+    "_ZN2nn4bcat22DeliveryCacheDirectory4ReadEPiPNS0_27DeliveryCacheDirectoryEntryEi"
+#define O2N_S2_GIFT_FILE_NEW "_ZN2nn4bcat17DeliveryCacheFileC1Ev"
+#define O2N_S2_GIFT_FILE_END "_ZN2nn4bcat17DeliveryCacheFileD1Ev"
+#define O2N_S2_GIFT_FILE_OPEN                                                                      \
+    "_ZN2nn4bcat17DeliveryCacheFile4OpenERKNS0_13DirectoryNameERKNS0_8FileNameE"
+#define O2N_S2_GIFT_FILE_OPEN_PATH "_ZN2nn4bcat17DeliveryCacheFile4OpenEPKc"
+#define O2N_S2_GIFT_FILE_READ "_ZN2nn4bcat17DeliveryCacheFile4ReadEPmlPvm"
+#define O2N_S2_GIFT_FILE_SIZE "_ZN2nn4bcat17DeliveryCacheFile7GetSizeEv"
 
 typedef struct {
     uint64_t general_service;
@@ -79,6 +96,18 @@ void o2n_s2_nifm_set_ip(uint32_t ip);
 uint32_t o2n_s2_nifm_address(uint32_t *out);
 uint32_t o2n_s2_ntc_result(void *task);
 uint32_t o2n_s2_bcat_result(const void *progress);
+uint32_t o2n_s2_gift_mount(void);
+void o2n_s2_gift_unmount(void);
+void o2n_s2_gift_dir_new(void *self);
+void o2n_s2_gift_dir_end(void *self);
+uint32_t o2n_s2_gift_dir_open(void *self, const char *name);
+uint32_t o2n_s2_gift_dir_read(void *self, int32_t *out, void *entries, int32_t max);
+void o2n_s2_gift_file_new(void *self);
+void o2n_s2_gift_file_end(void *self);
+uint32_t o2n_s2_gift_file_open(void *self, const char *dir, const char *file);
+uint32_t o2n_s2_gift_file_open_path(void *self, const char *path);
+uint32_t o2n_s2_gift_file_read(void *self, uint64_t *out, int64_t offset, void *buf, uint64_t size);
+int64_t o2n_s2_gift_file_size(void *self);
 uint32_t o2n_s2_user_time(int64_t *out);
 int64_t o2n_s2_console_now(void);
 uint32_t o2n_s2_net_time(int64_t *out);

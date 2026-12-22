@@ -134,7 +134,8 @@ the file's original bytes match the hash in the pack, so a pack made for
 another game version is ignored. The format is in `include/o2n/romfs.h`
 (`O2nRovlEntry`).
 
-Overlays for text and other files are not supported yet.
+Whole files can be replaced by a language pack in the game's `langpack`
+folder, at any size: [language-packs.md](language-packs.md).
 
 ## Checks before you share
 

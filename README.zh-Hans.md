@@ -1,9 +1,9 @@
-<!-- i18n source: 3732ee00723915f7f677b8d4bd6e4bede5f3b26f5de11a5cde2dc823830e5be5 -->
+<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
 # PKP2NX (`pkp2nx-rw`)
 
-[![Latest release](https://img.shields.io/github/v/release/jerbanpls/pkp2nx-rw?label=release&color=2ea44f)](../../releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/jerbanpls/pkp2nx-rw/total?label=downloads&color=blue)](../../releases)
-[![Stars](https://img.shields.io/github/stars/jerbanpls/pkp2nx-rw?style=flat&color=gold)](../../stargazers)
+[![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
+[![Downloads](https://img.shields.io/badge/downloads-all%20releases-blue)](../../releases)
+[![Star this project](https://img.shields.io/badge/%E2%98%86-star%20this%20project-gold)](../../stargazers)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white)](https://discord.pkp2nx.com)
 [![Website](https://img.shields.io/badge/website-pkp2nx.com-informational)](https://pkp2nx.com/)
 [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue)](LICENSE)
@@ -20,7 +20,7 @@ PKP2NX 使用你自己的游戏 dump，让 **Pokémon Pokopia** 在 Switch 1 上
 用游戏自带 Settings 菜单里的时间旅行甚至可以回到过去的活动。你必须拥有这款
 游戏并提供自己的 dump；本项目不包含任何游戏数据。
 
-**最新版本：[PKP1.3.1](../../releases/latest)** ·
+**最新版本：[PKP1.3.2](../../releases/latest)** ·
 **网站：[pkp2nx.com](https://pkp2nx.com/)** ·
 **[报告问题](../../issues)**
 
@@ -54,18 +54,24 @@ PKP2NX 使用你自己的游戏 dump，让 **Pokémon Pokopia** 在 Switch 1 上
 - **分享你的成果**:在 Discord 发一张你在 PKP2NX 上运行的岛屿截图或视频。
 - **提交测试结果或错误报告**([方法](https://pkp2nx.com/testing))。每份报告都会让下一个版本更好。
 
-## PKP1.3.1 新内容
+## PKP1.3.2 新内容
 
-PKP1.3.1 可以在 Switch 上安装（PKP2NX 应用，**System → Updates**），也可以用桌面应用安装，
+PKP1.3.2 可以在 Switch 上安装（PKP2NX 应用，**System → Updates**），也可以用桌面应用安装，
 不需要重新构建任何东西。还在用 PKP1.2.3 或更早的版本？请先用桌面应用做一次
 [PKP1.3 的步骤](#updating-to-pkp13)，这样你的存档才能变大。
 
-- **两台 Switch 主机之间的 Link Play 可以连上了**。以前每份日志都写着
-  "local wireless: installed ID mismatch"，主机之间互相找不到。已在两台主机上测试：一台拜访了另一台的岛。
-- **Building time skip** 现在也能用于需要一天或更久的建筑，例如 Gray Hut
-  （[#4](../../issues/4)）。已用一座短时间的建筑测试；如果需要一整天的建筑没有完成，请发送你的日志。
+- **社区语言包**：以 RomFS 模组形式制作的粉丝翻译，可以复制到游戏的 `langpack` 文件夹。
+  PKP2NX 不附带任何翻译。参见 [docs/language-packs.md](docs/language-packs.md)。
+- **用你自己的礼物文件领取 Mystery Gift**（需开启 Online events）。PKP2NX 不包含任何礼物。
+- **Copy to the console 会先检查转储**，拒绝没有复制完成的转储（[#2](../../issues/2)）。
+- **Testing 标签页**（[#4](../../issues/4)）：Learn all moves 还会解锁 Jump、Dive 和食物加成；
+  新增 **Unlock emotes and photo styles** 和 **Complete the catalogue**（食谱、宝可梦图鉴、栖息地、料理）。
+  请先备份存档。
+- 两个应用里都有 Discord 服务器的**社区链接**。
 
-完整列表（英文）：[CHANGELOG.md](CHANGELOG.md#pkp131)。
+PKP2NX 开发者还没有在主机上试过其中任何一项：由玩家来测试。如果出了问题，请发送你的日志。
+
+完整列表（英文）：[CHANGELOG.md](CHANGELOG.md#pkp132)。
 
 <a id="updating-to-pkp13"></a>
 ## 更新到 PKP1.3
@@ -88,8 +94,8 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
 - **存档可以按游戏需要变大**（见上文），加载和保存时占用的内存也更少。
 - 游戏自带 **Settings** 里的 **Testing 标签页**保留，**默认关闭**：打开
   **Testing features** 才能看到。包括 Building time skip、Finish crafting
-  now、Auto-stack、Unlock all recipes、Weather、Text speed、Time of day、
-  Faster walking、Complete item list、Learn all moves、Max friendship、
+  now、Auto-stack、Weather、Text speed、Time of day、
+  Faster walking、Complete item list、Learn all moves、Max friendship、Unlock emotes and photo styles、Complete the catalogue、
   Longer days 和 Add an item。使用前请用 JKSV 备份，报告问题时请附上日志
   （`/switch/pkp2nx/games/pokopia/logs/last.log`）。
 - **存档编辑器**：招式轮盘和反应轮盘、Dive 和食物加成，以及单独解锁图鉴条目。
@@ -134,6 +140,8 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
 请先阅读[**新手完整设置指南**](docs/setup-guide.md)（英文）。从模拟器、电脑版
 或另一台主机迁移存档：**[Moving your save](docs/save-transfer.md)**。
 自己手动复制文件：[docs/usage.md](docs/usage.md#copying-by-hand)。
+社区语言包（爱好者翻译，PKP2NX 未测试，不随附）：
+[docs/language-packs.md](docs/language-packs.md)（英文）。
 
 <details>
 <summary><strong>Windows 说明</strong></summary>

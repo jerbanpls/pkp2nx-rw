@@ -13,7 +13,7 @@ on:
       tag:
         description: "Release tag to build the post for (dry run: printed, never sent)"
         required: true
-        default: "vPKP1.3.1"
+        default: "vPKP1.3.2"
 
 permissions:
   contents: read
@@ -36,7 +36,9 @@ jobs:
           if [ "$(jq -r .isPrerelease release.json)" = "true" ]; then
             echo "pre-release: not announced"; echo "SKIP=1" >> "$GITHUB_ENV"; exit 0
           fi
-          python3 scripts/discord_release_post.py release.json "$ROLE_ID" > payload.json
+          # The signed update list says whether this release needs the PC (pc_required). Without it the post has no PC line.
+          gh release download "$tag" -p pkp2nx-switch-update.json -O update.json || rm -f update.json
+          python3 scripts/discord_release_post.py release.json "$ROLE_ID" update.json > payload.json
           echo "---- the post ----"
           jq -r '.content, .embeds[0].title, .embeds[0].description, .embeds[0].footer.text' payload.json
       - name: Send to Discord

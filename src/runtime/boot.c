@@ -393,7 +393,11 @@ static void start_files(void)
     for (uint32_t k = 0; k < gi->romfs_hide_count; k++) {
         hide[k] = gi->romfs_hide[k];
     }
-    if (o2n_romfs_start(g_boot.dump.romfs, hide, gi->romfs_hide_count)) {
+    /* A language pack there replaces whole files (docs/language-packs.md). */
+    if (snprintf(path, sizeof(path), "%s/%s", g_boot.dir, O2N_LANGPACK_DIR) >= (int)sizeof(path)) {
+        path[0] = 0;
+    }
+    if (o2n_romfs_start(g_boot.dump.romfs, hide, gi->romfs_hide_count, path)) {
         /* Parts of files that come from movies.pack (o2n/romfs.h). */
         if (snprintf(path, sizeof(path), "%s/%s", g_boot.dir, O2N_ROVL_NAME) <
             (int)sizeof(path)) {
@@ -580,23 +584,39 @@ static void set_probes(void)
     g_boot.steps_slot = probe_slot(gi->has_frame_steps, &gi->frame_steps);
 }
 
+/* The mod folder can ask for a log at Normal for this run (Pokopia: its Testing
+   features switch); absent, its address is NULL. */
+extern bool o2n_mods_want_log(const char *game_dir) __attribute__((weak));
+
 static bool open_log(const O2nBootHooks *hooks)
 {
     char path[O2N_PATH_MAX];
+    int level = g_boot.cfg->log_level;
+    if (level < O2N_LOG_INFO && o2n_mods_want_log) {
+        snprintf(path, sizeof(path), "%s/%s", O2N_GAMES_DIR, g_boot.game);
+        if (o2n_mods_want_log(path)) {
+            level = O2N_LOG_INFO;
+        }
+    }
     mkdir(O2N_SD_ROOT, 0777);
     mkdir(O2N_LOG_DIR, 0777);
     o2n_log_set_dir(g_boot.game); /* its own folder, or the shared one */
     snprintf(path, sizeof(path), "%s/last.log", o2n_log_dir());
     /* log_level off: no last.log, and the older ones stay. The summary for the
        settings app is written all the same. */
-    if (g_boot.cfg->log_level != O2N_LOG_OFF && !o2n_logfile_open(path)) {
+    if (level != O2N_LOG_OFF && !o2n_logfile_open(path)) {
         snprintf(g_boot.err, g_boot.errsz, "cannot create %s", path);
         return false;
     }
-    o2n_log_set_level(g_boot.cfg->log_level);
+    o2n_log_set_level(level);
     o2n_logfile_set_mirror(hooks ? hooks->print : NULL);
     boot_apply_network();
     boot_log_header();
+    if (level != g_boot.cfg->log_level) {
+        O2N_INFO("log: Normal for this run because Testing features is on in the game; Log "
+                 "detail is %s and stays so in the settings",
+                 o2n_level_name(g_boot.cfg->log_level));
+    }
     o2n_logfile_pump();
     return true;
 }
