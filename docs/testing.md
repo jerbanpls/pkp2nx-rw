@@ -174,8 +174,8 @@ test also needs the log steps above.
   single player for the cheats: they do nothing in Link Play or at the title
   screen.
 - **Steps:** try one row at a time and leave Settings after each:
-  - **Building time skip** / **Finish crafting now:** start a building or an
-    item, then move the row to **Use now**.
+  - **Finish crafting now:** start an item, then move the row to **Use now**.
+    (**Building time skip** is in the **Cheats** tab since PKP1.4.)
   - **Auto-stack:** turn it on, then open the bag with two partial stacks of one
     item.
   - **Weather:** pick **Rain (3)**, then **Clear (1)**, then **Game's own**, and

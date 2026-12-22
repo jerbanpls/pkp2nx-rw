@@ -127,7 +127,7 @@ constexpr Def kDefs[] = {
     {"Crafting range", Kind::Bool, Key::CraftRange, kAlways, nullptr, nullptr},
     {"Skip the title", Kind::Bool, Key::TitleSkip, kAlways, nullptr, nullptr},
     // Link Play: interact everywhere is locked on (2026-12-17); no row, so it cannot be turned off.
-    // Building time skip, Finish crafting now and Auto-stack: the Testing tab (kTestingDefs).
+    // Finish crafting now and Auto-stack: the Testing tab (kTestingDefs). Building time skip: Cheats, out of Testing since PKP1.4.
 };
 // The Cheats tab (cheats in a menu of their own, not in Mods): the switch, then the cheats it shows.
 // Switch port: no Save action here; the pause menu's Y Save (the game's own popup) does it.
@@ -141,14 +141,15 @@ constexpr Def kCheatDefs[] = {
      "Cheat. Move to Use now: raises every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change."},
     {"Cheat: Water Gun area", Kind::Water, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to pick the Water Gun's area: the game's own, or 25 to 100 cells. Set when you leave Settings, until a restart."},
+    {"Cheat: Building time skip", Kind::Action, Key::Count, Key::Cheats, &do_finish_buildings,
+     "Cheat. Use now skips the build time of buildings already started (materials in, Pokemon there). Game 3.0.0; Link Play: host only."},
     {"Item editor", Kind::Bool, Key::ItemEditor, kAlways, nullptr, nullptr},   // its rows: pkp_options_items.cpp (JoinTab)
 };
 // The Testing tab: the switch, then what it shows; the item editor's add rows follow (JoinTab).
-// (issue #4): Building time skip, a one-press action, replaces the Y-Y skip (Key::SkipBuild has no row any more).
+// Building time skip (issue #4), a one-press action, replaced the Y-Y skip (Key::SkipBuild has no row any more); it moved to Cheats in
+// PKP1.4 after a player's report that it works.
 constexpr Def kTestingDefs[] = {
     {"Testing features", Kind::Bool, Key::Testing, kAlways, nullptr, nullptr},
-    {"Building time skip", Kind::Action, Key::Count, Key::Testing, &do_finish_buildings,
-     "Testing. Use now skips the build time of buildings already started (materials in, Pokemon there). Game 3.0.0; Link Play: host only."},
     {"Finish crafting now", Kind::Action, Key::Count, Key::Testing, &do_finish_crafting,
      "Testing. Use now finishes every item-making job in progress within a moment. Game 3.0.0; Link Play: host only."},
     {"Auto-stack", Kind::Bool, Key::AutoStack, Key::Testing, nullptr, nullptr},

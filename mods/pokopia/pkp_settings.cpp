@@ -29,7 +29,7 @@ constexpr Row kRows[] = {
     {"craft_range", true, 0, 0, 1, true, "Crafting uses every storage box at any distance."},
     {"cheats", true, 0, 0, 1, true, "On shows the cheats below. Use now rows act at once; Add coins and Water Gun area apply when you leave Settings. Single player."},
     {"link_interact_everywhere", true, 1, 0, 1, false, "Link Play: build and interact in every area (on by default). Both players need it on."},
-    {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Testing > Building time skip replaces it. Kept so old mods.ini files still read."},
+    {"skip_build", true, 0, 0, 1, true, "Retired (2026-12-20): the Y-Y skip is gone; Cheats > Building time skip replaces it. Kept so old mods.ini files still read."},
     {"time_zone", false, 0, -12, 14, false, "Time travel's time zone, hours from UTC (7, 5.5, -3)."},
     {"testing", true, 0, 0, 1, true, "On shows the Testing tab: new mods and cheats that need reports (cheats: single player). While on, the game also writes a log."},
     {"text_speed", false, 0, 0, 3, true, "Testing: message text appears faster, letter by letter (0 the game's own, 1 Fast, 2 Faster, 3 Instant). Each message still waits for you."},

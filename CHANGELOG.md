@@ -21,6 +21,8 @@ included.
 - **A shorter start.** The first start writes down which game files it reads;
   from the second on they are read ahead. On a Switch Lite the title came after
   about 69 seconds instead of about 100.
+- **Skip the title** (Mods tab, off by default): after the game starts, the
+  title screen continues your save without a press of A.
 
 ### Fixed
 
@@ -33,6 +35,9 @@ included.
   one row per press again, and the chosen row stays on the screen.
 - **The game's Settings on 3.0.0:** the tab with the volumes is called Sound
   again and has its speaker; it said Screen, and our Mods tab had the speaker.
+- **The game's own switch for the handy bag** (3.0.0) is back in the game's
+  Settings; our tabs hid it. The graphics setting 3.0.0 added stays hidden: it
+  has not been tried on a Switch 1 yet.
 - **Time travel:** the title's "(-) Settings" no longer stays on the screen in
   the world.
 - **Desktop app:** a dump with an update merged into the base game shows its
@@ -46,6 +51,8 @@ included.
 
 ### Changed
 
+- **Building time skip** moved from the Testing tab to the **Cheats** tab, after
+  a player's report that it works.
 - **Link Play uses the game's own network id.** The title now lists the id
   the game passes for local wireless (0x0400A3A01EE4C000) in its first slot,
   as the profile always asked: the NSP tool used to overwrite every slot with

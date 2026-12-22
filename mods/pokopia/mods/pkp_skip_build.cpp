@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Switch-only. "Building time skip" (Settings > Testing, an action row; issue #4): the build time of every building whose construction
+// Switch-only. "Building time skip" (Settings > Cheats, an action row; issue #4): the build time of every building whose construction
 // has started is skipped in place. this replaces the Y-Y skip (press Y twice at a building's timer), which was opt-in
 // and buggy; its hooks and probes are gone, and the old skip_build switch does nothing any more.
 //

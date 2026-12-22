@@ -1,5 +1,5 @@
 // Exercise the real Mods tab and mods.ini with a new empty test directory. Since 2026-12-20 (issue #4) the Y-Y skip is retired and
-// Mods has a "Building time skip" action row (skip_build::finish_all, a stand-in here).
+// Cheats has a "Building time skip" action row (skip_build::finish_all, a stand-in here).
 // Build with -std=c++20 -Iinclude -Imods/pokopia and the three sources
 // mods/pokopia/{pkp_settings.cpp,ui/pkp_options_mods.cpp,ui/pkp_options_items.cpp}.
 #include "core/pkp_settings.h"
@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
         while (i < tab.count() && std::strcmp(tab.label(i), "Skip building time (Y-Y)")) ++i;
         assert(i == tab.count());   // the Y-Y row is gone
     }
-    // Testing tab: its own switch first, off by default; Building time skip, Finish crafting now, Auto-stack and the
+    // Testing tab: its own switch first, off by default; Finish crafting now, Auto-stack and the
     // Testing cheats only while it is on (as the screen shows it, before the screen commits).
     auto& te = options_detail::testing_rows_tab();
     // The Testing switch's row: row 0 while the tab is one page, row 1 below the Page row once it pages (PKP1.3-pre2: 9 rows and the
@@ -159,10 +159,10 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 14 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    // Testing on: 13 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
     assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 1 && options_detail::mods_testing_on());
     {
-        const char* want[] = {"Testing features", "Building time skip", "Finish crafting now", "Auto-stack", "Weather",
+        const char* want[] = {"Testing features", "Finish crafting now", "Auto-stack", "Weather",
                               "Text speed", "Time of day", "Faster walking", "Complete item list", "Learn all moves", "Max friendship",
                               "Unlock emotes and photo styles", "Complete the catalogue", "Longer days"};
         int k = 0;
@@ -172,19 +172,23 @@ int main(int argc, char** argv) {
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 14);
+        assert(k == 13);
         te.store();
         te.pick(0, 0);
     }
     te.commit(nullptr);
     te.accept();
     assert(settings::get_bool(Key::Testing));
-    {   // "Building time skip": an action row, Not used / Use now, then the result
+    {   // "Cheat: Building time skip": an action row, Not used / Use now, then the result
         using options_detail::Use;
         using skip_build::g_finish_calls;
-        auto& tab = te;
+        auto& tab = options_detail::cheat_rows_tab();   // behind the Cheats switch (out of Testing since PKP1.4)
+        tab.open(nullptr);
+        tab.cur[0] = 1;
+        tab.store();
+        tab.pick(0, 1);
         int i = 0;
-        while (i < tab.count() && std::strcmp(tab.label(i), "Building time skip")) ++i;
+        while (i < tab.count() && std::strcmp(tab.label(i), "Cheat: Building time skip")) ++i;
         assert(i < tab.count() && tab.shape(i).use == Use::Press);
         assert(std::strstr(tab.desc(i), "Use now") && std::strstr(tab.desc(i), "host") && std::strlen(tab.desc(i)) < 160);
         char b[64];
@@ -203,7 +207,10 @@ int main(int argc, char** argv) {
         assert(g_finish_calls == 2 && settings::get_bool(Key::CraftRange));
         assert(settings::save());
         settings::load(argv[1]);
-        assert(settings::get_bool(Key::CraftRange));
+        assert(settings::get_bool(Key::CraftRange) && settings::get_bool(Key::Cheats));
+        settings::set_bool(Key::Cheats, false);
+        tab.open(nullptr);
+        assert(tab.count() == 2);   // the switch and the item editor's
     }
 
     {   // "Finish crafting now": an action row, same shape as Building time skip
@@ -358,8 +365,8 @@ int main(int argc, char** argv) {
     assert(find("Item editor") < 0);                                                    // no longer in Mods
     ch.cur[0] = 1;
     ch.store();
-    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 6);       // cursor stays on Cheats, 4 cheats appear below
-    assert(!std::strcmp(ch.label(5), "Item editor"));
+    assert(options_detail::pick_keep(ch, 0, 1) == 0 && ch.count() == 7);       // cursor stays on Cheats, 5 cheats appear below
+    assert(!std::strcmp(ch.label(6), "Item editor"));
     assert(find_in(ch, "Cheat: Unlock all recipes") < 0 && find_in(ch, "Cheat: Weather") < 0);   // the Testing tab's
     const int water = find_in(ch, "Cheat: Water Gun area"), coins = find_in(ch, "Cheat: Add coins");
     assert(coins == 1 && water >= 0 && ch.shape(coins).use == Use::Value);       // a slider
@@ -388,7 +395,7 @@ int main(int argc, char** argv) {
                 ++cheats;
                 assert(ch.desc(k) && std::strlen(ch.desc(k)) > 20 && std::strlen(ch.desc(k)) < 160);
             }
-        assert(cheats == 4);
+        assert(cheats == 5);
         const int pp = find_in(ch, "Cheat: Refill PP");
         char b[32];
         assert(ch.shape(pp).use == Use::Press && value_in(ch, pp) == "Not used" && std::string(ch.value_text(pp, 1, b, sizeof b)) == "Use now");
@@ -418,7 +425,7 @@ int main(int argc, char** argv) {
         ch.store();
         assert(options_detail::pick_keep(ch, 0, 0) == 0 && ch.count() == 2);
         ch.revert();
-        assert(ch.count() == 6 && !ch.changed());
+        assert(ch.count() == 7 && !ch.changed());
     }
     {   // the real item editor, Stacks (Cheats tab): Item, New count; Add (Testing tab): Item list, Item to add, Add count
         using namespace nxrt::games::pkp;
@@ -799,8 +806,8 @@ int main(int argc, char** argv) {
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
             assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
-            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 7 rows, the add rows
-            assert(tj.count() == (pass ? 11 : 9));
+            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 6 rows, the add rows
+            assert(tj.count() == (pass ? 10 : 8));
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);
