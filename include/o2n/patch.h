@@ -1,21 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* The changes a profile makes to the game's code: single words with a check of the old value, branches, and code of our own in the cave. */
 #pragma once
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
+/* limits */
 #define O2N_PATCH_MAX 512
 #define O2N_PATCH_MODULE_MAX 16
 #define O2N_PATCH_NOTE_MAX 64
+/* the module name of our own code area */
 #define O2N_PATCH_CAVE "cave"
 #define O2N_PATCH_CAVE_MAX 0x4000u
 #define O2N_CODE_WORDS (O2N_PATCH_CAVE_MAX / 4u)
-#define O2N_CODE_LINE_WORDS 16
-#define O2N_CODE_BRANCH_MAX 32
+#define O2N_CODE_LINE_WORDS 16       /* words a code line */
+#define O2N_CODE_BRANCH_MAX 32       /* and branches */
 
+/* the new word: as given, or a branch to target */
 enum {
     O2N_PATCH_WORD = 0,
     O2N_PATCH_B = 1,
@@ -23,44 +27,51 @@ enum {
 };
 
 typedef struct {
-    char module[O2N_PATCH_MODULE_MAX];
-    uint32_t offset;
-    uint32_t old_word;
-    uint32_t new_word;
-    char note[O2N_PATCH_NOTE_MAX];
-    uint8_t option;
-    uint8_t branch;
-    char target[O2N_PATCH_MODULE_MAX];
-    uint32_t target_offset;
+    char module[O2N_PATCH_MODULE_MAX]; /* which module */
+    uint32_t offset;                 /* in it */
+    uint32_t old_word;               /* must be there */
+    uint32_t new_word;               /* put instead */
+    char note[O2N_PATCH_NOTE_MAX];   /* the rest of the line */
+    uint8_t option;                  /* 0 or option index + 1 */
+    uint8_t branch;                  /* O2N_PATCH_* */
+    char target[O2N_PATCH_MODULE_MAX]; /* branch target module */
+    uint32_t target_offset;          /* and offset */
 } O2nPatch;
 
 typedef struct {
+    /* the cave's contents from code lines */
     uint32_t word[O2N_CODE_WORDS];
-    uint8_t set[O2N_CODE_WORDS / 8u];
-    uint32_t bytes;
+    uint8_t set[O2N_CODE_WORDS / 8u]; /* words that were given */
+    uint32_t bytes;                  /* end of the last */
     uint32_t count;
     O2nPatch branch[O2N_CODE_BRANCH_MAX];
     uint32_t branch_count;
 } O2nCode;
 
+/* where a module's code is, and its size */
 typedef uint64_t (*O2nPatchTextFn)(void *ctx, const char *module, uint32_t *size);
 
+/* ---- patches for modules loaded later ---- */
 bool o2n_patch_is_nro(const char *module);
 int o2n_patch_split_nro(O2nPatch *patches, uint32_t *count,
                         O2nPatch *out, uint32_t cap);
+/* ---- profile lines ---- */
 bool o2n_patch_parse(const char *value, O2nPatch *out);
 bool o2n_patch_parse_entry(const char *value, O2nPatch *out);
 uint32_t o2n_patch_cave_bytes(const O2nPatch *patches, uint32_t count);
-bool o2n_code_parse(const char *value, O2nCode *code);
+bool o2n_code_parse(const char *value, O2nCode *code); /* a code line */
 bool o2n_code_has(const O2nCode *code, uint32_t off);
 int o2n_code_clash(const O2nCode *code, const O2nPatch *patches, uint32_t count);
+/* ---- branches: encode one, then fill in all of them ---- */
 bool o2n_patch_branch(uint64_t site, uint64_t target, bool link, uint32_t *word);
 int o2n_patch_branches(O2nPatch *patches, uint32_t count,
                        O2nPatchTextFn text, void *ctx, char *err, size_t errsz);
+/* ---- writing: check every old word, then change the image ---- */
 int o2n_patch_apply(uint8_t *image, size_t text_size, size_t ro_off,
                     size_t ro_size, const char *name,
                     const O2nPatch *patches, uint32_t count,
                     bool *applied, char *err, size_t errsz);
+/* ---- the cave ---- */
 uint32_t o2n_cave_need(const O2nCode *code, const O2nPatch *patches, uint32_t count);
 int o2n_code_place(const O2nCode *code, uint32_t *cave, uint32_t cave_bytes,
                    O2nPatchTextFn text, void *ctx, char *err, size_t errsz);
