@@ -1,127 +1,141 @@
 #!/usr/bin/env bash
-# Checks an AppImage from scripts/build-appimage.sh on a computer without
-# Python, .NET or devkitPro (none are on the PATH while it runs): unpacked,
-# its payload installed into an empty data folder as the app's first start
-# does it, then the checkout's own checks (doctor), the extractor's
-# packages, a compute shader through the translator's self-test and the
-# compiler, and the libraries the app and the tools load. No window opens:
-# that part is checked by hand (docs/gui.md, "AppImage").
-#
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# Does an AppImage work for somebody who has nothing installed?
 # usage: scripts/test-appimage.sh <PKP2NX-x86_64.AppImage>
+#
+# Unpacks it, does what the app does at its first start, in a new home folder
+# and with next to no programs in reach (no Python, no .NET, no devkitPro), and
+# then tries what was installed: the engine's own list of checks, the extractor's
+# Python packages, the translator, the compiler, and everybody's libraries.
+# The window is not opened. That is for a person to try (docs/gui.md, "AppImage").
 set -euo pipefail
 
-IMG="$(readlink -f "${1:?usage: $0 <AppImage>}")"
-T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+appimage=$(readlink -f "${1:?usage: $0 <AppImage>}")
+room=$(mktemp -d)
+trap 'rm -rf -- "${room:?}"' EXIT
+cd "$room"
+
 fail() {
     echo "test-appimage: FAIL: $*" >&2
     exit 1
 }
+all_there() { # <folder> <what to say before the name> <files...>
+    local folder=$1 say=$2 file
+    shift 2
+    for file in "$@"; do
+        [ -e "$folder/$file" ] || fail "$say$file"
+    done
+}
+libraries_found() { # <program>; something that is no program is fine
+    local list
+    list=$(ldd "$1" 2>/dev/null) || return 0
+    case "$list" in
+        *"not found"*) echo "$list" >&2; return 1 ;;
+    esac
+}
 
-cd "$T"
-"$IMG" --appimage-extract >/dev/null || fail "the AppImage does not unpack"
-R="$T/squashfs-root"
-PAY="$R/usr/share/ounce2nx/payload"
-L=usr/bin/resources/licenses
-for f in AppRun pkp2nx.desktop usr/bin/pkp2nx-gui usr/bin/engine/o2n_fetch.py \
-         $L/README.txt $L/PKP2NX-GPLv3.txt $L/Ounce2NX.txt $L/borealis-NOTICE.txt $L/SDL2.txt \
-         $L/SDL2-wayland-protocols.txt $L/python/LICENSE.cpython.txt \
-         $L/python/LICENSE.openssl-3.txt $L/lz4-library.txt $L/libfuse.txt \
-         usr/share/ounce2nx/source/README.txt usr/share/ounce2nx/source/fuse-3.15.0.tar.xz \
-         usr/share/ounce2nx/source/type2-runtime-20251108.tar.gz \
-         usr/share/ounce2nx/payload/payload.json; do
-    [ -e "$R/$f" ] || fail "$f is missing"
+# --- what is in it ---
+
+"$appimage" --appimage-extract >/dev/null || fail "the AppImage does not unpack"
+unpacked=$room/squashfs-root
+app=$unpacked/usr/bin
+payload=$unpacked/usr/share/ounce2nx/payload
+all_there "$unpacked" "missing: " AppRun pkp2nx.desktop
+all_there "$app" "missing: usr/bin/" pkp2nx-gui engine/o2n_fetch.py
+all_there "$app/resources/licenses" "missing licence text: " \
+    README.txt PKP2NX-GPLv3.txt Ounce2NX.txt borealis-NOTICE.txt SDL2.txt \
+    SDL2-wayland-protocols.txt lz4-library.txt libfuse.txt \
+    python/LICENSE.cpython.txt python/LICENSE.openssl-3.txt
+all_there "$unpacked/usr/share/ounce2nx" "missing: usr/share/ounce2nx/" payload/payload.json \
+    source/README.txt source/fuse-3.15.0.tar.xz source/type2-runtime-20251108.tar.gz
+unwanted=$(find "$payload/python" -name '_dbm*' -o -name '_tkinter*' -o -name 'libtcl*')
+[ -z "$unwanted" ] || fail "the bundled Python still holds dbm or tkinter: $unwanted"
+libraries_found "$app/pkp2nx-gui" || fail "the app needs a library this system lacks"
+
+# --- the first start ---
+
+mkdir programs home
+for program in sh bash env cat head grep sed uname dirname readlink mktemp rm ldd; do
+    if found=$(command -v "$program"); then ln -s "$found" "programs/$program"; fi
 done
-[ -z "$(find "$PAY/python" \( -name '_dbm*' -o -name '_tkinter*' -o -name 'libtcl*' \) -print)" ] ||
-    fail "the bundled Python still holds dbm or tkinter"
-if ldd "$R/usr/bin/pkp2nx-gui" | grep -q "not found"; then
-    ldd "$R/usr/bin/pkp2nx-gui" >&2
-    fail "the app needs a library this system lacks"
-fi
+export PATH=$room/programs HOME=$room/home
+export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share
+unset PYTHONHOME PYTHONPATH DOTNET_ROOT
 
-# Nothing of the computer's own but basic commands: no Python, no .NET, no
-# devkitPro on the PATH, an empty home.
-mkdir -p "$T/bin" "$T/user"
-for u in bash sh cat grep sed ldd rm mktemp readlink dirname uname head env; do
-    p="$(command -v "$u" || true)"
-    if [ -n "$p" ]; then ln -s "$p" "$T/bin/$u"; fi
-done
-export PATH="$T/bin" HOME="$T/user" XDG_DATA_HOME="$T/user/.local/share"
-export XDG_CONFIG_HOME="$T/user/.config"
-unset PYTHONPATH PYTHONHOME DOTNET_ROOT
+carried=$payload/python/bin/python3
+"$carried" -I -X utf8 "$app/engine/o2n_fetch.py" bundled "$payload" "$XDG_DATA_HOME/ounce2nx" \
+    >installed.jsonl || {
+    cat installed.jsonl >&2
+    fail "the payload does not install"
+}
+# It answers in lines of JSON; the one of the kind "result" has the folders.
+answer() { # <key>
+    "$carried" -I -c 'import json, sys
+for line in open("installed.jsonl", encoding="utf-8"):
+    message = json.loads(line)
+    if message["t"] == "result":
+        print(message["data"][sys.argv[1]])' "$1"
+}
+checkout=$(answer dir)
+python=$(answer python)
+[ -x "$python" ] && [ -d "$checkout" ] || fail "no checkout or Python after the install"
+case "$checkout:$python" in
+    *squashfs-root*) fail "the install points into the AppImage" ;;
+esac
 
-py0="$PAY/python/bin/python3"
-"$py0" -I -X utf8 "$R/usr/bin/engine/o2n_fetch.py" bundled "$PAY" "$XDG_DATA_HOME/ounce2nx" \
-    > "$T/bundled.jsonl" || { cat "$T/bundled.jsonl" >&2; fail "the payload does not install"; }
-read -r CO PY < <("$py0" -I -c '
+# --- what was installed ---
+
+all_there "$checkout" "missing after the install: " scripts/o2n_payload.py tools/logdrop/logdrop.py \
+    external/bin/o2n-lsfg-verify build/PKP2NX-Rescue.nro build/switch-files.json
+all_there "$checkout/build/licenses" "the toolkit lacks build/licenses/" README.txt \
+    libnx.txt newlib.txt libvpx-PATENTS.txt Monocypher.txt lsfg-deko3d-GPLv3.txt \
+    hacBrewPack.txt mbedtls.txt switch-tools.txt uam.txt Ryujinx.txt MsgPack-Cli.txt dotnet.txt
+
+# Without a console and a game some checks fail; so its exit status says nothing.
+"$python" -I -X utf8 "$checkout/tools/engine/o2n_engine.py" --repo "$checkout" doctor >doctor.jsonl || true
+"$python" -I - <<'EOF' || fail "doctor"
 import json, sys
-for l in open(sys.argv[1]):
-    d = json.loads(l)
-    if d["t"] == "result":
-        print(d["data"]["dir"], d["data"]["python"])
-' "$T/bundled.jsonl")
-[ -d "$CO" ] && [ -x "$PY" ] || fail "no checkout or Python after the install"
-case "$PY$CO" in *squashfs-root*) fail "the install points into the AppImage" ;; esac
-# The toolkit's licence texts (scripts/build-toolkit.py).
-for f in scripts/o2n_payload.py tools/logdrop/logdrop.py external/bin/o2n-lsfg-verify \
-         build/PKP2NX-Rescue.nro build/switch-files.json; do
-    [ -f "$CO/$f" ] || fail "missing $f"
-done
-for f in Monocypher.txt lsfg-deko3d-GPLv3.txt README.txt libnx.txt newlib.txt libvpx-PATENTS.txt hacBrewPack.txt mbedtls.txt \
-         uam.txt switch-tools.txt Ryujinx.txt MsgPack-Cli.txt dotnet.txt; do
-    [ -f "$CO/build/licenses/$f" ] || fail "the toolkit lacks build/licenses/$f"
-done
-
-"$PY" -I -X utf8 "$CO/tools/engine/o2n_engine.py" --repo "$CO" doctor > "$T/doctor.jsonl" || true
-"$PY" -I - "$T/doctor.jsonl" <<'EOF' || fail "doctor"
-import json, sys
-checks = {}
-for l in open(sys.argv[1]):
-    d = json.loads(l)
-    if d["t"] == "result":
-        checks = {c["id"]: c for c in d["data"]["checks"]}
-need = ("python", "runtime", "settings_app", "hacbrewpack", "switch_tools", "shader_tools",
-        "shader_python")
-bad = ["%s: %s (%s)" % (n, checks.get(n, {}).get("status"), checks.get(n, {}).get("detail"))
-       for n in need if checks.get(n, {}).get("status") != "ok"]
-# The translator carries its .NET: the row is ready, bundled.
-dn = checks.get("dotnet", {})
-if dn.get("status") != "ok" or dn.get("detail") != "bundled":
-    bad.append("dotnet: %s (%s), not bundled" % (dn.get("status"), dn.get("detail")))
-for n in sorted(checks):
-    print("  %-14s %-8s %s" % (n, checks[n]["status"], checks[n].get("detail", "")[:90]))
-if bad:
-    print("not ready: " + "; ".join(bad), file=sys.stderr)
-    sys.exit(1)
+found = {}
+for line in open("doctor.jsonl", encoding="utf-8"):
+    message = json.loads(line)
+    if message["t"] == "result":
+        found = {check["id"]: (check["status"], check.get("detail", "")) for check in message["data"]["checks"]}
+for name, (status, detail) in sorted(found.items()):
+    print("  %-14s %-8s %s" % (name, status, detail[:90]))
+wrong = ["%s: %s (%s)" % (name, *found.get(name, (None, None))) for name in (
+    "python", "runtime", "settings_app", "hacbrewpack", "switch_tools", "shader_tools", "shader_python")
+    if found.get(name, ("",))[0] != "ok"]
+if found.get("dotnet") != ("ok", "bundled"):
+    wrong.append("dotnet: %s (%s), not bundled" % found.get("dotnet", (None, None)))
+sys.exit("not ready: " + "; ".join(wrong) if wrong else 0)
 EOF
 
-"$PY" -I -c 'import lz4.block
-try:
-    from compression import zstd
-except ImportError:
-    from backports import zstd' || fail "the extractor's packages do not import"
-"$CO/external/xlate/o2n_xlate" selftest >/dev/null || fail "the translator's self-test"
-cat > "$T/t.comp" <<'EOF'
+"$python" -I -c 'import lz4.block; from backports import zstd' ||
+    fail "the extractor's packages do not import"
+"$checkout/external/xlate/o2n_xlate" selftest >/dev/null || fail "the translator's self-test"
+
+uam=$checkout/external/bin/o2n-uam
+cat >double.comp <<'EOF'
 #version 460
-layout(local_size_x = 64) in;
-layout(std430, binding = 0) buffer B { float v[]; };
-void main() { v[gl_GlobalInvocationID.x] *= 2.0; }
+layout(local_size_x = 8) in;
+layout(std430, binding = 0) buffer Numbers { uint number[]; };
+void main() { number[gl_GlobalInvocationID.x] += number[gl_GlobalInvocationID.x]; }
 EOF
-"$CO/external/bin/o2n-uam" -s comp -o "$T/t.dksh" "$T/t.comp" >/dev/null ||
+"$uam" -s comp -o double.dksh double.comp >/dev/null ||
     fail "the compiler does not compile a compute shader"
-[ -s "$T/t.dksh" ] || fail "the compiler wrote nothing"
-# Shader pack builds keep the shaders a new uam does not change by its source
-# id (tools/shaders/uam/changes.json): the bundled uam must print the newest.
-want="$("$PY" -I -c 'import json, sys
-print(json.load(open(sys.argv[1]))["changes"][-1]["id"])' "$CO/tools/shaders/uam/changes.json")" ||
+[ -s double.dksh ] || fail "the compiler wrote nothing"
+# Shader packs go by the compiler's source id, and changes.json tells them what
+# each one changed. This compiler has to be the last in that list.
+newest=$("$python" -I -c 'import json, sys
+print(json.load(open(sys.argv[1], encoding="utf-8"))["changes"][-1]["id"])' \
+    "$checkout/tools/shaders/uam/changes.json") ||
     fail "the installed checkout has no tools/shaders/uam/changes.json"
-got="$("$CO/external/bin/o2n-uam" --o2n-id)" || true
-[ "$got" = "$want" ] ||
-    fail "the compiler prints source id '$got', changes.json's newest is $want"
-for f in "$CO"/external/bin/* "$CO"/external/xlate/o2n_xlate "$CO"/external/xlate/*.so; do
-    if ldd "$f" 2>/dev/null | grep -q "not found"; then
-        ldd "$f" >&2
-        fail "$f needs a library this system lacks"
-    fi
+its_id=$("$uam" --o2n-id) || true
+[ "$its_id" = "$newest" ] ||
+    fail "the compiler prints source id '$its_id', changes.json's newest is $newest"
+
+for file in "$checkout"/external/bin/* "$checkout"/external/xlate/{o2n_xlate,*.so}; do
+    libraries_found "$file" || fail "$file needs a library this system lacks"
 done
 echo "test-appimage: ok ($(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-this system}"))"

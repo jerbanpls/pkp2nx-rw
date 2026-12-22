@@ -1,254 +1,258 @@
 #!/usr/bin/env bash
-# Builds dist/PKP2NX-x86_64.AppImage: the desktop app with everything it
-# needs on a Linux computer, for the commit checked out here (docs/gui.md,
-# "AppImage"):
-#
-#   usr/bin/pkp2nx-gui (+ resources/, engine/)     the app, SDL2 built in;
-#                                                  resources/licenses: the
-#                                                  licence texts of all this
-#                                                  (scripts/collect-licenses.py)
-#   usr/share/ounce2nx/source/                     the AppImage runtime's
-#                                                  source and libfuse's
-#   usr/share/ounce2nx/payload/
-#     payload.json                                 the commit, a SHA-256 each
-#     source.zip                                   git archive of the commit
-#     pkp2nx-toolkit-linux-x86_64.zip              its prebuilt tools
-#                                                  (scripts/build-toolkit.py)
-#     hacbrewpack-source-<commit>.zip              hacBrewPack's source (GPL-2.0)
-#     python/                                      Python with the extractor's
-#                                                  packages (without dbm and
-#                                                  tkinter)
-#
-# At its first start the app installs the payload into its data folder
-# (tools/engine/o2n_fetch.py bundled): nothing runs from the AppImage's own
-# folder afterwards, which goes away when it closes.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+# Packs the desktop app for Linux into one file that runs without installing
+# anything: PKP2NX-x86_64.AppImage (docs/gui.md, "AppImage").
 #
 # usage: scripts/build-appimage.sh [--toolkit DIR] [--out DIR] [--allow-libs]
-#   --toolkit   where build-toolkit.py wrote the toolkit (default dist/)
-#   --allow-libs  skip the check that the app runs on Ubuntu 22.04 and newer
-#               (a local test only)
+#   --toolkit DIR   the output of scripts/build-toolkit.py for this commit
+#   --out DIR       where the AppImage goes (both: dist/)
+#   --allow-libs    do not check that the app starts on Ubuntu 22.04 and newer.
+#                   For a try on this computer; a release is built on 22.04
 #
-# Needs git, cmake, ninja, a C++ compiler, curl, squashfs-tools (mksquashfs)
-# and the development files SDL2 needs for X11, Wayland and OpenGL (Ubuntu:
-# see .github/workflows/release.yml). Build a release's on Ubuntu 22.04.
-# Environment: O2N_APPIMAGE_REPO (owner/repo; default the origin remote or
-# GITHUB_REPOSITORY), O2N_APPIMAGE_REF (default the branch or tag).
+# What is in it, below usr/:
+#   bin/                     the app with SDL2 linked in, its resources and
+#                            all licence texts (scripts/collect-licenses.py)
+#   share/ounce2nx/payload/  what the app puts into the user's folder at its
+#                            first start (tools/engine/o2n_fetch.py bundled),
+#                            because an AppImage's own files are gone when it
+#                            closes: this commit's source, its toolkit, a Python
+#                            for the scripts, and payload.json that names them.
+#                            Also hacBrewPack's source, for the GPL-2.0
+#   share/ounce2nx/source/   the source of the AppImage's own first part and of
+#                            libfuse in it, for the LGPL-2.1
+#
+# Needs git, curl, cmake, ninja, a C++ compiler, mksquashfs, and what SDL2 is
+# built with for X11, Wayland and OpenGL (the list is in
+# .github/workflows/release.yml).
+#
+# The app later looks for updates of the repository and branch or tag it was
+# made from. O2N_APPIMAGE_REPO (owner/name) and O2N_APPIMAGE_REF say other ones.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+top=$PWD
+. scripts/downloads.sh
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
+# --- what we download; each is checked ---
 
-# Pinned downloads (a SHA-256 each).
-PY_REL=20261026
-PY_NAME="cpython-3.12.16+$PY_REL"
-PY_FILE="$PY_NAME-x86_64-unknown-linux-gnu-install_only.tar.gz"
-PY_SHA=6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de
-PY_URL="https://github.com/astral-sh/python-build-standalone/releases/download/$PY_REL/${PY_FILE//+/%2B}"
-RT_TAG=20251108
-RT_SHA=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
-RT_URL="https://github.com/AppImage/type2-runtime/releases/download/$RT_TAG/runtime-x86_64"
-# The AppImage runtime's source (the commit of its tag), and libfuse's, which
-# it links (LGPL-2.1): carried in the AppImage, to rebuild the runtime.
-RT_COMMIT=dd6cebedcbddde9c82f89b011e8e1d40b6e43868
-FUSE_FILE=fuse-3.15.0.tar.xz
-FUSE_SHA=70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0
-FUSE_URL="https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/$FUSE_FILE"
+python_release=20261026
+python_name=cpython-3.12.16+$python_release
+python_file=$python_name-x86_64-unknown-linux-gnu-install_only.tar.gz
+python_sha256=6a79e922e50006b601f29e688407659da1c2b86ebcd4e9c7254cf234be8b89de
+runtime_tag=20251108
+runtime_commit=dd6cebedcbddde9c82f89b011e8e1d40b6e43868 # what the tag is
+runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+fuse_version=3.15.0
+fuse_file=fuse-$fuse_version.tar.xz
+fuse_sha256=70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0
 
-TOOLKIT_DIR="$ROOT/dist"
-OUT="$ROOT/dist"
-ALLOW_LIBS=0
-while [ $# -gt 0 ]; do
-    case "$1" in
-        --toolkit) TOOLKIT_DIR="$(cd "$2" && pwd)"; shift 2 ;;
-        --out) mkdir -p "$2"; OUT="$(cd "$2" && pwd)"; shift 2 ;;
-        --allow-libs) ALLOW_LIBS=1; shift ;;
-        *) echo "usage: $0 [--toolkit DIR] [--out DIR] [--allow-libs]" >&2; exit 2 ;;
-    esac
-done
-
+say() { echo "build-appimage: $*"; }
 fail() {
-    echo "build-appimage: $*" >&2
+    say "$@" >&2
     exit 1
 }
-for t in git cmake ninja curl mksquashfs sha256sum python3; do
-    command -v "$t" >/dev/null 2>&1 || fail "$t is required"
+release_file() { # <owner/name> <tag> <file>: the URL
+    echo "https://github.com/$1/releases/download/$2/${3//+/%2B}"
+}
+
+toolkit_folder=$top/dist out=$top/dist check_libraries=yes
+while [ $# -gt 0 ]; do
+    case "$1:$#" in
+        --allow-libs:*) check_libraries=no; shift; continue ;;
+        --toolkit:1|--out:1) ;;
+        --toolkit:*) toolkit_folder=$(cd "$2" && pwd); shift 2; continue ;;
+        --out:*) mkdir -p "$2"; out=$(cd "$2" && pwd); shift 2; continue ;;
+    esac
+    echo "usage: $0 [--toolkit DIR] [--out DIR] [--allow-libs]" >&2
+    exit 2
+done
+for program in git cmake ninja curl mksquashfs sha256sum python3; do
+    command -v "$program" >/dev/null 2>&1 || fail "$program is required"
 done
 [ "$(uname -m)" = x86_64 ] || fail "x86-64 only so far"
 
-COMMIT="$(git rev-parse HEAD)"
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    echo "build-appimage: warning: the tree has changes; the payload holds commit ${COMMIT:0:12} only" >&2
+# --- of which commit, and where it is from ---
+
+commit=$(git rev-parse HEAD)
+[ -z "$(git status --porcelain --untracked-files=no)" ] ||
+    say "warning: the tree has changes; the payload holds commit ${commit:0:12} only" >&2
+repo=${O2N_APPIMAGE_REPO:-${GITHUB_REPOSITORY:-}}
+if [ -z "$repo" ]; then
+    repo=$(git remote get-url origin 2>/dev/null | sed -E 's#^.*github\.com[:/]##; s#\.git$##') || repo=""
 fi
-REPO_NAME="${O2N_APPIMAGE_REPO:-${GITHUB_REPOSITORY:-}}"
-if [ -z "$REPO_NAME" ]; then
-    REPO_NAME="$(git remote get-url origin 2>/dev/null | sed -E 's#.*github\.com[:/]##; s#\.git$##' || true)"
-fi
-[[ "$REPO_NAME" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || fail "no owner/repo (set O2N_APPIMAGE_REPO)"
-REF="${O2N_APPIMAGE_REF:-$(git symbolic-ref --quiet --short HEAD 2>/dev/null || git describe --tags --exact-match 2>/dev/null || echo "$COMMIT")}"
+[[ $repo =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || fail "no owner/repo (set O2N_APPIMAGE_REPO)"
+ref=${O2N_APPIMAGE_REF:-}
+[ -n "$ref" ] || ref=$(git symbolic-ref --quiet --short HEAD) ||
+    ref=$(git describe --tags --exact-match 2>/dev/null) || ref=$commit
 
-TK="$TOOLKIT_DIR/pkp2nx-toolkit-linux-x86_64.zip"
-[ -f "$TK" ] || fail "$TK is missing (scripts/build-toolkit.py)"
-HBP="$(ls "$TOOLKIT_DIR"/hacbrewpack-source-*.zip 2>/dev/null | head -n 1)"
-[ -n "$HBP" ] || fail "no hacbrewpack-source-*.zip in $TOOLKIT_DIR (scripts/build-toolkit.py)"
-python3 -I - "$TK" "$COMMIT" <<'EOF' || fail "the toolkit is not of commit ${COMMIT:0:12}"
-import json, sys, zipfile
-m = json.loads(zipfile.ZipFile(sys.argv[1]).read("manifest.json"))
-sys.exit(0 if m.get("commit") == sys.argv[2] and m.get("os") == "linux" else 1)
-EOF
+toolkit=$toolkit_folder/pkp2nx-toolkit-linux-x86_64.zip
+[ -f "$toolkit" ] || fail "$toolkit is missing (scripts/build-toolkit.py)"
+hacbrewpack=""
+for file in "$toolkit_folder"/hacbrewpack-source-*.zip; do
+    if [ -f "$file" ]; then hacbrewpack=$file; break; fi
+done
+[ -n "$hacbrewpack" ] || fail "no hacbrewpack-source-*.zip in $toolkit_folder (scripts/build-toolkit.py)"
+python3 -I -c 'import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as toolkit:
+    made = json.loads(toolkit.read("manifest.json"))
+sys.exit([made.get("commit"), made.get("os")] != [sys.argv[2], "linux"])' "$toolkit" "$commit" ||
+    fail "the toolkit is not of commit ${commit:0:12}"
 
-WORK="$ROOT/build/appimage"
-CACHE="$ROOT/build/appimage-cache"
-APPDIR="$WORK/AppDir"
-mkdir -p "$CACHE"
-rm -rf "${WORK:?}"
-mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/ounce2nx/payload"
+# --- the parts ---
 
-fetch() { # <url> <file> <sha256>
-    if [ ! -f "$CACHE/$2" ] || [ "$(sha256sum "$CACHE/$2" | cut -c1-64)" != "$3" ]; then
-        curl -fsSL -A "generic-client" -o "$CACHE/$2.part" "$1"
-        mv -f "$CACHE/$2.part" "$CACHE/$2"
-    fi
-    [ "$(sha256sum "$CACHE/$2" | cut -c1-64)" = "$3" ] || fail "$2 does not match its SHA-256"
+cache=$top/build/appimage-cache
+work=$top/build/appimage
+app_build=$top/build/gui-appimage
+tree=$work/AppDir
+programs=$tree/usr/bin
+payload=$tree/usr/share/ounce2nx/payload
+sources=$tree/usr/share/ounce2nx/source
+
+add_app() {
+    local driver config part
+    for part in borealis pfd fonts; do
+        "./scripts/fetch-$part.sh" >/dev/null
+    done
+    git -C external/borealis submodule update --init --depth 1 library/lib/extern/SDL
+    # The app is silent, so SDL2 comes without sound.
+    cmake -S src/gui -B "$app_build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DO2N_GUI_SYSTEM_SDL2=OFF -DSDL_AUDIO=OFF >/dev/null
+    ninja -C "$app_build" pkp2nx-gui
+    # SDL2 leaves out, without a word, what it finds no development files for;
+    # and then the app has no window on somebody else's desktop.
+    config=$(find "$app_build" -path '*include*' -name SDL_config.h -print -quit)
+    [ -n "$config" ] || fail "SDL2's SDL_config.h was not generated"
+    for driver in VIDEO_DRIVER_X11 VIDEO_DRIVER_WAYLAND VIDEO_OPENGL VIDEO_OPENGL_EGL; do
+        grep -q "^#define SDL_$driver 1" "$config" ||
+            fail "SDL2 was built without SDL_$driver (install its development files)"
+    done
+    [ "$check_libraries" = no ] || python3 -I scripts/build-toolkit.py --check "$app_build/pkp2nx-gui"
+    cp -r "$app_build/pkp2nx-gui" "$app_build/resources" "$app_build/engine" "$programs/"
 }
 
-# --- the app, with SDL2 built in ------------------------------------------------
-./scripts/fetch-borealis.sh >/dev/null
-./scripts/fetch-pfd.sh >/dev/null
-./scripts/fetch-fonts.sh >/dev/null
-# borealis's own SDL2 (a submodule at the commit borealis names).
-git -C external/borealis submodule update --init --depth 1 library/lib/extern/SDL
-GUI="$ROOT/build/gui-appimage"
-# The app plays no sound (borealis starts no SDL audio).
-cmake -S src/gui -B "$GUI" -G Ninja -DCMAKE_BUILD_TYPE=Release -DO2N_GUI_SYSTEM_SDL2=OFF \
-    -DSDL_AUDIO=OFF >/dev/null
-ninja -C "$GUI" pkp2nx-gui
-# An SDL2 without these opens no window: each needs its development files.
-cfg="$(find "$GUI" -name SDL_config.h -path '*include*' | head -n 1)"
-[ -n "$cfg" ] || fail "SDL2's SDL_config.h was not generated"
-for d in SDL_VIDEO_DRIVER_X11 SDL_VIDEO_DRIVER_WAYLAND SDL_VIDEO_OPENGL SDL_VIDEO_OPENGL_EGL; do
-    grep -Eq "^#define $d 1" "$cfg" || fail "SDL2 was built without $d (install its development files)"
-done
-if [ "$ALLOW_LIBS" = 0 ]; then
-    python3 -I scripts/build-toolkit.py --check "$GUI/pkp2nx-gui"
-fi
-cp "$GUI/pkp2nx-gui" "$APPDIR/usr/bin/"
-cp -r "$GUI/resources" "$GUI/engine" "$APPDIR/usr/bin/"
+# The parts of Python that we leave out. Nothing of ours uses them, and their
+# licences ask for more: with dbm comes Berkeley DB, with tkinter all of Tcl/Tk.
+python_without=(
+    bin/idle3 bin/idle3.12
+    lib/libtcl9.0.so lib/libtcl9tk9.0.so lib/tcl9 lib/tcl9.0 lib/tk9.0 lib/itcl4.3.8 lib/thread3.0.6
+    lib/python3.12/tkinter lib/python3.12/idlelib lib/python3.12/turtledemo lib/python3.12/turtle.py
+    lib/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so
+    lib/python3.12/lib-dynload/_dbm.cpython-312-x86_64-linux-gnu.so
+)
 
-# --- the payload --------------------------------------------------------------
-PAY="$APPDIR/usr/share/ounce2nx/payload"
-fetch "$PY_URL" "$PY_FILE" "$PY_SHA"
-tar -xzf "$CACHE/$PY_FILE" -C "$PAY"
-[ -x "$PAY/python/bin/python3" ] || fail "the Python archive holds no python/bin/python3"
-"$PAY/python/bin/python3" -I -m pip install --quiet --no-cache-dir --disable-pip-version-check \
-    --only-binary=:all: -r tools/shaders/requirements.txt
-"$PAY/python/bin/python3" -I -c 'import lz4.block
-try:
-    from compression import zstd
-except ImportError:
-    from backports import zstd' || fail "the extractor's packages do not import"
-find "$PAY/python" -name __pycache__ -type d -prune -exec rm -rf {} +
-# Unused, and left out for their licences: dbm (Berkeley DB asks for the
-# source of every program that uses it) and tkinter with Tcl/Tk and IDLE.
-PYL="$PAY/python/lib"
-rm -f "${PYL:?}"/python3.12/lib-dynload/_dbm.cpython-312-x86_64-linux-gnu.so \
-    "${PYL:?}"/python3.12/lib-dynload/_tkinter.cpython-312-x86_64-linux-gnu.so \
-    "${PYL:?}/libtcl9.0.so" "${PYL:?}/libtcl9tk9.0.so" \
-    "$PAY/python/bin/idle3" "$PAY/python/bin/idle3.12"
-rm -rf "${PYL:?}/itcl4.3.8" "${PYL:?}/tcl9" "${PYL:?}/tcl9.0" "${PYL:?}/thread3.0.6" \
-    "${PYL:?}/tk9.0" "${PYL:?}/python3.12/tkinter" "${PYL:?}/python3.12/idlelib" \
-    "${PYL:?}/python3.12/turtledemo" "${PYL:?}/python3.12/turtle.py"
-left="$(find "$PAY/python" \( -name '_dbm*' -o -name '_tkinter*' -o -name 'libtcl*' -o -name 'libtk*' \) -print)"
-[ -z "$left" ] || fail "Python still holds $left"
-# The licence texts cover these packages only (scripts/collect-licenses.py).
-for d in "$PYL"/python3.12/site-packages/*.dist-info; do
-    case "$(basename "$d")" in
-        pip-*|lz4-*|backports_zstd-*) ;;
-        *) fail "Python holds $(basename "$d"), which scripts/collect-licenses.py does not list" ;;
-    esac
-done
-grep -Fq "$PY_NAME-" third_party/licenses/README.md ||
-    fail "third_party/licenses/python is not from $PY_NAME"
-# The licences of what the AppImage carries besides the app's own.
-python3 -I scripts/collect-licenses.py gui appimage --gui-build "$GUI" \
-    --out "$APPDIR/usr/bin/resources/licenses"
+add_python() {
+    local home=$payload/python part left package
+    pinned_file "$(release_file astral-sh/python-build-standalone "$python_release" "$python_file")" \
+        "$cache/$python_file" "$python_sha256"
+    tar -xzf "$cache/$python_file" -C "$payload"
+    [ -x "$home/bin/python3" ] || fail "the Python archive holds no python/bin/python3"
+    "$home/bin/python3" -I -m pip install --quiet --no-cache-dir --disable-pip-version-check \
+        --only-binary=:all: -r tools/shaders/requirements.txt
+    "$home/bin/python3" -I -c 'import lz4.block; from backports import zstd' ||
+        fail "the extractor's packages do not import"
+    find "$home" -type d -name __pycache__ -prune -exec rm -rf {} +
+    for part in "${python_without[@]}"; do
+        rm -rf "${home:?}/$part"
+    done
+    left=$(find "$home" \( -name 'libtcl*' -o -name 'libtk*' -o -name '_tkinter*' -o -name '_dbm*' \))
+    [ -z "$left" ] || fail "Python still holds $left"
+    # Of these, and of this Python, third_party/licenses has the texts.
+    for package in "$home"/lib/python3.12/site-packages/*.dist-info; do
+        package=$(basename "$package")
+        case "$package" in
+            lz4-*|backports_zstd-*|pip-*) ;;
+            *) fail "Python holds $package, which scripts/licences.ini does not list" ;;
+        esac
+    done
+    grep -qF "$python_name-" third_party/licenses/README.md ||
+        fail "third_party/licenses/python is not from $python_name"
+}
 
-# The AppImage runtime's source and libfuse's.
-SRC="$APPDIR/usr/share/ounce2nx/source"
-mkdir -p "$SRC"
-fetch "$FUSE_URL" "$FUSE_FILE" "$FUSE_SHA"
-cp "$CACHE/$FUSE_FILE" "$SRC/"
-RT_SRC="$CACHE/type2-runtime"
-if [ ! -d "$RT_SRC/.git" ]; then
-    git clone --quiet https://github.com/AppImage/type2-runtime "$RT_SRC"
-fi
-git -C "$RT_SRC" fetch --quiet origin "$RT_COMMIT"
-git -C "$RT_SRC" archive --format=tar.gz --prefix="type2-runtime-$RT_TAG/" \
-    -o "$SRC/type2-runtime-$RT_TAG.tar.gz" "$RT_COMMIT"
-cat > "$SRC/README.txt" <<EOF
-The AppImage runtime, the program at the start of this AppImage, is
-type2-runtime $RT_TAG (commit $RT_COMMIT) with libfuse 3.15.0 linked in.
-libfuse is under the LGPL-2.1 (usr/bin/resources/licenses/libfuse.txt).
+add_runtime_source() {
+    local checkout=$cache/type2-runtime
+    mkdir -p "$sources"
+    pinned_file "$(release_file libfuse/libfuse "fuse-$fuse_version" "$fuse_file")" \
+        "$cache/$fuse_file" "$fuse_sha256"
+    cp "$cache/$fuse_file" "$sources/"
+    [ -d "$checkout/.git" ] || git clone --quiet https://github.com/AppImage/type2-runtime "$checkout"
+    git -C "$checkout" fetch --quiet origin "$runtime_commit"
+    git -C "$checkout" archive --format=tar.gz --prefix="type2-runtime-$runtime_tag/" \
+        -o "$sources/type2-runtime-$runtime_tag.tar.gz" "$runtime_commit"
+    cat >"$sources/README.txt" <<EOF
+An AppImage begins with a small program that opens the rest. Here it is
+type2-runtime $runtime_tag, commit $runtime_commit,
+which has libfuse $fuse_version linked in. libfuse is under the LGPL-2.1; the text is
+usr/bin/resources/licenses/libfuse.txt. To build the program again, also with
+another libfuse:
 
-  type2-runtime-$RT_TAG.tar.gz   the runtime's source and its build scripts
-                                 (scripts/build-runtime.sh); it patches libfuse
-                                 with patches/libfuse/mount.c.diff
-  $FUSE_FILE              libfuse's source, the archive those scripts
-                                 download (SHA-256 $FUSE_SHA)
+type2-runtime-$runtime_tag.tar.gz
+    its source. scripts/build-runtime.sh builds it, and changes libfuse with
+    patches/libfuse/mount.c.diff.
+$fuse_file
+    libfuse's source as that script downloads it. SHA-256:
+    $fuse_sha256
 EOF
+}
 
-git archive --format=zip --prefix="${REPO_NAME#*/}-$COMMIT/" -o "$PAY/source.zip" "$COMMIT"
-cp "$TK" "$PAY/"
-cp "$HBP" "$PAY/"
-python3 -I - "$PAY" "$REPO_NAME" "$REF" "$COMMIT" "$PY_NAME" "$(basename "$TK")" "$(basename "$HBP")" <<'EOF'
-import hashlib, json, os, sys
-pay, repo, ref, commit, py, tk, hbp = sys.argv[1:8]
-def sha(n):
-    h = hashlib.sha256()
-    with open(os.path.join(pay, n), "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
-owner, name = repo.split("/")
-doc = {"owner": owner, "repo": name, "ref": ref, "commit": commit, "python": py,
-       "source": "source.zip", "source_sha256": sha("source.zip"),
-       "toolkit": tk, "toolkit_sha256": sha(tk),
-       "hacbrewpack_source": hbp, "hacbrewpack_source_sha256": sha(hbp)}
-with open(os.path.join(pay, "payload.json"), "w") as f:
-    json.dump(doc, f, indent=1)
+add_payload() {
+    git archive --format=zip --prefix="${repo#*/}-$commit/" -o "$payload/source.zip" "$commit"
+    cp "$toolkit" "$hacbrewpack" "$payload/"
+    python3 -I - "$payload" owner="${repo%/*}" repo="${repo#*/}" ref="$ref" commit="$commit" \
+        python="$python_name" source=source.zip toolkit="$(basename "$toolkit")" \
+        hacbrewpack_source="$(basename "$hacbrewpack")" <<'EOF'
+import hashlib, json, pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+about = {}
+for argument in sys.argv[2:]:
+    key, _, value = argument.partition("=")
+    about[key] = value
+    if key in ("source", "toolkit", "hacbrewpack_source"):
+        about[key + "_sha256"] = hashlib.sha256((folder / value).read_bytes()).hexdigest()
+(folder / "payload.json").write_text(json.dumps(about, indent=1))
 EOF
+}
 
-# --- the AppImage -------------------------------------------------------------
-cat > "$APPDIR/AppRun" <<'EOF'
+add_launcher() {
+    local icon=$tree/pkp2nx.png
+    # Without a library path of ours: what the app starts (a file window, the
+    # browser, ffmpeg) belongs to the system and needs the system's libraries.
+    cat >"$tree/AppRun" <<'EOF'
 #!/bin/sh
-# Starts the app. No library path is set: the programs it starts (zenity,
-# gio, ffmpeg) are the system's own.
-HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/pkp2nx-gui" "$@"
+exec "$(dirname "$(readlink -f "$0")")/usr/bin/pkp2nx-gui" "$@"
 EOF
-chmod 755 "$APPDIR/AppRun"
-cat > "$APPDIR/pkp2nx.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=PKP2NX
-Comment=Switch 2 games on a Switch 1
-Exec=pkp2nx-gui
-Icon=pkp2nx
-Categories=Utility;
-Terminal=false
-EOF
-if command -v magick >/dev/null 2>&1; then
-    magick src/settings/icon.jpg "$APPDIR/pkp2nx.png"
-elif command -v convert >/dev/null 2>&1; then
-    convert src/settings/icon.jpg "$APPDIR/pkp2nx.png"
-else
-    cp src/settings/res/img/o2n_icon.png "$APPDIR/pkp2nx.png"
-fi
-ln -s pkp2nx.png "$APPDIR/.DirIcon"
+    chmod 755 "$tree/AppRun"
+    printf '%s\n' '[Desktop Entry]' Type=Application Name=PKP2NX Exec=pkp2nx-gui Icon=pkp2nx \
+        'Comment=Switch 2 games on a Switch 1' 'Categories=Utility;' Terminal=false \
+        >"$tree/pkp2nx.desktop"
+    if command -v magick >/dev/null 2>&1; then
+        magick src/settings/icon.jpg "$icon"
+    elif command -v convert >/dev/null 2>&1; then
+        convert src/settings/icon.jpg "$icon"
+    else
+        cp src/settings/res/img/o2n_icon.png "$icon"
+    fi
+    ln -s pkp2nx.png "$tree/.DirIcon"
+}
 
-fetch "$RT_URL" runtime-x86_64 "$RT_SHA"
-mksquashfs "$APPDIR" "$WORK/app.squashfs" -all-root -noappend -comp zstd -quiet >/dev/null
-mkdir -p "$OUT"
-cat "$CACHE/runtime-x86_64" "$WORK/app.squashfs" > "$OUT/PKP2NX-x86_64.AppImage.part"
-chmod 755 "$OUT/PKP2NX-x86_64.AppImage.part"
-mv -f "$OUT/PKP2NX-x86_64.AppImage.part" "$OUT/PKP2NX-x86_64.AppImage"
-echo "build-appimage: $OUT/PKP2NX-x86_64.AppImage ($(du -m "$OUT/PKP2NX-x86_64.AppImage" | cut -f1) MiB, commit ${COMMIT:0:12}, $REPO_NAME $REF)"
+# An AppImage is that small program with a file system image behind it.
+write_appimage() { # <file>
+    pinned_file "$(release_file AppImage/type2-runtime "$runtime_tag" runtime-x86_64)" \
+        "$cache/runtime-x86_64" "$runtime_sha256"
+    mksquashfs "$tree" "$work/app.squashfs" -all-root -noappend -comp zstd -quiet >/dev/null
+    cat "$cache/runtime-x86_64" "$work/app.squashfs" >"$1.part"
+    chmod 755 "$1.part"
+    mv -f "$1.part" "$1"
+}
+
+rm -rf "${work:?}"
+mkdir -p "$cache" "$programs" "$payload" "$out"
+add_app
+add_python
+python3 -I scripts/collect-licenses.py gui appimage --gui-build "$app_build" \
+    --out "$programs/resources/licenses"
+add_runtime_source
+add_payload
+add_launcher
+appimage=$out/PKP2NX-x86_64.AppImage
+write_appimage "$appimage"
+say "$appimage ($(du -m "$appimage" | cut -f1) MiB, commit ${commit:0:12}, $repo $ref)"

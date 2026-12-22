@@ -4,8 +4,8 @@
 
 A program built on one computer may ask for a library, or a version of one,
 that others lack. These checks read that from the finished files, for
-build-toolkit.py and build-macos-bundle.py. (Windows: o2n_pe.py.) Files are
-given as [(name to show, path)]; each problem is raised as one ValueError.
+build-toolkit.py. (Windows: o2n_pe.py.) Files are given as [(name to show,
+path)]; all that is wrong comes in one ValueError.
 """
 import os
 import re
@@ -87,14 +87,6 @@ def check_linux(files):
 
 
 # --- macOS ---
-
-def is_macho(path):
-    """Whether a path is a Mach-O program or library, and not a link to one."""
-    try:
-        return os.path.isfile(path) and not os.path.islink(path) and _starts_with(path, 4) in MACH_O
-    except OSError:
-        return False
-
 
 def homebrew_libraries(path):
     """The libraries of a Mach-O file that only a Mac with Homebrew has."""
