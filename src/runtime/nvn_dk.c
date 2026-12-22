@@ -6984,166 +6984,162 @@ static bool target_view(const RecTarget *t, DkImageView *v)
     return true;
 }
 
-/* Binds what the bound program's shaders use: the support buffer at binding
-   0, then each translated binding from the game slot it stands for. cb is the
-   queue's own command buffer, or the big-scratch queue's for a dispatch
-   there. */
+/* Logs and one-time work reached from the replay's per-draw code: kept out
+   of line, away from the code every draw runs. */
+#define SELDOM __attribute__((cold, noinline))
+
+/* The first shader bindings with nothing behind them are logged, 8 of each
+   kind. */
 static uint32_t g_unbound_cbuf, g_unbound_sbuf;
 
-/* The graphics bindings of one stage, gathered and then sent in runs of
-   adjacent slots. */
-typedef struct {
-    DkBufExtents ubo[DK_NUM_UNIFORM_BUFS], sbuf[DK_NUM_STORAGE_BUFS];
-    DkResHandle tex[DK_NUM_TEXTURE_BINDINGS], img[DK_NUM_IMAGE_BINDINGS];
-    uint32_t ubo_m, sbuf_m, tex_m, img_m; /* the slots that hold a value */
-} StageBinds;
-/* Bind calls sent since the last frame pacing summary. */
+/* For the frame pacing summary: bind calls, vertex attribute and stream
+   states sent, and those not sent because the GPU had them. */
 static uint64_t g_bc_calls;
-/* Vertex attribute and stream states sent, and left out as repeats. */
 static uint64_t g_vs_sent, g_vs_repeats;
 
-#define CO_KEYS_CS_MAX 16
-/* A draw that follows compute work on its queue with no barrier in between
-   that waits for that work (a diagnostic; the runtime adds no barrier
-   there). deko3d's primitives barrier is a 3D wait for idle, which also
-   waits for compute jobs; its fragments and tiles barriers and the cache
-   invalidations alone do not wait. NVN asks the game for an
-   order-primitives barrier there; whether the Switch 2 driver or GPU
-   orders such a draw without one is unknown. Counted since the last frame
-   pacing summary: such draws (one per stretch of compute work), by the
-   game barriers between (none at all, cache invalidations only, an
-   order-fragments or tiles barrier), and the stretches a game barrier did
-   wait for. */
-static uint64_t g_co_open[3], g_co_waited;
-/* Dispatches after such compute work (the later one may read what the
-   earlier wrote; deko3d dispatches may overlap, and cache invalidations
-   alone do not wait). */
-static uint64_t g_co_cs;
-static uint64_t g_co_cskey[CO_KEYS_CS_MAX];
-static uint32_t g_co_ncskey;
-/* The compute shaders such a draw followed, each logged once with the
-   draw's vertex shader (the counts alone do not say which work it was). */
-#define CO_KEYS 16
-static uint64_t g_co_key[CO_KEYS];
-static uint32_t g_co_nkey;
+/* Adds key to the list seen of *n keys (cap at most). False: it was there,
+   or the list is full. */
+static bool key_note(uint64_t *seen, uint32_t *n, uint32_t cap, uint64_t key)
+{
+    for (uint32_t i = 0; i < *n; i++) {
+        if (seen[i] == key) {
+            return false;
+        }
+    }
+    if (*n >= cap) {
+        return false;
+    }
+    seen[(*n)++] = key;
+    return true;
+}
+
+/* --- work after compute jobs that no barrier waited for ---------------------
+ *
+ * NVN wants an order-primitives barrier between a dispatch and a draw that
+ * needs its result. In deko3d that is a wait for idle of the 3D engine,
+ * which waits for compute jobs too; its fragments and tiles barriers do not,
+ * nor do cache invalidations alone. Whether the Switch 2 (driver or GPU)
+ * orders a draw without the barrier is not known, so the runtime adds none:
+ * it counts these draws for the frame pacing summary and names the shaders.
+ *
+ * A stretch of compute work (NvnQueueHost.cs_open) runs from a queue's first
+ * dispatch to the next waiting barrier or draw. */
+enum { CO_NONE, CO_CACHES, CO_FRAGMENTS }; /* the barriers since: k_co_gap */
+static const char *const k_co_gap[] = {"no barrier", "cache invalidations only",
+                                       "only an order-fragments or tiles barrier"};
+static uint64_t g_co_open[3]; /* stretches a draw ended, by those barriers */
+static uint64_t g_co_waited;  /* stretches a waiting barrier ended */
+static uint64_t g_co_cs;      /* dispatches into an open stretch: they may overlap */
+#define CO_KEYS 16u
+static uint64_t g_co_key[CO_KEYS], g_co_cskey[CO_KEYS]; /* logged: before a draw, a dispatch */
+static uint32_t g_co_nkey, g_co_ncskey;
+
 static uint64_t fp_stage_key(const NvnQueueHost *q, uint32_t st);
 
-/* A dispatch of compute shader key on q: opens a stretch of compute work
-   if none is open, and notes the key in it. */
+static uint32_t compute_gap(const NvnQueueHost *q)
+{
+    if (!q->cs_bits) {
+        return CO_NONE;
+    }
+    const uint32_t frag = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_ORDER_FRAGMENTS_TILED;
+    return q->cs_bits & frag ? CO_FRAGMENTS : CO_CACHES;
+}
+
+/* q dispatches compute shader key: part of the open stretch, or a new one. */
 static void compute_open(NvnQueueHost *q, uint64_t key)
 {
     if (!q->cs_open) {
         q->cs_open = true;
-        q->cs_bits = 0;
         q->cs_nkeys = 0;
+        q->cs_bits = 0;
     }
-    for (uint32_t i = 0; i < q->cs_nkeys; i++) {
-        if (q->cs_keys[i] == key) {
-            return;
-        }
-    }
-    if (q->cs_nkeys < sizeof(q->cs_keys) / sizeof(q->cs_keys[0])) {
-        q->cs_keys[q->cs_nkeys++] = key;
+    uint32_t n = q->cs_nkeys;
+    if (key_note(q->cs_keys, &n, sizeof(q->cs_keys) / sizeof(q->cs_keys[0]), key)) {
+        q->cs_nkeys = (uint8_t)n;
     }
 }
 
-/* Before a draw on q: compute work since the last barrier that waits for
-   it is counted. */
+/* q draws: ends an open stretch. Each of its shaders is logged once. */
 static void compute_order(NvnQueueHost *q)
 {
     if (!q->cs_open) {
         return;
     }
     q->cs_open = false;
-    uint32_t k = !q->cs_bits ? 0u
-                 : (q->cs_bits & (NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_ORDER_FRAGMENTS_TILED))
-                     ? 2u
-                     : 1u;
-    g_co_open[k]++;
-    for (uint32_t j = 0; j < q->cs_nkeys && g_co_nkey < CO_KEYS; j++) {
-        uint32_t i = 0;
-        while (i < g_co_nkey && g_co_key[i] != q->cs_keys[j]) {
-            i++;
-        }
-        if (i < g_co_nkey) {
+    const uint32_t gap = compute_gap(q);
+    g_co_open[gap]++;
+    for (uint32_t j = 0; j < q->cs_nkeys; j++) {
+        if (!key_note(g_co_key, &g_co_nkey, CO_KEYS, q->cs_keys[j])) {
             continue;
         }
-        g_co_key[g_co_nkey++] = q->cs_keys[j];
         O2N_INFO_LONG("NVN: queue %u: a draw (vertex shader %016lx) follows compute shader %016lx "
                  "(%u of the %u shaders since the last barrier that waited for compute work) "
                  "with %s in between (%u of at most %u such compute shaders logged)",
-                 (unsigned)(q - g_nvn.queues) + 1, (unsigned long)fp_stage_key(q, DkStage_Vertex),
-                 (unsigned long)q->cs_keys[j], j + 1, (unsigned)q->cs_nkeys,
-                 k == 0   ? "no barrier"
-                 : k == 1 ? "cache invalidations only"
-                          : "only an order-fragments or tiles barrier",
-                 (unsigned)g_co_nkey, (unsigned)CO_KEYS);
+                 queue_index(q) + 1, (unsigned long)fp_stage_key(q, DkStage_Vertex),
+                 (unsigned long)q->cs_keys[j], j + 1, (unsigned)q->cs_nkeys, k_co_gap[gap],
+                 g_co_nkey, CO_KEYS);
     }
 }
 
-/* Before an event signal (not at the top of the pipe), a sync's fence or a
-   list's end (its fences free memory the list read) on q whose last work
-   was compute (no draw and no waiting barrier since): a 3D wait
-   for idle, which deko3d documents as waiting for compute jobs too. The
-   Switch 2 driver does the same there (a compute wait for idle and a
-   compute-engine release); without it the release at the bottom of the 3D
-   pipe may come before the compute jobs wrote their data, and another queue
-   that waits for the event reads it too early. */
+/* Ends an open stretch with a wait. For an event signal (other than at the
+   top of the pipe), a sync's fence and a list's end, whose fences free
+   memory the list reads. A release at the bottom of the 3D pipe does not
+   wait for compute jobs, so another queue could read their result too
+   early; deko3d documents that the 3D wait for idle covers them. The
+   Switch 2 driver does as much: a compute wait for idle and a release on the
+   compute engine. */
 static void compute_wait(NvnQueueHost *q)
 {
-    if (q->cs_open) {
-        q->cs_open = false;
-        dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
+    if (!q->cs_open) {
+        return;
     }
+    dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
+    q->cs_open = false;
 }
 
-/* Before a dispatch of compute shader key on q: compute work since the last
-   barrier that waits for it is counted (the later shaders logged once with
-   the last earlier one). */
+/* q is about to dispatch compute shader key: counted in an open stretch, and
+   logged once with the shader before it. */
 static void compute_order_cs(NvnQueueHost *q, uint64_t key)
 {
     if (!q->cs_open) {
         return;
     }
     g_co_cs++;
-    uint32_t i = 0;
-    while (i < g_co_ncskey && g_co_cskey[i] != key) {
-        i++;
+    if (!key_note(g_co_cskey, &g_co_ncskey, CO_KEYS, key)) {
+        return;
     }
-    if (i == g_co_ncskey && g_co_ncskey < CO_KEYS_CS_MAX) {
-        g_co_cskey[g_co_ncskey++] = key;
-        O2N_INFO("NVN: queue %u: compute shader %016lx follows compute shader %016lx (the last "
-                 "of %u since the last barrier that waited for compute work) with %s in between "
-                 "(%u of at most %u such shaders logged)",
-                 (unsigned)(q - g_nvn.queues) + 1, (unsigned long)key,
-                 (unsigned long)(q->cs_nkeys ? q->cs_keys[q->cs_nkeys - 1] : 0),
-                 (unsigned)q->cs_nkeys,
-                 !q->cs_bits ? "no barrier"
-                 : (q->cs_bits & (NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_ORDER_FRAGMENTS_TILED))
-                     ? "only an order-fragments or tiles barrier"
-                     : "cache invalidations only",
-                 (unsigned)g_co_ncskey, (unsigned)CO_KEYS_CS_MAX);
-    }
+    const uint32_t n = q->cs_nkeys;
+    O2N_INFO("NVN: queue %u: compute shader %016lx follows compute shader %016lx (the last "
+             "of %u since the last barrier that waited for compute work) with %s in between "
+             "(%u of at most %u such shaders logged)",
+             queue_index(q) + 1, (unsigned long)key, (unsigned long)(n ? q->cs_keys[n - 1] : 0),
+             n, k_co_gap[compute_gap(q)], g_co_ncskey, CO_KEYS);
 }
 
-/* gpu_clear_skip (o2n/config.h, o2n/clearskip.h): a clear that repeats the
-   armed one is left out. One tracker for all queues: the service thread
-   replays one submit at a time, and every submit starts and ends with
-   nothing armed. A clear is judged only after this submit bound targets
-   and set scissor 0, so the state it is compared by is the GPU's. */
-_Static_assert(sizeof(RecRenderTargets) <= O2N_CS_TARGETS_MAX, "clear skip targets");
+/* --- clears that repeat (gpu_clear_skip: o2n/config.h, o2n/clearskip.h) ------
+ *
+ * A clear equal to the armed one is not sent. One tracker does for every
+ * queue: the service thread replays submits one after the other, and
+ * nothing is armed where one starts or ends. A submit's clears count only
+ * once it has bound targets and set scissor 0 itself; before that the GPU's
+ * state may differ from the replay's. */
 static O2nClearSkip g_cs;
+_Static_assert(sizeof(RecRenderTargets) <= O2N_CS_TARGETS_MAX, "clear skip targets");
 static uint32_t g_clear_skip_mode;
 static bool g_clear_skip = true;
-static bool g_cs_bound, g_cs_scissor; /* in this submit */
-/* Clears left out since the last frame pacing summary, and what ended an
-   armed clear: a record of each kind, or one of the CS_WHY_* reasons. */
+static bool g_cs_bound, g_cs_scissor; /* this submit has done each */
+
+/* Since the last frame pacing summary: clears not sent, and what disarmed
+   one: a record (its OP_*) or one of these reasons. */
 enum { CS_WHY_BIND = OP_COUNT, CS_WHY_CLEAR, CS_WHY_SUBMIT, CS_WHY_NOBIND, CS_WHY_COUNT };
 static const char *const k_cs_why[CS_WHY_COUNT - OP_COUNT] = {
-    "a bind of other targets", "a clear that differs", "a submit's start or end",
-    "a clear with no bind or scissor 0 in its submit"};
-static uint64_t g_cs_skipped;
+    [CS_WHY_BIND - OP_COUNT] = "a bind of other targets",
+    [CS_WHY_CLEAR - OP_COUNT] = "a clear that differs",
+    [CS_WHY_SUBMIT - OP_COUNT] = "a submit's start or end",
+    [CS_WHY_NOBIND - OP_COUNT] = "a clear with no bind or scissor 0 in its submit",
+};
 static uint32_t g_cs_disarm[CS_WHY_COUNT];
+static uint64_t g_cs_skipped;
 
 void o2n_nvn_set_async_submit(bool on)
 {
@@ -7152,700 +7148,193 @@ void o2n_nvn_set_async_submit(bool on)
 
 void o2n_nvn_set_clear_skip(uint32_t mode)
 {
-    g_clear_skip_mode = mode;
+    o2n_cs_reset(&g_cs);
     g_clear_skip = mode != O2N_CLEAR_SKIP_OFF;
+    g_clear_skip_mode = mode;
+}
+
+/* Nothing more is armed; a clear that was counts for why. */
+static void cs_disarm(uint32_t why)
+{
+    g_cs_disarm[why] += g_cs.armed;
     o2n_cs_reset(&g_cs);
 }
 
-/* Records that keep an armed clear: they write no memory and change no state
-   a clear depends on (clears ignore blending, depth and stencil tests, the
-   rasterizer's polygon state and the viewport; scissor 0 is compared at the
-   clear).
-   The channel mask and the colour state (logic op) keep an armed depth or
-   stencil clear, which writes no colour. Render-target binds and clears are
-   judged where they are replayed. Every other record disarms it, among them
-   rasterizer discard, multisample and small dynamic state. */
+/* The records an armed clear survives. They write no memory and set nothing
+   a clear looks at: it ignores blending, the depth and stencil tests, the
+   polygon state and the viewport, and scissor 0 is compared when the next
+   clear comes. Target binds and clears are here because their own replay
+   judges them. Not here, among others: rasterizer discard, multisample and
+   the small dynamic state. */
+static const bool k_cs_keeps[OP_COUNT] = {
+    [OP_RENDER_TARGETS] = true, [OP_CLEAR_COLOR] = true,   [OP_CLEAR_DS] = true,
+    [OP_VIEWPORTS] = true,      [OP_DEPTH_RANGES] = true,  [OP_SCISSORS] = true,
+    [OP_BLEND] = true,          [OP_DEPTH_STENCIL] = true, [OP_DEPTH_BOUNDS] = true,
+    [OP_POLYGON] = true,        [OP_POLY_OFFSET] = true,   [OP_PRIM_RESTART] = true,
+    [OP_PATCH_SIZE] = true,     [OP_BARRIER] = true,
+};
+
 static bool cs_keeps(uint32_t op)
 {
-    switch (op) {
-    case OP_COLOR:
-    case OP_CHMASK: {
-        uint32_t kind = 0;
-        if (g_cs.armed && g_cs.values_size >= 4) {
-            memcpy(&kind, g_cs.values, 4);
+    if (op == OP_COLOR || op == OP_CHMASK) {
+        /* The logic op and the channel mask matter to colour clears only.
+           The values start with their kind; 2 is OP_CLEAR_DS's. */
+        uint32_t kind;
+        if (!g_cs.armed || g_cs.values_size < sizeof(kind)) {
+            return false;
         }
-        return kind == 2; /* the OP_CLEAR_DS values, below */
+        memcpy(&kind, g_cs.values, sizeof(kind));
+        return kind == 2;
     }
-    case OP_VIEWPORTS:
-    case OP_DEPTH_RANGES:
-    case OP_SCISSORS:
-    case OP_BARRIER:
-    case OP_RENDER_TARGETS:
-    case OP_CLEAR_COLOR:
-    case OP_CLEAR_DS:
-    case OP_BLEND:
-    case OP_DEPTH_STENCIL:
-    case OP_POLYGON:
-    case OP_POLY_OFFSET:
-    case OP_PRIM_RESTART:
-    case OP_PATCH_SIZE:
-    case OP_DEPTH_BOUNDS:
-        return true;
-    default:
-        return false;
-    }
+    return op < OP_COUNT && k_cs_keeps[op];
 }
 
+/* A submit starts or ends. */
 static void cs_submit_edge(void)
 {
-    if (g_cs.armed) {
-        g_cs_disarm[CS_WHY_SUBMIT]++;
-    }
-    o2n_cs_reset(&g_cs);
+    cs_disarm(CS_WHY_SUBMIT);
     g_cs_bound = g_cs_scissor = false;
 }
 
-/* The bound targets as bytes for o2n_cs_*: the targets in use, the rest
-   zero. */
+/* The targets of r that are in use, as bytes o2n_cs_* can compare: all else
+   is 0. */
 static void cs_targets(const RecRenderTargets *r, RecRenderTargets *t)
 {
     memset(t, 0, sizeof(*t));
-    uint32_t n = r->ncolor < 8 ? r->ncolor : 8;
-    t->ncolor = n;
-    t->depth.tex = r->depth.tex;
+    t->ncolor = r->ncolor < 8 ? r->ncolor : 8;
     t->depth.view = r->depth.view;
-    for (uint32_t i = 0; i < n; i++) {
-        t->color[i].tex = r->color[i].tex;
+    t->depth.tex = r->depth.tex;
+    for (uint32_t i = 0; i < t->ncolor; i++) {
         t->color[i].view = r->color[i].view;
+        t->color[i].tex = r->color[i].tex;
     }
 }
 
-/* Whether the clear with these values (its kind first) repeats the armed
-   one: then it is left out. */
+/* Whether a clear of the bound targets can be left out as a repeat. values:
+   its n words, the kind first. If not, it is the armed one from now on. */
 static bool cs_repeat(const NvnReplayState *rs, const uint32_t *values, uint32_t n)
 {
     if (!g_clear_skip) {
         return false;
     }
-    if (!g_cs_bound || !g_cs_scissor || !rs->have_rt || !rs->have_sc0) {
-        if (g_cs.armed) {
-            g_cs_disarm[CS_WHY_NOBIND]++;
-        }
-        o2n_cs_reset(&g_cs);
+    if (!(g_cs_bound && g_cs_scissor && rs->have_rt && rs->have_sc0)) {
+        cs_disarm(CS_WHY_NOBIND);
         return false;
     }
-    RecRenderTargets t;
-    cs_targets(&rs->last_rt, &t);
-    bool was = g_cs.armed;
-    if (o2n_cs_clear(&g_cs, &t, sizeof(t), values, n * 4, true, rs->sc0.x, rs->sc0.y,
-                     rs->sc0.width, rs->sc0.height)) {
+    RecRenderTargets targets;
+    cs_targets(&rs->last_rt, &targets);
+    const bool had_one = g_cs.armed;
+    const DkScissor *sc = &rs->sc0;
+    const bool same = o2n_cs_clear(&g_cs, &targets, sizeof(targets), values, n * sizeof(*values),
+                                   true, sc->x, sc->y, sc->width, sc->height);
+    if (same) {
         g_cs_skipped++;
-        return true;
+    } else {
+        g_cs_disarm[CS_WHY_CLEAR] += had_one;
     }
-    if (was) {
-        g_cs_disarm[CS_WHY_CLEAR]++;
-    }
-    return false;
+    return same;
 }
 
-/* The next run of adjacent set bits in *m, taken out of it: its first slot
-   and its length. *m is not 0. */
+/* --- shader bindings -------------------------------------------------------- */
+
+/* What one graphics stage binds. Gathered first, so that neighbouring slots
+   go out in one deko3d call: each call costs the CPU its set-up, and one for
+   textures a macro on the GPU as well. A slot is valid where its bit in the
+   mask is set; the rest is never written (a clear of all of it for each
+   stage of each draw would cost more than the binds). */
+typedef struct {
+    uint32_t ubo_m, sbuf_m, tex_m, img_m;
+    DkBufExtents ubo[DK_NUM_UNIFORM_BUFS], sbuf[DK_NUM_STORAGE_BUFS];
+    DkResHandle tex[DK_NUM_TEXTURE_BINDINGS], img[DK_NUM_IMAGE_BINDINGS];
+} StageBinds;
+
+/* Takes the lowest run of set bits out of *m (not 0). */
 static inline uint32_t bind_run(uint32_t *m, uint32_t *len)
 {
-    uint32_t first = (uint32_t)__builtin_ctz(*m);
-    uint32_t gap = ~(*m >> first);
-    *len = gap ? (uint32_t)__builtin_ctz(gap) : 32u;
-    /* The carry of an addition runs through the ones. */
-    *m &= *m + (1u << first);
+    /* Adding the lowest bit carries through the run and sets the bit
+       behind it, bit 32 at most. */
+    const uint64_t carried = (uint64_t)*m + (*m & -*m);
+    const uint32_t first = (uint32_t)__builtin_ctz(*m);
+    *len = (uint32_t)__builtin_ctzll(carried) - first;
+    *m &= (uint32_t)carried;
     g_bc_calls++;
     return first;
 }
 
-/* Sends what a stage gathered, a call for each run of slots. */
 static void bc_send(DkCmdBuf cb, DkStage st, const StageBinds *w)
 {
-    uint32_t len;
-    for (uint32_t m = w->ubo_m; m;) {
-        uint32_t i = bind_run(&m, &len);
-        dkCmdBufBindUniformBuffers(cb, st, i, &w->ubo[i], len);
+    uint32_t m, at, len;
+    for (m = w->ubo_m; m;) {
+        at = bind_run(&m, &len);
+        dkCmdBufBindUniformBuffers(cb, st, at, w->ubo + at, len);
     }
-    for (uint32_t m = w->sbuf_m; m;) {
-        uint32_t i = bind_run(&m, &len);
-        dkCmdBufBindStorageBuffers(cb, st, i, &w->sbuf[i], len);
+    for (m = w->sbuf_m; m;) {
+        at = bind_run(&m, &len);
+        dkCmdBufBindStorageBuffers(cb, st, at, w->sbuf + at, len);
     }
-    for (uint32_t m = w->tex_m; m;) {
-        uint32_t i = bind_run(&m, &len);
-        dkCmdBufBindTextures(cb, st, i, &w->tex[i], len);
+    for (m = w->tex_m; m;) {
+        at = bind_run(&m, &len);
+        dkCmdBufBindTextures(cb, st, at, w->tex + at, len);
     }
-    for (uint32_t m = w->img_m; m;) {
-        uint32_t i = bind_run(&m, &len);
-        dkCmdBufBindImages(cb, st, i, &w->img[i], len);
+    for (m = w->img_m; m;) {
+        at = bind_run(&m, &len);
+        dkCmdBufBindImages(cb, st, at, w->img + at, len);
     }
 }
 
-/* One binding of a graphics stage: into `want` (gathered, bc_send) when
-   there is one and the slot is in range, else sent now. */
-static void bind_ubo(DkCmdBuf cb, StageBinds *want, DkStage st, uint32_t b, DkBufExtents e)
+/* One binding: into the stage's gathered ones, or sent at once without any
+   (compute) and for a slot deko3d does not have. */
+static void bind_ubo(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkBufExtents e)
 {
-    if (want && b < DK_NUM_UNIFORM_BUFS) {
-        want->ubo[b].addr = e.addr;
-        want->ubo[b].size = e.size;
-        want->ubo_m |= 1u << b;
-        return;
-    }
-    dkCmdBufBindUniformBuffers(cb, st, b, &e, 1);
-    g_bc_calls++;
-}
-
-static void bind_sbuf(DkCmdBuf cb, StageBinds *want, DkStage st, uint32_t b, DkBufExtents e)
-{
-    if (want && b < DK_NUM_STORAGE_BUFS) {
-        want->sbuf[b].addr = e.addr;
-        want->sbuf[b].size = e.size;
-        want->sbuf_m |= 1u << b;
-        return;
-    }
-    dkCmdBufBindStorageBuffers(cb, st, b, &e, 1);
-    g_bc_calls++;
-}
-
-static void bind_tex(DkCmdBuf cb, StageBinds *want, DkStage st, uint32_t b, DkResHandle h,
-                     bool image)
-{
-    if (want && !image && b < DK_NUM_TEXTURE_BINDINGS) {
-        want->tex[b] = h;
-        want->tex_m |= 1u << b;
-        return;
-    }
-    if (want && image && b < DK_NUM_IMAGE_BINDINGS) {
-        want->img[b] = h;
-        want->img_m |= 1u << b;
-        return;
-    }
-    if (image) {
-        dkCmdBufBindImages(cb, st, b, &h, 1);
+    if (w && b < DK_NUM_UNIFORM_BUFS) {
+        w->ubo_m |= 1u << b;
+        w->ubo[b] = e;
     } else {
+        g_bc_calls++;
+        dkCmdBufBindUniformBuffers(cb, st, b, &e, 1);
+    }
+}
+
+static void bind_sbuf(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkBufExtents e)
+{
+    if (w && b < DK_NUM_STORAGE_BUFS) {
+        w->sbuf_m |= 1u << b;
+        w->sbuf[b] = e;
+    } else {
+        g_bc_calls++;
+        dkCmdBufBindStorageBuffers(cb, st, b, &e, 1);
+    }
+}
+
+static void bind_tex(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkResHandle h)
+{
+    if (w && b < DK_NUM_TEXTURE_BINDINGS) {
+        w->tex_m |= 1u << b;
+        w->tex[b] = h;
+    } else {
+        g_bc_calls++;
         dkCmdBufBindTextures(cb, st, b, &h, 1);
     }
-    g_bc_calls++;
 }
 
-/* Diagnostics: the first draw of each program (up to 32) whose vertex shader
-   reads its own constants. */
-static bool own_first(const NvnReplayState *rs)
+static void bind_img(DkCmdBuf cb, StageBinds *w, DkStage st, uint32_t b, DkResHandle h)
 {
-    static uint32_t seen[32], n;
-    NvnProgHost *p = rs->gprog[DkStage_Vertex] ? nvn_prog_host(rs->gprog[DkStage_Vertex]) : NULL;
-    const NvnShader *s = NULL;
-    for (uint32_t i = 0; p && p->state == 1 && i < p->n && !s; i++) {
-        s = p->sh[i] && p->sh[i]->dk_stage == DkStage_Vertex ? p->sh[i] : NULL;
-    }
-    if (!s || n == 32 || !reads_bank(s, O2N_PACK_CBUF_OWN)) {
-        return false;
-    }
-    for (uint32_t i = 0; i < n; i++) {
-        if (seen[i] == rs->gprog[DkStage_Vertex]) {
-            return false;
-        }
-    }
-    seen[n++] = rs->gprog[DkStage_Vertex];
-    return true;
-}
-
-/* What a shader of a draw or dispatch reads: the constant banks and storage
-   buffers (words from the start of each) and the textures (image address
-   and size). tag: "gpu_skip" for left-out work
-   (the first 8 draws and the first 8 dispatches), "own constants" for the
-   first draw of a program whose shaders read their own constants
-   (diagnostics). */
-static void skip_log_shader(const NvnQueueHost *q, const char *tag, uint32_t st,
-                            const NvnShader *s)
-{
-    const NvnReplayState *rs = &q->rs;
-    uint32_t ns = 0;
-    for (; ns < NVN_STAGES && k_dk_stage[ns] != st; ns++) {
-    }
-    for (uint32_t k = 0; k < s->ncbuf; k++) {
-        uint32_t bank = s->cbuf[k].slot;
-        uint64_t a = 0, sz = 0;
-        const uint32_t *w = NULL;
-        if (bank == O2N_PACK_CBUF_OWN) {
-            a = s->c1_gpu, sz = s->c1_size;
-            w = a ? (const uint32_t *)c1_cpu(a) : NULL;
-        } else if (bank >= O2N_PACK_CBUF_GAME && bank < O2N_PACK_CBUF_GAME + 16 &&
-                   ns < NVN_STAGES) {
-            a = rs->ubo[ns][bank - O2N_PACK_CBUF_GAME][0];
-            sz = rs->ubo[ns][bank - O2N_PACK_CBUF_GAME][1];
-            w = a && sz >= 32 ? (const uint32_t *)gpu_cpu_any(a, 32) : NULL;
-        }
-        uint32_t z[8] = {0};
-        if (w && sz >= 32) {
-            memcpy(z, w, sizeof(z));
-        }
-        uint32_t b = s->cbuf[k].binding;
-        O2N_INFO("NVN: %s:   stage %u shader %016lx binding %u = bank %u at 0x%lx (0x%lx "
-                 "bytes)%s %08x %08x %08x %08x %08x %08x %08x %08x",
-                 tag, st, (unsigned long)s->key, b, bank, (unsigned long)a, (unsigned long)sz,
-                 w ? ":" : ", words not readable:", z[0], z[1], z[2], z[3], z[4], z[5], z[6],
-                 z[7]);
-    }
-    for (uint32_t k = 0; k < s->nsbuf && ns < NVN_STAGES; k++) {
-        uint32_t slot = s->sbuf[k].slot;
-        bool from_ubo = slot != O2N_SBUF_NONE && (slot & ~15u) == O2N_PACK_SBUF_FROM_UBO;
-        if (!from_ubo && slot >= 16) {
-            continue;
-        }
-        slot &= 15u;
-        const uint64_t *b = from_ubo ? rs->ubo[ns][slot] : rs->ssbo[ns][slot];
-        const uint32_t *w = b[0] && b[1] >= 16 ? (const uint32_t *)gpu_cpu_any(b[0], 16) : NULL;
-        int ps = b[0] ? o2n_nvn_gpu_pool(b[0]) : 0; /* -1: not known */
-        O2N_INFO("NVN: %s:   stage %u shader %016lx storage binding %u = %s slot %u at "
-                 "0x%lx (0x%lx bytes, pool %d flags 0x%x)%s %08x %08x %08x %08x",
-                 tag, st, (unsigned long)s->key, s->sbuf[k].binding,
-                 from_ubo ? "uniform buffer" : "storage buffer", slot, (unsigned long)b[0],
-                 (unsigned long)b[1], ps, ps > 0 ? g_nvn.pools[ps - 1].flags : 0u,
-                 w ? ":" : ", words not readable:", w ? w[0] : 0, w ? w[1] : 0, w ? w[2] : 0,
-                 w ? w[3] : 0);
-    }
-    for (uint32_t k = 0; k < s->ntex && ns < NVN_STAGES; k++) {
-        uint32_t sl = s->tex[k].slot;
-        uint32_t h = (sl & O2N_PACK_TEX_FROM_IMAGE) ? (uint32_t)rs->img[ns][sl & 7]
-                                                    : (uint32_t)rs->tex[ns][sl & 31];
-        uint32_t id = h & 0xFFFFFu;
-        const uint32_t *w = rs->tex_pool[0] && id < rs->tex_pool[1]
-                                ? (const uint32_t *)gpu_cpu_any(rs->tex_pool[0] + id * 32ull, 32)
-                                : NULL;
-        O2N_INFO("NVN: %s:   stage %u shader %016lx texture binding %u: handle 0x%08x, "
-                 "descriptor %u: image at 0x%lx, %ux%u%s",
-                 tag, st, (unsigned long)s->key, s->tex[k].binding, h, id,
-                 w ? (unsigned long)tic_addr(w) : 0ul, w ? (w[4] & 0xFFFFu) + 1 : 0,
-                 w ? (w[5] & 0xFFFFu) + 1 : 0, w ? "" : " (descriptor not readable)");
-    }
-}
-
-/* Each graphics stage's shader of the bound programs (skip_log_shader). */
-static void skip_log_stages(const NvnQueueHost *q, const char *tag)
-{
-    for (uint32_t st = 0; st < DkStage_MaxGraphics; st++) {
-        NvnProgHost *p = q->rs.gprog[st] ? nvn_prog_host(q->rs.gprog[st]) : NULL;
-        NvnShader *s = NULL;
-        for (uint32_t i = 0; p && p->state == 1 && i < p->n && !s; i++) {
-            s = p->sh[i] && p->sh[i]->dk_stage == st ? p->sh[i] : NULL;
-        }
-        if (s) {
-            skip_log_shader(q, tag, st, s);
-        }
-    }
-}
-
-/* An indexed draw: its indices, then skip_log_stages. */
-static void skip_log_idx(NvnQueueHost *q, const RecDrawIdx *r, const char *tag)
-{
-    uint32_t isz = r->type == 0 ? 1u : r->type == 1 ? 2u : 4u;
-    uint32_t n = r->count < 12 ? r->count : 12;
-    const uint8_t *ib = r->ib ? gpu_cpu_any(r->ib, (uint64_t)n * isz) : NULL;
-    char txt[160];
-    size_t o = 0;
-    txt[0] = 0;
-    for (uint32_t i = 0; ib && i < n && o + 12 < sizeof(txt); i++) {
-        uint32_t v = 0;
-        memcpy(&v, ib + (size_t)i * isz, isz);
-        o += (size_t)snprintf(txt + o, sizeof(txt) - o, "%s%u", i ? " " : "", v);
-    }
-    O2N_INFO("NVN: %s: queue %u, a draw of %u indices (type %u at 0x%lx: %s), %u "
-             "instances from %u, base vertex %d",
-             tag, (uint32_t)(q - g_nvn.queues) + 1, r->count, r->type, (unsigned long)r->ib,
-             ib ? txt : "not readable", r->instances, r->base_instance, r->base_vertex);
-    skip_log_stages(q, tag);
-}
-
-/* A direct draw gpu_skip left out with more vertices times instances than
-   any before (at most one line per doubling): whether a listed shader's
-   draws ever ask for far more work than the others. */
-static void skip_big(const NvnQueueHost *q, uint32_t count, uint32_t inst)
-{
-    static uint64_t most;
-    uint64_t work = (uint64_t)count * (inst ? inst : 1);
-    if (work > 2 * most) {
-        most = work;
-        O2N_INFO("NVN: gpu_skip: queue %u, the largest draw left out so far: %u vertices x %u "
-                 "instances",
-                 (uint32_t)(q - g_nvn.queues) + 1, count, inst);
-    }
-}
-
-/* gpu_skip: the first 8 left-out dispatches, with the compute shader's
-   constant banks and storage buffers; groups NULL for an indirect one. */
-static void skip_log_dispatch(const NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
-{
-    static uint32_t n;
-    if (n >= 8) {
-        return;
-    }
-    n++;
-    O2N_INFO("NVN: gpu_skip: queue %u, a dispatch of shader %016lx: %u x %u x %u groups%s",
-             (uint32_t)(q - g_nvn.queues) + 1, (unsigned long)cs->key, groups ? groups[0] : 0,
-             groups ? groups[1] : 0, groups ? groups[2] : 0, groups ? "" : " (indirect)");
-    skip_log_shader(q, "gpu_skip", DkStage_Compute, cs);
-}
-
-/* gpu_marks: the texture and image handles each queue's last bindings gave
-   its graphics stages ([qi][0]) and its compute stage ([qi][1]); the next
-   mark keeps them for the draw or dispatch it is made before. */
-#define MK_TEX 6u
-typedef struct {
-    uint32_t h[MK_TEX];
-    uint8_t n, total, img; /* kept, bound in all; bit i: handle i is an image's */
-} MkTex;
-static bool g_mk_want;
-static MkTex g_mk_cur[NVN_MAX_QUEUES][2];
-
-static void mk_tex(uint32_t qi, bool compute, uint32_t h, bool image)
-{
-    if (!g_mk_want || qi >= NVN_MAX_QUEUES) {
-        return;
-    }
-    MkTex *c = &g_mk_cur[qi][compute];
-    if (c->n < MK_TEX) {
-        c->img |= (uint8_t)(image ? 1u << c->n : 0u);
-        c->h[c->n++] = h;
-    }
-    if (c->total < 255) {
-        c->total++;
-    }
-}
-
-/* With diagnostics on: a texture or image binding of a bound shader whose
-   handle names a descriptor with image address 0 (descriptor 0, an empty
-   one, or one never written) or one past the bound pool. The GPU reads such
-   a texture at address 0. Logged once per shader and binding, TEX0_MAX
-   lines in all. */
-#define TEX0_MAX 24u
-static uint32_t g_tex0_n;
-static uint64_t g_tex0_seen[TEX0_MAX];
-static void tex0_check(const NvnReplayState *rs, const NvnShader *s, uint32_t binding,
-                       uint32_t slot, uint32_t h, bool image)
-{
-    if (g_tex0_n >= TEX0_MAX || !rs->tex_pool[0]) {
-        return;
-    }
-    uint32_t id = h & 0xFFFFFu;
-    bool past = id >= rs->tex_pool[1];
-    const uint32_t *w = tic_words(rs, id);
-    if (!past && (!w || tic_addr(w))) {
-        return; /* not readable here, or an image address */
-    }
-    uint64_t tag = s->key ^ ((uint64_t)binding << 56) ^ ((uint64_t)image << 63);
-    for (uint32_t i = 0; i < g_tex0_n; i++) {
-        if (g_tex0_seen[i] == tag) {
-            return;
-        }
-    }
-    g_tex0_seen[g_tex0_n++] = tag;
-    O2N_ERR("NVN: shader %016lx (deko3d stage %u) %s binding %u (game slot 0x%x) has handle "
-            "0x%08x: descriptor %u %s",
-            (unsigned long)s->key, s->dk_stage, image ? "image" : "texture", binding, slot, h, id,
-            past                                          ? "is past the bound pool"
-            : !(w[0] | w[1] | w[2] | w[3] | w[4] | w[5]) ? "is empty (image address 0)"
-                                                          : "has image address 0");
-}
-
-static uint64_t g_presents_seen; /* the game's presents so far (pass_present) */
-
-/* Raw global memory: an address a shader loaded from memory (the
-   translator's GlobalToStorage.TryGenerateRawStorageOp) is a game address,
-   pool memory (its CPU address, the GPU one on a Switch 2) or a virtual
-   pool's GPU range. The shader finds the block holding it in a table, adds
-   the block's delta and reads or writes the result in one storage buffer,
-   the window (IGpuAccessor.QueryHostRawWindow). The table: RAW_ENTRIES
-   entries of 8 words, {start, end, delta} (64-bit each, end exclusive), a
-   hint (0: none) and one unused, sorted by start; entry 0 is empty and unused
-   ones start at ~0. Pool memory by its CPU address: an entry per whole-pool
-   block, else per run of a pool's windows on one partial block (clipped to
-   the run, so entries never overlap). By GPU address, for the addresses the
-   runtime hands out (GetBufferAddress, BufferGetAddress): an entry per
-   whole-pool block, partial block and virtual pool. Window 0 starts at the
-   lowest block, window 1 (O2N_PACK_SBUF_RAW2) at the lowest block reaching
-   past window 0's 4 GiB; a window 1 entry's delta adds 1 << 32, so the
-   moved address's high word names the window. Blocks past both are left
-   out (their accesses do nothing). Shaders built for one window get a
-   second table without window 1's entries (their accesses there do
-   nothing). A table is made again only after blocks came or went, at most
-   once a frame, into the next of RAW_SLOTS tables: one the GPU may still
-   read is not written. */
-#define RAW_ENTRIES 8192u
-#define RAW_SLOTS 4u
-#define RAW_TABLE (RAW_ENTRIES * 32u)
-#define RAW_TABLES (2u * RAW_SLOTS) /* slot s: s two windows, RAW_SLOTS + s one */
-typedef struct {
-    uint64_t lo, hi, gpu;
-    uint32_t win;
-} RawEnt;
-static DkMemBlock g_raw_mb;
-static bool g_raw_failed;
-static uint32_t g_raw_built, g_raw_slot, g_raw_n[RAW_TABLES];
-static uint64_t g_raw_frame = ~0ull, g_raw_base, g_raw_base1;
-
-static void raw_add(RawEnt *e, uint32_t *n, uint32_t *lost, uint64_t lo, uint64_t hi,
-                    uint64_t gpu)
-{
-    if (lo >= hi) {
-        return;
-    }
-    if (*n < RAW_ENTRIES - 1) {
-        e[(*n)++] = (RawEnt){lo, hi, gpu, 0};
+    if (w && b < DK_NUM_IMAGE_BINDINGS) {
+        w->img_m |= 1u << b;
+        w->img[b] = h;
     } else {
-        (*lost)++;
+        g_bc_calls++;
+        dkCmdBufBindImages(cb, st, b, &h, 1);
     }
 }
 
-static int raw_cmp(const void *a, const void *b)
-{
-    uint64_t x = ((const RawEnt *)a)->lo, y = ((const RawEnt *)b)->lo;
-    return x < y ? -1 : x > y;
-}
-
-static uint32_t *raw_table(uint32_t s)
-{
-    return (uint32_t *)((uint8_t *)dkMemBlockGetCpuAddr(g_raw_mb) + s * RAW_TABLE);
-}
-
-static void raw_build(DkCmdBuf cb)
-{
-    RawEnt *e = malloc(sizeof(RawEnt) * (RAW_ENTRIES - 1));
-    if (!e) {
-        return;
-    }
-    uint32_t n = 0, lost = 0;
-    for (uint32_t i = 0, top = nvn_pools_top(); i < top; i++) {
-        const NvnPoolHost *h = &g_nvn.pools[i];
-        uint64_t c = (uint64_t)(uintptr_t)h->cpu;
-        if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || (h->flags & NVN_POOL_SHADER_CODE)) {
-            continue;
-        }
-        bool whole = __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && h->gpu;
-        if (whole) {
-            raw_add(e, &n, &lost, h->gpu, h->gpu + h->size, h->gpu);
-        }
-        if ((h->flags & NVN_POOL_VIRTUAL) || !c) {
-            continue;
-        }
-        for (const NvnRange *r = h->ranges; r; r = r->next) {
-            raw_add(e, &n, &lost, r->gpu, r->gpu + (r->hi - r->lo), r->gpu);
-        }
-        if (whole) {
-            raw_add(e, &n, &lost, c, c + h->size, h->gpu);
-            continue;
-        }
-        NvnRange **win = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
-        for (uint32_t w = 0, w1; win && w < h->nwin; w = w1) {
-            const NvnRange *r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
-            for (w1 = w + 1; w1 < h->nwin && __atomic_load_n(&win[w1], __ATOMIC_ACQUIRE) == r;
-                 w1++) {
-            }
-            uint64_t lo = (uint64_t)w << NVN_RANGE_SHIFT, hi = (uint64_t)w1 << NVN_RANGE_SHIFT;
-            lo = r && r->lo > lo ? r->lo : lo;
-            hi = r && r->hi < hi ? r->hi : hi;
-            if (r && lo < hi) {
-                raw_add(e, &n, &lost, c + lo, c + hi, r->gpu + (lo - r->lo));
-            }
-        }
-    }
-    uint64_t base = n ? ~0ull : 0;
-    for (uint32_t k = 0; k < n; k++) {
-        base = e[k].gpu < base ? e[k].gpu : base;
-    }
-    uint64_t base1 = ~0ull;
-    for (uint32_t k = 0; k < n; k++) {
-        if (e[k].gpu - base + (e[k].hi - e[k].lo) > (1ull << 32) && e[k].gpu < base1) {
-            base1 = e[k].gpu;
-        }
-    }
-    uint32_t m = 0, m1 = 0;
-    for (uint32_t k = 0; k < n; k++) {
-        uint64_t sz = e[k].hi - e[k].lo;
-        e[k].win = e[k].gpu - base + sz <= (1ull << 32) ? 0 : 1;
-        if (e[k].win == 0 || e[k].gpu - base1 + sz <= (1ull << 32)) {
-            m1 += e[k].win;
-            e[m++] = e[k];
-        } else {
-            lost++;
-        }
-    }
-    base1 = m1 ? base1 : 0;
-    qsort(e, m, sizeof(*e), raw_cmp);
-    uint32_t over = 0;
-    for (uint32_t k = 1; k < m; k++) {
-        over += e[k].lo < e[k - 1].hi;
-    }
-    static bool told_over;
-    if (over && !told_over) {
-        told_over = true;
-        O2N_ERR("NVN: raw global memory: %u pool table entries overlap the one before (a CPU "
-                "address range that is also a GPU one); addresses there may miss",
-                over);
-    }
-    uint32_t s = (g_raw_slot + 1) % RAW_SLOTS;
-    for (uint32_t one = 0; one < 2; one++) {
-        uint32_t ts = one * RAW_SLOTS + s, *t = raw_table(ts), j = 0;
-        for (uint32_t k = 0; k < m; k++) {
-            if (one && e[k].win) {
-                continue;
-            }
-            uint32_t *w = t + 8 * (++j);
-            uint64_t d = e[k].gpu - (e[k].win ? base1 : base) - e[k].lo + ((uint64_t)e[k].win << 32);
-            w[0] = (uint32_t)e[k].lo, w[1] = (uint32_t)(e[k].lo >> 32);
-            w[2] = (uint32_t)e[k].hi, w[3] = (uint32_t)(e[k].hi >> 32);
-            w[4] = (uint32_t)d, w[5] = (uint32_t)(d >> 32);
-        }
-        for (uint32_t k = j; k < g_raw_n[ts]; k++) {
-            uint32_t *w = t + 8 * (k + 1);
-            w[0] = w[1] = ~0u;
-            w[2] = w[3] = w[4] = w[5] = 0;
-        }
-        g_raw_n[ts] = j;
-    }
-    /* The GPU's L2 may hold this table from RAW_SLOTS builds ago. */
-    dkCmdBufBarrier(cb, (g_l2_wait & 1) ? DkBarrier_Full : DkBarrier_None,
-                    DkInvalidateFlags_L2Cache | DkInvalidateFlags_Shader);
-    static uint32_t told, told_lost;
-    if (m > told) {
-        told = m * 2;
-        O2N_INFO("NVN: raw global memory: pool table of %u block(s), window 0 from GPU 0x%lx, "
-                 "window 1 (%u of them) from 0x%lx",
-                 m, (unsigned long)base, m1, (unsigned long)base1);
-    }
-    if (lost && !told_lost) {
-        told_lost = 1;
-        O2N_ERR("NVN: raw global memory: %u block(s) left out of the pool table (past %u entries "
-                "or past both 4 GiB windows): shader accesses there do nothing",
-                lost, RAW_ENTRIES - 1);
-    }
-    g_raw_slot = s;
-    g_raw_base = base;
-    g_raw_base1 = base1;
-    free(e);
-}
-
-/* The raw tables made on first need and built again (at most once a frame)
-   after GPU memory blocks came or went; g_raw_built names the build. False:
-   no memory for them. */
-static bool raw_refresh(DkCmdBuf cb)
-{
-    if (!g_raw_mb && !g_raw_failed) {
-        DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, RAW_TABLES * RAW_TABLE + DK_MEMBLOCK_ALIGNMENT);
-        g_raw_mb = memblock_create(&mm);
-        g_raw_failed = !g_raw_mb;
-        if (g_raw_failed) {
-            O2N_ERR("NVN: raw global memory: no memory for its pool tables; shader accesses "
-                    "through loaded addresses do nothing");
-            return false;
-        }
-        memset(dkMemBlockGetCpuAddr(g_raw_mb), 0, RAW_TABLES * RAW_TABLE + DK_MEMBLOCK_ALIGNMENT);
-        for (uint32_t s = 0; s < RAW_TABLES; s++) {
-            for (uint32_t k = 1; k < RAW_ENTRIES; k++) {
-                raw_table(s)[8 * k] = raw_table(s)[8 * k + 1] = ~0u;
-            }
-        }
-    }
-    if (g_raw_failed) {
-        return false;
-    }
-    uint32_t gen = __atomic_load_n(&g_raw_gen, __ATOMIC_ACQUIRE);
-    if (gen != g_raw_built && g_raw_frame != g_presents_seen) {
-        g_raw_built = gen;
-        g_raw_frame = g_presents_seen;
-        raw_build(cb);
-    }
-    return true;
-}
-
-/* The buffer of a raw global memory binding (nvn_pack.h O2N_PACK_SBUF_POOLS,
-   _POOL_LOG, _RAW, _RAW2); two: the shader has window 1. The write log (a
-   bit per entry the shader stored through) is nobody's to read. */
-static DkBufExtents raw_stage(DkCmdBuf cb, uint32_t slot, bool two)
-{
-    if (!raw_refresh(cb)) {
-        return (DkBufExtents){0, 0};
-    }
-    DkGpuAddr a = dkMemBlockGetGpuAddr(g_raw_mb);
-    if (slot == O2N_PACK_SBUF_POOLS) {
-        return (DkBufExtents){a + (g_raw_slot + (two ? 0 : RAW_SLOTS)) * RAW_TABLE, RAW_TABLE};
-    }
-    if (slot == O2N_PACK_SBUF_POOL_LOG) {
-        return (DkBufExtents){a + RAW_TABLES * RAW_TABLE, DK_MEMBLOCK_ALIGNMENT};
-    }
-    /* Window 1 without blocks: window 0, never read through it. */
-    uint64_t base = slot == O2N_PACK_SBUF_RAW2 && g_raw_base1 ? g_raw_base1 : g_raw_base;
-    return (DkBufExtents){base, base ? 0xFFFFFFFCu : 0};
-}
-
-/* The entry of table s holding game address a (entries 1..n sorted by
-   start, not overlapping), 0 for none. */
-static uint32_t raw_find(uint32_t s, uint64_t a)
-{
-    const uint32_t *t = raw_table(s);
-    uint32_t lo = 1, hi = g_raw_n[s] + 1;
-    while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
-        const uint32_t *e = t + 8 * mid;
-        if ((e[0] | (uint64_t)e[1] << 32) <= a) {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    const uint32_t *e = t + 8 * (lo - 1);
-    return lo > 1 && a < (e[2] | (uint64_t)e[3] << 32) ? lo - 1 : 0;
-}
-
-/* Diagnostics: how many of the 8-byte words (not 0) in the first storage
-   buffer of a shader with raw global memory are in the pool table. A
-   shader may keep a list of indirect draw records there and reset each
-   record through raw memory: one in no entry is not reset. */
-static void raw_note(const NvnReplayState *rs, const NvnShader *s, uint32_t ns)
-{
-    const uint64_t *w = NULL;
-    uint32_t n = 0;
-    for (uint32_t j = 0; j < s->nsbuf && !w && g_raw_mb && ns < NVN_STAGES; j++) {
-        uint32_t gs = s->sbuf[j].slot;
-        if (gs < 16 && rs->ssbo[ns][gs][0] && rs->ssbo[ns][gs][1] >= 8) {
-            uint64_t sz = rs->ssbo[ns][gs][1] < (512u << 10) ? rs->ssbo[ns][gs][1] : (512u << 10);
-            n = (uint32_t)(sz / 8);
-            w = (const uint64_t *)gpu_cpu_any(rs->ssbo[ns][gs][0], (uint64_t)n * 8);
-        }
-    }
-    uint32_t used = 0, in = 0;
-    uint64_t miss = 0;
-    for (uint32_t i = 0; w && i < n; i++) {
-        uint64_t a = w[i];
-        if (a) {
-            used++;
-            if (raw_find(g_raw_slot, a)) {
-                in++;
-            } else if (!miss) {
-                miss = a;
-            }
-        }
-    }
-    O2N_INFO("NVN: shader %016lx (raw global memory), frame %lu: %s %u words not 0 in its first "
-             "storage buffer, %u in the pool table, %u in no entry (first 0x%lx); %u table "
-             "entries",
-             (unsigned long)s->key, (unsigned long)g_presents_seen,
-             w ? "of" : "not readable:", used, in, used - in, (unsigned long)miss,
-             g_raw_n[g_raw_slot]);
-}
-
-/* The shader of stage st in the program in slot (the first, as there is
-   one), NULL if none or the program is not loaded. */
+/* The shader for deko3d stage st in program slot (there is one at most).
+   NULL: none, or the program is not loaded. */
 static NvnShader *prog_stage_shader(uint32_t slot, uint32_t st)
 {
-    NvnProgHost *p = nvn_prog_host(slot);
-    if (!p || p->state != 1) {
-        return NULL;
-    }
-    for (uint32_t i = 0; i < p->n; i++) {
+    const NvnProgHost *p = nvn_prog_host(slot);
+    const uint32_t n = p && p->state == 1 ? p->n : 0;
+    for (uint32_t i = 0; i < n; i++) {
         if (p->sh[i]->dk_stage == st) {
             return p->sh[i];
         }
@@ -7853,247 +7342,866 @@ static NvnShader *prog_stage_shader(uint32_t slot, uint32_t st)
     return NULL;
 }
 
-static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_t qi)
+/* The NVN stage a deko3d stage stands for (k_dk_stage the other way). */
+static const uint8_t k_nvn_stage[DkStage_Compute + 1] = {
+    [DkStage_Vertex] = NVN_STAGE_VERTEX,     [DkStage_TessCtrl] = NVN_STAGE_TESS_CONTROL,
+    [DkStage_TessEval] = NVN_STAGE_TESS_EVALUATION, [DkStage_Geometry] = NVN_STAGE_GEOMETRY,
+    [DkStage_Fragment] = NVN_STAGE_FRAGMENT, [DkStage_Compute] = NVN_STAGE_COMPUTE,
+};
+
+/* The handle behind a shader's texture binding. A texture query on an image
+   (TXQ) names an image slot: its handle works as a texture's, sampler 0. */
+static inline DkResHandle tex_handle(const NvnReplayState *rs, uint32_t ns, uint32_t slot)
 {
-    /* Each stage's shader from the program bound at that stage. */
-    uint32_t st0 = compute ? DkStage_Compute : 0;
-    uint32_t st1 = compute ? DkStage_Compute + 1u : DkStage_MaxGraphics;
-    uint8_t miss = compute ? 2 : 1;
-    /* Graphics: only the stages a bind or a program change touched (gdirty);
-       the GPU keeps the others' bindings. Every stage while gpu_marks lists
-       each draw's textures. A stage that reads raw global memory is bound
-       again when the raw tables were built again since (raw_refresh first,
-       so every stage bound here gets the same build). Compute binds all it
-       uses at each dispatch. */
-    uint32_t todo = 1u << DkStage_Compute;
-    if (compute) {
-        rs->sbuf_missing &= (uint8_t)~miss;
+    return (DkResHandle)(slot & O2N_PACK_TEX_FROM_IMAGE ? rs->img[ns][slot & 7]
+                                                        : rs->tex[ns][slot & 31]);
+}
+
+/* --- diagnostics: what the shaders of a draw or dispatch read ----------------- */
+
+/* Whether this is the first draw of a program whose vertex shader reads its
+   own constants (32 programs at most). */
+static SELDOM bool own_first(const NvnReplayState *rs)
+{
+    static uint64_t seen[32];
+    static uint32_t n;
+    const uint32_t slot = rs->gprog[DkStage_Vertex];
+    const NvnShader *vs = slot && n < 32 ? prog_stage_shader(slot, DkStage_Vertex) : NULL;
+    return vs && reads_bank(vs, O2N_PACK_CBUF_OWN) && key_note(seen, &n, 32, slot);
+}
+
+/* A constant bank of the shader: its first 8 words. */
+static void skip_log_cbuf(const NvnReplayState *rs, const char *tag, uint32_t st, uint32_t ns,
+                          const NvnShader *s, const NvnBind *b)
+{
+    uint64_t at = 0, size = 0;
+    const void *cpu = NULL;
+    const uint32_t game = b->slot - O2N_PACK_CBUF_GAME;
+    if (b->slot == O2N_PACK_CBUF_OWN) {
+        at = s->c1_gpu;
+        size = s->c1_size;
+        cpu = at ? c1_cpu(at) : NULL;
+    } else if (game < 16) {
+        at = rs->ubo[ns][game][0];
+        size = rs->ubo[ns][game][1];
+        cpu = at && size >= 32 ? gpu_cpu_any(at, 32) : NULL;
+    }
+    uint32_t w[8] = {0};
+    if (cpu && size >= sizeof(w)) {
+        memcpy(w, cpu, sizeof(w));
+    }
+    O2N_INFO("NVN: %s:   stage %u shader %016lx binding %u = bank %u at 0x%lx (0x%lx "
+             "bytes)%s %08x %08x %08x %08x %08x %08x %08x %08x",
+             tag, st, (unsigned long)s->key, (unsigned)b->binding, (unsigned)b->slot,
+             (unsigned long)at, (unsigned long)size, cpu ? ":" : ", words not readable:", w[0],
+             w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+}
+
+/* A storage buffer from a game slot (or a uniform one read as such): its
+   first 4 words and the pool it is in, -1 for one not known. */
+static void skip_log_sbuf(const NvnReplayState *rs, const char *tag, uint32_t st, uint32_t ns,
+                          const NvnShader *s, const NvnBind *b)
+{
+    const bool uniform = (b->slot & ~15u) == O2N_PACK_SBUF_FROM_UBO;
+    if (!uniform && b->slot >= 16) {
+        return;
+    }
+    const uint32_t slot = b->slot & 15u;
+    const uint64_t *buf = uniform ? rs->ubo[ns][slot] : rs->ssbo[ns][slot];
+    const void *cpu = buf[0] && buf[1] >= 16 ? gpu_cpu_any(buf[0], 16) : NULL;
+    const int pool = buf[0] ? o2n_nvn_gpu_pool(buf[0]) : 0;
+    uint32_t w[4] = {0};
+    if (cpu) {
+        memcpy(w, cpu, sizeof(w));
+    }
+    O2N_INFO("NVN: %s:   stage %u shader %016lx storage binding %u = %s slot %u at "
+             "0x%lx (0x%lx bytes, pool %d flags 0x%x)%s %08x %08x %08x %08x",
+             tag, st, (unsigned long)s->key, (unsigned)b->binding,
+             uniform ? "uniform buffer" : "storage buffer", slot, (unsigned long)buf[0],
+             (unsigned long)buf[1], pool, pool > 0 ? g_nvn.pools[pool - 1].flags : 0u,
+             cpu ? ":" : ", words not readable:", w[0], w[1], w[2], w[3]);
+}
+
+/* A texture: its handle, and what the descriptor in the bound pool says. */
+static void skip_log_tex(const NvnReplayState *rs, const char *tag, uint32_t st, uint32_t ns,
+                         const NvnShader *s, const NvnBind *b)
+{
+    const uint32_t h = (uint32_t)tex_handle(rs, ns, b->slot), id = h & 0xFFFFFu;
+    const uint32_t *d = NULL;
+    if (rs->tex_pool[0] && id < rs->tex_pool[1]) {
+        d = (const uint32_t *)gpu_cpu_any(rs->tex_pool[0] + id * 32ull, 32);
+    }
+    O2N_INFO("NVN: %s:   stage %u shader %016lx texture binding %u: handle 0x%08x, "
+             "descriptor %u: image at 0x%lx, %ux%u%s",
+             tag, st, (unsigned long)s->key, (unsigned)b->binding, h, id,
+             d ? (unsigned long)tic_addr(d) : 0ul, d ? (d[4] & 0xFFFFu) + 1 : 0,
+             d ? (d[5] & 0xFFFFu) + 1 : 0, d ? "" : " (descriptor not readable)");
+}
+
+/* All a shader reads. tag tells why: "gpu_skip" for work left out (the first
+   8 draws and 8 dispatches), "own constants" for own_first. */
+static SELDOM void skip_log_shader(const NvnQueueHost *q, const char *tag, uint32_t st,
+                            const NvnShader *s)
+{
+    const NvnReplayState *rs = &q->rs;
+    const uint32_t ns = k_nvn_stage[st];
+    for (uint32_t k = 0; k < s->ncbuf; k++) {
+        skip_log_cbuf(rs, tag, st, ns, s, &s->cbuf[k]);
+    }
+    for (uint32_t k = 0; k < s->nsbuf; k++) {
+        skip_log_sbuf(rs, tag, st, ns, s, &s->sbuf[k]);
+    }
+    for (uint32_t k = 0; k < s->ntex; k++) {
+        skip_log_tex(rs, tag, st, ns, s, &s->tex[k]);
+    }
+}
+
+/* The shaders of the programs bound for graphics. */
+static SELDOM void skip_log_stages(const NvnQueueHost *q, const char *tag)
+{
+    for (uint32_t st = 0; st < DkStage_MaxGraphics; st++) {
+        const NvnShader *s = prog_stage_shader(q->rs.gprog[st], st);
+        if (s) {
+            skip_log_shader(q, tag, st, s);
+        }
+    }
+}
+
+/* An indexed draw: its first 12 indices, then its shaders. */
+static SELDOM void skip_log_idx(NvnQueueHost *q, const RecDrawIdx *r, const char *tag)
+{
+    const uint32_t width = r->type < 2 ? 1u << r->type : 4;
+    const uint32_t n = r->count < 12 ? r->count : 12;
+    const uint8_t *ib = r->ib ? gpu_cpu_any(r->ib, (uint64_t)n * width) : NULL;
+    char list[160] = "";
+    size_t len = 0;
+    for (uint32_t i = 0; ib && i < n && len + 12 < sizeof(list); i++) {
+        uint32_t index = 0;
+        memcpy(&index, ib + (size_t)i * width, width);
+        len += (size_t)snprintf(list + len, sizeof(list) - len, i ? " %u" : "%u", index);
+    }
+    O2N_INFO("NVN: %s: queue %u, a draw of %u indices (type %u at 0x%lx: %s), %u "
+             "instances from %u, base vertex %d",
+             tag, queue_index(q) + 1, r->count, r->type, (unsigned long)r->ib,
+             ib ? list : "not readable", r->instances, r->base_instance, r->base_vertex);
+    skip_log_stages(q, tag);
+}
+
+/* A direct draw gpu_skip left out: logged when its vertices times instances
+   are more than twice the most logged so far. Shows whether the draws of a
+   listed shader ever ask for far more work than usual. */
+static SELDOM void skip_big(const NvnQueueHost *q, uint32_t count, uint32_t inst)
+{
+    static uint64_t most;
+    const uint64_t work = (uint64_t)count * (inst ? inst : 1);
+    if (work <= 2 * most) {
+        return;
+    }
+    most = work;
+    O2N_INFO("NVN: gpu_skip: queue %u, the largest draw left out so far: %u vertices x %u "
+             "instances",
+             queue_index(q) + 1, count, inst);
+}
+
+/* A dispatch gpu_skip left out, the first 8. groups NULL: indirect. */
+static SELDOM void skip_log_dispatch(const NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
+{
+    static uint32_t told;
+    if (told == 8) {
+        return;
+    }
+    told++;
+    static const uint32_t none[3];
+    const uint32_t *g = groups ? groups : none;
+    O2N_INFO("NVN: gpu_skip: queue %u, a dispatch of shader %016lx: %u x %u x %u groups%s",
+             queue_index(q) + 1, (unsigned long)cs->key, g[0], g[1], g[2],
+             groups ? "" : " (indirect)");
+    skip_log_shader(q, "gpu_skip", DkStage_Compute, cs);
+}
+
+/* gpu_marks: the handles each queue bound last, [0] for its graphics stages
+   and [1] for compute. A mark takes them along for the draw or dispatch
+   behind it. */
+#define MK_TEX 6u
+typedef struct {
+    uint32_t h[MK_TEX];
+    uint8_t n, total; /* handles kept, and bound */
+    uint8_t img;      /* bit i: h[i] is an image's */
+} MkTex;
+static MkTex g_mk_cur[NVN_MAX_QUEUES][2];
+static bool g_mk_want;
+
+static void mk_tex(uint32_t qi, bool compute, uint32_t h, bool image)
+{
+    if (!g_mk_want || qi >= NVN_MAX_QUEUES) {
+        return;
+    }
+    MkTex *m = &g_mk_cur[qi][compute];
+    if (m->n < MK_TEX) {
+        m->h[m->n] = h;
+        m->img |= (uint8_t)(image << m->n);
+        m->n++;
+    }
+    m->total += m->total < UINT8_MAX;
+}
+
+/* With diagnostics on: logs a texture or image binding whose handle leads
+   nowhere: its descriptor has image address 0 (number 0, an empty one, one
+   never written), where the GPU then reads, or is not in the bound pool.
+   Once for each shader and binding, TEX0_MAX lines at most. */
+#define TEX0_MAX 24u
+static uint64_t g_tex0_seen[TEX0_MAX];
+static uint32_t g_tex0_n;
+static SELDOM void tex0_check(const NvnReplayState *rs, const NvnShader *s, uint32_t binding,
+                       uint32_t slot, uint32_t h, bool image)
+{
+    if (g_tex0_n >= TEX0_MAX || !rs->tex_pool[0]) {
+        return;
+    }
+    const uint32_t id = h & 0xFFFFFu;
+    const uint32_t *d = tic_words(rs, id);
+    const char *what;
+    if (id >= rs->tex_pool[1]) {
+        what = "is past the bound pool";
+    } else if (!d || tic_addr(d)) {
+        return; /* the CPU cannot read it, or it is fine */
+    } else if (d[0] | d[1] | d[2] | d[3] | d[4] | d[5]) {
+        what = "has image address 0";
     } else {
-        todo = rs->gdirty;
-        rs->gdirty = 0;
-        if (g_mk_want) {
-            todo = (1u << DkStage_MaxGraphics) - 1u;
-        }
-        if (rs->graw && raw_refresh(cb) && rs->raw_seen != g_raw_built) {
-            todo |= rs->graw;
-            rs->raw_seen = g_raw_built;
-        }
+        what = "is empty (image address 0)";
     }
-    g_cs_owner = qi < NVN_MAX_QUEUES ? qi : g_cs_owner; /* big_dispatch sets its own */
-    if (g_mk_want && qi < NVN_MAX_QUEUES) {
-        memset(&g_mk_cur[qi][compute], 0, sizeof(MkTex));
+    const uint64_t place = (uint64_t)binding << 56 ^ (uint64_t)image << 63;
+    if (key_note(g_tex0_seen, &g_tex0_n, TEX0_MAX, s->key ^ place)) {
+        O2N_ERR("NVN: shader %016lx (deko3d stage %u) %s binding %u (game slot 0x%x) has handle "
+                "0x%08x: descriptor %u %s",
+                (unsigned long)s->key, s->dk_stage, image ? "image" : "texture", binding, slot, h,
+                id, what);
     }
-    for (uint32_t sti = st0; sti < st1; sti++) {
-        if (!(todo & (1u << sti))) {
+}
+
+static uint64_t g_presents_seen; /* the game's presents so far (pass_present) */
+
+/* --- raw global memory --------------------------------------------------------
+ *
+ * A shader may load an address from memory and go through it (the
+ * translator's GlobalToStorage.TryGenerateRawStorageOp). That address is
+ * the game's: the CPU address of pool memory, which on a Switch 2 is the GPU
+ * one too, or an address in a virtual pool's GPU range. The translated code
+ * looks for the block it is in in a table, adds that block's delta, and
+ * accesses the sum in one large storage buffer, the window
+ * (IGpuAccessor.QueryHostRawWindow).
+ *
+ * The table is RAW_ENTRIES RawRow, sorted by start; row 0 is empty, rows not
+ * used start at ~0. What it holds:
+ *  - pool memory by CPU address: a pool with one block over all of it gives
+ *    one row, any other a row for each run of windows on the same partial
+ *    block, clipped to that run so that no two rows overlap;
+ *  - by the GPU addresses the runtime itself hands out (GetBufferAddress,
+ *    BufferGetAddress): whole-pool blocks, partial blocks, virtual pools.
+ *
+ * A storage buffer reaches 4 GiB. Window 0 starts at the lowest block.
+ * Window 1 (O2N_PACK_SBUF_RAW2) starts at the lowest block that window 0
+ * does not hold to its end; its rows' deltas have 1 << 32 added, so the high
+ * word of the moved address picks the window. What neither holds is left
+ * out: accesses there do nothing. For shaders translated for one window a
+ * second table leaves window 1's rows out as well.
+ *
+ * Tables are made again when GPU blocks came or went, once a frame at most,
+ * each time in the next of RAW_SLOTS places: the GPU may still read the
+ * last ones. */
+#define RAW_ENTRIES 8192u
+#define RAW_SLOTS 4u
+#define RAW_TABLE (RAW_ENTRIES * sizeof(RawRow))
+#define RAW_TABLES (2u * RAW_SLOTS) /* place s: table s, and RAW_SLOTS + s for one window */
+#define RAW_WINDOW (1ull << 32)
+
+/* As the shaders read it; end is exclusive. */
+typedef struct {
+    uint64_t start, end, delta;
+    uint32_t hint, unused; /* hint 0: none */
+} RawRow;
+_Static_assert(sizeof(RawRow) == 32, "raw table row");
+
+typedef struct {
+    uint64_t lo, hi, gpu; /* the addresses, and where the GPU has them */
+    uint32_t win;
+} RawEnt;
+
+/* A table in the making. */
+typedef struct {
+    RawEnt *e;
+    uint32_t n, lost;
+} RawList;
+
+static DkMemBlock g_raw_mb;
+static bool g_raw_failed;
+static uint32_t g_raw_built;        /* g_raw_gen at the last build */
+static uint64_t g_raw_frame = ~0ull; /* ... and its frame */
+static uint32_t g_raw_slot, g_raw_n[RAW_TABLES];
+static uint64_t g_raw_base, g_raw_base1; /* the windows; base1 0: not needed */
+
+static void raw_add(RawList *l, uint64_t lo, uint64_t size, uint64_t gpu)
+{
+    if (!size || lo + size < lo) {
+        return;
+    }
+    if (l->n == RAW_ENTRIES - 1) {
+        l->lost++;
+        return;
+    }
+    l->e[l->n++] = (RawEnt){.lo = lo, .hi = lo + size, .gpu = gpu};
+}
+
+static int raw_cmp(const void *a, const void *b)
+{
+    const uint64_t x = ((const RawEnt *)a)->lo, y = ((const RawEnt *)b)->lo;
+    return (x > y) - (x < y);
+}
+
+static RawRow *raw_table(uint32_t s)
+{
+    return (RawRow *)dkMemBlockGetCpuAddr(g_raw_mb) + (size_t)s * RAW_ENTRIES;
+}
+
+/* The rows of one pool. */
+static void raw_add_pool(RawList *l, const NvnPoolHost *h)
+{
+    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
+    const bool whole = __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && h->gpu;
+    if (whole) {
+        raw_add(l, h->gpu, h->size, h->gpu);
+    }
+    if (!cpu || (h->flags & NVN_POOL_VIRTUAL)) {
+        return;
+    }
+    for (const NvnRange *r = h->ranges; r; r = r->next) {
+        raw_add(l, r->gpu, r->hi - r->lo, r->gpu);
+    }
+    if (whole) {
+        raw_add(l, cpu, h->size, h->gpu);
+        return;
+    }
+    NvnRange **win = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
+    const uint32_t nwin = win ? h->nwin : 0;
+    for (uint32_t w = 0, next; w < nwin; w = next) {
+        const NvnRange *r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
+        next = w + 1;
+        while (next < nwin && __atomic_load_n(&win[next], __ATOMIC_ACQUIRE) == r) {
+            next++;
+        }
+        if (!r) {
             continue;
         }
-        if (!compute) {
-            rs->gsbuf_miss &= (uint8_t)~(1u << sti);
+        uint64_t lo = (uint64_t)w << NVN_RANGE_SHIFT, hi = (uint64_t)next << NVN_RANGE_SHIFT;
+        lo = lo < r->lo ? r->lo : lo;
+        hi = hi > r->hi ? r->hi : hi;
+        if (lo < hi) {
+            raw_add(l, cpu + lo, hi - lo, r->gpu + (lo - r->lo));
         }
-        /* Graphics: the stage's shader draw_ready found (it runs first, and
-           finds them again after a bind or a program change). */
-        NvnShader *s = compute ? prog_stage_shader(rs->cprog, sti) : rs->gsh[sti];
+    }
+}
+
+/* Places the windows and drops what is in neither. base1 0: window 0 holds
+   all that is left. Returns how many rows are window 1's. */
+static uint32_t raw_windows(RawList *l, uint64_t *base, uint64_t *base1)
+{
+    uint64_t b0 = ~0ull, b1 = ~0ull;
+    for (uint32_t k = 0; k < l->n; k++) {
+        b0 = l->e[k].gpu < b0 ? l->e[k].gpu : b0;
+    }
+    for (uint32_t k = 0; k < l->n; k++) {
+        const RawEnt *e = &l->e[k];
+        if (e->gpu - b0 + (e->hi - e->lo) > RAW_WINDOW && e->gpu < b1) {
+            b1 = e->gpu;
+        }
+    }
+    uint32_t kept = 0, second = 0;
+    for (uint32_t k = 0; k < l->n; k++) {
+        RawEnt e = l->e[k];
+        const uint64_t size = e.hi - e.lo;
+        e.win = e.gpu - b0 + size > RAW_WINDOW;
+        if (e.win && e.gpu - b1 + size > RAW_WINDOW) {
+            l->lost++;
+            continue;
+        }
+        second += e.win;
+        l->e[kept++] = e;
+    }
+    *base = l->n ? b0 : 0;
+    *base1 = second ? b1 : 0;
+    l->n = kept;
+    return second;
+}
+
+/* Writes the sorted rows to table s, window 1's only with both. */
+static void raw_write(uint32_t s, const RawList *l, bool both, uint64_t base, uint64_t base1)
+{
+    RawRow *row = raw_table(s);
+    uint32_t n = 0;
+    for (uint32_t k = 0; k < l->n; k++) {
+        const RawEnt *e = &l->e[k];
+        if (e->win && !both) {
+            continue;
+        }
+        n++;
+        row[n].start = e->lo;
+        row[n].end = e->hi;
+        row[n].delta = e->gpu - e->lo - (e->win ? base1 - RAW_WINDOW : base);
+    }
+    /* Rows the table had more of before. */
+    for (uint32_t k = n + 1; k <= g_raw_n[s]; k++) {
+        row[k].start = ~0ull;
+        row[k].end = 0;
+        row[k].delta = 0;
+    }
+    g_raw_n[s] = n;
+}
+
+static SELDOM void raw_build(DkCmdBuf cb)
+{
+    RawList l = {.e = malloc(sizeof(RawEnt) * (RAW_ENTRIES - 1))};
+    if (!l.e) {
+        return;
+    }
+    const uint32_t top = nvn_pools_top();
+    for (uint32_t i = 0; i < top; i++) {
+        const NvnPoolHost *h = &g_nvn.pools[i];
+        if (__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) && !(h->flags & NVN_POOL_SHADER_CODE)) {
+            raw_add_pool(&l, h);
+        }
+    }
+    uint64_t base, base1;
+    const uint32_t second = raw_windows(&l, &base, &base1);
+    qsort(l.e, l.n, sizeof(*l.e), raw_cmp);
+    uint32_t overlaps = 0;
+    for (uint32_t k = 1; k < l.n; k++) {
+        overlaps += l.e[k].lo < l.e[k - 1].hi;
+    }
+    if (overlaps) {
+        ONCE("NVN: raw global memory: %u pool table entries overlap the one before (a CPU "
+             "address range that is also a GPU one); addresses there may miss",
+             overlaps);
+    }
+    const uint32_t s = (g_raw_slot + 1) % RAW_SLOTS;
+    raw_write(s, &l, true, base, base1);
+    raw_write(RAW_SLOTS + s, &l, false, base, base1);
+    /* This place was in use RAW_SLOTS builds ago and may be in the L2. */
+    dkCmdBufBarrier(cb, (g_l2_wait & 1) ? DkBarrier_Full : DkBarrier_None,
+                    DkInvalidateFlags_L2Cache | DkInvalidateFlags_Shader);
+    static uint32_t told;
+    if (l.n > told) {
+        told = l.n * 2;
+        O2N_INFO("NVN: raw global memory: pool table of %u block(s), window 0 from GPU 0x%lx, "
+                 "window 1 (%u of them) from 0x%lx",
+                 l.n, (unsigned long)base, second, (unsigned long)base1);
+    }
+    if (l.lost) {
+        ONCE("NVN: raw global memory: %u block(s) left out of the pool table (past %u entries "
+             "or past both 4 GiB windows): shader accesses there do nothing",
+             l.lost, RAW_ENTRIES - 1);
+    }
+    g_raw_slot = s;
+    g_raw_base = base;
+    g_raw_base1 = base1;
+    free(l.e);
+}
+
+/* Memory for the tables, empty; behind them the write log. */
+static SELDOM bool raw_alloc(void)
+{
+    const uint32_t size = RAW_TABLES * RAW_TABLE + DK_MEMBLOCK_ALIGNMENT;
+    DkMemBlockMaker mk;
+    dkMemBlockMakerDefaults(&mk, g_nvn.dev, size);
+    g_raw_mb = memblock_create(&mk);
+    if (!g_raw_mb) {
+        O2N_ERR("NVN: raw global memory: no memory for its pool tables; shader accesses "
+                "through loaded addresses do nothing");
+        return false;
+    }
+    memset(dkMemBlockGetCpuAddr(g_raw_mb), 0, size);
+    for (uint32_t s = 0; s < RAW_TABLES; s++) {
+        RawRow *row = raw_table(s);
+        for (uint32_t k = 1; k < RAW_ENTRIES; k++) {
+            row[k].start = ~0ull;
+        }
+    }
+    return true;
+}
+
+/* Brings the tables up to date (g_raw_built names the build in use): made at
+   the first need, then again after GPU blocks came or went, at most once a
+   frame. False: there is no memory for them. */
+static bool raw_refresh(DkCmdBuf cb)
+{
+    if (!g_raw_mb && !g_raw_failed) {
+        g_raw_failed = !raw_alloc();
+    }
+    if (g_raw_failed) {
+        return false;
+    }
+    const uint32_t gen = __atomic_load_n(&g_raw_gen, __ATOMIC_ACQUIRE);
+    if (gen != g_raw_built && g_presents_seen != g_raw_frame) {
+        g_raw_frame = g_presents_seen;
+        g_raw_built = gen;
+        raw_build(cb);
+    }
+    return true;
+}
+
+/* What goes behind a raw binding slot (nvn_pack.h O2N_PACK_SBUF_POOLS,
+   _POOL_LOG, _RAW, _RAW2). two: the shader knows window 1. */
+static DkBufExtents raw_stage(DkCmdBuf cb, uint32_t slot, bool two)
+{
+    if (!raw_refresh(cb)) {
+        return (DkBufExtents){0, 0};
+    }
+    const DkGpuAddr tables = dkMemBlockGetGpuAddr(g_raw_mb);
+    uint64_t base = g_raw_base;
+    switch (slot) {
+    case O2N_PACK_SBUF_POOLS:
+        return (DkBufExtents){tables + (two ? g_raw_slot : RAW_SLOTS + g_raw_slot) * RAW_TABLE,
+                              RAW_TABLE};
+    case O2N_PACK_SBUF_POOL_LOG:
+        /* Shaders set a bit here for each row they stored through. Nobody
+           reads it. */
+        return (DkBufExtents){tables + RAW_TABLES * RAW_TABLE, DK_MEMBLOCK_ALIGNMENT};
+    case O2N_PACK_SBUF_RAW2:
+        /* Not needed: anything bound does, as no row leads there. */
+        base = g_raw_base1 ? g_raw_base1 : base;
+        break;
+    }
+    return (DkBufExtents){base, base ? 0xFFFFFFFCu : 0};
+}
+
+/* Whether game address a is in a row of table s. */
+static bool raw_find(uint32_t s, uint64_t a)
+{
+    const RawRow *row = raw_table(s);
+    uint32_t below = 0, above = g_raw_n[s] + 1; /* below starts at or before a */
+    while (above - below > 1) {
+        const uint32_t mid = below + (above - below) / 2;
+        if (row[mid].start <= a) {
+            below = mid;
+        } else {
+            above = mid;
+        }
+    }
+    return below && a < row[below].end;
+}
+
+/* Diagnostics: takes the first storage buffer of a shader with raw global
+   memory as a list of 8-byte addresses and logs how many of them the pool
+   table has. Such a buffer can list indirect draw records that the shader
+   resets through raw memory: one the table does not have keeps its old
+   contents. */
+static SELDOM void raw_note(const NvnReplayState *rs, const NvnShader *s, uint32_t ns)
+{
+    const uint64_t *list = NULL;
+    uint32_t n = 0;
+    for (uint32_t j = 0; j < s->nsbuf && !list && g_raw_mb; j++) {
+        const uint32_t slot = s->sbuf[j].slot;
+        const uint64_t *buf = slot < 16 ? rs->ssbo[ns][slot] : NULL;
+        if (buf && buf[0] && buf[1] >= 8) {
+            n = (uint32_t)((buf[1] < (512u << 10) ? buf[1] : (512u << 10)) / 8);
+            list = (const uint64_t *)gpu_cpu_any(buf[0], (uint64_t)n * 8);
+        }
+    }
+    uint32_t used = 0, missing = 0;
+    uint64_t first = 0;
+    for (uint32_t i = 0; list && i < n; i++) {
+        const uint64_t a = list[i];
+        used += a != 0;
+        if (a && !raw_find(g_raw_slot, a)) {
+            first = missing++ ? first : a;
+        }
+    }
+    O2N_INFO("NVN: shader %016lx (raw global memory), frame %lu: %s %u words not 0 in its first "
+             "storage buffer, %u in the pool table, %u in no entry (first 0x%lx); %u table "
+             "entries",
+             (unsigned long)s->key, (unsigned long)g_presents_seen,
+             list ? "of" : "not readable:", used, used - missing, missing, (unsigned long)first,
+             g_raw_n[g_raw_slot]);
+}
+
+/* --- the bindings of a stage --------------------------------------------------
+ *
+ * From the replay's state to the bindings of shader s (deko3d stage st, NVN
+ * stage ns). w: gathered there (a graphics stage); NULL: sent one by one
+ * (compute). */
+
+static SELDOM void unbound_cbuf_log(const NvnShader *s, uint32_t bank)
+{
+    if (g_unbound_cbuf >= 8) {
+        return;
+    }
+    g_unbound_cbuf++;
+    O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads constant bank %u: %s",
+             (unsigned long)s->key, s->dk_stage, bank,
+             bank == O2N_PACK_CBUF_OWN  ? "its own constants were not kept"
+             : bank == O2N_PACK_CBUF_C2 ? "the block for it failed"
+                                        : "the game bound no uniform buffer at that "
+                                          "slot (bank - 3)");
+}
+
+static inline void emit_cbufs(DkCmdBuf cb, NvnReplayState *rs, StageBinds *w, const NvnShader *s,
+                              DkStage st, uint32_t ns)
+{
+    for (const NvnBind *b = s->cbuf, *end = b + s->ncbuf; b < end; b++) {
+        /* The slot is the bank the original code reads (nvn_pack.h). */
+        const uint32_t bank = b->slot, game = bank - O2N_PACK_CBUF_GAME;
+        DkBufExtents e = {0, 0};
+        if (game < 16) {
+            const uint64_t *buf = rs->ubo[ns][game];
+            /* The GPU takes at most 64 KiB a uniform buffer. */
+            e.addr = buf[0];
+            e.size = buf[1] < 0x10000 ? (uint32_t)buf[1] : 0x10000;
+            if (e.addr && e.size) {
+                note_uncached_buf(e.addr, 3, "uniform");
+            }
+        } else if (bank == O2N_PACK_CBUF_OWN) {
+            e = (DkBufExtents){s->c1_gpu, s->c1_size};
+        } else if (bank == 0) {
+            e = c0_stage(cb, rs, st, ns);
+        } else if (bank == O2N_PACK_CBUF_C2) {
+            e = c2_stage(cb, rs, st, ns);
+        } else if (bank == O2N_PACK_CBUF_PUSH) {
+            e = push_stage(cb, rs, st);
+        }
+        if (e.addr && e.size) {
+            bind_ubo(cb, w, st, b->binding, e);
+            if (!b->binding) {
+                /* No pack does that: the support buffer's place is taken. */
+                rs->support_sent &= (uint8_t)~(1u << st);
+            }
+        } else if (bank) {
+            unbound_cbuf_log(s, bank);
+        }
+    }
+}
+
+/* A binding of raw global memory. */
+static SELDOM void emit_raw(DkCmdBuf cb, const NvnReplayState *rs, StageBinds *w, const NvnShader *s,
+                     DkStage st, uint32_t ns, const NvnBind *b)
+{
+    bool two = false;
+    for (uint32_t j = 0; j < s->nsbuf; j++) {
+        two |= s->sbuf[j].slot == O2N_PACK_SBUF_RAW2;
+    }
+    const DkBufExtents e = raw_stage(cb, b->slot, two);
+    if (e.addr && e.size) {
+        bind_sbuf(cb, w, st, b->binding, e);
+    }
+    /* 8 notes a run, 300 frames apart or more. */
+    static uint32_t told;
+    static uint64_t next;
+    if (b->slot == O2N_PACK_SBUF_POOLS && g_o2n_gfx.diagnostics && told < 8 &&
+        (!told || g_presents_seen >= next)) {
+        told++;
+        next = g_presents_seen + 300;
+        raw_note(rs, s, ns);
+    }
+}
+
+/* False: a storage buffer has neither the game's buffer nor the stand-in, so
+   the draw or dispatch must not run (sbuf_skip). */
+static inline bool emit_sbufs(DkCmdBuf cb, const NvnReplayState *rs, StageBinds *w,
+                              const NvnShader *s, DkStage st, uint32_t ns)
+{
+    bool all = true;
+    for (const NvnBind *b = s->sbuf, *end = b + s->nsbuf; b < end; b++) {
+        if (b->slot >= O2N_PACK_SBUF_POOLS && b->slot <= O2N_PACK_SBUF_RAW2) {
+            emit_raw(cb, rs, w, s, st, ns, b);
+            continue;
+        }
+        /* A game slot, or a uniform buffer the shader reads through global
+           memory (nvn_pack.h O2N_PACK_SBUF_FROM_UBO). */
+        const bool uniform = (b->slot & ~15u) == O2N_PACK_SBUF_FROM_UBO;
+        if (!uniform && b->slot >= 16) {
+            continue; /* O2N_SBUF_NONE */
+        }
+        const uint32_t slot = b->slot & 15u;
+        const uint64_t *buf = uniform ? rs->ubo[ns][slot] : rs->ssbo[ns][slot];
+        DkBufExtents e = {buf[0], buf[1] < UINT32_MAX ? (uint32_t)buf[1] : UINT32_MAX};
+        /* An address with size 0 is bound like any other: code for the
+           Switch 2 does not look at the size either. */
+        if ((!e.addr || !e.size) && g_unbound_sbuf < 8) {
+            g_unbound_sbuf++;
+            O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads %s slot %u: the game "
+                     "bound %s there (size %lu)",
+                     (unsigned long)s->key, s->dk_stage, uniform ? "uniform" : "storage", slot,
+                     e.addr ? "a buffer of size 0" : "no buffer", (unsigned long)e.size);
+        }
+        if (!e.addr) {
+            /* Shaders often touch an unbound slot only if their constants
+               say so: a block of zeros takes its place. */
+            e = (DkBufExtents){standin_block(), STANDIN_SIZE};
+            if (!e.addr) {
+                all = false;
+                continue;
+            }
+        }
+        /* The address goes out as the game gave it, aligned or not: the
+           translated code counts its offsets from there, those it knows and
+           those it finds in bank 0's table (c0_stage). (Packs from before
+           the latter rule round such an access down to 16 bytes:
+           third_party/ryujinx-shader/README.md.) */
+        const int pool = g_o2n_gfx.diagnostics ? note_pool(e.addr) : 0;
+        if (pool > 0) {
+            /* Atomics on storage buffers run in the GPU's L2. */
+            note_uncached((uint32_t)pool, s->key ^ (uint64_t)b->binding << 40,
+                          "storage binding %u of shader %016lx at 0x%lx", b->binding,
+                          (unsigned long)s->key, (unsigned long)e.addr);
+        }
+        bind_sbuf(cb, w, st, b->binding, e);
+    }
+    return all;
+}
+
+/* The handle a shader puts together from words of bank 2 (nvn_pack.h
+   O2N_PACK_C2_*): a texture word alone, or with a sampler from elsewhere. */
+static inline uint32_t c2_handle(const NvnReplayState *rs, uint32_t ns, const NvnC2Tex *t)
+{
+    const uint32_t tex = c2_word(rs, ns, t->tex);
+    switch (t->kind) {
+    case O2N_PACK_C2_SAMPLER:
+        return tex | c2_word(rs, ns, t->samp);
+    case O2N_PACK_C2_SAMP_ID:
+        return tex | c2_word(rs, ns, t->samp) << 20;
+    case O2N_PACK_C2_SAMP_IMM:
+        return tex | (uint32_t)t->samp << 20;
+    default:
+        return tex;
+    }
+}
+
+/* Textures and images. qi: the queue the marks note them for. */
+static inline void emit_handles(DkCmdBuf cb, const NvnReplayState *rs, StageBinds *w,
+                                NvnShader *s, DkStage st, uint32_t ns, uint32_t qi)
+{
+    const bool compute = !w, diag = g_o2n_gfx.diagnostics;
+    for (uint32_t k = 0; k < s->ntex; k++) {
+        const NvnBind *b = &s->tex[k];
+        const DkResHandle h = tex_handle(rs, ns, b->slot);
+        if (diag) {
+            tex0_check(rs, s, b->binding, b->slot, (uint32_t)h, false);
+            note_pitch(rs, s, b->binding, (uint32_t)h);
+        }
+        mk_tex(qi, compute, (uint32_t)h, false);
+        bind_tex(cb, w, st, b->binding, h);
+    }
+    for (uint32_t k = 0; k < s->nc2tex; k++) {
+        const NvnC2Tex *t = &s->c2tex[k];
+        const uint32_t h = c2_handle(rs, ns, t);
+        if (diag) {
+            tex0_check(rs, s, t->binding, 0x100u | t->tex, h, false);
+            note_pitch(rs, s, t->binding, h);
+        }
+        mk_tex(qi, compute, h, false);
+        bind_tex(cb, w, st, t->binding, (DkResHandle)h);
+    }
+    for (uint32_t k = 0; k < s->nimg; k++) {
+        const NvnBind *b = &s->img[k];
+        const DkResHandle h = (DkResHandle)rs->img[ns][b->slot & 7];
+        if (h && g_img_notes < IMG_NOTES_MAX) {
+            note_image(s, k, h);
+        }
+        if (diag) {
+            tex0_check(rs, s, b->binding, b->slot, (uint32_t)h, true);
+        }
+        mk_tex(qi, compute, (uint32_t)h, true);
+        bind_img(cb, w, st, b->binding, h);
+    }
+}
+
+/* All a dispatch needs, each time: it may run on another queue than the last
+   one. cb is the queue's command buffer, or the big-scratch queue's with qi
+   NVN_MAX_QUEUES (big_dispatch, which sets g_cs_owner itself). */
+static void emit_compute(DkCmdBuf cb, NvnReplayState *rs, uint32_t qi)
+{
+    const uint8_t missing = NVN_DIRTY_COMPUTE;
+    rs->sbuf_missing &= (uint8_t)~missing;
+    if (qi < NVN_MAX_QUEUES) {
+        g_cs_owner = qi;
+        if (g_mk_want) {
+            g_mk_cur[qi][1] = (MkTex){0};
+        }
+    }
+    NvnShader *s = prog_stage_shader(rs->cprog, DkStage_Compute);
+    if (!s) {
+        return;
+    }
+    if (g_support) {
+        const DkBufExtents e = {dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE};
+        bind_ubo(cb, NULL, DkStage_Compute, 0, e);
+    }
+    emit_cbufs(cb, rs, NULL, s, DkStage_Compute, NVN_STAGE_COMPUTE);
+    if (!emit_sbufs(cb, rs, NULL, s, DkStage_Compute, NVN_STAGE_COMPUTE)) {
+        rs->sbuf_missing |= missing;
+    }
+    emit_handles(cb, rs, NULL, s, DkStage_Compute, NVN_STAGE_COMPUTE, qi);
+}
+
+/* Before a draw of queue qi: the stages in gdirty, which a bind or another
+   program touched; the GPU still has the rest. draw_ready ran before and
+   put each stage's shader into gsh. */
+static void emit_graphics(DkCmdBuf cb, NvnReplayState *rs, uint32_t qi)
+{
+    uint32_t todo = rs->gdirty;
+    rs->gdirty = 0;
+    if (g_mk_want) { /* gpu_marks lists all textures of each draw */
+        todo = (1u << DkStage_MaxGraphics) - 1u;
+        g_mk_cur[qi][0] = (MkTex){0};
+    }
+    /* New raw tables: also the stages that read the old ones. Refreshed here,
+       ahead of all, so every stage gets the same build. */
+    if (rs->graw && raw_refresh(cb) && rs->raw_seen != g_raw_built) {
+        rs->raw_seen = g_raw_built;
+        todo |= rs->graw;
+    }
+    g_cs_owner = qi;
+    rs->gsbuf_miss &= (uint8_t)~todo;
+    for (; todo; todo &= todo - 1) {
+        const DkStage st = (DkStage)__builtin_ctz(todo);
+        NvnShader *s = rs->gsh[st];
         if (!s) {
             continue;
         }
-        DkStage st = (DkStage)s->dk_stage;
-        uint32_t ns = 0;
-        for (; ns < NVN_STAGES && k_dk_stage[ns] != s->dk_stage; ns++) {
+        const uint32_t ns = k_nvn_stage[st];
+        const uint8_t bit = (uint8_t)(1u << st);
+        StageBinds w;
+        w.ubo_m = w.sbuf_m = w.tex_m = w.img_m = 0;
+        /* The support buffer has binding 0 of every shader to itself. Once a
+           submit has bound it, it stays: its viewport fields change through
+           the 3D engine, not with a bind. */
+        if (g_support && !(rs->support_sent & bit)) {
+            w.ubo_m = 1;
+            w.ubo[0] = (DkBufExtents){dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE};
+            rs->support_sent |= bit;
         }
-        /* A graphics stage's bindings are gathered, then sent in runs of
-           adjacent slots, one deko3d call a run (bc_send): a call for each
-           binding costs the CPU a call's set-up each, and each texture call
-           also a macro on the GPU. Compute sends each binding at once. */
-        StageBinds want_s, *want = NULL;
-        if (!compute && qi < NVN_MAX_QUEUES && st < DkStage_MaxGraphics) {
-            /* Only the masks (not all 688 bytes, for each stage of each
-               draw): bc_send reads a slot only where its bit is set. */
-            want_s.ubo_m = want_s.sbuf_m = want_s.tex_m = want_s.img_m = 0;
-            want = &want_s;
+        emit_cbufs(cb, rs, &w, s, st, ns);
+        if (!emit_sbufs(cb, rs, &w, s, st, ns)) {
+            rs->gsbuf_miss |= bit;
         }
-        /* The support buffer: one block for every shader, at binding 0,
-           which is its alone. A graphics stage keeps it once a submit has
-           bound it (its viewport fields change through the 3D engine, not
-           through a bind): binding it again for each stage of each draw
-           would add a bind call to every one. Compute binds all it uses
-           each time (it may run on another queue). */
-        bool keeps = !compute && qi < NVN_MAX_QUEUES && st < DkStage_MaxGraphics;
-        if (g_support && !(keeps && (rs->support_sent & (1u << st)))) {
-            DkBufExtents sb = {dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE};
-            bind_ubo(cb, want, st, 0, sb);
-            rs->support_sent |= keeps ? (uint8_t)(1u << st) : 0;
-        }
-        for (uint32_t k = 0; k < s->ncbuf; k++) {
-            /* The pack names the hardware constant bank (nvn_pack.h). */
-            uint32_t bank = s->cbuf[k].slot;
-            DkBufExtents e = {0, 0};
-            if (bank >= O2N_PACK_CBUF_GAME && bank < O2N_PACK_CBUF_GAME + 16) {
-                uint32_t slot = bank - O2N_PACK_CBUF_GAME;
-                uint64_t usz = rs->ubo[ns][slot][1];
-                /* The hardware's limit for one uniform buffer: 64 KiB. */
-                e = (DkBufExtents){rs->ubo[ns][slot][0], usz > 0x10000 ? 0x10000u : (uint32_t)usz};
-            } else if (bank == O2N_PACK_CBUF_OWN) {
-                e = (DkBufExtents){s->c1_gpu, s->c1_size};
-            } else if (bank == 0) {
-                e = c0_stage(cb, rs, st, ns);
-            } else if (bank == O2N_PACK_CBUF_C2) {
-                e = c2_stage(cb, rs, st, ns);
-            } else if (bank == O2N_PACK_CBUF_PUSH) {
-                e = push_stage(cb, rs, st);
-            }
-            if (e.addr && e.size) {
-                if (bank >= O2N_PACK_CBUF_GAME && bank < O2N_PACK_CBUF_GAME + 16) {
-                    note_uncached_buf(e.addr, 3, "uniform");
-                }
-                bind_ubo(cb, want, st, s->cbuf[k].binding, e);
-                if (!s->cbuf[k].binding) {
-                    rs->support_sent &= (uint8_t)~(1u << st); /* not the pack's layout */
-                }
-            } else if (bank && g_unbound_cbuf < 8) {
-                g_unbound_cbuf++;
-                O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads constant bank %u: %s",
-                         (unsigned long)s->key, s->dk_stage, bank,
-                         bank == O2N_PACK_CBUF_OWN  ? "its own constants were not kept"
-                         : bank == O2N_PACK_CBUF_C2 ? "the block for it failed"
-                                                    : "the game bound no uniform buffer at that "
-                                                      "slot (bank - 3)");
-            }
-        }
-        for (uint32_t k = 0; k < s->nsbuf; k++) {
-            uint32_t slot = s->sbuf[k].slot;
-            /* A uniform buffer read through global memory (nvn_pack.h
-               O2N_PACK_SBUF_FROM_UBO), bound as a storage buffer. */
-            bool from_ubo = slot != O2N_SBUF_NONE && (slot & ~15u) == O2N_PACK_SBUF_FROM_UBO;
-            if (slot >= O2N_PACK_SBUF_POOLS && slot <= O2N_PACK_SBUF_RAW2) {
-                bool two = false;
-                for (uint32_t j = 0; j < s->nsbuf; j++) {
-                    two |= s->sbuf[j].slot == O2N_PACK_SBUF_RAW2;
-                }
-                DkBufExtents e = raw_stage(cb, slot, two);
-                if (e.addr && e.size) {
-                    bind_sbuf(cb, want, st, s->sbuf[k].binding, e);
-                }
-                /* Up to 8 notes, 300 frames apart at least. */
-                static uint32_t raw_told;
-                static uint64_t raw_told_at;
-                if (slot == O2N_PACK_SBUF_POOLS && raw_told < 8 && g_o2n_gfx.diagnostics &&
-                    (!raw_told || g_presents_seen >= raw_told_at + 300)) {
-                    raw_told++;
-                    raw_told_at = g_presents_seen;
-                    raw_note(rs, s, ns);
-                }
-                continue;
-            }
-            if (from_ubo) {
-                slot &= 15;
-            } else if (slot >= 16) {
-                continue; /* O2N_SBUF_NONE: no game slot */
-            }
-            uint64_t sz = from_ubo ? rs->ubo[ns][slot][1] : rs->ssbo[ns][slot][1];
-            DkBufExtents e = {from_ubo ? rs->ubo[ns][slot][0] : rs->ssbo[ns][slot][0],
-                              sz > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)sz};
-            /* Size 0 at an address is bound as it is: the Switch 2's code
-               does not check a storage buffer's size either. */
-            if ((!e.addr || !e.size) && g_unbound_sbuf < 8) {
-                g_unbound_sbuf++;
-                O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads %s slot %u: the game "
-                         "bound %s there (size %lu)",
-                         (unsigned long)s->key, s->dk_stage, from_ubo ? "uniform" : "storage",
-                         slot, e.addr ? "a buffer of size 0" : "no buffer",
-                         (unsigned long)e.size);
-            }
-            if (!e.addr) {
-                /* No buffer: the zeroed stand-in. A shader may read and
-                   write such a slot only under conditions on its constants
-                   and other buffers. Without the stand-in the work is
-                   skipped (sbuf_skip). */
-                e = (DkBufExtents){standin_block(), STANDIN_SIZE};
-                if (!e.addr && compute) {
-                    rs->sbuf_missing |= miss;
-                } else if (!e.addr) {
-                    rs->gsbuf_miss |= (uint8_t)(1u << sti);
-                }
-            }
-            /* The binding starts at the game's address, aligned or not: the
-               translated code takes its offsets from that address, both
-               those it knows and those it matches at run time against bank
-               0's table (c0_stage). Packs translated before the second rule
-               (third_party/ryujinx-shader/README.md) round the address of a
-               matched access down to 16 bytes. */
-            if (e.addr) {
-                /* Storage buffers take the shader's atomics, which the GPU
-                   does in its L2 cache. */
-                int ps = g_o2n_gfx.diagnostics ? note_pool(e.addr) : 0;
-                if (ps > 0) {
-                    note_uncached((uint32_t)ps, s->key ^ (uint64_t)s->sbuf[k].binding << 40,
-                                  "storage binding %u of shader %016lx at 0x%lx",
-                                  s->sbuf[k].binding, (unsigned long)s->key,
-                                  (unsigned long)e.addr);
-                }
-                bind_sbuf(cb, want, st, s->sbuf[k].binding, e);
-            }
-        }
-        for (uint32_t k = 0; k < s->ntex; k++) {
-            uint32_t sl = s->tex[k].slot;
-            /* A texture read of an image slot (TXQ on an image): the image
-               handle is the texture handle with sampler 0. */
-            DkResHandle h = (sl & O2N_PACK_TEX_FROM_IMAGE) ? (DkResHandle)rs->img[ns][sl & 7]
-                                                          : (DkResHandle)rs->tex[ns][sl & 31];
-            if (g_o2n_gfx.diagnostics) {
-                tex0_check(rs, s, s->tex[k].binding, sl, (uint32_t)h, false);
-                note_pitch(rs, s, s->tex[k].binding, (uint32_t)h);
-            }
-            mk_tex(qi, compute, (uint32_t)h, false);
-            bind_tex(cb, want, st, s->tex[k].binding, h, false);
-        }
-        for (uint32_t k = 0; k < s->nc2tex; k++) {
-            /* A handle the shader makes from bank 2's words (nvn_pack.h
-               O2N_PACK_C2_*): a separate texture and sampler, or a texture
-               word alone. */
-            const NvnC2Tex *t = &s->c2tex[k];
-            uint32_t h = c2_word(rs, ns, t->tex);
-            if (t->kind == O2N_PACK_C2_SAMPLER) {
-                h |= c2_word(rs, ns, t->samp);
-            } else if (t->kind == O2N_PACK_C2_SAMP_ID) {
-                h |= c2_word(rs, ns, t->samp) << 20;
-            } else if (t->kind == O2N_PACK_C2_SAMP_IMM) {
-                h |= (uint32_t)t->samp << 20;
-            }
-            if (g_o2n_gfx.diagnostics) {
-                tex0_check(rs, s, t->binding, 0x100u | t->tex, h, false);
-                note_pitch(rs, s, t->binding, h);
-            }
-            mk_tex(qi, compute, h, false);
-            bind_tex(cb, want, st, t->binding, (DkResHandle)h, false);
-        }
-        for (uint32_t k = 0; k < s->nimg; k++) {
-            DkResHandle h = (DkResHandle)rs->img[ns][s->img[k].slot & 7];
-            if (h && g_img_notes < IMG_NOTES_MAX) {
-                note_image(s, k, h);
-            }
-            if (g_o2n_gfx.diagnostics) {
-                tex0_check(rs, s, s->img[k].binding, s->img[k].slot, (uint32_t)h, true);
-            }
-            mk_tex(qi, compute, (uint32_t)h, true);
-            bind_tex(cb, want, st, s->img[k].binding, h, true);
-        }
-        if (want) {
-            bc_send(cb, st, want);
-        }
+        emit_handles(cb, rs, &w, s, st, ns, qi);
+        bc_send(cb, st, &w);
     }
-    if (!compute) {
-        rs->sbuf_missing = (uint8_t)((rs->sbuf_missing & ~1u) | (rs->gsbuf_miss ? 1u : 0u));
-    }
+    rs->sbuf_missing = (uint8_t)((rs->sbuf_missing & ~NVN_DIRTY_GFX) |
+                                 (rs->gsbuf_miss ? NVN_DIRTY_GFX : 0));
 }
 
 static void flush_bindings(NvnQueueHost *q, bool compute)
 {
-    q->rs.dirty &= compute ? ~NVN_DIRTY_COMPUTE : ~NVN_DIRTY_GFX;
+    NvnReplayState *rs = &q->rs;
+    const uint32_t qi = queue_index(q);
     if (compute) {
-        g_cs_last_q = (uint32_t)(q - g_nvn.queues);
+        rs->dirty &= ~NVN_DIRTY_COMPUTE;
+        g_cs_last_q = qi;
         g_cs_last_round = g_cs_round;
+        emit_compute(q->cb, rs, qi);
+    } else {
+        rs->dirty &= ~NVN_DIRTY_GFX;
+        emit_graphics(q->cb, rs, qi);
     }
-    emit_bindings(q->cb, &q->rs, compute, (uint32_t)(q - g_nvn.queues));
 }
 
 /* --- the big-scratch queue --------------------------------------------------------------- */
@@ -8344,7 +8452,7 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     const DkShader *sh = &cs->shader;
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &sh, 1);
     g_cs_owner = qi;
-    emit_bindings(cb, rs, true, NVN_MAX_QUEUES); /* compute: no cache */
+    emit_compute(cb, rs, NVN_MAX_QUEUES);
     g_cs_last_q = ~0u; /* the helper queue's bindings, not the game queue's */
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
     dkCmdBufBarrier(cb, DkBarrier_Primitives, 0); /* the fence waits for it (compute_wait) */
