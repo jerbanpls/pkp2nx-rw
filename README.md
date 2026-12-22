@@ -531,10 +531,15 @@ More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
 <details>
 <summary><strong>How to build PKP2NX yourself</strong></summary>
 
-Needs Linux x86-64 (or WSL2), devkitPro with
-`sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools`, the
-host packages in [docs/building.md](docs/building.md#prerequisites) and, for
-shader packs, the .NET 10 SDK. Then:
+You build on Linux (x86-64) or in WSL2. Install first:
+
+- devkitPro, and with it
+  `sudo dkp-pacman -S devkitA64 libnx deko3d uam switch-glm switch-tools`
+- the packages for your Linux from
+  [docs/building.md](docs/building.md#prerequisites)
+- the .NET 10 SDK, if you want to build shader packs
+
+After that, in the folder of your clone:
 
 ```bash
 ./scripts/bootstrap.sh
@@ -543,9 +548,10 @@ make shader-tools
 make gui
 ```
 
-`bootstrap.sh` already builds `build/pkp2nx-game.nso` and `build/PKP2NX.nro`.
-Details in [docs/building.md](docs/building.md). The command line tools are
-in [docs/usage.md](docs/usage.md).
+`bootstrap.sh` builds the runtime (`build/pkp2nx-game.nso`) and the settings app
+(`build/PKP2NX.nro`); the last two lines are for the shader tools and the desktop
+app. Each step is explained in [docs/building.md](docs/building.md), and working
+without the desktop app in [docs/usage.md](docs/usage.md).
 
 </details>
 
@@ -577,35 +583,35 @@ no game art.
 <details>
 <summary><strong>Projects PKP2NX builds on</strong></summary>
 
-- [devkitPro](https://devkitpro.org/), [libnx](https://github.com/switchbrew/libnx),
-  deko3d and uam: toolchain, system library and graphics
-- [nxnative](https://github.com/seedds/nxnative): the video decoder
-  protocol, the Switch 2 shader decoder, the shader extractor's design and
-  the CRA archive reader
-- Ryujinx's shader library: shader translation
-- [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere): kernel
-  reference
-- [nx-hbloader](https://github.com/switchbrew/nx-hbloader): how game code is
-  loaded
-- [libvpx](https://chromium.googlesource.com/webm/libvpx): movie decoding
-- [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR):
-  upscaling
+- [nxnative](https://github.com/seedds/nxnative): how the video decoder is spoken
+  to, how Switch 2 shaders are decoded, the design of the shader extractor, and
+  reading CRA archives
+- Ryujinx: the library that translates the shaders
+- [devkitPro](https://devkitpro.org/) with
+  [libnx](https://github.com/switchbrew/libnx), deko3d and uam: the compilers, the
+  system library and the graphics
+- [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere): how the console's
+  kernel behaves
+- [nx-hbloader](https://github.com/switchbrew/nx-hbloader): loading a program's code
+- [FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR)
+  by AMD: enlarging the picture
+- [libvpx](https://chromium.googlesource.com/webm/libvpx): decoding the movies
 - [P4rfa1t/Ounce2NX](https://github.com/P4rfa1t/Ounce2NX) (MIT): native
   Windows support, packaging design, the RomFS read-ahead window and the
   small GPU pool pre-mapping
 - [cycalo/Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor)
   (GPL-3.0-or-later): Unlimited Crafting Storage Range mod
 - Doker (MIT): Simple Cheats mod
-- Timothy Lottes' FXAA 3.11: the anti-aliasing algorithm
-- [borealis](https://github.com/xfangfang/borealis): the settings app and
-  desktop app UI
-- [hacBrewPack](https://github.com/gayhearts/hacBrewPack) and
-  [Mbed TLS](https://github.com/Mbed-TLS/mbedtls): NSP packing
-- [IBM Plex](https://github.com/IBM/plex), [stb](https://github.com/nothings/stb),
-  [SDL2](https://libsdl.org),
-  [python-build-standalone](https://github.com/astral-sh/python-build-standalone),
-  the [AppImage runtime](https://github.com/AppImage/type2-runtime) and the
-  .NET runtime
+- FXAA 3.11 by Timothy Lottes: the way edges are smoothed
+- [borealis](https://github.com/xfangfang/borealis),
+  [SDL2](https://libsdl.org), [stb](https://github.com/nothings/stb) and
+  [IBM Plex](https://github.com/IBM/plex): what our two apps draw with
+- [hacBrewPack](https://github.com/gayhearts/hacBrewPack) with
+  [Mbed TLS](https://github.com/Mbed-TLS/mbedtls): packing the title
+- the .NET runtime,
+  [python-build-standalone](https://github.com/astral-sh/python-build-standalone) and
+  the [AppImage runtime](https://github.com/AppImage/type2-runtime): so that nobody
+  has to install anything else
 
 Licence texts: [docs/licences.md](docs/licences.md).
 
