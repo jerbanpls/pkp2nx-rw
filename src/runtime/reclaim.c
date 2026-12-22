@@ -1216,10 +1216,10 @@ static uint64_t pass(uint64_t want, bool background, bool light, bool failed, co
     if (!background && ms_between(at[START], at[END]) >= SLOW_PASS_MS &&
         slow_lines < SLOW_PASS_LINES) {
         slow_lines++;
-        O2N_INFO_LONG("memory reclaim: an urgent pass %s took %lu ms: %lu ms of scan (%lu chunks, "
-                      "%lu memory queries, %u runs of zero pages), %lu ms for zero pages (%lu "
-                      "MiB), %lu ms for finalized pools' data (%lu MiB), %lu ms of RAM "
-                      "compression (%lu MiB)%s",
+        /* Scripts read this line: its words and their order stay. */
+        O2N_INFO_LONG("memory reclaim: an urgent pass %s took %lu ms: scan %lu ms (%lu chunks, %lu "
+                      "memory queries, %u runs of zero pages), zero pages %lu ms (%lu MiB), "
+                      "finalized pools' data %lu ms (%lu MiB), RAM compression %lu ms (%lu MiB)%s",
                       who, LU(ms_between(at[START], at[END])),
                       LU(ms_between(at[START], at[SCANNED])), LU(chunks), LU(queries), runs,
                       LU(ms_between(at[SCANNED], at[ZERO_DONE])), LU(got_zero >> 20),
