@@ -322,7 +322,7 @@ bool Page::handleVertical(brls::FocusDirection direction)
         return false;
 
     bool goingDown    = (direction == brls::FocusDirection::DOWN);
-    brls::Rect vis    = getVisibleFrame();
+    brls::Rect vis    = getFrame(); // on the screen, as the row's (getVisibleFrame counts from the content's top)
     brls::Rect bounds = focused->getFrame();
     bool onScreen     = goingDown ? (bounds.getMinY() < vis.getMaxY())
                                   : (bounds.getMaxY() > vis.getMinY());
