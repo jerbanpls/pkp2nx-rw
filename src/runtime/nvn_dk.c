@@ -9772,10 +9772,10 @@ static const NvnRegEntry *handle_reg(uint32_t op, uint64_t handle)
 typedef struct {
     char *s;
     size_t size, len;
-} Text;
+} CapText;
 
-static void text_add(Text *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void text_add(Text *t, const char *fmt, ...)
+static void cap_text_add(CapText *t, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+static void cap_text_add(CapText *t, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -9786,10 +9786,10 @@ static void text_add(Text *t, const char *fmt, ...)
 }
 
 /* n words in hex, as many as fit whole. */
-static void text_words(Text *t, const uint32_t *w, uint32_t n)
+static void cap_text_words(CapText *t, const uint32_t *w, uint32_t n)
 {
     for (uint32_t i = 0; i < n && t->len + 10 < t->size; i++) {
-        text_add(t, "%s%x", i ? " " : "", w[i]);
+        cap_text_add(t, "%s%x", i ? " " : "", w[i]);
     }
 }
 
@@ -9805,86 +9805,86 @@ static uint32_t view_layer(const NvnView *v)
 
 /* One end of a copy, or a clear: slot, size, format (and the view's), image
    address and size, level and layer, region. */
-static void text_side(Text *t, const RecTarget *side, const NvnCopyRegion *r)
+static void text_side(CapText *t, const RecTarget *side, const NvnCopyRegion *r)
 {
     static const NvnTexHost none;
     const NvnTexHost *h = nvn_tex_host(side->tex);
     h = h ? h : &none;
-    text_add(t, "%u %ux%u f%x", side->tex, h->width, h->height, h->format);
+    cap_text_add(t, "%u %ux%u f%x", side->tex, h->width, h->height, h->format);
     if (side->view.set & NVN_VIEW_FORMAT) {
-        text_add(t, " as %x", side->view.format);
+        cap_text_add(t, " as %x", side->view.format);
     }
-    text_add(t, " @0x%lx+%lx L%u/%u [%d,%d,%d %dx%dx%d]", LU(tex_img_gpu(h)), LU(h->ibytes),
+    cap_text_add(t, " @0x%lx+%lx L%u/%u [%d,%d,%d %dx%dx%d]", LU(tex_img_gpu(h)), LU(h->ibytes),
              view_level(&side->view), view_layer(&side->view), r->x, r->y, r->z, r->width,
              r->height, r->depth);
 }
 
 /* The bound targets, with where their images are: a GPU fault names an
    address. */
-static void text_targets(Text *t, const RecRenderTargets *r)
+static void text_targets(CapText *t, const RecRenderTargets *r)
 {
     static const NvnTexHost none;
-    text_add(t, "%u colour:", r->ncolor);
+    cap_text_add(t, "%u colour:", r->ncolor);
     for (uint32_t i = 0; i < r->ncolor && i < 8 && t->len + 72 < t->size; i++) {
         const RecTarget *c = &r->color[i];
         if (!c->tex) {
-            text_add(t, " -");
+            cap_text_add(t, " -");
             continue;
         }
         const NvnTexHost *h = nvn_tex_host(c->tex);
         h = h ? h : &none;
-        text_add(t, " tex %u (%ux%u fmt 0x%x", c->tex, h->width, h->height, h->format);
+        cap_text_add(t, " tex %u (%ux%u fmt 0x%x", c->tex, h->width, h->height, h->format);
         if (c->view.set & NVN_VIEW_FORMAT) {
-            text_add(t, " as 0x%x", c->view.format);
+            cap_text_add(t, " as 0x%x", c->view.format);
         }
-        text_add(t, " at 0x%lx+0x%lx L%u/%u)", LU(tex_img_gpu(h)), LU(h->ibytes),
+        cap_text_add(t, " at 0x%lx+0x%lx L%u/%u)", LU(tex_img_gpu(h)), LU(h->ibytes),
                  view_level(&c->view), view_layer(&c->view));
     }
     const NvnTexHost *d = nvn_tex_host(r->depth.tex);
     d = d ? d : &none;
-    text_add(t, "; depth tex %u (fmt 0x%x at 0x%lx+0x%lx L%u/%u)", r->depth.tex, d->format,
+    cap_text_add(t, "; depth tex %u (fmt 0x%x at 0x%lx+0x%lx L%u/%u)", r->depth.tex, d->format,
              LU(tex_img_gpu(d)), LU(d->ibytes), view_level(&r->depth.view),
              view_layer(&r->depth.view));
 }
 
-static void text_program(Text *t, const RecProgram *r)
+static void text_program(CapText *t, const RecProgram *r)
 {
     const NvnProgHost *p = nvn_prog_host(r->prog);
-    text_add(t, "slot %u stages 0x%x state %u:", r->prog, r->stages, p ? p->state : 0);
+    cap_text_add(t, "slot %u stages 0x%x state %u:", r->prog, r->stages, p ? p->state : 0);
     for (uint32_t s = 0; p && s < NVN_STAGES && t->len + 24 < t->size; s++) {
         if (p->keyed[s]) {
-            text_add(t, " s%u %016lx%s", s, LU(p->key[s]), p->sh[s] ? "" : " (none)");
+            cap_text_add(t, " s%u %016lx%s", s, LU(p->key[s]), p->sh[s] ? "" : " (none)");
         }
     }
 }
 
-static void text_buffer(Text *t, uint32_t op, const RecBuffer *r)
+static void text_buffer(CapText *t, uint32_t op, const RecBuffer *r)
 {
-    text_add(t, "stage %u slot %u addr 0x%lx size 0x%lx", r->stage, r->slot, LU(r->addr),
+    cap_text_add(t, "stage %u slot %u addr 0x%lx size 0x%lx", r->stage, r->slot, LU(r->addr),
              LU(r->size));
     if (op != OP_UBO || r->size < 32) {
         return;
     }
     const uint32_t *w = (const uint32_t *)cap_cpu(r->addr, 32);
     if (w) {
-        text_add(t, "; words ");
-        text_words(t, w, 8);
+        cap_text_add(t, "; words ");
+        cap_text_words(t, w, 8);
     } else {
-        text_add(t, "; not in any pool block");
+        cap_text_add(t, "; not in any pool block");
     }
 }
 
-static void text_handle(Text *t, uint32_t op, const RecHandle *r)
+static void text_handle(CapText *t, uint32_t op, const RecHandle *r)
 {
-    text_add(t, "stage %u slot %u handle 0x%lx", r->stage, r->slot, LU(r->handle));
+    cap_text_add(t, "stage %u slot %u handle 0x%lx", r->stage, r->slot, LU(r->handle));
     if (op == OP_SEP_SAMPLER) {
-        text_add(t, " (sampler %u)", (uint32_t)(r->handle >> 20) & 0xFFFu);
+        cap_text_add(t, " (sampler %u)", (uint32_t)(r->handle >> 20) & 0xFFFu);
         return;
     }
     const NvnRegEntry *e = handle_reg(op, r->handle);
     const NvnTexHost *h = e ? nvn_tex_host(e->slot) : NULL;
     if (h && t->len + 90 < t->size) {
-        text_add(t,
+        cap_text_add(t,
                  " -> tex %u (%ux%u fmt 0x%x at 0x%lx, view set 0x%x fmt 0x%x level %u "
                  "layer %u)",
                  e->slot, h->width, h->height, h->format, LU(h->gpu), e->view.set, e->view.format,
@@ -9916,7 +9916,7 @@ static uint32_t cap_whole(uint32_t op)
 static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_t size)
 {
     static const NvnCopyRegion no_region;
-    Text t = {d, dsz, 0};
+    CapText t = {d, dsz, 0};
     d[0] = 0;
     switch (size < cap_whole(op) ? OP_COUNT : op) {
     case OP_RENDER_TARGETS:
@@ -9924,46 +9924,46 @@ static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_
         break;
     case OP_CLEAR_COLOR: {
         const RecClearColor *r = pl;
-        text_add(&t, "target %u mask 0x%x rgba bits %08x %08x %08x %08x", r->index, r->mask,
+        cap_text_add(&t, "target %u mask 0x%x rgba bits %08x %08x %08x %08x", r->index, r->mask,
                  r->rgba[0], r->rgba[1], r->rgba[2], r->rgba[3]);
         break;
     }
     case OP_CLEAR_DS: {
         const RecClearDs *r = pl;
-        text_add(&t, "depth %d/1000 mask %u, stencil %u mask 0x%x", (int)(r->depth * 1000.0f),
+        cap_text_add(&t, "depth %d/1000 mask %u, stencil %u mask 0x%x", (int)(r->depth * 1000.0f),
                  r->depth_mask, r->stencil, r->stencil_mask);
         break;
     }
     case OP_CLEAR_TEX: {
         const RecClearTex *r = pl;
         text_side(&t, &r->dst, &r->r);
-        text_add(&t, " mask 0x%x", r->mask);
+        cap_text_add(&t, " mask 0x%x", r->mask);
         break;
     }
     case OP_COPY_T2T: {
         const RecCopyT2T *r = pl;
         text_side(&t, &r->src, &r->sr);
-        text_add(&t, " -> ");
+        cap_text_add(&t, " -> ");
         text_side(&t, &r->dst, &r->dr);
-        text_add(&t, " fl %x m%u", r->flags, r->mark);
+        cap_text_add(&t, " fl %x m%u", r->flags, r->mark);
         break;
     }
     case OP_COPY_B2T: {
         const RecCopyB2T *r = pl;
-        text_add(&t, "0x%lx -> ", LU(r->src));
+        cap_text_add(&t, "0x%lx -> ", LU(r->src));
         text_side(&t, &r->dst, &r->r);
         break;
     }
     case OP_COPY_T2B: {
         const RecCopyT2B *r = pl;
         text_side(&t, &r->src, &r->r);
-        text_add(&t, " -> 0x%lx", LU(r->dst));
+        cap_text_add(&t, " -> 0x%lx", LU(r->dst));
         break;
     }
     case OP_RESOLVE: {
         const RecResolve *r = pl;
         text_side(&t, &r->src, &no_region);
-        text_add(&t, " -> ");
+        cap_text_add(&t, " -> ");
         text_side(&t, &r->dst, &no_region);
         break;
     }
@@ -9972,7 +9972,7 @@ static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_
         const RecFloats *r = pl;
         const bool four = op == OP_VIEWPORTS;
         if (r->n) {
-            text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, (int)r->v[0],
+            cap_text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, (int)r->v[0],
                      (int)r->v[1], four ? (int)r->v[2] : 0, four ? (int)r->v[3] : 0);
         }
         break;
@@ -9980,7 +9980,7 @@ static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_
     case OP_SCISSORS: {
         const RecInts *r = pl;
         if (r->n) {
-            text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, r->v[0], r->v[1],
+            cap_text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, r->v[0], r->v[1],
                      r->v[2], r->v[3]);
         }
         break;
@@ -10002,23 +10002,23 @@ static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_
     case OP_TEX_POOL:
     case OP_SAMP_POOL: {
         const RecPool *r = pl;
-        text_add(&t, "addr 0x%lx, %u entries", LU(r->addr), r->n);
+        cap_text_add(&t, "addr 0x%lx, %u entries", LU(r->addr), r->n);
         break;
     }
     case OP_DRAW: {
         const RecDraw *r = pl;
-        text_add(&t, "prim %u first %u count %u instances %u", r->prim, r->first, r->count,
+        cap_text_add(&t, "prim %u first %u count %u instances %u", r->prim, r->first, r->count,
                  r->instances);
         break;
     }
     case OP_DRAW_IDX: {
         const RecDrawIdx *r = pl;
-        text_add(&t, "prim %u type %u count %u instances %u base vertex %d ib 0x%lx", r->prim,
+        cap_text_add(&t, "prim %u type %u count %u instances %u base vertex %d ib 0x%lx", r->prim,
                  r->type, r->count, r->instances, r->base_vertex, LU(r->ib));
         break;
     }
     default:
-        text_words(&t, pl, size / 4 < 8 ? size / 4 : 8);
+        cap_text_words(&t, pl, size / 4 < 8 ? size / 4 : 8);
         break;
     }
 }
@@ -10068,9 +10068,9 @@ static bool cap_room(void)
 static void cap_words(const CapAt *at, const char *what, const uint32_t *w, uint32_t n)
 {
     char s[200];
-    Text t = {s, sizeof(s), 0};
+    CapText t = {s, sizeof(s), 0};
     s[0] = 0;
-    text_words(&t, w, n);
+    cap_text_words(&t, w, n);
     cap_line(at, "%s: %s", what, s);
 }
 
@@ -11074,8 +11074,8 @@ static void dd_watch(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_
     if (g_dd.ring && dd_ring_op(op)) {
         DdRing *e = &g_dd.ring[g_dd.ring_n++ % DD_RING];
         e->rec = dd_rec(q, op);
-        Text t = {e->text, sizeof(e->text), 0};
-        text_add(&t, "%s: ", op_name(op));
+        CapText t = {e->text, sizeof(e->text), 0};
+        cap_text_add(&t, "%s: ", op_name(op));
         cap_format(t.s + t.len, t.size - t.len, op, pl, size);
         return;
     }
@@ -11238,8 +11238,8 @@ static void dd_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32
         return;
     }
     char line[224];
-    Text t = {line, sizeof(line), 0};
-    text_add(&t, "%s: ", op_name(op));
+    CapText t = {line, sizeof(line), 0};
+    cap_text_add(&t, "%s: ", op_name(op));
     cap_format(line + t.len, sizeof(line) - t.len, op, pl, size);
     const DdRec rec = dd_rec(q, op);
     dd_text(&rec, line);
@@ -11841,10 +11841,10 @@ static void rb_log(const RbEnt *e, const volatile uint8_t *grid)
     }
     char hex[3][40];
     for (uint32_t k = 0; k < 3; k++) {
-        Text s = {hex[k], sizeof(hex[k]), 0};
+        CapText s = {hex[k], sizeof(hex[k]), 0};
         hex[k][0] = 0;
         for (uint32_t j = 0; k < nvalue && j < show; j++) {
-            text_add(&s, "%02x", value[k][j]);
+            cap_text_add(&s, "%02x", value[k][j]);
         }
     }
     O2N_INFO("NVN rb q%u pass %u %s tex %u (level %u layer %u, %ux%u fmt 0x%x, in %ux%u): "
