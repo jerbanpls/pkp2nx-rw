@@ -2,6 +2,9 @@
 // Copyright (C) 2026 PKP2NX contributors
 #pragma once
 
+// The desktop app's own look and controls, on borealis: mouse and keyboard,
+// fixed sizes, no gamepad hints.
+
 #include <borealis.hpp>
 
 #include <cstdint>
@@ -16,20 +19,11 @@ namespace o2n::desk
 
 namespace color
 {
-NVGcolor window();
-NVGcolor panel();
-NVGcolor field();
-NVGcolor hover();
-NVGcolor line();
-NVGcolor text();
-NVGcolor text2();
-NVGcolor text3();
-NVGcolor accent();
-NVGcolor accentHover();
-NVGcolor onAccent();
-NVGcolor ok();
-NVGcolor warn();
-NVGcolor bad();
+NVGcolor window(), panel(), field(), hover(), line();
+NVGcolor text(), text2(), text3(); // text2 and text3 are quieter
+NVGcolor accent(), accentHover(), onAccent();
+NVGcolor ok(), warn(), bad();
+// The same color with its opacity multiplied.
 NVGcolor alpha(NVGcolor c, float a);
 } // namespace color
 
@@ -171,12 +165,17 @@ class Pressable : public brls::Box, public Tipped
         return pressed;
     }
     void click();
+    // Ignores clicks for so long: it has just taken another button's place.
     void hold(double seconds);
 
   protected:
+    void allow(bool on);
     bool enabled = true;
     bool pressed = false;
     std::function<void()> onClick;
+
+  private:
+    void clickSoon();
     double heldUntil = 0;
 };
 
@@ -201,12 +200,13 @@ class Button : public Pressable
 
   private:
     friend class Segmented;
+    void joinGroup(float width); // one of a Segmented's
     void restyle();
     void fit();
     Text* label;
     Kind kind;
     bool selected = false;
-    bool fixed    = true;
+    bool inGroup  = false;
 };
 
 class ButtonRow : public brls::Box
@@ -218,9 +218,9 @@ class ButtonRow : public brls::Box
               brls::FrameContext* ctx) override;
 
   private:
-    int cells;
+    void keepLines(int lines);
+    int cells; // buttons it keeps room for
     float laidFor = -1;
-    void reserve(float width);
 };
 
 Button* button(const std::string& label, Kind kind, std::function<void()> onClick);
@@ -251,6 +251,21 @@ class Row : public Pressable
               brls::FrameContext* ctx) override;
 };
 
+// A line of text with a caret (in bytes), or with all of it selected.
+struct EditLine
+{
+    std::string text;
+    size_t caret = 0;
+    bool all     = false;
+
+    void set(const std::string& s);
+    void selectAll();
+    void type(const std::string& s);
+    void erase(bool before); // the character before the caret, or after it
+    void moveTo(size_t at);
+    void step(bool back);
+};
+
 class TextField : public brls::View
 {
   public:
@@ -259,7 +274,7 @@ class TextField : public brls::View
     void setText(const std::string& value);
     const std::string& getText() const
     {
-        return value;
+        return line.text;
     }
     void setSecret(bool secret);
     void setPlaceholder(const std::string& text);
@@ -275,15 +290,19 @@ class TextField : public brls::View
               brls::FrameContext* ctx) override;
 
   private:
+    static constexpr float TEXT_INSET = 10;
     std::string shown() const;
     size_t caretFromX(float x);
-    std::string value, before, placeholder;
-    size_t caret   = 0;
-    bool selectAll = false;
-    bool secret    = false;
-    bool enabled   = true;
-    float scroll   = 0;
-    float lastX = 0, lastW = 0;
+    void drawLine(NVGcontext* vg, float left, float middle, float room);
+    void paste();
+    void leave();
+
+    EditLine line;
+    std::string before, placeholder; // before: to go back to
+    bool secret  = false;
+    bool enabled = true;
+    float scroll = 0; // how far the text is moved to the left
+    float lastX  = 0; // where it was drawn
     std::function<void(const std::string&)> commit;
     std::function<void()> enter;
 };
@@ -368,7 +387,7 @@ class Columns : public brls::Box
   private:
     void arrange(bool wide);
     float breakpoint, sideWidth, stackGap;
-    int wide = -1;
+    bool wide = false;
 };
 
 class Stack : public brls::Box

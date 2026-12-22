@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <optional>
 #include <set>
 #include <unordered_set>
 
@@ -81,16 +83,84 @@ double g_blinkStart        = 0.0;
 std::unordered_set<Pressable*> g_livePressables;
 std::set<SDL_Scancode> g_swallowedKeys;
 
-struct DialogEntry
+// The dialogs that are open, the one on top last. What they do with an answer
+// is kept here and not in their views, which are gone by then.
+enum class Answer
 {
-    brls::View* root = nullptr;
-    bool enterYes    = true;
-    std::function<void()> collect;
-    std::function<void()> onYes;
-    std::function<void()> onOther;
-    std::function<void()> onNo;
+    No,
+    Yes,
+    Other,
 };
-std::vector<DialogEntry> g_dialogs;
+struct OpenDialog
+{
+    brls::View* root;
+    bool enterYes; // Enter without a focused button means yes
+    std::function<void()> collect, onYes, onOther;
+};
+std::vector<OpenDialog> g_dialogs;
+
+// --- drawing ---------------------------------------------------------------
+
+struct Area
+{
+    float x, y, w, h;
+
+    Area inset(float by) const { return {x + by, y + by, w - 2 * by, h - 2 * by}; }
+    float middle() const { return y + h / 2.0f; }
+};
+
+void fillBox(NVGcontext* vg, const Area& at, float radius, NVGcolor c)
+{
+    nvgBeginPath(vg);
+    if (radius > 0.0f)
+        nvgRoundedRect(vg, at.x, at.y, at.w, at.h, radius);
+    else
+        nvgRect(vg, at.x, at.y, at.w, at.h);
+    nvgFillColor(vg, c);
+    nvgFill(vg);
+}
+
+void strokeBox(NVGcontext* vg, const Area& at, float radius, float thick, NVGcolor c)
+{
+    nvgBeginPath(vg);
+    nvgRoundedRect(vg, at.x, at.y, at.w, at.h, radius);
+    nvgStrokeColor(vg, c);
+    nvgStrokeWidth(vg, thick);
+    nvgStroke(vg);
+}
+
+// Writes and measures in one font. What it changes in nanovg's state (and what
+// is changed while it lives) is put back at its end.
+class Pen
+{
+  public:
+    Pen(NVGcontext* context, int font, float size, int align) : vg(context)
+    {
+        nvgSave(vg);
+        nvgFontFaceId(vg, font);
+        nvgFontSize(vg, size);
+        nvgTextAlign(vg, align);
+    }
+    Pen(NVGcontext* context, Face face, float size) // for a line, y is its middle
+        : Pen(context, fontId(face), size, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE)
+    {
+    }
+    Pen(const Pen&)            = delete;
+    Pen& operator=(const Pen&) = delete;
+    ~Pen() { nvgRestore(vg); }
+
+    void ink(NVGcolor c) { nvgFillColor(vg, c); }
+    void write(float x, float y, const std::string& s) { nvgText(vg, x, y, s.c_str(), nullptr); }
+    // Of the first `bytes` of a text.
+    float width(const std::string& s, size_t bytes) const
+    {
+        return nvgTextBounds(vg, 0, 0, s.c_str(), s.c_str() + bytes, nullptr);
+    }
+    float width(const std::string& s) const { return width(s, s.size()); }
+
+  private:
+    NVGcontext* vg;
+};
 
 brls::View* topRoot()
 {
@@ -431,22 +501,27 @@ brls::View* hitTest(brls::View* v, float x, float y)
     return v;
 }
 
-void closeTopDialog(int choice)
+void closeTopDialog(Answer answer)
 {
     if (g_dialogs.empty())
         return;
-    DialogEntry entry = std::move(g_dialogs.back());
+    OpenDialog dialog = std::move(g_dialogs.back());
     g_dialogs.pop_back();
 
-    if (entry.collect)
-        entry.collect();
-    if (g_editing && isDescendantOf(g_editing, entry.root))
+    // Its views go with the activity: read them now.
+    if (dialog.collect)
+        dialog.collect();
+    if (g_editing && isDescendantOf(g_editing, dialog.root))
         g_editing->endEdit(false);
 
-    std::function<void()> answer = choice == 1 ? entry.onYes : choice == 2 ? entry.onOther : entry.onNo;
-    brls::Application::popActivity(brls::TransitionAnimation::NONE, [answer]() {
-        if (answer)
-            answer();
+    std::function<void()> then;
+    if (answer == Answer::Yes)
+        then = std::move(dialog.onYes);
+    else if (answer == Answer::Other)
+        then = std::move(dialog.onOther);
+    brls::Application::popActivity(brls::TransitionAnimation::NONE, [then]() {
+        if (then)
+            then();
     });
 }
 
@@ -542,8 +617,8 @@ int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
             }
             if (!handled && sym != SDLK_SPACE && !g_dialogs.empty())
             {
-                int choice = g_dialogs.back().enterYes ? 1 : 0;
-                brls::sync([choice]() { closeTopDialog(choice); });
+                Answer answer = g_dialogs.back().enterYes ? Answer::Yes : Answer::No;
+                brls::sync([answer]() { closeTopDialog(answer); });
             }
             return 0;
         }
@@ -552,7 +627,7 @@ int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
         {
             if (!g_dialogs.empty())
             {
-                brls::sync([]() { closeTopDialog(0); });
+                brls::sync([]() { closeTopDialog(Answer::No); });
             }
             else if (g_escapeHandler)
             {
@@ -596,12 +671,7 @@ class PageBody : public brls::Box
         }
         brls::Box::draw(vg, x, y, width, height, style, ctx);
         if (rule)
-        {
-            nvgBeginPath(vg);
-            nvgRect(vg, x, y + height - 1.0f, width, 1.0f);
-            nvgFillColor(vg, a(color::line()));
-            nvgFill(vg);
-        }
+            fillBox(vg, {x, y + height - 1.0f, width, 1.0f}, 0.0f, a(color::line()));
     }
 
   private:
@@ -668,118 +738,129 @@ class DialogActivity : public brls::Activity
     bool isTranslucent() override { return true; }
 };
 
-void openDialog(const std::string& title, const std::string& message, brls::View* extra,
-                float explicitWidth, const std::string& cancelLbl, std::function<void()> onNo,
-                const std::string& otherLbl, std::function<void()> onOther,
-                const std::string& yesLbl, Kind yesKind, std::function<void()> collect,
-                std::function<void()> onYes, bool enterYes)
+// The look that panels, dialogs and the like share.
+void giveFrame(brls::Box* b, NVGcolor fill, NVGcolor border, float radius)
 {
-    auto* root = new DialogRoot();
+    b->setBackgroundColor(fill);
+    b->setBorderColor(border);
+    b->setBorderThickness(1.0f);
+    b->setCornerRadius(radius);
+}
+
+struct DialogSpec
+{
+    std::string title, message;
+    std::string no = "Cancel", other, yes; // a button with no label is left out
+    Kind yesKind         = Kind::Primary;
+    bool enterYes        = true;
+    brls::View* content  = nullptr;
+    float width          = 0.0f; // 0: by the number of buttons
+    std::function<void()> collect, onYes, onOther;
+};
+
+void openDialog(DialogSpec spec)
+{
+    auto* buttons = hbox();
+    buttons->setMarginTop(gap::xl);
+    buttons->setJustifyContent(brls::JustifyContent::FLEX_END);
+    auto offer = [buttons](const std::string& label, Kind kind, Answer answer) -> Button* {
+        if (label.empty())
+            return nullptr;
+        auto* b = button(label, kind, [answer]() { closeTopDialog(answer); });
+        add(buttons, b, gap::s);
+        return b;
+    };
+    Button* no = offer(spec.no, Kind::Secondary, Answer::No);
+    offer(spec.other, Kind::Secondary, Answer::Other);
+    Button* yes = offer(spec.yes, spec.yesKind, Answer::Yes);
+
+    float width = spec.width;
+    if (width <= 0.0f)
+    {
+        bool three = buttons->getChildren().size() >= 3;
+        width      = three ? 3 * BUTTON_WIDTH + 2 * gap::s + 2 * gap::xl : 460.0f;
+    }
+
     auto* card = vbox();
-    card->setBackgroundColor(color::panel());
-    card->setBorderColor(nvgRGB(58, 68, 74));
-    card->setBorderThickness(1.0f);
-    card->setCornerRadius(10.0f);
+    giveFrame(card, color::panel(), nvgRGB(58, 68, 74), RADIUS);
     card->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
+    card->setWidth(width);
+    card->addView(heading(spec.title));
+    if (!spec.message.empty())
+        add(card, body(spec.message), gap::s);
+    if (spec.content)
+        add(card, spec.content, gap::l);
+    card->addView(buttons);
 
-    int btnCount = (cancelLbl.empty() ? 0 : 1) + (otherLbl.empty() ? 0 : 1) + 1;
-    float w      = explicitWidth > 0.0f
-                       ? explicitWidth
-                       : (btnCount >= 3 ? (3 * BUTTON_WIDTH + 2 * gap::s + 2 * gap::xl) : 460.0f);
-    card->setWidth(w);
-
-    card->addView(heading(title));
-    if (!message.empty())
-    {
-        auto* msg = body(message);
-        msg->setMarginTop(gap::s);
-        card->addView(msg);
-    }
-    if (extra)
-    {
-        extra->setMarginTop(gap::l);
-        card->addView(extra);
-    }
-
-    auto* btns = hbox();
-    btns->setMarginTop(gap::xl);
-    btns->setJustifyContent(brls::JustifyContent::FLEX_END);
-
-    Button* cancelBtn = nullptr;
-    if (!cancelLbl.empty())
-    {
-        cancelBtn = button(cancelLbl, Kind::Secondary, []() { closeTopDialog(0); });
-        btns->addView(cancelBtn);
-    }
-    if (!otherLbl.empty())
-    {
-        auto* otherBtn = button(otherLbl, Kind::Secondary, []() { closeTopDialog(2); });
-        if (btns->getChildren().size() > 0)
-            otherBtn->setMarginLeft(gap::s);
-        btns->addView(otherBtn);
-    }
-    auto* yesBtn = button(yesLbl, yesKind, []() { closeTopDialog(1); });
-    if (btns->getChildren().size() > 0)
-        yesBtn->setMarginLeft(gap::s);
-    btns->addView(yesBtn);
-    card->addView(btns);
+    auto* root = new DialogRoot();
     root->addView(card);
 
+    // The page below keeps neither the keyboard nor its focus.
     if (g_editing)
         g_editing->endEdit(true);
     if (g_parkingFocus)
         brls::Application::giveFocus(g_parkingFocus);
 
-    DialogEntry entry;
-    entry.root     = root;
-    entry.enterYes = enterYes;
-    entry.collect  = std::move(collect);
-    entry.onYes    = std::move(onYes);
-    entry.onOther  = std::move(onOther);
-    entry.onNo     = std::move(onNo);
-    g_dialogs.push_back(std::move(entry));
-
+    g_dialogs.push_back({root, spec.enterYes, std::move(spec.collect), std::move(spec.onYes),
+                         std::move(spec.onOther)});
     brls::Application::pushActivity(new DialogActivity(root), brls::TransitionAnimation::NONE);
 
-    if (auto* tf = dynamic_cast<TextField*>(extra))
-        tf->beginEdit();
-    else if (!enterYes && cancelBtn)
-        brls::Application::giveFocus(cancelBtn);
+    if (auto* field = dynamic_cast<TextField*>(spec.content))
+        field->beginEdit();
     else
-        brls::Application::giveFocus(yesBtn);
+        brls::Application::giveFocus(no && !spec.enterYes ? no : yes);
 }
 
-void drawProgressBarImpl(NVGcontext* vg, float x, float y, float w, float h, float frac,
-                         float alphaMul)
+// A negative fraction: how far it is is not known, a piece runs along the bar.
+void drawBar(NVGcontext* vg, const Area& bar, float fraction, float opacity)
 {
-    float r = h / 2.0f;
-    nvgBeginPath(vg);
-    nvgRoundedRect(vg, x, y, w, h, r);
-    nvgFillColor(vg, color::alpha(color::field(), alphaMul));
-    nvgFill(vg);
+    const float round = bar.h / 2.0f;
+    fillBox(vg, bar, round, color::alpha(color::field(), opacity));
 
-    nvgSave(vg);
-    nvgIntersectScissor(vg, x, y, w, h);
-    float bx = x, bw = 0.0f;
-    if (frac >= 0.0f)
+    Area part = bar;
+    if (!(fraction >= 0.0f))
     {
-        bw = w * std::clamp(frac, 0.0f, 1.0f);
+        constexpr double LAP = 1.6; // seconds
+        part.w               = bar.w * 0.28f;
+        float way            = static_cast<float>(std::fmod(nowSeconds(), LAP) / LAP);
+        part.x               = bar.x - part.w + (bar.w + part.w) * way;
+        brls::Application::setActiveEvent(true); // keep drawing
     }
     else
     {
-        bw       = w * 0.28f;
-        float t  = static_cast<float>(std::fmod(nowSeconds(), 1.6) / 1.6);
-        bx       = x - bw + (w + bw) * t;
-        brls::Application::setActiveEvent(true);
+        part.w = bar.w * std::min(fraction, 1.0f);
     }
-    if (bw > 0.5f)
-    {
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, bx, y, bw, h, r);
-        nvgFillColor(vg, color::alpha(color::accent(), alphaMul));
-        nvgFill(vg);
-    }
+    if (part.w <= 0.5f)
+        return;
+    nvgSave(vg);
+    nvgIntersectScissor(vg, bar.x, bar.y, bar.w, bar.h);
+    fillBox(vg, part, round, color::alpha(color::accent(), opacity));
     nvgRestore(vg);
+}
+
+// borealis' highlight, click animation and sounds are for a gamepad.
+void takeFocusQuietly(brls::View* v)
+{
+    v->setFocusable(true);
+    v->setHideHighlight(true);
+    v->setHideClickAnimation(true);
+}
+
+void onTap(brls::View* v, std::function<void(const brls::TapGestureStatus&)> f)
+{
+    auto quiet = [f = std::move(f)](brls::TapGestureStatus status, brls::Sound* sound) {
+        if (sound)
+            *sound = brls::SOUND_NONE;
+        f(status);
+    };
+    v->addGestureRecognizer(new brls::TapGestureRecognizer(quiet));
+}
+
+// The ring of a view that has the focus, once the keyboard is used.
+void ringIfFocused(brls::View* v, NVGcontext* vg, const Area& at)
+{
+    if (v->isFocused() && focusVisible())
+        drawFocusRing(vg, at.x, at.y, at.w, at.h, CONTROL_RADIUS);
 }
 
 } // namespace
@@ -963,41 +1044,31 @@ void beginFrame(brls::View* root)
 
 void drawOverlay(NVGcontext* vg, brls::View* root)
 {
-    if (!g_tipTarget || root != topRoot() || g_tipTarget->tip.empty())
+    constexpr double DELAY = 0.6;
+    constexpr float WRAP = 520.0f, PAD_X = 10.0f, PAD_Y = 6.0f, EDGE = 8.0f;
+    if (!g_tipTarget || root != topRoot() || nowSeconds() - g_tipSince < DELAY)
         return;
-    if (nowSeconds() - g_tipSince < 0.6)
+    const std::string& say = g_tipTarget->tip;
+    if (say.empty())
         return;
 
-    nvgSave(vg);
-    nvgFontFaceId(vg, fontId(Face::Regular));
-    nvgFontSize(vg, size::caption);
-    nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
+    Pen pen(vg, fontId(Face::Regular), size::caption, NVG_ALIGN_LEFT | NVG_ALIGN_TOP);
+    float box[4] = {}; // left, top, right, bottom
+    nvgTextBoxBounds(vg, 0, 0, WRAP, say.c_str(), nullptr, box);
+    Area at{g_mouse.x + 12.0f, g_mouse.y + 20.0f, box[2] - box[0] + 2 * PAD_X,
+            box[3] - box[1] + 2 * PAD_Y};
+    // Moved left if it does not fit, or above the pointer.
+    const float right = brls::Application::contentWidth - EDGE;
+    const float low   = brls::Application::contentHeight - EDGE;
+    if (at.x + at.w > right)
+        at.x = std::max(EDGE, right - at.w);
+    if (at.y + at.h > low)
+        at.y = std::max(EDGE, g_mouse.y - at.h - EDGE);
 
-    float bounds[4] = {};
-    nvgTextBoxBounds(vg, 0, 0, 520.0f, g_tipTarget->tip.c_str(), nullptr, bounds);
-    float tw = bounds[2] - bounds[0];
-    float th = bounds[3] - bounds[1];
-    float bw = tw + 20.0f;
-    float bh = th + 12.0f;
-
-    float tx = g_mouse.x + 12.0f;
-    float ty = g_mouse.y + 20.0f;
-    if (tx + bw > brls::Application::contentWidth - 8.0f)
-        tx = std::max(8.0f, brls::Application::contentWidth - 8.0f - bw);
-    if (ty + bh > brls::Application::contentHeight - 8.0f)
-        ty = std::max(8.0f, g_mouse.y - bh - 8.0f);
-
-    nvgBeginPath(vg);
-    nvgRoundedRect(vg, tx, ty, bw, bh, 6.0f);
-    nvgFillColor(vg, nvgRGB(44, 53, 59));
-    nvgFill(vg);
-    nvgStrokeColor(vg, nvgRGB(62, 73, 80));
-    nvgStrokeWidth(vg, 1.0f);
-    nvgStroke(vg);
-
-    nvgFillColor(vg, color::text());
-    nvgTextBox(vg, tx + 10.0f, ty + 6.0f, 520.0f, g_tipTarget->tip.c_str(), nullptr);
-    nvgRestore(vg);
+    fillBox(vg, at, 6.0f, nvgRGB(44, 53, 59));
+    strokeBox(vg, at, 6.0f, 1.0f, nvgRGB(62, 73, 80));
+    pen.ink(color::text());
+    nvgTextBox(vg, at.x + PAD_X, at.y + PAD_Y, WRAP, say.c_str(), nullptr);
 }
 
 void setParkingFocus(brls::View* v)
@@ -1007,11 +1078,8 @@ void setParkingFocus(brls::View* v)
 
 void drawFocusRing(NVGcontext* vg, float x, float y, float w, float h, float radius)
 {
-    nvgBeginPath(vg);
-    nvgRoundedRect(vg, x - 3.0f, y - 3.0f, w + 6.0f, h + 6.0f, radius + 3.0f);
-    nvgStrokeColor(vg, color::alpha(color::accent(), 0.9f));
-    nvgStrokeWidth(vg, 2.0f);
-    nvgStroke(vg);
+    constexpr float OUT = 3.0f;
+    strokeBox(vg, Area{x, y, w, h}.inset(-OUT), radius + OUT, 2.0f, color::alpha(color::accent(), 0.9f));
 }
 
 int fontId(Face f)
@@ -1027,30 +1095,24 @@ void drawGlyph(NVGcontext* vg, uint32_t codepoint, float cx, float cy, float sz,
 {
     if (g_fontIcons < 0)
         return;
-    std::string u = utf8Encode(codepoint);
-    nvgSave(vg);
-    nvgFontFaceId(vg, g_fontIcons);
-    nvgFontSize(vg, sz);
-    nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-    nvgFillColor(vg, c);
-    nvgText(vg, cx, cy, u.c_str(), nullptr);
-    nvgRestore(vg);
+    Pen pen(vg, g_fontIcons, sz, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+    pen.ink(c);
+    pen.write(cx, cy, utf8Encode(codepoint));
 }
 
 Text::Text(const std::string& value, float sz, NVGcolor c, Face face)
 {
-    setText(value);
+    setAutoAnimate(false); // a long text does not scroll by itself
+    setLineHeight(1.45f);
     setFontSize(sz);
     setTextColor(c);
-    setLineHeight(1.45f);
-    setAutoAnimate(false);
+    setText(value);
     setFace(face);
 }
 
 void Text::setFace(Face face)
 {
-    int id = fontId(face);
-    if (id >= 0)
+    if (int id = fontId(face); id >= 0)
         font = id;
     invalidate();
 }
@@ -1062,24 +1124,24 @@ Text* text(const std::string& value, float sz, NVGcolor c, Face face)
 
 Text* pageTitle(const std::string& value)
 {
-    return text(value, size::title, color::text(), Face::SemiBold);
+    return new Text(value, size::title, color::text(), Face::SemiBold);
 }
 
 Text* heading(const std::string& value)
 {
-    return text(value, size::lead, color::text(), Face::SemiBold);
+    return new Text(value, size::lead, color::text(), Face::SemiBold);
 }
 
 Text* body(const std::string& value)
 {
-    auto* t = text(value, size::body, color::text2(), Face::Regular);
-    t->setIsWrapping(true);
-    return t;
+    auto* paragraph = new Text(value, size::body, color::text2(), Face::Regular);
+    paragraph->setIsWrapping(true);
+    return paragraph;
 }
 
 Text* caption(const std::string& value)
 {
-    return text(value, size::caption, color::text3(), Face::Regular);
+    return new Text(value, size::caption, color::text3(), Face::Regular);
 }
 
 std::string homeShort(const std::string& path)
@@ -1102,20 +1164,19 @@ std::string homeShort(const std::string& path)
     return path;
 }
 
-PathText::PathText(const std::string& p, float sz, NVGcolor c)
-    : path(p), fontSize(sz), textColor(c)
+PathText::PathText(const std::string& p, float sz, NVGcolor c) : fontSize(sz), textColor(c)
 {
-    setHeight(std::ceil(fontSize * 1.45f));
+    setPath(p);
+    setHeight(std::ceil(sz * 1.45f));
+    // As wide as there is room, whatever the path is.
     setGrow(1.0f);
     setShrink(1.0f);
     setMinWidth(0.0f);
-    tip = p;
 }
 
 void PathText::setPath(const std::string& p)
 {
-    path = p;
-    tip  = p;
+    path = tip = p;
 }
 
 void PathText::setColor(NVGcolor c)
@@ -1128,20 +1189,15 @@ void PathText::draw(NVGcontext* vg, float x, float y, float width, float height,
 {
     if (path.empty())
         return;
-    nvgSave(vg);
-    nvgFontFaceId(vg, fontId(Face::Regular));
-    nvgFontSize(vg, fontSize);
-    nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-    nvgFillColor(vg, a(textColor));
-    std::string shown = fitMiddle(vg, homeShort(path), width);
-    nvgText(vg, x, y + height / 2.0f, shown.c_str(), nullptr);
-    nvgRestore(vg);
+    Pen pen(vg, Face::Regular, fontSize);
+    pen.ink(a(textColor));
+    pen.write(x, y + height / 2.0f, fitMiddle(vg, homeShort(path), width));
 }
 
-Icon::Icon(uint32_t cp, float sz, NVGcolor c) : codepoint(cp), iconSize(sz), iconColor(c)
+Icon::Icon(uint32_t cp, float sz, NVGcolor c) : iconSize(sz)
 {
-    setWidth(sz);
-    setHeight(sz);
+    setIcon(cp, c);
+    setDimensions(sz, sz);
     setShrink(0.0f);
 }
 
@@ -1160,50 +1216,22 @@ void Icon::draw(NVGcontext* vg, float x, float y, float width, float height, brl
 Pressable::Pressable(std::function<void()> cb) : onClick(std::move(cb))
 {
     g_livePressables.insert(this);
-    setFocusable(true);
-    setHideHighlight(true);
-    setHideClickAnimation(true);
-
-    addGestureRecognizer(new brls::TapGestureRecognizer(
-        [this](brls::TapGestureStatus st, brls::Sound* snd) {
-            if (snd)
-                *snd = brls::SOUND_NONE;
-            if (!enabled)
-            {
-                pressed = false;
-                return;
-            }
-            if (st.state == brls::GestureState::UNSURE || st.state == brls::GestureState::START ||
-                st.state == brls::GestureState::STAY)
-            {
-                pressed = true;
-            }
-            else if (st.state == brls::GestureState::END)
-            {
-                pressed = false;
-                brls::sync([this]() {
-                    if (g_livePressables.count(this))
-                        click();
-                });
-            }
-            else
-            {
-                pressed = false;
-            }
-        }));
-
-    registerAction(
-        "", brls::BUTTON_A,
-        [this](brls::View*) {
-            if (!enabled)
-                return false;
-            brls::sync([this]() {
-                if (g_livePressables.count(this))
-                    click();
-            });
-            return true;
-        },
-        true);
+    takeFocusQuietly(this);
+    onTap(this, [this](const brls::TapGestureStatus& tap) {
+        const bool up   = tap.state == brls::GestureState::END;
+        const bool down = tap.state == brls::GestureState::UNSURE ||
+                          tap.state == brls::GestureState::START ||
+                          tap.state == brls::GestureState::STAY;
+        pressed = enabled && down;
+        if (enabled && up)
+            clickSoon();
+    });
+    auto fromGamepad = [this](brls::View*) {
+        if (enabled)
+            clickSoon();
+        return enabled;
+    };
+    registerAction("", brls::BUTTON_A, fromGamepad, true);
 }
 
 Pressable::~Pressable()
@@ -1213,12 +1241,26 @@ Pressable::~Pressable()
         g_tipTarget = nullptr;
 }
 
-void Pressable::setEnabled(bool on)
+// Not while borealis still walks the views, as a click may remove them, this
+// one too.
+void Pressable::clickSoon()
+{
+    brls::sync([this]() {
+        if (g_livePressables.count(this))
+            click();
+    });
+}
+
+void Pressable::allow(bool on)
 {
     enabled = on;
+    pressed = pressed && on;
+}
+
+void Pressable::setEnabled(bool on)
+{
+    allow(on);
     setAlpha(on ? 1.0f : 0.4f);
-    if (!on)
-        pressed = false;
 }
 
 void Pressable::hold(double seconds)
@@ -1230,45 +1272,36 @@ void Pressable::click()
 {
     if (!enabled || !onClick || nowSeconds() < heldUntil)
         return;
-    auto fn = onClick;
-    fn();
+    // A copy: the click may destroy this view.
+    auto action = onClick;
+    action();
 }
 
 Button::Button(const std::string& lbl, Kind k, std::function<void()> cb)
-    : Pressable(std::move(cb)), kind(k)
+    : Pressable(std::move(cb)), label(text(lbl, size::body, color::text(), Face::SemiBold)), kind(k)
 {
-    setAxis(brls::Axis::ROW);
-    setJustifyContent(brls::JustifyContent::CENTER);
-    setAlignItems(brls::AlignItems::CENTER);
-    setShrink(0.0f);
-    setHeight(CONTROL_HEIGHT);
-    setPadding(0.0f, BUTTON_PAD, 0.0f, BUTTON_PAD);
-
-    label = text(lbl, size::body, color::text(), Face::SemiBold);
     label->setSingleLine(true);
     addView(label);
-
-    restyle();
+    setAxis(brls::Axis::ROW);
+    setAlignItems(brls::AlignItems::CENTER);
+    setJustifyContent(brls::JustifyContent::CENTER);
+    setPadding(0.0f, BUTTON_PAD, 0.0f, BUTTON_PAD);
+    setHeight(CONTROL_HEIGHT);
+    setShrink(0.0f);
     fit();
+    restyle();
 }
 
 void Button::setLabel(const std::string& lbl)
 {
     label->setText(lbl);
-    fit();
+    if (!inGroup)
+        fit();
 }
 
 void Button::setKind(Kind k)
 {
     kind = k;
-    restyle();
-}
-
-void Button::setEnabled(bool on)
-{
-    enabled = on;
-    if (!on)
-        pressed = false;
     restyle();
 }
 
@@ -1278,126 +1311,100 @@ void Button::setSelected(bool on)
     restyle();
 }
 
-void Button::restyle()
+// Dimmed by its colors, not as a whole: its field stays as it is.
+void Button::setEnabled(bool on)
 {
-    if (!enabled)
-    {
-        label->setTextColor(color::text3());
-        return;
-    }
-    switch (kind)
-    {
-    case Kind::Primary:
-        label->setTextColor(color::onAccent());
-        break;
-    case Kind::Secondary:
-        label->setTextColor(color::text());
-        break;
-    case Kind::Danger:
-        label->setTextColor(color::bad());
-        break;
-    case Kind::Ghost:
-        label->setTextColor(selected ? color::text() : color::text2());
-        break;
-    }
+    allow(on);
+    restyle();
 }
 
+void Button::restyle()
+{
+    NVGcolor c = color::text();
+    if (!enabled)
+        c = color::text3();
+    else if (kind == Kind::Primary)
+        c = color::onAccent();
+    else if (kind == Kind::Danger)
+        c = color::bad();
+    else if (kind == Kind::Ghost && !selected)
+        c = color::text2();
+    label->setTextColor(c);
+}
+
+// One of two widths, so that buttons line up. A label too long for the first
+// gets the room of two buttons.
 void Button::fit()
 {
-    if (!fixed)
-        return;
-    NVGcontext* vg = brls::Application::getNVGContext();
-    if (!vg)
-    {
-        setWidth(BUTTON_WIDTH);
-        return;
-    }
-    nvgSave(vg);
-    nvgFontFaceId(vg, fontId(Face::SemiBold));
-    nvgFontSize(vg, size::body);
-    float w = nvgTextBounds(vg, 0, 0, label->getFullText().c_str(), nullptr, nullptr);
-    nvgRestore(vg);
-    setWidth(w > (BUTTON_WIDTH - 2 * BUTTON_PAD) ? BUTTON_WIDTH_WIDE : BUTTON_WIDTH);
+    float need = 0.0f;
+    if (NVGcontext* vg = brls::Application::getNVGContext())
+        need = Pen(vg, Face::SemiBold, size::body).width(label->getFullText());
+    setWidth(need > BUTTON_WIDTH - 2 * BUTTON_PAD ? BUTTON_WIDTH_WIDE : BUTTON_WIDTH);
+}
+
+void Button::joinGroup(float width)
+{
+    inGroup = true;
+    label->setFace(Face::Regular);
+    setDimensions(width, CONTROL_HEIGHT - 6.0f);
+    setMinWidth(0.0f);
 }
 
 void Button::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
                   brls::FrameContext* ctx)
 {
-    bool hov = enabled && hovered(this);
-    bool prs = enabled && pressed;
-
-    NVGcolor fill = nvgRGBA(0, 0, 0, 0);
-    NVGcolor brd  = nvgRGBA(0, 0, 0, 0);
-    bool hasFill  = true;
-    bool hasBrd   = false;
-
-    if (!enabled)
+    const NVGcolor down = nvgRGB(46, 58, 74);
+    const bool over     = enabled && hovered(this);
+    std::optional<NVGcolor> fill, border;
+    switch (kind)
     {
-        if (kind == Kind::Ghost)
-            hasFill = false;
-        else
-        {
-            fill   = color::field();
-            brd    = color::line();
-            hasBrd = true;
-        }
-    }
-    else if (kind == Kind::Primary)
-    {
-        fill = (hov && !prs) ? color::accentHover() : color::accent();
-    }
-    else if (kind == Kind::Secondary)
-    {
-        fill   = prs ? nvgRGB(46, 58, 74) : (hov ? nvgRGB(42, 52, 66) : color::field());
-        brd    = hov ? nvgRGB(62, 78, 98) : color::line();
-        hasBrd = true;
-    }
-    else if (kind == Kind::Danger)
-    {
-        fill   = prs ? nvgRGB(46, 58, 74) : (hov ? color::alpha(color::bad(), 0.14f) : color::field());
-        brd    = color::alpha(color::bad(), 0.45f);
-        hasBrd = true;
-    }
-    else
-    {
-        if (prs)
-            fill = nvgRGB(46, 58, 74);
+    case Kind::Primary:
+        fill = over && !pressed ? color::accentHover() : color::accent();
+        break;
+    case Kind::Secondary:
+        fill   = pressed ? down : over ? nvgRGB(42, 52, 66) : color::field();
+        border = over ? nvgRGB(62, 78, 98) : color::line();
+        break;
+    case Kind::Danger:
+        fill   = pressed ? down : over ? color::alpha(color::bad(), 0.14f) : color::field();
+        border = color::alpha(color::bad(), 0.45f);
+        break;
+    case Kind::Ghost:
+        if (pressed)
+            fill = down;
         else if (selected)
             fill = nvgRGB(40, 50, 64);
-        else if (hov)
+        else if (over)
             fill = color::field();
-        else
-            hasFill = false;
+        break;
+    }
+    if (!enabled)
+    {
+        // All alike, but for those without a field of their own.
+        fill.reset();
+        border.reset();
+        if (kind != Kind::Ghost)
+        {
+            fill   = color::field();
+            border = color::line();
+        }
     }
 
-    if (hasFill)
-    {
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x, y, width, height, CONTROL_RADIUS);
-        nvgFillColor(vg, a(fill));
-        nvgFill(vg);
-    }
-    if (hasBrd)
-    {
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f, CONTROL_RADIUS);
-        nvgStrokeColor(vg, a(brd));
-        nvgStrokeWidth(vg, 1.0f);
-        nvgStroke(vg);
-    }
-
+    const Area at{x, y, width, height};
+    if (fill)
+        fillBox(vg, at, CONTROL_RADIUS, a(*fill));
+    if (border)
+        strokeBox(vg, at.inset(0.5f), CONTROL_RADIUS, 1.0f, a(*border));
     Pressable::draw(vg, x, y, width, height, style, ctx);
-
-    if (isFocused() && focusVisible())
-        drawFocusRing(vg, x, y, width, height, CONTROL_RADIUS);
+    ringIfFocused(this, vg, at);
 }
 
 ButtonRow::ButtonRow(int c) : brls::Box(brls::Axis::ROW), cells(c)
 {
+    setAlignItems(brls::AlignItems::FLEX_START);
     YGNodeStyleSetFlexWrap(ygNode, YGWrapWrap);
     YGNodeStyleSetGap(ygNode, YGGutterAll, gap::s);
-    setAlignItems(brls::AlignItems::FLEX_START);
-    setMinHeight(cells > 0 ? CONTROL_HEIGHT : 0.0f);
+    keepLines(cells > 0 ? 1 : 0);
 }
 
 void ButtonRow::add(brls::View* b)
@@ -1405,22 +1412,24 @@ void ButtonRow::add(brls::View* b)
     addView(b);
 }
 
-void ButtonRow::reserve(float width)
+void ButtonRow::keepLines(int lines)
 {
-    if (cells <= 0 || width <= 0.0f)
-        return;
-    int perLine = std::max(1, static_cast<int>(std::floor((width + gap::s) / (BUTTON_WIDTH + gap::s))));
-    int lines   = (cells + perLine - 1) / perLine;
-    setMinHeight(lines * CONTROL_HEIGHT + (lines - 1) * gap::s);
+    setMinHeight(lines > 0 ? lines * CONTROL_HEIGHT + (lines - 1) * gap::s : 0.0f);
 }
 
 void ButtonRow::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
                      brls::FrameContext* ctx)
 {
+    // The width is known only now, and with it how many buttons a line takes.
     if (std::fabs(width - laidFor) >= 1.0f)
     {
         laidFor = width;
-        reserve(width);
+        if (cells > 0 && width > 0.0f)
+        {
+            int inLine = static_cast<int>((width + gap::s) / (BUTTON_WIDTH + gap::s));
+            inLine     = std::max(inLine, 1);
+            keepLines((cells + inLine - 1) / inLine);
+        }
     }
     brls::Box::draw(vg, x, y, width, height, style, ctx);
 }
@@ -1436,24 +1445,26 @@ void enable(Button* b, bool on)
         b->setEnabled(on);
 }
 
-Check::Check(const std::string& lbl, bool on, std::function<void(bool)> cb)
-    : Pressable(), checked(on), onChange(std::move(cb))
+namespace
 {
+constexpr float TICK_BOX = 18.0f; // the side of a check's box
+}
+
+Check::Check(const std::string& lbl, bool on, std::function<void(bool)> cb)
+    : checked(on), onChange(std::move(cb))
+{
+    auto* say = text(lbl);
+    say->setSingleLine(true);
+    addView(say);
     setAxis(brls::Axis::ROW);
     setAlignItems(brls::AlignItems::CENTER);
     setAlignSelf(brls::AlignSelf::FLEX_START);
+    setPadding(0.0f, gap::s, 0.0f, TICK_BOX + gap::s + 2.0f); // the box is drawn in it
     setHeight(CONTROL_HEIGHT);
-    setPadding(0.0f, gap::s, 0.0f, 18.0f + gap::s + 2.0f);
-
-    auto* t = text(lbl, size::body, color::text(), Face::Regular);
-    t->setSingleLine(true);
-    addView(t);
-
     setOnClick([this]() {
         checked = !checked;
-        auto fn = onChange;
-        if (fn)
-            fn(checked);
+        if (auto tell = onChange)
+            tell(checked);
     });
 }
 
@@ -1465,88 +1476,122 @@ void Check::setChecked(bool on)
 void Check::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
                  brls::FrameContext* ctx)
 {
-    bool hov = enabled && hovered(this);
-    float bx = x + 1.0f;
-    float by = y + std::floor((height - 18.0f) / 2.0f);
-
-    nvgBeginPath(vg);
-    nvgRoundedRect(vg, bx, by, 18.0f, 18.0f, 4.0f);
+    constexpr float ROUND = 4.0f;
+    const bool over       = enabled && hovered(this);
+    const Area box{x + 1.0f, y + std::floor((height - TICK_BOX) / 2.0f), TICK_BOX, TICK_BOX};
     if (checked)
     {
-        nvgFillColor(vg, a(hov ? color::accentHover() : color::accent()));
-        nvgFill(vg);
-        drawGlyph(vg, glyph::TICK, bx + 9.0f, by + 9.0f, 16.0f, a(color::onAccent()));
+        fillBox(vg, box, ROUND, a(over ? color::accentHover() : color::accent()));
+        drawGlyph(vg, glyph::TICK, box.x + TICK_BOX / 2, box.middle(), 16.0f, a(color::onAccent()));
     }
     else
     {
-        nvgFillColor(vg, a(hov ? nvgRGB(48, 58, 64) : color::field()));
-        nvgFill(vg);
-        nvgStrokeColor(vg, a(hov ? nvgRGB(86, 98, 106) : nvgRGB(70, 82, 90)));
-        nvgStrokeWidth(vg, 1.0f);
-        nvgStroke(vg);
+        fillBox(vg, box, ROUND, a(over ? nvgRGB(48, 58, 64) : color::field()));
+        strokeBox(vg, box, ROUND, 1.0f, a(over ? nvgRGB(86, 98, 106) : nvgRGB(70, 82, 90)));
     }
-
     Pressable::draw(vg, x, y, width, height, style, ctx);
-
-    if (isFocused() && focusVisible())
-        drawFocusRing(vg, x - 3.0f, y + 2.0f, width + 3.0f, height - 4.0f, CONTROL_RADIUS);
+    ringIfFocused(this, vg, {x - 3.0f, y + 2.0f, width + 3.0f, height - 4.0f});
 }
 
 Row::Row(std::function<void()> cb) : Pressable(std::move(cb))
 {
-    setAxis(brls::Axis::ROW);
     setAlignItems(brls::AlignItems::CENTER);
+    setAxis(brls::Axis::ROW);
 }
 
 void Row::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
                brls::FrameContext* ctx)
 {
-    if (enabled && (pressed || hovered(this)))
-    {
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x, y, width, height, CONTROL_RADIUS);
-        nvgFillColor(vg, a(pressed ? nvgRGBA(255, 255, 255, 18) : color::hover()));
-        nvgFill(vg);
-    }
+    const Area at{x, y, width, height};
+    if (pressed)
+        fillBox(vg, at, CONTROL_RADIUS, a(nvgRGBA(255, 255, 255, 18)));
+    else if (enabled && hovered(this))
+        fillBox(vg, at, CONTROL_RADIUS, a(color::hover()));
     Pressable::draw(vg, x, y, width, height, style, ctx);
-    if (isFocused() && focusVisible())
-        drawFocusRing(vg, x + 1.0f, y + 1.0f, width - 2.0f, height - 2.0f, CONTROL_RADIUS);
+    ringIfFocused(this, vg, at.inset(1.0f));
+}
+
+// --- a line of text to type -------------------------------------------------
+
+void EditLine::set(const std::string& s)
+{
+    text  = s;
+    caret = text.size();
+    all   = false;
+}
+
+void EditLine::selectAll()
+{
+    caret = text.size();
+    all   = !text.empty();
+}
+
+void EditLine::type(const std::string& s)
+{
+    if (all)
+        set("");
+    text.insert(caret, s);
+    caret += s.size();
+}
+
+void EditLine::erase(bool before)
+{
+    if (all)
+    {
+        set("");
+        return;
+    }
+    const size_t from = before ? utf8Prev(text, caret) : caret;
+    const size_t to   = before ? caret : utf8Next(text, caret);
+    text.erase(from, to - from);
+    caret = from;
+}
+
+void EditLine::moveTo(size_t at)
+{
+    caret = at;
+    all   = false;
+}
+
+// From a selection the caret goes to the side of it that is meant.
+void EditLine::step(bool back)
+{
+    if (all)
+        moveTo(back ? 0 : text.size());
+    else
+        moveTo(back ? utf8Prev(text, caret) : utf8Next(text, caret));
 }
 
 TextField::TextField(const std::string& ph) : placeholder(ph)
 {
-    setFocusable(true);
-    setHideHighlight(true);
-    setHideClickAnimation(true);
+    takeFocusQuietly(this);
+    onTap(this, [this](const brls::TapGestureStatus& tap) {
+        if (tap.state == brls::GestureState::END)
+            beginEdit(tap.position.x);
+    });
     setHeight(CONTROL_HEIGHT);
-    setGrow(1.0f);
-    setShrink(1.0f);
     setMinWidth(0.0f);
-
-    addGestureRecognizer(new brls::TapGestureRecognizer(
-        [this](brls::TapGestureStatus st, brls::Sound* snd) {
-            if (snd)
-                *snd = brls::SOUND_NONE;
-            if (st.state == brls::GestureState::END)
-                beginEdit(st.position.x);
-        }));
+    setShrink(1.0f);
+    setGrow(1.0f);
 }
 
 TextField::~TextField()
 {
-    if (g_editing == this)
-    {
-        g_editing = nullptr;
-        SDL_StopTextInput();
-    }
+    if (isEditing())
+        leave();
+}
+
+// The keyboard's text goes to no field any more.
+void TextField::leave()
+{
+    g_editing = nullptr;
+    SDL_StopTextInput();
 }
 
 void TextField::setText(const std::string& v)
 {
-    if (isEditing())
-        return;
-    value = v;
-    caret = value.size();
+    if (!isEditing())
+        line.set(v);
 }
 
 void TextField::setSecret(bool s)
@@ -1572,9 +1617,9 @@ void TextField::onEnter(std::function<void()> f)
 void TextField::setEnabled(bool on)
 {
     enabled = on;
-    setAlpha(on ? 1.0f : 0.4f);
-    if (!on && isEditing())
+    if (!on)
         endEdit(true);
+    setAlpha(on ? 1.0f : 0.4f);
 }
 
 bool TextField::isEditing() const
@@ -1582,218 +1627,143 @@ bool TextField::isEditing() const
     return g_editing == this;
 }
 
+// What is drawn: a dot for each character of a secret.
 std::string TextField::shown() const
 {
     if (!secret)
-        return value;
-    auto offs = utf8Offsets(value);
+        return line.text;
     std::string dots;
-    dots.reserve((offs.size() - 1) * 3);
-    for (size_t i = 0; i + 1 < offs.size(); ++i)
+    for (size_t i = 0; i < line.text.size(); i = utf8Next(line.text, i))
         dots += "\u2022";
     return dots;
 }
 
+// The place between two characters that is next to a click.
 size_t TextField::caretFromX(float clickX)
 {
     NVGcontext* vg = brls::Application::getNVGContext();
     if (!vg)
-        return value.size();
-    std::string disp = shown();
-    auto rawOffs     = utf8Offsets(value);
-    auto dispOffs    = utf8Offsets(disp);
-    float target     = clickX - (lastX + 10.0f) + scroll;
-
-    nvgSave(vg);
-    nvgFontFaceId(vg, fontId(Face::Regular));
-    nvgFontSize(vg, size::body);
-    float prevW = 0.0f;
-    for (size_t i = 1; i < dispOffs.size(); ++i)
+        return line.text.size();
+    const std::string drawn = shown();
+    const auto ends = utf8Offsets(drawn), places = utf8Offsets(line.text);
+    const float target = clickX - (lastX + TEXT_INSET) + scroll;
+    Pen pen(vg, Face::Regular, size::body);
+    float left = 0.0f;
+    for (size_t i = 1; i < ends.size(); ++i)
     {
-        float curW = nvgTextBounds(vg, 0, 0, disp.c_str(), disp.c_str() + dispOffs[i], nullptr);
-        if (target < (prevW + curW) * 0.5f)
-        {
-            nvgRestore(vg);
-            return rawOffs[i - 1];
-        }
-        prevW = curW;
+        const float right = pen.width(drawn, ends[i]);
+        if (target < (left + right) * 0.5f)
+            return places[i - 1];
+        left = right;
     }
-    nvgRestore(vg);
-    return value.size();
+    return line.text.size();
 }
 
 void TextField::beginEdit(float clickX)
 {
     if (!enabled)
         return;
-    if (g_editing && g_editing != this)
+    if (g_editing && !isEditing())
         g_editing->endEdit(true);
-    before    = value;
     g_editing = this;
+    before    = line.text;
+    if (clickX < 0.0f) // from the keyboard
+        line.selectAll();
+    else
+        line.moveTo(caretFromX(clickX));
     SDL_StartTextInput();
     brls::Application::giveFocus(this);
-    if (clickX < 0.0f)
-    {
-        selectAll = !value.empty();
-        caret     = value.size();
-    }
-    else
-    {
-        selectAll = false;
-        caret     = caretFromX(clickX);
-    }
     g_blinkStart = nowSeconds();
 }
 
 void TextField::endEdit(bool keep)
 {
-    if (g_editing != this)
+    if (!isEditing())
         return;
-    g_editing = nullptr;
-    SDL_StopTextInput();
-    selectAll = false;
-    scroll    = 0.0f;
+    leave();
+    scroll   = 0.0f;
+    line.all = false;
     if (!keep)
-    {
-        value = before;
-        caret = value.size();
-        return;
-    }
-    if (value != before && commit)
-    {
-        std::string v = value;
-        auto fn       = commit;
-        brls::sync([fn, v]() { fn(v); });
-    }
+        line.set(before);
+    else if (commit && line.text != before)
+        brls::sync([tell = commit, text = line.text]() { tell(text); });
 }
 
 void TextField::handleText(const char* utf8)
 {
-    if (!utf8 || !utf8[0])
+    if (!utf8 || !*utf8)
         return;
-    if (selectAll)
-    {
-        value.clear();
-        caret     = 0;
-        selectAll = false;
-    }
-    value.insert(caret, utf8);
-    caret += std::strlen(utf8);
+    line.type(utf8);
     g_blinkStart = nowSeconds();
 }
 
+void TextField::paste()
+{
+    char* clip = SDL_GetClipboardText();
+    if (!clip)
+        return;
+    std::string text = clip;
+    SDL_free(clip);
+    // It is one line.
+    text.erase(std::remove_if(text.begin(), text.end(), [](char c) { return c == '\r' || c == '\n'; }),
+               text.end());
+    handleText(text.c_str());
+}
+
+// Is it a key that means something here?
 bool TextField::handleKey(const SDL_Event& e)
 {
-    g_blinkStart    = nowSeconds();
-    SDL_Keycode sym = e.key.keysym.sym;
-    bool ctrl       = (e.key.keysym.mod & (KMOD_CTRL | KMOD_GUI)) != 0;
-    bool shift      = (e.key.keysym.mod & KMOD_SHIFT) != 0;
-
-    if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER)
+    const auto& key = e.key.keysym;
+    g_blinkStart    = nowSeconds(); // the caret shows while keys are pressed
+    switch (key.sym)
     {
-        auto fn = enter;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
         endEdit(true);
-        if (fn)
-            brls::sync([fn]() { fn(); });
+        if (enter)
+            brls::sync([f = enter]() { f(); });
         return true;
-    }
-    if (sym == SDLK_ESCAPE)
-    {
+    case SDLK_ESCAPE:
         endEdit(false);
         return true;
-    }
-    if (sym == SDLK_TAB)
-    {
+    case SDLK_TAB:
         endEdit(true);
         g_focusVisible = true;
-        moveFocus(shift ? -1 : 1);
+        moveFocus((key.mod & KMOD_SHIFT) ? -1 : 1);
+        return true;
+    case SDLK_BACKSPACE:
+    case SDLK_DELETE:
+        line.erase(key.sym == SDLK_BACKSPACE);
+        return true;
+    case SDLK_LEFT:
+    case SDLK_RIGHT:
+        line.step(key.sym == SDLK_LEFT);
+        return true;
+    case SDLK_HOME:
+        line.moveTo(0);
+        return true;
+    case SDLK_END:
+        line.moveTo(line.text.size());
         return true;
     }
-    if (sym == SDLK_BACKSPACE)
+
+    if (!(key.mod & (KMOD_CTRL | KMOD_GUI)))
+        return false;
+    switch (key.sym)
     {
-        if (selectAll)
-        {
-            value.clear();
-            caret     = 0;
-            selectAll = false;
-        }
-        else if (caret > 0)
-        {
-            size_t prev = utf8Prev(value, caret);
-            value.erase(prev, caret - prev);
-            caret = prev;
-        }
+    case SDLK_a:
+        line.selectAll();
         return true;
-    }
-    if (sym == SDLK_DELETE)
-    {
-        if (selectAll)
-        {
-            value.clear();
-            caret     = 0;
-            selectAll = false;
-        }
-        else if (caret < value.size())
-        {
-            size_t next = utf8Next(value, caret);
-            value.erase(caret, next - caret);
-        }
+    case SDLK_c:
+    case SDLK_x:
+        if (secret)
+            return false;
+        SDL_SetClipboardText(line.text.c_str()); // the whole line, selected or not
+        if (key.sym == SDLK_x)
+            line.set("");
         return true;
-    }
-    if (sym == SDLK_LEFT)
-    {
-        caret     = selectAll ? 0 : utf8Prev(value, caret);
-        selectAll = false;
-        return true;
-    }
-    if (sym == SDLK_RIGHT)
-    {
-        caret     = selectAll ? value.size() : utf8Next(value, caret);
-        selectAll = false;
-        return true;
-    }
-    if (sym == SDLK_HOME)
-    {
-        caret     = 0;
-        selectAll = false;
-        return true;
-    }
-    if (sym == SDLK_END)
-    {
-        caret     = value.size();
-        selectAll = false;
-        return true;
-    }
-    if (ctrl && sym == SDLK_a)
-    {
-        selectAll = !value.empty();
-        caret     = value.size();
-        return true;
-    }
-    if (ctrl && (sym == SDLK_c || sym == SDLK_x) && !secret)
-    {
-        SDL_SetClipboardText(value.c_str());
-        if (sym == SDLK_x)
-        {
-            value.clear();
-            caret     = 0;
-            selectAll = false;
-        }
-        return true;
-    }
-    if (ctrl && sym == SDLK_v)
-    {
-        if (char* clip = SDL_GetClipboardText())
-        {
-            std::string cleaned;
-            for (const char* p = clip; *p; ++p)
-            {
-                if (*p != '\r' && *p != '\n')
-                    cleaned.push_back(*p);
-            }
-            SDL_free(clip);
-            handleText(cleaned.c_str());
-        }
+    case SDLK_v:
+        paste();
         return true;
     }
     return false;
@@ -1802,123 +1772,105 @@ bool TextField::handleKey(const SDL_Event& e)
 void TextField::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
                      brls::FrameContext*)
 {
-    lastX = x;
-    lastW = width;
+    const Area at{x, y, width, height};
+    const bool editing = isEditing();
+    lastX              = x;
 
-    bool editing = isEditing();
-    bool hov     = enabled && hovered(this);
+    fillBox(vg, at, CONTROL_RADIUS, a(nvgRGB(17, 21, 24)));
+    NVGcolor border = color::line();
+    if (editing)
+        border = color::accent();
+    else if (enabled && hovered(this))
+        border = nvgRGB(70, 82, 89);
+    strokeBox(vg, at.inset(0.5f), CONTROL_RADIUS, editing ? 1.5f : 1.0f, a(border));
 
-    nvgBeginPath(vg);
-    nvgRoundedRect(vg, x, y, width, height, CONTROL_RADIUS);
-    nvgFillColor(vg, a(nvgRGB(17, 21, 24)));
-    nvgFill(vg);
-
-    nvgBeginPath(vg);
-    nvgRoundedRect(vg, x + 0.5f, y + 0.5f, width - 1.0f, height - 1.0f, CONTROL_RADIUS);
-    nvgStrokeColor(vg, a(editing ? color::accent() : (hov ? nvgRGB(70, 82, 89) : color::line())));
-    nvgStrokeWidth(vg, editing ? 1.5f : 1.0f);
-    nvgStroke(vg);
-
-    nvgSave(vg);
-    nvgIntersectScissor(vg, x + 8.0f, y, std::max(0.0f, width - 16.0f), height);
-    nvgFontFaceId(vg, fontId(Face::Regular));
-    nvgFontSize(vg, size::body);
-    nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-
-    float innerW = std::max(0.0f, width - 20.0f);
-    float midY   = y + height / 2.0f;
-
-    if (!editing && !secret && !value.empty())
     {
-        std::string s = fitMiddle(vg, homeShort(value), innerW);
-        nvgFillColor(vg, a(color::text()));
-        nvgText(vg, x + 10.0f, midY, s.c_str(), nullptr);
-    }
-    else if (!editing && value.empty())
-    {
-        nvgFillColor(vg, a(color::text3()));
-        nvgText(vg, x + 10.0f, midY, placeholder.c_str(), nullptr);
-    }
-    else
-    {
-        std::string disp = shown();
-        auto rawOffs     = utf8Offsets(value);
-        auto dispOffs    = utf8Offsets(disp);
-        size_t cpIdx     = 0;
-        for (size_t i = 0; i < rawOffs.size(); ++i)
+        Pen pen(vg, Face::Regular, size::body);
+        nvgIntersectScissor(vg, x + 8.0f, y, std::max(0.0f, width - 16.0f), height);
+        const float left = x + TEXT_INSET, room = std::max(0.0f, width - 2 * TEXT_INSET);
+        if (editing || (secret && !line.text.empty()))
         {
-            if (rawOffs[i] >= caret)
-            {
-                cpIdx = i;
-                break;
-            }
+            drawLine(vg, left, at.middle(), room);
         }
-        size_t dispCaret = dispOffs[std::min(cpIdx, dispOffs.size() - 1)];
-        float caretW     = nvgTextBounds(vg, 0, 0, disp.c_str(), disp.c_str() + dispCaret, nullptr);
-        if (caretW - scroll > innerW)
-            scroll = caretW - innerW;
-        if (caretW < scroll)
-            scroll = caretW;
-        scroll = std::max(0.0f, scroll);
-
-        float tx = x + 10.0f - scroll;
-        if (selectAll && !disp.empty())
+        else if (line.text.empty())
         {
-            float fullW = nvgTextBounds(vg, 0, 0, disp.c_str(), nullptr, nullptr);
-            nvgBeginPath(vg);
-            nvgRect(vg, tx, midY - 10.0f, fullW, 20.0f);
-            nvgFillColor(vg, a(color::alpha(color::accent(), 0.35f)));
-            nvgFill(vg);
+            pen.ink(a(color::text3()));
+            pen.write(left, at.middle(), placeholder);
         }
-        nvgFillColor(vg, a(color::text()));
-        nvgText(vg, tx, midY, disp.c_str(), nullptr);
-
-        if (editing && !selectAll && std::fmod(nowSeconds() - g_blinkStart, 1.0) < 0.6)
+        else
         {
-            nvgBeginPath(vg);
-            nvgRect(vg, tx + caretW, midY - 9.0f, 1.5f, 18.0f);
-            nvgFillColor(vg, a(color::text()));
-            nvgFill(vg);
+            pen.ink(a(color::text()));
+            pen.write(left, at.middle(), fitMiddle(vg, homeShort(line.text), room));
         }
     }
-    nvgRestore(vg);
 
     if (editing)
     {
-        SDL_Rect rect{static_cast<int>(x), static_cast<int>(y), static_cast<int>(width),
-                      static_cast<int>(height)};
-        SDL_SetTextInputRect(&rect);
+        // Where an input method puts its window.
+        SDL_Rect place{static_cast<int>(x), static_cast<int>(y), static_cast<int>(width),
+                       static_cast<int>(height)};
+        SDL_SetTextInputRect(&place);
     }
+    else
+    {
+        ringIfFocused(this, vg, at);
+    }
+}
 
-    if (isFocused() && focusVisible() && !editing)
-        drawFocusRing(vg, x, y, width, height, CONTROL_RADIUS);
+// The text as it is edited: moved so far that the caret is seen.
+void TextField::drawLine(NVGcontext* vg, float left, float middle, float room)
+{
+    Pen pen(vg, Face::Regular, size::body);
+    const std::string drawn = shown();
+    // The caret counts bytes of the text; a secret's dots have others.
+    const auto places = utf8Offsets(line.text), ends = utf8Offsets(drawn);
+    const auto place  = std::lower_bound(places.begin(), places.end(), line.caret);
+    const float caretAt =
+        pen.width(drawn, place == places.end() ? 0 : ends[place - places.begin()]);
+    scroll = std::max(0.0f, std::min(std::max(scroll, caretAt - room), caretAt));
+    left -= scroll;
+
+    if (line.all && !drawn.empty())
+        fillBox(vg, {left, middle - 10.0f, pen.width(drawn), 20.0f}, 0.0f,
+                a(color::alpha(color::accent(), 0.35f)));
+    pen.ink(a(color::text()));
+    pen.write(left, middle, drawn);
+    const bool blinkOn = std::fmod(nowSeconds() - g_blinkStart, 1.0) < 0.6;
+    if (isEditing() && !line.all && blinkOn)
+        fillBox(vg, {left + caretAt, middle - 9.0f, 1.5f, 18.0f}, 0.0f, a(color::text()));
 }
 
 PathField pathField(const std::string& placeholder,
                     std::function<void(std::function<void(const std::string&)>)> pick,
                     std::function<void(const std::string&)> commit)
 {
-    auto* box   = hbox();
-    auto* field = new TextField(placeholder);
-    field->onCommit(commit);
-    box->addView(field);
-
-    auto* browse = button("Browse\u2026", Kind::Secondary, [pick, commit]() {
+    // A dialog that was cancelled gives "": no choice.
+    auto picked = [commit](const std::string& path) {
+        if (commit && !path.empty())
+            commit(path);
+    };
+    PathField made;
+    made.field = new TextField(placeholder);
+    made.field->onCommit(commit);
+    made.browse = button("Browse\u2026", Kind::Secondary, [pick, picked]() {
         if (pick)
-            pick([commit](const std::string& path) {
-                if (!path.empty() && commit)
-                    commit(path);
-            });
+            pick(picked);
     });
-    browse->setMarginLeft(gap::s);
-    box->addView(browse);
-    return {box, field, browse};
+    made.box = hbox();
+    add(made.box, made.field);
+    add(made.box, made.browse, gap::s);
+    return made;
+}
+
+namespace
+{
+constexpr float BAR_HEIGHT = 6.0f;
 }
 
 ProgressBar::ProgressBar()
 {
-    setHeight(6.0f);
     setGrow(1.0f);
+    setHeight(BAR_HEIGHT);
 }
 
 void ProgressBar::setFraction(float f)
@@ -1929,136 +1881,124 @@ void ProgressBar::setFraction(float f)
 void ProgressBar::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
                        brls::FrameContext*)
 {
-    drawProgressBarImpl(vg, x, y, width, height, fraction, getAlpha());
+    drawBar(vg, {x, y, width, height}, fraction, getAlpha());
 }
 
-Segmented::Segmented(const std::vector<std::string>& labels, int ch,
-                     std::function<void(int)> cb)
-    : brls::Box(brls::Axis::ROW), chosen(ch), onChange(std::move(cb))
+Segmented::Segmented(const std::vector<std::string>& labels, int ch, std::function<void(int)> cb)
+    : brls::Box(brls::Axis::ROW), onChange(std::move(cb))
 {
-    setAlignItems(brls::AlignItems::CENTER);
-    setAlignSelf(brls::AlignSelf::FLEX_START);
-    setBackgroundColor(nvgRGB(17, 21, 24));
-    setBorderColor(color::line());
-    setBorderThickness(1.0f);
-    setCornerRadius(CONTROL_RADIUS + 2.0f);
+    giveFrame(this, nvgRGB(17, 21, 24), color::line(), CONTROL_RADIUS + 2.0f);
     setPadding(3.0f, 3.0f, 3.0f, 3.0f);
+    setAlignSelf(brls::AlignSelf::FLEX_START);
+    setAlignItems(brls::AlignItems::CENTER);
 
-    float widest = 0.0f;
+    // All of one width, by the longest label.
+    float need = 0.0f;
     if (NVGcontext* vg = brls::Application::getNVGContext())
     {
-        nvgSave(vg);
-        nvgFontFaceId(vg, fontId(Face::Regular));
-        nvgFontSize(vg, size::body);
-        for (const auto& l : labels)
-            widest = std::max(widest, nvgTextBounds(vg, 0, 0, l.c_str(), nullptr, nullptr));
-        nvgRestore(vg);
+        Pen pen(vg, Face::Regular, size::body);
+        for (const auto& label : labels)
+            need = std::max(need, pen.width(label));
     }
-    float need = std::ceil(widest) + 2.0f * gap::m + 2.0f;
-    float tabW = (need <= TAB_WIDTH) ? TAB_WIDTH : std::max(TAB_WIDTH_WIDE, need);
+    need        = std::ceil(need) + 2 * gap::m + 2.0f;
+    float width = need > TAB_WIDTH ? std::max(TAB_WIDTH_WIDE, need) : TAB_WIDTH;
 
-    for (size_t i = 0; i < labels.size(); ++i)
+    for (const auto& label : labels)
     {
-        int idx  = static_cast<int>(i);
-        auto* bt = new Button(labels[i], Kind::Ghost, [this, idx]() {
-            if (idx == chosen)
+        auto choose = [this, i = static_cast<int>(buttons.size())]() {
+            if (i == chosen)
                 return;
-            setChosen(idx);
+            setChosen(i);
             if (onChange)
-                onChange(idx);
-        });
-        bt->fixed = false;
-        bt->setWidth(tabW);
-        bt->setHeight(CONTROL_HEIGHT - 6.0f);
-        bt->setPadding(0.0f, gap::m, 0.0f, gap::m);
-        bt->setMinWidth(0.0f);
-        bt->label->setFace(Face::Regular);
-        if (i > 0)
-            bt->setMarginLeft(2.0f);
-        bt->setSelected(idx == chosen);
-        addView(bt);
-        buttons.push_back(bt);
+                onChange(i);
+        };
+        buttons.push_back(new Button(label, Kind::Ghost, choose));
+        buttons.back()->joinGroup(width);
+        add(this, buttons.back(), 2.0f);
     }
+    setChosen(ch);
 }
 
 void Segmented::setChosen(int i)
 {
     chosen = i;
-    for (size_t k = 0; k < buttons.size(); ++k)
-        buttons[k]->setSelected(static_cast<int>(k) == i);
+    int at = 0;
+    for (Button* b : buttons)
+        b->setSelected(at++ == chosen);
 }
 
 void Segmented::setEnabled(bool on)
 {
-    for (auto* b : buttons)
+    for (Button* b : buttons)
         b->setEnabled(on);
 }
 
+namespace
+{
+brls::Box* boxOf(brls::Axis axis, brls::AlignItems items)
+{
+    auto* b = new brls::Box(axis);
+    b->setAlignItems(items);
+    return b;
+}
+} // namespace
+
 brls::Box* vbox()
 {
-    auto* b = new brls::Box(brls::Axis::COLUMN);
-    b->setAlignItems(brls::AlignItems::STRETCH);
-    return b;
+    return boxOf(brls::Axis::COLUMN, brls::AlignItems::STRETCH);
 }
 
 brls::Box* hbox()
 {
-    auto* b = new brls::Box(brls::Axis::ROW);
-    b->setAlignItems(brls::AlignItems::CENTER);
-    return b;
+    return boxOf(brls::Axis::ROW, brls::AlignItems::CENTER);
 }
 
 brls::View* spacer()
 {
-    auto* b = new brls::Box();
-    b->setGrow(1.0f);
-    b->setShrink(1.0f);
-    b->setMinWidth(0.0f);
-    return b;
+    auto* room = new brls::Box();
+    room->setMinWidth(0.0f);
+    room->setShrink(1.0f);
+    room->setGrow(1.0f);
+    return room;
 }
 
 brls::Box* panel()
 {
     auto* b = vbox();
-    b->setBackgroundColor(color::panel());
-    b->setBorderColor(color::line());
-    b->setBorderThickness(1.0f);
-    b->setCornerRadius(RADIUS);
+    giveFrame(b, color::panel(), color::line(), RADIUS);
     b->setPadding(gap::l, gap::xl, gap::l, gap::xl);
     return b;
 }
 
 brls::View* divider()
 {
-    auto* b = new brls::Box();
-    b->setHeight(1.0f);
-    b->setBackgroundColor(color::line());
-    return b;
+    auto* rule = new brls::Box();
+    rule->setBackgroundColor(color::line());
+    rule->setHeight(1.0f);
+    return rule;
 }
 
 void add(brls::Box* box, brls::View* v, float before)
 {
-    if (!box->getChildren().empty() && before > 0.0f)
-    {
-        if (box->getAxis() == brls::Axis::ROW)
-            v->setMarginLeft(before);
-        else
-            v->setMarginTop(before);
-    }
+    // Only between two views.
+    const bool apart = before > 0.0f && !box->getChildren().empty();
+    if (apart && box->getAxis() == brls::Axis::ROW)
+        v->setMarginLeft(before);
+    else if (apart)
+        v->setMarginTop(before);
     box->addView(v);
 }
 
 void clear(brls::Box* box, brls::View* keep)
 {
-    if (brls::View* cur = brls::Application::getCurrentFocus())
-    {
-        if (isDescendantOf(cur, box))
-            brls::Application::giveFocus(keep ? keep : g_parkingFocus);
-    }
+    // Nothing may still point at a view that goes.
+    brls::View* focus = brls::Application::getCurrentFocus();
+    if (focus && isDescendantOf(focus, box))
+        brls::Application::giveFocus(keep ? keep : g_parkingFocus);
     if (g_editing && isDescendantOf(g_editing, box))
         g_editing->endEdit(true);
-    box->clearViews(true);
     g_tipTarget = nullptr;
+    box->clearViews(true);
 }
 
 Page page(bool stickToEnd, float maxWidth)
@@ -2122,60 +2062,39 @@ PageHead pageHead(brls::Box* header, const std::string& title, bool withMeta,
     return {backBtn, ttl, actions, meta};
 }
 
-Columns::Columns(float bp, float sw, float sg) : breakpoint(bp), sideWidth(sw), stackGap(sg)
+Columns::Columns(float bp, float sw, float sg)
+    : main(vbox()), side(vbox()), breakpoint(bp), sideWidth(sw), stackGap(sg)
 {
-    main = vbox();
-    main->setMinWidth(0.0f);
+    for (brls::Box* column : {main, side})
+    {
+        column->setMinWidth(0.0f);
+        addView(column);
+    }
     main->setShrink(1.0f);
-    side = vbox();
-    side->setMinWidth(0.0f);
     side->setShrink(0.0f);
-    addView(main);
-    addView(side);
     arrange(false);
 }
 
+// Beside each other, or `side` below `main`.
 void Columns::arrange(bool isWide)
 {
-    wide = isWide ? 1 : 0;
-    if (isWide)
-    {
-        setAxis(brls::Axis::ROW);
-        setAlignItems(brls::AlignItems::FLEX_START);
-        main->setGrow(1.0f);
-        side->setMarginTop(0.0f);
-        side->setMarginLeft(gap::xl);
-        if (sideWidth > 0.0f)
-        {
-            side->setGrow(0.0f);
-            side->setWidth(sideWidth);
-        }
-        else
-        {
-            main->setWidth(0.0f);
-            side->setWidth(0.0f);
-            side->setGrow(1.0f);
-        }
-    }
-    else
-    {
-        setAxis(brls::Axis::COLUMN);
-        setAlignItems(brls::AlignItems::STRETCH);
-        main->setGrow(0.0f);
-        side->setGrow(0.0f);
-        main->setWidth(brls::View::AUTO);
-        side->setWidth(brls::View::AUTO);
-        side->setMarginLeft(0.0f);
-        side->setMarginTop(stackGap);
-    }
+    const bool halves = isWide && sideWidth <= 0.0f; // both grow from nothing
+    wide              = isWide;
+    setAxis(isWide ? brls::Axis::ROW : brls::Axis::COLUMN);
+    setAlignItems(isWide ? brls::AlignItems::FLEX_START : brls::AlignItems::STRETCH);
+    main->setGrow(isWide ? 1.0f : 0.0f);
+    main->setWidth(halves ? 0.0f : brls::View::AUTO);
+    side->setGrow(halves ? 1.0f : 0.0f);
+    side->setWidth(halves ? 0.0f : isWide ? sideWidth : brls::View::AUTO);
+    side->setMarginLeft(isWide ? gap::xl : 0.0f);
+    side->setMarginTop(isWide ? 0.0f : stackGap);
 }
 
 void Columns::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
                    brls::FrameContext* ctx)
 {
-    int want = (width >= breakpoint) ? 1 : 0;
-    if (want != wide)
-        arrange(want != 0);
+    if (wide != (width >= breakpoint))
+        arrange(!wide);
     brls::Box::draw(vg, x, y, width, height, style, ctx);
 }
 
@@ -2206,125 +2125,147 @@ void Stack::showPage(size_t i)
 
 StatusLine::StatusLine(int l) : lines(std::max(1, l))
 {
-    setHeight(LINE_HEIGHT * lines);
-    setShrink(0.0f);
     setMinWidth(0.0f);
+    setShrink(0.0f);
+    setHeight(lines * LINE_HEIGHT);
 }
 
 void StatusLine::clear()
 {
-    value.clear();
-    progress = false;
+    setText("", textColor);
     tip.clear();
 }
 
 void StatusLine::setText(const std::string& t, NVGcolor c)
 {
-    value = t;
-    std::replace(value.begin(), value.end(), '\n', ' ');
-    textColor = c;
     progress  = false;
+    textColor = c;
+    value     = t;
+    // It wraps where it has to, and nowhere else.
+    std::replace(value.begin(), value.end(), '\n', ' ');
 }
 
 void StatusLine::setProgress(float f, const std::string& t)
 {
     setText(t, color::text2());
-    progress = true;
     fraction = f;
+    progress = true;
 }
 
 void StatusLine::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
                       brls::FrameContext*)
 {
-    float tx = x;
+    // The bar and one line of text beside it, or as many lines as it has.
+    const float end = x + width;
+    int maxRows     = std::min(lines, 8);
     if (progress)
     {
-        float bw = std::min(200.0f, std::floor(width / 3.0f));
-        float by = y + std::floor((LINE_HEIGHT - 6.0f) / 2.0f);
-        drawProgressBarImpl(vg, x, by, bw, 6.0f, fraction, getAlpha());
-        tx = x + bw + gap::m;
+        const Area bar{x, y + std::floor((LINE_HEIGHT - BAR_HEIGHT) / 2.0f),
+                       std::min(200.0f, std::floor(width / 3.0f)), BAR_HEIGHT};
+        drawBar(vg, bar, fraction, getAlpha());
+        x += bar.w + gap::m;
+        maxRows = 1;
     }
-
+    tip.clear();
     if (value.empty())
-    {
-        tip.clear();
         return;
-    }
 
-    float maxW = std::max(0.0f, x + width - tx);
-    nvgSave(vg);
-    nvgFontFaceId(vg, fontId(Face::Regular));
-    nvgFontSize(vg, size::body);
-    nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
-    nvgFillColor(vg, a(textColor));
-
-    int maxRows = progress ? 1 : std::min(lines, 8);
+    const float room = std::max(0.0f, end - x);
+    Pen pen(vg, Face::Regular, size::body);
+    pen.ink(a(textColor));
     NVGtextRow rows[8];
-    int nrows      = nvgTextBreakLines(vg, value.c_str(), nullptr, maxW, rows, maxRows);
-    bool truncated = false;
-    for (int i = 0; i < nrows; ++i)
+    const int count = nvgTextBreakLines(vg, value.c_str(), nullptr, room, rows, maxRows);
+    float middle    = y + LINE_HEIGHT / 2.0f;
+    for (int i = 0; i < count; ++i, middle += LINE_HEIGHT)
     {
-        float ry = y + i * LINE_HEIGHT + LINE_HEIGHT / 2.0f;
-        if (i == maxRows - 1 && rows[i].next && *rows[i].next != '\0')
+        const NVGtextRow& row = rows[i];
+        const bool more       = row.next && *row.next;
+        if (i + 1 == maxRows && more)
         {
-            std::string rest(rows[i].start);
-            std::string s = fitEnd(vg, rest, maxW);
-            nvgText(vg, tx, ry, s.c_str(), nullptr);
-            truncated = true;
+            // Cut off here: the whole text is in the tip.
+            pen.write(x, middle, fitEnd(vg, row.start, room));
+            tip = value;
         }
         else
         {
-            nvgText(vg, tx, ry, rows[i].start, rows[i].end);
+            nvgText(vg, x, middle, row.start, row.end);
         }
     }
-    nvgRestore(vg);
-    tip = truncated ? value : std::string{};
 }
+
+// --- dialogs ----------------------------------------------------------------
 
 void confirm(const std::string& title, const std::string& message, const std::string& yes,
              std::function<void()> onYes, bool danger, bool enterYes)
 {
-    openDialog(title, message, nullptr, 0.0f, "Cancel", {}, "", {}, yes,
-               danger ? Kind::Danger : Kind::Primary, {}, std::move(onYes),
-               danger ? false : enterYes);
+    DialogSpec d;
+    d.title    = title;
+    d.message  = message;
+    d.yes      = yes;
+    d.onYes    = std::move(onYes);
+    d.yesKind  = danger ? Kind::Danger : Kind::Primary;
+    d.enterYes = enterYes && !danger;
+    openDialog(std::move(d));
 }
 
 void choose(const std::string& title, const std::string& message, const std::string& other,
             std::function<void()> onOther, const std::string& yes, std::function<void()> onYes)
 {
-    openDialog(title, message, nullptr, 0.0f, "Cancel", {}, other, std::move(onOther), yes,
-               Kind::Primary, {}, std::move(onYes), true);
+    DialogSpec d;
+    d.title   = title;
+    d.message = message;
+    d.other   = other;
+    d.onOther = std::move(onOther);
+    d.yes     = yes;
+    d.onYes   = std::move(onYes);
+    openDialog(std::move(d));
 }
 
 void alert(const std::string& title, const std::string& message)
 {
-    openDialog(title, message, nullptr, 0.0f, "", {}, "", {}, "OK", Kind::Primary, {}, {}, true);
+    DialogSpec d;
+    d.title   = title;
+    d.message = message;
+    d.no.clear();
+    d.yes = "OK";
+    openDialog(std::move(d));
 }
 
 void ask(const std::string& title, const std::string& message, const std::string& current,
          const std::string& ok, std::function<void(const std::string&)> done)
 {
-    auto* tf = new TextField();
-    tf->setText(current);
-    tf->setGrow(0.0f);
-    tf->onEnter([]() { closeTopDialog(1); });
+    auto* field = new TextField();
+    field->setText(current);
+    field->setGrow(0.0f); // the dialog is a column
+    field->onEnter([]() { closeTopDialog(Answer::Yes); });
 
-    auto captured = std::make_shared<std::string>();
-    openDialog(
-        title, message, tf, 0.0f, "Cancel", {}, "", {}, ok, Kind::Primary,
-        [tf, captured]() { *captured = tf->getText(); },
-        [done, captured]() {
-            if (done)
-                done(*captured);
-        },
-        true);
+    DialogSpec d;
+    d.title    = title;
+    d.message  = message;
+    d.content  = field;
+    d.yes      = ok;
+    auto typed = std::make_shared<std::string>();
+    d.collect  = [field, typed]() { *typed = field->getText(); };
+    d.onYes    = [done, typed]() {
+        if (done)
+            done(*typed);
+    };
+    openDialog(std::move(d));
 }
 
 void form(const std::string& title, brls::View* content, float width, const std::string& yes,
           Kind yesKind, std::function<void()> collect, std::function<void()> onYes)
 {
-    openDialog(title, "", content, width, "Cancel", {}, "", {}, yes, yesKind, std::move(collect),
-               std::move(onYes), yesKind != Kind::Danger);
+    DialogSpec d;
+    d.title    = title;
+    d.content  = content;
+    d.width    = width;
+    d.yes      = yes;
+    d.yesKind  = yesKind;
+    d.enterYes = yesKind != Kind::Danger;
+    d.collect  = std::move(collect);
+    d.onYes    = std::move(onYes);
+    openDialog(std::move(d));
 }
 
 } // namespace o2n::desk
