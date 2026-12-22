@@ -2118,15 +2118,15 @@ static void tiled_summary(bool final)
         return;
     }
     O2N_INFO("NVN: Switch 2 tiled CPU data: %lu textures may bring it; converted whole at a "
-             "flush %lu (%lu MiB), not yet %u, left to the GPU's own data %lu, not followed as the "
-             "list was full %lu; flushed in parts %lu, aliases %lu, GPU copies in %lu",
+             "flush %lu (%lu MiB), not yet %u, GPU's own data %lu, no room in the list %lu; "
+             "flushed in parts %lu, aliases %lu, GPU copies in %lu",
              (unsigned long)s.made, (unsigned long)s.whole, (unsigned long)(s.bytes >> 20),
              waiting, (unsigned long)s.gpu_wrote, (unsigned long)s.full, (unsigned long)s.split,
              (unsigned long)s.alias, (unsigned long)s.copies);
     /* In two lines: one holds O2N_LOG_LINE_MAX bytes. */
-    O2N_INFO("NVN: tiled CPU data at init: %lu converted (%lu MiB, %lu of them from where an "
-             "earlier texture ended), %lu already done, %lu took over, %lu overlaps; afterwards "
-             "%lu flushes with the same data, %lu with new data; %lu flush conversions noted",
+    O2N_INFO("NVN: tiled CPU data at init: %lu converted (%lu MiB, %lu from an earlier "
+             "texture's end on), %lu already done, %lu took over, %lu overlaps; later flushes: "
+             "%lu with the same data, %lu with new; %lu flush conversions noted",
              (unsigned long)s.init, (unsigned long)(s.init_bytes >> 20),
              (unsigned long)s.init_grown, (unsigned long)s.found, (unsigned long)s.took_over,
              (unsigned long)s.overlaps, (unsigned long)s.flushed_same,
@@ -5422,10 +5422,9 @@ static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
     if (!ours) {
         uint32_t n = __atomic_fetch_add(&missed_files, 1, __ATOMIC_RELAXED);
         if (n < 8 || (n & (n - 1)) == 0) {
-            O2N_INFO("NVN: the code of shader pool %u (%lu KiB at 0x%lx) is not keyed ahead: %s "
-                     "(a shader's control section at 0x%lx, %s lazy memory; file header at "
-                     "0x%lx; %u stage records read); it goes back shader by shader. %u such "
-                     "pools so far",
+            O2N_INFO("NVN: shader pool %u (%lu KiB at 0x%lx) not keyed ahead: %s (control "
+                     "section at 0x%lx, %s lazy memory; header at 0x%lx; %u stage records); its "
+                     "code goes back shader by shader (%u such pools)",
                      slot, (unsigned long)(h->size >> 10), (unsigned long)pool,
                      why ? why : "no stage record of its BNSH file names its first shader",
                      (unsigned long)at, o2n_commit_inside(c, at) ? "in" : "outside",

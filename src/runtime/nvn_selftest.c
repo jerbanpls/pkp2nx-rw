@@ -1900,10 +1900,9 @@ static void decide_virtual_pools(void)
     ok = test_run(gb_test, NULL);
     g_nvn_gb_test = verdict(ok);
     if (ok) {
-        O2N_INFO("NVN self-test: memory given back from GPU-only pools works: the GPU read the "
-                 "right data after zero pages were given back, a virtual pool's map had waited "
-                 "for its first use, a texture's window was mapped, and the CPU's touch had "
-                 "mapped a page again");
+        O2N_INFO("NVN self-test: memory given back from GPU-only pools works: the GPU reads "
+                 "right after zero pages went back, a virtual pool's map waited for its use, a "
+                 "texture's window was mapped and a CPU touch mapped a page again");
     } else {
         O2N_ERR("NVN self-test: memory given back from GPU-only pools FAILED at \"%s\" (0x%x); "
                 "none is given back from the games' pools",

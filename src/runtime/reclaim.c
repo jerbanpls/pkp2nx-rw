@@ -1643,9 +1643,9 @@ static bool own_self_test(void)
     const bool ok = refused == O2N_RECLAIM_NOT_ZERO && gone == O2N_RECLAIM_DONE &&
                     state == MemType_Unmapped && marked && !back && cleared && !unlocked &&
                     *locked == 8 && second[MARK] == 0x5a5a5a5a && second[REWRITE] == 4;
-    O2N_INFO("memory reclaim: own-memory self-test: two chunks, one not zero: %d, the zero one %d "
-             "(then state 0x%x, %s), which touched again reads %s (%s); a read-only page's write "
-             "was retried (restore 0x%x); %lu retries -> %s",
+    O2N_INFO("memory reclaim: own-memory self-test: one of two chunks not zero: %d, the zero one %d "
+             "(state 0x%x, %s), touched again reads %s (%s); read-only page written (restore "
+             "0x%x); %lu retries -> %s",
              refused, gone, state, marked ? "marked" : "not marked", back ? "not zero" : "zero",
              cleared ? "mark cleared" : "mark kept", unlocked,
              LU(g_o2n_commit.repeats - retries0), ok ? "ok" : "FAILED");
