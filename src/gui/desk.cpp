@@ -863,76 +863,102 @@ void ringIfFocused(brls::View* v, NVGcontext* vg, const Area& at)
         drawFocusRing(vg, at.x, at.y, at.w, at.h, CONTROL_RADIUS);
 }
 
+// A font of the app's own, the regular one when it does not load.
+int ownFont(const std::string& name, const std::string& file)
+{
+    if (!brls::Application::loadFontFromFile(name, file))
+        return g_fontRegular;
+    return brls::Application::getFont(name);
+}
+
+// Where borealis found no Chinese or Korean font, one of the system's is used.
+int addSystemCjkFont()
+{
+    const bool covered =
+        brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED) != brls::FONT_INVALID ||
+        brls::Application::getFont(brls::FONT_KOREAN_REGULAR) != brls::FONT_INVALID;
+    if (covered)
+        return brls::FONT_INVALID;
+
+    const std::string path = findSystemCjkFont();
+    if (path.empty() || !brls::Application::loadFontFromFile("o2n-cjk", path))
+    {
+        brls::Logger::warning("desk: no CJK font found; such text shows as boxes");
+        return brls::FONT_INVALID;
+    }
+    const int added = brls::Application::getFont("o2n-cjk");
+    NVGcontext* vg  = brls::Application::getNVGContext();
+    if (vg && added >= 0 && g_fontRegular >= 0)
+        nvgAddFallbackFontId(vg, g_fontRegular, added);
+    brls::Logger::info("desk: CJK text from {}", path);
+    return added;
+}
+
+// The app's own fonts have Latin letters only: the rest comes from borealis' fonts.
+void addFallbacks(int systemCjk)
+{
+    NVGcontext* vg = brls::Application::getNVGContext();
+    if (!vg)
+        return;
+    const int others[] = {
+        g_fontRegular,
+        brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED),
+        brls::Application::getFont(brls::FONT_CHINESE_TRADITIONAL),
+        brls::Application::getFont(brls::FONT_KOREAN_REGULAR),
+        systemCjk,
+        brls::Application::getFont(brls::FONT_EMOJI),
+        g_fontIcons,
+    };
+    for (const int own : {g_fontSemiBold, g_fontMono})
+    {
+        const bool loaded = own >= 0 && own != g_fontRegular;
+        if (!loaded)
+            continue;
+        for (const int other : others)
+        {
+            if (other >= 0 && other != own)
+                nvgAddFallbackFontId(vg, own, other);
+        }
+    }
+}
+
+void loadFonts()
+{
+    g_fontRegular  = brls::Application::getFont(brls::FONT_REGULAR);
+    g_fontIcons    = brls::Application::getFont(brls::FONT_MATERIAL_ICONS);
+    g_fontSemiBold = ownFont("o2n-semibold", BRLS_ASSET("font/semibold.ttf"));
+    g_fontMono     = ownFont("o2n-mono", BRLS_ASSET("font/mono.ttf"));
+    addFallbacks(addSystemCjkFont());
+}
+
+void createCursors()
+{
+    // In the order the cursor in use is named by.
+    constexpr SDL_SystemCursor kShapes[] = {SDL_SYSTEM_CURSOR_ARROW, SDL_SYSTEM_CURSOR_HAND,
+                                            SDL_SYSTEM_CURSOR_IBEAM};
+    int at = 0;
+    for (const SDL_SystemCursor shape : kShapes)
+        g_cursors[at++] = SDL_CreateSystemCursor(shape);
+}
 } // namespace
 
 void install()
 {
-    g_fontRegular  = brls::Application::getFont(brls::FONT_REGULAR);
-    g_fontIcons    = brls::Application::getFont(brls::FONT_MATERIAL_ICONS);
-    g_fontSemiBold = brls::Application::loadFontFromFile("o2n-semibold", BRLS_ASSET("font/semibold.ttf"))
-                         ? brls::Application::getFont("o2n-semibold")
-                         : g_fontRegular;
-    g_fontMono = brls::Application::loadFontFromFile("o2n-mono", BRLS_ASSET("font/mono.ttf"))
-                     ? brls::Application::getFont("o2n-mono")
-                     : g_fontRegular;
+    loadFonts();
+    createCursors();
 
-    int cjkId = brls::FONT_INVALID;
-    if (brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED) == brls::FONT_INVALID &&
-        brls::Application::getFont(brls::FONT_KOREAN_REGULAR) == brls::FONT_INVALID)
-    {
-        std::string cjkPath = findSystemCjkFont();
-        if (!cjkPath.empty() && brls::Application::loadFontFromFile("o2n-cjk", cjkPath))
-        {
-            cjkId = brls::Application::getFont("o2n-cjk");
-            NVGcontext* vg = brls::Application::getNVGContext();
-            if (vg && g_fontRegular >= 0 && cjkId >= 0)
-                nvgAddFallbackFontId(vg, g_fontRegular, cjkId);
-            brls::Logger::info("desk: CJK text from {}", cjkPath);
-        }
-        else
-        {
-            brls::Logger::warning("desk: no CJK font found; such text shows as boxes");
-        }
-    }
-
-    NVGcontext* vg = brls::Application::getNVGContext();
-    if (vg)
-    {
-        int fb[] = {
-            g_fontRegular,
-            brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED),
-            brls::Application::getFont(brls::FONT_CHINESE_TRADITIONAL),
-            brls::Application::getFont(brls::FONT_KOREAN_REGULAR),
-            cjkId,
-            brls::Application::getFont(brls::FONT_EMOJI),
-            g_fontIcons,
-        };
-        for (int target : {g_fontSemiBold, g_fontMono})
-        {
-            if (target < 0 || target == g_fontRegular)
-                continue;
-            for (int f : fb)
-            {
-                if (f >= 0 && f != target)
-                    nvgAddFallbackFontId(vg, target, f);
-            }
-        }
-    }
-
-    g_cursors[0] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW);
-    g_cursors[1] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
-    g_cursors[2] = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_IBEAM);
-
-    if (SDL_Window* win = SDL_GL_GetCurrentWindow())
-        SDL_SetWindowMinimumSize(win, 960, 600);
+    SDL_Window* const window = SDL_GL_GetCurrentWindow();
+    if (window)
+        SDL_SetWindowMinimumSize(window, 960, 600);
     SDL_StopTextInput();
     SDL_SetEventFilter(sdlEventFilter, nullptr);
 
-    brls::Application::getWindowSizeChangedEvent()->subscribe([]() { updateLogicalCanvas(); });
     brls::Application::getRunLoopEvent()->subscribe([]() {
+        // Keep frames coming while the caret blinks or a tooltip waits.
         if (g_editing || g_tipTarget)
             brls::Application::setActiveEvent(true);
     });
+    brls::Application::getWindowSizeChangedEvent()->subscribe([]() { updateLogicalCanvas(); });
     updateLogicalCanvas();
 }
 
@@ -1277,17 +1303,26 @@ void Pressable::click()
     action();
 }
 
+namespace
+{
+// Buttons and checks: a row of the controls' height with its parts centred.
+void layOutAsControl(brls::Box* control)
+{
+    control->setHeight(CONTROL_HEIGHT);
+    control->setAxis(brls::Axis::ROW);
+    control->setAlignItems(brls::AlignItems::CENTER);
+}
+} // namespace
+
 Button::Button(const std::string& lbl, Kind k, std::function<void()> cb)
     : Pressable(std::move(cb)), label(text(lbl, size::body, color::text(), Face::SemiBold)), kind(k)
 {
+    layOutAsControl(this);
+    setJustifyContent(brls::JustifyContent::CENTER);
+    setShrink(0.0f);
+    setPadding(0.0f, BUTTON_PAD, 0.0f, BUTTON_PAD);
     label->setSingleLine(true);
     addView(label);
-    setAxis(brls::Axis::ROW);
-    setAlignItems(brls::AlignItems::CENTER);
-    setJustifyContent(brls::JustifyContent::CENTER);
-    setPadding(0.0f, BUTTON_PAD, 0.0f, BUTTON_PAD);
-    setHeight(CONTROL_HEIGHT);
-    setShrink(0.0f);
     fit();
     restyle();
 }
@@ -1453,14 +1488,13 @@ constexpr float TICK_BOX = 18.0f; // the side of a check's box
 Check::Check(const std::string& lbl, bool on, std::function<void(bool)> cb)
     : checked(on), onChange(std::move(cb))
 {
-    auto* say = text(lbl);
-    say->setSingleLine(true);
-    addView(say);
-    setAxis(brls::Axis::ROW);
-    setAlignItems(brls::AlignItems::CENTER);
+    layOutAsControl(this);
     setAlignSelf(brls::AlignSelf::FLEX_START);
-    setPadding(0.0f, gap::s, 0.0f, TICK_BOX + gap::s + 2.0f); // the box is drawn in it
-    setHeight(CONTROL_HEIGHT);
+    // The box is drawn in the left padding, the label stands after it.
+    setPadding(0.0f, gap::s, 0.0f, TICK_BOX + gap::s + 2.0f);
+    auto* words = text(lbl);
+    words->setSingleLine(true);
+    addView(words);
     setOnClick([this]() {
         checked = !checked;
         if (auto tell = onChange)
@@ -1713,60 +1747,68 @@ void TextField::paste()
 // Is it a key that means something here?
 bool TextField::handleKey(const SDL_Event& e)
 {
-    const auto& key = e.key.keysym;
-    g_blinkStart    = nowSeconds(); // the caret shows while keys are pressed
-    switch (key.sym)
+    const SDL_Keycode code = e.key.keysym.sym;
+    const Uint16 held      = e.key.keysym.mod;
+    g_blinkStart           = nowSeconds(); // the caret shows while keys are pressed
+
+    // Keys that end the typing.
+    if (code == SDLK_ESCAPE)
     {
-    case SDLK_RETURN:
-    case SDLK_KP_ENTER:
+        endEdit(false);
+        return true;
+    }
+    if (code == SDLK_TAB)
+    {
+        endEdit(true);
+        g_focusVisible = true;
+        moveFocus((held & KMOD_SHIFT) ? -1 : 1);
+        return true;
+    }
+    if (code == SDLK_RETURN || code == SDLK_KP_ENTER)
+    {
         endEdit(true);
         if (enter)
             brls::sync([f = enter]() { f(); });
         return true;
-    case SDLK_ESCAPE:
-        endEdit(false);
+    }
+
+    // Keys that move the caret or take a character out.
+    if (code == SDLK_LEFT || code == SDLK_RIGHT)
+    {
+        line.step(code == SDLK_LEFT);
         return true;
-    case SDLK_TAB:
-        endEdit(true);
-        g_focusVisible = true;
-        moveFocus((key.mod & KMOD_SHIFT) ? -1 : 1);
+    }
+    if (code == SDLK_HOME || code == SDLK_END)
+    {
+        line.moveTo(code == SDLK_HOME ? 0 : line.text.size());
         return true;
-    case SDLK_BACKSPACE:
-    case SDLK_DELETE:
-        line.erase(key.sym == SDLK_BACKSPACE);
-        return true;
-    case SDLK_LEFT:
-    case SDLK_RIGHT:
-        line.step(key.sym == SDLK_LEFT);
-        return true;
-    case SDLK_HOME:
-        line.moveTo(0);
-        return true;
-    case SDLK_END:
-        line.moveTo(line.text.size());
+    }
+    if (code == SDLK_BACKSPACE || code == SDLK_DELETE)
+    {
+        line.erase(code == SDLK_BACKSPACE);
         return true;
     }
 
-    if (!(key.mod & (KMOD_CTRL | KMOD_GUI)))
+    // The clipboard, with Ctrl or Cmd.
+    if (!(held & (KMOD_CTRL | KMOD_GUI)))
         return false;
-    switch (key.sym)
+    if (code == SDLK_v)
     {
-    case SDLK_a:
-        line.selectAll();
-        return true;
-    case SDLK_c:
-    case SDLK_x:
-        if (secret)
-            return false;
-        SDL_SetClipboardText(line.text.c_str()); // the whole line, selected or not
-        if (key.sym == SDLK_x)
-            line.set("");
-        return true;
-    case SDLK_v:
         paste();
         return true;
     }
-    return false;
+    if (code == SDLK_a)
+    {
+        line.selectAll();
+        return true;
+    }
+    // A secret is never copied out.
+    if (secret || (code != SDLK_c && code != SDLK_x))
+        return false;
+    SDL_SetClipboardText(line.text.c_str()); // the whole line, selected or not
+    if (code == SDLK_x)
+        line.set("");
+    return true;
 }
 
 void TextField::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
@@ -1980,22 +2022,26 @@ brls::View* divider()
 
 void add(brls::Box* box, brls::View* v, float before)
 {
-    // Only between two views.
-    const bool apart = before > 0.0f && !box->getChildren().empty();
-    if (apart && box->getAxis() == brls::Axis::ROW)
-        v->setMarginLeft(before);
-    else if (apart)
-        v->setMarginTop(before);
+    // The space goes only between two views, along the box's axis.
+    if (before > 0.0f && !box->getChildren().empty())
+    {
+        if (box->getAxis() == brls::Axis::ROW)
+            v->setMarginLeft(before);
+        else
+            v->setMarginTop(before);
+    }
     box->addView(v);
 }
 
 void clear(brls::Box* box, brls::View* keep)
 {
-    // Nothing may still point at a view that goes.
-    brls::View* focus = brls::Application::getCurrentFocus();
-    if (focus && isDescendantOf(focus, box))
+    // First the focus, the typing and the tooltip let go of what is about to be destroyed.
+    brls::View* const focused = brls::Application::getCurrentFocus();
+    const bool focusGoes      = focused && isDescendantOf(focused, box);
+    if (focusGoes)
         brls::Application::giveFocus(keep ? keep : g_parkingFocus);
-    if (g_editing && isDescendantOf(g_editing, box))
+    const bool typingGoes = g_editing && isDescendantOf(g_editing, box);
+    if (typingGoes)
         g_editing->endEdit(true);
     g_tipTarget = nullptr;
     box->clearViews(true);
@@ -2018,48 +2064,56 @@ Page page(bool stickToEnd, float maxWidth)
     return {root, header, column, scroller};
 }
 
+namespace
+{
+// The arrow at the left of a page's title.
+brls::View* backArrow(std::function<void()> back, const std::string& tip)
+{
+    auto* arrow = new Row(std::move(back));
+    arrow->tip  = tip;
+    arrow->addView(new Icon(glyph::BACK, 20.0f, color::text2()));
+    arrow->setJustifyContent(brls::JustifyContent::CENTER);
+    // A square that reaches into the page's margin.
+    arrow->setWidth(CONTROL_HEIGHT);
+    arrow->setHeight(CONTROL_HEIGHT);
+    arrow->setMarginLeft(-gap::s);
+    arrow->setMarginRight(gap::xs);
+    return arrow;
+}
+} // namespace
+
 PageHead pageHead(brls::Box* header, const std::string& title, bool withMeta,
                   std::function<void()> back, const std::string& backTip)
 {
-    auto* r = hbox();
-    r->setHeight(CONTROL_HEIGHT);
+    PageHead head{};
+    auto* top = hbox();
+    top->setHeight(CONTROL_HEIGHT);
+    header->addView(top);
 
-    brls::View* backBtn = nullptr;
     if (back)
     {
-        auto* b = new Row(std::move(back));
-        b->setWidth(CONTROL_HEIGHT);
-        b->setHeight(CONTROL_HEIGHT);
-        b->setJustifyContent(brls::JustifyContent::CENTER);
-        b->setMarginLeft(-gap::s);
-        b->setMarginRight(gap::xs);
-        b->tip = backTip;
-        b->addView(new Icon(glyph::BACK, 20.0f, color::text2()));
-        r->addView(b);
-        backBtn = b;
+        head.back = backArrow(std::move(back), backTip);
+        top->addView(head.back);
     }
 
-    auto* ttl = pageTitle(title);
-    ttl->setSingleLine(true);
-    ttl->setShrink(1.0f);
-    r->addView(ttl);
-    r->addView(spacer());
+    head.title = pageTitle(title);
+    head.title->setShrink(1.0f);
+    head.title->setSingleLine(true);
+    top->addView(head.title);
+    top->addView(spacer());
 
-    auto* actions = hbox();
-    actions->setShrink(0.0f);
-    r->addView(actions);
-    header->addView(r);
+    head.actions = hbox();
+    head.actions->setShrink(0.0f);
+    top->addView(head.actions);
 
-    Text* meta = nullptr;
     if (withMeta)
     {
-        meta = caption(" ");
-        meta->setSingleLine(true);
-        meta->setMarginTop(gap::xs);
-        header->addView(meta);
+        head.meta = caption(" ");
+        head.meta->setMarginTop(gap::xs);
+        head.meta->setSingleLine(true);
+        header->addView(head.meta);
     }
-
-    return {backBtn, ttl, actions, meta};
+    return head;
 }
 
 Columns::Columns(float bp, float sw, float sg)
