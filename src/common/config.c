@@ -1981,6 +1981,10 @@ static bool encode_site(const O2nSceneSite *s, uint32_t whole, float real, uint3
     }
     uint32_t imm = bits;
     if (s->as_float) {
+        /* The immediate holds a float's high half. A frame budget (33.33 ms at 30 fps) rounds
+           down to fit, a hair short of the full frame; a size has to fit exactly. */
+        if (s->mode == O2N_SCENE_FPS)
+            bits &= ~0xffffu;
         if (bits & 0xffffu) {
             o2n_snprintf(err, errsz, "scene_size %s+0x%x: float bits 0x%08x exceed a single immediate",
                          s->site.module, (unsigned)s->site.offset, (unsigned)bits);

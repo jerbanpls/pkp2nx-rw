@@ -37,6 +37,7 @@ static const char profile[] =
     "scene_size = main+0x18 0x0 0x0 live.lo\n"
     "scene_size = main+0x1c 0x0 0x0 live.hi\n"
     "scene_size = main+0x20 0x0 0x0 interval\n"
+    "scene_size = main+0x24 0x52a84e08 0x52a00008 fpsf\n"
     "memory = real\n"
     "lazy_heap_mib = 4096\n"
     "lazy_chunk_kib = 128\n"
@@ -250,7 +251,7 @@ static void profile_fields(void)
     CHECK(g->title_id==0x0100000000000123ULL && !strcmp(g->name,"Synthetic profile"));
     CHECK(!g->option_bad_line && g->option_count==3 && !strcmp(g->option[0].note,"Sample label"));
     CHECK(g->patch_count==1 && g->patch[0].option==1 && g->code.count==1);
-    CHECK(g->scene_site_count==5 && g->scene_step_w==32 && g->scene_aim==85);
+    CHECK(g->scene_site_count==6 && g->scene_step_w==32 && g->scene_aim==85);
     CHECK(g->memory==1 && g->lazy_heap_mib==4096 && g->lazy_chunk_kib==128);
     CHECK(!g->lazy_alias && !g->zram_pools && g->map_headroom_mib==256 && g->map_quick);
     CHECK(g->zram_hot_backoff && g->shader_prefetch_mib==8 && g->reclaim_urgent_below_mib==128);
@@ -300,12 +301,14 @@ static void choices(void)
     uint32_t number=0;
     o2n_scene_set_live_addr(UINT64_C(0x100000008));
     CHECK(o2n_scene_patches(&game,&c,&ch,plan,1,err,sizeof err)==-1);
-    CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==6);
-    CHECK(number==5 && plan[1].new_word==1280 && plan[2].new_word==720);
+    CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==7);
+    CHECK(number==6 && plan[1].new_word==1280 && plan[2].new_word==720);
     CHECK(plan[3].new_word==8 && plan[4].new_word==1 && plan[5].new_word==2);
+    /* 30 fps at scene_aim 85 is 35.29 (0x420d2d2d): the word takes the high half, rounded down. */
+    CHECK(plan[6].new_word==(0x52a00008u | 0x420du<<5));
     CHECK(o2n_config_set_option(&c,"quality",false));
     CHECK(!o2n_option_on(&game,&c,0,&chosen) && chosen && !o2n_scene_fxaa(&game,&c));
-    CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==5);
+    CHECK(o2n_patch_plan(&game,&c,&ch,plan,O2N_PATCH_USE_MAX,&number,err,sizeof err)==6);
     put("bad.ini","title_id=0x0100000000000123\npatch=broken\ncode=broken\n"
                   "lazy_heap_mib=1\nlazy_chunk_kib=5\nsize=old\nreclaim_own=on\n"
                   "option=foo on First\noption=foo off Second\nromfs_hide=/wrong\n");
