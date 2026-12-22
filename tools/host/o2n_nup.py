@@ -1,793 +1,534 @@
 #!/usr/bin/env python3
-"""Writes a game dump packed as a NUP container (a .nup file, SPEC.md v1 of
-https://github.com/a55uka/nup) back out as the dump folder it was packed
-from, the layout the rest of Ounce2NX takes:
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Unpacks a NUP container (.nup, format version 1 of
+https://github.com/a55uka/nup, its SPEC.md) into the dump folder that the rest
+of Ounce2NX reads:
 
   OUT/updates/<version>/exefs/  romfs/   an update
   OUT/base/exefs/  romfs/                the base game
+  OUT/aoc/<title_id>/romfs/              its add-on content (DLC)
 
-One package is written: the newest update (else the base game), or the one
---version names, along with any add-on content (DLC) packages for that title.
-An update without a RomFS of its own gets the base game's,
-which it runs with. Matching add-ons are written to OUT/aoc/<title_id>/romfs/.
+It writes one package, the newest update or else the base game (or the one
+--version names), and the add-on content that belongs to that title. An update
+that has no RomFS runs with the base game's and gets a copy of it.
 
-Every file is checked against the size and SHA-256 the container records
-before it takes its name (it is written as NAME.o2n-part first). A run that
-stopped part way goes on where it stopped when it is started again with the
-same container and folder: OUT/.o2n-nup.json (outside the exefs and romfs
-folders, so it is never copied to the console) records what was started. A
-package folder that is there already and was not written from this
-container is refused.
+A file takes its name only after its size and SHA-256 matched what the
+container records; until then it is NAME.o2n-part. OUT/.o2n-nup.json, outside
+exefs and romfs so it never reaches the console, notes what was begun: the
+same container and folder continue a run that stopped. A package folder that
+exists and did not come from this container is left alone and refused.
 
-The table of contents is checked before anything is read through it (SPEC
-section 6.1): its SHA-256, the bounds of every record, names that are no
-paths, a folder tree without loops or shared folders. Metadata written with
-type numbers one too low (some versions of the reference packer) is read
-either way.
+o2n_nupfile.py reads and checks the container.
 
-zstd-compressed files need Python's zstd module: compression.zstd (Python
-3.14+) or backports.zstd. 'info' needs it only for a program ID that the
-metadata does not carry.
+Compressed files need zstd for Python: compression.zstd (3.14 and later) or
+the backports.zstd package. "info" only needs it when the metadata does not
+name the program ID.
 
   o2n_nup.py info FILE [--json]
   o2n_nup.py extract FILE OUT [--version N] [--title-id HEX]
                      [--only exefs|romfs|aoc] [--json]
+  o2n_nup.py control FILE OUT [--version N] [--title-id HEX]
 
-Exits 0 when done, 1 on an error (its last line 'o2n_nup: error: CODE:
-TEXT'), 2 on wrong usage. While extracting it prints 'o2n_nup: progress
-DONE TOTAL' lines (bytes); with --json its last line is the result."""
+Exit status 0 when done, 1 on an error (the last line is
+"o2n_nup: error: CODE: TEXT"), 2 on wrong usage. Extraction prints
+"o2n_nup: progress DONE TOTAL" (bytes); with --json the last line is the
+result."""
 
 import argparse
+import contextlib
 import errno
-import hashlib
 import json
-import mmap
 import os
 import shutil
-import struct
 import sys
 import time
 
-try:
-    from compression import zstd
-except ImportError:
-    try:
-        from backports import zstd
-    except ImportError:
-        zstd = None
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from o2n_nupfile import (ADDON, BASE, KINDS, NACP_SIZE, NO_DIR, STANDALONE, T_ICON, T_NACP,  # noqa: E402
+                         UPDATE, Error, Nup, damaged, is_image, zstd)
 
-SUPER = struct.Struct("<4sHHQQ32sQQII16s32s")  # 0x80
-TOC = struct.Struct("<4sIQQQQQ")  # 0x30
-PKG = struct.Struct("<QIIIIBBHIQI20x")  # 0x40
-DIR = struct.Struct("<IIIIQ")  # 0x18
-FILE = struct.Struct("<IIQQQ32sBBH12x")  # 0x50
-TLV = struct.Struct("<HHI")
-NO_DIR = 0xFFFFFFFF
-BASE, UPDATE, ADDON = 0, 1, 2
-KINDS = ("base", "update", "addon", "addon_update", "system")
-STANDALONE = 1  # package flags bit 0: an update in a container with no base game
-# Meta block types (SPEC section 5).
-T_NPDM, T_NACP, T_ICON, T_DISPLAY, T_NAME, T_BUILD_ID = 1, 2, 3, 4, 5, 7
-NACP_SIZE = 0x4000
-ARTIFACTS = {b".listing"}  # dump-tool files (SPEC section 6.3): not game files
+GAME_KINDS = (BASE, UPDATE)
 PART = ".o2n-part"
 MARKER = ".o2n-nup.json"
-CHUNK = 4 << 20
-ROOM_MARGIN = 64 << 20
-
-
-class Error(Exception):
-    def __init__(self, code, text):
-        super().__init__(text)
-        self.code, self.text = code, text
-
-
-def is_image(v):
-    return v is not None and (v[:2] == b"\xff\xd8" or v[:4] == b"\x89PNG")
-
-
-def is_npdm(v):
-    return v is not None and v[:4] == b"META" and len(v) >= 0x80
-
-
-def program_id(npdm):
-    """The ACI0 program ID of an NPDM, or None."""
-    if not is_npdm(npdm):
-        return None
-    off = struct.unpack_from("<I", npdm, 0x70)[0]
-    if off + 0x18 > len(npdm) or npdm[off:off + 4] != b"ACI0":
-        return None
-    return struct.unpack_from("<Q", npdm, off + 0x10)[0]
-
-
-def shifted(recs):
-    """Whether a meta block uses type numbers one too low (NPDM as 0, icon
-    as 2): the content decides where it can, else the markers of such a
-    block (a type 0, or a build ID that is not 32 bytes)."""
-    for test, at in ((is_image, T_ICON), (is_npdm, T_NPDM),
-                     (lambda v: v is not None and len(v) == NACP_SIZE and not is_image(v),
-                      T_NACP)):
-        low, spec = test(recs.get(at - 1)), test(recs.get(at))
-        if low != spec:
-            return low
-    bid = recs.get(T_BUILD_ID)
-    return 0 in recs or (bid is not None and len(bid) != 32)
-
-
-class Package:
-    def __init__(self, nup, index, rec):
-        (self.title_id, self.root, self.exefs, self.romfs, self.version, self.kind,
-         self.flags, r1, r2, self.meta_off, self.meta_size) = rec
-        self.nup, self.index = nup, index
-        if self.kind >= len(KINDS):
-            raise Error("bad_nup", "package %d is of an unknown kind %d" % (index, self.kind))
-        if r1 or r2 or self.flags & ~STANDALONE:
-            raise Error("bad_nup", "package %d has reserved fields set" % index)
-        self._meta = None
-
-    def meta(self):
-        """{type: first payload} in SPEC numbering."""
-        if self._meta is None:
-            recs, b, p = {}, self.nup.mm[self.meta_off:self.meta_off + self.meta_size], 0
-            while p + TLV.size <= len(b):
-                t, _r, n = TLV.unpack_from(b, p)
-                p += TLV.size
-                if p + n > len(b):
-                    raise Error("bad_nup", "package %d: a meta record runs past its block" %
-                                self.index)
-                recs.setdefault(t, bytes(b[p:p + n]))
-                p += n
-            self._meta = {t + 1: v for t, v in recs.items()} if shifted(recs) else recs
-        return self._meta
-
-    def text(self, t):
-        v = self.meta().get(t)
-        if v is None or is_image(v):
-            return ""
-        return v.decode("utf-8", "replace").strip("\0").strip()
-
-    def npdm(self):
-        """The package's NPDM: exefs/main.npdm, else the meta record."""
-        i = self.nup.child(self.exefs, b"main.npdm") if self.exefs != NO_DIR else None
-        if i is not None and (self.nup.files[i][5] == 0 or zstd is not None):
-            return self.nup.read(i)
-        return self.meta().get(T_NPDM)
-
-    def bytes(self):
-        return sum(self.nup.tree_bytes(d) for d in (self.exefs, self.romfs) if d != NO_DIR)
-
-    def empty(self):
-        return self.nup.tree_bytes(self.root) == 0
-
-
-class Nup:
-    """A validated NUP container (SPEC section 6.1)."""
-
-    def __init__(self, path):
-        self.path = path
-        try:
-            with open(path, "rb") as f:
-                self.mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        except ValueError:
-            raise Error("bad_nup", "%s is empty" % path) from None
-        except OSError as e:
-            raise Error("no_file", "%s: %s" % (path, e.strerror or e)) from None
-        try:
-            self._read()
-        except BaseException:
-            self.close()
-            raise
-
-    def close(self):
-        self.mm.close()
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_a):
-        self.close()
-
-    def _read(self):
-        mm = self.mm
-        if len(mm) < SUPER.size or mm[:3] != b"NUP":
-            raise Error("bad_nup", "%s is not a NUP file" % self.path)
-        (magic, hsize, _hv, toc_off, toc_size, toc_sha, self.blob, fsize, npkg, flags,
-         self.uuid, _res) = SUPER.unpack_from(mm)
-        if magic[3] != 1:
-            raise Error("bad_nup", "NUP format version %d; this reads version 1" % magic[3])
-        if hsize < SUPER.size or toc_off != hsize or flags:
-            raise Error("bad_nup", "unsupported NUP header")
-        if fsize != len(mm):
-            raise Error("bad_nup", "the file has %d bytes, its header says %d (copied only "
-                        "in part?)" % (len(mm), fsize))
-        if self.blob < toc_off + toc_size or self.blob % 16 or self.blob > fsize:
-            raise Error("bad_nup", "the table of contents and the data overlap")
-        toc = mm[toc_off:toc_off + toc_size]
-        if hashlib.sha256(toc).digest() != toc_sha:
-            raise Error("bad_nup", "the table of contents does not match its SHA-256 "
-                        "(damaged file)")
-        self.toc_sha = toc_sha.hex()
-        tmagic, tpkg, nd, nf, pool_off, pool_size, _r = TOC.unpack_from(toc)
-        need = TOC.size + tpkg * PKG.size + nd * DIR.size + nf * FILE.size
-        if (tmagic != b"TOC\x01" or tpkg != npkg or not npkg or len(toc) < need or
-                pool_off < need or pool_off + pool_size > len(toc) or (pool_off - need) % 4):
-            raise Error("bad_nup", "malformed table of contents")
-        pool = toc[pool_off:pool_off + pool_size]
-
-        def name(o, n):
-            if o + n > len(pool):
-                raise Error("bad_nup", "a name lies outside the string pool")
-            return pool[o:o + n]
-
-        p = TOC.size
-        self.packages = [Package(self, i, PKG.unpack_from(toc, p + i * PKG.size))
-                         for i in range(npkg)]
-        p += npkg * PKG.size
-        self.ndirs = nd
-        self.dirs = []  # (name, first child slot, child count)
-        for _ in range(nd):
-            o, n, first, count, _r = DIR.unpack_from(toc, p)
-            p += DIR.size
-            self.dirs.append((name(o, n), first, count))
-        self.files = []  # (name, size, sha256, extent offset, extent size, codec)
-        for _ in range(nf):
-            o, n, size, eoff, esz, sha, codec, cflags, _r = FILE.unpack_from(toc, p)
-            p += FILE.size
-            nm = name(o, n)
-            if codec not in (0, 1) or cflags:
-                raise Error("bad_nup", "%r uses codec %d; this reads raw and zstd" %
-                            (nm, codec))
-            if size and (eoff < self.blob or eoff + esz > fsize or eoff % 16 or not esz or
-                         (codec == 0 and esz != size)):
-                raise Error("bad_nup", "%r lies outside the file" % nm)
-            if not size and (eoff or esz or codec):
-                raise Error("bad_nup", "the empty file %r has data" % nm)
-            self.files.append((nm, size, sha, eoff, esz, codec))
-        self.slots = struct.unpack_from("<%dI" % ((pool_off - p) // 4), toc, p)
-        for n, first, count in self.dirs:
-            if first + count > len(self.slots):
-                raise Error("bad_nup", "folder %r lies outside the table" % n)
-        for k in self.packages:
-            if (k.root >= nd or any(d != NO_DIR and d >= nd for d in (k.exefs, k.romfs)) or
-                    (k.meta_size and k.meta_off + k.meta_size > fsize)):
-                raise Error("bad_nup", "package %d lies outside the file" % k.index)
-        self._tree()
-        self._sizes = {}
-
-    def _tree(self):
-        """Every slot names a node; every name is a plain name, once per
-        folder; each folder has at most one parent and none contains
-        itself."""
-        total = self.ndirs + len(self.files)
-        parent = [-1] * self.ndirs
-        fold = os.name == "nt" or sys.platform == "darwin"  # names that differ in case collide
-        for d, (dname, first, count) in enumerate(self.dirs):
-            seen = set()
-            for s in self.slots[first:first + count]:
-                if s >= total:
-                    raise Error("bad_nup", "folder %r names node %d, which is not there" %
-                                (dname, s))
-                nm = self.dirs[s][0] if s < self.ndirs else self.files[s - self.ndirs][0]
-                if (not nm or nm in (b".", b"..") or b"/" in nm or b"\\" in nm or
-                        b"\0" in nm):
-                    raise Error("bad_nup", "%r in folder %r is not a plain name" % (nm, dname))
-                key = nm.lower() if fold else nm
-                if key in seen:
-                    raise Error("bad_nup", "folder %r holds %r twice%s" %
-                                (dname, nm, " (as names that differ only in case, which "
-                                 "this system's files do not tell apart)" if fold else ""))
-                seen.add(key)
-                if s < self.ndirs:
-                    if parent[s] != -1 or s == d:
-                        raise Error("bad_nup", "folder %r is reached twice (damaged file)" %
-                                    self.dirs[s][0])
-                    parent[s] = d
-        for d in range(self.ndirs):  # a loop: a folder above itself
-            seen, cur = set(), d
-            while cur != -1:
-                if cur in seen:
-                    raise Error("bad_nup", "folder %r contains itself (damaged file)" %
-                                self.dirs[d][0])
-                seen.add(cur)
-                cur = parent[cur]
-
-    def children(self, d):
-        """[(name, is folder, index)] of folder d, dump-tool files left out."""
-        _n, first, count = self.dirs[d]
-        out = []
-        for s in self.slots[first:first + count]:
-            if s < self.ndirs:
-                out.append((self.dirs[s][0], True, s))
-            elif self.files[s - self.ndirs][0] not in ARTIFACTS:
-                out.append((self.files[s - self.ndirs][0], False, s - self.ndirs))
-        return out
-
-    def child(self, d, name):
-        return next((i for n, isdir, i in self.children(d) if n == name and not isdir), None)
-
-    def walk(self, d, prefix=()):
-        """(path parts, file index) of every file under folder d."""
-        stack = [(d, prefix)]
-        while stack:
-            cur, parts = stack.pop()
-            for n, isdir, i in self.children(cur):
-                if isdir:
-                    stack.append((i, parts + (n,)))
-                else:
-                    yield parts + (n,), i
-
-    def walk_dirs(self, d, prefix=()):
-        """The path parts of every folder under folder d (empty ones too)."""
-        stack = [(d, prefix)]
-        while stack:
-            cur, parts = stack.pop()
-            for n, isdir, i in self.children(cur):
-                if isdir:
-                    yield parts + (n,)
-                    stack.append((i, parts + (n,)))
-
-    def tree_bytes(self, d):
-        if d not in self._sizes:
-            self._sizes[d] = sum(self.files[i][1] for _p, i in self.walk(d))
-        return self._sizes[d]
-
-    def copy(self, i, out, tick=None):
-        """File i to out (a binary file), checked against its size and
-        SHA-256; tick(bytes so far) after each piece."""
-        nm, size, sha, eoff, esz, codec = self.files[i]
-        h, n = hashlib.sha256(), 0
-        tick = tick or (lambda n: None)
-        view = memoryview(self.mm)
-        try:
-            if codec == 0:
-                for p in range(eoff, eoff + esz, CHUNK):
-                    with view[p:min(p + CHUNK, eoff + esz)] as b:
-                        h.update(b)
-                        out.write(b)
-                        n += len(b)
-                    tick(n)
-            elif size:
-                if zstd is None:
-                    raise Error("no_zstd", "reading this NUP needs Python's zstd module: "
-                                "Python 3.14, or the backports.zstd package")
-                d = zstd.ZstdDecompressor()
-                try:
-                    for p in range(eoff, eoff + esz, CHUNK):
-                        with view[p:min(p + CHUNK, eoff + esz)] as b:
-                            data = d.decompress(b, CHUNK)
-                        while True:
-                            h.update(data)
-                            out.write(data)
-                            n += len(data)
-                            if n > size:
-                                raise Error("bad_nup", "%r is longer than its size" % nm)
-                            tick(n)
-                            if d.eof or d.needs_input:
-                                break
-                            data = d.decompress(b"", CHUNK)
-                        if d.eof:
-                            break
-                except (zstd.ZstdError, EOFError) as e:
-                    raise Error("bad_nup", "%r: %s (damaged file)" % (nm, e)) from None
-                if not d.eof:
-                    n = -1
-        finally:
-            view.release()
-        if n != size or h.digest() != sha:
-            raise Error("bad_nup", "%s does not match its size or SHA-256 (damaged file)" %
-                        nm.decode("utf-8", "replace"))
-        return n
-
-    def read(self, i):
-        class Buf(bytearray):
-            write = bytearray.extend
-        b = Buf()
-        self.copy(i, b)
-        return bytes(b)
-
-    # ---- what it holds ----
-
-    def real(self):
-        """The packages that hold a game version: base games with files and
-        updates (a base record with no files means no base game)."""
-        return [k for k in self.packages
-                if (k.kind == BASE and not k.empty()) or k.kind == UPDATE]
-
-    def label(self):
-        """(name, display version) from the metadata: the base game's, else
-        the first package's."""
-        k = next((k for k in self.packages if k.kind == BASE), self.packages[0])
-        return k.text(T_NAME), k.text(T_DISPLAY)
-
-
-def pid_of(k):
-    return program_id(k.npdm())
-
-
-def pick(nup, version=None, title_id=None):
-    """(package, base package or None) to write: the update of `version`
-    (0: the base game), else the newest update, else the base game; of the
-    program `title_id` when given."""
-    real = nup.real()
-    if title_id is None:
-        # Several programs (a Switch 2 Edition also holds the Switch 1
-        # program): the one Switch 2 program (IDs 04...), else name one.
-        progs = {pid_of(k) for k in real} - {None}
-        s2 = [p for p in progs if p >> 56 == 0x04]
-        if len(progs) > 1:
-            if len(s2) != 1:
-                raise Error("several_programs", "this NUP holds several programs: name one "
-                            "with --title-id (%s)" % ", ".join("%016x" % p for p in sorted(progs)))
-            title_id = s2[0]
-    if title_id is not None:
-        mine = [k for k in real if pid_of(k) == title_id]
-        loose = [k for k in real if k.kind == BASE and pid_of(k) is None]
-        if not mine:
-            name = nup.label()[0]
-            raise Error("other_game", "this NUP holds another game" +
-                        (" (%s)" % name if name else ""))
-        real = mine + (loose if len(loose) == 1 else [])
-    bases = [k for k in real if k.kind == BASE]
-    updates = sorted((k for k in real if k.kind == UPDATE), key=lambda k: k.version)
-    if len(bases) > 1:
-        raise Error("bad_nup", "this NUP holds %d base games" % len(bases))
-    if len({k.version for k in updates}) != len(updates):
-        raise Error("bad_nup", "this NUP holds two updates of one version")
-    base = bases[0] if bases else None
-    name = nup.label()[0]
-    this = "this NUP" + (" (%s)" % name if name else "")
-    if version == 0:
-        if not base:
-            raise Error("no_package", "%s holds no base game, only %s" % (this, held(updates)))
-        return base, None
-    if version is not None:
-        k = next((k for k in updates if k.version == version), None)
-        if k is None:
-            raise Error("no_package", "%s holds no update %d, only %s" %
-                        (this, version, held(updates, base)))
-        return k, base
-    if updates:
-        return updates[-1], base
-    if base:
-        return base, None
-    raise Error("no_package", "%s holds no game, only DLC" % this)
-
-
-def held(updates, base=None):
-    parts = (["the base game"] if base else []) + ["update %d" % k.version for k in updates]
-    return ", ".join(parts) if parts else "nothing else"
-
-
-def target_of(k):
-    return os.path.join("updates", str(k.version)) if k.kind == UPDATE else "base"
-
-
-def plan(nup, k, base, only=None):
-    """([(path under the package folder, file index)], [folder paths]):
-    what to write (an empty folder too: a game may list one)."""
-    out, dirs = [], []
-    if only in (None, "exefs"):
-        if k.exefs == NO_DIR or nup.child(k.exefs, b"main.npdm") is None:
-            raise Error("no_code", "the %s has no exefs/main.npdm" % what(k))
-        out += [((b"exefs",) + p, i) for p, i in nup.walk(k.exefs)]
-        dirs += [(b"exefs",)] + [(b"exefs",) + p for p in nup.walk_dirs(k.exefs)]
-    if only in (None, "romfs"):
-        romfs = k.romfs if k.romfs != NO_DIR else base.romfs if base else NO_DIR
-        if romfs == NO_DIR:
-            raise Error("no_romfs", "the %s has no romfs, and no base game here has one" %
-                        what(k))
-        out += [((b"romfs",) + p, i) for p, i in nup.walk(romfs)]
-        dirs += [(b"romfs",)] + [(b"romfs",) + p for p in nup.walk_dirs(romfs)]
-    return out, dirs
-
-
-def addons_for(nup, pid):
-    """Add-on content packages (DLC) matching application ID `pid`, sorted by ID."""
-    if pid is None:
-        return []
-    base_aoc = pid + 0x1000
-    out = [k for k in nup.packages
-           if k.kind == ADDON and not k.empty() and k.romfs != NO_DIR and
-           (k.title_id & ~0xFFF) == base_aoc]
-    out.sort(key=lambda k: k.title_id)
-    return out
-
-
-def what(k):
-    if k.kind == ADDON:
-        return "add-on %016x" % k.title_id
-    return "update %d" % k.version if k.kind == UPDATE else "base game"
+ROOM_MARGIN = 64 * 2 ** 20  # free space to leave
+PROGRESS_EVERY = 0.25  # seconds
 
 
 def say(text):
     print("o2n_nup: " + text, flush=True)
 
 
-def gib(n):
-    return "%.2f GiB" % (n / 2 ** 30)
+def gib(count):
+    return "%.2f GiB" % (count / 2 ** 30)
 
+
+def host_path(folder, parts):
+    """folder plus the container's (bytes) names."""
+    return os.path.join(folder, *(p.decode("utf-8", "surrogateescape") for p in parts))
+
+
+# --- Choosing what to write -------------------------------------------------------
+
+def of_program(nup, packages, title_id):
+    """The packages of one program. title_id None picks it: a Switch 2 Edition
+    also holds the Switch 1 program, so of several the one Switch 2 ID (04...)
+    wins."""
+    if title_id is None:
+        programs = {p.program_id() for p in packages} - {None}
+        if len(programs) <= 1:
+            return packages
+        switch2 = [p for p in programs if p >> 56 == 0x04]
+        if len(switch2) != 1:
+            raise Error("several_programs", "this NUP holds several programs: name one with "
+                        "--title-id (%s)" % ", ".join("%016x" % p for p in sorted(programs)))
+        title_id = switch2[0]
+    mine = [p for p in packages if p.program_id() == title_id]
+    nameless_bases = [p for p in packages if p.kind == BASE and p.program_id() is None]
+    if mine:
+        return mine + nameless_bases if len(nameless_bases) == 1 else mine
+    name = nup.label()[0]
+    suffix = " (%s)" % name if name else ""
+    raise Error("other_game", "this NUP holds another game" + suffix)
+
+
+def held(updates, base=None):
+    """What there is, for a "no such package" message."""
+    parts = ["the base game"] if base else []
+    parts += ["update %d" % p.version for p in updates]
+    return ", ".join(parts) or "nothing else"
+
+
+def pick(nup, version=None, title_id=None):
+    """(package to write, base game package or None). version names an update,
+    0 the base game; without it the newest update wins over the base game."""
+    packages = of_program(nup, nup.real(), title_id)
+    bases = [p for p in packages if p.kind == BASE]
+    updates = sorted((p for p in packages if p.kind == UPDATE), key=lambda p: p.version)
+    if len(bases) > 1:
+        raise damaged("this NUP holds %d base games" % len(bases))
+    if len({p.version for p in updates}) != len(updates):
+        raise damaged("this NUP holds two updates of one version")
+    base = next(iter(bases), None)
+    name = nup.label()[0]
+    this = "this NUP" + (" (%s)" % name if name else "")
+    if version == 0:
+        if base:
+            return base, None
+        raise Error("no_package", "%s holds no base game, only %s" % (this, held(updates)))
+    if version is not None:
+        for package in updates:
+            if package.version == version:
+                return package, base
+        raise Error("no_package", "%s holds no update %d, only %s"
+                    % (this, version, held(updates, base)))
+    newest = updates[-1] if updates else base
+    if newest is None:
+        raise Error("no_package", "%s holds no game, only DLC" % this)
+    return newest, base if updates else None
+
+
+def addons_for(nup, pid):
+    """The add-on content with files for application pid, by title ID: their
+    IDs are pid + 0x1000 + n with n below 0x1000."""
+    if pid is None:
+        return []
+    found = [p for p in nup.packages
+             if p.kind == ADDON and not p.empty() and p.romfs != NO_DIR
+             and p.title_id & ~0xFFF == pid + 0x1000]
+    return sorted(found, key=lambda p: p.title_id)
+
+
+class Target:
+    """One package folder to write: its files and its folders (empty ones
+    too, a game may list them)."""
+
+    def __init__(self, nup, package):
+        self.nup = nup
+        self.package = package
+        self.rel = package.rel()
+        self.files = []  # (path parts, file index)
+        self.dirs = []   # path parts
+
+    def add(self, top, folder):
+        self.files.extend(self.nup.walk(folder, (top,)))
+        self.dirs.append((top,))
+        self.dirs.extend(self.nup.walk_dirs(folder, (top,)))
+
+    def size(self):
+        return sum(self.nup.files[i][1] for _, i in self.files)
+
+
+def game_target(nup, package, base, only):
+    target = Target(nup, package)
+    if only in (None, "exefs"):
+        if package.exefs == NO_DIR or nup.child(package.exefs, b"main.npdm") is None:
+            raise Error("no_code", "the %s has no exefs/main.npdm" % package.what())
+        target.add(b"exefs", package.exefs)
+    if only in (None, "romfs"):
+        romfs = package.romfs
+        if romfs == NO_DIR and base:
+            romfs = base.romfs
+        if romfs == NO_DIR:
+            raise Error("no_romfs", "the %s has no romfs, and no base game here has one"
+                        % package.what())
+        target.add(b"romfs", romfs)
+    return target
+
+
+def addon_target(nup, package):
+    target = Target(nup, package)
+    target.add(b"romfs", package.romfs)
+    return target
+
+
+def choose_targets(nup, version, title_id, only):
+    """(the package the result describes, the folders to write)"""
+    if only == "aoc":
+        if title_id is None:
+            title_id = pick(nup, version)[0].program_id()
+        addons = addons_for(nup, title_id)
+        if not addons:
+            raise Error("no_package", "this NUP holds no add-on content for that title")
+        return addons[0], [addon_target(nup, a) for a in addons]
+    package, base = pick(nup, version, title_id)
+    targets = [game_target(nup, package, base, only)]
+    if only != "exefs":
+        targets += [addon_target(nup, a) for a in addons_for(nup, package.program_id())]
+    return package, targets
+
+
+# --- The marker and the files beside the dump -----------------------------------
 
 def load_marker(out):
     try:
         with open(os.path.join(out, MARKER), encoding="utf-8") as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
+            marker = json.load(f)
     except (OSError, ValueError):
         return {}
+    return marker if isinstance(marker, dict) else {}
 
 
-def save_marker(out, d):
+def save_marker(out, marker):
     path = os.path.join(out, MARKER)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=1, sort_keys=True)
+        json.dump(marker, f, indent=1, sort_keys=True)
     os.replace(path + ".tmp", path)
 
 
 def drop_parts(folder):
-    for top, _dirs, names in os.walk(folder):
-        for n in names:
-            if n.endswith(PART):
-                os.remove(os.path.join(top, n))
+    """Removes the unfinished files a stopped run left."""
+    for top, _subfolders, names in os.walk(folder):
+        for name in names:
+            if name.endswith(PART):
+                os.remove(os.path.join(top, name))
 
 
 def free_room(path):
-    p = os.path.abspath(path)
-    while not os.path.isdir(p):
-        up = os.path.dirname(p)
-        if up == p:
-            break
-        p = up
-    return shutil.disk_usage(p).free
+    """Free bytes where `path` is, or will be made."""
+    path = os.path.abspath(path)
+    while not os.path.isdir(path) and os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+    return shutil.disk_usage(path).free
 
 
-def save_icon(out, k):
-    """The game's own icon (the package's icon record, JPEG or PNG) next to
-    the dump as icon.jpg or icon.png, where the desktop app looks for it
-    when no icon is chosen. One there already stays. Its path, or None."""
-    data = k.meta().get(T_ICON) if k is not None and k.kind in (BASE, UPDATE) else None
-    if not is_image(data):
-        return None
-    for name in ("icon.jpg", "icon.png"):
-        if os.path.isfile(os.path.join(out, name)):
-            return os.path.join(out, name)
-    path = os.path.join(out, "icon.png" if data[:4] == b"\x89PNG" else "icon.jpg")
+def write_via_part(path, data):
     with open(path + PART, "wb") as f:
         f.write(data)
     os.replace(path + PART, path)
+
+
+def game_record(package, kind):
+    """A metadata record of a base game or update package, else None."""
+    if package is None or package.kind not in GAME_KINDS:
+        return None
+    return package.meta().get(kind)
+
+
+def save_icon(out, k):
+    """Puts the game's icon next to the dump as icon.jpg or icon.png, where the
+    desktop app looks when no icon was chosen; one that is there stays.
+    Returns the icon's path, or None."""
+    data = game_record(k, T_ICON)
+    if not is_image(data):
+        return None
+    for name in ("icon.jpg", "icon.png"):
+        there = os.path.join(out, name)
+        if os.path.isfile(there):
+            return there
+    path = os.path.join(out, "icon.png" if data.startswith(b"\x89PNG") else "icon.jpg")
+    write_via_part(path, data)
     return path
 
 
 def save_control(out, k):
-    """The game's own control data (the package's NACP record) next to the
-    dump as control.nacp: pack-game.py takes the game's save sizes from it.
-    Written again when it differs (an update may change them). Its path, or
-    None when the package carries none."""
-    data = k.meta().get(T_NACP) if k is not None and k.kind in (BASE, UPDATE) else None
+    """Puts the game's control data next to the dump as control.nacp
+    (pack-game.py reads the save sizes there), rewriting it when it differs, as
+    after an update. Returns its path, or None when the package has none."""
+    data = game_record(k, T_NACP)
     if data is None or len(data) != NACP_SIZE:
         return None
     path = os.path.join(out, "control.nacp")
     try:
         with open(path, "rb") as f:
-            if f.read() == data:
-                return path
+            current = f.read()
     except OSError:
-        pass
-    with open(path + PART, "wb") as f:
-        f.write(data)
-    os.replace(path + PART, path)
+        current = None
+    if current != data:
+        write_via_part(path, data)
     return path
 
 
+# --- Extraction ------------------------------------------------------------------
+
+def is_written(path, size):
+    """Whether an earlier run finished this file (it only gets its name then)."""
+    try:
+        return os.path.getsize(path) == size and not os.path.islink(path)
+    except OSError:
+        return False
+
+
+class Progress:
+    def __init__(self, total):
+        self.total = total
+        self.done = 0  # bytes of the finished files
+        self.last = 0.0
+
+    def tick(self, more=0):
+        now = time.monotonic()
+        if now - self.last >= PROGRESS_EVERY:
+            say("progress %d %d" % (self.done + more, self.total))
+            self.last = now
+
+
+def write_file(nup, index, path, when, progress):
+    """One file of the container to `path`, dated `when`."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.islink(path) and os.path.isdir(path):
+        raise Error("exists", "%s is a folder" % path)
+    unfinished = path + PART
+    complete = False
+    try:
+        with open(unfinished, "wb") as out:
+            nup.copy(index, out, progress.tick)
+        complete = True
+    finally:
+        if not complete:
+            with contextlib.suppress(OSError):
+                os.remove(unfinished)
+    os.replace(unfinished, path)
+    os.utime(path, ns=(when, when))
+
+
+def write_target(nup, target, folder, resume, when, progress):
+    """Writes one package folder; returns how many files it wrote. With resume,
+    files an earlier run finished are kept."""
+    say("%s, %s: %d files, %s -> %s"
+        % (os.path.basename(nup.path), target.package.what(), len(target.files),
+           gib(target.size()), folder))
+    for parts in target.dirs:
+        path = host_path(folder, parts)
+        if os.path.lexists(path) and not os.path.isdir(path):
+            raise Error("exists", "%s is there and is no folder" % path)
+        os.makedirs(path, exist_ok=True)
+    written = 0
+    for parts, index in target.files:
+        size = nup.files[index][1]
+        path = host_path(folder, parts)
+        if not (resume and is_written(path, size)):
+            write_file(nup, index, path, when, progress)
+            written += 1
+        progress.done += size
+        progress.tick()
+    return written
+
+
 def extract(nup, out, version=None, title_id=None, only=None):
-    ident = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
+    identity = {"size": len(nup.mm), "toc_sha256": nup.toc_sha}
     marker = load_marker(out)
-    when = os.stat(nup.path).st_mtime_ns
-    if only == "aoc":
-        pid = title_id
-        if pid is None:
-            k, _ = pick(nup, version, title_id)
-            pid = pid_of(k)
-        addons = addons_for(nup, pid)
-        if not addons:
-            raise Error("no_package", "this NUP holds no add-on content for that title")
-        targets = [(a, [((b"romfs",) + p, i) for p, i in nup.walk(a.romfs)],
-                    [(b"romfs",)] + [(b"romfs",) + p for p in nup.walk_dirs(a.romfs)],
-                    os.path.join("aoc", "%016x" % a.title_id))
-                   for a in addons]
-        k = addons[0]
-        rel = os.path.join("aoc", "%016x" % k.title_id)
-        folder = os.path.join(out, rel)
-    else:
-        k, base = pick(nup, version, title_id)
-        files, dirs = plan(nup, k, base, only)
-        rel = target_of(k)
-        folder = os.path.join(out, rel)
-        targets = [(k, files, dirs, rel)]
-        if only in (None, "romfs"):
-            pid = pid_of(k) if k.kind in (BASE, UPDATE) else title_id
-            for a in addons_for(nup, pid):
-                af = [((b"romfs",) + p, i) for p, i in nup.walk(a.romfs)]
-                ad = [(b"romfs",)] + [(b"romfs",) + p for p in nup.walk_dirs(a.romfs)]
-                targets.append((a, af, ad, os.path.join("aoc", "%016x" % a.title_id)))
+    when = os.stat(nup.path).st_mtime_ns  # the files get the container's date
+    package, targets = choose_targets(nup, version, title_id, only)
 
-    # Validate existing destination folders against this container marker before writing.
-    all_rels = [t[3] for t in targets]
-    mine = marker.get("nup") == ident and all(r in marker.get("started", []) for r in all_rels)
-    for _tk, _tf, _td, trel in targets:
-        tfolder = os.path.join(out, trel)
-        if os.path.lexists(tfolder) and not (marker.get("nup") == ident and trel in marker.get("started", [])):
-            raise Error("exists", "%s is there already and was not written from this NUP" %
-                        tfolder)
+    # What this same container began here before may be continued.
+    same = marker.get("nup") == identity
+    begun = marker.get("started", []) if same else []
+    finished = marker.get("done", []) if same else []
+    for target in targets:
+        folder = os.path.join(out, target.rel)
+        if os.path.lexists(folder) and target.rel not in begun:
+            raise Error("exists", "%s is there already and was not written from this NUP"
+                        % folder)
 
-    def done_already(tfolder, parts, i):
-        p = os.path.join(tfolder, *(x.decode("utf-8", "surrogateescape") for x in parts))
-        try:
-            return os.path.getsize(p) == nup.files[i][1] and not os.path.islink(p)
-        except OSError:
-            return False
-
-    total = sum(nup.files[i][1] for _tk, tf, _td, _tr in targets for _p, i in tf)
-    for _tk, _tf, _td, trel in targets:
-        tfolder = os.path.join(out, trel)
-        if marker.get("nup") == ident and trel in marker.get("started", []):
-            drop_parts(tfolder)
-    left = sum(nup.files[i][1] for _tk, tf, _td, trel in targets
-               for p, i in tf if not (marker.get("nup") == ident and
-                                      trel in marker.get("started", []) and
-                                      done_already(os.path.join(out, trel), p, i)))
+    total = sum(t.size() for t in targets)
+    left = 0
+    for target in targets:
+        folder = os.path.join(out, target.rel)
+        resume = target.rel in begun
+        if resume:
+            drop_parts(folder)
+        for parts, index in target.files:
+            size = nup.files[index][1]
+            if not (resume and is_written(host_path(folder, parts), size)):
+                left += size
     room = free_room(out)
     if left + ROOM_MARGIN > room:
         raise Error("no_room", "it needs %s in %s, %s is free" % (gib(left), out, gib(room)))
     os.makedirs(out, exist_ok=True)
-    started_prev = marker.get("started", []) if marker.get("nup") == ident else []
-    done_prev = marker.get("done", []) if marker.get("nup") == ident else []
-    marker = {"nup": ident, "started": sorted(set(started_prev) | set(all_rels)), "done": done_prev}
+    marker = {"nup": identity, "started": sorted(set(begun) | {t.rel for t in targets}),
+              "done": finished}
     save_marker(out, marker)
 
-    done, last, written = 0, 0.0, 0
-
-    def tick(n):
-        nonlocal last
-        now = time.monotonic()
-        if now - last >= 0.25:
-            say("progress %d %d" % (done + n, total))
-            last = now
-
-    extracted_addons = []
-    for tk, tfiles, tdirs, trel in targets:
-        tfolder = os.path.join(out, trel)
-        say("%s, %s: %d files, %s -> %s" % (
-            os.path.basename(nup.path), what(tk), len(tfiles),
-            gib(sum(nup.files[i][1] for _p, i in tfiles)), tfolder))
-        for parts in tdirs:
-            d = os.path.join(tfolder, *(x.decode("utf-8", "surrogateescape") for x in parts))
-            if os.path.lexists(d) and not os.path.isdir(d):
-                raise Error("exists", "%s is there and is no folder" % d)
-            os.makedirs(d, exist_ok=True)
-        was_mine = trel in started_prev
-        for parts, i in tfiles:
-            size = nup.files[i][1]
-            path = os.path.join(tfolder, *(x.decode("utf-8", "surrogateescape") for x in parts))
-            if not (was_mine and done_already(tfolder, parts, i)):
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                if os.path.isdir(path) and not os.path.islink(path):
-                    raise Error("exists", "%s is a folder" % path)
-                try:
-                    with open(path + PART, "wb") as f:
-                        nup.copy(i, f, tick)
-                except BaseException:
-                    try:
-                        os.remove(path + PART)
-                    except OSError:
-                        pass
-                    raise
-                os.replace(path + PART, path)
-                os.utime(path, ns=(when, when))
-                written += 1
-            done += size
-            tick(0)
-        for d in set(trel + "/" + p[0].decode() for p, _i in tfiles):
-            if d not in marker["done"]:
-                marker["done"].append(d)
-        if tk.kind == ADDON:
-            extracted_addons.append("%016x" % tk.title_id)
+    progress = Progress(total)
+    written = 0
+    addons = []
+    for target in targets:
+        written += write_target(nup, target, os.path.join(out, target.rel), target.rel in begun,
+                                when, progress)
+        for top in {parts[0].decode() for parts, _ in target.files}:
+            entry = target.rel + "/" + top
+            if entry not in marker["done"]:
+                marker["done"].append(entry)
+        if target.package.kind == ADDON:
+            addons.append("%016x" % target.package.title_id)
     marker["done"].sort()
     save_marker(out, marker)
-    icon = save_icon(out, k if only != "aoc" else None)
-    control = save_control(out, k if only != "aoc" else None)
-    total_files = sum(len(tf) for _tk, tf, _td, _tr in targets)
+
+    main_package = None if only == "aoc" else package
+    icon = save_icon(out, main_package)
+    control = save_control(out, main_package)
+    count = sum(len(t.files) for t in targets)
     say("progress %d %d" % (total, total))
-    say("wrote %d of %d files, %s in all" % (written, total_files, gib(total)))
-    return {"folder": folder, "exefs": os.path.join(folder, "exefs"), "kind": KINDS[k.kind],
-            "version": k.version, "files": total_files, "written": written, "bytes": total,
-            "addons": extracted_addons, "icon": icon, "control": control}
+    say("wrote %d of %d files, %s in all" % (written, count, gib(total)))
+    folder = os.path.join(out, package.rel())
+    return {"folder": folder, "exefs": os.path.join(folder, "exefs"), "kind": KINDS[package.kind],
+            "version": package.version, "files": count, "written": written, "bytes": total,
+            "addons": addons, "icon": icon, "control": control}
+
+
+# --- info ------------------------------------------------------------------------
+
+def package_info(package):
+    pid = package.program_id() if package.kind in GAME_KINDS else None
+    return {"index": package.index, "kind": KINDS[package.kind],
+            "title_id": "%016x" % package.title_id,
+            "program_id": "" if pid is None else "%016x" % pid,
+            "version": package.version, "standalone": bool(package.flags & STANDALONE),
+            "exefs": package.exefs != NO_DIR, "romfs": package.romfs != NO_DIR,
+            "bytes": package.bytes(), "empty": package.empty()}
 
 
 def info(nup):
     name, display = nup.label()
-    pk = []
-    for k in nup.packages:
-        pid = pid_of(k) if k.kind in (BASE, UPDATE) else None
-        pk.append({"index": k.index, "kind": KINDS[k.kind], "title_id": "%016x" % k.title_id,
-                   "program_id": "%016x" % pid if pid is not None else "",
-                   "version": k.version, "standalone": bool(k.flags & STANDALONE),
-                   "exefs": k.exefs != NO_DIR, "romfs": k.romfs != NO_DIR,
-                   "bytes": k.bytes(), "empty": k.empty()})
-    return {"name": name, "display_version": display, "size": len(nup.mm), "packages": pk,
-            "zstd": zstd is not None}
+    return {"name": name, "display_version": display, "size": len(nup.mm),
+            "packages": [package_info(p) for p in nup.packages], "zstd": zstd is not None}
+
+
+def info_line(p):
+    kind = p["kind"]
+    if kind == "update":
+        kind += " %d" % p["version"]
+    words = [p["program_id"] or p["title_id"]]
+    if p["exefs"]:
+        words.append("exefs")
+    if p["romfs"]:
+        words.append("romfs")
+    words.append("(no files)" if p["empty"] else gib(p["bytes"]))
+    if p["standalone"]:
+        words.append("standalone")
+    return "  %d %-12s %s" % (p["index"], kind, " ".join(words))
+
+
+# --- Command line ------------------------------------------------------------------
+
+def parser():
+    ap = argparse.ArgumentParser(prog="o2n_nup.py", description=__doc__.split("\n\n")[0])
+    commands = ap.add_subparsers(dest="cmd", required=True)
+
+    def command(name, text):
+        sub = commands.add_parser(name, help=text)
+        sub.add_argument("file")
+        return sub
+
+    def selection(sub):
+        sub.add_argument("--version", type=int,
+                         help="the update's version number; 0: the base game")
+        sub.add_argument("--title-id", help="the program's ID (16 hex digits)")
+
+    command("info", "what the NUP holds").add_argument("--json", action="store_true")
+    sub = command("extract", "write one package out as a dump folder")
+    sub.add_argument("out")
+    selection(sub)
+    sub.add_argument("--only", choices=("exefs", "romfs", "aoc"))
+    sub.add_argument("--json", action="store_true")
+    sub = command("control", "write only the game's control data (control.nacp) beside a dump "
+                  "unpacked before it was kept")
+    sub.add_argument("out")
+    selection(sub)
+    return ap
+
+
+def cmd_info(nup, args, title_id):
+    found = info(nup)
+    if args.json:
+        print(json.dumps(found), flush=True)
+        return
+    display = found["display_version"]
+    print("%s%s, %s" % (found["name"] or os.path.basename(args.file),
+                        " " + display if display else "", gib(found["size"])))
+    for package in found["packages"]:
+        print(info_line(package))
+
+
+def cmd_control(nup, args, title_id):
+    path = save_control(args.out, pick(nup, args.version, title_id)[0])
+    if path is None:
+        raise Error("no_control", "that package carries no control data")
+    say("wrote %s" % path)
+
+
+def cmd_extract(nup, args, title_id):
+    result = extract(nup, args.out, args.version, title_id, args.only)
+    if args.json:
+        print(json.dumps(result), flush=True)
+
+
+COMMANDS = {"info": cmd_info, "control": cmd_control, "extract": cmd_extract}
+
+
+def os_error_line(e):
+    """A folder that cannot be written and a full drive have codes of their
+    own: choosing another folder helps with those."""
+    if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        code = "no_write"
+    elif e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        code = "no_room"
+    else:
+        code = "io"
+    if code == "no_write" and e.filename:
+        return "error: no_write: cannot write to %s" % e.filename
+    where = ": " + e.filename if e.filename else ""
+    return "error: %s: %s%s" % (code, e.strerror or e, where)
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="o2n_nup.py", description=__doc__.split("\n\n")[0])
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    a = sub.add_parser("info", help="what the NUP holds")
-    a.add_argument("file")
-    a.add_argument("--json", action="store_true")
-    a = sub.add_parser("extract", help="write one package out as a dump folder")
-    a.add_argument("file")
-    a.add_argument("out")
-    a.add_argument("--version", type=int, help="the update's version number; 0: the base game")
-    a.add_argument("--title-id", help="the program's ID (16 hex digits)")
-    a.add_argument("--only", choices=("exefs", "romfs", "aoc"))
-    a.add_argument("--json", action="store_true")
-    a = sub.add_parser("control", help="write only the game's control data (control.nacp) "
-                       "beside a dump unpacked before it was kept")
-    a.add_argument("file")
-    a.add_argument("out")
-    a.add_argument("--version", type=int, help="the update's version number; 0: the base game")
-    a.add_argument("--title-id", help="the program's ID (16 hex digits)")
-    args = ap.parse_args(argv)
+    args = parser().parse_args(argv)
     try:
-        tid = None
+        title_id = None
         if getattr(args, "title_id", None):
             try:
-                tid = int(args.title_id, 16)
+                title_id = int(args.title_id, 16)
             except ValueError:
                 raise Error("usage", "--title-id takes 16 hex digits") from None
         with Nup(args.file) as nup:
-            if args.cmd == "info":
-                d = info(nup)
-                if args.json:
-                    print(json.dumps(d), flush=True)
-                    return 0
-                print("%s%s, %s" % (d["name"] or os.path.basename(args.file),
-                                    " " + d["display_version"] if d["display_version"] else "",
-                                    gib(d["size"])))
-                for p in d["packages"]:
-                    print("  %d %-12s %s%s%s%s%s" % (
-                        p["index"], p["kind"] + (" %d" % p["version"] if p["kind"] == "update"
-                                                 else ""),
-                        p["program_id"] or p["title_id"], " exefs" if p["exefs"] else "",
-                        " romfs" if p["romfs"] else "",
-                        " (no files)" if p["empty"] else " " + gib(p["bytes"]),
-                        " standalone" if p["standalone"] else ""))
-                return 0
-            if args.cmd == "control":
-                k, _ = pick(nup, args.version, tid)
-                path = save_control(args.out, k)
-                if path is None:
-                    raise Error("no_control", "that package carries no control data")
-                say("wrote %s" % path)
-                return 0
-            r = extract(nup, args.out, args.version, tid, args.only)
-            if args.json:
-                print(json.dumps(r), flush=True)
-            return 0
+            COMMANDS[args.cmd](nup, args, title_id)
     except Error as e:
         say("error: %s: %s" % (e.code, e.text))
         return 1
     except OSError as e:
-        # A folder that cannot be written (a read-only drive) and a full
-        # drive have their own codes: another folder helps there.
-        code = ("no_write" if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS) else
-                "no_room" if e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
-                else "io")
-        if code == "no_write" and e.filename:
-            say("error: no_write: cannot write to %s" % e.filename)
-        else:
-            say("error: %s: %s%s" % (code, e.strerror or e, ": " + e.filename if e.filename
-                                     else ""))
+        say(os_error_line(e))
         return 1
+    return 0
 
 
 if __name__ == "__main__":
