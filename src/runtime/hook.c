@@ -70,11 +70,13 @@ uint64_t o2n_hook_find_object(const uint8_t *img, uint64_t img_size, const O2nNs
     return find_dyn_sym(img, img_size, h, name, 1u);
 }
 
+/* A setter `name` that is adrp and strb: where in the image its global is; else 0. */
 uint64_t o2n_hook_setter_global(const uint8_t *img, uint64_t img_size, uint64_t mem_size,
                                 const O2nNsoHeader *h, const char *name)
 {
-    uint64_t off = o2n_hook_find(img, img_size, h, name);
-    if (!off || (off & 3u) || off + 8u > h->seg[0].size || off + 8u > img_size)
+    const uint64_t off = o2n_hook_find(img, img_size, h, name);
+    const uint64_t end = off + 2u * 4u;
+    if (off == 0 || off % 4u != 0 || end > h->seg[0].size || end > img_size)
         return 0;
 
     uint32_t i0 = o2n_rd32(img + off);
@@ -96,6 +98,13 @@ uint64_t o2n_hook_setter_global(const uint8_t *img, uint64_t img_size, uint64_t 
     return (addr > 0 && addr < mem_size) ? addr : 0;
 }
 
+/* The two literal words that `ldr x16` in a veneer reads. */
+static void put_target(uint32_t words[2], uint64_t target)
+{
+    words[1] = (uint32_t)(target >> 32);
+    words[0] = (uint32_t)target;
+}
+
 bool o2n_hook_encode(uint64_t entry_addr, uint64_t veneer_addr, uint32_t index, uint64_t target,
                      uint32_t veneer[O2N_HOOK_VENEER_WORDS], uint32_t *entry_insn)
 {
@@ -104,29 +113,38 @@ bool o2n_hook_encode(uint64_t entry_addr, uint64_t veneer_addr, uint32_t index, 
     if (!encode_branch(entry_addr, veneer_addr, entry_insn))
         return false;
 
-    veneer[0] = 0x52800011u | (index << 5);
-    veneer[1] = 0x58000070u;
-    veneer[2] = 0xD61F0200u;
+    veneer[0] = 0x52800011u | (index << 5); /* mov w17, #index */
+    veneer[1] = 0x58000070u;                /* ldr x16, [the target below] */
+    veneer[2] = 0xD61F0200u;                /* br x16 */
     veneer[3] = 0u;
-    veneer[4] = (uint32_t)target;
-    veneer[5] = (uint32_t)(target >> 32);
+    put_target(&veneer[4], target);
     return true;
 }
 
+/* Why an instruction cannot run at another address, or with a call before it;
+   NULL: it can. */
 const char *o2n_probe_unmovable(uint32_t insn)
 {
-    if ((insn & 0x1F000000u) == 0x10000000u)
-        return "adr/adrp uses the pc";
-    if ((insn & 0x3B000000u) == 0x18000000u)
-        return "a literal load uses the pc";
-    if ((insn & 0x7C000000u) == 0x14000000u || (insn & 0x7E000000u) == 0x34000000u ||
-        (insn & 0x7E000000u) == 0x36000000u || (insn & 0xFE000000u) == 0x54000000u ||
-        (insn & 0xFE000000u) == 0xD6000000u)
-        return "a branch";
-    if ((insn & 0xFF000000u) == 0xD4000000u)
-        return "a svc or other exception";
-    if ((insn & 0x3F000000u) == 0x08000000u)
-        return "an exclusive load or store (the probe would clear the monitor)";
+    static const char k_branch[] = "a branch";
+    static const struct {
+        uint32_t mask, bits;
+        const char *why;
+    } k_fixed[] = {
+        {0x1F000000u, 0x10000000u, "adr/adrp uses the pc"},
+        {0x3B000000u, 0x18000000u, "a literal load uses the pc"},
+        {0x7C000000u, 0x14000000u, k_branch}, /* b, bl */
+        {0x7E000000u, 0x34000000u, k_branch}, /* cbz, cbnz */
+        {0x7E000000u, 0x36000000u, k_branch}, /* tbz, tbnz */
+        {0xFE000000u, 0x54000000u, k_branch}, /* b.cond */
+        {0xFE000000u, 0xD6000000u, k_branch}, /* br, blr, ret */
+        {0xFF000000u, 0xD4000000u, "a svc or other exception"},
+        {0x3F000000u, 0x08000000u,
+         "an exclusive load or store (the probe would clear the monitor)"},
+    };
+    for (size_t i = 0; i < sizeof(k_fixed) / sizeof(k_fixed[0]); i++) {
+        if ((insn & k_fixed[i].mask) == k_fixed[i].bits)
+            return k_fixed[i].why;
+    }
     return NULL;
 }
 
@@ -153,8 +171,40 @@ bool o2n_probe_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr, uin
     veneer[7]  = insn;
     veneer[8]  = back;
     veneer[9]  = 0u;
-    veneer[10] = (uint32_t)target;
-    veneer[11] = (uint32_t)(target >> 32);
+    put_target(&veneer[10], target);
+    return true;
+}
+
+static bool in_text(uint64_t off, uint64_t text_size, char *err, size_t errsz)
+{
+    if (off < text_size && off % 4u == 0)
+        return true;
+    o2n_snprintf(err, errsz, "+0x%lx is not in text", (unsigned long)off);
+    return false;
+}
+
+/* The patch area's next word that a veneer of n words can start at: its literal
+   is 8 bytes, so an even one. SIZE_MAX: no room. */
+static size_t veneer_place(const O2nRewriteTarget *t, size_t n, char *err, size_t errsz)
+{
+    const size_t at = t->patch_used + t->patch_used % 2u;
+    if (at + n <= t->patch_cap)
+        return at;
+    o2n_snprintf(err, errsz, "patch area full");
+    return SIZE_MAX;
+}
+
+/* The end of both installs: branch is what goes over the game's instruction at
+   off, if the veneer could be made. */
+static bool veneer_done(uint8_t *img, uint64_t off, uint32_t branch, bool made,
+                        O2nRewriteTarget *t, size_t used, char *err, size_t errsz)
+{
+    if (!made) {
+        o2n_snprintf(err, errsz, "veneer out of branch range");
+        return false;
+    }
+    t->patch_used = used;
+    o2n_wr32(img + off, branch);
     return true;
 }
 
@@ -162,60 +212,35 @@ bool o2n_hook_install_probe_at(uint8_t *img, uint64_t text_size, uint64_t img_ad
                                O2nRewriteTarget *t, uint64_t off, uint32_t index, uint64_t target,
                                char *err, size_t errsz)
 {
-    if (off >= text_size || (off & 3u)) {
-        o2n_snprintf(err, errsz, "+0x%lx is not in text", (unsigned long)off);
+    if (!in_text(off, text_size, err, errsz))
+        return false;
+    const uint32_t insn = o2n_rd32(img + off);
+    const char *const fixed = o2n_probe_unmovable(insn);
+    if (fixed) {
+        o2n_snprintf(err, errsz, "the instruction there (0x%08x) cannot move: %s", insn, fixed);
         return false;
     }
-
-    uint32_t insn     = o2n_rd32(img + off);
-    const char *why   = o2n_probe_unmovable(insn);
-    if (why) {
-        o2n_snprintf(err, errsz, "the instruction there (0x%08x) cannot move: %s", insn, why);
+    const size_t at = veneer_place(t, O2N_PROBE_VENEER_WORDS, err, errsz);
+    if (at == SIZE_MAX)
         return false;
-    }
-
-    size_t used = (t->patch_used + 1u) & ~(size_t)1u;
-    if (used + O2N_PROBE_VENEER_WORDS > t->patch_cap) {
-        o2n_snprintf(err, errsz, "patch area full");
-        return false;
-    }
-
-    uint32_t fwd = 0;
-    if (!o2n_probe_encode(img_addr + off, insn, t->patch_addr + used * 4u, index, target,
-                          t->patch + used, &fwd)) {
-        o2n_snprintf(err, errsz, "veneer out of branch range");
-        return false;
-    }
-
-    t->patch_used = used + O2N_PROBE_VENEER_WORDS;
-    o2n_wr32(img + off, fwd);
-    return true;
+    uint32_t branch = 0;
+    const bool made = o2n_probe_encode(img_addr + off, insn, t->patch_addr + at * 4u, index,
+                                       target, t->patch + at, &branch);
+    return veneer_done(img, off, branch, made, t, at + O2N_PROBE_VENEER_WORDS, err, errsz);
 }
 
 bool o2n_hook_install_at(uint8_t *img, uint64_t text_size, uint64_t img_addr, O2nRewriteTarget *t,
                          uint64_t off, uint32_t index, uint64_t target, char *err, size_t errsz)
 {
-    if (off >= text_size || (off & 3u)) {
-        o2n_snprintf(err, errsz, "+0x%lx is not in text", (unsigned long)off);
+    if (!in_text(off, text_size, err, errsz))
         return false;
-    }
-
-    size_t used = (t->patch_used + 1u) & ~(size_t)1u;
-    if (used + O2N_HOOK_VENEER_WORDS > t->patch_cap) {
-        o2n_snprintf(err, errsz, "patch area full");
+    const size_t at = veneer_place(t, O2N_HOOK_VENEER_WORDS, err, errsz);
+    if (at == SIZE_MAX)
         return false;
-    }
-
-    uint32_t entry = 0;
-    if (!o2n_hook_encode(img_addr + off, t->patch_addr + used * 4u, index, target,
-                         t->patch + used, &entry)) {
-        o2n_snprintf(err, errsz, "veneer out of branch range");
-        return false;
-    }
-
-    t->patch_used = used + O2N_HOOK_VENEER_WORDS;
-    o2n_wr32(img + off, entry);
-    return true;
+    uint32_t branch = 0;
+    const bool made = o2n_hook_encode(img_addr + off, t->patch_addr + at * 4u, index, target,
+                                      t->patch + at, &branch);
+    return veneer_done(img, off, branch, made, t, at + O2N_HOOK_VENEER_WORDS, err, errsz);
 }
 
 int o2n_hook_install(uint8_t *img, uint64_t img_size, const O2nNsoHeader *h, uint64_t img_addr,
