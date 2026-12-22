@@ -12,6 +12,16 @@ name are not part of PKP2NX.
 Draft. You must own the game and supply your own dump. No game data is
 included.
 
+### Added
+
+- **A loading screen**, light or dark, in place of the black screen while the
+  game starts. Choose it under Extras in the settings app or on the Console
+  page of the desktop app; *Off* leaves the game's own. The pictures are our
+  own.
+- **A shorter start.** The first start writes down which game files it reads;
+  from the second on they are read ahead. On a Switch Lite the title came after
+  about 69 seconds instead of about 100.
+
 ### Fixed
 
 - **Mods tab:** Inventory auto-sort can be turned on again; it fell back to Off

@@ -207,7 +207,7 @@ void stopTask(const std::string& key)
 bool isCardTask(const std::string& key)
 {
     return key == "card" || key == "pull-logs" || key == "send-logs" || key == "push-settings" ||
-           key == "lsfg-install" || startsWith(key, "push:") || startsWith(key, "pull:") ||
+           key == "loading-screen" || key == "lsfg-install" || startsWith(key, "push:") || startsWith(key, "pull:") ||
            startsWith(key, "remove:");
 }
 
@@ -252,6 +252,7 @@ std::vector<std::string> runningWork()
         {"lsfg-install", "Installing experimental LSFG"},
         {"send-logs", "Sending the logs"},
         {"push-settings", "Copying the settings app"},
+        {"loading-screen", "Setting the loading screen"},
         {"card", "The connection test"},
         {"setup-python", "Setting up the extractor's Python"},
         {"bundled", "Setting up this app's version"},

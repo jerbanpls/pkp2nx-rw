@@ -299,6 +299,8 @@ void o2n_config_defaults(O2nConfig *cfg)
     cfg->docked_output = 720;
 }
 
+const char *const o2n_loading_names[O2N_LOADING_CHOICES] = {"light", "dark", "off"};
+
 static int find_choice(const char *v, const char *const *names, int n)
 {
     for (int i = 0; i < n; i++) {
@@ -367,6 +369,9 @@ static void settings_line(O2nConfig *cfg, const char *key, char *val)
     } else if (!strcmp(key, "system_language")) {
         if (parse_onoff(val, &b))
             cfg->system_language = b;
+    } else if (!strcmp(key, "loading_screen")) {
+        if ((c = find_choice(val, o2n_loading_names, O2N_LOADING_CHOICES)) >= 0)
+            cfg->loading_screen = (uint32_t)c;
     } else if (!strcmp(key, "fps_limit")) {
         if (!strcmp(val, "off"))
             cfg->fps_limit = 0;
@@ -598,6 +603,8 @@ bool o2n_config_save(const O2nConfig *cfg, const char *path)
     out_add(&o, "overlay = %s\n", onoff(cfg->overlay));
     out_add(&o, "video_capture = %s\n", onoff(cfg->video_capture));
     out_add(&o, "system_language = %s\n", onoff(cfg->system_language));
+    out_add(&o, "loading_screen = %s\n",
+            o2n_loading_names[cfg->loading_screen < O2N_LOADING_CHOICES ? cfg->loading_screen : 0]);
     out_add(&o, "render = %ux%u\n", (unsigned)cfg->render_w, (unsigned)cfg->render_h);
     out_add(&o, "upscaling = %s\n", cfg->upscaling[0] ? cfg->upscaling : "none");
     out_add(&o, "dynamic = %s\n", onoff(cfg->dynamic));

@@ -45,13 +45,16 @@ static void log_settings(const O2nConfig *cfg)
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, retry_stop %u, "
                   "overlay %s, video_capture %s, render %ux%u, upscaling %s, dynamic %s, "
                   "dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "
-                  "fourth_core %s, diagnostics %s, draw_timing %s, draw_dump_sticks %s",
+                  "fourth_core %s, loading_screen %s, diagnostics %s, draw_timing %s, "
+                  "draw_dump_sticks %s",
                   o2n_level_name(cfg->log_level), o2n_trace_name(cfg->svc_trace),
                   o2n_trace_name(cfg->ipc_trace), o2n_stop_name(cfg->boot_stop), cfg->retry_stop,
                   on_off(cfg->overlay), on_off(cfg->video_capture), cfg->render_w, cfg->render_h,
                   cfg->upscaling[0] ? cfg->upscaling : "none", on_off(cfg->dynamic), cfg->floor_w,
                   cfg->floor_h, cfg->texture_size, cfg->docked_output, cfg->fps_limit,
-                  k_core[cfg->fourth_core <= 2 ? cfg->fourth_core : 0], on_off(cfg->diagnostics),
+                  k_core[cfg->fourth_core <= 2 ? cfg->fourth_core : 0],
+                  o2n_loading_names[cfg->loading_screen < O2N_LOADING_CHOICES ? cfg->loading_screen : 0],
+                  on_off(cfg->diagnostics),
                   on_off(cfg->draw_timing), on_off(cfg->draw_dump_sticks));
 }
 

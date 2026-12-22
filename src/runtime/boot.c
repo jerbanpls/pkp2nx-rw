@@ -28,6 +28,7 @@
 #include "o2n/reclaim.h"
 #include "o2n/romfs_expect.h"
 #include "o2n/romfs_io.h"
+#include "o2n/romfs_start.h"
 #include "o2n/stall.h"
 #include "o2n/vdec.h"
 #include "o2n/zram.h"
@@ -407,6 +408,10 @@ static void start_files(void)
             o2n_romfs_io_set_read_ahead(true);
             O2N_INFO("romfs: read ahead on (small sequential reads served from a 256 KiB window)");
         }
+    }
+    uint64_t image_size, image_key;
+    if (o2n_romfs_io_image(&image_size, &image_key)) {
+        o2n_start_reads_begin(g_boot.dir, image_size, image_key);
     }
     /* Add-on content: aoc/<16 hex digits>/romfs/ */
     if (snprintf(path, sizeof(path), "%s/aoc", g_boot.dir) < (int)sizeof(path)) {

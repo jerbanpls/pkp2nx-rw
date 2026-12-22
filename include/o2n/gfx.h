@@ -33,6 +33,8 @@ typedef struct {
     void *window;
     uint32_t frames;
     bool overlay;
+    uint32_t loading_screen;
+    bool starting; /* the game has drawn nothing but black so far (nvn_dk.c) */
     uint32_t fps_limit;
     uint32_t docked_output;
     uint32_t upscale;

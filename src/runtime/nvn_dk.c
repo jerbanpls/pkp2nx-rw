@@ -43,6 +43,9 @@
 #include "o2n/dither.h"
 #include "o2n/gfx.h"
 #include "o2n/loader.h"
+#include "o2n/loading.h"
+#include "loading_dark_bin.h"
+#include "loading_light_bin.h"
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/lsfg.h"
@@ -61,6 +64,7 @@
 #include "o2n/clearskip.h"
 #include "o2n/diagfile.h"
 #include "o2n/romfs_io.h"
+#include "o2n/romfs_start.h"
 #include "o2n/slab.h"
 #include "o2n/textdraw.h"
 #include "o2n/texkeep.h"
@@ -17230,7 +17234,8 @@ static bool present_interval(NvnWinHost *w, uint64_t stall_ms, uint32_t hold)
     }
     bool fg = false;
     if (g_frame_gen_on) {
-        fg = !stall_ms && w->nimg >= 3 &&
+        /* Not over the loading screen: generated pictures would lack it. */
+        fg = !stall_ms && w->nimg >= 3 && !__atomic_load_n(&g_o2n_gfx.starting, __ATOMIC_RELAXED) &&
              (want == 2 || (want == 1 && g_o2n_gfx.fps_limit == 30));
         static uint32_t fg_told;
         if (!fg && fg_told++ < 3) {
@@ -17389,6 +17394,213 @@ static void crop_log(const NvnWinHost *w)
     }
 }
 
+/* --- loading screen ------------------------------------------------------------------
+ *
+ * loading_screen = light or dark: while the game starts, its presents are
+ * black but for a small figure in a corner. Until it draws a real picture,
+ * ours goes over it, with a bar (o2n/loading.h has the rules and the drawing).
+ * That moment is also the end of the start's reads ahead (o2n/romfs_start.h),
+ * so the game's picture is looked at with loading_screen = off too.
+ * Two copies of it: the CPU draws the bar into the one the GPU is done with.
+ * The game's picture is looked at through a few of its texels, on every
+ * LOAD_LOOK_EVERY-th present. When it is over, its memory goes. */
+#define LOAD_LOOK_EVERY 4u
+#define LOAD_BYTES (O2N_LOADING_PIXELS * 4u)
+#define LOAD_SLOT ((LOAD_BYTES + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1))
+#define LOAD_LOOK_SIZE ((O2N_LOADING_GRID * GRID_STRIDE + 0xFFFu) & ~0xFFFu)
+
+static void block_free(DkMemBlock *mb);
+
+static struct {
+    DkMemBlock mem, look;
+    DkImage img[2];
+    DkFence fence[2], look_fence;
+    bool fenced[2], looking, started, failed;
+    bool draws; /* it has a picture to show */
+    uint32_t cur;
+    O2nLoading state;
+    uint32_t *back; /* the picture's rows behind the bar */
+    uint64_t first, presents, look_ms;
+} g_load;
+
+static void lscr_fini(void)
+{
+    block_free(&g_load.mem);
+    block_free(&g_load.look);
+    free(g_load.back);
+    g_load.back = NULL;
+    g_load.fenced[0] = g_load.fenced[1] = g_load.looking = false;
+}
+
+/* The GPU is done with copy i. */
+static bool lscr_idle(uint32_t i)
+{
+    return !g_load.fenced[i] || dkFenceWait(&g_load.fence[i], 0) == DkResult_Success;
+}
+
+static bool lscr_make(void)
+{
+    const bool dark = g_o2n_gfx.loading_screen == O2N_LOADING_DARK;
+    DkImageLayoutMaker lm;
+    dkImageLayoutMakerDefaults(&lm, g_nvn.dev);
+    lm.flags = DkImageFlags_PitchLinear | DkImageFlags_Usage2DEngine;
+    lm.format = DkImageFormat_RGBA8_Unorm;
+    lm.dimensions[0] = O2N_LOADING_W;
+    lm.dimensions[1] = O2N_LOADING_H;
+    lm.pitchStride = O2N_LOADING_W * 4u;
+    DkImageLayout layout;
+    dkImageLayoutInitialize(&layout, &lm);
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev, 2 * LOAD_SLOT);
+    mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+    if (dkImageLayoutGetSize(&layout) > LOAD_SLOT || !(g_load.mem = memblock_create(&mm)) ||
+        !(g_load.back = malloc(O2N_LOADING_BAR_H * O2N_LOADING_W * 4u))) {
+        O2N_ERR("NVN: loading screen: no memory; the game's own picture stays");
+        return false;
+    }
+    uint8_t *px = dkMemBlockGetCpuAddr(g_load.mem);
+    if (!o2n_loading_unpack(dark ? loading_dark_bin : loading_light_bin,
+                            dark ? loading_dark_bin_size : loading_light_bin_size,
+                            (uint32_t *)(void *)px)) {
+        O2N_ERR("NVN: loading screen: its picture is damaged; the game's own picture stays");
+        return false;
+    }
+    memcpy(px + LOAD_SLOT, px, LOAD_BYTES);
+    memcpy(g_load.back, px + O2N_LOADING_BAR_Y * O2N_LOADING_W * 4u,
+           O2N_LOADING_BAR_H * O2N_LOADING_W * 4u);
+    dkMemBlockFlushCpuCache(g_load.mem, 0, 2 * LOAD_SLOT);
+    for (uint32_t i = 0; i < 2; i++) {
+        dkImageInitialize(&g_load.img[i], &layout, g_load.mem, i * LOAD_SLOT);
+    }
+    return true;
+}
+
+/* What the look that was asked for has seen, once the GPU has written it. */
+static void lscr_seen(void)
+{
+    if (!g_load.looking || dkFenceWait(&g_load.look_fence, 0) != DkResult_Success) {
+        return;
+    }
+    g_load.looking = false;
+    const volatile uint8_t *at = dkMemBlockGetCpuAddr(g_load.look);
+    uint32_t lit = 0;
+    for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
+        const uint32_t v = *(const volatile uint32_t *)(at + i * GRID_STRIDE);
+        lit += o2n_loading_counts(i) && v != PROBE_FILL * 0x01010101u && texel_sum(v) > 24;
+    }
+    const bool was = g_load.state.up;
+    o2n_loading_look(&g_load.state, lit > 2, g_load.look_ms);
+    if (g_load.state.up != was) {
+        O2N_INFO("NVN: loading screen %s at %lu ms, present %lu (%u of the game's samples not "
+                 "black)",
+                 was ? "off" : "on again", LU(g_load.look_ms), LU(g_load.presents), lit);
+    }
+}
+
+static void lscr_look(NvnQueueHost *q, const NvnTexHost *t, uint64_t ms)
+{
+    if (g_load.looking || g_load.presents % LOAD_LOOK_EVERY || !t->width || !t->height) {
+        return;
+    }
+    DkImageView v;
+    dkImageViewDefaults(&v, &t->img);
+    memset(dkMemBlockGetCpuAddr(g_load.look), PROBE_FILL, LOAD_LOOK_SIZE);
+    const DkGpuAddr to = dkMemBlockGetGpuAddr(g_load.look);
+    for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
+        texel_copy(q->cb, &v,
+                   (2 * (i % O2N_LOADING_GRID_W) + 1) * t->width / (2 * O2N_LOADING_GRID_W),
+                   (2 * (i / O2N_LOADING_GRID_W) + 1) * t->height / (2 * O2N_LOADING_GRID_H),
+                   to + i * GRID_STRIDE);
+    }
+    dkCmdBufSignalFence(q->cb, &g_load.look_fence, true);
+    g_load.looking = true;
+    g_load.look_ms = ms;
+}
+
+static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w, uint64_t ms,
+                      uint32_t done)
+{
+    const uint32_t to = !g_load.cur;
+    if (lscr_idle(to)) {
+        static uint32_t bar[O2N_LOADING_BAR_W * O2N_LOADING_BAR_H];
+        o2n_loading_bar(bar, g_load.back,
+                        g_o2n_gfx.loading_screen == O2N_LOADING_DARK, done, ms);
+        const uint32_t row = O2N_LOADING_W * 4u, first = O2N_LOADING_BAR_Y * row;
+        uint8_t *px = (uint8_t *)dkMemBlockGetCpuAddr(g_load.mem) + to * LOAD_SLOT + first;
+        for (uint32_t y = 0; y < O2N_LOADING_BAR_H; y++) {
+            memcpy(px + y * row + O2N_LOADING_BAR_X * 4u, bar + y * O2N_LOADING_BAR_W,
+                   O2N_LOADING_BAR_W * 4u);
+        }
+        dkMemBlockFlushCpuCache(g_load.mem, to * LOAD_SLOT + first, O2N_LOADING_BAR_H * row);
+        g_load.cur = to;
+    }
+    DkImageView from;
+    dkImageViewDefaults(&from, &g_load.img[g_load.cur]);
+    const DkImageRect sr = {0, 0, 0, O2N_LOADING_W, O2N_LOADING_H, 1};
+    const DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0); /* the game's picture is copied first */
+    dkCmdBufBlitImage(q->cb, &from, &sr, screen, &dr, DkBlitFlag_FilterLinear, 0);
+    dkCmdBufSignalFence(q->cb, &g_load.fence[g_load.cur], false);
+    g_load.fenced[g_load.cur] = true;
+}
+
+/* In q's commands after the game's picture t (NULL: it has none). */
+static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w,
+                        const NvnTexHost *t)
+{
+    if (g_load.failed) {
+        return;
+    }
+    if (g_load.started && g_load.state.over) {
+        lscr_seen();
+        if (g_load.look && !g_load.looking && lscr_idle(0) && lscr_idle(1)) {
+            O2N_INFO("NVN: loading screen: over, its memory is given back");
+            lscr_fini();
+            o2n_start_reads_end(true);
+        }
+        return;
+    }
+    NvnGuard g;
+    if (GUARD_TRY(&g)) {
+        guard_log("the loading screen");
+        O2N_ERR("NVN: loading screen: off after that error");
+        g_load.failed = true;
+        __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
+        o2n_start_reads_end(false);
+        return;
+    }
+    const uint64_t now = armGetSystemTick();
+    if (!g_load.started) {
+        g_load.started = true;
+        g_load.first = now;
+        o2n_loading_start(&g_load.state, o2n_start_reads_total());
+        g_load.failed = !(g_load.look = probe_block(LOAD_LOOK_SIZE));
+        if (g_load.failed) {
+            o2n_start_reads_end(false);
+        }
+        g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
+        O2N_INFO("NVN: loading screen: %s, %s after %lu ms",
+                 o2n_loading_names[g_o2n_gfx.loading_screen], g_load.draws ? "up" : "not shown",
+                 LU(armTicksToNs(armGetSystemTick() - now) / 1000000u));
+    }
+    if (!g_load.failed) {
+        const uint64_t ms = armTicksToNs(now - g_load.first) / 1000000u;
+        lscr_seen();
+        if (t) {
+            lscr_look(q, t, ms);
+        }
+        g_load.presents++;
+        uint64_t reads, bytes;
+        o2n_romfs_io_stats(&reads, &bytes);
+        const uint32_t done = o2n_loading_progress(&g_load.state, bytes, ms);
+        __atomic_store_n(&g_o2n_gfx.starting, g_load.state.up, __ATOMIC_RELAXED);
+        if (g_load.state.up && g_load.draws) {
+            lscr_draw(q, screen, w, ms, done);
+        }
+    }
+    GUARD_END(&g);
+}
+
 /* One picture on the screen: window texture idx (dark grey if it has no
    image) with the strip over it, and for a present of the game the
    diagnostics that go with one. stall_ms: 0, or how long the game has not
@@ -17423,6 +17635,7 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
         rt_bind(q->cb, &q->rs, NULL, (const DkImageView *[]){&screen}, 1, NULL);
         dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, k_grey);
     }
+    lscr_record(q, &screen, w, has_image ? t : NULL);
     ovl_record(q, &screen, w, stall_ms);
     bisect_record(q, &screen, w);
     if (!stall_ms) {
@@ -18075,6 +18288,12 @@ static uint32_t device_reset(void)
     block_free(&g_standin);
     g_standin_tried = false;
     ovl_fini();
+    lscr_fini();
+    if (g_load.started) { /* a second device: the game is past its start */
+        g_load.failed = true;
+        __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
+        o2n_start_reads_end(false);
+    }
     o2n_up_fini();
     texel_fini();
     stall_queue_fini();

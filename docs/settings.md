@@ -43,6 +43,9 @@ Rows that do nothing under your current choices show their note in orange.
 - **Events:** **Online events** tells the game a network and a checked clock
   exist so dated events unlock. It does not send anything over the network
   unless you set up a self-hosted Cloud server ([guide](cloud-islands.md)).
+- **Loading screen** shows a picture, light or dark, while the game starts, in
+  place of its black screen. *Off* leaves the game's own. It does not make the
+  start shorter. The desktop app has the same choice on its Console page.
 - **Status overlay** shows FPS, memory and log lines on the screen. It does
   not change how the game runs, apart from the small cost of drawing it.
 - **Video recording** lets you hold Capture to record. It sets 96 MiB of

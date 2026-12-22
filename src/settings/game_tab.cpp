@@ -778,6 +778,24 @@ class GameTab : public Page
         addBoolRow("Video recording", &cfg.video_capture, "Hold Capture to record. Uses 96 MiB");
         addBoolRow("Console language", &cfg.system_language,
                    "Experimental: start the game in the console's language (Korean, Chinese)");
+
+        Setting& s = settings.emplace_back();
+        auto* cell = new brls::SelectorCell();
+        cell->init("Loading screen", {"Light", "Dark", "Off"}, static_cast<int>(cfg.loading_screen),
+                   [this](int chosen) {
+                       if (chosen >= 0 && chosen < 3)
+                       {
+                           cfg.loading_screen = static_cast<uint32_t>(chosen);
+                           saveAndRefresh();
+                       }
+                   });
+        s.cell = cell;
+        addSetting(content, s);
+        s.refresh = [this, cell, &s]() {
+            cell->setSelection(static_cast<int>(cfg.loading_screen), true);
+            setNote(s, "A picture while the game starts, in place of the black screen. Off: the "
+                       "game's own");
+        };
     }
 
     void buildExperimental(const Game& game)
