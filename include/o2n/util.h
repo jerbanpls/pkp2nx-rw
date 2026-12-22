@@ -45,29 +45,27 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
 
 static inline uint32_t o2n_rd32(const void *p)
 {
-    const uint8_t *in = (const uint8_t *)p;
-    uint32_t low = (uint32_t)in[0] | ((uint32_t)in[1] << 8);
-    uint32_t high = ((uint32_t)in[2] << 16) | ((uint32_t)in[3] << 24);
-    return low | high;
-}
-
-static inline uint64_t o2n_rd64(const void *p)
-{
-    const uint8_t *in = (const uint8_t *)p;
-    const uint64_t high = o2n_rd32(in + 4);
-    return high << 32 | o2n_rd32(in);
+    const uint8_t *b = (const uint8_t *)p;
+    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
+           ((uint32_t)b[3] << 24);
 }
 
 static inline void o2n_wr32(void *p, uint32_t v)
 {
-    uint8_t *out = (uint8_t *)p;
-    for (unsigned k = 0; k < 4; k++)
-        out[k] = (uint8_t)(v >> (8 * k));
+    uint8_t *b = (uint8_t *)p;
+    b[0] = (uint8_t)v;
+    b[1] = (uint8_t)(v >> 8);
+    b[2] = (uint8_t)(v >> 16);
+    b[3] = (uint8_t)(v >> 24);
+}
+
+static inline uint64_t o2n_rd64(const void *p)
+{
+    return (uint64_t)o2n_rd32(p) | ((uint64_t)o2n_rd32((const uint8_t *)p + 4) << 32);
 }
 
 static inline void o2n_wr64(void *p, uint64_t v)
 {
-    uint8_t *out = (uint8_t *)p;
-    o2n_wr32(out, (uint32_t)v);
-    o2n_wr32(out + 4, (uint32_t)(v >> 32));
+    o2n_wr32(p, (uint32_t)v);
+    o2n_wr32((uint8_t *)p + 4, (uint32_t)(v >> 32));
 }
