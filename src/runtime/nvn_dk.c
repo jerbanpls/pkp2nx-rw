@@ -18639,7 +18639,8 @@ static void fp_note(NvnQueueHost *q, bool copy)
 }
 
 /* For the lines below: a value as the printf argument of %lu, one in tenths
-   as those of %lu.%lu, one in hundredths as those of %lu.%02lu. */
+   as those of %lu.%lu, one in hundredths as those of %lu.%02lu. The last two
+   evaluate v twice. */
 #define UL(v) ((unsigned long)(v))
 #define TENTHS(v) UL((v) / 10), UL((v) % 10)
 #define HUNDREDTHS(v) UL((v) / 100), UL((v) % 100)
@@ -19355,10 +19356,11 @@ static void fp_barrier_log(uint64_t n)
              "%lu frames (gpu_barrier_l2 %s)",
              TENTHS(w->l2 * 10 / n), TENTHS(w->l2_asked * 10 / n), UL(w->l2_frames), UL(n),
              mode_name(g_barrier_l2_mode, O2N_BARRIER_L2_OFF, O2N_BARRIER_L2_ALTERNATE));
+    const uint64_t added = grown(&g_tb_logged, g_tb_added);
     O2N_INFO("frame pacing: barriers added where the game drew and then bound other render "
              "targets with none between %lu.%lu a frame; on in %lu of these %lu frames "
              "(gpu_target_barrier %s)",
-             TENTHS(grown(&g_tb_logged, g_tb_added) * 10 / n), UL(w->tb_frames), UL(n),
+             TENTHS(added * 10 / n), UL(w->tb_frames), UL(n),
              mode_name(g_target_barrier_mode, O2N_TARGET_BARRIER_OFF,
                        O2N_TARGET_BARRIER_ALTERNATE));
 }
@@ -20335,6 +20337,8 @@ static void fp_replay_log(uint64_t n)
         ticks[k] = grown(&rp_last[k][1], g_rp[k].ticks);
         recs[k] = grown(&rp_last[k][2], g_rp[k].recs);
     }
+    const uint64_t skipped = grown(&skipped_last, g_prog_skipped);
+    const uint64_t waited = grown(&waited_last, g_prog_waited);
     /* At 19.2 MHz 1920 ticks are a tenth of a millisecond, and 12 are 625 ns. */
 #define SIDE(k)                                                                                    \
     TENTHS(submits[k] * 10 / n), TENTHS(ticks[k] / 1920 / n), UL(recs[k] / n),                     \
@@ -20343,8 +20347,7 @@ static void fp_replay_log(uint64_t n)
                   "submits, %lu.%lu ms, %lu records (%lu ns a record); frames not shown "
                   "%lu.%lu submits, %lu.%lu ms, %lu records (%lu ns a record); fence waits "
                   "read from list progress reports %lu.%lu, made %lu.%lu",
-                  SIDE(0), SIDE(1), TENTHS(grown(&skipped_last, g_prog_skipped) * 10 / n),
-                  TENTHS(grown(&waited_last, g_prog_waited) * 10 / n));
+                  SIDE(0), SIDE(1), TENTHS(skipped * 10 / n), TENTHS(waited * 10 / n));
 #undef SIDE
     const FpWindow *w = &g_fp.w;
     const uint64_t gaps = w->gap_n ? w->gap_n : 1, edges = w->edge_n ? w->edge_n : 1;
@@ -20527,6 +20530,9 @@ static void fp_post_log(uint64_t n)
             text_add(&t, " %s %lu", op && k_nc_names[op] ? k_nc_names[op] : "other", UL(calls));
         }
     }
+    const uint64_t early = grown(&early_last, g_post_early);
+    const uint64_t made = grown(&made_last, g_post_early_made);
+    const uint64_t deferred = grown(&deferred_last, g_post_deferred);
     const uint32_t queued_most =
         __atomic_exchange_n(&g_nvn_post.presents_most, 0u, __ATOMIC_RELAXED);
     const uint32_t list_most = __atomic_exchange_n(&g_nvn_post.long_most, 0u, __ATOMIC_RELAXED);
@@ -20547,9 +20553,8 @@ static void fp_post_log(uint64_t n)
              UL(grown_at(&ring_last, &g_nvn_post.sync_ring)), list_most,
              UL(grown_at(&full_last, &g_nvn_post.full_waits)), queued_most,
              UL(grown_at(&present_last, &g_nvn_post.present_waits)),
-             TENTHS(grown(&early_last, g_post_early) * 10 / n),
-             TENTHS(grown(&made_last, g_post_early_made) * 10 / n),
-             TENTHS(grown(&deferred_last, g_post_deferred) * 10 / n), t.len ? buf : " none");
+             TENTHS(early * 10 / n), TENTHS(made * 10 / n), TENTHS(deferred * 10 / n),
+             t.len ? buf : " none");
 }
 
 /* Shader loads, and the thread that reads them ahead (g_pf). */
