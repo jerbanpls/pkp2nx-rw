@@ -37,10 +37,11 @@ bool set_weather(Ctx*, int id, bool on) { g_last_on = on; g_weather = id; ++g_we
 int weather_choice() { return g_weather; }
 int g_friend_calls = 0;
 bool max_friendship(Ctx*, bool on) { g_last_on = on; ++g_friend_calls; return g_friend_calls > 1; }
-int g_emote_calls = 0, g_style_calls = 0, g_catalogue_calls = 0;
+int g_emote_calls = 0, g_style_calls = 0;
 bool unlock_emotes(Ctx*, bool on) { g_last_on = on; ++g_emote_calls; return g_emote_calls > 1; }
 bool unlock_photo_styles(Ctx*, bool on) { g_last_on = on; ++g_style_calls; return g_style_calls > 1; }
-bool complete_catalogue(Ctx*, bool on) { g_last_on = on; ++g_catalogue_calls; return g_catalogue_calls > 1; }
+int g_list_calls[3] = {};
+bool complete_catalogue(Ctx*, Catalogue list, bool on) { g_last_on = on; return ++g_list_calls[static_cast<int>(list)] > 1; }
 int g_water = 0, g_water_sets = 0;
 int water_area() { return g_water; }
 void set_water_area(int a) { g_water = a; ++g_water_sets; }
@@ -159,20 +160,21 @@ int main(int argc, char** argv) {
     assert(!settings::get_bool(Key::Testing) && te.count() == 1 && !std::strcmp(te.label(0), "Testing features"));
     assert(te.shape(0).use == options_detail::Use::Rows && std::strlen(settings::row(Key::Testing).note) < 160);
     assert(!options_detail::mods_testing_on());
-    // Testing on: 13 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
-    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 1 && options_detail::mods_testing_on());
+    // Testing on: 16 rows, so the tab pages (7 a page, room left for the item editor's 3 add rows) and the switch keeps the cursor.
+    assert(set_testing(1) == 1 && !std::strcmp(te.label(0), "Page") && te.shape(0).hi == 2 && options_detail::mods_testing_on());
     {
         const char* want[] = {"Testing features", "Finish crafting now", "Auto-stack", "Weather",
                               "Text speed", "Time of day", "Faster walking", "Complete item list", "Learn all moves", "Max friendship",
-                              "Unlock emotes and photo styles", "Complete the catalogue", "Longer days"};
+                              "Unlock emotes and photo styles", "Learn all recipes", "Complete the Pokedex", "Complete the habitats",
+                              "Complete the cooking list", "Longer days"};
         int k = 0;
-        for (int pg = 0; pg < 2; ++pg) {
+        for (int pg = 0; pg < 3; ++pg) {
             te.store();
             te.pick(0, pg);
             assert(te.count() <= options_detail::kMaxRows - 3);   // the add rows still fit after this page's rows
             for (int r = 1; r < te.count(); ++r) assert(!std::strcmp(te.label(r), want[k++]));
         }
-        assert(k == 13);
+        assert(k == 16);
         te.store();
         te.pick(0, 0);
     }
@@ -544,21 +546,25 @@ int main(int argc, char** argv) {
         te.accept();
         assert(!settings::get_bool(Key::Testing) && te.count() == 1 && g_friend_calls == 2);
     }
-    {   // PKP1.3.2 (issue #4): two cheats a row, both always run; Testing actions that pass the switch as the screen shows it
+    {   // Issue #4: emotes with photo styles in one row (both always run), a row per list of the catalogue; Testing actions that pass the switch as the screen shows it
         using namespace nxrt::games::pkp::cheats;
         te.open(nullptr);
         set_testing(1);
-        const char* rows[] = {"Unlock emotes and photo styles", "Complete the catalogue"};
-        int* calls[2][2] = {{&g_emote_calls, &g_style_calls}, {&g_recipe_calls, &g_catalogue_calls}};
-        for (int k = 0; k < 2; ++k) {
-            const int r = find_in(te, rows[k]);
+        struct { const char* row; int* calls[2]; } rows[] = {
+            {"Unlock emotes and photo styles", {&g_emote_calls, &g_style_calls}},
+            {"Learn all recipes", {&g_recipe_calls, &g_recipe_calls}},
+            {"Complete the Pokedex", {&g_list_calls[0], &g_list_calls[0]}},
+            {"Complete the habitats", {&g_list_calls[1], &g_list_calls[1]}},
+            {"Complete the cooking list", {&g_list_calls[2], &g_list_calls[2]}}};
+        for (const auto& want : rows) {
+            const int r = find_in(te, want.row);
             assert(r >= 0 && te.shape(r).use == Use::Press && value_in(te, r) == "Not used");
             assert(!std::strncmp(te.desc(r), "Testing cheat.", 14) && std::strlen(te.desc(r)) < 160 && std::strstr(te.desc(r), "backup"));
             g_last_on = false;
             te.press(nullptr, r, 1);
-            assert(*calls[k][0] == 1 && *calls[k][1] == 1 && g_last_on && value_in(te, r) == "No change");
+            assert(*want.calls[0] == 1 && *want.calls[1] == 1 && g_last_on && value_in(te, r) == "No change");
             te.press(nullptr, r, 1);
-            assert(*calls[k][0] == 2 && *calls[k][1] == 2 && value_in(te, r) == "Done");
+            assert(*want.calls[0] == 2 && *want.calls[1] == 2 && value_in(te, r) == "Done");
         }
         set_testing(0);
         te.commit(nullptr);
@@ -806,8 +812,8 @@ int main(int argc, char** argv) {
             tj.open(c); check(tj, "Testing");
             flip(tj, "Testing features", 1); tj.shown(c); check(tj, "Testing");
             assert(tj.count() == (pass ? 11 : 9));   // page 1: Page, 7 rows, then Item list, Item to add, Add count (or one "why" row)
-            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 6 rows, the add rows
-            assert(tj.count() == (pass ? 10 : 8));
+            tj.store(); tj.pick(0, 1); check(tj, "Testing");   // page 2: Page, 7 rows, the add rows
+            assert(tj.count() == (pass ? 11 : 9));
             tj.store(); tj.pick(0, 0);
             flip(tj, "Testing features", 0); check(tj, "Testing");
             assert(tj.count() == 1);

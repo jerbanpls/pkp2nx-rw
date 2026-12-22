@@ -49,9 +49,10 @@ bool learn_moves(::Ctx* c, bool on = false);
 bool unlock_emotes(::Ctx* c, bool on = false);
 // Unlock photo frames and filters: every frame (1..63) and filter (1..15) of the photo mode. True when any changed.
 bool unlock_photo_styles(::Ctx* c, bool on = false);
-// Complete Pokedex, habitats and cooking: every real Pokedex entry seen and registered, every real habitat found and registered, every
+// Completes one list of the catalogue: every real Pokedex entry seen and registered, every real habitat found and registered, or every
 // real dish cooked (the game's own tables say which are real). Refuses on Cloud Island. True when any changed.
-bool complete_catalogue(::Ctx* c, bool on = false);
+enum class Catalogue : uint8_t { Pokedex, Habitats, Cooking };
+bool complete_catalogue(::Ctx* c, Catalogue list, bool on = false);
 // Max friendship: every creature loaded nearby that the player has met gets the game's own setter asked for the
 // highest friendship, which it clamps to that creature's maximum (its level-up steps run as usual). Records of creatures not loaded or
 // not met are never touched; on Cloud Island it refuses. True when any creature changed.

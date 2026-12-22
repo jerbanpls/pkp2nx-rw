@@ -170,7 +170,7 @@ test also needs the log steps above.
 - **Setup:** **back up your save with JKSV first, every time**, above all the
   save you play every day: several rows change your save for good. In the game,
   open Settings → the **Testing** tab (the last one) and set **Testing
-  features** to On. The tab has two pages (the **Page** row at the top). Use
+  features** to On. The tab has three pages (the **Page** row at the top). Use
   single player for the cheats: they do nothing in Link Play or at the title
   screen.
 - **Steps:** try one row at a time and leave Settings after each:
@@ -197,9 +197,9 @@ test also needs the log steps above.
   - **Unlock emotes and photo styles** (1.3.2): **Use now**, then open the emote
     wheel and try a few new emotes, and look through the photo mode's frames
     and filters.
-  - **Complete the catalogue** (1.3.2, replaces Unlock all recipes): **Use
-    now**, then look at the recipe list, the Pokedex, the habitat list and the
-    cooking list. Save, restart and check they are still complete.
+  - **Learn all recipes**, **Complete the Pokedex**, **Complete the habitats**,
+    **Complete the cooking list** (1.4; one row in 1.3.2): **Use now**, then look
+    at that list. Save, restart and check it is still complete.
 - **Should happen:** each row does what its text says. The rows answer at once,
   and the list does not flicker much.
 - **Send:** the row's name, what happened, a photo if the screen looked odd, and

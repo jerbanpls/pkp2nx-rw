@@ -18,8 +18,8 @@
 //
 // Testing (kTestingDefs, the same model class): new mods and cheats sit in a tab of their own, behind its own switch
 // (Key::Testing), "at least until we prove they are bug free with reports / lack thereof"; they move to Mods or Cheats after that.
-// Its cheats (Complete the catalogue, Weather, Complete item list) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
-// Its cheats (Complete the catalogue, Weather, Max friendship) follow the Testing switch, not Cheats, and still refuse in Link Play and
+// Its cheats (the catalogue rows, Weather, Complete item list) follow the Testing switch, not Cheats, and still refuse in Link Play and at the title.
+// Its cheats (the catalogue rows, Weather, Max friendship) follow the Testing switch, not Cheats, and still refuse in Link Play and
 // at the title.
 // Time of day (PKP1.3-pre2): a slider, Game's own then every hour from 6:00 round to 5:00. On commit it asks the
 // Time tab's travel to that hour (time_of_day, pkp_options_time.cpp) and goes back to Game's own, like Add coins: the clock runs on
@@ -86,12 +86,11 @@ bool do_unlock_emotes_styles(::Ctx* c) {
     const bool b = cheats::unlock_photo_styles(c, on);
     return a || b;
 }
-bool do_complete_catalogue(::Ctx* c) {   // the save editor's catalogue: recipes, Pokedex, habitats, cooking
-    const bool on = mods_testing_pending();
-    const bool a = cheats::unlock_recipes(c, on);
-    const bool b = cheats::complete_catalogue(c, on);
-    return a || b;
-}
+// The save editor's catalogue, a row per list (a player's request, issue #4).
+bool do_learn_recipes(::Ctx* c) { return cheats::unlock_recipes(c, mods_testing_pending()); }
+bool do_complete_dex(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Catalogue::Pokedex, mods_testing_pending()); }
+bool do_complete_habitats(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Catalogue::Habitats, mods_testing_pending()); }
+bool do_complete_cooking(::Ctx* c) { return cheats::complete_catalogue(c, cheats::Catalogue::Cooking, mods_testing_pending()); }
 bool do_finish_buildings(::Ctx* c) { return skip_build::finish_all(c); }
 bool do_finish_crafting(::Ctx* c) { return finish_craft::finish_all(c); }
 constexpr int kWaterStep = 25, kWaterHi = 4;   // 0 (the game's own), 25, 50, 75, 100 cells
@@ -168,12 +167,18 @@ constexpr Def kTestingDefs[] = {
      "Testing cheat. Use now learns every move ability the game has that you do not know yet. Shows Done or No change. Keep a save backup."},
     {"Max friendship", Kind::Action, Key::Count, Key::Testing, &do_max_friendship,
      "Testing cheat. Use now fills friendship for each Pokemon you have met that is loaded nearby, as the game raises it. Shows Done or No change."},
-    // PKP1.3.2 (issue #4): cheats::unlock_emotes + unlock_photo_styles, and unlock_recipes + complete_catalogue (the old
-    // Unlock all recipes row went into Complete the catalogue).
+    // PKP1.3.2 (issue #4): cheats::unlock_emotes + unlock_photo_styles, and a row per list of the catalogue
+    // (PKP1.3.2 had them in one row, Complete the catalogue).
     {"Unlock emotes and photo styles", Kind::Action, Key::Count, Key::Testing, &do_unlock_emotes_styles,
      "Testing cheat. Use now learns every emote and unlocks every photo frame and filter. Shows Done or No change. Keep a save backup."},
-    {"Complete the catalogue", Kind::Action, Key::Count, Key::Testing, &do_complete_catalogue,
-     "Testing cheat. Use now learns all recipes, registers all Pokedex entries and habitats, marks all dishes cooked. Keep a save backup."},
+    {"Learn all recipes", Kind::Action, Key::Count, Key::Testing, &do_learn_recipes,
+     "Testing cheat. Use now learns every recipe the game has. Shows Done or No change. Keep a save backup."},
+    {"Complete the Pokedex", Kind::Action, Key::Count, Key::Testing, &do_complete_dex,
+     "Testing cheat. Use now registers every real Pokedex entry. Shows Done or No change. Keep a save backup."},
+    {"Complete the habitats", Kind::Action, Key::Count, Key::Testing, &do_complete_habitats,
+     "Testing cheat. Use now registers every real habitat. Shows Done or No change. Keep a save backup."},
+    {"Complete the cooking list", Kind::Action, Key::Count, Key::Testing, &do_complete_cooking,
+     "Testing cheat. Use now marks every real dish as cooked. Shows Done or No change. Keep a save backup."},
     {"Longer days", Kind::Days, Key::DayLength, Key::Testing, nullptr,
      "Testing. The in-game clock runs slower, days last 1.5x to 3x (builds too). Off keeps the time reached. Off in Link Play."},
 };

@@ -48,6 +48,8 @@ included.
 
 ### Changed
 
+- **Complete the catalogue** (Testing tab) is four rows now: recipes, Pokedex,
+  habitats and cooking, each on its own (asked for in #4).
 - **Building time skip** moved from the Testing tab to the **Cheats** tab, after
   a player's report that it works.
 - **Link Play uses the game's own network id.** The title now lists the id

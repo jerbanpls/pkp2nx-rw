@@ -40,6 +40,7 @@
 //    at those two instructions (the cell for index 0 at the b, the cell for the next index at the latch's cmp, before it).
 #include "mods/pkp_cheats.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -518,16 +519,25 @@ bool unlock_photo_styles(::Ctx* c, bool on) {
 #endif
 }
 
-// Complete Pokedex, habitats and cooking: every real dex number gets seen + registered (bits 0 and 1, as the save editor sets them),
-// every real habitat found + registered (bits 0 and 1), every real dish cooked (bit 0). Written directly, as complete_items does;
-// the game's per-entry calls (notices, play reports) are not made. Refuses on Cloud Island.
-bool complete_catalogue(::Ctx* c, bool on) {
+// Completes one list of the catalogue: every real dex number gets seen + registered (bits 0 and 1, as the save editor sets them), every
+// real habitat found + registered (bits 0 and 1), or every real dish cooked (bit 0). Written directly, as complete_items does; the
+// game's per-entry calls (notices, play reports) are not made.
+bool complete_catalogue(::Ctx* c, Catalogue list, bool on) {
 #if PKP_GAME_BUILD != 300
     (void)c;
+    (void)list;
     (void)on;
     NXLOG_I(kTag, "complete catalogue: only on game 3.0.0, nothing changed");
     return false;
 #else
+    struct List {
+        const char* name;
+        const char* done;
+        uint64_t at;             // the save's flags, one entry of `step` bytes per number
+        uint32_t step, numbers;  // the highest number
+        uint32_t ids;            // the table's highest id
+        uint8_t bits;
+    };
     const uint64_t save = save_if_allowed(c, "complete catalogue", testing(on));
     if (!save) return false;
     if (guest::call(c, g_base + layout::kCloudIsland, 0) & 1) {
@@ -535,43 +545,39 @@ bool complete_catalogue(::Ctx* c, bool on) {
         NXLOG_I(kTag, "complete catalogue: refused on Cloud Island");
         return false;
     }
-    const uint64_t dex = save + layout::kSaveDex, hab = save + layout::kHabitatHistory, cook = save + layout::kSaveCooking;
-    if (!guest::ok(dex, layout::kDexMax + 1) || !guest::ok(hab, (layout::kHabitatMax + 1) * layout::kHabitatHistorySize) ||
-        !guest::ok(cook, layout::kCookingMax + 1))
-        return false;
-    uint32_t dex_real = 0, dex_set = 0, hab_real = 0, hab_set = 0, cook_real = 0, cook_set = 0;
-    static uint8_t seen[layout::kDexMax + 1];
-    std::memset(seen, 0, sizeof seen);
-    for (uint32_t id = 1; id <= layout::kCreatureMax; ++id) {
-        const uint64_t rec = record_of(c, layout::kDexTable, id);
-        if (!rec || !guest::ok(rec + layout::kDexNumber, 2)) continue;
-        const uint16_t n = guest::rd<uint16_t>(rec + layout::kDexNumber);
-        if (n < 1 || n > layout::kDexMax || seen[n]) continue;
-        seen[n] = 1;
-        ++dex_real;
-        dex_set += set_bits(dex + n, 3);
-    }
-    for (uint32_t id = 1; id <= layout::kHabitatMax; ++id) {
-        if (!record_of(c, layout::kHabitatTable, id)) continue;
-        ++hab_real;
-        hab_set += set_bits(hab + id * layout::kHabitatHistorySize, 3);
-    }
-    for (uint32_t id = 1; id <= layout::kCookingMax; ++id) {
+    const List l = list == Catalogue::Pokedex    ? List{"Pokedex", "Pokedex complete", save + layout::kSaveDex, 1, layout::kDexMax, layout::kCreatureMax, 3}
+                   : list == Catalogue::Habitats ? List{"habitats", "Habitats complete", save + layout::kHabitatHistory, layout::kHabitatHistorySize,
+                                                        layout::kHabitatMax, layout::kHabitatMax, 3}
+                                                 : List{"cooking", "Cooking complete", save + layout::kSaveCooking, 1, layout::kCookingMax, layout::kCookingMax, 1};
+    if (!guest::ok(l.at, uint64_t{l.numbers + 1} * l.step)) return false;
+    // The game's number of a table entry, 0 for one that is not real. Several creature ids can share a dex number.
+    const auto number = [&](uint32_t id) -> uint32_t {
+        if (list == Catalogue::Habitats) return record_of(c, layout::kHabitatTable, id) ? id : 0;
+        if (list == Catalogue::Pokedex) {
+            const uint64_t rec = record_of(c, layout::kDexTable, id);
+            const uint32_t n = rec && guest::ok(rec + layout::kDexNumber, 2) ? guest::rd<uint16_t>(rec + layout::kDexNumber) : 0;
+            return n <= layout::kDexMax ? n : 0;
+        }
         const uint64_t rec = record_of(c, layout::kCookingTable, id);
-        if (!rec || !guest::ok(rec, 2)) continue;
-        const uint16_t item = guest::rd<uint16_t>(rec);
-        if (item < 1 || item > layout::kItemIdMax) continue;
-        ++cook_real;
-        cook_set += set_bits(cook + id, 1);
-    }
-    NXLOG_I(kTag, "complete catalogue: Pokedex %u of %u real changed, habitats %u of %u, cooking %u of %u", dex_set, dex_real, hab_set,
-            hab_real, cook_set, cook_real);
-    if (!dex_real && !hab_real && !cook_real) {
-        NXLOG_W(kTag, "complete catalogue: no table readable, nothing changed");
+        const uint32_t item = rec && guest::ok(rec, 2) ? guest::rd<uint16_t>(rec) : 0;
+        return item >= 1 && item <= layout::kItemIdMax ? id : 0;
+    };
+    // The table is read before the first write, so one that is not readable changes nothing.
+    constexpr uint32_t kMost = std::max({uint32_t{layout::kDexMax}, uint32_t{layout::kHabitatMax}, uint32_t{layout::kCookingMax}});
+    static uint8_t real[kMost + 1];   // game thread only
+    std::memset(real, 0, sizeof real);
+    uint32_t found = 0, changed = 0;
+    for (uint32_t id = 1; id <= l.ids; ++id)
+        if (const uint32_t n = number(id); n && !real[n]) real[n] = 1, ++found;
+    if (!found) {
+        NXLOG_W(kTag, "complete catalogue: refused, the %s table is not readable, nothing changed", l.name);
         return false;
     }
-    if (!dex_set && !hab_set && !cook_set) return false;
-    notices::post("cheats", "Pokedex, habitats and cooking complete");
+    for (uint32_t n = 1; n <= l.numbers; ++n)
+        if (real[n]) changed += set_bits(l.at + uint64_t{n} * l.step, l.bits);
+    NXLOG_I(kTag, "complete catalogue: %s, %u of %u real changed", l.name, changed, found);
+    if (!changed) return false;
+    notices::post("cheats", l.done);
     return true;
 #endif
 }
