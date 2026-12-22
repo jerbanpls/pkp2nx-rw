@@ -78,6 +78,17 @@ def profile():
 
 
 
+def compiler_of_packs(program, source_id, changes):
+    """The compiler an update names: consoles that see another one than before ask for new
+    shader packs. A compiler that makes the same modules as the one of an earlier release
+    (tools/shaders/uam/changes.json: only empty rules since) goes by that one's hash."""
+    at = next((i for i, c in enumerate(changes) if c["id"] == source_id), None)
+    require(at is not None, "Shader compiler not in tools/shaders/uam/changes.json")
+    while at > 0 and "program" not in changes[at] and changes[at].get("rule") == []:
+        at -= 1
+    return changes[at].get("program", program)
+
+
 def requirements():
     """Hashes of the actual compiler and inputs to the two metadata recipes."""
     def stamp(*files):
@@ -85,7 +96,11 @@ def requirements():
         return hashlib.sha256(b"".join(parts)).hexdigest()
     require((ROOT / "app/build/game/uam-kind").read_text().strip() == "o2n",
             "Unknown shader compiler")
-    return dict(compiler=hashlib.sha256((ROOT / "external/bin/o2n-uam").read_bytes()).hexdigest(),
+    uam = ROOT / "external/bin/o2n-uam"
+    source_id = subprocess.check_output([uam, "--o2n-id"], text=True).strip()
+    changes = json.loads((ROOT / "tools/shaders/uam/changes.json").read_text())["changes"]
+    program = hashlib.sha256(uam.read_bytes()).hexdigest()
+    return dict(compiler=compiler_of_packs(program, source_id, changes),
                 npdm=stamp("config/game.npdm.json", "scripts/pack-game.py", "games/pokopia/profile.ini"),
                 nacp=stamp("scripts/pack-game.py", "games/pokopia/profile.ini",
                            "games/pokopia/versions/720896/version.ini"))

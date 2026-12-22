@@ -61,6 +61,30 @@ class UpdateTest(unittest.TestCase):
             (folder / name).write_bytes(data)
 
 
+class CompilerTest(unittest.TestCase):
+    """Which compiler an update names, so that consoles ask for new packs only when due."""
+    OLD = "d6b27e346fc30c5b5c565a95f9f13b7395a3ab046724cd8db5602300ba2c2da2"  # PKP1.3 to PKP1.3.2
+
+    def name(self, source_id, changes):
+        return u.compiler_of_packs("own", source_id, changes)
+
+    def test_same_modules_same_name(self):
+        text = (u.ROOT / "tools/shaders/uam/changes.json").read_text()
+        changes = u.json.loads(text)["changes"]
+        self.assertEqual(self.name("5b915a8c7a831351", changes), self.OLD)
+        self.assertEqual(self.name("ce9331b3ed9f14d2", changes), self.OLD)
+
+    def test_other_modules_other_name(self):
+        base = [dict(id="a", rule=[{"glsl": "x"}], program="released"), dict(id="b", rule=[])]
+        self.assertEqual(self.name("b", base), "released")
+        for rule in ({"rule": [{"glsl": "y"}]}, {}):  # reaches some shaders, or unknown
+            changes = base + [dict(id="c", **rule), dict(id="d", rule=[])]
+            self.assertEqual(self.name("c", changes), "own")
+            self.assertEqual(self.name("d", changes), "own")
+        with self.assertRaisesRegex(ValueError, "not in"):
+            self.name("e", base)
+
+
 class RootsTest(unittest.TestCase):
     def test_pinned_roots(self):
         spec = importlib.util.spec_from_file_location("roots",
