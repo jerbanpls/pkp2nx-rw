@@ -6588,9 +6588,12 @@ static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
     present_pace();
 }
 
-/* --- command buffers ------------------------------------------------------------------------ */
-
-#define CB(c) ((O2nNvnCmd *)(c))
+/* --- command buffers: memory and recordings ----------------------------------------------------
+ *
+ * What the game records goes into its own command memory as records of ours
+ * (Rec* in nvn_priv.h; the recorder is src/common/nvn_cmd.c) and is replayed
+ * by the service thread. From here to the events is the code a game runs most
+ * often, thousands of times a frame. */
 
 static bool nvnCommandBufferInitialize(O2nNvnCmd *c, void *d)
 {
@@ -6620,24 +6623,24 @@ static void nvnCommandBufferSetMemoryCallbackData(O2nNvnCmd *c, void *d)
 static void nvnCommandBufferAddCommandMemory(O2nNvnCmd *c, const NvnPool *p, int64_t off,
                                              size_t n)
 {
-    if (p && off >= 0 && (uint64_t)off < p->size && (uint64_t)off + n > p->size) {
-        /* A chunk that runs past the pool's end: a game engine may round
-           every chunk up to 0x200 bytes, the pool's last one too (0x1c0
-           bytes at 0x1e40 of 0x2000 added as 0x200), and the Switch 2
-           driver does not check. The part inside the pool is used; refused
-           whole, the command buffer would drop records. */
-        static uint32_t clipped;
-        if (__atomic_fetch_add(&clipped, 1, __ATOMIC_RELAXED) < 4) {
+    if (p && off >= 0 && (uint64_t)off < p->size && n > p->size - (uint64_t)off) {
+        /* It begins in the pool and ends after it. The Switch 2 driver does
+           not check, and a game can get there by rounding all its chunks up
+           to 0x200 bytes: the last 0x1c0 of a pool of 0x2000 are then added
+           as 0x200. Without what is inside, records would be dropped. */
+        static uint32_t lines;
+        const size_t inside = (size_t)(p->size - (uint64_t)off);
+        if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
             O2N_INFO("NVN: command memory runs past its pool (pool %u of 0x%lx bytes, offset "
                      "0x%lx, size 0x%lx): the 0x%lx bytes inside it are used",
                      p->slot, (unsigned long)p->size, (unsigned long)off, (unsigned long)n,
-                     (unsigned long)(p->size - (uint64_t)off));
+                     (unsigned long)inside);
         }
-        n = (size_t)(p->size - (uint64_t)off);
+        n = inside;
     }
-    if (!p || off < 0 || (uint64_t)off + n > p->size) {
-        static uint32_t told;
-        if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 4) {
+    if (!p || off < 0 || (uint64_t)off > p->size || n > p->size - (uint64_t)off) {
+        static uint32_t lines;
+        if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
             O2N_ERR("NVN: command memory outside its pool (pool %u of 0x%lx bytes, %s; offset "
                     "0x%lx, size 0x%lx); called from 0x%lx",
                     p ? p->slot : 0, (unsigned long)(p ? p->size : 0),
@@ -6648,7 +6651,7 @@ static void nvnCommandBufferAddCommandMemory(O2nNvnCmd *c, const NvnPool *p, int
         return;
     }
     NvnPoolHost *h = pool_host(p);
-    if (h && !__atomic_load_n(&h->cmdmem, __ATOMIC_RELAXED)) {
+    if (h && !__atomic_load_n(&h->cmdmem, __ATOMIC_RELAXED)) { /* read first: no shared writes */
         __atomic_store_n(&h->cmdmem, true, __ATOMIC_RELAXED);
     }
     o2n_nvn_cmd_add_command(c, p->mem + off, n);
@@ -6668,1546 +6671,11 @@ static void nvnCommandBufferBeginRecording(O2nNvnCmd *c)
 static uint64_t nvnCommandBufferEndRecording(O2nNvnCmd *c)
 {
     ft_count(FT_REC_END);
-    uint64_t h = o2n_nvn_cmd_end(c);
-    if (!h) {
+    uint64_t handle = o2n_nvn_cmd_end(c);
+    if (!handle) {
         ONCE("NVN: a recording ended with no control memory for its end; handle 0");
     }
-    return h;
-}
-
-static size_t nvnCommandBufferGetCommandMemoryUsed(const O2nNvnCmd *c)
-{
-    return (size_t)c->cmd_used;
-}
-
-static size_t nvnCommandBufferGetControlMemoryUsed(const O2nNvnCmd *c)
-{
-    return (size_t)c->ctl_used;
-}
-
-static void nvnCommandBufferSetRecordingMode(O2nNvnCmd *c, int mode)
-{
-    (void)c;
-    /* The recorder here has one record format, so the mode is ignored. What
-       the modes change on the Switch 2 is not known; the mode the game asks
-       for is logged once. */
-    NOTE_ONCE("NVN: command buffer recording mode %d requested; ignored (the recorder has one "
-              "mode)",
-              mode);
-}
-
-/* NVN2: which pipeline the next draws use. The Switch 2 driver writes the
-   mode into a 3D class method (0xe26, then 0 into 0xe3e). Games pass 0 for
-   programs without a mesh stage, 1 with task and mesh stages and 2 with a
-   mesh stage only, after each program bind. 0 is the vertex pipeline, the
-   only one the Switch 1 GPU has: nothing to do. The others need mesh shaders,
-   which the Switch 1 GPU lacks: said once (the draws of such programs are
-   left out by DrawMeshTasks). */
-static void nvnCommandBufferSetGeometryProcessingMode(O2nNvnCmd *c, int mode)
-{
-    (void)c;
-    if (mode != 0) {
-        static bool once;
-        if (!__atomic_exchange_n(&once, true, __ATOMIC_RELAXED)) {
-            O2N_ERR("NVN: geometry processing mode %d (a mesh shader pipeline): no mesh "
-                    "shaders on the Switch 1 GPU; the vertex pipeline stays",
-                    mode);
-        }
-    }
-}
-
-static void nvnCommandBufferSetCopyRowStride(O2nNvnCmd *c, int64_t s)
-{
-    c->copy_row = s;
-}
-
-static void nvnCommandBufferSetCopyImageStride(O2nNvnCmd *c, int64_t s)
-{
-    c->copy_image = s;
-}
-
-#define PUT(c, op, T) ((T *)o2n_nvn_cmd_put(CB(c), op, sizeof(T)))
-
-static void target(RecTarget *t, const NvnTex *tex, const NvnView *v)
-{
-    t->tex = tex && tex->magic == NVN_TEX_MAGIC ? tex->slot : 0;
-    t->reserved = 0;
-    if (v) {
-        o2n_memcpy(&t->view, v, sizeof(t->view));
-    } else {
-        o2n_memset(&t->view, 0, sizeof(t->view));
-    }
-}
-
-static void nvnCommandBufferSetRenderTargets(O2nNvnCmd *c, int n, const NvnTex *const *ct,
-                                             const NvnView *const *cv, const NvnTex *dt,
-                                             const NvnView *dv)
-{
-    if (n < 0 || n > 8) {
-        n = n < 0 ? 0 : 8;
-    }
-    RecRenderTargets *r = PUT(c, OP_RENDER_TARGETS, RecRenderTargets);
-    if (!r) {
-        return;
-    }
-    r->ncolor = (uint32_t)n;
-    r->reserved = 0;
-    tiled_drop(dt, true);
-    for (int i = 0; i < n && ct; i++) {
-        tiled_drop(ct[i], true);
-    }
-    target(&r->depth, dt, dv);
-    for (int i = 0; i < 8; i++) {
-        target(&r->color[i], i < n && ct ? ct[i] : 0, i < n && cv ? cv[i] : 0);
-    }
-}
-
-static void put_floats(O2nNvnCmd *c, uint32_t op, int first, int n, const float *v, int per)
-{
-    if (n <= 0 || first < 0 || first + n > 16 || !v) {
-        return;
-    }
-    RecFloats *r = o2n_nvn_cmd_put(c, op, 8 + (uint32_t)(n * per) * 4);
-    if (!r) {
-        return;
-    }
-    r->first = (uint32_t)first;
-    r->n = (uint32_t)n;
-    o2n_memcpy(r->v, v, (size_t)(n * per) * 4);
-}
-
-/* With diagnostics on, the first 16 viewport sizes at least 320 wide and
-   near 16:9 (a scene, not a shadow map or a cube face): where
-   the game set each (lr, then its callers from fp; raw addresses, as game
-   threads may not name modules: subtract the log's "mapped main at"), to
-   find the code that picks a scene size. */
-static void viewport_seen(const float *v, uint64_t lr, const void *fp)
-{
-    static uint32_t seen[16], nseen;
-    uint32_t key = (uint32_t)v[2] << 16 | ((uint32_t)v[3] & 0xffff);
-    uint32_t n = __atomic_load_n(&nseen, __ATOMIC_RELAXED);
-    float d = v[2] * 9.0f - v[3] * 16.0f;
-    if (!g_o2n_gfx.diagnostics || v[2] < 320.0f || n >= 16 || d * d > v[2] * v[2] * 2.0f) {
-        return;
-    }
-    for (uint32_t i = 0; i < n; i++) {
-        if (seen[i] == key) {
-            return;
-        }
-    }
-    uint32_t i = __atomic_fetch_add(&nseen, 1, __ATOMIC_RELAXED);
-    if (i >= 16) {
-        return;
-    }
-    seen[i] = key;
-    uint64_t up[NVN_TEX_CALLERS] = {0};
-    game_callers(fp, up, NVN_TEX_CALLERS);
-    O2N_INFO("NVN: viewport %ux%u at %u,%u first set from 0x%lx < 0x%lx < 0x%lx < 0x%lx < "
-             "0x%lx (raw addresses)",
-             (unsigned)v[2], (unsigned)v[3], (unsigned)v[0], (unsigned)v[1], (unsigned long)lr,
-             (unsigned long)up[0], (unsigned long)up[1], (unsigned long)up[2],
-             (unsigned long)up[3]);
-}
-
-static void nvnCommandBufferSetViewports(O2nNvnCmd *c, int first, int n, const float *v)
-{
-    if (first == 0 && n > 0) {
-        viewport_seen(v, (uint64_t)(uintptr_t)__builtin_return_address(0),
-                      __builtin_frame_address(0));
-    }
-    put_floats(c, OP_VIEWPORTS, first, n, v, 4);
-}
-
-static void nvnCommandBufferSetViewport(O2nNvnCmd *c, int x, int y, int w, int h)
-{
-    float v[4] = {(float)x, (float)y, (float)w, (float)h};
-    viewport_seen(v, (uint64_t)(uintptr_t)__builtin_return_address(0),
-                  __builtin_frame_address(0));
-    put_floats(c, OP_VIEWPORTS, 0, 1, v, 4);
-}
-
-static void nvnCommandBufferSetDepthRanges(O2nNvnCmd *c, int first, int n, const float *r)
-{
-    put_floats(c, OP_DEPTH_RANGES, first, n, r, 2);
-}
-
-static void nvnCommandBufferSetDepthRange(O2nNvnCmd *c, float n_, float f)
-{
-    float r[2] = {n_, f};
-    put_floats(c, OP_DEPTH_RANGES, 0, 1, r, 2);
-}
-
-static void nvnCommandBufferSetScissors(O2nNvnCmd *c, int first, int n, const int *r)
-{
-    put_floats(c, OP_SCISSORS, first, n, (const float *)r, 4);
-}
-
-static void nvnCommandBufferSetScissor(O2nNvnCmd *c, int x, int y, int w, int h)
-{
-    int r[4] = {x, y, w, h};
-    put_floats(c, OP_SCISSORS, 0, 1, (const float *)r, 4);
-}
-
-static void nvnCommandBufferClearColor(O2nNvnCmd *c, int index, const float *rgba, int mask)
-{
-    RecClearColor *r = PUT(c, OP_CLEAR_COLOR, RecClearColor);
-    if (!r) {
-        return;
-    }
-    r->index = (uint32_t)index;
-    r->mask = (uint32_t)mask;
-    o2n_memcpy(r->rgba, rgba, 16);
-}
-
-static void nvnCommandBufferClearDepthStencil(O2nNvnCmd *c, float depth, uint32_t dmask,
-                                              int stencil, int smask)
-{
-    RecClearDs *r = PUT(c, OP_CLEAR_DS, RecClearDs);
-    if (!r) {
-        return;
-    }
-    r->depth = depth;
-    r->depth_mask = dmask;
-    r->stencil = (uint32_t)stencil;
-    r->stencil_mask = (uint32_t)smask;
-}
-
-static void nvnCommandBufferBindProgram(O2nNvnCmd *c, const NvnProg *p, int stages)
-{
-    RecProgram *r = PUT(c, OP_PROGRAM, RecProgram);
-    if (!r) {
-        return;
-    }
-    r->prog = p && p->magic == NVN_PROG_MAGIC ? p->slot : 0;
-    r->stages = (uint32_t)stages;
-}
-
-static void put_buffer(O2nNvnCmd *c, uint32_t op, int st, int i, uint64_t a, size_t n)
-{
-    static bool noted[3];
-    RecBuffer *r = PUT(c, op, RecBuffer);
-    if (!r) {
-        return;
-    }
-    uint32_t k = op == OP_UBO ? 0 : op == OP_SSBO ? 1 : 2;
-    static const char *const what[3] = {"uniform buffer bind", "storage buffer bind",
-                                        "vertex buffer bind"};
-    r->stage = (uint32_t)st;
-    r->slot = (uint32_t)i;
-    r->addr = game_buf_addr(a, n, what[k], &noted[k]);
-    r->size = n;
-}
-
-static void nvnCommandBufferBindUniformBuffer(O2nNvnCmd *c, int st, int i, uint64_t a, size_t n)
-{
-    put_buffer(c, OP_UBO, st, i, a, n);
-}
-
-static void nvnCommandBufferBindStorageBuffer(O2nNvnCmd *c, int st, int i, uint64_t a, size_t n)
-{
-    put_buffer(c, OP_SSBO, st, i, a, n);
-}
-
-static void nvnCommandBufferBindVertexBuffer(O2nNvnCmd *c, int i, uint64_t a, size_t n)
-{
-    put_buffer(c, OP_VBUF, 0, i, a, n);
-}
-
-static void put_handle(O2nNvnCmd *c, uint32_t op, int st, int i, uint64_t h)
-{
-    RecHandle *r = PUT(c, op, RecHandle);
-    if (!r) {
-        return;
-    }
-    r->stage = (uint32_t)st;
-    r->slot = (uint32_t)i;
-    r->handle = h;
-}
-
-static void nvnCommandBufferBindTexture(O2nNvnCmd *c, int st, int i, uint64_t h)
-{
-    put_handle(c, OP_TEXTURE, st, i, h);
-}
-
-static void nvnCommandBufferBindImage(O2nNvnCmd *c, int st, int i, uint64_t h)
-{
-    put_handle(c, OP_IMAGE, st, i, h);
-}
-
-static void put_words(O2nNvnCmd *c, uint32_t op, int n, const void *w, uint32_t per)
-{
-    if (n < 0 || n > 32) {
-        return;
-    }
-    RecWords *r = o2n_nvn_cmd_put(c, op, 8 + (uint32_t)n * per * 4);
-    if (!r) {
-        return;
-    }
-    r->n = (uint32_t)n;
-    r->reserved = 0;
-    if (n) {
-        o2n_memcpy(r->words, w, (size_t)n * per * 4);
-    }
-}
-
-/* NVN2 push constants: (command buffer, block, byte offset, size, data), as
-   games call it (an upscaler may push the size of its target and two
-   rectangles). The bytes go into block `block` of the graphics stages' or of
-   compute's group (RecPush). */
-static void *put_defer(O2nNvnCmd *c, uint32_t op, size_t payload, size_t at, size_t n,
-                       const void *src);
-
-static void push_const(O2nNvnCmd *c, uint16_t compute, uint64_t block, uint64_t off, uint64_t n,
-                       const void *data, bool defer)
-{
-    uint64_t at = block * O2N_PUSH_BLOCK + off;
-    if (!data || !n || block >= O2N_PUSH_GROUP / O2N_PUSH_BLOCK || off >= O2N_PUSH_GROUP ||
-        at >= O2N_PUSH_GROUP || n > O2N_PUSH_GROUP - at || ((at | n) & 3)) {
-        ONCE("NVN: push constants into block %lu at 0x%lx (0x%lx bytes): outside the 8 blocks "
-             "of 0x100 bytes or not in whole words; dropped",
-             (unsigned long)block, (unsigned long)off, (unsigned long)n);
-        return;
-    }
-    if (defer) {
-        o2n_nvn_cmd_split(c);
-    }
-    RecPush *r = defer ? put_defer(c, OP_PUSH_CONST, sizeof(RecPush) + n, sizeof(RecPush), n, data)
-                       : o2n_nvn_cmd_put(c, OP_PUSH_CONST, sizeof(RecPush) + (uint32_t)n);
-    if (r) {
-        r->compute = compute;
-        r->offset = (uint16_t)at;
-        r->size = (uint32_t)n;
-        if (!defer) {
-            o2n_memcpy(r->data, data, (size_t)n);
-        }
-    }
-}
-
-static void nvnCommandBufferPushGraphicsConstants(O2nNvnCmd *c, uint64_t block, uint64_t off,
-                                                  uint64_t n, const void *data)
-{
-    push_const(c, 0, block, off, n, data, false);
-}
-
-static void nvnCommandBufferPushGraphicsConstantsDeferred(O2nNvnCmd *c, uint64_t block,
-                                                          uint64_t off, uint64_t n,
-                                                          const void *data)
-{
-    push_const(c, 0, block, off, n, data, true);
-}
-
-static void nvnCommandBufferPushComputeConstants(O2nNvnCmd *c, uint64_t block, uint64_t off,
-                                                 uint64_t n, const void *data)
-{
-    push_const(c, 1, block, off, n, data, false);
-}
-
-static void nvnCommandBufferPushComputeConstantsDeferred(O2nNvnCmd *c, uint64_t block,
-                                                         uint64_t off, uint64_t n,
-                                                         const void *data)
-{
-    push_const(c, 1, block, off, n, data, true);
-}
-
-static void nvnCommandBufferBindVertexAttribState(O2nNvnCmd *c, int n,
-                                                  const NvnVertexAttribState *s)
-{
-    put_words(c, OP_VATTRIB, n, s, 1);
-}
-
-static void nvnCommandBufferBindVertexStreamState(O2nNvnCmd *c, int n,
-                                                  const NvnVertexStreamState *s)
-{
-    put_words(c, OP_VSTREAM, n, s, 2);
-}
-
-static void nvnCommandBufferBindBlendState(O2nNvnCmd *c, const NvnBlendState *s)
-{
-    put_words(c, OP_BLEND, 1, s, 2);
-}
-
-static void nvnCommandBufferBindColorState(O2nNvnCmd *c, const NvnColorState *s)
-{
-    put_words(c, OP_COLOR, 1, s, 1);
-}
-
-static void nvnCommandBufferBindChannelMaskState(O2nNvnCmd *c, const NvnChannelMaskState *s)
-{
-    put_words(c, OP_CHMASK, 1, s, 1);
-}
-
-static void nvnCommandBufferBindDepthStencilState(O2nNvnCmd *c, const NvnDepthStencilState *s)
-{
-    put_words(c, OP_DEPTH_STENCIL, 1, s, 2);
-}
-
-static void nvnCommandBufferBindPolygonState(O2nNvnCmd *c, const NvnPolygonState *s)
-{
-    put_words(c, OP_POLYGON, 1, s, 1);
-}
-
-static void nvnCommandBufferBindMultisampleState(O2nNvnCmd *c, const NvnMultisampleState *s)
-{
-    put_words(c, OP_MULTISAMPLE, 1, s, 2);
-}
-
-static void put_pool(O2nNvnCmd *c, uint32_t op, const NvnDescPool *dp)
-{
-    if (!dp || dp->magic != NVN_DPOOL_MAGIC) {
-        ONCE("NVN: binding an uninitialized texture or sampler pool");
-        return;
-    }
-    /* 32-byte descriptors (texture and sampler alike). */
-    uint64_t gpu =
-        data_addr(dp->pool, dp->off, (uint64_t)(dp->n > 0 ? dp->n : 1) * 32u, false);
-    RecPool *r = PUT(c, op, RecPool);
-    if (!r) {
-        return;
-    }
-    r->addr = gpu;
-    r->n = (uint32_t)dp->n;
-    r->reserved = 0;
-}
-
-static void nvnCommandBufferSetTexturePool(O2nNvnCmd *c, const NvnDescPool *p)
-{
-    put_pool(c, OP_TEX_POOL, p);
-}
-
-static void nvnCommandBufferSetSamplerPool(O2nNvnCmd *c, const NvnDescPool *p)
-{
-    put_pool(c, OP_SAMP_POOL, p);
-}
-
-static void put_draw(O2nNvnCmd *c, int pr, int first, int n, int bi, int inst)
-{
-    RecDraw *r = PUT(c, OP_DRAW, RecDraw);
-    if (!r) {
-        return;
-    }
-    r->prim = (uint32_t)pr;
-    r->first = (uint32_t)first;
-    r->count = (uint32_t)n;
-    r->base_instance = (uint32_t)bi;
-    r->instances = (uint32_t)inst;
-    r->reserved = 0;
-}
-
-static void nvnCommandBufferDrawArrays(O2nNvnCmd *c, int pr, int first, int n)
-{
-    put_draw(c, pr, first, n, 0, 1);
-}
-
-static void nvnCommandBufferDrawArraysInstanced(O2nNvnCmd *c, int pr, int first, int n, int bi,
-                                                int inst)
-{
-    put_draw(c, pr, first, n, bi, inst);
-}
-
-/* Bytes per index of NVN index type it (unsigned byte, short, int). */
-static uint64_t idx_size(int it)
-{
-    return it == 0 ? 1 : it == 1 ? 2 : 4;
-}
-
-/* The index bytes from ib that indexed draws whose arguments lie at the
-   game's address ind (nd of them, stride apart: count, instance count,
-   first index, ...) read, from the arguments as the CPU sees them now; 1
-   when they cannot be read here or name bytes no pool holds whole. The GPU
-   may write the arguments later (a culling pass may set the instance
-   counts). */
-static uint64_t ind_idx_bytes(uint64_t ib, uint64_t ind, int it, uint32_t nd, uint64_t stride)
-{
-    uint64_t off = 0, hi = 0;
-    bool cross;
-    if (!cpu_grain_hit(ind) || gpu_given(ind)) {
-        return 1; /* a GPU address: its bytes are not at that number on the CPU */
-    }
-    uint32_t slot = cpu_pool(ind, (nd - 1) * stride + 12, &off, &cross);
-    if (!slot || (g_nvn.pools[slot - 1].flags & NVN_POOL_CPU_NO_ACCESS)) {
-        return 1;
-    }
-    for (uint32_t i = 0; i < nd; i++) {
-        const volatile uint32_t *w = (const volatile uint32_t *)(uintptr_t)(ind + i * stride);
-        uint64_t end = ((uint64_t)w[2] + w[0]) * idx_size(it);
-        hi = end > hi ? end : hi;
-    }
-    if (!hi || !cpu_pool(ib, hi, &off, &cross)) {
-        return 1;
-    }
-    return hi;
-}
-
-static void put_draw_idx(O2nNvnCmd *c, int pr, int it, int n, uint64_t ib, int bv, int bi,
-                         int inst)
-{
-    static bool noted;
-    RecDrawIdx *r = PUT(c, OP_DRAW_IDX, RecDrawIdx);
-    if (!r) {
-        return;
-    }
-    /* Over all the indices the draw reads: the GPU block picked for its
-       first byte alone can end before the last index. */
-    ib = game_idx_addr(ib, n > 0 ? (uint64_t)n * idx_size(it) : 1,
-                       "indexed draw's index buffer", &noted);
-    r->prim = (uint32_t)pr;
-    r->type = (uint32_t)it;
-    r->count = (uint32_t)n;
-    r->base_vertex = bv;
-    r->base_instance = (uint32_t)bi;
-    r->instances = (uint32_t)inst;
-    r->ib = ib;
-}
-
-static void nvnCommandBufferDrawElements(O2nNvnCmd *c, int pr, int it, int n, uint64_t ib)
-{
-    put_draw_idx(c, pr, it, n, ib, 0, 0, 1);
-}
-
-static void nvnCommandBufferDrawElementsBaseVertex(O2nNvnCmd *c, int pr, int it, int n,
-                                                   uint64_t ib, int bv)
-{
-    put_draw_idx(c, pr, it, n, ib, bv, 0, 1);
-}
-
-static void nvnCommandBufferDrawElementsInstanced(O2nNvnCmd *c, int pr, int it, int n,
-                                                  uint64_t ib, int bv, int bi, int inst)
-{
-    put_draw_idx(c, pr, it, n, ib, bv, bi, inst);
-}
-
-static bool g_noted_ind, g_noted_ind_ib;
-
-static void nvnCommandBufferDrawArraysIndirect(O2nNvnCmd *c, int pr, uint64_t ind)
-{
-    RecDrawIndirect *r = PUT(c, OP_DRAW_INDIRECT, RecDrawIndirect);
-    if (r) {
-        r->prim = (uint32_t)pr;
-        r->type = 0;
-        r->ib = 0;
-        r->indirect = game_buf_addr(ind, 16, "indirect draw's arguments", &g_noted_ind);
-    }
-}
-
-static void nvnCommandBufferDrawElementsIndirect(O2nNvnCmd *c, int pr, int it, uint64_t ib,
-                                                 uint64_t ind)
-{
-    RecDrawIndirect *r = PUT(c, OP_DRAW_IDX_INDIRECT, RecDrawIndirect);
-    if (r) {
-        r->prim = (uint32_t)pr;
-        r->type = (uint32_t)it;
-        r->ib = game_idx_addr(ib, ind_idx_bytes(ib, ind, it, 1, 20),
-                              "indirect draw's index buffer", &g_noted_ind_ib);
-        r->indirect = game_buf_addr(ind, 20, "indirect draw's arguments", &g_noted_ind);
-    }
-}
-
-static void nvnCommandBufferDispatchCompute(O2nNvnCmd *c, int x, int y, int z)
-{
-    RecWords *r = o2n_nvn_cmd_put(c, OP_DISPATCH, 8 + 12);
-    if (r) {
-        r->n = 3;
-        r->words[0] = (uint32_t)x;
-        r->words[1] = (uint32_t)y;
-        r->words[2] = (uint32_t)z;
-    }
-}
-
-static void nvnCommandBufferBarrier(O2nNvnCmd *c, int bits)
-{
-    RecWords *r = o2n_nvn_cmd_put(c, OP_BARRIER, 8 + 4);
-    if (r) {
-        r->n = 1;
-        r->words[0] = (uint32_t)bits;
-    }
-}
-
-static void nvnCommandBufferFenceSync(O2nNvnCmd *c, NvnSync *s, int cond, int flags)
-{
-    (void)cond;
-    (void)flags;
-    uint32_t slot = sync_slot(s);
-    RecWords *r = o2n_nvn_cmd_put(c, OP_FENCE, 8 + 4);
-    if (r) {
-        r->n = 1;
-        r->words[0] = slot;
-        if (slot) {
-            /* A wait on it waits for queued work from now on: the submit
-               of this command buffer may be queued (NvnSyncHost). */
-            __atomic_store_n(&g_nvn.syncs[slot - 1].cmd_fenced, 1u, __ATOMIC_RELEASE);
-            sync_fenced(slot);
-        }
-    }
-}
-
-static void nvnCommandBufferWaitSync(O2nNvnCmd *c, const NvnSync *s)
-{
-    uint32_t slot = sync_slot(s);
-    /* A window texture's sync whose present may still wait for a swapchain
-       image (gpu_present_wait = game): the replay cannot run that present in
-       the middle of a submit, so the recording thread waits for it here. */
-    if (slot && __atomic_load_n(&g_nvn.syncs[slot - 1].state, __ATOMIC_ACQUIRE) == 3) {
-        (void)present_sync_wait(&g_nvn.syncs[slot - 1], UINT64_MAX);
-    }
-    RecWords *r = o2n_nvn_cmd_put(c, OP_WAIT, 8 + 4);
-    if (r) {
-        r->n = 1;
-        r->words[0] = slot;
-    }
-}
-
-/* The bytes a copy between a buffer and region rg of texture t touches in
-   the buffer (o2n_copy_extent): the copy strides, or the region packed. 0
-   when the format has no image format. */
-static uint64_t t2b_bytes(const NvnTex *t, const NvnCopyRegion *rg, int64_t row, int64_t image)
-{
-    const O2nNvnFormat *nf = t && t->magic == NVN_TEX_MAGIC ? o2n_nvn_format(t->format) : NULL;
-    uint32_t bw = 0, bh = 0;
-    uint32_t bpb = nf ? o2n_dk_format_block(nf->image, &bw, &bh) : 0;
-    return rg ? o2n_copy_extent(rg->width, rg->height, rg->depth, bw, bh, bpb, row, image) : 0;
-}
-
-static void nvnCommandBufferCopyBufferToBuffer(O2nNvnCmd *c, uint64_t src, uint64_t dst, size_t n,
-                                               int flags)
-{
-    static bool noted_src, noted_dst;
-    src = game_buf_addr(src, n, "CopyBufferToBuffer source", &noted_src);
-    dst = game_buf_addr(dst, n, "CopyBufferToBuffer destination", &noted_dst);
-    watch_copied(dst, n);
-    tiled_copied(dst, n);
-    RecCopyBuf *r = PUT(c, OP_COPY_BUF, RecCopyBuf);
-    if (r) {
-        r->src = src;
-        r->dst = dst;
-        r->size = n;
-        r->flags = (uint32_t)flags;
-        r->reserved = 0;
-    }
-}
-
-static void nvnCommandBufferCopyBufferToTexture(O2nNvnCmd *c, uint64_t src, const NvnTex *t,
-                                                const NvnView *v, const NvnCopyRegion *rg,
-                                                int flags)
-{
-    static bool noted;
-    src = game_buf_addr(src, t2b_bytes(t, rg, c->copy_row, c->copy_image),
-                        "CopyBufferToTexture source", &noted);
-    tex_gpu_written(t, "a GPU buffer-to-texture copy");
-    RecCopyB2T *r = PUT(c, OP_COPY_B2T, RecCopyB2T);
-    if (!r) {
-        return;
-    }
-    r->src = src;
-    r->row = c->copy_row;
-    r->image = c->copy_image;
-    target(&r->dst, t, v);
-    o2n_memcpy(&r->r, rg, sizeof(r->r));
-    r->flags = (uint32_t)flags;
-}
-
-/* A whole level of a block-compressed texture copied into the same level
-   of one some levels larger (o2n/levelshift.h): the copy goes to the level
-   of the source's size. False: the source has no such level and the copy
-   is left out. */
-static bool t2t_level(const NvnTex *s, const RecTarget *st, const NvnCopyRegion *sr,
-                      const NvnTex *d, RecTarget *dt, NvnCopyRegion *dr)
-{
-    if (!st->tex || !dt->tex || ((st->view.set | dt->view.set) & NVN_VIEW_FORMAT)) {
-        return true;
-    }
-    uint32_t sbw, sbh, dbw, dbh, n = 0;
-    uint32_t sl = (st->view.set & NVN_VIEW_LEVELS) ? st->view.base_level : 0;
-    uint32_t dl = (dt->view.set & NVN_VIEW_LEVELS) ? dt->view.base_level : 0;
-    o2n_nvn_block_size(s->format, &sbw, &sbh);
-    o2n_nvn_block_size(d->format, &dbw, &dbh);
-    if (sbw * sbh < 2 || sbw != dbw || sbh != dbh || sl != dl || s->width < 1 || s->height < 1 ||
-        d->width < 1 || d->height < 1 || sr->x || sr->y || dr->x || dr->y ||
-        sr->depth != dr->depth ||
-        (uint32_t)sr->width != o2n_ls_side((uint32_t)s->width, sl) ||
-        (uint32_t)sr->height != o2n_ls_side((uint32_t)s->height, sl) ||
-        (uint32_t)dr->width != o2n_ls_side((uint32_t)d->width, dl) ||
-        (uint32_t)dr->height != o2n_ls_side((uint32_t)d->height, dl)) {
-        return true;
-    }
-    switch (o2n_level_shift((uint32_t)s->width, (uint32_t)s->height,
-                            (uint32_t)(s->levels > 0 ? s->levels : 1), (uint32_t)d->width,
-                            (uint32_t)d->height, (uint32_t)(d->levels > 0 ? d->levels : 1), sl,
-                            &n)) {
-    case O2N_LS_ASIS:
-        return true;
-    case O2N_LS_DROP:
-        return false;
-    }
-    dt->view.set |= NVN_VIEW_LEVELS;
-    dt->view.base_level = (uint8_t)(dl + n);
-    dt->view.nlevels = 1;
-    dr->width = sr->width;
-    dr->height = sr->height;
-    tex_skip(d, n);
-    return true;
-}
-
-/* A texture-to-texture copy record; mark: REC_T2T_* (who made it). */
-static void t2t_put(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv, const NvnCopyRegion *sr,
-                    const NvnTex *d, const NvnView *dv, const NvnCopyRegion *dr, int flags,
-                    uint32_t mark)
-{
-    RecTarget st, dt;
-    NvnCopyRegion dreg;
-    target(&st, s, sv);
-    target(&dt, d, dv);
-    o2n_memcpy(&dreg, dr, sizeof(dreg));
-    if (mark == REC_T2T_COPY && !t2t_level(s, &st, sr, d, &dt, &dreg)) {
-        return;
-    }
-    tex_gpu_written(d, "a GPU texture-to-texture copy");
-    RecCopyT2T *r = PUT(c, OP_COPY_T2T, RecCopyT2T);
-    if (!r) {
-        return;
-    }
-    o2n_memcpy(&r->src, &st, sizeof(r->src));
-    o2n_memcpy(&r->dst, &dt, sizeof(r->dst));
-    o2n_memcpy(&r->sr, sr, sizeof(r->sr));
-    o2n_memcpy(&r->dr, &dreg, sizeof(r->dr));
-    r->flags = (uint32_t)flags;
-    r->mark = mark;
-}
-
-static void nvnCommandBufferCopyTextureToTexture(O2nNvnCmd *c, const NvnTex *s,
-                                                 const NvnView *sv, const NvnCopyRegion *sr,
-                                                 const NvnTex *d, const NvnView *dv,
-                                                 const NvnCopyRegion *dr, int flags)
-{
-    t2t_put(c, s, sv, sr, d, dv, dr, flags, REC_T2T_COPY);
-}
-
-static void nvnCommandBufferCopyTextureToBuffer(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
-                                                const NvnCopyRegion *rg, uint64_t dst, int flags)
-{
-    uint64_t n = t2b_bytes(t, rg, c->copy_row, c->copy_image);
-    static bool noted;
-    dst = game_buf_addr(dst, n, "CopyTextureToBuffer destination", &noted);
-    if (n) {
-        watch_copied(dst, n);
-        tiled_copied(dst, n);
-    }
-    RecCopyT2B *r = PUT(c, OP_COPY_T2B, RecCopyT2B);
-    if (!r) {
-        return;
-    }
-    target(&r->src, t, v);
-    o2n_memcpy(&r->r, rg, sizeof(r->r));
-    r->flags = (uint32_t)flags;
-    r->reserved = 0;
-    r->dst = dst;
-    r->row = c->copy_row;
-    r->image = c->copy_image;
-}
-
-static void put2(O2nNvnCmd *c, uint32_t op, uint32_t a, uint32_t b, uint32_t d)
-{
-    RecWords *r = o2n_nvn_cmd_put(c, op, 8 + 12);
-    if (r) {
-        r->n = 3;
-        r->words[0] = a;
-        r->words[1] = b;
-        r->words[2] = d;
-    }
-}
-
-static void nvnCommandBufferSetPrimitiveRestart(O2nNvnCmd *c, uint32_t en, int idx)
-{
-    put2(c, OP_PRIM_RESTART, en, (uint32_t)idx, 0);
-}
-
-static void nvnCommandBufferSetPatchSize(O2nNvnCmd *c, int n)
-{
-    put2(c, OP_PATCH_SIZE, (uint32_t)n, 0, 0);
-}
-
-static void nvnCommandBufferSetRasterizerDiscard(O2nNvnCmd *c, uint32_t en)
-{
-    put2(c, OP_RAST_DISCARD, en, 0, 0);
-}
-
-static void nvnCommandBufferSetDepthBounds(O2nNvnCmd *c, uint32_t en, float n, float f)
-{
-    union {
-        float f;
-        uint32_t u;
-    } a = {n}, b = {f};
-    put2(c, OP_DEPTH_BOUNDS, (en & 0xFFu) != 0, a.u, b.u); /* NVNboolean: low byte */
-}
-
-/* Tiled cache (binning) control: deko3d never turns the tiled cache on, so
-   there is nothing to record. */
-static void nvnCommandBufferSetTiledCacheAction(O2nNvnCmd *c, int action)
-{
-    (void)c;
-    (void)action;
-}
-
-static void nvnCommandBufferSetTiledCacheTileSize(O2nNvnCmd *c, int w, int h)
-{
-    (void)c;
-    (void)w;
-    (void)h;
-}
-
-static void nvnCommandBufferSetPolygonOffsetClamp(O2nNvnCmd *c, float fa, float un, float cl)
-{
-    union {
-        float f;
-        uint32_t u;
-    } a = {fa}, b = {un}, d = {cl};
-    put2(c, OP_POLY_OFFSET, a.u, b.u, d.u);
-}
-
-/* OP_STENCIL: words = {what (0 mask, 1 ref, 2 value mask), face, value} */
-static void nvnCommandBufferSetStencilMask(O2nNvnCmd *c, int face, int m)
-{
-    put2(c, OP_STENCIL, 0, (uint32_t)face, (uint32_t)m);
-}
-
-static void nvnCommandBufferSetStencilRef(O2nNvnCmd *c, int face, int v)
-{
-    put2(c, OP_STENCIL, 1, (uint32_t)face, (uint32_t)v);
-}
-
-static void nvnCommandBufferSetStencilValueMask(O2nNvnCmd *c, int face, int m)
-{
-    put2(c, OP_STENCIL, 2, (uint32_t)face, (uint32_t)m);
-}
-
-static void nvnCommandBufferReportCounter(O2nNvnCmd *c, int type, uint64_t addr)
-{
-    static bool noted;
-    RecBuffer *r = PUT(c, OP_COUNTER, RecBuffer);
-    if (r) {
-        r->stage = (uint32_t)type;
-        r->slot = 0;
-        r->addr = game_buf_addr(addr, 16, "ReportCounter destination", &noted);
-        r->size = 0;
-    }
-}
-
-/* The same record with slot 1: reset the counter instead of reporting it. */
-static void nvnCommandBufferResetCounter(O2nNvnCmd *c, int type)
-{
-    RecBuffer *r = PUT(c, OP_COUNTER, RecBuffer);
-    if (r) {
-        r->stage = (uint32_t)type;
-        r->slot = 1;
-        r->addr = 0;
-        r->size = 0;
-    }
-}
-
-static void unsupported(O2nNvnCmd *c, uint32_t what)
-{
-    put2(c, OP_UNSUPPORTED, what, 0, 0);
-}
-
-
-static void nvnCommandBufferBeginTransformFeedback(O2nNvnCmd *c, uint64_t a)
-{
-    (void)a;
-    unsupported(c, U_XFB_BEGIN);
-}
-
-static void nvnCommandBufferEndTransformFeedback(O2nNvnCmd *c, uint64_t a)
-{
-    (void)a;
-    unsupported(c, U_XFB_END);
-}
-
-static void nvnCommandBufferBindTransformFeedbackBuffer(O2nNvnCmd *c, int i, uint64_t a, size_t n)
-{
-    (void)i;
-    (void)a;
-    (void)n;
-    unsupported(c, U_XFB_BIND);
-}
-
-static void nvnCommandBufferDrawTransformFeedback(O2nNvnCmd *c, int m, uint64_t a)
-{
-    (void)m;
-    (void)a;
-    unsupported(c, U_XFB_DRAW);
-}
-
-/* --- more command buffer commands -------------------------------------------------------- */
-
-/* NVNbufferRange */
-typedef struct {
-    uint64_t addr, size;
-} NvnBufferRange;
-
-#define NB(x) (((uint32_t)(x) & 0xFFu) != 0)
-
-static void nvnCommandBufferBindUniformBuffers(O2nNvnCmd *c, int st, int first, int n,
-                                               const NvnBufferRange *r)
-{
-    for (int i = 0; r && i < n; i++) {
-        put_buffer(c, OP_UBO, st, first + i, r[i].addr, (size_t)r[i].size);
-    }
-}
-
-static void nvnCommandBufferBindStorageBuffers(O2nNvnCmd *c, int st, int first, int n,
-                                               const NvnBufferRange *r)
-{
-    for (int i = 0; r && i < n; i++) {
-        put_buffer(c, OP_SSBO, st, first + i, r[i].addr, (size_t)r[i].size);
-    }
-}
-
-static void nvnCommandBufferBindVertexBuffers(O2nNvnCmd *c, int first, int n,
-                                              const NvnBufferRange *r)
-{
-    for (int i = 0; r && i < n; i++) {
-        put_buffer(c, OP_VBUF, 0, first + i, r[i].addr, (size_t)r[i].size);
-    }
-}
-
-static void nvnCommandBufferBindTextures(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
-{
-    for (int i = 0; h && i < n; i++) {
-        put_handle(c, OP_TEXTURE, st, first + i, h[i]);
-    }
-}
-
-/* NVN2 deferred binds and pushes: the arguments of the plain calls, but the
-   handles, buffer ranges or constants are read at submit, not when they are
-   recorded. The Switch 2 driver reads them in nvnQueueSubmitCommands, so a
-   game may rewrite them right after a submit. Each record keeps the game's
-   address (RecDefer) and the records of one call begin a piece, where
-   defer_snapshot finds them. */
-static void *put_defer(O2nNvnCmd *c, uint32_t op, size_t payload, size_t at, size_t n,
-                       const void *src)
-{
-    __atomic_store_n(&g_defer_used, true, __ATOMIC_RELAXED);
-    RecDefer *d = o2n_nvn_cmd_put(c, OP_DEFER, (uint32_t)(sizeof(RecDefer) + payload));
-    if (!d) {
-        return NULL;
-    }
-    d->op = op;
-    d->at = (uint16_t)at;
-    d->n = (uint16_t)n;
-    d->src = (uint64_t)(uintptr_t)src;
-    o2n_memset(d + 1, 0, payload);
-    return d + 1;
-}
-
-static void bind_handles_deferred(O2nNvnCmd *c, uint32_t op, int st, int first, int n,
-                                  const uint64_t *h)
-{
-    o2n_nvn_cmd_split(c);
-    for (int i = 0; h && i < n; i++) {
-        RecHandle *r = put_defer(c, op, sizeof(RecHandle), 8, 8, &h[i]);
-        if (!r) {
-            return;
-        }
-        r->stage = (uint32_t)st;
-        r->slot = (uint32_t)(first + i);
-    }
-}
-
-static void bind_buffers_deferred(O2nNvnCmd *c, uint32_t op, int st, int first, int n,
-                                  const NvnBufferRange *b)
-{
-    o2n_nvn_cmd_split(c);
-    for (int i = 0; b && i < n; i++) {
-        RecBuffer *r = put_defer(c, op, sizeof(RecBuffer), 8, 16, &b[i]); /* addr, size */
-        if (!r) {
-            return;
-        }
-        r->stage = (uint32_t)st;
-        r->slot = (uint32_t)(first + i);
-    }
-}
-
-static void nvnCommandBufferBindTexturesDeferred(O2nNvnCmd *c, int st, int first, int n,
-                                                 const uint64_t *h)
-{
-    bind_handles_deferred(c, OP_TEXTURE, st, first, n, h);
-}
-
-static void nvnCommandBufferBindImagesDeferred(O2nNvnCmd *c, int st, int first, int n,
-                                               const uint64_t *h)
-{
-    bind_handles_deferred(c, OP_IMAGE, st, first, n, h);
-}
-
-static void nvnCommandBufferBindSeparateTexturesDeferred(O2nNvnCmd *c, int st, int first, int n,
-                                                         const uint64_t *h)
-{
-    bind_handles_deferred(c, OP_SEP_TEXTURE, st, first, n, h);
-}
-
-static void nvnCommandBufferBindSeparateSamplersDeferred(O2nNvnCmd *c, int st, int first, int n,
-                                                         const uint64_t *h)
-{
-    bind_handles_deferred(c, OP_SEP_SAMPLER, st, first, n, h);
-}
-
-static void nvnCommandBufferBindUniformBuffersDeferred(O2nNvnCmd *c, int st, int first, int n,
-                                                       const NvnBufferRange *b)
-{
-    bind_buffers_deferred(c, OP_UBO, st, first, n, b);
-}
-
-static void nvnCommandBufferBindStorageBuffersDeferred(O2nNvnCmd *c, int st, int first, int n,
-                                                       const NvnBufferRange *b)
-{
-    bind_buffers_deferred(c, OP_SSBO, st, first, n, b);
-}
-
-/* At submit, on the game's thread: the game's values as they are now. Only
-   the first records of each piece are read. */
-static void defer_snapshot(uint64_t handle)
-{
-    static bool noted[2];
-    const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
-    for (uint32_t steps = 0; e && !((uintptr_t)e & 7) && steps < O2N_NVN_WALK_MAX_ENTRIES;
-         steps++) {
-        uint64_t v = *e;
-        uint8_t *p = (uint8_t *)(uintptr_t)((v & O2N_NVN_CTL_ADDR_MASK) << 3);
-        if (v >> 62 == O2N_NVN_CTL_LINK) {
-            e = (const uint64_t *)p;
-            continue;
-        }
-        if (v >> 62 != O2N_NVN_CTL_PIECE) {
-            return; /* the end */
-        }
-        const uint8_t *end = p + (((v >> 44) & O2N_NVN_CTL_LEN_MASK) << 3);
-        while (p + 8 + sizeof(RecDefer) <= end) {
-            const uint32_t *rh = (const uint32_t *)p;
-            RecDefer *d = (RecDefer *)(p + 8);
-            if (rh[0] != OP_DEFER || rh[1] > (size_t)(end - p) ||
-                rh[1] < 8 + sizeof(RecDefer) + d->at + d->n) {
-                break;
-            }
-            uint8_t *pl = (uint8_t *)(d + 1);
-            o2n_memcpy(pl + d->at, (const void *)(uintptr_t)d->src, d->n);
-            if (d->op == OP_UBO || d->op == OP_SSBO) {
-                RecBuffer *b = (RecBuffer *)pl;
-                uint32_t k = d->op == OP_SSBO;
-                b->addr = game_buf_addr(b->addr, b->size,
-                                        k ? "deferred storage buffer bind"
-                                          : "deferred uniform buffer bind",
-                                        &noted[k]);
-            }
-            p += rh[1];
-        }
-        e++;
-    }
-}
-
-static void nvnCommandBufferBindImages(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
-{
-    for (int i = 0; h && i < n; i++) {
-        put_handle(c, OP_IMAGE, st, first + i, h[i]);
-    }
-}
-
-static void nvnCommandBufferBindTransformFeedbackBuffers(O2nNvnCmd *c, int first, int n,
-                                                         const NvnBufferRange *r)
-{
-    (void)first;
-    (void)n;
-    (void)r;
-    unsupported(c, U_XFB_BIND);
-}
-
-static void nvnCommandBufferPauseTransformFeedback(O2nNvnCmd *c, uint64_t a)
-{
-    (void)a;
-    unsupported(c, U_XFB_PAUSE);
-}
-
-static void nvnCommandBufferResumeTransformFeedback(O2nNvnCmd *c, uint64_t a)
-{
-    (void)a;
-    unsupported(c, U_XFB_RESUME);
-}
-
-/* Separate textures and samplers: the replay keeps them as the driver keeps
-   them, in its bank 2 tables (nvn_dk.c c2_word), and makes a shader's
-   handles from those where the shader pairs them. */
-static void nvnCommandBufferBindSeparateTexture(O2nNvnCmd *c, int st, int i, uint64_t h)
-{
-    put_handle(c, OP_SEP_TEXTURE, st, i, h);
-}
-
-static void nvnCommandBufferBindSeparateSampler(O2nNvnCmd *c, int st, int i, uint64_t h)
-{
-    put_handle(c, OP_SEP_SAMPLER, st, i, h);
-}
-
-static void nvnCommandBufferBindSeparateTextures(O2nNvnCmd *c, int st, int first, int n,
-                                                 const uint64_t *h)
-{
-    for (int i = 0; h && i < n; i++) {
-        put_handle(c, OP_SEP_TEXTURE, st, first + i, h[i]);
-    }
-}
-
-static void nvnCommandBufferBindSeparateSamplers(O2nNvnCmd *c, int st, int first, int n,
-                                                 const uint64_t *h)
-{
-    for (int i = 0; h && i < n; i++) {
-        put_handle(c, OP_SEP_SAMPLER, st, first + i, h[i]);
-    }
-}
-
-static void nvnCommandBufferDrawTexture(O2nNvnCmd *c, uint64_t h, const float *dst,
-                                        const float *src)
-{
-    (void)h;
-    (void)dst;
-    (void)src;
-    unsupported(c, U_DRAW_TEXTURE);
-}
-
-static void nvnCommandBufferSetProgramSubroutines(O2nNvnCmd *c, const NvnProg *p, int st,
-                                                  int first, int n, const int *v)
-{
-    (void)p;
-    (void)st;
-    (void)first;
-    (void)n;
-    (void)v;
-    unsupported(c, U_SUBROUTINES);
-}
-
-/* An OP_STATE record: kind, then n words. */
-static void put_state(O2nNvnCmd *c, uint32_t kind, int n, const void *v)
-{
-    if (n < 0 || n > 31) {
-        return;
-    }
-    RecWords *r = o2n_nvn_cmd_put(c, OP_STATE, 8 + 4 + (uint32_t)n * 4);
-    if (!r) {
-        return;
-    }
-    r->n = (uint32_t)n + 1;
-    r->reserved = 0;
-    r->words[0] = kind;
-    if (n) {
-        o2n_memcpy(&r->words[1], v, (size_t)n * 4);
-    }
-}
-
-static void put_state1(O2nNvnCmd *c, uint32_t kind, uint32_t v)
-{
-    put_state(c, kind, 1, &v);
-}
-
-static void put_statef(O2nNvnCmd *c, uint32_t kind, float f)
-{
-    put_state(c, kind, 1, &f);
-}
-
-static void nvnCommandBufferSetAlphaRef(O2nNvnCmd *c, float ref)
-{
-    put_statef(c, ST_ALPHA_REF, ref);
-}
-
-static void nvnCommandBufferSetBlendColor(O2nNvnCmd *c, const float *rgba)
-{
-    if (rgba) {
-        put_state(c, ST_BLEND_COLOR, 4, rgba);
-    }
-}
-
-static void nvnCommandBufferSetLineWidth(O2nNvnCmd *c, float w)
-{
-    put_statef(c, ST_LINE_WIDTH, w);
-}
-
-static void nvnCommandBufferSetPointSize(O2nNvnCmd *c, float s)
-{
-    put_statef(c, ST_POINT_SIZE, s);
-}
-
-static void nvnCommandBufferSetSampleMask(O2nNvnCmd *c, int m)
-{
-    put_state1(c, ST_SAMPLE_MASK, (uint32_t)m);
-}
-
-static void nvnCommandBufferSetConservativeRasterEnable(O2nNvnCmd *c, uint32_t e)
-{
-    put_state1(c, ST_CONSERVATIVE, NB(e));
-}
-
-static void nvnCommandBufferSetConservativeRasterDilate(O2nNvnCmd *c, float d)
-{
-    put_statef(c, ST_DILATE, d);
-}
-
-static void nvnCommandBufferSetSubpixelPrecisionBias(O2nNvnCmd *c, int x, int y)
-{
-    uint32_t v[2] = {(uint32_t)x, (uint32_t)y};
-    put_state(c, ST_SUBPIXEL_BIAS, 2, v);
-}
-
-static void nvnCommandBufferSetDepthClamp(O2nNvnCmd *c, uint32_t e)
-{
-    put_state1(c, ST_DEPTH_CLAMP, NB(e));
-}
-
-/* NVN2: which vertex of a primitive gives its flat-shaded values, 0 the
-   first, 1 the last. The console's driver writes the mode into the 3D class's
-   SET_PROVOKING_VERTEX (method 0x1684; nxnative), the same encoding as
-   deko3d's DkProvokingVertex, which keeps it in the rasterizer state
-   (nvn_dk.c rast_bind). */
-static void nvnCommandBufferSetProvokingVertexMode(O2nNvnCmd *c, int mode)
-{
-    NOTE_ONCE("NVN: SetProvokingVertexMode %d (the %s vertex) first set", mode,
-              mode ? "last" : "first");
-    put_state1(c, ST_PROVOKING, mode != 0);
-}
-
-static void nvnCommandBufferSetOuterTessellationLevels(O2nNvnCmd *c, const float *l)
-{
-    if (l) {
-        put_state(c, ST_TESS_OUTER, 4, l);
-    }
-}
-
-static void nvnCommandBufferSetInnerTessellationLevels(O2nNvnCmd *c, const float *l)
-{
-    if (l) {
-        put_state(c, ST_TESS_INNER, 2, l);
-    }
-}
-
-static void nvnCommandBufferBindCoverageModulationTable(O2nNvnCmd *c, const float *t)
-{
-    if (t) {
-        put_state(c, ST_COVERAGE_TABLE, 16, t);
-    }
-}
-
-/* NVNviewportSwizzle: x, y, z, w per viewport, the values deko3d's. */
-static void nvnCommandBufferSetViewportSwizzles(O2nNvnCmd *c, int first, int n, const int *sw)
-{
-    if (first < 0 || n <= 0 || first + n > 16 || !sw) {
-        return;
-    }
-    uint32_t v[2 + 16];
-    v[0] = (uint32_t)first;
-    v[1] = (uint32_t)n;
-    for (int i = 0; i < n; i++) {
-        v[2 + i] = (uint32_t)(sw[4 * i] & 7) | (uint32_t)(sw[4 * i + 1] & 7) << 8 |
-                   (uint32_t)(sw[4 * i + 2] & 7) << 16 | (uint32_t)(sw[4 * i + 3] & 7) << 24;
-    }
-    put_state(c, ST_VIEWPORT_SWIZZLE, 2 + n, v);
-}
-
-static void nvnCommandBufferSetRenderEnable(O2nNvnCmd *c, uint32_t e)
-{
-    put_state1(c, ST_RENDER_ENABLE, NB(e));
-}
-
-/* Draws while the 64-bit values at a and a + 16 (two counter reports) are
-   equal (mode 0) or not equal (mode 1): the 3D engine's render condition
-   (nvn_dk.c ST_RENDER_COND). The Switch 1 driver writes the same: address
-   and mode 3 or 4 at method 0x554, nothing for other modes. SetRenderEnable
-   takes it off. */
-static void nvnCommandBufferSetRenderEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
-{
-    static bool noted;
-    uint64_t g = game_buf_addr(a, 32, "conditional render's counters", &noted);
-    if (!g || (mode != 0 && mode != 1)) {
-        unsupported(c, U_CONDITIONAL);
-        return;
-    }
-    NOTE_ONCE("NVN: SetRenderEnableConditional first set: mode %d (draw while the counters "
-              "are %s), counters at 0x%lx, GPU 0x%lx",
-              mode, mode ? "not equal" : "equal", (unsigned long)a, (unsigned long)g);
-    uint32_t v[3] = {(uint32_t)mode, (uint32_t)g, (uint32_t)(g >> 32)};
-    put_state(c, ST_RENDER_COND, 3, v);
-}
-
-/* NVN2 (no prototypes known; modelled on SetRenderEnable and its
-   conditional form). */
-static void nvnCommandBufferSetComputeEnable(O2nNvnCmd *c, uint32_t e)
-{
-    put_state1(c, ST_COMPUTE_ENABLE, NB(e));
-}
-
-static void nvnCommandBufferSetCopyEnable(O2nNvnCmd *c, uint32_t e)
-{
-    put_state1(c, ST_COPY_ENABLE, NB(e));
-}
-
-static void nvnCommandBufferSetComputeEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
-{
-    (void)mode;
-    (void)a;
-    unsupported(c, U_CONDITIONAL);
-}
-
-static void nvnCommandBufferSetCopyEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
-{
-    (void)mode;
-    (void)a;
-    unsupported(c, U_CONDITIONAL);
-}
-
-static void nvnCommandBufferDiscardColor(O2nNvnCmd *c, int i)
-{
-    put_state1(c, ST_DISCARD_COLOR, (uint32_t)i);
-}
-
-static void nvnCommandBufferDiscardDepthStencil(O2nNvnCmd *c)
-{
-    put_state(c, ST_DISCARD_DS, 0, NULL);
-}
-
-static void nvnCommandBufferResolveDepthBuffer(O2nNvnCmd *c)
-{
-    put_state(c, ST_RESOLVE_DEPTH, 0, NULL);
-}
-
-/* The clear value goes to the GPU as raw words, read by the target's format:
-   ClearColor's floats and these integers take the same record. */
-static void nvnCommandBufferClearColori(O2nNvnCmd *c, int index, const int *rgba, int mask)
-{
-    if (rgba) {
-        nvnCommandBufferClearColor(c, index, (const float *)rgba, mask);
-    }
-}
-
-static void nvnCommandBufferClearColorui(O2nNvnCmd *c, int index, const uint32_t *rgba, int mask)
-{
-    if (rgba) {
-        nvnCommandBufferClearColor(c, index, (const float *)rgba, mask);
-    }
-}
-
-static void clear_tex(O2nNvnCmd *c, const NvnTex *t, const NvnView *v, const NvnCopyRegion *rg,
-                      const void *rgba, int mask)
-{
-    if (!rg || !rgba) {
-        return;
-    }
-    tex_gpu_written(t, "a texture clear");
-    RecClearTex *r = PUT(c, OP_CLEAR_TEX, RecClearTex);
-    if (!r) {
-        return;
-    }
-    target(&r->dst, t, v);
-    o2n_memcpy(&r->r, rg, sizeof(r->r));
-    r->mask = (uint32_t)mask;
-    r->reserved = 0;
-    o2n_memcpy(r->rgba, rgba, 16);
-}
-
-static void nvnCommandBufferClearTexture(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
-                                         const NvnCopyRegion *rg, const float *rgba, int mask)
-{
-    clear_tex(c, t, v, rg, rgba, mask);
-}
-
-static void nvnCommandBufferClearTexturei(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
-                                          const NvnCopyRegion *rg, const int *rgba, int mask)
-{
-    clear_tex(c, t, v, rg, rgba, mask);
-}
-
-static void nvnCommandBufferClearTextureui(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
-                                           const NvnCopyRegion *rg, const uint32_t *rgba, int mask)
-{
-    clear_tex(c, t, v, rg, rgba, mask);
-}
-
-static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, uint32_t value)
-{
-    static bool noted;
-    dst = game_buf_addr(dst, n, "ClearBuffer destination", &noted);
-    watch_copied(dst, n);
-    tiled_copied(dst, n);
-    RecClearBuf *r = PUT(c, OP_CLEAR_BUF, RecClearBuf);
-    if (r) {
-        r->dst = dst;
-        r->size = n;
-        r->value = value;
-        r->reserved = 0;
-    }
-}
-
-static void nvnCommandBufferDispatchComputeIndirect(O2nNvnCmd *c, uint64_t a)
-{
-    static bool noted;
-    RecBuffer *r = PUT(c, OP_DISPATCH_INDIRECT, RecBuffer);
-    if (r) {
-        r->stage = NVN_STAGE_COMPUTE;
-        r->slot = 0;
-        r->addr = game_buf_addr(a, 12, "indirect dispatch's arguments", &noted);
-        r->size = 12;
-    }
-}
-
-static void nvnCommandBufferReportValue(O2nNvnCmd *c, uint32_t value, uint64_t a)
-{
-    static bool noted;
-    RecBuffer *r = PUT(c, OP_REPORT_VALUE, RecBuffer);
-    if (r) {
-        r->stage = 0;
-        r->slot = value;
-        r->addr = game_buf_addr(a, 4, "ReportValue destination", &noted);
-        r->size = 4;
-    }
-}
-
-/* Inline update of a uniform buffer, ordered with the draws around it. A
-   large update is split into records the recorder can hold. */
-static void nvnCommandBufferUpdateUniformBuffer(O2nNvnCmd *c, uint64_t ubo, size_t ubo_size,
-                                                int64_t off, size_t n, const void *data)
-{
-    if (!data || off < 0 || ubo_size > 0x10000 || (uint64_t)off + n > ubo_size) {
-        ONCE("NVN: a uniform buffer update outside its buffer (offset 0x%lx, 0x%lx bytes, "
-             "buffer 0x%lx); skipped",
-             (unsigned long)off, (unsigned long)n, (unsigned long)ubo_size);
-        return;
-    }
-    static bool noted;
-    ubo = game_buf_addr(ubo, ubo_size, "UpdateUniformBuffer's buffer", &noted);
-    const uint8_t *d = data;
-    const size_t chunk = 0x7000; /* deko3d pushes at most 0x7FFC bytes at a time */
-    for (size_t done = 0; done < n; done += chunk) {
-        size_t k = n - done < chunk ? n - done : chunk;
-        RecUpdateUbo *r = o2n_nvn_cmd_put(c, OP_UPDATE_UBO, sizeof(RecUpdateUbo) + (uint32_t)k);
-        if (!r) {
-            return;
-        }
-        r->ubo = ubo;
-        r->ubo_size = (uint32_t)ubo_size;
-        r->off = (uint32_t)((uint64_t)off + done);
-        r->size = (uint32_t)k;
-        r->reserved = 0;
-        o2n_memcpy(r->data, d + done, k);
-    }
-}
-
-static void resolve(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv, const NvnTex *d,
-                    const NvnView *dv)
-{
-    tex_gpu_written(d, "a multisample resolve");
-    RecResolve *r = PUT(c, OP_RESOLVE, RecResolve);
-    if (r) {
-        target(&r->src, s, sv);
-        target(&r->dst, d, dv);
-    }
-}
-
-static void nvnCommandBufferDownsample(O2nNvnCmd *c, const NvnTex *s, const NvnTex *d)
-{
-    resolve(c, s, NULL, d, NULL);
-}
-
-static void nvnCommandBufferDownsampleTextureView(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv,
-                                                  const NvnTex *d, const NvnView *dv)
-{
-    resolve(c, s, sv, d, dv);
-}
-
-/* The tiled variants resolve inside the tiled cache on the console; here
-   the same resolve, after the pass. */
-static void nvnCommandBufferTiledDownsample(O2nNvnCmd *c, const NvnTex *s, const NvnTex *d)
-{
-    resolve(c, s, NULL, d, NULL);
-}
-
-static void nvnCommandBufferTiledDownsampleTextureView(O2nNvnCmd *c, const NvnTex *s,
-                                                       const NvnView *sv, const NvnTex *d,
-                                                       const NvnView *dv)
-{
-    resolve(c, s, sv, d, dv);
-}
-
-static void multi_draw(O2nNvnCmd *c, int pr, uint32_t type, uint64_t ib, uint64_t ind,
-                       uint64_t count, int max, int64_t stride)
-{
-    static bool noted[3];
-    RecMultiDraw *r = PUT(c, OP_MULTI_DRAW_COUNT, RecMultiDraw);
-    if (r) {
-        r->prim = (uint32_t)pr;
-        r->type = type;
-        /* type ~0: no index buffer (arrays); the index bytes from the first
-           256 draws' arguments otherwise. */
-        uint32_t nd = max > 0 ? (max < 256 ? (uint32_t)max : 256u) : 1u;
-        r->ib = game_idx_addr(ib,
-                              type == ~0u ? 1
-                                          : ind_idx_bytes(ib, ind, (int)type, nd,
-                                                          stride > 0 ? (uint64_t)stride : 20),
-                              "multi-draw's index buffer", &noted[0]);
-        r->indirect = game_buf_addr(ind, 16, "multi-draw's arguments", &noted[1]);
-        r->count = game_buf_addr(count, 4, "multi-draw's count", &noted[2]);
-        r->max = max > 0 ? (uint32_t)max : 0;
-        r->stride = stride > 0 ? (uint32_t)stride : 0;
-    }
-}
-
-static void nvnCommandBufferMultiDrawArraysIndirectCount(O2nNvnCmd *c, int pr, uint64_t ind,
-                                                         uint64_t count, int max, int64_t stride)
-{
-    multi_draw(c, pr, ~0u, 0, ind, count, max, stride);
-}
-
-static void nvnCommandBufferMultiDrawElementsIndirectCount(O2nNvnCmd *c, int pr, int it,
-                                                           uint64_t ib, uint64_t ind,
-                                                           uint64_t count, int max, int64_t stride)
-{
-    multi_draw(c, pr, (uint32_t)it, ib, ind, count, max, stride);
-}
-
-/* NVNevent: a 32-bit value in a pool, signalled and waited for by the GPU
-   (semaphores) or the CPU. */
-static uint64_t event_gpu(const NvnEvent *e)
-{
-    if (!e || e->magic != NVN_EVENT_MAGIC) {
-        ONCE("NVN: a GPU signal or wait on an uninitialized event; skipped");
-        return 0;
-    }
-    uint64_t a = data_addr(e->pool, e->off, 4, false);
-    if (!a) {
-        ONCE("NVN: an event's memory has no GPU address; its signals and waits are skipped");
-    }
-    return a;
-}
-
-/* Event waits keep the game's mode: an exact value (mode 0) is waited for
-   exactly, as the Switch 2 driver does (GPFIFO acquire 0x1001). A game may
-   reset its events to 0xFFFFFFFF each frame and then signal counter values
-   0, 1, 2 ... from one queue to another; a wait for a value or later would
-   pass on the previous frame's values. */
-static void nvnCommandBufferSignalEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, int loc,
-                                        int flags, uint32_t value)
-{
-    (void)flags;
-    uint64_t a = event_gpu(e);
-    if (!a) {
-        return;
-    }
-    RecEvent *r = PUT(c, OP_EVENT, RecEvent);
-    if (r) {
-        *r = (RecEvent){a, 0, (uint32_t)mode, (uint32_t)loc, value};
-    }
-}
-
-static void nvnCommandBufferWaitEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, uint32_t value)
-{
-    uint64_t a = event_gpu(e);
-    if (!a) {
-        return;
-    }
-    RecEvent *r = PUT(c, OP_EVENT, RecEvent);
-    if (r) {
-        *r = (RecEvent){a, 1, (uint32_t)mode, 0, value};
-    }
+    return handle;
 }
 
 static void nvnCommandBufferCallCommands(O2nNvnCmd *c, int n, const uint64_t *h)
@@ -8232,66 +6700,1059 @@ static void nvnCommandBufferCopyCommands(O2nNvnCmd *c, int n, const uint64_t *h)
     }
 }
 
-static size_t nvnCommandBufferGetCommandMemorySize(const O2nNvnCmd *c)
+GETTER(nvnCommandBufferGetCommandMemorySize, O2nNvnCmd, size_t, (size_t)o->cmd_size)
+GETTER(nvnCommandBufferGetControlMemorySize, O2nNvnCmd, size_t, (size_t)o->ctl_size)
+GETTER(nvnCommandBufferGetCommandMemoryUsed, O2nNvnCmd, size_t, (size_t)o->cmd_used)
+GETTER(nvnCommandBufferGetControlMemoryUsed, O2nNvnCmd, size_t, (size_t)o->ctl_used)
+GETTER(nvnCommandBufferGetCommandMemoryFree, O2nNvnCmd, size_t, o2n_nvn_cmd_command_free(o))
+GETTER(nvnCommandBufferGetControlMemoryFree, O2nNvnCmd, size_t, o2n_nvn_cmd_control_free(o))
+GETTER(nvnCommandBufferGetMemoryCallback, O2nNvnCmd, O2nNvnMemCb, o->cb)
+GETTER(nvnCommandBufferGetMemoryCallbackData, O2nNvnCmd, void *, o->cb_data)
+GETTER(nvnCommandBufferIsRecording, O2nNvnCmd, bool, o->recording != 0)
+GETTER(nvnCommandBufferGetCopyRowStride, O2nNvnCmd, int64_t, o->copy_row)
+GETTER(nvnCommandBufferGetCopyImageStride, O2nNvnCmd, int64_t, o->copy_image)
+SETTER(nvnCommandBufferSetCopyRowStride, O2nNvnCmd, int64_t, copy_row)
+SETTER(nvnCommandBufferSetCopyImageStride, O2nNvnCmd, int64_t, copy_image)
+
+/* An NVNboolean the game passes: one byte, the rest of the register is junk. */
+static bool nvn_bool(uint32_t v)
 {
-    return (size_t)c->cmd_size;
+    return (v & 0xFFu) != 0;
 }
 
-static size_t nvnCommandBufferGetControlMemorySize(const O2nNvnCmd *c)
+/* --- command buffers: modes of the recorder ------------------------------------------------- */
+
+/* There is one kind of record here, and what the modes change on the Switch 2
+   is not known. */
+static void nvnCommandBufferSetRecordingMode(O2nNvnCmd *c, int mode)
 {
-    return (size_t)c->ctl_size;
+    NOTE_ONCE("NVN: command buffer recording mode %d requested; ignored (the recorder has one "
+              "mode)",
+              mode);
 }
 
-static size_t nvnCommandBufferGetCommandMemoryFree(const O2nNvnCmd *c)
-{
-    return o2n_nvn_cmd_command_free(c);
-}
-
-static size_t nvnCommandBufferGetControlMemoryFree(const O2nNvnCmd *c)
-{
-    return o2n_nvn_cmd_control_free(c);
-}
-
-static int64_t nvnCommandBufferGetCopyRowStride(const O2nNvnCmd *c)
-{
-    return c->copy_row;
-}
-
-static int64_t nvnCommandBufferGetCopyImageStride(const O2nNvnCmd *c)
-{
-    return c->copy_image;
-}
-
-static O2nNvnMemCb nvnCommandBufferGetMemoryCallback(const O2nNvnCmd *c)
-{
-    return c->cb;
-}
-
-static void *nvnCommandBufferGetMemoryCallbackData(const O2nNvnCmd *c)
-{
-    return c->cb_data;
-}
-
-static bool nvnCommandBufferIsRecording(const O2nNvnCmd *c)
-{
-    return c->recording != 0;
-}
-
-/* NVN2 (no prototypes known): the recorder always calls the memory
-   callback when memory runs out, as without these. */
+/* NVN2, prototypes guessed. When memory runs out, the recorder always asks
+   the game's callback. */
 static void nvnCommandBufferSetCommandMemoryCallbackEnabled(O2nNvnCmd *c, uint32_t e)
 {
-    (void)c;
-    if (!NB(e)) {
+    if (!nvn_bool(e)) {
         NOTE_ONCE("NVN: the command memory callback was turned off; the recorder still calls it");
     }
 }
 
 static void nvnCommandBufferSetControlMemoryCallbackEnabled(O2nNvnCmd *c, uint32_t e)
 {
-    (void)c;
-    if (!NB(e)) {
+    if (!nvn_bool(e)) {
         NOTE_ONCE("NVN: the control memory callback was turned off; the recorder still calls it");
+    }
+}
+
+/* NVN2: the pipeline of the next draws, set after each program bind: 0
+   vertex, 1 task and mesh, 2 mesh. The Switch 2 driver writes it to method
+   0xe26 of the 3D class (and 0 to 0xe3e). The Switch 1 GPU has only the
+   first, and DrawMeshTasks draws nothing. */
+static void nvnCommandBufferSetGeometryProcessingMode(O2nNvnCmd *c, int mode)
+{
+    if (mode) {
+        ONCE("NVN: geometry processing mode %d (a mesh shader pipeline): no mesh "
+             "shaders on the Switch 1 GPU; the vertex pipeline stays",
+             mode);
+    }
+}
+
+/* --- records ----------------------------------------------------------------------------------- */
+
+/* Appends a record of type T; the rest are its fields, only worked out if
+   there is room for it. */
+#define RECORD(c, op, T, ...)                                                                      \
+    do {                                                                                           \
+        T *rec_ = o2n_nvn_cmd_put((c), (op), sizeof(T));                                           \
+        if (rec_) {                                                                                \
+            *rec_ = (T){__VA_ARGS__};                                                              \
+        }                                                                                          \
+    } while (0)
+
+/* An NVN command that needs one call: its parameters after the command
+   buffer, in parentheses, and the call. */
+#define CMD_ARGS(...) , __VA_ARGS__
+#define CMD(name, args, call)                                                                      \
+    static void nvnCommandBuffer##name(O2nNvnCmd *c CMD_ARGS args)                                 \
+    {                                                                                              \
+        call;                                                                                      \
+    }
+
+/* The bits of a float, as the word records have it. */
+static uint32_t float_bits(float f)
+{
+    union {
+        float f;
+        uint32_t u;
+    } v = {f};
+    return v.u;
+}
+
+static bool put1(O2nNvnCmd *c, uint32_t op, uint32_t a)
+{
+    RecWords *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + 4);
+    if (!r) {
+        return false;
+    }
+    *r = (RecWords){.n = 1};
+    r->words[0] = a;
+    return true;
+}
+
+static void put3(O2nNvnCmd *c, uint32_t op, uint32_t a, uint32_t b, uint32_t d)
+{
+    RecWords *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + 12);
+    if (r) {
+        *r = (RecWords){.n = 3};
+        r->words[0] = a;
+        r->words[1] = b;
+        r->words[2] = d;
+    }
+}
+
+/* n state objects of the game of `each` words. */
+static void put_states(O2nNvnCmd *c, uint32_t op, int n, const void *states, uint32_t each)
+{
+    if ((uint32_t)n > 32) {
+        return;
+    }
+    const uint32_t bytes = (uint32_t)n * each * 4;
+    RecWords *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + bytes);
+    if (r) {
+        *r = (RecWords){.n = (uint32_t)n};
+        if (bytes) {
+            o2n_memcpy(r->words, states, bytes);
+        }
+    }
+}
+
+/* One of the small states (ST_*): its tag and n words. */
+static void put_st(O2nNvnCmd *c, uint32_t tag, uint32_t n, const void *words)
+{
+    RecWords *r = o2n_nvn_cmd_put(c, OP_STATE, sizeof(*r) + 4 + n * 4);
+    if (r) {
+        *r = (RecWords){.n = 1 + n};
+        r->words[0] = tag;
+        if (n) {
+            o2n_memcpy(r->words + 1, words, n * 4u);
+        }
+    }
+}
+
+static void put_st1(O2nNvnCmd *c, uint32_t tag, uint32_t word)
+{
+    put_st(c, tag, 1, &word);
+}
+
+/* A call the replay can only count (U_*). The game's other arguments do not
+   matter, so they are left out here. */
+#define CANNOT(name, what)                                                                         \
+    static void nvnCommandBuffer##name(O2nNvnCmd *c)                                               \
+    {                                                                                              \
+        put3(c, OP_UNSUPPORTED, what, 0, 0);                                                       \
+    }
+CANNOT(BeginTransformFeedback, U_XFB_BEGIN)
+CANNOT(EndTransformFeedback, U_XFB_END)
+CANNOT(PauseTransformFeedback, U_XFB_PAUSE)
+CANNOT(ResumeTransformFeedback, U_XFB_RESUME)
+CANNOT(BindTransformFeedbackBuffer, U_XFB_BIND) /* BindTransformFeedbackBuffers too */
+CANNOT(DrawTransformFeedback, U_XFB_DRAW)
+CANNOT(DrawTexture, U_DRAW_TEXTURE)
+CANNOT(SetProgramSubroutines, U_SUBROUTINES)
+CANNOT(SetComputeEnableConditional, U_CONDITIONAL) /* SetCopyEnableConditional too */
+
+/* --- render targets, viewports, clears ---------------------------------------------------------- */
+
+/* Fills in a texture and its view, both possibly NULL. */
+static void target(RecTarget *r, const NvnTex *t, const NvnView *v)
+{
+    r->tex = t ? tex_slot(t) : 0;
+    r->reserved = 0;
+    r->view = v ? *v : (NvnView){0};
+}
+
+static void nvnCommandBufferSetRenderTargets(O2nNvnCmd *c, int n, const NvnTex *const *color,
+                                             const NvnView *const *color_view,
+                                             const NvnTex *depth, const NvnView *depth_view)
+{
+    RecRenderTargets *r = o2n_nvn_cmd_put(c, OP_RENDER_TARGETS, sizeof(*r));
+    if (!r) {
+        return;
+    }
+    n = n < 0 ? 0 : n > 8 ? 8 : n;
+    r->ncolor = (uint32_t)n;
+    r->reserved = 0;
+    /* What is drawn makes data the CPU tiled into them old. */
+    tiled_drop(depth, true);
+    target(&r->depth, depth, depth_view);
+    for (int i = 0; i < 8; i++) {
+        const NvnTex *t = i < n && color ? color[i] : NULL;
+        if (t) {
+            tiled_drop(t, true);
+        }
+        target(&r->color[i], t, i < n && color_view ? color_view[i] : NULL);
+    }
+}
+
+/* n of the 16 viewports, scissors or depth ranges from `first` on: `each`
+   words of each, floats or integers. */
+static void put_array(O2nNvnCmd *c, uint32_t op, int first, int n, const void *words,
+                      uint32_t each)
+{
+    if (first < 0 || n <= 0 || first > 16 - n || !words) {
+        return;
+    }
+    const uint32_t bytes = (uint32_t)n * each * 4;
+    RecFloats *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + bytes);
+    if (r) {
+        r->first = (uint32_t)first;
+        r->n = (uint32_t)n;
+        o2n_memcpy(r->v, words, bytes);
+    }
+}
+
+/* Diagnostics: who sets the viewport of a scene. That helps to find the code
+   in a game that picks its scene size. The first 16 sizes that look like a
+   screen (320 wide or more, about 16:9; no shadow map or cube face). The
+   addresses are raw, as a game thread cannot name modules: take off what the
+   log gives for "mapped main at". */
+static void viewport_seen(const float *v, uint64_t lr, const void *fp)
+{
+    static uint32_t sizes[16], count;
+    if (!g_o2n_gfx.diagnostics || v[2] < 320.0f) {
+        return;
+    }
+    const uint32_t have = COUNTED(count);
+    const float skew = v[2] * 9.0f - v[3] * 16.0f;
+    if (have >= 16 || skew * skew > v[2] * v[2] * 2.0f) {
+        return;
+    }
+    const uint32_t size = (uint32_t)v[2] << 16 | ((uint32_t)v[3] & 0xFFFFu);
+    for (uint32_t i = 0; i < have; i++) {
+        if (sizes[i] == size) {
+            return;
+        }
+    }
+    const uint32_t at = __atomic_fetch_add(&count, 1, __ATOMIC_RELAXED);
+    if (at >= 16) {
+        return;
+    }
+    sizes[at] = size;
+    uint64_t from[NVN_TEX_CALLERS] = {0};
+    game_callers(fp, from, NVN_TEX_CALLERS);
+    O2N_INFO("NVN: viewport %ux%u at %u,%u first set from 0x%lx < 0x%lx < 0x%lx < 0x%lx < "
+             "0x%lx (raw addresses)",
+             (unsigned)v[2], (unsigned)v[3], (unsigned)v[0], (unsigned)v[1], (unsigned long)lr,
+             (unsigned long)from[0], (unsigned long)from[1], (unsigned long)from[2],
+             (unsigned long)from[3]);
+}
+/* The caller and frame of the NVN function this is used in. */
+#define VIEWPORT_SEEN(v)                                                                           \
+    viewport_seen((v), (uint64_t)(uintptr_t)__builtin_return_address(0),                           \
+                  __builtin_frame_address(0))
+
+static void nvnCommandBufferSetViewports(O2nNvnCmd *c, int first, int n, const float *v)
+{
+    if (first == 0 && n > 0) {
+        VIEWPORT_SEEN(v);
+    }
+    put_array(c, OP_VIEWPORTS, first, n, v, 4);
+}
+
+static void nvnCommandBufferSetViewport(O2nNvnCmd *c, int x, int y, int w, int h)
+{
+    const float v[4] = {(float)x, (float)y, (float)w, (float)h};
+    VIEWPORT_SEEN(v);
+    put_array(c, OP_VIEWPORTS, 0, 1, v, 4);
+}
+
+CMD(SetScissors, (int first, int n, const int *r), put_array(c, OP_SCISSORS, first, n, r, 4))
+CMD(SetScissor, (int x, int y, int w, int h),
+    put_array(c, OP_SCISSORS, 0, 1, ((const int[4]){x, y, w, h}), 4))
+CMD(SetDepthRanges, (int first, int n, const float *r),
+    put_array(c, OP_DEPTH_RANGES, first, n, r, 2))
+CMD(SetDepthRange, (float near, float far),
+    put_array(c, OP_DEPTH_RANGES, 0, 1, ((const float[2]){near, far}), 2))
+
+/* ClearColori and ClearColorui too: the value goes to the GPU as it is, and
+   the target's format says what it means. */
+static void nvnCommandBufferClearColor(O2nNvnCmd *c, int index, const void *rgba, int mask)
+{
+    RecClearColor *r = rgba ? o2n_nvn_cmd_put(c, OP_CLEAR_COLOR, sizeof(*r)) : NULL;
+    if (r) {
+        r->index = (uint32_t)index;
+        r->mask = (uint32_t)mask;
+        o2n_memcpy(r->rgba, rgba, sizeof(r->rgba));
+    }
+}
+
+CMD(ClearDepthStencil, (float depth, uint32_t depth_mask, int stencil, int stencil_mask),
+    RECORD(c, OP_CLEAR_DS, RecClearDs, depth, depth_mask, (uint32_t)stencil,
+           (uint32_t)stencil_mask))
+
+/* ClearTexturei and ClearTextureui too, as above. */
+static void nvnCommandBufferClearTexture(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
+                                         const NvnCopyRegion *region, const void *rgba, int mask)
+{
+    if (!region || !rgba) {
+        return;
+    }
+    tex_gpu_written(t, "a texture clear");
+    RecClearTex *r = o2n_nvn_cmd_put(c, OP_CLEAR_TEX, sizeof(*r));
+    if (r) {
+        target(&r->dst, t, v);
+        r->r = *region;
+        r->mask = (uint32_t)mask;
+        r->reserved = 0;
+        o2n_memcpy(r->rgba, rgba, sizeof(r->rgba));
+    }
+}
+
+CMD(DiscardColor, (int i), put_st1(c, ST_DISCARD_COLOR, (uint32_t)i))
+
+static void nvnCommandBufferDiscardDepthStencil(O2nNvnCmd *c)
+{
+    put_st(c, ST_DISCARD_DS, 0, NULL);
+}
+
+static void nvnCommandBufferResolveDepthBuffer(O2nNvnCmd *c)
+{
+    put_st(c, ST_RESOLVE_DEPTH, 0, NULL);
+}
+
+/* --- state --------------------------------------------------------------------------------------- */
+
+CMD(BindVertexAttribState, (int n, const NvnVertexAttribState *s),
+    put_states(c, OP_VATTRIB, n, s, 1))
+CMD(BindVertexStreamState, (int n, const NvnVertexStreamState *s),
+    put_states(c, OP_VSTREAM, n, s, 2))
+CMD(BindBlendState, (const NvnBlendState *s), put_states(c, OP_BLEND, 1, s, 2))
+CMD(BindColorState, (const NvnColorState *s), put_states(c, OP_COLOR, 1, s, 1))
+CMD(BindChannelMaskState, (const NvnChannelMaskState *s), put_states(c, OP_CHMASK, 1, s, 1))
+CMD(BindDepthStencilState, (const NvnDepthStencilState *s),
+    put_states(c, OP_DEPTH_STENCIL, 1, s, 2))
+CMD(BindPolygonState, (const NvnPolygonState *s), put_states(c, OP_POLYGON, 1, s, 1))
+CMD(BindMultisampleState, (const NvnMultisampleState *s),
+    put_states(c, OP_MULTISAMPLE, 1, s, 2))
+
+CMD(SetPrimitiveRestart, (uint32_t on, int index),
+    put3(c, OP_PRIM_RESTART, on, (uint32_t)index, 0))
+CMD(SetPatchSize, (int n), put3(c, OP_PATCH_SIZE, (uint32_t)n, 0, 0))
+CMD(SetRasterizerDiscard, (uint32_t on), put3(c, OP_RAST_DISCARD, on, 0, 0))
+CMD(SetPolygonOffsetClamp, (float factor, float units, float clamp),
+    put3(c, OP_POLY_OFFSET, float_bits(factor), float_bits(units), float_bits(clamp)))
+CMD(SetDepthBounds, (uint32_t on, float lo, float hi),
+    put3(c, OP_DEPTH_BOUNDS, nvn_bool(on), float_bits(lo), float_bits(hi)))
+/* OP_STENCIL: which value (0 write mask, 1 reference, 2 value mask), the faces
+   and the value. */
+CMD(SetStencilMask, (int face, int v), put3(c, OP_STENCIL, 0, (uint32_t)face, (uint32_t)v))
+CMD(SetStencilRef, (int face, int v), put3(c, OP_STENCIL, 1, (uint32_t)face, (uint32_t)v))
+CMD(SetStencilValueMask, (int face, int v), put3(c, OP_STENCIL, 2, (uint32_t)face, (uint32_t)v))
+
+CMD(SetAlphaRef, (float ref), put_st1(c, ST_ALPHA_REF, float_bits(ref)))
+CMD(SetLineWidth, (float w), put_st1(c, ST_LINE_WIDTH, float_bits(w)))
+CMD(SetPointSize, (float s), put_st1(c, ST_POINT_SIZE, float_bits(s)))
+CMD(SetSampleMask, (int m), put_st1(c, ST_SAMPLE_MASK, (uint32_t)m))
+CMD(SetDepthClamp, (uint32_t on), put_st1(c, ST_DEPTH_CLAMP, nvn_bool(on)))
+CMD(SetConservativeRasterEnable, (uint32_t on), put_st1(c, ST_CONSERVATIVE, nvn_bool(on)))
+CMD(SetConservativeRasterDilate, (float d), put_st1(c, ST_DILATE, float_bits(d)))
+CMD(SetSubpixelPrecisionBias, (int x, int y),
+    put_st(c, ST_SUBPIXEL_BIAS, 2, ((const int[2]){x, y})))
+/* Arrays, all or nothing. */
+CMD(SetBlendColor, (const float *rgba), if (rgba) put_st(c, ST_BLEND_COLOR, 4, rgba))
+CMD(SetOuterTessellationLevels, (const float *v), if (v) put_st(c, ST_TESS_OUTER, 4, v))
+CMD(SetInnerTessellationLevels, (const float *v), if (v) put_st(c, ST_TESS_INNER, 2, v))
+CMD(BindCoverageModulationTable, (const float *v), if (v) put_st(c, ST_COVERAGE_TABLE, 16, v))
+
+/* NVN2: the vertex that gives a flat-shaded primitive its values, 0 the
+   first, 1 the last. The console's driver has the same values in the 3D
+   class's SET_PROVOKING_VERTEX (0x1684; nxnative) as deko3d in its
+   rasterizer state (nvn_dk.c rast_bind). */
+static void nvnCommandBufferSetProvokingVertexMode(O2nNvnCmd *c, int mode)
+{
+    NOTE_ONCE("NVN: SetProvokingVertexMode %d (the %s vertex) first set", mode,
+              mode ? "last" : "first");
+    put_st1(c, ST_PROVOKING, mode != 0);
+}
+
+/* An NVNviewportSwizzle is four ints, x to w, with deko3d's values: recorded
+   as the bytes of a word. */
+static void nvnCommandBufferSetViewportSwizzles(O2nNvnCmd *c, int first, int n, const int *sw)
+{
+    if (first < 0 || n <= 0 || first > 16 - n || !sw) {
+        return;
+    }
+    uint32_t v[2 + 16] = {(uint32_t)first, (uint32_t)n};
+    for (int i = 0; i < n * 4; i++) {
+        v[2 + i / 4] |= (uint32_t)(sw[i] & 7) << i % 4 * 8;
+    }
+    put_st(c, ST_VIEWPORT_SWIZZLE, 2 + (uint32_t)n, v);
+}
+
+CMD(SetRenderEnable, (uint32_t on), put_st1(c, ST_RENDER_ENABLE, nvn_bool(on)))
+/* NVN2, taken to be like SetRenderEnable. */
+CMD(SetComputeEnable, (uint32_t on), put_st1(c, ST_COMPUTE_ENABLE, nvn_bool(on)))
+CMD(SetCopyEnable, (uint32_t on), put_st1(c, ST_COPY_ENABLE, nvn_bool(on)))
+
+/* Until the next SetRenderEnable, draws only while two counter reports, the
+   64-bit values at a and a + 16, are equal (mode 0) or are not (1). This is
+   the 3D engine's render condition, which the Switch 1 driver sets with the
+   address and mode 3 or 4 at method 0x554, and for other modes not at all. */
+static void nvnCommandBufferSetRenderEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
+{
+    static bool noted;
+    const uint64_t gpu = game_buf_addr(a, 32, "conditional render's counters", &noted);
+    if (!gpu || (mode != 0 && mode != 1)) {
+        put3(c, OP_UNSUPPORTED, U_CONDITIONAL, 0, 0);
+        return;
+    }
+    NOTE_ONCE("NVN: SetRenderEnableConditional first set: mode %d (draw while the counters "
+              "are %s), counters at 0x%lx, GPU 0x%lx",
+              mode, mode ? "not equal" : "equal", (unsigned long)a, (unsigned long)gpu);
+    const uint32_t v[3] = {(uint32_t)mode, (uint32_t)gpu, (uint32_t)(gpu >> 32)};
+    put_st(c, ST_RENDER_COND, 3, v);
+}
+
+/* --- binds ----------------------------------------------------------------------------------------- */
+
+/* NVNbufferRange */
+typedef struct {
+    uint64_t addr, size;
+} NvnBufferRange;
+
+static void nvnCommandBufferBindProgram(O2nNvnCmd *c, const NvnProg *p, int stages)
+{
+    RECORD(c, OP_PROGRAM, RecProgram, p && p->magic == NVN_PROG_MAGIC ? p->slot : 0,
+           (uint32_t)stages);
+}
+
+static void put_buffer(O2nNvnCmd *c, uint32_t op, int stage, int i, uint64_t a, uint64_t n)
+{
+    static const char *const what[3] = {"uniform buffer bind", "storage buffer bind",
+                                        "vertex buffer bind"};
+    static bool noted[3];
+    const uint32_t k = op == OP_UBO ? 0 : op == OP_SSBO ? 1 : 2;
+    RECORD(c, op, RecBuffer, (uint32_t)stage, (uint32_t)i,
+           game_buf_addr(a, n, what[k], &noted[k]), n);
+}
+
+static void put_buffers(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
+                        const NvnBufferRange *b)
+{
+    for (int i = 0; b && i < n; i++) {
+        put_buffer(c, op, stage, first + i, b[i].addr, b[i].size);
+    }
+}
+
+static void put_handle(O2nNvnCmd *c, uint32_t op, int stage, int i, uint64_t h)
+{
+    RECORD(c, op, RecHandle, (uint32_t)stage, (uint32_t)i, h);
+}
+
+static void put_handles(O2nNvnCmd *c, uint32_t op, int stage, int first, int n, const uint64_t *h)
+{
+    for (int i = 0; h && i < n; i++) {
+        put_handle(c, op, stage, first + i, h[i]);
+    }
+}
+
+CMD(BindUniformBuffer, (int st, int i, uint64_t a, size_t n), put_buffer(c, OP_UBO, st, i, a, n))
+CMD(BindStorageBuffer, (int st, int i, uint64_t a, size_t n), put_buffer(c, OP_SSBO, st, i, a, n))
+CMD(BindVertexBuffer, (int i, uint64_t a, size_t n), put_buffer(c, OP_VBUF, 0, i, a, n))
+CMD(BindUniformBuffers, (int st, int first, int n, const NvnBufferRange *b),
+    put_buffers(c, OP_UBO, st, first, n, b))
+CMD(BindStorageBuffers, (int st, int first, int n, const NvnBufferRange *b),
+    put_buffers(c, OP_SSBO, st, first, n, b))
+CMD(BindVertexBuffers, (int first, int n, const NvnBufferRange *b),
+    put_buffers(c, OP_VBUF, 0, first, n, b))
+
+/* Separate textures and samplers: the shader puts the two together, so the
+   replay keeps them in tables like the driver's (nvn_dk.c c2_word). */
+CMD(BindTexture, (int st, int i, uint64_t h), put_handle(c, OP_TEXTURE, st, i, h))
+CMD(BindImage, (int st, int i, uint64_t h), put_handle(c, OP_IMAGE, st, i, h))
+CMD(BindSeparateTexture, (int st, int i, uint64_t h), put_handle(c, OP_SEP_TEXTURE, st, i, h))
+CMD(BindSeparateSampler, (int st, int i, uint64_t h), put_handle(c, OP_SEP_SAMPLER, st, i, h))
+CMD(BindTextures, (int st, int first, int n, const uint64_t *h),
+    put_handles(c, OP_TEXTURE, st, first, n, h))
+CMD(BindImages, (int st, int first, int n, const uint64_t *h),
+    put_handles(c, OP_IMAGE, st, first, n, h))
+CMD(BindSeparateTextures, (int st, int first, int n, const uint64_t *h),
+    put_handles(c, OP_SEP_TEXTURE, st, first, n, h))
+CMD(BindSeparateSamplers, (int st, int first, int n, const uint64_t *h),
+    put_handles(c, OP_SEP_SAMPLER, st, first, n, h))
+
+static void put_pool(O2nNvnCmd *c, uint32_t op, const NvnDescPool *p)
+{
+    if (!p || p->magic != NVN_DPOOL_MAGIC) {
+        ONCE("NVN: binding an uninitialized texture or sampler pool");
+        return;
+    }
+    const uint64_t gpu = data_addr(p->pool, p->off, (uint64_t)at_least_one(p->n) * DESC_SIZE, false);
+    RECORD(c, op, RecPool, .addr = gpu, .n = (uint32_t)p->n);
+}
+CMD(SetTexturePool, (const NvnDescPool *p), put_pool(c, OP_TEX_POOL, p))
+CMD(SetSamplerPool, (const NvnDescPool *p), put_pool(c, OP_SAMP_POOL, p))
+
+/* --- deferred binds and push constants -----------------------------------------------------------
+ *
+ * NVN2's deferred commands take a pointer, and what it points at is read at
+ * the submit: the Switch 2 driver does it in nvnQueueSubmitCommands, and a
+ * game may put new values there as soon as that returns. Such a command is an
+ * OP_DEFER with the real record in it, which has a gap for the values, and
+ * the pointer. The commands of one call begin a piece of the recording, so
+ * defer_snapshot, which fills the gaps, need only look at piece starts. */
+
+/* Records op with `payload` bytes, of which the n at `at` are read from src
+   later. The payload, all zero, or NULL. */
+static void *put_defer(O2nNvnCmd *c, uint32_t op, size_t payload, size_t at, size_t n,
+                       const void *src)
+{
+    __atomic_store_n(&g_defer_used, true, __ATOMIC_RELAXED);
+    RecDefer *d = o2n_nvn_cmd_put(c, OP_DEFER, (uint32_t)(sizeof(*d) + payload));
+    if (!d) {
+        return NULL;
+    }
+    *d = (RecDefer){op, (uint16_t)at, (uint16_t)n, (uint64_t)(uintptr_t)src};
+    o2n_memset(d + 1, 0, payload);
+    return d + 1;
+}
+
+static void defer_handles(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
+                          const uint64_t *h)
+{
+    o2n_nvn_cmd_split(c);
+    for (int i = 0; h && i < n; i++) {
+        RecHandle *r = put_defer(c, op, sizeof(*r), offsetof(RecHandle, handle), 8, &h[i]);
+        if (!r) {
+            return;
+        }
+        r->stage = (uint32_t)stage;
+        r->slot = (uint32_t)(first + i);
+    }
+}
+
+static void defer_buffers(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
+                          const NvnBufferRange *b)
+{
+    _Static_assert(offsetof(RecBuffer, size) == offsetof(RecBuffer, addr) + 8,
+                   "a RecBuffer has an NvnBufferRange in it");
+    o2n_nvn_cmd_split(c);
+    for (int i = 0; b && i < n; i++) {
+        RecBuffer *r =
+            put_defer(c, op, sizeof(*r), offsetof(RecBuffer, addr), sizeof(b[i]), &b[i]);
+        if (!r) {
+            return;
+        }
+        r->stage = (uint32_t)stage;
+        r->slot = (uint32_t)(first + i);
+    }
+}
+
+CMD(BindTexturesDeferred, (int st, int first, int n, const uint64_t *h),
+    defer_handles(c, OP_TEXTURE, st, first, n, h))
+CMD(BindImagesDeferred, (int st, int first, int n, const uint64_t *h),
+    defer_handles(c, OP_IMAGE, st, first, n, h))
+CMD(BindSeparateTexturesDeferred, (int st, int first, int n, const uint64_t *h),
+    defer_handles(c, OP_SEP_TEXTURE, st, first, n, h))
+CMD(BindSeparateSamplersDeferred, (int st, int first, int n, const uint64_t *h),
+    defer_handles(c, OP_SEP_SAMPLER, st, first, n, h))
+CMD(BindUniformBuffersDeferred, (int st, int first, int n, const NvnBufferRange *b),
+    defer_buffers(c, OP_UBO, st, first, n, b))
+CMD(BindStorageBuffersDeferred, (int st, int first, int n, const NvnBufferRange *b),
+    defer_buffers(c, OP_SSBO, st, first, n, b))
+
+/* Reads the values of the deferred records at the start of a piece. */
+static void defer_piece(uint8_t *p, const uint8_t *end)
+{
+    static bool noted[2];
+    while (p + 8 + sizeof(RecDefer) <= end) {
+        const uint32_t *head = (const uint32_t *)p; /* op, size with these 8 bytes */
+        RecDefer *d = (RecDefer *)(p + 8);
+        if (head[0] != OP_DEFER || head[1] > (size_t)(end - p) ||
+            head[1] < 8 + sizeof(*d) + d->at + d->n) {
+            return;
+        }
+        uint8_t *record = (uint8_t *)(d + 1);
+        o2n_memcpy(record + d->at, (const void *)(uintptr_t)d->src, d->n);
+        if (d->op == OP_UBO || d->op == OP_SSBO) {
+            RecBuffer *b = (RecBuffer *)record;
+            const bool ssbo = d->op == OP_SSBO;
+            b->addr = game_buf_addr(b->addr, b->size,
+                                    ssbo ? "deferred storage buffer bind"
+                                         : "deferred uniform buffer bind",
+                                    &noted[ssbo]);
+        }
+        p += head[1];
+    }
+}
+
+/* The same for a whole command handle, on the thread that submits it. */
+static void defer_snapshot(uint64_t handle)
+{
+    const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
+    for (uint32_t i = 0; e && !((uintptr_t)e & 7) && i < O2N_NVN_WALK_MAX_ENTRIES; i++) {
+        const uint64_t entry = *e, kind = entry >> 62;
+        uint8_t *at = (uint8_t *)(uintptr_t)((entry & O2N_NVN_CTL_ADDR_MASK) << 3);
+        if (kind == O2N_NVN_CTL_PIECE) {
+            defer_piece(at, at + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3));
+            e++;
+        } else if (kind == O2N_NVN_CTL_LINK) {
+            e = (const uint64_t *)at;
+        } else {
+            return;
+        }
+    }
+}
+
+/* NVN2 push constants, n bytes into a block at off. The graphics stages share
+   a group of blocks, compute has one of its own. Deferred: data is read at
+   the submit. */
+static void push_const(O2nNvnCmd *c, bool compute, uint64_t block, uint64_t off, uint64_t n,
+                       const void *data, bool deferred)
+{
+    const uint64_t at = block * O2N_PUSH_BLOCK + off;
+    if (!data || !n || block >= O2N_PUSH_GROUP / O2N_PUSH_BLOCK || off >= O2N_PUSH_GROUP ||
+        at >= O2N_PUSH_GROUP || n > O2N_PUSH_GROUP - at || ((at | n) & 3)) {
+        ONCE("NVN: push constants into block %lu at 0x%lx (0x%lx bytes): outside the 8 blocks "
+             "of 0x100 bytes or not in whole words; dropped",
+             (unsigned long)block, (unsigned long)off, (unsigned long)n);
+        return;
+    }
+    RecPush *r;
+    const size_t size = sizeof(*r) + n;
+    if (deferred) {
+        o2n_nvn_cmd_split(c);
+        r = put_defer(c, OP_PUSH_CONST, size, sizeof(*r), n, data);
+    } else {
+        r = o2n_nvn_cmd_put(c, OP_PUSH_CONST, (uint32_t)size);
+        if (r) {
+            o2n_memcpy(r->data, data, n);
+        }
+    }
+    if (r) {
+        r->compute = compute;
+        r->offset = (uint16_t)at;
+        r->size = (uint32_t)n;
+    }
+}
+CMD(PushGraphicsConstants, (uint64_t block, uint64_t off, uint64_t n, const void *data),
+    push_const(c, false, block, off, n, data, false))
+CMD(PushGraphicsConstantsDeferred, (uint64_t block, uint64_t off, uint64_t n, const void *data),
+    push_const(c, false, block, off, n, data, true))
+CMD(PushComputeConstants, (uint64_t block, uint64_t off, uint64_t n, const void *data),
+    push_const(c, true, block, off, n, data, false))
+CMD(PushComputeConstantsDeferred, (uint64_t block, uint64_t off, uint64_t n, const void *data),
+    push_const(c, true, block, off, n, data, true))
+
+/* --- draws and dispatches ---------------------------------------------------------------------------- */
+
+static void put_draw(O2nNvnCmd *c, int prim, int first, int n, int base_instance, int instances)
+{
+    RECORD(c, OP_DRAW, RecDraw, .prim = (uint32_t)prim, .first = (uint32_t)first,
+           .count = (uint32_t)n, .base_instance = (uint32_t)base_instance,
+           .instances = (uint32_t)instances);
+}
+CMD(DrawArrays, (int prim, int first, int n), put_draw(c, prim, first, n, 0, 1))
+CMD(DrawArraysInstanced, (int prim, int first, int n, int base_instance, int instances),
+    put_draw(c, prim, first, n, base_instance, instances))
+
+/* NVNindexType: bytes, shorts, ints. */
+static uint32_t index_size(int type)
+{
+    return type == 0 ? 1 : type == 1 ? 2 : 4;
+}
+
+static void put_draw_idx(O2nNvnCmd *c, int prim, int type, int n, uint64_t ib, int base_vertex,
+                         int base_instance, int instances)
+{
+    static bool noted;
+    /* The address is for all indices: a GPU block with only the first of
+       them would not do. */
+    RECORD(c, OP_DRAW_IDX, RecDrawIdx, .prim = (uint32_t)prim, .type = (uint32_t)type,
+           .count = (uint32_t)n, .base_vertex = base_vertex,
+           .base_instance = (uint32_t)base_instance, .instances = (uint32_t)instances,
+           .ib = game_idx_addr(ib, n > 0 ? (uint64_t)n * index_size(type) : 1,
+                               "indexed draw's index buffer", &noted));
+}
+CMD(DrawElements, (int prim, int type, int n, uint64_t ib),
+    put_draw_idx(c, prim, type, n, ib, 0, 0, 1))
+CMD(DrawElementsBaseVertex, (int prim, int type, int n, uint64_t ib, int base_vertex),
+    put_draw_idx(c, prim, type, n, ib, base_vertex, 0, 1))
+CMD(DrawElementsInstanced,
+    (int prim, int type, int n, uint64_t ib, int base_vertex, int base_instance, int instances),
+    put_draw_idx(c, prim, type, n, ib, base_vertex, base_instance, instances))
+
+/* How many bytes from ib on n indexed indirect draws read, going by what the
+   CPU sees now in their arguments (at args, stride apart: count, instances,
+   first index, ...). The GPU can still change them, but usually only the
+   instance counts (culling). 1: not known, or no pool has them all. */
+static uint64_t indirect_index_bytes(uint64_t ib, int type, uint64_t args, uint32_t n,
+                                     uint64_t stride)
+{
+    uint64_t off, end = 0;
+    bool cross;
+    if (!cpu_grain_hit(args) || gpu_given(args)) {
+        return 1; /* a GPU address: the CPU has other things there, or nothing */
+    }
+    const uint32_t slot = cpu_pool(args, (n - 1) * stride + 12, &off, &cross);
+    if (!slot || (pool_at(slot)->flags & NVN_POOL_CPU_NO_ACCESS)) {
+        return 1;
+    }
+    for (; n; n--, args += stride) {
+        const volatile uint32_t *draw = (const volatile uint32_t *)(uintptr_t)args;
+        const uint64_t last = (uint64_t)draw[2] + draw[0];
+        end = last > end ? last : end;
+    }
+    end *= index_size(type);
+    return end && cpu_pool(ib, end, &off, &cross) ? end : 1;
+}
+
+/* Arguments of one draw or many; the two kinds of draw share a log line. */
+static uint64_t indirect_args(uint64_t a, uint64_t n)
+{
+    static bool noted;
+    return game_buf_addr(a, n, "indirect draw's arguments", &noted);
+}
+CMD(DrawArraysIndirect, (int prim, uint64_t args),
+    RECORD(c, OP_DRAW_INDIRECT, RecDrawIndirect, .prim = (uint32_t)prim,
+           .indirect = indirect_args(args, 16)))
+
+static void nvnCommandBufferDrawElementsIndirect(O2nNvnCmd *c, int prim, int type, uint64_t ib,
+                                                 uint64_t args)
+{
+    static bool noted;
+    RECORD(c, OP_DRAW_IDX_INDIRECT, RecDrawIndirect, .prim = (uint32_t)prim,
+           .type = (uint32_t)type,
+           .ib = game_idx_addr(ib, indirect_index_bytes(ib, type, args, 1, 20),
+                               "indirect draw's index buffer", &noted),
+           .indirect = indirect_args(args, 20));
+}
+
+/* type ~0: draws without indices. The size of the index buffer is found from
+   256 draws at most. */
+static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint64_t args,
+                       uint64_t count, int max, int64_t stride)
+{
+    static bool noted[3];
+    RecMultiDraw *r = o2n_nvn_cmd_put(c, OP_MULTI_DRAW_COUNT, sizeof(*r));
+    if (!r) {
+        return;
+    }
+    uint64_t bytes = 1;
+    if (type != ~0u) {
+        const uint32_t look = at_least_one(max);
+        bytes = indirect_index_bytes(ib, (int)type, args, look < 256 ? look : 256,
+                                     stride > 0 ? (uint64_t)stride : 20);
+    }
+    r->prim = (uint32_t)prim;
+    r->type = type;
+    r->ib = game_idx_addr(ib, bytes, "multi-draw's index buffer", &noted[0]);
+    r->indirect = game_buf_addr(args, 16, "multi-draw's arguments", &noted[1]);
+    r->count = game_buf_addr(count, 4, "multi-draw's count", &noted[2]);
+    r->max = max > 0 ? (uint32_t)max : 0;
+    r->stride = stride > 0 ? (uint32_t)stride : 0;
+}
+CMD(MultiDrawArraysIndirectCount,
+    (int prim, uint64_t args, uint64_t count, int max, int64_t stride),
+    multi_draw(c, prim, ~0u, 0, args, count, max, stride))
+CMD(MultiDrawElementsIndirectCount,
+    (int prim, int type, uint64_t ib, uint64_t args, uint64_t count, int max, int64_t stride),
+    multi_draw(c, prim, (uint32_t)type, ib, args, count, max, stride))
+
+CMD(DispatchCompute, (int x, int y, int z),
+    put3(c, OP_DISPATCH, (uint32_t)x, (uint32_t)y, (uint32_t)z))
+
+static void nvnCommandBufferDispatchComputeIndirect(O2nNvnCmd *c, uint64_t args)
+{
+    static bool noted;
+    RECORD(c, OP_DISPATCH_INDIRECT, RecBuffer, .stage = NVN_STAGE_COMPUTE,
+           .addr = game_buf_addr(args, 12, "indirect dispatch's arguments", &noted), .size = 12);
+}
+
+/* --- copies ---------------------------------------------------------------------------------------------- */
+
+/* Data that the CPU tiled or that is watched may be where the GPU writes. */
+static void range_gpu_written(uint64_t dst, uint64_t n)
+{
+    watch_copied(dst, n);
+    tiled_copied(dst, n);
+}
+
+static void nvnCommandBufferCopyBufferToBuffer(O2nNvnCmd *c, uint64_t src, uint64_t dst, size_t n,
+                                               int flags)
+{
+    static bool noted_src, noted_dst;
+    src = game_buf_addr(src, n, "CopyBufferToBuffer source", &noted_src);
+    dst = game_buf_addr(dst, n, "CopyBufferToBuffer destination", &noted_dst);
+    range_gpu_written(dst, n);
+    RECORD(c, OP_COPY_BUF, RecCopyBuf, .src = src, .dst = dst, .size = n,
+           .flags = (uint32_t)flags);
+}
+
+static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, uint32_t value)
+{
+    static bool noted;
+    dst = game_buf_addr(dst, n, "ClearBuffer destination", &noted);
+    range_gpu_written(dst, n);
+    RECORD(c, OP_CLEAR_BUF, RecClearBuf, .dst = dst, .size = n, .value = value);
+}
+
+/* The bytes of a buffer that a copy to or from region r of t covers, with the
+   copy strides or packed; 0 if they cannot be told. */
+static uint64_t region_bytes(const O2nNvnCmd *c, const NvnTex *t, const NvnCopyRegion *r)
+{
+    uint32_t bw = 0, bh = 0, block = 0;
+    const O2nNvnFormat *f = t && t->magic == NVN_TEX_MAGIC ? o2n_nvn_format(t->format) : NULL;
+    if (f) {
+        block = o2n_dk_format_block(f->image, &bw, &bh);
+    }
+    return r ? o2n_copy_extent(r->width, r->height, r->depth, bw, bh, block, c->copy_row,
+                               c->copy_image)
+             : 0;
+}
+
+static void nvnCommandBufferCopyBufferToTexture(O2nNvnCmd *c, uint64_t src, const NvnTex *t,
+                                                const NvnView *v, const NvnCopyRegion *region,
+                                                int flags)
+{
+    static bool noted;
+    src = game_buf_addr(src, region_bytes(c, t, region), "CopyBufferToTexture source", &noted);
+    tex_gpu_written(t, "a GPU buffer-to-texture copy");
+    RecCopyB2T *r = o2n_nvn_cmd_put(c, OP_COPY_B2T, sizeof(*r));
+    if (r) {
+        r->src = src;
+        r->row = c->copy_row;
+        r->image = c->copy_image;
+        target(&r->dst, t, v);
+        r->r = *region;
+        r->flags = (uint32_t)flags;
+    }
+}
+
+static void nvnCommandBufferCopyTextureToBuffer(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
+                                                const NvnCopyRegion *region, uint64_t dst,
+                                                int flags)
+{
+    static bool noted;
+    const uint64_t n = region_bytes(c, t, region);
+    dst = game_buf_addr(dst, n, "CopyTextureToBuffer destination", &noted);
+    if (n) {
+        range_gpu_written(dst, n);
+    }
+    RecCopyT2B *r = o2n_nvn_cmd_put(c, OP_COPY_T2B, sizeof(*r));
+    if (r) {
+        target(&r->src, t, v);
+        r->r = *region;
+        r->flags = (uint32_t)flags;
+        r->reserved = 0;
+        r->dst = dst;
+        r->row = c->copy_row;
+        r->image = c->copy_image;
+    }
+}
+
+/* One side of a copy between textures: is it one whole level, *level? */
+static bool whole_level(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
+                        uint32_t *level)
+{
+    *level = v->set & NVN_VIEW_LEVELS ? v->base_level : 0;
+    return !(v->set & NVN_VIEW_FORMAT) && t->width > 0 && t->height > 0 && !r->x && !r->y &&
+           (uint32_t)r->width == o2n_ls_side((uint32_t)t->width, *level) &&
+           (uint32_t)r->height == o2n_ls_side((uint32_t)t->height, *level);
+}
+
+/* Of two textures with the same compressed blocks, one is some levels larger
+   than the other (texture_size), and the game copies a whole level to the
+   level of the same number: it has to go to the level of the same size
+   (o2n/levelshift.h). False: there is none, so no copy. */
+static bool level_match(const NvnTex *s, const RecTarget *from, const NvnCopyRegion *sr,
+                        const NvnTex *d, RecTarget *to, NvnCopyRegion *dr)
+{
+    uint32_t level, dst_level, up = 0;
+    if (!from->tex || !to->tex || !whole_level(s, &from->view, sr, &level) ||
+        !whole_level(d, &to->view, dr, &dst_level) || level != dst_level ||
+        sr->depth != dr->depth) {
+        return true;
+    }
+    const uint32_t block = format_block(s->format);
+    if (block == 0x11 || block != format_block(d->format)) {
+        return true;
+    }
+    int shift = o2n_level_shift((uint32_t)s->width, (uint32_t)s->height, at_least_one(s->levels),
+                                (uint32_t)d->width, (uint32_t)d->height,
+                                at_least_one(d->levels), level, &up);
+    if (shift == O2N_LS_ASIS) {
+        return true;
+    }
+    if (shift == O2N_LS_DROP) {
+        return false;
+    }
+    to->view.set |= NVN_VIEW_LEVELS;
+    to->view.base_level = (uint8_t)(level + up);
+    to->view.nlevels = 1;
+    dr->width = sr->width;
+    dr->height = sr->height;
+    tex_skip(d, up);
+    return true;
+}
+
+/* mark, REC_T2T_*: the game's copy, or one that stands in for DLSS. */
+static void put_t2t(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv, const NvnCopyRegion *sr,
+                    const NvnTex *d, const NvnView *dv, const NvnCopyRegion *dr, int flags,
+                    uint32_t mark)
+{
+    RecTarget from, to;
+    NvnCopyRegion dst = *dr;
+    target(&from, s, sv);
+    target(&to, d, dv);
+    if (mark == REC_T2T_COPY && !level_match(s, &from, sr, d, &to, &dst)) {
+        return;
+    }
+    tex_gpu_written(d, "a GPU texture-to-texture copy");
+    RecCopyT2T *r = o2n_nvn_cmd_put(c, OP_COPY_T2T, sizeof(*r));
+    if (r) {
+        r->src = from;
+        r->dst = to;
+        r->sr = *sr;
+        r->dr = dst;
+        r->flags = (uint32_t)flags;
+        r->mark = mark;
+    }
+}
+CMD(CopyTextureToTexture,
+    (const NvnTex *s, const NvnView *sv, const NvnCopyRegion *sr, const NvnTex *d,
+     const NvnView *dv, const NvnCopyRegion *dr, int flags),
+    put_t2t(c, s, sv, sr, d, dv, dr, flags, REC_T2T_COPY))
+
+/* The Tiled ones too: on the console they do the same within its tiled
+   cache; here it is done after the pass. */
+static void nvnCommandBufferDownsampleTextureView(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv,
+                                                  const NvnTex *d, const NvnView *dv)
+{
+    tex_gpu_written(d, "a multisample resolve");
+    RecResolve *r = o2n_nvn_cmd_put(c, OP_RESOLVE, sizeof(*r));
+    if (r) {
+        target(&r->src, s, sv);
+        target(&r->dst, d, dv);
+    }
+}
+CMD(Downsample, (const NvnTex *s, const NvnTex *d),
+    nvnCommandBufferDownsampleTextureView(c, s, NULL, d, NULL))
+
+/* Writes into a uniform buffer in order with the draws, in several records if
+   it is much: deko3d takes at most 0x7FFC bytes at once. */
+static void nvnCommandBufferUpdateUniformBuffer(O2nNvnCmd *c, uint64_t ubo, size_t ubo_size,
+                                                int64_t off, size_t n, const void *data)
+{
+    static bool noted;
+    if (!data || off < 0 || ubo_size > 0x10000 || (uint64_t)off > ubo_size ||
+        n > ubo_size - (uint64_t)off) {
+        ONCE("NVN: a uniform buffer update outside its buffer (offset 0x%lx, 0x%lx bytes, "
+             "buffer 0x%lx); skipped",
+             (unsigned long)off, (unsigned long)n, (unsigned long)ubo_size);
+        return;
+    }
+    ubo = game_buf_addr(ubo, ubo_size, "UpdateUniformBuffer's buffer", &noted);
+    const uint8_t *src = data;
+    uint32_t at = (uint32_t)off, left = (uint32_t)n;
+    while (left) {
+        const uint32_t k = left < 0x7000 ? left : 0x7000;
+        RecUpdateUbo *r = o2n_nvn_cmd_put(c, OP_UPDATE_UBO, sizeof(*r) + k);
+        if (!r) {
+            return;
+        }
+        *r = (RecUpdateUbo){.ubo = ubo, .ubo_size = (uint32_t)ubo_size, .off = at, .size = k};
+        o2n_memcpy(r->data, src, k);
+        src += k;
+        at += k;
+        left -= k;
+    }
+}
+
+/* --- barriers, syncs, counters and events ---------------------------------------------------------------- */
+
+CMD(Barrier, (int bits), put1(c, OP_BARRIER, (uint32_t)bits))
+
+/* The condition and flags do not matter here. */
+static void nvnCommandBufferFenceSync(O2nNvnCmd *c, NvnSync *s)
+{
+    const uint32_t slot = sync_slot(s);
+    if (put1(c, OP_FENCE, slot) && slot) {
+        /* From now on a wait for it has to wait for queued work, as the
+           submit of this may be queued (NvnSyncHost). */
+        __atomic_store_n(&g_nvn.syncs[slot - 1].cmd_fenced, 1u, __ATOMIC_RELEASE);
+        sync_fenced(slot);
+    }
+}
+
+static void nvnCommandBufferWaitSync(O2nNvnCmd *c, const NvnSync *s)
+{
+    const uint32_t slot = sync_slot(s);
+    if (slot) {
+        /* State 3: of a window texture that a queued present will free
+           (gpu_present_wait = game). The replay cannot run a present in the
+           middle of a submit, so the wait is here. */
+        NvnSyncHost *h = &g_nvn.syncs[slot - 1];
+        if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 3) {
+            (void)present_sync_wait(h, UINT64_MAX);
+        }
+    }
+    put1(c, OP_WAIT, slot);
+}
+
+/* slot 1 instead of 0: reset the counter. */
+static void nvnCommandBufferReportCounter(O2nNvnCmd *c, int type, uint64_t a)
+{
+    static bool noted;
+    RECORD(c, OP_COUNTER, RecBuffer, .stage = (uint32_t)type,
+           .addr = game_buf_addr(a, 16, "ReportCounter destination", &noted));
+}
+CMD(ResetCounter, (int type), RECORD(c, OP_COUNTER, RecBuffer, .stage = (uint32_t)type, .slot = 1))
+
+static void nvnCommandBufferReportValue(O2nNvnCmd *c, uint32_t value, uint64_t a)
+{
+    static bool noted;
+    RECORD(c, OP_REPORT_VALUE, RecBuffer, .slot = value,
+           .addr = game_buf_addr(a, 4, "ReportValue destination", &noted), .size = 4);
+}
+
+/* The GPU address of an event, a word in a pool; 0 if it has none. */
+static uint64_t event_gpu(const NvnEvent *e)
+{
+    if (!e || e->magic != NVN_EVENT_MAGIC) {
+        ONCE("NVN: a GPU signal or wait on an uninitialized event; skipped");
+        return 0;
+    }
+    uint64_t gpu = data_addr(e->pool, e->off, 4, false);
+    if (!gpu) {
+        ONCE("NVN: an event's memory has no GPU address; its signals and waits are skipped");
+    }
+    return gpu;
+}
+
+static void nvnCommandBufferSignalEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, int where,
+                                        int flags, uint32_t value)
+{
+    const uint64_t gpu = event_gpu(e);
+    if (gpu) {
+        RECORD(c, OP_EVENT, RecEvent, .gpu = gpu, .mode = (uint32_t)mode, .loc = (uint32_t)where,
+               .value = value);
+    }
+}
+
+/* With the game's mode: 0 is this very value and not "this or later", as on
+   the Switch 2 (GPFIFO acquire 0x1001). A game may set its events to
+   0xFFFFFFFF each frame before it counts 0, 1, 2 from one queue to another:
+   the last frame's values must not do. */
+static void nvnCommandBufferWaitEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, uint32_t value)
+{
+    const uint64_t gpu = event_gpu(e);
+    if (gpu) {
+        RECORD(c, OP_EVENT, RecEvent, .gpu = gpu, .wait = 1, .mode = (uint32_t)mode,
+               .value = value);
     }
 }
 
@@ -9191,7 +8652,7 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
        scene (scene_upscale) the replay runs that upscaler in its place
        (nvn_dk.c dlss_upscale), else it is the filtered copy. */
     nvnCommandBufferBarrier(c, NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE);
-    t2t_put(c, in, NULL, &sr, out, NULL, &dr, NVN_COPY_LINEAR_FILTER, REC_T2T_DLSS);
+    put_t2t(c, in, NULL, &sr, out, NULL, &dr, NVN_COPY_LINEAR_FILTER, REC_T2T_DLSS);
     nvnCommandBufferBarrier(c, NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE);
 }
 
