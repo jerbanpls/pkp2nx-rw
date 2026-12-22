@@ -7756,225 +7756,139 @@ static void nvnCommandBufferWaitEvent(O2nNvnCmd *c, const NvnEvent *e, int mode,
     }
 }
 
-/* --- more device, queue, memory pool and event calls ---------------------------------------- */
+/* --- device, queue and pool: the rest ---------------------------------------------------------- */
 
 static uint64_t nvnDeviceGetTexelFetchHandle(const NvnDev *d, int id)
 {
-    (void)d;
-    return (uint64_t)(uint32_t)id;
+    return (uint32_t)id;
 }
 
-/* The two halves of a combined handle (nvnDeviceGetTextureHandle). */
-static uint64_t nvnDeviceGetSeparateTextureHandle(const NvnDev *d, int id)
-{
-    (void)d;
-    return (uint64_t)(uint32_t)id;
-}
-
+/* nvnDeviceGetTextureHandle in two halves; the texture's is the same as the
+   texel fetch handle. */
 static uint64_t nvnDeviceGetSeparateSamplerHandle(const NvnDev *d, int id)
 {
-    (void)d;
     return (uint64_t)(uint32_t)id << 20;
 }
 
-/* The CPU's clock (the GPU's timer is not readable here; the two need not
-   start together). */
+/* The CPU cannot read the GPU's timer here, so this is its own clock, which
+   may have another start. */
 static uint64_t nvnDeviceGetCurrentTimestampInNanoseconds(const NvnDev *d)
 {
-    (void)d;
     return armTicksToNs(armGetSystemTick());
 }
 
-/* NVNcounterData: counter, then timestamp. With gpu_timestamps ns a report
-   is converted in place once its submit is done; raw ones are converted
-   here (614.4 ticks a microsecond). */
+/* data: an NVNcounterData, the counter and then the timestamp. That is in ns
+   already, unless gpu_timestamps = raw: then it counts at 614.4 MHz. */
 static uint64_t nvnDeviceGetTimestampInNanoseconds(const NvnDev *d, const uint64_t *data)
 {
-    (void)d;
     if (!data) {
         return 0;
     }
-    uint64_t t = data[1];
-    return o2n_nvn_ts_mode() == O2N_TS_RAW ? t / 384 * 625 + t % 384 * 625 / 384 : t;
+    const uint64_t t = data[1];
+    if (o2n_nvn_ts_mode() != O2N_TS_RAW) {
+        return t;
+    }
+    return t / 384 * 625 + t % 384 * 625 / 384; /* in two parts: no overflow */
 }
 
-static void nvnDeviceInstallDebugCallback(NvnDev *d, void *cb, void *user, uint32_t enable)
+static void nvnDeviceInstallDebugCallback(NvnDev *d)
 {
-    (void)d;
-    (void)cb;
-    (void)user;
-    (void)enable;
     NOTE_ONCE("NVN: a debug callback was installed; there is no debug layer here, so it is never "
+              "called");
+}
+
+static void nvnDeviceWalkDebugDatabase(const NvnDev *d)
+{
+    NOTE_ONCE("NVN: WalkDebugDatabase: there is no debug database here; the callback is not "
               "called");
 }
 
 static int nvnDeviceGenerateDebugDomainId(const NvnDev *d, const char *name)
 {
-    (void)d;
-    (void)name;
-    static int next;
-    return __atomic_add_fetch(&next, 1, __ATOMIC_RELAXED);
+    static int ids;
+    return COUNT(ids, 1);
 }
 
 static bool nvnDeviceIsExternalDebuggerAttached(const NvnDev *d)
 {
-    (void)d;
     return false;
 }
 
-static void nvnDeviceSetIntermediateShaderCache(NvnDev *d, int n)
-{
-    (void)d;
-    (void)n;
-}
-
-static void nvnDeviceWalkDebugDatabase(const NvnDev *d, int type, void *cb, void *user)
-{
-    (void)d;
-    (void)type;
-    (void)cb;
-    (void)user;
-    NOTE_ONCE("NVN: WalkDebugDatabase: there is no debug database here; the callback is not "
-              "called");
-}
-
-/* No zero-bandwidth clear table here: nothing is registered, clears with
-   any value still work. */
-static bool fast_clear_none(void)
+/* All of nvnDeviceRegisterFastClear*. */
+static bool fast_clear_none(NvnDev *d)
 {
     NOTE_ONCE("NVN: fast clear values are not registered on the Switch 1 backend (clears with "
               "any value still work)");
     return false;
 }
 
-static bool nvnDeviceRegisterFastClearColor(NvnDev *d, const float *c, int f)
-{
-    (void)d;
-    (void)c;
-    (void)f;
-    return fast_clear_none();
-}
-
-static bool nvnDeviceRegisterFastClearColori(NvnDev *d, const int *c, int f)
-{
-    (void)d;
-    (void)c;
-    (void)f;
-    return fast_clear_none();
-}
-
-static bool nvnDeviceRegisterFastClearColorui(NvnDev *d, const uint32_t *c, int f)
-{
-    (void)d;
-    (void)c;
-    (void)f;
-    return fast_clear_none();
-}
-
-static bool nvnDeviceRegisterFastClearDepth(NvnDev *d, float z)
-{
-    (void)d;
-    (void)z;
-    return fast_clear_none();
-}
-
-static bool nvnDeviceRegisterFastClearStencil(NvnDev *d, int s)
-{
-    (void)d;
-    (void)s;
-    return fast_clear_none();
-}
-
-/* NVNqueueGetErrorResult: 0 no error, 1 an unknown GPU error. The error
-   info is not filled in (its layout is not known). */
+/* NVNqueueGetErrorResult: 0 none, 1 an unknown GPU error. info is left as it
+   is, as its layout is not known. */
 static int nvnQueueGetError(NvnQueue *q, void *info)
 {
-    (void)info;
-    if (!queue_slot(q)) {
-        return 0;
-    }
-    return __atomic_load_n(&g_nvn.queues[q->slot - 1].in_error, __ATOMIC_ACQUIRE) ? 1 : 0;
+    const uint32_t slot = queue_slot(q);
+    return slot && __atomic_load_n(&g_nvn.queues[slot - 1].in_error, __ATOMIC_ACQUIRE);
 }
 
-static size_t queue_mem_used(void)
+/* nvnQueueGetTotal{Command,Compute,Control}MemoryUsed. */
+static size_t queue_memory_used(NvnQueue *q)
 {
     NOTE_ONCE("NVN: queue memory use is not counted (the queues keep their own command rings); "
               "0 returned");
     return 0;
 }
 
-static size_t nvnQueueGetTotalCommandMemoryUsed(NvnQueue *q)
-{
-    (void)q;
-    return queue_mem_used();
-}
-
-static size_t nvnQueueGetTotalComputeMemoryUsed(NvnQueue *q)
-{
-    (void)q;
-    return queue_mem_used();
-}
-
-static size_t nvnQueueGetTotalControlMemoryUsed(NvnQueue *q)
-{
-    (void)q;
-    return queue_mem_used();
-}
-
-static void nvnQueueResetMemoryUsageCounts(NvnQueue *q)
-{
-    (void)q;
-}
-
-/* Virtual pools: the GPU pages are mapped on the service thread
-   (nvn_vpool.c). Requests go over in batches; the first refused one ends the
-   call with false, the ones before it stay done. */
-#define VMAP_BATCH 16
-static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const void *req)
+/* Maps parts of memory pools into a virtual one. The service thread does it
+   (nvn_vpool.c), some requests at a time; at the first that fails this stops,
+   and those before it stay mapped. */
+static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const NvnMapRequest *req)
 {
     FIRST("nvnMemoryPoolMapVirtual");
-    NvnPoolHost *h = pool_host(p);
-    if (!h || !(p->flags & NVN_POOL_VIRTUAL) || n < 0 || (n && !req)) {
+    if (!pool_host(p) || !(p->flags & NVN_POOL_VIRTUAL) || n < 0 || (n && !req)) {
         ONCE("NVN: MapVirtual on pool %u (flags 0x%x, %d requests), which is no virtual memory "
              "pool; refused",
              p ? p->slot : 0, p ? p->flags : 0, n);
         return false;
     }
-    const NvnMapRequest *r = req;
-    NvnVmapReq q[VMAP_BATCH];
-    for (int i = 0; i < n;) {
-        uint32_t k = 0;
-        for (; k < VMAP_BATCH && i < n; k++, i++) {
-            const NvnPool *ph = r[i].phys;
-            if (ph && !pool_host(ph)) {
-                ONCE("NVN: MapVirtual request %d names no memory pool; refused", i);
+    NvnVmapReq some[16];
+    uint32_t have = 0;
+    for (int i = 0; i < n; i++) {
+        const NvnPool *phys = req[i].phys; /* NULL: unmap */
+        if (phys && !pool_host(phys)) {
+            ONCE("NVN: MapVirtual request %d names no memory pool; refused", i);
+            return false;
+        }
+        some[have++] = (NvnVmapReq){.pslot = phys ? phys->slot : 0,
+                                    .storage_class = req[i].storage_class,
+                                    .poff = req[i].poff,
+                                    .voff = req[i].voff,
+                                    .size = req[i].size};
+        if (have == sizeof(some) / sizeof(some[0]) || i == n - 1) {
+            NvnCall c = {.op = NC_VMAP, .a = {p->slot, have}, .p = {some}};
+            if (rpc(&c)) {
                 return false;
             }
-            q[k].pslot = ph ? ph->slot : 0;
-            q[k].storage_class = r[i].storage_class;
-            q[k].poff = r[i].poff;
-            q[k].voff = r[i].voff;
-            q[k].size = r[i].size;
-        }
-        NvnCall c = {.op = NC_VMAP, .a = {p->slot, k}, .p = {q}};
-        if (rpc(&c) != 0) {
-            return false;
+            have = 0;
         }
     }
     return true;
 }
 
+/* --- events: a word in a pool that the CPU and the GPU signal and read --------------------------- */
+
 static bool nvnEventInitialize(NvnEvent *e, const NvnEventBuilder *b)
 {
     FIRST("nvnEventInitialize");
+    const NvnPool *p = b ? b->pool : NULL;
+    const bool ok = p && p->magic == NVN_POOL_MAGIC && p->mem && b->off >= 0 &&
+                    (uint64_t)b->off + 4 <= p->size;
     o2n_memset(e, 0, sizeof(*e));
-    if (!b || !b->pool || b->pool->magic != NVN_POOL_MAGIC || b->off < 0 || !b->pool->mem ||
-        (uint64_t)b->off + 4 > b->pool->size) {
+    if (!ok) {
         ONCE("NVN: an event without valid storage; not initialized");
         return false;
     }
     e->magic = NVN_EVENT_MAGIC;
-    e->pool = b->pool;
+    e->pool = p;
     e->off = b->off;
     return true;
 }
@@ -7984,158 +7898,155 @@ static void nvnEventFinalize(NvnEvent *e)
     e->magic = 0;
 }
 
-static volatile uint32_t *event_cpu(const NvnEvent *e)
+static uint32_t *event_word(const NvnEvent *e)
 {
-    if (!e || e->magic != NVN_EVENT_MAGIC) {
-        return NULL;
-    }
-    return (volatile uint32_t *)(e->pool->mem + e->off);
+    return e && e->magic == NVN_EVENT_MAGIC ? (uint32_t *)(void *)(e->pool->mem + e->off) : NULL;
 }
 
 static uint32_t nvnEventGetValue(const NvnEvent *e)
 {
-    volatile uint32_t *p = event_cpu(e);
-    if (!p) {
+    const uint32_t *word = event_word(e);
+    if (!word) {
         return 0;
     }
-    cache_flush(e->pool, e->off, 4); /* lines cached before the GPU wrote */
-    return __atomic_load_n(p, __ATOMIC_ACQUIRE);
+    cache_flush(e->pool, e->off, 4); /* what the CPU has cached can be older than the GPU's */
+    return __atomic_load_n(word, __ATOMIC_ACQUIRE);
 }
 
-/* NVNeventSignalMode: 0 write, 1 add. Earlier CPU writes are published
-   first (release). */
+/* NVNeventSignalMode 1 adds, 0 writes. What the CPU wrote before has to be
+   seen first. */
 static void nvnEventSignal(NvnEvent *e, int mode, uint32_t value)
 {
-    volatile uint32_t *p = event_cpu(e);
-    if (!p) {
+    uint32_t *word = event_word(e);
+    if (!word) {
         return;
     }
     if (mode == 1) {
-        __atomic_fetch_add(p, value, __ATOMIC_RELEASE);
+        __atomic_fetch_add(word, value, __ATOMIC_RELEASE);
     } else {
-        __atomic_store_n(p, value, __ATOMIC_RELEASE);
+        __atomic_store_n(word, value, __ATOMIC_RELEASE);
     }
     cache_flush(e->pool, e->off, 4);
 }
 
-/* --- more texture calls ---------------------------------------------------------------- */
+/* --- textures: the rest ------------------------------------------------------------------------- */
 
-/* The bytes per block row and block rows of a region (the format's blocks). */
-static bool region_rows(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, uint64_t *row,
-                        uint32_t *rows, uint32_t *bh)
+static void texels_move(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, uint8_t *data,
+                        bool read)
 {
-    uint32_t f = v && (v->set & NVN_VIEW_FORMAT) ? v->format : (t ? t->format : 0);
-    const O2nNvnFormat *nf = o2n_nvn_format(f);
-    uint32_t bw = 1, h = 1;
-    uint32_t bpb = nf && nf->image ? o2n_dk_format_block(nf->image, &bw, &h) : 0;
-    if (!bpb || !r || r->width <= 0 || r->height <= 0) {
-        return false;
+    if (read) {
+        nvnTextureReadTexels(t, v, r, data);
+    } else {
+        nvnTextureWriteTexels(t, v, r, data);
     }
-    *row = ((uint64_t)r->width + bw - 1) / bw * bpb;
-    *rows = (uint32_t)(((uint64_t)r->height + h - 1) / h);
-    *bh = h;
-    return true;
 }
 
-/* Strided texel access: the packed call when the strides are the packed
-   ones, else one call per block row (each a copy of its own). */
+/* Read/WriteTexels with strides of the game's in its memory: in one go if
+   they are what packed data has, else each row of blocks by itself. */
 static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, uint8_t *data,
-                           int64_t row_stride, int64_t img_stride, bool read)
+                           int64_t row_stride, int64_t image_stride, bool read)
 {
-    uint64_t prow;
-    uint32_t rows, bh;
-    if (!data || !region_rows(t, v, r, &prow, &rows, &bh)) {
+    const O2nNvnFormat *f =
+        o2n_nvn_format(v && (v->set & NVN_VIEW_FORMAT) ? v->format : t ? t->format : 0);
+    uint32_t bw = 1, bh = 1;
+    const uint32_t block = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
+    if (!data || !block || !r || r->width <= 0 || r->height <= 0) {
         ONCE("NVN: a strided texel %s with a region or format it cannot size; skipped",
              read ? "read" : "write");
         return;
     }
-    uint64_t rs = row_stride > 0 ? (uint64_t)row_stride : prow;
-    uint64_t is = img_stride > 0 ? (uint64_t)img_stride : rs * rows;
-    uint32_t depth = r->depth > 0 ? (uint32_t)r->depth : 1;
-    if (rs == prow && (depth == 1 || is == prow * rows)) {
-        if (read) {
-            nvnTextureReadTexels(t, v, r, data);
-        } else {
-            nvnTextureWriteTexels(t, v, r, data);
-        }
+    const uint64_t packed = ((uint64_t)r->width + bw - 1) / bw * block;
+    const uint32_t rows = (uint32_t)(((uint64_t)r->height + bh - 1) / bh);
+    const uint32_t depth = at_least_one(r->depth);
+    const uint64_t row = row_stride > 0 ? (uint64_t)row_stride : packed;
+    const uint64_t image = image_stride > 0 ? (uint64_t)image_stride : row * rows;
+    if (row == packed && (depth == 1 || image == packed * rows)) {
+        texels_move(t, v, r, data, read);
         return;
     }
     for (uint32_t z = 0; z < depth; z++) {
+        NvnCopyRegion part = {r->x, r->y, r->z + (int32_t)z, r->width, (int32_t)bh, 1};
+        int32_t left = r->height;
         for (uint32_t y = 0; y < rows; y++) {
-            int32_t ty = r->y + (int32_t)(y * bh);
-            int32_t th = r->height - (int32_t)(y * bh);
-            NvnCopyRegion one = {r->x, ty, r->z + (int32_t)z, r->width,
-                                 th < (int32_t)bh ? th : (int32_t)bh, 1};
-            uint8_t *p = data + z * is + y * rs;
-            if (read) {
-                nvnTextureReadTexels(t, v, &one, p);
-            } else {
-                nvnTextureWriteTexels(t, v, &one, p);
-            }
+            part.height = left < (int32_t)bh ? left : (int32_t)bh;
+            texels_move(t, v, &part, data + z * image + y * row, read);
+            part.y += (int32_t)bh;
+            left -= (int32_t)bh;
         }
     }
 }
 
 static void nvnTextureReadTexelsStrided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
-                                        void *out, int64_t row_stride, int64_t img_stride)
+                                        void *out, int64_t row_stride, int64_t image_stride)
 {
-    texels_strided(t, v, r, out, row_stride, img_stride, true);
+    texels_strided(t, v, r, out, row_stride, image_stride, true);
 }
 
 static void nvnTextureWriteTexelsStrided(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
-                                         const void *src, int64_t row_stride, int64_t img_stride)
+                                         const void *src, int64_t row_stride, int64_t image_stride)
 {
-    texels_strided(t, v, r, (uint8_t *)(uintptr_t)src, row_stride, img_stride, false);
+    texels_strided(t, v, r, (uint8_t *)(uintptr_t)src, row_stride, image_stride, false);
 }
 
-/* Byte offset of a view's first level and layer in the texture's storage
-   (deko3d's layout): layers by the layer stride (the size over the layer
-   count); levels by the size of the levels before it, as deko3d sizes them
-   (exact for a level that starts a layout of its own; block heights that
-   shrink between levels may not match). */
-static int64_t view_offset(const NvnTex *t0, const NvnView *v)
+/* Makes *t one layer of itself; returns how many it had. */
+static uint32_t one_layer(NvnTex *t)
 {
+    uint32_t n;
+    switch (t->target) {
+    case NVN_TARGET_1D_ARRAY:
+        n = (uint32_t)t->height;
+        if (n > 1) {
+            t->target = NVN_TARGET_1D;
+            t->height = 1;
+        }
+        return n;
+    case NVN_TARGET_CUBEMAP:
+        n = 6;
+        break;
+    case NVN_TARGET_2D_ARRAY:
+    case NVN_TARGET_CUBEMAP_ARRAY:
+    case NVN_TARGET_2D_MULTISAMPLE_ARRAY:
+        n = (uint32_t)t->depth;
+        break;
+    default:
+        return 1;
+    }
+    if (n > 1) {
+        t->target = t->samples > 1 ? NVN_TARGET_2D_MULTISAMPLE : NVN_TARGET_2D;
+        t->depth = 1;
+    }
+    return n;
+}
+
+/* Where in the storage of texture t the first layer and level of a view
+   begin, by deko3d's layout. The level: after as many bytes as a texture of
+   only the levels before it takes, which can be off when the block height
+   gets smaller between levels. */
+static int64_t view_offset(NvnTex t, const NvnView *v)
+{
+    DkImageLayout l;
     if (!v || !(v->set & (NVN_VIEW_LEVELS | NVN_VIEW_LAYERS))) {
         return 0;
     }
     ensure_device();
-    NvnTex t = *t0;
-    DkImageLayout l;
     if (!o2n_nvn_layout(&t, &l)) {
         return 0;
     }
     int64_t off = 0;
-    uint32_t layers = t.target == NVN_TARGET_1D_ARRAY       ? (uint32_t)t.height
-                      : t.target == NVN_TARGET_CUBEMAP       ? 6u
-                      : t.target == NVN_TARGET_2D_ARRAY ||
-                              t.target == NVN_TARGET_CUBEMAP_ARRAY ||
-                              t.target == NVN_TARGET_2D_MULTISAMPLE_ARRAY
-                          ? (uint32_t)t.depth
-                          : 1u;
+    const uint32_t target = t.target, layers = one_layer(&t);
     if ((v->set & NVN_VIEW_LAYERS) && v->min_layer) {
-        if (layers <= 1) {
+        if (layers > 1) {
+            off = (int64_t)(dkImageLayoutGetSize(&l) / layers) * v->min_layer;
+        } else {
             ONCE("NVN: a view offset for layer %u of a texture with no layers (target %u); "
                  "layer ignored",
-                 v->min_layer, t.target);
-        } else {
-            off += (int64_t)(dkImageLayoutGetSize(&l) / layers) * v->min_layer;
+                 v->min_layer, target);
         }
     }
     if ((v->set & NVN_VIEW_LEVELS) && v->base_level) {
         t.levels = v->base_level;
-        if (layers > 1) {
-            /* one layer's levels */
-            if (t.target == NVN_TARGET_1D_ARRAY) {
-                t.target = NVN_TARGET_1D;
-                t.height = 1;
-            } else {
-                t.target = t.samples > 1 ? NVN_TARGET_2D_MULTISAMPLE : NVN_TARGET_2D;
-                t.depth = 1;
-            }
-        }
-        DkImageLayout lv;
-        if (o2n_nvn_layout(&t, &lv)) {
-            off += (int64_t)dkImageLayoutGetSize(&lv);
+        if (o2n_nvn_layout(&t, &l)) {
+            off += (int64_t)dkImageLayoutGetSize(&l);
         }
     }
     return off;
@@ -8143,37 +8054,75 @@ static int64_t view_offset(const NvnTex *t0, const NvnView *v)
 
 static int64_t nvnTextureGetViewOffset(const NvnTex *t, const NvnView *v)
 {
-    return t && t->magic == NVN_TEX_MAGIC ? view_offset(t, v) : 0;
+    return t && t->magic == NVN_TEX_MAGIC ? view_offset(*t, v) : 0;
 }
 
-/* NVN2 (no prototype known; as nvnTextureGetViewOffset). */
+/* NVN2, taken to be the same for a builder. */
 static int64_t nvnTextureBuilderGetViewOffset(const NvnTexBuilder *b, const NvnView *v)
 {
-    NvnTex t = builder_tex(b);
-    return view_offset(&t, v);
+    return view_offset(builder_tex(b), v);
 }
 
-/* --- more program and window calls ------------------------------------------------------- */
+/* --- programs and windows: the rest --------------------------------------------------------------- */
 
 static bool nvnProgramSetSubroutineLinkage(NvnProg *p, int n, const void *maps)
 {
-    (void)p;
-    (void)maps;
     ONCE("NVN: shader subroutine linkage (%d maps): the Switch 1 backend has no subroutines; "
          "failed",
          n);
     return false;
 }
 
-/* NVN2 program builders, modelled on nvnProgramSetShaders, whose shader data
-   the builder keeps a pointer to until nvnProgramInitializeFromBuilder. The
-   Switch 2 driver's builder keeps the device at +8, sample shading at +24,
-   the shader count and array at +40 and +48 (the 16-byte NVNshaderData its
-   nvnProgramSetShaders takes too), and debug data hashes (24-byte entries per
-   stage, which it hands its shader setup as nvnProgramSetShadersExt's
-   per-stage data; not applied here either), ray tracing modules and
-   subroutine linkage after them. Games only use the calls, so this smaller
-   layout fits in the game's builder. */
+static void nvnProgramSetSampleShading(NvnProg *p, int s)
+{
+    if (s) {
+        NOTE_ONCE("NVN: per-program sample shading %d asked for; not available here", s);
+    }
+}
+
+/* NVN2: SetShaders with more data for each stage. What that is, is not known
+   (one line in the log), so it has no effect. */
+static bool nvnProgramSetShadersExt(NvnProg *p, int n, const NvnShaderDataExt *stages)
+{
+    FIRST("nvnProgramSetShadersExt");
+    if (n < 0 || n > NVN_STAGES || (n && !stages)) {
+        O2N_ERR("NVN: nvnProgramSetShadersExt with %d stages", n);
+        return false;
+    }
+    NvnShaderData sd[NVN_STAGES];
+    for (int i = 0; i < n; i++) {
+        const uint64_t *x = stages[i].ext;
+        sd[i] = stages[i].sd;
+        if (x) {
+            NOTE_ONCE("NVN: nvnProgramSetShadersExt: per-stage data 0x%016lx 0x%016lx 0x%016lx (stage "
+                      "%d); its meaning is unknown and it is not applied",
+                      (unsigned long)x[0], (unsigned long)x[1], (unsigned long)x[2], i);
+        }
+    }
+    return nvnProgramSetShaders(p, n, sd);
+}
+
+/* NVN2, taken to be what the hungriest stage needs, once it is loaded. */
+static size_t nvnProgramGetScratchBytesPerWarp(const NvnProg *p)
+{
+    const NvnProgHost *h = p && p->magic == NVN_PROG_MAGIC ? nvn_prog_host(p->slot) : NULL;
+    uint32_t most = 0;
+    if (h && __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1) {
+        for (uint32_t i = 0; i < h->n && i < NVN_STAGES; i++) {
+            const uint32_t need = h->sh[i] ? h->sh[i]->scratch : 0;
+            most = need > most ? need : most;
+        }
+    }
+    return most;
+}
+
+/* NVN2's program builder, in the game's memory. Ours is smaller than the
+   Switch 2 driver's, which has the device at +8, sample shading at +24, the
+   number of shaders at +40 and the pointer to them (NvnShaderData) at +48,
+   and then the hashes of debug data (24 bytes a stage, SetShadersExt's data
+   to it), ray tracing modules and subroutines, none of which do anything
+   here. A game only uses the calls. The shaders are not copied before the
+   program is made. */
 typedef struct {
     void *dev;
     const NvnShaderData *shaders;
@@ -8185,17 +8134,7 @@ _Static_assert(sizeof(NvnProgBuilder) <= 24, "NVNprogramBuilder");
 static void nvnProgramBuilderSetDefaults(NvnProgBuilder *b)
 {
     FIRST("nvnProgramBuilderSetDefaults (NVN2)");
-    o2n_memset(b, 0, sizeof(*b));
-}
-
-static void nvnProgramBuilderSetDevice(NvnProgBuilder *b, void *d)
-{
-    b->dev = d;
-}
-
-static void *nvnProgramBuilderGetDevice(const NvnProgBuilder *b)
-{
-    return b->dev;
+    *b = (NvnProgBuilder){0};
 }
 
 static void nvnProgramBuilderSetShaders(NvnProgBuilder *b, int n, const NvnShaderData *sd)
@@ -8204,25 +8143,12 @@ static void nvnProgramBuilderSetShaders(NvnProgBuilder *b, int n, const NvnShade
     b->n = n;
 }
 
-static int nvnProgramBuilderGetShaderCount(const NvnProgBuilder *b)
-{
-    return b->n;
-}
-
-static const NvnShaderData *nvnProgramBuilderGetShaders(const NvnProgBuilder *b)
-{
-    return b->shaders;
-}
-
-static void nvnProgramBuilderSetSampleShading(NvnProgBuilder *b, int s)
-{
-    b->sample_shading = s;
-}
-
-static int nvnProgramBuilderGetSampleShading(const NvnProgBuilder *b)
-{
-    return b->sample_shading;
-}
+SETTER(nvnProgramBuilderSetDevice, NvnProgBuilder, void *, dev)
+SETTER(nvnProgramBuilderSetSampleShading, NvnProgBuilder, int, sample_shading)
+GETTER(nvnProgramBuilderGetDevice, NvnProgBuilder, void *, o->dev)
+GETTER(nvnProgramBuilderGetSampleShading, NvnProgBuilder, int, o->sample_shading)
+GETTER(nvnProgramBuilderGetShaderCount, NvnProgBuilder, int, o->n)
+GETTER(nvnProgramBuilderGetShaders, NvnProgBuilder, const NvnShaderData *, o->shaders)
 
 static bool nvnProgramInitializeFromBuilder(NvnProg *p, const NvnProgBuilder *b)
 {
@@ -8230,127 +8156,76 @@ static bool nvnProgramInitializeFromBuilder(NvnProg *p, const NvnProgBuilder *b)
     if (!b || !nvnProgramInitialize(p, b->dev)) {
         return false;
     }
-    if (b->n > 0 && b->shaders && !nvnProgramSetShaders(p, b->n, b->shaders)) {
-        nvnProgramFinalize(p);
-        return false;
+    if (b->n <= 0 || !b->shaders || nvnProgramSetShaders(p, b->n, b->shaders)) {
+        return true;
     }
-    return true;
+    nvnProgramFinalize(p);
+    return false;
 }
 
-/* NVN2: SetShaders with 24-byte elements (o2n/nvn_abi.h NvnShaderDataExt).
-   The per-stage data behind ext is not known and not applied (logged once). */
-static bool nvnProgramSetShadersExt(NvnProg *p, int n, const NvnShaderDataExt *se)
-{
-    FIRST("nvnProgramSetShadersExt");
-    if (n < 0 || n > NVN_STAGES || (n && !se)) {
-        O2N_ERR("NVN: nvnProgramSetShadersExt with %d stages", n);
-        return false;
-    }
-    NvnShaderData sd[NVN_STAGES];
-    for (int i = 0; i < n; i++) {
-        sd[i] = se[i].sd;
-        if (se[i].ext) {
-            const uint64_t *x = se[i].ext;
-            NOTE_ONCE("NVN: nvnProgramSetShadersExt: per-stage data 0x%016lx 0x%016lx 0x%016lx (stage "
-                      "%d); its meaning is unknown and it is not applied",
-                      (unsigned long)x[0], (unsigned long)x[1], (unsigned long)x[2], i);
-        }
-    }
-    return nvnProgramSetShaders(p, n, sd);
-}
-
-static void nvnProgramSetSampleShading(NvnProg *p, int s)
-{
-    (void)p;
-    if (s) {
-        NOTE_ONCE("NVN: per-program sample shading %d asked for; not available here", s);
-    }
-}
-
-/* NVN2 (no prototype known): the most scratch any loaded stage needs. */
-static size_t nvnProgramGetScratchBytesPerWarp(const NvnProg *p)
-{
-    NvnProgHost *h = p && p->magic == NVN_PROG_MAGIC ? nvn_prog_host(p->slot) : NULL;
-    if (!h || __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != 1) {
-        return 0;
-    }
-    uint32_t m = 0;
-    for (uint32_t i = 0; i < h->n && i < NVN_STAGES; i++) {
-        if (h->sh[i] && h->sh[i]->scratch > m) {
-            m = h->sh[i]->scratch;
-        }
-    }
-    return m;
-}
-
-/* NVN2 (no prototype known): fewer textures in the acquire rotation. */
+/* NVN2, taken to be: only the first n textures take turns
+   (nvnWindowAcquireTexture). */
 static void nvnWindowSetNumActiveTextures(NvnWin *w, int n)
 {
-    if (w->magic != NVN_WIN_MAGIC || n <= 0 || n > w->ntex) {
-        return;
+    if (win_host(w) && n > 0 && n <= w->ntex) {
+        w->nactive = n;
     }
-    w->nactive = n; /* nvnWindowAcquireTexture rotates the first n */
 }
 
-/* --- NVN2's DLSS ----------------------------------------------------------------------------
+/* --- NVN2's DLSS -------------------------------------------------------------------------------
  *
- * The Switch 1 GPU has no DLSS, and a Switch 2 title may evaluate a network
- * whatever nvnDeviceGetInteger says (even in its menus, with the capability
- * items answering unsupported). An evaluation here is a filtered, scaled copy
- * of the input colour's rectangle onto the output's (the 2D engine, as
- * nvnCommandBufferCopyTextureToTexture with NVN_COPY_LINEAR_FILTER), between
- * barriers that order it after the rendering of its input and before the
- * passes reading its output (the console's driver orders its own network).
- * Depth, motion vectors, jitter, the bias mask and the history are not used,
- * so the picture is softer than DLSS's. The layouts and argument orders are
- * nxnative's (dm/gfx/nvn/hle_nvn.c, "NVN2's DLSS"): the builder is packed in
- * the game's (0x108 bytes on its stack), the network in the memory the game
- * gives it (0x800 bytes), the parameters in the game's object.
- * GetOptimalSettings answers the method's input (0: half the output, 1: a
- * third, 2: the output) and the range of inputs, from a third of the output
- * to the output, smallest first (a game may evaluate only inside it). The
- * network's texture IDs and storage are the console driver's own needs and
- * are dropped. The capability items still say unsupported, so a title that
- * asks keeps its own upscaler. */
-enum { DLSS_COLOR, DLSS_DEPTH, DLSS_MOTION, DLSS_OUTPUT, DLSS_BIAS, DLSS_EXPOSURE, DLSS_TEX };
+ * There is no DLSS on the Switch 1 GPU, and nvnDeviceGetInteger tells a game
+ * so: one that asks uses its own upscaler. But a Switch 2 game may evaluate a
+ * network without asking, even in its menus. For it, an evaluation is a copy
+ * of the input colour's rectangle onto the output's, scaled and filtered by
+ * the 2D engine (as CopyTextureToTexture with NVN_COPY_LINEAR_FILTER), with
+ * barriers before and after, as the console's driver orders its network. It
+ * uses no depth, motion vectors, jitter, bias mask or history, and is softer
+ * than DLSS. The runtime's own upscaler can take its place (scene_upscale).
+ *
+ * The layouts and the order of arguments are nxnative's (dm/gfx/nvn/hle_nvn.c).
+ * All of the objects are in the game's memory: a builder of 0x108 bytes, a
+ * network of 0x800 and the parameters. What the network would need of
+ * textures and storage is not kept. */
 typedef struct {
     int32_t w, h, method, preset;
     uint32_t flags;
 } NvnDlssBuilder;
+_Static_assert(sizeof(NvnDlssBuilder) <= 0x108, "NVNdlssNetworkBuilder");
+
 #define NVN_DLSS_MAGIC NVN_MAGIC('O', 'D', 'L', 'S')
 typedef struct {
     NvnDlssBuilder b;
-    uint32_t magic, serial, evals; /* evaluations recorded (diagnostics) */
+    uint32_t magic, serial;
+    uint32_t evals; /* recorded so far */
 } NvnDlssNet;
+_Static_assert(sizeof(NvnDlssNet) <= 0x800, "NVNdlssNetwork");
+
+enum { DLSS_COLOR, DLSS_DEPTH, DLSS_MOTION, DLSS_OUTPUT, DLSS_BIAS, DLSS_EXPOSURE, DLSS_TEX };
 typedef struct {
     const NvnTex *tex[DLSS_TEX];
-    int32_t iw, ih, base[DLSS_TEX][2];
+    int32_t iw, ih; /* the input rectangle's size, 0: up to the edge */
+    int32_t base[DLSS_TEX][2];
     float mv[2], jitter[2], pre_exposure;
     uint32_t reset;
 } NvnDlssParams;
-_Static_assert(sizeof(NvnDlssBuilder) <= 0x108, "NVNdlssNetworkBuilder");
-_Static_assert(sizeof(NvnDlssNet) <= 0x800, "NVNdlssNetwork");
 _Static_assert(sizeof(NvnDlssParams) == 128, "NVNdlssParameters (nxnative's size)");
 
-static int32_t dlss_factor(int32_t method)
+/* The input's side for an output side: 1/2 with method 0, 1/3 with 1, all of
+   it with 2. */
+static int32_t dlss_divisor(int32_t method)
 {
     return method == 1 ? 3 : method == 2 ? 1 : 2;
 }
 
-static int32_t dlss_div(int32_t v, int32_t d)
+static int32_t dlss_input(int32_t side, int32_t divisor)
 {
-    return v > 0 ? (v + d - 1) / d : 0;
+    return side > 0 ? (side + divisor - 1) / divisor : 0;
 }
 
 static void nvnDlssNetworkBuilderSetDefaults(NvnDlssBuilder *b)
 {
-    o2n_memset(b, 0, sizeof(*b));
-}
-
-static void nvnDlssNetworkBuilderSetDevice(NvnDlssBuilder *b, const void *dev)
-{
-    (void)b;
-    (void)dev;
+    *b = (NvnDlssBuilder){0};
 }
 
 static void nvnDlssNetworkBuilderSetOutputResolution(NvnDlssBuilder *b, int w, int h)
@@ -8359,115 +8234,72 @@ static void nvnDlssNetworkBuilderSetOutputResolution(NvnDlssBuilder *b, int w, i
     b->h = h;
 }
 
-static void nvnDlssNetworkBuilderSetMethod(NvnDlssBuilder *b, int m)
+SETTER(nvnDlssNetworkBuilderSetMethod, NvnDlssBuilder, int, method)
+SETTER(nvnDlssNetworkBuilderSetPreset, NvnDlssBuilder, int, preset)
+SETTER(nvnDlssNetworkBuilderSetFlags, NvnDlssBuilder, uint32_t, flags)
+/* A page, as a game may allocate what this says. */
+GETTER(nvnDlssNetworkBuilderGetStorageSize, NvnDlssBuilder, size_t, 0x1000)
+
+static void put_int(int *out, int v)
 {
-    b->method = m;
+    if (out) {
+        *out = v;
+    }
 }
 
-static void nvnDlssNetworkBuilderSetPreset(NvnDlssBuilder *b, int p)
+/* The best size of the input and the smallest and largest that work: a third
+   of the output and all of it. A game may only evaluate in between. */
+static bool nvnDlssNetworkBuilderGetOptimalSettings(const NvnDlssBuilder *b, int *best_w,
+                                                    int *best_h, int *min_w, int *min_h,
+                                                    int *max_w, int *max_h, float *sharpness)
 {
-    b->preset = p;
-}
-
-static void nvnDlssNetworkBuilderSetFlags(NvnDlssBuilder *b, uint32_t f)
-{
-    b->flags = f;
-}
-
-static void nvnDlssNetworkBuilderSetMaxEvaluationEntries(NvnDlssBuilder *b, int n)
-{
-    (void)b;
-    (void)n;
-}
-
-static void nvnDlssNetworkBuilderSetTextureIDs(NvnDlssBuilder *b, const void *pool, const int *ids,
-                                               int n)
-{
-    (void)b;
-    (void)pool;
-    (void)ids;
-    (void)n;
-}
-
-static void nvnDlssNetworkBuilderSetStorage(NvnDlssBuilder *b, void *mem, size_t n)
-{
-    (void)b;
-    (void)mem;
-    (void)n;
-}
-
-static size_t nvnDlssNetworkBuilderGetStorageSize(const NvnDlssBuilder *b)
-{
-    (void)b;
-    return 0x1000; /* a page, for a game that allocates what it is told */
-}
-
-static bool nvnDlssNetworkBuilderGetOptimalSettings(const NvnDlssBuilder *b, int *ow, int *oh,
-                                                    int *minw, int *minh, int *maxw, int *maxh,
-                                                    float *sharp)
-{
-    int32_t f = dlss_factor(b->method);
-    int32_t w = dlss_div(b->w, f), h = dlss_div(b->h, f);
-    if (ow) {
-        *ow = w;
+    const int32_t divisor = dlss_divisor(b->method);
+    const int32_t w = dlss_input(b->w, divisor), h = dlss_input(b->h, divisor);
+    const int32_t lo_w = dlss_input(b->w, 3), lo_h = dlss_input(b->h, 3);
+    put_int(best_w, w);
+    put_int(best_h, h);
+    put_int(min_w, lo_w);
+    put_int(min_h, lo_h);
+    put_int(max_w, b->w);
+    put_int(max_h, b->h);
+    if (sharpness) {
+        *sharpness = 0.0f;
     }
-    if (oh) {
-        *oh = h;
-    }
-    if (minw) {
-        *minw = dlss_div(b->w, 3);
-    }
-    if (minh) {
-        *minh = dlss_div(b->h, 3);
-    }
-    if (maxw) {
-        *maxw = b->w;
-    }
-    if (maxh) {
-        *maxh = b->h;
-    }
-    if (sharp) {
-        *sharp = 0.0f;
-    }
-    /* The first few (the boot self-test asks once before the game). */
-    static uint32_t told;
-    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 4) {
+    static uint32_t lines; /* the first is the self-test's at the boot */
+    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
         O2N_INFO("NVN: DLSS optimal settings for a %dx%d network (method %d): input %dx%d, "
                  "%dx%d to %dx%d",
-                 b->w, b->h, b->method, w, h, dlss_div(b->w, 3), dlss_div(b->h, 3), b->w, b->h);
+                 b->w, b->h, b->method, w, h, lo_w, lo_h, b->w, b->h);
     }
     return true;
 }
 
 static bool nvnDlssNetworkInitialize(NvnDlssNet *n, const NvnDlssBuilder *b)
 {
-    static uint32_t serial;
-    n->b = *b;
-    n->magic = NVN_DLSS_MAGIC;
-    n->evals = 0;
-    n->serial = __atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED);
+    static uint32_t networks;
+    *n = (NvnDlssNet){.b = *b, .magic = NVN_DLSS_MAGIC, .serial = COUNT(networks, 1)};
     if (n->serial <= 8) {
         O2N_INFO("NVN: DLSS network %u: %dx%d, method %d (input 1/%d), preset %d, flags 0x%x: a "
                  "filtered scaled copy stands in (no DLSS on the Switch 1 GPU)",
-                 n->serial, b->w, b->h, b->method, dlss_factor(b->method), b->preset, b->flags);
+                 n->serial, b->w, b->h, b->method, dlss_divisor(b->method), b->preset, b->flags);
     }
     return true;
 }
 
 static void nvnDlssNetworkFinalize(NvnDlssNet *n)
 {
-    if (n && n->magic == NVN_DLSS_MAGIC) {
-        if (n->serial <= 16) {
-            O2N_INFO("NVN: DLSS network %u finalized after %u evaluations recorded", n->serial,
-                     __atomic_load_n(&n->evals, __ATOMIC_RELAXED));
-        }
-        n->magic = 0;
+    if (!n || n->magic != NVN_DLSS_MAGIC) {
+        return;
+    }
+    n->magic = 0;
+    if (n->serial <= 16) {
+        O2N_INFO("NVN: DLSS network %u finalized after %u evaluations recorded", n->serial,
+                 COUNTED(n->evals));
     }
 }
 
 static bool nvnDlssNetworkResize(NvnDlssNet *n, int w, int h)
 {
-    (void)n;
     NOTE_ONCE("NVN: DLSS network resized to %dx%d (each evaluation copies onto the network's "
               "output size)",
               w, h);
@@ -8476,86 +8308,44 @@ static bool nvnDlssNetworkResize(NvnDlssNet *n, int w, int h)
 
 static void nvnDlssParametersSetDefaults(NvnDlssParams *p)
 {
-    o2n_memset(p, 0, sizeof(*p));
-    p->pre_exposure = 1.0f;
-    p->mv[0] = p->mv[1] = 1.0f;
+    *p = (NvnDlssParams){.mv = {1.0f, 1.0f}, .pre_exposure = 1.0f};
 }
 
-static void dlss_set_tex(NvnDlssParams *p, int k, const NvnTex *t, const NvnView *v)
+/* A texture of the parameters, and where in it the rectangle starts. */
+static void dlss_tex(NvnDlssParams *p, int which, const NvnTex *t, const NvnView *v)
 {
-    p->tex[k] = t;
+    p->tex[which] = t;
     if (v) {
         NOTE_ONCE("NVN: a DLSS texture was given with a view; the whole texture is used");
     }
 }
-
-static void nvnDlssParametersSetInputColor(NvnDlssParams *p, const NvnTex *t, const NvnView *v)
-{
-    dlss_set_tex(p, DLSS_COLOR, t, v);
-}
-
-static void nvnDlssParametersSetDepth(NvnDlssParams *p, const NvnTex *t, const NvnView *v)
-{
-    dlss_set_tex(p, DLSS_DEPTH, t, v);
-}
-
-static void nvnDlssParametersSetMotionVectors(NvnDlssParams *p, const NvnTex *t, const NvnView *v)
-{
-    dlss_set_tex(p, DLSS_MOTION, t, v);
-}
-
-static void nvnDlssParametersSetOutputColor(NvnDlssParams *p, const NvnTex *t, const NvnView *v)
-{
-    dlss_set_tex(p, DLSS_OUTPUT, t, v);
-}
-
-static void nvnDlssParametersSetBiasCurrentColorMask(NvnDlssParams *p, const NvnTex *t,
-                                                     const NvnView *v)
-{
-    dlss_set_tex(p, DLSS_BIAS, t, v);
-}
-
-static void nvnDlssParametersSetExposureTexture(NvnDlssParams *p, const NvnTex *t,
-                                                const NvnView *v)
-{
-    dlss_set_tex(p, DLSS_EXPOSURE, t, v);
-}
+#define DLSS_SET_TEX(name, which)                                                                  \
+    static void nvnDlssParametersSet##name(NvnDlssParams *p, const NvnTex *t, const NvnView *v)    \
+    {                                                                                              \
+        dlss_tex(p, which, t, v);                                                                  \
+    }
+#define DLSS_SET_BASE(name, which)                                                                 \
+    static void nvnDlssParametersSet##name##SubrectangleBase(NvnDlssParams *p, int x, int y)       \
+    {                                                                                              \
+        p->base[which][0] = x;                                                                     \
+        p->base[which][1] = y;                                                                     \
+    }
+DLSS_SET_TEX(InputColor, DLSS_COLOR)
+DLSS_SET_TEX(Depth, DLSS_DEPTH)
+DLSS_SET_TEX(MotionVectors, DLSS_MOTION)
+DLSS_SET_TEX(OutputColor, DLSS_OUTPUT)
+DLSS_SET_TEX(BiasCurrentColorMask, DLSS_BIAS)
+DLSS_SET_TEX(ExposureTexture, DLSS_EXPOSURE)
+DLSS_SET_BASE(InputColor, DLSS_COLOR)
+DLSS_SET_BASE(Depth, DLSS_DEPTH)
+DLSS_SET_BASE(MotionVector, DLSS_MOTION)
+DLSS_SET_BASE(Output, DLSS_OUTPUT)
+DLSS_SET_BASE(BiasCurrentColor, DLSS_BIAS)
 
 static void nvnDlssParametersSetInputSubrectangleSize(NvnDlssParams *p, int w, int h)
 {
     p->iw = w;
     p->ih = h;
-}
-
-static void dlss_set_base(NvnDlssParams *p, int k, int x, int y)
-{
-    p->base[k][0] = x;
-    p->base[k][1] = y;
-}
-
-static void nvnDlssParametersSetInputColorSubrectangleBase(NvnDlssParams *p, int x, int y)
-{
-    dlss_set_base(p, DLSS_COLOR, x, y);
-}
-
-static void nvnDlssParametersSetDepthSubrectangleBase(NvnDlssParams *p, int x, int y)
-{
-    dlss_set_base(p, DLSS_DEPTH, x, y);
-}
-
-static void nvnDlssParametersSetMotionVectorSubrectangleBase(NvnDlssParams *p, int x, int y)
-{
-    dlss_set_base(p, DLSS_MOTION, x, y);
-}
-
-static void nvnDlssParametersSetOutputSubrectangleBase(NvnDlssParams *p, int x, int y)
-{
-    dlss_set_base(p, DLSS_OUTPUT, x, y);
-}
-
-static void nvnDlssParametersSetBiasCurrentColorSubrectangleBase(NvnDlssParams *p, int x, int y)
-{
-    dlss_set_base(p, DLSS_BIAS, x, y);
 }
 
 static void nvnDlssParametersSetMotionVectorScale(NvnDlssParams *p, float x, float y)
@@ -8570,35 +8360,39 @@ static void nvnDlssParametersSetJitterOffset(NvnDlssParams *p, float x, float y)
     p->jitter[1] = y;
 }
 
-static void nvnDlssParametersSetPreExposure(NvnDlssParams *p, float e)
-{
-    p->pre_exposure = e;
-}
-
 static void nvnDlssParametersSetHistoryReset(NvnDlssParams *p, uint32_t on)
 {
-    p->reset = on & 0xFFu; /* an NVNboolean: only its low 8 bits are the game's */
+    p->reset = nvn_bool(on);
 }
 
-static void nvnDlssParametersSetEvaluationIndex(NvnDlssParams *p, int i)
+SETTER(nvnDlssParametersSetPreExposure, NvnDlssParams, float, pre_exposure)
+
+/* The part of [at, at + n) in a texture's side, n <= 0: up to its end. False
+   if that is nothing. */
+static bool dlss_side(int32_t side, int32_t at, int32_t n, int32_t *from, int32_t *size)
 {
-    (void)p;
-    (void)i;
+    *from = at < 0 ? 0 : at;
+    const int32_t room = side - *from;
+    *size = n > 0 && n < room ? n : room;
+    return room > 0;
 }
 
-/* One side of the copy: the rectangle at (x, y) of size w x h, cut to the
-   texture's level 0. False if nothing is left. */
-static bool dlss_rect(const NvnTex *t, int32_t x, int32_t y, int32_t w, int32_t h,
+static bool dlss_rect(const NvnTex *t, const int32_t base[2], int32_t w, int32_t h,
                       NvnCopyRegion *r)
 {
-    x = x < 0 ? 0 : x;
-    y = y < 0 ? 0 : y;
-    w = w > 0 ? w : t->width - x;
-    h = h > 0 ? h : t->height - y;
-    w = x + w > t->width ? t->width - x : w;
-    h = y + h > t->height ? t->height - y : h;
-    *r = (NvnCopyRegion){x, y, 0, w, h, 1};
-    return w > 0 && h > 0;
+    *r = (NvnCopyRegion){.depth = 1};
+    const bool x = dlss_side(t->width, base[0], w, &r->x, &r->width);
+    const bool y = dlss_side(t->height, base[1], h, &r->y, &r->height);
+    return x && y;
+}
+
+/* The network's output side n, or up to the edge of the texture if only a
+   texel or two are missing: a game that works it out as the input's size
+   times a scale may round down (928 * (1280 / 928) can be 1279). */
+static int32_t dlss_output(int32_t side, int32_t at, int32_t n)
+{
+    const int32_t room = side - (at > 0 ? at : 0);
+    return n > 0 && room - n > 0 && room - n <= 2 ? room : n;
 }
 
 static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnDlssParams *p)
@@ -8610,848 +8404,446 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
              "input or output colour texture; skipped");
         return;
     }
-    NvnCopyRegion sr, dr;
-    int32_t ow = n->b.w, oh = n->b.h;
-    /* A title that sizes the network's output as its input times a scale
-       of its own truncates: one or two texels short of the texture's edge,
-       the output still covers to it (928 * (1280 / 928) can come out as
-       1279). */
-    int32_t ox = p->base[DLSS_OUTPUT][0] > 0 ? p->base[DLSS_OUTPUT][0] : 0;
-    int32_t oy = p->base[DLSS_OUTPUT][1] > 0 ? p->base[DLSS_OUTPUT][1] : 0;
-    if (ow > 0 && out->width - ox - ow > 0 && out->width - ox - ow <= 2) {
-        ow = out->width - ox;
-    }
-    if (oh > 0 && out->height - oy - oh > 0 && out->height - oy - oh <= 2) {
-        oh = out->height - oy;
-    }
-    if (!dlss_rect(in, p->base[DLSS_COLOR][0], p->base[DLSS_COLOR][1], p->iw, p->ih, &sr) ||
-        !dlss_rect(out, p->base[DLSS_OUTPUT][0], p->base[DLSS_OUTPUT][1], ow, oh, &dr)) {
+    const int32_t *const from = p->base[DLSS_COLOR], *const to = p->base[DLSS_OUTPUT];
+    NvnCopyRegion s, d;
+    if (!dlss_rect(in, from, p->iw, p->ih, &s) ||
+        !dlss_rect(out, to, dlss_output(out->width, to[0], n->b.w),
+                   dlss_output(out->height, to[1], n->b.h), &d)) {
         ONCE("NVN: a DLSS evaluation whose input or output rectangle lies outside its texture "
              "(input %dx%d at %d,%d of %dx%d, output %dx%d at %d,%d of %dx%d); skipped",
-             p->iw, p->ih, p->base[DLSS_COLOR][0], p->base[DLSS_COLOR][1], in->width, in->height,
-             n->b.w, n->b.h, p->base[DLSS_OUTPUT][0], p->base[DLSS_OUTPUT][1], out->width,
-             out->height);
+             p->iw, p->ih, from[0], from[1], in->width, in->height, n->b.w, n->b.h, to[0], to[1],
+             out->width, out->height);
         return;
     }
-    /* Logged at each network's first evaluation and when the sizes change
-       (a title with a dynamic resolution renders a new input size into the
-       same textures), up to 32 lines. */
-    static uint32_t logged, last_key;
-    uint32_t key = (uint32_t)sr.width * 2654435761u ^ (uint32_t)sr.height * 40503u ^
-                   (uint32_t)dr.width * 97u ^ (uint32_t)dr.height ^ (uint32_t)in->format << 24;
-    bool first = __atomic_add_fetch(&n->evals, 1, __ATOMIC_RELAXED) == 1;
-    if ((__atomic_exchange_n(&last_key, key, __ATOMIC_RELAXED) != key || first) &&
-        __atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 32) {
+    /* A line for the first of each network, and when a size changes, which
+       with a dynamic resolution it does within the same textures. */
+    static uint32_t lines, last;
+    const uint32_t sizes = (uint32_t)s.width * 2654435761u ^ (uint32_t)s.height * 40503u ^
+                           (uint32_t)d.width * 97u ^ (uint32_t)d.height ^
+                           (uint32_t)in->format << 24;
+    const bool changed = __atomic_exchange_n(&last, sizes, __ATOMIC_RELAXED) != sizes;
+    const bool first = COUNT(n->evals, 1) == 1;
+    if ((changed || first) && __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 32) {
         O2N_INFO("NVN: DLSS network %u: %dx%d at %d,%d of texture %u (%dx%d, format 0x%x) copied "
                  "filtered onto %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
-                 n->serial, sr.width, sr.height, sr.x, sr.y, in->slot, in->width, in->height,
-                 in->format, dr.width, dr.height, dr.x, dr.y, out->slot, out->width, out->height,
+                 n->serial, s.width, s.height, s.x, s.y, in->slot, in->width, in->height,
+                 in->format, d.width, d.height, d.x, d.y, out->slot, out->width, out->height,
                  out->format, p->reset ? ", history reset" : "");
     }
-    /* The copy is marked: with Bilinear + sharpening or FSR 1 for the
-       scene (scene_upscale) the replay runs that upscaler in its place
-       (nvn_dk.c dlss_upscale), else it is the filtered copy. */
-    nvnCommandBufferBarrier(c, NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE);
-    put_t2t(c, in, NULL, &sr, out, NULL, &dr, NVN_COPY_LINEAR_FILTER, REC_T2T_DLSS);
-    nvnCommandBufferBarrier(c, NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE);
+    /* The mark is for nvn_dk.c dlss_upscale. */
+    const int order = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE;
+    nvnCommandBufferBarrier(c, order);
+    put_t2t(c, in, NULL, &s, out, NULL, &d, NVN_COPY_LINEAR_FILTER, REC_T2T_DLSS);
+    nvnCommandBufferBarrier(c, order);
 }
 
-/* --- NVN2 entry points the Switch 1 backend cannot carry ---------------------------------
+/* --- calls that do nothing here -------------------------------------------------------------------
  *
- * Ray tracing, mesh shaders, DLSS, dirty tile maps, variable rate shading
- * and the other Switch 2 features below have no counterpart on the Switch 1
- * GPU, or their prototypes are not known. Each says once in the log that it
- * was called and does nothing: no argument is read, so a guessed signature
- * cannot write through a pointer, and it returns 0 in both return registers
- * (x0 and v0), which is NVN's failure (FALSE, NULL, 0, 0.0f).
- * nvnDeviceGetInteger answers 0 (unsupported) for the capability items of
- * these features. */
-#define S2(name, what)                                                                             \
+ * NVN2 calls for things the Switch 1 GPU does not have, or of which not even
+ * the prototype is known. Each writes one line and returns NVN's failure
+ * (FALSE, NULL, 0, 0.0f): 0 in both x0 and v0. As none reads an argument, a
+ * wrong guess at its prototype does no harm. For most of these features
+ * nvnDeviceGetInteger tells the game that there is no support.
+ *
+ * The lists make both the functions and their lines in the table below:
+ * X(NVN name, what the log says). */
+
+#define NO_RT "no ray tracing on the Switch 1 GPU"
+#define LIST_RT(X)                                                                                 \
+    X(nvnCommandBufferBindAccelerationStructure, NO_RT)                                            \
+    X(nvnCommandBufferBindAccelerationStructures, NO_RT)                                           \
+    X(nvnCommandBufferBindAccelerationStructuresDeferred, NO_RT)                                   \
+    X(nvnCommandBufferBuildAccelerationStructures, NO_RT)                                          \
+    X(nvnCommandBufferCompactAccelerationStructure, NO_RT)                                         \
+    X(nvnCommandBufferCopyAccelerationStructure, NO_RT) X(nvnCommandBufferDispatchRays, NO_RT)     \
+    X(nvnCommandBufferDispatchRaysIndirect, NO_RT)                                                 \
+    X(nvnCommandBufferGetAccelerationStructureVisualizationData, NO_RT)                            \
+    X(nvnCommandBufferRelocateAccelerationStructure, NO_RT)                                        \
+    X(nvnDeviceCalculateAccelerationStructureMemoryRequirements, NO_RT)                            \
+    X(nvnDeviceCompactAccelerationStructure, NO_RT) X(nvnDeviceCopyAccelerationStructure, NO_RT)   \
+    X(nvnDeviceRelocateAccelerationStructure, NO_RT)                                               \
+    X(nvnProgramBuilderGetMaxCallableRecursionDepth, NO_RT)                                        \
+    X(nvnProgramBuilderGetMaxTraceRecursionDepth, NO_RT)                                           \
+    X(nvnProgramBuilderGetProgramRayTracingFlags, NO_RT)                                           \
+    X(nvnProgramBuilderGetRayTracingModuleCount, NO_RT)                                            \
+    X(nvnProgramBuilderGetRayTracingModuleData, NO_RT)                                             \
+    X(nvnProgramBuilderSetMaxCallableRecursionDepth, NO_RT)                                        \
+    X(nvnProgramBuilderSetMaxTraceRecursionDepth, NO_RT)                                           \
+    X(nvnProgramBuilderSetProgramRayTracingFlags, NO_RT)                                           \
+    X(nvnProgramBuilderSetRayTracingModules, NO_RT) X(nvnProgramGetShaderGroupHandle, NO_RT)       \
+    X(nvnQueueGetTotalRayTracingMemoryUsed, NO_RT)
+#define NO_MESH "no mesh shaders on the Switch 1 GPU"
+#define LIST_MESH(X)                                                                               \
+    X(nvnCommandBufferDrawMeshTasks, NO_MESH) X(nvnCommandBufferDrawMeshTasks3D, NO_MESH)          \
+    X(nvnCommandBufferDrawMeshTasks3DIndirect, NO_MESH)                                            \
+    X(nvnCommandBufferDrawMeshTasksIndirect, NO_MESH)                                              \
+    X(nvnCommandBufferMultiDrawMeshTasks3DIndirect, NO_MESH)                                       \
+    X(nvnCommandBufferMultiDrawMeshTasks3DIndirectCount, NO_MESH)                                  \
+    X(nvnCommandBufferMultiDrawMeshTasksIndirect, NO_MESH)                                         \
+    X(nvnCommandBufferMultiDrawMeshTasksIndirectCount, NO_MESH)
+#define NO_DLSS "no DLSS on the Switch 1 GPU"
+#define LIST_DLSS(X)                                                                               \
+    X(nvnDlssNetworkBuilderGetDevice, NO_DLSS) X(nvnDlssNetworkBuilderGetFlags, NO_DLSS)           \
+    X(nvnDlssNetworkBuilderGetMaxEvaluationEntries, NO_DLSS)                                       \
+    X(nvnDlssNetworkBuilderGetMemory, NO_DLSS) X(nvnDlssNetworkBuilderGetMemorySize, NO_DLSS)      \
+    X(nvnDlssNetworkBuilderGetMethod, NO_DLSS)                                                     \
+    X(nvnDlssNetworkBuilderGetOutputResolution, NO_DLSS)                                           \
+    X(nvnDlssNetworkBuilderGetPreset, NO_DLSS) X(nvnDlssNetworkBuilderGetTextureIDs, NO_DLSS)      \
+    X(nvnDlssNetworkBuilderGetTexturePool, NO_DLSS)                                                \
+    X(nvnDlssParametersGetBiasCurrentColorSubrectangleBase, NO_DLSS)                               \
+    X(nvnDlssParametersGetDepthSubrectangleBase, NO_DLSS)                                          \
+    X(nvnDlssParametersGetEvaluationIndex, NO_DLSS) X(nvnDlssParametersGetHistoryReset, NO_DLSS)   \
+    X(nvnDlssParametersGetInputColorSubrectangleBase, NO_DLSS)                                     \
+    X(nvnDlssParametersGetInputSubrectangleSize, NO_DLSS)                                          \
+    X(nvnDlssParametersGetJitterOffset, NO_DLSS)                                                   \
+    X(nvnDlssParametersGetMotionVectorScale, NO_DLSS)                                              \
+    X(nvnDlssParametersGetMotionVectorSubrectangleBase, NO_DLSS)                                   \
+    X(nvnDlssParametersGetOutputSubrectangleBase, NO_DLSS)                                         \
+    X(nvnDlssParametersGetPreExposure, NO_DLSS)
+#define NO_TILES "no dirty tile maps or colour reduction on the Switch 1 GPU"
+#define LIST_TILES(X)                                                                              \
+    X(nvnCommandBufferComputeDirtyTileMap, NO_TILES)                                               \
+    X(nvnCommandBufferComputeDirtyTileMapEx, NO_TILES)                                             \
+    X(nvnCommandBufferOverrideSubtileSize, NO_TILES)                                               \
+    X(nvnCommandBufferSetColorReductionEnable, NO_TILES)                                           \
+    X(nvnCommandBufferSetColorReductionThresholds, NO_TILES)                                       \
+    X(nvnDirtyTileMapParametersGetConstantColorTable, NO_TILES)                                    \
+    X(nvnDirtyTileMapParametersGetDepthStencilMask, NO_TILES)                                      \
+    X(nvnDirtyTileMapParametersGetExpandFootprint, NO_TILES)                                       \
+    X(nvnDirtyTileMapParametersGetInputs, NO_TILES)                                                \
+    X(nvnDirtyTileMapParametersGetOutputs, NO_TILES)                                               \
+    X(nvnDirtyTileMapParametersGetTexture, NO_TILES)                                               \
+    X(nvnDirtyTileMapParametersSetConstantColorTable, NO_TILES)                                    \
+    X(nvnDirtyTileMapParametersSetDefaults, NO_TILES)                                              \
+    X(nvnDirtyTileMapParametersSetDepthStencilMask, NO_TILES)                                      \
+    X(nvnDirtyTileMapParametersSetExpandFootprint, NO_TILES)                                       \
+    X(nvnDirtyTileMapParametersSetInputs, NO_TILES)                                                \
+    X(nvnDirtyTileMapParametersSetOutputs, NO_TILES)                                               \
+    X(nvnDirtyTileMapParametersSetTexture, NO_TILES) X(nvnProgramGetSubtileSize, NO_TILES)
+#define NO_RATE "no variable rate shading on the Switch 1 GPU"
+#define LIST_RATE(X)                                                                               \
+    X(nvnCommandBufferBindShadingRateImage, NO_RATE)                                               \
+    X(nvnCommandBufferSetShadingRatePaletteMode, NO_RATE)                                          \
+    X(nvnCommandBufferShadingRateImagePalette, NO_RATE)
+#define NO_HDR "no HDR output here (the picture is SDR)"
+#define LIST_HDR(X)                                                                                \
+    X(nvnWindowBuilderGetHdrContentMetadata, NO_HDR)                                               \
+    X(nvnWindowBuilderGetHdrDisplayMetadata, NO_HDR)                                               \
+    X(nvnWindowBuilderSetHdrContentMetadata, NO_HDR)                                               \
+    X(nvnWindowBuilderSetHdrDisplayMetadata, NO_HDR) X(nvnWindowGetHdrContentMetadata, NO_HDR)     \
+    X(nvnWindowGetHdrDisplayMetadata, NO_HDR) X(nvnWindowSetHdrContentMetadata, NO_HDR)            \
+    X(nvnWindowSetHdrDisplayMetadata, NO_HDR)
+#define NO_GPUCMD "no GPU-generated commands or device messages on the Switch 1 backend"
+#define LIST_GPUCMD(X)                                                                             \
+    X(nvnCommandBufferBeginDeviceCommands, NO_GPUCMD)                                              \
+    X(nvnCommandBufferBindDeviceMessageBuffer, NO_GPUCMD)                                          \
+    X(nvnCommandBufferBindDeviceMessageBufferDeferred, NO_GPUCMD)                                  \
+    X(nvnCommandBufferEndDeviceCommands, NO_GPUCMD)                                                \
+    X(nvnCommandBufferResetDeviceMessageBuffer, NO_GPUCMD)                                         \
+    X(nvnCommandBufferResetDeviceMessageBufferDeferred, NO_GPUCMD)                                 \
+    X(nvnCommandBufferSubmitDeviceCommands, NO_GPUCMD)                                             \
+    X(nvnDeviceCommandBufferGetHandle, NO_GPUCMD)                                                  \
+    X(nvnDeviceCommandBufferSetCommandMemorySize, NO_GPUCMD)                                       \
+    X(nvnDeviceCommandBufferSetComputeMemorySize, NO_GPUCMD)                                       \
+    X(nvnDeviceCommandBufferSetDefaults, NO_GPUCMD) X(nvnDeviceCommandBufferSetDevice, NO_GPUCMD)  \
+    X(nvnDeviceCommandBufferSetStorage, NO_GPUCMD)                                                 \
+    X(nvnDeviceGetCommandHandleMemorySize, NO_GPUCMD)                                              \
+    X(nvnDeviceMessageBufferBeginMessages, NO_GPUCMD)                                              \
+    X(nvnDeviceMessageBufferEndMessages, NO_GPUCMD)                                                \
+    X(nvnDeviceMessageBufferGetNextMessage, NO_GPUCMD) X(nvnDeviceMessageBufferReset, NO_GPUCMD)   \
+    X(nvnDeviceMessageBufferSetDefaults, NO_GPUCMD) X(nvnDeviceMessageBufferSetDevice, NO_GPUCMD)  \
+    X(nvnDeviceMessageBufferSetStorage, NO_GPUCMD)                                                 \
+    X(nvnProgramGetDeviceComputeMemorySize, NO_GPUCMD)
+#define NO_GL "no OpenGL interop here"
+#define LIST_GL(X)                                                                                 \
+    X(nvnSyncCreateGLSync, NO_GL) X(nvnSyncInitializeFromFencedGLSync, NO_GL)
+#define NO_SUBR "no shader subroutines on the Switch 1 backend"
+#define LIST_SUBR(X)                                                                               \
+    X(nvnProgramBuilderGetSubroutineLinkage, NO_SUBR)                                              \
+    X(nvnProgramBuilderGetSubroutineLinkageCount, NO_SUBR)                                         \
+    X(nvnProgramBuilderSetSubroutineLinkage, NO_SUBR)
+#define NO_UNKNOWN "a Switch 2 call whose prototype is not known"
+#define LIST_UNKNOWN(X)                                                                            \
+    X(nvnCommandBufferEnableExclusiveScissor, NO_UNKNOWN)                                          \
+    X(nvnCommandBufferSetConservativeRasterMode, NO_UNKNOWN)                                       \
+    X(nvnCommandBufferSetExclusiveScissor, NO_UNKNOWN)                                             \
+    X(nvnCommandBufferSetExclusiveScissors, NO_UNKNOWN)                                            \
+    X(nvnCommandBufferSetFloatBlendClamp, NO_UNKNOWN)                                              \
+    X(nvnCommandBufferSetRepresentativeFragmentTest, NO_UNKNOWN)                                   \
+    X(nvnCommandBufferSetZCullZF32CompressionEnable, NO_UNKNOWN)                                   \
+    X(nvnDeviceGetUniformBufferHandle, NO_UNKNOWN)                                                 \
+    X(nvnDeviceRegisterFastClearColoriIndex, NO_UNKNOWN)                                           \
+    X(nvnDeviceRegisterFastClearColorIndex, NO_UNKNOWN)                                            \
+    X(nvnDeviceRegisterFastClearColoruiIndex, NO_UNKNOWN)                                          \
+    X(nvnDeviceRegisterFastClearDepthIndex, NO_UNKNOWN)                                            \
+    X(nvnDeviceRegisterFastClearStencilIndex, NO_UNKNOWN)                                          \
+    X(nvnEventBuilderGetStorage, NO_UNKNOWN) X(nvnMultisampleStateGetSampleLocations, NO_UNKNOWN)  \
+    X(nvnProgramBuilderGetDebugDataHashes, NO_UNKNOWN)
+#define NOT_HERE(X)                                                                                \
+    LIST_RT(X) LIST_MESH(X) LIST_DLSS(X) LIST_TILES(X) LIST_RATE(X) LIST_HDR(X) LIST_GPUCMD(X)     \
+    LIST_GL(X) LIST_SUBR(X) LIST_UNKNOWN(X)
+
+/* Others where nothing is just right: they only say how to schedule work,
+   which the Switch 1 GPU does in order, give zcull a stencil test to cull by
+   (command buffer, compare function, reference, mask), which would drop
+   nothing that is visible, or switch the overlay of a DLSS that is not there.
+   A note for these, and no result. */
+#define IS_HINT "a Switch 2 scheduling hint (the Switch 1 GPU runs the work in order)"
+#define IS_OVERLAY "the DLSS debug overlay's switch (no DLSS overlay is drawn)"
+#define IS_ZCULL "a stencil hint for zcull; the picture is the same without it"
+#define NOT_NEEDED(X)                                                                              \
+    X(nvnCommandBufferSetComputeOverlapMode, IS_HINT)                                              \
+    X(nvnCommandBufferSetComputeWorkloadPriority, IS_HINT)                                         \
+    X(nvnCommandBufferSetGraphicsWorkloadPriority, IS_HINT)                                        \
+    X(nvnCommandBufferSetResourceOccupancy, IS_HINT)                                               \
+    X(nvnCommandBufferSetStencilCullCriteria, IS_ZCULL)                                            \
+    X(nvnDlssParametersSetOverlayDebugLayer, IS_OVERLAY)                                           \
+    X(nvnDlssParametersSetOverlayFullScreen, IS_OVERLAY)                                           \
+    X(nvnDlssParametersSetOverlayJitterDebug, IS_OVERLAY)                                          \
+    X(nvnDlssParametersSetOverlayShowNans, IS_OVERLAY)
+
+#define NOT_HERE_FN(name, why)                                                                     \
     static uint64_t name(void)                                                                     \
     {                                                                                              \
-        static bool once_;                                                                         \
-        if (!__atomic_exchange_n(&once_, true, __ATOMIC_RELAXED)) {                                \
-            O2N_ERR("NVN: " #name ": " what "; it does nothing here");                            \
-        }                                                                                          \
+        ONCE("NVN: " #name ": " why "; it does nothing here");                                     \
         __asm__ volatile("movi v0.2d, #0" ::: "v0");                                               \
         return 0;                                                                                  \
     }
-
-#define S2_RT "no ray tracing on the Switch 1 GPU"
-#define S2_MESH "no mesh shaders on the Switch 1 GPU"
-#define S2_DLSS "no DLSS on the Switch 1 GPU"
-#define S2_DTM "no dirty tile maps or colour reduction on the Switch 1 GPU"
-#define S2_VRS "no variable rate shading on the Switch 1 GPU"
-#define S2_HDR "no HDR output here (the picture is SDR)"
-#define S2_DEVCMD "no GPU-generated commands or device messages on the Switch 1 backend"
-#define S2_GL "no OpenGL interop here"
-#define S2_SUB "no shader subroutines on the Switch 1 backend"
-#define S2_S2U "a Switch 2 call whose prototype is not known"
-/* (command buffer, compare function, reference, mask): a stencil test for
-   zcull to cull by. Zcull only skips work the test would drop anyway. */
-#define S2_ZCULL "a stencil hint for zcull; the picture is the same without it"
-
-/* Calls whose doing nothing is what the Switch 1 GPU would do: scheduling
-   hints (it runs the work in order anyway), the stencil hint for zcull (the
-   same picture) and the DLSS debug overlay's switches (no DLSS, so no
-   overlay; the stand-in draws none). Said once as a note, not an error. They
-   return nothing. */
-#define S2_NOP(name, what)                                                                         \
+#define NOT_NEEDED_FN(name, why)                                                                   \
     static void name(void)                                                                         \
     {                                                                                              \
-        static bool once_;                                                                         \
-        if (!__atomic_exchange_n(&once_, true, __ATOMIC_RELAXED)) {                                \
-            O2N_INFO("NVN: " #name ": " what "; nothing to do here");                             \
-        }                                                                                          \
+        NOTE_ONCE("NVN: " #name ": " why "; nothing to do here");                                  \
     }
-#define S2_HINT "a Switch 2 scheduling hint (the Switch 1 GPU runs the work in order)"
-#define S2_OVERLAY "the DLSS debug overlay's switch (no DLSS overlay is drawn)"
+NOT_HERE(NOT_HERE_FN)
+NOT_NEEDED(NOT_NEEDED_FN)
 
-S2(nvnCommandBufferBeginDeviceCommands, S2_DEVCMD)
-S2(nvnCommandBufferBindAccelerationStructure, S2_RT)
-S2(nvnCommandBufferBindAccelerationStructures, S2_RT)
-S2(nvnCommandBufferBindAccelerationStructuresDeferred, S2_RT)
-S2(nvnCommandBufferBindDeviceMessageBuffer, S2_DEVCMD)
-S2(nvnCommandBufferBindDeviceMessageBufferDeferred, S2_DEVCMD)
-S2(nvnCommandBufferBindShadingRateImage, S2_VRS)
-S2(nvnCommandBufferBuildAccelerationStructures, S2_RT)
-S2(nvnCommandBufferCompactAccelerationStructure, S2_RT)
-S2(nvnCommandBufferComputeDirtyTileMap, S2_DTM)
-S2(nvnCommandBufferComputeDirtyTileMapEx, S2_DTM)
-S2(nvnCommandBufferCopyAccelerationStructure, S2_RT)
-S2(nvnCommandBufferDispatchRays, S2_RT)
-S2(nvnCommandBufferDispatchRaysIndirect, S2_RT)
-S2(nvnCommandBufferDrawMeshTasks, S2_MESH)
-S2(nvnCommandBufferDrawMeshTasks3D, S2_MESH)
-S2(nvnCommandBufferDrawMeshTasks3DIndirect, S2_MESH)
-S2(nvnCommandBufferDrawMeshTasksIndirect, S2_MESH)
-S2(nvnCommandBufferEnableExclusiveScissor, S2_S2U)
-S2(nvnCommandBufferEndDeviceCommands, S2_DEVCMD)
-S2(nvnCommandBufferGetAccelerationStructureVisualizationData, S2_RT)
-S2(nvnCommandBufferMultiDrawMeshTasks3DIndirect, S2_MESH)
-S2(nvnCommandBufferMultiDrawMeshTasks3DIndirectCount, S2_MESH)
-S2(nvnCommandBufferMultiDrawMeshTasksIndirect, S2_MESH)
-S2(nvnCommandBufferMultiDrawMeshTasksIndirectCount, S2_MESH)
-S2(nvnCommandBufferOverrideSubtileSize, S2_DTM)
-S2(nvnCommandBufferRelocateAccelerationStructure, S2_RT)
-S2(nvnCommandBufferResetDeviceMessageBuffer, S2_DEVCMD)
-S2(nvnCommandBufferResetDeviceMessageBufferDeferred, S2_DEVCMD)
-S2(nvnCommandBufferSetColorReductionEnable, S2_DTM)
-S2(nvnCommandBufferSetColorReductionThresholds, S2_DTM)
-S2_NOP(nvnCommandBufferSetComputeOverlapMode, S2_HINT)
-S2_NOP(nvnCommandBufferSetComputeWorkloadPriority, S2_HINT)
-S2(nvnCommandBufferSetConservativeRasterMode, S2_S2U)
-S2(nvnCommandBufferSetExclusiveScissor, S2_S2U)
-S2(nvnCommandBufferSetExclusiveScissors, S2_S2U)
-S2(nvnCommandBufferSetFloatBlendClamp, S2_S2U)
-S2_NOP(nvnCommandBufferSetGraphicsWorkloadPriority, S2_HINT)
-S2(nvnCommandBufferSetRepresentativeFragmentTest, S2_S2U)
-S2_NOP(nvnCommandBufferSetResourceOccupancy, S2_HINT)
-S2(nvnCommandBufferSetShadingRatePaletteMode, S2_VRS)
-S2_NOP(nvnCommandBufferSetStencilCullCriteria, S2_ZCULL)
-S2(nvnCommandBufferSetZCullZF32CompressionEnable, S2_S2U)
-S2(nvnCommandBufferShadingRateImagePalette, S2_VRS)
-S2(nvnCommandBufferSubmitDeviceCommands, S2_DEVCMD)
-S2(nvnDeviceCalculateAccelerationStructureMemoryRequirements, S2_RT)
-S2(nvnDeviceCommandBufferGetHandle, S2_DEVCMD)
-S2(nvnDeviceCommandBufferSetCommandMemorySize, S2_DEVCMD)
-S2(nvnDeviceCommandBufferSetComputeMemorySize, S2_DEVCMD)
-S2(nvnDeviceCommandBufferSetDefaults, S2_DEVCMD)
-S2(nvnDeviceCommandBufferSetDevice, S2_DEVCMD)
-S2(nvnDeviceCommandBufferSetStorage, S2_DEVCMD)
-S2(nvnDeviceCompactAccelerationStructure, S2_RT)
-S2(nvnDeviceCopyAccelerationStructure, S2_RT)
-S2(nvnDeviceGetCommandHandleMemorySize, S2_DEVCMD)
-S2(nvnDeviceGetUniformBufferHandle, S2_S2U)
-S2(nvnDeviceMessageBufferBeginMessages, S2_DEVCMD)
-S2(nvnDeviceMessageBufferEndMessages, S2_DEVCMD)
-S2(nvnDeviceMessageBufferGetNextMessage, S2_DEVCMD)
-S2(nvnDeviceMessageBufferReset, S2_DEVCMD)
-S2(nvnDeviceMessageBufferSetDefaults, S2_DEVCMD)
-S2(nvnDeviceMessageBufferSetDevice, S2_DEVCMD)
-S2(nvnDeviceMessageBufferSetStorage, S2_DEVCMD)
-S2(nvnDeviceRegisterFastClearColoriIndex, S2_S2U)
-S2(nvnDeviceRegisterFastClearColorIndex, S2_S2U)
-S2(nvnDeviceRegisterFastClearColoruiIndex, S2_S2U)
-S2(nvnDeviceRegisterFastClearDepthIndex, S2_S2U)
-S2(nvnDeviceRegisterFastClearStencilIndex, S2_S2U)
-S2(nvnDeviceRelocateAccelerationStructure, S2_RT)
-S2(nvnDirtyTileMapParametersGetConstantColorTable, S2_DTM)
-S2(nvnDirtyTileMapParametersGetDepthStencilMask, S2_DTM)
-S2(nvnDirtyTileMapParametersGetExpandFootprint, S2_DTM)
-S2(nvnDirtyTileMapParametersGetInputs, S2_DTM)
-S2(nvnDirtyTileMapParametersGetOutputs, S2_DTM)
-S2(nvnDirtyTileMapParametersGetTexture, S2_DTM)
-S2(nvnDirtyTileMapParametersSetConstantColorTable, S2_DTM)
-S2(nvnDirtyTileMapParametersSetDefaults, S2_DTM)
-S2(nvnDirtyTileMapParametersSetDepthStencilMask, S2_DTM)
-S2(nvnDirtyTileMapParametersSetExpandFootprint, S2_DTM)
-S2(nvnDirtyTileMapParametersSetInputs, S2_DTM)
-S2(nvnDirtyTileMapParametersSetOutputs, S2_DTM)
-S2(nvnDirtyTileMapParametersSetTexture, S2_DTM)
-S2(nvnDlssNetworkBuilderGetDevice, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetFlags, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetMaxEvaluationEntries, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetMemory, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetMemorySize, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetMethod, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetOutputResolution, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetPreset, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetTextureIDs, S2_DLSS)
-S2(nvnDlssNetworkBuilderGetTexturePool, S2_DLSS)
-S2(nvnDlssParametersGetBiasCurrentColorSubrectangleBase, S2_DLSS)
-S2(nvnDlssParametersGetDepthSubrectangleBase, S2_DLSS)
-S2(nvnDlssParametersGetEvaluationIndex, S2_DLSS)
-S2(nvnDlssParametersGetHistoryReset, S2_DLSS)
-S2(nvnDlssParametersGetInputColorSubrectangleBase, S2_DLSS)
-S2(nvnDlssParametersGetInputSubrectangleSize, S2_DLSS)
-S2(nvnDlssParametersGetJitterOffset, S2_DLSS)
-S2(nvnDlssParametersGetMotionVectorScale, S2_DLSS)
-S2(nvnDlssParametersGetMotionVectorSubrectangleBase, S2_DLSS)
-S2(nvnDlssParametersGetOutputSubrectangleBase, S2_DLSS)
-S2(nvnDlssParametersGetPreExposure, S2_DLSS)
-S2_NOP(nvnDlssParametersSetOverlayDebugLayer, S2_OVERLAY)
-S2_NOP(nvnDlssParametersSetOverlayFullScreen, S2_OVERLAY)
-S2_NOP(nvnDlssParametersSetOverlayJitterDebug, S2_OVERLAY)
-S2_NOP(nvnDlssParametersSetOverlayShowNans, S2_OVERLAY)
-S2(nvnEventBuilderGetStorage, S2_S2U)
-S2(nvnMultisampleStateGetSampleLocations, S2_S2U)
-S2(nvnProgramBuilderGetDebugDataHashes, S2_S2U)
-S2(nvnProgramBuilderGetMaxCallableRecursionDepth, S2_RT)
-S2(nvnProgramBuilderGetMaxTraceRecursionDepth, S2_RT)
-S2(nvnProgramBuilderGetProgramRayTracingFlags, S2_RT)
-S2(nvnProgramBuilderGetRayTracingModuleCount, S2_RT)
-S2(nvnProgramBuilderGetRayTracingModuleData, S2_RT)
-S2(nvnProgramBuilderGetSubroutineLinkage, S2_SUB)
-S2(nvnProgramBuilderGetSubroutineLinkageCount, S2_SUB)
-S2(nvnProgramBuilderSetMaxCallableRecursionDepth, S2_RT)
-S2(nvnProgramBuilderSetMaxTraceRecursionDepth, S2_RT)
-S2(nvnProgramBuilderSetProgramRayTracingFlags, S2_RT)
-S2(nvnProgramBuilderSetRayTracingModules, S2_RT)
-S2(nvnProgramBuilderSetSubroutineLinkage, S2_SUB)
-S2(nvnProgramGetDeviceComputeMemorySize, S2_DEVCMD)
-S2(nvnProgramGetShaderGroupHandle, S2_RT)
-S2(nvnProgramGetSubtileSize, S2_DTM)
-S2(nvnQueueGetTotalRayTracingMemoryUsed, S2_RT)
-S2(nvnSyncCreateGLSync, S2_GL)
-S2(nvnSyncInitializeFromFencedGLSync, S2_GL)
-S2(nvnWindowBuilderGetHdrContentMetadata, S2_HDR)
-S2(nvnWindowBuilderGetHdrDisplayMetadata, S2_HDR)
-S2(nvnWindowBuilderSetHdrContentMetadata, S2_HDR)
-S2(nvnWindowBuilderSetHdrDisplayMetadata, S2_HDR)
-S2(nvnWindowGetHdrContentMetadata, S2_HDR)
-S2(nvnWindowGetHdrDisplayMetadata, S2_HDR)
-S2(nvnWindowSetHdrContentMetadata, S2_HDR)
-S2(nvnWindowSetHdrDisplayMetadata, S2_HDR)
-
-#undef S2_RT
-#undef S2_MESH
-#undef S2_DLSS
-#undef S2_DTM
-#undef S2_VRS
-#undef S2_HDR
-#undef S2_DEVCMD
-#undef S2_GL
-#undef S2_SUB
-#undef S2_HINT
-#undef S2_S2U
-
-/* Commands with no effect on this backend's output: tiled caching (the
-   Switch 1 GPU's binning is driven by deko3d itself), scratch memory
-   (deko3d's queue owns it), debug groups, labels and markers, GPU
-   checkpoints (crash breadcrumbs), and saving or restoring ZCull data
-   (deko3d keeps no ZCull state to save; depth tests stay exact). */
-static void nvn_ignored(void)
+/* And those that need not even be mentioned: debug names, groups, markers and
+   checkpoints; the tiled cache, which deko3d never turns on; zcull data to
+   save, of which deko3d has none; scratch memory, which its queue owns; and
+   what the stand-in for DLSS has no use for. */
+static void quiet(void)
 {
 }
 
-/* --- the table --------------------------------------------------------------------------- */
+/* --- the table ------------------------------------------------------------------------------------- */
 
-typedef struct {
+/* Every NVN function above by its name. FN: under its own. AS: one
+   that does what several NVN functions should, as their arguments only differ
+   in what a pointer is to, or do not matter. */
+#define FN(name) {#name, (void *)&name}
+#define AS(name, fn) {#name, (void *)&fn}
+#define QUIET(name) AS(name, quiet)
+#define LISTED(name, why) FN(name),
+
+static const struct {
     const char *name;
     void *fn;
-} Entry;
+} g_entries[] = {
+    FN(nvnDeviceBuilderSetDefaults), FN(nvnDeviceBuilderSetFlags),
+    FN(nvnDeviceInitialize), FN(nvnDeviceFinalize), FN(nvnDeviceGetInteger),
+    FN(nvnDeviceSetWindowOriginMode), FN(nvnDeviceSetDepthMode), FN(nvnDeviceGetTextureHandle),
+    FN(nvnDeviceGetImageHandle), FN(nvnDeviceFinalizeCommandHandle),
+    FN(nvnDeviceGenerateDebugDomainId), FN(nvnDeviceGetCurrentTimestampInNanoseconds),
+    FN(nvnDeviceGetSeparateSamplerHandle), FN(nvnDeviceGetTexelFetchHandle),
+    FN(nvnDeviceGetTimestampInNanoseconds), FN(nvnDeviceInstallDebugCallback),
+    FN(nvnDeviceIsExternalDebuggerAttached), FN(nvnDeviceWalkDebugDatabase),
+    FN(nvnQueueBuilderSetDefaults), FN(nvnQueueBuilderSetDevice), FN(nvnQueueBuilderSetFlags),
+    FN(nvnQueueBuilderSetCommandMemorySize), FN(nvnQueueBuilderSetComputeMemorySize),
+    FN(nvnQueueBuilderSetControlMemorySize), FN(nvnQueueBuilderSetCommandFlushThreshold),
+    FN(nvnQueueBuilderSetPrimaryQueue),
+    FN(nvnQueueInitialize), FN(nvnQueueFinalize), FN(nvnQueueSubmitCommands), FN(nvnQueueFlush),
+    FN(nvnQueueFinish), FN(nvnQueueFenceSync), FN(nvnQueueWaitSync), FN(nvnQueuePresentTexture),
+    FN(nvnQueueGetError),
+    FN(nvnSyncInitialize), FN(nvnSyncFinalize), FN(nvnSyncWait),
+    FN(nvnEventFinalize), FN(nvnEventGetValue), FN(nvnEventInitialize), FN(nvnEventSignal),
+    FN(nvnMemoryPoolBuilderSetDefaults), FN(nvnMemoryPoolBuilderSetDevice),
+    FN(nvnMemoryPoolBuilderSetFlags), FN(nvnMemoryPoolBuilderSetStorage),
+    FN(nvnMemoryPoolInitialize), FN(nvnMemoryPoolFinalize), FN(nvnMemoryPoolMap),
+    FN(nvnMemoryPoolFlushMappedRange), FN(nvnMemoryPoolInvalidateMappedRange),
+    FN(nvnMemoryPoolGetBufferAddress), FN(nvnMemoryPoolGetFlags), FN(nvnMemoryPoolMapVirtual),
+    FN(nvnBufferBuilderSetDefaults), FN(nvnBufferBuilderSetDevice), FN(nvnBufferBuilderSetStorage),
+    FN(nvnBufferInitialize), FN(nvnBufferFinalize), FN(nvnBufferGetAddress),
+    FN(nvnBufferGetMemoryPool), FN(nvnBufferGetSize), FN(nvnBufferMap),
+    FN(nvnBufferFlushMappedRange), FN(nvnBufferInvalidateMappedRange),
+    FN(nvnTextureBuilderSetDefaults), FN(nvnTextureBuilderSetDevice), FN(nvnTextureBuilderSetFlags),
+    FN(nvnTextureBuilderSetTarget), FN(nvnTextureBuilderSetFormat), FN(nvnTextureBuilderSetWidth),
+    FN(nvnTextureBuilderSetHeight), FN(nvnTextureBuilderSetDepth), FN(nvnTextureBuilderSetSize1D),
+    FN(nvnTextureBuilderSetSize2D), FN(nvnTextureBuilderSetSize3D), FN(nvnTextureBuilderSetLevels),
+    FN(nvnTextureBuilderSetSamples), FN(nvnTextureBuilderSetStride),
+    FN(nvnTextureBuilderSetStorage), FN(nvnTextureBuilderSetPackagedTextureLayout),
+    FN(nvnTextureBuilderGetWidth), FN(nvnTextureBuilderGetHeight),
+    FN(nvnTextureBuilderGetStorageSize), FN(nvnTextureBuilderGetStorageAlignment),
+    FN(nvnTextureBuilderGetViewOffset),
+    FN(nvnTextureViewSetDefaults), FN(nvnTextureViewSetLevels), FN(nvnTextureViewSetLayers),
+    FN(nvnTextureViewSetFormat), FN(nvnTextureViewSetTarget), FN(nvnTextureViewSetSwizzle),
+    FN(nvnTextureViewSetDepthStencilMode),
+    FN(nvnTexturePoolInitialize), FN(nvnTexturePoolFinalize), FN(nvnTexturePoolGetMemoryPool),
+    FN(nvnTexturePoolGetMemoryOffset), FN(nvnTexturePoolGetSize), FN(nvnTexturePoolRegisterTexture),
+    FN(nvnTexturePoolRegisterImage),
+    FN(nvnTextureInitialize), FN(nvnTextureFinalize), FN(nvnTextureGetWidth),
+    FN(nvnTextureGetHeight), FN(nvnTextureGetFormat), FN(nvnTextureGetFlags),
+    FN(nvnTextureGetTarget), FN(nvnTextureGetStorageSize), FN(nvnTextureWriteTexels),
+    FN(nvnTextureReadTexels), FN(nvnTextureFlushTexels), FN(nvnTextureInvalidateTexels),
+    FN(nvnTextureGetViewOffset), FN(nvnTextureReadTexelsStrided), FN(nvnTextureWriteTexelsStrided),
+    FN(nvnSamplerPoolInitialize), FN(nvnSamplerPoolRegisterSampler),
+    FN(nvnSamplerPoolRegisterSamplerBuilder),
+    FN(nvnSamplerBuilderSetDevice), FN(nvnSamplerBuilderSetMinMagFilter),
+    FN(nvnSamplerBuilderSetWrapMode), FN(nvnSamplerBuilderSetLodClamp),
+    FN(nvnSamplerBuilderSetLodBias), FN(nvnSamplerBuilderSetCompare),
+    FN(nvnSamplerBuilderSetBorderColor), FN(nvnSamplerBuilderSetMaxAnisotropy),
+    FN(nvnSamplerBuilderSetReductionFilter),
+    FN(nvnSamplerInitialize), FN(nvnSamplerFinalize),
+    FN(nvnProgramBuilderGetDevice), FN(nvnProgramBuilderGetSampleShading),
+    FN(nvnProgramBuilderGetShaderCount), FN(nvnProgramBuilderGetShaders),
+    FN(nvnProgramBuilderSetDefaults), FN(nvnProgramBuilderSetDevice),
+    FN(nvnProgramBuilderSetSampleShading), FN(nvnProgramBuilderSetShaders),
+    FN(nvnProgramInitialize), FN(nvnProgramSetShaders), FN(nvnProgramFinalize),
+    FN(nvnProgramGetScratchBytesPerWarp), FN(nvnProgramInitializeFromBuilder),
+    FN(nvnProgramSetSampleShading), FN(nvnProgramSetShadersExt), FN(nvnProgramSetSubroutineLinkage),
+    FN(nvnWindowBuilderSetDefaults), FN(nvnWindowBuilderSetDevice),
+    FN(nvnWindowBuilderSetNativeWindow), FN(nvnWindowBuilderSetPresentInterval),
+    FN(nvnWindowBuilderSetTextures),
+    FN(nvnWindowInitialize), FN(nvnWindowFinalize), FN(nvnWindowAcquireTexture),
+    FN(nvnWindowGetPresentInterval), FN(nvnWindowSetPresentInterval), FN(nvnWindowSetCrop),
+    FN(nvnWindowSetNumActiveTextures),
+    FN(nvnDlssNetworkBuilderGetOptimalSettings), FN(nvnDlssNetworkBuilderGetStorageSize),
+    FN(nvnDlssNetworkBuilderSetDefaults), FN(nvnDlssNetworkBuilderSetFlags),
+    FN(nvnDlssNetworkBuilderSetMethod), FN(nvnDlssNetworkBuilderSetOutputResolution),
+    FN(nvnDlssNetworkBuilderSetPreset),
+    FN(nvnDlssNetworkFinalize), FN(nvnDlssNetworkInitialize), FN(nvnDlssNetworkResize),
+    FN(nvnDlssParametersSetBiasCurrentColorMask),
+    FN(nvnDlssParametersSetBiasCurrentColorSubrectangleBase), FN(nvnDlssParametersSetDefaults),
+    FN(nvnDlssParametersSetDepth), FN(nvnDlssParametersSetDepthSubrectangleBase),
+    FN(nvnDlssParametersSetExposureTexture), FN(nvnDlssParametersSetHistoryReset),
+    FN(nvnDlssParametersSetInputColor), FN(nvnDlssParametersSetInputColorSubrectangleBase),
+    FN(nvnDlssParametersSetInputSubrectangleSize), FN(nvnDlssParametersSetJitterOffset),
+    FN(nvnDlssParametersSetMotionVectors), FN(nvnDlssParametersSetMotionVectorScale),
+    FN(nvnDlssParametersSetMotionVectorSubrectangleBase), FN(nvnDlssParametersSetOutputColor),
+    FN(nvnDlssParametersSetOutputSubrectangleBase), FN(nvnDlssParametersSetPreExposure),
+    FN(nvnCommandBufferInitialize), FN(nvnCommandBufferFinalize),
+    FN(nvnCommandBufferSetMemoryCallback), FN(nvnCommandBufferSetMemoryCallbackData),
+    FN(nvnCommandBufferAddCommandMemory), FN(nvnCommandBufferAddControlMemory),
+    FN(nvnCommandBufferBeginRecording), FN(nvnCommandBufferEndRecording),
+    FN(nvnCommandBufferGetCommandMemoryUsed), FN(nvnCommandBufferGetControlMemoryUsed),
+    FN(nvnCommandBufferSetRecordingMode), FN(nvnCommandBufferSetCopyRowStride),
+    FN(nvnCommandBufferSetCopyImageStride), FN(nvnCommandBufferSetRenderTargets),
+    FN(nvnCommandBufferSetViewports), FN(nvnCommandBufferSetViewport),
+    FN(nvnCommandBufferSetDepthRanges), FN(nvnCommandBufferSetDepthRange),
+    FN(nvnCommandBufferSetScissors), FN(nvnCommandBufferSetScissor), FN(nvnCommandBufferClearColor),
+    FN(nvnCommandBufferClearDepthStencil), FN(nvnCommandBufferBindProgram),
+    FN(nvnCommandBufferBindUniformBuffer), FN(nvnCommandBufferBindStorageBuffer),
+    FN(nvnCommandBufferBindVertexBuffer), FN(nvnCommandBufferBindTexture),
+    FN(nvnCommandBufferBindImage), FN(nvnCommandBufferBindVertexAttribState),
+    FN(nvnCommandBufferBindVertexStreamState), FN(nvnCommandBufferBindBlendState),
+    FN(nvnCommandBufferBindColorState), FN(nvnCommandBufferBindChannelMaskState),
+    FN(nvnCommandBufferBindDepthStencilState), FN(nvnCommandBufferBindPolygonState),
+    FN(nvnCommandBufferBindMultisampleState), FN(nvnCommandBufferSetTexturePool),
+    FN(nvnCommandBufferSetSamplerPool), FN(nvnCommandBufferDrawArrays),
+    FN(nvnCommandBufferDrawArraysInstanced), FN(nvnCommandBufferDrawElements),
+    FN(nvnCommandBufferDrawElementsBaseVertex), FN(nvnCommandBufferDrawElementsInstanced),
+    FN(nvnCommandBufferDrawArraysIndirect), FN(nvnCommandBufferDrawElementsIndirect),
+    FN(nvnCommandBufferDispatchCompute), FN(nvnCommandBufferBarrier), FN(nvnCommandBufferFenceSync),
+    FN(nvnCommandBufferWaitSync), FN(nvnCommandBufferCopyBufferToBuffer),
+    FN(nvnCommandBufferCopyBufferToTexture), FN(nvnCommandBufferCopyTextureToTexture),
+    FN(nvnCommandBufferCopyTextureToBuffer), FN(nvnCommandBufferSetPrimitiveRestart),
+    FN(nvnCommandBufferSetPatchSize), FN(nvnCommandBufferSetRasterizerDiscard),
+    FN(nvnCommandBufferSetPolygonOffsetClamp), FN(nvnCommandBufferSetDepthBounds),
+    FN(nvnCommandBufferSetStencilMask), FN(nvnCommandBufferSetStencilRef),
+    FN(nvnCommandBufferSetStencilValueMask), FN(nvnCommandBufferReportCounter),
+    FN(nvnCommandBufferResetCounter), FN(nvnCommandBufferBeginTransformFeedback),
+    FN(nvnCommandBufferEndTransformFeedback), FN(nvnCommandBufferBindTransformFeedbackBuffer),
+    FN(nvnCommandBufferDrawTransformFeedback), FN(nvnCommandBufferBindCoverageModulationTable),
+    FN(nvnCommandBufferBindImages), FN(nvnCommandBufferBindSeparateSampler),
+    FN(nvnCommandBufferBindSeparateSamplers), FN(nvnCommandBufferBindSeparateTexture),
+    FN(nvnCommandBufferBindSeparateTextures), FN(nvnCommandBufferBindStorageBuffers),
+    FN(nvnCommandBufferBindTextures), FN(nvnCommandBufferBindUniformBuffers),
+    FN(nvnCommandBufferBindVertexBuffers), FN(nvnCommandBufferCallCommands),
+    FN(nvnCommandBufferClearBuffer), FN(nvnCommandBufferClearTexture),
+    FN(nvnCommandBufferCopyCommands), FN(nvnCommandBufferDiscardColor),
+    FN(nvnCommandBufferDiscardDepthStencil), FN(nvnCommandBufferDispatchComputeIndirect),
+    FN(nvnCommandBufferDownsample), FN(nvnCommandBufferDownsampleTextureView),
+    FN(nvnCommandBufferDrawTexture), FN(nvnCommandBufferGetCommandMemoryFree),
+    FN(nvnCommandBufferGetCommandMemorySize), FN(nvnCommandBufferGetControlMemoryFree),
+    FN(nvnCommandBufferGetControlMemorySize), FN(nvnCommandBufferGetCopyImageStride),
+    FN(nvnCommandBufferGetCopyRowStride), FN(nvnCommandBufferGetMemoryCallback),
+    FN(nvnCommandBufferGetMemoryCallbackData), FN(nvnCommandBufferIsRecording),
+    FN(nvnCommandBufferMultiDrawArraysIndirectCount),
+    FN(nvnCommandBufferMultiDrawElementsIndirectCount), FN(nvnCommandBufferPauseTransformFeedback),
+    FN(nvnCommandBufferReportValue), FN(nvnCommandBufferResolveDepthBuffer),
+    FN(nvnCommandBufferResumeTransformFeedback), FN(nvnCommandBufferSetAlphaRef),
+    FN(nvnCommandBufferSetBlendColor), FN(nvnCommandBufferSetCommandMemoryCallbackEnabled),
+    FN(nvnCommandBufferSetComputeEnable), FN(nvnCommandBufferSetComputeEnableConditional),
+    FN(nvnCommandBufferSetConservativeRasterDilate),
+    FN(nvnCommandBufferSetConservativeRasterEnable),
+    FN(nvnCommandBufferSetControlMemoryCallbackEnabled), FN(nvnCommandBufferSetCopyEnable),
+    FN(nvnCommandBufferSetDepthClamp), FN(nvnCommandBufferSetInnerTessellationLevels),
+    FN(nvnCommandBufferSetLineWidth), FN(nvnCommandBufferSetOuterTessellationLevels),
+    FN(nvnCommandBufferSetPointSize), FN(nvnCommandBufferSetProgramSubroutines),
+    FN(nvnCommandBufferSetRenderEnable), FN(nvnCommandBufferSetRenderEnableConditional),
+    FN(nvnCommandBufferSetSampleMask), FN(nvnCommandBufferSetSubpixelPrecisionBias),
+    FN(nvnCommandBufferSetViewportSwizzles), FN(nvnCommandBufferSignalEvent),
+    FN(nvnCommandBufferUpdateUniformBuffer), FN(nvnCommandBufferWaitEvent),
+    FN(nvnCommandBufferBindImagesDeferred), FN(nvnCommandBufferBindSeparateSamplersDeferred),
+    FN(nvnCommandBufferBindSeparateTexturesDeferred),
+    FN(nvnCommandBufferBindStorageBuffersDeferred), FN(nvnCommandBufferBindTexturesDeferred),
+    FN(nvnCommandBufferBindUniformBuffersDeferred), FN(nvnCommandBufferEvaluateDlss),
+    FN(nvnCommandBufferPushComputeConstants), FN(nvnCommandBufferPushComputeConstantsDeferred),
+    FN(nvnCommandBufferPushGraphicsConstants), FN(nvnCommandBufferPushGraphicsConstantsDeferred),
+    FN(nvnCommandBufferSetGeometryProcessingMode), FN(nvnCommandBufferSetProvokingVertexMode),
 
-#define E(f) {#f, (void *)&f}
-#define EI(name) {name, (void *)&nvn_ignored}
+    AS(nvnSamplerPoolFinalize, nvnTexturePoolFinalize),
+    AS(nvnSamplerPoolGetMemoryPool, nvnTexturePoolGetMemoryPool),
+    AS(nvnSamplerPoolGetMemoryOffset, nvnTexturePoolGetMemoryOffset),
+    AS(nvnSamplerPoolGetSize, nvnTexturePoolGetSize),
+    AS(nvnCommandBufferBindTransformFeedbackBuffers, nvnCommandBufferBindTransformFeedbackBuffer),
+    AS(nvnCommandBufferClearColori, nvnCommandBufferClearColor),
+    AS(nvnCommandBufferClearColorui, nvnCommandBufferClearColor),
+    AS(nvnCommandBufferClearTexturei, nvnCommandBufferClearTexture),
+    AS(nvnCommandBufferClearTextureui, nvnCommandBufferClearTexture),
+    AS(nvnCommandBufferSetCopyEnableConditional, nvnCommandBufferSetComputeEnableConditional),
+    AS(nvnCommandBufferTiledDownsample, nvnCommandBufferDownsample),
+    AS(nvnCommandBufferTiledDownsampleTextureView, nvnCommandBufferDownsampleTextureView),
+    AS(nvnDeviceGetSeparateTextureHandle, nvnDeviceGetTexelFetchHandle),
+    AS(nvnDeviceRegisterFastClearColor, fast_clear_none),
+    AS(nvnDeviceRegisterFastClearColori, fast_clear_none),
+    AS(nvnDeviceRegisterFastClearColorui, fast_clear_none),
+    AS(nvnDeviceRegisterFastClearDepth, fast_clear_none),
+    AS(nvnDeviceRegisterFastClearStencil, fast_clear_none),
+    AS(nvnQueueGetTotalCommandMemoryUsed, queue_memory_used),
+    AS(nvnQueueGetTotalComputeMemoryUsed, queue_memory_used),
+    AS(nvnQueueGetTotalControlMemoryUsed, queue_memory_used),
 
-static const Entry g_entries[] = {
-    E(nvnDeviceBuilderSetDefaults),
-    E(nvnDeviceBuilderSetFlags),
-    E(nvnDeviceInitialize),
-    E(nvnDeviceFinalize),
-    E(nvnDeviceGetInteger),
-    E(nvnDeviceSetWindowOriginMode),
-    E(nvnDeviceSetDepthMode),
-    E(nvnDeviceGetTextureHandle),
-    E(nvnDeviceGetImageHandle),
-    E(nvnDeviceFinalizeCommandHandle),
-    E(nvnQueueBuilderSetDefaults),
-    E(nvnQueueBuilderSetDevice),
-    E(nvnQueueBuilderSetFlags),
-    E(nvnQueueBuilderSetCommandMemorySize),
-    E(nvnQueueBuilderSetComputeMemorySize),
-    E(nvnQueueBuilderSetControlMemorySize),
-    E(nvnQueueBuilderSetCommandFlushThreshold),
-    E(nvnQueueBuilderSetPrimaryQueue),
-    E(nvnQueueInitialize),
-    E(nvnQueueFinalize),
-    E(nvnQueueSubmitCommands),
-    E(nvnQueueFlush),
-    E(nvnQueueFinish),
-    E(nvnQueueFenceSync),
-    E(nvnQueueWaitSync),
-    E(nvnQueuePresentTexture),
-    E(nvnSyncInitialize),
-    E(nvnSyncFinalize),
-    E(nvnSyncWait),
-    E(nvnMemoryPoolBuilderSetDefaults),
-    E(nvnMemoryPoolBuilderSetDevice),
-    E(nvnMemoryPoolBuilderSetFlags),
-    E(nvnMemoryPoolBuilderSetStorage),
-    E(nvnMemoryPoolInitialize),
-    E(nvnMemoryPoolFinalize),
-    E(nvnMemoryPoolMap),
-    E(nvnMemoryPoolFlushMappedRange),
-    E(nvnMemoryPoolInvalidateMappedRange),
-    E(nvnMemoryPoolGetBufferAddress),
-    E(nvnMemoryPoolGetFlags),
-    E(nvnBufferBuilderSetDefaults),
-    E(nvnBufferBuilderSetDevice),
-    E(nvnBufferBuilderSetStorage),
-    E(nvnBufferInitialize),
-    E(nvnBufferFinalize),
-    E(nvnBufferGetAddress),
-    E(nvnBufferGetMemoryPool),
-    E(nvnBufferGetSize),
-    E(nvnBufferMap),
-    E(nvnBufferFlushMappedRange),
-    E(nvnBufferInvalidateMappedRange),
-    E(nvnTextureBuilderSetDefaults),
-    E(nvnTextureBuilderSetDevice),
-    E(nvnTextureBuilderSetFlags),
-    E(nvnTextureBuilderSetTarget),
-    E(nvnTextureBuilderSetFormat),
-    E(nvnTextureBuilderSetWidth),
-    E(nvnTextureBuilderSetHeight),
-    E(nvnTextureBuilderSetDepth),
-    E(nvnTextureBuilderSetSize1D),
-    E(nvnTextureBuilderSetSize2D),
-    E(nvnTextureBuilderSetSize3D),
-    E(nvnTextureBuilderSetLevels),
-    E(nvnTextureBuilderSetSamples),
-    E(nvnTextureBuilderSetStride),
-    E(nvnTextureBuilderSetStorage),
-    E(nvnTextureBuilderSetPackagedTextureLayout),
-    E(nvnTextureBuilderGetWidth),
-    E(nvnTextureBuilderGetHeight),
-    E(nvnTextureBuilderGetStorageSize),
-    E(nvnTextureBuilderGetStorageAlignment),
-    E(nvnTextureInitialize),
-    E(nvnTextureFinalize),
-    E(nvnTextureGetWidth),
-    E(nvnTextureGetHeight),
-    E(nvnTextureGetFormat),
-    E(nvnTextureGetFlags),
-    E(nvnTextureGetTarget),
-    E(nvnTextureGetStorageSize),
-    E(nvnTextureWriteTexels),
-    E(nvnTextureReadTexels),
-    E(nvnTextureFlushTexels),
-    E(nvnTextureInvalidateTexels),
-    E(nvnTextureViewSetDefaults),
-    E(nvnTextureViewSetLevels),
-    E(nvnTextureViewSetLayers),
-    E(nvnTextureViewSetFormat),
-    E(nvnTextureViewSetTarget),
-    E(nvnTextureViewSetSwizzle),
-    E(nvnTextureViewSetDepthStencilMode),
-    E(nvnTexturePoolInitialize),
-    E(nvnTexturePoolFinalize),
-    E(nvnTexturePoolGetMemoryPool),
-    E(nvnTexturePoolGetMemoryOffset),
-    E(nvnTexturePoolGetSize),
-    E(nvnTexturePoolRegisterTexture),
-    E(nvnTexturePoolRegisterImage),
-    E(nvnSamplerPoolInitialize),
-    {"nvnSamplerPoolFinalize", (void *)&nvnTexturePoolFinalize},
-    {"nvnSamplerPoolGetMemoryPool", (void *)&nvnTexturePoolGetMemoryPool},
-    {"nvnSamplerPoolGetMemoryOffset", (void *)&nvnTexturePoolGetMemoryOffset},
-    {"nvnSamplerPoolGetSize", (void *)&nvnTexturePoolGetSize},
-    E(nvnSamplerPoolRegisterSampler),
-    E(nvnSamplerPoolRegisterSamplerBuilder),
-    E(nvnSamplerBuilderSetDevice),
-    E(nvnSamplerBuilderSetMinMagFilter),
-    E(nvnSamplerBuilderSetWrapMode),
-    E(nvnSamplerBuilderSetLodClamp),
-    E(nvnSamplerBuilderSetLodBias),
-    E(nvnSamplerBuilderSetCompare),
-    E(nvnSamplerBuilderSetBorderColor),
-    E(nvnSamplerBuilderSetMaxAnisotropy),
-    E(nvnSamplerBuilderSetReductionFilter),
-    E(nvnSamplerInitialize),
-    E(nvnSamplerFinalize),
-    E(nvnProgramInitialize),
-    E(nvnProgramSetShaders),
-    E(nvnProgramFinalize),
-    E(nvnWindowBuilderSetDefaults),
-    E(nvnWindowBuilderSetDevice),
-    E(nvnWindowBuilderSetNativeWindow),
-    E(nvnWindowBuilderSetPresentInterval),
-    E(nvnWindowBuilderSetTextures),
-    E(nvnWindowInitialize),
-    E(nvnWindowFinalize),
-    E(nvnWindowAcquireTexture),
-    E(nvnWindowGetPresentInterval),
-    E(nvnWindowSetPresentInterval),
-    E(nvnWindowSetCrop),
-    E(nvnCommandBufferInitialize),
-    E(nvnCommandBufferFinalize),
-    E(nvnCommandBufferSetMemoryCallback),
-    E(nvnCommandBufferSetMemoryCallbackData),
-    E(nvnCommandBufferAddCommandMemory),
-    E(nvnCommandBufferAddControlMemory),
-    E(nvnCommandBufferBeginRecording),
-    E(nvnCommandBufferEndRecording),
-    E(nvnCommandBufferGetCommandMemoryUsed),
-    E(nvnCommandBufferGetControlMemoryUsed),
-    E(nvnCommandBufferSetRecordingMode),
-    E(nvnCommandBufferSetCopyRowStride),
-    E(nvnCommandBufferSetCopyImageStride),
-    E(nvnCommandBufferSetRenderTargets),
-    E(nvnCommandBufferSetViewports),
-    E(nvnCommandBufferSetViewport),
-    E(nvnCommandBufferSetDepthRanges),
-    E(nvnCommandBufferSetDepthRange),
-    E(nvnCommandBufferSetScissors),
-    E(nvnCommandBufferSetScissor),
-    E(nvnCommandBufferClearColor),
-    E(nvnCommandBufferClearDepthStencil),
-    E(nvnCommandBufferBindProgram),
-    E(nvnCommandBufferBindUniformBuffer),
-    E(nvnCommandBufferBindStorageBuffer),
-    E(nvnCommandBufferBindVertexBuffer),
-    E(nvnCommandBufferBindTexture),
-    E(nvnCommandBufferBindImage),
-    E(nvnCommandBufferBindVertexAttribState),
-    E(nvnCommandBufferBindVertexStreamState),
-    E(nvnCommandBufferBindBlendState),
-    E(nvnCommandBufferBindColorState),
-    E(nvnCommandBufferBindChannelMaskState),
-    E(nvnCommandBufferBindDepthStencilState),
-    E(nvnCommandBufferBindPolygonState),
-    E(nvnCommandBufferBindMultisampleState),
-    E(nvnCommandBufferSetTexturePool),
-    E(nvnCommandBufferSetSamplerPool),
-    E(nvnCommandBufferDrawArrays),
-    E(nvnCommandBufferDrawArraysInstanced),
-    E(nvnCommandBufferDrawElements),
-    E(nvnCommandBufferDrawElementsBaseVertex),
-    E(nvnCommandBufferDrawElementsInstanced),
-    E(nvnCommandBufferDrawArraysIndirect),
-    E(nvnCommandBufferDrawElementsIndirect),
-    E(nvnCommandBufferDispatchCompute),
-    E(nvnCommandBufferBarrier),
-    E(nvnCommandBufferFenceSync),
-    E(nvnCommandBufferWaitSync),
-    E(nvnCommandBufferCopyBufferToBuffer),
-    E(nvnCommandBufferCopyBufferToTexture),
-    E(nvnCommandBufferCopyTextureToTexture),
-    E(nvnCommandBufferCopyTextureToBuffer),
-    E(nvnCommandBufferSetPrimitiveRestart),
-    E(nvnCommandBufferSetPatchSize),
-    E(nvnCommandBufferSetRasterizerDiscard),
-    E(nvnCommandBufferSetPolygonOffsetClamp),
-    E(nvnCommandBufferSetDepthBounds),
-    E(nvnCommandBufferSetStencilMask),
-    E(nvnCommandBufferSetStencilRef),
-    E(nvnCommandBufferSetStencilValueMask),
-    E(nvnCommandBufferReportCounter),
-    E(nvnCommandBufferResetCounter),
-    E(nvnCommandBufferBeginTransformFeedback),
-    E(nvnCommandBufferEndTransformFeedback),
-    E(nvnCommandBufferBindTransformFeedbackBuffer),
-    E(nvnCommandBufferDrawTransformFeedback),
-    E(nvnCommandBufferSetTiledCacheAction),
-    E(nvnCommandBufferSetTiledCacheTileSize),
-    EI("nvnCommandBufferSetShaderScratchMemory"),
-    EI("nvnCommandBufferPushDebugGroupGraphics"),
-    EI("nvnCommandBufferPopDebugGroupGraphics"),
-    EI("nvnCommandBufferPushDebugGroupCompute"),
-    EI("nvnCommandBufferPopDebugGroupCompute"),
-    EI("nvnCommandBufferInsertDebugMarker"),
-    EI("nvnTexturePoolSetDebugLabel"),
-    EI("nvnSamplerPoolSetDebugLabel"),
-    EI("nvnMemoryPoolSetDebugLabel"),
-    EI("nvnTextureSetDebugLabel"),
-    EI("nvnBufferSetDebugLabel"),
-    EI("nvnProgramSetDebugLabel"),
-    EI("nvnSyncSetDebugLabel"),
-    EI("nvnQueueSetDebugLabel"),
-    EI("nvnWindowSetDebugLabel"),
-    EI("nvnCommandBufferSetDebugLabel"),
-    EI("nvnSamplerSetDebugLabel"),
-    /* More NVN entry points: */
-    E(nvnCommandBufferBindCoverageModulationTable),
-    E(nvnCommandBufferBindImages),
-    E(nvnCommandBufferBindSeparateSampler),
-    E(nvnCommandBufferBindSeparateSamplers),
-    E(nvnCommandBufferBindSeparateTexture),
-    E(nvnCommandBufferBindSeparateTextures),
-    E(nvnCommandBufferBindStorageBuffers),
-    E(nvnCommandBufferBindTextures),
-    E(nvnCommandBufferBindTransformFeedbackBuffers),
-    E(nvnCommandBufferBindUniformBuffers),
-    E(nvnCommandBufferBindVertexBuffers),
-    E(nvnCommandBufferCallCommands),
-    E(nvnCommandBufferClearBuffer),
-    E(nvnCommandBufferClearColori),
-    E(nvnCommandBufferClearColorui),
-    E(nvnCommandBufferClearTexture),
-    E(nvnCommandBufferClearTexturei),
-    E(nvnCommandBufferClearTextureui),
-    E(nvnCommandBufferCopyCommands),
-    E(nvnCommandBufferDiscardColor),
-    E(nvnCommandBufferDiscardDepthStencil),
-    E(nvnCommandBufferDispatchComputeIndirect),
-    E(nvnCommandBufferDownsample),
-    E(nvnCommandBufferDownsampleTextureView),
-    E(nvnCommandBufferDrawTexture),
-    E(nvnCommandBufferGetCommandMemoryFree),
-    E(nvnCommandBufferGetCommandMemorySize),
-    E(nvnCommandBufferGetControlMemoryFree),
-    E(nvnCommandBufferGetControlMemorySize),
-    E(nvnCommandBufferGetCopyImageStride),
-    E(nvnCommandBufferGetCopyRowStride),
-    E(nvnCommandBufferGetMemoryCallback),
-    E(nvnCommandBufferGetMemoryCallbackData),
-    E(nvnCommandBufferIsRecording),
-    E(nvnCommandBufferMultiDrawArraysIndirectCount),
-    E(nvnCommandBufferMultiDrawElementsIndirectCount),
-    E(nvnCommandBufferPauseTransformFeedback),
-    E(nvnCommandBufferReportValue),
-    E(nvnCommandBufferResolveDepthBuffer),
-    E(nvnCommandBufferResumeTransformFeedback),
-    E(nvnCommandBufferSetAlphaRef),
-    E(nvnCommandBufferSetBlendColor),
-    E(nvnCommandBufferSetCommandMemoryCallbackEnabled),
-    E(nvnCommandBufferSetComputeEnable),
-    E(nvnCommandBufferSetComputeEnableConditional),
-    E(nvnCommandBufferSetConservativeRasterDilate),
-    E(nvnCommandBufferSetConservativeRasterEnable),
-    E(nvnCommandBufferSetControlMemoryCallbackEnabled),
-    E(nvnCommandBufferSetCopyEnable),
-    E(nvnCommandBufferSetCopyEnableConditional),
-    E(nvnCommandBufferSetDepthClamp),
-    E(nvnCommandBufferSetInnerTessellationLevels),
-    E(nvnCommandBufferSetLineWidth),
-    E(nvnCommandBufferSetOuterTessellationLevels),
-    E(nvnCommandBufferSetPointSize),
-    E(nvnCommandBufferSetProgramSubroutines),
-    E(nvnCommandBufferSetRenderEnable),
-    E(nvnCommandBufferSetRenderEnableConditional),
-    E(nvnCommandBufferSetSampleMask),
-    E(nvnCommandBufferSetSubpixelPrecisionBias),
-    E(nvnCommandBufferSetViewportSwizzles),
-    E(nvnCommandBufferSignalEvent),
-    E(nvnCommandBufferTiledDownsample),
-    E(nvnCommandBufferTiledDownsampleTextureView),
-    E(nvnCommandBufferUpdateUniformBuffer),
-    E(nvnCommandBufferWaitEvent),
-    E(nvnDeviceGenerateDebugDomainId),
-    E(nvnDeviceGetCurrentTimestampInNanoseconds),
-    E(nvnDeviceGetSeparateSamplerHandle),
-    E(nvnDeviceGetSeparateTextureHandle),
-    E(nvnDeviceGetTexelFetchHandle),
-    E(nvnDeviceGetTimestampInNanoseconds),
-    E(nvnDeviceInstallDebugCallback),
-    E(nvnDeviceIsExternalDebuggerAttached),
-    E(nvnDeviceRegisterFastClearColor),
-    E(nvnDeviceRegisterFastClearColori),
-    E(nvnDeviceRegisterFastClearColorui),
-    E(nvnDeviceRegisterFastClearDepth),
-    E(nvnDeviceRegisterFastClearStencil),
-    E(nvnDeviceSetIntermediateShaderCache),
-    E(nvnDeviceWalkDebugDatabase),
-    E(nvnEventFinalize),
-    E(nvnEventGetValue),
-    E(nvnEventInitialize),
-    E(nvnEventSignal),
-    E(nvnMemoryPoolMapVirtual),
-    E(nvnProgramBuilderGetDevice),
-    E(nvnProgramBuilderGetSampleShading),
-    E(nvnProgramBuilderGetShaderCount),
-    E(nvnProgramBuilderGetShaders),
-    E(nvnProgramBuilderSetDefaults),
-    E(nvnProgramBuilderSetDevice),
-    E(nvnProgramBuilderSetSampleShading),
-    E(nvnProgramBuilderSetShaders),
-    E(nvnProgramGetScratchBytesPerWarp),
-    E(nvnProgramInitializeFromBuilder),
-    E(nvnProgramSetSampleShading),
-    E(nvnProgramSetShadersExt),
-    E(nvnProgramSetSubroutineLinkage),
-    E(nvnQueueGetError),
-    E(nvnQueueGetTotalCommandMemoryUsed),
-    E(nvnQueueGetTotalComputeMemoryUsed),
-    E(nvnQueueGetTotalControlMemoryUsed),
-    E(nvnQueueResetMemoryUsageCounts),
-    E(nvnTextureBuilderGetViewOffset),
-    E(nvnTextureGetViewOffset),
-    E(nvnTextureReadTexelsStrided),
-    E(nvnTextureWriteTexelsStrided),
-    E(nvnWindowSetNumActiveTextures),
-    EI("nvnCommandBufferInsertCheckpointDynamic"),
-    EI("nvnCommandBufferInsertCheckpointStatic"),
-    EI("nvnCommandBufferInsertDebugMarkerCompute"),
-    EI("nvnCommandBufferInsertDebugMarkerGraphics"),
-    EI("nvnCommandBufferPopDebugGroup"),
-    EI("nvnCommandBufferPushDebugGroup"),
-    EI("nvnCommandBufferRestoreZCullData"),
-    EI("nvnCommandBufferSaveZCullData"),
-    EI("nvnDeviceSetAutomaticCheckpointsByDebugGroup"),
-    EI("nvnDeviceSetAutomaticCheckpointsEnable"),
-    EI("nvnDeviceSetAutomaticCheckpointsMask"),
-    EI("nvnDeviceSetAutomaticCheckpointsSamplingInterval"),
-    EI("nvnDeviceSetCheckpointCallStacksEnable"),
-    EI("nvnDeviceSetCheckpointMaxCallStacksDepth"),
-    EI("nvnDeviceSetDebugLabel"),
-    EI("nvnProgramBuilderSetDebugDataHashes"),
-    /* NVN2 entry points with no Switch 1 counterpart (S2): */
-    E(nvnCommandBufferBeginDeviceCommands),
-    E(nvnCommandBufferBindAccelerationStructure),
-    E(nvnCommandBufferBindAccelerationStructures),
-    E(nvnCommandBufferBindAccelerationStructuresDeferred),
-    E(nvnCommandBufferBindDeviceMessageBuffer),
-    E(nvnCommandBufferBindDeviceMessageBufferDeferred),
-    E(nvnCommandBufferBindImagesDeferred),
-    E(nvnCommandBufferBindSeparateSamplersDeferred),
-    E(nvnCommandBufferBindSeparateTexturesDeferred),
-    E(nvnCommandBufferBindShadingRateImage),
-    E(nvnCommandBufferBindStorageBuffersDeferred),
-    E(nvnCommandBufferBindTexturesDeferred),
-    E(nvnCommandBufferBindUniformBuffersDeferred),
-    E(nvnCommandBufferBuildAccelerationStructures),
-    E(nvnCommandBufferCompactAccelerationStructure),
-    E(nvnCommandBufferComputeDirtyTileMap),
-    E(nvnCommandBufferComputeDirtyTileMapEx),
-    E(nvnCommandBufferCopyAccelerationStructure),
-    E(nvnCommandBufferDispatchRays),
-    E(nvnCommandBufferDispatchRaysIndirect),
-    E(nvnCommandBufferDrawMeshTasks),
-    E(nvnCommandBufferDrawMeshTasks3D),
-    E(nvnCommandBufferDrawMeshTasks3DIndirect),
-    E(nvnCommandBufferDrawMeshTasksIndirect),
-    E(nvnCommandBufferEnableExclusiveScissor),
-    E(nvnCommandBufferEndDeviceCommands),
-    E(nvnCommandBufferEvaluateDlss),
-    E(nvnCommandBufferGetAccelerationStructureVisualizationData),
-    E(nvnCommandBufferMultiDrawMeshTasks3DIndirect),
-    E(nvnCommandBufferMultiDrawMeshTasks3DIndirectCount),
-    E(nvnCommandBufferMultiDrawMeshTasksIndirect),
-    E(nvnCommandBufferMultiDrawMeshTasksIndirectCount),
-    E(nvnCommandBufferOverrideSubtileSize),
-    E(nvnCommandBufferPushComputeConstants),
-    E(nvnCommandBufferPushComputeConstantsDeferred),
-    E(nvnCommandBufferPushGraphicsConstants),
-    E(nvnCommandBufferPushGraphicsConstantsDeferred),
-    E(nvnCommandBufferRelocateAccelerationStructure),
-    E(nvnCommandBufferResetDeviceMessageBuffer),
-    E(nvnCommandBufferResetDeviceMessageBufferDeferred),
-    E(nvnCommandBufferSetColorReductionEnable),
-    E(nvnCommandBufferSetColorReductionThresholds),
-    E(nvnCommandBufferSetComputeOverlapMode),
-    E(nvnCommandBufferSetComputeWorkloadPriority),
-    E(nvnCommandBufferSetConservativeRasterMode),
-    E(nvnCommandBufferSetExclusiveScissor),
-    E(nvnCommandBufferSetExclusiveScissors),
-    E(nvnCommandBufferSetFloatBlendClamp),
-    E(nvnCommandBufferSetGeometryProcessingMode),
-    E(nvnCommandBufferSetGraphicsWorkloadPriority),
-    E(nvnCommandBufferSetProvokingVertexMode),
-    E(nvnCommandBufferSetRepresentativeFragmentTest),
-    E(nvnCommandBufferSetResourceOccupancy),
-    E(nvnCommandBufferSetShadingRatePaletteMode),
-    E(nvnCommandBufferSetStencilCullCriteria),
-    E(nvnCommandBufferSetZCullZF32CompressionEnable),
-    E(nvnCommandBufferShadingRateImagePalette),
-    E(nvnCommandBufferSubmitDeviceCommands),
-    E(nvnDeviceCalculateAccelerationStructureMemoryRequirements),
-    E(nvnDeviceCommandBufferGetHandle),
-    E(nvnDeviceCommandBufferSetCommandMemorySize),
-    E(nvnDeviceCommandBufferSetComputeMemorySize),
-    E(nvnDeviceCommandBufferSetDefaults),
-    E(nvnDeviceCommandBufferSetDevice),
-    E(nvnDeviceCommandBufferSetStorage),
-    E(nvnDeviceCompactAccelerationStructure),
-    E(nvnDeviceCopyAccelerationStructure),
-    E(nvnDeviceGetCommandHandleMemorySize),
-    E(nvnDeviceGetUniformBufferHandle),
-    E(nvnDeviceMessageBufferBeginMessages),
-    E(nvnDeviceMessageBufferEndMessages),
-    E(nvnDeviceMessageBufferGetNextMessage),
-    E(nvnDeviceMessageBufferReset),
-    E(nvnDeviceMessageBufferSetDefaults),
-    E(nvnDeviceMessageBufferSetDevice),
-    E(nvnDeviceMessageBufferSetStorage),
-    E(nvnDeviceRegisterFastClearColoriIndex),
-    E(nvnDeviceRegisterFastClearColorIndex),
-    E(nvnDeviceRegisterFastClearColoruiIndex),
-    E(nvnDeviceRegisterFastClearDepthIndex),
-    E(nvnDeviceRegisterFastClearStencilIndex),
-    E(nvnDeviceRelocateAccelerationStructure),
-    E(nvnDirtyTileMapParametersGetConstantColorTable),
-    E(nvnDirtyTileMapParametersGetDepthStencilMask),
-    E(nvnDirtyTileMapParametersGetExpandFootprint),
-    E(nvnDirtyTileMapParametersGetInputs),
-    E(nvnDirtyTileMapParametersGetOutputs),
-    E(nvnDirtyTileMapParametersGetTexture),
-    E(nvnDirtyTileMapParametersSetConstantColorTable),
-    E(nvnDirtyTileMapParametersSetDefaults),
-    E(nvnDirtyTileMapParametersSetDepthStencilMask),
-    E(nvnDirtyTileMapParametersSetExpandFootprint),
-    E(nvnDirtyTileMapParametersSetInputs),
-    E(nvnDirtyTileMapParametersSetOutputs),
-    E(nvnDirtyTileMapParametersSetTexture),
-    E(nvnDlssNetworkBuilderGetDevice),
-    E(nvnDlssNetworkBuilderGetFlags),
-    E(nvnDlssNetworkBuilderGetMaxEvaluationEntries),
-    E(nvnDlssNetworkBuilderGetMemory),
-    E(nvnDlssNetworkBuilderGetMemorySize),
-    E(nvnDlssNetworkBuilderGetMethod),
-    E(nvnDlssNetworkBuilderGetOptimalSettings),
-    E(nvnDlssNetworkBuilderGetOutputResolution),
-    E(nvnDlssNetworkBuilderGetPreset),
-    E(nvnDlssNetworkBuilderGetStorageSize),
-    E(nvnDlssNetworkBuilderGetTextureIDs),
-    E(nvnDlssNetworkBuilderGetTexturePool),
-    E(nvnDlssNetworkBuilderSetDefaults),
-    E(nvnDlssNetworkBuilderSetDevice),
-    E(nvnDlssNetworkBuilderSetFlags),
-    E(nvnDlssNetworkBuilderSetMaxEvaluationEntries),
-    E(nvnDlssNetworkBuilderSetMethod),
-    E(nvnDlssNetworkBuilderSetOutputResolution),
-    E(nvnDlssNetworkBuilderSetPreset),
-    E(nvnDlssNetworkBuilderSetStorage),
-    E(nvnDlssNetworkBuilderSetTextureIDs),
-    E(nvnDlssNetworkFinalize),
-    E(nvnDlssNetworkInitialize),
-    E(nvnDlssNetworkResize),
-    E(nvnDlssParametersGetBiasCurrentColorSubrectangleBase),
-    E(nvnDlssParametersGetDepthSubrectangleBase),
-    E(nvnDlssParametersGetEvaluationIndex),
-    E(nvnDlssParametersGetHistoryReset),
-    E(nvnDlssParametersGetInputColorSubrectangleBase),
-    E(nvnDlssParametersGetInputSubrectangleSize),
-    E(nvnDlssParametersGetJitterOffset),
-    E(nvnDlssParametersGetMotionVectorScale),
-    E(nvnDlssParametersGetMotionVectorSubrectangleBase),
-    E(nvnDlssParametersGetOutputSubrectangleBase),
-    E(nvnDlssParametersGetPreExposure),
-    E(nvnDlssParametersSetBiasCurrentColorMask),
-    E(nvnDlssParametersSetBiasCurrentColorSubrectangleBase),
-    E(nvnDlssParametersSetDefaults),
-    E(nvnDlssParametersSetDepth),
-    E(nvnDlssParametersSetDepthSubrectangleBase),
-    E(nvnDlssParametersSetEvaluationIndex),
-    E(nvnDlssParametersSetExposureTexture),
-    E(nvnDlssParametersSetHistoryReset),
-    E(nvnDlssParametersSetInputColor),
-    E(nvnDlssParametersSetInputColorSubrectangleBase),
-    E(nvnDlssParametersSetInputSubrectangleSize),
-    E(nvnDlssParametersSetJitterOffset),
-    E(nvnDlssParametersSetMotionVectors),
-    E(nvnDlssParametersSetMotionVectorScale),
-    E(nvnDlssParametersSetMotionVectorSubrectangleBase),
-    E(nvnDlssParametersSetOutputColor),
-    E(nvnDlssParametersSetOutputSubrectangleBase),
-    E(nvnDlssParametersSetOverlayDebugLayer),
-    E(nvnDlssParametersSetOverlayFullScreen),
-    E(nvnDlssParametersSetOverlayJitterDebug),
-    E(nvnDlssParametersSetOverlayShowNans),
-    E(nvnDlssParametersSetPreExposure),
-    E(nvnEventBuilderGetStorage),
-    E(nvnMultisampleStateGetSampleLocations),
-    E(nvnProgramBuilderGetDebugDataHashes),
-    E(nvnProgramBuilderGetMaxCallableRecursionDepth),
-    E(nvnProgramBuilderGetMaxTraceRecursionDepth),
-    E(nvnProgramBuilderGetProgramRayTracingFlags),
-    E(nvnProgramBuilderGetRayTracingModuleCount),
-    E(nvnProgramBuilderGetRayTracingModuleData),
-    E(nvnProgramBuilderGetSubroutineLinkage),
-    E(nvnProgramBuilderGetSubroutineLinkageCount),
-    E(nvnProgramBuilderSetMaxCallableRecursionDepth),
-    E(nvnProgramBuilderSetMaxTraceRecursionDepth),
-    E(nvnProgramBuilderSetProgramRayTracingFlags),
-    E(nvnProgramBuilderSetRayTracingModules),
-    E(nvnProgramBuilderSetSubroutineLinkage),
-    E(nvnProgramGetDeviceComputeMemorySize),
-    E(nvnProgramGetShaderGroupHandle),
-    E(nvnProgramGetSubtileSize),
-    E(nvnQueueGetTotalRayTracingMemoryUsed),
-    E(nvnSyncCreateGLSync),
-    E(nvnSyncInitializeFromFencedGLSync),
-    E(nvnWindowBuilderGetHdrContentMetadata),
-    E(nvnWindowBuilderGetHdrDisplayMetadata),
-    E(nvnWindowBuilderSetHdrContentMetadata),
-    E(nvnWindowBuilderSetHdrDisplayMetadata),
-    E(nvnWindowGetHdrContentMetadata),
-    E(nvnWindowGetHdrDisplayMetadata),
-    E(nvnWindowSetHdrContentMetadata),
-    E(nvnWindowSetHdrDisplayMetadata),
+    QUIET(nvnCommandBufferSetTiledCacheAction), QUIET(nvnCommandBufferSetTiledCacheTileSize),
+    QUIET(nvnCommandBufferSetShaderScratchMemory), QUIET(nvnCommandBufferPushDebugGroupGraphics),
+    QUIET(nvnCommandBufferPopDebugGroupGraphics), QUIET(nvnCommandBufferPushDebugGroupCompute),
+    QUIET(nvnCommandBufferPopDebugGroupCompute), QUIET(nvnCommandBufferInsertDebugMarker),
+    QUIET(nvnTexturePoolSetDebugLabel), QUIET(nvnSamplerPoolSetDebugLabel),
+    QUIET(nvnMemoryPoolSetDebugLabel), QUIET(nvnTextureSetDebugLabel),
+    QUIET(nvnBufferSetDebugLabel), QUIET(nvnProgramSetDebugLabel), QUIET(nvnSyncSetDebugLabel),
+    QUIET(nvnQueueSetDebugLabel), QUIET(nvnWindowSetDebugLabel),
+    QUIET(nvnCommandBufferSetDebugLabel), QUIET(nvnSamplerSetDebugLabel),
+    QUIET(nvnDeviceSetIntermediateShaderCache), QUIET(nvnQueueResetMemoryUsageCounts),
+    QUIET(nvnCommandBufferInsertCheckpointDynamic), QUIET(nvnCommandBufferInsertCheckpointStatic),
+    QUIET(nvnCommandBufferInsertDebugMarkerCompute),
+    QUIET(nvnCommandBufferInsertDebugMarkerGraphics), QUIET(nvnCommandBufferPopDebugGroup),
+    QUIET(nvnCommandBufferPushDebugGroup), QUIET(nvnCommandBufferRestoreZCullData),
+    QUIET(nvnCommandBufferSaveZCullData), QUIET(nvnDeviceSetAutomaticCheckpointsByDebugGroup),
+    QUIET(nvnDeviceSetAutomaticCheckpointsEnable), QUIET(nvnDeviceSetAutomaticCheckpointsMask),
+    QUIET(nvnDeviceSetAutomaticCheckpointsSamplingInterval),
+    QUIET(nvnDeviceSetCheckpointCallStacksEnable), QUIET(nvnDeviceSetCheckpointMaxCallStacksDepth),
+    QUIET(nvnDeviceSetDebugLabel), QUIET(nvnProgramBuilderSetDebugDataHashes),
+    QUIET(nvnDlssNetworkBuilderSetDevice), QUIET(nvnDlssNetworkBuilderSetMaxEvaluationEntries),
+    QUIET(nvnDlssNetworkBuilderSetStorage), QUIET(nvnDlssNetworkBuilderSetTextureIDs),
+    QUIET(nvnDlssParametersSetEvaluationIndex),
+
+    NOT_HERE(LISTED) NOT_NEEDED(LISTED)
 };
-
-/* --- movie frames (movie.c) ----------------------------------------------------- */
-
-static const uint32_t k_bad = MAKERESULT(Module_Libnx, LibnxError_BadInput);
-
-bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format)
-{
-    const NvnTex *t = p;
-    if (!t || t->magic != NVN_TEX_MAGIC || !t->slot) {
-        return false;
-    }
-    *w = t->width;
-    *h = t->height;
-    *format = t->format;
-    return true;
-}
-
-uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h)
-{
-    const NvnTex *t = p;
-    if (!t || t->magic != NVN_TEX_MAGIC || !rgba || w <= 0 || h <= 0 || w > t->width ||
-        h > t->height) {
-        return k_bad;
-    }
-    NvnCopyRegion r = {0, 0, 0, w, h, 1};
-    size_t row, bytes;
-    uint8_t *dst = texel_base(t, &r, &row, &bytes);
-    if (dst) {
-        const uint8_t *s = rgba;
-        for (int y = 0; y < h; y++) {
-            o2n_memcpy(dst + (size_t)y * row, s + (size_t)y * (size_t)w * 4, (size_t)w * 4);
-        }
-        return 0;
-    }
-    NvnCall c = {.op = NC_TEXELS, .a = {0, t->slot, 0}, .p = {NULL, &r, rgba}};
-    return rpc(&c);
-}
-
-uint32_t o2n_nvn_movie_signal(void *p)
-{
-    uint32_t slot = sync_slot(p);
-    if (!slot) {
-        return k_bad;
-    }
-    NvnCall c = {.op = NC_SYNC_SIGNAL, .a = {slot}};
-    return rpc(&c);
-}
+#define ENTRIES (sizeof(g_entries) / sizeof(g_entries[0]))
 
 void *o2n_nvn_lookup(const char *name)
 {
-    for (unsigned i = 0; i < sizeof(g_entries) / sizeof(g_entries[0]); i++) {
-        if (o2n_strcmp(g_entries[i].name, name) == 0) {
+    for (unsigned i = 0; i < ENTRIES; i++) {
+        if (!o2n_strcmp(g_entries[i].name, name)) {
             return g_entries[i].fn;
         }
     }
@@ -9460,5 +8852,47 @@ void *o2n_nvn_lookup(const char *name)
 
 unsigned o2n_nvn_implemented(void)
 {
-    return (unsigned)(sizeof(g_entries) / sizeof(g_entries[0]) + o2n_nvn_state_count);
+    return (unsigned)(ENTRIES + o2n_nvn_state_count);
+}
+
+/* --- for movie.c ------------------------------------------------------------------------------------- */
+
+static const uint32_t k_bad_input = MAKERESULT(Module_Libnx, LibnxError_BadInput);
+
+/* Whether p is an initialized texture, and which. */
+bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format)
+{
+    const NvnTex *t = p;
+    if (!t || !tex_slot(t)) {
+        return false;
+    }
+    *w = t->width;
+    *h = t->height;
+    *format = t->format;
+    return true;
+}
+
+/* Puts a picture of w x h texels of 4 bytes into the texture. */
+uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h)
+{
+    const NvnTex *t = p;
+    if (!t || t->magic != NVN_TEX_MAGIC || !rgba || w <= 0 || w > t->width || h <= 0 ||
+        h > t->height) {
+        return k_bad_input;
+    }
+    const NvnCopyRegion all = {.width = w, .height = h, .depth = 1};
+    size_t row, bytes;
+    uint8_t *dst = texel_base(t, &all, &row, &bytes);
+    if (dst) {
+        copy_rows(dst, row, rgba, (size_t)w * 4, (size_t)w * 4, h);
+        return 0;
+    }
+    NvnCall c = {.op = NC_TEXELS, .a = {0, t->slot, 0}, .p = {NULL, &all, rgba}};
+    return rpc(&c);
+}
+
+uint32_t o2n_nvn_movie_signal(void *p)
+{
+    NvnCall c = {.op = NC_SYNC_SIGNAL, .a = {sync_slot(p)}};
+    return c.a[0] ? rpc(&c) : k_bad_input;
 }
