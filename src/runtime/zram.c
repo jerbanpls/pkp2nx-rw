@@ -5,16 +5,16 @@
 #include <string.h>
 #include <switch.h>
 
-#include "o2n/zram.h"
-#include "o2n/zheat.h"
-#include "o2n/reclaim.h"
-#include "o2n/log.h"
-#include "o2n/heapalias.h"
-#include "o2n/gfx.h"
-#include "o2n/gate.h"
-#include "o2n/commit_boot.h"
-#include "o2n/codec.h"
 #include "o2n/boot.h"
+#include "o2n/codec.h"
+#include "o2n/commit_boot.h"
+#include "o2n/gate.h"
+#include "o2n/gfx.h"
+#include "o2n/heapalias.h"
+#include "o2n/log.h"
+#include "o2n/reclaim.h"
+#include "o2n/zheat.h"
+#include "o2n/zram.h"
 
 #define PAGE 0x1000u
 #define ZSTACK 0x2000u
@@ -296,6 +296,18 @@ static void back_done(uint64_t idx, uint32_t r, uint64_t chunk, u64 t0, u64 t1) 
         g_z.back_ns_max = ns;
 }
 
+/* Maps memory at `at`; when there is none, up to O2N_COMMIT_OOM_TRIES full waits
+   for a reclaim pass. */
+static uint32_t map_waiting(uint64_t at, uint64_t size) {
+    uint32_t waits = 0u;
+    uint32_t rc = o2n_commit_svc_map(at, size);
+    while (o2n_commit_rc_waits(rc) && waits < O2N_COMMIT_OOM_TRIES) {
+        waits += o2n_commit_oom_wait(&g_o2n_commit);
+        rc = o2n_commit_svc_map(at, size);
+    }
+    return rc;
+}
+
 /* The chunk's data stays in the store: the record it had, and rc for the entry. */
 static uint32_t stays_packed(uint64_t idx, uint32_t r, uint64_t *counter, uint32_t rc) {
     __atomic_store_n(&g_o2n_commit.zrec[idx], r, __ATOMIC_RELEASE);
@@ -305,17 +317,8 @@ static uint32_t stays_packed(uint64_t idx, uint32_t r, uint64_t *counter, uint32
 
 static uint32_t fault_alias(uint64_t idx, uint32_t r, uint64_t chunk,
                             uint64_t size, const uint8_t *b, u64 t0) {
-    O2nCommit *c = &g_o2n_commit;
-    uint64_t at = o2n_heap_b(chunk);
-    uint32_t tries = 0u;
-    uint32_t rc = 0u;
-    for (;;) {
-        rc = o2n_commit_svc_map(at, size);
-        if (!o2n_commit_rc_waits(rc) || tries >= O2N_COMMIT_OOM_TRIES)
-            break;
-        if (o2n_commit_oom_wait(c))
-            tries++;
-    }
+    const uint64_t at = o2n_heap_b(chunk);
+    uint32_t rc = map_waiting(at, size);
     if (rc != 0u)
         return stays_packed(idx, r, &g_z.failed, rc);
 
@@ -491,19 +494,21 @@ uint32_t o2n_zram_fault(uint64_t idx) {
     uint64_t size = 1ull << c->shift;
     uint64_t chunk = c->base + (idx << c->shift);
 
-    if (r == O2N_ZREC_PROBE) {
-        uint32_t rc = o2n_heap_reshow(chunk, size);
-        if (rc != 0u) {
-            __atomic_store_n(&c->zrec[idx], r, __ATOMIC_RELEASE);
+    if (r == O2N_ZREC_PROBE) { /* its data never left */
+        const uint32_t rc = o2n_heap_reshow(chunk, size);
+        if (rc) {
+            __atomic_store_n(&c->zrec[idx], O2N_ZREC_PROBE, __ATOMIC_RELEASE);
             return rc;
         }
+        uint64_t *const was = &g_z.was[idx / 64u];
+        const uint64_t bit = 1ull << (idx % 64u);
+        const bool again = (*was & bit) != 0u;
         skip_set(idx);
-        uint64_t bit = 1ull << (idx % 64u);
-        if ((g_z.was[idx / 64u] & bit) != 0u)
+        if (again)
             hot_again(idx);
-        g_z.was[idx / 64u] |= bit;
-        __atomic_fetch_sub(&g_z.probing, 1u, __ATOMIC_RELAXED);
+        *was |= bit;
         g_z.warm++;
+        __atomic_fetch_sub(&g_z.probing, 1u, __ATOMIC_RELAXED);
         __atomic_store_n(&c->zrec[idx], 0u, __ATOMIC_RELEASE);
         return 0u;
     }
@@ -512,30 +517,20 @@ uint32_t o2n_zram_fault(uint64_t idx) {
     if (o2n_heap_inside(chunk, size))
         return fault_alias(idx, r, chunk, size, b, t0);
 
-    uint32_t n = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
-    if (o2n_lz4_decompress(b + 2, n, g_z.ibuf, (size_t)size) != (long)size) {
-        __atomic_store_n(&c->zrec[idx], r, __ATOMIC_RELEASE);
-        g_z.bad++;
-        return 0xdeadu;
-    }
-    u64 t1 = armGetSystemTick();
-    for (uint64_t off = 0; off < size; off += PAGE) {
-        uint32_t tries = 0u;
-        uint32_t rc = 0u;
-        for (;;) {
-            rc = o2n_commit_svc_map(chunk + off, PAGE);
-            if (!o2n_commit_rc_waits(rc) || tries >= O2N_COMMIT_OOM_TRIES)
-                break;
-            if (o2n_commit_oom_wait(c))
-                tries++;
-        }
-        if (rc != 0u) {
+    const uint32_t n = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
+    if (o2n_lz4_decompress(b + 2, n, g_z.ibuf, (size_t)size) != (long)size)
+        return stays_packed(idx, r, &g_z.bad, 0xdeadu);
+    /* Page by page, each filled at once. */
+    const u64 filling = armGetSystemTick();
+    for (uint64_t at = chunk, from = 0; from < size; at += PAGE, from += PAGE) {
+        const uint32_t rc = map_waiting(at, PAGE);
+        if (rc) { /* some pages are there: the record stays busy, and the entry gives up */
             g_z.failed++;
             return rc;
         }
-        memcpy((void *)(uintptr_t)(chunk + off), g_z.ibuf + off, PAGE);
+        memcpy((void *)(uintptr_t)at, &g_z.ibuf[from], PAGE);
     }
-    back_done(idx, r, chunk, t0, t1);
+    back_done(idx, r, chunk, t0, filling);
     return 0u;
 }
 
