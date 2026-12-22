@@ -7,119 +7,114 @@ uint32_t g_nmods;
 
 const char *o2n_probe_unmovable(uint32_t insn)
 {
-    if ((insn & 0x1F000000u) == 0x10000000u) {
-        return "adr/adrp uses the pc";
-    }
-    if ((insn & 0x3B000000u) == 0x18000000u) {
-        return "a literal load uses the pc";
-    }
-    if ((insn & 0x7C000000u) == 0x14000000u || (insn & 0x7E000000u) == 0x34000000u ||
-        (insn & 0x7E000000u) == 0x36000000u || (insn & 0xFE000000u) == 0x54000000u ||
-        (insn & 0xFE000000u) == 0xD6000000u) {
-        return "a branch";
-    }
-    if ((insn & 0xFF000000u) == 0xD4000000u) {
-        return "a svc or other exception";
-    }
-    if ((insn & 0x3F000000u) == 0x08000000u) {
-        return "an exclusive load or store (the probe would clear the monitor)";
+    static const char k_branch[] = "a branch";
+    static const struct {
+        uint32_t mask, bits;
+        const char *why;
+    } k_fixed[] = {
+        {0x1F000000u, 0x10000000u, "adr/adrp uses the pc"},
+        {0x3B000000u, 0x18000000u, "a literal load uses the pc"},
+        {0x7C000000u, 0x14000000u, k_branch}, /* b, bl */
+        {0x7E000000u, 0x34000000u, k_branch}, /* cbz, cbnz */
+        {0x7E000000u, 0x36000000u, k_branch}, /* tbz, tbnz */
+        {0xFE000000u, 0x54000000u, k_branch}, /* b.cond */
+        {0xFE000000u, 0xD6000000u, k_branch}, /* br, blr, ret */
+        {0xFF000000u, 0xD4000000u, "a svc or other exception"},
+        {0x3F000000u, 0x08000000u,
+         "an exclusive load or store (the probe would clear the monitor)"},
+    };
+    for (size_t i = 0; i < sizeof(k_fixed) / sizeof(k_fixed[0]); i++) {
+        if ((insn & k_fixed[i].mask) == k_fixed[i].bits)
+            return k_fixed[i].why;
     }
     return NULL;
 }
 
-static bool is_b_or_bl(uint32_t insn)
-{
+static bool is_b_or_bl(uint32_t insn) {
     return (insn & 0x7C000000u) == 0x14000000u;
 }
 
-static bool is_adrp(uint32_t insn)
-{
+static bool is_adrp(uint32_t insn) {
     return (insn & 0x9F000000u) == 0x90000000u;
 }
 
-static bool adrp_move(uint32_t insn, uint64_t from, uint64_t to, uint32_t *out)
-{
-    int64_t imm = (int64_t)((((insn >> 5) & 0x7FFFFu) << 2) | ((insn >> 29) & 3u));
-    imm = (imm << 43) >> 43; /* 21-bit signed */
-    uint64_t page = (from & ~0xFFFull) + (uint64_t)(imm << 12);
-    int64_t delta = (int64_t)(page - (to & ~0xFFFull)) >> 12;
-    if (delta < -(1LL << 20) || delta >= (1LL << 20)) {
-        return false;
-    }
-    uint32_t v = (uint32_t)delta & 0x1FFFFFu;
-    *out = (insn & 0x9F00001Fu) | ((v & 3u) << 29) | ((v >> 2) << 5);
+static bool adrp_move(uint32_t insn, uint64_t from, uint64_t to, uint32_t *out) {
+    int64_t immlo = (int64_t)((insn >> 29) & 3u);
+    int64_t immhi = (int64_t)((insn >> 5) & 0x7FFFFu);
+    int64_t imm = (immhi << 2) | immlo;
+    if (imm & (1LL << 20)) imm -= (1LL << 21);
+    uint64_t target_page = (from & ~0xFFFull) + (uint64_t)(imm << 12);
+    int64_t delta = (int64_t)(target_page - (to & ~0xFFFull)) >> 12;
+    if (delta < -(1LL << 20) || delta >= (1LL << 20)) return false;
+    uint32_t u = (uint32_t)delta;
+    *out = (insn & 0x9F00001Fu) | ((u & 3u) << 29) | (((u >> 2) & 0x7FFFFu) << 5);
     return true;
 }
 
-const char *o2n_mod_unmovable(uint32_t insn)
-{
-    if (is_b_or_bl(insn) || is_adrp(insn)) {
-        return NULL; /* re-encoded for the veneer */
-    }
+const char *o2n_mod_unmovable(uint32_t insn) {
+    if (is_b_or_bl(insn) || is_adrp(insn)) return NULL;
     return o2n_probe_unmovable(insn);
 }
 
-static bool branch26(uint64_t from, uint64_t to, uint32_t op, uint32_t *out)
-{
+static bool branch26(uint64_t from, uint64_t to, uint32_t op, uint32_t *out) {
+    if ((from & 3u) || (to & 3u)) return false;
     int64_t off = (int64_t)(to - from);
-    if ((from & 3) || (to & 3) || off < -(1LL << 27) || off >= (1LL << 27)) {
-        return false;
-    }
+    if (off < -(1LL << 27) || off >= (1LL << 27)) return false;
     *out = op | ((uint32_t)(off >> 2) & 0x03FFFFFFu);
     return true;
 }
 
-bool o2n_mod_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr, uint32_t index,
-                    uint64_t target, uint32_t veneer[O2N_MOD_VENEER_WORDS], uint32_t *at_insn)
-{
-    if ((veneer_addr & 7) || index > 0xFFFF || !target || o2n_mod_unmovable(insn)) {
+bool o2n_mod_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr,
+                    uint32_t index, uint64_t target,
+                    uint32_t veneer[O2N_MOD_VENEER_WORDS], uint32_t *at_insn) {
+    if ((veneer_addr & 7u) || index > 0xFFFFu || !target || o2n_mod_unmovable(insn))
         return false;
-    }
-    uint32_t moved = insn, back1, back2, to;
+
+    uint32_t moved = insn;
     if (is_b_or_bl(insn)) {
-        int64_t imm = (int64_t)(int32_t)((insn & 0x03FFFFFFu) << 6) >> 4; /* sign-extended, x4 */
-        if (!branch26(veneer_addr + 8 * 4, at_addr + (uint64_t)imm, insn & 0xFC000000u, &moved)) {
+        int64_t imm = (int64_t)(insn & 0x03FFFFFFu);
+        if (imm & (1LL << 25)) imm -= (1LL << 26);
+        uint64_t dst = at_addr + (uint64_t)(imm << 2);
+        if (!branch26(veneer_addr + 8u * 4u, dst, insn & 0xFC000000u, &moved))
             return false;
-        }
+    } else if (is_adrp(insn)) {
+        if (!adrp_move(insn, at_addr, veneer_addr + 8u * 4u, &moved))
+            return false;
     }
-    if (is_adrp(insn) && !adrp_move(insn, at_addr, veneer_addr + 8 * 4, &moved)) {
-        return false;
-    }
-    if (!branch26(veneer_addr + 9 * 4, at_addr + 4, 0x14000000u, &back1) ||
-        !branch26(veneer_addr + 16 * 4, at_addr + 4, 0x14000000u, &back2) ||
-        !branch26(at_addr, veneer_addr, 0x14000000u, &to)) {
-        return false;
-    }
-    veneer[0] = 0xA9BE47F0u;                  /* stp x16, x17, [sp, #-32]! */
-    veneer[1] = 0xF9000BFEu;                  /* str x30, [sp, #16] */
-    veneer[2] = 0x52800011u | (index << 5);   /* movz w17, #index */
-    veneer[3] = 0x58000000u | (15u << 5) | 16; /* ldr x16, word 18 */
-    veneer[4] = 0xD63F0200u;                  /* blr x16 */
-    veneer[5] = 0xB5000000u | (5u << 5) | 16; /* cbnz x16, word 10 */
-    veneer[6] = 0xF9400BFEu;                  /* ldr x30, [sp, #16] */
-    veneer[7] = 0xA8C247F0u;                  /* ldp x16, x17, [sp], #32 */
+
+    uint32_t back1 = 0, back2 = 0, to = 0;
+    if (!branch26(veneer_addr + 9u * 4u, at_addr + 4u, 0x14000000u, &back1)) return false;
+    if (!branch26(veneer_addr + 16u * 4u, at_addr + 4u, 0x14000000u, &back2)) return false;
+    if (!branch26(at_addr, veneer_addr, 0x14000000u, &to)) return false;
+
+    veneer[0] = 0xA9BE47F0u;                      /* stp x16, x17, [sp, #-32]! */
+    veneer[1] = 0xF9000BFEu;                      /* str x30, [sp, #16] */
+    veneer[2] = 0x52800011u | (index << 5);       /* movz w17, #index */
+    veneer[3] = 0x58000000u | (15u << 5) | 16u;   /* ldr x16, [pc, #60] */
+    veneer[4] = 0xD63F0200u;                      /* blr x16 */
+    veneer[5] = 0xB5000000u | (5u << 5) | 16u;    /* cbnz x16, +20 */
+    veneer[6] = 0xF9400BFEu;                      /* ldr x30, [sp, #16] */
+    veneer[7] = 0xA8C247F0u;                      /* ldp x16, x17, [sp], #32 */
     veneer[8] = moved;
     veneer[9] = back1;
-    veneer[10] = 0x37080000u | (4u << 5) | 16; /* tbnz w16, #1, word 14 */
-    veneer[11] = 0xF9400BFEu;                 /* ldr x30, [sp, #16] */
-    veneer[12] = 0x9100023Fu;                 /* add sp, x17, #0 */
-    veneer[13] = 0xD65F03C0u;                 /* ret */
-    veneer[14] = 0xF9400BFEu;                 /* ldr x30, [sp, #16] */
-    veneer[15] = 0xA8C247F0u;                 /* ldp x16, x17, [sp], #32 */
+    veneer[10] = 0x37080000u | (4u << 5) | 16u;   /* tbnz w16, #1, +16 */
+    veneer[11] = 0xF9400BFEu;                     /* ldr x30, [sp, #16] */
+    veneer[12] = 0x9100023Fu;                     /* add sp, x17, #0 */
+    veneer[13] = 0xD65F03C0u;                     /* ret */
+    veneer[14] = 0xF9400BFEu;                     /* ldr x30, [sp, #16] */
+    veneer[15] = 0xA8C247F0u;                     /* ldp x16, x17, [sp], #32 */
     veneer[16] = back2;
-    veneer[17] = 0x00000000u; /* udf (pads the literal to 8 bytes) */
-    veneer[18] = (uint32_t)target;
+    veneer[17] = 0x00000000u;
+    veneer[18] = (uint32_t)(target & 0xFFFFFFFFull);
     veneer[19] = (uint32_t)(target >> 32);
+
     *at_insn = to;
     return true;
 }
 
-int o2n_mod_dispatch(uint32_t index, O2nModCtx *ctx)
-{
-    if (index >= g_nmods || !g_mods[index].fn) {
-        return O2N_MOD_CONTINUE;
-    }
+int o2n_mod_dispatch(uint32_t index, O2nModCtx *ctx) {
+    if (index >= g_nmods || !g_mods[index].fn) return O2N_MOD_CONTINUE;
     int r = g_mods[index].fn(ctx, g_mods[index].addr, g_mods[index].user);
-    return r == O2N_MOD_RETURN || r == O2N_MOD_SKIP ? r : O2N_MOD_CONTINUE;
+    return (r == O2N_MOD_RETURN || r == O2N_MOD_SKIP) ? r : O2N_MOD_CONTINUE;
 }
 
