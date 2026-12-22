@@ -135,16 +135,21 @@
     \op     x27, x28, [sp, #0xa0]
     .endm
 
-    .section .text.o2n_commit_entry, "ax", %progbits
-    .global __wrap___libnx_exception_entry
-    .type   __wrap___libnx_exception_entry, %function
+    /* A function that others call, too; its end is a .size line. */
+    .macro entry name
+    .global \name
+    .type   \name, %function
     .balign 4
+\name:
+    .endm
+
+    .section .text.o2n_commit_entry, "ax", %progbits
 
     /* Kept in all of it:
          x19  the kernel's frame     x20  g_o2n_commit
          x21  the address            x25  its chunk's number
          x22  its chunk, and x24 the size of that (map_chunk) */
-__wrap___libnx_exception_entry:
+    entry   __wrap___libnx_exception_entry
     cbz     x1, .Llibnx             /* no frame: libnx aborts */
     sub     sp, sp, #SAVED
     saved_regs stp
@@ -553,19 +558,13 @@ run_c:
     /* A pinned thread may not sleep, and keeps its core from every other thread
        of the process, the reporting one too. This unpins it; the kernel refuses
        it to a thread that is not pinned, and that faults here. */
-    .global o2n_crash_park_pinned
-    .type   o2n_crash_park_pinned, %function
-    .balign 4
-o2n_crash_park_pinned:
+    entry   o2n_crash_park_pinned
     svc     #SVC_SYNC_PREEMPTION
     b       o2n_crash_park
     .size   o2n_crash_park_pinned, . - o2n_crash_park_pinned
 
     /* For good: the report ends the game. Uses no stack. */
-    .global o2n_crash_park
-    .type   o2n_crash_park, %function
-    .balign 4
-o2n_crash_park:
+    entry   o2n_crash_park
     mov     x0, #0x7fffffffffffffff
     svc     #SVC_SLEEP
     b       o2n_crash_park
@@ -578,10 +577,7 @@ o2n_crash_park:
 
     /* int o2n_safe_all_zero(const void *p, size_t n): whether n bytes are all
        zero; p and n are multiples of 8. */
-    .global o2n_safe_all_zero
-    .type   o2n_safe_all_zero, %function
-    .balign 4
-o2n_safe_all_zero:
+    entry   o2n_safe_all_zero
     add     x1, x0, x1
     b       2f
 o2n_safe_all_zero_load:
@@ -600,15 +596,12 @@ o2n_safe_all_zero_fix:
 
     /* int o2n_safe_copy(void *dst, const void *src, size_t n): 0; n is a
        multiple of 16. */
-    .global o2n_safe_copy
-    .type   o2n_safe_copy, %function
-    .balign 4
-o2n_safe_copy:
-    add     x2, x1, x2
+    entry   o2n_safe_copy
+    add     x2, x2, x1              /* the end of src */
     b       2f
 o2n_safe_copy_load:
     ldp     x3, x4, [x1], #16
-    stp     x3, x4, [x0], #16
+    stp     x3, x4, [x0], #16       /* dst is ours: this one cannot fault */
 2:  cmp     x1, x2
     b.lo    o2n_safe_copy_load
     mov     w0, #0
@@ -622,18 +615,12 @@ o2n_safe_copy_fix:
 
     /* uint32_t o2n_commit_svc_map(uint64_t addr, uint64_t size), and _unmap */
     .section .text.o2n_commit_svc, "ax", %progbits
-    .global o2n_commit_svc_map
-    .type   o2n_commit_svc_map, %function
-    .balign 4
-o2n_commit_svc_map:
+    entry   o2n_commit_svc_map
     svc     #SVC_MAP_PHYSICAL
     ret
     .size   o2n_commit_svc_map, . - o2n_commit_svc_map
 
-    .global o2n_commit_svc_unmap
-    .type   o2n_commit_svc_unmap, %function
-    .balign 4
-o2n_commit_svc_unmap:
+    entry   o2n_commit_svc_unmap
     svc     #SVC_UNMAP_PHYSICAL
     ret
     .size   o2n_commit_svc_unmap, . - o2n_commit_svc_unmap
@@ -645,9 +632,6 @@ o2n_commit_svc_unmap:
        as commit_test.c reads them: x<n> at 8n, NZCV at 0x100, q<n> at
        0x200 + 16n. Not x18, which is the platform's. */
     .section .text.o2n_commit_test_regs, "ax", %progbits
-    .global o2n_commit_test_regs
-    .type   o2n_commit_test_regs, %function
-    .balign 4
     .macro kept_regs op
     \op     x19, x20, [sp, #0x10]
     \op     x21, x22, [sp, #0x20]
@@ -659,17 +643,18 @@ o2n_commit_svc_unmap:
     \op     d12, d13, [sp, #0x80]
     \op     d14, d15, [sp, #0x90]
     .endm
-o2n_commit_test_regs:
+    entry   o2n_commit_test_regs
     stp     x29, x30, [sp, #-0xa0]!
     kept_regs stp
     mov     w1, #0x60000000         /* Z and C */
     msr     nzcv, x1
+    /* The q registers first: their values are made in x1. */
     .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-    mov     x1, #(0x5100 + \n)
+    mov     x1, #(\n + 0x5100)
     dup     v\n\().2d, x1
     .endr
     .irp n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
-    mov     x\n, #(0xa500 + \n)
+    mov     x\n, #(\n + 0xa500)
     .endr
 
     str     x0, [x0]                /* the fault */
