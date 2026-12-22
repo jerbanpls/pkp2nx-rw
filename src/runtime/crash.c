@@ -1,10 +1,11 @@
-/*
- * CPU exception handler. The kernel enters it at the runtime NSO's entry (the
- * process entry point) for any thread that faults, so it also catches game
- * threads. It runs on libnx's single exception stack and must not use libnx
- * thread state: built with -mgeneral-regs-only, logs through the lock-free
- * ring only, then ends the faulting thread so the stack is free again.
- */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
+
+/* The report of a CPU exception. The kernel enters a process at its entry for
+   any thread that faults, so this sees the game's threads as well as the
+   launcher's. commit_asm.s lets one thread at a time through, on libnx's one
+   exception stack. The thread's libnx state is not to be touched: this file is
+   built with -mgeneral-regs-only and logs into the lock-free ring. */
 
 #include <switch/types.h>
 #include <switch/arm/counter.h>
@@ -19,270 +20,323 @@
 #include "o2n/util.h"
 #include "o2n/zram.h"
 
+#define LU(x) ((unsigned long)(x))
+#define FP 29
+#define LR 30
+#define SP 31
+
 alignas(16) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
 
 uint64_t g_o2n_launcher_tid;
-static uint32_t g_crash_count;
-/* Set by the exception entry (commit_asm.s): the TLS pointer of the thread
-   whose crash is reported, and how many other threads faulted meanwhile and
-   were parked there. */
+/* commit_asm.s: whose crash is reported (by TLS), and how many other threads
+   faulted since and wait. */
 uint64_t g_o2n_crash_owner;
 uint64_t g_o2n_crash_parked;
 
-bool o2n_gate_readable(uint64_t addr, uint64_t size);
+/* The launcher's own main thread faulted: boot.c writes what is known. */
+__attribute__((weak)) void o2n_on_launcher_crash(void) {}
 
-/* Called when the launcher's own main thread faults: writes what is known. */
-__attribute__((weak)) void o2n_on_launcher_crash(void)
+static const char *cause_name(uint32_t class)
 {
-}
-
-static const char *ec_name(uint32_t ec)
-{
-    switch (ec) {
-    case 0x00:
-        return "undefined instruction";
-    case 0x0E:
-        return "illegal execution state";
-    case 0x15:
-        return "svc";
-    case 0x18:
-        return "system register trap";
-    case 0x20:
-    case 0x21:
-        return "instruction abort";
-    case 0x22:
-        return "pc alignment";
-    case 0x24:
-    case 0x25:
-        return "data abort";
-    case 0x26:
-        return "sp alignment";
-    case 0x2F:
-        return "serror";
-    case 0x3C:
-        return "brk";
-    default:
-        return "other";
+    static const struct {
+        uint8_t class;
+        const char *name;
+    } k_names[] = {{0x00, "undefined instruction"}, {0x0E, "illegal execution state"},
+                   {0x15, "svc"},                   {0x18, "system register trap"},
+                   {0x20, "instruction abort"},     {0x21, "instruction abort"},
+                   {0x22, "pc alignment"},          {0x24, "data abort"},
+                   {0x25, "data abort"},            {0x26, "sp alignment"},
+                   {0x2F, "serror"},                {0x3C, "brk"}};
+    for (unsigned k = 0; k < O2N_ARRAY_SIZE(k_names); k++) {
+        if (k_names[k].class == class) {
+            return k_names[k].name;
+        }
     }
+    return "other";
 }
 
-/* The loads that led to the fault, made again. The window is the run of
-   plain loads, adds and moves right before pc (it ends at anything else; a
-   branch into its middle is what it cannot see). A register the window does
-   not write still holds what the code used, so each load can be repeated
-   from the start. A register that then comes out different from the one the
-   game had means the memory changed in between: another thread wrote it, or
-   the game read a page of a returning chunk before it was filled
-   (o2n/zram.h). */
-static void replay_loads(const ThreadExceptionDump *ctx)
+static uint64_t reg_of(const ThreadExceptionDump *ctx, int r)
 {
-    enum { MAX = 16 };
-    uint64_t pc = ctx->pc.x & ~3ULL, reg[32];
-    uint32_t op[MAX], known = ~0u, written = 0;
-    int n = 0;
+    return r < FP ? ctx->cpu_gprs[r].x : r == FP ? ctx->fp.x : r == LR ? ctx->lr.x : ctx->sp.x;
+}
+
+/* The words at a readable address. */
+static const uint32_t *words32(uint64_t at)
+{
+    return (const uint32_t *)(uintptr_t)at;
+}
+
+static const uint64_t *words64(uint64_t at)
+{
+    return (const uint64_t *)(uintptr_t)at;
+}
+
+/* --- loads made again --------------------------------------------------------- */
+
+/* A crash on a bad pointer: was it bad in memory, or was the memory being
+   written, or not there yet (a compressed chunk on its way back, o2n/zram.h)?
+   The plain loads, adds and moves right before the fault are run again. A
+   register that they do not write has what the code used, so they can start
+   from there. If a result differs from what the game got, the memory changed.
+   (A branch into the middle of them is not seen.) */
+
+typedef enum { STEP_OTHER, STEP_LOAD, STEP_LOAD_FP, STEP_ADD, STEP_MOVE } Step;
+
+static Step step_of(uint32_t insn)
+{
+    if ((insn & 0xBFC00000) == 0xB9400000) {
+        return STEP_LOAD; /* ldr w/x, [xn, #imm] */
+    }
+    if ((insn & 0xBFC00000) == 0xBD400000) {
+        return STEP_LOAD_FP; /* ldr s/d, [xn, #imm]: writes no x register */
+    }
+    if ((insn & 0xFF800000) == 0x91000000 && (insn & 31) != SP) {
+        return STEP_ADD; /* add xd, xn, #imm */
+    }
+    return (insn & 0xFFE0FFE0) == 0xAA0003E0 ? STEP_MOVE : STEP_OTHER; /* mov xd, xm */
+}
+
+typedef struct {
+    uint64_t reg[32];
+    uint32_t known; /* a bit per register: its value then */
+} Again;
+
+static bool step_again(Again *a, uint32_t insn, uint64_t at, uint64_t *value)
+{
+    const uint32_t rd = insn & 31, rn = (insn >> 5) & 31, rm = (insn >> 16) & 31;
+    const uint64_t imm = (insn >> 10) & 0xFFF;
+    const Step step = step_of(insn);
+    if (step == STEP_MOVE) {
+        *value = a->reg[rm];
+        return rm != 31 && (a->known >> rm & 1); /* 31 is xzr here */
+    }
+    if (!(a->known >> rn & 1)) {
+        return false;
+    }
+    if (step == STEP_ADD) {
+        *value = a->reg[rn] + (insn >> 22 & 1 ? imm << 12 : imm);
+        return true;
+    }
+    const uint32_t size = insn >> 30 & 1 ? 8 : 4;
+    const uint64_t from = a->reg[rn] + imm * size;
+    char where[48];
+    o2n_gate_describe(at, where, sizeof(where));
+    if (!o2n_gate_readable(from, size)) {
+        O2N_ERR("  read again, %s: x%u = [0x%lx]: not mapped now", where, rd, LU(from));
+        return false;
+    }
+    *value = size == 8 ? *words64(from) : *words32(from);
+    O2N_ERR("  read again, %s: x%u = [0x%lx] = 0x%lx now", where, rd, LU(from), LU(*value));
+    return true;
+}
+
+static void read_again(const ThreadExceptionDump *ctx)
+{
+    enum { STEPS = 16 };
+    const uint64_t pc = ctx->pc.x & ~3ul;
     if (!o2n_gate_readable(pc, 4)) {
         return;
     }
-    for (; n < MAX && o2n_gate_readable(pc - 4 * (n + 1), 4); n++) {
-        uint32_t w = *(const uint32_t *)(uintptr_t)(pc - 4 * (n + 1));
-        bool load = (w & 0xbfc00000) == 0xb9400000; /* ldr w/x, [xn, #imm] */
-        bool fp = (w & 0xbfc00000) == 0xbd400000;   /* ldr s/d, [xn, #imm] */
-        bool add = (w & 0xff800000) == 0x91000000;  /* add xd, xn, #imm */
-        bool mov = (w & 0xffe0ffe0) == 0xaa0003e0;  /* mov xd, xm */
-        if (!(load || fp || mov || (add && (w & 31) != 31))) {
+    Again a;
+    uint32_t written = 0;
+    int n = 0;
+    for (; n < STEPS && o2n_gate_readable(pc - 4 * (n + 1), 4); n++) {
+        const uint32_t insn = *words32(pc - 4 * (n + 1));
+        const Step step = step_of(insn);
+        if (step == STEP_OTHER) {
             break;
         }
-        op[n] = w;
-        written |= fp ? 0 : 1u << (w & 31);
+        written |= step == STEP_LOAD_FP ? 0 : 1u << (insn & 31);
     }
-    for (int r = 0; r < 29; r++) {
-        reg[r] = ctx->cpu_gprs[r].x;
+    written &= ~(1u << SP); /* as rd it is xzr */
+    a.known = ~written;
+    for (int r = 0; r <= SP; r++) {
+        a.reg[r] = reg_of(ctx, r);
     }
-    reg[29] = ctx->fp.x;
-    reg[30] = ctx->lr.x;
-    reg[31] = ctx->sp.x; /* as a base; never a destination here */
-    known &= ~(written & 0x7fffffff);
-    for (int i = n - 1; i >= 0; i--) {
-        uint32_t w = op[i], rd = w & 31, rn = (w >> 5) & 31;
-        uint64_t at = pc - 4 * (uint64_t)(i + 1), v = 0;
-        bool ok;
-        char where[48];
-        if ((w & 0xbfc00000) == 0xbd400000) {
+    for (; n > 0; n--) {
+        const uint64_t at = pc - 4 * n;
+        const uint32_t insn = *words32(at), rd = insn & 31;
+        uint64_t value = 0;
+        if (step_of(insn) == STEP_LOAD_FP) {
             continue;
         }
-        if ((w & 0xffe0ffe0) == 0xaa0003e0) {
-            rn = (w >> 16) & 31;
-            ok = rn != 31 && (known >> rn & 1);
-            v = reg[rn];
-        } else if ((w & 0xff800000) == 0x91000000) {
-            ok = known >> rn & 1;
-            v = reg[rn] + ((uint64_t)(w >> 10 & 0xfff) << (w >> 22 & 1 ? 12 : 0));
-        } else {
-            uint32_t size = w >> 30 & 1 ? 8 : 4;
-            uint64_t a = reg[rn] + (uint64_t)(w >> 10 & 0xfff) * size;
-            o2n_gate_describe(at, where, sizeof(where));
-            ok = (known >> rn & 1) && o2n_gate_readable(a, size);
-            if (ok) {
-                v = size == 8 ? *(const uint64_t *)(uintptr_t)a : *(const uint32_t *)(uintptr_t)a;
-                O2N_ERR("  read again, %s: x%u = [0x%lx] = 0x%lx now", where, rd, (unsigned long)a,
-                        (unsigned long)v);
-            } else if (known >> rn & 1) {
-                O2N_ERR("  read again, %s: x%u = [0x%lx]: not mapped now", where, rd,
-                        (unsigned long)a);
-            }
-        }
+        const bool got = step_again(&a, insn, at, &value);
         if (rd != 31) {
-            reg[rd] = v;
-            known = ok ? known | 1u << rd : known & ~(1u << rd);
+            a.reg[rd] = value;
+            a.known = got ? a.known | 1u << rd : a.known & ~(1u << rd);
         }
     }
-    /* The verdict is about the register the faulting instruction used as
-       its base (a load or store: bits 27 and 25 are 1 and 0). The same
-       value now rules out a passing value only: a write lost before the
-       read would look the same. */
-    uint32_t at_pc = *(const uint32_t *)(uintptr_t)pc, base = at_pc >> 5 & 31;
-    bool mem = (at_pc & 0x0a000000) == 0x08000000 && base != 31;
-    for (uint32_t r = 0; r < 31; r++) {
-        uint64_t had = r < 29 ? ctx->cpu_gprs[r].x : r == 29 ? ctx->fp.x : ctx->lr.x;
-        const char *what = mem && r == base ? " (the fault's base)" : "";
+    /* What counts is the base register of the load or store that faulted. That
+       it comes out the same rules out a passing value only. */
+    const uint32_t fault = *words32(pc);
+    const uint32_t base = (fault & 0x0A000000) == 0x08000000 ? (fault >> 5) & 31 : SP;
+    for (uint32_t r = 0; r < SP; r++) {
+        const uint64_t had = reg_of(ctx, (int)r);
+        const char *is_base = r == base ? " (the fault's base)" : "";
         if (!(written >> r & 1)) {
             continue;
         }
-        if (!(known >> r & 1)) {
-            if (mem && r == base) {
-                O2N_ERR("  read again: x%u%s could not be read again", r, what);
+        if (!(a.known >> r & 1)) {
+            if (r == base) {
+                O2N_ERR("  read again: x%u%s could not be read again", r, is_base);
             }
-        } else if (had != reg[r]) {
+        } else if (a.reg[r] != had) {
             O2N_ERR("  read again: x%u%s was 0x%lx at the crash and comes out 0x%lx now: the "
                     "memory CHANGED in between",
-                    r, what, (unsigned long)had, (unsigned long)reg[r]);
-        } else if (mem && r == base) {
+                    r, is_base, LU(had), LU(a.reg[r]));
+        } else if (r == base) {
             O2N_ERR("  read again: x%u%s comes out 0x%lx again: no passing value (a write lost "
                     "before the read would look the same)",
-                    r, what, (unsigned long)had);
+                    r, is_base, LU(had));
         }
     }
+}
+
+/* --- the report ------------------------------------------------------------------ */
+
+static void tell_registers(const ThreadExceptionDump *ctx)
+{
+    for (int r = 0; r < 28; r += 4) {
+        O2N_ERR("  x%-2d %016lx %016lx %016lx %016lx", r, LU(reg_of(ctx, r)),
+                LU(reg_of(ctx, r + 1)), LU(reg_of(ctx, r + 2)), LU(reg_of(ctx, r + 3)));
+    }
+    O2N_ERR("  x28 %016lx fp %016lx lr %016lx sp %016lx pstate %x", LU(reg_of(ctx, 28)),
+            LU(ctx->fp.x), LU(ctx->lr.x), LU(ctx->sp.x), ctx->pstate);
+}
+
+/* Six words of what a register points at, as places in the modules where they
+   are: a job and its function, a vtable. */
+static void tell_pointed(const ThreadExceptionDump *ctx)
+{
+    for (int r = 0; r <= SP; r++) {
+        const uint64_t at = reg_of(ctx, r);
+        if (r == LR || at < 0x10000 || (at & 7) || !o2n_gate_readable(at, 48)) {
+            continue;
+        }
+        char name[8], word[6][40];
+        for (int k = 0; k < 6; k++) {
+            o2n_gate_describe(words64(at)[k], word[k], sizeof(word[k]));
+        }
+        if (r < FP) {
+            o2n_snprintf(name, sizeof(name), "x%d", r);
+        } else {
+            o2n_strlcpy(name, r == FP ? "fp" : "sp", sizeof(name));
+        }
+        O2N_ERR("  [%s] %s %s %s %s %s %s", name, word[0], word[1], word[2], word[3], word[4],
+                word[5]);
+    }
+}
+
+static void tell_code(const ThreadExceptionDump *ctx)
+{
+    const uint64_t at = (ctx->pc.x & ~3ul) - 8;
+    if (o2n_gate_readable(at, 20)) {
+        const uint32_t *w = words32(at);
+        O2N_ERR("  code at pc-8: %08x %08x [%08x] %08x %08x", w[0], w[1], w[2], w[3], w[4]);
+    }
+}
+
+static void tell_callers(const ThreadExceptionDump *ctx)
+{
+    uint64_t fp = ctx->fp.x, next = 0;
+    for (int depth = 0; depth < 24 && fp > next && !(fp & 15) && o2n_gate_readable(fp, 16);
+         depth++) {
+        char where[48];
+        o2n_gate_describe(words64(fp)[1], where, sizeof(where));
+        O2N_ERR("  #%-2d %s", depth, where);
+        next = fp;
+        fp = words64(fp)[0];
+    }
+}
+
+/* Objects in the lazy heap as they are now. A compressed chunk is not mapped,
+   and is not brought back for this. */
+static void tell_objects(const ThreadExceptionDump *ctx)
+{
+    for (int r = 0; r < FP; r++) {
+        const uint64_t at = reg_of(ctx, r);
+        if ((at & 7) || !o2n_commit_inside(&g_o2n_commit, at) || !o2n_gate_readable(at, 128)) {
+            continue;
+        }
+        for (int k = 0; k < 16; k += 4) {
+            const uint64_t *w = words64(at) + k;
+            O2N_ERR("  [x%d+0x%02x] %016lx %016lx %016lx %016lx", r, k * 8, LU(w[0]), LU(w[1]),
+                    LU(w[2]), LU(w[3]));
+        }
+    }
+}
+
+/* A translation fault in the lazy heap that the exception entry passed on.
+   True: there was no memory for the chunk. */
+static bool tell_heap(const ThreadExceptionDump *ctx)
+{
+    const O2nCommit *c = &g_o2n_commit;
+    const bool translation = ctx->esr >> 26 == 0x24 && (ctx->esr & 0x3C) == 0x04;
+    if (!translation || !o2n_commit_inside(c, ctx->far.x)) {
+        return false;
+    }
+    if (c->fail_count) {
+        O2N_ERR("lazy memory: no memory for the chunk at 0x%lx (map result 0x%x) with %lu "
+                "MiB mapped: the game ran out of memory here",
+                LU(c->fail_addr), c->fail_rc, LU(o2n_commit_bytes(c) >> 20));
+        return true;
+    }
+    if (c->gave_up) {
+        O2N_ERR("lazy memory: the chunk is marked mapped but the access kept faulting");
+    }
+    return false;
+}
+
+static void tell_game_memory(void)
+{
+#define NOW(x) LU(__atomic_load_n(&(x), __ATOMIC_RELAXED))
+    const O2nGatePhys *p = &g_o2n_gate_phys;
+    if (NOW(p->maps)) {
+        O2N_ERR("game memory: %lu MiB mapped by the game itself (%lu MiB of it given back by the "
+                "runtime; peak %lu MiB), %lu failed map(s)%s",
+                NOW(p->mapped) >> 20, NOW(g_o2n_gb.out) >> 20, NOW(p->peak) >> 20,
+                NOW(p->failed),
+                NOW(p->pending) ? ", the last one too: no map has succeeded since" : "");
+    }
+#undef NOW
 }
 
 void __libnx_exception_handler(ThreadExceptionDump *ctx)
 {
-    u64 t_crash = armGetSystemTick();
-    uint32_t n = __atomic_fetch_add(&g_crash_count, 1, __ATOMIC_ACQ_REL);
-    u64 tid = 0;
-    svcGetThreadId(&tid, CUR_THREAD_HANDLE);
-
+    static uint32_t crashes;
+    const u64 when = armGetSystemTick();
+    const uint32_t n = __atomic_fetch_add(&crashes, 1, __ATOMIC_ACQ_REL);
     char pc[48], lr[48];
+    u64 thread = 0;
+    svcGetThreadId(&thread, CUR_THREAD_HANDLE);
     o2n_gate_describe(ctx->pc.x, pc, sizeof(pc));
     o2n_gate_describe(ctx->lr.x, lr, sizeof(lr));
-    uint32_t ec = ctx->esr >> 26;
     O2N_ERR("crash #%u on thread %lu: %s (desc 0x%x, esr 0x%x) at %s, lr %s, far 0x%lx", n,
-            (unsigned long)tid, ec_name(ec), ctx->error_desc, ctx->esr, pc, lr,
-            (unsigned long)ctx->far.x);
-    /* A fault in the lazy heap that the exception entry passed on. */
-    bool out_of_memory = false;
-    if (ec == 0x24 && (ctx->esr & 0x3c) == 0x04 && o2n_commit_inside(&g_o2n_commit, ctx->far.x)) {
-        if (g_o2n_commit.fail_count) {
-            out_of_memory = true;
-            O2N_ERR("lazy memory: no memory for the chunk at 0x%lx (map result 0x%x) with %lu "
-                    "MiB mapped: the game ran out of memory here",
-                    (unsigned long)g_o2n_commit.fail_addr, g_o2n_commit.fail_rc,
-                    (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
-        } else if (g_o2n_commit.gave_up) {
-            O2N_ERR("lazy memory: the chunk is marked mapped but the access kept faulting");
-        }
-    }
-    if (__atomic_load_n(&g_o2n_gate_phys.maps, __ATOMIC_RELAXED)) {
-        O2N_ERR("game memory: %lu MiB mapped by the game itself (%lu MiB of it given back by the "
-                "runtime; peak %lu MiB), %lu failed map(s)%s",
-                (unsigned long)(__atomic_load_n(&g_o2n_gate_phys.mapped, __ATOMIC_RELAXED) >> 20),
-                (unsigned long)(__atomic_load_n(&g_o2n_gb.out, __ATOMIC_RELAXED) >> 20),
-                (unsigned long)(__atomic_load_n(&g_o2n_gate_phys.peak, __ATOMIC_RELAXED) >> 20),
-                (unsigned long)__atomic_load_n(&g_o2n_gate_phys.failed, __ATOMIC_RELAXED),
-                __atomic_load_n(&g_o2n_gate_phys.pending, __ATOMIC_RELAXED)
-                    ? ", the last one too: no map has succeeded since"
-                    : "");
-    }
-
+            LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr, pc, lr,
+            LU(ctx->far.x));
+    const bool no_memory = tell_heap(ctx);
+    tell_game_memory();
     if (n == 0) {
-        for (int r = 0; r < 28; r += 4) {
-            O2N_ERR("  x%-2d %016lx %016lx %016lx %016lx", r, (unsigned long)ctx->cpu_gprs[r].x,
-                    (unsigned long)ctx->cpu_gprs[r + 1].x, (unsigned long)ctx->cpu_gprs[r + 2].x,
-                    (unsigned long)ctx->cpu_gprs[r + 3].x);
-        }
-        O2N_ERR("  x28 %016lx fp %016lx lr %016lx sp %016lx pstate %x",
-                (unsigned long)ctx->cpu_gprs[28].x, (unsigned long)ctx->fp.x,
-                (unsigned long)ctx->lr.x, (unsigned long)ctx->sp.x, ctx->pstate);
-        /* What each register points at: 6 words, as module offsets where
-           they point into a module (a job, its target, a vtable). */
-        for (int r = 0; r < 31; r++) {
-            uint64_t v = r < 29 ? ctx->cpu_gprs[r].x : (r == 29 ? ctx->fp.x : ctx->sp.x);
-            if (v < 0x10000 || (v & 7) || !o2n_gate_readable(v, 48)) {
-                continue;
-            }
-            const uint64_t *w = (const uint64_t *)(uintptr_t)v;
-            char d[6][40];
-            for (int i = 0; i < 6; i++) {
-                o2n_gate_describe(w[i], d[i], sizeof(d[i]));
-            }
-            char name[8];
-            if (r < 29) {
-                o2n_snprintf(name, sizeof(name), "x%d", r);
-            } else {
-                o2n_strlcpy(name, r == 29 ? "fp" : "sp", sizeof(name));
-            }
-            O2N_ERR("  [%s] %s %s %s %s %s %s", name, d[0], d[1], d[2], d[3], d[4], d[5]);
-        }
-        uint64_t p = ctx->pc.x & ~3ULL;
-        if (o2n_gate_readable(p - 8, 20)) {
-            const uint32_t *w = (const uint32_t *)(uintptr_t)(p - 8);
-            O2N_ERR("  code at pc-8: %08x %08x [%08x] %08x %08x", w[0], w[1], w[2], w[3], w[4]);
-        }
-        /* Frame-pointer backtrace. */
-        uint64_t fp = ctx->fp.x;
-        for (int depth = 0; depth < 24 && fp && !(fp & 0xF); depth++) {
-            if (!o2n_gate_readable(fp, 16)) {
-                break;
-            }
-            const uint64_t *frame = (const uint64_t *)(uintptr_t)fp;
-            char where[48];
-            o2n_gate_describe(frame[1], where, sizeof(where));
-            O2N_ERR("  #%-2d %s", depth, where);
-            if (frame[0] <= fp) {
-                break;
-            }
-            fp = frame[0];
-        }
-        /* What the registers point at in the lazy heap, 16 words each: a
-           crash on a value read from an object shows the object as it is
-           now. A chunk that is compressed is not mapped and is left out. */
-        for (int r = 0; r < 29; r++) {
-            uint64_t a = ctx->cpu_gprs[r].x;
-            if ((a & 7) || !o2n_commit_inside(&g_o2n_commit, a) || !o2n_gate_readable(a, 128)) {
-                continue;
-            }
-            const uint64_t *w = (const uint64_t *)(uintptr_t)a;
-            for (int k = 0; k < 16; k += 4) {
-                O2N_ERR("  [x%d+0x%02x] %016lx %016lx %016lx %016lx", r, k * 8,
-                        (unsigned long)w[k], (unsigned long)w[k + 1], (unsigned long)w[k + 2],
-                        (unsigned long)w[k + 3]);
-            }
-        }
-        replay_loads(ctx);
-        o2n_zram_log_recent(t_crash);
+        tell_registers(ctx);
+        tell_pointed(ctx);
+        tell_code(ctx);
+        tell_callers(ctx);
+        tell_objects(ctx);
+        read_again(ctx);
+        o2n_zram_log_recent(when);
     }
-
-    uint64_t parked = __atomic_load_n(&g_o2n_crash_parked, __ATOMIC_RELAXED);
+    const uint64_t parked = __atomic_load_n(&g_o2n_crash_parked, __ATOMIC_RELAXED);
     if (parked) {
         O2N_ERR("crash: %lu other thread fault(s) while this one was reported, held until the "
-                "game stops", (unsigned long)parked);
+                "game stops",
+                LU(parked));
     }
-
-    if (tid == g_o2n_launcher_tid) {
+    if (thread == g_o2n_launcher_tid) {
         o2n_on_launcher_crash();
         svcBreak(BreakReason_Panic, 0, 0);
     }
-    o2n_gate_stop(out_of_memory ? O2N_STOP_MEMORY : O2N_STOP_CRASH, ctx->error_desc, ctx->pc.x,
+    o2n_gate_stop(no_memory ? O2N_STOP_MEMORY : O2N_STOP_CRASH, ctx->error_desc, ctx->pc.x,
                   ctx->far.x, ctx->pc.x);
-    svcExitThread();
+    svcExitThread(); /* frees the stack for the next one */
 }
