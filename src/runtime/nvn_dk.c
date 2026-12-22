@@ -4082,135 +4082,158 @@ static void pool_premap(uint32_t slot)
     }
 }
 
-/* The partial block of pool `slot` that covers [off, off + size), made if no
-   block covers it yet. Service thread. */
+/* --- GPU blocks over pools ----------------------------------------------------- */
+
+/* A deko3d block over [off, off + size) of pool slot, for its tag in the
+   address space list. *flags: what it was made with. The runtime's own image
+   mappings are preferred (o2n_nvn_own_images: no compressible mapping, and a
+   generic one only for a first texture). Without them deko3d makes its
+   mappings (DkMemBlockFlags_Image), and where that fails the block still
+   serves buffers. */
+static DkMemBlock pool_memblock(uint32_t slot, const NvnPoolHost *h, uint64_t off, uint64_t size,
+                                uint32_t *flags)
+{
+    DkMemBlockMaker mk;
+    dkMemBlockMakerDefaults(&mk, g_nvn.dev, (uint32_t)size);
+    mk.storage = h->cpu + off;
+    mk.flags = pool_dk_flags(h) | (o2n_nvn_own_images() ? 0 : DkMemBlockFlags_Image);
+    g_space_pool = slot;
+    DkMemBlock mb = memblock_create(&mk);
+    if (!mb && (mk.flags & DkMemBlockFlags_Image)) {
+        mk.flags &= ~DkMemBlockFlags_Image;
+        g_space_pool = slot;
+        mb = memblock_create(&mk);
+    }
+    *flags = mk.flags;
+    return mb;
+}
+
+/* The partial block of h that holds [off, end), NULL if none does. */
+static NvnRange *range_find(const NvnPoolHost *h, uint64_t off, uint64_t end)
+{
+    /* Its window names the largest block there: nearly always the one. */
+    NvnRange *r = h->win[off >> NVN_RANGE_SHIFT];
+    if (!r || off < r->lo || end > r->hi) {
+        for (r = h->ranges; r && (off < r->lo || end > r->hi); r = r->next) {
+        }
+    }
+    return r;
+}
+
+/* Puts the new block r in the pool's list and names it in its windows where
+   it is the largest. A block it covers stays mapped, listed and in the
+   index: addresses in it are in use. */
+static void range_publish(uint32_t slot, NvnPoolHost *h, NvnRange *r)
+{
+    const uint64_t size = r->hi - r->lo;
+    o2n_nvn_gpu_span_add(slot, r->gpu, size, r->lo); /* before a window names it */
+    r->next = h->ranges;
+    h->ranges = r;
+    for (uint64_t at = r->lo; at < r->hi; at += 1ull << NVN_RANGE_SHIFT) {
+        NvnRange **win = &h->win[at >> NVN_RANGE_SHIFT];
+        const NvnRange *was = *win;
+        if (!was) {
+            const uint64_t left = h->size - at;
+            h->win_bytes += left < (1ull << NVN_RANGE_SHIFT) ? left : 1ull << NVN_RANGE_SHIFT;
+        }
+        if (!was || was->hi - was->lo < size) {
+            __atomic_store_n(win, r, __ATOMIC_RELEASE);
+        }
+    }
+    h->nranges++;
+    h->range_bytes += size;
+    g_nvn.pool_bytes += size;
+    g_nvn_blocks_made++;
+}
+
+/* The partial block of pool slot that holds [off, off + size), made in whole
+   windows (NVN_RANGE_SHIFT) if there is none. NULL: not possible. Service
+   thread. */
 static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
 {
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
-    if (!size) {
-        size = 1;
-    }
+    size += !size;
     if (!h->used || !h->cpu || (h->flags & NVN_POOL_VIRTUAL) || off >= h->size ||
-        size > h->size - off || ((uint64_t)(uintptr_t)h->cpu & 0xFFF) || (h->size & 0xFFF)) {
+        size > h->size - off || (((uintptr_t)h->cpu | h->size) & 0xFFF)) {
         return NULL;
     }
+    const uint64_t window = 1ull << NVN_RANGE_SHIFT;
     if (!h->win) {
-        uint32_t n = (uint32_t)((h->size + (1ull << NVN_RANGE_SHIFT) - 1) >> NVN_RANGE_SHIFT);
-        NvnRange **w = calloc(n, sizeof(*w));
-        if (!w) {
+        const uint32_t n = (uint32_t)((h->size + window - 1) >> NVN_RANGE_SHIFT);
+        NvnRange **win = calloc(n, sizeof(*win));
+        if (!win) {
             return NULL;
         }
         h->nwin = n;
-        __atomic_store_n(&h->win, w, __ATOMIC_RELEASE);
+        __atomic_store_n(&h->win, win, __ATOMIC_RELEASE);
     }
-    uint64_t w0 = off >> NVN_RANGE_SHIFT, w1 = (off + size - 1) >> NVN_RANGE_SHIFT;
-    NvnRange *e = h->win[w0];
-    if (e && e->lo <= off && off + size <= e->hi) {
-        return e;
-    }
-    for (e = h->ranges; e; e = e->next) {
-        if (e->lo <= off && off + size <= e->hi) {
-            return e;
-        }
+    NvnRange *r = range_find(h, off, off + size);
+    if (r) {
+        return r;
     }
     if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
         return NULL;
     }
-    uint64_t lo = w0 << NVN_RANGE_SHIFT, hi = (w1 + 1) << NVN_RANGE_SHIFT;
-    if (hi > h->size) {
-        hi = h->size;
-    }
+    const uint64_t lo = off & ~(window - 1);
+    uint64_t hi = (off + size + window - 1) & ~(window - 1);
+    hi = hi < h->size ? hi : h->size;
     if (hi - lo > 0xFFFFF000ull) {
         ONCE("NVN: a texture or buffer over 4 GiB cannot be a deko3d memory block");
         return NULL;
     }
-    uint64_t addr = (uint64_t)(uintptr_t)h->cpu + lo;
-    uint64_t t0 = armGetSystemTick();
-    if (gpu_commit(h, slot, addr, hi - lo) != 0) {
+    const uint64_t start = armGetSystemTick();
+    if (gpu_commit(h, slot, (uint64_t)(uintptr_t)h->cpu + lo, hi - lo) != 0) {
         return NULL;
     }
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)(hi - lo));
-    mm.storage = h->cpu + lo;
-    /* Image mappings of the runtime's own when they work (no compressible
-       mapping, and a generic one only at the first texture); deko3d's
-       otherwise, and where those fail. */
-    bool own = o2n_nvn_own_images();
-    mm.flags = pool_dk_flags(h) | (own ? 0 : DkMemBlockFlags_Image);
-    bool image = !own;
-    g_space_pool = slot;
-    DkMemBlock mb = memblock_create(&mm);
-    if (!mb && image) {
-        mm.flags &= ~DkMemBlockFlags_Image;
-        image = false;
-        g_space_pool = slot;
-        mb = memblock_create(&mm);
-    }
+    const bool own = o2n_nvn_own_images();
+    uint32_t flags;
+    DkMemBlock mb = pool_memblock(slot, h, lo, hi - lo, &flags);
     if (!mb) {
         O2N_ERR("NVN: memory pool %u: deko3d memory block over pool offsets 0x%lx..0x%lx failed",
-                slot, (unsigned long)lo, (unsigned long)hi);
+                slot, LU(lo), LU(hi));
         return NULL;
     }
-    pool_attr_check(slot, h->cpu + lo, hi - lo, mm.flags);
-    e = calloc(1, sizeof(*e));
-    if (!e) {
+    pool_attr_check(slot, h->cpu + lo, hi - lo, flags);
+    r = calloc(1, sizeof(*r));
+    if (!r) {
         dkMemBlockDestroy(mb);
         return NULL;
     }
-    e->lo = lo;
-    e->hi = hi;
-    e->mb = mb;
-    e->gpu = dkMemBlockGetGpuAddr(mb);
-    e->image = image;
-    /* In the index before any window names it; it stays mapped (and in the
-       index) until the pool goes, also once a larger block covers it. */
-    o2n_nvn_gpu_span_add(slot, e->gpu, hi - lo, lo);
-    e->next = h->ranges;
-    h->ranges = e;
-    for (uint64_t w = w0; w <= w1; w++) {
-        NvnRange *old = h->win[w];
-        if (!old) {
-            uint64_t wend = (w + 1) << NVN_RANGE_SHIFT;
-            h->win_bytes += (wend < h->size ? wend : h->size) - (w << NVN_RANGE_SHIFT);
-        }
-        if (!old || old->hi - old->lo < hi - lo) {
-            __atomic_store_n(&h->win[w], e, __ATOMIC_RELEASE);
-        }
-    }
-    h->nranges++;
-    g_nvn_blocks_made++;
-    g_blk_ticks += armGetSystemTick() - t0;
-    h->range_bytes += hi - lo;
-    g_nvn.pool_bytes += hi - lo;
+    r->lo = lo;
+    r->hi = hi;
+    r->mb = mb;
+    r->gpu = dkMemBlockGetGpuAddr(mb);
+    r->image = flags & DkMemBlockFlags_Image;
+    range_publish(slot, h, r);
+    g_blk_ticks += armGetSystemTick() - start;
     if (h->nranges <= 4 || !(h->nranges & (h->nranges - 1))) {
         O2N_INFO("NVN: memory pool %u: GPU block %u over pool offsets 0x%lx..0x%lx%s; %lu of "
                  "%lu MiB of this pool mapped, %lu MiB of lazy memory mapped",
-                 slot, h->nranges, (unsigned long)lo, (unsigned long)hi,
-                 image || own ? "" : " (without deko3d's image mappings)",
-                 (unsigned long)(h->win_bytes >> 20), (unsigned long)(h->size >> 20),
-                 (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
+                 slot, h->nranges, LU(lo), LU(hi),
+                 r->image || own ? "" : " (without deko3d's image mappings)",
+                 LU(h->win_bytes >> 20), LU(h->size >> 20),
+                 LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }
-    return e;
+    return r;
 }
 
-/* GPU ranges that went, the newest last: blocks that went with their
-   pools (their slot), the runtime's own image mappings (slot 0) and any
-   other deko3d memory block (GONE_ANY: the runtime's own, from the wrap of
-   dkMemBlockDestroy). A GPU fault there (gpu_addr_describe) is work that
-   ran after they went. */
-#define GONE_N 512
-#define GONE_ANY UINT32_MAX
-static struct {
-    uint64_t gpu, size, submits;
-    uint32_t slot;
-} g_gone[GONE_N];
-static uint32_t g_gone_n;
+/* --- diagnostics: what a GPU fault report looks up ----------------------------
+ *
+ * Kept while all is well, so that a fault can be told from its address: GPU
+ * ranges that came and went, the targets written lately, and all writes in
+ * order. "submits" is always submits_all at that time. Service thread, but
+ * blocks can also come and go on others. */
+
+static inline uint32_t queue_index(const NvnQueueHost *q)
+{
+    return (uint32_t)(q - g_nvn.queues);
+}
 
 static uint64_t submits_all(void)
 {
     uint64_t n = 0;
-    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        n += g_nvn.queues[i].submits;
+    for (const NvnQueueHost *q = g_nvn.queues; q < g_nvn.queues + NVN_MAX_QUEUES; q++) {
+        n += q->submits;
     }
     return n;
 }
@@ -4220,118 +4243,209 @@ uint64_t o2n_nvn_submits_all(void)
     return submits_all();
 }
 
-/* The depth targets bound lately, one entry per image (the least recently
-   bound one gives way): a GPU fault report names them, as the flight
-   recorder's window can start after the pass that faulted. Service
-   thread. */
-#define DEPTH_SEEN_N 32
+/* A fault address is near a range when it is in it, this far behind its end
+   (writes past the end), or this far ahead of its start. */
+#define SPACE_NEAR_BELOW (64ull << 20)
+#define SPACE_NEAR_ABOVE (4ull << 20)
+
+/* Whether addr is near [lo, lo + size); *d: how far off, 0 inside. */
+static bool near_range(uint64_t addr, uint64_t lo, uint64_t size, uint64_t *d)
+{
+    const uint64_t end = lo + size;
+    if (addr < lo) {
+        *d = lo - addr;
+        return *d < SPACE_NEAR_ABOVE;
+    }
+    if (addr < end) {
+        *d = 0;
+        return true;
+    }
+    *d = addr - end + 1;
+    return *d <= SPACE_NEAR_BELOW;
+}
+
+/* Where [lo, lo + size) lies from addr, in words. */
+static void near_text(char *s, size_t n, uint64_t addr, uint64_t lo, uint64_t size)
+{
+    if (addr < lo) {
+        snprintf(s, n, "starts 0x%lx above it", LU(lo - addr));
+    } else if (addr < lo + size) {
+        snprintf(s, n, "holds it at +0x%lx", LU(addr - lo));
+    } else {
+        snprintf(s, n, "ends 0x%lx below it", LU(addr - (lo + size)));
+    }
+}
+
+/* The NEAREST_MAX entries with the smallest keys, in order; among equals the
+   one put first. */
+#define NEAREST_MAX 32u
+typedef struct {
+    uint32_t n;
+    struct {
+        uint64_t key;
+        uint32_t id;
+    } e[NEAREST_MAX];
+} Nearest;
+
+static void nearest_put(Nearest *l, uint32_t max, uint64_t key, uint32_t id)
+{
+    if (l->n == max) {
+        if (l->e[max - 1].key <= key) {
+            return;
+        }
+        l->n--;
+    }
+    uint32_t i = l->n++;
+    for (; i && l->e[i - 1].key > key; i--) {
+        l->e[i] = l->e[i - 1];
+    }
+    l->e[i].key = key;
+    l->e[i].id = id;
+}
+
+/* The last GPU ranges that went, for gpu_addr_describe: a fault there is
+   work that ran after they had gone. slot: the pool whose block it was, 0
+   for an image mapping of the runtime's, GONE_ANY for any other deko3d block
+   (__wrap_dkMemBlockDestroy). */
+#define GONE_N 512
+#define GONE_ANY UINT32_MAX
 static struct {
-    uint64_t img, bytes, first, last, submits, binds;
+    uint64_t gpu, size, submits;
+    uint32_t slot;
+} g_gone[GONE_N];
+static uint32_t g_gone_n;
+
+/* The last render targets bound, an entry for each texture, image and view;
+   the one bound longest ago makes room. They are described as they were
+   then: before a fault the slot may get another texture, and the memory of
+   the record may be used again. The flight recorder alone does not do, as
+   its window can start after the pass that faulted. */
+typedef struct {
+    uint64_t img, bytes;       /* its image */
+    uint64_t first, last;      /* records */
+    uint64_t submits, binds;   /* binds 0: the entry is free */
     uint32_t tex, queue;
-} g_depth_seen[DEPTH_SEEN_N];
+    uint32_t w, h, fmt, vfmt;  /* vfmt: the view's own format, or 0 */
+    uint16_t level, layer;
+} SeenTarget;
+#define DEPTH_SEEN_N 32u
+#define COLOR_SEEN_N 64u
+#define COLOR_LOG_MAX 12u
+static SeenTarget g_depth_seen[DEPTH_SEEN_N], g_color_seen[COLOR_SEEN_N];
 
 static uint64_t tex_img_gpu(const NvnTexHost *t);
 
+static void target_note(SeenTarget *list, uint32_t n, const NvnQueueHost *q, uint32_t tex,
+                        const SeenTarget *view)
+{
+    const NvnTexHost *t = nvn_tex_host(tex);
+    const uint64_t img = tex_img_gpu(t);
+    SeenTarget *e = NULL, *oldest = list;
+    uint64_t oldest_at = UINT64_MAX;
+    for (SeenTarget *s = list; s < list + n && !e; s++) {
+        if (s->binds && s->tex == tex && s->img == img && s->vfmt == view->vfmt &&
+            s->level == view->level && s->layer == view->layer) {
+            e = s;
+        }
+        const uint64_t at = s->binds ? s->last + 1 : 0;
+        if (at < oldest_at) {
+            oldest_at = at;
+            oldest = s;
+        }
+    }
+    if (!e) {
+        e = oldest;
+        *e = *view;
+        e->tex = tex;
+        e->img = img;
+        e->first = q->records;
+        if (t) {
+            e->bytes = t->ibytes;
+            e->w = t->width;
+            e->h = t->height;
+            e->fmt = t->format;
+        }
+    }
+    e->binds++;
+    e->last = q->records;
+    e->queue = queue_index(q) + 1;
+    e->submits = submits_all();
+}
+
 static void depth_seen_note(const NvnQueueHost *q, uint32_t tex)
 {
-    const NvnTexHost *t = nvn_tex_host(tex);
-    uint64_t img = tex_img_gpu(t);
-    int k = -1;
-    uint32_t victim = 0; /* an empty entry, else the least recently bound */
-    for (uint32_t i = 0; i < DEPTH_SEEN_N; i++) {
-        if (g_depth_seen[i].binds && g_depth_seen[i].tex == tex && g_depth_seen[i].img == img) {
-            k = (int)i;
-            break;
-        }
-        if (!g_depth_seen[victim].binds) {
-            continue;
-        }
-        if (!g_depth_seen[i].binds || g_depth_seen[i].last < g_depth_seen[victim].last) {
-            victim = i;
-        }
-    }
-    if (k < 0) {
-        k = (int)victim;
-        g_depth_seen[k].tex = tex;
-        g_depth_seen[k].img = img;
-        g_depth_seen[k].bytes = t ? t->ibytes : 0;
-        g_depth_seen[k].first = q->records;
-        g_depth_seen[k].binds = 0;
-    }
-    g_depth_seen[k].last = q->records;
-    g_depth_seen[k].submits = submits_all();
-    g_depth_seen[k].queue = (uint32_t)(q - g_nvn.queues) + 1;
-    g_depth_seen[k].binds++;
+    static const SeenTarget whole;
+    target_note(g_depth_seen, DEPTH_SEEN_N, q, tex, &whole);
 }
 
-/* The colour textures written lately (render target binds, texture
-   clears, copy and resolve destinations), one entry per texture, image and
-   view, with the texture's size
-   and format and the view's format, level and layer as they were at the
-   bind (the slot can be taken again before a fault, and the command
-   memory a record points to reused). A GPU fault report lists those near
-   the faulting address. Service thread. */
-#define COLOR_SEEN_N 64
-#define COLOR_LOG_MAX 12
-/* How far from a fault address the report looks (space_log, img_near_log,
-   color_seen_log). */
-#define SPACE_NEAR_BELOW (64ull << 20)
-#define SPACE_NEAR_ABOVE (4ull << 20)
-static struct {
-    uint64_t img, bytes, first, last, submits, binds;
-    uint32_t tex, queue, w, h, fmt, vfmt;
-    uint16_t level, layer;
-} g_color_seen[COLOR_SEEN_N];
-
+/* Colour targets, and whatever else writes textures: clears, copies,
+   resolves. */
 static void color_seen_note(const NvnQueueHost *q, uint32_t tex, const NvnView *v)
 {
-    const NvnTexHost *t = nvn_tex_host(tex);
-    uint64_t img = tex_img_gpu(t);
-    uint32_t vfmt = (v->set & NVN_VIEW_FORMAT) ? v->format : 0;
-    uint16_t level = (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
-    uint16_t layer = (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;
-    int k = -1;
-    uint32_t victim = 0; /* an empty entry, else the least recently bound */
-    for (uint32_t i = 0; i < COLOR_SEEN_N; i++) {
-        if (g_color_seen[i].binds && g_color_seen[i].tex == tex && g_color_seen[i].img == img &&
-            g_color_seen[i].vfmt == vfmt && g_color_seen[i].level == level &&
-            g_color_seen[i].layer == layer) {
-            k = (int)i;
-            break;
-        }
-        if (!g_color_seen[victim].binds) {
-            continue;
-        }
-        if (!g_color_seen[i].binds || g_color_seen[i].last < g_color_seen[victim].last) {
-            victim = i;
-        }
-    }
-    if (k < 0) {
-        k = (int)victim;
-        g_color_seen[k].tex = tex;
-        g_color_seen[k].img = img;
-        g_color_seen[k].bytes = t ? t->ibytes : 0;
-        g_color_seen[k].w = t ? t->width : 0;
-        g_color_seen[k].h = t ? t->height : 0;
-        g_color_seen[k].fmt = t ? t->format : 0;
-        g_color_seen[k].vfmt = vfmt;
-        g_color_seen[k].level = level;
-        g_color_seen[k].layer = layer;
-        g_color_seen[k].first = q->records;
-        g_color_seen[k].binds = 0;
-    }
-    g_color_seen[k].last = q->records;
-    g_color_seen[k].submits = submits_all();
-    g_color_seen[k].queue = (uint32_t)(q - g_nvn.queues) + 1;
-    g_color_seen[k].binds++;
+    const SeenTarget view = {
+        .vfmt = (v->set & NVN_VIEW_FORMAT) ? v->format : 0,
+        .level = (uint16_t)((v->set & NVN_VIEW_LEVELS) ? v->base_level : 0),
+        .layer = (uint16_t)((v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0),
+    };
+    target_note(g_color_seen, COLOR_SEEN_N, q, tex, &view);
 }
 
-/* Every write the replay sends, in order: render target binds, texture
-   clears, copies, blits, resolves, reports and buffer writes, each with its
-   record and the GPU range it can write (a target's whole image). A GPU
-   fault report lists those from the first list the GPU had not finished
-   (wlog_dump): the per-texture rings above keep one entry per texture and
-   lose older ones over a long window. Service thread. */
+/* In a fault report: the colour textures of that list near addr, nearest
+   first. */
+static void color_seen_log(uint64_t addr)
+{
+    Nearest near = {0};
+    for (uint32_t i = 0; i < COLOR_SEEN_N; i++) {
+        const SeenTarget *s = &g_color_seen[i];
+        uint64_t d;
+        if (s->binds && s->img && near_range(addr, s->img, s->bytes, &d)) {
+            nearest_put(&near, COLOR_LOG_MAX, d, i);
+        }
+    }
+    const uint64_t now = submits_all();
+    for (uint32_t i = 0; i < near.n; i++) {
+        const SeenTarget *s = &g_color_seen[near.e[i].id];
+        char rel[64], as[16] = "";
+        near_text(rel, sizeof(rel), addr, s->img, s->bytes);
+        if (s->vfmt) {
+            snprintf(as, sizeof(as), " as 0x%x", s->vfmt);
+        }
+        O2N_ERR("NVN:   written lately: texture %u (%ux%u format 0x%x%s L%u/%u) image "
+                "0x%lx+0x%lx %s, queue %u records %lu..%lu (%lu binds), last %lu submits before",
+                s->tex, s->w, s->h, s->fmt, as, s->level, s->layer, LU(s->img), LU(s->bytes), rel,
+                s->queue, LU(s->first), LU(s->last), LU(s->binds), LU(now - s->submits));
+    }
+    if (!near.n) {
+        O2N_ERR("NVN:   no colour texture written lately lies near it");
+    }
+}
+
+/* And all of the depth targets, by their last bind, the newest at the end. */
+static void depth_seen_log(void)
+{
+    _Static_assert(DEPTH_SEEN_N <= NEAREST_MAX, "all depth targets listed");
+    Nearest by_age = {0};
+    for (uint32_t i = 0; i < DEPTH_SEEN_N; i++) {
+        if (g_depth_seen[i].binds) {
+            nearest_put(&by_age, DEPTH_SEEN_N, g_depth_seen[i].last, i);
+        }
+    }
+    const uint64_t now = submits_all();
+    for (uint32_t i = 0; i < by_age.n; i++) {
+        const SeenTarget *s = &g_depth_seen[by_age.e[i].id];
+        const NvnTexHost *t = nvn_tex_host(s->tex);
+        O2N_ERR("NVN:   depth target lately: texture %u (%ux%u format 0x%x) image 0x%lx+0x%lx, "
+                "queue %u records %lu..%lu (%lu binds), last %lu submits before",
+                s->tex, t ? t->width : 0, t ? t->height : 0, t ? t->format : 0, LU(s->img),
+                LU(s->bytes), s->queue, LU(s->first), LU(s->last), LU(s->binds),
+                LU(now - s->submits));
+    }
+}
+
+/* The write log: each write the replay sends, in order, with its record and
+   the GPU range it may touch (for a target its whole image). The lists above
+   have one entry a texture, and lose the older writes of a long window; a
+   fault report lists these from the first list the GPU had not finished. */
 #define WLOG_N 4096u /* a power of two */
 #define WLOG_DUMP_MAX 800u
 enum {
@@ -4348,48 +4462,58 @@ enum {
     W_KINDS
 };
 static const char *const k_wlog_name[W_KINDS] = {
-    "?",          "colour target", "depth target", "texture clear", "texture copy",
-    "texture blit", "buffer-to-texture copy", "resolve", "DLSS stand-in", "report",
-    "buffer write"};
+    [0] = "?",
+    [W_COLOR] = "colour target",
+    [W_DEPTH] = "depth target",
+    [W_CLEAR] = "texture clear",
+    [W_COPY] = "texture copy",
+    [W_BLIT] = "texture blit",
+    [W_B2T] = "buffer-to-texture copy",
+    [W_RESOLVE] = "resolve",
+    [W_DLSS] = "DLSS stand-in",
+    [W_REPORT] = "report",
+    [W_BUF] = "buffer write",
+};
 typedef struct {
-    uint64_t rec, lo, n; /* the record; the GPU range (n 0: not known) */
-    uint32_t tex, fmt, vfmt;
-    uint16_t w, h;   /* the texture's size */
-    int32_t rx, ry;  /* the region (copies, clears; rw 0: none) */
+    uint64_t rec, lo, n;     /* n 0: the size is not known */
+    uint32_t tex, fmt, vfmt; /* tex 0: a buffer */
+    int32_t rx, ry;          /* the region written, if any (rw not 0) */
     uint32_t rw, rh;
-    uint8_t kind, queue;
+    uint16_t w, h;           /* the texture's size */
     uint16_t level, layer;
+    uint8_t kind, queue;
 } WlogEntry;
 static WlogEntry g_wlog[WLOG_N];
-static uint64_t g_wlog_n;
+static uint64_t g_wlog_n; /* writes logged so far */
 
-static WlogEntry *wlog_put(const NvnQueueHost *q, uint8_t kind)
+static inline WlogEntry *wlog_at(uint64_t i)
 {
-    WlogEntry *e = &g_wlog[g_wlog_n++ & (WLOG_N - 1)];
-    memset(e, 0, sizeof(*e));
-    e->rec = q->records;
-    e->kind = kind;
-    e->queue = (uint8_t)((q - g_nvn.queues) + 1);
-    return e;
+    return &g_wlog[i & (WLOG_N - 1)];
 }
 
-/* A write into texture tex (through view v, NULL: the whole texture), with
-   the region r (NULL: none). */
+/* Texture tex is written through view v (NULL: as it is), all of it or the
+   region r. */
 static void wlog_tex(const NvnQueueHost *q, uint8_t kind, uint32_t tex, const NvnView *v,
                      const NvnCopyRegion *r)
 {
     const NvnTexHost *t = nvn_tex_host(tex);
-    WlogEntry *e = wlog_put(q, kind);
-    e->tex = tex;
-    e->lo = tex_img_gpu(t);
-    e->n = t ? t->ibytes : 0;
-    e->fmt = t ? t->format : 0;
-    e->w = t ? (uint16_t)t->width : 0;
-    e->h = t ? (uint16_t)t->height : 0;
-    if (v) {
-        e->vfmt = (v->set & NVN_VIEW_FORMAT) ? v->format : 0;
-        e->level = (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
-        e->layer = (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;
+    const uint32_t set = v ? v->set : 0;
+    WlogEntry *e = wlog_at(g_wlog_n++);
+    *e = (WlogEntry){
+        .rec = q->records,
+        .lo = tex_img_gpu(t),
+        .tex = tex,
+        .vfmt = (set & NVN_VIEW_FORMAT) ? v->format : 0,
+        .level = (uint16_t)((set & NVN_VIEW_LEVELS) ? v->base_level : 0),
+        .layer = (uint16_t)((set & NVN_VIEW_LAYERS) ? v->min_layer : 0),
+        .kind = kind,
+        .queue = (uint8_t)(queue_index(q) + 1),
+    };
+    if (t) {
+        e->n = t->ibytes;
+        e->fmt = t->format;
+        e->w = (uint16_t)t->width;
+        e->h = (uint16_t)t->height;
     }
     if (r) {
         e->rx = r->x;
@@ -4399,178 +4523,91 @@ static void wlog_tex(const NvnQueueHost *q, uint8_t kind, uint32_t tex, const Nv
     }
 }
 
-/* A write of n bytes at GPU address a (n 0: not known). */
+/* n bytes at GPU address a are written, 0 for not known. */
 static void wlog_buf(const NvnQueueHost *q, uint8_t kind, uint64_t a, uint64_t n)
 {
-    WlogEntry *e = wlog_put(q, kind);
-    e->lo = a;
-    e->n = n;
+    *wlog_at(g_wlog_n++) = (WlogEntry){.rec = q->records, .lo = a, .n = n, .kind = kind,
+                                       .queue = (uint8_t)(queue_index(q) + 1)};
 }
 
-/* Logs queue qi's writes from record lo on (those still in the log), with
-   where each lies from the fault address addr; the ones whose range holds
-   addr or ends within SPACE_NEAR_BELOW below it are marked. */
+/* One write in a fault report. True: it is near the fault address addr. */
+static bool wlog_line(const WlogEntry *e, uint64_t addr)
+{
+    char what[96] = "", region[64] = "", rel[64] = "";
+    if (e->tex) {
+        char as[16] = "";
+        if (e->vfmt) {
+            snprintf(as, sizeof(as), " as 0x%x", e->vfmt);
+        }
+        snprintf(what, sizeof(what), " texture %u (%ux%u format 0x%x%s L%u/%u)", e->tex, e->w,
+                 e->h, e->fmt, as, e->level, e->layer);
+    }
+    if (e->rw) {
+        snprintf(region, sizeof(region), " region %d,%d %ux%u", e->rx, e->ry, e->rw, e->rh);
+    }
+    const uint64_t end = e->lo + e->n;
+    const bool known = e->lo && e->n && addr >= e->lo;
+    const bool inside = known && addr < end;
+    const bool behind = known && !inside && addr - end < SPACE_NEAR_BELOW;
+    if (inside) {
+        snprintf(rel, sizeof(rel), " <- holds the fault address at +0x%lx", LU(addr - e->lo));
+    } else if (behind) {
+        snprintf(rel, sizeof(rel), " <- ends 0x%lx below the fault address", LU(addr - end));
+    }
+    O2N_ERR("NVN:   #%lu %s%s at 0x%lx+0x%lx%s%s", LU(e->rec),
+            k_wlog_name[e->kind < W_KINDS ? e->kind : 0], what, LU(e->lo), LU(e->n), region, rel);
+    return inside || behind;
+}
+
+/* Lists queue qi's writes from record lo on, as far back as the log goes. */
 static void wlog_dump(uint32_t qi, uint64_t lo, uint64_t addr)
 {
-    uint64_t first = g_wlog_n > WLOG_N ? g_wlog_n - WLOG_N : 0, start = g_wlog_n;
-    while (start > first && g_wlog[(start - 1) & (WLOG_N - 1)].rec >= lo) {
+    const uint64_t end = g_wlog_n, oldest = end > WLOG_N ? end - WLOG_N : 0;
+    uint64_t start = end;
+    while (start > oldest && wlog_at(start - 1)->rec >= lo) {
         start--;
     }
-    uint32_t n = 0, near = 0;
-    for (uint64_t i = start; i < g_wlog_n; i++) {
-        n += g_wlog[i & (WLOG_N - 1)].queue == qi + 1;
+    uint32_t n = 0;
+    for (uint64_t i = start; i < end; i++) {
+        n += wlog_at(i)->queue == qi + 1;
     }
-    O2N_ERR("NVN: queue %u: %u writes sent from record %lu on%s%s", qi + 1, n,
-            (unsigned long)lo,
-            start == first && first ? " (the write log had gone past the first ones)" : "",
+    O2N_ERR("NVN: queue %u: %u writes sent from record %lu on%s%s", qi + 1, n, LU(lo),
+            oldest && start == oldest ? " (the write log had gone past the first ones)" : "",
             n > WLOG_DUMP_MAX ? " (the first ones listed)" : "");
-    uint32_t shown = 0;
-    for (uint64_t i = start; i < g_wlog_n && shown < WLOG_DUMP_MAX; i++) {
-        const WlogEntry *e = &g_wlog[i & (WLOG_N - 1)];
-        if (e->queue != qi + 1) {
-            continue;
+    uint32_t near = 0, left = WLOG_DUMP_MAX;
+    for (uint64_t i = start; i < end && left; i++) {
+        if (wlog_at(i)->queue == qi + 1) {
+            near += wlog_line(wlog_at(i), addr);
+            left--;
         }
-        shown++;
-        char rel[64] = "", reg[64] = "", what[96] = "";
-        if (e->lo && e->n && addr >= e->lo && addr < e->lo + e->n) {
-            snprintf(rel, sizeof(rel), " <- holds the fault address at +0x%lx",
-                     (unsigned long)(addr - e->lo));
-            near++;
-        } else if (e->lo && e->n && e->lo + e->n <= addr &&
-                   addr - (e->lo + e->n) < SPACE_NEAR_BELOW) {
-            snprintf(rel, sizeof(rel), " <- ends 0x%lx below the fault address",
-                     (unsigned long)(addr - (e->lo + e->n)));
-            near++;
-        }
-        if (e->rw) {
-            snprintf(reg, sizeof(reg), " region %d,%d %ux%u", e->rx, e->ry, e->rw, e->rh);
-        }
-        if (e->tex) {
-            char as[16] = "";
-            if (e->vfmt) {
-                snprintf(as, sizeof(as), " as 0x%x", e->vfmt);
-            }
-            snprintf(what, sizeof(what), " texture %u (%ux%u format 0x%x%s L%u/%u)", e->tex, e->w,
-                     e->h, e->fmt, as, e->level, e->layer);
-        }
-        O2N_ERR("NVN:   #%lu %s%s at 0x%lx+0x%lx%s%s", (unsigned long)e->rec,
-                e->kind < W_KINDS ? k_wlog_name[e->kind] : "?", what, (unsigned long)e->lo,
-                (unsigned long)e->n, reg, rel);
     }
     O2N_ERR("NVN: queue %u: %u of those writes lie near the fault address", qi + 1, near);
 }
 
-/* Logs the colour targets bound lately whose image lies near addr (as for
-   space_log), nearest first. */
-static void color_seen_log(uint64_t addr)
-{
-    bool done[COLOR_SEEN_N] = {false};
-    uint64_t now = submits_all();
-    uint32_t shown = 0;
-    while (shown < COLOR_LOG_MAX) {
-        int k = -1;
-        uint64_t bd = UINT64_MAX;
-        for (int i = 0; i < (int)COLOR_SEEN_N; i++) {
-            if (!g_color_seen[i].binds || done[i] || !g_color_seen[i].img) {
-                continue;
-            }
-            const uint64_t g = g_color_seen[i].img, e = g + g_color_seen[i].bytes;
-            uint64_t d = addr >= g && addr < e ? 0 : e <= addr ? addr - e + 1 : g - addr;
-            if ((e <= addr && addr - e >= SPACE_NEAR_BELOW) ||
-                (g > addr && g - addr >= SPACE_NEAR_ABOVE)) {
-                continue;
-            }
-            if (d < bd) {
-                bd = d;
-                k = i;
-            }
-        }
-        if (k < 0) {
-            break;
-        }
-        done[k] = true;
-        shown++;
-        const uint64_t g = g_color_seen[k].img, e = g + g_color_seen[k].bytes;
-        char rel[64], as[16] = "";
-        if (addr >= g && addr < e) {
-            snprintf(rel, sizeof(rel), "holds it at +0x%lx", (unsigned long)(addr - g));
-        } else if (e <= addr) {
-            snprintf(rel, sizeof(rel), "ends 0x%lx below it", (unsigned long)(addr - e));
-        } else {
-            snprintf(rel, sizeof(rel), "starts 0x%lx above it", (unsigned long)(g - addr));
-        }
-        if (g_color_seen[k].vfmt) {
-            snprintf(as, sizeof(as), " as 0x%x", g_color_seen[k].vfmt);
-        }
-        O2N_ERR("NVN:   written lately: texture %u (%ux%u format 0x%x%s L%u/%u) image "
-                "0x%lx+0x%lx %s, queue %u records %lu..%lu (%lu binds), last %lu submits before",
-                g_color_seen[k].tex, g_color_seen[k].w, g_color_seen[k].h, g_color_seen[k].fmt, as,
-                g_color_seen[k].level, g_color_seen[k].layer, (unsigned long)g,
-                (unsigned long)g_color_seen[k].bytes, rel, g_color_seen[k].queue,
-                (unsigned long)g_color_seen[k].first, (unsigned long)g_color_seen[k].last,
-                (unsigned long)g_color_seen[k].binds, (unsigned long)(now - g_color_seen[k].submits));
-    }
-    if (!shown) {
-        O2N_ERR("NVN:   no colour texture written lately lies near it");
-    }
-}
-
-/* Logs the depth targets bound lately, the least recently bound first. */
-static void depth_seen_log(void)
-{
-    bool done[DEPTH_SEEN_N] = {false};
-    uint64_t now = submits_all();
-    for (;;) {
-        int k = -1;
-        for (int i = 0; i < (int)DEPTH_SEEN_N; i++) {
-            if (g_depth_seen[i].binds && !done[i] &&
-                (k < 0 || g_depth_seen[i].last < g_depth_seen[k].last)) {
-                k = i;
-            }
-        }
-        if (k < 0) {
-            break;
-        }
-        done[k] = true;
-        const NvnTexHost *t = nvn_tex_host(g_depth_seen[k].tex);
-        O2N_ERR("NVN:   depth target lately: texture %u (%ux%u format 0x%x) image 0x%lx+0x%lx, "
-                "queue %u records %lu..%lu (%lu binds), last %lu submits before",
-                g_depth_seen[k].tex, t ? t->width : 0, t ? t->height : 0, t ? t->format : 0,
-                (unsigned long)g_depth_seen[k].img, (unsigned long)g_depth_seen[k].bytes,
-                g_depth_seen[k].queue, (unsigned long)g_depth_seen[k].first,
-                (unsigned long)g_depth_seen[k].last, (unsigned long)g_depth_seen[k].binds,
-                (unsigned long)(now - g_depth_seen[k].submits));
-    }
-}
-
-/* GPU ranges the runtime mapped and unmapped, the newest last: a GPU fault
-   report lists those near the faulting address (space_log), as the work
-   that faulted can be older than the range there now (a mapping made after
-   the faulting submit). */
+/* The last GPU ranges the runtime mapped and unmapped, with where: what was
+   at the fault address when the work that faulted was sent need not be what
+   is there now. what: O2N_SPACE_* or, for one that went, SPACE_*. */
 #define SPACE_N 2048
-#define SPACE_LOG_MAX 16
+#define SPACE_LOG_MAX 16u
 enum { SPACE_POOL_BLOCK = 3, SPACE_ANY_BLOCK, SPACE_XIMG };
-static struct {
-    uint64_t gpu, size, submits, ra;
+typedef struct {
+    uint64_t gpu, size, submits, ra; /* ra: the call that made a block */
     uint32_t slot;
     uint8_t what, gone;
-} g_space[SPACE_N];
+} SpaceNote;
+static SpaceNote g_space[SPACE_N];
 static uint32_t g_space_n;
 
 static void space_note_at(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t ra,
                           bool gone)
 {
-    if (!size || gpu == DK_GPU_ADDR_INVALID) {
+    if (gpu == DK_GPU_ADDR_INVALID || !size) {
         return;
     }
-    uint32_t k = __atomic_fetch_add(&g_space_n, 1, __ATOMIC_RELAXED) % SPACE_N;
-    g_space[k].gpu = gpu;
-    g_space[k].size = size;
-    g_space[k].submits = submits_all();
-    g_space[k].ra = ra;
-    g_space[k].slot = slot;
-    g_space[k].what = (uint8_t)what;
-    g_space[k].gone = gone;
+    const uint32_t i = __atomic_fetch_add(&g_space_n, 1, __ATOMIC_RELAXED);
+    g_space[i % SPACE_N] = (SpaceNote){.gpu = gpu, .size = size, .submits = submits_all(),
+                                       .ra = ra, .slot = slot, .what = (uint8_t)what,
+                                       .gone = gone};
 }
 
 void o2n_nvn_space_note(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size)
@@ -4580,233 +4617,178 @@ void o2n_nvn_space_note(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t siz
 
 void o2n_nvn_gone_note(uint32_t slot, uint64_t gpu, uint64_t size)
 {
-    uint32_t k = __atomic_fetch_add(&g_gone_n, 1, __ATOMIC_RELAXED) % GONE_N;
-    g_gone[k].gpu = gpu;
-    g_gone[k].size = size;
-    g_gone[k].submits = submits_all();
-    g_gone[k].slot = slot;
-    space_note_at(slot == GONE_ANY ? SPACE_ANY_BLOCK : slot ? SPACE_POOL_BLOCK : SPACE_XIMG,
-                  slot == GONE_ANY ? 0 : slot, gpu, size, 0, true);
+    const uint32_t i = __atomic_fetch_add(&g_gone_n, 1, __ATOMIC_RELAXED) % GONE_N;
+    g_gone[i].slot = slot;
+    g_gone[i].gpu = gpu;
+    g_gone[i].size = size;
+    g_gone[i].submits = submits_all();
+    if (slot == GONE_ANY) {
+        space_note_at(SPACE_ANY_BLOCK, 0, gpu, size, 0, true);
+    } else {
+        space_note_at(slot ? SPACE_POOL_BLOCK : SPACE_XIMG, slot, gpu, size, 0, true);
+    }
 }
 
-/* Logs the ranges the runtime mapped or unmapped near addr (up to
-   SPACE_NEAR_BELOW below it, SPACE_NEAR_ABOVE above), nearest first: which
-   held it, which ended just below it, and when each was made or went. */
+/* What a noted range was. */
+static void space_what(const SpaceNote *s, char *out, size_t n)
+{
+    char where[48];
+    switch (s->what) {
+    case O2N_SPACE_BLOCK:
+        o2n_gate_describe(s->ra, where, sizeof(where));
+        if (s->slot) {
+            snprintf(out, n, "a block of pool %u (made at %s)", s->slot, where);
+        } else {
+            snprintf(out, n, "a deko3d memory block of the runtime's (made at %s)", where);
+        }
+        break;
+    case O2N_SPACE_XGENERIC:
+    case O2N_SPACE_XDEPTH:
+        snprintf(out, n, "pool %u's %s image mapping", s->slot,
+                 s->what == O2N_SPACE_XDEPTH ? "depth" : "block-linear");
+        break;
+    case SPACE_POOL_BLOCK:
+        snprintf(out, n, "a block of pool %u", s->slot);
+        break;
+    case SPACE_XIMG:
+        snprintf(out, n, "an image mapping of the runtime's");
+        break;
+    default:
+        snprintf(out, n, "a deko3d memory block");
+        break;
+    }
+}
+
+/* In a fault report: the noted ranges near addr, nearest first and the newest
+   first among equals. */
 static void space_log(uint64_t addr)
 {
-    uint32_t top = g_space_n < SPACE_N ? g_space_n : SPACE_N;
-    uint64_t now = submits_all();
-    static uint8_t done[SPACE_N];
-    memset(done, 0, sizeof(done));
-    uint32_t shown = 0, near = 0;
-    for (uint32_t j = 0; j < top; j++) {
-        const uint64_t g = g_space[j].gpu, e = g + g_space[j].size;
-        if ((addr >= g && addr < e) || (e <= addr && addr - e < SPACE_NEAR_BELOW) ||
-            (g > addr && g - addr < SPACE_NEAR_ABOVE)) {
-            near++;
+    const uint32_t made = g_space_n, top = made < SPACE_N ? made : SPACE_N;
+    Nearest near = {0};
+    uint32_t found = 0;
+    for (uint32_t back = 1; back <= top; back++) {
+        const uint32_t k = (made - back) % SPACE_N;
+        uint64_t d;
+        if (near_range(addr, g_space[k].gpu, g_space[k].size, &d)) {
+            found++;
+            nearest_put(&near, SPACE_LOG_MAX, d, k);
         }
     }
-    while (shown < SPACE_LOG_MAX) {
-        int best = -1;
-        uint64_t bd = UINT64_MAX;
-        /* Newest first among equals: from the newest entry back. */
-        for (uint32_t j = 0; j < top; j++) {
-            uint32_t k = (g_space_n - 1 - j) % SPACE_N;
-            if (done[k]) {
-                continue;
-            }
-            const uint64_t g = g_space[k].gpu, e = g + g_space[k].size;
-            uint64_t d = addr >= g && addr < e ? 0
-                         : e <= addr          ? addr - e + 1
-                                              : g - addr;
-            if ((e <= addr && addr - e >= SPACE_NEAR_BELOW) ||
-                (g > addr && g - addr >= SPACE_NEAR_ABOVE)) {
-                continue;
-            }
-            if (d < bd) {
-                bd = d;
-                best = (int)k;
-            }
-        }
-        if (best < 0) {
-            break;
-        }
-        done[best] = 1;
-        shown++;
-        const uint64_t g = g_space[best].gpu, e = g + g_space[best].size;
+    const uint64_t now = submits_all();
+    for (uint32_t i = 0; i < near.n; i++) {
+        const SpaceNote *s = &g_space[near.e[i].id];
         char what[128], rel[64];
-        switch (g_space[best].what) {
-        case O2N_SPACE_BLOCK: {
-            char where[48];
-            o2n_gate_describe(g_space[best].ra, where, sizeof(where));
-            if (g_space[best].slot) {
-                snprintf(what, sizeof(what), "a block of pool %u (made at %s)",
-                         g_space[best].slot, where);
-            } else {
-                snprintf(what, sizeof(what), "a deko3d memory block of the runtime's (made at %s)",
-                         where);
-            }
-            break;
-        }
-        case O2N_SPACE_XGENERIC:
-        case O2N_SPACE_XDEPTH:
-            snprintf(what, sizeof(what), "pool %u's %s image mapping", g_space[best].slot,
-                     g_space[best].what == O2N_SPACE_XDEPTH ? "depth" : "block-linear");
-            break;
-        case SPACE_POOL_BLOCK:
-            snprintf(what, sizeof(what), "a block of pool %u", g_space[best].slot);
-            break;
-        case SPACE_XIMG:
-            snprintf(what, sizeof(what), "an image mapping of the runtime's");
-            break;
-        default:
-            snprintf(what, sizeof(what), "a deko3d memory block");
-            break;
-        }
-        if (addr >= g && addr < e) {
-            snprintf(rel, sizeof(rel), "holds it at +0x%lx", (unsigned long)(addr - g));
-        } else if (e <= addr) {
-            snprintf(rel, sizeof(rel), "ends 0x%lx below it", (unsigned long)(addr - e));
-        } else {
-            snprintf(rel, sizeof(rel), "starts 0x%lx above it", (unsigned long)(g - addr));
-        }
-        O2N_ERR("NVN:   %s 0x%lx..0x%lx: %s, %s %lu submits before", g_space[best].gone ? "unmapped"
-                                                                                       : "mapped",
-                (unsigned long)g, (unsigned long)e, rel, what,
-                (unsigned long)(now - g_space[best].submits));
+        space_what(s, what, sizeof(what));
+        near_text(rel, sizeof(rel), addr, s->gpu, s->size);
+        O2N_ERR("NVN:   %s 0x%lx..0x%lx: %s, %s %lu submits before",
+                s->gone ? "unmapped" : "mapped", LU(s->gpu), LU(s->gpu + s->size), rel, what,
+                LU(now - s->submits));
     }
-    if (!shown) {
+    if (!near.n) {
         O2N_ERR("NVN:   nothing the runtime mapped or unmapped lies near it among the last %u",
                 top);
-    } else if (near > shown) {
-        O2N_ERR("NVN:   (%u more of the last %u near it not listed)", near - shown, top);
+    } else if (found > near.n) {
+        O2N_ERR("NVN:   (%u more of the last %u near it not listed)", found - near.n, top);
     }
 }
 
-/* Logs the texture images nearest addr (any texture the runtime still
-   knows, live, finalized and kept, or freed): which hold it and which end
-   just below it, as a write past an image's end faults in the range after
-   its mapping. */
-#define IMG_NEAR_MAX 6
+/* In a fault report: the images nearest addr of all textures the runtime
+   still has a record of. A write past an image's end faults behind its
+   mapping. */
+#define IMG_NEAR_MAX 6u
 static void img_near_log(uint64_t addr)
 {
-    struct {
-        uint32_t tex;
-        uint64_t d;
-    } best[IMG_NEAR_MAX];
-    uint32_t n = 0;
+    Nearest near = {0};
     for (uint32_t b = 0; b < NVN_TEX_BLOCKS; b++) {
-        NvnTexHost *blk = __atomic_load_n(&g_nvn.tex[b], __ATOMIC_ACQUIRE);
-        for (uint32_t i = 0; blk && i < NVN_TEX_BLOCK; i++) {
-            const NvnTexHost *t = &blk[i];
-            uint64_t ig = tex_img_gpu(t);
-            if (!t->ibytes || !ig) {
-                continue;
+        const NvnTexHost *t = __atomic_load_n(&g_nvn.tex[b], __ATOMIC_ACQUIRE);
+        for (uint32_t i = 0; t && i < NVN_TEX_BLOCK; i++, t++) {
+            const uint64_t img = tex_img_gpu(t);
+            uint64_t d;
+            if (img && t->ibytes && near_range(addr, img, t->ibytes, &d)) {
+                nearest_put(&near, IMG_NEAR_MAX, d, b * NVN_TEX_BLOCK + i + 1);
             }
-            uint64_t e = ig + t->ibytes;
-            uint64_t d = addr >= ig && addr < e ? 0 : e <= addr ? addr - e + 1 : ig - addr;
-            if ((e <= addr && addr - e >= SPACE_NEAR_BELOW) ||
-                (ig > addr && ig - addr >= SPACE_NEAR_ABOVE)) {
-                continue;
-            }
-            uint32_t at = n < IMG_NEAR_MAX ? n++ : IMG_NEAR_MAX;
-            if (at == IMG_NEAR_MAX) {
-                if (d >= best[IMG_NEAR_MAX - 1].d) {
-                    continue;
-                }
-                at = IMG_NEAR_MAX - 1;
-            }
-            while (at > 0 && best[at - 1].d > d) {
-                best[at] = best[at - 1];
-                at--;
-            }
-            best[at].tex = b * NVN_TEX_BLOCK + i + 1;
-            best[at].d = d;
         }
     }
-    for (uint32_t k = 0; k < n; k++) {
-        const NvnTexHost *t = nvn_tex_host(best[k].tex);
-        uint64_t ig = tex_img_gpu(t), e = ig + t->ibytes;
+    for (uint32_t i = 0; i < near.n; i++) {
+        const uint32_t slot = near.e[i].id;
+        const NvnTexHost *t = nvn_tex_host(slot);
+        const uint64_t img = tex_img_gpu(t);
         char rel[64];
-        if (addr >= ig && addr < e) {
-            snprintf(rel, sizeof(rel), "holds it at +0x%lx", (unsigned long)(addr - ig));
-        } else if (e <= addr) {
-            snprintf(rel, sizeof(rel), "ends 0x%lx below it", (unsigned long)(addr - e));
-        } else {
-            snprintf(rel, sizeof(rel), "starts 0x%lx above it", (unsigned long)(ig - addr));
-        }
+        near_text(rel, sizeof(rel), addr, img, t->ibytes);
         O2N_ERR("NVN:   image 0x%lx..0x%lx: %s, texture %u (%ux%u format 0x%x, pool %u +0x%lx, "
                 "%s)",
-                (unsigned long)ig, (unsigned long)e, rel, best[k].tex, t->width, t->height,
-                t->format, t->pool, (unsigned long)t->poff,
-                !t->used ? "freed" : t->fini ? "finalized, kept" : "live");
+                LU(img), LU(img + t->ibytes), rel, slot, t->width, t->height, t->format, t->pool,
+                LU(t->poff), !t->used ? "freed" : t->fini ? "finalized, kept" : "live");
     }
-    if (!n) {
+    if (!near.n) {
         O2N_ERR("NVN:   no texture image lies near it");
     }
 }
 
-/* Every deko3d memory block that goes (app/Makefile wraps the call). A
-   pool's block noted just before by its slot is not noted again. */
+/* All dkMemBlockDestroy calls come here (app/Makefile): the block is noted,
+   unless the one before was noted for the same address, with its pool. */
 void __real_dkMemBlockDestroy(DkMemBlock mb);
 void __wrap_dkMemBlockDestroy(DkMemBlock mb)
 {
     if (mb) {
-        DkGpuAddr a = dkMemBlockGetGpuAddr(mb);
-        uint32_t size = dkMemBlockGetSize(mb);
-        uint32_t n = __atomic_load_n(&g_gone_n, __ATOMIC_RELAXED);
-        bool noted = n && g_gone[(n - 1) % GONE_N].gpu == a;
-        if (a != DK_GPU_ADDR_INVALID && size && !noted) {
-            o2n_nvn_gone_note(GONE_ANY, a, size);
+        const DkGpuAddr gpu = dkMemBlockGetGpuAddr(mb);
+        const uint32_t size = dkMemBlockGetSize(mb), n = __atomic_load_n(&g_gone_n, __ATOMIC_RELAXED);
+        const bool noted = n && g_gone[(n - 1) % GONE_N].gpu == gpu;
+        if (!noted && size && gpu != DK_GPU_ADDR_INVALID) {
+            o2n_nvn_gone_note(GONE_ANY, gpu, size);
         }
     }
     __real_dkMemBlockDestroy(mb);
 }
 
-static void ranges_destroy(NvnPoolHost *h)
-{
-    NvnRange *e = h->ranges;
-    while (e) {
-        NvnRange *n = e->next;
-        o2n_nvn_ximg_destroy(e->ximg);
-        /* Last before the destroy: the wrap then does not note it again. */
-        o2n_nvn_gone_note((uint32_t)(h - g_nvn.pools) + 1, e->gpu, e->hi - e->lo);
-        dkMemBlockDestroy(e->mb);
-        g_nvn.pool_bytes -= e->hi - e->lo;
-        free(e);
-        e = n;
-    }
-    h->ranges = NULL;
-    NvnRange **w = h->win;
-    __atomic_store_n(&h->win, NULL, __ATOMIC_RELEASE);
-    free(w);
-    h->nwin = h->nranges = 0;
-    h->range_bytes = 0;
-    h->win_bytes = 0;
-}
+/* --- the life of a pool's blocks and textures ----------------------------------- */
 
 static uint32_t pool_block(uint32_t slot, bool destroy);
 
-/* Blocks came or went: raw global memory's table is out of date (raw_stage). */
+/* Frees all partial blocks of a pool. */
+static void ranges_destroy(NvnPoolHost *h)
+{
+    const uint32_t slot = (uint32_t)(h - g_nvn.pools) + 1;
+    for (NvnRange *r = h->ranges, *next; r; r = next) {
+        next = r->next;
+        o2n_nvn_ximg_destroy(r->ximg);
+        /* Right before the destroy, whose wrap then leaves it out. */
+        o2n_nvn_gone_note(slot, r->gpu, r->hi - r->lo);
+        dkMemBlockDestroy(r->mb);
+        g_nvn.pool_bytes -= r->hi - r->lo;
+        free(r);
+    }
+    h->ranges = NULL;
+    free(__atomic_exchange_n(&h->win, NULL, __ATOMIC_RELEASE));
+    h->nwin = h->nranges = 0;
+    h->range_bytes = h->win_bytes = 0;
+}
+
+/* Counts the changes to the GPU blocks: raw global memory's tables follow
+   them (raw_refresh). */
 static uint32_t g_raw_gen = 1;
 
-/* Service thread. A span the set refuses (no room, or an overlap that
-   should not happen) makes every lookup walk the pools again. */
+/* A GPU block of pool slot, size bytes from pool offset off, goes into the
+   index of GPU blocks. If the index does not take it (it is full; blocks
+   never overlap) every lookup it cannot answer walks the pools. Service
+   thread. */
 void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t off)
 {
     __atomic_add_fetch(&g_raw_gen, 1, __ATOMIC_RELEASE);
-    const uint32_t aux = (off & 0xFFF) || (off >> 12) >= NVN_SPAN_OFF_NONE
-                             ? NVN_SPAN_OFF_NONE
-                             : (uint32_t)(off >> 12);
-    if (gpu && size && !o2n_spanset_add(&g_nvn_gpu_spans, gpu, gpu + size, slot, aux)) {
-        static bool told;
-        if (!told) {
-            told = true;
-            O2N_INFO("NVN: the index of GPU memory blocks took no more (%u blocks; pool %u, "
-                     "GPU 0x%lx, 0x%lx bytes): buffer addresses in 2 MiB the game's pool memory "
-                     "shares are sorted by a walk over every pool from now on",
-                     g_nvn_gpu_spans.n, slot, (unsigned long)gpu, (unsigned long)size);
-        }
+    const uint64_t page = off >> 12;
+    const bool fits = !(off & 0xFFF) && page < NVN_SPAN_OFF_NONE;
+    if (!gpu || !size ||
+        o2n_spanset_add(&g_nvn_gpu_spans, gpu, gpu + size, slot,
+                        fits ? (uint32_t)page : NVN_SPAN_OFF_NONE)) {
+        return;
+    }
+    static bool told;
+    if (!told) {
+        told = true;
+        O2N_INFO("NVN: the index of GPU memory blocks took no more (%u blocks; pool %u, "
+                 "GPU 0x%lx, 0x%lx bytes): buffer addresses in 2 MiB the game's pool memory "
+                 "shares are sorted by a walk over every pool from now on",
+                 g_nvn_gpu_spans.n, slot, LU(gpu), LU(size));
     }
 }
 
@@ -4816,99 +4798,103 @@ void o2n_nvn_gpu_span_drop(uint32_t slot)
     (void)o2n_spanset_drop(&g_nvn_gpu_spans, slot);
 }
 
-/* Textures the game finalized whose images stay for commands it recorded
-   before (o2n/texkeep.h). Service thread only. */
+/* Finalized textures whose images are kept, for commands the game recorded
+   before (o2n/texkeep.h). Service thread. */
 static O2nTexKeep g_tex_keep;
 
-/* No texture slot before this index is free: where tex_init starts to
-   look. A game can hold thousands of textures, and a search from the start
-   would look at them all under the lock. Service thread. */
+/* tex_init looks for a free texture slot from this index on; all before it
+   are taken. From the start it would look at thousands under the lock.
+   Service thread. */
 static uint32_t g_tex_low;
 
 static void tex_free(uint32_t slot)
 {
     NvnTexHost *h = nvn_tex_host(slot);
-    if (h) {
-        h->fini = 0;
-        h->ok = 0;
-        __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
-        if (slot - 1 < g_tex_low) {
-            g_tex_low = slot - 1;
-        }
+    if (!h) {
+        return;
     }
+    h->ok = 0;
+    h->fini = 0;
+    __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
+    g_tex_low = slot - 1 < g_tex_low ? slot - 1 : g_tex_low;
 }
 
-/* nvnTextureFinalize, in queue order: a texture with an image is kept, and
-   the one finalized O2N_TEX_KEEP finalizations ago is freed. */
+/* nvnTextureFinalize, in its place in the queue. A texture with an image is
+   kept until O2N_TEX_KEEP others were finalized after it. */
 static void tex_fini(uint32_t slot)
 {
     NvnTexHost *h = nvn_tex_host(slot);
     if (!h || h->fini) {
         return;
     }
-    if (!h->ok) {
-        tex_free(slot);
-        return;
+    uint32_t gone = slot;
+    if (h->ok) {
+        h->fini = 1;
+        gone = o2n_tex_keep_add(&g_tex_keep, slot);
     }
-    h->fini = 1;
-    tex_free(o2n_tex_keep_add(&g_tex_keep, slot));
+    tex_free(gone); /* 0: none yet */
 }
 
-/* A kept texture in a pool whose memory goes away is freed. */
+/* For o2n_tex_keep_drop: frees a kept texture in pool *arg, whose memory
+   goes. */
 static bool tex_kept_in_pool(uint32_t slot, void *arg)
 {
+    const uint32_t *pool = arg;
     const NvnTexHost *h = nvn_tex_host(slot);
-    if (!h || h->pool != *(const uint32_t *)arg) {
-        return false;
+    const bool in = h && h->pool == *pool;
+    if (in) {
+        tex_free(slot);
     }
-    tex_free(slot);
-    return true;
+    return in;
 }
 
-/* GPU address of [off, off + size) in pool `slot`: the whole-pool block if
-   there is one, else a partial block. 0 on failure. data: for a shader code
-   pool, a partial block instead of the address that names its shaders
-   (nvn_priv.h NVN_SHADER_POOL_GPU). */
+/* The GPU address of [off, off + size) of pool slot: in the block over the
+   whole pool, else in a partial one, made if needed. 0: not possible. A
+   shader code pool's address only names its shaders (nvn_priv.h
+   NVN_SHADER_POOL_GPU); with data it is one the GPU can read. */
 static uint64_t range_gpu(uint32_t slot, uint64_t off, uint64_t size, bool data)
 {
-    if (!slot || slot > NVN_MAX_POOLS) {
+    if (slot - 1u >= NVN_MAX_POOLS) {
         return 0;
     }
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
-    if ((h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_VIRTUAL)) && h->state == 0) {
-        pool_block(slot, false); /* a virtual pool's range */
+    if (!h->state && (h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_VIRTUAL))) {
+        pool_block(slot, false); /* the name, or a virtual pool's address range */
     }
     pool_premap_take(slot, h);
-    if (h->state == 1 && !(data && (h->flags & NVN_POOL_SHADER_CODE))) {
-        if (h->vp && off < h->size) {
-            (void)o2n_nvn_vpool_ensure(slot, off, size); /* runs waiting for their first use */
-        }
-        return off < h->size ? h->gpu + off : 0;
+    const bool named = data && (h->flags & NVN_POOL_SHADER_CODE);
+    if (h->state != 1 || named) {
+        const NvnRange *r = range_get(slot, off, size);
+        return r ? r->gpu + (off - r->lo) : 0;
     }
-    NvnRange *e = range_get(slot, off, size);
-    return e ? e->gpu + (off - e->lo) : 0;
+    if (off >= h->size) {
+        return 0;
+    }
+    if (h->vp) {
+        (void)o2n_nvn_vpool_ensure(slot, off, size); /* runs that wait for a first use */
+    }
+    return h->gpu + off;
 }
 
-/* A buffer whose pool range could not get memory (no room for its window):
-   without an address the game's commands read at 0, the GPU channel fails
-   and every later submit is lost. Such buffers share one zeroed stand-in
-   block instead: the GPU reads zeros (or another stand-in buffer's data),
-   its writes there are lost, and what the game writes on the CPU never
-   reaches the GPU. Made from the GPU arena at the first need. */
-#define STANDIN_SIZE (8u << 20) /* the largest buffer it stands in for */
+/* The stand-in: one zeroed block for all buffers whose memory could not be
+   mapped (no room). With no address the game's commands would go to 0, which
+   fails the GPU channel, and everything after it is lost. So the GPU reads
+   zeros, or what another such buffer's commands wrote there; the CPU's
+   writes never get to it. */
+#define STANDIN_SIZE (8u << 20) /* and no larger buffer */
 static DkMemBlock g_standin;
 static bool g_standin_tried;
 static uint32_t g_standin_uses;
 
-/* The stand-in block's GPU address, made at the first call; 0 if that failed. */
+/* Its GPU address, 0 if there is no memory for it (tried once). */
 static uint64_t standin_block(void)
 {
-    if (!g_standin_tried) {
+    if (!g_standin && !g_standin_tried) {
         g_standin_tried = true;
-        DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, STANDIN_SIZE);
-        mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-        g_standin = memblock_create(&mm);
+        DkMemBlockMaker mk;
+        dkMemBlockMakerDefaults(&mk, g_nvn.dev, STANDIN_SIZE);
+        mk.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+        g_standin = memblock_create(&mk);
         if (g_standin) {
             memset(dkMemBlockGetCpuAddr(g_standin), 0, STANDIN_SIZE);
         } else {
@@ -4918,298 +4904,322 @@ static uint64_t standin_block(void)
     return g_standin ? dkMemBlockGetGpuAddr(g_standin) : 0;
 }
 
+/* The address for a buffer at [off, off + size) of pool slot that got none. */
 static uint64_t standin_gpu(uint32_t slot, uint64_t off, uint64_t size)
 {
     if (size > STANDIN_SIZE) {
         ONCE("NVN: a buffer of 0x%lx bytes has no GPU memory and is larger than the stand-in "
              "block; its address is 0",
-             (unsigned long)size);
+             LU(size));
         return 0;
     }
-    uint64_t g = standin_block();
-    if (!g) {
-        return 0;
+    const uint64_t gpu = standin_block();
+    if (gpu) {
+        const uint32_t n = ++g_standin_uses;
+        if (n <= 8 || !(n & (n - 1))) {
+            O2N_ERR("NVN: buffer %u without GPU memory (pool %u, offset 0x%lx, 0x%lx bytes) reads "
+                    "the shared stand-in block; what it draws is wrong",
+                    n, slot, LU(off), LU(size));
+        }
     }
-    uint32_t n = ++g_standin_uses;
-    if (n <= 8 || (n & (n - 1)) == 0) {
-        O2N_ERR("NVN: buffer %u without GPU memory (pool %u, offset 0x%lx, 0x%lx bytes) reads "
-                "the shared stand-in block; what it draws is wrong",
-                n, slot, (unsigned long)off, (unsigned long)size);
-    }
-    return g;
+    return gpu;
 }
 
-/* Shader code the game handed over (keyed and cached in nvnProgramSetShaders):
-   a chunk of a shader code pool that keyed code alone fills is given back,
-   in lazy memory (o2n_commit_drop) and, with own-memory reclaims, in the memory the
-   game mapped itself (o2n_gb_drop, 64 KiB chunks). The runtime runs
-   translated shaders from its pack, never this code, and shader code pools
-   get no whole-pool block (data in them gets partial blocks, and chunks
-   under those stay); setting a keyed shader again takes its key from the
-   table (by GPU address, or by CPU address for a pool made again over the
-   same memory), never from the zeros there now. Units are rounded outward,
-   which assumes shader code starts 256-byte aligned: the first start that
-   is not turns this off for good. */
-#define SEEN_UNIT_SHIFT 8
+/* --- memory given back with its data ------------------------------------------- */
+
+/* Whether chunks at addr can be given back while they hold data, with *lazy
+   telling how: lazy memory (o2n_commit_drop), or the game's own with
+   own-memory reclaims (o2n_gb_drop). A touch brings either back as zeros. */
+static bool can_drop(uint64_t addr, bool *lazy)
+{
+    *lazy = o2n_commit_inside(&g_o2n_commit, addr);
+    return *lazy || (gb_ready() && gb_own_on() && addr - g_o2n_gb.base < g_o2n_gb.size);
+}
+
+/* Whether a partial block of the pool lies under any of [lo, hi) (CPU
+   addresses). Chunks there stay: the kernel keeps memory a device maps. */
+static bool under_range(const NvnPoolHost *h, uint64_t lo, uint64_t hi)
+{
+    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
+    for (const NvnRange *r = h->ranges; r; r = r->next) {
+        if (cpu + r->lo < hi && cpu + r->hi > lo) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The runtime never runs the game's shader code: it has translated shaders
+   in its pack. So once nvnProgramSetShaders has a key for all the code in a
+   chunk of a shader code pool, the chunk is given back. Such a pool has no
+   block over all of it, and chunks with data in partial blocks stay. A
+   shader that is set again gets its key from the table, by GPU address or
+   (a pool made again on the same memory) by CPU address, and is not hashed
+   from the zeros there now.
+
+   NvnPoolHost.seen has a bit for each 256 bytes of code that has a key.
+   Sizes are rounded up, which is only right if code starts at multiples of
+   256: the first that does not ends this for the run. */
+#define SEEN_UNIT 256u
 static bool g_seen_off;
+
+/* The shader code pool that holds [addr, addr + size), NULL if none. */
+static NvnPoolHost *code_pool(uint64_t addr, uint64_t size)
+{
+    const uint32_t top = nvn_pools_top();
+    for (NvnPoolHost *h = g_nvn.pools; h < g_nvn.pools + top; h++) {
+        const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
+        if (h->used && cpu && !(cpu % SEEN_UNIT) && (h->flags & NVN_POOL_SHADER_CODE) &&
+            addr >= cpu && addr + size <= cpu + h->size) {
+            return h;
+        }
+    }
+    return NULL;
+}
+
+/* Whether all bits of [u, end) are set. */
+static bool seen_all(const uint64_t *seen, uint64_t u, uint64_t end)
+{
+    while (u < end && (seen[u / 64] >> (u % 64) & 1)) {
+        u++;
+    }
+    return u >= end;
+}
+
+/* The shader code at [addr, addr + size) has its key. */
 static void shader_seen(uint64_t addr, uint64_t size)
 {
-    const O2nCommit *c = &g_o2n_commit;
-    bool lazy = o2n_commit_inside(c, addr);
-    if (g_seen_off || !size ||
-        (!lazy && !(gb_ready() && gb_own_on() && addr - g_o2n_gb.base < g_o2n_gb.size))) {
+    bool lazy;
+    if (g_seen_off || !size || !can_drop(addr, &lazy)) {
         return;
     }
-    if (addr & ((1u << SEEN_UNIT_SHIFT) - 1)) {
+    if (addr % SEEN_UNIT) {
         g_seen_off = true;
         O2N_ERR("NVN: shader code at 0x%lx is not 256-byte aligned: shader code memory is no "
                 "longer given back",
-                (unsigned long)addr);
+                LU(addr));
         return;
     }
-    NvnPoolHost *h = NULL;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop && !h; s++) {
-        NvnPoolHost *p = &g_nvn.pools[s - 1];
-        uint64_t lo = (uint64_t)(uintptr_t)p->cpu;
-        if (p->used && lo && (p->flags & NVN_POOL_SHADER_CODE) && addr >= lo &&
-            addr + size <= lo + p->size && !(lo & ((1u << SEEN_UNIT_SHIFT) - 1))) {
-            h = p;
-        }
-    }
+    NvnPoolHost *h = code_pool(addr, size);
     if (!h) {
         return;
     }
-    uint64_t units = (h->size + (1u << SEEN_UNIT_SHIFT) - 1) >> SEEN_UNIT_SHIFT;
+    const uint64_t units = (h->size + SEEN_UNIT - 1) / SEEN_UNIT;
     if (!h->seen) {
-        h->seen = calloc((units + 63) / 64, sizeof(uint64_t));
+        h->seen = calloc((units + 63) / 64, sizeof(*h->seen));
         if (!h->seen) {
             return;
         }
     }
-    uint64_t lo = (uint64_t)(uintptr_t)h->cpu, off = addr - lo;
-    uint64_t u0 = off >> SEEN_UNIT_SHIFT;
-    uint64_t u1 = (off + size + (1u << SEEN_UNIT_SHIFT) - 1) >> SEEN_UNIT_SHIFT;
-    for (uint64_t u = u0; u < u1 && u < units; u++) {
+    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu, end = addr + size;
+    for (uint64_t u = (addr - cpu) / SEEN_UNIT; u * SEEN_UNIT < end - cpu; u++) {
         h->seen[u / 64] |= 1ull << (u % 64);
     }
-    uint64_t chunk = lazy ? 1ull << c->shift : O2N_GB_CHUNK;
-    for (uint64_t ca = addr & ~(chunk - 1); ca < addr + size; ca += chunk) {
-        if (ca < lo || ca + chunk > lo + h->size ||
-            (lazy ? !o2n_commit_mapped(c, ca) : o2n_gb_is_out(&g_o2n_gb, ca))) {
+    const uint64_t chunk = lazy ? 1ull << g_o2n_commit.shift : O2N_GB_CHUNK;
+    for (uint64_t c = addr & ~(chunk - 1); c < end; c += chunk) {
+        if (c < cpu || c + chunk > cpu + h->size ||
+            (lazy ? !o2n_commit_mapped(&g_o2n_commit, c) : o2n_gb_is_out(&g_o2n_gb, c))) {
             continue;
         }
-        /* Chunks under a partial block of the pool (its data) stay, as in
-           cut_drop: the GPU maps them. */
-        bool under = false;
-        for (const NvnRange *e = h->ranges; !under && e; e = e->next) {
-            under = ca + chunk > lo + e->lo && ca < lo + e->hi;
-        }
-        if (under) {
+        const uint64_t u0 = (c - cpu) / SEEN_UNIT, u1 = u0 + chunk / SEEN_UNIT;
+        if (under_range(h, c, c + chunk) || !seen_all(h->seen, u0, u1)) {
             continue;
         }
-        uint64_t cu = (ca - lo) >> SEEN_UNIT_SHIFT, n = chunk >> SEEN_UNIT_SHIFT;
-        bool full = true;
-        for (uint64_t u = cu; u < cu + n && full; u++) {
-            full = (h->seen[u / 64] >> (u % 64)) & 1;
+        if (lazy) {
+            if (o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) != 0) {
+                continue;
+            }
+        } else {
+            if (o2n_gb_drop(&g_o2n_gb, c, chunk, &k_gb_ops) != chunk) {
+                continue;
+            }
+            __atomic_add_fetch(&g_code_drop, chunk, __ATOMIC_RELAXED);
         }
-        bool gone = full && (lazy ? o2n_commit_drop(&g_o2n_commit, ca, o2n_heap_unmap) == 0
-                                  : o2n_gb_drop(&g_o2n_gb, ca, chunk, &k_gb_ops) == chunk);
-        if (gone) {
-            h->dropped += chunk;
-            if (!lazy) {
-                __atomic_add_fetch(&g_code_drop, chunk, __ATOMIC_RELAXED);
-            }
-            /* If the game puts new code there, it is keyed anew. */
-            for (uint64_t u = cu; u < cu + n; u++) {
-                h->seen[u / 64] &= ~(1ull << (u % 64));
-            }
+        h->dropped += chunk;
+        for (uint64_t u = u0; u < u1; u++) { /* new code there needs a key again */
+            h->seen[u / 64] &= ~(1ull << (u % 64));
         }
     }
 }
 
 /* --- levels textures leave out (texture_size, nvn.c tex_cut) ----------------
  *
- * The bytes of the levels a texture leaves out, [off, off + lead) of its
- * pool, are never read: their whole chunks are given back with their data,
- * as finalized pools are (lazy memory: unmapped; the game's own memory with
- * own-memory reclaims: o2n_gb_drop). Chunks under a GPU block of the pool stay (the
- * kernel keeps memory a device maps). A touch maps a chunk again as zero.
- * Service thread, after the texture's image is made. */
+ * Nobody reads the levels a texture leaves out, so after its image is made
+ * their whole chunks are given back, data and all. Service thread. */
 static uint64_t g_cut_tex, g_cut_bytes, g_cut_given;
 static uint32_t g_cut_refused, g_cut_over;
 
+/* Those levels are the lead bytes at off of the pool. */
 static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
 {
-    const O2nCommit *c = &g_o2n_commit;
-    uint64_t a = (uint64_t)(uintptr_t)h->cpu + off;
-    bool lazy = o2n_commit_inside(c, a);
-    if (!lead || (!lazy && !(gb_ready() && gb_own_on() && a - g_o2n_gb.base < g_o2n_gb.size))) {
+    const uint64_t a = (uint64_t)(uintptr_t)h->cpu + off;
+    bool lazy;
+    if (!lead || !can_drop(a, &lazy)) {
         return;
     }
-    uint64_t chunk = lazy ? 1ull << c->shift : O2N_GB_CHUNK;
-    uint64_t lo = (a + chunk - 1) & ~(chunk - 1), hi = (a + lead) & ~(chunk - 1);
-    uint64_t got = 0, run = 0, run_lo = 0;
-    for (uint64_t ca = lo; ca <= hi; ca += chunk) {
-        bool take = ca < hi;
-        for (const NvnRange *e = h->ranges; take && e; e = e->next) {
-            uint64_t elo = (uint64_t)(uintptr_t)h->cpu + e->lo;
-            uint64_t ehi = (uint64_t)(uintptr_t)h->cpu + e->hi;
-            take = ca + chunk <= elo || ca >= ehi;
-        }
-        if (take && lazy) {
-            if (o2n_commit_mapped(c, ca) &&
-                o2n_commit_drop(&g_o2n_commit, ca, o2n_heap_unmap) == 0) {
-                got += chunk;
+    const uint64_t chunk = lazy ? 1ull << g_o2n_commit.shift : O2N_GB_CHUNK;
+    const uint64_t hi = (a + lead) & ~(chunk - 1);
+    uint64_t given = 0;
+    for (uint64_t c = (a + chunk - 1) & ~(chunk - 1); c < hi;) {
+        if (under_range(h, c, c + chunk)) {
+            c += chunk;
+        } else if (lazy) {
+            if (o2n_commit_mapped(&g_o2n_commit, c) &&
+                o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0) {
+                given += chunk;
             }
-            continue;
-        }
-        if (take) {
-            if (!run) {
-                run_lo = ca;
+            c += chunk;
+        } else {
+            /* A whole run of free chunks in one call. */
+            uint64_t end = c + chunk;
+            while (end < hi && !under_range(h, end, end + chunk)) {
+                end += chunk;
             }
-            run += chunk;
-            continue;
-        }
-        if (run) {
-            got += o2n_gb_drop(&g_o2n_gb, run_lo, run, &k_gb_ops);
-            run = 0;
+            given += o2n_gb_drop(&g_o2n_gb, c, end - c, &k_gb_ops);
+            c = end;
         }
     }
-    if (!h->cut_hi) {
-        h->cut_lo = off;
-        h->cut_hi = off + lead;
-    } else {
-        h->cut_lo = off < h->cut_lo ? off : h->cut_lo;
-        h->cut_hi = off + lead > h->cut_hi ? off + lead : h->cut_hi;
-    }
-    h->dropped += got;
-    __atomic_add_fetch(&g_cut_given, got, __ATOMIC_RELAXED);
-    static uint32_t logged;
-    if (logged < 4 && got) {
-        logged++;
+    const bool first = !h->cut_hi;
+    h->cut_lo = first || off < h->cut_lo ? off : h->cut_lo;
+    h->cut_hi = off + lead > h->cut_hi ? off + lead : h->cut_hi;
+    h->dropped += given;
+    __atomic_add_fetch(&g_cut_given, given, __ATOMIC_RELAXED);
+    static uint32_t told;
+    if (given && told < 4) {
+        told++;
         O2N_INFO("NVN: memory pool %u: a texture's levels left out (texture_size) gave back %lu "
                  "KiB of %lu KiB",
-                 slot, (unsigned long)(got >> 10), (unsigned long)(lead >> 10));
+                 slot, LU(given >> 10), LU(lead >> 10));
     }
 }
 
+/* --- the block over a whole pool ------------------------------------------------- */
+
+/* The pool is finalized: all the runtime has for it goes. */
+static void pool_close(uint32_t slot, NvnPoolHost *h)
+{
+    pool_premap_discard(h);
+    o2n_nvn_gpu_span_drop(slot); /* first: other blocks can get its addresses next */
+    (void)o2n_tex_keep_drop(&g_tex_keep, tex_kept_in_pool, &slot);
+    o2n_nvn_vpool_destroy(slot);
+    ranges_destroy(h);
+    free(h->seen);
+    h->seen = NULL;
+    __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
+    o2n_nvn_ximg_destroy(h->ximg);
+    h->ximg = NULL;
+    h->noimage = false;
+    if (h->mb && h->state == 1) {
+        o2n_nvn_gone_note(slot, h->gpu, h->size);
+        dkMemBlockDestroy(h->mb);
+        g_nvn.pool_bytes -= h->size;
+    }
+    if (__atomic_load_n(&h->gb_bytes, __ATOMIC_ACQUIRE)) {
+        gb_take_pool(slot);
+    }
+    /* In this order: the hash is of the bytes as the game left them. */
+    o2n_nvn_nocpu_pool_gone(slot);
+    fin_keep(slot);
+    h->mb = NULL;
+    h->gpu = 0;
+    __atomic_store_n(&h->state, 0, __ATOMIC_RELEASE);
+}
+
+/* Shader code never runs, so it needs no GPU memory, only an address to name
+   shaders by. */
+static void pool_open_code(uint32_t slot, NvnPoolHost *h)
+{
+    h->mb = NULL;
+    h->gpu = NVN_SHADER_POOL_GPU(slot);
+    o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
+    __atomic_store_n(&h->state, 1, __ATOMIC_RELEASE);
+    O2N_INFO("NVN: memory pool %u holds shader code: no GPU memory block (the code never "
+             "runs); address 0x%lx names its shaders",
+             slot, LU(h->gpu));
+}
+
+/* Makes the block over pool slot; state 2 keeps a failure. */
+static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
+{
+    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
+    uint32_t rc = k_fail;
+    if (!cpu || !h->size || ((cpu | h->size) & 0xFFF) || h->size > 0xFFFFF000ull) {
+        O2N_ERR("NVN: memory pool %u (0x%lx bytes at 0x%lx, flags 0x%x) cannot be a deko3d "
+                "memory block",
+                slot, LU(h->size), LU(cpu), h->flags);
+        goto failed;
+    }
+    if (pool_premap_take(slot, h)) {
+        return 0;
+    }
+    /* Lazy memory has to be mapped, the GPU cannot fault it in. Only if all
+       of it fits: a map that failed half way would leave the process with
+       nothing. */
+    rc = gpu_commit(h, slot, cpu, h->size);
+    if (rc) {
+        goto failed;
+    }
+    const bool own = o2n_nvn_own_images();
+    uint32_t flags;
+    DkMemBlock mb = pool_memblock(slot, h, 0, h->size, &flags);
+    h->noimage = mb && !(flags & DkMemBlockFlags_Image);
+    if (!mb) {
+        O2N_ERR("NVN: memory pool %u: deko3d memory block over 0x%lx bytes at 0x%lx failed", slot,
+                LU(h->size), LU(cpu));
+        rc = k_fail;
+        goto failed;
+    }
+    if (h->noimage && !own) {
+        O2N_ERR("NVN: memory pool %u has a memory block without deko3d's image mappings; "
+                "textures in it get image mappings of the runtime's own",
+                slot);
+    }
+    pool_publish_block(slot, h, mb, flags);
+    return 0;
+failed:
+    __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
+    return rc;
+}
+
+/* Makes what stands for all of pool slot, if it has not been tried yet: 0 or
+   an error result. destroy: takes everything of the pool down again. */
 static uint32_t pool_block(uint32_t slot, bool destroy)
 {
-    if (!slot || slot > NVN_MAX_POOLS) {
+    if (slot - 1u >= NVN_MAX_POOLS) {
         return k_fail;
     }
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
     if (destroy) {
-        pool_premap_discard(h);
-        o2n_nvn_gpu_span_drop(slot); /* before its blocks go: their GPU ranges can be reused */
-        (void)o2n_tex_keep_drop(&g_tex_keep, tex_kept_in_pool, &slot);
-        o2n_nvn_vpool_destroy(slot);
-        ranges_destroy(h);
-        free(h->seen);
-        h->seen = NULL;
-        __atomic_store_n(&h->prekeyed, 0, __ATOMIC_RELEASE);
-        o2n_nvn_ximg_destroy(h->ximg);
-        h->ximg = NULL;
-        h->noimage = false;
-        if (h->state == 1 && h->mb) {
-            o2n_nvn_gone_note(slot, h->gpu, h->size);
-            dkMemBlockDestroy(h->mb);
-            g_nvn.pool_bytes -= h->size;
-        }
-        if (__atomic_load_n(&h->gb_bytes, __ATOMIC_ACQUIRE)) {
-            gb_take_pool(slot);
-        }
-        o2n_nvn_nocpu_pool_gone(slot); /* before the hash: the bytes as the game left them */
-        fin_keep(slot);
-        h->mb = NULL;
-        h->gpu = 0;
-        __atomic_store_n(&h->state, 0, __ATOMIC_RELEASE);
+        pool_close(slot, h);
         return 0;
     }
-    if (h->state != 0) {
+    if (h->state) {
         return h->state == 1 ? 0 : k_fail;
     }
     if (h->flags & NVN_POOL_SHADER_CODE) {
-        h->mb = NULL;
-        h->gpu = NVN_SHADER_POOL_GPU(slot); /* nvn_priv.h */
-        o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
-        __atomic_store_n(&h->state, 1, __ATOMIC_RELEASE);
-        O2N_INFO("NVN: memory pool %u holds shader code: no GPU memory block (the code never "
-                 "runs); address 0x%lx names its shaders",
-                 slot, (unsigned long)h->gpu);
+        pool_open_code(slot, h);
         return 0;
     }
     if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
         return k_fail;
     }
-    if (h->flags & NVN_POOL_VIRTUAL) {
-        return o2n_nvn_vpool_reserve(slot);
-    }
-    uint64_t addr = (uint64_t)(uintptr_t)h->cpu;
-    if (!h->cpu || (addr & 0xFFF) || (h->size & 0xFFF) ||
-        h->size == 0 || h->size > 0xFFFFF000ull) {
-        O2N_ERR("NVN: memory pool %u (0x%lx bytes at 0x%lx, flags 0x%x) cannot be a deko3d "
-                "memory block",
-                slot, (unsigned long)h->size, (unsigned long)addr, h->flags);
-        __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
-        return k_fail;
-    }
-    if (pool_premap_take(slot, h)) {
-        return 0;
-    }
-    /* The GPU cannot fault lazily mapped memory in. Only if it fits: a failed
-       map half way would leave the process without memory. */
-    uint32_t rc = gpu_commit(h, slot, addr, h->size);
-    if (rc) {
-        __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
-        return rc;
-    }
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)h->size);
-    mm.storage = h->cpu;
-    bool own = o2n_nvn_own_images();
-    uint32_t f = pool_dk_flags(h) | (own ? 0 : DkMemBlockFlags_Image);
-    mm.flags = f;
-    g_space_pool = slot;
-    DkMemBlock mb = memblock_create(&mm);
-    h->noimage = own && mb;
-    if (!mb && (f & DkMemBlockFlags_Image)) {
-        /* A pool that fails with deko3d's image mappings still serves
-           buffers, and textures get image mappings of the runtime's own. */
-        mm.flags = f & ~DkMemBlockFlags_Image;
-        g_space_pool = slot;
-        mb = memblock_create(&mm);
-        if (mb) {
-            h->noimage = true;
-            O2N_ERR("NVN: memory pool %u has a memory block without deko3d's image mappings; "
-                    "textures in it get image mappings of the runtime's own",
-                    slot);
-        }
-    }
-    if (!mb) {
-        O2N_ERR("NVN: memory pool %u: deko3d memory block over 0x%lx bytes at 0x%lx failed", slot,
-                (unsigned long)h->size, (unsigned long)addr);
-        __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
-        return k_fail;
-    }
-    pool_publish_block(slot, h, mb, mm.flags);
-    return 0;
+    return h->flags & NVN_POOL_VIRTUAL ? o2n_nvn_vpool_reserve(slot) : pool_open(slot, h);
 }
 
+/* mb is the block over the whole pool from now on. */
 static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags)
 {
     pool_attr_check(slot, h->cpu, h->size, flags);
-    h->mb = mb;
     h->gpu = dkMemBlockGetGpuAddr(mb);
+    h->mb = mb;
     o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
-    g_nvn.pool_bytes += h->size;
     g_nvn.pools_made++;
+    g_nvn.pool_bytes += h->size;
     __atomic_store_n(&h->state, 1, __ATOMIC_RELEASE);
     O2N_INFO("NVN: memory pool %u: GPU 0x%lx (0x%lx bytes, flags 0x%x); %lu MiB in memory "
              "blocks, %lu MiB of lazy memory mapped",
-             slot, (unsigned long)h->gpu, (unsigned long)h->size, h->flags,
-             (unsigned long)(g_nvn.pool_bytes >> 20),
-             (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
+             slot, LU(h->gpu), LU(h->size), h->flags, LU(g_nvn.pool_bytes >> 20),
+             LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
 }
 
 /* --- textures ---------------------------------------------------------------------- */
@@ -6082,11 +6092,6 @@ typedef struct {
 } QueueRing;
 
 static QueueRing g_rings[NVN_MAX_QUEUES];
-
-static inline uint32_t queue_index(const NvnQueueHost *q)
-{
-    return (uint32_t)(q - g_nvn.queues);
-}
 
 /* Makes sure b has need bytes, rounded up to 64 KiB, usable for images too.
    *grown tells that a new block took the old one's place (its contents did
