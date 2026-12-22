@@ -9358,15 +9358,16 @@ static bool draw_ready(NvnQueueHost *q, uint32_t prim)
     if (rs->dirty & NVN_DIRTY_GFX) {
         flush_bindings(q, false);
     }
-    if (rs->sbuf_missing & NVN_DIRTY_GFX) {
+    const bool missing = rs->sbuf_missing & NVN_DIRTY_GFX;
+    if (missing) {
         sbuf_skip(q, "draw");
-        return false;
+    } else {
+        compute_order(q); /* first: what it finds out is about the work before */
+        q->draws++;
+        fp_draw(q);
+        mk_mark(q, false);
     }
-    compute_order(q);
-    q->draws++;
-    fp_draw(q);
-    mk_mark(q, false);
-    return true;
+    return !missing;
 }
 
 /* NVN stage bits as DkStageFlag bits. */
@@ -9441,13 +9442,13 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
 
 /* gpu_barrier_l2 (o2n/config.h): the mode, and whether it is on just now
    (fp_window_log switches it in mode alternate). */
-static uint32_t g_barrier_l2_mode;
 static bool g_barrier_l2;
+static uint32_t g_barrier_l2_mode;
 
 void o2n_nvn_set_barrier_l2(uint32_t mode)
 {
-    g_barrier_l2 = mode != O2N_BARRIER_L2_OFF;
     g_barrier_l2_mode = mode;
+    g_barrier_l2 = mode != O2N_BARRIER_L2_OFF;
 }
 
 /* The deko3d barrier for the four order bits of a game barrier: the
@@ -9486,13 +9487,12 @@ static void barrier(NvnQueueHost *q, uint32_t bits)
         /* The targets drawn so far can be read: no gpu_target_barrier. */
         q->rs.rt_written = 0;
     }
-    if (q->cs_open) {
-        if (bits & (prims | indirect)) {
-            q->cs_open = false;
-            g_co_waited++;
-        } else {
-            q->cs_bits |= bits;
-        }
+    const bool waits = bits & (prims | indirect); /* for compute work */
+    if (q->cs_open && waits) {
+        g_co_waited++;
+        q->cs_open = false;
+    } else if (q->cs_open) {
+        q->cs_bits |= bits;
     }
     const DkBarrier wait = (DkBarrier)k_barrier_wait[bits & 15u];
     /* The four single caches are the same bits in deko3d, 4 further down. */
@@ -9600,13 +9600,14 @@ static bool copy_fit(const RecTarget *s, DkImageRect *sr, const RecTarget *d, Dk
     const uint32_t w = copy_inside(dr->x, copy_inside(sr->x, sr->width, sw), dw);
     const uint32_t h = copy_inside(dr->y, copy_inside(sr->y, sr->height, sh), dh);
     static uint32_t told;
-    if ((w != sr->width || h != sr->height) && told++ < 4) {
-        O2N_INFO("NVN: a texture copy of %ux%u reaches past a texture (%ux%u -> %ux%u); cut to "
-                 "%ux%u",
-                 sr->width, sr->height, sw, sh, dw, dh, w, h);
+    const bool cut = w != sr->width || h != sr->height;
+    if (cut && told++ < 4) {
+        O2N_INFO("NVN: only %ux%u of a texture copy of %ux%u are inside both textures (%ux%u -> "
+                 "%ux%u): the rest is left out",
+                 w, h, sr->width, sr->height, sw, sh, dw, dh);
     }
-    sr->width = dr->width = w;
-    sr->height = dr->height = h;
+    dr->width = sr->width = w;
+    dr->height = sr->height = h;
     return w && h;
 }
 
@@ -9652,17 +9653,17 @@ static bool copy_converts(const RecCopyT2T *r)
     if (!key_note(pairs, &npairs, 16, from << 16 | to)) {
         return ok;
     }
-    if (ok) {
-        O2N_INFO("NVN: first texture copy from NVN format 0x%x to 0x%x (textures %u to %u): "
-                 "the 2D engine converts it",
-                 from, to, r->src.tex, r->dst.tex);
-    } else {
-        O2N_ERR("NVN: a texture copy from NVN format 0x%x to 0x%x (textures %u to %u) "
-                 "that the 2D engine cannot take (block-compressed, RGB32 or a texel "
-                 "buffer): copied as raw bytes, the format is not converted",
-                 from, to, r->src.tex, r->dst.tex);
+    if (!ok) {
+        O2N_ERR("NVN: the 2D engine cannot convert a texture copy from NVN format 0x%x to 0x%x "
+                "(textures %u to %u; one is block-compressed, RGB32 or a texel buffer): the raw "
+                "bytes are copied as they are",
+                from, to, r->src.tex, r->dst.tex);
+        return false;
     }
-    return ok;
+    O2N_INFO("NVN: first texture copy from NVN format 0x%x to 0x%x (textures %u to %u): "
+             "the 2D engine converts it",
+             from, to, r->src.tex, r->dst.tex);
+    return true;
 }
 
 /* A rectangle of texels in blocks of bw x bh, those cut through included. */
@@ -9728,15 +9729,17 @@ static uint32_t g_cap_image_left;
 /* The destination-alpha capture: 0 waits for its blend state, 2 runs until
    the next present, 3 done; its target. While it is not done, the target
    each queue has bound and the last vertex buffer 0. */
-static uint32_t g_hl, g_hl_rt;
-static uint32_t g_hl_cur_rt[NVN_MAX_QUEUES];
+static uint32_t g_hl;
 static RecTarget g_hl_cur_target[NVN_MAX_QUEUES];
+static uint32_t g_hl_cur_rt[NVN_MAX_QUEUES], g_hl_rt; /* texture slots */
 static uint64_t g_cap_vb, g_cap_vb_size;
 static uint32_t g_cap_vb_stride;
 
-static void fr_dump(uint32_t qi, uint64_t lo, uint64_t hi, const char *why);
+/* From the flight recorder, further down. */
 static void fr_dump_writes(uint32_t qi, uint64_t hi, const char *why);
+static void fr_dump(uint32_t qi, uint64_t lo, uint64_t hi, const char *why);
 
+/* What the captures and reports call an op. */
 static const char *const k_op_name[OP_COUNT] = {
     /* targets and clears */
     [OP_RENDER_TARGETS] = "render targets",
@@ -10034,8 +10037,8 @@ static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_
         text_side(&t, &r->dst, &no_region);
         break;
     }
-    case OP_VIEWPORTS:
-    case OP_DEPTH_RANGES: {
+    case OP_DEPTH_RANGES:
+    case OP_VIEWPORTS: { /* one entry has 2 floats or 4 */
         const RecFloats *r = pl;
         const bool four = op == OP_VIEWPORTS;
         if (r->n) {
@@ -10066,8 +10069,8 @@ static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_
     case OP_IMAGE:
         text_handle(&t, op, pl);
         break;
-    case OP_TEX_POOL:
-    case OP_SAMP_POOL: {
+    case OP_SAMP_POOL:
+    case OP_TEX_POOL: {
         const RecPool *r = pl;
         cap_text_add(&t, "addr 0x%lx, %u entries", LU(r->addr), r->n);
         break;
@@ -10334,22 +10337,26 @@ static void cap_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint3
 #define RX_DD_VB 8u /* or, armed, only the vertex buffer bindings */
 #define RX_FR 16u   /* the flight recorder keeps records: the log takes info lines */
 #define RX_SLOW (RX_DIAG | RX_FIRST | RX_DD) /* those done in rec_extras */
+/* In a cache line of its own: the replay reads it for each record. */
 static struct {
-    uint32_t bits;
-    uint8_t pad[60];
-} g_rx __attribute__((aligned(64)));
+    _Alignas(64) uint32_t bits;
+} g_rx;
 
 /* From any thread. */
 static void rx_set(uint32_t bit, bool on)
 {
     const bool is = __atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED) & bit;
-    if (on && !is) {
+    if (is == on) {
+        return;
+    }
+    if (on) {
         __atomic_or_fetch(&g_rx.bits, bit, __ATOMIC_RELAXED);
-    } else if (is && !on) {
+    } else {
         __atomic_and_fetch(&g_rx.bits, ~bit, __ATOMIC_RELAXED);
     }
 }
 
+/* nvn.c: the game has just registered its first image. */
 void o2n_nvn_rx_first_image(void)
 {
     rx_set(RX_FIRST, true);
@@ -10397,12 +10404,10 @@ void o2n_nvn_rx_first_image(void)
  * The textures come last, when the queues are idle: the first level of those
  * the draws read in the fragment stage or drew into. One that was drawn once
  * and is read for many frames still has what its readers saw. */
-enum { DD_TAG_REC = 1, DD_TAG_MEM = 2, DD_TAG_PRESENT = 3, DD_TAG_TEX = 4 };
+enum { DD_TAG_REC = 1, DD_TAG_MEM, DD_TAG_PRESENT, DD_TAG_TEX }; /* in the file, as all here */
 enum {
-    DD_MEM_INDEX = 1,
-    DD_MEM_VERTEX = 2,
-    DD_MEM_UBO = 3,
-    DD_MEM_SAMPLER = 4,
+    DD_MEM_INDEX = 1, DD_MEM_VERTEX, DD_MEM_UBO,
+    DD_MEM_SAMPLER,        /* a sampler descriptor */
     DD_MEM_UBO_UPDATE = 5, /* bytes written by a record, at buffer + offset */
     DD_MEM_SSBO = 6,
     DD_MEM_INDIRECT = 7,
@@ -10437,11 +10442,13 @@ typedef struct {
 } DdRec;
 
 typedef struct {
-    uint32_t kind, slot;
-    uint64_t addr;
-    uint32_t size, stride;
-    int32_t first;
-    uint32_t queue;
+    uint32_t kind;     /* DD_MEM_* */
+    uint32_t slot;
+    uint64_t addr;     /* the GPU's */
+    uint32_t size;
+    uint32_t stride;
+    int32_t first;     /* the first vertex */
+    uint32_t queue;    /* from 1 */
 } DdMem;
 
 /* What was last written for an address. */
@@ -10460,11 +10467,11 @@ typedef struct {
 /* What led to the event a dump waits for, such as the writes into a texture
    whose first reader starts it: the lines of the last DD_RING records of
    dd_ring_op. */
+#define DD_RING_TEXT 152u /* a line, cut to this */
 #define DD_RING 2048u
-#define DD_RING_TEXT 152u
 typedef struct {
-    DdRec rec;
     char text[DD_RING_TEXT];
+    DdRec rec;
 } DdRing;
 
 enum { DD_NEW, DD_ARMED, DD_RUNS, DD_OFF };
@@ -10515,17 +10522,20 @@ static void dd_rx_update(void)
 
 static void dd_flush(void)
 {
-    if (g_dd.used && !g_dd.failed) {
-        if (fwrite(g_dd.buf, g_dd.used, 1, g_dd.f) == 1 && fflush(g_dd.f) == 0) {
-            fsync(fileno(g_dd.f)); /* it stays if the game crashes later */
-        } else {
-            g_dd.failed = true;
-            O2N_ERR("NVN draw dump: a write to the card failed; the dump stops");
-        }
-    }
+    const uint32_t n = g_dd.used;
     g_dd.used = 0;
+    if (!n || g_dd.failed) {
+        return;
+    }
+    if (fwrite(g_dd.buf, n, 1, g_dd.f) == 1 && fflush(g_dd.f) == 0) {
+        fsync(fileno(g_dd.f)); /* it stays if the game crashes later */
+    } else {
+        O2N_ERR("NVN draw dump: the card did not take a part of it; the dump ends here");
+        g_dd.failed = true;
+    }
 }
 
+/* Appends n bytes at p to the file, through the buffer. */
 static void dd_put(const void *p, uint32_t n)
 {
     for (const uint8_t *s = p; n && !g_dd.failed;) {
@@ -10610,8 +10620,9 @@ static void dd_mem(const NvnQueueHost *q, uint32_t kind, uint32_t slot, uint64_t
    one used longest ago makes room. */
 static void dd_tex_add(uint32_t slot)
 {
-    const NvnTexHost *h = slot ? nvn_tex_host(slot) : NULL;
-    if (!h || !h->ok || h->buffer) {
+    const NvnTexHost *const h = slot ? nvn_tex_host(slot) : NULL;
+    const bool image = h && h->ok && !h->buffer;
+    if (!image) {
         return;
     }
     const uint64_t now = ++g_dd.tex_seq;
@@ -10758,16 +10769,16 @@ static void dd_close(void)
 /* Starts the dump, at present n. */
 static void dd_start(uint64_t n)
 {
-    g_dd.buf = malloc(DD_BUF);
     g_dd.ibuf = malloc(DD_IDX_MAX);
+    g_dd.buf = malloc(DD_BUF);
     g_dd.seen = calloc(DD_SEEN, sizeof(*g_dd.seen));
     g_dd.f = g_dd.buf && g_dd.ibuf && g_dd.seen ? log_fopen("draw-dump.bin", "wb") : NULL;
     if (!g_dd.f) {
+        O2N_ERR("NVN draw dump: left out: it got no memory, or no file");
         dd_off();
-        O2N_ERR("NVN draw dump: no memory or no file for it; no dump");
         return;
     }
-    if (g_dd_request[0]) {
+    if (g_dd_request[0]) { /* a request is good for one dump */
         remove(g_dd_request);
     }
     g_dd.state = DD_RUNS;
@@ -10784,11 +10795,11 @@ static void dd_start(uint64_t n)
         o2n_snprintf(line, sizeof(line), "before start: %s", e->text);
         dd_text(&e->rec, line);
     }
+    dd_rx_update();
     free(g_dd.ring);
     g_dd.ring = NULL;
-    dd_rx_update();
-    O2N_INFO("NVN draw dump: started at present %lu (%u earlier writes and program binds "
-             "first)",
+    O2N_INFO("NVN draw dump: runs from present %lu on; before it stand %u writes and program "
+             "binds from earlier",
              LU(n), before);
 }
 
@@ -10802,12 +10813,14 @@ static bool dd_waits(uint32_t trig)
    first present that is the self-test. */
 static void dd_kept(uint32_t slot, const NvnTexHost *h)
 {
-    if (g_presents_seen && dd_waits(DD_ON_KEPT)) {
-        O2N_INFO("NVN draw dump: the game draws into texture %u (%ux%u, NVN format 0x%x) after "
-                 "it finalized it",
-                 slot, h->width, h->height, h->format);
-        dd_start(g_presents_seen);
+    const bool wanted = g_presents_seen && dd_waits(DD_ON_KEPT);
+    if (!wanted) {
+        return;
     }
+    O2N_INFO("NVN draw dump: texture %u (%ux%u, NVN format 0x%x) is drawn into after the game "
+             "finalized it",
+             slot, h->width, h->height, h->format);
+    dd_start(g_presents_seen);
 }
 
 /* The buttons of one kind of controller now, 0 for one that is not
@@ -10839,8 +10852,8 @@ static bool dd_buttons(const HidNpadCommonLifo *l, uint64_t *buttons)
    From the game's HID shared memory, laid out as libnx's HidSharedMemory. */
 static int dd_sticks_in(void)
 {
-    _Static_assert(sizeof(HidSharedMemory) == O2N_HID_SHMEM_SIZE, "HID shared memory size");
     const uint64_t both = HidNpadButton_StickL | HidNpadButton_StickR;
+    _Static_assert(sizeof(HidSharedMemory) == O2N_HID_SHMEM_SIZE, "HID shared memory size");
     const HidSharedMemory *m = (const HidSharedMemory *)(uintptr_t)__atomic_load_n(
         &g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
     int in = -1;
@@ -10850,12 +10863,13 @@ static int dd_sticks_in(void)
                                                   &s->joy_dual_lifo};
         for (uint32_t i = 0; i < 3; i++) {
             uint64_t buttons;
-            if (dd_buttons(kinds[i], &buttons)) {
-                in = 0;
-                if ((buttons & both) == both) {
-                    return 1;
-                }
+            if (!dd_buttons(kinds[i], &buttons)) {
+                continue;
             }
+            if ((buttons & both) == both) {
+                return 1;
+            }
+            in = 0;
         }
     }
     return in;
@@ -10883,19 +10897,18 @@ static bool dd_parse(const char *text)
                  key, n);
     } else if (sscanf(text, " on size %lux%lu frames %lu", &w, &h, &n) == 3 && w && h && n) {
         g_dd.trig = DD_ON_SIZE;
-        g_dd.w = (uint32_t)w;
-        g_dd.h = (uint32_t)h;
-        O2N_INFO("NVN draw dump: armed for the first write into a %lux%lu texture, then %lu "
-                 "presents",
+        O2N_INFO("NVN draw dump: waits for the first write into a texture of %lux%lu, then takes "
+                 "%lu presents",
                  w, h, n);
+        g_dd.h = (uint32_t)h;
+        g_dd.w = (uint32_t)w;
     } else if (sscanf(text, " on sticks frames %lu", &n) == 1 && n) {
         g_dd.trig = DD_ON_STICKS;
         O2N_INFO("NVN draw dump: armed for both sticks pressed in at once, then %lu presents", n);
     } else {
-        O2N_ERR("NVN draw dump: %s must read \"after M frames N\", \"on "
-                "kept frames N\", \"on shader <16 hex digits> frames N\", \"on size WxH "
-                "frames N\" or \"on sticks frames N\" (the last four may end in \"after "
-                "M\"); no dump",
+        O2N_ERR("NVN draw dump: no dump: %s has none of the forms \"after M frames N\", \"on kept "
+                "frames N\", \"on shader <16 hex digits> frames N\", \"on size WxH frames N\", "
+                "\"on sticks frames N\" (all but the first may end in \"after M\")",
                 g_dd_request);
         return false;
     }
@@ -10955,10 +10968,10 @@ static void dd_sticks(uint64_t n)
         g_dd.pad_told = 1;
         O2N_INFO("NVN draw dump: controller states read from present %lu on", LU(n));
     } else if (in < 0 && !g_dd.pad_told && n >= 600) {
+        O2N_ERR("NVN draw dump: the sticks cannot start it: at present %lu the game's HID shared "
+                "memory (%s) still has no controller state that can be read",
+                LU(n), g_o2n_hid_shmem ? "mapped" : "not mapped");
         g_dd.pad_told = 2;
-        O2N_ERR("NVN draw dump: no controller state readable in the game's HID shared memory "
-                "(%s) at present %lu; the sticks cannot start the dump",
-                g_o2n_hid_shmem ? "mapped" : "not mapped", LU(n));
     }
     if (in > 0) {
         O2N_INFO("NVN draw dump: both sticks pressed in at present %lu", LU(n));
@@ -11037,7 +11050,22 @@ static bool dd_size_is(uint32_t slot)
 /* And whether the record writes into one that has. */
 static bool dd_writes_size(uint32_t op, const void *pl)
 {
+    uint32_t slot = 0; /* what a copy or clear writes */
     switch (op) {
+    case OP_COPY_B2T:
+        slot = ((const RecCopyB2T *)pl)->dst.tex;
+        break;
+    case OP_COPY_T2T:
+        slot = ((const RecCopyT2T *)pl)->dst.tex;
+        break;
+    case OP_CLEAR_TEX:
+        slot = ((const RecClearTex *)pl)->dst.tex;
+        break;
+    case OP_IMAGE: {
+        const NvnRegEntry *e = handle_reg(op, ((const RecHandle *)pl)->handle);
+        slot = e ? e->slot : 0;
+        break;
+    }
     case OP_RENDER_TARGETS: {
         const RecRenderTargets *r = pl;
         bool any = dd_size_is(r->depth.tex);
@@ -11046,19 +11074,8 @@ static bool dd_writes_size(uint32_t op, const void *pl)
         }
         return any;
     }
-    case OP_CLEAR_TEX:
-        return dd_size_is(((const RecClearTex *)pl)->dst.tex);
-    case OP_COPY_T2T:
-        return dd_size_is(((const RecCopyT2T *)pl)->dst.tex);
-    case OP_COPY_B2T:
-        return dd_size_is(((const RecCopyB2T *)pl)->dst.tex);
-    case OP_IMAGE: {
-        const NvnRegEntry *e = handle_reg(op, ((const RecHandle *)pl)->handle);
-        return e && dd_size_is(e->slot);
     }
-    default:
-        return false;
-    }
+    return dd_size_is(slot); /* 0: none */
 }
 
 /* DD_ON_SHADER: whether the vertex or the fragment program has the key. */
@@ -11111,16 +11128,13 @@ static void dd_gate(const NvnQueueHost *q, uint32_t op, bool dropped)
 static void dd_vb(const NvnQueueHost *q, uint32_t op, const void *pl)
 {
     const uint32_t qi = queue_index(q);
-    if (qi >= NVN_MAX_QUEUES) {
-        return;
-    }
-    if (op == OP_VBUF) {
-        const RecBuffer *r = pl;
+    if (qi < NVN_MAX_QUEUES && op == OP_VBUF) {
+        const RecBuffer *const r = pl;
         if (r->slot < 16) {
             g_dd.vb[qi][r->slot].addr = r->addr;
             g_dd.vb[qi][r->slot].size = r->size;
         }
-    } else if (op == OP_VSTREAM) {
+    } else if (qi < NVN_MAX_QUEUES && op == OP_VSTREAM) {
         const RecWords *r = pl; /* two words a slot, as DkVtxBufferState */
         for (uint32_t i = 0; i < 16; i++) {
             const bool set = i < r->n;
@@ -11336,8 +11350,8 @@ static void dd_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32
 #define FR_QUEUES 4u
 #define FR_N 32768u         /* a power of two; the GPU can be ten lists behind, 17600 records */
 #define FR_FAULT_MAX 24000u /* the most a report lists of what the GPU had not finished */
-#define FR_DUMP_MAX 1600u
-#define FR_ADDR_MASK ((1ull << 48) - 1)
+#define FR_DUMP_MAX 1600u   /* the most any other list has */
+#define FR_ADDR_MASK 0xFFFFFFFFFFFFull /* the 48 bits an address has */
 typedef struct {
     uint64_t at_op; /* the op over the 48 bits of the payload's address; 0: free */
     uint16_t size;  /* of the payload */
@@ -11359,14 +11373,16 @@ static inline __attribute__((always_inline)) void fr_put(const NvnQueueHost *q, 
                                                          const void *pl, uint32_t size)
 {
     const uint32_t qi = queue_index(q);
-    if (qi < FR_QUEUES) {
-        const uint64_t at = (uint64_t)((uintptr_t)pl + (uintptr_t)g_rec_delta);
-        FrEntry *e = fr_at(qi, q->records);
-        e->at_op = (uint64_t)op << 48 | (at & FR_ADDR_MASK);
-        e->size = (uint16_t)size;
-        e->index = (uint16_t)q->records;
-        e->w0 = size ? *(const uint32_t *)pl : 0;
+    if (qi >= FR_QUEUES) {
+        return;
     }
+    const uint64_t at = (uint64_t)((uintptr_t)pl + (uintptr_t)g_rec_delta);
+    *fr_at(qi, q->records) = (FrEntry){
+        .at_op = (uint64_t)op << 48 | (at & FR_ADDR_MASK),
+        .size = (uint16_t)size,
+        .index = (uint16_t)q->records,
+        .w0 = size ? *(const uint32_t *)pl : 0,
+    };
 }
 
 /* Record rec of queue qi. 0: it is not there (any more). 1: its op, its size
@@ -11405,26 +11421,18 @@ static int fr_get(uint32_t qi, uint64_t rec, uint32_t *op, uint32_t *size, uint8
 static bool fr_state_only(uint32_t op)
 {
     switch (op) {
-    case OP_BLEND:
-    case OP_COLOR:
-    case OP_CHMASK:
-    case OP_DEPTH_STENCIL:
-    case OP_DEPTH_BOUNDS:
-    case OP_DEPTH_RANGES:
-    case OP_STENCIL:
-    case OP_POLYGON:
-    case OP_POLY_OFFSET:
-    case OP_MULTISAMPLE:
-    case OP_SCISSORS:
-    case OP_PRIM_RESTART:
-    case OP_PATCH_SIZE:
-    case OP_STATE:
-    case OP_SAMP_POOL:
-    case OP_SEP_SAMPLER:
+    /* blending and colour */
+    case OP_BLEND: case OP_CHMASK: case OP_COLOR: case OP_MULTISAMPLE:
+    /* depth and stencil */
+    case OP_DEPTH_BOUNDS: case OP_DEPTH_RANGES: case OP_DEPTH_STENCIL: case OP_STENCIL:
+    /* the rasterizer and vertex assembly */
+    case OP_PATCH_SIZE: case OP_POLYGON: case OP_POLY_OFFSET: case OP_PRIM_RESTART:
+    case OP_SCISSORS: case OP_STATE:
+    /* samplers */
+    case OP_SAMP_POOL: case OP_SEP_SAMPLER:
         return true;
-    default:
-        return false;
     }
+    return false;
 }
 
 /* The descriptor of a texture or image bind, as the GPU has it now in the
@@ -11524,9 +11532,9 @@ static uint64_t g_pass_first; /* 0: not yet */
    after the title's menus. Off, as they put thousands of texel copies into
    the game's lists, which can stop the GPU (docs/architecture.md,
    Diagnostics). */
-#define DIAG_FIRST 3000u
-#define DIAG_EVERY 600u
-#define DIAG_MAX 10u
+#define DIAG_MAX 10u     /* so many frames, */
+#define DIAG_EVERY 600u  /* so far apart, */
+#define DIAG_FIRST 3000u /* the first so many presents after the first image */
 static bool g_readback;
 
 BOOT_OPTION(o2n_nvn_set_readback, bool, g_readback)
@@ -11624,19 +11632,22 @@ static bool g_rb_fenced[PASS_QUEUES];
 #define RB_CROP_H 64u
 #define RB_CROP_SIZE (3u << 20) /* a frame of 50 passes has about 2.3 MiB */
 typedef struct {
-    uint32_t off, size, bpp, cw, ch, x0, y0;
+    uint32_t off, size;      /* its texels in the block */
+    uint32_t bpp;
+    uint32_t cw, ch, x0, y0; /* its size, and where in the target it is from */
 } RbCrop;
-static DkMemBlock g_rbc;
-static bool g_rbc_on, g_rbc_failed;
+static bool g_rbc_failed, g_rbc_on;
 static uint32_t g_rb_k; /* the frame's diag_index */
-static RbCrop g_rbc_ent[RB_MAX];
 static uint32_t g_rbc_used;
-static O2nDiagFile g_rb_df;
-static uint32_t g_rb_hdr[4 + RB_MAX * 16];
-static O2nDiagSeg g_rb_seg[1 + RB_MAX];
+static RbCrop g_rbc_ent[RB_MAX];
+static DkMemBlock g_rbc;
+/* The file on its way to the launcher's thread: its frame, the bytes of
+   texels, the header with the entries, and the pieces it is written from. */
 static uint64_t g_rb_df_frame;
 static uint32_t g_rb_df_used;
-
+static uint32_t g_rb_hdr[4 + RB_MAX * 16];
+static O2nDiagSeg g_rb_seg[1 + RB_MAX];
+static O2nDiagFile g_rb_df;
 /* The block for the crops, if there is memory. On the runtime's heap: in the
    GPU arena it could lie behind a big-scratch queue, whose memory would then
    not go back with the queue. */
@@ -11664,11 +11675,11 @@ static void rb_arm(uint64_t frame)
         DkMemBlockMaker mk;
         dkMemBlockMakerDefaults(&mk, g_nvn.dev, RB_SIZE);
         g_rb = memblock_create(&mk);
-        if (!g_rb) {
-            g_rb_failed = true;
-            ONCE("NVN: pass readback: no memory block; passes are not read back");
-            return;
-        }
+        g_rb_failed = !g_rb;
+    }
+    if (g_rb_failed) {
+        ONCE("NVN: pass readback: there is no memory block for it, so none is made");
+        return;
     }
     if (g_rbc_on && !g_rbc && !g_rbc_failed) {
         rb_crop_block();
@@ -11676,11 +11687,10 @@ static void rb_arm(uint64_t frame)
     memset(dkMemBlockGetCpuAddr(g_rb), RB_NONE, RB_SIZE);
     memset(g_rbc_ent, 0, sizeof(g_rbc_ent));
     memset(g_rb_fenced, 0, sizeof(g_rb_fenced));
-    g_rbc_used = 0;
-    g_rb_n = 0;
-    g_rb_full = false;
     g_rb_frame = frame;
-    g_rb_state = 1;
+    g_rb_full = false;
+    g_rb_n = g_rbc_used = 0;
+    g_rb_state = 1; /* the frame's passes are copied */
 }
 
 static bool target_view(const RecTarget *t, DkImageView *v);
@@ -11791,13 +11801,13 @@ static void rb_pass(uint32_t qi, const PassSum *p, uint32_t pass)
         dkCmdBufSignalFence(q->cb, &g_rb_fence[qi], true);
     }
 }
-
-static void rb_crops_done(O2nDiagFile *d, bool ok)
+/* The launcher's thread is through with the file. */
+static void rb_crops_done(O2nDiagFile *file, bool ok)
 {
-    O2N_INFO("NVN rb: frame %lu: %s 1:1 crops (up to %ux%u from the middle of each first "
-             "viewport, %u KiB) to %s",
-             LU(g_rb_df_frame), ok ? "wrote the" : "could not write all", RB_CROP_W, RB_CROP_H,
-             g_rb_df_used >> 10, d->path);
+    O2N_INFO("NVN rb: %s, the 1:1 crops of frame %lu (%u KiB; up to %ux%u from the middle of each "
+             "first viewport): %s",
+             file->path, LU(g_rb_df_frame), g_rb_df_used >> 10, RB_CROP_W, RB_CROP_H,
+             ok ? "written" : "could not be written whole");
 }
 
 static void rb_crops_write(void)
@@ -11829,12 +11839,13 @@ static void rb_crops_write(void)
     d->segs = g_rb_seg;
     d->nsegs = 1 + g_rb_n;
     d->fill = NULL;
-    d->done = rb_crops_done;
     d->ctx = NULL;
-    g_rb_df_frame = g_rb_frame;
     g_rb_df_used = g_rbc_used;
-    if (!o2n_diagfile_post(d)) {
-        O2N_ERR("NVN rb: frame %lu: the diagnostic file queue is full; %s is left out",
+    g_rb_df_frame = g_rb_frame;
+    d->done = rb_crops_done; /* it reads those two */
+    const bool taken = o2n_diagfile_post(d);
+    if (!taken) {
+        O2N_ERR("NVN rb: frame %lu: no %s: too many diagnostic files wait to be written",
                 LU(g_rb_frame), d->path);
     }
 }
@@ -11930,17 +11941,18 @@ static void rb_read(uint64_t n)
            (!g_rb_fenced[i] || dkFenceWait(&g_rb_fence[i], 0) == DkResult_Success)) {
         i++;
     }
-    if (i < PASS_QUEUES) {
-        if (n < g_rb_ready_at + 120) {
-            return;
-        }
-        O2N_INFO("NVN rb: queue %u did not finish frame %lu's readback in 120 presents; "
-                 "what was copied follows",
+    const bool late = i < PASS_QUEUES;
+    if (late && n < g_rb_ready_at + 120) {
+        return;
+    }
+    if (late) {
+        O2N_INFO("NVN rb: 120 presents later queue %u is still not through with the readback of "
+                 "frame %lu; here is what was copied",
                  i + 1, LU(g_rb_frame));
     }
     g_rb_state = 0;
-    O2N_INFO("NVN rb: frame %lu: %u target(s) read back at the end of their passes (%ux%u grid "
-             "inside the first viewport, raw texel bytes)%s",
+    O2N_INFO("NVN rb: frame %lu: the raw texels of %u target(s) at the end of their passes, a "
+             "%ux%u grid inside the first viewport%s",
              LU(g_rb_frame), g_rb_n, RB_GRID, RB_GRID,
              g_rb_full ? "; more targets than fit were left out" : "");
     const volatile uint8_t *grids = dkMemBlockGetCpuAddr(g_rb);
@@ -11955,26 +11967,29 @@ static void rb_read(uint64_t n)
 /* Ends queue qi's pass. */
 static void pass_flush(uint32_t qi)
 {
-    PassSum *p = &g_pass[qi];
+    PassSum *const p = &g_pass[qi];
     if (!p->open) {
         return;
     }
     p->open = false;
-    rb_pass(qi, p, g_pass_count++);
-    if (g_pass_lines++ >= PASS_MAX_LINES) {
+    const uint32_t number = g_pass_count++;
+    rb_pass(qi, p, number);
+    const bool full = g_pass_lines++ >= PASS_MAX_LINES;
+    if (full) {
         return;
     }
-    char over[96] = "";
+    char past[96];
+    past[0] = 0;
     if (p->vp_over) {
-        snprintf(over, sizeof(over),
+        snprintf(past, sizeof(past),
                  "; %u draws with a viewport past the %ux%u target (up to %dx%d)", p->vp_over,
                  p->tw, p->th, p->over_w, p->over_h);
     }
-    O2N_INFO("NVN pass q%u: %u colour, tex %u (%ux%u fmt 0x%x), depth tex %u; viewport %dx%d: "
-             "%u draws (%lu skipped), %u clears, %u dispatches, %u copies%s",
-             qi + 1, p->ncolor, p->tex, p->w, p->h, p->fmt, p->depth, p->vw, p->vh, p->draws,
-             LU(g_nvn.queues[qi].skipped_draws - p->skipped0), p->clears, p->dispatches,
-             p->copies, over);
+    const uint64_t skipped = g_nvn.queues[qi].skipped_draws - p->skipped0;
+    O2N_INFO("NVN pass q%u: %u draws (%lu skipped), %u dispatches, %u clears, %u copies; tex %u "
+             "(%ux%u fmt 0x%x, first of %u colour), depth tex %u, viewport %dx%d%s",
+             qi + 1, p->draws, LU(skipped), p->dispatches, p->clears, p->copies, p->tex, p->w,
+             p->h, p->fmt, p->ncolor, p->depth, p->vw, p->vh, past);
 }
 
 /* A pass with the targets r, or none: work before the frame's first bind. */
@@ -12051,51 +12066,39 @@ static void pass_note(const NvnQueueHost *q, uint32_t op, const void *pl)
     if (qi >= PASS_QUEUES) {
         return;
     }
-    PassSum *p = &g_pass[qi];
-    if (op == OP_RENDER_TARGETS) {
+    PassSum *const p = &g_pass[qi];
+    const bool begins = op == OP_RENDER_TARGETS;
+    if (begins) {
         pass_flush(qi);
-        pass_begin(p, q, pl);
-        return;
     }
-    if (!p->open) {
-        pass_begin(p, q, NULL);
+    if (begins || !p->open) {
+        pass_begin(p, q, begins ? pl : NULL);
     }
     switch (op) {
+    case OP_COPY_B2T: case OP_COPY_BUF: case OP_COPY_T2B: case OP_COPY_T2T:
+    case OP_CLEAR_BUF: case OP_RESOLVE:
+        p->copies++;
+        break;
+    case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_CLEAR_TEX:
+        p->clears++;
+        break;
+    case OP_DISPATCH: case OP_DISPATCH_INDIRECT:
+        pass_ids(p->img_id, &p->nimg, q->rs.img[5], 2); /* of the compute stage */
+        pass_ids(p->tin_id, &p->ntin, q->rs.tex[5], 2);
+        p->dispatches++;
+        break;
+    case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_INDIRECT: case OP_DRAW_IDX_INDIRECT:
+        pass_draw(p, &q->rs);
+        break;
     case OP_VIEWPORTS: {
         const RecFloats *r = pl;
-        if (r->n && r->first == 0 && p->vw < 0) {
-            p->vw = (int32_t)r->v[2];
+        const bool first = r->n && !r->first && p->vw < 0;
+        if (first) {
             p->vh = (int32_t)r->v[3];
+            p->vw = (int32_t)r->v[2];
         }
         break;
     }
-    case OP_DRAW:
-    case OP_DRAW_IDX:
-    case OP_DRAW_INDIRECT:
-    case OP_DRAW_IDX_INDIRECT:
-        pass_draw(p, &q->rs);
-        break;
-    case OP_DISPATCH:
-    case OP_DISPATCH_INDIRECT:
-        p->dispatches++;
-        pass_ids(p->img_id, &p->nimg, q->rs.img[5], 2); /* of the compute stage */
-        pass_ids(p->tin_id, &p->ntin, q->rs.tex[5], 2);
-        break;
-    case OP_CLEAR_COLOR:
-    case OP_CLEAR_DS:
-    case OP_CLEAR_TEX:
-        p->clears++;
-        break;
-    case OP_CLEAR_BUF:
-    case OP_COPY_BUF:
-    case OP_COPY_B2T:
-    case OP_COPY_T2T:
-    case OP_COPY_T2B:
-    case OP_RESOLVE:
-        p->copies++;
-        break;
-    default:
-        break;
     }
 }
 
@@ -12114,8 +12117,8 @@ static void pass_present(uint64_t n)
     if (n >= PASS_FIRST_LATEST && !g_pass_first) {
         g_pass_first = n;
         if (g_o2n_gfx.diagnostics) {
-            O2N_INFO("NVN pass: no image registered by present %lu: the diagnostic frames count "
-                     "from here (readbacks %u presents on%s)",
+            O2N_INFO("NVN pass: at present %lu no image is registered yet: the diagnostic frames "
+                     "are counted from here (readbacks %u presents on%s)",
                      LU(n), DIAG_FIRST, g_readback ? "" : "; off without gpu_readback");
         }
     }
@@ -12124,11 +12127,11 @@ static void pass_present(uint64_t n)
            place left to copy from them. (The present probe reads the picture
            they made.) */
         if (g_rb_state == 1) {
-            g_rb_state = 2;
             g_rb_ready_at = n + 2;
+            g_rb_state = 2;
         }
-        for (uint32_t i = 0; i < PASS_QUEUES; i++) {
-            pass_flush(i);
+        for (uint32_t qi = 0; qi < PASS_QUEUES; qi++) {
+            pass_flush(qi);
         }
         O2N_INFO("NVN pass: frame %lu ends: %u passes (%u not logged)", LU(n), g_pass_count,
                  g_pass_lines > PASS_MAX_LINES ? g_pass_lines - PASS_MAX_LINES : 0);
@@ -12145,9 +12148,9 @@ static void pass_present(uint64_t n)
     if (g_readback && (k || since == 300 || since == 1200)) {
         g_rb_k = k;
         g_rbc_on = k && !o2n_diagfile_busy(&g_rb_df);
-        if (k && !g_rbc_on) {
-            ONCE("NVN rb: crops left out of a readback: the earlier rb file was still "
-                 "being written");
+        const bool busy = k && !g_rbc_on;
+        if (busy) {
+            ONCE("NVN rb: a readback has no crops: the rb file before it is not written yet");
         }
         rb_arm(n + 1);
     }
@@ -12177,19 +12180,19 @@ static void cap_stop(const char *why)
    the compute work is logged, and the passes. */
 static void cap_image_start(void)
 {
-    g_cap_image_done = true;
     g_pass_first = g_presents_seen;
+    g_cap_image_done = true;
     if (!g_o2n_gfx.diagnostics) {
-        O2N_INFO("NVN: the game registered its first image at present %lu (diagnostics off: no "
-                 "capture or pass summary)",
+        O2N_INFO("NVN: first image of the game registered at present %lu (no capture or pass "
+                 "summary: diagnostics are off)",
                  LU(g_presents_seen));
         return;
     }
-    g_cap_compute = true;
-    g_cap_image_left = CAP_IMAGE_FRAMES - 1;
     cap_start(0, CAP_IMAGE_LINES); /* for all of its frames */
-    O2N_INFO("NVN cap: the game registered its first image; the compute work of this frame and "
-             "the next %u follows",
+    g_cap_image_left = CAP_IMAGE_FRAMES - 1;
+    g_cap_compute = true;
+    O2N_INFO("NVN cap: first image of the game registered: here is the compute work of this frame "
+             "and the next %u",
              CAP_IMAGE_FRAMES - 1);
     pass_start();
     O2N_INFO("NVN pass: the passes of frame %lu follow (from the first image registration)",
@@ -12202,8 +12205,9 @@ static void hls_present(void);
    of the next may start. */
 static void cap_present(uint64_t n)
 {
-    hls_present();
-    if (g_cap_on) {
+    hls_present(); /* the destination-alpha pictures come first */
+    const bool ends = g_cap_on;
+    if (ends) {
         g_cap_on = false;
         O2N_INFO("NVN cap: frame %lu ends: %u records, %u logged", LU(g_cap_frame), g_cap_records,
                  g_cap_lines);
@@ -12221,8 +12225,8 @@ static void cap_present(uint64_t n)
         O2N_INFO("NVN cap: compute work of frame %lu follows", LU(g_cap_frame));
         return;
     }
-    g_cap_compute = false;
     g_cap_max = CAP_MAX_LINES;
+    g_cap_compute = false;
     if (!g_o2n_gfx.diagnostics) {
         return;
     }
@@ -12304,19 +12308,24 @@ static bool window_tex(uint32_t slot)
  * pictures. */
 #define HLS_MAX 5u
 #define HLS_LIMIT (12u << 20) /* bytes of the pictures, on the runtime's heap */
-#define HLS_UBO 256u
-#define HLS_VERTS 16u
-#define HLS_VSTRIDE 64u
+#define HLS_UBO 256u    /* bytes kept of a uniform buffer, */
+#define HLS_VERTS 16u   /* vertices of a draw, */
+#define HLS_VSTRIDE 64u /* and bytes of each */
+/* Both go to the file as they are. */
 typedef struct {
     uint64_t record;
-    uint32_t off, size, w, h, fmt, bpp, tex, layer;
+    uint32_t off, size; /* its texels in the pictures */
+    uint32_t w, h, fmt, bpp;
+    uint32_t tex, layer;
 } HlsSnap;
 typedef struct {
     uint64_t record;
-    uint32_t op, stride, nverts, count;
-    uint32_t ubo_size[2];
+    uint32_t op;
+    uint32_t stride, nverts; /* of the vertices kept */
+    uint32_t count;
+    uint32_t ubo_size[2];    /* vertex stage, fragment stage */
     uint8_t ubo[2][HLS_UBO];
-    int64_t vertex[HLS_VERTS];
+    int64_t vertex[HLS_VERTS]; /* their numbers, below 0: none */
     uint8_t vert[HLS_VERTS][HLS_VSTRIDE];
 } HlsDraw;
 
