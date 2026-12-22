@@ -8,24 +8,28 @@
 
 #pragma once
 
-#include <deko3d.h>
-#include <stdbool.h>
 #include <stdint.h>
+#include <stdbool.h>
 
-#include "o2n/gfx.h"
-#include "o2n/held.h"
+#include <deko3d.h>
+
+/* What the game's side of NVN is made of. */
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h"
-#include "o2n/pgate.h"
-#include "o2n/spanset.h"
-#include "o2n/spin.h"
+/* Parts these files share with others. */
 #include "o2n/upscale.h"
+#include "o2n/spin.h"
+#include "o2n/spanset.h"
+#include "o2n/pgate.h"
+#include "o2n/held.h"
+#include "o2n/gfx.h"
 
 /* Object table capacities (1-based slots in game records; 0 means none). */
-#define NVN_MAX_POOLS    O2N_NVN_MAX_POOLS
+#define NVN_MAX_WINDOWS  2
 #define NVN_MAX_QUEUES   8
 #define NVN_MAX_SYNCS    4096
-#define NVN_MAX_WINDOWS  2
+#define NVN_MAX_POOLS    O2N_NVN_MAX_POOLS
+/* Textures and programs come in blocks, made as they are needed. */
 #define NVN_TEX_BLOCK    1024
 #define NVN_TEX_BLOCKS   64
 #define NVN_PROG_BLOCK   1024
@@ -96,48 +100,25 @@
 #define NVN_POST_PRESENTS_AHEAD 2u
 #define NVN_SPAN_OFF_NONE       UINT32_MAX
 
-/* Recorded command opcodes. */
+/* Recorded command opcodes. A new one goes before OP_COUNT. */
 enum {
-    OP_RENDER_TARGETS = 1,
-    OP_VIEWPORTS,
-    OP_DEPTH_RANGES,
-    OP_SCISSORS,
-    OP_CLEAR_COLOR,
-    OP_CLEAR_DS,
-    OP_PROGRAM,
-    OP_UBO,
-    OP_SSBO,
-    OP_TEXTURE,
-    OP_IMAGE,
-    OP_VBUF,
-    OP_VATTRIB,
-    OP_VSTREAM,
-    OP_BLEND,
-    OP_COLOR,
-    OP_CHMASK,
-    OP_DEPTH_STENCIL,
-    OP_POLYGON,
-    OP_MULTISAMPLE,
-    OP_TEX_POOL,
-    OP_SAMP_POOL,
-    OP_DRAW,
-    OP_DRAW_IDX,
-    OP_DRAW_INDIRECT,
-    OP_DRAW_IDX_INDIRECT,
-    OP_DISPATCH,
-    OP_BARRIER,
-    OP_FENCE,
-    OP_WAIT,
-    OP_COPY_BUF,
-    OP_COPY_B2T,
-    OP_COPY_T2T,
-    OP_PRIM_RESTART,
-    OP_PATCH_SIZE,
-    OP_POLY_OFFSET,
-    OP_STENCIL,
-    OP_RAST_DISCARD,
-    OP_COUNTER,
-    OP_DEPTH_BOUNDS,
+    /* what is drawn into, and clears of it */
+    OP_RENDER_TARGETS = 1, OP_VIEWPORTS, OP_DEPTH_RANGES, OP_SCISSORS,
+    OP_CLEAR_COLOR, OP_CLEAR_DS,
+    /* the program and what it reads */
+    OP_PROGRAM, OP_UBO, OP_SSBO, OP_TEXTURE, OP_IMAGE,
+    OP_VBUF, OP_VATTRIB, OP_VSTREAM,
+    /* fixed function state */
+    OP_BLEND, OP_COLOR, OP_CHMASK, OP_DEPTH_STENCIL, OP_POLYGON, OP_MULTISAMPLE,
+    OP_TEX_POOL, OP_SAMP_POOL,
+    /* draws and dispatches */
+    OP_DRAW, OP_DRAW_IDX, OP_DRAW_INDIRECT, OP_DRAW_IDX_INDIRECT, OP_DISPATCH,
+    /* order on the GPU, copies */
+    OP_BARRIER, OP_FENCE, OP_WAIT,
+    OP_COPY_BUF, OP_COPY_B2T, OP_COPY_T2T,
+    /* more state */
+    OP_PRIM_RESTART, OP_PATCH_SIZE, OP_POLY_OFFSET, OP_STENCIL, OP_RAST_DISCARD,
+    OP_COUNTER, OP_DEPTH_BOUNDS,
     OP_UNSUPPORTED,
     OP_COPY_T2B,
     OP_STATE,
@@ -257,10 +238,8 @@ typedef struct RecTarget {
 } RecTarget;
 
 typedef struct RecRenderTargets {
-    uint32_t  ncolor;
-    uint32_t  reserved;
-    RecTarget depth;
-    RecTarget color[8];
+    uint32_t  ncolor, reserved;
+    RecTarget depth, color[8];
 } RecRenderTargets;
 
 typedef struct RecFloats {
@@ -421,9 +400,9 @@ typedef struct RecCopyB2T {
     uint64_t      src;
     int64_t       row;
     int64_t       image;
-    RecTarget     dst;
-    NvnCopyRegion r;
-    uint32_t      flags;
+    RecTarget     dst;   /* the texture, and the view of it */
+    NvnCopyRegion r;     /* in texels of that view's level */
+    uint32_t      flags; /* the game's NVN_COPY_* */
 } RecCopyB2T;
 
 typedef struct RecCopyT2T {
@@ -464,9 +443,8 @@ typedef struct NvnRange {
 } NvnRange;
 
 typedef struct NvnPoolHost {
-    uint32_t         used;
-    uint32_t         flags;
-    uint8_t         *cpu;
+    uint32_t         used, flags; /* flags: the game's NVN_POOL_* */
+    uint8_t         *cpu;         /* the game's memory, NULL for a virtual pool */
     uint64_t         size;
     DkMemBlock       mb; /* over the whole pool */
     DkMemBlock       premap; /* made early (gpu_pool_premap); nobody has its address yet */
@@ -476,8 +454,7 @@ typedef struct NvnPoolHost {
     uint32_t         serial;
     NvnRange        *ranges; /* all partial blocks */
     NvnRange       **win; /* the largest one over each window, or NULL */
-    uint32_t         nwin;
-    uint32_t         nranges;
+    uint32_t         nwin, nranges; /* how many of both */
     uint64_t         range_bytes;
     uint64_t         win_bytes; /* of windows with a block; range_bytes counts overlaps twice */
     uint64_t        *seen; /* shader code: a bit for each 256 bytes with a key */
@@ -600,11 +577,10 @@ typedef struct NvnSyncHost {
     DkFence            fence;
     uint32_t           posted;
     uint32_t           done;
-    uint32_t           cmd_fenced;
-    uint32_t           wseq;
-    uint32_t           wval;
+    uint32_t           cmd_fenced;    /* its fence is in a command buffer */
+    uint32_t           wseq, wval;    /* for waits: odd while wsem and wval are written */
     volatile uint32_t *wsem;
-    uint32_t           pval;
+    uint32_t           pval;          /* the fence before: its value and semaphore */
     volatile uint32_t *psem;
     uint32_t           wpub;
     uint32_t           wq;
@@ -639,12 +615,11 @@ typedef struct NvnShader {
     NvnBind           img[8];
     NvnBind           sbuf[16];
     uint64_t          c1_gpu;
-    uint32_t          c1_size;
+    uint32_t          c1_size;     /* the shader's own constants, at c1_gpu */
     uint16_t          img_fmt[8];
-    uint32_t          pitch_noted;
+    uint32_t          pitch_noted; /* a bit per texture already logged */
     uint16_t          bisect;
-    uint8_t           skip;
-    uint8_t           kept;
+    uint8_t           skip, kept;
     uint32_t          attr_in;
     uint32_t          attr_out;
     uint8_t           gs_pt;
@@ -653,23 +628,20 @@ typedef struct NvnShader {
 } NvnShader;
 
 typedef struct NvnProgHost {
-    uint32_t   used;
-    uint32_t   n;
-    uint64_t   key[NVN_STAGES];
-    uint8_t    keyed[NVN_STAGES];
+    uint32_t   used, n;            /* n stages, in the game's order */
+    uint64_t   key[NVN_STAGES];    /* what each one's translation is found by */
+    uint8_t    keyed[NVN_STAGES];  /* it has a key */
     uint32_t   state;
     uint32_t   dk_mask;
-    NvnShader *sh[NVN_STAGES];
-    uint64_t   c1[NVN_STAGES];
-    uint32_t   c1n[NVN_STAGES];
+    NvnShader *sh[NVN_STAGES];     /* once loaded */
+    uint64_t   c1[NVN_STAGES];     /* where the CPU finds their constants, */
+    uint32_t   c1n[NVN_STAGES];    /* and how many bytes */
     uint8_t    pg_keep;
 } NvnProgHost;
 
 typedef struct NvnReplayState {
     uint64_t            ubo[6][16][2];
-    uint64_t            ssbo[6][16][2];
-    uint64_t            tex[6][32];
-    uint64_t            img[6][8];
+    uint64_t            ssbo[6][16][2], tex[6][32], img[6][8];
     uint32_t            septex[6][128];
     uint32_t            sepsamp[6][128];
     uint16_t            c2_lo[6];
@@ -680,38 +652,37 @@ typedef struct NvnReplayState {
     uint64_t            tex_pool[2];
     uint64_t            samp_pool[2];
     DkViewport          vp[16];
-    DkRasterizerState   rast;
+    DkRasterizerState   rast; /* as set; rast_discard is put in when it is sent */
     uint32_t            rast_discard;
     uint8_t             stencil_mask[2];
     uint8_t             stencil_ref[2];
     uint8_t             stencil_vmask[2];
     uint8_t             gover[DkStage_MaxGraphics];
-    uint8_t             gs_check;
-    uint8_t             gready;
+    uint8_t             gs_check, gready;
     uint32_t            gready_gen;
     uint64_t            gkey_vs;
     uint64_t            gkey_ps;
     NvnShader          *gsh[DkStage_MaxGraphics];
-    uint8_t             gdirty;
-    uint8_t             graw;
+    uint8_t             gdirty, graw;
     uint32_t            raw_seen;
     uint8_t             gsbuf_miss;
+    /* vertex buffers and attributes as the game set them; below, as sent */
     uint64_t            vbuf_addr[16];
-    uint32_t            vattr[32];
-    uint32_t            nvattr;
+    uint32_t            vattr[32], nvattr;
     uint8_t             vtx_ok;
     uint32_t            vattr_sent[32];
     uint32_t            vstream_sent[32];
     uint8_t             vattr_nsent;
     uint8_t             vstream_nsent;
     uint8_t             support_sent;
-    uint64_t            c0_gpu;
+    /* the constant buffers the runtime fills itself (c0, c2, push constants), and
+       what c0 holds now */
+    uint64_t            c0_gpu;                                /* 0: none yet */
     uint32_t            c0_rows[DkStage_MaxGraphics][16][4];
-    uint8_t             c0_valid[DkStage_MaxGraphics];
+    uint8_t             c0_valid[DkStage_MaxGraphics];         /* those rows count */
     uint32_t            c0_base_instance;
-    uint8_t             rt_layer;
-    uint8_t             push_cs[O2N_PUSH_GROUP];
-    union {
+    uint8_t             rt_layer, push_cs[O2N_PUSH_GROUP];
+    union { /* rare: all of these at once, looked at before each command */
         uint64_t rare;
         struct {
             uint8_t render_off;
@@ -722,36 +693,32 @@ typedef struct NvnReplayState {
             uint8_t rare_pad[3];
         };
     };
-    uint8_t             depth_clamp;
-    uint8_t             cond_mode;
+    /* depth clamp, conditional rendering, provoking vertex */
+    uint8_t             depth_clamp, cond_mode;
     uint64_t            cond_addr;
-    uint8_t             provoking;
-    uint8_t             pass_drop;
+    uint8_t             provoking, pass_drop;
     uint32_t            pass_gen;
     uint64_t            rt_key;
     uint64_t            pass_key;
     uint8_t             have_rt;
     uint8_t             have_sc0;
-    RecRenderTargets    last_rt;
+    RecRenderTargets    last_rt; /* the targets bound, and their textures' generations */
     uint32_t            last_rt_gen[9];
-    DkScissor           sc0;
-    DkScissor           sc[16];
-    uint16_t            vp_set;
+    DkScissor           sc0, sc[16];
+    uint16_t            vp_set;  /* a bit per viewport the game gave */
     uint32_t            vp_swz[16];
     uint8_t             have_ds;
     uint8_t             depth_bounds;
     DkDepthStencilState ds;
-    uint8_t             sbuf_missing;
-    uint8_t             rt_written;
-    O2nHeld             held;
+    uint8_t             sbuf_missing, rt_written;
+    O2nHeld             held;    /* state not sent yet (o2n/held.h) */
 } NvnReplayState;
 
 typedef struct NvnQueueHost {
-    uint32_t       used;
-    uint32_t       flags;
+    uint32_t       used, flags;
     DkQueue        q;
-    DkCmdBuf       cb;
-    NvnReplayState rs;
+    DkCmdBuf       cb; /* the list being made */
+    NvnReplayState rs; /* the state the game's commands have set up */
     uint64_t       submits;
     uint64_t       records;
     uint64_t       draws;
@@ -770,10 +737,9 @@ typedef struct NvnWinHost {
     uint32_t    used;
     int32_t     ntex;
     uint32_t    tex[NVN_WINDOW_TEXTURES];
-    int32_t     next;
-    int32_t     interval;
+    int32_t     next, interval; /* the texture taken next; the present interval asked for */
     int32_t     crop[4];
-    DkSwapchain sc;
+    DkSwapchain sc;             /* on images in mem, made at the first present */
     DkMemBlock  mem;
     DkImage     images[NVN_SC_IMAGES_MAX];
     uint32_t    nimg;
@@ -796,10 +762,11 @@ typedef struct NvnState {
     DkDevice     dev;
     NvnPoolHost  pools[NVN_MAX_POOLS];
     uint32_t     pools_top;
+    /* the other objects by slot; textures and programs in blocks, NULL until used */
     NvnQueueHost queues[NVN_MAX_QUEUES];
-    NvnSyncHost  syncs[NVN_MAX_SYNCS];
+    NvnSyncHost  syncs[NVN_MAX_SYNCS];  /* also those of window textures */
     NvnWinHost   wins[NVN_MAX_WINDOWS];
-    NvnTexHost  *tex[NVN_TEX_BLOCKS];
+    NvnTexHost  *tex[NVN_TEX_BLOCKS];   /* nvn_tex_host finds one by slot */
     NvnProgHost *prog[NVN_PROG_BLOCKS];
     uint64_t     pool_bytes;
     uint32_t     pools_made;
@@ -810,10 +777,9 @@ typedef struct NvnState {
 } NvnState;
 
 typedef struct NvnCall {
-    uint32_t    op;
-    uint32_t    result;
-    uint64_t    a[6];
-    const void *p[4];
+    uint32_t    op, result; /* one of NC_*; what the service thread answers */
+    uint64_t    a[6];       /* numbers, in and out, as each op has them */
+    const void *p[4];       /* what it reads of the caller's */
     void       *out[2];
 } NvnCall;
 
@@ -853,11 +819,12 @@ typedef struct NvnPost {
     uint64_t     ctl[NVN_POST_CTL];
 } NvnPost;
 
+/* One request of nvnMemoryPoolMapVirtual: size bytes of pool pslot (0: none,
+   unmap) from poff on, shown at voff of the virtual pool. */
 typedef struct NvnVmapReq {
-    uint32_t pslot;
-    int32_t  storage_class;
-    int64_t  poff;
-    int64_t  voff;
+    uint32_t pslot;         /* the physical pool, by slot */
+    int32_t  storage_class; /* the page kind the game asks for */
+    int64_t  poff, voff;
     uint64_t size;
 } NvnVmapReq;
 
@@ -890,9 +857,10 @@ extern uint32_t            g_nvn_top_gen[NVN_TOP_KINDS];
 extern uint64_t            g_nvn_top_freed_bytes[NVN_TOP_KINDS];
 extern NvnTexelSite        g_nvn_texel_sites[NVN_TEXEL_SITES];
 extern uint64_t            g_nvn_texel_sites_full;
-extern DkImageDescriptor   g_nvn_dummy_tex;
-extern DkSamplerDescriptor g_nvn_dummy_samp;
+/* What an id without a texture or sampler shows; there once _ok is set. */
 extern bool                g_nvn_dummy_ok;
+extern DkSamplerDescriptor g_nvn_dummy_samp;
+extern DkImageDescriptor   g_nvn_dummy_tex;
 extern uint32_t            g_pg_k;
 extern uint32_t            g_pg_kmax;
 extern uint64_t            g_pg_keep[O2N_PGATE_KEEP_MAX];
@@ -917,15 +885,14 @@ extern O2nSpanSet          g_nvn_gpu_spans;
 extern uint64_t            g_nvn_addr_slow;
 extern uint64_t            g_nvn_addr_walks;
 extern uint64_t            g_nvn_addr_ticks;
-extern uint8_t             g_nvn_gb_test;
-extern uint8_t             g_nvn_ximg_test;
-extern uint8_t             g_nvn_ximg_offpage;
+/* Set by the self-test at boot: what works, and one switch for its own use. */
 extern uint8_t             g_nvn_force_noimage;
+extern uint8_t             g_nvn_ximg_offpage, g_nvn_ximg_test;
+extern uint8_t             g_nvn_gb_test;
+/* Virtual pools and textures cut to fit, likewise. */
+extern uint8_t             g_nvn_cut_test, g_nvn_cut_cpu_test;
+extern uint8_t             g_nvn_vp_mode, g_nvn_vp_rekind;
 extern uint32_t            g_nvn_vp_runs;
-extern uint8_t             g_nvn_vp_mode;
-extern uint8_t             g_nvn_vp_rekind;
-extern uint8_t             g_nvn_cut_test;
-extern uint8_t             g_nvn_cut_cpu_test;
 
 /* --- Inline lookup helpers --- */
 
@@ -983,76 +950,89 @@ uint32_t o2n_nvn_ts_mode(void);
 void     o2n_nvn_rx_first_image(void);
 uint32_t o2n_nvn_feed_pick(uint64_t *ticks);
 
-void     nvn_pgate_cycle(uint64_t *waited, uint64_t *forced);
-bool     nvn_pgate_on(void);
-uint32_t nvn_pgate_group(void);
+/* The present gate, several steps a frame, the frame trace (nvn.c). */
+bool     nvn_ft_active(void);
+void     nvn_ft_service(uint32_t event, uint32_t a, uint32_t b);
 bool     nvn_steps_on(void);
 void     nvn_steps_counts(uint64_t by_k[O2N_PGATE_KMAX + 1], uint64_t *gaps, uint32_t *k_min, uint32_t *k_max);
 uint32_t nvn_steps_where_take(uint32_t *where, uint32_t *n, uint32_t max, uint32_t *none, uint32_t *other, uint32_t *skipped);
-void     nvn_ft_service(uint32_t what, uint32_t a, uint32_t b);
-bool     nvn_ft_active(void);
+bool     nvn_pgate_on(void);
+uint32_t nvn_pgate_group(void);
+void     nvn_pgate_cycle(uint64_t *waited, uint64_t *forced);
 
-bool o2n_dk_fence_semaphore(const DkFence *f, volatile uint32_t **sem, uint32_t *value);
-void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t off);
+/* The service thread (nvn_dk.c), and deko3d objects made through it. */
+uint32_t   o2n_nvn_dk_errors(void);
+DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *maker);
+uint32_t   o2n_nvn_service(void *call);
+uint64_t   o2n_nvn_submits_all(void);
+bool       o2n_dk_fence_semaphore(const DkFence *fence, volatile uint32_t **sem, uint32_t *value);
+
+/* Which pool a GPU address is in, what was there, and lines about it. */
 void o2n_nvn_gpu_span_drop(uint32_t slot);
+void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t off);
+void o2n_nvn_space_note(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t bytes);
+void o2n_nvn_gone_note(uint32_t slot, uint64_t gpu, uint64_t bytes);
+void o2n_nvn_kind_log(uint64_t gpu);
 
-uint32_t        o2n_nvn_vpool_reserve(uint32_t slot);
-uint32_t        o2n_nvn_vmap(uint32_t slot, const NvnVmapReq *q, uint32_t n);
-void            o2n_nvn_vpool_destroy(uint32_t slot);
-bool            o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t slot, uint64_t off);
-bool            o2n_nvn_vtex_kind_kept(const DkImageLayout *l, uint32_t slot, uint64_t off);
-bool            o2n_nvn_own_images(void);
-bool            o2n_nvn_pool_cpu_cached(uint32_t flags);
+/* Pools the CPU has cached, and the runtime's own image mappings. */
 void            o2n_nvn_cached_pool_left(void);
 bool            o2n_nvn_pool_gpu_uncached(uint32_t flags);
+bool            o2n_nvn_pool_cpu_cached(uint32_t flags);
+bool            o2n_nvn_own_images(void);
 struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu, uint64_t size, uint32_t flags);
-void            o2n_nvn_ximg_destroy(struct NvnXImg *x);
-const char     *o2n_nvn_ximg_find(const struct NvnXImg *x, uint64_t addr, uint64_t *off, bool near);
-void            o2n_nvn_kind_log(uint64_t addr);
-uint64_t        o2n_nvn_submits_all(void);
-void            o2n_nvn_gone_note(uint32_t slot, uint64_t gpu, uint64_t size);
-void            o2n_nvn_space_note(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size);
 bool            o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot, struct NvnXImg *x, uint64_t pitch_gpu, uint64_t off);
-uint32_t        o2n_nvn_vpool_ensure(uint32_t slot, uint64_t off, uint64_t size);
-uint64_t        o2n_nvn_uncommitted(uint64_t addr, uint64_t size);
-void            o2n_nvn_vpool_device_reset(void);
-uint32_t        o2n_nvn_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size);
+const char     *o2n_nvn_ximg_find(const struct NvnXImg *own, uint64_t gpu, uint64_t *off, bool near);
+void            o2n_nvn_ximg_destroy(struct NvnXImg *own);
 
-uint32_t   o2n_nvn_service(void *call);
-DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mm);
-uint32_t   o2n_nvn_dk_errors(void);
+/* Virtual pools (nvn_vpool.c). The numbers returned are results, 0 for good. */
+void     o2n_nvn_vpool_device_reset(void);
+uint32_t o2n_nvn_vpool_reserve(uint32_t vslot);
+uint32_t o2n_nvn_vpool_ensure(uint32_t vslot, uint64_t off, uint64_t bytes);
+void     o2n_nvn_vpool_destroy(uint32_t vslot);
+uint32_t o2n_nvn_vmap(uint32_t vslot, const NvnVmapReq *list, uint32_t n);
+bool     o2n_nvn_vtex_kind_kept(const DkImageLayout *l, uint32_t vslot, uint64_t off);
+bool     o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t vslot, uint64_t off);
 
+/* Lazy memory under a pool: gives [addr, addr + bytes) its pages; how many of
+   those bytes have none. */
+uint32_t o2n_nvn_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t bytes);
+uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t bytes);
+
+/* The upscaler (nvn_upscale.c): presents, the scene, the DLSS stand-in. */
 bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_format);
 bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src, uint32_t src_nvn_format,
                     uint32_t tex_w, uint32_t tex_h, O2nUpRect crop, const DkImage *target,
                     uint32_t target_w, uint32_t target_h, O2nUpRect dst, DkFence *done);
-void o2n_up_failed(void);
 bool o2n_up_scene_ready(uint32_t mode, bool fxaa, uint32_t nvn_format, uint32_t w, uint32_t h);
-bool o2n_up_scene(uint32_t mode, bool fxaa, const DkFence *before, const DkImage *img,
-                  uint32_t w, uint32_t h, O2nUpRect vr, DkFence *done);
+bool o2n_up_scene(uint32_t mode, bool fxaa, const DkFence *before, const DkImage *scene,
+                  uint32_t w, uint32_t h, O2nUpRect part, DkFence *done);
 bool o2n_up_dlss_ready(uint32_t mode, bool fxaa, uint32_t in_format, uint32_t out_format,
                        uint32_t w, uint32_t h, uint32_t fx_w, uint32_t fx_h);
-bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before, const DkImage *in,
-                 uint32_t in_format, uint32_t in_w, uint32_t in_h, O2nUpRect crop,
-                 const DkImage *out, uint32_t out_format, uint32_t out_w, uint32_t out_h,
-                 O2nUpRect dst, DkFence *done);
-void o2n_up_fini(void);
+bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
+                 const DkImage *low, uint32_t low_format, uint32_t low_w, uint32_t low_h,
+                 O2nUpRect part, const DkImage *full, uint32_t full_format, uint32_t full_w,
+                 uint32_t full_h, O2nUpRect dst, DkFence *done);
 void o2n_up_window_log(uint64_t frames);
+void o2n_up_failed(void);
+void o2n_up_fini(void);
 
-bool           o2n_nvn_layout(const NvnTex *t, DkImageLayout *out);
-bool           o2n_nvn_layout_cut(const NvnTex *t, DkImageLayout *out);
-uint32_t       o2n_nvn_texture_size(void);
-void           o2n_nvn_block_size(uint32_t format, uint32_t *bw, uint32_t *bh);
-void           o2n_nvn_nocpu_sweep(void);
-void           o2n_nvn_nocpu_pool_gone(uint32_t slot);
-bool           o2n_nvn_gb_out(uint64_t addr);
-const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size);
+/* Pool memory that goes back to the system, or already did. */
+bool     o2n_nvn_may_drop(uint64_t addr);
+bool     o2n_nvn_code_gone(uint64_t addr, uint64_t bytes);
+bool     o2n_nvn_gb_out(uint64_t addr);
+uint64_t o2n_nvn_lost_zero(const uint8_t *mem, uint64_t bytes);
+void     o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t bytes);
+bool     o2n_nvn_fin_drop_wanted(uint32_t flags, const void *mem, uint64_t bytes);
+void     o2n_nvn_nocpu_pool_gone(uint32_t slot);
+void     o2n_nvn_nocpu_sweep(void);
+
+/* Addresses and textures as the game's side sees them (nvn.c). */
 int            o2n_nvn_gpu_pool(uint64_t gpu);
-bool           o2n_nvn_fin_drop_wanted(uint32_t flags, const void *mem, uint64_t size);
-void           o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t size);
-uint64_t       o2n_nvn_lost_zero(const uint8_t *p, uint64_t size);
-bool           o2n_nvn_code_gone(uint64_t addr, uint64_t size);
-bool           o2n_nvn_may_drop(uint64_t addr);
+const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t bytes);
+void           o2n_nvn_block_size(uint32_t format, uint32_t *w, uint32_t *h);
+uint32_t       o2n_nvn_texture_size(void);
+bool           o2n_nvn_layout_cut(const NvnTex *t, DkImageLayout *out);
+bool           o2n_nvn_layout(const NvnTex *t, DkImageLayout *out);
 bool           o2n_nvn_premap_offer(void);
 void           o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full);
 bool           o2n_nvn_view(uint32_t tex, const NvnView *v, DkImageView *out);
