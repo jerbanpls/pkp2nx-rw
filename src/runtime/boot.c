@@ -826,7 +826,6 @@ static void log_heap_layout(uint64_t reserve)
 static void log_header(const O2nConfig *cfg, const char *game)
 {
     u32 hos = hosversionGet();
-    o2n_ipc_set_hos(hos);
     {
         /* The game's socket client (ipc.c bsd_register): 2 * page_up(0x8000 +
            0x10000 + 0x2400 + 0xA500) = 0x4A000 bytes, given to bsd. */

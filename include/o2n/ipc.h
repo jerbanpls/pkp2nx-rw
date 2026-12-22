@@ -62,6 +62,7 @@ typedef uint32_t (*O2nIpcSendFn)(void *ctx, uint32_t handle, void *msg, size_t c
 typedef struct {
     uint32_t handle;
     char name[O2N_IPC_NAME_MAX];
+    uint8_t svc, kind; /* of the session (src/runtime/ipc_priv.h) */
     bool parsed;
     O2nIpcMsg req;
     bool sm_get;
@@ -74,6 +75,7 @@ typedef struct {
     bool aud_open;
     bool fs;
     bool fs_get_size;
+    bool told; /* the request was logged, so its answer is too */
     uint32_t local_kernel_rc;
     O2nIpcSendFn send;
     void *send_ctx;
@@ -118,13 +120,12 @@ bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap);
 int o2n_ipc_buffers(const void *msg, size_t cap,
                     void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
 void o2n_ipc_reset(void);
-void o2n_ipc_set_hos(uint32_t hos);
 void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size);
 void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size);
 void o2n_ipc_name_handle(uint32_t handle, const char *name);
 void o2n_ipc_forget(uint32_t handle);
 uint32_t o2n_ipc_take_all(uint32_t *out, uint32_t max);
-int o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap);
+void o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap);
 bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap,
                    uint32_t *close_out, uint32_t *n_close);
 bool o2n_ipc_release_alias(uint32_t handle);

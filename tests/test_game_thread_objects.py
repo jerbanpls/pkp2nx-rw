@@ -15,9 +15,9 @@ ROOT=Path(__file__).resolve().parents[1]
 BUILD=Path(os.environ.get('O2N_BUILD',ROOT/'app/build'))
 OBJDUMP=shutil.which('aarch64-none-elf-objdump') or '/opt/devkitpro/devkitA64/bin/aarch64-none-elf-objdump'
 LIBC=re.compile(r'\b(mem(cpy|set|move|cmp|chr)|str[a-z]+|s?n?printf|malloc|free)$')
-# Known: ipc.o copies whole structs; the calls in romfs.o and gamelog.o are in the
-# functions that boot calls before the game runs.
-KNOWN={'ipc.o':{'memcpy','memset'},'romfs.o':{'free','malloc','memset'},'gamelog.o':{'memcpy'}}
+# Known: the calls in romfs.o and gamelog.o are in the functions that boot calls before
+# the game runs.
+KNOWN={'romfs.o':{'free','malloc','memset'},'gamelog.o':{'memcpy'}}
 
 
 def names():
