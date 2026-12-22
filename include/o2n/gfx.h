@@ -10,7 +10,7 @@
 
 /* C library types */
 #include <stdbool.h>
-#include <stddef.h>
+#include <stddef.h> /* size_t */
 #include <stdint.h>
 
 #include "o2n/hook.h" /* O2nHookDef */
@@ -138,7 +138,7 @@ void o2n_gfx_set_caller_priority(bool own);
 /* queued calls and presents set aside: run one; is any left */
 bool o2n_nvn_post_step(void);
 bool o2n_nvn_post_busy(void);
-bool o2n_nvn_presents_pending(void);
+bool o2n_nvn_presents_pending(void); /* not yet shown */
 /* a mailbox request that may be served now, or before queued work */
 bool o2n_nvn_request_ready(void);
 bool o2n_nvn_serve_early(void);
@@ -150,8 +150,10 @@ uint32_t o2n_nvn_window_flush(void *ctx); /* the game left the foreground */
 
 void *o2n_nvn_lookup(const char *name); /* our function of an NVN name */
 unsigned o2n_nvn_implemented(void);     /* how many there are */
+/* the game's folder on the SD card: packs, captures, lists */
 void o2n_nvn_set_game_dir(const char *dir);
 const char *o2n_nvn_game_dir(void);
+/* at start */
 void o2n_nvn_selftest(void);
 void o2n_nvn_clocks_open(void);
 
@@ -160,14 +162,16 @@ void o2n_nvn_clocks_open(void);
 /* Is p a texture, and its size and format; put a w x h picture of 4-byte
    texels into it; signal a sync. */
 bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format);
-uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h);
+uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h); /* from rgba */
 uint32_t o2n_nvn_movie_signal(void *sync);
 
 /* ---- NVN: memory held by the GPU ---- */
 
 /* fn is called for each range; held: the range must be left alone, *pool: it
    lies in pool memory either way. */
+/* every memory pool */
 void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
+/* what compression must not touch */
 void o2n_nvn_gpu_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
 bool o2n_nvn_gpu_held(uint64_t addr, uint64_t size, bool *pool);
 void o2n_nvn_gpu_pools_on(bool on);
@@ -223,12 +227,13 @@ void o2n_nvn_set_frame_ahead(uint32_t mode);
 void o2n_nvn_set_discard_pool(uint32_t slot);
 void o2n_nvn_set_premap(bool on);
 void o2n_nvn_set_cached_pools(uint32_t mode);
-void o2n_nvn_set_uncached_pools(uint32_t mode);
-void o2n_nvn_set_map_headroom(uint32_t mib);
+void o2n_nvn_set_uncached_pools(uint32_t mode); /* gpu_uncached_pools */
+void o2n_nvn_set_map_headroom(uint32_t mib); /* gpu_map_headroom_mib */
 void o2n_nvn_set_map_quick(bool on);
 /* textures and shaders */
 void o2n_nvn_set_texture_size(uint32_t size);
 void o2n_nvn_set_max_anisotropy(uint32_t max);
+/* 0: off */
 void o2n_nvn_set_shader_prefetch(uint32_t mib);
 void o2n_nvn_set_shader_swaps(const uint64_t *from, const uint64_t *to, uint32_t n);
 void o2n_nvn_set_shader_depth_off(const uint64_t *keys, uint32_t n);
@@ -237,8 +242,8 @@ void o2n_nvn_set_barrier_l2(uint32_t mode);
 void o2n_nvn_set_l2_wait(uint32_t mode);
 void o2n_nvn_set_target_barrier(uint32_t mode);
 void o2n_nvn_set_async_submit(bool on);
-void o2n_nvn_set_list_split(bool on);
-void o2n_nvn_set_kick_split(bool on);
+void o2n_nvn_set_list_split(bool on); /* default on */
+void o2n_nvn_set_kick_split(bool on); /* default off */
 void o2n_nvn_set_dry_fence(bool on);
 void o2n_nvn_set_replay_rare(bool on);
 /* drawing */
