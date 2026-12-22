@@ -121,25 +121,16 @@ class Shell : public brls::Box
 
     void show(Screen s)
     {
+        // Already there: the page stays, with what was typed in it.
         if (opened && s == screen)
         {
-            // Already there: keep the page and what was typed in it.
             if (s == Screen::Games)
                 gamesShowList();
             return;
         }
-        NavTab* tab = tabs[static_cast<size_t>(s)];
-        for (NavTab* t : tabs)
-            t->setActive(t == tab);
-        // The focus goes there from the page that is taken away.
-        desk::setParkingFocus(tab);
-        desk::clear(content, tab);
-        screen     = s;
-        opened     = true;
-        auto* page = makePage(s);
-        page->setGrow(1.0f);
-        content->addView(page);
+        replacePage(s, markTab(s));
     }
+
 
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override
@@ -150,6 +141,27 @@ class Shell : public brls::Box
     }
 
   private:
+    NavTab* markTab(Screen s)
+    {
+        NavTab* const chosen = tabs[static_cast<size_t>(s)];
+        for (NavTab* tab : tabs)
+            tab->setActive(tab == chosen);
+        return chosen;
+    }
+
+    void replacePage(Screen s, NavTab* holder)
+    {
+        // The focus waits on the tab while the page under it is taken away.
+        desk::setParkingFocus(holder);
+        desk::clear(content, holder);
+        screen = s;
+        opened = true;
+
+        brls::View* page = makePage(s);
+        page->setGrow(1.0f);
+        content->addView(page);
+    }
+
     static brls::View* makePage(Screen s)
     {
         switch (s)
@@ -256,25 +268,36 @@ class Shell : public brls::Box
 
 Shell* g_shell = nullptr;
 
-// Another checkout: all that is known is about the old one.
-void performSwitchRepo(std::string path, std::function<void()> after)
+// Drops what was learned about the checkout in use before, and asks again about the health.
+void forgetOldCheckout()
 {
-    const std::string old = std::exchange(settings().repo, path);
-    saveSettings();
     resetTasks();
     forgetHello();
     gamesForget();
     refreshDoctor();
+}
 
-    // The paths chosen for the games come along, from the old checkout or else from the one of
-    // the app's own that was used last.
-    std::string from;
-    if (stripTrailingSlashes(old) != stripTrailingSlashes(path))
-        from = enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
-    if (from.empty())
-        refreshGames();
+// The paths chosen for the games come along, from the old checkout or else from the one of
+// the app's own that was used last; then the games are read.
+void bringPathsAlong(const std::string& old, const std::string& path)
+{
+    std::string source;
+    const bool moved = stripTrailingSlashes(old) != stripTrailingSlashes(path);
+    if (moved)
+        source = enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
+
+    if (!source.empty())
+        startTask("adopt-local", {"adopt-local", source}, [](const Task&) { refreshGames(); });
     else
-        startTask("adopt-local", {"adopt-local", from}, [](const Task&) { refreshGames(); });
+        refreshGames();
+}
+
+void performSwitchRepo(std::string path, std::function<void()> after)
+{
+    const std::string old = std::exchange(settings().repo, path);
+    saveSettings();
+    forgetOldCheckout();
+    bringPathsAlong(old, path);
     if (after)
         after();
 }
