@@ -11260,105 +11260,97 @@ static void dd_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32
 
 /* --- flight recorder (diagnostic) ---------------------------------------------------
  *
- * The last FR_N records replayed on each of the first FR_QUEUES queues,
- * formatted only when dumped: when a queue's GPU channel is first seen
- * failed (the work that failed is in the submit before), at the first
- * stall report and by the highlight capture. Only when the log takes info
- * lines (RX_FR): the dumps are info lines. 16 bytes a record (4 a cache
- * line; larger entries slow every record down): where the record lies in
- * the game's command memory, its op, size and first payload word. A dump
- * reads the payload there, if that memory still holds the same record. */
+ * The last FR_N records replayed on each of the first FR_QUEUES queues, for
+ * the reports of a failed GPU channel and of a stall, and for the
+ * destination-alpha capture. An entry says where the record lies in the
+ * game's command memory. Its values are read there when it is dumped, if the
+ * game has not used that memory again since. Dumps are info lines, so the
+ * recorder only runs if the log takes those (RX_FR). */
 #define FR_QUEUES 4u
-#define FR_N 32768u /* a power of two; the GPU can be ten lists (17600 records) behind */
-#define FR_FAULT_MAX 24000u /* records dumped from the first one the GPU had not finished */
+#define FR_N 32768u         /* a power of two; the GPU can be ten lists behind, 17600 records */
+#define FR_FAULT_MAX 24000u /* the most a report lists of what the GPU had not finished */
 #define FR_DUMP_MAX 1600u
 #define FR_ADDR_MASK ((1ull << 48) - 1)
 typedef struct {
-    uint64_t at_op; /* the payload's address, the op in the top 16 bits */
-    uint16_t size;  /* the payload's size (at most O2N_NVN_REC_MAX - 8) */
-    uint16_t index; /* the record's index, low 16 bits */
-    uint32_t w0;    /* the first payload word (0 for no payload) */
+    uint64_t at_op; /* the op over the 48 bits of the payload's address; 0: free */
+    uint16_t size;  /* of the payload */
+    uint16_t index; /* the low bits of the record's number */
+    uint32_t w0;    /* the payload's first word, 0 without a payload */
 } FrEntry;
-_Static_assert(sizeof(FrEntry) == 16, "flight recorder entry");
-_Static_assert(O2N_NVN_REC_MAX - 8 <= 0xFFFF, "flight recorder payload size");
+_Static_assert(sizeof(FrEntry) == 16, "4 in a cache line: more of them slows all records");
+_Static_assert(O2N_NVN_REC_MAX - 8 <= UINT16_MAX, "size");
 static FrEntry g_fr[FR_QUEUES][FR_N];
 
-/* Inlined: a call costs a good part of a record taken the short way
-   (un_short). */
+static inline FrEntry *fr_at(uint32_t qi, uint64_t rec)
+{
+    return &g_fr[qi][rec % FR_N];
+}
+
+/* For each record. Inlined, as a call would be a good part of what a record
+   costs that is taken the short way (un_short). */
 static inline __attribute__((always_inline)) void fr_put(const NvnQueueHost *q, uint32_t op,
                                                          const void *pl, uint32_t size)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    if (qi >= FR_QUEUES) {
-        return;
+    const uint32_t qi = queue_index(q);
+    if (qi < FR_QUEUES) {
+        const uint64_t at = (uint64_t)((uintptr_t)pl + (uintptr_t)g_rec_delta);
+        FrEntry *e = fr_at(qi, q->records);
+        e->at_op = (uint64_t)op << 48 | (at & FR_ADDR_MASK);
+        e->size = (uint16_t)size;
+        e->index = (uint16_t)q->records;
+        e->w0 = size ? *(const uint32_t *)pl : 0;
     }
-    FrEntry *e = &g_fr[qi][q->records & (FR_N - 1)];
-    e->at_op = ((uint64_t)((uintptr_t)pl + (uintptr_t)g_rec_delta) & FR_ADDR_MASK) |
-               (uint64_t)op << 48;
-    e->size = (uint16_t)size;
-    e->index = (uint16_t)q->records;
-    e->w0 = size ? *(const uint32_t *)pl : 0;
 }
 
-/* Record i of queue qi: its op, payload size and up to cap payload bytes
-   into buf (*kept of them). 0: not kept (the ring has gone past it or never
-   held it), 1: kept, 2: op and size only, the game has reused that command
-   memory since (the record there differs or is gone). */
-static int fr_get(uint32_t qi, uint64_t i, uint32_t *op, uint32_t *size, uint8_t *buf,
+/* Record rec of queue qi. 0: it is not there (any more). 1: its op, its size
+   and the first *kept bytes of its payload, up to cap. 2: only op and size,
+   the game has written over it. */
+static int fr_get(uint32_t qi, uint64_t rec, uint32_t *op, uint32_t *size, uint8_t *buf,
                   uint32_t cap, uint32_t *kept)
 {
-    const FrEntry *f = &g_fr[qi][i & (FR_N - 1)];
-    if (!f->at_op || f->index != (uint16_t)i) {
+    const FrEntry *e = fr_at(qi, rec);
+    if (e->index != (uint16_t)rec || !e->at_op) {
         return 0;
     }
-    *op = (uint32_t)(f->at_op >> 48);
-    *size = f->size;
+    *op = (uint32_t)(e->at_op >> 48);
+    *size = e->size;
     *kept = 0;
-    uint64_t at = f->at_op & FR_ADDR_MASK;
-    uint32_t n = f->size < cap ? f->size : cap;
+    /* The header {op, size with header} is still in front of it? */
+    const uint64_t at = e->at_op & FR_ADDR_MASK;
+    const uint32_t n = e->size < cap ? e->size : cap;
+    if (at < 8 || !o2n_gate_readable(at - 8, 8ull + n)) {
+        return 2;
+    }
+    const uint8_t *pl = (const uint8_t *)(uintptr_t)at;
     uint32_t hdr[2], w0 = 0;
-    if (at < 8 || !o2n_gate_readable(at - 8, 8 + (uint64_t)n)) {
+    memcpy(hdr, pl - 8, sizeof(hdr));
+    memcpy(&w0, pl, e->size ? sizeof(w0) : 0);
+    if (hdr[0] != *op || hdr[1] != e->size + 8u || w0 != e->w0) {
         return 2;
     }
-    memcpy(hdr, (const void *)(uintptr_t)(at - 8), sizeof(hdr));
-    if (f->size) {
-        memcpy(&w0, (const void *)(uintptr_t)at, sizeof(w0));
-    }
-    if (hdr[0] != *op || hdr[1] != f->size + 8u || w0 != f->w0) {
-        return 2;
-    }
-    memcpy(buf, (const void *)(uintptr_t)at, n);
+    memcpy(buf, pl, n);
     *kept = n;
     return 1;
 }
 
-/* Logs the recorded records lo..hi of queue qi (those still in the ring). */
-static void fr_dump_range(uint32_t qi, uint64_t lo, uint64_t hi, const char *why, uint32_t max,
-                          bool writes);
-
-static void fr_dump(uint32_t qi, uint64_t lo, uint64_t hi, const char *why)
-{
-    fr_dump_range(qi, lo, hi, why, FR_DUMP_MAX, false);
-}
-
-/* State a record only sets for later draws: left out where only what
-   writes memory (and what it writes with) matters. */
+/* Whether a record only sets state for draws after it, which does not matter
+   for what memory they write. */
 static bool fr_state_only(uint32_t op)
 {
     switch (op) {
-    case OP_DEPTH_RANGES:
-    case OP_SCISSORS:
     case OP_BLEND:
     case OP_COLOR:
     case OP_CHMASK:
     case OP_DEPTH_STENCIL:
+    case OP_DEPTH_BOUNDS:
+    case OP_DEPTH_RANGES:
+    case OP_STENCIL:
     case OP_POLYGON:
+    case OP_POLY_OFFSET:
     case OP_MULTISAMPLE:
+    case OP_SCISSORS:
     case OP_PRIM_RESTART:
     case OP_PATCH_SIZE:
-    case OP_POLY_OFFSET:
-    case OP_STENCIL:
-    case OP_DEPTH_BOUNDS:
     case OP_STATE:
     case OP_SAMP_POOL:
     case OP_SEP_SAMPLER:
@@ -11368,81 +11360,83 @@ static bool fr_state_only(uint32_t op)
     }
 }
 
-/* A GPU fault: the GPU may be several submits behind, so the last 4096
-   records the recorder holds up to hi, without the state-only ones. */
-static void fr_dump_writes(uint32_t qi, uint64_t hi, const char *why)
-{
-    fr_dump_range(qi, 1, hi, why, 4096u, true);
-}
-
-/* A flight recorder texture or image bind: the descriptor its handle names
-   in the queue's bound texture pool, as the GPU reads it now. An empty one
-   (all words 0) reads as an image at address 0. */
+/* The descriptor of a texture or image bind, as the GPU has it now in the
+   pool bound to the queue. One with all words 0 is an image at address 0 to
+   the GPU. */
 static void fr_desc_log(const NvnQueueHost *q, uint64_t rec, uint64_t handle)
 {
-    uint32_t id = (uint32_t)(handle & 0xFFFFFu);
-    uint64_t base = q->rs.tex_pool[0], n = q->rs.tex_pool[1];
-    const uint32_t *w = base && id < n ? (const uint32_t *)gpu_cpu_any(base + id * 32ull, 32) : NULL;
+    const uint32_t qn = queue_index(q) + 1, id = (uint32_t)handle & 0xFFFFFu;
+    const uint64_t pool = q->rs.tex_pool[0], n = q->rs.tex_pool[1];
+    const uint32_t *w =
+        pool && id < n ? (const uint32_t *)gpu_cpu_any(pool + id * 32ull, 32) : NULL;
     if (!w) {
-        O2N_INFO("NVN fr q%u #%lu   descriptor %u: not readable (pool at 0x%lx, %lu ids)",
-                 (uint32_t)(q - g_nvn.queues) + 1, (unsigned long)rec, id, (unsigned long)base,
-                 (unsigned long)n);
+        O2N_INFO("NVN fr q%u #%lu   descriptor %u: not readable (pool at 0x%lx, %lu ids)", qn,
+                 LU(rec), id, LU(pool), LU(n));
         return;
     }
-    if (!(w[0] | w[1] | w[2] | w[3] | w[4] | w[5] | w[6] | w[7])) {
-        O2N_INFO("NVN fr q%u #%lu   descriptor %u: empty (all words 0)",
-                 (uint32_t)(q - g_nvn.queues) + 1, (unsigned long)rec, id);
+    uint32_t any = 0;
+    for (uint32_t i = 0; i < 8; i++) {
+        any |= w[i];
+    }
+    if (!any) {
+        O2N_INFO("NVN fr q%u #%lu   descriptor %u: empty (all words 0)", qn, LU(rec), id);
         return;
     }
+    const uint32_t width = (w[4] & 0xFFFFu) + 1, height = (w[5] & 0xFFFFu) + 1;
+    const uint32_t depth = (w[5] >> 16 & 0x3FFFu) + 1, kind = w[2] >> 21 & 7u;
     O2N_INFO("NVN fr q%u #%lu   descriptor %u: image at 0x%lx, header kind %u, %ux%ux%u, words "
              "%08x %08x %08x %08x %08x %08x %08x %08x",
-             (uint32_t)(q - g_nvn.queues) + 1, (unsigned long)rec, id, (unsigned long)tic_addr(w),
-             (w[2] >> 21) & 7u, (w[4] & 0xFFFFu) + 1, (w[5] & 0xFFFFu) + 1,
-             ((w[5] >> 16) & 0x3FFFu) + 1, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+             qn, LU(rec), id, LU(tic_addr(w)), kind, width, height, depth, w[0], w[1], w[2], w[3],
+             w[4], w[5], w[6], w[7]);
 }
 
+/* Logs the records lo to hi of queue qi that are still there, the last max
+   of them; with writes without those of fr_state_only. */
 static void fr_dump_range(uint32_t qi, uint64_t lo, uint64_t hi, const char *why, uint32_t max,
                           bool writes)
 {
-    if (qi >= FR_QUEUES || hi < lo) {
+    if (qi >= FR_QUEUES || lo > hi) {
         return;
     }
     const NvnQueueHost *q = &g_nvn.queues[qi];
-    if (hi > q->records) {
-        hi = q->records;
-    }
-    uint64_t oldest = q->records >= FR_N ? q->records - FR_N + 1 : 1;
-    if (lo < oldest) {
-        lo = oldest;
-    }
-    if (hi - lo + 1 > max) {
-        lo = hi - max + 1;
-    }
-    O2N_INFO("NVN flight recorder: queue %u records %lu-%lu (%s)%s", qi + 1, (unsigned long)lo,
-             (unsigned long)hi, why, writes ? "; records that only set state left out" : "");
+    const uint64_t newest = q->records, oldest = newest >= FR_N ? newest - FR_N + 1 : 1;
+    hi = hi > newest ? newest : hi;
+    lo = lo < oldest ? oldest : lo;
+    lo = hi - lo + 1 > max ? hi - max + 1 : lo;
+    O2N_INFO("NVN flight recorder: queue %u records %lu-%lu (%s)%s", qi + 1, LU(lo), LU(hi), why,
+             writes ? "; records that only set state left out" : "");
     for (uint64_t i = lo; i <= hi; i++) {
-        uint8_t buf[512];
-        memset(buf, 0, sizeof(buf));
+        uint8_t pl[512] = {0};
         uint32_t op, size, kept;
-        int k = fr_get(qi, i, &op, &size, buf, sizeof(buf), &kept);
-        if (!k || (writes && fr_state_only(op))) {
+        const int got = fr_get(qi, i, &op, &size, pl, sizeof(pl), &kept);
+        if (!got || (writes && fr_state_only(op))) {
             continue;
         }
-        const char *name = op < OP_COUNT && k_op_name[op] ? k_op_name[op] : "?";
-        if (k == 2) {
+        if (got == 2) {
             O2N_INFO("NVN fr q%u #%lu %s: %u payload bytes (the game has reused that command "
                      "memory since)",
-                     qi + 1, (unsigned long)i, name, size);
+                     qi + 1, LU(i), op_name(op), size);
             continue;
         }
         char d[200];
-        cap_format(d, sizeof(d), op, buf, kept);
-        O2N_INFO("NVN fr q%u #%lu %s%s: %s", qi + 1, (unsigned long)i, name,
-                 size > kept ? " (truncated)" : "", d);
-        if (op == OP_TEXTURE || op == OP_SEP_TEXTURE || op == OP_IMAGE) {
-            fr_desc_log(q, i, ((const RecHandle *)buf)->handle);
+        cap_format(d, sizeof(d), op, pl, kept);
+        O2N_INFO("NVN fr q%u #%lu %s%s: %s", qi + 1, LU(i), op_name(op),
+                 kept < size ? " (truncated)" : "", d);
+        if (op == OP_IMAGE || op == OP_TEXTURE || op == OP_SEP_TEXTURE) {
+            fr_desc_log(q, i, ((const RecHandle *)pl)->handle);
         }
     }
+}
+
+static void fr_dump(uint32_t qi, uint64_t lo, uint64_t hi, const char *why)
+{
+    fr_dump_range(qi, lo, hi, why, FR_DUMP_MAX, false);
+}
+
+/* For a GPU fault, which can be some submits behind: 4096 records up to hi. */
+static void fr_dump_writes(uint32_t qi, uint64_t hi, const char *why)
+{
+    fr_dump_range(qi, 1, hi, why, 4096, true);
 }
 
 /* --- pass summary (diagnostic) -----------------------------------------------------
