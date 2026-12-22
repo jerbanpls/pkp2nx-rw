@@ -426,12 +426,13 @@ bool vd_worker_start(void)
             threadClose(&worker);
         }
     }
-    if (R_FAILED(rc)) {
-        O2N_ERR("vdec: decoder worker thread: 0x%x; nn::codec movies cannot play", rc);
-        return false;
+    const bool up = R_SUCCEEDED(rc);
+    if (up) {
+        __atomic_store_n(&g_vd.worker_up, true, __ATOMIC_RELEASE);
+    } else {
+        O2N_ERR("vdec: no thread for the decoder worker (0x%x): nn::codec movies cannot play", rc);
     }
-    __atomic_store_n(&g_vd.worker_up, true, __ATOMIC_RELEASE);
-    return true;
+    return up;
 }
 
 bool o2n_vdec_start(void)
