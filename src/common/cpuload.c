@@ -41,10 +41,14 @@ uint64_t o2n_cpu_delta(O2nCpuTable *table, uint64_t tid, uint64_t cpu)
     O2nCpuSeen *vacant = 0;
     for (unsigned i=0; i<O2N_CPU_SEEN; ++i) {
         O2nCpuSeen *sample = table->e + (tid+i)%O2N_CPU_SEEN;
-        if (!sample->pass || table->pass-sample->pass > 1) {
+        if (!sample->pass) {
             if (!vacant) vacant = sample;
-            if (!sample->pass) break;
-        } else if (sample->tid == tid) {
+            break;
+        }
+        /* Also after a pass that missed the thread, or its whole life's time
+         * would count as this pass's. */
+        if (table->pass-sample->pass > 1 && !vacant && sample->tid != tid) vacant = sample;
+        if (sample->tid == tid) {
             uint64_t previous = sample->cpu;
             sample->pass = table->pass;
             sample->cpu = cpu;

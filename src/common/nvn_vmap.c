@@ -132,11 +132,11 @@ uint32_t o2n_cpuaddr_in_pool(uint64_t a, uint64_t n, uint64_t cpu, uint64_t size
 uint64_t o2n_copy_extent(int32_t width, int32_t height, int32_t depth,
                          uint32_t bw, uint32_t bh, uint32_t bpb, int64_t row, int64_t image)
 {
-    if (width<=0 || height<=0 || depth<=0 || !bw || !bh || !bpb) return 0;
+    if (width<=0 || height<=0 || !bw || !bh || !bpb) return 0;
     uint64_t columns=1+((uint64_t)width-1)/bw;
     uint64_t rows=1+((uint64_t)height-1)/bh;
     uint64_t last=columns*bpb;
     uint64_t stride=row>0?(uint64_t)row:last;
     uint64_t plane=image>0?(uint64_t)image:stride*rows;
-    return (uint64_t)(depth-1)*plane+(rows-1)*stride+last;
+    return (uint64_t)(depth>0?depth-1:0)*plane+(rows-1)*stride+last;
 }

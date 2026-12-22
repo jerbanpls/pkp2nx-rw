@@ -172,6 +172,8 @@ bool o2n_nvn_tic_view_dims(uint32_t tic[8],uint32_t image_dk,uint32_t view_dk)
     uint32_t width=(tic[4]&65535)+1,height=(tic[5]&65535)+1;
     width=((width+iw-1)/iw)*vw;
     height=((height+ih-1)/ih)*vh;
+    if(width>65536)width=65536;
+    if(height>65536)height=65536;
     tic[4]=(tic[4]&0xffff0000u)|((width-1)&65535);
     tic[5]=(tic[5]&0xffff0000u)|((height-1)&65535);
     return true;

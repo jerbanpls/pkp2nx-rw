@@ -49,43 +49,53 @@ void o2n_pgate_ctl_init(O2nPgateCtl *ctl, uint32_t fps, uint32_t limit)
 uint32_t o2n_pgate_ctl_note_fewer(O2nPgateCtl *ctl, uint32_t group, uint64_t elapsed,
                                   uint64_t work, uint64_t smaller)
 {
+    if (!group) return ctl->k;
     ++ctl->groups;
-    uint64_t cost = work > elapsed ? work : elapsed;
-    uint64_t budget = (uint64_t)group * REFRESH;
     if (ctl->since_down && ++ctl->since_down > O2N_PGATE_SPARE_N) {
+        /* The last drop held: the next one needs the usual proof only. */
         ctl->since_down = 0;
         ctl->spare_need = O2N_PGATE_SPARE_N;
     }
+    uint64_t cost = work > elapsed ? work : elapsed;
+    uint64_t budget = (uint64_t)group * REFRESH;
     if (cost > budget + O2N_PGATE_HITCH_US) {
         ++ctl->hitches;
         ctl->spare = 0;
         return ctl->k;
     }
-    if (ctl->settle) {
+    if (group == ctl->k && ctl->settle) {
         --ctl->settle;
-        return ctl->k;
+    } else if (group >= ctl->k) {
+        /* Groups shorter than k say nothing about whether k is enough. */
+        int64_t debt = ctl->lag_us - ctl->lag_us/8 + (int64_t)cost - (int64_t)budget;
+        ctl->lag_us = debt > 0 ? debt : 0;
+        if (debt > (int64_t)O2N_PGATE_LAG_US && ctl->k < ctl->k_max) {
+            if (ctl->since_down) {
+                /* Dropped too early: ask for twice the proof next time. */
+                uint32_t twice = 2*ctl->spare_need;
+                ctl->spare_need = twice < O2N_PGATE_SPARE_MAX ? twice : O2N_PGATE_SPARE_MAX;
+                ctl->since_down = 0;
+            }
+            ++ctl->ups;
+            ++ctl->k;
+            ctl->lag_us = 0;
+            ctl->spare = ctl->settle = 0;
+            return ctl->k;
+        }
     }
-    int64_t debt = ctl->lag_us - (ctl->lag_us >> 3) + (int64_t)cost - (int64_t)budget;
-    ctl->lag_us = debt > 0 ? debt : 0;
-    if (debt > O2N_PGATE_LAG_US && ctl->k < ctl->k_max) {
-        if (ctl->since_down && ctl->spare_need < O2N_PGATE_SPARE_MAX)
-            ctl->spare_need *= 2;
-        ctl->since_down = 0;
-        ++ctl->ups;
-        ++ctl->k;
-    } else if (ctl->k > ctl->k_min && smaller && smaller <= (ctl->k-1)*REFRESH*3/4 &&
-               debt < REFRESH/2) {
-        if (++ctl->spare < ctl->spare_need) return ctl->k;
+    bool fits = work && smaller && group <= ctl->k && ctl->k > ctl->k_min &&
+                ctl->lag_us < (int64_t)(REFRESH/2) &&
+                smaller*4 < (uint64_t)(ctl->k-1)*REFRESH*3;
+    ctl->spare = fits ? ctl->spare+1 : 0;
+    if (ctl->spare >= ctl->spare_need) {
+        --ctl->k;
+        ++ctl->downs;
+        ctl->lag_us = 0;
+        ctl->spare = 0;
         ctl->settle = O2N_PGATE_SETTLE_N;
         ctl->since_down = 1;
-        ++ctl->downs;
-        --ctl->k;
-    } else {
-        ctl->spare = 0;
-        return ctl->k;
     }
-    ctl->lag_us = 0;
-    ctl->spare = 0;
+    if (ctl->k < ctl->k_min) ctl->k = ctl->k_min;
     return ctl->k;
 }
 
@@ -122,21 +132,23 @@ uint32_t o2n_steps_next(O2nSteps *steps, uint64_t duration)
 int o2n_sgt_step(O2nSgtCount *state, uint64_t ns, uint64_t high, uint64_t low,
                  uint32_t down, uint32_t up)
 {
+    /* Below zero: frames too slow in a row. A fast frame takes one of them
+       away; a slow one ends a run of fast ones. */
     if (ns > high) {
-        state->count = state->count < 0 ? state->count-1 : -1;
-        if ((uint32_t)-state->count >= down) {
-            state->count = 0;
-            state->shrunk = true;
-            return 0;
-        }
-    } else if (ns < low) {
-        state->count = state->count > 0 ? state->count+1 : 1;
-        if ((uint32_t)state->count >= up) {
-            state->count = 0;
-            if (state->shrunk) return 1;
-        }
-    } else state->count = 0;
-    return -1;
+        state->count = (state->count < 0 ? state->count : 0) - 1;
+        if (-(int64_t)state->count < (int64_t)down) return -1;
+        state->count = 0;
+        state->shrunk = true;
+        return 0;
+    }
+    if (ns >= low) {
+        state->count = 0;
+        return -1;
+    }
+    ++state->count;
+    if ((int64_t)state->count < (int64_t)up) return -1;
+    state->count = 0;
+    return state->shrunk ? 1 : -1;
 }
 
 uint64_t o2n_repeat_hash(const void *p, uint32_t n, uint64_t seed)
@@ -151,6 +163,7 @@ uint64_t o2n_repeat_hash(const void *p, uint32_t n, uint64_t seed)
 /* Preserve an existing match, otherwise select an unused or oldest slot. */
 static unsigned position(const O2nRepeat *table, uint64_t key)
 {
+    /* The callers turn key 0, which marks an empty slot, into 1. */
     unsigned start = (key * UINT64_C(11400714819323198485)) >> 54;
     unsigned oldest = start;
     for (unsigned step = 0; step < O2N_REPEAT_PROBE; ++step) {
@@ -164,6 +177,7 @@ static unsigned position(const O2nRepeat *table, uint64_t key)
 
 bool o2n_repeat_seen(O2nRepeat *table, uint64_t key, uint32_t gen)
 {
+    if (!key) key = 1;
     O2nRepeatEntry *slot = table->e + position(table,key);
     bool changed = slot->key != key;
     bool recent = changed && slot->key && gen-slot->last <= 1;
@@ -176,12 +190,14 @@ bool o2n_repeat_seen(O2nRepeat *table, uint64_t key, uint32_t gen)
 
 uint32_t o2n_repeat_streak(const O2nRepeat *table, uint64_t key, uint32_t gen)
 {
+    if (!key) key = 1;
     const O2nRepeatEntry *slot = table->e + position(table,key);
     return slot->key == key && slot->last == gen ? slot->streak : 0;
 }
 
 uint32_t o2n_repeat_age(const O2nRepeat *table, uint64_t key, uint32_t gen)
 {
+    if (!key) key = 1;
     const O2nRepeatEntry *slot = table->e + position(table,key);
     return slot->key == key && slot->last <= gen ? gen-slot->last : UINT32_MAX;
 }

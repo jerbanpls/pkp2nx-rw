@@ -9,7 +9,8 @@ static bool integer(uint32_t bits, bool sign, uint32_t *answer)
 {
     bool negative = bits >> 31;
     int power = (int)((bits>>23)&255)-127;
-    if (power > 31 || (!sign && negative && (bits<<1))) return false;
+    /* Unsigned: what rounds to 0 from below still converts. */
+    if (power > 31 || (!sign && negative && power >= 0)) return false;
     uint32_t mantissa = (bits & 0x7fffff) | 0x800000;
     uint32_t magnitude = power<0 ? 0 : power<23 ? mantissa>>(23-power) : mantissa<<(power-23);
     if (sign && magnitude > (negative ? 0x80000000u : 0x7fffffffu)) return false;
