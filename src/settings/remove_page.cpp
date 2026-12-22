@@ -6,12 +6,10 @@
 #include "screens.hpp"
 
 #include <atomic>
-#include <chrono>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 extern "C" {
@@ -72,6 +70,9 @@ std::string formatUninstallList(const Game& game, const O2nRemovePlan& plan)
     return out;
 }
 
+// A plan is about 80 KiB: it stays off the stack and is shared, not copied.
+using PlanPtr = std::shared_ptr<O2nRemovePlan>;
+
 struct ProgressCtx
 {
     std::atomic<uint32_t> removed{0};
@@ -83,8 +84,21 @@ void onRemoveProgress(void* ctx, uint32_t removed)
     static_cast<ProgressCtx*>(ctx)->removed.store(removed);
 }
 
+// The count on the dialog, refreshed on the UI thread until the job is done.
+// It must not wait inside brls::async: borealis has one thread for those
+// tasks, and the removal itself needs it.
+void showProgress(std::shared_ptr<ProgressCtx> progress, brls::Label* status)
+{
+    brls::delay(200, [progress, status]() {
+        if (progress->done.load())
+            return; // the dialog and its label may be gone
+        status->setText("Removing (" + std::to_string(progress->removed.load()) + ")");
+        showProgress(progress, status);
+    });
+}
+
 void executeRemoval(const std::string& rootDir, const std::string& folder, const std::string& title,
-                    const O2nRemovePlan& plan, std::function<void(bool, std::string)> onDone)
+                    PlanPtr plan, std::function<void(bool, std::string)> onDone)
 {
     auto* box = column();
     box->setPadding(40.0f);
@@ -95,35 +109,21 @@ void executeRemoval(const std::string& rootDir, const std::string& folder, const
     dlg->setCancelable(false);
     dlg->open();
 
-    auto pctx = std::make_shared<ProgressCtx>();
-
-    brls::async([pctx, statusLbl]() {
-        while (!pctx->done.load())
-        {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-            if (pctx->done.load())
-                break;
-            uint32_t count = pctx->removed.load();
-            brls::sync([pctx, statusLbl, count]() {
-                if (!pctx->done.load())
-                    statusLbl->setText("Removing (" + std::to_string(count) + ")");
-            });
-        }
-    });
-
-    brls::async([pctx, dlg, rootDir, folder, title, plan, onDone]() {
+    auto progress = std::make_shared<ProgressCtx>();
+    brls::async([progress, dlg, rootDir, folder, title, plan, onDone]() {
         char err[O2N_PATH_MAX + 64] = {};
-        int rc = o2n_remove_run(rootDir.c_str(), folder.c_str(), title.c_str(), &plan,
-                                onRemoveProgress, pctx.get(), err, sizeof(err));
-        pctx->done.store(true);
+        bool ok = o2n_remove_run(rootDir.c_str(), folder.c_str(), title.c_str(), plan.get(),
+                                 onRemoveProgress, progress.get(), err, sizeof(err)) == 0;
+        progress->done.store(true); // before the dialog closes
         std::string errMsg(err);
-        brls::sync([dlg, rc, errMsg, onDone]() {
-            dlg->close([rc, errMsg, onDone]() {
+        brls::sync([dlg, ok, errMsg, onDone]() {
+            dlg->close([ok, errMsg, onDone]() {
                 if (onDone)
-                    onDone(rc == 0, errMsg);
+                    onDone(ok, errMsg);
             });
         });
     });
+    showProgress(progress, statusLbl);
 }
 
 class RemovePage : public Page
@@ -139,18 +139,18 @@ class RemovePage : public Page
 
         content->addView(section("On the SD card"));
 
+        auto partPlan     = std::make_shared<O2nRemovePlan>();
         uint32_t rowCount = 0;
         for (unsigned part = 0; part < O2N_RM_PARTS; ++part)
         {
-            O2nRemovePlan partPlan{};
             char err[256] = {};
             if (o2n_remove_plan(rootDir.c_str(), folderName.c_str(), titleName.c_str(),
-                                O2N_RM_BIT(part), &partPlan, err, sizeof(err)) != 0)
+                                O2N_RM_BIT(part), partPlan.get(), err, sizeof(err)) != 0)
             {
                 content->addView(text(err, 19.0f));
                 return;
             }
-            if (partPlan.count == 0)
+            if (partPlan->count == 0)
                 continue;
 
             ++rowCount;
@@ -165,7 +165,7 @@ class RemovePage : public Page
             });
             s.cell = cell;
             addSetting(content, s);
-            setNote(s, formatPartNote(game, partPlan));
+            setNote(s, formatPartNote(game, *partPlan));
         }
 
         if (rowCount == 0)
@@ -208,10 +208,10 @@ class RemovePage : public Page
 
         confirm(msg, "Remove",
                 [this]() {
-                    O2nRemovePlan plan{};
-                    char err[256] = {};
+                    auto plan = std::make_shared<O2nRemovePlan>();
+                    char err[O2N_PATH_MAX + 64] = {};
                     if (o2n_remove_plan(rootDir.c_str(), folderName.c_str(), titleName.c_str(),
-                                        selectedBits, &plan, err, sizeof(err)) != 0)
+                                        selectedBits, plan.get(), err, sizeof(err)) != 0)
                     {
                         alert("Couldn't remove", err);
                         return;
@@ -243,16 +243,16 @@ void startUninstall(int index)
     std::string title   = gameTitleName(game);
     std::string display = game.displayName();
 
-    O2nRemovePlan plan{};
-    char err[256] = {};
+    auto plan           = std::make_shared<O2nRemovePlan>();
+    char err[O2N_PATH_MAX + 64] = {};
     if (o2n_remove_plan(rootDir.c_str(), folder.c_str(), title.c_str(), O2N_RM_BIT(O2N_RM_GAME),
-                        &plan, err, sizeof(err)) != 0)
+                        plan.get(), err, sizeof(err)) != 0)
     {
         alert("Couldn't uninstall", err);
         return;
     }
 
-    std::string what = formatUninstallList(game, plan);
+    std::string what = formatUninstallList(game, *plan);
     std::string msg  = "Uninstall " + display + "?\n\nDeletes " + what + " on the SD card.";
     confirm(msg, "Uninstall",
             [index, rootDir, folder, title, plan]() {

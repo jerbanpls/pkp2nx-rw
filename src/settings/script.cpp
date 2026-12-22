@@ -8,6 +8,7 @@
 #include <borealis.hpp>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>

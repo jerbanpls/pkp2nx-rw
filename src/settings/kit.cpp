@@ -179,7 +179,6 @@ brls::Label* text(const std::string& value, float size, NVGcolor c)
     lbl->setText(value);
     lbl->setFontSize(size);
     lbl->setTextColor(c);
-    lbl->setSingleLine(true);
     return lbl;
 }
 
@@ -189,7 +188,7 @@ brls::Label* note(const std::string& value, float size)
     lbl->setText(value);
     lbl->setFontSize(size);
     lbl->setTextColor(color::secondary());
-    lbl->setSingleLine(false);
+    lbl->setIsWrapping(true);
     return lbl;
 }
 
@@ -273,12 +272,13 @@ Page::Page()
     setHideHighlight(true);
     setHideClickAnimation(true);
 
+    // Hidden from the hints, and repeating while the direction is held.
     registerAction(
         "", brls::BUTTON_NAV_UP,
-        [this](brls::View*) { return handleVertical(brls::FocusDirection::UP); }, true);
+        [this](brls::View*) { return handleVertical(brls::FocusDirection::UP); }, true, true);
     registerAction(
         "", brls::BUTTON_NAV_DOWN,
-        [this](brls::View*) { return handleVertical(brls::FocusDirection::DOWN); }, true);
+        [this](brls::View*) { return handleVertical(brls::FocusDirection::DOWN); }, true, true);
 }
 
 brls::View* Page::getDefaultFocus()
@@ -331,9 +331,7 @@ bool Page::handleVertical(brls::FocusDirection direction)
     {
         probingEdge = true;
         hitEdge     = false;
-        brls::View* next = focused->getParent()
-                               ? focused->getParent()->getNextFocus(direction, focused)
-                               : nullptr;
+        brls::View* next = focused->getNextFocus(direction, focused);
         probingEdge = false;
         if (next && !hitEdge)
             return false;
