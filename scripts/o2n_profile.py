@@ -147,7 +147,8 @@ def files(path, version=None):
     folder = profile_folder(path)
     if folder is None:
         return [(path, "single")]
-    order = [(os.path.join(folder, PROFILE_NAME), "title")]
+    title = os.path.join(path, PROFILE_NAME) if folder == path else path
+    order = [(title, "title")]
     patch_dirs = [os.path.join(folder, PATCH_DIR)]
     if versions(path):
         own = version_dir(path, version)
@@ -212,8 +213,11 @@ def where_local(path):
 
 def local_exefs(path):
     """The dump's exefs folder as local.ini has it, or ""."""
+    folder = profile_folder(path)
+    if folder is None:
+        return ""
     try:
-        with open(os.path.join(profile_folder(path) or "", LOCAL_NAME)) as f:
+        with open(os.path.join(folder, LOCAL_NAME)) as f:
             return next((v for k, v in map(_split, f) if k == "exefs"), "")
     except OSError:
         return ""
@@ -254,8 +258,10 @@ def version_dir(path, version=None):
 def version_keys(path, version):
     """{key: value} of one version's version.ini ({} without the file)."""
     folder = version_dir(path, version)
+    if folder is None:
+        return {}
     try:
-        with open(os.path.join(folder or "", VERSION_NAME), encoding="utf-8") as f:
+        with open(os.path.join(folder, VERSION_NAME), encoding="utf-8") as f:
             pairs = [line.split("#", 1)[0].split("=", 1) for line in f]
     except OSError:
         return {}
@@ -369,8 +375,8 @@ def chosen_version(path):
 # runtime and the settings app never go there: they are the same for each game.
 OUTPUT_ENV = "O2N_OUTPUT"
 
-_WIN_PATH = re.compile(r"([A-Za-z]):(?:[\\/](.*))?", re.S)
-_WSL_PATH = re.compile(r"[\\/]{2}wsl(?:\$|\.localhost)[\\/][^\\/]+(?:[\\/](.*))?", re.I | re.S)
+_WIN_PATH = re.compile(r"([A-Za-z]):(?:[\\/](.*))?")
+_WSL_PATH = re.compile(r"[\\/]{2}wsl(?:\$|\.localhost)[\\/][^\\/]+(?:[\\/](.*))?", re.I)
 
 
 def in_wsl():
@@ -453,7 +459,7 @@ def pack_path(folder, version=None, profile=None):
 # Tools compare before they copy or build anything, because the console would
 # refuse at start. A file that is missing or unreadable is no evidence.
 
-_MODULE_ID = re.compile(r"(rtld|main|sdk|subsdk\d|nro\d{1,2})\s+([0-9a-fA-F]+)", re.A)
+_MODULE_ID = re.compile(r"(rtld|main|sdk|subsdk[0-9]|nro[0-9]{1,2})\s+([0-9a-fA-F]+)")
 _NRR_LIMIT = 16 * 1024 * 1024
 _NSO_ID = slice(0x40, 0x60)
 
