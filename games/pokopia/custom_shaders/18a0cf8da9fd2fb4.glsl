@@ -11,7 +11,6 @@
 #version 450 core
 #extension GL_ARB_gpu_shader_int64 : enable
 #extension GL_ARB_shader_ballot : enable
-#extension GL_ARB_shader_group_vote : enable
 #pragma optionNV(fastmath off)
 
 layout (local_size_x = 8, local_size_y = 8) in;
