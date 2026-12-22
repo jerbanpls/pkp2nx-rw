@@ -1,236 +1,270 @@
-// Pokopia: faster forms of the sound engine's two float filters, which run
-// on its audio thread for every voice (rain and water play many). Source of
-// patches/80-audio.ini: run scripts/o2n_cave.py on this file after a change.
+// The Audio filters row: quicker versions of two float biquad filters that
+// the sound engine runs on the audio thread for each playing voice, and rain
+// or water mean many voices. After a change run scripts/o2n_cave.py on this
+// file; it writes patches/80-audio.ini.
 //
-// The game's filter object: coefficients c0..c4 at +0x08..+0x18, the number
-// of channel states n at +0x1c, from +0x24 the input history (x1, x2) of each
-// channel, then the output history (y1, y2) of each. Per sample:
-//   y = x1*c1, + x0*c0, + x2*c2, + y1*c3, + y2*c4
-// summed in that order with fused multiply-adds. Both functions then clear
-// the states of the channels they did not filter.
+// A filter object holds five coefficients c0..c4 (feedback terms are added,
+// not subtracted) at +0x08..+0x18, its channel count at +0x1c, then from +0x24
+// two past inputs per channel and after all of those two past outputs per
+// channel. A sample is
+//     out = in*c0 + in1*c1 + in2*c2 + out1*c3 + out2*c4
+// accumulated with fused multiply-adds, starting from the in1 term. Channels
+// that a call does not filter get their history zeroed, as in the game.
 //
-// The cave is read-only and both are leaf functions: no stack, no
-// variables, only caller-saved registers (x4..x15, v0..v7, v16..v31).
+// Both routines are leaves with no stack and no writable data (the cave is
+// read-only) and use caller-saved registers only.
 
 //! base = 0x700
 //! option = audio:game off Audio filters: Game's code
 //! option = audio:fast on Audio filters: Faster
-//! patch = @audio:fast main+0x120ec24 0xbc424d00 b:{bq_mono} one-channel filter
-//! patch = @audio:fast main+0x120f264 0x91009008 b:{bq_multi} interleaved filter
+//! patch = @audio:fast main+0x120ec24 0xbc424d00 b:{filter_single} one-channel filter
+//! patch = @audio:fast main+0x120f264 0x91009008 b:{filter_interleaved} interleaved filter
 
     .text
-    .global bq_mono
-    .global bq_multi
+    .global filter_single
+    .global filter_interleaved
 
-// One sample of the one-channel filter, at [x1 + off]: the new input goes to
-// x0 and the output to t. y2*c4 is added before y1*c3 (the game: after), so
-// a sample waits for one multiply-add on the last output, not two and a move.
-.macro MONO_STEP x0, x1, x2, t, y1, y2, off
-    ldr     \x0, [x1, #\off]
-    fmul    \t, \x1, s17
-    fmadd   \t, \x0, s16, \t
-    fmadd   \t, \x2, s18, \t
-    fmadd   \t, \y2, s20, \t
-    fmadd   \t, \y1, s19, \t
-    str     \t, [x1, #\off]
+// ---- one channel, main+0x120ec20 -----------------------------------------
+// The patch replaces the second instruction. x0 = filter, x1 = samples,
+// overwritten in place, w2 = sample count. Here the out2 term is added before
+// the out1 term (the game does the opposite), so that each sample depends on
+// the previous output through one multiply-add only; the last bit of a result
+// can differ.
+object      .req x0
+buffer      .req x1
+count       .req w2
+in_hist     .req x8
+out_hist    .req x9
+channels    .req w10
+remain      .req w11
+index       .req x11
+
+// The sample at byte `at`: `new` receives it, `out` the result.
+.macro biquad_sample new, prev1, prev2, out, back1, back2, at
+    ldr     \new, [buffer, #\at]
+    fmul    \out, \prev1, s17
+    fmadd   \out, \new, s16, \out
+    fmadd   \out, \prev2, s18, \out
+    fmadd   \out, \back2, s20, \out
+    fmadd   \out, \back1, s19, \out
+    str     \out, [buffer, #\at]
 .endm
 
-// main+0x120ec20, entered after its first instruction: x0 the filter, x1 the
-// samples (filtered in place), w2 how many. Results may differ from the
-// game's in the last bit.
+// s0, s1, s4 take turns holding inputs and s2, s3, s5 outputs, so that a
+// round of three samples leaves the newest where the round began, unmoved.
     .p2align 4
-bq_mono:
-    ldr     w10, [x0, #0x1c]
-    add     x8, x0, #0x24
-    add     x9, x8, w10, uxtw #3
-    ldp     s0, s1, [x8]            // x1, x2
-    ldp     s2, s3, [x9]            // y1, y2
-    ldp     s16, s17, [x0, #0x08]   // c0, c1
-    ldp     s18, s19, [x0, #0x10]   // c2, c3
-    ldr     s20, [x0, #0x18]        // c4
-    // Three samples a round. Inputs live in s0, s1, s4 and outputs in s2,
-    // s3, s5; their roles turn each sample, so no value is moved.
-    subs    w11, w2, #3
-    b.lo    .Lmono_rest
-.Lmono_round:
-    MONO_STEP s4, s0, s1, s5, s2, s3, 0
-    MONO_STEP s1, s4, s0, s3, s5, s2, 4
-    MONO_STEP s0, s1, s4, s2, s3, s5, 8
-    add     x1, x1, #12
-    subs    w11, w11, #3
-    b.hs    .Lmono_round
-.Lmono_rest:
-    adds    w11, w11, #3            // 0, 1 or 2 samples left
-    b.eq    .Lmono_save0
-    MONO_STEP s4, s0, s1, s5, s2, s3, 0
-    cmp     w11, #1
-    b.eq    .Lmono_save1
-    MONO_STEP s1, s4, s0, s3, s5, s2, 4
-    stp     s1, s4, [x8]
-    stp     s3, s5, [x9]
-    b       .Lmono_clear
-.Lmono_save1:
-    stp     s4, s0, [x8]
-    stp     s5, s2, [x9]
-    b       .Lmono_clear
-.Lmono_save0:
-    stp     s0, s1, [x8]
-    stp     s2, s3, [x9]
-.Lmono_clear:                       // channels 1..n-1
-    cmp     w10, #2
-    b.lo    .Lmono_done
-    mov     w11, #1
-.Lmono_clear_one:
-    str     xzr, [x8, x11, lsl #3]
-    str     xzr, [x9, x11, lsl #3]
-    add     w11, w11, #1
-    cmp     w11, w10
-    b.lo    .Lmono_clear_one
-.Lmono_done:
+filter_single:
+    ldr     channels, [object, #0x1c]
+    add     in_hist, object, #0x24
+    add     out_hist, in_hist, channels, uxtw #3
+    ldp     s0, s1, [in_hist]
+    ldp     s2, s3, [out_hist]
+    ldp     s16, s17, [object, #0x08]
+    ldp     s18, s19, [object, #0x10]
+    ldr     s20, [object, #0x18]
+    subs    remain, count, #3
+    b.lo    .Ltail
+.Lthree:
+    biquad_sample s4, s0, s1, s5, s2, s3, 0
+    biquad_sample s1, s4, s0, s3, s5, s2, 4
+    biquad_sample s0, s1, s4, s2, s3, s5, 8
+    add     buffer, buffer, #12
+    subs    remain, remain, #3
+    b.hs    .Lthree
+// 0 to 2 samples are left. Each exit stores the history from the registers
+// that hold it at that point.
+.Ltail:
+    adds    remain, remain, #3
+    b.eq    .Lkeep_none_extra
+    biquad_sample s4, s0, s1, s5, s2, s3, 0
+    cmp     remain, #1
+    b.eq    .Lkeep_one_extra
+    biquad_sample s1, s4, s0, s3, s5, s2, 4
+    stp     s1, s4, [in_hist]
+    stp     s3, s5, [out_hist]
+    b       .Lothers
+.Lkeep_one_extra:
+    stp     s4, s0, [in_hist]
+    stp     s5, s2, [out_hist]
+    b       .Lothers
+.Lkeep_none_extra:
+    stp     s0, s1, [in_hist]
+    stp     s2, s3, [out_hist]
+.Lothers:                           // zero every channel but the first
+    cmp     channels, #2
+    b.lo    .Lsingle_end
+    mov     remain, #1
+.Lzero_other:
+    str     xzr, [in_hist, index, lsl #3]
+    str     xzr, [out_hist, index, lsl #3]
+    add     remain, remain, #1
+    cmp     remain, channels
+    b.lo    .Lzero_other
+.Lsingle_end:
     ret
 
-// One frame of g channels side by side: inputs from [x6], outputs to [x7],
-// both then a frame on (x13 bytes). The game's operations in the game's
-// order, a channel to a lane.
-.macro FRAME g, x0, x1, x2, t, y1, y2
-  .if \g == 1
-    ld1     {\x0\().s}[0], [x6], x13
-    fmul    \t\().2s, \x1\().2s, v16.s[1]
-    fmla    \t\().2s, \x0\().2s, v16.s[0]
-    fmla    \t\().2s, \x2\().2s, v16.s[2]
-    fmla    \t\().2s, \y1\().2s, v16.s[3]
-    fmla    \t\().2s, \y2\().2s, v17.s[0]
-    st1     {\t\().s}[0], [x7], x13
-  .elseif \g == 2
-    ld1     {\x0\().2s}, [x6], x13
-    fmul    \t\().2s, \x1\().2s, v16.s[1]
-    fmla    \t\().2s, \x0\().2s, v16.s[0]
-    fmla    \t\().2s, \x2\().2s, v16.s[2]
-    fmla    \t\().2s, \y1\().2s, v16.s[3]
-    fmla    \t\().2s, \y2\().2s, v17.s[0]
-    st1     {\t\().2s}, [x7], x13
+    .unreq  count
+    .unreq  channels
+    .unreq  remain
+    .unreq  index
+
+// ---- interleaved, main+0x120f260 ----------------------------------------
+// The patch replaces the second instruction, with the object's channel count
+// already in w12. x0 = filter, w1 = channels in the buffer, x2 = interleaved
+// samples, overwritten in place, w3 = frames. The game runs the channels one
+// after another; here four or two run side by side, a channel per vector
+// lane, with the game's operations in its order, so every bit of the result
+// matches. A mono buffer is handed back to the game.
+stride_w    .req w1
+samples     .req x2
+frames      .req w3
+in_at       .req x4             // the group's input history
+out_at      .req x5             // the group's output history
+reader      .req x6
+writer      .req x7
+left        .req w10
+used        .req w11            // channels to filter
+total       .req w12            // channels the object has
+step        .req x13            // bytes per frame
+first       .req w14            // first channel of the group
+rest        .req w15
+
+// One frame of `lanes` channels. v16 holds c0..c3 and s17 holds c4.
+.macro frame_of lanes, new, prev1, prev2, out, back1, back2
+  .if \lanes == 1
+    ld1     {\new\().s}[0], [reader], step
+    fmul    \out\().2s, \prev1\().2s, v16.s[1]
+    fmla    \out\().2s, \new\().2s, v16.s[0]
+    fmla    \out\().2s, \prev2\().2s, v16.s[2]
+    fmla    \out\().2s, \back1\().2s, v16.s[3]
+    fmla    \out\().2s, \back2\().2s, v17.s[0]
+    st1     {\out\().s}[0], [writer], step
+  .elseif \lanes == 2
+    ld1     {\new\().2s}, [reader], step
+    fmul    \out\().2s, \prev1\().2s, v16.s[1]
+    fmla    \out\().2s, \new\().2s, v16.s[0]
+    fmla    \out\().2s, \prev2\().2s, v16.s[2]
+    fmla    \out\().2s, \back1\().2s, v16.s[3]
+    fmla    \out\().2s, \back2\().2s, v17.s[0]
+    st1     {\out\().2s}, [writer], step
   .else
-    ld1     {\x0\().4s}, [x6], x13
-    fmul    \t\().4s, \x1\().4s, v16.s[1]
-    fmla    \t\().4s, \x0\().4s, v16.s[0]
-    fmla    \t\().4s, \x2\().4s, v16.s[2]
-    fmla    \t\().4s, \y1\().4s, v16.s[3]
-    fmla    \t\().4s, \y2\().4s, v17.s[0]
-    st1     {\t\().4s}, [x7], x13
+    ld1     {\new\().4s}, [reader], step
+    fmul    \out\().4s, \prev1\().4s, v16.s[1]
+    fmla    \out\().4s, \new\().4s, v16.s[0]
+    fmla    \out\().4s, \prev2\().4s, v16.s[2]
+    fmla    \out\().4s, \back1\().4s, v16.s[3]
+    fmla    \out\().4s, \back2\().4s, v17.s[0]
+    st1     {\out\().4s}, [writer], step
   .endif
 .endm
 
-// The histories of g channels: v0 x1, v1 x2 from [x4]; v2 y1, v3 y2 from [x5].
-.macro HISTORY op, g
-  .if \g == 1
-    \op     {v0.s, v1.s}[0], [x4]
-    \op     {v2.s, v3.s}[0], [x5]
-  .elseif \g == 2
-    \op     {v0.2s, v1.2s}, [x4]
-    \op     {v2.2s, v3.2s}, [x5]
+// Loads (ld2) or stores (st2) the histories of `lanes` channels: v0 and v1
+// the two inputs, v2 and v3 the two outputs, newest first.
+.macro history insn, lanes
+  .if \lanes == 1
+    \insn   {v0.s, v1.s}[0], [in_at]
+    \insn   {v2.s, v3.s}[0], [out_at]
+  .elseif \lanes == 2
+    \insn   {v0.2s, v1.2s}, [in_at]
+    \insn   {v2.2s, v3.2s}, [out_at]
   .else
-    \op     {v0.4s, v1.4s}, [x4]
-    \op     {v2.4s, v3.4s}, [x5]
+    \insn   {v0.4s, v1.4s}, [in_at]
+    \insn   {v2.4s, v3.4s}, [out_at]
   .endif
 .endm
 
-// All frames of g channels. Three frames a round; inputs live in v0, v1, v4
-// and outputs in v2, v3, v5, their roles turning each frame.
-.macro GROUP g
-  .if \g == 1
-    movi    v0.2d, #0               // lanes 1..3 stay zero
+// Every frame for one group of channels, three to a round, with v0, v1, v4
+// rotating as inputs and v2, v3, v5 as outputs. A leftover of one or two
+// frames moves the newest values back to v0..v3 before the store.
+.macro channel_group lanes
+  .if \lanes == 1
+    movi    v0.2d, #0               // the unused lanes must hold zero
     movi    v1.2d, #0
     movi    v2.2d, #0
     movi    v3.2d, #0
     movi    v4.2d, #0
     movi    v5.2d, #0
   .endif
-    HISTORY ld2, \g
-    mov     x7, x6
-    subs    w10, w3, #3
-    b.lo    .Lrest\@
-.Lround\@:
-    FRAME   \g, v4, v0, v1, v5, v2, v3
-    FRAME   \g, v1, v4, v0, v3, v5, v2
-    FRAME   \g, v0, v1, v4, v2, v3, v5
-    subs    w10, w10, #3
-    b.hs    .Lround\@
-.Lrest\@:
-    adds    w10, w10, #3            // 0, 1 or 2 frames left
-    b.eq    .Lsave\@
-    FRAME   \g, v4, v0, v1, v5, v2, v3
-    cmp     w10, #1
-    b.eq    .Lone\@
-    FRAME   \g, v1, v4, v0, v3, v5, v2
-    mov     v0.16b, v1.16b          // two left: x1 v1, x2 v4, y1 v3, y2 v5
+    history ld2, \lanes
+    mov     writer, reader
+    subs    left, frames, #3
+    b.lo    .Lshort\@
+.Lthrice\@:
+    frame_of \lanes, v4, v0, v1, v5, v2, v3
+    frame_of \lanes, v1, v4, v0, v3, v5, v2
+    frame_of \lanes, v0, v1, v4, v2, v3, v5
+    subs    left, left, #3
+    b.hs    .Lthrice\@
+.Lshort\@:
+    adds    left, left, #3
+    b.eq    .Lstore\@
+    frame_of \lanes, v4, v0, v1, v5, v2, v3
+    cmp     left, #1
+    b.eq    .Lsingle\@
+    frame_of \lanes, v1, v4, v0, v3, v5, v2
+    mov     v0.16b, v1.16b          // after two
     mov     v1.16b, v4.16b
     mov     v2.16b, v3.16b
     mov     v3.16b, v5.16b
-    b       .Lsave\@
-.Lone\@:
-    mov     v1.16b, v0.16b          // one left: x1 v4, x2 v0, y1 v5, y2 v2
+    b       .Lstore\@
+.Lsingle\@:
+    mov     v1.16b, v0.16b          // after one
     mov     v0.16b, v4.16b
     mov     v3.16b, v2.16b
     mov     v2.16b, v5.16b
-.Lsave\@:
-    HISTORY st2, \g
+.Lstore\@:
+    history st2, \lanes
 .endm
 
-// main+0x120f260, entered after its first instruction (w12 = n): x0 the
-// filter, w1 the channels in the buffer, x2 the samples (interleaved,
-// filtered in place), w3 frames. The game filters one channel after the
-// other; this filters four or two at once with the game's operations, so
-// the results are the game's to the bit. One channel in the buffer goes to
-// the game's own path.
     .p2align 4
-bq_multi:
-    cmp     w1, #1
-    b.ne    .Lmulti_many
-    add     x8, x0, #0x24           // the instruction the patch took
+filter_interleaved:
+    cmp     stride_w, #1
+    b.ne    .Lside_by_side
+    add     in_hist, object, #0x24  // what the patched word did
     b       main_120f268
-.Lmulti_many:
-    ldr     w12, [x0, #0x1c]
-    add     x8, x0, #0x24
-    add     x9, x8, w12, uxtw #3
-    cmp     w12, w1
-    csel    w11, w12, w1, lo        // channels to filter: the fewer of the two
-    cbz     w3, .Lmulti_clear
-    cbz     w11, .Lmulti_clear
-    add     x4, x0, #0x08
-    ld1     {v16.4s}, [x4]          // c0..c3
-    ldr     s17, [x0, #0x18]        // c4
-    ubfiz   x13, x1, #2, #32        // a frame: w1 * 4 bytes
-    mov     w14, #0                 // the group's first channel
-.Lmulti_group:
-    sub     w15, w11, w14
-    add     x4, x8, x14, lsl #3
-    add     x5, x9, x14, lsl #3
-    add     x6, x2, x14, lsl #2
-    cmp     w15, #4
-    b.hs    .Lmulti_four
-    cmp     w15, #2
-    b.hs    .Lmulti_two
-    GROUP   1
-    add     w14, w14, #1
-    b       .Lmulti_next
-.Lmulti_two:
-    GROUP   2
-    add     w14, w14, #2
-    b       .Lmulti_next
-.Lmulti_four:
-    GROUP   4
-    add     w14, w14, #4
-.Lmulti_next:
-    cmp     w14, w11
-    b.lo    .Lmulti_group
-.Lmulti_clear:                      // channels w11..n-1
-    cmp     w11, w12
-    b.hs    .Lmulti_done
-.Lmulti_clear_one:
-    str     xzr, [x9, x11, lsl #3]
-    str     xzr, [x8, x11, lsl #3]
-    add     w11, w11, #1
-    cmp     w11, w12
-    b.lo    .Lmulti_clear_one
-.Lmulti_done:
+.Lside_by_side:
+    ldr     total, [object, #0x1c]
+    add     in_hist, object, #0x24
+    add     out_hist, in_hist, total, uxtw #3
+    cmp     total, stride_w
+    csel    used, total, stride_w, lo   // the smaller of the two counts
+    cbz     frames, .Lzero_rest
+    cbz     used, .Lzero_rest
+    add     in_at, object, #0x08
+    ld1     {v16.4s}, [in_at]
+    ldr     s17, [object, #0x18]
+    ubfiz   step, x1, #2, #32
+    mov     first, #0
+.Lnext_group:
+    sub     rest, used, first
+    add     in_at, in_hist, x14, lsl #3
+    add     out_at, out_hist, x14, lsl #3
+    add     reader, samples, x14, lsl #2
+    cmp     rest, #4
+    b.hs    .Lquad
+    cmp     rest, #2
+    b.hs    .Lpair
+    channel_group 1
+    add     first, first, #1
+    b       .Lgroup_done
+.Lpair:
+    channel_group 2
+    add     first, first, #2
+    b       .Lgroup_done
+.Lquad:
+    channel_group 4
+    add     first, first, #4
+.Lgroup_done:
+    cmp     first, used
+    b.lo    .Lnext_group
+.Lzero_rest:                        // channels the buffer has no data for
+    cmp     used, total
+    b.hs    .Linterleaved_end
+.Lzero_channel:
+    str     xzr, [out_hist, x11, lsl #3]
+    str     xzr, [in_hist, x11, lsl #3]
+    add     used, used, #1
+    cmp     used, total
+    b.lo    .Lzero_channel
+.Linterleaved_end:
     ret
