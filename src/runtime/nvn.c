@@ -5575,31 +5575,17 @@ static void nvnProgramFinalize(NvnProg *p)
     p->magic = 0;
 }
 
-/* --- windows ------------------------------------------------------------------------------ */
+/* --- windows ------------------------------------------------------------------------------------- */
 
 static void nvnWindowBuilderSetDefaults(NvnWinBuilder *b)
 {
     FIRST("nvnWindowBuilderSetDefaults");
-    void *dev = b->dev; /* games set the device before the defaults */
-    o2n_memset(b, 0, sizeof(*b));
-    b->dev = dev;
+    BUILDER_RESET(b);
     b->interval = 1;
 }
-
-static void nvnWindowBuilderSetDevice(NvnWinBuilder *b, void *d)
-{
-    b->dev = d;
-}
-
-static void nvnWindowBuilderSetNativeWindow(NvnWinBuilder *b, void *w)
-{
-    b->native = w;
-}
-
-static void nvnWindowBuilderSetPresentInterval(NvnWinBuilder *b, int v)
-{
-    b->interval = v;
-}
+SETTER(nvnWindowBuilderSetDevice, NvnWinBuilder, void *, dev)
+SETTER(nvnWindowBuilderSetNativeWindow, NvnWinBuilder, void *, native)
+SETTER(nvnWindowBuilderSetPresentInterval, NvnWinBuilder, int, interval)
 
 static void nvnWindowBuilderSetTextures(NvnWinBuilder *b, int n, const NvnTex *const *t)
 {
@@ -5618,7 +5604,7 @@ static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
     FIRST("nvnWindowInitialize");
     o2n_memset(w, 0, sizeof(*w));
     ensure_device();
-    uint32_t slot = take_slot(&g_nvn.wins[0].used, sizeof(NvnWinHost), NVN_MAX_WINDOWS);
+    uint32_t slot = take_slot(&g_nvn.wins[0].used, sizeof(g_nvn.wins[0]), NVN_MAX_WINDOWS);
     if (!slot) {
         O2N_ERR("NVN: more than %u windows", NVN_MAX_WINDOWS);
         return false;
@@ -5626,16 +5612,17 @@ static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
     NvnWinHost *h = &g_nvn.wins[slot - 1];
     h->ntex = b->ntex;
     h->next = 0;
+    h->interval = b->interval;
+    o2n_memset(h->crop, 0, sizeof(h->crop)); /* no crop: all of the texture */
     for (int i = 0; i < NVN_WINDOW_TEXTURES; i++) {
         __atomic_store_n(&h->present_seq[i], 0u, __ATOMIC_RELEASE);
-    }
-    o2n_memset(h->crop, 0, sizeof(h->crop)); /* none set: the whole texture */
-    h->interval = b->interval;
-    for (int i = 0; i < b->ntex; i++) {
-        h->tex[i] = b->tex[i] && b->tex[i]->magic == NVN_TEX_MAGIC ? b->tex[i]->slot : 0;
+        if (i < b->ntex) {
+            const NvnTex *t = b->tex[i];
+            h->tex[i] = t && t->magic == NVN_TEX_MAGIC ? t->slot : 0;
+        }
     }
     NvnCall c = {.op = NC_WIN_INIT, .a = {slot}, .p = {b->native}};
-    if (rpc(&c) != 0) {
+    if (rpc(&c)) {
         h->used = 0;
         return false;
     }
@@ -5644,173 +5631,176 @@ static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
     w->ntex = b->ntex;
     w->interval = b->interval;
     w->native = b->native;
-    w->nactive = b->nactive > 0 && b->nactive <= b->ntex ? b->nactive : b->ntex;
+    w->nactive = b->nactive > 0 && b->nactive < b->ntex ? b->nactive : b->ntex;
     return true;
+}
+
+/* The runtime's record of a window, NULL if w is not one. */
+static NvnWinHost *win_host(const NvnWin *w)
+{
+    return w->magic == NVN_WIN_MAGIC ? &g_nvn.wins[w->slot - 1] : NULL;
 }
 
 static void nvnWindowFinalize(NvnWin *w)
 {
     FIRST("nvnWindowFinalize");
-    if (w->magic != NVN_WIN_MAGIC) {
-        return;
+    if (win_host(w)) {
+        NvnCall c = {.op = NC_WIN_FINI, .a = {w->slot}};
+        rpc(&c);
+        w->magic = 0;
     }
-    NvnCall c = {.op = NC_WIN_FINI, .a = {w->slot}};
-    rpc(&c);
-    w->magic = 0;
 }
 
-/* gpu_present_wait = game: the present whose run frees texture i of window
-   h for the game, or 0 when it is free now. The console's window gives a
-   texture back once the display shows the frame after it; here that is the
-   run of the present after the texture's last present (a present runs once
-   the display has a swapchain image free, so a game ahead of the display
-   waits for it, and one the GPU holds back does not). At least the present
-   the next one would wait for in present_room, so the game waits here and
-   not inside its frame. Only presents already queued count, so the wait
-   always ends. */
+/* gpu_present_wait = game: the present that has to run before texture i of
+   the window is the game's again, 0: it is already. The console's window
+   gives a texture back when the display shows the next one, which is when
+   the present after the texture's own runs: a present waits for a free
+   swapchain image, so this holds a game that is ahead of the display, not
+   one that the GPU holds up. But never later than present_room would let the
+   game go on, or it would wait there instead, in the middle of its frame.
+   And never for a present that is not queued yet: that could be forever. */
 static uint32_t acquire_wait_at(const NvnWinHost *h, int i)
 {
-    NvnPost *p = &g_nvn_post;
-    if (!g_nvn_present_game || i < 0 || i >= NVN_WINDOW_TEXTURES ||
-        !__atomic_load_n(&p->on, __ATOMIC_ACQUIRE)) {
+    const NvnPost *q = &g_nvn_post;
+    if (!g_nvn_present_game || (uint32_t)i >= NVN_WINDOW_TEXTURES ||
+        !__atomic_load_n(&q->on, __ATOMIC_ACQUIRE)) {
         return 0;
     }
-    uint32_t posted = __atomic_load_n(&p->presents_posted, __ATOMIC_ACQUIRE);
+    uint32_t posted = __atomic_load_n(&q->presents_posted, __ATOMIC_ACQUIRE);
+    uint32_t own = __atomic_load_n(&h->present_seq[i], __ATOMIC_ACQUIRE);
     uint32_t at = posted - (NVN_POST_PRESENTS_AHEAD - 1u);
-    uint32_t last = __atomic_load_n(&h->present_seq[i], __ATOMIC_ACQUIRE);
-    if (last && (int32_t)(last + 1u - at) > 0) {
-        at = last + 1u;
+    /* The numbers wrap, so only differences are compared. */
+    if (own && (int32_t)(own + 1u - at) > 0) {
+        at = own + 1u;
     }
     if ((int32_t)(at - posted) > 0) {
         at = posted;
     }
-    uint32_t run = __atomic_load_n(&p->presents_run, __ATOMIC_ACQUIRE);
-    return (int32_t)(run - at) >= 0 ? 0 : at;
+    return (int32_t)(__atomic_load_n(&q->presents_run, __ATOMIC_ACQUIRE) - at) < 0 ? at : 0;
 }
 
-/* The game's window textures are free at once: the replay copies a presented
-   texture to the swapchain in queue order, before later commands can write
-   it. The sync is marked signalled; with gpu_present_wait = game, signalled
-   once the present that frees the texture has run (acquire_wait_at): the game
-   waits for the display where it would on the console (a game may pick its
-   frame rate by the time it waits there). A present may then wait for a
-   swapchain image while later work runs (nvn_dk.c, pending presents); queue
-   and command buffer waits on the sync wait for that present (NC_QUEUE_WAIT,
-   nvnCommandBufferWaitSync). */
+/* A window texture is free at once, as the replay copies it to a swapchain
+   image in queue order, before anything later can draw into it. Its sync is
+   signalled, or with gpu_present_wait = game will be once the present that
+   frees it has run (acquire_wait_at). The game then waits for the display
+   where it would on the console, and may choose its frame rate by how long
+   that takes. Later work can run before such a present (nvn_dk.c, pending
+   presents), so waits for the sync by queues and command buffers wait for
+   that present too (NC_QUEUE_WAIT, nvnCommandBufferWaitSync). */
 static int nvnWindowAcquireTexture(NvnWin *w, NvnSync *s, int *idx)
 {
-    if (w->magic != NVN_WIN_MAGIC || !idx) {
+    NvnWinHost *h = win_host(w);
+    if (!h || !idx) {
         return NVN_WINDOW_ACQUIRE_ERROR;
     }
-    NvnWinHost *h = &g_nvn.wins[w->slot - 1];
-    /* The first nactive textures rotate (nvnWindowSetNumActiveTextures). */
+    /* The textures take turns: all, or the first nactive of them
+       (nvnWindowSetNumActiveTextures). */
     int n = w->nactive > 0 && w->nactive < h->ntex ? w->nactive : h->ntex;
     int i = h->next < n ? h->next : 0;
-    h->next = n ? (i + 1) % n : 0;
+    h->next = i + 1 < n ? i + 1 : 0;
     *idx = i;
-    uint32_t ss = sync_slot(s);
-    ft_ev(FT_ACQUIRE, ss, 0);
-    if (ss) {
-        NvnSyncHost *sh = &g_nvn.syncs[ss - 1];
+    uint32_t slot = sync_slot(s);
+    ft_ev(FT_ACQUIRE, slot, 0);
+    if (slot) {
+        NvnSyncHost *sync = &g_nvn.syncs[slot - 1];
         uint32_t at = acquire_wait_at(h, i);
         if (at) {
-            __atomic_store_n(&sh->present_at, at, __ATOMIC_RELAXED);
-            __atomic_store_n(&sh->state, 3, __ATOMIC_RELEASE);
+            __atomic_store_n(&sync->present_at, at, __ATOMIC_RELAXED);
+            __atomic_store_n(&sync->state, 3, __ATOMIC_RELEASE);
             __atomic_store_n(&g_acq_need, at, __ATOMIC_RELEASE);
             __atomic_store_n(&g_acq_tls, tls_self(), __ATOMIC_RELEASE);
         } else {
-            __atomic_store_n(&sh->state, 2, __ATOMIC_RELEASE);
+            __atomic_store_n(&sync->state, 2, __ATOMIC_RELEASE);
         }
     }
     return NVN_WINDOW_ACQUIRE_SUCCESS;
 }
 
-static int nvnWindowGetPresentInterval(const NvnWin *w)
+GETTER(nvnWindowGetPresentInterval, NvnWin, int, o->interval)
+
+/* The game changes its frame rate: writes what it had seen in its last
+   frames (NvnFeedStat.ctl_bins), newest first. */
+static void interval_log(int now, int was)
 {
-    return w->interval;
+    static uint32_t lines;
+    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= 48) {
+        return;
+    }
+    char text[200] = "none";
+    size_t len = 0;
+    uint32_t last = g_ctl_n, n = last < 8 ? last : 8;
+    for (uint32_t i = 1; i <= n && len < sizeof(text); i++) {
+        uint64_t work = armTicksToNs(g_ctl_t[(last - i) % 8]) / 100000u; /* 0.1 ms */
+        uint64_t wait = armTicksToNs(g_ctl_w[(last - i) % 8]) / 100000u;
+        len += (size_t)o2n_snprintf(text + len, sizeof(text) - len, "%s%lu.%lu/%lu.%lu",
+                                    i > 1 ? " " : "", (unsigned long)(work / 10),
+                                    (unsigned long)(work % 10), (unsigned long)(wait / 10),
+                                    (unsigned long)(wait % 10));
+    }
+    O2N_INFO("NVN: the game set its present interval to %d (was %d); its last frames, "
+             "newest first, ms from the end of its window texture wait to the end of "
+             "its next GPU wait / that window wait: %s",
+             now, was, text);
 }
 
 static void nvnWindowSetPresentInterval(NvnWin *w, int v)
 {
     if (v != w->interval && w->interval > 0) {
-        /* The frame rate decision (NvnFeedStat ctl_bins): the frames before
-           a change, newest first. */
-        static uint32_t told;
-        if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 48) {
-            char line[200];
-            size_t len = 0;
-            uint32_t n = g_ctl_n < 8 ? g_ctl_n : 8;
-            for (uint32_t i = 0; i < n && len < sizeof(line); i++) {
-                uint32_t k = (g_ctl_n - 1u - i) & 7u;
-                uint64_t a = armTicksToNs(g_ctl_t[k]) / 100000u;
-                uint64_t b = armTicksToNs(g_ctl_w[k]) / 100000u;
-                len += (size_t)o2n_snprintf(line + len, sizeof(line) - len, "%s%lu.%lu/%lu.%lu",
-                                            i ? " " : "", (unsigned long)(a / 10),
-                                            (unsigned long)(a % 10), (unsigned long)(b / 10),
-                                            (unsigned long)(b % 10));
-            }
-            O2N_INFO("NVN: the game set its present interval to %d (was %d); its last frames, "
-                     "newest first, ms from the end of its window texture wait to the end of "
-                     "its next GPU wait / that window wait: %s",
-                     v, w->interval, n ? line : "none");
-        }
+        interval_log(v, w->interval);
     }
     w->interval = v;
-    if (w->magic == NVN_WIN_MAGIC) {
-        g_nvn.wins[w->slot - 1].interval = v;
+    NvnWinHost *h = win_host(w);
+    if (h) {
+        h->interval = v;
     }
 }
 
-static void nvnWindowSetCrop(NvnWin *w, int x, int y, int ww, int hh)
+static void nvnWindowSetCrop(NvnWin *w, int x, int y, int width, int height)
 {
-    /* The first few, with the caller: where a title's picture size comes
-       from (a render size patch starts there). */
-    static uint32_t told;
-    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) < 4) {
-        O2N_INFO("NVN: nvnWindowSetCrop(%d, %d, %dx%d) called from 0x%lx", x, y, ww, hh,
+    /* With the caller: a patch of the render size begins there. */
+    static uint32_t lines;
+    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
+        O2N_INFO("NVN: nvnWindowSetCrop(%d, %d, %dx%d) called from 0x%lx", x, y, width, height,
                  (unsigned long)(uintptr_t)__builtin_return_address(0));
     }
-    w->crop[0] = x;
-    w->crop[1] = y;
-    w->crop[2] = ww;
-    w->crop[3] = hh;
-    if (w->magic == NVN_WIN_MAGIC) {
-        NvnWinHost *h = &g_nvn.wins[w->slot - 1];
-        h->crop[0] = x;
-        h->crop[1] = y;
-        h->crop[2] = ww;
-        h->crop[3] = hh;
+    const int32_t crop[4] = {x, y, width, height};
+    NvnWinHost *h = win_host(w);
+    for (int i = 0; i < 4; i++) {
+        w->crop[i] = crop[i];
+        if (h) {
+            h->crop[i] = crop[i];
+        }
     }
 }
 
-/* --- the present gate (o2n/pgate.h) ----------------------------------------
+/* --- the present gate (o2n/pgate.h) ---------------------------------------------------------------
  *
- * The game's present_gate instruction runs once at each frame's start on the
- * thread that presents. o2n_nvn_present_gate picks whether that frame is
- * shown, from k (frames per shown frame), which the service thread sets from
- * the shown frames' timing (nvn_dk.c). Submits that thread makes during a
- * frame that is not shown carry NVN_SUBMIT_UNSHOWN: their replay leaves out
- * the drawing (nvn_dk.c unshown_drops). */
-uint32_t g_pg_k = 1;          /* frames per shown frame (service thread writes) */
-uint32_t g_pg_kmax = O2N_PGATE_KMAX; /* the most the game's skip mode takes (boot) */
-static bool g_pg_on;          /* game.ini has a present gate (boot) */
-static uint32_t g_pg_seen;    /* a gated frame began since the last present */
-static uint64_t g_pg_thread;  /* the gate's thread (its TLS pointer); 0: no frame yet */
-static uint32_t g_pg_skip;    /* the gate's thread is in a frame that is not shown */
-static uint32_t g_pg_group;   /* frames the next present ends */
-static uint64_t g_pg_show_t0; /* the gate's thread's CPU ticks when its shown frame began; 0: none */
-static O2nPgateFrames g_pg_frames; /* the gate's thread */
-uint64_t g_pg_keep[O2N_PGATE_KEEP_MAX]; /* present_gate_keep (boot) */
+ * A game.ini can name an instruction (present_gate) that its game runs at the
+ * start of each frame, on the thread that presents, with a register that says
+ * whether the frame will be shown. o2n_nvn_present_gate decides that: one in
+ * k is. k comes from the service thread, which times the shown frames
+ * (nvn_dk.c). What the gate's thread submits in the other frames carries
+ * NVN_SUBMIT_UNSHOWN, and the replay leaves out its drawing (unshown_drops). */
+uint32_t g_pg_k = 1;                 /* set by the service thread */
+uint32_t g_pg_kmax = O2N_PGATE_KMAX; /* the most frames the game can skip, + 1 */
+uint64_t g_pg_keep[O2N_PGATE_KEEP_MAX]; /* present_gate_keep */
 uint32_t g_pg_nkeep;
+static bool g_pg_on;               /* there is a gate (both from the boot) */
+static uint64_t g_pg_thread;       /* the gate's thread (TLS address), 0: no frame yet */
+static O2nPgateFrames g_pg_frames; /* belongs to that thread */
+static uint64_t g_pg_show_t0;      /* its CPU ticks at the start of the shown frame it is in, or 0 */
+static uint32_t g_pg_skip;         /* it is in a frame that is not shown */
+static uint32_t g_pg_group;        /* how many frames the next present stands for */
+static uint32_t g_pg_seen;         /* some frame began here since the last present */
 
 void o2n_nvn_pgate_setup(uint32_t fps_limit, uint32_t k_max, const uint64_t *keep, uint32_t n)
 {
     g_pg_on = true;
+    g_pg_kmax = o2n_pgate_k_max(k_max);
     g_pg_nkeep = n < O2N_PGATE_KEEP_MAX ? n : O2N_PGATE_KEEP_MAX;
     for (uint32_t i = 0; i < g_pg_nkeep; i++) {
         g_pg_keep[i] = keep[i];
     }
-    g_pg_kmax = o2n_pgate_k_max(k_max);
     __atomic_store_n(&g_pg_k, o2n_pgate_k_min(fps_limit, g_pg_kmax), __ATOMIC_RELEASE);
 }
 
@@ -5821,42 +5811,66 @@ bool nvn_pgate_on(void)
 
 void nvn_pgate_cycle(uint64_t *waited, uint64_t *forced)
 {
-    *waited = __atomic_load_n(&g_pg_frames.waited, __ATOMIC_RELAXED);
-    *forced = __atomic_load_n(&g_pg_frames.forced, __ATOMIC_RELAXED);
+    *waited = COUNTED(g_pg_frames.waited);
+    *forced = COUNTED(g_pg_frames.forced);
 }
 
+/* The frames a present stands for. Only the first present after a gated
+   frame gets them: one from a loading screen or menu that does not run the
+   gate stands for none. */
 uint32_t nvn_pgate_group(void)
 {
-    /* Taken once: a present with no gated frame since the last one (a
-       loading screen, a menu that does not run the gate) ends no group. */
     return g_pg_on ? __atomic_exchange_n(&g_pg_group, 0u, __ATOMIC_ACQ_REL) : 0;
+}
+
+/* Whether the calling thread is the gate's. */
+static bool pgate_mine(void)
+{
+    return g_pg_on && tls_self() == __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
+}
+
+/* The frame the calling thread is in (gpu_sync_ahead): 0 not the gate's
+   thread, 1 a shown one or none yet, 2 one that is not shown. */
+static uint32_t pgate_frame(void)
+{
+    return !pgate_mine() ? 0 : __atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE) ? 2 : 1;
+}
+
+static uint64_t pgate_submit_flags(void)
+{
+    return pgate_frame() == 2 ? NVN_SUBMIT_UNSHOWN : 0;
+}
+
+/* The calling thread's own CPU time in ticks. */
+static bool thread_ticks(uint64_t *ticks)
+{
+    return R_SUCCEEDED(
+        svcGetInfo(ticks, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX));
 }
 
 static bool steps_shows_next(void);
 
+/* The hook. *reg: the byte with the game's own choice, replaced by ours. */
 void o2n_nvn_present_gate(uint64_t *reg)
 {
-    uint64_t me = tls_self();
-    uint64_t was = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
+    uint64_t me = tls_self(), was = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
     if (was != me) {
-        __atomic_store_n(&g_pg_thread, me, __ATOMIC_RELEASE);
         static uint32_t lines;
+        __atomic_store_n(&g_pg_thread, me, __ATOMIC_RELEASE);
         if (lines++ < 4) {
             O2N_INFO("NVN: present gate: frame %lu begins on %s thread (k %u)",
                      (unsigned long)g_pg_frames.frames + 1, was ? "another" : "its",
-                     __atomic_load_n(&g_pg_k, __ATOMIC_RELAXED));
+                     COUNTED(g_pg_k));
         }
     }
-    /* The register holds the game's own choice (o2n/pgate.h). */
-    bool show;
+    bool show = true;
     const bool steps = steps_shows_next();
     if (steps) {
-        /* The frame before took several steps (frame steps). Such frames are
-           all shown, so this one is, whatever k, and it ends no group: it is
-           the next frame of several steps, or (the game left its play) a
-           shown frame of one step, which the fps limit's wait paces. */
+        /* The last frame was one of several steps (below). Those are all
+           shown, and so is the one after, whether it is another of them or
+           the game has left play: that one is paced by the fps limit. It
+           ends no group. */
         o2n_pgate_restart(&g_pg_frames);
-        show = true;
     } else {
         __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE);
         show = o2n_pgate_frame(&g_pg_frames, __atomic_load_n(&g_pg_k, __ATOMIC_ACQUIRE),
@@ -5865,101 +5879,94 @@ void o2n_nvn_present_gate(uint64_t *reg)
             __atomic_store_n(&g_pg_group, g_pg_frames.last_group, __ATOMIC_RELEASE);
         }
     }
-    *reg = (*reg & ~0xFFull) | (show ? 1u : 0u);
-    if (show) {
-        /* The shown frame's own CPU time runs from here to its present
-           (gfx.h present_show_cpu). */
-        uint64_t t = 0;
-        g_pg_show_t0 = R_SUCCEEDED(svcGetInfo(&t, InfoType_ThreadTickCount, CUR_THREAD_HANDLE,
-                                              UINT64_MAX))
-                           ? t
-                           : 0;
+    *reg = (*reg & ~0xFFull) | show;
+    if (show && !thread_ticks(&g_pg_show_t0)) { /* up to its present: present_show_cpu */
+        g_pg_show_t0 = 0;
     }
-    __atomic_store_n(&g_pg_skip, show ? 0u : 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_pg_skip, !show, __ATOMIC_RELEASE);
     ft_gate(show, steps);
 }
 
-/* --- frame steps (o2n/pgate.h) -----------------------------------------------
+/* --- frames of several steps (o2n/pgate.h) ---------------------------------------------------------------
  *
- * The game's frame_steps instruction runs once at the start of each frame in
- * which the profile's code runs the game's step several times, on the
- * thread that presents. o2n_nvn_frame_steps gives the steps, from the time
- * since the frame before began. The present that ends such a frame is held
- * for the refreshes fps_limit asks for and gets no fps_limit sleep
- * (nvnQueuePresentTexture).
+ * Another way to save GPU time: the profile's code runs the game's step
+ * several times in one frame. The frame_steps instruction, at the start of
+ * such a frame on the presenting thread, asks here how many, and the time
+ * since the last such frame gives the answer. The present that ends the frame
+ * is held on the display for as many refreshes as fps_limit asks for, instead
+ * of a sleep (nvnQueuePresentTexture).
  *
- * Beside a present gate (a game may have the gate in its menus and steps
- * in play), the gate shows the frame that begins after a frame of several
- * steps (o2n_nvn_present_gate), so every such frame is shown. A frame the
- * gate began as not shown stays the gate's: its submits so far were left
- * out, so the game must not show it. The hook gives 0 for it, the profile's
- * code runs one step, and the gate is asked again.
+ * A game can have both this (in play) and a present gate (in its menus). The
+ * gate shows the frame that begins after one of several steps. If the gate
+ * did start a frame as not shown, submits of it have been left out already,
+ * so it must stay hidden: the answer is 0, one step, and the gate is asked
+ * again.
  *
- * The time counts only from one such frame to the next: after a frame the
- * profile's code called one of one step (O2N_STEPS_ASK_ONE), or when the
- * game presented more than once since the hook's last hit, frames of
- * another kind lay between (the gate's, a menu's), each with its own step,
- * and the frame starts again at the least. */
-static bool g_fs_on;        /* game.ini has a frame_steps line (boot) */
-static O2nSteps g_fs;       /* the hook's thread; the frame pacing report reads its counts */
-static uint64_t g_fs_last;  /* the system tick at the last such frame's start; 0: none yet */
-static uint32_t g_fs_frame; /* the steps of the frame the next present ends; 0: not such a frame */
-static uint32_t g_fs_cur;   /* the steps of the frame in progress; 0: not such a frame */
-static uint32_t g_fs_next;  /* the present gate shows the frame that begins next */
-static uint32_t g_fs_presents; /* presents since the hook's last hit */
+ * Only the time between two such frames in a row counts. After a frame of
+ * another kind (the code said one step, O2N_STEPS_ASK_ONE, or there was more
+ * than one present since the last time) it starts again with the fewest. */
+static bool g_fs_on;           /* game.ini has a frame_steps line */
+static O2nSteps g_fs;          /* of the hook's thread; nvn_steps_counts reads it */
+static uint64_t g_fs_last;     /* tick the last such frame began at, 0: the next is the first */
+static uint32_t g_fs_cur;      /* steps of the frame in progress, 0: another kind */
+static uint32_t g_fs_frame;    /* the same for the next present to take */
+static uint32_t g_fs_next;     /* for the gate: show the next frame */
+static uint32_t g_fs_presents; /* since the hook ran last */
 
-/* Frames of one step by where the profile's code says they come from (the
-   low half of O2N_STEPS_ASK_ONE, such as the frame tick's caller, an
-   offset in nro0; 0: not said), and frames that could take several steps
-   but the gate began as not shown. The hook's thread adds; the frame pacing
-   report takes the counts. A place first seen when every slot is taken
-   counts as other. */
-#define FS_WHERE 16u
-static uint32_t g_fs_where[FS_WHERE], g_fs_where_n[FS_WHERE];
-static uint32_t g_fs_where_none, g_fs_where_other, g_fs_skipped;
+/* Why frames had one step, for the frame pacing report: the place the
+   profile's code gave (32 bits with O2N_STEPS_ASK_ONE; in 16 slots, filled by
+   the hook's thread only), none given, no slot left; and frames the gate had
+   begun as not shown. */
+#define FS_PLACES 16u
+static struct {
+    uint32_t place[FS_PLACES], count[FS_PLACES];
+    uint32_t none, other, hidden;
+} g_fs_one;
 
-static void steps_where_note(uint32_t where)
+static void steps_place_note(uint32_t place)
 {
-    if (!where) {
-        __atomic_fetch_add(&g_fs_where_none, 1u, __ATOMIC_RELAXED);
-        return;
-    }
-    for (uint32_t i = 0; i < FS_WHERE; i++) {
-        uint32_t w = __atomic_load_n(&g_fs_where[i], __ATOMIC_ACQUIRE);
-        if (!w) { /* only this thread fills a slot */
-            __atomic_store_n(&g_fs_where[i], where, __ATOMIC_RELEASE);
-            w = where;
+    uint32_t *count = place ? &g_fs_one.other : &g_fs_one.none;
+    for (uint32_t i = 0; place && i < FS_PLACES; i++) {
+        uint32_t have = __atomic_load_n(&g_fs_one.place[i], __ATOMIC_ACQUIRE);
+        if (!have) {
+            __atomic_store_n(&g_fs_one.place[i], place, __ATOMIC_RELEASE);
         }
-        if (w == where) {
-            __atomic_fetch_add(&g_fs_where_n[i], 1u, __ATOMIC_RELAXED);
-            return;
+        if (!have || have == place) {
+            count = &g_fs_one.count[i];
+            break;
         }
     }
-    __atomic_fetch_add(&g_fs_where_other, 1u, __ATOMIC_RELAXED);
+    COUNT(*count, 1u);
 }
 
+static uint32_t take_count(uint32_t *count)
+{
+    return __atomic_exchange_n(count, 0u, __ATOMIC_RELAXED);
+}
+
+/* The counts since the last call, at most max places. */
 uint32_t nvn_steps_where_take(uint32_t *where, uint32_t *n, uint32_t max, uint32_t *none,
                               uint32_t *other, uint32_t *skipped)
 {
-    uint32_t got = 0;
-    for (uint32_t i = 0; i < FS_WHERE; i++) {
-        uint32_t w = __atomic_load_n(&g_fs_where[i], __ATOMIC_ACQUIRE);
-        uint32_t c = w ? __atomic_exchange_n(&g_fs_where_n[i], 0u, __ATOMIC_RELAXED) : 0;
-        if (c && got < max) {
-            where[got] = w;
-            n[got++] = c;
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < FS_PLACES; i++) {
+        uint32_t place = __atomic_load_n(&g_fs_one.place[i], __ATOMIC_ACQUIRE);
+        uint32_t count = place ? take_count(&g_fs_one.count[i]) : 0;
+        if (count && used < max) {
+            where[used] = place;
+            n[used] = count;
+            used++;
         }
     }
-    *none = __atomic_exchange_n(&g_fs_where_none, 0u, __ATOMIC_RELAXED);
-    *other = __atomic_exchange_n(&g_fs_where_other, 0u, __ATOMIC_RELAXED);
-    *skipped = __atomic_exchange_n(&g_fs_skipped, 0u, __ATOMIC_RELAXED);
-    return got;
+    *none = take_count(&g_fs_one.none);
+    *other = take_count(&g_fs_one.other);
+    *skipped = take_count(&g_fs_one.hidden);
+    return used;
 }
 
-/* The present gate's side: true once after each frame of several steps. */
 static bool steps_shows_next(void)
 {
-    return g_fs_on && __atomic_exchange_n(&g_fs_next, 0u, __ATOMIC_ACQ_REL) != 0;
+    return g_fs_on && __atomic_exchange_n(&g_fs_next, 0u, __ATOMIC_ACQ_REL);
 }
 
 void o2n_nvn_frame_steps_setup(uint32_t fps_limit, uint32_t k_max)
@@ -5968,10 +5975,11 @@ void o2n_nvn_frame_steps_setup(uint32_t fps_limit, uint32_t k_max)
     g_fs_on = true;
 }
 
+/* The hook. *reg: the question in its high half; the answer. */
 void o2n_nvn_frame_steps(uint64_t *reg)
 {
     const uint64_t ask = *reg >> 32;
-    if (ask == O2N_STEPS_ASK_NOW) { /* any thread */
+    if (ask == O2N_STEPS_ASK_NOW) { /* from any thread: what is the frame now? */
         *reg = __atomic_load_n(&g_fs_cur, __ATOMIC_ACQUIRE);
         return;
     }
@@ -5979,33 +5987,33 @@ void o2n_nvn_frame_steps(uint64_t *reg)
         *reg = 1;
         return;
     }
-    uint32_t presents = __atomic_exchange_n(&g_fs_presents, 0u, __ATOMIC_ACQ_REL);
-    if (ask == O2N_STEPS_ASK_ONE || __atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE)) {
-        if (ask == O2N_STEPS_ASK_ONE) {
-            steps_where_note((uint32_t)*reg);
+    const uint32_t presents = __atomic_exchange_n(&g_fs_presents, 0u, __ATOMIC_ACQ_REL);
+    const bool one = ask == O2N_STEPS_ASK_ONE;
+    if (one || __atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE)) {
+        if (one) {
+            steps_place_note((uint32_t)*reg);
         } else {
-            __atomic_fetch_add(&g_fs_skipped, 1u, __ATOMIC_RELAXED);
+            COUNT(g_fs_one.hidden, 1u);
         }
-        *reg = 0;
         __atomic_store_n(&g_fs_cur, 0u, __ATOMIC_RELEASE);
-        g_fs_last = 0; /* the next frame of several steps starts at the least */
+        g_fs_last = 0;
+        *reg = 0;
         return;
     }
-    uint64_t now = armGetSystemTick();
-    uint64_t took_us = 0;
+    const uint64_t now = armGetSystemTick();
+    uint64_t us = 0; /* means the first frame in a row */
     if (g_fs_last && presents <= 1) {
-        took_us = armTicksToNs(now - g_fs_last) / 1000u;
-        took_us = took_us ? took_us : 1; /* 0 means the first frame */
+        us = armTicksToNs(now - g_fs_last) / 1000u;
+        us += us == 0;
     }
-    g_fs_last = now ? now : 1;
-    uint32_t k = o2n_steps_next(&g_fs, took_us);
-    ft_ev(FT_STEPS, k, took_us < UINT32_MAX ? (uint32_t)took_us : UINT32_MAX);
-    *reg = k;
-    __atomic_store_n(&g_fs_frame, k, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_fs_cur, k, __ATOMIC_RELEASE);
+    g_fs_last = now + (now == 0);
+    const uint32_t steps = o2n_steps_next(&g_fs, us);
+    ft_ev(FT_STEPS, steps, us < UINT32_MAX ? (uint32_t)us : UINT32_MAX);
+    *reg = steps;
+    __atomic_store_n(&g_fs_frame, steps, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_fs_cur, steps, __ATOMIC_RELEASE);
     __atomic_store_n(&g_fs_next, 1u, __ATOMIC_RELEASE);
-    /* Held by the present interval: no fps_limit sleep (present_limit). */
-    __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE); /* no sleep in present_limit */
 }
 
 bool nvn_steps_on(void)
@@ -6016,62 +6024,61 @@ bool nvn_steps_on(void)
 void nvn_steps_counts(uint64_t by_k[O2N_PGATE_KMAX + 1], uint64_t *gaps, uint32_t *k_min,
                       uint32_t *k_max)
 {
-    for (uint32_t i = 0; i <= O2N_PGATE_KMAX; i++) {
-        by_k[i] = __atomic_load_n(&g_fs.by_k[i], __ATOMIC_RELAXED);
+    for (uint32_t k = 0; k <= O2N_PGATE_KMAX; k++) {
+        by_k[k] = COUNTED(g_fs.by_k[k]);
     }
-    *gaps = __atomic_load_n(&g_fs.gaps, __ATOMIC_RELAXED);
+    *gaps = COUNTED(g_fs.gaps);
     *k_min = g_fs.k_min;
     *k_max = g_fs.k_max;
 }
 
-/* The steps of the frame this present ends (0: not a frame of several
-   steps). Taken once, as the gate's group is. */
+/* The steps of the frame a present ends, for the first present after it. */
 static uint32_t steps_take(void)
 {
     return g_fs_on ? __atomic_exchange_n(&g_fs_frame, 0u, __ATOMIC_ACQ_REL) : 0;
 }
 
-/* --- the scene GPU time (game.ini scene_gpu_time) ----------------------------
+/* --- the GPU time a game sees (game.ini scene_gpu_time) -------------------------------------
  *
- * The game's dynamic-resolution controller reads a frame's GPU time from a
- * register; with dynamic resolution the hook gives it the runtime's own
- * figure, which the service thread sets for each shown frame it timed
- * (nvn_dk.c sgt_note): with the present gate the game's timestamps of a
- * frame that is not shown hold only its copies and compute, and the
- * controller would see a heavy and a light frame by turns.
+ * A game with a resolution controller of its own reads the last frame's GPU
+ * time from its timestamps. With dynamic resolution this hook, where it has
+ * that number in a register, replaces it by the runtime's, which the service
+ * thread works out for each shown frame it has timed (nvn_dk.c sgt_note).
+ * With a present gate the game's own would alternate, as hidden frames have
+ * only copies and compute.
  *
- * The figure comes some presents late (the frame pacing reads a frame's
- * timestamps FP_LAG presents on). A controller that acts after a few frames
- * over its budget would act again on the same old frames, down to its floor.
- * With the line's hold, the hook keeps the controller's count as the line
- * describes it (over: one down, from 0 at most; under: one up; else 0) and,
- * when the count says the controller acts, gives the hold figure (inside the
- * controller's dead band) until the frames presented after that are timed.
- * A hold for under-budget frames waits for the first one for over-budget
- * frames: until the controller has made the scene smaller, it has nothing to
- * grow back to, and what it does at full size with spare time is its own.
- * One thread runs the controller (the game's frame thread). */
+ * The runtime's number is some presents old (the frame pacing reads
+ * timestamps FP_LAG presents later). A controller that acts after a few heavy
+ * frames would then act on the same frames again and again, down to its
+ * lowest size. So if the line describes when it acts, this keeps the same
+ * count as the controller (o2n_sgt_step), and once it must have acted, gives
+ * it a harmless number until frames made after that are timed. Light frames
+ * are held only after the first heavy ones, since before that the scene is
+ * at full size. All on the game's frame thread. */
 #define SGT_REFRESH_NS 16666667ull
-uint64_t g_sgt_ns;    /* the figure (service thread writes; 0: none yet) */
-uint64_t g_sgt_of;    /* the present it timed (service thread) */
-uint64_t g_sgt_now;   /* presents so far: the next present's number (service thread) */
-uint32_t g_sgt_fps;   /* the fps limit aimed for (boot; 0: off) */
-uint32_t g_sgt_aim = 100; /* scene_aim (boot) */
-uint64_t g_sgt_reads, g_sgt_holds[2]; /* hook hits that got a figure; holds (over, under) */
-static uint64_t g_sgt_over, g_sgt_under, g_sgt_hold; /* boot: figures in ns, 0: no hold */
-static uint32_t g_sgt_over_n, g_sgt_under_n;         /* boot */
-static uint64_t g_sgt_hold_to;                       /* frame thread */
-static O2nSgtCount g_sgt_count;                      /* frame thread */
+uint64_t g_sgt_ns;        /* the number, 0: none yet (these three: service thread) */
+uint64_t g_sgt_of;        /* which present it is of */
+uint64_t g_sgt_now;       /* the number of the next present */
+uint32_t g_sgt_fps;       /* the fps limit it is for, 0: off */
+uint32_t g_sgt_aim = 100; /* scene_aim */
+uint64_t g_sgt_reads, g_sgt_holds[2]; /* hook runs with a number; holds: heavy, light */
+/* The line's hold, times in ns. ns 0: none. */
+static struct {
+    uint64_t over, under, ns;
+    uint32_t over_n, under_n;
+} g_sgt_line;
+static O2nSgtCount g_sgt_count;
+static uint64_t g_sgt_hold_to; /* hold until a frame from this present on is timed */
 
 void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSceneGpuHold *hold)
 {
     g_sgt_aim = aim >= 50 && aim <= 100 ? aim : 100;
-    if (hold && hold->over_n && hold->under_n) {
-        g_sgt_over = SGT_REFRESH_NS * hold->over / 1000u;
-        g_sgt_under = SGT_REFRESH_NS * hold->under / 1000u;
-        g_sgt_hold = SGT_REFRESH_NS * hold->hold / 1000u;
-        g_sgt_over_n = hold->over_n;
-        g_sgt_under_n = hold->under_n;
+    if (hold && hold->over_n && hold->under_n) { /* times in 1/1000 of a refresh */
+        g_sgt_line.over = SGT_REFRESH_NS * hold->over / 1000u;
+        g_sgt_line.under = SGT_REFRESH_NS * hold->under / 1000u;
+        g_sgt_line.ns = SGT_REFRESH_NS * hold->hold / 1000u;
+        g_sgt_line.over_n = hold->over_n;
+        g_sgt_line.under_n = hold->under_n;
     }
     __atomic_store_n(&g_sgt_fps, fps_limit, __ATOMIC_RELEASE);
 }
@@ -6086,42 +6093,35 @@ void o2n_nvn_scene_gpu_time(uint64_t *reg)
     if (!ns) {
         return;
     }
-    __atomic_add_fetch(&g_sgt_reads, 1, __ATOMIC_RELAXED);
-    if (!g_sgt_hold) {
-        *reg = ns;
-        return;
-    }
-    if (of < g_sgt_hold_to) {
-        ns = g_sgt_hold;
+    COUNT(g_sgt_reads, 1);
+    if (g_sgt_line.ns && of < g_sgt_hold_to) {
+        ns = g_sgt_line.ns;
     }
     *reg = ns;
-    int side = o2n_sgt_step(&g_sgt_count, ns, g_sgt_over, g_sgt_under, g_sgt_over_n,
-                            g_sgt_under_n);
-    if (side < 0) {
+    if (!g_sgt_line.ns) {
         return;
     }
-    /* Until a frame presented after the next present is timed: the frame
-       now being made may still have the old size. */
-    g_sgt_hold_to = __atomic_load_n(&g_sgt_now, __ATOMIC_ACQUIRE) + 1;
-    __atomic_add_fetch(&g_sgt_holds[side], 1, __ATOMIC_RELAXED);
+    int acts = o2n_sgt_step(&g_sgt_count, ns, g_sgt_line.over, g_sgt_line.under,
+                            g_sgt_line.over_n, g_sgt_line.under_n);
+    if (acts >= 0) {
+        /* The frame in the making may still have the old size: so from the
+           present after the next one. */
+        g_sgt_hold_to = __atomic_load_n(&g_sgt_now, __ATOMIC_ACQUIRE) + 1;
+        COUNT(g_sgt_holds[acts], 1);
+    }
 }
 
-/* --- the live scene size (game.ini scene_size live.lo/live.hi) ---------------
+/* --- a scene size that changes while playing (game.ini scene_size live) ------------------------
  *
- * For a game without a resolution controller of its own, the runtime picks
- * the scene size (o2n/livesize.h) and the profile's code reads it from
- * g_live_word: the width in its low 32 bits, the height in the high, one
- * aligned 64-bit word, so a read never sees half of a change. It starts at
- * the render size; with dynamic resolution the presenting game thread moves
- * it at each present from the scene GPU time figure, which the service
- * thread sets for each shown frame it timed (nvn_dk.c sgt_note). A change
- * made at a present is for the frames made after it: the present of the
- * first of them comes after those posted and not yet run (at most
- * NVN_POST_PRESENTS_AHEAD) and this one, and figures of earlier presents
- * are of the old size. */
+ * For a game without a resolution controller the runtime is the controller
+ * (o2n/livesize.h). The profile's code reads the size for each frame from
+ * g_live_word: width in the low half, height in the high, in one word so
+ * that no read gets half a change. It starts as the render size; with dynamic
+ * resolution the presenting game thread steps it at each present, by the
+ * same GPU time figure as above. */
 uint64_t g_live_word __attribute__((aligned(8)));
-uint32_t g_live_on; /* dynamic: the controller moves the size (boot) */
-uint64_t g_live_moves[2]; /* steps down and up so far */
+uint32_t g_live_on;       /* it can move */
+uint64_t g_live_moves[2]; /* steps down, up */
 static O2nLiveSize g_live;
 
 uint64_t o2n_nvn_live_addr(void)
@@ -6129,15 +6129,19 @@ uint64_t o2n_nvn_live_addr(void)
     return (uint64_t)(uintptr_t)&g_live_word;
 }
 
+/* Render size, floor (used if dynamic) and step. */
 void o2n_nvn_live_setup(uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh, uint32_t sw,
                         uint32_t sh, bool dynamic)
 {
-    o2n_live_init(&g_live, rw, rh, dynamic ? fw : rw, dynamic ? fh : rh, sw, sh);
+    if (!dynamic) {
+        fw = rw;
+        fh = rh;
+    }
+    o2n_live_init(&g_live, rw, rh, fw, fh, sw, sh);
     __atomic_store_n(&g_live_word, o2n_live_size(&g_live), __ATOMIC_RELEASE);
-    __atomic_store_n(&g_live_on, g_live.steps ? 1u : 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_live_on, g_live.steps != 0, __ATOMIC_RELEASE);
 }
 
-/* The presenting game thread, at each present. */
 static void live_step(void)
 {
     if (!__atomic_load_n(&g_live_on, __ATOMIC_ACQUIRE)) {
@@ -6145,89 +6149,77 @@ static void live_step(void)
     }
     uint64_t of = __atomic_load_n(&g_sgt_of, __ATOMIC_ACQUIRE);
     uint64_t ns = __atomic_load_n(&g_sgt_ns, __ATOMIC_ACQUIRE);
-    uint64_t now = __atomic_load_n(&g_sgt_now, __ATOMIC_ACQUIRE);
-    uint32_t at = g_live.at;
-    if (!o2n_live_note(&g_live, ns, SGT_REFRESH_NS, of, now + NVN_POST_PRESENTS_AHEAD + 2u)) {
+    /* A change now is for the frame after this present. Before that one's
+       present come those that are queued and this one, all of the old
+       size. */
+    uint64_t first = __atomic_load_n(&g_sgt_now, __ATOMIC_ACQUIRE) + NVN_POST_PRESENTS_AHEAD + 2u;
+    uint32_t was = g_live.at;
+    if (!o2n_live_note(&g_live, ns, SGT_REFRESH_NS, of, first)) {
         return;
     }
-    uint64_t sz = o2n_live_size(&g_live);
-    __atomic_store_n(&g_live_word, sz, __ATOMIC_RELEASE);
-    bool down = g_live.at > at;
-    uint64_t n = __atomic_add_fetch(&g_live_moves[down ? 0 : 1], 1, __ATOMIC_RELAXED);
+    uint64_t size = o2n_live_size(&g_live);
+    __atomic_store_n(&g_live_word, size, __ATOMIC_RELEASE);
+    const bool down = g_live.at > was;
+    uint64_t n = COUNT(g_live_moves[!down], 1);
     if (n <= 8 || (n & (n - 1)) == 0) {
         O2N_INFO("NVN: live scene size: %ux%u (step %s %u: a frame read as %lu.%lu ms of a "
                  "60 Hz refresh)",
-                 (unsigned)(sz & 0xFFFFFFFFu), (unsigned)(sz >> 32), down ? "down" : "up",
+                 (unsigned)(uint32_t)size, (unsigned)(size >> 32), down ? "down" : "up",
                  (unsigned)n, (unsigned long)(ns / 1000000), (unsigned long)(ns / 100000 % 10));
     }
 }
 
-/* The flags of a submit from this thread now. */
-static uint64_t pgate_submit_flags(void)
-{
-    if (!g_pg_on || !__atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE) ||
-        tls_self() != __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE)) {
-        return 0;
-    }
-    return NVN_SUBMIT_UNSHOWN;
-}
-
-/* The frame this thread is in, for gpu_sync_ahead: 1 the present gate's
-   thread in a frame that is shown (or before its first gated frame), 2 in
-   one that is not shown, 0 another thread or no gate. */
-static uint32_t pgate_frame(void)
-{
-    if (!g_pg_on || tls_self() != __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE)) {
-        return 0;
-    }
-    return __atomic_load_n(&g_pg_skip, __ATOMIC_ACQUIRE) ? 2 : 1;
-}
-
-/* --- frame trace (diagnostics) -----------------------------------------------------
+/* --- frame trace (diagnostics) -------------------------------------------------------------------
  *
- * With diagnostics on: the game's queue and sync calls in order, with
- * their times, over three pairs of the present gate's frames, logged
- * FT_ROUNDS times in a run, and over six frames of several steps
- * (frame_steps), FT_SROUNDS times. It shows where the game's sync waits
- * sit between its fences, its recordings and its submits, so what a wait
- * protects (gpu_sync_ahead answers some early). Recordings begun and
- * ended and mapped ranges flushed are counted between those calls. The
- * service thread adds when its replay of each submit ended and when each
- * present's swapchain image came, with how long each took: a present
- * that waits for an image holds back the submits queued behind it. */
-typedef struct {
-    uint64_t tick, tls;
-    uint64_t first, last;       /* the counted calls before it: their first and last tick */
-    uint32_t cnt[FT_COUNTED][2]; /* by kind: other threads, the gate's thread */
-    uint32_t a, b, kind;
-} FtEv;
+ * With diagnostics on: every queue and sync call of the game with its time,
+ * over six frames of the present gate (FT_ROUNDS times in a run) and over six
+ * frames of several steps (FT_STEP_ROUNDS times). This shows what a sync wait
+ * stands between, that is, what it protects (gpu_sync_ahead ends some of them
+ * early). Begun and ended recordings and flushed ranges come too often: only
+ * their number between two other calls is kept. The service thread adds when
+ * it was done with each submit and when each present got its image, since a
+ * present that waits for one holds up the submits behind it. */
 #define FT_EVENTS 512u
 #define FT_ROUNDS 4u
-#define FT_SROUNDS 2u
-#define FT_GATES 7u /* the gate calls of a round: three pairs of frames and the next */
-/* The gate's frames a round begins after; the frames of several steps a
-   round of theirs begins after. */
+#define FT_STEP_ROUNDS 2u
+#define FT_GATES 7u /* gate calls in a round: six frames, and the start of the next */
+
+/* Counts of the calls that are not kept one by one: by other threads [0] and
+   by the gate's [1]. */
+typedef uint32_t FtCounts[FT_COUNTED][2];
+
+typedef struct {
+    uint64_t tick, tls;
+    uint32_t kind, a, b;
+    FtCounts counted;           /* before this call and after the one before */
+    uint64_t counted_from, counted_to; /* the ticks of the first and last of them */
+} FtEvent;
+static FtEvent g_ft[FT_EVENTS];
+static uint32_t g_ft_n; /* calls so far, more than FT_EVENTS if the table was full */
+static uint32_t g_ft_on;
+static FtCounts g_ft_counted;
+static uint64_t g_ft_from, g_ft_to;
+
+/* Rounds: only the gate's thread uses these. A round begins after so many
+   frames of its kind. */
 static const uint32_t k_ft_at[FT_ROUNDS] = {3000, 5000, 8000, 12000};
-static const uint32_t k_ft_steps_at[FT_SROUNDS] = {1500, 4000};
-static FtEv g_ft_ev[FT_EVENTS];
-static uint32_t g_ft_n, g_ft_on, g_ft_round, g_ft_gates;
-static uint32_t g_ft_sround, g_ft_steps; /* rounds of frames of several steps; such frames */
-static bool g_ft_kind_steps;             /* the round in progress is of such frames */
-static uint32_t g_ft_cnt[FT_COUNTED][2];
-static uint64_t g_ft_first, g_ft_last;
+static const uint32_t k_ft_steps_at[FT_STEP_ROUNDS] = {1500, 4000};
+static uint32_t g_ft_rounds, g_ft_step_rounds; /* done */
+static uint32_t g_ft_step_frames;              /* frames of several steps so far */
+static uint32_t g_ft_gates;                    /* gate calls in this round */
+static bool g_ft_steps;                        /* this round is of those */
 
 static void ft_count(uint32_t kind)
 {
     if (!__atomic_load_n(&g_ft_on, __ATOMIC_ACQUIRE)) {
         return;
     }
-    uint64_t t = armGetSystemTick();
-    uint64_t none = 0;
-    __atomic_compare_exchange_n(&g_ft_first, &none, t, false, __ATOMIC_ACQ_REL,
+    uint64_t now = armGetSystemTick(), none = 0;
+    __atomic_compare_exchange_n(&g_ft_from, &none, now, false, __ATOMIC_ACQ_REL,
                                 __ATOMIC_ACQUIRE);
-    __atomic_store_n(&g_ft_last, t, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_ft_to, now, __ATOMIC_RELEASE);
     bool gate = tls_self() == __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
-    __atomic_add_fetch(&g_ft_cnt[kind][gate], 1, __ATOMIC_RELAXED);
+    COUNT(g_ft_counted[kind][gate], 1);
 }
 
 static void ft_ev(uint32_t kind, uint32_t a, uint32_t b)
@@ -6239,18 +6231,135 @@ static void ft_ev(uint32_t kind, uint32_t a, uint32_t b)
     if (i >= FT_EVENTS) {
         return;
     }
-    FtEv *e = &g_ft_ev[i];
+    FtEvent *e = &g_ft[i];
     e->tick = armGetSystemTick();
     e->tls = tls_self();
-    e->first = __atomic_exchange_n(&g_ft_first, 0, __ATOMIC_ACQ_REL);
-    e->last = __atomic_load_n(&g_ft_last, __ATOMIC_ACQUIRE);
-    for (uint32_t k = 0; k < FT_COUNTED; k++) {
-        e->cnt[k][0] = __atomic_exchange_n(&g_ft_cnt[k][0], 0, __ATOMIC_ACQ_REL);
-        e->cnt[k][1] = __atomic_exchange_n(&g_ft_cnt[k][1], 0, __ATOMIC_ACQ_REL);
-    }
+    e->kind = kind;
     e->a = a;
     e->b = b;
-    e->kind = kind;
+    e->counted_from = __atomic_exchange_n(&g_ft_from, 0, __ATOMIC_ACQ_REL);
+    e->counted_to = __atomic_load_n(&g_ft_to, __ATOMIC_ACQUIRE);
+    for (uint32_t k = 0; k < FT_COUNTED * 2; k++) {
+        e->counted[k / 2][k % 2] =
+            __atomic_exchange_n(&g_ft_counted[k / 2][k % 2], 0, __ATOMIC_ACQ_REL);
+    }
+}
+
+/* Two arguments for "%u.%03u ms", from microseconds; and for "%lu.%03lu ms",
+   the time of a tick from the round's start (a counted call of another thread
+   can be a little before it). */
+#define FT_MS(us) (us) / 1000u, (us) % 1000u
+#define FT_AT(tick) FT_MS(ft_us(t0, (tick)))
+
+static unsigned long ft_us(uint64_t t0, uint64_t tick)
+{
+    return tick > t0 ? (unsigned long)(armTicksToNs(tick - t0) / 1000u) : 0;
+}
+
+static void ft_print_counted(const FtEvent *e, uint64_t t0)
+{
+    uint32_t all[FT_COUNTED], any = 0;
+    for (uint32_t k = 0; k < FT_COUNTED; k++) {
+        all[k] = e->counted[k][0] + e->counted[k][1];
+        any |= e->counted[k][0] | e->counted[k][1];
+    }
+    if (any) {
+        O2N_INFO("frame trace:   +%lu.%03lu to +%lu.%03lu ms: recordings begun %u (%u on the "
+                 "gate's thread), ended %u (%u); mapped ranges flushed %u (%u)",
+                 FT_AT(e->counted_from ? e->counted_from : e->counted_to), FT_AT(e->counted_to),
+                 all[FT_REC_BEGIN], e->counted[FT_REC_BEGIN][1], all[FT_REC_END],
+                 e->counted[FT_REC_END][1], all[FT_FLUSH], e->counted[FT_FLUSH][1]);
+    }
+}
+
+static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
+{
+    static const char *const waited[4] = {"already signalled", "signalled", "timed out",
+                                          "failed"};
+    const uint32_t a = e->a, b = e->b;
+    /* NVN_FT_NUS: a count above 24 bits of microseconds. */
+    const uint32_t an = a >> 24, aus = a & 0xFFFFFFu, bn = b >> 24, bus = b & 0xFFFFFFu;
+    switch (e->kind) {
+    case FT_GATE:
+        if (g_ft_steps) {
+            O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u of several steps begins%s",
+                     FT_AT(e->tick), b, who);
+        } else {
+            O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u %s%s", FT_AT(e->tick), b,
+                     a ? "is shown" : "is not shown", who);
+        }
+        break;
+    case FT_STEPS:
+        O2N_INFO("frame trace: +%lu.%03lu ms frame steps: %u step(s), %u.%03u ms after the "
+                 "last such frame began%s",
+                 FT_AT(e->tick), a, FT_MS(b), who);
+        break;
+    case FT_FENCE:
+        O2N_INFO("frame trace: +%lu.%03lu ms fence for sync %u%s%s", FT_AT(e->tick), a,
+                 b ? " (in a shown frame)" : "", who);
+        break;
+    case FT_WAIT:
+        O2N_INFO("frame trace: +%lu.%03lu ms wait for sync %u, up to %u ms: its last fence "
+                 "came from a %s, %u of its fences queued and not run%s%s",
+                 FT_AT(e->tick), a, b >> 16,
+                 b & 2 ? "shown frame" : "frame not shown or another thread", b >> 8 & 0xFF,
+                 b & 1 ? "; a wait of a frame not shown" : "", who);
+        break;
+    case FT_WAITED:
+        O2N_INFO("frame trace: +%lu.%03lu ms the wait ends: %s after %u.%03u ms%s",
+                 FT_AT(e->tick), waited[a % 4], FT_MS(b), who);
+        break;
+    case FT_QWAIT:
+        O2N_INFO("frame trace: +%lu.%03lu ms the queue waits for sync %u%s", FT_AT(e->tick), a,
+                 who);
+        break;
+    case FT_SUBMIT:
+        O2N_INFO("frame trace: +%lu.%03lu ms submit of %u list(s)%s%s", FT_AT(e->tick), a,
+                 b & NVN_SUBMIT_UNSHOWN ? ", frame not shown" : "", who);
+        break;
+    case FT_ACQUIRE:
+        O2N_INFO("frame trace: +%lu.%03lu ms window texture acquired (sync %u)%s",
+                 FT_AT(e->tick), a, who);
+        break;
+    case FT_PRESENT:
+        O2N_INFO("frame trace: +%lu.%03lu ms present%s", FT_AT(e->tick), who);
+        break;
+    case FT_FINISH:
+        O2N_INFO("frame trace: +%lu.%03lu ms queue finish%s", FT_AT(e->tick), who);
+        break;
+    case FT_SV_ACQUIRE:
+        O2N_INFO("frame trace: +%lu.%03lu ms service thread: a present's swapchain image "
+                 "(%u) came after %u.%03u ms",
+                 FT_AT(e->tick), b, FT_MS(a));
+        break;
+    case FT_SV_REPLAY:
+        O2N_INFO("frame trace: +%lu.%03lu ms service thread: replay of a submit of %u "
+                 "list(s) ended after %u.%03u ms",
+                 FT_AT(e->tick), a, FT_MS(b));
+        break;
+    case FT_SV_CPU:
+        O2N_INFO("frame trace: +%lu.%03lu ms service thread: that replay ran %u.%03u ms on "
+                 "the CPU and waited %u.%03u ms for command memory",
+                 FT_AT(e->tick), FT_MS(a), FT_MS(b));
+        break;
+    case FT_SV_GPU:
+        O2N_INFO("frame trace: +%lu.%03lu ms service thread: that replay handed work to the "
+                 "GPU %u time(s) in %u.%03u ms and made %u GPU block(s) in %u.%03u ms",
+                 FT_AT(e->tick), an, FT_MS(aus), bn, FT_MS(bus));
+        break;
+    case FT_SV_LOAD:
+        O2N_INFO("frame trace: +%lu.%03lu ms service thread: that replay loaded %u "
+                 "shader(s) in %u.%03u ms (%u.%03u ms of it reading the shader pack)",
+                 FT_AT(e->tick), an, FT_MS(aus), FT_MS(b));
+        break;
+    case FT_SV_FRAME:
+        O2N_INFO("frame trace: +%lu.%03lu ms service thread: the frame presented %u.%03u ms "
+                 "before this kept the GPU busy %u.%03u ms",
+                 FT_AT(e->tick), FT_MS(b), FT_MS(a));
+        break;
+    default:
+        break;
+    }
 }
 
 static void ft_print(void)
@@ -6259,186 +6368,81 @@ static void ft_print(void)
     if (!n) {
         return;
     }
-    uint64_t gate = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
-    uint64_t t0 = g_ft_ev[0].tick;
+    const uint64_t t0 = g_ft[0].tick, gate = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
     O2N_INFO("frame trace %u: %u calls from %s %u on%s (times from its start; "
              "calls of other threads are marked)",
-             g_ft_round + g_ft_sround + 1, n,
-             g_ft_kind_steps ? "the frame of several steps" : "the gate's frame", g_ft_ev[0].b,
+             g_ft_rounds + g_ft_step_rounds + 1, n,
+             g_ft_steps ? "the frame of several steps" : "the gate's frame", g_ft[0].b,
              n == FT_EVENTS ? "; the table was full" : "");
-/* (A call counted on another thread can come just before the first one.) */
-#define FT_US(t) ((unsigned long)((t) > t0 ? armTicksToNs((t) - t0) / 1000u : 0))
-#define FT_MS(t) FT_US(t) / 1000u, FT_US(t) % 1000u
-    static const char *const k_res[4] = {"already signalled", "signalled", "timed out",
-                                         "failed"};
     for (uint32_t i = 0; i < n; i++) {
-        const FtEv *e = &g_ft_ev[i];
-        const uint32_t (*c)[2] = e->cnt;
-        if (c[0][0] | c[0][1] | c[1][0] | c[1][1] | c[2][0] | c[2][1]) {
-            O2N_INFO("frame trace:   +%lu.%03lu to +%lu.%03lu ms: recordings begun %u (%u on the "
-                     "gate's thread), ended %u (%u); mapped ranges flushed %u (%u)",
-                     FT_MS(e->first ? e->first : e->last), FT_MS(e->last),
-                     c[FT_REC_BEGIN][0] + c[FT_REC_BEGIN][1], c[FT_REC_BEGIN][1],
-                     c[FT_REC_END][0] + c[FT_REC_END][1], c[FT_REC_END][1],
-                     c[FT_FLUSH][0] + c[FT_FLUSH][1], c[FT_FLUSH][1]);
-        }
-        const char *who = e->tls == gate ? "" : " (another thread)";
-        switch (e->kind) {
-        case FT_GATE:
-            if (g_ft_kind_steps) {
-                O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u of several steps begins%s",
-                         FT_MS(e->tick), e->b, who);
-            } else {
-                O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u %s%s", FT_MS(e->tick), e->b,
-                         e->a ? "is shown" : "is not shown", who);
-            }
-            break;
-        case FT_STEPS:
-            O2N_INFO("frame trace: +%lu.%03lu ms frame steps: %u step(s), %u.%03u ms after the "
-                     "last such frame began%s",
-                     FT_MS(e->tick), e->a, e->b / 1000u, e->b % 1000u, who);
-            break;
-        case FT_SV_ACQUIRE:
-            O2N_INFO("frame trace: +%lu.%03lu ms service thread: a present's swapchain image "
-                     "(%u) came after %u.%03u ms",
-                     FT_MS(e->tick), e->b, e->a / 1000u, e->a % 1000u);
-            break;
-        case FT_SV_REPLAY:
-            O2N_INFO("frame trace: +%lu.%03lu ms service thread: replay of a submit of %u "
-                     "list(s) ended after %u.%03u ms",
-                     FT_MS(e->tick), e->a, e->b / 1000u, e->b % 1000u);
-            break;
-        case FT_SV_CPU:
-            O2N_INFO("frame trace: +%lu.%03lu ms service thread: that replay ran %u.%03u ms on "
-                     "the CPU and waited %u.%03u ms for command memory",
-                     FT_MS(e->tick), e->a / 1000u, e->a % 1000u, e->b / 1000u, e->b % 1000u);
-            break;
-        case FT_SV_GPU:
-            O2N_INFO("frame trace: +%lu.%03lu ms service thread: that replay handed work to the "
-                     "GPU %u time(s) in %u.%03u ms and made %u GPU block(s) in %u.%03u ms",
-                     FT_MS(e->tick), e->a >> 24, (e->a & 0xFFFFFFu) / 1000u,
-                     (e->a & 0xFFFFFFu) % 1000u, e->b >> 24, (e->b & 0xFFFFFFu) / 1000u,
-                     (e->b & 0xFFFFFFu) % 1000u);
-            break;
-        case FT_SV_LOAD:
-            O2N_INFO("frame trace: +%lu.%03lu ms service thread: that replay loaded %u "
-                     "shader(s) in %u.%03u ms (%u.%03u ms of it reading the shader pack)",
-                     FT_MS(e->tick), e->a >> 24, (e->a & 0xFFFFFFu) / 1000u,
-                     (e->a & 0xFFFFFFu) % 1000u, e->b / 1000u, e->b % 1000u);
-            break;
-        case FT_SV_FRAME:
-            O2N_INFO("frame trace: +%lu.%03lu ms service thread: the frame presented %u.%03u ms "
-                     "before this kept the GPU busy %u.%03u ms",
-                     FT_MS(e->tick), e->b / 1000u, e->b % 1000u, e->a / 1000u, e->a % 1000u);
-            break;
-        case FT_FENCE:
-            O2N_INFO("frame trace: +%lu.%03lu ms fence for sync %u%s%s", FT_MS(e->tick), e->a,
-                     e->b ? " (in a shown frame)" : "", who);
-            break;
-        case FT_WAIT:
-            O2N_INFO("frame trace: +%lu.%03lu ms wait for sync %u, up to %u ms: its last fence "
-                     "came from a %s, %u of its fences queued and not run%s%s",
-                     FT_MS(e->tick), e->a, e->b >> 16,
-                     e->b & 2 ? "shown frame" : "frame not shown or another thread",
-                     e->b >> 8 & 0xff, e->b & 1 ? "; a wait of a frame not shown" : "", who);
-            break;
-        case FT_WAITED:
-            O2N_INFO("frame trace: +%lu.%03lu ms the wait ends: %s after %u.%03u ms%s",
-                     FT_MS(e->tick), k_res[e->a & 3], e->b / 1000u, e->b % 1000u, who);
-            break;
-        case FT_QWAIT:
-            O2N_INFO("frame trace: +%lu.%03lu ms the queue waits for sync %u%s", FT_MS(e->tick),
-                     e->a, who);
-            break;
-        case FT_SUBMIT:
-            O2N_INFO("frame trace: +%lu.%03lu ms submit of %u list(s)%s%s", FT_MS(e->tick), e->a,
-                     e->b & NVN_SUBMIT_UNSHOWN ? ", frame not shown" : "", who);
-            break;
-        case FT_ACQUIRE:
-            O2N_INFO("frame trace: +%lu.%03lu ms window texture acquired (sync %u)%s",
-                     FT_MS(e->tick), e->a, who);
-            break;
-        case FT_PRESENT:
-            O2N_INFO("frame trace: +%lu.%03lu ms present%s", FT_MS(e->tick), who);
-            break;
-        default:
-            O2N_INFO("frame trace: +%lu.%03lu ms queue finish%s", FT_MS(e->tick), who);
-            break;
-        }
+        ft_print_counted(&g_ft[i], t0);
+        ft_print_event(&g_ft[i], t0, g_ft[i].tls == gate ? "" : " (another thread)");
     }
-#undef FT_MS
-#undef FT_US
 }
 
-/* The gate's hook, each frame: begins a round at a frame that is not shown
-   (so the pairs line up), or at a frame that follows one of several steps
-   (steps: such frames are all shown), and ends it FT_GATES gate calls on. */
+/* From the present gate, at the start of each frame. steps: the frame before
+   was one of several steps. A round of the gate's frames starts at one that is
+   not shown, so that it holds whole pairs; one of the others at a frame after
+   such a frame (they are all shown). */
 static void ft_gate(bool show, bool steps)
 {
     if (!g_o2n_gfx.diagnostics) {
         return;
     }
-    if (steps) {
-        g_ft_steps++;
-    }
+    g_ft_step_frames += steps;
     if (!g_ft_on) {
-        const bool gate_round = g_ft_round < FT_ROUNDS && !show &&
-                                g_pg_frames.frames >= k_ft_at[g_ft_round];
-        const bool steps_round = g_ft_sround < FT_SROUNDS && steps &&
-                                 g_ft_steps >= k_ft_steps_at[g_ft_sround];
-        if (!gate_round && !steps_round) {
+        bool gate_round = !show && g_ft_rounds < FT_ROUNDS &&
+                          g_pg_frames.frames >= k_ft_at[g_ft_rounds];
+        bool step_round = steps && g_ft_step_rounds < FT_STEP_ROUNDS &&
+                          g_ft_step_frames >= k_ft_steps_at[g_ft_step_rounds];
+        if (!gate_round && !step_round) {
             return;
         }
-        g_ft_kind_steps = !gate_round;
-        g_ft_n = 0;
+        g_ft_steps = !gate_round;
         g_ft_gates = 0;
+        g_ft_n = 0;
         __atomic_store_n(&g_ft_on, 1u, __ATOMIC_RELEASE);
     }
-    ft_ev(FT_GATE, show, g_ft_kind_steps ? g_ft_steps : (uint32_t)g_pg_frames.frames);
-    if (++g_ft_gates < FT_GATES) {
-        return;
-    }
-    __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
-    ft_print();
-    if (g_ft_kind_steps) {
-        g_ft_sround++;
-    } else {
-        g_ft_round++;
+    ft_ev(FT_GATE, show, g_ft_steps ? g_ft_step_frames : (uint32_t)g_pg_frames.frames);
+    if (++g_ft_gates == FT_GATES) {
+        __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
+        ft_print();
+        *(g_ft_steps ? &g_ft_step_rounds : &g_ft_rounds) += 1;
     }
 }
 
+/* An event of the service thread, what: NVN_FT_SV_*. */
 void nvn_ft_service(uint32_t what, uint32_t a, uint32_t b)
 {
-    static const uint8_t kind[] = {
-        [NVN_FT_SV_ACQUIRE] = FT_SV_ACQUIRE, [NVN_FT_SV_REPLAY] = FT_SV_REPLAY,
-        [NVN_FT_SV_CPU] = FT_SV_CPU,         [NVN_FT_SV_GPU] = FT_SV_GPU,
-        [NVN_FT_SV_LOAD] = FT_SV_LOAD,       [NVN_FT_SV_FRAME] = FT_SV_FRAME,
-    };
-    if (what && what < sizeof(kind)) {
-        ft_ev(kind[what], a, b);
+    _Static_assert(FT_SV_FRAME - FT_SV_ACQUIRE == NVN_FT_SV_FRAME - NVN_FT_SV_ACQUIRE &&
+                       FT_SV_REPLAY - FT_SV_ACQUIRE == NVN_FT_SV_REPLAY - NVN_FT_SV_ACQUIRE &&
+                       FT_SV_CPU - FT_SV_ACQUIRE == NVN_FT_SV_CPU - NVN_FT_SV_ACQUIRE &&
+                       FT_SV_GPU - FT_SV_ACQUIRE == NVN_FT_SV_GPU - NVN_FT_SV_ACQUIRE &&
+                       FT_SV_LOAD - FT_SV_ACQUIRE == NVN_FT_SV_LOAD - NVN_FT_SV_ACQUIRE,
+                   "both lists have the same order");
+    if (what >= NVN_FT_SV_ACQUIRE && what <= NVN_FT_SV_FRAME) {
+        ft_ev(FT_SV_ACQUIRE + (what - NVN_FT_SV_ACQUIRE), a, b);
     }
 }
 
 bool nvn_ft_active(void)
 {
-    return __atomic_load_n(&g_ft_on, __ATOMIC_ACQUIRE) != 0;
+    return __atomic_load_n(&g_ft_on, __ATOMIC_ACQUIRE);
 }
 
-/* The fps_limit setting: the presenting game thread waits for its slot in
-   a fixed schedule before the present goes to the service thread, so the
-   service thread, which every game thread shares, never waits for it. A
-   present that ends gated frames needs no wait: the gate's k is the limit
-   there (60 / fps_limit refreshes a shown frame, which the present
-   interval holds: nvn_dk.c present_frame). The same for a present that ends
-   a frame of several steps (frame_steps). Presents with no such frame since
-   the last (loading screens, menus that do not run the gate) get the plain
-   limit. With gpu_present_wait = game and a present interval that already
-   holds the game to the limit or below (60 refreshes a second), the game
-   waits for its window texture instead: a wait here would count in the
-   game's own frame time, which a game may read to pick its frame rate. */
+/* --- presents --------------------------------------------------------------------------------------- */
+
+/* fps_limit: the presenting thread sleeps until its place in a fixed schedule
+   before it hands the present over. Not the service thread, which all game
+   threads need. No sleep for frames something else already holds to the
+   limit: those of the present gate, whose k is chosen for it, and of several
+   steps, both by how long nvn_dk.c present_frame keeps them on the display;
+   and with gpu_present_wait = game those of a present interval that is slow
+   enough at 60 Hz. There the game waits for its window texture, and a sleep
+   here would count as its own work if it picks its frame rate by that. */
 static void present_limit(int32_t interval)
 {
-    static O2nFpsLimit lim;
+    static O2nFpsLimit limit;
     uint32_t fps = g_o2n_gfx.fps_limit;
     if (!fps || ((g_pg_on || g_fs_on) && __atomic_exchange_n(&g_pg_seen, 0u, __ATOMIC_ACQ_REL))) {
         return;
@@ -6447,29 +6451,22 @@ static void present_limit(int32_t interval)
         __atomic_load_n(&g_nvn_post.on, __ATOMIC_ACQUIRE)) {
         return;
     }
-    if (!lim.interval) {
-        lim.interval = armGetSystemTickFreq() / fps;
+    if (!limit.interval) {
+        limit.interval = armGetSystemTickFreq() / fps;
         O2N_INFO("NVN: frames limited to %u a second (fps_limit)", fps);
     }
-    uint64_t wait = o2n_fps_limit_wait(&lim, armGetSystemTick());
+    uint64_t wait = o2n_fps_limit_wait(&limit, armGetSystemTick());
     if (wait) {
         svcSleepThread((int64_t)armTicksToNs(wait));
-        __atomic_add_fetch(&g_o2n_gfx.limit_ticks, wait, __ATOMIC_RELAXED);
+        COUNT(g_o2n_gfx.limit_ticks, wait);
     }
 }
 
-/* game.ini present_pacing = on (set at boot; o2n_nvn_set_present_pacing).
-   After a game present is queued, the presenting thread sleeps, so that the
-   game's next frame begins, and reads its input, later: when the service
-   thread's present waits for a swapchain image, the frame was done that much
-   before the display could take it. o2n_pace_step (o2n/fpsblock.h) moves the
-   sleep from the image waits it sees (up to two presents later) and from
-   presents late for their refresh (more than a quarter of a frame after the
-   one before: fps_limit, or 60 a second); a present more than two frames
-   after the last starts its window of waits again, and is not late. With the
-   present gate it sleeps after the present that ends a group (frames not
-   shown do not present). The sleep counts as fps_limit sleep: it is not the
-   frame's work (dynamic resolution, the frame pacing report). */
+/* present_pacing: a present that has to wait for a swapchain image was ready
+   too early, and so was the input its frame used. So the presenting thread
+   sleeps after a present, and the game's next frame begins later. How long is
+   up to o2n_pace_step (o2n/fpsblock.h), from the image waits, which it learns
+   up to two presents late, and from presents that came too late. */
 static bool g_pace_on;
 
 void o2n_nvn_set_present_pacing(bool on)
@@ -6484,116 +6481,110 @@ bool o2n_nvn_present_pacing(void)
 
 static void present_pace(void)
 {
+    static O2nPace pace;
+    static uint64_t last;
+    static uint32_t waits_seen;
     if (!g_pace_on) {
         return;
     }
-    static uint32_t seen;
-    static uint64_t last;
-    static O2nPace pace;
-    uint32_t fps = g_o2n_gfx.fps_limit ? g_o2n_gfx.fps_limit : 60u;
-    uint32_t period_us = 1000000u / fps;
-    uint64_t now = armGetSystemTick();
-    uint64_t gap_us = last ? armTicksToNs(now - last) / 1000u : 0;
+    const uint32_t fps = g_o2n_gfx.fps_limit, period = 1000000u / (fps ? fps : 60u);
+    const uint64_t now = armGetSystemTick();
+    const uint64_t gap = last ? armTicksToNs(now - last) / 1000u : 0;
     last = now;
-    bool late = false;
-    if (gap_us > 2u * (uint64_t)period_us) {
+    /* More than two frames since the last present is no late frame: something
+       else was going on, and what was seen before says nothing now. */
+    const bool pause = gap > 2ull * period, late = !pause && gap > period + period / 4u;
+    if (pause) {
         o2n_pace_restart(&pace);
-    } else if (gap_us > (uint64_t)period_us + period_us / 4u) {
-        late = true;
     }
-    uint32_t seq = __atomic_load_n(&g_o2n_gfx.acq_seq, __ATOMIC_ACQUIRE);
-    bool has_wait = seq != seen;
-    uint64_t w_us = 0;
-    if (has_wait) {
-        seen = seq;
-        w_us = armTicksToNs(__atomic_load_n(&g_o2n_gfx.acq_wait, __ATOMIC_RELAXED)) / 1000u;
-    }
-    uint32_t d_us = o2n_pace_step(&pace, has_wait, w_us, late, period_us);
-    __atomic_store_n(&g_o2n_gfx.pace_now_us, d_us, __ATOMIC_RELAXED);
+    uint32_t waits = __atomic_load_n(&g_o2n_gfx.acq_seq, __ATOMIC_ACQUIRE);
+    bool news = waits != waits_seen;
+    uint64_t waited =
+        news ? armTicksToNs(__atomic_load_n(&g_o2n_gfx.acq_wait, __ATOMIC_RELAXED)) / 1000u : 0;
+    waits_seen = waits;
+    uint32_t sleep = o2n_pace_step(&pace, news, waited, late, period);
+    __atomic_store_n(&g_o2n_gfx.pace_now_us, sleep, __ATOMIC_RELAXED);
     __atomic_store_n(&g_o2n_gfx.pace_backoffs, pace.backoffs, __ATOMIC_RELAXED);
-    if (!d_us) {
+    if (sleep) {
+        uint64_t start = armGetSystemTick();
+        svcSleepThread((int64_t)sleep * 1000);
+        uint64_t slept = armGetSystemTick() - start;
+        COUNT(g_o2n_gfx.pace_ticks, slept);
+        COUNT(g_o2n_gfx.pace_presents, 1u);
+        COUNT(g_o2n_gfx.limit_ticks, slept); /* like it, not a part of the frame's work */
+    }
+}
+
+/* The presenting thread's CPU time since its last present, and since its
+   shown frame began: for the frame pacing report. If it is about as long as
+   the frame, this thread is what limits the frame rate. */
+static void present_cpu_note(void)
+{
+    static uint64_t last, last_tid;
+    uint64_t cpu = 0, tid = 0;
+    if (!thread_ticks(&cpu) || R_FAILED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
         return;
     }
-    uint64_t t0 = armGetSystemTick();
-    svcSleepThread((int64_t)d_us * 1000);
-    uint64_t slept = armGetSystemTick() - t0;
-    __atomic_add_fetch(&g_o2n_gfx.pace_ticks, slept, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_o2n_gfx.pace_presents, 1u, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_o2n_gfx.limit_ticks, slept, __ATOMIC_RELAXED);
+    if (tid == last_tid && cpu >= last) {
+        COUNT(g_o2n_gfx.present_cpu, cpu - last);
+    }
+    last = cpu;
+    last_tid = tid;
+    if (g_pg_show_t0 && pgate_mine()) {
+        if (cpu >= g_pg_show_t0) {
+            COUNT(g_o2n_gfx.present_show_cpu, cpu - g_pg_show_t0);
+        }
+        g_pg_show_t0 = 0;
+    }
+}
+
+static uint64_t pair(int32_t lo, int32_t hi)
+{
+    return (uint32_t)lo | (uint64_t)(uint32_t)hi << 32;
 }
 
 static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
 {
     FIRST("nvnQueuePresentTexture");
-    if (!queue_slot(q) || w->magic != NVN_WIN_MAGIC) {
+    const uint32_t queue = queue_slot(q);
+    const NvnWinHost *h = win_host(w);
+    if (!queue || !h) {
         return;
     }
     ft_ev(FT_PRESENT, 0, 0);
-    w->presents++;
-    /* Which thread presents, for the freeze samples (stall.c); checked
-       again every 256 presents in case another thread takes over. */
-    if ((w->presents & 255) == 1) {
+    /* Which thread presents: for the freeze samples (stall.c; now and then,
+       as it can change) and for the timing of its kernel calls (gate.c). */
+    if (w->presents++ % 256 == 0) {
         uint64_t tid = 0;
-        if (svcGetThreadId(&tid, CUR_THREAD_HANDLE) == 0) {
+        if (R_SUCCEEDED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
             __atomic_store_n(&g_o2n_gfx.present_tid, tid, __ATOMIC_RELAXED);
         }
     }
-    /* The gate times this thread's SVCs (the frame pacing report). */
     __atomic_store_n(&g_o2n_frame_tls, tls_self(), __ATOMIC_RELAXED);
-    /* The presenting thread's own CPU time from one present to the next
-       (the frame pacing report): close to the time between presents, that
-       thread is what limits the frame rate; its waits and the fps_limit
-       sleep do not count. */
-    static uint64_t last_cpu, last_tid;
-    uint64_t cpu = 0, tid = 0;
-    if (R_SUCCEEDED(svcGetInfo(&cpu, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, UINT64_MAX)) &&
-        R_SUCCEEDED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
-        if (tid == last_tid && cpu >= last_cpu) {
-            __atomic_add_fetch(&g_o2n_gfx.present_cpu, cpu - last_cpu, __ATOMIC_RELAXED);
-        }
-        if (g_pg_on && g_pg_show_t0 && tls_self() == __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE)) {
-            if (cpu >= g_pg_show_t0) {
-                __atomic_add_fetch(&g_o2n_gfx.present_show_cpu, cpu - g_pg_show_t0,
-                                   __ATOMIC_RELAXED);
-            }
-            g_pg_show_t0 = 0;
-        }
-        last_cpu = cpu;
-        last_tid = tid;
-    }
-    const NvnWinHost *wh = &g_nvn.wins[w->slot - 1];
-    int32_t interval = wh->interval;
+    present_cpu_note();
+
+    /* All that belongs to this present is read now, as the console does:
+       queued, it may run when the game has changed it for the next frame. */
+    const int32_t interval = h->interval;
     present_limit(interval);
     live_step();
-    if (g_pg_on && tls_self() == __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE)) {
-        /* A present ends the frame: a frame the gate did not show never
-           presents, so this only guards against a game that does. */
+    if (pgate_mine()) {
+        /* Hidden frames do not present; if one does, it is over now. */
         __atomic_store_n(&g_pg_skip, 0u, __ATOMIC_RELEASE);
     }
-    /* The gate group this present ends is taken now: queued, the present
-       may run after the gate has begun the next frame. So are the window's
-       crop and present interval (as the console takes them at the present):
-       a[2] holds the interval above the texture index, a[4] and a[5] the
-       crop (x, y and width, height). A frame of several steps (frame_steps)
-       is held for the refreshes fps_limit asks for, whatever a gate said
-       before it; its steps go along for the frame pacing report. */
     uint64_t hold = nvn_pgate_group();
-    uint32_t steps = steps_take();
+    const uint32_t steps = steps_take();
     if (g_fs_on) {
-        __atomic_add_fetch(&g_fs_presents, 1u, __ATOMIC_RELAXED);
+        COUNT(g_fs_presents, 1u);
     }
-    if (steps) {
+    if (steps) { /* held as long as fps_limit asks for, whatever the gate said */
         hold = NVN_PRESENT_PACK(g_fs.k_min, steps);
     }
     NvnCall c = {.op = NC_PRESENT,
-                 .a = {q->slot, w->slot, (uint32_t)idx | (uint64_t)(uint32_t)interval << 32,
-                       hold,
-                       (uint32_t)wh->crop[0] | (uint64_t)(uint32_t)wh->crop[1] << 32,
-                       (uint32_t)wh->crop[2] | (uint64_t)(uint32_t)wh->crop[3] << 32}};
+                 .a = {queue, w->slot, pair(idx, interval), hold, pair(h->crop[0], h->crop[1]),
+                       pair(h->crop[2], h->crop[3])}};
     present_room();
-    if (!post(&c, NULL, 0, 3)) {
-        rpc(&c);
-    }
+    post_or_run(&c, NULL, 0, 3);
     present_pace();
 }
 
