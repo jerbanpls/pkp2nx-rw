@@ -66,7 +66,7 @@ constexpr float PAGE_MAX_WIDTH    = 1040; // a page's column
 void install();
 
 // guard says whether the window may close now.
-void setCloseGuard(std::function<bool()> guard);
+void setCloseGuard(std::function<bool()> guard); // asked before closing
 void closeWindow();
 
 bool dialogOpen();
@@ -107,6 +107,7 @@ enum class Face
 int fontId(Face f);
 
 // A label in one of our fonts.
+// Its size and colour are a Label's own.
 class Text : public brls::Label
 {
   public:
@@ -126,6 +127,7 @@ Text* caption(const std::string& value);   // small print
 std::string homeShort(const std::string& path);
 
 // A file path on one line, fitted to the room there is.
+// The whole path is in the tip when it is cut.
 class PathText : public brls::View, public Tipped
 {
   public:
@@ -192,6 +194,7 @@ class Icon : public brls::View, public Tipped
 // ---- things to click -------------------------------------------------------
 
 // The base of all of them: a box that runs onClick.
+// onClick runs after the frame, as it may remove views.
 class Pressable : public brls::Box, public Tipped
 {
   public:
@@ -217,8 +220,8 @@ class Pressable : public brls::Box, public Tipped
 
   protected:
     void allow(bool on); // enabled and what follows from it
-    bool enabled = true;
-    bool pressed = false;
+    bool enabled = true;  // takes clicks
+    bool pressed = false; // button held down on it
     std::function<void()> onClick;
 
   private:
@@ -236,6 +239,7 @@ enum class Kind
 };
 
 // A button with a label, in one of two widths.
+// (a longer label gets the wide one)
 class Button : public Pressable
 {
   public:
@@ -263,6 +267,7 @@ Button* button(const std::string& label, Kind kind, std::function<void()> onClic
 void enable(Button* b, bool on);
 
 // Buttons side by side, wrapping onto further lines.
+// All its buttons get the same width.
 class ButtonRow : public brls::Box
 {
   public:
@@ -296,6 +301,7 @@ class Check : public Pressable
 };
 
 // A clickable entry of a list; its content is added to it as to a box.
+// Highlights under the pointer.
 class Row : public Pressable
 {
   public:
@@ -338,6 +344,7 @@ struct EditLine
 };
 
 // The field a line is typed into.
+// The editing itself is EditLine's.
 class TextField : public brls::View
 {
   public:
@@ -354,11 +361,11 @@ class TextField : public brls::View
     void onEnter(std::function<void()> f);                    // Enter pressed
     void setEnabled(bool on);
     // Editing starts at the click, and ends keeping the text or not.
-    void beginEdit(float clickX = -1);
+    void beginEdit(float clickX = -1); // < 0: no click
     void endEdit(bool keep);
     bool isEditing() const;
     // Input while editing: a key, and typed characters.
-    bool handleKey(const SDL_Event& e);
+    bool handleKey(const SDL_Event& e); // true: used up
     void handleText(const char* utf8);
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
@@ -374,7 +381,7 @@ class TextField : public brls::View
     EditLine line;
     std::string before, placeholder; // before: the text Escape restores
     bool secret  = false;
-    bool enabled = true;
+    bool enabled = true;  // takes clicks
     float scroll = 0; // text shifted left by this much
     float lastX  = 0; // x of the last draw
     std::function<void(const std::string&)> commit;
@@ -382,6 +389,7 @@ class TextField : public brls::View
 };
 
 // A field for a path with its Browse button, both in box.
+// (box holds the two side by side)
 struct PathField
 {
     brls::Box* box;
@@ -390,6 +398,7 @@ struct PathField
 };
 
 // pick opens the system's chooser and hands the path on; commit takes it.
+// All three are filled in.
 PathField pathField(const std::string& placeholder,
                     std::function<void(std::function<void(const std::string&)>)> pick,
                     std::function<void(const std::string&)> commit);
@@ -470,6 +479,7 @@ PageHead pageHead(brls::Box* header, const std::string& title, bool withMeta = f
                   std::function<void()> back = {}, const std::string& backTip = "");
 
 // Two boxes, beside each other from breakpoint on, else side under main.
+// main is the first of the two.
 class Columns : public brls::Box
 {
   public:
@@ -511,6 +521,7 @@ void alert(const std::string& title, const std::string& message);
 void ask(const std::string& title, const std::string& message, const std::string& current,
          const std::string& ok, std::function<void(const std::string&)> done);
 // Any content with a yes button; collect reads the content before onYes runs.
+// width: of the dialog
 void form(const std::string& title, brls::View* content, float width, const std::string& yes,
           Kind yesKind, std::function<void()> collect, std::function<void()> onYes);
 
