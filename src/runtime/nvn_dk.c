@@ -10290,77 +10290,84 @@ void o2n_nvn_rx_first_image(void)
 
 /* --- draw dump (diagnostic) ------------------------------------------------------------
  *
- * Started by the game folder's O2N_DRAWDUMP_NAME, or the shared
- * O2N_DRAWDUMP_FILE of older titles ("after M frames N"), whatever
- * the diagnostics setting: from the game's present M on, for N presents,
- * every record replayed on any queue goes to logs/draw-dump.bin as its text
- * line (cap_format, with texture sizes and formats). Each draw also gets its
- * index data, the vertices it reads from every bound vertex buffer (its index
- * range) and the vertex and fragment stages' bound uniform buffers; each
- * texture bind gets its sampler descriptor. For a glitch that shows for a
- * frame or two in hundreds and needs the numbers the draws had then: the
- * frame capture logs one fixed frame and only the first words of a buffer.
- * The file is written in pieces of DD_BUF bytes from the service thread
- * (each write stalls the game) and stops at DD_FILE_MAX. The card file is
- * deleted when the dump starts, so a later start keeps this dump.
+ * Writes all that is replayed in N presents to logs/draw-dump.bin, whatever
+ * the diagnostics setting is: each record as a line of text (cap_format),
+ * and for each draw its indices, the vertices in its range from every vertex
+ * buffer, and the buffers of its vertex and fragment stages; for each
+ * texture bind the texture's and the sampler's descriptor. It is for a
+ * glitch that is there for a frame or two in hundreds, where one needs the
+ * numbers of that frame; the frame capture has a fixed frame and only the
+ * first words of a buffer.
  *
- * File: "O2NDRAW1", then entries {u32 tag, u32 bytes that follow (a multiple
- * of 4)}: tag 1 a record {u32 queue, u32 op, u64 present, u64 record, text},
- * tag 2 memory {u32 kind, u32 stage or slot, u64 GPU address, u32 bytes, u32
- * stride, i32 first vertex, u32 queue, the bytes}, tag 3 a present {u64 n}.
- * Kinds: 1 index data, 2 vertices, 3 uniform buffer, 4 sampler descriptor,
- * 5 an inline uniform buffer update (its bytes, at the buffer address plus
- * the offset), 6 storage buffer, 7 indirect draw arguments. Kind | 0x100:
- * the same bytes as the last entry with this address and byte count; no
- * bytes follow.
+ * A file starts it, O2N_DRAWDUMP_NAME in the game's folder or, as with
+ * older titles, O2N_DRAWDUMP_FILE. It is deleted then, so that the next
+ * start does not write over the dump. It says when:
+ *   "after M frames N"       from present M on
+ *   "on kept frames N"       at the first draw into a texture the game had
+ *                            finalized (o2n/texkeep.h)
+ *   "on shader K frames N"   at the first draw with the shader key K (16 hex
+ *                            digits) in its vertex or fragment stage
+ *   "on size WxH frames N"   at the first write into a texture of that size:
+ *                            a pass, a clear, a copy or an image bind
+ *   "on sticks frames N"     once both sticks of a controller are pressed in
+ *                            (looked at in each present), for a player who
+ *                            sees the picture
+ * The last four may have " after M" at the end: not before present M. The
+ * draw_dump_sticks setting is "on sticks" without a file.
  *
- * "on kept frames N" starts it at the game's first draw into a texture it
- * finalized before (o2n/texkeep.h), "on shader K frames N" at the first
- * draw with shader key K (16 hex digits) in its vertex or fragment stage,
- * "on size WxH frames N" at the first write into a texture of that size (a
- * pass that draws into it, a clear, a copy into it or an image bind), "on
- * sticks frames N" when both sticks of a connected controller are pressed
- * in (read at each present from the game's HID shared memory,
- * g_o2n_hid_shmem: the player starts it on the picture they see); N
- * presents then. Each of these four may end in " after M": the event counts
- * only from present M on. At its end the textures its draws read (fragment
- * stage) or drew into, the DD_TEX_MAX used last, are read back after the
- * game's queues went idle, the one used last first (the UI, drawn last, is
- * what a viewer saw), their first level (at most DD_TEX_BYTES, rows from
- * the top): tag 4 {u32 slot, width, rows read, height, NVN format, block
- * width, block height, bytes per block, first width, first height (made
- * smaller in place: o2n_nvn_abi full_w), flags (1 finalized, 2 gone or
- * changed since, 4 read failed, 8 left out: the dump's DD_TEX_TOTAL bytes
- * were used up), u32 0, u64 GPU address}, then the rows, packed. A texture
- * drawn once and read for many frames (a capture) holds then what its
- * readers saw. */
-#define DD_BUF (2u << 20)
-#define DD_FILE_MAX (512ull << 20)
-#define DD_VB_MAX (256u << 10) /* vertex bytes of one buffer for one draw */
-#define DD_UBO_MAX (64u << 10)
-#define DD_IDX_MAX (64u << 10)
-
+ * The file: "O2NDRAW1", then entries {u32 tag, u32 bytes behind these two, a
+ * multiple of 4}:
+ *   1 a record     {u32 queue, u32 op, u64 present, u64 record, text}
+ *   2 memory       {u32 kind, u32 stage or slot, u64 GPU address, u32 bytes,
+ *                  u32 stride, i32 first vertex, u32 queue, the bytes}
+ *   3 a present    {u64 n}
+ *   4 a texture    {u32 slot, width, rows here, height, NVN format, block
+ *                  width, block height, bytes per block, first width, first
+ *                  height (o2n_nvn_abi full_w: made smaller in place), flags,
+ *                  0, u64 GPU address, the rows without gaps}
+ * Kinds of memory: DD_MEM_*. Flags of a texture: DD_TEX_*.
+ *
+ * The textures come last, when the queues are idle: the first level of those
+ * the draws read in the fragment stage or drew into. One that was drawn once
+ * and is read for many frames still has what its readers saw. */
 enum { DD_TAG_REC = 1, DD_TAG_MEM = 2, DD_TAG_PRESENT = 3, DD_TAG_TEX = 4 };
-#define DD_TEX_MAX 512u
-#define DD_TEX_BYTES (8u << 20)
-#define DD_TEX_TOTAL (48ull << 20) /* all of a dump's texels: the card write stalls the game */
-#define DD_TEX_SMALL (1u << 20)    /* read back before the bigger ones */
 enum {
     DD_MEM_INDEX = 1,
     DD_MEM_VERTEX = 2,
     DD_MEM_UBO = 3,
     DD_MEM_SAMPLER = 4,
-    DD_MEM_UBO_UPDATE = 5,
+    DD_MEM_UBO_UPDATE = 5, /* bytes written by a record, at buffer + offset */
     DD_MEM_SSBO = 6,
     DD_MEM_INDIRECT = 7,
-    DD_MEM_TEXTURE = 8, /* the texture descriptor a handle names, as the GPU reads it */
-    DD_MEM_SAME = 0x100,
+    DD_MEM_TEXTURE = 8,   /* a texture descriptor, as the GPU reads it */
+    DD_MEM_SAME = 0x100, /* flag: without the bytes, as they are those of the last entry
+                            with this address and size */
 };
-#define DD_SEEN 4096u /* power of two */
-/* One present's dumping longer than this stops the dump: the game's present
-   waits for the service thread and gives up after 20 s (a frame whose
-   buffers are CPU-uncached can take longer). */
+enum {
+    DD_TEX_FINI = 1,   /* finalized */
+    DD_TEX_GONE = 2,   /* not there any more, or another one */
+    DD_TEX_FAILED = 4, /* could not be read */
+    DD_TEX_FULL = 8,   /* DD_TEX_TOTAL was used up */
+};
+
+#define DD_BUF (2u << 20) /* one write to the card; the game waits for each */
+#define DD_FILE_MAX (512ull << 20)
+#define DD_IDX_MAX (64u << 10) /* of a draw's indices, */
+#define DD_VB_MAX (256u << 10) /* of its vertices in one buffer, */
+#define DD_UBO_MAX (64u << 10) /* of one uniform or storage buffer */
+#define DD_TEX_MAX 512u
+#define DD_TEX_BYTES (8u << 20)    /* of a texture, */
+#define DD_TEX_TOTAL (48ull << 20) /* of all */
+#define DD_TEX_SMALL (1u << 20)    /* up to this they come first */
+/* No present may take longer, or the dump ends: with much CPU-uncached
+   memory to read it can, and the game's present gives up after 20 s. */
 #define DD_PRESENT_TICKS (8ull * 19200 * 1000)
+#define DD_STICKS_FRAMES 2u /* N of the draw_dump_sticks setting */
+
+typedef struct {
+    uint32_t queue, op;
+    uint64_t present, record;
+} DdRec;
 
 typedef struct {
     uint32_t kind, slot;
@@ -10370,347 +10377,365 @@ typedef struct {
     uint32_t queue;
 } DdMem;
 
+/* What was last written for an address. */
+#define DD_SEEN 4096u /* a power of two */
+typedef struct {
+    uint64_t addr, size, hash, present;
+} DdSeen;
+
 typedef struct {
     uint32_t slot, w, h, fmt;
     uint64_t gpu;
-    uint64_t last; /* g_dd.tex_seq at its last use */
+    uint64_t last; /* its last use, by g_dd.tex_seq */
+    bool big;      /* over DD_TEX_SMALL */
 } DdTex;
 
-/* While a triggered dump waits: the last DD_RING writes and program binds
-   (render targets, clears, copies, compute, resolves), so the dump also
-   shows what came just before its trigger (a picture written into a
-   texture before the first draw that reads it). */
+/* What led to the event a dump waits for, such as the writes into a texture
+   whose first reader starts it: the lines of the last DD_RING records of
+   dd_ring_op. */
 #define DD_RING 2048u
-#define DD_STICKS_FRAMES 2u /* the draw_dump_sticks setting's dump */
 #define DD_RING_TEXT 152u
 typedef struct {
-    uint32_t queue, op;
-    uint64_t present, record;
+    DdRec rec;
     char text[DD_RING_TEXT];
 } DdRing;
 
+enum { DD_NEW, DD_ARMED, DD_RUNS, DD_OFF };
+enum { DD_AT_PRESENT, DD_ON_KEPT, DD_ON_SHADER, DD_ON_SIZE, DD_ON_STICKS };
 static struct {
-    uint8_t state; /* 0 not looked for, 1 armed, 2 dumping, 3 off */
-    uint8_t trig;  /* 0 at present `from`, 1 the first draw into a kept texture, 2 shader,
-                      3 the first write into a texture of size w x h, 4 both sticks in */
-    uint32_t w, h; /* trig 3 */
-    uint64_t not_before; /* triggers 1-4: no start before this present ("after M") */
-    uint8_t pad_told; /* trig 4: 1 told that the controller states read, 2 that they do not */
+    uint8_t state; /* DD_NEW: the file was not looked for yet */
+    uint8_t trig;
+    /* The request. */
+    uint64_t from, frames; /* from: DD_AT_PRESENT, and later the first present */
+    uint64_t key;
+    uint32_t w, h;
+    uint64_t not_before;
+    /* Written before the start. */
+    DdRing *ring;
+    uint32_t ring_n;   /* so many so far */
+    uint8_t pad_told;  /* DD_ON_STICKS: 1 the controllers can be read, 2 they cannot */
+    /* Kept from the arming on: what is bound to each queue's vertex buffer
+       slots. */
+    struct {
+        uint64_t addr, size;
+        uint32_t stride, divisor;
+    } vb[NVN_MAX_QUEUES][16];
+    /* The dump. */
+    FILE *f;
     bool failed;
-    uint64_t from, to, bytes, recs, draws;
-    uint64_t key, frames;
+    uint8_t *buf;
+    uint32_t used;     /* bytes in buf */
+    uint8_t *ibuf;     /* a draw's indices */
+    DdSeen *seen;
+    uint64_t to;       /* the last present */
+    uint64_t t0;       /* tick of the last present */
+    uint64_t bytes, recs, draws;
+    DdTex tex[DD_TEX_MAX];
     uint32_t ntex;
     uint64_t tex_seq;
-    DdTex tex[DD_TEX_MAX];
-    FILE *f;
-    uint8_t *buf;
-    uint32_t used;
-    uint64_t vb[NVN_MAX_QUEUES][16][2]; /* per queue and slot: address, size */
-    uint32_t stride[NVN_MAX_QUEUES][16], divisor[NVN_MAX_QUEUES][16];
-    uint64_t *seen; /* DD_SEEN x {address, byte count, hash, present} of written memory */
-    uint64_t t0;    /* system tick at the start of this present's dumping */
-    uint8_t *ibuf;  /* DD_IDX_MAX: a draw's indices, copied once (uncached pools) */
-    DdRing *ring;   /* DD_RING entries while armed with a trigger, else NULL */
-    uint32_t ring_n; /* entries written so far (the ring holds the last DD_RING) */
 } g_dd;
 
-/* The record extras of the draw dump (g_rx), after each change of its
-   state, trigger or ring. */
+static char g_dd_request[O2N_PATH_MAX + 32]; /* the file, "" for the setting */
+
+/* The record extras follow the state above. */
 static void dd_rx_update(void)
 {
-    rx_set(RX_DD_VB, g_dd.state == 1 || g_dd.state == 2);
-    rx_set(RX_DD, g_dd.state == 2 ||
-                      (g_dd.state == 1 && (g_dd.trig == 2 || g_dd.trig == 3 || g_dd.ring)));
+    const bool armed = g_dd.state == DD_ARMED, runs = g_dd.state == DD_RUNS;
+    const bool watch = armed && (g_dd.ring || g_dd.trig == DD_ON_SHADER || g_dd.trig == DD_ON_SIZE);
+    rx_set(RX_DD_VB, armed || runs);
+    rx_set(RX_DD, runs || watch);
 }
 
 static void dd_flush(void)
 {
-    if (g_dd.used && !g_dd.failed &&
-        (fwrite(g_dd.buf, g_dd.used, 1, g_dd.f) != 1 || fflush(g_dd.f) != 0)) {
-        g_dd.failed = true;
-        O2N_ERR("NVN draw dump: a write to the card failed; the dump stops");
-    }
     if (g_dd.used && !g_dd.failed) {
-        fsync(fileno(g_dd.f)); /* what is written survives a crash later on */
+        if (fwrite(g_dd.buf, g_dd.used, 1, g_dd.f) == 1 && fflush(g_dd.f) == 0) {
+            fsync(fileno(g_dd.f)); /* it stays if the game crashes later */
+        } else {
+            g_dd.failed = true;
+            O2N_ERR("NVN draw dump: a write to the card failed; the dump stops");
+        }
     }
     g_dd.used = 0;
 }
 
 static void dd_put(const void *p, uint32_t n)
 {
-    const uint8_t *s = p;
-    while (n && !g_dd.failed) {
-        uint32_t k = DD_BUF - g_dd.used < n ? DD_BUF - g_dd.used : n;
-        memcpy(g_dd.buf + g_dd.used, s, k);
-        g_dd.used += k;
-        s += k;
-        n -= k;
-        if (g_dd.used == DD_BUF) {
+    for (const uint8_t *s = p; n && !g_dd.failed;) {
+        const uint32_t room = DD_BUF - g_dd.used, part = n < room ? n : room;
+        memcpy(g_dd.buf + g_dd.used, s, part);
+        s += part;
+        n -= part;
+        g_dd.used += part;
+        if (part == room) {
             dd_flush();
         }
     }
 }
 
-static void dd_entry(uint32_t tag, const void *hdr, uint32_t hn, const void *data, uint32_t dn)
+/* An entry of a header and n bytes of data. */
+static void dd_entry(uint32_t tag, const void *hdr, uint32_t hdr_size, const void *data, uint32_t n)
 {
-    static const uint8_t pad[4];
-    uint32_t len = (hn + dn + 3u) & ~3u;
-    const uint32_t h[2] = {tag, len};
-    dd_put(h, sizeof(h));
-    dd_put(hdr, hn);
-    if (dn) {
-        dd_put(data, dn);
-    }
-    dd_put(pad, len - hn - dn);
-    g_dd.bytes += sizeof(h) + len;
+    static const uint8_t zero[4];
+    const uint32_t len = (hdr_size + n + 3) & ~3u;
+    dd_put((const uint32_t[2]){tag, len}, 8);
+    dd_put(hdr, hdr_size);
+    dd_put(data, n);
+    dd_put(zero, len - hdr_size - n);
+    g_dd.bytes += 8 + len;
 }
 
-/* Writes size bytes at GPU address addr (CPU pointer p, or looked up when
-   NULL); bytes already written for this address unchanged get a header only. */
+static void dd_text(const DdRec *rec, const char *text)
+{
+    dd_entry(DD_TAG_REC, rec, sizeof(*rec), text, (uint32_t)strlen(text));
+}
+
+static DdRec dd_rec(const NvnQueueHost *q, uint32_t op)
+{
+    return (DdRec){queue_index(q) + 1, op, g_presents_seen, q->records};
+}
+
+/* Whether the dump has these bytes of this address already. Memory is looked
+   at once a present, as the CPU seldom writes between draws and reads from
+   CPU-uncached memory are slow; so the hash also goes by 8 bytes. */
+static bool dd_known(uint64_t addr, const uint8_t *p, uint32_t size)
+{
+    DdSeen *s = &g_dd.seen[((addr >> 4) ^ (addr >> 20) ^ size) & (DD_SEEN - 1)];
+    const bool there = s->addr == addr && s->size == size;
+    if (there && s->present == g_presents_seen) {
+        return true;
+    }
+    uint64_t hash = 0xcbf29ce484222325ull; /* FNV-1a */
+    uint32_t at = 0;
+    for (uint64_t w; at + 8 <= size; at += 8) {
+        memcpy(&w, p + at, 8);
+        hash = (hash ^ w) * 0x100000001b3ull;
+    }
+    for (; at < size; at++) {
+        hash = (hash ^ p[at]) * 0x100000001b3ull;
+    }
+    const bool same = there && s->hash == hash;
+    *s = (DdSeen){addr, size, hash, g_presents_seen};
+    return same;
+}
+
+/* Writes the size bytes at a GPU address, which the CPU has at p. NULL: it
+   cannot read them, and the entry says 0 bytes. */
 static void dd_mem_at(const NvnQueueHost *q, uint32_t kind, uint32_t slot, uint64_t addr,
                       const void *p, uint32_t size, uint32_t stride, int32_t first)
 {
-    if (!p && addr && size) {
-        p = cap_cpu(addr, size);
+    size = p ? size : 0;
+    DdMem m = {kind, slot, addr, size, stride, first, queue_index(q) + 1};
+    if (size >= 64 && dd_known(addr, p, size)) {
+        m.kind |= DD_MEM_SAME;
+        size = 0;
     }
-    DdMem m = {kind, slot, addr, p ? size : 0, stride, first, (uint32_t)(q - g_nvn.queues) + 1};
-    if (p && size >= 64 && g_dd.seen) {
-        /* Read once a present: the CPU's view of a buffer seldom changes
-           between draws, and a read of CPU-uncached memory is slow. The
-           hash takes 8 bytes a step for the same reason. */
-        uint64_t *e = g_dd.seen + 4 * (((addr >> 4) ^ (addr >> 20) ^ size) & (DD_SEEN - 1));
-        if (e[0] == addr && e[1] == size && e[3] == g_presents_seen) {
-            m.kind |= DD_MEM_SAME;
-            dd_entry(DD_TAG_MEM, &m, sizeof(m), NULL, 0);
-            return;
-        }
-        uint64_t h = 0xcbf29ce484222325ull, w;
-        const uint8_t *b = p;
-        uint32_t i = 0;
-        for (; i + 8 <= size; i += 8) {
-            memcpy(&w, b + i, 8);
-            h = (h ^ w) * 0x100000001b3ull;
-        }
-        for (; i < size; i++) {
-            h = (h ^ b[i]) * 0x100000001b3ull;
-        }
-        bool same = e[0] == addr && e[1] == size && e[2] == h;
-        e[0] = addr;
-        e[1] = size;
-        e[2] = h;
-        e[3] = g_presents_seen;
-        if (same) {
-            m.kind |= DD_MEM_SAME;
-            dd_entry(DD_TAG_MEM, &m, sizeof(m), NULL, 0);
-            return;
-        }
-    }
-    dd_entry(DD_TAG_MEM, &m, sizeof(m), p, m.size);
+    dd_entry(DD_TAG_MEM, &m, sizeof(m), p, size);
 }
 
 static void dd_mem(const NvnQueueHost *q, uint32_t kind, uint32_t slot, uint64_t addr,
                    uint32_t size, uint32_t stride, int32_t first)
 {
-    dd_mem_at(q, kind, slot, addr, NULL, size, stride, first);
+    dd_mem_at(q, kind, slot, addr, addr && size ? cap_cpu(addr, size) : NULL, size, stride, first);
 }
 
-static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnCopyRegion *rg,
-                       const void *src, void *dst, uint64_t raw_src, uint64_t raw_len, void *raw);
-
-/* A texture a dumped draw read or drew into, for the read-back at the end:
-   the list keeps the DD_TEX_MAX used last. */
+/* A draw reads or writes this texture, which is to be read at the end. The
+   one used longest ago makes room. */
 static void dd_tex_add(uint32_t slot)
 {
     const NvnTexHost *h = slot ? nvn_tex_host(slot) : NULL;
     if (!h || !h->ok || h->buffer) {
         return;
     }
-    uint64_t seq = ++g_dd.tex_seq;
-    uint32_t oldest = 0;
-    for (uint32_t i = 0; i < g_dd.ntex; i++) {
-        DdTex *t = &g_dd.tex[i];
+    const uint64_t now = ++g_dd.tex_seq;
+    DdTex *old = g_dd.tex;
+    for (DdTex *t = g_dd.tex; t < g_dd.tex + g_dd.ntex; t++) {
         if (t->slot == slot && t->w == h->width && t->h == h->height && t->fmt == h->format) {
-            t->last = seq;
+            t->last = now;
             return;
         }
-        if (t->last < g_dd.tex[oldest].last) {
-            oldest = i;
-        }
+        old = t->last < old->last ? t : old;
     }
-    DdTex e = {slot, h->width, h->height, h->format, h->gpu, seq};
     if (g_dd.ntex < DD_TEX_MAX) {
-        g_dd.tex[g_dd.ntex++] = e;
-    } else {
-        g_dd.tex[oldest] = e;
+        old = &g_dd.tex[g_dd.ntex++];
     }
+    *old = (DdTex){.slot = slot, .w = h->width, .h = h->height, .fmt = h->format, .gpu = h->gpu,
+                   .last = now};
 }
 
-/* At the end: each texture's first level as the CPU reads it back. */
+static uint32_t texels(uint32_t slot, bool read, const NvnView *view, const NvnCopyRegion *rg,
+                       const void *src, void *dst, uint64_t raw_src, uint64_t raw_len, void *raw);
+
+/* The entry of a texture. */
+typedef struct {
+    uint32_t slot, w, rows, h, fmt, bw, bh, bpb, full_w, full_h, flags, zero;
+    uint64_t gpu;
+} DdTexHdr;
+
+/* The block size of its format in a DdTexHdr; bpb 0: not known. */
+static void dd_tex_block(DdTexHdr *hd, const O2nNvnFormat *f)
+{
+    hd->bw = hd->bh = 1;
+    hd->bpb = f ? o2n_dk_format_block(f->image, &hd->bw, &hd->bh) : 0;
+}
+
+/* Writes one texture's first level, as much of it as fits DD_TEX_BYTES and
+   *left. True: it was read. */
+static bool dd_texture(const DdTex *t, uint8_t *buf, uint64_t *left)
+{
+    const NvnTexHost *h = nvn_tex_host(t->slot);
+    const O2nNvnFormat *f = o2n_nvn_format(t->fmt);
+    DdTexHdr hd = {.slot = t->slot, .w = t->w, .h = t->h, .fmt = t->fmt, .gpu = t->gpu};
+    dd_tex_block(&hd, f);
+    const uint64_t row = (uint64_t)((t->w + hd.bw - 1) / hd.bw) * hd.bpb;
+    uint64_t total = 0;
+    bool can = false;
+    if (h && h->ok && h->width == t->w && h->height == t->h && h->format == t->fmt &&
+        h->gpu == t->gpu) {
+        hd.full_w = h->full_w;
+        hd.full_h = h->full_h;
+        hd.flags = h->fini ? DD_TEX_FINI : 0;
+        /* A copy from depth, a multisampled or a 3D texture to a buffer can
+           fault. */
+        can = buf && row && !(f->flags & O2N_FMT_DEPTH) && h->samples <= 1 &&
+              h->target != NVN_TARGET_3D;
+    } else {
+        hd.flags = DD_TEX_GONE;
+    }
+    if (can && *left < row) {
+        hd.flags |= DD_TEX_FULL;
+    } else if (can) {
+        const uint64_t cap = (*left < DD_TEX_BYTES ? *left : DD_TEX_BYTES) / row;
+        const uint64_t all = (t->h + hd.bh - 1) / hd.bh, blocks = cap < all ? cap : all;
+        const uint64_t rows = blocks * hd.bh < t->h ? blocks * hd.bh : t->h;
+        const NvnCopyRegion r = {0, 0, 0, (int32_t)t->w, (int32_t)rows, 1};
+        if (blocks && texels(t->slot, true, NULL, &r, NULL, buf, 0, 0, NULL) == 0) {
+            hd.rows = (uint32_t)rows;
+            total = blocks * row;
+            *left -= total;
+        } else {
+            hd.flags |= DD_TEX_FAILED;
+        }
+    }
+    dd_entry(DD_TAG_TEX, &hd, sizeof(hd), buf, (uint32_t)total);
+    return total != 0;
+}
+
+/* Small textures first, or a few targets of a frame's size would take all of
+   DD_TEX_TOTAL from an effect's noise or mask. Then the last used first: the
+   interface is drawn last, and is what a viewer saw. */
+static int dd_tex_order(const void *a, const void *b)
+{
+    const DdTex *x = a, *y = b;
+    if (x->big != y->big) {
+        return x->big ? 1 : -1;
+    }
+    return x->last > y->last ? -1 : x->last < y->last;
+}
+
 static void dd_texels(void)
 {
-    if (!g_dd.ntex || g_dd.failed) {
+    if (g_dd.failed || !g_dd.ntex) {
         return;
     }
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
         if (g_nvn.queues[i].q) {
-            dkQueueWaitIdle(g_nvn.queues[i].q); /* the dumped frames' work is done */
+            dkQueueWaitIdle(g_nvn.queues[i].q);
         }
     }
-    /* The small ones first (an effect's noise or mask texture: a few big
-       frame targets could use the DD_TEX_TOTAL bytes up before them), then
-       the one used last first: the bytes run out on the textures used
-       first. */
-    static uint16_t order[DD_TEX_MAX];
-    static bool big[DD_TEX_MAX];
-    for (uint32_t i = 0; i < g_dd.ntex; i++) {
-        const DdTex *t = &g_dd.tex[i];
-        const O2nNvnFormat *f = o2n_nvn_format(t->fmt);
-        uint32_t bw = 1, bh = 1, bpb = f ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-        big[i] = (uint64_t)((t->w + bw - 1) / bw) * bpb * ((t->h + bh - 1) / bh) > DD_TEX_SMALL;
-        uint32_t j = i;
-        for (; j && (big[order[j - 1]] > big[i] ||
-                     (big[order[j - 1]] == big[i] && g_dd.tex[order[j - 1]].last < t->last));
-             j--) {
-            order[j] = order[j - 1];
-        }
-        order[j] = (uint16_t)i;
+    for (DdTex *t = g_dd.tex; t < g_dd.tex + g_dd.ntex; t++) {
+        DdTexHdr hd;
+        dd_tex_block(&hd, o2n_nvn_format(t->fmt));
+        t->big = (uint64_t)((t->w + hd.bw - 1) / hd.bw) * hd.bpb * ((t->h + hd.bh - 1) / hd.bh) >
+                 DD_TEX_SMALL;
     }
+    qsort(g_dd.tex, g_dd.ntex, sizeof(g_dd.tex[0]), dd_tex_order);
     uint8_t *buf = malloc(DD_TEX_BYTES);
-    uint32_t got = 0;
     uint64_t left = DD_TEX_TOTAL;
+    uint32_t got = 0;
     for (uint32_t i = 0; i < g_dd.ntex; i++) {
-        const DdTex *t = &g_dd.tex[order[i]];
-        const NvnTexHost *h = nvn_tex_host(t->slot);
-        const O2nNvnFormat *f = o2n_nvn_format(t->fmt);
-        uint32_t bw = 1, bh = 1, bpb = f ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-        struct {
-            uint32_t slot, w, rows, h, fmt, bw, bh, bpb, full_w, full_h, flags, zero;
-            uint64_t gpu;
-        } hd = {t->slot, t->w, 0, t->h, t->fmt, bw, bh, bpb, 0, 0, 0, 0, t->gpu};
-        uint64_t row = bpb ? (uint64_t)((t->w + bw - 1) / bw) * bpb : 0;
-        bool same = h && h->ok && h->width == t->w && h->height == t->h && h->format == t->fmt &&
-                    h->gpu == t->gpu;
-        if (!same) {
-            hd.flags |= 2;
-        } else {
-            hd.full_w = h->full_w;
-            hd.full_h = h->full_h;
-            hd.flags |= h->fini ? 1 : 0;
-        }
-        uint64_t total = 0;
-        /* Not depth or stencil, multisampled or 3D: a copy to a buffer may fault. */
-        bool can = same && buf && row && !(f->flags & O2N_FMT_DEPTH) && h->samples <= 1 &&
-                   h->target != NVN_TARGET_3D;
-        if (can && left < row) {
-            hd.flags |= 8;
-            can = false;
-        }
-        if (can) {
-            uint64_t blocks = (t->h + bh - 1) / bh;
-            uint64_t cap = left < DD_TEX_BYTES ? left : DD_TEX_BYTES;
-            uint64_t take = cap / row < blocks ? cap / row : blocks;
-            uint64_t rows = take * bh < t->h ? take * bh : t->h;
-            NvnCopyRegion rg = {0, 0, 0, (int32_t)t->w, (int32_t)rows, 1};
-            if (take && texels(t->slot, true, NULL, &rg, NULL, buf, 0, 0, NULL) == 0) {
-                hd.rows = (uint32_t)rg.height;
-                total = take * row;
-                left -= total;
-                got++;
-            } else {
-                hd.flags |= 4;
-            }
-        }
-        dd_entry(DD_TAG_TEX, &hd, sizeof(hd), total ? buf : NULL, (uint32_t)total);
+        got += dd_texture(&g_dd.tex[i], buf, &left);
     }
     free(buf);
     O2N_INFO("NVN draw dump: %u of %u textures its draws used read back", got, g_dd.ntex);
 }
 
-static void dd_close(void)
+/* No dump any more: gives its memory back. */
+static void dd_off(void)
 {
-    dd_flush(); /* the records are on the card before the read-back starts */
-    dd_texels();
-    dd_flush();
-    bool ok = !g_dd.failed;
-    ok &= fclose(g_dd.f) == 0;
     free(g_dd.buf);
-    free(g_dd.seen);
     free(g_dd.ibuf);
-    g_dd.f = NULL;
-    g_dd.buf = NULL;
+    free(g_dd.seen);
+    free(g_dd.ring);
+    g_dd.buf = g_dd.ibuf = NULL;
     g_dd.seen = NULL;
-    g_dd.ibuf = NULL;
-    g_dd.state = 3;
+    g_dd.ring = NULL;
+    g_dd.f = NULL;
+    g_dd.state = DD_OFF;
     dd_rx_update();
-    O2N_INFO("NVN draw dump: %s %lu records, %lu draws, %lu KiB (presents %lu to %lu) to "
-             "%s/draw-dump.bin",
-             ok ? "wrote" : "could not write all of", (unsigned long)g_dd.recs,
-             (unsigned long)g_dd.draws, (unsigned long)(g_dd.bytes >> 10),
-             (unsigned long)g_dd.from, (unsigned long)g_dd.to, o2n_log_dir());
 }
 
-/* The request file the dump was started by ("" for Glitch capture). */
-static char g_dd_request[O2N_PATH_MAX + 32];
+static void dd_close(void)
+{
+    dd_flush(); /* the records are safe, whatever reading the textures does */
+    dd_texels();
+    dd_flush();
+    const bool closed = fclose(g_dd.f) == 0;
+    dd_off();
+    O2N_INFO("NVN draw dump: %s %lu records, %lu draws, %lu KiB (presents %lu to %lu) to "
+             "%s/draw-dump.bin",
+             closed && !g_dd.failed ? "wrote" : "could not write all of", LU(g_dd.recs),
+             LU(g_dd.draws), LU(g_dd.bytes >> 10), LU(g_dd.from), LU(g_dd.to), o2n_log_dir());
+}
 
+/* Starts the dump, at present n. */
 static void dd_start(uint64_t n)
 {
     g_dd.buf = malloc(DD_BUF);
-    g_dd.seen = calloc(DD_SEEN * 4, sizeof(uint64_t));
     g_dd.ibuf = malloc(DD_IDX_MAX);
-    g_dd.f = g_dd.buf && g_dd.seen && g_dd.ibuf ? log_fopen("draw-dump.bin", "wb") : NULL;
+    g_dd.seen = calloc(DD_SEEN, sizeof(*g_dd.seen));
+    g_dd.f = g_dd.buf && g_dd.ibuf && g_dd.seen ? log_fopen("draw-dump.bin", "wb") : NULL;
     if (!g_dd.f) {
-        free(g_dd.buf);
-        free(g_dd.seen);
-        free(g_dd.ibuf);
-        g_dd.ibuf = NULL;
-        g_dd.buf = NULL;
-        g_dd.seen = NULL;
-        g_dd.state = 3;
-        free(g_dd.ring);
-        g_dd.ring = NULL;
-        dd_rx_update();
+        dd_off();
         O2N_ERR("NVN draw dump: no memory or no file for it; no dump");
         return;
     }
-    g_dd.state = 2;
-    g_dd.t0 = armGetSystemTick();
-    g_dd.from = n;
-    if (g_dd.trig) {
-        g_dd.to = n + g_dd.frames;
-    }
-    /* Once only: a later start must not overwrite this dump. */
     if (g_dd_request[0]) {
         remove(g_dd_request);
     }
+    g_dd.state = DD_RUNS;
+    g_dd.t0 = armGetSystemTick();
+    g_dd.to = (g_dd.trig == DD_AT_PRESENT ? g_dd.from : n) + g_dd.frames;
+    g_dd.from = n;
     dd_put("O2NDRAW1", 8);
-    uint32_t kept = 0;
-    if (g_dd.ring) {
-        kept = g_dd.ring_n < DD_RING ? g_dd.ring_n : DD_RING;
-        for (uint32_t i = g_dd.ring_n - kept; i != g_dd.ring_n; i++) {
-            const DdRing *e = &g_dd.ring[i % DD_RING];
-            char line[DD_RING_TEXT + 16];
-            int len = o2n_snprintf(line, sizeof(line), "before start: %s", e->text);
-            struct {
-                uint32_t queue, op;
-                uint64_t present, record;
-            } h = {e->queue, e->op, e->present, e->record};
-            dd_entry(DD_TAG_REC, &h, sizeof(h), line, len > 0 ? (uint32_t)strlen(line) : 0);
-        }
-        free(g_dd.ring);
-        g_dd.ring = NULL;
+    const uint32_t before = !g_dd.ring              ? 0
+                            : g_dd.ring_n < DD_RING ? g_dd.ring_n
+                                                    : DD_RING;
+    for (uint32_t i = g_dd.ring_n - before; i != g_dd.ring_n; i++) {
+        const DdRing *e = &g_dd.ring[i % DD_RING];
+        char line[DD_RING_TEXT + 16];
+        o2n_snprintf(line, sizeof(line), "before start: %s", e->text);
+        dd_text(&e->rec, line);
     }
+    free(g_dd.ring);
+    g_dd.ring = NULL;
     dd_rx_update();
     O2N_INFO("NVN draw dump: started at present %lu (%u earlier writes and program binds "
              "first)",
-             (unsigned long)n, kept);
+             LU(n), before);
 }
 
-/* target_view: the game draws into a texture it finalized before. */
+/* Whether the dump waits for an event of this kind, which counts by now. */
+static bool dd_waits(uint32_t trig)
+{
+    return g_dd.state == DD_ARMED && g_dd.trig == trig && g_presents_seen >= g_dd.not_before;
+}
+
+/* target_view: the game draws into a texture it has finalized. Before the
+   first present that is the self-test. */
 static void dd_kept(uint32_t slot, const NvnTexHost *h)
 {
-    /* Not before the game's first present: the self-test makes one. */
-    if (g_dd.state == 1 && g_dd.trig == 1 && g_presents_seen &&
-        g_presents_seen >= g_dd.not_before) {
+    if (g_presents_seen && dd_waits(DD_ON_KEPT)) {
         O2N_INFO("NVN draw dump: the game draws into texture %u (%ux%u, NVN format 0x%x) after "
                  "it finalized it",
                  slot, h->width, h->height, h->format);
@@ -10718,229 +10743,241 @@ static void dd_kept(uint32_t slot, const NvnTexHost *h)
     }
 }
 
-/* Whether the bound vertex or fragment program has shader key k. */
-static bool prog_has(const NvnReplayState *rs, uint64_t k)
+/* The buttons of one kind of controller now, 0 for one that is not
+   connected. False: it has no state, or the newest one was written again
+   while it was read (its number is another then). */
+static bool dd_buttons(const HidNpadCommonLifo *l, uint64_t *buttons)
 {
-    const uint32_t st[2] = {DkStage_Vertex, DkStage_Fragment};
-    for (uint32_t j = 0; j < 2; j++) {
-        const NvnProgHost *p = nvn_prog_host(rs->gprog[st[j]]);
-        for (uint32_t i = 0; p && p->state == 1 && i < p->n; i++) {
-            if (p->sh[i] && p->sh[i]->key == k) {
-                return true;
-            }
+    const HidNpadCommonStateAtomicStorage *newest = NULL;
+    uint64_t n = 0;
+    for (uint32_t i = 0; i < 17; i++) {
+        const HidNpadCommonStateAtomicStorage *e = &l->storage[i];
+        const uint64_t k = __atomic_load_n(&e->sampling_number, __ATOMIC_ACQUIRE);
+        if (k && k >= n) {
+            n = k;
+            newest = e;
         }
     }
-    return false;
+    if (!newest) {
+        return false;
+    }
+    const uint64_t b = __atomic_load_n(&newest->state.buttons, __ATOMIC_ACQUIRE);
+    const uint32_t attr = __atomic_load_n(&newest->state.attributes, __ATOMIC_ACQUIRE);
+    *buttons = (attr & HidNpadAttribute_IsConnected) ? b : 0;
+    return __atomic_load_n(&newest->sampling_number, __ATOMIC_ACQUIRE) == n;
 }
 
-/* Trigger 4: 1 when both sticks are pressed in on a connected controller
-   (players 1 to 8 or handheld; Pro Controller, handheld or two Joy-Con), 0
-   when not, -1 when no state is readable: the game mapped no HID shared
-   memory, or no lifo has a newest entry that stayed the same while it was
-   read (its sampling number read before and after; libnx HidSharedMemory
-   layout). */
+/* Whether a controller (players 1 to 8 and handheld; Pro Controller, handheld,
+   two Joy-Con) has both sticks pressed in: 1 or 0, or -1 if none can be read.
+   From the game's HID shared memory, laid out as libnx's HidSharedMemory. */
 static int dd_sticks_in(void)
 {
-    uint64_t a = __atomic_load_n(&g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
-    if (!a) {
-        return -1;
-    }
     _Static_assert(sizeof(HidSharedMemory) == O2N_HID_SHMEM_SIZE, "HID shared memory size");
-    const HidSharedMemory *m = (const HidSharedMemory *)(uintptr_t)a;
     const uint64_t both = HidNpadButton_StickL | HidNpadButton_StickR;
-    int got = -1;
-    for (uint32_t p = 0; p <= 8; p++) {
+    const HidSharedMemory *m = (const HidSharedMemory *)(uintptr_t)__atomic_load_n(
+        &g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
+    int in = -1;
+    for (uint32_t p = 0; m && p < 9; p++) {
         const HidNpadInternalState *s = &m->npad.entries[p].internal_state;
-        const HidNpadCommonLifo *l[3] = {&s->full_key_lifo, &s->handheld_lifo,
-                                         &s->joy_dual_lifo};
+        const HidNpadCommonLifo *const kinds[] = {&s->full_key_lifo, &s->handheld_lifo,
+                                                  &s->joy_dual_lifo};
         for (uint32_t i = 0; i < 3; i++) {
-            const HidNpadCommonStateAtomicStorage *best = NULL;
-            uint64_t best_n = 0;
-            for (uint32_t k = 0; k < 17; k++) {
-                const HidNpadCommonStateAtomicStorage *e = &l[i]->storage[k];
-                uint64_t sn = __atomic_load_n(&e->sampling_number, __ATOMIC_ACQUIRE);
-                if (sn && sn >= best_n) {
-                    best = e;
-                    best_n = sn;
+            uint64_t buttons;
+            if (dd_buttons(kinds[i], &buttons)) {
+                in = 0;
+                if ((buttons & both) == both) {
+                    return 1;
                 }
-            }
-            if (!best) {
-                continue;
-            }
-            uint64_t buttons = __atomic_load_n(&best->state.buttons, __ATOMIC_ACQUIRE);
-            uint32_t attr = __atomic_load_n(&best->state.attributes, __ATOMIC_ACQUIRE);
-            if (__atomic_load_n(&best->sampling_number, __ATOMIC_ACQUIRE) != best_n) {
-                continue; /* written again while read */
-            }
-            if (got < 0) {
-                got = 0;
-            }
-            if ((attr & HidNpadAttribute_IsConnected) && (buttons & both) == both) {
-                return 1;
             }
         }
     }
-    return got;
+    return in;
 }
 
-static void dd_present_step(uint64_t n);
+/* Reads a request into g_dd. False: it is none. */
+static bool dd_parse(const char *text)
+{
+    unsigned long at = 0, n = 0, w = 0, h = 0;
+    unsigned long long key = 0;
+    if (sscanf(text, " after %lu frames %lu", &at, &n) == 2 && n) {
+        g_dd.trig = DD_AT_PRESENT;
+        g_dd.from = at;
+        O2N_INFO("NVN draw dump: armed for presents %lu to %lu", at, at + n);
+    } else if (sscanf(text, " on kept frames %lu", &n) == 1 && n) {
+        g_dd.trig = DD_ON_KEPT;
+        O2N_INFO("NVN draw dump: armed for the game's first draw into a texture it finalized "
+                 "before, then %lu presents",
+                 n);
+    } else if (sscanf(text, " on shader %llx frames %lu", &key, &n) == 2 && key && n) {
+        g_dd.trig = DD_ON_SHADER;
+        g_dd.key = key;
+        O2N_INFO("NVN draw dump: armed for the first draw with shader %016llx, then %lu "
+                 "presents",
+                 key, n);
+    } else if (sscanf(text, " on size %lux%lu frames %lu", &w, &h, &n) == 3 && w && h && n) {
+        g_dd.trig = DD_ON_SIZE;
+        g_dd.w = (uint32_t)w;
+        g_dd.h = (uint32_t)h;
+        O2N_INFO("NVN draw dump: armed for the first write into a %lux%lu texture, then %lu "
+                 "presents",
+                 w, h, n);
+    } else if (sscanf(text, " on sticks frames %lu", &n) == 1 && n) {
+        g_dd.trig = DD_ON_STICKS;
+        O2N_INFO("NVN draw dump: armed for both sticks pressed in at once, then %lu presents", n);
+    } else {
+        O2N_ERR("NVN draw dump: %s must read \"after M frames N\", \"on "
+                "kept frames N\", \"on shader <16 hex digits> frames N\", \"on size WxH "
+                "frames N\" or \"on sticks frames N\" (the last four may end in \"after "
+                "M\"); no dump",
+                g_dd_request);
+        return false;
+    }
+    g_dd.frames = n;
+    if (g_dd.trig != DD_AT_PRESENT) {
+        /* For a size or a shader the game also uses earlier, as in its loads. */
+        const char *late = strstr(text, " after ");
+        if (late && sscanf(late, " after %lu", &at) == 1 && at) {
+            g_dd.not_before = at;
+            O2N_INFO("NVN draw dump: the trigger counts only from present %lu on", at);
+        }
+    }
+    return true;
+}
 
-/* At every game present n: arms, starts and ends the dump. */
+/* At the first present: looks for a request. */
+static void dd_arm(void)
+{
+    g_dd.state = DD_OFF;
+    snprintf(g_dd_request, sizeof(g_dd_request), "%s/%s", g_game_dir, O2N_DRAWDUMP_NAME);
+    FILE *f = g_game_dir[0] ? fopen(g_dd_request, "r") : NULL;
+    if (!f) {
+        snprintf(g_dd_request, sizeof(g_dd_request), "%s", O2N_DRAWDUMP_FILE);
+        f = fopen(g_dd_request, "r");
+    }
+    if (f) {
+        char text[96];
+        text[fread(text, 1, sizeof(text) - 1, f)] = 0;
+        fclose(f);
+        if (!dd_parse(text)) {
+            return;
+        }
+        /* Not for the sticks: what the player sees was drawn long before, and
+           each write until then would cost the time to write its line. */
+        if (g_dd.trig != DD_AT_PRESENT && g_dd.trig != DD_ON_STICKS) {
+            g_dd.ring = calloc(DD_RING, sizeof(*g_dd.ring)); /* NULL: without */
+        }
+    } else {
+        g_dd_request[0] = 0;
+        if (!g_o2n_gfx.draw_dump_sticks) {
+            return;
+        }
+        g_dd.trig = DD_ON_STICKS;
+        g_dd.frames = DD_STICKS_FRAMES;
+        O2N_INFO("NVN draw dump: draw_dump_sticks: armed for both sticks pressed in at "
+                 "once, then %u presents",
+                 DD_STICKS_FRAMES);
+    }
+    g_dd.state = DD_ARMED;
+}
+
+/* DD_ON_STICKS, at present n. */
+static void dd_sticks(uint64_t n)
+{
+    const int in = dd_sticks_in();
+    if (in >= 0 && g_dd.pad_told != 1) {
+        g_dd.pad_told = 1;
+        O2N_INFO("NVN draw dump: controller states read from present %lu on", LU(n));
+    } else if (in < 0 && !g_dd.pad_told && n >= 600) {
+        g_dd.pad_told = 2;
+        O2N_ERR("NVN draw dump: no controller state readable in the game's HID shared memory "
+                "(%s) at present %lu; the sticks cannot start the dump",
+                g_o2n_hid_shmem ? "mapped" : "not mapped", LU(n));
+    }
+    if (in > 0) {
+        O2N_INFO("NVN draw dump: both sticks pressed in at present %lu", LU(n));
+        dd_start(n);
+    }
+}
+
+/* At each present of the game, its n-th. */
 static void dd_present(uint64_t n)
 {
     g_dd.t0 = armGetSystemTick();
-    dd_present_step(n);
-    dd_rx_update();
-}
-
-static void dd_present_step(uint64_t n)
-{
-    if (g_dd.state == 0) {
-        g_dd.state = 3;
-        /* The game folder's request; the shared one a title built before
-           it read. */
-        snprintf(g_dd_request, sizeof(g_dd_request), "%s/%s", g_game_dir, O2N_DRAWDUMP_NAME);
-        FILE *c = g_game_dir[0] ? fopen(g_dd_request, "r") : NULL;
-        if (!c) {
-            snprintf(g_dd_request, sizeof(g_dd_request), "%s", O2N_DRAWDUMP_FILE);
-            c = fopen(g_dd_request, "r");
-        }
-        if (!c) {
-            g_dd_request[0] = 0;
-            /* The draw_dump_sticks setting (the settings app's Glitch
-               capture): "on sticks frames DD_STICKS_FRAMES" at every start
-               without a card file. */
-            if (g_o2n_gfx.draw_dump_sticks) {
-                g_dd.trig = 4;
-                g_dd.frames = DD_STICKS_FRAMES;
-                g_dd.state = 1;
-                O2N_INFO("NVN draw dump: draw_dump_sticks: armed for both sticks pressed in at "
-                         "once, then %u presents",
-                         DD_STICKS_FRAMES);
-            }
-            return;
-        }
-        char text[96];
-        size_t len = fread(text, 1, sizeof(text) - 1, c);
-        fclose(c);
-        text[len] = 0;
-        unsigned long after = 0, frames = 0, w = 0, h = 0;
-        unsigned long long key = 0;
-        if (sscanf(text, " after %lu frames %lu", &after, &frames) == 2 && frames) {
-            g_dd.trig = 0;
-            g_dd.from = after;
-            g_dd.to = after + frames;
-            O2N_INFO("NVN draw dump: armed for presents %lu to %lu", after, after + frames);
-        } else if (sscanf(text, " on kept frames %lu", &frames) == 1 && frames) {
-            g_dd.trig = 1;
-            O2N_INFO("NVN draw dump: armed for the game's first draw into a texture it finalized "
-                     "before, then %lu presents",
-                     frames);
-        } else if (sscanf(text, " on shader %llx frames %lu", &key, &frames) == 2 && key &&
-                   frames) {
-            g_dd.trig = 2;
-            g_dd.key = key;
-            O2N_INFO("NVN draw dump: armed for the first draw with shader %016llx, then %lu "
-                     "presents",
-                     key, frames);
-        } else if (sscanf(text, " on size %lux%lu frames %lu", &w, &h, &frames) == 3 && w &&
-                   h && frames) {
-            g_dd.trig = 3;
-            g_dd.w = (uint32_t)w;
-            g_dd.h = (uint32_t)h;
-            O2N_INFO("NVN draw dump: armed for the first write into a %lux%lu texture, then %lu "
-                     "presents",
-                     w, h, frames);
-        } else if (sscanf(text, " on sticks frames %lu", &frames) == 1 && frames) {
-            g_dd.trig = 4;
-            O2N_INFO("NVN draw dump: armed for both sticks pressed in at once, then %lu presents",
-                     frames);
-        } else {
-            O2N_ERR("NVN draw dump: %s must read \"after M frames N\", \"on "
-                    "kept frames N\", \"on shader <16 hex digits> frames N\", \"on size WxH "
-                    "frames N\" or \"on sticks frames N\" (the last four may end in \"after "
-                    "M\"); no dump", g_dd_request);
-            return;
-        }
-        /* An event trigger ending in " after M" waits for the event only from
-           present M on: a texture size or shader the game also uses earlier
-           (such as small textures written at each load). */
-        const char *a = g_dd.trig ? strstr(text, " after ") : NULL;
-        unsigned long nb = 0;
-        if (a && sscanf(a, " after %lu", &nb) == 1 && nb) {
-            g_dd.not_before = nb;
-            O2N_INFO("NVN draw dump: the trigger counts only from present %lu on", nb);
-        }
-        g_dd.frames = frames;
-        g_dd.state = 1;
-        /* None: the dump has no history. The sticks come long after what
-           they show was drawn, and the ring would cost each write its line
-           until then. */
-        if (g_dd.trig && g_dd.trig != 4) {
-            g_dd.ring = calloc(DD_RING, sizeof(DdRing));
-        }
+    if (g_dd.state == DD_NEW) {
+        dd_arm();
     }
-    if (g_dd.state == 1 && !g_dd.trig && n >= g_dd.from) {
-        dd_start(n);
-    }
-    if (g_dd.state == 1 && g_dd.trig == 4 && n >= g_dd.not_before) {
-        int in = dd_sticks_in();
-        if (in >= 0 && g_dd.pad_told != 1) {
-            g_dd.pad_told = 1;
-            O2N_INFO("NVN draw dump: controller states read from present %lu on",
-                     (unsigned long)n);
-        }
-        if (in > 0) {
-            O2N_INFO("NVN draw dump: both sticks pressed in at present %lu", (unsigned long)n);
+    if (g_dd.state == DD_ARMED) {
+        if (g_dd.trig == DD_AT_PRESENT && n >= g_dd.from) {
             dd_start(n);
-        } else if (in < 0 && !g_dd.pad_told && n >= 600) {
-            g_dd.pad_told = 2;
-            O2N_ERR("NVN draw dump: no controller state readable in the game's HID shared memory "
-                    "(%s) at present %lu; the sticks cannot start the dump",
-                    g_o2n_hid_shmem ? "mapped" : "not mapped", (unsigned long)n);
+        } else if (g_dd.trig == DD_ON_STICKS && n >= g_dd.not_before) {
+            dd_sticks(n);
         }
     }
-    if (g_dd.state == 2) {
+    if (g_dd.state == DD_RUNS) {
         dd_entry(DD_TAG_PRESENT, &n, sizeof(n), NULL, 0);
-        if (n >= g_dd.to || g_dd.failed || g_dd.bytes >= DD_FILE_MAX) {
+        if (g_dd.failed || n >= g_dd.to || g_dd.bytes >= DD_FILE_MAX) {
             dd_close();
         }
     }
+    dd_rx_update();
 }
 
+/* The records that write memory, or choose what writes it. */
 static bool dd_ring_op(uint32_t op)
 {
-    return op == OP_RENDER_TARGETS || op == OP_CLEAR_COLOR || op == OP_CLEAR_DS ||
-           op == OP_CLEAR_TEX || op == OP_CLEAR_BUF || op == OP_COPY_BUF || op == OP_COPY_B2T ||
-           op == OP_COPY_T2T || op == OP_COPY_T2B || op == OP_DISPATCH ||
-           op == OP_DISPATCH_INDIRECT || op == OP_RESOLVE || op == OP_IMAGE || op == OP_PROGRAM;
+    switch (op) {
+    case OP_RENDER_TARGETS:
+    case OP_CLEAR_COLOR:
+    case OP_CLEAR_DS:
+    case OP_CLEAR_TEX:
+    case OP_CLEAR_BUF:
+    case OP_COPY_BUF:
+    case OP_COPY_B2T:
+    case OP_COPY_T2T:
+    case OP_COPY_T2B:
+    case OP_RESOLVE:
+    case OP_DISPATCH:
+    case OP_DISPATCH_INDIRECT:
+    case OP_IMAGE:
+    case OP_PROGRAM:
+        return true;
+    default:
+        return false;
+    }
 }
 
 static bool dd_is_draw(uint32_t op)
 {
-    return op == OP_DRAW || op == OP_DRAW_IDX || op == OP_DRAW_INDIRECT ||
-           op == OP_DRAW_IDX_INDIRECT || op == OP_MULTI_DRAW_COUNT;
+    switch (op) {
+    case OP_DRAW:
+    case OP_DRAW_IDX:
+    case OP_DRAW_INDIRECT:
+    case OP_DRAW_IDX_INDIRECT:
+    case OP_MULTI_DRAW_COUNT:
+        return true;
+    default:
+        return false;
+    }
 }
 
-/* Trigger 3: whether texture slot has the size the dump waits for. */
+/* DD_ON_SIZE: whether the texture has the size. */
 static bool dd_size_is(uint32_t slot)
 {
-    const NvnTexHost *t = slot ? nvn_tex_host(slot) : NULL;
-    return t && t->width == g_dd.w && t->height == g_dd.h;
+    const NvnTexHost *h = slot ? nvn_tex_host(slot) : NULL;
+    return h && h->width == g_dd.w && h->height == g_dd.h;
 }
 
-/* Trigger 3: whether the record writes into a texture of that size. */
+/* And whether the record writes into one that has. */
 static bool dd_writes_size(uint32_t op, const void *pl)
 {
     switch (op) {
     case OP_RENDER_TARGETS: {
         const RecRenderTargets *r = pl;
-        for (uint32_t i = 0; i < r->ncolor && i < 8; i++) {
-            if (dd_size_is(r->color[i].tex)) {
-                return true;
-            }
+        bool any = dd_size_is(r->depth.tex);
+        for (uint32_t i = 0; !any && i < r->ncolor && i < 8; i++) {
+            any = dd_size_is(r->color[i].tex);
         }
-        return dd_size_is(r->depth.tex);
+        return any;
     }
     case OP_CLEAR_TEX:
         return dd_size_is(((const RecClearTex *)pl)->dst.tex);
@@ -10949,8 +10986,7 @@ static bool dd_writes_size(uint32_t op, const void *pl)
     case OP_COPY_B2T:
         return dd_size_is(((const RecCopyB2T *)pl)->dst.tex);
     case OP_IMAGE: {
-        const NvnRegEntry *e = nvn_reg_find_image((uint32_t)(((const RecHandle *)pl)->handle &
-                                                             0xFFFFFu));
+        const NvnRegEntry *e = handle_reg(op, ((const RecHandle *)pl)->handle);
         return e && dd_size_is(e->slot);
     }
     default:
@@ -10958,231 +10994,268 @@ static bool dd_writes_size(uint32_t op, const void *pl)
     }
 }
 
-/* After the present gate's choice for a record of a frame not shown: the
-   dump marks each write and program bind (the ring's records) and each draw
-   whose fate differs from the record marked before it on that queue as left
-   out or run; an armed dump's ring adds the mark to the record's line. */
+/* DD_ON_SHADER: whether the vertex or the fragment program has the key. */
+static bool dd_shader_bound(const NvnReplayState *rs)
+{
+    static const uint8_t stages[] = {DkStage_Vertex, DkStage_Fragment};
+    for (uint32_t k = 0; k < 2; k++) {
+        const NvnProgHost *p = nvn_prog_host(rs->gprog[stages[k]]);
+        const uint32_t n = p && p->state == 1 ? p->n : 0;
+        for (uint32_t i = 0; i < n; i++) {
+            if (p->sh[i] && p->sh[i]->key == g_dd.key) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* The present gate (o2n/pgate.h) chose for a record of a frame that is not
+   shown whether it runs. The dump says so for each record of dd_ring_op, and
+   for a draw if it is not as for the one marked last on its queue. While the
+   dump waits, the line in the ring gets it. */
 static uint8_t g_dd_fate[NVN_MAX_QUEUES]; /* the last mark: 0 none, 1 runs, 2 left out */
 
 static void dd_gate(const NvnQueueHost *q, uint32_t op, bool dropped)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    bool ring = dd_ring_op(op);
-    if (g_dd.state == 1 && g_dd.ring && ring && g_dd.ring_n) {
+    const uint32_t qi = queue_index(q);
+    const bool writes = dd_ring_op(op);
+    if (g_dd.state == DD_ARMED && g_dd.ring && g_dd.ring_n && writes) {
         DdRing *e = &g_dd.ring[(g_dd.ring_n - 1) % DD_RING];
-        if (e->record == q->records && e->queue == qi + 1) {
-            const char *m = dropped ? " [not shown: left out]" : " [not shown: runs]";
-            size_t len = strlen(e->text), ml = strlen(m);
-            len = len + ml < DD_RING_TEXT ? len : DD_RING_TEXT - 1 - ml;
-            memcpy(e->text + len, m, ml + 1);
+        if (e->rec.queue == qi + 1 && e->rec.record == q->records) {
+            const char *mark = dropped ? " [not shown: left out]" : " [not shown: runs]";
+            const size_t n = strlen(mark) + 1, at = strlen(e->text), max = DD_RING_TEXT - n;
+            memcpy(e->text + (at < max ? at : max), mark, n);
         }
         return;
     }
-    if (g_dd.state != 2 || qi >= NVN_MAX_QUEUES) {
-        return;
-    }
-    uint8_t fate = dropped ? 2 : 1;
-    if (!ring && !(dd_is_draw(op) && g_dd_fate[qi] != fate)) {
+    const uint8_t fate = dropped ? 2 : 1;
+    if (g_dd.state != DD_RUNS || qi >= NVN_MAX_QUEUES ||
+        !(writes || (dd_is_draw(op) && g_dd_fate[qi] != fate))) {
         return;
     }
     g_dd_fate[qi] = fate;
-    static const char run[] = "present gate: frame not shown: runs";
-    static const char out[] = "present gate: frame not shown: left out";
-    struct {
-        uint32_t queue, op;
-        uint64_t present, record;
-    } h = {qi + 1, op, g_presents_seen, q->records};
-    dd_entry(DD_TAG_REC, &h, sizeof(h), dropped ? out : run,
-             (uint32_t)(dropped ? sizeof(out) : sizeof(run)) - 1);
+    const DdRec rec = dd_rec(q, op);
+    dd_text(&rec, dropped ? "present gate: frame not shown: left out"
+                          : "present gate: frame not shown: runs");
 }
 
-/* The vertex buffer bindings, which the dump's draws print: kept while the
-   dump is armed or runs (RX_DD_VB). */
+/* Keeps what is bound for vertices (RX_DD_VB). */
 static void dd_vb(const NvnQueueHost *q, uint32_t op, const void *pl)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
+    const uint32_t qi = queue_index(q);
     if (qi >= NVN_MAX_QUEUES) {
         return;
     }
     if (op == OP_VBUF) {
         const RecBuffer *r = pl;
         if (r->slot < 16) {
-            g_dd.vb[qi][r->slot][0] = r->addr;
-            g_dd.vb[qi][r->slot][1] = r->size;
+            g_dd.vb[qi][r->slot].addr = r->addr;
+            g_dd.vb[qi][r->slot].size = r->size;
         }
     } else if (op == OP_VSTREAM) {
-        const RecWords *r = pl; /* DkVtxBufferState: stride, divisor (0: per vertex) */
+        const RecWords *r = pl; /* two words a slot, as DkVtxBufferState */
         for (uint32_t i = 0; i < 16; i++) {
-            g_dd.stride[qi][i] = i < r->n ? r->words[2 * i] : 0;
-            g_dd.divisor[qi][i] = i < r->n ? r->words[2 * i + 1] : 0;
+            const bool set = i < r->n;
+            g_dd.vb[qi][i].stride = set ? r->words[2 * i] : 0;
+            g_dd.vb[qi][i].divisor = set ? r->words[2 * i + 1] : 0;
         }
     }
 }
 
+/* The dump waits: is it this record? If not it may go into the ring. */
+static void dd_watch(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_t size)
+{
+    if (g_presents_seen && dd_waits(DD_ON_SIZE) && dd_writes_size(op, pl)) {
+        O2N_INFO("NVN draw dump: a write into a %ux%u texture (%s)", g_dd.w, g_dd.h, op_name(op));
+        dd_start(g_presents_seen);
+        return;
+    }
+    if (g_dd.ring && dd_ring_op(op)) {
+        DdRing *e = &g_dd.ring[g_dd.ring_n++ % DD_RING];
+        e->rec = dd_rec(q, op);
+        Text t = {e->text, sizeof(e->text), 0};
+        text_add(&t, "%s: ", op_name(op));
+        cap_format(t.s + t.len, t.size - t.len, op, pl, size);
+        return;
+    }
+    if (dd_waits(DD_ON_SHADER) && dd_is_draw(op) && op != OP_MULTI_DRAW_COUNT &&
+        dd_shader_bound(&q->rs)) {
+        dd_start(g_presents_seen);
+    }
+}
+
+/* The rows a draw reads from its vertex buffers: vertices, or instances
+   before the divisor. None if hi < lo. */
+typedef struct {
+    int64_t lo, hi;
+} DdRows;
+
+/* Writes a draw's indices and finds its vertices. */
+static DdRows dd_indices(const NvnQueueHost *q, const RecDrawIdx *r)
+{
+    const uint32_t size = index_size(r->type);
+    const uint64_t all = (uint64_t)r->count * size;
+    const uint32_t bytes = all < DD_IDX_MAX ? (uint32_t)all : DD_IDX_MAX;
+    const uint8_t *ib = bytes ? cap_cpu(r->ib, bytes) : NULL;
+    dd_mem_at(q, DD_MEM_INDEX, size, r->ib, ib, bytes, 0, r->base_vertex);
+    if (!ib) {
+        return (DdRows){0, -1};
+    }
+    memcpy(g_dd.ibuf, ib, bytes); /* CPU-uncached memory is read much faster like this */
+    uint32_t lo = UINT32_MAX, hi = 0;
+    for (uint32_t i = 0; i < bytes / size; i++) {
+        const uint32_t ix = index_at(g_dd.ibuf, size, i);
+        lo = ix < lo ? ix : lo;
+        hi = ix > hi ? ix : hi;
+    }
+    if (lo > hi) {
+        return (DdRows){0, -1};
+    }
+    return (DdRows){(int64_t)lo + r->base_vertex, (int64_t)hi + r->base_vertex};
+}
+
+static DdRows dd_instances(uint32_t base, uint32_t n)
+{
+    return (DdRows){base, (int64_t)base + (n ? n : 1) - 1};
+}
+
+/* The rows of each bound vertex buffer. */
+static void dd_vertices(const NvnQueueHost *q, DdRows vertices, DdRows instances)
+{
+    for (uint32_t slot = 0; slot < 16; slot++) {
+        const uint64_t addr = g_dd.vb[queue_index(q)][slot].addr;
+        const uint64_t size = g_dd.vb[queue_index(q)][slot].size;
+        const uint32_t stride = g_dd.vb[queue_index(q)][slot].stride;
+        const uint32_t divisor = g_dd.vb[queue_index(q)][slot].divisor;
+        DdRows rows = vertices;
+        if (divisor) { /* an instance reads row base + instance / divisor */
+            rows.lo = instances.lo;
+            rows.hi = instances.lo + (instances.hi - instances.lo) / divisor;
+        }
+        if (!addr || !stride || rows.lo < 0 || rows.hi < rows.lo) {
+            continue;
+        }
+        const uint64_t off = (uint64_t)rows.lo * stride;
+        uint64_t n = (uint64_t)(rows.hi - rows.lo + 1) * stride;
+        if (off >= size) {
+            continue;
+        }
+        n = n < DD_VB_MAX ? n : DD_VB_MAX;
+        n = n < size - off ? n : size - off;
+        dd_mem(q, DD_MEM_VERTEX, slot, addr + off, (uint32_t)n, stride, (int32_t)rows.lo);
+    }
+}
+
+/* A uniform or storage buffer, if one is bound. */
+static void dd_buffer(const NvnQueueHost *q, uint32_t kind, uint32_t slot, const uint64_t b[2])
+{
+    if (b[0] && b[1]) {
+        dd_mem(q, kind, slot, b[0], b[1] < DD_UBO_MAX ? (uint32_t)b[1] : DD_UBO_MAX, 0, 0);
+    }
+}
+
+/* Notes the textures of a draw for the end. */
+static void dd_draw_textures(const NvnReplayState *rs)
+{
+    const NvnProgHost *p = nvn_prog_host(rs->gprog[DkStage_Fragment]);
+    const uint32_t n = p && p->state == 1 ? p->n : 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const NvnShader *s = p->sh[i];
+        const uint32_t ntex = s && s->dk_stage == DkStage_Fragment ? s->ntex : 0;
+        for (uint32_t k = 0; k < ntex; k++) {
+            const uint32_t slot = s->tex[k].slot;
+            const uint64_t handle = rs->tex[NVN_STAGE_FRAGMENT][slot & 31];
+            if (handle && !(slot & O2N_PACK_TEX_FROM_IMAGE)) {
+                const NvnRegEntry *e = handle_reg(OP_TEXTURE, handle);
+                dd_tex_add(e ? e->slot : 0);
+            }
+        }
+    }
+    for (uint32_t i = 0; rs->have_rt && i < rs->last_rt.ncolor; i++) {
+        dd_tex_add(rs->last_rt.color[i].tex);
+    }
+}
+
+/* What a draw reads. */
+static void dd_draw(const NvnQueueHost *q, uint32_t op, const void *pl)
+{
+    DdRows vertices = {0, -1}, instances = {0, -1};
+    if (op == OP_DRAW) {
+        const RecDraw *r = pl;
+        vertices = (DdRows){r->first, (int64_t)r->first + r->count - 1};
+        instances = dd_instances(r->base_instance, r->instances);
+    } else if (op == OP_DRAW_IDX) {
+        const RecDrawIdx *r = pl;
+        vertices = dd_indices(q, r);
+        instances = dd_instances(r->base_instance, r->instances);
+    } else {
+        /* The GPU may still write these: the CPU sees them as they are now. So
+           there are no counts to take vertices by. */
+        const bool indexed = op == OP_DRAW_IDX_INDIRECT;
+        dd_mem(q, DD_MEM_INDIRECT, indexed, ((const RecDrawIndirect *)pl)->indirect,
+               indexed ? 20 : 16, 0, 0);
+    }
+    dd_vertices(q, vertices, instances);
+    for (uint32_t i = 0; i < 2 * 16; i++) { /* NVN's stages 0 and 1: vertex, fragment */
+        const uint32_t stage = i / 16, slot = i % 16;
+        dd_buffer(q, DD_MEM_UBO, stage << 8 | slot, q->rs.ubo[stage][slot]);
+        dd_buffer(q, DD_MEM_SSBO, stage << 8 | slot, q->rs.ssbo[stage][slot]);
+    }
+    dd_draw_textures(&q->rs);
+    g_dd.draws++;
+}
+
+/* The descriptor id of a pool {address, count}. */
+static void dd_desc(const NvnQueueHost *q, uint32_t kind, uint32_t slot, const uint64_t pool[2],
+                    uint32_t id)
+{
+    if (pool[0] && id < pool[1]) {
+        dd_mem(q, kind, slot, pool[0] + id * 32u, 32, 0, 0);
+    }
+}
+
+/* Each record replayed while RX_DD is set. */
 static void dd_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_t size)
 {
-    uint32_t qi = (uint32_t)(q - g_nvn.queues);
+    const uint32_t qi = queue_index(q);
     if (qi < NVN_MAX_QUEUES && !q->rs.unshown) {
         g_dd_fate[qi] = 0;
     }
     dd_vb(q, op, pl);
-    if (g_dd.state == 1 && g_dd.trig == 3 && g_presents_seen &&
-        g_presents_seen >= g_dd.not_before && dd_writes_size(op, pl)) {
-        O2N_INFO("NVN draw dump: a write into a %ux%u texture (%s)", g_dd.w, g_dd.h,
-                 op < OP_COUNT && k_op_name[op] ? k_op_name[op] : "?");
-        dd_start(g_presents_seen);
+    if (g_dd.state == DD_ARMED) {
+        dd_watch(q, op, pl, size);
     }
-    if (g_dd.state == 1 && g_dd.ring && dd_ring_op(op)) {
-        DdRing *e = &g_dd.ring[g_dd.ring_n++ % DD_RING];
-        e->queue = qi + 1;
-        e->op = op;
-        e->present = g_presents_seen;
-        e->record = q->records;
-        size_t len = (size_t)o2n_snprintf(e->text, sizeof(e->text), "%s: ",
-                                          op < OP_COUNT && k_op_name[op] ? k_op_name[op] : "?");
-        cap_format(e->text + len, sizeof(e->text) - len, op, pl, size);
-    }
-    if (g_dd.state == 1 && g_dd.trig == 2 && g_presents_seen >= g_dd.not_before &&
-        (op == OP_DRAW || op == OP_DRAW_IDX || op == OP_DRAW_INDIRECT ||
-         op == OP_DRAW_IDX_INDIRECT) &&
-        prog_has(&q->rs, g_dd.key)) {
-        dd_start(g_presents_seen);
-    }
-    if (g_dd.state != 2) {
+    if (g_dd.state != DD_RUNS) {
         return;
     }
     if (armGetSystemTick() - g_dd.t0 > DD_PRESENT_TICKS) {
         O2N_ERR("NVN draw dump: present %lu took over %llu s of dumping; the dump stops here "
                 "without its texture read-back (the game's present gives up after 20 s)",
-                (unsigned long)g_presents_seen,
-                DD_PRESENT_TICKS / (19200ull * 1000));
+                LU(g_presents_seen), DD_PRESENT_TICKS / (19200ull * 1000));
         g_dd.ntex = 0;
         dd_close();
         return;
     }
     char line[224];
-    size_t len = (size_t)o2n_snprintf(line, sizeof(line), "%s: ",
-                                      op < OP_COUNT && k_op_name[op] ? k_op_name[op] : "?");
-    cap_format(line + len, sizeof(line) - len, op, pl, size);
-    struct {
-        uint32_t queue, op;
-        uint64_t present, record;
-    } h = {qi + 1, op, g_presents_seen, q->records};
-    dd_entry(DD_TAG_REC, &h, sizeof(h), line, (uint32_t)strlen(line));
+    Text t = {line, sizeof(line), 0};
+    text_add(&t, "%s: ", op_name(op));
+    cap_format(line + t.len, sizeof(line) - t.len, op, pl, size);
+    const DdRec rec = dd_rec(q, op);
+    dd_text(&rec, line);
     g_dd.recs++;
     if (op == OP_UPDATE_UBO && size >= sizeof(RecUpdateUbo)) {
         const RecUpdateUbo *r = pl;
-        uint32_t n = r->size <= size - sizeof(*r) ? r->size : size - (uint32_t)sizeof(*r);
-        dd_mem_at(q, DD_MEM_UBO_UPDATE, 0, r->ubo + r->off, r->data, n, 0, 0);
-        return;
-    }
-    if (op == OP_TEXTURE) {
+        const uint32_t there = size - (uint32_t)sizeof(*r);
+        dd_mem_at(q, DD_MEM_UBO_UPDATE, 0, r->ubo + r->off, r->data,
+                  r->size < there ? r->size : there, 0, 0);
+    } else if (op == OP_TEXTURE) {
         const RecHandle *r = pl;
-        uint32_t sid = (uint32_t)(r->handle >> 20) & 0xFFFu;
-        if (q->rs.samp_pool[0] && sid < q->rs.samp_pool[1]) {
-            dd_mem(q, DD_MEM_SAMPLER, r->slot, q->rs.samp_pool[0] + sid * 32u, 32, 0, 0);
-        }
-        uint32_t tid = (uint32_t)r->handle & 0xFFFFFu;
-        if (q->rs.tex_pool[0] && tid < q->rs.tex_pool[1]) {
-            dd_mem(q, DD_MEM_TEXTURE, r->slot, q->rs.tex_pool[0] + tid * 32u, 32, 0, 0);
-        }
-        return;
+        dd_desc(q, DD_MEM_SAMPLER, r->slot, q->rs.samp_pool, (uint32_t)(r->handle >> 20) & 0xFFFu);
+        dd_desc(q, DD_MEM_TEXTURE, r->slot, q->rs.tex_pool, (uint32_t)r->handle & 0xFFFFFu);
+    } else if (dd_is_draw(op) && op != OP_MULTI_DRAW_COUNT) {
+        dd_draw(q, op, pl);
     }
-    bool indirect = op == OP_DRAW_INDIRECT || op == OP_DRAW_IDX_INDIRECT;
-    if (op != OP_DRAW && op != OP_DRAW_IDX && !indirect) {
-        return;
-    }
-    /* Vertex rows [lo, hi] and instance rows [ilo, ihi] (before the divisor). */
-    int64_t lo = 0, hi = -1, ilo = 0, ihi = -1;
-    if (indirect) {
-        /* The arguments may be written by the GPU later; these are the bytes
-           the CPU sees now. No vertex rows: the counts are not known. */
-        const RecDrawIndirect *r = pl;
-        dd_mem(q, DD_MEM_INDIRECT, op == OP_DRAW_IDX_INDIRECT, r->indirect,
-               op == OP_DRAW_IDX_INDIRECT ? 20 : 16, 0, 0);
-    } else if (op == OP_DRAW_IDX) {
-        const RecDrawIdx *r = pl;
-        uint32_t isz = r->type == 0 ? 1 : r->type == 1 ? 2 : 4;
-        uint64_t nb = (uint64_t)r->count * isz;
-        uint32_t take = nb < DD_IDX_MAX ? (uint32_t)nb : DD_IDX_MAX;
-        const uint8_t *ib = take ? cap_cpu(r->ib, take) : NULL;
-        dd_mem_at(q, DD_MEM_INDEX, isz, r->ib, ib, take, 0, r->base_vertex);
-        if (ib) {
-            memcpy(g_dd.ibuf, ib, take); /* wide reads, then the scan in cached memory */
-            ib = g_dd.ibuf;
-        }
-        uint32_t mn = UINT32_MAX, mx = 0;
-        for (uint32_t i = 0; ib && i < take / isz; i++) {
-            uint32_t ix = isz == 1 ? ib[i] : isz == 2 ? ((const uint16_t *)ib)[i]
-                                                      : ((const uint32_t *)ib)[i];
-            mn = ix < mn ? ix : mn;
-            mx = ix > mx ? ix : mx;
-        }
-        if (mn <= mx) {
-            lo = (int64_t)mn + r->base_vertex;
-            hi = (int64_t)mx + r->base_vertex;
-        }
-        ilo = r->base_instance;
-        ihi = (int64_t)r->base_instance + (r->instances ? r->instances : 1) - 1;
-    } else {
-        const RecDraw *r = pl;
-        lo = r->first;
-        hi = (int64_t)r->first + r->count - 1;
-        ilo = r->base_instance;
-        ihi = (int64_t)r->base_instance + (r->instances ? r->instances : 1) - 1;
-    }
-    for (uint32_t s = 0; s < 16; s++) {
-        uint64_t a = g_dd.vb[qi][s][0], sz = g_dd.vb[qi][s][1], st = g_dd.stride[qi][s];
-        uint32_t dv = g_dd.divisor[qi][s];
-        /* A per-instance stream reads row base_instance + instance / divisor. */
-        int64_t rlo = dv ? ilo : lo;
-        int64_t rhi = dv ? ilo + (ihi - ilo) / dv : hi;
-        if (!a || !st || rlo < 0 || rhi < rlo) {
-            continue;
-        }
-        uint64_t off = (uint64_t)rlo * st, n = (uint64_t)(rhi - rlo + 1) * st;
-        n = n < DD_VB_MAX ? n : DD_VB_MAX;
-        if (off < sz) {
-            n = off + n <= sz ? n : sz - off;
-            dd_mem(q, DD_MEM_VERTEX, s, a + off, (uint32_t)n, (uint32_t)st, (int32_t)rlo);
-        }
-    }
-    for (uint32_t st = 0; st < 2; st++) {
-        for (uint32_t slot = 0; slot < 16; slot++) {
-            uint64_t a = q->rs.ubo[st][slot][0], n = q->rs.ubo[st][slot][1];
-            if (a && n) {
-                dd_mem(q, DD_MEM_UBO, st << 8 | slot, a,
-                       n < DD_UBO_MAX ? (uint32_t)n : DD_UBO_MAX, 0, 0);
-            }
-            a = q->rs.ssbo[st][slot][0];
-            n = q->rs.ssbo[st][slot][1];
-            if (a && n) {
-                dd_mem(q, DD_MEM_SSBO, st << 8 | slot, a,
-                       n < DD_UBO_MAX ? (uint32_t)n : DD_UBO_MAX, 0, 0);
-            }
-        }
-    }
-    /* What it reads in its fragment stage and draws into: read back at the end. */
-    const NvnProgHost *fp = nvn_prog_host(q->rs.gprog[DkStage_Fragment]);
-    for (uint32_t i = 0; fp && fp->state == 1 && i < fp->n; i++) {
-        const NvnShader *sh = fp->sh[i];
-        for (uint32_t k = 0; sh && sh->dk_stage == DkStage_Fragment && k < sh->ntex; k++) {
-            uint32_t sl = sh->tex[k].slot;
-            uint64_t hd = q->rs.tex[NVN_STAGE_FRAGMENT][sl & 31];
-            const NvnRegEntry *e = (sl & O2N_PACK_TEX_FROM_IMAGE) || !hd
-                                       ? NULL
-                                       : nvn_reg_find(false, (uint32_t)(hd & 0xFFFFFu));
-            if (e) {
-                dd_tex_add(e->slot);
-            }
-        }
-    }
-    if (q->rs.have_rt) {
-        for (uint32_t i = 0; i < q->rs.last_rt.ncolor; i++) {
-            dd_tex_add(q->rs.last_rt.color[i].tex);
-        }
-    }
-    g_dd.draws++;
 }
 
 /* --- flight recorder (diagnostic) ---------------------------------------------------
