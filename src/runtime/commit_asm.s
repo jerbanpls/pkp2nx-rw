@@ -1,920 +1,632 @@
-/*
- * Lazy memory: the exception entry and its self-test. See o2n/commit.h.
- *
- * For a user exception the kernel enters the process entry point, and
- * libnx's crt0 branches to __libnx_exception_entry with x0 = the exception
- * type and x1 = the kernel's frame (ThreadExceptionFrameA64: x0..x8 at 0x00,
- * lr 0x48, sp 0x50, pc 0x58, pstate 0x60, afsr0/afsr1, esr 0x6c, far 0x70).
- * The link wraps that symbol (-Wl,--wrap), so this entry runs first:
- *
- *  - a data abort with a translation fault inside the lazy heap maps the
- *    chunk (svcMapPhysicalMemory) and calls svcReturnFromException(0). The
- *    kernel then resumes the faulting instruction with x0..x8, lr, sp, pc
- *    and pstate from the frame and every other register as it was at the
- *    svcReturnFromException (mesosphere: CallReturnFromException64 saves
- *    x12..x29, the SVC entry x9..x11 and x18; SIMD/FP state is restored in
- *    full while in a user exception);
- *  - a translation fault in a chunk already marked mapped maps the chunk
- *    again (pages a reclaim unmapped) and resumes, waiting before later
- *    retries; a permission fault inside the heap (a reclaim's read-only
- *    moment) is retried the same way;
- *  - a translation fault in a chunk the runtime gave back from a GPU-only
- *    pool (o2n/giveback.h, g_o2n_gb) maps that chunk again, clears its bit
- *    and resumes: the game's CPU should never touch such a pool, but if it
- *    does it gets fresh zero pages instead of a crash. Out of memory, it
- *    waits for a reclaim pass as the lazy heap does. While reclaims give
- *    back the game's own memory too (g_o2n_gb.own), a permission fault in
- *    that range (a reclaim's read-only moment) and a translation fault in a
- *    chunk whose bit is clear (mapped again by another thread meanwhile)
- *    are retried like the lazy heap's repeats;
- *  - a data abort at o2n_safe_all_zero's or o2n_safe_copy's load resumes at
- *    its fix-up, which returns -1 (diagnostics and RAM compression read
- *    memory the game owns: a buffer in an IPC request is NotMapped until the
- *    reply, and so is a MapMemory source, kern_k_page_table_base.cpp);
- *  - anything else goes to libnx's entry (__real___libnx_exception_entry)
- *    with x0, x1, x9..x30 and sp as the kernel left them, so crash reports
- *    are unchanged.
- *
- * An ordinary SVC return clears x8..x17 (mesosphere SvcHandler64), so
- * x9..x17 are saved around the map. Only x0..x8 are used (the frame holds
- * them). The stack is the kernel's: 0x140 bytes in the process-local region
- * (this entry uses up to 0x80, libnx's 0x90).
- * The kernel lets one thread at a time into a user exception
- * (KProcess::EnterUserException waits), so the shared frame and stack are
- * safe. No locks and no logging: the faulting thread may hold any of the
- * runtime's locks.
- */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
 
-#define F_LR  0x48
-#define F_PC  0x58
-#define F_ESR 0x6c
-#define F_FAR 0x70
+/* Lazy memory: the exception entry (o2n/commit.h), and what goes with it.
 
-#define C_BASE       0x00
-#define C_LIMIT      0x08
-#define C_BITMAP     0x10
-#define C_SHIFT      0x18
-#define C_ENABLED    0x1c
-#define C_CHUNKS     0x20
-#define C_FAULTS     0x28
-#define C_REPEATS    0x30
-#define C_FAIL_RC    0x38
-#define C_FAIL_COUNT 0x3c
-#define C_FAIL_ADDR  0x40
-#define C_PC_OTHER   0x48
-#define C_REP_FAR    0x50
-#define C_REP_RUN    0x58
-#define C_GAVE_UP    0x5c
-#define C_PCS        0x60
-#define C_OOM_WANT   0x860
-#define C_OOM_GEN    0x864
-#define C_OOM_WAITS  0x868
-#define C_ZREC       0x870
-#define OOM_TRIES    400             /* O2N_COMMIT_OOM_TRIES */
-#define RC_NOMEM     0xd001          /* O2N_COMMIT_RC_NOMEM; RC_LIMIT is 0x10801 */
-#define REPEAT_FAST  8               /* resumed at once */
-#define REPEAT_MAX   520             /* then 1 ms waits: about half a second */
-#define PC_PROBES    4
+   The kernel starts a user exception at the process's entry point, and libnx's
+   crt0 passes it to __libnx_exception_entry (x0: the kind, x1: the kernel's
+   frame), which the link leads here (--wrap). There are three ways out:
 
-/* O2nGiveback (o2n/giveback.h; offsets asserted there). */
-#define GB_BASE   0x00
-#define GB_SIZE   0x08
-#define GB_BITS   0x10
-#define GB_OUT    0x18
-#define GB_TAKEN  0x30
-#define GB_FAULTS 0x38
-#define GB_OWN    0x40
+     resume     svcReturnFromException(0): the instruction runs again. The
+                kernel takes x0..x8, lr, sp, pc and pstate from its frame, and
+                the rest as it is at that SVC.
+     crash      to libnx's entry, with x0, x1, x9..x30 and sp as they came. A
+                second thread is sent to sleep instead (see crash below).
+     fix-up     a read of o2n_safe_all_zero or o2n_safe_copy that faulted goes
+                on at its fix-up.
 
-    .macro load_state reg
-    adrp    \reg, g_o2n_commit
-    add     \reg, \reg, :lo12:g_o2n_commit
+   An SVC clears x8..x17, so everything but x2..x8 (which the frame has) is
+   saved on the way in, and kept values are in x19..x28. The stack is the
+   kernel's: 0x140 bytes. The kernel lets in one thread of the process at a
+   time, so what is here needs no lock and one save area is enough. The thread
+   may hold any lock of the runtime's: nothing here takes one or logs. */
+
+    /* The kernel's frame */
+    .equ F_LR,  0x48
+    .equ F_PC,  0x58
+    .equ F_ESR, 0x6c
+    .equ F_FAR, 0x70
+
+    /* ESR: a data abort of the process's own, and the kinds of it that memory
+       which comes and goes makes, at any table level */
+    .equ EC_DATA_ABORT, 0x24
+    .equ DFSC_MASK,     0x3c
+    .equ DFSC_NOT_THERE, 0x04
+    .equ DFSC_NO_WRITE,  0x0c
+
+    .equ TLS_DISABLE, 0x100         /* the SDK's critical sections (o2n/pinfault.h) */
+
+    /* O2nCommit; commit.h asserts the offsets */
+    .equ C_BASE,       0x00         /* and limit */
+    .equ C_BITMAP,     0x10
+    .equ C_SHIFT,      0x18
+    .equ C_ENABLED,    0x1c
+    .equ C_CHUNKS,     0x20
+    .equ C_FAULTS,     0x28
+    .equ C_REPEATS,    0x30
+    .equ C_FAIL_RC,    0x38
+    .equ C_FAIL_COUNT, 0x3c
+    .equ C_FAIL_ADDR,  0x40
+    .equ C_PC_OTHER,   0x48
+    .equ C_REPEAT_FAR, 0x50
+    .equ C_REPEAT_RUN, 0x58
+    .equ C_GAVE_UP,    0x5c
+    .equ C_PCS,        0x60         /* 64 of {pc, count, lr, seen} */
+    .equ C_OOM_WANT,   0x860
+    .equ C_OOM_GEN,    0x864
+    .equ C_OOM_WAITS,  0x868
+    .equ C_ZREC,       0x870
+
+    /* O2nGiveback; giveback.h asserts them */
+    .equ GB_BASE,   0x00            /* and size */
+    .equ GB_BITS,   0x10
+    .equ GB_OUT,    0x18
+    .equ GB_TAKEN,  0x30
+    .equ GB_FAULTS, 0x38
+    .equ GB_OWN,    0x40
+    .equ GB_SHIFT,  16
+
+    .equ RC_LIMIT,  0x10801         /* O2N_COMMIT_RC_* */
+    .equ RC_NOMEM,  0xd001
+    .equ RC_MOVED,  0xfa01
+    .equ OOM_TRIES, 400
+    .equ OOM_WAIT,  5000000         /* ns */
+
+    .equ REPEATS_FAST, 8            /* resumed at once; the others after REPEAT_WAIT */
+    .equ REPEATS_MAX,  520          /* about half a second */
+    .equ REPEAT_WAIT,  1000000      /* ns */
+    .equ PC_PROBES,    4
+
+    .equ SVC_QUERY_MEMORY,  0x06
+    .equ SVC_SLEEP,         0x0b
+    .equ SVC_RETURN,        0x28
+    .equ SVC_MAP_PHYSICAL,  0x2c
+    .equ SVC_UNMAP_PHYSICAL, 0x2d
+    .equ SVC_WAIT_ADDRESS,  0x34
+    .equ SVC_SIGNAL_ADDRESS, 0x35
+    .equ SVC_SYNC_PREEMPTION, 0x36
+
+    .macro addr reg, symbol
+    adrp    \reg, \symbol
+    add     \reg, \reg, :lo12:\symbol
     .endm
 
-    /* Wait up to 5 ms for memory: WaitForAddress on oom_gen while it holds
-       its value now; with memory_wait_wake on, a reclaim that gives memory
-       back raises it and wakes the thread (o2n/commit.h). A wait that ends
-       so (success, or InvalidState: oom_gen moved before the wait) does not
-       count as a try (the count at [sp + tries], already raised for this
-       one) and counts in g_o2n_oom_woken: the thread may find the memory
-       taken by another, and the tries must still add up to 2 s before the
-       crash path. Any other result counts, so the thread never loops
-       without a wait. With memory_wait_wake on it first signals oom_want,
-       which the caller set, to wake the supervisor (boot.c supervise). x4
-       the state (loaded again after the signal); clobbers x0..x3, x5..x7
-       and, across the SVCs, x8..x17. */
-    .macro oom_wait tries
-    dmb     ish                     /* oom_waits counted before oom_gen is read (o2n_commit_oom_freed) */
-    /* oom_gen before the signal: the supervisor, woken on this core at a
-       higher priority, may give memory back before this thread waits. One
-       thread at a time is in here, so one word keeps it across the SVC. */
-    ldr     w2, [x4, #C_OOM_GEN]
-    adrp    x5, g_o2n_oom_gen_seen
-    str     w2, [x5, :lo12:g_o2n_oom_gen_seen]
-    adrp    x5, g_o2n_oom_wake
-    ldrb    w5, [x5, :lo12:g_o2n_oom_wake]
-    cbz     w5, .Loom_nosig\@
-    add     x0, x4, #C_OOM_WANT
-    mov     w1, #0                  /* SignalType_Signal */
-    mov     w2, #0
-    mov     w3, #1                  /* the supervisor (boot.c supervise sleeps on oom_want) */
-    svc     #0x35                   /* SignalToAddress: x1..x17 lost */
-    load_state x4
-.Loom_nosig\@:
-    add     x0, x4, #C_OOM_GEN
-    mov     w1, #2                  /* ArbitrationType_WaitIfEqual */
-    adrp    x5, g_o2n_oom_gen_seen
-    ldr     w2, [x5, :lo12:g_o2n_oom_gen_seen]
-    movz    x3, #0x4b40
-    movk    x3, #0x4c, lsl #16      /* 5000000 ns */
-    svc     #0x34                   /* WaitForAddress: clears x8..x17 */
-    cbz     w0, .Loom_woken\@
-    mov     w6, #0xfa01             /* InvalidState */
-    cmp     w0, w6
-    b.ne    .Loom_timed\@
-.Loom_woken\@:
-    ldr     x6, [sp, #\tries]
-    sub     x6, x6, #1
-    str     x6, [sp, #\tries]
-    adrp    x5, g_o2n_oom_woken
-    add     x5, x5, :lo12:g_o2n_oom_woken
-    atomic_inc x5
-.Loom_timed\@:
+    .macro load reg, symbol
+    adrp    x6, \symbol
+    ldr     \reg, [x6, :lo12:\symbol]
     .endm
 
-    /* *(u64 *)addr += 1, atomically. Clobbers x6, w7. */
-    .macro atomic_inc addr
-1:  ldxr    x6, [\addr]
-    add     x6, x6, #1
-    stxr    w7, x6, [\addr]
-    cbnz    w7, 1b
+    .macro const reg, value
+    movz    \reg, #((\value) & 0xffff)
+    movk    \reg, #((\value) >> 16), lsl #16
     .endm
 
-    /* svcMapPhysicalMemory(x0, x1) for lazy heap chunks; with the heap as
-       code-memory aliases (o2n/heapalias.h, g_o2n_heap_delta set)
-       o2n_heap_map(x0, x1) instead, in C on the runtime's own stack through
-       o2n_heap_map_tramp. w0 the result; x2..x17 are lost, as across an SVC
-       (which clears x8..x17); x18, x30, sp and the SIMD and FP state are
-       kept. */
-    .macro heap_map_svc
-    adrp    x6, g_o2n_heap_delta
-    ldr     x6, [x6, :lo12:g_o2n_heap_delta]
-    cbnz    x6, .Lhm_c\@
-    svc     #0x2C
-    b       .Lhm_done\@
-.Lhm_c\@:
-    adrp    x6, o2n_hsave
-    add     x6, x6, :lo12:o2n_hsave
-    str     x30, [x6, #0x08]
-    adrp    x7, o2n_heap_map
-    add     x7, x7, :lo12:o2n_heap_map
-    bl      o2n_heap_map_tramp
-    adrp    x6, o2n_hsave
-    add     x6, x6, :lo12:o2n_hsave
-    ldr     x30, [x6, #0x08]
-.Lhm_done\@:
+    /* *(uint64_t *)(base + offset) += by, atomically. x5..x7 lost. */
+    .macro count base, offset, by=1
+    add     x5, \base, #\offset
+.Lcount\@:
+    ldxr    x6, [x5]
+    add     x6, x6, #\by
+    stxr    w7, x6, [x5]
+    cbnz    w7, .Lcount\@
+    .endm
+
+    /* x3: the word of bitmap \map (a register) with bit x25; x4: its mask. */
+    .macro bit_x25 map
+    lsr     x3, x25, #6
+    add     x3, \map, x3, lsl #3
+    mov     x4, #1
+    lsl     x4, x4, x25             /* mod 64 */
+    .endm
+
+    /* The registers as they came, on the stack */
+    .equ SAVED, 0xb0
+    .macro saved_regs op
+    \op     x0, x1, [sp, #0x00]
+    \op     x9, x10, [sp, #0x10]
+    \op     x11, x12, [sp, #0x20]
+    \op     x13, x14, [sp, #0x30]
+    \op     x15, x16, [sp, #0x40]
+    \op     x17, x30, [sp, #0x50]
+    \op     x19, x20, [sp, #0x60]
+    \op     x21, x22, [sp, #0x70]
+    \op     x23, x24, [sp, #0x80]
+    \op     x25, x26, [sp, #0x90]
+    \op     x27, x28, [sp, #0xa0]
     .endm
 
     .section .text.o2n_commit_entry, "ax", %progbits
     .global __wrap___libnx_exception_entry
     .type   __wrap___libnx_exception_entry, %function
     .balign 4
+
+    /* Kept in all of it:
+         x19  the kernel's frame     x20  g_o2n_commit
+         x21  the address            x25  its chunk's number
+         x22  its chunk, and x24 the size of that (map_chunk) */
 __wrap___libnx_exception_entry:
-    cbz     x1, 90f
-    ldr     w2, [x1, #F_ESR]
-    lsr     w3, w2, #26
-    cmp     w3, #0x24               /* data abort from EL0 */
-    b.ne    90f
-    ldr     x5, [x1, #F_PC]
-    adr     x6, o2n_safe_copy_fix
-    adr     x7, o2n_safe_copy_load
-    cmp     x5, x7
-    b.eq    1f
-    adr     x6, o2n_safe_all_zero_fix
-    adr     x7, o2n_safe_all_zero_load
-    cmp     x5, x7
-    b.ne    2f
-1:  str     x6, [x1, #F_PC]         /* the kernel takes the frame's pc back */
-    mov     w0, #0
-    svc     #0x28                   /* ReturnFromException(0) */
-    brk     #0
-2:  mrs     x5, tpidrro_el0
-    ldrh    w5, [x5, #0x100]        /* the SDK's disable counter (o2n/pinfault.h) */
-    cbnz    w5, 80f
-    and     w3, w2, #0x3c           /* DFSC[5:2] == 0b0001: translation fault, any level */
-    cmp     w3, #0x04
-    b.eq    3f
-    cmp     w3, #0x0c               /* 0b0011: permission fault, any level */
-    b.ne    90f
+    cbz     x1, .Llibnx             /* no frame: libnx aborts */
+    sub     sp, sp, #SAVED
+    saved_regs stp
+    mov     x19, x1
+    addr    x20, g_o2n_commit
+    ldr     x21, [x19, #F_FAR]
+    ldr     w1, [x19, #F_ESR]
+    lsr     w2, w1, #26
+    cmp     w2, #EC_DATA_ABORT
+    b.ne    crash
 
-    /* A permission fault inside the lazy heap: a reclaim (o2n_commit_reclaim)
-       has the page read-only while it checks that it is all zero, which
-       takes microseconds; then the page is writable again or unmapped (the
-       retry then maps a fresh one). Retried like a repeat below, so a write
-       to memory that stays read-only still reaches the crash path, about
-       half a second later. */
-    load_state x4
-    ldr     w3, [x4, #C_ENABLED]
-    cbz     w3, 90f
-    ldr     x2, [x1, #F_FAR]
-    ldr     x3, [x4, #C_BASE]
-    ldr     x5, [x4, #C_LIMIT]
-    sub     x6, x2, x3
-    cmp     x6, x5
-    b.hs    90f
-    b       4f
+    ldr     x2, [x19, #F_PC]
+    adr     x3, o2n_safe_copy_load
+    adr     x4, o2n_safe_copy_fix
+    cmp     x2, x3
+    b.eq    .Lfix_up
+    adr     x3, o2n_safe_all_zero_load
+    adr     x4, o2n_safe_all_zero_fix
+    cmp     x2, x3
+    b.ne    .Lnot_ours
+.Lfix_up:
+    str     x4, [x19, #F_PC]
+    b       resume
+.Lnot_ours:
 
-3:  load_state x4
-    ldr     w3, [x4, #C_ENABLED]
-    cbz     w3, 90f
-    ldr     x2, [x1, #F_FAR]
-    ldr     x3, [x4, #C_BASE]
-    ldr     x5, [x4, #C_LIMIT]
-    sub     x6, x2, x3
-    cmp     x6, x5
-    b.hs    90f                     /* outside [base, base + limit) */
-    ldr     w7, [x4, #C_SHIFT]
-    lsr     x8, x6, x7              /* chunk index */
+    /* In a critical section of the SDK the thread may be pinned, and then the
+       only SVC it may call is ReturnFromException. o2n_pinned_fault has a
+       helper thread do the work: 0, resume. */
+    mrs     x2, tpidrro_el0
+    ldrh    w2, [x2, #TLS_DISABLE]
+    cbz     w2, .Lnot_pinned
+    load    x2, g_o2n_zstack_top
+    cbz     x2, crash               /* no stack to call it on */
+    mov     x0, x19                 /* and w1 is the ESR */
+    addr    x7, o2n_pinned_fault
+    bl      run_c
+    cbz     w0, resume
+    b       crash
+.Lnot_pinned:
 
-    /* Already marked mapped: another thread mapped it while this one waited
-       to enter, or the kernel has the page unmapped for a moment: a cache
-       attribute change maps the range invalid while it flushes
-       (kern_k_page_table.cpp ChangePermissions with refresh; GPU blocks over
-       CPU-uncached pools), and a buffer in an IPC request is NotMapped until
-       the reply. Resume at once a few times, then wait (QueryMemory takes
-       the page table lock such a change holds; then 1 ms) before each
-       retry, and give up after about half a second for one address. */
-    ldr     x5, [x4, #C_BITMAP]
-    lsr     x6, x8, #6
-    ldr     x5, [x5, x6, lsl #3]
-    lsr     x5, x5, x8
-    tbz     x5, #0, 10f
+    and     w2, w1, #DFSC_MASK
+    cmp     w2, #DFSC_NOT_THERE
+    ccmp    w2, #DFSC_NO_WRITE, #4, ne
+    b.ne    crash
 
-    /* RAM compression (o2n/zram.h): a chunk whose memory was given back for
-       a compressed copy. Busy (being given back or brought back): retried
-       like a repeat. Else o2n_zram_fault brings it back, in C on the
-       runtime's own stack (one thread at a time is in here, so one stack and
-       one save area do), with x9..x18, x30 and every SIMD register saved:
-       the kernel resumes those as they are at ReturnFromException, and the
-       crash path takes x30 as the kernel left it. */
-    ldr     x5, [x4, #C_ZREC]
-    cbz     x5, 12f
-    ldr     w6, [x5, x8, lsl #2]
-    cbz     w6, 12f
-    cmn     w6, #1
-    b.eq    4f
-    adrp    x5, o2n_zsave
-    add     x5, x5, :lo12:o2n_zsave
-    stp     x0, x1, [x5, #0x00]
-    stp     x9, x10, [x5, #0x10]
-    stp     x11, x12, [x5, #0x20]
-    stp     x13, x14, [x5, #0x30]
-    stp     x15, x16, [x5, #0x40]
-    stp     x17, x18, [x5, #0x50]
-    mov     x6, sp
-    mrs     x7, fpsr
-    stp     x6, x7, [x5, #0x60]
-    mrs     x7, fpcr
-    stp     x7, x30, [x5, #0x70]
-    add     x6, x5, #0x80
-    stp     q0, q1, [x6, #0x000]
-    stp     q2, q3, [x6, #0x020]
-    stp     q4, q5, [x6, #0x040]
-    stp     q6, q7, [x6, #0x060]
-    stp     q8, q9, [x6, #0x080]
-    stp     q10, q11, [x6, #0x0a0]
-    stp     q12, q13, [x6, #0x0c0]
-    stp     q14, q15, [x6, #0x0e0]
-    stp     q16, q17, [x6, #0x100]
-    stp     q18, q19, [x6, #0x120]
-    stp     q20, q21, [x6, #0x140]
-    stp     q22, q23, [x6, #0x160]
-    stp     q24, q25, [x6, #0x180]
-    stp     q26, q27, [x6, #0x1a0]
-    stp     q28, q29, [x6, #0x1c0]
-    stp     q30, q31, [x6, #0x1e0]
-    adrp    x6, g_o2n_zstack_top
-    ldr     x6, [x6, :lo12:g_o2n_zstack_top]
-    mov     sp, x6
-    mov     x0, x8
-    bl      o2n_zram_fault
-    mov     w8, w0
-    adrp    x5, o2n_zsave
-    add     x5, x5, :lo12:o2n_zsave
-    add     x6, x5, #0x80
-    ldp     q0, q1, [x6, #0x000]
-    ldp     q2, q3, [x6, #0x020]
-    ldp     q4, q5, [x6, #0x040]
-    ldp     q6, q7, [x6, #0x060]
-    ldp     q8, q9, [x6, #0x080]
-    ldp     q10, q11, [x6, #0x0a0]
-    ldp     q12, q13, [x6, #0x0c0]
-    ldp     q14, q15, [x6, #0x0e0]
-    ldp     q16, q17, [x6, #0x100]
-    ldp     q18, q19, [x6, #0x120]
-    ldp     q20, q21, [x6, #0x140]
-    ldp     q22, q23, [x6, #0x160]
-    ldp     q24, q25, [x6, #0x180]
-    ldp     q26, q27, [x6, #0x1a0]
-    ldp     q28, q29, [x6, #0x1c0]
-    ldp     q30, q31, [x6, #0x1e0]
-    ldp     x6, x7, [x5, #0x60]
-    mov     sp, x6
-    msr     fpsr, x7
-    ldp     x7, x30, [x5, #0x70]
-    msr     fpcr, x7
-    ldp     x9, x10, [x5, #0x10]
-    ldp     x11, x12, [x5, #0x20]
-    ldp     x13, x14, [x5, #0x30]
-    ldp     x15, x16, [x5, #0x40]
-    ldp     x17, x18, [x5, #0x50]
-    ldp     x0, x1, [x5, #0x00]
-    cbz     w8, 7f                  /* back, or changed meanwhile: resume */
-    cmp     w8, #1
-    b.ne    90f                     /* could not be brought back: the crash path */
-    ldr     x2, [x1, #F_FAR]
-    load_state x4
-    b       4f                      /* someone else has the game paused: retried later */
-12:
+    /* --- the game's heap --- */
+    ldr     w3, [x20, #C_ENABLED]
+    cbz     w3, not_heap
+    ldp     x3, x4, [x20, #C_BASE]
+    sub     x5, x21, x3
+    cmp     x5, x4
+    b.hs    not_heap
+    /* Memory that is there but read-only: a reclaim looks whether it is all
+       zero (o2n_commit_reclaim). It is soon writable again, or gone. */
+    cmp     w2, #DFSC_NO_WRITE
+    b.eq    again
 
-    /* Marked mapped, but a reclaim may have unmapped pages in it (a hole):
-       MapPhysicalMemory maps only the unmapped pages of the chunk and does
-       nothing when there are none (kern_k_page_table_base.cpp counts every
-       block that is not free as mapped); o2n_heap_map shows only the parts
-       of an aliased chunk that are not shown. Its result is not checked: if the
-       page stays unmapped the retries below end in the crash path. */
-    lsl     x6, x8, x7
-    add     x6, x3, x6              /* chunk address */
-    mov     x5, #1
-    lsl     x5, x5, x7              /* chunk size */
-    sub     sp, sp, #0x80           /* x0 (the exception type, for the crash path), x1, x2,
-                                       x9..x17, the chunk, its size, failed maps so far */
-    stp     x0, x1, [sp, #0x00]
-    stp     x2, x9, [sp, #0x10]
-    stp     x10, x11, [sp, #0x20]
-    stp     x12, x13, [sp, #0x30]
-    stp     x14, x15, [sp, #0x40]
-    stp     x16, x17, [sp, #0x50]
-    stp     x6, x5, [sp, #0x60]
-    str     xzr, [sp, #0x70]
-17: ldp     x0, x1, [sp, #0x60]
-    heap_map_svc                    /* MapPhysicalMemory(chunk, size), or the alias */
-    cbz     w0, 19f
-    /* Out of memory (as at 30 below; a page given back by a reclaim and
-       written again lands here): ask for a reclaim pass, wait up to 5 ms
-       (oom_wait) and map again, up to OOM_TRIES timed-out waits. Then record
-       it and go to the crash path at once (the repeats below would wait
-       again for every retry). */
-    mov     w6, #0x0801
-    movk    w6, #0x1, lsl #16       /* RC_LIMIT */
-    cmp     w0, w6
-    b.eq    18f
-    mov     w6, #RC_NOMEM
-    cmp     w0, w6
-    b.ne    19f
-18: ldr     x6, [sp, #0x70]
-    cmp     x6, #OOM_TRIES
-    b.hs    34f
-    add     x6, x6, #1
-    str     x6, [sp, #0x70]
-    load_state x4
-    mov     w6, #1
-    str     w6, [x4, #C_OOM_WANT]
-    add     x5, x4, #C_OOM_WAITS
-    atomic_inc x5
-    oom_wait 0x70
-    b       17b
-34: load_state x4
-    ldr     w6, [x4, #C_FAIL_RC]
-    cbnz    w6, 35f
-    str     w0, [x4, #C_FAIL_RC]
-    ldr     x6, [sp, #0x60]
-    str     x6, [x4, #C_FAIL_ADDR]
-35: ldr     w6, [x4, #C_FAIL_COUNT]
-    add     w6, w6, #1
-    str     w6, [x4, #C_FAIL_COUNT]
-    mov     w6, #1                  /* restored below, then to the crash path */
-    b       36f
-19: mov     w6, #0
-36: ldp     x0, x1, [sp, #0x00]     /* the SVC return cleared x8..x17 */
-    ldp     x2, x9, [sp, #0x10]
-    ldp     x10, x11, [sp, #0x20]
-    ldp     x12, x13, [sp, #0x30]
-    ldp     x14, x15, [sp, #0x40]
-    ldp     x16, x17, [sp, #0x50]
-    add     sp, sp, #0x80
-    cbnz    w6, 90f
-    load_state x4
+    ldr     w4, [x20, #C_SHIFT]
+    lsr     x25, x5, x4
+    lsl     x22, x25, x4
+    add     x22, x22, x3
+    mov     x24, #1
+    lsl     x24, x24, x4
+    /* With the heap aliased (o2n/heapalias.h) chunks are mapped by C code. */
+    load    x2, g_o2n_heap_delta
+    addr    x3, o2n_heap_map
+    cmp     x2, #0
+    csel    x27, xzr, x3, eq
 
-4:  ldr     x5, [x4, #C_REP_FAR]
-    cmp     x5, x2
-    b.eq    5f
-    str     x2, [x4, #C_REP_FAR]
-    str     wzr, [x4, #C_REP_RUN]
-5:  ldr     w5, [x4, #C_REP_RUN]
-    add     w5, w5, #1
-    str     w5, [x4, #C_REP_RUN]
-    cmp     w5, #REPEAT_MAX
-    b.hi    6f
-    mov     w8, w5
-    add     x5, x4, #C_REPEATS
-    atomic_inc x5
-    cmp     w8, #REPEAT_FAST
-    b.ls    7f
-    sub     sp, sp, #0x80           /* x9..x17 (an SVC return clears x8..x17), MemoryInfo */
-    stp     x9, x10, [sp, #0x00]
-    stp     x11, x12, [sp, #0x10]
-    stp     x13, x14, [sp, #0x20]
-    stp     x15, x16, [sp, #0x30]
-    str     x17, [sp, #0x40]
-    add     x0, sp, #0x50           /* MemoryInfo (0x28 bytes); x2 = the address */
-    svc     #0x06                   /* QueryMemory: waits for the page table lock */
-    movz    x0, #0x4240
-    movk    x0, #0xf, lsl #16       /* 1000000 ns */
-    svc     #0x0B                   /* SleepThread */
-    ldp     x9, x10, [sp, #0x00]
-    ldp     x11, x12, [sp, #0x10]
-    ldp     x13, x14, [sp, #0x20]
-    ldp     x15, x16, [sp, #0x30]
-    ldr     x17, [sp, #0x40]
-    add     sp, sp, #0x80
-7:  mov     w0, #0
-    svc     #0x28                   /* ReturnFromException(0): resume */
-    brk     #0
-6:  ldr     w5, [x4, #C_GAVE_UP]
-    add     w5, w5, #1
-    str     w5, [x4, #C_GAVE_UP]
-    b       99f                     /* given up (the give-back path below retries here too) */
+    ldr     x2, [x20, #C_BITMAP]
+    bit_x25 x2
+    ldr     x2, [x3]
+    tst     x2, x4
+    b.eq    .Lfirst_touch
 
-10: lsl     x6, x8, x7
-    add     x2, x3, x6              /* chunk address */
-    mov     x3, #1
-    lsl     x3, x3, x7              /* chunk size */
-    stp     x0, x1, [sp, #-0x70]!
-    stp     x16, x17, [sp, #0x10]
-    stp     x2, x8, [sp, #0x20]
-    stp     x9, x10, [sp, #0x30]
-    stp     x11, x12, [sp, #0x40]
-    stp     x13, x14, [sp, #0x50]
-    stp     x15, xzr, [sp, #0x60]   /* 0x68: failed maps of this fault so far */
-    mov     x0, x2
-    mov     x1, x3
-16:
-    heap_map_svc                    /* MapPhysicalMemory(chunk, size), or the alias */
-    ldp     x9, x10, [sp, #0x30]    /* the SVC return cleared x8..x17 */
-    ldp     x11, x12, [sp, #0x40]
-    ldp     x13, x14, [sp, #0x50]
-    ldr     x15, [sp, #0x60]
-    ldp     x2, x8, [sp, #0x20]
-    load_state x4
-    cbnz    w0, 30f
+    /* The chunk is marked mapped. RAM compression (o2n/zram.h) may have its
+       data: a record of ~0, another thread is at it. o2n_zram_fault brings it
+       back: 0, done; 1, not now; else it cannot. */
+    ldr     x2, [x20, #C_ZREC]
+    cbz     x2, .Lhole
+    ldr     w2, [x2, x25, lsl #2]
+    cbz     w2, .Lhole
+    cmn     w2, #1
+    b.eq    again
+    mov     x0, x25
+    addr    x7, o2n_zram_fault
+    bl      run_c
+    cbz     w0, resume
+    cmp     w0, #1
+    b.eq    again
+    b       not_heap
 
-    /* Mark it: bitmap[idx / 64] |= 1 << (idx % 64). */
-    ldr     x5, [x4, #C_BITMAP]
-    lsr     x6, x8, #6
-    add     x5, x5, x6, lsl #3
-    and     x6, x8, #63
-    mov     x3, #1
-    lsl     x3, x3, x6
-11: ldaxr   x6, [x5]
-    orr     x7, x6, x3
-    stlxr   w1, x7, [x5]
-    cbnz    w1, 11b
-    tst     x6, x3
-    b.ne    20f                     /* set meanwhile by o2n_commit_range */
-    add     x5, x4, #C_CHUNKS
-    atomic_inc x5
-    add     x5, x4, #C_FAULTS
-    atomic_inc x5
+    /* A reclaim may have taken pages out of it, and a map puts back those that
+       are not there. Or nothing is missing: another thread was first, or the
+       kernel has the page away for a moment (it changes the caching of a
+       range, or a request has the buffer). So the result does not matter, but
+       for a lack of memory: the repeats would each wait for it again. */
+.Lhole:
+    bl      map_chunk
+    cbz     w1, again
+    bl      note_failure
+    b       not_heap
 
-    /* Count the faulting pc and lr pair: a small open-addressed table of
-       32-byte entries {pc, count, lr, seen} (diagnostics). x0 is restored
-       from the stack below. */
-    ldr     x1, [sp, #8]            /* the frame */
-    ldr     x2, [x1, #F_PC]
-    ldr     x0, [x1, #F_LR]
-    /* An lr that is no return address counts as 0: a leaf copy routine
-       may keep data in x30, which would spread its faults over thousands of
-       pairs and fill the table. */
-    tst     x0, #3
-    csel    x0, xzr, x0, ne
-    ldr     x3, [x4, #C_BASE]
-    ldr     x7, [x4, #C_LIMIT]
-    sub     x3, x0, x3
-    cmp     x3, x7
-    csel    x0, xzr, x0, lo
-    eor     x3, x2, x0
-    ubfx    x3, x3, #2, #6
-    mov     w8, #PC_PROBES
-12: add     x5, x4, #C_PCS
+.Lfirst_touch:
+    bl      map_chunk
+    cbz     w0, .Lmark
+    bl      note_failure
+    b       not_heap
+
+.Lmark:
+    ldr     x2, [x20, #C_BITMAP]
+    bit_x25 x2
+1:  ldaxr   x5, [x3]
+    orr     x6, x5, x4
+    stlxr   w7, x6, [x3]
+    cbnz    w7, 1b
+    tst     x5, x4
+    b.ne    .Lmarked                /* o2n_commit_range was first, and counted it */
+    count   x20, C_CHUNKS
+    count   x20, C_FAULTS
+
+    /* Who touched it, for the status lines: a hash table by pc and lr, with
+       PC_PROBES places for each pair. An lr that is no return address (a copy
+       routine may keep data in x30) is 0, or it would fill the table. */
+    ldr     x1, [x19, #F_PC]
+    ldr     x2, [x19, #F_LR]
+    ldp     x3, x4, [x20, #C_BASE]
+    sub     x3, x2, x3
+    cmp     x3, x4
+    ccmp    x2, #0, #4, hs          /* in the heap: as if equal to 0 */
+    csel    x2, xzr, x2, eq
+    tst     x2, #3
+    csel    x2, x2, xzr, eq
+    eor     x3, x1, x2
+    lsr     x3, x3, #2
+    mov     w4, #PC_PROBES
+2:  and     x3, x3, #63
+    add     x5, x20, #C_PCS
     add     x5, x5, x3, lsl #5
-    ldr     x7, [x5]
-    cbz     x7, 13f
-    cmp     x7, x2
-    b.ne    15f
+    ldr     x6, [x5]
+    cbz     x6, 3f
     ldr     x7, [x5, #16]
-    cmp     x7, x0
-    b.eq    14f
-15: add     x3, x3, #1
-    and     x3, x3, #63
-    subs    w8, w8, #1
-    b.ne    12b
-    add     x5, x4, #C_PC_OTHER
-    atomic_inc x5
-    b       20f
-13: str     x0, [x5, #16]           /* lr first: a pair is matched by its pc */
-    str     x2, [x5]
-14: add     x5, x5, #8
-    atomic_inc x5
+    cmp     x6, x1
+    ccmp    x7, x2, #0, eq
+    b.eq    4f
+    add     x3, x3, #1
+    subs    w4, w4, #1
+    b.ne    2b
+    count   x20, C_PC_OTHER
+    b       .Lmarked
+3:  str     x2, [x5, #16]           /* before the pc, by which a pair is found */
+    str     x1, [x5]
+4:  mov     x3, x5
+    count   x3, 8
 
-20: str     xzr, [x4, #C_REP_FAR]
-    ldp     x16, x17, [sp, #0x10]
-    ldp     x0, x1, [sp], #0x70
+.Lmarked:
+    str     xzr, [x20, #C_REPEAT_FAR]
+    b       resume
+
+    /* --- memory given back from the GPU's pools (o2n/giveback.h) --- */
+
+    /* The game should not touch it, but if it does it gets new zero pages. In
+       a range where the game's own memory is given back too (own), a chunk can
+       be back already, or be read-only while a reclaim looks at it. */
+not_heap:
+    addr    x23, g_o2n_gb
+    ldr     x2, [x23, #GB_BITS]
+    cbz     x2, crash
+    ldp     x3, x4, [x23, #GB_BASE]
+    sub     x5, x21, x3
+    cmp     x5, x4
+    b.hs    crash
+    lsr     x25, x5, #GB_SHIFT
+    ldr     w6, [x19, #F_ESR]
+    and     w6, w6, #DFSC_MASK
+    cmp     w6, #DFSC_NO_WRITE
+    b.eq    .Lown_only
+    bit_x25 x2
+    ldr     x2, [x3]
+    tst     x2, x4
+    b.ne    .Ltake_back
+.Lown_only:
+    ldr     w2, [x23, #GB_OWN]
+    cbnz    w2, again
+    b       crash
+
+.Ltake_back:
+    mov     x24, #(1 << GB_SHIFT)
+    and     x22, x21, #~((1 << GB_SHIFT) - 1)
+    mov     x27, #0
+    bl      map_chunk
+    cbnz    w0, crash
+    addr    x23, g_o2n_gb
+    ldr     x2, [x23, #GB_BITS]
+    bit_x25 x2
+1:  ldaxr   x5, [x3]
+    bic     x6, x5, x4
+    stlxr   w7, x6, [x3]
+    cbnz    w7, 1b
+    tst     x5, x4
+    b.eq    resume                  /* another thread was first, and counted it */
+    add     x3, x23, #GB_OUT
+2:  ldxr    x5, [x3]
+    subs    x5, x5, x24
+    csel    x5, xzr, x5, lo
+    stxr    w7, x5, [x3]
+    cbnz    w7, 2b
+    count   x23, GB_TAKEN, (1 << GB_SHIFT)
+    count   x23, GB_FAULTS
+    b       resume
+
+    /* --- the memory is about to be right: try again --- */
+
+    /* Gives up when one address has come here REPEATS_MAX times in a row. */
+again:
+    ldr     x2, [x20, #C_REPEAT_FAR]
+    ldr     w3, [x20, #C_REPEAT_RUN]
+    cmp     x2, x21
+    csel    w3, w3, wzr, eq
+    add     w3, w3, #1
+    str     x21, [x20, #C_REPEAT_FAR]
+    str     w3, [x20, #C_REPEAT_RUN]
+    cmp     w3, #REPEATS_MAX
+    b.hi    .Lgive_up
+    count   x20, C_REPEATS
+    cmp     w3, #REPEATS_FAST
+    b.ls    resume
+    /* QueryMemory waits for the page table's lock, which who changes a range
+       has. */
+    addr    x0, save_info
+    mov     x2, x21
+    svc     #SVC_QUERY_MEMORY
+    const   x0, REPEAT_WAIT
+    svc     #SVC_SLEEP
+
+resume:
+    saved_regs ldp
+    add     sp, sp, #SAVED
+.Lreturn:
     mov     w0, #0
-    svc     #0x28                   /* ReturnFromException(0): resume */
+    svc     #SVC_RETURN
     brk     #0
 
-    /* The map failed (w0). Out of memory (LimitReached or OutOfMemory, see
-       o2n_commit_rc_waits): ask the supervisor for a reclaim pass
-       (oom_want), wait up to 5 ms (oom_wait) and try again, up to OOM_TRIES
-       timed-out waits (2 s).
-       Other faulting threads wait to enter meanwhile; the supervisor's
-       prescan reads only what QueryMemory shows readable, so it never
-       waits here (reclaim.c). Then, or for any other result, record it and
-       let the crash path report it. */
-30: mov     w6, #0x0801
-    movk    w6, #0x1, lsl #16       /* RC_LIMIT */
-    cmp     w0, w6
-    b.eq    32f
-    mov     w6, #RC_NOMEM
-    cmp     w0, w6
-    b.ne    33f
-32: ldr     x6, [sp, #0x68]
-    cmp     x6, #OOM_TRIES
-    b.hs    33f
-    add     x6, x6, #1
-    str     x6, [sp, #0x68]
-    mov     w6, #1
-    str     w6, [x4, #C_OOM_WANT]
-    add     x5, x4, #C_OOM_WAITS
-    atomic_inc x5
-    oom_wait 0x68
-    ldp     x2, x8, [sp, #0x20]
-    load_state x4
-    ldr     w7, [x4, #C_SHIFT]
-    mov     x1, #1
-    lsl     x1, x1, x7              /* chunk size */
-    mov     x0, x2
-    b       16b
-33: ldr     w6, [x4, #C_FAIL_RC]
-    cbnz    w6, 31f
-    str     w0, [x4, #C_FAIL_RC]
-    str     x2, [x4, #C_FAIL_ADDR]
-31: ldr     w6, [x4, #C_FAIL_COUNT]
-    add     w6, w6, #1
-    str     w6, [x4, #C_FAIL_COUNT]
-    ldp     x16, x17, [sp, #0x10]
-    ldp     x0, x1, [sp], #0x70
+.Lgive_up:
+    ldr     w2, [x20, #C_GAVE_UP]
+    add     w2, w2, #1
+    str     w2, [x20, #C_GAVE_UP]
 
-    /* Not lazy memory's. A fault in the range the give-back covers
-       (o2n/giveback.h): a translation fault in a chunk given back maps it
-       again (64 KiB), clears its bit and resumes; out of memory, it asks for
-       a reclaim pass and waits up to 5 ms between maps (oom_wait), up to
-       OOM_TRIES timed-out waits.
-       With `own` set, a permission fault there and a translation fault in a
-       chunk whose bit is clear go to the repeats above (x4 the lazy state,
-       x2 the address), which resume until the access goes through and give
-       up to the crash path after about half a second. Anything else goes to
-       the crash path, with x0, x1, x9..x30 and sp as the kernel left them. */
-90: cbz     x1, 99f
-    ldr     w2, [x1, #F_ESR]
-    lsr     w3, w2, #26
-    cmp     w3, #0x24               /* data abort from EL0 */
-    b.ne    99f
-    and     w3, w2, #0x3c           /* DFSC[5:2]: 0b0001 translation, 0b0011 permission */
-    adrp    x4, g_o2n_gb
-    add     x4, x4, :lo12:g_o2n_gb
-    ldr     x5, [x4, #GB_BITS]
-    cbz     x5, 99f
-    ldr     x2, [x1, #F_FAR]
-    ldr     x6, [x4, #GB_BASE]
-    ldr     x7, [x4, #GB_SIZE]
-    sub     x6, x2, x6
-    cmp     x6, x7
-    b.hs    99f
-    lsr     x8, x6, #16             /* chunk index (O2N_GB_SHIFT) */
-    cmp     w3, #0x04
-    b.eq    91f
-    cmp     w3, #0x0c
-    b.ne    99f
-    ldr     w6, [x4, #GB_OWN]       /* a permission fault: a reclaim's read-only moment */
-    cbz     w6, 99f
-    load_state x4
-    b       4b
-91: lsr     x6, x8, #6
-    ldr     x6, [x5, x6, lsl #3]
-    lsr     x6, x6, x8
-    tbnz    x6, #0, 92f
-    ldr     w6, [x4, #GB_OWN]       /* bit clear: mapped again meanwhile, or a fault of its own */
-    cbz     w6, 99f
-    load_state x4
-    b       4b
-92: and     x2, x2, #0xffffffffffff0000
-    sub     sp, sp, #0x70           /* x0, x1, x9..x17, the chunk index, the chunk, waits */
-    stp     x0, x1, [sp, #0x00]
-    stp     x9, x10, [sp, #0x10]
-    stp     x11, x12, [sp, #0x20]
-    stp     x13, x14, [sp, #0x30]
-    stp     x15, x16, [sp, #0x40]
-    stp     x17, x8, [sp, #0x50]
-    stp     x2, xzr, [sp, #0x60]
-93: ldr     x0, [sp, #0x60]
-    mov     x1, #0x10000
-    svc     #0x2C                   /* MapPhysicalMemory(chunk, 64 KiB): clears x8..x17 */
-    cbz     w0, 95f
-    mov     w6, #0x0801
-    movk    w6, #0x1, lsl #16       /* RC_LIMIT */
-    cmp     w0, w6
-    b.eq    94f
-    mov     w6, #RC_NOMEM
-    cmp     w0, w6
-    b.ne    95f
-94: ldr     x6, [sp, #0x68]
-    cmp     x6, #OOM_TRIES
-    b.hs    95f
-    add     x6, x6, #1
-    str     x6, [sp, #0x68]
-    load_state x4
-    mov     w6, #1
-    str     w6, [x4, #C_OOM_WANT]
-    add     x5, x4, #C_OOM_WAITS
-    atomic_inc x5
-    oom_wait 0x68
-    b       93b
-95: mov     w6, w0
-    ldp     x9, x10, [sp, #0x10]    /* the SVC return cleared x8..x17 */
-    ldp     x11, x12, [sp, #0x20]
-    ldp     x13, x14, [sp, #0x30]
-    ldp     x15, x16, [sp, #0x40]
-    ldp     x17, x8, [sp, #0x50]
-    ldp     x0, x1, [sp, #0x00]
-    add     sp, sp, #0x70
-    cbnz    w6, 99f
-    adrp    x4, g_o2n_gb
-    add     x4, x4, :lo12:g_o2n_gb
-    ldr     x5, [x4, #GB_BITS]
-    lsr     x6, x8, #6
-    add     x5, x5, x6, lsl #3
-    and     x6, x8, #63
-    mov     x3, #1
-    lsl     x3, x3, x6
-41: ldaxr   x6, [x5]                /* bits[idx / 64] &= ~(1 << (idx % 64)) */
-    bic     x7, x6, x3
-    stlxr   w2, x7, [x5]
-    cbnz    w2, 41b
-    tst     x6, x3
-    b.eq    43f                     /* cleared meanwhile: counted there */
-    add     x5, x4, #GB_OUT
-42: ldxr    x6, [x5]
-    mov     x7, #0x10000
-    cmp     x6, x7
-    csel    x7, x7, x6, hs
-    sub     x6, x6, x7
-    stxr    w2, x6, [x5]
-    cbnz    w2, 42b
-    add     x5, x4, #GB_TAKEN
-44: ldxr    x6, [x5]
-    add     x6, x6, #0x10000
-    stxr    w2, x6, [x5]
-    cbnz    w2, 44b
-    add     x5, x4, #GB_FAULTS
-    atomic_inc x5
-43: mov     w0, #0
-    svc     #0x28                   /* ReturnFromException(0): resume */
-    brk     #0
+    /* --- the crash report --- */
 
-    /* A data abort taken inside an SDK critical section (the TLS disable
-       counter set): the kernel has pinned the thread, which may call no SVC
-       but ReturnFromException (o2n/pinfault.h). o2n_pinned_fault hands a
-       lazy heap fault to a helper thread and spins until it is done: 0
-       resumes, else the crash path with x0, x1 and x30 as the kernel left
-       them. */
-80: adrp    x6, o2n_hsave
-    add     x6, x6, :lo12:o2n_hsave
-    str     x0, [x6, #0x280]
-    str     x1, [x6, #0x288]
-    str     x30, [x6, #0x08]
-    mov     x0, x1                  /* the frame */
-    mov     w1, w2                  /* esr */
-    adrp    x7, o2n_pinned_fault
-    add     x7, x7, :lo12:o2n_pinned_fault
-    bl      o2n_heap_map_tramp
-    adrp    x6, o2n_hsave
-    add     x6, x6, :lo12:o2n_hsave
-    ldr     x30, [x6, #0x08]
-    mov     w8, w0
-    ldr     x0, [x6, #0x280]
-    ldr     x1, [x6, #0x288]
-    cbnz    w8, 99f
-    mov     w0, #0
-    svc     #0x28                   /* ReturnFromException(0): allowed while pinned */
-    brk     #0
+    /* libnx leaves the exception before its handler runs, and that has one
+       stack and one register dump for all threads. So the first thread here
+       (g_o2n_crash_owner: its TLS address) has the report, also if it faults
+       again in it. Any other is sent to a loop that sleeps, which leaves the
+       exception too: the faults of lazy memory go on being served. */
+crash:
+    saved_regs ldp
+    add     sp, sp, #SAVED
+    mrs     x2, tpidrro_el0
+    addr    x3, g_o2n_crash_owner
+1:  ldaxr   x4, [x3]
+    cbnz    x4, 2f
+    stxr    w5, x2, [x3]
+    cbnz    w5, 1b
+    b       .Llibnx
+2:  clrex
+    cmp     x4, x2
+    b.eq    .Llibnx
+    /* Pinned threads have to unpin themselves first. The fault may also be
+       from there: the kernel refused, as the thread was not pinned. */
+    adr     x3, o2n_crash_park
+    adr     x4, o2n_crash_park_pinned
+    ldr     x5, [x1, #F_PC]
+    sub     x5, x5, x4
+    cmp     x5, #4
+    b.ls    3f
+    ldrh    w2, [x2, #TLS_DISABLE]
+    cmp     w2, #0
+    csel    x3, x3, x4, eq
+    addr    x4, g_o2n_crash_parked
+    count   x4, 0
+3:  str     x3, [x1, #F_PC]
+    b       .Lreturn
 
-    /* The crash path. libnx's entry leaves the user exception
-       (svcReturnFromException) before its handler runs, and the handler
-       runs on one exception stack with one register dump for every thread,
-       so a second thread faulting meanwhile would write over the first
-       one's report. The first thread to get here owns the report
-       (g_o2n_crash_owner = its TLS pointer, which is per thread) and goes on
-       to libnx's entry. If it faults again in its handler it goes on too.
-       Any other thread is counted (g_o2n_crash_parked) and resumed in a
-       sleep loop on its own stack, which also leaves the user exception, so
-       faults of other threads (lazy memory) are still served while the
-       report is written. */
-99: cbz     x1, 96f                 /* no frame: libnx aborts at once */
-    adrp    x2, g_o2n_crash_owner
-    add     x2, x2, :lo12:g_o2n_crash_owner
-    mrs     x3, tpidrro_el0
-98: ldaxr   x4, [x2]
-    cbz     x4, 97f
-    clrex
-    cmp     x4, x3
-    b.eq    96f                     /* the reporting thread itself */
-    ldr     x7, [x1, #F_PC]
-    adr     x8, o2n_crash_park_pinned
-    sub     x7, x7, x8
-    cmp     x7, #4
-    b.ls    95f                     /* its unpin was refused: it was not pinned, so it may sleep */
-    ldrh    w8, [x3, #0x100]        /* the SDK's disable counter (o2n/pinfault.h) */
-    adrp    x5, g_o2n_crash_parked
-    add     x5, x5, :lo12:g_o2n_crash_parked
-    atomic_inc x5
-    adr     x6, o2n_crash_park_pinned
-    cbnz    w8, 94f
-95: adr     x6, o2n_crash_park
-94: str     x6, [x1, #F_PC]         /* the kernel takes the frame's pc back */
-    mov     w0, #0
-    svc     #0x28                   /* ReturnFromException(0): to the park */
-    brk     #0
-97: stxr    w5, x3, [x2]
-    cbnz    w5, 98b
-96: b       __real___libnx_exception_entry
+.Llibnx:
+    b       __real___libnx_exception_entry
     .size   __wrap___libnx_exception_entry, . - __wrap___libnx_exception_entry
 
-    /* A thread that faulted inside an SDK critical section may be pinned:
-       the kernel then allows it no SleepThread, and runs no other thread of
-       the process on its core, the reporting thread's included. It unpins
-       itself first (SynchronizePreemptionState, allowed only while pinned).
-       If it was not pinned, the kernel refuses the call, and the entry above
-       sends it on to the plain park. */
+    /* --- what the entry calls --- */
+
+    /* Maps x24 bytes at x22, with the C function x27 if there is one. Without
+       memory it asks the supervisor for a reclaim pass (oom_want), waits for
+       what that gives back (as o2n_commit_oom_wait does), and tries again: up
+       to OOM_TRIES waits that ran their full time. w0: the last result; w1:
+       whether that was a lack of memory. x23, x26, x28 used. */
+    .type   map_chunk, %function
+    .balign 4
+map_chunk:
+    mov     x28, x30
+    mov     w23, #0
+1:  mov     x0, x22
+    mov     x1, x24
+    cbz     x27, 2f
+    mov     x7, x27
+    bl      run_c
+    b       3f
+2:  svc     #SVC_MAP_PHYSICAL
+3:  const   w2, RC_LIMIT
+    mov     w3, #RC_NOMEM
+    cmp     w0, w2
+    ccmp    w0, w3, #4, ne
+    cset    w1, eq
+    b.ne    6f
+    cmp     w23, #OOM_TRIES
+    b.hs    6f
+
+    mov     w2, #1
+    str     w2, [x20, #C_OOM_WANT]
+    count   x20, C_OOM_WAITS
+    dmb     ish                     /* counted, then oom_gen is read (o2n_commit_oom_freed) */
+    /* Read before the signal: the supervisor may run at once on this core, and
+       give memory back before the wait. */
+    ldr     w26, [x20, #C_OOM_GEN]
+    adrp    x2, g_o2n_oom_wake
+    ldrb    w2, [x2, :lo12:g_o2n_oom_wake]
+    cbz     w2, 4f
+    add     x0, x20, #C_OOM_WANT
+    mov     w1, #0                  /* Signal */
+    mov     w2, #0
+    mov     w3, #1                  /* one thread: the supervisor */
+    svc     #SVC_SIGNAL_ADDRESS
+4:  add     x0, x20, #C_OOM_GEN
+    mov     w1, #2                  /* WaitIfEqual */
+    mov     w2, w26
+    const   x3, OOM_WAIT
+    svc     #SVC_WAIT_ADDRESS
+    mov     w2, #RC_MOVED
+    cmp     w0, #0
+    ccmp    w0, w2, #4, ne
+    b.eq    5f
+    add     w23, w23, #1            /* also when it could not wait: this ends */
+    b       1b
+5:  addr    x2, g_o2n_oom_woken     /* memory came back: not a try */
+    count   x2, 0
+    b       1b
+6:  ret     x28
+    .size   map_chunk, . - map_chunk
+
+    /* The map of x22 failed with w0. */
+    .type   note_failure, %function
+    .balign 4
+note_failure:
+    ldr     w2, [x20, #C_FAIL_RC]
+    cbnz    w2, 1f                  /* the first one's are kept */
+    str     w0, [x20, #C_FAIL_RC]
+    str     x22, [x20, #C_FAIL_ADDR]
+1:  ldr     w2, [x20, #C_FAIL_COUNT]
+    add     w2, w2, #1
+    str     w2, [x20, #C_FAIL_COUNT]
+    ret
+    .size   note_failure, . - note_failure
+
+    /* The C function x7 with x0 and x1, on a stack of the runtime's. C keeps
+       x19..x29; the entry has saved x9..x17; the rest that the thread needs
+       is saved here. w0: its result. x26 used. */
+    .type   run_c, %function
+    .balign 4
+run_c:
+    mov     x26, x30
+    addr    x5, save_c
+    mov     x2, sp
+    mrs     x3, fpsr
+    mrs     x4, fpcr
+    stp     x2, x18, [x5], #16
+    stp     x3, x4, [x5], #16
+    st1     {v0.2d-v3.2d}, [x5], #64
+    st1     {v4.2d-v7.2d}, [x5], #64
+    st1     {v8.2d-v11.2d}, [x5], #64
+    st1     {v12.2d-v15.2d}, [x5], #64
+    st1     {v16.2d-v19.2d}, [x5], #64
+    st1     {v20.2d-v23.2d}, [x5], #64
+    st1     {v24.2d-v27.2d}, [x5], #64
+    st1     {v28.2d-v31.2d}, [x5]
+    load    x2, g_o2n_zstack_top
+    mov     sp, x2
+    blr     x7
+    addr    x5, save_c
+    ldp     x2, x18, [x5], #16
+    ldp     x3, x4, [x5], #16
+    ld1     {v0.2d-v3.2d}, [x5], #64
+    ld1     {v4.2d-v7.2d}, [x5], #64
+    ld1     {v8.2d-v11.2d}, [x5], #64
+    ld1     {v12.2d-v15.2d}, [x5], #64
+    ld1     {v16.2d-v19.2d}, [x5], #64
+    ld1     {v20.2d-v23.2d}, [x5], #64
+    ld1     {v24.2d-v27.2d}, [x5], #64
+    ld1     {v28.2d-v31.2d}, [x5]
+    msr     fpsr, x3
+    msr     fpcr, x4
+    mov     sp, x2
+    ret     x26
+    .size   run_c, . - run_c
+
+    /* --- where other threads sleep during a crash report --- */
+
+    /* A pinned thread may not sleep, and keeps its core from every other thread
+       of the process, the reporting one too. This unpins it; the kernel refuses
+       it to a thread that is not pinned, and that faults here. */
     .global o2n_crash_park_pinned
     .type   o2n_crash_park_pinned, %function
     .balign 4
 o2n_crash_park_pinned:
-    svc     #0x36                   /* SynchronizePreemptionState */
+    svc     #SVC_SYNC_PREEMPTION
     b       o2n_crash_park
     .size   o2n_crash_park_pinned, . - o2n_crash_park_pinned
 
-    /* A thread that faulted while another one's crash is reported sleeps
-       here for good: the report ends the game. No stack is used. */
+    /* For good: the report ends the game. Uses no stack. */
     .global o2n_crash_park
     .type   o2n_crash_park, %function
     .balign 4
 o2n_crash_park:
-    mov     x0, #-1
-    lsr     x0, x0, #1              /* INT64_MAX ns */
-    svc     #0x0b                   /* SleepThread */
+    mov     x0, #0x7fffffffffffffff
+    svc     #SVC_SLEEP
     b       o2n_crash_park
     .size   o2n_crash_park, . - o2n_crash_park
 
-    /* The C function at x7 with x0, x1 (o2n_heap_map for heap_map_svc,
-       o2n_pinned_fault for 80 above): x9..x18, the SIMD and FP state and sp
-       saved around the call, which runs on the runtime's stack (as
-       o2n_zram_fault does); x2..x8 are lost. One thread at a time is in the
-       entry, so one save area does. Returns with w0 the result and x30 as
-       the bl left it (the caller takes the game's back from o2n_hsave). */
-    .type   o2n_heap_map_tramp, %function
-    .balign 4
-o2n_heap_map_tramp:
-    adrp    x5, o2n_hsave
-    add     x5, x5, :lo12:o2n_hsave
-    str     x30, [x5, #0x00]
-    stp     x9, x10, [x5, #0x10]
-    stp     x11, x12, [x5, #0x20]
-    stp     x13, x14, [x5, #0x30]
-    stp     x15, x16, [x5, #0x40]
-    stp     x17, x18, [x5, #0x50]
-    mov     x6, sp
-    mrs     x8, fpsr                /* x7 holds the function */
-    stp     x6, x8, [x5, #0x60]
-    mrs     x8, fpcr
-    str     x8, [x5, #0x70]
-    add     x6, x5, #0x80
-    stp     q0, q1, [x6, #0x000]
-    stp     q2, q3, [x6, #0x020]
-    stp     q4, q5, [x6, #0x040]
-    stp     q6, q7, [x6, #0x060]
-    stp     q8, q9, [x6, #0x080]
-    stp     q10, q11, [x6, #0x0a0]
-    stp     q12, q13, [x6, #0x0c0]
-    stp     q14, q15, [x6, #0x0e0]
-    stp     q16, q17, [x6, #0x100]
-    stp     q18, q19, [x6, #0x120]
-    stp     q20, q21, [x6, #0x140]
-    stp     q22, q23, [x6, #0x160]
-    stp     q24, q25, [x6, #0x180]
-    stp     q26, q27, [x6, #0x1a0]
-    stp     q28, q29, [x6, #0x1c0]
-    stp     q30, q31, [x6, #0x1e0]
-    adrp    x6, g_o2n_zstack_top
-    ldr     x6, [x6, :lo12:g_o2n_zstack_top]
-    mov     sp, x6
-    blr     x7
-    mov     w8, w0
-    adrp    x5, o2n_hsave
-    add     x5, x5, :lo12:o2n_hsave
-    add     x6, x5, #0x80
-    ldp     q0, q1, [x6, #0x000]
-    ldp     q2, q3, [x6, #0x020]
-    ldp     q4, q5, [x6, #0x040]
-    ldp     q6, q7, [x6, #0x060]
-    ldp     q8, q9, [x6, #0x080]
-    ldp     q10, q11, [x6, #0x0a0]
-    ldp     q12, q13, [x6, #0x0c0]
-    ldp     q14, q15, [x6, #0x0e0]
-    ldp     q16, q17, [x6, #0x100]
-    ldp     q18, q19, [x6, #0x120]
-    ldp     q20, q21, [x6, #0x140]
-    ldp     q22, q23, [x6, #0x160]
-    ldp     q24, q25, [x6, #0x180]
-    ldp     q26, q27, [x6, #0x1a0]
-    ldp     q28, q29, [x6, #0x1c0]
-    ldp     q30, q31, [x6, #0x1e0]
-    ldp     x6, x7, [x5, #0x60]
-    mov     sp, x6
-    msr     fpsr, x7
-    ldr     x7, [x5, #0x70]
-    msr     fpcr, x7
-    ldp     x9, x10, [x5, #0x10]
-    ldp     x11, x12, [x5, #0x20]
-    ldp     x13, x14, [x5, #0x30]
-    ldp     x15, x16, [x5, #0x40]
-    ldp     x17, x18, [x5, #0x50]
-    ldr     x30, [x5, #0x00]
-    mov     w0, w8
-    ret
-    .size   o2n_heap_map_tramp, . - o2n_heap_map_tramp
+    /* --- reads that may fault --- */
 
-    /* int o2n_safe_all_zero(const void *p, size_t n): 1 if the n bytes at p
-       (8-byte aligned, n a multiple of 8) are all zero, 0 if not, -1 if a
-       read faulted (the entry above resumes at the fix-up). */
+    /* Each has one instruction that reads, *_load, and goes on at *_fix when
+       that faults: -1. */
+
+    /* int o2n_safe_all_zero(const void *p, size_t n): whether n bytes are all
+       zero; p and n are multiples of 8. */
     .global o2n_safe_all_zero
     .type   o2n_safe_all_zero, %function
     .balign 4
 o2n_safe_all_zero:
-    add     x2, x0, x1
-1:  cmp     x0, x2
-    b.hs    3f
+    add     x1, x0, x1
+    b       2f
 o2n_safe_all_zero_load:
-    ldr     x3, [x0], #8
-    cbz     x3, 1b
-    mov     w0, #0
+    ldr     x2, [x0], #8
+    cbnz    x2, 3f
+2:  cmp     x0, x1
+    b.lo    o2n_safe_all_zero_load
+    mov     w0, #1
     ret
-3:  mov     w0, #1
+3:  mov     w0, #0
     ret
 o2n_safe_all_zero_fix:
     mov     w0, #-1
     ret
     .size   o2n_safe_all_zero, . - o2n_safe_all_zero
 
-    /* int o2n_safe_copy(void *dst, const void *src, size_t n): copies n bytes
-       (n a multiple of 16): 0, or -1 if a read faulted (the entry above
-       resumes at the fix-up). */
+    /* int o2n_safe_copy(void *dst, const void *src, size_t n): 0; n is a
+       multiple of 16. */
     .global o2n_safe_copy
     .type   o2n_safe_copy, %function
     .balign 4
 o2n_safe_copy:
     add     x2, x1, x2
-1:  cmp     x1, x2
-    b.hs    3f
+    b       2f
 o2n_safe_copy_load:
     ldp     x3, x4, [x1], #16
     stp     x3, x4, [x0], #16
-    b       1b
-3:  mov     w0, #0
+2:  cmp     x1, x2
+    b.lo    o2n_safe_copy_load
+    mov     w0, #0
     ret
 o2n_safe_copy_fix:
     mov     w0, #-1
     ret
     .size   o2n_safe_copy, . - o2n_safe_copy
 
-/* uint32_t o2n_commit_svc_map(uint64_t addr, uint64_t size) and the unmap:
-   raw SVCs, safe on game threads. */
+    /* --- the SVCs for C, also on game threads --- */
+
+    /* uint32_t o2n_commit_svc_map(uint64_t addr, uint64_t size), and _unmap */
     .section .text.o2n_commit_svc, "ax", %progbits
     .global o2n_commit_svc_map
     .type   o2n_commit_svc_map, %function
     .balign 4
 o2n_commit_svc_map:
-    svc     #0x2C
+    svc     #SVC_MAP_PHYSICAL
     ret
     .size   o2n_commit_svc_map, . - o2n_commit_svc_map
 
@@ -922,104 +634,62 @@ o2n_commit_svc_map:
     .type   o2n_commit_svc_unmap, %function
     .balign 4
 o2n_commit_svc_unmap:
-    svc     #0x2D
+    svc     #SVC_UNMAP_PHYSICAL
     ret
     .size   o2n_commit_svc_unmap, . - o2n_commit_svc_unmap
 
-/*
- * void o2n_commit_test_regs(uint64_t addr): the boot self-test of resuming.
- * Loads known values into x1..x30 (not x18), v0..v31 and NZCV, stores to
- * addr (unmapped: the entry above must map it and resume), then dumps them
- * at addr: x0 at +0, x_n at +8n, NZCV at +0x100, q_n at +0x200 + 16n.
- */
+    /* --- the self-test's fault --- */
+
+    /* void o2n_commit_test_regs(uint64_t addr): gives every register a value of
+       its own, stores to addr, which is not mapped, and then writes them there
+       as commit_test.c reads them: x<n> at 8n, NZCV at 0x100, q<n> at
+       0x200 + 16n. Not x18, which is the platform's. */
     .section .text.o2n_commit_test_regs, "ax", %progbits
     .global o2n_commit_test_regs
     .type   o2n_commit_test_regs, %function
     .balign 4
+    .macro kept_regs op
+    \op     x19, x20, [sp, #0x10]
+    \op     x21, x22, [sp, #0x20]
+    \op     x23, x24, [sp, #0x30]
+    \op     x25, x26, [sp, #0x40]
+    \op     x27, x28, [sp, #0x50]
+    \op     d8, d9, [sp, #0x60]
+    \op     d10, d11, [sp, #0x70]
+    \op     d12, d13, [sp, #0x80]
+    \op     d14, d15, [sp, #0x90]
+    .endm
 o2n_commit_test_regs:
     stp     x29, x30, [sp, #-0xa0]!
-    stp     x19, x20, [sp, #0x10]
-    stp     x21, x22, [sp, #0x20]
-    stp     x23, x24, [sp, #0x30]
-    stp     x25, x26, [sp, #0x40]
-    stp     x27, x28, [sp, #0x50]
-    stp     d8, d9, [sp, #0x60]
-    stp     d10, d11, [sp, #0x70]
-    stp     d12, d13, [sp, #0x80]
-    stp     d14, d15, [sp, #0x90]
-
+    kept_regs stp
+    mov     w1, #0x60000000         /* Z and C */
+    msr     nzcv, x1
     .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
     mov     x1, #(0x5100 + \n)
     dup     v\n\().2d, x1
     .endr
-    mov     x1, #0x60000000         /* Z and C set */
-    msr     nzcv, x1
     .irp n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
     mov     x\n, #(0xa500 + \n)
     .endr
 
-    str     xzr, [x0]               /* first touch */
+    str     x0, [x0]                /* the fault */
 
-    str     x0, [x0]
-    stp     x1, x2, [x0, #0x08]
-    stp     x3, x4, [x0, #0x18]
-    stp     x5, x6, [x0, #0x28]
-    stp     x7, x8, [x0, #0x38]
-    stp     x9, x10, [x0, #0x48]
-    stp     x11, x12, [x0, #0x58]
-    stp     x13, x14, [x0, #0x68]
-    stp     x15, x16, [x0, #0x78]
-    str     x17, [x0, #0x88]
-    str     x19, [x0, #0x98]
-    stp     x20, x21, [x0, #0xa0]
-    stp     x22, x23, [x0, #0xb0]
-    stp     x24, x25, [x0, #0xc0]
-    stp     x26, x27, [x0, #0xd0]
-    stp     x28, x29, [x0, #0xe0]
-    str     x30, [x0, #0xf0]
+    .irp n, 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,19,20,21,22,23,24,25,26,27,28,29,30
+    str     x\n, [x0, #(8 * \n)]
+    .endr
     mrs     x1, nzcv
     str     x1, [x0, #0x100]
-    add     x1, x0, #0x200
-    stp     q0, q1, [x1, #0x000]
-    stp     q2, q3, [x1, #0x020]
-    stp     q4, q5, [x1, #0x040]
-    stp     q6, q7, [x1, #0x060]
-    stp     q8, q9, [x1, #0x080]
-    stp     q10, q11, [x1, #0x0a0]
-    stp     q12, q13, [x1, #0x0c0]
-    stp     q14, q15, [x1, #0x0e0]
-    stp     q16, q17, [x1, #0x100]
-    stp     q18, q19, [x1, #0x120]
-    stp     q20, q21, [x1, #0x140]
-    stp     q22, q23, [x1, #0x160]
-    stp     q24, q25, [x1, #0x180]
-    stp     q26, q27, [x1, #0x1a0]
-    stp     q28, q29, [x1, #0x1c0]
-    stp     q30, q31, [x1, #0x1e0]
-
-    ldp     d8, d9, [sp, #0x60]
-    ldp     d10, d11, [sp, #0x70]
-    ldp     d12, d13, [sp, #0x80]
-    ldp     d14, d15, [sp, #0x90]
-    ldp     x19, x20, [sp, #0x10]
-    ldp     x21, x22, [sp, #0x20]
-    ldp     x23, x24, [sp, #0x30]
-    ldp     x25, x26, [sp, #0x40]
-    ldp     x27, x28, [sp, #0x50]
+    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    str     q\n, [x0, #(0x200 + 16 * \n)]
+    .endr
+    kept_regs ldp
     ldp     x29, x30, [sp], #0xa0
     ret
     .size   o2n_commit_test_regs, . - o2n_commit_test_regs
 
-    /* RAM compression's save area (o2n_zram_fault above): x0, x1, x9..x18,
-       sp, fpsr, fpcr, x30, then q0..q31. */
-    .section .bss.o2n_zsave, "aw", %nobits
+    .section .bss.o2n_commit_save, "aw", %nobits
     .balign 16
-o2n_zsave:
-    .space  0x280
-
-    /* o2n_heap_map_tramp's save area: its return, the game's x30, x9..x18,
-       sp, fpsr, fpcr, then q0..q31; at 0x280 x0 and x1 for 80 above. */
-    .section .bss.o2n_hsave, "aw", %nobits
-    .balign 16
-o2n_hsave:
-    .space  0x290
+save_c:                             /* run_c: sp, x18, fpsr, fpcr, q0..q31 */
+    .space  0x220
+save_info:                          /* QueryMemory's MemoryInfo, not read */
+    .space  0x30
