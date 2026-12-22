@@ -1,34 +1,46 @@
 # Settings app
 
-The homebrew NRO (`build/PKP2NX.nro`). It lists the games under
-`sdmc:/switch/pkp2nx/games/` and edits each game's `settings.ini`. It also
-shows the last run, ends a game that is still running and empties the HOME
-menu's icon cache. It does not start games and does not link the runtime.
-How to use it: [`docs/usage.md`](../../docs/usage.md#settings-app).
+The app on the console's HOME menu side of PKP2NX, built as
+`build/PKP2NX.nro`. For each game folder in `sdmc:/switch/pkp2nx/games/` it
+edits `settings.ini`; beyond that it shows how the last run went, closes a game
+that was left running, and clears the HOME menu's icon cache. Starting games is
+not its job, and the runtime is not linked into it. For users:
+[`docs/usage.md`](../../docs/usage.md#settings-app).
 
-The screens are C++17 on [borealis](https://github.com/xfangfang/borealis)
-(xfangfang's fork, Apache 2.0), which `scripts/bootstrap.sh` clones to
-`external/borealis` at a fixed commit. `scripts/build-settings.sh` builds it
-with CMake: `switch` for the console (deko3d), `desktop` for the PC (SDL2,
+## Building
+
+It is a C++17 program on xfangfang's fork of
+[borealis](https://github.com/xfangfang/borealis) (Apache 2.0).
+`scripts/bootstrap.sh` puts a pinned commit of it in `external/borealis`.
+`scripts/build-settings.sh switch` makes the console build (deko3d),
+`scripts/build-settings.sh desktop` one for the PC (SDL2, with
 AddressSanitizer).
 
-| File | Contents |
-|---|---|
-| `main.cpp` | start-up: borealis, the system font, the style |
-| `kit.*` | palette, cards, setting rows with a note, buttons, dialogs; `Page`, which also scrolls with Up and Down where no button is left |
-| `games.*` | the game list, paths, the running application |
-| `game_tab.cpp` | one game's settings, grouped into sections, and its Reset card (`o2n_config_reset`) |
-| `console_tab.cpp` | System (last run, running now, icon cache, logs); About; the tab frame |
-| `remove_page.cpp` | a game's Remove card: Remove files and Uninstall game (rules in `o2n/remove.h`) |
-| `platform.h` | the console services the app uses, behind one seam |
-| `platform_switch.c` | pm:dmnt, pm:shell, ns |
-| `platform_desktop.c` | answers from environment variables (screenshots) |
-| `script.cpp` | desktop only: scripted presses and screenshots |
-| `res/` | the app's own romfs files; `icon.jpg` is the NRO icon |
+## Files
 
-What a game's options show (rows, choices, notes, "inactive") is decided in
-`src/common/settings_model.c`, plain C; the screens only draw
-it. Keep the wording short and plain: a title of a few words, a note of one
-sentence that says what the choice does, and nothing a value already says.
-A new setting is added to `include/o2n/config.h`, `game_tab.cpp` and
-`config/settings.ini.example` together.
+- `main.cpp`: starts borealis with the system font and our style.
+- `kit.*`: the look and the building blocks (palette, cards, setting rows with
+  their note, buttons, dialogs) and `Page`, which keeps scrolling with Up and
+  Down below the last button.
+- `games.*`: which games there are, their paths, and what is running.
+- `game_tab.cpp`: the settings of one game in sections, with the Reset card
+  (`o2n_config_reset`).
+- `remove_page.cpp`: the Remove card, with Remove files and Uninstall game. What
+  may go is decided by `o2n/remove.h`.
+- `console_tab.cpp`: the System and About tabs and the tab frame.
+- `platform.h`: everything the app asks of the console.
+  `platform_switch.c` answers with pm:dmnt, pm:shell and ns;
+  `platform_desktop.c` answers from environment variables, for screenshots.
+- `script.cpp`: PC only, plays button presses and takes screenshots.
+- `res/`: the app's romfs files. `icon.jpg` is the icon of the NRO.
+
+## Adding or wording a setting
+
+The screens draw, they do not decide. Which rows and choices a game has, the
+notes under them and when a row counts as inactive live in
+`src/common/settings_model.c`, plain C with tests. A new setting touches
+`include/o2n/config.h`, `game_tab.cpp` and `config/settings.ini.example`
+together.
+
+Write as little as will do: a title of a few words, and one sentence of note
+about what the choice changes. Do not repeat what the value shows.

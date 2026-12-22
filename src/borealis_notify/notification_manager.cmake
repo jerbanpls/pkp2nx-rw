@@ -1,19 +1,25 @@
-# Builds Ounce2NX's notification manager into borealis in place of its own:
-# borealis's lib/core/notification_manager.cpp and the header beside it
-# carry a GPL-3.0 header, and the apps are MIT. Include this right after
-# add_subdirectory() of borealis. It drops that file from the borealis
-# target, adds ours, and puts our header folder first, so that every
-# #include <borealis/core/notification_manager.hpp> gets ours.
-get_target_property(_o2n_brls_src borealis SOURCES)
-set(_o2n_brls_kept ${_o2n_brls_src})
-list(FILTER _o2n_brls_kept EXCLUDE REGEX "/lib/core/notification_manager\\.cpp$")
-list(LENGTH _o2n_brls_src _o2n_brls_all)
-list(LENGTH _o2n_brls_kept _o2n_brls_left)
-math(EXPR _o2n_brls_dropped "${_o2n_brls_all} - ${_o2n_brls_left}")
-if(NOT _o2n_brls_dropped EQUAL 1)
-    message(FATAL_ERROR "borealis's lib/core/notification_manager.cpp is not in its sources "
-        "(${_o2n_brls_dropped} matches): src/borealis_notify/notification_manager.cmake needs a look")
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+#
+# Swaps borealis' notification manager for the one in this folder. Use it
+# directly after add_subdirectory(borealis): the borealis target loses its
+# lib/core/notification_manager.cpp and gains ours, and our include folder
+# goes in front, so <borealis/core/notification_manager.hpp> means our header.
+
+# Take borealis' file out of the target, and insist there was exactly one, so
+# that a new borealis layout cannot slip past unnoticed.
+set(o2n_notify_theirs "/lib/core/notification_manager\\.cpp$")
+get_target_property(o2n_notify_sources borealis SOURCES)
+set(o2n_notify_found ${o2n_notify_sources})
+list(FILTER o2n_notify_found INCLUDE REGEX "${o2n_notify_theirs}")
+list(LENGTH o2n_notify_found o2n_notify_count)
+if(NOT o2n_notify_count EQUAL 1)
+    message(FATAL_ERROR "expected one lib/core/notification_manager.cpp among borealis' "
+        "sources, found ${o2n_notify_count}; adjust src/borealis_notify/notification_manager.cmake")
 endif()
-set_property(TARGET borealis PROPERTY SOURCES ${_o2n_brls_kept})
-target_sources(borealis PRIVATE "${CMAKE_CURRENT_LIST_DIR}/notification_manager.cpp")
+list(FILTER o2n_notify_sources EXCLUDE REGEX "${o2n_notify_theirs}")
+set_target_properties(borealis PROPERTIES SOURCES "${o2n_notify_sources}")
+
+# Ours goes in instead; BEFORE puts the header ahead of borealis' own.
 target_include_directories(borealis BEFORE PUBLIC "${CMAKE_CURRENT_LIST_DIR}/include")
+target_sources(borealis PRIVATE "${CMAKE_CURRENT_LIST_DIR}/notification_manager.cpp")

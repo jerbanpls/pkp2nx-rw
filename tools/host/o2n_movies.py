@@ -1,44 +1,39 @@
 #!/usr/bin/env python3
-"""Re-encodes a game's large WebM movies to a smaller size ahead of time and
-packs them as a RomFS overlay (movies.pack, see include/o2n/romfs.h). The
-runtime serves the pack's bytes in place of the original movie bytes, so the
-console decodes a 1280x720 stream instead of, say, a 2560x1440 one: about a
-quarter of the decode time and of the decoder's memory.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Makes a movie pack (movies.pack, include/o2n/romfs.h): the large WebM movies
+of a dump re-encoded ahead of time to at most 1280x720, which the console
+decodes with about a quarter of the time and decoder memory a 2560x1440 movie
+takes. The runtime serves the pack's bytes where the game reads the original.
 
-Each new movie takes the place of the old one byte for byte: same file, same
-offset, same length. The re-encoded WebM comes first; its Segment is made to
-run to the old movie's end and an EBML Void element covers what is left, so
-the old bytes after it are skipped by any WebM reader. Nothing that lists the
-file (the RomFS, an archive's file table) changes. Movies inside a CRA
-archive (tools/shaders/o2n_cra.py) are scrambled again, and one 16-byte block
-in the Void keeps the archive's per-file checksum what it was.
+A new movie occupies the old one's place exactly (file, offset, length): the
+re-encoded WebM, then an EBML Void element that the new Segment size takes in
+and that hides the old bytes behind it. So the RomFS and archive file tables
+stay as they are. A movie inside a CRA archive (tools/shaders/o2n_cra.py) is
+scrambled again, with one 16-byte block of the Void chosen so that the file's
+checksum in the archive does not change.
 
-The video is re-encoded with libvpx VP9 (the codec the runtime decodes), at
-most --max in size with the aspect ratio kept, at most --fps frames a second
-(else the same frame times), under a bitrate cap (--max-rate Mbit/s; without
-it 4 Mbit/s for 1280x720 at 30 fps, scaled with the new video's pixels and
-its frame rate above 30), and with key
-frames at the original's key frame times; audio is copied unchanged. With
---remote the encodes run on another machine over ssh (--hwdec vaapi decodes
-there on its GPU; no GPU encodes VP9 that ffmpeg drives well, so the encode
-is libvpx on the CPU). Every movie is checked before it goes into the pack:
-the new file, as the game will read it, must hold as many video and audio
-packets as the original and the same duration.
+Video becomes libvpx VP9, the codec the runtime decodes: fitted into --max
+with its aspect ratio, at most --fps frames a second (else the original frame
+times), capped in bitrate (--max-rate, by default 4 Mbit/s for 1280x720 at
+30 fps, scaled by pixels and by frame rates above 30), with key frames where
+the original has them. Audio is copied. --remote encodes over ssh on another
+machine (--hwdec vaapi decodes on its GPU; the VP9 encode stays on the CPU).
+Each result is verified before it is packed: read as the game will read it, it
+must have the original's video and audio packet counts and its duration.
 
   o2n_movies.py [--nro NRO] [--max 1280x720] [--fps 30] [--max-rate 4]
                 [--crf 30] [--remote HOST]
                 [--hwdec vaapi] [--only PATH]... [--list] [--check PACK] ROMFS WORK
 
---check PACK says whether an existing pack holds every movie the options
-re-encode, at its place in this dump (one JSON line): a pack made with a
-lower bar (larger size or higher frame rate) or for another update misses
-some. How the movies in it were made (size, frame rate) is not checked.
+--check PACK prints one JSON line saying whether PACK has a range, at its place
+in this dump, for every movie these options would re-encode. A pack made with a
+lower bar or for another game update misses some; the size and frame rate its
+movies were made with are not looked at.
 
-The modules in the modules folder next to ROMFS (sdftp.py pull-modules)
-are read as if given with --nro.
-
-writes WORK/movies.pack (or --pack). sdftp.py push-movies <profile> uploads
-it (the profile's movie_pack).
+Modules found in the modules folder beside ROMFS (sdftp.py pull-modules) count
+as --nro. The pack is WORK/movies.pack or --pack; sdftp.py push-movies
+<profile> uploads it (the profile's movie_pack).
 """
 import argparse
 import concurrent.futures
@@ -54,412 +49,456 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import o2n_cra  # noqa: E402
 from o2n_shextract import saved_modules  # noqa: E402
 
-EBML = b"\x1a\x45\xdf\xa3"
-SEGMENT = b"\x18\x53\x80\x67"
+# WebM (EBML) element IDs.
+EBML = bytes.fromhex("1a45dfa3")
+SEGMENT = bytes.fromhex("18538067")
 VOID = 0xEC
-VOID_HEADER = 9  # ID, then an 8-byte size
+VOID_HEADER = 9  # the ID and an 8-byte size
+
+# movies.pack: magic, u32 count, u32 entry size; entries; data in 16s.
 MAGIC = b"O2NROVL1"
 HEADER = 0x10
 ENTRY = 0x140
 PATH_MAX = 0x100
-CHECK = 4096
-M64 = (1 << 64) - 1
+NUMBERS = "<QQQQQ"  # file size, offset, length, place in the pack, check
+CHECK = 4096        # bytes of the original that the check covers
+MAX_RANGES = 1 << 16
+
+# The console is unlikely to keep up with a larger decode.
+MAX_SIZE = (1280, 720)
+# Bitrate cap without --max-rate, and the video it is meant for.
+AUTO_KBPS = 4000
+AUTO_PIXELS = 1280 * 720
+AUTO_FPS = 30
+
+MASK64 = 2 ** 64 - 1
+MIB = 2 ** 20
 
 
 class Error(Exception):
     pass
 
 
-def fnv64(d):
-    h = 0xcbf29ce484222325
-    for b in d:
-        h = ((h ^ b) * 0x100000001b3) & M64
-    return h
+def say(text):
+    print("o2n_movies: %s" % text)
 
 
-# --- EBML -------------------------------------------------------------------------------
+def complain(text):
+    print("o2n_movies: %s" % text, file=sys.stderr)
 
 
-def vint(d, p):
-    """An EBML size at p: (value, length); all ones is 'unknown'."""
-    if p >= len(d):
+def fnv64(data):
+    """64-bit FNV-1a, as the runtime computes it."""
+    value = 0xcbf29ce484222325
+    for byte in data:
+        value = (value ^ byte) * 0x100000001b3 & MASK64
+    return value
+
+
+def read_at(path, offset, count):
+    with open(path, "rb") as f:
+        f.seek(offset)
+        return f.read(count)
+
+
+def replace_with(path, data):
+    """Writes data to path by way of a temporary file."""
+    with open(path + ".tmp", "wb") as f:
+        f.write(data)
+    os.replace(path + ".tmp", path)
+
+
+# --- WebM ----------------------------------------------------------------------
+
+def vint(data, at):
+    """The EBML variable-length size at `at`: (value, bytes it takes). The
+    number of leading zero bits of the first byte gives the length."""
+    if at >= len(data):
         raise Error("EBML cut short")
-    b, n = d[p], 1
-    while n <= 8 and not b & (0x100 >> n):
-        n += 1
-    if n > 8 or p + n > len(d):
-        raise Error("bad EBML size at 0x%x" % p)
-    v = b & ((0x100 >> n) - 1)
-    for i in range(1, n):
-        v = v << 8 | d[p + i]
-    return v, n
+    first = data[at]
+    length = 9 - first.bit_length()
+    if length > 8 or at + length > len(data):
+        raise Error("bad EBML size at 0x%x" % at)
+    whole = int.from_bytes(bytes(data[at:at + length]), "big")
+    return whole & ((1 << 7 * length) - 1), length
 
 
-def segment(d):
-    """Where the Segment's size field is (offset, length), where its data
-    starts, its size, and whether the size is 'unknown'."""
-    if d[:4] != EBML:
+def segment(data):
+    """The Segment of a WebM file: (offset of its size field, that field's
+    length, offset of its contents, size, whether the size is "unknown")."""
+    if data[:4] != EBML:
         raise Error("not an EBML file")
-    size, n = vint(d, 4)
-    p = 4 + n + size
-    if d[p:p + 4] != SEGMENT:
+    size, length = vint(data, 4)
+    at = 4 + length + size
+    if data[at:at + 4] != SEGMENT:
         raise Error("no Segment after the EBML header")
-    size, n = vint(d, p + 4)
-    return p + 4, n, p + 4 + n, size, size == (1 << (7 * n)) - 1
+    field = at + 4
+    size, length = vint(data, field)
+    unknown = size == 2 ** (7 * length) - 1  # all ones
+    return field, length, field + length, size, unknown
 
 
 def fill_to(new, total, block):
-    """new (a whole WebM file) made to fill total bytes: its Segment runs to
-    total and ends with a Void element that covers the rest, whatever bytes
-    are there. Returns the bytes up to the Void's data, padded to block;
-    they are the only bytes that change."""
-    d = bytearray(new)
-    szpos, szlen, data, size, unknown = segment(d)
-    if not unknown and data + size != len(d):
+    """The first bytes of a `total` byte movie that begins with the WebM `new`:
+    `new` with its Segment size reaching to `total`, then the header of a Void
+    element over everything after it, padded to a multiple of `block`. Only
+    these bytes differ from the old movie; what follows is Void contents."""
+    out = bytearray(new)
+    field, length, contents, size, unknown = segment(out)
+    if not unknown and contents + size != len(out):
         raise Error("bytes after the Segment")
-    void_size = total - len(d) - VOID_HEADER
-    if void_size < 2 * block:
-        raise Error("the new movie (%d bytes) does not fit in the old one's %d" % (len(d), total))
-    d += bytes([VOID, 0x01]) + void_size.to_bytes(7, "big")
+    hidden = total - len(out) - VOID_HEADER
+    if hidden < 2 * block:
+        raise Error("the new movie (%d bytes) does not fit in the old one's %d"
+                    % (len(out), total))
+    out.append(VOID)
+    out += (1 << 56 | hidden).to_bytes(8, "big")
     if not unknown:
-        if szlen != 8:
-            raise Error("the Segment's size field is %d bytes, not 8" % szlen)
-        d[szpos:szpos + 8] = b"\x01" + (total - data).to_bytes(7, "big")
-    d += bytes(-len(d) % block)
-    return bytes(d)
+        if length != 8:
+            raise Error("the Segment's size field is %d bytes, not 8" % length)
+        out[field:field + 8] = (1 << 56 | (total - contents)).to_bytes(8, "big")
+    out += bytes(-len(out) % block)
+    return bytes(out)
 
+
+# --- CRA -----------------------------------------------------------------------
 
 def block_sum(plain, word):
-    """The sum of one 64-bit word of each 16-byte block (the CRA checksum's
-    sum, o2n_cra.unscramble)."""
-    n = len(plain) // 16
-    q = struct.unpack("<%dQ" % (2 * n), plain[:n * 16])
-    return sum(q[word::2]) & M64
+    """Sum modulo 2^64 of 64-bit word `word` (0 or 1) of every whole 16-byte
+    block: what the archive's checksum (o2n_cra.unscramble) is made of."""
+    blocks = struct.iter_unpack("<QQ", plain[:len(plain) & ~15])
+    return sum(pair[word] for pair in blocks) & MASK64
 
 
 def cra_range(path, new, old_plain):
-    """The stored bytes for the start of a CRA file whose plain bytes were
-    old_plain and become new (a whole WebM): fill_to, one more block in the
-    Void whose summed word keeps the checksum, scrambled. Returns (stored,
-    plain)."""
-    plain = bytearray(fill_to(new, len(old_plain), 16) + bytes(16))
+    """(stored, plain) bytes that replace the start of the archive member
+    `path`, whose plain bytes are old_plain, by the WebM `new`."""
+    plain = bytearray(fill_to(new, len(old_plain), 16))
+    plain += bytes(16)  # the block that balances the checksum
     if len(plain) > len(old_plain) & ~15:
         raise Error("the new movie does not fit in whole blocks of the old one")
-    w = o2n_cra.sum_word(path)
-    fix = (block_sum(old_plain[:len(plain)], w) - block_sum(bytes(plain), w)) & M64
-    struct.pack_into("<Q", plain, len(plain) - 16 + 8 * w, fix)
+    word = o2n_cra.sum_word(path)
+    target = block_sum(old_plain[:len(plain)], word)
+    balance = (target - block_sum(plain, word)) & MASK64
+    struct.pack_into("<Q", plain, len(plain) - 16 + 8 * word, balance)
     plain = bytes(plain)
     stored = o2n_cra.scramble(path, plain)
-    back, _ = o2n_cra.unscramble(path, stored)
-    if back != plain or block_sum(plain, w) != block_sum(old_plain[:len(plain)], w):
+    back = o2n_cra.unscramble(path, stored)[0]
+    if back != plain or block_sum(plain, word) != target:
         raise Error("%s: the scrambled range does not read back" % path)
     return stored, plain
 
 
-# --- the pack ---------------------------------------------------------------------------
+# --- The pack ------------------------------------------------------------------
+
+def aligned(value):
+    return value + (-value % 16)
 
 
 def write_pack(out, ranges):
-    """ranges: dicts with path, file_size, offset, data (stored bytes),
-    check. Sorted by path, then offset, as the runtime wants."""
+    """Writes dicts of path, file_size, offset, data (stored bytes) and check,
+    in the order the runtime searches: by path, then offset."""
     ranges = sorted(ranges, key=lambda r: (r["path"], r["offset"]))
-    for a, b in zip(ranges, ranges[1:]):
-        if a["path"] == b["path"] and a["offset"] + len(a["data"]) > b["offset"]:
-            raise Error("ranges overlap in %s" % a["path"])
-    at = HEADER + ENTRY * len(ranges)
-    at += -at % 16
-    head = bytearray(MAGIC + struct.pack("<II", len(ranges), ENTRY))
+    for first, second in zip(ranges, ranges[1:]):
+        same = first["path"] == second["path"]
+        if same and second["offset"] < first["offset"] + len(first["data"]):
+            raise Error("ranges overlap in %s" % first["path"])
+    table = [struct.pack("<8sII", MAGIC, len(ranges), ENTRY)]
+    places = []
+    place = aligned(HEADER + ENTRY * len(ranges))
     for r in ranges:
-        p = r["path"].encode()
-        if not p or len(p) >= PATH_MAX or p.startswith(b"/"):
+        name = r["path"].encode()
+        if not name or len(name) >= PATH_MAX or name[:1] == b"/":
             raise Error("bad path %r" % r["path"])
-        e = bytearray(ENTRY)
-        e[:len(p)] = p
-        struct.pack_into("<QQQQQ", e, 0x100, r["file_size"], r["offset"], len(r["data"]), at,
-                         r["check"])
-        head += e
-        r["at"] = at
-        at += len(r["data"])
-        at += -at % 16
-    tmp = out + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(head)
-        for r in ranges:
-            f.seek(r["at"])
+        numbers = struct.pack(NUMBERS, r["file_size"], r["offset"], len(r["data"]), place,
+                              r["check"])
+        table.append((name.ljust(PATH_MAX, b"\0") + numbers).ljust(ENTRY, b"\0"))
+        places.append(place)
+        place = aligned(place + len(r["data"]))
+    with open(out + ".tmp", "wb") as f:
+        f.write(b"".join(table))
+        for at, r in zip(places, ranges):
+            f.seek(at)
             f.write(r["data"])
-    os.replace(tmp, out)
+    os.replace(out + ".tmp", out)
 
 
 def read_pack(path):
-    """A pack's ranges: [{path, file_size, offset, length, check}]."""
+    """The table of a pack: dicts of path, file_size, offset, length, check."""
     with open(path, "rb") as f:
         head = f.read(HEADER)
-        if len(head) < HEADER or head[:8] != MAGIC:
+        if len(head) < HEADER or not head.startswith(MAGIC):
             raise Error("%s is not a movie pack" % path)
-        n, esz = struct.unpack_from("<II", head, 8)
-        if esz != ENTRY or n > 1 << 16:
+        count, entry_size = struct.unpack_from("<II", head, len(MAGIC))
+        if entry_size != ENTRY or count > MAX_RANGES:
             raise Error("%s: an unknown pack layout" % path)
-        table = f.read(ENTRY * n)
-    if len(table) < ENTRY * n:
+        table = f.read(ENTRY * count)
+    if len(table) < ENTRY * count:
         raise Error("%s is cut short" % path)
-    out = []
-    for i in range(n):
-        e = table[i * ENTRY:(i + 1) * ENTRY]
-        fs, off, ln, _at, chk = struct.unpack_from("<QQQQQ", e, 0x100)
-        out.append({"path": e[:PATH_MAX].split(b"\0", 1)[0].decode(errors="replace"),
-                    "file_size": fs, "offset": off, "length": ln, "check": chk})
-    return out
+    ranges = []
+    for start in range(0, ENTRY * count, ENTRY):
+        name = table[start:start + PATH_MAX].partition(b"\0")[0]
+        size, offset, length, _place, check = struct.unpack_from(NUMBERS, table, start + PATH_MAX)
+        ranges.append({"path": name.decode(errors="replace"), "file_size": size,
+                       "offset": offset, "length": length, "check": check})
+    return ranges
 
 
 def check_pack(romfs, wanted_movies, pack):
-    """How a pack covers the movies to re-encode: each needs a range at its
-    place in this dump (file, size, offset, and the check of the original's
-    first bytes the runtime compares)."""
-    ranges = {(r["path"], r["offset"]): r for r in read_pack(pack)}
-    missing, stale = [], []
-    for m in wanted_movies:
-        r = ranges.get((m.romfs_file, m.offset))
-        if r is None:
-            missing.append(m.path)
+    """Which of the wanted movies the pack lacks, and which it has a range for
+    that was made from other bytes (file size or check differ)."""
+    have = {(r["path"], r["offset"]): r for r in read_pack(pack)}
+    report = {"wanted": len(wanted_movies), "ranges": len(have), "missing": [], "stale": []}
+    for movie in wanted_movies:
+        found = have.get((movie.romfs_file, movie.offset))
+        if found is None:
+            report["missing"].append(movie.path)
             continue
-        with open(os.path.join(romfs, m.romfs_file), "rb") as f:
-            f.seek(m.offset)
-            orig = f.read(min(r["length"], CHECK))
-        if r["file_size"] != m.file_size or r["check"] != fnv64(orig):
-            stale.append(m.path)
-    return {"wanted": len(wanted_movies), "ranges": len(ranges), "missing": missing,
-            "stale": stale}
+        original = read_at(os.path.join(romfs, movie.romfs_file), movie.offset,
+                           min(found["length"], CHECK))
+        if (found["file_size"], found["check"]) != (movie.file_size, fnv64(original)):
+            report["stale"].append(movie.path)
+    return report
 
 
-# --- finding the movies -----------------------------------------------------------------
-
+# --- Finding the movies ----------------------------------------------------------
 
 class Movie:
+    """path names it (RomFS path, or archive#member); its `size` bytes lie at
+    `offset` of the RomFS file romfs_file of file_size bytes. entry is its
+    o2n_cra entry when it is in an archive."""
+
     def __init__(self, path, romfs_file, file_size, offset, size, entry=None):
-        self.path = path              # what to call it: the RomFS path, or archive#path
-        self.romfs_file = romfs_file  # the RomFS file that holds it
+        self.path = path
+        self.romfs_file = romfs_file
         self.file_size = file_size
-        self.offset = offset          # of its bytes in that file
+        self.offset = offset
         self.size = size
-        self.entry = entry            # its o2n_cra entry inside an archive, or None
-        self.id = path.replace("/", "__").replace("#", "@")
+        self.entry = entry
+        self.id = path.replace("/", "__").replace("#", "@")  # its work file name
         self.info = {}
 
 
-def find_movies(romfs, nros):
-    # A RomFS folder that is not there, or an archive whose file table no
-    # module holds, is an error: "no movies" from it would be a wrong answer
-    # (the app takes it as "no movie needs re-encoding").
-    if not os.path.isdir(romfs):
-        raise Error("%s is not a folder: no RomFS to look in" % romfs)
-    out = []
+def load_indexes(modules):
+    """A game saves several modules; those holding an archive table count."""
     indexes = []
-    for n in nros:
-        # A game saves several modules; one holds the archive's file table.
+    for path in modules:
         try:
-            with open(n, "rb") as f:
+            with open(path, "rb") as f:
                 indexes.append(o2n_cra.Index(f.read()))
         except o2n_cra.Error:
+            pass
+    return indexes
+
+
+def archive_entries(indexes, size):
+    """The first file table that fits into an archive of `size` bytes."""
+    for index in indexes:
+        try:
+            entries = index.files()
+        except o2n_cra.Error:
             continue
-    for top, dirs, files in os.walk(romfs):
-        dirs.sort()
-        for name in sorted(files):
-            full = os.path.join(top, name)
-            rel = os.path.relpath(full, romfs).replace(os.sep, "/")
+        if entries and all(e[3] + e[2] <= size for e in entries):
+            return entries
+    return None
+
+
+def find_movies(romfs, nros):
+    # Never answer "no movies" for a folder or archive that cannot be read:
+    # the app would take it as "nothing needs re-encoding".
+    if not os.path.isdir(romfs):
+        raise Error("%s is not a folder: no RomFS to look in" % romfs)
+    indexes = load_indexes(nros)
+    movies = []
+    for folder, subfolders, names in os.walk(romfs):
+        subfolders.sort()
+        for name in sorted(names):
+            full = os.path.join(folder, name)
+            relative = os.path.relpath(full, romfs).replace(os.sep, "/")
             size = os.path.getsize(full)
             with open(full, "rb") as f:
-                head = f.read(4)
-                if head == EBML:
-                    out.append(Movie(rel, rel, size, 0, size))
-                elif head == o2n_cra.MAGIC:
-                    entries = None
-                    for ix in indexes:
-                        try:
-                            entries = ix.files()
-                        except o2n_cra.Error:
-                            continue
-                        if entries and max(e[3] + e[2] for e in entries) <= size:
-                            break
-                        entries = None
-                    if entries is None:
-                        raise Error("%s: a CRA archive and no module holds its file table: fetch "
-                                    "the game's modules (sdftp.py pull-modules)" % rel)
-                    for e in entries:
-                        if o2n_cra.head(f, e)[:4] == EBML:
-                            out.append(Movie("%s#%s" % (rel, e[1]), rel, size, e[3], e[2], e))
-    return out
+                magic = f.read(4)
+                if magic == EBML:
+                    movies.append(Movie(relative, relative, size, 0, size))
+                if magic != o2n_cra.MAGIC:
+                    continue
+                entries = archive_entries(indexes, size)
+                if entries is None:
+                    raise Error("%s: a CRA archive and no module holds its file table: fetch "
+                                "the game's modules (sdftp.py pull-modules)" % relative)
+                movies.extend(Movie("%s#%s" % (relative, e[1]), relative, size, e[3], e[2], e)
+                              for e in entries if o2n_cra.head(f, e)[:4] == EBML)
+    return movies
 
+
+# --- ffmpeg ----------------------------------------------------------------------
 
 def run(cmd, **kw):
+    """The command's output; an Error with the end of its messages if it fails."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    r = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
-                       creationflags=flags, **kw)
-    if r.returncode:
-        raise Error("%s failed (%d): %s" % (cmd[0], r.returncode, r.stderr.strip()[-600:]))
-    return r.stdout
+    done = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
+                          creationflags=flags, **kw)
+    if done.returncode:
+        raise Error("%s failed (%d): %s"
+                    % (cmd[0], done.returncode, done.stderr.strip()[-600:]))
+    return done.stdout
+
+
+STREAM_FIELDS = ("index,codec_type,codec_name,width,height,r_frame_rate,pix_fmt,"
+                 "color_range,color_space,color_primaries,color_transfer")
 
 
 def probe(path):
-    j = json.loads(run(["ffprobe", "-v", "error", "-show_entries",
-                        "stream=index,codec_type,codec_name,width,height,r_frame_rate,pix_fmt,"
-                        "color_range,color_space,color_primaries,color_transfer:"
-                        "format=duration", "-of", "json", path]))
-    v = [s for s in j.get("streams", []) if s.get("codec_type") == "video"]
-    return {"video": v[0] if v else None,
-            "audio": [s for s in j.get("streams", []) if s.get("codec_type") == "audio"],
-            "duration": float(j.get("format", {}).get("duration") or 0)}
+    """{"video": first video stream or None, "audio": [streams], "duration"}"""
+    answer = json.loads(run(["ffprobe", "-v", "error", "-show_entries",
+                             "stream=%s:format=duration" % STREAM_FIELDS, "-of", "json", path]))
+    streams = {"video": [], "audio": []}
+    for stream in answer.get("streams", []):
+        streams.setdefault(stream.get("codec_type"), []).append(stream)
+    video = streams["video"]
+    return {"video": video[0] if video else None, "audio": streams["audio"],
+            "duration": float(answer.get("format", {}).get("duration") or 0)}
 
 
 def head_info(romfs, m, scratch):
-    """The movie's video size from its first 64 KiB."""
-    with open(os.path.join(romfs, m.romfs_file), "rb") as f:
-        f.seek(m.offset)
-        d = f.read(min(m.size, 1 << 16) & ~15)
+    """probe() of the movie's first 64 KiB, enough for the video size."""
+    data = read_at(os.path.join(romfs, m.romfs_file), m.offset, min(m.size, 0x10000) & ~15)
     if m.entry:
-        d, _ = o2n_cra.unscramble(m.entry[1], d)
-    tmp = os.path.join(scratch, "head.webm")
-    with open(tmp, "wb") as f:
-        f.write(d)
-    return probe(tmp)
+        data = o2n_cra.unscramble(m.entry[1], data)[0]
+    sample = os.path.join(scratch, "head.webm")
+    with open(sample, "wb") as f:
+        f.write(data)
+    return probe(sample)
 
 
 def packets(path):
-    """Video and audio packet counts, and key frame times of the video."""
-    out = run(["ffprobe", "-v", "error", "-show_entries", "packet=stream_index,pts_time,flags",
-               "-of", "csv=p=0", path])
+    """({stream index: packets}, the video's key frame times, probe())"""
+    listing = run(["ffprobe", "-v", "error", "-show_entries",
+                   "packet=stream_index,pts_time,flags", "-of", "csv=p=0", path])
     info = probe(path)
-    vi = info["video"]["index"]
-    counts, keys = {}, []
-    for line in out.splitlines():
-        f = line.split(",")
-        if len(f) < 3:
-            continue
-        si = int(f[0])
-        counts[si] = counts.get(si, 0) + 1
-        if si == vi and "K" in f[2]:
-            keys.append(f[1])
-    return counts, keys, info
+    video = info["video"]["index"]
+    counts, key_times = {}, []
+    for line in listing.splitlines():
+        fields = line.split(",")
+        if len(fields) >= 3:
+            stream = int(fields[0])
+            counts[stream] = counts.get(stream, 0) + 1
+            if stream == video and "K" in fields[2]:
+                key_times.append(fields[1])
+    return counts, key_times, info
 
 
-# --- extract, encode, check -------------------------------------------------------------
-
-
-def extract(romfs, m, src):
-    """The movie's plain bytes to src (kept between runs)."""
-    if os.path.isfile(src) and os.path.getsize(src) == m.size:
-        return
-    with open(os.path.join(romfs, m.romfs_file), "rb") as f:
-        if m.entry:
-            d = o2n_cra.read(f, m.entry)  # checks the archive's checksum
-        else:
-            f.seek(m.offset)
-            d = f.read(m.size)
-    with open(src + ".tmp", "wb") as f:
-        f.write(d)
-    os.replace(src + ".tmp", src)
-
-
-# The bitrate cap without --max-rate: 4 Mbit/s for a 1280x720 video at 30 fps,
-# scaled with the new video's pixels and, above 30, its frames a second, so
-# every size gets as many bits a pixel.
-AUTO_KBPS = 4000
-# The largest --max: a larger decode is unlikely to keep up on the console.
-MAX_SIZE = (1280, 720)
-AUTO_PIXELS = 1280 * 720
-AUTO_FPS = 30
-
-
-def target_size(w, h, mw, mh):
-    s = min(mw / w, mh / h, 1.0)
-    return max(2, int(w * s) // 2 * 2), max(2, int(h * s) // 2 * 2)
-
-
-def rate(r):
-    """A frame rate "num/den" as a number (0 when unknown)."""
+def rate(text):
+    """An ffmpeg frame rate "num/den" as a number; 0 when there is none."""
     try:
-        n, d = (r or "0/1").split("/")
-        return int(n) / int(d) if int(d) else 0.0
+        num, den = (text or "0/1").split("/")
+        den = int(den)
+        return int(num) / den if den else 0.0
     except ValueError:
         return 0.0
 
 
-def out_fps(a, v):
-    """The new video's frames a second (0 when unknown)."""
-    r = rate(v.get("r_frame_rate"))
-    return a.fps if a.fps and r > a.fps + 0.01 else r
+def faster_than(fps, video):
+    """Whether --fps was given and the video has more frames a second."""
+    return bool(fps) and rate(video.get("r_frame_rate")) > fps + 0.01
+
+
+def target_size(w, h, mw, mh):
+    """w x h shrunk into mw x mh, both even."""
+    scale = min(1.0, mw / w, mh / h)
+    return tuple(max(2, 2 * (int(side * scale) // 2)) for side in (w, h))
 
 
 def cap_kbps(a, v):
-    """The video bitrate cap in kbit/s for a movie with video v (0: none):
-    --max-rate when given, else AUTO_KBPS scaled to the new size and rate."""
+    """The bitrate cap for a movie with video stream v, in kbit/s; 0: none."""
     if a.max_rate is not None:
         return int(round(a.max_rate * 1000))
-    w, h = target_size(v["width"], v["height"], a.max[0], a.max[1])
-    return int(round(AUTO_KBPS * w * h / AUTO_PIXELS * max(1.0, out_fps(a, v) / AUTO_FPS)))
+    width, height = target_size(v["width"], v["height"], *a.max)
+    fps = a.fps if faster_than(a.fps, v) else rate(v.get("r_frame_rate"))
+    return int(round(AUTO_KBPS * width * height / AUTO_PIXELS * max(1.0, fps / AUTO_FPS)))
 
 
 def wanted(a, v):
-    """Whether a movie is re-encoded: larger than --max, or faster than
-    --fps when that is given."""
-    return v["width"] > a.max[0] or v["height"] > a.max[1] or \
-        bool(a.fps) and rate(v.get("r_frame_rate")) > a.fps + 0.01
+    """Whether the movie is to be re-encoded."""
+    return v["width"] > a.max[0] or v["height"] > a.max[1] or faster_than(a.fps, v)
 
 
-_FPS_MODE = {}
+_FPS_MODE = {}  # ffmpeg executable -> its frame timing option
 
 
 def fps_mode_opt(exe="ffmpeg"):
-    """-fps_mode came with FFmpeg 5.1; older builds (Ubuntu 22.04's 4.4, for
-    example) know the same setting only as -vsync, and stop with
-    "Unrecognized option 'fps_mode'". Asked once from ffmpeg's own option
-    list."""
-    if exe not in _FPS_MODE:
+    """FFmpeg 5.1 renamed -vsync to -fps_mode; 4.4 (Ubuntu 22.04) stops on the
+    new name. ffmpeg's own option list says which it knows."""
+    option = _FPS_MODE.get(exe)
+    if option is None:
         try:
-            out = run([exe, "-hide_banner", "-h", "full"])
+            listing = run([exe, "-hide_banner", "-h", "full"])
         except (Error, OSError):
-            out = ""
-        _FPS_MODE[exe] = "-fps_mode" if "-fps_mode" in out else "-vsync"
-    return _FPS_MODE[exe]
+            listing = ""
+        option = _FPS_MODE[exe] = "-fps_mode" if "-fps_mode" in listing else "-vsync"
+    return option
+
+
+COLOR_OPTIONS = (("color_range", "-color_range"), ("color_space", "-colorspace"),
+                 ("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"))
 
 
 def ffmpeg_args(a, info, keys, src, dst):
-    v = info["video"]
-    w, h = target_size(v["width"], v["height"], a.max[0], a.max[1])
-    vf = "scale=%d:%d:flags=lanczos,format=yuv420p" % (w, h)
-    if a.fps and rate(v.get("r_frame_rate")) > a.fps + 0.01:
-        vf = "fps=%d," % a.fps + vf
-    kbps = cap_kbps(a, v)
-    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-y", "-loglevel", "error"]
+    """(the encode command, the new size). The words and their order decide the
+    bytes that come out."""
+    video = info["video"]
+    width, height = target_size(video["width"], video["height"], *a.max)
+    filters = ["scale=%d:%d:flags=lanczos" % (width, height), "format=yuv420p"]
+    if faster_than(a.fps, video):
+        filters.insert(0, "fps=%d" % a.fps)
+    kbps = cap_kbps(a, video)
+    cmd = "ffmpeg -hide_banner -nostdin -y -loglevel error".split()
     if a.hwdec == "vaapi":
-        cmd += ["-hwaccel", "vaapi", "-hwaccel_device", a.vaapi_device]
-    cmd += ["-i", src, "-map", "0", "-c:a", "copy", fps_mode_opt(), "passthrough",
-            "-vf", vf,
-            "-c:v", "libvpx-vp9", "-b:v", "%dk" % kbps if kbps else "0",
-            "-crf", str(a.crf), "-deadline", "good",
-            "-cpu-used", str(a.speed), "-row-mt", "1", "-tile-columns", "2",
-            "-threads", str(a.threads), "-g", "600", "-auto-alt-ref", "1", "-lag-in-frames", "25"]
+        cmd.extend(("-hwaccel", "vaapi", "-hwaccel_device", a.vaapi_device))
+    cmd.extend(("-i", src, "-map", "0", "-c:a", "copy", fps_mode_opt(), "passthrough",
+                "-vf", ",".join(filters)))
+    settings = (("-c:v", "libvpx-vp9"), ("-b:v", "%dk" % kbps if kbps else "0"),
+                ("-crf", str(a.crf)), ("-deadline", "good"), ("-cpu-used", str(a.speed)),
+                ("-row-mt", "1"), ("-tile-columns", "2"), ("-threads", str(a.threads)),
+                ("-g", "600"), ("-auto-alt-ref", "1"), ("-lag-in-frames", "25"))
+    for pair in settings:
+        cmd.extend(pair)
     if keys:
-        cmd += ["-force_key_frames", ",".join(keys)]
-    # The new video is YUV 4:2:0 (format=yuv420p): an RGB source's tags
-    # ("gbr", full range) do not describe it, so it keeps scale's defaults.
-    rgb = v.get("color_space") == "gbr"
-    for k, opt in (("color_range", "-color_range"), ("color_space", "-colorspace"),
-                   ("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc")):
-        if v.get(k) and v[k] != "unknown" and not rgb:
-            cmd += [opt, v[k]]
-    cmd += ["-f", "webm", dst]
-    return cmd, (w, h)
+        cmd.extend(("-force_key_frames", ",".join(keys)))
+    # An RGB source's colour tags do not describe the YUV 4:2:0 output, which
+    # then keeps the scaler's defaults.
+    if video.get("color_space") != "gbr":
+        for field, option in COLOR_OPTIONS:
+            value = video.get(field)
+            if value and value != "unknown":
+                cmd.extend((option, value))
+    cmd.extend(("-f", "webm", dst))
+    return cmd, (width, height)
+
+
+# --- Encoding -----------------------------------------------------------------------
+
+def extract(romfs, m, src):
+    """The movie's plain bytes into src, unless an earlier run left them."""
+    if os.path.isfile(src) and os.path.getsize(src) == m.size:
+        return
+    with open(os.path.join(romfs, m.romfs_file), "rb") as f:
+        if m.entry:
+            data = o2n_cra.read(f, m.entry)  # verifies the archive's checksum
+        else:
+            f.seek(m.offset)
+            data = f.read(m.size)
+    replace_with(src, data)
 
 
 def encode_opts(a, m, src):
-    """What an encode of src is made with: an earlier one is kept when its
-    dst + .json holds the same."""
+    """What decides an encode of src; recorded in <encode>.json."""
     return {"max": list(a.max), "crf": a.crf, "speed": a.speed, "fps": a.fps,
             "max_rate": cap_kbps(a, m.info["video"]) / 1000, "src": os.path.getsize(src)}
 
 
 def kept(a, m, src, dst):
-    """Whether an earlier encode of src to dst is kept (same options)."""
+    """Whether dst is an encode of src made with these options."""
     try:
         with open(dst + ".json") as f:
             return json.load(f) == encode_opts(a, m, src) and os.path.isfile(dst)
@@ -467,212 +506,254 @@ def kept(a, m, src, dst):
         return False
 
 
+def ssh(host, command):
+    return ["ssh", "-o", "BatchMode=yes", host, command]
+
+
+def encode_remote(a, m, src, dst, info, keys):
+    base = a.remote_dir.rstrip("/")
+    folders = (base + "/src", base + "/enc")
+    remote_src, remote_dst = ("%s/%s" % (folder, m.id) for folder in folders)
+    run(ssh(a.remote, "mkdir -p %s %s" % tuple(map(shlex.quote, folders))))
+    there = subprocess.run(ssh(a.remote, "stat -c %%s %s" % shlex.quote(remote_src)),
+                           capture_output=True, text=True)
+    if there.returncode or there.stdout.strip() != str(os.path.getsize(src)):
+        run(["scp", "-q", src, "%s:%s" % (a.remote, remote_src)])
+    cmd = ffmpeg_args(a, info, keys, remote_src, remote_dst + ".part")[0]
+    rename = "mv %s %s" % (shlex.quote(remote_dst + ".part"), shlex.quote(remote_dst))
+    run(ssh(a.remote, shlex.join(cmd) + " && " + rename))
+    run(["scp", "-q", "%s:%s" % (a.remote, remote_dst), dst + ".part"])
+
+
+def encode_now(a, m, src, dst):
+    _counts, keys, info = packets(src)
+    if a.remote:
+        encode_remote(a, m, src, dst, info, keys)
+    else:
+        run(ffmpeg_args(a, info, keys, src, dst + ".part")[0])
+    os.replace(dst + ".part", dst)
+
+
 def encode(a, m, src, dst):
-    """src re-encoded to dst, here or on --remote; an earlier encode is kept
-    when it was made from this src with the same options (dst + .json)."""
-    if kept(a, m, src, dst):
-        return
-    encode_now(a, m, src, dst)
-    with open(dst + ".json", "w") as f:
-        json.dump(encode_opts(a, m, src), f)
+    """Re-encodes src to dst, unless an earlier encode still counts."""
+    if not kept(a, m, src, dst):
+        encode_now(a, m, src, dst)
+        with open(dst + ".json", "w") as f:
+            json.dump(encode_opts(a, m, src), f)
 
 
 class TimeLeft:
-    """The time left of encodes whose costs (the source sizes) are given,
-    from the time the finished ones took: shown once 1% of the work is done.
-    Encodes run side by side, so the first ones to end may make it short or
-    long; the largest start first, which keeps it on the long side."""
+    """Estimates the remaining encode time from the source sizes: (time so far)
+    per byte done, times the bytes left. It says nothing before 1% is done.
+    With several encodes side by side, starting the largest first keeps the
+    estimate on the long side."""
 
     def __init__(self, costs):
-        self.total, self.spent, self.t0 = float(sum(costs)), 0.0, time.monotonic()
+        self.total = float(sum(costs))
+        self.spent = 0.0
+        self.t0 = time.monotonic()
 
     def done(self, cost):
         self.spent += cost
 
     def text(self, now=None):
-        """", about N s left" for the encoded line, or ""."""
-        took = (now if now is not None else time.monotonic()) - self.t0
-        if self.total <= 0 or self.spent < 0.01 * self.total or self.spent >= self.total:
+        """", about N s left", or "" when there is nothing to say."""
+        if now is None:
+            now = time.monotonic()
+        if self.total <= 0 or not 0.01 * self.total <= self.spent < self.total:
             return ""
-        return ", about %d s left" % round(took * (self.total - self.spent) / self.spent)
+        seconds = (now - self.t0) * (self.total - self.spent) / self.spent
+        return ", about %d s left" % round(seconds)
 
 
-def encode_now(a, m, src, dst):
-    _counts, keys, info = packets(src)
-    if not a.remote:
-        cmd, _ = ffmpeg_args(a, info, keys, src, dst + ".part")
-        run(cmd)
-        os.replace(dst + ".part", dst)
-        return
-    rdir = a.remote_dir.rstrip("/")
-    rsrc, rdst = "%s/src/%s" % (rdir, m.id), "%s/enc/%s" % (rdir, m.id)
-    run(["ssh", "-o", "BatchMode=yes", a.remote, "mkdir -p %s %s" % (
-        shlex.quote(rdir + "/src"), shlex.quote(rdir + "/enc"))])
-    have = subprocess.run(["ssh", "-o", "BatchMode=yes", a.remote,
-                           "stat -c %%s %s" % shlex.quote(rsrc)], capture_output=True, text=True)
-    if have.returncode or have.stdout.strip() != str(os.path.getsize(src)):
-        run(["scp", "-q", src, "%s:%s" % (a.remote, rsrc)])
-    cmd, _ = ffmpeg_args(a, info, keys, rsrc, rdst + ".part")
-    run(["ssh", "-o", "BatchMode=yes", a.remote,
-         " ".join(shlex.quote(c) for c in cmd) + " && mv %s %s" % (
-             shlex.quote(rdst + ".part"), shlex.quote(rdst))])
-    run(["scp", "-q", "%s:%s" % (a.remote, rdst), dst + ".part"])
-    os.replace(dst + ".part", dst)
+# --- Verifying ------------------------------------------------------------------
+
+def same_content(got, expected_from, fps, name):
+    """got and expected_from are packets() of the new and the old movie."""
+    counts, _, info = got
+    old_counts, _, old_info = expected_from
+    video, old_video = info["video"]["index"], old_info["video"]["index"]
+    audio = sorted(n for i, n in counts.items() if i != video)
+    old_audio = sorted(n for i, n in old_counts.items() if i != old_video)
+    # At a lower --fps the video holds what the duration holds at that rate.
+    frames = old_counts.get(old_video, 0)
+    old_rate = rate(old_info["video"].get("r_frame_rate"))
+    if fps and old_rate > fps + 0.01:
+        frames = round(frames * fps / old_rate)
+    if audio != old_audio or abs(counts.get(video, 0) - frames) > max(2, frames // 200):
+        raise Error("%s: packets %s, the original has %s (video frames expected %d)"
+                    % (name, counts, old_counts, frames))
+    if abs(info["duration"] - old_info["duration"]) > 0.1:
+        raise Error("%s: %.3f s, the original %.3f s"
+                    % (name, info["duration"], old_info["duration"]))
 
 
 def build_range(romfs, m, src, dst, work, fps):
-    """The pack range for movie m: checked as the game will read it."""
-    old = open(src, "rb").read()
-    new = open(dst, "rb").read()
+    """The pack range of movie m from its encode, verified."""
+    with open(src, "rb") as f:
+        old = f.read()
+    with open(dst, "rb") as f:
+        new = f.read()
     if m.entry:
         stored, plain = cra_range(m.entry[1], new, old)
     else:
-        plain = fill_to(new, len(old), 16)
-        stored = plain
-    # The file as the game reads it: the range, then the old bytes.
-    check = os.path.join(work, "check.webm")
-    with open(check, "wb") as f:
+        stored = plain = fill_to(new, len(old), 16)
+    # What the game will read: the range, then the rest of the old movie.
+    patched = os.path.join(work, "check.webm")
+    with open(patched, "wb") as f:
         f.write(plain)
         f.write(old[len(plain):])
     try:
-        got, _k, ginfo = packets(check)
-        want, _k, winfo = packets(src)
+        got = packets(patched)
+        before = packets(src)
     finally:
-        os.remove(check)
-    # Audio packets as in the original; video frames as many, or for a lower
-    # --fps as many as the duration at that rate holds.
-    gv, wv = ginfo["video"]["index"], winfo["video"]["index"]
-    ga = sorted(n for i, n in got.items() if i != gv)
-    wa = sorted(n for i, n in want.items() if i != wv)
-    src_fps = rate(winfo["video"].get("r_frame_rate"))
-    expect = want.get(wv, 0)
-    if fps and src_fps > fps + 0.01:
-        expect = round(expect * fps / src_fps)
-    if ga != wa or abs(got.get(gv, 0) - expect) > max(2, expect // 200):
-        raise Error("%s: packets %s, the original has %s (video frames expected %d)" % (
-            m.path, got, want, expect))
-    if abs(ginfo["duration"] - winfo["duration"]) > 0.1:
-        raise Error("%s: %.3f s, the original %.3f s" % (m.path, ginfo["duration"],
-                                                        winfo["duration"]))
-    with open(os.path.join(romfs, m.romfs_file), "rb") as f:
-        f.seek(m.offset)
-        orig = f.read(min(len(stored), CHECK))
+        os.remove(patched)
+    same_content(got, before, fps, m.path)
+    original = read_at(os.path.join(romfs, m.romfs_file), m.offset, min(len(stored), CHECK))
     return {"path": m.romfs_file, "file_size": m.file_size, "offset": m.offset,
-            "data": stored, "check": fnv64(orig), "new": len(new), "info": ginfo}
+            "data": stored, "check": fnv64(original), "new": len(new), "info": got[2]}
 
 
+# --- Command line -----------------------------------------------------------------
 
-def main():
+def parse_args():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("romfs", help="the dump's romfs folder")
-    ap.add_argument("work", help="work folder (originals, encodes; kept between runs)")
-    ap.add_argument("--nro", action="append", default=[],
-                    help="a module holding a CRA archive's file table (o2n_cra.py)")
-    ap.add_argument("--max", default="1280x720",
-                    help="largest video size, at most 1280x720 (the default)")
-    ap.add_argument("--crf", type=int, default=30, help="libvpx-vp9 quality (default 30)")
-    ap.add_argument("--speed", type=int, default=2, help="libvpx -cpu-used (default 2)")
-    ap.add_argument("--fps", type=int, default=0,
-                    help="highest frame rate: faster movies are re-encoded too, with this "
-                         "many frames a second (default: kept)")
-    ap.add_argument("--max-rate", type=float, default=None,
-                    help="video bitrate cap in Mbit/s (constrained quality); 0: none; default: "
-                         "4 for 1280x720 at 30 fps, scaled with the new video's pixels and its "
-                         "frame rate above 30")
-    ap.add_argument("--threads", type=int, default=8, help="threads per encode (default 8)")
-    ap.add_argument("--jobs", type=int, default=2, help="encodes at once (default 2)")
-    ap.add_argument("--remote", help="ssh host to encode on")
-    ap.add_argument("--remote-dir", default="o2n-movies",
-                    help="its work folder (default ~/o2n-movies)")
-    ap.add_argument("--hwdec", choices=("none", "vaapi"), default="none",
-                    help="decode on the GPU (where the encode runs)")
-    ap.add_argument("--vaapi-device", default="/dev/dri/renderD128")
-    ap.add_argument("--only", action="append", default=[], help="only this movie (repeatable)")
-    ap.add_argument("--list", action="store_true", help="list the movies and stop")
-    ap.add_argument("--pack", help="output (default WORK/movies.pack)")
-    ap.add_argument("--check", metavar="PACK",
-                    help="whether PACK holds every movie these options re-encode, for this "
-                         "dump; prints one line 'o2n_movies: check: {json}' and stops")
+    add = ap.add_argument
+    add("romfs", help="the dump's romfs folder")
+    add("work", help="work folder (originals, encodes; kept between runs)")
+    add("--nro", action="append", default=[],
+        help="a module holding a CRA archive's file table (o2n_cra.py)")
+    add("--max", default="%dx%d" % MAX_SIZE, help="largest video size, at most 1280x720 "
+                                                   "(the default)")
+    add("--crf", type=int, default=30, help="libvpx-vp9 quality (default 30)")
+    add("--speed", type=int, default=2, help="libvpx -cpu-used (default 2)")
+    add("--fps", type=int, default=0,
+        help="highest frame rate: faster movies are re-encoded too, with this "
+             "many frames a second (default: kept)")
+    add("--max-rate", type=float,
+        help="video bitrate cap in Mbit/s (constrained quality); 0: none; default: "
+             "4 for 1280x720 at 30 fps, scaled with the new video's pixels and its "
+             "frame rate above 30")
+    add("--threads", type=int, default=8, help="threads per encode (default 8)")
+    add("--jobs", type=int, default=2, help="encodes at once (default 2)")
+    add("--remote", help="ssh host to encode on")
+    add("--remote-dir", default="o2n-movies", help="its work folder (default ~/o2n-movies)")
+    add("--hwdec", choices=("none", "vaapi"), default="none",
+        help="decode on the GPU (where the encode runs)")
+    add("--vaapi-device", default="/dev/dri/renderD128")
+    add("--only", action="append", default=[], help="only this movie (repeatable)")
+    add("--list", action="store_true", help="list the movies and stop")
+    add("--pack", help="output (default WORK/movies.pack)")
+    add("--check", metavar="PACK",
+        help="whether PACK holds every movie these options re-encode, for this "
+             "dump; prints one line 'o2n_movies: check: {json}' and stops")
     a = ap.parse_args()
     try:
-        a.max = tuple(int(x) for x in a.max.lower().split("x"))
-        assert len(a.max) == 2 and min(a.max) >= 16
-    except (ValueError, AssertionError):
+        a.max = tuple(map(int, a.max.lower().split("x")))
+    except ValueError:
+        a.max = ()
+    if len(a.max) != 2 or min(a.max) < 16:
         ap.error("--max takes WxH")
     if a.max[0] > MAX_SIZE[0] or a.max[1] > MAX_SIZE[1]:
         ap.error("--max takes at most %dx%d" % MAX_SIZE)
     if a.max_rate is not None and not 0 <= a.max_rate <= 100:
         ap.error("--max-rate takes 0..100 (Mbit/s)")
-    for sub in ("src", "enc"):
-        os.makedirs(os.path.join(a.work, sub), exist_ok=True)
-    a.nro += saved_modules(a.romfs, a.nro)
-    movies = find_movies(a.romfs, a.nro)
-    big = []
+    return a
+
+
+def select(a, movies):
+    """The movies to re-encode, each with its probe in .info."""
+    chosen = []
     for m in movies:
         m.info = head_info(a.romfs, m, a.work)
-        v = m.info["video"]
-        if not v:
-            continue
-        if a.only and m.path not in a.only and m.path.split("#")[-1] not in a.only:
-            continue
-        if wanted(a, v):
-            big.append(m)
-    print("o2n_movies: %d WebM movies, %d larger than %dx%d%s (%.1f MiB)" % (
-        len(movies), len(big), a.max[0], a.max[1],
-        " or faster than %d fps" % a.fps if a.fps else "", sum(m.size for m in big) / 2**20))
+        video = m.info["video"]
+        named = not a.only or m.path in a.only or m.path.split("#")[-1] in a.only
+        if video and named and wanted(a, video):
+            chosen.append(m)
+    return chosen
+
+
+def list_movies(a, movies, big):
+    faster = " or faster than %d fps" % a.fps if a.fps else ""
+    say("%d WebM movies, %d larger than %dx%d%s (%.1f MiB)"
+        % (len(movies), len(big), a.max[0], a.max[1], faster, sum(m.size for m in big) / MIB))
     for m in big:
         v = m.info["video"]
-        print("  %-60s %4dx%-4d %s  %.1f MiB" % (m.path, v["width"], v["height"],
-                                                v["r_frame_rate"], m.size / 2**20))
-    if a.check:
-        try:
-            r = check_pack(a.romfs, big, a.check)
-        except (OSError, Error) as e:
-            print("o2n_movies: %s" % e, file=sys.stderr)
-            return 1
-        r["movies"] = len(movies)
-        print("o2n_movies: check: %s" % json.dumps(r, sort_keys=True))
-        return 0
-    if a.list or not big:
-        return 0
-    paths = {m.id: (os.path.join(a.work, "src", m.id), os.path.join(a.work, "enc", m.id))
-             for m in big}
-    for m in big:
-        extract(a.romfs, m, paths[m.id][0])
-    # Encodes kept from an earlier run end at once and do not count toward
-    # the time left; the others go largest first.
+        print("  %-60s %4dx%-4d %s  %.1f MiB"
+              % (m.path, v["width"], v["height"], v["r_frame_rate"], m.size / MIB))
+
+
+def report_check(a, movies, big):
+    try:
+        report = check_pack(a.romfs, big, a.check)
+    except (OSError, Error) as e:
+        complain(e)
+        return 1
+    report["movies"] = len(movies)
+    say("check: %s" % json.dumps(report, sort_keys=True))
+    return 0
+
+
+def encode_all(a, big, paths):
+    """Encodes every movie, --jobs at once; returns how many failed."""
+    # Kept encodes finish at once and are not part of the time estimate; the
+    # others start largest first.
     old = {m.id for m in big if kept(a, m, *paths[m.id])}
     if old:
-        print("o2n_movies: %d of %d kept from an earlier run" % (len(old), len(big)))
+        say("%d of %d kept from an earlier run" % (len(old), len(big)))
     order = sorted(big, key=lambda m: (m.id not in old, -m.size))
     left = TimeLeft([m.size for m in big if m.id not in old])
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
-        jobs = {ex.submit(encode, a, m, *paths[m.id]): m for m in order}
-        failed = 0
-        for j in concurrent.futures.as_completed(jobs):
+    failed = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
+        jobs = {pool.submit(encode, a, m, *paths[m.id]): m for m in order}
+        for job in concurrent.futures.as_completed(jobs):
+            m = jobs[job]
             try:
-                j.result()
-                if jobs[j].id not in old:
-                    left.done(jobs[j].size)
-                print("  encoded %s%s" % (jobs[j].path, left.text()))
+                job.result()
             except Error as e:
                 failed += 1
-                print("o2n_movies: %s: %s" % (jobs[j].path, e), file=sys.stderr)
-    if failed:
-        print("o2n_movies: %d encode(s) failed; no pack written" % failed, file=sys.stderr)
-        return 1
+                complain("%s: %s" % (m.path, e))
+                continue
+            if m.id not in old:
+                left.done(m.size)
+            print("  encoded %s%s" % (m.path, left.text()))
+    return failed
+
+
+def pack_movies(a, big, paths):
     ranges = []
     for m in big:
         r = build_range(a.romfs, m, *paths[m.id], a.work, a.fps)
         v = r["info"]["video"]
-        print("  %-60s -> %dx%d %s, %.1f MiB (was %.1f), checked" % (
-            m.path, v["width"], v["height"], v.get("r_frame_rate"), r["new"] / 2**20,
-            m.size / 2**20))
+        print("  %-60s -> %dx%d %s, %.1f MiB (was %.1f), checked"
+              % (m.path, v["width"], v["height"], v.get("r_frame_rate"), r["new"] / MIB,
+                 m.size / MIB))
         ranges.append(r)
     out = a.pack or os.path.join(a.work, "movies.pack")
     write_pack(out, ranges)
-    print("o2n_movies: %s: %d range(s), %.1f MiB" % (out, len(ranges),
-                                                     os.path.getsize(out) / 2**20))
+    say("%s: %d range(s), %.1f MiB" % (out, len(ranges), os.path.getsize(out) / MIB))
+
+
+def main():
+    a = parse_args()
+    for sub in ("src", "enc"):
+        os.makedirs(os.path.join(a.work, sub), exist_ok=True)
+    a.nro += saved_modules(a.romfs, a.nro)
+    movies = find_movies(a.romfs, a.nro)
+    big = select(a, movies)
+    list_movies(a, movies, big)
+    if a.check:
+        return report_check(a, movies, big)
+    if a.list or not big:
+        return 0
+    paths = {m.id: tuple(os.path.join(a.work, sub, m.id) for sub in ("src", "enc")) for m in big}
+    for m in big:
+        extract(a.romfs, m, paths[m.id][0])
+    failed = encode_all(a, big, paths)
+    if failed:
+        complain("%d encode(s) failed; no pack written" % failed)
+        return 1
+    pack_movies(a, big, paths)
     return 0
 
 
@@ -680,5 +761,5 @@ if __name__ == "__main__":
     try:
         sys.exit(main())
     except (Error, o2n_cra.Error) as e:
-        print("o2n_movies: %s" % e, file=sys.stderr)
+        complain(e)
         sys.exit(1)

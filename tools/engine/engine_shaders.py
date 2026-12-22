@@ -1,0 +1,476 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The shader pack's build, a job that lives on when the front end closes.
+
+shaders starts job-run apart from itself and returns once that holds
+<work folder>/job.lock. The job holds the lock for all its life, so "running"
+means "the lock is held"; only the holder writes job.json meanwhile."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+import engine_core as core
+import engine_doctor as doctor
+import engine_dumps as dumps
+import engine_packs as packs
+import engine_profiles as profiles
+import engine_tools as tools
+import engine_work as work
+
+LOG_KEEP = 20 << 20  # a longer job log becomes job.log.1 at the next build
+# The dump the job builds from: the one chosen at its start, whatever is
+# chosen while it gets going.
+JOB_DUMP_ENV = "O2N_JOB_EXEFS"
+START_WAIT = 30
+COMPILE_EARLY = "largest shaders first, so the count starts slow and speeds up later"
+_ALREADY = "The shader pack is being built already."
+_ENDED = "The build ended at once."
+
+
+def _step_pattern(said):
+    return re.compile(said + r"(?:, about (\d+) s left)?")
+
+
+# (line of a tool, task, unit, text). The second version of each shader is
+# o2n_shbuild's, without one translator step.
+PROGRESS = (
+    (re.compile(r"o2n_shextract: (\d+)/(\d+) files"), "extract", "files",
+     "Part 1 of 3, finding the shaders"),
+    (_step_pattern(r"o2n_shbuild: translated (\d+) of (\d+)"), "translate", "shaders",
+     "Part 2 of 3, translating"),
+    (_step_pattern(r"o2n_shbuild: compiled (\d+) of (\d+)"), "compile", "sources",
+     "Part 3 of 3, compiling"),
+    (_step_pattern(r"o2n_shbuild: second version: translated (\d+) of (\d+)"), "translate",
+     "shaders", "Part 3 of 3, second version: translating"),
+    (_step_pattern(r"o2n_shbuild: second version: compiled (\d+) of (\d+)"), "compile",
+     "sources", "Part 3 of 3, second version: compiling"),
+)
+
+
+def _switched_on(name):
+    return os.environ.get(name, "").strip() == "1"
+
+
+def tool_paths():
+    """(extractor, builder, the extractor's Python); the environment may name
+    others, for tests."""
+    home = core.repo_path("tools", "shaders")
+
+    def chosen(variable, name):
+        return os.environ.get(variable) or os.path.join(home, name)
+
+    return (chosen("O2N_SHEXTRACT", "o2n_shextract.py"), chosen("O2N_SHBUILD", "o2n_shbuild.py"),
+            tools.shader_python())
+
+
+def build_options():
+    """The front end's build settings as options of o2n_shbuild.py; unset or
+    not positive leaves the tool's default."""
+    options = []
+    jobs = os.environ.get("O2N_SHADER_JOBS", "").strip()
+    if jobs.isdigit() and int(jobs) > 0:
+        options += ["-j", str(int(jobs))]
+    memory = os.environ.get("O2N_SHADER_MEM_GIB", "").strip()
+    try:
+        positive = bool(memory) and float(memory) > 0
+    except ValueError:
+        positive = False
+    if positive:
+        options += ["--mem-gib", memory]
+    for variable, option in (("O2N_SHADER_BEST_OF_TWO", "--best-of-two"),
+                             ("O2N_SHADER_FIX_PACK", "--fix-pack")):
+        if _switched_on(variable):
+            options.append(option)
+    return options
+
+
+# --- starting it ------------------------------------------------------------------
+
+def job_failure_from_log(log, start):
+    """What the job said last, from where this run's log begins."""
+    try:
+        with open(log, "rb") as f:
+            f.seek(start)
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return _ENDED
+    for line in lines[::-1]:
+        try:
+            said = json.loads(line)
+        except ValueError:
+            continue
+        if said.get("t") == "error":
+            return said.get("text") or _ENDED
+    return (lines and lines[-1]) or _ENDED
+
+
+def _require_tools():
+    checks = {c["id"]: c for c in doctor.doctor_checks()}
+    missing = [checks[i]["title"] for i in ("shader_tools", "dotnet", "shader_python")
+               if checks[i]["status"] != "ok"]
+    if missing:
+        raise core.Failure("no_tools", "Missing: %s." % ", ".join(missing),
+                           "Set them up under Setup.")
+
+
+def _detach(argv, out):
+    """Starts argv so that it outlives this process and the front end."""
+    how = {"stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT,
+           "cwd": core.REPO}
+    if os.name != "nt":
+        return subprocess.Popen(argv, start_new_session=True, **how)
+    # DETACHED_PROCESS already means no console; breaking away from the app's
+    # job object lets the build go on without the app.
+    flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    try:
+        return subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB,
+                                **how)
+    except OSError:  # no breaking away allowed: it then ends with the app
+        return subprocess.Popen(argv, creationflags=flags, **how)
+
+
+def _wait_for_start(folder, job, run_id, log, start):
+    """Returns once the job has said it runs, so that a watch started next
+    does not see the last build."""
+    until = time.time() + START_WAIT
+    while (work.read_job_file(folder) or {}).get("id") != run_id:
+        if job.poll() is not None:
+            raise core.Failure("job_failed", core.redact(job_failure_from_log(log, start)),
+                               core.SEE_ACTIVITY)
+        if time.time() > until:
+            raise core.Failure("job_failed", "The build did not start within %d s." % START_WAIT)
+        time.sleep(0.1)
+
+
+def cmd_shaders(args):
+    core.usage(args, 1, "usage: shaders <folder>")
+    folder = args[0]
+    profiles.profile_dir(folder)
+    info = profiles.game_info(folder)
+    good, detail = profiles.dump_check(info)
+    if not good:
+        raise core.Failure("no_dump", detail, "Choose the dump first.")
+    if work.job_running(folder, work.job_version(folder)):
+        raise core.Failure("running", _ALREADY)
+    # The job takes this dump and its version along.
+    exefs = info["local"].get("exefs") or ""
+    version = None
+    if info["several_versions"]:
+        version = core.profile_mod().version_for(profiles.profile_dir(folder), exefs)
+    work.pin_version(folder, version)
+    os.environ[JOB_DUMP_ENV] = exefs
+    work.check_output()
+    if info["loads_modules"] and not work.have_modules(info):
+        raise core.Failure("no_modules", "This game loads code at run time, and some of its "
+                           "shaders are in that code.",
+                           "Fetch the modules first (the step above).")
+    if not os.environ.get("O2N_SHBUILD"):
+        _require_tools()
+    home = work.job_dir(folder)
+    os.makedirs(home, exist_ok=True)
+    free = work.free_bytes(home)
+    log = os.path.join(home, work.JOB_LOG)
+    if os.path.isfile(log) and os.path.getsize(log) > LOG_KEEP:
+        os.replace(log, log + ".1")
+    start = os.path.getsize(log) if os.path.isfile(log) else 0
+    run_id = "%x-%x" % (int(time.time() * 1000), os.getpid())
+    argv = core.python_argv(sys.executable, core.ENTRY, "--repo", core.REPO, "job-run",
+                            "shaders", folder, run_id)
+    with open(log, "ab") as out:
+        job = _detach(argv, out)
+    _wait_for_start(folder, job, run_id, log, start)
+    memory = doctor.total_memory()
+    return {"started": True, "dir": home, "free": free,
+            "low_space": free is not None and free < work.WORK_FREE,
+            "low_memory": bool(memory) and memory < doctor.SHADER_MEMORY}
+
+
+# --- the job --------------------------------------------------------------------------
+
+def _progress_of(line):
+    """Reports a progress line of a tool; False for any other line."""
+    for pattern, task, unit, text in PROGRESS:
+        found = pattern.search(line)
+        if not found:
+            continue
+        numbers = found.groups()
+        more = {}
+        if len(numbers) > 2 and numbers[2]:
+            secs = int(numbers[2])
+            # Another part follows: a translation's compile, or the second
+            # version after the first one's.
+            followed = task == "translate" or (
+                _switched_on("O2N_SHADER_BEST_OF_TWO") and "second version" not in text)
+            more = {"eta": secs, "left": core.time_left_text(secs, followed)}
+        elif task == "compile":
+            # No estimate until 1% is done; the count would look like days.
+            more = {"left": COMPILE_EARLY}
+        core.progress(task, int(numbers[0]), int(numbers[1]), unit, text, **more)
+        return True
+    return False
+
+
+def run_tool(folder, step, argv):
+    work.write_job(folder, step=step)
+    shown = (os.path.basename(a) if os.path.isabs(a) and a.endswith(".py") else a for a in argv)
+    core.say("%s: %s" % (step, " ".join(shown)))
+    program = core.Running(argv)
+    last = ""
+    for line in program:
+        last = line
+        if not _progress_of(line):
+            core.say(line)
+    if program.code:
+        raise core.Failure("tool_failed", core.redact("%s stopped (exit %d): %s" %
+                                                      (step, program.code, last)),
+                           core.SEE_ACTIVITY)
+
+
+def summary_skipped(path):
+    """[(count, why)] of the "skipped:" lines of the extractor's summary.txt."""
+    found = []
+    try:
+        with open(path) as f:
+            listed = False
+            for line in f:
+                if line.startswith("skipped:"):
+                    listed = True
+                    continue
+                if not listed:
+                    continue
+                if not line.startswith("  "):
+                    break
+                count, _, why = line.strip().partition(" ")
+                if count.isdigit():
+                    found.append((int(count), why))
+    except OSError:
+        pass
+    return found
+
+
+def _extraction_kept(info, stamp_file, want):
+    """Whether the extraction there is of this dump by this extractor."""
+    had = core.read_json(stamp_file)
+    summary = os.path.join(os.path.dirname(stamp_file), "summary.txt")
+    try:
+        kept = (isinstance(had, dict) and had.get("extractor") == want["extractor"] and
+                work.same_dump(had.get("dump"), info) and os.path.isfile(summary))
+    except (OSError, ValueError):
+        return False
+    if kept and had != want:  # a record by place: by content from now on
+        core.write_json(stamp_file, want)
+    return kept
+
+
+def _extract(folder, info, stamp, extract_dir):
+    extractor, _builder, python = tool_paths()
+    if not os.path.isfile(python):
+        python = sys.executable
+    want = {"dump": stamp, "extractor": work.file_hash(extractor)}
+    stamp_file = os.path.join(extract_dir, "stamp.json")
+    if _extraction_kept(info, stamp_file, want):
+        core.emit("log", level="info",
+                  text="extract: kept (the dump and the extractor are the same as last time)")
+        return
+    if os.path.isfile(stamp_file):
+        os.unlink(stamp_file)
+    exefs, romfs, _modules = profiles.dump_paths(info)
+    run_tool(folder, "extract",
+             core.python_argv(python, extractor, exefs, romfs, extract_dir))
+    core.write_json(stamp_file, want)
+
+
+def _shaders_found(extract_dir):
+    try:
+        with open(os.path.join(extract_dir, "shaders.tsv"), encoding="utf-8") as f:
+            return sum(1 for _line in f) - 1  # without the header
+    except OSError:
+        return 0
+
+
+def _count_failed(build_dir):
+    try:
+        with open(os.path.join(build_dir, "failed.txt")) as f:
+            return sum(1 for line in f if line.strip())
+    except OSError:
+        return 0
+
+
+def _build(folder, info):
+    """Extracts, translates, compiles and packs; returns the job's result."""
+    home = work.job_dir(folder)
+    stamp = work.dump_stamp(info)
+    extract_dir = os.path.join(home, "extract")
+    build_dir = os.path.join(home, "build")
+    packs.keep_built_uam(folder, build_dir)
+    # The output folder as chosen now holds for all of this build.
+    pack = work.pack_target(folder, work.work_version(folder)) or \
+        os.path.join(home, "shaders.pack")
+    os.makedirs(os.path.dirname(pack), exist_ok=True)
+    _extract(folder, info, stamp, extract_dir)
+    skipped = summary_skipped(os.path.join(extract_dir, "summary.txt"))
+    for count, why in skipped:
+        core.emit("log", level="warn", text="extract skipped %d: %s" % (count, why))
+    work.write_job(folder, skipped=sum(count for count, _why in skipped))
+    if _shaders_found(extract_dir) <= 0:
+        raise core.Failure("no_shaders", "The extractor found no shaders in the dump.",
+                           "It does not read this game's shader files yet.")
+    builder = tool_paths()[1]
+    run_tool(folder, "build", core.python_argv(
+        sys.executable, builder, "--profile", profiles.profile_dir(folder), "--pack", pack,
+        *build_options(), extract_dir, build_dir))
+    failed = _count_failed(build_dir)
+    dumps.choose_pack(folder, "shader_pack", pack)
+    ended = time.time()
+    built = {"pack": pack, "stamp": stamp, "failed": failed, "ended": ended}
+    uam, uam_id = packs.read_tools_stamp(build_dir)  # the uam that built it
+    for name, value in (("uam", uam), ("uam_id", uam_id)):
+        if value:
+            built[name] = value
+    work.write_job(folder, state="done", step="done", failed=failed, pack=pack, ended=ended,
+                   built=built)
+    return {"pack": pack, "failed": failed}
+
+
+def cmd_job_run(args):
+    """The job itself, started by shaders; its output is the job log."""
+    if len(args) != 3 or args[0] != "shaders":
+        raise core.Failure("usage", "usage: job-run shaders <folder> <id>")
+    folder, run_id = args[1:]
+    profiles.profile_dir(folder)
+    work.pin_version(folder)  # as shaders chose it, inherited
+    home = work.job_dir(folder)
+    os.makedirs(home, exist_ok=True)
+    lock = work.JobLock(home)
+    if not lock.acquire():
+        raise core.Failure("running", _ALREADY)
+    try:
+        log = os.path.join(home, work.JOB_LOG)
+        work.write_job(folder, id=run_id, kind="shaders", state="running", pid=os.getpid(),
+                       started=time.time(), ended=None,
+                       log_from=os.path.getsize(log) if os.path.isfile(log) else 0,
+                       step="start", error="", fix=None, failed=None, skipped=0, pack="")
+        info = profiles.game_info(folder)
+        if os.environ.get(JOB_DUMP_ENV):
+            info["local"]["exefs"] = os.environ[JOB_DUMP_ENV]
+        return _build(folder, info)
+    except core.Failure as e:
+        work.write_job(folder, state="failed", error=e.text, fix=e.fix or None, ended=time.time())
+        raise
+    except Exception as e:
+        work.write_job(folder, state="failed", error=core.redact(str(e)), ended=time.time())
+        raise
+    finally:
+        lock.release()
+
+
+# --- following and stopping it -------------------------------------------------------
+
+def _job_of(args, usage):
+    """The folder argument, with this process pinned to its job's version."""
+    core.usage(args, 1, usage)
+    profiles.profile_dir(args[0])
+    work.pin_version(args[0], work.job_version(args[0]))
+    return args[0]
+
+
+def cmd_job_status(args):
+    return {"job": work.read_job(_job_of(args, "usage: job-status <folder>"))}
+
+
+def _pass_on(raw):
+    """A line of the job log as a line of this command."""
+    text = raw.decode("utf-8", "replace")
+    try:
+        said = json.loads(text)
+    except ValueError:
+        said = {"t": "log", "level": "warn", "text": text}
+    kind = said.get("t")
+    if kind == "error":
+        core.emit("log", level="warn", text=said.get("text", ""))
+    elif kind in ("log", "progress"):
+        core.emit(kind, **{key: value for key, value in said.items() if key != "t"})
+
+
+def _follow(folder, log, position):
+    """Passes the log on until the job has ended and all of it is read."""
+    rest = b""
+    while True:
+        alive = work.job_running(folder)
+        try:
+            with open(log, "rb") as f:
+                f.seek(position)
+                new = f.read()
+        except OSError:
+            new = b""
+        position += len(new)
+        *lines, rest = (rest + new).split(b"\n")
+        for line in lines:
+            _pass_on(line)
+        if not (alive or new):
+            return
+        time.sleep(0.5)
+
+
+def cmd_job_watch(args):
+    folder = _job_of(args, "usage: job-watch <folder>")
+    job = work.read_job(folder)
+    if not job:
+        raise core.Failure("no_job", "No shader pack has been built here yet.")
+    _follow(folder, os.path.join(work.job_dir(folder), work.JOB_LOG), job.get("log_from", 0))
+    job = work.read_job(folder)
+    if job.get("state") == "failed":
+        raise core.Failure("job_failed", job.get("error") or "The build stopped.",
+                           job.get("fix") or core.SEE_ACTIVITY)
+    if job.get("state") == "stopped":
+        raise core.Failure("job_stopped", "The build was stopped before it ended.",
+                           "Build again: it continues where it stopped.")
+    return {"job": job}
+
+
+def _wait_while_running(folder, seconds):
+    until = time.time() + seconds
+    while work.job_running(folder) and time.time() < until:
+        time.sleep(0.2)
+    return work.job_running(folder)
+
+
+def _end(folder, pid):
+    """Ends the job and the tools it started."""
+    if os.name == "nt":
+        core.captured(["taskkill", "/T", "/F", "/PID", str(pid)])
+        return
+    import signal
+
+    def send(number):
+        try:
+            os.killpg(pid, number)
+        except ProcessLookupError:
+            pass
+
+    send(signal.SIGTERM)
+    if _wait_while_running(folder, 15):
+        send(signal.SIGKILL)
+
+
+def cmd_job_stop(args):
+    folder = _job_of(args, "usage: job-stop <folder>")
+    if not work.job_running(folder):
+        return {"stopped": False}
+    # The holder writes its process ID first; give it a moment.
+    until = time.time() + 10
+    job = work.read_job_file(folder) or {}
+    while job.get("state") != "running" and time.time() < until:
+        time.sleep(0.1)
+        job = work.read_job_file(folder) or {}
+    pid = int(job.get("pid") or 0)
+    if not (pid and work.job_running(folder)):
+        return {"stopped": False}
+    _end(folder, pid)
+    if _wait_while_running(folder, 10):
+        raise core.Failure("stop_failed", "The build did not stop.")
+    work.write_job(folder, state="stopped", ended=time.time())
+    return {"stopped": True}

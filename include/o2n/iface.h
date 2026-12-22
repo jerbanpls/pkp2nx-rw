@@ -6,8 +6,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Which service object a message goes to, so that its command number means something. */
 #define O2N_IPC_RC_UNKNOWN_COMMAND 0x1BA0Au
 
+/* the interfaces followed */
 typedef enum {
     O2N_IF_NONE = 0,
     O2N_IF_AM_SERVICE,
@@ -42,6 +44,7 @@ typedef enum {
     O2N_IF_COUNT
 } O2nIface;
 
+/* whose command it is */
 typedef enum {
     O2N_CMD_UNCLASSIFIED = 0,
     O2N_CMD_SWITCH1,
@@ -49,8 +52,9 @@ typedef enum {
     O2N_CMD_RUNTIME
 } O2nCmdClass;
 
+/* ---- questions about an interface ---- */
 const char *o2n_iface_name(O2nIface k);
 bool o2n_iface_local(O2nIface k);
 O2nCmdClass o2n_iface_classify(O2nIface k, uint32_t cmd);
-O2nIface o2n_iface_child(O2nIface k, uint32_t cmd);
-O2nIface o2n_iface_root(const char *service);
+O2nIface o2n_iface_child(O2nIface k, uint32_t cmd); /* what a command opens */
+O2nIface o2n_iface_root(const char *service); /* from a service's name */

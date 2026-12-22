@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Checks the rules of tools/shaders/uam/changes.json against real shaders:
-compiles every GLSL source of shader pack work folders with an older and a
-newer uam and compares the modules. A source whose module differs while the
-rules keep it (o2n_shbuild.py would pack the older module) is a miss; a
-miss means the rule of the new change is too narrow. Sources the rules pick
-whose module stays the same only cost compile time.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Tests the rules of uam/changes.json on real shaders: every GLSL source of
+some work folders is compiled by an older and a newer uam. Where the modules
+differ and the rules would still keep the old one, a rule is too narrow (a
+"miss"). A rule that picks a source with an unchanged module only wastes
+compile time.
 
-usage: python3 -I tools/shaders/o2n_uamcheck.py [-j N] [--limit N] <older uam> <newer uam>
-                                                <work dir> [...]
+usage: python3 -I tools/shaders/o2n_uamcheck.py [-j N] [--limit N]
+                              <older uam> <newer uam> <work dir> [...]
 
-The older uam's version comes from its --o2n-id, else from the binaries of
-changes.json and <newer uam>.history. The uam runs as o2n_shbuild.py runs it
-(UAM_RA_RETRIES, setarch -R), without register caps. Each work dir is one
-o2n_shbuild.py made (glsl/<key>.glsl.gz with glsl/<key>.json); the second
-version's sources (<work dir>/b) are checked too. --limit checks at most N
-sources per work dir (the largest last), for a quick look. Nothing in the
-work dirs is changed. Exit status 1 when there is a miss."""
+A work dir is one of o2n_shbuild.py; its second version (b/) counts too, and
+nothing in it is written. --limit takes the N smallest sources of each. The
+older uam must be identifiable (--o2n-id, changes.json or the newer one's
+.history). Compiles run as in a build, without register caps. Exit status 1
+if there is a miss."""
 import collections
 import concurrent.futures as cf
 import gzip
@@ -29,120 +28,134 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import o2n_shbuild as sb  # noqa: E402
 
+OUTCOMES = ("kept, same", "picked, differs", "picked, same", "old failed", "missed")
+
 
 def sources(work):
-    """{sha1: (stage, glsl bytes, first key)} of a work dir and its second version."""
-    out = {}
-    for w in (work, os.path.join(work, "b")):
-        gd = os.path.join(w, "glsl")
-        if not os.path.isdir(gd):
-            continue
-        for name in sorted(os.listdir(gd)):
-            if not name.endswith(".glsl.gz"):
+    """Distinct sources of a work dir by hash: (stage, GLSL, first key)."""
+    found = {}
+    for folder in (work, os.path.join(work, "b")):
+        glsl = os.path.join(folder, "glsl")
+        names = sorted(os.listdir(glsl)) if os.path.isdir(glsl) else []
+        for name in names:
+            key, dot, ending = name.partition(".")
+            if ending != "glsl.gz":
                 continue
-            key = name[:-8]
             try:
-                with open(os.path.join(gd, key + ".json")) as f:
-                    stage = json.load(f)["stage"]
-                with open(os.path.join(gd, name), "rb") as f:
-                    data = gzip.decompress(f.read())
+                with open(os.path.join(glsl, key + ".json")) as stream:
+                    stage = json.load(stream)["stage"]
+                with open(os.path.join(glsl, name), "rb") as stream:
+                    text = gzip.decompress(stream.read())
             except (OSError, ValueError, KeyError):
                 continue
             if stage in sb.UAM_STAGE:
-                out.setdefault(hashlib.sha1(data).hexdigest(), (stage, data, key))
-    return out
+                found.setdefault(hashlib.sha1(text).hexdigest(), (stage, text, key))
+    return found
 
 
 def compiler(uam, tmp):
-    opts = types.SimpleNamespace(tools={"uam": sb.file_hash([uam]),
-                                        "uam_id": sb.uam_source_id(uam)},
-                                 uam=uam, work=tmp, timeout=3600, maxregs={}, mem=None)
-    return sb.Compiler(opts)
+    """The build's compiler for this uam, with no work dir behind it."""
+    stamp = {"uam": sb.file_hash([uam]), "uam_id": sb.uam_source_id(uam)}
+    return sb.Compiler(types.SimpleNamespace(uam=uam, tools=stamp, work=tmp, maxregs={},
+                                             mem=None, timeout=3600))
+
+
+class Pair:
+    """Both compilers and the question the rules answer for one source."""
+
+    def __init__(self, old, new, rules, old_hash, old_id, tmp):
+        self.compilers = (("old", old), ("new", new))
+        self.rules = rules
+        self.memo = {"rc": 0, "uam": old_hash, "uam_id": old_id}
+        self.tmp = tmp
+
+    def check(self, item):
+        """(key, outcome) of one source."""
+        digest, (stage, text, key) = item
+        src = os.path.join(self.tmp, digest + ".glsl")
+        outputs = [os.path.join(self.tmp, "%s.%s.dksh" % (digest, tag))
+                   for tag, _ in self.compilers]
+        with open(src, "wb") as out:
+            out.write(text)
+        try:
+            modules = []
+            for (_tag, uam), dst in zip(self.compilers, outputs):
+                module = None
+                if uam.run(stage, dst, src)[0] == 0:
+                    with open(dst, "rb") as stream:
+                        module = stream.read()
+                modules.append(module)
+            before, after = modules
+            if before is None:
+                return key, "old failed"
+            kept = self.rules.keeps(self.memo, text, outputs[0])
+            if before == after:
+                return key, "kept, same" if kept else "picked, same"
+            return key, "missed" if kept else "picked, differs"
+        finally:
+            for path in [src] + outputs:
+                if os.path.exists(path):
+                    os.unlink(path)
+
+
+def arguments(argv):
+    jobs, limit = sb.default_jobs(), 0
+    while len(argv) > 1 and argv[0] in ("-j", "--limit"):
+        option, value = argv[0], int(argv[1])
+        argv = argv[2:]
+        if option == "-j":
+            jobs = value
+        else:
+            limit = value
+    if len(argv) < 3:
+        sys.exit(__doc__)
+    return jobs, limit, argv[0], argv[1], argv[2:]
+
+
+def check_work(pair, work, jobs, limit):
+    """Prints a work dir's counts; its number of misses."""
+    items = sorted(sources(work).items(), key=lambda entry: len(entry[1][1]))
+    items = items[:limit] if limit else items
+    with cf.ThreadPoolExecutor(jobs) as pool:
+        outcomes = list(pool.map(pair.check, items))
+    count = collections.Counter(what for _key, what in outcomes)
+    listed = ", ".join("%s %d" % (name, count[name]) for name in OUTCOMES)
+    print("%s: %d sources: %s" % (work, len(items), listed), flush=True)
+    missed = sorted(key for key, what in outcomes if what == "missed")
+    if missed:
+        print("  missed (the module differs, the rules keep it): %s" % " ".join(missed[:50]),
+              flush=True)
+    return len(missed)
+
+
+def stop_unless_checkable(new_uam, old_uam):
+    """The newer compiler, the older binary's hash and version, and the rules
+    between them; ends the run where there is nothing to check."""
+    newer = compiler(new_uam, None)
+    target = newer.uam_id
+    if not target:
+        sys.exit("%s prints no source id (--o2n-id): build it with "
+                 "scripts/build-shader-tools.sh" % new_uam)
+    binary = sb.file_hash([old_uam])
+    version = newer.changes.id_of(binary, sb.uam_source_id(old_uam))
+    if not version:
+        sys.exit("%s (binary %s): its version is not known (changes.json binaries, %s.history)"
+                 % (old_uam, binary, new_uam))
+    between = newer.changes.steps(version)
+    if between is None:
+        sys.exit("from %s to %s a change has no rule (or a version is not listed): every "
+                 "shader is compiled again, nothing to check" % (version, target))
+    print("o2n_uamcheck: %s -> %s, %d change(s)" % (version, target, len(between)), flush=True)
+    return newer, binary, version
 
 
 def main():
-    args = sys.argv[1:]
-    jobs, limit = sb.default_jobs(), 0
-    while args[:1] in (["-j"], ["--limit"]) and len(args) > 1:
-        if args[0] == "-j":
-            jobs = int(args[1])
-        else:
-            limit = int(args[1])
-        args = args[2:]
-    if len(args) < 3:
-        sys.exit(__doc__)
-    old_uam, new_uam, works = args[0], args[1], args[2:]
-    new = compiler(new_uam, None)
-    if not new.uam_id:
-        sys.exit("%s prints no source id (--o2n-id): build it with "
-                 "scripts/build-shader-tools.sh" % new_uam)
-    ch = new.changes
-    old_hash = sb.file_hash([old_uam])
-    old_id = ch.id_of(old_hash, sb.uam_source_id(old_uam))
-    if not old_id:
-        sys.exit("%s (binary %s): its version is not known (changes.json binaries, %s.history)"
-                 % (old_uam, old_hash, new_uam))
-    steps = ch.steps(old_id)
-    if steps is None:
-        sys.exit("from %s to %s a change has no rule (or a version is not listed): every "
-                 "shader is compiled again, nothing to check" % (old_id, new.uam_id))
-    print("o2n_uamcheck: %s -> %s, %d change(s)" % (old_id, new.uam_id, len(steps)), flush=True)
-    missed_all = 0
+    jobs, limit, old_uam, new_uam, works = arguments(sys.argv[1:])
+    new, old_hash, old_id = stop_unless_checkable(new_uam, old_uam)
     with tempfile.TemporaryDirectory(prefix="o2n-uamcheck-") as tmp:
-        old = compiler(old_uam, tmp)
-
-        def one(item):
-            sha, (stage, data, key) = item
-            src = os.path.join(tmp, sha + ".glsl")
-            with open(src, "wb") as f:
-                f.write(data)
-            try:
-                mods = []
-                for c, tag in ((old, "old"), (new, "new")):
-                    dst = os.path.join(tmp, "%s.%s.dksh" % (sha, tag))
-                    rc, _ = c.run(stage, dst, src)
-                    mod = None
-                    if rc == 0:
-                        with open(dst, "rb") as f:
-                            mod = f.read()
-                    mods.append((rc, mod, dst))
-                (orc, omod, odst), (nrc, nmod, _ndst) = mods
-                if orc != 0:
-                    return key, "old failed"
-                memo = {"rc": 0, "uam": old_hash, "uam_id": old_id}
-                kept = ch.keeps(memo, data, odst)
-                differs = nrc != 0 or nmod != omod
-                if differs and kept:
-                    return key, "missed"
-                if differs:
-                    return key, "picked, differs"
-                return key, "kept, same" if kept else "picked, same"
-            finally:
-                for p in (src, os.path.join(tmp, sha + ".old.dksh"),
-                          os.path.join(tmp, sha + ".new.dksh")):
-                    if os.path.exists(p):
-                        os.unlink(p)
-
-        for work in works:
-            items = sorted(sources(work).items(), key=lambda kv: len(kv[1][1]))
-            if limit:
-                items = items[:limit]
-            count = collections.Counter()
-            missed = []
-            with cf.ThreadPoolExecutor(jobs) as ex:
-                for key, what in ex.map(one, items):
-                    count[what] += 1
-                    if what == "missed":
-                        missed.append(key)
-            print("%s: %d sources: %s" % (work, len(items), ", ".join(
-                "%s %d" % (w, count[w]) for w in ("kept, same", "picked, differs",
-                                                   "picked, same", "old failed", "missed"))),
-                  flush=True)
-            if missed:
-                print("  missed (the module differs, the rules keep it): %s" %
-                      " ".join(sorted(missed)[:50]), flush=True)
-            missed_all += len(missed)
-    return 1 if missed_all else 0
+        pair = Pair(compiler(old_uam, tmp), new, new.changes, old_hash, old_id, tmp)
+        missed = sum(check_work(pair, work, jobs, limit) for work in works)
+    return 1 if missed else 0
 
 
 if __name__ == "__main__":

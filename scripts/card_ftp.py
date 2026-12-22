@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The SD card through the console's FTP app (card_core.py).
+
+The small FTP servers of the console differ in what they answer, so this way
+asks only for what all of them do: a folder's names for "is it there", REST
+with RETR and a cut connection for a range of a file, APPE to go on with a
+file that a stopped copy left."""
+import hashlib
+import os
+import posixpath
+from ftplib import FTP, error_perm, error_temp
+
+from card_core import Card, CardError, digest, ranges_to_check, without_folder
+
+BLOCK = 1 << 16
+
+
+def connect_from_env():
+    """A connection to the console that the environment (.env) names."""
+    env = os.environ.get
+    host = env("O2N_FTP_HOST") or env("O2N_DEVICE_IP")
+    if not host:
+        raise CardError("set O2N_FTP_HOST (in .env) to the console's address, or use "
+                        "--via usb")
+    port = int(env("O2N_FTP_PORT", "5000"))
+    link = FTP()
+    try:
+        link.connect(host, port, timeout=20)
+    except OSError as e:
+        raise CardError("cannot reach %s:%d (%s). Is the FTP app running on the console?" %
+                        (host, port, e))
+    link.login(env("O2N_FTP_USER", "anonymous"), env("O2N_FTP_PASS", ""))
+    link.set_pasv(True)
+    return link
+
+
+class Window:
+    """The next `left` bytes of an open file, read as ftplib reads a file."""
+
+    def __init__(self, f, left):
+        self.f = f
+        self.left = left
+
+    def read(self, n):
+        block = self.f.read(min(n, self.left)) if self.left else b""
+        self.left -= len(block)
+        return block
+
+
+class FtpWay(Card):
+    label = "FTP"
+    verb = "uploaded"
+    resumes = True
+
+    def __init__(self, connect):
+        self.connect = connect
+        self.ftp = connect()
+        self.made = set()  # folders known to be on the card
+
+    def reconnect(self):
+        try:
+            self.ftp.close()
+        except Exception:
+            pass  # it was broken already
+        self.ftp = self.connect()
+
+    def close(self):
+        try:
+            self.ftp.quit()
+        except Exception:
+            pass
+
+    # Reading.
+    def list(self, path):
+        try:
+            answer = self.ftp.nlst(path)
+        except (error_perm, error_temp):
+            return []
+        names = map(posixpath.basename, answer)  # some servers send whole paths
+        return sorted(n for n in names if n not in (".", ".."))
+
+    def exists(self, path):
+        folder, name = posixpath.split(path.rstrip("/"))
+        return name in self.list(folder)
+
+    def is_dir(self, path):
+        try:
+            self.ftp.cwd(path)
+        except (error_perm, error_temp):
+            return False
+        self.ftp.cwd("/")
+        return True
+
+    def size(self, path):
+        if self.exists(path):
+            try:
+                self.ftp.voidcmd("TYPE I")
+                return self.ftp.size(path)
+            except error_perm:
+                pass  # a folder
+        return None
+
+    def get(self, path, local):
+        with open(local, "wb") as f:
+            self.ftp.retrbinary("RETR " + path, f.write, blocksize=BLOCK)
+
+    def whole_digest(self, path):
+        sha = hashlib.sha256()
+        self.ftp.retrbinary("RETR " + path, sha.update, blocksize=BLOCK)
+        return sha.hexdigest()
+
+    def range_digest(self, path, start, length):
+        """SHA-256 of a range: the server sends from `start` on, and this end
+        hangs up after `length` bytes."""
+        sha = hashlib.sha256()
+        data = self.ftp.transfercmd("RETR " + path, rest=start)
+        try:
+            while length > 0:
+                block = data.recv(min(BLOCK, length))
+                if not block:
+                    break
+                sha.update(block)
+                length -= len(block)
+        finally:
+            data.close()
+        try:
+            self.ftp.voidresp()
+        except Exception:
+            pass  # 426: the server says that the transfer was cut short
+        return sha.hexdigest()
+
+    def holds(self, local, base, size, path, full):
+        with open(local, "rb") as f:
+            if full:
+                return self.whole_digest(path) == digest(f, base, size)
+            for start, length in ranges_to_check(size, False):
+                if self.range_digest(path, start, length) != digest(f, base + start, length):
+                    return False
+        return True
+
+    # Writing.
+    def mkdirs(self, path):
+        folder = ""
+        for name in self.owned(path).strip("/").split("/"):
+            folder += "/" + name
+            if folder in self.made:
+                continue
+            if not self.exists(folder):
+                try:
+                    self.ftp.mkd(folder)
+                except error_perm as e:
+                    # Some servers do not list a folder and still refuse to
+                    # make it, since it is there.
+                    if "exist" not in str(e).lower():
+                        raise
+            self.made.add(folder)
+
+    def send(self, local, base, size, part, progress):
+        there = self.size(part)
+        if there is not None and there > size:  # left by a copy of something else
+            self.remove(part)
+            there = None
+        if there == size:
+            return there
+        # Without a .part this also makes the file of 0 bytes.
+        there = there or 0
+        progress.skip = there
+        command = "%s %s" % ("APPE" if there else "STOR", self.owned(part))
+        with open(local, "rb") as f:
+            f.seek(base + there)
+            self.ftp.storbinary(command, Window(f, size - there), blocksize=BLOCK,
+                                callback=lambda block: progress(len(block)))
+        return there
+
+    def rename(self, src, dst):
+        self.ftp.rename(self.owned(src), self.owned(dst))
+        self.made = without_folder(self.made, src)
+
+    def remove(self, path):
+        path = self.owned(path)
+        try:
+            self.ftp.delete(path)
+        except error_perm:
+            return False
+        return True
+
+    def rmdir(self, path):
+        target = self.owned(path)
+        try:
+            self.ftp.rmd(target)
+        except error_perm:
+            return False
+        self.made = without_folder(self.made, path)
+        return True

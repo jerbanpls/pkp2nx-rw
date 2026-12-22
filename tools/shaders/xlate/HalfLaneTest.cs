@@ -1,6 +1,9 @@
-// The half-lane fold of the translator's optimizer (Optimizer.HalfLane): random 32-bit values built from packed
-// halves by masks, shifts, ORs, bitfield moves and copies, evaluated bit for bit. Every half the fold says it
-// knows must be, rounded to a half, the half the value holds. `dotnet o2n_xlate.dll selftest`.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+//
+// Part of `o2n_xlate selftest`: the fold of one half of a 32-bit value (Optimizer.HalfLane). Random values are
+// built from packed halves by masks, shifts, ORs, bitfield moves and copies, with their bits worked out here.
+// A half the fold claims to know must be, rounded to a half, the half the value holds.
 
 using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using Ryujinx.Graphics.Shader.Translation.Optimizations;
@@ -10,174 +13,214 @@ using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 
 static class HalfLaneTest
 {
-    sealed class Ctx
+    // A value of the random program and the bits it holds at run time
+    readonly record struct Word(Operand Operand, uint Bits);
+
+    sealed class Generator
     {
-        public readonly Random Rng = new(20261130);
-        public readonly Dictionary<Operand, float> Floats = new();
-        public readonly Dictionary<Operand, uint> Bits = new();
+        // A fixed seed: the same values on every run
+        readonly Random _random = new(20261130);
+        readonly Dictionary<Operand, float> _floats = new();
+
+        public float FloatOf(Operand o) => o.Type == OperandType.Constant ? o.AsFloat() : _floats[o];
+
+        bool OneIn(int n) => _random.Next(n) == 0;
+
+        uint AnyBits() => (uint)_random.Next() ^ ((uint)_random.Next() << 16);
+
+        // Finite, and finite once rounded to a half: both zeros, tiny, large and ordinary
+        float AnyFloat() => _random.Next(8) switch
+        {
+            0 => 0f,
+            1 => -0f,
+            2 => (float)(_random.NextDouble() * 1e-5),
+            3 => (float)((_random.NextDouble() - 0.5) * 60000),
+            _ => (float)((_random.NextDouble() - 0.5) * 8),
+        };
+
+        Operand FloatInput()
+        {
+            if (OneIn(3))
+            {
+                return ConstF(AnyFloat());
+            }
+
+            Operand o = Local();
+            _floats[o] = AnyFloat();
+
+            return o;
+        }
+
+        static Word Emit(Instruction instruction, uint bits, params Operand[] sources)
+        {
+            Operand dest = Local();
+            _ = new Operation(instruction, dest, sources);
+
+            return new Word(dest, bits);
+        }
+
+        static Word Constant(uint bits) => new(Const((int)bits), bits);
+
+        Word Packed()
+        {
+            Operand low = FloatInput(), high = FloatInput();
+            uint bits = HalfBits(FloatOf(low)) | (uint)HalfBits(FloatOf(high)) << 16;
+
+            return Emit(Instruction.PackHalf2x16, bits, low, high);
+        }
+
+        Word Literal()
+        {
+            if (OneIn(2))
+            {
+                return Constant(AnyBits());
+            }
+
+            return Constant(HalfBits(AnyFloat()) | (uint)HalfBits(AnyFloat()) << 16);
+        }
+
+        uint AnyMask() => _random.Next(4) switch
+        {
+            0 => 0xffffu,
+            1 => 0xffff0000u,
+            2 => 0u,
+            _ => AnyBits(),
+        };
+
+        Word Masked(int depth)
+        {
+            Word x = Any(depth);
+            Word mask = Constant(AnyMask());
+            bool maskFirst = OneIn(2);
+
+            return Emit(Instruction.BitwiseAnd, x.Bits & mask.Bits,
+                        maskFirst ? mask.Operand : x.Operand, maskFirst ? x.Operand : mask.Operand);
+        }
+
+        Word Joined(int depth)
+        {
+            Word x = Any(depth), y = Any(depth);
+
+            return Emit(Instruction.BitwiseOr, x.Bits | y.Bits, x.Operand, y.Operand);
+        }
+
+        // Mostly by 16, now and then by any amount
+        int Distance() => OneIn(3) ? _random.Next(32) : 16;
+
+        Word ShiftedUp(int depth)
+        {
+            Word x = Any(depth);
+            int by = Distance();
+
+            return Emit(Instruction.ShiftLeft, x.Bits << by, x.Operand, Const(by));
+        }
+
+        Word ShiftedDown(int depth)
+        {
+            Word x = Any(depth);
+            int by = Distance();
+
+            return OneIn(2)
+                ? Emit(Instruction.ShiftRightS32, (uint)((int)x.Bits >> by), x.Operand, Const(by))
+                : Emit(Instruction.ShiftRightU32, x.Bits >> by, x.Operand, Const(by));
+        }
+
+        (int Offset, int Count) Field()
+        {
+            int offset = OneIn(4) ? _random.Next(17) : _random.Next(2) * 16;
+            int count = OneIn(4) ? 1 + _random.Next(16) : 16;
+
+            return (offset, count);
+        }
+
+        Word Extracted(int depth)
+        {
+            Word x = Any(depth);
+            (int offset, int count) = Field();
+            uint bits = (x.Bits >> offset) & ((1u << count) - 1);
+
+            return Emit(Instruction.BitfieldExtractU32, bits, x.Operand, Const(offset), Const(count));
+        }
+
+        Word Inserted(int depth)
+        {
+            Word into = Any(depth), from = Any(depth);
+            (int offset, int count) = Field();
+            uint mask = ((1u << count) - 1) << offset;
+            uint bits = (into.Bits & ~mask) | ((from.Bits << offset) & mask);
+
+            return Emit(Instruction.BitfieldInsert, bits, into.Operand, from.Operand, Const(offset), Const(count));
+        }
+
+        Word Copied(int depth)
+        {
+            Word x = Any(depth);
+
+            return Emit(Instruction.Copy, x.Bits, x.Operand);
+        }
+
+        // A random value at most depth operations deep
+        public Word Any(int depth)
+        {
+            int choice = _random.Next(depth <= 0 ? 2 : 11);
+            depth--;
+
+            return choice switch
+            {
+                0 => Packed(),
+                1 => Literal(),
+                2 or 3 => Masked(depth),
+                4 or 5 => Joined(depth),
+                6 => ShiftedUp(depth),
+                7 => ShiftedDown(depth),
+                8 => Extracted(depth),
+                9 => Inserted(depth),
+                _ => Copied(depth),
+            };
+        }
+
+        public int Depth() => 1 + _random.Next(5);
     }
 
     static ushort HalfBits(float f) => BitConverter.HalfToUInt16Bits((Half)f);
 
-    // A finite float that rounds to a finite, not NaN half: zeros of both signs, small and large ones
-    static float RandomFloat(Ctx c)
-    {
-        return c.Rng.Next(8) switch
-        {
-            0 => 0f,
-            1 => -0f,
-            2 => (float)(c.Rng.NextDouble() * 1e-5),
-            3 => (float)((c.Rng.NextDouble() - 0.5) * 60000),
-            _ => (float)((c.Rng.NextDouble() - 0.5) * 8),
-        };
-    }
-
-    static Operand FloatLeaf(Ctx c)
-    {
-        if (c.Rng.Next(3) == 0)
-        {
-            return ConstF(RandomFloat(c));
-        }
-
-        Operand v = Local();
-        c.Floats[v] = RandomFloat(c);
-
-        return v;
-    }
-
-    static float FloatOf(Ctx c, Operand f) => f.Type == OperandType.Constant ? f.AsFloat() : c.Floats[f];
-
-    static uint Mask(Ctx c) => c.Rng.Next(4) switch
-    {
-        0 => 0xffffu,
-        1 => 0xffff0000u,
-        2 => 0u,
-        _ => (uint)c.Rng.Next() ^ ((uint)c.Rng.Next() << 16),
-    };
-
-    static Operand Op(Ctx c, Instruction inst, uint bits, params Operand[] srcs)
-    {
-        Operand d = Local();
-        _ = new Operation(inst, d, srcs);
-        c.Bits[d] = bits;
-
-        return d;
-    }
-
-    static uint BitsOf(Ctx c, Operand v) => v.Type == OperandType.Constant ? (uint)v.Value : c.Bits[v];
-
-    // A value and its bits
-    static Operand Value(Ctx c, int depth)
-    {
-        int kind = depth <= 0 ? c.Rng.Next(2) : c.Rng.Next(11);
-
-        switch (kind)
-        {
-            case 0:
-            {
-                Operand a = FloatLeaf(c), b = FloatLeaf(c);
-
-                return Op(c, Instruction.PackHalf2x16, HalfBits(FloatOf(c, a)) | (uint)HalfBits(FloatOf(c, b)) << 16, a, b);
-            }
-            case 1:
-                return c.Rng.Next(2) == 0
-                    ? Const((int)((uint)c.Rng.Next() ^ ((uint)c.Rng.Next() << 16)))
-                    : Const((int)(HalfBits(RandomFloat(c)) | (uint)HalfBits(RandomFloat(c)) << 16));
-            case 2:
-            case 3:
-            {
-                Operand x = Value(c, depth - 1);
-                Operand m = Const((int)Mask(c));
-                bool swap = c.Rng.Next(2) == 0;
-
-                return Op(c, Instruction.BitwiseAnd, BitsOf(c, x) & (uint)m.Value, swap ? m : x, swap ? x : m);
-            }
-            case 4:
-            case 5:
-            {
-                Operand x = Value(c, depth - 1), y = Value(c, depth - 1);
-
-                return Op(c, Instruction.BitwiseOr, BitsOf(c, x) | BitsOf(c, y), x, y);
-            }
-            case 6:
-            {
-                Operand x = Value(c, depth - 1);
-                int s = c.Rng.Next(3) == 0 ? c.Rng.Next(32) : 16;
-
-                return Op(c, Instruction.ShiftLeft, BitsOf(c, x) << s, x, Const(s));
-            }
-            case 7:
-            {
-                Operand x = Value(c, depth - 1);
-                int s = c.Rng.Next(3) == 0 ? c.Rng.Next(32) : 16;
-                bool signed = c.Rng.Next(2) == 0;
-                uint r = signed ? (uint)((int)BitsOf(c, x) >> s) : BitsOf(c, x) >> s;
-
-                return Op(c, signed ? Instruction.ShiftRightS32 : Instruction.ShiftRightU32, r, x, Const(s));
-            }
-            case 8:
-            {
-                Operand x = Value(c, depth - 1);
-                int off = c.Rng.Next(4) == 0 ? c.Rng.Next(17) : c.Rng.Next(2) * 16;
-                int n = c.Rng.Next(4) == 0 ? 1 + c.Rng.Next(16) : 16;
-                uint r = (BitsOf(c, x) >> off) & (n == 32 ? 0xffffffffu : (1u << n) - 1);
-
-                return Op(c, Instruction.BitfieldExtractU32, r, x, Const(off), Const(n));
-            }
-            case 9:
-            {
-                Operand b = Value(c, depth - 1), ins = Value(c, depth - 1);
-                int off = c.Rng.Next(4) == 0 ? c.Rng.Next(17) : c.Rng.Next(2) * 16;
-                int n = c.Rng.Next(4) == 0 ? 1 + c.Rng.Next(16) : 16;
-                uint mask = ((1u << n) - 1) << off;
-                uint r = (BitsOf(c, b) & ~mask) | ((BitsOf(c, ins) << off) & mask);
-
-                return Op(c, Instruction.BitfieldInsert, r, b, ins, Const(off), Const(n));
-            }
-            default:
-            {
-                Operand x = Value(c, depth - 1);
-
-                return Op(c, Instruction.Copy, BitsOf(c, x), x);
-            }
-        }
-    }
+    static bool IsNaN(ushort half) => (half & 0x7c00) == 0x7c00 && (half & 0x3ff) != 0;
 
     public static int Run()
     {
-        var c = new Ctx();
-        int values = 0, known = 0, wrong = 0;
+        const int Values = 200000;
 
-        for (int i = 0; i < 200000; i++)
+        var generator = new Generator();
+        int known = 0;
+        int wrong = 0;
+
+        for (int i = 0; i < Values; i++)
         {
-            Operand v = Value(c, 1 + c.Rng.Next(5));
-            values++;
+            Word word = generator.Any(generator.Depth());
 
             for (int lane = 0; lane < 2; lane++)
             {
-                Operand f = Optimizer.HalfLane(v, lane, 0);
+                Operand fold = Optimizer.HalfLane(word.Operand, lane, 0);
 
-                if (f == null)
+                if (fold == null)
                 {
                     continue;
                 }
 
                 known++;
-                ushort want = (ushort)(BitsOf(c, v) >> (16 * lane));
-                ushort got = HalfBits(FloatOf(c, f));
+                ushort want = (ushort)(word.Bits >> (16 * lane));
+                ushort got = HalfBits(generator.FloatOf(fold));
 
-                // A NaN constant half may come back with other payload bits: any NaN is that NaN
-                bool nan = (want & 0x7c00) == 0x7c00 && (want & 0x3ff) != 0 && (got & 0x7c00) == 0x7c00 && (got & 0x3ff) != 0;
-
-                if (got != want && !nan && wrong++ < 10)
+                // A NaN constant half may come back with another payload.
+                if (got != want && !(IsNaN(want) && IsNaN(got)) && wrong++ < 10)
                 {
                     Console.Error.WriteLine($"halflane: value {i} lane {lane}: the fold gives half 0x{got:x4}, the value holds 0x{want:x4}");
                 }
             }
         }
 
-        Console.WriteLine($"halflane: {values} values, {known} halves known, {wrong} wrong");
+        Console.WriteLine($"halflane: {Values} values, {known} halves known, {wrong} wrong");
 
-        return wrong == 0 && known > values / 4 ? 0 : 1;
+        return wrong == 0 && known > Values / 4 ? 0 : 1;
     }
 }

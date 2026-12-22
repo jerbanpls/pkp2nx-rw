@@ -1,5 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
+
+/* Leaving out a clear that repeats the one before it: same targets, same
+   values, inside the area already cleared, nothing drawn in between. */
 #pragma once
 
 #include <stdbool.h>
@@ -8,20 +11,23 @@
 #define O2N_CS_TARGETS_MAX 256u
 #define O2N_CS_VALUES_MAX  32u
 
+/* The last clear that was sent. */
 typedef struct {
-    bool armed;
-    uint32_t targets_size;
-    uint32_t values_size;
-    uint8_t targets[O2N_CS_TARGETS_MAX];
-    uint8_t values[O2N_CS_VALUES_MAX];
-    uint64_t x0;
-    uint64_t y0;
-    uint64_t x1;
-    uint64_t y1;
+    bool armed; /* there is one, and nothing was drawn since */
+
+    /* Bytes used of the two copies below, then the copies. */
+    uint32_t targets_size, values_size;
+    uint8_t targets[O2N_CS_TARGETS_MAX], values[O2N_CS_VALUES_MAX];
+
+    /* The cleared rectangle: from (x0, y0) up to, not including, (x1, y1). */
+    uint64_t x0, y0, x1, y1;
 } O2nClearSkip;
 
+/* Something may have written the targets: forget the clear. */
 void o2n_cs_reset(O2nClearSkip *s);
+/* The game binds render targets; keeps the clear only if they are the same. */
 void o2n_cs_bind(O2nClearSkip *s, const void *targets, uint32_t size);
+/* A clear is asked for: true if it can be left out, else it is noted. */
 bool o2n_cs_clear(O2nClearSkip *s, const void *targets, uint32_t targets_size, const void *values,
                   uint32_t values_size, bool have_scissor, uint32_t x, uint32_t y, uint32_t w,
                   uint32_t h);

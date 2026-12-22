@@ -1,19 +1,23 @@
-// Ounce2NX's notification manager for borealis (MIT, see LICENSE).
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
+// Short messages in a corner of the screen, for borealis programs.
 //
-// borealis's own notification_manager.cpp and .hpp carry a GPL-3.0 header,
-// and the apps are MIT, so both apps build this one in their place
-// (notification_manager.cmake). borealis's Application uses only what is
-// declared here: it makes one NotificationManager, passes notify() on and
-// calls frame() after the views.
+// This header and notification_manager.cpp stand in for borealis' files of the
+// same names (notification_manager.cmake swaps them in at build time). The
+// class name, its place in the brls namespace and notify() are borealis'
+// interface: brls::Application creates one manager, forwards notify() to it and
+// draws it with frame() on top of the views. The code is our own.
 #pragma once
 
-#include <borealis/core/animation.hpp>
-#include <borealis/core/box.hpp>
-#include <borealis/core/time.hpp>
-#include <borealis/views/label.hpp>
+#include <string> // the message
+#include <vector> // the messages on screen
 
-#include <string>
-#include <vector>
+#include <borealis/core/time.hpp> // Time
+// the base class, and the types draw() takes
+#include <borealis/core/box.hpp>
+#include <borealis/core/animation.hpp>
+#include <borealis/views/label.hpp>
 
 namespace brls
 {
@@ -21,22 +25,26 @@ namespace brls
 class NotificationManager : public Box
 {
   public:
-    NotificationManager();
-    ~NotificationManager() override;
+    // the members set themselves up
+    NotificationManager()           = default;
+    ~NotificationManager() override = default;
 
-    // Shows text in the top right corner for a few seconds.
+    // Puts the text up, top right; it leaves by itself after a few seconds.
     void notify(const std::string& text);
 
+    // borealis calls this every frame.
     void draw(NVGcontext* vg, float x, float y, float width, float height, Style style,
         FrameContext* ctx) override;
 
   private:
-    struct Shown
+    // One message and when it arrived, in microseconds.
+    struct Message
     {
-        std::string text;
-        Time since;
+        std::string body;
+        Time posted;
     };
-    std::vector<Shown> shown;
+
+    std::vector<Message> messages; // oldest first
 };
 
 } // namespace brls

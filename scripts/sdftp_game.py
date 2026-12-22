@@ -1,0 +1,324 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""Copies a game's parts to the card, except its game data (sdftp_romfs.py)
+and game.ini (sdftp_ini.py): code, shader pack, movies, title, and the
+settings app that goes with them. Also which update of a game the console
+starts, since that is a matter of folder names."""
+import os
+import posixpath
+import re
+import struct
+from ftplib import Error as FtpError
+from pathlib import Path
+
+import o2n_card
+import o2n_profile
+import sdftp_checks as checks
+from card_core import CardError, work_folder
+from sdftp_common import (GSFOLD_NAME, MOVIES_NAME, PACK_FIX_NAME, PACK_NAME, PACK_PART_FMT,
+                          PACK_PARTS, PARKED, SBUF_NAME, die, game_folder, local_path, read_profile)
+
+# An ExeFS: what the runtime loads, in the order it goes.
+MODULES = ["main.npdm", "rtld", "main", *("subsdk%d" % n for n in range(10)), "sdk"]
+
+PACK_MAGIC = b"O2NSHPK1"
+MOVIES_MAGIC = b"O2NROVL1"
+
+
+# --- the dump and its update -------------------------------------------------------
+
+def check_dump(profile, prof):
+    """Stops for a dump that the game would not start with, before anything
+    changes on the card: a module cut short, another update than the
+    profile's, game data with files missing."""
+    exefs = os.path.expanduser(local_path(prof, "exefs"))
+    for name in sorted(os.listdir(exefs)) if os.path.isdir(exefs) else []:
+        cut = o2n_profile.nso_cut_short(os.path.join(exefs, name))
+        if cut:
+            die("%s in %s is cut short: %d of %d bytes. Copy the dump again." %
+                (name, exefs, *cut))
+    try:
+        other = o2n_profile.dump_mismatch(profile, exefs)
+    except o2n_profile.ProfileError as e:
+        die(str(e))
+    if other:
+        die("%s Its %s is another build than module_id names." %
+            (o2n_profile.wrong_update(prof["version"], prof.get("game_version")), other))
+    missing = o2n_profile.romfs_shortfall(profile, exefs, prof["version"])
+    if missing:
+        die(missing)
+
+
+def version_sub(version):
+    """An update's folder in the game's folder; 0 is the base game."""
+    return "updates/%d" % version if version else "base"
+
+
+def card_sub(card, prof):
+    """The folder of the chosen update on this card. An older release may
+    have copied it under another number (earlier_version): while only that
+    folder is there, in use or parked, it stays the one, so that gigabytes
+    need no second copy. The runtime takes both."""
+    now = version_sub(prof["version"])
+    earlier = prof.get("earlier_version", "")
+    if not earlier.isdigit():
+        return now
+
+    def there(sub):
+        path = "%s/%s" % (game_folder(card, prof), sub)
+        return card.exists(path) or card.exists(path + PARKED)
+
+    before = version_sub(int(earlier))
+    return before if not there(now) and there(before) else now
+
+
+def park_updates(card, profile, prof):
+    """Leaves only the chosen update's folder in use, for a profile that has
+    several: the console starts the highest number it finds and takes code and
+    game data apart from each other, so two would mix. The others are renamed,
+    not deleted, and come back the same way. A rename that fails stops the
+    copy before it sends anything."""
+    if not o2n_profile.versions(profile):
+        return
+    game = game_folder(card, prof)
+    chosen = card_sub(card, prof)
+    in_use = ["base"] if "base" in card.list(game) else []
+    in_use += ["updates/" + n for n in card.list(game + "/updates") if n.isdigit()]
+
+    def rename(sub, name):
+        old = "%s/%s" % (game, sub)
+        try:
+            card.rename(old, posixpath.join(posixpath.dirname(old), name))
+        except (OSError, EOFError, FtpError, CardError) as e:
+            die("cannot rename %s to %s on the card (%s)" % (old, name, e))
+
+    for sub in in_use:
+        if sub != chosen:
+            ending, n = PARKED, 1
+            while card.exists("%s/%s%s" % (game, sub, ending)):  # keep what was parked before
+                n += 1
+                ending = "%s-%d" % (PARKED, n)
+            name = posixpath.basename(sub) + ending
+            rename(sub, name)
+            print("  parked   %s (as %s)" % (sub, name))
+    if chosen not in in_use and card.exists("%s/%s%s" % (game, chosen, PARKED)):
+        rename(chosen + PARKED, posixpath.basename(chosen))
+        print("  restored %s" % chosen)
+
+
+def push_exefs(card, exefs, game, sub):
+    """The dump's code modules to an update's folder of the game `game`."""
+    if game in (".", "..") or not re.fullmatch(r"[\w .()-]+", game, re.ASCII):
+        die("game name may only use letters, digits, space and ._()-")
+    found = [name for name in MODULES if os.path.isfile(os.path.join(exefs, name))]
+    if not {"main", "main.npdm"} <= set(found):
+        die("%s does not look like an ExeFS (main and main.npdm required)" % exefs)
+    folder = "%s/games/%s/%s/exefs" % (card.home, game, sub)
+    print("ExeFS -> " + folder)
+    for name in found:
+        card.put(os.path.join(exefs, name), "%s/%s" % (folder, name), full=True)
+
+
+# --- the shader pack and what lies beside it ------------------------------------------
+
+def pack_parts(pack):
+    """The files of a shader pack made in parts: shaders.pack, shaders.1.pack
+    and so on, up to the first number that is not there."""
+    stem = pack[:-len(".pack")] if pack.endswith(".pack") else pack
+    files = [pack]
+    for n in range(1, PACK_PARTS):
+        part = "%s.%d.pack" % (stem, n)
+        if not os.path.isfile(part):
+            break
+        files.append(part)
+    return files
+
+
+def need_pack(path):
+    with open(path, "rb") as f:
+        if f.read(len(PACK_MAGIC)) != PACK_MAGIC:
+            die("%s is not a shader pack (tools/host/o2n_shpack.py)" % path)
+
+
+def pack_keys(path):
+    """The shaders in a pack, by the keys of its index (nvn_pack.h): 16 bytes
+    each after a head of 16, the key first."""
+    with open(path, "rb") as f:
+        head = f.read(16)
+        if len(head) < 16 or not head.startswith(PACK_MAGIC):
+            die("%s is not a shader pack (tools/host/o2n_shpack.py)" % path)
+        count, = struct.unpack("<8xI4x", head)
+        index = f.read(count * 16)
+    if len(index) < count * 16:
+        die("%s: its index is cut short" % path)
+    return {key for key, in struct.iter_unpack("<Q8x", index)}
+
+
+def check_swap_targets(profile):
+    """Stops when a shader_swap names a shader that no pack for the console
+    has: the option would do nothing, without a word. Not checked when the
+    pack is not on this computer."""
+    prof = read_profile(profile)
+    lines = checks.Lines(profile)
+    options, _ = checks.options_and_patches(lines)
+    swaps = checks.shader_swaps(lines, options)
+    pack = os.path.expanduser(prof.get("shader_pack", ""))
+    if not swaps or not os.path.isfile(pack):
+        return
+    folder = os.path.dirname(pack)
+    files = pack_parts(pack)
+    if os.path.isfile(os.path.join(folder, PACK_FIX_NAME)):
+        files.append(os.path.join(folder, PACK_FIX_NAME))
+    known = set().union(*map(pack_keys, files))
+    missing = set()
+    for m in map(checks.SWAP.fullmatch, swaps):
+        if int(m["new"], 16) not in known:
+            missing.add("%s (%s)" % (m["new"].lower(), "@" + m["option"] if m["option"] else
+                                     "always"))
+    if missing:
+        die("shader_swap replacement(s) %s are in neither the shader pack nor %s in %s; "
+            "build the pack with tools/shaders/o2n_shbuild.py --profile %s (docs/usage.md)" %
+            (", ".join(sorted(missing)), PACK_FIX_NAME, folder, profile))
+
+
+def beside_pack(prof, name, required):
+    """A file in the folder of the profile's shader pack, or None."""
+    path = os.path.join(os.path.dirname(os.path.expanduser(prof.get("shader_pack", ""))), name)
+    if os.path.isfile(path):
+        return path
+    if required:
+        die("no %s next to the profile's shader_pack" % path)
+    return None
+
+
+def push_table(card, prof, name, magic, row, what, required):
+    """A table beside the pack: 16 bytes of head and rows of `row` bytes."""
+    path = beside_pack(prof, name, required)
+    if not path:
+        return
+    with open(path, "rb") as f:
+        table = f.read()
+    if not table.startswith(magic) or len(table) < 16 or (len(table) - 16) % row:
+        die("%s is not %s" % (path, what))
+    card.put_bytes(table, "%s/%s" % (game_folder(card, prof), name))
+
+
+def push_sbuf(card, prof, required=False):
+    push_table(card, prof, SBUF_NAME, b"O2NSBUF1", 48,
+               "a storage slot table (tools/host/o2n_shpack.py --sbuf-table)", required)
+
+
+def push_gsfold(card, prof, required=False):
+    push_table(card, prof, GSFOLD_NAME, b"O2NGSFD1", 128,
+               "a geometry shader fold table (tools/shaders/o2n_gsfold.py)", required)
+
+
+def push_fix(card, prof, required=False):
+    """The fix pack, whose shaders count before the pack's. When this computer
+    has none (any more), the console's copy goes: it is older than the pack."""
+    path = beside_pack(prof, PACK_FIX_NAME, required)
+    target = "%s/%s" % (game_folder(card, prof), PACK_FIX_NAME)
+    if path:
+        need_pack(path)
+        # Checked in full: one shader made again leaves the size as it was.
+        card.put(path, target, full=True)
+    elif card.remove(target):
+        print("  removed stale %s" % PACK_FIX_NAME)
+
+
+def push_pack(card, prof):
+    """The shader pack with all that belongs to it."""
+    parts = pack_parts(os.path.expanduser(prof["shader_pack"]))
+    names = [PACK_NAME] + [PACK_PART_FMT % n for n in range(1, PACK_PARTS)]
+    folder = game_folder(card, prof)
+    for path, name in zip(parts, names):
+        need_pack(path)
+        card.put(path, "%s/%s" % (folder, name))
+    push_sbuf(card, prof)
+    push_gsfold(card, prof)
+    push_fix(card, prof)
+    for name in names[len(parts):]:  # the runtime would still read them
+        if card.remove("%s/%s" % (folder, name)):
+            print("  removed stale %s" % name)
+
+
+def push_movies(card, prof):
+    path = os.path.expanduser(prof["movie_pack"])
+    try:
+        with open(path, "rb") as f:
+            ours = f.read(len(MOVIES_MAGIC)) == MOVIES_MAGIC
+    except OSError as e:
+        die("cannot read the profile's movie_pack %s (%s)" % (path, e))
+    if not ours:
+        die("%s is not a RomFS overlay pack (tools/host/o2n_movies.py)" % path)
+    card.put(path, "%s/%s" % (game_folder(card, prof), MOVIES_NAME))
+
+
+# --- the title and the settings app -------------------------------------------------------
+
+def built_title(repo, profile):
+    """(the title file `make game` built, its name without .nsp)."""
+    prof = read_profile(profile)
+    path = o2n_profile.nsp_path(repo, prof["name"], prof["folder"])
+    if not os.path.isfile(path):
+        die("%s not found; run 'make game PROFILE=%s'" % (path, profile))
+    return path, o2n_profile.title_name(prof["name"], prof["folder"])
+
+
+def push_title(card, title):
+    path, name = title
+    card.put(path, "%s/install/%s.nsp" % (card.home, name), full=True)
+
+
+def push_settings_app(card, repo):
+    """The Rescue app and then the settings app, from one build. False when
+    neither is built. A build with files missing or mixed stops the copy, and
+    what the console has stays."""
+    import o2n_payload
+    build = Path(repo) / "build"
+    if not any((build / name).exists() for name in o2n_payload.NAMES[1:]):
+        return False
+    try:
+        o2n_payload.verify(build)
+    except (OSError, ValueError) as e:
+        raise CardError("Fetch or rebuild the complete Switch toolkit. %s" % e) from e
+    app, target = str(build / "PKP2NX.nro"), card.home + "/PKP2NX.nro"
+    o2n_card.put_rescue(card, str(build / "PKP2NX-Rescue.nro"))
+    card.put(app, target, full=True)
+    if not card.same(app, 0, os.path.getsize(app), target, True):
+        raise CardError("Settings failed final verification")
+    retire_old_settings(card)
+    return True
+
+
+def retire_old_settings(card):
+    """Moves the settings app of old setups, Ounce2NX.nro, out of the Homebrew
+    Menu to updates/retired/ on the card. Where it is now, or None when there
+    was none."""
+    old = card.home + "/Ounce2NX.nro"
+    if not card.exists(old):
+        return None
+    folder = card.home + "/updates/retired"
+    card.mkdirs(folder)
+    kept, n = folder + "/Ounce2NX.nro", 0
+    while card.exists(kept):
+        n += 1
+        kept = "%s/Ounce2NX-%d.nro" % (folder, n)
+    try:
+        card.rename(old, kept)
+    except CardError:
+        copy_over(card, old, kept)  # USB on Windows renames only inside a folder
+    print("  old settings app Ounce2NX.nro kept as %s" % kept)
+    return kept
+
+
+def copy_over(card, old, new):
+    """Moves a file on the card by way of this computer; the old one goes
+    only after the new one was read back."""
+    with work_folder("o2n-retire-") as tmp:
+        local = os.path.join(tmp, "app.nro")
+        card.get(old, local)
+        card.put(local, new, full=True)
+        if not card.same(local, 0, os.path.getsize(local), new, True):
+            raise CardError("The old settings app did not copy to %s" % new)
+        card.remove(old)

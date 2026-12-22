@@ -5,15 +5,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Rectangles and text in a 32-bit pixel buffer. */
 #define O2N_GLYPH_W 16u
 #define O2N_GLYPH_H 16u
 
 typedef struct {
-    const uint16_t *glyphs;
-    uint32_t first;
-    uint32_t count;
+    const uint16_t *glyphs;          /* a row of bits per line */
+    uint32_t first;                  /* first character */
+    uint32_t count;                  /* how many */
 } O2nFont;
 
+/* both clip to the buffer; the text call returns where it ended */
 void o2n_fill_rect(uint32_t *px, uint32_t stride, uint32_t width, uint32_t height, uint32_t x,
                    uint32_t y, uint32_t w, uint32_t h, uint32_t colour);
 uint32_t o2n_draw_text(uint32_t *px, uint32_t stride, uint32_t width, uint32_t height, uint32_t x,

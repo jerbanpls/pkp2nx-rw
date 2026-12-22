@@ -62,8 +62,9 @@ class LogTest(unittest.TestCase):
             thread.start()
             try:
                 (self.repo / "scripts").mkdir()
-                for name in ("sdftp.py", "o2n_card.py", "o2n_profile.py"):
-                    shutil.copy(ROOT / "scripts" / name, self.repo / "scripts")
+                for pattern in ("sdftp*.py", "card_*.py", "o2n_card.py", "o2n_profile.py"):
+                    for part in (ROOT / "scripts").glob(pattern):
+                        shutil.copy(part, self.repo / "scripts")
                 (self.repo / "tools").mkdir()
                 shutil.copytree(ROOT / "tools/logdrop", self.repo / "tools/logdrop")
                 rid = subprocess.check_output([sys.executable, self.repo / "scripts/sdftp.py",

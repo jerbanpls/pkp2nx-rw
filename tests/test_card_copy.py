@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""scripts/sdftp.py against an FTP server that fails as a console does, and
+against a card folder: whatever happens in the middle of a copy, the card has
+the old file or the whole new one, and the next run finishes the copy.
+
+Run: python3 -I tests/test_card_copy.py (made-up files, this computer only)
+"""
+import contextlib
+import io
+import os
+import random
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(REPO / "scripts"), str(REPO / "tests")]
+import sdftp  # noqa: E402
+import sdftp_romfs  # noqa: E402
+from ftp_fixture import FtpCard  # noqa: E402
+from sdftp_remove import rm_allowed  # noqa: E402
+
+HOME = "/switch/pkp2nx"
+TITLE = HOME + "/install/Demo.nsp"
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="o2n-copy-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.sd = self.tmp / "card"
+        self.new = random.Random(1).randbytes(300000)
+        self.write("card/switch/pkp2nx/install/Demo.nsp", b"the old title")
+        self.write("repo/build/games/Demo.nsp", self.new)
+        self.write("dump/exefs/main", b"code")
+        self.write("dump/exefs/main.npdm", b"npdm")
+        for n in range(5):
+            self.write("dump/romfs/a/%d.bin" % n, random.Random(n).randbytes(n * 30000 + 5))
+        self.profile = self.write("demo.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n"
+                                  "exefs = %s\n" % (self.tmp / "dump/exefs"))
+        for change in (patch.object(sdftp, "REPO", str(self.tmp / "repo")),
+                       patch.object(sdftp_romfs, "PAUSE", 0), patch.dict(os.environ)):
+            change.start()
+            self.addCleanup(change.stop)
+        os.environ.pop("O2N_OUTPUT", None)
+
+    def write(self, name, data):
+        path = self.tmp / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data if isinstance(data, bytes) else data.encode())
+        return path
+
+    def serve(self):
+        server = FtpCard(self.sd)
+        server.__enter__()
+        self.addCleanup(server.__exit__)
+        os.environ.update({k: v for k, v in server.environment().items() if k.startswith("O2N_")})
+        return server
+
+    def sdftp(self, *words):
+        """(exit code, what was printed) of one run."""
+        said = io.StringIO()
+        with patch.object(sys, "argv", ["sdftp.py", *map(str, words)]), \
+                contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+            try:
+                sdftp.main()
+                code = 0
+            except SystemExit as e:
+                code = e.code
+            except (OSError, EOFError) as e:
+                code = repr(e)
+        return code, said.getvalue()
+
+    def on_card(self, path):
+        place = self.sd / path.strip("/")
+        return place.read_bytes() if place.is_file() else None
+
+    def assert_romfs_whole(self):
+        for path in (self.tmp / "dump/romfs").rglob("*.bin"):
+            rel = path.relative_to(self.tmp / "dump/romfs").as_posix()
+            self.assertEqual(self.on_card(HOME + "/games/demo/base/romfs/" + rel), path.read_bytes(), rel)
+        self.assertEqual(list(self.sd.rglob("*.part")), [])
+
+
+class Ftp(Case):
+    def test_order_of_one_file(self):
+        server = self.serve()
+        self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
+        self.assertEqual(server.changes(), ["STOR %s.part" % TITLE, "DELE " + TITLE,
+                                            "RNFR %s.part" % TITLE, "RNTO " + TITLE])
+        # The new file was read back in full before the old one went.
+        read = server.log.index("RETR %s.part" % TITLE)
+        self.assertLess(read, server.log.index("DELE " + TITLE))
+        self.assertEqual(self.on_card(TITLE), self.new)
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertEqual((code, len(server.changes())), (0, 4))
+        self.assertIn("  same     " + TITLE, said)
+
+    def test_a_cut_copy_leaves_the_old_file_and_goes_on(self):
+        server = self.serve()
+        server.cut = [("STOR", 100000)]
+        self.assertNotEqual(self.sdftp("push-nsp", self.profile)[0], 0)
+        self.assertEqual(self.on_card(TITLE), b"the old title")
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertEqual((code, self.on_card(TITLE)), (0, self.new))
+        self.assertIn("resumed at 100000", said)
+        self.assertIn("APPE %s.part" % TITLE, server.changes())
+
+    def test_a_stop_between_removing_and_renaming(self):
+        server = self.serve()
+        os.unlink(self.sd / TITLE.strip("/"))
+        self.write("card%s.part" % TITLE, self.new)
+        self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
+        self.assertEqual(server.changes(), ["RNFR %s.part" % TITLE, "RNTO " + TITLE])
+        self.assertEqual(self.on_card(TITLE), self.new)
+
+    def test_half_of_another_file(self):
+        self.serve()
+        self.write("card%s.part" % TITLE, b"z" * 5000)
+        code, said = self.sdftp("push-nsp", self.profile)
+        self.assertEqual((code, self.on_card(TITLE), self.on_card(TITLE + ".part")),
+                         (1, b"the old title", None))
+        self.assertIn("verification failed", said)
+        self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)
+        self.assertEqual(self.on_card(TITLE), self.new)
+
+    def test_game_data_over_a_bad_connection(self):
+        server = self.serve()
+        server.cut = [("STOR", 1000), ("APPE", 3000), ("STOR", 50000), ("APPE", 100)]
+        code, said = self.sdftp("push-romfs", self.profile)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(said.count("reconnecting to resume"), 4)
+        self.assertEqual(server.cut, [])
+        self.assert_romfs_whole()
+        # The list of what should be there goes before the files.
+        first = next(c for c in server.changes() if c.startswith("STOR"))
+        self.assertTrue(first.endswith("/romfs.o2n-expect.part"), first)
+
+    def test_five_failures_stop_and_the_next_run_finishes(self):
+        server = self.serve()
+        server.cut = [("STOR", 1000)] + [("APPE", 1)] * 4
+        code, said = self.sdftp("push-romfs", self.profile)
+        self.assertEqual(code, 1, said)
+        self.assertIn("run again to resume (finished files are skipped)", said)
+        server.cut = []
+        self.assertEqual(self.sdftp("push-romfs", self.profile)[0], 0)
+        self.assert_romfs_whole()
+
+    def test_an_empty_file(self):
+        self.serve()
+        self.write("dump/romfs/a/empty.bin", b"")
+        code, said = self.sdftp("push-romfs", self.profile)
+        self.assertEqual(code, 0, said)
+        self.assert_romfs_whole()
+
+    def test_a_pack_has_no_index_until_it_is_whole(self):
+        shutil.copytree(REPO / "tools/host", self.tmp / "repo/tools/host",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        server = self.serve()
+        pack = HOME + "/games/demo/base/romfs.o2n-pack"
+        self.assertEqual(self.sdftp("push-romfs", self.profile, "--pack")[0], 0)
+        self.write("dump/romfs/a/more.bin", b"m" * 90000)
+        server.cut = [("STOR", 10), *[("APPE", 10)] * 4]
+        self.assertEqual(self.sdftp("push-romfs", self.profile, "--pack")[0], 1)
+        self.assertIsNone(self.on_card(pack + "/index"))
+        self.assertEqual(self.sdftp("push-romfs", self.profile, "--pack")[0], 0)
+        self.assertEqual(self.on_card(pack + "/index"),
+                         (self.tmp / "dump/romfs.o2n-pack/index").read_bytes())
+        self.assertEqual(self.on_card(pack + "/0"), (self.tmp / "dump/romfs.o2n-pack/0").read_bytes())
+
+    def test_an_update_that_cannot_be_parked_stops_before_the_copy(self):
+        folder = self.tmp / "two"
+        self.write("two/profile.ini", "name = Demo\nfolder = demo\ntitle_id = 0x0100000000abc000\n")
+        self.write("two/local.ini", "exefs = %s\n" % (self.tmp / "dump/exefs"))
+        (folder / "versions/5").mkdir(parents=True)
+        (folder / "versions/9").mkdir()
+        self.write("card%s/games/demo/updates/5/exefs/main" % HOME, b"other")
+        server = self.serve()
+        server.refuse = {"RNFR": "550 no"}
+        code, said = self.sdftp("push-code", folder)
+        self.assertEqual(code, 1)
+        self.assertIn("cannot rename %s/games/demo/updates/5 to 5.off" % HOME, said)
+        self.assertFalse([c for c in server.changes() if c.startswith("STOR")])
+        server.refuse = {}
+        self.assertEqual(self.sdftp("push-code", folder)[0], 0)
+        self.assertEqual(self.on_card(HOME + "/games/demo/updates/5.off/exefs/main"), b"other")
+        self.assertEqual(self.on_card(HOME + "/games/demo/updates/9/exefs/main"), b"code")
+
+
+class Folder(Case):
+    def test_nothing_outside_the_folder(self):
+        self.write("card/secret.txt", b"mine")
+        self.write("card/switch/other.nro", b"other")
+        for path in ("/secret.txt", HOME + "/../other.nro", HOME + "x/file", HOME, HOME + "/card-id"):
+            code, said = self.sdftp("--via", self.sd, "rm", path)
+            self.assertEqual(code, 1, path)
+            self.assertIn("refusing", said)
+        self.assertEqual(self.on_card("/secret.txt"), b"mine")
+        self.assertEqual(self.on_card("/switch/other.nro"), b"other")
+
+    @unittest.skipIf(os.name == "nt", "links need rights on Windows")
+    def test_a_link_out_of_the_card(self):
+        outside = self.write("outside/keep.txt", b"keep").parent
+        shutil.rmtree(self.sd / "switch/pkp2nx/install")
+        os.symlink(outside, self.sd / "switch/pkp2nx/install")
+        code, said = self.sdftp("--via", self.sd, "push-nsp", self.profile)
+        self.assertEqual(code, 1)
+        self.assertIn("card path leaves", said)
+        self.assertEqual([p.name for p in outside.iterdir()], ["keep.txt"])
+
+    def test_removing_a_game(self):
+        self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)
+        self.assert_romfs_whole()
+        self.write("card%s/games/other/settings.ini" % HOME, b"x")
+        before = sorted(self.sd.rglob("*"))
+        code, said = self.sdftp("--via", self.sd, "rm-game", self.profile, "all")
+        self.assertEqual((code, sorted(self.sd.rglob("*"))), (0, before))  # without --yes: a list
+        self.assertEqual(len(re.findall("would remove", said)), 2)
+        self.assertEqual(self.sdftp("--via", self.sd, "rm-game", self.profile, "all", "--yes")[0], 0)
+        self.assertIsNone(self.on_card(TITLE))
+        self.assertEqual([p.name for p in (self.sd / "switch/pkp2nx/games").iterdir()], ["other"])
+
+    def test_the_guard_of_removal(self):
+        game = HOME + "/games/demo"
+        for path in (game, game + "/base/romfs", TITLE, TITLE + ".part"):
+            self.assertTrue(rm_allowed(HOME, "demo", "Demo", path), path)
+        for path in (HOME, HOME + "/games", game + "2", game + "/../other", game + "/", game + "//x",
+                     HOME + "/install", HOME + "/install/Other.nsp", "/switch"):
+            self.assertFalse(rm_allowed(HOME, "demo", "Demo", path), path)
+        for folder in ("", ".", "..", "a/b"):
+            self.assertFalse(rm_allowed(HOME, folder, "Demo", "%s/games/%s" % (HOME, folder)), folder)
+        self.assertFalse(rm_allowed(HOME, "demo", "..", HOME + "/install/...nsp"))
+
+
+if __name__ == "__main__":
+    unittest.main()

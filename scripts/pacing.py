@@ -1,117 +1,116 @@
 #!/usr/bin/env python3
-"""Lists the frame pacing summaries of a runtime log, one window a row.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""A table of the frame pacing reports in runtime logs, to compare two runs.
 
 usage: python3 -I scripts/pacing.py [--from FRAME] <log> [...]
 
-For each summary window (600 frames): the frames, ms between presents, the
-frames of 34 ms or more, presents at interval 2 and 3 (30 and 20 fps), GPU
-busy and the GPU's gap from a frame's end to the next one's first submit (ms
-a frame), window texture waits (ms a frame), the game threads' other waits for the GPU
-("fence", the display's wait taken out) and what is left of the frame
-("path": ms - window - fence, the CPU side), and, when the log has them,
-gpu_frame_ahead's state (on/off), its early answers and the service calls
-that waited for the GPU first (a frame), compressed chunks brought back (ms a
-frame), starvation relief pauses, the GPU clock against the CPU clock
-(the smallest and largest GPU end minus present, ms), and lock_spin's state
-with its checking time on all threads (ms a frame). A field the log lacks is
-"-". With gpu_frame_ahead = alternate, the on and off rows compare the same
-play; lock_spin = alternate switches every 600 frames, frame ahead every
-1200, so compare rows where only one of the two differs.
-Run it on two logs to compare them.
-"""
+The runtime sums up every 600 frames; each such window is a row. "-" stands
+where the log has nothing. Times are ms a frame unless something else is said.
 
+  ms, 34+        between presents; frames that took 34 ms or longer
+  30fps, 20fps   presents that waited for two, three screen refreshes
+  GPU, gap       GPU at work; GPU idle between two frames
+  win            wait for a window texture
+  fence          the game's other waits for the GPU
+  path           what is left of ms: the CPU's side
+  fa, early, settle   gpu_frame_ahead on or off; frame fences it answered early
+                 and calls that waited for the GPU first (both a frame)
+  restor, relief unpacking compressed memory; pauses when memory ran short
+  GPU clock      the least and the most ms from a present to the GPU's end
+  lock spin      lock_spin on or off; checking on all threads
+
+With gpu_frame_ahead or lock_spin set to alternate, a log compares with
+itself: the first changes every 1200 frames, the second every 600, so take
+rows that differ in one of them only.
+"""
 import re
 import sys
 
-HEAD = re.compile(r"frame pacing: frames (\d+)-(\d+): ([\d.]+) ms between presents on average; "
-                  r"under 20 ms (\d+), 20-34 (\d+), 34-50 (\d+), 50-67 (\d+), 67-100 (\d+), "
-                  r"100-200 (\d+), 200 or more (\d+)")
-FIELDS = {
-    "int": re.compile(r"presents by interval: 1 (\d+), 2 (\d+), 3 (\d+)"),
-    "gpu": re.compile(r"frame pacing: GPU busy ([\d.]+) ms a frame \("),
-    "gap": re.compile(r"([\d.]+) from a frame's end to the next one's first submit"),
-    "gw": re.compile(r"game threads waited [\d.]+ ms a frame in service calls, ([\d.]+) ms for the "
-                     r"GPU or the display"),
-    "win": re.compile(r"waits for a window texture \(gpu_present_wait game\): ([\d.]+) ms a frame"),
-    "fa": re.compile(r"frame fence waits answered before the GPU had passed their fence ([\d.]+) a "
-                     r"frame \(sync (\d+)\).*?; ([\d.]+) service\s+calls a frame waited for that GPU "
-                     r"work first.*?it was (on|off) in these frames"),
-    "clk": re.compile(r"GPU clock: a frame's GPU end minus its present on the CPU clock "
-                      r"(-?[\d.]+) to (-?[\d.]+) ms"),
-    "ls": re.compile(r"([\d.]+) ms a frame checking on all threads; it was (on|off) in these "
-                     r"frames"),
-    "zr": re.compile(r"compressed chunks brought back \(([\d.]+) ms a frame\), (\d+) starvation "
-                     r"relief pauses"),
-}
+NUM = r"([\d.]+)"
+WINDOW = re.compile(r"frame pacing: frames (\d+)-(\d+): " + NUM + " ms between presents on average; " +
+                    ", ".join(span + r" (\d+)" for span in (
+                        "under 20 ms", "20-34", "34-50", "50-67", "67-100", "100-200",
+                        "200 or more")))
+
+# The other lines of a report, and which columns their numbers fill. "waits",
+# "least", "most", "checking" and "spin" are no columns: see with_sums().
+REPORTS = [(re.compile(text), columns) for text, columns in (
+    (r"presents by interval: 1 \d+, 2 (\d+), 3 (\d+)", ("30fps", "20fps")),
+    (r"frame pacing: GPU busy " + NUM + r" ms a frame \(", ("GPU",)),
+    (NUM + " from a frame's end to the next one's first submit", ("gap",)),
+    (r"game threads waited [\d.]+ ms a frame in service calls, " + NUM +
+     " ms for the GPU or the display", ("waits",)),
+    (r"waits for a window texture \(gpu_present_wait game\): " + NUM + " ms a frame", ("win",)),
+    ("frame fence waits answered before the GPU had passed their fence " + NUM +
+     r" a frame \(sync \d+\).*?; " + NUM + r" service\s+calls a frame waited for that GPU work "
+     "first.*?it was (on|off) in these frames", ("early", "settle", "fa")),
+    ("GPU clock: a frame's GPU end minus its present on the CPU clock "
+     r"(-?[\d.]+) to (-?[\d.]+) ms", ("least", "most")),
+    (NUM + " ms a frame checking on all threads; it was (on|off) in these frames",
+     ("checking", "spin")),
+    (r"compressed chunks brought back \(" + NUM + r" ms a frame\), (\d+) starvation relief pauses",
+     ("restor", "relief")))]
+
+TABLE = (("frames", -13), ("ms", 6), ("34+", 5), ("30fps", 5), ("20fps", 5), ("GPU", 6), ("gap", 6),
+         ("win", 6), ("fence", 6), ("path", 6), ("fa", 4), ("early", 6), ("settle", 6),
+         ("restor", 6), ("relief", 6), ("GPU clock", 15), ("lock spin", 9))
 
 
-def read(path, first):
-    rows = []
-    cur = None
-    with open(path, errors="replace") as f:
-        for line in f:
-            m = HEAD.search(line)
-            if m:
-                if cur:
-                    rows.append(cur)
-                g = m.groups()
-                cur = {"from": int(g[0]), "to": int(g[1]), "ms": g[2],
-                       "slow": sum(int(x) for x in g[5:])}
-                continue
-            if not cur:
-                continue
-            for k, rx in FIELDS.items():
-                if k not in cur:
-                    m = rx.search(line)
-                    if m:
-                        cur[k] = m.groups()
-    if cur:
-        rows.append(cur)
-    return [r for r in rows if r["to"] >= first]
+def windows(path):
+    """The windows of a log, each a dict of what the log says about it."""
+    out = []
+    with open(path, errors="replace") as log:
+        for line in log:
+            head = WINDOW.search(line)
+            if head:
+                first, last, ms, _, _, *slow = head.groups()
+                out.append({"frames": "%s-%s" % (int(first), int(last)), "last": int(last),
+                            "ms": ms, "34+": sum(map(int, slow))})
+            elif out:
+                for form, columns in REPORTS:
+                    # The first line of a kind counts.
+                    found = columns[0] not in out[-1] and form.search(line)
+                    if found:
+                        out[-1].update(zip(columns, found.groups()))
+    return out
 
 
-def show(path, rows):
+def with_sums(window):
+    """The window with the columns that more than one number makes."""
+    w = dict(window)
+    if "waits" in w and "win" in w:
+        fence = float(w["waits"]) - float(w["win"])
+        w["fence"] = "%.1f" % fence
+        w["path"] = "%.1f" % (float(w["ms"]) - float(w["win"]) - fence)
+    if "least" in w:
+        w["GPU clock"] = "%(least)s..%(most)s" % w
+    if "spin" in w:
+        w["lock spin"] = "%(spin)s %(checking)s" % w
+    return w
+
+
+def print_table(path, since):
     print(path)
-    print("%-13s %6s %5s %5s %5s %6s %6s %6s %6s %6s %4s %6s %6s %6s %6s %15s %9s" %
-          ("frames", "ms", "34+", "30fps", "20fps", "GPU", "gap", "win", "fence", "path", "fa",
-           "early", "settle", "restor", "relief", "GPU clock", "lock spin"))
-    for r in rows:
-        i = r.get("int")
-        fa = r.get("fa")
-        zr = r.get("zr")
-        ck = r.get("clk")
-        ls = r.get("ls")
-        fence = path = "-"
-        if "gw" in r and "win" in r:
-            fw = float(r["gw"][0]) - float(r["win"][0])
-            fence = "%.1f" % fw
-            path = "%.1f" % (float(r["ms"]) - float(r["win"][0]) - fw)
-        print("%-13s %6s %5d %5s %5s %6s %6s %6s %6s %6s %4s %6s %6s %6s %6s %15s %9s" % (
-            "%d-%d" % (r["from"], r["to"]), r["ms"], r["slow"],
-            i[1] if i else "-", i[2] if i else "-",
-            r["gpu"][0] if "gpu" in r else "-", r["gap"][0] if "gap" in r else "-",
-            r["win"][0] if "win" in r else "-", fence, path,
-            fa[3] if fa else "-", fa[0] if fa else "-", fa[2] if fa else "-",
-            zr[0] if zr else "-", zr[1] if zr else "-",
-            "%s..%s" % ck if ck else "-", "%s %s" % (ls[1], ls[0]) if ls else "-"))
+    form = " ".join("%%%ds" % width for _, width in TABLE)
+    print(form % tuple(name for name, _ in TABLE))
+    for window in windows(path):
+        if window["last"] >= since:
+            cells = with_sums(window)
+            print(form % tuple(cells.get(name, "-") for name, _ in TABLE))
 
 
 def main(argv):
-    first = 1
-    paths = []
-    i = 1
-    while i < len(argv):
-        if argv[i] == "--from" and i + 1 < len(argv):
-            first = int(argv[i + 1])
-            i += 2
-            continue
-        paths.append(argv[i])
-        i += 1
-    if not paths:
-        print(__doc__.strip().splitlines()[2], file=sys.stderr)
+    words, since = list(argv[1:]), 1
+    while "--from" in words[:-1]:
+        i = words.index("--from")
+        since = int(words[i + 1])
+        del words[i:i + 2]
+    if not words:
+        print("usage: python3 -I scripts/pacing.py [--from FRAME] <log> [...]", file=sys.stderr)
         return 2
-    for p in paths:
-        show(p, read(p, first))
+    for path in words:
+        print_table(path, since)
     return 0
 
 
