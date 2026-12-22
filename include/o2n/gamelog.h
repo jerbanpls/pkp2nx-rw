@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* Listening in on game functions: its own log lines (game.ini game_log) and
+   up to O2N_PROBE_MAX chosen instructions (game.ini probe). The entries are
+   assembly (src/runtime/hook_asm.s) and hand over the saved registers. */
 #pragma once
 
 #include <stddef.h>
@@ -10,23 +13,35 @@
 #include "o2n/patch.h"
 #include "o2n/peek.h"
 
-#define O2N_GAME_LOG_LINES 2000u
-#define O2N_GAME_LOG_PEEKED 6u
-#define O2N_PROBE_SHOWN 4u
-#define O2N_PROBE_VALUES 64u
+/* ---- The game's log function ---- */
+
+#define O2N_GAME_LOG_LINES 2000u /* lines taken over from one run at most */
+#define O2N_GAME_LOG_PEEKED 6u   /* lines that also show the values of set_peeks */
 
 void o2n_game_log_entry(void);
-void o2n_game_log_frame(const char *fmt, const uint64_t *gp,
-                        const uint64_t *cs, uint64_t lr, uint64_t sp);
-void o2n_game_log_set_peeks(const O2nPeek *p, uint32_t n);
-uint32_t o2n_probe_hits(uint32_t *out, uint32_t max);
-void o2n_probe_name(uint32_t i, char *out, size_t size);
+void o2n_game_log_frame(const char *format, const uint64_t *arg_regs, const uint64_t *saved_regs,
+                        uint64_t lr, uint64_t sp);
+void o2n_game_log_set_peeks(const O2nPeek *peeks, uint32_t n);
+uint32_t o2n_game_log_count(void);
+
+/* ---- Probes ---- */
+
+#define O2N_PROBE_SHOWN 4u   /* hits of a probe written out in full */
+#define O2N_PROBE_VALUES 64u /* different values remembered for each probe */
+
 void o2n_probe_entry(void);
-void o2n_probe_frame(uint32_t index, uint64_t *regs);
-void o2n_probe_set(const O2nPatch *p, uint32_t n,
-                   const O2nPeekCond *c, uint32_t nc);
-void o2n_probe_set_values(const O2nPeek *v, uint32_t nv);
+void o2n_probe_frame(uint32_t slot, uint64_t *regs);
+
+/* What to watch: the places, the condition for a hit, the values to show. */
+void o2n_probe_set(const O2nPatch *places, uint32_t n, const O2nPeekCond *conds, uint32_t nconds);
+void o2n_probe_set_values(const O2nPeek *values, uint32_t n);
+
+/* Slots with a job of their own, each on one register: the present gate, the
+   scene's GPU time, the frame steps (o2n/config.h). */
 void o2n_probe_set_gate(uint32_t slot, uint32_t reg);
 void o2n_probe_set_load(uint32_t slot, uint32_t reg);
 void o2n_probe_set_steps(uint32_t slot, uint32_t reg);
-uint32_t o2n_game_log_count(void);
+
+/* For the reports: hits so far of each probe, and the name of one. */
+uint32_t o2n_probe_hits(uint32_t *out, uint32_t max);
+void o2n_probe_name(uint32_t slot, char *out, size_t size);

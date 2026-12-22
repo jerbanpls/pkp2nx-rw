@@ -4,56 +4,76 @@
 #ifndef O2N_CPULOAD_H
 #define O2N_CPULOAD_H
 
+/* Where processor time goes, for the frame pacing report: what one watched
+   thread waits for, and how long every thread ran between two reports. */
+
 #include <stdint.h>
 
-#define O2N_FW_DEPTH 8
-#define O2N_CPU_SEEN 256
+/* ---- Waits of one thread ---- */
 
+/* The kinds a kernel call is counted under; the names say what is waited for. */
 enum {
-    O2N_FW_CONDVAR = 0,
-    O2N_FW_LOCK,
-    O2N_FW_SYNC,
-    O2N_FW_ADDRESS,
-    O2N_FW_SLEEP,
-    O2N_FW_IPC,
-    O2N_FW_OTHER,
+    O2N_FW_CONDVAR = 0, /* a condition variable */
+    O2N_FW_LOCK,        /* a mutex another thread holds */
+    O2N_FW_SYNC,        /* events and other handles */
+    O2N_FW_ADDRESS,     /* a word in memory */
+    O2N_FW_SLEEP,       /* time */
+    O2N_FW_IPC,         /* an answer from a system service */
+    O2N_FW_OTHER,       /* every other call */
     O2N_FW_KINDS
 };
 
+uint32_t o2n_fw_kind(uint32_t svc);
+const char *o2n_fw_kind_name(uint32_t kind);
+
+/* Return addresses kept of a long wait, innermost first. */
+#define O2N_FW_DEPTH 8
+
+/* ticks and calls only grow. The two "longest" records start again when the
+   reader writes 0 to them; their places are written before their times. */
 typedef struct {
-    uint64_t ticks[O2N_FW_KINDS];
-    uint64_t calls[O2N_FW_KINDS];
+    uint64_t ticks[O2N_FW_KINDS], calls[O2N_FW_KINDS];
+
+    /* the longest call that was not a sleep */
     uint64_t longest;
     uint32_t longest_svc;
     uint64_t longest_at[O2N_FW_DEPTH];
+
+    /* the longest sleep, and the nanoseconds it asked for */
     uint64_t sleep_longest;
     int64_t sleep_asked;
     uint64_t sleep_at[O2N_FW_DEPTH];
 } O2nFrameWaits;
 
+/* ---- Running time of every thread ---- */
+
+#define O2N_CPU_SEEN 256
+
+/* A thread's total at the last look; pass says which look that was. */
 typedef struct {
-    uint64_t tid;
-    uint64_t cpu;
+    uint64_t tid, cpu;
     uint32_t pass;
 } O2nCpuSeen;
 
 typedef struct {
     O2nCpuSeen e[O2N_CPU_SEEN];
-    uint32_t pass;
-    uint32_t full;
+    uint32_t pass; /* the current look */
+    uint32_t full; /* threads that found no free entry */
 } O2nCpuTable;
 
+/* Start a look, then ask for each thread how much its total grew since the last. */
+void o2n_cpu_begin(O2nCpuTable *table);
+uint64_t o2n_cpu_delta(O2nCpuTable *table, uint64_t tid, uint64_t total);
+
+/* ---- The largest few of many values ---- */
+
 typedef struct {
-    uint64_t id;
-    uint64_t value;
+    uint64_t id, value;
     uint32_t extra;
 } O2nTopItem;
 
-uint32_t o2n_fw_kind(uint32_t svc);
-const char *o2n_fw_kind_name(uint32_t kind);
-void o2n_cpu_begin(O2nCpuTable *t);
-uint64_t o2n_cpu_delta(O2nCpuTable *t, uint64_t tid, uint64_t cpu);
-void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have,
-                 uint64_t id, uint64_t value, uint32_t extra);
+/* Sorts one item into top[0..n), largest first; *have counts those in use. */
+void o2n_top_add(O2nTopItem *top, uint32_t n, uint32_t *have, uint64_t id, uint64_t value,
+                 uint32_t extra);
 
 #endif
