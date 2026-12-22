@@ -1,41 +1,34 @@
-// Pokopia: the texture size cap. Source of patches/10-texture-cap.ini: run
-// scripts/o2n_cave.py on this file after a change.
+// The Texture detail row: a size cap for the game's textures. After a change
+// run scripts/o2n_cave.py on this file; it writes patches/10-texture-cap.ini.
 //
-// The game's texture loader (main+0x1797ac0, x1 = the G1T texture header,
-// x4 = its extended header or 0, w3 = the caller's cap as log2 of the
-// longest side) leaves out the levels above a size cap for every texture
-// with two or more levels. Each resource's properties overwrite the callers'
-// cap with their own (none, 0x7fffffff), and without a cap the game runs out
-// of memory between the menu and the world. At both places the loader
-// reads that cap (main+0x1797bf4, main+0x1797c08: "mov w8,#0x7fffffff",
-// then "cmp w3,w8"), the code here sets w3 and goes on where the loader
-// cuts the chain (main+0x1797c14). w0 (the levels left out so far), x1 and
-// x4 stay; w8..w14 are free there.
+// The loader of G1T textures (main+0x1797ac0) drops the top mip levels of a
+// texture that is larger than a cap. Its arguments: x1 the texture header,
+// x4 the extended header or 0, w3 the cap the caller asks for, as log2 of the
+// side. It applies to textures with two or more levels. A resource's own
+// properties replace the caller's cap with "none" (0x7fffffff), and then
+// memory runs out on the way from the menu into the world. The loader reads
+// that property in two places (main+0x1797bf4 and main+0x1797c08); each is
+// sent here. The code puts the cap to use in w3 and joins the loader where it
+// cuts the mip chain (main+0x1797c14). w0, x1 and x4 must survive; w8 to w14 are
+// ours.
 //
-// The cap is the Texture detail row's: 128 (the default), 256 or 512 on
-// the longest side, or Full, the game's own code (no cap). A world scene's
-// textures with levels take about 100 MiB at 128 and about three times
-// that at 256. 512 (about 900 MiB) and Full (about 2.9 GB) may not fit in
-// memory. They are choices for the player, never the default.
+// The row's choices, as the cap on the longest side: 128 (default), 256,
+// 512, and two mixed ones that give colour textures (BC1, G1T format 0x60,
+// and BC7, 0x66) twice the cap of the rest: "256 colour" is 256/128, "512
+// colour" is 512/256. Full is the game's own code and needs none of this.
+// Memory of a world scene's mipped textures, 128 measured and the others
+// estimated from it: about 100 MiB at 128, three times that at 256, 215 MiB
+// for 256 colour, 635 MiB for 512 colour, 900 MiB at 512, 2.9 GB at Full.
+// About 420 MiB were free, so the large ones are likely to run out.
 //
-// Two steps between them: "256 colour" (BC1 and BC7 at 256, the rest at
-// 128, about 215 MiB) and "512 colour" (BC1 and BC7 at 512, the rest at
-// 256, about 635 MiB). The game's BC1 (G1T format 0x60) and BC7 (0x66)
-// textures are mostly colour pictures, the rest grey or one-channel masks.
-// BC5 (0x64) holds normal maps, BC4 (0x63) one-channel masks, BC6H (0x65)
-// HDR sky pictures. Two exceptions to the cap cost little memory:
-// - Uncompressed RGBA8 textures (G1T format 0x0a) get at least 512. The
-//   game keeps its world textures block-compressed. Its RGBA8 textures
-//   with levels are the sky's (2048x256 cloud strips, 1024x1024 sky domes,
-//   512x512 star sprites, a horizon gradient) and grey effect masks (smoke
-//   puffs, a sparkle, ripple lines). All of them at once take about 50 MiB
-//   more.
-// - A texture 4:1 or longer gets the cap on its shortest side, its longest
-//   side at most 1024. A cap on the longest side would cut the cloud strips
-//   16 times each way to 128x16, and each sky cloud would be a few blocky
-//   texels. The runtime's Texture size setting may cut them further. A few
-//   other textures with levels are this long, together under 1 MiB.
-// The caller's cap stays when it is smaller.
+// Two exceptions, both cheap:
+// - RGBA8 (format 0x0a) is never capped below 512. The game compresses its
+//   world textures; what it leaves as RGBA8 with mips is chiefly the sky
+//   (cloud strips, domes, stars) and grey effect masks.
+// - A texture at least four times as long as it is wide is capped on its
+//   short side, with the long side held to 1024. Capping the long side of a
+//   2048x256 cloud strip at 128 left a few texels per cloud.
+// A smaller cap from the caller wins.
 
 //! base = 0xb80
 //! option = texcap:full off Texture detail: Full
@@ -50,76 +43,104 @@
 //! note = texcap:256 Sharper, more memory
 //! note = texcap:256c Colour textures at 256, the rest at 128
 //! note = texcap:128 Least memory
-//! patch = @texcap:128 main+0x1797bf4 0x12b00008 b:{cap128} texture cap 128 (skip 0 path)
-//! patch = @texcap:128 main+0x1797c08 0x12b00008 b:{cap128} texture cap 128 (skip path)
-//! patch = @texcap:256 main+0x1797bf4 0x12b00008 b:{cap256} texture cap 256 (skip 0 path)
-//! patch = @texcap:256 main+0x1797c08 0x12b00008 b:{cap256} texture cap 256 (skip path)
-//! patch = @texcap:512 main+0x1797bf4 0x12b00008 b:{cap512} texture cap 512 (skip 0 path)
-//! patch = @texcap:512 main+0x1797c08 0x12b00008 b:{cap512} texture cap 512 (skip path)
-//! patch = @texcap:256c main+0x1797bf4 0x12b00008 b:{cap256c} texture cap 256 colour (skip 0 path)
-//! patch = @texcap:256c main+0x1797c08 0x12b00008 b:{cap256c} texture cap 256 colour (skip path)
-//! patch = @texcap:512c main+0x1797bf4 0x12b00008 b:{cap512c} texture cap 512 colour (skip 0 path)
-//! patch = @texcap:512c main+0x1797c08 0x12b00008 b:{cap512c} texture cap 512 colour (skip path)
+//! patch = @texcap:128 main+0x1797bf4 0x12b00008 b:{limit_128} texture cap 128 (skip 0 path)
+//! patch = @texcap:128 main+0x1797c08 0x12b00008 b:{limit_128} texture cap 128 (skip path)
+//! patch = @texcap:256 main+0x1797bf4 0x12b00008 b:{limit_256} texture cap 256 (skip 0 path)
+//! patch = @texcap:256 main+0x1797c08 0x12b00008 b:{limit_256} texture cap 256 (skip path)
+//! patch = @texcap:512 main+0x1797bf4 0x12b00008 b:{limit_512} texture cap 512 (skip 0 path)
+//! patch = @texcap:512 main+0x1797c08 0x12b00008 b:{limit_512} texture cap 512 (skip path)
+//! patch = @texcap:256c main+0x1797bf4 0x12b00008 b:{limit_256_colour} texture cap 256 colour (skip 0 path)
+//! patch = @texcap:256c main+0x1797c08 0x12b00008 b:{limit_256_colour} texture cap 256 colour (skip path)
+//! patch = @texcap:512c main+0x1797bf4 0x12b00008 b:{limit_512_colour} texture cap 512 colour (skip 0 path)
+//! patch = @texcap:512c main+0x1797c08 0x12b00008 b:{limit_512_colour} texture cap 512 colour (skip path)
+
+// What the registers hold.
+header      .req x1             // G1T header
+extended    .req x4             // extended header, or 0
+asked       .req w3             // cap in, and the cap we give back
+info        .req w8             // header word: levels, format, log2 sizes
+log_width   .req w9
+log_height  .req w10
+format      .req w11
+long_side   .req w11            // log2; reuses format once that is done with
+short_side  .req w12
+scratch     .req w12
+aspect      .req w13            // log2 of long over short
+strip_cap   .req w13
+limit       .req w14            // log2 of the cap; bit 8: colour one up
+
+    .equ    COLOUR_STEP, 0x100
+    .equ    FMT_RGBA8, 0x0a
+    .equ    FMT_BC1, 0x60
+    .equ    FMT_BC7, 0x66
+
+// An entry for one choice of the row: set its cap and go to the common code.
+.macro choose value
+    mov     limit, #\value
+    b       apply_limit
+.endm
 
     .text
-    .global cap128
-    .global cap256
-    .global cap512
-    .global cap256c
-    .global cap512c
+    .global limit_128
+    .global limit_256
+    .global limit_512
+    .global limit_256_colour
+    .global limit_512_colour
     .p2align 4
-cap128:
-    mov     w14, #7                 // log2 of the row's cap
-    b       cap
-cap256:
-    mov     w14, #8
-    b       cap
-cap256c:
-    mov     w14, #0x107             // 128, BC1 and BC7 one step more (bit 8)
-    b       cap
-cap512c:
-    mov     w14, #0x108             // 256, BC1 and BC7 one step more
-    b       cap
-cap512:
-    mov     w14, #9
-cap:
-    ldr     w8, [x1]                // header: levels, format, log2 size
-    cbz     x4, 1f
-    ldp     w9, w10, [x4, #0xc]     // extended header: width, height
-    sub     w9, w9, #1              // log2 rounded up, as the loader does
-    sub     w10, w10, #1
-    clz     w9, w9
-    clz     w10, w10
+limit_128:
+    choose  7
+limit_256:
+    choose  8
+limit_256_colour:
+    choose  COLOUR_STEP+7
+limit_512_colour:
+    choose  COLOUR_STEP+8
+limit_512:                          // last one: runs on into the common code
+    mov     limit, #9
+apply_limit:
+    ldr     info, [header]
+    cbz     extended, .Lfrom_header
+    // Width and height from the extended header, as log2 rounded up.
+    ldp     log_width, log_height, [extended, #0xc]
+    sub     log_width, log_width, #1
+    sub     log_height, log_height, #1
+    clz     log_width, log_width
+    clz     log_height, log_height
     mov     w11, #32
-    sub     w9, w11, w9
-    sub     w10, w11, w10
-    b       2f
-1:  ubfx    w9, w8, #16, #4         // log2 width
-    ubfx    w10, w8, #20, #4        // log2 height
-2:  ubfx    w11, w8, #8, #8         // G1T format
-    tbz     w14, #8, 5f             // a colour step:
-    and     w14, w14, #0xff
-    mov     w12, #0x66
-    cmp     w11, #0x60              // BC1
-    ccmp    w11, w12, #4, ne        // or BC7
-    cinc    w14, w14, eq            // one step more
-5:  cmp     w11, #0x0a              // RGBA8: at least 512
-    b.ne    3f
-    mov     w12, #9
-    cmp     w14, w12
-    csel    w14, w14, w12, hs
-3:  cmp     w9, w10
-    csel    w11, w9, w10, hi        // longest side
-    csel    w12, w10, w9, hi        // shortest side
-    sub     w13, w11, w12           // log2 of the aspect
-    cmp     w13, #2
-    b.lo    4f                      // under 4:1
-    add     w13, w14, w13           // the cap on the shortest side
-    mov     w12, #10
-    cmp     w13, w12
-    csel    w13, w13, w12, ls       // longest side at most 1024
-    cmp     w13, w14
-    csel    w14, w13, w14, hi
-4:  cmp     w3, w14
-    csel    w3, w3, w14, lo         // the caller's cap when smaller
+    sub     log_width, w11, log_width
+    sub     log_height, w11, log_height
+    b       .Lhave_size
+.Lfrom_header:
+    ubfx    log_width, info, #16, #4
+    ubfx    log_height, info, #20, #4
+.Lhave_size:
+    ubfx    format, info, #8, #8
+    tbz     limit, #8, .Lrgba_floor
+    and     limit, limit, #0xff     // a mixed choice:
+    mov     scratch, #FMT_BC7
+    cmp     format, #FMT_BC1
+    ccmp    format, scratch, #4, ne // BC1 or BC7
+    cinc    limit, limit, eq        // gets the next size up
+.Lrgba_floor:
+    cmp     format, #FMT_RGBA8
+    b.ne    .Lsides
+    mov     scratch, #9             // 512 at the least
+    cmp     limit, scratch
+    csel    limit, limit, scratch, hs
+.Lsides:
+    cmp     log_width, log_height
+    csel    long_side, log_width, log_height, hi
+    csel    short_side, log_height, log_width, hi
+    sub     aspect, long_side, short_side
+    cmp     aspect, #2
+    b.lo    .Lfinish                // narrower than 4:1
+    add     strip_cap, limit, aspect    // cap the short side, seen from the long
+    mov     scratch, #10
+    cmp     strip_cap, scratch
+    csel    strip_cap, strip_cap, scratch, ls   // long side 1024 at most
+    cmp     strip_cap, limit
+    csel    limit, strip_cap, limit, hi
+.Lfinish:
+    cmp     asked, limit
+    csel    asked, asked, limit, lo
     b       main_1797c14
