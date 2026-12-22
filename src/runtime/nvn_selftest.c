@@ -15,21 +15,20 @@
  * All objects are gone at the end and deko3d is closed, since the game's
  * device may want another window origin and depth mode. */
 
-#include "nvn_priv.h"
-
-#include <math.h>
 #include <malloc.h>
-#include <string.h>
+#include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include <switch.h>
 
-#include "o2n/nvn_vmap.h"
-#include "o2n/log.h"
-#include "o2n/giveback.h"
-#include "o2n/gfx.h"
-#include "o2n/gate.h"
+#include "nvn_priv.h"
 #include "o2n/commit_boot.h"
+#include "o2n/gate.h"
+#include "o2n/gfx.h"
+#include "o2n/giveback.h"
+#include "o2n/log.h"
+#include "o2n/nvn_vmap.h"
 
 /* --- the calls ------------------------------------------------------------- */
 
