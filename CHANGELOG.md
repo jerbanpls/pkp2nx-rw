@@ -40,7 +40,7 @@ version back.
   own.
 - **A shorter start.** The first start writes down which game files it reads;
   from the second on they are read ahead. On a Switch Lite the title came after
-  about 69 seconds instead of about 100.
+  about 74 seconds instead of about 112.
 - **Skip the title** (Mods tab, off by default): after the game starts, the
   title screen continues your save without a press of A.
 
