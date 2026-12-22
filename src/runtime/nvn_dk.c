@@ -22566,643 +22566,678 @@ static uint32_t service_call(NvnCall *c)
     return r;
 }
 
-/* --- memory census (diagnostics) --------------------------------------------- */
+/* --- pool memory and RAM compression (supervisor thread) --------------------
+   The GPU reads a pool only through deko3d memory blocks: one over the whole
+   pool (h->mb) or one for each window (h->win). RAM compression keeps its
+   hands off all pool memory, or, with zram_pools, off the parts the GPU may
+   read (gpu_pool_parts). The service thread makes the blocks: gpu_commit maps
+   the memory, then the block is made, then it is put into its pool. */
 
-#define MIB(x) ((unsigned long)((x) >> 20))
-#define ZERO_SAMPLE_STRIDE 61 /* chunks; not a power of two, so not always a window's first */
-#define ZERO_SAMPLE_PAGE 0x1000u
+typedef void SpanFn(void *ctx, uint64_t addr, uint64_t size);
+
+static uint64_t pool_addr(const NvnPoolHost *h)
+{
+    return (uint64_t)(uintptr_t)h->cpu;
+}
 
 void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
 {
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        if (h->used && h->cpu && h->size) {
-            fn(ctx, (uint64_t)(uintptr_t)h->cpu, h->size);
+    uint32_t s = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        if (h->cpu && h->size) {
+            fn(ctx, pool_addr(h), h->size);
         }
     }
 }
-
-/* --- pool memory for RAM compression (o2n_nvn_gpu_spans) ---------------
-   The GPU reads a pool's memory only through its memory blocks. With
-   zram_pools only the parts the GPU may read (gpu_pool_parts) are kept out
-   of RAM compression, without it all pool memory is. The GPU blocks over
-   lazy memory are made on the service thread (gpu_commit, then
-   memblock_create, then the window in h->win or the whole-pool h->mb). */
-/* The range of the block being made, or the last one made: published
-   before gpu_commit maps the memory, kept until the next one (by then the
-   block is in its pool). A seqlock: the supervisor reads it whole. */
-static uint32_t g_gpu_pend_seq;
-static uint64_t g_gpu_pend_lo, g_gpu_pend_hi;
 
 void o2n_nvn_gpu_pools_on(bool on)
 {
     g_gpu_pools_on = on;
 }
 
-/* Service thread, before the memory of a GPU block is mapped; the fence
-   orders this store before gpu_commit's reads of the chunks' states. */
+/* The memory of the block being made, which no pool shows yet. It stays until
+   the next block, and by then this one is in its pool. seq is odd while the
+   service thread writes, so that the supervisor never takes half of it. */
+static struct {
+    uint32_t seq;
+    uint64_t lo, hi;
+} g_gpu_pend;
+
+/* Service thread, before gpu_commit looks at the chunks: the full fence at
+   the end keeps its reads of their states after this. */
 static void gpu_pend_set(uint64_t addr, uint64_t size)
 {
-    uint32_t seq = g_gpu_pend_seq;
-    __atomic_store_n(&g_gpu_pend_seq, seq + 1u, __ATOMIC_RELAXED);
+    const uint32_t odd = g_gpu_pend.seq + 1u;
+    __atomic_store_n(&g_gpu_pend.seq, odd, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_store_n(&g_gpu_pend_lo, addr, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_gpu_pend_hi, addr + size, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_gpu_pend_seq, seq + 2u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&g_gpu_pend.lo, addr, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_gpu_pend.hi, addr + size, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_gpu_pend.seq, odd + 1u, __ATOMIC_SEQ_CST);
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
 
 static bool gpu_pend_get(uint64_t *lo, uint64_t *hi)
 {
-    for (;;) {
-        uint32_t s1 = __atomic_load_n(&g_gpu_pend_seq, __ATOMIC_SEQ_CST);
-        if (s1 & 1u) {
-            continue;
-        }
-        *lo = __atomic_load_n(&g_gpu_pend_lo, __ATOMIC_RELAXED);
-        *hi = __atomic_load_n(&g_gpu_pend_hi, __ATOMIC_RELAXED);
+    uint32_t before, after;
+    do {
+        before = __atomic_load_n(&g_gpu_pend.seq, __ATOMIC_SEQ_CST);
+        *lo = __atomic_load_n(&g_gpu_pend.lo, __ATOMIC_RELAXED);
+        *hi = __atomic_load_n(&g_gpu_pend.hi, __ATOMIC_RELAXED);
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&g_gpu_pend_seq, __ATOMIC_RELAXED) == s1) {
-            return *hi > *lo;
-        }
-    }
+        after = __atomic_load_n(&g_gpu_pend.seq, __ATOMIC_RELAXED);
+    } while ((before & 1u) || before != after);
+    return *lo < *hi;
 }
 
-/* A pool whose memory the GPU may see other than through its windows'
-   blocks, or that the runtime itself depends on: kept out whole. */
+/* Must all of the pool stay as it is? So when the GPU may reach it past its
+   windows, or when the runtime itself reads it. */
 static bool gpu_pool_whole(const NvnPoolHost *h)
 {
-    uint64_t a = (uint64_t)(uintptr_t)h->cpu;
-    return __atomic_load_n(&h->mb, __ATOMIC_ACQUIRE) != NULL ||
-           (h->flags & (NVN_POOL_PHYSICAL | NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE)) ||
-           h->alias || h->vp || __atomic_load_n(&h->cmdmem, __ATOMIC_RELAXED) ||
-           (a & 0xFFF) || (h->size & 0xFFF);
+    if (__atomic_load_n(&h->mb, __ATOMIC_ACQUIRE) || h->alias || h->vp ||
+        __atomic_load_n(&h->cmdmem, __ATOMIC_RELAXED)) {
+        return true;
+    }
+    return (h->flags & (NVN_POOL_PHYSICAL | NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE)) ||
+           ((pool_addr(h) | h->size) & 0xFFF);
 }
 
-/* Calls fn for the parts of pool h in [lo, hi) the GPU may read (all of it
-   for gpu_pool_whole); stops at the first hit when fn returns true. */
-static bool gpu_pool_parts(const NvnPoolHost *h, uint64_t lo, uint64_t hi,
-                           bool (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
+/* Gives fn the parts of the pool the GPU may read that touch [lo, hi).
+   Without fn it stops at the first. Returns whether there is one. */
+static bool gpu_pool_parts(const NvnPoolHost *h, uint64_t lo, uint64_t hi, SpanFn *fn, void *ctx)
 {
-    uint64_t base = (uint64_t)(uintptr_t)h->cpu, end = base + h->size;
-    if (lo < base) {
-        lo = base;
-    }
-    if (hi > end) {
-        hi = end;
-    }
+    const uint64_t base = pool_addr(h), end = base + h->size;
+    lo = lo > base ? lo : base;
+    hi = hi < end ? hi : end;
     if (lo >= hi) {
         return false;
     }
+    /* The windows first: gpu_pool_whole is asked after them. */
     NvnRange **win = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
     if (gpu_pool_whole(h)) {
-        return fn(ctx, base, h->size);
+        if (fn) {
+            fn(ctx, base, h->size);
+        }
+        return true;
     }
-    if (!win) {
-        return false;
-    }
-    uint32_t nwin = __atomic_load_n(&h->nwin, __ATOMIC_RELAXED);
-    uint64_t w0 = (lo - base) >> NVN_RANGE_SHIFT, w1 = (hi - 1 - base) >> NVN_RANGE_SHIFT;
-    for (uint64_t w = w0; w <= w1 && w < nwin; w++) {
+    const uint64_t count = win ? __atomic_load_n(&h->nwin, __ATOMIC_RELAXED) : 0;
+    const uint64_t last = (hi - 1 - base) >> NVN_RANGE_SHIFT;
+    bool any = false;
+    for (uint64_t w = (lo - base) >> NVN_RANGE_SHIFT; w <= last && w < count; w++) {
         if (!__atomic_load_n(&win[w], __ATOMIC_ACQUIRE)) {
             continue;
         }
-        uint64_t a = base + (w << NVN_RANGE_SHIFT), b = a + (1ull << NVN_RANGE_SHIFT);
-        if (fn(ctx, a, (b < end ? b : end) - a)) {
+        if (!fn) {
             return true;
         }
+        any = true;
+        const uint64_t at = base + (w << NVN_RANGE_SHIFT), left = end - at;
+        fn(ctx, at, left < 1ull << NVN_RANGE_SHIFT ? left : 1ull << NVN_RANGE_SHIFT);
     }
-    return false;
+    return any;
 }
 
-typedef struct {
-    void (*fn)(void *ctx, uint64_t addr, uint64_t size);
-    void *ctx;
-} GpuSpanFwd;
-
-static bool gpu_span_fwd(void *ctx, uint64_t addr, uint64_t size)
-{
-    const GpuSpanFwd *f = ctx;
-    f->fn(f->ctx, addr, size);
-    return false;
-}
-
+/* The memory RAM compression must not touch. */
 void o2n_nvn_gpu_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
 {
     if (!g_gpu_pools_on) {
         o2n_nvn_pool_spans(fn, ctx);
         return;
     }
-    uint64_t plo, phi;
-    if (gpu_pend_get(&plo, &phi)) {
-        fn(ctx, plo, phi - plo);
+    uint64_t lo, hi;
+    if (gpu_pend_get(&lo, &hi)) {
+        fn(ctx, lo, hi - lo);
     }
-    GpuSpanFwd f = {fn, ctx};
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        if (h->used && h->cpu && h->size) {
-            (void)gpu_pool_parts(h, 0, UINT64_MAX, gpu_span_fwd, &f);
+    uint32_t s = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        if (h->cpu && h->size) {
+            gpu_pool_parts(h, 0, UINT64_MAX, fn, ctx);
         }
     }
 }
 
-static bool gpu_hit(void *ctx, uint64_t addr, uint64_t size)
-{
-    (void)ctx;
-    (void)addr;
-    (void)size;
-    return true;
-}
-
+/* The same for one range; *pool: it touches pool memory, held or not. */
 bool o2n_nvn_gpu_held(uint64_t addr, uint64_t size, bool *pool)
 {
-    uint64_t hi = addr + size;
-    *pool = false;
-    if (!g_gpu_pools_on) {
-        for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-            const NvnPoolHost *h = &g_nvn.pools[s - 1];
-            uint64_t b = (uint64_t)(uintptr_t)h->cpu;
-            if (h->used && b && h->size && addr < b + h->size && b < hi) {
-                *pool = true;
-                return true;
-            }
-        }
-        return false;
-    }
-    /* The block being made first: its window may not be in the pool yet. */
-    uint64_t plo, phi;
-    if (gpu_pend_get(&plo, &phi) && addr < phi && plo < hi) {
+    const uint64_t end = addr + size;
+    const bool parts = g_gpu_pools_on;
+    uint64_t lo, hi;
+    /* The block being made before the pools: it may get into its pool in
+       between, never out of both. */
+    if (parts && gpu_pend_get(&lo, &hi) && addr < hi && lo < end) {
         *pool = true;
         return true;
     }
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        uint64_t b = (uint64_t)(uintptr_t)h->cpu;
-        if (!h->used || !b || !h->size || addr >= b + h->size || b >= hi) {
+    *pool = false;
+    uint32_t s = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        const uint64_t base = pool_addr(h);
+        if (!base || !h->size || addr >= base + h->size || base >= end) {
             continue;
         }
         *pool = true;
-        if (gpu_pool_parts(h, addr, hi, gpu_hit, NULL)) {
+        if (!parts || gpu_pool_parts(h, addr, end, NULL, NULL)) {
             return true;
         }
     }
     return false;
 }
 
-/* One census's texture and buffer lines (o2n_nvn_mem_status). Top offsets
-   are within one pool: for pools that share a census, the highest of them. */
+/* --- the memory status (supervisor thread, at each status tick) --------------
+   The pool table and the census are read without the service thread: pools
+   come and go rarely, and a torn read only skews one line. */
+
+#define MIB(x) ((unsigned long)((x) >> 20))
+#define ZERO_SAMPLE_STRIDE 61 /* chunks; not a power of two, so not always a window's first */
+#define ZERO_SAMPLE_PAGE 0x1000u
+
+static unsigned long percent(uint64_t part, uint64_t of)
+{
+    return of ? UL(part * 100 / of) : 0;
+}
+
+/* One census's lines. "top at" is an offset within one pool: the highest one
+   where pools share the census. */
 static void census_print(const char *name, const NvnCensus *k)
 {
+    const uint64_t *side = k->side_bytes;
     if (k->tex) {
         O2N_INFO("memory: %s textures: %lu of %lu live, %lu MiB made, %lu freed, top at "
                  "%lu; mipped %lu, compressible %lu; by largest side <=256 %lu, 512 %lu, 1K "
                  "%lu, 2K %lu, 4K %lu, more %lu (MiB)",
-                 name, (unsigned long)(k->tex - k->tex_freed), (unsigned long)k->tex,
-                 MIB(k->tex_bytes), MIB(k->tex_freed_bytes), MIB(k->tex_high),
-                 MIB(k->tex_mipped_bytes), MIB(k->tex_compressible_bytes),
-                 MIB(k->side_bytes[0]), MIB(k->side_bytes[1]), MIB(k->side_bytes[2]),
-                 MIB(k->side_bytes[3]), MIB(k->side_bytes[4]), MIB(k->side_bytes[5]));
+                 name, UL(k->tex - k->tex_freed), UL(k->tex), MIB(k->tex_bytes),
+                 MIB(k->tex_freed_bytes), MIB(k->tex_high), MIB(k->tex_mipped_bytes),
+                 MIB(k->tex_compressible_bytes), MIB(side[0]), MIB(side[1]), MIB(side[2]),
+                 MIB(side[3]), MIB(side[4]), MIB(side[5]));
     }
     if (k->buf) {
         O2N_INFO("memory: %s buffers: %lu of %lu live, %lu MiB made, %lu freed, top at "
                  "%lu (MiB)",
-                 name, (unsigned long)(k->buf - k->buf_freed), (unsigned long)k->buf,
-                 MIB(k->buf_bytes), MIB(k->buf_freed_bytes), MIB(k->buf_high));
+                 name, UL(k->buf - k->buf_freed), UL(k->buf), MIB(k->buf_bytes),
+                 MIB(k->buf_freed_bytes), MIB(k->buf_high));
     }
 }
 
-/* The memory status's pools in heap order (supervisor thread). */
-static uint32_t g_ms_ord[NVN_MAX_POOLS];
-
-/* Compression trial (diagnostics): the sampled chunks outside the pools
-   LZ4-compressed in 64 KiB blocks as the RAM compression would store them
-   (whole 4 KiB pages), and a hash of each, to see how many did not change
-   since the last status line (candidates for compression). */
+/* A trial of what RAM compression would gain outside the pools: the sampled
+   chunks there are packed with LZ4 as it would store them (64 KiB blocks in
+   whole 4 KiB pages). A hash of each tells how many are still the same at the
+   next status line, as only those are worth it. */
 static struct {
-    uint64_t raw, stored, chunks, small, same, seen;
-    uint32_t idx[4096], hash[4096];
+    struct {
+        uint64_t chunks, raw, stored, small; /* small: they shrank below 3/4 */
+        uint64_t seen, same;                 /* since the last status line */
+    } sum;
+    struct {
+        uint32_t id, hash; /* id: chunk index + 1 */
+    } was[4096];
     uint16_t tab[1u << O2N_LZ4_HASH_LOG];
     uint8_t out[O2N_LZ4_MAX_IN];
 } g_trial;
 
 static void trial_chunk(uint64_t idx, const uint8_t *p, size_t n)
 {
-    size_t c = o2n_lz4_compress(p, n, g_trial.out, n * 3 / 4, g_trial.tab);
-    g_trial.chunks++;
-    g_trial.raw += n;
-    g_trial.stored += c ? O2N_ALIGN_UP((uint64_t)c + 2, 0x1000ull) : n;
-    g_trial.small += c != 0;
-    uint64_t h = 0xcbf29ce484222325ull;
-    for (size_t i = 0; i + 8 <= n; i += 8) {
+    const size_t packed = o2n_lz4_compress(p, n, g_trial.out, n * 3 / 4, g_trial.tab);
+    g_trial.sum.chunks++;
+    g_trial.sum.raw += n;
+    /* Two bytes in front of the data hold its length. */
+    g_trial.sum.stored += packed ? O2N_ALIGN_UP((uint64_t)packed + 2, 0x1000ull) : n;
+    g_trial.sum.small += packed != 0;
+    uint64_t h = 0xcbf29ce484222325ull; /* FNV-1a, a word at a time */
+    for (size_t i = 0; i + sizeof(uint64_t) <= n; i += sizeof(uint64_t)) {
         uint64_t w;
-        memcpy(&w, p + i, 8);
+        memcpy(&w, p + i, sizeof(w));
         h = (h ^ w) * 0x100000001b3ull;
     }
-    uint32_t slot = (uint32_t)(idx / ZERO_SAMPLE_STRIDE) & 4095, hh = (uint32_t)(h ^ h >> 32);
-    if (g_trial.idx[slot] == (uint32_t)idx + 1) {
-        g_trial.seen++;
-        g_trial.same += g_trial.hash[slot] == hh;
+    const uint32_t id = (uint32_t)idx + 1, hash = (uint32_t)(h ^ h >> 32);
+    const uint32_t slot = (uint32_t)(idx / ZERO_SAMPLE_STRIDE) & 4095;
+    if (g_trial.was[slot].id == id) {
+        g_trial.sum.seen++;
+        g_trial.sum.same += g_trial.was[slot].hash == hash;
     }
-    g_trial.idx[slot] = (uint32_t)idx + 1;
-    g_trial.hash[slot] = hh;
+    g_trial.was[slot].id = id;
+    g_trial.was[slot].hash = hash;
 }
 
-static int ms_cmp(const void *x, const void *y)
+static void trial_clear(void)
 {
-    uint64_t a = (uint64_t)(uintptr_t)g_nvn.pools[*(const uint32_t *)x - 1].cpu;
-    uint64_t b = (uint64_t)(uintptr_t)g_nvn.pools[*(const uint32_t *)y - 1].cpu;
-    return a < b ? -1 : a > b;
+    memset(&g_trial.sum, 0, sizeof(g_trial.sum));
 }
 
 static void trial_log(void)
 {
-    if (!g_trial.chunks) {
+    if (!g_trial.sum.chunks) {
         return;
     }
     O2N_INFO("memory: compression trial outside the pools: %lu chunks not all zero (%lu MiB), "
              "LZ4 in 64 KiB blocks stored in 4 KiB pages: %lu%% of the size; %lu%% of the "
              "chunks compress below 3/4; %lu%% of %lu seen at the last status line unchanged",
-             (unsigned long)g_trial.chunks, MIB(g_trial.raw),
-             (unsigned long)(g_trial.stored * 100 / g_trial.raw),
-             (unsigned long)(g_trial.small * 100 / g_trial.chunks),
-             (unsigned long)(g_trial.seen ? g_trial.same * 100 / g_trial.seen : 0),
-             (unsigned long)g_trial.seen);
-    g_trial.chunks = g_trial.raw = g_trial.stored = g_trial.small = 0;
-    g_trial.same = g_trial.seen = 0;
+             UL(g_trial.sum.chunks), MIB(g_trial.sum.raw),
+             percent(g_trial.sum.stored, g_trial.sum.raw),
+             percent(g_trial.sum.small, g_trial.sum.chunks),
+             percent(g_trial.sum.same, g_trial.sum.seen), UL(g_trial.sum.seen));
+    trial_clear();
 }
 
-/* With Diagnostics, for a game without lazy memory (it maps its memory
-   itself): its own memory, plain blocks only (QueryMemory), a sample of its
-   64 KiB chunks (1 in ZERO_SAMPLE_STRIDE) sorted into the NVN pools and
-   outside them; those outside are read through the safe copy into the
-   compression trial. What compressing that memory could save. */
+/* The pools of the memory looked at, by address, and how far a walk upwards
+   has come. */
+static struct {
+    uint32_t slot[NVN_MAX_POOLS];
+    uint32_t n, at;
+} g_ms_pools;
+
+static int ms_pool_cmp(const void *x, const void *y)
+{
+    const uint64_t a = pool_addr(&g_nvn.pools[*(const uint32_t *)x - 1]);
+    const uint64_t b = pool_addr(&g_nvn.pools[*(const uint32_t *)y - 1]);
+    return (a > b) - (a < b);
+}
+
+static void ms_pools_begin(void)
+{
+    g_ms_pools.n = g_ms_pools.at = 0;
+}
+
+static void ms_pools_sort(void)
+{
+    qsort(g_ms_pools.slot, g_ms_pools.n, sizeof(g_ms_pools.slot[0]), ms_pool_cmp);
+}
+
+/* Is addr in one of them? Asked with rising addresses. */
+static bool ms_in_pool(uint64_t addr)
+{
+    for (; g_ms_pools.at < g_ms_pools.n; g_ms_pools.at++) {
+        const NvnPoolHost *h = &g_nvn.pools[g_ms_pools.slot[g_ms_pools.at] - 1];
+        if (addr < pool_addr(h) + h->size) {
+            return addr >= pool_addr(h);
+        }
+    }
+    return false;
+}
+
+/* When game memory may be sampled. A read of a page that is not mapped (a
+   chunk compressed or with pages given back, an IPC buffer in flight, a
+   MapMemory source such as a thread stack) enters the exception entry, and
+   the kernel lets one thread in at a time. A game thread waiting there for
+   memory stays in until the supervisor's pass gives memory back, so a sample
+   read behind it would hold off every pass until the game runs out of memory.
+   Hence no sample while a game thread waits or has waited since the last
+   status line, nor with less than O2N_RPACE_LOW free (the pace's lowest band,
+   where one may start to wait at any moment; not the reclaim's 512 MiB mark,
+   games play under that all the time), and a sample stops as soon as one
+   starts to wait. */
+typedef struct {
+    uint64_t waits;
+    bool waited; /* since the last status line */
+    bool low;
+} SampleGate;
+
+static SampleGate sample_gate(void)
+{
+    static uint64_t waits_last;
+    SampleGate g = {.waits = __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE)};
+    g.waited = g.waits != waits_last;
+    waits_last = g.waits;
+    u64 used = 0, total = 0;
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    g.low = total < used + O2N_RPACE_LOW;
+    return g;
+}
+
+static bool sample_thread_waits(void)
+{
+    return __atomic_load_n(&g_o2n_commit.oom_want, __ATOMIC_ACQUIRE) != 0;
+}
+
+static bool sample_must_stop(const SampleGate *g)
+{
+    return sample_thread_waits() ||
+           __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE) != g->waits;
+}
+
+/* A sampled chunk, copied out with the safe read. */
 static uint8_t g_own_buf[O2N_LZ4_MAX_IN] __attribute__((aligned(16)));
 
+static uint32_t own_zero_pages(void)
+{
+    uint32_t zero = 0;
+    for (size_t page = 0; page < sizeof(g_own_buf); page += ZERO_SAMPLE_PAGE) {
+        const uint64_t *w = (const uint64_t *)(g_own_buf + page);
+        const uint64_t *const end = w + ZERO_SAMPLE_PAGE / sizeof(*w);
+        while (w < end && !*w) {
+            w++;
+        }
+        zero += w == end;
+    }
+    return zero;
+}
+
+/* For a game without lazy memory (it maps its memory itself), with
+   Diagnostics: how much of its own memory lies outside the NVN pools and what
+   compressing it could save, from one 64 KiB chunk in ZERO_SAMPLE_STRIDE of
+   its plain memory. */
 static void own_census(bool final)
 {
     if (!g_o2n_gfx.diagnostics || !o2n_commit_safe_reads() ||
         !__atomic_load_n(&g_gb_up, __ATOMIC_ACQUIRE)) {
         return;
     }
-    /* As the zero-page sample (o2n_nvn_mem_status): no reads while a game
-       thread waits for memory or has waited since the last census, or under
-       O2N_RPACE_LOW free; a safe read that faults still waits for the
-       exception entry, one thread at a time, behind such a thread. */
-    O2nCommit *oc = &g_o2n_commit;
-    static uint64_t waits_seen;
-    const uint64_t waits0 = __atomic_load_n(&oc->oom_waits, __ATOMIC_ACQUIRE);
-    const bool waited = waits0 != waits_seen;
-    waits_seen = waits0;
-    u64 used = 0, total = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    if (__atomic_load_n(&oc->oom_want, __ATOMIC_ACQUIRE) ||
-        (!final && (waited || total < used + O2N_RPACE_LOW))) {
+    const SampleGate gate = sample_gate();
+    if (sample_thread_waits() || (!final && (gate.waited || gate.low))) {
         O2N_INFO("memory: own memory census left out (a game thread waited for memory, or "
                  "under 128 MiB free)");
         return;
     }
-    const uint64_t lo = g_o2n_gb.base, hi = lo + g_o2n_gb.size, n = O2N_LZ4_MAX_IN;
-    uint32_t nord = 0;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        uint64_t a = (uint64_t)(uintptr_t)h->cpu;
-        if (h->used && a >= lo && a < hi) {
-            g_ms_ord[nord++] = s;
+    const uint64_t lo = g_o2n_gb.base, hi = lo + g_o2n_gb.size;
+    ms_pools_begin();
+    uint32_t s = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        if (pool_addr(h) >= lo && pool_addr(h) < hi) {
+            g_ms_pools.slot[g_ms_pools.n++] = s;
         }
     }
-    qsort(g_ms_ord, nord, sizeof(g_ms_ord[0]), ms_cmp);
+    ms_pools_sort();
+    const uint64_t chunk = sizeof(g_own_buf), step = ZERO_SAMPLE_STRIDE * chunk;
+    const uint32_t chunk_pages = sizeof(g_own_buf) / ZERO_SAMPLE_PAGE;
     uint64_t mapped = 0, seen = 0, pooled = 0, pages = 0, zero = 0;
-    uint64_t step = (uint64_t)ZERO_SAMPLE_STRIDE * n;
     bool stopped = false;
-    for (uint64_t a = lo, j = 0; a < hi && !stopped;) {
+    for (uint64_t at = lo, end; at < hi && !stopped; at = end) {
         MemoryInfo mi;
         u32 pi;
-        if (R_FAILED(svcQueryMemory(&mi, &pi, a)) || mi.addr + mi.size <= a) {
+        if (R_FAILED(svcQueryMemory(&mi, &pi, at)) || mi.addr + mi.size <= at) {
             break;
         }
-        uint64_t end = mi.addr + mi.size < hi ? mi.addr + mi.size : hi;
-        if (mi.type == 0x05 && (mi.perm & Perm_R) && mi.attr == 0) {
-            mapped += end - a;
-            for (uint64_t c = lo + (a - lo + step - 1) / step * step; c + n <= end; c += step) {
-                const NvnPoolHost *ph = NULL;
-                while (j < nord && (ph = &g_nvn.pools[g_ms_ord[j] - 1],
-                                    (uint64_t)(uintptr_t)ph->cpu + ph->size <= c)) {
-                    j++;
-                }
-                if (__atomic_load_n(&oc->oom_want, __ATOMIC_ACQUIRE) ||
-                    __atomic_load_n(&oc->oom_waits, __ATOMIC_ACQUIRE) != waits0) {
-                    stopped = true; /* a thread began to wait: no more reads */
-                    break;
-                }
+        end = mi.addr + mi.size < hi ? mi.addr + mi.size : hi;
+        if (mi.type != 0x05 /* Normal */ || !(mi.perm & Perm_R) || mi.attr) {
+            continue;
+        }
+        mapped += end - at;
+        for (uint64_t a = lo + (at - lo + step - 1) / step * step; a + chunk <= end; a += step) {
+            const bool in_pool = ms_in_pool(a);
+            if (sample_must_stop(&gate)) {
+                stopped = true;
+                break;
+            }
+            if (in_pool) {
                 seen++;
-                if (j < nord && (uint64_t)(uintptr_t)ph->cpu <= c) {
-                    pooled++;
-                } else if (o2n_safe_copy(g_own_buf, (const void *)(uintptr_t)c, n) == 0) {
-                    uint32_t z = 0;
-                    for (uint64_t p = 0; p < n; p += ZERO_SAMPLE_PAGE) {
-                        const uint64_t *w = (const uint64_t *)(g_own_buf + p);
-                        uint64_t k = 0;
-                        while (k < ZERO_SAMPLE_PAGE / 8 && !w[k]) {
-                            k++;
-                        }
-                        z += k == ZERO_SAMPLE_PAGE / 8;
-                    }
-                    pages += n / ZERO_SAMPLE_PAGE;
-                    zero += z;
-                    if (z < n / ZERO_SAMPLE_PAGE) {
-                        trial_chunk((c - lo) / n, g_own_buf, n);
-                    }
-                } else {
-                    seen--; /* NotMapped since the query */
-                }
+                pooled++;
+                continue;
+            }
+            if (o2n_safe_copy(g_own_buf, (const void *)(uintptr_t)a, chunk) != 0) {
+                continue; /* unmapped since the query */
+            }
+            seen++;
+            const uint32_t z = own_zero_pages();
+            pages += chunk_pages;
+            zero += z;
+            if (z < chunk_pages) {
+                trial_chunk((a - lo) / chunk, g_own_buf, chunk);
             }
         }
-        a = end;
     }
     O2N_INFO("memory: the game's own memory: %lu MiB mapped; %lu of %lu sampled chunks (1 in %u) "
              "in NVN pools, so about %lu MiB outside them, zero pages %lu%% there%s%s",
-             MIB(mapped), (unsigned long)pooled, (unsigned long)seen, ZERO_SAMPLE_STRIDE,
-             MIB(seen ? mapped / seen * (seen - pooled) : 0),
-             (unsigned long)(pages ? zero * 100 / pages : 0), final ? "; final" : "",
+             MIB(mapped), UL(pooled), UL(seen), ZERO_SAMPLE_STRIDE,
+             MIB(seen ? mapped / seen * (seen - pooled) : 0), percent(zero, pages),
+             final ? "; final" : "",
              stopped ? "; stopped early, a game thread began to wait for memory" : "");
     trial_log();
 }
 
-/* The zero-page sample's reads (o2n_nvn_mem_status) take only chunks that
-   QueryMemory shows mapped and readable, as the reclaim's prescan does
-   (reclaim.c scan_all_zero): a safe read that faults still enters the
-   exception entry, one thread at a time. One query per chunk (a block is
-   about one chunk). Mapped for the GPU (the kernel's DeviceShared
-   attribute) or uncached for the CPU is still plain memory; IPC-locked or
-   borrowed is not. Supervisor thread. */
+/* A chunk marked mapped can still not be readable, and the read would fault:
+   only what QueryMemory shows as readable plain memory, as the reclaim's
+   prescan does (reclaim.c scan_all_zero). Mapped for the GPU (DeviceShared to
+   the kernel) or uncached is still plain memory, IPC-locked or borrowed is
+   not. A chunk over two of the kernel's blocks is passed over. */
 static bool ms_readable(uint64_t a, uint64_t n)
 {
     MemoryInfo mi;
     u32 pi;
     if (R_FAILED(svcQueryMemory(&mi, &pi, a)) || a + n > mi.addr + mi.size) {
-        return false; /* or the chunk spans two blocks: passed over */
+        return false;
     }
-    return (mi.type == 0x05 /* Normal */ ||
-            (mi.type == MemType_ModuleCodeMutable && o2n_heap_inside(a, n))) &&
-           (mi.perm & Perm_R) &&
-           (mi.attr & ~(u32)(MemAttr_IsDeviceMapped | MemAttr_IsUncached)) == 0;
+    const u32 harmless = MemAttr_IsDeviceMapped | MemAttr_IsUncached;
+    if (!(mi.perm & Perm_R) || (mi.attr & ~harmless)) {
+        return false;
+    }
+    return mi.type == 0x05 /* Normal */ ||
+           (mi.type == MemType_ModuleCodeMutable && o2n_heap_inside(a, n));
 }
 
-/* No sample in a status line below this much free memory (the pace's
-   lowest band, o2n/rpace.h O2N_RPACE_LOW): a game thread may wait for
-   memory there at any moment. Not the reclaim's 512 MiB mark: games play
-   under it, and the sample would almost never run. */
-#define MS_SAMPLE_FREE O2N_RPACE_LOW
-
-/* Supervisor thread, at each status tick: reads the pool table and the census
-   without the service thread (pool set-up and teardown are rare; a torn read
-   only skews one line). */
-void o2n_nvn_mem_status(bool final)
-{
-    const O2nCommit *c = &g_o2n_commit;
-    uint64_t limit = __atomic_load_n(&c->limit, __ATOMIC_ACQUIRE);
-    if (!limit) {
-        /* No lazy memory (a game that maps its memory itself): the pools'
-           page counts mean nothing, the largest textures still do. */
-        top_log();
-        own_census(final);
-        return;
-    }
-    enum { MAXR = 8 };
+/* The pools with lines of their own: the first ones of 1 MiB and more. */
+enum { MS_LISTED = 8 };
+typedef struct {
     struct {
-        uint64_t lo, hi, pages, zero;
         uint32_t slot;
-    } reg[MAXR];
-    uint32_t nreg = 0;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop && nreg < MAXR; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        uint64_t lo = (uint64_t)(uintptr_t)h->cpu;
-        if (!h->used || !lo || h->size < (1u << 20) || !o2n_commit_inside(c, lo)) {
+        uint64_t lo, hi;
+        uint64_t pages, zero; /* sampled */
+    } pool[MS_LISTED];
+    uint32_t n;
+    uint64_t pages, zero, unread; /* outside all pools */
+} MsSample;
+
+static bool ms_lazy_pool(const NvnPoolHost *h)
+{
+    return h->cpu && o2n_commit_inside(&g_o2n_commit, pool_addr(h));
+}
+
+/* Fills in the listed pools and sorts all of them: the sample must know the
+   others too, or their render targets and buffers would make the memory
+   outside look far more zero than the reclaim finds it. */
+static void ms_pools_find(MsSample *m)
+{
+    ms_pools_begin();
+    m->n = 0;
+    m->pages = m->zero = m->unread = 0;
+    uint32_t s = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        if (!ms_lazy_pool(h)) {
             continue;
         }
-        reg[nreg].lo = lo;
-        reg[nreg].hi = lo + h->size;
-        reg[nreg].pages = reg[nreg].zero = 0;
-        reg[nreg].slot = s;
-        nreg++;
-    }
-    /* All-zero pages in a sample of the mapped chunks, by region. Chunks of
-       pools not listed above are not "outside the pools": counted with
-       them, their render targets and buffers would make the outside look
-       far more zero than the reclaim finds. */
-    uint32_t nord = 0;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        uint64_t lo = (uint64_t)(uintptr_t)h->cpu;
-        if (h->used && lo && o2n_commit_inside(c, lo)) {
-            g_ms_ord[nord++] = s;
+        g_ms_pools.slot[g_ms_pools.n++] = s;
+        if (m->n < MS_LISTED && h->size >= 1u << 20) {
+            m->pool[m->n].slot = s;
+            m->pool[m->n].lo = pool_addr(h);
+            m->pool[m->n].hi = pool_addr(h) + h->size;
+            m->pool[m->n].pages = m->pool[m->n].zero = 0;
+            m->n++;
         }
     }
-    qsort(g_ms_ord, nord, sizeof(g_ms_ord[0]), ms_cmp);
-    uint64_t out_pages = 0, out_zero = 0;
-    /* The sample reads game memory on the supervisor. A read of a page that
-       is not mapped (a chunk compressed or with pages given back, an IPC
-       buffer in flight) enters the exception entry, which the kernel lets
-       one thread into at a time; a game thread waiting there for memory
-       holds it until the supervisor's pass gives memory back, so a sample
-       read there can hold off every pass until the game runs out of
-       memory. So only with Diagnostics or at the end of the run, and never
-       a chunk compressed or with holes. A chunk marked mapped can still be
-       unreadable (a MapMemory source such as a thread stack, an IPC buffer
-       in flight). So also: no sample in a status line while a game thread
-       waits or has waited for memory since the last one, or below
-       MS_SAMPLE_FREE; only chunks QueryMemory shows readable; and the
-       sample stops as soon as a thread starts to wait. */
-    static uint64_t waits_seen;
-    const uint64_t waits0 = __atomic_load_n(&c->oom_waits, __ATOMIC_ACQUIRE);
-    const bool waited = waits0 != waits_seen;
-    waits_seen = waits0;
-    u64 mem_used = 0, mem_total = 0;
-    svcGetInfo(&mem_used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&mem_total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    const bool mem_short = mem_total < mem_used + MS_SAMPLE_FREE;
-    const char *no_sample = !o2n_commit_safe_reads() ? "the safe reads did not work at boot"
-                            : !final && !g_o2n_gfx.diagnostics ? "Diagnostics off"
-                            : __atomic_load_n(&c->oom_want, __ATOMIC_ACQUIRE) ||
-                                    (!final && waited)
-                                ? "a game thread waited for memory"
-                            : !final && mem_short ? "under 128 MiB free (O2N_RPACE_LOW)"
-                                                  : NULL;
-    bool sample = !no_sample;
-    uint64_t unread = 0;
-    const char *step = g_o2n_step;
-    if (sample) {
-        g_o2n_step = "status: zero-page sample"; /* told apart in the heartbeat */
-    }
-    for (uint64_t idx = 0, j = 0; sample && idx < (limit >> c->shift);
-         idx += ZERO_SAMPLE_STRIDE) {
-        uint64_t a = c->base + (idx << c->shift);
-        /* A thread began to wait for memory: its pass must not wait for
-           this read (the figures so far are not printed). */
-        if (__atomic_load_n(&c->oom_want, __ATOMIC_ACQUIRE) ||
-            __atomic_load_n(&c->oom_waits, __ATOMIC_ACQUIRE) != waits0) {
-            sample = false;
-            no_sample = "stopped, a game thread began to wait for memory";
-            break;
+    ms_pools_sort();
+}
+
+/* Counts the all-zero pages in a sample of the mapped chunks. Returns false
+   when it had to stop: the figures are partial then. */
+static bool ms_sample(MsSample *m, const SampleGate *gate)
+{
+    const O2nCommit *c = &g_o2n_commit;
+    const uint64_t chunk = 1ull << c->shift, pages = chunk / ZERO_SAMPLE_PAGE;
+    const uint64_t chunks = __atomic_load_n(&c->limit, __ATOMIC_ACQUIRE) >> c->shift;
+    for (uint64_t idx = 0; idx < chunks; idx += ZERO_SAMPLE_STRIDE) {
+        const uint64_t a = c->base + (idx << c->shift);
+        if (sample_must_stop(gate)) {
+            return false;
         }
-        /* While a map fills (filling), a chunk with pages missing reads as
-           without holes (commit.c o2n_commit_try_range). */
+        /* Never a chunk compressed or with holes. While a map fills, one with
+           pages missing looks as if it had none (commit.c
+           o2n_commit_try_range). */
         if ((c->zrec && __atomic_load_n(&c->zrec[idx], __ATOMIC_ACQUIRE)) ||
             __atomic_load_n(&c->filling, __ATOMIC_ACQUIRE) || o2n_commit_has_holes(c, a) ||
             !o2n_commit_mapped(c, a)) {
             continue;
         }
-        uint32_t r = 0;
-        while (r < nreg && !(a >= reg[r].lo && a < reg[r].hi)) {
-            r++;
+        uint32_t i = 0;
+        while (i < m->n && !(a >= m->pool[i].lo && a < m->pool[i].hi)) {
+            i++;
         }
-        const NvnPoolHost *ph = NULL;
-        while (j < nord && (ph = &g_nvn.pools[g_ms_ord[j] - 1],
-                            (uint64_t)(uintptr_t)ph->cpu + ph->size <= a)) {
-            j++;
-        }
-        bool pooled_chunk = j < nord && (uint64_t)(uintptr_t)ph->cpu <= a;
-        if (!ms_readable(a, 1ull << c->shift)) {
-            unread += r >= nreg && !pooled_chunk; /* counted on the outside line only */
+        const bool in_pool = ms_in_pool(a), listed = i < m->n, outside = !listed && !in_pool;
+        if (!ms_readable(a, chunk)) {
+            m->unread += outside;
             continue;
         }
-        int32_t z = o2n_commit_zero_pages(c, a, ZERO_SAMPLE_PAGE, o2n_safe_all_zero);
-        if (z < 0) {
+        const int32_t zero = o2n_commit_zero_pages(c, a, ZERO_SAMPLE_PAGE, o2n_safe_all_zero);
+        if (zero < 0) {
             continue;
         }
-        uint64_t pages = (1ull << c->shift) / ZERO_SAMPLE_PAGE;
-        if (r < nreg) {
-            reg[r].pages += pages;
-            reg[r].zero += (uint64_t)z;
-        } else if (!pooled_chunk) {
-            out_pages += pages;
-            out_zero += (uint64_t)z;
-            /* From a copy made with the safe read: a plain read of a chunk
-               dropped meanwhile would fault on the lazy path and could wait
-               for memory on the supervisor itself. */
-            if (g_o2n_gfx.diagnostics && (uint64_t)z < pages &&
-                (1ull << c->shift) <= sizeof(g_own_buf) &&
-                o2n_safe_copy(g_own_buf, (const void *)(uintptr_t)a, 1u << c->shift) == 0) {
-                trial_chunk(idx, g_own_buf, 1u << c->shift);
-            }
+        if (listed) {
+            m->pool[i].pages += pages;
+            m->pool[i].zero += (uint64_t)zero;
+        }
+        if (!outside) {
+            continue;
+        }
+        m->pages += pages;
+        m->zero += (uint64_t)zero;
+        /* The trial works on a safe copy: a plain read of a chunk dropped
+           meanwhile would fault on the lazy path, and the supervisor itself
+           could end up waiting for memory. */
+        if (g_o2n_gfx.diagnostics && (uint64_t)zero < pages && chunk <= sizeof(g_own_buf) &&
+            o2n_safe_copy(g_own_buf, (const void *)(uintptr_t)a, chunk) == 0) {
+            trial_chunk(idx, g_own_buf, chunk);
         }
     }
-    g_o2n_step = step;
-    uint64_t pooled = 0;
-    bool shared_census = false;
-    for (uint32_t r = 0; r < nreg; r++) {
-        const NvnPoolHost *h = &g_nvn.pools[reg[r].slot - 1];
-        /* Pools from slot NVN_CENSUS_POOLS on share census 0: printed once
-           after the loop, not under each of their names. */
-        const NvnCensus *k = reg[r].slot < NVN_CENSUS_POOLS ? &g_nvn_census[reg[r].slot] : NULL;
-        shared_census |= !k;
-        uint64_t mapped = o2n_commit_mapped_bytes(c, reg[r].lo, reg[r].hi - reg[r].lo);
-        pooled += mapped;
-        if (sample) {
-            O2N_INFO("memory: pool %u (%lu MiB, flags 0x%x): %lu MiB mapped, GPU windows %lu "
-                     "MiB, zero pages %lu%%, %lu MiB given back",
-                     reg[r].slot, MIB(h->size), h->flags, MIB(mapped), MIB(h->win_bytes),
-                     (unsigned long)(reg[r].pages ? reg[r].zero * 100 / reg[r].pages : 0),
-                     MIB(h->dropped));
+    return true;
+}
+
+static void ms_listed_log(const MsSample *m, bool sampled)
+{
+    char name[40];
+    bool shared = false;
+    for (uint32_t i = 0; i < m->n; i++) {
+        const uint32_t slot = m->pool[i].slot;
+        const NvnPoolHost *h = &g_nvn.pools[slot - 1];
+        const uint64_t mapped = o2n_commit_mapped_bytes(&g_o2n_commit, m->pool[i].lo,
+                                                        m->pool[i].hi - m->pool[i].lo);
+        char zero[32] = "";
+        if (sampled) {
+            snprintf(zero, sizeof(zero), " zero pages %lu%%,",
+                     percent(m->pool[i].zero, m->pool[i].pages));
+        }
+        O2N_INFO("memory: pool %u (%lu MiB, flags 0x%x): %lu MiB mapped, GPU windows %lu "
+                 "MiB,%s %lu MiB given back",
+                 slot, MIB(h->size), h->flags, MIB(mapped), MIB(h->win_bytes), zero,
+                 MIB(h->dropped));
+        if (slot < NVN_CENSUS_POOLS) {
+            snprintf(name, sizeof(name), "pool %u", slot);
+            census_print(name, &g_nvn_census[slot]);
         } else {
-            O2N_INFO("memory: pool %u (%lu MiB, flags 0x%x): %lu MiB mapped, GPU windows %lu "
-                     "MiB, %lu MiB given back",
-                     reg[r].slot, MIB(h->size), h->flags, MIB(mapped), MIB(h->win_bytes),
-                     MIB(h->dropped));
-        }
-        if (k) {
-            char name[24];
-            snprintf(name, sizeof(name), "pool %u", reg[r].slot);
-            census_print(name, k);
+            shared = true; /* one census for all of these: printed once */
         }
     }
-    if (shared_census) {
-        char name[40];
+    if (shared) {
         snprintf(name, sizeof(name), "pools %u and up together", NVN_CENSUS_POOLS);
         census_print(name, &g_nvn_census[0]);
     }
-    if (g_discard_pool) {
-        O2N_INFO("memory: pool %u discarded %lu textures (%lu MiB; nvn_discard_pool)",
-                 g_discard_pool, (unsigned long)g_discarded,
-                 (unsigned long)(g_discarded_bytes >> 20));
-    }
-    top_log();
-    /* Every pool in the heap, not only the ones listed above (those can be
-       a small part of them). */
-    uint32_t npools = 0, ncode = 0;
-    uint64_t code_size = 0, code_mapped = 0, code_dropped = 0;
-    enum { TOPP = 8 };
+}
+
+/* All pools in lazy memory (the listed ones can be a small part of it): their
+   sum, how far the virtual ones are used, and the ones that hold most.
+   Returns the bytes mapped in them. */
+static uint64_t ms_all_pools_log(void)
+{
+    enum { MOST = 8 };
     struct {
-        uint64_t m;
-        uint32_t s;
-    } top[TOPP];
-    uint32_t ntop = 0;
-    pooled = 0;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        uint64_t lo = (uint64_t)(uintptr_t)h->cpu;
-        if (h->used && lo && o2n_commit_inside(c, lo)) {
-            uint64_t m = o2n_commit_mapped_bytes(c, lo, h->size);
-            pooled += m;
-            npools++;
-            uint32_t at = ntop < TOPP ? ntop++ : TOPP;
-            while (at > 0 && top[at - 1].m < m) {
-                if (at < TOPP) {
-                    top[at] = top[at - 1];
-                }
-                at--;
-            }
-            if (at < TOPP) {
-                top[at].m = m;
-                top[at].s = s;
-            }
-            if (h->flags & NVN_POOL_SHADER_CODE) {
-                ncode++;
-                code_size += h->size;
-                code_mapped += m;
-                code_dropped += h->dropped;
+        uint64_t mapped;
+        uint32_t slot;
+    } most[MOST];
+    uint32_t nmost = 0, pools = 0, code = 0, s = 0;
+    uint64_t mapped = 0, code_size = 0, code_mapped = 0, code_dropped = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        if (!ms_lazy_pool(h)) {
+            continue;
+        }
+        const uint64_t m = o2n_commit_mapped_bytes(&g_o2n_commit, pool_addr(h), h->size);
+        pools++;
+        mapped += m;
+        if (h->flags & NVN_POOL_SHADER_CODE) {
+            code++;
+            code_size += h->size;
+            code_mapped += m;
+            code_dropped += h->dropped;
+        }
+        uint32_t i = nmost < MOST ? nmost++ : MOST;
+        for (; i > 0 && most[i - 1].mapped < m; i--) {
+            if (i < MOST) {
+                most[i] = most[i - 1];
             }
         }
+        if (i < MOST) {
+            most[i].mapped = m;
+            most[i].slot = s;
+        }
     }
-    uint64_t all = o2n_commit_bytes(c);
     O2N_INFO("memory: %u pools hold %lu MiB mapped; %u of them shader code: %lu MiB, %lu MiB "
              "mapped, %lu MiB given back",
-             npools, MIB(pooled), ncode, MIB(code_size), MIB(code_mapped), MIB(code_dropped));
-    /* Virtual pools: how much of them their textures and buffers reach. A
-       physical pool behind them is mapped where any of them is used. */
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
-        const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        if (h->used && (h->flags & NVN_POOL_VIRTUAL) && (h->vwin[0] | h->vwin[1])) {
+             pools, MIB(mapped), code, MIB(code_size), MIB(code_mapped), MIB(code_dropped));
+    /* What a virtual pool's textures and buffers reach is what its physical
+       pool has to have mapped. */
+    s = 0;
+    for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
+        const uint64_t w0 = h->vwin[0], w1 = h->vwin[1];
+        if ((h->flags & NVN_POOL_VIRTUAL) && (w0 | w1)) {
             O2N_INFO("memory: virtual pool %u (%lu MiB): %u of its first 128 windows of 2 MiB "
                      "used (%016lx %016lx), at most %lu KiB asked for at once",
                      s, MIB(h->size),
-                     (unsigned)(__builtin_popcountll(h->vwin[0]) + __builtin_popcountll(h->vwin[1])),
-                     (unsigned long)h->vwin[0], (unsigned long)h->vwin[1],
-                     (unsigned long)(h->vbig >> 10));
+                     (unsigned)(__builtin_popcountll(w0) + __builtin_popcountll(w1)), UL(w0),
+                     UL(w1), UL(h->vbig >> 10));
         }
     }
-    for (uint32_t i = 0; i < ntop; i++) {
-        const NvnPoolHost *h = &g_nvn.pools[top[i].s - 1];
+    for (uint32_t i = 0; i < nmost; i++) {
+        const NvnPoolHost *h = &g_nvn.pools[most[i].slot - 1];
         char where[48];
         o2n_gate_describe(h->lr, where, sizeof(where));
         O2N_INFO("memory: most mapped %u: pool %u (%lu MiB, flags 0x%x, made from %s): %lu MiB "
                  "mapped, GPU windows %lu MiB, %lu MiB given back",
-                 i + 1, top[i].s, MIB(h->size), h->flags, where, MIB(top[i].m),
+                 i + 1, most[i].slot, MIB(h->size), h->flags, where, MIB(most[i].mapped),
                  MIB(h->win_bytes), MIB(h->dropped));
     }
-    if (!sample) {
+    return mapped;
+}
+
+void o2n_nvn_mem_status(bool final)
+{
+    if (!__atomic_load_n(&g_o2n_commit.limit, __ATOMIC_ACQUIRE)) {
+        /* No lazy memory: nothing to count pages in. */
+        top_log();
+        own_census(final);
+        return;
+    }
+    MsSample m;
+    ms_pools_find(&m);
+    const SampleGate gate = sample_gate();
+    const char *why_not = NULL;
+    if (!o2n_commit_safe_reads()) {
+        why_not = "the safe reads did not work at boot";
+    } else if (!final && !g_o2n_gfx.diagnostics) {
+        why_not = "Diagnostics off";
+    } else if (sample_thread_waits() || (!final && gate.waited)) {
+        why_not = "a game thread waited for memory";
+    } else if (!final && gate.low) {
+        why_not = "under 128 MiB free (O2N_RPACE_LOW)";
+    } else {
+        const char *step = g_o2n_step;
+        g_o2n_step = "status: zero-page sample"; /* the heartbeat shows it */
+        if (!ms_sample(&m, &gate)) {
+            why_not = "stopped, a game thread began to wait for memory";
+        }
+        g_o2n_step = step;
+    }
+    ms_listed_log(&m, !why_not);
+    if (g_discard_pool) {
+        O2N_INFO("memory: pool %u discarded %lu textures (%lu MiB; nvn_discard_pool)",
+                 g_discard_pool, UL(g_discarded), MIB(g_discarded_bytes));
+    }
+    top_log();
+    const uint64_t pooled = ms_all_pools_log(), all = o2n_commit_bytes(&g_o2n_commit);
+    const uint64_t outside = all > pooled ? all - pooled : 0;
+    if (why_not) {
         O2N_INFO("memory: outside the pools %lu MiB mapped (zero pages not sampled: %s)%s",
-                 MIB(all > pooled ? all - pooled : 0), no_sample, final ? "; final" : "");
-        /* A sample cut short: its trial figures are partial. */
-        g_trial.chunks = g_trial.raw = g_trial.stored = g_trial.small = 0;
-        g_trial.same = g_trial.seen = 0;
+                 MIB(outside), why_not, final ? "; final" : "");
+        trial_clear(); /* a sample that stopped left partial figures */
     } else {
         O2N_INFO("memory: outside the pools %lu MiB mapped, zero pages %lu%% (sampled 1 chunk "
                  "in %u; %lu not readable passed over)%s",
-                 MIB(all > pooled ? all - pooled : 0),
-                 (unsigned long)(out_pages ? out_zero * 100 / out_pages : 0),
-                 ZERO_SAMPLE_STRIDE, (unsigned long)unread, final ? "; final" : "");
+                 MIB(outside), percent(m.zero, m.pages), ZERO_SAMPLE_STRIDE, UL(m.unread),
+                 final ? "; final" : "");
     }
     trial_log();
 }
