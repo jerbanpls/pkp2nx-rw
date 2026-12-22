@@ -304,7 +304,7 @@ static bool lazy_check(const char *root, const Walk *w) {
 static void free_walk(Walk *w) {
     if (w->e) {
         for (uint32_t i = 0; i < w->n; i++)
-            free(w->e[i].path);
+            free((void *)(uintptr_t)w->e[i].path);
     }
     free(w->e);
     free(w->nparts);

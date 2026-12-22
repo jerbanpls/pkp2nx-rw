@@ -316,7 +316,7 @@ static uint32_t fault_alias(uint64_t idx, uint32_t r, uint64_t chunk,
     }
     u64 t1 = armGetSystemTick();
     uint32_t n = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
-    if (o2n_lz4_decompress(b + 2, n, (uint8_t *)(uintptr_t)at, (size_t)size) != size) {
+    if (o2n_lz4_decompress(b + 2, n, (uint8_t *)(uintptr_t)at, (size_t)size) != (long)size) {
         (void)o2n_commit_svc_unmap(at, size);
         __atomic_store_n(&c->zrec[idx], r, __ATOMIC_RELEASE);
         g_z.bad++;
@@ -506,7 +506,7 @@ uint32_t o2n_zram_fault(uint64_t idx) {
         return fault_alias(idx, r, chunk, size, b, t0);
 
     uint32_t n = (uint32_t)b[0] | ((uint32_t)b[1] << 8);
-    if (o2n_lz4_decompress(b + 2, n, g_z.ibuf, (size_t)size) != size) {
+    if (o2n_lz4_decompress(b + 2, n, g_z.ibuf, (size_t)size) != (long)size) {
         __atomic_store_n(&c->zrec[idx], r, __ATOMIC_RELEASE);
         g_z.bad++;
         return 0xdeadu;
@@ -597,7 +597,7 @@ uint64_t o2n_zram_commit_live(uint64_t addr, uint32_t rec) {
     }
     const uint8_t *st = store_at(rec);
     uint32_t n = (uint32_t)st[0] | ((uint32_t)st[1] << 8);
-    if (o2n_lz4_decompress(st + 2, n, g_z.buf, (size_t)size) != size ||
+    if (o2n_lz4_decompress(st + 2, n, g_z.buf, (size_t)size) != (long)size ||
         memcmp(g_z.buf, (const void *)(uintptr_t)b, (size_t)size) != 0) {
         (void)o2n_heap_reshow(addr, size);
         __atomic_store_n(&c->zrec[idx], 0u, __ATOMIC_RELEASE);
@@ -881,7 +881,7 @@ uint64_t o2n_zram_commit(uint64_t addr, uint32_t rec, const O2nReclaimOps *ops) 
     }
     const uint8_t *st = store_at(rec);
     uint32_t n = (uint32_t)st[0] | ((uint32_t)st[1] << 8);
-    if (o2n_lz4_decompress(st + 2, n, g_z.buf, (size_t)size) != size ||
+    if (o2n_lz4_decompress(st + 2, n, g_z.buf, (size_t)size) != (long)size ||
         memcmp(g_z.buf, (const void *)(uintptr_t)addr, (size_t)size) != 0) {
         (void)ops->protect(addr, size, true);
         store_free(rec);
@@ -1058,81 +1058,86 @@ bool o2n_zram_start(void) {
     return true;
 }
 
+/* What the boot check of the exception entry found. */
+typedef struct {
+    uint64_t given;   /* bytes the first commit gave back */
+    uint32_t state;   /* memory type of the chunk right after it */
+    uint64_t wrong;   /* words that came back different */
+    uint64_t dirty;   /* bytes given back although the chunk was written: must be 0 */
+    uint64_t settled; /* bytes given back once nothing wrote any more */
+} ZramTrial;
+
+static uint64_t squeeze_once(uint64_t addr) {
+    return o2n_zram_commit(addr, o2n_zram_prepare(addr), o2n_reclaim_ops());
+}
+
+static void zram_trial(uint64_t addr, uint64_t size, ZramTrial *t) {
+    volatile uint64_t *w = (volatile uint64_t *)(uintptr_t)addr;
+    uint64_t words = size / sizeof(*w);
+    for (uint64_t i = 0; i < words; i++)
+        w[i] = pattern(i);
+
+    t->given = squeeze_once(addr);
+    MemoryInfo mi = {0};
+    u32 pi = 0;
+    (void)svcQueryMemory(&mi, &pi, addr);
+    t->state = mi.type;
+    for (uint64_t i = 0; i < words; i++)
+        t->wrong += w[i] != pattern(i); /* the first read faults and restores the chunk */
+
+    uint32_t rec = o2n_zram_prepare(addr);
+    w[7] = 1u; /* lands after the copy was made, so the copy is stale */
+    t->dirty = o2n_zram_commit(addr, rec, o2n_reclaim_ops());
+    w[8] = 2u; /* the refused chunk has to stay mapped and writable */
+    t->settled = squeeze_once(addr);
+}
+
 void o2n_zram_self_test(void) {
     O2nCommit *c = &g_o2n_commit;
-    if (!g_z.on)
-        return;
-    if (c->limit != 0u) {
+    if (!g_z.on || c->limit != 0u) {
         O2N_INFO("RAM compression self-test: skipped (limit 0x%lx)", (unsigned long)c->limit);
         return;
     }
-    o2n_summary_write("Stopped in the RAM compression self-test at boot (a read of a compressed chunk did not resume). See last.log.");
-    o2n_logfile_pump();
-
     uint64_t size = 1ull << c->shift;
     uint64_t addr = c->base;
-    __atomic_store_n(&c->limit, size, __ATOMIC_RELEASE);
+    o2n_summary_write("Stopped in the RAM compression self-test at boot (a read of a compressed chunk did not resume). See last.log.");
     O2N_INFO("RAM compression self-test: on 0x%lx (if the log ends here, the exception entry does not bring a compressed chunk back)",
              (unsigned long)addr);
     o2n_logfile_pump();
 
-    volatile uint64_t *w = (volatile uint64_t *)(uintptr_t)addr;
-    uint64_t words = size / 8u;
-    for (uint64_t i = 0; i < words; i++)
-        w[i] = pattern(i);
-
-    uint32_t rec = o2n_zram_prepare(addr);
-    uint64_t saved = o2n_zram_commit(addr, rec, o2n_reclaim_ops());
-    MemoryInfo mi = {0};
-    u32 pi = 0;
-    (void)svcQueryMemory(&mi, &pi, addr);
-    bool unmapped = (mi.type == MemType_Unmapped);
-
-    u64 t0 = armGetSystemTick();
-    uint64_t wrong = 0u;
-    for (uint64_t i = 0; i < words; i++) {
-        if (w[i] != pattern(i))
-            wrong++;
-    }
-    uint64_t us = armTicksToNs(armGetSystemTick() - t0) / 1000ull;
-
-    uint32_t rec2 = o2n_zram_prepare(addr);
-    w[7] = 1u;
-    uint64_t s2 = o2n_zram_commit(addr, rec2, o2n_reclaim_ops());
-    bool caught = (s2 == 0u);
-
-    w[8] = 2u;
-    uint32_t rec3 = o2n_zram_prepare(addr);
-    uint64_t s3 = o2n_zram_commit(addr, rec3, o2n_reclaim_ops());
-
+    /* The region is one chunk long for the test and empty again after it. */
+    ZramTrial t = {0};
+    __atomic_store_n(&c->limit, size, __ATOMIC_RELEASE);
+    bool backed = o2n_commit_range(c, addr, size) == 0;
+    if (backed)
+        zram_trial(addr, size, &t);
     __atomic_store_n(&c->limit, 0u, __ATOMIC_RELEASE);
     (void)o2n_commit_release(c, o2n_heap_unmap);
 
-    bool ok = (saved > 0u && unmapped && wrong == 0u && caught && s3 > 0u &&
-               g_z.now == 0u && g_z.store_pages == 0u);
-    g_z.on = ok;
+    /* The fault path must have run exactly once, and the stale copy must have
+       been refused because of the write, not for another reason. */
+    bool ok = backed && t.given != 0u && t.state == MemType_Unmapped && t.wrong == 0u &&
+              g_z.back == 1u && t.dirty == 0u && g_z.changed == 1u && t.settled != 0u &&
+              g_z.now == 0u && g_z.store_pages == 0u;
     O2N_INFO("RAM compression self-test: given back %lu of %lu bytes (then state 0x%x), "
              "read back with %lu words wrong in %lu us; a write after the copy %s; "
              "released with %lu chunks and %lu store pages left -> %s",
-             (unsigned long)saved, (unsigned long)size, mi.type,
-             (unsigned long)wrong, (unsigned long)us,
-             caught ? "caught" : "MISSED",
+             (unsigned long)t.given, (unsigned long)size, t.state,
+             (unsigned long)t.wrong, (unsigned long)(g_z.back_ns_max / 1000ull),
+             t.dirty ? "MISSED" : "caught",
              (unsigned long)g_z.now, (unsigned long)g_z.store_pages,
              ok ? "ok" : "FAILED");
+    g_z.on = ok;
 
-    g_z.made = g_z.back = g_z.small = g_z.unread = g_z.changed = g_z.full = 0u;
-    g_z.failed = g_z.bad = g_z.saved = g_z.back_ns_max = g_z.back_ns_total = 0u;
-    g_z.again = g_z.laps = g_z.touched = g_z.live = g_z.named = g_z.held = 0u;
-    g_z.pool_ok = g_z.probed = g_z.warm = g_z.cold = g_z.squeezed = 0u;
-    g_z.reserved = g_z.tidied = 0u;
+    /* The game's own numbers start from zero. */
+    g_z.made = g_z.back = g_z.changed = g_z.saved = 0u;
+    g_z.back_ns_max = g_z.back_ns_total = 0u;
     g_z.cursor = 0u;
-    g_z.win_t = g_z.hold_until = g_z.hold_ns = 0u;
-    g_z.win_n = g_z.rate_max = g_z.holds = 0u;
-    g_nrecent = 0u;
     o2n_zram_lap(false);
+    g_z.again = g_z.laps = g_z.touched = 0u;
+    g_nrecent = 0u;
     g_z.seen_far = __atomic_load_n(&c->repeat_far, __ATOMIC_RELAXED);
-    size_t cwords = (size_t)(((c->cap >> c->shift) + 63u) / 64u);
-    memset(g_z.was, 0, cwords * sizeof(*g_z.was));
+    memset(g_z.was, 0, o2n_commit_bitmap_words(c->cap, c->shift) * sizeof(*g_z.was));
 }
 
 void o2n_zram_log_status(bool final) {
@@ -1181,6 +1186,7 @@ void o2n_zram_log_status(bool final) {
         uint32_t by[O2N_ZHEAT_MAX + 1u] = {0};
         uint64_t chunks = g_o2n_commit.cap >> g_o2n_commit.shift;
         size_t words = (size_t)((chunks + 63u) / 64u);
+        uint16_t now = (uint16_t)__atomic_load_n(&g_z.laps, __ATOMIC_RELAXED);
         for (size_t k = 0; k < words; k++) {
             uint64_t h = __atomic_load_n(&g_z.hot[k], __ATOMIC_ACQUIRE);
             while (h) {
@@ -1189,6 +1195,8 @@ void o2n_zram_log_status(bool final) {
                 uint64_t idx = (uint64_t)k * 64u + (uint64_t)b;
                 if (idx >= chunks)
                     break;
+                if (!o2n_zheat_out(__atomic_load_n(&g_z.until[idx], __ATOMIC_RELAXED), now))
+                    continue; /* its wait is over: free to be taken again */
                 uint8_t l = __atomic_load_n(&g_z.heat[idx], __ATOMIC_RELAXED);
                 if (l > O2N_ZHEAT_MAX)
                     l = O2N_ZHEAT_MAX;

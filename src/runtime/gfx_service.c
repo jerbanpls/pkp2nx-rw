@@ -1,9 +1,7 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 PKP2NX contributors */
+#include <switch.h>
 
 #include <stdio.h>
 #include <string.h>
-#include <switch.h>
 
 #include "o2n/config.h"
 #include "o2n/gate.h"
@@ -12,417 +10,512 @@
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 
+/*
+ * The graphics service thread: a libnx thread created before game entry. It
+ * does the work of the hooks in gfx.c that needs libnx (nvdrv, vi, binder).
+ *
+ * Two layers, because libnx's default window (the managed layer libnx
+ * creates through the runtime's own am session at startup) refuses buffers
+ * once the runtime has closed that am session at game entry (libnx BadInput
+ * from the buffer queue).
+ *  - Boot: the default window, used only before the runtime's am session
+ *    closes.
+ *  - Game: a managed layer created through the game's own ISelfController
+ *    (command 40, CreateManagedDisplayLayer) and opened on the runtime's vi
+ *    session with the resource user ID saved at boot. Opened by the first
+ *    graphics call that needs the display.
+ *
+ * nvdrv, nvmap and the fences are held open from boot (libnx reference
+ * counts them), so they outlive the runtime's sm session.
+ */
+
 #define FB_WIDTH O2N_OUTPUT_WIDTH
 #define FB_HEIGHT O2N_OUTPUT_HEIGHT
-#define FB_COUNT 2u
-#define SERVICE_STACK 0x20000u
+#define FB_COUNT 2
+/* The NVN replay and deko3d run on this thread. It stands in for the
+   system's graphics services, which run in other processes, so it runs
+   above every game thread (the game uses 28..59) and may use all three
+   cores; it blocks whenever it has no request. At the game's main thread
+   priority (44) and on core 0 only, a spinning game thread could starve it.
+   Ideal core 2: the game's main thread is on core 0. With fourth_core on or
+   service (the 4th CPU core setting, whose default the profile gives;
+   g_o2n_gate.service3) its ideal core is 3, where Horizon runs its system
+   services, and it may use all four: the game's workers on core 2 then keep
+   their core while it replays. The kernel moves it to a core of 0..2 that
+   goes idle while a system service holds core 3. */
+#define SERVICE_STACK 0x20000
 #define SERVICE_PRIORITY 26
 #define SERVICE_CORE 2
 #define SERVICE_CORE_MASK 0x7
-#define NVN_IDLE_NS 250000000ull
-#define NVN_PP_SLICE_NS 250000ull
-#define O2N_NV_TRANSFERMEM (24u << 20)
-#define LIBNX_NV_TRANSFERMEM (8u << 20)
-
-u32 __nx_nv_transfermem_size = O2N_NV_TRANSFERMEM;
 
 static Framebuffer g_boot_fb;
 static Framebuffer g_game_fb;
 static NWindow g_game_win;
 static ViLayer g_game_layer;
-static Framebuffer *g_cur;
+static Framebuffer *g_cur; /* where SHOW presents */
 static u64 g_aruid;
 static Thread g_thread;
-static ViDisplay g_display;
 
-extern Result __real_viOpenDisplay(const char *name, ViDisplay *d);
-
-static Result present_solid(Framebuffer *fb, uint32_t rgba) {
-    s32 slot = 0;
+/* One solid frame. Every pixel has the same value, so the buffer's
+   block-linear layout does not matter. */
+static Result present_solid(Framebuffer *fb, uint32_t rgba)
+{
+    s32 slot;
     Result rc = nwindowDequeueBuffer(fb->win, &slot, NULL);
-    if (R_FAILED(rc))
+    if (R_FAILED(rc)) {
         return rc;
+    }
     uint32_t *p = (uint32_t *)((uint8_t *)fb->buf + (size_t)slot * fb->fb_size);
-    size_t words = fb->fb_size / 4u;
-    for (size_t i = 0; i < words; i++)
+    for (size_t i = 0; i < fb->fb_size / 4; i++) {
         p[i] = rgba;
+    }
     armDCacheFlush(p, fb->fb_size);
     return nwindowQueueBuffer(fb->win, slot, NULL);
 }
 
-static unsigned long uptime_ms(void) {
-    return (unsigned long)(armTicksToNs(armGetSystemTick()) / 1000000ull);
-}
-
-static Result show(uint32_t rgb, uint32_t ms) {
-    if (!g_cur)
+/* Frames of colour rgb (0xRRGGBB) brightening from a quarter to full over ms
+   milliseconds: a moving picture shows that every frame reaches the screen. */
+static Result show(uint32_t rgb, uint32_t ms)
+{
+    if (!g_cur) {
         return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
-    uint64_t start = armGetSystemTick();
-    uint32_t frames = 0;
-    uint64_t el = 0;
+    }
+    u64 start = armGetSystemTick();
+    u32 frames = 0;
     Result rc = 0;
     for (;;) {
-        el = armTicksToNs(armGetSystemTick() - start) / 1000000ull;
-        uint32_t level = (el >= ms) ? 256u : (uint32_t)(64u + (192ull * el / ms));
-        uint32_t r = ((rgb >> 16) & 0xFFu) * level >> 8;
-        uint32_t g = ((rgb >> 8) & 0xFFu) * level >> 8;
-        uint32_t b = (rgb & 0xFFu) * level >> 8;
-        uint32_t packed = 0xFF000000u | (b << 16) | (g << 8) | r;
-        rc = present_solid(g_cur, packed);
-        if (R_FAILED(rc))
+        u64 el = armTicksToNs(armGetSystemTick() - start) / 1000000ULL;
+        u32 level = el >= ms ? 256 : 64 + (u32)(192 * el / ms);
+        u32 r = ((rgb >> 16) & 0xFF) * level >> 8;
+        u32 g = ((rgb >> 8) & 0xFF) * level >> 8;
+        u32 b = (rgb & 0xFF) * level >> 8;
+        rc = present_solid(g_cur, 0xFF000000u | (b << 16) | (g << 8) | r);
+        if (R_FAILED(rc)) {
             break;
+        }
         frames++;
-        __atomic_fetch_add(&g_o2n_gfx.frames, 1u, __ATOMIC_RELAXED);
-        if (el >= ms)
+        __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
+        if (el >= ms) {
             break;
+        }
     }
-    O2N_INFO("gfx: colour %06x on the %s layer: %u frames in %lu ms, result 0x%x",
-             rgb, g_cur == &g_boot_fb ? "boot" : "game", frames, (unsigned long)el, rc);
+    O2N_INFO("gfx: colour %06x on the %s layer: %u frames in %lu ms, result 0x%x", rgb,
+             g_cur == &g_boot_fb ? "boot" : "game", frames,
+             (unsigned long)(armTicksToNs(armGetSystemTick() - start) / 1000000ULL), rc);
     return rc;
 }
 
-static void record_start(void) {
-    static bool done = false;
-    if (done || g_o2n_gfx.record_buf == 0u)
-        return;
-    done = true;
+static unsigned long uptime_ms(void)
+{
+    return (unsigned long)(armTicksToNs(armGetSystemTick()) / 1000000ULL);
+}
 
-    Handle session = 0;
-    uint32_t obj = 0;
-    if (!o2n_ipc_find_object(O2N_IF_AM_APP_FUNCS, &session, &obj)) {
+/* With NVN on the window: how often the service looks for a game stall. */
+#define NVN_IDLE_NS 250000000ull
+/* How often an idle service thread looks for a free swapchain image while
+   a present waits for one (o2n_nvn_presents_pending); new work wakes it at
+   once. */
+#define NVN_PP_SLICE_NS 250000ull
+
+/* Video recording (video_capture = on): what the SDK does at startup for a
+   title whose NACP has VideoCapture 1. The buffer set aside at boot goes to
+   am as transfer memory without permissions (IApplicationFunctions 66, its
+   size as a u64), the runtime's handle is closed (am keeps its own), then
+   recording is turned on (67). On the game's own IApplicationFunctions,
+   before its layer is created, as a game does it: am accepts both commands
+   on the runtime's am session at boot, but recording then captures nothing
+   once that session has closed at game entry. libnx's
+   appletInitializeGamePlayRecording is not used: it takes the buffer from
+   the newlib heap and works on the runtime's session. */
+static void record_start(void)
+{
+    static bool done;
+    if (done || !g_o2n_gfx.record_buf) {
+        return;
+    }
+    done = true;
+    uint32_t handle, object;
+    if (!o2n_ipc_find_object(O2N_IF_AM_APP_FUNCS, &handle, &object)) {
         O2N_ERR("video_capture: the game holds no IApplicationFunctions; recording is off");
         return;
     }
-
-    Service s = {0};
-    s.session = session;
-    s.own_handle = 0;
-    s.object_id = obj;
-    s.pointer_buffer_size = 0;
-
-    Handle tmem = 0;
-    Result rc = svcCreateTransferMemory(&tmem, (void *)(uintptr_t)g_o2n_gfx.record_buf,
+    Service fn = {.session = handle, .own_handle = 0, .object_id = object,
+                  .pointer_buffer_size = 0};
+    Handle h = 0;
+    Result rc = svcCreateTransferMemory(&h, (void *)(uintptr_t)g_o2n_gfx.record_buf,
                                         O2N_VIDEO_CAPTURE_BYTES, Perm_None);
     if (R_FAILED(rc)) {
-        O2N_ERR("video_capture: creating transfer memory failed: 0x%x", rc);
+        O2N_ERR("video_capture: transfer memory for the recording buffer: 0x%x; recording is off",
+                rc);
         return;
     }
-
-    uint64_t size = O2N_VIDEO_CAPTURE_BYTES;
-    rc = serviceDispatchIn(&s, 66, size,
-                           .in_num_handles = 1,
-                           .in_handles = {tmem});
-    svcCloseHandle(tmem);
+    u64 size = O2N_VIDEO_CAPTURE_BYTES;
+    rc = serviceDispatchIn(&fn, 66, size, .in_num_handles = 1, .in_handles = {h});
+    svcCloseHandle(h);
     if (R_FAILED(rc)) {
-        O2N_ERR("video_capture: InitializeGamePlayRecording failed: 0x%x (rebuild the NSP or clear cached data)", rc);
+        O2N_ERR("video_capture: am refused the recording buffer (InitializeGamePlayRecording on "
+                "the game's object %u: 0x%x); recording is off. Likely causes: the installed NSP "
+                "was packed before VideoCapture was enabled (rebuild and reinstall it), or the "
+                "system still has the old NSP's cached data (settings app: System, Home screen "
+                "icons, then reboot)",
+                object, rc);
         return;
     }
-
-    uint32_t state = 1u;
-    rc = serviceDispatchIn(&s, 67, state);
+    u32 on = 1;
+    rc = serviceDispatchIn(&fn, 67, on);
     if (R_FAILED(rc)) {
-        O2N_ERR("video_capture: SetGamePlayRecordingState failed: 0x%x", rc);
+        O2N_ERR("video_capture: SetGamePlayRecordingState(1): 0x%x; recording is off", rc);
         return;
     }
-    O2N_INFO("video_capture: recording on via IApplicationFunctions object %u", obj);
+    O2N_INFO("video_capture: am has the recording buffer and recording is on (the game's "
+             "IApplicationFunctions, object %u); hold Capture to save a clip",
+             object);
 }
 
-static Result open_game_layer(void) {
-    if (g_cur == &g_game_fb)
+/* The game's layer: am creates it for the game's applet, vi opens it for the
+   runtime's window. */
+static Result open_game_layer(void)
+{
+    if (g_cur == &g_game_fb) {
         return 0;
-
+    }
     record_start();
-
-    Handle self_sess = 0;
-    uint32_t self_obj = 0;
-    if (!o2n_ipc_find_object(O2N_IF_AM_SELF, &self_sess, &self_obj)) {
-        O2N_ERR("gfx: the game holds no ISelfController");
+    uint32_t handle, object;
+    if (!o2n_ipc_find_object(O2N_IF_AM_SELF, &handle, &object)) {
+        O2N_ERR("gfx: the game holds no ISelfController yet; no layer");
         return MAKERESULT(Module_Libnx, LibnxError_NotFound);
     }
-
-    Service self_srv = {0};
-    self_srv.session = self_sess;
-    self_srv.own_handle = 0;
-    self_srv.object_id = self_obj;
-    self_srv.pointer_buffer_size = 0;
-
+    Service self = {.session = handle, .own_handle = 0, .object_id = object,
+                    .pointer_buffer_size = 0};
     u64 layer_id = 0;
-    Result rc = serviceDispatchOut(&self_srv, 40, layer_id);
-    O2N_INFO("gfx: CreateManagedDisplayLayer on ISelfController %u: 0x%x (layer %lu)",
-             self_obj, rc, (unsigned long)layer_id);
-    if (R_FAILED(rc))
+    Result rc = serviceDispatchOut(&self, 40, layer_id);
+    O2N_INFO("gfx: CreateManagedDisplayLayer on the game's ISelfController (object %u): 0x%x, "
+             "layer %lu",
+             object, rc, (unsigned long)layer_id);
+    if (R_FAILED(rc)) {
         return rc;
+    }
 
-    struct {
+    const struct {
         ViDisplayName display_name;
         u64 layer_id;
         u64 aruid;
     } in = {{"Default"}, layer_id, g_aruid};
-    alignas(8) uint8_t parcel[0x100];
-    memset(parcel, 0, sizeof(parcel));
+    alignas(8) u8 parcel[0x100];
     u64 parcel_size = 0;
     rc = serviceDispatchInOut(viGetSession_IApplicationDisplayService(), 2020, in, parcel_size,
                               .in_send_pid = true,
                               .buffer_attrs = {SfBufferAttr_Out | SfBufferAttr_HipcMapAlias},
                               .buffers = {{parcel, sizeof(parcel)}});
-    O2N_INFO("gfx: OpenLayer(layer %lu, aruid 0x%lx): 0x%x (parcel %lu bytes)",
+    O2N_INFO("gfx: vi OpenLayer(%lu, aruid 0x%lx): 0x%x, parcel %lu bytes",
              (unsigned long)layer_id, (unsigned long)g_aruid, rc, (unsigned long)parcel_size);
-    if (R_FAILED(rc))
+    if (R_FAILED(rc)) {
         return rc;
-
+    }
     const ParcelHeader *hdr = (const ParcelHeader *)parcel;
     if (parcel_size > sizeof(parcel) || hdr->payload_off > parcel_size ||
-        hdr->payload_off + hdr->payload_size > parcel_size || hdr->payload_size < 12u) {
-        O2N_ERR("gfx: OpenLayer returned a short parcel (%lu bytes)", (unsigned long)parcel_size);
+        hdr->payload_off + hdr->payload_size > parcel_size || hdr->payload_size < 12) {
+        O2N_ERR("gfx: OpenLayer returned a bad parcel");
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
     }
-
-    const uint32_t *payload = (const uint32_t *)(parcel + hdr->payload_off);
+    const u32 *payload = (const u32 *)(parcel + hdr->payload_off);
     memset(&g_game_layer, 0, sizeof(g_game_layer));
     g_game_layer.layer_id = layer_id;
     g_game_layer.igbp_binder_obj_id = payload[2];
     g_game_layer.initialized = true;
 
     rc = viSetLayerScalingMode(&g_game_layer, ViScalingMode_FitToLayer);
-    if (R_FAILED(rc))
-        O2N_INFO("gfx: viSetLayerScalingMode failed: 0x%x", rc);
-
+    if (R_FAILED(rc)) {
+        O2N_INFO("gfx: SetLayerScalingMode: 0x%x (continuing)", rc);
+    }
     rc = nwindowCreateFromLayer(&g_game_win, &g_game_layer);
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: nwindowCreateFromLayer failed: 0x%x", rc);
+        O2N_ERR("gfx: window on the game layer (binder %u): 0x%x", payload[2], rc);
         return rc;
     }
-
-    rc = framebufferCreate(&g_game_fb, &g_game_win, FB_WIDTH, FB_HEIGHT,
-                           PIXEL_FORMAT_RGBA_8888, FB_COUNT);
+    rc = framebufferCreate(&g_game_fb, &g_game_win, FB_WIDTH, FB_HEIGHT, PIXEL_FORMAT_RGBA_8888,
+                           FB_COUNT);
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: game framebufferCreate failed: 0x%x", rc);
+        O2N_ERR("gfx: framebuffer on the game layer: 0x%x", rc);
         nwindowClose(&g_game_win);
         return rc;
     }
-
     g_cur = &g_game_fb;
     g_o2n_gfx.window = &g_game_win;
-    O2N_INFO("gfx: game layer %lu (binder %u) open: %ux%u x%u at %lu ms",
-             (unsigned long)layer_id, g_game_layer.igbp_binder_obj_id,
-             FB_WIDTH, FB_HEIGHT, FB_COUNT, uptime_ms());
+    O2N_INFO("gfx: game layer %lu open (binder %u), %ux%u framebuffer x%u, uptime %lu ms",
+             (unsigned long)layer_id, payload[2], FB_WIDTH, FB_HEIGHT, FB_COUNT, uptime_ms());
     return 0;
 }
 
-static Result serve(uint32_t op, const uint64_t a[2]) {
-    switch (op) {
-    case O2N_GFX_OP_SHOW:
-        return show((uint32_t)a[0], (uint32_t)a[1]);
-    case O2N_GFX_OP_OPEN_LAYER:
-        return open_game_layer();
-    case O2N_GFX_OP_RUN: {
-        O2nGfxFn fn = (O2nGfxFn)(uintptr_t)a[0];
-        return fn((void *)(uintptr_t)a[1]);
-    }
-    default:
-        O2N_ERR("gfx: unknown service operation %u", op);
-        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
-    }
+/* The game window's buffer event, which libnx waits for before it takes an
+   image (nwindowDequeueBuffer): signalled within ns, or none to wait for.
+   The event stays signalled for libnx's own wait. */
+bool o2n_gfx_image_wait(uint64_t ns)
+{
+    return !eventActive(&g_game_win.event) ||
+           R_VALUE(svcWaitSynchronizationSingle(g_game_win.event.revent, ns)) !=
+               KERNELRESULT(TimedOut);
 }
 
-static void service_main(void *arg) {
-    (void)arg;
-    for (;;) {
-        bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
-        uint32_t seq = o2n_gfx_bell();
-        o2n_nvn_ts_serve();
-        uint64_t a[2] = {0, 0};
-        uint32_t op = o2n_gfx_peek(a, &seq);
-
-        if (op != O2N_GFX_OP_NONE && o2n_nvn_request_ready()) {
-            o2n_gfx_serve_done(serve(op, a));
-        } else if (op != O2N_GFX_OP_NONE && o2n_nvn_serve_early()) {
-            /* Answered early while queued work continues. */
-        } else if (o2n_nvn_post_step()) {
-            /* Executed one queued NVN command. */
-        } else if (op != O2N_GFX_OP_NONE) {
-            o2n_gfx_serve_done(serve(op, a));
-        } else if (o2n_nvn_presents_pending()) {
-            (void)o2n_gfx_wait_bell(seq, NVN_PP_SLICE_NS);
-            continue;
-        } else {
-            if (!o2n_gfx_wait_bell(seq, overlay ? NVN_IDLE_NS : UINT64_MAX) && overlay)
-                o2n_nvn_idle();
-            continue;
-        }
-
-        if (overlay)
-            o2n_nvn_idle();
-    }
-}
-
-bool o2n_gfx_image_wait(uint64_t ns) {
-    if (!eventActive(&g_game_win.event))
-        return true;
-    Result rc = svcWaitSynchronizationSingle(g_game_win.event.revent, (s64)ns);
-    return R_VALUE(rc) != KERNELRESULT(TimedOut);
-}
-
-void *o2n_gfx_take_window(void) {
-    if (g_cur != &g_game_fb) {
-        if (R_FAILED(open_game_layer()))
-            return NULL;
+void *o2n_gfx_take_window(void)
+{
+    if (g_cur != &g_game_fb && R_FAILED(open_game_layer())) {
+        return NULL;
     }
     if (g_cur == &g_game_fb) {
         framebufferClose(&g_game_fb);
         g_cur = NULL;
         g_o2n_gfx.nvn_window = true;
-        O2N_INFO("gfx: game window handed to NVN at %lu ms", uptime_ms());
+        O2N_INFO("gfx: the game layer's framebuffer is closed; NVN presents on it from now on "
+                 "(uptime %lu ms)",
+                 uptime_ms());
     }
     return &g_game_win;
 }
 
-Result __wrap_viOpenDisplay(const char *name, ViDisplay *d) {
+/* The default display libnx's window opened (app/Makefile wraps the open):
+   a second open of it fails (vi 0x1272). */
+static ViDisplay g_display;
+Result __real_viOpenDisplay(const char *name, ViDisplay *d);
+Result __wrap_viOpenDisplay(const char *name, ViDisplay *d)
+{
     Result rc = __real_viOpenDisplay(name, d);
-    if (R_SUCCEEDED(rc) && !g_display.initialized && strcmp(name, "Default") == 0)
+    if (R_SUCCEEDED(rc) && !g_display.initialized && !strcmp(name, "Default")) {
         g_display = *d;
+    }
     return rc;
 }
 
-uint32_t o2n_gfx_vsync_handle(void *out) {
+/* The default display's vsync event (vi 5202), got once and kept: the
+   readable handle goes to *(uint32_t *)out. Service thread. */
+uint32_t o2n_gfx_vsync_handle(void *out)
+{
     static Event vsync;
     static Result got = 1;
     if (got != 0) {
         got = g_display.initialized ? 0 : viOpenDefaultDisplay(&g_display);
-        if (R_SUCCEEDED(got))
+        if (R_SUCCEEDED(got)) {
             got = viGetDisplayVsyncEvent(&g_display, &vsync);
-        O2N_INFO("gfx: vsync event for display %lu: 0x%x",
-                 (unsigned long)g_display.display_id, got);
+        }
+        O2N_INFO("gfx: vi display %lu vsync event: 0x%x", (unsigned long)g_display.display_id,
+                 got);
         if (R_FAILED(got)) {
-            Result err = got;
+            Result rc = got;
             got = 1;
-            return err;
+            return rc;
         }
     }
     *(uint32_t *)out = vsync.revent;
     return 0;
 }
 
-uint32_t o2n_gfx_service_handle(void) {
-    return __atomic_load_n(&g_o2n_gfx.ready, __ATOMIC_ACQUIRE) ? g_thread.handle : 0u;
+static Result serve(uint32_t op, const uint64_t a[2])
+{
+    switch (op) {
+    case O2N_GFX_OP_SHOW:
+        return show((uint32_t)a[0], (uint32_t)a[1]);
+    case O2N_GFX_OP_OPEN_LAYER:
+        return open_game_layer();
+    case O2N_GFX_OP_RUN:
+        return ((O2nGfxFn)(uintptr_t)a[0])((void *)(uintptr_t)a[1]);
+    default:
+        O2N_ERR("gfx: unknown service operation %u", op);
+        return MAKERESULT(Module_Libnx, LibnxError_BadInput);
+    }
 }
 
-uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *nv_error) {
+/* Requests and queued NVN work (o2n/gfx.h): a request is served once the
+   work queued before it has run, so it sees every submit, fence and present
+   the game made before it, but not later work; only a call whose answer
+   that work cannot change goes first (o2n_nvn_serve_early). Queued
+   work runs one call at a time, the waiting request looked at again after
+   each. */
+static void service_main(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
+        uint32_t bell = o2n_gfx_bell();
+        o2n_nvn_ts_serve(); /* after the bell: an ask that rings it is seen next round */
+        uint64_t a[2];
+        uint32_t seq;
+        uint32_t op = o2n_gfx_peek(a, &seq);
+        if (op != O2N_GFX_OP_NONE && o2n_nvn_request_ready()) {
+            o2n_gfx_serve_done(serve(op, a));
+        } else if (op != O2N_GFX_OP_NONE && o2n_nvn_serve_early()) {
+            /* answered */
+        } else if (o2n_nvn_post_step()) {
+            /* one queued call ran */
+        } else if (op != O2N_GFX_OP_NONE) {
+            o2n_gfx_serve_done(serve(op, a)); /* the queue ran dry meanwhile */
+        } else if (o2n_nvn_presents_pending()) {
+            (void)o2n_gfx_wait_bell(bell, NVN_PP_SLICE_NS);
+            continue;
+        } else {
+            if (!o2n_gfx_wait_bell(bell, overlay ? NVN_IDLE_NS : UINT64_MAX) && overlay) {
+                o2n_nvn_idle();
+            }
+            continue;
+        }
+        if (overlay) {
+            o2n_nvn_idle(); /* a busy service thread must not hide a stall */
+        }
+    }
+}
+
+uint32_t o2n_gfx_service_handle(void)
+{
+    return __atomic_load_n(&g_o2n_gfx.ready, __ATOMIC_ACQUIRE) ? g_thread.handle : 0;
+}
+
+/* The transfer memory nvdrv gets at its Initialize: the GPU driver's memory
+   for this process, the buffer a Switch 1 game passes to
+   nv::InitializeGraphics (libnx: 8 MiB). The Switch 1 SDK calls it firmware
+   memory: when nvdrv's GetStatus answers 0x1000 it stops the game with "Out
+   of firmware memory, increase buffer passed to nv::InitializeGraphics".
+   8 MiB is too little for games with many GPU memory blocks: new nvmap
+   handles then fail with 0x1000 and the GPU driver's own process can stop,
+   which takes the whole system down. Taken from the runtime's heap
+   (O2N_LAUNCHER_HEAP); o2n_nv_status reads what is left. */
+#define O2N_NV_TRANSFERMEM (24u << 20)
+#define LIBNX_NV_TRANSFERMEM (8u << 20)
+u32 __nx_nv_transfermem_size = O2N_NV_TRANSFERMEM;
+
+uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *nv_error)
+{
+    /* As the Switch 1 SDK reads it: 0x20 bytes of status, of which
+       nv::GetGraphicsMemoryInfo passes on the first four words, then the nv
+       error. */
     struct {
         uint32_t sizes[8];
         uint32_t error;
     } out = {0};
     Service *s = nvGetServiceSession();
-    Result rc = (s && serviceIsActive(s))
-                    ? serviceDispatchOut(s, 6, out)
-                    : MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
-    for (int i = 0; i < 4; i++)
-        sizes[i] = R_SUCCEEDED(rc) ? out.sizes[i] : 0u;
-    *nv_error = R_SUCCEEDED(rc) ? out.error : 0u;
+    Result rc = s && serviceIsActive(s) ? serviceDispatchOut(s, 6, out)
+                                        : MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    for (int i = 0; i < 4; i++) {
+        sizes[i] = R_SUCCEEDED(rc) ? out.sizes[i] : 0;
+    }
+    *nv_error = R_SUCCEEDED(rc) ? out.error : 0;
     return rc;
 }
 
-void o2n_nv_status_text(char *buf, size_t cap) {
-    uint32_t sz[4] = {0};
-    uint32_t err = 0;
+void o2n_nv_status_text(char *buf, size_t cap)
+{
+    uint32_t sz[4], err;
     uint32_t rc = o2n_nv_status(sz, &err);
-    if (rc != 0u) {
+    if (rc) {
         snprintf(buf, cap, "nvdrv GetStatus failed: 0x%x", rc);
         return;
     }
-    snprintf(buf, cap, "%u MiB, GetStatus %u/%u/%u/%u KiB%s",
-             __nx_nv_transfermem_size >> 20,
+    snprintf(buf, cap, "%u MiB, GetStatus %u/%u/%u/%u KiB%s", __nx_nv_transfermem_size >> 20,
              sz[0] >> 10, sz[1] >> 10, sz[2] >> 10, sz[3] >> 10,
              err == O2N_NV_OUT_OF_MEMORY ? ", OUT OF MEMORY (0x1000)" : "");
 }
 
-bool o2n_nv_out_of_memory(const char *what) {
-    static int stopped = 0;
-    uint32_t sz[4] = {0};
-    uint32_t err = 0;
-    uint32_t rc = o2n_nv_status(sz, &err);
-    if (rc != 0u || err != O2N_NV_OUT_OF_MEMORY)
+bool o2n_nv_out_of_memory(const char *what)
+{
+    uint32_t sz[4], err;
+    if (o2n_nv_status(sz, &err) != 0 || err != O2N_NV_OUT_OF_MEMORY) {
         return false;
+    }
     int expected = 0;
-    if (__atomic_compare_exchange_n(&stopped, &expected, 1, false,
-                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        O2N_ERR("nvdrv: OUT OF MEMORY (%u MiB transfer mem, GetStatus %u/%u/%u/%u KiB) during %s",
-                __nx_nv_transfermem_size >> 20,
-                sz[0] >> 10, sz[1] >> 10, sz[2] >> 10, sz[3] >> 10, what);
-        o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, err, sz[0], 0u, "GPU driver memory used up");
+    static int stopped;
+    if (__atomic_compare_exchange_n(&stopped, &expected, 1, false, __ATOMIC_ACQ_REL,
+                                    __ATOMIC_ACQUIRE)) {
+        O2N_ERR("gfx: the GPU driver's memory for this process (%u MiB) is used up (GetStatus "
+                "0x1000, %u/%u/%u/%u KiB) after %s; the Switch 1 SDK stops a game here, and so "
+                "does the runtime, before the GPU driver stops the whole system",
+                __nx_nv_transfermem_size >> 20, sz[0] >> 10, sz[1] >> 10, sz[2] >> 10,
+                sz[3] >> 10, what);
+        o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, err, sz[0], 0, "GPU driver memory used up");
     }
     return true;
 }
 
-bool o2n_gfx_service_start(void) {
+bool o2n_gfx_service_start(void)
+{
     g_aruid = appletGetAppletResourceUserId();
-
+    /* References that keep nvdrv, nvmap and the fences open whatever happens
+       to the framebuffers. */
     Result rc = nvInitialize();
     if (R_FAILED(rc) && __nx_nv_transfermem_size != LIBNX_NV_TRANSFERMEM) {
-        O2N_ERR("gfx: nvInitialize(%u MiB) failed: 0x%x; retrying with %u MiB",
+        O2N_ERR("gfx: nvdrv with %u MiB of transfer memory: 0x%x; trying libnx's %u MiB (the GPU "
+                "driver may run out of it with many memory pools)",
                 __nx_nv_transfermem_size >> 20, rc, LIBNX_NV_TRANSFERMEM >> 20);
         __nx_nv_transfermem_size = LIBNX_NV_TRANSFERMEM;
         rc = nvInitialize();
     }
     if (R_SUCCEEDED(rc)) {
-        uint64_t on = 1u;
+        /* The Switch 1 SDK sends SetGraphicsFirmwareMemoryMarginEnabled(1)
+           (command 13, 8 bytes in) right after Initialize and the applet
+           resource user ID; libnx does not. The runtime sends what a
+           Switch 1 game sends. */
+        uint64_t on = 1;
         Result mrc = serviceDispatchIn(nvGetServiceSession(), 13, on);
-        char status[96];
-        o2n_nv_status_text(status, sizeof(status));
-        O2N_INFO("gfx: nvdrv %s; firmware margin result 0x%x", status, mrc);
+        char st[96];
+        o2n_nv_status_text(st, sizeof(st));
+        O2N_INFO("gfx: nvdrv up; GPU driver memory %s; firmware memory margin on: 0x%x", st, mrc);
+    }
+    if (R_SUCCEEDED(rc)) {
         rc = nvMapInit();
-        if (R_SUCCEEDED(rc))
-            rc = nvFenceInit();
+    }
+    if (R_SUCCEEDED(rc)) {
+        rc = nvFenceInit();
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: nvdrv/nvmap/nvfence init failed: 0x%x", rc);
+        O2N_ERR("gfx: nv services: 0x%x; no graphics", rc);
         return false;
     }
-
     NWindow *win = nwindowGetDefault();
     if (!nwindowIsValid(win)) {
-        O2N_ERR("gfx: default window is not valid");
+        O2N_ERR("gfx: libnx has no default window; no graphics");
         return false;
     }
-
-    rc = framebufferCreate(&g_boot_fb, win, FB_WIDTH, FB_HEIGHT,
-                           PIXEL_FORMAT_RGBA_8888, FB_COUNT);
+    rc = framebufferCreate(&g_boot_fb, win, FB_WIDTH, FB_HEIGHT, PIXEL_FORMAT_RGBA_8888,
+                           FB_COUNT);
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: boot framebufferCreate failed: 0x%x", rc);
+        O2N_ERR("gfx: framebuffer on the default window: 0x%x; no graphics", rc);
         return false;
     }
-
     int core = g_o2n_gate.service3 ? 3 : SERVICE_CORE;
-    u64 mask = g_o2n_gate.service3 ? 0xFu : SERVICE_CORE_MASK;
-    rc = threadCreate(&g_thread, service_main, NULL, NULL,
-                      SERVICE_STACK, SERVICE_PRIORITY, core);
+    uint32_t mask = g_o2n_gate.service3 ? 0xF : SERVICE_CORE_MASK;
+    rc = threadCreate(&g_thread, service_main, NULL, NULL, SERVICE_STACK, SERVICE_PRIORITY,
+                      core);
     if (R_FAILED(rc) && g_o2n_gate.service3) {
-        O2N_ERR("gfx: creating service thread on core 3 failed: 0x%x; falling back to core %d",
+        /* fourth_core: the kernel did not take core 3 (the process's mask
+           allows it); the thread goes where it goes without the setting. */
+        O2N_ERR("gfx: service thread on core 3: 0x%x; it runs on core %d (fourth_core has no "
+                "effect)",
                 rc, SERVICE_CORE);
         g_o2n_gate.service3 = false;
         core = SERVICE_CORE;
         mask = SERVICE_CORE_MASK;
-        rc = threadCreate(&g_thread, service_main, NULL, NULL,
-                          SERVICE_STACK, SERVICE_PRIORITY, core);
+        rc = threadCreate(&g_thread, service_main, NULL, NULL, SERVICE_STACK, SERVICE_PRIORITY,
+                          core);
     }
     if (R_SUCCEEDED(rc)) {
-        Result crc = svcSetThreadCoreMask(g_thread.handle, -3, mask);
-        if (R_FAILED(crc))
-            O2N_ERR("gfx: svcSetThreadCoreMask(0x%lx) failed: 0x%x", (unsigned long)mask, crc);
+        /* -3: keep the ideal core, widen the mask. */
+        Result mrc = svcSetThreadCoreMask(g_thread.handle, -3, mask);
+        if (R_FAILED(mrc)) {
+            O2N_ERR("gfx: service thread core mask 0x%x: 0x%x; it stays on core %d", mask, mrc,
+                    core);
+        }
         rc = threadStart(&g_thread);
-        if (R_FAILED(rc))
+        if (R_FAILED(rc)) {
             threadClose(&g_thread);
+        }
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: service thread start failed: 0x%x", rc);
+        O2N_ERR("gfx: service thread: 0x%x; no graphics", rc);
         framebufferClose(&g_boot_fb);
         return false;
     }
-
     g_cur = &g_boot_fb;
     __atomic_store_n(&g_o2n_gfx.ready, true, __ATOMIC_RELEASE);
-    O2N_INFO("gfx: service ready (aruid 0x%lx, %ux%u x%u, %u bytes/fb, prio %d, mask 0x%lx, core %d)",
-             (unsigned long)g_aruid, FB_WIDTH, FB_HEIGHT, FB_COUNT,
-             g_boot_fb.fb_size, SERVICE_PRIORITY, (unsigned long)mask, core);
+    O2N_INFO("gfx: aruid 0x%lx; %ux%u framebuffer x%u on the boot layer (%u bytes each), "
+             "service thread up (priority %d, cores 0x%x, ideal core %d)",
+             (unsigned long)g_aruid, FB_WIDTH, FB_HEIGHT, FB_COUNT, g_boot_fb.fb_size,
+             SERVICE_PRIORITY, mask, core);
     return true;
 }

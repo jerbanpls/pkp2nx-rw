@@ -1,163 +1,296 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
-/* Copyright (C) 2026 PKP2NX contributors */
-
 #include "o2n/ipc.h"
+
 #include "o2n/config.h"
 #include "o2n/iface.h"
 #include "o2n/log.h"
 #include "o2n/spin.h"
 #include "o2n/util.h"
 
+/* Firmware as hosversionGet gives it (major << 16 | minor << 8 | micro), set
+   by boot.c; 0 until then. */
+static uint32_t g_ipc_hos;
+
+void o2n_ipc_set_hos(uint32_t hos)
+{
+    g_ipc_hos = hos;
+}
+
+/* Transfer memory for the game's socket client (boot.c makes it; 0: none). */
+static uint32_t g_bsd_tmem;
+static uint64_t g_bsd_tmem_size;
+
+void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size)
+{
+    g_bsd_tmem = handle;
+    g_bsd_tmem_size = size;
+}
+
 #define MAGIC_SFCI 0x49434653u
 #define MAGIC_SFCO 0x4F434653u
 
-#ifndef O2N_IPC_RC_UNKNOWN_COMMAND
-#define O2N_IPC_RC_UNKNOWN_COMMAND 0x1A60Bu
-#endif
+/* o2n_ipc_buffers; inputs: only what the game sends (X and A). */
+static int walk_buffers(const void *msg, size_t cap, bool inputs,
+                        void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
+{
+    const uint8_t *b = (const uint8_t *)msg;
+    if (cap < 8) {
+        return -1;
+    }
+    uint32_t h0 = o2n_rd32(b), h1 = o2n_rd32(b + 4);
+    unsigned n_x = (h0 >> 16) & 15, n_abw = ((h0 >> 20) & 15) + ((h0 >> 24) & 15) + ((h0 >> 28) & 15);
+    unsigned n_data = h1 & 0x3FF, c_mode = (h1 >> 10) & 15;
+    unsigned n_c = c_mode < 2 ? 0 : c_mode == 2 ? 1 : c_mode - 2;
+    size_t off = 8;
+    int n = 0;
+    if (h1 >> 31) {
+        if (off + 4 > cap) {
+            return -1;
+        }
+        uint32_t sh = o2n_rd32(b + off);
+        off += 4 + ((sh & 1) ? 8 : 0) + 4 * (((sh >> 1) & 15) + ((sh >> 5) & 15));
+    }
+    for (unsigned k = 0; k < n_x; k++, off += 8) {
+        if (off + 8 > cap) {
+            return -1;
+        }
+        uint32_t w0 = o2n_rd32(b + off), w1 = o2n_rd32(b + off + 4);
+        uint64_t addr = (uint64_t)w1 | ((uint64_t)((w0 >> 12) & 0xF) << 32) |
+                        ((uint64_t)((w0 >> 6) & 0x3F) << 36);
+        uint64_t size = w0 >> 16;
+        if (size) {
+            fn(ctx, addr, size);
+            n++;
+        }
+    }
+    for (unsigned k = 0; k < n_abw; k++, off += 12) {
+        if (off + 12 > cap) {
+            return -1;
+        }
+        uint32_t w0 = o2n_rd32(b + off), w1 = o2n_rd32(b + off + 4), w2 = o2n_rd32(b + off + 8);
+        uint64_t addr = (uint64_t)w1 | ((uint64_t)((w2 >> 28) & 0xF) << 32) |
+                        ((uint64_t)((w2 >> 2) & 0x3FFFFF) << 36);
+        uint64_t size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
+        if (size && (!inputs || k < ((h0 >> 20) & 15))) {
+            fn(ctx, addr, size);
+            n++;
+        }
+    }
+    if (inputs) {
+        return n;
+    }
+    off += (size_t)n_data * 4;
+    for (unsigned k = 0; k < n_c; k++, off += 8) {
+        if (off + 8 > cap) {
+            return -1;
+        }
+        uint32_t w0 = o2n_rd32(b + off), w1 = o2n_rd32(b + off + 4);
+        uint64_t addr = (uint64_t)w0 | ((uint64_t)(w1 & 0xFFFF) << 32);
+        uint64_t size = w1 >> 16;
+        if (size) {
+            fn(ctx, addr, size);
+            n++;
+        }
+    }
+    return n;
+}
 
-#define SESS_MAX       512u
-#define KEY_MAX        4096u
-#define OBJ_MAX        256u
-#define SEEN_MAX       128u
-#define KEY_LABEL      40u
+int o2n_ipc_buffers(const void *msg, size_t cap,
+                    void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
+{
+    return walk_buffers(msg, cap, false, fn, ctx);
+}
 
-#define APPLET_LINES   96u
-#define APPLET_DUMP    64u
-#define AM_LINES       64u
+void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size)
+{
+    /* A B descriptor: size bits 0-31 in its first word, 32-35 in bits 24-27
+       of its third. */
+    uint8_t *d = (uint8_t *)msg + m->recv_desc;
+    uint32_t w2 = o2n_rd32(d + 8);
+    o2n_wr32(d, (uint32_t)size);
+    o2n_wr32(d + 8, (w2 & ~(0xFu << 24)) | (uint32_t)(((size >> 32) & 0xF) << 24));
+}
 
-#define AUD_REV_MASK           0x00FFFFFFu
-#define AUD_REV_S2             0x00764552u /* "REv" */
-#define AUD_REV_S1             0x00564552u /* "REV" */
-#define AUD_PARAM_REV          0x30u
-#define AUD_UPDATE_HEADER      0x40u
-#define AUD_POOL_BYTES         0x20u
-#define AUD_POOL_REQUEST_ATTACH 4u
-#define AUD_POOL_LOGS          8u
+int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *m)
+{
+    const uint8_t *base = (const uint8_t *)msg;
+    o2n_memset(m, 0, sizeof(*m));
+    if (cap < 8) {
+        return -1;
+    }
+    uint32_t h0 = o2n_rd32(base), h1 = o2n_rd32(base + 4);
+    m->type = h0 & 0xFFFF;
+    unsigned n_stat = (h0 >> 16) & 15, n_send = (h0 >> 20) & 15;
+    unsigned n_recv = (h0 >> 24) & 15, n_exch = (h0 >> 28) & 15;
+    unsigned n_data = h1 & 0x3FF;
+    bool special = (h1 >> 31) != 0;
+    size_t off = 8;
+    if (special) {
+        if (off + 4 > cap) {
+            return -1;
+        }
+        uint32_t sh = o2n_rd32(base + off);
+        off += 4;
+        m->send_pid = sh & 1;
+        m->num_copy = (sh >> 1) & 15;
+        m->num_move = (sh >> 5) & 15;
+        if (m->send_pid) {
+            off += 8;
+        }
+        unsigned nh = m->num_copy + m->num_move;
+        if (off + nh * 4 > cap) {
+            return -1;
+        }
+        for (unsigned k = 0; k < nh && k < O2N_IPC_MAX_HANDLES; k++) {
+            m->handles[k] = o2n_rd32(base + off + k * 4);
+        }
+        off += nh * 4;
+    }
+    m->num_recv = n_recv;
+    if (n_recv) {
+        size_t b = off + n_stat * 8 + n_send * 12;
+        if (b + 12 > cap) {
+            return -1;
+        }
+        uint32_t w0 = o2n_rd32(base + b), w1 = o2n_rd32(base + b + 4);
+        uint32_t w2 = o2n_rd32(base + b + 8);
+        m->recv_mode = (uint8_t)(w2 & 3);
+        m->recv_addr = (uint64_t)w1 | ((uint64_t)((w2 >> 28) & 0xF) << 32) |
+                       ((uint64_t)((w2 >> 2) & 0x3FFFFF) << 36);
+        m->recv_size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
+        m->recv_desc = (uint32_t)b;
+    }
+    off += n_stat * 8 + (n_send + n_recv + n_exch) * 12;
+    size_t end = off + n_data * 4;
+    if (end > cap) {
+        return -1;
+    }
 
-#define CAPS_ATTR_SIZE 0x40u
-#define CAPS_S1_W      1280u
-#define CAPS_S1_H      720u
-#define CAPS_S2_W      1920u
-#define CAPS_S2_H      1080u
-#define CAPS_S1_BYTES  (CAPS_S1_W * CAPS_S1_H * 4u)
-#define CAPS_S2_BYTES  (CAPS_S2_W * CAPS_S2_H * 4u)
+    m->tipc = mode == O2N_IPC_RESPONSE_TIPC || (mode == O2N_IPC_REQUEST && m->type >= 16);
+    if (m->tipc) {
+        m->cmd = mode == O2N_IPC_REQUEST ? m->type - 16 : 0;
+        m->payload = base + off;
+        m->payload_size = end - off;
+        if (mode != O2N_IPC_REQUEST) {
+            if (m->payload_size < 4) {
+                return -1;
+            }
+            m->result = o2n_rd32(m->payload);
+            m->payload += 4;
+            m->payload_size -= 4;
+        }
+        return 0;
+    }
 
-#define FILE_SIZES_MAX 32u
-#define FILE_TRIM_MIN  (1u << 20)
-#define FILE_READ_ARGS 24u
+    /* CMIF: the raw data starts at the first 16-byte boundary in the data words. */
+    size_t a = O2N_ALIGN_UP(off, 16);
+    uint32_t want = mode == O2N_IPC_REQUEST ? MAGIC_SFCI : MAGIC_SFCO;
+    if (mode == O2N_IPC_REQUEST) {
+        m->control = m->type == 5 || m->type == 7;
+    }
+    if (a + 16 <= end && o2n_rd32(base + a) == want) {
+        /* plain session */
+    } else if (a + 32 <= end && o2n_rd32(base + a + 16) == want) {
+        m->domain = true;
+        if (mode == O2N_IPC_REQUEST) {
+            m->domain_cmd = base[a];
+            m->object_id = o2n_rd32(base + a + 4);
+            /* Input object IDs follow the domain payload (data_size bytes,
+               counted from the CMIF header). */
+            m->num_in_objects = base[a + 1];
+            size_t io = a + 16 + ((size_t)base[a + 2] | ((size_t)base[a + 3] << 8));
+            for (unsigned k = 0; k < m->num_in_objects && k < 4; k++) {
+                if (io + 4 * (k + 1) <= end) {
+                    m->in_objects[k] = o2n_rd32(base + io + 4 * k);
+                }
+            }
+        } else {
+            m->num_out_objects = o2n_rd32(base + a);
+        }
+        a += 16;
+    } else if (mode == O2N_IPC_REQUEST && a + 16 <= end && base[a] == 2) {
+        /* Domain Close: domain header only. */
+        m->domain = true;
+        m->domain_cmd = 2;
+        m->object_id = o2n_rd32(base + a + 4);
+        return 0;
+    } else {
+        return 0;
+    }
+    m->cmif = true;
+    if (mode == O2N_IPC_REQUEST) {
+        m->cmd = o2n_rd32(base + a + 8);
+    } else {
+        m->result = o2n_rd32(base + a + 8);
+    }
+    m->payload = base + a + 16;
+    m->payload_size = end - (a + 16);
+    return 0;
+}
 
-#define PL_SHMEM_SIZE  0x1100000u
-#define PL_SET_MAX     16u
-#define PL_ENTRY       12u
-#define LDN_MSG_MAX    0x100u
-#define CENSUS_MAX     64u
+/* --- trace state --------------------------------------------------------- */
 
-enum {
-    SESS_PLAIN = 0,
-    SESS_AUD,
-    SESS_RO,
-    SESS_PL,
-    SESS_FS,
-    SESS_AOC,
-    SESS_LDN
-};
+#define SESS_MAX 512
+#define KEY_MAX 4096 /* power of two */
 
 typedef struct {
-    uint32_t handle;
+    uint32_t handle; /* 0 = free */
     char name[O2N_IPC_NAME_MAX];
+    /* Domain token, 0 if the session is not a domain. A clone of a domain
+       session (CloneCurrentObject) shares its domain and object IDs, so a
+       game may use the root object on any of the clones. */
     uint32_t domain;
+    /* SESS_AUD: the game's "aud:u" session (and its clones), SESS_RO: its
+       "ldr:ro" session (and clones). The runtime answers their CMIF
+       commands (the aud:u bridge and ldr:ro, below). SESS_PL: its "pl:u"
+       session (and clones), whose Switch 2 commands are answered here.
+       SESS_FS: its "fsp-srv" session, whose clones it shares (fs_clone). */
     uint8_t kind;
+    /* SESS_FS: game references to this session beyond the first, one per
+       clone the runtime answered with the same handle. Closing one of them
+       drops a reference; only the last close reaches the kernel. */
     uint16_t aliases;
 } Sess;
 
+enum { SESS_PLAIN = 0, SESS_AUD, SESS_RO, SESS_PL, SESS_FS, SESS_AOC, SESS_LDN };
+
+/* Domain objects whose interface is known: roots of known services, the
+   objects known getters returned, and the runtime's local objects. Keyed by
+   domain token; local objects (unique IDs) by ID alone. */
+#define OBJ_MAX 256 /* room for the fs file systems and files the game holds open */
 typedef struct {
-    uint32_t domain;
+    uint32_t domain; /* 0 = free */
     uint32_t id;
     uint8_t iface;
     uint8_t tag;
 } Obj;
 
+/* (interface, command) pairs whose local answer or classification was logged */
+#define SEEN_MAX 128
+
+#define KEY_LABEL 40
 typedef struct {
-    uint64_t key;
+    uint64_t key; /* 0 = free */
     uint32_t calls;
     uint32_t fails;
     uint32_t streak;
-    uint32_t mark;
-    char label[KEY_LABEL];
+    uint32_t mark;          /* calls at the last o2n_ipc_log_busiest */
+    char label[KEY_LABEL];  /* session[.object] command, for that line */
 } Key;
-
-typedef struct {
-    O2nIface iface;
-    uint32_t from;
-    uint32_t to;
-    const char *what;
-} Xlate;
-
-typedef struct {
-    O2nIface iface;
-    uint32_t cmd;
-    uint32_t offset;
-    uint32_t from;
-    uint32_t to;
-    const char *what;
-} Xarg;
-
-typedef struct {
-    O2nIpcCall *c;
-    bool changed;
-} AudUpdate;
-
-typedef struct {
-    uint64_t addr;
-    uint64_t size;
-} FirstBuf;
-
-typedef struct {
-    uint32_t n;
-    uint64_t addr[4];
-    uint64_t size[4];
-} VibBufs;
-
-typedef struct {
-    uint32_t domain;
-    uint32_t id;
-    uint64_t size;
-} FileSize;
-
-static const Xlate k_xlate[] = {
-    { O2N_IF_AM_SERVICE, 10u, 0u, "OpenApplicationProxy2" },
-};
-
-static const Xarg k_xarg[] = {
-    { O2N_IF_AM_COMMON_STATE, 66u, 0u, 2u, 1u, "SetCpuBoostMode FastLoad" },
-};
-
-static const char *const k_aud_children[] = {
-    "audin:u",
-    "audout:u",
-    "audren:u",
-};
-
-static uint32_t g_ipc_hos;
-static uint32_t g_bsd_tmem;
-static uint64_t g_bsd_tmem_size;
 
 static O2nSpin g_lock = O2N_SPIN_INIT;
 static Sess g_sess[SESS_MAX];
 static Key g_keys[KEY_MAX];
 static uint32_t g_key_count;
-static uint64_t g_calls;
-static uint64_t g_failures;
-static uint32_t g_xlate_logged;
+static uint64_t g_calls, g_failures;
+static uint32_t g_xlate_logged; /* bit per k_xlate entry: first use logged */
 static Obj g_objs[OBJ_MAX];
 static uint32_t g_local_next;
 static uint32_t g_domain_next;
-static uint64_t g_seen[SEEN_MAX];
+static uint32_t g_seen[SEEN_MAX];
 static uint32_t g_seen_count;
 static uint32_t g_dumped;
 static uint8_t g_dump_req[64];
-static uint32_t g_gfx_notify;
-
+static uint32_t g_gfx_notify; /* SetGraphicsScaleChangedNotificationEnabled */
 static const O2nIpcRomStorage *g_rom;
 static uint32_t g_rom_reads_logged;
 static uint64_t g_aoc_app_id;
@@ -167,423 +300,96 @@ static const O2nIpcRomStorage *g_aoc_stores[O2N_IPC_AOC_MAX];
 static uint32_t g_aoc_count;
 static uint32_t (*g_event_maker)(bool signaled);
 
-static char g_lang[8];
-static char g_sys_lang[8];
-static uint32_t g_lang_logged;
-
-static uint32_t g_xarg_logged;
-static uint32_t g_aud_logged;
-static uint32_t g_applet_xlated;
-
-static bool (*g_readable)(uint64_t addr, uint64_t size);
-static bool (*g_writable)(uint64_t addr, uint64_t size);
-static uint32_t g_applet_lines;
-static uint32_t g_applet_id;
-
-static uint32_t g_aud_rev_logged;
-static uint32_t (*g_commit)(uint64_t addr, uint64_t size);
-static uint32_t g_aud_pool_logs;
-
-static void *(*g_scratch_alloc)(size_t align, size_t size);
-static void (*g_scratch_free)(void *p);
-static uint32_t g_caps_logged;
-
-static uint64_t (*g_clock_ms)(void);
-static void (*g_focus_hook)(int focus);
-static uint32_t g_am_lines;
-static int g_focus = -1;
-static int g_op_mode = -1;
-static int g_perf_mode = -1;
-
-static uint32_t g_vib_lines;
-static uint32_t g_vib_calls;
-static uint32_t g_vib_gain = 100u;
-static uint32_t g_vib_trace;
-
-static FileSize g_file_sizes[FILE_SIZES_MAX];
-static uint32_t g_file_next;
-static uint32_t g_file_trims;
-
-static uint64_t g_save_seen[2][2];
-static uint32_t g_pl_logged;
-static uint32_t g_pl_types_logged;
-static O2nIpcFn g_ro_serve;
-static O2nIpcRunFn g_ro_run;
-static uint32_t g_ro_timeout_ms;
-static uint32_t g_ro_logged;
-
-static uint32_t g_ldn_dumps[512];
-static uint64_t g_ldn_id;
-static uint8_t g_ldn_scan_req[LDN_MSG_MAX];
-static size_t g_ldn_scan_len;
-static bool g_ldn_need_scan;
-static _Alignas(4096) uint8_t g_ldn_scan_buf[0x6C00];
-
-static uint32_t g_bsd_logged[32];
-static uint32_t g_bsd_registered;
-
-static uint32_t g_fs_inflight;
-static uint64_t g_fs_sent;
-static uint64_t g_fs_waited;
-static uint32_t g_fs_wait_max_us;
-
-static uint64_t g_acc_nsa;
-static const uint8_t *g_cloud_ca;
-static size_t g_cloud_ca_size;
-
-/* Forward declarations */
-static void ldn_dump(O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap, bool reply);
-static void ldn_fix_id(O2nIpcCall *c, void *msg, size_t cap);
-static void ldn_rescan(O2nIpcCall *c, void *msg, size_t cap);
-static bool ldn_dump_cmd(uint32_t cmd);
-static void bsd_log_request(O2nIpcCall *c, const void *msg, size_t cap);
-static void bsd_register(O2nIpcCall *c, void *msg, size_t cap);
-static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result);
-static void aud_revision(O2nIpcCall *c, void *msg, size_t cap);
-static void caps_save(O2nIpcCall *c, void *msg, size_t cap);
-
-static inline uint16_t rd16_le(const uint8_t *p) {
-    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
-}
-
-static inline void wr16_le(uint8_t *p, uint16_t v) {
-    p[0] = (uint8_t)(v & 0xFFu);
-    p[1] = (uint8_t)((v >> 8) & 0xFFu);
-}
-
-static inline void wr64_le(uint8_t *p, uint64_t v) {
-    o2n_wr32(p, (uint32_t)(v & 0xFFFFFFFFull));
-    o2n_wr32(p + 4, (uint32_t)(v >> 32));
-}
-
-void o2n_ipc_set_hos(uint32_t hos) {
-    g_ipc_hos = hos;
-}
-
-void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size) {
-    g_bsd_tmem = handle;
-    g_bsd_tmem_size = size;
-}
-
-void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs) {
+void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs)
+{
     __atomic_store_n(&g_rom, rs, __ATOMIC_RELEASE);
 }
 
-void o2n_ipc_set_aoc_info(uint64_t app_id, uint64_t base_id) {
+void o2n_ipc_set_aoc_info(uint64_t app_id, uint64_t base_id)
+{
     g_aoc_app_id = app_id;
     g_aoc_base_id = base_id;
 }
 
-void o2n_ipc_add_aoc(uint64_t data_id, const O2nIpcRomStorage *rs) {
-    if (g_aoc_count >= O2N_IPC_AOC_MAX || !rs) return;
-    uint32_t idx = g_aoc_count;
-    g_aoc_ids[idx] = data_id;
-    __atomic_store_n(&g_aoc_stores[idx], rs, __ATOMIC_RELEASE);
-    g_aoc_count = idx + 1u;
+void o2n_ipc_add_aoc(uint64_t data_id, const O2nIpcRomStorage *rs)
+{
+    if (g_aoc_count >= O2N_IPC_AOC_MAX || !rs) {
+        return;
+    }
+    g_aoc_ids[g_aoc_count] = data_id;
+    __atomic_store_n(&g_aoc_stores[g_aoc_count], rs, __ATOMIC_RELEASE);
+    g_aoc_count++;
 }
 
-void o2n_ipc_set_event_maker(uint32_t (*make)(bool signaled)) {
+void o2n_ipc_set_event_maker(uint32_t (*make)(bool signaled))
+{
     g_event_maker = make;
 }
 
-static uint32_t local_event(bool signaled) {
-    return g_event_maker ? g_event_maker(signaled) : 0u;
+/* A new event for one reply (the game closes it), or 0. */
+static uint32_t local_event(bool signaled)
+{
+    return g_event_maker ? g_event_maker(signaled) : 0;
 }
 
-void o2n_ipc_set_system_language(const char *code) {
+static char g_lang[8];
+static char g_sys_lang[8];
+static uint32_t g_lang_logged;
+
+void o2n_ipc_set_system_language(const char *code)
+{
     o2n_memset(g_sys_lang, 0, sizeof(g_sys_lang));
-    if (code) {
-        for (size_t i = 0; i < 7u && code[i]; i++) g_sys_lang[i] = code[i];
+    for (size_t i = 0; code && code[i] && i < sizeof(g_sys_lang) - 1; i++) {
+        g_sys_lang[i] = code[i];
     }
-    __atomic_store_n(&g_lang_logged, 0u, __ATOMIC_RELAXED);
+    g_lang_logged = 0;
 }
 
-void o2n_ipc_set_language(const char *code) {
+void o2n_ipc_set_language(const char *code)
+{
     o2n_memset(g_lang, 0, sizeof(g_lang));
-    if (code) {
-        for (size_t i = 0; i < 7u && code[i]; i++) g_lang[i] = code[i];
+    for (size_t i = 0; code && code[i] && i < sizeof(g_lang) - 1; i++) {
+        g_lang[i] = code[i];
     }
-    __atomic_store_n(&g_lang_logged, 0u, __ATOMIC_RELAXED);
+    g_lang_logged = 0;
 }
 
-void o2n_ipc_set_readable(bool (*fn)(uint64_t addr, uint64_t size)) {
-    g_readable = fn;
-}
-
-void o2n_ipc_set_writable(bool (*fn)(uint64_t addr, uint64_t size)) {
-    g_writable = fn;
-}
-
-void o2n_ipc_set_commit(uint32_t (*fn)(uint64_t addr, uint64_t size)) {
-    g_commit = fn;
-}
-
-void o2n_ipc_set_scratch(void *(*alloc)(size_t align, size_t size),
-                         void (*release)(void *p)) {
-    g_scratch_alloc = alloc;
-    g_scratch_free = release;
-}
-
-void o2n_ipc_set_clock(uint64_t (*ms)(void)) {
-    g_clock_ms = ms;
-}
-
-void o2n_ipc_set_focus_hook(void (*fn)(int focus)) {
-    g_focus_hook = fn;
-}
-
-void o2n_ipc_set_ro(O2nIpcFn serve, O2nIpcRunFn run, uint32_t timeout_ms) {
-    g_ro_run = run;
-    g_ro_timeout_ms = timeout_ms;
-    __atomic_store_n(&g_ro_serve, serve, __ATOMIC_RELEASE);
-}
-
-void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size) {
-    g_cloud_ca = der;
-    g_cloud_ca_size = size;
-}
-
-static int walk_buffers(const void *msg, size_t cap, bool inputs,
-                        void (*fn)(void *ctx, uint64_t addr, uint64_t size),
-                        void *ctx) {
-    if (cap < 8u) return -1;
-    const uint8_t *b = (const uint8_t *)msg;
-    uint32_t h0 = o2n_rd32(b);
-    uint32_t h1 = o2n_rd32(b + 4);
-    uint32_t n_x = (h0 >> 16) & 15u;
-    uint32_t n_a = (h0 >> 20) & 15u;
-    uint32_t n_b = (h0 >> 24) & 15u;
-    uint32_t n_w = (h0 >> 28) & 15u;
-    uint32_t n_abw = n_a + n_b + n_w;
-    uint32_t n_data = h1 & 0x3FFu;
-    uint32_t c_mode = (h1 >> 10) & 15u;
-    uint32_t n_c = (c_mode < 2u) ? 0u : (c_mode == 2u ? 1u : (c_mode - 2u));
-
-    size_t off = 8u;
-    if (h1 >> 31) {
-        if (off + 4u > cap) return -1;
-        uint32_t sh = o2n_rd32(b + off);
-        off += 4u;
-        if (sh & 1u) off += 8u;
-        off += 4u * (((sh >> 1) & 15u) + ((sh >> 5) & 15u));
-        if (off > cap) return -1;
+/* GetDesiredLanguage's reply: a LanguageCode, 8 bytes of text, NUL-padded.
+   The console's answer depends on its system language; game.ini's language
+   replaces it. */
+static void desired_language(uint8_t *p)
+{
+    char got[9];
+    for (int i = 0; i < 8; i++) {
+        got[i] = p[i] >= 0x20 && p[i] < 0x7F ? (char)p[i] : (p[i] ? '?' : 0);
     }
-
-    int count = 0;
-    for (uint32_t i = 0; i < n_x; i++) {
-        if (off + 8u > cap) return -1;
-        uint32_t w0 = o2n_rd32(b + off);
-        uint32_t w1 = o2n_rd32(b + off + 4);
-        off += 8u;
-        uint64_t addr = (uint64_t)w1
-                        | ((uint64_t)((w0 >> 12) & 0xFu) << 32)
-                        | ((uint64_t)((w0 >> 6) & 0x3Fu) << 36);
-        uint64_t size = (uint64_t)(w0 >> 16);
-        if (size != 0u) {
-            fn(ctx, addr, size);
-            count++;
+    got[8] = 0;
+    bool first = __atomic_exchange_n(&g_lang_logged, 1, __ATOMIC_RELAXED) == 0;
+    const char *tell = g_lang[0] ? g_lang : g_sys_lang;
+    bool sys = !g_lang[0] && g_sys_lang[0] && o2n_strcmp(got, g_sys_lang) != 0;
+    if (g_lang[0] || sys) {
+        o2n_memset(p, 0, 8);
+        for (int i = 0; i < 7 && tell[i]; i++) {
+            p[i] = (uint8_t)tell[i];
         }
     }
-
-    for (uint32_t k = 0; k < n_abw; k++) {
-        if (off + 12u > cap) return -1;
-        uint32_t w0 = o2n_rd32(b + off);
-        uint32_t w1 = o2n_rd32(b + off + 4);
-        uint32_t w2 = o2n_rd32(b + off + 8);
-        off += 12u;
-        uint64_t addr = (uint64_t)w1
-                        | ((uint64_t)((w2 >> 28) & 0xFu) << 32)
-                        | ((uint64_t)((w2 >> 2) & 0x3FFFFFu) << 36);
-        uint64_t size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xFu) << 32);
-        if (size != 0u && (!inputs || k < n_a)) {
-            fn(ctx, addr, size);
-            count++;
-        }
-    }
-
-    if (inputs) return count;
-
-    off += (size_t)n_data * 4u;
-    for (uint32_t i = 0; i < n_c; i++) {
-        if (off + 8u > cap) return -1;
-        uint32_t w0 = o2n_rd32(b + off);
-        uint32_t w1 = o2n_rd32(b + off + 4);
-        off += 8u;
-        uint64_t addr = (uint64_t)w0 | ((uint64_t)(w1 & 0xFFFFu) << 32);
-        uint64_t size = (uint64_t)(w1 >> 16);
-        if (size != 0u) {
-            fn(ctx, addr, size);
-            count++;
-        }
-    }
-    return count;
-}
-
-int o2n_ipc_buffers(const void *msg, size_t cap,
-                    void (*fn)(void *ctx, uint64_t addr, uint64_t size),
-                    void *ctx) {
-    return walk_buffers(msg, cap, false, fn, ctx);
-}
-
-static void a_desc_read(const uint8_t *d, uint64_t *addr, uint64_t *size) {
-    uint32_t w0 = o2n_rd32(d);
-    uint32_t w1 = o2n_rd32(d + 4);
-    uint32_t w2 = o2n_rd32(d + 8);
-    *size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xFu) << 32);
-    *addr = (uint64_t)w1
-            | ((uint64_t)((w2 >> 28) & 0xFu) << 32)
-            | ((uint64_t)((w2 >> 2) & 0x3FFFFFu) << 36);
-}
-
-static void a_desc_write(uint8_t *d, uint64_t addr, uint64_t size) {
-    uint32_t mode = o2n_rd32(d + 8) & 3u;
-    uint32_t w2 = mode
-                  | (uint32_t)(((addr >> 36) & 0x3FFFFFu) << 2)
-                  | (uint32_t)(((size >> 32) & 0xFu) << 24)
-                  | (uint32_t)(((addr >> 32) & 0xFu) << 28);
-    o2n_wr32(d, (uint32_t)(size & 0xFFFFFFFFull));
-    o2n_wr32(d + 4, (uint32_t)(addr & 0xFFFFFFFFull));
-    o2n_wr32(d + 8, w2);
-}
-
-void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size) {
-    uint8_t *d = (uint8_t *)msg + m->recv_desc;
-    o2n_wr32(d, (uint32_t)(size & 0xFFFFFFFFull));
-    uint32_t w2 = o2n_rd32(d + 8);
-    w2 = (w2 & ~(0xFu << 24)) | (uint32_t)(((size >> 32) & 0xFu) << 24);
-    o2n_wr32(d + 8, w2);
-}
-
-int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *m) {
-    o2n_memset(m, 0, sizeof(*m));
-    if (cap < 8u) return -1;
-    const uint8_t *base = (const uint8_t *)msg;
-    uint32_t h0 = o2n_rd32(base);
-    uint32_t h1 = o2n_rd32(base + 4);
-    uint32_t type = h0 & 0xFFFFu;
-    uint32_t n_stat = (h0 >> 16) & 15u;
-    uint32_t n_send = (h0 >> 20) & 15u;
-    uint32_t n_recv = (h0 >> 24) & 15u;
-    uint32_t n_exch = (h0 >> 28) & 15u;
-    uint32_t n_data = h1 & 0x3FFu;
-    bool special = (h1 >> 31) != 0u;
-    m->type = type;
-
-    size_t off = 8u;
-    if (special) {
-        if (off + 4u > cap) return -1;
-        uint32_t sh = o2n_rd32(base + off);
-        off += 4u;
-        m->send_pid = (sh & 1u) != 0u;
-        m->num_copy = (sh >> 1) & 15u;
-        m->num_move = (sh >> 5) & 15u;
-        if (m->send_pid) {
-            if (off + 8u > cap) return -1;
-            off += 8u;
-        }
-        uint32_t nh = m->num_copy + m->num_move;
-        if (off + (size_t)nh * 4u > cap) return -1;
-        for (uint32_t i = 0; i < nh && i < O2N_IPC_MAX_HANDLES; i++)
-            m->handles[i] = o2n_rd32(base + off + (size_t)i * 4u);
-        off += (size_t)nh * 4u;
-    }
-
-    if (n_recv != 0u) {
-        size_t r_off = off + (size_t)n_stat * 8u + (size_t)n_send * 12u;
-        if (r_off + 12u > cap) return -1;
-        const uint8_t *d = base + r_off;
-        m->num_recv = n_recv;
-        m->recv_desc = (uint32_t)r_off;
-        m->recv_mode = (uint8_t)(o2n_rd32(d + 8) & 3u);
-        a_desc_read(d, &m->recv_addr, &m->recv_size);
-    }
-
-    off += (size_t)n_stat * 8u + (size_t)(n_send + n_recv + n_exch) * 12u;
-    size_t end = off + (size_t)n_data * 4u;
-    if (end > cap) return -1;
-
-    if (mode == O2N_IPC_RESPONSE_TIPC || (mode == O2N_IPC_REQUEST && type >= 16u)) {
-        m->tipc = true;
-        m->payload = base + off;
-        m->payload_size = end - off;
-        if (mode == O2N_IPC_REQUEST) {
-            m->cmd = type - 16u;
-        } else {
-            if (m->payload_size < 4u) return -1;
-            m->result = o2n_rd32(m->payload);
-            m->payload += 4u;
-            m->payload_size -= 4u;
-        }
-        return 0;
-    }
-
-    size_t a = O2N_ALIGN_UP(off, 16u);
-    uint32_t want = (mode == O2N_IPC_REQUEST) ? MAGIC_SFCI : MAGIC_SFCO;
-    if (mode == O2N_IPC_REQUEST)
-        m->control = (type == 5u || type == 7u);
-
-    if (a + 16u <= end && o2n_rd32(base + a) == want) {
-        /* plain CMIF */
-    } else if (a + 32u <= end && o2n_rd32(base + a + 16u) == want) {
-        m->domain = true;
-        if (mode == O2N_IPC_REQUEST) {
-            m->domain_cmd = base[a];
-            m->num_in_objects = base[a + 1u];
-            m->object_id = o2n_rd32(base + a + 4u);
-            size_t io = a + 16u + (size_t)rd16_le(base + a + 2u);
-            for (uint32_t i = 0; i < m->num_in_objects && i < 4u && io + 4u <= end; i++) {
-                m->in_objects[i] = o2n_rd32(base + io);
-                io += 4u;
-            }
-        } else {
-            m->num_out_objects = o2n_rd32(base + a);
-        }
-        a += 16u;
-    } else if (mode == O2N_IPC_REQUEST && a + 16u <= end && base[a] == 2u) {
-        m->domain = true;
-        m->domain_cmd = 2u;
-        m->object_id = o2n_rd32(base + a + 4u);
-        return 0;
-    } else {
-        m->cmif = false;
-        return 0;
-    }
-
-    if (mode == O2N_IPC_REQUEST) m->cmd = o2n_rd32(base + a + 8u);
-    else m->result = o2n_rd32(base + a + 8u);
-    m->payload = base + a + 16u;
-    m->payload_size = end - (a + 16u);
-    m->cmif = true;
-    return 0;
-}
-
-static void desired_language(uint8_t *p) {
-    char got[8];
-    size_t i = 0;
-    for (; i < 7u && p[i]; i++) {
-        uint8_t ch = p[i];
-        got[i] = (ch >= 0x20u && ch <= 0x7Eu) ? (char)ch : '?';
-    }
-    got[i] = '\0';
-    uint32_t first = (__atomic_exchange_n(&g_lang_logged, 1u, __ATOMIC_RELAXED) == 0u);
-    if (g_lang[0]) {
-        o2n_memset(p, 0, 8u);
-        for (size_t k = 0; k < 7u && g_lang[k]; k++) p[k] = (uint8_t)g_lang[k];
-        if (first)
-            O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told \"%s\" (game.ini language)",
+    if (first) {
+        if (g_lang[0]) {
+            O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told "
+                     "\"%s\" (game.ini language)",
                      got, g_lang);
-    } else if (g_sys_lang[0] && o2n_strcmp(g_sys_lang, got) != 0) {
-        o2n_memset(p, 0, 8u);
-        for (size_t k = 0; k < 7u && g_sys_lang[k]; k++) p[k] = (uint8_t)g_sys_lang[k];
-        if (first)
-            O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told the console's own language \"%s\" (system_language, experimental)",
+        } else if (sys) {
+            O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told "
+                     "the console's own language \"%s\" (system_language, experimental)",
                      got, g_sys_lang);
-    } else if (first) {
-        O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"", got);
+        } else {
+            O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"", got);
+        }
     }
 }
 
-void o2n_ipc_reset(void) {
+void o2n_ipc_reset(void)
+{
     o2n_spin_lock(&g_lock);
     o2n_memset(g_sess, 0, sizeof(g_sess));
     o2n_memset(g_keys, 0, sizeof(g_keys));
@@ -594,324 +400,452 @@ void o2n_ipc_reset(void) {
     g_domain_next = 0;
     g_seen_count = 0;
     g_dumped = 0;
-    g_calls = 0;
-    g_failures = 0;
+    g_calls = g_failures = 0;
     g_aoc_count = 0;
-    g_aoc_app_id = 0;
-    g_aoc_base_id = 0;
+    g_aoc_app_id = g_aoc_base_id = 0;
     o2n_spin_unlock(&g_lock);
 }
 
-static Sess *find_locked(uint32_t handle) {
-    for (uint32_t i = 0; i < SESS_MAX; i++) {
-        if (g_sess[i].handle == handle) return &g_sess[i];
+static Sess *find_locked(uint32_t handle)
+{
+    for (unsigned k = 0; k < SESS_MAX; k++) {
+        if (g_sess[k].handle == handle) {
+            return &g_sess[k];
+        }
     }
     return NULL;
 }
 
-void o2n_ipc_name_handle(uint32_t handle, const char *name) {
-    if (!handle) return;
+void o2n_ipc_name_handle(uint32_t handle, const char *name)
+{
+    if (!handle) {
+        return;
+    }
     o2n_spin_lock(&g_lock);
     Sess *s = find_locked(handle);
-    if (!s) s = find_locked(0u);
+    if (!s) {
+        s = find_locked(0);
+    }
     if (s) {
         s->handle = handle;
         s->domain = 0;
         s->kind = SESS_PLAIN;
         s->aliases = 0;
-        o2n_strlcpy(s->name, name ? name : "", sizeof(s->name));
+        o2n_strlcpy(s->name, name, sizeof(s->name));
     }
     o2n_spin_unlock(&g_lock);
 }
 
-static void sess_set_kind(uint32_t handle, uint8_t kind) {
+static void sess_set_kind(uint32_t handle, uint8_t kind)
+{
     o2n_spin_lock(&g_lock);
-    Sess *s = find_locked(handle);
-    if (s) s->kind = kind;
+    Sess *s = handle ? find_locked(handle) : NULL;
+    if (s) {
+        s->kind = kind;
+    }
     o2n_spin_unlock(&g_lock);
 }
 
-static uint8_t sess_kind(uint32_t handle) {
+static uint8_t sess_kind(uint32_t handle)
+{
     o2n_spin_lock(&g_lock);
-    Sess *s = find_locked(handle);
-    uint8_t k = s ? s->kind : SESS_PLAIN;
+    const Sess *s = handle ? find_locked(handle) : NULL;
+    uint8_t kind = s ? s->kind : SESS_PLAIN;
     o2n_spin_unlock(&g_lock);
-    return k;
+    return kind;
 }
 
-static bool sess_alias_add(uint32_t handle, uint32_t *count) {
+/* Adds a game reference to the session; false if it is not known or the
+   count is full. *count gets the references beyond the first. */
+static bool sess_alias_add(uint32_t handle, uint32_t *count)
+{
     bool ok = false;
     o2n_spin_lock(&g_lock);
-    Sess *s = find_locked(handle);
-    if (s && s->aliases < 0xFFFFu) {
+    Sess *s = handle ? find_locked(handle) : NULL;
+    if (s && s->aliases < 0xFFFF) {
         s->aliases++;
-        if (count) *count = s->aliases;
+        *count = s->aliases;
         ok = true;
     }
     o2n_spin_unlock(&g_lock);
     return ok;
 }
 
-static uint32_t sess_aliases(uint32_t handle) {
+static uint32_t sess_aliases(uint32_t handle)
+{
     o2n_spin_lock(&g_lock);
-    Sess *s = find_locked(handle);
-    uint32_t a = s ? s->aliases : 0u;
+    const Sess *s = handle ? find_locked(handle) : NULL;
+    uint32_t n = s ? s->aliases : 0;
     o2n_spin_unlock(&g_lock);
-    return a;
+    return n;
 }
 
-bool o2n_ipc_release_alias(uint32_t handle) {
-    bool dec = false;
+bool o2n_ipc_release_alias(uint32_t handle)
+{
+    bool released = false;
     o2n_spin_lock(&g_lock);
-    Sess *s = find_locked(handle);
-    if (s && s->aliases > 0u) {
+    Sess *s = handle ? find_locked(handle) : NULL;
+    if (s && s->aliases) {
         s->aliases--;
-        dec = true;
+        released = true;
     }
     o2n_spin_unlock(&g_lock);
-    return dec;
+    return released;
 }
 
-static uint32_t sm_handle(void) {
+/* The game's sm session (ConnectToNamedPort "sm:"), or 0. */
+static uint32_t sm_handle(void)
+{
     uint32_t h = 0;
     o2n_spin_lock(&g_lock);
-    for (uint32_t i = 0; i < SESS_MAX; i++) {
-        if (g_sess[i].handle && o2n_strcmp(g_sess[i].name, "sm:") == 0) {
-            h = g_sess[i].handle;
-            break;
+    for (unsigned k = 0; k < SESS_MAX && !h; k++) {
+        if (g_sess[k].handle && o2n_strcmp(g_sess[k].name, "sm:") == 0) {
+            h = g_sess[k].handle;
         }
     }
     o2n_spin_unlock(&g_lock);
     return h;
 }
 
-static uint32_t domain_of_locked(uint32_t handle) {
-    Sess *s = find_locked(handle);
-    return s ? s->domain : 0u;
+static uint32_t domain_of_locked(uint32_t handle)
+{
+    const Sess *s = handle ? find_locked(handle) : NULL;
+    return s ? s->domain : 0;
 }
 
-static uint32_t domain_make(uint32_t handle) {
-    uint32_t d = 0;
+/* The session became a domain: give it a token (once). Returns it. */
+static uint32_t domain_make(uint32_t handle)
+{
     o2n_spin_lock(&g_lock);
     Sess *s = find_locked(handle);
     if (!s) {
-        s = find_locked(0u);
+        s = find_locked(0);
         if (s) {
             s->handle = handle;
             o2n_snprintf(s->name, sizeof(s->name), "h%x", handle);
         }
     }
-    if (s) {
-        if (!s->domain) s->domain = ++g_domain_next;
-        d = s->domain;
+    if (s && !s->domain) {
+        s->domain = ++g_domain_next;
     }
+    uint32_t d = s ? s->domain : 0;
     o2n_spin_unlock(&g_lock);
     return d;
 }
 
-static void domain_share(uint32_t parent, uint32_t clone) {
+/* A clone of parent: same domain. */
+static void domain_share(uint32_t parent, uint32_t clone)
+{
     o2n_spin_lock(&g_lock);
-    Sess *p = find_locked(parent);
-    Sess *c = find_locked(clone);
-    if (p && c && p->domain) c->domain = p->domain;
+    uint32_t d = domain_of_locked(parent);
+    Sess *s = find_locked(clone);
+    if (s && d) {
+        s->domain = d;
+    }
     o2n_spin_unlock(&g_lock);
 }
 
-static bool is_local_id(uint32_t id) {
-    return id > O2N_IPC_LOCAL_ID_BASE && (id - O2N_IPC_LOCAL_ID_BASE) <= 0xFFFFu;
+/* --- domain objects -------------------------------------------------------- */
+
+static bool is_local_id(uint32_t id)
+{
+    return id > O2N_IPC_LOCAL_ID_BASE && id - O2N_IPC_LOCAL_ID_BASE <= 0xFFFFu;
 }
 
-static Obj *obj_find_locked(uint32_t domain, uint32_t id) {
-    for (uint32_t k = 0; k < OBJ_MAX; k++) {
-        if (g_objs[k].domain != 0u && g_objs[k].id == id &&
-            (is_local_id(id) || g_objs[k].domain == domain)) {
+static Obj *obj_find_locked(uint32_t domain, uint32_t id)
+{
+    bool local = is_local_id(id);
+    for (unsigned k = 0; k < OBJ_MAX; k++) {
+        if (g_objs[k].domain && g_objs[k].id == id && (local || g_objs[k].domain == domain)) {
             return &g_objs[k];
         }
     }
     return NULL;
 }
 
-static Obj *obj_free_locked(void) {
-    for (uint32_t k = 0; k < OBJ_MAX; k++) {
-        if (g_objs[k].domain == 0u) return &g_objs[k];
+static Obj *obj_free_locked(void)
+{
+    for (unsigned k = 0; k < OBJ_MAX; k++) {
+        if (!g_objs[k].domain) {
+            return &g_objs[k];
+        }
     }
     return NULL;
 }
 
-static void obj_set_tag(uint32_t handle, uint32_t id, O2nIface iface, uint8_t tag) {
-    if (!handle || iface == O2N_IF_NONE) return;
-    bool full = false;
+/* Records the interface and slot tag of object id on the session's domain. */
+static void obj_set_tag(uint32_t handle, uint32_t id, O2nIface iface, uint8_t tag)
+{
+    if (!handle || iface == O2N_IF_NONE) {
+        return;
+    }
     o2n_spin_lock(&g_lock);
     uint32_t d = domain_of_locked(handle);
-    if (d) {
-        Obj *o = obj_find_locked(d, id);
-        if (!o) o = obj_free_locked();
-        if (o) {
-            o->domain = d;
-            o->id = id;
-            o->iface = (uint8_t)iface;
-            o->tag = tag;
-        } else {
-            full = true;
+    Obj *o = d ? obj_find_locked(d, id) : NULL;
+    if (d && !o) {
+        o = obj_free_locked();
+    }
+    if (o) {
+        o->domain = d;
+        o->id = id;
+        o->iface = (uint8_t)iface;
+        o->tag = tag;
+    }
+    o2n_spin_unlock(&g_lock);
+    if (d && !o) {
+        O2N_ERR("ipc: object table full; object %u (%s) is not followed", id,
+                o2n_iface_name(iface));
+    }
+}
+
+static void obj_set(uint32_t handle, uint32_t id, O2nIface iface)
+{
+    obj_set_tag(handle, id, iface, 0);
+}
+
+static uint8_t obj_tag(uint32_t handle, uint32_t id)
+{
+    o2n_spin_lock(&g_lock);
+    Obj *o = obj_find_locked(domain_of_locked(handle), id);
+    uint8_t t = o ? o->tag : 0;
+    o2n_spin_unlock(&g_lock);
+    return t;
+}
+
+static O2nIface obj_iface(uint32_t handle, uint32_t id)
+{
+    o2n_spin_lock(&g_lock);
+    Obj *o = obj_find_locked(domain_of_locked(handle), id);
+    O2nIface k = o ? (O2nIface)o->iface : O2N_IF_NONE;
+    o2n_spin_unlock(&g_lock);
+    return k;
+}
+
+static void obj_del(uint32_t handle, uint32_t id)
+{
+    o2n_spin_lock(&g_lock);
+    Obj *o = obj_find_locked(domain_of_locked(handle), id);
+    if (o) {
+        o->domain = 0;
+        o->id = 0;
+    }
+    o2n_spin_unlock(&g_lock);
+}
+
+/* The session is gone: its domain's objects go with the last session that
+   shares the domain. */
+static void obj_forget_locked(uint32_t handle)
+{
+    uint32_t d = domain_of_locked(handle);
+    if (!d) {
+        return;
+    }
+    for (unsigned k = 0; k < SESS_MAX; k++) {
+        if (g_sess[k].handle && g_sess[k].handle != handle && g_sess[k].domain == d) {
+            return;
         }
     }
-    o2n_spin_unlock(&g_lock);
-    if (full) O2N_ERR("ipc: object table full; object %u (%s) is not followed",
-                      id, o2n_iface_name(iface));
-}
-
-static void obj_set(uint32_t handle, uint32_t id, O2nIface iface) {
-    obj_set_tag(handle, id, iface, 0u);
-}
-
-static uint8_t obj_tag(uint32_t handle, uint32_t id) {
-    uint8_t tag = 0;
-    o2n_spin_lock(&g_lock);
-    uint32_t d = domain_of_locked(handle);
-    Obj *o = d ? obj_find_locked(d, id) : NULL;
-    if (o) tag = o->tag;
-    o2n_spin_unlock(&g_lock);
-    return tag;
-}
-
-static O2nIface obj_iface(uint32_t handle, uint32_t id) {
-    O2nIface iface = O2N_IF_NONE;
-    o2n_spin_lock(&g_lock);
-    uint32_t d = domain_of_locked(handle);
-    Obj *o = d ? obj_find_locked(d, id) : NULL;
-    if (o) iface = (O2nIface)o->iface;
-    o2n_spin_unlock(&g_lock);
-    return iface;
-}
-
-static void obj_del(uint32_t handle, uint32_t id) {
-    o2n_spin_lock(&g_lock);
-    uint32_t d = domain_of_locked(handle);
-    Obj *o = d ? obj_find_locked(d, id) : NULL;
-    if (o) o2n_memset(o, 0, sizeof(*o));
-    o2n_spin_unlock(&g_lock);
-}
-
-static void obj_forget_locked(uint32_t handle) {
-    uint32_t d = domain_of_locked(handle);
-    if (!d) return;
-    for (uint32_t i = 0; i < SESS_MAX; i++) {
-        if (g_sess[i].handle && g_sess[i].handle != handle && g_sess[i].domain == d)
-            return;
-    }
-    for (uint32_t k = 0; k < OBJ_MAX; k++) {
-        if (g_objs[k].domain == d) o2n_memset(&g_objs[k], 0, sizeof(g_objs[k]));
+    for (unsigned k = 0; k < OBJ_MAX; k++) {
+        if (g_objs[k].domain == d) {
+            g_objs[k].domain = 0;
+            g_objs[k].id = 0;
+        }
     }
 }
 
-bool o2n_ipc_find_object(O2nIface iface, uint32_t *handle, uint32_t *object_id) {
-    bool found = false;
+bool o2n_ipc_find_object(O2nIface iface, uint32_t *handle, uint32_t *object_id)
+{
+    bool ok = false;
     o2n_spin_lock(&g_lock);
-    for (uint32_t k = 0; k < OBJ_MAX && !found; k++) {
-        if (!g_objs[k].domain || g_objs[k].iface != (uint8_t)iface || is_local_id(g_objs[k].id))
+    for (unsigned k = 0; k < OBJ_MAX && !ok; k++) {
+        const Obj *o = &g_objs[k];
+        if (!o->domain || o->iface != (uint8_t)iface || is_local_id(o->id)) {
             continue;
-        for (uint32_t i = 0; i < SESS_MAX; i++) {
-            if (g_sess[i].handle && g_sess[i].domain == g_objs[k].domain) {
-                if (handle) *handle = g_sess[i].handle;
-                if (object_id) *object_id = g_objs[k].id;
-                found = true;
+        }
+        for (unsigned j = 0; j < SESS_MAX; j++) {
+            if (g_sess[j].handle && g_sess[j].domain == o->domain) {
+                *handle = g_sess[j].handle;
+                *object_id = o->id;
+                ok = true;
                 break;
             }
         }
     }
     o2n_spin_unlock(&g_lock);
-    return found;
+    return ok;
 }
 
-static bool first_seen(O2nIface iface, uint32_t cmd, uint32_t what) {
-    uint64_t key = ((uint64_t)iface << 24) | ((uint64_t)what << 20) | (cmd & 0xFFFFFu);
-    bool is_new = false;
+/* True the first time for this (interface, command, what) triple. */
+static bool first_seen(O2nIface iface, uint32_t cmd, uint32_t what)
+{
+    uint32_t key = ((uint32_t)iface << 24) | (what << 20) | (cmd & 0xFFFFFu);
+    bool first = true;
     o2n_spin_lock(&g_lock);
-    bool hit = false;
-    for (uint32_t i = 0; i < g_seen_count; i++) {
-        if (g_seen[i] == key) { hit = true; break; }
-    }
-    if (!hit && g_seen_count < SEEN_MAX) {
-        g_seen[g_seen_count++] = key;
-        is_new = true;
-    }
-    o2n_spin_unlock(&g_lock);
-    return is_new;
-}
-
-void o2n_ipc_forget(uint32_t handle) {
-    if (!handle) return;
-    o2n_spin_lock(&g_lock);
-    obj_forget_locked(handle);
-    Sess *s = find_locked(handle);
-    if (s) o2n_memset(s, 0, sizeof(*s));
-    o2n_spin_unlock(&g_lock);
-}
-
-uint32_t o2n_ipc_take_all(uint32_t *out, uint32_t max) {
-    uint32_t n = 0;
-    o2n_spin_lock(&g_lock);
-    for (uint32_t i = 0; i < SESS_MAX && n < max; i++) {
-        if (g_sess[i].handle) {
-            out[n++] = g_sess[i].handle;
-            o2n_memset(&g_sess[i], 0, sizeof(g_sess[i]));
+    for (uint32_t k = 0; k < g_seen_count; k++) {
+        if (g_seen[k] == key) {
+            first = false;
+            break;
         }
     }
-    o2n_memset(g_objs, 0, sizeof(g_objs));
+    if (first && g_seen_count < SEEN_MAX) {
+        g_seen[g_seen_count++] = key;
+    }
     o2n_spin_unlock(&g_lock);
-    return n;
+    return first;
 }
 
-void o2n_ipc_handle_name(uint32_t handle, char *out, size_t outsz) {
-    o2n_spin_lock(&g_lock);
-    Sess *s = handle ? find_locked(handle) : NULL;
-    if (s && s->name[0]) o2n_strlcpy(out, s->name, outsz);
-    else o2n_snprintf(out, outsz, "h%x", handle);
-    o2n_spin_unlock(&g_lock);
-}
+static void ldn_dump(O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap, bool reply);
+static void ldn_fix_id(O2nIpcCall *c, void *msg, size_t cap);
+static void ldn_rescan(O2nIpcCall *c, void *msg, size_t cap);
+static void bsd_log_request(O2nIpcCall *c, const void *msg, size_t cap);
+static void bsd_register(O2nIpcCall *c, void *msg, size_t cap);
+static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result);
+static bool ldn_dump_cmd(uint32_t cmd);
 
-static void sm_rename(O2nIpcCall *c, void *msg, size_t cap) {
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || r.payload_size < 8u) return;
-    uint8_t *p = (uint8_t *)msg + (r.payload - (const uint8_t *)msg);
-    o2n_memcpy(p, "audout:u", 8u);
+/* --- Switch 2 commands ----------------------------------------------------- */
+
+/* Switch 2 commands with a Switch 1 equivalent under another command ID.
+   Each entry says where the mapping comes from. */
+typedef struct {
+    O2nIface iface;
+    uint32_t from, to;
+    const char *what;
+} Xlate;
+
+static const Xlate k_xlate[] = {
+    /* Switch 2 OpenApplicationProxy2 takes one more u32 (0) before the
+       Switch 1 command 0's arguments (u64 reserved, pid, process handle):
+       switchbrew, and the SDK's nn::am::InitializeApplicationInterfaces.
+       Switch 1 command 0 accepts the longer argument block. */
+    {O2N_IF_AM_SERVICE, 10, 0, "OpenApplicationProxy2"},
+};
+
+/* Switch 2 argument values with a different Switch 1 value: a u32 at
+   `offset` in the arguments of command `cmd`. */
+typedef struct {
+    O2nIface iface;
+    uint32_t cmd;
+    uint32_t offset;
+    uint32_t from, to;
+    const char *what;
+} Xarg;
+
+static const Xarg k_xarg[] = {
+    /* (Library applet IDs: applet_id_s1.) SetCpuBoostMode. The Switch 2
+       SDK's nn::oe::SetCpuBoostMode(FastLoad) sends 2: its
+       nn::applet::SetCpuBoostMode accepts only 0 and 2. Switch 1 am rejects
+       2 with 128-506, and the SDK aborts on that. Switch 1's FastLoad (boost
+       the CPU) is 1, as libnx names it (ApmCpuBoostMode_FastLoad). Its 2 is
+       a power-saving mode. */
+    {O2N_IF_AM_COMMON_STATE, 66, 0, 2, 1, "SetCpuBoostMode FastLoad"},
+};
+
+static uint32_t g_xarg_logged; /* bit per k_xarg entry */
+
+/* The Switch 2 audio entry. The Switch 2 SDK opens every audio interface
+   through one service, "aud:u" (nn::audio::CreateUserClientSessionByHipc),
+   which a Switch 1 does not have; sm makes a request for it wait for ever.
+   Its session is plain CMIF, and its commands each return one session
+   (sdk+0x1c31a4: a request without a domain header, the object taken from
+   the reply's move handles):
+     0  IAudioInManager        (nn::audio::ListAudioIns)
+     1  IAudioOutManager       (ListAudioOuts, OpenAudioOut)
+     2  IAudioRendererManager  (CreateAudioRendererManager: the audio device
+                                calls, renderers)
+     3  spatial downmix        (SetSpatialDownmixOutputMode)
+   The callers in the game's SDK show which command each uses. 0 to 2 are
+   the roots of the Switch 1 services audin:u, audout:u and audren:u, which
+   the runtime opens and hands out; the Switch 2 SDK then talks to them
+   directly (Eden's Switch 2 notes serve 1 and 2 the same way). 3 has no
+   Switch 1 service and is answered with an error. The game's own aud:u
+   handle is a real session (sm is asked for audout:u in its place) that
+   only ever carries control requests; its CMIF commands are answered
+   here. */
+static const char *const k_aud_children[] = {"audin:u", "audout:u", "audren:u"};
+static uint32_t g_aud_logged; /* bit per command */
+
+static void sm_rename(O2nIpcCall *c, void *msg, size_t cap)
+{
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload || m.payload_size < 8) {
+        return;
+    }
+    uint8_t *name = (uint8_t *)msg + (m.payload - (const uint8_t *)msg);
+    o2n_memcpy(name, "audout:u", 8);
     c->aud_open = true;
-    uint32_t bit = 0x80000000u;
-    if (!(__atomic_fetch_or(&g_aud_logged, bit, __ATOMIC_RELAXED) & bit)) {
-        O2N_INFO("ipc sm: \"aud:u\" is the Switch 2 audio entry, which a Switch 1 lacks; asking for \"audout:u\" in its place (the runtime answers aud:u's commands)");
+    if (!(__atomic_fetch_or(&g_aud_logged, 0x80000000u, __ATOMIC_RELAXED) & 0x80000000u)) {
+        O2N_INFO("ipc sm: \"aud:u\" is the Switch 2 audio entry, which a Switch 1 lacks; "
+                 "asking for \"audout:u\" in its place (the runtime answers aud:u's commands)");
     }
 }
 
-static uint32_t applet_id_s1(uint32_t id) {
-    if (id == 0x01020011u) return 0x11u;
-    if ((id & 0xFFFFFF00u) == 0x01000000u) {
-        uint32_t lo = id & 0xFFu;
-        if ((lo >= 0x0Au && lo <= 0x1Au) || lo == 0x22u || (lo >= 0x50u && lo <= 0x52u))
-            return lo;
+static void aud_revision(O2nIpcCall *c, void *msg, size_t cap);
+static void caps_save(O2nIpcCall *c, void *msg, size_t cap);
+
+/* Library applet IDs. The Switch 2 SDK asks for the Switch 1 library
+   applets by new IDs: 0x01000000 plus the Switch 1 ID (libnx AppletId), and
+   0x01020011 for the keyboard (nn::swkbd::ShowKeyboard; the modeless
+   keyboard asks for 0x01010011). In the Switch 2 SDK, each creator's
+   applet is the Switch 1 one of the same number: 0x0A parental
+   authentication, 0x0B amiibo settings, 0x0C the controller applets, 0x0D
+   data erase, 0x0E nn::err::ShowError, 0x10 the user selector, 0x12 the Mii
+   editor, 0x13 the web page, 0x14 the shop, 0x15 the album, 0x17 the
+   offline page, 0x18 the lobby page (Switch 1 login share, which libnx's
+   lobby page uses too), 0x1A My Page. The user selector's modes 13 to 16
+   ask for 0x22, 0x50, 0x51 and 0x52, the IDs a recent Switch 1 SDK's
+   selector uses for those modes. Its other IDs go out unchanged: a Switch 1 SDK
+   creates something else for the same call (the share page 0x37 and the
+   offline pages 0x32 and 0x33, which it opens as 0x18 and 0x17) or nothing
+   at all (0x24, 0x25, 0x28, save data backup 0x01010025 and 0x01020025,
+   the modeless keyboard 0x01010011, the chat applets 0x010X0065). The
+   reference HLE maps 0x01020011 and 0x0100000C (FromNx2AppletId). Switch 1
+   am creates 0x01020011, but the applet then ends abnormally (GetResult
+   2128-0035) and the SDK aborts. Created as 0x11, the keyboard works. The
+   other applets get the Switch 2 SDK's arguments unchanged (the error
+   applet's argument has the Switch 1 layout: a 0x20-byte header and
+   result). */
+static uint32_t applet_id_s1(uint32_t id)
+{
+    if (id == 0x01020011u) {
+        return 0x11u;
+    }
+    if ((id & 0xFFFFFF00u) != 0x01000000u) {
+        return id;
+    }
+    uint32_t s1 = id & 0xFFu;
+    if ((s1 >= 0x0Au && s1 <= 0x1Au) || s1 == 0x22u || (s1 >= 0x50u && s1 <= 0x52u)) {
+        return s1;
     }
     return id;
 }
 
-static void applet_id_xlate(O2nIpcCall *c, void *msg, size_t cap) {
-    if (c->iface != O2N_IF_AM_APPLET_CREATOR || (c->req.cmd != 0u && c->req.cmd != 3u)) return;
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.cmif || r.payload_size < 4u) return;
-    uint8_t *p = (uint8_t *)msg + (r.payload - (const uint8_t *)msg);
-    uint32_t from = o2n_rd32(p);
-    uint32_t to = applet_id_s1(from);
-    if (to == from) return;
-    o2n_wr32(p, to);
+static uint64_t g_applet_xlated; /* bit per Switch 1 ID (0x50..0x52 at bits 0x30..0x32) */
+
+/* CreateLibraryApplet (0) and CreateLibraryAppletEx (3) start with the ID. */
+static void applet_id_xlate(O2nIpcCall *c, void *msg, size_t cap)
+{
+    O2nIpcMsg m;
+    if (c->iface != O2N_IF_AM_APPLET_CREATOR || (c->req.cmd != 0 && c->req.cmd != 3) ||
+        o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || !m.payload ||
+        m.payload_size < 4) {
+        return;
+    }
+    uint8_t *arg = (uint8_t *)msg + (m.payload - (const uint8_t *)msg);
+    uint32_t id = o2n_rd32(arg), to = applet_id_s1(id);
+    if (to == id) {
+        return;
+    }
+    o2n_wr32(arg, to);
     c->arg_changed = true;
-    uint32_t b = (to >= 0x50u) ? (to - 0x20u) : to;
-    if (b < 32u) {
-        uint32_t mask = 1u << b;
-        if (!(__atomic_fetch_or(&g_applet_xlated, mask, __ATOMIC_RELAXED) & mask))
-            O2N_INFO("ipc %s %s %u: Switch 2 library applet ID 0x%x sent as Switch 1 0x%x",
-                     c->name, o2n_iface_name(c->iface), c->req.cmd, from, to);
+    uint64_t bit = 1ull << (to >= 0x50u ? to - 0x20u : to);
+    if (!(__atomic_fetch_or(&g_applet_xlated, bit, __ATOMIC_RELAXED) & bit)) {
+        O2N_INFO("ipc %s %s %u: Switch 2 library applet ID 0x%x sent as Switch 1 0x%x", c->name,
+                 o2n_iface_name(c->iface), c->req.cmd, id, to);
     }
 }
 
-int o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap) {
+int o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap)
+{
     if (c->sm_get && o2n_strcmp(c->sm_name, "aud:u") == 0) {
         sm_rename(c, msg, cap);
         return -1;
@@ -919,152 +853,200 @@ int o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap) {
     aud_revision(c, msg, cap);
     caps_save(c, msg, cap);
     bsd_register(c, msg, cap);
-    if (c->iface == O2N_IF_LDN_USER && c->parsed && !c->req.control && c->req.cmif) {
+    if (c->iface == O2N_IF_LDN_USER && c->parsed && c->req.cmif && !c->req.control) {
         ldn_fix_id(c, msg, cap);
         ldn_rescan(c, msg, cap);
     }
-    if (!c->parsed || c->req.control || c->req.tipc || !c->req.cmif ||
-        !c->req.domain || c->req.domain_cmd != 1u)
+    if (!c->parsed || !c->req.cmif || c->req.control || c->req.tipc || !c->req.domain ||
+        c->req.domain_cmd != 1) {
         return -1;
-
-    int ret = -1;
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.cmif) return -1;
-
-    for (uint32_t k = 0; k < sizeof(k_xlate) / sizeof(k_xlate[0]); k++) {
-        if (c->iface == k_xlate[k].iface && c->req.cmd == k_xlate[k].from) {
-            uint8_t *cmdp = (uint8_t *)msg + (r.payload - (const uint8_t *)msg) - 8u;
-            o2n_wr32(cmdp, k_xlate[k].to);
-            c->sent_as = (int32_t)k_xlate[k].to;
-            uint32_t mask = 1u << (k & 31u);
-            if (!(__atomic_fetch_or(&g_xlate_logged, mask, __ATOMIC_RELAXED) & mask))
-                O2N_INFO("ipc %s %s: Switch 2 %s (command %u) sent as Switch 1 command %u",
-                         c->name, o2n_iface_name(c->iface), k_xlate[k].what,
-                         k_xlate[k].from, k_xlate[k].to);
-            ret = (int)k;
-            break;
-        }
     }
-
+    int ret = -1;
+    O2nIpcMsg m;
+    bool have = false;
+    for (unsigned k = 0; k < sizeof(k_xlate) / sizeof(k_xlate[0]); k++) {
+        const Xlate *x = &k_xlate[k];
+        if (c->req.cmd != x->from || c->iface != x->iface) {
+            continue;
+        }
+        if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || !m.payload) {
+            return -1;
+        }
+        have = true;
+        uint8_t *cmd = (uint8_t *)msg + (m.payload - (const uint8_t *)msg) - 8;
+        o2n_wr32(cmd, x->to);
+        c->sent_as = (int32_t)x->to;
+        uint32_t bit = 1u << (k & 31);
+        if (!(__atomic_fetch_or(&g_xlate_logged, bit, __ATOMIC_RELAXED) & bit)) {
+            O2N_INFO("ipc %s %s: Switch 2 %s (command %u) sent as Switch 1 command %u", c->name,
+                     o2n_iface_name(x->iface), x->what, x->from, x->to);
+        }
+        ret = (int)k;
+        break;
+    }
     applet_id_xlate(c, msg, cap);
-
-    for (uint32_t k = 0; k < sizeof(k_xarg) / sizeof(k_xarg[0]); k++) {
-        if (c->iface == k_xarg[k].iface && c->req.cmd == k_xarg[k].cmd &&
-            r.payload_size >= k_xarg[k].offset + 4u) {
-            uint8_t *p = (uint8_t *)msg + (r.payload - (const uint8_t *)msg) + k_xarg[k].offset;
-            if (o2n_rd32(p) == k_xarg[k].from) {
-                o2n_wr32(p, k_xarg[k].to);
-                c->arg_changed = true;
-                uint32_t mask = 1u << (k & 31u);
-                if (!(__atomic_fetch_or(&g_xarg_logged, mask, __ATOMIC_RELAXED) & mask))
-                    O2N_INFO("ipc %s %s %u: Switch 2 %s 0x%x sent as Switch 1 0x%x",
-                             c->name, o2n_iface_name(c->iface), c->req.cmd,
-                             k_xarg[k].what, k_xarg[k].from, k_xarg[k].to);
-            }
+    for (unsigned k = 0; k < sizeof(k_xarg) / sizeof(k_xarg[0]); k++) {
+        const Xarg *x = &k_xarg[k];
+        if (c->req.cmd != x->cmd || c->iface != x->iface) {
+            continue;
+        }
+        if (!have && (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif ||
+                      !m.payload)) {
+            return ret;
+        }
+        have = true;
+        if (x->offset + 4 > m.payload_size) {
+            continue;
+        }
+        uint8_t *arg = (uint8_t *)msg + (m.payload - (const uint8_t *)msg) + x->offset;
+        if (o2n_rd32(arg) != x->from) {
+            continue;
+        }
+        o2n_wr32(arg, x->to);
+        c->arg_changed = true;
+        uint32_t bit = 1u << (k & 31);
+        if (!(__atomic_fetch_or(&g_xarg_logged, bit, __ATOMIC_RELAXED) & bit)) {
+            O2N_INFO("ipc %s %s %u: Switch 2 %s 0x%x sent as Switch 1 0x%x", c->name,
+                     o2n_iface_name(x->iface), x->cmd, x->what, x->from, x->to);
         }
     }
     return ret;
 }
 
-static uint64_t key_of(const char *name, const O2nIpcMsg *req) {
-    uint64_t h = 0xCBF29CE484222325ull;
-    const uint64_t p = 0x100000001B3ull;
-    for (const char *s = name; *s; s++) {
-        h ^= (uint8_t)*s;
-        h *= p;
+void o2n_ipc_forget(uint32_t handle)
+{
+    if (!handle) {
+        return;
     }
-    uint32_t parts[4] = {
-        req->domain ? req->object_id : 0xFFFFFFFFu,
-        req->cmd,
-        (req->tipc ? 1u : 0u) | (req->control ? 2u : 0u),
-        req->type
-    };
-    for (int i = 0; i < 4; i++) {
-        for (int b = 0; b < 4; b++) {
-            h ^= (uint8_t)((parts[i] >> (b * 8)) & 0xFFu);
-            h *= p;
-        }
+    o2n_spin_lock(&g_lock);
+    obj_forget_locked(handle);
+    Sess *s = find_locked(handle);
+    if (s) {
+        s->handle = 0;
+        s->domain = 0;
+        s->kind = SESS_PLAIN;
+        s->aliases = 0;
     }
-    return h ? h : 1ull;
+    o2n_spin_unlock(&g_lock);
 }
 
-static void count(uint64_t key, const O2nIpcCall *c, bool fail,
-                  uint32_t *calls, uint32_t *fails, uint32_t *streak) {
-    uint32_t mask = KEY_MAX - 1u;
-    uint32_t idx = (uint32_t)(key & mask);
+uint32_t o2n_ipc_take_all(uint32_t *out, uint32_t max)
+{
+    uint32_t n = 0;
+    o2n_spin_lock(&g_lock);
+    for (unsigned k = 0; k < SESS_MAX && n < max; k++) {
+        if (g_sess[k].handle) {
+            out[n++] = g_sess[k].handle;
+            g_sess[k].handle = 0;
+            g_sess[k].domain = 0;
+            g_sess[k].kind = SESS_PLAIN;
+            g_sess[k].aliases = 0;
+        }
+    }
+    o2n_memset(g_objs, 0, sizeof(g_objs));
+    o2n_spin_unlock(&g_lock);
+    return n;
+}
+
+void o2n_ipc_handle_name(uint32_t handle, char *out, size_t outsz)
+{
+    o2n_spin_lock(&g_lock);
+    Sess *s = handle ? find_locked(handle) : NULL;
+    if (s) {
+        o2n_strlcpy(out, s->name, outsz);
+    } else {
+        o2n_snprintf(out, outsz, "h%x", handle);
+    }
+    o2n_spin_unlock(&g_lock);
+}
+
+static uint64_t key_of(const char *name, const O2nIpcMsg *req)
+{
+    uint64_t h = 0xCBF29CE484222325ULL;
+    for (const char *p = name; *p; p++) {
+        h = (h ^ (uint8_t)*p) * 0x100000001B3ULL;
+    }
+    uint32_t parts[4] = {req->domain ? req->object_id : 0xFFFFFFFFu, req->cmd,
+                         (req->tipc ? 1u : 0u) | (req->control ? 2u : 0u), req->type};
+    for (unsigned k = 0; k < 4; k++) {
+        for (unsigned b = 0; b < 4; b++) {
+            h = (h ^ ((parts[k] >> (b * 8)) & 0xFF)) * 0x100000001B3ULL;
+        }
+    }
+    return h ? h : 1;
+}
+
+/* Counts the call; returns the counts before this call. */
+static void count(uint64_t key, const O2nIpcCall *c, bool fail, uint32_t *calls, uint32_t *fails,
+                  uint32_t *streak)
+{
     o2n_spin_lock(&g_lock);
     g_calls++;
-    if (fail) g_failures++;
-    Key *slot = NULL;
-    for (uint32_t p = 0; p < KEY_MAX; p++) {
-        Key *k = &g_keys[(idx + p) & mask];
-        if (!k->key) {
-            if (g_key_count >= (KEY_MAX * 3u) / 4u) break;
-            k->key = key;
-            g_key_count++;
-            const char *tag = c->req.tipc ? "t" : (c->req.control ? "c" : "");
-            if (c->req.domain)
-                o2n_snprintf(k->label, sizeof(k->label), "%s.%u %s%u",
-                             c->name, c->req.object_id, tag, c->req.cmd);
-            else
-                o2n_snprintf(k->label, sizeof(k->label), "%s %s%u",
-                             c->name, tag, c->req.cmd);
-            slot = k;
-            break;
-        }
-        if (k->key == key) {
-            slot = k;
-            break;
+    g_failures += fail;
+    *calls = *fails = *streak = 0;
+    for (uint32_t k = 0; k < KEY_MAX; k++) {
+        Key *e = &g_keys[(key + k) & (KEY_MAX - 1)];
+        if (e->key == key || e->key == 0) {
+            if (e->key == 0) {
+                if (g_key_count >= KEY_MAX * 3 / 4) {
+                    break; /* table full: treat as already seen */
+                }
+                e->key = key;
+                g_key_count++;
+                if (c->req.domain) {
+                    o2n_snprintf(e->label, sizeof(e->label), "%s.%u %s%u", c->name,
+                                 c->req.object_id, c->req.tipc ? "tipc " : "", c->req.cmd);
+                } else {
+                    o2n_snprintf(e->label, sizeof(e->label), "%s %s%u", c->name,
+                                 c->req.tipc ? "tipc " : c->req.control ? "control " : "",
+                                 c->req.cmd);
+                }
+            }
+            *calls = e->calls++;
+            *fails = e->fails;
+            e->fails += fail;
+            e->streak = fail ? e->streak + 1 : 0;
+            *streak = e->streak;
+            o2n_spin_unlock(&g_lock);
+            return;
         }
     }
-    if (slot) {
-        *calls = slot->calls++;
-        *fails = slot->fails;
-        if (fail) {
-            slot->fails++;
-            slot->streak++;
-        } else {
-            slot->streak = 0;
-        }
-        *streak = slot->streak;
-    } else {
-        *calls = 0xFFFFFFFFu;
-        *fails = 0;
-        *streak = 0;
-    }
+    *calls = *fails = 0xFFFFFFFFu;
     o2n_spin_unlock(&g_lock);
 }
 
-void o2n_ipc_stats(uint32_t *keys, uint64_t *calls, uint64_t *failures) {
+void o2n_ipc_stats(uint32_t *keys, uint64_t *calls, uint64_t *failures)
+{
     o2n_spin_lock(&g_lock);
-    if (keys) *keys = g_key_count;
-    if (calls) *calls = g_calls;
-    if (failures) *failures = g_failures;
+    *keys = g_key_count;
+    *calls = g_calls;
+    *failures = g_failures;
     o2n_spin_unlock(&g_lock);
 }
 
-void o2n_ipc_log_busiest(void) {
-    const Key *top[3] = { NULL, NULL, NULL };
-    uint32_t top_d[3] = { 0, 0, 0 };
-    char labels[3][KEY_LABEL];
+void o2n_ipc_log_busiest(void)
+{
+    struct {
+        char label[KEY_LABEL];
+        uint32_t n;
+    } top[3] = {{"", 0}, {"", 0}, {"", 0}};
     uint32_t total = 0;
     o2n_spin_lock(&g_lock);
-    for (uint32_t i = 0; i < KEY_MAX; i++) {
-        if (!g_keys[i].key) continue;
-        uint32_t d = g_keys[i].calls - g_keys[i].mark;
-        g_keys[i].mark = g_keys[i].calls;
-        if (!d) continue;
+    for (uint32_t k = 0; k < KEY_MAX; k++) {
+        Key *e = &g_keys[k];
+        if (!e->key) {
+            continue;
+        }
+        uint32_t d = e->calls - e->mark;
+        e->mark = e->calls;
         total += d;
-        for (int j = 0; j < 3; j++) {
-            if (d > top_d[j]) {
-                for (int m = 2; m > j; m--) {
-                    top_d[m] = top_d[m - 1];
-                    top[m] = top[m - 1];
-                    o2n_strlcpy(labels[m], labels[m - 1], KEY_LABEL);
+        for (int i = 0; i < 3; i++) {
+            if (d > top[i].n) {
+                for (int j = 2; j > i; j--) {
+                    top[j] = top[j - 1];
                 }
-                top_d[j] = d;
-                top[j] = &g_keys[i];
-                o2n_strlcpy(labels[j], g_keys[i].label, KEY_LABEL);
+                o2n_strlcpy(top[i].label, e->label, sizeof(top[i].label));
+                top[i].n = d;
                 break;
             }
         }
@@ -1074,563 +1056,938 @@ void o2n_ipc_log_busiest(void) {
         O2N_INFO("ipc: no calls since the last status line");
         return;
     }
-    O2N_INFO("ipc: %u calls since the last status line; busiest: %s x%u, %s x%u, %s x%u",
-             total,
-             top[0] ? labels[0] : "-", top_d[0],
-             top[1] ? labels[1] : "-", top_d[1],
-             top[2] ? labels[2] : "-", top_d[2]);
+    O2N_INFO("ipc: %u calls since the last status line; busiest: %s x%u, %s x%u, %s x%u", total,
+             top[0].label, top[0].n, top[1].n ? top[1].label : "-", top[1].n,
+             top[2].n ? top[2].label : "-", top[2].n);
 }
 
-static bool aud_rev_fix(uint8_t *p) {
-    uint32_t v = o2n_rd32(p);
-    if ((v & AUD_REV_MASK) != AUD_REV_S2) return false;
-    o2n_wr32(p, (v & ~AUD_REV_MASK) | AUD_REV_S1);
+/* --- library applets ------------------------------------------------------ */
+
+/* Every library applet the game starts, with its arguments and its result,
+   whatever the trace settings. An applet that fails makes the SDK abort
+   (nn::swkbd::ShowKeyboard does on an abnormal exit), and the log then has
+   to say which applet it was and what it was given. */
+#define APPLET_LINES 96u /* lines at most */
+#define APPLET_DUMP 64u  /* bytes of each storage access shown */
+
+static bool (*g_readable)(uint64_t addr, uint64_t size);
+static bool (*g_writable)(uint64_t addr, uint64_t size);
+static uint32_t g_applet_lines;
+static uint32_t g_applet_id; /* the applet created last */
+
+void o2n_ipc_set_readable(bool (*fn)(uint64_t addr, uint64_t size))
+{
+    g_readable = fn;
+}
+
+void o2n_ipc_set_writable(bool (*fn)(uint64_t addr, uint64_t size))
+{
+    g_writable = fn;
+}
+
+/* Audio renderer revisions. The Switch 2 SDK's renderer revision is "REv"
+   and a digit (nn::audio::common::GetCurrentRevision: 0x3f764552, "REv?"),
+   and its own GetRevisionNumber and CheckValidRevision give "REv"+n and
+   "REV"+n the same number n (1 to 15), so both gate the same features. A
+   Switch 1's audren:u knows only "REV"+n: GetWorkBufferSize with "REv?"
+   returns 0xc0299 (audio, description 1537) and the SDK aborts on it. The
+   revision goes out in four words, each rewritten here from "REv" to "REV"
+   (only that form, the digit kept):
+   - IAudioRendererManager (the audren:u root) commands 0, 1 and 3
+     (OpenAudioRenderer, GetWorkBufferSize, OpenAudioRendererForManual-
+     Execution) start with the 0x34-byte renderer parameter, its revision at
+     +0x30 (the SDK's GetAudioRendererWorkBufferSize copies it there);
+   - IAudioRenderer (audren:u:0 and audren:u:3, the objects those open)
+     commands 4 and 10, RequestUpdate and RequestUpdateAuto (the same
+     request, its buffers passed either way): the update the game sends,
+     its one input buffer, starts with a 0x40-byte header, its revision
+     first, then the behaviour section, which starts with the revision too
+     (RequestUpdateAudioRenderer,
+     BehaviorManager::UpdateInParameter). That buffer is the game's: it is
+     changed in place, and the SDK writes it anew for every update. */
+#define AUD_REV_MASK 0x00FFFFFFu
+#define AUD_REV_S2 0x00764552u /* "REv" */
+#define AUD_REV_S1 0x00564552u /* "REV" */
+#define AUD_PARAM_REV 0x30u
+#define AUD_UPDATE_HEADER 0x40u
+
+static uint32_t g_aud_rev_logged; /* 1: parameter, 2: update, 4: update not writable */
+
+static bool aud_rev_fix(uint8_t *p)
+{
+    uint32_t w = o2n_rd32(p);
+    if ((w & AUD_REV_MASK) != AUD_REV_S2) {
+        return false;
+    }
+    o2n_wr32(p, (w & ~AUD_REV_MASK) | AUD_REV_S1);
     return true;
 }
 
-static void aud_rev_log(const O2nIpcCall *c, uint32_t bit, const char *where, uint32_t rev) {
-    if (__atomic_fetch_or(&g_aud_rev_logged, bit, __ATOMIC_RELAXED) & bit) return;
-    char d = (char)((rev >> 24) & 0xFFu);
-    O2N_INFO("ipc %s command %u: the Switch 2 audio renderer revision \"REv%c\" in %s sent as \"REV%c\", the Switch 1 form of the same revision",
-             c->name, c->req.cmd, d, where, d);
+static void aud_rev_log(const O2nIpcCall *c, uint32_t bit, const char *where, uint32_t rev)
+{
+    if (!(__atomic_fetch_or(&g_aud_rev_logged, bit, __ATOMIC_RELAXED) & bit)) {
+        O2N_INFO("ipc %s command %u: the Switch 2 audio renderer revision \"REv%c\" in %s sent "
+                 "as \"REV%c\", the Switch 1 form of the same revision",
+                 c->name, c->req.cmd, (char)(rev >> 24), where, (char)(rev >> 24));
+    }
 }
 
-static void aud_pools(const AudUpdate *u, uint64_t addr, uint64_t size) {
-    if (!g_commit || !g_readable || !g_readable(addr, AUD_UPDATE_HEADER)) return;
+typedef struct {
+    O2nIpcCall *c;
+    bool changed;
+} AudUpdate;
+
+/* Audio memory pools. The update's memory pool section follows the header
+   and the behaviour section (their sizes are the header's second and third
+   words); each pool takes 0x20 bytes: its address, its size and its state.
+   For a pool the game asks to attach (state 4, RequestAttach) the service
+   maps the memory for the audio DSP, a device mapping, which the kernel
+   refuses unless every page of it is mapped already
+   (KPageTableBase::LockForMapDeviceAddressSpace). Lazy memory the game has
+   not touched is not mapped, so the attach fails and the pool stays
+   unattached, with no error for the update. A game waiting for the pool's
+   state to read attached then sends updates forever (for example a large
+   wave buffer with its sounds loaded only at its start). So such a pool is
+   mapped before the update goes out. Once attached, the kernel marks it
+   shared with a device, and reclaims leave it alone (reclaim.c, plain). A
+   reclaim that takes pages back before the service maps them fails that
+   one attach. The next update asks again and the pool is mapped again. */
+#define AUD_POOL_BYTES 0x20u
+#define AUD_POOL_REQUEST_ATTACH 4u
+#define AUD_POOL_LOGS 8u
+
+static uint32_t (*g_commit)(uint64_t addr, uint64_t size);
+static uint32_t g_aud_pool_logs;
+
+void o2n_ipc_set_commit(uint32_t (*fn)(uint64_t addr, uint64_t size))
+{
+    g_commit = fn;
+}
+
+static void aud_pools(const AudUpdate *u, uint64_t addr, uint64_t size)
+{
+    if (!g_commit || !g_readable || !g_readable(addr, AUD_UPDATE_HEADER)) {
+        return;
+    }
     const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
-    uint32_t off = AUD_UPDATE_HEADER + o2n_rd32(p + 4u);
-    uint32_t len = o2n_rd32(p + 8u);
-    if (!len || (len % AUD_POOL_BYTES) != 0u || off > size || len > size - off) return;
-    if (!g_readable(addr + off, len)) return;
-    for (uint32_t i = 0; i < len; i += AUD_POOL_BYTES) {
-        const uint8_t *e = p + off + i;
-        uint32_t state = o2n_rd32(e + 16u);
-        if (state != AUD_POOL_REQUEST_ATTACH) continue;
-        uint64_t base = o2n_rd64(e);
-        uint64_t plen = o2n_rd64(e + 8u);
-        if (!plen || base + plen < base) continue;
-        uint32_t rc = g_commit(base, plen);
-        if (__atomic_fetch_add(&g_aud_pool_logs, 1u, __ATOMIC_RELAXED) < AUD_POOL_LOGS) {
-            O2N_INFO("ipc %s command %u: memory pool [0x%llx, +0x%llx) to attach, mapped first for the audio DSP -> 0x%x",
-                     u->c->name, u->c->req.cmd,
-                     (unsigned long long)base, (unsigned long long)plen, rc);
+    uint64_t at = AUD_UPDATE_HEADER + (uint64_t)o2n_rd32(p + 4);
+    uint64_t bytes = o2n_rd32(p + 8);
+    if (!bytes || bytes % AUD_POOL_BYTES || at + bytes > size || !g_readable(addr + at, bytes)) {
+        return;
+    }
+    for (uint64_t off = at; off < at + bytes; off += AUD_POOL_BYTES) {
+        uint64_t base = o2n_rd64(p + off), len = o2n_rd64(p + off + 8);
+        if (o2n_rd32(p + off + 16) != AUD_POOL_REQUEST_ATTACH || !len || base + len < base) {
+            continue;
+        }
+        uint32_t rc = g_commit(base, len);
+        if (__atomic_fetch_add(&g_aud_pool_logs, 1, __ATOMIC_RELAXED) < AUD_POOL_LOGS) {
+            O2N_INFO("ipc %s command %u: memory pool [0x%llx, +0x%llx) to attach, mapped "
+                     "first for the audio DSP -> 0x%x",
+                     u->c->name, u->c->req.cmd, (unsigned long long)base,
+                     (unsigned long long)len, rc);
         }
     }
 }
 
-static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size) {
-    if (size < AUD_UPDATE_HEADER + 4u) return;
-    AudUpdate *u = (AudUpdate *)ctx;
+static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size)
+{
+    AudUpdate *u = ctx;
+    if (size < AUD_UPDATE_HEADER + 4) {
+        return;
+    }
     aud_pools(u, addr, size);
-    if (!g_writable || !g_writable(addr, AUD_UPDATE_HEADER + 4u)) {
-        if (g_readable && g_readable(addr, 4u)) {
-            uint32_t v = o2n_rd32((const uint8_t *)(uintptr_t)addr);
-            if ((v & AUD_REV_MASK) == AUD_REV_S2 &&
-                !(__atomic_fetch_or(&g_aud_rev_logged, 4u, __ATOMIC_RELAXED) & 4u)) {
-                O2N_ERR("ipc %s command %u: the update at 0x%llx has the Switch 2 renderer revision, but its memory is not writable: sent unchanged",
-                        u->c->name, u->c->req.cmd, (unsigned long long)addr);
-            }
+    if (!g_writable || !g_writable(addr, AUD_UPDATE_HEADER + 4)) {
+        if (g_readable && g_readable(addr, 4) &&
+            (o2n_rd32((const uint8_t *)(uintptr_t)addr) & AUD_REV_MASK) == AUD_REV_S2 &&
+            !(__atomic_fetch_or(&g_aud_rev_logged, 4u, __ATOMIC_RELAXED) & 4u)) {
+            O2N_ERR("ipc %s command %u: the update at 0x%llx has the Switch 2 renderer "
+                     "revision, but its memory is not writable: sent unchanged",
+                     u->c->name, u->c->req.cmd, (unsigned long long)addr);
         }
         return;
     }
     uint8_t *p = (uint8_t *)(uintptr_t)addr;
     uint32_t rev = o2n_rd32(p);
-    bool ch = aud_rev_fix(p);
-    ch = aud_rev_fix(p + AUD_UPDATE_HEADER) || ch;
-    if (ch) {
+    if (aud_rev_fix(p)) {
+        aud_rev_fix(p + AUD_UPDATE_HEADER);
         u->changed = true;
-        aud_rev_log(u->c, 2u, "the update header and its behaviour section", rev);
+        aud_rev_log(u->c, 2, "the update header and its behaviour section", rev);
     }
 }
 
-static void aud_revision(O2nIpcCall *c, void *msg, size_t cap) {
-    if (!c->parsed || c->req.domain || c->req.control || c->req.tipc || !c->req.cmif) return;
-    if (o2n_strcmp(c->name, "audren:u") == 0 &&
-        (c->req.cmd == 0u || c->req.cmd == 1u || c->req.cmd == 3u)) {
-        O2nIpcMsg r;
-        if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) == 0 &&
-            r.payload_size >= AUD_PARAM_REV + 4u) {
-            uint8_t *p = (uint8_t *)msg + (r.payload - (const uint8_t *)msg) + AUD_PARAM_REV;
-            uint32_t rev = o2n_rd32(p);
-            if (aud_rev_fix(p)) {
-                c->arg_changed = true;
-                aud_rev_log(c, 1u, "the renderer parameter", rev);
-            }
-        }
-    } else if ((o2n_strcmp(c->name, "audren:u:0") == 0 ||
-                o2n_strcmp(c->name, "audren:u:3") == 0) &&
-               (c->req.cmd == 4u || c->req.cmd == 10u)) {
-        AudUpdate u = { c, false };
-        walk_buffers(msg, cap, true, aud_update_buffer, &u);
-        if (u.changed) c->arg_changed = true;
-    }
-}
-
-static bool caps_once(uint32_t bit) {
-    return (__atomic_fetch_or(&g_caps_logged, bit, __ATOMIC_RELAXED) & bit) == 0u;
-}
-
-void o2n_ipc_album_scale(const uint8_t *src, uint8_t *dst) {
-    for (uint32_t dy = 0; dy < CAPS_S1_H; dy += 2u) {
-        uint32_t sy = (dy / 2u) * 3u;
-        const uint8_t *r0 = src + (size_t)sy * CAPS_S2_W * 4u;
-        const uint8_t *r1 = r0 + (size_t)CAPS_S2_W * 4u;
-        const uint8_t *r2 = r1 + (size_t)CAPS_S2_W * 4u;
-        uint8_t *o0 = dst + (size_t)dy * CAPS_S1_W * 4u;
-        uint8_t *o1 = o0 + (size_t)CAPS_S1_W * 4u;
-        for (uint32_t dx = 0; dx < CAPS_S1_W; dx += 2u) {
-            uint32_t sx = (dx / 2u) * 3u;
-            size_t x0 = (size_t)sx * 4u;
-            size_t x1 = x0 + 4u;
-            size_t x2 = x1 + 4u;
-            size_t ox0 = (size_t)dx * 4u;
-            size_t ox1 = ox0 + 4u;
-            for (uint32_t ch = 0; ch < 4u; ch++) {
-                uint32_t a0 = (2u * r0[x0 + ch] + r0[x1 + ch] + 1u) / 3u;
-                uint32_t a1 = (r0[x1 + ch] + 2u * r0[x2 + ch] + 1u) / 3u;
-                uint32_t b0 = (2u * r1[x0 + ch] + r1[x1 + ch] + 1u) / 3u;
-                uint32_t b1 = (r1[x1 + ch] + 2u * r1[x2 + ch] + 1u) / 3u;
-                uint32_t c0 = (2u * r2[x0 + ch] + r2[x1 + ch] + 1u) / 3u;
-                uint32_t c1 = (r2[x1 + ch] + 2u * r2[x2 + ch] + 1u) / 3u;
-                o0[ox0 + ch] = (uint8_t)((2u * a0 + b0 + 1u) / 3u);
-                o0[ox1 + ch] = (uint8_t)((2u * a1 + b1 + 1u) / 3u);
-                o1[ox0 + ch] = (uint8_t)((b0 + 2u * c0 + 1u) / 3u);
-                o1[ox1 + ch] = (uint8_t)((b1 + 2u * c1 + 1u) / 3u);
-            }
-        }
-    }
-}
-
-static void caps_save(O2nIpcCall *c, void *msg, size_t cap) {
-    if (!c->parsed || c->req.control || c->req.tipc || !c->req.cmif) return;
-    if (o2n_strcmp(c->name, "caps:su") != 0) return;
-    uint32_t want_a = (c->req.cmd == 203u) ? 1u :
-                      ((c->req.cmd == 205u || c->req.cmd == 210u) ? 2u : 0u);
-    if (!want_a) return;
-    if (c->req.domain) {
-        if (caps_once(32u))
-            O2N_ERR("ipc caps:su %u: an album save on a domain session, which the runtime does not convert; sent unchanged",
-                    c->req.cmd);
+static void aud_revision(O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || c->req.tipc || c->req.domain) {
         return;
     }
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || r.payload_size < CAPS_ATTR_SIZE) {
-        if (caps_once(1u))
-            O2N_ERR("ipc caps:su %u: unexpected message layout; sent unchanged", c->req.cmd);
+    uint32_t cmd = c->req.cmd;
+    if (o2n_strcmp(c->name, "audren:u") == 0 && (cmd == 0 || cmd == 1 || cmd == 3)) {
+        O2nIpcMsg m;
+        if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload ||
+            m.payload_size < AUD_PARAM_REV + 4) {
+            return;
+        }
+        uint8_t *rev = (uint8_t *)msg + (m.payload - (const uint8_t *)msg) + AUD_PARAM_REV;
+        uint32_t was = o2n_rd32(rev);
+        if (aud_rev_fix(rev)) {
+            c->arg_changed = true;
+            aud_rev_log(c, 1, "the renderer parameter", was);
+        }
+    } else if ((o2n_strcmp(c->name, "audren:u:0") == 0 || o2n_strcmp(c->name, "audren:u:3") == 0) &&
+               (cmd == 4 || cmd == 10)) {
+        AudUpdate u = {c, false};
+        walk_buffers(msg, cap, true, aud_update_buffer, &u);
+        c->arg_changed |= u.changed;
+    }
+}
+
+/* Album screenshots: caps:su SaveScreenShotEx0 (203), Ex1 (205, with
+   application data) and Ex2 (210, with user IDs). Raw data: the screenshot
+   attribute (0x40 bytes), the report option, padding and the applet
+   resource user ID; the picture (RGBA8, width x 4 bytes a row) is the last
+   A buffer (libnx capssu.c). Read in both SDKs (nn::album::
+   SaveScreenshotWithUserData and ScreenShotAttributeEx0Base::SetDefault):
+   the attribute's first word is the image size, 0 for 1280x720 and, in the
+   Switch 2 SDK only, 1 for 1920x1080 (nn::album::GetImageWidth/Height); the
+   Switch 2 default also sets the bytes at +0x30 and +0x31 to 1, which the
+   Switch 1 default leaves 0 (their meaning is unknown). Every other field is
+   the same. A Switch 1 caps:su refuses a Switch 2 1920x1080 save with
+   0x11ace (which of the two differences it refuses is not known). So the
+   runtime sends the Switch 1 form: both bytes 0 and, for a 1920x1080
+   picture, a 1280x720 copy (each output pixel the area average of the
+   1.5 x 1.5 input pixels it covers) in runtime scratch memory, freed after
+   the reply. The game's picture is not changed. */
+#define CAPS_ATTR_SIZE 0x40u
+#define CAPS_S1_W 1280u
+#define CAPS_S1_H 720u
+#define CAPS_S2_W 1920u
+#define CAPS_S2_H 1080u
+#define CAPS_S1_BYTES (CAPS_S1_W * CAPS_S1_H * 4u)
+#define CAPS_S2_BYTES (CAPS_S2_W * CAPS_S2_H * 4u)
+
+static void *(*g_scratch_alloc)(size_t align, size_t size);
+static void (*g_scratch_free)(void *p);
+static uint32_t g_caps_logged; /* bit per message below: logged once */
+
+void o2n_ipc_set_scratch(void *(*alloc)(size_t align, size_t size), void (*release)(void *p))
+{
+    g_scratch_alloc = alloc;
+    g_scratch_free = release;
+}
+
+static bool caps_once(uint32_t bit)
+{
+    return !(__atomic_fetch_or(&g_caps_logged, bit, __ATOMIC_RELAXED) & bit);
+}
+
+void o2n_ipc_album_scale(const uint8_t *src, uint8_t *dst)
+{
+    /* Three input rows and columns give two output rows and columns: in one
+       dimension the outputs are (2a + b) / 3 and (b + 2c) / 3. */
+    const size_t sp = CAPS_S2_W * 4u, dp = CAPS_S1_W * 4u;
+    for (uint32_t k = 0; k < CAPS_S1_H / 2u; k++) {
+        const uint8_t *r0 = src + (size_t)(3u * k) * sp, *r1 = r0 + sp, *r2 = r1 + sp;
+        uint8_t *d0 = dst + (size_t)(2u * k) * dp, *d1 = d0 + dp;
+        for (uint32_t j = 0; j < CAPS_S1_W / 2u; j++) {
+            const uint32_t s = 12u * j, o = 8u * j;
+            for (uint32_t ch = 0; ch < 4u; ch++) {
+                uint32_t a0 = r0[s + ch], b0 = r0[s + 4 + ch], c0 = r0[s + 8 + ch];
+                uint32_t a1 = r1[s + ch], b1 = r1[s + 4 + ch], c1 = r1[s + 8 + ch];
+                uint32_t a2 = r2[s + ch], b2 = r2[s + 4 + ch], c2 = r2[s + 8 + ch];
+                uint32_t ta = 2u * a0 + a1, tb = 2u * b0 + b1, tc = 2u * c0 + c1;
+                uint32_t ua = a1 + 2u * a2, ub = b1 + 2u * b2, uc = c1 + 2u * c2;
+                d0[o + ch] = (uint8_t)((2u * ta + tb + 4u) / 9u);
+                d0[o + 4 + ch] = (uint8_t)((tb + 2u * tc + 4u) / 9u);
+                d1[o + ch] = (uint8_t)((2u * ua + ub + 4u) / 9u);
+                d1[o + 4 + ch] = (uint8_t)((ub + 2u * uc + 4u) / 9u);
+            }
+        }
+    }
+}
+
+/* The A descriptor at d: address and size. */
+static void a_desc_read(const uint8_t *d, uint64_t *addr, uint64_t *size)
+{
+    uint32_t w0 = o2n_rd32(d), w1 = o2n_rd32(d + 4), w2 = o2n_rd32(d + 8);
+    *addr = (uint64_t)w1 | ((uint64_t)((w2 >> 28) & 0xF) << 32) |
+            ((uint64_t)((w2 >> 2) & 0x3FFFFF) << 36);
+    *size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
+}
+
+/* Rewrites the A descriptor at d to [addr, addr + size), keeping its mode. */
+static void a_desc_write(uint8_t *d, uint64_t addr, uint64_t size)
+{
+    uint32_t mode = o2n_rd32(d + 8) & 3u;
+    o2n_wr32(d, (uint32_t)size);
+    o2n_wr32(d + 4, (uint32_t)addr);
+    o2n_wr32(d + 8, mode | (uint32_t)(((addr >> 36) & 0x3FFFFF) << 2) |
+                        (uint32_t)(((size >> 32) & 0xF) << 24) |
+                        (uint32_t)(((addr >> 32) & 0xF) << 28));
+}
+
+static void caps_save(O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || c->req.tipc ||
+        o2n_strcmp(c->name, "caps:su") != 0) {
+        return;
+    }
+    uint32_t cmd = c->req.cmd, want_a = cmd == 203 ? 1u : 2u;
+    if (cmd != 203 && cmd != 205 && cmd != 210) {
+        return;
+    }
+    if (c->req.domain) {
+        if (caps_once(32)) {
+            O2N_ERR("ipc caps:su %u: an album save on a domain session, which the runtime "
+                    "does not convert; sent unchanged",
+                    cmd);
+        }
+        return;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload ||
+        m.payload_size < CAPS_ATTR_SIZE) {
         return;
     }
     uint8_t *b = (uint8_t *)msg;
-    uint32_t h0 = o2n_rd32(b);
-    uint32_t h1 = o2n_rd32(b + 4u);
-    uint32_t n_x = (h0 >> 16) & 15u;
-    uint32_t n_a = (h0 >> 20) & 15u;
-    if (n_a != want_a) {
-        if (caps_once(1u))
-            O2N_ERR("ipc caps:su %u: expected %u input buffer(s), got %u; sent unchanged",
-                    c->req.cmd, want_a, n_a);
-        return;
-    }
-    size_t off = 8u;
+    uint8_t *attr = b + (m.payload - (const uint8_t *)msg);
+    /* The A descriptors follow the header, the special header and the X
+       descriptors (walk_buffers has the same layout). */
+    uint32_t h0 = o2n_rd32(b), h1 = o2n_rd32(b + 4);
+    uint32_t n_x = (h0 >> 16) & 15, n_a = (h0 >> 20) & 15;
+    size_t off = 8;
     if (h1 >> 31) {
-        if (off + 4u > cap) return;
         uint32_t sh = o2n_rd32(b + off);
-        off += 4u + ((sh & 1u) ? 8u : 0u) + 4u * (((sh >> 1) & 15u) + ((sh >> 5) & 15u));
+        off += 4 + ((sh & 1) ? 8 : 0) + 4 * (((sh >> 1) & 15) + ((sh >> 5) & 15));
     }
-    off += (size_t)n_x * 8u;
-    if (off + (size_t)n_a * 12u > cap) {
-        if (caps_once(1u))
-            O2N_ERR("ipc caps:su %u: buffer descriptor out of bounds; sent unchanged", c->req.cmd);
+    off += 8 * (size_t)n_x + 12 * (size_t)(want_a - 1);
+    if (n_a != want_a || off + 12 > cap) {
+        if (caps_once(1)) {
+            O2N_ERR("ipc caps:su %u: %u buffers, not the %u the album requests have; sent "
+                    "unchanged",
+                    cmd, n_a, want_a);
+        }
         return;
     }
-    uint8_t *d = b + off;
-    uint64_t p_addr = 0, p_size = 0, o_size = 0;
-    a_desc_read(d, &p_addr, &p_size);
-    if (n_a == 2u) {
-        uint64_t oa = 0;
-        a_desc_read(d + 12u, &oa, &o_size);
-    }
-    uint8_t *attr = b + (r.payload - b);
-    if (caps_once(64u)) {
-        O2N_INFO("ipc caps:su %u: first save pic 0x%llx bytes mode %u, other 0x%llx, attr %08x %08x %08x %08x +30=%02x +31=%02x",
-                 c->req.cmd, (unsigned long long)p_size, (unsigned)(o2n_rd32(d + 8u) & 3u),
-                 (unsigned long long)o_size,
-                 o2n_rd32(attr), o2n_rd32(attr + 4u), o2n_rd32(attr + 8u), o2n_rd32(attr + 12u),
-                 attr[0x30], attr[0x31]);
+    uint8_t *desc = b + off;
+    if (caps_once(64)) {
+        /* What the game sent, before any change: the first save only. */
+        uint64_t da, ds, ea = 0, es = 0;
+        a_desc_read(desc, &da, &ds);
+        if (want_a == 2) {
+            a_desc_read(desc - 12, &ea, &es);
+        }
+        (void)da;
+        (void)ea;
+        O2N_INFO("ipc caps:su %u: album save: picture 0x%llx bytes (mode %u), other buffer "
+                 "0x%llx bytes; attribute words 0x%x 0x%x 0x%x 0x%x, +0x30 %u, +0x31 %u; "
+                 "report option 0x%x",
+                 cmd, (unsigned long long)ds, o2n_rd32(desc + 8) & 3u, (unsigned long long)es,
+                 o2n_rd32(attr), o2n_rd32(attr + 4), o2n_rd32(attr + 8), o2n_rd32(attr + 12),
+                 attr[0x30], attr[0x31],
+                 m.payload_size >= CAPS_ATTR_SIZE + 4 ? o2n_rd32(attr + CAPS_ATTR_SIZE) : 0u);
     }
     if (attr[0x30] || attr[0x31]) {
+        if (caps_once(2)) {
+            O2N_INFO("ipc caps:su %u: screenshot attribute bytes +0x30/+0x31 (%u, %u) sent as "
+                     "0, the Switch 1 default",
+                     cmd, attr[0x30], attr[0x31]);
+        }
         attr[0x30] = 0;
         attr[0x31] = 0;
         c->arg_changed = true;
-        if (caps_once(2u))
-            O2N_INFO("ipc caps:su %u: cleared Switch 2 album attribute bytes +0x30/+0x31", c->req.cmd);
     }
-    uint32_t kind = o2n_rd32(attr);
-    if (kind == 0u) return;
-    if (kind != 1u) {
-        if (caps_once(4u))
-            O2N_ERR("ipc caps:su %u: unknown album picture size kind %u; sent unchanged", c->req.cmd, kind);
+    uint32_t size_kind = o2n_rd32(attr);
+    if (size_kind == 0) {
         return;
     }
-    if (p_size < CAPS_S2_BYTES || !g_readable || !g_readable(p_addr, CAPS_S2_BYTES) || !g_scratch_alloc) {
-        if (caps_once(8u))
-            O2N_ERR("ipc caps:su %u: cannot scale 1920x1080 screenshot (size 0x%llx); sent unchanged",
-                    c->req.cmd, (unsigned long long)p_size);
+    if (size_kind != 1) {
+        if (caps_once(4)) {
+            O2N_ERR("ipc caps:su %u: image size %u is unknown; sent unchanged", cmd, size_kind);
+        }
         return;
     }
-    uint8_t *copy = (uint8_t *)g_scratch_alloc(0x1000u, CAPS_S1_BYTES);
-    if (!copy) {
-        if (caps_once(8u))
-            O2N_ERR("ipc caps:su %u: no scratch memory for 1280x720 scaled screenshot", c->req.cmd);
+    uint64_t addr, size;
+    a_desc_read(desc, &addr, &size);
+    void *copy = NULL;
+    if (size < CAPS_S2_BYTES || !g_readable || !g_readable(addr, CAPS_S2_BYTES) ||
+        !g_scratch_alloc || !(copy = g_scratch_alloc(0x1000, CAPS_S1_BYTES))) {
+        if (caps_once(8)) {
+            O2N_ERR("ipc caps:su %u: the 1920x1080 picture (0x%llx bytes at 0x%llx) could not "
+                    "be made 1280x720 (%s); sent unchanged, which a Switch 1 refuses",
+                    cmd, (unsigned long long)size, (unsigned long long)addr,
+                    size < CAPS_S2_BYTES                       ? "buffer too small"
+                    : !g_readable || !g_readable(addr, CAPS_S2_BYTES) ? "not readable"
+                                                               : "no scratch memory");
+        }
         return;
     }
-    o2n_ipc_album_scale((const uint8_t *)(uintptr_t)p_addr, copy);
-    a_desc_write(d, (uint64_t)(uintptr_t)copy, CAPS_S1_BYTES);
-    o2n_wr32(attr, 0u);
+    o2n_ipc_album_scale((const uint8_t *)(uintptr_t)addr, (uint8_t *)copy);
+    a_desc_write(desc, (uint64_t)(uintptr_t)copy, CAPS_S1_BYTES);
+    o2n_wr32(attr, 0);
     c->scratch = copy;
     c->arg_changed = true;
-    if (caps_once(16u))
-        O2N_INFO("ipc caps:su %u: scaled Switch 2 1920x1080 screenshot down to 1280x720 for Switch 1 album",
-                 c->req.cmd);
-}
-
-static bool applet_line(void) {
-    return __atomic_fetch_add(&g_applet_lines, 1u, __ATOMIC_RELAXED) < APPLET_LINES;
-}
-
-bool o2n_ipc_kbd_config_fix(uint8_t *cfg, uint64_t size, O2nKbdFix *f) {
-    if (size != O2N_KBD_GEN2_SIZE) return false;
-    uint8_t newline = cfg[0x1Bu];
-    uint8_t utf8 = cfg[0x3AAu];
-    uint8_t blur = cfg[0x3ABu];
-    uint32_t text_off = o2n_rd32(cfg + 0x3BCu);
-    uint32_t text_len = o2n_rd32(cfg + 0x3C0u);
-    uint32_t dict_entries = o2n_rd32(cfg + 0x3C8u);
-    uint8_t text_check = cfg[0x48Du];
-    uint8_t no_cancel = cfg[0x48Eu];
-    uint8_t trigger = cfg[0x48Fu];
-    uint8_t grouping[32];
-    o2n_memcpy(grouping, cfg + 0x490u, 32u);
-
-    if (f) {
-        f->utf8 = utf8;
-        f->newline = newline;
-        f->blur = blur;
-        f->text_check = text_check;
-        f->text_off = text_off;
-        f->text_len = text_len;
-        f->dict_entries = dict_entries;
+    if (caps_once(16)) {
+        O2N_INFO("ipc caps:su %u: the 1920x1080 screenshot goes out as a 1280x720 copy, the "
+                 "Switch 1 album size",
+                 cmd);
     }
+}
 
-    cfg[0x3BCu] = newline;
-    cfg[0x3BDu] = utf8;
-    cfg[0x3BEu] = blur;
-    cfg[0x3BFu] = 0u;
-    o2n_wr32(cfg + 0x3C0u, text_off);
-    o2n_wr32(cfg + 0x3C4u, text_len);
-    o2n_wr32(cfg + 0x3C8u, 0u);
-    o2n_wr32(cfg + 0x3CCu, 0u);
-    o2n_memset(cfg + 0x3D0u, 0, 4u);
-    o2n_memcpy(cfg + 0x3D4u, grouping, 32u);
-    o2n_memset(cfg + 0x4B4u, 0, 15u);
-    cfg[0x4B5u] = no_cancel;
-    cfg[0x4C3u] = trigger;
+static bool applet_line(void)
+{
+    return __atomic_fetch_add(&g_applet_lines, 1, __ATOMIC_RELAXED) < APPLET_LINES;
+}
+
+/* The keyboard configuration of nn::swkbd::ShowKeyboard (Switch 2 SDK): a
+   0x530-byte storage, KbdConfigForGen2, which the SDK fills from the game's
+   KeyboardConfig (nn::swkbd::keyboardConfig2kbdConfig, and the same copy in
+   ShowKeyboard). Up to 0x3aa it has the Switch 1 layout; after that the
+   Switch 2 layout moved fields away from where a Switch 1 keyboard reads
+   them. Switch 1 places as in libnx SwkbdArgCommon / SwkbdArgVB and the
+   reference HLE's SwkbdConfigCommon / SwkbdConfigNew; the game's
+   KeyboardConfig, which the SDK copies from, follows the Switch 1 places
+   too.
+     field                        Switch 2   Switch 1
+     new line allowed (u8)        0x1b       0x3bc
+     UTF-8 output (u8)            0x3aa      0x3bd
+     blurred background (u8)      0x3ab      0x3be
+     initial text offset, length  0x3bc      0x3c0
+     user dictionary offset, n    0x3c4      0x3c8
+     text check (u8)              0x48d      0x3d0
+     text grouping (8 x u32)      0x490      0x3d4
+     cancel button disabled (u8)  0x48e      0x4b5
+     trigger (u8)                 0x48f      0x4c3
+   Unchanged, the Switch 1 keyboard reads the wrong bytes: a game that asks
+   for UTF-8 (0x3aa = 1) gets UTF-16 (0 at 0x3bd) and keeps only the first
+   letter. Everything in the table moves to its Switch 1 place, except the
+   user dictionary, the customized dictionary and the text check, which
+   stay off: their Switch 2 formats (the entries, the check exchange) are
+   not known. */
+bool o2n_ipc_kbd_config_fix(uint8_t *cfg, uint64_t size, O2nKbdFix *f)
+{
+    if (size != O2N_KBD_GEN2_SIZE) {
+        return false;
+    }
+    uint8_t grouping[32], no_cancel = cfg[0x48e], trigger = cfg[0x48f];
+    o2n_memcpy(grouping, cfg + 0x490, sizeof(grouping));
+    f->newline = cfg[0x1b];
+    f->utf8 = cfg[0x3aa];
+    f->blur = cfg[0x3ab];
+    f->text_off = o2n_rd32(cfg + 0x3bc);
+    f->text_len = o2n_rd32(cfg + 0x3c0);
+    f->dict_entries = o2n_rd32(cfg + 0x3c8);
+    f->text_check = cfg[0x48d];
+    cfg[0x3bc] = f->newline;
+    cfg[0x3bd] = f->utf8;
+    cfg[0x3be] = f->blur;
+    cfg[0x3bf] = 0;
+    o2n_wr32(cfg + 0x3c0, f->text_off);
+    o2n_wr32(cfg + 0x3c4, f->text_len);
+    o2n_wr32(cfg + 0x3c8, 0);
+    o2n_wr32(cfg + 0x3cc, 0);
+    o2n_memset(cfg + 0x3d0, 0, 4); /* text check off, padding */
+    o2n_memcpy(cfg + 0x3d4, grouping, sizeof(grouping));
+    /* The customized dictionary's entries (0x3f4) are ignored with no
+       entries: its count (0x4b4) and the padding up to the trigger are
+       zero. Bytes 0x48c..0x4b0 stay: the SDK reads the Switch 2 count
+       (0x48c) after this write, to decide whether to send the dictionary. */
+    o2n_memset(cfg + 0x4b4, 0, 0x4c3 - 0x4b4);
+    cfg[0x4b5] = no_cancel;
+    cfg[0x4c3] = trigger;
     return true;
 }
 
-static void kbd_config_write(const O2nIpcCall *c) {
-    if (g_applet_id != 0x01020011u || c->buf_off != 0u || c->buf_size != O2N_KBD_GEN2_SIZE) return;
-    if (!g_writable || !g_writable(c->buf_addr, c->buf_size)) {
-        O2N_ERR("applet 0x%x: the keyboard configuration is not writable here; sent in the Switch 2 layout (the text comes back as UTF-16)",
-                g_applet_id);
+/* A write of the whole keyboard configuration storage: fixed in the game's
+   buffer before am reads it. The buffer is the SDK's own copy (a local of
+   ShowKeyboard), which it does not read back in the fields changed here. */
+static void kbd_config_write(const O2nIpcCall *c)
+{
+    uint32_t id = __atomic_load_n(&g_applet_id, __ATOMIC_RELAXED);
+    if (id != 0x01020011u || c->buf_off != 0 || c->buf_size != O2N_KBD_GEN2_SIZE) {
         return;
     }
-    O2nKbdFix fx;
-    if (o2n_ipc_kbd_config_fix((uint8_t *)(uintptr_t)c->buf_addr, c->buf_size, &fx)) {
-        O2N_INFO("applet 0x%x: converted Switch 2 keyboard config to Switch 1 layout (utf8=%u newline=%u blur=%u text_off=0x%x text_len=%u dict=%u)",
-                 g_applet_id, fx.utf8, fx.newline, fx.blur, fx.text_off, fx.text_len, fx.dict_entries);
+    if (!g_writable || !g_writable(c->buf_addr, c->buf_size)) {
+        if (applet_line()) {
+            O2N_ERR("applet 0x%x: the keyboard configuration is not writable here; sent in the "
+                    "Switch 2 layout (the text comes back as UTF-16)",
+                    id);
+        }
+        return;
     }
+    O2nKbdFix f;
+    if (!o2n_ipc_kbd_config_fix((uint8_t *)(uintptr_t)c->buf_addr, c->buf_size, &f) ||
+        !applet_line()) {
+        return;
+    }
+    O2N_INFO("applet 0x%x: keyboard configuration from the Switch 2 layout: UTF-8 output %u, "
+             "new line %u, blurred background %u, initial text at 0x%x length %u, text grouping, "
+             "cancel button, trigger moved to their Switch 1 places%s%s",
+             id, f.utf8, f.newline, f.blur, f.text_off, f.text_len,
+             f.dict_entries ? "; the user dictionary is left off" : "",
+             f.text_check ? "; the text check is left off" : "");
 }
 
-static const char *applet_name(uint32_t id) {
+
+/* Switch 1 library applet IDs (libnx AppletId); a Switch 2 ID is named by
+   the Switch 1 ID applet_id_s1 sends. */
+static const char *applet_name(uint32_t id)
+{
     static const char *const k_names[] = {
-        "auth", "cabinet", "controller", "data erase", "error",
-        "net connect", "player select", "swkbd", "mii edit", "web",
-        "shop", "photo viewer", "offline web", "login share",
-        "wifi web auth", "my page", "my page 2"
-    };
-    if (id >= 0x0Au && id <= 0x1Au) return k_names[id - 0x0Au];
-    if (id == 0x22u || (id >= 0x50u && id <= 0x52u)) return "user select (newer mode)";
+        "account auth", "amiibo",   "controller",   "data erase",  "error",       "network",
+        "user select",  "keyboard", "Mii editor",   "web",         "shop",        "photo viewer",
+        "settings",     "offline web", "login share", "web auth",  "My Page"};
+    uint32_t s1 = applet_id_s1(id);
+    if (s1 == 0x22 || (s1 >= 0x50 && s1 <= 0x52)) {
+        return "user select (newer mode)";
+    }
+    if (s1 >= 0x0A && s1 < 0x0A + sizeof(k_names) / sizeof(k_names[0])) {
+        return k_names[s1 - 0x0A];
+    }
     return "unknown";
 }
 
-static void result_text(uint32_t rc, char *out, size_t n) {
+/* A result as the console shows it: 2<module>-<description>. */
+static void result_text(uint32_t rc, char *out, size_t n)
+{
     if (!rc) {
         o2n_strlcpy(out, "success", n);
-        return;
+    } else {
+        o2n_snprintf(out, n, "0x%x, 2%03u-%04u", rc, rc & 0x1FFu, (rc >> 9) & 0x1FFFu);
     }
-    o2n_snprintf(out, n, "0x%x, 2%03u-%04u", rc, rc & 0x1FFu, (rc >> 9) & 0x1FFFu);
 }
 
-static void first_buf(void *ctx, uint64_t addr, uint64_t size) {
+typedef struct {
+    uint64_t addr, size;
+} FirstBuf;
+
+static void first_buf(void *ctx, uint64_t addr, uint64_t size)
+{
     FirstBuf *f = (FirstBuf *)ctx;
-    if (f->size == 0u) {
+    if (!f->size) {
         f->addr = addr;
         f->size = size;
     }
 }
 
-static void applet_dump(const O2nIpcCall *c, const char *what) {
-    if (!applet_line()) return;
-    char hex[APPLET_DUMP * 3u + 16u];
-    hex[0] = '\0';
-    bool has_data = false;
-    if (c->buf_size && g_readable) {
-        size_t n = c->buf_size < APPLET_DUMP ? (size_t)c->buf_size : APPLET_DUMP;
-        if (g_readable(c->buf_addr, n)) {
-            const uint8_t *p = (const uint8_t *)(uintptr_t)c->buf_addr;
-            size_t pos = 0;
-            for (size_t i = 0; i < n; i++) {
-                if (i && (i % 4u) == 0u && pos + 1u < sizeof(hex)) hex[pos++] = ' ';
-                pos += (size_t)o2n_snprintf(hex + pos, sizeof(hex) - pos, "%02x", p[i]);
-            }
-            has_data = true;
+static void applet_dump(const O2nIpcCall *c, const char *what)
+{
+    if (!applet_line()) {
+        return;
+    }
+    uint64_t n = c->buf_size < APPLET_DUMP ? c->buf_size : APPLET_DUMP;
+    char hex[APPLET_DUMP * 2 + APPLET_DUMP / 4 + 1];
+    bool ok = n && g_readable && g_readable(c->buf_addr, n);
+    if (ok) {
+        const uint8_t *b = (const uint8_t *)(uintptr_t)c->buf_addr;
+        size_t p = 0;
+        for (uint64_t k = 0; k < n; k++) {
+            p += (size_t)o2n_snprintf(hex + p, sizeof(hex) - p, "%s%02x",
+                                      k && !(k % 4) ? " " : "", b[k]);
         }
     }
-    O2N_INFO("applet 0x%x: storage %s at +0x%lx, 0x%lx bytes%s%s",
-             g_applet_id, what, (unsigned long)c->buf_off, (unsigned long)c->buf_size,
-             has_data ? ": " : "", has_data ? hex : "");
+    O2N_INFO("applet 0x%x: storage %s at +0x%lx, 0x%lx bytes%s%s", g_applet_id, what,
+             (unsigned long)c->buf_off, (unsigned long)c->buf_size, ok ? ": " : "",
+             ok ? hex : (n ? " (not readable here)" : ""));
 }
 
-static void applet_begin(O2nIpcCall *c, const void *msg, size_t cap) {
+/* The request side; the payload is valid only here. */
+static void applet_begin(O2nIpcCall *c, const void *msg, size_t cap)
+{
     const uint8_t *p = c->req.payload;
     size_t n = c->req.payload_size;
+    uint32_t cmd = c->req.cmd, id = __atomic_load_n(&g_applet_id, __ATOMIC_RELAXED);
+    if (!p || !c->req.cmif || c->req.control) {
+        return;
+    }
     if (c->iface == O2N_IF_AM_APPLET_CREATOR) {
-        if ((c->req.cmd == 0u || c->req.cmd == 3u) && n >= 8u) {
-            uint32_t id = o2n_rd32(p);
-            g_applet_id = id;
-            if (applet_line())
-                O2N_INFO("applet 0x%x: CreateLibraryApplet (%s) cmd %u",
-                         id, applet_name(applet_id_s1(id)), c->req.cmd);
-            if (id > 0xFFu && applet_id_s1(id) == id)
-                O2N_ERR("applet 0x%x: unknown Switch 2 library applet ID", id);
-        } else if ((c->req.cmd == 10u || c->req.cmd == 12u) && n >= 8u) {
-            if (applet_line())
-                O2N_INFO("applet 0x%x: CreateStorage size 0x%llx",
-                         g_applet_id, (unsigned long long)o2n_rd64(p));
-        } else if (c->req.cmd == 11u && n >= 16u) {
-            if (applet_line())
-                O2N_INFO("applet 0x%x: CreateTransferMemoryStorage size 0x%llx writable=%u",
-                         g_applet_id, (unsigned long long)o2n_rd64(p), p[8] & 1u);
+        if ((cmd == 0 || cmd == 3) && n >= 8) {
+            id = o2n_rd32(p);
+            __atomic_store_n(&g_applet_id, id, __ATOMIC_RELAXED);
+            if (applet_line()) {
+                O2N_INFO("applet: the game creates library applet 0x%x (%s), mode %u "
+                         "(ILibraryAppletCreator %u)",
+                         id, applet_name(id), o2n_rd32(p + 4), cmd);
+            }
+            if (id > 0xFF && applet_id_s1(id) == id) {
+                O2N_ERR("applet: 0x%x is not a Switch 1 applet ID and its Switch 1 ID is not "
+                        "known; sent unchanged",
+                        id);
+            }
+        } else if ((cmd == 10 || cmd == 12) && n >= 8 && applet_line()) {
+            O2N_INFO("applet 0x%x: a storage of 0x%lx bytes (ILibraryAppletCreator %u)", id,
+                     (unsigned long)o2n_rd64(p), cmd);
+        } else if (cmd == 11 && n >= 16 && applet_line()) {
+            O2N_INFO("applet 0x%x: a transfer memory storage of 0x%lx bytes, writable %u", id,
+                     (unsigned long)o2n_rd64(p + 8), p[0]);
         }
     } else if (c->iface == O2N_IF_AM_LA_ACCESSOR) {
-        const char *w = NULL;
-        switch (c->req.cmd) {
-        case 10u: w = "Start"; break;
-        case 20u: w = "RequestExit"; break;
-        case 25u: w = "Terminate"; break;
-        case 100u: w = "PushInData"; break;
-        case 103u: w = "PushInteractiveInData"; break;
-        default: break;
-        }
-        if (w && applet_line()) {
-            if (c->req.num_in_objects)
-                O2N_INFO("applet 0x%x: %s (obj %u)", g_applet_id, w, c->req.in_objects[0]);
-            else
-                O2N_INFO("applet 0x%x: %s", g_applet_id, w);
-        }
-    } else if (c->iface == O2N_IF_AM_STORAGE_ACCESSOR) {
-        if ((c->req.cmd == 10u || c->req.cmd == 11u) && n >= 8u) {
-            FirstBuf fb = { 0, 0 };
-            walk_buffers(msg, cap, false, first_buf, &fb);
-            c->buf_off = o2n_rd64(p);
-            c->buf_addr = fb.addr;
-            c->buf_size = fb.size;
-            if (c->req.cmd == 10u) {
-                kbd_config_write(c);
-                applet_dump(c, "write");
+        const char *what = cmd == 10    ? "Start"
+                           : cmd == 20  ? "RequestExit"
+                           : cmd == 25  ? "Terminate"
+                           : cmd == 100 ? "PushInData"
+                           : cmd == 103 ? "PushInteractiveInData"
+                                        : NULL;
+        if (what && applet_line()) {
+            if (c->req.num_in_objects) {
+                O2N_INFO("applet 0x%x: %s (storage object %u)", id, what, c->req.in_objects[0]);
+            } else {
+                O2N_INFO("applet 0x%x: %s", id, what);
             }
+        }
+    } else if (c->iface == O2N_IF_AM_STORAGE_ACCESSOR && (cmd == 10 || cmd == 11) && n >= 8) {
+        FirstBuf f = {0, 0};
+        o2n_ipc_buffers(msg, cap, first_buf, &f);
+        c->buf_off = o2n_rd64(p);
+        c->buf_addr = f.addr;
+        c->buf_size = f.size;
+        if (cmd == 10) {
+            kbd_config_write(c);
+            applet_dump(c, "write");
         }
     }
 }
 
-static void applet_end(const O2nIpcCall *c, uint32_t result) {
-    if (!c->parsed || !c->req.domain || !c->req.cmif || c->req.control) return;
-    char rs[48];
-    result_text(result, rs, sizeof(rs));
-    if (c->iface == O2N_IF_AM_APPLET_CREATOR && (c->req.cmd == 0u || c->req.cmd == 3u)) {
-        if (applet_line())
-            O2N_INFO("applet 0x%x: create -> %s", g_applet_id, rs);
-    } else if (c->iface == O2N_IF_AM_LA_ACCESSOR) {
-        if (c->req.cmd == 30u && applet_line()) {
-            O2N_INFO("applet 0x%x: GetResult (how the applet ended) -> %s", g_applet_id, rs);
-        } else if (result != 0u && (c->req.cmd == 10u || c->req.cmd == 101u || c->req.cmd == 104u) &&
-                   applet_line()) {
-            O2N_INFO("applet 0x%x: accessor cmd %u -> %s", g_applet_id, c->req.cmd, rs);
+/* --- am messages ------------------------------------------------------------ */
+
+/* The messages am sends the game (ICommonStateGetter ReceiveMessage) and its
+   focus state (GetCurrentFocusState) with the uptime, so a gap in the frame
+   pacing report can be matched with HOME, the Capture button, a mode change
+   or an exit request. */
+#define AM_LINES 64u
+static uint64_t (*g_clock_ms)(void);
+static void (*g_focus_hook)(int focus);
+static uint32_t g_am_lines;
+static int g_focus = -1;
+static int g_op_mode = -1, g_perf_mode = -1;
+
+int o2n_ipc_operation_mode(void)
+{
+    return __atomic_load_n(&g_op_mode, __ATOMIC_RELAXED);
+}
+
+void o2n_ipc_set_clock(uint64_t (*ms)(void))
+{
+    g_clock_ms = ms;
+}
+
+void o2n_ipc_set_focus_hook(void (*fn)(int focus))
+{
+    g_focus_hook = fn;
+}
+
+static const char *am_message_name(uint32_t m)
+{
+    switch (m) {
+    case 4:
+        return "exit request";
+    case 15:
+        return "focus state changed";
+    case 16:
+        return "resume";
+    case 30:
+        return "operation mode changed";
+    case 31:
+        return "performance mode changed";
+    case 51:
+        return "request to display";
+    case 90:
+        return "Capture button short press";
+    case 92:
+        return "screenshot taken";
+    case 93:
+        return "recording saved";
+    default:
+        return "unknown";
+    }
+}
+
+static void am_note(const O2nIpcCall *c, const O2nIpcMsg *resp)
+{
+    if (c->iface != O2N_IF_AM_COMMON_STATE || !c->req.cmif || c->req.control || !resp ||
+        resp->result || !resp->payload || resp->payload_size < 4) {
+        return;
+    }
+    uint64_t up = g_clock_ms ? g_clock_ms() : 0;
+    if (c->req.cmd == 1) {
+        uint32_t m = o2n_rd32(resp->payload);
+        if (__atomic_fetch_add(&g_am_lines, 1, __ATOMIC_RELAXED) < AM_LINES) {
+            O2N_INFO("am: message %u (%s) to the game at uptime %lu ms", m, am_message_name(m),
+                     (unsigned long)up);
         }
-    } else if (c->iface == O2N_IF_AM_STORAGE_ACCESSOR && c->req.cmd == 11u && result == 0u) {
+    } else if (c->req.cmd == 9) {
+        int f = resp->payload[0];
+        if (f != __atomic_exchange_n(&g_focus, f, __ATOMIC_RELAXED)) {
+            if (__atomic_fetch_add(&g_am_lines, 1, __ATOMIC_RELAXED) < AM_LINES) {
+                O2N_INFO("am: focus state %d (%s) at uptime %lu ms", f,
+                         f == 1   ? "in focus"
+                         : f == 2 ? "out of focus: an applet over the game"
+                         : f == 3 ? "background: HOME or another applet in front"
+                                  : "unknown",
+                         (unsigned long)up);
+            }
+            if (g_focus_hook) {
+                g_focus_hook(f);
+            }
+        }
+    } else if (c->req.cmd == 5 || c->req.cmd == 6) {
+        /* GetOperationMode (u8) and GetPerformanceMode (u32), each logged
+           when it changes. The game picks its render sizes by them. */
+        bool op = c->req.cmd == 5;
+        int v = op ? resp->payload[0] : (int)o2n_rd32(resp->payload);
+        if (v != __atomic_exchange_n(op ? &g_op_mode : &g_perf_mode, v, __ATOMIC_RELAXED) &&
+            __atomic_fetch_add(&g_am_lines, 1, __ATOMIC_RELAXED) < AM_LINES) {
+            O2N_INFO("am: %s %d (%s) at uptime %lu ms", op ? "operation mode" : "performance mode",
+                     v,
+                     op ? (v == 0 ? "handheld" : v == 1 ? "docked" : "unknown")
+                        : (v == 0 ? "normal" : v == 1 ? "boost (docked)" : "unknown"),
+                     (unsigned long)up);
+        }
+    }
+}
+
+/* The response side. */
+static void applet_end(const O2nIpcCall *c, uint32_t result)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || !c->req.domain) {
+        return;
+    }
+    uint32_t cmd = c->req.cmd, id = __atomic_load_n(&g_applet_id, __ATOMIC_RELAXED);
+    char rs[32];
+    result_text(result, rs, sizeof(rs));
+    if (c->iface == O2N_IF_AM_APPLET_CREATOR && (cmd == 0 || cmd == 3) && applet_line()) {
+        O2N_INFO("applet 0x%x: created: %s", id, rs);
+    } else if (c->iface == O2N_IF_AM_LA_ACCESSOR) {
+        const char *what = cmd == 30    ? "GetResult (how the applet ended)"
+                           : cmd == 10  ? "Start"
+                           : cmd == 101 ? "PopOutData"
+                           : cmd == 104 ? "PopInteractiveOutData"
+                                        : NULL;
+        if (what && (cmd == 30 || result) && applet_line()) {
+            O2N_INFO("applet 0x%x: %s: %s", id, what, rs);
+        }
+    } else if (c->iface == O2N_IF_AM_STORAGE_ACCESSOR && cmd == 11 && !result) {
         applet_dump(c, "read");
     }
 }
 
-int o2n_ipc_operation_mode(void) {
-    return __atomic_load_n(&g_op_mode, __ATOMIC_RELAXED);
-}
+/* Vibration log (developer's third-party Joy-Con check, 2026-12-16): with
+   ipc_trace on, hid SendVibrationValues (206) and SendVibrationValue (201)
+   show their device handles and values (raw float words: amplitude low,
+   frequency low, amplitude high, frequency high), the first few calls and
+   then only calls with a nonzero amplitude, 80 lines at most; the device
+   info answers (200) show in o2n_ipc_end. */
+typedef struct {
+    uint32_t n;
+    uint64_t addr[4], size[4];
+} VibBufs;
 
-static const char *am_message_name(uint32_t m) {
-    switch (m) {
-    case 4u: return "exit request";
-    case 15u: return "focus state changed";
-    case 16u: return "resume";
-    case 30u: return "operation mode changed";
-    case 31u: return "performance mode changed";
-    case 51u: return "request to display";
-    case 90u: return "Capture button short press";
-    case 92u: return "screenshot taken";
-    case 93u: return "recording saved";
-    default: return "unknown";
+static void vib_buf(void *ctx, uint64_t addr, uint64_t size)
+{
+    VibBufs *b = ctx;
+    if (b->n < 4) {
+        b->addr[b->n] = addr;
+        b->size[b->n] = size;
+        b->n++;
     }
 }
 
-static void am_note(const O2nIpcCall *c, const O2nIpcMsg *resp) {
-    if (!resp || !resp->cmif || resp->control || resp->result != 0u || resp->payload_size < 4u) return;
-    if (c->iface != O2N_IF_AM_COMMON_STATE) return;
-    uint64_t up = g_clock_ms ? g_clock_ms() : 0ull;
-    if (c->req.cmd == 1u) {
-        uint32_t m = o2n_rd32(resp->payload);
-        if (__atomic_fetch_add(&g_am_lines, 1u, __ATOMIC_RELAXED) < AM_LINES)
-            O2N_INFO("am: message %u (%s) to the game at uptime %lu ms",
-                     m, am_message_name(m), (unsigned long)up);
-    } else if (c->req.cmd == 9u) {
-        int f = (int)resp->payload[0];
-        if (__atomic_exchange_n(&g_focus, f, __ATOMIC_RELAXED) != f) {
-            const char *fn = (f == 1) ? "InFocus" : (f == 2) ? "OutOfFocus" : (f == 3) ? "Background" : "unknown";
-            O2N_INFO("am: focus state changed to %d (%s) at uptime %lu ms", f, fn, (unsigned long)up);
-            if (g_focus_hook) g_focus_hook(f);
-        }
-    } else if (c->req.cmd == 5u) {
-        int op = (int)resp->payload[0];
-        if (__atomic_exchange_n(&g_op_mode, op, __ATOMIC_RELAXED) != op)
-            O2N_INFO("am: operation mode changed to %d at uptime %lu ms", op, (unsigned long)up);
-    } else if (c->req.cmd == 6u) {
-        int pm = (int)o2n_rd32(resp->payload);
-        if (__atomic_exchange_n(&g_perf_mode, pm, __ATOMIC_RELAXED) != pm)
-            O2N_INFO("am: performance mode changed to %d at uptime %lu ms", pm, (unsigned long)up);
-    }
-}
+static uint32_t g_vib_lines, g_vib_calls;
+static uint32_t g_vib_gain = 100; /* percent; set once at boot */
 
-static void vib_buf(void *ctx, uint64_t addr, uint64_t size) {
-    VibBufs *v = (VibBufs *)ctx;
-    if (v->n < 4u) {
-        v->addr[v->n] = addr;
-        v->size[v->n] = size;
-        v->n++;
-    }
-}
-
-void o2n_ipc_set_vibration_gain(uint32_t percent) {
-    g_vib_gain = percent ? percent : 100u;
-    if (g_vib_gain != 100u)
+void o2n_ipc_set_vibration_gain(uint32_t percent)
+{
+    g_vib_gain = percent ? percent : 100;
+    if (g_vib_gain != 100) {
         O2N_INFO("vibration: rumble strength x%u.%02u (vibration_gain %u%%), capped at full",
-                 g_vib_gain / 100u, g_vib_gain % 100u, g_vib_gain);
+                 g_vib_gain / 100, g_vib_gain % 100, g_vib_gain);
+    }
 }
 
-static uint32_t vib_scale_word(uint32_t w) {
-    if (w & 0x80000000u) return w;
-    uint32_t exp = (w >> 23) & 0xFFu;
-    if (exp == 0u || exp == 0xFFu) return w;
-    uint64_t mant = (uint64_t)((w & 0x7FFFFFu) | 0x800000u);
-    mant = (mant * g_vib_gain + 50u) / 100u;
-    int32_t e = (int32_t)exp;
-    while (mant >= (1ull << 24)) {
-        mant >>= 1;
+/* Amplitude word (an IEEE single) times the gain, capped at 1.0, in integer
+   arithmetic (the runtime is built without floating point). Zero, negative,
+   subnormal and non-finite words are left alone; frequencies are not passed
+   here. The values are the SDK's own send buffer, rebuilt at every flush. */
+static uint32_t vib_scale_word(uint32_t w)
+{
+    uint32_t e = (w >> 23) & 0xFF;
+    if ((w >> 31) || e == 0 || e == 0xFF) {
+        return w;
+    }
+    uint64_t m = ((uint64_t)(w & 0x7FFFFF) | 0x800000) * g_vib_gain / 100;
+    while (m >= 0x1000000) {
+        m >>= 1;
         e++;
     }
-    while (mant && mant < (1ull << 23)) {
-        mant <<= 1;
+    while (m && m < 0x800000 && e > 1) {
+        m <<= 1;
         e--;
     }
-    if (e <= 0 || mant == 0ull) return 0u;
-    if (e >= 127) return 0x3F800000u; /* clamp to 1.0f */
-    return ((uint32_t)e << 23) | (uint32_t)(mant & 0x7FFFFFu);
+    if (!m || m < 0x800000) {
+        return 0;
+    }
+    uint32_t out = (e << 23) | (uint32_t)(m & 0x7FFFFF);
+    return out > 0x3F800000u ? 0x3F800000u : out;
 }
 
-static void vib_gain(const O2nIpcCall *c, void *msg, size_t cap) {
-    if (g_vib_gain == 100u || !c->parsed || !c->req.cmif || c->req.control) return;
-    if (o2n_strncmp(c->name, "hid", 3u) != 0) return;
-    if (c->req.cmd == 201u && c->req.payload_size >= 24u) {
-        uint8_t *p = (uint8_t *)msg + (c->req.payload - (const uint8_t *)msg);
-        o2n_wr32(p + 8u, vib_scale_word(o2n_rd32(p + 8u)));
-        o2n_wr32(p + 16u, vib_scale_word(o2n_rd32(p + 16u)));
-    } else if (c->req.cmd == 206u) {
-        VibBufs vb;
-        o2n_memset(&vb, 0, sizeof(vb));
-        walk_buffers(msg, cap, true, vib_buf, &vb);
-        if (vb.n >= 2u && vb.size[1] >= 16u && g_writable && g_writable(vb.addr[1], vb.size[1])) {
-            uint32_t n = (uint32_t)(vb.size[1] / 16u);
-            if (n > 64u) n = 64u;
-            uint8_t *p = (uint8_t *)(uintptr_t)vb.addr[1];
-            for (uint32_t i = 0; i < n; i++, p += 16u) {
-                o2n_wr32(p, vib_scale_word(o2n_rd32(p)));
-                o2n_wr32(p + 8u, vib_scale_word(o2n_rd32(p + 8u)));
+static void vib_gain(const O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (g_vib_gain == 100 || !c->parsed || !c->req.cmif || c->req.control ||
+        o2n_strncmp(c->name, "hid", 3) != 0 || c->name[3] != 0) {
+        return;
+    }
+    if (c->req.cmd == 201) {
+        if (!c->req.payload || c->req.payload_size < 24) {
+            return;
+        }
+        uint8_t *v = (uint8_t *)c->req.payload + 8;
+        for (int k = 0; k < 4; k += 2) {
+            uint32_t w;
+            o2n_memcpy(&w, v + 4 * k, 4);
+            w = vib_scale_word(w);
+            o2n_memcpy(v + 4 * k, &w, 4);
+        }
+        return;
+    }
+    if (c->req.cmd != 206) {
+        return;
+    }
+    VibBufs b = {0};
+    o2n_ipc_buffers(msg, cap, vib_buf, &b);
+    if (b.n < 2 || !b.addr[1]) {
+        return;
+    }
+    uint32_t n = (uint32_t)(b.size[1] / 16);
+    for (uint32_t i = 0; i < n && i < 64; i++) {
+        uint32_t *v = (uint32_t *)(uintptr_t)(b.addr[1] + 16 * i);
+        v[0] = vib_scale_word(v[0]);
+        v[2] = vib_scale_word(v[2]);
+    }
+}
+static int g_vib_trace; /* ipc_trace is on (o2n_ipc_end is told; begin is not) */
+
+static void vib_log(const O2nIpcCall *c, const void *msg, size_t cap)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || o2n_strncmp(c->name, "hid", 3) != 0) {
+        return;
+    }
+    if (c->req.cmd == 200 && c->req.payload && c->req.payload_size >= 4) {
+        O2N_INFO("vibration: GetVibrationDeviceInfo handle 0x%08x", o2n_rd32(c->req.payload));
+        return;
+    }
+    if (c->req.cmd != 206 && c->req.cmd != 201) {
+        return;
+    }
+    uint32_t calls = __atomic_add_fetch(&g_vib_calls, 1, __ATOMIC_RELAXED);
+    /* Every entry of a 206 (up to 16): the SDK flushes all its targets in
+       one call (12 for this game), and only the targets a player is
+       connected to carry an amplitude. */
+    uint32_t handles[16] = {0}, vals[16][4] = {{0}};
+    uint32_t n = 0;
+    if (c->req.cmd == 201) {
+        if (!c->req.payload || c->req.payload_size < 24) {
+            return;
+        }
+        handles[0] = o2n_rd32(c->req.payload);
+        for (int k = 0; k < 4; k++) {
+            vals[0][k] = o2n_rd32(c->req.payload + 8 + 4 * k);
+        }
+        n = 1;
+    } else {
+        VibBufs b = {0};
+        o2n_ipc_buffers(msg, cap, vib_buf, &b);
+        if (b.n < 2) {
+            return;
+        }
+        n = (uint32_t)(b.size[0] / 4);
+        if (n > (uint32_t)(b.size[1] / 16)) {
+            n = (uint32_t)(b.size[1] / 16);
+        }
+        if (n > 16) {
+            n = 16;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            handles[i] = o2n_rd32((const void *)(uintptr_t)(b.addr[0] + 4 * i));
+            for (int k = 0; k < 4; k++) {
+                vals[i][k] = o2n_rd32((const void *)(uintptr_t)(b.addr[1] + 16 * i + 4 * k));
             }
         }
     }
-}
-
-static void vib_log(const O2nIpcCall *c, const void *msg, size_t cap) {
-    if (!c->parsed || !c->req.cmif || c->req.control) return;
-    if (o2n_strncmp(c->name, "hid", 3u) != 0) return;
-    if (c->req.cmd == 200u && c->req.payload_size >= 4u) {
-        if (__atomic_fetch_add(&g_vib_lines, 1u, __ATOMIC_RELAXED) < 80u)
-            O2N_INFO("vibration: GetVibrationDeviceInfo handle 0x%08x", o2n_rd32(c->req.payload));
+    bool loud_any = false;
+    for (uint32_t i = 0; i < n; i++) {
+        loud_any |= (vals[i][0] & 0x7FFFFFFFu) != 0 || (vals[i][2] & 0x7FFFFFFFu) != 0;
+    }
+    if (calls > 3 && !loud_any) {
         return;
     }
-    if (c->req.cmd != 201u && c->req.cmd != 206u) return;
-    uint32_t call = __atomic_fetch_add(&g_vib_calls, 1u, __ATOMIC_RELAXED) + 1u;
-    if (c->req.cmd == 201u && c->req.payload_size >= 24u) {
-        uint32_t w[4];
-        for (int i = 0; i < 4; i++) w[i] = o2n_rd32(c->req.payload + 8u + (size_t)i * 4u);
-        bool nz = ((w[0] | w[2]) & 0x7FFFFFFFu) != 0u;
-        if ((call <= 3u || nz) && __atomic_fetch_add(&g_vib_lines, 1u, __ATOMIC_RELAXED) < 80u)
+    if (__atomic_add_fetch(&g_vib_lines, 1, __ATOMIC_RELAXED) > 80) {
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        bool loud = (vals[i][0] & 0x7FFFFFFFu) != 0 || (vals[i][2] & 0x7FFFFFFFu) != 0;
+        if (calls <= 3 || loud) {
             O2N_INFO("vibration: cmd %u call %u device %u/%u handle 0x%08x values %08x %08x %08x %08x%s",
-                     c->req.cmd, call, 1u, 1u, o2n_rd32(c->req.payload),
-                     w[0], w[1], w[2], w[3], nz ? " (nonzero)" : "");
-    } else if (c->req.cmd == 206u) {
-        VibBufs vb;
-        o2n_memset(&vb, 0, sizeof(vb));
-        walk_buffers(msg, cap, true, vib_buf, &vb);
-        if (vb.n < 2u || !g_readable || !g_readable(vb.addr[1], vb.size[1])) return;
-        uint32_t n = (uint32_t)(vb.size[1] / 16u);
-        if (n > 16u) n = 16u;
-        const uint8_t *p = (const uint8_t *)(uintptr_t)vb.addr[1];
-        for (uint32_t i = 0; i < n; i++, p += 16u) {
-            uint32_t w[4];
-            for (int j = 0; j < 4; j++) w[j] = o2n_rd32(p + (size_t)j * 4u);
-            bool nz = ((w[0] | w[2]) & 0x7FFFFFFFu) != 0u;
-            if ((call <= 3u || nz) && __atomic_fetch_add(&g_vib_lines, 1u, __ATOMIC_RELAXED) < 80u)
-                O2N_INFO("vibration: cmd %u call %u device %u/%u handle 0x%08x values %08x %08x %08x %08x%s",
-                         c->req.cmd, call, i + 1u, n, 0u, w[0], w[1], w[2], w[3],
-                         nz ? " (nonzero)" : "");
+                     c->req.cmd, calls, i + 1, n, handles[i], vals[i][0], vals[i][1], vals[i][2],
+                     vals[i][3], loud ? " (nonzero)" : "");
         }
     }
 }
 
-static FileSize *file_size_find_locked(uint32_t domain, uint32_t id) {
-    for (uint32_t i = 0; i < FILE_SIZES_MAX; i++) {
-        if (g_file_sizes[i].domain == domain && g_file_sizes[i].id == id)
-            return &g_file_sizes[i];
+/* --- fsp-srv: reads into a buffer larger than the file ----------------------
+   With lazy memory the gate maps every page of a request's buffers before
+   the kernel sees them. A game may read a small file into a very large
+   buffer (Pokopia reads its save file into a buffer sized for the largest
+   save it allows), so the gate would map hundreds of MiB the service never
+   writes, at the moment the game's memory is fullest.
+
+   The game asks a file its size (IFile GetSize, 4) before it reads it. The
+   answers are kept here, per IFile object of the game's fsp-srv session (an
+   object an IFileSystem's OpenFile handed out, iface.c), and an IFile Read
+   (0) whose buffer is larger than what the file holds from the read's offset
+   is told the smaller size, descriptor and argument both. The service writes
+   the same bytes and answers the same count, so the game sees no difference;
+   only those bytes need memory.
+
+   A size is dropped when its object is closed or its ID handed out again.
+   Every kept size is dropped when the game writes to or resizes any file:
+   two objects may be the same file, so a write through one may grow the
+   other. Nothing is asked of the service, and a read with no size known is
+   left as it is. */
+#define FILE_SIZES_MAX 32
+#define FILE_TRIM_MIN (1u << 20) /* buffers below this are mapped as they are */
+#define FILE_READ_ARGS 24u       /* u32 option, u32 pad, s64 offset, s64 size */
+
+typedef struct {
+    uint32_t domain; /* 0: free */
+    uint32_t id;
+    uint64_t size;
+} FileSize;
+
+static FileSize g_file_sizes[FILE_SIZES_MAX];
+static uint32_t g_file_next;
+static uint32_t g_file_trims;
+
+static FileSize *file_size_find_locked(uint32_t domain, uint32_t id)
+{
+    for (unsigned k = 0; k < FILE_SIZES_MAX; k++) {
+        if (g_file_sizes[k].domain == domain && g_file_sizes[k].id == id) {
+            return &g_file_sizes[k];
+        }
     }
     return NULL;
 }
 
-static void file_size_set(uint32_t handle, uint32_t id, uint64_t size) {
+static void file_size_set(uint32_t handle, uint32_t id, uint64_t size)
+{
     o2n_spin_lock(&g_lock);
     uint32_t d = domain_of_locked(handle);
     if (d) {
         FileSize *e = file_size_find_locked(d, id);
         if (!e) {
-            e = &g_file_sizes[g_file_next % FILE_SIZES_MAX];
-            g_file_next++;
+            e = file_size_find_locked(0, 0);
+        }
+        if (!e) { /* full: the oldest slot goes */
+            e = &g_file_sizes[g_file_next++ % FILE_SIZES_MAX];
         }
         e->domain = d;
         e->id = id;
@@ -1639,1401 +1996,2065 @@ static void file_size_set(uint32_t handle, uint32_t id, uint64_t size) {
     o2n_spin_unlock(&g_lock);
 }
 
-static void file_size_forget(uint32_t handle, uint32_t id) {
+static void file_size_forget(uint32_t handle, uint32_t id)
+{
     o2n_spin_lock(&g_lock);
     uint32_t d = domain_of_locked(handle);
     FileSize *e = d ? file_size_find_locked(d, id) : NULL;
     if (e) {
-        e->domain = 0u;
-        e->id = 0u;
+        e->domain = 0;
+        e->id = 0;
     }
     o2n_spin_unlock(&g_lock);
 }
 
-static void file_size_forget_all(void) {
+/* After a write or resize anywhere: no kept size is sure any more. */
+static void file_size_forget_all(void)
+{
     o2n_spin_lock(&g_lock);
     o2n_memset(g_file_sizes, 0, sizeof(g_file_sizes));
     o2n_spin_unlock(&g_lock);
 }
 
-static bool file_size_get(uint32_t handle, uint32_t id, uint64_t *size) {
-    bool ok = false;
+/* The size kept for an object, or false. */
+static bool file_size_get(uint32_t handle, uint32_t id, uint64_t *size)
+{
     o2n_spin_lock(&g_lock);
     uint32_t d = domain_of_locked(handle);
     FileSize *e = d ? file_size_find_locked(d, id) : NULL;
     if (e) {
         *size = e->size;
-        ok = true;
     }
     o2n_spin_unlock(&g_lock);
-    return ok;
+    return e != NULL;
 }
 
-static bool plain_request(const void *msg) {
-    const uint8_t *b = (const uint8_t *)msg;
-    return (o2n_rd32(b) >> 16) == 0u && !(o2n_rd32(b + 4u) >> 31);
+/* A plain domain request with only a CMIF payload: no buffers, handles or
+   special header (IFile GetSize; also SetSize). */
+static bool plain_request(const void *msg)
+{
+    uint32_t h0 = o2n_rd32(msg), h1 = o2n_rd32((const uint8_t *)msg + 4);
+    return (h0 >> 16) == 0 && !(h1 >> 31);
 }
 
-static void file_size_request(O2nIpcCall *c, const void *msg) {
+/* Before an IFile request is sent: a GetSize is marked for its answer; a
+   Write (1) or SetSize (3) drops every kept size, before the file changes. */
+static void file_size_request(O2nIpcCall *c, const void *msg)
+{
     if (!c->parsed || !c->req.cmif || c->req.control || !c->req.domain ||
-        c->req.domain_cmd != 1u || c->iface != O2N_IF_FS_FILE)
+        c->req.domain_cmd != 1 || c->iface != O2N_IF_FS_FILE) {
         return;
-    if (c->req.cmd == 4u && plain_request(msg))
-        c->fs_get_size = true;
-    else if (c->req.cmd == 1u || c->req.cmd == 3u)
+    }
+    c->fs_get_size = c->req.cmd == 4 && plain_request(msg);
+    if (c->req.cmd == 1 || c->req.cmd == 3) {
         file_size_forget_all();
+    }
 }
 
-static void file_size_reply(const O2nIpcCall *c, uint32_t kernel_rc,
-                            const O2nIpcMsg *resp, bool have_resp, uint32_t result) {
-    if (kernel_rc || c->local || !c->parsed || !c->req.domain ||
-        sess_kind(c->handle) != SESS_FS)
+/* After a reply: GetSize answers are kept; closes and handed-out IDs drop. */
+static void file_size_reply(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp,
+                            bool have_resp, uint32_t result)
+{
+    if (kernel_rc || c->local || !c->parsed || !c->req.domain || sess_kind(c->handle) != SESS_FS) {
         return;
-    if (c->req.domain_cmd == 2u) {
+    }
+    if (c->req.domain_cmd == 2) {
         file_size_forget(c->handle, c->req.object_id);
         return;
     }
-    if (!have_resp || result != 0u || !resp->cmif || resp->control || !resp->payload)
+    if (!have_resp || result || !c->req.cmif || c->req.control || !resp->payload) {
         return;
-    if (resp->num_out_objects >= 1u && resp->payload_size >= 4u) {
+    }
+    if (resp->num_out_objects >= 1 && resp->payload_size >= 4) {
+        /* A new object with this ID: its old size goes, and an object of no
+           followed interface (an IDirectory, an IStorage) must not keep the
+           IFile mark of an object whose close was not seen. */
         uint32_t id = o2n_rd32(resp->payload);
         file_size_forget(c->handle, id);
         uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
-        if (o2n_iface_child(c->iface, cmd) == O2N_IF_NONE)
+        if (o2n_iface_child(c->iface, cmd) == O2N_IF_NONE) {
             obj_del(c->handle, id);
-    } else if (c->fs_get_size && resp->payload_size >= 8u) {
-        int64_t sz = (int64_t)o2n_rd64(resp->payload);
-        if (sz >= 0) file_size_set(c->handle, c->req.object_id, (uint64_t)sz);
-    }
-}
-
-bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap) {
-    if (sess_kind(handle) != SESS_FS) return false;
-    O2nIpcMsg m;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0) return false;
-    if (!m.cmif || m.control || !m.domain || m.domain_cmd != 1u || m.cmd != 0u ||
-        m.num_recv != 1u || m.recv_size < FILE_TRIM_MIN || !m.payload ||
-        m.payload_size < FILE_READ_ARGS)
-        return false;
-    if (obj_iface(handle, m.object_id) != O2N_IF_FS_FILE) return false;
-    int64_t offset = (int64_t)o2n_rd64(m.payload + 8u);
-    uint64_t size = o2n_rd64(m.payload + 16u);
-    if (offset < 0 || size != m.recv_size) return false;
-    uint64_t file = 0;
-    if (!file_size_get(handle, m.object_id, &file)) return false;
-    if ((uint64_t)offset >= file) return false;
-    uint64_t cut = file - (uint64_t)offset;
-    if (cut >= size) return false;
-
-    o2n_ipc_set_recv_size(msg, &m, cut);
-    uint8_t *p = (uint8_t *)msg + (m.payload - (const uint8_t *)msg);
-    wr64_le(p + 16u, cut);
-    uint32_t n = __atomic_fetch_add(&g_file_trims, 1u, __ATOMIC_RELAXED) + 1u;
-    if (n <= 8u || (n & 255u) == 0u) {
-        char name[O2N_IPC_NAME_MAX];
-        o2n_ipc_handle_name(handle, name, sizeof(name));
-        O2N_INFO("ipc %s.%u file read at 0x%lx: buffer of %lu KiB, the file holds %lu bytes from there; only those are mapped (%u reads so far)",
-                 name, m.object_id, (unsigned long)offset,
-                 (unsigned long)(size >> 10), (unsigned long)cut, n);
-    }
-    return true;
-}
-
-static void save_size_reply(const O2nIpcCall *c, const O2nIpcMsg *resp,
-                            bool have_resp, uint32_t result) {
-    if (c->local || c->iface != O2N_IF_AM_APP_FUNCS || !c->parsed || !c->req.cmif || c->req.control)
-        return;
-    if (c->req.cmd == 25u) {
-        O2N_INFO("save data: the game asks to grow its save (ExtendSaveData): result 0x%x%s",
-                 result, result ? " (refused)" : "");
-        return;
-    }
-    if ((c->req.cmd == 26u || c->req.cmd == 28u) && result == 0u && have_resp &&
-        resp->payload_size >= 16u) {
-        int idx = (c->req.cmd == 28u) ? 1 : 0;
-        uint64_t save = o2n_rd64(resp->payload);
-        uint64_t journal = o2n_rd64(resp->payload + 8u);
-        if (g_save_seen[idx][0] != save || g_save_seen[idx][1] != journal) {
-            g_save_seen[idx][0] = save;
-            g_save_seen[idx][1] = journal;
-            O2N_INFO("save data: %s %lu KiB, journal %lu KiB (%s)",
-                     idx ? "the save may grow to" : "the save is",
-                     (unsigned long)(save >> 10), (unsigned long)(journal >> 10),
-                     idx ? "GetSaveDataSizeMax" : "GetSaveDataSize");
+        }
+    } else if (c->fs_get_size && resp->payload_size >= 8) {
+        int64_t size = (int64_t)o2n_rd64(resp->payload);
+        if (size >= 0) {
+            file_size_set(c->handle, c->req.object_id, (uint64_t)size);
         }
     }
 }
 
-void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap) {
+bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap)
+{
+    if (sess_kind(handle) != SESS_FS) {
+        return false;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || m.control || !m.domain ||
+        m.domain_cmd != 1 || m.cmd != 0 || m.num_recv != 1 || m.recv_size < FILE_TRIM_MIN ||
+        !m.payload || m.payload_size < FILE_READ_ARGS ||
+        obj_iface(handle, m.object_id) != O2N_IF_FS_FILE) {
+        return false;
+    }
+    uint8_t *b = (uint8_t *)msg;
+    size_t args = (size_t)(m.payload - b);
+    int64_t offset = (int64_t)o2n_rd64(b + args + 8);
+    uint64_t size = o2n_rd64(b + args + 16), file;
+    /* The read's own size is its buffer's: the layout of an IFile Read. */
+    if (offset < 0 || size != m.recv_size || !file_size_get(handle, m.object_id, &file) ||
+        (uint64_t)offset >= file || file - (uint64_t)offset >= size) {
+        return false;
+    }
+    uint64_t cut = file - (uint64_t)offset;
+    o2n_ipc_set_recv_size(msg, &m, cut);
+    o2n_wr64(b + args + 16, cut);
+    uint32_t n = __atomic_add_fetch(&g_file_trims, 1, __ATOMIC_RELAXED);
+    if (n <= 8 || (n & 255) == 0) {
+        char name[O2N_IPC_NAME_MAX];
+        o2n_ipc_handle_name(handle, name, sizeof(name));
+        O2N_INFO("ipc %s.%u file read at 0x%lx: buffer of %lu KiB, the file holds %lu bytes "
+                 "from there; only those are mapped (%u reads so far)",
+                 name, m.object_id, (unsigned long)offset, (unsigned long)(size >> 10),
+                 (unsigned long)cut, n);
+    }
+    return true;
+}
+
+/* --- am: the save data sizes the console gives the game ---------------------
+   IApplicationFunctions 25 ExtendSaveData (the game grows its save), 26
+   GetSaveDataSize and 28 GetSaveDataSizeMax (save and journal, s64 each).
+   A game that grows its save as it fills fails its saves once the save is
+   full and the console refuses to grow it (a maximum of 0 in the title's
+   control data). One line per answer that differs from the last, and every
+   ExtendSaveData result. */
+static uint64_t g_save_seen[2][2];
+
+static void save_size_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, bool have_resp,
+                            uint32_t result)
+{
+    if (c->local || c->iface != O2N_IF_AM_APP_FUNCS || !c->parsed || !c->req.cmif ||
+        c->req.control) {
+        return;
+    }
+    uint32_t cmd = c->req.cmd;
+    if (cmd == 25) {
+        O2N_INFO("save data: the game asks to grow its save (ExtendSaveData): result 0x%x%s",
+                 result, result ? " (refused)" : "");
+    } else if ((cmd == 26 || cmd == 28) && result == 0 && have_resp && resp->payload &&
+               resp->payload_size >= 16) {
+        uint64_t *seen = g_save_seen[cmd == 28];
+        uint64_t save = o2n_rd64(resp->payload), journal = o2n_rd64(resp->payload + 8);
+        if (seen[0] == save && seen[1] == journal) {
+            return;
+        }
+        seen[0] = save;
+        seen[1] = journal;
+        O2N_INFO("save data: %s %lu KiB, journal %lu KiB (%s)",
+                 cmd == 28 ? "the save may grow to" : "the save is", (unsigned long)(save >> 10),
+                 (unsigned long)(journal >> 10),
+                 cmd == 28 ? "GetSaveDataSizeMax" : "GetSaveDataSize");
+    }
+}
+
+void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
+{
     o2n_memset(c, 0, sizeof(*c));
     c->handle = handle;
     c->sent_as = -1;
     o2n_ipc_handle_name(handle, c->name, sizeof(c->name));
-    c->parsed = (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &c->req) == 0);
-    if (c->parsed && o2n_strcmp(c->name, "sm:") == 0 && c->req.cmd == 1u &&
-        (c->req.tipc || (c->req.cmif && !c->req.control)) && c->req.payload_size >= 8u) {
+    c->parsed = o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &c->req) == 0;
+    if (c->parsed && o2n_strcmp(c->name, "sm:") == 0 && c->req.cmd == 1 &&
+        (c->req.tipc || (c->req.cmif && !c->req.control)) && c->req.payload_size >= 8) {
         c->sm_get = true;
-        for (int i = 0; i < 8; i++) {
-            uint8_t ch = c->req.payload[i];
-            if (!ch) break;
-            c->sm_name[i] = (ch >= 0x20u && ch <= 0x7Eu) ? (char)ch : '?';
+        o2n_memcpy(c->sm_name, c->req.payload, 8);
+        c->sm_name[8] = 0;
+        for (int k = 0; k < 8; k++) {
+            char ch = c->sm_name[k];
+            if (ch && (ch < 0x20 || ch > 0x7E)) {
+                c->sm_name[k] = '?';
+            }
         }
-        c->sm_name[8] = '\0';
+        /* Before the send: sm makes a request for a service that was never
+           registered (a Switch 2 one) wait until it is, so without this line
+           a game stuck there leaves no trace of which service it asked for. */
         O2N_INFO("ipc sm: asking for \"%s\"", c->sm_name);
     }
+    /* Domain Close requests carry only the domain header (no CMIF header). */
     if (c->parsed && c->req.domain && !c->req.control) {
         c->iface = obj_iface(handle, c->req.object_id);
-        if (c->iface == O2N_IF_LDN_USER && c->req.cmif && ldn_dump_cmd(c->req.cmd))
-            ldn_dump(c, c->req.cmd, msg, cap, false);
+        if (c->iface == O2N_IF_LDN_USER && c->req.cmif) {
+            if (ldn_dump_cmd(c->req.cmd)) {
+                ldn_dump(c, c->req.cmd, msg, cap, false);
+            }
+        }
     }
     bsd_log_request(c, msg, cap);
-    if (c->iface == O2N_IF_AM_PROXY && c->req.domain_cmd == 1u && c->req.cmd == 20u &&
-        cap >= 64u && __atomic_exchange_n(&g_dumped, 1u, __ATOMIC_RELAXED) == 0u) {
-        o2n_memcpy(g_dump_req, msg, 64u);
+    /* One real getter exchange, raw, so a rejected local reply can be compared
+       with what am sends: IApplicationProxy GetApplicationFunctions. */
+    if (c->iface == O2N_IF_AM_PROXY && c->req.domain_cmd == 1 && c->req.cmd == 20 && cap >= 64 &&
+        !__atomic_exchange_n(&g_dumped, 1, __ATOMIC_RELAXED)) {
+        o2n_memcpy(g_dump_req, msg, 64);
         c->dump = true;
     }
-    if (c->parsed && c->req.domain && c->req.domain_cmd == 1u)
+    if (c->parsed && c->req.domain && c->req.domain_cmd == 1) {
         applet_begin(c, msg, cap);
+    }
     file_size_request(c, msg);
-    vib_gain(c, (void *)msg, cap);
-    if (__atomic_load_n(&g_vib_trace, __ATOMIC_RELAXED))
-        vib_log(c, msg, cap);
+    vib_gain(c, (void *)(uintptr_t)msg, cap);
+    if (__atomic_load_n(&g_vib_trace, __ATOMIC_RELAXED)) {
+        vib_log(c, msg, cap); /* after the gain: the values as sent */
+    }
     c->req.payload = NULL;
 }
 
-static bool write_reply(void *msg, size_t cap, uint32_t result,
-                        const uint8_t *data, uint32_t data_size,
-                        const uint32_t *objs, uint32_t n_objs) {
-    size_t used = 48u + data_size + 4u * n_objs;
-    if (cap < used + 8u || (data_size & 3u) != 0u) return false;
+/* A CMIF domain reply: HIPC header without special header, padding to the
+   16-byte boundary, the domain out header (object count), the CMIF out
+   header, the output data (size a multiple of 4), then the output object
+   IDs. The data word count leaves 16 bytes for the alignment padding, as
+   servers do. */
+static bool write_reply(void *msg, size_t cap, uint32_t result, const uint8_t *data,
+                        uint32_t data_size, const uint32_t *objs, uint32_t n_objs)
+{
+    size_t used = 48 + (size_t)data_size + 4 * (size_t)n_objs;
+    if (cap < used + 8 || (data_size & 3)) {
+        return false;
+    }
     uint8_t *b = (uint8_t *)msg;
-    o2n_memset(b, 0, used + 8u);
-    o2n_wr32(b, 0u);
-    o2n_wr32(b + 4u, (uint32_t)((used + 3u) / 4u));
-    o2n_wr32(b + 16u, n_objs);
-    o2n_wr32(b + 32u, MAGIC_SFCO);
-    o2n_wr32(b + 40u, result);
-    if (data && data_size) o2n_memcpy(b + 48u, data, data_size);
-    for (uint32_t i = 0; i < n_objs; i++)
-        o2n_wr32(b + 48u + data_size + 4u * i, objs[i]);
+    o2n_memset(b, 0, used + 8);
+    o2n_wr32(b, 0);
+    o2n_wr32(b + 4, (uint32_t)((used + 3) / 4));
+    o2n_wr32(b + 16, n_objs);
+    o2n_wr32(b + 32, MAGIC_SFCO);
+    o2n_wr32(b + 36, 0);
+    o2n_wr32(b + 40, result);
+    o2n_wr32(b + 44, 0);
+    if (data_size) {
+        o2n_memcpy(b + 48, data, data_size);
+    }
+    for (uint32_t k = 0; k < n_objs; k++) {
+        o2n_wr32(b + 48 + data_size + 4 * k, objs[k]);
+    }
     return true;
 }
 
-static bool write_plain_reply_h(void *msg, size_t cap, uint32_t result,
-                                const uint8_t *data, uint32_t data_size,
-                                const uint32_t *handles, uint32_t n_copies, uint32_t n_moves) {
+/* A plain-session CMIF reply: HIPC header, a special header with the move
+   handles, padding to the 16-byte boundary, the CMIF out header and the
+   output data. Same data word count rule as write_reply. */
+static bool write_plain_reply_h(void *msg, size_t cap, uint32_t result, const uint8_t *data,
+                                uint32_t data_size, const uint32_t *handles, uint32_t n_copies,
+                                uint32_t n_moves)
+{
     uint32_t n = n_copies + n_moves;
-    if ((data_size & 3u) != 0u || n_copies > 15u || n_moves > 15u) return false;
-    size_t s = 8u + (n ? 4u + 4u * n : 0u);
-    size_t a = O2N_ALIGN_UP(s, 16u);
-    size_t used = a + 16u + data_size;
-    if (cap < used) return false;
+    size_t s = 8 + (n ? 4 + 4 * (size_t)n : 0);
+    size_t a = O2N_ALIGN_UP(s, 16);
+    size_t used = a + 16 + (size_t)data_size;
+    if (cap < used || (data_size & 3) || n_copies > 15 || n_moves > 15) {
+        return false;
+    }
     uint8_t *b = (uint8_t *)msg;
     o2n_memset(b, 0, used);
-    o2n_wr32(b, 0u);
-    o2n_wr32(b + 4u, ((32u + data_size) / 4u) | (n ? 0x80000000u : 0u));
+    o2n_wr32(b, 0);
+    o2n_wr32(b + 4, (uint32_t)((32 + data_size) / 4) | (n ? 0x80000000u : 0));
     if (n) {
-        o2n_wr32(b + 8u, (n_copies << 1) | (n_moves << 5));
-        for (uint32_t i = 0; i < n; i++) o2n_wr32(b + 12u + 4u * i, handles[i]);
+        o2n_wr32(b + 8, (n_copies << 1) | (n_moves << 5));
+        for (uint32_t k = 0; k < n; k++) {
+            o2n_wr32(b + 12 + 4 * k, handles[k]);
+        }
     }
     o2n_wr32(b + a, MAGIC_SFCO);
-    o2n_wr32(b + a + 8u, result);
-    if (data && data_size) o2n_memcpy(b + a + 16u, data, data_size);
+    o2n_wr32(b + a + 8, result);
+    if (data_size) {
+        o2n_memcpy(b + a + 16, data, data_size);
+    }
     return true;
 }
 
-static bool write_plain_reply(void *msg, size_t cap, uint32_t result,
-                              const uint8_t *data, uint32_t data_size,
-                              const uint32_t *moves, uint32_t n_moves) {
-    return write_plain_reply_h(msg, cap, result, data, data_size, moves, 0u, n_moves);
+static bool write_plain_reply(void *msg, size_t cap, uint32_t result, const uint8_t *data,
+                              uint32_t data_size, const uint32_t *moves, uint32_t n_moves)
+{
+    return write_plain_reply_h(msg, cap, result, data, data_size, moves, 0, n_moves);
 }
 
-static uint32_t sm_get(const O2nIpcCall *c, void *msg, size_t cap,
-                       const char *name, uint32_t *out) {
+/* sm GetServiceHandle(name) on the game's sm session, built in msg (the
+   game's request there has been read). TIPC, which sm speaks since 12.0.0
+   and the game's own requests use. Returns the session in *out, or the
+   kernel / sm result. */
+static uint32_t sm_get(const O2nIpcCall *c, void *msg, size_t cap, const char *name,
+                       uint32_t *out)
+{
     uint32_t sm = sm_handle();
-    if (!sm || !c->send || cap < 16u) {
+    if (!sm || !c->send || cap < 16) {
         O2N_ERR("ipc %s: cannot open %s: %s", c->name, name,
                 !sm ? "no sm: session of the game is known" : "no send function (not on the gate)");
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
     uint8_t *b = (uint8_t *)msg;
-    o2n_memset(b, 0, 16u);
-    o2n_wr32(b, 16u + 1u);
-    o2n_wr32(b + 4u, 2u);
-    for (int i = 0; i < 8 && name[i]; i++) b[8 + i] = (uint8_t)name[i];
-    uint32_t krc = c->send(c->send_ctx, sm, msg, cap);
-    if (krc) return krc;
+    o2n_memset(b, 0, 16);
+    o2n_wr32(b, 16 + 1); /* TIPC request 1: GetServiceHandle */
+    o2n_wr32(b + 4, 2);  /* the 8-byte name */
+    for (unsigned k = 0; k < 8 && name[k]; k++) {
+        b[8 + k] = (uint8_t)name[k];
+    }
+    uint32_t rc = c->send(c->send_ctx, sm, msg, cap);
+    if (rc) {
+        return rc;
+    }
     O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_TIPC, &r) != 0)
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_TIPC, &r) != 0) {
         return O2N_IPC_RC_UNKNOWN_COMMAND;
-    if (r.result) return r.result;
-    if (r.num_move < 1u || r.num_copy + r.num_move > O2N_IPC_MAX_HANDLES)
+    }
+    if (r.result) {
+        return r.result;
+    }
+    if (r.num_move < 1 || r.num_copy + r.num_move > O2N_IPC_MAX_HANDLES) {
         return O2N_IPC_RC_UNKNOWN_COMMAND;
+    }
     *out = r.handles[r.num_copy];
-    return 0u;
+    return 0;
 }
 
-static bool aud_command(O2nIpcCall *c, void *msg, size_t cap) {
+/* A CMIF command on the game's aud:u session (see k_aud_children). */
+static bool aud_command(O2nIpcCall *c, void *msg, size_t cap)
+{
     uint32_t cmd = c->req.cmd;
-    const char *child = (cmd < 3u) ? k_aud_children[cmd] : NULL;
-    uint32_t h = 0;
-    uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
+    uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND, h = 0;
+    const char *child = cmd < O2N_ARRAY_SIZE(k_aud_children) ? k_aud_children[cmd] : NULL;
     if (child) {
         result = sm_get(c, msg, cap, child, &h);
-        if (result == 0u && h) o2n_ipc_name_handle(h, child);
     }
-    write_plain_reply(msg, cap, result, NULL, 0u, h ? &h : NULL, h ? 1u : 0u);
-    uint32_t bit = 1u << (cmd < 31u ? cmd : 31u);
-    bool first = !(__atomic_fetch_or(&g_aud_logged, bit, __ATOMIC_RELAXED) & bit);
-    if (child) {
-        if (result == 0u && first)
-            O2N_INFO("ipc %s command %u: answered with a %s session (0x%x), the Switch 1 service whose root interface it returns",
+    if (!write_plain_reply(msg, cap, result, NULL, 0, &h, h ? 1 : 0)) {
+        return false;
+    }
+    if (h) {
+        char nm[O2N_IPC_NAME_MAX];
+        o2n_snprintf(nm, sizeof(nm), "%s", child);
+        o2n_ipc_name_handle(h, nm);
+    }
+    uint32_t bit = 1u << (cmd < 31 ? cmd : 31);
+    if (!(__atomic_fetch_or(&g_aud_logged, bit, __ATOMIC_RELAXED) & bit) || result) {
+        if (child && !result) {
+            O2N_INFO("ipc %s command %u: answered with a %s session (0x%x), the Switch 1 "
+                     "service whose root interface it returns",
                      c->name, cmd, child, h);
-        else if (result != 0u)
-            O2N_ERR("ipc %s command %u: opening %s for it failed: 0x%x",
-                    c->name, cmd, child, result);
-    } else if (first) {
-        O2N_INFO("ipc %s command %u%s has no Switch 1 service; answered with 0x%x",
-                 c->name, cmd, cmd == 3u ? " (spatial downmix)" : "", result);
+        } else if (child) {
+            O2N_ERR("ipc %s command %u: opening %s for it failed: 0x%x", c->name, cmd, child,
+                    result);
+        } else {
+            O2N_INFO("ipc %s command %u%s has no Switch 1 service; answered with 0x%x", c->name,
+                     cmd, cmd == 3 ? " (spatial downmix)" : "", result);
+        }
     }
     c->local = true;
     return true;
 }
 
-static uint32_t pl_call(const O2nIpcCall *c, void *msg, size_t cap,
-                        uint32_t cmd, bool has_arg, uint32_t arg,
-                        uint32_t *out, uint32_t *h) {
-    if (!c->send || cap < 0x40u) return O2N_IPC_RC_UNKNOWN_COMMAND;
-    uint8_t *b = (uint8_t *)msg;
-    o2n_memset(b, 0, 0x40u);
-    o2n_wr32(b, 4u);
-    o2n_wr32(b + 4u, has_arg ? 9u : 8u);
-    o2n_wr32(b + 16u, MAGIC_SFCI);
-    o2n_wr32(b + 24u, cmd);
-    if (has_arg) o2n_wr32(b + 32u, arg);
-    uint32_t krc = c->send(c->send_ctx, c->handle, msg, cap);
-    if (krc) return krc;
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) != 0)
+/* --- pl:u: the Switch 2 built-in font commands ---------------------------
+   The Switch 2 SDK's pl:u proxy (nn::pl::sharedresource, the vtable that
+   GetPlatformSharedResourceManager installs) keeps the Switch 1 commands 0
+   to 6 and adds 2000, 2010, 2020 and 2100. A Switch 1 pl:u closes the
+   session on 2010 (kernel 0xf601, and the SDK then aborts with 0x25a0b).
+   The runtime answers the new ones from Switch 1 commands on the same
+   session:
+     2000  (no arguments) -> copy handle: the font shared memory, u32 its
+           size. nn::pl::GetBuiltInFontData maps it once, with that size.
+           Switch 1 command 4 (GetSharedMemoryNativeHandle) gives the
+           handle; the size is 0x1100000, the size libnx maps it with
+           (pl.c).
+     2010  (u8 font type, u8 flag) -> u8 loaded at 0, then a 12-byte font
+           entry at 4: u8 type, u8 a flag bit (bit 0), 2 bytes, u32 offset
+           in the shared memory, u32 size. GetBuiltInFontData fills the
+           caller's {type, flag, address = shared memory + offset, size}
+           from it, as the Switch 1 SDK makes a font's address from command
+           3. Switch 1 commands 1 (GetLoadState: 1 loaded), 3
+           (GetSharedMemoryAddressOffset) and 2 (GetSize) give the rest, for
+           the same type number: types 0 to 5 are the Switch 1 shared font
+           types in the same order (nxnative's notes, from a Switch 2 game's
+           font file table). A type the Switch 1 service rejects gets its
+           error. The flag argument is not used and the flag bit is 0
+           (meaning unknown).
+     2020  (A buffer: the font types, one byte each; u64 language code, u8
+           flag) -> B buffer: one 12-byte entry (as 2010's) per font, u8
+           loaded at 0, u32 entry count at 4 (GetBuiltInFontDataSet: at most
+           6 types; it fills the caller's fonts from the first count
+           entries). Each type is asked as 2010 asks it; a type the Switch 1
+           service rejects or has not loaded is left out, and loaded is
+           whether any entry was written (as nxnative answers it).
+     2100  RequestLoadNxFont: the game hands over a buffer as transfer
+           memory for the Switch 1 fonts and gets a new session object back.
+           Not implemented (it needs that object's interface): answered with
+           0x1ba0a and logged, as is any other command from 2000 up.
+   The Switch 1 font calls of the Switch 2 SDK (GetSharedFontLoadState,
+   GetSharedFontAddress, GetSharedFontSize) go through 2010 too. Commands
+   below 2000 are Switch 1 commands and go to the service. */
+#define PL_SHMEM_SIZE 0x1100000u
+
+static uint32_t g_pl_logged;       /* bit per answered command kind */
+static uint32_t g_pl_types_logged; /* bit per font type */
+
+/* One Switch 1 pl:u command with an optional u32 argument, sent on the
+   game's session; *out gets the first u32 of the reply (if wanted) and *h
+   its first copy handle (if wanted). */
+static uint32_t pl_call(const O2nIpcCall *c, void *msg, size_t cap, uint32_t cmd, bool has_arg,
+                        uint32_t arg, uint32_t *out, uint32_t *h)
+{
+    if (!c->send || cap < 0x40) {
         return O2N_IPC_RC_UNKNOWN_COMMAND;
-    if (r.result) return r.result;
-    if (out && r.payload_size >= 4u) *out = o2n_rd32(r.payload);
-    if (h && r.num_copy >= 1u) *h = r.handles[0];
-    return 0u;
+    }
+    uint8_t *b = (uint8_t *)msg;
+    o2n_memset(b, 0, 0x40);
+    o2n_wr32(b, 4);                     /* Request */
+    o2n_wr32(b + 4, has_arg ? 9 : 8);   /* padding, CMIF header, the argument */
+    o2n_wr32(b + 16, MAGIC_SFCI);
+    o2n_wr32(b + 24, cmd);
+    o2n_wr32(b + 32, arg);
+    uint32_t rc = c->send(c->send_ctx, c->handle, msg, cap);
+    if (rc) {
+        return rc;
+    }
+    O2nIpcMsg r;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) != 0 || !r.cmif) {
+        return O2N_IPC_RC_UNKNOWN_COMMAND;
+    }
+    if (r.result) {
+        return r.result;
+    }
+    if (out) {
+        if (!r.payload || r.payload_size < 4) {
+            return O2N_IPC_RC_UNKNOWN_COMMAND;
+        }
+        *out = o2n_rd32(r.payload);
+    }
+    if (h) {
+        if (r.num_copy < 1) {
+            return O2N_IPC_RC_UNKNOWN_COMMAND;
+        }
+        *h = r.handles[0];
+    }
+    return 0;
 }
 
-static bool ab_desc(const void *msg, size_t cap, unsigned kind, unsigned n,
-                    uint64_t *addr, uint64_t *size) {
-    if (cap < 8u) return false;
+/* The n-th A (kind 0) or B (kind 1) buffer descriptor of a request. */
+static bool ab_desc(const void *msg, size_t cap, unsigned kind, unsigned n, uint64_t *addr,
+                    uint64_t *size)
+{
     const uint8_t *b = (const uint8_t *)msg;
-    uint32_t h0 = o2n_rd32(b);
-    uint32_t h1 = o2n_rd32(b + 4u);
-    uint32_t n_x = (h0 >> 16) & 15u;
-    uint32_t n_a = (h0 >> 20) & 15u;
-    uint32_t n_b = (h0 >> 24) & 15u;
-    if (kind == 0u ? n >= n_a : n >= n_b) return false;
-    size_t off = 8u;
-    if (h1 >> 31) {
-        if (off + 4u > cap) return false;
-        uint32_t sh = o2n_rd32(b + off);
-        off += 4u + ((sh & 1u) ? 8u : 0u) + 4u * (((sh >> 1) & 15u) + ((sh >> 5) & 15u));
+    if (cap < 8) {
+        return false;
     }
-    off += (size_t)n_x * 8u + (size_t)((kind ? n_a : 0u) + n) * 12u;
-    if (off + 12u > cap) return false;
-    a_desc_read(b + off, addr, size);
+    uint32_t h0 = o2n_rd32(b), h1 = o2n_rd32(b + 4);
+    unsigned n_x = (h0 >> 16) & 15, n_a = (h0 >> 20) & 15, n_b = (h0 >> 24) & 15;
+    if (n >= (kind ? n_b : n_a)) {
+        return false;
+    }
+    size_t off = 8;
+    if (h1 >> 31) {
+        if (off + 4 > cap) {
+            return false;
+        }
+        uint32_t sh = o2n_rd32(b + off);
+        off += 4 + ((sh & 1) ? 8 : 0) + 4 * (((sh >> 1) & 15) + ((sh >> 5) & 15));
+    }
+    off += 8 * (size_t)n_x + 12 * (size_t)((kind ? n_a : 0) + n);
+    if (off + 12 > cap) {
+        return false;
+    }
+    uint32_t w0 = o2n_rd32(b + off), w1 = o2n_rd32(b + off + 4), w2 = o2n_rd32(b + off + 8);
+    *addr = (uint64_t)w1 | ((uint64_t)((w2 >> 28) & 0xF) << 32) |
+            ((uint64_t)((w2 >> 2) & 0x3FFFFF) << 36);
+    *size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
     return true;
 }
 
-static uint32_t pl_font(const O2nIpcCall *c, void *msg, size_t cap,
-                        uint32_t type, uint32_t *state, uint32_t *offset, uint32_t *size) {
-    *state = 0; *offset = 0; *size = 0;
-    uint32_t rc = pl_call(c, msg, cap, 1u, true, type, state, NULL);
-    if (rc || *state != 1u) return rc;
-    rc = pl_call(c, msg, cap, 3u, true, type, offset, NULL);
-    if (rc) return rc;
-    return pl_call(c, msg, cap, 2u, true, type, size, NULL);
+#define PL_SET_MAX 16u /* types asked at most in one 2020 (the SDK sends 6) */
+#define PL_ENTRY 12u
+
+/* One font as 2010 and 2020 answer it: Switch 1 commands 1, 3, 2. */
+static uint32_t pl_font(const O2nIpcCall *c, void *msg, size_t cap, uint32_t type,
+                        uint32_t *state, uint32_t *offset, uint32_t *size)
+{
+    *state = *offset = *size = 0;
+    uint32_t result = pl_call(c, msg, cap, 1, true, type, state, NULL);
+    if (!result && *state == 1) {
+        result = pl_call(c, msg, cap, 3, true, type, offset, NULL);
+    }
+    if (!result && *state == 1) {
+        result = pl_call(c, msg, cap, 2, true, type, size, NULL);
+    }
+    return result;
 }
 
-static void pl_entry(uint8_t *e, uint32_t type, uint32_t offset, uint32_t size) {
+static void pl_entry(uint8_t *e, uint32_t type, uint32_t offset, uint32_t size)
+{
     o2n_memset(e, 0, PL_ENTRY);
     e[0] = (uint8_t)type;
-    o2n_wr32(e + 4u, offset);
-    o2n_wr32(e + 8u, size);
+    o2n_wr32(e + 4, offset);
+    o2n_wr32(e + 8, size);
 }
 
-static bool pl_command(O2nIpcCall *c, void *msg, size_t cap) {
+static bool pl_command(O2nIpcCall *c, void *msg, size_t cap)
+{
     uint32_t cmd = c->req.cmd;
-    if (cmd == 2000u) {
+    uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
+    if (cmd == 2000) {
         uint32_t h = 0;
-        uint32_t rc = pl_call(c, msg, cap, 4u, false, 0u, NULL, &h);
+        result = pl_call(c, msg, cap, 4, false, 0, NULL, &h);
         uint8_t out[4];
         o2n_wr32(out, PL_SHMEM_SIZE);
-        write_plain_reply_h(msg, cap, rc, rc == 0u ? out : NULL, rc == 0u ? 4u : 0u,
-                            (rc == 0u && h) ? &h : NULL, (rc == 0u && h) ? 1u : 0u, 0u);
-        if (rc != 0u) O2N_ERR("ipc %s cmd 2000: Switch 1 cmd 4 failed: 0x%x", c->name, rc);
-        else if (!(__atomic_fetch_or(&g_pl_logged, 1u, __ATOMIC_RELAXED) & 1u))
-            O2N_INFO("ipc %s cmd 2000: returned shared font memory (0x%x bytes)", c->name, PL_SHMEM_SIZE);
-    } else if (cmd == 2010u) {
-        O2nIpcMsg r;
-        if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || r.payload_size < 2u) {
-            write_plain_reply(msg, cap, O2N_IPC_RC_UNKNOWN_COMMAND, NULL, 0u, NULL, 0u);
-        } else {
-            uint32_t type = r.payload[0];
-            uint32_t st = 0, off = 0, sz = 0;
-            uint32_t rc = pl_font(c, msg, cap, type, &st, &off, &sz);
-            uint8_t out[16];
-            o2n_memset(out, 0, sizeof(out));
-            out[0] = (st == 1u) ? 1u : 0u;
-            pl_entry(out + 4u, type, off, sz);
-            write_plain_reply(msg, cap, rc, out, sizeof(out), NULL, 0u);
-            uint32_t bit = 1u << (type < 31u ? type : 31u);
-            if (rc != 0u) O2N_ERR("ipc %s cmd 2010 type %u failed: 0x%x", c->name, type, rc);
-            else if (!(__atomic_fetch_or(&g_pl_types_logged, bit, __ATOMIC_RELAXED) & bit))
-                O2N_INFO("ipc %s cmd 2010: font type %u state=%u off=0x%x size=0x%x",
-                         c->name, type, st, off, sz);
+        if (!write_plain_reply_h(msg, cap, result, result ? NULL : out, result ? 0 : 4, &h,
+                                 result ? 0 : 1, 0)) {
+            return false;
         }
-    } else if (cmd == 2020u) {
-        uint64_t ta = 0, ts = 0, ea = 0, es = 0;
-        if (!ab_desc(msg, cap, 0u, 0u, &ta, &ts) || !ab_desc(msg, cap, 1u, 0u, &ea, &es) ||
-            !g_readable || !g_writable || !g_readable(ta, ts) || !g_writable(ea, es)) {
-            if (first_seen(O2N_IF_NONE, cmd, 8u))
-                O2N_ERR("ipc %s cmd 2020: invalid font request buffers", c->name);
-            write_plain_reply(msg, cap, O2N_IPC_RC_UNKNOWN_COMMAND, NULL, 0u, NULL, 0u);
-        } else {
-            uint32_t nt = (uint32_t)ts;
-            if (nt > PL_SET_MAX) nt = PL_SET_MAX;
-            uint32_t cap_e = (uint32_t)(es / PL_ENTRY);
-            if (cap_e > PL_SET_MAX) cap_e = PL_SET_MAX;
-            uint8_t types[PL_SET_MAX];
-            o2n_memcpy(types, (const uint8_t *)(uintptr_t)ta, nt);
-            uint8_t *eb = (uint8_t *)(uintptr_t)ea;
-            uint32_t k = 0, skipped = 0;
-            for (uint32_t i = 0; i < nt && k < cap_e; i++) {
-                uint32_t st = 0, off = 0, sz = 0;
-                if (pl_font(c, msg, cap, types[i], &st, &off, &sz) == 0u && st == 1u) {
-                    pl_entry(eb + k * PL_ENTRY, types[i], off, sz);
-                    k++;
-                } else {
-                    skipped++;
-                }
+        if (!(__atomic_fetch_or(&g_pl_logged, 1u, __ATOMIC_RELAXED) & 1u) || result) {
+            if (result) {
+                O2N_ERR("ipc %s command 2000 (Switch 2: the built-in font shared memory): "
+                        "Switch 1 command 4 failed: 0x%x", c->name, result);
+            } else {
+                O2N_INFO("ipc %s command 2000 (Switch 2: the built-in font shared memory): "
+                         "answered with the Switch 1 font shared memory (command 4), size 0x%x",
+                         c->name, PL_SHMEM_SIZE);
             }
-            if (first_seen(O2N_IF_NONE, cmd, skipped ? 10u : 9u))
-                O2N_INFO("ipc %s cmd 2020: packed %u font(s), skipped %u", c->name, k, skipped);
-            uint8_t out[8];
-            o2n_memset(out, 0, sizeof(out));
-            out[0] = k > 0u ? 1u : 0u;
-            o2n_wr32(out + 4u, k);
-            write_plain_reply(msg, cap, 0u, out, sizeof(out), NULL, 0u);
+        }
+    } else if (cmd == 2010) {
+        O2nIpcMsg m;
+        if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload ||
+            m.payload_size < 2) {
+            return false;
+        }
+        uint32_t type = m.payload[0];
+        uint32_t state, offset, size;
+        result = pl_font(c, msg, cap, type, &state, &offset, &size);
+        uint8_t out[16];
+        o2n_memset(out, 0, sizeof(out));
+        out[0] = state == 1;
+        pl_entry(out + 4, type, offset, size);
+        if (!write_plain_reply(msg, cap, result, result ? NULL : out, result ? 0 : 16, NULL, 0)) {
+            return false;
+        }
+        uint32_t tbit = 1u << (type < 31 ? type : 31);
+        if (!(__atomic_fetch_or(&g_pl_types_logged, tbit, __ATOMIC_RELAXED) & tbit) || result) {
+            if (result) {
+                O2N_ERR("ipc %s command 2010 (Switch 2: built-in font data) for font type %u: "
+                        "the Switch 1 font commands failed: 0x%x", c->name, type, result);
+            } else {
+                O2N_INFO("ipc %s command 2010 (Switch 2: built-in font data) for font type %u: "
+                         "answered from Switch 1 font type %u: %s, offset 0x%x, size 0x%x",
+                         c->name, type, type, state == 1 ? "loaded" : "not loaded", offset, size);
+            }
+        }
+    } else if (cmd == 2020) {
+        uint64_t ta = 0, ts = 0, ea = 0, es = 0;
+        uint8_t types[PL_SET_MAX];
+        uint32_t nt = 0, cap_e = 0, k = 0, skipped = 0;
+        bool ok = ab_desc(msg, cap, 0, 0, &ta, &ts) && ab_desc(msg, cap, 1, 0, &ea, &es);
+        if (ok) {
+            nt = ts < PL_SET_MAX ? (uint32_t)ts : PL_SET_MAX;
+            cap_e = (uint32_t)(es / PL_ENTRY);
+            if (cap_e > PL_SET_MAX) {
+                cap_e = PL_SET_MAX;
+            }
+            ok = (!nt || (g_readable && g_readable(ta, nt))) &&
+                 (!cap_e || (g_writable && g_writable(ea, (uint64_t)cap_e * PL_ENTRY)));
+        }
+        if (!ok) {
+            result = O2N_IPC_RC_UNKNOWN_COMMAND;
+            if (first_seen(O2N_IF_NONE, cmd, 8)) {
+                O2N_ERR("ipc %s command 2020 (Switch 2: built-in fonts for a list of types): "
+                        "its buffers are missing or not accessible; answered with 0x%x",
+                        c->name, result);
+            }
+        } else {
+            o2n_memcpy(types, (const void *)(uintptr_t)ta, nt);
+            result = 0;
+            for (uint32_t i = 0; i < nt && k < cap_e; i++) {
+                uint32_t state, offset, size;
+                uint32_t rc = pl_font(c, msg, cap, types[i], &state, &offset, &size);
+                if (rc || state != 1) {
+                    skipped++;
+                    continue;
+                }
+                pl_entry((uint8_t *)(uintptr_t)(ea + (uint64_t)k * PL_ENTRY), types[i], offset,
+                         size);
+                k++;
+            }
+            if (first_seen(O2N_IF_NONE, cmd, skipped ? 10 : 9)) {
+                O2N_INFO("ipc %s command 2020 (Switch 2: built-in fonts for a list of types): "
+                         "%u type(s) asked, %u answered from the Switch 1 font types of the same "
+                         "number, %u left out (rejected or not loaded)",
+                         c->name, nt, k, skipped);
+            }
+        }
+        uint8_t out[8];
+        o2n_memset(out, 0, sizeof(out));
+        out[0] = k > 0;
+        o2n_wr32(out + 4, k);
+        if (!write_plain_reply(msg, cap, result, result ? NULL : out, result ? 0 : 8, NULL, 0)) {
+            return false;
         }
     } else {
-        if (first_seen(O2N_IF_NONE, cmd, 7u))
-            O2N_ERR("ipc %s cmd %u%s is not implemented",
-                    c->name, cmd, cmd == 2100u ? " (RequestLoadNxFont)" : "");
-        write_plain_reply(msg, cap, O2N_IPC_RC_UNKNOWN_COMMAND, NULL, 0u, NULL, 0u);
+        if (!write_plain_reply(msg, cap, result, NULL, 0, NULL, 0)) {
+            return false;
+        }
+        if (first_seen(O2N_IF_NONE, cmd, 7)) {
+            O2N_ERR("ipc %s command %u: a Switch 2 pl:u command the runtime does not implement%s; "
+                    "answered with 0x%x",
+                    c->name, cmd, cmd == 2100 ? " (RequestLoadNxFont)" : "", result);
+        }
     }
     c->local = true;
     return true;
 }
 
-static void ro_round_trip(O2nIpcCall *c, void *msg, size_t cap) {
-    if (!c->send || cap < 0x40u) return;
-    uint8_t *b = (uint8_t *)msg;
-    o2n_memset(b, 0, 0x40u);
-    o2n_wr32(b, 5u);
-    o2n_wr32(b + 4u, 8u);
-    o2n_wr32(b + 16u, MAGIC_SFCI);
-    o2n_wr32(b + 24u, 3u);
-    (void)c->send(c->send_ctx, c->handle, msg, cap);
+/* --- ldr:ro (o2n_ipc_set_ro) ---------------------------------------------
+   The SDK's proxy (nn::ro) sends plain CMIF requests, each with the process
+   ID (the kernel's special header) and a placeholder for it as the first
+   argument word:
+     0  MapManualLoadModuleMemory(nro_address, nro_size, bss_address, bss_size)
+          -> the module's address
+     1  UnmapManualLoadModuleMemory(module address)
+     2  RegisterModuleInfo(nrr_address, nrr_size)
+     3  UnregisterModuleInfo(nrr_address)
+     4  RegisterProcessHandle(copy handle: the process)
+     10 RegisterProcessModuleInfo(nrr_address, nrr_size, copy handle)
+   The copy handles stay the game's: nothing is sent, so nothing moves. */
+static O2nIpcFn g_ro_serve;
+static O2nIpcRunFn g_ro_run;
+static uint32_t g_ro_timeout_ms;
+static uint32_t g_ro_logged; /* bit per command */
+
+void o2n_ipc_set_ro(O2nIpcFn serve, O2nIpcRunFn run, uint32_t timeout_ms)
+{
+    g_ro_run = run;
+    g_ro_timeout_ms = timeout_ms;
+    __atomic_store_n(&g_ro_serve, serve, __ATOMIC_RELEASE);
 }
 
-static bool ro_command(O2nIpcCall *c, void *msg, size_t cap) {
-    static const uint8_t k_args[11] = { 4, 1, 2, 1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 2 };
+/* A control request (QueryPointerBufferSize) on the real session: one round
+   trip to the system's ro, which answers it without any state. */
+static void ro_round_trip(O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (!c->send || cap < 0x40) {
+        return;
+    }
+    uint8_t *m = (uint8_t *)msg;
+    o2n_memset(m, 0, 0x40);
+    o2n_wr32(m, 5);     /* Control */
+    o2n_wr32(m + 4, 8); /* padding, CMIF header, no arguments */
+    o2n_wr32(m + 16, MAGIC_SFCI);
+    o2n_wr32(m + 24, 3); /* QueryPointerBufferSize */
+    c->send(c->send_ctx, c->handle, msg, cap);
+}
+
+static bool ro_command(O2nIpcCall *c, void *msg, size_t cap)
+{
+    static const uint8_t k_args[11] = {4, 1, 2, 1, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 2};
+    static const char *const k_names[11] = {
+        "MapManualLoadModuleMemory", "UnmapManualLoadModuleMemory", "RegisterModuleInfo",
+        "UnregisterModuleInfo", "RegisterProcessHandle", NULL, NULL, NULL, NULL, NULL,
+        "RegisterProcessModuleInfo"};
     uint32_t cmd = c->req.cmd;
-    O2nIpcMsg r;
-    const char *why = NULL;
+    uint32_t n = cmd < 11 ? k_args[cmd] : 0xff;
+    const char *what = cmd < 11 && k_names[cmd] ? k_names[cmd] : "unknown";
     uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
     O2nIpcRoReq q;
     o2n_memset(&q, 0, sizeof(q));
     q.cmd = cmd;
-
-    if (cmd >= 11u || k_args[cmd] == 0xFFu) {
-        why = "unknown command";
-    } else if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.send_pid ||
-               r.payload_size < 8u + 8u * k_args[cmd]) {
-        why = "bad request layout";
+    const char *why = NULL;
+    O2nIpcMsg m;
+    if (n == 0xff) {
+        why = "a command ldr:ro does not have";
+    } else if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.send_pid ||
+               m.payload_size < 8 + 8 * (size_t)n) {
+        why = "the request lacks the process ID or arguments";
     } else {
-        for (uint32_t i = 0; i < k_args[cmd]; i++)
-            q.arg[i] = o2n_rd64(r.payload + 8u + 8u * i);
-        if (cmd == 4u) {
+        for (uint32_t k = 0; k < n; k++) {
+            q.arg[k] = o2n_rd64(m.payload + 8 + 8 * k);
+        }
+        if (cmd == 4) {
             ro_round_trip(c, msg, cap);
-            result = 0u;
+            result = 0;
+        } else if (!__atomic_load_n(&g_ro_serve, __ATOMIC_ACQUIRE) || !g_ro_run) {
+            why = "no ldr:ro in the runtime";
         } else {
-            O2nIpcFn serve = __atomic_load_n(&g_ro_serve, __ATOMIC_ACQUIRE);
-            if (!serve || !g_ro_run) {
-                why = "no ro handler installed";
-            } else {
-                result = g_ro_run(serve, &q, g_ro_timeout_ms);
-            }
+            result = g_ro_run(g_ro_serve, &q, g_ro_timeout_ms);
         }
     }
-
     uint8_t out[8];
-    wr64_le(out, q.out);
-    write_plain_reply(msg, cap, result,
-                      (cmd == 0u && result == 0u) ? out : NULL,
-                      (cmd == 0u && result == 0u) ? 8u : 0u,
-                      NULL, 0u);
-    uint32_t bit = 1u << (cmd < 31u ? cmd : 31u);
-    if (why) O2N_ERR("ipc %s cmd %u: %s (0x%x)", c->name, cmd, why, result);
-    else if (!(__atomic_fetch_or(&g_ro_logged, bit, __ATOMIC_RELAXED) & bit))
-        O2N_INFO("ipc %s cmd %u answered locally: 0x%x", c->name, cmd, result);
+    uint32_t out_size = 0;
+    if (cmd == 0 && result == 0) {
+        o2n_wr64(out, q.out);
+        out_size = 8;
+    }
+    if (!write_plain_reply(msg, cap, result, out, out_size, NULL, 0)) {
+        return false;
+    }
+    uint32_t bit = 1u << (cmd < 31 ? cmd : 31);
+    if (!(__atomic_fetch_or(&g_ro_logged, bit, __ATOMIC_RELAXED) & bit) || result) {
+        if (why) {
+            O2N_ERR("ipc %s command %u (%s): %s; answered with 0x%x", c->name, cmd, what, why,
+                    result);
+        } else {
+            O2N_INFO("ipc %s command %u (%s, 0x%lx 0x%lx 0x%lx 0x%lx): answered by the runtime's "
+                     "ldr:ro -> 0x%x%s",
+                     c->name, cmd, what, (unsigned long)q.arg[0], (unsigned long)q.arg[1],
+                     (unsigned long)q.arg[2], (unsigned long)q.arg[3], result,
+                     cmd == 4 ? " (after one round trip to the system's ro)" : "");
+        }
+    }
     c->local = true;
     return true;
 }
 
+/* --- aoc:u: local add-on content (DLC) ----------------------------------- */
+
 static void aoc_list_write(const O2nIpcMsg *m, bool ours, uint32_t offset, uint32_t count,
-                           uint8_t *out, uint32_t *out_size) {
+                           uint8_t *out, uint32_t *out_size)
+{
     uint32_t n = 0;
-    if (m->num_recv && m->recv_addr && m->recv_size >= 4u) {
-        o2n_memset((void *)(uintptr_t)m->recv_addr, 0, (size_t)m->recv_size);
-        if (ours && offset < g_aoc_count) {
-            uint32_t max = (uint32_t)(m->recv_size / 4u);
-            if (max > count) max = count;
-            if (max > g_aoc_count - offset) max = g_aoc_count - offset;
-            uint32_t *dst = (uint32_t *)(uintptr_t)m->recv_addr;
-            for (uint32_t i = 0; i < max; i++)
-                dst[i] = (uint32_t)(g_aoc_ids[offset + i] - g_aoc_base_id);
-            n = max;
+    if (m->num_recv && m->recv_addr && m->recv_size >= 4) {
+        o2n_memset((void *)(uintptr_t)m->recv_addr, 0, m->recv_size);
+        uint32_t room = (uint32_t)(m->recv_size / 4);
+        uint32_t want = count < room ? count : room;
+        uint32_t *dst = (uint32_t *)(uintptr_t)m->recv_addr;
+        for (uint32_t i = offset; ours && i < g_aoc_count && n < want; i++, n++) {
+            dst[n] = (uint32_t)(g_aoc_ids[i] - g_aoc_base_id);
         }
     }
     o2n_wr32(out, n);
-    *out_size = 4u;
+    *out_size = 4;
 }
 
-static bool aoc_command(O2nIpcCall *c, void *msg, size_t cap) {
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.cmif || !r.payload)
-        return false;
-    uint8_t out[8];
-    o2n_memset(out, 0, sizeof(out));
-    uint32_t out_size = 0, copy_h = 0, result = 0;
-    switch (r.cmd) {
-    case 0u:
-        if (r.payload_size < 8u) return false;
-        o2n_wr32(out, o2n_rd64(r.payload) == g_aoc_app_id ? g_aoc_count : 0u);
-        out_size = 4u;
-        break;
-    case 1u:
-        if (r.payload_size < 16u) return false;
-        aoc_list_write(&r, o2n_rd64(r.payload) == g_aoc_app_id,
-                       o2n_rd32(r.payload + 8u), o2n_rd32(r.payload + 12u), out, &out_size);
-        break;
-    case 2u:
-        o2n_wr32(out, g_aoc_count);
-        out_size = 4u;
-        break;
-    case 3u:
-        if (r.payload_size < 8u) return false;
-        aoc_list_write(&r, true, o2n_rd32(r.payload), o2n_rd32(r.payload + 4u), out, &out_size);
-        break;
-    case 4u:
-        if (r.payload_size < 8u) return false;
-        wr64_le(out, o2n_rd64(r.payload) + 0x1000ull);
-        out_size = 8u;
-        break;
-    case 5u:
-        wr64_le(out, g_aoc_base_id);
-        out_size = 8u;
-        break;
-    case 6u: case 7u: case 11u: case 12u: case 50u: case 200u:
-        break;
-    case 8u: case 10u:
-        copy_h = local_event(false);
-        if (!copy_h) return false;
-        break;
-    case 9u:
-        wr64_le(out, 0ull);
-        out_size = 8u;
-        break;
-    case 13u:
-        o2n_wr32(out, 0u);
-        out_size = 4u;
-        break;
-    default:
-        if (first_seen(O2N_IF_NONE, r.cmd, 8u))
-            O2N_INFO("ipc %s: aoc:u command %u goes to the console's service", c->name, r.cmd);
+static bool aoc_command(O2nIpcCall *c, void *msg, size_t cap)
+{
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || !m.payload) {
         return false;
     }
-    if (first_seen(O2N_IF_NONE, r.cmd, 9u))
-        O2N_INFO("ipc %s: aoc:u command %u answered here (%u add-on(s)): 0x%x",
-                 c->name, r.cmd, g_aoc_count, result);
-    write_plain_reply_h(msg, cap, result, out_size ? out : NULL, out_size,
-                        copy_h ? &copy_h : NULL, copy_h ? 1u : 0u, 0u);
+    uint32_t cmd = m.cmd;
+    uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
+    uint8_t out[8];
+    uint32_t out_size = 0;
+    uint32_t copy_h = 0;
+    uint32_t n_copies = 0;
+    o2n_memset(out, 0, sizeof(out));
+
+    switch (cmd) {
+    case 0: /* CountAddOnContentByApplicationId */
+        if (m.payload_size >= 8) {
+            bool ours = o2n_rd64(m.payload) == g_aoc_app_id;
+            o2n_wr32(out, ours ? g_aoc_count : 0);
+            out_size = 4;
+            result = 0;
+        }
+        break;
+    case 1: /* ListAddOnContentByApplicationId */
+        if (m.payload_size >= 16) {
+            bool ours = o2n_rd64(m.payload) == g_aoc_app_id;
+            aoc_list_write(&m, ours, o2n_rd32(m.payload + 8), o2n_rd32(m.payload + 12), out,
+                           &out_size);
+            result = 0;
+        }
+        break;
+    case 2: /* CountAddOnContent */
+        o2n_wr32(out, g_aoc_count);
+        out_size = 4;
+        result = 0;
+        break;
+    case 3: /* ListAddOnContent */
+        if (m.payload_size >= 8) {
+            aoc_list_write(&m, true, o2n_rd32(m.payload), o2n_rd32(m.payload + 4), out,
+                           &out_size);
+            result = 0;
+        }
+        break;
+    case 4: /* GetAddOnContentBaseIdByApplicationId */
+        if (m.payload_size >= 8) {
+            o2n_wr64(out, o2n_rd64(m.payload) + 0x1000ULL);
+            out_size = 8;
+            result = 0;
+        }
+        break;
+    case 5: /* GetAddOnContentBaseId */
+        o2n_wr64(out, g_aoc_base_id);
+        out_size = 8;
+        result = 0;
+        break;
+    case 6:  /* PrepareAddOnContentByApplicationId */
+    case 7:  /* PrepareAddOnContent */
+    case 11: /* NotifyMountAddOnContent */
+    case 12: /* NotifyUnmountAddOnContent */
+    case 50: /* CheckAddOnContentMountStatus */
+    case 200: /* SetRequiredAddOnContentsOnContentsAvailabilityTransition */
+        result = 0;
+        break;
+    case 8:  /* GetAddOnContentListChangedEvent */
+    case 10: /* GetAddOnContentListChangedEventWithProcessId */
+        /* The list never changes while the game runs: never signaled. */
+        copy_h = local_event(false);
+        if (!copy_h) {
+            return false; /* no event made: the console's service answers */
+        }
+        n_copies = 1;
+        result = 0;
+        break;
+    case 9: /* GetAddOnContentLostErrorCode */
+        o2n_wr64(out, 0);
+        out_size = 8;
+        result = 0;
+        break;
+    case 13: /* IsAddOnContentMountedForDebug */
+        out[0] = 0;
+        out_size = 4;
+        result = 0;
+        break;
+    default:
+        /* The SDK also sends 100, 101 and 110 (objects of the eShop's
+           purchase events and the contents service) and 300 to 302: the
+           console's own aoc:u answers those on the same session. */
+        if (first_seen(O2N_IF_NONE, cmd, 8)) {
+            O2N_INFO("ipc %s: aoc:u command %u goes to the console's service", c->name, cmd);
+        }
+        return false;
+    }
+    if (first_seen(O2N_IF_NONE, cmd, 9)) {
+        O2N_INFO("ipc %s: aoc:u command %u answered here (%u add-on(s)): 0x%x", c->name, cmd,
+                 g_aoc_count, result);
+    }
+    if (!write_plain_reply_h(msg, cap, result, out, out_size, &copy_h, n_copies, 0)) {
+        return false;
+    }
     c->local = true;
     return true;
 }
 
-void o2n_ipc_set_local_comm_id(uint64_t id) {
+/* The local wireless service (IUserLocalCommunicationService, from ldn:u 0).
+   The Switch 2 SDK's nn::ldn::Initialize sends SetProtocol (106, a u32: the
+   game asks for 2) right after Initialize2 (402) and gives up if it fails;
+   Switch 1 firmware has no 106 and refuses it as an unknown command. 106 is
+   answered here with success (the Switch 1 radio has one protocol). Every
+   other command goes to the console's own ldn service. */
+/* Diagnostic (2026-12-16, both consoles host but neither finds the other):
+   the arguments of the local wireless commands that carry the network's
+   identity (Scan's filter, CreateNetwork's configs, the advertise data's
+   size, Connect's) and Scan's reply, the first few times each. */
+static uint8_t g_ldn_dumps[512];
+static uint64_t g_ldn_id; /* O2nGameInfo local_comm_id; 0: none */
+
+
+void o2n_ipc_set_local_comm_id(uint64_t id)
+{
     g_ldn_id = id;
-    if (id)
+    if (id) {
         O2N_INFO("local wireless: LocalCommunicationId 0x%016lx in place of the default",
                  (unsigned long)id);
+    }
 }
 
-static void ldn_fix_id(O2nIpcCall *c, void *msg, size_t cap) {
-    if (!g_ldn_id) return;
-    size_t at = (c->req.cmd == 102u || c->req.cmd == 103u) ? 0x08u :
-                (c->req.cmd == 202u ? 0x78u : 0u);
-    if (!at) return;
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.cmif ||
-        r.payload_size < at + 8u)
+/* Before the send (2026-12-16, both consoles host but a Scan finds nothing):
+   the game (a Switch 2 build) leaves the default ID (all ones) in Scan's
+   filter (+0x08) and CreateNetwork's config (+0x78); a Switch 1 game puts its
+   own ID there itself. Written in here, so both sides name the same one. */
+static void ldn_fix_id(O2nIpcCall *c, void *msg, size_t cap)
+{
+    uint32_t cmd = c->req.cmd;
+    size_t at = cmd == 102 || cmd == 103 ? 0x08 : cmd == 202 ? 0x78 : 0;
+    O2nIpcMsg m;
+    if (!g_ldn_id || !at || o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload ||
+        m.payload_size < at + 8) {
         return;
-    uint8_t *p = (uint8_t *)msg + (r.payload - (const uint8_t *)msg) + at;
-    if (o2n_rd64(p) == ~0ull) {
-        wr64_le(p, g_ldn_id);
-        static uint32_t s_ldn_log;
-        if (__atomic_fetch_add(&s_ldn_log, 1u, __ATOMIC_RELAXED) < 20u)
-            O2N_INFO("ipc %s: local wireless cmd %u LocalCommunicationId set to 0x%016lx",
-                     c->name, c->req.cmd, (unsigned long)g_ldn_id);
+    }
+    uint8_t *p = (uint8_t *)msg + (m.payload - (const uint8_t *)msg) + at;
+    uint64_t v;
+    o2n_memcpy(&v, p, 8);
+    if (v != ~0ull) {
+        return;
+    }
+    o2n_memcpy(p, &g_ldn_id, 8);
+    static uint32_t lines;
+    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 20) {
+        O2N_INFO("ipc %s: local wireless command %u: default ID replaced by 0x%016lx", c->name,
+                 cmd, (unsigned long)g_ldn_id);
     }
 }
 
-static int ldn_retarget(uint8_t *b, size_t cap) {
-    if (cap < 8u) return -1;
-    uint32_t h0 = o2n_rd32(b);
-    uint32_t h1 = o2n_rd32(b + 4u);
-    uint32_t n_x = (h0 >> 16) & 15u;
-    uint32_t n_a = (h0 >> 20) & 15u;
-    uint32_t n_b = (h0 >> 24) & 15u;
-    uint32_t n_w = (h0 >> 28) & 15u;
-    uint32_t n_data = h1 & 0x3FFu;
-    uint32_t c_mode = (h1 >> 10) & 15u;
-    uint32_t n_c = (c_mode < 2u) ? 0u : (c_mode == 2u ? 1u : (c_mode - 2u));
+/* Switch 2's Scan (102) finds the host, closes the station (301), reopens
+   it (300) and sends Connect (302) without an intervening Scan. Switch 1's
+   ldn requires a Scan in the same station session (otherwise 2203-0065).
+   When Connect follows OpenStation without a Scan since, replay the last Scan
+   request once into our own buffer first, then forward Connect unchanged. */
+#define LDN_MSG_MAX 0x100
+static uint8_t g_ldn_scan_req[LDN_MSG_MAX];
+static size_t g_ldn_scan_len;   /* 0: no Scan seen yet */
+static bool g_ldn_need_scan;    /* OpenStation since the last Scan */
+static uint8_t g_ldn_scan_buf[0x6c00] __attribute__((aligned(0x1000)));
 
-    size_t off = 8u;
+/* Points the request's receive buffers (B descriptors, C receive list) at
+   g_ldn_scan_buf. Returns how many it changed, or -1 if malformed. */
+static int ldn_retarget(uint8_t *b, size_t cap)
+{
+    if (cap < 8) {
+        return -1;
+    }
+    uint32_t h0 = o2n_rd32(b), h1 = o2n_rd32(b + 4);
+    unsigned n_x = (h0 >> 16) & 15, n_a = (h0 >> 20) & 15, n_b = (h0 >> 24) & 15;
+    unsigned n_w = (h0 >> 28) & 15, n_data = h1 & 0x3FF, c_mode = (h1 >> 10) & 15;
+    unsigned n_c = c_mode < 2 ? 0 : c_mode == 2 ? 1 : c_mode - 2;
+    uint64_t addr = (uint64_t)(uintptr_t)g_ldn_scan_buf;
+    size_t off = 8;
+    int n = 0;
     if (h1 >> 31) {
-        if (off + 4u > cap) return -1;
+        if (off + 4 > cap) {
+            return -1;
+        }
         uint32_t sh = o2n_rd32(b + off);
-        off += 4u + ((sh & 1u) ? 8u : 0u) + 4u * (((sh >> 1) & 15u) + ((sh >> 5) & 15u));
-        if (off > cap) return -1;
+        off += 4 + ((sh & 1) ? 8 : 0) + 4 * (((sh >> 1) & 15) + ((sh >> 5) & 15));
     }
-    off += (size_t)n_x * 8u + (size_t)n_a * 12u;
-    int moved = 0;
-    uint64_t dst = (uint64_t)(uintptr_t)g_ldn_scan_buf;
-    for (uint32_t i = 0; i < n_b; i++) {
-        if (off + 12u > cap) return -1;
-        uint64_t a = 0, sz = 0;
-        a_desc_read(b + off, &a, &sz);
-        if (sz != 0u) {
-            if (sz > sizeof(g_ldn_scan_buf)) sz = sizeof(g_ldn_scan_buf);
-            a_desc_write(b + off, dst, sz);
-            moved++;
+    off += (size_t)n_x * 8;
+    for (unsigned k = 0; k < n_a + n_b + n_w; k++, off += 12) {
+        if (off + 12 > cap) {
+            return -1;
         }
-        off += 12u;
-    }
-    off += (size_t)n_w * 12u + (size_t)n_data * 4u;
-    for (uint32_t i = 0; i < n_c; i++) {
-        if (off + 8u > cap) return -1;
-        uint32_t w1 = o2n_rd32(b + off + 4u);
-        uint32_t sz = w1 >> 16;
-        if (sz != 0u) {
-            if (sz > sizeof(g_ldn_scan_buf)) sz = sizeof(g_ldn_scan_buf);
-            o2n_wr32(b + off, (uint32_t)(dst & 0xFFFFFFFFull));
-            o2n_wr32(b + off + 4u, (uint32_t)((dst >> 32) & 0xFFFFu) | (sz << 16));
-            moved++;
+        if (k < n_a || k >= n_a + n_b) {
+            continue;
         }
-        off += 8u;
+        uint32_t w0 = o2n_rd32(b + off), w2 = o2n_rd32(b + off + 8);
+        uint64_t size = (uint64_t)w0 | ((uint64_t)((w2 >> 24) & 0xF) << 32);
+        if (!size) {
+            continue;
+        }
+        if (size > sizeof(g_ldn_scan_buf)) {
+            size = sizeof(g_ldn_scan_buf);
+        }
+        uint32_t mode = w2 & 3;
+        uint32_t nw0 = (uint32_t)size, nw1 = (uint32_t)addr;
+        uint32_t nw2 = mode | (uint32_t)(((addr >> 36) & 0x3FFFFF) << 2) |
+                       (uint32_t)(((size >> 32) & 0xF) << 24) | (uint32_t)(((addr >> 32) & 0xF) << 28);
+        o2n_memcpy(b + off, &nw0, 4);
+        o2n_memcpy(b + off + 4, &nw1, 4);
+        o2n_memcpy(b + off + 8, &nw2, 4);
+        n++;
     }
-    return moved;
+    off += (size_t)n_data * 4;
+    for (unsigned k = 0; k < n_c; k++, off += 8) {
+        if (off + 8 > cap) {
+            return -1;
+        }
+        uint32_t w1 = o2n_rd32(b + off + 4);
+        uint64_t size = w1 >> 16;
+        if (!size) {
+            continue;
+        }
+        uint32_t nw0 = (uint32_t)addr, nw1 = (uint32_t)((addr >> 32) & 0xFFFF) | (uint32_t)(size << 16);
+        o2n_memcpy(b + off, &nw0, 4);
+        o2n_memcpy(b + off + 4, &nw1, 4);
+        n++;
+    }
+    return n;
 }
 
-static void ldn_rescan(O2nIpcCall *c, void *msg, size_t cap) {
-    if (c->req.cmd == 300u) {
+static void ldn_rescan(O2nIpcCall *c, void *msg, size_t cap)
+{
+    uint32_t cmd = c->req.cmd;
+    size_t len = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
+    if (cmd == 300) {
         g_ldn_need_scan = true;
         return;
     }
-    if (c->req.cmd == 102u) {
-        size_t n = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
-        o2n_memcpy(g_ldn_scan_req, msg, n);
-        g_ldn_scan_len = n;
+    if (cmd == 102) {
+        o2n_memcpy(g_ldn_scan_req, msg, len);
+        g_ldn_scan_len = len;
         g_ldn_need_scan = false;
         return;
     }
-    if (c->req.cmd == 302u && g_ldn_need_scan && g_ldn_scan_len && c->send && cap >= g_ldn_scan_len) {
-        g_ldn_need_scan = false;
-        uint8_t saved[LDN_MSG_MAX];
-        size_t n = g_ldn_scan_len;
-        o2n_memcpy(saved, msg, n);
-        o2n_memcpy(msg, g_ldn_scan_req, n);
-        int moved = ldn_retarget((uint8_t *)msg, cap);
-        uint32_t krc = c->send(c->send_ctx, c->handle, msg, cap);
-        uint32_t rrc = 0, nets = 0;
-        if (!krc) {
-            O2nIpcMsg r;
-            if (o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) == 0) {
-                rrc = r.result;
-                if (!rrc && r.payload_size >= 2u) nets = rd16_le(r.payload);
+    if (cmd != 302 || !g_ldn_need_scan || !g_ldn_scan_len || !c->send || len < g_ldn_scan_len) {
+        return;
+    }
+    g_ldn_need_scan = false;
+    static uint8_t saved[LDN_MSG_MAX];
+    o2n_memcpy(saved, msg, len);
+    o2n_memcpy(msg, g_ldn_scan_req, g_ldn_scan_len);
+    int moved = ldn_retarget((uint8_t *)msg, g_ldn_scan_len);
+    uint32_t krc = 0xffffffffu, rc = 0xffffffffu;
+    uint32_t count = 0;
+    if (moved > 0) {
+        krc = c->send(c->send_ctx, c->handle, msg, cap);
+        O2nIpcMsg m;
+        if (krc == 0 && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &m) == 0 && m.cmif) {
+            rc = m.result;
+            if (m.payload && m.payload_size >= 2) {
+                count = (uint32_t)m.payload[0] | ((uint32_t)m.payload[1] << 8);
             }
         }
-        o2n_memcpy(msg, saved, n);
-        O2N_INFO("ipc %s: local wireless Connect after OpenStation with no Scan since: scanned again first (%d buffer(s) moved, kernel 0x%x, result 0x%x, %u network(s))",
-                 c->name, moved, krc, rrc, nets);
     }
+    o2n_memcpy(msg, saved, len);
+    O2N_INFO("ipc %s: local wireless Connect after OpenStation with no Scan since: scanned "
+             "again first (%d buffer(s) moved, kernel 0x%x, result 0x%x, %u network(s))",
+             c->name, moved, krc, rc, count);
 }
 
-static bool bsd_cmd(const O2nIpcCall *c) {
-    if (!c->parsed || !c->req.cmif || c->req.control) return false;
-    if (o2n_strncmp(c->name, "bsd:", 4u) != 0) return false;
-    uint32_t cmd = c->req.cmd;
-    return cmd == 2u || cmd == 9u || cmd == 10u || cmd == 11u ||
-           cmd == 13u || cmd == 14u || cmd == 21u;
+/* Socket call diagnostics for bsd 2 Socket, 9 RecvFrom, 10 Send, 11 SendTo,
+   13 Bind, 14 Connect, 21 SetSockOpt: logs arguments, the first 16 bytes of
+   each buffer (sockaddr_in), and return/errno values. */
+static uint8_t g_bsd_logged[32];
+
+static bool bsd_cmd(const O2nIpcCall *c)
+{
+    uint32_t k = c->req.cmd;
+    return c->parsed && c->req.cmif && !c->req.control && c->name[0] == 'b' &&
+           c->name[1] == 's' && c->name[2] == 'd' && c->name[3] == ':' &&
+           (k == 2 || k == 9 || k == 10 || k == 11 || k == 13 || k == 14 || k == 21);
 }
 
-static void bsd_buf_cb(void *ctx, uint64_t addr, uint64_t size) {
+static void bsd_buf_cb(void *ctx, uint64_t addr, uint64_t size)
+{
     const O2nIpcCall *c = (const O2nIpcCall *)ctx;
-    char hex[64];
-    hex[0] = '\0';
-    if (g_readable && size) {
-        size_t n = size < 16u ? (size_t)size : 16u;
-        if (g_readable(addr, n)) {
-            const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
-            size_t pos = 0;
-            for (size_t i = 0; i < n; i++)
-                pos += (size_t)o2n_snprintf(hex + pos, sizeof(hex) - pos, "%02x", p[i]);
+    size_t n = size < 16 ? (size_t)size : 16;
+    char line[3 * 16 + 1];
+    size_t k = 0;
+    line[0] = 0;
+    if (g_readable && g_readable(addr, n)) {
+        const uint8_t *b = (const uint8_t *)(uintptr_t)addr;
+        for (size_t i = 0; i < n; i++) {
+            k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", b[i]);
         }
     }
-    O2N_INFO("ipc %s socket %u buffer 0x%lx bytes: %s",
-             c->name, c->req.cmd, (unsigned long)size, hex);
+    O2N_INFO("ipc %s socket %u buffer 0x%lx bytes: %s", c->name, c->req.cmd, (unsigned long)size,
+             line);
 }
 
-static void bsd_log_request(O2nIpcCall *c, const void *msg, size_t cap) {
-    if (!bsd_cmd(c) || c->req.cmd == 9u) return;
-    if (__atomic_fetch_add(&g_bsd_logged[c->req.cmd], 1u, __ATOMIC_RELAXED) >= 24u) return;
-    char hex[64];
-    hex[0] = '\0';
-    size_t n = c->req.payload_size < 16u ? c->req.payload_size : 16u;
-    if (c->req.payload && n) {
-        size_t pos = 0;
-        for (size_t i = 0; i < n; i++)
-            pos += (size_t)o2n_snprintf(hex + pos, sizeof(hex) - pos, "%02x", c->req.payload[i]);
+static void bsd_log_request(O2nIpcCall *c, const void *msg, size_t cap)
+{
+    if (!bsd_cmd(c) || c->req.cmd == 9) {
+        return;
     }
-    O2N_INFO("ipc %s socket command %u req %s", c->name, c->req.cmd, hex);
+    if (__atomic_fetch_add(&g_bsd_logged[c->req.cmd], 1, __ATOMIC_RELAXED) >= 24) {
+        return;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload) {
+        return;
+    }
+    size_t len = m.payload_size < 16 ? m.payload_size : 16;
+    char line[3 * 16 + 1];
+    size_t k = 0;
+    line[0] = 0;
+    for (size_t i = 0; i < len; i++) {
+        k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", m.payload[i]);
+    }
+    O2N_INFO("ipc %s socket command %u request: %s", c->name, c->req.cmd, line);
     o2n_ipc_buffers(msg, cap, bsd_buf_cb, c);
 }
 
-static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result) {
-    if (!bsd_cmd(c) || !resp || resp->payload_size < 8u) return;
-    int32_t ret = (int32_t)o2n_rd32(resp->payload);
-    int32_t err = (int32_t)o2n_rd32(resp->payload + 4u);
-    if (c->req.cmd == 9u) {
-        if (ret <= 0 || __atomic_fetch_add(&g_bsd_logged[9], 1u, __ATOMIC_RELAXED) >= 24u)
-            return;
-    } else if (g_bsd_logged[c->req.cmd] > 24u) {
+static void bsd_log_reply(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result)
+{
+    if (!bsd_cmd(c) || !resp->payload || resp->payload_size < 8) {
         return;
     }
-    O2N_INFO("ipc %s socket command %u reply: result 0x%x, ret %d, errno %d",
-             c->name, c->req.cmd, result, ret, err);
-}
-
-static void bsd_register(O2nIpcCall *c, void *msg, size_t cap) {
-    if (o2n_strncmp(c->name, "bsd:", 4u) != 0) return;
-    if (!c->parsed || !c->req.domain || c->req.domain_cmd != 1u || c->req.cmd != 36u) return;
-    if (!c->req.send_pid || !c->send) return;
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.cmif) return;
-    size_t p = (size_t)(r.payload - (const uint8_t *)msg);
-    if (p < 32u || p + 0x40u > cap || r.num_in_objects != 0u) return;
-    if (o2n_rd32((const uint8_t *)msg + p - 16u) != MAGIC_SFCI) return;
-    if (__atomic_exchange_n(&g_bsd_registered, 1u, __ATOMIC_RELAXED) != 0u) return;
-
-    uint32_t game_ver = o2n_rd32(r.payload);
-    uint8_t saved[LDN_MSG_MAX];
-    size_t n = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
-    o2n_memcpy(saved, msg, n);
-    if (g_bsd_tmem && game_ver && cap >= 0x80u) {
-        uint8_t *b = (uint8_t *)msg;
-        o2n_memset(b, 0, 0x80u);
-        o2n_wr32(b, 4u);
-        o2n_wr32(b + 4u, 0x80000000u | 20u);
-        o2n_wr32(b + 8u, 1u | (1u << 1));
-        o2n_wr32(b + 20u, g_bsd_tmem);
-        b[32] = 1u;
-        o2n_wr32(b + 36u, r.object_id);
-        o2n_wr32(b + 48u, MAGIC_SFCI);
-        o2n_wr32(b + 56u, 0u);
-        o2n_wr32(b + 64u, game_ver);
-        o2n_wr32(b + 68u, 0x8000u);
-        o2n_wr32(b + 72u, 0x10000u);
-        o2n_wr32(b + 84u, 0x2400u);
-        o2n_wr32(b + 88u, 0xA500u);
-        o2n_wr32(b + 92u, 2u);
-        wr64_le(b + 104u, g_bsd_tmem_size);
-        uint32_t krc = c->send(c->send_ctx, c->handle, msg, cap);
-        O2nIpcMsg rr;
-        uint32_t rc = 0xFFFFFFFFu, out = 0xFFFFFFFFu;
-        if (!krc && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &rr) == 0) {
-            rc = rr.result;
-            if (rr.payload_size >= 4u) out = o2n_rd32(rr.payload);
+    int32_t ret = (int32_t)o2n_rd32(resp->payload), err = (int32_t)o2n_rd32(resp->payload + 4);
+    if (c->req.cmd == 9) {
+        if (ret <= 0 || __atomic_fetch_add(&g_bsd_logged[9], 1, __ATOMIC_RELAXED) >= 24) {
+            return;
         }
-        o2n_memcpy(msg, saved, n);
-        if (krc == 0u && rc == 0u && out == 0u)
-            O2N_INFO("ipc %s: Switch 2 bsd RegisterClient (36) replaced with Switch 1 RegisterClient (0)", c->name);
-        else
-            O2N_ERR("ipc %s: Switch 1 bsd RegisterClient refused (kernel 0x%x, result 0x%x, out 0x%x)",
-                    c->name, krc, rc, out);
-    } else {
-        O2N_ERR("ipc %s: Switch 2 bsd RegisterClient (36) missing transfer memory or version", c->name);
+    } else if (g_bsd_logged[c->req.cmd] > 24) {
+        return;
     }
+    O2N_INFO("ipc %s socket command %u reply: result 0x%x, ret %d, errno %d", c->name,
+             c->req.cmd, result, ret, err);
 }
 
-static void ldn_buf_cb(void *ctx, uint64_t addr, uint64_t size) {
+/* Switch 2 registers its socket client with bsd command 36 (RegisterClient),
+   which is a stub returning 0 on Switch 1, leaving the client without buffer
+   budget (SendTo fails with EMSGSIZE). Before forwarding 36, register on the
+   same session and object using Switch 1 RegisterClient (0) with LibraryConfigData
+   (the game's version, UDP 0x2400/0xA500, sb_efficiency 2), PID, and the
+   transfer memory allocated by boot.c; then send the game's 36 unchanged. */
+static bool g_bsd_registered;
+
+static void bsd_register(O2nIpcCall *c, void *msg, size_t cap)
+{
+    if (g_bsd_registered || !c->parsed || !c->req.cmif || c->req.control || !c->req.domain ||
+        c->req.domain_cmd != 1 || c->req.cmd != 36 || !c->send || c->name[0] != 'b' ||
+        c->name[1] != 's' || c->name[2] != 'd' || c->name[3] != ':') {
+        return;
+    }
+    size_t len = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.payload || !m.send_pid) {
+        return;
+    }
+    uint8_t *b = (uint8_t *)msg;
+    size_t p = (size_t)(m.payload - b);
+    if (p < 32 || p + 0x30 + 16 > len || o2n_rd32(b + p - 16) != MAGIC_SFCI) {
+        return;
+    }
+    uint8_t *dom = b + p - 32;
+    uint32_t old_size = (uint32_t)dom[2] | ((uint32_t)dom[3] << 8); /* CMIF header + payload */
+    /* The bigger payload must not run over a receive list or domain input
+       object IDs (36 has neither). */
+    if (old_size < 16 || ((old_size - 16) & 3) || old_size - 16 > 0x30 || dom[1] != 0 ||
+        ((o2n_rd32(b + 4) >> 10) & 15) != 0) {
+        return;
+    }
+    uint32_t game_ver = m.payload_size >= 4 ? o2n_rd32(m.payload) : 0;
+    g_bsd_registered = true;
+    static uint8_t saved[LDN_MSG_MAX];
+    o2n_memcpy(saved, msg, len);
+    uint32_t krc = 0, rc = 0, out = 0;
+    bool ok = false;
+    /* Switch 1 games register with RegisterClient (0) and private transfer
+       memory so fixed UDP ports do not conflict with shared system services.
+       Message layout: HIPC header, special header (send PID, one copy handle),
+       16-byte alignment, domain header, CMIF header, LibraryConfigData +
+       pid_reserved + memory size. */
+    if (g_bsd_tmem && game_ver && len >= 0x80) {
+        uint8_t cm[16], dh[16];
+        o2n_memcpy(cm, b + p - 16, 16);
+        o2n_memcpy(dh, dom, 16);
+        o2n_memset(b, 0, 0x80);
+        o2n_wr32(b, o2n_rd32(saved) & 0xFFFF);
+        o2n_wr32(b + 4, 0x80000000u | 24); /* 24 data words: 16 padding + 80 */
+        o2n_wr32(b + 8, 1 | (1 << 1));     /* send PID, 1 copy handle */
+        /* b + 12: PID (the kernel writes it) */
+        o2n_wr32(b + 20, g_bsd_tmem);
+        dh[0] = 1;
+        dh[1] = 0;
+        dh[2] = 16 + 0x30;
+        dh[3] = 0;
+        o2n_memcpy(b + 32, dh, 16);
+        o2n_wr32(cm + 8, 0);
+        o2n_memcpy(b + 48, cm, 16);
+        uint32_t cfg[8] = {game_ver, 0x8000, 0x10000, 0, 0, 0x2400, 0xA500, 2};
+        o2n_memcpy(b + 64, cfg, sizeof(cfg));
+        uint64_t pid_reserved = 0, sz = g_bsd_tmem_size;
+        o2n_memcpy(b + 96, &pid_reserved, 8);
+        o2n_memcpy(b + 104, &sz, 8);
+        krc = c->send(c->send_ctx, c->handle, msg, cap);
+        rc = 0xffffffffu;
+        out = 0xffffffffu;
+        O2nIpcMsg r;
+        if (krc == 0 && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) == 0 && r.cmif) {
+            rc = r.result;
+            if (r.payload && r.payload_size >= 4) {
+                out = o2n_rd32(r.payload);
+            }
+        }
+        ok = krc == 0 && rc == 0 && out == 0;
+        o2n_memcpy(msg, saved, len);
+        if (ok) {
+            O2N_INFO("ipc %s: socket client registered with Switch 1 command 0 (config version "
+                     "%u, own transfer memory 0x%lx bytes)",
+                     c->name, game_ver, (unsigned long)sz);
+            return;
+        }
+        O2N_ERR("ipc %s: socket client: Switch 1 command 0 refused (kernel 0x%x, result 0x%x, "
+                "out %d); game sockets will not send",
+                c->name, krc, rc, (int)out);
+        return;
+    }
+    O2N_ERR("ipc %s: socket client: no transfer memory or config version (0x%x); not "
+            "registered, game sockets will not send",
+            c->name, game_ver);
+}
+
+static void ldn_buf_cb(void *ctx, uint64_t addr, uint64_t size)
+{
     O2nIpcCall *c = (O2nIpcCall *)ctx;
-    O2N_INFO("ipc %s: ldn buffer addr 0x%lx size 0x%lx",
-             c->name, (unsigned long)addr, (unsigned long)size);
+    O2N_INFO("ipc %s: buffer of 0x%lx bytes", c->name, (unsigned long)size);
     if (size > c->ldn_out_size) {
         c->ldn_out = addr;
         c->ldn_out_size = size;
     }
 }
 
-static void ldn_dump_out(const O2nIpcCall *c) {
-    if (c->ldn_out_size < 0x60u || !g_readable || !g_readable(c->ldn_out, 0x60u)) return;
-    const uint8_t *p = (const uint8_t *)(uintptr_t)c->ldn_out;
-    for (size_t off = 0; off < 0x60u; off += 0x20u) {
-        char hex[96];
-        size_t pos = 0;
-        for (size_t i = 0; i < 0x20u; i++)
-            pos += (size_t)o2n_snprintf(hex + pos, sizeof(hex) - pos, "%02x", p[off + i]);
-        O2N_INFO("ipc   network info +0x%02lx: %s", (unsigned long)off, hex);
+/* After the reply: the start of the network info GetNetworkInfo (1) or Scan
+   (102, first entry) filled: its network ID (local communication ID, scene,
+   session), common part (BSSID, SSID, channel, link level, type). */
+static void ldn_dump_out(const O2nIpcCall *c)
+{
+    if (!c->ldn_out || c->ldn_out_size < 0x60 || !g_readable || !g_readable(c->ldn_out, 0x60)) {
+        return;
+    }
+    const uint8_t *b = (const uint8_t *)(uintptr_t)c->ldn_out;
+    for (size_t off = 0; off < 0x60; off += 32) {
+        char line[3 * 32 + 1];
+        size_t k = 0;
+        for (size_t i = off; i < off + 32; i++) {
+            k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", b[i]);
+        }
+        line[k] = 0;
+        O2N_INFO("ipc   network info +0x%02lx: %s", (unsigned long)off, line);
     }
 }
 
-static void ldn_dump(O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap, bool reply) {
-    if (cmd >= 512u || __atomic_fetch_add(&g_ldn_dumps[cmd], 1u, __ATOMIC_RELAXED) >= 12u) return;
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, reply ? O2N_IPC_RESPONSE_CMIF : O2N_IPC_REQUEST, &r) != 0) return;
-    size_t n = r.payload_size < 0xC0u ? r.payload_size : 0xC0u;
-    char hex[0xC0u * 2u + 8u];
-    hex[0] = '\0';
-    size_t pos = 0;
-    for (size_t i = 0; i < n; i++)
-        pos += (size_t)o2n_snprintf(hex + pos, sizeof(hex) - pos, "%02x", r.payload[i]);
-    O2N_INFO("ipc %s: ldn cmd %u %s (%lu B): %s",
-             c->name, cmd, reply ? "reply" : "req", (unsigned long)r.payload_size, hex);
+static void ldn_dump(O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap, bool reply)
+{
+    if (cmd >= 512) {
+        return;
+    }
+    uint8_t n = __atomic_fetch_add(&g_ldn_dumps[cmd], 1, __ATOMIC_RELAXED);
+    if (n >= 12) { /* about six calls: request and reply count both */
+        return;
+    }
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, reply ? O2N_IPC_RESPONSE_CMIF : O2N_IPC_REQUEST, &m) != 0 ||
+        !m.payload) {
+        return;
+    }
+    size_t len = m.payload_size < 0xC0 ? m.payload_size : 0xC0;
+    O2N_INFO("ipc %s local wireless command %u %s, 0x%lx bytes of arguments:", c->name, cmd,
+             reply ? "reply" : "request", (unsigned long)m.payload_size);
+    for (size_t off = 0; off < len; off += 32) {
+        char line[3 * 32 + 1];
+        size_t k = 0;
+        for (size_t i = off; i < len && i < off + 32; i++) {
+            k += (size_t)o2n_snprintf(line + k, sizeof(line) - k, "%02x ", m.payload[i]);
+        }
+        line[k] = 0;
+        O2N_INFO("ipc   +0x%02lx: %s", (unsigned long)off, line);
+    }
     if (!reply) {
         o2n_ipc_buffers(msg, cap, ldn_buf_cb, c);
-        if (cmd == 302u) ldn_dump_out(c);
-    } else if (cmd == 1u || cmd == 102u) {
+        if (cmd == 302) {
+            ldn_dump_out(c); /* the network info the game asks to join */
+        }
+    } else if (cmd == 1 || cmd == 102) {
         ldn_dump_out(c);
     }
 }
 
-static bool ldn_dump_cmd(uint32_t cmd) {
-    return cmd == 1u || cmd == 102u || cmd == 103u || cmd == 202u ||
-           cmd == 203u || cmd == 206u || cmd == 302u || cmd == 303u;
+static bool ldn_dump_cmd(uint32_t cmd)
+{
+    return cmd == 1 || cmd == 102 || cmd == 103 || cmd == 202 || cmd == 203 || cmd == 206 ||
+           cmd == 302 || cmd == 303;
 }
 
-static bool ldn_command(O2nIpcCall *c, void *msg, size_t cap) {
-    O2nIpcMsg r;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &r) != 0 || !r.cmif) return false;
-    if (first_seen(O2N_IF_NONE, r.cmd, 13u))
-        O2N_INFO("ipc %s: ldn:u command %u", c->name, r.cmd);
-    if (r.cmd != 106u) return false;
-    write_plain_reply(msg, cap, 0u, NULL, 0u, NULL, 0u);
-    c->local = true;
-    return true;
-}
-
-static bool rom_storage_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m,
-                                uint8_t *out, uint32_t *out_size, uint32_t *result) {
-    uint8_t tag = obj_tag(c->handle, c->req.object_id);
-    const O2nIpcRomStorage *rs = NULL;
-    if (tag == 0u) rs = __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE);
-    else if (tag <= g_aoc_count) rs = __atomic_load_n(&g_aoc_stores[tag - 1u], __ATOMIC_ACQUIRE);
-    if (!rs) return false;
-    if (cmd == 4u) {
-        wr64_le(out, rs->size);
-        *out_size = 8u;
-        *result = 0u;
-        return true;
-    }
-    if (cmd == 2u) {
-        *result = 0u;
-        return true;
-    }
-    if (cmd == 0u && m->payload_size >= 16u) {
-        uint64_t off = o2n_rd64(m->payload);
-        uint64_t size = o2n_rd64(m->payload + 8u);
-        if (size > m->recv_size) size = m->recv_size;
-        uint32_t rc = 0u;
-        if (!m->num_recv || !m->recv_addr) rc = O2N_FS_RC_NULLPTR_ARGUMENT;
-        else if ((int64_t)off < 0) rc = O2N_FS_RC_INVALID_OFFSET;
-        else if (off > rs->size || size > rs->size - off) rc = O2N_FS_RC_OUT_OF_RANGE;
-        else if (size != 0u) rc = rs->read(rs->slot, off, m->recv_addr, size);
-        if (rc != 0u || __atomic_fetch_add(&g_rom_reads_logged, 1u, __ATOMIC_RELAXED) < 16u)
-            O2N_INFO("ipc %s: rom storage read off=0x%llx size=0x%llx -> 0x%x",
-                     c->name, (unsigned long long)off, (unsigned long long)size, rc);
-        *result = rc;
-        return true;
-    }
-    return false;
-}
-
-static bool local_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap,
-                          uint8_t *out, uint32_t *out_size, uint32_t *result) {
+static bool ldn_command(O2nIpcCall *c, void *msg, size_t cap)
+{
     O2nIpcMsg m;
-    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || !m.payload) return false;
-    if (c->iface == O2N_IF_FS_ROM_STORAGE)
-        return rom_storage_command(c, cmd, &m, out, out_size, result);
-    if (c->iface == O2N_IF_AM_GFX_SCALING) {
-        if (cmd == 1050u && m.payload_size >= 1u) {
-            __atomic_store_n(&g_gfx_notify, m.payload[0] & 1u, __ATOMIC_RELAXED);
-            if (first_seen(c->iface, cmd, 11u))
-                O2N_INFO("ipc %s: gfx scaling notify=%u", c->name, m.payload[0] & 1u);
-            *result = 0u;
-            return true;
-        }
-        if (cmd == 10u) {
-            o2n_wr32(out, 10u);
-            o2n_wr32(out + 4u, 0u);
-            o2n_wr32(out + 8u, 0u);
-            *out_size = 12u;
-            *result = 0u;
-            if (first_seen(c->iface, cmd, 11u))
-                O2N_INFO("ipc %s: gfx scaling cmd 10 answered locally", c->name);
-            return true;
-        }
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif) {
+        return false;
     }
-    return false;
-}
-
-static bool fs_clone(O2nIpcCall *c, void *msg, size_t cap) {
-    uint32_t refs = 0;
-    if (cap < 64u || !sess_alias_add(c->handle, &refs)) return false;
-    if (!write_plain_reply(msg, cap, 0u, NULL, 0u, &c->handle, 1u)) {
-        o2n_ipc_release_alias(c->handle);
+    if (first_seen(O2N_IF_NONE, m.cmd, 13)) {
+        O2N_INFO("ipc %s: local wireless command %u%s", c->name, m.cmd,
+                 m.cmd == 106 ? " (SetProtocol, Switch 2 only): answered here" : "");
+    }
+    if (m.cmd != 106) {
+        return false;
+    }
+    uint32_t copy_h = 0;
+    if (!write_plain_reply_h(msg, cap, 0, NULL, 0, &copy_h, 0, 0)) {
         return false;
     }
     c->local = true;
-    if (first_seen(O2N_IF_NONE, c->req.cmd, 8u))
-        O2N_INFO("ipc %s: cloned session locally (refs=%u)", c->name, refs);
     return true;
 }
 
-static size_t service_len(const char *name) {
-    size_t len = 0;
-    while (name[len]) len++;
-    while (len > 2u) {
-        size_t i = len;
-        while (i > 0u && name[i - 1u] >= '0' && name[i - 1u] <= '9') i--;
-        if (i < len && i >= 3u && name[i - 1u] == ':') len = i - 1u;
-        else break;
+/* IStorage of the RomFS. Reads go to the image's read function, which may
+   use the thread's message buffer: everything needed from the request is
+   copied out first. */
+static bool rom_storage_command(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m,
+                                uint8_t *out, uint32_t *out_size, uint32_t *result)
+{
+    uint8_t tag = obj_tag(c->handle, c->req.object_id);
+    const O2nIpcRomStorage *rs = tag == 0
+                                     ? __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE)
+                                     : (tag <= g_aoc_count ? g_aoc_stores[tag - 1] : NULL);
+    if (!rs) {
+        return false;
     }
-    return len;
+    if (cmd == 4) { /* GetSize */
+        o2n_wr64(out, rs->size);
+        *out_size = 8;
+        *result = 0;
+        return true;
+    }
+    if (cmd == 2) { /* Flush: a read-only image has nothing to write back */
+        *result = 0;
+        return true;
+    }
+    if (cmd != 0 || m->payload_size < 16) {
+        return false;
+    }
+    uint64_t off = o2n_rd64(m->payload), size = o2n_rd64(m->payload + 8);
+    uint64_t addr = m->recv_addr, cap = m->num_recv ? m->recv_size : 0;
+    if (size > cap) {
+        size = cap;
+    }
+    if (!m->num_recv || !addr) {
+        *result = O2N_FS_RC_NULLPTR_ARGUMENT; /* no buffer to read into */
+    } else if ((int64_t)off < 0) {
+        *result = O2N_FS_RC_INVALID_OFFSET;
+    } else if (off > rs->size || size > rs->size - off) {
+        *result = O2N_FS_RC_OUT_OF_RANGE;
+    } else {
+        *result = size ? rs->read(rs->slot, off, addr, size) : 0;
+    }
+    if (__atomic_fetch_add(&g_rom_reads_logged, 1, __ATOMIC_RELAXED) < 16 || *result) {
+        O2N_INFO("ipc %s.%u IStorage (RomFS) Read(0x%lx, 0x%lx) into 0x%lx (buffer 0x%lx, "
+                 "mode %u) -> 0x%x",
+                 c->name, c->req.object_id, (unsigned long)off, (unsigned long)size,
+                 (unsigned long)addr, (unsigned long)cap, m->recv_mode, *result);
+    }
+    return true;
 }
 
-void o2n_ipc_session_census(char *out, size_t outsz, uint32_t *total) {
-    char names[CENSUS_MAX][O2N_IPC_NAME_MAX];
-    uint32_t counts[CENSUS_MAX];
-    uint32_t ng = 0, other = 0, tot = 0;
-    o2n_spin_lock(&g_lock);
-    for (uint32_t i = 0; i < SESS_MAX; i++) {
-        if (!g_sess[i].handle) continue;
-        tot++;
-        size_t sl = service_len(g_sess[i].name);
-        if (sl >= O2N_IPC_NAME_MAX) sl = O2N_IPC_NAME_MAX - 1u;
-        char tmp[O2N_IPC_NAME_MAX];
-        o2n_memcpy(tmp, g_sess[i].name, sl);
-        tmp[sl] = '\0';
-        uint32_t k = 0;
-        for (; k < ng; k++) {
-            if (o2n_strcmp(names[k], tmp) == 0) { counts[k]++; break; }
-        }
-        if (k == ng) {
-            if (ng < CENSUS_MAX) {
-                o2n_strlcpy(names[ng], tmp, sizeof(names[ng]));
-                counts[ng++] = 1u;
-            } else {
-                other++;
-            }
-        }
+/* Commands of local interfaces that the runtime implements. msg still holds
+   the request. Returns false for the others, else sets *result. Names are
+   the SDK functions that send them (nn::oe). */
+static bool local_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, size_t cap,
+                          uint8_t *out, uint32_t *out_size, uint32_t *result)
+{
+    O2nIpcMsg m;
+    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) != 0 || !m.cmif || !m.payload) {
+        return false;
     }
-    o2n_spin_unlock(&g_lock);
-    if (total) *total = tot;
-    if (!out || !outsz) return;
-    out[0] = '\0';
-    size_t pos = 0;
-    for (uint32_t k = 0; k < ng; k++) {
-        int w = o2n_snprintf(out + pos, outsz - pos, pos ? ", %s %u" : "%s %u",
-                             names[k], counts[k]);
-        if (w <= 0 || pos + (size_t)w >= outsz) break;
-        pos += (size_t)w;
+    *out_size = 0;
+    *result = 0;
+    if (c->iface == O2N_IF_FS_ROM_STORAGE) {
+        return rom_storage_command(c, cmd, &m, out, out_size, result);
     }
-    if (other && pos < outsz)
-        o2n_snprintf(out + pos, outsz - pos, ", %u more", other);
-}
-
-bool o2n_ipc_fs_enter(void) {
-    __atomic_fetch_add(&g_fs_sent, 1ull, __ATOMIC_RELAXED);
-    uint32_t prev = __atomic_fetch_add(&g_fs_inflight, 1u, __ATOMIC_ACQUIRE);
-    if (prev != 0u) {
-        __atomic_fetch_add(&g_fs_waited, 1ull, __ATOMIC_RELAXED);
+    if (c->iface == O2N_IF_AM_GFX_SCALING && cmd == 1050 && m.payload_size >= 1) {
+        uint32_t on = m.payload[0] & 1;
+        __atomic_store_n(&g_gfx_notify, on, __ATOMIC_RELAXED);
+        if (first_seen(c->iface, cmd, 4)) {
+            O2N_INFO("ipc %s IGraphicsScalingParametersFunctions 1050 "
+                     "SetGraphicsScaleChangedNotificationEnabled(%u): done; the runtime's "
+                     "graphics scale never changes, so the notification is never due",
+                     c->name, on);
+        }
+        return true;
+    }
+    if (c->iface == O2N_IF_AM_GFX_SCALING && cmd == 10) {
+        /* nn::oe::GetCurrentGraphicsScale accepts 10, 20 or 30 in the first
+           word (scale 0, 1, 2) and aborts on anything else. The runtime
+           reports the lowest. The other two words' meaning is unknown. */
+        o2n_wr32(out, 10);
+        o2n_wr32(out + 4, 0);
+        o2n_wr32(out + 8, 0);
+        *out_size = 12;
+        if (first_seen(c->iface, cmd, 4)) {
+            O2N_INFO("ipc %s IGraphicsScalingParametersFunctions 10 GetGraphicsScalingParameters: "
+                     "reporting scale 10, the lowest the SDK accepts (a runtime choice); the "
+                     "other 8 bytes are 0, meaning unknown",
+                     c->name);
+        }
         return true;
     }
     return false;
 }
 
-void o2n_ipc_fs_leave(uint32_t waited_us) {
-    __atomic_fetch_sub(&g_fs_inflight, 1u, __ATOMIC_RELEASE);
-    uint32_t cur = __atomic_load_n(&g_fs_wait_max_us, __ATOMIC_RELAXED);
-    while (waited_us > cur) {
-        if (__atomic_compare_exchange_n(&g_fs_wait_max_us, &cur, waited_us,
-                                        true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
-            break;
+/* --- fsp-srv: the game's clones share its one session ------------------------
+   Atmosphère's ams.mitm takes at most 61 fsp-srv sessions at once for every
+   program it intercepts (all but the system modules: homebrew sysmodules,
+   the HOME menu, applets, games). The Switch 2 SDK clones its fsp-srv
+   session 4 times (5 sessions). With the launcher's own, the game's
+   process holds 8, too many for the HOME menu's album to start hbmenu over
+   it: ams.mitm aborts when it cannot take a session, sm then waits on it
+   for ever, and the console freezes. So CloneCurrentObject (control 2) and
+   CloneCurrentObjectEx (control 4) on the game's fsp-srv session are
+   answered here with the same handle: the clones share the session's
+   domain anyway, and the kernel queues requests from several threads on
+   one session. The game's RomFS does not go through these sessions (the
+   runtime serves fsp-srv 200). A close of a shared session (the close
+   request and the CloseHandle that follows) drops one reference. The last
+   one closes it for real. */
+static bool fs_clone(O2nIpcCall *c, void *msg, size_t cap)
+{
+    uint32_t h = c->handle, refs = 0;
+    if (cap < 64 || !sess_alias_add(h, &refs)) {
+        return false;
+    }
+    if (!write_plain_reply(msg, cap, 0, NULL, 0, &h, 1)) {
+        o2n_ipc_release_alias(h);
+        return false;
+    }
+    c->local = true;
+    if (first_seen(O2N_IF_NONE, c->req.cmd, 8)) {
+        O2N_INFO("ipc %s: clone (control %u) answered with the same session, so the game holds "
+                 "one fsp-srv session in ams.mitm, not one per clone (%u extra references now)",
+                 c->name, c->req.cmd, refs);
+    }
+    return true;
+}
+
+/* A session name without the ":<command>" parts that name clones and the
+   sessions commands return ("fsp-srv:2:2" -> "fsp-srv", "audren:u:0" ->
+   "audren:u"). */
+static size_t service_len(const char *name)
+{
+    size_t n = o2n_strlen(name);
+    for (;;) {
+        size_t k = n;
+        while (k > 0 && name[k - 1] >= '0' && name[k - 1] <= '9') {
+            k--;
+        }
+        if (k == n || k < 2 || name[k - 1] != ':') {
+            return n;
+        }
+        n = k - 1;
     }
 }
 
-void o2n_ipc_fs_stats(uint64_t *sent, uint64_t *waited, uint32_t *longest_us) {
-    if (sent) *sent = __atomic_load_n(&g_fs_sent, __ATOMIC_RELAXED);
-    if (waited) *waited = __atomic_load_n(&g_fs_waited, __ATOMIC_RELAXED);
-    if (longest_us) *longest_us = __atomic_exchange_n(&g_fs_wait_max_us, 0u, __ATOMIC_RELAXED);
+void o2n_ipc_session_census(char *out, size_t outsz, uint32_t *total)
+{
+    enum { CENSUS_MAX = 64 };
+    static char names[CENSUS_MAX][O2N_IPC_NAME_MAX];
+    static uint16_t counts[CENSUS_MAX];
+    uint32_t n = 0, all = 0, other = 0;
+    o2n_spin_lock(&g_lock);
+    for (unsigned k = 0; k < SESS_MAX; k++) {
+        if (!g_sess[k].handle) {
+            continue;
+        }
+        all++;
+        size_t len = service_len(g_sess[k].name);
+        uint32_t i = 0;
+        while (i < n && !(o2n_strlen(names[i]) == len &&
+                          o2n_memcmp(names[i], g_sess[k].name, len) == 0)) {
+            i++;
+        }
+        if (i == n) {
+            if (n == CENSUS_MAX) {
+                other++;
+                continue;
+            }
+            o2n_memcpy(names[n], g_sess[k].name, len);
+            names[n][len] = 0;
+            counts[n++] = 0;
+        }
+        counts[i]++;
+    }
+    o2n_spin_unlock(&g_lock);
+    size_t used = 0;
+    if (outsz) {
+        out[0] = 0;
+    }
+    for (uint32_t i = 0; i < n && used + 1 < outsz; i++) {
+        int w = o2n_snprintf(out + used, outsz - used, "%s%s %u", i ? ", " : "", names[i],
+                             counts[i]);
+        used += w > 0 ? (size_t)w : 0;
+    }
+    if (other && used + 1 < outsz) {
+        o2n_snprintf(out + used, outsz - used, ", %u more", other);
+    }
+    *total = all;
 }
 
-bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap,
-                   uint32_t *close_out, uint32_t *n_close) {
-    if (n_close) *n_close = 0u;
-    if (c->parsed && c->req.type == 2u && sess_aliases(c->handle) > 0u) {
+static uint32_t g_fs_inflight;
+static uint64_t g_fs_sent, g_fs_waited;
+static uint32_t g_fs_wait_max_us;
+
+bool o2n_ipc_fs_enter(void)
+{
+    __atomic_add_fetch(&g_fs_sent, 1, __ATOMIC_RELAXED);
+    bool busy = __atomic_fetch_add(&g_fs_inflight, 1, __ATOMIC_RELAXED) != 0;
+    if (busy) {
+        __atomic_add_fetch(&g_fs_waited, 1, __ATOMIC_RELAXED);
+    }
+    return busy;
+}
+
+void o2n_ipc_fs_leave(uint32_t waited_us)
+{
+    __atomic_sub_fetch(&g_fs_inflight, 1, __ATOMIC_RELAXED);
+    uint32_t cur = __atomic_load_n(&g_fs_wait_max_us, __ATOMIC_RELAXED);
+    while (waited_us > cur && !__atomic_compare_exchange_n(&g_fs_wait_max_us, &cur, waited_us,
+                                                           true, __ATOMIC_RELAXED,
+                                                           __ATOMIC_RELAXED)) {
+    }
+}
+
+void o2n_ipc_fs_stats(uint64_t *sent, uint64_t *waited, uint32_t *longest_us)
+{
+    *sent = __atomic_load_n(&g_fs_sent, __ATOMIC_RELAXED);
+    *waited = __atomic_load_n(&g_fs_waited, __ATOMIC_RELAXED);
+    *longest_us = __atomic_exchange_n(&g_fs_wait_max_us, 0, __ATOMIC_RELAXED);
+}
+
+bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, uint32_t *n_close)
+{
+    *n_close = 0;
+    /* The close request of a shared fsp-srv session: the session stays open
+       for the game's other references (fs_clone). */
+    if (c->parsed && c->req.type == 2 && sess_aliases(c->handle)) {
         c->local = true;
-        c->local_kernel_rc = O2N_IPC_KERNEL_SESSION_CLOSED;
+        c->local_kernel_rc = O2N_IPC_KERNEL_SESSION_CLOSED; /* as a real close ends */
         return true;
     }
-    uint8_t kind = (c->parsed && c->req.cmif && !c->req.tipc) ? sess_kind(c->handle) : SESS_PLAIN;
-    c->fs = (kind == SESS_FS);
-
-    if (kind == SESS_FS && c->req.control && (c->req.cmd == 2u || c->req.cmd == 4u))
+    uint8_t kind = c->parsed && c->req.cmif && !c->req.tipc ? sess_kind(c->handle) : SESS_PLAIN;
+    c->fs = kind == SESS_FS;
+    if (kind == SESS_FS && c->req.control && (c->req.cmd == 2 || c->req.cmd == 4)) {
         return fs_clone(c, msg, cap);
-    if (kind == SESS_RO && !c->req.control && !c->req.domain)
+    }
+    if (kind == SESS_RO && !c->req.control && !c->req.domain) {
         return ro_command(c, msg, cap);
-    if (kind == SESS_PL && !c->req.control && !c->req.domain && c->req.cmd >= 2000u)
+    }
+    if (kind == SESS_PL && !c->req.control && !c->req.domain && c->req.cmd >= 2000) {
         return pl_command(c, msg, cap);
-    if (kind == SESS_AOC && !c->req.control && !c->req.domain)
+    }
+    if (kind == SESS_AOC && !c->req.control && !c->req.domain) {
         return aoc_command(c, msg, cap);
+    }
     if (kind == SESS_LDN && !c->req.control) {
         if (c->req.domain) {
-            if (first_seen(O2N_IF_NONE, c->req.cmd, 12u))
-                O2N_ERR("ipc %s: ldn:u domain cmd %u forwarded", c->name, c->req.cmd);
+            if (first_seen(O2N_IF_NONE, 106, 12)) {
+                O2N_ERR("ipc %s: the game made its local wireless session a domain; the "
+                        "runtime's Switch 2 answers there expect a plain one", c->name);
+            }
             return false;
         }
         return ldn_command(c, msg, cap);
     }
     if (kind == SESS_AUD) {
-        if (c->req.control && c->req.cmd == 0u) {
-            if (first_seen(O2N_IF_NONE, c->req.cmd, 12u))
-                O2N_ERR("ipc %s: aud:u ConvertCurrentObjectToDomain forwarded", c->name);
+        if (c->req.control) {
+            if (c->req.cmd == 0 && first_seen(O2N_IF_NONE, 0, 6)) {
+                O2N_ERR("ipc %s: the game makes its aud:u session a domain, which the "
+                        "runtime's aud:u bridge does not expect (the SDK's proxy is plain)",
+                        c->name);
+            }
+            return false; /* to the session's real service */
+        }
+        if (!c->req.domain) {
+            return aud_command(c, msg, cap);
+        }
+    }
+    if (!c->parsed || c->req.control || c->req.tipc || !c->req.domain) {
+        return false;
+    }
+    if (c->req.domain_cmd != 2 && !c->req.cmif) {
+        return false;
+    }
+    uint32_t id = c->req.object_id;
+    bool local_target = is_local_id(id);
+    uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
+    uint32_t result = O2N_IPC_RC_UNKNOWN_COMMAND;
+    uint32_t out_obj = 0;
+    uint8_t out_tag = 0;
+    uint8_t out_data[16];
+    uint32_t out_size = 0;
+
+    if (c->req.domain_cmd == 2) {
+        /* Close: a local object is closed here; a real one goes to the
+           service (and is dropped from the table on its reply). */
+        if (!local_target) {
             return false;
         }
-        if (!c->req.control && !c->req.domain)
-            return aud_command(c, msg, cap);
-    }
-
-    if (!c->parsed || c->req.control || c->req.tipc || !c->req.domain) return false;
-    if (c->req.domain_cmd == 2u) {
-        if (!is_local_id(c->req.object_id)) return false;
-        obj_del(c->handle, c->req.object_id);
-        write_reply(msg, cap, 0u, NULL, 0u, NULL, 0u);
-        c->local = true;
-        return true;
-    }
-    if (c->req.domain_cmd != 1u || !c->req.cmif) return false;
-
-    bool passes_local = false;
-    for (uint32_t i = 0; i < c->req.num_in_objects && i < 4u; i++) {
-        if (is_local_id(c->req.in_objects[i])) { passes_local = true; break; }
-    }
-    bool local_target = is_local_id(c->req.object_id);
-    if (c->iface == O2N_IF_FS_PROXY && c->req.cmd >= 200u && c->req.cmd < 300u &&
-        first_seen(c->iface, c->req.cmd, 14u)) {
-        O2N_INFO("ipc %s: fsp-srv cmd %u", c->name, c->req.cmd);
-    }
-
-    uint8_t out[16];
-    o2n_memset(out, 0, sizeof(out));
-    uint32_t out_size = 0, out_obj = 0, result = 0;
-    O2nIface child = O2N_IF_NONE;
-    uint8_t out_tag = 0;
-
-    if (passes_local && !local_target) {
-        if (first_seen(c->iface, c->req.cmd, 3u))
-            O2N_ERR("ipc %s %s %u: local object passed to console service",
-                    c->name, o2n_iface_name(c->iface), c->req.cmd);
-        result = O2N_IPC_RC_UNKNOWN_COMMAND;
-    } else if (local_target || o2n_iface_local(c->iface)) {
-        if (!local_command(c, c->req.cmd, msg, cap, out, &out_size, &result)) {
-            if (first_seen(c->iface, c->req.cmd, 1u))
-                O2N_INFO("ipc %s %s %u: unhandled local command",
-                         c->name, o2n_iface_name(c->iface), c->req.cmd);
-            result = O2N_IPC_RC_UNKNOWN_COMMAND;
-        }
+        obj_del(c->handle, id);
+        result = 0;
+    } else if (c->req.domain_cmd != 1) {
+        return false;
     } else {
-        int cls = o2n_iface_classify(c->iface, c->req.cmd);
-        if (c->iface == O2N_IF_NONE || cls == O2N_CMD_SWITCH1) return false;
-        if (cls == O2N_CMD_RUNTIME) {
-            child = o2n_iface_child(c->iface, c->req.cmd);
-            bool ready = false;
-            if (child == O2N_IF_FS_ROM_STORAGE && c->req.cmd == 200u) {
-                ready = (__atomic_load_n(&g_rom, __ATOMIC_ACQUIRE) != NULL);
-            } else if (child == O2N_IF_FS_ROM_STORAGE && c->req.cmd == 202u && g_aoc_count > 0u) {
-                O2nIpcMsg m;
-                if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) == 0 && m.payload_size >= 16u) {
-                    uint64_t did = o2n_rd64(m.payload + 8u);
-                    bool found = false;
-                    for (uint32_t k = 0; k < g_aoc_count; k++) {
-                        if (g_aoc_ids[k] == did) { out_tag = (uint8_t)(k + 1u); found = true; break; }
-                    }
-                    if (!found) {
-                        result = O2N_FS_RC_TARGET_NOT_FOUND;
-                        goto reply;
-                    }
-                    ready = true;
-                }
+        bool passes_local = false;
+        for (uint32_t k = 0; k < c->req.num_in_objects && k < 4; k++) {
+            passes_local |= is_local_id(c->req.in_objects[k]);
+        }
+        O2nIface iface = c->iface;
+        /* Which fs open commands the game uses for its data (add-on content
+           among them), with the first argument words: once each. */
+        if (iface == O2N_IF_FS_PROXY && cmd >= 200 && cmd < 300 && first_seen(iface, cmd, 7)) {
+            O2nIpcMsg pm;
+            if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &pm) == 0 && pm.payload &&
+                pm.payload_size >= 16) {
+                O2N_INFO("ipc %s.%u fsp-srv command %u, arguments 0x%lx 0x%lx", c->name, id, cmd,
+                         (unsigned long)o2n_rd64(pm.payload), (unsigned long)o2n_rd64(pm.payload + 8));
+            } else {
+                O2N_INFO("ipc %s.%u fsp-srv command %u", c->name, id, cmd);
             }
-            if (!ready) {
-                if (first_seen(c->iface, c->req.cmd, 5u))
-                    O2N_INFO("ipc %s %s %u: runtime child not ready, forwarding",
-                             c->name, o2n_iface_name(c->iface), c->req.cmd);
+        }
+        if (passes_local && !local_target) {
+            if (first_seen(iface, cmd, 3)) {
+                O2N_ERR("ipc %s.%u %s command %u passes a runtime-local object to the service; "
+                        "answered here with 0x%x",
+                        c->name, id, o2n_iface_name(iface), cmd, result);
+            }
+        } else if (local_target || o2n_iface_local(iface)) {
+            uint32_t lrc;
+            if (local_command(c, cmd, msg, cap, out_data, &out_size, &lrc)) {
+                result = lrc;
+            } else if (first_seen(iface, cmd, 1)) {
+                O2N_INFO("ipc %s.%u %s command %u: runtime-local object; not implemented, "
+                         "answered with 0x%x",
+                         c->name, id, o2n_iface_name(iface), cmd, result);
+            }
+        } else {
+            O2nCmdClass cls = o2n_iface_classify(iface, cmd);
+            if (iface == O2N_IF_NONE || cls == O2N_CMD_SWITCH1) {
                 return false;
             }
-            uint32_t n = __atomic_fetch_add(&g_local_next, 1u, __ATOMIC_RELAXED) + 1u;
-            out_obj = O2N_IPC_LOCAL_ID_BASE + ((n & 0xFFFFu) ? (n & 0xFFFFu) : 1u);
-            result = 0u;
-        } else if (cls == O2N_CMD_UNCLASSIFIED) {
-            if (first_seen(c->iface, c->req.cmd, 2u))
-                O2N_INFO("ipc %s %s %u: unclassified command forwarded",
-                         c->name, o2n_iface_name(c->iface), c->req.cmd);
-            return false;
-        } else {
-            child = o2n_iface_child(c->iface, c->req.cmd);
-            if (c->iface == O2N_IF_LDN_USER && c->req.cmd == 106u) {
-                if (first_seen(c->iface, c->req.cmd, 0u))
-                    O2N_INFO("ipc %s %s %u: answered locally (0)",
-                             c->name, o2n_iface_name(c->iface), c->req.cmd);
-                result = 0u;
+            /* Switch 1 ldn refuses SetProtocol value 2 (2203-0029), so command
+               106 stays intercepted here. */
+            if (cls == O2N_CMD_RUNTIME) {
+                O2nIface child = o2n_iface_child(iface, cmd);
+                bool ready = false;
+                if (child == O2N_IF_FS_ROM_STORAGE && cmd == 200) {
+                    ready = __atomic_load_n(&g_rom, __ATOMIC_ACQUIRE) != NULL;
+                } else if (child == O2N_IF_FS_ROM_STORAGE && cmd == 202 && g_aoc_count > 0) {
+                    O2nIpcMsg m;
+                    if (o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &m) == 0 && m.cmif &&
+                        m.payload && m.payload_size >= 16) {
+                        uint64_t data_id = o2n_rd64(m.payload + 8);
+                        for (uint32_t k = 0; k < g_aoc_count; k++) {
+                            if (g_aoc_ids[k] == data_id) {
+                                ready = true;
+                                out_tag = (uint8_t)(k + 1);
+                                break;
+                            }
+                        }
+                        if (!ready) {
+                            result = O2N_FS_RC_TARGET_NOT_FOUND;
+                            goto reply;
+                        }
+                    }
+                }
+                if (!ready) {
+                    if (first_seen(iface, cmd, 5)) {
+                        O2N_INFO("ipc %s.%u %s command %u: the runtime has nothing to serve "
+                                 "it with; sending it",
+                                 c->name, id, o2n_iface_name(iface), cmd);
+                    }
+                    return false;
+                }
+                uint32_t n = __atomic_add_fetch(&g_local_next, 1, __ATOMIC_RELAXED);
+                out_obj = O2N_IPC_LOCAL_ID_BASE + (n & 0xFFFFu ? n & 0xFFFFu : 1);
+                result = 0;
+                O2N_INFO("ipc %s.%u %s command %u: answered by the runtime, local %s object 0x%x",
+                         c->name, id, o2n_iface_name(iface), cmd, o2n_iface_name(child), out_obj);
+                goto reply;
+            }
+            if (cls == O2N_CMD_UNCLASSIFIED) {
+                if (first_seen(iface, cmd, 2)) {
+                    O2N_INFO("ipc %s.%u %s command %u is in neither the Switch 1 nor the "
+                             "Switch 2 table; sending it",
+                             c->name, id, o2n_iface_name(iface), cmd);
+                }
+                return false;
+            }
+            O2nIface child = o2n_iface_child(iface, cmd);
+            if (iface == O2N_IF_LDN_USER && cmd == 106) {
+                /* SetProtocol on the domain form of the local wireless
+                   service (ldn_command does the plain form): success. */
+                result = 0;
+                if (first_seen(iface, cmd, 0)) {
+                    O2N_INFO("ipc %s.%u local wireless command 106 (SetProtocol, Switch 2 "
+                             "only): answered here",
+                             c->name, id);
+                }
             } else if (child != O2N_IF_NONE && o2n_iface_local(child)) {
-                uint32_t n = __atomic_fetch_add(&g_local_next, 1u, __ATOMIC_RELAXED) + 1u;
-                out_obj = O2N_IPC_LOCAL_ID_BASE + ((n & 0xFFFFu) ? (n & 0xFFFFu) : 1u);
-                result = 0u;
-            } else {
-                if (first_seen(c->iface, c->req.cmd, 0u))
-                    O2N_INFO("ipc %s %s %u: Switch 2 command answered unknown",
-                             c->name, o2n_iface_name(c->iface), c->req.cmd);
-                result = O2N_IPC_RC_UNKNOWN_COMMAND;
+                uint32_t n = __atomic_add_fetch(&g_local_next, 1, __ATOMIC_RELAXED);
+                out_obj = O2N_IPC_LOCAL_ID_BASE + (n & 0xFFFFu ? n & 0xFFFFu : 1);
+                result = 0;
+                O2N_INFO("ipc %s.%u %s command %u (Switch 2 only): local %s object 0x%x", c->name,
+                         id, o2n_iface_name(iface), cmd, o2n_iface_name(child), out_obj);
+            } else if (first_seen(iface, cmd, 0)) {
+                O2N_INFO("ipc %s.%u %s command %u is Switch 2 only; not sent, answered with "
+                         "0x%x",
+                         c->name, id, o2n_iface_name(iface), cmd, result);
             }
         }
     }
-
 reply:
-    write_reply(msg, cap, result, out_size ? out : NULL, out_size,
-                out_obj ? &out_obj : NULL, out_obj ? 1u : 0u);
-    if (out_obj) obj_set_tag(c->handle, out_obj, child, out_tag);
-    if (close_out && n_close) {
-        uint32_t nc = 0;
-        for (uint32_t i = 0; i < c->req.num_move; i++) {
-            uint32_t idx = c->req.num_copy + i;
-            if (idx < O2N_IPC_MAX_HANDLES) close_out[nc++] = c->req.handles[idx];
-        }
-        *n_close = nc;
+    if (!write_reply(msg, cap, result, out_data, out_size, &out_obj, out_obj ? 1 : 0)) {
+        return false;
+    }
+    if (out_obj) {
+        obj_set_tag(c->handle, out_obj, o2n_iface_child(c->iface, cmd), out_tag);
+    }
+    /* A real send moves these handles to the service; here they are closed. */
+    for (uint32_t k = c->req.num_copy; k < c->req.num_copy + c->req.num_move &&
+                                       k < O2N_IPC_MAX_HANDLES;
+         k++) {
+        close_out[(*n_close)++] = c->req.handles[k];
     }
     c->local = true;
     return true;
 }
 
-static void dump_words(const char *what, const uint8_t *b) {
-    char hex[16u * 9u + 8u];
-    size_t pos = 0;
-    for (int i = 0; i < 16; i++)
-        pos += (size_t)o2n_snprintf(hex + pos, sizeof(hex) - pos,
-                                    i ? " %08x" : "%08x", o2n_rd32(b + (size_t)i * 4u));
-    O2N_INFO("ipc raw %s: %s", what, hex);
-}
-
-static const char *kind_of(const O2nIpcMsg *r) {
-    if (r->tipc) return "tipc";
-    if (r->control) return "ctrl";
-    if (r->type == 2u) return "close";
-    if (r->cmif) return "cmif";
-    return "hipc";
-}
-
-static size_t b64url(const uint8_t *in, size_t n, char *out) {
-    static const char k_tbl[] =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    size_t o = 0;
-    for (size_t i = 0; i < n; i += 3u) {
-        uint32_t v = (uint32_t)in[i] << 16;
-        if (i + 1u < n) v |= (uint32_t)in[i + 1u] << 8;
-        if (i + 2u < n) v |= (uint32_t)in[i + 2u];
-        out[o++] = k_tbl[(v >> 18) & 63u];
-        out[o++] = k_tbl[(v >> 12) & 63u];
-        if (i + 1u < n) out[o++] = k_tbl[(v >> 6) & 63u];
-        if (i + 2u < n) out[o++] = k_tbl[v & 63u];
+static void dump_words(const char *what, const uint8_t *b)
+{
+    char line[16 * 9 + 1];
+    size_t p = 0;
+    for (unsigned k = 0; k < 16; k++) {
+        p += (size_t)o2n_snprintf(line + p, sizeof(line) - p, "%s%08x", k ? " " : "",
+                                  o2n_rd32(b + 4 * k));
     }
-    out[o] = '\0';
+    O2N_INFO("ipc raw %s: %s", what, line);
+}
+
+static const char *kind_of(const O2nIpcMsg *r)
+{
+    if (r->tipc) {
+        return "tipc";
+    }
+    if (r->control) {
+        return "ctrl";
+    }
+    if (r->type == 2) {
+        return "close";
+    }
+    return r->cmif ? "cmif" : "hipc";
+}
+
+/* --- Cloud Islands: network service account and custom TLS CA trust -------
+   With Nintendo hosts blocked on emuMMC, account ID token fetches fail with
+   2123-0011 and halt online menus. For self-hosted LAN servers (when a CA is
+   provided in boot.c), failed EnsureIdTokenCacheAsync and licence fetches
+   report success, LoadIdTokenCache yields an unsigned JWT whose "sub" matches
+   this console's own account ID (GetAccountId) so consoles stay distinct on
+   the local server, licence kind reports 1 (subscriber), and built-in root
+   certificates return the self-hosted CA. */
+static uint64_t g_acc_nsa;
+static const uint8_t *g_cloud_ca;
+static size_t g_cloud_ca_size;
+
+void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size)
+{
+    g_cloud_ca = der;
+    g_cloud_ca_size = size;
+}
+
+static size_t b64url(const uint8_t *in, size_t n, char *out)
+{
+    static const char t[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    size_t o = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)in[i] << 16;
+        if (i + 1 < n) v |= (uint32_t)in[i + 1] << 8;
+        if (i + 2 < n) v |= in[i + 2];
+        out[o++] = t[(v >> 18) & 63];
+        out[o++] = t[(v >> 12) & 63];
+        if (i + 1 < n) out[o++] = t[(v >> 6) & 63];
+        if (i + 2 < n) out[o++] = t[v & 63];
+    }
     return o;
 }
 
-static bool acc_ssl_fix(O2nIpcCall *c, void *msg, size_t cap,
-                        const O2nIpcMsg *resp, uint32_t *result) {
-    if (!c->parsed || !c->req.cmif || c->req.control || c->local || !c->req.domain) return false;
-    static uint32_t s_acc_log;
-    if (c->iface == O2N_IF_ACC_MANAGER && c->req.cmd == 1u && *result == 0u &&
-        resp->payload_size >= 8u) {
+/* Rewrites the reply in msg; returns true and sets *result if it did. */
+static bool acc_ssl_fix(O2nIpcCall *c, void *msg, size_t cap, const O2nIpcMsg *resp,
+                        uint32_t *result)
+{
+    if (!c->parsed || !c->req.cmif || c->req.control || c->local || !c->req.domain) {
+        return false;
+    }
+    uint32_t cmd = c->req.cmd, rc = *result;
+    if (c->iface == O2N_IF_ACC_MANAGER && cmd == 1 && rc == 0 && resp->payload &&
+        resp->payload_size >= 8) {
         g_acc_nsa = o2n_rd64(resp->payload);
         return false;
     }
-    if (c->iface == O2N_IF_ACC_MANAGER && c->req.cmd == 0u && *result != 0u) {
-        *result = 0u;
-        return write_reply(msg, cap, 0u, NULL, 0u, NULL, 0u);
+    if (c->iface == O2N_IF_ACC_MANAGER && cmd == 0 && rc != 0) {
+        O2N_INFO("Cloud Islands: network service account check 0x%x -> success", rc);
+        *result = 0;
+        return write_reply(msg, cap, 0, NULL, 0, NULL, 0);
     }
-    if ((c->iface == O2N_IF_ACC_ASYNC || c->iface == O2N_IF_ACC_LICENSE_ASYNC) &&
-        c->req.cmd == 3u && *result != 0u) {
-        if (__atomic_fetch_add(&s_acc_log, 1u, __ATOMIC_RELAXED) < 4u)
-            O2N_INFO("ipc %s: acc async cmd 3 result 0x%x rewritten to 0", c->name, *result);
-        *result = 0u;
-        return write_reply(msg, cap, 0u, NULL, 0u, NULL, 0u);
+    if ((c->iface == O2N_IF_ACC_ASYNC || c->iface == O2N_IF_ACC_LICENSE_ASYNC) && cmd == 3 &&
+        rc != 0) {
+        static uint32_t seen;
+        if (seen++ < 4) {
+            O2N_INFO("Cloud Islands: %s result 0x%x -> success",
+                     c->iface == O2N_IF_ACC_ASYNC ? "ID token fetch" : "licence fetch", rc);
+        }
+        *result = 0;
+        return write_reply(msg, cap, 0, NULL, 0, NULL, 0);
     }
-    if (c->iface == O2N_IF_ACC_LICENSE_ASYNC && c->req.cmd == 100u) {
-        uint8_t out[4];
-        o2n_wr32(out, 1u);
-        *result = 0u;
-        return write_reply(msg, cap, 0u, out, 4u, NULL, 0u);
+    if (c->iface == O2N_IF_ACC_LICENSE_ASYNC && cmd == 100) {
+        uint8_t d[4];
+        o2n_wr32(d, 1);
+        O2N_INFO("Cloud Islands: licence kind (console 0x%x) -> 1 (subscriber)", rc);
+        *result = 0;
+        return write_reply(msg, cap, 0, d, 4, NULL, 0);
     }
-    if (c->iface == O2N_IF_ACC_MANAGER && (c->req.cmd == 3u || c->req.cmd == 4u)) {
-        static const char k_hdr[] = "{\"alg\":\"none\",\"typ\":\"JWT\"}";
-        char pay[64];
-        size_t pl = (size_t)o2n_snprintf(pay, sizeof(pay), "{\"sub\":\"%016lx\"}",
-                                         (unsigned long)g_acc_nsa);
-        char tok[160];
-        size_t n = b64url((const uint8_t *)k_hdr, sizeof(k_hdr) - 1u, tok);
+    if (c->iface == O2N_IF_ACC_MANAGER && (cmd == 3 || cmd == 4)) {
+        /* Command 4 is the Switch 2 LoadIdTokenCache form (Switch 1 only
+           implements command 3 and returns 0x35e7c on 4); supply the same
+           unsigned JWT on both so the game does not retry indefinitely. */
+        static const char hdr[] = "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0"; /* {"alg":"none","typ":"JWT"} */
+        char claims[48], tok[160];
+        static const char hex[] = "0123456789abcdef";
+        o2n_memcpy(claims, "{\"sub\":\"", 8);
+        for (int k = 0; k < 16; k++) {
+            claims[8 + k] = hex[(g_acc_nsa >> (60 - 4 * k)) & 15];
+        }
+        o2n_memcpy(claims + 24, "\"}", 2);
+        size_t n = sizeof(hdr) - 1;
+        o2n_memcpy(tok, hdr, n);
         tok[n++] = '.';
-        n += b64url((const uint8_t *)pay, pl, tok + n);
+        n += b64url((const uint8_t *)claims, 26, tok + n);
         tok[n++] = '.';
-        tok[n] = '\0';
         if (!c->req.num_recv || c->req.recv_size < n || !g_acc_nsa) {
-            O2N_ERR("ipc %s: cannot write ID token cache (recv=%lu need=%lu nsa=%lx)",
-                    c->name, (unsigned long)c->req.recv_size, (unsigned long)n,
-                    (unsigned long)g_acc_nsa);
+            O2N_ERR("Cloud Islands: ID token: buffer 0x%lx bytes, account ID %s; console's answer "
+                    "0x%x kept", (unsigned long)c->req.recv_size, g_acc_nsa ? "known" : "unknown",
+                    rc);
             return false;
         }
         o2n_memcpy((void *)(uintptr_t)c->req.recv_addr, tok, n);
-        if (__atomic_fetch_add(&s_acc_log, 1u, __ATOMIC_RELAXED) < 4u)
-            O2N_INFO("ipc %s: synthesized unsigned ID token (%lu bytes)", c->name, (unsigned long)n);
-        uint8_t out[4];
-        o2n_wr32(out, (uint32_t)n);
-        *result = 0u;
-        return write_reply(msg, cap, 0u, out, 4u, NULL, 0u);
+        uint8_t d[4];
+        o2n_wr32(d, (uint32_t)n);
+        static uint32_t told;
+        if (told++ < 4) {
+            O2N_INFO("Cloud Islands: ID token (command %u, console 0x%x) -> unsigned token for "
+                     "account %016lx, %lu bytes", cmd, rc, (unsigned long)g_acc_nsa,
+                     (unsigned long)n);
+        }
+        *result = 0;
+        return write_reply(msg, cap, 0, d, 4, NULL, 0);
     }
-    if (c->iface == O2N_IF_SSL_ROOT && g_cloud_ca) {
-        uint32_t need = (uint32_t)(0x18u + g_cloud_ca_size);
-        if (c->req.cmd == 3u) {
-            uint8_t out[4];
-            o2n_wr32(out, need);
-            *result = 0u;
-            return write_reply(msg, cap, 0u, out, 4u, NULL, 0u);
+    if (c->iface == O2N_IF_SSL_ROOT && g_cloud_ca && (cmd == 2 || cmd == 3)) {
+        uint32_t need = 0x18 + (uint32_t)g_cloud_ca_size;
+        uint8_t d[4];
+        if (cmd == 3) {
+            o2n_wr32(d, need);
+            O2N_INFO("Cloud Islands: certificate buffer size (console 0x%x) -> 0x%x", rc, need);
+            *result = 0;
+            return write_reply(msg, cap, 0, d, 4, NULL, 0);
         }
-        if (c->req.cmd == 2u) {
-            if (!c->req.num_recv || c->req.recv_size < need) {
-                O2N_ERR("ipc %s: ssl CA buffer too small (%lu < %u)",
-                        c->name, (unsigned long)c->req.recv_size, need);
-                return false;
-            }
-            uint8_t *dst = (uint8_t *)(uintptr_t)c->req.recv_addr;
-            o2n_wr32(dst, 1u);
-            o2n_wr32(dst + 4u, 1u);
-            wr64_le(dst + 8u, g_cloud_ca_size);
-            wr64_le(dst + 16u, 0x18ull);
-            o2n_memcpy(dst + 0x18u, g_cloud_ca, g_cloud_ca_size);
-            uint8_t out[4];
-            o2n_wr32(out, 1u);
-            *result = 0u;
-            return write_reply(msg, cap, 0u, out, 4u, NULL, 0u);
+        if (!c->req.num_recv || c->req.recv_size < need) {
+            O2N_ERR("Cloud Islands: certificates: buffer 0x%lx bytes < 0x%x; console's answer kept",
+                    (unsigned long)c->req.recv_size, need);
+            return false;
         }
+        uint8_t *b = (uint8_t *)(uintptr_t)c->req.recv_addr;
+        o2n_wr32(b, 1);                       /* certificate ID */
+        o2n_wr32(b + 4, 1);                   /* status: enabled, trusted */
+        o2n_wr64(b + 8, g_cloud_ca_size);     /* size */
+        o2n_wr64(b + 16, 0x18);               /* offset of the DER */
+        o2n_memcpy(b + 0x18, g_cloud_ca, g_cloud_ca_size);
+        o2n_wr32(d, 1);
+        O2N_INFO("Cloud Islands: built-in certificates (console 0x%x) -> the home server's CA",
+                 rc);
+        *result = 0;
+        return write_reply(msg, cap, 0, d, 4, NULL, 0);
     }
     return false;
 }
 
-static void ssl_import_ca(O2nIpcCall *c, void *msg, size_t cap, uint32_t ctx) {
+/* Island storage HTTPS uses ISslService 100 (CreateContextForSystem) without
+   importing a custom root CA, so DoHandshake fails against a self-hosted
+   server. Right after a context is created, inject ISslContext 4
+   (ImportServerPki, DER format = 1) on the same session, then restore the
+   original reply. */
+static void ssl_import_ca(O2nIpcCall *c, void *msg, size_t cap, uint32_t ctx)
+{
     size_t len = cap < LDN_MSG_MAX ? cap : LDN_MSG_MAX;
-    if (!g_cloud_ca || !c->send || len < 0x50u) return;
-    uint8_t saved[LDN_MSG_MAX];
+    if (!g_cloud_ca || !c->send || len < 0x50) {
+        return;
+    }
+    static uint8_t saved[LDN_MSG_MAX];
     o2n_memcpy(saved, msg, len);
     uint8_t *b = (uint8_t *)msg;
-    o2n_memset(b, 0, 0x50u);
-    o2n_wr32(b, 4u | (1u << 20));
-    o2n_wr32(b + 4u, 17u);
-    a_desc_write(b + 8u, (uint64_t)(uintptr_t)g_cloud_ca, g_cloud_ca_size);
-    b[32] = 1u;
-    o2n_wr32(b + 36u, ctx);
-    o2n_wr32(b + 48u, MAGIC_SFCI);
-    o2n_wr32(b + 56u, 4u); /* ImportServerPki */
-    o2n_wr32(b + 64u, 1u); /* DER */
+    uint64_t addr = (uint64_t)(uintptr_t)g_cloud_ca, size = g_cloud_ca_size;
+    o2n_memset(b, 0, 0x50);
+    o2n_wr32(b, (c->req.type & 0xF) | (1u << 20)); /* one A buffer */
+    o2n_wr32(b + 4, 13);                           /* 16 padding + 16 + 16 + 4 bytes */
+    o2n_wr32(b + 8, (uint32_t)size);
+    o2n_wr32(b + 12, (uint32_t)addr);
+    o2n_wr32(b + 16, (uint32_t)(((addr >> 36) & 7) << 2) | (uint32_t)(((size >> 32) & 0xF) << 24) |
+                         (uint32_t)(((addr >> 32) & 0xF) << 28));
+    b[32] = 1; /* domain SendMessage, no input objects */
+    b[33] = 0;
+    b[34] = 16 + 4;
+    b[35] = 0;
+    o2n_wr32(b + 36, ctx);
+    o2n_wr32(b + 48, MAGIC_SFCI);
+    o2n_wr32(b + 52, 0);
+    o2n_wr32(b + 56, 4); /* ImportServerPki */
+    o2n_wr32(b + 60, 0);
+    o2n_wr32(b + 64, 1); /* CertificateFormat DER */
     uint32_t krc = c->send(c->send_ctx, c->handle, msg, cap);
+    uint32_t rc = 0xffffffffu;
+    O2nIpcMsg r;
+    if (krc == 0 && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &r) == 0 && r.cmif) {
+        rc = r.result;
+    }
     o2n_memcpy(msg, saved, len);
-    static uint32_t s_ca_log;
-    if (krc) O2N_ERR("ipc %s: ImportServerPki failed (kernel 0x%x)", c->name, krc);
-    else if (__atomic_fetch_add(&s_ca_log, 1u, __ATOMIC_RELAXED) < 4u)
-        O2N_INFO("ipc %s: imported cloud CA (%lu bytes) into SSL context %u",
-                 c->name, (unsigned long)g_cloud_ca_size, ctx);
+    static uint32_t told;
+    if (krc != 0 || rc != 0) {
+        O2N_ERR("Cloud Islands: ssl context %u: importing the home CA failed (kernel 0x%x, "
+                "result 0x%x); island storage will not connect", ctx, krc, rc);
+    } else if (told++ < 4) {
+        O2N_INFO("Cloud Islands: ssl context %u trusts the home CA (ImportServerPki)", ctx);
+    }
 }
 
-void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int trace_mode) {
-    if (c->scratch && g_scratch_free) {
-        g_scratch_free(c->scratch);
+void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int trace_mode)
+{
+    if (c->scratch) {
+        if (g_scratch_free) {
+            g_scratch_free(c->scratch);
+        }
         c->scratch = NULL;
     }
-
     O2nIpcMsg resp;
-    o2n_memset(&resp, 0, sizeof(resp));
     bool have_resp = false;
     uint32_t result = kernel_rc;
-
-    if (kernel_rc == 0u && c->parsed && c->req.type != 2u) {
-        int rmode = c->req.tipc ? O2N_IPC_RESPONSE_TIPC : O2N_IPC_RESPONSE_CMIF;
-        if (o2n_ipc_parse(msg, cap, rmode, &resp) == 0) {
-            have_resp = true;
+    if (kernel_rc == 0 && c->parsed && c->req.type != 2) {
+        int mode = c->req.tipc ? O2N_IPC_RESPONSE_TIPC : O2N_IPC_RESPONSE_CMIF;
+        have_resp = o2n_ipc_parse(msg, cap, mode, &resp) == 0 && (resp.cmif || resp.tipc);
+        if (have_resp) {
             result = resp.result;
-            if (acc_ssl_fix(c, msg, cap, &resp, &result))
-                have_resp = (o2n_ipc_parse(msg, cap, rmode, &resp) == 0);
+            if (acc_ssl_fix(c, msg, cap, &resp, &result)) {
+                have_resp = o2n_ipc_parse(msg, cap, mode, &resp) == 0 && (resp.cmif || resp.tipc);
+            }
         }
     }
-
-    bool closed = (c->parsed && c->req.type == 2u && kernel_rc == O2N_IPC_KERNEL_SESSION_CLOSED);
-    bool fail = (result != 0u && !closed);
+    /* A close request ends with the kernel's "connection closed" (0xf601)
+       once the server has closed the session: the expected answer (libnx
+       ignores it), not a failure. The game still gets the kernel's result. */
+    bool closed = c->parsed && c->req.type == 2 && kernel_rc == O2N_IPC_KERNEL_SESSION_CLOSED;
+    bool fail = result != 0 && !closed;
     c->result = result;
-
-    __atomic_store_n(&g_vib_trace, (trace_mode != O2N_TRACE_OFF) ? 1u : 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_vib_trace, trace_mode != O2N_TRACE_OFF, __ATOMIC_RELAXED);
     if (trace_mode != O2N_TRACE_OFF && have_resp && c->parsed && c->req.cmif && !c->req.control &&
-        o2n_strncmp(c->name, "hid", 3u) == 0 && c->req.cmd == 200u && resp.payload_size >= 8u) {
-        O2N_INFO("vibration: device info type=%u pos=%u",
-                 o2n_rd32(resp.payload), o2n_rd32(resp.payload + 4u));
+        c->req.cmd == 200 && o2n_strncmp(c->name, "hid", 3) == 0 && resp.payload &&
+        resp.payload_size >= 8) {
+        O2N_INFO("vibration: GetVibrationDeviceInfo -> 0x%x: device type %u, position %u", result,
+                 o2n_rd32(resp.payload), o2n_rd32(resp.payload + 4));
     }
 
-    if (have_resp && result == 0u && c->parsed && c->req.control && c->req.cmd == 0u &&
-        resp.payload_size >= 4u) {
-        domain_make(c->handle);
-        uint32_t root_id = o2n_rd32(resp.payload);
-        O2nIface rif = o2n_iface_root(c->name);
-        if (rif != O2N_IF_NONE) {
-            obj_set(c->handle, root_id, rif);
-            O2N_INFO("ipc %s: domain root object %u is %s",
-                     c->name, root_id, o2n_iface_name(rif));
+    /* ConvertCurrentObjectToDomain answers with the root object's ID. */
+    if (have_resp && result == 0 && c->req.control && c->req.cmd == 0 && resp.payload &&
+        resp.payload_size >= 4) {
+        uint32_t d = domain_make(c->handle);
+        uint32_t root = o2n_rd32(resp.payload);
+        O2nIface k = o2n_iface_root(c->name);
+        obj_set(c->handle, root, k);
+        if (k != O2N_IF_NONE) {
+            O2N_INFO("ipc %s: domain %u, root object %u (%s)", c->name, d, root,
+                     o2n_iface_name(k));
         }
     }
-
+    /* Follow the objects that known getters return (no other output data,
+       so the ID is the first word after the CMIF header). */
+    if (have_resp && !c->local && c->iface == O2N_IF_LDN_USER && c->parsed && c->req.cmif &&
+        ldn_dump_cmd(c->req.cmd) && c->req.cmd != 206) {
+        ldn_dump(c, c->req.cmd, msg, cap, true);
+    }
     if (have_resp && !c->local) {
-        if (c->iface == O2N_IF_LDN_USER && c->req.cmif && c->req.cmd != 206u &&
-            ldn_dump_cmd(c->req.cmd))
-            ldn_dump(c, c->req.cmd, msg, cap, true);
         bsd_log_reply(c, &resp, result);
     }
-
-    if (have_resp && result == 0u && !c->local && resp.domain &&
-        resp.num_out_objects >= 1u && resp.payload_size >= 4u) {
-        uint32_t oid = o2n_rd32(resp.payload);
-        if (c->iface == O2N_IF_SSL_ROOT && !c->req.control && c->req.cmif &&
-            (c->req.cmd == 0u || c->req.cmd == 100u)) {
-            ssl_import_ca(c, msg, cap, oid);
-            o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &resp);
-        }
-        uint32_t eff_cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
-        O2nIface ch = o2n_iface_child(c->iface, eff_cmd);
-        if (ch != O2N_IF_NONE && !o2n_iface_local(ch))
-            obj_set(c->handle, oid, ch);
+    if (have_resp && result == 0 && !c->local && resp.domain && resp.num_out_objects >= 1 &&
+        resp.payload && resp.payload_size >= 4 && c->iface == O2N_IF_SSL_ROOT && c->req.cmif &&
+        !c->req.control && (c->req.cmd == 0 || c->req.cmd == 100)) {
+        uint32_t ctx = o2n_rd32(resp.payload);
+        ssl_import_ca(c, msg, cap, ctx);
+        have_resp = o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, &resp) == 0 &&
+                    (resp.cmif || resp.tipc);
     }
-
+    if (have_resp && result == 0 && !c->local && resp.domain && resp.num_out_objects >= 1 &&
+        resp.payload && resp.payload_size >= 4) {
+        uint32_t cmd = c->sent_as >= 0 ? (uint32_t)c->sent_as : c->req.cmd;
+        O2nIface child = o2n_iface_child(c->iface, cmd);
+        /* A real object never gets a local interface: the service answered
+           a call the runtime could have answered (fsp-srv 200 without a
+           RomFS), so its object is the service's. */
+        if (!o2n_iface_local(child)) {
+            obj_set(c->handle, o2n_rd32(resp.payload), child);
+        }
+    }
     file_size_reply(c, kernel_rc, &resp, have_resp, result);
     save_size_reply(c, &resp, have_resp, result);
-
-    if (kernel_rc == 0u && !c->local && c->parsed && c->req.domain && c->req.domain_cmd == 2u)
+    if (kernel_rc == 0 && !c->local && c->req.domain && c->req.domain_cmd == 2) {
         obj_del(c->handle, c->req.object_id);
-
-    if (have_resp && result == 0u && !c->local && c->iface == O2N_IF_AM_APP_FUNCS &&
-        c->req.cmd == 21u && resp.payload_size >= 8u &&
-        (size_t)(resp.payload - (const uint8_t *)msg) + 8u <= cap) {
+    }
+    if (have_resp && result == 0 && !c->local && c->iface == O2N_IF_AM_APP_FUNCS &&
+        c->req.cmd == 21 && resp.payload && resp.payload_size >= 8 &&
+        resp.payload >= (const uint8_t *)msg && resp.payload + 8 <= (const uint8_t *)msg + cap) {
         desired_language((uint8_t *)msg + (resp.payload - (const uint8_t *)msg));
     }
-
     if (c->dump) {
         dump_words("request", g_dump_req);
-        if (kernel_rc == 0u && cap >= 64u) dump_words("response", (const uint8_t *)msg);
+        if (kernel_rc == 0 && cap >= 64) {
+            dump_words("response", (const uint8_t *)msg);
+        }
     }
 
-    if (have_resp && result == 0u && resp.num_move > 0u && !c->local) {
-        uint32_t hidx = resp.num_copy < O2N_IPC_MAX_HANDLES ? resp.num_copy : 0u;
-        uint32_t h = resp.handles[hidx];
+    /* Name sessions the response hands out (a local answer named its own). */
+    if (have_resp && result == 0 && resp.num_move > 0 && !c->local) {
+        uint32_t h = resp.handles[resp.num_copy < O2N_IPC_MAX_HANDLES ? resp.num_copy : 0];
         if (c->sm_get) {
             o2n_ipc_name_handle(h, c->sm_name);
-            if (c->aud_open) sess_set_kind(h, SESS_AUD);
-            else if (o2n_strcmp(c->sm_name, "ldr:ro") == 0) sess_set_kind(h, SESS_RO);
-            else if (o2n_strcmp(c->sm_name, "pl:u") == 0) sess_set_kind(h, SESS_PL);
-            else if (o2n_strcmp(c->sm_name, "fsp-srv") == 0) sess_set_kind(h, SESS_FS);
-            else if (o2n_strcmp(c->sm_name, "aoc:u") == 0 && g_aoc_count > 0u) sess_set_kind(h, SESS_AOC);
+            if (c->aud_open) {
+                sess_set_kind(h, SESS_AUD);
+            } else if (o2n_strcmp(c->sm_name, "ldr:ro") == 0) {
+                sess_set_kind(h, SESS_RO);
+            } else if (o2n_strcmp(c->sm_name, "pl:u") == 0) {
+                sess_set_kind(h, SESS_PL);
+            } else if (o2n_strcmp(c->sm_name, "fsp-srv") == 0) {
+                sess_set_kind(h, SESS_FS);
+            } else if (o2n_strcmp(c->sm_name, "aoc:u") == 0 && g_aoc_count > 0) {
+                sess_set_kind(h, SESS_AOC);
+            }
         } else if (!resp.domain) {
-            char nm[O2N_IPC_NAME_MAX];
-            o2n_snprintf(nm, sizeof(nm), "%s:%u", c->name, c->req.cmd);
-            o2n_ipc_name_handle(h, nm);
-            if (o2n_strcmp(c->name, "ldn:u") == 0 && !c->req.control && c->req.cmd == 0u) {
+            char sub[O2N_IPC_NAME_MAX];
+            o2n_snprintf(sub, sizeof(sub), "%s:%u", c->name, c->req.cmd);
+            o2n_ipc_name_handle(h, sub);
+            /* ldn:u's CreateUserLocalCommunicationService (0) hands out the
+               local wireless service the game talks to (ldn_command). */
+            if (!c->req.control && c->req.cmd == 0 && o2n_strcmp(c->name, "ldn:u") == 0) {
                 sess_set_kind(h, SESS_LDN);
-            } else if (c->req.control && (c->req.cmd == 2u || c->req.cmd == 4u)) {
+            }
+            /* CloneCurrentObject (2) and CloneCurrentObjectEx (4). */
+            if (c->req.control && (c->req.cmd == 2 || c->req.cmd == 4)) {
                 domain_share(c->handle, h);
-                uint8_t pk = sess_kind(c->handle);
-                if (pk != SESS_PLAIN) sess_set_kind(h, pk);
+                if (sess_kind(c->handle) != SESS_PLAIN) {
+                    sess_set_kind(h, sess_kind(c->handle));
+                }
             }
         }
     }
 
-    if (kernel_rc == 0u && !closed) {
+    if (kernel_rc == 0 && !closed) {
         applet_end(c, result);
         am_note(c, have_resp ? &resp : NULL);
     }
-
-    uint32_t calls = 0, fails = 0;
-    count(key_of(c->name, &c->req), c, fail, &calls, &fails, &c->streak);
-    if (trace_mode == O2N_TRACE_OFF) return;
-    if (!(trace_mode == O2N_TRACE_ALL || calls < 3u || (fail && fails < 6u))) return;
-
-    int lvl = (calls == 0u || fail) ? O2N_LOG_INFO : O2N_LOG_DEBUG;
-    if (closed) {
-        o2n_log(lvl, "ipc %s close: connection closed (kernel 0x%x, the usual answer to a close)",
-                c->name, kernel_rc);
+    if (trace_mode == O2N_TRACE_OFF) {
+        uint32_t a, b;
+        count(key_of(c->name, &c->req), c, fail, &a, &b, &c->streak);
         return;
     }
-    char extra[64];
-    extra[0] = '\0';
-    if (c->req.domain && c->req.domain_cmd == 2u) {
-        o2n_strlcpy(extra, c->local ? " (close object, local)" : " (close object)", sizeof(extra));
-    } else if (c->local) {
-        o2n_strlcpy(extra, " (local)", sizeof(extra));
+    uint32_t calls, fails;
+    count(key_of(c->name, &c->req), c, fail, &calls, &fails, &c->streak);
+    bool show = trace_mode == O2N_TRACE_ALL || calls < 3 || (fail && fails < 6);
+    if (!show) {
+        return;
+    }
+    char who[80];
+    if (c->req.domain && c->iface != O2N_IF_NONE) {
+        o2n_snprintf(who, sizeof(who), "%s.%u %s", c->name, c->req.object_id,
+                     o2n_iface_name(c->iface));
+    } else if (c->req.domain) {
+        o2n_snprintf(who, sizeof(who), "%s.%u", c->name, c->req.object_id);
+    } else {
+        o2n_strlcpy(who, c->name, sizeof(who));
+    }
+    char extra[48] = "";
+    if (c->local) {
+        o2n_strlcpy(extra, c->req.domain_cmd == 2 ? " (close object, local)" : " (local)",
+                    sizeof(extra));
     } else if (c->sent_as >= 0) {
         o2n_snprintf(extra, sizeof(extra), " (sent as %d)", c->sent_as);
     } else if (c->sm_get) {
         o2n_snprintf(extra, sizeof(extra), " \"%s\"", c->sm_name);
+    } else if (c->req.domain && c->req.domain_cmd == 2) {
+        o2n_strlcpy(extra, " (close object)", sizeof(extra));
     }
-    if (kernel_rc != 0u) {
-        o2n_log(lvl, "ipc %s %s %u%s: kernel 0x%x",
-                c->name, kind_of(&c->req), c->req.cmd, extra, kernel_rc);
-        return;
+    char hs[48] = "";
+    if (have_resp && (resp.num_copy || resp.num_move || resp.num_out_objects)) {
+        o2n_snprintf(hs, sizeof(hs), " [copy %u move %u obj %u]", resp.num_copy, resp.num_move,
+                     resp.num_out_objects);
     }
-    if (!have_resp) {
-        o2n_log(lvl, "ipc %s %s %u%s: done (type %u)",
-                c->name, kind_of(&c->req), c->req.cmd, extra, c->req.type);
-        return;
+    int level = fail ? O2N_LOG_INFO : O2N_LOG_DEBUG;
+    if (calls == 0) {
+        level = O2N_LOG_INFO; /* first use of every command is always shown */
     }
-    char hs[48];
-    hs[0] = '\0';
-    if (resp.num_copy || resp.num_move || resp.num_out_objects)
-        o2n_snprintf(hs, sizeof(hs), " [copy %u move %u obj %u]",
-                     resp.num_copy, resp.num_move, resp.num_out_objects);
-    o2n_log(lvl, "ipc %s %s %u%s -> 0x%x%s",
-            c->name, kind_of(&c->req), c->req.cmd, extra, result, hs);
+    if (closed) {
+        o2n_log(level, "ipc %s close: connection closed (kernel 0x%x, the usual answer to a close)",
+                who, kernel_rc);
+    } else if (kernel_rc != 0) {
+        o2n_log(level, "ipc %s %s %u%s: kernel 0x%x", who, kind_of(&c->req), c->req.cmd, extra,
+                kernel_rc);
+    } else if (!c->parsed || !have_resp) {
+        o2n_log(level, "ipc %s %s %u%s: done (type %u)", who, kind_of(&c->req), c->req.cmd,
+                extra, c->req.type);
+    } else {
+        o2n_log(level, "ipc %s %s %u%s -> 0x%x%s", who, kind_of(&c->req), c->req.cmd, extra,
+                result, hs);
+    }
 }

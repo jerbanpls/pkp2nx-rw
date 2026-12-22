@@ -321,8 +321,8 @@ static void hk_ctor(void **self, int type, int fmt, int mode, int prio) {
     self[1] = d;
     O2N_INFO("movie: decoder %u (%p): %s, output format %d (%s), mode %d (%s), priority %d",
              idx, (void *)self, (type >= 0 && type < 6) ? k_type[type] : "?",
-             fmt, fmt == MV_FMT_NV12 ? "NV12" : "ABGR",
-             mode, mode == MV_MODE_TEX ? "texture" : "CPU", prio);
+             fmt, fmt == MV_FMT_NV12 ? "NV12" : "RGBA",
+             mode, mode == MV_MODE_TEX ? "native texture" : "CPU", prio);
 }
 
 static void hk_dtor(void **self) {
@@ -337,7 +337,7 @@ static void hk_dtor(void **self) {
     uint64_t r_avg = d->rgb_ns / tn;
     uint64_t u_avg = d->up_ns / tn;
     O2N_INFO("movie: decoder %u destroyed: %u packets in, %u pictures out, most held %d; libvpx %lu.%02lu ms a packet (longest %lu ms), to NV12 %lu.%02lu ms; texture frames %lu: to RGBA %lu.%02lu ms, upload %lu.%02lu ms (longest %lu ms)",
-             dec_index(d), (unsigned)d->dec_n, (unsigned)d->pics, d->c.held_max,
+             dec_index(d), d->ncall[C_SEND], d->ncall[C_ACQ_OUT], d->c.held_max,
              (unsigned long)(d_avg / 1000000ull), (unsigned long)((d_avg / 10000ull) % 100ull),
              (unsigned long)(d->dec_max / 1000000ull),
              (unsigned long)(c_avg / 1000000ull), (unsigned long)((c_avg / 10000ull) % 100ull),
@@ -526,9 +526,9 @@ static uint32_t hk_acquire_output(void **self, int32_t *idx, int64_t *pts,
     }
     if (++d->pace_n > PACE_PICS) {
         uint64_t ms = (now - d->pace_t0) / 1000000ull;
-        uint64_t pps = ms ? ((uint64_t)d->pace_n * 1000ull / ms) : 0ull;
+        uint64_t pps = ms ? (PACE_PICS * 1000ull / ms) : 0ull;
         O2N_INFO("movie: decoder %u: %u pictures in %lu ms (%lu per second), stream %ld ms",
-                 dec_index(d), d->pace_n, (unsigned long)ms, (unsigned long)pps,
+                 dec_index(d), PACE_PICS, (unsigned long)ms, (unsigned long)pps,
                  (long)((*pts - d->pace_pts0) / 1000));
         d->pace_n = 0u;
     }

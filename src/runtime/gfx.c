@@ -827,7 +827,7 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn5codec26InitializeEncoderImagePoolEPNS0_25VideoEncoderImagePoolTypeEPvmRKNS0_27VideoEncoderImagePreferenceEj", MISSING},
     {"_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEjttttPvmmS4_mm", MISSING},
     {"_ZN2nn5codec26ReadDecoderOutputImageRgbaEPKNS0_25VideoDecoderImagePoolTypeEjttttPvmm", MISSING},
-    {"_ZN2nn5codec26WriteEncoderInputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEjPKvmmS5_mmtttt", MISSING},
+    {"_ZN2nn5codec26WriteEncoderInputImageNv12EPKNS0_25VideoEncoderImagePoolTypeEjPKvmmS5_mmtttt", MISSING},
     {"_Z24nvnNativeImageInitializeP14NVNnativeImagePK21NVNnativeImageBuilder", MISSING},
     {"_Z22nvnNativeImageFinalizeP14NVNnativeImage", MISSING},
     {"_Z35nvnTextureInitializeFromNativeImageP10NVNtextureP14NVNnativeImage", MISSING},

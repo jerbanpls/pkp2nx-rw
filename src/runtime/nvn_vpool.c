@@ -714,12 +714,12 @@ void o2n_nvn_vpool_destroy(uint32_t slot) {
                     i++;
                     continue;
                 }
-                if (!idled && !vvp->run[i].pending) {
+                if (!idled) { /* once: a pool can have thousands of runs */
                     idle_queues();
                     idled = true;
+                    O2N_INFO("NVN: memory pool %u is finalized while its pages are mapped into virtual memory pool %u; they are unmapped",
+                             slot, s);
                 }
-                O2N_INFO("NVN: memory pool %u is finalized while its pages are mapped into virtual memory pool %u; they are unmapped",
-                         slot, s);
                 run_unmap(vh, vvp, i);
             }
         }
@@ -868,12 +868,14 @@ struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu,
 const char *o2n_nvn_ximg_find(const struct NvnXImg *x, uint64_t addr, uint64_t *off, bool near) {
     uint64_t best = UINT64_MAX;
     const char *best_name = NULL;
+    if (!x) /* most pools have no image mappings; the fault report asks for all */
+        return NULL;
     for (int i = 0; i < XIMG_MAPS; i++) {
         uint64_t g = ximg_gpu(x, i);
         if (!g)
             continue;
         const char *name = k_xr_name[i == 0 ? XR_GENERIC : XR_DEPTH];
-        if (addr >= g && addr < g + x->size) {
+        if (addr >= g && addr - g < x->size) {
             *off = addr - g;
             return name;
         }
