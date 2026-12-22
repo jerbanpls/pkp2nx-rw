@@ -1,11 +1,11 @@
-/*
- * The nn::codec decoder's worker (vdec_priv.h): a libnx thread that takes
- * the decoders' queued packets in turn, decodes them with libvpx (its
- * threads and frame buffers as the movie decoder's, vpx_glue.h), converts
- * each picture to NV12 and hands it to the protocol core. It also makes and
- * frees all of the decoder's memory, for the game threads that ask
- * (requests): input slots, pictures, and everything at Finalize.
- */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
+
+/* The worker of the nn::codec decoders: one libnx thread that decodes the
+   packets of all of them in turn with libvpx, keeps the pictures as NV12, and
+   tells the protocol (vdec_core.c). It also makes and frees all their memory,
+   which the game's threads ask it for. */
+
 #include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,417 +15,415 @@
 #include "o2n/log.h"
 #include "o2n/yuv.h"
 #include "vdec_priv.h"
-#include "vpx_glue.h"
-
 #include "vpx/vp8dx.h"
 #include "vpx/vpx_decoder.h"
+#include "vpx_glue.h"
 
-/* The same stack as the movie decoder's worker, from the newlib heap. */
 #define WORKER_STACK (1u << 20)
-#define WORKER_PRIO 0x2C /* the game's default thread priority */
+#define WORKER_PRIORITY 0x2C /* a game thread's default */
 #define WORKER_CORES 0x7
 #define REPORT_PACKETS 600
-#define IN_MIN (64u << 10)
+#define PACKET_BUFFER_MIN (64u << 10)
 
-static const char *const k_codec[] = {"VP8", "VP9", "H.264", "AV1"};
+/* What only the worker has of a decoder; the place in g_vd.dec is its number. */
+static struct {
+    vpx_codec_ctx_t vpx;
+    bool open;
+    O2nVpxFbSet buffers; /* libvpx's frame buffers */
+} g_own[VD_MAX_DEC];
 
-static Thread g_worker;
-static vpx_codec_ctx_t g_vpx[VD_MAX_DEC];
-static bool g_vpx_on[VD_MAX_DEC];
-static O2nVpxFbSet g_fbs[VD_MAX_DEC];
+/* Logged once a decoder. */
+enum { ONCE_DECODE = 1, ONCE_FORMAT = 2, ONCE_NO_MEMORY = 4, ONCE_SIZE = 8 };
 
-enum {
-    W_ONCE_DECODE = 1u << 0,
-    W_ONCE_FORMAT = 1u << 1,
-    W_ONCE_NOMEM = 1u << 2,
-    W_ONCE_SIZE = 1u << 3,
-};
+static bool once(VdDec *d, uint32_t bit)
+{
+    const bool first = !(d->once & bit);
+    d->once |= bit;
+    return first;
+}
+
+static uint32_t number(const VdDec *d)
+{
+    return d->key & 0xff;
+}
+
+static uint32_t place(const VdDec *d)
+{
+    return (uint32_t)(d - g_vd.dec);
+}
 
 static uint64_t now_ns(void)
 {
     return armTicksToNs(armGetSystemTick());
 }
 
-/* Big blocks from the GPU arena, else the newlib heap. */
-static void *mem_alloc(size_t n)
+static void *block_make(size_t size)
 {
-    void *p = o2n_gpu_arena_alloc(64, n);
-    return p ? p : malloc(n);
+    void *p = o2n_gpu_arena_alloc(64, size);
+    return p ? p : malloc(size);
 }
 
-static void mem_free(void *p)
+static void block_free(void *p)
 {
-    if (!p) {
-        return;
-    }
-    if (o2n_gpu_arena_owns(p)) {
+    if (p && o2n_gpu_arena_owns(p)) {
         o2n_gpu_arena_free(p);
     } else {
         free(p);
     }
 }
 
-/* --- pictures -------------------------------------------------------------------- */
+/* --- pictures ----------------------------------------------------------------- */
 
-/* A free picture of at least need bytes, referenced for the caller; -1 when
-   there is none (logged once per decoder). */
-static int frame_get(VdDec *d, uint32_t need)
+/* A picture that nobody shows, with room for `size` bytes and a reference for
+   the caller: best one that has the room, then one without memory. */
+static VdFrame *frame_get(VdDec *d, uint32_t size)
 {
+    enum { NO_ROOM, EMPTY, FITS };
+    VdFrame *f = NULL;
+    int best = -1;
     o2n_spin_lock(&g_vd.lk);
-    int pick = -1;
-    for (int i = 0; i < VD_MAX_FRAMES && pick < 0; i++) {
-        if (!g_vd.frm[i].refs && g_vd.frm[i].mem && g_vd.frm[i].cap >= need) {
-            pick = i;
+    for (uint32_t k = 0; k < VD_MAX_FRAMES && best != FITS; k++) {
+        VdFrame *at = &g_vd.frm[k];
+        const int is = !at->mem ? EMPTY : at->cap >= size ? FITS : NO_ROOM;
+        if (!at->refs && is > best) {
+            best = is;
+            f = at;
         }
     }
-    for (int i = 0; i < VD_MAX_FRAMES && pick < 0; i++) {
-        if (!g_vd.frm[i].refs && !g_vd.frm[i].mem) {
-            pick = i;
-        }
-    }
-    for (int i = 0; i < VD_MAX_FRAMES && pick < 0; i++) {
-        if (!g_vd.frm[i].refs) {
-            pick = i;
-        }
-    }
-    if (pick >= 0) {
-        g_vd.frm[pick].refs = 1;
+    if (f) {
+        f->refs = 1;
     }
     o2n_spin_unlock(&g_vd.lk);
-    if (pick < 0) {
-        if (!(d->once & W_ONCE_NOMEM)) {
-            d->once |= W_ONCE_NOMEM;
+    if (!f) {
+        if (once(d, ONCE_NO_MEMORY)) {
             O2N_ERR("vdec: decoder %u: all %u pictures are in use: a picture is dropped",
-                    d->key & 0xff, VD_MAX_FRAMES);
+                    number(d), VD_MAX_FRAMES);
         }
-        return -1;
+        return NULL;
     }
-    /* A referenced picture is in no buffer: no game thread reads it. */
-    VdFrame *f = &g_vd.frm[pick];
-    if (f->cap < need) {
-        mem_free(f->mem);
-        uint8_t *m = mem_alloc(need);
-        o2n_spin_lock(&g_vd.lk);
-        f->mem = m;
-        f->cap = m ? need : 0;
-        if (!m) {
-            f->refs = 0;
-        }
-        o2n_spin_unlock(&g_vd.lk);
-        if (!m) {
-            if (!(d->once & W_ONCE_NOMEM)) {
-                d->once |= W_ONCE_NOMEM;
-                O2N_ERR("vdec: decoder %u: no memory for a picture of %u bytes: dropped",
-                        d->key & 0xff, need);
-            }
-            return -1;
-        }
+    if (f->cap >= size) {
+        return f;
     }
-    return pick;
+    /* No buffer has it, so no thread of the game reads it. */
+    block_free(f->mem);
+    uint8_t *mem = block_make(size);
+    o2n_spin_lock(&g_vd.lk);
+    f->mem = mem;
+    f->cap = mem ? size : 0;
+    f->refs = mem ? 1 : 0;
+    o2n_spin_unlock(&g_vd.lk);
+    if (!mem && once(d, ONCE_NO_MEMORY)) {
+        O2N_ERR("vdec: decoder %u: no memory for a picture of %u bytes: dropped", number(d),
+                size);
+    }
+    return mem ? f : NULL;
 }
 
-static size_t frames_in_use(uint32_t *n)
-{
-    size_t bytes = 0;
-    *n = 0;
-    for (int i = 0; i < VD_MAX_FRAMES; i++) {
-        if (g_vd.frm[i].mem) {
-            (*n)++;
-            bytes += g_vd.frm[i].cap;
-        }
-    }
-    return bytes;
-}
-
-/* --- libvpx ------------------------------------------------------------------------ */
+/* --- libvpx -------------------------------------------------------------------- */
 
 static void codec_close(uint32_t k)
 {
-    if (g_vpx_on[k]) {
-        vpx_codec_destroy(&g_vpx[k]);
-        g_vpx_on[k] = false;
+    if (g_own[k].open) {
+        vpx_codec_destroy(&g_own[k].vpx);
+        g_own[k].open = false;
     }
-    o2n_vpx_fb_unuse(&g_fbs[k]);
+    o2n_vpx_fb_unuse(&g_own[k].buffers);
 }
 
-static bool codec_open(VdDec *d, uint32_t k)
+static bool codec_open(VdDec *d)
 {
-    const char *name = k_codec[d->codec];
-    vpx_codec_dec_cfg_t cfg = {.threads = O2N_VPX_THREADS, .w = d->w, .h = d->h};
-    vpx_codec_iface_t *iface = d->codec == VD_VP8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx();
-    vpx_codec_err_t e = vpx_codec_dec_init(&g_vpx[k], iface, &cfg, 0);
-    if (e) {
-        O2N_ERR("vdec: decoder %u: libvpx cannot make a %s decoder: %s", d->key & 0xff, name,
-                vpx_codec_err_to_string(e));
+    const uint32_t k = place(d);
+    vpx_codec_ctx_t *vpx = &g_own[k].vpx;
+    const vpx_codec_dec_cfg_t cfg = {.threads = O2N_VPX_THREADS, .w = d->w, .h = d->h};
+    const bool vp9 = d->codec == VD_VP9;
+    vpx_codec_err_t e =
+        vpx_codec_dec_init(vpx, vp9 ? vpx_codec_vp9_dx() : vpx_codec_vp8_dx(), &cfg, 0);
+    if (e != VPX_CODEC_OK) {
+        O2N_ERR("vdec: decoder %u: libvpx cannot make a %s decoder: %s", number(d),
+                g_vd_codec[d->codec], vpx_codec_err_to_string(e));
         return false;
     }
-    if (d->codec == VD_VP9) {
-        g_fbs[k].who = "vdec";
-        g_fbs[k].k = d->key & 0xff;
-        e = vpx_codec_set_frame_buffer_functions(&g_vpx[k], o2n_vpx_get_fb, o2n_vpx_release_fb,
-                                                 &g_fbs[k]);
-        if (e) {
+    if (vp9) {
+        O2nVpxFbSet *set = &g_own[k].buffers;
+        set->who = "vdec";
+        set->k = number(d);
+        e = vpx_codec_set_frame_buffer_functions(vpx, o2n_vpx_get_fb, o2n_vpx_release_fb, set);
+        if (e != VPX_CODEC_OK) {
             O2N_ERR("vdec: decoder %u: libvpx frame buffer callbacks: %s; its own allocation "
                     "is used",
-                    d->key & 0xff, vpx_codec_err_to_string(e));
+                    number(d), vpx_codec_err_to_string(e));
         }
-        vpx_codec_control(&g_vpx[k], VP9D_SET_ROW_MT, 1);
-        vpx_codec_control(&g_vpx[k], VP9D_SET_LOOP_FILTER_OPT, 1);
+        vpx_codec_control(vpx, VP9D_SET_ROW_MT, 1);
+        vpx_codec_control(vpx, VP9D_SET_LOOP_FILTER_OPT, 1);
     }
-    g_vpx_on[k] = true;
-    O2N_INFO("vdec: decoder %u: libvpx %s, %s decoder, %d threads", d->key & 0xff,
-             vpx_codec_version_str(), name, O2N_VPX_THREADS);
+    g_own[k].open = true;
+    O2N_INFO("vdec: decoder %u: libvpx %s, %s decoder, %d threads", number(d),
+             vpx_codec_version_str(), g_vd_codec[d->codec], O2N_VPX_THREADS);
     return true;
 }
 
-static void report(VdDec *d, uint32_t k, const char *when)
+/* Decodes a packet. NULL: no picture that can be shown came of it. A packet
+   may give more than one; the last is the one that counts. */
+static const vpx_image_t *codec_decode(VdDec *d, const uint8_t *data, uint64_t size)
 {
-    uint64_t n = d->dec_n ? d->dec_n : 1;
-    uint32_t nf;
+    vpx_codec_ctx_t *vpx = &g_own[place(d)].vpx;
+    const vpx_image_t *last = NULL, *image;
+    vpx_codec_iter_t at = NULL;
+    const uint64_t from = now_ns();
+    if (vpx_codec_decode(vpx, data, (unsigned)size, NULL, 0) != VPX_CODEC_OK) {
+        if (once(d, ONCE_DECODE)) {
+            const char *detail = vpx_codec_error_detail(vpx);
+            O2N_ERR("vdec: decoder %u: %s decode error (first case, %lu bytes): %s %s", number(d),
+                    g_vd_codec[d->codec], (unsigned long)size, vpx_codec_error(vpx),
+                    detail ? detail : "");
+        }
+    } else {
+        while ((image = vpx_codec_get_frame(vpx, &at))) {
+            last = image;
+        }
+    }
+    const uint64_t took = now_ns() - from;
+    d->dec_n++;
+    d->dec_ns += took;
+    d->dec_max = took > d->dec_max ? took : d->dec_max;
+    if (last && last->fmt != VPX_IMG_FMT_I420) {
+        if (once(d, ONCE_FORMAT)) {
+            O2N_ERR("vdec: decoder %u: picture format 0x%x is not 8-bit 4:2:0: no picture",
+                    number(d), last->fmt);
+        }
+        last = NULL;
+    }
+    if (last && (last->d_w > UINT16_MAX || last->d_h > UINT16_MAX)) {
+        last = NULL;
+    }
+    d->nopic += !last;
+    return last;
+}
+
+/* Keeps what libvpx decoded as a picture for the game. */
+static VdFrame *frame_from(VdDec *d, const vpx_image_t *im)
+{
+    const int w = (int)im->d_w, h = (int)im->d_h;
+    const uint64_t from = now_ns();
+    if ((w != d->w || h != d->h) && once(d, ONCE_SIZE)) {
+        O2N_INFO("vdec: decoder %u: pictures are %ux%u (made for %ux%u)", number(d), im->d_w,
+                 im->d_h, d->w, d->h);
+    }
+    VdFrame *f = frame_get(d, (uint32_t)o2n_nv12_size(w, h));
+    if (!f) {
+        return NULL;
+    }
+    o2n_i420_to_nv12(im->planes[0], im->stride[0], im->planes[1], im->stride[1], im->planes[2],
+                     im->stride[2], w, h, f->mem, w, h);
+    f->w = (uint16_t)w;
+    f->h = (uint16_t)h;
+    f->bt709 = im->cs == VPX_CS_BT_709 || (im->cs == VPX_CS_UNKNOWN && h >= 720);
+    f->full = im->range == VPX_CR_FULL_RANGE;
+    d->cvt_ns += now_ns() - from;
+    return f;
+}
+
+/* --- packets ---------------------------------------------------------------------- */
+
+/* A mean time in ms with two decimals, for "%lu.%02lu". */
+#define MEAN_MS(ns, n) \
+    (unsigned long)((ns) / (n) / 1000000), (unsigned long)((ns) / (n) / 10000 % 100)
+
+static void report(const VdDec *d, const char *when)
+{
+    const O2nVpxFbSet *set = &g_own[place(d)].buffers;
+    const uint64_t n = d->dec_n ? d->dec_n : 1;
+    uint32_t pictures = 0;
+    size_t bytes = 0;
     o2n_spin_lock(&g_vd.lk);
-    size_t fb = frames_in_use(&nf);
+    for (uint32_t k = 0; k < VD_MAX_FRAMES; k++) {
+        if (g_vd.frm[k].mem) {
+            pictures++;
+            bytes += g_vd.frm[k].cap;
+        }
+    }
     o2n_spin_unlock(&g_vd.lk);
     O2N_INFO_LONG("vdec: %s decoder %u%s: %lu packets: libvpx %lu.%02lu ms a packet (longest "
                   "%lu ms), to NV12 %lu.%02lu ms; %lu without a picture; %u frame buffers (%lu "
                   "MiB), %u pictures (%lu MiB); the game has read out %u pictures (%u of them "
                   "black: no picture to read); properties asked for before the picture %u times",
-                  k_codec[d->codec], d->key & 0xff, when, (unsigned long)d->dec_n,
-                  (unsigned long)(d->dec_ns / n / 1000000),
-                  (unsigned long)(d->dec_ns / n / 10000 % 100),
-                  (unsigned long)(d->dec_max / 1000000), (unsigned long)(d->cvt_ns / n / 1000000),
-                  (unsigned long)(d->cvt_ns / n / 10000 % 100), (unsigned long)d->nopic,
-                  o2n_vpx_fb_count(&g_fbs[k]), (unsigned long)(g_fbs[k].bytes >> 20), nf,
-                  (unsigned long)(fb >> 20), __atomic_load_n(&g_vd.reads, __ATOMIC_RELAXED),
+                  g_vd_codec[d->codec], number(d), when, (unsigned long)d->dec_n,
+                  MEAN_MS(d->dec_ns, n), (unsigned long)(d->dec_max / 1000000),
+                  MEAN_MS(d->cvt_ns, n), (unsigned long)d->nopic, o2n_vpx_fb_count(set),
+                  (unsigned long)(set->bytes >> 20), pictures, (unsigned long)(bytes >> 20),
+                  __atomic_load_n(&g_vd.reads, __ATOMIC_RELAXED),
                   __atomic_load_n(&g_vd.reads_black, __ATOMIC_RELAXED),
                   __atomic_load_n(&d->props_early, __ATOMIC_RELAXED));
 }
 
-/* One packet through the codec; its picture (the last the packet gave) to
-   the core. */
-static void decode_one(VdDec *d, uint32_t k, uint32_t slot, const O2nVdPacket *p, uint32_t epoch,
-                       bool reopen)
+/* The next packet of d, if it has one. */
+static bool serve_packet(VdDec *d)
 {
+    const uint32_t k = place(d);
+    uint32_t slot = 0, epoch = 0;
+    bool reopen = false;
+    O2nVdPacket p;
+    o2n_spin_lock(&g_vd.lk);
+    const bool got = d->key && !d->quit && o2n_vd_take(&d->c, &slot, &p, &epoch, &reopen);
+    o2n_spin_unlock(&g_vd.lk);
+    if (!got) {
+        return false;
+    }
     if (reopen) {
-        codec_close(k); /* a new stream starts at the next key frame */
+        codec_close(k); /* another stream, from a key frame on */
     }
-    uint32_t pic = O2N_VD_NO_PIC;
-    uint16_t pw = 0, ph = 0;
-    if (p->size && (g_vpx_on[k] || codec_open(d, k))) {
-        uint64_t t0 = now_ns();
-        vpx_image_t *last = NULL;
-        if (vpx_codec_decode(&g_vpx[k], d->in[slot], (unsigned)p->size, NULL, 0)) {
-            if (!(d->once & W_ONCE_DECODE)) {
-                d->once |= W_ONCE_DECODE;
-                const char *det = vpx_codec_error_detail(&g_vpx[k]);
-                O2N_ERR("vdec: decoder %u: %s decode error (first case, %lu bytes): %s %s",
-                        d->key & 0xff, k_codec[d->codec], (unsigned long)p->size,
-                        vpx_codec_error(&g_vpx[k]), det ? det : "");
-            }
-        } else {
-            vpx_codec_iter_t it = NULL;
-            vpx_image_t *im;
-            while ((im = vpx_codec_get_frame(&g_vpx[k], &it))) {
-                last = im;
-            }
-        }
-        uint64_t t1 = now_ns();
-        d->dec_n++;
-        d->dec_ns += t1 - t0;
-        if (t1 - t0 > d->dec_max) {
-            d->dec_max = t1 - t0;
-        }
-        if (last && last->fmt != VPX_IMG_FMT_I420) {
-            if (!(d->once & W_ONCE_FORMAT)) {
-                d->once |= W_ONCE_FORMAT;
-                O2N_ERR("vdec: decoder %u: picture format 0x%x is not 8-bit 4:2:0: no picture",
-                        d->key & 0xff, last->fmt);
-            }
-            last = NULL;
-        }
-        if (last && (last->d_w > 0xffff || last->d_h > 0xffff)) {
-            last = NULL;
-        }
-        if (last) {
-            if ((last->d_w != d->w || last->d_h != d->h) && !(d->once & W_ONCE_SIZE)) {
-                d->once |= W_ONCE_SIZE;
-                O2N_INFO("vdec: decoder %u: pictures are %ux%u (made for %ux%u)", d->key & 0xff,
-                         last->d_w, last->d_h, d->w, d->h);
-            }
-            int fi = frame_get(d, (uint32_t)o2n_nv12_size((int)last->d_w, (int)last->d_h));
-            if (fi >= 0) {
-                VdFrame *f = &g_vd.frm[fi];
-                o2n_i420_to_nv12(last->planes[0], last->stride[0], last->planes[1],
-                                 last->stride[1], last->planes[2], last->stride[2],
-                                 (int)last->d_w, (int)last->d_h, f->mem, (int)last->d_w,
-                                 (int)last->d_h);
-                pw = (uint16_t)last->d_w;
-                ph = (uint16_t)last->d_h;
-                f->w = pw;
-                f->h = ph;
-                f->bt709 = last->cs == VPX_CS_BT_709 || (last->cs == VPX_CS_UNKNOWN && ph >= 720);
-                f->full = last->range == VPX_CR_FULL_RANGE;
-                pic = (uint32_t)fi;
-                d->cvt_ns += now_ns() - t1;
-            }
-        } else {
-            d->nopic++;
-        }
+    const VdFrame *f = NULL;
+    if (p.size && (g_own[k].open || codec_open(d))) {
+        const vpx_image_t *im = codec_decode(d, d->in[slot], p.size);
+        f = im ? frame_from(d, im) : NULL;
     }
-    O2nVdFilled f = {.n = 0};
+    const uint32_t picture = f ? (uint32_t)(f - g_vd.frm) : O2N_VD_NO_PIC;
+    const uint16_t w = f ? f->w : 0, h = f ? f->h : 0;
+
+    O2nVdFilled filled = {.n = 0};
     O2nVdDropped drop = {.n = 0};
     o2n_spin_lock(&g_vd.lk);
-    uint64_t before = d->c.pictures;
-    int ev = o2n_vd_done(&d->c, epoch, pic, pw, ph, p->ts, p->eos, &f, &drop);
-    bool post = vd_apply(d, &f, &drop, ev, false);
-    bool first = !before && d->c.pictures;
+    const bool none = !d->c.pictures;
+    const int ev = o2n_vd_done(&d->c, epoch, picture, w, h, p.ts, p.eos, &filled, &drop);
+    const bool notify = vd_apply(d, &filled, &drop, ev, false);
+    const bool first = none && d->c.pictures;
     o2n_spin_unlock(&g_vd.lk);
-    if (post) {
+    if (notify) {
         vd_wake_notifier();
     }
     if (first) {
-        O2N_INFO("vdec: %s decoder %u: first picture %ux%u", k_codec[d->codec], d->key & 0xff,
-                 pw, ph);
+        O2N_INFO("vdec: %s decoder %u: first picture %ux%u", g_vd_codec[d->codec], number(d), w,
+                 h);
     }
-    if (p->eos) {
-        O2N_INFO("vdec: %s decoder %u: end of stream after %lu packets", k_codec[d->codec],
-                 d->key & 0xff, (unsigned long)d->dec_n);
+    if (p.eos) {
+        O2N_INFO("vdec: %s decoder %u: end of stream after %lu packets", g_vd_codec[d->codec],
+                 number(d), (unsigned long)d->dec_n);
     }
     if (d->dec_n && d->dec_n % REPORT_PACKETS == 0) {
-        report(d, k, "");
+        report(d, "");
+    }
+    return true;
+}
+
+/* --- what the game's threads ask for ------------------------------------------------ */
+
+/* A bigger buffer for a place in the packet queue. */
+static bool grow_packet(VdDec *d, uint32_t slot, uint64_t size)
+{
+    if (slot >= O2N_VD_HOLD || d->in_cap[slot] >= size) {
+        return true;
+    }
+    uint64_t room = (size + size / 4 + 0xfff) & ~0xfffull;
+    room = room > PACKET_BUFFER_MIN ? room : PACKET_BUFFER_MIN;
+    uint8_t *mem = block_make(room);
+    if (!mem) {
+        return false;
+    }
+    o2n_spin_lock(&g_vd.lk);
+    uint8_t *old = d->in[slot];
+    d->in[slot] = mem;
+    d->in_cap[slot] = (uint32_t)room;
+    o2n_spin_unlock(&g_vd.lk);
+    block_free(old);
+    return true;
+}
+
+/* All of a finalized decoder, and its place. After the last one the pictures
+   go as well, and with them what lies free at the arena's end goes back to the
+   system (about 64 MiB of frame buffers for a 1440p movie). */
+static void free_decoder(VdDec *d)
+{
+    void *blocks[O2N_VD_HOLD + VD_MAX_FRAMES];
+    uint32_t n = 0;
+    report(d, " finalized");
+    codec_close(place(d));
+    o2n_vpx_fb_free_all(&g_own[place(d)].buffers);
+
+    o2n_spin_lock(&g_vd.lk);
+    O2nVdDropped drop = {.n = 0};
+    for (uint32_t k = 0; k < O2N_VD_BUFS; k++) {
+        if (d->c.buf[k].pic != O2N_VD_NO_PIC) {
+            drop.pic[drop.n++] = d->c.buf[k].pic;
+        }
+    }
+    for (uint32_t k = 0; k < d->c.nheld; k++) {
+        drop.pic[drop.n++] = d->c.held[k].pic;
+    }
+    vd_apply(d, NULL, &drop, O2N_VD_EV_KEEP, false);
+    o2n_vd_init(&d->c);
+    for (uint32_t k = 0; k < O2N_VD_HOLD; k++) {
+        blocks[n++] = d->in[k];
+        d->in[k] = NULL;
+        d->in_cap[k] = 0;
+    }
+    d->ev_pend = false;
+    d->key = 0;
+    bool last = true;
+    for (uint32_t k = 0; k < VD_MAX_DEC; k++) {
+        last &= !g_vd.dec[k].key;
+    }
+    const uint32_t before = n;
+    for (uint32_t k = 0; last && k < VD_MAX_FRAMES; k++) {
+        VdFrame *f = &g_vd.frm[k];
+        if (!f->refs && f->mem) {
+            blocks[n++] = f->mem;
+            f->mem = NULL;
+            f->cap = 0;
+        }
+    }
+    o2n_spin_unlock(&g_vd.lk);
+    for (uint32_t k = 0; k < n; k++) {
+        block_free(blocks[k]);
+    }
+    if (n > before) {
+        o2n_gpu_arena_trim();
     }
 }
 
-/* --- requests ------------------------------------------------------------------------ */
-
-static bool any_decoder(void)
+static bool serve_request(VdDec *d)
 {
-    for (int k = 0; k < VD_MAX_DEC; k++) {
-        if (g_vd.dec[k].key) {
-            return true;
-        }
+    const uint32_t what = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE);
+    bool done = true;
+    if (what == VD_REQ_NONE) {
+        return false;
     }
-    return false;
-}
-
-static void do_request(VdDec *d, uint32_t k, uint32_t req)
-{
-    bool ok = true;
-    if (req == VD_REQ_GROW) {
-        uint32_t s = d->req_slot;
-        uint64_t want = d->req_size;
-        if (s < O2N_VD_HOLD && d->in_cap[s] < want) {
-            uint64_t cap = (want + want / 4 + 0xfff) & ~0xfffull;
-            cap = cap < IN_MIN ? IN_MIN : cap;
-            uint8_t *m = mem_alloc(cap);
-            if (m) {
-                o2n_spin_lock(&g_vd.lk);
-                uint8_t *old = d->in[s];
-                d->in[s] = m;
-                d->in_cap[s] = (uint32_t)cap;
-                o2n_spin_unlock(&g_vd.lk);
-                mem_free(old);
-            } else {
-                ok = false;
-            }
-        }
-    } else if (req == VD_REQ_FREE) {
-        report(d, k, " finalized");
-        codec_close(k);
-        o2n_vpx_fb_free_all(&g_fbs[k]);
-        uint8_t *in[O2N_VD_HOLD];
-        o2n_spin_lock(&g_vd.lk);
-        O2nVdDropped drop = {.n = 0};
-        for (uint32_t b = 0; b < O2N_VD_BUFS; b++) {
-            if (d->c.buf[b].pic != O2N_VD_NO_PIC) { /* 32 buffers + 4 waiting fit */
-                drop.pic[drop.n++] = d->c.buf[b].pic;
-            }
-        }
-        for (uint32_t h = 0; h < d->c.nheld; h++) {
-            drop.pic[drop.n++] = d->c.held[h].pic;
-        }
-        for (uint32_t i = 0; i < drop.n; i++) {
-            uint32_t p = drop.pic[i];
-            if (p < VD_MAX_FRAMES && g_vd.frm[p].refs) {
-                g_vd.frm[p].refs--;
-            }
-        }
-        o2n_vd_init(&d->c);
-        memcpy(in, d->in, sizeof(in));
-        memset(d->in, 0, sizeof(d->in));
-        memset(d->in_cap, 0, sizeof(d->in_cap));
-        d->ev_pend = false;
-        d->key = 0;
-        /* With no decoder left, the pictures' memory goes too. */
-        uint8_t *mem[VD_MAX_FRAMES];
-        uint32_t nmem = 0;
-        if (!any_decoder()) {
-            for (int i = 0; i < VD_MAX_FRAMES; i++) {
-                if (!g_vd.frm[i].refs && g_vd.frm[i].mem) {
-                    mem[nmem++] = g_vd.frm[i].mem;
-                    g_vd.frm[i].mem = NULL;
-                    g_vd.frm[i].cap = 0;
-                }
-            }
-        }
-        o2n_spin_unlock(&g_vd.lk);
-        for (int i = 0; i < O2N_VD_HOLD; i++) {
-            mem_free(in[i]);
-        }
-        for (uint32_t i = 0; i < nmem; i++) {
-            mem_free(mem[i]);
-        }
-        if (nmem) {
-            /* The last decoder is gone: its pictures and libvpx's frame
-               buffers (about 64 MiB for a 1440p movie) go back to the
-               system as far as they lie at the arena's end. */
-            o2n_gpu_arena_trim();
-        }
+    if (what == VD_REQ_GROW) {
+        done = grow_packet(d, d->req_slot, d->req_size);
+    } else if (what == VD_REQ_FREE) {
+        free_decoder(d);
     }
-    __atomic_store_n(&d->req_ok, ok ? 1u : 0u, __ATOMIC_RELEASE);
-    __atomic_store_n(&d->req, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->req_ok, done, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->req, VD_REQ_NONE, __ATOMIC_RELEASE);
     svcSignalToAddress(&d->req, SignalType_Signal, 0, -1);
+    return true;
 }
+
+/* --- the thread ------------------------------------------------------------------------ */
 
 static void worker_main(void *arg)
 {
-    (void)arg;
     for (;;) {
-        uint32_t seq = __atomic_load_n(&g_vd.work, __ATOMIC_ACQUIRE);
-        bool did = false;
-        /* Requests first, then one packet per decoder per round. */
-        for (uint32_t k = 0; k < VD_MAX_DEC; k++) {
-            VdDec *d = &g_vd.dec[k];
-            uint32_t req = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE);
-            if (req) {
-                do_request(d, k, req);
-                did = true;
-                continue;
-            }
-            uint32_t slot = 0, epoch = 0;
-            O2nVdPacket p;
-            bool reopen = false;
-            o2n_spin_lock(&g_vd.lk);
-            bool ok = d->key && !d->quit && o2n_vd_take(&d->c, &slot, &p, &epoch, &reopen);
-            o2n_spin_unlock(&g_vd.lk);
-            if (ok) {
-                decode_one(d, k, slot, &p, epoch, reopen);
-                did = true;
-            }
+        const uint32_t seen = __atomic_load_n(&g_vd.work, __ATOMIC_ACQUIRE);
+        bool busy = false;
+        for (VdDec *d = g_vd.dec; d < g_vd.dec + VD_MAX_DEC; d++) {
+            busy |= serve_request(d) || serve_packet(d);
         }
-        if (!did) {
-            svcWaitForAddress(&g_vd.work, ArbitrationType_WaitIfEqual, (s32)seq, -1);
+        if (!busy) {
+            svcWaitForAddress(&g_vd.work, ArbitrationType_WaitIfEqual, (s32)seen, -1);
         }
     }
 }
 
 bool vd_worker_start(void)
 {
-    Result rc = threadCreate(&g_worker, worker_main, NULL, NULL, WORKER_STACK, WORKER_PRIO, -2);
+    static Thread worker;
+    Result rc =
+        threadCreate(&worker, worker_main, NULL, NULL, WORKER_STACK, WORKER_PRIORITY, -2);
     if (R_SUCCEEDED(rc)) {
-        svcSetThreadCoreMask(g_worker.handle, -3, WORKER_CORES);
-        rc = threadStart(&g_worker);
+        svcSetThreadCoreMask(worker.handle, -3, WORKER_CORES);
+        rc = threadStart(&worker);
         if (R_FAILED(rc)) {
-            threadClose(&g_worker);
+            threadClose(&worker);
         }
     }
     if (R_FAILED(rc)) {
@@ -439,17 +437,17 @@ bool vd_worker_start(void)
 bool o2n_vdec_start(void)
 {
     uint8_t *scratch = malloc(O2N_YUV_SELFTEST_BYTES);
-    size_t bad = scratch ? o2n_yuv_selftest(scratch) : 0;
+    const size_t differs = scratch ? o2n_yuv_selftest(scratch) : 0; /* its place + 1 */
     free(scratch);
-    if (bad) {
+    if (differs) {
         O2N_ERR("vdec: picture conversion self-test: the fast path differs at byte %lu",
-                (unsigned long)(bad - 1));
+                (unsigned long)(differs - 1));
     }
-    bool ok = vd_worker_start();
-    if (ok) {
-        O2N_INFO("vdec: nn::codec decoder worker up (priority 0x%x, cores 0x%x, %d libvpx "
-                 "threads); picture conversion self-test %s",
-                 WORKER_PRIO, WORKER_CORES, O2N_VPX_THREADS, bad ? "FAILED" : "ok");
+    if (!vd_worker_start()) {
+        return false;
     }
-    return ok;
+    O2N_INFO("vdec: nn::codec decoder worker up (priority 0x%x, cores 0x%x, %d libvpx "
+             "threads); picture conversion self-test %s",
+             WORKER_PRIORITY, WORKER_CORES, O2N_VPX_THREADS, differs ? "FAILED" : "ok");
+    return true;
 }
