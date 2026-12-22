@@ -54,7 +54,7 @@ GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
 5. **A new network connection:** update `PRIVACY.md` in the same change.
 6. **A README change:** update every `README.<lang>.md`; `scripts/check-readme-translations.py` checks them.
 7. **New third-party code:** licence file kept, listed in `THIRD_PARTY.md`, `docs/licences.md` and
-   `scripts/collect-licenses.py`.
+   `scripts/licences.ini`.
 
 ## 5. Project-only rules
 - Line endings are LF everywhere (`.gitattributes` `* text=auto eol=lf`, `.editorconfig`). Indent 4; Markdown,
