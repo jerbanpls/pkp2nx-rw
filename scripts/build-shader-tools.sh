@@ -147,6 +147,10 @@ build_uam() {
     # a shader pack build sees at once that nothing is new.
     SOURCE_DATE_EPOCH=$(git -C "$uam_source" show -s --format=%ct HEAD) \
         ninja -C "$uam_source/$uam_build"
+    # A build folder that was copied here with a checkout goes on compiling the
+    # sources of the place it came from.
+    [ "$("$uam_source/$uam_build/uam$exe" --o2n-id)" = "$stamp" ] ||
+        fail "external/uam-src/$uam_build builds other sources than external/uam-src; delete that folder and try again"
     remember_old_uam
     # By a rename, for a compile that is still running with the old one.
     cp "$uam_source/$uam_build/uam$exe" "$uam.tmp"
