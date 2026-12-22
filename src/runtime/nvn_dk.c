@@ -158,114 +158,106 @@ static const Result k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput);
    Service thread only. */
 static uint32_t g_prog_gen;
 
-/* --- deko3d allocations ------------------------------------------------------- */
+/* A counter another thread may write, and a value for %lu and %lx. */
+#define RLX(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
+#define LU(v) ((unsigned long)(v))
 
+/* --- the GPU arena ---------------------------------------------------------------
+ *
+ * Large allocations of deko3d, the movie decoder and the command recorder:
+ * pages of their own behind the runtime's heap, which grow and shrink with
+ * SetHeapSize. Only with lazy memory, as the game has that end of the heap
+ * otherwise. Any thread allocates and frees; the lock is for the size. */
 static O2nSlab g_arena;
-static bool g_arena_up;
+static bool g_arena_up; /* g_arena can be used: set once, for good */
 static uint64_t g_arena_size;
-static uint32_t g_dk_errors;
-static void gpu_error_report(void);
-static void gpu_channel_log(const char *who, DkQueue dq);
-static uint64_t g_fault_addr; /* the last GPU page fault's address (gpu_channel_log) */
-static bool g_fault_addr_set;  /* gpu_channel_log saw a page fault */
-/* A GPU fault report is being written (o2n_nvn_fault_report_wait). */
-static uint32_t g_fault_reporting;
-/* The NvGpuChannel inside deko3d's Queue object (see gpu_channel_log). */
-#define DK_QUEUE_CHANNEL_OFFSET 0x18
+static O2nSpin g_arena_lock = O2N_SPIN_INIT;
 
-/* Whether dq's GPU channel has signalled its error event, without clearing
-   it (deko3d reads it only when a kickoff fails). */
-static bool gpu_channel_signalled(DkQueue dq)
+static bool arena_up(void)
 {
-    NvGpuChannel *ch = (NvGpuChannel *)((uint8_t *)dq + DK_QUEUE_CHANNEL_OFFSET);
-    return ch->base.has_init && ch->error_event.revent &&
-           svcWaitSynchronizationSingle(ch->error_event.revent, 0) == 0;
+    return __atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE);
 }
-static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo);
-static uint64_t g_ring_rec_lo[NVN_MAX_QUEUES];
 
+/* Sets the process heap to the runtime's own part and `size` for the arena,
+   which starts at *start then. */
+static Result arena_heap(uint64_t size, uint8_t **start)
+{
+    void *heap = NULL;
+    const Result rc = svcSetHeapSize(&heap, g_o2n_gate.heap_reserve + size);
+    *start = (uint8_t *)heap + g_o2n_gate.heap_reserve;
+    return rc;
+}
+
+/* Under the lock: grows the arena for an allocation of `need` bytes. */
 static bool arena_grow(size_t need)
 {
     if (!__atomic_load_n(&g_o2n_gate.lazy, __ATOMIC_ACQUIRE)) {
-        return false; /* the game owns the heap's end */
-    }
-    uint64_t add = need > GPU_ARENA_STEP ? (need + GPU_ARENA_STEP - 1) & ~(GPU_ARENA_STEP - 1)
-                                         : GPU_ARENA_STEP;
-    if (g_arena_size + add > GPU_ARENA_MAX) {
         return false;
     }
-    void *base = NULL;
-    Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + g_arena_size + add);
+    const uint64_t more = O2N_ALIGN_UP((uint64_t)(need ? need : 1), GPU_ARENA_STEP);
+    const uint64_t size = g_arena_size + more;
+    if (size > GPU_ARENA_MAX) {
+        return false;
+    }
+    uint8_t *start;
+    const Result rc = arena_heap(size, &start);
     if (R_FAILED(rc)) {
         O2N_ERR("NVN: GPU arena: SetHeapSize(0x%lx) failed: 0x%x",
-                (unsigned long)(g_o2n_gate.heap_reserve + g_arena_size + add), rc);
+                LU(g_o2n_gate.heap_reserve + size), rc);
         return false;
     }
-    uint8_t *start = (uint8_t *)base + g_o2n_gate.heap_reserve;
-    if (!g_arena_up) {
-        if (!o2n_slab_init(&g_arena, start, add)) {
-            return false;
-        }
-        __atomic_store_n(&g_arena_up, true, __ATOMIC_RELEASE);
-    } else if (!o2n_slab_grow(&g_arena, g_arena_size + add)) {
+    if (g_arena_up ? !o2n_slab_grow(&g_arena, size) : !o2n_slab_init(&g_arena, start, more)) {
         return false;
     }
-    g_arena_size += add;
+    __atomic_store_n(&g_arena_up, true, __ATOMIC_RELEASE);
+    g_arena_size = size;
     O2N_INFO("NVN: GPU arena %lu MiB at 0x%lx (%lu KiB in use before, peak %lu KiB; 0x%lx "
              "bytes asked for)",
-             (unsigned long)(g_arena_size >> 20), (unsigned long)(uintptr_t)start,
-             (unsigned long)(g_arena.in_use >> 10), (unsigned long)(g_arena.peak >> 10),
-             (unsigned long)need);
+             LU(size >> 20), LU((uintptr_t)start),
+             LU(g_arena.in_use >> 10), LU(g_arena.peak >> 10),
+             LU(need));
     return true;
 }
-
-/* Growing is serialized (the service thread's deko3d allocations, the movie
-   decoder on game threads and its worker); allocations run meanwhile. */
-static O2nSpin g_arena_lock = O2N_SPIN_INIT;
 
 static void *arena_alloc(size_t align, size_t size)
 {
     if (align > O2N_SLAB_PAGE) {
         return NULL;
     }
-    void *p = __atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)
-                  ? o2n_slab_alloc(&g_arena, align, size)
-                  : NULL;
-    if (p) {
-        return p;
+    void *p = arena_up() ? o2n_slab_alloc(&g_arena, align, size) : NULL;
+    if (!p) {
+        o2n_spin_lock(&g_arena_lock);
+        /* Once more: another thread may just have made it larger. */
+        p = g_arena_up ? o2n_slab_alloc(&g_arena, align, size) : NULL;
+        if (!p && arena_grow(size)) {
+            p = o2n_slab_alloc(&g_arena, align, size);
+        }
+        o2n_spin_unlock(&g_arena_lock);
     }
-    o2n_spin_lock(&g_arena_lock);
-    /* Another thread may have grown it meanwhile. */
-    p = g_arena_up ? o2n_slab_alloc(&g_arena, align, size) : NULL;
-    if (!p && arena_grow(size)) {
-        p = o2n_slab_alloc(&g_arena, align, size);
-    }
-    o2n_spin_unlock(&g_arena_lock);
     return p;
 }
 
-/* Gives the arena's free end back to the system, in GPU_ARENA_STEP steps
-   (after a big-scratch queue is released). */
+/* What is free at the arena's end goes back to the system, in whole
+   GPU_ARENA_STEPs: for when a big-scratch queue has gone. */
 static void arena_trim(void)
 {
-    if (!__atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)) {
+    if (!arena_up()) {
         return;
     }
     o2n_spin_lock(&g_arena_lock);
-    uint64_t was = g_arena_size;
-    size_t keep = o2n_slab_trim(&g_arena, GPU_ARENA_STEP);
-    if (keep < was) {
-        void *base = NULL;
-        Result rc = svcSetHeapSize(&base, g_o2n_gate.heap_reserve + keep);
-        if (R_FAILED(rc)) {
-            o2n_slab_grow(&g_arena, was);
-            O2N_ERR("NVN: GPU arena: SetHeapSize(0x%lx) to give back its end failed: 0x%x",
-                    (unsigned long)(g_o2n_gate.heap_reserve + keep), rc);
-        } else {
-            g_arena_size = keep;
+    const uint64_t was = g_arena_size, now = o2n_slab_trim(&g_arena, GPU_ARENA_STEP);
+    if (now < was) {
+        uint8_t *start;
+        const Result rc = arena_heap(now, &start);
+        if (R_SUCCEEDED(rc)) {
+            g_arena_size = now;
             O2N_INFO("NVN: GPU arena %lu MiB, %lu MiB given back (%lu KiB in use)",
-                     (unsigned long)(keep >> 20), (unsigned long)((was - keep) >> 20),
-                     (unsigned long)(g_arena.in_use >> 10));
+                     LU(now >> 20), LU((was - now) >> 20),
+                     LU(g_arena.in_use >> 10));
+        } else {
+            o2n_slab_grow(&g_arena, was); /* still there */
+            O2N_ERR("NVN: GPU arena: SetHeapSize(0x%lx) to give back its end failed: 0x%x",
+                    LU(g_o2n_gate.heap_reserve + now), rc);
         }
     }
     o2n_spin_unlock(&g_arena_lock);
@@ -278,447 +270,439 @@ void o2n_gpu_arena_trim(void)
 
 void *o2n_gpu_arena_alloc(size_t align, size_t size)
 {
-    return size ? arena_alloc(align ? align : 16, size) : NULL;
+    if (!size) {
+        return NULL;
+    }
+    return arena_alloc(align ? align : 16, size);
 }
 
 bool o2n_gpu_arena_owns(const void *p)
 {
-    return __atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE) && o2n_slab_owns(&g_arena, p);
+    return arena_up() && o2n_slab_owns(&g_arena, p);
+}
+
+/* Frees p if it is the arena's. */
+static bool arena_free(void *p)
+{
+    if (!p || !o2n_gpu_arena_owns(p)) {
+        return false;
+    }
+    o2n_slab_free(&g_arena, p);
+    return true;
 }
 
 void o2n_gpu_arena_free(void *p)
 {
-    if (p && o2n_gpu_arena_owns(p)) {
-        o2n_slab_free(&g_arena, p);
-    }
+    (void)arena_free(p);
 }
 
-/* Spill blocks of the command recorder (o2n/nvn_cmd.h, nvn_command_ask
-   spill), at most SPILL_CAP held at a time. Game threads take and give
-   them: the arena's spin lock, no kernel call once its pages exist. */
-#define SPILL_CAP 32768u /* blocks: 32 MiB */
+/* Where the command recorder writes on when the game's command memory is
+   full (o2n/nvn_cmd.h, nvn_command_ask), SPILL_CAP blocks at a time at most.
+   Game threads call these, so mostly just the arena's spin lock: a kernel
+   call only where the arena has to grow. */
+#define SPILL_CAP 32768u /* 32 MiB */
 static uint32_t g_spill_live, g_spill_peak;
 
 static void *spill_alloc(void)
 {
-    uint32_t n = __atomic_add_fetch(&g_spill_live, 1, __ATOMIC_RELAXED);
-    void *p = n <= SPILL_CAP ? arena_alloc(16, O2N_NVN_SPILL_BLOCK) : NULL;
+    const uint32_t n = __atomic_add_fetch(&g_spill_live, 1, __ATOMIC_RELAXED);
+    void *p = n > SPILL_CAP ? NULL : arena_alloc(16, O2N_NVN_SPILL_BLOCK);
     if (!p) {
         __atomic_sub_fetch(&g_spill_live, 1, __ATOMIC_RELAXED);
         return NULL;
     }
-    uint32_t m = __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED);
-    while (n > m && !__atomic_compare_exchange_n(&g_spill_peak, &m, n, true, __ATOMIC_RELAXED,
-                                                 __ATOMIC_RELAXED)) {
+    uint32_t peak = __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED);
+    while (peak < n && !__atomic_compare_exchange_n(&g_spill_peak, &peak, n, true,
+                                                    __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+        /* peak has the new value now */
     }
     return p;
 }
 
 static void spill_free(void *p)
 {
-    if (p && o2n_gpu_arena_owns(p)) {
-        o2n_slab_free(&g_arena, p);
+    if (arena_free(p)) {
         __atomic_sub_fetch(&g_spill_live, 1, __ATOMIC_RELAXED);
     }
 }
 
 void o2n_gpu_arena_spill_hooks(void)
 {
-    g_o2n_nvn_spill_owns = o2n_gpu_arena_owns;
     g_o2n_nvn_spill_free = spill_free;
+    g_o2n_nvn_spill_owns = o2n_gpu_arena_owns;
+    /* Last: with it the recorder uses the others. */
     __atomic_store_n(&g_o2n_nvn_spill_alloc, spill_alloc, __ATOMIC_RELEASE);
 }
 
-/* Big-scratch queue memory. deko3d allocates a queue's scratch inside
-   dkQueueCreate; for a big-scratch queue that allocation comes from the
-   lazy-memory side range (svcMapPhysicalMemory), one slot per tier, so that
-   releasing the queue gives the memory back (the GPU arena can only shrink
-   from its top, and later allocations keep that in use). */
-#define SIDE_SLOT0 (16u << 20)  /* tier 0's slot; tier 1 has the rest */
-#define SIDE_MIN (2u << 20)     /* smaller allocations of the queue stay in the arena */
-static int32_t g_side_tier = -1; /* the tier whose queue dkQueueCreate is making */
-static struct {
-    uint64_t addr, size;
-} g_side[2];
+/* --- memory for deko3d ------------------------------------------------------------ */
 
-static void *side_alloc(size_t size)
+/* The scratch of the two big-scratch queues, which deko3d allocates in
+   dkQueueCreate, gets addresses of its own in the side range of lazy memory:
+   its memory goes back when the queue does. In the arena, whatever was
+   allocated behind it since would keep it. */
+#define SIDE_SLOT0 (16u << 20) /* the first tier's part of the range; the other has the rest */
+#define SIDE_MIN (2u << 20)    /* the queue's other allocations are smaller */
+static struct {
+    uint64_t addr, size; /* size 0: not in use */
+} g_side[2];
+static int32_t g_side_tier = -1; /* set while dkQueueCreate makes that tier's queue */
+
+/* For an allocation in that call; NULL: not from here. */
+static void *side_alloc(size_t need)
 {
-    uint64_t base = g_o2n_gate.lazy_side;
-    int32_t t = g_side_tier;
-    if (!base || t < 0 || t > 1 || g_side[t].size) {
+    const int32_t tier = g_side_tier;
+    if (tier < 0 || tier > 1 || g_side[tier].size || !g_o2n_gate.lazy_side) {
         return NULL;
     }
-    uint64_t addr = base + (t ? SIDE_SLOT0 : 0);
-    uint64_t cap = t ? O2N_SIDE_SIZE - SIDE_SLOT0 : SIDE_SLOT0;
-    uint64_t sz = O2N_ALIGN_UP((uint64_t)size, 0x10000ull);
-    if (sz > cap) {
+    const uint64_t start = tier ? SIDE_SLOT0 : 0, end = tier ? O2N_SIDE_SIZE : SIDE_SLOT0;
+    const uint64_t addr = g_o2n_gate.lazy_side + start;
+    const uint64_t size = O2N_ALIGN_UP((uint64_t)need, 0x10000ull);
+    if (size > end - start) {
         return NULL;
     }
-    uint32_t rc = o2n_commit_svc_map(addr, sz);
+    const uint32_t rc = o2n_commit_svc_map(addr, size);
     if (rc) {
         O2N_ERR("NVN: big-scratch memory: svcMapPhysicalMemory of %lu MiB failed (0x%x)",
-                (unsigned long)(sz >> 20), rc);
+                LU(size >> 20), rc);
         return NULL;
     }
-    g_side[t].addr = addr;
-    g_side[t].size = sz;
+    g_side[tier].addr = addr;
+    g_side[tier].size = size;
     return (void *)(uintptr_t)addr;
 }
 
-static bool side_free(void *p)
+/* True if p is one of the two: its memory is given back. */
+static bool side_free(const void *p)
 {
-    for (uint32_t t = 0; t < 2; t++) {
-        if (g_side[t].size && (uint64_t)(uintptr_t)p == g_side[t].addr) {
-            uint32_t rc = o2n_commit_svc_unmap(g_side[t].addr, g_side[t].size);
-            if (rc) {
-                O2N_ERR("NVN: big-scratch memory: svcUnmapPhysicalMemory failed (0x%x); its "
-                        "slot stays in use",
-                        rc);
-            } else {
-                O2N_INFO("NVN: big-scratch memory: %lu MiB given back",
-                         (unsigned long)(g_side[t].size >> 20));
-                g_side[t].size = 0;
-            }
-            return true;
-        }
+    uint32_t t = 0;
+    while (t < 2 && !(g_side[t].size && g_side[t].addr == (uint64_t)(uintptr_t)p)) {
+        t++;
     }
-    return false;
+    if (t == 2) {
+        return false;
+    }
+    const uint32_t rc = o2n_commit_svc_unmap(g_side[t].addr, g_side[t].size);
+    if (rc) {
+        O2N_ERR("NVN: big-scratch memory: svcUnmapPhysicalMemory failed (0x%x); its "
+                "slot stays in use",
+                rc);
+        return true;
+    }
+    O2N_INFO("NVN: big-scratch memory: %lu MiB given back",
+             LU(g_side[t].size >> 20));
+    g_side[t].size = 0;
+    return true;
 }
 
-static uint64_t g_dk_allocs; /* deko3d allocations that succeeded */
+static uint64_t g_dk_allocs; /* for dk_clear_check */
 
+/* deko3d's allocator: scratch in the side range, what is large in the arena,
+   the rest and what fits in neither on the runtime's heap. */
 static DkResult dk_alloc(void *user, size_t align, size_t size, void **out)
 {
     (void)user;
     void *p = NULL;
-    if (size >= SIDE_MIN && g_side_tier >= 0 && align <= 0x10000) {
+    if (g_side_tier >= 0 && size >= SIDE_MIN && align <= 0x10000) {
         p = side_alloc(size);
     }
-    if (!p && size >= BIG_ALLOC && align <= O2N_SLAB_PAGE) {
+    if (!p && size >= BIG_ALLOC) {
         p = arena_alloc(align, size);
     }
     if (!p) {
-        p = memalign(align < 16 ? 16 : align, size);
+        p = memalign(align > 16 ? align : 16, size);
     }
     if (!p) {
-        O2N_ERR("NVN: deko3d allocation of 0x%lx bytes failed", (unsigned long)size);
+        O2N_ERR("NVN: deko3d allocation of 0x%lx bytes failed", LU(size));
         return DkResult_OutOfMemory;
     }
-    __atomic_add_fetch(&g_dk_allocs, 1, __ATOMIC_RELAXED);
     *out = p;
+    __atomic_add_fetch(&g_dk_allocs, 1, __ATOMIC_RELAXED);
     return DkResult_Success;
-}
-
-/* deko3d 0.5.0's dkCmdBufClear kept only the newest of a command buffer's
-   control memory chunks and lost the others (third_party/deko3d fixes it).
-   Three rounds of 256 fence waits (several 1 KiB chunks, no command memory,
-   never submitted), each followed by a clear: the later rounds must reuse
-   the first round's chunks. */
-static void dk_clear_check(DkDevice dev)
-{
-    DkCmdBufMaker cm;
-    dkCmdBufMakerDefaults(&cm, dev);
-    DkCmdBuf cb = dkCmdBufCreate(&cm);
-    if (!cb) {
-        O2N_ERR("NVN: command buffer clear check: no command buffer");
-        return;
-    }
-    DkFence f;
-    memset(&f, 0, sizeof(f));
-    uint64_t first = 0;
-    for (int round = 0; round < 3; round++) {
-        if (round == 1) {
-            first = __atomic_load_n(&g_dk_allocs, __ATOMIC_RELAXED);
-        }
-        for (int i = 0; i < 256; i++) {
-            dkCmdBufWaitFence(cb, &f);
-        }
-        dkCmdBufClear(cb);
-    }
-    uint64_t more = __atomic_load_n(&g_dk_allocs, __ATOMIC_RELAXED) - first;
-    dkCmdBufDestroy(cb);
-    if (more) {
-        O2N_ERR("NVN: command buffer clear check FAILED: %lu control memory chunks allocated "
-                "again after a clear (deko3d's clear without the third_party/deko3d fix; the "
-                "runtime heap fills over time)",
-                (unsigned long)more);
-    } else {
-        O2N_INFO("NVN: command buffer clear check passed (control memory reused after a clear)");
-    }
-}
-
-/* deko3d's zcull size for a depth target (third_party/deko3d,
-   o2n-deko3d-zcull.patch): unpatched, its 16-bit layer size method gets
-   0x10000 for an 8192x8192 one, a method error that stops the GPU channel.
-   The function (dk::detail::Device, the device handle is its object) is
-   called for that size; the layer size must fit. */
-extern void _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
-    DkDevice dev, uint32_t out[7], uint32_t width, uint32_t height, uint32_t depth,
-    DkImageFormat format, DkMsMode ms);
-
-static void dk_zcull_check(DkDevice dev)
-{
-    uint32_t z[7] = {0}; /* width, height, depth, image size, layer size, zeta type, total */
-    _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
-        dev, z, 8192, 8192, 1, DkImageFormat_ZF32, DkMsMode_1x);
-    if (z[4] > 0xFFFFu) {
-        O2N_ERR("NVN: zcull size check FAILED: layer size 0x%x for an 8192x8192 depth target "
-                "(deko3d's without the third_party/deko3d fix; binding one stops the GPU)",
-                z[4]);
-    } else {
-        O2N_INFO("NVN: zcull size check passed (8192x8192 depth target: layer size 0x%x, image "
-                 "size word 0x%x)",
-                 z[4], z[3] << 16);
-    }
 }
 
 static void dk_free(void *user, void *mem)
 {
     (void)user;
-    if (side_free(mem)) {
-        return;
-    }
-    if (o2n_gpu_arena_owns(mem)) {
-        o2n_slab_free(&g_arena, mem);
-    } else {
+    if (!side_free(mem) && !arena_free(mem)) {
         free(mem);
     }
 }
 
+/* --- deko3d's errors ---------------------------------------------------------------- */
+
+static uint32_t g_dk_errors; /* all but the one the self-test provokes */
+
+uint32_t o2n_nvn_dk_errors(void)
+{
+    return g_dk_errors;
+}
+
+/* What a debug build of deko3d reports. */
 static void dk_debug(void *user, const char *context, DkResult result, const char *message)
 {
     (void)user;
-    uint32_t n = ++g_dk_errors;
-    if (n <= 64) {
-        O2N_ERR("deko3d: %s: %s (result %d)%s", context ? context : "?", message ? message : "?",
-                (int)result, n == 64 ? "; later deko3d errors are counted only" : "");
+    const uint32_t n = ++g_dk_errors;
+    if (n > 64) {
+        return;
     }
+    O2N_ERR("deko3d: %s: %s (result %d)%s", context ? context : "?", message ? message : "?",
+            (int)result, n < 64 ? "" : "; later deko3d errors are counted only");
 }
 
-/* deko3d's release build reports every error, real failures included
-   (dkMemBlockCreate never returns NULL), through diagAbortWithResult, which
-   must not return. Inside a guard on the thread that armed it, the error
-   goes back to the guard with longjmp: the deko3d call fails and the
-   service goes on. deko3d is built without exceptions and its entry points
-   keep no objects with destructors across the error, so skipping its frames
-   leaks at most the failed object. Outside a guard: log and stop the thread
-   (never a silent abort). */
+/* A release build of deko3d has one way to report any error, also those its
+   functions could return (dkMemBlockCreate never gives NULL):
+   diagAbortWithResult, which must not return. With a guard armed on the
+   thread, the runtime's diagAbortWithResult jumps back to it, so the call
+   fails and the service goes on. That may skip deko3d's frames: it is built
+   without exceptions, and no object with a destructor lives across an error
+   in its entry points, so at most the object being made is lost. Without a
+   guard the thread stops there, and the log says so. */
 typedef struct NvnGuard {
-    jmp_buf j;
     struct NvnGuard *prev;
+    jmp_buf back;
 } NvnGuard;
 
-static NvnGuard *volatile g_guard;
-static void *g_guard_tls;
-static void *g_stall_tls; /* the stall probe's thread (o2n_nvn_stall_probe), unguarded */
+static NvnGuard *volatile g_guard; /* the innermost */
+static void *g_guard_tls;          /* its thread */
 static volatile uint32_t g_guard_rc;
 static uint32_t g_guard_hits;
-/* Set while the boot self-test provokes its one deko3d error: that error is
-   logged as a note and kept out of the GPU error counts. */
+static void *g_stall_tls; /* the stall probe's thread, which has none (o2n_nvn_stall_probe) */
+
+/* While the self-test at boot provokes an error: it is logged as that, and
+   is none of the GPU errors. */
 static bool g_guard_expected;
 static uint32_t g_guard_expected_hits;
-/* The record being replayed (for a guard hit inside a submit). */
+
+/* The record in replay, for the log when a guard is hit in a submit. */
 static volatile uint32_t g_rec_op;
 static volatile uint64_t g_rec_index;
-/* The game's address of a replayed record minus its address in the replay's
-   window (replay_walk): what the flight recorder keeps is the game's. */
+/* The game's address of a record less the one in the replay's window
+   (replay_walk): the flight recorder keeps the game's. */
 static intptr_t g_rec_delta;
 
-/* Where deko3d raised its first errors: its release build carries no
-   messages, so the call chain (o2n+ offsets, for addr2line on the game
-   front's ELF) is what names the check that failed. */
-static uint32_t g_dk_raised_logged;
+static inline void guard_arm(NvnGuard *g)
+{
+    g->prev = g_guard;
+    g_guard_tls = armGetTls();
+    g_guard = g;
+}
 
-/* deko3d's results (module 359: 0x367, 0x767 in the logs). Only those are
-   deko3d checks a guard may catch. */
+/* if (GUARD_TRY(&g)) { an error came, the guard is off again }
+   ... calls that can fail ...
+   GUARD_END(&g);
+   Macros, as setjmp has to be called in the function that stays on the
+   stack. */
+#define GUARD_TRY(g) (guard_arm(g), setjmp((g)->back))
+#define GUARD_END(g) (g_guard = (g)->prev)
+
+/* The module of deko3d's results (0x367, 0x767 in logs). */
 #define DK_RESULT_MODULE 359u
 
-/* Any other module's abort (libnx's: 0x1959 = a thread block that reads
-   bad when newlib asks for it) is not deko3d refusing a call: jumping out
-   of the guard there would leave newlib (malloc's lock) or a runtime lock
-   half done, and the next call on it would wait for good. Logged with the
-   thread's TLS and its thread block, then the game is stopped. */
+/* An abort of any other module, which is libnx (0x1959: newlib asked for the
+   thread's block, and it is not one). No guard may take it: jumping out of
+   newlib or a runtime lock leaves it locked, and the next call on it waits
+   for good. So the game stops, and the log has the thread's TLS and block. */
 static void __attribute__((noreturn)) abort_not_deko3d(Result res, uint64_t ret)
 {
+    void *const tls = armGetTls();
+    const uint64_t tls_addr = (uint64_t)(uintptr_t)tls;
+    const uint64_t *block = (const uint64_t *)(uintptr_t)(tls_addr + 0x1e0);
     u64 tid = 0;
+    u32 page = 0;
+    MemoryInfo mem = {0};
+    char from[48];
     svcGetThreadId(&tid, CUR_THREAD_HANDLE);
-    const uint64_t tls = (uint64_t)(uintptr_t)armGetTls();
-    const uint64_t *tv = (const uint64_t *)(uintptr_t)(tls + 0x1e0);
-    MemoryInfo mi = {0};
-    u32 pi = 0;
-    svcQueryMemory(&mi, &pi, tls);
-    char where[48];
-    o2n_gate_describe(ret, where, sizeof(where));
+    svcQueryMemory(&mem, &page, tls_addr);
+    o2n_gate_describe(ret, from, sizeof(from));
     O2N_ERR("libnx: error 0x%x (module %u, %u) on thread %lu (TLS 0x%lx%s) from %s; its thread "
             "block reads %016lx %016lx %016lx %016lx; the TLS page 0x%lx+0x%lx type 0x%x; the "
             "game is stopped",
-            res, R_MODULE(res), R_DESCRIPTION(res), (unsigned long)tid, (unsigned long)tls,
-            tls == (uint64_t)(uintptr_t)g_guard_tls ? ", the guarded graphics service" : "", where,
-            (unsigned long)tv[0], (unsigned long)tv[1], (unsigned long)tv[2], (unsigned long)tv[3],
-            (unsigned long)mi.addr, (unsigned long)mi.size, mi.type);
+            res, R_MODULE(res), R_DESCRIPTION(res), LU(tid), LU(tls_addr),
+            tls == g_guard_tls ? ", the guarded graphics service" : "", from,
+            LU(block[0]), LU(block[1]), LU(block[2]),
+            LU(block[3]), LU(mem.addr), LU(mem.size), mem.type);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, (uint64_t)(uintptr_t)__builtin_frame_address(0));
-    o2n_gate_stop_what(O2N_STOP_BREAK, res, tls, ret, "libnx error on a runtime thread");
+    o2n_gate_stop_what(O2N_STOP_BREAK, res, tls_addr, ret, "libnx error on a runtime thread");
     o2n_gate_park();
 }
 
 void diagAbortWithResult(Result res)
 {
+    static uint32_t told;
+    const uint64_t ret = (uint64_t)(uintptr_t)__builtin_return_address(0);
     if (R_MODULE(res) != DK_RESULT_MODULE) {
-        abort_not_deko3d(res, (uint64_t)(uintptr_t)__builtin_return_address(0));
+        abort_not_deko3d(res, ret);
     }
-    if (!g_guard_expected && g_dk_raised_logged < 4) {
-        g_dk_raised_logged++;
-        char where[48];
-        o2n_gate_describe((uint64_t)(uintptr_t)__builtin_return_address(0), where, sizeof(where));
-        O2N_ERR("deko3d: error 0x%x raised from %s, call chain:", res, where);
+    if (told < 4 && !g_guard_expected) {
+        /* No message comes with it: the calls (o2n+ offsets, for addr2line on
+           the game front's ELF) have to tell which check it was. */
+        told++;
+        char from[48];
+        o2n_gate_describe(ret, from, sizeof(from));
+        O2N_ERR("deko3d: error 0x%x raised from %s, call chain:", res, from);
         o2n_gate_log_backtrace(O2N_LOG_ERROR, (uint64_t)(uintptr_t)__builtin_frame_address(0));
     }
+    void *const tls = armGetTls();
     NvnGuard *g = g_guard;
-    if (g && armGetTls() == g_guard_tls) {
-        g_guard = g->prev;
+    if (g && g_guard_tls == tls) {
+        g_dk_errors += !g_guard_expected;
         g_guard_rc = res;
-        if (!g_guard_expected) {
-            g_dk_errors++;
-        }
-        longjmp(g->j, 1);
+        g_guard = g->prev;
+        longjmp(g->back, 1);
     }
     O2N_ERR("deko3d: fatal error 0x%x outside a guard; %s stops here", res,
-            armGetTls() == g_stall_tls ? "the stall probe's thread (the probe has no result)"
-                                       : "the graphics service thread");
+            tls == g_stall_tls ? "the stall probe's thread (the probe has no result)"
+                               : "the graphics service thread");
     for (;;) {
         svcSleepThread(1000000000ll);
     }
 }
 
-/* Arms a guard; setjmp must run in the caller's frame, hence the macro.
-   GUARD_TRY(g) is 0 on the way in and 1 when deko3d reported an error
-   (g_guard is already restored then). GUARD_END(g) disarms on success. */
-#define GUARD_TRY(g)                                                                               \
-    ((g)->prev = g_guard, g_guard_tls = armGetTls(), g_guard = (g), setjmp((g)->j))
-#define GUARD_END(g) (g_guard = (g)->prev)
-
-/* A command submission the GPU driver does not take. The Switch 1 SDK (its
-   NvRmGpu kickoff) reads the request's flags word after the call: 1 there is
-   a failure for good, and with 2 or 3 there, or the result Busy, it sleeps
-   100 us and asks again with the retry request (0x1C for 0x1B, the flags
-   put back) until the driver takes the submission. libnx sleeps only on the
-   result Busy and hands every other failure back, which deko3d's release
-   build turns into a plain "fail" (Queue::flush: "gpu channel kickoff
-   failed, but no error was reported"). The replay would then drop the rest
-   of the game's submit, the frame's fence and its present, and the game
-   would wait for that fence for good. The driver can also answer Timeout
-   to a long list sent while the list before is still on the GPU (a
-   channel's queue has 2048 entries, two for an indirect draw). This wrap of
-   libnx's submission ioctl (app/Makefile) does what the SDK does and, the
-   runtime's own addition, also asks again after Timeout, for KICK_WAIT_NS
-   at most; its log line gives the flags word. guard_log names a failure
-   that is left. Only the service thread submits (and, in a GPU stall, the
-   stall probe's thread once, on a queue of its own: the counts below are
-   not exact then). */
+/* --- submissions the GPU driver does not take at once --------------------------------
+ *
+ * The driver can answer a channel's submission with "not now": the result
+ * Busy, or 2 or 3 in the request's flags word (1 there is a failure for
+ * good). The Switch 1 SDK then sleeps 100 us and asks again until it is
+ * taken, with the retry request 0x1C for 0x1B and the flags put back. libnx
+ * does that only for Busy and returns the rest as an error, on which
+ * deko3d's release build gives up (Queue::flush: "gpu channel kickoff
+ * failed, but no error was reported"). The rest of the game's submit, the
+ * frame's fence and its present would be lost, and the game would wait for
+ * that fence for good. So app/Makefile wraps libnx's submission ioctl to do
+ * as the SDK does. Timeout counts as "not now" too, which the SDK does not:
+ * the driver gives it for a long list while the one before is still on the
+ * GPU (a channel's queue has 2048 entries, an indirect draw takes two).
+ * After KICK_WAIT_NS it is a failure, which guard_log names.
+ *
+ * Service thread, as only that submits. In a GPU stall the probe's thread
+ * does once, on a queue of its own; the counts are off then. */
 #define KICK_WAIT_NS 2000000000ull
-static uint32_t g_kick_rc, g_kick_status, g_kick_entries, g_kick_flags, g_kick_n, g_kick_logged;
-static uint32_t g_kick_busy;       /* submissions the driver did not take at once */
-static uint64_t g_kick_busy_ticks; /* and the time until it did, or until the runtime gave up */
-#define KICK_ENTRIES 512u /* see __wrap_nvGpuChannelAppendEntry */
-static uint32_t g_kick_parts;     /* parts handed over at KICK_ENTRIES */
-static bool g_kick_split_off = true; /* gpu_kick_split off (the default) */
+#define KICK_SUBMIT 0x1Bu
+#define KICK_RETRY 0x1Cu
+static uint32_t g_kick_again = KICK_RETRY; /* KICK_SUBMIT for a driver without that request */
+static uint32_t g_kick_busy;               /* submissions not taken at once */
+static uint64_t g_kick_busy_ticks;         /* until each was, or was given up */
+/* The last one that failed, and how many. */
+static uint32_t g_kick_rc, g_kick_status, g_kick_entries, g_kick_flags, g_kick_n;
+
+/* gpu_kick_split: parts of KICK_ENTRIES, see __wrap_nvGpuChannelAppendEntry. */
+#define KICK_ENTRIES 512u
+static bool g_kick_split;
+static uint32_t g_kick_parts;
 
 void o2n_nvn_set_kick_split(bool on)
 {
-    g_kick_split_off = !on;
+    g_kick_split = on;
 }
-static uint32_t g_kick_again = 0x1C; /* 0x1B once the driver did not know the retry request */
+
+/* The request's argument, as the driver has it. */
+typedef struct {
+    u64 gpfifo;
+    u32 num_entries, flags; /* flags: the driver's status after the call */
+    nvioctl_fence fence;
+} KickArg;
 
 static bool kick_busy(Result rc, u32 status)
 {
-    return status == 2 || status == 3 ||
-           rc == MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Busy) ||
-           rc == MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Timeout);
+    if (status == 2 || status == 3) {
+        return true;
+    }
+    return R_MODULE(rc) == Module_LibnxNvidia &&
+           (R_DESCRIPTION(rc) == LibnxNvidiaError_Busy ||
+            R_DESCRIPTION(rc) == LibnxNvidiaError_Timeout);
+}
+
+static Result kick_ask(u32 fd, uint32_t request, KickArg *a, const nvioctl_gpfifo_entry *entries)
+{
+    return nvIoctl2(fd, _NV_IOWR(0x48, request, *a), a, entries,
+                    a->num_entries * sizeof(*entries));
+}
+
+/* The driver answered "not now" (rc, in *a) to the request `first`: asks
+   until it takes it or KICK_WAIT_NS have gone. */
+static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
+                         const nvioctl_gpfifo_entry *entries, Result rc)
+{
+    const Result rc0 = rc;
+    const uint32_t status0 = a->flags;
+    const uint64_t start = armGetSystemTick();
+    uint64_t ticks;
+    uint32_t asked = 0;
+    do {
+        svcSleepThread(100000);
+        if (g_kick_again == KICK_RETRY) {
+            a->flags = first->flags; /* the rest stays as the driver left it */
+        } else {
+            *a = *first;
+        }
+        rc = kick_ask(fd, g_kick_again, a, entries);
+        if (++asked == 1 && g_kick_again == KICK_RETRY && R_FAILED(rc) &&
+            a->flags == first->flags && !kick_busy(rc, a->flags)) {
+            /* An untouched argument: the driver does not know that request. */
+            g_kick_again = KICK_SUBMIT;
+            *a = *first;
+            rc = kick_ask(fd, KICK_SUBMIT, a, entries);
+        }
+        ticks = armGetSystemTick() - start;
+    } while (kick_busy(rc, a->flags) && armTicksToNs(ticks) < KICK_WAIT_NS);
+    g_kick_busy_ticks += ticks;
+    const uint32_t n = ++g_kick_busy;
+    const bool taken = R_SUCCEEDED(rc) && (a->flags < 1 || a->flags > 3);
+    if (!taken || n <= 4 || !(n & (n - 1))) {
+        O2N_INFO("NVN: the GPU driver was busy at a command submission (result 0x%x, flags "
+                 "word %u, %u entries, flags 0x%x): %s after %u more requests (0x%x) in %lu "
+                 "us, result 0x%x, flags word %u; %u such submissions so far, %lu ms in all; "
+                 "%u parts handed over at %u entries",
+                 rc0, status0, first->num_entries, first->flags, taken ? "taken" : "not taken",
+                 asked, g_kick_again, LU(armTicksToNs(ticks) / 1000ull), rc, a->flags,
+                 n, LU(armTicksToNs(g_kick_busy_ticks) / 1000000ull), g_kick_parts,
+                 KICK_ENTRIES);
+    }
+    /* Still busy: Timeout, as for the result Busy libnx would ask on for
+       ever. */
+    return !taken && kick_busy(rc, a->flags)
+               ? MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Timeout)
+               : rc;
 }
 
 Result __wrap_nvioctlChannel_KickoffPb(u32 fd, nvioctl_gpfifo_entry *entries, u32 num_entries,
                                        u32 flags, nvioctl_fence *fence_inout)
 {
-    struct {
-        u64 gpfifo;
-        u32 num_entries, flags;
-        nvioctl_fence fence;
-    } d0 = {(u64)(uintptr_t)entries, num_entries, flags, *fence_inout}, d = d0;
-    size_t size = num_entries * sizeof(*entries);
-    Result rc = nvIoctl2(fd, _NV_IOWR(0x48, 0x1B, d), &d, entries, size);
-    if (kick_busy(rc, d.flags)) {
-        Result rc0 = rc;
-        uint32_t status0 = d.flags, asked = 0;
-        uint64_t t0 = armGetSystemTick(), dt = 0;
-        do {
-            svcSleepThread(100000);
-            /* The retry request takes back what the driver answered, with
-               the flags put back (the SDK); the plain request starts over. */
-            if (g_kick_again == 0x1C) {
-                d.flags = flags;
-            } else {
-                d = d0;
-            }
-            rc = nvIoctl2(fd, _NV_IOWR(0x48, g_kick_again, d), &d, entries, size);
-            if (!asked++ && g_kick_again == 0x1C && R_FAILED(rc) && d.flags == flags &&
-                !kick_busy(rc, d.flags)) {
-                g_kick_again = 0x1B;
-                d = d0;
-                rc = nvIoctl2(fd, _NV_IOWR(0x48, 0x1B, d), &d, entries, size);
-            }
-            dt = armGetSystemTick() - t0;
-        } while (kick_busy(rc, d.flags) && armTicksToNs(dt) < KICK_WAIT_NS);
-        g_kick_busy_ticks += dt;
-        uint32_t n = ++g_kick_busy;
-        bool taken = R_SUCCEEDED(rc) && (d.flags < 1 || d.flags > 3);
-        if (n <= 4 || (n & (n - 1)) == 0 || !taken) {
-            O2N_INFO("NVN: the GPU driver was busy at a command submission (result 0x%x, flags "
-                     "word %u, %u entries, flags 0x%x): %s after %u more requests (0x%x) in %lu "
-                     "us, result 0x%x, flags word %u; %u such submissions so far, %lu ms in all; "
-                     "%u parts handed over at %u entries",
-                     rc0, status0, num_entries, flags, taken ? "taken" : "not taken", asked,
-                     g_kick_again, (unsigned long)(armTicksToNs(dt) / 1000ull), rc, d.flags, n,
-                     (unsigned long)(armTicksToNs(g_kick_busy_ticks) / 1000000ull), g_kick_parts,
-                     KICK_ENTRIES);
-        }
-        if (!taken && kick_busy(rc, d.flags)) {
-            /* Not Busy: libnx would ask again without end. */
-            rc = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_Timeout);
-        }
+    const KickArg first = {(u64)(uintptr_t)entries, num_entries, flags, *fence_inout};
+    KickArg a = first;
+    Result rc = kick_ask(fd, KICK_SUBMIT, &a, entries);
+    if (kick_busy(rc, a.flags)) {
+        rc = kick_retry(fd, &a, &first, entries, rc);
     }
-    if (R_SUCCEEDED(rc) && d.flags == 1) {
+    if (R_SUCCEEDED(rc) && a.flags == 1) {
         rc = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_InsufficientMemory);
     }
-    if (R_FAILED(rc)) {
-        g_kick_rc = rc;
-        g_kick_status = d.flags;
-        g_kick_entries = num_entries;
-        g_kick_flags = flags;
-        g_kick_n++;
-    } else {
-        *fence_inout = d.fence;
+    if (R_SUCCEEDED(rc)) {
+        *fence_inout = a.fence;
+        return rc;
     }
+    g_kick_n++;
+    g_kick_rc = rc;
+    g_kick_status = a.flags;
+    g_kick_entries = num_entries;
+    g_kick_flags = flags;
     return rc;
 }
 
-/* libnx gathers a channel's submission entries and hands them to the driver
-   when deko3d flushes, or at 2040 (its queue holds 2048). The driver takes
-   a submission only when the channel's own queue of 2048 entries has room
-   for all of it, so one of 2041 waits until the GPU has fetched almost all
-   it had (flags word 2 above), and the GPU then runs dry while it goes in.
-   Handed over at KICK_ENTRIES, the driver takes each part while the GPU
-   still has the rest of the queue to do. Only while no fence increment
-   waits to be handed over with the entries (fence_incr 0): an increment
-   counted before the entry that holds its command would end a part ahead
-   of that command. Only the service thread appends (see above).
-   gpu_kick_split off: libnx's parts. */
+/* libnx collects a channel's entries until deko3d flushes, or up to 2040.
+   The driver takes them only when all fit into its own queue of 2048, so for
+   a full 2041 it has to wait until the GPU has fetched nearly all before,
+   and the GPU runs dry meanwhile. With gpu_kick_split they go in parts of
+   KICK_ENTRIES, each while the GPU still has work. But never while a fence
+   increment waits to go with them (fence_incr): it is counted before the
+   entry with its command, and would be handed over without that. */
 Result __real_nvGpuChannelAppendEntry(NvGpuChannel *c, iova_t start, size_t num_cmds, u32 flags,
                                       u32 flush_threshold);
 Result __wrap_nvGpuChannelAppendEntry(NvGpuChannel *c, iova_t start, size_t num_cmds, u32 flags,
                                       u32 flush_threshold)
 {
-    if (c->num_entries >= KICK_ENTRIES && !c->fence_incr && !g_kick_split_off) {
-        Result rc = nvGpuChannelKickoff(c);
+    if (g_kick_split && c->num_entries >= KICK_ENTRIES && !c->fence_incr) {
+        const Result rc = nvGpuChannelKickoff(c);
         if (R_FAILED(rc)) {
             return rc;
         }
@@ -727,6 +711,7 @@ Result __wrap_nvGpuChannelAppendEntry(NvGpuChannel *c, iova_t start, size_t num_
     return __real_nvGpuChannelAppendEntry(c, start, num_cmds, flags, flush_threshold);
 }
 
+/* A guard was hit in `what`. */
 static void guard_log(const char *what)
 {
     if (g_guard_expected) {
@@ -736,57 +721,145 @@ static void guard_log(const char *what)
                  g_guard_rc, R_DESCRIPTION(g_guard_rc), what);
         return;
     }
-    uint32_t n = ++g_guard_hits;
-    if (n <= 16 || (n & (n - 1)) == 0) {
+    const uint32_t hits = ++g_guard_hits;
+    if (hits <= 16 || !(hits & (hits - 1))) {
         O2N_ERR("deko3d: error 0x%x (deko3d result %u) in %s; the call failed, the service goes "
                 "on (%u so far)",
-                g_guard_rc, R_DESCRIPTION(g_guard_rc), what, n);
+                g_guard_rc, R_DESCRIPTION(g_guard_rc), what, hits);
     }
-    uint32_t k = g_kick_n;
-    if (k != g_kick_logged && (g_kick_logged < 4 || (k & (k - 1)) == 0)) {
-        g_kick_logged = k;
+    static uint32_t told; /* the submissions that had failed at the last line */
+    const uint32_t n = g_kick_n;
+    if (n != told && (told < 4 || !(n & (n - 1)))) {
+        told = n;
         O2N_ERR("NVN: the GPU driver refused a command submission: result 0x%x (module %u, "
                 "description %u), flags word %u, %u entries, flags 0x%x; %u refused so far",
                 g_kick_rc, R_MODULE(g_kick_rc), R_DESCRIPTION(g_kick_rc), g_kick_status,
-                g_kick_entries, g_kick_flags, k);
+                g_kick_entries, g_kick_flags, n);
     }
 }
 
-/* The GPU driver's memory for this process is used up and the game is
-   stopping (o2n_nv_out_of_memory): no more requests for the driver to fail
-   on. */
+/* For the reports about a GPU error (gpu_error_report, gpu_channel_log). */
+static void gpu_error_report(void);
+static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo);
+static void gpu_channel_log(const char *who, DkQueue dq);
+static uint64_t g_ring_rec_lo[NVN_MAX_QUEUES];
+static uint32_t g_fault_reporting; /* one is being written (o2n_nvn_fault_report_wait) */
+static uint64_t g_fault_addr;      /* the last page fault, if g_fault_addr_set */
+static bool g_fault_addr_set;
+
+/* Where deko3d 0.5.0's Queue has its libnx channel. */
+#define DK_QUEUE_CHANNEL_OFFSET 0x18
+
+/* Whether the channel of dq has an error. The event stays signalled, for
+   deko3d, which looks at it only once a kickoff fails. */
+static bool gpu_channel_signalled(DkQueue dq)
+{
+    const NvGpuChannel *ch = (const NvGpuChannel *)((uint8_t *)dq + DK_QUEUE_CHANNEL_OFFSET);
+    const Handle event = ch->base.has_init ? ch->error_event.revent : 0;
+    return event && svcWaitSynchronizationSingle(event, 0) == 0;
+}
+
+/* --- checks of the linked deko3d ------------------------------------------------------ */
+
+/* dkCmdBufClear of deko3d 0.5.0 forgets all chunks of a command buffer's
+   control memory but the newest; third_party/deko3d has the fix. Fills and
+   clears one three times, with 256 fence waits (more than one 1 KiB chunk;
+   nothing is submitted): only the first time may take memory. */
+static void dk_clear_check(DkDevice dev)
+{
+    DkCmdBufMaker mk;
+    dkCmdBufMakerDefaults(&mk, dev);
+    DkCmdBuf cb = dkCmdBufCreate(&mk);
+    if (!cb) {
+        O2N_ERR("NVN: command buffer clear check: no command buffer");
+        return;
+    }
+    DkFence fence;
+    memset(&fence, 0, sizeof(fence));
+    uint64_t after_first = 0;
+    for (uint32_t i = 1; i <= 3 * 256; i++) {
+        dkCmdBufWaitFence(cb, &fence);
+        if (i % 256 == 0) {
+            dkCmdBufClear(cb);
+        }
+        if (i == 256) {
+            after_first = __atomic_load_n(&g_dk_allocs, __ATOMIC_RELAXED);
+        }
+    }
+    const uint64_t more = __atomic_load_n(&g_dk_allocs, __ATOMIC_RELAXED) - after_first;
+    dkCmdBufDestroy(cb);
+    if (!more) {
+        O2N_INFO("NVN: command buffer clear check passed (control memory reused after a clear)");
+    } else {
+        O2N_ERR("NVN: command buffer clear check FAILED: %lu control memory chunks allocated "
+                "again after a clear (deko3d's clear without the third_party/deko3d fix; the "
+                "runtime heap fills over time)",
+                LU(more));
+    }
+}
+
+/* deko3d 0.5.0 gives the GPU a zcull layer size of 0x10000 for an 8192x8192
+   depth target. That method has 16 bits, and the error stops the channel.
+   third_party/deko3d has the fix (o2n-deko3d-zcull.patch). Asks deko3d's own
+   function, a method of the device object: size (3 words), image size, layer
+   size, zeta type, total. */
+extern void _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
+    DkDevice dev, uint32_t out[7], uint32_t width, uint32_t height, uint32_t depth,
+    DkImageFormat format, DkMsMode ms);
+
+static void dk_zcull_check(DkDevice dev)
+{
+    uint32_t info[7] = {0};
+    _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
+        dev, info, 8192, 8192, 1, DkImageFormat_ZF32, DkMsMode_1x);
+    const uint32_t image = info[3], layer = info[4];
+    if (layer <= 0xFFFFu) {
+        O2N_INFO("NVN: zcull size check passed (8192x8192 depth target: layer size 0x%x, image "
+                 "size word 0x%x)",
+                 layer, image << 16);
+    } else {
+        O2N_ERR("NVN: zcull size check FAILED: layer size 0x%x for an 8192x8192 depth target "
+                "(deko3d's without the third_party/deko3d fix; binding one stops the GPU)",
+                layer);
+    }
+}
+
+/* --- deko3d memory blocks --------------------------------------------------------------- */
+
+/* The GPU driver has no memory left for this process, and the game is being
+   stopped (o2n_nv_out_of_memory): it is asked for nothing more. */
 static bool g_nv_oom;
-static bool g_premap_on; /* gpu_pool_premap */
-static bool g_premap_making; /* the block being made is a speculative premap */
+
+/* gpu_pool_premap (below). */
+static bool g_premap_on;
+static bool g_premap_making; /* a block is made ahead: it may fail */
 static bool pool_premap_evict_all(void);
-static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
 static bool pool_premap_take(uint32_t slot, NvnPoolHost *h);
 static void pool_premap_discard(NvnPoolHost *h);
+static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
 
-/* The pool whose block the next memblock_create makes (range_get,
-   pool_block), for the address space list; 0 for any other block. Service
-   thread. */
+/* For the address space list: set before a memblock_create for a pool, which
+   sets it back to 0. Service thread. */
 static uint32_t g_space_pool;
 static void space_note_at(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t ra,
                           bool gone);
 
-/* dkMemBlockCreate that returns NULL on failure, as its prototype says; ra
-   is the call site, for the address space list. */
-static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker *mm, uint64_t ra)
+/* dkMemBlockCreate, but NULL for a failure, as its prototype has it. ra: who
+   asked, for the address space list. */
+static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker *mk, uint64_t ra)
 {
-    uint32_t pool = g_space_pool;
+    const uint32_t pool = g_space_pool;
     g_space_pool = 0;
     if (__atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE)) {
         return NULL;
     }
-    if (mm->size % DK_MEMBLOCK_ALIGNMENT) {
-        /* deko3d checks this only in its debug build; a release build's
-           block fails when it is made, with a plain "failed". */
-        char at[64];
-        o2n_gate_describe(ra, at, sizeof(at));
+    if (mk->size % DK_MEMBLOCK_ALIGNMENT) {
+        /* A release build of deko3d would only say "failed". */
+        char from[64];
+        o2n_gate_describe(ra, from, sizeof(from));
         O2N_ERR("NVN: a memory block of 0x%x bytes, not a whole number of pages, asked for at "
                 "%s: not made",
-                mm->size, at);
+                mk->size, from);
         return NULL;
     }
     NvnGuard g;
@@ -794,39 +867,30 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
         guard_log("dkMemBlockCreate");
         return NULL;
     }
-    DkMemBlock mb = dkMemBlockCreate(mm);
+    DkMemBlock mb = dkMemBlockCreate(mk);
     if (!mb && !g_premap_making && pool_premap_evict_all()) {
-        mb = dkMemBlockCreate(mm); /* early blocks were never used: give them back first */
+        mb = dkMemBlockCreate(mk); /* in the place of blocks nobody has used yet */
     }
     GUARD_END(&g);
-    if (!mb && !g_premap_making && o2n_nv_out_of_memory("a deko3d memory block")) {
-        __atomic_store_n(&g_nv_oom, true, __ATOMIC_RELEASE);
-    }
     if (mb) {
         space_note_at(O2N_SPACE_BLOCK, pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb), ra,
                       false);
+    } else if (!g_premap_making && o2n_nv_out_of_memory("a deko3d memory block")) {
+        __atomic_store_n(&g_nv_oom, true, __ATOMIC_RELEASE);
     }
     return mb;
 }
 
-static __attribute__((noinline)) DkMemBlock memblock_create(const DkMemBlockMaker *mm)
+/* Not inlined: the return address names the caller. */
+static __attribute__((noinline)) DkMemBlock memblock_create(const DkMemBlockMaker *mk)
 {
-    return memblock_make(mm, (uint64_t)(uintptr_t)__builtin_return_address(0));
+    return memblock_make(mk, (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 
-__attribute__((noinline)) DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mm)
+__attribute__((noinline)) DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mk)
 {
-    return memblock_make(mm, (uint64_t)(uintptr_t)__builtin_return_address(0));
+    return memblock_make(mk, (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
-
-uint32_t o2n_nvn_dk_errors(void)
-{
-    return g_dk_errors;
-}
-
-/* A counter another thread may write, and a value for %lu and %lx. */
-#define RLX(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
-#define LU(v) ((unsigned long)(v))
 
 /* --- lists and sets of shader keys ---------------------------------------------- */
 
