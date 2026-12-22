@@ -154,8 +154,7 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
         const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
         uint64_t off = 0;
         while (off < len) {
-            if (off + O2N_NVN_WALK_AHEAD < len)
-                __builtin_prefetch(p + off + O2N_NVN_WALK_AHEAD);
+            __builtin_prefetch(p + off + O2N_NVN_WALK_AHEAD); /* never faults */
             if (len - off < 8u) {
                 st.bad = 2;
                 st.bad_at = addr + off;
@@ -230,40 +229,33 @@ o2n_nvn_cmd_walk_win_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx,
                 if (delta)
                     *delta = 0;
             }
+            /* The handler is inlined into this loop, so there is exactly one
+               call to it: a second one doubles the replay code. Pieces and
+               windows are multiples of 8 bytes, so a header is never split. */
             size_t off = 0;
-            while (off < chunk) {
-                if (off + O2N_NVN_WALK_AHEAD < chunk)
-                    __builtin_prefetch(base + off + O2N_NVN_WALK_AHEAD);
-                uint64_t rem = len - (pos + off);
-                if (rem < 8u) {
-                    st.bad = 2;
-                    st.bad_at = addr + pos + off;
-                    goto done;
-                }
-                if (chunk - off < 8u)
-                    break;
+            bool in_place = false;
+            while (off < chunk && !in_place) {
+                __builtin_prefetch(base + off + O2N_NVN_WALK_AHEAD); /* never faults */
                 const uint32_t *hdr = (const uint32_t *)(const void *)(base + off);
-                uint32_t op = hdr[0];
+                const uint8_t *payload = base + off + 8u;
                 uint32_t size = hdr[1];
-                if (size < 8u || (size & 7u) != 0u || size > O2N_NVN_REC_MAX || size > rem) {
-                    st.bad = 2;
-                    st.bad_at = addr + pos + off;
-                    goto done;
-                }
-                if (size > chunk - off) {
-                    if (off > 0u)
-                        break;
+                bool odd = size < 8u || (size & 7u) != 0u || size > O2N_NVN_REC_MAX;
+                if (__builtin_expect(odd || size > chunk - off, 0)) {
+                    if (odd || size > len - (pos + off)) {
+                        st.bad = 2;
+                        st.bad_at = addr + pos + off;
+                        goto done;
+                    }
+                    if (off != 0u)
+                        break; /* the next window starts at this record */
+                    in_place = true; /* longer than a window: read where it lies */
+                    payload = src + pos + 8u;
                     if (delta)
                         *delta = 0;
-                    st.records++;
-                    if (fn)
-                        fn(ctx, op, src + pos + 8u, size - 8u);
-                    off += size;
-                    break;
                 }
                 st.records++;
                 if (fn)
-                    fn(ctx, op, base + off + 8u, size - 8u);
+                    fn(ctx, hdr[0], payload, size - 8u);
                 off += size;
             }
             pos += off;
