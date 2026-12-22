@@ -185,7 +185,8 @@ class Shell : public brls::Box
 
         auto* chip = desk::vbox();
         chip->setShrink(0.0f);
-        chip->setMaxWidth(260.0f);
+        chip->setWidth(240.0f);
+        chip->setJustifyContent(brls::JustifyContent::CENTER);
         chip->setBackgroundColor(desk::color::panel());
         chip->setBorderColor(desk::color::line());
         chip->setBorderThickness(1.0f);
@@ -194,10 +195,13 @@ class Shell : public brls::Box
 
         repoPath = new desk::PathText("", desk::size::caption, desk::color::text2());
         repoPath->setGrow(0.0f);
+        repoPath->setShrink(0.0f);
+        repoPath->setHeight(16.0f);
         chip->addView(repoPath);
 
         repoNote = desk::text("", desk::size::caption, desk::color::text3());
         repoNote->setSingleLine(true);
+        repoNote->setHeight(16.0f);
         chip->addView(repoNote);
         header->addView(chip);
 

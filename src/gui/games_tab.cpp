@@ -871,15 +871,17 @@ class GamesTab : public brls::Box
             std::string sid = steps[i]["id"].str();
             bool d          = steps[i]["status"].str() == "done";
             ++totalSteps;
+            bool isNext = false;
             if (d)
                 ++doneSteps;
             else if (!sawUndone)
             {
                 sawUndone = true;
+                isNext    = true;
                 nextName  = stepDisplayName(sid, steps[i]["title"].str());
             }
             bars.push_back({d ? desk::color::alpha(desk::color::ok(), 0.55f)
-                              : (!sawUndone ? desk::color::line() : desk::color::accent())});
+                              : (isNext ? desk::color::accent() : desk::color::line())});
             if (sid == "shaders" && state.has("movies"))
             {
                 std::string ms = state["movies"]["status"].str();
