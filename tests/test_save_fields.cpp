@@ -127,7 +127,7 @@ static void test_items()
     // New items are registered in the obtained table, known ones kept.
     std::vector<uint8_t> obtained(size_t(L(0x0200017D).obtained_count), 0);
     obtained[1420] = 0x41;
-    ItemSlot o(b, obtained.data(), int(obtained.size()), false, none);
+    ItemSlot o(b, obtained.data(), int(obtained.size()), 0, none);
     o.set(1419, 3);
     o.set(1420, 3);
     CHECK(obtained[1419] == 0x43 && obtained[1420] == 0x41 && obtained[0] == 0);
@@ -135,7 +135,7 @@ static void test_items()
     // PokoHex ItemPaintTests.PreserveFlagsAndValidatePaint
     FakeFacts facts;
     uint8_t c[kItemSize] = {};
-    ItemSlot p(c, nullptr, 0, true, facts);
+    ItemSlot p(c, nullptr, 0, 100, facts);
     p.set_raw_value(0x80000000u | 1510);
     p.set_count(1);
     p.set_paint({ 1, 2, 18, 100 });
@@ -155,8 +155,15 @@ static void test_items()
     CHECK(throws([&] { p.set_paint({ 0, 0, 0, 5 }); }));
     p.set_paint({ 4, 9, 0, 0 });
     CHECK((p.paint() == ItemPaint{ 4, 0, 0, 0 }));
-    // Paint off for the layout (1.0.4 / 3.0.0): nothing paints.
-    ItemSlot q(c, nullptr, 0, false, facts);
+    // The version sets how many patterns there are.
+    p.set(1510, 1);
+    CHECK(throws([&] { p.set_paint({ 0, 0, 0, 101 }); }));
+    ItemSlot more(c, nullptr, 0, 150, facts);
+    more.set_paint({ 0, 0, 0, 150 });
+    CHECK(more.paint().pattern == 150 && ((more.raw_value() >> 13) & 255) == 181);
+    CHECK(throws([&] { more.set_paint({ 0, 0, 0, 151 }); }));
+    // Paint off for the layout (1.0.4): nothing paints.
+    ItemSlot q(c, nullptr, 0, 0, facts);
     q.set(1510, 1);
     CHECK(q.paint_count() == 0 && throws([&] { q.set_paint({ 1, 0, 0, 0 }); }));
 }
@@ -342,8 +349,7 @@ static void test_other_versions()
     // Photo ops on 3.0.0.
     t.set_photo_completed(3, true);
     CHECK(t.photo_completed(3) && t.data()[v3.photo_history + 3] == 1 && !t.photo_completed(4));
-    // Paint stays read-only on 3.0.0.
-    CHECK(t.item(119).paint_count() == 0);
+    CHECK(L(0x0200017D).paint_patterns == 100 && v3.paint_patterns == 150);
     CHECK(t.has_villagers() && v3.villager_count == 1050 && t.has_photo_history());
     CHECK(t.has_catalogue() && t.has_abilities() && t.has_flags() && v3.reactions == 255);
     {

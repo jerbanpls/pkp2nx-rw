@@ -332,16 +332,26 @@ int main(int argc, char** argv)
     }
 
     // 6. The 3.0.0 layout (12897 entries): 6000 items of 56 bytes, 4000 names,
-    // map part rows of 84 bytes; names on, paint and map moves off.
+    // map part rows of 84 bytes; names and paint on, map moves off.
     {
         std::map<int, Bytes> e;
         Bytes items = param(6000, 3, 56);
         p16(items, 64 + 4782 * 56 + 34, 3999);
         p16(items, 64 + 8 * 56 + 34, 2);
+        p32(items, 64 + 8 * 56 + 12, 7); // item 8: variation 7 -> part 9
+        items[64 + 8 * 56 + 0x2E] = 2;
+        p32(items, 64 + 4782 * 56 + 12, 3); // the last one: block 3 -> part 10
+        items[64 + 4782 * 56 + 0x2E] = 1;
         e[1097] = items;
+        Bytes blocks = param(2048, 3, 16);
+        p16(blocks, 64 + 3 * 16 + 8, 10);
+        e[38] = blocks;
         e[4914 + 1] = text(4000, 32, { { 2, "tomato" }, { 3999, "Last" } });
         Bytes parts = param(4096, 0, 84);
         p16(parts, 64 + 9 * 84 + 6, 4782);
+        parts[64 + 9 * 84 + 0x46] = 4; // three colours
+        parts[64 + 9 * 84 + 0x52] = 8; // patterns
+        parts[64 + 10 * 84 + 0x46] = 2; // one colour, no patterns
         e[44] = parts;
         Bytes vars = param(4096, 3, 16);
         p16(vars, 64 + 7 * 16 + 4, 9);
@@ -372,11 +382,12 @@ int main(int argc, char** argv)
         FolderSource src(dir + "/v300");
         GameTables t = build_tables(src, "en");
         CHECK(t.items.size() == 6000 && t.items[8] == "tomato" && t.items[4782] == "Last");
-        CHECK(t.item_paint.empty() && t.skills[3] == "Move three" && t.recipes[1] == 4782);
+        CHECK(t.item_paint.size() == 6000 && t.item_paint[8] == 7 && t.item_paint[4782] == 1);
+        CHECK(t.item_paint[9] == 0 && t.skills[3] == "Move three" && t.recipes[1] == 4782);
         const uint8_t* row = t.map_parts.data() + 7 * 8;
         CHECK(row[0] == 9 && (row[2] | row[3] << 8) == 4782 && row[4] == 0 && row[7] == 0); // not movable
         CHECK(t.map_buildings[0] == (4782 & 0xFF));
-        CHECK(archive_layout(12897) && !archive_layout(12897)->paint && !archive_layout(12897)->map_moves);
+        CHECK(archive_layout(12897) && archive_layout(12897)->paint && !archive_layout(12897)->map_moves);
     }
 
     // 7. The same archive as a packed RomFS (index + two data parts), read

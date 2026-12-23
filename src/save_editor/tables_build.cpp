@@ -145,11 +145,11 @@ std::string strip_tags(const std::string& s)
 
 // Table numbers per entry count (see ArchiveLayout).
 const ArchiveLayout kLayouts[] = {
-    { 11783, false, 853, 4600, 2, 64, 28, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-    { 12298, true, 983, 4600, 3, 68, 34, 4645, 3001, true, true, 40, 80, 41, 42, 44, 34, 51, 1066, 493, 490, 4933,
-      4537, 4942, 2332, 5059, 4870, 4141 },
-    { 12897, true, 1097, 6000, 3, 56, 34, 4914, 4000, false, false, 44, 84, 45, 46, 48, 38, 55, 1186, 551, 548, 5211,
-      4797, 5220, 5373, 5337, 5148, 4356 },
+    { 11783, false, 853, 4600, 2, 64, 28, 0, 4453, 3001, false, false, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 12298, true, 983, 4600, 3, 68, 34, 0x3A, 4645, 3001, true, true, 40, 80, 0x41, 0x4D, 41, 42, 44, 34, 51, 1066,
+      493, 490, 4933, 4537, 4942, 2332, 5059, 4870, 4141 },
+    { 12897, true, 1097, 6000, 3, 56, 34, 0x2E, 4914, 4000, true, false, 44, 84, 0x46, 0x52, 45, 46, 48, 38, 55, 1186,
+      551, 548, 5211, 4797, 5220, 5373, 5337, 5148, 4356 },
 };
 }
 
@@ -345,18 +345,18 @@ std::vector<std::string> items(GameArchive& a, const ArchiveLayout& l, int lang)
 // GamePaintDumper.GetPaintList
 std::vector<uint8_t> paint(GameArchive& a, const ArchiveLayout& l)
 {
-    auto it = param_table(a, l.item_table, 4600, 3, 68, 0, "paint");
+    auto it = param_table(a, l.item_table, l.item_count, l.item_version, l.item_stride, 0, "paint");
     auto blocks = param_table(a, l.blocks, 2048, 3, 16, 0, "paint");
     auto parts = param_table(a, l.parts, 4096, 0, l.parts_stride, 0, "paint");
     auto vars = param_table(a, l.variations, 4096, 3, 16, 0, "paint");
-    std::vector<uint8_t> out(4600, 0);
-    for (int i = 1; i < 4600; i++) {
-        const uint8_t* item = it.data() + 64 + i * 68;
+    std::vector<uint8_t> out(size_t(l.item_count), 0);
+    for (int i = 1; i < l.item_count; i++) {
+        const uint8_t* item = it.data() + 64 + i * l.item_stride;
         uint32_t value = rd32(item + 12) & 0xFFFF;
         uint16_t part;
-        if (item[0x3A] == 1 && value > 0 && value < 2048) {
+        if (item[l.item_kind] == 1 && value > 0 && value < 2048) {
             part = rd16(blocks.data() + 64 + value * 16 + 8);
-        } else if (item[0x3A] == 2 && value > 0 && value < 4096) {
+        } else if (item[l.item_kind] == 2 && value > 0 && value < 4096) {
             part = rd16(vars.data() + 64 + value * 16 + 4);
         } else {
             continue;
@@ -369,8 +369,9 @@ std::vector<uint8_t> paint(GameArchive& a, const ArchiveLayout& l)
         }
         const uint8_t* row = parts.data() + 64 + size_t(part) * l.parts_stride;
         // The four-area house path uses a different packed layout.
-        if (row[0x41] >= 2 && row[0x41] <= 4) {
-            out[i] = uint8_t((row[0x41] - 1) | ((row[0x4D] & 8) ? 4 : 0));
+        uint8_t colors = row[l.part_colors];
+        if (colors >= 2 && colors <= 4) {
+            out[i] = uint8_t((colors - 1) | ((row[l.part_patterns] & 8) ? 4 : 0));
         }
     }
     return out;

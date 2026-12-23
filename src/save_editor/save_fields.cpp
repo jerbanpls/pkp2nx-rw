@@ -78,14 +78,16 @@ bool is_space(uint32_t cp)
 
 const std::vector<Layout> kLayouts = {
     // 1.0.4: name and bag only.
-    { 0x02000046, "1.0.4", 0x3EF3DC, 0x3ECF92, 0x3ED7C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false },
+    { 0x02000046, "1.0.4", 0x3EF3DC, 0x3ECF92, 0x3ED7C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     // 2.0.1: everything PokoHex edits.
     { 0x0200017D, "2.0.1", 0x470CED, 0x46E0E5, 0x46ECEA, 1050, 0x79824, 0x405047, 0x220F04, 0x46D080,
-      0x467E5E, 0x426EFF, 0x4256FF, 0x3FCB4C, 0x3FEE74, 0x402ED9, 4600, true },
+      0x467E5E, 0x426EFF, 0x4256FF, 0x3FCB4C, 0x3FEE74, 0x402ED9, 4600, 100 },
     // 3.0.0: name, bag, Life Coins and the obtained list, checked against a test save
     // (pair a) and the 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
     // from the end; the obtained list is the one place where every bag item is marked;
-    // the coins are the shown value, found once. Paint stays read-only.
+    // the coins are the shown value, found once.
+    // Paint (2026-12-23): 2.0.1's bits. On test islands every painted item in a storage box fits
+    // its part row's colours and patterns; the pattern table has 150 (2.0.1: 100).
     // Obtained list length (2026-12-23): 6000 ids. The bytes behind the list lie 1400 further
     // than in 2.0.1, and a test save has items above 4600 marked.
     // Photo ops, frames, filters (2026-12-23): the place Pokopia-Editor (cycalo, GPL-3.0) names;
@@ -103,7 +105,7 @@ const std::vector<Layout> kLayouts = {
     // homes at 0x79824; the game's home table has the same place and 1050 entries in
     // both). On a test save all 64 villagers have a home record at the same index.
     { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 1050, 0x79824, 0x40F911, 0x227DEA, 0x477A35, 0x4727A7,
-      0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, 6000, false, 255 },
+      0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, 6000, 150, 255 },
 };
 }
 
@@ -166,17 +168,17 @@ void ItemSlot::set(uint16_t id, int count)
 
 int ItemSlot::paint_count() const
 {
-    return paint_editable_ ? facts_.paint(id()) & 3 : 0;
+    return paint_patterns_ ? facts_.paint(id()) & 3 : 0;
 }
 
 bool ItemSlot::allows_pattern() const
 {
-    return paint_editable_ && (facts_.paint(id()) & 4) != 0;
+    return paint_patterns_ && (facts_.paint(id()) & 4) != 0;
 }
 
 ItemPaint ItemSlot::paint() const
 {
-    // Patterns share the first colour byte; 32..131 select patterns 1..100.
+    // Patterns share the first colour byte: 32 selects pattern 1.
     uint32_t v = raw_value();
     uint16_t first = uint16_t((v >> 13) & 255);
     ItemPaint p;
@@ -196,7 +198,7 @@ void ItemSlot::set_paint(const ItemPaint& p)
     if (empty() || count == 0) {
         fail("This item cannot be painted.");
     }
-    if (p.pattern > kPaintPatterns || (p.pattern != 0 && !allows_pattern())) {
+    if (p.pattern > paint_patterns_ || (p.pattern != 0 && !allows_pattern())) {
         fail("Select a supported pattern.");
     }
     if ((p.pattern == 0 && p.color1 > kPaintColors) || (count > 1 && p.color2 > kPaintColors) ||
@@ -335,7 +337,7 @@ ItemSlot CommonSave::item(int slot)
     }
     uint8_t* obtained = layout_->obtained ? at(layout_->obtained, size_t(layout_->obtained_count)) : nullptr;
     return ItemSlot(at(layout_->inventory + size_t(slot) * kItemSize, kItemSize), obtained,
-                    layout_->obtained_count, layout_->paint, *facts_);
+                    layout_->obtained_count, layout_->paint_patterns, *facts_);
 }
 
 // ---- Villagers (Structures/Villager.cs, VillagerHome.cs)

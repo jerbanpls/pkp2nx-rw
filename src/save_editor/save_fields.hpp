@@ -70,7 +70,7 @@ struct Layout {
     size_t villager_home, abilities, flags, coins, photo_history;
     size_t pokedex, habitat, recipe, cooking, obtained;
     int obtained_count; // bytes of the obtained list, one per item id
-    bool paint; // item paint is in the bag's words
+    int paint_patterns; // paint patterns of the version; 0: its item paint is not known
     int reactions = 128; // reaction bytes in the abilities block (3.0.0: 255)
 };
 // The layout of a common save version; nullptr when unknown.
@@ -94,7 +94,7 @@ constexpr int kFlagCount = 250, kFlagsSize = 32;
 constexpr int kPokedexCount = 1024, kHabitatCount = 512, kHabitatSize = 12, kRecipeCount = 1500,
               kRecipeSize = 6, kCookingCount = 101;
 constexpr int kPhotoHistorySize = 128, kFrameCount = 64, kFilterCount = 16;
-constexpr int kPaintColors = 18, kPaintPatterns = 100;
+constexpr int kPaintColors = 18;
 
 struct ItemPaint {
     uint16_t color1 = 0, color2 = 0, color3 = 0, pattern = 0;
@@ -109,8 +109,8 @@ struct ItemPaint {
 class ItemSlot
 {
   public:
-    ItemSlot(uint8_t* raw, uint8_t* obtained, int obtained_count, bool paint_editable, const GameFacts& facts)
-        : raw_(raw), obtained_(obtained), obtained_count_(obtained_count), paint_editable_(paint_editable),
+    ItemSlot(uint8_t* raw, uint8_t* obtained, int obtained_count, int paint_patterns, const GameFacts& facts)
+        : raw_(raw), obtained_(obtained), obtained_count_(obtained_count), paint_patterns_(paint_patterns),
           facts_(facts)
     {
     }
@@ -133,7 +133,7 @@ class ItemSlot
     uint8_t* raw_;
     uint8_t* obtained_;
     int obtained_count_;
-    bool paint_editable_;
+    int paint_patterns_;
     const GameFacts& facts_;
 };
 

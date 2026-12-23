@@ -28,7 +28,7 @@ The archive's entry count tells the game version apart.
 |---|---|---|
 | 11783 | 1.0.4 | item names |
 | 12298 | 2.0.1 | everything (PokoHex's numbers) |
-| 12897 | 3.0.0 | names and catalogue; item paint and map moves not yet known (off) |
+| 12897 | 3.0.0 | names, catalogue and item paint; map moves not yet known (off) |
 
 Any other count is refused with its number in the message; table numbers are
 never guessed. The 3.0.0 numbers were found by table shape in a 3.0.0 dump and

@@ -94,11 +94,11 @@ class GameArchive
 struct ArchiveLayout {
     int entry_count;
     bool full; // false: item names only
-    int item_table, item_count, item_version, item_stride, item_name_index;
+    int item_table, item_count, item_version, item_stride, item_name_index, item_kind;
     int item_names_jp, item_name_count; // + language order (language_index)
     bool paint;     // the item paint rows are known
     bool map_moves; // the map part sizes and placement flags are known
-    int parts, parts_stride, variations, sizes, models, blocks, buildings;
+    int parts, parts_stride, part_colors, part_patterns, variations, sizes, models, blocks, buildings;
     int dex, recipes, cooking;
     int dex_names, habitat_names, skill_names, reaction_names, photo_names, frame_names, filter_names;
 };
