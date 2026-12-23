@@ -706,6 +706,13 @@ int main(int argc, char **argv) {
         put(summary, text + tag);
         assert(status(p).find("not confirmed") != string::npos);
       }
+      // Closed from HOME: frames in the log offer Keep, no frames do not.
+      put(summary, "Game entered but the runtime did not write a final report" + tag);
+      put(logs + "last.log", header + "NVN: present 4 (texture slot 1, copied); 0 errors\n");
+      assert(status(p).find("choose Keep") != string::npos);
+      put(logs + "last.log", header + "NVN: present 3 (texture slot 1, copied); 0 errors\n");
+      assert(status(p).find("choose Keep") == string::npos);
+      put(logs + "last.log", header + frame);
       put(summary, "Game ran and stopped: exit at X" + tag + "incomplete");
       assert(status(p).find("not confirmed") != string::npos);
       put(summary, "The runtime itself crashed." + tag);

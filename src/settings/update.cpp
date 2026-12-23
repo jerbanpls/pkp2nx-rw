@@ -1107,21 +1107,33 @@ string status(const Paths &p) {
       (summary.rfind("Game ran and stopped: ", 0) == 0 &&
        summary.rfind("Game ran and stopped: exit ", 0) != 0))
     return "New build reported a failure. Choose Undo or open PKP2NX Rescue.";
-  if (summary.rfind("Game ran and stopped: exit ", 0) != 0 ||
-      log.find("game stopped: exit", start) == string::npos)
-    return unknown;
-  for (size_t i = start; (i = log.find("NVN: present ", i)) != string::npos;
-       ++i) {
-    unsigned n = 0, slot = 0;
-    int consumed = 0;
-    auto end = log.find('\n', i);
-    if (end != string::npos && i < log.find("game stopped: exit", start) &&
-        sscanf(log.c_str() + i, "NVN: present %u (texture slot %u, copied); %n",
-               &n, &slot, &consumed) == 2 &&
-        consumed > 0 && n >= 4 && slot > 0)
-      return "New build drew frames and exited. Verify play yourself. Undo "
-             "remains available.";
-  }
+  // A picture of the game was shown after this start and before `end`.
+  auto drew = [&](size_t end) {
+    for (size_t i = start;
+         (i = log.find("NVN: present ", i)) != string::npos && i < end; ++i) {
+      unsigned n = 0, slot = 0;
+      int consumed = 0;
+      if (log.find('\n', i) != string::npos &&
+          sscanf(log.c_str() + i, "NVN: present %u (texture slot %u, copied); %n",
+                 &n, &slot, &consumed) == 2 &&
+          consumed > 0 && n >= 4 && slot > 0)
+        return true;
+    }
+    return false;
+  };
+  // Closed from the HOME menu (how most players stop) or hung: no final report
+  // either way, so the player decides.
+  if (summary.rfind("Game entered but the runtime did not write a final "
+                    "report", 0) == 0)
+    return drew(string::npos)
+               ? "Boot not confirmed, but the game drew frames. Closing it from "
+                 "HOME looks like this. If it played well, choose Keep."
+               : unknown;
+  auto stopped = log.find("game stopped: exit", start);
+  if (summary.rfind("Game ran and stopped: exit ", 0) == 0 &&
+      stopped != string::npos && drew(stopped))
+    return "New build drew frames and exited. Verify play yourself. Undo "
+           "remains available.";
   return unknown;
 }
 } // namespace swupd
