@@ -11,6 +11,7 @@ usage: o2n_shb_store.py --unpack <work dir>
   a version of the app from before it. The next build with this one takes
   them up again."""
 import contextlib
+import errno
 import os
 import re
 import shutil
@@ -47,11 +48,16 @@ class _File:
         self.lock = threading.Lock()
         self.base = None
         self.dirty = False
+        # Why it failed: SQLite has then undone the changes since the last
+        # flush, so nothing after it may pass for written.
+        self.failed = None
 
     @contextlib.contextmanager
     def _open(self, make=False):
         """The connection, held for one use; None for a file not there."""
         with self.lock:
+            if self.failed:
+                raise self.failed
             try:
                 if self.base is None and (make or os.path.exists(self.path)):
                     os.makedirs(os.path.dirname(self.path), exist_ok=True)
@@ -68,8 +74,9 @@ class _File:
                         raise
                     self.base = base
                 yield self.base
-            except sqlite3.DatabaseError as error:
-                raise SystemExit("o2n_shbuild: %s: %s" % (self.path, _advice(error))) from error
+            except (sqlite3.DatabaseError, OSError) as error:
+                self.failed = SystemExit("o2n_shbuild: %s: %s" % (self.path, _advice(error)))
+                raise self.failed from error
 
     def rows(self, query, values):
         with self._open() as base:
@@ -94,20 +101,20 @@ class _File:
                 self.dirty = False
 
     def close(self):
-        with self._open() as base:
-            if base is not None:
-                if self.dirty:
-                    base.execute("commit")
-                    self.dirty = False
-                base.close()
-                self.base = None
+        try:
+            self.flush()
+        finally:
+            with self.lock:
+                if self.base is not None:
+                    self.base.close()
+                    self.base = None
 
 
 def _advice(error):
-    text = str(error)
-    if "full" in text:
+    text = getattr(error, "strerror", None) or str(error)
+    if "full" in text or getattr(error, "errno", None) == errno.ENOSPC:
         return "%s. Free some room and start again: finished shaders are kept" % text
-    if isinstance(error, sqlite3.OperationalError):
+    if isinstance(error, (sqlite3.OperationalError, OSError)):
         return text
     return "%s. If this stays, delete that file: its shaders are built again" % text
 
@@ -176,8 +183,14 @@ class Store:
         self._stop.set()
         if self._clock is not None:
             self._clock.join()
+        failed = None
         for file in self._files.values():
-            file.close()
+            try:
+                file.close()
+            except SystemExit as error:
+                failed = failed or error
+        if failed:
+            raise failed
 
 
 # --- the small files of builds from before the store --------------------------

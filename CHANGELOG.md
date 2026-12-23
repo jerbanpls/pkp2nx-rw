@@ -32,8 +32,9 @@ more; the finished ones are kept.
 - **The shader work folder is much smaller on exFAT drives.** The next time you
   build the shader pack, the app puts the old small files together by itself,
   and it can be stopped at any time. In our test with a full folder of 131,514
-  shaders the pack came out exactly the same. Not tried yet on a real exFAT
-  drive, on Windows or on a Mac: please tell us how it went.
+  shaders the pack came out exactly the same, also on an exFAT drive (a drive
+  image on Linux). Not tried yet on a physical exFAT drive, on Windows, on a Mac
+  or with a console: please tell us how it went.
 - **Writing the shader pack** needs less memory.
 - **Save editor on 3.0.0:** all items count as obtained when you mark them (the
   list stopped at 4,600 of 6,000), and photo frames and filters are found.

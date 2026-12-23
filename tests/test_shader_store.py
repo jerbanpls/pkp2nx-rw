@@ -4,6 +4,7 @@
 when it is killed, and the carry-over of an earlier version's small files,
 stopped at each point. No game data."""
 import concurrent.futures as cf
+import errno
 import gzip
 import os
 import signal
@@ -172,6 +173,26 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(self.everywhere(), want)
         self.carry()
         self.assertEqual(self.stored(), want)
+
+    def test_no_room_for_the_folder_says_so(self):
+        with mock.patch.object(st.os, "makedirs", side_effect=OSError(
+                errno.ENOSPC, "No space left on device")), \
+                self.assertRaisesRegex(SystemExit, "No space left on device. Free some room"):
+            st.Store(self.work).put("0" * 16, {st.NOTE: b"x"})
+
+    def test_full_file_stays_failed(self):
+        key, room = "0" * 16, os.urandom(200000)
+        store = st.Store(self.work)
+        store.put(key, {st.NOTE: b"kept"})
+        store.flush()
+        with store._files["0"]._open() as base:
+            base.execute("pragma max_page_count = 20")
+        for step in (lambda: store.put(key, {st.MODULE: room}), store.flush, store.close):
+            with self.assertRaisesRegex(SystemExit, "full. Free some room"):
+                step()
+        with st.Store(self.work) as again:
+            self.assertEqual(again.get(key, st.NOTE), b"kept")
+            self.assertFalse(again.has(key, st.MODULE))
 
     def test_small_files_written_since_count(self):
         self.small_files(5)
