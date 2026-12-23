@@ -177,7 +177,7 @@ bool spawnProgram(const std::vector<std::string>& argv, const EnvList& env, cons
 
     if (!cwd.empty())
     {
-#if defined(__APPLE__) || (defined(__GLIBC__) && __GLIBC_PREREQ(2, 29))
+#if defined(__APPLE__) || (defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 29))
         posix_spawn_file_actions_addchdir_np(&streams, cwd.c_str());
 #else
         posix_spawn_file_actions_destroy(&streams);
