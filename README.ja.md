@@ -1,4 +1,4 @@
-<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
+<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -118,6 +118,8 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
 ### 必要なもの
 
 - Atmosphère、署名パッチ、NSP インストーラーを入れた Switch 1
+- ファームウェア：PKP2NX は 22.5.0 で動作確認しています。19.0.1 で試した 1 台では
+  ゲームが起動しませんでした
 - 自分で用意したゲームのダンプ：`exefs` と `romfs` フォルダー、または `.nup`
   ファイル
 - 本体のキー（`prod.keys`）

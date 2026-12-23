@@ -223,6 +223,8 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 ### What you need
 
 - A Switch 1 with Atmosphère, signature patches and an NSP installer
+- Firmware: PKP2NX is tested on 22.5.0. On the one console we tried with
+  19.0.1, the game did not start
 - Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
   file
 - Your console's keys (`prod.keys`)
@@ -436,9 +438,12 @@ so it is not shown here.
 ## Known limits
 
 - **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported; for other games, use upstream [Ounce2NX](https://github.com/traumzip/Ounce2NX).
-- **Tested on two consoles:** a Switch V1 (Erista) and a Switch Lite (Mariko),
-  both on firmware 22.5.0 with Atmosphère 1.12.3 on emuMMC. OLED, other
-  firmware and docked play are untested.
+- **Tested on firmware 22.5.0**, on three consoles: a Switch V1 (Erista), a
+  Switch V2 and a Switch Lite (both Mariko), all with Atmosphère 1.12.3 on
+  emuMMC. OLED, other firmware and docked play are untested.
+- **Firmware 19.0.1:** PKP1.3.2 stopped at the start on the one Switch V2 we
+  tried, twice out of two. The same console started it after its update to
+  22.5.0. Before you update, make sure your Atmosphère supports that firmware.
 - **Firmware 20.5.0** works offline, but it cannot connect to a console on
   22.5.0 for Link Play or Cloud Islands: 22.5.0 changed the network protocol
   (it added what Switch 2 compatibility needs).

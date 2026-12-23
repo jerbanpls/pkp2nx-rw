@@ -1,4 +1,4 @@
-<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
+<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -123,6 +123,8 @@ Vollständige Liste (auf Englisch): [CHANGELOG.md](CHANGELOG.md#pkp13).
 ### Was du brauchst
 
 - Eine Switch 1 mit Atmosphère, Signatur-Patches und einem NSP-Installer
+- Firmware: PKP2NX ist auf 22.5.0 getestet. Auf der einen Konsole, die wir
+  mit 19.0.1 ausprobiert haben, startete das Spiel nicht
 - Deinen eigenen Dump des Spiels: die Ordner `exefs` und `romfs`, oder eine
   `.nup`-Datei
 - Die Schlüssel deiner Konsole (`prod.keys`)

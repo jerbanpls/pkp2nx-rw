@@ -1,4 +1,4 @@
-<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
+<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -109,6 +109,8 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
 ### 你需要准备
 
 - 一台装有 Atmosphère、签名补丁和 NSP 安装器的 Switch 1
+- 固件：PKP2NX 在 22.5.0 上测试。我们用 19.0.1 试过的那一台主机上，
+  游戏无法启动
 - 你自己的游戏 dump：`exefs` 和 `romfs` 文件夹，或一个 `.nup` 文件
 - 你主机的密钥（`prod.keys`）
 - 一台电脑：Windows x64（备选方案是 WSL2 下的 Linux）、Linux，或 Apple 芯片的 Mac

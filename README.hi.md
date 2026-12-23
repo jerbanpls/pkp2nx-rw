@@ -1,4 +1,4 @@
-<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
+<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -118,6 +118,8 @@ PKP1.3 में आपका सेव 64 MiB पर रुकने के ब
 ### आपको क्या चाहिए
 
 - Atmosphère, सिग्नेचर पैच और एक NSP इंस्टॉलर वाला Switch 1
+- फ़र्मवेयर: PKP2NX का परीक्षण 22.5.0 पर हुआ है। 19.0.1 वाले जिस एक कंसोल पर हमने
+  आज़माया, उस पर गेम शुरू नहीं हुआ
 - गेम का आपका अपना डंप: उसके `exefs` और `romfs` फ़ोल्डर, या एक `.nup` फ़ाइल
 - आपके कंसोल की कीज़ (`prod.keys`)
 - Windows x64 वाला PC (बैकअप के तौर पर WSL2 में Linux), Linux, या Apple silicon वाला Mac

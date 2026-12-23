@@ -1,4 +1,4 @@
-<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
+<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -118,6 +118,8 @@ PKP1.3에서는 세이브가 64 MiB에서 멈추지 않고 게임이 필요한 �
 ### 필요한 것
 
 - Atmosphère, 서명 패치, NSP 설치 프로그램이 있는 Switch 1
+- 펌웨어: PKP2NX는 22.5.0에서 테스트했습니다. 19.0.1로 시험해 본 한 대에서는
+  게임이 시작되지 않았습니다
 - 직접 만든 게임 덤프: `exefs`와 `romfs` 폴더, 또는 `.nup` 파일
 - 본체의 키(`prod.keys`)
 - PC: Windows x64(대안은 WSL2의 Linux), Linux, 또는 Apple 실리콘 Mac

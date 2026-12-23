@@ -1,4 +1,4 @@
-<!-- i18n source: 082078b7645c912ed3b69afb66791d07e65698c2f50f6f4ef23a02696fd4e30a -->
+<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -123,6 +123,8 @@ Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp13).
 ### Yang kamu perlukan
 
 - Switch 1 dengan Atmosphère, patch tanda tangan, dan installer NSP
+- Firmware: PKP2NX diuji pada versi 22.5.0. Pada satu-satunya konsol yang kami
+  coba dengan 19.0.1, gamenya tidak mau mulai
 - Dump game milikmu sendiri: folder `exefs` dan `romfs`, atau file `.nup`
 - Kunci konsolmu (`prod.keys`)
 - PC dengan Windows x64 (Linux di WSL2 sebagai cadangan), Linux, atau Mac dengan Apple silicon
