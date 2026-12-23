@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -17,8 +17,7 @@ PKP2NX は、あなた自身のゲームのダンプから **Pokémon Pokopia** 
 フォークで、Pokopia 専用（3.0.0 と 2.0.1a）です。Switch 1 での Link Play
 （`ldn_mitm`）、自分で立てるローカルネットワークの Cloud Islands、Mod、
 セーブエディター、本体上でのアップデートを追加します。ゲーム内イベントも
-動きます。現時点でイベントが動く Switch 1 向けフォークは PKP2NX だけで、
-ゲーム自身の Settings メニューのタイムトラベルで過去のイベントに行くことも
+動き、ゲーム自身の Settings メニューのタイムトラベルで過去のイベントに行くことも
 できます。ゲームを所有し、自分のダンプを用意する必要があります。ゲームの
 データは一切含まれていません。
 

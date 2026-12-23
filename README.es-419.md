@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -17,8 +17,7 @@ tu propio dump del juego. Es un fork de [Ounce2NX](https://github.com/traumzip/O
 hecho solo para Pokopia (3.0.0 y 2.0.1a) y agrega Link Play en Switch 1
 (`ldn_mitm`), Cloud Islands en red local alojadas por ti, mods, un editor de
 partidas y actualizaciones desde la consola. Los eventos del juego también
-funcionan: por ahora PKP2NX es el único fork para Switch 1 donde funcionan, y
-el viaje en el tiempo del propio menú Settings del juego hasta puede llevarte a
+funcionan, y el viaje en el tiempo del propio menú Settings del juego hasta puede llevarte a
 eventos pasados. Debes tener el juego y aportar tu propio dump; no se incluyen
 datos del juego.
 

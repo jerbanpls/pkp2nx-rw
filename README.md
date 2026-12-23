@@ -13,10 +13,9 @@ PKP2NX runs **Pokémon Pokopia** natively on a Switch 1, from your own game
 dump. It is a fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX) made
 for Pokopia only (3.0.0 and 2.0.1a), and adds Switch 1 Link Play
 (`ldn_mitm`), self-hosted LAN Cloud Islands, mods, a save editor and updates
-on the console. In-game events work too: PKP2NX is the only Switch 1 fork at
-this time where they do, and time travel in the game's own Settings menu can
-even take you to past events. You must own the game and supply
-your own dump; no game data is included.
+on the console. In-game events work too, and time travel in the game's own
+Settings menu can even take you to past events. You must own the game and
+supply your own dump; no game data is included.
 
 **Latest release: [PKP1.3.2](../../releases/latest)** ·
 **Website: [pkp2nx.com](https://pkp2nx.com/)** ·

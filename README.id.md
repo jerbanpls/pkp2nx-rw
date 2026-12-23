@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -17,8 +17,7 @@ game milikmu sendiri. Ini adalah fork dari [Ounce2NX](https://github.com/traumzi
 yang dibuat khusus untuk Pokopia (3.0.0 dan 2.0.1a), dan menambahkan Link Play
 di Switch 1 (`ldn_mitm`), Cloud Islands di jaringan lokal yang kamu host
 sendiri, mod, editor save, dan pembaruan langsung dari konsol. Event di dalam
-game juga berjalan: saat ini PKP2NX adalah satu-satunya fork Switch 1 tempat
-event berjalan, dan perjalanan waktu di menu Settings milik game bahkan bisa
+game juga berjalan, dan perjalanan waktu di menu Settings milik game bahkan bisa
 membawamu ke event yang sudah lewat. Kamu harus memiliki game ini dan
 menyediakan dump sendiri; tidak ada data game yang disertakan.
 

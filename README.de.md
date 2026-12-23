@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -17,8 +17,7 @@ eigenen Dump des Spiels. Es ist ein Fork von [Ounce2NX](https://github.com/traum
 nur für Pokopia gemacht (3.0.0 und 2.0.1a), und bringt Link Play auf der
 Switch 1 (`ldn_mitm`), selbst gehostete Cloud Islands im lokalen Netz, Mods,
 einen Spielstand-Editor und Updates direkt auf der Konsole. Auch die Events im
-Spiel funktionieren: PKP2NX ist derzeit der einzige Switch-1-Fork, bei dem sie
-laufen, und die Zeitreise im eigenen Settings-Menü des Spiels bringt dich
+Spiel funktionieren, und die Zeitreise im eigenen Settings-Menü des Spiels bringt dich
 sogar zu vergangenen Events. Du musst das Spiel besitzen und deinen eigenen
 Dump mitbringen; es sind keine Spieldaten enthalten.
 

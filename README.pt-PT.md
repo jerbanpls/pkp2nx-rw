@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,8 +16,7 @@ O PKP2NX corre o **Pokémon Pokopia** de forma nativa numa Switch 1, a partir
 do teu próprio dump do jogo. É um fork do [Ounce2NX](https://github.com/traumzip/Ounce2NX)
 feito apenas para o Pokopia (3.0.0 e 2.0.1a) e acrescenta Link Play na Switch 1
 (`ldn_mitm`), Cloud Islands na rede local alojadas por ti, mods, um editor de
-saves e atualizações na consola. Os eventos do jogo também funcionam: neste
-momento, o PKP2NX é o único fork para Switch 1 em que funcionam, e a viagem no
+saves e atualizações na consola. Os eventos do jogo também funcionam, e a viagem no
 tempo no próprio menu Settings do jogo pode até levar-te a eventos passados.
 Tens de ter o jogo e fornecer o teu próprio dump; não inclui dados do jogo.
 

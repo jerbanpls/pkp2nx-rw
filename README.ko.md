@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,8 +16,7 @@ PKP2NX는 직접 만든 게임 덤프로 **Pokémon Pokopia**를 Switch 1에서 
 실행합니다. [Ounce2NX](https://github.com/traumzip/Ounce2NX)의 포크이며
 Pokopia 전용(3.0.0과 2.0.1a)으로 만들어졌고, Switch 1 Link Play(`ldn_mitm`),
 직접 여는 로컬 네트워크 Cloud Islands, 모드, 세이브 에디터, 본체에서 하는
-업데이트를 추가합니다. 게임 내 이벤트도 작동합니다. 현재 이벤트가 작동하는
-Switch 1 포크는 PKP2NX뿐이며, 게임 자체의 Settings 메뉴에 있는 시간 여행으로
+업데이트를 추가합니다. 게임 내 이벤트도 작동하며, 게임 자체의 Settings 메뉴에 있는 시간 여행으로
 지난 이벤트에 갈 수도 있습니다. 게임을 소유하고 직접 덤프를 준비해야 하며,
 게임 데이터는 포함되어 있지 않습니다.
 

@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,8 +16,7 @@ PKP2NX आपके अपने गेम डंप से **Pokémon Pokopia**
 चलाता है। यह [Ounce2NX](https://github.com/traumzip/Ounce2NX) का एक फ़ोर्क है,
 जो सिर्फ़ Pokopia (3.0.0 और 2.0.1a) के लिए बना है। यह Switch 1 पर Link Play
 (`ldn_mitm`), आपके अपने लोकल नेटवर्क पर चलने वाले Cloud Islands, मॉड, एक
-सेव एडिटर और कंसोल पर ही अपडेट जोड़ता है। गेम के इवेंट भी चलते हैं: इस समय
-PKP2NX अकेला Switch 1 फ़ोर्क है जिसमें इवेंट चलते हैं, और गेम के अपने Settings
+सेव एडिटर और कंसोल पर ही अपडेट जोड़ता है। गेम के इवेंट भी चलते हैं, और गेम के अपने Settings
 मेन्यू की टाइम ट्रैवल से आप पुराने इवेंट तक भी जा सकते हैं। आपके पास गेम होना
 चाहिए और अपना डंप ख़ुद देना होगा; इसमें गेम का कोई डेटा शामिल नहीं है।
 

@@ -1,4 +1,4 @@
-<!-- i18n source: ca7d4a785183e8f0e1d9736df37f43b7e9f8627daec66978ec828c49579fe171 -->
+<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -16,8 +16,7 @@ PKP2NX 使用你自己的遊戲 dump，讓 **Pokémon Pokopia** 在 Switch 1 上
 它是 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 的分支，只為 Pokopia
 （3.0.0 和 2.0.1a）製作，並加入了 Switch 1 的 Link Play（`ldn_mitm`）、
 自行架設的區域網路 Cloud Islands、模組、存檔編輯器，以及在主機上直接更新。
-遊戲內活動也能用：目前 PKP2NX 是唯一能讓活動正常運作的 Switch 1 分支，
-用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款
+遊戲內活動也能用，用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款
 遊戲並提供自己的 dump；本專案不包含任何遊戲資料。
 
 **最新版本：[PKP1.3.2](../../releases/latest)** ·
