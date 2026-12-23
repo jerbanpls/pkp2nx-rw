@@ -2505,9 +2505,38 @@ class GameList
                       color::text(), button("Open Settings", Kind::Secondary,
                                             [] { goTo(Screen::Settings); }));
         } else {
-            addGroup(groups ? "Overclocking not required" : "", plain);
+            addGroup(groups ? "Overclocking not required, but recommended" : "", plain);
+            if (groups && !plain.empty()) {
+                addClocks();
+            }
             addGroup("Overclocking required", fast);
         }
+    }
+
+    // The clocks of docs/settings.md, "Recommended clocks", and a guide to them.
+    void addClocks()
+    {
+        auto box = panel();
+        box->setMarginTop(gap::m);
+        box->addView(text("Recommended clocks, handheld", size::body, color::text(), Face::SemiBold));
+        for (const char* line : { "Switch V1: CPU stock, GPU governor on, memory about 1866 MHz.",
+                                  "Switch Lite: CPU stock, GPU governor on, memory 2000 MHz." }) {
+            auto clocks = o2n::desk::body(line);
+            clocks->setMarginTop(gap::xs);
+            box->addView(clocks);
+        }
+        auto note = caption("Measured with Horizon OC 2.6.2: a starting point, not a proven best. Stock "
+                            "clocks work. Overclocking is at your own risk: if the game crashes or the "
+                            "picture glitches, go back to stock. The guide is not by PKP2NX.");
+        note->setIsWrapping(true);
+        note->setMarginTop(gap::s);
+        box->addView(note);
+        auto guide = button("Open the Horizon OC guide", Kind::Secondary,
+                            [] { openFolder("https://rentry.co/howtoget60fps"); });
+        guide->setAlignSelf(brls::AlignSelf::FLEX_START);
+        guide->setMarginTop(gap::m);
+        box->addView(guide);
+        body->addView(box);
     }
 
     void addGroup(const std::string& title, const std::vector<const json::Value*>& games)
@@ -3000,7 +3029,7 @@ class GamesTab : public brls::Box
         if (isGame) {
             goBack = [this] { open(""); };
         }
-        const PageHead head = pageHead(header, isGame ? listedName() : "Games", isGame, goBack, "Games");
+        const PageHead head = pageHead(header, isGame ? listedName() : "Dump", isGame, goBack, "Dump");
         auto refresh = button("Refresh", Kind::Secondary, [this] { readAll(); });
         Button* remove = nullptr;
         if (isGame) {

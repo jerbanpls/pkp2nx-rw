@@ -1,4 +1,4 @@
-<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
+<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -141,7 +141,7 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
 2. **Setup** でキーのファイルを選びます。
 3. **Console** で SD カードへのつなぎ方（FTP、USB、SD カードのフォルダー）を
    選び、接続をテストします。
-4. **Games** でゲームを開き、手順に従います：ダンプを選び、タイトルをビルドし、
+4. **Dump** でゲームを開き、手順に従います：ダンプを選び、タイトルをビルドし、
    シェーダーパックとムービーパックをビルドして、すべてを本体にコピーします。
    ムービーパックには ffmpeg が必要です。入手方法は
    **[ムービーガイド](docs/movies.md)** にあります（Windows では PKP1.2.2

@@ -65,7 +65,7 @@ To move the work folder to another drive and keep what is built:
 1. Wait until no build is running, then close the desktop app.
 2. Find the work folder that has the `pokopia` folder in it. Copy everything in
    it to a new, empty folder on the other drive.
-3. Open the app, then **Games**, your game, **Shader pack**, **Change the work
+3. Open the app, then **Dump**, your game, **Shader pack**, **Change the work
    folder…**, and choose the new folder (the one that now has `pokopia` in it).
 4. Click **Build again** (or **Continue**). The pack is written anew.
 5. Delete the old folder only when that is done. Without an output folder under
@@ -120,7 +120,7 @@ game's own icon from your dump by itself: unpacking a `.nup` saves it next to
 the dump as `icon.jpg`, and an `icon.jpg` you keep beside your dump counts too.
 You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 
-1. In the desktop app, open **Games**, then your game, then the **Title
+1. In the desktop app, open **Dump**, then your game, then the **Title
    (NSP)** step. The **Icon:** line shows which icon the title gets.
 2. No icon? Click **Choose an icon…** and pick a picture.
 3. Click **Build again**, then **Copy the title only** (or **Copy what

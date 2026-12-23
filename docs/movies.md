@@ -115,7 +115,7 @@ then look again.
 
 ## Part 3: Make the movie pack and copy it
 
-1. Click the **Games** tab and open **Pokopia**.
+1. Click the **Dump** tab and open **Pokopia**.
 2. Find the step **Movie pack** (it comes right after the shader pack).
 3. Click **Re-encode movies**.
 4. Wait. This can take a while on slower computers. You can keep using

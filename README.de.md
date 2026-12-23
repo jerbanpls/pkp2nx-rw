@@ -1,4 +1,4 @@
-<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
+<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -147,7 +147,7 @@ Vollständige Liste (auf Englisch): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. Wähle unter **Setup** deine Schlüsseldatei.
 3. Wähle unter **Console**, wie die SD-Karte erreicht wird (FTP, USB oder ein
    SD-Karten-Ordner), und teste die Verbindung.
-4. Öffne unter **Games** dein Spiel und folge den Schritten: Dump wählen,
+4. Öffne unter **Dump** dein Spiel und folge den Schritten: Dump wählen,
    Titel bauen, Shader-Paket und Video-Paket bauen, alles auf die Konsole
    kopieren. Das Video-Paket braucht ffmpeg: die
    **[Video-Anleitung](docs/movies.md)** zeigt, wie du es bekommst (unter

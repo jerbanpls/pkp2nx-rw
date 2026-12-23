@@ -1,4 +1,4 @@
-<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
+<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -145,7 +145,7 @@ Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. Di **Setup**, pilih file kuncimu.
 3. Di **Console**, pilih cara menjangkau kartu SD (FTP, USB, atau folder kartu
    SD) dan uji koneksinya.
-4. Di **Games**, buka game-mu dan ikuti langkahnya: pilih dump, build title,
+4. Di **Dump**, buka game-mu dan ikuti langkahnya: pilih dump, build title,
    build paket shader dan paket video, salin semuanya ke konsol. Paket video
    memerlukan ffmpeg: **[panduan video](docs/movies.md)** menjelaskan cara
    mendapatkannya (di Windows, PKP1.2.2 dan yang lebih baru sudah membawanya).

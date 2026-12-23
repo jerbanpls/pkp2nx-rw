@@ -203,7 +203,7 @@ class Shell : public brls::Box
     {
         // In the order of Screen.
         const std::pair<uint32_t, const char*> all[] = {
-            {desk::glyph::GAMES, "Games"},       {desk::glyph::SETUP, "Setup"},
+            {desk::glyph::GAMES, "Dump"},       {desk::glyph::SETUP, "Setup"},
             {desk::glyph::CONSOLE, "Console"},   {desk::glyph::ACTIVITY, "Activity"},
             {desk::glyph::SETTINGS, "Settings"},
         };

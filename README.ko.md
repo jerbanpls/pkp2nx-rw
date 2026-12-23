@@ -1,4 +1,4 @@
-<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
+<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -139,7 +139,7 @@ PKP1.3에서는 세이브가 64 MiB에서 멈추지 않고 게임이 필요한 �
 2. **Setup**에서 키 파일을 고릅니다.
 3. **Console**에서 SD 카드에 접근하는 방법(FTP, USB, SD 카드 폴더)을 고르고
    연결을 테스트합니다.
-4. **Games**에서 게임을 열고 단계를 따릅니다. 덤프를 고르고, 타이틀을
+4. **Dump**에서 게임을 열고 단계를 따릅니다. 덤프를 고르고, 타이틀을
    빌드하고, 셰이더 팩과 동영상 팩을 빌드한 뒤 모두 본체로 복사합니다.
    동영상 팩에는 ffmpeg가 필요합니다. [**동영상 가이드**](docs/movies.md)에
    얻는 방법이 있습니다(Windows에서는 PKP1.2.2 이상에 들어 있음).

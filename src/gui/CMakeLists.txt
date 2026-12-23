@@ -72,6 +72,11 @@ o2n_copy(copy "${O2N_FONTS}/IBMPlexSans-Regular.ttf" font/font.ttf)
 o2n_copy(copy "${O2N_FONTS}/IBMPlexSans-SemiBold.ttf" font/semibold.ttf)
 o2n_copy(copy "${O2N_FONTS}/IBMPlexMono-Regular.ttf" font/mono.ttf)
 o2n_copy(copy_directory "${O2N_SETTINGS_SRC}/res" "")
+# The pictures Setup offers as the loading screen.
+set(O2N_LOADING "${O2N_ROOT}/assets/loading")
+foreach(picture light dark)
+    o2n_copy(copy "${O2N_LOADING}/${picture}.png" img/loading_${picture}.png)
+endforeach()
 
 # The licences of what is in the app, with an index (docs/licences.md). The AppImage adds those
 # of the libraries it brings.
@@ -92,6 +97,7 @@ add_custom_command(OUTPUT "${O2N_RES_STAMP}"
     COMMAND "${Python3_EXECUTABLE}" -I "${O2N_COLLECT}" ${O2N_LICENSE_PARTS} --out "${O2N_RES}/licenses"
     COMMAND ${CMAKE_COMMAND} -E touch "${O2N_RES_STAMP}"
     DEPENDS "${O2N_COLLECT}" "${O2N_ROOT}/scripts/licences.ini" ${O2N_LICENSE_TEXTS}
+            "${O2N_LOADING}/light.png" "${O2N_LOADING}/dark.png"
             "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_FONTS}/IBMPlexSans-Regular.ttf"
     COMMENT "Assembling the desktop app's resources")
 

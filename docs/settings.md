@@ -139,6 +139,9 @@ handheld, with Horizon OC 2.6.2:
 | GPU | governor on | governor on |
 | Memory | about 1866 MHz | 2000 MHz |
 
+How to set it up: the [guide Horizon OC's makers recommend](https://rentry.co/howtoget60fps)
+(not by PKP2NX).
+
 This is a **starting point, not a proven best**: we did not compare it with
 other clock settings. Stock clocks work. Overclocking is at your own risk, and
 how far memory goes differs per console. If the game crashes or the picture

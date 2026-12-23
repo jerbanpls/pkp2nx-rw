@@ -173,6 +173,30 @@ class SetupTab : public brls::Box
     desk::StatusLine* loadingSt = nullptr;
     Problem* loadingProb        = nullptr;
 
+    static constexpr float PICTURE_WIDTH = 240.0f;
+
+    // What the console then shows; "off" is the game's own black screen.
+    static brls::View* loadingPicture(const std::string& value)
+    {
+        const float height = PICTURE_WIDTH * 9.0f / 16.0f;
+        if (value != "off")
+        {
+            auto* picture = new brls::Image();
+            picture->setDimensions(PICTURE_WIDTH, height);
+            picture->setCornerRadius(desk::CONTROL_RADIUS);
+            picture->setImageFromRes("img/loading_" + value + ".png");
+            return picture;
+        }
+        auto* black = desk::vbox();
+        black->setDimensions(PICTURE_WIDTH, height);
+        black->setCornerRadius(desk::CONTROL_RADIUS);
+        black->setBackgroundColor(nvgRGB(0, 0, 0));
+        black->setJustifyContent(brls::JustifyContent::CENTER);
+        black->setAlignItems(brls::AlignItems::CENTER);
+        black->addView(desk::caption("The game's own black screen"));
+        return black;
+    }
+
     // The same choice as in the console's settings app. It needs the card.
     void buildLoadingScreen(brls::Box* col)
     {
@@ -185,17 +209,23 @@ class SetupTab : public brls::Box
         p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it."));
         auto* r = desk::hbox();
         r->setMarginTop(desk::gap::m);
+        r->setAlignItems(brls::AlignItems::FLEX_START);
         static const char* const names[][2] = {{"Light", "light"}, {"Dark", "dark"}, {"Off", "off"}};
         for (const auto& n : names)
         {
             const std::string value = n[1];
+            auto* choice = desk::vbox();
+            choice->setWidth(PICTURE_WIDTH);
+            choice->setMarginRight(desk::gap::m);
+            choice->addView(loadingPicture(value));
             auto* b = desk::button(n[0], desk::Kind::Secondary, [value]() {
                 startTask("loading-screen", {"loading-screen", "pokopia", value});
             });
-            if (!loadingBtns.empty())
-                b->setMarginLeft(desk::gap::s);
+            b->setWidth(PICTURE_WIDTH);
+            b->setMarginTop(desk::gap::s);
             loadingBtns.push_back(b);
-            r->addView(b);
+            choice->addView(b);
+            r->addView(choice);
         }
         p->addView(r);
         loadingSt = new desk::StatusLine();

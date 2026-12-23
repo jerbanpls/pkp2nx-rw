@@ -1,4 +1,4 @@
-<!-- i18n source: 4389d0cd2808befff9f476cd722cf95d4234c98fc2687d2cbdbf5a0bcb47623d -->
+<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -128,7 +128,7 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
    或 `PKP2NX-macos-arm64.zip`（Apple 芯片的 Mac）。打开它（各系统的说明见下文）。
 2. 在 **Setup** 中选择你的密钥文件。
 3. 在 **Console** 中选择连接 SD 卡的方式（FTP、USB 或 SD 卡文件夹），并测试连接。
-4. 在 **Games** 中打开你的游戏并按步骤操作：选择 dump，构建标题，构建着色器包
+4. 在 **Dump** 中打开你的游戏并按步骤操作：选择 dump，构建标题，构建着色器包
    和影片包，把所有文件复制到主机。影片包需要 ffmpeg：
    **[影片指南](docs/movies.md)** 说明了如何获取（在 Windows 上，PKP1.2.2
    及以后版本自带）。

@@ -44,7 +44,9 @@ more; the finished ones are kept.
 - **The desktop app's Setup page is much shorter.** It shows your keys file, the
   folder for shader work and anything that is missing. Switch it from **Normal**
   to **Dev** at the top right to see every part again. The **Loading screen**
-  choice moved there from the Console page.
+  choice moved there from the Console page and shows its pictures.
+- **The Games page is now called Dump.** It also shows the recommended clocks,
+  with a link to the Horizon OC guide. Overclocking stays optional.
 - **The desktop app looks for updates only when you ask.** **Check at start** is off
   now, also if you never touched it; switch it on in Settings → Updates.
 - **An older desktop app cannot read the new work folder.** After a shader build with

@@ -244,7 +244,7 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 2. In **Setup**, choose your keys file.
 3. In **Console**, choose how to reach the SD card (FTP, USB or an SD card
    folder) and test the connection.
-4. In **Games**, open your game and follow its steps: choose the dump,
+4. In **Dump**, open your game and follow its steps: choose the dump,
    build the title, build the shader pack and the movie pack, copy
    everything to the console. The movie pack needs ffmpeg: the
    **[movie guide](docs/movies.md)** shows how to get it (on Windows,

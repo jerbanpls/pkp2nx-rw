@@ -33,15 +33,18 @@ From source, the app is `build/gui/pkp2nx-gui`, made by `make app` and then
 
 Lists what the app needs on this PC. If something is missing, it says how to get
 it. Your keyset is chosen here too; the app looks for `~/.switch/prod.keys` by
-itself. Under **Where files go** you decide where finished titles and packs go,
-and where there is room for the work on a shader pack.
+itself. **Normal** shows what a player needs and whatever is missing; **Dev**,
+at the top right, shows every part. There, under **Where files go**, you decide
+where finished titles and packs go, and where there is room for the work on a
+shader pack.
 
-### Games
+### Dump
 
 Every game that has a profile, and with it the version you need, such as
-"Version 1.1.1 (update 327680)". You cannot add a game here, because somebody has
-to make patches for it first. **Overclocking required** and **Overclocking not
-required** are listed apart. **Settings** can hide games that are not finished.
+"Version 1.1.1 (update 327680)". You cannot add a game here, because somebody
+has to make patches for it first. **Overclocking required** and **Overclocking
+not required, but recommended** are listed apart, the second with our clocks.
+**Settings** can hide games that are not finished.
 
 Open a game and go through its steps:
 

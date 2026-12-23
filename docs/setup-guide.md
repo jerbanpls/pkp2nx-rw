@@ -95,7 +95,7 @@ and can cause boot crashes if they are outdated.
    - Click **Test connection** to confirm your PC sees the Switch.
    - Click **Upload settings app** so `PKP2NX` (`PKP2NX.nro`) is placed at
      `/switch/pkp2nx/PKP2NX.nro` on your SD card.
-4. **Open the `Games` tab (top bar):**
+4. **Open the `Dump` tab (top bar):**
    - Click your game (for example, **Pokopia**).
    - **Step 1 — Game dump:** Choose your `.nup` file (**Extract a NUP…**) or
      select your existing dump folder (`exefs/` + `romfs/`).
