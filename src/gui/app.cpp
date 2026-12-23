@@ -224,7 +224,7 @@ class Shell : public brls::Box
         auto* chip = desk::panel();
         chip->setCornerRadius(desk::CONTROL_RADIUS);
         chip->setPadding(desk::gap::xs, desk::gap::m, desk::gap::xs, desk::gap::m);
-        chip->setMaxWidth(260.0f);
+        chip->setWidth(260.0f); // PathText has no width of its own
         chip->setShrink(0.0f);
         chip->addView(repoPath);
         chip->addView(repoNote);
@@ -251,9 +251,13 @@ class Shell : public brls::Box
         const std::string& repo  = settings().repo;
         const std::string commit = hello()["commit"].str().substr(0, 12);
         repoPath->setPath(repo);
-        repoNote->setText(repo.empty()     ? "No checkout chosen"
-                          : commit.empty() ? ""
-                                           : "Commit " + commit);
+        const std::string note = repo.empty()     ? "No checkout chosen"
+                                 : commit.empty() ? ""
+                                                  : "Commit " + commit;
+        repoNote->setText(note);
+        // An empty label asks for all the height there is.
+        repoNote->setVisibility(note.empty() ? brls::Visibility::GONE
+                                             : brls::Visibility::VISIBLE);
         tabs[static_cast<size_t>(Screen::Setup)]->setBadge(setupNeeded());
     }
 
