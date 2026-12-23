@@ -381,7 +381,8 @@ bool set_flag(uint64_t flags, uint32_t n) {
 // it sets the learned bit and, for a wheel move, does what the game does when one is learned (puts it on the wheel, hands it to the
 // player). Surf and Glide also get their permission flag (raw bit, as the save editor sets it; no learner writes it).
 // Issue #4: also the steps the move list leaves out, as raw flags the same way: Jump, Strength, Liquid absorption, Dive, Waterfall and the food
-// boosts (layout.h kFlagJump..). Read from the save editor and PokoHex's flag names; not run on a console yet.
+// boosts (layout.h kFlagJump..). Read from the save editor and PokoHex's flag names; Strength and Waterfall tried
+// on a console (2026-12-23): a strength rock moves only with the flag, the Waterfall prompt climbs a fall.
 bool learn_moves(::Ctx* c, bool on) {
     const uint64_t save = save_if_allowed(c, "learn moves", testing(on));
     if (!save) return false;
