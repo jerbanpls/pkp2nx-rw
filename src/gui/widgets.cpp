@@ -197,4 +197,25 @@ void Problem::setText(const std::string& what, const std::string& fix)
     setVisibility((w.empty() && f.empty()) ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
 }
 
+void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
+                    const std::string& okText)
+{
+    if (!t.running)
+    {
+        if (t.ran && !t.ok && t.code != "stopped")
+            prob->set(&t);
+        else
+            prob->set(nullptr);
+    }
+
+    if (t.running)
+        status->setProgress(progressFraction(t), progressText(t));
+    else if (t.ran && !t.ok && t.code == "stopped")
+        status->setText("Stopped.", desk::color::text2());
+    else if (t.ran && t.ok)
+        status->setText(okText, desk::color::ok());
+    else
+        status->clear();
+}
+
 } // namespace o2n::gui

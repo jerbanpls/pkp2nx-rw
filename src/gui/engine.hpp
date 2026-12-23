@@ -66,6 +66,9 @@ struct Settings
     // Updates. The check at start runs only with autoUpdate "on"; empty is off.
     std::string testBuilds;
     std::string autoUpdate;
+
+    // "dev": Setup shows every part. Empty: what a player needs.
+    std::string view;
 };
 
 Settings& settings();

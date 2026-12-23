@@ -53,6 +53,25 @@ std::string checkStatusById(const std::string& id)
     return {};
 }
 
+bool devView()
+{
+    return settings().view == "dev";
+}
+
+// What a player chooses here. The rest shows in their view only when it needs them.
+bool forPlayers(const std::string& id)
+{
+    return id == "keys" || id == "work";
+}
+
+bool needsAttention(const std::string& id, const json::Value& check)
+{
+    const Task& python       = task("setup-python");
+    const std::string status = check["status"].str();
+    return status == "missing" || status == "warn" ||
+           (id == "shader_python" && (python.running || (python.ran && !python.ok)));
+}
+
 bool canBuildApp()
 {
     if (protocolMinor() < 3)
@@ -83,20 +102,28 @@ class SetupTab : public brls::Box
                   refreshBuildBox();
               if (key.empty() || key == "doctor" || key == "games" || key == "bundled")
                   refreshCheckout();
+              if (key.empty() || key == "doctor" || isCardTask(key))
+                  refreshLoadingScreen();
           })
     {
         desk::Page pg = desk::page();
         pg.root->setGrow(1.0f);
         addView(pg.root);
         auto head = desk::pageHead(pg.header, "Setup");
+        head.actions->addView(new desk::Segmented({"Normal", "Dev"}, devView() ? 1 : 0, [this](int i) {
+            settings().view = (i == 1) ? "dev" : "";
+            saveSettings();
+            refreshCheckout();
+            refreshChecks();
+        }));
         refreshBtn = desk::button("Refresh", desk::Kind::Secondary, []() { refreshDoctor(); });
+        refreshBtn->setMarginLeft(desk::gap::m);
         head.actions->addView(refreshBtn);
 
         buildCheckoutSection(pg.column);
 
         auto* compHeadRow = desk::hbox();
         compHeadRow->setHeight(desk::LINE_HEIGHT + 2.0f);
-        compHeadRow->setMarginTop(desk::gap::xxl);
         compHeadRow->setMarginBottom(desk::gap::m);
         compHeadRow->addView(desk::heading("This computer"));
         compSummary = desk::caption("");
@@ -107,8 +134,11 @@ class SetupTab : public brls::Box
         checksArea = desk::vbox();
         pg.column->addView(checksArea);
 
+        buildLoadingScreen(pg.column);
+
         refreshCheckout();
         refreshChecks();
+        refreshLoadingScreen();
     }
 
     ~SetupTab() override
@@ -121,6 +151,7 @@ class SetupTab : public brls::Box
     TaskListener listener;
 
     desk::Button* refreshBtn = nullptr;
+    brls::Box* checkoutBox = nullptr;
     desk::PathField repoPf{};
     desk::Text* repoNote       = nullptr;
     brls::Box* bundledBox      = nullptr;
@@ -138,8 +169,64 @@ class SetupTab : public brls::Box
     Problem* buildProb           = nullptr;
     std::vector<desk::Button*> buildItBtns;
 
-    void buildCheckoutSection(brls::Box* col)
+    std::vector<desk::Button*> loadingBtns;
+    desk::StatusLine* loadingSt = nullptr;
+    Problem* loadingProb        = nullptr;
+
+    // The same choice as in the console's settings app. It needs the card.
+    void buildLoadingScreen(brls::Box* col)
     {
+        auto* h = desk::heading("Loading screen");
+        h->setMarginTop(desk::gap::m);
+        h->setMarginBottom(desk::gap::m);
+        col->addView(h);
+
+        auto* p = desk::panel();
+        p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it."));
+        auto* r = desk::hbox();
+        r->setMarginTop(desk::gap::m);
+        static const char* const names[][2] = {{"Light", "light"}, {"Dark", "dark"}, {"Off", "off"}};
+        for (const auto& n : names)
+        {
+            const std::string value = n[1];
+            auto* b = desk::button(n[0], desk::Kind::Secondary, [value]() {
+                startTask("loading-screen", {"loading-screen", "pokopia", value});
+            });
+            if (!loadingBtns.empty())
+                b->setMarginLeft(desk::gap::s);
+            loadingBtns.push_back(b);
+            r->addView(b);
+        }
+        p->addView(r);
+        loadingSt = new desk::StatusLine();
+        loadingSt->setMarginTop(desk::gap::s);
+        p->addView(loadingSt);
+        loadingProb = new Problem();
+        loadingProb->setMarginTop(desk::gap::s);
+        p->addView(loadingProb);
+        col->addView(p);
+    }
+
+    void refreshLoadingScreen()
+    {
+        const std::string reason = consoleReason();
+        const bool ready         = reason.empty();
+        for (auto* b : loadingBtns)
+            desk::enable(b, !cardBusy() && ready);
+        const Task& t = task("loading-screen");
+        updateTaskNote(t, loadingSt, loadingProb,
+                       "On the card: " + t.result["loading_screen"].str() + ".");
+        if (!ready && !t.running)
+            loadingSt->setText("Connect your Switch on the Console page first.",
+                               desk::color::text2());
+    }
+
+    void buildCheckoutSection(brls::Box* column)
+    {
+        auto* col = checkoutBox = desk::vbox();
+        checkoutBox->setMarginBottom(desk::gap::xxl);
+        column->addView(checkoutBox);
+
         auto* h = desk::heading("Checkout");
         h->setMarginBottom(desk::gap::m);
         col->addView(h);
@@ -274,6 +361,12 @@ class SetupTab : public brls::Box
             if (!bundT.running)
                 bundProb->set((bundT.ran && !bundT.ok) ? &bundT : nullptr);
         }
+
+        const Task& doc = task("doctor");
+        checkoutBox->setVisibility(devView() || showBund || settings().repo.empty() ||
+                                           (doc.ran && !doc.ok)
+                                       ? brls::Visibility::VISIBLE
+                                       : brls::Visibility::GONE);
     }
 
     void refreshBuildBox()
@@ -371,6 +464,8 @@ class SetupTab : public brls::Box
         else if (sp.ran && !sp.ok)
             key += "sp!";
         key += "|p" + std::to_string(protocolMinor());
+        if (devView())
+            key += "|dev";
 
         if (key == checksKey)
         {
@@ -484,6 +579,15 @@ class SetupTab : public brls::Box
             defs.push_back(std::move(other));
 
         std::vector<GroupDef> shown;
+        if (!devView())
+        {
+            GroupDef one{"", "", {}};
+            for (const auto& g : defs)
+                for (const auto& id : g.ids)
+                    if (byId.count(id) && (forPlayers(id) || needsAttention(id, *byId[id])))
+                        one.ids.push_back(id);
+            defs = {std::move(one)};
+        }
         for (const auto& g : defs)
         {
             bool any = false;
@@ -494,12 +598,12 @@ class SetupTab : public brls::Box
                 shown.push_back(g);
         }
 
-        auto* cols   = new desk::Columns(1000.0f, 0.0f, 0.0f);
+        desk::Columns* cols = devView() ? new desk::Columns(1000.0f, 0.0f, 0.0f) : nullptr;
         size_t split = (shown.size() + 1) / 2;
         for (size_t gi = 0; gi < shown.size(); ++gi)
         {
             const auto& g  = shown[gi];
-            brls::Box* col = (gi < split) ? cols->main : cols->side;
+            brls::Box* col = !cols ? checksArea : (gi < split) ? cols->main : cols->side;
 
             auto* p = desk::panel();
             p->setMarginBottom(desk::gap::m);
@@ -511,18 +615,20 @@ class SetupTab : public brls::Box
                 auto it = byId.find(id);
                 if (it == byId.end())
                     continue;
-                if (it->second->operator[]("status").str() != "ok")
-                    allOk = false;
-                if (id == "shader_python" && (sp.running || (sp.ran && !sp.ok)))
+                if (it->second->operator[]("status").str() != "ok" ||
+                    needsAttention(id, *it->second))
                     allOk = false;
             }
 
-            auto* hdr = desk::hbox();
-            hdr->addView(desk::heading(g.title));
-            hdr->addView(desk::spacer());
-            if (allOk)
-                hdr->addView(desk::text("Ready", 13.0f, desk::color::ok()));
-            p->addView(hdr);
+            if (g.title[0] != '\0')
+            {
+                auto* hdr = desk::hbox();
+                hdr->addView(desk::heading(g.title));
+                hdr->addView(desk::spacer());
+                if (allOk)
+                    hdr->addView(desk::text("Ready", 13.0f, desk::color::ok()));
+                p->addView(hdr);
+            }
 
             if (g.subtitle[0] != '\0')
             {
@@ -575,7 +681,8 @@ class SetupTab : public brls::Box
             col->addView(p);
         }
 
-        checksArea->addView(cols);
+        if (cols)
+            checksArea->addView(cols);
         refreshBuildBox();
     }
 
@@ -681,7 +788,7 @@ class SetupTab : public brls::Box
             }
             action = ar;
         }
-        else if ((id == "runtime" || id == "settings_app") && stat != "ok" && canBuildApp())
+        else if ((id == "runtime" || id == "settings_app") && stat != "ok" && devView() && canBuildApp())
         {
             auto* b = desk::button("Build it", desk::Kind::Secondary, []() { triggerBuildApp(); });
             buildItBtns.push_back(b);

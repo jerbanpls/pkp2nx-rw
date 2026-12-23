@@ -83,8 +83,11 @@ and can cause boot crashes if they are outdated.
    Terminal first], or `build/gui/pkp2nx-gui` built from source).
 2. **Open the `Setup` tab (top bar):**
    - Pick your `prod.keys` file (or place it at `~/.switch/prod.keys`).
-   - Wait until the checklist badges under **Build a game's title** and
-     **Build shader packs** say **Ready**.
+   - Wait until **This computer** says **Everything needed is here**. What is
+     missing is listed there with what to do. (The Switch's address counts too:
+     that is the next step.)
+   - The page shows only what you need. **Dev** at the top right shows every
+     part the app checks.
 3. **Open the `Console` tab (top bar):**
    - Pick how to reach your Switch: **FTP** (start your FTP app on Switch and
      enter its IP + port, usually `5000`), **USB** (Linux and Windows; macOS

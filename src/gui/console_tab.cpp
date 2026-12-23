@@ -100,27 +100,6 @@ brls::Box* formRow(const std::string& label, bool first = false)
     return r;
 }
 
-void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
-                    const std::string& okText)
-{
-    if (!t.running)
-    {
-        if (t.ran && !t.ok && t.code != "stopped")
-            prob->set(&t);
-        else
-            prob->set(nullptr);
-    }
-
-    if (t.running)
-        status->setProgress(progressFraction(t), progressText(t));
-    else if (t.ran && !t.ok && t.code == "stopped")
-        status->setText("Stopped.", desk::color::text2());
-    else if (t.ran && t.ok)
-        status->setText(okText, desk::color::ok());
-    else
-        status->clear();
-}
-
 class ConsoleTab : public brls::Box
 {
   public:
@@ -149,7 +128,6 @@ class ConsoleTab : public brls::Box
         buildLogs(cols->side);
         buildLsfg(cols->side);
         buildSettingsApp(cols->side);
-        buildLoadingScreen(cols->side);
 
         refresh();
     }
@@ -196,9 +174,6 @@ class ConsoleTab : public brls::Box
     desk::Button* openSetupBtn    = nullptr;
     desk::StatusLine* settingsSt  = nullptr;
     Problem* settingsProb         = nullptr;
-    std::vector<desk::Button*> loadingBtns;
-    desk::StatusLine* loadingSt   = nullptr;
-    Problem* loadingProb          = nullptr;
 
     void buildConnection(brls::Box* col)
     {
@@ -532,40 +507,6 @@ class ConsoleTab : public brls::Box
         col->addView(p);
     }
 
-    /* The same choice as in the console's settings app. It needs the card. */
-    void buildLoadingScreen(brls::Box* col)
-    {
-        auto* h = desk::heading("Loading screen");
-        h->setMarginTop(desk::gap::xxl);
-        h->setMarginBottom(desk::gap::m);
-        col->addView(h);
-
-        auto* p = desk::panel();
-        p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it."));
-        auto* r = desk::hbox();
-        r->setMarginTop(desk::gap::m);
-        static const char* const names[][2] = {{"Light", "light"}, {"Dark", "dark"}, {"Off", "off"}};
-        for (const auto& n : names)
-        {
-            const std::string value = n[1];
-            auto* b = desk::button(n[0], desk::Kind::Secondary, [value]() {
-                startTask("loading-screen", {"loading-screen", "pokopia", value});
-            });
-            if (!loadingBtns.empty())
-                b->setMarginLeft(desk::gap::s);
-            loadingBtns.push_back(b);
-            r->addView(b);
-        }
-        p->addView(r);
-        loadingSt = new desk::StatusLine();
-        loadingSt->setMarginTop(desk::gap::s);
-        p->addView(loadingSt);
-        loadingProb = new Problem();
-        loadingProb->setMarginTop(desk::gap::s);
-        p->addView(loadingProb);
-        col->addView(p);
-    }
-
     bool settingsAppBuilt() const
     {
         if (settings().repo.empty())
@@ -702,16 +643,16 @@ class ConsoleTab : public brls::Box
             else
                 settingsSt->setText("Not built yet.", desk::color::text2());
         }
-
-        for (auto* b : loadingBtns)
-            desk::enable(b, !busy && ready);
-        const Task& loadingT = task("loading-screen");
-        updateTaskNote(loadingT, loadingSt, loadingProb,
-                       "On the card: " + loadingT.result["loading_screen"].str() + ".");
     }
 };
 
 } // namespace
+
+std::string consoleReason()
+{
+    const std::string mode = activeModeId();
+    return readinessReason(mode, mode == "folder" ? settings().via : "");
+}
 
 brls::View* makeConsoleTab()
 {

@@ -45,7 +45,7 @@ Rows that do nothing under your current choices show their note in orange.
   unless you set up a self-hosted Cloud server ([guide](cloud-islands.md)).
 - **Loading screen** shows a picture, light or dark, while the game starts, in
   place of its black screen. *Off* leaves the game's own. It does not make the
-  start shorter. The desktop app has the same choice on its Console page.
+  start shorter. The desktop app has the same choice on its Setup page.
 - **Status overlay** shows FPS, memory and log lines on the screen. It does
   not change how the game runs, apart from the small cost of drawing it.
 - **Video recording** lets you hold Capture to record. It sets 96 MiB of

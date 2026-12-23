@@ -409,6 +409,7 @@ constexpr struct
     {"experimental", &Settings::experimental},
     {"test_builds", &Settings::testBuilds},
     {"auto_update", &Settings::autoUpdate},
+    {"view", &Settings::view},
 };
 
 // A command that cannot even start.

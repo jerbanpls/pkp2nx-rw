@@ -37,4 +37,8 @@ class Problem : public brls::Box
     desk::Text* fixText  = nullptr;
 };
 
+// How a task goes or went: on the line under its button, and in the box.
+void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
+                    const std::string& okText);
+
 } // namespace o2n::gui

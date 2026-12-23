@@ -30,6 +30,9 @@ brls::View* makeConsoleTab();
 brls::View* makeLogTab();
 brls::View* makeSettingsTab();
 
+// Why the console cannot be reached with what the Console page has; empty when it can be tried.
+std::string consoleReason();
+
 // ---- The Games page, told from outside ----
 
 void gamesChanged();
