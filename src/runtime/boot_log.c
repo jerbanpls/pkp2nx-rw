@@ -65,6 +65,7 @@ void boot_log_header(void)
     build_id(build);
     snprintf(attempt, sizeof(attempt), "%016lx", LU(armGetSystemTick()));
     o2n_summary_attempt(build, attempt);
+    o2n_version_note(O2N_VERSION, build);
     O2N_INFO("PKP2NX %s runtime, based on Ounce2NX (build %s) attempt %s", O2N_VERSION, build,
              attempt);
     O2N_INFO("firmware %u.%u.%u%s, game folder \"%s\"", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),

@@ -112,6 +112,10 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 - **Test builds on / off:** on, the check offers the newest test build (a pre-release, signed like a full
   release). Off, it offers the newest full release again, even when that is older than the test build you
   have; installing it replaces the test build.
+- **App and game are two versions:** the settings app and the game part belong together. If only one of them
+  was replaced, for example by a homebrew store, the app says so when it opens and on this page. **Check for
+  update** then installs what is missing. The app goes by the last start of the game, so after you install the
+  game again the message can stay until you start it once.
 - **When the PC is needed:** a release that changes the shader compiler (your shader packs must be rebuilt
   with the desktop app first), a release marked "PC needed", or a card whose update history is missing.
 

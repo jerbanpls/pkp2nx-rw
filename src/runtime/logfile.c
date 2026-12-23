@@ -12,6 +12,7 @@
 #include "o2n/config.h"
 #include "o2n/log.h"
 #include "o2n/lsfg_status.h"
+#include "o2n/version.h"
 
 static char g_log_dir[O2N_PATH_MAX - 64];
 static FILE *g_log_file = NULL;
@@ -169,6 +170,25 @@ void o2n_summary_ids(const char **build, const char **attempt)
         *build = g_run_build;
     if (attempt)
         *attempt = g_run_attempt;
+}
+
+void o2n_version_note(const char *version, const char *build)
+{
+    char path[O2N_PATH_MAX], want[96], have[96];
+    snprintf(path, sizeof(path), "%s/" O2N_RUNTIME_VERSION_FILE, o2n_log_dir());
+    snprintf(want, sizeof(want), "%s %s\n", version, build);
+    FILE *f = fopen(path, "r");
+    if (f) {
+        have[fread(have, 1, sizeof(have) - 1u, f)] = '\0';
+        fclose(f);
+        if (!strcmp(have, want))
+            return; /* one write per version, not one per start */
+    }
+    f = fopen(path, "w");
+    if (!f)
+        return;
+    fputs(want, f);
+    fclose(f);
 }
 
 void o2n_summary_write(const char *text)

@@ -47,6 +47,8 @@ bool o2n_log_force_info(const char *why);
 /* The two names a summary belongs to: which build, which attempt to start. */
 void o2n_summary_attempt(const char *build, const char *attempt);
 void o2n_summary_ids(const char **build, const char **attempt);
+/* Keeps O2N_RUNTIME_VERSION_FILE (o2n/version.h) at this version and build. */
+void o2n_version_note(const char *version, const char *build);
 
 bool o2n_summary_read(char *out, size_t outsz);
 void o2n_summary_write(const char *text);
