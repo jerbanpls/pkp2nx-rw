@@ -4,6 +4,49 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## PKP1.4-pre2
+
+The second test build of PKP1.4. You must own the game and supply your own dump. No
+game data is included. Everyone else can stay on PKP1.3.2.
+
+**Building the shader pack no longer fills an exFAT drive.** The desktop app kept
+nearly 500,000 small files, which took up to 60 GB on such a drive; it is about 8 GB
+on every drive now.
+
+### How to update
+
+1. **Back up your save with JKSV first** (homebrew menu → JKSV → Pokopia → back up).
+2. **Desktop app:** download it below, or press **Check for updates** in its Settings
+   with **Test builds** on.
+3. On the Switch, open the PKP2NX app, switch **Test builds** on, then **System →
+   Updates**. From PKP1.3 or newer your shader packs stay.
+4. **Only if you use Link Play and come from PKP1.3.2 or older:** build the title once
+   more and install it on every console that plays together (see PKP1.4-pre1).
+
+**Is a shader build running in PKP1.3.2? Let it finish first.** You do not need to build
+your shader pack again for this version. If you do, the shaders are translated once
+more; the finished ones are kept.
+
+### Fixed
+
+- **The shader work folder is much smaller on exFAT drives.** The next time you
+  build the shader pack, the app puts the old small files together by itself,
+  and it can be stopped at any time. In our test with a full folder of 131,514
+  shaders the pack came out exactly the same. Not tried yet on a real exFAT
+  drive, on Windows or on a Mac: please tell us how it went.
+- **Writing the shader pack** needs less memory.
+- **Save editor on 3.0.0:** all items count as obtained when you mark them (the
+  list stopped at 4,600 of 6,000), and photo frames and filters are found.
+
+### Changed
+
+- **The desktop app looks for updates only when you ask.** **Check at start** is off
+  now, also if you never touched it; switch it on in Settings → Updates.
+- **An older desktop app cannot read the new work folder.** After a shader build with
+  this version, going back means that a later shader build starts from the
+  beginning. Your finished pack and your Switch are not affected. How to turn the
+  folder back first is in [docs/usage.md](docs/usage.md#shader-pack).
+
 ## PKP1.4-pre1
 
 A test build for everyone who wants to try the next version early. You must own
