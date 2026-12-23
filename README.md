@@ -93,7 +93,7 @@ again**. Your save is kept. Back it up with **JKSV** first anyway.
 
 | You use | Do this |
 |---|---|
-| **Desktop app 1.2.3 or newer** (Windows, Linux, Mac) | Start the app and accept the update. Open **Games → Pokopia**, build the **title** (it shows as not done), press **Copy the title only**, then install `/switch/pkp2nx/install/Pokopia.nsp` on the Switch with your NSP installer. |
+| **Desktop app 1.2.3 or newer** (Windows, Linux, Mac) | Start the app and accept the update. Open **Games → Pokopia** (**Dump** from PKP1.4-pre2 on), build the **title** (it shows as not done), press **Copy the title only**, then install `/switch/pkp2nx/install/Pokopia.nsp` on the Switch with your NSP installer. |
 | **Desktop app older than 1.2.3** | Download the app from [Releases](../../releases/latest), start it, then the same steps. |
 | **Only the Switch** (System → Updates) | It says this update needs the PC: do the desktop app steps once. Later updates install on the Switch again. |
 | **Command line** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` and `push-game games/pokopia`, then install the title. |
@@ -244,7 +244,7 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 2. In **Setup**, choose your keys file.
 3. In **Console**, choose how to reach the SD card (FTP, USB or an SD card
    folder) and test the connection.
-4. In **Dump**, open your game and follow its steps: choose the dump,
+4. In **Games** (**Dump** from PKP1.4-pre2 on), open your game and follow its steps: choose the dump,
    build the title, build the shader pack and the movie pack, copy
    everything to the console. The movie pack needs ffmpeg: the
    **[movie guide](docs/movies.md)** shows how to get it (on Windows,

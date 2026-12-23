@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -92,7 +92,7 @@ backup com o **JKSV** antes.
 
 | Você usa | Faça isto |
 |---|---|
-| **App de PC 1.2.3 ou mais novo** (Windows, Linux, Mac) | Abra o app e aceite a atualização. Abra **Games → Pokopia**, gere o **title** (ele aparece como não feito), pressione **Copy the title only** e instale `/switch/pkp2nx/install/Pokopia.nsp` no Switch com seu instalador de NSP. |
+| **App de PC 1.2.3 ou mais novo** (Windows, Linux, Mac) | Abra o app e aceite a atualização. Abra **Games → Pokopia** (**Dump** a partir do PKP1.4-pre2), gere o **title** (ele aparece como não feito), pressione **Copy the title only** e instale `/switch/pkp2nx/install/Pokopia.nsp` no Switch com seu instalador de NSP. |
 | **App de PC mais antigo que 1.2.3** | Baixe o app em [Releases](../../releases/latest), abra e siga os mesmos passos. |
 | **Só o Switch** (System → Updates) | Ele avisa que esta atualização precisa do PC: faça uma vez os passos do app de PC. As próximas atualizações voltam a ser instaladas pelo Switch. |
 | **Linha de comando** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` e `push-game games/pokopia`, depois instale o título. |
@@ -144,7 +144,7 @@ Lista completa (em inglês): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. Em **Setup**, escolha seu arquivo de chaves.
 3. Em **Console**, escolha como acessar o cartão SD (FTP, USB ou uma pasta do
    cartão SD) e teste a conexão.
-4. Em **Dump**, abra seu jogo e siga os passos: escolha o dump, gere o
+4. Em **Games** (**Dump** a partir do PKP1.4-pre2), abra seu jogo e siga os passos: escolha o dump, gere o
    título, gere o pacote de shaders e o pacote de vídeos, copie tudo para o
    console. O pacote de vídeos precisa do ffmpeg: o
    **[guia de vídeos](docs/movies.md)** mostra como obtê-lo (no Windows, o

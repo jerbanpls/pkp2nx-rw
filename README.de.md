@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -93,7 +93,7 @@ erneut**. Dein Spielstand bleibt erhalten. Sichere ihn trotzdem vorher mit
 
 | Du nutzt | So geht's |
 |---|---|
-| **Desktop-App 1.2.3 oder neuer** (Windows, Linux, Mac) | Starte die App und nimm das Update an. Öffne **Games → Pokopia**, baue den **title** (er wird als nicht erledigt angezeigt), drücke **Copy the title only** und installiere dann `/switch/pkp2nx/install/Pokopia.nsp` auf der Switch mit deinem NSP-Installer. |
+| **Desktop-App 1.2.3 oder neuer** (Windows, Linux, Mac) | Starte die App und nimm das Update an. Öffne **Games → Pokopia** (**Dump** ab PKP1.4-pre2), baue den **title** (er wird als nicht erledigt angezeigt), drücke **Copy the title only** und installiere dann `/switch/pkp2nx/install/Pokopia.nsp` auf der Switch mit deinem NSP-Installer. |
 | **Desktop-App älter als 1.2.3** | Lade die App unter [Releases](../../releases/latest) herunter, starte sie, dann dieselben Schritte. |
 | **Nur die Switch** (System → Updates) | Sie meldet, dass dieses Update den PC braucht: mach die Schritte der Desktop-App einmal. Spätere Updates installieren sich wieder auf der Switch. |
 | **Kommandozeile** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` und `push-game games/pokopia`, dann den Titel installieren. |
@@ -147,7 +147,7 @@ Vollständige Liste (auf Englisch): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. Wähle unter **Setup** deine Schlüsseldatei.
 3. Wähle unter **Console**, wie die SD-Karte erreicht wird (FTP, USB oder ein
    SD-Karten-Ordner), und teste die Verbindung.
-4. Öffne unter **Dump** dein Spiel und folge den Schritten: Dump wählen,
+4. Öffne unter **Games** (**Dump** ab PKP1.4-pre2) dein Spiel und folge den Schritten: Dump wählen,
    Titel bauen, Shader-Paket und Video-Paket bauen, alles auf die Konsole
    kopieren. Das Video-Paket braucht ffmpeg: die
    **[Video-Anleitung](docs/movies.md)** zeigt, wie du es bekommst (unter

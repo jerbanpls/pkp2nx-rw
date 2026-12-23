@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -92,7 +92,7 @@ conserva. Aun así, haz primero una copia de seguridad con **JKSV**.
 
 | Usas | Haz esto |
 |---|---|
-| **App de PC 1.2.3 o más nueva** (Windows, Linux, Mac) | Abre la app y acepta la actualización. Abre **Games → Pokopia**, genera el **title** (aparece como pendiente), presiona **Copy the title only** e instala `/switch/pkp2nx/install/Pokopia.nsp` en la Switch con tu instalador de NSP. |
+| **App de PC 1.2.3 o más nueva** (Windows, Linux, Mac) | Abre la app y acepta la actualización. Abre **Games → Pokopia** (**Dump** a partir de PKP1.4-pre2), genera el **title** (aparece como pendiente), presiona **Copy the title only** e instala `/switch/pkp2nx/install/Pokopia.nsp` en la Switch con tu instalador de NSP. |
 | **App de PC anterior a 1.2.3** | Descarga la app desde [Releases](../../releases/latest), ábrela y sigue los mismos pasos. |
 | **Solo la Switch** (System → Updates) | Te dice que esta actualización necesita la PC: haz una vez los pasos de la app de PC. Las siguientes actualizaciones se instalan otra vez desde la Switch. |
 | **Línea de comandos** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` y `push-game games/pokopia`, luego instala el título. |
@@ -145,7 +145,7 @@ Lista completa (en inglés): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. En **Setup**, elige tu archivo de claves.
 3. En **Console**, elige cómo llegar a la tarjeta SD (FTP, USB o una carpeta
    de tarjeta SD) y prueba la conexión.
-4. En **Dump**, abre tu juego y sigue sus pasos: elige el dump, genera el
+4. En **Games** (**Dump** a partir de PKP1.4-pre2), abre tu juego y sigue sus pasos: elige el dump, genera el
    título, genera el paquete de shaders y el paquete de videos, copia todo a la
    consola. El paquete de videos necesita ffmpeg: la
    **[guía de videos](docs/movies.md)** explica cómo conseguirlo (en Windows,

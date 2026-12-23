@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -88,7 +88,7 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
 
 | 使っているもの | やること |
 |---|---|
-| **デスクトップアプリ 1.2.3 以降**（Windows、Linux、Mac） | アプリを起動してアップデートを受け入れます。**Games → Pokopia** を開き、**title** をビルドし（未完了と表示されます）、**Copy the title only** を押してから、Switch で NSP インストーラーを使って `/switch/pkp2nx/install/Pokopia.nsp` をインストールします。 |
+| **デスクトップアプリ 1.2.3 以降**（Windows、Linux、Mac） | アプリを起動してアップデートを受け入れます。**Games → Pokopia**（PKP1.4-pre2 以降は **Dump**）を開き、**title** をビルドし（未完了と表示されます）、**Copy the title only** を押してから、Switch で NSP インストーラーを使って `/switch/pkp2nx/install/Pokopia.nsp` をインストールします。 |
 | **1.2.3 より古いデスクトップアプリ** | [Releases](../../releases/latest) からアプリをダウンロードして起動し、同じ手順を行います。 |
 | **Switch だけ**（System → Updates） | このアップデートには PC が必要と表示されます。デスクトップアプリの手順を一度だけ行ってください。次回以降のアップデートはまた Switch でインストールできます。 |
 | **コマンドライン** | `git pull`、`make game PROFILE=games/pokopia`、`sdftp.py push-settings` と `push-game games/pokopia` のあと、タイトルをインストールします。 |
@@ -141,7 +141,7 @@ PKP1.3 では、セーブデータが 64 MiB で止まらず、ゲームが必�
 2. **Setup** でキーのファイルを選びます。
 3. **Console** で SD カードへのつなぎ方（FTP、USB、SD カードのフォルダー）を
    選び、接続をテストします。
-4. **Dump** でゲームを開き、手順に従います：ダンプを選び、タイトルをビルドし、
+4. **Games**（PKP1.4-pre2 以降は **Dump**）でゲームを開き、手順に従います：ダンプを選び、タイトルをビルドし、
    シェーダーパックとムービーパックをビルドして、すべてを本体にコピーします。
    ムービーパックには ffmpeg が必要です。入手方法は
    **[ムービーガイド](docs/movies.md)** にあります（Windows では PKP1.2.2

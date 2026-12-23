@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -87,7 +87,7 @@ PKP1.3 में आपका सेव 64 MiB पर रुकने के ब
 
 | आप इस्तेमाल करते हैं | यह करें |
 |---|---|
-| **डेस्कटॉप ऐप 1.2.3 या नया** (Windows, Linux, Mac) | ऐप खोलें और अपडेट स्वीकार करें। **Games → Pokopia** खोलें, **title** बिल्ड करें (यह अधूरा दिखेगा), **Copy the title only** दबाएँ, फिर Switch पर अपने NSP इंस्टॉलर से `/switch/pkp2nx/install/Pokopia.nsp` इंस्टॉल करें। |
+| **डेस्कटॉप ऐप 1.2.3 या नया** (Windows, Linux, Mac) | ऐप खोलें और अपडेट स्वीकार करें। **Games → Pokopia** (PKP1.4-pre2 से **Dump**) खोलें, **title** बिल्ड करें (यह अधूरा दिखेगा), **Copy the title only** दबाएँ, फिर Switch पर अपने NSP इंस्टॉलर से `/switch/pkp2nx/install/Pokopia.nsp` इंस्टॉल करें। |
 | **1.2.3 से पुराना डेस्कटॉप ऐप** | [Releases](../../releases/latest) से ऐप डाउनलोड करें, खोलें, फिर वही क़दम। |
 | **सिर्फ़ Switch** (System → Updates) | यह बताता है कि इस अपडेट के लिए PC चाहिए: डेस्कटॉप ऐप वाले क़दम एक बार करें। बाद के अपडेट फिर से Switch पर इंस्टॉल होंगे। |
 | **कमांड लाइन** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` और `push-game games/pokopia`, फिर टाइटल इंस्टॉल करें। |
@@ -140,7 +140,7 @@ PKP1.3 में आपका सेव 64 MiB पर रुकने के ब
 2. **Setup** में अपनी कीज़ वाली फ़ाइल चुनें।
 3. **Console** में चुनें कि SD कार्ड तक कैसे पहुँचना है (FTP, USB या SD कार्ड
    फ़ोल्डर), और कनेक्शन टेस्ट करें।
-4. **Dump** में अपना गेम खोलें और उसके क़दम पूरे करें: डंप चुनें, टाइटल बिल्ड
+4. **Games** (PKP1.4-pre2 से **Dump**) में अपना गेम खोलें और उसके क़दम पूरे करें: डंप चुनें, टाइटल बिल्ड
    करें, शेडर पैक और वीडियो पैक बिल्ड करें, सब कुछ कंसोल पर कॉपी करें। वीडियो
    पैक के लिए ffmpeg चाहिए: **[वीडियो गाइड](docs/movies.md)** बताती है कि उसे
    कैसे पाएँ (Windows पर PKP1.2.2 और नए वर्ज़न अपना साथ लाते हैं)।

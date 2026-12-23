@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -92,7 +92,7 @@ Fai comunque prima un backup con **JKSV**.
 
 | Usi | Fai così |
 |---|---|
-| **App desktop 1.2.3 o più recente** (Windows, Linux, Mac) | Avvia l'app e accetta l'aggiornamento. Apri **Games → Pokopia**, crea il **title** (risulta da fare), premi **Copy the title only**, poi installa `/switch/pkp2nx/install/Pokopia.nsp` sulla Switch con il tuo installer NSP. |
+| **App desktop 1.2.3 o più recente** (Windows, Linux, Mac) | Avvia l'app e accetta l'aggiornamento. Apri **Games → Pokopia** (**Dump** da PKP1.4-pre2 in poi), crea il **title** (risulta da fare), premi **Copy the title only**, poi installa `/switch/pkp2nx/install/Pokopia.nsp` sulla Switch con il tuo installer NSP. |
 | **App desktop precedente alla 1.2.3** | Scarica l'app da [Releases](../../releases/latest), avviala, poi gli stessi passi. |
 | **Solo la Switch** (System → Updates) | Ti dice che questo aggiornamento richiede il PC: fai una volta i passi dell'app desktop. Gli aggiornamenti successivi si installano di nuovo dalla Switch. |
 | **Riga di comando** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` e `push-game games/pokopia`, poi installa il titolo. |
@@ -145,7 +145,7 @@ Elenco completo (in inglese): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. In **Setup**, scegli il tuo file delle chiavi.
 3. In **Console**, scegli come raggiungere la scheda SD (FTP, USB o una
    cartella della scheda SD) e prova la connessione.
-4. In **Dump**, apri il tuo gioco e segui i passi: scegli il dump, crea il
+4. In **Games** (**Dump** da PKP1.4-pre2 in poi), apri il tuo gioco e segui i passi: scegli il dump, crea il
    titolo, crea il pacchetto shader e il pacchetto video, copia tutto sulla
    console. Il pacchetto video richiede ffmpeg: la
    **[guida ai video](docs/movies.md)** spiega come ottenerlo (su Windows,

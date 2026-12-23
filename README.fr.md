@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -93,7 +93,7 @@ conservée. Faites quand même d'abord une copie avec **JKSV**.
 
 | Vous utilisez | Faites ceci |
 |---|---|
-| **Application PC 1.2.3 ou plus récente** (Windows, Linux, Mac) | Lancez l'application et acceptez la mise à jour. Ouvrez **Games → Pokopia**, construisez le **title** (il apparaît comme non fait), appuyez sur **Copy the title only**, puis installez `/switch/pkp2nx/install/Pokopia.nsp` sur la Switch avec votre installateur NSP. |
+| **Application PC 1.2.3 ou plus récente** (Windows, Linux, Mac) | Lancez l'application et acceptez la mise à jour. Ouvrez **Games → Pokopia** (**Dump** à partir de PKP1.4-pre2), construisez le **title** (il apparaît comme non fait), appuyez sur **Copy the title only**, puis installez `/switch/pkp2nx/install/Pokopia.nsp` sur la Switch avec votre installateur NSP. |
 | **Application PC antérieure à 1.2.3** | Téléchargez l'application dans [Releases](../../releases/latest), lancez-la, puis mêmes étapes. |
 | **Seulement la Switch** (System → Updates) | Elle indique que cette mise à jour demande le PC : faites une fois les étapes de l'application PC. Les mises à jour suivantes s'installent de nouveau sur la Switch. |
 | **Ligne de commande** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` et `push-game games/pokopia`, puis installez le titre. |
@@ -147,7 +147,7 @@ Liste complète (en anglais) : [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. Dans **Setup**, choisissez votre fichier de clés.
 3. Dans **Console**, choisissez comment atteindre la carte SD (FTP, USB ou un
    dossier de carte SD) et testez la connexion.
-4. Dans **Dump**, ouvrez votre jeu et suivez ses étapes : choisir le dump,
+4. Dans **Games** (**Dump** à partir de PKP1.4-pre2), ouvrez votre jeu et suivez ses étapes : choisir le dump,
    construire le titre, construire le pack de shaders et le pack de vidéos,
    tout copier sur la console. Le pack de vidéos demande ffmpeg : le
    **[guide des vidéos](docs/movies.md)** explique comment l'obtenir (sous

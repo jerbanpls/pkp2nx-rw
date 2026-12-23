@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -81,7 +81,7 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
 
 | 你使用的是 | 这样做 |
 |---|---|
-| **电脑应用 1.2.3 或更新版本**（Windows、Linux、Mac） | 打开应用并接受更新。打开 **Games → Pokopia**，构建 **title**（它会显示为未完成），按 **Copy the title only**，然后在 Switch 上用你的 NSP 安装器安装 `/switch/pkp2nx/install/Pokopia.nsp`。 |
+| **电脑应用 1.2.3 或更新版本**（Windows、Linux、Mac） | 打开应用并接受更新。打开 **Games → Pokopia**（从 PKP1.4-pre2 起为 **Dump**），构建 **title**（它会显示为未完成），按 **Copy the title only**，然后在 Switch 上用你的 NSP 安装器安装 `/switch/pkp2nx/install/Pokopia.nsp`。 |
 | **早于 1.2.3 的电脑应用** | 从 [Releases](../../releases/latest) 下载应用，打开后按同样步骤操作。 |
 | **只用 Switch**（System → Updates） | 它会提示这次更新需要电脑：按电脑应用的步骤做一次即可。之后的更新又可以在 Switch 上安装。 |
 | **命令行** | `git pull`、`make game PROFILE=games/pokopia`、`sdftp.py push-settings` 和 `push-game games/pokopia`，然后安装标题。 |
@@ -128,7 +128,7 @@ PKP1.3 让你的存档可以按游戏需要变大，而不是停在 64 MiB——
    或 `PKP2NX-macos-arm64.zip`（Apple 芯片的 Mac）。打开它（各系统的说明见下文）。
 2. 在 **Setup** 中选择你的密钥文件。
 3. 在 **Console** 中选择连接 SD 卡的方式（FTP、USB 或 SD 卡文件夹），并测试连接。
-4. 在 **Dump** 中打开你的游戏并按步骤操作：选择 dump，构建标题，构建着色器包
+4. 在 **Games**（从 PKP1.4-pre2 起为 **Dump**）中打开你的游戏并按步骤操作：选择 dump，构建标题，构建着色器包
    和影片包，把所有文件复制到主机。影片包需要 ffmpeg：
    **[影片指南](docs/movies.md)** 说明了如何获取（在 Windows 上，PKP1.2.2
    及以后版本自带）。

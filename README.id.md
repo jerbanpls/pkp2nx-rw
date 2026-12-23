@@ -1,4 +1,4 @@
-<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
+<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -92,7 +92,7 @@ aman. Tetap buat cadangan dengan **JKSV** dulu.
 
 | Kamu memakai | Lakukan ini |
 |---|---|
-| **Aplikasi desktop 1.2.3 atau lebih baru** (Windows, Linux, Mac) | Buka aplikasi dan terima pembaruannya. Buka **Games → Pokopia**, build **title** (tampil sebagai belum selesai), tekan **Copy the title only**, lalu pasang `/switch/pkp2nx/install/Pokopia.nsp` di Switch dengan installer NSP-mu. |
+| **Aplikasi desktop 1.2.3 atau lebih baru** (Windows, Linux, Mac) | Buka aplikasi dan terima pembaruannya. Buka **Games → Pokopia** (**Dump** mulai PKP1.4-pre2), build **title** (tampil sebagai belum selesai), tekan **Copy the title only**, lalu pasang `/switch/pkp2nx/install/Pokopia.nsp` di Switch dengan installer NSP-mu. |
 | **Aplikasi desktop lebih lama dari 1.2.3** | Unduh aplikasi dari [Releases](../../releases/latest), buka, lalu ikuti langkah yang sama. |
 | **Hanya Switch** (System → Updates) | Switch memberi tahu bahwa pembaruan ini perlu PC: lakukan langkah aplikasi desktop sekali. Pembaruan berikutnya kembali terpasang dari Switch. |
 | **Baris perintah** | `git pull`, `make game PROFILE=games/pokopia`, `sdftp.py push-settings` dan `push-game games/pokopia`, lalu pasang title-nya. |
@@ -145,7 +145,7 @@ Daftar lengkap (bahasa Inggris): [CHANGELOG.md](CHANGELOG.md#pkp13).
 2. Di **Setup**, pilih file kuncimu.
 3. Di **Console**, pilih cara menjangkau kartu SD (FTP, USB, atau folder kartu
    SD) dan uji koneksinya.
-4. Di **Dump**, buka game-mu dan ikuti langkahnya: pilih dump, build title,
+4. Di **Games** (**Dump** mulai PKP1.4-pre2), buka game-mu dan ikuti langkahnya: pilih dump, build title,
    build paket shader dan paket video, salin semuanya ke konsol. Paket video
    memerlukan ffmpeg: **[panduan video](docs/movies.md)** menjelaskan cara
    mendapatkannya (di Windows, PKP1.2.2 dan yang lebih baru sudah membawanya).
