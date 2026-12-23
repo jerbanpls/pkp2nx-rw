@@ -187,13 +187,15 @@ class SettingsTab : public brls::Box
             updPanel->addView(
                 desk::body("This is PKP2NX " O2N_UI_VERSION
                            ". The app can update itself: it asks before installing, and checks "
-                           "that each download is signed by PKP2NX."));
+                           "that each download is signed by PKP2NX. It asks GitHub for a newer "
+                           "version only when you press the button, or at each start if you "
+                           "switch that on."));
 
             {
                 auto* r   = formRow("Check at start", false);
                 auto* seg = new desk::Segmented({"Off", "On"},
-                                                settings().autoUpdate == "off" ? 0 : 1, [](int i) {
-                                                    settings().autoUpdate = (i == 0) ? "off" : "";
+                                                settings().autoUpdate == "on" ? 1 : 0, [](int i) {
+                                                    settings().autoUpdate = (i == 0) ? "off" : "on";
                                                     saveSettings();
                                                 });
                 r->addView(seg);

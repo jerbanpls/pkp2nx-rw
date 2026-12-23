@@ -63,7 +63,7 @@ struct Settings
     std::string fixPack;
     std::string experimental;
 
-    // Updates.
+    // Updates. The check at start runs only with autoUpdate "on"; empty is off.
     std::string testBuilds;
     std::string autoUpdate;
 };

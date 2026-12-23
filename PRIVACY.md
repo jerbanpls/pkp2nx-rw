@@ -8,8 +8,8 @@ In short:
 - Telemetry, analytics, crash upload: none. Logs are sent only when you press Send logs, and only to a receiver
   you set up yourself.
 - Features that need a server: update checks (console and desktop app), island time (only with your own Cloud
-  Islands server), log sending (only to your own receiver). The only one that runs without you pressing a button
-  is the desktop app's update check at start, which you can turn off.
+  Islands server), log sending (only to your own receiver). None of them runs until you press its button or
+  switch it on yourself.
 - The game's own online play (Cloud Islands, Link Play) is the game's code, not PKP2NX's: where it goes is set by
   your console's hosts file (`docs/cloud-islands.md`). Link Play over `ldn_mitm` stays on your local Wi-Fi.
 - Every connection shows your IP address to the server at the other end.
@@ -20,7 +20,7 @@ Questions about privacy: open an issue on this repository.
 | What | Goes to | When | Turn it off |
 |---|---|---|---|
 | Console update check and download | `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `github-releases.githubusercontent.com` | Only when you press Check for update or Download, with Updates on | Updates is off until you turn it on (System → Updates) |
-| Desktop app update check | `api.github.com` | Once at each start, and when you press check in Settings | Desktop app Settings: automatic updates Off |
+| Desktop app update check | `api.github.com` | Only when you press **Check for updates** in Settings, or at each start if you switched **Check at start** on | **Check at start** is off until you turn it on (Settings → Updates) |
 | Desktop app update download | `github.com` release files | Only after you say Update now | Do not accept the offer |
 | Island time | Your own Cloud Islands server (`cloud_host`) | When the game goes online, if `cloud_host` is set | Leave `cloud_host` empty (the default) |
 | Send logs | Your own log receiver (`logs.ini`) | Only when you press Send logs and confirm | Do not install `logs.ini` (absent by default) |
@@ -38,13 +38,13 @@ Questions about privacy: open an issue on this repository.
 
 ## Desktop app update check and download
 - What it is for: telling you that a newer desktop app exists, and installing it if you agree.
-- When: the check runs once at each start (when no copy or build is running) and when you check in Settings.
+- When: when you press **Check for updates** in Settings. With **Check at start** on, also once at each start.
   The download runs only after you choose Update now.
 - What is sent: requests to the GitHub API for this repository's release list, then the release files, with the
   generic header `User-Agent: Ounce2NX-desktop` (no user or machine details).
 - Who runs it: GitHub.
 - What is kept, and for how long: whatever GitHub keeps of its own request logs.
-- Turn it off: set automatic updates to Off in the desktop app's Settings (`auto_update = off`).
+- Turn it off: **Check at start** is off by default; leave it off (`auto_update = on` in `desktop.ini` is on).
 - Source: `src/gui/selfupdate.cpp`, `src/gui/settings_tab.cpp`, `src/gui/engine.cpp`, `tools/engine/o2n_fetch.py`
 
 ## Island time

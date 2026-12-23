@@ -179,7 +179,7 @@ void offerWhenIdle(const std::string& version)
 void checkAppUpdateAtStart()
 {
     static bool asked = false;
-    if (asked || payloadRepo().empty() || settings().autoUpdate == "off") {
+    if (asked || payloadRepo().empty() || settings().autoUpdate != "on") {
         return;
     }
     asked = true;
