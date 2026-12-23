@@ -111,7 +111,7 @@ static void test_items()
     NoFacts none;
     // PokoHex ItemTests.PreserveVariantAndClearSlot
     uint8_t b[kItemSize] = {};
-    ItemSlot item(b, nullptr, false, none);
+    ItemSlot item(b, nullptr, 0, false, none);
     item.set_raw_value(0x80000194);
     item.set_count(2);
     item.set(404, 255);
@@ -125,9 +125,9 @@ static void test_items()
     CHECK(throws([&] { item.set(0x2000, 1); }));
 
     // New items are registered in the obtained table, known ones kept.
-    std::vector<uint8_t> obtained(kObtainedCount, 0);
+    std::vector<uint8_t> obtained(size_t(L(0x0200017D).obtained_count), 0);
     obtained[1420] = 0x41;
-    ItemSlot o(b, obtained.data(), false, none);
+    ItemSlot o(b, obtained.data(), int(obtained.size()), false, none);
     o.set(1419, 3);
     o.set(1420, 3);
     CHECK(obtained[1419] == 0x43 && obtained[1420] == 0x41 && obtained[0] == 0);
@@ -135,7 +135,7 @@ static void test_items()
     // PokoHex ItemPaintTests.PreserveFlagsAndValidatePaint
     FakeFacts facts;
     uint8_t c[kItemSize] = {};
-    ItemSlot p(c, nullptr, true, facts);
+    ItemSlot p(c, nullptr, 0, true, facts);
     p.set_raw_value(0x80000000u | 1510);
     p.set_count(1);
     p.set_paint({ 1, 2, 18, 100 });
@@ -156,7 +156,7 @@ static void test_items()
     p.set_paint({ 4, 9, 0, 0 });
     CHECK((p.paint() == ItemPaint{ 4, 0, 0, 0 }));
     // Paint off for the layout (1.0.4 / 3.0.0): nothing paints.
-    ItemSlot q(c, nullptr, false, facts);
+    ItemSlot q(c, nullptr, 0, false, facts);
     q.set(1510, 1);
     CHECK(q.paint_count() == 0 && throws([&] { q.set_paint({ 1, 0, 0, 0 }); }));
 }
@@ -328,9 +328,23 @@ static void test_other_versions()
         CHECK(back.item(119).id() == 9 && back.item(119).count() == 2);
         CHECK(back.life_coins() == 1300 && back.player_name() == "Robin");
     }
+    // The obtained list has 6000 ids on 3.0.0 and 4600 on 2.0.1; the byte behind it is kept.
+    for (uint32_t version : { 0x02000258u, 0x0200017Du }) {
+        const Layout& v = L(version);
+        auto f = make_file(FileKind::Common, version, common_raw(v));
+        CommonSave c = CommonSave::open(f.data(), f.size(), none);
+        c.item(0).set(uint16_t(v.obtained_count - 1), 1);
+        CHECK(c.data()[v.obtained + size_t(v.obtained_count) - 1] == 0x43);
+        c.item(1).set(uint16_t(v.obtained_count), 1);
+        CHECK(c.data()[v.obtained + size_t(v.obtained_count)] == 0);
+    }
+    CHECK(v3.obtained_count == 6000 && L(0x0200017D).obtained_count == 4600);
+    // Photo ops on 3.0.0.
+    t.set_photo_completed(3, true);
+    CHECK(t.photo_completed(3) && t.data()[v3.photo_history + 3] == 1 && !t.photo_completed(4));
     // Paint stays read-only on 3.0.0.
     CHECK(t.item(119).paint_count() == 0);
-    CHECK(t.has_villagers() && v3.villager_count == 1050 && !t.has_photo_history());
+    CHECK(t.has_villagers() && v3.villager_count == 1050 && t.has_photo_history());
     CHECK(t.has_catalogue() && t.has_abilities() && t.has_flags() && v3.reactions == 255);
     {
         // 3.0.0 abilities: 255 reactions, so the reaction wheel starts 255 bytes after them.
@@ -385,6 +399,8 @@ static void test_other_versions()
                             l.pokedex, l.habitat, l.recipe, l.cooking, l.obtained }) {
             CHECK(off < l.data_size);
         }
+        CHECK((l.obtained != 0) == (l.obtained_count != 0));
+        CHECK(l.obtained + size_t(l.obtained_count) <= l.data_size);
     }
 }
 

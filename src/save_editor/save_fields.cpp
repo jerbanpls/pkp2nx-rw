@@ -78,15 +78,18 @@ bool is_space(uint32_t cp)
 
 const std::vector<Layout> kLayouts = {
     // 1.0.4: name and bag only.
-    { 0x02000046, "1.0.4", 0x3EF3DC, 0x3ECF92, 0x3ED7C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false },
+    { 0x02000046, "1.0.4", 0x3EF3DC, 0x3ECF92, 0x3ED7C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false },
     // 2.0.1: everything PokoHex edits.
     { 0x0200017D, "2.0.1", 0x470CED, 0x46E0E5, 0x46ECEA, 1050, 0x79824, 0x405047, 0x220F04, 0x46D080,
-      0x467E5E, 0x426EFF, 0x4256FF, 0x3FCB4C, 0x3FEE74, 0x402ED9, true },
+      0x467E5E, 0x426EFF, 0x4256FF, 0x3FCB4C, 0x3FEE74, 0x402ED9, 4600, true },
     // 3.0.0: name, bag, Life Coins and the obtained list, checked against a test save
     // (pair a) and the 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
     // from the end; the obtained list is the one place where every bag item is marked;
-    // the coins are the shown value, found once. Paint stays read-only. Photo ops stay off until
-    // their place is proven.
+    // the coins are the shown value, found once. Paint stays read-only.
+    // Obtained list length (2026-12-23): 6000 ids. The bytes behind the list lie 1400 further
+    // than in 2.0.1, and a test save has items above 4600 marked.
+    // Photo ops, frames, filters (2026-12-23): the place Pokopia-Editor (cycalo, GPL-3.0) names;
+    // on test saves the frames and filters every player starts with are there, as in 2.0.1.
     // Catalogue (2026-12-18): dex and habitats fit the 3.0.0 id lists at one place only (one byte
     // before the estimate); the learned recipes there are numbered 1..N without a gap. Cooking:
     // by structure only (the block from the recipes to the obtained list is 0x638D bytes in
@@ -99,8 +102,8 @@ const std::vector<Layout> kLayouts = {
     // Villagers (2026-12-18): 2.0.1's places hold in 3.0.0 (records of 374 bytes from the start,
     // homes at 0x79824; the game's home table has the same place and 1050 entries in
     // both). On a test save all 64 villagers have a home record at the same index.
-    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 1050, 0x79824, 0x40F911, 0x227DEA, 0x477A35, 0,
-      0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, false, 255 },
+    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 1050, 0x79824, 0x40F911, 0x227DEA, 0x477A35, 0x4727A7,
+      0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, 6000, false, 255 },
 };
 }
 
@@ -131,7 +134,7 @@ void ItemSlot::set_raw_value(uint32_t v)
     wr32(raw_, v);
     // New items also need an entry in the collection.
     uint32_t id = v & kItemIdMask;
-    if (obtained_ && id != 0 && id < uint32_t(kObtainedCount) && obtained_[id] == 0) {
+    if (obtained_ && id != 0 && id < uint32_t(obtained_count_) && obtained_[id] == 0) {
         obtained_[id] = 0x43;
     }
 }
@@ -330,9 +333,9 @@ ItemSlot CommonSave::item(int slot)
     if (slot < 0 || slot >= kInventoryCount) {
         fail("Choose a bag slot.");
     }
-    uint8_t* obtained = layout_->obtained ? at(layout_->obtained, kObtainedCount) : nullptr;
+    uint8_t* obtained = layout_->obtained ? at(layout_->obtained, size_t(layout_->obtained_count)) : nullptr;
     return ItemSlot(at(layout_->inventory + size_t(slot) * kItemSize, kItemSize), obtained,
-                    layout_->paint, *facts_);
+                    layout_->obtained_count, layout_->paint, *facts_);
 }
 
 // ---- Villagers (Structures/Villager.cs, VillagerHome.cs)
@@ -785,7 +788,7 @@ void CommonSave::unlock_all(CatalogueType t)
     int count = t == CatalogueType::Pokedex   ? kPokedexCount
                 : t == CatalogueType::Habitats ? kHabitatCount
                 : t == CatalogueType::Crafting ? kRecipeCount
-                                               : int(kObtainedCount);
+                                               : layout_->obtained_count;
     std::vector<int> ids;
     for (int i = 1; i < count; i++) {
         if (catalogue_public(t, i) && can_unlock(t, i)) {

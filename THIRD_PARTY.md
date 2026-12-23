@@ -46,6 +46,8 @@ by berichan (commit 2de36512) from C# to C++. PokoHex is
 their PokoHex source. None of PokoHex's resources (item, villager and other
 tables, sprites) are used or shipped: the settings app builds the tables it
 shows on the console from the user's own game files. It edits copies of
-JKSV backups only. zlib (devkitPro's switch-zlib, Zlib licence) does the
+JKSV backups only. Where 3.0.0 saves keep the Photo Ops comes from
+[Pokopia-Editor](https://github.com/cycalo/Pokopia-Editor) by cycalo (GPL-3.0);
+none of its code or data is here. zlib (devkitPro's switch-zlib, Zlib licence) does the
 compression.
 

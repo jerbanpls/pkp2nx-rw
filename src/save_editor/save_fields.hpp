@@ -69,6 +69,7 @@ struct Layout {
     int villager_count;
     size_t villager_home, abilities, flags, coins, photo_history;
     size_t pokedex, habitat, recipe, cooking, obtained;
+    int obtained_count; // bytes of the obtained list, one per item id
     bool paint; // item paint is in the bag's words
     int reactions = 128; // reaction bytes in the abilities block (3.0.0: 255)
 };
@@ -77,7 +78,7 @@ const Layout* layout_for(uint32_t version);
 const std::vector<Layout>& layouts();
 
 constexpr int kNameSize = 25, kNameCount = 9;
-constexpr int kInventoryCount = 130, kMainInventoryCount = 120, kObtainedCount = 4600;
+constexpr int kInventoryCount = 130, kMainInventoryCount = 120;
 constexpr int kItemSize = 5;
 constexpr uint32_t kItemIdMask = 0x1FFF;
 constexpr int kVillagerSize = 374, kVillagerHomeSize = 21;
@@ -103,13 +104,14 @@ struct ItemPaint {
     }
 };
 
-// One bag slot (5 bytes) over the save's data; `obtained` is the 4600-byte
-// obtained table (nullptr when the layout has none).
+// One bag slot (5 bytes) over the save's data; `obtained` is the save's
+// obtained table of `obtained_count` bytes (nullptr when the layout has none).
 class ItemSlot
 {
   public:
-    ItemSlot(uint8_t* raw, uint8_t* obtained, bool paint_editable, const GameFacts& facts)
-        : raw_(raw), obtained_(obtained), paint_editable_(paint_editable), facts_(facts)
+    ItemSlot(uint8_t* raw, uint8_t* obtained, int obtained_count, bool paint_editable, const GameFacts& facts)
+        : raw_(raw), obtained_(obtained), obtained_count_(obtained_count), paint_editable_(paint_editable),
+          facts_(facts)
     {
     }
     uint32_t raw_value() const;
@@ -130,6 +132,7 @@ class ItemSlot
   private:
     uint8_t* raw_;
     uint8_t* obtained_;
+    int obtained_count_;
     bool paint_editable_;
     const GameFacts& facts_;
 };

@@ -133,7 +133,7 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
         if (l.obtained) {
             int unmarked = 0;
             for (uint16_t id : bag) {
-                unmarked += id < kObtainedCount && byte(l.obtained + id) == 0;
+                unmarked += id < l.obtained_count && byte(l.obtained + id) == 0;
             }
             add("Bag", unmarked == 0, "bag items not marked obtained: " + std::to_string(unmarked));
         }
@@ -230,7 +230,7 @@ std::vector<LayoutCheck> check_layout(const CommonSave& save, const GameFacts& f
         const std::vector<uint16_t>& cook = facts.cooking();
         int marked = 0, orphan = 0, obtained = 0;
         for (size_t v = 1; v < cook.size() && v < size_t(kCookingCount); v++) {
-            bool got = l.obtained && cook[v] < kObtainedCount && byte(l.obtained + cook[v]) != 0;
+            bool got = l.obtained && cook[v] < l.obtained_count && byte(l.obtained + cook[v]) != 0;
             obtained += got;
             if (byte(l.cooking + v)) {
                 marked++;
@@ -346,7 +346,7 @@ CatalogueCount EditSession::catalogue(CatalogueType t) const
     int top = t == CatalogueType::Pokedex    ? kPokedexCount
               : t == CatalogueType::Habitats ? kHabitatCount
               : t == CatalogueType::Crafting ? kRecipeCount
-                                             : int(kObtainedCount);
+                                             : common_->layout().obtained_count;
     for (int i = 1; i < top; i++) {
         if (!common_->catalogue_public(t, i)) {
             continue;
@@ -397,7 +397,7 @@ std::vector<int> EditSession::catalogue_entries(CatalogueType t) const
     int top = t == CatalogueType::Pokedex    ? kPokedexCount
               : t == CatalogueType::Habitats ? kHabitatCount
               : t == CatalogueType::Crafting ? kRecipeCount
-                                             : int(kObtainedCount);
+                                             : common_->layout().obtained_count;
     for (int i = 1; i < top; i++) {
         if (common_->catalogue_public(t, i)) {
             out.push_back(i);
