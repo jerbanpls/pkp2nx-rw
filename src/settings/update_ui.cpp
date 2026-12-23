@@ -51,6 +51,7 @@ bool exitInstall = false, exitUndo = false;
 brls::Box *progressBox = nullptr;
 brls::Box *progressFill = nullptr;
 brls::Label *progressText = nullptr;
+brls::Label *statusText = nullptr;
 // Greyed when there is nothing to cancel, undo or keep. They stay
 // selectable: a press says why nothing happens.
 brls::Button *cancelBtn = nullptr;
@@ -81,6 +82,14 @@ void refreshButtons() {
   shade(cancelBtn, downloading());
   shade(undoBtn, !busy() && undoable());
   shade(keepBtn, !busy() && keepable());
+}
+
+string statusLine() {
+  try {
+    return status(paths);
+  } catch (const std::exception &e) {
+    return e.what();
+  }
 }
 
 string first(const string &path, long offset, size_t n) {
@@ -320,15 +329,9 @@ brls::Box *controls() {
   progressBox->addView(track);
   progressBox->setVisibility(brls::Visibility::GONE);
   box->addView(progressBox);
-  try {
-    auto st = note(status(paths), 17);
-    st->setMarginTop(10);
-    box->addView(st);
-  } catch (const std::exception &e) {
-    auto st = note(e.what(), 17);
-    st->setMarginTop(10);
-    box->addView(st);
-  }
+  statusText = note(statusLine(), 17);
+  statusText->setMarginTop(10);
+  box->addView(statusText);
   if (!folderNote.empty()) {
     auto fn = note(folderNote, 16);
     fn->setMarginTop(10);
@@ -353,6 +356,8 @@ brls::Box *controls() {
                 keep(paths);
                 prepareFolder();
                 refreshButtons();
+                if (statusText)
+                  statusText->setText(statusLine());
                 alert("Keep", folderNote.empty() ? "Update kept." : "Update kept. " + folderNote);
               } catch (const std::exception &e) {
                 alert("Keep", e.what());
@@ -501,7 +506,7 @@ void tick() {
 void shutdown() {
   progressBox = nullptr;
   progressFill = nullptr;
-  progressText = nullptr;
+  progressText = statusText = nullptr;
   cancelBtn = undoBtn = keepBtn = nullptr;
   cancelled = true;
   if (worker.joinable())
