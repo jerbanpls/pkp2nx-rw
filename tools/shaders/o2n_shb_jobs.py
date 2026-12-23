@@ -9,7 +9,7 @@ import os
 import re
 import struct
 
-from o2n_shb_files import put_text, read_json
+from o2n_shb_files import put_text, read_json, read_note
 
 KEY = re.compile(r"[0-9a-f]{16}")
 NVN2_STAGE_INDEX = {"vs": 0, "hs": 1, "ds": 2, "gs": 3, "ps": 4}
@@ -231,7 +231,7 @@ def gs_stale(opts, jobs):
     """Geometry jobs whose GLSL was made with other geometry fields."""
     stale = []
     for job in (j for j in jobs if j["stage"] == "gs"):
-        made = read_json(os.path.join(opts.work, "glsl", job["key"] + ".json"))
+        made = read_note(opts, job["key"])
         if made is None:
             continue
         flag = "gs_viewport_relative"

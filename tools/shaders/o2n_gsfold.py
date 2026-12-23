@@ -4,11 +4,11 @@
 draw pass-through geometry shaders as plain draws (include/o2n/gsfold.h).
 
 usage:
-  o2n_gsfold.py <out shaders.gsfold> <glsl dir> [<glsl dir> ...]
-  o2n_gsfold.py --update <shaders.gsfold> <glsl dir> [...]
+  o2n_gsfold.py <out shaders.gsfold> <work dir> [<work dir> ...]
+  o2n_gsfold.py --update <shaders.gsfold> <work dir> [...]
   o2n_gsfold.py --show <key>.glsl[.gz] [...]
 
-A <glsl dir> is the glsl/ folder of a shader build. Each shader there marked
+A <work dir> is one of o2n_shbuild.py. Each shader there marked
 "gs_passthrough" gets an entry if o2n_gsfold_read.py finds its recipe;
 otherwise a line on stderr says why and the console keeps its geometry stage.
 --update keeps the entries of the existing table for shaders the folders do
@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from o2n_gsfold_read import (ADD, AND, CONST, F2I, F2U, FLAG_RELATIVE, LOAD,  # noqa: E402
                              MUL, OR, SAR, SHL, SHR, SUB, XOR, NoRecipe, recipe)
+from o2n_shb_store import GLSL, NOTE, Store  # noqa: E402
 
 # include/o2n/gsfold.h
 GSFOLD_NAME = "shaders.gsfold"
@@ -99,14 +100,13 @@ def read_text(path):
         return stream.read().decode("utf-8", errors="replace")
 
 
-def fold_shader(folder, key, meta):
-    """The entry of one shader of a folder."""
-    source = os.path.join(folder, key + ".glsl.gz")
-    if not os.path.isfile(source):
-        source = os.path.join(folder, key + ".glsl")
-    if not os.path.isfile(source):
+def fold_shader(store, key, meta):
+    """The entry of one shader of a store."""
+    packed = store.get(key, GLSL)
+    if packed is None:
         raise NoRecipe("no GLSL")
-    return entry(int(key, 16), *recipe(read_text(source), meta))
+    text = gzip.decompress(packed).decode("utf-8", errors="replace")
+    return entry(int(key, 16), *recipe(text, meta))
 
 
 def folds(dirs, log=sys.stderr, seen=None):
@@ -114,18 +114,17 @@ def folds(dirs, log=sys.stderr, seen=None):
     collects every such key, with a recipe or not."""
     table = {}
     for folder in dirs:
-        for name in sorted(n for n in os.listdir(folder) if n.endswith(".json")):
-            with open(os.path.join(folder, name)) as stream:
-                meta = json.load(stream)
-            if not (meta.get("stage") == "gs" and meta.get("gs_passthrough")):
-                continue
-            key = name[:-len(".json")]
-            if seen is not None:
-                seen.add(int(key, 16))
-            try:
-                table[int(key, 16)] = fold_shader(folder, key, meta)
-            except NoRecipe as why:
-                print("gsfold: %s keeps its geometry stage: %s" % (key, why), file=log)
+        with Store(folder) as store:
+            for key in store.keys(NOTE):
+                meta = json.loads(store.get(key, NOTE))
+                if not (meta.get("stage") == "gs" and meta.get("gs_passthrough")):
+                    continue
+                if seen is not None:
+                    seen.add(int(key, 16))
+                try:
+                    table[int(key, 16)] = fold_shader(store, key, meta)
+                except NoRecipe as why:
+                    print("gsfold: %s keeps its geometry stage: %s" % (key, why), file=log)
     return table
 
 

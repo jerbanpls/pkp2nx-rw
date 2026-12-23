@@ -49,7 +49,7 @@ HELP = {
                      "tools/shaders/requirements.txt (downloaded with pip)",
     "memory": "Shader packs need 16 GB of memory; with less, build the shader pack on another "
               "computer",
-    "work": "A game of 130,000 shaders needs about 25 GB while its pack is built: choose a work "
+    "work": "A game of 130,000 shaders needs about 17 GB while its pack is built: choose a work "
             "folder on a larger drive",
     "output": "Choose a folder outside the checkout, or its private folder",
     "ffmpeg": {

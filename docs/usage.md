@@ -111,6 +111,16 @@ the checkout for it.
    | `--best-of-two` | compile each in two ways and take the faster result. Far slower, for very little |
    | `--fix-pack` | leave a finished pack alone and write what is new into a small file, see below |
 
+   The finished shaders are in sixteen files in `<work dir>/store`. A work folder
+   from PKP1.4-pre1 or older has a small file for each step of each shader instead;
+   the first build takes them over and deletes them. An older version cannot
+   read the store and would build every shader again. Before you go back to
+   one, write the small files again:
+
+   ```bash
+   python3 -I tools/shaders/o2n_shb_store.py --unpack <work dir>
+   ```
+
 4. **Copy** it. Add `shader_pack = <pack dir>/shaders.pack` to the profile's
    `local.ini`, then:
 

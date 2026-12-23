@@ -2,11 +2,10 @@
 # Copyright (C) 2026 PKP2NX contributors
 """The two failures a second translation can cure: textureSize on a texture
 that is really 3D, and more storage buffers than can be bound."""
-import os
 import re
 
 from o2n_shb_compile import compile_all
-from o2n_shb_files import read_glsl, read_json
+from o2n_shb_files import read_glsl, read_note
 from o2n_shb_jobs import save_jobs
 from o2n_shb_translate import translate
 
@@ -34,9 +33,8 @@ def retype(opts, job, error):
         return False
     source = read_glsl(opts, job["key"]).decode(errors="replace").splitlines()
     images = {}
-    made = os.path.join(opts.work, "glsl", job["key"] + ".json")
     try:
-        for image in (read_json(made) or {}).get("images", []):
+        for image in (read_note(opts, job["key"]) or {}).get("images", []):
             images[str(image["handle"])] = image["type"]
     except KeyError:
         pass

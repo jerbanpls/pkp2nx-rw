@@ -6,11 +6,13 @@ import concurrent.futures as cf
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 
-from o2n_shb_files import die, pack_all_glsl
+from o2n_shb_files import die, pack_glsl, slurp
 from o2n_shb_jobs import drop_inputs, write_inputs
 from o2n_shb_progress import TimeLeft
+from o2n_shb_store import GLSL, NOTE
 from o2n_shb_tools import CREATE_NO_WINDOW, write_tools, xlate_argv
 
 BATCH = 300  # jobs to a translator process in one batch
@@ -103,8 +105,15 @@ def run_translator(opts, number, share, out_dir):
     return failed
 
 
+def keep(opts, out_dir, key):
+    """Takes what the translator wrote for a shader into the store."""
+    source, note = (os.path.join(out_dir, key + end) for end in (".glsl", ".json"))
+    if os.path.exists(source) and os.path.exists(note):
+        opts.store.put(key, {GLSL: pack_glsl(slurp(source)), NOTE: slurp(note)})
+
+
 def translate_batch(opts, batch, fails):
-    out_dir = os.path.join(opts.work, "glsl")
+    out_dir = os.path.join(opts.work, "tmp", "xlate")
     os.makedirs(out_dir, exist_ok=True)
     count = min(opts.j, len(batch))
     with cf.ThreadPoolExecutor(count) as pool:
@@ -115,12 +124,19 @@ def translate_batch(opts, batch, fails):
         fails.pop(job["key"], None)
     for failed in results:
         fails.update(failed)
+    with cf.ThreadPoolExecutor(opts.j) as pool:
+        for _ in pool.map(lambda job: keep(opts, out_dir, job["key"]),
+                          [job for job in batch if job["key"] not in fails]):
+            pass
+    shutil.rmtree(out_dir)
+    # On the drive before anything says that these are done.
+    opts.store.flush()
     save_fails(opts, fails)
 
 
 def translate(opts, jobs, fails, log=False):
     """Translates the jobs, J processes to a batch. Each batch's inputs exist
-    only while it runs and its GLSL is packed after. `fails` gains the keys
+    only while it runs and its GLSL goes to the store. `fails` gains the keys
     that did not translate and loses those that now did. With `log` the
     finished keys go into the folder's record of the pass."""
     total = len(jobs)
@@ -135,7 +151,6 @@ def translate(opts, jobs, fails, log=False):
         finally:
             drop_inputs(batch)
         keys = [job["key"] for job in batch]
-        pack_all_glsl(opts, keys)
         if log:
             with open(os.path.join(opts.work, DONE_NAME), "a") as out:
                 out.writelines(key + "\n" for key in keys)

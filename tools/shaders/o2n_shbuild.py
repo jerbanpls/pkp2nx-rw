@@ -4,8 +4,8 @@
 
 usage: o2n_shbuild.py --profile <profile> [options] <extract dir> <work dir>
 
-<extract dir> is what o2n_shextract.py wrote. <work dir> receives glsl/,
-dksh/, comp/, results.tsv, summary.txt and failed.txt; run the same command
+<extract dir> is what o2n_shextract.py wrote. <work dir> receives store/
+(o2n_shb_store.py), results.tsv, summary.txt and failed.txt; run the same command
 again to go on after a stop.
 
 options:
@@ -56,13 +56,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from o2n_shb_bind import image_formats, known_images, layer_clamps  # noqa: E402
 from o2n_shb_compile import UAM_STAGE, Compiler, compile_all  # noqa: E402,F401
-from o2n_shb_files import die, pack_all_glsl, read_json  # noqa: E402
+from o2n_shb_files import die, pack_glsl, read_json  # noqa: E402
 from o2n_shb_jobs import gs_programs, gs_stale, load_extract, make_jobs  # noqa: E402
 from o2n_shb_jobs import save_jobs, wanted  # noqa: E402
 from o2n_shb_opts import Opts, default_jobs  # noqa: E402,F401
 from o2n_shb_report import write_reports  # noqa: E402
 from o2n_shb_retry import sbuf_retry, txq_retry  # noqa: E402
 from o2n_shb_second import second_version  # noqa: E402
+from o2n_shb_store import NOTE, Store, carry_over  # noqa: E402
 from o2n_shb_swap import build_swaps  # noqa: E402
 from o2n_shb_tools import (CREATE_NO_WINDOW, ROOT, UamChanges, file_hash,  # noqa: E402,F401
                            known_uams, read_uam_record, tool_hashes, uam_path,
@@ -119,13 +120,12 @@ def translate_new(opts, jobs):
         before = {}
     known_uams(opts.tools, before)
     fails = load_fails(opts)
-    glsl = os.path.join(opts.work, "glsl")
+    noted = set(opts.store.keys(NOTE))
     xlate = opts.tools["xlate"]
     changed = before.get("xlate") != xlate
 
     def missing(job):
-        return not os.path.exists(os.path.join(glsl, job["key"] + ".json")) \
-            and job["key"] not in fails
+        return job["key"] not in noted and job["key"] not in fails
 
     chosen, fails, resumed = translation_plan(
         opts.work, jobs, xlate, before.get("xlate"), fails, missing)
@@ -176,31 +176,46 @@ def write_pack(opts, picked):
     """The pack, the record of its uam and the geometry fold table."""
     folder = os.path.dirname(os.path.abspath(opts.pack))
     os.makedirs(folder, exist_ok=True)
-    glsl = os.path.join(opts.work, "glsl")
     args = ["--part-mib", opts.part_mib] if opts.part_mib else []
     if opts.fix_pack:
         args.append("--fix-pack")
     args.append(opts.pack)
     if picked:  # first named wins: the second version's modules go ahead
-        second = os.path.join(opts.work, "b")
-        args.append("%s:%s" % (os.path.join(second, "pick"), os.path.join(second, "glsl")))
-    args.append("%s:%s" % (os.path.join(opts.work, "dksh"), glsl))
+        args.append(os.path.join(opts.work, "b"))
+    args.append(opts.work)
     run_tool(SHPACK, args)
     write_uam_record(opts.pack, opts.tools)
     # --update: entries for shaders this folder lacks are kept.
-    run_tool(GSFOLD, ["--update", os.path.join(folder, "shaders.gsfold"), glsl])
+    run_tool(GSFOLD, ["--update", os.path.join(folder, "shaders.gsfold"), opts.work])
+
+
+def take_up(work):
+    """Clears what a stopped run left in a work folder, and takes the small
+    files of an earlier version into its store."""
+    # Inputs and outputs of the tools while they run.
+    for name in ("in", "tmp"):
+        shutil.rmtree(os.path.join(work, name), ignore_errors=True)
+
+    def say(count, total):
+        print("o2n_shbuild: carried over %d of %d" % (count, total), flush=True)
+
+    with Store(work) as store:
+        carry_over(store, pack_glsl, say)
 
 
 def main():
     opts = Opts(sys.argv[1:], __doc__)
-    for name in ("glsl", "dksh", "comp"):
-        os.makedirs(os.path.join(opts.work, name), exist_ok=True)
+    os.makedirs(opts.work, exist_ok=True)
+    second = os.path.join(opts.work, "b")
+    # Copies of modules, from before pick.txt named them.
+    shutil.rmtree(os.path.join(second, "pick"), ignore_errors=True)
+    for work in (opts.work, second):
+        if os.path.isdir(work):
+            take_up(work)
+    opts.store = Store(opts.work)
     rows, keys, unknown = read_extraction(opts)
     jobs = make_jobs(opts, rows, keys)
-    # What a stopped run left of its batch's inputs.
-    shutil.rmtree(os.path.join(opts.work, "in"), ignore_errors=True)
     fails, redo = translate_new(opts, jobs)
-    pack_all_glsl(opts, [job["key"] for job in jobs])  # older runs kept it plain
     image_notes = translate_changed(opts, jobs, fails, redo)
 
     comp = {}
@@ -211,6 +226,8 @@ def main():
     if opts.second:
         picked = second_version(opts, jobs, comp, fails, redo | retried)
     jobs = jobs + build_swaps(opts, jobs, comp, fails)
+
+    opts.store.close()
 
     complete = write_reports(opts, jobs, comp, fails, retried, picked, unknown, image_notes)
     for name in ("in", "tmp"):

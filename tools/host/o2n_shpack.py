@@ -3,18 +3,18 @@
 # Copyright (C) 2026 PKP2NX contributors
 """Puts translated shaders together into the shader pack the console loads.
 
-usage: o2n_shpack.py [--part-mib N] [--base PACK | --fix-pack] <out.pack> <modules>:<resources> [...]
-       o2n_shpack.py --sbuf-table <out.sbuf> <pack> <resources> [...]
+usage: o2n_shpack.py [--part-mib N] [--base PACK | --fix-pack] <out.pack> <work dir> [...]
+       o2n_shpack.py --sbuf-table <out.sbuf> <pack> <work dir> [...]
 
-<modules> is a folder of <key>.dksh files (uam's output, one program each) and
-<resources> the folder of the translator's <key>.json files that belong to
-them; a key has 16 hex digits. The same key may be in several pairs: the first
-pair with a usable module counts, so newer results are named first.
+A <work dir> is one of tools/shaders/o2n_shbuild.py: its store has uam's modules
+and the translator's bindings that belong to them. The same shader may be in
+several: the first with a usable module counts, so newer results are named
+first. Of one with a pick.txt only the shaders listed there are taken.
 
   --part-mib N   largest size of one pack file (3584 unless given; FAT32 and
                  the format's offsets end at 4 GiB). A larger pack goes on in
                  <name>.1.pack, <name>.2.pack, ...
-  --base PACK    takes the shaders no pair has from this pack
+  --base PACK    takes the shaders no work dir has from this pack
   --fix-pack     leaves the pack as it is and writes only what is different to
                  shaders.fix.pack beside it, which the console searches first.
                  That is one small file to copy. The whole pack is written
@@ -34,6 +34,10 @@ import os
 import struct
 import sys
 from collections import Counter, namedtuple
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "shaders"))
+from o2n_shb_store import MODULE, NOTE, PICK_NAME, Store  # noqa: E402
 
 # ---- the numbers of include/o2n/nvn_pack.h ----
 
@@ -480,16 +484,15 @@ def in_range(number):
     return number is not None and 0 <= number < BINDINGS
 
 
-def correction(key, stage, pairs, folders):
+def correction(key, stage, pairs, stores):
     """The sorted (binding, slot) pairs a shader of an old pack should have,
-    from the first resource file whose own numbers are the pack's; None when
-    there is no such file."""
-    for folder in folders:
-        try:
-            with open(os.path.join(folder, key + ".json")) as f:
-                buffers = json.load(f).get("sbufs", [])
-        except FileNotFoundError:
+    from the first bindings whose own numbers are the pack's; None when
+    there are none."""
+    for store in stores:
+        note = store.get(key, NOTE)
+        if note is None:
             continue
+        buffers = json.loads(note).get("sbufs", [])
         buffers = [b for b in buffers if in_range(b.get("binding")) and in_range(b.get("slot"))]
         if sorted((b["binding"], b["slot"]) for b in buffers) == pairs:
             slots = [(b["binding"], storage_slot(stage, b)) for b in buffers]
@@ -500,6 +503,7 @@ def correction(key, stage, pairs, folders):
 def write_sbuf_table(out, pack, folders):
     names = {stage.number: name for name, stage in STAGES.items()}
     rows, right, unknown = [], 0, 0
+    stores = [Store(folder) for folder in folders]
     for path in pack_files(pack):
         try:
             part = PackReader(path)
@@ -513,49 +517,51 @@ def write_sbuf_table(out, pack, folders):
                     continue
                 raw = part.read(at + SHADER_HEAD.size + 2 * (cb + tx + im), 2 * sb)
                 pairs = sorted(zip(raw[::2], raw[1::2]))
-                want = correction(key, names[stage], pairs, folders)
+                want = correction(key, names[stage], pairs, stores)
                 if want is None:
                     unknown += 1
                 elif want == pairs:
                     right += 1
                 else:
                     rows.append((int(key, 16), want))
+    for store in stores:
+        store.close()
     with open(out + ".tmp", "wb") as f:
         f.write(PACK_HEAD.pack(TABLE_MAGIC, len(rows), 0))
         for key, pairs in sorted(rows):
             flat = bytes(number for pair in pairs for number in pair)
             f.write(struct.pack("<QB7x32s", key, len(pairs), flat))
     os.replace(out + ".tmp", out)
-    print("%s: %d correction(s); %d entr(ies) already right, %d without a matching resource "
-          "file" % (out, len(rows), right, unknown))
+    print("%s: %d correction(s); %d entr(ies) already right, %d without matching "
+          "bindings" % (out, len(rows), right, unknown))
 
 
 # ---- the command line ----
 
-def split_pair(text):
-    """<modules>:<resources>, where the first may begin with a drive letter."""
-    drive, rest = os.path.splitdrive(text)
-    if rest[:1] not in ("/", "\\") or ":" not in rest:
-        drive, rest = "", text   # "a:b" are two folders, no drive
-    modules, resources = rest.split(":", 1)
-    return drive + modules, resources
+def picked_keys(folder, keys):
+    """Those of the keys that the folder's pick.txt lists, all without one."""
+    try:
+        with open(os.path.join(folder, PICK_NAME)) as f:
+            chosen = set(f.read().split())
+    except FileNotFoundError:
+        return keys
+    return [key for key in keys if key in chosen]
 
 
-def read_inputs(pairs):
-    """{key: (resources, module)} from the folders, the first usable one."""
-    found = {}
-    for modules, resources in map(split_pair, pairs):
-        for name in sorted(os.listdir(modules)):
-            key, ending = os.path.splitext(name)
-            note = os.path.join(resources, key + ".json")
-            if ending != ".dksh" or len(key) != 16 or key in found or not os.path.exists(note):
-                continue
-            with open(os.path.join(modules, name), "rb") as f:
-                module = f.read()
-            if valid_dksh(module):
-                with open(note) as f:
-                    found[key] = json.load(f), module
-    return found
+def read_inputs(folders):
+    """(key, resources, module) of the work folders' shaders, one at a time:
+    all of them take gigabytes. Of a key the first usable one."""
+    found = set()
+    for folder in folders:
+        with Store(folder) as store:
+            noted = set(store.keys(NOTE))
+            for key in picked_keys(folder, store.keys(MODULE)):
+                if key in found or key not in noted:
+                    continue
+                module = store.get(key, MODULE)
+                if valid_dksh(module):
+                    found.add(key)
+                    yield key, json.loads(store.get(key, NOTE)), module
 
 
 class Report:
@@ -615,10 +621,10 @@ def write_whole(out, shaders, limit):
     return total
 
 
-def make_pack(out, pairs, limit, base, fix):
+def make_pack(out, folders, limit, base, fix):
     built = {}
     bindless = dropped = 0
-    for key, (resources, module) in read_inputs(pairs).items():
+    for key, resources, module in read_inputs(folders):
         bindings = Bindings(resources)
         bindless += bindings.bindless
         dropped += bindings.dropped

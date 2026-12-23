@@ -14,9 +14,9 @@ import engine_profiles as profiles
 JOB_FILE = "job.json"
 JOB_LOG = "job.log"
 JOB_LOCK = "job.lock"
-# Free space the work on one game's shaders wants (about 25 GB for 130,000 of
-# them, docs/usage.md).
-WORK_FREE = 30 << 30
+# Free space the work on one game's shaders wants. For 130,000 of them the
+# extraction takes 4.4 GB, the store 7.4 and the pack 3.9 (docs/usage.md).
+WORK_FREE = 20 << 30
 KEPT_FILE = "packs.json"  # a version's packs while another version is chosen
 PACK_KEYS = ("shader_pack", "movie_pack")
 HASHES_NAME = "hashes.json"  # {path: [size, mtime_ns, sha1]}

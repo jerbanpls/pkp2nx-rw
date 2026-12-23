@@ -27,6 +27,7 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import o2n_shbuild as sb  # noqa: E402
+from o2n_shb_store import GLSL, NOTE, Store  # noqa: E402
 
 OUTCOMES = ("kept, same", "picked, differs", "picked, same", "old failed", "missed")
 
@@ -35,21 +36,15 @@ def sources(work):
     """Distinct sources of a work dir by hash: (stage, GLSL, first key)."""
     found = {}
     for folder in (work, os.path.join(work, "b")):
-        glsl = os.path.join(folder, "glsl")
-        names = sorted(os.listdir(glsl)) if os.path.isdir(glsl) else []
-        for name in names:
-            key, dot, ending = name.partition(".")
-            if ending != "glsl.gz":
-                continue
-            try:
-                with open(os.path.join(glsl, key + ".json")) as stream:
-                    stage = json.load(stream)["stage"]
-                with open(os.path.join(glsl, name), "rb") as stream:
-                    text = gzip.decompress(stream.read())
-            except (OSError, ValueError, KeyError):
-                continue
-            if stage in sb.UAM_STAGE:
-                found.setdefault(hashlib.sha1(text).hexdigest(), (stage, text, key))
+        with Store(folder) as store:
+            for key in store.keys(GLSL):
+                try:
+                    stage = json.loads(store.get(key, NOTE) or b"")["stage"]
+                    text = gzip.decompress(store.get(key, GLSL))
+                except (OSError, ValueError, KeyError):
+                    continue
+                if stage in sb.UAM_STAGE:
+                    found.setdefault(hashlib.sha1(text).hexdigest(), (stage, text, key))
     return found
 
 
@@ -88,7 +83,7 @@ class Pair:
             before, after = modules
             if before is None:
                 return key, "old failed"
-            kept = self.rules.keeps(self.memo, text, outputs[0])
+            kept = self.rules.keeps(self.memo, text, before)
             if before == after:
                 return key, "kept, same" if kept else "picked, same"
             return key, "missed" if kept else "picked, differs"

@@ -11,9 +11,10 @@ import shutil
 import struct
 
 from o2n_shb_compile import compile_all
-from o2n_shb_files import glsl_gz, nonempty, put_text, read_glsl, read_json
+from o2n_shb_files import put_text, read_glsl, read_json
 from o2n_shb_jobs import input_paths
 from o2n_shb_opts import HOIST_OFF
+from o2n_shb_store import GLSL, MODULE, NOTE, PICK_NAME, RESULT, Store
 from o2n_shb_tools import known_uams, tool_hashes
 from o2n_shb_translate import finish_translation, load_fails, translate, translation_plan
 
@@ -28,11 +29,9 @@ def warps(gprs):
     return 4 * min(16, 16384 // (32 * rounded))
 
 
-def dksh_cost(path):
+def dksh_cost(data):
     """A module's rank, lower is better: local memory per warp, then warps
     (negated), then code bytes."""
-    with open(path, "rb") as stream:
-        data = stream.read(4096)
     header = struct.unpack_from("<6I", data, 0)
     code_size, program_at = header[3], header[4]
     program = struct.unpack_from("<6I", data, program_at)
@@ -46,8 +45,8 @@ def second_opts(opts):
     other = copy.copy(opts)
     other.work = os.path.join(opts.work, "b")
     other.label = "second version: "
-    for name in ("glsl", "dksh", "comp"):
-        os.makedirs(os.path.join(other.work, name), exist_ok=True)
+    os.makedirs(other.work, exist_ok=True)
+    other.store = Store(other.work)
     answers = dict(opts.host_answers)
     answers[HOIST_OFF] = False
     other.host = os.path.join(other.work, "host.json")
@@ -62,14 +61,14 @@ def translate_second(other, jobs, redo):
     stamp = read_json(os.path.join(other.work, "tools.json"))
     known_uams(other.tools, stamp)
     stamped = stamp.get("xlate") if isinstance(stamp, dict) else None
-    glsl = os.path.join(other.work, "glsl")
+    noted = set(other.store.keys(NOTE))
     fails = load_fails(other)
 
     def missing(job):
         key = job["key"]
         if key in redo:
             return True
-        return key not in fails and not os.path.exists(os.path.join(glsl, key + ".json"))
+        return key not in fails and key not in noted
 
     chosen, fails, resumed = translation_plan(
         other.work, jobs, other.tools["xlate"], stamped, fails, missing)
@@ -81,20 +80,22 @@ def translate_second(other, jobs, redo):
     return fails
 
 
+def with_glsl(other, jobs, bfails):
+    have = set(other.store.keys(GLSL))
+    return [job for job in jobs if job["key"] in have and job["key"] not in bfails]
+
+
 def drop_equal(opts, other, jobs, fails, bfails):
-    """A second GLSL equal to the first is deleted with its module; its .json
+    """A second GLSL equal to the first is deleted with its module; its note
     stays as the mark that it was translated."""
     def one(job):
         key = job["key"]
         data = read_glsl(other, key)
         if data is None or key in fails or data != read_glsl(opts, key):
             return
-        for path in (glsl_gz(other, key), os.path.join(other.work, "dksh", key + ".dksh"),
-                     os.path.join(other.work, "comp", key + ".json")):
-            with contextlib.suppress(OSError):
-                os.unlink(path)
+        other.store.drop(key, GLSL, MODULE, RESULT)
 
-    present = [j for j in jobs if j["key"] not in bfails and os.path.exists(glsl_gz(other, j["key"]))]
+    present = with_glsl(other, jobs, bfails)
     # All of them are compared: the first version may be the one that changed.
     with cf.ThreadPoolExecutor(opts.j) as pool:
         list(pool.map(one, present))
@@ -108,26 +109,19 @@ def judge(opts, other, key, comp, bcomp, fails):
     # version compiled.
     if status != 0 or (note and first_built):
         return None
-    first = os.path.join(opts.work, "dksh", key + ".dksh")
-    if not first_built or not nonempty(first):
+    first = opts.store.get(key, MODULE)
+    if not first_built or not first:
         return ONLY_SECOND
     mine = dksh_cost(first)
-    theirs = dksh_cost(os.path.join(other.work, "dksh", key + ".dksh"))
+    theirs = dksh_cost(other.store.get(key, MODULE))
     for reason, old, new in zip(REASONS, mine, theirs):
         if new != old:
             return reason if new < old else None
     return None
 
 
-def link_or_copy(source, target):
-    try:
-        os.link(source, target)
-    except OSError:
-        shutil.copyfile(source, target)
-
-
 def second_version(opts, jobs, comp, fails, redo):
-    """Builds the second version of jobs and fills b/pick/ with the modules it
+    """Builds the second version of jobs and lists in b/pick.txt the modules it
     wins with; {key: reason}. `redo` names keys translated anew in this run,
     so their second GLSL is too. A shader that only this version builds
     leaves `fails` and gets its result in `comp`."""
@@ -137,25 +131,21 @@ def second_version(opts, jobs, comp, fails, redo):
     bjobs = [input_paths(dict(job), inputs) for job in jobs]
     bfails = translate_second(other, bjobs, redo)
     drop_equal(opts, other, bjobs, fails, bfails)
-    differ = [j for j in bjobs
-              if j["key"] not in bfails and os.path.exists(glsl_gz(other, j["key"]))]
+    differ = with_glsl(other, bjobs, bfails)
     bcomp = {}
     compile_all(other, bcomp, differ)
-    pick = os.path.join(other.work, "pick")
-    shutil.rmtree(pick, ignore_errors=True)
-    os.makedirs(pick)
     picked = {}
     for job in differ:
         key = job["key"]
         reason = judge(opts, other, key, comp, bcomp, fails)
         if reason is None:
             continue
-        link_or_copy(os.path.join(other.work, "dksh", key + ".dksh"),
-                     os.path.join(pick, key + ".dksh"))
         picked[key] = reason
         if reason == ONLY_SECOND:
             fails.pop(key, None)
             comp[key] = bcomp[key]
+    put_text(os.path.join(other.work, PICK_NAME), "".join(key + "\n" for key in sorted(picked)))
+    other.store.close()
     opts.second_stats = (len(differ), len(bjobs))
     for name in ("in", "tmp"):
         with contextlib.suppress(OSError):

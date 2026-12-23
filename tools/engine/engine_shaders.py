@@ -39,6 +39,8 @@ def _step_pattern(said):
 PROGRESS = (
     (re.compile(r"o2n_shextract: (\d+)/(\d+) files"), "extract", "files",
      "Part 1 of 3, finding the shaders"),
+    (re.compile(r"o2n_shbuild: carried over (\d+) of (\d+)"), "carry", "shaders",
+     "Putting the finished shaders into fewer files (once)"),
     (_step_pattern(r"o2n_shbuild: translated (\d+) of (\d+)"), "translate", "shaders",
      "Part 2 of 3, translating"),
     (_step_pattern(r"o2n_shbuild: compiled (\d+) of (\d+)"), "compile", "sources",
@@ -353,6 +355,7 @@ def cmd_job_run(args):
                        started=time.time(), ended=None,
                        log_from=os.path.getsize(log) if os.path.isfile(log) else 0,
                        step="start", error="", fix=None, failed=None, skipped=0, pack="")
+        core.emit("log", level="info", text="work folder: %s bytes free" % work.free_bytes(home))
         info = profiles.game_info(folder)
         if os.environ.get(JOB_DUMP_ENV):
             info["local"]["exefs"] = os.environ[JOB_DUMP_ENV]

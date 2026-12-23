@@ -15,6 +15,7 @@ SHADERS = os.path.join(ROOT, "tools", "shaders")
 sys.path.insert(0, SHADERS)
 import o2n_gsfold  # noqa: E402
 import o2n_gsfold_read  # noqa: E402
+from o2n_shb_store import GLSL, MODULE, NOTE, RESULT, Store, unpack  # noqa: E402
 
 XLATE = """#!/usr/bin/env python3
 import json, os, sys
@@ -27,10 +28,11 @@ for job in json.load(open(sys.argv[2])):
     json.dump({"stage": job["stage"]}, open(os.path.join(sys.argv[3], key + ".json"), "w"))
 """
 UAM = """#!/usr/bin/env python3
-import sys
+import os, sys
 if sys.argv[1:] == ["--o2n-id"]:
     sys.exit(1)
 open(sys.argv[-2], "wb").write(open(sys.argv[-1], "rb").read())
+open(os.path.join(os.path.dirname(sys.argv[0]), "ran"), "a").write("x")
 """
 
 
@@ -91,10 +93,36 @@ class Build(unittest.TestCase):
         self.assertEqual(list(jobs[0])[:4], ["key", "stage", "code", "c1"])
         self.assertFalse(os.path.exists(os.path.join(self.work, "xlate_done.txt")))
         self.assertFalse(os.path.exists(os.path.join(self.work, "in")))
-        memo = self.load("comp", "a" * 16 + ".json")
+        kept = self.kept()
+        self.assertEqual(sorted(kept), ["a" * 16, "b" * 16])
+        self.assertEqual(self.compiles(), 2)
         again = self.build()
         self.assertIn("o2n_shbuild: 3 shaders, 0 to translate", again.stdout)
-        self.assertEqual(self.load("comp", "a" * 16 + ".json"), memo)
+        self.assertEqual((self.kept(), self.compiles()), (kept, 2))
+        self.assertEqual(sorted(os.listdir(self.work)), [
+            "failed.txt", "jobs.json", "results.tsv", "store", "summary.txt", "tools.json",
+            "xlate_fails.tsv"])
+
+    def test_a_folder_of_an_earlier_version(self):
+        self.build()
+        kept = self.kept()
+        self.assertEqual(unpack(self.work), 8)
+        self.assertFalse(os.path.exists(os.path.join(self.work, "store")))
+        self.assertTrue(self.load("comp", "a" * 16 + ".json"))
+        done = self.build()
+        self.assertIn("o2n_shbuild: carried over 2 of 2", done.stdout)
+        self.assertIn("0 to translate", done.stdout)
+        self.assertEqual((self.kept(), self.compiles()), (kept, 2))
+        self.assertFalse(os.path.exists(os.path.join(self.work, "comp")))
+
+    def kept(self):
+        with Store(self.work) as store:
+            return {key: [store.get(key, kind) for kind in (GLSL, NOTE, MODULE, RESULT)]
+                    for key in store.keys(NOTE)}
+
+    def compiles(self):
+        with open(os.path.join(self.tmp.name, "ran")) as stream:
+            return len(stream.read())
 
 
 class Fold(unittest.TestCase):

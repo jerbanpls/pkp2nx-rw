@@ -3,20 +3,17 @@
 """The profile's shader_swap replacements: our own GLSL, compiled with the
 bindings of the shader it stands in for."""
 import json
-import os
 
 from o2n_shb_compile import compile_all
-from o2n_shb_files import die, put_glsl, put_text, slurp
+from o2n_shb_files import die, pack_glsl, read_note, slurp
+from o2n_shb_store import GLSL, NOTE
 
 
-def swap_bindings(glsl_dir, new, olds):
+def swap_bindings(opts, new, olds):
     """One binding list for a replacement of several builds of a pass: their
     textures, images and storage buffers must agree, and of the uniform
     buffers it gets those all of them have."""
-    listed = []
-    for old in olds:
-        with open(os.path.join(glsl_dir, old + ".json")) as stream:
-            listed.append(json.load(stream))
+    listed = [read_note(opts, old) for old in olds]
     first, rest = listed[0], listed[1:]
     for kind in ("textures", "images", "sbufs"):
         if any(other.get(kind) != first.get(kind) for other in rest):
@@ -29,11 +26,10 @@ def swap_bindings(glsl_dir, new, olds):
 
 
 def build_swaps(opts, jobs, comp, fails):
-    """Adds the replacements of shaders in this build to glsl/ and dksh/.
+    """Adds the replacements of shaders in this build to the store.
     Returns their jobs, {key, stage, swap_of}, for the reports; one whose
     original did not build is entered in `fails`."""
     stage_of = {job["key"]: job["stage"] for job in jobs}
-    glsl_dir = os.path.join(opts.work, "glsl")
     added, ready, absent = [], [], []
     for new in sorted(opts.swaps):
         olds, source = opts.swaps[new]
@@ -53,10 +49,10 @@ def build_swaps(opts, jobs, comp, fails):
         if broken:
             fails[new] = ("the shader it replaces did not build", broken)
             continue
-        bindings = swap_bindings(glsl_dir, new, here)
+        bindings = swap_bindings(opts, new, here)
         bindings["key"] = new
-        put_text(os.path.join(glsl_dir, new + ".json"), json.dumps(bindings, indent=2))
-        put_glsl(opts, new, slurp(source))
+        opts.store.put(new, {NOTE: json.dumps(bindings, indent=2).encode(),
+                             GLSL: pack_glsl(slurp(source))})
         ready.append(job)
     if absent:
         print("o2n_shbuild: %d shader_swap replacement(s) left out: the shaders they replace "

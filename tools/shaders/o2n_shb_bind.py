@@ -6,7 +6,7 @@ import collections
 import os
 import re
 
-from o2n_shb_files import put_text, read_glsl, read_json
+from o2n_shb_files import put_text, read_glsl, read_note
 from o2n_shb_jobs import KEY
 
 # A translator format name is a channel layout and a component type; its GLSL
@@ -149,7 +149,7 @@ def layer_clamps(opts, jobs):
             pitch[fields[0]].add(int(fields[1][1:]))
     changed = []
     for key in sorted(pitch):
-        made = read_json(os.path.join(opts.work, "glsl", key + ".json")) or {}
+        made = read_note(opts, key) or {}
         handles = set()
         for texture in made.get("textures", []):
             if (texture.get("binding") in pitch[key] and "Array" in texture.get("type", "")

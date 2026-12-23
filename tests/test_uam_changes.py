@@ -8,7 +8,6 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
@@ -37,10 +36,7 @@ class Changes(unittest.TestCase):
         self.now = o2n_shbuild.UamChanges("no-such-uam", patch_id())
 
     def keeps(self, old, glsl, module=b"\0" * 4096):
-        with tempfile.NamedTemporaryFile() as f:
-            f.write(module)
-            f.flush()
-            return self.now.keeps({"rc": 0, "uam": "0" * 16, "uam_id": old}, glsl, f.name)
+        return self.now.keeps({"rc": 0, "uam": "0" * 16, "uam_id": old}, glsl, module)
 
     def test_ends_with_this_patch(self):
         self.assertEqual(self.ids[-1], patch_id(), "the patch changed: it needs an entry in changes.json")

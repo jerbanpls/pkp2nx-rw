@@ -151,11 +151,9 @@ def has_constants(module):
     """Whether a one-program dksh carries constant data; an unreadable one
     counts as carrying it."""
     try:
-        with open(module, "rb") as stream:
-            head = stream.read(4096)
-        program = struct.unpack_from("<I", head, 16)[0]
-        return struct.unpack_from("<I", head, program + 16)[0] != 0
-    except (OSError, struct.error):
+        program = struct.unpack_from("<I", module, 16)[0]
+        return struct.unpack_from("<I", module, program + 16)[0] != 0
+    except (TypeError, struct.error):
         return True
 
 
@@ -227,7 +225,8 @@ class UamChanges:
         return source_id if source_id else self.binaries.get(binary)
 
     def keeps(self, memo, glsl, dksh):
-        """Whether the saved result `memo` (module dksh, source glsl) stands.
+        """Whether the saved result `memo` (module dksh, source glsl, both
+        bytes) stands.
         Failures and builds without 'precise' never do: a newer uam may
         manage them."""
         if memo.get("note") or memo.get("rc") != 0:

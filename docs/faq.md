@@ -52,6 +52,25 @@ memory. In WSL2, give WSL more memory in WSL Settings rather than less, then
 run `wsl --shutdown` and start it again. Stopping the build to change these
 settings loses no work: it continues where it stopped.
 
+### The work folder takes far more space than its files
+
+Up to PKP1.4-pre1, the desktop app kept its finished shaders in nearly 500,000
+small files. Drives formatted as exFAT give each of them a large block, so 8 GB of
+them could take 60 GB. From PKP1.4-pre2 they are in sixteen files, which take about
+8 GB on every drive. The next time you build the shader pack, the app puts the old
+files together by itself; no finished shader is lost.
+
+To move the work folder to another drive and keep what is built:
+
+1. Wait until no build is running, then close the desktop app.
+2. Find the work folder that has the `pokopia` folder in it. Copy everything in
+   it to a new, empty folder on the other drive.
+3. Open the app, then **Games**, your game, **Shader pack**, **Change the work
+   folder…**, and choose the new folder (the one that now has `pokopia` in it).
+4. Click **Build again** (or **Continue**). The pack is written anew.
+5. Delete the old folder only when that is done. Without an output folder under
+   Setup, your finished pack was in there too.
+
 ### How do I get ffmpeg, or make the movie pack?
 
 On Windows with PKP1.2.2 or newer, the app brings its own ffmpeg: just click
