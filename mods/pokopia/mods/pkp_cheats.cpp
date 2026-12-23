@@ -380,7 +380,7 @@ bool set_flag(uint64_t flags, uint32_t n) {
 // Learn all moves (PKP1.3-pre2). Each move goes through the game's learner kSkillLearn with no learn message (w2 0):
 // it sets the learned bit and, for a wheel move, does what the game does when one is learned (puts it on the wheel, hands it to the
 // player). Surf and Glide also get their permission flag (raw bit, as the save editor sets it; no learner writes it).
-// PKP1.3.2 (issue #4): also the steps the move list leaves out, as raw flags the same way: Jump, Liquid absorption, Dive and the food
+// Issue #4: also the steps the move list leaves out, as raw flags the same way: Jump, Strength, Liquid absorption, Dive, Waterfall and the food
 // boosts (layout.h kFlagJump..). Read from the save editor and PokoHex's flag names; not run on a console yet.
 bool learn_moves(::Ctx* c, bool on) {
     const uint64_t save = save_if_allowed(c, "learn moves", testing(on));
@@ -415,15 +415,15 @@ bool learn_moves(::Ctx* c, bool on) {
     // The steps the move list does not hold, each only once its move is learned (the save editor's order: Dive before Surf's boost).
     auto known = [&](uint32_t id) { return (guest::rd<uint8_t>(hist + id * layout::kSkillHistorySize + layout::kSkillHistoryLearned) & 1) != 0; };
     uint32_t extras = 0;
-    extras += set_flag(flags, layout::kFlagJump);
+    extras += set_flag(flags, layout::kFlagJump) + set_flag(flags, layout::kFlagStrength);
     if (known(3)) extras += set_flag(flags, layout::kFlagLiquidAbsorption) + set_flag(flags, layout::kFlagBoostWaterGun);
-    if (known(10) && has_flag(flags, layout::kFlagSurf)) extras += set_flag(flags, layout::kFlagDive);
+    if (known(10) && has_flag(flags, layout::kFlagSurf)) extras += set_flag(flags, layout::kFlagDive) + set_flag(flags, layout::kFlagWaterfall);
     if (known(1)) extras += set_flag(flags, layout::kFlagBoostLeafage);
     if (known(5)) extras += set_flag(flags, layout::kFlagBoostCut);
     if (known(4)) extras += set_flag(flags, layout::kFlagBoostRockSmash) + set_flag(flags, layout::kFlagBoostRockSmashExtra);
     if (known(10) && has_flag(flags, layout::kFlagDive)) extras += set_flag(flags, layout::kFlagBoostSurf);
-    NXLOG_I(kTag, "learn moves: %u newly learned (ids mask 0x%llx), %u not taken by the learner, %u Surf/Glide flags set, %u Jump/Dive/"
-            "absorption/food boost flags set; real in the table 0x%llx; real but not listed (left alone) 0x%llx; listed but not real (left "
+    NXLOG_I(kTag, "learn moves: %u newly learned (ids mask 0x%llx), %u not taken by the learner, %u Surf/Glide flags set, %u Jump/Strength/"
+            "Dive/Waterfall/absorption/food boost flags set; real in the table 0x%llx; real but not listed (left alone) 0x%llx; listed but not real (left "
             "alone) 0x%llx", count, static_cast<unsigned long long>(learned), failed, flags_set, extras, static_cast<unsigned long long>(real),
             static_cast<unsigned long long>(unlisted), static_cast<unsigned long long>(missing));
     flags_set += extras;
