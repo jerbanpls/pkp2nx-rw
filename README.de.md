@@ -1,4 +1,4 @@
-<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
+<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -286,6 +286,16 @@ weiter.
 Nicht hier. Nutze nur Dumps von Spielen, die du besitzt, auf einer Konsole,
 die dir gehört. Anfragen nach Spieldateien, Schlüsseln oder Dumps werden
 geschlossen.
+
+**Was ist PKPal, und funktioniert es mit PKP2NX?**
+PKPal ist ein eigenes Projekt aus derselben Hand für Linux, Android,
+Windows und macOS. Die beiden arbeiten zusammen: PKPal unterstützt normale
+Spielstände aus PKP2NX (sichere deinen Spielstand vorher), und ab PKP1.4-pre1
+und PKPal 1.0.0-pre1 könnt ihr euch über Link Play im Heimnetz besuchen.
+Getestet zwischen einer Switch V1 und einem Android-Handy, in beide Richtungen,
+mit einer Entwicklungsversion. Du brauchst nur das Projekt für das Gerät, auf
+dem du spielst. Worauf PKPal basiert, und seine Website:
+[PKPal auf der Hilfeseite](https://pkp2nx.com/help#faq-14-pkpal) (auf Englisch).
 
 Weitere Antworten: [Hilfe und FAQ auf der Website](https://pkp2nx.com/help) und
 [docs/faq.md](docs/faq.md) (auf Englisch).

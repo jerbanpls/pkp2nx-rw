@@ -1,4 +1,4 @@
-<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
+<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -279,6 +279,15 @@ Hanya untuk mengemas title (NSP) di PC-mu. Jangan pernah membagikan kuncimu.
 **Di mana saya bisa mendapatkan game, kunci, atau dump?**
 Tidak di sini. Gunakan hanya dump dari game yang kamu miliki, di konsol milikmu
 sendiri. Permintaan file game, kunci, atau dump akan ditutup.
+
+**Apa itu PKPal, dan apakah bisa dipakai bersama PKP2NX?**
+PKPal adalah proyek terpisah dari pengembang yang sama, untuk Linux, Android,
+Windows, dan macOS. Keduanya bisa dipakai bersama: PKPal mendukung save standar
+dari PKP2NX (cadangkan dulu save-mu), dan mulai PKP1.4-pre1 dan PKPal 1.0.0-pre1
+kalian bisa saling berkunjung lewat Link Play di jaringan rumah. Sudah diuji
+antara Switch V1 dan ponsel Android, dua arah, dengan versi pengembangan. Kamu
+hanya perlu yang sesuai dengan perangkat tempatmu bermain. PKPal berbasis apa,
+dan situsnya: [PKPal di halaman bantuan](https://pkp2nx.com/help#faq-14-pkpal) (bahasa Inggris).
 
 Jawaban lain: [Bantuan dan FAQ di situs](https://pkp2nx.com/help) dan
 [docs/faq.md](docs/faq.md) (bahasa Inggris).

@@ -1,4 +1,4 @@
-<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
+<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -283,6 +283,16 @@ Solo para empaquetar el título (NSP) en tu PC. Nunca compartas tus claves.
 **¿Dónde consigo el juego, las claves o un dump?**
 Aquí no. Usa solo dumps de juegos que tengas, en una consola que sea tuya. Las
 solicitudes de archivos del juego, claves o dumps se cierran.
+
+**¿Qué es PKPal y funciona con PKP2NX?**
+PKPal es un proyecto aparte de la misma persona, para Linux, Android, Windows y
+macOS. Los dos funcionan juntos: PKPal admite partidas guardadas estándar de
+PKP2NX (haz antes una copia de seguridad), y desde PKP1.4-pre1 y PKPal
+1.0.0-pre1 pueden visitarse por Link Play en la red de casa. Probado entre una
+Switch V1 y un teléfono Android, en ambos sentidos, con una versión de
+desarrollo. Solo necesitas el del dispositivo en el que juegas. En qué se basa
+PKPal, y su sitio web: [PKPal en la página de ayuda](https://pkp2nx.com/help#faq-14-pkpal)
+(en inglés).
 
 Más respuestas: [Ayuda y preguntas frecuentes en el sitio web](https://pkp2nx.com/help) y
 [docs/faq.md](docs/faq.md) (en inglés).

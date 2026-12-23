@@ -1,4 +1,4 @@
-<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
+<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -268,6 +268,15 @@ PC에서 타이틀(NSP)을 패키징할 때만 씁니다. 키는 절대 공유�
 **게임, 키, 덤프는 어디서 구하나요?**
 여기서는 안 됩니다. 직접 소유한 게임의 덤프만, 본인 소유의 본체에서
 사용하세요. 게임 파일, 키, 덤프를 달라는 요청은 닫힙니다.
+
+**PKPal은 무엇이고, PKP2NX와 함께 쓸 수 있나요?**
+PKPal은 같은 개발자가 만든 별도의 프로젝트로, Linux, Android, Windows,
+macOS용입니다. 둘은 함께 쓸 수 있습니다. PKPal은 PKP2NX의 표준 세이브를
+지원하며(먼저 세이브를 백업하세요), PKP1.4-pre1과 PKPal 1.0.0-pre1부터는 집
+네트워크에서 Link Play로 서로 방문할 수 있습니다. 개발 버전으로 Switch V1과
+Android 휴대폰 사이에서 양방향으로 테스트했습니다. 플레이하는 기기에 맞는 것
+하나만 있으면 됩니다. PKPal이 무엇을 기반으로 하는지와 웹사이트:
+[도움말 페이지의 PKPal](https://pkp2nx.com/help#faq-14-pkpal)(영어).
 
 더 많은 답변: [웹사이트의 도움말과 FAQ](https://pkp2nx.com/help)와
 [docs/faq.md](docs/faq.md)(영어).

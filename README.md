@@ -508,6 +508,15 @@ Only to pack the title (NSP) on your PC. Never share your keys.
 Not here. Use only dumps of games you own, on a console you own. Requests
 for game files, keys or dumps are closed.
 
+**What is PKPal, and does it work with PKP2NX?**
+PKPal is a separate project by the same developer, for Linux, Android, Windows
+and macOS. The two work together: PKPal supports standard saves from PKP2NX
+(back up your save first), and from PKP1.4-pre1 and PKPal 1.0.0-pre1 on you can
+visit each other over Link Play on your home network. Tested between a Switch V1
+and an Android phone, in both directions, with a development build. You only
+need the one for the device you play on. What PKPal is based on, and its
+website: [PKPal on the help page](https://pkp2nx.com/help#faq-14-pkpal).
+
 More answers: [Help and FAQ on the website](https://pkp2nx.com/help) and
 [docs/faq.md](docs/faq.md).
 

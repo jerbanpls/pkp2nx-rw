@@ -1,4 +1,4 @@
-<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
+<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -251,6 +251,14 @@ PKP1.2。**PKP1.3 是例外**：它需要用电脑应用重新构建一次标题
 **在哪里能拿到游戏、密钥或 dump？**
 这里没有。只使用你拥有的游戏的 dump，并在你自己的主机上使用。索要游戏文件、
 密钥或 dump 的请求会被关闭。
+
+**PKPal 是什么？能和 PKP2NX 一起用吗？**
+PKPal 是同一位开发者的另一个独立项目，适用于 Linux、Android、Windows 和 macOS。
+两者可以配合使用：PKPal 支持来自 PKP2NX 的标准存档（请先备份存档）；从
+PKP1.4-pre1 和 PKPal 1.0.0-pre1 起，可以在家庭网络中通过 Link Play 互相拜访。
+已用开发版本在 Switch V1 和 Android 手机之间双向测试。你只需要适合自己游玩设备的
+那一个。PKPal 基于什么项目，以及它的网站：
+[帮助页面上的 PKPal](https://pkp2nx.com/help#faq-14-pkpal)（英文）。
 
 更多解答：[网站上的帮助与常见问题](https://pkp2nx.com/help)和
 [docs/faq.md](docs/faq.md)（英文）。

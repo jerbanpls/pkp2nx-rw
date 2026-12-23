@@ -1,4 +1,4 @@
-<!-- i18n source: e7af2de4475ae1cae9d01b48f2ccfef5c1c71d617c4fef9c0a2d2ce4c71d23e6 -->
+<!-- i18n source: 4c89fd62b8696f8e9fe37081b61dd5eae800afb9b7689873499daf02f5041239 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -281,6 +281,15 @@ PC でタイトル（NSP）をパックするためだけです。キーは絶�
 **ゲーム、キー、ダンプはどこで手に入りますか？**
 ここではありません。自分が所有するゲームのダンプだけを、自分の本体で使って
 ください。ゲームのファイル、キー、ダンプを求める依頼はクローズします。
+
+**PKPal とは何ですか？ PKP2NX と一緒に使えますか？**
+PKPal は同じ開発者による別のプロジェクトで、Linux、Android、Windows、macOS
+向けです。2 つは一緒に使えます。PKPal は PKP2NX の標準のセーブデータに対応して
+います（先にセーブデータをバックアップしてください）。PKP1.4-pre1 と PKPal
+1.0.0-pre1 以降では、家庭内ネットワークの Link Play でお互いを訪問できます。
+開発版を使い、Switch V1 と Android スマートフォンの間で双方向にテストしました。
+必要なのは、遊ぶ機器に合うほうだけです。PKPal が何をもとにしているか、および
+そのウェブサイト：[ヘルプページの PKPal](https://pkp2nx.com/help#faq-14-pkpal)（英語）。
 
 ほかの答え：[ウェブサイトのヘルプと FAQ](https://pkp2nx.com/help)と
 [docs/faq.md](docs/faq.md)（英語）。
