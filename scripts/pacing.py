@@ -36,20 +36,20 @@ WINDOW = re.compile(r"frame pacing: frames (\d+)-(\d+): " + NUM + " ms between p
 # The other lines of a report, and which columns their numbers fill. "waits",
 # "least", "most", "checking" and "spin" are no columns: see with_sums().
 REPORTS = [(re.compile(text), columns) for text, columns in (
-    (r"presents by interval: 1 \d+, 2 (\d+), 3 (\d+)", ("30fps", "20fps")),
+    (r"presents shown for 1 refresh: \d+, for 2: (\d+), for 3: (\d+)", ("30fps", "20fps")),
     (r"frame pacing: GPU busy " + NUM + r" ms a frame \(", ("GPU",)),
     (NUM + " from a frame's end to the next one's first submit", ("gap",)),
-    (r"game threads waited [\d.]+ ms a frame in service calls, " + NUM +
-     " ms for the GPU or the display", ("waits",)),
-    (r"waits for a window texture \(gpu_present_wait game\): " + NUM + " ms a frame", ("win",)),
-    ("frame fence waits answered before the GPU had passed their fence " + NUM +
-     r" a frame \(sync \d+\).*?; " + NUM + r" service\s+calls a frame waited for that GPU work "
-     "first.*?it was (on|off) in these frames", ("early", "settle", "fa")),
-    ("GPU clock: a frame's GPU end minus its present on the CPU clock "
-     r"(-?[\d.]+) to (-?[\d.]+) ms", ("least", "most")),
+    (r"the game's threads waited [\d.]+ ms a frame for service calls and " + NUM +
+     " ms for the GPU or the screen", ("waits",)),
+    ("included there: " + NUM + " ms a frame until a window texture was free", ("win",)),
+    (NUM + r" waits a frame for its fence ended ahead of the GPU \(sync \d+\), " + NUM +
+     r" service\s+calls a frame let the GPU catch up.*?this was (on|off) in these frames",
+     ("early", "settle", "fa")),
+    (r"GPU clock: on the CPU's clock the GPU ended a frame (-?[\d.]+) to (-?[\d.]+) ms after "
+     "its present", ("least", "most")),
     (NUM + " ms a frame checking on all threads; it was (on|off) in these frames",
      ("checking", "spin")),
-    (r"compressed chunks brought back \(" + NUM + r" ms a frame\), (\d+) starvation relief pauses",
+    (r"chunks unpacked \(" + NUM + r" ms a frame\), (\d+) pauses because memory had run out",
      ("restor", "relief")))]
 
 TABLE = (("frames", -13), ("ms", 6), ("34+", 5), ("30fps", 5), ("20fps", 5), ("GPU", 6), ("gap", 6),

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-#include <limits.h>
 #include <switch/arm/counter.h>
 #include <switch/kernel/svc.h>
 #include <switch/result.h>
@@ -13,6 +12,8 @@
 #include "o2n/log.h"
 #include "o2n/s2only.h"
 #include "o2n/util.h"
+
+#include "caller_prio.h"
 
 /* Results the game gets from the calls below. */
 #define RC_TIMED_OUT MAKERESULT(Module_Kernel, KernelError_TimedOut)
@@ -82,8 +83,6 @@ O2nGfxRuntime g_o2n_gfx;
 static bool g_stuck;
 static _Alignas(64) Mailbox g_mb;
 static _Alignas(64) uint32_t g_bell;
-static bool g_own_prio;
-static uint64_t g_own_kept;
 static uint64_t g_called[(O2N_HOOK_TABLE_MAX + 63u) / 64u];
 static bool g_hook_colour_shown;
 
@@ -130,83 +129,16 @@ static bool stuck(void) {
     return __atomic_load_n(&g_stuck, __ATOMIC_ACQUIRE);
 }
 
-static int32_t wait_floor(void) {
-    return g_o2n_gate.main_prio > 1 ? g_o2n_gate.main_prio - 1 : INT32_MAX;
-}
-
-static int32_t boost_caller(void) {
-    static bool told = false;
-    s32 prio = 0;
-    if (R_FAILED(svcGetThreadPriority(&prio, CUR_THREAD_HANDLE)) || prio <= 0)
-        return -1;
-    int32_t to = prio - 1;
-    if (g_own_prio && o2n_gate_own_priority(NULL) >= 0) {
-        int32_t fl = wait_floor();
-        if (fl < to)
-            to = fl;
-    }
-    Result rc = svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)to);
-    if (R_FAILED(rc)) {
-        if (!__atomic_exchange_n(&told, true, __ATOMIC_RELAXED)) {
-            O2N_INFO("gfx: a caller waiting for the service thread keeps priority %d "
-                     "(raising it failed: 0x%x)", prio, rc);
-        }
-        return -1;
-    }
-    return prio;
-}
-
-static int32_t boost_low(void) {
-    if (!g_own_prio)
-        return -1;
-    int32_t own = o2n_gate_own_priority(NULL);
-    if (own > g_o2n_gate.main_prio + 1)
-        return boost_caller();
-    return -1;
-}
-
-static void unboost_caller(int32_t prio) {
-    if (g_own_prio && prio >= 0) {
-        uint64_t tid = 0;
-        int32_t own = o2n_gate_own_priority(&tid);
-        if (own >= 0) {
-            if (prio != own) {
-                uint64_t n = __atomic_add_fetch(&g_own_kept, 1u, __ATOMIC_RELAXED);
-                if (n <= 4u || (n & (n - 1u)) == 0u) {
-                    O2N_INFO("gfx: thread %lu waited for the service thread at an inherited priority "
-                             "(%d, its own is %d): its own is put back (%lu times so far, all threads)",
-                             (unsigned long)tid, prio, own, (unsigned long)n);
-                }
-            }
-            for (int i = 0; i < 4; i++) {
-                (void)svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)own);
-                int32_t again = o2n_gate_own_priority(NULL);
-                if (again == own || again < 0)
-                    break;
-                own = again;
-            }
-            return;
-        }
-    }
-    if (prio >= 0) {
-        s32 now = 0;
-        if (R_SUCCEEDED(svcGetThreadPriority(&now, CUR_THREAD_HANDLE)) &&
-            (now == prio - 1 || (g_own_prio && now == wait_floor()))) {
-            (void)svcSetThreadPriority(CUR_THREAD_HANDLE, (u32)prio);
-        }
-    }
-}
-
 void o2n_gfx_set_caller_priority(bool own) {
-    g_own_prio = own;
+    g_prio_own = own;
 }
 
 int32_t o2n_gfx_boost(void) {
-    return boost_caller();
+    return prio_raise();
 }
 
 void o2n_gfx_unboost(int32_t prio) {
-    unboost_caller(prio);
+    prio_lower(prio);
 }
 
 static bool lock_mailbox(uint32_t *l, int32_t *boosted) {
@@ -218,7 +150,7 @@ static bool lock_mailbox(uint32_t *l, int32_t *boosted) {
                                         __ATOMIC_ACQUIRE, __ATOMIC_RELAXED))
             return true;
         if (*boosted < 0)
-            *boosted = boost_caller();
+            *boosted = prio_raise();
         wait_while(l, 1u);
     }
 }
@@ -260,8 +192,8 @@ static void note_slow_call(uint32_t op, u64 t0, u64 t_locked, u64 t_done, int32_
     s32 prio = 0;
     (void)svcGetThreadId(&tid, CUR_THREAD_HANDLE);
     (void)svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    O2N_INFO("gfx: a service call took %lu ms: %lu ms waiting for the mailbox, %lu ms for the answer "
-             "(operation %u, thread %lu, priority %d%s)",
+    O2N_INFO("gfx: %lu ms for one service call: %lu ms until the mailbox was free and %lu ms until "
+             "the answer (operation %u, thread %lu, priority %d%s)",
              (unsigned long)total,
              (unsigned long)(armTicksToNs(t_locked - t0) / 1000000ull),
              (unsigned long)(armTicksToNs(t_done - t_locked) / 1000000ull),
@@ -272,24 +204,49 @@ static void note_slow_call(uint32_t op, u64 t0, u64 t_locked, u64 t_done, int32_
 /* The deadline passed: the service thread hangs. Nobody waits for it again,
    and those asleep on the mailbox are let go. */
 static uint32_t call_gave_up(uint32_t op, uint32_t timeout_ms, int32_t boosted) {
-    unboost_caller(boosted);
+    prio_lower(boosted);
     __atomic_store_n(&g_stuck, true, __ATOMIC_RELEASE);
     wake(&g_mb.lock, -1);
     const uint32_t shown = __atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED);
-    O2N_ERR("gfx: operation %u did not finish in %u ms (%u frames presented so far); "
-            "presenting is stuck, later graphics service calls fail",
+    O2N_ERR("gfx: no answer to operation %u in %u ms, after %u presented frames; the service "
+            "thread counts as stuck and gets no more calls",
             op, timeout_ms, shown);
     return RC_TIMED_OUT;
+}
+
+/* Waits until the request posted at that tick is served; false: the deadline
+   came first. Most answers come within microseconds, so it spins that long.
+   To sleep it raises the thread, if nothing did so before (*ran_at). */
+static bool await_answer(u64 posted, u64 deadline, int32_t *ran_at) {
+    const u64 sleep_from = posted + armNsToTicks(CALL_SPIN_NS);
+    bool raise = *ran_at == NOT_RAISED;
+    for (;;) {
+        const uint32_t state = __atomic_load_n(&g_mb.state, __ATOMIC_ACQUIRE);
+        if (state == MB_DONE)
+            return true;
+        const u64 now = armGetSystemTick();
+        if (now >= deadline)
+            return false;
+        if (now < sleep_from) {
+            __asm__ volatile("yield");
+            continue;
+        }
+        if (raise) {
+            raise = false; /* once, also when the kernel refuses */
+            *ran_at = prio_raise();
+        }
+        (void)svcWaitForAddress(&g_mb.state, ArbitrationType_WaitIfEqual, (s32)state,
+                                (s64)armTicksToNs(deadline - now));
+    }
 }
 
 uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeout_ms) {
     if (!__atomic_load_n(&g_o2n_gfx.ready, __ATOMIC_ACQUIRE))
         return RC_NOT_INITIALIZED;
-    const u64 t0 = armGetSystemTick();
-    int32_t boosted = boost_low();
-    const bool mine = lock_mailbox(&g_mb.lock, &boosted);
-    if (!mine) {
-        unboost_caller(boosted);
+    const u64 asked = armGetSystemTick();
+    int32_t ran_at = prio_raise_early();
+    if (!lock_mailbox(&g_mb.lock, &ran_at)) {
+        prio_lower(ran_at);
         return RC_TIMED_OUT;
     }
 
@@ -300,37 +257,21 @@ uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeou
     __atomic_store_n(&g_mb.state, MB_REQUEST, __ATOMIC_RELEASE);
     ring_bell();
 
-    /* Most answers come within the first microseconds; after those, sleep. */
     const u64 posted = armGetSystemTick();
-    const u64 deadline = posted + armNsToTicks((u64)timeout_ms * 1000000ull);
-    const u64 spin_end = posted + armNsToTicks(CALL_SPIN_NS);
-    bool may_sleep = boosted >= 0;
-    uint32_t s;
-    while ((s = __atomic_load_n(&g_mb.state, __ATOMIC_ACQUIRE)) != MB_DONE) {
-        const u64 t = armGetSystemTick();
-        if (t >= deadline)
-            return call_gave_up(op, timeout_ms, boosted);
-        if (t < spin_end) {
-            __asm__ volatile("yield");
-        } else {
-            if (!may_sleep)
-                boosted = boost_caller();
-            may_sleep = true;
-            (void)svcWaitForAddress(&g_mb.state, ArbitrationType_WaitIfEqual, (s32)s,
-                                    (s64)armTicksToNs(deadline - t));
-        }
-    }
+    const u64 limit = armNsToTicks((u64)timeout_ms * 1000000ull);
+    if (!await_answer(posted, posted + limit, &ran_at))
+        return call_gave_up(op, timeout_ms, ran_at);
 
-    /* A priority of our own goes back only once the mailbox is free. */
-    const bool own = g_own_prio;
-    if (!own)
-        unboost_caller(boosted);
+    /* A thread that goes back far down (own) does so without the mailbox. */
+    const bool lower_last = g_prio_own;
+    if (!lower_last)
+        prio_lower(ran_at);
     const uint32_t answer = g_mb.result;
     __atomic_store_n(&g_mb.state, MB_IDLE, __ATOMIC_RELAXED);
     unlock(&g_mb.lock);
-    if (own)
-        unboost_caller(boosted);
-    note_slow_call(op, t0, posted, armGetSystemTick(), boosted);
+    if (lower_last)
+        prio_lower(ran_at);
+    note_slow_call(op, asked, posted, armGetSystemTick(), ran_at);
     return answer;
 }
 
@@ -383,7 +324,7 @@ static void note_first(uint32_t idx, uint64_t fp) {
 static uint32_t open_layer(const char *from) {
     uint32_t rc = o2n_gfx_call(O2N_GFX_OP_OPEN_LAYER, 0u, 0u, O2N_GFX_OPEN_TIMEOUT_MS);
     if (rc != 0u)
-        O2N_ERR("gfx: opening the game layer (for %s): 0x%x", from, rc);
+        O2N_ERR("gfx: %s wanted the game layer, which did not open: 0x%x", from, rc);
     return rc;
 }
 
@@ -396,7 +337,7 @@ static void show_hook_colour(const char *from) {
         return;
     uint32_t rc = o2n_gfx_call(O2N_GFX_OP_SHOW, 0x000000u, 0u, O2N_GFX_SHOW_TIMEOUT_MS);
     if (rc != 0u)
-        O2N_ERR("gfx: first frame on the game layer (from %s): 0x%x", from, rc);
+        O2N_ERR("gfx: the game layer did not show its first frame, for %s: 0x%x", from, rc);
 }
 
 static void hk_initialize_graphics(void *mem, size_t size) {
@@ -405,8 +346,8 @@ static void hk_initialize_graphics(void *mem, size_t size) {
     O2N_INFO("nv::InitializeGraphics(0x%lx, 0x%lx): %s",
              (unsigned long)(uintptr_t)mem, (unsigned long)size,
              g_o2n_gfx.ready
-                 ? "graphics run on the Switch 1 nv service, open since boot"
-                 : "graphics did NOT start at boot (see above); calls will fail");
+                 ? "graphics use the Switch 1's nv service, which is open from boot on"
+                 : "no graphics since boot (the reason is above), so every call will fail");
 }
 
 /* The SDK ends the game when its graphics are not set up; so does this. */
@@ -417,11 +358,12 @@ static void hk_nv_init_check(void) {
         return;
     const uint64_t fp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
     const uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
-    const char *why = init ? "the runtime's graphics did not start at boot (see above)"
+    const char *why = init ? "graphics failed to start at boot (the reason is further up)"
                            : "the game has not called nv::InitializeGraphics";
     char caller[48];
     o2n_gate_describe(lr, caller, sizeof(caller));
-    O2N_ERR("nv::InitCheck from %s: %s; the SDK stops the game here, and so does the runtime",
+    O2N_ERR("nv::InitCheck, called at %s: %s; with the SDK's own the game would end here, so it "
+            "does",
             caller, why);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
     o2n_gate_stop_what(O2N_STOP_BREAK, 0u, H_NV_INIT_CHECK, lr, "nv::InitCheck");
@@ -437,7 +379,7 @@ static void hk_set_graphics_allocator(void *(*alloc)(size_t, size_t, void *),
     g_allocator.realloc = resize;
     g_allocator.free = release;
     g_allocator.alloc = alloc;
-    O2N_INFO("nv::SetGraphicsAllocator: recorded (not used yet)");
+    O2N_INFO("nv::SetGraphicsAllocator: noted; nothing allocates with it yet");
 }
 
 static void *nvn_proc(const char *name);
@@ -465,7 +407,8 @@ static uint32_t stub_for(const char *name) {
     }
     unlock(&g_nvn_lock);
     if (tell)
-        O2N_ERR("NVN: more than %u function names; %s gets NULL", O2N_NVN_STUBS, name);
+        O2N_ERR("NVN: the table of function names is full at %u; %s gets NULL",
+                O2N_NVN_STUBS, name);
     return i;
 }
 
@@ -479,7 +422,7 @@ static void *nvn_proc(const char *name) {
         return (void *)(uintptr_t)&hk_nvn_get_proc_address;
     const size_t len = o2n_strlen(name);
     if (len - 1u >= NVN_NAME_MAX - 1u) { /* empty, or too long to keep */
-        O2N_ERR("NVN: refusing a function name of %u bytes", (unsigned)len);
+        O2N_ERR("NVN: %u bytes are too many for a function's name; it gets none", (unsigned)len);
         return NULL;
     }
     const uint64_t stub = stub_for(name);
@@ -506,9 +449,8 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
     const char *name = idx < count ? g_nvn_names[idx] : "?";
     char where[48];
     o2n_gate_describe(lr, where, sizeof(where));
-    O2N_ERR("NVN: the game called %s, which is not implemented yet "
-            "(it looked up %u NVN functions the runtime does not have, and got %u implemented ones); "
-            "called from %s",
+    O2N_ERR("NVN: %s was called by the game, but nobody has written it yet (of the NVN functions "
+            "it looked up the runtime lacks %u and has %u); caller %s",
             name, count, __atomic_load_n(&g_nvn_real, __ATOMIC_RELAXED), where);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
 
@@ -518,7 +460,7 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
     for (uint32_t i = 0; i < count; i++) {
         size_t nl = o2n_strlen(g_nvn_names[i]);
         if (len > 0u && len + 1u + nl >= sizeof(line)) {
-            O2N_INFO("NVN looked up:%s", line);
+            O2N_INFO("NVN functions the game asked for:%s", line);
             len = 0;
             line[0] = '\0';
         }
@@ -527,7 +469,7 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
             len += (size_t)w;
     }
     if (len > 0u)
-        O2N_INFO("NVN looked up:%s", line);
+        O2N_INFO("NVN functions the game asked for:%s", line);
     o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 2u, idx, lr, name);
     o2n_gate_park();
 }
@@ -535,7 +477,7 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
 static void hk_vi_initialize(void) {
     FIRST_CALL(H_VI_INITIALIZE);
     uint32_t n = __atomic_add_fetch(&g_vi_users, 1u, __ATOMIC_RELAXED);
-    O2N_INFO("nn::vi::Initialize (users %u): the vi session is open since boot", n);
+    O2N_INFO("nn::vi::Initialize (users %u): nothing to open, boot did that", n);
 }
 
 static void hk_vi_finalize(void) {
@@ -551,11 +493,12 @@ static uint32_t hk_vi_open_default_display(void **out) {
     if (out && g_o2n_gfx.ready) {
         __atomic_fetch_add(&g_display_opens, 1u, __ATOMIC_RELAXED);
         *out = &g_display;
-        O2N_INFO("nn::vi::OpenDefaultDisplay: the application's Switch 1 display");
+        O2N_INFO("nn::vi::OpenDefaultDisplay: the game gets the display of this Switch 1 "
+                 "application");
         return 0u;
     }
     if (out)
-        O2N_ERR("nn::vi::OpenDefaultDisplay: graphics did not start at boot");
+        O2N_ERR("nn::vi::OpenDefaultDisplay: refused, as there are no graphics since boot");
     return out ? RC_NOT_INITIALIZED : RC_BAD_INPUT;
 }
 
@@ -569,7 +512,8 @@ static uint32_t hk_vi_buffer_max(uint32_t *out, const void *display) {
     bool big = (o2n_ipc_operation_mode() == 1 && g_o2n_gfx.docked_output == 1080u);
     uint32_t v = big ? 1u : 0u;
     if (__atomic_exchange_n(&last, v, __ATOMIC_RELAXED) != v) {
-        O2N_INFO("nn::vi::QueryDisplayBufferMaxResolution: %s (the picture the runtime presents)",
+        O2N_INFO("nn::vi::QueryDisplayBufferMaxResolution: %s (as large as what the runtime "
+                 "presents)",
                  big ? "1920x1080" : "1280x720");
     }
     *out = v;
@@ -596,9 +540,9 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     const uint32_t rc = o2n_gfx_run(o2n_gfx_vsync_handle, &handle, O2N_GFX_OPEN_TIMEOUT_MS);
     if (rc == 0u) {
         attach(ev, handle, false, 1); /* the game waits on it; vi clears it */
-        O2N_INFO("nn::vi::GetDisplayVsyncEvent: the display's vsync event");
+        O2N_INFO("nn::vi::GetDisplayVsyncEvent: the game gets the display's own");
     } else {
-        O2N_ERR("nn::vi::GetDisplayVsyncEvent: no vsync event from vi (0x%x)", rc);
+        O2N_ERR("nn::vi::GetDisplayVsyncEvent: vi gave no event: 0x%x", rc);
     }
     return rc;
 }
@@ -606,7 +550,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
 static void hk_vi_close_display(void *display) {
     FIRST_CALL(H_VI_CLOSE_DISPLAY);
     if (display != &g_display || !__atomic_load_n(&g_display_opens, __ATOMIC_RELAXED)) {
-        O2N_ERR("nn::vi::CloseDisplay(0x%lx): not an open display",
+        O2N_ERR("nn::vi::CloseDisplay(0x%lx): that is not what OpenDefaultDisplay gave",
                 (unsigned long)(uintptr_t)display);
         return;
     }
@@ -621,13 +565,13 @@ static uint32_t hk_vi_create_layer(void **out, void *display) {
     if (!g_o2n_gfx.ready)
         return RC_NOT_INITIALIZED;
     if (__atomic_exchange_n(&g_layer_taken, true, __ATOMIC_ACQ_REL)) {
-        O2N_ERR("nn::vi::CreateLayer: a second layer; the runtime has one (the application's)");
+        O2N_ERR("nn::vi::CreateLayer: refused, as the one layer of the application is taken");
         return RC_ONE_LAYER;
     }
     static const char me[] = "nn::vi::CreateLayer";
     const uint32_t rc = open_layer(me);
     if (rc == 0u) {
-        O2N_INFO("nn::vi::CreateLayer: the application's Switch 1 layer");
+        O2N_INFO("nn::vi::CreateLayer: the game gets the layer of this Switch 1 application");
         show_hook_colour(me);
         *out = &g_layer;
     } else {
@@ -659,7 +603,7 @@ static uint32_t hk_vi_get_native_window(void **out, void *layer) {
 static void hk_vi_set_vrr(void *display, bool enable) {
     (void)display;
     if (first_call(H_VI_SET_VRR)) {
-        O2N_INFO("nn::vi::SetDisplayVrrCapability(%d): no Switch 1 counterpart (no VRR); ignored",
+        O2N_INFO("nn::vi::SetDisplayVrrCapability(%d): does nothing, as a Switch 1 has no VRR",
                  enable ? 1 : 0);
     }
 }
@@ -667,8 +611,8 @@ static void hk_vi_set_vrr(void *display, bool enable) {
 static uint32_t hk_vi_swap_ext(void *layer, int32_t a, int32_t b) {
     static uint32_t told = 0;
     if (__atomic_fetch_add(&told, 1u, __ATOMIC_RELAXED) < 8u) {
-        O2N_INFO("nn::vi::SetLayerExtendedSwapInterval(%s, %d, %d): "
-                 "the runtime paces presents (fps_limit); logged only",
+        O2N_INFO("nn::vi::SetLayerExtendedSwapInterval(%s, %d, %d): noted here only; when to "
+                 "present is up to the runtime (fps_limit)",
                  layer == &g_layer ? "the game's layer" : "another layer", a, b);
     }
     return 0u;
@@ -676,8 +620,8 @@ static uint32_t hk_vi_swap_ext(void *layer, int32_t a, int32_t b) {
 
 static void hk_vi_swap_ext_clear(void *layer) {
     if (first_call(H_VI_SWAP_EXT_CLEAR)) {
-        O2N_INFO("nn::vi::ClearLayerExtendedSwapInterval(%s): "
-                 "the runtime paces presents (fps_limit); logged only",
+        O2N_INFO("nn::vi::ClearLayerExtendedSwapInterval(%s): noted here only; when to present is "
+                 "up to the runtime (fps_limit)",
                  layer == &g_layer ? "the game's layer" : "another layer");
     }
 }
@@ -687,7 +631,7 @@ static uint32_t hk_vi_hdr_status(bool *on, void *format, uint16_t *value, const 
     if (!on)
         return RC_BAD_INPUT;
     if (first_call(H_VI_HDR_STATUS))
-        O2N_INFO("nn::vi::QueryDisplayHdrStatus: no HDR output on the Switch 1");
+        O2N_INFO("nn::vi::QueryDisplayHdrStatus: the answer is no HDR, as on every Switch 1");
     *on = false;
     return 0u;
 }
@@ -698,55 +642,55 @@ static uint32_t hk_vi_vrr_supported(bool *out, const void *display) {
         return RC_BAD_INPUT;
     *out = false;
     if (first_call(H_VI_VRR_SUPPORTED))
-        O2N_INFO("nn::vi::QueryDisplayVrrSupported: no VRR on the Switch 1");
+        O2N_INFO("nn::vi::QueryDisplayVrrSupported: the answer is no, as on every Switch 1");
     return 0u;
 }
 
 static void hk_vi_hdr_extended(void *layer, uint16_t a, uint16_t b) {
     (void)layer;
     if (first_call(H_VI_HDR_EXTENDED)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrExtendedContentLuminanceRangeMetadata(%u, %u): "
-                 "no Switch 1 counterpart (no HDR); ignored", a, b);
+        O2N_INFO("nn::vi::SetLayerNextHdrExtendedContentLuminanceRangeMetadata(%u, %u): does "
+                 "nothing, as a Switch 1 has no HDR", a, b);
     }
 }
 
 static void hk_vi_hdr_standard(void *layer, uint16_t a, uint16_t b) {
     (void)layer;
     if (first_call(H_VI_HDR_STANDARD)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrStandardContentLuminanceRangeMetadata(%u, %u): "
-                 "no Switch 1 counterpart (no HDR); ignored", a, b);
+        O2N_INFO("nn::vi::SetLayerNextHdrStandardContentLuminanceRangeMetadata(%u, %u): does "
+                 "nothing, as a Switch 1 has no HDR", a, b);
     }
 }
 
 static void hk_vi_hdr_gamut(void *layer, int gamut) {
     (void)layer;
     if (first_call(H_VI_HDR_GAMUT)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrContentGamutMetadata(%d): "
-                 "no Switch 1 counterpart (no HDR); ignored", gamut);
+        O2N_INFO("nn::vi::SetLayerNextHdrContentGamutMetadata(%d): does nothing, as a Switch 1 has "
+                 "no HDR", gamut);
     }
 }
 
 static void hk_vi_hdr_gamut_clear(void *layer) {
     (void)layer;
     if (first_call(H_VI_HDR_GAMUT_CLEAR)) {
-        O2N_INFO("nn::vi::ClearLayerNextHdrContentGamutMetadata: "
-                 "no Switch 1 counterpart (no HDR); ignored");
+        O2N_INFO("nn::vi::ClearLayerNextHdrContentGamutMetadata: does nothing, as a Switch 1 has "
+                 "no HDR");
     }
 }
 
 static void hk_vi_hdr_tone(void *layer, int mapping) {
     (void)layer;
     if (first_call(H_VI_HDR_TONE)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrToSdrToneMappingMetadata(%d): "
-                 "no Switch 1 counterpart (no HDR); ignored", mapping);
+        O2N_INFO("nn::vi::SetLayerNextHdrToSdrToneMappingMetadata(%d): does nothing, as a Switch 1 "
+                 "has no HDR", mapping);
     }
 }
 
 static void hk_vi_hdr_tone_clear(void *layer) {
     (void)layer;
     if (first_call(H_VI_HDR_TONE_CLEAR)) {
-        O2N_INFO("nn::vi::ClearLayerNextHdrToSdrToneMappingMetadata: "
-                 "no Switch 1 counterpart (no HDR); ignored");
+        O2N_INFO("nn::vi::ClearLayerNextHdrToSdrToneMappingMetadata: does nothing, as a Switch 1 "
+                 "has no HDR");
     }
 }
 
@@ -756,7 +700,8 @@ _Noreturn void o2n_hook_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
     const char *what = "?";
     if (idx < g_o2n_gfx_hook_count)
         what = g_o2n_gfx_hooks[idx].name;
-    O2N_ERR("%s is not implemented (the SDK's version needs the Switch 2 graphics supervisor); called from %s",
+    O2N_ERR("%s does nothing here (in the SDK it talks to the Switch 2's graphics supervisor); "
+            "caller %s",
             what, caller);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
     o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 1u, idx, lr, what);

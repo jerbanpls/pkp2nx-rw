@@ -30,6 +30,8 @@
 #include "o2n/spin.h"
 #include "o2n/util.h"
 
+#include "gate_threads.h"
+
 #define LU(x) ((unsigned long)(x))
 
 /* Kernel results. */
@@ -263,76 +265,18 @@ void o2n_gate_on_return(void)
     o2n_gate_park();
 }
 
-/* ---- The game's threads ----
-   A slot is free while its handle is 0. The id and priority are written before
-   the thread starts, the id last, and the id goes before the slot is free. A
-   closed handle leaves the list at CloseHandle; one the kernel used again for
-   something else fails the thread calls made with it. */
-
-static struct {
-    uint32_t handle;
-    int32_t prio; /* what the game set, not what the runtime lent it */
-    uint64_t id;  /* 0: not known */
-} g_thread[O2N_GATE_MAX_THREADS];
-static uint32_t g_threads_over; /* one did not fit: no reclaim can pause it */
+/* ---- The game's threads (gate_threads.h) ---- */
 
 void o2n_gate_note_thread(uint32_t handle)
 {
-    if (!handle) {
-        return;
+    if (handle) {
+        threads_note(handle);
     }
-    for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS; i++) {
-        uint32_t none = 0;
-        if (!__atomic_compare_exchange_n(&g_thread[i].handle, &none, handle, false,
-                                         __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            continue;
-        }
-        u64 id = 0;
-        s32 prio = -1;
-        if (R_SUCCEEDED(svcGetThreadId(&id, handle)) &&
-            R_SUCCEEDED(svcGetThreadPriority(&prio, handle))) {
-            __atomic_store_n(&g_thread[i].prio, prio, __ATOMIC_RELAXED);
-            __atomic_store_n(&g_thread[i].id, id, __ATOMIC_RELEASE);
-        }
-        return;
-    }
-    __atomic_store_n(&g_threads_over, 1, __ATOMIC_RELEASE);
-}
-
-static void forget_thread(uint32_t handle)
-{
-    for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
-        uint32_t h = __atomic_load_n(&g_thread[i].handle, __ATOMIC_ACQUIRE);
-        if (h == handle) {
-            __atomic_store_n(&g_thread[i].id, 0, __ATOMIC_RELEASE);
-            __atomic_compare_exchange_n(&g_thread[i].handle, &h, 0, false, __ATOMIC_ACQ_REL,
-                                        __ATOMIC_RELAXED);
-        }
-    }
-}
-
-/* Where the thread's priority is kept, NULL if it is not in the list. */
-static int32_t *noted_priority(uint64_t id)
-{
-    for (uint32_t i = 0; id && i < O2N_GATE_MAX_THREADS; i++) {
-        if (__atomic_load_n(&g_thread[i].id, __ATOMIC_ACQUIRE) == id) {
-            return &g_thread[i].prio;
-        }
-    }
-    return NULL;
 }
 
 int32_t o2n_gate_own_priority(uint64_t *tid)
 {
-    u64 id = 0;
-    if (R_FAILED(svcGetThreadId(&id, CUR_THREAD_HANDLE))) {
-        id = 0;
-    }
-    if (tid) {
-        *tid = id;
-    }
-    const int32_t *prio = noted_priority(id);
-    return prio ? __atomic_load_n(prio, __ATOMIC_ACQUIRE) : -1;
+    return threads_given_self(tid);
 }
 
 uint32_t o2n_gate_threads(uint32_t *out, uint32_t max)
@@ -734,8 +678,8 @@ static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
         rc = o2n_gb_back(&g_o2n_gb, addr, size, &ops);
     }
     if (rc && !count_one(&told)) {
-        O2N_ERR("game memory: mapping what a GPU-only pool gave back in [0x%lx, +0x%lx) before "
-                "svc 0x%x failed: 0x%x",
+        O2N_ERR("game memory: [0x%lx, +0x%lx) was given back from a GPU-only pool, and mapping it "
+                "again for svc 0x%x failed: 0x%x",
                 LU(addr), LU(size), svc, rc);
     }
     return rc;
@@ -769,8 +713,8 @@ static void map_for_svc(uint64_t addr, uint64_t size, uint32_t svc)
     (void)map_given_back(addr, size, svc);
     const uint32_t rc = map_lazy(addr, size);
     if (rc && !count_one(&told)) {
-        O2N_ERR("lazy memory: mapping [0x%lx, +0x%lx) before svc 0x%x failed: 0x%x, %lu MiB "
-                "mapped",
+        O2N_ERR("lazy memory: could not map [0x%lx, +0x%lx) for svc 0x%x: 0x%x, with %lu MiB "
+                "mapped by now",
                 LU(addr), LU(size), svc, rc, LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }
 }
@@ -851,12 +795,12 @@ static void check_unmapped(uint32_t n, const uint64_t *in, uint32_t rc)
             return;
         }
         if (given) {
-            O2N_ERR("game memory: svc 0x%x (%s) failed with 0x%x and x%d = 0x%lx is in a chunk "
-                    "own-memory reclaims gave back; nothing mapped it before the call",
+            O2N_ERR("game memory: svc 0x%x (%s) returned 0x%x: x%d = 0x%lx points into a chunk "
+                    "that own-memory reclaims took, and it was not put back before the call",
                     n, o2n_gate_svc_name(n), rc, i, LU(in[i]));
         } else {
-            O2N_ERR("lazy memory: svc 0x%x (%s) failed with 0x%x and x%d = 0x%lx is an "
-                    "unmapped heap chunk; nothing mapped it before the call",
+            O2N_ERR("lazy memory: svc 0x%x (%s) returned 0x%x: x%d = 0x%lx points into a heap "
+                    "chunk without memory, and none was put there before the call",
                     n, o2n_gate_svc_name(n), rc, i, LU(in[i]));
         }
         return;
@@ -930,8 +874,9 @@ uint32_t o2n_gate_inflight_why(void)
     return __atomic_load_n(&g_refused_why, __ATOMIC_ACQUIRE);
 }
 
-/* Memory a runtime thread is about to hand to the kernel (ldr:ro's image and
-   bss), named like an SVC's arguments. Size 0 while an entry changes. */
+/* A range that a runtime thread will pass to the kernel next (image and bss
+   for ldr:ro), under the names an SVC gives its arguments. While an entry is
+   being changed its size is 0. */
 static struct {
     uint64_t addr, size;
 } g_hold[2];
@@ -1144,16 +1089,17 @@ static void set_lazy_heap(Call *c, uint64_t want)
         return;
     }
     if (want > g_o2n_gate.lazy_cap) {
-        O2N_ERR("game SetHeapSize(0x%lx): larger than the lazy heap range (0x%lx); "
-                "returning OutOfMemory",
+        O2N_ERR("game SetHeapSize(0x%lx): the lazy heap has room for 0x%lx only; the game gets "
+                "OutOfMemory",
                 LU(want), LU(g_o2n_gate.lazy_cap));
         answer(c, RC_OUT_OF_MEMORY, 0);
         return;
     }
     const uint64_t old = __atomic_exchange_n(&g_o2n_commit.limit, want, __ATOMIC_ACQ_REL);
-    O2N_INFO("game SetHeapSize(0x%lx): lazy heap at 0x%lx (was 0x%lx), %lu MiB mapped%s", LU(want),
+    O2N_INFO("game SetHeapSize(0x%lx): the lazy heap is at 0x%lx and had size 0x%lx, with %lu MiB "
+             "in memory%s", LU(want),
              LU(g_o2n_gate.lazy_base), LU(old), LU(o2n_commit_bytes(&g_o2n_commit) >> 20),
-             want < old ? "; chunks above the new size stay mapped (not released)" : "");
+             want < old ? "; what lies past the new end keeps its memory" : "");
     answer(c, 0, g_o2n_gate.lazy_base);
 }
 
@@ -1192,14 +1138,14 @@ static void set_kernel_heap(Call *c, uint64_t want)
             size = end - start;
         }
     }
-    O2N_INFO("game SetHeapSize(0x%lx): kernel heap start 0x%lx (region 0x%lx before the "
-             "call), launcher base 0x%lx, real size 0x%lx after %d call(s) -> 0x%x",
+    O2N_INFO("game SetHeapSize(0x%lx): the kernel's heap begins at 0x%lx (its region at 0x%lx "
+             "until now), the launcher at 0x%lx; size really set 0x%lx, by %d call(s) -> 0x%x",
              LU(want), LU(start), LU(region), LU(base), LU(size), calls, rc);
     if (rc) {
         answer(c, rc, 0);
     } else if (start + size != end || start > base || (want && !heap_block_covers(game, want))) {
-        O2N_ERR("heap: cannot give the game [0x%lx, 0x%lx): kernel heap [0x%lx, 0x%lx); "
-                "returning OutOfMemory",
+        O2N_ERR("heap: the game should have [0x%lx, 0x%lx), but the kernel's heap is [0x%lx, "
+                "0x%lx); it gets OutOfMemory",
                 LU(game), LU(end), LU(start), LU(start + size));
         answer(c, RC_OUT_OF_MEMORY, 0);
     } else {
@@ -1324,8 +1270,8 @@ static void svc_get_info(Call *c)
     get_info(c);
     for (size_t i = 0; i < O2N_ARRAY_SIZE(ids); i++) {
         if ((uint32_t)c->in[1] == ids[i] && !count_one(&told[i])) {
-            O2N_INFO("game GetInfo %u (handle 0x%lx, sub %lu) -> 0x%x, 0x%lx (%lu MiB) %s; first "
-                     "use of this ID",
+            O2N_INFO("game GetInfo %u (handle 0x%lx, sub %lu) -> 0x%x, 0x%lx (%lu MiB) %s; not "
+                     "asked for before",
                      ids[i], LU(c->in[2]), LU(c->in[3]), (uint32_t)c->r[0], LU(c->r[1]),
                      LU(c->r[1] >> 20), c->note);
         }
@@ -1358,11 +1304,10 @@ static void svc_map_shared(Call *c)
         return;
     }
     c->r[0] = RC_CURRENT_MEMORY;
-    c->note = "(in a region the game is not told of: answered as in use)";
+    c->note = "(part of a region hidden from the game, so it is told the place is taken)";
     if (count_one(&told) < 4) {
-        O2N_INFO("svc 0x%x at 0x%lx+0x%lx: in the kernel's heap or alias region, which "
-                 "the game is not told of; answered InvalidCurrentMemory so that it "
-                 "picks another address",
+        O2N_INFO("svc 0x%x at 0x%lx+0x%lx lies in a heap or alias region of the kernel that is "
+                 "hidden from the game; InvalidCurrentMemory makes it try elsewhere",
                  c->n, LU(c->in[1]), LU(c->in[2]));
     }
 }
@@ -1436,8 +1381,8 @@ static void phys_wait(Call *c)
     if (count_one(&told) < PHYS_FAIL_LINES) {
         char where[48];
         describe_site(c, where);
-        O2N_INFO("game memory: MapPhysicalMemory(0x%lx, %lu KiB) at %s %s after %u waits "
-                 "of up to %u ms for a reclaim pass",
+        O2N_INFO("game memory: a MapPhysicalMemory(0x%lx, %lu KiB) that was short of memory, "
+                 "called at %s, %s after %u waits for a reclaim pass, each up to %u ms",
                  LU(c->in[0]), LU(c->in[1] >> 10), where, ok ? "succeeded" : "still failed", tries,
                  (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000u));
     }
@@ -1481,8 +1426,8 @@ static void phys_mapped(const Call *c, uint64_t bytes)
     }
     char where[48];
     describe_site(c, where);
-    O2N_INFO("game memory: %s%lu MiB mapped at 0x%lx by %s; the game has %lu MiB mapped "
-             "itself (%lu MiB of it given back by the runtime)",
+    O2N_INFO("game memory: %sanother %lu MiB at 0x%lx, mapped by %s; that makes %lu MiB mapped by "
+             "the game itself (the runtime has given back %lu MiB of it)",
              recovered ? "after the failed map(s), " : "", LU(bytes >> 20), LU(c->in[0]), where,
              LU(now >> 20), LU(given_back_mib()));
 }
@@ -1568,10 +1513,11 @@ static void svc_create_thread(Call *c)
         if (core >= 3) {
             vcore_set(handle, bit((uint32_t)core));
         }
-        /* -2 is the process's default core, where the main thread is pinned.
-           The kernel never switches between threads of one priority on a core,
-           so a busy worker there could hold it for seconds. With all cores in
-           its mask it moves to one that goes idle. */
+        /* -2 stands for the default core of the process, which is where the
+           main thread stays. Threads of equal priority do not take turns on a
+           core, so one worker with a lot to do could keep the main thread
+           waiting for seconds. If it may use all cores, it goes to a free
+           one. */
         if (core == -2) {
             how = R_SUCCEEDED(svcSetThreadCoreMask(handle, -3, APP_CORES))
                       ? " (any core)"
@@ -1590,10 +1536,11 @@ static void svc_exit_thread(Call *c)
     pass_on(c);
 }
 
-/* 0, -1 and -2 yield, and only to threads of the same priority. The game spins
-   on locks with yields, made for more cores than there are here: such a
-   thread could keep the lock's holder off its core for good. A short sleep
-   lets every thread on the core run. */
+/* The values 0, -1 and -2 are yields, which let in threads of equal priority
+   only. The game's locks spin with them, which works with as many cores as a
+   Switch 2 has; with fewer, the owner of the lock may need the very core that
+   the spinning thread never leaves. A short sleep frees the core for
+   anybody. */
 static void svc_sleep_thread(Call *c)
 {
     static bool told;
@@ -1605,8 +1552,8 @@ static void svc_sleep_thread(Call *c)
         add64(&g_o2n_gate_sleeps.yields, 1);
         if (!__atomic_load_n(&told, __ATOMIC_RELAXED) &&
             !__atomic_exchange_n(&told, true, __ATOMIC_RELAXED)) {
-            O2N_INFO("game yields (svcSleepThread %ld) become %u us sleeps, so a spinning "
-                     "thread cannot starve lower-priority threads on its core",
+            O2N_INFO("game yields (svcSleepThread %ld) are made sleeps of %u us: otherwise a "
+                     "thread that spins keeps those of lower priority off its core",
                      (long)ns, (unsigned)(O2N_GATE_YIELD_SLEEP_NS / 1000));
         }
         c->r[0] = O2N_GATE_YIELD_SLEEP_NS;
@@ -1615,19 +1562,18 @@ static void svc_sleep_thread(Call *c)
     pass_on(c);
 }
 
-/* Noted before the call: gfx.c lends a waiting thread a priority and puts the
-   noted one back. If that happens right now, it reads the new one, or reads it
-   after it wrote the old one and writes again. */
+/* The list gets the new priority first: prio_lower (caller_prio.h) may be
+   writing the old one at this moment, and looks at the list again after. */
 static void svc_set_priority(Call *c)
 {
-    u64 tid = 0;
-    int32_t *noted = R_SUCCEEDED(svcGetThreadId(&tid, (Handle)c->in[0])) ? noted_priority(tid)
-                                                                         : NULL;
-    const int32_t old = noted ? __atomic_exchange_n(noted, (int32_t)c->in[1], __ATOMIC_ACQ_REL)
-                              : 0;
+    u64 id;
+    GivenChange change = {0};
+    if (R_SUCCEEDED(svcGetThreadId(&id, (Handle)c->in[0]))) {
+        change = threads_give(id, (uint32_t)c->in[1]);
+    }
     pass_on(c);
-    if (noted && !succeeded(c)) {
-        __atomic_store_n(noted, old, __ATOMIC_RELEASE);
+    if (!succeeded(c)) {
+        threads_undo(&change);
     }
 }
 
@@ -1703,7 +1649,7 @@ static void svc_arbitrate_lock(Call *c)
     }
     add64(word ? &s->lock_spin_moved : &s->lock_spin_freed, 1); /* moved: it has a new owner */
     c->r[0] = 0;
-    c->note = "(the lock was freed while the gate checked it)";
+    c->note = "(unlocked while the gate was looking at it)";
 }
 
 static void svc_get_tick(Call *c)
@@ -1726,7 +1672,7 @@ static void svc_close_handle(Call *c)
         return;
     }
     o2n_ipc_forget(handle);
-    forget_thread(handle);
+    threads_forget(handle);
     pass_on(c);
 }
 
@@ -1747,7 +1693,8 @@ static void svc_connect_port(Call *c)
         pass_on(c);
     }
     if (waits) {
-        O2N_INFO("game ConnectToNamedPort(\"%s\"): waited %d ms for a session slot", name,
+        O2N_INFO("game ConnectToNamedPort(\"%s\"): got a session after %d ms, as none was free",
+                 name,
                  waits * WAIT_MS);
     }
     if (succeeded(c)) {
@@ -1815,12 +1762,12 @@ static void check_retries(const Call *c, const O2nIpcCall *ipc)
     char where[48];
     describe_site(c, where);
     if (ipc->req.domain) {
-        O2N_ERR("game retried ipc %s.%u cmd %u %u times, failing every time (last 0x%x), "
-                "at %s; stopping it",
+        O2N_ERR("game stopped: ipc %s.%u cmd %u was tried %u times and never worked (last 0x%x), "
+                "at %s",
                 ipc->name, ipc->req.object_id, ipc->req.cmd, ipc->streak, ipc->result, where);
     } else {
-        O2N_ERR("game retried ipc %s cmd %u %u times, failing every time (last 0x%x), at %s; "
-                "stopping it",
+        O2N_ERR("game stopped: ipc %s cmd %u was tried %u times and never worked (last 0x%x), at "
+                "%s",
                 ipc->name, ipc->req.cmd, ipc->streak, ipc->result, where);
     }
     o2n_gate_log_backtrace(O2N_LOG_ERROR, c->fp);
@@ -1874,7 +1821,8 @@ static void svc_send_request_async(Call *c)
         map_for_ipc(c->n, 0, (void *)(uintptr_t)c->r[1], (size_t)c->r[2], true);
     }
     pass_on(c);
-    O2N_INFO("ipc %s: async request -> 0x%x (response not traced)", name, (uint32_t)c->r[0]);
+    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)",
+             name, (uint32_t)c->r[0]);
 }
 
 /* ---- What the game says ---- */
@@ -1969,8 +1917,7 @@ static void not_implemented(Call *c)
     if (!count_one(&g_unknown_told[c->n - TRACKED_SVCS])) {
         char where[48];
         describe_site(c, where);
-        O2N_ERR("svc 0x%x at %s has no Switch 1 equivalent; returning 0x%x "
-                "(NotImplemented)",
+        O2N_ERR("svc 0x%x at %s does not exist on a Switch 1; the game gets 0x%x (NotImplemented)",
                 c->n, where, RC_NOT_IMPLEMENTED);
     }
     c->r[0] = RC_NOT_IMPLEMENTED;
@@ -1986,8 +1933,8 @@ static void refuse(const Call *c)
 {
     char where[48];
     describe_site(c, where);
-    O2N_ERR("svc 0x%x at %s is not permitted by the game's NPDM; the real kernel would "
-            "raise an exception here",
+    O2N_ERR("svc 0x%x at %s: the game's NPDM does not allow it, and on a console the kernel would "
+            "stop the game for it",
             c->n, where);
     stop_and_park(c, O2N_STOP_BAD_SVC, c->n, 0, 0);
 }
