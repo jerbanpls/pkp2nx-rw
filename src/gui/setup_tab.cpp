@@ -42,17 +42,6 @@ StatusLook statusLook(const std::string& status)
     return {"Not installed", desk::color::text3(), desk::glyph::TODO};
 }
 
-std::string checkStatusById(const std::string& id)
-{
-    const auto& checks = task("doctor").result["checks"];
-    for (size_t i = 0; i < checks.size(); ++i)
-    {
-        if (checks[i]["id"].str() == id)
-            return checks[i]["status"].str();
-    }
-    return {};
-}
-
 bool devView()
 {
     return settings().view == "dev";
@@ -78,8 +67,10 @@ bool canBuildApp()
         return false;
     if (hello()["platform"].str() == "windows")
         return false;
-    return checkStatusById("devkitpro") == "ok" && checkStatusById("make") == "ok" &&
-           checkStatusById("cmake") == "ok" && checkStatusById("ninja") == "ok";
+    for (const char* tool : {"devkitpro", "make", "cmake", "ninja"})
+        if (doctorCheck(tool)["status"].str() != "ok")
+            return false;
+    return true;
 }
 
 void triggerBuildApp()
@@ -404,8 +395,8 @@ class SetupTab : public brls::Box
         bool can       = canBuildApp();
         bool building  = running("build-app");
         bool nspBusy   = anyRunning("nsp:");
-        bool needBuild = (checkStatusById("runtime") != "ok" ||
-                          checkStatusById("settings_app") != "ok");
+        bool needBuild = (doctorCheck("runtime")["status"].str() != "ok" ||
+                          doctorCheck("settings_app")["status"].str() != "ok");
 
         for (auto* b : buildItBtns)
             desk::enable(b, !building && !nspBusy);
