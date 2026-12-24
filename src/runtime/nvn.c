@@ -4765,6 +4765,7 @@ static void texel_count(const NvnTex *t, const NvnCopyRegion *r, uint64_t lr, bo
    work queued before it. */
 #define BL_CHECK_MAX 0x10000u /* largest texture that is checked, in bytes */
 #define BL_TRIES 8            /* checks without an answer until it is given up */
+#define BL_GOB_WIDE 64u       /* bytes */
 
 enum { BL_UNKNOWN = 0, BL_CPU = 1, BL_GPU = 2 }; /* NvnTexHost.bl_state */
 
@@ -4905,68 +4906,92 @@ static uint64_t bl_check_span(const NvnTex *t, const NvnView *v, const NvnCopyRe
     return t->storage_size < BL_CHECK_MAX ? t->storage_size : BL_CHECK_MAX;
 }
 
-/* The GPU copied level 0 to got; g_bl_raw has the first span bytes of the
-   storage it came from. Which block height, 1 to 32 GOBs, reads the same?
-   One: the CPU reads this texture from now on. Several are fine if the
-   texture is a single GOB wide, as they are all the same then. Otherwise
-   (several, none, or all bytes alike) this check said nothing. */
-static void bl_check(const NvnTex *t, const BlTex *b, const uint8_t *got, uint64_t span)
+/* How the CPU's reads of one storage compare with the GPU's copy of it. */
+typedef struct {
+    uint32_t matches;      /* block heights that gave the very same bytes */
+    uint32_t tile;         /* the height that gave the most, the lowest of those */
+    uint64_t same, of;     /* how many bytes that were, of all */
+    bool varied;           /* the copy has more than one byte value */
+} BlFit;
+
+/* Whether n bytes at p, at least one, are not all alike. */
+static bool bl_varied(const uint8_t *p, uint64_t n)
 {
-    const uint64_t n = (uint64_t)b->width * b->rows;
-    const bool one_gob = b->width <= 64;
-    uint32_t matches = 0, tile = 0;    /* heights that match; the lowest of them */
-    uint32_t closest = 0;              /* and the best otherwise, for the log */
-    uint64_t closest_same = 0;
-    uint64_t alike = 1;
-    while (alike < n && got[alike] == got[0]) {
-        alike++;
+    return o2n_memcmp(p, p + 1, n - 1) != 0;
+}
+
+/* Reads level 0 from g_bl_raw, of which the first span bytes are there, at
+   every block height from 1 to 32 GOBs, and compares it with got. */
+static BlFit bl_fit(const BlTex *b, const uint8_t *got, uint64_t span)
+{
+    BlFit fit = {.of = (uint64_t)b->width * b->rows};
+    fit.varied = bl_varied(got, fit.of);
+    if (!fit.varied) {
+        return fit;
     }
-    const bool varied = alike < n;
-    for (uint32_t th = 0; varied && th <= DkTileSize_ThirtyTwoGobs; th++) {
-        if (o2n_bl_size(b->width, b->rows, th) > span) {
+    for (uint32_t tile = 0; tile <= DkTileSize_ThirtyTwoGobs; tile++) {
+        if (o2n_bl_size(b->width, b->rows, tile) > span) {
             continue;
         }
-        o2n_bl_read(g_bl_raw, b->width, th, 0, 0, b->width, b->rows, g_bl_try);
+        o2n_bl_read(g_bl_raw, b->width, tile, 0, 0, b->width, b->rows, g_bl_try);
         uint64_t same = 0;
-        for (uint64_t i = 0; i < n; i++) {
+        for (uint64_t i = 0; i < fit.of; i++) {
             same += g_bl_try[i] == got[i];
         }
-        if (same > closest_same) {
-            closest_same = same;
-            closest = th;
-        }
-        if (same == n && !matches++) {
-            tile = th;
+        fit.matches += same == fit.of;
+        if (same > fit.same) {
+            fit.same = same;
+            fit.tile = tile;
         }
     }
+    return fit;
+}
 
-    if (matches == 1 || (matches && one_gob)) {
-        b->h->bl_tile_h = (uint8_t)tile;
-        __atomic_store_n(&b->h->bl_state, BL_CPU, __ATOMIC_RELEASE);
+/* The two lines a texture can get when it is settled, each for the first 8. */
+static void bl_cpu_log(const NvnTex *t, const BlTex *b, const BlFit *fit)
+{
+    /* With the heights deko3d was asked for: which one the GPU uses for a level
+       lower than a block is not known (blocklinear.h). */
+    const uint32_t set = nvn_tile_h(t);
+    O2N_INFO("NVN: texture %u (%dx%d, format 0x%x): the CPU reads its texels itself from "
+             "now on; blocks of %u GOB(s) gave the bytes of a GPU copy%s (the image was "
+             "made with %u, or 1 for a minimal layout; %u for its height)",
+             t->slot, t->width, t->height, t->format, 1u << fit->tile,
+             b->width <= BL_GOB_WIDE ? " (any would: it is one GOB wide)" : "", 1u << set,
+             1u << o2n_bl_level_tile_h(set, b->rows));
+}
+
+static void bl_gpu_log(const NvnTex *t, const BlFit *fit)
+{
+    const char *const why = !fit->varied   ? "the last check saw one byte value only"
+                            : fit->matches ? "the last check fitted more than one block height"
+                                           : "the last check fitted no block height";
+    O2N_ERR("NVN: texture %u (%dx%d, format 0x%x): the GPU goes on copying its texels for "
+            "reads: %s (best: blocks of %u GOB(s), %lu bytes of %lu the same; storage of "
+            "%lu bytes)",
+            t->slot, t->width, t->height, t->format, why, 1u << fit->tile,
+            (unsigned long)fit->same, (unsigned long)fit->of, (unsigned long)t->storage_size);
+}
+
+/* The GPU copied level 0 to got; g_bl_raw has the first span bytes of the
+   storage it came from. One block height that reads the same: the CPU reads
+   this texture from now on. Several are fine if the texture is a single GOB
+   wide, as they are all the same then. Otherwise (several, none, or all bytes
+   alike) this check said nothing. */
+static void bl_check(const NvnTex *t, const BlTex *b, const uint8_t *got, uint64_t span)
+{
+    NvnTexHost *const h = b->h;
+    const BlFit fit = bl_fit(b, got, span);
+    if (fit.matches == 1 || (fit.matches && b->width <= BL_GOB_WIDE)) {
+        h->bl_tile_h = (uint8_t)fit.tile;
+        __atomic_store_n(&h->bl_state, BL_CPU, __ATOMIC_RELEASE);
         if (COUNT(g_bl_cpu, 1) <= 8) {
-            /* With the heights deko3d was asked for: which one the GPU uses
-               for a level lower than a block is not known (blocklinear.h). */
-            const uint32_t set = nvn_tile_h(t);
-            O2N_INFO("NVN: texture %u (%dx%d, format 0x%x): the CPU reads its texels itself from "
-                     "now on; blocks of %u GOB(s) gave the bytes of a GPU copy%s (the image was "
-                     "made with %u, or 1 for a minimal layout; %u for its height)",
-                     t->slot, t->width, t->height, t->format, 1u << tile,
-                     one_gob ? " (any would: it is one GOB wide)" : "", 1u << set,
-                     1u << o2n_bl_level_tile_h(set, b->rows));
+            bl_cpu_log(t, b, &fit);
         }
-    } else if (++b->h->bl_tries >= BL_TRIES) {
-        b->h->bl_tile_h = (uint8_t)tile;
-        __atomic_store_n(&b->h->bl_state, BL_GPU, __ATOMIC_RELEASE);
+    } else if (++h->bl_tries >= BL_TRIES) {
+        __atomic_store_n(&h->bl_state, BL_GPU, __ATOMIC_RELEASE);
         if (COUNT(g_bl_gpu, 1) <= 8) {
-            O2N_ERR("NVN: texture %u (%dx%d, format 0x%x): the GPU goes on copying its texels for "
-                    "reads: %s (best: blocks of %u GOB(s), %lu bytes of %lu the same; storage of "
-                    "%lu bytes)",
-                    t->slot, t->width, t->height, t->format,
-                    !varied   ? "the last check saw one byte value only"
-                    : matches ? "the last check fitted more than one block height"
-                              : "the last check fitted no block height",
-                    1u << closest, (unsigned long)closest_same, (unsigned long)n,
-                    (unsigned long)t->storage_size);
+            bl_gpu_log(t, &fit);
         }
     }
 }
@@ -7268,40 +7293,58 @@ void o2n_nvn_set_present_pacing(bool wanted)
     g_pace_on = wanted;
 }
 
+/* The present now, of frames that are `period` us long: whether it came too
+   late. More than two frames since the last present is no late frame: something
+   else was going on, and what was seen before says nothing now. */
+static bool pace_late(O2nPace *pace, uint32_t period)
+{
+    static uint64_t last;
+    const uint64_t now = armGetSystemTick(), before = last;
+    last = now;
+    const uint64_t gap = before ? armTicksToNs(now - before) / 1000u : 0;
+    if (gap > 2ull * period) {
+        o2n_pace_restart(pace);
+        return false;
+    }
+    return gap > period + period / 4u;
+}
+
+/* Whether there was a new wait for a swapchain image, and how long, in us. */
+static bool pace_image_wait(uint64_t *us)
+{
+    static uint32_t seen;
+    const uint32_t waits = __atomic_load_n(&g_o2n_gfx.acq_seq, __ATOMIC_ACQUIRE);
+    *us = 0;
+    if (waits == seen) {
+        return false;
+    }
+    seen = waits;
+    *us = armTicksToNs(__atomic_load_n(&g_o2n_gfx.acq_wait, __ATOMIC_RELAXED)) / 1000u;
+    return true;
+}
+
 static void present_pace(void)
 {
-    static uint32_t waits_seen;
-    static uint64_t last;
     static O2nPace pace;
     if (!g_pace_on) {
         return;
     }
-    const uint32_t fps = g_o2n_gfx.fps_limit, period = 1000000u / (fps ? fps : 60u);
-    const uint64_t now = armGetSystemTick();
-    const uint64_t gap = last ? armTicksToNs(now - last) / 1000u : 0;
-    last = now;
-    /* More than two frames since the last present is no late frame: something
-       else was going on, and what was seen before says nothing now. */
-    const bool pause = gap > 2ull * period, late = !pause && gap > period + period / 4u;
-    if (pause) {
-        o2n_pace_restart(&pace);
-    }
-    uint32_t waits = __atomic_load_n(&g_o2n_gfx.acq_seq, __ATOMIC_ACQUIRE);
-    bool news = waits != waits_seen;
-    uint64_t waited =
-        news ? armTicksToNs(__atomic_load_n(&g_o2n_gfx.acq_wait, __ATOMIC_RELAXED)) / 1000u : 0;
-    waits_seen = waits;
-    uint32_t sleep = o2n_pace_step(&pace, news, waited, late, period);
-    __atomic_store_n(&g_o2n_gfx.pace_now_us, sleep, __ATOMIC_RELAXED);
+    const uint32_t limit = g_o2n_gfx.fps_limit, period = 1000000u / (limit ? limit : 60u);
+    const bool late = pace_late(&pace, period);
+    uint64_t waited;
+    const bool news = pace_image_wait(&waited);
+    const uint32_t us = o2n_pace_step(&pace, news, waited, late, period);
+    __atomic_store_n(&g_o2n_gfx.pace_now_us, us, __ATOMIC_RELAXED);
     __atomic_store_n(&g_o2n_gfx.pace_backoffs, pace.backoffs, __ATOMIC_RELAXED);
-    if (sleep) {
-        uint64_t start = armGetSystemTick();
-        svcSleepThread((int64_t)sleep * 1000);
-        uint64_t slept = armGetSystemTick() - start;
-        COUNT(g_o2n_gfx.pace_ticks, slept);
-        COUNT(g_o2n_gfx.pace_presents, 1u);
-        COUNT(g_o2n_gfx.limit_ticks, slept); /* like it, not a part of the frame's work */
+    if (!us) {
+        return;
     }
+    const uint64_t from = armGetSystemTick();
+    svcSleepThread((int64_t)us * 1000);
+    const uint64_t took = armGetSystemTick() - from;
+    COUNT(g_o2n_gfx.pace_ticks, took);
+    COUNT(g_o2n_gfx.pace_presents, 1u);
+    COUNT(g_o2n_gfx.limit_ticks, took); /* like it, not a part of the frame's work */
 }
 
 /* The presenting thread's CPU time since its last present, and since its
