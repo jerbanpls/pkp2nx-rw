@@ -818,7 +818,7 @@ static void dk_clear_check(DkDevice dev)
 
 /* deko3d 0.5.0 gives the GPU a zcull layer size of 0x10000 for an 8192x8192
    depth target. That method has 16 bits, and the error stops the channel.
-   third_party/deko3d has the fix (o2n-deko3d-zcull.patch). Asks deko3d's own
+   third_party/deko3d puts that right (o2n_dk_extra.cpp). Asks deko3d's own
    function, a method of the device object: size (3 words), image size, layer
    size, zeta type, total. */
 extern void _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode(
@@ -12791,7 +12791,7 @@ void o2nCmdBufSetColorTargetLayer(DkCmdBuf obj, uint32_t id, uint32_t first, uin
 /* Binds targets; r is their record, NULL for the runtime's own. deko3d binds
    a 3D colour target at slice 0 and leaves the hardware's base layer register
    alone, so the slices of r's 3D targets are written behind it
-   (o2n-deko3d-zcull.patch). The register keeps its value over a bind: targets
+   (o2n_dk_extra.cpp). The register keeps its value over a bind: targets
    that had a slice before and have none now get 0. */
 static void rt_bind(DkCmdBuf cb, NvnReplayState *rs, const RecRenderTargets *r,
                     const DkImageView *const *color, uint32_t n, const DkImageView *depth)

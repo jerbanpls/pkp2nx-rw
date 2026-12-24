@@ -124,10 +124,12 @@ CXXFLAGS := $(filter-out -std=gnu11,$(CFLAGS)) -std=gnu++20 -fno-rtti -fno-excep
 #   dkMemBlockDestroy           notes which GPU memory goes, for the report of a GPU fault (nvn_dk.c)
 #   viOpenDisplay               keeps libnx's display. One program can open it only once, and
 #                               the game's vsync needs it too (gfx_service.c)
-#   dk::detail::Blit2DEngine    copies with an image's true width (third_party/deko3d/o2n_dk_blit.cpp)
+#   dk::detail::Blit2DEngine, Device::calcZcullStorageInfo
+#                               put right on their way into deko3d (third_party/deko3d)
 WRAPPED  := __libnx_exception_entry nvioctlChannel_KickoffPb nvGpuChannelAppendEntry \
             dkMemBlockDestroy viOpenDisplay \
-            _ZN2dk6detail12Blit2DEngineEPNS0_6CmdBufERKNS0_9ImageInfoES5_RKNS0_10BlitParamsEiijj
+            _ZN2dk6detail12Blit2DEngineEPNS0_6CmdBufERKNS0_9ImageInfoES5_RKNS0_10BlitParamsEiijj \
+            _ZN2dk6detail6Device20calcZcullStorageInfoERNS0_16ZcullStorageInfoEjjj13DkImageFormat8DkMsMode
 
 LD       := $(CXX)
 LDFLAGS   = -specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) \
@@ -208,13 +210,10 @@ libo2nvpx.a: $(VPX_OBJ)
 
 # --- parts of deko3d 0.5.0 (third_party/deko3d/README.md) ---------------------------------------------------------
 
-# Linked before -ldeko3d, the first two replace members of that library:
-#   cmdbuf   its command buffer, with a clear that is put right
-#   zcull    its zcull size, with the layer size in 16 bits as the console's own NVN has it
-#   blit     ours: the 2D engine with an image's true width
-#   fence    ours: a fence's GPU semaphore, for game threads that wait for a sync
+# cmdbuf: the library's command buffer with our patch, linked in its place.
+# extra: ours, what the library gets wrong or does not have.
 DK       := $(ROOT)/third_party/deko3d
-DK_OBJ   := $(patsubst %,o2n_dk_%.o,cmdbuf zcull blit fence)
+DK_OBJ   := o2n_dk_cmdbuf.o o2n_dk_extra.o
 # The flags deko3d's own release is built with.
 DK_FLAGS := -g -Wall $(SECTIONS) -O2 $(ARCH) \
             -fpredictive-commoning -fgcse-after-reload -ftree-loop-distribution \
@@ -222,11 +221,8 @@ DK_FLAGS := -g -Wall $(SECTIONS) -O2 $(ARCH) \
             -fsplit-paths -fvect-cost-model=cheap -ftree-partial-pre \
             -DNDEBUG=1 -D__SWITCH__ -D__DK_INTERNAL__ -fno-rtti -fno-exceptions \
             -std=gnu++17 -I$(DK)/source $(SYSTEM)
-o2n_dk_zcull.o o2n_dk_blit.o: DK_FLAGS += -I$(DK)/source/maxwell
 
-o2n_dk_cmdbuf.cpp: $(DK)/source/dk_cmdbuf.cpp $(DK)/o2n-deko3d.patch
-o2n_dk_zcull.cpp: $(DK)/source/maxwell/gpu_3d_zcull.cpp $(DK)/o2n-deko3d-zcull.patch
-o2n_dk_cmdbuf.cpp o2n_dk_zcull.cpp:
+o2n_dk_cmdbuf.cpp: $(DK)/source/dk_cmdbuf.cpp $(DK)/cmdbuf-clear.patch
 	@echo $(notdir $(lastword $^))
 	@patch -s --fuzz=0 --no-backup-if-mismatch -r - -o $@ $^
 
@@ -234,9 +230,9 @@ define compile_dk
 @echo $(notdir $<)
 @$(CXX) $(DK_FLAGS) -MMD -MP -c $< -o $@
 endef
-o2n_dk_cmdbuf.o o2n_dk_zcull.o: %.o: %.cpp
+o2n_dk_cmdbuf.o: %.o: %.cpp
 	$(compile_dk)
-o2n_dk_blit.o o2n_dk_fence.o: %.o: $(DK)/%.cpp
+o2n_dk_extra.o: %.o: $(DK)/%.cpp
 	$(compile_dk)
 
 # --- frame generation: the run-time half of third_party/lsfg-deko3d (o2n/lsfg.h) --------------------------------------

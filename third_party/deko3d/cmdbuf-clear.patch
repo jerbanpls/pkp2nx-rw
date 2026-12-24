@@ -1,0 +1,19 @@
+PKP2NX: CmdBuf::clear() keeps every used chunk for later, not only the newest one.
+--- a/source/dk_cmdbuf.cpp
++++ b/source/dk_cmdbuf.cpp
+@@ -65,11 +65,11 @@
+ void CmdBuf::clear()
+ {
+ 	// Transfer all used chunks into the free list
+-	if (m_ctrlChunkCur)
++	while (CtrlMemChunk* chunk = m_ctrlChunkCur)
+ 	{
+-		m_ctrlChunkCur->m_next = m_ctrlChunkFree;
+-		m_ctrlChunkFree = m_ctrlChunkCur;
+-		m_ctrlChunkCur = nullptr;
++		m_ctrlChunkCur = chunk->m_next;
++		chunk->m_next = m_ctrlChunkFree;
++		m_ctrlChunkFree = chunk;
+ 	}
+ 
+ 	// Clear control memory management variables
