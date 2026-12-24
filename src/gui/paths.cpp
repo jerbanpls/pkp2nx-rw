@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <regex>
 
@@ -121,6 +122,32 @@ std::string underHome(const std::string& path, const std::string& home)
         return path;
     const std::string rest = path.substr(home.size());
     return rest.empty() || rest.find_first_of(SLASHES) == 0 ? "~" + rest : path;
+}
+
+std::string withoutHome(const std::string& text, const std::string& home)
+{
+    // Programs write a path with either slash, a quoted one with two of them,
+    // and Windows takes any case.
+    std::string pattern;
+    size_t names = 0;
+    for (char c : home)
+    {
+        if (c == '/' || c == '\\')
+        {
+            if (pattern.empty() || pattern.back() != '+')
+                pattern += R"([\\/]+)";
+            continue;
+        }
+        names += pattern.empty() || pattern.back() == '+';
+        if (std::strchr("^$.*+?()[]{}|", c))
+            pattern += '\\';
+        pattern += c == '+' ? std::string("x2b") : std::string(1, c);
+    }
+    if (names < 2)
+        return text; // none, or a folder that says nothing about a person
+    if (pattern.back() == '+')
+        pattern.erase(pattern.rfind('['));
+    return std::regex_replace(text, std::regex(pattern + R"((?![\w.-]))", std::regex::icase), "~");
 }
 
 std::string typedPath(const std::string& text, const std::string& home, bool wsl)

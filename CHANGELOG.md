@@ -27,6 +27,8 @@ are kept.
 
 - **With little memory free, a build used all processor threads at once** and could bring
   the whole computer to a halt.
+- **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
+  so a copied log does not tell your account name.
 
 ## PKP1.4-pre3
 

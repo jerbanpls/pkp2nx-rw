@@ -24,6 +24,8 @@ std::string typedPath(const std::string& text, const std::string& home, bool wsl
 std::string homeFolder();
 // The path with ~ for the home folder, if it lies in there.
 std::string underHome(const std::string& path, const std::string& home);
+// The text with ~ wherever it names the home folder, whose name is often a person's.
+std::string withoutHome(const std::string& text, const std::string& home);
 // A folder's path without the slashes at its end, and whether two paths differ in nothing else.
 std::string bare(std::string folder);
 bool sameFolder(const std::string& a, const std::string& b);

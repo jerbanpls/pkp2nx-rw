@@ -954,7 +954,8 @@ std::string redact(const std::string& text)
     std::string clean = text;
     for (const auto& kind : kPrivate)
         clean = std::regex_replace(clean, kind.found, kind.instead);
-    return clean;
+    static const std::string home = getEnv(kHome);
+    return withoutHome(clean, home);
 }
 
 namespace
