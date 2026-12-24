@@ -1,11 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
-# Counts the lines of upstream Ounce2NX (traumzip, MIT) that are still in the
-# tree. Usage: tools/gpl_count.sh [-v | -b] [folder or file ...], default: the
-# whole project without other people's code. Prints "upstream blocks total path"
-# per file and a sum; blocks: how many of the lines stand in pieces of 3 or more.
-# -v also prints the lines, -b only those pieces with their line numbers.
+# Counts the lines of upstream Ounce2NX (traumzip and those who sent code there,
+# MIT) that are still in the tree. Usage: tools/gpl_count.sh [-v | -b] [-w]
+# [-f <git folder>] [folder or file ...], default: the whole project without
+# other people's code. Prints "upstream blocks total path" per file and a sum;
+# blocks: how many of the lines stand in pieces of 3 or more. -v also prints the
+# lines, -b only those pieces with their line numbers.
+# -w counts machine code instead: the words our patch files write that upstream's
+# patch files for the same game write too, in runs of 4 or more.
+# -f counts, instead, pieces of 3 or more lines that stand anywhere in another
+# repository's main branch: code that was moved, or ported from a fork, is
+# blamed on whoever committed it here, so blame does not show it.
 #
 # Blame at HEAD is not enough: a file put back to its upstream text after a
 # rewrite is blamed on the commit that put it back. So each file is compared
@@ -23,6 +29,9 @@ BEFORE = [("src/common/", "9b3df82"), ("src/settings/", "c8f56f5"), ("src/gui/",
 KINDS = re.compile(r"(\.(c|h|cpp|hpp|cc|s|S|py|sh|md|cs|csproj|cmake|glsl|ini|inc|patch|json|yml|template)|/?Makefile|CMakeLists\.txt)$")
 # Other people's code with its own licence, and texts that only name them.
 OTHERS = ("third_party/", "assets/", "src/runtime/shaders/ffx")
+# In those folders, but written for Ounce2NX.
+ADDED = re.compile(r"third_party/(deko3d/(o2n[^/]*|README\.md)|ryujinx-shader/(README\.md|.*InstructionInfo\.cs)|lsfg-deko3d/README\.md)$")
+AUTHORS = ("traumzip", "P4rfa1t", "arthur@moebios")
 
 def git(*args):
     p = subprocess.run(["git", *args], capture_output=True)
@@ -37,7 +46,7 @@ def blame(rev, path):
         if line.startswith("author-mail"):
             mail = line
         elif line.startswith("\t"):
-            rows.append((line[1:], "traumzip" in mail))
+            rows.append((line[1:], any(a in mail for a in AUTHORS)))
     return rows
 
 def kept(old, new):
@@ -86,10 +95,84 @@ def count(path):
         marks = {j: up for j, (_, up) in enumerate(blame("HEAD", path) or [])}
     return path, now, [now[j] for j in sorted(marks) if marks[j] and j < len(now) and long(now[j])], pieces(marks, now)
 
+def words(text):
+    """The machine words a patch file writes, in its order: new code, and changes to the game's."""
+    code, game = [], []
+    for line in text.splitlines():
+        m = re.match(r"code\s*=\s*cave\+0x[0-9a-fA-F]+\s+(.*)", line)
+        if m:
+            code += m[1].lower().split()
+        m = re.match(r"patch\s*=\s*(?:@\S+\s+)?(\w+)\+0x[0-9a-fA-F]+\s+\S+\s+(\S+)", line)
+        if m:
+            (code if m[1] == "cave" else game).append(m[2].lower())
+    return code, game
+
+def runs_of(lists, least):
+    return {tuple(t[i:i + least]) for t in lists for i in range(len(t) - least + 1)}
+
+def shared(ours, known, least):
+    """Which of our items stand in runs of `least` or more that are in known (from runs_of)."""
+    hit = set()
+    for i in range(len(ours) - least + 1):
+        if tuple(ours[i:i + least]) in known:
+            hit.update(range(i, i + least))
+    return hit
+
+def count_words():
+    old = {}
+    for rev in ("upstream/main", "c000651"):
+        for f in (git("ls-tree", "-r", "--name-only", rev, "games/pokopia") or "").split("\n"):
+            if f.endswith(".ini"):
+                old.setdefault(f.rsplit("/", 1)[-1], []).append(words(git("show", rev + ":" + f)))
+    if not old:
+        sys.exit("no upstream patch files: fetch the remote \"upstream\"")
+    old_code = runs_of([w[0] for lists in old.values() for w in lists], 4)
+    old_game = runs_of([w[1] for lists in old.values() for w in lists], 1)
+    sums = [0] * 4
+    print("  code   same   game   same path")
+    for f in (git("ls-files", "games/pokopia") or "").split("\n"):
+        if not f.endswith(".ini"):
+            continue
+        code, game = words(git("show", "HEAD:" + f))
+        row = [len(code), len(shared(code, old_code, 4)),
+               len(game), len(shared(game, old_game, 1))]
+        sums = [a + b for a, b in zip(sums, row)]
+        if any(row):
+            print("%6d %6d %6d %6d %s" % (*row, f))
+    print("machine words: %d new, %d of them upstream's; %d changes in the game, %d with upstream's value" % tuple(sums))
+
+def count_fork(folder, files):
+    squeeze = lambda t: re.sub(r"\s+", "", t)
+    known, there = [], subprocess.run(["git", "-C", folder, "archive", "main"], capture_output=True, check=True).stdout
+    import io, tarfile
+    with tarfile.open(fileobj=io.BytesIO(there)) as tar:
+        for m in tar:
+            if m.isfile() and KINDS.search(m.name):
+                known.append([squeeze(t) for t in tar.extractfile(m).read().decode("utf-8", "replace").splitlines() if long(t)])
+    known, lines = runs_of(known, 3), 0
+    for f in files:
+        now = (git("show", "HEAD:" + f) or "").splitlines()
+        rows = [(n, t) for n, t in enumerate(now) if long(t)]
+        hit = shared([squeeze(t) for _, t in rows], known, 3)
+        lines += len(hit)
+        if hit:
+            print("%6d %6d %s" % (len(hit), len(now), f))
+            for k in sorted(hit) if verbose else ():
+                print("         %d: %s" % (rows[k][0] + 1, rows[k][1].strip()[:100]))
+    print("lines in pieces of 3 or more that the other repository has too: %d" % lines)
+
 args = sys.argv[1:]
 verbose, blocks = "-v" in args, "-b" in args
-where = [a for a in args if a not in ("-v", "-b")]
-files = [f for f in (git("ls-files", "--", *where) or "").split("\n") if KINDS.search(f) and not f.startswith(OTHERS)]
+if "-w" in args:
+    count_words()
+    sys.exit()
+fork = args.pop(args.index("-f") + 1) if "-f" in args[:-1] else None
+where = [a for a in args if a not in ("-v", "-b", "-f")]
+files = [f for f in (git("ls-files", "--", *where) or "").split("\n")
+         if KINDS.search(f) and (ADDED.match(f) or not f.startswith(OTHERS))]
+if fork:
+    count_fork(fork, files)
+    sys.exit()
 upstream = total = in_blocks = 0
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
     for path, now, found, runs in pool.map(count, files):
