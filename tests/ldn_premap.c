@@ -27,12 +27,20 @@ int main(void)
     assert(ldn_pick(LDN_UNKNOWN, packed, game) == 0);
     assert(ldn_repair(LDN_MISMATCH, LDN_UNKNOWN) == LDN_NONE);
     assert(ldn_repair(LDN_UNKNOWN, LDN_MATCH) == LDN_NONE);
-    assert(o2n_nvn_premap_candidate(0x24, 65536, 131072, O2N_NVN_PREMAP_CAP));
-    assert(!o2n_nvn_premap_candidate(0x24, 65537, 131072, O2N_NVN_PREMAP_CAP));
-    O2nNvnPremapBudget b = {0};
-    assert(o2n_nvn_premap_begin(&b, 1, 0, false));
-    b.ns = O2N_NVN_PREMAP_NS;
-    assert(!o2n_nvn_premap_begin(&b, 1, 0, false));
-    assert(o2n_nvn_premap_begin(&b, 2, 0, false));
-    assert(!o2n_nvn_premap_begin(&b, 2, 0, true));
+    /* Which pools: cached by both, whole pages, not too large. */
+    assert(o2n_premap_fits(0x24, 0x10000, 0x20000));
+    assert(o2n_premap_fits(0x24, 0x10000, O2N_PREMAP_POOL_MAX));
+    assert(!o2n_premap_fits(0x24, 0x10000, O2N_PREMAP_POOL_MAX + 0x1000));
+    assert(!o2n_premap_fits(0x24, 0x10001, 0x20000));
+    assert(!o2n_premap_fits(0x24, 0, 0x20000));
+    assert(!o2n_premap_fits(0x24, 0x10000, 0));
+    assert(!o2n_premap_fits(0x25, 0x10000, 0x20000));
+    /* What a frame may spend; the next one starts anew. */
+    O2nPremapSpent s = {0};
+    assert(o2n_premap_left(&s, 1));
+    s.ns = O2N_PREMAP_FRAME_NS;
+    assert(!o2n_premap_left(&s, 1));
+    assert(o2n_premap_left(&s, 2) && s.ns == 0);
+    s.tries = O2N_PREMAP_BLOCKS;
+    assert(!o2n_premap_left(&s, 2));
 }

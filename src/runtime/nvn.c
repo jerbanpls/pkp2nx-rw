@@ -3625,7 +3625,7 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
                      b->size >= 0x400000u;
     if (give_back) {
         pool_block_call(slot, POOL_GIVE_BACK);
-    } else if (o2n_nvn_premap_candidate(flags, (uintptr_t)b->mem, b->size, O2N_NVN_PREMAP_CAP) &&
+    } else if (o2n_premap_fits(flags, (uintptr_t)b->mem, b->size) &&
                !o2n_nvn_may_drop((uintptr_t)b->mem) && o2n_nvn_premap_offer()) {
         pool_block_call(slot, POOL_PREMAP); /* only with gpu_pool_premap */
     }
