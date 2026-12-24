@@ -13,6 +13,10 @@ released.
   version; before, it stopped there. Tried on a Switch V2.
 - **Learn all moves** also teaches Strength, and Waterfall once you know Surf
   (issue #4). Tried on a Switch V2 with game version 3.0.0.
+- **Loading screen: Ditto.** A fourth choice next to Light, Dark and Off: the game's
+  own loading screen, from the first second of the start. Your Switch saves it from
+  the game the first time you load a world, and shows it from the next start on.
+  No picture of the game is in PKP2NX.
 
 ### Fixed
 

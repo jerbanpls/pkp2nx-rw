@@ -204,7 +204,7 @@ static void preferences(void)
     CHECK(c.upscaling_set && !strcmp(c.upscaling,"sharp") && c.dynamic_set && !c.dynamic);
     CHECK(c.floor_set && c.floor_w==512 && c.floor_h==288 && c.texture_size==256);
     CHECK(c.texture_size_set && c.ram_compression_set && c.ram_compression);
-    CHECK(c.loading_screen==1);
+    CHECK(c.loading_screen==O2N_LOADING_DARK);
     CHECK(c.romfs_read_ahead && c.gpu_pool_premap && c.frame_gen && c.fourth_core==2);
     CHECK(c.fourth_core_set && c.online_events && c.online_events_set && c.clock_date==20240229);
     CHECK(!strcmp(c.cloud_host,"demo.invalid") && c.cloud_time_port==1234);

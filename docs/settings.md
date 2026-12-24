@@ -44,8 +44,13 @@ Rows that do nothing under your current choices show their note in orange.
   exist so dated events unlock. It does not send anything over the network
   unless you set up a self-hosted Cloud server ([guide](cloud-islands.md)).
 - **Loading screen** shows a picture, light or dark, while the game starts, in
-  place of its black screen. *Off* leaves the game's own. It does not make the
-  start shorter. The desktop app has the same choice on its Setup page.
+  place of its black screen. *Ditto* shows the game's own loading screen
+  instead: your Switch saves it from the game's screen the first time you load
+  a world, and shows it from the next start on. Until then it is as with *Off*.
+  The saved file, `loading-ditto.bin` in the game's folder, stays on your card;
+  delete it to have it saved again. *Off* leaves the game's own black screen. It
+  does not make the start shorter. The desktop app has the same choice on its
+  Setup page.
 - **Status overlay** shows FPS, memory and log lines on the screen. It does
   not change how the game runs, apart from the small cost of drawing it.
 - **Video recording** lets you hold Capture to record. It sets 96 MiB of

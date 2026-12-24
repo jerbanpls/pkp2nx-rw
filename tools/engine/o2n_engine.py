@@ -47,7 +47,7 @@ The card:
   pull <folder> modules       the modules the game saved, beside its dump
   pull-logs                   logs and crash reports into private/logs/
   push-settings               build/PKP2NX.nro
-  loading-screen <folder> <light|dark|off>
+  loading-screen <folder> <light|dark|ditto|off>
   remove <folder> <parts> [--dry-run]
                               romfs code pack fix movies logs settings title,
                               or all

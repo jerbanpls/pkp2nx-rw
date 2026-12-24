@@ -299,7 +299,7 @@ void o2n_config_defaults(O2nConfig *cfg)
     cfg->docked_output = 720;
 }
 
-const char *const o2n_loading_names[O2N_LOADING_CHOICES] = {"light", "dark", "off"};
+const char *const o2n_loading_names[O2N_LOADING_CHOICES] = {"light", "dark", "ditto", "off"};
 
 static int find_choice(const char *v, const char *const *names, int n)
 {

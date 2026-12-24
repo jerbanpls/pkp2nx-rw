@@ -29,6 +29,7 @@
 #include "o2n/romfs_expect.h"
 #include "o2n/romfs_io.h"
 #include "o2n/romfs_start.h"
+#include "o2n/strip_file.h"
 #include "o2n/stall.h"
 #include "o2n/vdec.h"
 #include "o2n/zram.h"
@@ -412,6 +413,9 @@ static void start_files(void)
     uint64_t image_size, image_key;
     if (o2n_romfs_io_image(&image_size, &image_key)) {
         o2n_start_reads_begin(g_boot.dir, image_size, image_key);
+    }
+    if (g_boot.cfg->loading_screen == O2N_LOADING_DITTO) {
+        o2n_strip_begin(g_boot.dir);
     }
     /* Add-on content: aoc/<16 hex digits>/romfs/ */
     if (snprintf(path, sizeof(path), "%s/aoc", g_boot.dir) < (int)sizeof(path)) {

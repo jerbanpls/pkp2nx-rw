@@ -82,6 +82,7 @@
 #include "o2n/loader.h"
 #include "o2n/romfs_io.h"
 #include "o2n/romfs_start.h"
+#include "o2n/strip_file.h"
 #include "o2n/util.h"
 
 #define KIB(n) ((n) * 1024u)
@@ -17543,10 +17544,16 @@ static void crop_log(const NvnWinHost *w)
  * ours goes over it, with a bar (o2n/loading.h has the rules and the drawing).
  * That moment is also the end of the start's reads ahead (o2n/romfs_start.h),
  * so the game's picture is looked at with loading_screen = off too.
+ * loading_screen = ditto shows the game's own loading strip there, without a
+ * bar, once it has been recorded (o2n/strip_file.h, and strip_record below).
  * Two copies of it: the CPU draws the bar into the one the GPU is done with.
  * The game's picture is looked at through a few of its texels, on every
  * LOAD_LOOK_EVERY-th present. When it is over, its memory goes. */
 #define LOAD_LOOK_EVERY 4u
+/* The strip begins this far in, bright: the first present stays for seconds.
+   When the game stops presenting, the strip goes on from where it was. */
+#define DITTO_FROM_MS 1000u
+#define DITTO_STEP_MS 100u
 #define LOAD_BYTES (O2N_LOADING_PIXELS * 4u)
 #define LOAD_SLOT ((LOAD_BYTES + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1))
 #define LOAD_LOOK_SIZE ((O2N_LOADING_GRID * GRID_STRIDE + 0xFFFu) & ~0xFFFu)
@@ -17562,6 +17569,9 @@ static struct {
     uint32_t cur;
     O2nLoading state;
     uint32_t *back; /* the picture's rows behind the bar */
+    O2nStripPlace strip[2]; /* with ditto: what is on each copy, */
+    uint64_t strip_ms, strip_at; /* its own time, and the start's when that was set */
+    uint8_t *work;
     uint64_t first, presents, look_ms;
 } g_load;
 
@@ -17570,7 +17580,9 @@ static void lscr_fini(void)
     block_free(&g_load.mem);
     block_free(&g_load.look);
     free(g_load.back);
+    free(g_load.work);
     g_load.back = NULL;
+    g_load.work = NULL;
     g_load.fenced[0] = g_load.fenced[1] = g_load.looking = false;
 }
 
@@ -17582,6 +17594,10 @@ static bool lscr_idle(uint32_t i)
 
 static bool lscr_make(void)
 {
+    const bool ditto = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO;
+    if (ditto && !o2n_strip_saved()) {
+        return false; /* the game's own picture, until there is a recording */
+    }
     const bool dark = g_o2n_gfx.loading_screen == O2N_LOADING_DARK;
     DkImageLayout layout;
     rgba_layout(&layout, DkImageFlags_Usage2DEngine | DkImageFlags_PitchLinear, O2N_LOADING_W,
@@ -17590,25 +17606,64 @@ static bool lscr_make(void)
         block_maker(2 * LOAD_SLOT, DkMemBlockFlags_Image | DkMemBlockFlags_CpuCached |
                                        DkMemBlockFlags_GpuCached);
     if (dkImageLayoutGetSize(&layout) > LOAD_SLOT || !(g_load.mem = memblock_create(&block)) ||
-        !(g_load.back = malloc(O2N_LOADING_BAR_H * O2N_LOADING_W * 4u))) {
+        !(ditto ? (void *)(g_load.work = malloc(O2N_STRIP_BAND_MAX))
+                : (void *)(g_load.back = malloc(O2N_LOADING_BAR_H * O2N_LOADING_W * 4u)))) {
         O2N_ERR("NVN: loading screen: no memory; the game's own picture stays");
         return false;
     }
     uint8_t *px = dkMemBlockGetCpuAddr(g_load.mem);
-    if (!o2n_loading_unpack(dark ? loading_dark_bin : loading_light_bin,
+    if (ditto) {
+        for (uint32_t i = 0; i < O2N_LOADING_PIXELS; i++) {
+            ((uint32_t *)(void *)px)[i] = 0xff000000u;
+        }
+    } else if (!o2n_loading_unpack(dark ? loading_dark_bin : loading_light_bin,
                             dark ? loading_dark_bin_size : loading_light_bin_size,
                             (uint32_t *)(void *)px)) {
         O2N_ERR("NVN: loading screen: its picture is damaged; the game's own picture stays");
         return false;
     }
     memcpy(px + LOAD_SLOT, px, LOAD_BYTES);
-    memcpy(g_load.back, px + O2N_LOADING_BAR_Y * O2N_LOADING_W * 4u,
-           O2N_LOADING_BAR_H * O2N_LOADING_W * 4u);
+    if (ditto) {
+        g_load.strip_ms = DITTO_FROM_MS;
+        for (uint32_t i = 0; i < 2; i++) {
+            uint32_t *at = (uint32_t *)(void *)(px + i * LOAD_SLOT) + O2N_STRIP_Y * O2N_LOADING_W;
+            while (o2n_strip_show(o2n_strip_saved(), &g_load.strip[i], at, g_load.work,
+                                  DITTO_FROM_MS) == O2N_STRIP_CHANGED) {
+            }
+        }
+    } else {
+        memcpy(g_load.back, px + O2N_LOADING_BAR_Y * O2N_LOADING_W * 4u,
+               O2N_LOADING_BAR_H * O2N_LOADING_W * 4u);
+    }
     dkMemBlockFlushCpuCache(g_load.mem, 0, 2 * LOAD_SLOT);
     for (uint32_t i = 0; i < 2; i++) {
         dkImageInitialize(&g_load.img[i], &layout, g_load.mem, i * LOAD_SLOT);
     }
     return true;
+}
+
+/* Asks the GPU for the samples of t; look has room for them. */
+static void grid_ask(NvnQueueHost *q, const NvnTexHost *t, DkMemBlock look, DkFence *fence)
+{
+    DkImageView v;
+    dkImageViewDefaults(&v, &t->img);
+    memset(dkMemBlockGetCpuAddr(look), PROBE_FILL, LOAD_LOOK_SIZE);
+    const DkGpuAddr to = dkMemBlockGetGpuAddr(look);
+    for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
+        texel_copy(q->cb, &v,
+                   (2 * (i % O2N_LOADING_GRID_W) + 1) * t->width / (2 * O2N_LOADING_GRID_W),
+                   (2 * (i / O2N_LOADING_GRID_W) + 1) * t->height / (2 * O2N_LOADING_GRID_H),
+                   to + i * GRID_STRIDE);
+    }
+    dkCmdBufSignalFence(q->cb, fence, true);
+}
+
+/* Whether sample i of a look is there and not black. */
+static bool grid_lit(DkMemBlock look, uint32_t i)
+{
+    const volatile uint8_t *at = dkMemBlockGetCpuAddr(look);
+    const uint32_t v = *(const volatile uint32_t *)(at + i * GRID_STRIDE);
+    return v != PROBE_FILL * 0x01010101u && texel_sum(v) > 24;
 }
 
 /* What the look that was asked for has seen, once the GPU has written it. */
@@ -17618,11 +17673,9 @@ static void lscr_seen(void)
         return;
     }
     g_load.looking = false;
-    const volatile uint8_t *at = dkMemBlockGetCpuAddr(g_load.look);
     uint32_t lit = 0;
     for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
-        const uint32_t v = *(const volatile uint32_t *)(at + i * GRID_STRIDE);
-        lit += o2n_loading_counts(i) && v != PROBE_FILL * 0x01010101u && texel_sum(v) > 24;
+        lit += o2n_loading_counts(i) && grid_lit(g_load.look, i);
     }
     const bool was = g_load.state.up;
     o2n_loading_look(&g_load.state, lit > 2, g_load.look_ms);
@@ -17638,19 +17691,40 @@ static void lscr_look(NvnQueueHost *q, const NvnTexHost *t, uint64_t ms)
     if (g_load.looking || g_load.presents % LOAD_LOOK_EVERY || !t->width || !t->height) {
         return;
     }
-    DkImageView v;
-    dkImageViewDefaults(&v, &t->img);
-    memset(dkMemBlockGetCpuAddr(g_load.look), PROBE_FILL, LOAD_LOOK_SIZE);
-    const DkGpuAddr to = dkMemBlockGetGpuAddr(g_load.look);
-    for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
-        texel_copy(q->cb, &v,
-                   (2 * (i % O2N_LOADING_GRID_W) + 1) * t->width / (2 * O2N_LOADING_GRID_W),
-                   (2 * (i / O2N_LOADING_GRID_W) + 1) * t->height / (2 * O2N_LOADING_GRID_H),
-                   to + i * GRID_STRIDE);
-    }
-    dkCmdBufSignalFence(q->cb, &g_load.look_fence, true);
+    grid_ask(q, t, g_load.look, &g_load.look_fence);
     g_load.looking = true;
     g_load.look_ms = ms;
+}
+
+/* Copy `to` brought on to ms: the bar, or with ditto the strip. False: the
+   recording is damaged. */
+static bool lscr_paint(uint32_t to, uint64_t ms, uint32_t done)
+{
+    const uint32_t row = O2N_LOADING_W * 4u;
+    uint8_t *px = (uint8_t *)dkMemBlockGetCpuAddr(g_load.mem) + to * LOAD_SLOT;
+    if (g_o2n_gfx.loading_screen == O2N_LOADING_DITTO) {
+        const uint64_t since = ms - g_load.strip_at;
+        g_load.strip_ms += since < DITTO_STEP_MS ? since : DITTO_STEP_MS;
+        g_load.strip_at = ms;
+        const O2nStripStep step =
+            o2n_strip_show(o2n_strip_saved(), &g_load.strip[to],
+                           (uint32_t *)(void *)(px + O2N_STRIP_Y * row), g_load.work,
+                           g_load.strip_ms);
+        if (step == O2N_STRIP_CHANGED) {
+            dkMemBlockFlushCpuCache(g_load.mem, to * LOAD_SLOT + O2N_STRIP_Y * row,
+                                    O2N_STRIP_H * row);
+        }
+        return step != O2N_STRIP_BAD;
+    }
+    static uint32_t bar[O2N_LOADING_BAR_W * O2N_LOADING_BAR_H];
+    o2n_loading_bar(bar, g_load.back, g_o2n_gfx.loading_screen == O2N_LOADING_DARK, done, ms);
+    const uint32_t first = O2N_LOADING_BAR_Y * row;
+    for (uint32_t y = 0; y < O2N_LOADING_BAR_H; y++) {
+        memcpy(px + first + y * row + O2N_LOADING_BAR_X * 4u, bar + y * O2N_LOADING_BAR_W,
+               O2N_LOADING_BAR_W * 4u);
+    }
+    dkMemBlockFlushCpuCache(g_load.mem, to * LOAD_SLOT + first, O2N_LOADING_BAR_H * row);
+    return true;
 }
 
 static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w, uint64_t ms,
@@ -17658,16 +17732,11 @@ static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHo
 {
     const uint32_t to = !g_load.cur;
     if (lscr_idle(to)) {
-        static uint32_t bar[O2N_LOADING_BAR_W * O2N_LOADING_BAR_H];
-        o2n_loading_bar(bar, g_load.back,
-                        g_o2n_gfx.loading_screen == O2N_LOADING_DARK, done, ms);
-        const uint32_t row = O2N_LOADING_W * 4u, first = O2N_LOADING_BAR_Y * row;
-        uint8_t *px = (uint8_t *)dkMemBlockGetCpuAddr(g_load.mem) + to * LOAD_SLOT + first;
-        for (uint32_t y = 0; y < O2N_LOADING_BAR_H; y++) {
-            memcpy(px + y * row + O2N_LOADING_BAR_X * 4u, bar + y * O2N_LOADING_BAR_W,
-                   O2N_LOADING_BAR_W * 4u);
+        if (!lscr_paint(to, ms, done)) {
+            O2N_ERR("NVN: loading screen: the recording is damaged; the game's own picture stays");
+            g_load.draws = false;
+            return;
         }
-        dkMemBlockFlushCpuCache(g_load.mem, to * LOAD_SLOT + first, O2N_LOADING_BAR_H * row);
         g_load.cur = to;
     }
     DkImageView from;
@@ -17678,6 +17747,139 @@ static void lscr_draw(NvnQueueHost *q, const DkImageView *screen, const NvnWinHo
     dkCmdBufBlitImage(q->cb, &from, &sr, screen, &dr, DkBlitFlag_FilterLinear, 0);
     dkCmdBufSignalFence(q->cb, &g_load.fence[g_load.cur], false);
     g_load.fenced[g_load.cur] = true;
+}
+
+/* --- the loading strip is recorded ---------------------------------------------------
+ *
+ * loading_screen = ditto, and no recording yet: after the start, the game's
+ * picture is looked at for the strip it shows while it loads a world. Then
+ * the strip's rows of its presents, 30 a second at most, are copied into
+ * slots in turn, for the thread of strip_file.c. */
+#define STRIP_LOOK_EVERY 2u
+#define STRIP_PITCH (O2N_LOADING_W * 4u)
+#define STRIP_SLOT                                                                                \
+    ((O2N_STRIP_PIXELS * 4u + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1))
+
+static struct {
+    DkMemBlock look, mem;
+    DkFence look_fence, fence[O2N_STRIP_SLOTS];
+    DkImage img[O2N_STRIP_SLOTS];
+    uint32_t ms[O2N_STRIP_SLOTS];
+    bool looking, off, on;       /* on: the strip is there */
+    uint32_t in, out, left_out;  /* pictures asked for, handed over, and without a free slot */
+    uint64_t presents, first, last;
+} g_strip;
+
+static void strip_fini(void)
+{
+    o2n_striprec_stop();
+    block_free(&g_strip.mem);
+    block_free(&g_strip.look);
+    g_strip.looking = g_strip.on = false;
+}
+
+static bool strip_start(uint64_t now)
+{
+    DkImageLayout layout;
+    rgba_layout(&layout, DkImageFlags_Usage2DEngine | DkImageFlags_PitchLinear, O2N_LOADING_W,
+                O2N_STRIP_H, STRIP_PITCH);
+    const DkMemBlockMaker block =
+        block_maker(O2N_STRIP_SLOTS * STRIP_SLOT,
+                    DkMemBlockFlags_Image | DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached);
+    if (dkImageLayoutGetSize(&layout) > STRIP_SLOT || !(g_strip.mem = memblock_create(&block)) ||
+        !o2n_striprec_start()) {
+        O2N_ERR("NVN: loading strip: no memory; it is not recorded in this run");
+        return false;
+    }
+    for (uint32_t i = 0; i < O2N_STRIP_SLOTS; i++) {
+        dkImageInitialize(&g_strip.img[i], &layout, g_strip.mem, i * STRIP_SLOT);
+    }
+    dkMemBlockFlushCpuCache(g_strip.mem, 0, O2N_STRIP_SLOTS * STRIP_SLOT);
+    g_strip.in = g_strip.out = g_strip.left_out = 0;
+    g_strip.first = g_strip.last = now;
+    g_strip.on = true;
+    O2N_INFO("NVN: loading strip: the game shows it; it is recorded");
+    return true;
+}
+
+/* Hands over what the GPU has copied. */
+static void strip_give(void)
+{
+    while (g_strip.out < g_strip.in) {
+        const uint32_t s = g_strip.out % O2N_STRIP_SLOTS;
+        if (dkFenceWait(&g_strip.fence[s], 0) != DkResult_Success) {
+            return;
+        }
+        dkMemBlockFlushCpuCache(g_strip.mem, s * STRIP_SLOT, STRIP_SLOT);
+        const uint8_t *px = (const uint8_t *)dkMemBlockGetCpuAddr(g_strip.mem) + s * STRIP_SLOT;
+        o2n_striprec_give(s, (const uint32_t *)(const void *)px, g_strip.ms[s]);
+        g_strip.out++;
+    }
+}
+
+static void strip_copy(NvnQueueHost *q, const NvnTexHost *t, uint64_t now)
+{
+    const uint32_t s = g_strip.in % O2N_STRIP_SLOTS;
+    if (g_strip.in - g_strip.out >= O2N_STRIP_SLOTS || !o2n_striprec_free(s)) {
+        g_strip.left_out++;
+        return;
+    }
+    DkImageView from, to;
+    dkImageViewDefaults(&from, &t->img);
+    from.format = nvn_window_raw_format(t->format); /* as the present copies it */
+    dkImageViewDefaults(&to, &g_strip.img[s]);
+    const uint32_t y = O2N_STRIP_Y * t->height / O2N_LOADING_H;
+    const DkImageRect sr = {0, y, 0, t->width, O2N_STRIP_H * t->height / O2N_LOADING_H, 1};
+    const DkImageRect dr = {0, 0, 0, O2N_LOADING_W, O2N_STRIP_H, 1};
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    dkCmdBufBlitImage(q->cb, &from, &sr, &to, &dr, DkBlitFlag_FilterLinear, 0);
+    dkCmdBufSignalFence(q->cb, &g_strip.fence[s], true);
+    g_strip.ms[s] = (uint32_t)(armTicksToNs(now - g_strip.first) / 1000000u);
+    g_strip.last = now;
+    g_strip.in++;
+}
+
+/* After the start, in q's commands after the game's picture t. */
+static void strip_record(NvnQueueHost *q, const NvnTexHost *t)
+{
+    const uint64_t now = armGetSystemTick();
+    if (g_strip.on) {
+        strip_give();
+        if (!o2n_striprec_done()) {
+            /* A little less than a step, or every other one of 60 a second is missed. */
+            if (armTicksToNs(now - g_strip.last) >= (O2N_STRIP_STEP_MS - 5u) * 1000000ull ||
+                !g_strip.in) {
+                strip_copy(q, t, now);
+            }
+        } else if (g_strip.out == g_strip.in && o2n_striprec_over()) {
+            O2N_INFO("NVN: loading strip: %u pictures copied, %u left out", g_strip.in,
+                     g_strip.left_out);
+            strip_fini();
+        }
+        return;
+    }
+    if (!g_strip.look && !(g_strip.look = probe_block(LOAD_LOOK_SIZE))) {
+        g_strip.off = true;
+        return;
+    }
+    if (g_strip.looking) {
+        if (dkFenceWait(&g_strip.look_fence, 0) != DkResult_Success) {
+            return;
+        }
+        g_strip.looking = false;
+        bool lit[O2N_LOADING_GRID];
+        for (uint32_t i = 0; i < O2N_LOADING_GRID; i++) {
+            lit[i] = grid_lit(g_strip.look, i);
+        }
+        if (o2n_strip_grid(lit)) {
+            g_strip.off = !strip_start(now);
+            return;
+        }
+    }
+    if (g_strip.presents++ % STRIP_LOOK_EVERY == 0) {
+        grid_ask(q, t, g_strip.look, &g_strip.look_fence);
+        g_strip.looking = true;
+    }
 }
 
 /* In q's commands after the game's picture t (NULL: it has none). */
@@ -17692,8 +17894,21 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
         if (g_load.look && !g_load.looking && lscr_idle(0) && lscr_idle(1)) {
             O2N_INFO("NVN: loading screen: over, its memory is given back");
             lscr_fini();
+            o2n_strip_drop();
             o2n_start_reads_end(true);
         }
+        if (g_load.look || g_strip.off || !t || !t->width || !t->height ||
+            !(g_strip.on || o2n_strip_wanted())) {
+            return;
+        }
+        NvnGuard sg;
+        if (GUARD_TRY(&sg)) {
+            guard_log("the loading strip's recording");
+            g_strip.off = true;
+            return;
+        }
+        strip_record(q, t);
+        GUARD_END(&sg);
         return;
     }
     NvnGuard g;
@@ -18427,6 +18642,7 @@ static uint32_t device_reset(void)
     bisect_fini();
     ovl_fini();
     lscr_fini();
+    strip_fini();
     if (g_load.started) { /* a second device: the game is past its start */
         g_load.failed = true;
         __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
