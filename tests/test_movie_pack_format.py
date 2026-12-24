@@ -21,9 +21,9 @@ class Pack(unittest.TestCase):
         new = webm(b"v" * 40)
         out = movies.fill_to(new, 4096, 16)
         self.assertEqual(len(out) % 16, 0)
-        _, _, contents, size, _ = movies.segment(out)
-        self.assertEqual(contents + size, 4096)
-        self.assertEqual(out[len(new)], movies.VOID)
+        segment = movies.segment(out)
+        self.assertEqual(segment.start + segment.size, 4096)
+        self.assertTrue(out.startswith(movies.VOID, len(new)))
         with self.assertRaises(movies.Error):
             movies.fill_to(new, len(new) + 16, 16)
 
