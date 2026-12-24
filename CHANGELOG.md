@@ -4,6 +4,17 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## Unreleased
+
+### Fixed
+
+- **Desktop app: building shaders no longer fills the memory** on a computer with
+  little of it free. The limit now stays in place there too.
+- **Desktop app: a missing tool of the app, such as ffmpeg, is put back** when the app
+  starts, or with **Use it at this app's version** under Setup.
+- **Desktop app: Copy the title only** shows its progress, a Stop button and, if it
+  fails, the reason.
+
 ## PKP1.4-pre3
 
 The third test build of PKP1.4. You must own the game and supply your own dump. No
