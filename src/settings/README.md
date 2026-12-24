@@ -28,6 +28,8 @@ AddressSanitizer).
 - `remove_page.cpp`: the Remove card, with Remove files and Uninstall game. What
   may go is decided by `o2n/remove.h`.
 - `console_tab.cpp`: the System and About tabs and the tab frame.
+- `update*.cpp`, `rescue*.cpp`: updates on the console, and the Rescue app.
+  `version_check.cpp` notices when the app and the runtime are two versions.
 - `platform.h`: everything the app asks of the console.
   `platform_switch.c` answers with pm:dmnt, pm:shell and ns;
   `platform_desktop.c` answers from environment variables, for screenshots.

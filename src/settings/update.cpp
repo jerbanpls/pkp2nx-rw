@@ -411,20 +411,21 @@ static void consoleCompatible(const Paths &p, const Release &r,
   Targets files(p);
   require(p.active == 1 || p.active == 2, conflict);
   require(exists(files.live[p.active]), conflict);
+  std::array<string, 3> live;
+  for (int i = 0; i < 3; i++)
+    live[i] = fingerprint(files.live[i]);
+  // One of the two may be here already. The app without its runtime (a
+  // homebrew store replaces only the app): the install brings the runtime.
   if (exists(files.live[0]))
     require(hex(reinterpret_cast<const unsigned char *>(
                     prefix(files.live[0], 64, 8).data()),
                 8) != r.build,
-            "This version is already installed.");
-  std::array<string, 3> live;
-  for (int i = 0; i < 3; i++) {
-    live[i] = fingerprint(files.live[i]);
-    if (i == 2)
-      continue; // the old name is removed whatever it holds
-    require(live[i] != (i ? r.app.hash : r.runtime.hash),
-            "Part of this version is already installed. Install the rest "
-            "with the PC.");
-  }
+            live[1] == r.app.hash
+                ? "This version is already installed."
+                : "The game is this version already, only this app is another. "
+                  "Copy PKP2NX.nro of " + r.version +
+                      " to the console, or copy the game again with the "
+                      "desktop app.");
   if (resume) {
     for (int i = 0; i < 3; i++)
       require(live[i] == last.old[i] && !exists(files.live[i] + ".prev"),

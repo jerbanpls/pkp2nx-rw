@@ -3,6 +3,7 @@
 #include "kit.hpp"
 #include "swupd_key.h"
 #include "update.hpp"
+#include "version_check.hpp"
 #include "log_bundle.hpp"
 #include <sstream>
 #include <cctype>
@@ -250,8 +251,27 @@ void prepareFolder() {
   }
 }
 
+void warnVersions() {
+  auto v = checkVersions(paths, O2N_VERSION);
+  if (!v.differs)
+    return;
+  // Sure of it: ask. The title may have been installed again since its last
+  // start: a hint, and the whole text on the Updates page.
+  if (v.installed)
+    confirm(versionNote(v, O2N_VERSION), "Check for update", [] { begin(false); });
+  else
+    toast("The game may be another version than this app. See System, Updates.");
+}
+
 brls::Box *controls() {
   auto box = card();
+  const string versions = versionNote(checkVersions(paths, O2N_VERSION), O2N_VERSION);
+  if (!versions.empty()) {
+    auto vn = note(versions, 17);
+    vn->setTextColor(color::warn());
+    vn->setMarginBottom(10);
+    box->addView(vn);
+  }
   auto state = note(config().enabled ? "Enabled. Checks are manual."
                                      : "Off. No automatic connections.",
                     17);

@@ -79,7 +79,8 @@ static void http() {
 }
 
 // Kill the child without unwinding anything. The next process sees only disk.
-static void cuts(const Paths &original, const Release &r, bool undo) {
+static void cuts(const Paths &original, const Release &r, bool undo,
+                 const string &app = "current") {
   for (int cut = 1; cut < 512; ++cut) {
     string base =
         original.root + (undo ? "-undo" : "-cut") + std::to_string(cut);
@@ -104,7 +105,7 @@ static void cuts(const Paths &original, const Release &r, bool undo) {
     if (canUndo(card))
       finish(card, true);
     assert(readFile(card.exefs + "/main", 128) == string(128, 'a'));
-    assert(readFile(card.root + "/PKP2NX.nro", 128) == "current");
+    assert(readFile(card.root + "/PKP2NX.nro", 256) == app);
     assert(readFile(card.root + "/Ounce2NX.nro", 128) == "legacy");
     if (WEXITSTATUS(result) == 0) {
       std::cout << (undo ? "Undo" : "Install") << " restart points " << cut - 1
@@ -439,6 +440,38 @@ static void consoleTests(const string &dir) {
     finish(n, true);
     assert(!fs::exists(n.root + "/Ounce2NX.nro") &&
            readFile(n.root + "/PKP2NX.nro", 64) == "current");
+  }
+  // A store put only the new settings app on the card: the release brings the runtime, and Undo and
+  // Rescue go back to what was there.
+  {
+    auto h = fresh("half");
+    sample = dir + "/mini";
+    const string app = readFile(sample + "/PKP2NX.nro", 256);
+    put(h.root + "/PKP2NX.nro", app);
+    auto rh = check(h, src);
+    stage(h, src, rh);
+    cuts(h, rh, false, app);
+    finish(h, false, &rh);
+    assert(installed(h, rh) && canUndo(h) && !status(h).empty());
+    cuts(h, rh, true, app);
+    Paths back{h.root + "-rescued", h.exefs + "-rescued", 1, h.rescue};
+    fs::copy(h.root, back.root, fs::copy_options::recursive);
+    fs::copy(h.exefs, back.exefs, fs::copy_options::recursive);
+    repair(back, scan(back));
+    assert(readFile(back.exefs + "/main", 128) == string(128, 'a') &&
+           readFile(back.root + "/PKP2NX.nro", 256) == app);
+    assert(status(back) == "Previous installation restored.");
+    keep(h);
+    rejected([&] { check(h, src); }); // both are there now
+    // The other way round, an older app with the release's runtime: it says what to do.
+    put(h.root + "/PKP2NX.nro", "older");
+    try {
+      check(h, src);
+      assert(false);
+    } catch (const std::runtime_error &e) {
+      assert(string(e.what()).find("Copy PKP2NX.nro of " + rh.version) != string::npos);
+    }
+    std::cout << "HALF_UPDATE_PASS" << std::endl;
   }
   // An abandoned download of another release does not block the next one.
   auto q = fresh("abandon");
