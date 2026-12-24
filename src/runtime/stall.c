@@ -428,7 +428,8 @@ static bool at_place(const O2nPeek *p, uint64_t caller)
 {
     const uint64_t start = caller - p->offset;
     const O2nGateModule *m = g_o2n_gate.modules, *end = m + g_o2n_gate.module_count;
-    while (m < end && !(m->start == start && !strcmp(m->name, p->module))) {
+    /* An unloaded module keeps its name and its start, but its end is 0. */
+    while (m < end && !(m->end && m->start == start && !strcmp(m->name, p->module))) {
         m++;
     }
     return m < end;
