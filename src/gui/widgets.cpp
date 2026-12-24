@@ -3,6 +3,8 @@
 
 #include "widgets.hpp"
 
+#include "paths.hpp"
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -55,31 +57,29 @@ std::string consoleSize(double bytes)
     return buf;
 }
 
+namespace
+{
+// "3 of 8 files"; empty when it is not known how much there is.
+std::string amount(const Task& t)
+{
+    if (t.total <= 0.0)
+        return {};
+    if (t.unit == "bytes")
+        return decimalBytes(t.done) + " of " + decimalBytes(t.total);
+    char numbers[96];
+    std::snprintf(numbers, sizeof(numbers), "%.0f of %.0f", t.done, t.total);
+    return t.unit.empty() ? numbers : numbers + (" " + t.unit);
+}
+} // namespace
+
+// "Copying: 3 of 8 files, 2 min left", or what of it there is.
 std::string progressText(const Task& t)
 {
-    std::string out = t.text;
-    if (t.total > 0.0)
-    {
-        std::string counts;
-        if (t.unit == "bytes")
-        {
-            counts = decimalBytes(t.done) + " of " + decimalBytes(t.total);
-        }
-        else
-        {
-            char buf[96];
-            std::snprintf(buf, sizeof(buf), "%.0f of %.0f", t.done, t.total);
-            counts = buf;
-            if (!t.unit.empty())
-                counts += " " + t.unit;
-        }
-        out = out.empty() ? counts : (out + ": " + counts);
-    }
-
-    if (!t.left.empty() && !out.empty())
-        out += ", " + t.left;
-
-    return out.empty() ? "Working\u2026" : out;
+    const std::string count = amount(t);
+    const std::string now   = t.text + (t.text.empty() || count.empty() ? "" : ": ") + count;
+    if (now.empty())
+        return "Working\u2026";
+    return t.left.empty() ? now : now + ", " + t.left;
 }
 
 float progressFraction(const Task& t)
@@ -89,42 +89,24 @@ float progressFraction(const Task& t)
     return -1.0f;
 }
 
+// Every mention of the home folder becomes ~.
 std::string tidy(const std::string& text)
 {
-#ifdef _WIN32
-    const char* rawHome = std::getenv("USERPROFILE");
-#else
-    const char* rawHome = std::getenv("HOME");
-#endif
-    if (!rawHome)
-        return text;
-    std::string home(rawHome);
-    while (home.size() > 1 && (home.back() == '/' || home.back() == '\\'))
-        home.pop_back();
+    const std::string home = homeFolder();
     if (home.size() < 2)
         return text;
-
     std::string out;
-    out.reserve(text.size());
-    size_t i = 0;
-    while (i < text.size())
+    size_t from = 0;
+    for (size_t at; (at = text.find(home, from)) != std::string::npos;)
     {
-        if (i + home.size() <= text.size() && text.compare(i, home.size(), home) == 0)
-        {
-            bool okBefore = (i == 0) || isHomeBoundaryBefore(text[i - 1]);
-            bool okAfter =
-                (i + home.size() == text.size()) || isHomeBoundaryAfter(text[i + home.size()]);
-            if (okBefore && okAfter)
-            {
-                out.push_back('~');
-                i += home.size();
-                continue;
-            }
-        }
-        out.push_back(text[i]);
-        ++i;
+        const size_t end = at + home.size();
+        const bool whole = (at == 0 || isHomeBoundaryBefore(text[at - 1])) &&
+                           (end == text.size() || isHomeBoundaryAfter(text[end]));
+        out.append(text, from, at - from);
+        out += whole ? '~' : text[at];
+        from = whole ? end : at + 1;
     }
-    return out;
+    return out.append(text, from);
 }
 
 std::string sentence(const std::string& s)
