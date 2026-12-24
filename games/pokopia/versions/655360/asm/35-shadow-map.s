@@ -15,9 +15,9 @@
 //! option = shadow:half off Shadow map: 1024
 //! option = shadow:small off Shadow map: 512
 //! option = shadow:off on Shadow map: Off
-//! note = shadow:half Coarser shadows
-//! note = shadow:small Even coarser shadows
-//! note = shadow:off Disables shadows (cloud shadows stay)
+//! note = shadow:half Shadows with half the detail
+//! note = shadow:small Shadows with a quarter of the detail
+//! note = shadow:off Nothing but the clouds throws a shadow
 //! patch = @shadow:half main+0x2573188 0xf100037f b:{made_half} the map is made
 //! patch = @shadow:half main+0x2131e2c 0xb86ad929 b:{chosen_half} a light's shadow is chosen
 //! patch = @shadow:half main+0x21295c8 0xb9400123 b:{setup_half} the shadow is set up

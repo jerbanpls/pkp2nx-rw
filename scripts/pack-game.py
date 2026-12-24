@@ -460,13 +460,12 @@ def run(argv):
 # --- new ---
 
 NEW_PROFILE = """\
-# Ounce2NX game profile (docs/profile.md). Patches go in patches/*.ini,
-# the paths on this machine in local.ini (git-ignored).
+# What PKP2NX has to know about this game. docs/profile.md explains the keys.
 name = {name}
 folder = {folder}
-# Generated once. Keep it: the console's save data follows it.
+# Never change this: the console files the player's save under it.
 title_id = 0x{tid:016x}
-# The update the patches are made for (0: the base game).
+# The update of the game that this is for; 0 is the game without one.
 version = {version}
 author = {author}
 """
