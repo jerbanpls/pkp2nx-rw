@@ -377,8 +377,8 @@ static Result make_thread(int *core, uint32_t *cores)
     *cores = g_o2n_gate.service3 ? FOURTH_CORES : CORES;
     rc = threadCreate(&g_thread, service_main, NULL, NULL, SERVICE_STACK, SERVICE_PRIORITY, *core);
     if (R_FAILED(rc) && g_o2n_gate.service3) {
-        O2N_ERR("gfx: service thread on core 3: 0x%x; it runs on core %d (fourth_core has no "
-                "effect)",
+        O2N_ERR("gfx: service thread refused on core 3: 0x%x; it goes to core %d, so fourth_core "
+                "does nothing",
                 rc, CORE);
         g_o2n_gate.service3 = false;
         return make_thread(core, cores);
@@ -388,7 +388,8 @@ static Result make_thread(int *core, uint32_t *cores)
     }
     rc = svcSetThreadCoreMask(g_thread.handle, -3, *cores); /* -3: the ideal core stays */
     if (R_FAILED(rc)) {
-        O2N_ERR("gfx: service thread core mask 0x%x: 0x%x; it stays on core %d", *cores, rc,
+        O2N_ERR("gfx: service thread cannot have core mask 0x%x: 0x%x; it remains on core %d",
+                *cores, rc,
                 *core);
     }
     rc = threadStart(&g_thread);

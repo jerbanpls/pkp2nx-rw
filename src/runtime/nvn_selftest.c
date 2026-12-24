@@ -457,7 +457,7 @@ static bool vpool_depth(const Blob *vpool, const Blob *tex, const Blob *ref, Vpo
         nvn.TextureBuilderGetStorageClass(&b) != 0x105 || !(depth = texture_new(&b, vpool, PAGE))) {
         return false;
     }
-    STEP("reference depth texture in the self-test's pool");
+    STEP("depth texture to compare with, in the test's pool");
     if (!(depth_ref = texture_new(&b, &shared.pool, AT_REF + PAGE)) ||
         !depth_copies(depth, depth_ref, &d->words)) {
         return false;
@@ -538,7 +538,7 @@ static bool vpool_test(void *arg)
     STEP("reference texture in the self-test's pool");
     if (!(ref = texture_new(&b, &shared.pool, AT_REF)) ||
         !colour_same(tex, ref, "GPU copy from the texture",
-                     "texture reads as the same texture in a normal pool")) {
+                     "the same picture out of this texture and one in a normal pool")) {
         return false;
     }
     /* Virtual pools work, whatever comes of depth. */
@@ -604,11 +604,11 @@ static bool gb_steps(uint64_t at)
     STEP("reference texture in the self-test's pool");
     if (!(ref = texture_new(&b, &shared.pool, AT_REF)) || !cmd_new() ||
         !colour_same(tex, ref, "GPU copy from the texture",
-                     "the texture reads as the same texture in a normal pool")) {
+                     "the same picture out of the texture and one in a normal pool")) {
         return false;
     }
     /* The exception entry maps the page again, and counts that. */
-    STEP("a CPU read of a page given back");
+    STEP("the CPU reads a page that went back");
     uint64_t faults = __atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED);
     test.got = *(volatile uint32_t *)(uintptr_t)(at + PAGE + 0x40);
     if (test.got || __atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED) != faults + 1 ||
@@ -633,7 +633,8 @@ static bool gb_steps(uint64_t at)
 static bool gb_test(void *arg)
 {
     (void)arg;
-    STEP("the runtime's side range (none without lazy memory: not tested, so off)");
+    STEP("the runtime's side range (there is none without lazy memory, so this stays untested and "
+         "off)");
     uint64_t side = g_o2n_gate.lazy_side, at = side + O2N_SIDE_SIZE - GB_SIZE;
     if (!side || !test.ctl || o2n_commit_svc_map(at, GB_SIZE) != 0) {
         return false;
@@ -641,7 +642,7 @@ static bool gb_test(void *arg)
     bool ok = gb_steps(at);
     test_finalize(); /* maps what the pool still has out */
     if (o2n_commit_svc_unmap(at, GB_SIZE) != 0) {
-        O2N_ERR("NVN self-test: giving the side range's 4 MiB back failed");
+        O2N_ERR("NVN self-test: could not give back the 4 MiB of the side range");
     }
     (void)o2n_gb_forget(&g_o2n_gb, at, GB_SIZE);
     return ok;
@@ -724,11 +725,11 @@ static bool ximg_test(void *arg)
     STEP("reference texture in the self-test's pool");
     if (!(ref = texture_new(&b, &shared.pool, AT_REF)) || !cmd_new() ||
         !colour_same(tex, ref, "GPU copy from the colour texture",
-                     "the colour texture reads as the same texture in a normal pool")) {
+                     "the same picture out of the colour texture and one in a normal pool")) {
         return false;
     }
     if (g_nvn_vp_rekind != 1) {
-        STEP("done (no depth texture: depth kinds failed the virtual pool test)");
+        STEP("passed (no depth texture was used: depth kinds had failed the virtual pool test)");
         return true;
     }
     STEP("depth texture");
@@ -737,7 +738,7 @@ static bool ximg_test(void *arg)
         return false;
     }
     nv_step("+ depth mapping");
-    STEP("reference depth texture in the self-test's pool");
+    STEP("depth texture to compare with, in the test's pool");
     if (!(depth_ref = texture_new(&b, &shared.pool, AT_REF + PAGE)) ||
         !depth_copies(depth, depth_ref, words)) {
         return false;
@@ -808,7 +809,7 @@ static bool ximg_offpage_test(void *arg)
     if (!record_done()) {
         return false;
     }
-    STEP("the depth texture off its page reads as the one on its page");
+    STEP("the depth texture inside a page gives the same as the one at a page's start");
     if (!back_same(DEPTH, DEPTH_REF, SMALL_BYTES)) {
         return false;
     }
@@ -816,11 +817,11 @@ static bool ximg_offpage_test(void *arg)
     if (!(test.got = *back_words(DEPTH))) {
         return false;
     }
-    STEP("the colour texture in its first page keeps its words");
+    STEP("the depth texture's first page has a colour texture too, still unharmed");
     if (!back_same(FIRST, REF, SMALL_BYTES)) {
         return false;
     }
-    STEP("the colour texture in its last page keeps its words");
+    STEP("the depth texture's last page has a colour texture too, still unharmed");
     return back_same(LAST, REF, SMALL_BYTES);
 }
 
@@ -1001,7 +1002,7 @@ static bool remake_test(void *arg)
         test.got = word;
         return false;
     }
-    STEP("pools made again and over a fresh copy");
+    STEP("new pools, over the old data and over a fresh copy");
     if (!(pool = pool_new(flags, test.mem, DATA_POOL)) ||
         !(fresh_pool = pool_new(flags, fresh, DATA_POOL)) || !(tex = texture_new(&b, pool, 0)) ||
         !(fresh_tex = texture_new(&b, fresh_pool, 0)) || !cmd_new()) {
@@ -1048,9 +1049,9 @@ static bool flat_steps(Blob *pool, uint8_t *mem)
         bool write;
     } k_times[4] = {
         {"a large flat texture converted at nvnTextureInitialize", true},
-        {"its data written again and the texture made again", true},
+        {"texture made anew after its data was written once more", true},
         {"the texture made again without a write", false},
-        {"the texture made again before its data is written again", false},
+        {"texture made anew before its data was written once more", false},
     };
     const uint32_t off = DATA_POOL / 2;
     Blob b, *tex;
@@ -1075,7 +1076,7 @@ static bool flat_steps(Blob *pool, uint8_t *mem)
         obj_finalize(tex);
     }
     /* How a game may load again: the texture first, then its file. */
-    STEP("its data written again after init and flushed");
+    STEP("data written once more after the init, then flushed");
     flat_write(mem + off, (uint32_t)size);
     nvn.MemoryPoolFlushMappedRange(pool, off, size);
     if (!flat_converted(mem + off)) {
@@ -1125,7 +1126,7 @@ static bool rawinit_test(void *arg)
         memcpy(&test.got, late + 32, 4);
         return false;
     }
-    STEP("a texture made again over data converted at a flush");
+    STEP("second texture over data that a flush had converted");
     obj_finalize(late_tex);
     if (!(late_tex = texture_new(&b, late_pool, 0))) {
         return false;
@@ -1146,7 +1147,7 @@ static bool rawinit_test(void *arg)
 
     /* Another texture over the first level and a second one: only that is new
        data. */
-    STEP("a texture with more levels over the same data");
+    STEP("second texture, with more levels, over that data");
     Blob two, *levels;
     texture_describe(&two, FORMAT_BC1, DATA_SIDE, 2);
     size_t size = nvn.TextureBuilderGetStorageSize(&two);
@@ -1214,7 +1215,7 @@ static const NvnCopyRegion k_volume = {0, 0, 0, VOL_SIDE, VOL_SIDE, VOL_SLICES};
 /* The test goes on: the later steps say more about what is wrong. */
 static void vol_fail(const char *what, uint32_t got)
 {
-    O2N_INFO("NVN self-test: 3D slices: \"%s\" failed (texel %u reads 0x%08x)", what, vol.at, got);
+    O2N_INFO("NVN self-test: 3D slices: FAILED at \"%s\" (texel %u is 0x%08x)", what, vol.at, got);
     if (!vol.fail) {
         vol.fail = what;
         vol.fail_got = got;
@@ -1257,14 +1258,15 @@ static bool vol_check(const char *when, const uint32_t *want, bool *late)
     if (ok) {
         return true;
     }
-    O2N_INFO("NVN self-test:   wanted 0x%08x 0x%08x 0x%08x 0x%08x; texel %u (slice %u) is off",
+    O2N_INFO("NVN self-test:   expected 0x%08x 0x%08x 0x%08x 0x%08x; the wrong one is texel %u "
+             "(slice %u)",
              want[0], want[1], want[2], want[3], vol.at, vol.at / VOL_SLICE);
     nvn.QueueFinish(&shared.queue);
     svcSleepThread(100000000ll);
     vol_read(vol.tex, &k_volume);
     *late = vol_is(VOL_SLICES, want, NULL, NULL);
-    O2N_INFO("NVN self-test:   read again after the queue finished and 100 ms: 0x%08x 0x%08x "
-             "0x%08x 0x%08x (%s)",
+    O2N_INFO("NVN self-test:   the same with the queue done and 100 ms later: 0x%08x 0x%08x 0x%08x "
+             "0x%08x (%s)",
              px[0], px[VOL_SLICE], px[2 * VOL_SLICE], px[3 * VOL_SLICE],
              *late ? "right now: the write landed late" : "still off");
     return false;
@@ -1380,7 +1382,7 @@ static bool vol_clears(const uint32_t *start)
              vol.px[0], vol.px[VOL_SIDE - 1],
              both ? "both landed" : "want 0xff0000ff, 0xffff0000");
     if (!both) {
-        vol_fail("the second of two clears of a 2D texture in one list", vol.px[vol.at]);
+        vol_fail("two clears of one 2D texture in a list, the second", vol.px[vol.at]);
     }
 
     STEP("clear of slice 3");
@@ -1392,8 +1394,8 @@ static bool vol_clears(const uint32_t *start)
         return false;
     }
     const uint32_t want3[VOL_SLICES] = {start[0], start[1], start[2], RED};
-    if (!vol_check("the clear of slice 3 alone (the region's z)", want3, &late)) {
-        vol_fail(late ? "slice 3 cleared alone (read right only after a wait)"
+    if (!vol_check("slice 3 cleared, chosen by the region's z", want3, &late)) {
+        vol_fail(late ? "slice 3 cleared, chosen by the region's z (right only once waited for)"
                       : "only slice 3 cleared, by the region's z",
                  vol.px[vol.at]);
     }
@@ -1409,14 +1411,14 @@ static bool vol_clears(const uint32_t *start)
         return false;
     }
     const uint32_t want[VOL_SLICES] = {start[0], start[1] | 0xFF, RED, RED};
-    if (!vol_check("slice 1's red channel then slice 2 by the view, in one list", want, &late)) {
+    if (!vol_check("in one list: red of slice 1, then slice 2 through the view", want, &late)) {
         static const char *const k_what[VOL_SLICES][2] = {
-            {"slice 0 left as it was", "slice 0 left as it was (after a wait)"},
-            {"slice 1's red channel cleared (first in its list)",
-             "slice 1's red channel cleared (read right only after a wait)"},
-            {"slice 2 cleared by the view (second in its list)",
-             "slice 2 cleared by the view (read right only after a wait)"},
-            {"slice 3 kept its clear", "slice 3 kept its clear (after a wait)"},
+            {"slice 0 left as it was", "slice 0 still unharmed (once waited for)"},
+            {"red of slice 1 cleared, the list's first clear",
+             "red of slice 1 cleared (right only once waited for)"},
+            {"slice 2 cleared through the view, the list's second clear",
+             "slice 2 cleared through the view (right only once waited for)"},
+            {"slice 3 kept its clear", "slice 3 still cleared (once waited for)"},
         };
         vol_fail(k_what[vol.at / VOL_SLICE][late], vol.px[vol.at]);
     }
@@ -1479,7 +1481,7 @@ static bool vol_target(void)
 {
     static uint32_t before[VOL_TEXELS];
     const float green[4] = {0, 1, 0, 1};
-    STEP("clear of slice 1 bound as a render target");
+    STEP("slice 1 cleared as render target");
     memcpy(before, vol.px, sizeof(before));
     Blob view;
     nvn.TextureViewSetDefaults(&view);
@@ -1497,7 +1499,7 @@ static bool vol_target(void)
         if (vol.px[i] != (slice1 ? GREEN : before[i])) {
             vol.at = i;
             vol_fail(slice1 ? "slice 1 cleared as a render target"
-                            : "the other slices left by a render target clear of slice 1",
+                            : "slice 1 cleared as render target, the others unharmed",
                      vol.px[i]);
             break;
         }
@@ -1527,7 +1529,7 @@ static bool slice_test(void *arg)
     const uint32_t cleared[] = {start[0], start[1] | 0xFF, RED, start[2], start[3]};
     if (!vol_beside_kept("the clears", cleared, 5, &first)) {
         vol.at = 0;
-        vol_fail("memory around the texture left as it was (after the clears)", (uint32_t)first);
+        vol_fail("nothing written outside the texture by the clears", (uint32_t)first);
     }
     if (!vol_copies(now)) {
         return false;
@@ -1536,7 +1538,7 @@ static bool slice_test(void *arg)
     const uint32_t copied[] = {now[1], now[3]};
     if (!vol_beside_kept("the copies and blits", copied, 2, &first)) {
         vol.at = 0;
-        vol_fail("memory around the texture left as it was (after the copies and blits)",
+        vol_fail("nothing written outside the texture by copies and blits",
                  (uint32_t)first);
     }
     if (!vol_target()) {
@@ -1608,7 +1610,7 @@ static bool dlss_picture_ok(const DlssFormat *f, const uint32_t *out)
             return false;
         }
     }
-    STEP("red and blue at the edges, top and bottom the other way round");
+    STEP("edges blue and red swapped, and upside down");
     for (int y = 0; y < DLSS_OUT; y++) {
         if (y >= half - 2 && y < half + 2) {
             continue; /* the filter mixes the halves here */
@@ -1620,7 +1622,7 @@ static bool dlss_picture_ok(const DlssFormat *f, const uint32_t *out)
         }
     }
     /* A plain copy of texels would have no mixed column. */
-    STEP("red and blue mixed at the seam (filtered)");
+    STEP("the seam a filtered mix of red and blue");
     const uint32_t *row = &out[DLSS_OUT / 4 * DLSS_OUT];
     const uint32_t full_red = dlss_bits(f, f->red, R), full_blue = dlss_bits(f, f->blue, B);
     for (int x = half - 2; x < half + 2; x++) {
@@ -1905,8 +1907,8 @@ static void decide_virtual_pools(void)
                  "right after zero pages went back, a virtual pool's map waited for its use, a "
                  "texture's window was mapped and a CPU touch mapped a page again");
     } else {
-        O2N_ERR("NVN self-test: memory given back from GPU-only pools FAILED at \"%s\" (0x%x); "
-                "none is given back from the games' pools",
+        O2N_ERR("NVN self-test: giving memory back from GPU-only pools FAILED at \"%s\" (0x%x); "
+                "pools of the game keep theirs",
                 test.step, test.got);
     }
 }
@@ -1919,8 +1921,8 @@ static void decide_image_mappings(void)
     nv_step("before");
     bool ok = test_run(ximg_test, &depth);
     nv_step("after");
-    O2N_INFO_LONG("NVN self-test: GPU driver memory (GetStatus, KiB) for image mappings of the "
-                  "runtime's own over 128 KiB: %s",
+    O2N_INFO_LONG("NVN self-test: what 128 KiB of image mappings cost the GPU driver (GetStatus, "
+                  "KiB): %s",
                   g_nv_steps.text);
     g_nvn_ximg_test = verdict(ok);
     if (ok) {
@@ -1947,8 +1949,8 @@ static void decide_image_mappings(void)
                  "that does, and the colour textures beside it on its first and last page are "
                  "intact");
     } else {
-        O2N_ERR("NVN self-test: a depth texture that does not start on a 64 KiB page FAILED at "
-                "\"%s\" (0x%08x); the runtime does not draw such depth textures of games",
+        O2N_ERR("NVN self-test: depth textures that begin inside a 64 KiB page FAILED at \"%s\" "
+                "(0x%08x); draws of games go without such textures",
                 test.step, test.got);
     }
 }
@@ -1966,8 +1968,8 @@ static void decide_cut_textures(void)
             O2N_INFO("NVN self-test: textures with levels left out work in a pool the CPU may "
                      "touch, too (what is there at init is converted from the cut on)");
         } else {
-            O2N_ERR("NVN self-test: textures with levels left out in a pool the CPU may touch "
-                    "FAILED at \"%s\" (0x%08x); no level is left out of those",
+            O2N_ERR("NVN self-test: cutting levels off textures in pools the CPU can reach FAILED "
+                    "at \"%s\" (0x%08x); those textures stay whole",
                     test.step, test.got);
         }
     } else {
@@ -2011,8 +2013,8 @@ static void report_converted_data(void)
                  "over it converts nothing again but levels that the first did not have; "
                  "mostly flat data is converted again when it is written again");
     } else {
-        O2N_ERR("NVN self-test: Switch 2 tiled data already in a CPU-visible texture at init "
-                "FAILED at \"%s\" (0x%08x); in such textures 32-byte chunks may be swapped",
+        O2N_ERR("NVN self-test: converting Switch 2 tiling that the CPU wrote before the init "
+                "FAILED at \"%s\" (0x%08x); such textures may show pairs of 32-byte pieces swapped",
                 test.step, test.got);
     }
 }
@@ -2022,8 +2024,8 @@ static void report_effects(void)
     for (int i = 0; i < 2; i++) {
         DlssFormat f = k_dlss_formats[i];
         if (test_run(dlss_test, &f)) {
-            O2N_INFO("NVN self-test: the DLSS stand-in works in format 0x%x: an 8x8 picture "
-                     "fills a 16x16 output, filtered and the right way up",
+            O2N_INFO("NVN self-test: DLSS stand-in: with format 0x%x an 8x8 picture comes out as "
+                     "16x16, smooth and not upside down",
                      f.format);
         } else {
             O2N_ERR("NVN self-test: the DLSS stand-in FAILED in format 0x%x at \"%s\" (0x%08x); "
@@ -2037,8 +2039,8 @@ static void report_effects(void)
                  "copied out, 3 blitted out, 2 blitted into, 1 cleared as a render target; 0 "
                  "and the memory around stay)");
     } else {
-        O2N_ERR("NVN self-test: clears, copies and blits of single slices of a 3D texture FAILED "
-                "at \"%s\" (0x%08x); volume effects of games may show wrong slices",
+        O2N_ERR("NVN self-test: single slices of 3D textures (clear, copy, blit) FAILED at \"%s\" "
+                "(0x%08x); fog and other volumes in games can come out wrong",
                 test.step, test.got);
     }
 }
@@ -2052,12 +2054,13 @@ static bool run_frame(Blob *cmd, void *ctl, const Blob *target)
     static const float colour[4] = {1.0f, 0.5f, 0.25f, 1.0f};
     uint64_t handle = record_clear(cmd, ctl, AT_CMD, CMD_SIZE, target, colour);
     if (!handle) {
-        O2N_ERR("NVN self-test: the recording has no handle");
+        O2N_ERR("NVN self-test: recording gave no handle");
         return false;
     }
     int waited = submit_wait(handle);
     uint32_t px = target_texel(AT_TARGET);
-    O2N_INFO("NVN self-test: sync wait %d, pixel 0x%08x (expected about 0xff4080ff)", waited, px);
+    O2N_INFO("NVN self-test: sync wait %d, pixel 0x%08x (0xff4080ff or close to it is right)",
+             waited, px);
     bool ok = sync_passed(waited) && (px & 0xFF) == 0xFF && near_level(px >> 8 & 0xFF, 0x7F) &&
               near_level(px >> 16 & 0xFF, 0x3F) && px >> 24 == 0xFF;
     ok &= texel_test();
@@ -2067,7 +2070,8 @@ static bool run_frame(Blob *cmd, void *ctl, const Blob *target)
         late_submit_test();
         ok &= guard_test(ok);
     } else {
-        O2N_INFO("NVN self-test: the checks that decide nothing run only with Diagnostics on");
+        O2N_INFO("NVN self-test: Diagnostics is off, so checks that nothing depends on are left "
+                 "out");
     }
     decide_virtual_pools();
     decide_image_mappings();
@@ -2087,7 +2091,7 @@ static bool run_target(void *ctl)
     static Blob target, cmd;
     Blob b;
     size_t size = target_describe(&b, AT_TARGET);
-    O2N_INFO("NVN self-test: 64x64 linear RGBA8 render target needs 0x%lx bytes",
+    O2N_INFO("NVN self-test: a linear RGBA8 render target of 64x64 takes 0x%lx bytes",
              (unsigned long)size);
     if (size > AT_CMD || !nvn.TextureInitialize(&target, &b)) {
         return false;

@@ -713,8 +713,8 @@ static void map_for_svc(uint64_t addr, uint64_t size, uint32_t svc)
     (void)map_given_back(addr, size, svc);
     const uint32_t rc = map_lazy(addr, size);
     if (rc && !count_one(&told)) {
-        O2N_ERR("lazy memory: mapping [0x%lx, +0x%lx) before svc 0x%x failed: 0x%x, %lu MiB "
-                "mapped",
+        O2N_ERR("lazy memory: could not map [0x%lx, +0x%lx) for svc 0x%x: 0x%x, with %lu MiB "
+                "mapped by now",
                 LU(addr), LU(size), svc, rc, LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }
 }
@@ -795,12 +795,12 @@ static void check_unmapped(uint32_t n, const uint64_t *in, uint32_t rc)
             return;
         }
         if (given) {
-            O2N_ERR("game memory: svc 0x%x (%s) failed with 0x%x and x%d = 0x%lx is in a chunk "
-                    "own-memory reclaims gave back; nothing mapped it before the call",
+            O2N_ERR("game memory: svc 0x%x (%s) returned 0x%x: x%d = 0x%lx points into a chunk "
+                    "that own-memory reclaims took, and it was not put back before the call",
                     n, o2n_gate_svc_name(n), rc, i, LU(in[i]));
         } else {
-            O2N_ERR("lazy memory: svc 0x%x (%s) failed with 0x%x and x%d = 0x%lx is an "
-                    "unmapped heap chunk; nothing mapped it before the call",
+            O2N_ERR("lazy memory: svc 0x%x (%s) returned 0x%x: x%d = 0x%lx points into a heap "
+                    "chunk without memory, and none was put there before the call",
                     n, o2n_gate_svc_name(n), rc, i, LU(in[i]));
         }
         return;
@@ -1088,16 +1088,17 @@ static void set_lazy_heap(Call *c, uint64_t want)
         return;
     }
     if (want > g_o2n_gate.lazy_cap) {
-        O2N_ERR("game SetHeapSize(0x%lx): larger than the lazy heap range (0x%lx); "
-                "returning OutOfMemory",
+        O2N_ERR("game SetHeapSize(0x%lx): the lazy heap has room for 0x%lx only; the game gets "
+                "OutOfMemory",
                 LU(want), LU(g_o2n_gate.lazy_cap));
         answer(c, RC_OUT_OF_MEMORY, 0);
         return;
     }
     const uint64_t old = __atomic_exchange_n(&g_o2n_commit.limit, want, __ATOMIC_ACQ_REL);
-    O2N_INFO("game SetHeapSize(0x%lx): lazy heap at 0x%lx (was 0x%lx), %lu MiB mapped%s", LU(want),
+    O2N_INFO("game SetHeapSize(0x%lx): the lazy heap is at 0x%lx and had size 0x%lx, with %lu MiB "
+             "in memory%s", LU(want),
              LU(g_o2n_gate.lazy_base), LU(old), LU(o2n_commit_bytes(&g_o2n_commit) >> 20),
-             want < old ? "; chunks above the new size stay mapped (not released)" : "");
+             want < old ? "; what lies past the new end keeps its memory" : "");
     answer(c, 0, g_o2n_gate.lazy_base);
 }
 
@@ -1136,14 +1137,14 @@ static void set_kernel_heap(Call *c, uint64_t want)
             size = end - start;
         }
     }
-    O2N_INFO("game SetHeapSize(0x%lx): kernel heap start 0x%lx (region 0x%lx before the "
-             "call), launcher base 0x%lx, real size 0x%lx after %d call(s) -> 0x%x",
+    O2N_INFO("game SetHeapSize(0x%lx): the kernel's heap begins at 0x%lx (its region at 0x%lx "
+             "until now), the launcher at 0x%lx; size really set 0x%lx, by %d call(s) -> 0x%x",
              LU(want), LU(start), LU(region), LU(base), LU(size), calls, rc);
     if (rc) {
         answer(c, rc, 0);
     } else if (start + size != end || start > base || (want && !heap_block_covers(game, want))) {
-        O2N_ERR("heap: cannot give the game [0x%lx, 0x%lx): kernel heap [0x%lx, 0x%lx); "
-                "returning OutOfMemory",
+        O2N_ERR("heap: the game should have [0x%lx, 0x%lx), but the kernel's heap is [0x%lx, "
+                "0x%lx); it gets OutOfMemory",
                 LU(game), LU(end), LU(start), LU(start + size));
         answer(c, RC_OUT_OF_MEMORY, 0);
     } else {
@@ -1268,8 +1269,8 @@ static void svc_get_info(Call *c)
     get_info(c);
     for (size_t i = 0; i < O2N_ARRAY_SIZE(ids); i++) {
         if ((uint32_t)c->in[1] == ids[i] && !count_one(&told[i])) {
-            O2N_INFO("game GetInfo %u (handle 0x%lx, sub %lu) -> 0x%x, 0x%lx (%lu MiB) %s; first "
-                     "use of this ID",
+            O2N_INFO("game GetInfo %u (handle 0x%lx, sub %lu) -> 0x%x, 0x%lx (%lu MiB) %s; not "
+                     "asked for before",
                      ids[i], LU(c->in[2]), LU(c->in[3]), (uint32_t)c->r[0], LU(c->r[1]),
                      LU(c->r[1] >> 20), c->note);
         }
@@ -1302,11 +1303,10 @@ static void svc_map_shared(Call *c)
         return;
     }
     c->r[0] = RC_CURRENT_MEMORY;
-    c->note = "(in a region the game is not told of: answered as in use)";
+    c->note = "(part of a region hidden from the game, so it is told the place is taken)";
     if (count_one(&told) < 4) {
-        O2N_INFO("svc 0x%x at 0x%lx+0x%lx: in the kernel's heap or alias region, which "
-                 "the game is not told of; answered InvalidCurrentMemory so that it "
-                 "picks another address",
+        O2N_INFO("svc 0x%x at 0x%lx+0x%lx lies in a heap or alias region of the kernel that is "
+                 "hidden from the game; InvalidCurrentMemory makes it try elsewhere",
                  c->n, LU(c->in[1]), LU(c->in[2]));
     }
 }
@@ -1549,8 +1549,8 @@ static void svc_sleep_thread(Call *c)
         add64(&g_o2n_gate_sleeps.yields, 1);
         if (!__atomic_load_n(&told, __ATOMIC_RELAXED) &&
             !__atomic_exchange_n(&told, true, __ATOMIC_RELAXED)) {
-            O2N_INFO("game yields (svcSleepThread %ld) become %u us sleeps, so a spinning "
-                     "thread cannot starve lower-priority threads on its core",
+            O2N_INFO("game yields (svcSleepThread %ld) are made sleeps of %u us: otherwise a "
+                     "thread that spins keeps those of lower priority off its core",
                      (long)ns, (unsigned)(O2N_GATE_YIELD_SLEEP_NS / 1000));
         }
         c->r[0] = O2N_GATE_YIELD_SLEEP_NS;
@@ -1646,7 +1646,7 @@ static void svc_arbitrate_lock(Call *c)
     }
     add64(word ? &s->lock_spin_moved : &s->lock_spin_freed, 1); /* moved: it has a new owner */
     c->r[0] = 0;
-    c->note = "(the lock was freed while the gate checked it)";
+    c->note = "(unlocked while the gate was looking at it)";
 }
 
 static void svc_get_tick(Call *c)
@@ -1690,7 +1690,8 @@ static void svc_connect_port(Call *c)
         pass_on(c);
     }
     if (waits) {
-        O2N_INFO("game ConnectToNamedPort(\"%s\"): waited %d ms for a session slot", name,
+        O2N_INFO("game ConnectToNamedPort(\"%s\"): got a session after %d ms, as none was free",
+                 name,
                  waits * WAIT_MS);
     }
     if (succeeded(c)) {
@@ -1758,12 +1759,12 @@ static void check_retries(const Call *c, const O2nIpcCall *ipc)
     char where[48];
     describe_site(c, where);
     if (ipc->req.domain) {
-        O2N_ERR("game retried ipc %s.%u cmd %u %u times, failing every time (last 0x%x), "
-                "at %s; stopping it",
+        O2N_ERR("game stopped: ipc %s.%u cmd %u was tried %u times and never worked (last 0x%x), "
+                "at %s",
                 ipc->name, ipc->req.object_id, ipc->req.cmd, ipc->streak, ipc->result, where);
     } else {
-        O2N_ERR("game retried ipc %s cmd %u %u times, failing every time (last 0x%x), at %s; "
-                "stopping it",
+        O2N_ERR("game stopped: ipc %s cmd %u was tried %u times and never worked (last 0x%x), at "
+                "%s",
                 ipc->name, ipc->req.cmd, ipc->streak, ipc->result, where);
     }
     o2n_gate_log_backtrace(O2N_LOG_ERROR, c->fp);
@@ -1817,7 +1818,8 @@ static void svc_send_request_async(Call *c)
         map_for_ipc(c->n, 0, (void *)(uintptr_t)c->r[1], (size_t)c->r[2], true);
     }
     pass_on(c);
-    O2N_INFO("ipc %s: async request -> 0x%x (response not traced)", name, (uint32_t)c->r[0]);
+    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)",
+             name, (uint32_t)c->r[0]);
 }
 
 /* ---- What the game says ---- */
@@ -1912,8 +1914,7 @@ static void not_implemented(Call *c)
     if (!count_one(&g_unknown_told[c->n - TRACKED_SVCS])) {
         char where[48];
         describe_site(c, where);
-        O2N_ERR("svc 0x%x at %s has no Switch 1 equivalent; returning 0x%x "
-                "(NotImplemented)",
+        O2N_ERR("svc 0x%x at %s does not exist on a Switch 1; the game gets 0x%x (NotImplemented)",
                 c->n, where, RC_NOT_IMPLEMENTED);
     }
     c->r[0] = RC_NOT_IMPLEMENTED;
@@ -1929,8 +1930,8 @@ static void refuse(const Call *c)
 {
     char where[48];
     describe_site(c, where);
-    O2N_ERR("svc 0x%x at %s is not permitted by the game's NPDM; the real kernel would "
-            "raise an exception here",
+    O2N_ERR("svc 0x%x at %s: the game's NPDM does not allow it, and on a console the kernel would "
+            "stop the game for it",
             c->n, where);
     stop_and_park(c, O2N_STOP_BAD_SVC, c->n, 0, 0);
 }

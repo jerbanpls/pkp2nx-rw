@@ -607,7 +607,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         bool long_list = bad == -2;
         __atomic_add_fetch(&q->sync_calls, 1, __ATOMIC_RELAXED);
         __atomic_add_fetch(long_list ? &q->sync_long : &q->sync_broken, 1, __ATOMIC_RELAXED);
-        NOTE_ONCE("NVN: a submit of %u command buffers is made synchronously: %s", n,
+        NOTE_ONCE("NVN: the game waits while a submit of %u command buffers is taken in: %s", n,
                   bad == 1    ? "more than the queue holds"
                   : long_list ? "a list is too long to copy"
                               : "a list does not read as one");
@@ -1428,8 +1428,8 @@ static void watch_check(WatchTex *w, uint32_t i, const char *when, uint32_t tick
         head = buf;
     }
     if (head_sig(head, w->size) != w->sig && watch_set(w, WATCH_CHANGED) && i < WATCH_LINES) {
-        O2N_INFO("NVN: watched texture %u has other contents than at its init (%s, status tick "
-                 "%u): %08x %08x %08x %08x | +32: %08x %08x | +64: %08x %08x",
+        O2N_INFO("NVN: watched texture %u has changed since its init (%s, status tick %u): %08x "
+                 "%08x %08x %08x | +32: %08x %08x | +64: %08x %08x",
                  w->tex, when, tick, o2n_rd32(head), o2n_rd32(head + 4), o2n_rd32(head + 8),
                  o2n_rd32(head + 12), o2n_rd32(head + 32), o2n_rd32(head + 36),
                  o2n_rd32(head + 64), o2n_rd32(head + 68));
@@ -1472,7 +1472,8 @@ static void watch_flushed(const NvnPool *p, int64_t off, size_t n)
         WatchTex *w = watch_at(i);
         if (w && w->pool == p->slot && lo < w->off + w->size && hi > w->off &&
             watch_set(w, WATCH_FLUSHED) && i < WATCH_LINES) {
-            O2N_INFO("NVN: watched texture %u: the game flushed its storage (CPU write)", w->tex);
+            O2N_INFO("NVN: watched texture %u: a flush by the game covers it (written by the CPU)",
+                     w->tex);
         }
     }
 }
@@ -1910,8 +1911,8 @@ static void tiled_init(const NvnTex *t, uint64_t skip)
                  "at its init (pool %u + 0x%lx, 0x%lx bytes): %s",
                  t->slot, t->format, t->width, t->height, t->levels, p->slot,
                  (unsigned long)t->off, (unsigned long)size,
-                 found && by_flush ? "converted before by a flush, left as it is"
-                 : found           ? "converted before at an init, left as it is"
+                 found && by_flush ? "not touched: an earlier flush had converted it"
+                 : found           ? "not touched: an earlier init had converted it"
                  : before          ? "converted past the part converted before"
                  : changed         ? "converted there"
                                    : "converted there, which changed nothing");
@@ -2063,9 +2064,9 @@ static void tiled_flush(const NvnPool *p, int64_t off, size_t n)
         /* All of it is done. */
         if (g_tiled_stat.whole++ < TILED_LINES) {
             TiledShape s = tiled_shape(e);
-            O2N_INFO("NVN: texture %u (format 0x%x, %ux%u): Switch 2 tiled data converted at "
-                     "the game's flush (pool %u offset 0x%lx, 0x%lx bytes; flush 0x%lx + "
-                     "0x%lx)",
+            O2N_INFO("NVN: the game flushed texture %u (format 0x%x, %ux%u) in the Switch 2's "
+                     "tiling, so it was converted (pool %u offset 0x%lx, 0x%lx bytes; flush 0x%lx "
+                     "+ 0x%lx)",
                      e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->off,
                      (unsigned long)(e->end - e->off), (unsigned long)lo, (unsigned long)n);
         }
@@ -3019,8 +3020,8 @@ static void submit_check(const NvnQueue *q, int n, const uint64_t *h, const void
         uint64_t kind = word >> 62;
         if (word && kind != O2N_NVN_CTL_PIECE && kind != O2N_NVN_CTL_LINK &&
             __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
-            O2N_ERR("NVN: nvnQueueSubmitCommands(queue %u, handle %d of %d = 0x%lx): word 0x%lx is "
-                    "not a command list of the runtime's; called from 0x%lx",
+            O2N_ERR("NVN: nvnQueueSubmitCommands(queue %u): handle %d of %d, 0x%lx, leads to word "
+                    "0x%lx, and the runtime made no such list; caller 0x%lx",
                     q->slot, i, n, (unsigned long)h[i], (unsigned long)word,
                     (unsigned long)(uintptr_t)caller);
         }
@@ -3610,7 +3611,7 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
     cpu_span_note(slot, is_virtual ? NULL : b->mem, b->size);
     O2N_INFO("NVN: new memory pool %u of 0x%lx bytes, storage at 0x%lx, flags 0x%x%s", slot,
              (unsigned long)b->size, (unsigned long)(uintptr_t)b->mem, flags,
-             is_virtual ? " (virtual: its GPU range comes at first use)" : "");
+             is_virtual ? " (virtual, with no GPU range before something uses it)" : "");
     if (!is_virtual) {
         o2n_nvn_drop_check(slot, flags, b->mem, b->size);
     }
@@ -4316,12 +4317,12 @@ static const char *bl_tex(const NvnTex *t, const NvnView *v, const NvnCopyRegion
         }
     }
     if (!size[0] || size[0] != size[1] || size[0] > 16 || (size[0] & (size[0] - 1))) {
-        return "a block-compressed format, or one whose view has other texel sizes";
+        return "its format has compressed blocks, or its view counts texels of another size";
     }
     uint32_t w = at_least_one(t->width), h = at_least_one(t->height);
     if (r->x < 0 || r->y < 0 || r->z != 0 || r->width <= 0 || r->height <= 0 || r->depth != 1 ||
         (uint32_t)r->x + (uint32_t)r->width > w || (uint32_t)r->y + (uint32_t)r->height > h) {
-        return "a region outside layer 0 or the texture";
+        return "part of the region is not in the texture, or not in layer 0";
     }
     NvnTexHost *host = nvn_tex_host(t->slot);
     if (!host || !host->ok || host->buffer) {
@@ -4513,7 +4514,7 @@ static void nvnTextureReadTexels(const NvnTex *t, const NvnView *v, const NvnCop
     } else if (bl_cpu_read(t, v, r, out)) {
         how = TEXELS_TILED;
     } else {
-        FIRST("nvnTextureReadTexels on a block-linear texture (GPU copy)");
+        FIRST("nvnTextureReadTexels on a tiled texture (the GPU copies it)");
         read_texels_gpu(t, v, r, out);
         how = TEXELS_GPU;
     }
@@ -5310,17 +5311,16 @@ static const char *bnsh_find(const O2nCommit *c, uint64_t ctl, BnshWalk *w, uint
         w->size = o2n_rd32(p + 0x1C);
         if (w->size <= ctl + CTL_HEAD - at || w->size >= (1ull << 31) ||
             !lazy_readable(c, at, w->size)) {
-            return "the BNSH header before its first shader's control section does "
-                   "not cover it";
+            return "its first control section lies outside the BNSH header in front of it";
         }
         w->nvariant = o2n_rd32(p + 0x7C);
         w->variants = bnsh_off(w, 0x80);
         if (w->nvariant > (1u << 20) || !fits(w->variants, 0x40ull * w->nvariant, w->size)) {
-            return "its BNSH file's variation table is not valid";
+            return "the variation table in its BNSH file makes no sense";
         }
         return NULL;
     }
-    return "no BNSH header before its first shader's control section";
+    return "nothing in front of its first control section is a BNSH header";
 }
 
 /* The shader code pool, with a GPU address, around CPU address a: its slot,
@@ -5590,8 +5590,8 @@ static void unkeyed_log(uint32_t slot, int stage, const NvnShaderData *sd)
     }
     uint64_t a = sd->data;
     bool made_up = a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO;
-    O2N_ERR("NVN: shader %d of program %u could not be keyed (%u so far): code "
-            "address 0x%lx (%s %lu), control %s; its draws are skipped",
+    O2N_ERR("NVN: no key for shader %d of program %u (this is number %u): code address 0x%lx (%s "
+            "%lu), control %s; nothing is drawn with it",
             stage, slot, n, (unsigned long)a,
             made_up ? "made up, shader code pool" : "not made up; pools in use",
             made_up ? (unsigned long)((a - (1ull << 40)) >> 32) : (unsigned long)nvn_pools_top(),
@@ -6405,7 +6405,8 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
     switch (e->kind) {
     case FT_GATE:
         if (g_ft_steps) {
-            O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u of several steps begins%s",
+            O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u starts, to make more than one "
+                     "step%s",
                      FT_AT(e->tick), b, who);
         } else {
             O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u %s%s", FT_AT(e->tick), b,
@@ -6463,8 +6464,8 @@ static void ft_print(void)
         return;
     }
     const uint64_t t0 = g_ft[0].tick, gate = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
-    O2N_INFO("frame trace %u: %u calls from %s %u on%s (times from its start; "
-             "calls of other threads are marked)",
+    O2N_INFO("frame trace %u: %u calls, the first in %s %u%s (ms count from there; a mark shows "
+             "calls by other threads)",
              g_ft_rounds + g_ft_step_rounds + 1, n,
              g_ft_steps ? "the frame of several steps" : "the gate's frame", g_ft[0].b,
              n == FT_EVENTS ? "; the table was full" : "");
@@ -6776,7 +6777,7 @@ static uint64_t nvnCommandBufferEndRecording(O2nNvnCmd *c)
     ft_count(FT_REC_END);
     uint64_t handle = o2n_nvn_cmd_end(c);
     if (!handle) {
-        ONCE("NVN: a recording ended with no control memory for its end; handle 0");
+        ONCE("NVN: no control memory was left to end a recording; the game gets handle 0");
     }
     return handle;
 }
@@ -6785,8 +6786,8 @@ static void nvnCommandBufferCallCommands(O2nNvnCmd *c, int n, const uint64_t *h)
 {
     for (int i = 0; h && i < n; i++) {
         if (!o2n_nvn_cmd_call(c, h[i])) {
-            ONCE("NVN: CallCommands: handle 0x%lx could not be called (a bad list or no control "
-                 "memory)",
+            ONCE("NVN: CallCommands: could not call 0x%lx (control memory is out, or the handle is "
+                 "no good list)",
                  (unsigned long)h[i]);
         }
     }
@@ -6796,8 +6797,8 @@ static void nvnCommandBufferCopyCommands(O2nNvnCmd *c, int n, const uint64_t *h)
 {
     for (int i = 0; h && i < n; i++) {
         if (!o2n_nvn_cmd_copy(c, h[i], OP_DEFER)) {
-            ONCE("NVN: CopyCommands: handle 0x%lx could not be copied (a bad list or no command "
-                 "memory)",
+            ONCE("NVN: CopyCommands: could not copy 0x%lx (command memory is out, or the handle is "
+                 "no good list)",
                  (unsigned long)h[i]);
         }
     }
@@ -6829,8 +6830,8 @@ static bool nvn_bool(uint32_t v)
    is not known. */
 static void nvnCommandBufferSetRecordingMode(O2nNvnCmd *c, int mode)
 {
-    NOTE_ONCE("NVN: command buffer recording mode %d requested; ignored (the recorder has one "
-              "mode)",
+    NOTE_ONCE("NVN: the game wants command buffer recording mode %d; there is one mode only, so "
+              "this changes nothing",
               mode);
 }
 
@@ -6839,14 +6840,16 @@ static void nvnCommandBufferSetRecordingMode(O2nNvnCmd *c, int mode)
 static void nvnCommandBufferSetCommandMemoryCallbackEnabled(O2nNvnCmd *c, uint32_t e)
 {
     if (!nvn_bool(e)) {
-        NOTE_ONCE("NVN: the command memory callback was turned off; the recorder still calls it");
+        NOTE_ONCE("NVN: the game turned its command memory callback off, but recording still needs "
+                  "it and calls it");
     }
 }
 
 static void nvnCommandBufferSetControlMemoryCallbackEnabled(O2nNvnCmd *c, uint32_t e)
 {
     if (!nvn_bool(e)) {
-        NOTE_ONCE("NVN: the control memory callback was turned off; the recorder still calls it");
+        NOTE_ONCE("NVN: the game turned its control memory callback off, but recording still needs "
+                  "it and calls it");
     }
 }
 
@@ -6857,8 +6860,8 @@ static void nvnCommandBufferSetControlMemoryCallbackEnabled(O2nNvnCmd *c, uint32
 static void nvnCommandBufferSetGeometryProcessingMode(O2nNvnCmd *c, int mode)
 {
     if (mode) {
-        ONCE("NVN: geometry processing mode %d (a mesh shader pipeline): no mesh "
-             "shaders on the Switch 1 GPU; the vertex pipeline stays",
+        ONCE("NVN: geometry processing mode %d wants mesh shaders, which this GPU does not have; "
+             "vertex shaders go on",
              mode);
     }
 }
@@ -7212,8 +7215,8 @@ static void nvnCommandBufferSetRenderEnableConditional(O2nNvnCmd *c, int mode, u
         put3(c, OP_UNSUPPORTED, U_CONDITIONAL, 0, 0);
         return;
     }
-    NOTE_ONCE("NVN: SetRenderEnableConditional first set: mode %d (draw while the counters "
-              "are %s), counters at 0x%lx, GPU 0x%lx",
+    NOTE_ONCE("NVN: the game's first SetRenderEnableConditional: mode %d (draws run if the two "
+              "counters are %s), counters at 0x%lx, GPU 0x%lx",
               mode, mode ? "not equal" : "equal", (unsigned long)a, (unsigned long)gpu);
     const uint32_t v[3] = {(uint32_t)mode, (uint32_t)gpu, (uint32_t)(gpu >> 32)};
     put_st(c, ST_RENDER_COND, 3, v);
@@ -7290,7 +7293,7 @@ CMD(BindSeparateSamplers, (int st, int first, int n, const uint64_t *h),
 static void put_pool(O2nNvnCmd *c, uint32_t op, const NvnDescPool *p)
 {
     if (!p || p->magic != NVN_DPOOL_MAGIC) {
-        ONCE("NVN: binding an uninitialized texture or sampler pool");
+        ONCE("NVN: a pool of textures or samplers was bound that nobody had initialized");
         return;
     }
     const uint64_t gpu = data_addr(p->pool, p->off, (uint64_t)at_least_one(p->n) * DESC_SIZE, false);
@@ -7422,8 +7425,8 @@ static void push_const(O2nNvnCmd *c, bool compute, uint64_t block, uint64_t off,
     const uint64_t at = block * O2N_PUSH_BLOCK + off;
     if (!data || !n || block >= O2N_PUSH_GROUP / O2N_PUSH_BLOCK || off >= O2N_PUSH_GROUP ||
         at >= O2N_PUSH_GROUP || n > O2N_PUSH_GROUP - at || ((at | n) & 3)) {
-        ONCE("NVN: push constants into block %lu at 0x%lx (0x%lx bytes): outside the 8 blocks "
-             "of 0x100 bytes or not in whole words; dropped",
+        ONCE("NVN: push constants for block %lu at 0x%lx (0x%lx bytes) are ignored: there are 8 "
+             "blocks of 0x100 bytes, filled word by word",
              (unsigned long)block, (unsigned long)off, (unsigned long)n);
         return;
     }
@@ -8183,7 +8186,8 @@ static bool nvnProgramSetSubroutineLinkage(NvnProg *p, int n, const void *maps)
 static void nvnProgramSetSampleShading(NvnProg *p, int s)
 {
     if (s) {
-        NOTE_ONCE("NVN: per-program sample shading %d asked for; not available here", s);
+        NOTE_ONCE("NVN: the game asked for sample shading %d in one program, which does not exist "
+                  "here", s);
     }
 }
 
@@ -8404,7 +8408,7 @@ static void nvnDlssNetworkFinalize(NvnDlssNet *n)
     }
     n->magic = 0;
     if (n->serial <= 16) {
-        O2N_INFO("NVN: DLSS network %u finalized after %u evaluations recorded", n->serial,
+        O2N_INFO("NVN: DLSS network %u is gone; %u runs of it had been recorded", n->serial,
                  COUNTED(n->evals));
     }
 }
@@ -8567,7 +8571,7 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
  * The lists make both the functions and their lines in the table below:
  * X(NVN name, what the log says). */
 
-#define NO_RT "no ray tracing on the Switch 1 GPU"
+#define NO_RT "this GPU cannot trace rays"
 #define LIST_RT(X)                                                                                 \
     X(nvnCommandBufferBindAccelerationStructure, NO_RT)                                            \
     X(nvnCommandBufferBindAccelerationStructures, NO_RT)                                           \
@@ -8591,7 +8595,7 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
     X(nvnProgramBuilderSetProgramRayTracingFlags, NO_RT)                                           \
     X(nvnProgramBuilderSetRayTracingModules, NO_RT) X(nvnProgramGetShaderGroupHandle, NO_RT)       \
     X(nvnQueueGetTotalRayTracingMemoryUsed, NO_RT)
-#define NO_MESH "no mesh shaders on the Switch 1 GPU"
+#define NO_MESH "this GPU cannot run mesh shaders"
 #define LIST_MESH(X)                                                                               \
     X(nvnCommandBufferDrawMeshTasks, NO_MESH) X(nvnCommandBufferDrawMeshTasks3D, NO_MESH)          \
     X(nvnCommandBufferDrawMeshTasks3DIndirect, NO_MESH)                                            \
@@ -8619,7 +8623,7 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
     X(nvnDlssParametersGetMotionVectorSubrectangleBase, NO_DLSS)                                   \
     X(nvnDlssParametersGetOutputSubrectangleBase, NO_DLSS)                                         \
     X(nvnDlssParametersGetPreExposure, NO_DLSS)
-#define NO_TILES "no dirty tile maps or colour reduction on the Switch 1 GPU"
+#define NO_TILES "this GPU has neither dirty tile maps nor colour reduction"
 #define LIST_TILES(X)                                                                              \
     X(nvnCommandBufferComputeDirtyTileMap, NO_TILES)                                               \
     X(nvnCommandBufferComputeDirtyTileMapEx, NO_TILES)                                             \
@@ -8639,12 +8643,12 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
     X(nvnDirtyTileMapParametersSetInputs, NO_TILES)                                                \
     X(nvnDirtyTileMapParametersSetOutputs, NO_TILES)                                               \
     X(nvnDirtyTileMapParametersSetTexture, NO_TILES) X(nvnProgramGetSubtileSize, NO_TILES)
-#define NO_RATE "no variable rate shading on the Switch 1 GPU"
+#define NO_RATE "this GPU shades at one rate only"
 #define LIST_RATE(X)                                                                               \
     X(nvnCommandBufferBindShadingRateImage, NO_RATE)                                               \
     X(nvnCommandBufferSetShadingRatePaletteMode, NO_RATE)                                          \
     X(nvnCommandBufferShadingRateImagePalette, NO_RATE)
-#define NO_HDR "no HDR output here (the picture is SDR)"
+#define NO_HDR "the picture is SDR, there is no HDR to set"
 #define LIST_HDR(X)                                                                                \
     X(nvnWindowBuilderGetHdrContentMetadata, NO_HDR)                                               \
     X(nvnWindowBuilderGetHdrDisplayMetadata, NO_HDR)                                               \
@@ -8652,7 +8656,7 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
     X(nvnWindowBuilderSetHdrDisplayMetadata, NO_HDR) X(nvnWindowGetHdrContentMetadata, NO_HDR)     \
     X(nvnWindowGetHdrDisplayMetadata, NO_HDR) X(nvnWindowSetHdrContentMetadata, NO_HDR)            \
     X(nvnWindowSetHdrDisplayMetadata, NO_HDR)
-#define NO_GPUCMD "no GPU-generated commands or device messages on the Switch 1 backend"
+#define NO_GPUCMD "commands made by the GPU and device messages do not exist here"
 #define LIST_GPUCMD(X)                                                                             \
     X(nvnCommandBufferBeginDeviceCommands, NO_GPUCMD)                                              \
     X(nvnCommandBufferBindDeviceMessageBuffer, NO_GPUCMD)                                          \
@@ -8676,12 +8680,12 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
 #define NO_GL "no OpenGL interop here"
 #define LIST_GL(X)                                                                                 \
     X(nvnSyncCreateGLSync, NO_GL) X(nvnSyncInitializeFromFencedGLSync, NO_GL)
-#define NO_SUBR "no shader subroutines on the Switch 1 backend"
+#define NO_SUBR "shader subroutines do not exist here"
 #define LIST_SUBR(X)                                                                               \
     X(nvnProgramBuilderGetSubroutineLinkage, NO_SUBR)                                              \
     X(nvnProgramBuilderGetSubroutineLinkageCount, NO_SUBR)                                         \
     X(nvnProgramBuilderSetSubroutineLinkage, NO_SUBR)
-#define NO_UNKNOWN "a Switch 2 call whose prototype is not known"
+#define NO_UNKNOWN "a call of the Switch 2 with arguments nobody has worked out"
 #define LIST_UNKNOWN(X)                                                                            \
     X(nvnCommandBufferEnableExclusiveScissor, NO_UNKNOWN)                                          \
     X(nvnCommandBufferSetConservativeRasterMode, NO_UNKNOWN)                                       \
@@ -8707,9 +8711,9 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
    (command buffer, compare function, reference, mask), which would drop
    nothing that is visible, or switch the overlay of a DLSS that is not there.
    A note for these, and no result. */
-#define IS_HINT "a Switch 2 scheduling hint (the Switch 1 GPU runs the work in order)"
-#define IS_OVERLAY "the DLSS debug overlay's switch (no DLSS overlay is drawn)"
-#define IS_ZCULL "a stencil hint for zcull; the picture is the same without it"
+#define IS_HINT "tells a Switch 2 how to schedule; here work runs in the order it comes"
+#define IS_OVERLAY "switches an overlay that shows how DLSS works, and there is none here"
+#define IS_ZCULL "helps zcull with stencil; without it the picture does not change"
 #define NOT_NEEDED(X)                                                                              \
     X(nvnCommandBufferSetComputeOverlapMode, IS_HINT)                                              \
     X(nvnCommandBufferSetComputeWorkloadPriority, IS_HINT)                                         \

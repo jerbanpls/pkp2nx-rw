@@ -192,8 +192,8 @@ static void note_slow_call(uint32_t op, u64 t0, u64 t_locked, u64 t_done, int32_
     s32 prio = 0;
     (void)svcGetThreadId(&tid, CUR_THREAD_HANDLE);
     (void)svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    O2N_INFO("gfx: a service call took %lu ms: %lu ms waiting for the mailbox, %lu ms for the answer "
-             "(operation %u, thread %lu, priority %d%s)",
+    O2N_INFO("gfx: %lu ms for one service call: %lu ms until the mailbox was free and %lu ms until "
+             "the answer (operation %u, thread %lu, priority %d%s)",
              (unsigned long)total,
              (unsigned long)(armTicksToNs(t_locked - t0) / 1000000ull),
              (unsigned long)(armTicksToNs(t_done - t_locked) / 1000000ull),
@@ -346,7 +346,7 @@ static void hk_initialize_graphics(void *mem, size_t size) {
     O2N_INFO("nv::InitializeGraphics(0x%lx, 0x%lx): %s",
              (unsigned long)(uintptr_t)mem, (unsigned long)size,
              g_o2n_gfx.ready
-                 ? "graphics run on the Switch 1 nv service, open since boot"
+                 ? "graphics use the Switch 1's nv service, which is open from boot on"
                  : "no graphics since boot (the reason is above), so every call will fail");
 }
 
@@ -358,7 +358,7 @@ static void hk_nv_init_check(void) {
         return;
     const uint64_t fp = (uint64_t)(uintptr_t)__builtin_frame_address(0);
     const uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
-    const char *why = init ? "the runtime's graphics did not start at boot (see above)"
+    const char *why = init ? "graphics failed to start at boot (the reason is further up)"
                            : "the game has not called nv::InitializeGraphics";
     char caller[48];
     o2n_gate_describe(lr, caller, sizeof(caller));
@@ -407,7 +407,8 @@ static uint32_t stub_for(const char *name) {
     }
     unlock(&g_nvn_lock);
     if (tell)
-        O2N_ERR("NVN: more than %u function names; %s gets NULL", O2N_NVN_STUBS, name);
+        O2N_ERR("NVN: the table of function names is full at %u; %s gets NULL",
+                O2N_NVN_STUBS, name);
     return i;
 }
 
@@ -448,9 +449,8 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
     const char *name = idx < count ? g_nvn_names[idx] : "?";
     char where[48];
     o2n_gate_describe(lr, where, sizeof(where));
-    O2N_ERR("NVN: the game called %s, which is not implemented yet "
-            "(it looked up %u NVN functions the runtime does not have, and got %u implemented ones); "
-            "called from %s",
+    O2N_ERR("NVN: %s was called by the game, but nobody has written it yet (of the NVN functions "
+            "it looked up the runtime lacks %u and has %u); caller %s",
             name, count, __atomic_load_n(&g_nvn_real, __ATOMIC_RELAXED), where);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
 
@@ -512,7 +512,8 @@ static uint32_t hk_vi_buffer_max(uint32_t *out, const void *display) {
     bool big = (o2n_ipc_operation_mode() == 1 && g_o2n_gfx.docked_output == 1080u);
     uint32_t v = big ? 1u : 0u;
     if (__atomic_exchange_n(&last, v, __ATOMIC_RELAXED) != v) {
-        O2N_INFO("nn::vi::QueryDisplayBufferMaxResolution: %s (the picture the runtime presents)",
+        O2N_INFO("nn::vi::QueryDisplayBufferMaxResolution: %s (as large as what the runtime "
+                 "presents)",
                  big ? "1920x1080" : "1280x720");
     }
     *out = v;
@@ -602,7 +603,7 @@ static uint32_t hk_vi_get_native_window(void **out, void *layer) {
 static void hk_vi_set_vrr(void *display, bool enable) {
     (void)display;
     if (first_call(H_VI_SET_VRR)) {
-        O2N_INFO("nn::vi::SetDisplayVrrCapability(%d): no Switch 1 counterpart (no VRR); ignored",
+        O2N_INFO("nn::vi::SetDisplayVrrCapability(%d): does nothing, as a Switch 1 has no VRR",
                  enable ? 1 : 0);
     }
 }
@@ -610,8 +611,8 @@ static void hk_vi_set_vrr(void *display, bool enable) {
 static uint32_t hk_vi_swap_ext(void *layer, int32_t a, int32_t b) {
     static uint32_t told = 0;
     if (__atomic_fetch_add(&told, 1u, __ATOMIC_RELAXED) < 8u) {
-        O2N_INFO("nn::vi::SetLayerExtendedSwapInterval(%s, %d, %d): "
-                 "the runtime paces presents (fps_limit); logged only",
+        O2N_INFO("nn::vi::SetLayerExtendedSwapInterval(%s, %d, %d): noted here only; when to "
+                 "present is up to the runtime (fps_limit)",
                  layer == &g_layer ? "the game's layer" : "another layer", a, b);
     }
     return 0u;
@@ -619,8 +620,8 @@ static uint32_t hk_vi_swap_ext(void *layer, int32_t a, int32_t b) {
 
 static void hk_vi_swap_ext_clear(void *layer) {
     if (first_call(H_VI_SWAP_EXT_CLEAR)) {
-        O2N_INFO("nn::vi::ClearLayerExtendedSwapInterval(%s): "
-                 "the runtime paces presents (fps_limit); logged only",
+        O2N_INFO("nn::vi::ClearLayerExtendedSwapInterval(%s): noted here only; when to present is "
+                 "up to the runtime (fps_limit)",
                  layer == &g_layer ? "the game's layer" : "another layer");
     }
 }
@@ -648,48 +649,48 @@ static uint32_t hk_vi_vrr_supported(bool *out, const void *display) {
 static void hk_vi_hdr_extended(void *layer, uint16_t a, uint16_t b) {
     (void)layer;
     if (first_call(H_VI_HDR_EXTENDED)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrExtendedContentLuminanceRangeMetadata(%u, %u): "
-                 "no Switch 1 counterpart (no HDR); ignored", a, b);
+        O2N_INFO("nn::vi::SetLayerNextHdrExtendedContentLuminanceRangeMetadata(%u, %u): does "
+                 "nothing, as a Switch 1 has no HDR", a, b);
     }
 }
 
 static void hk_vi_hdr_standard(void *layer, uint16_t a, uint16_t b) {
     (void)layer;
     if (first_call(H_VI_HDR_STANDARD)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrStandardContentLuminanceRangeMetadata(%u, %u): "
-                 "no Switch 1 counterpart (no HDR); ignored", a, b);
+        O2N_INFO("nn::vi::SetLayerNextHdrStandardContentLuminanceRangeMetadata(%u, %u): does "
+                 "nothing, as a Switch 1 has no HDR", a, b);
     }
 }
 
 static void hk_vi_hdr_gamut(void *layer, int gamut) {
     (void)layer;
     if (first_call(H_VI_HDR_GAMUT)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrContentGamutMetadata(%d): "
-                 "no Switch 1 counterpart (no HDR); ignored", gamut);
+        O2N_INFO("nn::vi::SetLayerNextHdrContentGamutMetadata(%d): does nothing, as a Switch 1 has "
+                 "no HDR", gamut);
     }
 }
 
 static void hk_vi_hdr_gamut_clear(void *layer) {
     (void)layer;
     if (first_call(H_VI_HDR_GAMUT_CLEAR)) {
-        O2N_INFO("nn::vi::ClearLayerNextHdrContentGamutMetadata: "
-                 "no Switch 1 counterpart (no HDR); ignored");
+        O2N_INFO("nn::vi::ClearLayerNextHdrContentGamutMetadata: does nothing, as a Switch 1 has "
+                 "no HDR");
     }
 }
 
 static void hk_vi_hdr_tone(void *layer, int mapping) {
     (void)layer;
     if (first_call(H_VI_HDR_TONE)) {
-        O2N_INFO("nn::vi::SetLayerNextHdrToSdrToneMappingMetadata(%d): "
-                 "no Switch 1 counterpart (no HDR); ignored", mapping);
+        O2N_INFO("nn::vi::SetLayerNextHdrToSdrToneMappingMetadata(%d): does nothing, as a Switch 1 "
+                 "has no HDR", mapping);
     }
 }
 
 static void hk_vi_hdr_tone_clear(void *layer) {
     (void)layer;
     if (first_call(H_VI_HDR_TONE_CLEAR)) {
-        O2N_INFO("nn::vi::ClearLayerNextHdrToSdrToneMappingMetadata: "
-                 "no Switch 1 counterpart (no HDR); ignored");
+        O2N_INFO("nn::vi::ClearLayerNextHdrToSdrToneMappingMetadata: does nothing, as a Switch 1 "
+                 "has no HDR");
     }
 }
 
@@ -699,7 +700,8 @@ _Noreturn void o2n_hook_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
     const char *what = "?";
     if (idx < g_o2n_gfx_hook_count)
         what = g_o2n_gfx_hooks[idx].name;
-    O2N_ERR("%s is not implemented (the SDK's version needs the Switch 2 graphics supervisor); called from %s",
+    O2N_ERR("%s does nothing here (in the SDK it talks to the Switch 2's graphics supervisor); "
+            "caller %s",
             what, caller);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
     o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 1u, idx, lr, what);
