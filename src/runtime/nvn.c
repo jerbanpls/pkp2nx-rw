@@ -7669,14 +7669,15 @@ static void nvnCommandBufferCopyBufferToBuffer(O2nNvnCmd *c, uint64_t src, uint6
     static bool noted[2];
     const uint64_t from = game_buf_addr(src, n, "CopyBufferToBuffer source", &noted[0]);
     const uint64_t to = written_addr(dst, n, "CopyBufferToBuffer destination", &noted[1]);
-    RECORD(c, OP_COPY_BUF, RecCopyBuf, from, to, n, (uint32_t)flags);
+    RECORD(c, OP_COPY_BUF, RecCopyBuf, .src = from, .dst = to, .size = n,
+           .flags = (uint32_t)flags);
 }
 
 static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, uint32_t value)
 {
     static bool noted;
     const uint64_t to = written_addr(dst, n, "ClearBuffer destination", &noted);
-    RECORD(c, OP_CLEAR_BUF, RecClearBuf, to, n, value);
+    RECORD(c, OP_CLEAR_BUF, RecClearBuf, .dst = to, .size = n, .value = value);
 }
 
 /* The bytes of a buffer that a copy to or from region r of t covers, with the
