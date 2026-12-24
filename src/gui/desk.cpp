@@ -292,8 +292,9 @@ std::string cutToFit(NVGcontext* vg, const std::string& text, float room, Cut cu
         return text.substr(0, places[front]) + "\u2026" + text.substr(places[count - back]);
     };
     // Halves the span between a number of characters that fits and one that
-    // does not. None at all counts as fitting: the ellipsis is always there.
-    size_t good = 0, bad = count + 1;
+    // does not, as all of them. None counts as fitting: the ellipsis is always
+    // there.
+    size_t good = 0, bad = count;
     while (bad - good > 1)
     {
         const size_t half = (good + bad) / 2;

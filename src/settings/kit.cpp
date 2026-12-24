@@ -277,11 +277,8 @@ brls::View* Page::getDefaultFocus()
 brls::View* Page::getNextFocus(brls::FocusDirection direction, brls::View* currentView)
 {
     const bool vertical = direction == brls::FocusDirection::UP || direction == brls::FocusDirection::DOWN;
-    if (vertical && search != Search::None && (currentView == content || currentView == this))
-    {
-        search = Search::AtEdge;
+    if (asking && vertical && (currentView == content || currentView == this))
         return nullptr;
-    }
     // Out of the page: from its content past what a scrolling frame does with that, and from the
     // page, which is no part of itself, straight to what is around it.
     if (vertical && currentView == content)
@@ -293,9 +290,10 @@ brls::View* Page::getNextFocus(brls::FocusDirection direction, brls::View* curre
 
 bool Page::hasNeighbour(brls::View* view, brls::FocusDirection direction)
 {
-    search                  = Search::Running;
-    const brls::View* found = view->getNextFocus(direction, view);
-    return std::exchange(search, Search::None) == Search::Running && found;
+    asking           = true;
+    const bool found = view->getNextFocus(direction, view) != nullptr;
+    asking           = false;
+    return found;
 }
 
 // True when it scrolled. Else borealis moves the focus, inside the page or out of it.
@@ -305,11 +303,12 @@ bool Page::handleVertical(brls::FocusDirection direction)
     if (!focused)
         return false;
     // A row scrolled out of sight on this side is not gone on from: first it has to come back.
-    // Both frames are on the screen; getVisibleFrame counts from the content's top.
+    // Both frames are on the screen; getVisibleFrame counts from the content's top. The page
+    // itself with the focus has no neighbour, and scrolls.
     const bool down       = direction == brls::FocusDirection::DOWN;
     const brls::Rect page = getFrame(), row = focused->getFrame();
     const bool inSight    = down ? row.getMinY() < page.getMaxY() : row.getMaxY() > page.getMinY();
-    if (focused != this && inSight && hasNeighbour(focused, direction))
+    if (inSight && hasNeighbour(focused, direction))
         return false;
     return stepScroll(down ? 1 : -1);
 }

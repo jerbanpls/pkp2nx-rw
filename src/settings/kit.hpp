@@ -75,15 +75,10 @@ class Page : public brls::ScrollingFrame
     bool handleVertical(brls::FocusDirection direction);
     bool stepScroll(int sign);
 
-    // Whether a view has a neighbour above or below in this page. While it is asked, the question
-    // must not leave the page: when it comes to the page itself, there is none.
+    // Whether a view has a neighbour above or below in this page. While it is asked, the page
+    // answers for itself that it has none, and the question does not leave it.
     bool hasNeighbour(brls::View* view, brls::FocusDirection direction);
-    enum class Search
-    {
-        None,
-        Running,
-        AtEdge,
-    } search = Search::None;
+    bool asking = false;
 };
 
 // ---- Settings and dialogs ----

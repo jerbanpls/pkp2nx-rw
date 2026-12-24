@@ -335,10 +335,8 @@ void pickedIcon(const std::string& folder, const std::string& picture)
     if (!run) {
         return;
     }
-    std::string inUse = stateTask(folder).result["game"]["local"]["icon"].str();
-    if (inUse == "none") { // the title goes without one
-        inUse.clear();
-    }
+    // It stays, if it is one made before.
+    const std::string inUse = stateTask(folder).result["game"]["local"]["icon"].str();
     std::thread([=, dir = iconDir(), ffmpeg = ffmpegProgram()] {
         std::string why;
         const std::string made = icon::fileFor(picture, dir, folder, inUse, ffmpeg, why);
@@ -2382,7 +2380,6 @@ void addNotice(brls::Box* body, const Notice& notice)
     }
     if (notice.help) {
         auto go = button(notice.help, notice.kind, [where = notice.where] { goTo(where); });
-        go->setAlignSelf(brls::AlignSelf::FLEX_START);
         add(box, go, gap::l);
     }
     add(body, box);
