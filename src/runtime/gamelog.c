@@ -44,13 +44,18 @@ static bool g_seen_lock[O2N_PROBE_SLOTS];
 static uint32_t g_nseen[O2N_PROBE_SLOTS];
 static uint64_t g_seen[O2N_PROBE_SLOTS][O2N_PROBE_VALUES];
 
-/* Probes that change the game's register for the runtime: slot and register. */
-static uint32_t g_gate_slot = O2N_PROBE_SLOTS;
-static uint32_t g_gate_reg;
-static uint32_t g_load_slot = O2N_PROBE_SLOTS;
-static uint32_t g_load_reg;
-static uint32_t g_steps_slot = O2N_PROBE_SLOTS;
-static uint32_t g_steps_reg;
+/* Probes that are there for the runtime itself: each gives its function one of
+   the game's registers to look at and to change. The first of a slot is run. */
+enum { OWN_GATE, OWN_LOAD, OWN_STEPS, OWN_PROBES };
+static struct {
+    uint32_t slot; /* O2N_PROBE_SLOTS: not in use */
+    uint32_t reg;
+    void (*const run)(uint64_t *reg);
+} g_own[OWN_PROBES] = {
+    [OWN_GATE] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_present_gate},
+    [OWN_LOAD] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_scene_gpu_time},
+    [OWN_STEPS] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_frame_steps},
+};
 
 static bool read_word(void *ctx, uint64_t addr, uint64_t *out) {
     (void)ctx;
@@ -206,48 +211,55 @@ void o2n_game_log_set_peeks(const O2nPeek *p, uint32_t n) {
     g_npeeks = n;
 }
 
+/* Whether p is for the probe at this place. */
+static bool is_for(const O2nPeek *p, const O2nPatch *place) {
+    return p->offset == place->offset && o2n_strcmp(p->module, place->module) == 0;
+}
+
+/* The last line for a place counts, here and in o2n_probe_set_values. */
 void o2n_probe_set(const O2nPatch *p, uint32_t n, const O2nPeekCond *c, uint32_t nc) {
-    if (n > O2N_PROBE_SLOTS) n = O2N_PROBE_SLOTS;
-    if (nc > O2N_PROBE_MAX) nc = O2N_PROBE_MAX;
-    for (uint32_t i = 0; i < n; i++) {
+    const uint32_t slots = n < O2N_PROBE_SLOTS ? n : O2N_PROBE_SLOTS;
+    for (uint32_t i = 0; i < slots; i++) {
+        int k = (int)(nc < O2N_PROBE_MAX ? nc : O2N_PROBE_MAX) - 1;
+        while (k >= 0 && !is_for(&c[k].at, &p[i]))
+            k--;
+        if (k >= 0)
+            g_cond[i] = c[k];
+        g_cond_of[i] = (int8_t)k;
         g_probe[i] = p[i];
-        g_cond_of[i] = -1;
-        for (uint32_t k = 0; k < nc; k++) {
-            if (o2n_strcmp(c[k].at.module, p[i].module) == 0 && c[k].at.offset == p[i].offset) {
-                g_cond[i] = c[k];
-                g_cond_of[i] = (int8_t)k;
-            }
-        }
     }
-    __atomic_store_n(&g_nprobes, n, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nprobes, slots, __ATOMIC_RELEASE);
 }
 
 void o2n_probe_set_values(const O2nPeek *v, uint32_t nv) {
-    if (nv > O2N_PROBE_MAX) nv = O2N_PROBE_MAX;
-    uint32_t n = __atomic_load_n(&g_nprobes, __ATOMIC_ACQUIRE);
-    for (uint32_t i = 0; i < n; i++) {
-        for (uint32_t k = 0; k < nv; k++) {
-            if (o2n_strcmp(v[k].module, g_probe[i].module) == 0 && v[k].offset == g_probe[i].offset) {
-                g_val[i] = v[k];
-                __atomic_store_n(&g_has_val[i], true, __ATOMIC_RELEASE);
-            }
+    const uint32_t slots = __atomic_load_n(&g_nprobes, __ATOMIC_ACQUIRE);
+    const O2nPeek *const end = v + (nv < O2N_PROBE_MAX ? nv : O2N_PROBE_MAX);
+    for (; v < end; v++) {
+        for (uint32_t i = 0; i < slots; i++) {
+            if (!is_for(v, &g_probe[i]))
+                continue;
+            g_val[i] = *v;
+            __atomic_store_n(&g_has_val[i], true, __ATOMIC_RELEASE);
         }
     }
 }
 
+/* x0 to x15 can be changed; another register number means x0. */
+static void own_set(uint32_t which, uint32_t slot, uint32_t reg) {
+    g_own[which].reg = reg < 16u ? reg : 0u;
+    __atomic_store_n(&g_own[which].slot, slot, __ATOMIC_RELEASE);
+}
+
 void o2n_probe_set_gate(uint32_t slot, uint32_t reg) {
-    g_gate_reg = (reg <= 15u) ? reg : 0u;
-    __atomic_store_n(&g_gate_slot, slot, __ATOMIC_RELEASE);
+    own_set(OWN_GATE, slot, reg);
 }
 
 void o2n_probe_set_load(uint32_t slot, uint32_t reg) {
-    g_load_reg = (reg <= 15u) ? reg : 0u;
-    __atomic_store_n(&g_load_slot, slot, __ATOMIC_RELEASE);
+    own_set(OWN_LOAD, slot, reg);
 }
 
 void o2n_probe_set_steps(uint32_t slot, uint32_t reg) {
-    g_steps_reg = (reg <= 15u) ? reg : 0u;
-    __atomic_store_n(&g_steps_slot, slot, __ATOMIC_RELEASE);
+    own_set(OWN_STEPS, slot, reg);
 }
 
 uint32_t o2n_probe_hits(uint32_t *out, uint32_t max) {
@@ -268,28 +280,13 @@ void o2n_probe_name(uint32_t i, char *out, size_t size) {
     }
 }
 
-/* The register a probe of the runtime's own is for; NULL: index is not that probe. */
-static uint64_t *own_probe(uint32_t index, const uint32_t *slot, const uint32_t *reg,
-                           uint64_t *regs) {
-    return __atomic_load_n(slot, __ATOMIC_ACQUIRE) == index ? &regs[*reg] : NULL;
-}
-
 void o2n_probe_frame(uint32_t index, uint64_t *regs) {
     if (index >= __atomic_load_n(&g_nprobes, __ATOMIC_ACQUIRE)) return;
-    uint64_t *reg = own_probe(index, &g_gate_slot, &g_gate_reg, regs);
-    if (reg) {
-        o2n_nvn_present_gate(reg);
-        return;
-    }
-    reg = own_probe(index, &g_load_slot, &g_load_reg, regs);
-    if (reg) {
-        o2n_nvn_scene_gpu_time(reg);
-        return;
-    }
-    reg = own_probe(index, &g_steps_slot, &g_steps_reg, regs);
-    if (reg) {
-        o2n_nvn_frame_steps(reg);
-        return;
+    for (uint32_t k = 0; k < OWN_PROBES; k++) {
+        if (__atomic_load_n(&g_own[k].slot, __ATOMIC_ACQUIRE) == index) {
+            g_own[k].run(&regs[g_own[k].reg]);
+            return;
+        }
     }
 
     uint32_t hit = __atomic_fetch_add(&g_probe_hits[index], 1u, __ATOMIC_RELAXED) + 1u;
