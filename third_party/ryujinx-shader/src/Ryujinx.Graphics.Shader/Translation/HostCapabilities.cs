@@ -13,15 +13,13 @@ namespace Ryujinx.Graphics.Shader.Translation
         public readonly bool SupportsShaderNonUniformIndexing;
         public readonly bool SupportsTextureShadowLod;
         public readonly bool SupportsViewportMask;
-        // Ounce2NX: IGpuAccessor.QueryHostNegatedFloatCompareIsUnordered.
+
+        // PKP2NX: what uam does not do as other compilers of GLSL. Each is explained at IGpuAccessor's question.
         public readonly bool NegatedFloatCompareIsUnordered;
-        // Ounce2NX: IGpuAccessor.QueryHostBindlessPoolHandles: the lengths of the pool arrays (BindlessElimination) whose reads take a
-        // bindless handle instead; 0 when the host has separate samplers.
+        // The lengths by which the arrays for the game's pools are known; 0 if the host has separate textures and samplers.
         public readonly int BindlessPoolTextures;
         public readonly int BindlessPoolSamplers;
-        // Ounce2NX: IGpuAccessor.QueryHostLoopGuard.
         public readonly bool LoopGuard;
-        // Ounce2NX: IGpuAccessor.QueryHostGeometryShaderPassthroughPragma.
         public readonly bool GeometryShaderPassthroughPragma;
 
         public HostCapabilities(

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using System.Collections.Generic;
 
@@ -5,150 +8,180 @@ using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 
 namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 {
-    // Ounce2NX: constant buffer reads at a run-time address. A guest LDC reads the word at Ra + imm, loaded as
-    // data[W >> 2][W & 3] with the word offset W = ((Ra + imm) >> 2) + k (EmitLoadConstant). Where Ra is a value whose low
-    // 4 bits are known to be zero (a bone index << 4, an index * 16) plus constants, the component is a constant and the
-    // vector index is (base >> 4) plus a constant. The host compiler then reads all of one base's vectors with one register
-    // and an immediate offset each, instead of about 5 instructions of address arithmetic per read (a skinning vertex
-    // shader has 480 such reads). The byte address the host computes, vector * 16 + component * 4 modulo 2^32, is the
-    // guest's (W * 4 modulo 2^32) for every value of the base.
+    // PKP2NX: constants read through an address that is only known when the shader runs.
+    //
+    // An LDC names its word by a byte address, and the emitter (EmitLoadConstant) spells that out for a bank of vec4:
+    //
+    //     word = ((address + a) >> 2) + b        value = bank[word >> 2][word & 3]
+    //
+    // Matrix palettes, the usual reason for such a read, step by whole vectors, so the address is a multiple of 16. Then
+    // a and b together say which component it is, and only the vector depends on the address:
+    //
+    //     n = (a >> 2) + b                       value = bank[(address >> 4) + (n >> 2)][n & 3]
+    //
+    // uam fits the constant into the load, so all reads around one address share a single shift. Both forms wrap at 2^32
+    // bytes alike, which makes them equal for every address, also one outside the bank.
     static class ConstantBufferIndex
     {
-        public static bool RunPass(LinkedListNode<INode> node, Operation operation)
+        private const int VectorBits = 4; // log2 of the 16 bytes of a vector
+        private const int MaxAdditions = 4;
+        private const int MaxDepth = 8;
+
+        public static bool RunPass(LinkedListNode<INode> node, Operation read)
         {
-            if (operation.Inst != Instruction.Load ||
-                operation.StorageKind != StorageKind.ConstantBuffer ||
-                operation.SourcesCount != 4)
+            // Sources of an indexed read: bank, field, vector, component.
+            if (read.Inst != Instruction.Load || read.StorageKind != StorageKind.ConstantBuffer || read.SourcesCount != 4)
             {
                 return false;
             }
 
-            Operand vec = operation.GetSource(2);
-            Operand elem = operation.GetSource(3);
-
-            if (vec.Type == OperandType.Constant ||
-                vec.AsgOp is not Operation { Inst: Instruction.ShiftRightU32 } vecShift ||
-                !IsConst(vecShift.GetSource(1), 2))
+            if (WordOf(read.GetSource(2), read.GetSource(3)) is not Operand word)
             {
                 return false;
             }
 
-            Operand w = vecShift.GetSource(0);
+            uint n = 0;
 
-            if (elem.Type != OperandType.Constant &&
-                (elem.AsgOp is not Operation { Inst: Instruction.BitwiseAnd } elemAnd ||
-                 elemAnd.GetSource(0) != w ||
-                 !IsConst(elemAnd.GetSource(1), 3)))
+            if (word.AsgOp is Operation { Inst: Instruction.Add } sum && sum.GetSource(1) is { Type: OperandType.Constant } b)
+            {
+                n = (uint)b.Value;
+                word = sum.GetSource(0);
+            }
+
+            if (ShiftedBy(word, 2) is not Operand address)
             {
                 return false;
             }
 
-            // W = (A >> 2) + k.
-            uint k = 0;
+            address = WithoutConstants(address, out uint a);
+            n += a >> 2;
 
-            if (w.AsgOp is Operation { Inst: Instruction.Add } wordAdd && wordAdd.GetSource(1).Type == OperandType.Constant)
-            {
-                k = (uint)wordAdd.GetSource(1).Value;
-                w = wordAdd.GetSource(0);
-            }
-
-            if (w.AsgOp is not Operation { Inst: Instruction.ShiftRightU32 } addrShift || !IsConst(addrShift.GetSource(1), 2))
+            if (address.Type == OperandType.Constant || !IsMultipleOf(address, VectorBits, MaxDepth))
             {
                 return false;
             }
 
-            // A = B + K, the constants summed.
-            Operand b = addrShift.GetSource(0);
-            uint byteConst = 0;
+            Operand vector = Insert(node, Instruction.ShiftRightU32, address, VectorBits);
 
-            for (int depth = 0; depth < 4 && b.AsgOp is Operation { Inst: Instruction.Add } add; depth++)
+            if (n >= 4)
             {
-                if (add.GetSource(1).Type == OperandType.Constant)
-                {
-                    byteConst += (uint)add.GetSource(1).Value;
-                    b = add.GetSource(0);
-                }
-                else if (add.GetSource(0).Type == OperandType.Constant)
-                {
-                    byteConst += (uint)add.GetSource(0).Value;
-                    b = add.GetSource(1);
-                }
-                else
-                {
-                    break;
-                }
+                vector = Insert(node, Instruction.Add, vector, (int)(n >> 2));
             }
 
-            if (b.Type == OperandType.Constant || TrailingZeros(b, 0) < 4)
-            {
-                return false;
-            }
-
-            uint words = (byteConst >> 2) + k;
-
-            Operand baseVec = Local();
-            node.List.AddBefore(node, new Operation(Instruction.ShiftRightU32, baseVec, b, Const(4)));
-
-            Operand newVec = baseVec;
-
-            if ((words >> 2) != 0)
-            {
-                newVec = Local();
-                node.List.AddBefore(node, new Operation(Instruction.Add, newVec, baseVec, Const((int)(words >> 2))));
-            }
-
-            operation.SetSource(2, newVec);
-            operation.SetSource(3, Const((int)(words & 3)));
+            read.SetSource(2, vector);
+            read.SetSource(3, Const((int)(n & 3)));
 
             return true;
         }
 
-        // How many low bits of x are known to be zero.
-        private static int TrailingZeros(Operand x, int depth)
+        // The word number that both indices are made of, or null. ConstantFolding may have found the component already.
+        private static Operand WordOf(Operand vector, Operand component)
         {
-            if (x.Type == OperandType.Constant)
+            Operand word = ShiftedBy(vector, 2);
+
+            if (word == null || component.Type == OperandType.Constant)
             {
-                return x.Value == 0 ? 32 : System.Numerics.BitOperations.TrailingZeroCount(x.Value);
+                return word;
             }
 
-            if (depth >= 8 || x.AsgOp is not Operation op)
-            {
-                return 0;
-            }
+            bool same = component.AsgOp is Operation { Inst: Instruction.BitwiseAnd } mask &&
+                        mask.GetSource(0) == word &&
+                        mask.GetSource(1) is { Type: OperandType.Constant, Value: 3 };
 
-            switch (op.Inst)
-            {
-                case Instruction.Copy:
-                    return TrailingZeros(op.GetSource(0), depth + 1);
-
-                case Instruction.ShiftLeft:
-                    if (op.GetSource(1).Type == OperandType.Constant)
-                    {
-                        int shift = op.GetSource(1).Value & 31;
-
-                        return System.Math.Min(32, TrailingZeros(op.GetSource(0), depth + 1) + shift);
-                    }
-
-                    return 0;
-
-                case Instruction.Multiply:
-                    return System.Math.Min(32, TrailingZeros(op.GetSource(0), depth + 1) + TrailingZeros(op.GetSource(1), depth + 1));
-
-                case Instruction.Add:
-                case Instruction.BitwiseOr:
-                case Instruction.BitwiseExclusiveOr:
-                    return System.Math.Min(TrailingZeros(op.GetSource(0), depth + 1), TrailingZeros(op.GetSource(1), depth + 1));
-
-                case Instruction.BitwiseAnd:
-                    return System.Math.Max(TrailingZeros(op.GetSource(0), depth + 1), TrailingZeros(op.GetSource(1), depth + 1));
-            }
-
-            return 0;
+            return same ? word : null;
         }
 
-        private static bool IsConst(Operand operand, int value)
+        // x of "x >> bits", or null if the value is something else.
+        private static Operand ShiftedBy(Operand value, int bits)
         {
-            return operand.Type == OperandType.Constant && operand.Value == value;
+            return value.AsgOp is Operation { Inst: Instruction.ShiftRightU32 } shift &&
+                   shift.GetSource(1) is { Type: OperandType.Constant } count && count.Value == bits
+                ? shift.GetSource(0)
+                : null;
+        }
+
+        // Takes the constants off a chain of additions and gives their sum.
+        private static Operand WithoutConstants(Operand value, out uint sum)
+        {
+            sum = 0;
+
+            for (int left = MaxAdditions; left > 0 && value.AsgOp is Operation { Inst: Instruction.Add } add; left--)
+            {
+                // Which of the two operands is the constant one; the second if both are.
+                int constant = add.GetSource(1).Type == OperandType.Constant ? 1 : 0;
+
+                if (add.GetSource(constant).Type != OperandType.Constant)
+                {
+                    break;
+                }
+
+                sum += (uint)add.GetSource(constant).Value;
+                value = add.GetSource(1 - constant);
+            }
+
+            return value;
+        }
+
+        // Whether the lowest bits of the value are certainly zero, asked from the result down to what it is made of.
+        private static bool IsMultipleOf(Operand value, int bits, int depth)
+        {
+            if (bits <= 0)
+            {
+                return true;
+            }
+
+            if (value.Type == OperandType.Constant)
+            {
+                return (value.Value & ((1 << bits) - 1)) == 0;
+            }
+
+            if (depth == 0 || value.AsgOp is not Operation operation)
+            {
+                return false;
+            }
+
+            bool Source(int index, int needed) => IsMultipleOf(operation.GetSource(index), needed, depth - 1);
+
+            switch (operation.Inst)
+            {
+                case Instruction.Copy:
+                    return Source(0, bits);
+
+                case Instruction.ShiftLeft:
+                    return operation.GetSource(1) is { Type: OperandType.Constant } count && Source(0, bits - (count.Value & 31));
+
+                case Instruction.BitwiseAnd:
+                    return Source(0, bits) || Source(1, bits);
+
+                case Instruction.Add:
+                case Instruction.BitwiseExclusiveOr:
+                case Instruction.BitwiseOr:
+                    return Source(0, bits) && Source(1, bits);
+
+                case Instruction.Multiply:
+                    // Each factor may bring a part of the zeros.
+                    for (int first = 0; first <= bits; first++)
+                    {
+                        if (Source(0, first) && Source(1, bits - first))
+                        {
+                            return true;
+                        }
+                    }
+
+                    return false;
+
+                default:
+                    return false;
+            }
+        }
+
+        private static Operand Insert(LinkedListNode<INode> before, Instruction inst, Operand value, int constant)
+        {
+            Operand result = Local();
+
+            before.List.AddBefore(before, new Operation(inst, result, value, Const(constant)));
+
+            return result;
         }
     }
 }

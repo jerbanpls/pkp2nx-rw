@@ -9,12 +9,12 @@
     <ProjectReference Include="..\Spv.Generator\Spv.Generator.csproj" />
   </ItemGroup>
 
-  <!-- Ounce2NX: the translator front end's self-tests (tools/shaders/xlate) reach the IR -->
+  <!-- PKP2NX: o2n_xlate selftest calls single parts of the library -->
   <ItemGroup>
     <InternalsVisibleTo Include="o2n_xlate" />
   </ItemGroup>
 
-  <!-- Ounce2NX: names written out; a project reached through a linked folder lost the folders in them -->
+  <!-- PKP2NX: names written out; a project reached through a linked folder lost the folders in them -->
   <ItemGroup>
     <EmbeddedResource Include="CodeGen\Glsl\HelperFunctions\MultiplyHighS32.glsl" LogicalName="Ryujinx.Graphics.Shader.CodeGen.Glsl.HelperFunctions.MultiplyHighS32.glsl" />
     <EmbeddedResource Include="CodeGen\Glsl\HelperFunctions\MultiplyHighU32.glsl" LogicalName="Ryujinx.Graphics.Shader.CodeGen.Glsl.HelperFunctions.MultiplyHighU32.glsl" />

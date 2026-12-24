@@ -66,15 +66,21 @@ else
     fail "sha256sum or shasum is required"
 fi
 
+# "hash  path" of each file in these folders, in the same order everywhere.
+hashes_of() { # <path...> [<find's tests...>]
+    find "$@" -type f ! -path '*/bin/*' ! -path '*/obj/*' ! -name '*.pyc' -print0 |
+        LC_ALL=C sort -z | xargs -0 "${hash[@]}" | sed 's/ \*/  /'
+}
+digits() { "${hash[@]}" | cut -c1-16; }
+
 # 16 digits that stand for the content of files or folders. Written into
 # compiled shaders' records (uam's), so it must come out alike everywhere and
-# always: the commit, then "hash  path" of each file in order, hashed.
+# always: the commit, then the files, hashed.
 stamp_of() { # <path...>
     {
         echo "$UAM_COMMIT"
-        find "$@" -type f ! -path '*/bin/*' ! -path '*/obj/*' ! -name '*.pyc' -print0 |
-            sort -z | xargs -0 "${hash[@]}" | sed 's/ \*/  /'
-    } | "${hash[@]}" | cut -c1-16
+        hashes_of "$@"
+    } | digits
 }
 up_to_date() { # <what was built> <its stamp file> <stamp>
     [ "$all" = no ] && [ -e "$1" ] && [ "$(cat "$2" 2>/dev/null)" = "$3" ]
@@ -223,8 +229,22 @@ check_helper_names() {
     done
 }
 
+# What decides the text that the translator writes: its source, without the
+# self-tests and the papers, .NET's major version, and options that .NET's own
+# number formatting follows. A shader pack is translated again when this changes
+# (tool_hashes in tools/shaders/o2n_shb_tools.py), and not for a new .NET 10.x.
+source_id() { # <.NET's version> <option...>
+    local version=$1
+    shift
+    {
+        echo "dotnet ${version%%.*}" "$@"
+        hashes_of tools/shaders/xlate third_party/ryujinx-shader ! -name '*Test.cs' \
+            ! -name '*.md' ! -name 'LICENSE*' ! -name .gitignore
+    } | digits
+}
+
 build_translator() {
-    local own_dotnet=${O2N_XLATE_SELF_CONTAINED:-0} stamp target options=()
+    local own_dotnet=${O2N_XLATE_SELF_CONTAINED:-0} stamp target options=() text_options=()
     stamp=$(stamp_of tools/shaders/xlate third_party/ryujinx-shader)-sc$own_dotnet
     if [ -n "$exe" ] || [ "$own_dotnet" = 1 ]; then
         target=$(dotnet_system)
@@ -238,7 +258,8 @@ build_translator() {
     need dotnet "the .NET 10 SDK, to build the translator"
     if [ "$own_dotnet" = 1 ]; then
         # Invariant: it formats nothing for people, and so needs no ICU library.
-        options+=(--self-contained true -p:InvariantGlobalization=true)
+        text_options=(-p:InvariantGlobalization=true)
+        options+=(--self-contained true "${text_options[@]}")
     fi
     # Compile servers would go on running and keep files here open.
     options+=(-nodeReuse:false -p:UseSharedCompilation=false)
@@ -256,6 +277,7 @@ build_translator() {
         add_dotnet_licences
         if can_sign; then sign_translator; fi
     fi
+    source_id "$(dotnet --version)" ${text_options[@]+"${text_options[@]}"} >"$xlate/o2n_xlate.source"
     echo "$stamp" >"$xlate/.o2n-stamp"
     say "built $xlate/o2n_xlate.dll"
 }

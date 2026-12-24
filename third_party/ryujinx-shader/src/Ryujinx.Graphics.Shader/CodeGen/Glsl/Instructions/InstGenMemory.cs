@@ -643,15 +643,17 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl.Instructions
             TextureDefinition textureDefinition = context.Properties.Textures[texOp.GetTextureSetAndBinding()];
             string name = textureDefinition.Name;
 
-            // Ounce2NX: a read of the game's pools by IDs, as a bindless handle (IGpuAccessor.QueryHostBindlessPoolHandles): texture ID | sampler ID << 20,
-            // the GPU's handle layout
-            if (texOp.IsSeparate && Declarations.IsPoolTexture(context, textureDefinition) &&
+            // PKP2NX: both arrays are pools of the game: build the handle that the GPU takes, the texture's number with the sampler's from bit 20 on
+            // (IGpuAccessor.QueryHostBindlessPoolHandles)
+            if (texOp.IsSeparate &&
+                Declarations.IsPoolTexture(context, textureDefinition) &&
                 Declarations.IsPoolSampler(context, context.Properties.Textures[texOp.GetSamplerSetAndBinding()]))
             {
-                string textureId = GetSourceExpr(context, texOp.GetSource(srcIndex++), AggregateType.S32);
-                string samplerId = GetSourceExpr(context, texOp.GetSource(srcIndex++), AggregateType.S32);
+                string texture = GetSourceExpr(context, texOp.GetSource(srcIndex), AggregateType.S32);
+                string sampler = GetSourceExpr(context, texOp.GetSource(srcIndex + 1), AggregateType.S32);
+                srcIndex += 2;
 
-                return $"{texOp.Type.GlslSamplerTypeName}(uvec2(uint({textureId}) | (uint({samplerId}) << 20), 0u))";
+                return $"{texOp.Type.GlslSamplerTypeName}(uvec2(uint({texture}) | (uint({sampler}) << 20), 0u))";
             }
 
             if (textureDefinition.ArrayLength != 1)

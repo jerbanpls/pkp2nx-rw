@@ -51,7 +51,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
 
             if (funcName == MainFunctionName)
             {
-                Declarations.CopyIndexedFragmentInputs(context);
+                IndexedFragmentInputs.Collect(context);
             }
 
             PrintBlock(context, function.MainBlock, funcName == MainFunctionName);
@@ -78,16 +78,16 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
             return $"{Declarations.GetVarTypeName(context, function.ReturnType)} {funcName ?? function.Name}({string.Join(", ", args)})";
         }
 
-        // Ounce2NX: the rounds a guarded loop may run (HostCapabilities.LoopGuard): far past any loop a game means to run
-        // in one invocation, well short of a GPU kept busy for good.
-        private const int LoopGuardRounds = 1 << 20;
+        // PKP2NX: HostCapabilities.LoopGuard. No shader means to go round a loop a million times, and a GPU that does nothing else for
+        // that long comes back.
+        private const int MaxLoopRounds = 1 << 20;
 
         private static void PrintBlock(CodeGenContext context, AstBlock block, bool isMainFunction)
         {
             AstBlockVisitor visitor = new(block);
-            // Ounce2NX: HostCapabilities.LoopGuard: each loop's round counter, innermost last.
-            Stack<int> guards = new();
-            int nextGuard = 0;
+            // The counters of the loops around the current place.
+            Stack<string> counters = new();
+            int loops = 0;
 
             visitor.BlockEntered += (sender, e) =>
             {
@@ -96,9 +96,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
                     case AstBlockType.DoWhile:
                         if (context.HostCapabilities.LoopGuard)
                         {
-                            guards.Push(nextGuard);
-                            context.AppendLine($"uint o2n_rounds{nextGuard++} = 0u;");
+                            counters.Push($"o2n_rounds{loops}");
+                            loops++;
+                            context.AppendLine($"uint {counters.Peek()} = 0u;");
                         }
+
                         context.AppendLine("do");
                         break;
 
@@ -125,13 +127,16 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
             {
                 context.LeaveScope();
 
-                if (e.Block.Type == AstBlockType.DoWhile && context.HostCapabilities.LoopGuard)
+                if (e.Block.Type == AstBlockType.DoWhile)
                 {
-                    context.AppendLine($"while (({GetCondExpr(context, e.Block.Condition)}) && ++o2n_rounds{guards.Pop()} < {LoopGuardRounds}u);");
-                }
-                else if (e.Block.Type == AstBlockType.DoWhile)
-                {
-                    context.AppendLine($"while ({GetCondExpr(context, e.Block.Condition)});");
+                    string condition = GetCondExpr(context, e.Block.Condition);
+
+                    if (counters.TryPop(out string counter))
+                    {
+                        condition = $"({condition}) && ++{counter} < {MaxLoopRounds}u";
+                    }
+
+                    context.AppendLine($"while ({condition});");
                 }
             };
 

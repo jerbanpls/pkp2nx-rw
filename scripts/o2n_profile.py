@@ -52,9 +52,9 @@ MOVIE_MAX = (1280, 720)
 # Keys that no longer exist, each with the reason shown to whoever still has
 # one. src/common/config.c (k_gone) does the same for game.ini.
 GONE_KEYS = {
-    "reclaim_own": "the runtime gives back what the game maps itself on its own now",
-    "gpu_compute_order": "the runtime no longer adds those barriers",
-    "movie_max_rate": "the movie bitrate cap follows the chosen size and frame rate now",
+    "reclaim_own": "what the game maps for itself is always given back",
+    "gpu_compute_order": "compute work is ordered as the game asks for it, nothing is added",
+    "movie_max_rate": "the size and frame rate of a movie decide its bitrate",
 }
 
 
@@ -68,16 +68,17 @@ def _split(line):
     return key.strip(), rest.split(" #", 1)[0].strip()
 
 
-def movie_problem(k, v):
-    """What is wrong with the value v of movie_size or movie_fps; None if nothing."""
-    if k == "movie_fps":
-        good = v == "original" or v.isdigit() and 0 < int(v) <= 240
-        return None if good else "movie_fps must be a frame rate (such as 30) or original"
-    if k == "movie_size":
-        size = re.fullmatch(r"(\d+)x(\d+)", v)
-        w, h = map(int, size.groups()) if size else (0, 0)
-        if not (16 <= w <= MOVIE_MAX[0] and 16 <= h <= MOVIE_MAX[1]):
-            return "movie_size must be WIDTHxHEIGHT, at most %dx%d, such as 960x540" % MOVIE_MAX
+def movie_problem(key, value):
+    """What is wrong with the value of movie_size or movie_fps; None if nothing."""
+    if key == "movie_fps" and value != "original":
+        if not value.isdigit() or not 0 < int(value) <= 240:
+            return "movie_fps must be a frame rate (such as 30) or original"
+    if key == "movie_size":
+        sides = value.split("x")
+        whole = len(sides) == 2 and all(side.isdecimal() for side in sides)
+        if not whole or any(not 16 <= int(side) <= most for side, most in zip(sides, MOVIE_MAX)):
+            return ("movie_size is a width and a height like 960x540, from 16x16 to %dx%d"
+                    % MOVIE_MAX)
     return None
 
 

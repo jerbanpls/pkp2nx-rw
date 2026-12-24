@@ -43,6 +43,7 @@ import os
 import shutil
 import sys
 import time
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from o2n_nupfile import (ADDON, BASE, KINDS, NACP_SIZE, NO_DIR, STANDALONE, T_ICON, T_NACP,  # noqa: E402
@@ -87,45 +88,38 @@ def of_program(nup, packages, title_id):
     nameless_bases = [p for p in packages if p.kind == BASE and p.program_id() is None]
     if mine:
         return mine + nameless_bases if len(nameless_bases) == 1 else mine
-    name = nup.label()[0]
-    suffix = " (%s)" % name if name else ""
-    raise Error("other_game", "this NUP holds another game" + suffix)
+    raise Error("other_game", "%s has nothing for %016x" % (called(nup), title_id))
 
 
-def held(updates, base=None):
-    """What there is, for a "no such package" message."""
-    parts = ["the base game"] if base else []
-    parts += ["update %d" % p.version for p in updates]
-    return ", ".join(parts) or "nothing else"
+def called(nup):
+    """The container in a message: with the game's name, if it has one."""
+    name, _version = nup.label()
+    return "this NUP (%s)" % name if name else "this NUP"
 
 
 def pick(nup, version=None, title_id=None):
     """(package to write, base game package or None). version names an update,
     0 the base game; without it the newest update wins over the base game."""
-    packages = of_program(nup, nup.real(), title_id)
-    bases = [p for p in packages if p.kind == BASE]
-    updates = sorted((p for p in packages if p.kind == UPDATE), key=lambda p: p.version)
-    if len(bases) > 1:
-        raise damaged("this NUP holds %d base games" % len(bases))
-    if len({p.version for p in updates}) != len(updates):
-        raise damaged("this NUP holds two updates of one version")
-    base = next(iter(bases), None)
-    name = nup.label()[0]
-    this = "this NUP" + (" (%s)" % name if name else "")
-    if version == 0:
-        if base:
-            return base, None
-        raise Error("no_package", "%s holds no base game, only %s" % (this, held(updates)))
-    if version is not None:
-        for package in updates:
-            if package.version == version:
-                return package, base
-        raise Error("no_package", "%s holds no update %d, only %s"
-                    % (this, version, held(updates, base)))
-    newest = updates[-1] if updates else base
-    if newest is None:
-        raise Error("no_package", "%s holds no game, only DLC" % this)
-    return newest, base if updates else None
+    base, updates = None, {}
+    for package in of_program(nup, nup.real(), title_id):
+        if package.kind == UPDATE:
+            if updates.setdefault(package.version, package) is not package:
+                raise damaged("this NUP holds update %d twice" % package.version)
+        elif package.kind == BASE:
+            if base is not None:
+                raise damaged("this NUP holds the base game twice")
+            base = package
+    if version is None:
+        version = max(updates, default=0)
+        chosen = updates.get(version, base)
+    else:
+        chosen = updates.get(version) if version else base
+    if chosen is None:
+        there = ["the base game"] * (base is not None) + ["update %d" % n for n in sorted(updates)]
+        raise Error("no_package", "%s has no %s, only %s"
+                    % (called(nup), "update %d" % version if version else "base game",
+                       ", ".join(there) or "add-on content"))
+    return chosen, None if chosen is base else base
 
 
 def addons_for(nup, pid):
@@ -201,19 +195,17 @@ def choose_targets(nup, version, title_id, only):
 # --- The marker and the files beside the dump -----------------------------------
 
 def load_marker(out):
-    try:
-        with open(os.path.join(out, MARKER), encoding="utf-8") as f:
-            marker = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return marker if isinstance(marker, dict) else {}
+    """What an earlier run noted in this folder; {} if there is nothing to use."""
+    with contextlib.suppress(OSError, ValueError):
+        noted = json.loads(Path(out, MARKER).read_text(encoding="utf-8"))
+        if isinstance(noted, dict):
+            return noted
+    return {}
 
 
 def save_marker(out, marker):
-    path = os.path.join(out, MARKER)
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(marker, f, indent=1, sort_keys=True)
-    os.replace(path + ".tmp", path)
+    write_via_part(os.path.join(out, MARKER),
+                   json.dumps(marker, indent=1, sort_keys=True).encode("ascii"))
 
 
 def drop_parts(folder):
@@ -496,9 +488,10 @@ def cmd_extract(nup, args, title_id):
 COMMANDS = {"info": cmd_info, "control": cmd_control, "extract": cmd_extract}
 
 
-def os_error_line(e):
-    """A folder that cannot be written and a full drive have codes of their
-    own: choosing another folder helps with those."""
+def os_error(e):
+    """"code: text" for a file that could not be read or written. A folder that
+    cannot be written and a full drive have codes of their own: choosing
+    another folder helps with those."""
     if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
         code = "no_write"
     elif e.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
@@ -506,9 +499,9 @@ def os_error_line(e):
     else:
         code = "io"
     if code == "no_write" and e.filename:
-        return "error: no_write: cannot write to %s" % e.filename
+        return "no_write: cannot write to %s" % e.filename
     where = ": " + e.filename if e.filename else ""
-    return "error: %s: %s%s" % (code, e.strerror or e, where)
+    return "%s: %s%s" % (code, e.strerror or e, where)
 
 
 def chosen_title(args):
@@ -521,18 +514,18 @@ def chosen_title(args):
 
 
 def main(argv=None):
+    """Runs one command; what goes wrong is one line for the app to read."""
     args = parser().parse_args(argv)
+    wrong = None
     try:
         title = chosen_title(args)
         with Nup(args.file) as nup:
             COMMANDS[args.cmd](nup, args, title)
-    except Error as e:
-        say("error: %s: %s" % (e.code, e.text))
-        return 1
-    except OSError as e:
-        say(os_error_line(e))
-        return 1
-    return 0
+    except (Error, OSError) as e:
+        wrong = os_error(e) if isinstance(e, OSError) else "%s: %s" % (e.code, e.text)
+    if wrong:
+        say("error: " + wrong)
+    return int(wrong is not None)
 
 
 if __name__ == "__main__":

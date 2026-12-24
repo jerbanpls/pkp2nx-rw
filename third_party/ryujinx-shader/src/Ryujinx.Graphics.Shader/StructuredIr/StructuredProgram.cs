@@ -25,8 +25,8 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             // nxnative: which functions run subgroup operations (themselves or in a callee), for LoopExitCohort
             bool[] subgroupFunctions = LoopExitCohort.SubgroupFunctions(functions);
 
-            // Ounce2NX: the memory the program writes, before structuring takes the phis out (AstOptimizer)
-            AstOptimizer.MemoryWrites memoryWrites = AstOptimizer.FindMemoryWrites(functions);
+            // PKP2NX: over all functions, so ahead of the first one's optimization
+            MemoryKinds written = MemoryEffects.WrittenBy(functions);
 
             for (int funcIndex = 0; funcIndex < functions.Count; funcIndex++)
             {
@@ -78,7 +78,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
 
                 LoopExitCohort.Apply(context.CurrentFunction.MainBlock, callee => callee >= 0 && callee < subgroupFunctions.Length && subgroupFunctions[callee]);
 
-                AstOptimizer.Optimize(context, memoryWrites);
+                AstOptimizer.Optimize(context, written);
 
                 context.LeaveFunction();
             }
