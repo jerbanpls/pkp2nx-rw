@@ -9,89 +9,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
 {
     static class AstOptimizer
     {
-        // Ounce2NX: the memory some function of the program writes (FindMemoryWrites)
-        [Flags]
-        public enum MemoryWrites
-        {
-            None = 0,
-            Buffers = 1,
-            Shared = 2,
-            Local = 4,
-            All = Buffers | Shared | Local,
-        }
-
-        // Ounce2NX: what the program can write, in any function (helpers included) and so in any invocation of
-        // the dispatch or draw. Buffers are storage and global memory together, and an image store or atomic
-        // counts as a buffer write too (an image can view a buffer's memory). Memory nothing writes holds the
-        // same value all through the program, so a load of it can move like a pure operation.
-        public static MemoryWrites FindMemoryWrites(IReadOnlyList<Function> functions)
-        {
-            MemoryWrites writes = MemoryWrites.None;
-
-            foreach (Function function in functions)
-            {
-                foreach (BasicBlock block in function.Blocks)
-                {
-                    foreach (INode node in block.Operations)
-                    {
-                        if (node is not Operation operation)
-                        {
-                            continue;
-                        }
-
-                        Instruction inst = operation.Inst & Instruction.Mask;
-
-                        if (inst is Instruction.ImageStore or Instruction.ImageAtomic)
-                        {
-                            writes |= MemoryWrites.Buffers;
-                        }
-                        else if (inst == Instruction.Store || inst.IsAtomic())
-                        {
-                            writes |= Written(operation.StorageKind);
-                        }
-                        else if (inst is Instruction.MatrixLoad or Instruction.MatrixMultiplyAdd)
-                        {
-                            writes = MemoryWrites.All;
-                        }
-
-                        // A raw vector load puts its words 1 and up in local memory
-                        if (operation.StorageKind == StorageKind.GlobalMemoryVector)
-                        {
-                            writes |= MemoryWrites.Local;
-                        }
-                    }
-                }
-            }
-
-            return writes;
-        }
-
-        private static MemoryWrites Written(StorageKind kind)
-        {
-            return kind switch
-            {
-                StorageKind.StorageBuffer or StorageKind.GlobalMemory or StorageKind.GlobalMemoryS8 or StorageKind.GlobalMemoryS16 or
-                    StorageKind.GlobalMemoryU8 or StorageKind.GlobalMemoryU16 => MemoryWrites.Buffers,
-                StorageKind.SharedMemory or StorageKind.SharedMemory8 or StorageKind.SharedMemory16 => MemoryWrites.Shared,
-                StorageKind.LocalMemory => MemoryWrites.Local,
-                StorageKind.Output or StorageKind.OutputPerPatch => MemoryWrites.None,
-                _ => MemoryWrites.All,
-            };
-        }
-
-        // Ounce2NX: a load whose value no store, atomic or barrier in between can change
-        private static bool LoadCannotChange(StorageKind kind, MemoryWrites writes)
-        {
-            return kind switch
-            {
-                StorageKind.ConstantBuffer or StorageKind.Input or StorageKind.InputPerPatch => true,
-                StorageKind.GlobalMemoryVector => false,
-                StorageKind.Output or StorageKind.OutputPerPatch => false,
-                _ => (Written(kind) & writes) == 0,
-            };
-        }
-
-        public static void Optimize(StructuredProgramContext context, MemoryWrites writes)
+        public static void Optimize(StructuredProgramContext context, MemoryKinds written)
         {
             AstBlock mainBlock = context.CurrentFunction.MainBlock;
 
@@ -100,36 +18,27 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             if (!context.DebugMode)
             {
                 AstBlockVisitor visitor = new(mainBlock);
-                StatementMap statements = new(mainBlock);
+                ExpressionMotion motion = new(mainBlock, written);
 
                 foreach (IAstNode node in visitor.Visit())
                 {
-                    // Ounce2NX: a by-reference call argument is storage, not a value (AddressTaken, from nxnative).
+                    // nxnative: a by-reference call argument is storage, not a value (AddressTaken)
                     if (node is AstAssignment assignment && assignment.Destination is AstOperand propVar && !propVar.AddressTaken)
                     {
                         bool isWorthPropagating = propVar.Uses.Count == 1 || IsWorthPropagating(assignment.Source);
 
-                        // Ounce2NX: only value trees move (CanPropagateExpression): a load moved into its use
-                        // could read a value a store or a barrier in between changed.
-                        // A texture operation does not move into a loop its definition is not in: it would run in every
-                        // iteration instead of once.
-                        if (propVar.Defs.Count == 1 && isWorthPropagating && (CanPropagateExpression(assignment.Source, writes) ||
-                            CanPropagateExpression(assignment.Source, MemoryWrites.None) && LoadsReachUses(assignment, propVar, statements, writes)) &&
-                            !(HasTextureOperation(assignment.Source) && UseInOtherLoop(assignment, propVar, statements)))
+                        // PKP2NX: and only if the value is the same there (ExpressionMotion)
+                        if (propVar.Defs.Count == 1 && isWorthPropagating && motion.MayMove(assignment, propVar))
                         {
-                            IAstNode[] uses = propVar.Uses.ToArray();
+                            IAstNode[] readers = [.. propVar.Uses];
 
                             PropagateExpression(propVar, assignment.Source);
 
-                            foreach (IAstNode use in uses)
-                            {
-                                statements.AddTree(assignment.Source, statements.Of(use));
-                            }
+                            motion.Moved(assignment.Source, readers);
                         }
 
-                        // Ounce2NX: an assignment whose value nobody reads still runs its side effects (an ATOMS or
-                        // RED whose result goes to RZ, such as a histogram's bin increment, was dropped here
-                        // with the whole operation; so would a helper call that does an atomic).
+                        // nxnative: an assignment that nobody reads still runs its side effects (HasSideEffects). PKP2NX: this is how an atomic
+                        // without a result (RED, or ATOMS to RZ) comes here, and a histogram is made of nothing else
                         if (propVar.Type == OperandType.LocalVariable && propVar.Uses.Count == 0 &&
                             !HasSideEffects(assignment.Source))
                         {
@@ -144,274 +53,14 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             RemoveEmptyBlocks(mainBlock);
         }
 
-        // Ounce2NX: the statement (a node of a block) each operation is part of, kept as expressions move into
-        // their uses, for LoadsReachUses
-        private sealed class StatementMap
-        {
-            private readonly Dictionary<IAstNode, IAstNode> _of = [];
-
-            public StatementMap(AstBlock block)
-            {
-                AddBlock(block);
-            }
-
-            private void AddBlock(AstBlock block)
-            {
-                foreach (IAstNode node in block)
-                {
-                    if (node is AstBlock child)
-                    {
-                        AddTree(child.Condition, child);
-                        AddBlock(child);
-                    }
-                    else
-                    {
-                        AddTree(node, node);
-                    }
-                }
-            }
-
-            // Operands are not mapped: one operand object stands for a variable everywhere it is used
-            public void AddTree(IAstNode node, IAstNode statement)
-            {
-                if (statement == null)
-                {
-                    return;
-                }
-
-                if (node is AstAssignment assignment)
-                {
-                    _of[node] = statement;
-                    AddTree(assignment.Source, statement);
-                }
-                else if (node is AstOperation operation)
-                {
-                    _of[node] = statement;
-
-                    for (int index = 0; index < operation.SourcesCount; index++)
-                    {
-                        AddTree(operation.GetSource(index), statement);
-                    }
-                }
-            }
-
-            public IAstNode Of(IAstNode node)
-            {
-                return node is AstBlock ? node : _of.GetValueOrDefault(node);
-            }
-        }
-
-        // Ounce2NX: whether the loads of memory the program writes in an assignment's source read the same at every
-        // use: each use is in a later statement of the assignment's block, or in blocks there that are not loops,
-        // and nothing that runs in between (the statements before it, the conditions of the blocks it is in, the
-        // rest of its own statement) can store to that memory, do an atomic on it, call a function or wait at a
-        // barrier. Gives up (false) past a few thousand nodes, so large shaders stay linear.
-        private static bool LoadsReachUses(AstAssignment def, AstOperand propVar, StatementMap statements, MemoryWrites writes)
-        {
-            int budget = 4096;
-
-            foreach (IAstNode use in propVar.Uses)
-            {
-                if (statements.Of(use) is not AstNode statement || !Reaches(def, statement, writes, ref budget))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        private static bool Reaches(AstAssignment def, AstNode statement, MemoryWrites writes, ref int budget)
-        {
-            // The use's own statement: its other operations run first (operands are evaluated before the
-            // operation), and a loop's condition runs again after its body
-            if (statement is AstBlock useBlock ? useBlock.Type is AstBlockType.While or AstBlockType.DoWhile || MayWrite(useBlock.Condition, writes, ref budget)
-                                               : MayWrite(statement, writes, ref budget, skipRoot: true))
-            {
-                return false;
-            }
-
-            AstNode inner = statement;
-
-            while (inner.Parent != def.Parent)
-            {
-                AstBlock block = inner.Parent;
-
-                if (block == null || block.Type is AstBlockType.While or AstBlockType.DoWhile or AstBlockType.Main ||
-                    MayWrite(block.Condition, writes, ref budget) || !Before(block.First, inner, writes, ref budget))
-                {
-                    return false;
-                }
-
-                inner = block;
-            }
-
-            // In the assignment's block: the statements after it up to the one that holds the use
-            for (IAstNode node = Next(def); node != inner; node = Next(node))
-            {
-                if (node == null || MayWrite(node, writes, ref budget))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        // Ounce2NX: whether source holds a texture fetch, sample or query (the texture operations CanPropagateExpression moves)
-        private static bool HasTextureOperation(IAstNode source)
-        {
-            if (source is not AstOperation operation)
-            {
-                return false;
-            }
-
-            if ((operation.Inst & Instruction.Mask) is Instruction.TextureSample or Instruction.TextureQuerySize or
-                Instruction.TextureQuerySamples)
-            {
-                return true;
-            }
-
-            for (int index = 0; index < operation.SourcesCount; index++)
-            {
-                if (HasTextureOperation(operation.GetSource(index)))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        // Ounce2NX: whether a use of propVar runs in a loop that does not hold its definition (its body, or its condition,
-        // which runs again in every iteration), or its statement is not known. Walks up from each use to the first block
-        // that also holds the definition: no budget, so large shaders still move their fetches.
-        private static bool UseInOtherLoop(AstAssignment def, AstOperand propVar, StatementMap statements)
-        {
-            HashSet<AstBlock> defBlocks = new();
-
-            for (AstBlock block = def.Parent; block != null; block = block.Parent)
-            {
-                defBlocks.Add(block);
-            }
-
-            foreach (IAstNode use in propVar.Uses)
-            {
-                if (statements.Of(use) is not AstNode statement)
-                {
-                    return true;
-                }
-
-                if (statement is AstBlock useBlock && useBlock.Type is AstBlockType.While or AstBlockType.DoWhile &&
-                    !defBlocks.Contains(useBlock))
-                {
-                    return true;
-                }
-
-                for (AstBlock block = statement.Parent; block != null && !defBlocks.Contains(block); block = block.Parent)
-                {
-                    if (block.Type is AstBlockType.While or AstBlockType.DoWhile)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        // Ounce2NX: whether the statements from first up to (not including) end write nothing (MayWrite)
-        private static bool Before(IAstNode first, IAstNode end, MemoryWrites writes, ref int budget)
-        {
-            for (IAstNode node = first; node != end; node = Next(node))
-            {
-                if (node == null || MayWrite(node, writes, ref budget))
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
-
-        // Ounce2NX: whether running node can change memory of the classes in writes or order other invocations'
-        // writes before what follows (true when the budget runs out)
-        private static bool MayWrite(IAstNode node, MemoryWrites writes, ref int budget, bool skipRoot = false)
-        {
-            if (--budget < 0)
-            {
-                return true;
-            }
-
-            switch (node)
-            {
-                case AstBlock block:
-                    if (MayWrite(block.Condition, writes, ref budget))
-                    {
-                        return true;
-                    }
-
-                    foreach (IAstNode child in block)
-                    {
-                        if (MayWrite(child, writes, ref budget))
-                        {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                case AstAssignment assignment:
-                    return MayWrite(assignment.Source, writes, ref budget);
-                case AstOperation operation:
-                    if (!skipRoot && Orders(operation, writes))
-                    {
-                        return true;
-                    }
-
-                    for (int index = 0; index < operation.SourcesCount; index++)
-                    {
-                        if (MayWrite(operation.GetSource(index), writes, ref budget))
-                        {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                default:
-                    return false;
-            }
-        }
-
-        private static bool Orders(AstOperation operation, MemoryWrites writes)
-        {
-            Instruction inst = operation.Inst & Instruction.Mask;
-
-            if (inst is Instruction.Call or Instruction.Barrier or Instruction.MemoryBarrier or Instruction.GroupMemoryBarrier or
-                Instruction.SubgroupBarrier)
-            {
-                return true;
-            }
-
-            if (inst is Instruction.ImageStore or Instruction.ImageAtomic)
-            {
-                return (writes & MemoryWrites.Buffers) != 0;
-            }
-
-            return (inst == Instruction.Store || inst.IsAtomic()) && (Written(operation.StorageKind) & writes) != 0;
-        }
-
-        // Ounce2NX (from nxnative's CanPropagateExpression): propagation moves an expression to its use, so it
-        // runs later, maybe under a condition. Only trees of pure operations move, on leaves that cannot
-        // change: constants and locals defined once. Loads move when nothing can change what they read:
-        // constant buffers, inputs, and memory the program never writes (FindMemoryWrites; NVIDIA's compiler
-        // issues loads early, and kept there a compute shader of one test title needed 7 to 11 more
-        // registers). Not moved: other memory loads (a store, an atomic or another invocation's write before
-        // the barrier in between could change the value), texture samples (moved into a branch, their implicit derivatives come from
-        // lanes that did not run the coordinates), cross-lane reads (a shuffle, ballot, vote, derivative
-        // or LOD query moved into a conditional runs only in the lanes that take it: Mesa's GLSL compiler,
-        // uam, makes a conditional with a call in it a branch, and a glyph shader's SHFL.UP/DOWN then read
-        // a wrong column at each 14-texel tile edge), calls and atomics.
-        private static bool CanPropagateExpression(IAstNode source, MemoryWrites writes)
+        // nxnative: propagation moves an expression to its use, so it runs later, maybe under a condition. Only trees of pure
+        // operations move, on leaves that cannot change: constants and locals defined once. What is not in the list stays: calls and atomics,
+        // and the reads of other lanes (shuffles, ballots, votes, derivatives, the LOD query).
+        // PKP2NX: for uam that last group is a must. It turns "c ? f(x) : y" into a branch around the call, so a shuffle that ends up there
+        // runs only in some of the lanes and the others have nothing to hand over: letters drawn from a distance field in 14-texel tiles
+        // had a wrong column at every tile's edge. Added to the list are loads of what the program does not write (the Switch 2's
+        // compiler puts loads far ahead of their use, and each holds a register until then) and texture reads
+        public static bool CanPropagateExpression(IAstNode source, MemoryKinds written)
         {
             if (source is AstOperand operand)
             {
@@ -427,25 +76,17 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             switch (operation.Inst & Instruction.Mask)
             {
                 case Instruction.Load:
-                    if (!LoadCannotChange(operation.StorageKind, writes))
+                    if (!MemoryEffects.IsConstantLoad(operation.StorageKind, written))
                     {
                         return false;
                     }
                     break;
-                // Ounce2NX: a texture's size and sample count stay the same all through the program.
+                // PKP2NX: a property of the texture, not of its texels
                 case Instruction.TextureQuerySamples:
                 case Instruction.TextureQuerySize:
                     break;
-                // Ounce2NX: a texel fetch, a sample at an explicit level or with explicit derivatives, and a gather
-                // take no implicit derivatives, so moved into a branch they read the same texels. A texture can
-                // view memory the program writes (a buffer, or an image's storage), so they move like a buffer
-                // load: freely when the program writes no buffer or image, else only where nothing in between
-                // stores (LoadsReachUses). Kept at their definition, the fetches of one title's large compute
-                // shaders held their results across thousands of instructions and doubled its spills.
                 case Instruction.TextureSample:
-                    if (operation is not AstTextureOperation texOp ||
-                        (texOp.Flags & (TextureFlags.IntCoords | TextureFlags.LodLevel | TextureFlags.Derivatives | TextureFlags.Gather)) == 0 ||
-                        (writes & MemoryWrites.Buffers) != 0)
+                    if (!IsMovableRead(operation as AstTextureOperation, written))
                     {
                         return false;
                     }
@@ -530,7 +171,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
 
             for (int index = 0; index < operation.SourcesCount; index++)
             {
-                if (!CanPropagateExpression(operation.GetSource(index), writes))
+                if (!CanPropagateExpression(operation.GetSource(index), written))
                 {
                     return false;
                 }
@@ -539,7 +180,18 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             return true;
         }
 
-        // Ounce2NX (from nxnative): whether an expression tree writes memory or calls a function.
+        // PKP2NX: whether a texture read gives the same texels in another place. An ordinary sample does not: its level comes from the
+        // differences between neighbouring lanes, which may not all get there. Then the texels themselves must stay, and they
+        // can be the bytes of a buffer or an image that the program writes. The large compute shaders of one game fetch dozens of texels at
+        // their start; as variables these took so many registers that uam spilled twice as much
+        private static bool IsMovableRead(AstTextureOperation read, MemoryKinds written)
+        {
+            const TextureFlags LevelIsKnown = TextureFlags.IntCoords | TextureFlags.LodLevel | TextureFlags.Derivatives | TextureFlags.Gather;
+
+            return read != null && (read.Flags & LevelIsKnown) != 0 && (written & MemoryKinds.Game) == 0;
+        }
+
+        // nxnative: whether an expression tree writes memory or calls a function
         private static bool HasSideEffects(IAstNode source)
         {
             if (source is not AstOperation operation)

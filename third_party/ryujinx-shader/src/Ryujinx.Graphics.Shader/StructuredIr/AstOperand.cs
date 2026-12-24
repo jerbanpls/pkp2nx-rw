@@ -13,7 +13,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
 
         public AggregateType VarType { get; set; }
 
-        // Ounce2NX (from nxnative): a by-reference call argument (an out parameter) denotes storage, not its
+        // nxnative: a by-reference call argument (an out parameter) denotes storage, not its
         // current value: expression propagation keeps both the lvalue and its declaration.
         public bool AddressTaken { get; set; }
 
