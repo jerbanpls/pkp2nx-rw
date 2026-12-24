@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import sys
+import time
 
 import engine_core as core
 import engine_profiles as profiles
@@ -157,16 +158,22 @@ class JobLock:
         self.path = os.path.join(d, JOB_LOCK)
         self._held = None
 
-    def acquire(self):
+    def acquire(self, wait=0.0):
+        """Takes the lock; False if another still has it after `wait` seconds."""
         try:
             f = open(self.path, "a+b")
         except OSError:
             return False
-        try:
-            _lock_byte(f, True)
-        except OSError:
-            f.close()
-            return False
+        until = time.monotonic() + wait
+        while True:
+            try:
+                _lock_byte(f, True)
+                break
+            except OSError:
+                if time.monotonic() >= until:
+                    f.close()
+                    return False
+                time.sleep(0.02)
         self._held = f
         return True
 

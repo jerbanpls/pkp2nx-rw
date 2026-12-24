@@ -169,7 +169,7 @@ def _ready(args, usage):
     if info["loads_modules"] and not work.have_modules(info):
         # Movies inside an archive are found through the modules' file tables.
         raise core.Failure("no_modules", "The game's modules are not fetched yet.",
-                           "Fetch them first (step 3).")
+                           "Fetch them first, in the step Game modules.")
     return folder, info
 
 
