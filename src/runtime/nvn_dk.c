@@ -17314,6 +17314,44 @@ static DkMemBlock probe_block(uint32_t size)
     return memblock_create(&mm);
 }
 
+/* The copies from the picture on the screen: the points, in quarters of its
+   size, and one from the status strip. */
+static void probe_screen(DkCmdBuf cb, const DkImageView *screen, uint32_t w, uint32_t h,
+                         uint32_t strip_y, DkGpuAddr to)
+{
+    static const uint8_t k_quarters[PROBE_POINTS][2] = {
+        {2, 2}, /* the centre */
+        {1, 1}, {3, 1}, {1, 3}, {3, 3},
+    };
+    for (uint32_t i = 0; i < PROBE_POINTS; i++) {
+        texel_copy(cb, screen, k_quarters[i][0] * w / 4, k_quarters[i][1] * h / 4,
+                   to + i * PROBE_STRIDE);
+    }
+    texel_copy(cb, screen, 4, strip_y < h ? strip_y : h - 1, to + PROBE_STRIP * PROBE_STRIDE);
+}
+
+/* The copies from the game's window texture: its centre, and the middles of
+   the grid's cells if the grid has memory. */
+static void probe_texture(DkCmdBuf cb, const NvnTexHost *t, DkGpuAddr to)
+{
+    DkImageView v;
+    dkImageViewDefaults(&v, &t->img);
+    texel_copy(cb, &v, t->width / 2, t->height / 2, to + PROBE_TEX * PROBE_STRIDE);
+    g_probe_grid = g_probe_grid ? g_probe_grid : probe_block(GRID_SIZE);
+    if (!g_probe_grid) {
+        return;
+    }
+    memset(dkMemBlockGetCpuAddr(g_probe_grid), PROBE_FILL, GRID_SIZE);
+    DkGpuAddr cell = dkMemBlockGetGpuAddr(g_probe_grid);
+    for (uint32_t row = 0; row < GRID_H; row++) {
+        for (uint32_t col = 0; col < GRID_W; col++, cell += GRID_STRIDE) {
+            texel_copy(cb, &v, (2 * col + 1) * t->width / (2 * GRID_W),
+                       (2 * row + 1) * t->height / (2 * GRID_H), cell);
+        }
+    }
+    g_probe_grid_armed = true;
+}
+
 /* The probe of present n, in q's commands after the picture's copy. strip_y:
    a row of the status strip, whose texel has the strip's background once its
    copy landed (without a strip it has the game's picture). t: the window
@@ -17321,46 +17359,25 @@ static DkMemBlock probe_block(uint32_t size)
 static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w, uint32_t h,
                          uint32_t strip_y, const NvnTexHost *t, uint32_t tslot, uint64_t n)
 {
-    const bool can = !g_probe_armed && !g_probe_failed;
-    if (!can || !probe_due(n)) {
+    if (g_probe_failed || g_probe_armed || !probe_due(n)) {
         return;
     }
-    if (!g_probe && !(g_probe = probe_block(PROBE_BLOCK))) {
+    g_probe = g_probe ? g_probe : probe_block(PROBE_BLOCK);
+    if (!g_probe) {
         g_probe_failed = true;
         ONCE("NVN: present probe is off: it got no memory");
         return;
     }
-    const DkCmdBuf cb = q->cb;
-    const DkGpuAddr to = dkMemBlockGetGpuAddr(g_probe);
     memset(dkMemBlockGetCpuAddr(g_probe), PROBE_FILL, PROBE_COPIES * PROBE_STRIDE);
-    dkCmdBufBarrier(cb, DkBarrier_Full, 0); /* the picture's copy comes first */
-    /* In quarters of the picture: the centre, then the quarter points. */
-    static const uint8_t k_at[PROBE_POINTS][2] = {{2, 2}, {1, 1}, {3, 1}, {1, 3}, {3, 3}};
-    for (uint32_t i = 0; i < PROBE_POINTS; i++) {
-        texel_copy(cb, screen, k_at[i][0] * w / 4, k_at[i][1] * h / 4, to + i * PROBE_STRIDE);
-    }
-    texel_copy(cb, screen, 4, strip_y < h ? strip_y : h - 1, to + PROBE_STRIP * PROBE_STRIDE);
-    g_probe_format = t ? t->format : 0;
-    g_probe_tslot = tslot;
+    const DkGpuAddr to = dkMemBlockGetGpuAddr(g_probe);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0); /* the picture's copy comes first */
+    probe_screen(q->cb, screen, w, h, strip_y, to);
     if (t && t->ok && t->width && t->height) {
-        DkImageView v;
-        dkImageViewDefaults(&v, &t->img);
-        texel_copy(cb, &v, t->width / 2, t->height / 2, to + PROBE_TEX * PROBE_STRIDE);
-        if (!g_probe_grid) {
-            g_probe_grid = probe_block(GRID_SIZE);
-        }
-        if (g_probe_grid) {
-            memset(dkMemBlockGetCpuAddr(g_probe_grid), PROBE_FILL, GRID_SIZE);
-            DkGpuAddr cell = dkMemBlockGetGpuAddr(g_probe_grid);
-            for (uint32_t i = 0; i < GRID_W * GRID_H; i++, cell += GRID_STRIDE) {
-                /* The middle of each cell. */
-                texel_copy(cb, &v, (2 * (i % GRID_W) + 1) * t->width / (2 * GRID_W),
-                           (2 * (i / GRID_W) + 1) * t->height / (2 * GRID_H), cell);
-            }
-            g_probe_grid_armed = true;
-        }
+        probe_texture(q->cb, t, to);
     }
-    dkCmdBufSignalFence(cb, &g_probe_fence, true);
+    dkCmdBufSignalFence(q->cb, &g_probe_fence, true);
+    g_probe_tslot = tslot;
+    g_probe_format = t ? t->format : 0;
     g_probe_present = n;
     g_probe_armed = true;
 }
@@ -17383,6 +17400,19 @@ static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w,
 #define SHOT_H (SHOT_PANES * SHOT_PANE)
 #define SHOT_ROW (SHOT_W * 3u) /* a row in the file; a multiple of 4, as BMP wants */
 _Static_assert(SHOT_ROW % 4 == 0, "BMP rows");
+#define LE16(v) (v) & 0xFF, (v) >> 8 & 0xFF
+#define LE32(v) LE16(v), LE16((v) >> 16)
+#define SHOT_HDR 54u
+#define SHOT_FILE (SHOT_HDR + SHOT_ROW * SHOT_H)
+/* The file's head, the same for each: a BITMAPFILEHEADER and a
+   BITMAPINFOHEADER (40 bytes). */
+static const uint8_t k_shot_hdr[SHOT_HDR] = {
+    'B', 'M', LE32(SHOT_FILE), LE32(0), LE32(SHOT_HDR), /* where the pixels start */
+    LE32(40), LE32(SHOT_W), LE32(SHOT_H), LE16(1), LE16(24), /* planes, bits a pixel */
+    LE32(0), LE32(SHOT_ROW * SHOT_H), /* not packed; the pixels' bytes */
+};
+#undef LE16
+#undef LE32
 static struct {
     /* The picture, */
     DkImage img;
@@ -17398,8 +17428,9 @@ static struct {
 } g_shot;
 /* The file is written by the launcher main thread (o2n/diagfile.h), which
    reads g_shot.mem as it goes: nothing new is copied there while it is busy. */
-static O2nDiagFile g_shot_df;
-static uint8_t g_shot_hdr[54];
+static size_t shot_fill(O2nDiagFile *d, uint64_t at, uint8_t *buf, size_t max);
+static void shot_done(O2nDiagFile *d, bool ok);
+static O2nDiagFile g_shot_df = {.size = SHOT_FILE, .fill = shot_fill, .done = shot_done};
 static uint8_t g_shot_line[SHOT_ROW];
 static const volatile uint32_t *g_shot_cpu;
 
@@ -17431,12 +17462,12 @@ static int shot_due(uint64_t n)
 static size_t shot_fill(O2nDiagFile *d, uint64_t at, uint8_t *buf, size_t max)
 {
     (void)d;
-    if (at < sizeof(g_shot_hdr)) {
-        const size_t left = sizeof(g_shot_hdr) - (size_t)at, n = left < max ? left : max;
-        memcpy(buf, g_shot_hdr + at, n);
+    if (at < sizeof(k_shot_hdr)) {
+        const size_t left = sizeof(k_shot_hdr) - (size_t)at, n = left < max ? left : max;
+        memcpy(buf, k_shot_hdr + at, n);
         return n;
     }
-    at -= sizeof(g_shot_hdr);
+    at -= sizeof(k_shot_hdr);
     size_t done = 0;
     while (done < max && at < (uint64_t)SHOT_ROW * SHOT_H) {
         const uint32_t row = (uint32_t)(at / SHOT_ROW), skip = (uint32_t)(at % SHOT_ROW);
@@ -17473,44 +17504,19 @@ static void shot_done(O2nDiagFile *d, bool ok)
              SHOT_H, mid->x, mid->y, corner->x, corner->y);
 }
 
-static void put_le32(uint8_t *p, uint32_t v)
-{
-    memcpy(p, &v, sizeof(v));
-}
-
 /* Hands the file over once the GPU has made the picture. */
 static void shot_write(void)
 {
-    const bool there = g_shot.armed && dkFenceWait(&g_shot.fence, 0) == DkResult_Success;
-    if (!there) {
+    if (!g_shot.armed || dkFenceWait(&g_shot.fence, 0) != DkResult_Success) {
         return;
     }
     g_shot.armed = false;
-    const uint32_t bytes = SHOT_ROW * SHOT_H;
-    uint8_t *h = g_shot_hdr;
-    memset(h, 0, sizeof(g_shot_hdr));
-    h[0] = 'B';
-    h[1] = 'M';
-    put_le32(h + 2, sizeof(g_shot_hdr) + bytes); /* the file's size */
-    put_le32(h + 10, sizeof(g_shot_hdr));        /* where the pixels start */
-    put_le32(h + 14, 40);                        /* BITMAPINFOHEADER */
-    put_le32(h + 18, SHOT_W);
-    put_le32(h + 22, SHOT_H);
-    h[26] = 1;  /* planes */
-    h[28] = 24; /* bits a pixel */
-    put_le32(h + 34, bytes);
     g_shot_cpu = dkMemBlockGetCpuAddr(g_shot.mem);
-    O2nDiagFile *d = &g_shot_df;
-    o2n_snprintf(d->path, sizeof(d->path), "%s/screen-%u.bmp", o2n_log_dir(), g_shot.file + 1);
-    d->size = sizeof(g_shot_hdr) + bytes;
-    d->fill = shot_fill;
-    d->done = shot_done;
-    d->ctx = NULL;
-    d->segs = NULL;
-    d->nsegs = 0;
-    if (!o2n_diagfile_post(d)) {
+    char *const path = g_shot_df.path;
+    o2n_snprintf(path, sizeof(g_shot_df.path), "%s/screen-%u.bmp", o2n_log_dir(), g_shot.file + 1);
+    if (!o2n_diagfile_post(&g_shot_df)) {
         O2N_ERR("NVN: screen dump: no %s this time, as too many diagnostic files wait to be "
-                "written", d->path);
+                "written", path);
     }
 }
 
@@ -18808,45 +18814,57 @@ static void pp_flush_for(uint32_t tex, uint32_t pool)
     }
 }
 
+/* The service calls that must not overtake queued presents, and which of
+   those: all, the ones that show the texture or one of the pool that argument
+   `arg` names (it goes away, is written, or is mapped anew), or those a sync
+   says. With `only`, just the calls whose argument only - 1 is `is`. */
+enum { PP_FREE, PP_ALL, PP_TEX, PP_POOL, PP_SYNC };
+static const struct {
+    uint8_t which, arg, only, is;
+} k_pp_before[NC_SYNC_FINI + 1] = {
+    [NC_TEX_FINI] = {PP_TEX, 0, 0, 0},
+    [NC_TEXELS] = {PP_TEX, 1, 1 + 2, 0},      /* not reads */
+    [NC_POOL_BLOCK] = {PP_POOL, 0, 1 + 1, 1}, /* the memory goes away */
+    [NC_VMAP] = {PP_POOL, 0, 0, 0},
+    /* What follows on the queue may draw into the window texture of the sync
+       it waits for. */
+    [NC_QUEUE_WAIT] = {PP_SYNC, 1, 0, 0},
+    /* A present that is not queued keeps the order; the others change
+       windows, queues or the device, or test the GPU. */
+    [NC_PRESENT] = {PP_ALL, 0, 0, 0},
+    [NC_WIN_INIT] = {PP_ALL, 0, 0, 0},
+    [NC_WIN_FINI] = {PP_ALL, 0, 0, 0},
+    [NC_QUEUE_FINI] = {PP_ALL, 0, 0, 0},
+    [NC_DEVICE_RESET] = {PP_ALL, 0, 0, 0},
+    [NC_GUARD_TEST] = {PP_ALL, 0, 0, 0},
+};
+
 /* Before service call c runs: the presents it must not overtake. */
 static void pp_hazard(const NvnCall *c)
 {
-    switch (c->op) {
-    /* The texture they show goes away or is written, */
-    case NC_TEX_FINI:
-        pp_flush_for((uint32_t)c->a[0], 0);
-        break;
-    case NC_TEXELS:
-        if (!c->a[2]) {
-            pp_flush_for((uint32_t)c->a[1], 0);
-        }
-        break;
-    /* or its pool's memory goes away or is mapped anew. */
-    case NC_POOL_BLOCK:
-        if (c->a[1] == 1) {
-            pp_flush_for(0, (uint32_t)c->a[0]);
-        }
-        break;
-    case NC_VMAP:
-        pp_flush_for(0, (uint32_t)c->a[0]);
-        break;
-    /* A queue waits for a window texture's sync: what follows may draw into
-       that texture. */
-    case NC_QUEUE_WAIT: {
-        const uint32_t i = (uint32_t)c->a[1] - 1;
-        if (i < NVN_MAX_SYNCS && __atomic_load_n(&g_nvn.syncs[i].state, __ATOMIC_ACQUIRE) == 3) {
-            pp_flush(__atomic_load_n(&g_nvn.syncs[i].present_at, __ATOMIC_RELAXED));
-        }
-        break;
+    const uint32_t op = c->op <= NC_SYNC_FINI ? c->op : 0;
+    const uint32_t only = k_pp_before[op].only;
+    if (only && c->a[only - 1] != k_pp_before[op].is) {
+        return;
     }
-    /* A present that is not queued keeps the order; the others change
-       windows, queues or the device, or test the GPU. */
-    case NC_GUARD_TEST:
-    case NC_DEVICE_RESET:
-    case NC_QUEUE_FINI:
-    case NC_WIN_FINI: case NC_WIN_INIT:
-    case NC_PRESENT:
+    const uint32_t slot = (uint32_t)c->a[k_pp_before[op].arg];
+    switch (k_pp_before[op].which) {
+    case PP_ALL:
         pp_flush(0);
+        break;
+    case PP_TEX:
+        pp_flush_for(slot, 0);
+        break;
+    case PP_POOL:
+        pp_flush_for(0, slot);
+        break;
+    case PP_SYNC:
+        if (slot - 1 < NVN_MAX_SYNCS) {
+            const NvnSyncHost *const s = &g_nvn.syncs[slot - 1];
+            if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) == 3) {
+                pp_flush(__atomic_load_n(&s->present_at, __ATOMIC_RELAXED));
+            }
+        }
         break;
     default: /* The rest may run before the queued presents. */
         break;
@@ -19607,57 +19625,61 @@ static uint64_t fp_keep_after(void)
     return g_fp.frame > FP_RING ? g_fp.frame - FP_RING : 0;
 }
 
-/* A timestamp on the queue that presents: a submit's start or end, or a bind
-   within. False without one. A start and a bind leave room for the submit's
-   end. */
-static bool fp_mark(NvnQueueHost *q, uint32_t kind)
+/* Whether a mark of this kind has its place in frame f, and is one to make: a
+   start and a bind leave room for the submit's end, and nothing is marked
+   between a submit without a start and the next. */
+static bool fp_mark_place(const FpFrame *f, uint32_t kind)
 {
-    if (!g_o2n_gfx.frame_timestamps || !fp_queue(q)) {
-        return false;
-    }
-    FpFrame *f = fp_cur();
-    const uint32_t needs = kind == O2N_PT_SUBMIT_END ? 1 : 2;
-    const bool room = f->marks + needs <= g_fp.cap;
+    const uint32_t after = f->marks + (kind == O2N_PT_SUBMIT_END ? 1 : 2);
+    const bool room = after <= g_fp.cap;
     if (kind == O2N_PT_SUBMIT_START) {
         /* The submit before may still be open, if deko3d failed in it. */
-        g_fp.over = false;
         g_fp.open = room;
-        if (!room) {
-            g_fp.w.untimed++;
-            return false;
-        }
-    } else {
-        if (!g_fp.open) {
-            return false;
-        }
-        if (!room) {
-            /* From here to the end of the submit the work is of several sets. */
-            g_fp.over |= kind == O2N_PT_BIND;
-            return false;
-        }
-        g_fp.open = kind != O2N_PT_SUBMIT_END;
+        g_fp.over = false;
+        g_fp.w.untimed += !room;
+        return room;
     }
-    const uint32_t slot = (uint32_t)(g_fp.frame % FP_RING), k = f->marks++;
+    const bool was_open = g_fp.open;
+    if (was_open && room && kind == O2N_PT_SUBMIT_END) {
+        g_fp.open = false;
+    }
+    if (was_open && !room && kind == O2N_PT_BIND) {
+        /* From here to the end of the submit the work is of several sets. */
+        g_fp.over = true;
+    }
+    return was_open && room;
+}
+
+/* A timestamp on the queue that presents: a submit's start or end, or a bind
+   within. False without one. */
+static bool fp_mark(NvnQueueHost *q, uint32_t kind)
+{
+    static const DkCounter k_counters[O2N_PT_CTRS] = {
+        [O2N_PT_CTR_VS] = DkCounter_VertexShaderInvocations,
+        [O2N_PT_CTR_FS] = DkCounter_FragmentShaderInvocations,
+        [O2N_PT_CTR_VERTS] = DkCounter_InputVertices,
+        [O2N_PT_CTR_PRIMS] = DkCounter_InputPrimitives,
+        [O2N_PT_CTR_CLIP_IN] = DkCounter_ClipperInputPrimitives,
+        [O2N_PT_CTR_CLIP_OUT] = DkCounter_ClipperOutputPrimitives,
+    };
+    if (!g_o2n_gfx.frame_timestamps || !fp_queue(q) || !fp_mark_place(fp_cur(), kind)) {
+        return false;
+    }
+    const uint32_t slot = (uint32_t)(g_fp.frame % FP_RING), k = fp_cur()->marks++;
+    const uint32_t at = slot * g_fp.cap + k;
     const bool counters = !fp_control(g_fp.frame);
+    uint32_t set = FP_NO_SET;
+    if (counters) {
+        set = g_fp.over ? O2N_PT_LATE : g_fp.cur;
+    }
+    g_fp.shape[slot][k] = (uint8_t)set;
     g_fp.kind[slot][k] = (uint8_t)kind;
     g_fp.from[slot][k] =
-        (uint8_t)(q->rs.unshown ? O2N_PT_FROM_SUBMIT | O2N_PT_FROM_UNSHOWN : O2N_PT_FROM_SUBMIT);
-    g_fp.shape[slot][k] = (uint8_t)(!counters ? FP_NO_SET : g_fp.over ? O2N_PT_LATE : g_fp.cur);
+        (uint8_t)(O2N_PT_FROM_SUBMIT | (q->rs.unshown ? O2N_PT_FROM_UNSHOWN : 0));
     g_fp.pt.e[g_fp.cur].last = g_fp.frame; /* named in the ring: not to be reused */
-    const uint32_t at = slot * g_fp.cap + k;
     mark_report(q, &g_fp.marks, DkCounter_Timestamp, at);
-    if (counters) {
-        static const DkCounter k_counters[O2N_PT_CTRS] = {
-            [O2N_PT_CTR_CLIP_OUT] = DkCounter_ClipperOutputPrimitives,
-            [O2N_PT_CTR_CLIP_IN] = DkCounter_ClipperInputPrimitives,
-            [O2N_PT_CTR_PRIMS] = DkCounter_InputPrimitives,
-            [O2N_PT_CTR_VERTS] = DkCounter_InputVertices,
-            [O2N_PT_CTR_FS] = DkCounter_FragmentShaderInvocations,
-            [O2N_PT_CTR_VS] = DkCounter_VertexShaderInvocations,
-        };
-        for (uint32_t c = 0; c < O2N_PT_CTRS; c++) {
-            mark_report(q, &g_fp.marks, k_counters[c], (c + 1) * FP_RING * g_fp.cap + at);
-        }
+    for (uint32_t c = 0; counters && c < O2N_PT_CTRS; c++) {
+        mark_report(q, &g_fp.marks, k_counters[c], (c + 1) * FP_RING * g_fp.cap + at);
     }
     return true;
 }
@@ -19954,66 +19976,75 @@ static void fp_top_ops(const uint64_t ns[NC_OPS], uint32_t *top, uint32_t n)
     }
 }
 
+/* What a site of WriteTexels or ReadTexels did in a window. */
+typedef struct {
+    const NvnTexelSite *site;
+    uint64_t calls, texels, ns;
+} TexelUse;
+
+static void fp_texel_site_line(const TexelUse *u, uint64_t frames)
+{
+    static const char *const k_how[] = {"linear, a CPU copy", "block-linear, a GPU copy waited for",
+                                        "block-linear, read on the CPU"};
+    const NvnTexelSite *const e = u->site;
+    const uint32_t how = e->kind >> 1;
+    const uint64_t us = frames ? u->ns / frames / 1000u : 0;
+    const uint64_t c100 = frames ? u->calls * 100 / frames : 0;
+    char from[48];
+    o2n_gate_describe(e->lr, from, sizeof(from));
+    O2N_INFO("frame pacing:   %lu calls (%lu.%02lu a frame) with %lu texels, %lu.%03lu ms a "
+             "frame: %s %s texture %u (%ux%u, format 0x%x), %s; the last region was %ux%u; %lu "
+             "calls since the start",
+             UL(u->calls), HUNDREDTHS(c100), UL(u->texels), UL(us / 1000), UL(us % 1000), from,
+             e->kind & 1 ? "reads" : "writes", e->slot, e->width, e->height, e->format,
+             k_how[how <= 2 ? how : 0], e->rw, e->rh,
+             UL(__atomic_load_n(&e->calls_all, __ATOMIC_RELAXED)));
+}
+
 /* The game's calls to WriteTexels and ReadTexels by where they come from
    (nvn_priv.h NvnTexelSite): the busiest six of the window, and the counts
-   start again. */
+   start again.
+     A site without a call in the window makes room, or the uploads of one
+   loading screen would fill the table for good. A game thread that finds the
+   site at that moment may be counted wrong, which is fine here. */
 static void fp_texel_sites_log(uint64_t frames)
 {
     enum { LINES = 6 };
-    uint32_t n = 0, order[NVN_TEXEL_SITES]; /* the sites with calls, most first */
-    uint64_t calls[NVN_TEXEL_SITES];
-    for (uint32_t i = 0; i < NVN_TEXEL_SITES; i++) {
-        const NvnTexelSite *e = &g_nvn_texel_sites[i];
-        const bool ready = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == 2;
-        calls[i] = ready ? __atomic_load_n(&e->calls, __ATOMIC_RELAXED) : 0;
-        if (!calls[i]) {
+    TexelUse top[LINES]; /* most calls first */
+    uint32_t used = 0;
+    for (NvnTexelSite *e = g_nvn_texel_sites; e < g_nvn_texel_sites + NVN_TEXEL_SITES; e++) {
+        uint32_t ready = 2;
+        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) != ready) {
+            continue; /* free, or being filled in */
+        }
+        TexelUse u = {.site = e, .calls = __atomic_exchange_n(&e->calls, 0, __ATOMIC_RELAXED)};
+        if (!u.calls) {
+            __atomic_compare_exchange_n(&e->state, &ready, 0, false, __ATOMIC_ACQ_REL,
+                                        __ATOMIC_RELAXED);
             continue;
         }
-        uint32_t at = n++;
-        for (; at > 0 && calls[order[at - 1]] < calls[i]; at--) {
-            order[at] = order[at - 1];
+        u.texels = __atomic_exchange_n(&e->texels, 0, __ATOMIC_RELAXED);
+        u.ns = __atomic_exchange_n(&e->ns, 0, __ATOMIC_RELAXED);
+        uint32_t at = used < LINES ? used : LINES;
+        used++;
+        while (at && top[at - 1].calls < u.calls) {
+            if (at < LINES) {
+                top[at] = top[at - 1];
+            }
+            at--;
         }
-        order[at] = i;
+        if (at < LINES) {
+            top[at] = u;
+        }
     }
     const uint64_t full = __atomic_exchange_n(&g_nvn_texel_sites_full, 0, __ATOMIC_RELAXED);
-    if (n || full) {
+    if (used || full) {
         O2N_INFO("frame pacing: WriteTexels and ReadTexels were called from %u place(s)%s; those "
                  "with the most calls:",
-                 n, full ? ", and from more that the table had no room for" : "");
+                 used, full ? ", and from more that the table had no room for" : "");
     }
-    for (uint32_t k = 0; k < n; k++) {
-        NvnTexelSite *e = &g_nvn_texel_sites[order[k]];
-        const uint64_t c = __atomic_exchange_n(&e->calls, 0, __ATOMIC_RELAXED);
-        const uint64_t texels = __atomic_exchange_n(&e->texels, 0, __ATOMIC_RELAXED);
-        const uint64_t ns = __atomic_exchange_n(&e->ns, 0, __ATOMIC_RELAXED);
-        if (k >= LINES) {
-            continue;
-        }
-        const uint64_t us = frames ? ns / frames / 1000u : 0;
-        const uint64_t c100 = frames ? c * 100 / frames : 0;
-        static const char *const k_how[] = {"linear, a CPU copy",
-                                            "block-linear, a GPU copy waited for",
-                                            "block-linear, read on the CPU"};
-        const uint32_t how = e->kind >> 1;
-        char from[48];
-        o2n_gate_describe(e->lr, from, sizeof(from));
-        O2N_INFO("frame pacing:   %lu calls (%lu.%02lu a frame) with %lu texels, %lu.%03lu ms a "
-                 "frame: %s %s texture %u (%ux%u, format 0x%x), %s; the last region was %ux%u; %lu "
-                 "calls since the start",
-                 UL(c), HUNDREDTHS(c100), UL(texels), UL(us / 1000), UL(us % 1000), from,
-                 e->kind & 1 ? "reads" : "writes", e->slot, e->width, e->height, e->format,
-                 k_how[how <= 2 ? how : 0], e->rw, e->rh,
-                 UL(__atomic_load_n(&e->calls_all, __ATOMIC_RELAXED)));
-    }
-    /* A site without a call in the window makes room, or the uploads of one
-       loading screen would fill the table for good. A game thread that finds
-       the site at that moment may be counted wrong, which is fine here. */
-    for (uint32_t i = 0; i < NVN_TEXEL_SITES; i++) {
-        if (!calls[i]) {
-            uint32_t ready = 2;
-            __atomic_compare_exchange_n(&g_nvn_texel_sites[i].state, &ready, 0, false,
-                                        __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
-        }
+    for (uint32_t i = 0; i < used && i < LINES; i++) {
+        fp_texel_site_line(&top[i], frames);
     }
 }
 
@@ -21966,6 +21997,11 @@ static void fp_window_log(void)
 
 /* --- the scene GPU time (game.ini scene_gpu_time): service thread -------- */
 
+static uint64_t max_u64(uint64_t a, uint64_t b)
+{
+    return a > b ? a : b;
+}
+
 /* What a resolution controller is told of a shown frame (or, with the present
    gate, of its group): its load, as time in a 60 Hz refresh, so that a frame
    that needs all of the rate aimed for reads as a full refresh.
@@ -21982,6 +22018,19 @@ static void fp_window_log(void)
    changes nothing. */
 static uint64_t g_sgt_rest_us;
 
+/* The rest after a frame of the budget: up to a quarter of the way to what a
+   late one shows of it, down with one in time. */
+static uint64_t sgt_rest(uint64_t rest, uint64_t budget_us, uint64_t gpu_us, uint64_t took_us)
+{
+    if (took_us <= budget_us + budget_us / 16) {
+        return rest - (rest + 31) / 32;
+    }
+    g_sgt.late++;
+    const uint64_t shown = took_us > gpu_us ? took_us - gpu_us : 0, most = budget_us / 2;
+    return (3 * rest + (shown < most ? shown : most) + 3) / 4;
+}
+
+/* Frame r was on the GPU for gpu_us, and took took_us less what it waited. */
 static void sgt_note(uint64_t r, uint64_t gpu_us, uint64_t took_us)
 {
     const uint32_t fps = sgt_fps_now();
@@ -21989,37 +22038,28 @@ static void sgt_note(uint64_t r, uint64_t gpu_us, uint64_t took_us)
         return;
     }
     const uint64_t budget_us = 1000000u / fps;
-    const uint64_t most = 3 * budget_us;
-    if (gpu_us > most || took_us > most) {
+    if ((gpu_us > took_us ? gpu_us : took_us) > 3 * budget_us) {
         g_sgt.hitches++;
         return;
     }
-    const bool late = took_us > budget_us + budget_us / 16;
-    if (late) {
-        uint64_t rest = took_us > gpu_us ? took_us - gpu_us : 0;
-        rest = rest < budget_us / 2 ? rest : budget_us / 2;
-        g_sgt.late++;
-        g_sgt_rest_us = (3 * g_sgt_rest_us + rest + 3) / 4;
-    } else {
-        g_sgt_rest_us -= (g_sgt_rest_us + 31) / 32;
-    }
-    const uint64_t ns = (gpu_us + g_sgt_rest_us) * 1000u * fps / 60u * 100u / g_sgt_aim;
+    g_sgt_rest_us = sgt_rest(g_sgt_rest_us, budget_us, gpu_us, took_us);
+    const uint64_t load_us = gpu_us + g_sgt_rest_us;
+    const uint64_t ns = load_us * 1000u * fps / 60u * 100u / g_sgt_aim;
     __atomic_store_n(&g_sgt_ns, ns, __ATOMIC_RELEASE);
     __atomic_store_n(&g_sgt_of, r, __ATOMIC_RELEASE); /* after the figure it is of */
-    if (g_sgt.max_us < gpu_us) {
-        g_sgt.max_us = gpu_us;
-    }
-    g_sgt.sum_us += gpu_us;
-    g_sgt.rest_us += g_sgt_rest_us;
     g_sgt.n++;
-    if (!g_sgt.logged) {
-        O2N_INFO("NVN: scene GPU time: each shown frame's GPU time goes to the %s resolution "
-                 "controller now. The first is %lu.%lu ms, where fps_limit %u leaves %lu.%lu ms, "
-                 "and is passed on as %lu.%lu ms of a 60 Hz refresh",
-                 g_live_on ? "runtime's" : "game's", TENTHS(gpu_us / 100), fps,
-                 TENTHS(budget_us / 100), TENTHS(ns / 100000));
-        g_sgt.logged = true;
+    g_sgt.sum_us += gpu_us;
+    g_sgt.max_us = max_u64(g_sgt.max_us, gpu_us);
+    g_sgt.rest_us += g_sgt_rest_us;
+    if (g_sgt.logged) {
+        return;
     }
+    g_sgt.logged = true;
+    O2N_INFO("NVN: scene GPU time: each shown frame's GPU time goes to the %s resolution "
+             "controller now. The first is %lu.%lu ms, where fps_limit %u leaves %lu.%lu ms, "
+             "and is passed on as %lu.%lu ms of a 60 Hz refresh",
+             g_live_on ? "runtime's" : "game's", TENTHS(gpu_us / 100), fps,
+             TENTHS(budget_us / 100), TENTHS(ns / 100000));
 }
 
 /* --- the present gate's k (o2n/pgate.h): service thread ------------------- */
@@ -22032,11 +22072,6 @@ typedef struct {
     uint64_t alone; /* the part of that in the shown frame itself, 0: not known */
     uint64_t replay;
 } GateFrame;
-
-static uint64_t max_u64(uint64_t a, uint64_t b)
-{
-    return a > b ? a : b;
-}
 
 /* The controller sees what a group of this many frames needs, and what one of
    a frame fewer would. Every frame of a group takes a step of the game on the
@@ -22405,22 +22440,9 @@ static bool fp_make(uint32_t qslot)
     return true;
 }
 
-/* A present of the game's: its frame ends here. */
-static void fp_present(uint32_t qslot)
+/* The present that ends frame f, on the CPU: all totals up to here. */
+static void fp_note_present(FpFrame *f)
 {
-    vp_scene_frame();
-    if (g_fp.failed || (!g_fp.marks.cpu && !fp_make(qslot))) {
-        return;
-    }
-    if (g_fp.q != qslot) {
-        for (FpFrame *old = g_fp.f; old < g_fp.f + FP_RING; old++) {
-            old->valid = false; /* another queue's */
-        }
-        g_fp.q = qslot;
-        g_fp.cur = O2N_PT_NONE;
-        g_fp.open = false;
-    }
-    FpFrame *const f = fp_cur();
     f->tick = armGetSystemTick();
     f->no = g_fp.frame;
     fp_totals(f->tot);
@@ -22428,45 +22450,68 @@ static void fp_present(uint32_t qslot)
     f->cb_max = __atomic_exchange_n(&g_o2n_nvn_cb_stats.ticks_max, 0, __ATOMIC_RELAXED);
     o2n_ipc_frame_longest(&f->ipc_long, &f->ipc_handle, &f->ipc_cmd);
     for (uint32_t i = 0; i < FP_FRAME_TOP; i++) {
-        if (!g_fp_top[i].h || !thread_ticks(g_fp_top[i].h, &f->topc[i])) {
-            f->topc[i] = 0;
-        }
+        const Handle h = g_fp_top[i].h;
+        const bool known = h && thread_ticks(h, &f->topc[i]);
+        f->topc[i] = known ? f->topc[i] : 0;
     }
     memset(f->probe, 0, sizeof(f->probe));
     (void)o2n_probe_hits(f->probe, O2N_PROBE_SLOTS);
-    f->l2 = g_barrier_l2;
-    f->cs = g_clear_skip;
     f->tb = g_target_barrier;
+    f->cs = g_clear_skip;
+    f->l2 = g_barrier_l2;
     /* A frame of several steps of the game is no group of the gate's: its
        times say nothing about k. */
     f->group = g_present_steps ? 0 : g_present_group;
     f->valid = true;
-    const uint64_t shown = g_fp.frame;
-    if (shown > FP_LAG) { /* the GPU is through with that one, as a rule */
-        fp_read(shown - FP_LAG);
-        oq_read(shown - FP_LAG);
-    }
-    ds_read();
+}
 
-    g_fp.frame = shown + 1;
+/* The next frame begins: its place in the ring is emptied of the frame that
+   had it. Only that one's marks are not 0 there: clearing all would be 86 KiB
+   of uncached memory a frame with the diagnostics setting. */
+static void fp_next_frame(void)
+{
+    g_fp.frame++;
     __atomic_store_n(&g_sgt_now, g_fp.frame, __ATOMIC_RELEASE);
-    /* What the next frame does before it binds targets (the game's report at
-       the start of the GPU's work, its texture pool) is not the last pass's.
-       A draw before a bind still goes to the bound targets (rt_cur). */
+    /* What it does before it binds targets (the game's report at the start of
+       the GPU's work, its texture pool) is not the last pass's. A draw before
+       a bind still goes to the bound targets (rt_cur). */
     g_fp.cur = O2N_PT_NONE;
     ds_begin();
-    FpFrame *next = fp_cur();
-    const uint32_t used = next->marks < g_fp.cap ? next->marks : g_fp.cap;
-    next->no = g_fp.frame;
-    next->marks = 0;
-    next->valid = false;
-    /* Its slot's marks start at 0. Only those of the slot's last frame are
-       not: clearing all would be 86 KiB of uncached memory a frame with the
-       diagnostics setting. */
-    for (uint32_t i = 0; i < FP_REPORTS; i++) {
-        marks_clear(&g_fp.marks,
-                    (i * FP_RING + (uint32_t)(g_fp.frame % FP_RING)) * g_fp.cap, used);
+    FpFrame *const f = fp_cur();
+    const uint32_t used = f->marks < g_fp.cap ? f->marks : g_fp.cap;
+    const uint32_t slot = (uint32_t)(g_fp.frame % FP_RING);
+    f->valid = false;
+    f->no = g_fp.frame;
+    f->marks = 0;
+    for (uint32_t report = 0; report < FP_REPORTS; report++) {
+        marks_clear(&g_fp.marks, (report * FP_RING + slot) * g_fp.cap, used);
     }
+}
+
+/* A present of the game's: its frame ends here. */
+static void fp_present(uint32_t qslot)
+{
+    vp_scene_frame();
+    const bool up = !g_fp.failed && (g_fp.marks.cpu || fp_make(qslot));
+    if (!up) {
+        return;
+    }
+    if (g_fp.q != qslot) { /* the frames in the ring are another queue's */
+        for (uint32_t i = 0; i < FP_RING; i++) {
+            g_fp.f[i].valid = false;
+        }
+        g_fp.open = false;
+        g_fp.cur = O2N_PT_NONE;
+        g_fp.q = qslot;
+    }
+    fp_note_present(fp_cur());
+    if (g_fp.frame > FP_LAG) { /* the GPU is through with that one, as a rule */
+        const uint64_t done = g_fp.frame - FP_LAG;
+        fp_read(done);
+        oq_read(done);
+    }
+    ds_read();
+    fp_next_frame();
 }
 
 /* Has the GPU passed the fence? With 1 us to wait and not 0, as deko3d looks
@@ -24007,6 +24052,32 @@ static void stall_driver_log(uint32_t qi)
             qi + 1, f.id, f.value, state, rc);
 }
 
+/* A fence with a cache flush on the probe queue, which tells whether the GPU
+   does any work. */
+static void stall_flush(void)
+{
+    DkFence done;
+    O2N_ERR("NVN: stall probe: a fence with a cache flush goes out on a queue of the runtime's own "
+            "(without a line on how it ended, the driver or deko3d did not take it)");
+    o2n_logfile_pump();
+    const uint64_t sent = armGetSystemTick();
+    dkQueueSignalFence(g_stall_q, &done, true);
+    dkQueueFlush(g_stall_q);
+    const DkResult answer = dkFenceWait(&done, 2000000000ll);
+    const unsigned long us = (unsigned long)(armTicksToNs(armGetSystemTick() - sent) / 1000);
+    if (answer == DkResult_Success) {
+        O2N_ERR("NVN: stall probe: other queues still run, as the GPU did a fence with a cache "
+                "flush on the runtime's own in %lu us: the stalled queue waits for something, or "
+                "its work can be put aside",
+                us);
+        return;
+    }
+    O2N_ERR("NVN: stall probe: a fence on a queue the game does not use had no answer after "
+            "%lu us (result %d), so the GPU does no work at all: that of the stalled queue "
+            "occupies it",
+            us, (int)answer);
+}
+
 /* The stall probe. The first time a device is reported stalled, the run
    watchdog starts a thread for this. It logs what the driver knows about each
    queue, then flushes the cache with a fence on the probe queue and compares
@@ -24022,10 +24093,11 @@ void o2n_nvn_stall_probe(void)
     g_stall_tls = armGetTls(); /* before deko3d is asked anything */
     g_stall_probed = true;
     fp_stall_where();
-    uint32_t before[NVN_MAX_QUEUES]; /* the newest list passed */
+    uint32_t passed[NVN_MAX_QUEUES]; /* the newest list, before the flush */
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const uint32_t made = __atomic_load_n(&g_rings[qi].seq, __ATOMIC_ACQUIRE);
-        before[qi] = newest_passed(&g_rings[qi], made);
+        const QueueRing *const r = &g_rings[qi];
+        const uint32_t made = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
+        passed[qi] = newest_passed(r, made);
         if (made) {
             stall_driver_log(qi);
         }
@@ -24034,35 +24106,19 @@ void o2n_nvn_stall_probe(void)
         O2N_ERR("NVN: stall probe: there is no queue to probe with, as diagnostics were off");
         return;
     }
-    O2N_ERR("NVN: stall probe: a fence with a cache flush goes out on a queue of the runtime's own "
-            "(without a line on how it ended, the driver or deko3d did not take it)");
-    o2n_logfile_pump();
-    const uint64_t t0 = armGetSystemTick();
-    DkFence fence;
-    dkQueueSignalFence(g_stall_q, &fence, true);
-    dkQueueFlush(g_stall_q);
-    const DkResult r = dkFenceWait(&fence, 2000000000ll);
-    const unsigned long us = (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000);
-    if (r != DkResult_Success) {
-        O2N_ERR("NVN: stall probe: a fence on a queue the game does not use had no answer after "
-                "%lu us (result %d), so the GPU does no work at all: that of the stalled queue "
-                "occupies it",
-                us, (int)r);
-    } else {
-        O2N_ERR("NVN: stall probe: other queues still run, as the GPU did a fence with a cache "
-                "flush on the runtime's own in %lu us: the stalled queue waits for something, or "
-                "its work can be put aside",
-                us);
-    }
+    stall_flush();
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const uint32_t made = __atomic_load_n(&g_rings[qi].seq, __ATOMIC_ACQUIRE);
-        if (made) {
-            /* ~0, none passed, prints as -1. */
-            O2N_ERR("NVN: stall probe: queue %u: of its lists the GPU had passed number %d when "
-                    "the flush began and %d when it was over; %u were made, and the last may never "
-                    "have been sent",
-                    qi + 1, (int)before[qi], (int)newest_passed(&g_rings[qi], made), made);
+        const QueueRing *const r = &g_rings[qi];
+        const uint32_t made = __atomic_load_n(&r->seq, __ATOMIC_ACQUIRE);
+        if (!made) {
+            continue;
         }
+        /* ~0, none passed, prints as -1. */
+        const int before = (int)passed[qi], now = (int)newest_passed(r, made);
+        O2N_ERR("NVN: stall probe: queue %u: of its lists the GPU had passed number %d when "
+                "the flush began and %d when it was over; %u were made, and the last may never "
+                "have been sent",
+                qi + 1, before, now, made);
     }
     fp_stall_where();
 }
