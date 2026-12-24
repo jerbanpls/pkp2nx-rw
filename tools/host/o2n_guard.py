@@ -26,7 +26,9 @@ LEAST_ROOM = 2 * GIB      # left to other programs, or a quarter of the memory
 DRIVE_ROOM = 1 * GIB      # left free on the drive that is written to
 FIRST_TRY = 128 * MIB     # less than this is not worth a start
 LOOK_EVERY = 1.0          # seconds
-TRY_AGAIN = 60            # seconds until a program that was stopped alone starts again
+TRY_AGAIN = 60            # seconds until a program that was stopped though it ran alone starts
+                          # again: this long, then twice, four times ...
+MORE = 256 * MIB          # or as soon as this much more is free than at its last start
 WAIT_AT_MOST = 30 * 60    # seconds without getting on before the build gives up
 KILLED = -9               # by the system, on Linux, when memory ran out
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -165,8 +167,9 @@ def step_back():
 class _Turn:
     """An item that is being worked on."""
 
-    def __init__(self, item, need, alone):
-        self.item, self.need, self.alone = item, need, alone
+    def __init__(self, item, need, free):
+        self.item, self.need = item, need
+        self.free = free  # memory at its start if it started alone, else None
         self.program = None
         self.stopped = False
         self.result = self.error = None
@@ -188,7 +191,10 @@ class Guard:
         self.stops = 0
         self.full_since = None  # when the pause began
         self.stuck_since = None  # when a program was first stopped though it ran alone
-        self.not_before = 0
+        self.stuck = 0           # how often since
+        self.not_before = 0      # until then nothing of its size starts,
+        self.too_large = 0
+        self.wanted = 0          # but with this much memory free
         self.seen, self.seen_at = look(), clock()
         self.budget = None
         seen = self.seen
@@ -257,25 +263,26 @@ class Guard:
                         number += 1
                         waiting.append((turn.need * 3 // 2, number, turn.item))
                         waiting.sort(key=lambda entry: (-entry[0], entry[1]))
-                        self._fewer(turn.alone)
+                        self._fewer(turn)
                     elif turn.error is not None:
                         raise turn.error
                     else:
-                        self.stuck_since = None
+                        self.stuck, self.stuck_since = 0, None
                         yield turn.item, turn.result[0]
         finally:
             self._end_all()
 
     def _start(self, waiting, work):
         """Starts what there is room for."""
-        while waiting and len(self.turns) < self.jobs and self.clock() >= self.not_before:
+        while waiting and len(self.turns) < self.jobs:
             if not self._drive_has_room():
                 return
             place = self._next(waiting)
             if place is None:
                 return
             need, _number, item = waiting.pop(place)
-            turn = _Turn(item, need, alone=not self.turns)
+            seen = self._memory()
+            turn = _Turn(item, need, None if self.turns else seen[1] if seen else 0)
             self.turns.append(turn)
             threading.Thread(target=self._work, args=(turn, work), daemon=True).start()
 
@@ -292,11 +299,12 @@ class Guard:
         fits = self.budget - sum(turn.need for turn in self.turns)
         if spare is not None:
             fits = min(fits, spare)
+        paused = self.clock() < self.not_before and not (seen and seen[1] >= self.wanted)
         for place, entry in enumerate(waiting):
-            if entry[0] <= fits:
+            if entry[0] <= fits and not (paused and entry[0] >= self.too_large):
                 self._has_room()
                 return place
-        if self.turns:
+        if self.turns or (paused and waiting[-1][0] >= self.too_large):
             return None
         # Alone, one may try though its estimate does not fit, for estimates are
         # high: from the smallest, and _watch() ends it if it takes too much.
@@ -322,23 +330,27 @@ class Guard:
                 largest.program.kill()
         self.say("only %s memory free: a program was stopped" % _size(seen[1]))
 
-    def _fewer(self, alone):
-        """After a program was stopped: fewer at once, or a while without any."""
+    def _fewer(self, turn):
+        """After a program was stopped: fewer at once from now on. One that ran
+        alone needs more than is free: it waits for that."""
         self.stops += 1
         self.jobs = max(1, self.jobs // 2)
         self.say("memory ran short (%d times so far): the program starts again later, %d at once "
                  "from now on" % (self.stops, self.jobs))
-        if not alone:
+        if turn.free is None:
             return
         now = self.clock()
-        self.not_before = now + TRY_AGAIN
+        why = ("the next piece of work needs more memory than is free (%s). Close other programs"
+               % _size(turn.free))
         if self.stuck_since is None:
             self.stuck_since = now
-            self.say("paused for %d s: this computer is short of memory. Close other programs"
-                     % TRY_AGAIN)
         elif now - self.stuck_since > WAIT_AT_MOST:
-            raise NoRoom("stopped after %d minutes: this computer is short of memory. Close other "
-                         "programs and start again; what is finished is kept" % (WAIT_AT_MOST // 60))
+            raise NoRoom("stopped after %d minutes: %s and start again; what is finished is kept"
+                         % (WAIT_AT_MOST // 60, why))
+        pause = TRY_AGAIN * 2 ** self.stuck
+        self.stuck += 1
+        self.not_before, self.too_large, self.wanted = now + pause, turn.need, turn.free + MORE
+        self.say("paused for %d s at most: %s" % (pause, why))
 
     def _drive_has_room(self):
         """What runs may still finish on a full drive; nothing new starts."""

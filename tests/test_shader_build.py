@@ -148,7 +148,7 @@ class Build(unittest.TestCase):
         script(site, QUICK_BUILD % (os.path.join(ROOT, "tools", "host"), SHADERS))
         done = self.build(site)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("memory ran short (2 times so far)", done.stdout)
+        self.assertIn("memory ran short (2 times so far)", done.stdout, done.stderr)
         self.assertEqual(self.load("results.tsv"), results)
         again = self.kept()
         self.assertEqual(sorted(again), sorted(wanted))

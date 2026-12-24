@@ -148,9 +148,55 @@ class Guarding(unittest.TestCase):
             finally:
                 memory.free = 7 * GIB
 
-        with self.assertRaisesRegex(guard.NoRoom, "short of memory"):
+        with self.assertRaisesRegex(guard.NoRoom, "needs more memory than is free"):
             list(watch.each([1], lambda _: GIB, work))
-        self.assertGreater(watch.stops, 1)
+        self.assertIn(watch.stops, range(4, 8))
+
+    def test_stopped_alone_it_waits_longer_or_for_more_memory(self):
+        """No try after try that must fail: the pauses double, and end at once
+        when more is free than at the last start."""
+        memory = Memory(8 * GIB, 3 * GIB)
+        watch = self.make(1, memory)
+        tries = []
+
+        def work(_item):
+            tries.append(memory.free)
+            if memory.free < 6 * GIB:
+                threading.Timer(0.05, lambda: setattr(memory, "free", 0)).start()
+                threading.Timer(0.6, lambda: setattr(memory, "free", 6 * GIB)).start()
+                try:
+                    watch.run(SLEEP)
+                finally:
+                    memory.free = 3 * GIB
+            return "done"
+
+        started = time.monotonic()
+        self.assertEqual(list(watch.each([1], lambda _: GIB, work)), [(1, "done")])
+        self.assertLess(time.monotonic() - started, 10)  # not the 60 s
+        self.assertEqual(tries, [3 * GIB, 6 * GIB])
+        self.assertIn("paused for 60 s at most: the next piece of work needs more memory than is "
+                      "free (3.0 GiB). Close other programs", self.said)
+
+    def test_smaller_ones_go_on_while_a_large_one_waits(self):
+        memory = Memory(8 * GIB, 3 * GIB)
+        watch = self.make(1, memory)
+        order = []
+
+        def work(item):
+            order.append(item)
+            if item == "large" and memory.free < 6 * GIB:
+                threading.Timer(0.05, lambda: setattr(memory, "free", 0)).start()
+                try:
+                    watch.run(SLEEP)
+                finally:
+                    memory.free = 3 * GIB
+            if item == "small":
+                memory.free = 6 * GIB
+            return item
+
+        need = {"large": GIB, "small": GIB // 4}
+        self.assertEqual(len(list(watch.each(need, need.get, work))), 2)
+        self.assertEqual(order, ["large", "small", "large"])
 
     @unittest.skipIf(os.name == "nt", "signals")
     def test_killed_by_the_system_is_not_a_failure(self):
