@@ -17,6 +17,8 @@
 #include "o2n/romfs_io.h"
 #include "o2n/util.h"
 
+#include "word_lock.h"
+
 #define TICKS_PER_MS 19200u
 #define PLACE_TEXT 48u         /* "module+0xoffset" and the like */
 #define DUMP_ROW 0x20u
@@ -38,7 +40,7 @@ typedef struct {
     bool has_cond;
     bool has_value;  /* log new values in place of registers */
 
-    bool seen_lock;  /* around nseen and seen */
+    uint32_t seen_lock; /* word_lock.h: around nseen and seen */
     uint32_t hits;
     uint32_t passed; /* hits for which cond held */
     uint32_t nseen;  /* one more than O2N_PROBE_VALUES: that was told */
@@ -340,8 +342,7 @@ static const char *note_of(const Probe *p)
 static uint32_t new_value(Probe *p, uint64_t value)
 {
     uint32_t nth = 0;
-    while (__atomic_test_and_set(&p->seen_lock, __ATOMIC_ACQUIRE)) {
-    }
+    word_lock_take(&p->seen_lock);
     if (p->nseen <= O2N_PROBE_VALUES) {
         uint32_t i = 0;
         while (i < p->nseen && p->seen[i] != value) {
@@ -354,7 +355,7 @@ static uint32_t new_value(Probe *p, uint64_t value)
             }
         }
     }
-    __atomic_clear(&p->seen_lock, __ATOMIC_RELEASE);
+    word_lock_drop(&p->seen_lock);
     return nth;
 }
 
