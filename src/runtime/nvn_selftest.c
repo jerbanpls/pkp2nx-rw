@@ -1020,12 +1020,20 @@ static bool remake_test(void *arg)
 #define FLAT_SECOND 0x11111111u /* the unit's second 32 bytes, as the game writes them */
 #define FLAT_THIRD 0x22222222u  /* and its third; converted, the two are exchanged */
 
+/* One colour all over, but for two groups of 32 bytes in the unit. */
 static void flat_write(uint8_t *to, uint32_t n)
 {
-    for (uint32_t i = 0; i < n; i += 4) {
-        uint32_t chunk = (i - FLAT_UNIT) / 32; /* of the unit; wraps before it */
-        uint32_t w = chunk == 1 ? FLAT_SECOND : chunk == 2 ? FLAT_THIRD : FLAT_FILL;
-        memcpy(to + i, &w, 4);
+    static const struct {
+        uint32_t from, word;
+    } k_groups[] = {{FLAT_UNIT + 32, FLAT_SECOND}, {FLAT_UNIT + 64, FLAT_THIRD}};
+    uint32_t *const words = (uint32_t *)to;
+    for (uint32_t i = 0; i < n / 4; i++) {
+        words[i] = FLAT_FILL;
+    }
+    for (int g = 0; g < 2; g++) {
+        for (uint32_t i = 0; i < 32 / 4; i++) {
+            words[k_groups[g].from / 4 + i] = k_groups[g].word;
+        }
     }
     armDCacheFlush(to, n);
 }
@@ -1845,19 +1853,29 @@ static void late_submit_test(void)
     }
 }
 
-/* Makes deko3d report an error, which must not stop the runtime. frame_ok: for
-   the line before, in case it does. */
+/* A request without arguments to the service thread. The error of the way
+   there, or 0 and the request's own in *result. */
+static uint32_t service_op(uint32_t op, uint32_t *result)
+{
+    NvnCall call = {.op = op};
+    const uint32_t rc = o2n_gfx_run(o2n_nvn_service, &call, NVN_RPC_MS);
+    *result = call.result;
+    return rc;
+}
+
+/* An error that deko3d reports must reach the caller, not stop the runtime.
+   The line before says so far so good, in case it does stop. */
 static bool guard_test(bool frame_ok)
 {
     O2N_INFO("NVN self-test: readback %s; the error that deko3d reports next is made on purpose, "
              "to see that it is caught",
              frame_ok ? "ok" : "wrong");
-    NvnCall call = {.op = NC_GUARD_TEST};
-    uint32_t rc = o2n_gfx_run(o2n_nvn_service, &call, NVN_RPC_MS);
-    bool ok = !rc && !call.result;
-    O2N_INFO("NVN self-test: deko3d error guard %s (0x%x / 0x%x)", ok ? "works" : "FAILED", rc,
-             call.result);
-    return ok;
+    uint32_t result;
+    const uint32_t rc = service_op(NC_GUARD_TEST, &result);
+    const bool caught = !(rc | result);
+    O2N_INFO("NVN self-test: deko3d error guard %s (0x%x / 0x%x)", caught ? "works" : "FAILED",
+             rc, result);
+    return caught;
 }
 
 /* --- verdicts -------------------------------------------------------------- */
@@ -2149,10 +2167,10 @@ static bool run(void)
         O2N_ERR("NVN self-test: no memory");
     }
     /* This closes deko3d only when no object of it is left. */
-    NvnCall reset = {.op = NC_DEVICE_RESET};
-    uint32_t rc = o2n_gfx_run(o2n_nvn_service, &reset, NVN_RPC_MS);
-    if (rc || reset.result) {
-        O2N_ERR("NVN self-test: closing the deko3d device: 0x%x / 0x%x", rc, reset.result);
+    uint32_t result;
+    const uint32_t rc = service_op(NC_DEVICE_RESET, &result);
+    if (rc || result) {
+        O2N_ERR("NVN self-test: closing the deko3d device: 0x%x / 0x%x", rc, result);
     }
     free(shared.mem);
     free(ctl);

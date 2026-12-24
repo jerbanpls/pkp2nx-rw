@@ -996,22 +996,6 @@ static bool up_possible(const char *what)
 #endif
 }
 
-/* The scene and DLSS callers share one set-up, which is for one mode. */
-static bool up_set_for(uint32_t mode, bool fxaa)
-{
-    if (mode == g_up.mode && fxaa == g_up.fxaa) {
-        return true;
-    }
-    static bool told;
-    if (!told) {
-        told = true;
-        O2N_ERR("NVN: upscale: the setting is %s, but at boot it was made ready for %s; pictures "
-                "are stretched or copied as the game does it",
-                o2n_up_passes(mode, fxaa), up_label());
-    }
-    return false;
-}
-
 void o2n_up_failed(void)
 {
     g_up.tried = true;
@@ -1131,21 +1115,53 @@ static void up_close(uint32_t s, DkFence *done, O2nUpRect crop, O2nUpRect dst)
     g_up.win.dst = dst;
 }
 
-static bool rgba8_format(uint32_t nvn)
+/* The kinds of colour the passes work on. */
+typedef enum {
+    COLOUR_OTHER, /* not one of theirs */
+    COLOUR_BYTES,
+    COLOUR_FLOAT  /* linear light, by way of the tone map */
+} Colour;
+
+static Colour colour_of(uint32_t nvn_format)
 {
-    return nvn == 0x25 || nvn == 0x38; /* and its sRGB form */
+    switch (nvn_format) {
+    case 0x25: /* RGBA8 */
+    case 0x38: /* RGBA8_SRGB */
+        return COLOUR_BYTES;
+    case 0x29: /* RGBA16F */
+    case 0x3F: /* RG11B10F */
+        return COLOUR_FLOAT;
+    default:
+        return COLOUR_OTHER;
+    }
 }
 
-static bool float_format(uint32_t nvn)
-{
-    return nvn == 0x29 || nvn == 0x3F; /* RGBA16F, RG11B10F */
-}
 /* Whether to say something that one line is enough for. */
 static bool first_time(bool *told)
 {
     const bool first = !*told;
     *told = true;
     return first;
+}
+
+/* For the scene and DLSS, which share one set-up: the first to come makes it,
+   and it stays for the mode and FXAA of that time. */
+static bool up_ready_for(uint32_t mode, bool fxaa)
+{
+    if (!g_up.tried) {
+        up_setup(mode, fxaa);
+    }
+    if (!g_up.ready || g_up.stuck) {
+        return false;
+    }
+    static bool told;
+    const bool same = g_up.mode == mode && g_up.fxaa == fxaa;
+    if (!same && first_time(&told)) {
+        O2N_ERR("NVN: upscale: the setting is %s, but at boot it was made ready for %s; pictures "
+                "are stretched or copied as the game does it",
+                o2n_up_passes(mode, fxaa), up_label());
+    }
+    return same;
 }
 
 bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_format)
@@ -1159,7 +1175,7 @@ bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_form
     }
     /* RGBA8, RGBX8 and BGRA8, linear and sRGB. */
     static bool told;
-    const bool readable = rgba8_format(nvn_format) || nvn_format == 0x6D || nvn_format == 0x37 ||
+    const bool readable = colour_of(nvn_format) == COLOUR_BYTES || nvn_format == 0x6D || nvn_format == 0x37 ||
                           nvn_format == 0x9A || nvn_format == 0x9C;
     if (!readable && first_time(&told)) {
         O2N_INFO("NVN: upscale: the passes do not read window textures of format 0x%x; for "
@@ -1216,7 +1232,7 @@ bool o2n_up_scene_ready(uint32_t mode, bool fxaa, uint32_t nvn_format, uint32_t 
     }
     /* Both sides are RGBA8: the image between the passes loses nothing. */
     static bool told;
-    if (!rgba8_format(nvn_format)) {
+    if (colour_of(nvn_format) != COLOUR_BYTES) {
         if (first_time(&told)) {
             O2N_INFO("NVN: upscale: the scene upscaler does not take the format 0x%x that the "
                      "game stretches its scene into, and leaves that to the game",
@@ -1224,10 +1240,7 @@ bool o2n_up_scene_ready(uint32_t mode, bool fxaa, uint32_t nvn_format, uint32_t 
         }
         return false;
     }
-    if (!g_up.tried) {
-        up_setup(mode, fxaa);
-    }
-    if (!g_up.ready || g_up.stuck || !up_set_for(mode, fxaa) || !fsr_images(w, h)) {
+    if (!up_ready_for(mode, fxaa) || !fsr_images(w, h)) {
         return false;
     }
     /* FXAA's result goes to FSR 1's colour image, but not when FSR 1 needs
@@ -1320,18 +1333,28 @@ static bool float_checks(uint32_t mode, bool fxaa)
     return false;
 }
 
+/* The checks run once. One that never ends leaves the GPU's queue stuck. */
+static bool float_works(uint32_t mode, bool fxaa)
+{
+    if (!g_up.hdr_tried) {
+        g_up.hdr_tried = true;
+        g_up.hdr_ok = float_checks(mode, fxaa);
+    }
+    return g_up.hdr_ok && !g_up.stuck;
+}
+
 /* w x h: the output; fx_w x fx_h: the input FXAA is to run on before an
    upscale (0: no upscale follows). */
 bool o2n_up_dlss_ready(uint32_t mode, bool fxaa, uint32_t in_format, uint32_t out_format,
                        uint32_t w, uint32_t h, uint32_t fx_w, uint32_t fx_h)
 {
-    if ((mode == O2N_UP_NONE && !fxaa) || mode >= O2N_UP_COUNT ||
-        !up_possible("the DLSS stand-in copies with a filter as before")) {
+    const bool asked = mode < O2N_UP_COUNT && (mode != O2N_UP_NONE || fxaa);
+    if (!asked || !up_possible("the DLSS stand-in copies with a filter as before")) {
         return false;
     }
-    const bool is_float = float_format(in_format) && float_format(out_format);
-    static bool told;
-    if (!is_float && !(rgba8_format(in_format) && rgba8_format(out_format))) {
+    const Colour colour = colour_of(in_format);
+    if (colour == COLOUR_OTHER || colour_of(out_format) != colour) {
+        static bool told;
         if (first_time(&told)) {
             O2N_INFO("NVN: upscale: the passes do not take a DLSS evaluation from format 0x%x to "
                      "0x%x (only RGBA8 to RGBA8, and RGBA16F or RG11B10F to either); the filtered "
@@ -1340,21 +1363,16 @@ bool o2n_up_dlss_ready(uint32_t mode, bool fxaa, uint32_t in_format, uint32_t ou
         }
         return false;
     }
-    if (!g_up.tried) {
-        up_setup(mode, fxaa);
-    }
-    if (!g_up.ready || g_up.stuck || !up_set_for(mode, fxaa)) {
+    const bool is_float = colour == COLOUR_FLOAT;
+    if (!up_ready_for(mode, fxaa) || (is_float && !float_works(mode, fxaa))) {
         return false;
     }
-    if (is_float && !g_up.hdr_tried) {
-        g_up.hdr_tried = true;
-        g_up.hdr_ok = float_checks(mode, fxaa);
-    }
-    if (g_up.stuck || (is_float && !g_up.hdr_ok)) {
+    /* The images between the passes, as far as there are several. */
+    if (mode == O2N_UP_FSR1 && !dlss_images(w, h)) {
         return false;
     }
-    return (mode != O2N_UP_FSR1 || dlss_images(w, h)) &&
-           (!fxaa || !fx_w || fx_image(fx_w, fx_h, is_float));
+    const bool fxaa_before = fxaa && fx_w;
+    return !fxaa_before || fx_image(fx_w, fx_h, is_float);
 }
 
 bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
@@ -1365,7 +1383,7 @@ bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
                  const DkImage *out, uint32_t out_format, uint32_t out_w, uint32_t out_h,
                  O2nUpRect dst, DkFence *done)
 {
-    const bool is_float = float_format(in_format);
+    const bool is_float = colour_of(in_format) == COLOUR_FLOAT;
     if (!g_up.ready || g_up.stuck || mode != g_up.mode || fxaa != g_up.fxaa ||
         (is_float && !g_up.hdr_ok)) {
         return false;

@@ -86,13 +86,6 @@ static _Alignas(64) uint32_t g_bell;
 static uint64_t g_called[(O2N_HOOK_TABLE_MAX + 63u) / 64u];
 static bool g_hook_colour_shown;
 
-static struct {
-    void *(*alloc)(size_t size, size_t align, void *user);
-    void (*free)(void *p, void *user);
-    void *(*realloc)(void *p, size_t size, void *user);
-    void *user;
-} g_allocator;
-
 static bool g_nv_initialized;
 static char g_nvn_names[O2N_NVN_STUBS][NVN_NAME_MAX];
 static uint32_t g_nvn_count;
@@ -370,15 +363,10 @@ static void hk_nv_init_check(void) {
     o2n_gate_park();
 }
 
-static void hk_set_graphics_allocator(void *(*alloc)(size_t, size_t, void *),
-                                      void (*release)(void *, void *),
-                                      void *(*resize)(void *, size_t, void *),
-                                      void *user) {
+/* (allocate, free, reallocate, user pointer): what the SDK's graphics would
+   allocate with. The runtime's have memory of their own, so it is not kept. */
+static void hk_set_graphics_allocator(void) {
     FIRST_CALL(H_SET_ALLOCATOR);
-    g_allocator.user = user;
-    g_allocator.realloc = resize;
-    g_allocator.free = release;
-    g_allocator.alloc = alloc;
     O2N_INFO("nv::SetGraphicsAllocator: noted; nothing allocates with it yet");
 }
 

@@ -44,20 +44,22 @@ static uint64_t ms_since(u64 tick)
 
 /* --- a solid colour ------------------------------------------------------------ */
 
-/* All pixels are the same, so the image's block layout does not matter. */
+/* A frame of one colour. All its pixels are the same, so the image's block
+   layout does not matter. */
 static Result present_solid(Framebuffer *fb, uint32_t pixel)
 {
-    s32 image;
-    Result rc = nwindowDequeueBuffer(fb->win, &image, NULL);
-    if (R_FAILED(rc)) {
-        return rc;
+    s32 slot;
+    Result rc = nwindowDequeueBuffer(fb->win, &slot, NULL);
+    if (R_SUCCEEDED(rc)) {
+        const size_t pixels = fb->fb_size / sizeof(pixel);
+        uint32_t *const image = (uint32_t *)fb->buf + slot * pixels;
+        for (size_t i = 0; i < pixels; i++) {
+            image[i] = pixel;
+        }
+        armDCacheFlush(image, fb->fb_size);
+        rc = nwindowQueueBuffer(fb->win, slot, NULL);
     }
-    uint32_t *at = (uint32_t *)((char *)fb->buf + (size_t)image * fb->fb_size);
-    for (uint32_t *p = at; p < at + fb->fb_size / 4; p++) {
-        *p = pixel;
-    }
-    armDCacheFlush(at, fb->fb_size);
-    return nwindowQueueBuffer(fb->win, image, NULL);
+    return rc;
 }
 
 /* rgb (0xRRGGBB) from a quarter of its brightness to all of it, over ms: what
@@ -430,34 +432,46 @@ uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *nv_error)
     return rc;
 }
 
+/* GetStatus's four sizes as log lines show them. */
+typedef struct {
+    char s[48];
+} NvSizes;
+
+static NvSizes nv_sizes(const uint32_t bytes[4])
+{
+    NvSizes text;
+    snprintf(text.s, sizeof(text.s), "%u/%u/%u/%u KiB", bytes[0] >> 10, bytes[1] >> 10,
+             bytes[2] >> 10, bytes[3] >> 10);
+    return text;
+}
+
 void o2n_nv_status_text(char *buf, size_t cap)
 {
-    uint32_t s[4], error;
-    const uint32_t rc = o2n_nv_status(s, &error);
+    uint32_t bytes[4], error;
+    const uint32_t rc = o2n_nv_status(bytes, &error);
     if (rc) {
         snprintf(buf, cap, "nvdrv gave no status: 0x%x", rc);
-    } else {
-        snprintf(buf, cap, "%u MiB, GetStatus %u/%u/%u/%u KiB%s", __nx_nv_transfermem_size >> 20,
-                 s[0] >> 10, s[1] >> 10, s[2] >> 10, s[3] >> 10,
-                 error == O2N_NV_OUT_OF_MEMORY ? ", OUT OF MEMORY (0x1000)" : "");
+        return;
     }
+    const char *const full = error == O2N_NV_OUT_OF_MEMORY ? ", OUT OF MEMORY (0x1000)" : "";
+    snprintf(buf, cap, "%u MiB, GetStatus %s%s", __nx_nv_transfermem_size >> 20,
+             nv_sizes(bytes).s, full);
 }
 
 /* True, and the game is stopped, when that memory is used up. */
 bool o2n_nv_out_of_memory(const char *what)
 {
     static bool stopped;
-    uint32_t s[4], error;
-    if (o2n_nv_status(s, &error) || error != O2N_NV_OUT_OF_MEMORY) {
+    uint32_t bytes[4], error;
+    if (o2n_nv_status(bytes, &error) || error != O2N_NV_OUT_OF_MEMORY) {
         return false;
     }
     if (!__atomic_exchange_n(&stopped, true, __ATOMIC_ACQ_REL)) {
         O2N_ERR("gfx: the %u MiB that the GPU driver has for this process are used up (GetStatus "
-                "0x1000, %u/%u/%u/%u KiB) after %s. The game stops here, as with the Switch 1 "
-                "SDK: going on would let the GPU driver stop the whole system",
-                __nx_nv_transfermem_size >> 20, s[0] >> 10, s[1] >> 10, s[2] >> 10, s[3] >> 10,
-                what);
-        o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, error, s[0], 0, "GPU driver memory used up");
+                "0x1000, %s) after %s. The game stops here, as with the Switch 1 SDK: going on "
+                "would let the GPU driver stop the whole system",
+                __nx_nv_transfermem_size >> 20, nv_sizes(bytes).s, what);
+        o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, error, bytes[0], 0, "GPU driver memory used up");
     }
     return true;
 }
