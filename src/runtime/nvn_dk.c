@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later AND MIT */
 /* Copyright (C) 2026 PKP2NX contributors */
 
 /* NVN on deko3d: all that runs on the graphics service thread, which is a
@@ -11,7 +11,10 @@
    calls, and the reports.
 
    With lazy memory deko3d's big allocations come from the GPU arena, as the
-   runtime's heap is too small for them. */
+   runtime's heap is too small for them.
+
+   MIT: gpu_pool_premap came from P4rfa1t/Ounce2NX 7a5d1d2 (Copyright (c) 2026
+   Ounce2NX contributors). That section has been written new since. */
 
 #include <switch.h>
 #include <malloc.h>
