@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "commit_priv.h"
 #include "o2n/boot.h"
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
@@ -30,13 +31,13 @@
 #include "o2n/log.h"
 #include "o2n/reclaim.h"
 #include "o2n/rpace.h"
+#include "o2n/util.h"
 #include "o2n/zlap.h"
 #include "o2n/zram.h"
 
 #define MIB(n) ((uint64_t)(n) << 20)
 #define MS(n) ((uint64_t)(n) * 1000000ull)
 #define US(n) ((uint64_t)(n) * 1000ull)
-#define LU(x) ((unsigned long)(x))
 
 /* Passes run below this much free memory. The graphics service keeps 128 MiB
    free for the game's heap when it maps GPU memory (GPU_MAP_HEADROOM), so this
@@ -80,6 +81,16 @@ static const Tempo k_light = {US(1500), MS(45)};
 typedef struct {
     uint64_t addr, size;
 } Run;
+
+/* Ranges that a walk of somebody else's reports one by one, in room set aside
+   at build time: while the game stands still nothing may be allocated. */
+typedef struct {
+    Run *const at;
+    const uint32_t room;
+    uint32_t n;
+    bool over;      /* one did not fit any more */
+    uint64_t bytes; /* the sum of those that did */
+} RunList;
 
 /* What became of the runs of one kind, by O2nReclaimResult. */
 typedef struct {
@@ -126,12 +137,13 @@ static uint64_t since_ns(u64 tick)
     return armTicksToNs(armGetSystemTick() - tick);
 }
 
+/* What is used comes first: memory that another thread maps between the two
+   calls must not look free. */
 static uint64_t info_left(InfoType total, InfoType used)
 {
-    u64 have = 0, taken = 0;
-    svcGetInfo(&taken, used, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&have, total, CUR_PROCESS_HANDLE, 0);
-    return have > taken ? have - taken : 0;
+    const uint64_t taken = o2n_mem_info(used);
+    const uint64_t all = o2n_mem_info(total);
+    return taken < all ? all - taken : 0;
 }
 
 static uint64_t free_bytes(void)
@@ -142,6 +154,57 @@ static uint64_t free_bytes(void)
 static uint64_t resource_left(void)
 {
     return info_left(InfoType_SystemResourceSizeTotal, InfoType_SystemResourceSizeUsed);
+}
+
+/* Whether `gap` ns are over since something was done; 0: it never was. */
+static bool due(u64 done, u64 now, uint64_t gap)
+{
+    return !done || armTicksToNs(now - done) >= gap;
+}
+
+/* ---- Lists of ranges ---- */
+
+static void list_empty(RunList *l)
+{
+    l->n = 0;
+    l->over = false;
+    l->bytes = 0;
+}
+
+/* The callback of every walk that fills one: ctx is the list. */
+static void list_add(void *ctx, uint64_t addr, uint64_t size)
+{
+    RunList *l = ctx;
+    l->over |= l->n == l->room;
+    if (!l->over) {
+        l->at[l->n++] = (Run){addr, size};
+        l->bytes += size;
+    }
+}
+
+static int by_addr(const void *a, const void *b)
+{
+    const Run *x = a, *y = b;
+    return (x->addr > y->addr) - (x->addr < y->addr);
+}
+
+/* In order of address, with those that touch or overlap made one. */
+static void list_merge(RunList *l)
+{
+    qsort(l->at, l->n, sizeof(Run), by_addr);
+    uint32_t kept = 0;
+    uint64_t end = 0; /* of the last one kept */
+    for (const Run *r = l->at; r < l->at + l->n; r++) {
+        const uint64_t r_end = r->addr + r->size;
+        if (!kept || r->addr > end) {
+            l->at[kept++] = *r;
+            end = r_end;
+        } else if (r_end > end) {
+            l->at[kept - 1].size += r_end - end;
+            end = r_end;
+        }
+    }
+    l->n = kept;
 }
 
 /* ---- Heap chunks that must stay: one bit each ---- */
@@ -182,20 +245,9 @@ static void keep_refresh(void (*spans)(void (*)(void *, uint64_t, uint64_t), voi
     spans(keep_range, NULL);
 }
 
-/* ---- The runs of zero pages the last scan found ---- */
-
-static Run g_runs[MAX_RUNS];
-static uint32_t g_nruns;
-static uint64_t g_run_bytes;
-
-static void add_run(void *ctx, uint64_t addr, uint64_t size)
-{
-    (void)ctx;
-    if (g_nruns < MAX_RUNS) {
-        g_runs[g_nruns++] = (Run){addr, size};
-        g_run_bytes += size;
-    }
-}
+/* The runs of zero pages the last scan found. */
+static Run g_run_room[MAX_RUNS];
+static RunList g_runs = {.at = g_run_room, .room = MAX_RUNS};
 
 /* ---- Scan of the lazy heap ---- */
 
@@ -244,18 +296,20 @@ static int scan_page(const void *p, size_t n)
     return o2n_safe_all_zero(p, n);
 }
 
+/* One chunk of the heap; false once the scan has read or found enough. */
 static bool scan_heap_chunk(void *ctx, uint64_t addr)
 {
-    (void)ctx;
     if (must_keep(addr)) {
         g_scan.pooled++;
         return true;
     }
-    g_scan.chunks++;
-    int32_t zero = o2n_commit_zero_runs(&g_o2n_commit, addr, RUN_MIN_PAGES, scan_page, add_run,
-                                        NULL);
-    g_scan.zero_pages += zero > 0 ? (uint64_t)zero : 0;
-    return g_nruns < MAX_RUNS && g_run_bytes < g_scan.want && g_scan.chunks < SCAN_CHUNKS;
+    const int32_t pages = o2n_commit_zero_runs(&g_o2n_commit, addr, RUN_MIN_PAGES, scan_page,
+                                               list_add, ctx);
+    if (pages > 0) {
+        g_scan.zero_pages += (uint32_t)pages;
+    }
+    const bool full = g_runs.n == g_runs.room || g_runs.bytes >= g_scan.want;
+    return ++g_scan.chunks < SCAN_CHUNKS && !full;
 }
 
 /* ---- Scan of the game's own mappings ----
@@ -268,9 +322,8 @@ static bool scan_heap_chunk(void *ctx, uint64_t addr)
 #define OWN_RUN_MOST (16 * OWN_CHUNK) /* a run is read again with the game paused */
 #define MAX_SPANS O2N_NVN_MAX_POOLS
 
-static Run g_spans[MAX_SPANS]; /* the pools, sorted and merged */
-static uint32_t g_nspans;
-static bool g_spans_over;
+static Run g_pool_room[MAX_SPANS];
+static RunList g_pools = {.at = g_pool_room, .room = MAX_SPANS}; /* sorted and merged */
 static uint64_t g_own_lo, g_own_hi; /* what may be the game's; hi 0: nothing */
 static uint64_t g_own_cursor;
 /* The last scan, in bytes, and its memory queries. */
@@ -281,74 +334,43 @@ static struct {
     bool too_many_pools;
 } g_own;
 
+/* The alias region up to what the runtime put at its top, in whole chunks. */
 static void own_range(void)
 {
-    u64 first = 0, len = 0;
-    if (R_FAILED(svcGetInfo(&first, InfoType_AliasRegionAddress, CUR_PROCESS_HANDLE, 0)) ||
-        R_FAILED(svcGetInfo(&len, InfoType_AliasRegionSize, CUR_PROCESS_HANDLE, 0)) || !len) {
+    const uint64_t region = o2n_mem_info(InfoType_AliasRegionAddress);
+    const uint64_t region_size = region ? o2n_mem_info(InfoType_AliasRegionSize) : 0;
+    if (!region_size) {
         return;
     }
-    uint64_t behind = first + len;
-    if (g_o2n_gate.lazy && g_o2n_gate.lazy_side) {
-        behind = g_o2n_gate.lazy_side;
-    } else if (g_o2n_gate.lazy) {
-        behind = g_o2n_gate.lazy_b;
+    const O2nGateConfig *g = &g_o2n_gate;
+    const uint64_t top = !g->lazy     ? region + region_size
+                         : g->lazy_side ? g->lazy_side
+                                        : g->lazy_b;
+    const uint64_t first = (region + OWN_CHUNK - 1) / OWN_CHUNK, end = top / OWN_CHUNK;
+    if (first < end) {
+        g_own_lo = first * OWN_CHUNK;
+        g_own_hi = end * OWN_CHUNK;
     }
-    const uint64_t mask = ~(OWN_CHUNK - 1);
-    const uint64_t lo = (first + OWN_CHUNK - 1) & mask, hi = behind & mask;
-    if (hi > lo) {
-        g_own_hi = hi;
-        g_own_lo = lo;
-    }
-}
-
-static void add_span(void *ctx, uint64_t addr, uint64_t size)
-{
-    (void)ctx;
-    if (g_nspans == MAX_SPANS) {
-        g_spans_over = true;
-        return;
-    }
-    g_spans[g_nspans++] = (Run){addr, size};
-}
-
-static int by_addr(const void *a, const void *b)
-{
-    const Run *x = a, *y = b;
-    return (x->addr > y->addr) - (x->addr < y->addr);
 }
 
 /* False when there are more pools than the list holds. */
-static bool spans_refresh(void)
+static bool pools_refresh(void)
 {
-    g_nspans = 0;
-    g_spans_over = false;
-    o2n_nvn_pool_spans(add_span, NULL);
-    if (g_spans_over) {
-        return false;
+    list_empty(&g_pools);
+    o2n_nvn_pool_spans(list_add, &g_pools);
+    if (!g_pools.over) {
+        list_merge(&g_pools);
     }
-    qsort(g_spans, g_nspans, sizeof(Run), by_addr);
-    uint32_t out = 0;
-    for (uint32_t i = 0; i < g_nspans; i++) {
-        const Run s = g_spans[i];
-        Run *last = out ? &g_spans[out - 1] : NULL;
-        if (!last || s.addr > last->addr + last->size) {
-            g_spans[out++] = s;
-        } else if (s.addr + s.size > last->addr + last->size) {
-            last->size = s.addr + s.size - last->addr;
-        }
-    }
-    g_nspans = out;
-    return true;
+    return !g_pools.over;
 }
 
 static bool in_a_pool(uint64_t addr, uint64_t size)
 {
     /* The first span that ends behind addr. */
     uint32_t i = 0;
-    for (uint32_t n = g_nspans; n;) {
+    for (uint32_t n = g_pools.n; n;) {
         const uint32_t half = n / 2;
-        const Run *s = &g_spans[i + half];
+        const Run *s = &g_pools.at[i + half];
         if (s->addr + s->size <= addr) {
             i += half + 1;
             n -= half + 1;
@@ -356,7 +378,7 @@ static bool in_a_pool(uint64_t addr, uint64_t size)
             n = half;
         }
     }
-    return i < g_nspans && g_spans[i].addr < addr + size;
+    return i < g_pools.n && g_pools.at[i].addr < addr + size;
 }
 
 /* 1: all zero, 0: not, -1: a page could not be read. */
@@ -374,8 +396,8 @@ static Run g_open;
 
 static void open_run_close(void)
 {
-    if (g_open.size && g_run_bytes < g_scan.want) {
-        add_run(NULL, g_open.addr, g_open.size);
+    if (g_open.size && g_runs.bytes < g_scan.want) {
+        list_add(&g_runs, g_open.addr, g_open.size);
     }
     g_open.size = 0;
 }
@@ -418,59 +440,71 @@ static bool own_chunk(uint64_t c)
     return zero > 0;
 }
 
-/* Reads [at, to) while *budget chunks last; returns where it stopped. */
-static uint64_t own_scan_part(uint64_t at, uint64_t to, uint32_t *budget)
+/* The memory block behind an address: false if the kernel does not say, or if
+   the block does not reach past it. */
+static bool block_from(uint64_t addr, MemoryInfo *mi)
 {
-    while (at < to && *budget != 0) {
-        u32 page;
-        MemoryInfo mi; /* of the memory block that holds at */
-        g_own.queries++;
-        if (R_FAILED(svcQueryMemory(&mi, &page, at)) || mi.addr + mi.size <= at) {
-            return to;
-        }
-        const uint64_t next = mi.addr + mi.size, end = next < to ? next : to;
-        if (mi.type == MemType_Heap && mi.perm == Perm_Rw && mi.attr == 0) {
-            uint64_t c = (at + OWN_CHUNK - 1) & ~(OWN_CHUNK - 1);
-            for (; c + OWN_CHUNK <= end; c += OWN_CHUNK) {
-                if (!*budget) {
-                    return c;
-                }
-                --*budget;
-                if (own_chunk(c)) {
-                    open_run_grow(c);
-                } else {
-                    open_run_close();
-                }
-            }
-        }
-        open_run_close();
-        at = next;
-    }
-    /* A block may end behind the range. */
-    return at > to ? to : at;
+    return o2n_mem_query(addr, mi) && mi->addr + mi->size > addr;
 }
 
-/* The part of a scan that reads what the game maps itself. */
+/* The whole chunks of [from, to), one memory block, as long as the budget lasts.
+   Returns the first one not read. A run of zero chunks ends with its block. */
+static uint64_t own_scan_block(uint64_t from, uint64_t to, uint32_t *budget)
+{
+    uint64_t c = O2N_ALIGN_UP(from, OWN_CHUNK);
+    for (; *budget && c + OWN_CHUNK <= to; c += OWN_CHUNK, --*budget) {
+        if (own_chunk(c)) {
+            open_run_grow(c);
+        } else {
+            open_run_close();
+        }
+    }
+    open_run_close();
+    return c;
+}
+
+/* The same for the blocks of [at, to): only plain memory is read. */
+static uint64_t own_scan_part(uint64_t at, uint64_t to, uint32_t *budget)
+{
+    for (MemoryInfo mi; *budget && at < to;) {
+        g_own.queries++;
+        if (!block_from(at, &mi)) {
+            return to;
+        }
+        const uint64_t next = mi.addr + mi.size < to ? mi.addr + mi.size : to;
+        if (mi.type == MemType_Heap && mi.perm == Perm_Rw && !mi.attr) {
+            const uint64_t c = own_scan_block(at, next, budget);
+            if (c + OWN_CHUNK <= next) {
+                return c; /* the budget ended here */
+            }
+        }
+        at = next;
+    }
+    return at;
+}
+
+/* The part of a scan that reads what the game maps itself: on from where the
+   last one ended, and round to there if the budget lasts. */
 static void own_scan(void)
 {
     g_own = (typeof(g_own)){0};
-    if (g_own_hi == 0) {
+    if (!g_own_hi) {
         return; /* own_range found none */
     }
-    if (!spans_refresh()) {
-        g_own.too_many_pools = true;
+    g_own.too_many_pools = !pools_refresh();
+    if (g_own.too_many_pools) {
         return;
     }
-    const bool resume = g_own_cursor >= g_own_lo && g_own_cursor < g_own_hi;
-    const uint64_t start = resume ? g_own_cursor : g_own_lo;
+    if (g_own_cursor < g_own_lo) {
+        g_own_cursor = g_own_lo; /* the first scan */
+    }
+    const uint64_t start = g_own_cursor;
     uint32_t budget = SCAN_CHUNKS;
     g_open.size = 0;
-    uint64_t at = own_scan_part(start, g_own_hi, &budget);
-    if (at >= g_own_hi && budget && start > g_own_lo) {
-        at = own_scan_part(g_own_lo, start, &budget); /* round to where it began */
+    g_own_cursor = own_scan_part(start, g_own_hi, &budget);
+    if (g_own_cursor == g_own_hi) {
+        g_own_cursor = start > g_own_lo ? own_scan_part(g_own_lo, start, &budget) : g_own_lo;
     }
-    open_run_close();
-    g_own_cursor = at < g_own_hi ? at : g_own_lo;
 }
 
 /* Finds runs of zero pages outside the pools, up to want bytes, while the
@@ -478,36 +512,34 @@ static void own_scan(void)
 static void scan(uint64_t want)
 {
     g_scan = (typeof(g_scan)){.want = want};
-    g_run_bytes = 0;
-    g_nruns = 0;
+    list_empty(&g_runs);
     g_block.lo = g_block.hi = 0; /* the memory map changed since */
     keep_refresh(o2n_nvn_pool_spans);
-    o2n_commit_scan(&g_o2n_commit, &g_heap_cursor, scan_heap_chunk, NULL);
+    o2n_commit_scan(&g_o2n_commit, &g_heap_cursor, scan_heap_chunk, &g_runs);
     own_scan();
 }
 
 /* ---- Kernel operations of a give-back ---- */
+
+/* What a pass may take a block of. */
+static bool block_is_plain(const MemoryInfo *mi, bool shown)
+{
+    const bool data = mi->type == MemType_Heap || (shown && mi->type == MemType_ModuleCodeMutable);
+    return data && mi->perm == Perm_Rw && !mi->attr;
+}
 
 /* Every block of the range is plain read-write memory. More than one block is
    fine: a heap chunk of code-memory aliases stays split where holes were
    shown again. */
 static bool op_plain(uint64_t addr, uint64_t size)
 {
-    const bool alias = o2n_heap_inside(addr, size);
     const uint64_t end = addr + size;
-    while (addr < end) {
-        MemoryInfo mi;
-        u32 page;
-        if (R_FAILED(svcQueryMemory(&mi, &page, addr)) || mi.addr + mi.size <= addr) {
-            return false;
-        }
-        const bool ours = mi.type == MemType_Heap || (alias && mi.type == MemType_ModuleCodeMutable);
-        if (!ours || mi.perm != Perm_Rw || mi.attr != 0) {
-            return false;
-        }
+    const bool shown = o2n_heap_inside(addr, size);
+    MemoryInfo mi;
+    while (addr < end && block_from(addr, &mi) && block_is_plain(&mi, shown)) {
         addr = mi.addr + mi.size;
     }
-    return true;
+    return addr >= end;
 }
 
 static uint32_t op_protect(uint64_t addr, uint64_t size, bool writable)
@@ -545,26 +577,20 @@ const O2nReclaimOps *o2n_reclaim_ops(void)
 
 /* The ranges SVCs in flight name, for memory outside the lazy heap. */
 #define MAX_HELD 512
-static Run g_held[MAX_HELD];
-static uint32_t g_nheld;
-static bool g_held_over;
+static Run g_held_room[MAX_HELD];
+static RunList g_held = {.at = g_held_room, .room = MAX_HELD};
 
 static void held_range(void *ctx, uint64_t addr, uint64_t size)
 {
-    keep_range(ctx, addr, size);
-    if (!size || !g_own_on) {
-        return;
+    keep_range(NULL, addr, size);
+    if (g_own_on && size) {
+        list_add(ctx, addr, size);
     }
-    if (g_nheld == MAX_HELD) {
-        g_held_over = true;
-        return;
-    }
-    g_held[g_nheld++] = (Run){addr, size};
 }
 
 static bool named_by_svc(uint64_t addr, uint64_t size)
 {
-    for (const Run *h = g_held; h < g_held + g_nheld; h++) {
+    for (const Run *h = g_held.at; h < g_held.at + g_held.n; h++) {
         if (addr < h->addr + h->size && h->addr < addr + size) {
             return true;
         }
@@ -675,8 +701,8 @@ static O2nReclaimResult give_run(const Run *r, bool heap)
 
 static void give_zero_runs(Job *j, bool own_ok)
 {
-    while (j->next < g_nruns && j->got < j->want) {
-        const Run *r = &g_runs[j->next++];
+    while (j->next < g_runs.n && j->got < j->want) {
+        const Run *r = &g_runs.at[j->next++];
         const bool heap = o2n_commit_inside(&g_o2n_commit, r->addr);
         Tally *t = heap ? &g_stat.heap : &g_stat.own;
         if (!heap && !own_ok) {
@@ -799,13 +825,12 @@ static bool pause_and_give(Job *j)
     g_o2n_reclaim_step = "giving back, the game paused";
     if (ok) {
         keep_refresh(o2n_nvn_pool_spans);
-        g_nheld = 0;
-        g_held_over = false;
-        ok = o2n_gate_inflight(held_range, NULL);
+        list_empty(&g_held);
+        ok = o2n_gate_inflight(held_range, &g_held);
         g_stat.refused += !ok;
     }
     if (ok) {
-        const bool own_ok = g_own_on && !g_held_over && spans_refresh();
+        const bool own_ok = g_own_on && !g_held.over && pools_refresh();
         g_stat.pauses++;
         if (j->what == GIVE_ZERO) {
             give_zero_runs(j, own_ok);
@@ -1109,7 +1134,7 @@ static bool zero_step(Job *j, bool background)
 {
     j->what = GIVE_ZERO;
     j->next = 0;
-    while (j->next < g_nruns && j->got < j->want && resource_left() > RESOURCE_SPARE) {
+    while (j->next < g_runs.n && j->got < j->want && resource_left() > RESOURCE_SPARE) {
         if (must_yield(background)) {
             g_stat.yielded++;
             return false;
@@ -1210,7 +1235,7 @@ static uint64_t pass(uint64_t want, bool background, bool light, bool failed, co
     g_o2n_reclaim_step = "none";
     at[END] = armGetSystemTick();
     /* Once g_busy is clear another thread's pass may write these. */
-    const uint32_t runs = g_nruns;
+    const uint32_t runs = g_runs.n;
     const uint64_t queries = g_scan.queries, chunks = g_scan.chunks;
     __atomic_store_n(&g_busy, 0, __ATOMIC_RELEASE);
     if (!background && ms_between(at[START], at[END]) >= SLOW_PASS_MS &&
@@ -1233,17 +1258,17 @@ static uint64_t pass(uint64_t want, bool background, bool light, bool failed, co
 uint64_t o2n_reclaim_now(uint64_t want, bool failed)
 {
     const u64 now = armGetSystemTick();
-    if (!g_ready || (g_last_now_pass && armTicksToNs(now - g_last_now_pass) < NOW_EVERY_NS)) {
-        return 0;
+    uint64_t got = 0;
+    if (g_ready && due(g_last_now_pass, now, NOW_EVERY_NS)) {
+        g_last_now_pass = now;
+        got = pass(want, false, false, failed, "on the graphics service thread for a GPU map");
     }
-    g_last_now_pass = now;
-    return pass(want, false, false, failed, "on the graphics service thread for a GPU map");
+    return got;
 }
 
 bool o2n_reclaim_oom_ready(void)
 {
-    return !g_oom_pass_at ||
-           since_ns(g_oom_pass_at) >= (g_oom_pass_got ? OOM_GAP_NS : OOM_EMPTY_GAP_NS);
+    return due(g_oom_pass_at, armGetSystemTick(), g_oom_pass_got ? OOM_GAP_NS : OOM_EMPTY_GAP_NS);
 }
 
 void o2n_reclaim_set_urgent_below(uint32_t mib)
@@ -1274,10 +1299,11 @@ static void note_low(Low *low, uint64_t left, uint32_t frame)
 static void sample_malloc(void)
 {
     static u64 at;
-    if (at && since_ns(at) < MS(100)) {
+    const u64 now = armGetSystemTick();
+    if (!due(at, now, MS(100))) {
         return;
     }
-    at = armGetSystemTick();
+    at = now;
     const uint64_t arena = (uint64_t)mallinfo().arena;
     if (arena > g_malloc_most) {
         g_malloc_most = arena;
@@ -1311,7 +1337,7 @@ static void log_scan(void)
              "not mapped or not readable, %lu memory queries): %lu MiB in all-zero pages, %lu "
              "MiB of them in %u runs of %u pages or more (wanted %lu MiB)",
              LU(g_scan.chunks), LU(g_scan.pooled), LU(g_scan.unread), LU(g_scan.queries),
-             LU((g_scan.zero_pages * O2N_COMMIT_PAGE) >> 20), LU(g_run_bytes >> 20), g_nruns,
+             LU((g_scan.zero_pages * O2N_COMMIT_PAGE) >> 20), LU(g_runs.bytes >> 20), g_runs.n,
              RUN_MIN_PAGES, LU(g_scan.want >> 20));
     if (g_own.too_many_pools) {
         O2N_INFO("memory reclaim: the game's own memory was not read (more than %u NVN pools)",
@@ -1407,7 +1433,7 @@ void o2n_reclaim_tick(void)
     }
     const u64 now = armGetSystemTick();
     g_pace = o2n_rpace(left, o2n_zram_probing(), g_last_got);
-    if (!oom && g_last_tick_pass && armTicksToNs(now - g_last_tick_pass) < g_pace.every_ns) {
+    if (!oom && !due(g_last_tick_pass, now, g_pace.every_ns)) {
         return;
     }
     g_last_tick_pass = now;
@@ -1519,14 +1545,18 @@ static void unlock_later(void *arg)
 static uint32_t write_while_locked(volatile uint64_t *word, uint64_t value)
 {
     Unlocker u = {(void *)(uintptr_t)word, 0xffffffff};
-    Thread t;
-    if (R_SUCCEEDED(svcSetMemoryPermission(u.page, O2N_COMMIT_PAGE, Perm_R)) &&
-        R_SUCCEEDED(threadCreate(&t, unlock_later, &u, NULL, 0x2000, 0x2c, -2))) {
-        threadStart(&t);
-        *word = value;
-        threadWaitForExit(&t);
-        threadClose(&t);
+    Thread helper;
+    Result rc = svcSetMemoryPermission(u.page, O2N_COMMIT_PAGE, Perm_R);
+    if (R_SUCCEEDED(rc)) {
+        rc = threadCreate(&helper, unlock_later, &u, NULL, 0x2000, 0x2c, -2);
     }
+    if (R_FAILED(rc)) {
+        return u.rc;
+    }
+    threadStart(&helper);
+    *word = value; /* faults until the helper has run */
+    threadWaitForExit(&helper);
+    threadClose(&helper);
     return u.rc;
 }
 
@@ -1685,31 +1715,32 @@ void o2n_reclaim_own(void)
     }
 }
 
-/* After the lazy heap is set up, before the game runs. */
+/* After the lazy heap is set up, before the game runs. Two bitmaps with a bit
+   for each chunk, in one piece: which must stay, and which have holes. */
 bool o2n_reclaim_init(void)
 {
     O2nCommit *c = &g_o2n_commit;
-    if (c->bitmap == NULL) {
+    if (!c->bitmap) {
         return false; /* no lazy heap, so nothing to give back */
     }
     const size_t words = o2n_commit_bitmap_words(c->cap, c->shift);
-    uint64_t *holes = calloc(words, sizeof(*holes));
-    g_keep = calloc(words, sizeof(*g_keep));
-    if (!holes || !g_keep) {
-        free(holes);
-        free(g_keep);
-        g_keep = NULL;
+    uint64_t *bits = calloc(2 * words, sizeof(*bits));
+    if (!bits) {
         O2N_ERR("memory reclaim: off: the runtime heap has no room for %zu words of bitmaps", words);
         return false;
     }
+    g_keep = bits;
     g_keep_words = words;
     own_range();
-    o2n_commit_set_holes(c, holes);
+    o2n_commit_set_holes(c, bits + words);
     g_ready = heap_self_test();
-    if (!g_ready) {
-        o2n_commit_set_holes(c, NULL);
-        free(holes);
-        O2N_ERR("memory reclaim: off: its self-test failed (the line above says where)");
+    if (g_ready) {
+        return true;
     }
-    return g_ready;
+    o2n_commit_set_holes(c, NULL);
+    g_keep = NULL;
+    g_keep_words = 0;
+    free(bits);
+    O2N_ERR("memory reclaim: off: its self-test failed (the line above says where)");
+    return false;
 }
