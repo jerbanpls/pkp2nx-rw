@@ -6503,6 +6503,12 @@ typedef struct {
 } ProgSlot;
 #define PROG_N 256u /* list reports a queue has room for */
 
+/* An image of one colour. */
+typedef struct {
+    uint32_t format, width, height; /* format: deko3d's */
+    uint32_t rgba[4];
+} ClearFill;
+
 /* The newest use of a ring slice: the list it was in, and which end marks
    of that list came after everything in the slice. */
 typedef struct {
@@ -6545,10 +6551,10 @@ typedef struct {
        between two 3D slices, and the 2D images for the source and
        destination slice of a blit. */
     QueueBlock clr, stg, bsrc, bdst;
-    /* clear_slices: what its image was last cleared to on every channel. The
-       same clear for another slice needs only the copy. */
-    bool clr_ok;
-    uint32_t clr_fmt, clr_w, clr_h, clr_rgba[4];
+    /* clear_slices: all texels of its image are this colour. The same clear
+       for another slice needs only the copy. */
+    bool clr_filled;
+    ClearFill clr_fill;
 } QueueRing;
 
 static QueueRing g_rings[NVN_MAX_QUEUES];
@@ -6582,13 +6588,12 @@ static bool queue_block_grow(QueueBlock *b, uint64_t size, const char *what)
 }
 
 /* Makes sure b has need bytes, rounded up to 64 KiB, usable for images too.
-   *grown tells that a new block took the old one's place (its contents did
-   not move over). False when that is not possible. */
-static bool queue_block(QueueBlock *b, uint64_t need, const char *what, bool *grown)
+   What was in a smaller block does not move over. False when that is not
+   possible. */
+static bool queue_block(QueueBlock *b, uint64_t need, const char *what)
 {
     const uint64_t step = 64u << 10, size = (need + step - 1) & ~(step - 1);
-    *grown = size > b->size && queue_block_grow(b, size, what);
-    return size <= b->size;
+    return size <= b->size || queue_block_grow(b, size, what);
 }
 
 static void queue_block_free(QueueBlock *b)
@@ -6870,84 +6875,100 @@ static void queue_error_check(NvnQueueHost *q)
          queue_index(q) + 1, LU(q->submits), LU(q->draws), g_dk_errors);
 }
 
-/* Ends q's open list and sends it. The order at the end of the list matters:
-   the waits for its work, the fences of what the list used (they free it for
-   reuse), and last the progress report, which covers all of that. */
-static void ring_submit(NvnQueueHost *q)
+/* Fences for the parts of the compute constant ring the open list wrote:
+   cs_part_wait waits for them. */
+static void cs_parts_fence(NvnQueueHost *q)
 {
     const uint32_t qi = queue_index(q);
-    QueueRing *r = &g_rings[qi];
-    ts_poll();
-    const uint32_t k = r->seq % PROG_N;
+    for (uint32_t part = 0; part < C0_RING_PARTS; part++) {
+        if (g_cs_state[part][qi] & 1) {
+            g_cs_state[part][qi] = 2;
+            dkCmdBufSignalFence(q->cb, &g_cs_fence[part][qi], false);
+        }
+    }
+}
+
+/* Ends q's open list. The order at its end matters: the waits for its work,
+   the fences of what the list used (they free it for reuse), and last the
+   progress report, which covers all of that. *last: the newest slice fence in
+   it, or NULL. */
+static DkCmdList list_end(NvnQueueHost *q, QueueRing *r, DkFence **last)
+{
+    const uint32_t number = r->seq, entry = number % PROG_N;
     const bool reports = report_open(r);
     /* gpu_l2_wait: the SetReference for deko3d's flush after the submit.
        Ahead of the fences, as it can take a slice. */
     if (g_l2_wait & 2) {
         dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
     }
-    /* The fences also free parts of the compute constant ring
-       (cs_part_wait), so jobs still running must finish first. */
-    compute_wait(q);
+    compute_wait(q); /* running jobs still read what the fences free */
     uint32_t fenced = slices_fence(q, r, 0);
-    for (uint32_t p = 0; p < C0_RING_PARTS; p++) {
-        uint8_t *const state = &g_cs_state[p][qi];
-        if (!(*state & 1)) {
-            continue;
-        }
-        dkCmdBufSignalFence(q->cb, &g_cs_fence[p][qi], false);
-        *state = 2;
-    }
+    cs_parts_fence(q);
     fenced = slices_fence(q, r, fenced); /* a slice those fences took */
-    DkFence *last = fenced ? &r->fence[r->touched[fenced - 1]] : NULL;
-    if (last) {
-        ts_submitted(q, last, r->seq, reports);
+    *last = NULL;
+    if (fenced) {
+        *last = &r->fence[r->touched[fenced - 1]];
+        ts_submitted(q, *last, number, reports);
     }
     if (reports) {
-        dkCmdBufReportCounter(q->cb, DkCounter_Timestamp, r->prog_gpu + k * sizeof(ProgSlot));
+        dkCmdBufReportCounter(q->cb, DkCounter_Timestamp, r->prog_gpu + entry * sizeof(ProgSlot));
+    }
+    /* Slices the report took have no fence behind them. */
+    for (uint32_t i = fenced; i < r->ntouched; i++) {
+        const uint32_t s = r->touched[i];
+        r->armed[s] = true;
+        r->use[s].fenced = false;
     }
     for (uint32_t i = 0; i < r->ntouched; i++) {
-        const uint32_t s = r->touched[i];
-        r->use[s].seq = r->seq;
-        r->use[s].reported = reports;
-        if (i >= fenced) { /* the report took it: no fence behind it */
-            r->use[s].fenced = false;
-            r->armed[s] = true;
+        SliceUse *const u = &r->use[r->touched[i]];
+        u->reported = reports;
+        u->seq = number;
+    }
+    r->list_rec[entry] = q->records;
+    r->seq = number + 1;
+    return dkCmdBufFinishList(q->cb);
+}
+
+/* gpu_serialize's waits ahead of a list of queue qi (modes 3 to 5). */
+static void serialize_before(uint32_t qi)
+{
+    const bool others = g_serialize == 3 || g_serialize == 4;
+    const bool own = g_serialize == 5 && g_rings[qi].sent;
+    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
+        if (i == qi ? own : others) {
+            serialize_idle(i);
         }
     }
-    r->list_rec[k] = q->records;
-    r->seq++;
-    const DkCmdList list = dkCmdBufFinishList(q->cb);
+}
+
+/* Ends q's open list and sends it. */
+static void ring_submit(NvnQueueHost *q)
+{
+    const uint32_t qi = queue_index(q);
+    QueueRing *const r = &g_rings[qi];
+    DkFence *last;
+    ts_poll();
+    const DkCmdList list = list_end(q, r, &last);
     gpu_error_poll(q, g_ring_rec_lo[qi]);
     g_ring_rec_lo[qi] = q->records;
-    if (g_serialize == 3 || g_serialize == 4) {
-        for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-            if (i != qi) {
-                serialize_idle(i);
-            }
-        }
-    } else if (g_serialize == 5 && r->sent) {
-        serialize_idle(qi);
-    }
+    serialize_before(qi);
     const uint64_t start = armGetSystemTick();
     dkQueueSubmitCommands(q->q, list);
     dkQueueFlush(q->q);
     /* Only now: deko3d fills in a list's fences as it submits the list
        (Queue::signalFence). Before, this was still the slice's last fence,
        passed long ago. */
-    r->last_fence_seq = last ? r->seq : 0;
     if (last) {
         r->last_fence = *last;
     }
-    r->sent = true;
-    g_serialize_sent = true;
+    r->last_fence_seq = last ? r->seq : 0;
     g_handoff_ticks += armGetSystemTick() - start;
     g_handoff_n++;
+    r->sent = g_serialize_sent = true;
     q->submits++;
     /* Bit 0: a wait went into this list. Bit 1: into the one just sent. */
-    q->ev_wait = (uint8_t)((q->ev_wait & 1) << 1);
-    if (q->ev_wait) {
-        r->ev_list = r->seq;
-    }
+    q->ev_wait = q->ev_wait & 1 ? 2 : 0;
+    r->ev_list = q->ev_wait ? r->seq : r->ev_list;
     if (g_serialize == 1 && !ev_wait_ahead(r) && !dkQueueIsInErrorState(q->q)) {
         dkQueueWaitIdle(q->q);
     }
@@ -7292,13 +7313,9 @@ static void ts_poll(void)
 /* A block of at least size bytes for one queue; flags 0: deko3d's default. */
 static DkMemBlock queue_mem(uint32_t size, uint32_t flags)
 {
-    DkMemBlockMaker mk;
-    dkMemBlockMakerDefaults(&mk, g_nvn.dev,
-                            (size + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1));
-    if (flags) {
-        mk.flags = flags;
-    }
-    return memblock_create(&mk);
+    const DkMemBlockMaker maker = block_maker(
+        size, flags ? flags : DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+    return memblock_create(&maker);
 }
 
 /* Frees what queue_init made besides the queue, which has to be gone, or was
@@ -7333,99 +7350,111 @@ static void replay_state_defaults(NvnReplayState *rs)
     memset(rs->stencil_vmask, 0xFF, sizeof(rs->stencil_vmask));
 }
 
-static uint32_t queue_init(uint32_t slot, uint32_t flags)
+/* The block a queue's progress reports go to, all of them still to come. */
+static void queue_reports_make(QueueRing *r, uint32_t slot)
 {
-    (void)flags; /* deko3d's queues all do graphics, compute and copies */
-    if (make_device(g_nvn.origin, g_nvn.depth)) {
-        return k_fail;
-    }
-    const uint32_t qi = slot - 1;
-    NvnQueueHost *q = &g_nvn.queues[qi];
-    QueueRing *r = &g_rings[qi];
-    memset(&q->rs, 0, sizeof(q->rs));
-    memset(r, 0, sizeof(*r));
-    q->in_error = 0;
-    /* The first live queue is the one the game draws on: it gets the big
-       ring, command memory and scratch. */
-    bool small = false;
-    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        small |= i != qi && g_nvn.queues[i].q && g_nvn.queues[i].main;
-    }
-    r->nslices = small ? RING_SLICES_SMALL : RING_SLICES;
-    r->ring = queue_mem(r->nslices * RING_SLICE, 0);
-    r->c0 = queue_mem(C0_GFX_BLOCK, 0);
-    r->prog = queue_mem(PROG_N * sizeof(ProgSlot),
-                        DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
-    if (r->prog) {
-        ProgSlot *slots = dkMemBlockGetCpuAddr(r->prog);
-        r->prog_gpu = dkMemBlockGetGpuAddr(r->prog);
-        r->prog_cpu = slots;
-        memset(slots, 0, PROG_N * sizeof(ProgSlot));
-    } else {
+    const uint32_t size = PROG_N * sizeof(ProgSlot);
+    r->prog = queue_mem(size, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
+    if (!r->prog) {
         O2N_ERR("NVN: deko3d queue %u cannot report which list it finished (no memory): its "
                 "command slices are freed by a fence each",
                 slot);
+        return;
     }
+    r->prog_gpu = dkMemBlockGetGpuAddr(r->prog);
+    r->prog_cpu = memset(dkMemBlockGetCpuAddr(r->prog), 0, size);
+}
+
+/* Banks 0 and 2 of the graphics stages: words nobody sets read 0. */
+static void queue_banks_make(NvnReplayState *rs, const QueueRing *r, uint32_t slot)
+{
     if (!r->c0) {
         O2N_ERR("NVN: deko3d queue %u has no block for the constant banks 0 and 2 of its graphics "
                 "shaders; those that read them read nothing",
                 slot);
-    } else {
-        /* Banks 0 and 2 of the graphics stages: words nobody sets read 0. */
-        q->rs.c0_gpu = dkMemBlockGetGpuAddr(r->c0);
-        memset(dkMemBlockGetCpuAddr(r->c0), 0, C0_GFX_BLOCK);
+        return;
     }
-    if (r->ring) {
-        DkCmdBufMaker mk;
-        dkCmdBufMakerDefaults(&mk, g_nvn.dev);
-        mk.userData = q;
-        mk.cbAddMem = cb_add_mem;
-        q->cb = dkCmdBufCreate(&mk);
-    } else {
-        q->cb = NULL;
+    memset(dkMemBlockGetCpuAddr(r->c0), 0, C0_GFX_BLOCK);
+    rs->c0_gpu = dkMemBlockGetGpuAddr(r->c0);
+}
+
+/* The game draws on the first queue it opens: that one gets the big ring,
+   command memory and scratch while it is there. */
+static bool queue_main_taken(void)
+{
+    const NvnQueueHost *q = g_nvn.queues, *const end = q + NVN_MAX_QUEUES;
+    while (q < end && !(q->q && q->main)) {
+        q++;
     }
-    const uint32_t scratch = small ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
-    const bool no_zcull = g_zcull == 2 || (g_zcull == 1 && small);
+    return q < end;
+}
+
+/* flags are the game's: deko3d's queues all do graphics, compute and copies.
+   The slot is free, so it has no queue open. */
+static uint32_t queue_init(uint32_t slot, uint32_t flags)
+{
+    (void)flags;
+    if (make_device(g_nvn.origin, g_nvn.depth)) {
+        return k_fail;
+    }
+    NvnQueueHost *const q = &g_nvn.queues[slot - 1];
+    QueueRing *const r = &g_rings[slot - 1];
     q->q = NULL;
-    if (q->cb) {
-        DkQueueMaker qm;
-        dkQueueMakerDefaults(&qm, g_nvn.dev);
-        qm.commandMemorySize = small ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
-        qm.flushThreshold = qm.commandMemorySize; /* why: at QUEUE_CMDMEM */
-        qm.perWarpScratchMemorySize = scratch;
-        if (no_zcull) {
-            qm.flags |= DkQueueFlags_DisableZcull;
-        }
-        q->q = dkQueueCreate(&qm);
+    q->cb = NULL;
+    q->in_error = 0;
+    memset(r, 0, sizeof(*r));
+    memset(&q->rs, 0, sizeof(q->rs));
+    const bool small = queue_main_taken();
+    r->nslices = small ? RING_SLICES_SMALL : RING_SLICES;
+    r->ring = queue_mem(r->nslices * RING_SLICE, 0);
+    r->c0 = queue_mem(C0_GFX_BLOCK, 0);
+    queue_reports_make(r, slot);
+    queue_banks_make(&q->rs, r, slot);
+
+    DkQueueMaker want;
+    dkQueueMakerDefaults(&want, g_nvn.dev);
+    want.perWarpScratchMemorySize = small ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
+    want.commandMemorySize = small ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
+    want.flushThreshold = want.commandMemorySize; /* why: at QUEUE_CMDMEM */
+    const bool no_zcull = g_zcull == 2 || (g_zcull == 1 && small);
+    want.flags |= no_zcull ? DkQueueFlags_DisableZcull : 0;
+    if (r->ring) {
+        DkCmdBufMaker recorder;
+        dkCmdBufMakerDefaults(&recorder, g_nvn.dev);
+        recorder.cbAddMem = cb_add_mem;
+        recorder.userData = q;
+        q->cb = dkCmdBufCreate(&recorder);
     }
-    q->scratch = q->q ? scratch : 0;
-    q->main = q->q && !small;
+    if (q->cb) {
+        q->q = dkQueueCreate(&want);
+    }
     if (!q->q) {
+        q->main = false;
+        q->scratch = 0;
         O2N_ERR("NVN: deko3d did not make queue %u", slot);
         queue_parts_free(q, r);
         return k_fail;
     }
-    const uint64_t warps = (uint64_t)(g_gpu_sms ? g_gpu_sms : 2) * (g_gpu_warps ? g_gpu_warps : 128);
-    O2N_INFO("NVN: deko3d queue %u: scratch 0x%x per warp (%lu KiB), command ring %u KiB%s%s",
-             slot, scratch, (unsigned long)((scratch * warps) >> 10),
-             r->nslices * RING_SLICE >> 10,
+    q->main = !small;
+    q->scratch = want.perWarpScratchMemorySize;
+    replay_state_defaults(&q->rs);
+    const uint32_t warps = (g_gpu_sms ? g_gpu_sms : 2) * (g_gpu_warps ? g_gpu_warps : 128);
+    O2N_INFO("NVN: deko3d queue %u: scratch 0x%x per warp (%lu KiB), command ring %u KiB%s%s", slot,
+             q->scratch, LU((uint64_t)q->scratch * warps >> 10), r->nslices * (RING_SLICE >> 10),
              small ? ", enough on the first queue for any shader" : "",
              no_zcull ? "; no zcull (gpu_zcull)" : "");
-    replay_state_defaults(&q->rs);
     return 0;
 }
 
 static uint32_t queue_fini(uint32_t slot)
 {
     const uint32_t qi = slot - 1;
-    NvnQueueHost *q = &g_nvn.queues[qi];
-    QueueRing *r = &g_rings[qi];
+    NvnQueueHost *const q = &g_nvn.queues[qi];
+    QueueRing *const r = &g_rings[qi];
     if (q->q) {
         dkQueueWaitIdle(q->q);
-        /* The error check is otherwise at submits only, so a channel that
-           failed in the very last one would leave no trace. */
-        const bool failed = dkQueueIsInErrorState(q->q);
-        if (failed) {
+        /* Submits look for an error too, but not behind the very last one. */
+        if (dkQueueIsInErrorState(q->q)) {
             O2N_ERR("NVN: the GPU channel of queue %u has failed; the queue is closed after %lu "
                     "submits",
                     slot, LU(q->submits));
@@ -7433,20 +7462,21 @@ static uint32_t queue_fini(uint32_t slot)
         dkQueueDestroy(q->q);
         q->q = NULL;
     }
+    /* From here on the GPU reads none of its memory. */
     queue_parts_free(q, r);
-    for (uint32_t p = 0; p < C0_RING_PARTS; p++) {
-        g_cs_state[p][qi] = 0;
+    queue_block_free(&r->clr);
+    queue_block_free(&r->stg);
+    queue_block_free(&r->bsrc);
+    queue_block_free(&r->bdst);
+    r->clr_filled = false;
+    for (uint32_t part = 0; part < C0_RING_PARTS; part++) {
+        g_cs_state[part][qi] = 0;
     }
-    r->clr_ok = false;
-    QueueBlock *const own[] = {&r->clr, &r->stg, &r->bsrc, &r->bdst};
-    for (uint32_t i = 0; i < 4; i++) {
-        queue_block_free(own[i]);
-    }
+    q->scratch = 0;
+    q->main = false;
     O2N_INFO("NVN: queue %u is closed after %lu submits with %lu records and %lu draws; %lu draws "
              "were skipped",
              slot, LU(q->submits), LU(q->records), LU(q->draws), LU(q->skipped_draws));
-    q->main = false;
-    q->scratch = 0;
     __atomic_store_n(&q->used, 0, __ATOMIC_RELEASE); /* last: the slot can be taken now */
     return 0;
 }
@@ -13195,8 +13225,7 @@ static bool copy_slices(NvnQueueHost *q, const CopySide *src, const CopySide *ds
 {
     QueueBlock *const stage = &g_rings[queue_index(q)].stg;
     const uint64_t bytes = (uint64_t)src->r.width * src->r.height * bpb;
-    bool grown;
-    if (!bytes || !queue_block(stage, bytes, "a copy from slices of a 3D texture", &grown)) {
+    if (!bytes || !queue_block(stage, bytes, "a copy from slices of a 3D texture")) {
         return false;
     }
     const DkCopyBuf buf = {.addr = dkMemBlockGetGpuAddr(stage->mem)}; /* strides 0: packed */
@@ -13289,8 +13318,7 @@ static void copy_image(NvnQueueHost *q, const CopySide *src, const CopySide *dst
    gets the layout's alignment when that is what a block cannot give, else 0.
    Any earlier use of the block is the caller's to wait for. */
 static bool slice_image(QueueBlock *b, uint32_t format, uint32_t flags, uint32_t w, uint32_t h,
-                        const char *what, DkImage *img, DkImageView *view, bool *grown,
-                        uint32_t *align)
+                        const char *what, DkImage *img, DkImageView *view, uint32_t *align)
 {
     DkImageLayoutMaker maker;
     dkImageLayoutMakerDefaults(&maker, g_nvn.dev);
@@ -13305,7 +13333,7 @@ static bool slice_image(QueueBlock *b, uint32_t format, uint32_t flags, uint32_t
         return false;
     }
     *align = 0;
-    if (!queue_block(b, dkImageLayoutGetSize(&layout), what, grown)) {
+    if (!queue_block(b, dkImageLayoutGetSize(&layout), what)) {
         return false;
     }
     dkImageInitialize(img, &layout, b->mem, 0);
@@ -13318,10 +13346,9 @@ static bool blit_slice_image(QueueBlock *b, const RecTarget *t, const DkImageVie
                              const DkImageRect *r, DkImage *img, DkImageView *view)
 {
     const uint32_t format = view_dk_format(t, v);
-    bool grown;
     uint32_t align;
     return format && slice_image(b, format, DkImageFlags_Usage2DEngine, r->width, r->height,
-                                 "a blit with slices of a 3D texture", img, view, &grown, &align);
+                                 "a blit with slices of a 3D texture", img, view, &align);
 }
 
 /* dkCmdBufBlitImage, or for 3D textures a blit for every slice through 2D
@@ -13388,146 +13415,166 @@ static void blit_image(NvnQueueHost *q, const CopySide *src, const CopySide *dst
 static uint32_t g_ct_told;
 #define CT_TOLD 8
 
-/* The whole of view v's level cleared to rgba inside sc, with v alone bound.
-   The game's targets and scissor 0 are the caller's to put back. */
-static void clear_view(NvnQueueHost *q, const DkImageView *v, const DkScissor *sc, uint32_t mask,
-                       const uint32_t rgba[4])
+/* A texture clear once it is known to be possible. */
+typedef struct {
+    const NvnTexHost *tex;
+    uint32_t format; /* deko3d's, of the view's format */
+    RecTarget to;    /* the record's texture, with the layers the region names */
+    DkImageView view;
+    DkImageRect box; /* z and depth, the slices: only for a 3D texture */
+} ClearPlan;
+
+/* Clears box of the image behind v, which becomes the only target. The game's
+   targets and scissor 0 are the caller's to put back. */
+static void clear_view(NvnQueueHost *q, const DkImageView *v, const DkImageRect *box,
+                       uint32_t mask, const uint32_t rgba[4])
 {
+    const DkScissor inside = {box->x, box->y, box->width, box->height};
     rt_bind(q->cb, &q->rs, NULL, &v, 1, NULL);
-    dkCmdBufSetScissors(q->cb, 0, sc, 1);
-    dkCmdBufClearColor(q->cb, 0, mask & 0xF, rgba);
+    dkCmdBufSetScissors(q->cb, 0, &inside, 1);
+    dkCmdBufClearColor(q->cb, 0, mask & DkColorMask_RGBA, rgba);
 }
 
-/* Clears box (z the first slice, depth how many) of a 3D texture's level v.
-   deko3d has no render target of one slice here, and an image to image copy
-   does not write the later slices of a 3D texture: a 2D image of the queue's
-   is cleared instead and goes into every slice by copy_slices, as texel
-   uploads do. With only some channels to clear, each slice comes into the
-   image first, for the channels that stay. */
-static void clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, uint32_t mask,
-                         const uint32_t rgba[4], const DkImageRect *box)
+/* The queue's 2D image for slice clears, as large as want says. If that is
+   what clr_fill has, the block is large enough and stays. False (logged):
+   there is none. */
+static bool clear_image(QueueRing *r, const ClearFill *want, DkImage *img, DkImageView *flat)
 {
-    QueueRing *r = &g_rings[q - g_nvn.queues];
-    const uint32_t w = box->width, h = box->height, n = box->depth;
+    uint32_t align = 0;
+    const bool made = slice_image(&r->clr, want->format, DkImageFlags_UsageRender, want->width,
+                                  want->height, "ClearTexture of 3D slices", img, flat, &align);
+    if (align) {
+        ONCE("NVN: slices of a 3D texture are not cleared: format %u needs an image that begins at "
+             "a multiple of %u bytes",
+             want->format, align);
+    }
+    return made;
+}
+
+/* Does the game clear slices when it loads a scene, or every frame? A line at
+   64 slices and whenever the count passes the next power of two. */
+static void clear_slices_count(uint32_t n)
+{
+    static uint32_t cleared;
+    const uint32_t before = cleared;
+    cleared += n;
+    if (cleared >= 64 && (cleared ^ before) > (cleared & before)) {
+        O2N_INFO("NVN: 3D textures: %u slices were cleared in %lu presents", cleared,
+                 LU(g_presents_seen));
+    }
+}
+
+/* Clears the plan's slices of a 3D texture. deko3d has no render target of one
+   slice here, and an image to image copy does not write the later slices of a
+   3D texture: a 2D image of the queue's is cleared instead and goes into every
+   slice by copy_slices, as texel uploads do. With only some channels to clear,
+   each slice comes into the image first, for the channels that stay. */
+static void clear_slices(NvnQueueHost *q, const ClearPlan *p, uint32_t mask,
+                         const uint32_t rgba[4])
+{
+    QueueRing *const r = &g_rings[queue_index(q)];
+    const DkImageRect *const box = &p->box;
+    const ClearFill want = {
+        p->format, box->width, box->height, {rgba[0], rgba[1], rgba[2], rgba[3]}};
     DkImage img;
     DkImageView flat;
-    bool grown = false;
-    uint32_t align;
-    if (!slice_image(&r->clr, fmt, DkImageFlags_UsageRender, w, h, "ClearTexture of 3D slices",
-                     &img, &flat, &grown, &align)) {
-        if (align) {
-            ONCE("NVN: slices of a 3D texture are not cleared: format %u needs an image that "
-                 "begins at a multiple of %u bytes",
-                 fmt, align);
-        }
+    if (!clear_image(r, &want, &img, &flat)) {
         return;
     }
-    if (grown) {
-        r->clr_ok = false;
-    }
-    /* Does the game clear slices when it loads a scene, or every frame? A line
-       at 64 slices and whenever the count reaches the next power of two. */
-    static uint32_t cleared;
-    const uint32_t now = __atomic_add_fetch(&cleared, n, __ATOMIC_RELAXED), before = now - n;
-    if (now >= 64 && (now ^ before) > (now & before)) {
-        O2N_INFO("NVN: 3D textures: %u slices were cleared in %lu presents", now,
-                 (unsigned long)g_presents_seen);
-    }
-    const bool part = (mask & 0xF) != 0xF;
-    /* The image still has this very clear in it (volumes are often cleared
-       slice by slice). */
-    const bool same = !part && r->clr_ok && r->clr_fmt == fmt && r->clr_w == w &&
-                      r->clr_h == h && memcmp(r->clr_rgba, rgba, sizeof(r->clr_rgba)) == 0;
+    clear_slices_count(box->depth);
+    const bool masked = (mask & DkColorMask_RGBA) != DkColorMask_RGBA;
+    /* Volumes are often cleared slice by slice: the colour may still be there. */
+    bool filled = !masked && r->clr_filled && !memcmp(&r->clr_fill, &want, sizeof(want));
     if (g_ct_told < CT_TOLD) {
         O2N_INFO("NVN:   texture clear %u: slices %u+%u, %ux%u at %u,%u, by a 2D image at gpu "
                  "0x%lx%s%s",
-                 g_ct_told, box->z, n, w, h, box->x, box->y, LU(dkMemBlockGetGpuAddr(r->clr.mem)),
-                 part ? ", with each slice read first (channels masked)" : "",
-                 same ? ", which still has this colour" : "");
+                 g_ct_told, box->z, box->depth, box->width, box->height, box->x, box->y,
+                 LU(dkMemBlockGetGpuAddr(r->clr.mem)),
+                 masked ? ", with each slice read first (channels masked)" : "",
+                 filled ? ", which still has this colour" : "");
     }
     uint32_t bw, bh;
-    const uint32_t bytes = o2n_dk_format_block(fmt, &bw, &bh);
-    const CopySide image = {.v = &flat, .r = {0, 0, 0, w, h, 1}, .bw = 1, .bh = 1};
-    const DkScissor sc = {0, 0, w, h};
+    const uint32_t bytes = o2n_dk_format_block(p->format, &bw, &bh);
+    const CopySide image = {.v = &flat, .r = {0, 0, 0, want.width, want.height, 1}, .bw = 1, .bh = 1};
+    CopySide slice = {.v = &p->view, .r = slice_texels(box, 1, 1, box->z), .bw = 1, .bh = 1};
+    r->clr_filled = false;
     bool ok = true;
-    for (uint32_t i = 0; ok && i < n; i++) {
-        const CopySide slice = {
-            .v = v, .r = slice_texels(box, 1, 1, box->z + i), .bw = 1, .bh = 1};
-        if (part || (i == 0 && !same)) {
+    for (const uint32_t end = box->z + box->depth; ok && slice.r.z < end; slice.r.z++) {
+        if (!filled) {
             /* Earlier copies out of the image end before it changes. */
             dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-            if (part) {
+            if (masked) {
                 ok = copy_slices(q, &slice, &image, bytes, false);
                 if (!ok) {
                     break;
                 }
                 dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
             }
-            clear_view(q, &flat, &sc, mask, rgba);
+            clear_view(q, &flat, &image.r, mask, rgba);
             /* The copy engine reads what was rendered. */
             dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+            filled = !masked; /* the next slice then needs its copy alone */
         }
         ok = copy_slices(q, &image, &slice, bytes, false);
     }
-    r->clr_ok = ok && !part;
     if (!ok) {
         O2N_ERR("NVN: a ClearTexture of 3D slices is skipped for lack of staging memory");
         return;
     }
-    memcpy(r->clr_rgba, rgba, sizeof(r->clr_rgba));
-    r->clr_h = h;
-    r->clr_w = w;
-    r->clr_fmt = fmt;
+    r->clr_fill = want;
+    r->clr_filled = filled;
     /* Samplers must not see texture cache lines from before. */
     dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image);
 }
 
-/* The part of a clear's region that lies in the level its view names of the
-   3D texture th, slices as z and depth; false (logged) if there is none or
-   the format is block-compressed. */
-static bool clear_box(const RecClearTex *r, const NvnTexHost *th, uint32_t image_format,
-                      DkImageRect *box)
+/* How many of the n places from `from` on lie below size. */
+static uint32_t span_inside(uint32_t from, uint32_t n, uint32_t size)
 {
+    const uint32_t left = from < size ? size - from : 0;
+    return n < left ? n : left;
+}
+
+/* The part of the clear's region that lies in the level the view names of 3D
+   texture p->tex. False (logged): there is none, or the format is
+   block-compressed. */
+static bool clear_box(const RecClearTex *r, ClearPlan *p)
+{
+    const NvnTexHost *const x = p->tex;
+    const NvnView *const v = &r->dst.view;
+    const NvnCopyRegion *const at = &r->r;
     uint32_t bw = 1, bh = 1;
-    o2n_dk_format_block(image_format, &bw, &bh);
-    if (bw > 1 || bh > 1) {
+    o2n_dk_format_block(p->format, &bw, &bh);
+    if (bw != 1 || bh != 1) {
         ONCE("NVN: a 3D texture of format 0x%x is block-compressed, and ClearTexture cannot do "
              "those; nothing is cleared",
-             th->format);
+             x->format);
         return false;
     }
-    /* Levels count from the game's first; the host image may lack th->cut. */
-    uint32_t level = (r->dst.view.set & NVN_VIEW_LEVELS) ? r->dst.view.base_level : 0;
-    level = level > th->cut ? level - th->cut : 0;
-    level = level < 31 ? level : 31;
-    uint32_t w = (uint32_t)th->width >> level, h = (uint32_t)th->height >> level;
-    uint32_t depth = th->layers >> level;
-    w = w ? w : 1;
-    h = h ? h : 1;
-    depth = depth ? depth : 1;
-    const uint32_t base = (r->dst.view.set & NVN_VIEW_LAYERS) ? r->dst.view.min_layer : 0;
-    const uint32_t x = (uint32_t)r->r.x, y = (uint32_t)r->r.y;
-    const uint32_t first = (uint16_t)(base + (uint32_t)r->r.z);
-    if (first >= depth || x >= w || y >= h) {
+    /* The game counts levels from its first; the image starts at level cut. */
+    const uint32_t asked = (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
+    const uint32_t cut = asked > x->cut ? asked - x->cut : 0, level = cut < 31 ? cut : 31;
+    const uint32_t w = level_side(x->width, level), h = level_side(x->height, level);
+    const uint32_t slices = level_side(x->layers, level);
+    const uint32_t base = (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;
+    /* Layers have 16 bits in a view, so slices do too. */
+    const uint16_t first = (uint16_t)(base + (uint32_t)at->z);
+    const uint16_t depth = at->depth > 0 ? (uint16_t)at->depth : 0;
+    p->box = (DkImageRect){.x = (uint32_t)at->x,
+                           .y = (uint32_t)at->y,
+                           .z = first,
+                           .width = span_inside((uint32_t)at->x, (uint32_t)at->width, w),
+                           .height = span_inside((uint32_t)at->y, (uint32_t)at->height, h),
+                           .depth = span_inside(first, depth ? depth : 1, slices)};
+    if (!p->box.width || !p->box.height || !p->box.depth) {
         ONCE("NVN: ClearTexture names slice %u at %d,%d, which the 3D texture (%ux%ux%u at that "
              "level) does not have; nothing is cleared",
-             first, r->r.x, r->r.y, w, h, depth);
+             first, at->x, at->y, w, h, slices);
         return false;
     }
-    uint32_t n = (uint16_t)(r->r.depth > 0 ? r->r.depth : 1);
-    n = n ? n : 1;
-    const uint32_t rw = (uint32_t)r->r.width, rh = (uint32_t)r->r.height;
-    *box = (DkImageRect){x, y, first, rw < w - x ? rw : w - x, rh < h - y ? rh : h - y,
-                         n < depth - first ? n : depth - first};
-    static bool told;
-    if (!told) {
-        told = true;
-        O2N_INFO("NVN: slices of a 3D texture are cleared for the first time: texture %u "
-                 "(%ux%ux%u, format 0x%x), slices %u to %u; each gets a copy of a 2D image that "
-                 "was cleared",
-                 r->dst.tex, th->width, th->height, th->layers, th->format, first,
-                 first + box->depth - 1);
-    }
+    ONCE_INFO("NVN: slices of a 3D texture are cleared for the first time: texture %u (%ux%ux%u, "
+              "format 0x%x), slices %u to %u; each gets a copy of a 2D image that was cleared",
+              r->dst.tex, x->width, x->height, x->layers, x->format, first,
+              first + p->box.depth - 1);
     return true;
 }
 
@@ -13574,68 +13621,83 @@ static void targets_restore(NvnQueueHost *q)
     dkCmdBufSetScissors(q->cb, 0, rs->have_sc0 ? &rs->sc0 : &whole, 1);
 }
 
-/* nvnCommandBufferClearTexture: the region's layers of the texture are bound
-   as the only target and cleared inside a scissor; 3D textures by slice. */
-static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
+static void clear_texture_note(const NvnQueueHost *q, const RecClearTex *r)
 {
-    const NvnTexHost *const th = nvn_tex_host(r->dst.tex);
-    const NvnView *const view = &r->dst.view;
+    if (g_ct_told >= CT_TOLD) {
+        return;
+    }
+    const NvnTexHost *const x = nvn_tex_host(r->dst.tex);
+    const NvnView *const v = &r->dst.view;
     const NvnCopyRegion *const at = &r->r;
-    const bool tell = g_ct_told < CT_TOLD;
-    if (tell) {
-        g_ct_told++;
-        O2N_INFO("NVN: texture clear %u: queue %u, texture %u (target %u), mask 0x%x, region "
-                 "%d,%d,%d %dx%dx%d, view 0x%x layers %u+%u",
-                 g_ct_told, queue_index(q) + 1, r->dst.tex, th ? th->target : 0, r->mask, at->x,
-                 at->y, at->z, at->width, at->height, at->depth, view->set, view->min_layer,
-                 view->nlayers);
-    }
-    if (!th || !th->ok || th->buffer) {
+    g_ct_told++;
+    O2N_INFO("NVN: texture clear %u: queue %u, texture %u (target %u), mask 0x%x, region %d,%d,%d "
+             "%dx%dx%d, view 0x%x layers %u+%u",
+             g_ct_told, queue_index(q) + 1, r->dst.tex, x ? x->target : 0, r->mask, at->x, at->y,
+             at->z, at->width, at->height, at->depth, v->set, v->min_layer, v->nlayers);
+}
+
+/* Works out what clear r has to do, without a command. False (logged): it
+   cannot be done, or there is nothing to clear. */
+static bool clear_plan(const RecClearTex *r, ClearPlan *p)
+{
+    const NvnCopyRegion *const at = &r->r;
+    const NvnTexHost *const x = nvn_tex_host(r->dst.tex);
+    if (!x || !x->ok || x->buffer) {
         ONCE("NVN: skipped: a ClearTexture on a texture without an image, or on a texture buffer");
-        return;
+        return false;
     }
-    const O2nNvnFormat *f =
-        o2n_nvn_format((view->set & NVN_VIEW_FORMAT) ? view->format : th->format);
-    const bool colour = f && !(f->flags & O2N_FMT_DEPTH);
-    if (!colour) {
+    *p = (ClearPlan){.tex = x, .to = r->dst};
+    NvnView *const v = &p->to.view;
+    const O2nNvnFormat *const f =
+        o2n_nvn_format((v->set & NVN_VIEW_FORMAT) ? v->format : x->format);
+    if (!f || (f->flags & O2N_FMT_DEPTH)) {
         ONCE("NVN: skipped: a ClearTexture on the format 0x%x, which is not a colour format",
-             th->format);
-        return;
+             x->format);
+        return false;
     }
-    const bool region = at->width > 0 && at->height > 0 && at->x >= 0 && at->y >= 0 && at->z >= 0;
-    if (!region) {
+    p->format = f->image;
+    if (at->x < 0 || at->y < 0 || at->z < 0 || at->width <= 0 || at->height <= 0) {
         if (g_ct_told < CT_TOLD) {
             O2N_INFO("NVN:   texture clear %u is skipped: its region is empty or negative",
                      g_ct_told);
         }
-        return;
+        return false;
     }
-    const bool volume = is_3d(th);
-    RecTarget t = r->dst;
-    if (volume || layered_target(th->target)) {
-        const uint32_t base = (t.view.set & NVN_VIEW_LAYERS) ? t.view.min_layer : 0;
-        t.view.set |= NVN_VIEW_LAYERS;
-        t.view.min_layer = (uint16_t)(base + (uint32_t)at->z);
-        t.view.nlayers = (uint16_t)(at->depth > 0 ? at->depth : 1);
+    /* The region counts its layers from the view's first. */
+    if (is_3d(x) || layered_target(x->target)) {
+        const uint32_t base = (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;
+        v->min_layer = (uint16_t)(base + (uint32_t)at->z);
+        v->nlayers = (uint16_t)(at->depth > 0 ? at->depth : 1);
+        v->set |= NVN_VIEW_LAYERS;
     }
-    DkImageView v;
-    if (!target_view(&t, &v)) {
+    if (!target_view(&p->to, &p->view)) {
         ONCE("NVN: skipped: a ClearTexture through a view the texture cannot have");
+        return false;
+    }
+    if (is_3d(x)) {
+        return clear_box(r, p);
+    }
+    p->box = (DkImageRect){(uint32_t)at->x, (uint32_t)at->y, 0, (uint32_t)at->width,
+                           (uint32_t)at->height, 1};
+    return true;
+}
+
+/* nvnCommandBufferClearTexture: the region's layers of the texture are bound
+   as the only target and cleared inside a scissor; 3D textures by slice. */
+static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
+{
+    clear_texture_note(q, r);
+    ClearPlan p;
+    if (!clear_plan(r, &p)) {
         return;
     }
-    DkImageRect box;
-    if (volume && !clear_box(r, th, f->image, &box)) {
-        return;
-    }
-    wlog_tex(q, W_CLEAR, t.tex, &t.view, at);
-    color_seen_note(q, t.tex, &t.view);
+    wlog_tex(q, W_CLEAR, p.to.tex, &p.to.view, &r->r);
+    color_seen_note(q, p.to.tex, &p.to.view);
     fp_note(q, false);
-    if (volume) {
-        clear_slices(q, &v, f->image, r->mask, r->rgba, &box);
+    if (is_3d(p.tex)) {
+        clear_slices(q, &p, r->mask, r->rgba);
     } else {
-        const DkScissor sc = {(uint32_t)r->r.x, (uint32_t)r->r.y, (uint32_t)r->r.width,
-                              (uint32_t)r->r.height};
-        clear_view(q, &v, &sc, r->mask, r->rgba);
+        clear_view(q, &p.view, &p.box, r->mask, r->rgba);
     }
     targets_restore(q);
 }
@@ -13717,36 +13779,49 @@ static void event_op(NvnQueueHost *q, const RecEvent *r)
     if (!event_word(r->gpu, &word)) {
         ONCE("NVN: no GPU block holds the event at 0x%lx: nothing signals it and nothing waits for "
              "it",
-             (unsigned long)r->gpu);
+             LU(r->gpu));
         return;
     }
-    const uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    if (qi < NVN_MAX_QUEUES) {
-        g_ev_seen[qi][r->wait ? 0 : 1] = (EvSeen){r->gpu, q->records, r->value, r->mode};
-    }
+    g_ev_seen[queue_index(q)][!r->wait] = (EvSeen){r->gpu, q->records, r->value, r->mode};
     if (r->wait) {
         /* NVNeventWaitMode: 0 equal, 1 greater or equal with wrap. */
-        const DkVarCompareOp op = r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal;
         q->ev_wait |= 1;
-        dkCmdBufWaitVariable(q->cb, &word, op, r->value);
+        dkCmdBufWaitVariable(q->cb, &word,
+                             r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal, r->value);
         return;
     }
-    /* NVNeventSignalLocation: 0 top, 1 vertex pipe, else bottom; the later two
-       come after open compute work. NVNeventSignalMode: 0 write, 1 add. */
-    DkPipelinePos pos = DkPipelinePos_Top;
+    /* By NVNeventSignalLocation: top, vertex pipe, bottom. */
+    static const uint8_t k_place[] = {DkPipelinePos_Top, DkPipelinePos_Rasterizer,
+                                      DkPipelinePos_Bottom};
     if (r->loc) {
-        pos = r->loc == 1 ? DkPipelinePos_Rasterizer : DkPipelinePos_Bottom;
-        compute_wait(q);
+        compute_wait(q); /* open compute work ends first */
     }
-    dkCmdBufSignalVariable(q->cb, &word, r->mode ? DkVarOp_Add : DkVarOp_Set, r->value, pos);
+    /* NVNeventSignalMode: 0 write, 1 add. */
+    dkCmdBufSignalVariable(q->cb, &word, r->mode ? DkVarOp_Add : DkVarOp_Set, r->value,
+                           (DkPipelinePos)k_place[r->loc < 2 ? r->loc : 2]);
 }
 
-/* The n floats behind a state record's kind; 0 for those it does not have. */
-static inline void state_floats(const RecWords *r, float *f, uint32_t n)
+/* How many floats follow the kind of a state record (ST_*); 0: its words are
+   whole numbers. */
+static const uint8_t k_state_floats[] = {
+    [ST_ALPHA_REF] = 1,  [ST_BLEND_COLOR] = 4, [ST_LINE_WIDTH] = 1,      [ST_POINT_SIZE] = 1,
+    [ST_DILATE] = 1,     [ST_TESS_OUTER] = 4,  [ST_TESS_INNER] = 2,      [ST_COVERAGE_TABLE] = 16};
+
+/* A state of n floats; those the record does not have are 0. */
+static void state_floats(DkCmdBuf cb, const RecWords *r, uint32_t n)
 {
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t bits = i + 1 < r->n ? r->words[i + 1] : 0;
-        memcpy(&f[i], &bits, sizeof(bits));
+    float f[16] = {0};
+    const uint32_t have = r->n - 1;
+    memcpy(f, &r->words[1], (n < have ? n : have) * sizeof(f[0]));
+    switch (r->words[0]) {
+    case ST_LINE_WIDTH:     dkCmdBufSetLineWidth(cb, f[0]); break;
+    case ST_POINT_SIZE:     dkCmdBufSetPointSize(cb, f[0]); break;
+    case ST_ALPHA_REF:      dkCmdBufSetAlphaRef(cb, f[0]); break;
+    case ST_DILATE:         dkCmdBufSetConservativeRasterDilate(cb, f[0]); break;
+    case ST_BLEND_COLOR:    dkCmdBufSetBlendConst(cb, f[0], f[1], f[2], f[3]); break;
+    case ST_TESS_INNER:     dkCmdBufSetTessInnerLevels(cb, f[0], f[1]); break;
+    case ST_TESS_OUTER:     dkCmdBufSetTessOuterLevels(cb, f[0], f[1], f[2], f[3]); break;
+    case ST_COVERAGE_TABLE: dkCmdBufSetCoverageModulationTable(cb, f); break;
     }
 }
 
@@ -13759,35 +13834,58 @@ static void cond_end(NvnQueueHost *q)
     }
 }
 
+/* A render condition. With the setting off it is not used, and one from
+   before the setting changed ends. */
 static void state_cond(NvnQueueHost *q, const RecWords *r)
 {
-    NvnReplayState *rs = &q->rs;
+    NvnReplayState *const rs = &q->rs;
     g_rc_sets++;
-    if (!g_render_cond) {
-        rs->render_off = 0;
-        cond_end(q); /* one from before the setting went off */
-    } else if (r->n >= 4) {
-        rs->render_off = 0;
-        rs->cond_mode = (uint8_t)(3 + (r->words[1] & 1));
-        rs->cond_addr = (uint64_t)r->words[3] << 32 | r->words[2];
-        o2nCmdBufSetRenderCondition(q->cb, rs->cond_addr, rs->cond_mode);
-    }
-}
-
-static void state_swizzles(NvnQueueHost *q, const RecWords *r)
-{
-    const uint32_t first = r->n > 1 ? r->words[1] : 0, n = r->n > 2 ? r->words[2] : 0;
-    if (first >= 16 || n > 16 - first || r->n < 3 + n) {
+    if (g_render_cond && r->n < 4) {
         return;
     }
-    DkViewportSwizzle sw[16];
-    for (uint32_t i = 0; i < n; i++) {
-        const uint32_t w = r->words[3 + i] & 0x07070707u; /* x, y, z, w: a byte each */
-        q->rs.vp_swz[first + i] = w;
-        sw[i] = (DkViewportSwizzle){(DkSwizzle)(w & 0xFF), (DkSwizzle)(w >> 8 & 0xFF),
-                                    (DkSwizzle)(w >> 16 & 0xFF), (DkSwizzle)(w >> 24)};
+    rs->render_off = 0;
+    if (!g_render_cond) {
+        cond_end(q);
+        return;
     }
-    dkCmdBufSetViewportSwizzles(q->cb, first, sw, n);
+    const uint32_t mode = r->words[1], low = r->words[2], high = r->words[3];
+    rs->cond_addr = (uint64_t)high << 32 | low;
+    rs->cond_mode = mode & 1 ? 4 : 3; /* the hardware's: draw if not equal, if equal */
+    o2nCmdBufSetRenderCondition(q->cb, rs->cond_addr, rs->cond_mode);
+}
+
+/* words: the first viewport, how many, then one word each with the source of
+   x, y, z and w in its bytes. A record that does not fit does nothing. */
+static void state_swizzles(NvnQueueHost *q, const RecWords *r)
+{
+    enum { VIEWPORTS = sizeof(q->rs.vp_swz) / sizeof(q->rs.vp_swz[0]) };
+    if (r->n < 3) {
+        return;
+    }
+    const uint32_t first = r->words[1], n = r->words[2];
+    if (first >= VIEWPORTS || n > VIEWPORTS - first || n > r->n - 3) {
+        return;
+    }
+    DkViewportSwizzle to[VIEWPORTS];
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t of = r->words[3 + i] & 0x07070707u;
+#define AXIS(k) ((DkSwizzle)(of >> 8 * (k) & 7))
+        to[i] = (DkViewportSwizzle){AXIS(0), AXIS(1), AXIS(2), AXIS(3)};
+#undef AXIS
+        q->rs.vp_swz[first + i] = of;
+    }
+    dkCmdBufSetViewportSwizzles(q->cb, first, to, n);
+}
+
+/* Two offsets of five bits in one register. deko3d checks that in its debug
+   build only: a larger x would run into y. */
+static void state_subpixel(DkCmdBuf cb, uint32_t x, uint32_t y)
+{
+    enum { MOST = 31 };
+    if (x > MOST || y > MOST) {
+        ONCE("NVN: SetSubpixelPrecisionBias(%u, %u) asks for more than 31 bits and gets 31", x, y);
+    }
+    dkCmdBufSetSubpixelPrecisionBias(cb, x < MOST ? x : MOST, y < MOST ? y : MOST);
 }
 
 /* A state record: words[0] is its kind (ST_*), the values follow. */
@@ -13796,100 +13894,59 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     if (!r->n) {
         return;
     }
-    NvnReplayState *rs = &q->rs;
-    DkCmdBuf cb = q->cb;
-    const uint32_t v = r->n > 1 ? r->words[1] : 0;
-    float f[16];
-    switch (r->words[0]) {
-    case ST_ALPHA_REF:
-        state_floats(r, f, 1);
-        dkCmdBufSetAlphaRef(cb, f[0]);
-        break;
-    case ST_BLEND_COLOR:
-        state_floats(r, f, 4);
-        dkCmdBufSetBlendConst(cb, f[0], f[1], f[2], f[3]);
-        break;
-    case ST_LINE_WIDTH:
-        state_floats(r, f, 1);
-        dkCmdBufSetLineWidth(cb, f[0]);
-        break;
-    case ST_POINT_SIZE:
-        state_floats(r, f, 1);
-        dkCmdBufSetPointSize(cb, f[0]);
-        break;
-    case ST_DILATE:
-        state_floats(r, f, 1);
-        dkCmdBufSetConservativeRasterDilate(cb, f[0]);
-        break;
-    case ST_TESS_OUTER:
-        state_floats(r, f, 4);
-        dkCmdBufSetTessOuterLevels(cb, f[0], f[1], f[2], f[3]);
-        break;
-    case ST_TESS_INNER:
-        state_floats(r, f, 2);
-        dkCmdBufSetTessInnerLevels(cb, f[0], f[1]);
-        break;
-    case ST_COVERAGE_TABLE:
-        state_floats(r, f, 16);
-        dkCmdBufSetCoverageModulationTable(cb, f);
-        break;
-    case ST_SAMPLE_MASK:
-        /* 16 bits on the X1: with more (a game's -1) the method
-           MultisampleSampleMask errors and the channel is gone. There are no
-           samples past 15 for the other bits. */
-        dkCmdBufSetSampleMask(cb, v & 0xFFFF);
-        break;
-    case ST_CONSERVATIVE:
-        dkCmdBufSetConservativeRasterEnable(cb, v != 0);
-        break;
-    case ST_SUBPIXEL_BIAS: {
-        /* Five bits each in one register. deko3d checks that in its debug
-           build only; more would run into the other field. */
-        const uint32_t y = r->n > 2 ? r->words[2] : 0;
-        if (v > 31 || y > 31) {
-            ONCE("NVN: SetSubpixelPrecisionBias(%u, %u) asks for more than 31 bits and gets 31",
-                 v, y);
-        }
-        dkCmdBufSetSubpixelPrecisionBias(cb, v < 31 ? v : 31, y < 31 ? y : 31);
-        break;
+    const uint32_t kind = r->words[0];
+    const uint32_t floats = kind < sizeof(k_state_floats) ? k_state_floats[kind] : 0;
+    if (floats) {
+        state_floats(q->cb, r, floats);
+        return;
     }
-    case ST_DEPTH_CLAMP:
-        rs->depth_clamp = v != 0;
-        rast_bind(cb, rs);
-        break;
-    case ST_PROVOKING:
-        rs->provoking = (v & 1) ? 2 : 1;
-        rast_bind(cb, rs);
-        break;
-    case ST_VIEWPORT_SWIZZLE:
-        state_swizzles(q, r);
-        break;
+    const uint32_t v = r->n > 1 ? r->words[1] : 0;
+    NvnReplayState *const rs = &q->rs;
+    switch (kind) {
+    /* What the replay itself looks at. */
+    case ST_COMPUTE_ENABLE: rs->compute_off = !v; break;
+    case ST_COPY_ENABLE:    rs->copy_off = !v; break;
     case ST_RENDER_ENABLE:
-        rs->render_off = v == 0;
+        rs->render_off = !v;
         cond_end(q);
         break;
     case ST_RENDER_COND:
         state_cond(q, r);
         break;
-    case ST_COMPUTE_ENABLE:
-        rs->compute_off = v == 0;
+    /* What goes out with the polygon state. */
+    case ST_DEPTH_CLAMP:
+    case ST_PROVOKING:
+        if (kind == ST_PROVOKING) {
+            rs->provoking = v & 1 ? 2 : 1;
+        } else {
+            rs->depth_clamp = v != 0;
+        }
+        rast_bind(q->cb, rs);
         break;
-    case ST_COPY_ENABLE:
-        rs->copy_off = v == 0;
+    /* What is a command of its own. */
+    case ST_VIEWPORT_SWIZZLE:
+        state_swizzles(q, r);
         break;
-    case ST_RESOLVE_DEPTH:
-        dkCmdBufResolveDepthValues(cb);
+    case ST_SAMPLE_MASK:
+        /* The X1 takes 16 bits. With more (a game's -1) the method
+           MultisampleSampleMask is an error, and the channel is gone. */
+        dkCmdBufSetSampleMask(q->cb, v & 0xFFFF);
         break;
-    case ST_DISCARD_DS:
-        dkCmdBufDiscardDepthStencil(cb);
+    case ST_CONSERVATIVE:
+        dkCmdBufSetConservativeRasterEnable(q->cb, v != 0);
+        break;
+    case ST_SUBPIXEL_BIAS:
+        state_subpixel(q->cb, v, r->n > 2 ? r->words[2] : 0);
         break;
     case ST_DISCARD_COLOR:
-        if (v < 8) {
-            dkCmdBufDiscardColor(cb, v);
+        if (v < DK_MAX_RENDER_TARGETS) {
+            dkCmdBufDiscardColor(q->cb, v);
         }
         break;
+    case ST_DISCARD_DS:    dkCmdBufDiscardDepthStencil(q->cb); break;
+    case ST_RESOLVE_DEPTH: dkCmdBufResolveDepthValues(q->cb); break;
     default:
-        ONCE("NVN: a state record of the unknown kind %u is passed over", r->words[0]);
+        ONCE("NVN: a state record of the unknown kind %u is passed over", kind);
         break;
     }
 }
