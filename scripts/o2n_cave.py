@@ -16,6 +16,7 @@ Lines of a source that this script reads itself:
   //! base = 0x<offset>    the code's place in the cave, a multiple of 16
   //! <any other line>     goes into the .ini, before the code. {label} in
                            it becomes cave+0x<offset> of that label
+  .include "<name>.inc"    code that several versions share: games/<folder>/asm/
   b main_<hex>             b or bl to an address in the game: the module
                            (main, rtld, sdk, subsdk0 to subsdk9) and the
                            offset in it. Comes out as b:main+0x<hex>
@@ -158,10 +159,18 @@ def read_directives(src):
     return base, copied
 
 
+def shared_code(src):
+    """The folder of a game's .inc files, for a source of the game or of one of its versions."""
+    game = os.path.dirname(os.path.dirname(os.path.abspath(src)))
+    if os.path.basename(os.path.dirname(game)) == "versions":
+        game = os.path.dirname(os.path.dirname(game))
+    return os.path.join(game, "asm")
+
+
 def assemble(src, command):
     with tempfile.TemporaryDirectory() as work:
         made = os.path.join(work, "cave.o")
-        done = subprocess.run([*command, "-o", made, src], capture_output=True, text=True)
+        done = subprocess.run([*command, "-I", shared_code(src), "-o", made, src], capture_output=True, text=True)
         if done.returncode:
             raise Fail("%s: the assembler refused it:\n%s" % (src, done.stderr.strip()))
         with open(made, "rb") as f:

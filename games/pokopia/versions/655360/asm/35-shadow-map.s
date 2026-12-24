@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+//
+// The Shadow map row. A light has a number from 1 to 18 for the size of its
+// shadow map; the lights of the scenes looked at have 2048x2048. The game takes
+// the size from two tables at three places, and each of them makes it smaller
+// here, always by the same factor. Less to clear and to fill each frame; the
+// number of objects drawn into the map stays the same.
+// Off: the smallest map, and the game is told that nothing throws a shadow, so
+// the map is cleared and stays empty. (Not checked for a light whose shadow has
+// two parts.) Switching off only one part made shadows appear suddenly.
+
+//! base = 0xd0
+//! option = shadow:full off Shadow map: 2048 (the game's)
+//! option = shadow:half off Shadow map: 1024
+//! option = shadow:small off Shadow map: 512
+//! option = shadow:off on Shadow map: Off
+//! note = shadow:half Coarser shadows
+//! note = shadow:small Even coarser shadows
+//! note = shadow:off Disables shadows (cloud shadows stay)
+//! patch = @shadow:half main+0x2573188 0xf100037f b:{made_half} the map is made
+//! patch = @shadow:half main+0x2131e2c 0xb86ad929 b:{chosen_half} a light's shadow is chosen
+//! patch = @shadow:half main+0x21295c8 0xb9400123 b:{setup_half} the shadow is set up
+//! patch = @shadow:small main+0x2573188 0xf100037f b:{made_small} the map is made
+//! patch = @shadow:small main+0x2131e2c 0xb86ad929 b:{chosen_small} a light's shadow is chosen
+//! patch = @shadow:small main+0x21295c8 0xb9400123 b:{setup_small} the shadow is set up
+//! patch = @shadow:off main+0x2573188 0xf100037f b:{made_small} the map is made
+//! patch = @shadow:off main+0x2131e2c 0xb86ad929 b:{chosen_small} a light's shadow is chosen
+//! patch = @shadow:off main+0x21295c8 0xb9400123 b:{setup_small} the shadow is set up
+//! patch = @shadow:off main+0x18acc5c 0xb9023008 0xb902301f nothing throws a shadow (str wzr)
+
+        .set    MAP_MADE, main_257318c
+        .set    SIZE_CHOSEN, main_2131e30
+        .set    SETUP_SIZED, main_2129468
+        .include "shadow-map.inc"
