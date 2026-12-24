@@ -339,11 +339,14 @@ static uint32_t read_through(const O2nRomfsHandle *h, uint32_t file, bool ahead,
     return 0;
 }
 
-static uint32_t file_read(const O2nRomfsHandle *h, uint32_t entry, uint64_t off, uint64_t addr,
-                          uint64_t size) {
+/* A file of any image. The window is one for all of them, and must tell an
+   add-on's from the game's of the same number. */
+static uint32_t file_read(const O2nRomfsHandle *h, uint32_t slot, uint32_t entry, uint64_t off,
+                          uint64_t addr, uint64_t size) {
     static uint8_t short_told;
+    const uint32_t file = slot * O2N_ROMFS_PACK_MAX_ENTRIES + entry;
     uint64_t done;
-    const uint32_t rc = read_through(h, entry, true, off, addr, size, &done);
+    const uint32_t rc = read_through(h, file, true, off, addr, size, &done);
     if (rc) {
         O2N_ERR("romfs: IFile Read of file %u at 0x%lx (0x%lx bytes): 0x%x", entry, UL(off + done),
                 UL(size - done), rc);
@@ -360,7 +363,7 @@ static uint32_t file_read(const O2nRomfsHandle *h, uint32_t entry, uint64_t off,
 static uint32_t game_file_read(uint32_t entry, uint64_t off, uint64_t addr, uint64_t size) {
     O2nRomfsLazy *const late = g_late ? &g_late[entry] : NULL;
     if (!late || !late->lazy)
-        return file_read(&g_slot[0].handles[entry], entry, off, addr, size);
+        return file_read(&g_slot[0].handles[entry], 0, entry, off, addr, size);
 
     __atomic_fetch_add(&late->refs, 1u, __ATOMIC_SEQ_CST);
     O2nRomfsHandle h = {.session = g_open.session,
@@ -368,7 +371,7 @@ static uint32_t game_file_read(uint32_t entry, uint64_t off, uint64_t addr, uint
     uint32_t rc = h.object ? 0u : late_open(entry, &h.object);
     if (rc == 0u) {
         __atomic_store_n(&late->used, 1u, __ATOMIC_RELAXED);
-        rc = file_read(&h, entry, off, addr, size);
+        rc = file_read(&h, 0, entry, off, addr, size);
     }
     __atomic_fetch_sub(&late->refs, 1u, __ATOMIC_SEQ_CST);
     return rc;
@@ -455,7 +458,7 @@ static uint32_t image_read(uint32_t slot, const O2nRomfsImage *img, Reader who, 
             if (who == FOR_GAME)
                 count_file(img, &s);
             if (who == FOR_ADD_ON)
-                rc = file_read(&g_slot[slot].handles[entry], entry, s.file_off, addr, s.len);
+                rc = file_read(&g_slot[slot].handles[entry], slot, entry, s.file_off, addr, s.len);
             else if (!have)
                 rc = overlaid_read(entry, s.file_off, addr, s.len);
             continue;
