@@ -54,9 +54,15 @@ typedef struct {
     uint64_t behind[O2N_PEEK_SIZE_MAX / 8];
 } Words;
 
-static bool is_pointer(uint64_t v, uint64_t size)
+static bool readable_words(uint64_t at, uint64_t bytes)
 {
-    return v >= 0x10000 && !(v & 7) && o2n_gate_readable(v, size);
+    return !(at & 7) && o2n_gate_readable(at, bytes);
+}
+
+/* A small number is none, whatever is mapped there. */
+static bool is_pointer(uint64_t v, uint64_t bytes)
+{
+    return v >= 0x10000 && readable_words(v, bytes);
 }
 
 static void words_push(Words *o, uint64_t value)
@@ -68,23 +74,45 @@ static void words_push(Words *o, uint64_t value)
     o->w[o->n++] = value;
 }
 
-/* Four words a line, an address in a module by name, "=>" before the word
-   behind. reg: the register they hang off, "" for none. */
+/* A line of the report as it grows; what does not fit is cut. */
+typedef struct {
+    size_t len;
+    char text[200];
+} Line;
+
+static void line_text(Line *l, const char *s)
+{
+    const size_t room = sizeof(l->text) - l->len;
+    const size_t wanted = o2n_strlcpy(l->text + l->len, s, room);
+    l->len += wanted < room ? wanted : room - 1;
+}
+
+/* An address in a module by its name. */
+static void line_place(Line *l, uint64_t addr)
+{
+    char place[48];
+    o2n_gate_describe(addr, place, sizeof(place));
+    line_text(l, place);
+}
+
+/* Four words a line, "=>" before the word behind one. reg: the register they
+   hang off, "" for none. */
 static void words_log(const Words *o, const char *indent, const char *reg)
 {
-    for (uint32_t row = 0; row < o->n; row += 4) {
-        char line[200];
-        size_t len = (size_t)o2n_snprintf(line, sizeof(line), "%s+0x%02x:", reg, row * 8);
-        for (uint32_t i = row; i < row + 4 && i < o->n && len < sizeof(line); i++) {
-            char value[48], behind[48] = "";
-            o2n_gate_describe(o->w[i], value, sizeof(value));
-            if (o->points >> i & 1) {
-                o2n_gate_describe(o->behind[i], behind, sizeof(behind));
-            }
-            len += (size_t)o2n_snprintf(line + len, sizeof(line) - len, " %s%s%s", value,
-                                        behind[0] ? "=>" : "", behind);
+    Line l;
+    for (uint32_t i = 0; i < o->n; i++) {
+        if (i % 4 == 0) {
+            l.len = (size_t)o2n_snprintf(l.text, sizeof(l.text), "%s+0x%02x:", reg, i * 8);
         }
-        O2N_INFO("stall:%s%s", indent, line);
+        line_text(&l, " ");
+        line_place(&l, o->w[i]);
+        if (o->points >> i & 1) {
+            line_text(&l, "=>");
+            line_place(&l, o->behind[i]);
+        }
+        if (i % 4 == 3 || i + 1 == o->n) {
+            O2N_INFO("stall:%s%s", indent, l.text);
+        }
     }
 }
 
@@ -123,13 +151,14 @@ static uint32_t g_ndump;
 uint32_t stall_frames(uint64_t fp, uint64_t *ret, uint32_t most)
 {
     uint32_t n = 0;
-    while (n < most && fp && !(fp & 0xF) && o2n_gate_readable(fp, 16)) {
-        const uint64_t outer = load64(fp);
-        ret[n++] = load64(fp + 8);
-        if (outer <= fp) {
-            break; /* the stack grows down: anything else is no chain */
+    /* The stack grows down, so each frame lies above the one before. */
+    for (uint64_t below = 0; n < most && fp > below; n++) {
+        if ((fp & 0xF) || !o2n_gate_readable(fp, 16)) {
+            break;
         }
-        fp = outer;
+        ret[n] = load64(fp + 8);
+        below = fp;
+        fp = load64(fp);
     }
     return n;
 }
@@ -203,6 +232,18 @@ static void snap_registers(Snap *s, const ThreadContext *ctx)
     s->nret = stall_frames(ctx->fp, s->ret, FRAMES);
 }
 
+/* Of a thread that is paused. */
+static Result snap_paused(Snap *s)
+{
+    ThreadContext ctx;
+    const Result rc = svcGetThreadContext3(&ctx, s->handle);
+    if (R_SUCCEEDED(rc)) {
+        snap_registers(s, &ctx);
+    }
+    return rc;
+}
+
+/* First what can be asked while it runs, to pause it for as short as can be. */
 static void snap_thread(Snap *s)
 {
     s->tid = 0;
@@ -214,14 +255,11 @@ static void snap_thread(Snap *s)
     svcGetThreadCoreMask(&s->ideal, &s->cores, s->handle);
     s->cpu = thread_cpu(s->handle, UINT64_MAX);
     s->rc = svcSetThreadActivity(s->handle, ThreadActivity_Paused);
-    if (R_SUCCEEDED(s->rc)) { /* else it is gone, or not to be paused */
-        ThreadContext ctx;
-        s->rc = svcGetThreadContext3(&ctx, s->handle);
-        if (R_SUCCEEDED(s->rc)) {
-            snap_registers(s, &ctx);
-        }
-        svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
+    if (R_FAILED(s->rc)) {
+        return; /* it is gone, or not to be paused */
     }
+    s->rc = snap_paused(s);
+    svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
 }
 
 /* Every game thread; the graphics service first if it runs. Returns the place
@@ -245,6 +283,64 @@ static uint32_t snap_all(void)
     return first;
 }
 
+/* The registers that say most about where a thread is. */
+static void line_registers(Line *l, const Snap *s, int svc)
+{
+    if (s->in_gate) {
+        l->len = (size_t)o2n_snprintf(l->text, sizeof(l->text),
+                                      "game args %lx %lx %lx %lx, game lr ", LU(s->args[0]),
+                                      LU(s->args[1]), LU(s->args[2]), LU(s->args[3]));
+        if (s->caller) {
+            line_place(l, s->caller);
+        } else {
+            line_text(l, "?");
+        }
+    } else if (svc >= 0) {
+        o2n_snprintf(l->text, sizeof(l->text), "x19 %lx", LU(s->x19));
+    } else {
+        o2n_snprintf(l->text, sizeof(l->text), "x0 %lx x1 %lx x2 %lx x3 %lx", LU(s->x[0]),
+                     LU(s->x[1]), LU(s->x[2]), LU(s->x[3]));
+    }
+}
+
+/* The callers, as many a line as fit whole. */
+static void frames_log(const Snap *s)
+{
+    Line l = {0};
+    for (uint32_t i = 0; i < s->nret; i++) {
+        char place[48];
+        o2n_gate_describe(s->ret[i], place, sizeof(place));
+        if (l.len + strlen(place) > 148) {
+            O2N_INFO("stall:   %s", l.text);
+            l.len = 0;
+        }
+        line_text(&l, " ");
+        line_text(&l, place);
+    }
+    if (l.len) {
+        O2N_INFO("stall:   %s", l.text);
+    }
+}
+
+static void state_log(const Snap *s, const char *who)
+{
+    char pc[48], lr[48], in[48] = "", cpu[32] = "cpu ?";
+    Line regs;
+    const int svc = svc_number(s->word);
+    o2n_gate_describe(s->pc, pc, sizeof(pc));
+    o2n_gate_describe(s->lr, lr, sizeof(lr));
+    if (svc >= 0) {
+        o2n_snprintf(in, sizeof(in), " in svc %02x %s", svc, o2n_gate_svc_name((uint32_t)svc));
+    }
+    if (s->cpu != UINT64_MAX) {
+        o2n_snprintf(cpu, sizeof(cpu), "cpu %lu ms", LU(ticks_ms(s->cpu)));
+    }
+    line_registers(&regs, s, svc);
+    O2N_INFO("stall: %s thread %lu prio %d core %d/0x%lx %s: pc %s%s lr %s %s", who, LU(s->tid),
+             (int)s->prio, (int)s->ideal, LU(s->cores), cpu, pc, in, lr, regs.text);
+}
+
+/* What a snapshot knows; the last two only of a thread in the gate. */
 static void snap_log(const Snap *s, const char *who)
 {
     if (R_FAILED(s->rc)) {
@@ -252,45 +348,8 @@ static void snap_log(const Snap *s, const char *who)
                  LU(s->tid), s->handle, s->rc);
         return;
     }
-    char pc[48], lr[48], in[48] = "", regs[160], cpu[32] = "cpu ?";
-    const int svc = svc_number(s->word);
-    o2n_gate_describe(s->pc, pc, sizeof(pc));
-    o2n_gate_describe(s->lr, lr, sizeof(lr));
-    if (svc >= 0) {
-        o2n_snprintf(in, sizeof(in), " in svc %02x %s", svc, o2n_gate_svc_name((uint32_t)svc));
-    }
-    if (s->in_gate) {
-        char caller[48] = "?";
-        if (s->caller) {
-            o2n_gate_describe(s->caller, caller, sizeof(caller));
-        }
-        o2n_snprintf(regs, sizeof(regs), "game args %lx %lx %lx %lx, game lr %s", LU(s->args[0]),
-                     LU(s->args[1]), LU(s->args[2]), LU(s->args[3]), caller);
-    } else if (svc >= 0) {
-        o2n_snprintf(regs, sizeof(regs), "x19 %lx", LU(s->x19));
-    } else {
-        o2n_snprintf(regs, sizeof(regs), "x0 %lx x1 %lx x2 %lx x3 %lx", LU(s->x[0]), LU(s->x[1]),
-                     LU(s->x[2]), LU(s->x[3]));
-    }
-    if (s->cpu != UINT64_MAX) {
-        o2n_snprintf(cpu, sizeof(cpu), "cpu %lu ms", LU(ticks_ms(s->cpu)));
-    }
-    O2N_INFO("stall: %s thread %lu prio %d core %d/0x%lx %s: pc %s%s lr %s %s", who, LU(s->tid),
-             (int)s->prio, (int)s->ideal, LU(s->cores), cpu, pc, in, lr, regs);
-    char line[200];
-    size_t len = 0;
-    for (uint32_t i = 0; i < s->nret; i++) {
-        char at[48];
-        o2n_gate_describe(s->ret[i], at, sizeof(at));
-        if (len + strlen(at) > 148) {
-            O2N_INFO("stall:   %s", line);
-            len = 0;
-        }
-        len += (size_t)o2n_snprintf(line + len, sizeof(line) - len, " %s", at);
-    }
-    if (len) {
-        O2N_INFO("stall:   %s", line);
-    }
+    state_log(s, who);
+    frames_log(s);
     if (s->in_gate && s->caller) {
         const uint64_t *r = s->saved;
         O2N_INFO("stall:   game x19..x28: %lx %lx %lx %lx %lx %lx %lx %lx %lx %lx", LU(r[0]),
@@ -336,17 +395,19 @@ static struct {
 } g_peek[O2N_PEEK_MAX];
 static uint32_t g_npeek;
 
+/* The buffers are made now: they are filled while a game thread is paused, and
+   nothing may be allocated then. */
 void o2n_stall_set_dumps(const O2nPeek *p, uint32_t n)
 {
-    g_npeek = n < O2N_PEEK_MAX ? n : O2N_PEEK_MAX;
-    for (uint32_t i = 0; i < g_npeek; i++) {
-        g_peek[i].at = p[i];
-        if (p[i].size > O2N_PEEK_SIZE_MAX) {
-            g_peek[i].big = malloc(p[i].size);
-            if (!g_peek[i].big) {
-                O2N_ERR("stall: no memory for the %u bytes of dump %s; it is left out",
-                        p[i].size, p[i].text);
-            }
+    for (g_npeek = 0; g_npeek < n && g_npeek < O2N_PEEK_MAX; g_npeek++) {
+        const O2nPeek *one = &p[g_npeek];
+        const bool to_file = one->size > O2N_PEEK_SIZE_MAX;
+        uint8_t *big = to_file ? malloc(one->size) : NULL;
+        g_peek[g_npeek].at = *one;
+        g_peek[g_npeek].big = big;
+        if (to_file && !big) {
+            O2N_ERR("stall: no memory for the %u bytes of dump %s; it is left out", one->size,
+                    one->text);
         }
     }
 }
@@ -354,22 +415,23 @@ void o2n_stall_set_dumps(const O2nPeek *p, uint32_t n)
 static bool peek_load(void *ctx, uint64_t addr, uint64_t *out)
 {
     (void)ctx;
-    if ((addr & 7) || !o2n_gate_readable(addr, 8)) {
-        return false;
+    const bool there = readable_words(addr, 8);
+    if (there) {
+        *out = load64(addr);
     }
-    *out = load64(addr);
-    return true;
+    return there;
 }
 
+/* The number first: nearly every caller is somewhere else, and names are slow
+   to compare while a thread stands still. */
 static bool at_place(const O2nPeek *p, uint64_t caller)
 {
-    for (uint32_t i = 0; i < g_o2n_gate.module_count; i++) {
-        const O2nGateModule *m = &g_o2n_gate.modules[i];
-        if (!strcmp(m->name, p->module)) {
-            return m->start + p->offset == caller;
-        }
+    const uint64_t start = caller - p->offset;
+    const O2nGateModule *m = g_o2n_gate.modules, *end = m + g_o2n_gate.module_count;
+    while (m < end && !(m->start == start && !strcmp(m->name, p->module))) {
+        m++;
     }
-    return false;
+    return m < end;
 }
 
 /* Copies up to the first page that is not readable. */
@@ -530,24 +592,34 @@ static void log_svcs(void)
     O2N_INFO("stall: game SVCs in the last 5 s:%s", len ? line : " none");
 }
 
-/* The renderer's own state, from the service thread. Only through an idle
-   mailbox, for which it waits up to a second: a call that overran would mark
-   the service stuck, and graphics would stop for good. */
+/* Waits up to a second for the graphics service to have nothing to do; *op: what
+   it was at last. */
+static bool graphics_idle(uint32_t *op)
+{
+    for (int waits = 100; o2n_gfx_busy(op); waits--) {
+        if (!waits || o2n_gfx_stuck()) {
+            return false;
+        }
+        svcSleepThread((s64)(10 * NS_PER_MS));
+    }
+    return true;
+}
+
+/* The renderer's own state, from the service thread. Only when that is idle: a
+   call that overran would mark the service stuck, and graphics would stop for
+   good. */
 static void log_graphics(void)
 {
     uint32_t op = 0;
-    for (int i = 0; i < 100 && o2n_gfx_busy(&op) && !o2n_gfx_stuck(); i++) {
-        svcSleepThread((s64)(10 * NS_PER_MS));
-    }
-    if (o2n_gfx_busy(&op)) {
+    if (!graphics_idle(&op)) {
         O2N_INFO("stall: the graphics service mailbox is busy (last operation %u); no NVN "
                  "report",
                  op);
         return;
     }
-    const uint32_t rc = o2n_gfx_run(o2n_nvn_health, NULL, 20000);
-    if (rc) {
-        O2N_INFO("stall: the graphics service did not answer (0x%x)", rc);
+    const uint32_t unanswered = o2n_gfx_run(o2n_nvn_health, NULL, 20000);
+    if (unanswered) {
+        O2N_INFO("stall: the graphics service did not answer (0x%x)", unanswered);
     }
 }
 
