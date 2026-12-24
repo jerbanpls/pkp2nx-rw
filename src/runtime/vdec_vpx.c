@@ -6,8 +6,6 @@
    tells the protocol (vdec_core.c). It also makes and frees all their memory,
    which the game's threads ask it for. */
 
-#include <malloc.h>
-#include <stdlib.h>
 #include <string.h>
 #include <switch.h>
 
@@ -15,13 +13,9 @@
 #include "o2n/log.h"
 #include "o2n/yuv.h"
 #include "vdec_priv.h"
-#include "vpx/vp8dx.h"
 #include "vpx/vpx_decoder.h"
 #include "vpx_glue.h"
 
-#define WORKER_STACK (1u << 20)
-#define WORKER_PRIORITY 0x2C /* a game thread's default */
-#define WORKER_CORES 0x7
 #define REPORT_PACKETS 600
 #define PACKET_BUFFER_MIN (64u << 10)
 
@@ -57,21 +51,6 @@ static uint64_t now_ns(void)
     return armTicksToNs(armGetSystemTick());
 }
 
-static void *block_make(size_t size)
-{
-    void *p = o2n_gpu_arena_alloc(64, size);
-    return p ? p : malloc(size);
-}
-
-static void block_free(void *p)
-{
-    if (p && o2n_gpu_arena_owns(p)) {
-        o2n_gpu_arena_free(p);
-    } else {
-        free(p);
-    }
-}
-
 /* --- pictures ----------------------------------------------------------------- */
 
 /* A picture that nobody shows, with room for `size` bytes and a reference for
@@ -105,8 +84,8 @@ static VdFrame *frame_get(VdDec *d, uint32_t size)
         return f;
     }
     /* No buffer has it, so no thread of the game reads it. */
-    block_free(f->mem);
-    uint8_t *mem = block_make(size);
+    o2n_vpx_free(f->mem);
+    uint8_t *mem = o2n_vpx_block(size);
     o2n_spin_lock(&g_vd.lk);
     f->mem = mem;
     f->cap = mem ? size : 0;
@@ -133,33 +112,15 @@ static void codec_close(uint32_t k)
 static bool codec_open(VdDec *d)
 {
     const uint32_t k = place(d);
-    vpx_codec_ctx_t *vpx = &g_own[k].vpx;
-    const vpx_codec_dec_cfg_t cfg = {.threads = O2N_VPX_THREADS, .w = d->w, .h = d->h};
-    const bool vp9 = d->codec == VD_VP9;
-    vpx_codec_err_t e =
-        vpx_codec_dec_init(vpx, vp9 ? vpx_codec_vp9_dx() : vpx_codec_vp8_dx(), &cfg, 0);
-    if (e != VPX_CODEC_OK) {
-        O2N_ERR("vdec: decoder %u: libvpx cannot make a %s decoder: %s", number(d),
-                g_vd_codec[d->codec], vpx_codec_err_to_string(e));
-        return false;
+    O2nVpxFbSet *set = &g_own[k].buffers;
+    set->who = "vdec";
+    set->k = number(d);
+    g_own[k].open = o2n_vpx_open(&g_own[k].vpx, set, d->codec == VD_VP9, d->w, d->h);
+    if (g_own[k].open) {
+        O2N_INFO("vdec: decoder %u: libvpx %s, %s decoder, %d threads", number(d),
+                 vpx_codec_version_str(), g_vd_codec[d->codec], O2N_VPX_THREADS);
     }
-    if (vp9) {
-        O2nVpxFbSet *set = &g_own[k].buffers;
-        set->who = "vdec";
-        set->k = number(d);
-        e = vpx_codec_set_frame_buffer_functions(vpx, o2n_vpx_get_fb, o2n_vpx_release_fb, set);
-        if (e != VPX_CODEC_OK) {
-            O2N_ERR("vdec: decoder %u: libvpx frame buffer callbacks: %s; its own allocation "
-                    "is used",
-                    number(d), vpx_codec_err_to_string(e));
-        }
-        vpx_codec_control(vpx, VP9D_SET_ROW_MT, 1);
-        vpx_codec_control(vpx, VP9D_SET_LOOP_FILTER_OPT, 1);
-    }
-    g_own[k].open = true;
-    O2N_INFO("vdec: decoder %u: libvpx %s, %s decoder, %d threads", number(d),
-             vpx_codec_version_str(), g_vd_codec[d->codec], O2N_VPX_THREADS);
-    return true;
+    return g_own[k].open;
 }
 
 /* Decodes a packet. NULL: no picture that can be shown came of it. A packet
@@ -315,7 +276,7 @@ static bool grow_packet(VdDec *d, uint32_t slot, uint64_t size)
     }
     uint64_t room = (size + size / 4 + 0xfff) & ~0xfffull;
     room = room > PACKET_BUFFER_MIN ? room : PACKET_BUFFER_MIN;
-    uint8_t *mem = block_make(room);
+    uint8_t *mem = o2n_vpx_block(room);
     if (!mem) {
         return false;
     }
@@ -324,8 +285,59 @@ static bool grow_packet(VdDec *d, uint32_t slot, uint64_t size)
     d->in[slot] = mem;
     d->in_cap[slot] = (uint32_t)room;
     o2n_spin_unlock(&g_vd.lk);
-    block_free(old);
+    o2n_vpx_free(old);
     return true;
+}
+
+/* With g_vd.lk held, takes memory out of the state, to be freed without the
+   lock; how many blocks. First the packets of d, then the pictures that nobody
+   shows (a game thread may still read one). */
+static uint32_t packets_take(VdDec *d, void **mem)
+{
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < O2N_VD_HOLD; i++) {
+        if (d->in[i]) {
+            mem[n++] = d->in[i];
+        }
+        d->in[i] = NULL;
+        d->in_cap[i] = 0;
+    }
+    return n;
+}
+
+static uint32_t pictures_take(void **mem)
+{
+    uint32_t n = 0;
+    for (VdFrame *f = g_vd.frm; f < g_vd.frm + VD_MAX_FRAMES; f++) {
+        if (f->mem && !f->refs) {
+            mem[n++] = f->mem;
+            f->mem = NULL;
+            f->cap = 0;
+        }
+    }
+    return n;
+}
+
+static bool any_decoder(void)
+{
+    const VdDec *d = g_vd.dec;
+    while (d < g_vd.dec + VD_MAX_DEC && !d->key) {
+        d++;
+    }
+    return d < g_vd.dec + VD_MAX_DEC;
+}
+
+/* The core gives up every picture it has: those that wait for a buffer, then
+   those in the buffers. With g_vd.lk held. */
+static void core_empty(VdDec *d)
+{
+    O2nVdDropped drop = {.n = 0};
+    o2n_vd_reset(&d->c, &drop);
+    for (uint32_t i = 0; i < O2N_VD_BUFS; i++) {
+        o2n_vd_unregister(&d->c, i, &drop);
+    }
+    vd_apply(d, NULL, &drop, O2N_VD_EV_KEEP, false);
+    o2n_vd_init(&d->c);
 }
 
 /* All of a finalized decoder, and its place. After the last one the pictures
@@ -333,49 +345,25 @@ static bool grow_packet(VdDec *d, uint32_t slot, uint64_t size)
    system (about 64 MiB of frame buffers for a 1440p movie). */
 static void free_decoder(VdDec *d)
 {
-    void *blocks[O2N_VD_HOLD + VD_MAX_FRAMES];
-    uint32_t n = 0;
+    void *mem[O2N_VD_HOLD + VD_MAX_FRAMES];
+    O2nVpxFbSet *set = &g_own[place(d)].buffers;
     report(d, " finalized");
     codec_close(place(d));
-    o2n_vpx_fb_free_all(&g_own[place(d)].buffers);
+    o2n_vpx_fb_free_all(set);
 
+    /* One hold of the lock: a game thread sees the decoder whole or gone. */
     o2n_spin_lock(&g_vd.lk);
-    O2nVdDropped drop = {.n = 0};
-    for (uint32_t k = 0; k < O2N_VD_BUFS; k++) {
-        if (d->c.buf[k].pic != O2N_VD_NO_PIC) {
-            drop.pic[drop.n++] = d->c.buf[k].pic;
-        }
-    }
-    for (uint32_t k = 0; k < d->c.nheld; k++) {
-        drop.pic[drop.n++] = d->c.held[k].pic;
-    }
-    vd_apply(d, NULL, &drop, O2N_VD_EV_KEEP, false);
-    o2n_vd_init(&d->c);
-    for (uint32_t k = 0; k < O2N_VD_HOLD; k++) {
-        blocks[n++] = d->in[k];
-        d->in[k] = NULL;
-        d->in_cap[k] = 0;
-    }
+    core_empty(d);
+    const uint32_t packets = packets_take(d, mem);
     d->ev_pend = false;
     d->key = 0;
-    bool last = true;
-    for (uint32_t k = 0; k < VD_MAX_DEC; k++) {
-        last &= !g_vd.dec[k].key;
-    }
-    const uint32_t before = n;
-    for (uint32_t k = 0; last && k < VD_MAX_FRAMES; k++) {
-        VdFrame *f = &g_vd.frm[k];
-        if (!f->refs && f->mem) {
-            blocks[n++] = f->mem;
-            f->mem = NULL;
-            f->cap = 0;
-        }
-    }
+    const uint32_t pictures = any_decoder() ? 0 : pictures_take(mem + packets);
     o2n_spin_unlock(&g_vd.lk);
-    for (uint32_t k = 0; k < n; k++) {
-        block_free(blocks[k]);
+
+    for (uint32_t i = 0; i < packets + pictures; i++) {
+        o2n_vpx_free(mem[i]);
     }
-    if (n > before) {
+    if (pictures) {
         o2n_gpu_arena_trim();
     }
 }
@@ -414,41 +402,9 @@ static void worker_main(void *arg)
     }
 }
 
-bool vd_worker_start(void)
-{
-    static Thread worker;
-    Result rc =
-        threadCreate(&worker, worker_main, NULL, NULL, WORKER_STACK, WORKER_PRIORITY, -2);
-    if (R_SUCCEEDED(rc)) {
-        svcSetThreadCoreMask(worker.handle, -3, WORKER_CORES);
-        rc = threadStart(&worker);
-        if (R_FAILED(rc)) {
-            threadClose(&worker);
-        }
-    }
-    const bool up = R_SUCCEEDED(rc);
-    if (up) {
-        __atomic_store_n(&g_vd.worker_up, true, __ATOMIC_RELEASE);
-    } else {
-        O2N_ERR("vdec: no thread for the decoder worker (0x%x): nn::codec movies cannot play", rc);
-    }
-    return up;
-}
-
 bool o2n_vdec_start(void)
 {
-    uint8_t *scratch = malloc(O2N_YUV_SELFTEST_BYTES);
-    const size_t differs = scratch ? o2n_yuv_selftest(scratch) : 0; /* its place + 1 */
-    free(scratch);
-    if (differs) {
-        O2N_ERR("vdec: picture conversion self-test: the fast path differs at byte %lu",
-                (unsigned long)(differs - 1));
-    }
-    if (!vd_worker_start()) {
-        return false;
-    }
-    O2N_INFO("vdec: nn::codec decoder worker up (priority 0x%x, cores 0x%x, %d libvpx "
-             "threads); picture conversion self-test %s",
-             WORKER_PRIORITY, WORKER_CORES, O2N_VPX_THREADS, differs ? "FAILED" : "ok");
-    return true;
+    static O2nVpxWorker worker = {
+        .who = "vdec", .kind = "nn::codec ", .run = worker_main, .up = &g_vd.worker_up};
+    return o2n_vpx_worker_start(&worker);
 }

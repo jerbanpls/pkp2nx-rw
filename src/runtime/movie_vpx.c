@@ -26,8 +26,7 @@
 #define ARENA_LEAST    (256u << 10) /* smaller blocks are newlib's */
 #define REPORT_PACKETS 300u
 
-/* The worker thread, and for each decoder slot libvpx's decoder if _on. */
-static Thread g_worker;
+/* For each decoder slot, libvpx's decoder if _on. */
 static bool g_vpx_on[MV_MAX_DEC];
 static vpx_codec_ctx_t g_vpx[MV_MAX_DEC];
 static O2nVpxFbSet g_fb[MV_MAX_DEC];
@@ -35,16 +34,20 @@ static O2nSpin g_fb_lk = O2N_SPIN_INIT;
 
 /* --- memory ---------------------------------------------------------------- */
 
-/* malloc and free of libvpx's vpx_mem.c: large blocks are the GPU arena's, as
-   long as it has room, for newlib's heap is small. */
-void *o2n_vpx_malloc(size_t n) {
-    void *const block = n < ARENA_LEAST ? NULL : o2n_gpu_arena_alloc(64u, n);
+void *o2n_vpx_block(size_t n) {
+    void *const block = o2n_gpu_arena_alloc(64u, n);
     return block ? block : malloc(n);
 }
 
 void o2n_vpx_free(void *p) {
     void (*const give)(void *) = o2n_gpu_arena_owns(p) ? o2n_gpu_arena_free : free;
     give(p);
+}
+
+/* What libvpx's vpx_mem.c calls for malloc: its large blocks would not fit in
+   newlib's small heap, and its many small ones would litter the arena. */
+void *o2n_vpx_malloc(size_t n) {
+    return n >= ARENA_LEAST ? o2n_vpx_block(n) : malloc(n);
 }
 
 /* newlib has none; libvpx's VP8 asks for the number of cores. */
@@ -162,18 +165,20 @@ struct VPxWorkerImpl {
     Thread thread;
 };
 
-/* The three below: with the lock held. */
-static void vt_wait(VPxWorkerImpl *im) {
-    condvarWait(&im->changed, &im->lock);
-}
-
+/* With the lock held. */
 static void vt_set(VPxWorker *w, VPxWorkerStatus status) {
     w->status_ = status;
     condvarWakeAll(&w->impl_->changed);
 }
 
-static void vt_finish(const VPxWorker *w) {
-    while (w->status_ == VPX_WORKER_STATUS_WORKING) vt_wait(w->impl_);
+/* The caller's side: lets a running job end, then gives the thread its next
+   order: WORKING, do the job; NOT_OK, end; OK, nothing. */
+static void vt_order(VPxWorker *w, VPxWorkerStatus order) {
+    VPxWorkerImpl *const im = w->impl_;
+    mutexLock(&im->lock);
+    while (w->status_ == VPX_WORKER_STATUS_WORKING) condvarWait(&im->changed, &im->lock);
+    if (order != VPX_WORKER_STATUS_OK) vt_set(w, order);
+    mutexUnlock(&im->lock);
 }
 
 static void vt_execute(VPxWorker *w) {
@@ -186,7 +191,7 @@ static void vt_main(void *arg) {
     mutexLock(&im->lock);
     while (w->status_ != VPX_WORKER_STATUS_NOT_OK) {
         if (w->status_ == VPX_WORKER_STATUS_OK) {
-            vt_wait(im);
+            condvarWait(&im->changed, &im->lock);
             continue;
         }
         mutexUnlock(&im->lock); /* a job may take long */
@@ -202,20 +207,12 @@ static void vt_init(VPxWorker *w) {
 }
 
 static void vt_launch(VPxWorker *w) {
-    if (!w->impl_) return;
-    mutexLock(&w->impl_->lock);
-    vt_finish(w);
-    vt_set(w, VPX_WORKER_STATUS_WORKING);
-    mutexUnlock(&w->impl_->lock);
+    if (w->impl_) vt_order(w, VPX_WORKER_STATUS_WORKING);
 }
 
 /* False: a job since the last reset failed. */
 static int vt_sync(VPxWorker *w) {
-    if (w->impl_) {
-        mutexLock(&w->impl_->lock);
-        vt_finish(w);
-        mutexUnlock(&w->impl_->lock);
-    }
+    if (w->impl_) vt_order(w, VPX_WORKER_STATUS_OK);
     return w->had_error == 0;
 }
 
@@ -243,15 +240,11 @@ static int vt_reset(VPxWorker *w) {
 }
 
 static void vt_end(VPxWorker *w) {
-    VPxWorkerImpl *const im = w->impl_;
-    if (!im) return; /* it has no thread, and NOT_OK says so */
-    mutexLock(&im->lock);
-    vt_finish(w);
-    vt_set(w, VPX_WORKER_STATUS_NOT_OK);
-    mutexUnlock(&im->lock);
-    threadWaitForExit(&im->thread);
-    threadClose(&im->thread);
-    free(im);
+    if (!w->impl_) return; /* it has no thread, and NOT_OK says so */
+    vt_order(w, VPX_WORKER_STATUS_NOT_OK);
+    threadWaitForExit(&w->impl_->thread);
+    threadClose(&w->impl_->thread);
+    free(w->impl_);
     w->impl_ = NULL;
 }
 
@@ -285,36 +278,35 @@ static void codec_close(uint32_t k) {
     o2n_vpx_fb_unuse(&g_fb[k]); /* kept for the next stream */
 }
 
-/* VP9 only: frame buffers from us, and rows and the loop filter on several
-   threads. */
-static void vp9_set_up(O2nMovieDec *d, vpx_codec_ctx_t *vpx, O2nVpxFbSet *set) {
-    set->who = "movie";
-    set->k = mv_index(d);
-    const vpx_codec_err_t err =
-        vpx_codec_set_frame_buffer_functions(vpx, o2n_vpx_get_fb, o2n_vpx_release_fb, set);
+bool o2n_vpx_open(vpx_codec_ctx_t *vpx, O2nVpxFbSet *set, bool vp9, int w, int h) {
+    const vpx_codec_dec_cfg_t cfg = {
+        .threads = O2N_VPX_THREADS, .w = (unsigned)w, .h = (unsigned)h};
+    vpx_codec_err_t err =
+        vpx_codec_dec_init(vpx, vp9 ? vpx_codec_vp9_dx() : vpx_codec_vp8_dx(), &cfg, 0);
+    if (err != VPX_CODEC_OK) {
+        O2N_ERR("%s: decoder %u: libvpx cannot make a %s decoder: %s", set->who, set->k,
+                vp9 ? "VP9" : "VP8", vpx_codec_err_to_string(err));
+        return false;
+    }
+    if (!vp9) return true; /* VP8 has none of what follows */
+    err = vpx_codec_set_frame_buffer_functions(vpx, o2n_vpx_get_fb, o2n_vpx_release_fb, set);
     if (err != VPX_CODEC_OK)
-        MV_ERR(d, "libvpx frame buffer callbacks: %s; its own allocation is used",
-               vpx_codec_err_to_string(err));
+        O2N_ERR("%s: decoder %u: libvpx frame buffer callbacks: %s; its own allocation is used",
+                set->who, set->k, vpx_codec_err_to_string(err));
     vpx_codec_control(vpx, VP9D_SET_ROW_MT, 1);
     vpx_codec_control(vpx, VP9D_SET_LOOP_FILTER_OPT, 1);
+    return true;
 }
 
 static bool codec_open(O2nMovieDec *d, uint32_t k, MvSize s) {
     const unsigned long heap = heap_kib();
-    const vpx_codec_dec_cfg_t cfg = {
-        .threads = O2N_VPX_THREADS, .w = (unsigned)s.w, .h = (unsigned)s.h};
-    const vpx_codec_err_t err = vpx_codec_dec_init(
-        &g_vpx[k], is_vp9(d) ? vpx_codec_vp9_dx() : vpx_codec_vp8_dx(), &cfg, 0);
-    if (err != VPX_CODEC_OK) {
-        MV_ERR(d, "libvpx cannot make a %s decoder: %s", codec_name(d),
-               vpx_codec_err_to_string(err));
-        return false;
-    }
-    if (is_vp9(d)) vp9_set_up(d, &g_vpx[k], &g_fb[k]);
-    g_vpx_on[k] = true;
-    MV_INFO(d, "libvpx %s, %s decoder, %d threads; newlib heap in use %lu -> %lu KiB",
-            vpx_codec_version_str(), codec_name(d), O2N_VPX_THREADS, heap, heap_kib());
-    return true;
+    g_fb[k].who = "movie";
+    g_fb[k].k = k;
+    g_vpx_on[k] = o2n_vpx_open(&g_vpx[k], &g_fb[k], is_vp9(d), s.w, s.h);
+    if (g_vpx_on[k])
+        MV_INFO(d, "libvpx %s, %s decoder, %d threads; newlib heap in use %lu -> %lu KiB",
+                vpx_codec_version_str(), codec_name(d), O2N_VPX_THREADS, heap, heap_kib());
+    return g_vpx_on[k];
 }
 
 /* Decodes a packet. The last picture it gave, NULL if there is none. */
@@ -481,29 +473,32 @@ static void worker_main(void *arg) {
     }
 }
 
-/* Compares the fast picture conversions with the plain ones. False: a line
-   says where they differ. */
-static bool conversions_ok(void) {
+/* --- starting a worker, this one or nn::codec's (vdec_vpx.c) ---------------- */
+
+bool o2n_vpx_worker_start(O2nVpxWorker *w) {
+    /* A wrong fast conversion only costs colours: say so, and play. */
     void *const scratch = malloc(O2N_YUV_SELFTEST_BYTES);
-    const size_t differs = scratch ? o2n_yuv_selftest(scratch) : 0; /* the byte's number + 1 */
+    const size_t wrong = scratch ? o2n_yuv_selftest(scratch) : 0; /* the byte's number + 1 */
     free(scratch);
-    if (differs)
-        O2N_ERR("movie: picture conversion self-test: the fast path differs at byte %lu",
-                (unsigned long)(differs - 1u));
-    return differs == 0;
+    if (wrong)
+        O2N_ERR("%s: picture conversion self-test: the fast path differs at byte %lu", w->who,
+                (unsigned long)(wrong - 1u));
+    const Result rc = thread_run(&w->thread, w->run, w->arg, WORKER_STACK, -2);
+    if (R_SUCCEEDED(rc)) {
+        __atomic_store_n(w->up, true, __ATOMIC_RELEASE);
+        O2N_INFO("%s: %sdecoder worker up (priority 0x%x, cores 0x%x, %d libvpx threads); "
+                 "picture conversion self-test %s", w->who, w->kind, THREAD_PRIO, THREAD_CORES,
+                 O2N_VPX_THREADS, wrong ? "FAILED" : "ok");
+        return true;
+    }
+    O2N_ERR("%s: no thread for the decoder worker (0x%x): %smovies cannot play", w->who, rc,
+            w->kind);
+    return false;
 }
 
-/* At boot. Without the worker each new decoder is refused. */
+/* Without the worker each new decoder is refused. */
 bool o2n_movie_start(void) {
-    const bool ok = conversions_ok();
-    const Result rc = thread_run(&g_worker, worker_main, &g_o2n_movie, WORKER_STACK, -2);
-    if (R_FAILED(rc)) {
-        O2N_ERR("movie: no thread for the decoder worker (0x%x): movies cannot play", rc);
-        return false;
-    }
-    __atomic_store_n(&g_o2n_movie.worker_up, true, __ATOMIC_RELEASE);
-    O2N_INFO("movie: decoder worker up (priority 0x%x, cores 0x%x, %d libvpx threads); picture "
-             "conversion self-test %s", THREAD_PRIO, THREAD_CORES, O2N_VPX_THREADS,
-             ok ? "ok" : "FAILED");
-    return true;
+    static O2nVpxWorker worker = {.who = "movie", .kind = "", .run = worker_main,
+                                  .arg = &g_o2n_movie, .up = &g_o2n_movie.worker_up};
+    return o2n_vpx_worker_start(&worker);
 }

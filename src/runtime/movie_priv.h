@@ -39,8 +39,7 @@ enum {
 typedef struct {
     O2nSpin lk;
     uint32_t key, gen; /* key: slot + 1, and gen above it */
-    void *self;        /* the client's object, whose [1] is this */
-    int32_t type, fmt, mode, prio;
+    int32_t type, mode; /* MV_TYPE_*, MV_MODE_* */
     /* the client's four events, and its list of them */
     void **evc;
     void *ev[4];
@@ -58,7 +57,7 @@ typedef struct {
     /* for the log: packets and pictures, and the time each step took */
     uint64_t dec_n, dec_ns, dec_max, cvt_ns;
     uint64_t tex_n, rgb_ns, up_ns, up_max;
-    uint64_t pace_t0, pics; /* and how fast pictures are taken */
+    uint64_t pace_t0; /* and how fast pictures are taken */
     int64_t pace_pts0;
     uint32_t pace_n;
     uint32_t ncall[20]; /* by C_* */

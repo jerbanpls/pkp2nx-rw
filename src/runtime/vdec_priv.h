@@ -171,6 +171,3 @@ uint32_t vd_read_rgba(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_
 uint32_t vd_read_bgra(const void *t, uint32_t i, uint16_t x, uint16_t y, uint16_t w, uint16_t h,
                       void *dst, uint64_t stride, uint64_t size);
 uint32_t vd_read_hdr(void);
-
-/* vdec_vpx.c */
-bool vd_worker_start(void);
