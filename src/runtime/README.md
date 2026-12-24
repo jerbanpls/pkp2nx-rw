@@ -42,7 +42,8 @@ what the Switch 1 does not have. `src/common/` has the parts that are also built
 
 **Pictures and movies**
 
-- `gfx.c` has the hooks for display and GPU services, `gfx_service.c` the thread that owns them.
+- `gfx_hooks.c` has the hooks for display and GPU services, `gfx_service.c` the thread that owns
+  them, `gfx.c` the mailbox between the two, and `word_lock.h` the lock both sides of it sleep on.
   `caller_prio.h` raises a game thread while it waits for that one, and lowers it again.
 - `nvn.c` is NVN as the game calls it, `nvn_dk.c` the same on deko3d, on the service thread.
   `nvn_vpool.c` has virtual memory pools, `nvn_upscale.c` the upscalers with their `shaders/`,

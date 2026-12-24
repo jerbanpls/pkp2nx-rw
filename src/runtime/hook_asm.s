@@ -58,7 +58,7 @@
     report_to o2n_hook_missing
     done    o2n_hook_missing_entry
 
-// Stub i, of 8 bytes, stands for the i-th NVN name without an implementation (gfx.c).
+// Stub i, of 8 bytes, stands for the i-th NVN name without an implementation (gfx_hooks.c).
     entry   o2n_nvn_missing_stubs
     .set    stub, 0
     .rept   1024                // O2N_NVN_STUBS
