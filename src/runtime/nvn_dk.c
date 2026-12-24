@@ -17545,7 +17545,7 @@ static void crop_log(const NvnWinHost *w)
  * That moment is also the end of the start's reads ahead (o2n/romfs_start.h),
  * so the game's picture is looked at with loading_screen = off too.
  * loading_screen = ditto shows the game's own loading strip there, without a
- * bar, once it has been recorded (o2n/strip_file.h, and strip_record below).
+ * bar, once it has been recorded (o2n/strip_file.h, and below), until then light.
  * Two copies of it: the CPU draws the bar into the one the GPU is done with.
  * The game's picture is looked at through a few of its texels, on every
  * LOAD_LOOK_EVERY-th present. When it is over, its memory goes. */
@@ -17569,6 +17569,7 @@ static struct {
     uint32_t cur;
     O2nLoading state;
     uint32_t *back; /* the picture's rows behind the bar */
+    const O2nStrip *saved;  /* ditto's recording, NULL: it shows a picture */
     O2nStripPlace strip[2]; /* with ditto: what is on each copy, */
     uint64_t strip_ms, strip_at; /* its own time, and the start's when that was set */
     uint8_t *work;
@@ -17583,6 +17584,7 @@ static void lscr_fini(void)
     free(g_load.work);
     g_load.back = NULL;
     g_load.work = NULL;
+    g_load.saved = NULL;
     g_load.fenced[0] = g_load.fenced[1] = g_load.looking = false;
 }
 
@@ -17594,10 +17596,9 @@ static bool lscr_idle(uint32_t i)
 
 static bool lscr_make(void)
 {
-    const bool ditto = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO;
-    if (ditto && !o2n_strip_saved()) {
-        return false; /* the game's own picture, until there is a recording */
-    }
+    /* Without a recording yet, ditto shows the light picture. */
+    g_load.saved = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO ? o2n_strip_saved() : NULL;
+    const bool ditto = g_load.saved != NULL;
     const bool dark = g_o2n_gfx.loading_screen == O2N_LOADING_DARK;
     DkImageLayout layout;
     rgba_layout(&layout, DkImageFlags_Usage2DEngine | DkImageFlags_PitchLinear, O2N_LOADING_W,
@@ -17627,7 +17628,7 @@ static bool lscr_make(void)
         g_load.strip_ms = DITTO_FROM_MS;
         for (uint32_t i = 0; i < 2; i++) {
             uint32_t *at = (uint32_t *)(void *)(px + i * LOAD_SLOT) + O2N_STRIP_Y * O2N_LOADING_W;
-            while (o2n_strip_show(o2n_strip_saved(), &g_load.strip[i], at, g_load.work,
+            while (o2n_strip_show(g_load.saved, &g_load.strip[i], at, g_load.work,
                                   DITTO_FROM_MS) == O2N_STRIP_CHANGED) {
             }
         }
@@ -17702,12 +17703,12 @@ static bool lscr_paint(uint32_t to, uint64_t ms, uint32_t done)
 {
     const uint32_t row = O2N_LOADING_W * 4u;
     uint8_t *px = (uint8_t *)dkMemBlockGetCpuAddr(g_load.mem) + to * LOAD_SLOT;
-    if (g_o2n_gfx.loading_screen == O2N_LOADING_DITTO) {
+    if (g_load.saved) {
         const uint64_t since = ms - g_load.strip_at;
         g_load.strip_ms += since < DITTO_STEP_MS ? since : DITTO_STEP_MS;
         g_load.strip_at = ms;
         const O2nStripStep step =
-            o2n_strip_show(o2n_strip_saved(), &g_load.strip[to],
+            o2n_strip_show(g_load.saved, &g_load.strip[to],
                            (uint32_t *)(void *)(px + O2N_STRIP_Y * row), g_load.work,
                            g_load.strip_ms);
         if (step == O2N_STRIP_CHANGED) {
@@ -17930,8 +17931,11 @@ static void lscr_record(NvnQueueHost *q, const DkImageView *screen, const NvnWin
             o2n_start_reads_end(false);
         }
         g_load.draws = !g_load.failed && g_o2n_gfx.loading_screen < O2N_LOADING_OFF && lscr_make();
-        O2N_INFO("NVN: loading screen: %s, %s after %lu ms",
-                 o2n_loading_names[g_o2n_gfx.loading_screen], g_load.draws ? "up" : "not shown",
+        const bool ditto = g_o2n_gfx.loading_screen == O2N_LOADING_DITTO;
+        O2N_INFO("NVN: loading screen: %s%s, %s after %lu ms",
+                 o2n_loading_names[g_o2n_gfx.loading_screen],
+                 ditto && !g_load.saved ? " (not saved yet: light)" : "",
+                 g_load.draws ? "up" : "not shown",
                  LU(armTicksToNs(armGetSystemTick() - now) / 1000000u));
     }
     if (!g_load.failed) {

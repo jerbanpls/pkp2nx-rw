@@ -795,7 +795,8 @@ class GameTab : public Page
             cell->setSelection(static_cast<int>(cfg.loading_screen), true);
             setNote(s, cfg.loading_screen == O2N_LOADING_DITTO
                            ? "The game's own loading screen, longer. Your Switch saves it the first "
-                             "time you load a world, and shows it from the next start on"
+                             "time you load a world, and shows it from the next start on. Until "
+                             "then: Light"
                            : "A picture while the game starts, in place of the black screen. Off: "
                              "the game's own");
         };

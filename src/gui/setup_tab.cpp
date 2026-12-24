@@ -210,7 +210,8 @@ class SetupTab : public brls::Box
         auto* p = desk::panel();
         p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it. "
                               "With Ditto your Switch first saves the game's own loading screen "
-                              "when you load a world, and shows it from the start after that."));
+                              "when you load a world, and shows it from the start after that. "
+                              "Until then it shows Light. Ditto is the default."));
         auto* r = desk::hbox();
         r->setMarginTop(desk::gap::m);
         r->setAlignItems(brls::AlignItems::FLEX_START);

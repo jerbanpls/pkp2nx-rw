@@ -289,6 +289,7 @@ void o2n_config_defaults(O2nConfig *cfg)
     cfg->boot_stop = O2N_STOP_RUN;
     cfg->retry_stop = O2N_RETRY_STOP_DEFAULT;
     cfg->system_language = true;
+    cfg->loading_screen = O2N_LOADING_DITTO;
     cfg->fps_limit = 30;
     cfg->render_w = O2N_OUTPUT_WIDTH;
     cfg->render_h = O2N_OUTPUT_HEIGHT;

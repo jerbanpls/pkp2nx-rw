@@ -189,6 +189,7 @@ static void preferences(void)
     CHECK(o2n_config_load(&c,"missing.ini"));
     CHECK(c.version==3 && c.log_level==O2N_LOG_OFF && c.boot_stop==O2N_STOP_RUN);
     CHECK(c.system_language && c.dynamic && c.fps_limit==30 && !c.retry_stop);
+    CHECK(c.loading_screen==O2N_LOADING_DITTO);
     CHECK(c.render_w==1280 && c.render_h==720 && c.floor_w==640 && c.floor_h==360);
     CHECK(c.cloud_time_port==8080 && !c.cloud_host[0] && !c.option_count);
     CHECK(!strcmp(o2n_level_name(2),"debug") && !strcmp(o2n_stop_name(1),"map"));
