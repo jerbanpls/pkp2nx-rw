@@ -25,6 +25,10 @@
 #define LR 30
 #define SP 31
 
+/* The report's parts with a text or a table each: put into the handler, they
+   would keep the room of all of them on the one stack from start to end. */
+#define OWN_FRAME __attribute__((noinline))
+
 alignas(16) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
 
@@ -131,7 +135,7 @@ static bool step_again(Again *a, uint32_t insn, uint64_t at, uint64_t *value)
     return true;
 }
 
-static void read_again(const ThreadExceptionDump *ctx)
+static OWN_FRAME void read_again(const ThreadExceptionDump *ctx)
 {
     enum { STEPS = 16 };
     const uint64_t pc = ctx->pc.x & ~3ul;
@@ -205,26 +209,32 @@ static void tell_registers(const ThreadExceptionDump *ctx)
             LU(ctx->fp.x), LU(ctx->lr.x), LU(ctx->sp.x), ctx->pstate);
 }
 
-/* Six words of what a register points at, as places in the modules where they
-   are: a job and its function, a vtable. */
-static void tell_pointed(const ThreadExceptionDump *ctx)
+/* What a register points at, if that looks like an object: its first words, as
+   places in the modules where they are (a job and its function, a vtable).
+   Written straight into the line, as the exception stack is all there is. */
+static OWN_FRAME void tell_pointed(const ThreadExceptionDump *ctx)
 {
+    enum { WORDS = 6, PLACE = 40 };
     for (int r = 0; r <= SP; r++) {
         const uint64_t at = reg_of(ctx, r);
-        if (r == LR || at < 0x10000 || (at & 7) || !o2n_gate_readable(at, 48)) {
-            continue;
+        const bool object = at >= 0x10000 && !(at & 7);
+        if (r == LR || !object || !o2n_gate_readable(at, WORDS * 8)) {
+            continue; /* lr: code, not data */
         }
-        char name[8], word[6][40];
-        for (int k = 0; k < 6; k++) {
-            o2n_gate_describe(words64(at)[k], word[k], sizeof(word[k]));
+        char line[WORDS * PLACE];
+        char *end = line;
+        for (const uint64_t *w = words64(at); w < words64(at) + WORDS; w++) {
+            if (end != line) {
+                *end++ = ' ';
+            }
+            o2n_gate_describe(*w, end, PLACE);
+            end += o2n_strlen(end);
         }
         if (r < FP) {
-            o2n_snprintf(name, sizeof(name), "x%d", r);
+            O2N_ERR("  [x%d] %s", r, line);
         } else {
-            o2n_strlcpy(name, r == FP ? "fp" : "sp", sizeof(name));
+            O2N_ERR("  [%s] %s", r == FP ? "fp" : "sp", line);
         }
-        O2N_ERR("  [%s] %s %s %s %s %s %s", name, word[0], word[1], word[2], word[3], word[4],
-                word[5]);
     }
 }
 
@@ -237,7 +247,7 @@ static void tell_code(const ThreadExceptionDump *ctx)
     }
 }
 
-static void tell_callers(const ThreadExceptionDump *ctx)
+static OWN_FRAME void tell_callers(const ThreadExceptionDump *ctx)
 {
     uint64_t fp = ctx->fp.x, next = 0;
     for (int depth = 0; depth < 24 && fp > next && !(fp & 15) && o2n_gate_readable(fp, 16);
@@ -302,41 +312,57 @@ static void tell_game_memory(void)
 #undef NOW
 }
 
-void __libnx_exception_handler(ThreadExceptionDump *ctx)
+/* Which thread, why and where. */
+static OWN_FRAME void tell_fault(const ThreadExceptionDump *ctx, uint32_t n, u64 thread)
 {
-    static uint32_t crashes;
-    const u64 when = armGetSystemTick();
-    const uint32_t n = __atomic_fetch_add(&crashes, 1, __ATOMIC_ACQ_REL);
     char pc[48], lr[48];
-    u64 thread = 0;
-    svcGetThreadId(&thread, CUR_THREAD_HANDLE);
     o2n_gate_describe(ctx->pc.x, pc, sizeof(pc));
     o2n_gate_describe(ctx->lr.x, lr, sizeof(lr));
     O2N_ERR("crash #%u on thread %lu: %s (desc 0x%x, esr 0x%x) at %s, lr %s, far 0x%lx", n,
             LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr, pc, lr,
             LU(ctx->far.x));
-    const bool no_memory = tell_heap(ctx);
-    tell_game_memory();
-    if (n == 0) {
-        tell_registers(ctx);
-        tell_pointed(ctx);
-        tell_code(ctx);
-        tell_callers(ctx);
-        tell_objects(ctx);
-        read_again(ctx);
-        o2n_zram_log_recent(when);
-    }
-    const uint64_t parked = __atomic_load_n(&g_o2n_crash_parked, __ATOMIC_RELAXED);
-    if (parked) {
+}
+
+/* All that can be read of the thread's state. */
+static void tell_state(const ThreadExceptionDump *ctx, u64 when)
+{
+    tell_registers(ctx);
+    tell_pointed(ctx);
+    tell_code(ctx);
+    tell_callers(ctx);
+    tell_objects(ctx);
+    read_again(ctx);
+    o2n_zram_log_recent(when);
+}
+
+static void tell_parked(void)
+{
+    const uint64_t others = __atomic_load_n(&g_o2n_crash_parked, __ATOMIC_RELAXED);
+    if (others) {
         O2N_ERR("crash: %lu more fault(s) on other threads during this report; those threads wait "
                 "for the game's end",
-                LU(parked));
+                LU(others));
     }
+}
+
+void __libnx_exception_handler(ThreadExceptionDump *ctx)
+{
+    static uint32_t crashes;
+    const u64 when = armGetSystemTick(); /* before the report takes its time */
+    const uint32_t n = __atomic_fetch_add(&crashes, 1, __ATOMIC_ACQ_REL);
+    u64 thread = 0;
+    svcGetThreadId(&thread, CUR_THREAD_HANDLE);
+    tell_fault(ctx, n, thread);
+    const int reason = tell_heap(ctx) ? O2N_STOP_MEMORY : O2N_STOP_CRASH;
+    tell_game_memory();
+    if (n == 0) { /* the ones after it follow from it, and would push it out of the log */
+        tell_state(ctx, when);
+    }
+    tell_parked();
     if (thread == g_o2n_launcher_tid) {
         o2n_on_launcher_crash();
-        svcBreak(BreakReason_Panic, 0, 0);
+        svcBreak(BreakReason_Panic, 0, 0); /* nobody is left to end the process in order */
     }
-    o2n_gate_stop(no_memory ? O2N_STOP_MEMORY : O2N_STOP_CRASH, ctx->error_desc, ctx->pc.x,
-                  ctx->far.x, ctx->pc.x);
+    o2n_gate_stop(reason, ctx->error_desc, ctx->pc.x, ctx->far.x, ctx->pc.x);
     svcExitThread(); /* frees the stack for the next one */
 }
