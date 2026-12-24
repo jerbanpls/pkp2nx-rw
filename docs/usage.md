@@ -297,9 +297,9 @@ Under **System** you see how the last start of a game went, and
   **Check icons**, empty the cache, and restart the console.
 - **Delete logs**, which deletes those of all games.
 
-**Reset to defaults** on a game's page sets all of its settings back to
-their defaults: it deletes the game's `settings.ini`, so the game starts as
-after a fresh install.
+Did you change too much? **Reset to defaults** on a game's page deletes the file
+with your choices, `settings.ini`, and every row shows its default again. The
+game itself and its saves stay as they are.
 
 **Remove**, at the end of a game's page, makes room on the SD card. With **Remove
 files** you choose what goes: the game's data or code, the shader pack or its fix

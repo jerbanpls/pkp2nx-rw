@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 CAVE_SIZE = 0x4000
 WORDS_PER_LINE = 8
@@ -71,7 +72,7 @@ class ObjectFile:
 
     def __init__(self, data):
         if data[:4] != b"\x7fELF" or data[4:6] != b"\x02\x01":
-            raise Fail("the assembler did not give a little-endian ELF64 object")
+            raise Fail("what the assembler wrote is no 64-bit ELF file")
         self._data = data
         self._read_sections()
         self._read_symbols()
@@ -99,8 +100,8 @@ class ObjectFile:
         for i, (name, section) in enumerate(zip(self._names, self._sections)):
             flags, size = section[2], section[5]
             if i != self._text and size and flags & SHF_ALLOC:
-                raise Fail("section %s is not empty: the cave holds only .text "
-                           "(read-only, no variables)" % name)
+                raise Fail("there is something in %s, but only .text gets into the cave: constants "
+                           "belong there too, and variables have no place" % name)
 
     def _read_symbols(self):
         table = next(s for s in self._sections if s[1] == SHT_SYMTAB)
@@ -185,8 +186,8 @@ def code_words(src, made):
     for at, kind, symbol, section, addend in made.open_ends():
         address = GAME_ADDRESS.fullmatch(symbol)
         if kind not in BRANCHES or section != SHN_UNDEF or addend or not address:
-            raise Fail("%s: text+0x%x: only b/bl to <module>_<hex> may leave the code (%s, "
-                       "type %d)" % (src, at, symbol, kind))
+            raise Fail("%s: the instruction at 0x%x needs %s (relocation %d). From here the code can "
+                       "only reach the game, with b or bl to a <module>_<hex>" % (src, at, symbol, kind))
         if values[at // 4] & BRANCH_OFFSET:
             raise Fail("%s: text+0x%x: a branch with a filled-in offset" % (src, at))
         module, offset = address.groups()
@@ -230,12 +231,11 @@ def generate(src, asm):
 
 def target(src):
     """The .ini that belongs to a source."""
-    folder, name = os.path.split(os.path.abspath(src))
-    stem, kind = name[:-2], name[-2:]
-    if kind != ".s" or os.path.basename(folder) != "asm":
-        raise Fail("%s: a source must be games/<folder>/asm/<name>.s (or "
-                   "games/<folder>/versions/<version>/asm/<name>.s)" % src)
-    return os.path.join(os.path.dirname(folder), "patches", stem + ".ini")
+    file = Path(src).absolute()
+    if file.suffix != ".s" or file.parent.name != "asm":
+        raise Fail("%s: this script takes .s files out of an asm folder, a game's or that of one of "
+                   "its versions" % src)
+    return str(file.parent.with_name("patches") / (file.stem + ".ini"))
 
 
 def compare(src, out, text):

@@ -206,8 +206,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
             }
         }
 
-        // Ounce2NX (CasReload): the compare-and-swap loops read the word with an atomic OR of 0, not a plain load. A plain load can keep reading a stale cached
-        // copy, so the exchange never matches and the loop never ends; on a Switch 1 that stops the GPU and the whole console (a culling geometry shader's 16-bit store loop did)
+        // PKP2NX: the word a compare-and-swap loop starts from. An ordinary load may be answered from a cache the atomics go past, with a
+        // value that was replaced long ago; the exchange then fails every time and the loop is endless, which hangs the Switch 1's GPU and with it the
+        // console. An atomic that changes nothing always has the present value
+        private static Operand LoadForExchange(EmitterContext context, StorageKind storageKind, Operand e0, Operand e1)
+        {
+            return context.AtomicOr(storageKind, e0, e1, Const(0));
+        }
+
         // nxnative: a float atomic add (RED.F32.FTZ.RN and ATOM's float form), as a compare-and-swap loop on the word: neither SPIR-V as the chain uses it nor Metal's texture atomics have one. It was
         // dropped with a log line, so agl's scene analysis summed nothing: Ocarina of Time's probe_analyze reads the probes' luminance into a buffer the CPU turns into exposure, and at 0 the game took
         // its full correction, several times too bright. Returns the value before the add
@@ -216,7 +222,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand lblRetry = Label();
             context.MarkLabel(lblRetry);
 
-            Operand expected = context.AtomicOr(storageKind, e0, e1, Const(0)); // Ounce2NX: see CasReload
+            Operand expected = LoadForExchange(context, storageKind, e0, e1);
             Operand sum = context.FPAdd(expected, value);
             Operand found = context.AtomicCompareAndSwap(storageKind, e0, e1, expected, sum);
 
@@ -236,7 +242,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand lblRetry = Label();
             context.MarkLabel(lblRetry);
 
-            Operand expected = context.AtomicOr(storageKind, e0, e1, Const(0)); // Ounce2NX: see CasReload
+            Operand expected = LoadForExchange(context, storageKind, e0, e1);
             Operand lo = context.FPAdd(context.UnpackHalf2x16Low(expected), valLo);
             Operand hi = context.FPAdd(context.UnpackHalf2x16High(expected), valHi);
             Operand found = context.AtomicCompareAndSwap(storageKind, e0, e1, expected, context.PackHalf2x16(lo, hi));

@@ -17,7 +17,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
         {
             if (node.Value is TextureOperation texOp)
             {
-                // Ounce2NX: no scaling code where the host's render scale is always 1.
+                // PKP2NX: both only multiply by the render scale, which is always 1 on such a host.
                 if (!context.GpuAccessor.QueryHostNeverScalesRenderTargets())
                 {
                     node = InsertTexelFetchScale(context.Hfm, node, context.ResourceManager, context.Stage);
@@ -283,6 +283,38 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
             return node;
         }
 
+        // PKP2NX: a gather that has an offset for each of its four texels, for a host that can take one offset from a register but wants four as
+        // constants. GLSL defines the result as the lower left texel of four gathers with one offset each, so that is what this makes, less
+        // the gathers nobody asked for. That texel is the last component of a gather.
+        private static LinkedListNode<INode> SplitGatherByOffset(
+            LinkedListNode<INode> node,
+            TextureOperation gather,
+            ReadOnlySpan<Operand> results,
+            ReadOnlySpan<Operand> beforeOffset,
+            ReadOnlySpan<Operand> offsets,
+            ReadOnlySpan<Operand> afterOffset)
+        {
+            const int Texels = 4;
+            const int LowerLeft = 1 << 3;
+
+            TextureFlags flags = gather.Flags ^ (TextureFlags.Offsets | TextureFlags.Offset);
+            int size = offsets.Length / Texels;
+            int wanted = 0;
+
+            for (int texel = 0; texel < Texels; texel++)
+            {
+                if ((gather.Index & (1 << texel)) != 0)
+                {
+                    Operand[] sources = [.. beforeOffset, .. offsets.Slice(texel * size, size), .. afterOffset];
+
+                    node = node.List.AddBefore(node, new TextureOperation(
+                        gather.Inst, gather.Type, gather.Format, flags, gather.Set, gather.Binding, LowerLeft, [results[wanted++]], sources));
+                }
+            }
+
+            return node;
+        }
+
         private static LinkedListNode<INode> InsertConstOffsets(LinkedListNode<INode> node, ResourceManager resourceManager, IGpuAccessor gpuAccessor, ShaderStage stage)
         {
             // Non-constant texture offsets are not allowed (according to the spec),
@@ -301,7 +333,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
 
             bool needsOffsetsEmulation = hasOffsets && !gpuAccessor.QueryHostSupportsTextureGatherOffsets();
 
-            // Ounce2NX (from nxnative): per-texel gather offsets (TLD4.PTP) from registers have their own query: GLSL's
+            // nxnative: per-texel gather offsets (TLD4.PTP) from registers have their own query: GLSL's
             // textureGatherOffsets takes constant offsets only, while one offset may come from a register.
             bool supportsRuntimeOffset = hasOffsets
                 ? gpuAccessor.QueryHostSupportsNonConstantTextureGatherOffsets()
@@ -444,38 +476,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
 
             if (isGather && hasOffsets && !needsOffsetsEmulation && gpuAccessor.QueryHostSupportsNonConstantTextureOffset())
             {
-                // Ounce2NX: per-texel offsets from registers on a host that takes one offset from a register: one gather
-                // per used component with that component's offset, its i0j0 texel (w) the result, which is how
-                // textureGatherOffsets is defined. The hardware keeps the sampler's address mode and the texel choice.
-                int destIndex = 0;
-                int restCount = sources.Length - copyCount;
-
-                for (int compIndex = 0; compIndex < 4; compIndex++)
-                {
-                    if (((texOp.Index >> compIndex) & 1) == 0)
-                    {
-                        continue;
-                    }
-
-                    Operand[] newSources = new Operand[copyCount + coordsCount + restCount];
-
-                    Array.Copy(sources, 0, newSources, 0, copyCount);
-                    Array.Copy(offsets, compIndex * coordsCount, newSources, copyCount, coordsCount);
-                    Array.Copy(sources, copyCount, newSources, copyCount + coordsCount, restCount);
-
-                    TextureOperation newTexOp = new(
-                        Instruction.TextureSample,
-                        texOp.Type,
-                        texOp.Format,
-                        (texOp.Flags & ~TextureFlags.Offsets) | TextureFlags.Offset,
-                        texOp.Set,
-                        texOp.Binding,
-                        1 << 3, // W component: i=0, j=0
-                        [dests[destIndex++]],
-                        newSources);
-
-                    node = node.List.AddBefore(node, newTexOp);
-                }
+                node = SplitGatherByOffset(node, texOp, dests, sources.AsSpan(0, copyCount), offsets, sources.AsSpan(copyCount));
             }
             else if (isGather && !isShadow && hasOffsets)
             {

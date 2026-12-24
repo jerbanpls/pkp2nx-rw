@@ -425,21 +425,21 @@ def cmd_rm(card, path):
 @command("rm-game", flags=("--dry-run", "--yes"))
 def cmd_rm_game(card, *words, dry_run, yes):
     if len(words) < 2:
-        die("usage: rm-game <profile> <part> [<part> ...] [--dry-run] [--yes]; parts: %s, "
-            "or all" % " ".join(RM_PARTS))
+        die("usage: rm-game <profile> <part> [<part> ...] [--dry-run] [--yes]\n"
+            "Parts: all, " + ", ".join(RM_PARTS))
     prof = read_profile(words[0])
     parts = sdftp_remove.parts_from(words[1:])
+    really = yes and not dry_run
     if not (yes or dry_run):
-        print("  (a dry run: give --yes to delete)")
-    dry = dry_run or not yes
-    title = o2n_profile.title_name(prof["name"], prof["folder"])
-    targets = remove_game(card, prof["folder"], title, parts, dry=dry)
-    for part, path in targets:
-        print("  %s %s  (%s)" % ("would remove" if dry else "removed ", path,
-                                 sdftp_remove.TITLES[part]))
-    if not targets:
-        print("  nothing of %s on the card" % ", ".join(sdftp_remove.TITLES[p] for p in parts))
-    elif parts == ["all"] and not dry:
+        print("  (only a list; with --yes it is deleted)")
+    found = remove_game(card, prof["folder"], o2n_profile.title_name(prof["name"], prof["folder"]),
+                        parts, dry=not really)
+    line = "  removed  %s  (%s)" if really else "  would remove %s  (%s)"
+    for part, path in found:
+        print(line % (path, sdftp_remove.TITLES[part]))
+    if not found:
+        print("  nothing of %s on the card" % ", ".join(map(sdftp_remove.TITLES.get, parts)))
+    elif really and parts == ["all"]:
         print("  " + sdftp_remove.TITLE_NOTE)
 
 

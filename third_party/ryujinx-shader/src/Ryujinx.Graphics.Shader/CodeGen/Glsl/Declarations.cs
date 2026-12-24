@@ -16,8 +16,8 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
             context.AppendLine(context.TargetApi == TargetApi.Vulkan ? "#version 460 core" : "#version 450 core");
             context.AppendLine("#extension GL_ARB_gpu_shader_int64 : enable");
 
-            // Ounce2NX: only a shader that reads the pools gets the line, so every other shader's text, and its compiled module, stays the same
-            if (context.Properties.Textures.Values.Any(d => IsPoolTexture(context, d)))
+            // PKP2NX: only where it is needed. In every shader the line would change every text, and all compiled shaders would be out of date
+            if (context.Properties.Textures.Values.Any(texture => IsPoolTexture(context, texture)))
             {
                 context.AppendLine("#extension GL_ARB_bindless_texture : require");
             }
@@ -66,19 +66,20 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
             {
                 context.AppendLine("#extension GL_NV_geometry_shader_passthrough : enable");
             }
-            // Ounce2NX: IGpuAccessor.QueryHostGeometryShaderPassthroughPragma (the shader emits no vertices, EmitterContext.PrepareForReturn)
+            // PKP2NX: uam's own way to say it (IGpuAccessor.QueryHostGeometryShaderPassthroughPragma)
             else if (context.Definitions.GpPassthrough && context.HostCapabilities.GeometryShaderPassthroughPragma)
             {
                 context.AppendLine("#pragma o2n_gs_passthrough");
             }
 
-            // Ounce2NX: a pixel shader whose header writes only some components of a colour target (a G-buffer pass that
-            // leaves a channel to the draws before it): the header's output map, for uam with its Ounce2NX patch to list
-            // the same components. The GPU leaves the others as they are; without the map uam lists all four and the GPU
-            // writes whatever the unwritten registers hold. Other GLSL compilers ignore the line.
-            if (context.Definitions.Stage == ShaderStage.Fragment && HasPartialOmapTarget(context.Definitions.OmapTargets))
+            // PKP2NX: GLSL has no way to write some components of a colour target and keep the others, but the header of an NVIDIA shader has: a
+            // bit per component. Some passes leave a channel to what was drawn before. uam reads the bits from this line; otherwise it would set
+            // all four, and the channel would get what a register happens to hold. Compilers that do not know the pragma skip it
+            uint outputMap = (uint)context.Definitions.OmapTargets;
+
+            if (context.Definitions.Stage == ShaderStage.Fragment && KeepsComponents(outputMap))
             {
-                context.AppendLine($"#pragma o2n_omap 0x{(uint)context.Definitions.OmapTargets:x8}");
+                context.AppendLine($"#pragma o2n_omap 0x{outputMap:x8}");
             }
 
             if (context.HostCapabilities.SupportsViewportMask)
@@ -274,20 +275,15 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
             };
         }
 
-        // Ounce2NX: whether a colour target of an output map has some components but not all four.
-        private static bool HasPartialOmapTarget(int omapTargets)
+        // PKP2NX: whether an output map, four bits to each of eight targets, has a target with some of its bits set and some not.
+        private static bool KeepsComponents(uint outputMap)
         {
-            for (int rt = 0; rt < 8; rt++)
-            {
-                int mask = (omapTargets >> (rt * 4)) & 0xf;
+            const uint FirstOfFour = 0x11111111;
 
-                if (mask != 0 && mask != 0xf)
-                {
-                    return true;
-                }
-            }
+            uint any = (outputMap | outputMap >> 1 | outputMap >> 2 | outputMap >> 3) & FirstOfFour;
+            uint all = outputMap & outputMap >> 1 & outputMap >> 2 & outputMap >> 3 & FirstOfFour;
 
-            return false;
+            return any != all;
         }
 
         private static void DeclareConstantBuffers(CodeGenContext context, IEnumerable<BufferDefinition> buffers)
@@ -378,15 +374,21 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
             }
         }
 
-        // Ounce2NX: a pool array whose reads take a bindless handle (HostCapabilities.BindlessPoolTextures); it is not declared.
+        // PKP2NX: whether an array stands for the game's texture or sampler pool. With bindless handles nothing reads the array itself, so it
+        // is not declared (HostCapabilities.BindlessPoolTextures, InstGenMemory)
         public static bool IsPoolTexture(CodeGenContext context, TextureDefinition definition)
         {
-            return context.HostCapabilities.BindlessPoolTextures != 0 && definition.Separate && definition.ArrayLength == context.HostCapabilities.BindlessPoolTextures;
+            return definition.Separate && IsPool(definition, context.HostCapabilities.BindlessPoolTextures);
         }
 
         public static bool IsPoolSampler(CodeGenContext context, TextureDefinition definition)
         {
-            return context.HostCapabilities.BindlessPoolSamplers != 0 && definition.Type == SamplerType.None && definition.ArrayLength == context.HostCapabilities.BindlessPoolSamplers;
+            return definition.Type == SamplerType.None && IsPool(definition, context.HostCapabilities.BindlessPoolSamplers);
+        }
+
+        private static bool IsPool(TextureDefinition definition, int poolLength)
+        {
+            return poolLength > 0 && definition.ArrayLength == poolLength;
         }
 
         private static void DeclareSamplers(CodeGenContext context, IEnumerable<TextureDefinition> definitions)
@@ -464,7 +466,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
         {
             if (context.Definitions.IaIndexing && context.Definitions.Stage == ShaderStage.Fragment)
             {
-                DeclareIndexedFragmentInputs(context);
+                IndexedFragmentInputs.Declare(context);
             }
             else if (context.Definitions.IaIndexing)
             {
@@ -485,88 +487,6 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
                     context.AppendLine();
                 }
             }
-        }
-
-        // Ounce2NX (nxnative a7df99f8, for GLSL): a fragment shader that indexes its inputs (IPA.IDX) reads one
-        // array, and a GLSL array has one interpolation qualifier. Locations that all use one mode (the shader
-        // header's) get the array with that qualifier; a shader that mixes modes gets one input per used
-        // location with its own qualifier, copied into a private array at the start of main (IndexedFragmentInputs).
-        // Interpolated as the first location's mode (or with none, as before), flat integer data such as a
-        // material index came out blended between vertices.
-        private static void DeclareIndexedFragmentInputs(CodeGenContext context)
-        {
-            PixelImap common = PixelImap.Unused;
-            bool mixed = false;
-            List<int> used = new();
-
-            for (int location = 0; location < Constants.MaxAttributes; location++)
-            {
-                ImapPixelType imap = context.Definitions.ImapTypes[location];
-                PixelImap mode = imap.GetFirstUsedType();
-
-                if (mode == PixelImap.Unused)
-                {
-                    continue;
-                }
-
-                if ((imap.X != PixelImap.Unused && imap.X != mode) || (imap.Y != PixelImap.Unused && imap.Y != mode) ||
-                    (imap.Z != PixelImap.Unused && imap.Z != mode) || (imap.W != PixelImap.Unused && imap.W != mode))
-                {
-                    context.Logger.Log($"Indexed fragment input location {location} has mixed component interpolation modes ({imap.X}, {imap.Y}, {imap.Z}, {imap.W}); using {mode}.");
-                }
-
-                used.Add(location);
-
-                if (common == PixelImap.Unused)
-                {
-                    common = mode;
-                }
-                else if (mode != common)
-                {
-                    mixed = true;
-                }
-            }
-
-            static string Qualifier(PixelImap mode) => mode switch
-            {
-                PixelImap.Constant => "flat ",
-                PixelImap.ScreenLinear => "noperspective ",
-                _ => string.Empty,
-            };
-
-            if (!mixed)
-            {
-                context.AppendLine($"layout (location = 0) {Qualifier(common)}in vec4 {DefaultNames.IAttributePrefix}[{Constants.MaxAttributes}];");
-                context.AppendLine();
-                return;
-            }
-
-            foreach (int location in used)
-            {
-                PixelImap mode = context.Definitions.ImapTypes[location].GetFirstUsedType();
-
-                context.AppendLine($"layout (location = {location}) {Qualifier(mode)}in vec4 {DefaultNames.IAttributePrefix}_s{location};");
-            }
-
-            context.AppendLine($"vec4 {DefaultNames.IAttributePrefix}[{Constants.MaxAttributes}];");
-            context.AppendLine();
-            context.IndexedFragmentInputs = used.ToArray();
-        }
-
-        // Ounce2NX: the copies DeclareIndexedFragmentInputs asked for, at the start of main.
-        public static void CopyIndexedFragmentInputs(CodeGenContext context)
-        {
-            if (context.IndexedFragmentInputs == null)
-            {
-                return;
-            }
-
-            foreach (int location in context.IndexedFragmentInputs)
-            {
-                context.AppendLine($"{DefaultNames.IAttributePrefix}[{location}] = {DefaultNames.IAttributePrefix}_s{location};");
-            }
-
-            context.AppendLine();
         }
 
         private static void DeclareInputAttributesPerPatch(CodeGenContext context, IEnumerable<IoDefinition> inputs)

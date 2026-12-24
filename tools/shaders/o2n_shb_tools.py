@@ -77,11 +77,26 @@ def uam_source_id(uam):
     return answer
 
 
+def translator_files(dll):
+    """The files whose content says which translator this is: the id of its
+    source that scripts/build-shader-tools.sh leaves beside it. A .NET update
+    changes the dlls but not what they write, so they only count for a
+    translator that has no such id."""
+    source = os.path.splitext(os.path.abspath(dll))[0] + ".source"
+    try:
+        with open(source, encoding="ascii") as stream:
+            if is_id(stream.read().strip()):
+                return [source]
+    except (OSError, ValueError):
+        pass
+    folder = os.path.dirname(source)
+    return [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".dll")]
+
+
 def tool_hashes(opts):
-    """The stamp of this build's tools. The translator's covers each dll in
-    its folder and the --host file."""
-    folder = os.path.dirname(os.path.abspath(opts.xlate))
-    parts = [os.path.join(folder, n) for n in os.listdir(folder) if n.endswith(".dll")]
+    """The stamp of this build's tools. The translator's covers its source
+    and the --host file."""
+    parts = translator_files(opts.xlate)
     if opts.host:
         parts.append(opts.host)
     stamp = {"uam": file_hash([opts.uam])}

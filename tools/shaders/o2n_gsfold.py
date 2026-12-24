@@ -87,11 +87,9 @@ def show_value(value):
 
 
 def describe(flags, mask, layer):
-    text = "mask " + show_value(mask) if mask else "no mask (viewport 0)"
-    text += ", layer " + (show_value(layer) if layer else "0")
-    if flags & FLAG_RELATIVE:
-        text += ", plus the viewport"
-    return text
+    parts = ["mask " + show_value(mask) if mask else "no mask (viewport 0)",
+             "layer " + (show_value(layer) if layer else "0")]
+    return ", ".join(parts + ["plus the viewport"] * bool(flags & FLAG_RELATIVE))
 
 
 def read_text(path):
@@ -109,60 +107,62 @@ def fold_shader(store, key, meta):
     return entry(int(key, 16), *recipe(text, meta))
 
 
-def folds(dirs, log=sys.stderr, seen=None):
-    """{key number: entry} over the folders' pass-through shaders. `seen`
-    collects every such key, with a recipe or not."""
+def passthrough_shaders(folder):
+    """(store, key, its notes) of each pass-through geometry shader."""
+    with Store(folder) as store:
+        for key in store.keys(NOTE):
+            meta = json.loads(store.get(key, NOTE))
+            if meta.get("stage") == "gs" and meta.get("gs_passthrough"):
+                yield store, key, meta
+
+
+def folds(dirs, log=sys.stderr):
+    """{key number: entry} over the folders' pass-through shaders; None for
+    one without a recipe."""
     table = {}
     for folder in dirs:
-        with Store(folder) as store:
-            for key in store.keys(NOTE):
-                meta = json.loads(store.get(key, NOTE))
-                if not (meta.get("stage") == "gs" and meta.get("gs_passthrough")):
-                    continue
-                if seen is not None:
-                    seen.add(int(key, 16))
-                try:
-                    table[int(key, 16)] = fold_shader(store, key, meta)
-                except NoRecipe as why:
-                    print("gsfold: %s keeps its geometry stage: %s" % (key, why), file=log)
+        for store, key, meta in passthrough_shaders(folder):
+            number = int(key, 16)
+            try:
+                table[number] = fold_shader(store, key, meta)
+            except NoRecipe as why:
+                table.setdefault(number)
+                print("gsfold: %s keeps its geometry stage: %s" % (key, why), file=log)
     return table
 
 
-def write_table(path, entries):
-    """Sorted by key, replaced in one step."""
-    if len(entries) > GSFOLD_MAX:
-        raise ValueError("more than %d folds" % GSFOLD_MAX)
-    part = path + ".tmp"
-    with open(part, "wb") as out:
-        out.write(HEADER.pack(GSFOLD_MAGIC, len(entries), 0))
-        for key in sorted(entries):
-            out.write(entries[key])
-    os.replace(part, path)
+def write_table(path, table):
+    """Writes the entries there are, by key; the file is replaced in one step.
+    Returns their number."""
+    rows = [row for _key, row in sorted(table.items()) if row]
+    if len(rows) > GSFOLD_MAX:
+        raise ValueError("%d folds, and the runtime takes %d" % (len(rows), GSFOLD_MAX))
+    with open(path + ".tmp", "wb") as out:
+        out.write(HEADER.pack(GSFOLD_MAGIC, len(rows), 0) + b"".join(rows))
+    os.replace(path + ".tmp", path)
+    return len(rows)
 
 
 def read_entries(data):
     """{key number: entry} of a table file's bytes."""
-    if len(data) < HEADER.size or not data.startswith(GSFOLD_MAGIC):
-        raise ValueError("not a geometry shader fold table")
-    count = HEADER.unpack_from(data)[1]
-    if len(data) != HEADER.size + count * ENTRY.size:
-        raise ValueError("its size does not match its count")
-    rows = (data[at:at + ENTRY.size] for at in range(HEADER.size, len(data), ENTRY.size))
-    return {int.from_bytes(row[:8], "little"): row for row in rows}
+    if data[:8] != GSFOLD_MAGIC or len(data) < HEADER.size:
+        raise ValueError("this is no table of folded geometry shaders")
+    count, rows = HEADER.unpack_from(data)[1], data[HEADER.size:]
+    if len(rows) != count * ENTRY.size:
+        raise ValueError("a table of %d folds with %d bytes" % (count, len(rows)))
+    return {ENTRY.unpack_from(rows, at)[0]: rows[at:at + ENTRY.size]
+            for at in range(0, len(rows), ENTRY.size)}
 
 
 def update_table(path, dirs, log=sys.stderr):
     """Rewrites the table from the folders, keeping what it had for shaders
     not in them; returns the number of entries."""
-    seen = set()
-    table = folds(dirs, log, seen)
+    fresh = folds(dirs, log)
+    kept = {}
     if os.path.isfile(path):
         with open(path, "rb") as stream:
-            for key, old in read_entries(stream.read()).items():
-                if key not in seen:
-                    table[key] = old
-    write_table(path, table)
-    return len(table)
+            kept = read_entries(stream.read())
+    return write_table(path, {**kept, **fresh})
 
 
 def show(paths):
@@ -181,9 +181,7 @@ def main(argv):
     if command == "--update" and len(rest) > 1:
         out, count = rest[0], update_table(rest[0], rest[1:])
     elif rest and not command.startswith("-"):
-        entries = folds(rest)
-        write_table(command, entries)
-        out, count = command, len(entries)
+        out, count = command, write_table(command, folds(rest))
     else:
         print(__doc__.split("\n\n")[1], file=sys.stderr)
         return 2

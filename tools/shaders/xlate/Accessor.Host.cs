@@ -34,7 +34,7 @@ sealed partial class Accessor
     // Short predicated blocks run before their branch (ConditionalHoist).
     public bool QueryHostConditionalHoist() => Answer(true);
 
-    // Compute loops end after 2^20 rounds (GlslGenerator LoopGuardRounds): their bounds often come from storage
+    // Compute loops end after 2^20 rounds (GlslGenerator MaxLoopRounds): their bounds often come from storage
     // buffers, and one that reads differently than on the Switch 2 must not keep the GPU busy. The host file
     // sets it for every stage.
     public bool QueryHostLoopGuard() => Answer(_job.Stage == "cs");

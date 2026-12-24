@@ -10,8 +10,7 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl
 
         public StructuredFunction CurrentFunction { get; set; }
 
-        // Ounce2NX: used input locations a fragment shader with indexed inputs copies into its private array at
-        // the start of main (Declarations.DeclareIndexedFragmentInputs), or null.
+        // PKP2NX: the locations that main has to put into the array of inputs first (IndexedFragmentInputs.cs); usually null.
         public int[] IndexedFragmentInputs { get; set; }
 
         public StructuredProgramInfo Info { get; }

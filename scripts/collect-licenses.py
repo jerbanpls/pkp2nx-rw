@@ -156,7 +156,7 @@ TRANSLATOR = """
     o2n_xlate o2n_xlate.exe o2n_xlate.dll o2n_xlate.deps.json o2n_xlate.runtimeconfig.json
     Ryujinx.Graphics.Shader.dll Ryujinx.Common.dll Spv.Generator.dll Gommon.dll Humanizer.dll
     Humanizer.resources.dll MsgPack.dll Microsoft.IO.RecyclableMemoryStream.dll
-    dotnet-LICENSE.txt dotnet-ThirdPartyNotices.txt .o2n-stamp
+    dotnet-LICENSE.txt dotnet-ThirdPartyNotices.txt .o2n-stamp o2n_xlate.source
 """.split()
 # .NET itself, whose notices are one text. Its libraries have "lib" in front
 # on Linux and macOS.

@@ -115,7 +115,6 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         ConstantFolding.RunPass(resourceManager, operation);
                         Simplification.RunPass(operation);
 
-                        // Ounce2NX: constant buffer reads at a base whose low 4 bits are zero plus a constant.
                         if (ConstantBufferIndex.RunPass(node, operation))
                         {
                             modified = true;
@@ -141,7 +140,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
                                 modified = true;
                             }
-                            else if (operation.Inst == Instruction.UnpackHalf2x16 && FoldUnpackLane(operation))
+                            else if (operation.Inst == Instruction.UnpackHalf2x16 && HalfFloats.TryRemoveUnpack(operation))
                             {
                                 modified = true;
                             }
@@ -158,14 +157,12 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     }
                 }
 
-                // Ounce2NX: a short predicated block whose results merge only with undefined values runs unconditionally;
-                // backwards, so that a run of such blocks under one predicate goes from its last (ConditionalHoist).
-                // The host can turn it off, for a build of both versions.
-                for (int blkIndex = blocks.Length - 1; hoist && blkIndex >= 0; blkIndex--)
+                // PKP2NX: last block first, which ConditionalHoist needs. Where it changed something, everything above gets another look
+                if (hoist)
                 {
-                    if (ConditionalHoist.RunPass(blocks[blkIndex]))
+                    foreach (BasicBlock block in blocks.Reverse())
                     {
-                        modified = true;
+                        modified |= ConditionalHoist.RunPass(block);
                     }
                 }
             }
@@ -224,142 +221,6 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return true;
         }
 
-        // Ounce2NX: an unpack of one half of a value made of packed halves by masks, shifts, ORs and bitfield moves (how the
-        // game's half moves are lowered: PRMT with a constant selector, lane merges of the half-pair results) reads that
-        // half's float directly, as PropagatePack does for a plain pack: the round to a half is left out the same way.
-        // In one game's pixel shader 236 of 695 host instructions were the conversions of such round trips
-        private static bool FoldUnpackLane(Operation unpack)
-        {
-            Operand lane = HalfLane(unpack.GetSource(0), unpack.Index, 0);
-
-            if (lane == null)
-            {
-                return false;
-            }
-
-            unpack.TurnIntoCopy(lane);
-
-            return true;
-        }
-
-        private static bool IsZeroBits(Operand op)
-        {
-            return op != null && op.Type == OperandType.Constant && op.Value == 0;
-        }
-
-        private static bool IsConst(Operand op, int value)
-        {
-            return op.Type == OperandType.Constant && op.Value == value;
-        }
-
-        // The float that half `lane` (0 low, 1 high) of the 32-bit value v holds, or null when it is not known.
-        // A half known to be all zero bits is the constant +0.0
-        internal static Operand HalfLane(Operand v, int lane, int depth)
-        {
-            if (depth > 8)
-            {
-                return null;
-            }
-
-            if (v.Type == OperandType.Constant)
-            {
-                ushort bits = (ushort)(lane == 0 ? v.Value & 0xffff : (int)((uint)v.Value >> 16));
-
-                return ConstF((float)BitConverter.UInt16BitsToHalf(bits));
-            }
-
-            if (v.AsgOp is not Operation op)
-            {
-                return null;
-            }
-
-            switch (op.Inst)
-            {
-                case Instruction.PackHalf2x16:
-                    return op.GetSource(lane);
-
-                case Instruction.Copy:
-                    return HalfLane(op.GetSource(0), lane, depth + 1);
-
-                case Instruction.BitwiseAnd:
-                {
-                    Operand a = op.GetSource(0);
-                    Operand b = op.GetSource(1);
-                    Operand mask = b.Type == OperandType.Constant ? b : a.Type == OperandType.Constant ? a : null;
-
-                    if (mask == null)
-                    {
-                        return null;
-                    }
-
-                    int m = lane == 0 ? mask.Value & 0xffff : (int)((uint)mask.Value >> 16);
-
-                    if (m == 0)
-                    {
-                        return ConstF(0f);
-                    }
-
-                    return m == 0xffff ? HalfLane(mask == b ? a : b, lane, depth + 1) : null;
-                }
-
-                case Instruction.BitwiseOr:
-                {
-                    Operand a = HalfLane(op.GetSource(0), lane, depth + 1);
-
-                    if (IsZeroBits(a))
-                    {
-                        return HalfLane(op.GetSource(1), lane, depth + 1);
-                    }
-
-                    return IsZeroBits(HalfLane(op.GetSource(1), lane, depth + 1)) ? a : null;
-                }
-
-                case Instruction.ShiftLeft:
-                    if (!IsConst(op.GetSource(1), 16))
-                    {
-                        return null;
-                    }
-
-                    return lane == 0 ? ConstF(0f) : HalfLane(op.GetSource(0), 0, depth + 1);
-
-                case Instruction.ShiftRightU32:
-                    if (!IsConst(op.GetSource(1), 16))
-                    {
-                        return null;
-                    }
-
-                    return lane == 0 ? HalfLane(op.GetSource(0), 1, depth + 1) : ConstF(0f);
-
-                case Instruction.ShiftRightS32:
-                    // The high half is the sign repeated
-                    return lane == 0 && IsConst(op.GetSource(1), 16) ? HalfLane(op.GetSource(0), 1, depth + 1) : null;
-
-                case Instruction.BitfieldExtractU32:
-                    // (value, offset, bits)
-                    if (!IsConst(op.GetSource(2), 16) || op.GetSource(1).Type != OperandType.Constant ||
-                        (op.GetSource(1).Value != 0 && op.GetSource(1).Value != 16))
-                    {
-                        return null;
-                    }
-
-                    return lane == 0 ? HalfLane(op.GetSource(0), op.GetSource(1).Value >> 4, depth + 1) : ConstF(0f);
-
-                case Instruction.BitfieldInsert:
-                    // (base, insert, offset, bits)
-                    if (!IsConst(op.GetSource(3), 16) || op.GetSource(2).Type != OperandType.Constant ||
-                        (op.GetSource(2).Value != 0 && op.GetSource(2).Value != 16))
-                    {
-                        return null;
-                    }
-
-                    return (op.GetSource(2).Value >> 4) == lane
-                        ? HalfLane(op.GetSource(1), 0, depth + 1)
-                        : HalfLane(op.GetSource(0), lane, depth + 1);
-            }
-
-            return null;
-        }
-
         private static bool PropagatePack(Operation packOp)
         {
             // Propagate pack source operands to uses by unpack
@@ -390,14 +251,10 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return modified;
         }
 
-        // Ounce2NX: ampere is set for Switch 2 code. Its compiler writes the derivatives with the
-        // masks 0b01100110 (DDX) and 0b01011010 (DDY), the Maxwell masks with the lanes in the
-        // other order. Read as Helper_SwizzleAdd reads a mask (lane i from bits 2i), with the
-        // shuffle of quad lane ^ 1 (or ^ 2) as the first operand and the value as the second,
-        // they give each lane exactly the fine derivative: lanes 0 and 1 both get lane 1 - lane 0
-        // (DDX), lanes 0 and 2 both get lane 2 - lane 0 (DDY). That is what the helpers computed
-        // before, with the shuffle helper's range check and the swizzle helper's table (about 16
-        // instructions per derivative); dFdx/dFdy is a SHFL and an FSWZADD on the Switch 1.
+        // PKP2NX: the masks depend on the machine. A SwizzleAdd mask has two bits a lane that say how to combine a lane's value with its
+        // neighbour's, and the Switch 2's compiler gives the operands the other way round than Maxwell's, so all signs are swapped. In lane order
+        // 01 10 01 10 is right minus left and 01 01 10 10 is lower minus upper, for both lanes of a pair: a fine derivative. If
+        // it is not recognised, the two helper functions do it, one checking lane numbers and one reading a table
         public static bool MatchDdxOrDdy(Operation operation, bool ampere = false)
         {
             // It's assumed that "operation.Inst" is ShuffleXor,
@@ -424,9 +281,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             // We can replace any use by a FSWZADD with DDX/DDY, when
             // the following conditions are true:
-            // - The mask should be 0b10100101 for DDY, or 0b10011001 for DDX.
+            // - The mask should be 0b10100101 for DDY, or 0b10011001 for DDX (Ampere: 0b01011010 and 0b01100110).
             // - The first source operand must be the shuffle output.
             // - The second source operand must be the shuffle first source operand.
+            int derivativeMask = ampere
+                ? (isDdx ? 0b01100110 : 0b01011010)
+                : (isDdx ? 0b10011001 : 0b10100101);
+
             INode[] uses = operation.Dest.UseOps.ToArray();
 
             foreach (INode use in uses)
@@ -460,13 +321,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     continue;
                 }
 
-                int mask = fswzaddSrc3.Value;
-
-                int ddxMask = ampere ? 0b01100110 : 0b10011001;
-                int ddyMask = ampere ? 0b01011010 : 0b10100101;
-
-                if ((isDdx && mask != ddxMask) ||
-                    (isDdy && mask != ddyMask))
+                if (fswzaddSrc3.Value != derivativeMask)
                 {
                     continue;
                 }
@@ -505,17 +360,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 return;
             }
 
-            // Ounce2NX: either operand order, in both multiplications (a float product is the same
-            // either way). The game's Ampere code multiplies by the reciprocal first,
-            // (1.0 / gl_FragCoord.w) * (x * gl_FragCoord.w): Ampere has no IPA multiply mode, so
-            // that is an FMUL of its own, and the pattern below never matched it. Under 'precise'
-            // uam then kept both multiplications of every interpolated input. Dropping them reads
-            // what the original computes: the interpolated x / w times the reciprocal of the
-            // interpolated 1 / w, which is how the host interpolates a perspective input.
-            if (!TryEliminateMultiplyByFragmentCoordW(operation, operation.GetSource(0), operation.GetSource(1)))
-            {
-                TryEliminateMultiplyByFragmentCoordW(operation, operation.GetSource(1), operation.GetSource(0));
-            }
+            // PKP2NX: the reciprocal may be on either side. On Maxwell it belongs to the IPA instruction, which fixes the order; the Switch 2
+            // has a separate FMUL for it, and there it usually comes first. Unrecognised, both products stay in every interpolated
+            // input, as uam may not cancel them in 'precise' code
+            Operand a = operation.GetSource(0);
+            Operand b = operation.GetSource(1);
+
+            _ = TryEliminateMultiplyByFragmentCoordW(operation, a, b) || TryEliminateMultiplyByFragmentCoordW(operation, b, a);
         }
 
         private static bool TryEliminateMultiplyByFragmentCoordW(Operation operation, Operand lhs, Operand rhs)
@@ -526,13 +377,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 return false;
             }
 
-            Operand attrMulLhs = attrMulOp.GetSource(0);
-            Operand attrMulRhs = attrMulOp.GetSource(1);
+            // PKP2NX: here too, with w as the RHS if one of them is.
+            int wIndex = Utils.IsInputLoad(attrMulOp.GetSource(1).AsgOp, IoVariable.FragmentCoord, 3) ? 1 : 0;
 
-            if (Utils.IsInputLoad(attrMulLhs.AsgOp, IoVariable.FragmentCoord, 3) && !Utils.IsInputLoad(attrMulRhs.AsgOp, IoVariable.FragmentCoord, 3))
-            {
-                (attrMulLhs, attrMulRhs) = (attrMulRhs, attrMulLhs);
-            }
+            Operand attrMulLhs = attrMulOp.GetSource(1 - wIndex);
+            Operand attrMulRhs = attrMulOp.GetSource(wIndex);
 
             // LHS should be any input, RHS should be exactly gl_FragCoord.w.
             if (!Utils.IsInputLoad(attrMulLhs.AsgOp) || !Utils.IsInputLoad(attrMulRhs.AsgOp, IoVariable.FragmentCoord, 3))

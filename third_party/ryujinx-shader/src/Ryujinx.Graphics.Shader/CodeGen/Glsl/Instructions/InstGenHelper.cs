@@ -27,10 +27,9 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl.Instructions
             Add(Instruction.Add,                      InstType.OpBinaryCom,    "+",               2);
             Add(Instruction.Ballot,                   InstType.Special);
             Add(Instruction.Barrier,                  InstType.CallNullary,    "barrier");
-            // Ounce2NX: a warp's barrier around shared memory that its lanes exchange (LDSM, the HMMA helpers). Mesa's GLSL
-            // (uam) has no subgroupBarrier. On Maxwell a converged warp runs in lockstep (unverified on the console, as is
-            // whether the lanes are converged there), so ordering the shared memory accesses (MEMBAR.CTA, and no compiler
-            // motion across it) is taken as the whole barrier. Shared memory is compute only.
+            // PKP2NX: the lanes of a warp wait for each other before they read what the others put in shared memory. uam's GLSL has no
+            // subgroupBarrier. A memory barrier keeps the accesses in order, and that is all it takes as long as the lanes run in step, as
+            // Maxwell's do unless they took different branches. Not tested on a console.
             Add(Instruction.SubgroupBarrier,          InstType.CallNullary,    "memoryBarrierShared");
             Add(Instruction.BitCount,                 InstType.CallUnary,      "bitCount");
             Add(Instruction.BitfieldExtractS32,       InstType.CallTernary,    "bitfieldExtract");
@@ -206,11 +205,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl.Instructions
                 return false;
             }
 
-            // Ounce2NX change: only integer and logical operations regroup freely. Float addition and
-            // multiplication are not associative: a * (b * c) printed as a * b * c is (a * b) * c,
-            // which rounds differently from the shader's own order.
-            if (pInst == operation.Inst && info.Type == InstType.OpBinaryCom &&
-                (operation.Inst & (Instruction.FP32 | Instruction.FP64)) == 0)
+            // PKP2NX: a * (b * c) may lose its parentheses for integers and conditions. For floats the order of the operations is part of the
+            // result, as each of them rounds.
+            bool isFloat = (operation.Inst & (Instruction.FP32 | Instruction.FP64)) != 0;
+
+            if (pInst == operation.Inst && info.Type == InstType.OpBinaryCom && !isFloat)
             {
                 return false;
             }
