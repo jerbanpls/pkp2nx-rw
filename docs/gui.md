@@ -36,7 +36,8 @@ it. Your keyset is chosen here too; the app looks for `~/.switch/prod.keys` by
 itself. **Normal** shows what a player needs and whatever is missing; **Dev**,
 at the top right, shows every part. There, under **Where files go**, you decide
 where finished titles and packs go, and where there is room for the work on a
-shader pack.
+shader pack. **Build PKP2NX itself** is there on Linux and Mac only: the app does
+not build from source on Windows, and you do not need that to play.
 
 ### Dump
 
