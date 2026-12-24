@@ -345,13 +345,14 @@ namespace Ryujinx.Graphics.Shader.Translation
             return setAndBinding.Binding;
         }
 
-        // Ounce2NX: the uniform slot of a compute shader's c0 uniform-address table entry at (cbSlot, cbOffset words), as TryGetComputeUniformSlot finds it.
-        public bool ComputeUniformTableSlot(int cbSlot, int cbOffset, out int uniformSlot)
+        // PKP2NX: which uniform buffer of a compute shader has its address at a word of a constant buffer: NVN2 keeps a table of them in c[0]
+        public bool TryGetComputeUniformSlot(int cbSlot, int cbOffset, out int uniformSlot)
         {
-            int address = cbOffset * 4 - Constants.NxComputeUniformBase;
-            uniformSlot = address / Constants.NxComputeUniformStride;
-            return _stage == ShaderStage.Compute && cbSlot == 0 && address >= 0 && address % Constants.NxComputeUniformStride == 0 &&
-                uniformSlot < Constants.NxUniformSlots;
+            (uniformSlot, int rest) = Math.DivRem(cbOffset * 4 - Constants.NxComputeUniformBase, Constants.NxComputeUniformStride);
+
+            bool inTable = cbOffset * 4 >= Constants.NxComputeUniformBase && uniformSlot < Constants.NxUniformSlots;
+
+            return inTable && rest == 0 && cbSlot == 0 && _stage == ShaderStage.Compute;
         }
 
         // nxnative: GlobalToStorage lowers a compute uniform-address load to a storage binding. Its origin still identifies the uniform slot, including when the loaded word is a texture handle.

@@ -7,7 +7,7 @@ using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 
 namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 {
-    static class GlobalToStorage
+    static partial class GlobalToStorage
     {
         private const int DriverReservedCb = 0;
         private const int PushCb = 24;   // NVN2 push constants (dm/gfx/nvn/dmsh_abi.h DMSH_PUSH_BANK)
@@ -102,17 +102,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 return functionId;
             }
 
-            // Ounce2NX: the merged 16-bit triple store helpers by target (TryMergeU16Triple), kept apart from _entries, where a single
-            // 16-bit store to the same buffer would find them
-            public readonly Dictionary<uint, int> U16TripleFunctions = [];
+            // PKP2NX: the helpers that store a triangle's indices, by buffer (GlobalToStorage.IndexTriples.cs). An entry of _entries is any helper
+            // for one kind of access, and an ordinary 16-bit store would be given one of these
+            public readonly Dictionary<uint, int> TriangleFunctions = [];
 
-            public int AddU16TripleFunction(uint targetCb, Function function)
+            public int AddTriangleFunction(uint targetCb, Function function)
             {
-                int functionId = _hfm.AddFunction(function);
-
-                U16TripleFunctions[targetCb] = functionId;
-
-                return functionId;
+                return TriangleFunctions[targetCb] = _hfm.AddFunction(function);
             }
 
             public int AddFunction(Operation baseOp, bool isMultiTarget, IReadOnlyList<uint> targetCbs, Function function)
@@ -253,7 +249,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         {
             GtsContext gtsContext = new(hfm, ampere);
 
-            bool mergeU16 = gpuAccessor.QueryHostMergeU16Triples() && !gpuAccessor.QueryHasUnalignedStorageBuffer();
+            // PKP2NX: only where offsets are the game's. From an address the host rounded down, a triangle may start at another place in its word
+            bool mergeTriangles = gpuAccessor.QueryHostMergeU16Triples() && !gpuAccessor.QueryHasUnalignedStorageBuffer();
 
             foreach (BasicBlock block in blocks)
             {
@@ -264,10 +261,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                         continue;
                     }
 
-                    if (mergeU16 && IsU16Store(operation) &&
-                        TryMergeU16Triple(gtsContext, resourceManager, block, node, out LinkedListNode<INode> callNode))
+                    if (mergeTriangles && IsHalfWordStore(operation) && MergeTriangle(gtsContext, resourceManager, block, node) is { } call)
                     {
-                        node = callNode;
+                        node = call;
                     }
                     else if (IsGlobalMemory(operation.StorageKind))
                     {
@@ -534,6 +530,41 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     operation.Inst != Instruction.AtomicMinS32) || targetLanguage == TargetLanguage.Spirv;
         }
 
+        // PKP2NX: puts the load of a uniform buffer's word, offset bytes into it, in the place of the global load at node. The bank is an array of
+        // vectors, so the word's number is a vector and one of its four components
+        private static LinkedListNode<INode> LoadFromUniformBuffer(
+            ResourceManager resourceManager,
+            LinkedListNode<INode> node,
+            Operation load,
+            Operand offset,
+            int uniformSlot)
+        {
+            Operand InsertBefore(Instruction inst, Operand value, int constant)
+            {
+                Operand computed = Local();
+                node.List.AddBefore(node, new Operation(inst, computed, value, Const(constant)));
+
+                return computed;
+            }
+
+            int binding = resourceManager.GetConstantBufferBinding(Constants.NxFirstUniformSlot + uniformSlot);
+
+            Operand word = InsertBefore(Instruction.ShiftRightU32, offset, 2);
+            Operand[] place =
+            [
+                Const(binding),
+                Const(0),
+                InsertBefore(Instruction.ShiftRightU32, word, 2),
+                InsertBefore(Instruction.BitwiseAnd, word, 3)
+            ];
+
+            LinkedListNode<INode> replaced = node.List.AddBefore(node, new Operation(Instruction.Load, StorageKind.ConstantBuffer, load.Dest, place));
+
+            Utils.DeleteNode(node, load);
+
+            return replaced;
+        }
+
         private static LinkedListNode<INode> GenerateInlineStorageOp(
             ResourceManager resourceManager,
             IGpuAccessor gpuAccessor,
@@ -542,22 +573,16 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             Operand offset,
             SearchResult result)
         {
+            // PKP2NX: IGpuAccessor.QueryComputeUniformTableAsConstant
+            if (operation.Inst == Instruction.Load &&
+                gpuAccessor.QueryComputeUniformTableAsConstant() &&
+                resourceManager.TryGetComputeUniformSlot(result.SbCbSlot, result.SbCbOffset, out int uniformSlot))
+            {
+                return LoadFromUniformBuffer(resourceManager, node, operation, offset, uniformSlot);
+            }
+
             bool isStore = operation.Inst == Instruction.Store || operation.Inst.IsAtomic();
 
-            // Ounce2NX: a load through the compute uniform table reads that uniform buffer as a constant buffer (IGpuAccessor.QueryComputeUniformTableAsConstant).
-            if (operation.Inst == Instruction.Load && gpuAccessor.QueryComputeUniformTableAsConstant() &&
-                resourceManager.ComputeUniformTableSlot(result.SbCbSlot, result.SbCbOffset, out int uniformSlot))
-            {
-                int cbBinding = resourceManager.GetConstantBufferBinding(Constants.NxFirstUniformSlot + uniformSlot);
-                Operand word = Local(), vecIndex = Local(), elemIndex = Local();
-                node.List.AddBefore(node, new Operation(Instruction.ShiftRightU32, word, offset, Const(2)));
-                node.List.AddBefore(node, new Operation(Instruction.ShiftRightU32, vecIndex, word, Const(2)));
-                node.List.AddBefore(node, new Operation(Instruction.BitwiseAnd, elemIndex, word, Const(3)));
-                LinkedListNode<INode> cbNode = node.List.AddBefore(node,
-                    new Operation(Instruction.Load, StorageKind.ConstantBuffer, operation.Dest, Const(cbBinding), Const(0), vecIndex, elemIndex));
-                Utils.DeleteNode(node, operation);
-                return cbNode;
-            }
             if (!resourceManager.TryGetStorageBufferBinding(result.SbCbSlot, result.SbCbOffset, isStore, out int binding))
             {
                 return null;
@@ -916,18 +941,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
                 SearchResult result = new(sbCbSlot, sbCbOffset, handle);
 
-                // Ounce2NX: the offset is taken from the buffer's own address, as ReplaceGlobalMemoryWithStorage does for a
-                // buffer it finds directly, unless the host binds buffers at an address rounded down to its alignment
-                // (QueryHasUnalignedStorageBuffer). A host that binds each buffer at its own address read every matched
-                // access (address & (alignment - 1)) bytes past the right word when the address was not aligned.
-                Operand hostOffset = offset;
-
+                // PKP2NX: Ryujinx binds a buffer at its address rounded down, and counts from there. A host that binds it where the game put it wants
+                // the distance from the game's address, which the range check above has already
                 if (gpuAccessor.QueryHasUnalignedStorageBuffer())
                 {
                     int alignment = gpuAccessor.QueryHostStorageBufferOffsetAlignment();
 
-                    Operand baseAddressMasked = context.BitwiseAnd(baseAddrLow, Const(-alignment));
-                    hostOffset = context.ISubtract(globalAddressLow, baseAddressMasked);
+                    offset = context.ISubtract(globalAddressLow, context.BitwiseAnd(baseAddrLow, Const(-alignment)));
                 }
 
                 if (!TryGenerateStorageOp(
@@ -936,7 +956,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     context,
                     operation.Inst,
                     operation.StorageKind,
-                    hostOffset,
+                    offset,
                     compare,
                     value,
                     result,
@@ -1016,10 +1036,10 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         // that writes a whole frame costs a load, not an atomic (Ocarina of Time's movie compute ran at 41 ms a frame on a hash set of pages, which also ran out of slots)
         private const int GmemLogCbOffset = 1;
 
-        // Ounce2NX: the windows (IGpuAccessor.QueryHostRawWindow), reserved under the same sentinel slot at offsets 2 and 3: storage buffers of 4 GiB the moved addresses
-        // index, the moved address's high word naming the window (the host's pools span more than 4 GiB)
-        private const int GmemRawCbOffset = 2;
-        private const int GmemRaw2CbOffset = 3;
+        // PKP2NX: without pointers, a storage buffer is laid over the pools' memory and the table moves addresses to places in it
+        // (IGpuAccessor.QueryHostRawWindow). GLSL counts up to 4 GiB, which is less than the pools cover, so there are two, one behind the other
+        private const int GmemWindowCbOffset = 2;
+        private const int GmemWindowCount = 2;
 
         // nxnative: a global memory access whose address the search traced to no storage buffer, an address the shader loaded from memory (Donkey Kong Bananza: gsys's vertex
         // shader that resets the terrain's indirect draw records reads each record's address from a storage buffer). Ryujinx drops such an access (a load reads 0). Here it
@@ -1056,16 +1076,24 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 return false;
             }
 
-            bool window = gpuAccessor.QueryHostRawWindow();
-            int rawBinding = 0;
-            int rawBinding2 = 0;
-            if (window && (!resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, GmemRawCbOffset, write: writes, out rawBinding) ||
-                           !resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, GmemRaw2CbOffset, write: writes, out rawBinding2)))
-            {
-                return false;
-            }
+            int[] windows = null;
 
-            resourceManager.Properties.UsesPhysicalPointers |= !window;
+            if (gpuAccessor.QueryHostRawWindow())
+            {
+                windows = new int[GmemWindowCount];
+
+                for (int number = 0; number < windows.Length; number++)
+                {
+                    if (!resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, GmemWindowCbOffset + number, writes, out windows[number]))
+                    {
+                        return false;
+                    }
+                }
+            }
+            else
+            {
+                resourceManager.Properties.UsesPhysicalPointers = true;
+            }
 
             int inArgumentsCount = 2;
 
@@ -1165,119 +1193,30 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             Operand carry = context.ConditionalSelect(context.ICompareLessUnsigned(hostLow, wordLow), Const(1), Const(0));
             Operand hostHigh = context.IAdd(context.IAdd(addrHigh, MapWord(found, 5)), carry);
 
-            // Ounce2NX: in a window the moved address is an offset below 4 GiB plus the window's number in its high word (the host leaves blocks past both windows out of the
-            // table), so its low word indexes the window. The access is made once per window, the high word choosing which runs
-            Operand rawIndex = window ? context.ShiftRightU32(hostLow, Const(2)) : null;
-            int curBinding = rawBinding;
-
-            Operand RawLoad(Operand index)
+            if (windows == null)
             {
-                return window ? context.Load(StorageKind.StorageBuffer, curBinding, Const(0), index) : context.Load(StorageKind.GlobalMemory, hostLow, hostHigh);
+                EmitRawAccess(context, resourceManager, operation, vectorCount, addrLow, new PointerWord(context, hostLow, hostHigh));
             }
-
-            Operand RawCas(Operand compare, Operand value)
+            else
             {
-                return window
-                    ? context.AtomicCompareAndSwap(StorageKind.StorageBuffer, curBinding, Const(0), rawIndex, compare, value)
-                    : context.AtomicCompareAndSwap(StorageKind.GlobalMemory, hostLow, hostHigh, compare, value);
-            }
+                // PKP2NX: the high word of the moved address is the number of the window, the low word the place in it. A binding cannot be computed, so each
+                // window has code of its own; the table names no pool past the last window, which therefore needs no check
+                Operand place = context.ShiftRightU32(hostLow, Const(2));
 
-            Operand RawAtomic(Instruction inst, Operand value)
-            {
-                return window
-                    ? context.Add(inst, StorageKind.StorageBuffer, Local(), Const(curBinding), Const(0), rawIndex, value)
-                    : context.Add(inst, StorageKind.GlobalMemory, Local(), hostLow, hostHigh, value);
-            }
-
-            if (window)
-            {
-                Operand lblWindow1 = Label();
-                context.BranchIfTrue(lblWindow1, context.ICompareNotEqual(hostHigh, Const(0)));
-                EmitAccess();
-                context.MarkLabel(lblWindow1);
-                curBinding = rawBinding2;
-            }
-
-            EmitAccess();
-
-            void EmitAccess()
-            {
-                Operand resultValue = null;
-
-                if (operation.Inst == Instruction.Load && vectorCount > 1)
+                for (int number = 0; number < windows.Length; number++)
                 {
-                    // All the words of a 64- or 128-bit load in one vector load (ReplaceGlobalMemoryWithStorage, GenerateRawVectorLoad): word 0 returned, the others left in gmem_vec.
-                    // The first word's entry holds them all: such a load is aligned to its size on the GPU, and every entry starts and ends on a pool's 4 KiB boundary
-                    // (nvn_mtl.m gmem_map). Ocarina of Time's foliage mesh shaders read 464 of their 506 raw words as 116 such loads, which Metal's compiler kept as four word
-                    // loads each, every one through a pointer of its own: one vector load each (first as an overlay of those shaders) took the frame's GPU time from 17.0 to
-                    // 13.9 ms on an M4 Pro (docs/reference/shaders.md, 128-bit raw global loads read one word at a time)
-                    if (window)
+                    BufferWord word = new(context, windows[number], place);
+
+                    if (number == windows.Length - 1)
                     {
-                        for (int word = 1; word < vectorCount; word++)
-                        {
-                            context.Store(StorageKind.LocalMemory, resourceManager.GetRawVectorMemory(), Const(word - 1), RawLoad(context.IAdd(rawIndex, Const(word))));
-                        }
-
-                        resultValue = RawLoad(rawIndex);
+                        EmitRawAccess(context, resourceManager, operation, vectorCount, addrLow, word);
+                        break;
                     }
-                    else
-                    {
-                        resultValue = context.Add(Instruction.Load, StorageKind.GlobalMemoryVector, Local(), hostLow, hostHigh, Const(vectorCount), Const(resourceManager.GetRawVectorMemory()));
-                    }
-                }
-                else if (operation.Inst == Instruction.Load)
-                {
-                    resultValue = RawLoad(rawIndex);
 
-                    if (isSmall)
-                    {
-                        Operand bitOffset = HelperFunctionManager.GetBitOffset(context, addrLow);
-
-                        resultValue = operation.StorageKind switch
-                        {
-                            StorageKind.GlobalMemoryS8 => context.BitfieldExtractS32(context.ShiftRightS32(resultValue, bitOffset), Const(0), Const(8)),
-                            StorageKind.GlobalMemoryS16 => context.BitfieldExtractS32(context.ShiftRightS32(resultValue, bitOffset), Const(0), Const(16)),
-                            StorageKind.GlobalMemoryU8 => context.BitwiseAnd(context.ShiftRightU32(resultValue, bitOffset), Const(byte.MaxValue)),
-                            _ => context.BitwiseAnd(context.ShiftRightU32(resultValue, bitOffset), Const(ushort.MaxValue)),
-                        };
-                    }
-                }
-                else if (operation.Inst == Instruction.Store)
-                {
-                    Operand value = Argument(2);
-
-                    if (isSmall)
-                    {
-                        int bitSize = operation.StorageKind is StorageKind.GlobalMemoryS8 or StorageKind.GlobalMemoryU8 ? 8 : 16;
-
-                        StoreSubWord(context, value, HelperFunctionManager.GetBitOffset(context, addrLow), bitSize,
-                            bits => RawAtomic(Instruction.AtomicAnd, bits), bits => RawAtomic(Instruction.AtomicOr, bits));
-                    }
-                    else if (window)
-                    {
-                        context.Store(StorageKind.StorageBuffer, curBinding, Const(0), rawIndex, value);
-                    }
-                    else
-                    {
-                        context.Store(StorageKind.GlobalMemory, hostLow, hostHigh, value);
-                    }
-                }
-                else if (operation.Inst == Instruction.AtomicCompareAndSwap)
-                {
-                    resultValue = RawCas(Argument(2), Argument(3));
-                }
-                else
-                {
-                    resultValue = RawAtomic(operation.Inst, Argument(2));
-                }
-
-                if (resultValue != null)
-                {
-                    context.Return(resultValue);
-                }
-                else
-                {
-                    context.Return();
+                    Operand lblNextWindow = Label();
+                    context.BranchIfTrue(lblNextWindow, context.ICompareNotEqual(hostHigh, Const(number)));
+                    EmitRawAccess(context, resourceManager, operation, vectorCount, addrLow, word);
+                    context.MarkLabel(lblNextWindow);
                 }
             }
 
@@ -1312,6 +1251,75 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 : gtsContext.AddFunction(operation, isMultiTarget: true, [], function);
 
             return true;
+        }
+
+        // nxnative: the access itself and the return, for the word the address was moved to
+        private static void EmitRawAccess(
+            EmitterContext context,
+            ResourceManager resourceManager,
+            Operation operation,
+            int vectorCount,
+            Operand addrLow,
+            WordMemory memory)
+        {
+            bool isSmall = IsSmallInt(operation.StorageKind);
+
+            Operand resultValue = null;
+
+            if (operation.Inst == Instruction.Load && vectorCount > 1)
+            {
+                // All the words of a 64- or 128-bit load (ReplaceGlobalMemoryWithStorage, GenerateRawVectorLoad): word 0 returned, the others left in gmem_vec
+                resultValue = memory.LoadRun(vectorCount, resourceManager.GetRawVectorMemory());
+            }
+            else if (operation.Inst == Instruction.Load)
+            {
+                resultValue = memory.Load();
+
+                if (isSmall)
+                {
+                    Operand bitOffset = HelperFunctionManager.GetBitOffset(context, addrLow);
+
+                    resultValue = operation.StorageKind switch
+                    {
+                        StorageKind.GlobalMemoryS8 => context.BitfieldExtractS32(context.ShiftRightS32(resultValue, bitOffset), Const(0), Const(8)),
+                        StorageKind.GlobalMemoryS16 => context.BitfieldExtractS32(context.ShiftRightS32(resultValue, bitOffset), Const(0), Const(16)),
+                        StorageKind.GlobalMemoryU8 => context.BitwiseAnd(context.ShiftRightU32(resultValue, bitOffset), Const(byte.MaxValue)),
+                        _ => context.BitwiseAnd(context.ShiftRightU32(resultValue, bitOffset), Const(ushort.MaxValue)),
+                    };
+                }
+            }
+            else if (operation.Inst == Instruction.Store)
+            {
+                Operand value = Argument(2);
+
+                if (isSmall)
+                {
+                    int bitSize = operation.StorageKind is StorageKind.GlobalMemoryS8 or StorageKind.GlobalMemoryU8 ? 8 : 16;
+
+                    memory.StorePart(value, HelperFunctionManager.GetBitOffset(context, addrLow), bitSize);
+                }
+                else
+                {
+                    memory.Store(value);
+                }
+            }
+            else if (operation.Inst == Instruction.AtomicCompareAndSwap)
+            {
+                resultValue = memory.Atomic(Instruction.AtomicCompareAndSwap, Argument(2), Argument(3));
+            }
+            else
+            {
+                resultValue = memory.Atomic(operation.Inst, Argument(2));
+            }
+
+            if (resultValue != null)
+            {
+                context.Return(resultValue);
+            }
+            else
+            {
+                context.Return();
+            }
         }
 
         // nxnative: the last entry of a multi-target helper's buffers whose misses go through the memory pool table (TryGenerateMultiTargetStorageOp); no constant buffer has slot 0xffff
@@ -1465,9 +1473,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
                 if (bitSize < 32)
                 {
-                    StoreSubWord(context, value, HelperFunctionManager.GetBitOffset(context, offset), bitSize,
-                        bits => context.AtomicAnd(StorageKind.StorageBuffer, binding, Const(0), wordOffset, bits),
-                        bits => context.AtomicOr(StorageKind.StorageBuffer, binding, Const(0), wordOffset, bits));
+                    BufferWord word = new(context, binding, wordOffset);
+                    word.StorePart(value, HelperFunctionManager.GetBitOffset(context, offset), bitSize);
                 }
                 else
                 {
@@ -1509,264 +1516,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return true;
         }
 
-        // Ounce2NX: an 8- or 16-bit store clears its bits in the 32-bit word, then sets them: two atomics, no load and no
-        // compare-and-swap loop (a loop spins as long as its load returns another word than the atomic sees). Bananza's
-        // triangle culling geometry shader stores its 16-bit indices so, and the Switch 1's GPU stopped for good in its
-        // draws while they used the loop. Two writers of the same bits at once may leave a mix of both values
-        private static void StoreSubWord(EmitterContext context, Operand value, Operand bitOffset, int bitSize, Func<Operand, Operand> and, Func<Operand, Operand> or)
-        {
-            Operand mask = Const((1 << bitSize) - 1);
-
-            and(context.BitwiseNot(context.ShiftLeft(mask, bitOffset)));
-            or(context.ShiftLeft(context.BitwiseAnd(value, mask), bitOffset));
-        }
-
-        private static bool IsU16Store(Operation operation)
-        {
-            return operation.Inst == Instruction.Store &&
-                   operation.StorageKind is StorageKind.GlobalMemoryU16 or StorageKind.GlobalMemoryS16;
-        }
-
-        // Ounce2NX: an operation that a global memory store may move down past (TryMergeU16Triple): it reads and writes no memory,
-        // orders nothing and ends no invocation. Inputs, outputs (registers until the shader ends) and constant buffers are not memory
-        // the store can change
-        private static bool MovesPastStore(Operation operation)
-        {
-            Instruction inst = operation.Inst & Instruction.Mask;
-
-            if (inst is Instruction.Load or Instruction.Store)
-            {
-                return operation.StorageKind is StorageKind.Input or StorageKind.InputPerPatch or
-                       StorageKind.Output or StorageKind.OutputPerPatch or StorageKind.ConstantBuffer;
-            }
-
-            return !(inst.IsAtomic() || inst.IsImage() || inst.IsTextureQuery() ||
-                     inst is Instruction.Barrier or Instruction.MemoryBarrier or Instruction.GroupMemoryBarrier or
-                     Instruction.SubgroupBarrier or Instruction.Call or Instruction.Discard or Instruction.EmitVertex or
-                     Instruction.EndPrimitive or Instruction.Return or Instruction.Branch or Instruction.BranchIfFalse or
-                     Instruction.BranchIfTrue or Instruction.MarkLabel or Instruction.LoopBreak or Instruction.LoopContinue or
-                     Instruction.FSIBegin or Instruction.FSIEnd or Instruction.TextureSample or Instruction.MatrixLoad or
-                     Instruction.MatrixMultiplyAdd);
-        }
-
-        // Ounce2NX: QueryHostMergeU16Triples. node is a 16-bit global store; with the next two 16-bit stores of the block (only
-        // operations that MovesPastStore between them) to the same storage buffer at the same offset operand, whose constant
-        // offsets are c, c + 2 and c + 4 in any order, the three become one call of the target's triple helper, at the last one's
-        // place (every value is known there; nothing between reads or writes memory). The helper gets the offset of c and the
-        // three values in address order
-        private static bool TryMergeU16Triple(
-            GtsContext gtsContext,
-            ResourceManager resourceManager,
-            BasicBlock block,
-            LinkedListNode<INode> node,
-            out LinkedListNode<INode> callNode)
-        {
-            callNode = null;
-
-            Operation first = (Operation)node.Value;
-            SearchResult result = FindUniqueBaseAddressCb(gtsContext, block, first.GetSource(0), needsOffset: true);
-
-            if (!result.Found || result.Offset == null)
-            {
-                return false;
-            }
-
-            (Operand dynOffset, int firstOffset) = SplitOffset(result);
-
-            List<(LinkedListNode<INode> Node, Operation Op, int ConstOffset)> stores = [(node, first, firstOffset)];
-            LinkedListNode<INode> last = node;
-            int scanned = 0;
-
-            for (LinkedListNode<INode> next = node.Next; next != null && stores.Count < 3 && scanned < 64; next = next.Next, scanned++)
-            {
-                if (next.Value is not Operation operation)
-                {
-                    return false;
-                }
-
-                if (IsU16Store(operation))
-                {
-                    SearchResult other = FindUniqueBaseAddressCb(gtsContext, block, operation.GetSource(0), needsOffset: true);
-
-                    if (!other.Found ||
-                        other.Offset == null ||
-                        other.SbCbSlot != result.SbCbSlot ||
-                        other.SbCbOffset != result.SbCbOffset ||
-                        other.Handle != result.Handle)
-                    {
-                        return false;
-                    }
-
-                    (Operand otherDyn, int otherOffset) = SplitOffset(other);
-
-                    if (otherDyn != dynOffset)
-                    {
-                        return false;
-                    }
-
-                    stores.Add((next, operation, otherOffset));
-                    last = next;
-                }
-                else if (!MovesPastStore(operation))
-                {
-                    return false;
-                }
-            }
-
-            if (stores.Count != 3)
-            {
-                return false;
-            }
-
-            stores.Sort((a, b) => a.ConstOffset.CompareTo(b.ConstOffset));
-
-            int constOffset = stores[0].ConstOffset;
-
-            if (stores[1].ConstOffset != constOffset + 2 || stores[2].ConstOffset != constOffset + 4)
-            {
-                return false;
-            }
-
-            uint targetCb = PackCbSlotAndOffset(result.SbCbSlot, result.SbCbOffset, result.Handle);
-
-            if (!gtsContext.U16TripleFunctions.TryGetValue(targetCb, out int functionId))
-            {
-                if (!resourceManager.TryGetStorageBufferBinding(result.SbCbSlot, result.SbCbOffset, true, out int binding))
-                {
-                    return false;
-                }
-
-                functionId = gtsContext.AddU16TripleFunction(targetCb, GenerateU16TripleFunction(binding, targetCb));
-            }
-
-            Operand offset = dynOffset ?? Const(constOffset);
-
-            if (dynOffset != null && constOffset != 0)
-            {
-                offset = Local();
-
-                last.List.AddBefore(last, new Operation(Instruction.Add, offset, dynOffset, Const(constOffset)));
-            }
-
-            Operand[] sources = new Operand[5];
-
-            sources[0] = Const(functionId);
-            sources[1] = offset;
-
-            for (int index = 0; index < 3; index++)
-            {
-                Operation store = stores[index].Op;
-
-                sources[2 + index] = store.GetSource(store.SourcesCount - 1);
-            }
-
-            callNode = last.List.AddBefore(last, new Operation(Instruction.Call, null, sources));
-
-            foreach ((LinkedListNode<INode> storeNode, Operation store, _) in stores)
-            {
-                Utils.DeleteNode(storeNode, store);
-            }
-
-            return true;
-        }
-
-        // Ounce2NX: a found offset as an operand and a constant. Copies and additions of a constant to the operand go into the constant
-        // (the Switch 2 compiler gives each store of a culling shader's triple its own address register, made from one by adding 2 and 4);
-        // a constant operand (an address the shader does not compute) goes into it whole, with a null operand, so stores to fixed places of
-        // one buffer compare equal
-        private static (Operand, int) SplitOffset(SearchResult result)
-        {
-            Operand offset = result.Offset;
-            int constOffset = result.ConstOffset;
-
-            for (int depth = 0; depth < 16; depth++)
-            {
-                if (offset.Type == OperandType.Constant)
-                {
-                    return (null, constOffset + offset.Value);
-                }
-
-                if (offset.AsgOp is not Operation operation)
-                {
-                    break;
-                }
-
-                if (operation.Inst == Instruction.Copy)
-                {
-                    offset = operation.GetSource(0);
-                }
-                else if (operation.Inst == Instruction.Add && operation.GetSource(1).Type == OperandType.Constant)
-                {
-                    constOffset += operation.GetSource(1).Value;
-                    offset = operation.GetSource(0);
-                }
-                else if (operation.Inst == Instruction.Add && operation.GetSource(0).Type == OperandType.Constant)
-                {
-                    constOffset += operation.GetSource(0).Value;
-                    offset = operation.GetSource(1);
-                }
-                else
-                {
-                    break;
-                }
-            }
-
-            return (offset, constOffset);
-        }
-
-        // Ounce2NX: the triple helper (offset, v0, v1, v2): 16-bit stores of v0, v1, v2 at offset, offset + 2, offset + 4. With
-        // p = offset & 2, the word at (offset + 2) >> 2 is whole (v0 | v1 << 16 when p is 0, v1 | v2 << 16 when p is 2): one plain
-        // store. The half word left is v2 in the low half of the word at (offset + 4) >> 2 when p is 0, v0 in the high half of the
-        // word at offset >> 2 when p is 2: an atomic and and an atomic or (StoreSubWord), as the other half belongs to whatever is
-        // stored next to it. A 16-bit store at an odd address is not allowed on the GPU
-        private static Function GenerateU16TripleFunction(int binding, uint targetCb)
-        {
-            EmitterContext context = new();
-
-            Operand offset = Argument(0);
-            Operand mask = Const(ushort.MaxValue);
-            Operand v0 = context.BitwiseAnd(Argument(1), mask);
-            Operand v1 = context.BitwiseAnd(Argument(2), mask);
-            Operand v2 = context.BitwiseAnd(Argument(3), mask);
-
-            Operand p = context.BitwiseAnd(offset, Const(2));
-            Operand high = context.ICompareNotEqual(p, Const(0));
-
-            Operand whole = context.ConditionalSelect(
-                high,
-                context.BitwiseOr(v1, context.ShiftLeft(v2, Const(16))),
-                context.BitwiseOr(v0, context.ShiftLeft(v1, Const(16))));
-
-            Operand wholeWord = context.ShiftRightU32(context.IAdd(offset, Const(2)), Const(2));
-
-            context.Store(StorageKind.StorageBuffer, binding, Const(0), wholeWord, whole);
-
-            Operand halfWord = context.ShiftRightU32(context.ConditionalSelect(high, offset, context.IAdd(offset, Const(4))), Const(2));
-            Operand half = context.ConditionalSelect(high, v0, v2);
-
-            StoreSubWord(context, half, context.ShiftLeft(p, Const(3)), 16,
-                bits => context.AtomicAnd(StorageKind.StorageBuffer, binding, Const(0), halfWord, bits),
-                bits => context.AtomicOr(StorageKind.StorageBuffer, binding, Const(0), halfWord, bits));
-
-            context.Return();
-
-            (int sbCbSlot, int sbCbOffset) = UnpackCbSlotAndOffset(targetCb);
-
-            return new Function(
-                ControlFlowGraph.Create(context.GetOperations()).Blocks,
-                $"StoreU16x3_c{sbCbSlot}o{sbCbOffset}{(IsHandleTarget(targetCb) ? "h" : "")}",
-                false,
-                4,
-                0);
-        }
-
         private static Operand GenerateAtomicCasLoop(EmitterContext context, Operand wordOffset, int binding, Func<Operand, Operand> opCallback)
         {
             Operand lblLoopHead = Label();
 
             context.MarkLabel(lblLoopHead);
 
-            // Ounce2NX: an atomic read, not a plain load (InstEmitMemory CasReload)
+            // PKP2NX: an OR with 0 is a load that sees what the exchange sees (InstEmitMemory.LoadForExchange)
             Operand oldValue = context.AtomicOr(StorageKind.StorageBuffer, binding, Const(0), wordOffset, Const(0));
             Operand newValue = opCallback(oldValue);
 
