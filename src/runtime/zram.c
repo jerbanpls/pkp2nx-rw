@@ -154,62 +154,53 @@ static bool page_used(uint32_t p) {
     return (w & (1ull << (p % 64u))) != 0u;
 }
 
-static uint32_t store_alloc(uint32_t n) {
-    uint32_t top = g_z.npages - ZRAM_RESERVE_PAGES;
-    if (n == 0u || n > top)
-        return UINT32_MAX;
-    uint32_t p = g_z.cursor;
-    if (p >= top || p + n > top)
-        p = 0u;
-    uint32_t tried = 0u;
-    while (tried < top) {
-        if (p + n > top) {
-            p = 0u;
-            continue;
+/* Sets or clears the bits of pages p to p + n, a word of the map at a time. */
+static void pages_mark(uint32_t p, uint32_t n, bool used) {
+    while (n != 0u) {
+        const uint32_t bit = p % 64u;
+        const uint32_t here = n < 64u - bit ? n : 64u - bit;
+        const uint64_t mask = (~0ull >> (64u - here)) << bit;
+        uint64_t *word = &g_z.pages[p / 64u];
+        if (used)
+            __atomic_fetch_or(word, mask, __ATOMIC_ACQ_REL);
+        else
+            __atomic_fetch_and(word, ~mask, __ATOMIC_ACQ_REL);
+        p += here;
+        n -= here;
+    }
+}
+
+/* Takes the first n free pages in a row (n: 1 at least) that lie in [from, end). */
+static uint32_t pages_take(uint32_t from, uint32_t end, uint32_t n) {
+    uint32_t row = 0u; /* free pages up to and with p */
+    for (uint32_t p = from; p < end; p++) {
+        row = page_used(p) ? 0u : row + 1u;
+        if (row != 0u && row == n) {
+            const uint32_t first = p + 1u - n;
+            pages_mark(first, n, true);
+            return first;
         }
-        uint32_t k;
-        for (k = 0; k < n; k++) {
-            if (page_used(p + k))
-                break;
-        }
-        if (k == n) {
-            for (k = 0; k < n; k++) {
-                __atomic_fetch_or(&g_z.pages[(p + k) / 64u],
-                                  1ull << ((p + k) % 64u), __ATOMIC_ACQ_REL);
-            }
-            g_z.cursor = p + n;
-            return p;
-        }
-        p += k + 1u;
-        tried += k + 1u;
     }
     return UINT32_MAX;
+}
+
+/* Of the store without its reserve: on from the last place, then from the start. */
+static uint32_t store_alloc(uint32_t n) {
+    const uint32_t top = g_z.npages - ZRAM_RESERVE_PAGES;
+    uint32_t p = pages_take(g_z.cursor, top, n);
+    if (p == UINT32_MAX && g_z.cursor != 0u)
+        p = pages_take(0u, top, n);
+    if (p != UINT32_MAX)
+        g_z.cursor = p + n;
+    return p;
 }
 
 static uint32_t reserve_alloc(uint32_t n) {
-    uint32_t base = g_z.npages - ZRAM_RESERVE_PAGES;
-    for (uint32_t p = base; p + n <= g_z.npages; p++) {
-        uint32_t k;
-        for (k = 0; k < n; k++) {
-            if (page_used(p + k))
-                break;
-        }
-        if (k == n) {
-            for (k = 0; k < n; k++) {
-                __atomic_fetch_or(&g_z.pages[(p + k) / 64u],
-                                  1ull << ((p + k) % 64u), __ATOMIC_ACQ_REL);
-            }
-            return p;
-        }
-    }
-    return UINT32_MAX;
+    return pages_take(g_z.npages - ZRAM_RESERVE_PAGES, g_z.npages, n);
 }
 
 static void pages_clear(uint32_t p, uint32_t n) {
-    for (uint32_t k = 0; k < n; k++) {
-        __atomic_fetch_and(&g_z.pages[(p + k) / 64u],
-                           ~(1ull << ((p + k) % 64u)), __ATOMIC_ACQ_REL);
-    }
+    pages_mark(p, n, false);
 }
 
 static void store_free(uint32_t rec) {
@@ -252,25 +243,22 @@ static void hot_again(uint64_t idx) {
     __atomic_fetch_or(&g_z.hot[idx / 64u], 1ull << (idx % 64u), __ATOMIC_RELEASE);
 }
 
+/* A chunk came back. More than ZRAM_RATE_MAX of them in a second stop the
+   compression for a while: twice as long as before if it was still stopped. */
 static void rate_note(u64 now) {
-    if (armTicksToNs(now - g_z.win_t) >= 1000000000ull) {
+    const bool new_second = armTicksToNs(now - g_z.win_t) >= 1000000000ull;
+    if (new_second)
         g_z.win_t = now;
-        g_z.win_n = 0u;
-    }
-    g_z.win_n++;
-    if (g_z.win_n > g_z.rate_max)
-        g_z.rate_max = g_z.win_n;
-    if (g_z.win_n == ZRAM_RATE_MAX + 1u) {
-        u64 active = __atomic_load_n(&g_z.hold_until, __ATOMIC_RELAXED);
-        if (active > now)
-            g_z.hold_ns *= 2u;
-        else
-            g_z.hold_ns = ZRAM_HOLD_MIN_NS;
-        if (g_z.hold_ns > ZRAM_HOLD_MAX_NS)
-            g_z.hold_ns = ZRAM_HOLD_MAX_NS;
-        __atomic_store_n(&g_z.hold_until, now + armNsToTicks(g_z.hold_ns), __ATOMIC_RELEASE);
-        g_z.holds++;
-    }
+    const uint32_t n = new_second ? 1u : g_z.win_n + 1u;
+    g_z.win_n = n;
+    g_z.rate_max = n > g_z.rate_max ? n : g_z.rate_max;
+    if (n != ZRAM_RATE_MAX + 1u)
+        return;
+    const bool stopped = now < __atomic_load_n(&g_z.hold_until, __ATOMIC_RELAXED);
+    const u64 hold = stopped ? 2u * g_z.hold_ns : ZRAM_HOLD_MIN_NS;
+    g_z.hold_ns = hold < ZRAM_HOLD_MAX_NS ? hold : ZRAM_HOLD_MAX_NS;
+    g_z.holds++;
+    __atomic_store_n(&g_z.hold_until, now + armNsToTicks(g_z.hold_ns), __ATOMIC_RELEASE);
 }
 
 static void back_done(uint64_t idx, uint32_t r, uint64_t chunk, u64 t0, u64 t1) {
