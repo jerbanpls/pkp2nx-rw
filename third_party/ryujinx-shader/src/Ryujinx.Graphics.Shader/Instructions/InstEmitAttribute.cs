@@ -199,7 +199,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 {
                     // FragCoord X/Y must be divided by the render target scale, if resolution scaling is active,
                     // because the shader code is not expecting scaled values.
-                    // Ounce2NX: not where the host's render scale is always 1 (QueryHostNeverScalesRenderTargets).
+                    // PKP2NX: a host that never scales has nothing to divide by.
                     if (!context.TranslatorContext.GpuAccessor.QueryHostNeverScalesRenderTargets())
                     {
                         res = context.FPDivide(res, context.Load(StorageKind.ConstantBuffer, SupportBuffer.Binding, Const((int)SupportBufferField.RenderScale), Const(0)));

@@ -1036,7 +1036,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
             (int handle, int cbufSlot) = bindless ? (0, TextureOperation.DefaultCbufSlot) : ATexHandle(context, x);
             List<Operand> sources = [];
             Operand arrayIndex = null;
-            int arrayPos = -1;
+
+            // PKP2NX: a game may bind a linear texture, which has one layer, where its shader samples an array. The Switch 2 then takes the last
+            // layer there is for any number; the Switch 1 reads the memory behind the texture. The number of layers cannot be asked in the
+            // shader (it answers 0), so the list of such textures comes from the host. The LOD query (TMML) does not look at layers
+            bool oneLayer = isArray && !bindless && opcode != 0xb69 && cbufSlot == TextureOperation.DefaultCbufSlot &&
+                            context.TranslatorContext.GpuAccessor.QueryTextureClampLayer(handle);
             bool is1DTo2D = false;
 
             if (bindless)
@@ -1076,8 +1081,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
                 if (isArray)
                 {
-                    arrayPos = sources.Count;
-                    sources.Add(arrayIndex);
+                    sources.Add(oneLayer ? Const(0) : arrayIndex);
                 }
 
                 sources.AddRange(b);
@@ -1142,8 +1146,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
                 if (isArray)
                 {
-                    arrayPos = sources.Count;
-                    sources.Add(arrayIndex);
+                    sources.Add(oneLayer ? Const(0) : arrayIndex);
                 }
 
                 Operand lodValue = null;
@@ -1244,14 +1247,6 @@ namespace Ryujinx.Graphics.Shader.Instructions
                     flags,
                     cbufSlot,
                     handle);
-
-                // Ounce2NX: layer 0 for a pitch-linear texture (one layer; IGpuAccessor.QueryTextureClampLayer).
-                // A size query does not do: the Switch 1 reports no layers for it, so layers - 1 clamps nothing.
-                if (arrayPos >= 0 && !bindless && cbufSlot == TextureOperation.DefaultCbufSlot &&
-                    context.TranslatorContext.GpuAccessor.QueryTextureClampLayer(handle))
-                {
-                    sources[arrayPos] = Const(0);
-                }
 
                 context.TextureSample(type, flags, setAndBinding, mask, results, sources.ToArray());
             }

@@ -186,16 +186,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
         // .FTZ (bit 80 of FSET and FSETP, after the comparison's 76..80, Mesa NAK's layout). Without it a sum of weights that NVIDIA flushes to zero passes a "!= 0" guard and its reciprocal
         // overflows: Mario Kart World's deferred lighting (635061c90d75a8d1) normalises its four depth-weighted half-resolution samples by 1 / sum only where sum != 0, and the NaN came out
         // of a min(x, 1.0) as a fully lit dot. The arithmetic's own .FTZ stays dropped: Metal has no denormal mode, and a flush on every FADD, FMUL and FFMA would cost far more than it can show.
-        // Ounce2NX: a host whose compiler flushes the inputs of every float comparison of a graphics stage itself (QueryHostFlushesGraphicsCompareDenormals: uam) gets no flush there: the comparison is
-        // then the guest's own, and the flush cost 2 to 4 instructions per operand (about 8% of the most drawn shaders of one game)
+        // PKP2NX: uam puts .FTZ on every float comparison of a graphics shader, whether the GLSL flushes or not (IGpuAccessor.QueryHostFlushesGraphicsCompareDenormals), so
+        // the select per operand that does it here would only be extra work. It does not do that in compute shaders
         private static Operand AFtz(EmitterContext context, AmpereOp x, Operand v)
         {
-            if (!x.Bit(80))
-            {
-                return v;
-            }
+            TranslatorContext shader = context.TranslatorContext;
+            bool hostFlushes = shader.Definitions.Stage != ShaderStage.Compute && shader.GpuAccessor.QueryHostFlushesGraphicsCompareDenormals();
 
-            if (context.TranslatorContext.Definitions.Stage != ShaderStage.Compute && context.TranslatorContext.GpuAccessor.QueryHostFlushesGraphicsCompareDenormals())
+            if (hostFlushes || !x.Bit(80))
             {
                 return v;
             }
@@ -1704,9 +1702,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand srcC = AGet(context, c);
             Operand res = Const(0);
 
+            // PKP2NX: the loop below is for a selector in a register; its case for a constant one is no longer reached
             if (sel.Type == OperandType.Constant)
             {
-                ASet(context, x, APrmtConst(context, srcA, srcC, sel.Value), u);
+                ASet(context, x, PermuteBytes(context, srcA, srcC, sel.Value), u);
 
                 return;
             }
@@ -1739,77 +1738,6 @@ namespace Ryujinx.Graphics.Shader.Instructions
             }
 
             ASet(context, x, res, u);
-        }
-
-        // Ounce2NX: PRMT with a constant selector, a run of result bytes taken in order from one source (no sign replicate) as one
-        // shift and mask: the half swap 0x5432 is (a >> 16) | (c << 16). Per byte it was an extract, a mask, a shift and an OR (about
-        // 13 host instructions for a PRMT that moves two packed halves, 9% of one game's most drawn pixel shader). Bytes with the sign
-        // replicate keep the per-byte form
-        private static Operand APrmtConst(EmitterContext context, Operand srcA, Operand srcC, int sel)
-        {
-            Operand res = Const(0);
-
-            for (int i = 0; i < 4;)
-            {
-                int s = (sel >> (i * 4)) & 0xf;
-                Operand src = (s & 4) != 0 ? srcC : srcA;
-
-                if ((s & 8) != 0)
-                {
-                    Operand byteValue = context.BitfieldExtractU32(src, Const((s & 3) * 8), Const(8));
-                    byteValue = context.ShiftRightS32(context.ShiftLeft(byteValue, Const(24)), Const(31));
-                    res = context.BitwiseOr(res, context.ShiftLeft(context.BitwiseAnd(byteValue, Const(0xff)), Const(i * 8)));
-                    i++;
-
-                    continue;
-                }
-
-                // The run: result bytes i..j-1 are source bytes (s & 3).. of the same source, in order
-                int j = i + 1;
-
-                while (j < 4)
-                {
-                    int t = (sel >> (j * 4)) & 0xf;
-
-                    if ((t & 8) != 0 || (t & 4) != (s & 4) || (t & 3) != (s & 3) + (j - i))
-                    {
-                        break;
-                    }
-
-                    j++;
-                }
-
-                int srcBit = (s & 3) * 8;
-                int dstBit = i * 8;
-                int width = (j - i) * 8;
-                Operand v = src;
-
-                if (dstBit > srcBit)
-                {
-                    v = context.ShiftLeft(v, Const(dstBit - srcBit));
-                }
-                else if (srcBit > dstBit)
-                {
-                    v = context.ShiftRightU32(v, Const(srcBit - dstBit));
-                }
-
-                // Bits outside the run are zero below it when it starts at bit 0 of the result (a right shift) or of the source
-                // (a left shift fills exactly those bits with zeros), above it when it ends at bit 31 of the source (a right
-                // shift) or of the result (a left shift drops the rest)
-                bool lowClear = dstBit == 0 || srcBit == 0;
-                bool highClear = srcBit > dstBit ? srcBit + width == 32 : dstBit + width == 32;
-
-                if (!lowClear || !highClear)
-                {
-                    uint mask = (width == 32 ? 0xffffffffu : ((1u << width) - 1)) << dstBit;
-                    v = context.BitwiseAnd(v, Const((int)mask));
-                }
-
-                res = context.BitwiseOr(res, v);
-                i = j;
-            }
-
-            return res;
         }
 
         // POPC Rd, b: bit count (63: of the bitwise not)
@@ -2004,9 +1932,9 @@ namespace Ryujinx.Graphics.Shader.Instructions
         }
 
         // A three-input boolean function by its truth table (bit (a << 2 | b << 1 | c) ... as LOP3: a = 0xf0, b = 0xcc, c = 0xaa).
-        // Ounce2NX: in the short form LOP3's own search finds (Lop3Expression: one of its forms with the inputs swapped or
-        // negated), at most 4 operations besides NOTs, where the sum of minterms took up to 20 ANDs and ORs (5 and
-        // three NOTs for !a && b), which uam kept. The sum is the fallback. `o2n_xlate selftest` checks all 256 tables on all 8 inputs.
+        // PKP2NX: Ryujinx has a table of short forms for LOP3 (Lop3Expression), and a predicate is as good an input as a register: with it no function
+        // takes more than four ANDs, ORs or XORs. The sum over the ones of the table, which can take five times that, is for
+        // functions it does not know. PredLutTest.cs goes through all of them
         internal static Operand APredLut(EmitterContext context, Operand a, Operand b, Operand c, int lut)
         {
             lut &= 0xff;
@@ -2021,12 +1949,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 return Const(IrConsts.True);
             }
 
-            Operand res = Lop3Expression.GetFromTruthTable(context, a, b, c, lut);
-
-            if (res != null)
+            if (Lop3Expression.GetFromTruthTable(context, a, b, c, lut) is Operand shortForm)
             {
-                return res;
+                return shortForm;
             }
+
+            Operand res = null;
 
             for (int m = 0; m < 8; m++)
             {

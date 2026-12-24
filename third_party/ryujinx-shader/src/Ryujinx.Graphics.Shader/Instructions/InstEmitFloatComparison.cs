@@ -539,6 +539,27 @@ namespace Ryujinx.Graphics.Shader.Instructions
             context.Copy(Register(destPredInv, RegisterType.Predicate), p1Res);
         }
 
+        // PKP2NX: the one comparison that also says what an "or not a number" condition asks. An ordered comparison is false with a NaN, so its
+        // negation is true; "not equal" is true with a NaN as it is. Null for the ordered conditions, and for "equal or
+        // not a number": its opposite would be an ordered "not equal", which GLSL does not have
+        private static (Instruction Inst, bool Negate)? UnorderedFromOpposite(FComp cond)
+        {
+            if ((cond & FComp.Nan) == 0)
+            {
+                return null;
+            }
+
+            return (cond & ~FComp.Nan) switch
+            {
+                FComp.Ne => (Instruction.CompareNotEqual, false),
+                FComp.Ge => (Instruction.CompareLess, true),
+                FComp.Gt => (Instruction.CompareLessOrEqual, true),
+                FComp.Le => (Instruction.CompareGreater, true),
+                FComp.Lt => (Instruction.CompareGreaterOrEqual, true),
+                _ => null,
+            };
+        }
+
         private static Operand GetFPComparison(EmitterContext context, FComp cond, Operand srcA, Operand srcB, Instruction fpType = Instruction.FP32)
         {
             Operand res;
@@ -560,23 +581,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
                     res = context.BitwiseNot(res);
                 }
             }
-            else if ((cond & FComp.Nan) != 0 && (cond & ~FComp.Nan) != FComp.Eq &&
-                     context.TranslatorContext.GpuAccessor.QueryHostNegatedFloatCompareIsUnordered())
+            else if (context.TranslatorContext.GpuAccessor.QueryHostNegatedFloatCompareIsUnordered() && UnorderedFromOpposite(cond) is { } opposite)
             {
-                // Ounce2NX: an unordered comparison as the negation of the ordered opposite (LTU is !(a >= b)), or NEU as a != b,
-                // where the host keeps those unordered: one comparison instead of three and two ORs (EQU keeps the isnan form)
-                Instruction inst = (cond & ~FComp.Nan) switch
-                {
-                    FComp.Lt => Instruction.CompareGreaterOrEqual,
-                    FComp.Le => Instruction.CompareGreater,
-                    FComp.Gt => Instruction.CompareLessOrEqual,
-                    FComp.Ne => Instruction.CompareNotEqual,
-                    FComp.Ge => Instruction.CompareLess,
-                    _ => throw new ArgumentException($"Unexpected condition \"{cond}\"."),
-                };
-                res = context.Add(inst | fpType, Local(), srcA, srcB);
+                res = context.Add(opposite.Inst | fpType, Local(), srcA, srcB);
 
-                if ((cond & ~FComp.Nan) != FComp.Ne)
+                if (opposite.Negate)
                 {
                     res = context.BitwiseNot(res);
                 }
