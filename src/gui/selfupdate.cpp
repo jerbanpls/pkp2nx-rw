@@ -213,7 +213,7 @@ void downloadAppUpdate(bool test)
     }
     startFetchTask("app-update", args, [](const Task& t) {
         if (!t.ok) {
-            alert("The update did not download", t.error + (t.fix.empty() ? "" : " " + t.fix));
+            alert("The update did not download", t.trouble.text + (t.trouble.fix.empty() ? "" : " " + t.trouble.fix));
             return;
         }
         std::string state = t.result["state"].str();

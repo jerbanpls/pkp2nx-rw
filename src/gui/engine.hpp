@@ -91,7 +91,10 @@ std::string enginePath(const std::string& repo);
 std::string newestCheckoutWithGames(const std::string& exclude);
 bool checkoutHasRuntime(const std::string& repo);
 std::string checkoutOrigin(const std::string& repo);
-std::string checkoutSource(const std::string& repo, std::string* commit = nullptr);
+// Of one the app downloaded, in words and as a commit ("?" when its note about that is damaged).
+// Both are empty for any other.
+std::string checkoutSource(const std::string& repo);
+std::string checkoutCommit(const std::string& repo);
 bool checkoutTrusted(const std::string& repo);
 void trustCheckout(const std::string& repo);
 
@@ -107,16 +110,28 @@ bool bundledToolsReady();
 
 constexpr int PROTOCOL_MAJOR = 1;
 
-// Whom a started command tells how it goes; every callback runs on the UI thread.
+// Why something failed: a word for the app to go by, and for the reader what happened and what
+// can be done about it (which may be nothing).
+struct Trouble
+{
+    std::string code;
+    std::string text;
+    std::string fix;
+};
+
+// Whom a started command tells how it goes, on the UI thread. What nobody wants is left empty.
+// First any number of onProgress, then onResult or onTrouble, last and in any case onEnd.
 struct Call
 {
-    std::function<void(const json::Value& line)> progress;
-    std::function<void(const json::Value& data)> result;
-    std::function<void(const std::string& code, const std::string& text, const std::string& fix)>
-        error;
-    std::function<void(bool ok)> done;
-    std::shared_ptr<std::string> header;
+    std::function<void(const json::Value&)> onProgress;
+    std::function<void(const json::Value&)> onResult;
+    std::function<void(const Trouble&)> onTrouble;
+    std::function<void(bool ok)> onEnd;
+
+    // For run() itself: the checkout it is for, and the command line of a background query,
+    // which goes into the log only when there is something to say about it.
     std::string repo;
+    std::shared_ptr<std::string> unlogged;
 };
 
 // Both give the command's number, 0 when it could not start.

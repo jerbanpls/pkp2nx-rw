@@ -31,6 +31,8 @@ class Process
     int wait();
 
   private:
+    bool readMore();
+
 #ifdef _WIN32
     void* out     = nullptr; // the read end of its output
     void* process = nullptr;

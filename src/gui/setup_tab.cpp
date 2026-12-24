@@ -425,7 +425,7 @@ class SetupTab : public brls::Box
             buildSt->setText("Waits for the title build.", desk::color::text2());
         else if (!t.ran)
             buildSt->clear();
-        else if (!t.ok && t.code == "stopped")
+        else if (!t.ok && t.trouble.code == "stopped")
             buildSt->setText("Stopped.", desk::color::text2());
         else if (t.ok)
             buildSt->setText("Built.", desk::color::ok());
@@ -433,7 +433,7 @@ class SetupTab : public brls::Box
             buildSt->clear();
 
         if (!building)
-            buildProb->set((t.ran && !t.ok && t.code != "stopped") ? &t : nullptr);
+            buildProb->set((t.ran && !t.ok && t.trouble.code != "stopped") ? &t : nullptr);
     }
 
     void refreshChecks()
@@ -483,7 +483,7 @@ class SetupTab : public brls::Box
         // Build cache key
         std::string key;
         if (doc.ran && !doc.ok)
-            key += "!" + doc.code + doc.error;
+            key += "!" + doc.trouble.code + doc.trouble.text;
         for (size_t i = 0; i < list.size(); ++i)
         {
             key += list[i]["id"].str() + "=" + list[i]["status"].str() +
@@ -513,7 +513,7 @@ class SetupTab : public brls::Box
 
         if (doc.ran && !doc.ok)
         {
-            if (doc.code == "no_repo")
+            if (doc.trouble.code == "no_repo")
             {
                 auto* p = desk::panel();
                 auto* b = desk::body("Choose a checkout first.");
@@ -531,7 +531,7 @@ class SetupTab : public brls::Box
             pr->set(&doc);
             p->addView(pr);
 
-            if (doc.code == "no_python")
+            if (doc.trouble.code == "no_python")
             {
                 auto* pf = new desk::PathField(
                     "Python 3.10 or newer",
@@ -550,7 +550,7 @@ class SetupTab : public brls::Box
                 pf->setMarginTop(desk::gap::m);
                 p->addView(pf);
             }
-            else if (doc.code == "untrusted")
+            else if (doc.trouble.code == "untrusted")
             {
                 auto* btn = desk::button("Confirm\u2026", desk::Kind::Primary,
                                          []() { askTrust(settings().repo, []() { afterTools(); }); });

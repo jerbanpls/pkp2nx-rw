@@ -34,28 +34,18 @@ std::wstring toWide(const std::string& s)
     return std::filesystem::u8path(s).wstring();
 }
 
+// Windows' own words for an error, with its number.
 std::string winErrorText(DWORD code)
 {
-    wchar_t* msg = nullptr;
-    DWORD len    = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM |
-                                      FORMAT_MESSAGE_IGNORE_INSERTS,
-                                  nullptr, code, 0, reinterpret_cast<wchar_t*>(&msg), 0, nullptr);
-    std::string out;
-    if (len > 0 && msg)
-    {
-        std::wstring ws(msg, len);
-        while (!ws.empty() && (ws.back() == L'\r' || ws.back() == L'\n' || ws.back() == L' '))
-            ws.pop_back();
-        LocalFree(msg);
-        out = std::filesystem::path(ws).u8string() + " (error " + std::to_string(code) + ")";
-    }
-    else
-    {
-        if (msg)
-            LocalFree(msg);
-        out = "error " + std::to_string(code);
-    }
-    return out;
+    const std::string number = "error " + std::to_string(code);
+    wchar_t words[1024]; // the call puts the end mark
+    DWORD length = FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+                                  code, 0, words, static_cast<DWORD>(std::size(words)), nullptr);
+    while (length > 0 && std::wcschr(L"\r\n ", words[length - 1]))
+        --length;
+    if (length == 0)
+        return number;
+    return std::filesystem::path(std::wstring(words, length)).u8string() + " (" + number + ")";
 }
 
 std::wstring quoteArg(const std::wstring& arg)
@@ -372,55 +362,47 @@ bool Process::start(const std::vector<std::string>& argv, const EnvList& env, st
 #endif
 }
 
+// Waits for more output and adds it to `buf`. False at its end.
+bool Process::readMore()
+{
+    char block[4096];
+#ifdef _WIN32
+    DWORD count = 0;
+    if (!out || !ReadFile(static_cast<HANDLE>(out), block, sizeof(block), &count, nullptr))
+        count = 0;
+#else
+    ssize_t count;
+    do
+        count = read(fd, block, sizeof(block));
+    while (count < 0 && errno == EINTR);
+    count = std::max<ssize_t>(count, 0);
+#endif
+    buf.append(block, static_cast<size_t>(count));
+    return count > 0;
+}
+
 bool Process::readLine(std::string& line)
 {
-    while (true)
+    size_t seen = 0; // in `buf`, without a line's end
+    size_t end;
+    while ((end = buf.find('\n', seen)) == std::string::npos)
     {
-        size_t nl = buf.find('\n');
-        if (nl != std::string::npos)
-        {
-            line = buf.substr(0, nl);
-#ifdef _WIN32
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-#endif
-            buf.erase(0, nl + 1);
-            return true;
-        }
-
+        seen = buf.size();
+        eof  = eof || !readMore();
         if (eof)
         {
-            if (buf.empty())
-                return false;
-            line = std::move(buf);
-            buf.clear();
-            return true;
+            // What is left is a line without an end.
+            line = std::exchange(buf, {});
+            return !line.empty();
         }
-
-        char chunk[4096];
-#ifdef _WIN32
-        DWORD got = 0;
-        if (!out || !ReadFile(static_cast<HANDLE>(out), chunk, sizeof(chunk), &got, nullptr) ||
-            got == 0)
-        {
-            eof = true;
-            continue;
-        }
-        buf.append(chunk, got);
-#else
-        ssize_t got = -1;
-        do
-        {
-            got = read(fd, chunk, sizeof(chunk));
-        } while (got < 0 && errno == EINTR);
-        if (got <= 0)
-        {
-            eof = true;
-            continue;
-        }
-        buf.append(chunk, static_cast<size_t>(got));
-#endif
     }
+    line.assign(buf, 0, end);
+#ifdef _WIN32
+    if (!line.empty() && line.back() == '\r')
+        line.pop_back();
+#endif
+    buf.erase(0, end + 1);
+    return true;
 }
 
 int Process::wait()

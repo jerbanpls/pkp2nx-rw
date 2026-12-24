@@ -298,9 +298,9 @@ class SettingsTab : public brls::Box
         }
         else if (t.ran && !t.ok)
         {
-            std::string msg = t.error.empty() ? "The check failed."
-                                              : (t.error + (t.fix.empty() ? "" : " " + t.fix));
-            updateStatus->setText(msg, desk::color::warn());
+            const auto& [code, what, fix] = t.trouble;
+            updateStatus->setText(what.empty() ? "The check failed." : fix.empty() ? what : what + " " + fix,
+                                  desk::color::warn());
         }
         else if (state == "up_to_date")
         {

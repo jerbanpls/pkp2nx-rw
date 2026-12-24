@@ -343,8 +343,8 @@ void pickedIcon(const std::string& folder, const std::string& picture)
         std::string why;
         const std::string made = icon::fileFor(picture, dir, folder, inUse, ffmpeg, why);
         brls::sync([folder, key, run, made, why] {
-            const bool current = endLocalTask(key, run, made.empty() ? "bad_icon" : "", why);
-            if (current && !made.empty()) {
+            const Trouble trouble = made.empty() ? Trouble{ "bad_icon", why, "" } : Trouble{};
+            if (endLocalTask(key, run, trouble) && !made.empty()) {
                 setLocal(folder, "icon", made);
             }
         });
@@ -1167,11 +1167,11 @@ class GameStep
         const bool shown      = showsTask(g, key);
         const bool busy       = t.running && showsWork() && shown;
         const bool over       = t.ran && !busy && shown;
-        const bool stopped    = over && !t.ok && t.code == "stopped";
+        const bool stopped    = over && !t.ok && t.trouble.code == "stopped";
         // "job_stopped": the shader step says that itself.
         const Run run{ key,     t,
                        busy,    over && t.ok,
-                       stopped, over && !t.ok && !stopped && t.code != "job_stopped" };
+                       stopped, over && !t.ok && !stopped && t.trouble.code != "job_stopped" };
 
         Look l;
         l.isNow = isNow;
@@ -1464,7 +1464,7 @@ class DumpStep : public EngineStep
             if (last.nup.empty()) {
                 return;
             }
-            if (t.ran && !t.ok && !t.running && t.code == "stopped") {
+            if (t.ran && !t.ok && !t.running && t.trouble.code == "stopped") {
                 extractNup(folder, last.nup, last.parent);
                 return;
             }
@@ -1515,7 +1515,7 @@ class DumpStep : public EngineStep
   private:
     void lookAtNup(const Run& run, bool free, Look& l)
     {
-        const std::string& code = run.task.code;
+        const std::string& code = run.task.trouble.code;
         const bool nup    = run.is("nup:");
         const bool again  = nup && !g_nups[folder].nup.empty();
         const bool goOn   = again && run.stopped;
@@ -2459,7 +2459,7 @@ class GameList
             return "?";
         }
         if (!t.ok) {
-            return "!" + t.error;
+            return "!" + t.trouble.text;
         }
         const json::Value& games = t.result["games"];
         std::string out          = showExperimental() ? "ok:+," : "ok:";
@@ -2489,7 +2489,7 @@ class GameList
             return button("Open Setup", kind, [] { goTo(Screen::Setup); });
         };
         if (t.ran && !t.ok) {
-            if (t.code == "no_repo") { // a first start
+            if (t.trouble.code == "no_repo") { // a first start
                 addNotice(body, "No checkout yet",
                           "Choose the folder of a PKP2NX clone under Setup.", color::text(),
                           toSetup(Kind::Primary));
@@ -2749,7 +2749,7 @@ class GameList
             add(buildText(watch));
         } else if (state.ran && !state.ok) {
             setLight(r, color::bad(), "Problem");
-            line = tidy(sentence(state.error));
+            line = tidy(sentence(state.trouble.text));
         } else if (g.all["warnings"].size() > 0) {
             setLight(r, color::warn(), "Pack missing");
         } else if (steps.done.empty()) {

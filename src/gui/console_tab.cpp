@@ -622,7 +622,7 @@ class ConsoleTab : public brls::Box
         desk::enable(lsfgShowBtn, prevT.ran && prevT.ok && !prevT.running);
         desk::enable(lsfgInstallBtn,
                      prevT.ran && prevT.ok && !prevT.running && !instT.running && !busy && ready);
-        if (instT.running || !instT.error.empty() || (instT.ran && instT.ok))
+        if (instT.running || !instT.trouble.text.empty() || (instT.ran && instT.ok))
             updateTaskNote(instT, lsfgSt, lsfgProb, "Installed to lsfg/cache/ in the PKP2NX folder.");
         else
             updateTaskNote(prevT, lsfgSt, lsfgProb, prevT.result["preview"].str());

@@ -315,10 +315,8 @@ brls::Activity* mainActivity()
     brls::sync([]() { checkAppUpdateAtStart(); });
 
     const std::string& repo = settings().repo;
-    std::string commit;
-    std::string src      = checkoutSource(repo, &commit);
-    bool olderBundledApp = !src.empty() && checkoutOrigin(repo) == "app" &&
-                           commit != payloadCommit();
+    const bool olderBundledApp =
+        checkoutOrigin(repo) == "app" && checkoutCommit(repo) != payloadCommit();
 
     if (!payloadCommit().empty() &&
         (enginePath(repo).empty() || olderBundledApp || (usingBundled() && !bundledToolsReady())))
