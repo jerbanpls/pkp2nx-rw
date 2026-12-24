@@ -31,7 +31,14 @@ NVGcolor bad();
 constexpr float SIDE  = 88.0f;
 constexpr float INSET = 20.0f;
 
-// Puts the colours and sizes into borealis' theme and style.
+// ---- The start of the app ----
+
+// -d on the command line: borealis tells more in its log.
+void readArguments(int argc, char* argv[]);
+// Starts borealis with this language and opens the window. False, with a line in the log, when
+// it cannot.
+bool openWindow(const std::string& locale);
+// Puts the colours and sizes into borealis' theme and style; both apps are dark.
 void applyStyle();
 
 // ---- Views to build a page from ----
