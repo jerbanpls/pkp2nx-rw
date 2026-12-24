@@ -2,6 +2,7 @@
 // Copyright (C) 2026 PKP2NX contributors
 
 #include "engine.hpp"
+#include "paths.hpp"
 
 #include "proc.hpp"
 
@@ -1007,7 +1008,12 @@ std::string redact(const std::string& text)
     std::string clean = text;
     for (const auto& kind : kPrivate)
         clean = std::regex_replace(clean, kind.found, kind.instead);
-    return clean;
+#ifdef _WIN32
+    static const std::string home = getEnv("USERPROFILE");
+#else
+    static const std::string home = getEnv("HOME");
+#endif
+    return withoutHome(clean, home);
 }
 
 namespace

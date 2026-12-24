@@ -14,6 +14,8 @@ released.
   starts, or with **Use it at this app's version** under Setup.
 - **Desktop app: Copy the title only** shows its progress, a Stop button and, if it
   fails, the reason.
+- **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
+  so a copied log does not tell your account name.
 
 ## PKP1.4-pre3
 

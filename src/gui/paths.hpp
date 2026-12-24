@@ -12,4 +12,6 @@ bool inWsl();
 // The path meant by the text, for this computer, or for one named by home and wsl.
 std::string typedPath(const std::string& text);
 std::string typedPath(const std::string& text, const std::string& home, bool wsl);
+// The text with ~ wherever it names the home folder, whose name is often a person's.
+std::string withoutHome(const std::string& text, const std::string& home);
 } // namespace o2n::gui
