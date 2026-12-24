@@ -7,9 +7,6 @@
 
 #include "o2n/commit.h"
 
-extern O2nCommit g_o2n_commit;
-extern void *o2n_memset_orig(void *dst, int c, size_t n);
-
 O2nZeroFill g_o2n_zero_fill = {0};
 
 static void fill_zero_cb(void *ctx, uint64_t addr, uint64_t size)
