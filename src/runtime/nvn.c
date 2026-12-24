@@ -7032,12 +7032,17 @@ CANNOT(SetComputeEnableConditional, U_CONDITIONAL) /* SetCopyEnableConditional t
 
 /* --- render targets, viewports, clears ---------------------------------------------------------- */
 
-/* Fills in a texture and its view, both possibly NULL. */
-static void target(RecTarget *r, const NvnTex *t, const NvnView *v)
+/* A texture and its view as a record has them, both possibly NULL. */
+static RecTarget target(const NvnTex *t, const NvnView *v)
 {
-    r->tex = t ? tex_slot(t) : 0;
-    r->reserved = 0;
-    r->view = v ? *v : (NvnView){0};
+    RecTarget r = {0};
+    if (t) {
+        r.tex = tex_slot(t);
+    }
+    if (v) {
+        r.view = *v;
+    }
+    return r;
 }
 
 static void nvnCommandBufferSetRenderTargets(O2nNvnCmd *c, int n, const NvnTex *const *color,
@@ -7053,13 +7058,13 @@ static void nvnCommandBufferSetRenderTargets(O2nNvnCmd *c, int n, const NvnTex *
     r->reserved = 0;
     /* What is drawn makes data the CPU tiled into them old. */
     tiled_drop(depth, true);
-    target(&r->depth, depth, depth_view);
+    r->depth = target(depth, depth_view);
     for (int i = 0; i < 8; i++) {
         const NvnTex *t = i < n && color ? color[i] : NULL;
         if (t) {
             tiled_drop(t, true);
         }
-        target(&r->color[i], t, i < n && color_view ? color_view[i] : NULL);
+        r->color[i] = target(t, i < n && color_view ? color_view[i] : NULL);
     }
 }
 
@@ -7181,7 +7186,7 @@ static void nvnCommandBufferClearTexture(O2nNvnCmd *c, const NvnTex *t, const Nv
     tex_gpu_written(t, "a texture clear");
     RecClearTex *r = o2n_nvn_cmd_put(c, OP_CLEAR_TEX, sizeof(*r));
     if (r) {
-        target(&r->dst, t, v);
+        r->dst = target(t, v);
         r->r = *region;
         r->mask = (uint32_t)mask;
         r->reserved = 0;
@@ -7648,30 +7653,30 @@ static void nvnCommandBufferDispatchComputeIndirect(O2nNvnCmd *c, uint64_t args)
 
 /* --- copies ---------------------------------------------------------------------------------------------- */
 
-/* Data that the CPU tiled or that is watched may be where the GPU writes. */
-static void range_gpu_written(uint64_t dst, uint64_t n)
+/* game_buf_addr for n bytes that the GPU will write: they may be where data
+   lies that the CPU tiled, or that is watched. */
+static uint64_t written_addr(uint64_t a, uint64_t n, const char *what, bool *noted)
 {
-    watch_copied(dst, n);
-    tiled_copied(dst, n);
+    const uint64_t gpu = game_buf_addr(a, n, what, noted);
+    watch_copied(gpu, n);
+    tiled_copied(gpu, n);
+    return gpu;
 }
 
 static void nvnCommandBufferCopyBufferToBuffer(O2nNvnCmd *c, uint64_t src, uint64_t dst, size_t n,
                                                int flags)
 {
-    static bool noted_src, noted_dst;
-    src = game_buf_addr(src, n, "CopyBufferToBuffer source", &noted_src);
-    dst = game_buf_addr(dst, n, "CopyBufferToBuffer destination", &noted_dst);
-    range_gpu_written(dst, n);
-    RECORD(c, OP_COPY_BUF, RecCopyBuf, .src = src, .dst = dst, .size = n,
-           .flags = (uint32_t)flags);
+    static bool noted[2];
+    const uint64_t from = game_buf_addr(src, n, "CopyBufferToBuffer source", &noted[0]);
+    const uint64_t to = written_addr(dst, n, "CopyBufferToBuffer destination", &noted[1]);
+    RECORD(c, OP_COPY_BUF, RecCopyBuf, from, to, n, (uint32_t)flags);
 }
 
 static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, uint32_t value)
 {
     static bool noted;
-    dst = game_buf_addr(dst, n, "ClearBuffer destination", &noted);
-    range_gpu_written(dst, n);
-    RECORD(c, OP_CLEAR_BUF, RecClearBuf, .dst = dst, .size = n, .value = value);
+    const uint64_t to = written_addr(dst, n, "ClearBuffer destination", &noted);
+    RECORD(c, OP_CLEAR_BUF, RecClearBuf, to, n, value);
 }
 
 /* The bytes of a buffer that a copy to or from region r of t covers, with the
@@ -7700,7 +7705,7 @@ static void nvnCommandBufferCopyBufferToTexture(O2nNvnCmd *c, uint64_t src, cons
         r->src = src;
         r->row = c->copy_row;
         r->image = c->copy_image;
-        target(&r->dst, t, v);
+        r->dst = target(t, v);
         r->r = *region;
         r->flags = (uint32_t)flags;
     }
@@ -7711,21 +7716,11 @@ static void nvnCommandBufferCopyTextureToBuffer(O2nNvnCmd *c, const NvnTex *t, c
                                                 int flags)
 {
     static bool noted;
-    const uint64_t n = region_bytes(c, t, region);
-    dst = game_buf_addr(dst, n, "CopyTextureToBuffer destination", &noted);
-    if (n) {
-        range_gpu_written(dst, n);
-    }
-    RecCopyT2B *r = o2n_nvn_cmd_put(c, OP_COPY_T2B, sizeof(*r));
-    if (r) {
-        target(&r->src, t, v);
-        r->r = *region;
-        r->flags = (uint32_t)flags;
-        r->reserved = 0;
-        r->dst = dst;
-        r->row = c->copy_row;
-        r->image = c->copy_image;
-    }
+    const uint64_t n = region_bytes(c, t, region); /* 0: not known, so nothing to look for */
+    const uint64_t to = (n ? written_addr : game_buf_addr)(
+        dst, n, "CopyTextureToBuffer destination", &noted);
+    RECORD(c, OP_COPY_T2B, RecCopyT2B, .src = target(t, v), .r = *region,
+           .flags = (uint32_t)flags, .dst = to, .row = c->copy_row, .image = c->copy_image);
 }
 
 /* One side of a copy between textures: is it one whole level, *level? */
@@ -7773,33 +7768,27 @@ static bool level_match(const NvnTex *s, const RecTarget *from, const NvnCopyReg
     return true;
 }
 
-/* mark, REC_T2T_*: the game's copy, or one that stands in for DLSS. */
-static void put_t2t(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv, const NvnCopyRegion *sr,
-                    const NvnTex *d, const NvnView *dv, const NvnCopyRegion *dr, int flags,
-                    uint32_t mark)
+/* Records a copy between textures; d is the one it writes. */
+static void put_t2t(O2nNvnCmd *c, const NvnTex *d, const RecCopyT2T *copy)
 {
-    RecTarget from, to;
-    NvnCopyRegion dst = *dr;
-    target(&from, s, sv);
-    target(&to, d, dv);
-    if (mark == REC_T2T_COPY && !level_match(s, &from, sr, d, &to, &dst)) {
-        return;
-    }
     tex_gpu_written(d, "a GPU texture-to-texture copy");
     RecCopyT2T *r = o2n_nvn_cmd_put(c, OP_COPY_T2T, sizeof(*r));
     if (r) {
-        r->src = from;
-        r->dst = to;
-        r->sr = *sr;
-        r->dr = dst;
-        r->flags = (uint32_t)flags;
-        r->mark = mark;
+        *r = *copy;
     }
 }
-CMD(CopyTextureToTexture,
-    (const NvnTex *s, const NvnView *sv, const NvnCopyRegion *sr, const NvnTex *d,
-     const NvnView *dv, const NvnCopyRegion *dr, int flags),
-    put_t2t(c, s, sv, sr, d, dv, dr, flags, REC_T2T_COPY))
+
+static void nvnCommandBufferCopyTextureToTexture(O2nNvnCmd *c, const NvnTex *s, const NvnView *sv,
+                                                 const NvnCopyRegion *sr, const NvnTex *d,
+                                                 const NvnView *dv, const NvnCopyRegion *dr,
+                                                 int flags)
+{
+    RecCopyT2T copy = {.src = target(s, sv), .dst = target(d, dv), .sr = *sr, .dr = *dr,
+                       .flags = (uint32_t)flags, .mark = REC_T2T_COPY};
+    if (level_match(s, &copy.src, sr, d, &copy.dst, &copy.dr)) {
+        put_t2t(c, d, &copy);
+    }
+}
 
 /* The Tiled ones too: on the console they do the same within its tiled
    cache; here it is done after the pass. */
@@ -7807,11 +7796,7 @@ static void nvnCommandBufferDownsampleTextureView(O2nNvnCmd *c, const NvnTex *s,
                                                   const NvnTex *d, const NvnView *dv)
 {
     tex_gpu_written(d, "a multisample resolve");
-    RecResolve *r = o2n_nvn_cmd_put(c, OP_RESOLVE, sizeof(*r));
-    if (r) {
-        target(&r->src, s, sv);
-        target(&r->dst, d, dv);
-    }
+    RECORD(c, OP_RESOLVE, RecResolve, target(s, sv), target(d, dv));
 }
 CMD(Downsample, (const NvnTex *s, const NvnTex *d),
     nvnCommandBufferDownsampleTextureView(c, s, NULL, d, NULL))
@@ -7911,14 +7896,19 @@ static uint64_t event_gpu(const NvnEvent *e)
     return gpu;
 }
 
+/* Records what the GPU does with an event; r has all but its address. */
+static void put_event(O2nNvnCmd *c, const NvnEvent *e, RecEvent r)
+{
+    r.gpu = event_gpu(e);
+    if (r.gpu) {
+        RECORD(c, OP_EVENT, RecEvent, r.gpu, r.wait, r.mode, r.loc, r.value);
+    }
+}
+
 static void nvnCommandBufferSignalEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, int where,
                                         int flags, uint32_t value)
 {
-    const uint64_t gpu = event_gpu(e);
-    if (gpu) {
-        RECORD(c, OP_EVENT, RecEvent, .gpu = gpu, .mode = (uint32_t)mode, .loc = (uint32_t)where,
-               .value = value);
-    }
+    put_event(c, e, (RecEvent){.mode = (uint32_t)mode, .loc = (uint32_t)where, .value = value});
 }
 
 /* With the game's mode: 0 is this very value and not "this or later", as on
@@ -7927,11 +7917,7 @@ static void nvnCommandBufferSignalEvent(O2nNvnCmd *c, const NvnEvent *e, int mod
    the last frame's values must not do. */
 static void nvnCommandBufferWaitEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, uint32_t value)
 {
-    const uint64_t gpu = event_gpu(e);
-    if (gpu) {
-        RECORD(c, OP_EVENT, RecEvent, .gpu = gpu, .wait = 1, .mode = (uint32_t)mode,
-               .value = value);
-    }
+    put_event(c, e, (RecEvent){.wait = 1, .mode = (uint32_t)mode, .value = value});
 }
 
 /* --- device, queue and pool: the rest ---------------------------------------------------------- */
@@ -8619,9 +8605,11 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
                  out->format, p->reset ? "; the game starts its history anew" : "");
     }
     /* The mark is for nvn_dk.c dlss_upscale. */
+    const RecCopyT2T copy = {.src = target(in, NULL), .dst = target(out, NULL), .sr = s, .dr = d,
+                             .flags = NVN_COPY_LINEAR_FILTER, .mark = REC_T2T_DLSS};
     const int order = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE;
     nvnCommandBufferBarrier(c, order);
-    put_t2t(c, in, NULL, &s, out, NULL, &d, NVN_COPY_LINEAR_FILTER, REC_T2T_DLSS);
+    put_t2t(c, out, &copy);
     nvnCommandBufferBarrier(c, order);
 }
 
@@ -9064,19 +9052,20 @@ bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format)
 uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h)
 {
     const NvnTex *t = p;
-    if (!t || t->magic != NVN_TEX_MAGIC || !rgba || w <= 0 || w > t->width || h <= 0 ||
-        h > t->height) {
+    const bool ready = t && t->magic == NVN_TEX_MAGIC && rgba;
+    if (!ready || w < 1 || h < 1 || w > t->width || h > t->height) {
         return k_bad_input;
     }
-    const NvnCopyRegion all = {.width = w, .height = h, .depth = 1};
+    const NvnCopyRegion picture = {.width = w, .height = h, .depth = 1};
+    const size_t line = (size_t)w * 4;
     size_t row, bytes;
-    uint8_t *dst = texel_base(t, &all, &row, &bytes);
-    if (dst) {
-        copy_rows(dst, row, rgba, (size_t)w * 4, (size_t)w * 4, h);
-        return 0;
+    uint8_t *cpu = texel_base(t, &picture, &row, &bytes);
+    if (!cpu) { /* tiled: the GPU puts it in */
+        NvnCall c = {.op = NC_TEXELS, .a = {0, t->slot, 0}, .p = {NULL, &picture, rgba}};
+        return rpc(&c);
     }
-    NvnCall c = {.op = NC_TEXELS, .a = {0, t->slot, 0}, .p = {NULL, &all, rgba}};
-    return rpc(&c);
+    copy_rows(cpu, row, rgba, line, line, h);
+    return 0;
 }
 
 uint32_t o2n_nvn_movie_signal(void *p)
