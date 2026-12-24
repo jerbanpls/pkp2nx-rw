@@ -1324,8 +1324,10 @@ bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
     if (!g_up.tried) {
         up_setup(mode, false);
     }
-    if (!g_up.ready || mode != g_up.mode || (fsr1 && !fsr_images(target_w, target_h)) ||
-        !crop.w || !crop.h || dst.x + dst.w > target_w || dst.y + dst.h > target_h) {
+    /* Stuck: a check for float colour that never ended has a slice, and the wait
+       for that would not end either. */
+    if (!g_up.ready || g_up.stuck || mode != g_up.mode || !crop.w || !crop.h ||
+        !rect_in(dst, target_w, target_h) || (fsr1 && !fsr_images(target_w, target_h))) {
         return false;
     }
     DkImageView in, out;
