@@ -824,6 +824,29 @@ typedef struct NvnGate {
     uint64_t keep[O2N_PGATE_KEEP_MAX];
 } NvnGate;
 
+/* So far: groups that waited for a frame the game shows itself, and frames
+   that were shown because the group was full. */
+typedef struct NvnGateCounts {
+    uint64_t waited, forced;
+} NvnGateCounts;
+
+/* Frames of several steps of the game (frame_steps): by their number of steps,
+   and breaks in their row; and the limits in use. */
+typedef struct NvnStepCounts {
+    uint64_t by_k[O2N_PGATE_KMAX + 1];
+    uint64_t gaps;
+    uint32_t k_min, k_max;
+} NvnStepCounts;
+
+/* Why frames had one step: the places the profile's code gave (32 bits with
+   O2N_STEPS_ASK_ONE; 0: a free entry). */
+#define NVN_STEP_PLACES 16u
+typedef struct NvnOneStep {
+    uint32_t place[NVN_STEP_PLACES], count[NVN_STEP_PLACES];
+    uint32_t none, other; /* it gave none; one that has no entry */
+    uint32_t hidden;      /* the present gate had begun them as not shown */
+} NvnOneStep;
+
 /* The GPU time of a frame, for the game's own resolution controller
    (scene_gpu_time) and the runtime's (scene_size live). */
 typedef struct NvnGpuTime {
@@ -1088,11 +1111,11 @@ uint32_t o2n_nvn_feed_pick(uint64_t *ticks);
 bool     nvn_ft_active(void);
 void     nvn_ft_service(uint32_t event, uint32_t a, uint32_t b);
 bool     nvn_steps_on(void);
-void     nvn_steps_counts(uint64_t by_k[O2N_PGATE_KMAX + 1], uint64_t *gaps, uint32_t *k_min, uint32_t *k_max);
-uint32_t nvn_steps_where_take(uint32_t *where, uint32_t *n, uint32_t max, uint32_t *none, uint32_t *other, uint32_t *skipped);
+NvnStepCounts nvn_steps_counts(void);
+void     nvn_steps_one_take(NvnOneStep *out); /* since the last call */
 bool     nvn_pgate_on(void);
 uint32_t nvn_pgate_group(void);
-void     nvn_pgate_cycle(uint64_t *waited, uint64_t *forced);
+NvnGateCounts nvn_pgate_counts(void);
 
 /* The service thread (nvn_dk.c), and deko3d objects made through it. */
 uint32_t   o2n_nvn_dk_errors(void);

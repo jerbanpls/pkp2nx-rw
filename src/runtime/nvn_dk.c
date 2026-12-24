@@ -21625,8 +21625,7 @@ static void fp_gate_log(void)
         return;
     }
     static uint64_t unshown_last, dropped_last, recs_last, full_last, held_last, sent_last;
-    uint64_t waited, forced;
-    nvn_pgate_cycle(&waited, &forced);
+    const NvnGateCounts gate = nvn_pgate_counts();
     O2N_INFO_LONG("frame pacing: present gate: it now shows 1 frame in %u (for fps_limit %u: from "
                   "1 in %u to 1 in %u; raised %lu times so far, lowered %lu, %lu hitches not "
                   "counted). Shown frames that ended a group of 1: %lu, of 2: %lu, of 3: %lu, of "
@@ -21652,7 +21651,7 @@ static void fp_gate_log(void)
                          : "all that not each of the last 30 shown frames did";
     O2N_INFO("frame pacing: present gate: what runs is %s (%lu kept draws). So far %lu frames had "
              "to wait for one the game shows itself, and %lu were shown for the gate alone",
-             rule, UL(g_un_ran[UN_DRAW]), UL(waited), UL(forced));
+             rule, UL(g_un_ran[UN_DRAW]), UL(gate.waited), UL(gate.forced));
     const uint64_t recs = grown(&recs_last, g_rp[1].recs), full = grown(&full_last, g_un_full);
     const uint64_t quick = recs > full ? recs - full : 0;
     O2N_INFO("frame pacing: present gate: of the %lu records of frames not shown %lu only passed "
@@ -21689,32 +21688,34 @@ static void fp_steps_log(void)
         return;
     }
     static uint64_t steps_last[O2N_PGATE_KMAX + 1], gaps_last;
-    uint64_t steps[O2N_PGATE_KMAX + 1], gaps;
-    uint32_t k_min, k_max;
-    nvn_steps_counts(steps, &gaps, &k_min, &k_max);
+    const NvnStepCounts now = nvn_steps_counts();
+    uint64_t steps[O2N_PGATE_KMAX + 1];
     for (uint32_t i = 0; i <= O2N_PGATE_KMAX; i++) {
-        steps[i] = grown(&steps_last[i], steps[i]);
+        steps[i] = grown(&steps_last[i], now.by_k[i]);
     }
     O2N_INFO("frame pacing: frame steps: %lu frames of one step of the game, %lu of two, %lu of "
              "three, %lu of four (fps_limit %u: from %u to %u steps, a frame held for %u "
              "refresh(es)); after a gap %lu began anew",
-             UL(steps[1]), UL(steps[2]), UL(steps[3]), UL(steps[4]), g_o2n_gfx.fps_limit, k_min,
-             k_max, k_min, UL(grown(&gaps_last, gaps)));
-    enum { PLACES = 8 };
-    uint32_t where[PLACES], frames[PLACES], none, other, skipped;
-    const uint32_t places = nvn_steps_where_take(where, frames, PLACES, &none, &other, &skipped);
-    if (!places && !none && !other && !skipped) {
-        return;
-    }
+             UL(steps[1]), UL(steps[2]), UL(steps[3]), UL(steps[4]), g_o2n_gfx.fps_limit,
+             now.k_min, now.k_max, now.k_min, UL(grown(&gaps_last, now.gaps)));
+    enum { PLACES = 8 }; /* that the line has room for */
+    NvnOneStep one;
+    nvn_steps_one_take(&one);
     char buf[PLACES * 24 + 1];
     Text t = text_in(buf, sizeof(buf));
-    for (uint32_t i = 0; i < places; i++) {
-        text_add(&t, "%s0x%x %u", i ? ", " : "", where[i], frames[i]);
+    uint32_t places = 0;
+    for (uint32_t i = 0; i < NVN_STEP_PLACES && places < PLACES; i++) {
+        if (one.count[i]) {
+            text_add(&t, "%s0x%x %u", places++ ? ", " : "", one.place[i], one.count[i]);
+        }
+    }
+    if (!places && !one.none && !one.other && !one.hidden) {
+        return;
     }
     O2N_INFO_LONG("frame pacing: frame steps: where the frames of one step come from, as an offset "
                   "the profile's code gives: %s%sno place %u, places past these %u; the present "
                   "gate had begun %u of the frames as not shown",
-                  buf, places ? "; " : "", none, other, skipped);
+                  buf, places ? "; " : "", one.none, one.other, one.hidden);
 }
 
 /* The scene's GPU time (sgt_note) and the runtime's own scene size. */
