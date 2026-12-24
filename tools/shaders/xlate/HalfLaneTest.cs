@@ -214,7 +214,7 @@ static class HalfLaneTest
                 // A NaN constant half may come back with another payload.
                 if (got != want && !(IsNaN(want) && IsNaN(got)) && wrong++ < 10)
                 {
-                    Console.Error.WriteLine($"halflane: value {i} lane {lane}: the fold gives half 0x{got:x4}, the value holds 0x{want:x4}");
+                    Console.Error.WriteLine($"halflane: {(lane == 0 ? "low" : "high")} half of value {i}: {want:x4}, but folded to {got:x4}");
                 }
             }
         }
