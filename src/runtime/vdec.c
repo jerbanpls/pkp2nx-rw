@@ -1,17 +1,24 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
-/* nn::codec's video decoders for the game, in place of the SDK's, which needs
-   the Switch 2's decoder service (o2n/vdec.h). Here are the calls of a decoder
-   and the table that leads the SDK's functions to them. vdec_event.c has the
-   events, vdec_image.c the pictures, vdec_vpx.c the worker that decodes, and
-   src/common/vdec_core.c the rules of the protocol. That protocol, and the
-   types' magic values and sync handles, are as in nxnative's
-   dm/host/hle_codec_video.c (MIT).
+/* nn::codec's video decoders for the game, without the SDK's, which need the
+   Switch 2's decoder service.
 
-   All this runs on the game's threads: no libnx calls but plain SVCs, and
-   nothing of newlib but memcpy and memset. Memory is the worker's to make; a
-   call that needs some asks it and waits. */
+   A player registers output buffers and submits packets; it fetches a buffer
+   before its picture is there, waits for the sync handle that came with it,
+   reads the picture and releases the buffer. "No room" and "nothing yet" are
+   results it lives with, and an event says when to submit again.
+   That protocol, and the types' magic values and sync handles, are as in
+   nxnative's dm/host/hle_codec_video.c (MIT).
+
+   Here are the calls and the state. The rules of the queues are in
+   vdec_core.c, events and handles in vdec_event.c, pictures in vdec_image.c;
+   the thread in vdec_vpx.c decodes, and it alone makes and frees memory: these
+   calls run on the game's threads, with small stacks and without the C
+   library's heap.
+
+   g_vd.lk covers the state, and nothing is logged and no system call made with
+   it held. A decoder's rq is taken only without lk. */
 
 #include <string.h>
 #include <switch.h>
@@ -20,45 +27,58 @@
 #include "o2n/util.h"
 #include "vdec_priv.h"
 
-#define PACKET_MAX (16u << 20) /* a 4K key frame is far smaller */
+#define PACKET_MAX   (16ull << 20) /* no real packet comes near it */
+#define SUBMIT_TRIES 4
+#define ANSWER_NS    1000000000ll /* one wait for the worker, */
+#define ANSWER_LATE  5            /* and after how many it is worth a line */
+#define REFUSED_SAID 4            /* players run into a full queue all the time */
+
+#define TYPE_BYTES 0x38u /* what is ours of a DecoderType: head and event */
+_Static_assert(sizeof(VdTypeHead) <= VD_EVENT_OFF && VD_EVENT_OFF + 0x30 == TYPE_BYTES,
+               "the SDK's event lies behind the head");
+_Static_assert(VD_MAX_DEC < 0xff, "a key's low byte is the place, from 1");
 
 VdState g_vd = {.lk = O2N_SPIN_INIT};
-const char *const g_vd_codec[] = {"VP8", "VP9", "H.264", "AV1"};
+
+const char *const g_vd_codec[] = {
+    [VD_VP8] = "VP8", [VD_VP9] = "VP9", [VD_H264] = "H.264", [VD_AV1] = "AV1"};
 
 void o2n_vdec_set_sdk(const O2nVdecSdk *sdk)
 {
     g_vd.sdk = *sdk;
 }
 
+/* --- for all vdec files --------------------------------------------------------- */
+
 bool vd_once(int kind)
 {
-    static uint32_t told;
+    static uint32_t said;
     const uint32_t bit = 1u << kind;
-    return !(__atomic_fetch_or(&told, bit, __ATOMIC_RELAXED) & bit);
+    return !(__atomic_fetch_or(&said, bit, __ATOMIC_RELAXED) & bit);
 }
 
-/* --- the decoder of a type -------------------------------------------------- */
-
-/* The key in the game's DecoderType: the decoder's index + 1, and above it the
-   times that its place was used. */
-static uint32_t shown(uint32_t key)
+void vd_wake_worker(void)
 {
-    return key & 0xff;
+    /* The count first: a worker about to sleep then sees that it changed. */
+    __atomic_add_fetch(&g_vd.work, 1, __ATOMIC_RELEASE);
+    svcSignalToAddress(&g_vd.work, SignalType_Signal, 0, -1);
 }
 
 VdDec *vd_enter(void *type)
 {
-    const VdTypeHead *h = type;
-    if (!h || h->magic != VD_MAGIC || shown(h->key) - 1 >= VD_MAX_DEC) {
+    /* The game's memory: it only says where to look. */
+    const VdTypeHead head = type ? *(const VdTypeHead *)type : (VdTypeHead){0};
+    const uint32_t place = (head.key & 0xff) - 1;
+    if (head.magic != VD_MAGIC || place >= VD_MAX_DEC) {
         return NULL;
     }
-    VdDec *d = &g_vd.dec[shown(h->key) - 1];
+    VdDec *d = &g_vd.dec[place];
     o2n_spin_lock(&g_vd.lk);
-    if (d->key != h->key || d->quit) {
-        o2n_spin_unlock(&g_vd.lk);
-        return NULL;
+    if (d->key == head.key && !d->quit) {
+        return d;
     }
-    return d;
+    vd_leave();
+    return NULL;
 }
 
 void vd_leave(void)
@@ -66,156 +86,171 @@ void vd_leave(void)
     o2n_spin_unlock(&g_vd.lk);
 }
 
-/* What a step of the core did: pictures nobody shows any more, buffers that
-   were filled, and the submission-ready event. True: wake the notifier. */
 bool vd_apply(VdDec *d, const O2nVdFilled *f, const O2nVdDropped *drop, int ev, bool sdk)
 {
-    bool left = false;
-    const uint32_t gone = drop ? drop->n : 0;
-    for (uint32_t k = 0; k < gone; k++) {
-        const uint32_t p = drop->pic[k];
-        uint32_t *const refs = p < VD_MAX_FRAMES ? &g_vd.frm[p].refs : NULL;
-        if (refs && *refs) {
-            --*refs;
+    for (uint32_t k = 0; drop && k < drop->n; k++) {
+        /* A buffer that holds only the end of the stream has no picture. */
+        if (drop->pic[k] < VD_MAX_FRAMES && g_vd.frm[drop->pic[k]].refs) {
+            g_vd.frm[drop->pic[k]].refs--;
         }
     }
+    bool left = false; /* something for the notifier */
     for (uint32_t k = 0; f && k < f->n; k++) {
         left |= vd_event_filled(d, f->idx[k], sdk);
     }
-    return vd_event_dec(d, ev, sdk) || left;
+    left |= vd_event_dec(d, ev, sdk);
+    return left;
 }
 
-/* --- the worker --------------------------------------------------------------- */
-
-void vd_wake_worker(void)
+/* The end of a call that moved buffers or packets: what the core reported is
+   done, lk given back, and the worker looks whether it can go on. The call is on
+   a thread of the game, which sets events itself: nothing for the notifier. */
+static void finish(VdDec *d, const O2nVdFilled *filled, const O2nVdDropped *dropped, int ev)
 {
-    __atomic_add_fetch(&g_vd.work, 1, __ATOMIC_RELEASE);
-    svcSignalToAddress(&g_vd.work, SignalType_Signal, 0, -1);
+    vd_apply(d, filled, dropped, ev, true);
+    vd_leave();
+    vd_wake_worker();
 }
 
-/* Has the worker do something for d, and waits. False: it could not. */
+/* A decoder's number in the log. */
+static uint32_t number(const VdDec *d)
+{
+    return (uint32_t)(d - g_vd.dec) + 1;
+}
+
+/* --- requests to the worker ------------------------------------------------------- */
+
+/* Has the worker do what (VD_REQ_*) and says how it went. It waits however long
+   that takes: to go on alone would free or use memory the worker is still in. */
 static bool ask_worker(VdDec *d, uint32_t what, uint32_t slot, uint64_t size)
 {
-    uint32_t still, seconds = 0;
-    o2n_spin_lock(&d->rq); /* one request at a time */
+    o2n_spin_lock(&d->rq);
     d->req_ok = 0;
     d->req_size = size;
     d->req_slot = slot;
     __atomic_store_n(&d->req, what, __ATOMIC_RELEASE);
     vd_wake_worker();
-    while ((still = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE))) {
-        svcWaitForAddress(&d->req, ArbitrationType_WaitIfEqual, (s32)still, 1000000000);
-        if (++seconds == 5) {
+
+    uint32_t waits = 0, open;
+    while ((open = __atomic_load_n(&d->req, __ATOMIC_ACQUIRE)) != VD_REQ_NONE) {
+        svcWaitForAddress(&d->req, ArbitrationType_WaitIfEqual, open, ANSWER_NS);
+        if (++waits == ANSWER_LATE) {
             O2N_ERR("vdec: decoder %u: the worker has not answered request %u for 5 s",
-                    shown(d->key), what);
+                    number(d), what);
         }
     }
-    const bool done = __atomic_load_n(&d->req_ok, __ATOMIC_ACQUIRE);
+    /* Before rq is free: the next request writes over it. */
+    const bool done = __atomic_load_n(&d->req_ok, __ATOMIC_ACQUIRE) != 0;
     o2n_spin_unlock(&d->rq);
     return done;
 }
 
-/* --- from Initialize to Finalize ------------------------------------------------ */
+/* --- a decoder's life --------------------------------------------------------------- */
 
-static uint32_t vd_nothing(void)
+/* The first free place, taken for a decoder; NULL: all are in use. */
+static VdDec *place_take(void *type, int codec, uint16_t w, uint16_t h)
 {
-    return 0;
-}
-
-/* The runtime's decoder keeps nothing in the game's work buffer. */
-static uint32_t vd_work_buffer(uint64_t *size, uint64_t *align)
-{
-    *size = 0x1000;
-    *align = 0x1000;
-    return 0;
-}
-
-/* A free place for a decoder, taken; NULL: there is none. */
-static VdDec *claim(void *type, int codec, uint16_t w, uint16_t h)
-{
-    VdDec *d = NULL;
     o2n_spin_lock(&g_vd.lk);
-    for (uint32_t k = 0; k < VD_MAX_DEC && !d; k++) {
-        VdDec *at = &g_vd.dec[k];
-        if (at->key || __atomic_load_n(&at->req, __ATOMIC_ACQUIRE)) {
-            continue;
-        }
-        d = at;
-        d->gen++;
-        d->key = (k + 1) | (d->gen & 0xffffff) << 8;
-        d->codec = codec;
-        d->w = w;
-        d->h = h;
-        d->type = type;
-        d->event = (uint8_t *)type + VD_EVENT_OFF;
-        d->ev_pend = d->quit = false;
-        d->dec_n = d->dec_ns = d->dec_max = d->cvt_ns = d->nopic = 0;
-        d->props_early = d->once = 0;
-        o2n_vd_init(&d->c);
+    VdDec *d = g_vd.dec;
+    /* The worker clears the key first and answers the request after it: until
+       then the place is still being used. */
+    while (d < &g_vd.dec[VD_MAX_DEC] &&
+           (d->key || __atomic_load_n(&d->req, __ATOMIC_ACQUIRE) != VD_REQ_NONE)) {
+        d++;
     }
-    o2n_spin_unlock(&g_vd.lk);
+    if (d == &g_vd.dec[VD_MAX_DEC]) {
+        vd_leave();
+        return NULL;
+    }
+    d->gen++; /* so that an old DecoderType or sync handle does not fit */
+    d->key = number(d) | (d->gen & 0xffffff) << 8;
+    d->codec = codec;
+    d->w = w;
+    d->h = h;
+    d->type = type;
+    d->event = (uint8_t *)type + VD_EVENT_OFF;
+    d->ev_pend = false;
+    d->quit = false;
+    d->dec_n = d->dec_ns = d->dec_max = d->cvt_ns = d->nopic = 0;
+    d->once = d->props_early = 0;
+    o2n_vd_init(&d->c);
+    vd_leave();
     return d;
 }
 
-static uint32_t make(void *t, int codec, uint16_t w, uint16_t h, uint32_t in, uint32_t out)
+static uint32_t initialize(void *type, int codec, uint16_t w, uint16_t h, uint32_t in_format,
+                           uint32_t out_format)
 {
-    if (!t) {
+    if (!type) {
         return O2N_VD_RC_BAD_ARG;
     }
     if (!__atomic_load_n(&g_vd.worker_up, __ATOMIC_ACQUIRE)) {
         if (vd_once(VD_ONCE_NO_WORKER)) {
-            O2N_ERR("vdec: the decoder's worker is not running: no %s decoder",
-                    g_vd_codec[codec]);
+            O2N_ERR("vdec: the decoder's worker is not running: no %s decoder", g_vd_codec[codec]);
         }
         return O2N_VD_RC_BAD_ARG;
     }
     if (!vd_events_up()) {
         return O2N_VD_RC_BAD_ARG;
     }
-    VdDec *d = claim(t, codec, w, h);
+    VdDec *d = place_take(type, codec, w, h);
     if (!d) {
         O2N_ERR("vdec: more than %u video decoders at once: no %s decoder", VD_MAX_DEC,
                 g_vd_codec[codec]);
         return O2N_VD_RC_BAD_ARG;
     }
-    const uint32_t key = d->key;
-    memset(t, 0, VD_EVENT_OFF + 0x30);
+
+    /* Making the event is a call into the SDK, so without lk. Nobody finds the
+       decoder meanwhile: its key is not in the type yet. */
+    memset(type, 0, TYPE_BYTES);
     const bool made = vd_event_make(d->event, "a decoder's submission-ready event");
+
     o2n_spin_lock(&g_vd.lk);
-    if (!made) {
-        d->key = 0; /* the place is free again */
-    } else {
-        *(VdTypeHead *)t = (VdTypeHead){.magic = VD_MAGIC, .key = key};
-        /* Set from the start, as the SDK's; a game may clear it before Start. */
+    if (made) {
+        *(VdTypeHead *)type = (VdTypeHead){.magic = VD_MAGIC, .key = d->key};
+        /* Set from the start, as the SDK's is; some games clear it before Start. */
         vd_event_set(d->event, O2N_VD_EV_SIGNAL);
+    } else {
+        d->key = 0;
     }
-    o2n_spin_unlock(&g_vd.lk);
+    vd_leave();
     if (!made) {
         return O2N_VD_RC_BAD_ARG;
     }
-    O2N_INFO("vdec: decoder %u is for %s, %ux%u, input format %u, output format %u (decoded with "
-             "libvpx, by the runtime's worker)",
-             shown(key), g_vd_codec[codec], w, h, in, out);
+    O2N_INFO("vdec: decoder %u is for %s, %ux%u, input format %u, output format %u "
+             "(decoded with libvpx, by the runtime's worker)",
+             number(d), g_vd_codec[codec], w, h, in_format, out_format);
     return 0;
 }
 
-/* Initialize...Decoder, with a work buffer of the game's or without. */
-#define INITIALIZE(name, codec)                                                                \
-    static uint32_t name##_work(void *t, void *work, uint64_t work_size, uint64_t stream_size, \
-                                uint16_t w, uint16_t h, uint32_t refs, uint32_t in,            \
-                                uint32_t out)                                                  \
-    {                                                                                          \
-        return make(t, codec, w, h, in, out);                                                  \
-    }                                                                                          \
-    static uint32_t name(void *t, uint64_t stream_size, uint16_t w, uint16_t h, uint32_t refs, \
-                         uint32_t in, uint32_t out)                                            \
-    {                                                                                          \
-        return make(t, codec, w, h, in, out);                                                  \
-    }
-INITIALIZE(vd_init_vp8, VD_VP8)
-INITIALIZE(vd_init_vp9, VD_VP9)
+/* The SDK has each with and without a work buffer, which is not needed here. */
+static uint32_t initialize_vp8(void *type, uint64_t stream_size, uint16_t w, uint16_t h,
+                               uint32_t refs, uint32_t in_format, uint32_t out_format)
+{
+    return initialize(type, VD_VP8, w, h, in_format, out_format);
+}
 
-static uint32_t vd_init_unsupported(void)
+static uint32_t initialize_vp9(void *type, uint64_t stream_size, uint16_t w, uint16_t h,
+                               uint32_t refs, uint32_t in_format, uint32_t out_format)
+{
+    return initialize(type, VD_VP9, w, h, in_format, out_format);
+}
+
+static uint32_t initialize_vp8_work(void *type, void *work, uint64_t work_size,
+                                    uint64_t stream_size, uint16_t w, uint16_t h, uint32_t refs,
+                                    uint32_t in_format, uint32_t out_format)
+{
+    return initialize(type, VD_VP8, w, h, in_format, out_format);
+}
+
+static uint32_t initialize_vp9_work(void *type, void *work, uint64_t work_size,
+                                    uint64_t stream_size, uint16_t w, uint16_t h, uint32_t refs,
+                                    uint32_t in_format, uint32_t out_format)
+{
+    return initialize(type, VD_VP9, w, h, in_format, out_format);
+}
+
+static uint32_t initialize_unsupported(void)
 {
     if (vd_once(VD_ONCE_UNSUPPORTED)) {
         O2N_ERR("vdec: the game wants to play an H.264 or AV1 movie; it cannot, as the runtime "
@@ -224,26 +259,28 @@ static uint32_t vd_init_unsupported(void)
     return O2N_VD_RC_BAD_ARG;
 }
 
-static uint32_t vd_finalize(void *t)
+static uint32_t finalize(void *type)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (!d) {
         return 0;
     }
     void *event = d->event;
-    d->quit = true;
+    d->quit = true; /* found by nobody from here on; then those who wait are let go */
     vd_event_dec_gone(d);
     vd_leave();
-    /* The worker frees what it made, and the place. */
+
     ask_worker(d, VD_REQ_FREE, 0, 0);
-    ((void (*)(void *))g_vd.sdk.destroy_system_event)(event);
-    ((VdTypeHead *)t)->magic = 0;
+    /* The place may be another decoder's now. The event is the game's memory, and
+       neither the worker nor the notifier uses it any more. */
+    ((void (*)(void *))(uintptr_t)g_vd.sdk.destroy_system_event)(event);
+    ((VdTypeHead *)type)->magic = 0;
     return 0;
 }
 
-static uint32_t vd_start(void *t)
+static uint32_t start(void *type)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (!d) {
         return O2N_VD_RC_BAD_ARG;
     }
@@ -252,25 +289,24 @@ static uint32_t vd_start(void *t)
     return 0;
 }
 
-/* Stop, and Flush: the movie ends, or jumps. */
-static uint32_t vd_reset(void *t)
+/* Stop and Flush: what waits is forgotten, the buffers stay registered. */
+static uint32_t forget(void *type)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (d) {
-        O2nVdDropped drop = {.n = 0};
-        const int ev = o2n_vd_reset(&d->c, &drop);
-        vd_apply(d, NULL, &drop, ev, true);
-        vd_leave();
-        vd_wake_worker();
+        O2nVdDropped dropped;
+        dropped.n = 0;
+        const int ev = o2n_vd_reset(&d->c, &dropped);
+        finish(d, NULL, &dropped, ev);
     }
     return 0;
 }
 
-static uint32_t vd_ready_event(void **event, void *t)
+static uint32_t ready_event(void **event, void *type)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
+    *event = NULL;
     if (!d) {
-        *event = NULL;
         return O2N_VD_RC_BAD_ARG;
     }
     *event = d->event;
@@ -278,23 +314,87 @@ static uint32_t vd_ready_event(void **event, void *t)
     return 0;
 }
 
-/* --- buffers -------------------------------------------------------------------- */
+/* --- packets --------------------------------------------------------------------- */
 
-static uint32_t vd_register(void *t, uint32_t i, void *pool, uint32_t image)
+static uint32_t submit(uint64_t *count, void *type, const void *data, uint64_t size,
+                       int64_t time, bool eos)
 {
-    VdDec *d = vd_enter(t);
+    if (size > PACKET_MAX || (!data && size)) {
+        O2N_ERR("vdec: a packet of %lu bytes: refused", size);
+        return O2N_VD_RC_BAD_ARG;
+    }
+    for (int tries = 0; tries < SUBMIT_TRIES; tries++) {
+        VdDec *d = vd_enter(type);
+        if (!d) {
+            return O2N_VD_RC_BAD_ARG;
+        }
+        O2nVdCore *c = &d->c;
+        const uint32_t place = (c->qhead + c->qcount) % O2N_VD_HOLD;
+        if (d->in_cap[place] < size && o2n_vd_pending(c) < O2N_VD_HOLD) {
+            /* Memory is the worker's to make, and it needs lk. The queue may move
+               on meanwhile and the packet's place be another: look again. */
+            vd_leave();
+            if (ask_worker(d, VD_REQ_GROW, place, size)) {
+                continue;
+            }
+            O2N_ERR("vdec: decoder %u: no memory for a packet of %lu bytes: refused", number(d),
+                    size);
+            return O2N_VD_RC_BUSY;
+        }
+
+        uint32_t slot = 0;
+        int ev = O2N_VD_EV_KEEP;
+        const uint32_t rc = o2n_vd_submit(c, size, time, eos, &slot, &ev);
+        if (!rc) {
+            /* Under lk, for the worker may take the packet as soon as that is free. */
+            if (size) {
+                memcpy(d->in[slot], data, size);
+            }
+            *count = c->submits;
+        }
+        vd_event_dec(d, ev, true);
+        const uint32_t refused = c->refused, pictures = c->nheld, packets = c->qcount + c->busy;
+        vd_leave();
+
+        if (!rc) {
+            vd_wake_worker();
+        } else if (rc == O2N_VD_RC_BUSY && refused <= REFUSED_SAID) {
+            O2N_INFO("vdec: decoder %u: busy (result 3603): a packet refused with %u pictures "
+                     "waiting for a buffer and %u packets to decode",
+                     number(d), pictures, packets);
+        }
+        return rc;
+    }
+    O2N_ERR("vdec: a packet of %lu bytes found no room after %u tries: refused", size,
+            SUBMIT_TRIES);
+    return O2N_VD_RC_BUSY;
+}
+
+static uint32_t submit_encrypted(void)
+{
+    if (vd_once(VD_ONCE_ENCRYPTED)) {
+        O2N_ERR("vdec: an encrypted input buffer: protected streams are not served");
+    }
+    return O2N_VD_RC_BAD_ARG;
+}
+
+/* --- output buffers ----------------------------------------------------------------- */
+
+static uint32_t register_buffer(void *type, uint32_t i, const void *pool, uint32_t image)
+{
+    VdDec *d = vd_enter(type);
     if (!d) {
         return O2N_VD_RC_BAD_ARG;
     }
-    O2nVdFilled filled = {.n = 0};
-    O2nVdDropped drop = {.n = 0};
+    O2nVdFilled filled;
+    O2nVdDropped dropped;
+    filled.n = dropped.n = 0; /* the rest is not read, and it is large */
     int ev = O2N_VD_EV_KEEP;
     bool full = false;
     const uint32_t rc =
-        o2n_vd_register(&d->c, i, vd_pool_of(pool), image, &full, &filled, &drop, &ev);
-    vd_apply(d, &filled, &drop, ev, true);
-    vd_leave();
-    vd_wake_worker(); /* a picture that waited for a buffer may be in it now */
+        o2n_vd_register(&d->c, i, vd_pool_of(pool), image, &full, &filled, &dropped, &ev);
+    finish(d, &filled, &dropped, ev);
+
     if (rc) {
         O2N_ERR("vdec: Register…DecoderBuffer: index %u is out of range (%u buffers)", i,
                 O2N_VD_BUFS);
@@ -306,27 +406,26 @@ static uint32_t vd_register(void *t, uint32_t i, void *pool, uint32_t image)
     return rc;
 }
 
-static uint32_t vd_unregister(void *t, uint32_t i)
+static uint32_t unregister_buffer(void *type, uint32_t i)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (!d) {
         return O2N_VD_RC_BAD_ARG;
     }
-    O2nVdDropped drop = {.n = 0};
-    const uint32_t rc = o2n_vd_unregister(&d->c, i, &drop);
-    vd_apply(d, NULL, &drop, O2N_VD_EV_KEEP, true);
-    vd_leave();
-    vd_wake_worker();
+    O2nVdDropped dropped;
+    dropped.n = 0;
+    const uint32_t rc = o2n_vd_unregister(&d->c, i, &dropped);
+    finish(d, NULL, &dropped, O2N_VD_EV_KEEP);
     return rc;
 }
 
-static uint32_t vd_acquire(uint32_t *index, VdSync *sync, void *t)
+static uint32_t acquire_output(uint32_t *index, VdSync *sync, void *type)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (!d) {
         return O2N_VD_RC_BAD_ARG;
     }
-    uint32_t i = 0, gen = 0;
+    uint32_t i, gen;
     const uint32_t rc = o2n_vd_acquire(&d->c, &i, &gen);
     if (!rc) {
         *index = i;
@@ -336,18 +435,19 @@ static uint32_t vd_acquire(uint32_t *index, VdSync *sync, void *t)
     return rc;
 }
 
-static uint32_t vd_release(void *t, uint32_t i, VdSync sync)
+/* The handle says when the game is done reading; here a picture was copied out
+   by then, so there is nothing to wait for. */
+static uint32_t release_output(void *type, uint32_t i, VdSync sync)
 {
     uint32_t rc = O2N_VD_RC_BAD_ARG;
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (d) {
-        O2nVdFilled filled = {.n = 0};
-        O2nVdDropped drop = {.n = 0};
+        O2nVdFilled filled;
+        O2nVdDropped dropped;
+        filled.n = dropped.n = 0;
         int ev = O2N_VD_EV_KEEP;
-        rc = o2n_vd_release(&d->c, i, &filled, &drop, &ev);
-        vd_apply(d, &filled, &drop, ev, true);
-        vd_leave();
-        vd_wake_worker();
+        rc = o2n_vd_release(&d->c, i, &filled, &dropped, &ev);
+        finish(d, &filled, &dropped, ev);
     }
     if (rc) {
         O2N_ERR("vdec: Release…DecoderOutputBuffer: buffer %u is not registered", i);
@@ -355,221 +455,133 @@ static uint32_t vd_release(void *t, uint32_t i, VdSync sync)
     return rc;
 }
 
-/* The size of the picture in buffer i, twice (whole, and what to show of it),
-   its time, and whether the stream ends with it. */
-static uint32_t vd_properties(uint16_t *w, uint16_t *h, uint16_t *show_w, uint16_t *show_h,
-                              int64_t *ts, bool *eos, void *t, uint32_t i)
+/* The picture's size comes twice: all of it, and what of it to show. */
+static uint32_t output_properties(uint16_t *w, uint16_t *h, uint16_t *show_w, uint16_t *show_h,
+                                  int64_t *time, bool *eos, void *type, uint32_t i)
 {
-    VdDec *d = vd_enter(t);
+    VdDec *d = vd_enter(type);
     if (!d) {
         return O2N_VD_RC_BAD_ARG;
     }
-    uint16_t pw = 0, ph = 0;
-    int64_t time = 0;
-    bool last = false;
-    const uint32_t key = d->key, rc = o2n_vd_props(&d->c, i, &pw, &ph, &time, &last);
-    const bool early = rc == O2N_VD_RC_NONE && ++d->props_early == 1;
-    vd_leave();
+    const uint32_t rc = o2n_vd_props(&d->c, i, w, h, time, eos);
     if (!rc) {
-        *w = *show_w = pw;
-        *h = *show_h = ph;
-        *ts = time;
-        *eos = last;
+        *show_w = *w;
+        *show_h = *h;
     }
-    if (early) {
+    const bool first_early = rc == O2N_VD_RC_NONE && ++d->props_early == 1;
+    vd_leave();
+    if (first_early) {
         O2N_ERR("vdec: decoder %u: picture properties asked for buffer %u before its picture "
                 "came (result 3604); a movie player may then read a frame it never got",
-                shown(key), i);
+                number(d), i);
     }
     return rc;
 }
 
-/* --- packets -------------------------------------------------------------------- */
+/* --- what needs no decoder ------------------------------------------------------------ */
 
-/* Copies a packet into the decoder's queue and returns, as the SDK's call.
-   Busy is an answer that players know: they come again later. */
-static uint32_t vd_submit(uint64_t *number, void *t, const void *data, uint64_t size, int64_t ts,
-                          bool eos)
+static uint32_t nothing(void)
 {
-    if (size > PACKET_MAX || (size && !data)) {
-        O2N_ERR("vdec: a packet of %lu bytes: refused", (unsigned long)size);
-        return O2N_VD_RC_BAD_ARG;
-    }
-    /* The place in the queue may need a bigger buffer, and the queue may have
-       moved on when it is there. */
-    for (int tries = 0; tries < 4; tries++) {
-        VdDec *d = vd_enter(t);
-        if (!d) {
-            return O2N_VD_RC_BAD_ARG;
-        }
-        const uint32_t name = shown(d->key), next = (d->c.qhead + d->c.qcount) % O2N_VD_HOLD;
-        if (size && o2n_vd_pending(&d->c) < O2N_VD_HOLD && d->in_cap[next] < size) {
-            vd_leave();
-            if (ask_worker(d, VD_REQ_GROW, next, size)) {
-                continue;
-            }
-            O2N_ERR("vdec: decoder %u: no memory for a packet of %lu bytes: refused", name,
-                    (unsigned long)size);
-            return O2N_VD_RC_BUSY;
-        }
-        uint32_t slot = 0;
-        int ev = O2N_VD_EV_KEEP;
-        const uint32_t rc = o2n_vd_submit(&d->c, size, ts, eos, &slot, &ev);
-        if (!rc) {
-            if (size) {
-                memcpy(d->in[slot], data, size);
-            }
-            *number = d->c.submits;
-        }
-        vd_event_dec(d, ev, true);
-        const uint32_t refused = d->c.refused, held = d->c.nheld;
-        const uint32_t queued = d->c.qcount + d->c.busy;
-        vd_leave();
-        if (!rc) {
-            vd_wake_worker();
-        } else if (refused <= 4) {
-            O2N_INFO("vdec: decoder %u: busy (result 3603): a packet refused with %u pictures "
-                     "waiting for a buffer and %u packets to decode",
-                     name, held, queued);
-        }
-        return rc;
-    }
-    O2N_ERR("vdec: a packet of %lu bytes found no room after 4 tries: refused",
-            (unsigned long)size);
-    return O2N_VD_RC_BUSY;
+    return 0;
 }
 
-static uint32_t vd_submit_encrypted(void)
+/* A page, as a size any game can take: nothing is kept in it. */
+static uint32_t work_buffer(uint64_t *size, uint64_t *align)
 {
-    if (vd_once(VD_ONCE_ENCRYPTED)) {
-        O2N_ERR("vdec: an encrypted input buffer: protected streams are not served");
-    }
-    return O2N_VD_RC_BAD_ARG;
+    *size = 0x1000;
+    *align = 0x1000;
+    return 0;
 }
 
-/* --- the SDK's functions ----------------------------------------------------------- */
+/* --- the tables ---------------------------------------------------------------------- */
 
-/* Each of a decoder's functions there is once a codec, with the codec in its
-   name and in the name of the type that it takes. n and n4 are the lengths of
-   the mangled name with a codec of three letters and with H264; args is what
-   comes before the type, tail what comes after it. */
-#define OF3(X, c, n, verb, noun, args, tail, fn, optional) \
-    X("_ZN2nn5codec" #n verb c "Decoder" noun args "14" c "DecoderTypeE" tail, fn, optional)
-#define OF4(X, n4, verb, noun, args, tail, fn) \
-    X("_ZN2nn5codec" #n4 verb "H264Decoder" noun args "15H264DecoderTypeE" tail, fn, true)
-#define EACH(X, n, n4, verb, noun, args, tail, fn)            \
-    OF3(X, "Vp9", n, verb, noun, args, tail, fn, false)       \
-    OF3(X, "Vp8", n, verb, noun, args, tail, fn, true)        \
-    OF3(X, "Av1", n, verb, noun, args, tail, fn, true)        \
-    OF4(X, n4, verb, noun, args, tail, fn)
+/* A function that each codec has, as F(needed, name, function). The names differ
+   in the codec and, as H264's is a letter longer, in the lengths before it: len
+   and len_h264 for the function's, 14 and 15 for the type's.
+   Without VP9's the SDK's decoder stays; the others not every game has. AV1's and
+   H264's never find a decoder, but a function the game calls must be here. */
+#define FOR_CODEC(F, needed, len, codec, type_len, before, after, args, args2, fn)       \
+    F(needed, "_ZN2nn5codec" #len before codec "Decoder" after "E" args                  \
+              "PNS0_" #type_len codec "DecoderTypeE" args2, fn)
+#define FOR_EACH_CODEC(F, vp9_needed, len, len_h264, before, after, args, args2, fn)     \
+    FOR_CODEC(F, vp9_needed, len, "Vp9", 14, before, after, args, args2, fn)             \
+    FOR_CODEC(F, false, len, "Vp8", 14, before, after, args, args2, fn)                  \
+    FOR_CODEC(F, false, len, "Av1", 14, before, after, args, args2, fn)                  \
+    FOR_CODEC(F, false, len_h264, "H264", 15, before, after, args, args2, fn)
 
-#define TYPE "EPNS0_"
 #define FORMATS "NS0_23VideoDecoderInputFormatENS0_24VideoDecoderOutputFormatE"
-#define WITH_WORK "Pvmmttj" FORMATS
-#define NO_WORK "mttj" FORMATS
-#define PACKET "PKvmNS_8TimeSpanEb"
-#define ENCRYPTED "PKNS0_18EncryptionPropertyE" PACKET
-#define NATIVE_SYNC "16NativeSyncHandleE"
-#define SPT(n, name, args) "_ZN2nn6syncpt3sdk" #n name "E" args "NS1_18SyncPointEventTypeE"
 
-/* X(name, function, optional): the runtime's decoder is used when the game has
-   all those that are not optional (VP9's, and what each player needs). */
-#define FUNCTIONS(X)                                                                          \
-    X("_ZN2nn5codec5video10InitializeEv", vd_nothing, false)                                  \
-    X("_ZN2nn5codec5video8FinalizeEv", vd_nothing, false)                                     \
-    X("_ZN2nn5codec29CalculateVp9DecoderWorkBufferEPmS1_mtt", vd_work_buffer, false)          \
-    X("_ZN2nn5codec29CalculateVp8DecoderWorkBufferEPmS1_mtt", vd_work_buffer, true)           \
-    X("_ZN2nn5codec29CalculateAv1DecoderWorkBufferEPmS1_mtt", vd_work_buffer, true)           \
-    X("_ZN2nn5codec30CalculateH264DecoderWorkBufferEPmS1_mtt", vd_work_buffer, true)          \
-    OF3(X, "Vp9", 20, "Initialize", "", TYPE, WITH_WORK, vd_init_vp9_work, false)             \
-    OF3(X, "Vp9", 20, "Initialize", "", TYPE, NO_WORK, vd_init_vp9, false)                    \
-    OF3(X, "Vp8", 20, "Initialize", "", TYPE, WITH_WORK, vd_init_vp8_work, true)              \
-    OF3(X, "Vp8", 20, "Initialize", "", TYPE, NO_WORK, vd_init_vp8, true)                     \
-    OF3(X, "Av1", 20, "Initialize", "", TYPE, WITH_WORK, vd_init_unsupported, true)           \
-    OF3(X, "Av1", 20, "Initialize", "", TYPE, NO_WORK, vd_init_unsupported, true)             \
-    OF4(X, 21, "Initialize", "", TYPE, WITH_WORK "NS0_22VideoDecoderOutputModeEPKvm",         \
-        vd_init_unsupported)                                                                  \
-    OF4(X, 21, "Initialize", "", TYPE, WITH_WORK "PKvm", vd_init_unsupported)                 \
-    OF4(X, 21, "Initialize", "", TYPE, NO_WORK "PKvm", vd_init_unsupported)                   \
-    EACH(X, 18, 19, "Finalize", "", TYPE, "", vd_finalize)                                    \
-    EACH(X, 15, 16, "Start", "", TYPE, "", vd_start)                                          \
-    EACH(X, 14, 15, "Stop", "", TYPE, "", vd_reset)                                           \
-    EACH(X, 15, 16, "Flush", "", TYPE, "", vd_reset)                                          \
-    EACH(X, 33, 34, "Get", "SubmissionReadyEvent", "EPPNS_2os15SystemEventTypeEPNS0_", "",    \
-         vd_ready_event)                                                                      \
-    EACH(X, 24, 25, "Register", "Buffer", TYPE, "jPNS0_25VideoDecoderImagePoolTypeEj",        \
-         vd_register)                                                                         \
-    EACH(X, 26, 27, "Unregister", "Buffer", TYPE, "j", vd_unregister)                         \
-    EACH(X, 27, 28, "Submit", "InputBuffer", "EPmPNS0_", PACKET, vd_submit)                   \
-    OF3(X, "Vp9", 36, "SubmitEncrypted", "InputBuffer", "EPmPNS0_", ENCRYPTED,                \
-        vd_submit_encrypted, true)                                                            \
-    OF3(X, "Vp8", 36, "SubmitEncrypted", "InputBuffer", "EPmPNS0_", ENCRYPTED,                \
-        vd_submit_encrypted, true)                                                            \
-    OF3(X, "Av1", 36, "SubmitEncrypted", "InputBuffer", "EPmPNS0_", ENCRYPTED,                \
-        vd_submit_encrypted, true)                                                            \
-    OF4(X, 37, "SubmitEncrypted", "InputBuffer", "EPmPNS0_", ENCRYPTED, vd_submit_encrypted)  \
-    EACH(X, 29, 30, "Acquire", "OutputBuffer", "EPjPNS_2gs" NATIVE_SYNC "PNS0_", "",          \
-         vd_acquire)                                                                          \
-    EACH(X, 29, 30, "Release", "OutputBuffer", TYPE, "jNS_2gs" NATIVE_SYNC, vd_release)       \
-    EACH(X, 35, 36, "Get", "OutputBufferProperties", "EPtS1_S1_S1_PNS_8TimeSpanEPbPNS0_",     \
-         "j", vd_properties)                                                                  \
-    X("_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_9Codec"   \
-      "ModeE", vd_pref, false)                                                                \
-    X("_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePrefere"   \
-      "nceEj", vd_pool_size, false)                                                           \
-    X("_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKNS0_"   \
-      "27VideoDecoderImagePreferenceEjNS0_9CodecModeE", vd_pool_init, false)                  \
-    X("_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE",             \
-      vd_pool_fin, false)                                                                     \
-    X("_ZN2nn5codec31InitializeDecoderAliasImagePoolEPNS0_25VideoDecoderImagePoolTypeENS_2"   \
-      "gs17NativeImageHandleEj", vd_pool_alias, true)                                         \
-    X("_ZN2nn5codec36GetDecoderImagePoolNativeImageHandleEPKNS0_25VideoDecoderImagePoolTyp"   \
-      "eEj", vd_pool_native, true)                                                            \
-    X("_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEjttttPvm"   \
-      "mS4_mm", vd_read_nv12, false)                                                          \
-    X("_ZN2nn5codec26ReadDecoderOutputImageRgbaEPKNS0_25VideoDecoderImagePoolTypeEjttttPvm"   \
-      "m", vd_read_rgba, true)                                                                \
-    X("_ZN2nn5codec26ReadDecoderOutputImageBgraEPKNS0_25VideoDecoderImagePoolTypeEjttttPvm"   \
-      "m", vd_read_bgra, true)                                                                \
-    X("_ZN2nn5codec29ReadDecoderOutputImageRgbaHdrEPKNS0_25VideoDecoderImagePoolTypeEjtttt"   \
-      "Pvmm", vd_read_hdr, true)                                                              \
-    X("_ZN2nn5codec34ReadDecoderOutputImageRgbaHdrFloatEPKNS0_25VideoDecoderImagePoolTypeE"   \
-      "jttttPvmm", vd_read_hdr, true)                                                         \
-    X("_ZN2nn2gs17TryWaitNativeSyncERKNS0_" NATIVE_SYNC, vd_sync_trywait, false)              \
-    X("_ZN2nn2gs14WaitNativeSyncERKNS0_" NATIVE_SYNC, vd_sync_wait, true)                     \
-    X("_ZN2nn2gs19TimedWaitNativeSyncERKNS0_" NATIVE_SYNC "NS_8TimeSpanE", vd_sync_timedwait, \
-      true)                                                                                   \
-    X(SPT(20, "CreateSyncPointEvent", "P"), vd_spt_create, false)                             \
-    X(SPT(21, "DestroySyncPointEvent", "P"), vd_spt_destroy, false)                           \
-    X(SPT(21, "RequestSyncPointEvent", "P") "RKNS1_15SyncPointHandleE", vd_spt_request,       \
-      false)                                                                                  \
-    X(SPT(20, "CancelSyncPointEvent", "P"), vd_spt_cancel, false)                             \
-    X(SPT(21, "TryWaitSyncPointEvent", "PK"), vd_spt_trywait, true)                           \
-    X(SPT(25, "InitializeMultiWaitHolder", "PNS_2os19MultiWaitHolderTypeEP"), vd_spt_holder,  \
-      false)
+/* clang-format off */
+#define HOOKS(F)                                                                         \
+    F(true, "_ZN2nn5codec5video10InitializeEv", nothing)                                 \
+    F(true, "_ZN2nn5codec5video8FinalizeEv", nothing)                                    \
+    F(true, "_ZN2nn5codec29CalculateVp9DecoderWorkBufferEPmS1_mtt", work_buffer)         \
+    F(false, "_ZN2nn5codec29CalculateVp8DecoderWorkBufferEPmS1_mtt", work_buffer)        \
+    F(false, "_ZN2nn5codec29CalculateAv1DecoderWorkBufferEPmS1_mtt", work_buffer)        \
+    F(false, "_ZN2nn5codec30CalculateH264DecoderWorkBufferEPmS1_mtt", work_buffer)       \
+    FOR_CODEC(F, true, 20, "Vp9", 14, "Initialize", "", "", "Pvmmttj" FORMATS, initialize_vp9_work) \
+    FOR_CODEC(F, true, 20, "Vp9", 14, "Initialize", "", "", "mttj" FORMATS, initialize_vp9) \
+    FOR_CODEC(F, false, 20, "Vp8", 14, "Initialize", "", "", "Pvmmttj" FORMATS, initialize_vp8_work) \
+    FOR_CODEC(F, false, 20, "Vp8", 14, "Initialize", "", "", "mttj" FORMATS, initialize_vp8) \
+    FOR_CODEC(F, false, 20, "Av1", 14, "Initialize", "", "", "Pvmmttj" FORMATS, initialize_unsupported) \
+    FOR_CODEC(F, false, 20, "Av1", 14, "Initialize", "", "", "mttj" FORMATS, initialize_unsupported) \
+    FOR_CODEC(F, false, 21, "H264", 15, "Initialize", "", "",                            \
+              "Pvmmttj" FORMATS "NS0_22VideoDecoderOutputModeEPKvm", initialize_unsupported) \
+    FOR_CODEC(F, false, 21, "H264", 15, "Initialize", "", "", "Pvmmttj" FORMATS "PKvm", initialize_unsupported) \
+    FOR_CODEC(F, false, 21, "H264", 15, "Initialize", "", "", "mttj" FORMATS "PKvm", initialize_unsupported) \
+    FOR_EACH_CODEC(F, true, 18, 19, "Finalize", "", "", "", finalize)                    \
+    FOR_EACH_CODEC(F, true, 15, 16, "Start", "", "", "", start)                          \
+    FOR_EACH_CODEC(F, true, 14, 15, "Stop", "", "", "", forget)                          \
+    FOR_EACH_CODEC(F, true, 15, 16, "Flush", "", "", "", forget)                         \
+    FOR_EACH_CODEC(F, true, 33, 34, "Get", "SubmissionReadyEvent", "PPNS_2os15SystemEventTypeE", "", ready_event) \
+    FOR_EACH_CODEC(F, true, 24, 25, "Register", "Buffer", "", "jPNS0_25VideoDecoderImagePoolTypeEj", register_buffer) \
+    FOR_EACH_CODEC(F, true, 26, 27, "Unregister", "Buffer", "", "j", unregister_buffer)  \
+    FOR_EACH_CODEC(F, true, 27, 28, "Submit", "InputBuffer", "Pm", "PKvmNS_8TimeSpanEb", submit) \
+    FOR_EACH_CODEC(F, false, 36, 37, "SubmitEncrypted", "InputBuffer", "Pm",             \
+                   "PKNS0_18EncryptionPropertyEPKvmNS_8TimeSpanEb", submit_encrypted)    \
+    FOR_EACH_CODEC(F, true, 29, 30, "Acquire", "OutputBuffer", "PjPNS_2gs16NativeSyncHandleE", "", acquire_output) \
+    FOR_EACH_CODEC(F, true, 29, 30, "Release", "OutputBuffer", "", "jNS_2gs16NativeSyncHandleE", release_output) \
+    FOR_EACH_CODEC(F, true, 35, 36, "Get", "OutputBufferProperties", "PtS1_S1_S1_PNS_8TimeSpanEPb", "j", output_properties) \
+    F(true, "_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_9CodecModeE", vd_pref) \
+    F(true, "_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePreferenceEj", vd_pool_size) \
+    F(true, "_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKNS0_27VideoDecoderImagePreferenceEjNS0_9CodecModeE", vd_pool_init) \
+    F(true, "_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeE", vd_pool_fin) \
+    F(false, "_ZN2nn5codec31InitializeDecoderAliasImagePoolEPNS0_25VideoDecoderImagePoolTypeENS_2gs17NativeImageHandleEj", vd_pool_alias) \
+    F(false, "_ZN2nn5codec36GetDecoderImagePoolNativeImageHandleEPKNS0_25VideoDecoderImagePoolTypeEj", vd_pool_native) \
+    F(true, "_ZN2nn5codec26ReadDecoderOutputImageNv12EPKNS0_25VideoDecoderImagePoolTypeEjttttPvmmS4_mm", vd_read_nv12) \
+    F(false, "_ZN2nn5codec26ReadDecoderOutputImageRgbaEPKNS0_25VideoDecoderImagePoolTypeEjttttPvmm", vd_read_rgba) \
+    F(false, "_ZN2nn5codec26ReadDecoderOutputImageBgraEPKNS0_25VideoDecoderImagePoolTypeEjttttPvmm", vd_read_bgra) \
+    F(false, "_ZN2nn5codec29ReadDecoderOutputImageRgbaHdrEPKNS0_25VideoDecoderImagePoolTypeEjttttPvmm", vd_read_hdr) \
+    F(false, "_ZN2nn5codec34ReadDecoderOutputImageRgbaHdrFloatEPKNS0_25VideoDecoderImagePoolTypeEjttttPvmm", vd_read_hdr) \
+    F(true, "_ZN2nn2gs17TryWaitNativeSyncERKNS0_16NativeSyncHandleE", vd_sync_trywait)   \
+    F(false, "_ZN2nn2gs14WaitNativeSyncERKNS0_16NativeSyncHandleE", vd_sync_wait)        \
+    F(false, "_ZN2nn2gs19TimedWaitNativeSyncERKNS0_16NativeSyncHandleENS_8TimeSpanE", vd_sync_timedwait) \
+    F(true, "_ZN2nn6syncpt3sdk20CreateSyncPointEventEPNS1_18SyncPointEventTypeE", vd_spt_create) \
+    F(true, "_ZN2nn6syncpt3sdk21DestroySyncPointEventEPNS1_18SyncPointEventTypeE", vd_spt_destroy) \
+    F(true, "_ZN2nn6syncpt3sdk21RequestSyncPointEventEPNS1_18SyncPointEventTypeERKNS1_15SyncPointHandleE", vd_spt_request) \
+    F(true, "_ZN2nn6syncpt3sdk20CancelSyncPointEventEPNS1_18SyncPointEventTypeE", vd_spt_cancel) \
+    F(false, "_ZN2nn6syncpt3sdk21TryWaitSyncPointEventEPKNS1_18SyncPointEventTypeE", vd_spt_trywait) \
+    F(true, "_ZN2nn6syncpt3sdk25InitializeMultiWaitHolderEPNS_2os19MultiWaitHolderTypeEPNS1_18SyncPointEventTypeE", vd_spt_holder)
 
-#define HOOK(name, fn, optional) {name, (uint64_t)(uintptr_t)&fn},
-#define OPTIONAL(name, fn, optional) optional,
-
-const O2nHookDef g_o2n_vdec_hooks[] = {FUNCTIONS(HOOK)};
-const bool g_o2n_vdec_hook_optional[] = {FUNCTIONS(OPTIONAL)};
+/* One list for both, so that they cannot come apart. */
+#define AS_HOOK(needed, name, fn)     {name, (uint64_t)(uintptr_t)(fn)},
+#define AS_OPTIONAL(needed, name, fn) !(needed),
+const O2nHookDef g_o2n_vdec_hooks[] = {HOOKS(AS_HOOK)};
+const bool g_o2n_vdec_hook_optional[] = {HOOKS(AS_OPTIONAL)};
 const uint32_t g_o2n_vdec_hook_count = O2N_ARRAY_SIZE(g_o2n_vdec_hooks);
+_Static_assert(O2N_ARRAY_SIZE(g_o2n_vdec_hooks) <= O2N_HOOK_TABLE_MAX, "boot takes no more");
 
-/* What the runtime's decoder calls of the SDK. */
-#define EVENT_TYPE "15SystemEventTypeE"
-#define CALLS(name, field, optional) {name, offsetof(O2nVdecSdk, field), false, optional}
-
+#define SDK(field) offsetof(O2nVdecSdk, field)
 const O2nHookSym g_o2n_vdec_syms[] = {
-    CALLS("_ZN2nn2os17CreateSystemEventEPNS0_" EVENT_TYPE "NS0_14EventClearModeEb",
-          create_system_event, false),
-    CALLS("_ZN2nn2os17SignalSystemEventEPNS0_" EVENT_TYPE, signal_system_event, false),
-    CALLS("_ZN2nn2os16ClearSystemEventEPNS0_" EVENT_TYPE, clear_system_event, false),
-    CALLS("_ZN2nn2os18TryWaitSystemEventEPNS0_" EVENT_TYPE, trywait_system_event, false),
-    CALLS("_ZN2nn2os18DestroySystemEventEPNS0_" EVENT_TYPE, destroy_system_event, false),
-    CALLS("_ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_" EVENT_TYPE,
-          holder_system_event, false),
-    CALLS("_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi", create_thread, false),
-    CALLS("_ZN2nn2os11StartThreadEPNS0_10ThreadTypeE", start_thread, false),
-    CALLS("_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc", set_thread_name, true),
+    {"_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb", SDK(create_system_event), false, false},
+    {"_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE", SDK(signal_system_event), false, false},
+    {"_ZN2nn2os16ClearSystemEventEPNS0_15SystemEventTypeE", SDK(clear_system_event), false, false},
+    {"_ZN2nn2os18TryWaitSystemEventEPNS0_15SystemEventTypeE", SDK(trywait_system_event), false, false},
+    {"_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE", SDK(destroy_system_event), false, false},
+    {"_ZN2nn2os25InitializeMultiWaitHolderEPNS0_19MultiWaitHolderTypeEPNS0_15SystemEventTypeE", SDK(holder_system_event), false, false},
+    {"_ZN2nn2os12CreateThreadEPNS0_10ThreadTypeEPFvPvES3_S3_mi", SDK(create_thread), false, false},
+    {"_ZN2nn2os11StartThreadEPNS0_10ThreadTypeE", SDK(start_thread), false, false},
+    {"_ZN2nn2os13SetThreadNameEPNS0_10ThreadTypeEPKc", SDK(set_thread_name), false, true},
 };
+/* clang-format on */
 const uint32_t g_o2n_vdec_sym_count = O2N_ARRAY_SIZE(g_o2n_vdec_syms);
