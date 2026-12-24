@@ -6328,22 +6328,16 @@ static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
         O2N_ERR("NVN: the game makes more than %u windows", NVN_MAX_WINDOWS);
         return false;
     }
-    NvnWinHost *const host = &hosts[slot - 1];
-    win_host_start(host, b);
-    NvnCall c = {.op = NC_WIN_INIT, .a = {slot}, .p = {b->native}};
-    const bool made = rpc(&c) == 0;
-    if (made) {
-        w->magic = NVN_WIN_MAGIC;
-        w->slot = slot;
-        w->native = b->native;
-        w->interval = b->interval;
-        w->ntex = b->ntex;
-        const bool fewer = b->nactive > 0 && b->nactive < b->ntex;
-        w->nactive = fewer ? b->nactive : b->ntex;
-    } else {
-        host->used = 0;
+    win_host_start(&hosts[slot - 1], b);
+    if (rpc(&(NvnCall){.op = NC_WIN_INIT, .a = {slot}, .p = {b->native}})) {
+        hosts[slot - 1].used = 0;
+        return false;
     }
-    return made;
+    const bool fewer = b->nactive > 0 && b->nactive < b->ntex;
+    *w = (NvnWin){.magic = NVN_WIN_MAGIC, .slot = slot, .native = b->native,
+                  .interval = b->interval, .ntex = b->ntex,
+                  .nactive = fewer ? b->nactive : b->ntex};
+    return true;
 }
 
 /* The runtime's record of a window, NULL if w is not one. */
@@ -6576,46 +6570,57 @@ static bool thread_ticks(uint64_t *ticks)
 
 static bool steps_shows_next(void);
 
+/* The calling thread is the gate's from now on. */
+static void gate_thread_note(void)
+{
+    static uint32_t changes;
+    const uint64_t me = tls_self(), was = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
+    if (was == me) {
+        return;
+    }
+    __atomic_store_n(&g_pg_thread, me, __ATOMIC_RELEASE);
+    if (changes++ < 4) {
+        O2N_INFO("NVN: present gate: %s thread begins frame %lu (k %u)", was ? "another" : "its",
+                 (unsigned long)g_pg_frames.frames + 1, COUNTED(g_pg_k));
+    }
+}
+
+/* Whether the frame that begins is shown, by the gate's own count. own_choice:
+   the game would show it. */
+static bool gate_shows(bool own_choice)
+{
+    __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE);
+    const uint32_t k = __atomic_load_n(&g_pg_k, __ATOMIC_ACQUIRE);
+    if (!o2n_pgate_frame(&g_pg_frames, k, own_choice)) {
+        return false;
+    }
+    __atomic_store_n(&g_pg_group, g_pg_frames.last_group, __ATOMIC_RELEASE);
+    return true;
+}
+
 /* The hook. *reg: the byte with the game's own choice, replaced by ours. */
 void o2n_nvn_present_gate(uint64_t *reg)
 {
-    uint64_t me = tls_self(), was = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
-    if (was != me) {
-        static uint32_t lines;
-        __atomic_store_n(&g_pg_thread, me, __ATOMIC_RELEASE);
-        if (lines < 4) {
-            O2N_INFO("NVN: present gate: %s thread begins frame %lu (k %u)",
-                     was ? "another" : "its", (unsigned long)g_pg_frames.frames + 1,
-                     COUNTED(g_pg_k));
-        }
-        lines++;
-    }
-    bool show = true;
-    const bool steps = steps_shows_next();
-    if (!steps) {
-        __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE);
-        const bool own_choice = (*reg & 0xFFu) != 0;
-        const uint32_t k = __atomic_load_n(&g_pg_k, __ATOMIC_ACQUIRE);
-        show = o2n_pgate_frame(&g_pg_frames, k, own_choice);
-        if (show) {
-            __atomic_store_n(&g_pg_group, g_pg_frames.last_group, __ATOMIC_RELEASE);
-        }
-    } else {
-        /* The last frame was one of several steps (below). Those are all
-           shown, and so is the one after, whether it is another of them or
-           the game has left play: that one is paced by the fps limit. It
-           ends no group. */
+    gate_thread_note();
+    /* The last frame may have been one of several steps (below). Those are all
+       shown, and so is the one after, whether it is another of them or the
+       game has left play: that one is paced by the fps limit. It ends no
+       group. */
+    const bool after_steps = steps_shows_next();
+    if (after_steps) {
         o2n_pgate_restart(&g_pg_frames);
     }
+    const bool show = after_steps || gate_shows((uint8_t)*reg);
     *reg = (*reg & ~0xFFull) | show;
     if (show && !thread_ticks(&g_pg_show_t0)) { /* up to its present: present_show_cpu */
         g_pg_show_t0 = 0;
     }
     __atomic_store_n(&g_pg_skip, !show, __ATOMIC_RELEASE);
-    ft_gate(show, steps);
+    ft_gate(show, after_steps);
 }
 
-/* --- frames of several steps (o2n/pgate.h) ---------------------------------------------------------------
+/* --- frames of several steps (o2n/pgate.h) ---
+------------------------------------------------------------
  *
  * Another way to save GPU time: the profile's code runs the game's step
  * several times in one frame. The frame_steps instruction, at the start of
@@ -8117,28 +8122,41 @@ CMD(BindUniformBuffersDeferred, (int st, int first, int n, const NvnBufferRange 
 CMD(BindStorageBuffersDeferred, (int st, int first, int n, const NvnBufferRange *b),
     defer_binds(c, OP_SSBO, st, first, n, b, sizeof(*b)))
 
+/* The deferred record in the `room` bytes at p, NULL if there is none or not
+   all of it. *size: up to the next record. */
+static RecDefer *defer_at(uint8_t *p, size_t room, uint32_t *size)
+{
+    enum { HEAD = 2 * sizeof(uint32_t) }; /* a record's op and size, itself counted */
+    const uint32_t *const head = (const uint32_t *)p;
+    RecDefer *const d = (RecDefer *)(p + HEAD);
+    if (room < HEAD + sizeof(*d) || head[0] != OP_DEFER || head[1] > room) {
+        return NULL;
+    }
+    *size = head[1];
+    return *size >= HEAD + sizeof(*d) + d->at + d->n ? d : NULL;
+}
+
+/* Reads the value of one deferred record. */
+static void defer_fill(RecDefer *d)
+{
+    static bool noted[2];
+    uint8_t *const record = (uint8_t *)(d + 1);
+    const bool ssbo = d->op == OP_SSBO;
+    o2n_memcpy(record + d->at, (const void *)(uintptr_t)d->src, d->n);
+    if (ssbo || d->op == OP_UBO) {
+        RecBuffer *const bind = (RecBuffer *)record;
+        const char *const what =
+            ssbo ? "deferred storage buffer bind" : "deferred uniform buffer bind";
+        bind->addr = game_buf_addr(bind->addr, bind->size, what, &noted[ssbo]);
+    }
+}
+
 /* Reads the values of the deferred records at the start of a piece. */
 static void defer_piece(uint8_t *p, const uint8_t *end)
 {
-    static bool noted[2];
-    while (p + 8 + sizeof(RecDefer) <= end) {
-        const uint32_t *head = (const uint32_t *)p; /* op, size with these 8 bytes */
-        RecDefer *d = (RecDefer *)(p + 8);
-        if (head[0] != OP_DEFER || head[1] > (size_t)(end - p) ||
-            head[1] < 8 + sizeof(*d) + d->at + d->n) {
-            return;
-        }
-        uint8_t *record = (uint8_t *)(d + 1);
-        o2n_memcpy(record + d->at, (const void *)(uintptr_t)d->src, d->n);
-        if (d->op == OP_UBO || d->op == OP_SSBO) {
-            RecBuffer *b = (RecBuffer *)record;
-            const bool ssbo = d->op == OP_SSBO;
-            b->addr = game_buf_addr(b->addr, b->size,
-                                    ssbo ? "deferred storage buffer bind"
-                                         : "deferred uniform buffer bind",
-                                    &noted[ssbo]);
-        }
-        p += head[1];
+    uint32_t size;
+    for (RecDefer *d; (d = defer_at(p, (size_t)(end - p), &size)); p += size) {
+        defer_fill(d);
     }
 }
 
@@ -8877,37 +8895,33 @@ static uint32_t one_layer(NvnTex *t)
    gets smaller between levels. */
 static int64_t view_offset(NvnTex t, const NvnView *v)
 {
-    DkImageLayout l;
-    const uint32_t part = v ? v->set & (NVN_VIEW_LEVELS | NVN_VIEW_LAYERS) : 0;
-    if (!part) {
+    if (!v || !(v->set & (NVN_VIEW_LEVELS | NVN_VIEW_LAYERS))) {
         return 0; /* the view begins where the texture does */
     }
     ensure_device();
-    const bool known = o2n_nvn_layout(&t, &l);
-    int64_t off = 0;
-    if (!known) {
-        return off;
+    DkImageLayout l;
+    if (!o2n_nvn_layout(&t, &l)) {
+        return 0;
     }
+    const uint32_t layer = v->set & NVN_VIEW_LAYERS ? v->min_layer : 0;
     const uint32_t target = t.target, layers = one_layer(&t);
-    if ((v->set & NVN_VIEW_LAYERS) && v->min_layer) {
-        if (layers > 1) {
-            off = (int64_t)(dkImageLayoutGetSize(&l) / layers) * v->min_layer;
-        } else {
-            ONCE("NVN: the game wants layer %u of a texture that is without layers (target %u); it "
-                 "gets the texture",
-                 v->min_layer, target);
-        }
+    uint64_t begin = 0;
+    if (layer && layers <= 1) {
+        ONCE("NVN: the game wants layer %u of a texture that is without layers (target %u); it "
+             "gets the texture",
+             layer, target);
+    } else if (layer) {
+        begin = dkImageLayoutGetSize(&l) / layers * layer;
     }
-    if ((v->set & NVN_VIEW_LEVELS) && v->base_level) {
-        t.levels = v->base_level;
-        if (o2n_nvn_layout(&t, &l)) {
-            off += (int64_t)dkImageLayoutGetSize(&l);
-        }
+    t.levels = v->set & NVN_VIEW_LEVELS ? v->base_level : 0;
+    if (t.levels && o2n_nvn_layout(&t, &l)) {
+        begin += dkImageLayoutGetSize(&l);
     }
-    return off;
+    return (int64_t)begin;
 }
 
-static int64_t nvnTextureGetViewOffset(const NvnTex *t, const NvnView *v)
+static int64_t nvnTextureGetViewOffset(
+const NvnTex *t, const NvnView *v)
 {
     return t && t->magic == NVN_TEX_MAGIC ? view_offset(*t, v) : 0;
 }
