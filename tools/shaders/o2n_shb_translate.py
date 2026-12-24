@@ -15,7 +15,7 @@ from o2n_shb_store import GLSL, NOTE
 from o2n_shb_tools import write_tools, xlate_argv
 
 BATCH = 300  # jobs to a translator process in one batch
-MEMORY = 400 << 20  # what one such process is booked at
+MEMORY = 300 << 20  # what one such process is booked at (217 MiB measured)
 DONE_NAME = "xlate_done.txt"
 FAILS_NAME = "xlate_fails.tsv"
 

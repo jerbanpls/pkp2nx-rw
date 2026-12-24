@@ -26,9 +26,9 @@ PRECISE = re.compile(r"\bprecise\s+")
 
 
 def compile_memory(size):
-    """What a compile of `size` bytes of GLSL is booked at: a floor of 128 MiB
-    and 800 bytes a byte, over the largest peaks seen."""
-    return 800 * size + 128 * 1024 * 1024
+    """What a compile of `size` bytes of GLSL is booked at. Most need 14 MiB;
+    the largest of 260 measured needed 948 MiB for 2 MB, 475 bytes a byte."""
+    return 500 * size + 32 * 1024 * 1024
 
 
 def compile_cost(size):

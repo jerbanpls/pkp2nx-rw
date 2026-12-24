@@ -332,12 +332,14 @@ class Guard:
 
     def _fewer(self, turn):
         """After a program was stopped: fewer at once from now on. One that ran
-        alone needs more than is free: it waits for that."""
+        alone and by its need had no room waits for more memory. Had it room,
+        another program took that, and it starts again when it fits; its need
+        counts for more each time, should it be the cause after all."""
         self.stops += 1
         self.jobs = max(1, self.jobs // 2)
         self.say("memory ran short (%d times so far): the program starts again later, %d at once "
                  "from now on" % (self.stops, self.jobs))
-        if turn.free is None:
+        if turn.free is None or turn.free - turn.need >= self.room // 2:
             return
         now = self.clock()
         why = ("the next piece of work needs more memory than is free (%s). Close other programs"
