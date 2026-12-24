@@ -1107,27 +1107,25 @@ static uint32_t cpu_pool(uint64_t a, uint64_t n, uint64_t *off, bool *cross)
 }
 
 /* The info line about n bytes at a, a pointer into the memory of a pool that
-   a command was given and that was turned into gpu. */
+   a command was given and that was turned into gpu. With what the CPU reads
+   halfway in: a movie player fills its source just before the copy, so a GPU
+   result that does not match this word means the GPU read other memory. */
 static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, uint32_t slot, uint64_t off,
                             uint64_t gpu)
 {
+#define CPU_POINTER_LOG(more, ...)                                                                 \
+    O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "      \
+             "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes" more,    \
+             what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,                 \
+             (unsigned long)n, ##__VA_ARGS__)
     if (g_nvn.pools[slot - 1].flags & NVN_POOL_CPU_NO_ACCESS) {
-        /* Its pages may have been given back: not read. */
-        O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
-                 "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes)",
-                 what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
-                 (unsigned long)n);
-        return;
+        CPU_POINTER_LOG(")"); /* its pages may have been given back: not read */
+    } else {
+        const uint64_t mid = (a + n / 2) & ~3ull;
+        CPU_POINTER_LOG("; at +0x%lx the CPU now reads %08x)", (unsigned long)(mid - a),
+                        *(const volatile uint32_t *)(uintptr_t)mid);
     }
-    /* With what the CPU reads halfway in. A movie player fills its source
-       just before the copy, so a GPU result that does not match this word
-       means the GPU read other memory. */
-    const uint64_t mid = (a + n / 2) & ~3ull;
-    O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
-             "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes; at "
-             "+0x%lx the CPU now reads %08x)",
-             what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
-             (unsigned long)n, (unsigned long)(mid - a), *(const volatile uint32_t *)(uintptr_t)mid);
+#undef CPU_POINTER_LOG
 }
 
 /* Steps two and three. *noted: this command's one info line was written. */
@@ -1215,23 +1213,33 @@ int o2n_nvn_gpu_pool(uint64_t gpu)
     return found == 1 && slot <= nvn_pools_top() ? (int)slot : 0;
 }
 
+/* Where the CPU sees [gpu, gpu + size) if h has all of it, with one GPU block
+   and CPU memory; else NULL. */
+static const uint8_t *pool_cpu_at(const NvnPoolHost *h, uint64_t gpu, uint64_t size)
+{
+    if (!h->used || !h->cpu || !pool_whole(h) || gpu < h->gpu) {
+        return NULL;
+    }
+    const uint64_t off = gpu - h->gpu;
+    return off + size <= h->size ? h->cpu + off : NULL;
+}
+
 /* The CPU's pointer to [gpu, gpu + size), if one pool with a whole GPU block
    and CPU memory holds it all; else NULL. */
 const uint8_t *o2n_nvn_gpu_to_cpu(uint64_t gpu, uint64_t size)
 {
-    int in = o2n_nvn_gpu_pool(gpu);
-    if (!in) {
-        return NULL;
+    const int in = o2n_nvn_gpu_pool(gpu);
+    if (in > 0) {
+        return pool_cpu_at(&g_nvn.pools[in - 1], gpu, size);
     }
-    uint32_t slot = in > 0 ? (uint32_t)in : 1, last = in > 0 ? slot : nvn_pools_top();
-    for (; slot <= last; slot++) {
-        const NvnPoolHost *h = &g_nvn.pools[slot - 1];
-        if (h->used && h->cpu && pool_whole(h) && gpu >= h->gpu &&
-            gpu - h->gpu + size <= h->size) {
-            return h->cpu + (gpu - h->gpu);
+    const uint8_t *found = NULL;
+    if (in < 0) { /* the index cannot say */
+        const NvnPoolHost *h = g_nvn.pools;
+        for (uint32_t left = nvn_pools_top(); left && !found; left--) {
+            found = pool_cpu_at(h++, gpu, size);
         }
     }
-    return NULL;
+    return found;
 }
 
 /* --- CPU caches (gpu_cached_pools) -----------------------------------------------
@@ -5595,26 +5603,33 @@ static bool fits(uint64_t off, uint64_t n, uint64_t size)
     return off <= size && n <= size - off;
 }
 
+/* Whether some chunk of [at, stop) counts as mapped. */
+static bool any_chunk_mapped(const O2nCommit *c, uint64_t at, uint64_t stop)
+{
+    const uint64_t chunk = 1ull << c->shift;
+    while (at < stop && !o2n_commit_mapped(c, at)) {
+        at = (at | (chunk - 1)) + 1;
+    }
+    return at < stop;
+}
+
 /* Whether [a, a + n) can be read: it is readable, or lazy memory that a read
    would map. A chunk that counts as mapped may still not be, if it is
    another pool's that the CPU may not touch. */
 static bool lazy_readable(const O2nCommit *c, uint64_t a, uint64_t n)
 {
-    const uint64_t chunk = 1ull << c->shift, end = a + n;
-    for (uint64_t at = a & ~0xFFFull; at < end;) {
-        MemoryInfo mi;
+    const uint64_t end = a + n;
+    uint64_t at = a & ~0xFFFull;
+    while (at < end) {
+        MemoryInfo m;
         u32 page;
-        if (!o2n_commit_inside(c, at) || R_FAILED(svcQueryMemory(&mi, &page, at)) ||
-            mi.addr + mi.size <= at) {
+        if (!o2n_commit_inside(c, at) || R_FAILED(svcQueryMemory(&m, &page, at))) {
             return false;
         }
-        uint64_t next = mi.addr + mi.size, stop = next < end ? next : end;
-        if (!(mi.perm & Perm_R)) {
-            for (; at < stop; at = (at & ~(chunk - 1)) + chunk) {
-                if (o2n_commit_mapped(c, at)) {
-                    return false;
-                }
-            }
+        const uint64_t next = m.addr + m.size, stop = next < end ? next : end;
+        const bool readable = m.perm & Perm_R;
+        if (next <= at || (!readable && any_chunk_mapped(c, at, stop))) {
+            return false;
         }
         at = next;
     }
@@ -7714,17 +7729,19 @@ CMD(SetCopyEnable, (uint32_t on), put_st1(c, ST_COPY_ENABLE, nvn_bool(on)))
    address and mode 3 or 4 at method 0x554, and for other modes not at all. */
 static void nvnCommandBufferSetRenderEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
 {
+    enum { WHILE_EQUAL, WHILE_NOT, MODES };
     static bool noted;
-    const uint64_t gpu = game_buf_addr(a, 32, "conditional render's counters", &noted);
-    if (!gpu || (mode != 0 && mode != 1)) {
+    const uint64_t counters = game_buf_addr(a, 32, "conditional render's counters", &noted);
+    if (counters && (uint32_t)mode < MODES) {
+        const uint32_t cond[] = {(uint32_t)mode, (uint32_t)counters, (uint32_t)(counters >> 32)};
+        NOTE_ONCE("NVN: the game's first SetRenderEnableConditional: mode %d (draws run if the "
+                  "two counters are %s), counters at 0x%lx, GPU 0x%lx",
+                  mode, mode == WHILE_EQUAL ? "equal" : "not equal", (unsigned long)a,
+                  (unsigned long)counters);
+        put_st(c, ST_RENDER_COND, sizeof(cond) / sizeof(cond[0]), cond);
+    } else {
         put3(c, OP_UNSUPPORTED, U_CONDITIONAL, 0, 0);
-        return;
     }
-    NOTE_ONCE("NVN: the game's first SetRenderEnableConditional: mode %d (draws run if the two "
-              "counters are %s), counters at 0x%lx, GPU 0x%lx",
-              mode, mode ? "not equal" : "equal", (unsigned long)a, (unsigned long)gpu);
-    const uint32_t v[3] = {(uint32_t)mode, (uint32_t)gpu, (uint32_t)(gpu >> 32)};
-    put_st(c, ST_RENDER_COND, 3, v);
 }
 
 /* --- binds ----------------------------------------------------------------------------------------- */
@@ -7899,19 +7916,36 @@ static void defer_piece(uint8_t *p, const uint8_t *end)
 /* The same for a whole command handle, on the thread that submits it. */
 static void defer_snapshot(uint64_t handle)
 {
-    const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
-    for (uint32_t i = 0; e && !((uintptr_t)e & 7) && i < O2N_NVN_WALK_MAX_ENTRIES; i++) {
-        const uint64_t entry = *e, kind = entry >> 62;
-        uint8_t *at = (uint8_t *)(uintptr_t)((entry & O2N_NVN_CTL_ADDR_MASK) << 3);
-        if (kind == O2N_NVN_CTL_PIECE) {
-            defer_piece(at, at + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3));
-            e++;
-        } else if (kind == O2N_NVN_CTL_LINK) {
-            e = (const uint64_t *)at;
-        } else {
+    const uint64_t *next = (const uint64_t *)(uintptr_t)handle;
+    uint32_t left = O2N_NVN_WALK_MAX_ENTRIES; /* a list may lead back into itself */
+    while (next && (uintptr_t)next % 8 == 0 && left--) {
+        const uint64_t entry = *next;
+        uint8_t *const to = (uint8_t *)(uintptr_t)((entry & O2N_NVN_CTL_ADDR_MASK) << 3);
+        switch (entry >> 62) {
+        case O2N_NVN_CTL_LINK:
+            next = (const uint64_t *)to;
+            break;
+        case O2N_NVN_CTL_PIECE:
+            defer_piece(to, to + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3));
+            next++;
+            break;
+        default:
             return;
         }
     }
+}
+
+/* Where in their group n bytes at off of push constant block `block` begin;
+   O2N_PUSH_GROUP if they are not whole words of the group. */
+static uint32_t push_place(uint64_t block, uint64_t off, uint64_t n)
+{
+    if (block < O2N_PUSH_GROUP / O2N_PUSH_BLOCK && off < O2N_PUSH_GROUP) {
+        const uint32_t at = (uint32_t)(block * O2N_PUSH_BLOCK + off);
+        if (at < O2N_PUSH_GROUP && n - 1 < O2N_PUSH_GROUP - at && ((at | n) & 3) == 0) {
+            return at;
+        }
+    }
+    return O2N_PUSH_GROUP;
 }
 
 /* NVN2 push constants, n bytes into a block at off. The graphics stages share
@@ -7920,29 +7954,26 @@ static void defer_snapshot(uint64_t handle)
 static void push_const(O2nNvnCmd *c, bool compute, uint64_t block, uint64_t off, uint64_t n,
                        const void *data, bool deferred)
 {
-    const uint64_t at = block * O2N_PUSH_BLOCK + off;
-    if (!data || !n || block >= O2N_PUSH_GROUP / O2N_PUSH_BLOCK || off >= O2N_PUSH_GROUP ||
-        at >= O2N_PUSH_GROUP || n > O2N_PUSH_GROUP - at || ((at | n) & 3)) {
+    const uint32_t at = data ? push_place(block, off, n) : O2N_PUSH_GROUP;
+    if (at == O2N_PUSH_GROUP) {
         ONCE("NVN: push constants for block %lu at 0x%lx (0x%lx bytes) are ignored: there are 8 "
              "blocks of 0x100 bytes, filled word by word",
              (unsigned long)block, (unsigned long)off, (unsigned long)n);
         return;
     }
     RecPush *r;
-    const size_t size = sizeof(*r) + n;
     if (deferred) {
         o2n_nvn_cmd_split(c);
-        r = put_defer(c, OP_PUSH_CONST, size, sizeof(*r), n, data);
+        r = put_defer(c, OP_PUSH_CONST, sizeof(*r) + n, sizeof(*r), n, data);
     } else {
-        r = o2n_nvn_cmd_put(c, OP_PUSH_CONST, (uint32_t)size);
-        if (r) {
-            o2n_memcpy(r->data, data, n);
-        }
+        r = o2n_nvn_cmd_put(c, OP_PUSH_CONST, (uint32_t)(sizeof(*r) + n));
     }
-    if (r) {
-        r->compute = compute;
-        r->offset = (uint16_t)at;
-        r->size = (uint32_t)n;
+    if (!r) {
+        return;
+    }
+    *r = (RecPush){.compute = compute, .offset = (uint16_t)at, .size = (uint32_t)n};
+    if (!deferred) {
+        o2n_memcpy(r->data, data, n);
     }
 }
 CMD(PushGraphicsConstants, (uint64_t block, uint64_t off, uint64_t n, const void *data),
@@ -8038,29 +8069,39 @@ static void nvnCommandBufferDrawElementsIndirect(O2nNvnCmd *c, int prim, int typ
            .indirect = indirect_args(args, 20));
 }
 
-/* type ~0: draws without indices. The size of the index buffer is found from
-   256 draws at most. */
+/* The bytes of the index buffer at ib that up to `most` draws read; 1 without
+   indices. Going by their first 256. */
+static uint64_t multi_index_bytes(uint64_t ib, uint32_t type, uint64_t args, uint32_t most,
+                                  uint64_t apart)
+{
+    enum { LOOK = 256, DRAW_SIZE = 20 };
+    if (type == ~0u) {
+        return 1;
+    }
+    const uint32_t draws = most ? most : 1;
+    return indirect_index_bytes(ib, (int)type, args, draws < LOOK ? draws : LOOK,
+                                apart ? apart : DRAW_SIZE);
+}
+
+/* type ~0: draws without indices. */
 static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint64_t args,
                        uint64_t count, int max, int64_t stride)
 {
-    static bool noted[3];
-    RecMultiDraw *r = o2n_nvn_cmd_put(c, OP_MULTI_DRAW_COUNT, sizeof(*r));
-    if (!r) {
-        return;
+    static bool noted_ib, noted_args, noted_count;
+    const uint32_t most = max > 0 ? (uint32_t)max : 0;
+    const uint64_t apart = stride > 0 ? (uint64_t)stride : 0;
+    /* Field by field: with RECORD all of them would wait on the stack. */
+    RecMultiDraw *const r = o2n_nvn_cmd_put(c, OP_MULTI_DRAW_COUNT, sizeof(*r));
+    if (r) {
+        r->prim = (uint32_t)prim;
+        r->type = type;
+        r->max = most;
+        r->stride = (uint32_t)apart;
+        r->ib = game_idx_addr(ib, multi_index_bytes(ib, type, args, most, apart),
+                              "multi-draw's index buffer", &noted_ib);
+        r->indirect = game_buf_addr(args, 16, "multi-draw's arguments", &noted_args);
+        r->count = game_buf_addr(count, 4, "multi-draw's count", &noted_count);
     }
-    uint64_t bytes = 1;
-    if (type != ~0u) {
-        const uint32_t look = at_least_one(max);
-        bytes = indirect_index_bytes(ib, (int)type, args, look < 256 ? look : 256,
-                                     stride > 0 ? (uint64_t)stride : 20);
-    }
-    r->prim = (uint32_t)prim;
-    r->type = type;
-    r->ib = game_idx_addr(ib, bytes, "multi-draw's index buffer", &noted[0]);
-    r->indirect = game_buf_addr(args, 16, "multi-draw's arguments", &noted[1]);
-    r->count = game_buf_addr(count, 4, "multi-draw's count", &noted[2]);
-    r->max = max > 0 ? (uint32_t)max : 0;
-    r->stride = stride > 0 ? (uint32_t)stride : 0;
 }
 CMD(MultiDrawArraysIndirectCount,
     (int prim, uint64_t args, uint64_t count, int max, int64_t stride),
@@ -8127,17 +8168,11 @@ static void nvnCommandBufferCopyBufferToTexture(O2nNvnCmd *c, uint64_t src, cons
                                                 int flags)
 {
     static bool noted;
-    src = game_buf_addr(src, region_bytes(c, t, region), "CopyBufferToTexture source", &noted);
+    const uint64_t from = game_buf_addr(src, region_bytes(c, t, region),
+                                        "CopyBufferToTexture source", &noted);
     tex_gpu_written(t, "a GPU buffer-to-texture copy");
-    RecCopyB2T *r = o2n_nvn_cmd_put(c, OP_COPY_B2T, sizeof(*r));
-    if (r) {
-        r->src = src;
-        r->row = c->copy_row;
-        r->image = c->copy_image;
-        r->dst = target(t, v);
-        r->r = *region;
-        r->flags = (uint32_t)flags;
-    }
+    RECORD(c, OP_COPY_B2T, RecCopyB2T, .src = from, .row = c->copy_row, .image = c->copy_image,
+           .dst = target(t, v), .r = *region, .flags = (uint32_t)flags);
 }
 
 static void nvnCommandBufferCopyTextureToBuffer(O2nNvnCmd *c, const NvnTex *t, const NvnView *v,
@@ -8842,30 +8877,32 @@ static void put_int(int *out, int v)
     }
 }
 
+static void put_size(int *w, int *h, int32_t width, int32_t height)
+{
+    put_int(w, width);
+    put_int(h, height);
+}
+
 /* The best size of the input and the smallest and largest that work: a third
    of the output and all of it. A game may only evaluate in between. */
 static bool nvnDlssNetworkBuilderGetOptimalSettings(const NvnDlssBuilder *b, int *best_w,
                                                     int *best_h, int *min_w, int *min_h,
                                                     int *max_w, int *max_h, float *sharpness)
 {
-    const int32_t divisor = dlss_divisor(b->method);
-    const int32_t w = dlss_input(b->w, divisor), h = dlss_input(b->h, divisor);
-    const int32_t lo_w = dlss_input(b->w, 3), lo_h = dlss_input(b->h, 3);
-    put_int(best_w, w);
-    put_int(best_h, h);
-    put_int(min_w, lo_w);
-    put_int(min_h, lo_h);
-    put_int(max_w, b->w);
-    put_int(max_h, b->h);
+    const int32_t by = dlss_divisor(b->method), out_w = b->w, out_h = b->h;
+    const int32_t w = dlss_input(out_w, by), h = dlss_input(out_h, by);
+    const int32_t least_w = dlss_input(out_w, 3), least_h = dlss_input(out_h, 3);
+    put_size(best_w, best_h, w, h);
+    put_size(min_w, min_h, least_w, least_h);
+    put_size(max_w, max_h, out_w, out_h);
     if (sharpness) {
         *sharpness = 0.0f;
     }
-    static uint32_t lines; /* the first is the self-test's at the boot */
-    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
-        O2N_INFO("NVN: DLSS: for %dx%d and method %d the game is told to use %dx%d, or from %dx%d "
-                 "to %dx%d",
-                 b->w, b->h, b->method, w, h, lo_w, lo_h, b->w, b->h);
-    }
+    /* The first is the self-test's at the boot. */
+    LOG_SOME(4, O2N_INFO,
+             "NVN: DLSS: for %dx%d and method %d the game is told to use %dx%d, or from %dx%d to "
+             "%dx%d",
+             out_w, out_h, b->method, w, h, least_w, least_h, out_w, out_h);
     return true;
 }
 
@@ -8997,49 +9034,69 @@ static bool dlss_tex_ok(const NvnTex *t)
     return t && t->magic == NVN_TEX_MAGIC;
 }
 
+/* What stands in for an evaluation: where in the input it reads, and where in
+   the output it draws. False, with a line, if there is nothing to draw. */
+static bool dlss_regions(const NvnDlssNet *n, const NvnDlssParams *p, NvnCopyRegion *from,
+                         NvnCopyRegion *to)
+{
+    const bool network = n && n->magic == NVN_DLSS_MAGIC;
+    if (!network || !p || !dlss_tex_ok(p->tex[DLSS_COLOR]) || !dlss_tex_ok(p->tex[DLSS_OUTPUT])) {
+        ONCE("NVN: nvnCommandBufferEvaluateDlss needs a network of this runtime, an input colour "
+             "and an output texture; one is missing and nothing is drawn");
+        return false;
+    }
+    const NvnTex *const in = p->tex[DLSS_COLOR], *const out = p->tex[DLSS_OUTPUT];
+    const int32_t *const in_at = p->base[DLSS_COLOR], *const out_at = p->base[DLSS_OUTPUT];
+    const int32_t w = dlss_output(out->width, out_at[0], n->b.w);
+    const int32_t h = dlss_output(out->height, out_at[1], n->b.h);
+    if (dlss_rect(in, in_at, p->iw, p->ih, from) && dlss_rect(out, out_at, w, h, to)) {
+        return true;
+    }
+    ONCE("NVN: DLSS left out: of the input %dx%d at %d,%d in %dx%d and the output %dx%d at "
+         "%d,%d in %dx%d, one goes over its texture's edge",
+         p->iw, p->ih, in_at[0], in_at[1], in->width, in->height, n->b.w, n->b.h, out_at[0],
+         out_at[1], out->width, out->height);
+    return false;
+}
+
+/* A line for the first evaluation of each network, and when a size changes,
+   which with a dynamic resolution it does within the same textures. */
+static void dlss_log(NvnDlssNet *n, const NvnDlssParams *p, const NvnCopyRegion *s,
+                     const NvnCopyRegion *d)
+{
+    static uint32_t lines, last;
+    const NvnTex *const in = p->tex[DLSS_COLOR], *const out = p->tex[DLSS_OUTPUT];
+    const uint32_t sizes = (uint32_t)s->width * 2654435761u ^ (uint32_t)s->height * 40503u ^
+                           (uint32_t)d->width * 97u ^ (uint32_t)d->height ^
+                           (uint32_t)in->format << 24;
+    const bool same = __atomic_exchange_n(&last, sizes, __ATOMIC_RELAXED) == sizes;
+    const uint64_t evals = COUNT(n->evals, 1);
+    if ((same && evals != 1) || __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= 32) {
+        return;
+    }
+    O2N_INFO("NVN: DLSS network %u: in its place a filtered copy of %dx%d at %d,%d of texture %u "
+             "(%dx%d, format 0x%x) to %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
+             n->serial, s->width, s->height, s->x, s->y, in->slot, in->width, in->height,
+             in->format, d->width, d->height, d->x, d->y, out->slot, out->width, out->height,
+             out->format, p->reset ? "; the game starts its history anew" : "");
+}
+
 /* The stand-in for a network's evaluation. */
 static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnDlssParams *p)
 {
-    const bool network = n && n->magic == NVN_DLSS_MAGIC;
-    const NvnTex *out = p ? p->tex[DLSS_OUTPUT] : NULL, *in = p ? p->tex[DLSS_COLOR] : NULL;
-    if (!network || !dlss_tex_ok(in) || !dlss_tex_ok(out)) {
-        ONCE("NVN: nvnCommandBufferEvaluateDlss needs a network of this runtime, an input colour "
-             "and an output texture; one is missing and nothing is drawn");
-        return;
-    }
-    const int32_t *const from = p->base[DLSS_COLOR], *const to = p->base[DLSS_OUTPUT];
-    NvnCopyRegion s, d;
-    if (!dlss_rect(in, from, p->iw, p->ih, &s) ||
-        !dlss_rect(out, to, dlss_output(out->width, to[0], n->b.w),
-                   dlss_output(out->height, to[1], n->b.h), &d)) {
-        ONCE("NVN: DLSS left out: of the input %dx%d at %d,%d in %dx%d and the output %dx%d at "
-             "%d,%d in %dx%d, one goes over its texture's edge",
-             p->iw, p->ih, from[0], from[1], in->width, in->height, n->b.w, n->b.h, to[0], to[1],
-             out->width, out->height);
-        return;
-    }
-    /* A line for the first of each network, and when a size changes, which
-       with a dynamic resolution it does within the same textures. */
-    static uint32_t lines, last;
-    const uint32_t sizes = (uint32_t)s.width * 2654435761u ^ (uint32_t)s.height * 40503u ^
-                           (uint32_t)d.width * 97u ^ (uint32_t)d.height ^
-                           (uint32_t)in->format << 24;
-    const bool changed = __atomic_exchange_n(&last, sizes, __ATOMIC_RELAXED) != sizes;
-    const bool first = COUNT(n->evals, 1) == 1;
-    if ((changed || first) && __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 32) {
-        O2N_INFO("NVN: DLSS network %u: in its place a filtered copy of %dx%d at %d,%d of texture "
-                 "%u (%dx%d, format 0x%x) to %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
-                 n->serial, s.width, s.height, s.x, s.y, in->slot, in->width, in->height,
-                 in->format, d.width, d.height, d.x, d.y, out->slot, out->width, out->height,
-                 out->format, p->reset ? "; the game starts its history anew" : "");
-    }
     /* The mark is for nvn_dk.c dlss_upscale. */
-    const RecCopyT2T copy = {.src = target(in, NULL), .dst = target(out, NULL), .sr = s, .dr = d,
-                             .flags = NVN_COPY_LINEAR_FILTER, .mark = REC_T2T_DLSS};
-    const int order = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE;
-    nvnCommandBufferBarrier(c, order);
-    put_t2t(c, out, &copy);
-    nvnCommandBufferBarrier(c, order);
+    RecCopyT2T copy = {.flags = NVN_COPY_LINEAR_FILTER, .mark = REC_T2T_DLSS};
+    if (!dlss_regions(n, p, &copy.sr, &copy.dr)) {
+        return;
+    }
+    dlss_log(n, p, &copy.sr, &copy.dr);
+    copy.src = target(p->tex[DLSS_COLOR], NULL);
+    copy.dst = target(p->tex[DLSS_OUTPUT], NULL);
+    /* The input was just drawn, and the output is read next. */
+    enum { ORDER = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE };
+    nvnCommandBufferBarrier(c, ORDER);
+    put_t2t(c, p->tex[DLSS_OUTPUT], &copy);
+    nvnCommandBufferBarrier(c, ORDER);
 }
 
 /* --- calls that do nothing here -------------------------------------------------------------------
