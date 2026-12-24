@@ -2,6 +2,7 @@
 // Copyright (C) 2026 PKP2NX contributors
 
 #include "desk.hpp"
+#include "paths.hpp"
 
 #include <SDL.h>
 #ifdef _WIN32
@@ -1096,22 +1097,7 @@ Text* caption(const std::string& value)
 
 std::string homeShort(const std::string& path)
 {
-#ifdef _WIN32
-    const char* raw = std::getenv("USERPROFILE");
-#else
-    const char* raw = std::getenv("HOME");
-#endif
-    if (!raw || !raw[0])
-        return path;
-    std::string home(raw);
-    while (home.size() > 1 && (home.back() == '/' || home.back() == '\\'))
-        home.pop_back();
-    if (path.size() >= home.size() && path.compare(0, home.size(), home) == 0 &&
-        (path.size() == home.size() || path[home.size()] == '/' || path[home.size()] == '\\'))
-    {
-        return "~" + path.substr(home.size());
-    }
-    return path;
+    return gui::underHome(path, gui::homeFolder());
 }
 
 PathText::PathText(const std::string& p, float sz, NVGcolor c) : fontSize(sz), textColor(c)

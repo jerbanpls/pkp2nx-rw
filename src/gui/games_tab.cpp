@@ -501,14 +501,8 @@ std::string moviesWait(const GameState& g)
     if (g.modulesMissing()) {
         return "Needs the game's modules.";
     }
-    const json::Value& checks = task("doctor").result["checks"];
-    for (size_t i = 0; i < checks.size(); i++) {
-        const std::string status = checks[i]["status"].str();
-        if (checks[i]["id"].str() == "ffmpeg" && !status.empty() && status != "ok") {
-            return "Needs ffmpeg with VP9 (Setup).";
-        }
-    }
-    return "";
+    const std::string ffmpeg = doctorCheck("ffmpeg")["status"].str();
+    return ffmpeg.empty() || ffmpeg == "ok" ? "" : "Needs ffmpeg with VP9 (Setup).";
 }
 
 // The movie checks started by themselves, so that each runs once. Refresh

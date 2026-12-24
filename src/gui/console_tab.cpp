@@ -66,15 +66,8 @@ int modeIndex(const std::string& id)
 
 bool hasEnvFallback()
 {
-    if (!settings().host.empty())
-        return false;
-    const auto& checks = task("doctor").result["checks"];
-    for (size_t i = 0; i < checks.size(); ++i)
-    {
-        if (checks[i]["id"].str() == "console")
-            return checks[i]["detail"].str().find(".env") != std::string::npos;
-    }
-    return false;
+    return settings().host.empty() &&
+           doctorCheck("console")["detail"].str().find(".env") != std::string::npos;
 }
 
 std::string readinessReason(const std::string& mode, const std::string& folderPath)
@@ -510,15 +503,8 @@ class ConsoleTab : public brls::Box
 
     bool settingsAppBuilt() const
     {
-        if (settings().repo.empty())
-            return false;
-        const auto& checks = task("doctor").result["checks"];
-        for (size_t i = 0; i < checks.size(); ++i)
-        {
-            if (checks[i]["id"].str() == "settings_app")
-                return checks[i]["status"].str() != "missing";
-        }
-        return true;
+        return !settings().repo.empty() &&
+               doctorCheck("settings_app")["status"].str() != "missing";
     }
 
     void refresh()

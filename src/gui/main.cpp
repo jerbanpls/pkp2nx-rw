@@ -10,10 +10,9 @@
 
 #include <borealis.hpp>
 #include <cstdlib>
-#include <cstring>
 #include <filesystem>
+#include <optional>
 #include <string>
-#include <vector>
 
 #ifdef _WIN32
 #include <SDL_main.h>
@@ -22,18 +21,61 @@
 namespace
 {
 
-std::string getEnvUtf8(const char* name)
+// O2N_GUI_REPO: the checkout for this run only. Set but empty it means none.
+std::optional<std::string> checkoutForThisRun()
 {
 #ifdef _WIN32
-    std::wstring wname(name, name + std::strlen(name));
-    const wchar_t* val = _wgetenv(wname.c_str());
-    if (!val || !val[0])
-        return {};
-    return std::filesystem::path(val).u8string();
+    if (const wchar_t* path = _wgetenv(L"O2N_GUI_REPO"))
+        return std::filesystem::path(path).u8string();
 #else
-    const char* val = std::getenv(name);
-    return (val && val[0]) ? std::string(val) : std::string{};
+    if (const char* path = std::getenv("O2N_GUI_REPO"))
+        return path;
 #endif
+    return std::nullopt;
+}
+
+void chooseCheckout()
+{
+    using namespace o2n::gui;
+    std::string& repo = settings().repo;
+    if (const auto given = checkoutForThisRun())
+    {
+        repo = *given;
+        return;
+    }
+    // An app that brings a version of its own sets that up; others look for one near them.
+    if (!enginePath(repo).empty() || !payloadDir().empty())
+        return;
+    const std::string found = findRepo();
+    if (found.empty())
+        return;
+    repo = found;
+    saveSettings();
+}
+
+// borealis reads ./resources: in the app's folder, or in the bundle on macOS.
+void enterAppFolder()
+{
+    const std::string app = o2n::gui::appDir();
+    if (app.empty())
+        return;
+    std::error_code ignored;
+    std::filesystem::path folder = std::filesystem::u8path(app);
+#ifdef __APPLE__
+    if (std::filesystem::is_directory(folder / "../Resources/resources", ignored))
+        folder /= "../Resources";
+#endif
+    std::filesystem::current_path(folder, ignored);
+}
+
+// Whether the window is to stay open: work would be lost, so that is asked first.
+bool askBeforeClosing()
+{
+    const auto work = o2n::gui::runningWork();
+    if (!work.empty() && !o2n::desk::dialogOpen())
+        o2n::desk::confirm("Close PKP2NX?", o2n::gui::joinAnd(work) + " would stop.",
+                           "Stop and close", o2n::desk::closeWindow, true);
+    return !work.empty();
 }
 
 #ifdef __APPLE__
@@ -78,84 +120,30 @@ void extendMacPath()
 
 int main(int argc, char* argv[])
 {
-    for (int i = 1; i < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-d") == 0)
-            brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
-    }
-
+    o2n::ui::readArguments(argc, argv);
     o2n::gui::loadSettings();
-
 #ifdef __APPLE__
     extendMacPath();
 #endif
+    chooseCheckout();
+    enterAppFolder();
 
-    std::string envRepo = getEnvUtf8("O2N_GUI_REPO");
-    if (std::getenv("O2N_GUI_REPO")) // set but empty: start with no checkout
-    {
-        o2n::gui::settings().repo = envRepo;
-    }
-    else if (o2n::gui::enginePath(o2n::gui::settings().repo).empty() &&
-             o2n::gui::payloadDir().empty())
-    {
-        std::string found = o2n::gui::findRepo();
-        if (!found.empty())
-        {
-            o2n::gui::settings().repo = found;
-            o2n::gui::saveSettings();
-        }
-    }
-
-    std::string exeDir = o2n::gui::appDir();
-    if (!exeDir.empty())
-    {
-        std::error_code ec;
-        std::filesystem::path cwd = std::filesystem::u8path(exeDir);
-#ifdef __APPLE__
-        std::filesystem::path bundleRes = cwd / "../Resources";
-        if (std::filesystem::is_directory(bundleRes / "resources", ec))
-            cwd = bundleRes;
-#endif
-        std::filesystem::current_path(cwd, ec);
-    }
-
-    brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_EN_US;
-    brls::FontLoader::USER_ICON_PATH   = brls::FontLoader::USER_FONT_PATH;
-
-    if (!brls::Application::init())
-    {
-        brls::Logger::error("borealis did not start");
+    // The button symbols of the console are not needed here; borealis wants a font for them.
+    brls::FontLoader::USER_ICON_PATH = brls::FontLoader::USER_FONT_PATH;
+    if (!o2n::ui::openWindow(brls::LOCALE_EN_US))
         return EXIT_FAILURE;
-    }
-
-    brls::Application::createWindow("PKP2NX");
     o2n::ui::applyStyle();
-    brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
     o2n::desk::install();
-
-    o2n::desk::setCloseGuard([]() {
-        auto work = o2n::gui::runningWork();
-        if (work.empty())
-            return false;
-        if (o2n::desk::dialogOpen())
-            return true;
-        o2n::desk::confirm("Close PKP2NX?", o2n::gui::joinAnd(work) + " would stop.",
-                           "Stop and close", []() { o2n::desk::closeWindow(); }, true);
-        return true;
-    });
-
-    o2n::desk::setEscapeHandler([]() { o2n::gui::gamesShowList(); });
+    o2n::desk::setCloseGuard(askBeforeClosing);
+    o2n::desk::setEscapeHandler(o2n::gui::gamesShowList);
 
     brls::Application::pushActivity(o2n::gui::mainActivity());
     o2n::ui::script::start();
-
     o2n::gui::refreshDoctor();
     o2n::gui::refreshGames();
-
     while (brls::Application::mainLoop())
     {
     }
-
     o2n::gui::shutdown();
     return EXIT_SUCCESS;
 }
