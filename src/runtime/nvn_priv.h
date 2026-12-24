@@ -1155,20 +1155,29 @@ bool     o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t vslot, uint
 uint32_t o2n_nvn_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t bytes);
 uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t bytes);
 
-/* The upscaler (nvn_upscale.c): presents, the scene, the DLSS stand-in. */
+/* The upscaler (nvn_upscale.c): presents, the scene, the DLSS stand-in. The
+   last two are asked first whether they are ready for a work. */
+typedef struct NvnUpPicture {
+    const DkImage *img;
+    uint32_t format; /* NVN's */
+    uint32_t w, h;
+    O2nUpRect part; /* of it, that is read or drawn */
+} NvnUpPicture;
+typedef struct NvnUpWork {
+    uint32_t mode; /* O2N_UP_* */
+    bool fxaa;     /* first; not for presents */
+    NvnUpPicture from, to; /* of a scene the same */
+} NvnUpWork;
+/* It waits for `before`, and `done` is signalled after it. */
+typedef struct NvnUpFences {
+    DkFence before, done;
+} NvnUpFences;
 bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_format);
-bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src, uint32_t src_nvn_format,
-                    uint32_t tex_w, uint32_t tex_h, O2nUpRect crop, const DkImage *target,
-                    uint32_t target_w, uint32_t target_h, O2nUpRect dst, DkFence *done);
-bool o2n_up_scene_ready(uint32_t mode, bool fxaa, uint32_t nvn_format, uint32_t w, uint32_t h);
-bool o2n_up_scene(uint32_t mode, bool fxaa, const DkFence *before, const DkImage *scene,
-                  uint32_t w, uint32_t h, O2nUpRect part, DkFence *done);
-bool o2n_up_dlss_ready(uint32_t mode, bool fxaa, uint32_t in_format, uint32_t out_format,
-                       uint32_t w, uint32_t h, uint32_t fx_w, uint32_t fx_h);
-bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
-                 const DkImage *low, uint32_t low_format, uint32_t low_w, uint32_t low_h,
-                 O2nUpRect part, const DkImage *full, uint32_t full_format, uint32_t full_w,
-                 uint32_t full_h, O2nUpRect dst, DkFence *done);
+bool o2n_up_present(const NvnUpWork *w, NvnUpFences *f);
+bool o2n_up_scene_ready(const NvnUpWork *w);
+bool o2n_up_scene(const NvnUpWork *w, NvnUpFences *f);
+bool o2n_up_dlss_ready(const NvnUpWork *w);
+bool o2n_up_dlss(const NvnUpWork *w, NvnUpFences *f);
 void o2n_up_window_log(uint64_t frames);
 void o2n_up_failed(void);
 void o2n_up_fini(void);

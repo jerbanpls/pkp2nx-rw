@@ -14808,11 +14808,7 @@ static void list_split(NvnQueueHost *q)
 /* The runtime's upscaler inside a submit: the list so far is sent with a
    fence at its end, the upscaler works on its own queue between the two
    fences, and the next list waits for the second. */
-typedef struct {
-    DkFence before, done;
-} UpFences;
-
-static bool up_list_end(NvnQueueHost *q, UpFences *f)
+static bool up_list_end(NvnQueueHost *q, NvnUpFences *f)
 {
     const bool stopped = split_time_stop(q);
     dkCmdBufSignalFence(q->cb, &f->before, true);
@@ -14820,7 +14816,7 @@ static bool up_list_end(NvnQueueHost *q, UpFences *f)
     return stopped;
 }
 
-static void up_list_begin(NvnQueueHost *q, UpFences *f, bool ran, bool stopped)
+static void up_list_begin(NvnQueueHost *q, NvnUpFences *f, bool ran, bool stopped)
 {
     ring_begin(q);
     if (ran) {
@@ -15033,18 +15029,39 @@ static bool scene_stretch_find(const NvnReplayState *rs, uint32_t count, uint32_
     return why == STRETCH_OK;
 }
 
+static O2nUpRect whole_rect(uint32_t w, uint32_t h)
+{
+    return (O2nUpRect){0, 0, w, h};
+}
+
+/* Texture t, and the part of it a job reads or draws. */
+static NvnUpPicture up_picture(const NvnTexHost *t, O2nUpRect part)
+{
+    return (NvnUpPicture){
+        .img = &t->img, .format = t->format, .w = t->width, .h = t->height, .part = part};
+}
+
+/* From the scene's corner of the target to all of it. */
+static NvnUpWork scene_work(const SceneStretch *ss)
+{
+    return (NvnUpWork){.mode = ss->mode,
+                       .fxaa = ss->fxaa,
+                       .from = up_picture(ss->t, whole_rect(ss->w, ss->h)),
+                       .to = up_picture(ss->t, whole_rect(ss->t->width, ss->t->height))};
+}
+
 /* The guarded calls into the upscaler are functions of their own: after a
    jump back no local of theirs is read. */
 static __attribute__((noinline)) bool scene_ready(const SceneStretch *ss)
 {
+    const NvnUpWork work = scene_work(ss);
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
         guard_log("the scene upscaler's set-up");
         scene_stretch_off();
         return false;
     }
-    const bool ok =
-        o2n_up_scene_ready(ss->mode, ss->fxaa, ss->t->format, ss->t->width, ss->t->height);
+    const bool ok = o2n_up_scene_ready(&work);
     GUARD_END(&guard);
     if (!ok) {
         /* The upscaler has said why. */
@@ -15057,17 +15074,16 @@ static __attribute__((noinline)) bool scene_ready(const SceneStretch *ss)
     return ok;
 }
 
-static __attribute__((noinline)) bool scene_run(const SceneStretch *ss, UpFences *f)
+static __attribute__((noinline)) bool scene_run(const SceneStretch *ss, NvnUpFences *f)
 {
+    const NvnUpWork work = scene_work(ss);
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         guard_log("the scene upscaler");
         scene_stretch_off();
         return false;
     }
-    const O2nUpRect scene = {0, 0, ss->w, ss->h};
-    const bool ok = o2n_up_scene(ss->mode, ss->fxaa, &f->before, &ss->t->img, ss->t->width,
-                                 ss->t->height, scene, &f->done);
+    const bool ok = o2n_up_scene(&work, f);
     GUARD_END(&g);
     return ok;
 }
@@ -15150,7 +15166,7 @@ static void scene_stretch_end(NvnQueueHost *q, const SceneStretch *ss)
     if (q->rs.view.scissor0_set) {
         dkCmdBufSetScissors(q->cb, 0, &q->rs.view.scissor0, 1);
     }
-    static UpFences f;
+    static NvnUpFences f;
     const bool stopped = up_list_end(q, &f);
     const bool ran = scene_run(ss, &f);
     up_list_begin(q, &f, ran, stopped);
@@ -15166,13 +15182,6 @@ static void scene_stretch_end(NvnQueueHost *q, const SceneStretch *ss)
    REC_T2T_DLSS) through the upscaler: from the network's input to its output,
    FXAA first with scene_fxaa. An evaluation that does not enlarge gets the
    FXAA alone, or stays the copy. */
-typedef struct {
-    const NvnTexHost *in, *out;
-    O2nUpRect from, to;
-    uint32_t mode;
-    bool fxaa;
-} DlssJob;
-
 static void dlss_off(const char *what)
 {
     guard_log(what);
@@ -15182,31 +15191,26 @@ static void dlss_off(const char *what)
     up_settings_off();
 }
 
-static __attribute__((noinline)) bool dlss_ready(const DlssJob *j, bool same_size)
+static __attribute__((noinline)) bool dlss_ready(const NvnUpWork *w)
 {
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         dlss_off("the DLSS stand-in's upscaler set-up");
         return false;
     }
-    const bool ok = o2n_up_dlss_ready(j->mode, j->fxaa, j->in->format, j->out->format,
-                                      j->out->width, j->out->height,
-                                      same_size ? 0 : j->in->width, same_size ? 0 : j->in->height);
+    const bool ok = o2n_up_dlss_ready(w);
     GUARD_END(&g);
     return ok;
 }
 
-static __attribute__((noinline)) bool dlss_run(const DlssJob *j, UpFences *f)
+static __attribute__((noinline)) bool dlss_run(const NvnUpWork *w, NvnUpFences *f)
 {
     NvnGuard g;
     if (GUARD_TRY(&g)) {
         dlss_off("the DLSS stand-in's upscaler");
         return false;
     }
-    const NvnTexHost *in = j->in, *out = j->out;
-    const bool ok = o2n_up_dlss(j->mode, j->fxaa, &f->before, &in->img, in->format, in->width,
-                                in->height, j->from, &out->img, out->format, out->width,
-                                out->height, j->to, &f->done);
+    const bool ok = o2n_up_dlss(w, f);
     GUARD_END(&g);
     return ok;
 }
@@ -15241,14 +15245,16 @@ static const char *dlss_refused(const RecCopyT2T *r, const NvnTexHost *in, const
     return NULL;
 }
 
+static O2nUpRect region_rect(const NvnCopyRegion *r)
+{
+    return (O2nUpRect){(uint32_t)r->x, (uint32_t)r->y, (uint32_t)r->width, (uint32_t)r->height};
+}
+
 /* False: the caller makes the filtered copy. */
 static bool dlss_upscale(NvnQueueHost *q, const RecCopyT2T *r)
 {
-    DlssJob j = {.in = nvn_tex_host(r->src.tex),
-                 .out = nvn_tex_host(r->dst.tex),
-                 .mode = g_o2n_gfx.scene_upscale,
-                 .fxaa = g_o2n_gfx.scene_fxaa};
-    const char *why = dlss_refused(r, j.in, j.out);
+    const NvnTexHost *const in = nvn_tex_host(r->src.tex), *const out = nvn_tex_host(r->dst.tex);
+    const char *why = dlss_refused(r, in, out);
     static uint32_t told;
     if (why && told++ < 4) {
         O2N_INFO("NVN: upscale: the filtered copy stays for a DLSS evaluation (texture %u, %dx%d, "
@@ -15259,22 +15265,23 @@ static bool dlss_upscale(NvnQueueHost *q, const RecCopyT2T *r)
     if (why) {
         return false;
     }
-    j.from = (O2nUpRect){(uint32_t)r->sr.x, (uint32_t)r->sr.y, (uint32_t)r->sr.width,
-                         (uint32_t)r->sr.height};
-    j.to = (O2nUpRect){(uint32_t)r->dr.x, (uint32_t)r->dr.y, (uint32_t)r->dr.width,
-                       (uint32_t)r->dr.height};
-    const bool same_size = j.from.w == j.to.w && j.from.h == j.to.h;
-    if ((same_size && !j.fxaa) || !dlss_ready(&j, same_size)) {
+    const O2nUpRect from = region_rect(&r->sr), to = region_rect(&r->dr);
+    const NvnUpWork work = {.mode = g_o2n_gfx.scene_upscale,
+                            .fxaa = g_o2n_gfx.scene_fxaa,
+                            .from = up_picture(in, from),
+                            .to = up_picture(out, to)};
+    const bool same_size = from.w == to.w && from.h == to.h;
+    if ((same_size && !work.fxaa) || !dlss_ready(&work)) {
         return false;
     }
-    static UpFences f;
+    static NvnUpFences f;
     const bool stopped = up_list_end(q, &f);
-    const bool ran = dlss_run(&j, &f);
+    const bool ran = dlss_run(&work, &f);
     up_list_begin(q, &f, ran, stopped);
     if (!ran) {
         ONCE("NVN: upscale: no upscaler for the DLSS stand-in from %ux%u to %ux%u (formats 0x%x "
              "and 0x%x); the filtered copy does it",
-             j.from.w, j.from.h, j.to.w, j.to.h, j.in->format, j.out->format);
+             from.w, from.h, to.w, to.h, in->format, out->format);
     }
     return ran;
 }
@@ -18127,9 +18134,7 @@ static void ovl_fini(void)
 
 /* o2n_up_present in a guard; false: deko3d refused it, or it did not run. A
    function of its own, so that after a jump back no local of it is read. */
-static __attribute__((noinline)) bool upscale_run(uint32_t mode, NvnWinHost *w,
-                                                  const NvnTexHost *t, int img, O2nUpRect from,
-                                                  O2nUpRect to, UpFences *f)
+static __attribute__((noinline)) bool upscale_run(const NvnUpWork *w, NvnUpFences *f)
 {
     NvnGuard guard;
     if (GUARD_TRY(&guard)) {
@@ -18138,9 +18143,7 @@ static __attribute__((noinline)) bool upscale_run(uint32_t mode, NvnWinHost *w,
         O2N_ERR("NVN: upscale: that error ends it: presents are stretched by the 2D engine");
         return false;
     }
-    const bool ok = o2n_up_present(mode, &f->before, &t->img, t->format, t->width,
-                                   t->height, from, &w->images[img], w->img_w, w->img_h, to,
-                                   &f->done);
+    const bool ok = o2n_up_present(w, f);
     GUARD_END(&guard);
     return ok;
 }
@@ -18154,16 +18157,20 @@ static __attribute__((noinline)) bool upscale_run(uint32_t mode, NvnWinHost *w,
 static bool present_upscale(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
                             const DkImageRect *sr, int img)
 {
-    static UpFences fences;
+    static NvnUpFences fences;
     const O2nUpRect from = {sr->x, sr->y, sr->width, sr->height};
-    const O2nUpRect to = {0, 0, w->width, w->height};
+    const O2nUpRect to = whole_rect(w->width, w->height);
     const uint32_t mode = g_o2n_gfx.upscale;
     if (!mode || (uint32_t)img >= w->nimg || !o2n_up_wants(mode, from, to, t->format)) {
         return false;
     }
+    const NvnUpWork work = {
+        .mode = mode,
+        .from = up_picture(t, from),
+        .to = {.img = &w->images[img], .w = w->img_w, .h = w->img_h, .part = to}};
     dkCmdBufSignalFence(q->cb, &fences.before, true);
     ring_submit(q);
-    const bool ok = upscale_run(mode, w, t, img, from, to, &fences);
+    const bool ok = upscale_run(&work, &fences);
     ring_begin(q); /* in either case: the present goes on */
     if (ok) {
         dkCmdBufWaitFence(q->cb, &fences.done);
@@ -18202,27 +18209,29 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
         g_frame_gen_on = false;
         return NULL;
     }
-    static DkFence up_before, up_done, fg_before, fg_done;
-    uint32_t mode = g_o2n_gfx.upscale;
-    O2nUpRect src = {sr->x, sr->y, sr->width, sr->height};
-    O2nUpRect dst = {0, 0, w->width, w->height};
+    static NvnUpFences up;
+    static DkFence fg_before, fg_done;
+    const O2nUpRect whole = whole_rect(w->width, w->height);
+    const NvnUpWork work = {
+        .mode = g_o2n_gfx.upscale,
+        .from = up_picture(t, (O2nUpRect){sr->x, sr->y, sr->width, sr->height}),
+        .to = {.img = hist, .w = w->width, .h = w->height, .part = whole}};
     bool filled = false;
     const uint64_t fgt_up0 = armGetSystemTick();
-    if (mode && o2n_up_wants(mode, src, dst, t->format)) {
-        dkCmdBufSignalFence(q->cb, &up_before, true);
+    if (work.mode && o2n_up_wants(work.mode, work.from.part, whole, t->format)) {
+        dkCmdBufSignalFence(q->cb, &up.before, true);
         ring_submit(q);
         NvnGuard g;
         if (GUARD_TRY(&g)) {
             guard_log("the present upscaler (frame gen)");
             o2n_up_failed();
         } else {
-            filled = o2n_up_present(mode, &up_before, &t->img, t->format, t->width, t->height,
-                                    src, hist, w->width, w->height, dst, &up_done);
+            filled = o2n_up_present(&work, &up);
             GUARD_END(&g);
         }
         ring_begin(q);
         if (filled) {
-            dkCmdBufWaitFence(q->cb, &up_done);
+            dkCmdBufWaitFence(q->cb, &up.done);
         }
     }
     g_fgt_up_us += fgt_us(fgt_up0);
