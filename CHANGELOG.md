@@ -16,6 +16,8 @@ released.
   fails, the reason.
 - **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
   so a copied log does not tell your account name.
+- **Desktop app: on a small laptop screen the window fits above the task bar.** Its lowest buttons were
+  hidden behind it.
 
 ## PKP1.4-pre3
 

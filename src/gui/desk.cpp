@@ -940,6 +940,27 @@ void createCursors()
     for (const SDL_SystemCursor shape : kShapes)
         g_cursors[at++] = SDL_CreateSystemCursor(shape);
 }
+
+// The window starts at one size everywhere. On a small laptop the title bar and
+// the task bar leave less than that, and the lowest buttons were out of reach.
+void fitToScreen(SDL_Window* window)
+{
+    SDL_Rect room{};
+    if (SDL_GetDisplayUsableBounds(SDL_GetWindowDisplayIndex(window), &room) != 0)
+        return;
+    int top = 0, left = 0, bottom = 0, right = 0;
+    SDL_GetWindowBordersSize(window, &top, &left, &bottom, &right); // all 0 where it is not known
+    int width = 0, height = 0;
+    SDL_GetWindowSize(window, &width, &height);
+    const int mostWidth = room.w - left - right, mostHeight = room.h - top - bottom;
+    if (width <= mostWidth && height <= mostHeight)
+        return;
+    width  = std::min(width, mostWidth);
+    height = std::min(height, mostHeight);
+    SDL_SetWindowSize(window, width, height);
+    SDL_SetWindowPosition(window, room.x + left + (mostWidth - width) / 2,
+                          room.y + top + (mostHeight - height) / 2);
+}
 } // namespace
 
 void install()
@@ -949,7 +970,10 @@ void install()
 
     SDL_Window* const window = SDL_GL_GetCurrentWindow();
     if (window)
+    {
         SDL_SetWindowMinimumSize(window, 960, 600);
+        fitToScreen(window);
+    }
     SDL_StopTextInput();
     SDL_SetEventFilter(sdlEventFilter, nullptr);
 
