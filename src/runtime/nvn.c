@@ -78,6 +78,21 @@ static void dcache_flush(void *addr, size_t size)
 #define ONCE(...) LOG_ONCE(O2N_ERR, __VA_ARGS__)       /* something is wrong or missing */
 #define NOTE_ONCE(...) LOG_ONCE(O2N_INFO, __VA_ARGS__) /* handled, but good to know */
 #define FIRST(name) LOG_ONCE(O2N_INFO, "NVN: first call of " name)
+/* The same for the first `most` times. */
+#define LOG_SOME(most, level, ...)                                                                 \
+    do {                                                                                           \
+        static uint32_t lines_;                                                                    \
+        if (__atomic_fetch_add(&lines_, 1, __ATOMIC_RELAXED) < (most)) {                           \
+            level(__VA_ARGS__);                                                                    \
+        }                                                                                          \
+    } while (0)
+
+/* Whether event n of a kind gets a line: the first ones all do, then those at
+   the powers of two. */
+static bool log_due(uint64_t n, uint64_t first)
+{
+    return n <= first || (n & (n - 1)) == 0;
+}
 
 /* The game's thread, by its TLS address: one register read, no kernel call. */
 static uint64_t tls_self(void)
@@ -479,39 +494,60 @@ void o2n_nvn_set_present_wait(bool by_game)
 
 /* --- calls to the service thread ---------------------------------------------- */
 
+/* A game thread waited `ticks` for call op: for the GPU or the display, or
+   else for the service itself. */
+static void rpc_waited(uint32_t op, uint64_t ticks)
+{
+    uint32_t why;
+    switch (op) {
+    case NC_SYNC_POLL:
+    case NC_QUEUE_FINISH:
+    case NC_PRESENT:
+        why = 0;
+        break;
+    default:
+        why = 1;
+        break;
+    }
+    __atomic_fetch_add(&g_nvn_wait_ticks[why], ticks, __ATOMIC_RELAXED);
+    uint64_t longest = __atomic_load_n(&g_nvn_wait_max, __ATOMIC_RELAXED);
+    while (ticks > longest &&
+           !__atomic_compare_exchange_n(&g_nvn_wait_max, &longest, ticks, true, __ATOMIC_RELAXED,
+                                        __ATOMIC_RELAXED)) {
+        /* another thread changed it: longest is its value now */
+    }
+}
+
+static void slow_call_log(uint32_t op, uint64_t ms)
+{
+    u64 self = 0;
+    svcGetThreadId(&self, CUR_THREAD_HANDLE);
+    O2N_INFO("NVN: about the slow service call above: thread %lu had asked for NC_* number %u "
+             "(%lu ms)",
+             (unsigned long)self, op, (unsigned long)ms);
+}
+
 /* Runs c on the service thread, after everything queued before it, and
    waits for the answer. */
 static uint32_t rpc(NvnCall *c)
 {
-    uint32_t op = c->op;
-    uint64_t start = armGetSystemTick();
-    uint32_t rc = o2n_gfx_run(o2n_nvn_service, c, NVN_RPC_MS);
-    uint64_t took = armGetSystemTick() - start;
-
-    bool for_gpu = op == NC_SYNC_POLL || op == NC_QUEUE_FINISH || op == NC_PRESENT;
-    __atomic_fetch_add(&g_nvn_wait_ticks[!for_gpu], took, __ATOMIC_RELAXED);
-    uint64_t longest = __atomic_load_n(&g_nvn_wait_max, __ATOMIC_RELAXED);
-    while (took > longest) {
-        if (__atomic_compare_exchange_n(&g_nvn_wait_max, &longest, took, true, __ATOMIC_RELAXED,
-                                        __ATOMIC_RELAXED)) {
-            break;
-        }
-    }
-    if (rc) {
+    enum { SLOW_MS = 100, SLOW_LINES = 32 };
+    static uint32_t slow_lines;
+    const uint32_t op = c->op; /* the caller's object, but the service thread writes to it */
+    const uint64_t start = armGetSystemTick();
+    const uint32_t untaken = o2n_gfx_run(o2n_nvn_service, c, NVN_RPC_MS);
+    const uint64_t took = armGetSystemTick() - start;
+    rpc_waited(op, took);
+    if (untaken) {
         /* The service thread never answered, so this is the answer. */
-        O2N_ERR("NVN: the service thread did not take call %u: 0x%x", c->op, rc);
-        c->result = rc;
+        O2N_ERR("NVN: the service thread did not take call %u: 0x%x", c->op, untaken);
+        c->result = untaken;
     }
     /* gfx has written its own line about a slow call by now; this one names
        the call. */
-    static uint32_t slow_lines;
-    uint64_t ns = armTicksToNs(took);
-    if (ns >= 100000000ull && __atomic_fetch_add(&slow_lines, 1, __ATOMIC_RELAXED) < 32) {
-        u64 tid = 0;
-        svcGetThreadId(&tid, CUR_THREAD_HANDLE);
-        O2N_INFO("NVN: about the slow service call above: thread %lu had asked for NC_* number %u "
-                 "(%lu ms)",
-                 (unsigned long)tid, op, (unsigned long)(ns / 1000000ull));
+    const uint64_t ms = armTicksToNs(took) / 1000000ull;
+    if (ms >= SLOW_MS && __atomic_fetch_add(&slow_lines, 1, __ATOMIC_RELAXED) < SLOW_LINES) {
+        slow_call_log(op, ms);
     }
     return c->result;
 }
@@ -3390,43 +3426,46 @@ static void wait_word(uint32_t *word, uint32_t seen, uint64_t left)
                       (s64)(left < 100000000ull ? left : 100000000ull));
 }
 
+/* One look at such a sync: the answer for the game, or PRESENT_TO_COME.
+   *run: how many presents had run. */
+enum { PRESENT_TO_COME = -2 };
+static int present_sync_look(NvnSyncHost *h, uint32_t at, bool slept, uint32_t *run)
+{
+    *run = __atomic_load_n(&g_nvn_post.presents_run, __ATOMIC_ACQUIRE);
+    if ((int32_t)(*run - at) >= 0) {
+        sync_leave_present(h, 2);
+        return slept ? NVN_SYNC_CONDITION_SATISFIED : NVN_SYNC_ALREADY_SIGNALED;
+    }
+    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != 3) {
+        return -1;
+    }
+    return o2n_gfx_stuck() ? NVN_SYNC_FAILED : PRESENT_TO_COME;
+}
+
 /* nvnSyncWait for a window texture (state 3): until present present_at has
    run. Here in the game's thread, as the console's driver waits for the
    display, so that the mailbox is free for other threads. -1: the sync was
    fenced meanwhile, and the wait is for that fence. */
 static int present_sync_wait(NvnSyncHost *h, uint64_t timeout)
 {
-    uint32_t *run = &g_nvn_post.presents_run;
-    uint32_t at = __atomic_load_n(&h->present_at, __ATOMIC_RELAXED);
-    uint64_t start = armGetSystemTick();
+    const uint32_t at = __atomic_load_n(&h->present_at, __ATOMIC_RELAXED);
+    const uint64_t start = armGetSystemTick();
     bool slept = false;
-    int result;
-    for (;;) {
-        uint32_t now = __atomic_load_n(run, __ATOMIC_ACQUIRE);
-        if ((int32_t)(now - at) >= 0) {
-            sync_leave_present(h, 2);
-            result = slept ? NVN_SYNC_CONDITION_SATISFIED : NVN_SYNC_ALREADY_SIGNALED;
-            break;
-        }
-        if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != 3) {
-            result = -1;
-            break;
-        }
-        if (o2n_gfx_stuck()) {
-            result = NVN_SYNC_FAILED;
-            break;
-        }
-        uint64_t spent = armTicksToNs(armGetSystemTick() - start);
+    uint32_t run;
+    int result = present_sync_look(h, at, slept, &run);
+    while (result == PRESENT_TO_COME) {
+        const uint64_t spent = armTicksToNs(armGetSystemTick() - start);
         if (spent >= timeout) {
             result = NVN_SYNC_TIMEOUT_EXPIRED;
             break;
         }
         slept = true;
         o2n_gfx_kick();
-        wait_word(run, now, timeout - spent);
+        wait_word(&g_nvn_post.presents_run, run, timeout - spent);
+        result = present_sync_look(h, at, slept, &run);
     }
     if (slept) {
-        uint64_t took = armGetSystemTick() - start;
+        const uint64_t took = armGetSystemTick() - start;
         __atomic_fetch_add(&g_nvn_wait_ticks[0], took, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_nvn_acquire_wait_ticks, took, __ATOMIC_RELAXED);
         __atomic_fetch_add(&g_nvn_acquire_waits, 1, __ATOMIC_RELAXED);
@@ -3454,29 +3493,46 @@ typedef struct {
     bool in_row;
 } SyncFences;
 
-/* False if it kept changing; then nothing is known. */
+static GpuFence fence_seen(volatile uint32_t *const *word, const uint32_t *value)
+{
+    GpuFence f;
+    f.word = __atomic_load_n(word, __ATOMIC_RELAXED);
+    f.value = __atomic_load_n(value, __ATOMIC_RELAXED);
+    return f;
+}
+
+/* One try at reading them. False if the service thread wrote meanwhile; then
+   *f may be a mix of two states. */
+static bool sync_fences_try(const NvnSyncHost *h, SyncFences *f)
+{
+    const uint32_t before = __atomic_load_n(&h->wseq, __ATOMIC_ACQUIRE);
+    if (before & 1u) {
+        return false;
+    }
+    f->last = fence_seen(&h->wsem, &h->wval);
+    f->prev = fence_seen(&h->psem, &h->pval);
+    const uint32_t number = __atomic_load_n(&h->wpub, __ATOMIC_RELAXED);
+    const uint32_t last_on = __atomic_load_n(&h->wq, __ATOMIC_RELAXED);
+    const uint32_t prev_on = __atomic_load_n(&h->pq, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE); /* the values above, then the count again */
+    if (__atomic_load_n(&h->wseq, __ATOMIC_RELAXED) != before) {
+        return false;
+    }
+    f->in_row = last_on < NVN_MAX_QUEUES && prev_on == last_on &&
+                number == __atomic_load_n(&g_nvn_sync_pub[last_on], __ATOMIC_ACQUIRE);
+    return true;
+}
+
+/* False if they kept changing; then nothing is known. */
 static bool sync_fences(const NvnSyncHost *h, SyncFences *f)
 {
-    for (int tries = 0; tries < 8; tries++) {
-        uint32_t seq = __atomic_load_n(&h->wseq, __ATOMIC_ACQUIRE);
-        if (seq & 1u) {
-            continue;
-        }
-        f->last.word = __atomic_load_n(&h->wsem, __ATOMIC_RELAXED);
-        f->last.value = __atomic_load_n(&h->wval, __ATOMIC_RELAXED);
-        f->prev.word = __atomic_load_n(&h->psem, __ATOMIC_RELAXED);
-        f->prev.value = __atomic_load_n(&h->pval, __ATOMIC_RELAXED);
-        uint32_t pub = __atomic_load_n(&h->wpub, __ATOMIC_RELAXED);
-        uint32_t queue = __atomic_load_n(&h->wq, __ATOMIC_RELAXED);
-        uint32_t prev_queue = __atomic_load_n(&h->pq, __ATOMIC_RELAXED);
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        if (__atomic_load_n(&h->wseq, __ATOMIC_RELAXED) == seq) {
-            f->in_row = queue < NVN_MAX_QUEUES && prev_queue == queue &&
-                        pub == __atomic_load_n(&g_nvn_sync_pub[queue], __ATOMIC_ACQUIRE);
-            return true;
+    uint32_t tries = 8;
+    while (!sync_fences_try(h, f)) {
+        if (--tries == 0) {
+            return false;
         }
     }
-    return false;
+    return true;
 }
 
 /* A thread that waits for the GPU first spins, then looks at this interval. */
@@ -3858,38 +3914,37 @@ static void nvnMemoryPoolInvalidateMappedRange(const NvnPool *p, int64_t start, 
     cache_flush(p, start, bytes);
 }
 
-/* 0 for a pool the GPU cannot reach. */
-static uint64_t nvnMemoryPoolGetBufferAddress(const NvnPool *p)
+static void no_buffer_address_log(const NvnPool *p, const void *caller)
 {
-    uint64_t gpu = pool_gpu(p);
-    if (gpu) {
-        const NvnPoolHost *h = pool_host(p);
-        if (h && (h->flags & NVN_POOL_VIRTUAL)) {
-            /* The game can add any offset to it: have all runs mapped, those
-               to come too. */
-            slot_range_addr(p->slot, 0, h->size, false);
-        }
-        return gpu;
-    }
-    unsigned long caller = (unsigned long)(uintptr_t)__builtin_return_address(0);
     if (p && p->magic != NVN_POOL_MAGIC) {
         /* Not wrong: engines ask this of a pool object to see whether it is
            initialized. */
-        static uint32_t asked;
-        if (__atomic_fetch_add(&asked, 1, __ATOMIC_RELAXED) < 2) {
-            O2N_INFO("NVN: nvnMemoryPoolGetBufferAddress before the pool's init, from 0x%lx: it "
-                     "gets 0",
-                     caller);
-        }
-    } else {
-        static uint32_t failed;
-        if (__atomic_fetch_add(&failed, 1, __ATOMIC_RELAXED) < 4) {
-            O2N_ERR("NVN: nvnMemoryPoolGetBufferAddress: the GPU does not see pool %u (flags "
-                    "0x%x), about which 0x%lx asks",
-                    p ? p->slot : 0, p ? p->flags : 0, caller);
-        }
+        LOG_SOME(2, O2N_INFO,
+                 "NVN: nvnMemoryPoolGetBufferAddress before the pool's init, from 0x%lx: it "
+                 "gets 0",
+                 (unsigned long)(uintptr_t)caller);
+        return;
     }
-    return 0;
+    LOG_SOME(4, O2N_ERR,
+             "NVN: nvnMemoryPoolGetBufferAddress: the GPU does not see pool %u (flags 0x%x), "
+             "about which 0x%lx asks",
+             p ? p->slot : 0, p ? p->flags : 0, (unsigned long)(uintptr_t)caller);
+}
+
+/* 0 for a pool the GPU cannot reach. */
+static uint64_t nvnMemoryPoolGetBufferAddress(const NvnPool *p)
+{
+    const uint64_t gpu = pool_gpu(p);
+    const NvnPoolHost *h = gpu ? pool_host(p) : NULL;
+    if (h && (h->flags & NVN_POOL_VIRTUAL)) {
+        /* The game can add any offset to it: have all runs mapped, those to
+           come too. */
+        slot_range_addr(p->slot, 0, h->size, false);
+    }
+    if (!gpu) {
+        no_buffer_address_log(p, __builtin_return_address(0));
+    }
+    return gpu;
 }
 
 /* --- buffers ----------------------------------------------------------------------------------
@@ -5733,29 +5788,39 @@ static bool nvnProgramInitialize(NvnProg *p, void *d)
     return true;
 }
 
+/* Block b of the program table, NULL if there can be none. The service thread
+   has a heap and makes a block that is missing; g_nvn.lock is held, but open
+   during that call, so two threads may ask for the same one. */
+static NvnProgHost *prog_block(uint32_t b)
+{
+    if (!g_nvn.prog[b]) {
+        o2n_spin_unlock(&g_nvn.lock);
+        NvnCall make = {.op = NC_PROG_BLOCK, .a = {b}};
+        rpc(&make);
+        o2n_spin_lock(&g_nvn.lock);
+    }
+    return g_nvn.prog[b];
+}
+
 /* Claims a cleared record of the program table; 0: all taken. */
 static uint32_t take_prog_slot(void)
 {
     uint32_t slot = 0;
     o2n_spin_lock(&g_nvn.lock);
-    for (uint32_t b = 0; b < NVN_PROG_BLOCKS && !slot; b++) {
-        if (!g_nvn.prog[b]) { /* the service thread has a heap and makes the next block */
-            o2n_spin_unlock(&g_nvn.lock);
-            NvnCall c = {.op = NC_PROG_BLOCK, .a = {b}};
-            rpc(&c);
-            o2n_spin_lock(&g_nvn.lock);
+    for (uint32_t first = 1; first <= NVN_PROG_BLOCKS * NVN_PROG_BLOCK; first += NVN_PROG_BLOCK) {
+        NvnProgHost *const block = prog_block(first / NVN_PROG_BLOCK);
+        uint32_t i = 0;
+        while (block && i < NVN_PROG_BLOCK && block[i].used) {
+            i++;
         }
-        NvnProgHost *block = g_nvn.prog[b];
         if (!block) {
             break;
         }
-        for (uint32_t i = 0; i < NVN_PROG_BLOCK; i++) {
-            if (!block[i].used) {
-                o2n_memset(&block[i], 0, sizeof(block[i]));
-                block[i].used = 1;
-                slot = b * NVN_PROG_BLOCK + i + 1;
-                break;
-            }
+        if (i < NVN_PROG_BLOCK) {
+            o2n_memset(&block[i], 0, sizeof(block[i]));
+            block[i].used = 1;
+            slot = first + i;
+            break;
         }
     }
     o2n_spin_unlock(&g_nvn.lock);
@@ -5776,18 +5841,22 @@ static void free_prog(NvnProg *p)
 static void unkeyed_log(uint32_t slot, int stage, const NvnShaderData *sd)
 {
     static uint32_t count;
-    uint32_t n = __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED);
-    if (n > 8 && (n & (n - 1))) {
+    const uint32_t n = __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED);
+    if (!log_due(n, 8)) {
         return;
     }
-    uint64_t a = sd->data;
-    bool made_up = a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO;
+    const uint64_t code = sd->data;
+    const char *where = "not made up; pools in use";
+    uint32_t pools; /* the number that `where` ends with */
+    if (code - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO) {
+        where = "made up, shader code pool";
+        pools = (uint32_t)((code - (1ull << 40)) >> 32);
+    } else {
+        pools = nvn_pools_top();
+    }
     O2N_ERR("NVN: no key for shader %d of program %u (this is number %u): code address 0x%lx (%s "
-            "%lu), control %s; nothing is drawn with it",
-            stage, slot, n, (unsigned long)a,
-            made_up ? "made up, shader code pool" : "not made up; pools in use",
-            made_up ? (unsigned long)((a - (1ull << 40)) >> 32) : (unsigned long)nvn_pools_top(),
-            sd->control ? "given" : "missing");
+            "%u), control %s; nothing is drawn with it",
+            stage, slot, n, (unsigned long)code, where, pools, sd->control ? "given" : "missing");
 }
 
 /* Puts n stages into the program: each gets the key its translation is found
@@ -5858,42 +5927,50 @@ static void nvnWindowBuilderSetTextures(NvnWinBuilder *b, int n, const NvnTex *c
     }
 }
 
+/* The record of a new window. It has the number of each texture, 0 for one the
+   game never initialized. */
+static void win_host_start(NvnWinHost *h, const NvnWinBuilder *b)
+{
+    h->interval = b->interval;
+    h->ntex = b->ntex;
+    h->next = 0; /* the texture the first acquire takes */
+    o2n_memset(h->crop, 0, sizeof(h->crop)); /* no crop: all of the texture */
+    for (int i = 0; i < NVN_WINDOW_TEXTURES; i++) {
+        __atomic_store_n(&h->present_seq[i], 0u, __ATOMIC_RELEASE);
+    }
+    for (int i = 0; i < b->ntex && i < NVN_WINDOW_TEXTURES; i++) {
+        const NvnTex *t = b->tex[i];
+        h->tex[i] = t && t->magic == NVN_TEX_MAGIC ? t->slot : 0;
+    }
+}
+
 static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
 {
     FIRST("nvnWindowInitialize");
-    *w = (NvnWin){0};
+    *w = (NvnWin){0}; /* what the game finds after a failure */
     ensure_device();
-    uint32_t slot = take_slot(&g_nvn.wins[0].used, sizeof(g_nvn.wins[0]), NVN_MAX_WINDOWS);
-    if (slot == 0) {
+    NvnWinHost *const hosts = g_nvn.wins;
+    const uint32_t slot = take_slot(&hosts->used, sizeof(*hosts), NVN_MAX_WINDOWS);
+    if (!slot) {
         O2N_ERR("NVN: the game makes more than %u windows", NVN_MAX_WINDOWS);
         return false;
     }
-
-    NvnWinHost *host = &g_nvn.wins[slot - 1];
-    host->interval = b->interval;
-    host->next = 0; /* the texture the first acquire takes */
-    host->ntex = b->ntex;
-    o2n_memset(host->crop, 0, sizeof(host->crop)); /* no crop: all of the texture */
-    for (int i = 0; i < NVN_WINDOW_TEXTURES; i++) {
-        __atomic_store_n(&host->present_seq[i], 0u, __ATOMIC_RELEASE);
-        const NvnTex *t = i < b->ntex ? b->tex[i] : NULL;
-        if (i < b->ntex) {
-            host->tex[i] = t && t->magic == NVN_TEX_MAGIC ? t->slot : 0;
-        }
-    }
-    NvnCall up = {.op = NC_WIN_INIT, .a = {slot}, .p = {b->native}};
-    if (rpc(&up) != 0) {
+    NvnWinHost *const host = &hosts[slot - 1];
+    win_host_start(host, b);
+    NvnCall c = {.op = NC_WIN_INIT, .a = {slot}, .p = {b->native}};
+    const bool made = rpc(&c) == 0;
+    if (made) {
+        w->magic = NVN_WIN_MAGIC;
+        w->slot = slot;
+        w->native = b->native;
+        w->interval = b->interval;
+        w->ntex = b->ntex;
+        const bool fewer = b->nactive > 0 && b->nactive < b->ntex;
+        w->nactive = fewer ? b->nactive : b->ntex;
+    } else {
         host->used = 0;
-        return false;
     }
-
-    w->native = b->native;
-    w->interval = b->interval;
-    w->ntex = b->ntex;
-    w->slot = slot;
-    w->magic = NVN_WIN_MAGIC;
-    w->nactive = b->nactive > 0 && b->nactive < b->ntex ? b->nactive : b->ntex;
-    return true;
+    return made;
 }
 
 /* The runtime's record of a window, NULL if w is not one. */
@@ -5923,21 +6000,23 @@ static void nvnWindowFinalize(NvnWin *w)
 static uint32_t acquire_wait_at(const NvnWinHost *h, int i)
 {
     const NvnPost *q = &g_nvn_post;
-    if (!g_nvn_present_game || (uint32_t)i >= NVN_WINDOW_TEXTURES ||
-        !__atomic_load_n(&q->on, __ATOMIC_ACQUIRE)) {
+    const bool by_game = g_nvn_present_game && i >= 0 && i < (int)NVN_WINDOW_TEXTURES;
+    if (!by_game || !__atomic_load_n(&q->on, __ATOMIC_ACQUIRE)) {
         return 0;
     }
-    uint32_t posted = __atomic_load_n(&q->presents_posted, __ATOMIC_ACQUIRE);
-    uint32_t own = __atomic_load_n(&h->present_seq[i], __ATOMIC_ACQUIRE);
-    uint32_t at = posted - (NVN_POST_PRESENTS_AHEAD - 1u);
-    /* The numbers wrap, so only differences are compared. */
-    if (own && (int32_t)(own + 1u - at) > 0) {
-        at = own + 1u;
+    const uint32_t newest = __atomic_load_n(&q->presents_posted, __ATOMIC_ACQUIRE);
+    const uint32_t own = __atomic_load_n(&h->present_seq[i], __ATOMIC_ACQUIRE);
+    /* Counted back from the newest one, as the numbers wrap: the furthest
+       that present_room allows, or less if the texture's next is later. */
+    const uint32_t most = NVN_POST_PRESENTS_AHEAD - 1u;
+    uint32_t back = most;
+    if (own != 0) {
+        const int32_t later = (int32_t)(own + 1u - (newest - most)); /* than the furthest */
+        back = later <= 0 ? most : (uint32_t)later >= most ? 0 : most - (uint32_t)later;
     }
-    if ((int32_t)(at - posted) > 0) {
-        at = posted;
-    }
-    return (int32_t)(__atomic_load_n(&q->presents_run, __ATOMIC_ACQUIRE) - at) < 0 ? at : 0;
+    const uint32_t need = newest - back;
+    const bool to_come = (int32_t)(__atomic_load_n(&q->presents_run, __ATOMIC_ACQUIRE) - need) < 0;
+    return to_come ? need : 0;
 }
 
 /* The window's textures take turns: all, or the first nactive of them
@@ -6031,18 +6110,13 @@ static void nvnWindowSetPresentInterval(NvnWin *w, int v)
 static void nvnWindowSetCrop(NvnWin *w, int x, int y, int width, int height)
 {
     /* With the caller: a patch of the render size begins there. */
-    static uint32_t lines;
-    if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
-        O2N_INFO("NVN: nvnWindowSetCrop(%d, %d, %dx%d) called from 0x%lx", x, y, width, height,
-                 (unsigned long)(uintptr_t)__builtin_return_address(0));
-    }
-    const int32_t crop[4] = {x, y, width, height};
+    LOG_SOME(4, O2N_INFO, "NVN: nvnWindowSetCrop(%d, %d, %dx%d) called from 0x%lx", x, y, width,
+             height, (unsigned long)(uintptr_t)__builtin_return_address(0));
     NvnWinHost *h = win_host(w);
-    for (int i = 0; i < 4; i++) {
-        w->crop[i] = crop[i];
-        if (h) {
-            h->crop[i] = crop[i];
-        }
+    const int32_t crop[4] = {x, y, width, height};
+    o2n_memcpy(w->crop, crop, sizeof(crop));
+    if (h) {
+        o2n_memcpy(h->crop, crop, sizeof(crop));
     }
 }
 
@@ -8441,22 +8515,22 @@ static void nvnProgramSetSampleShading(NvnProg *p, int s)
 static bool nvnProgramSetShadersExt(NvnProg *p, int n, const NvnShaderDataExt *stages)
 {
     FIRST("nvnProgramSetShadersExt");
-    const bool valid = n >= 0 && n <= NVN_STAGES && (n == 0 || stages);
-    if (!valid) {
+    if ((uint32_t)n > NVN_STAGES || (n && !stages)) {
         O2N_ERR("NVN: nvnProgramSetShadersExt needs 0 to %u stages, not %d", NVN_STAGES, n);
         return false;
     }
-    NvnShaderData sd[NVN_STAGES];
+    NvnShaderData plain[NVN_STAGES];
     for (int i = 0; i < n; i++) {
-        sd[i] = stages[i].sd;
-        const uint64_t *more = stages[i].ext;
-        if (more) {
+        const NvnShaderDataExt *const s = &stages[i];
+        if (s->ext) {
+            const uint64_t *more = s->ext;
             NOTE_ONCE("NVN: the game gives stage %d of a program NVN2's extra data (0x%016lx "
                       "0x%016lx 0x%016lx), which nobody has explained yet; left unused",
                       i, (unsigned long)more[0], (unsigned long)more[1], (unsigned long)more[2]);
         }
+        plain[i] = s->sd;
     }
-    return nvnProgramSetShaders(p, n, sd);
+    return nvnProgramSetShaders(p, n, plain);
 }
 
 /* NVN2, taken to be what the hungriest stage needs, once it is loaded. */
