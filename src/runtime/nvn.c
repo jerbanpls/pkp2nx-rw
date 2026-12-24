@@ -6347,8 +6347,8 @@ static void ft_print_counted(const FtEvent *e, uint64_t t0)
         any |= e->counted[k][0] | e->counted[k][1];
     }
     if (any) {
-        O2N_INFO("frame trace:   +%lu.%03lu to +%lu.%03lu ms: recordings begun %u (%u on the "
-                 "gate's thread), ended %u (%u); mapped ranges flushed %u (%u)",
+        O2N_INFO("frame trace:   from +%lu.%03lu to +%lu.%03lu ms: %u recordings began (%u by the "
+                 "gate's thread) and %u ended (%u); %u mapped ranges were flushed (%u)",
                  FT_AT(e->counted_from ? e->counted_from : e->counted_to), FT_AT(e->counted_to),
                  all[FT_REC_BEGIN], e->counted[FT_REC_BEGIN][1], all[FT_REC_END],
                  e->counted[FT_REC_END][1], all[FT_FLUSH], e->counted[FT_FLUSH][1]);
@@ -6422,14 +6422,14 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
                  b ? " (in a shown frame)" : "", who);
         break;
     case FT_WAIT:
-        O2N_INFO("frame trace: +%lu.%03lu ms wait for sync %u, up to %u ms: its last fence "
-                 "came from a %s, %u of its fences queued and not run%s%s",
+        O2N_INFO("frame trace: +%lu.%03lu ms sync %u is waited for, %u ms at most; a %s fenced it "
+                 "last, and %u of its fences are queued but not run%s%s",
                  FT_AT(e->tick), a, b >> 16,
                  b & 2 ? "shown frame" : "frame not shown or another thread", b >> 8 & 0xFF,
                  b & 1 ? "; a wait of a frame not shown" : "", who);
         break;
     case FT_WAITED:
-        O2N_INFO("frame trace: +%lu.%03lu ms the wait ends: %s after %u.%03u ms%s",
+        O2N_INFO("frame trace: +%lu.%03lu ms end of that wait: %s, %u.%03u ms after it began%s",
                  FT_AT(e->tick), waited[a % 4], FT_MS(b), who);
         break;
     case FT_QWAIT:
@@ -6441,7 +6441,7 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
                  b & NVN_SUBMIT_UNSHOWN ? ", frame not shown" : "", who);
         break;
     case FT_ACQUIRE:
-        O2N_INFO("frame trace: +%lu.%03lu ms window texture acquired (sync %u)%s",
+        O2N_INFO("frame trace: +%lu.%03lu ms the game has its window texture (sync %u)%s",
                  FT_AT(e->tick), a, who);
         break;
     case FT_PRESENT:
@@ -8547,7 +8547,7 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
                  "%u (%dx%d, format 0x%x) to %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
                  n->serial, s.width, s.height, s.x, s.y, in->slot, in->width, in->height,
                  in->format, d.width, d.height, d.x, d.y, out->slot, out->width, out->height,
-                 out->format, p->reset ? ", history reset" : "");
+                 out->format, p->reset ? "; the game starts its history anew" : "");
     }
     /* The mark is for nvn_dk.c dlss_upscale. */
     const int order = NVN_BARRIER_ORDER_FRAGMENTS | NVN_BARRIER_INVALIDATE_TEXTURE;

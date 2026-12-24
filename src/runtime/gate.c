@@ -1425,8 +1425,8 @@ static void phys_mapped(const Call *c, uint64_t bytes)
     }
     char where[48];
     describe_site(c, where);
-    O2N_INFO("game memory: %s%lu MiB mapped at 0x%lx by %s; the game has %lu MiB mapped "
-             "itself (%lu MiB of it given back by the runtime)",
+    O2N_INFO("game memory: %sanother %lu MiB at 0x%lx, mapped by %s; that makes %lu MiB mapped by "
+             "the game itself (the runtime has given back %lu MiB of it)",
              recovered ? "after the failed map(s), " : "", LU(bytes >> 20), LU(c->in[0]), where,
              LU(now >> 20), LU(given_back_mib()));
 }

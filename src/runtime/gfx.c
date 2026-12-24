@@ -460,7 +460,7 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
     for (uint32_t i = 0; i < count; i++) {
         size_t nl = o2n_strlen(g_nvn_names[i]);
         if (len > 0u && len + 1u + nl >= sizeof(line)) {
-            O2N_INFO("NVN looked up:%s", line);
+            O2N_INFO("NVN functions the game asked for:%s", line);
             len = 0;
             line[0] = '\0';
         }
@@ -469,7 +469,7 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
             len += (size_t)w;
     }
     if (len > 0u)
-        O2N_INFO("NVN looked up:%s", line);
+        O2N_INFO("NVN functions the game asked for:%s", line);
     o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 2u, idx, lr, name);
     o2n_gate_park();
 }

@@ -36,12 +36,12 @@ WINDOW = re.compile(r"frame pacing: frames (\d+)-(\d+): " + NUM + " ms between p
 # The other lines of a report, and which columns their numbers fill. "waits",
 # "least", "most", "checking" and "spin" are no columns: see with_sums().
 REPORTS = [(re.compile(text), columns) for text, columns in (
-    (r"presents by interval: 1 \d+, 2 (\d+), 3 (\d+)", ("30fps", "20fps")),
+    (r"presents shown for 1 refresh: \d+, for 2: (\d+), for 3: (\d+)", ("30fps", "20fps")),
     (r"frame pacing: GPU busy " + NUM + r" ms a frame \(", ("GPU",)),
     (NUM + " from a frame's end to the next one's first submit", ("gap",)),
-    (r"game threads waited [\d.]+ ms a frame in service calls, " + NUM +
-     " ms for the GPU or the display", ("waits",)),
-    (r"waits for a window texture \(gpu_present_wait game\): " + NUM + " ms a frame", ("win",)),
+    (r"the game's threads waited [\d.]+ ms a frame for service calls and " + NUM +
+     " ms for the GPU or the screen", ("waits",)),
+    ("included there: " + NUM + " ms a frame until a window texture was free", ("win",)),
     ("frame fence waits answered before the GPU had passed their fence " + NUM +
      r" a frame \(sync \d+\).*?; " + NUM + r" service\s+calls a frame waited for that GPU work "
      "first.*?it was (on|off) in these frames", ("early", "settle", "fa")),
