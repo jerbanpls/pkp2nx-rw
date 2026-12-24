@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 static const char *g_root;
-static char g_games[96], g_logs[96], g_cstest[96], g_drawdump[96], g_ca[96], g_lsfg[96];
+static char g_games[96], g_logs[96], g_drawdump[96], g_ca[96], g_lsfg[96];
 
 static int is_dir(const char *path)
 {
@@ -40,7 +40,6 @@ const char *o2n_sd_root(void)
         g_root = o2n_sd_pick(O2N_SD_ROOT_NEW, O2N_SD_ROOT_OLD);
         under(g_games, sizeof(g_games), "games");
         under(g_logs, sizeof(g_logs), "logs");
-        under(g_cstest, sizeof(g_cstest), "cstest");
         under(g_drawdump, sizeof(g_drawdump), "drawdump.txt");
         under(g_ca, sizeof(g_ca), "cloud_ca.der");
         under(g_lsfg, sizeof(g_lsfg), "lsfg/cache");
@@ -48,14 +47,13 @@ const char *o2n_sd_root(void)
     return g_root;
 }
 
-void o2n_sd_root_reset(void)
+static void forget_root(void)
 {
     g_root = NULL;
 }
 
 const char *o2n_sd_games_dir(void) { return o2n_sd_root(), g_games; }
 const char *o2n_sd_log_dir(void) { return o2n_sd_root(), g_logs; }
-const char *o2n_sd_cstest_dir(void) { return o2n_sd_root(), g_cstest; }
 const char *o2n_sd_drawdump_file(void) { return o2n_sd_root(), g_drawdump; }
 const char *o2n_sd_cloud_ca_path(void) { return o2n_sd_root(), g_ca; }
 const char *o2n_sd_lsfg_cache_dir(void) { return o2n_sd_root(), g_lsfg; }
@@ -81,7 +79,7 @@ int o2n_sd_move(void)
 {
     int r = o2n_sd_move_dirs(O2N_SD_ROOT_NEW, O2N_SD_ROOT_OLD);
     if (r)
-        o2n_sd_root_reset();
+        forget_root();
     g_moved = r;
     return r;
 }

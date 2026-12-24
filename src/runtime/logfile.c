@@ -172,32 +172,21 @@ void o2n_summary_ids(const char **build, const char **attempt)
 }
 
 /* The text the launcher shows after a run. */
-static FILE *summary_file(const char *mode)
+static FILE *summary_file(void)
 {
     char at[O2N_PATH_MAX];
     snprintf(at, sizeof(at), "%s/last-summary.txt", o2n_log_dir());
-    return fopen(at, mode);
+    return fopen(at, "w");
 }
 
 /* It must be on the card at once: the process may be killed next. */
 void o2n_summary_write(const char *text)
 {
-    FILE *const out = summary_file("w");
+    FILE *const out = summary_file();
     if (out) {
         fprintf(out, "%s\n%s", text ? text : "", g_attempt_line);
         fflush(out);
         fsync(fileno(out));
         fclose(out);
     }
-}
-
-bool o2n_summary_read(char *out, size_t outsz)
-{
-    FILE *const in = out && outsz ? summary_file("r") : NULL;
-    if (!in)
-        return false;
-    const size_t len = fread(out, 1, outsz - 1u, in);
-    fclose(in);
-    out[len] = '\0';
-    return len != 0;
 }

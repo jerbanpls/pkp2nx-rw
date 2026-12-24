@@ -48,5 +48,4 @@ bool o2n_log_force_info(const char *why);
 void o2n_summary_attempt(const char *build, const char *attempt);
 void o2n_summary_ids(const char **build, const char **attempt);
 
-bool o2n_summary_read(char *out, size_t outsz);
 void o2n_summary_write(const char *text);

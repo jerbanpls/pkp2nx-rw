@@ -18,7 +18,6 @@
 #define O2N_MV_FLAG_EOS 4u           /* last packet */
 #define O2N_MV_STALE_NS 250000000ull /* an unused input slot is taken back */
 #define O2N_MV_SENT_QUEUED 1u        /* what o2n_mv_send did */
-#define O2N_MV_SENT_FIRST 2u
 #define O2N_MV_DEFER_MAX 64          /* events waiting */
 
 /* events to the game */

@@ -14,11 +14,9 @@ extern "C" {
 #define O2N_SD_MOVE_OK "updates/move-ok"
 
 const char *o2n_sd_root(void);
-void o2n_sd_root_reset(void);
 
 const char *o2n_sd_games_dir(void);
 const char *o2n_sd_log_dir(void);
-const char *o2n_sd_cstest_dir(void);
 const char *o2n_sd_drawdump_file(void);
 const char *o2n_sd_cloud_ca_path(void);
 const char *o2n_sd_lsfg_cache_dir(void);
