@@ -218,8 +218,7 @@ def http_failure(err, url):
     page = url.split("?")[0]
     if err.code == 404:
         return Failure("not_found", "Not found on GitHub: %s." % page,
-                       "A private repository cannot be downloaded: choose a local folder "
-                       "with a clone instead.")
+                       "Is the repository private? Then clone it yourself and open that folder.")
     return Failure("http_error", "GitHub answered %d for %s." % (err.code, page))
 
 
@@ -539,46 +538,48 @@ def payload_file(payload, doc, key):
     return path
 
 
+def read_payload(payload):
+    """payload.json with the parts of it checked that say what the app carries:
+    owner, repo, commit, and ref, which is the commit if there is none."""
+    doc = read_json(os.path.join(payload, PAYLOAD_FILE))
+    if doc is None:
+        raise Failure("no_payload", "The app was made without a version to install.")
+    if not isinstance(doc, dict) or not COMMIT_RE.fullmatch(str(doc.get("commit"))):
+        raise Failure("bad_payload", "%s does not say which commit the app has." % PAYLOAD_FILE)
+    check_repo_name("%s/%s" % (doc.get("owner"), doc.get("repo")))
+    ref = doc.get("ref")
+    return dict(doc, ref=ref if ref and isinstance(ref, str) else doc["commit"])
+
+
 def cmd_bundled(payload, parent):
     """Nothing is run from the app's own folder afterwards: an AppImage's
     vanishes when the app closes, and a shader pack build lasts longer."""
     payload, parent = map(user_path, (payload, parent))
-    try:
-        with open(os.path.join(payload, PAYLOAD_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
-    except (OSError, ValueError):
-        raise Failure("no_payload", "This app carries no version of its own.")
-    sha = doc.get("commit") if isinstance(doc, dict) else None
-    if not isinstance(sha, str) or not COMMIT_RE.fullmatch(sha):
-        raise Failure("bad_payload", "%s names no commit." % PAYLOAD_FILE)
-    owner, name = check_repo_name("%s/%s" % (doc.get("owner"), doc.get("repo")))
-    ref = doc.get("ref")
-    if not isinstance(ref, str) or not ref:
-        ref = sha
-    source = payload_file(payload, doc, "source")
-    toolkit = payload_file(payload, doc, "toolkit")
+    doc = read_payload(payload)
+    commit = doc["commit"]
+    source, toolkit = (payload_file(payload, doc, key) for key in ("source", "toolkit"))
     python = install_python(payload, parent, doc.get("python"))
 
     checkouts = os.path.join(parent, "checkouts")
-    target = os.path.join(checkouts, "%s-%s" % (name, sha[:12]))
-    existing = os.path.exists(target)
-    if existing:
-        if recorded_commit(target) != sha:
-            raise Failure("exists", "%s exists already." % target, "Delete it first.")
-    else:
+    target = os.path.join(checkouts, doc["repo"] + "-" + commit[:12])
+    there = os.path.exists(target)
+    if there and recorded_commit(target) != commit:
+        raise Failure("exists", "%s is in the way: it is not what the app put there." % target,
+                      "Delete that folder.")
+    if not there:
         os.makedirs(checkouts, exist_ok=True)
+        progress("source", 0, 0, "", "Unpacking the source")
+        about = {key: doc[key] for key in ("owner", "repo", "ref", "commit")}
+        about.update(origin="app", archive_sha256=doc["source_sha256"],
+                     archive_size=os.path.getsize(source))
         with scratch_dir(".o2n-app-", checkouts) as work:
-            progress("source", 0, 0, "", "Unpacking the source")
-            record = {"owner": owner, "repo": name, "ref": ref, "commit": sha, "origin": "app",
-                      "archive_sha256": doc["source_sha256"],
-                      "archive_size": os.path.getsize(source)}
-            install_source(source, sha, target, work, record, "The app's source")
-    if not toolkit_installed(target, sha, doc["toolkit_sha256"]):
+            install_source(source, commit, target, work, about, "The app's source")
+    if not toolkit_installed(target, commit, doc["toolkit_sha256"]):
+        progress("toolkit", 0, 0, "", "Unpacking the tools")
         with scratch_dir(".o2n-toolkit-", target) as work:
-            progress("toolkit", 0, 0, "", "Unpacking the tools")
             install_toolkit(toolkit, os.path.basename(toolkit), doc["toolkit_sha256"], target,
-                            {"commit": sha, "ref": ref}, work)
-    return {"dir": target, "commit": sha, "python": python, "existing": existing}
+                            doc, work)
+    return {"dir": target, "commit": commit, "python": python, "existing": there}
 
 
 # --- Commands that talk to GitHub ---------------------------------------------
