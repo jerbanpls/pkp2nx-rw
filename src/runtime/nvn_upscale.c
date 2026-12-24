@@ -144,6 +144,12 @@ typedef struct {
    on each side. */
 enum { FSR_COLOR, FSR_EDGES, FSR_IMAGES };
 
+/* The GPU time of some jobs together. */
+typedef struct {
+    uint64_t ticks;
+    uint32_t jobs;
+} GpuTime;
+
 static struct {
     bool tried, ready; /* set-up ran; and all of its checks passed */
     bool stuck;        /* work of a check never finished: free nothing */
@@ -179,11 +185,11 @@ static struct {
     bool hdr_tried, hdr_ok; /* the checks for float colour */
 
     uint64_t jobs;
-    uint64_t ticks; /* GPU time of `timed` jobs since the last line about it */
-    uint32_t timed, lines;
+    GpuTime time; /* since the last line about it */
+    uint32_t time_lines;
     struct { /* since o2n_up_window_log */
-        uint64_t jobs, sum_w, sum_h, ticks;
-        uint32_t timed;
+        uint64_t jobs, sum_w, sum_h;
+        GpuTime time;
         O2nUpRect least, most, dst;
     } win;
 } g_up;
@@ -268,7 +274,8 @@ typedef struct {
     uint32_t in_w, in_h, out_h;
     O2nUpRect crop, dst; /* of in, of out */
     bool tone_map;
-    bool fxaa_only;   /* FXAA from crop onto dst, which has its size */
+    bool fxaa_only;    /* FXAA from crop onto dst, which has its size */
+    const Image *copy; /* the input goes to this image's corner first, or NULL */
     const Image *fx;  /* FXAA first, into the corner of this image, or NULL */
     const Image *fsr; /* FSR 1's images (NULL: the mode is not FSR 1) */
 } Job;
@@ -333,18 +340,35 @@ static void up_pass(uint32_t s, uint32_t ubo, uint32_t sh, int tex0, int tex1,
     dkCmdBufDraw(cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
 }
 
-/* FSR 1's first half: crop of the source (in an image of w x h) into the
-   corner of the colour image, in dst's size. */
-static void job_easu(uint32_t s, const Job *j, uint32_t w, uint32_t h, O2nUpRect crop,
-                     const DkImageView *color, const DkImageView *edges)
+/* What a pass reads: crop, in an image of w x h. */
+typedef struct {
+    uint32_t w, h;
+    O2nUpRect crop;
+} PassInput;
+
+/* Shader sh, or its variant for the job, from `from` in image descriptor tex0
+   onto the job's part of the target. */
+static void pass_to_target(uint32_t s, const Job *j, uint32_t ubo, uint32_t sh, int tex0,
+                           PassInput from, float strength)
+{
+    O2nUpUniforms u;
+    o2n_up_uniforms(&u, from.crop, from.w, from.h, j->dst, j->out_h, g_up.flip_frag, strength);
+    up_pass(s, ubo, sh + (j->tone_map ? SH_TM : 0), tex0, IMG_NONE, j->out, j->out_h, j->dst, &u);
+}
+
+/* FSR 1's first half: the source into the corner of the colour image, in
+   dst's size. */
+static void job_easu(uint32_t s, const Job *j, PassInput from, const DkImageView *color,
+                     const DkImageView *edges)
 {
     const uint32_t variant = j->tone_map ? SH_TM : 0;
     const Image *ci = &j->fsr[FSR_COLOR], *ei = &j->fsr[FSR_EDGES];
+    const O2nUpRect crop = from.crop;
     /* The edges once per source texel, from the one before the crop to the one
        after it, each way. */
     O2nUpRect same = {0, 0, crop.w, crop.h}, ring = {0, 0, crop.w + 2, crop.h + 2};
     O2nUpUniforms u;
-    o2n_up_uniforms(&u, crop, w, h, same, ei->h, g_up.flip_frag, 0.0f);
+    o2n_up_uniforms(&u, crop, from.w, from.h, same, ei->h, g_up.flip_frag, 0.0f);
     u.map[2] -= 1.0f;
     u.map[3] -= 1.0f;
     up_pass(s, UBO_EASA, SH_EASA + variant, IMG_SOURCE, IMG_NONE, edges, ei->h, ring, &u);
@@ -355,57 +379,68 @@ static void job_easu(uint32_t s, const Job *j, uint32_t w, uint32_t h, O2nUpRect
     up_pass(s, UBO_MAIN, SH_EASU + variant, IMG_SOURCE, IMG_EDGES, color, ci->h, to, &u);
 }
 
+/* The job's crop into the corner of `to`, texel by texel; what reads it there
+   gets *from. */
+static void job_copy(const Job *j, const Image *to, DkImageView *view, PassInput *from)
+{
+    const O2nUpRect c = j->crop;
+    const DkImageRect there = {c.x, c.y, 0, c.w, c.h, 1}, corner = {0, 0, 0, c.w, c.h, 1};
+    dkImageViewDefaults(view, &to->img);
+    dkCmdBufCopyImage(g_up.cmd, j->in, &there, view, &corner, 0);
+    *from = (PassInput){to->w, to->h, {0, 0, c.w, c.h}};
+}
+
+/* FXAA before an upscale: into the corner of j->fx, which is what the next
+   pass reads. */
+static PassInput job_fxaa(uint32_t s, const Job *j, PassInput from, const DkImageView *to)
+{
+    const Image *const fx = j->fx;
+    const O2nUpRect at = {0, 0, from.crop.w, from.crop.h};
+    O2nUpUniforms u;
+    o2n_up_uniforms(&u, from.crop, from.w, from.h, at, fx->h, g_up.flip_frag, 0.0f);
+    up_pass(s, UBO_FXAA, SH_FXAA + (j->tone_map ? SH_TM : 0), IMG_INPUT, IMG_NONE, to, fx->h, at,
+            &u);
+    return (PassInput){fx->w, fx->h, at};
+}
+
 /* Records a job's passes. They never read the image they draw into. */
 static void job_record(uint32_t s, const Job *j)
 {
-    const uint32_t variant = j->tone_map ? SH_TM : 0;
-    const DkImageView *source = j->in;
-    uint32_t w = j->in_w, h = j->in_h;
-    O2nUpRect crop = j->crop;
-    O2nUpUniforms u;
-    DkImageView fx, color, edges;
+    DkImageView copy, fx, color, edges;
+    const DkImageView *input = j->in;
+    PassInput from = {j->in_w, j->in_h, j->crop};
+    if (j->copy) {
+        job_copy(j, j->copy, &copy, &from);
+        input = &copy;
+    }
     if (j->fsr) {
         dkImageViewDefaults(&color, &j->fsr[FSR_COLOR].img);
         dkImageViewDefaults(&edges, &j->fsr[FSR_EDGES].img);
     }
     if (j->fx) {
         dkImageViewDefaults(&fx, &j->fx->img);
-        source = &fx;
     }
-    job_descriptors(s, source, j->fsr ? &color : NULL, j->fsr ? &edges : NULL, j->in);
+    job_descriptors(s, j->fx ? &fx : input, j->fsr ? &color : NULL, j->fsr ? &edges : NULL, input);
 
     job_begin(s);
-    if (j->fxaa_only || j->fx) {
-        const DkImageView *to = j->fxaa_only ? j->out : &fx;
-        uint32_t to_h = j->fxaa_only ? j->out_h : j->fx->h;
-        O2nUpRect at = {0, 0, crop.w, crop.h};
-        if (j->fxaa_only) {
-            at = j->dst;
-        }
-        o2n_up_uniforms(&u, crop, w, h, at, to_h, g_up.flip_frag, 0.0f);
-        up_pass(s, UBO_FXAA, SH_FXAA + variant, IMG_INPUT, IMG_NONE, to, to_h, at, &u);
-        if (j->fxaa_only) {
-            return;
-        }
-        w = j->fx->w;
-        h = j->fx->h;
-        crop = at;
+    if (j->fxaa_only) {
+        pass_to_target(s, j, UBO_FXAA, SH_FXAA, IMG_INPUT, from, 0.0f);
+        return;
+    }
+    if (j->fx) {
+        from = job_fxaa(s, j, from, &fx);
         job_begin(s);
     }
     if (g_up.mode == O2N_UP_FSR1) {
-        const Image *ci = &j->fsr[FSR_COLOR];
-        O2nUpRect from = {0, 0, j->dst.w, j->dst.h};
-        job_easu(s, j, w, h, crop, &color, &edges);
+        const Image *const half = &j->fsr[FSR_COLOR];
+        job_easu(s, j, from, &color, &edges);
         dkCmdBufBarrier(g_up.cmd, DkBarrier_Fragments, DkInvalidateFlags_Image);
-        o2n_up_uniforms(&u, from, ci->w, ci->h, j->dst, j->out_h, g_up.flip_frag,
-                        O2N_UP_FSR1_STRENGTH);
-        up_pass(s, UBO_RCAS, SH_RCAS + variant, IMG_COLOR, IMG_NONE, j->out, j->out_h, j->dst, &u);
+        from = (PassInput){half->w, half->h, {0, 0, j->dst.w, j->dst.h}};
+        pass_to_target(s, j, UBO_RCAS, SH_RCAS, IMG_COLOR, from, O2N_UP_FSR1_STRENGTH);
     } else {
         /* Mode "none", with FXAA: bilinear alone. */
-        o2n_up_uniforms(&u, crop, w, h, j->dst, j->out_h, g_up.flip_frag,
-                        g_up.mode == O2N_UP_SHARP ? O2N_UP_SHARP_STRENGTH : 0.0f);
-        up_pass(s, UBO_MAIN, SH_SHARP + variant, IMG_SOURCE, IMG_NONE, j->out, j->out_h, j->dst,
-                &u);
+        pass_to_target(s, j, UBO_MAIN, SH_SHARP, IMG_SOURCE, from,
+                       g_up.mode == O2N_UP_SHARP ? O2N_UP_SHARP_STRENGTH : 0.0f);
     }
 }
 
@@ -473,6 +508,12 @@ static void image_free(DkMemBlock *mem)
 static bool image_holds(const Image *i, uint32_t w, uint32_t h)
 {
     return w <= i->w && h <= i->h;
+}
+
+/* FXAA's image is there, for this kind of colour and at least that size. */
+static bool fx_holds(bool is_float, uint32_t w, uint32_t h)
+{
+    return g_up.fx_mem && g_up.fx_float == is_float && image_holds(&g_up.fx, w, h);
 }
 
 static uint32_t larger(uint32_t a, uint32_t b)
@@ -543,7 +584,7 @@ static bool dlss_images(uint32_t w, uint32_t h)
    input or for the other kind. */
 static bool fx_image(uint32_t w, uint32_t h, bool is_float)
 {
-    if (g_up.fx_mem && g_up.fx_float == is_float && image_holds(&g_up.fx, w, h)) {
+    if (fx_holds(is_float, w, h)) {
         return true;
     }
     if (g_up.fx_failed) {
@@ -613,43 +654,57 @@ static uint32_t check_take(void)
     return s;
 }
 
-/* The set-up mode's passes on the test pattern, a crop in the source onto a
-   corner of the target. */
-static Job pattern_job(const DkImageView *in, const DkImageView *out, const Image *fsr)
+/* Where a check's texels are in Data: what its source gets, what the target has
+   before the job, and what comes back of it. */
+typedef struct {
+    DkGpuAddr src, fill, back;
+} CheckData;
+#define CHECK_DATA(of) {UP_GPU(of.src), UP_GPU(of.fill), UP_GPU(of.back)}
+
+/* Runs job, which has all but its images, from src onto dst, both square and
+   filled first. False as check_run. */
+static bool check_job(const Image *src, const Image *dst, CheckData at, Job job)
+{
+    DkImageView in, out;
+    dkImageViewDefaults(&in, &src->img);
+    dkImageViewDefaults(&out, &dst->img);
+    job.in = &in;
+    job.in_w = job.in_h = src->w;
+    job.out = &out;
+    job.out_h = dst->h;
+    const uint32_t s = check_take();
+    copy_to_image(at.src, &in, src->w);
+    copy_to_image(at.fill, &out, dst->w);
+    job_record(s, &job);
+    return check_run(s, &out, dst->w, at.back);
+}
+
+/* The set-up mode's passes on the test pattern: a crop in the source onto a
+   corner of the target, whose rest has to stay as it was. */
+static Job pattern_job(const Image *fsr, bool tone_map)
 {
     return (Job){
-        .in = in,
-        .out = out,
-        .in_w = O2N_UP_TEST_SRC,
-        .in_h = O2N_UP_TEST_SRC,
-        .out_h = O2N_UP_TEST_DST,
         .crop = {O2N_UP_TEST_CROP_X, O2N_UP_TEST_CROP_Y, O2N_UP_TEST_CROP, O2N_UP_TEST_CROP},
         .dst = {0, 0, O2N_UP_TEST_RECT, O2N_UP_TEST_RECT},
+        .tone_map = tone_map,
         .fsr = fsr,
     };
 }
 
-/* All checks return the number of wrong texels, UINT32_MAX when they could
-   not run. */
+/* All checks return the number of wrong texels. This many stand for a check
+   that could not run; if that was the GPU's doing its images are never freed. */
+#define CHECK_NOT_RUN UINT32_MAX
+
 static uint32_t check_pattern(const Image *src, const Image *dst, const Image *fsr, uint32_t *first)
 {
     Data *d = up_data();
     for (uint32_t i = 0; i < SQUARE(O2N_UP_TEST_DST); i++) {
-        d->test.fill[i] = O2N_UP_TEST_MARKER; /* the target around dst has to stay */
+        d->test.fill[i] = O2N_UP_TEST_MARKER;
         d->test.back[i] = 0;
     }
-    DkImageView in, out;
-    dkImageViewDefaults(&in, &src->img);
-    dkImageViewDefaults(&out, &dst->img);
-    uint32_t s = check_take();
-    copy_to_image(UP_GPU(test.src), &in, O2N_UP_TEST_SRC);
-    copy_to_image(UP_GPU(test.fill), &out, O2N_UP_TEST_DST);
-    const Job job = pattern_job(&in, &out, fsr);
-    job_record(s, &job);
-    if (!check_run(s, &out, O2N_UP_TEST_DST, UP_GPU(test.back))) {
-        return UINT32_MAX;
-    }
-    return o2n_up_test_check(d->test.back, first);
+    const CheckData at = CHECK_DATA(test);
+    return check_job(src, dst, at, pattern_job(fsr, false)) ? o2n_up_test_check(d->test.back, first)
+                                                            : CHECK_NOT_RUN;
 }
 
 /* EASU alone, on slanted edges: how many colour values are off, and the
@@ -662,18 +717,16 @@ static uint32_t check_edges(const Image *src, const Image *fsr, uint32_t *worst)
     dkImageViewDefaults(&in, &src->img);
     dkImageViewDefaults(&color, &fsr[FSR_COLOR].img);
     dkImageViewDefaults(&edges, &fsr[FSR_EDGES].img);
-    uint32_t s = check_take();
-    copy_to_image(UP_GPU(edge.src), &in, O2N_UP_EDGE_SRC);
+    const uint32_t s = check_take();
+    copy_to_image(UP_GPU(edge.src), &in, src->w);
     job_descriptors(s, &in, &color, &edges, &in);
     job_begin(s);
-    const O2nUpRect crop = {O2N_UP_EDGE_CROP_XY, O2N_UP_EDGE_CROP_XY, O2N_UP_EDGE_CROP,
-                            O2N_UP_EDGE_CROP};
+    const uint32_t margin = O2N_UP_EDGE_CROP_XY, side = O2N_UP_EDGE_CROP;
+    const PassInput from = {src->w, src->h, {margin, margin, side, side}};
     const Job job = {.dst = {0, 0, O2N_UP_EDGE_DST, O2N_UP_EDGE_DST}, .fsr = fsr};
-    job_easu(s, &job, O2N_UP_EDGE_SRC, O2N_UP_EDGE_SRC, crop, &color, &edges);
-    if (!check_run(s, &color, O2N_UP_EDGE_DST, UP_GPU(edge.back))) {
-        return UINT32_MAX;
-    }
-    return o2n_up_edge_check(d->edge.back, worst);
+    job_easu(s, &job, from, &color, &edges);
+    const bool ran = check_run(s, &color, O2N_UP_EDGE_DST, UP_GPU(edge.back));
+    return ran ? o2n_up_edge_check(d->edge.back, worst) : CHECK_NOT_RUN;
 }
 
 /* FXAA alone, on RGBA8, or on RGBA16F through the tone map. *blended: texels
@@ -689,7 +742,7 @@ static uint32_t check_fxaa(bool is_float, uint32_t *blended, uint32_t *first)
     *blended = *first = 0;
     images_make(spec, 2, &mem, image);
     if (!mem) {
-        return UINT32_MAX;
+        return CHECK_NOT_RUN;
     }
     Data *d = up_data();
     if (is_float) {
@@ -704,27 +757,15 @@ static uint32_t check_fxaa(bool is_float, uint32_t *blended, uint32_t *first)
         }
     }
     memset(d->fxaa.back, 0, sizeof(d->fxaa.back));
-    DkImageView in, out;
-    dkImageViewDefaults(&in, &image[0].img);
-    dkImageViewDefaults(&out, &image[1].img);
-    uint32_t s = check_take();
-    copy_to_image(UP_GPU(fxaa.src), &in, N);
-    copy_to_image(UP_GPU(fxaa.fill), &out, N);
-    const Job job = {.in = &in,
-                     .out = &out,
-                     .in_w = N,
-                     .in_h = N,
-                     .out_h = N,
-                     .crop = {0, 0, N, N},
-                     .dst = {0, 0, N, N},
-                     .tone_map = is_float,
-                     .fxaa_only = true};
-    job_record(s, &job);
-    if (!check_run(s, &out, N, UP_GPU(fxaa.back))) {
-        return UINT32_MAX;
+    const CheckData at = CHECK_DATA(fxaa);
+    const O2nUpRect all = {0, 0, N, N};
+    if (!check_job(&image[0], &image[1], at,
+                   (Job){.crop = all, .dst = all, .tone_map = is_float, .fxaa_only = true})) {
+        return CHECK_NOT_RUN;
     }
-    uint32_t wrong = is_float ? o2n_up_fxaa_hdr_check(d->fxaa.back, blended, first)
-                              : o2n_up_fxaa_check((const uint32_t *)d->fxaa.back, blended, first);
+    const uint32_t wrong =
+        is_float ? o2n_up_fxaa_hdr_check(d->fxaa.back, blended, first)
+                 : o2n_up_fxaa_check((const uint32_t *)d->fxaa.back, blended, first);
     dkMemBlockDestroy(mem);
     return wrong;
 }
@@ -742,7 +783,7 @@ static uint32_t check_float(uint32_t *first)
     Image image[N];
     images_make(spec, N, &mem, image);
     if (!mem) {
-        return UINT32_MAX;
+        return CHECK_NOT_RUN;
     }
     Data *d = up_data();
     o2n_up_hdr_source(d->hdr.src);
@@ -750,83 +791,138 @@ static uint32_t check_float(uint32_t *first)
         d->hdr.fill[i] = O2N_UP_HDR_MARKER;
         d->hdr.back[i] = 0;
     }
-    DkImageView in, out;
-    dkImageViewDefaults(&in, &image[SRC].img);
-    dkImageViewDefaults(&out, &image[DST].img);
-    uint32_t s = check_take();
-    copy_to_image(UP_GPU(hdr.src), &in, O2N_UP_TEST_SRC);
-    copy_to_image(UP_GPU(hdr.fill), &out, O2N_UP_TEST_DST);
-    Job job = pattern_job(&in, &out, &image[FSR]);
-    job.tone_map = true;
-    job_record(s, &job);
-    if (!check_run(s, &out, O2N_UP_TEST_DST, UP_GPU(hdr.back))) {
-        return UINT32_MAX;
+    const CheckData at = CHECK_DATA(hdr);
+    if (!check_job(&image[SRC], &image[DST], at, pattern_job(&image[FSR], true))) {
+        return CHECK_NOT_RUN;
     }
-    uint32_t wrong = o2n_up_hdr_check(d->hdr.back, first);
+    const uint32_t wrong = o2n_up_hdr_check(d->hdr.back, first);
     dkMemBlockDestroy(mem);
     return wrong;
+}
+
+/* The images of the set-up's checks. */
+enum { SET_SRC, SET_DST, SET_FSR, SET_ESRC = SET_FSR + FSR_IMAGES, SET_EFSR,
+       SET_IMAGES = SET_EFSR + FSR_IMAGES };
+
+/* The ways rows can run, the two usual cases first. */
+enum { WAYS = 4 };
+static const struct {
+    bool window, frag;
+} k_ways[WAYS] = {{false, false}, {true, true}, {true, false}, {false, true}};
+
+/* What the checks found, by way. */
+typedef struct {
+    uint32_t wrong[WAYS], first[WAYS]; /* texels of the pattern; the first of them */
+    uint32_t off[WAYS], worst;         /* FSR 1's colour values at the edges; by how much */
+    bool scaled;                       /* the scaling passed with one */
+    bool fx_ran;
+    uint32_t fx_wrong, fx_blended, fx_first; /* FXAA, of its last run */
+} CheckResult;
+
+/* All the mode's checks with rows running one way, which stays set. FSR 1
+   takes the edge check as well: with a wrong gl_FragCoord in both EASU and RCAS
+   the pattern can come out right, as the two cancel out; EASU's result alone
+   shows it. */
+static bool check_way(uint32_t way, const Image image[SET_IMAGES], CheckResult *r)
+{
+    g_up.flip_window = k_ways[way].window;
+    g_up.flip_frag = k_ways[way].frag;
+    r->wrong[way] =
+        check_pattern(&image[SET_SRC], &image[SET_DST], &image[SET_FSR], &r->first[way]);
+    if (r->wrong[way]) {
+        return false;
+    }
+    if (g_up.mode == O2N_UP_FSR1) {
+        uint32_t by = 0;
+        r->off[way] = check_edges(&image[SET_ESRC], &image[SET_EFSR], &by);
+        r->worst = larger(r->worst, by);
+        if (r->off[way] > O2N_UP_EDGE_ALLOW) {
+            return false;
+        }
+    }
+    r->scaled = true;
+    if (g_up.fxaa) {
+        r->fx_ran = true;
+        r->fx_wrong = check_fxaa(false, &r->fx_blended, &r->fx_first);
+        return r->fx_wrong == 0 && r->fx_blended >= O2N_UP_FXAA_BLEND;
+    }
+    return true;
+}
+
+static void check_log(const CheckResult *r, bool passed, uint32_t way)
+{
+    static const char *const rows[2] = {"from the first", "from the last"};
+    if (passed) {
+        O2N_INFO("NVN: upscale: %s self-check passed: window rows %s, fragment rows %s, at most "
+                 "%u of %u bytes of command memory used",
+                 up_label(), rows[g_up.flip_window], rows[g_up.flip_frag], g_up.cmd_most,
+                 CMD_BYTES);
+        if (g_up.mode == O2N_UP_FSR1) {
+            O2N_INFO("NVN: upscale: its edge check: %u colour values are off by more than %u "
+                     "levels (up to %u may be)",
+                     r->off[way], O2N_UP_EDGE_TOL, O2N_UP_EDGE_ALLOW);
+        }
+    } else if (!r->scaled) {
+        const uint32_t at = r->first[WAYS - 1];
+        O2N_ERR("NVN: upscale: %s self-check failed whichever way the rows run: wrong texels %u, "
+                "%u, %u, %u; colour values off at the edges %u, %u, %u, %u, by up to %u levels; "
+                "the last way's first wrong texel is %u,%u = %08x. The 2D engine goes on "
+                "stretching the present",
+                up_label(), r->wrong[0], r->wrong[1], r->wrong[2], r->wrong[3], r->off[0],
+                r->off[1], r->off[2], r->off[3], r->worst, at % O2N_UP_TEST_DST,
+                at / O2N_UP_TEST_DST, up_data()->test.back[at]);
+    }
+    if (!r->fx_ran) {
+        return;
+    }
+    if (passed) {
+        O2N_INFO("NVN: upscale: FXAA works (it blended %u texels, and %u are enough)",
+                 r->fx_blended, O2N_UP_FXAA_BLEND);
+    } else if (r->fx_wrong == CHECK_NOT_RUN) {
+        O2N_ERR("NVN: upscale: whether FXAA works is not known, for lack of memory or as the GPU "
+                "did not answer; the DLSS stand-in goes on with a filtered copy");
+    } else {
+        O2N_ERR("NVN: upscale: FXAA does not work: %u texels are wrong, beginning at %u,%u, and %u "
+                "are blended where it should be %u or more; the DLSS stand-in goes on with a "
+                "filtered copy",
+                r->fx_wrong, r->fx_first % O2N_UP_FXAA_N, r->fx_first / O2N_UP_FXAA_N,
+                r->fx_blended, O2N_UP_FXAA_BLEND);
+    }
 }
 
 /* Finds the way rows run with which every check passes, and leaves it set. */
 static bool up_check(void)
 {
-    enum { SRC, DST, FSR, ESRC = FSR + FSR_IMAGES, EFSR, N = EFSR + FSR_IMAGES };
     const uint32_t from = O2N_UP_TEST_SRC, to = O2N_UP_TEST_DST, eto = O2N_UP_EDGE_DST;
     const DkImageFormat rgba8 = DkImageFormat_RGBA8_Unorm, rgba16f = DkImageFormat_RGBA16_Float;
     const uint32_t render = DkImageFlags_UsageRender;
-    const ImageSpec spec[N] = {
-        [SRC] = {from, from, rgba8, 0},
-        [DST] = {to, to, rgba8, render},
-        [FSR + FSR_COLOR] = {to, to, rgba8, render},
-        [FSR + FSR_EDGES] = {to, to, rgba16f, render},
-        [ESRC] = {O2N_UP_EDGE_SRC, O2N_UP_EDGE_SRC, rgba8, 0},
-        [EFSR + FSR_COLOR] = {eto, eto, rgba8, render},
-        [EFSR + FSR_EDGES] = {eto + 2, eto + 2, rgba16f, render},
+    const ImageSpec spec[SET_IMAGES] = {
+        [SET_SRC] = {from, from, rgba8, 0},
+        [SET_DST] = {to, to, rgba8, render},
+        [SET_FSR + FSR_COLOR] = {to, to, rgba8, render},
+        [SET_FSR + FSR_EDGES] = {to, to, rgba16f, render},
+        [SET_ESRC] = {O2N_UP_EDGE_SRC, O2N_UP_EDGE_SRC, rgba8, 0},
+        [SET_EFSR + FSR_COLOR] = {eto, eto, rgba8, render},
+        [SET_EFSR + FSR_EDGES] = {eto + 2, eto + 2, rgba16f, render},
     };
     _Static_assert(O2N_UP_TEST_CROP + 2 <= O2N_UP_TEST_DST, "room for the crop's edges");
     DkMemBlock mem;
-    Image image[N];
-    uint32_t size = images_make(spec, N, &mem, image);
-    if (!size || !mem) {
+    Image image[SET_IMAGES];
+    const uint32_t size = images_make(spec, SET_IMAGES, &mem, image);
+    if (!mem) {
         O2N_ERR("NVN: upscale: no self-check, as its images %s (0x%x bytes): the 2D engine goes "
                 "on stretching the present",
                 size ? "get no memory" : "cannot be laid out", size);
         return false;
     }
-    Data *d = up_data();
-    o2n_up_test_source(d->test.src);
-    o2n_up_edge_source(d->edge.src);
+    o2n_up_test_source(up_data()->test.src);
+    o2n_up_edge_source(up_data()->edge.src);
 
-    /* The two usual cases first. FSR 1 takes the edge check as well: with a
-       wrong gl_FragCoord in both EASU and RCAS the pattern can come out right,
-       as the two cancel out; EASU's result alone shows it. */
-    static const struct {
-        bool window, frag;
-    } k_ways[4] = {{false, false}, {true, true}, {true, false}, {false, true}};
-    const bool fsr1 = g_up.mode == O2N_UP_FSR1;
-    uint32_t wrong[4] = {0}, first[4] = {0}, off[4] = {0}, worst = 0;
-    uint32_t fx_wrong = 0, fx_blended = 0, fx_first = 0; /* of its last run */
-    bool scaled = false, fx_ran = false, passed = false;
+    CheckResult r = {0};
     uint32_t way = 0;
-    for (;; way++) {
-        g_up.flip_window = k_ways[way].window;
-        g_up.flip_frag = k_ways[way].frag;
-        wrong[way] = check_pattern(&image[SRC], &image[DST], &image[FSR], &first[way]);
-        if (fsr1 && wrong[way] == 0) {
-            uint32_t by = 0;
-            off[way] = check_edges(&image[ESRC], &image[EFSR], &by);
-            worst = larger(worst, by);
-        }
-        passed = wrong[way] == 0 && off[way] <= O2N_UP_EDGE_ALLOW;
-        scaled |= passed;
-        if (passed && g_up.fxaa) {
-            fx_ran = true;
-            fx_wrong = check_fxaa(false, &fx_blended, &fx_first);
-            passed = fx_wrong == 0 && fx_blended >= O2N_UP_FXAA_BLEND;
-        }
-        if (passed || g_up.stuck || way == 3) {
-            break;
-        }
+    bool passed = check_way(way, image, &r);
+    while (!passed && !g_up.stuck && way + 1 < WAYS) {
+        passed = check_way(++way, image, &r);
     }
     if (g_up.stuck) {
         O2N_ERR("NVN: upscale: no answer from the GPU to the self-check after %u ms; pictures are "
@@ -834,38 +930,7 @@ static bool up_check(void)
                 (unsigned)(CHECK_WAIT_NS / 1000000));
         return false; /* mem stays too */
     }
-    const char *window_rows = g_up.flip_window ? "from the last" : "from the first";
-    const char *frag_rows = g_up.flip_frag ? "from the last" : "from the first";
-    if (passed) {
-        O2N_INFO("NVN: upscale: %s self-check passed: window rows %s, fragment rows %s, at most "
-                 "%u of %u bytes of command memory used",
-                 up_label(), window_rows, frag_rows, g_up.cmd_most, CMD_BYTES);
-        if (fsr1) {
-            O2N_INFO("NVN: upscale: its edge check: %u colour values are off by more than %u "
-                     "levels (up to %u may be)",
-                     off[way], O2N_UP_EDGE_TOL, O2N_UP_EDGE_ALLOW);
-        }
-    } else if (!scaled) {
-        O2N_ERR("NVN: upscale: %s self-check failed whichever way the rows run: wrong texels %u, "
-                "%u, %u, %u; colour values off at the edges %u, %u, %u, %u, by up to %u levels; "
-                "the last way's first wrong texel is %u,%u = %08x. The 2D engine goes on "
-                "stretching the present",
-                up_label(), wrong[0], wrong[1], wrong[2], wrong[3], off[0], off[1], off[2], off[3],
-                worst, first[3] % to, first[3] / to, d->test.back[first[3]]);
-    }
-    if (fx_ran && passed) {
-        O2N_INFO("NVN: upscale: FXAA works (it blended %u texels, and %u are enough)",
-                 fx_blended, O2N_UP_FXAA_BLEND);
-    } else if (fx_ran && fx_wrong == UINT32_MAX) {
-        O2N_ERR("NVN: upscale: whether FXAA works is not known, for lack of memory or as the GPU "
-                "did not answer; the DLSS stand-in goes on with a filtered copy");
-    } else if (fx_ran) {
-        O2N_ERR("NVN: upscale: FXAA does not work: %u texels are wrong, beginning at %u,%u, and %u "
-                "are blended where it should be %u or more; the DLSS stand-in goes on with a "
-                "filtered copy",
-                fx_wrong, fx_first % O2N_UP_FXAA_N, fx_first / O2N_UP_FXAA_N, fx_blended,
-                O2N_UP_FXAA_BLEND);
-    }
+    check_log(&r, passed, way);
     dkMemBlockDestroy(mem);
     return passed;
 }
@@ -883,6 +948,26 @@ static DkshHead shader_head(uint32_t i)
     memcpy(&head, k_shaders[i].file, sizeof(head));
     return head;
 }
+
+/* Where each shader's code goes in one block. The bytes they take, 0 if a file
+   is not what the build should have made. */
+static uint32_t shaders_place(uint32_t at[SH_COUNT])
+{
+    uint32_t end = 0;
+    for (uint32_t i = 0; i < SH_COUNT; i++) {
+        const DkshHead head = shader_head(i);
+        const uint64_t needs = (uint64_t)head.control_size + head.code_size;
+        if (head.magic != 0x48534B44u || !head.code_size || needs > *k_shaders[i].size) {
+            O2N_ERR("NVN: upscale: shader %u of the build is broken: it does not begin as a DKSH "
+                    "file", i);
+            return 0;
+        }
+        at[i] = end;
+        end = up_align(end + head.code_size, DK_SHADER_CODE_ALIGNMENT);
+    }
+    return end;
+}
+
 /* A block of size bytes, or a little more; more: flags on top of deko3d's own
    (uncached for the CPU, cached for the GPU). */
 static DkMemBlock block_make(uint32_t size, uint32_t more)
@@ -893,48 +978,79 @@ static DkMemBlock block_make(uint32_t size, uint32_t more)
     return o2n_nvn_memblock(&mm);
 }
 
+/* The two blocks everything is in, or none. */
+static bool blocks_make(uint32_t code)
+{
+    const uint32_t code_block =
+        up_align(code + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT);
+    g_up.code = block_make(code_block, DkMemBlockFlags_Code);
+    if (g_up.code) {
+        g_up.data = block_make(sizeof(Data), 0);
+    }
+    if (g_up.data) {
+        return true;
+    }
+    O2N_ERR("NVN: upscale: could not make its memory (code 0x%x, data 0x%x)", code,
+            (unsigned)sizeof(Data));
+    if (g_up.code) {
+        dkMemBlockDestroy(g_up.code);
+        g_up.code = NULL;
+    }
+    return false;
+}
+
 static bool shaders_load(void)
 {
-    uint32_t at[SH_COUNT], total = 0;
-    for (uint32_t i = 0; i < SH_COUNT; i++) {
-        DkshHead head = shader_head(i);
-        if (head.magic != 0x48534B44u || !head.code_size ||
-            (uint64_t)head.control_size + head.code_size > *k_shaders[i].size) {
-            O2N_ERR("NVN: upscale: shader %u of the build is broken: it does not begin as a DKSH "
-                    "file", i);
-            return false;
-        }
-        at[i] = total;
-        total = up_align(total + head.code_size, DK_SHADER_CODE_ALIGNMENT);
-    }
-    g_up.code = block_make(up_align(total + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT),
-                           DkMemBlockFlags_Code);
-    g_up.data = g_up.code ? block_make(sizeof(Data), 0) : g_up.data;
-    if (!g_up.data) {
-        O2N_ERR("NVN: upscale: could not make its memory (code 0x%x, data 0x%x)", total,
-                (unsigned)sizeof(Data));
-        DkMemBlock half = g_up.code;
-        g_up.code = NULL;
-        if (half) {
-            dkMemBlockDestroy(half);
-        }
+    uint32_t at[SH_COUNT];
+    const uint32_t size = shaders_place(at);
+    if (!size || !blocks_make(size)) {
         return false;
     }
-    uint8_t *const code = (uint8_t *)dkMemBlockGetCpuAddr(g_up.code);
-    uint32_t errors = o2n_nvn_dk_errors();
+    uint8_t *const code = dkMemBlockGetCpuAddr(g_up.code);
+    const uint32_t errors = o2n_nvn_dk_errors();
     for (uint32_t i = 0; i < SH_COUNT; i++) {
-        DkshHead head = shader_head(i);
-        memcpy(code + at[i], k_shaders[i].file + head.control_size, head.code_size);
-        DkShaderMaker sm;
-        dkShaderMakerDefaults(&sm, g_up.code, at[i]);
-        sm.control = k_shaders[i].file;
-        dkShaderInitialize(&g_up.shader[i], &sm);
+        const uint8_t *const file = k_shaders[i].file;
+        const DkshHead head = shader_head(i);
+        memcpy(code + at[i], file + head.control_size, head.code_size);
+        DkShaderMaker maker;
+        dkShaderMakerDefaults(&maker, g_up.code, at[i]);
+        maker.control = file;
+        dkShaderInitialize(&g_up.shader[i], &maker);
         if (o2n_nvn_dk_errors() != errors || !dkShaderIsValid(&g_up.shader[i])) {
             O2N_ERR("NVN: upscale: shader %u of the build was not accepted by deko3d", i);
             return false;
         }
     }
     return true;
+}
+
+/* The upscaler's own queue, so that its jobs wait for nothing but their fence,
+   and the command buffer for it. */
+static bool queue_make(void)
+{
+    const uint32_t errors = o2n_nvn_dk_errors();
+    DkQueueMaker queue;
+    dkQueueMakerDefaults(&queue, g_nvn.dev);
+    queue.flags =
+        DkQueueFlags_DisableZcull | DkQueueFlags_MediumPrio | DkQueueFlags_Graphics;
+    g_up.queue = dkQueueCreate(&queue);
+    if (g_up.queue) {
+        DkCmdBufMaker cmd;
+        dkCmdBufMakerDefaults(&cmd, g_nvn.dev);
+        g_up.cmd = dkCmdBufCreate(&cmd);
+    }
+    return g_up.cmd && o2n_nvn_dk_errors() == errors;
+}
+
+/* The state all passes share: no culling, blending or depth. */
+static void state_make(void)
+{
+    dkRasterizerStateDefaults(&g_up.raster);
+    g_up.raster.cullMode = DkFace_None;
+    dkColorStateDefaults(&g_up.color);
+    dkColorWriteStateDefaults(&g_up.write);
+    dkDepthStencilStateDefaults(&g_up.depth);
+    g_up.depth.depthTestEnable = g_up.depth.depthWriteEnable = false;
 }
 
 /* Once, at the first use, for the mode and FXAA asked for then. What was made
@@ -948,27 +1064,11 @@ static bool up_setup(uint32_t mode, bool fxaa)
         return false;
     }
     memset(up_data(), 0, sizeof(Data));
-    uint32_t errors = o2n_nvn_dk_errors();
-    DkQueueMaker qm;
-    dkQueueMakerDefaults(&qm, g_nvn.dev);
-    qm.flags = DkQueueFlags_Graphics | DkQueueFlags_MediumPrio | DkQueueFlags_DisableZcull;
-    g_up.queue = dkQueueCreate(&qm);
-    if (g_up.queue) {
-        DkCmdBufMaker cm;
-        dkCmdBufMakerDefaults(&cm, g_nvn.dev);
-        g_up.cmd = dkCmdBufCreate(&cm);
-    }
-    if (!g_up.cmd || o2n_nvn_dk_errors() != errors) {
+    if (!queue_make()) {
         O2N_ERR("NVN: upscale: deko3d did not make the queue or its command buffer");
         return false;
     }
-    dkRasterizerStateDefaults(&g_up.raster);
-    g_up.raster.cullMode = DkFace_None;
-    dkColorStateDefaults(&g_up.color);
-    dkColorWriteStateDefaults(&g_up.write);
-    dkDepthStencilStateDefaults(&g_up.depth);
-    g_up.depth.depthTestEnable = false;
-    g_up.depth.depthWriteEnable = false;
+    state_make();
     g_up.ready = up_check();
     return g_up.ready;
 }
@@ -1024,54 +1124,65 @@ void o2n_up_fini(void)
 
 /* --- GPU time and log lines ------------------------------------------------ */
 
-static uint64_t gpu_us(uint64_t ticks, uint32_t jobs)
+static void time_add(GpuTime *t, uint64_t ticks)
 {
-    return ticks * 625u / 384u / 1000u / jobs; /* 614.4 MHz */
+    t->ticks += ticks;
+    t->jobs++;
 }
 
-/* Adds the GPU time of the job slice s had before, which is done. crop and
-   dst are only for the line. */
+/* The mean of one job, as the two numbers of "%lu.%02lu ms". */
+typedef struct {
+    unsigned long ms, hundredths;
+} MeanTime;
+
+static MeanTime time_mean(const GpuTime *t)
+{
+    /* The GPU's clock runs at 614.4 MHz. */
+    const uint64_t us = t->jobs ? t->ticks * 625u / 384u / 1000u / t->jobs : 0;
+    return (MeanTime){us / 1000u, us % 1000u / 10u};
+}
+
+/* Slice s is taken again: adds the GPU time of the job it had before, which is
+   done. Now and then a line, for which crop and dst are. */
 static void up_timing(uint32_t s, O2nUpRect crop, O2nUpRect dst)
 {
     const Slice *m = &up_data()->slice[s];
-    uint64_t begin = m->time[0][1], end = m->time[1][1];
+    const uint64_t begin = m->time[0][1], end = m->time[1][1];
     if (begin && end > begin) {
-        g_up.ticks += end - begin;
-        g_up.timed++;
-        g_up.win.ticks += end - begin;
-        g_up.win.timed++;
+        time_add(&g_up.time, end - begin);
+        time_add(&g_up.win.time, end - begin);
     }
-    uint64_t n = g_up.jobs;
-    bool due = n == 64 || n == 1024 || n == 8192 || n % 0x10000 == 0;
-    if (!due || !n || !g_up.timed || g_up.lines >= 32) {
+    const uint64_t n = g_up.jobs;
+    const bool due = n == 64 || n == 1024 || n == 8192 || (n && n % 0x10000 == 0);
+    if (!due || !g_up.time.jobs || g_up.time_lines >= 32) {
         return;
     }
-    const uint64_t us = gpu_us(g_up.ticks, g_up.timed);
+    const MeanTime mean = time_mean(&g_up.time);
     O2N_INFO("NVN: upscale: %s, %ux%u to %ux%u, takes %lu.%02lu ms of the GPU for each present "
              "(mean of %u)",
-             up_label(), crop.w, crop.h, dst.w, dst.h, (unsigned long)(us / 1000),
-             (unsigned long)(us % 1000 / 10), g_up.timed);
-    g_up.lines++;
-    g_up.timed = 0; /* the next line's average is its own */
-    g_up.ticks = 0;
+             up_label(), crop.w, crop.h, dst.w, dst.h, mean.ms, mean.hundredths, g_up.time.jobs);
+    g_up.time_lines++;
+    g_up.time = (GpuTime){0};
 }
 
+/* The jobs of the last `frames` frames, for the frame pacing report. */
 void o2n_up_window_log(uint64_t frames)
 {
-    uint64_t n = g_up.win.jobs;
-    if (!n || !frames) {
+    __auto_type win = &g_up.win;
+    const uint64_t n = win->jobs;
+    if (!frames || !n) {
         return;
     }
-    uint64_t us = g_up.win.timed ? gpu_us(g_up.win.ticks, g_up.win.timed) : 0;
+    const uint64_t tenths = n * 10 / frames; /* jobs a frame */
+    const MeanTime mean = time_mean(&win->time);
     O2N_INFO("frame pacing: upscale: %s ran %lu times (%lu.%lu a frame), its input %ux%u to "
              "%ux%u (%lux%lu on average), its output %ux%u; %lu.%02lu ms of GPU time each (%u "
              "measured)",
-             up_label(), (unsigned long)n, (unsigned long)(n / frames),
-             (unsigned long)(n * 10 / frames % 10), g_up.win.least.w, g_up.win.least.h,
-             g_up.win.most.w, g_up.win.most.h, (unsigned long)(g_up.win.sum_w / n),
-             (unsigned long)(g_up.win.sum_h / n), g_up.win.dst.w, g_up.win.dst.h,
-             (unsigned long)(us / 1000), (unsigned long)(us % 1000 / 10), g_up.win.timed);
-    memset(&g_up.win, 0, sizeof(g_up.win));
+             up_label(), (unsigned long)n, (unsigned long)(tenths / 10),
+             (unsigned long)(tenths % 10), win->least.w, win->least.h, win->most.w, win->most.h,
+             (unsigned long)(win->sum_w / n), (unsigned long)(win->sum_h / n), win->dst.w,
+             win->dst.h, mean.ms, mean.hundredths, win->time.jobs);
+    memset(win, 0, sizeof(*win));
 }
 
 /* --- the callers' side ----------------------------------------------------- */
@@ -1115,6 +1226,20 @@ static void up_close(uint32_t s, DkFence *done, O2nUpRect crop, O2nUpRect dst)
     g_up.win.dst = dst;
 }
 
+/* One job, behind `before`; `done` is signalled after it. */
+static void up_run(const Job *j, const DkFence *before, DkFence *done)
+{
+    const uint32_t s = up_open(before, j->crop, j->dst);
+    job_record(s, j);
+    up_close(s, done, j->crop, j->dst);
+}
+
+/* Whether a rectangle has texels, all of them in an image of w x h. */
+static bool rect_in(O2nUpRect r, uint32_t w, uint32_t h)
+{
+    return r.w && r.h && r.x + r.w <= w && r.y + r.h <= h;
+}
+
 /* The kinds of colour the passes work on. */
 typedef enum {
     COLOUR_OTHER, /* not one of theirs */
@@ -1144,6 +1269,12 @@ static bool first_time(bool *told)
     return first;
 }
 
+/* Whether scene and DLSS jobs can run that were asked for with these. */
+static bool up_is(uint32_t mode, bool fxaa)
+{
+    return g_up.ready && !g_up.stuck && g_up.mode == mode && g_up.fxaa == fxaa;
+}
+
 /* For the scene and DLSS, which share one set-up: the first to come makes it,
    and it stays for the mode and FXAA of that time. */
 static bool up_ready_for(uint32_t mode, bool fxaa)
@@ -1151,17 +1282,14 @@ static bool up_ready_for(uint32_t mode, bool fxaa)
     if (!g_up.tried) {
         up_setup(mode, fxaa);
     }
-    if (!g_up.ready || g_up.stuck) {
-        return false;
-    }
     static bool told;
-    const bool same = g_up.mode == mode && g_up.fxaa == fxaa;
-    if (!same && first_time(&told)) {
+    const bool can = up_is(mode, fxaa);
+    if (!can && g_up.ready && !g_up.stuck && first_time(&told)) {
         O2N_ERR("NVN: upscale: the setting is %s, but at boot it was made ready for %s; pictures "
                 "are stretched or copied as the game does it",
                 o2n_up_passes(mode, fxaa), up_label());
     }
-    return same;
+    return can;
 }
 
 bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_format)
@@ -1212,9 +1340,7 @@ bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
                      .crop = crop,
                      .dst = dst,
                      .fsr = fsr1 ? g_up.fsr : NULL};
-    uint32_t s = up_open(before, crop, dst);
-    job_record(s, &job);
-    up_close(s, done, crop, dst);
+    up_run(&job, before, done);
     if (g_up.jobs == 1) {
         O2N_INFO("NVN: upscale: %s makes %ux%u, a part of a %ux%u texture, into %ux%u, on a queue "
                  "for that alone (its commands take up to %u of %u bytes)",
@@ -1253,42 +1379,29 @@ bool o2n_up_scene(uint32_t mode, bool fxaa, const DkFence *before, const DkImage
                   uint32_t w, uint32_t h, O2nUpRect vr, DkFence *done)
 {
     const bool fsr1 = mode == O2N_UP_FSR1;
-    const Image *between = &g_up.fsr[FSR_COLOR];
-    if (!g_up.ready || g_up.stuck || mode != g_up.mode || fxaa != g_up.fxaa || !g_up.fsr_mem ||
-        !image_holds(between, w, h) || !vr.w || !vr.h || vr.x + vr.w > w || vr.y + vr.h > h) {
+    const Image *const between = &g_up.fsr[FSR_COLOR];
+    if (!up_is(mode, fxaa) || !g_up.fsr_mem || !image_holds(between, w, h) || !rect_in(vr, w, h) ||
+        (fsr1 && fxaa && !fx_holds(false, w, h))) {
         return false;
     }
-    if (fxaa && fsr1 && (!g_up.fx_mem || g_up.fx_float || !image_holds(&g_up.fx, w, h))) {
-        return false;
-    }
-    const O2nUpRect crop = o2n_up_window_rect(vr, h, g_up.flip_window), dst = {0, 0, w, h};
-    DkImageView view, copy;
+    const O2nUpRect crop = o2n_up_window_rect(vr, h, g_up.flip_window);
+    DkImageView view;
     dkImageViewDefaults(&view, img);
     view.format = DkImageFormat_RGBA8_Unorm;
-    Job job = {.in = &view,
-               .out = &view,
-               .in_w = w,
-               .in_h = h,
-               .out_h = h,
-               .crop = crop,
-               .dst = dst,
-               .fsr = fsr1 ? g_up.fsr : NULL};
-    uint32_t s = up_open(before, crop, dst);
-    if (fxaa) {
-        job.fx = fsr1 ? &g_up.fx : between;
-    } else if (!fsr1) {
-        /* A single pass would read the image it draws into. */
-        const DkImageRect from = {crop.x, crop.y, 0, crop.w, crop.h, 1};
-        const DkImageRect to = {0, 0, 0, crop.w, crop.h, 1};
-        dkImageViewDefaults(&copy, &between->img);
-        dkCmdBufCopyImage(g_up.cmd, &view, &from, &copy, &to, 0);
-        job.in = &copy;
-        job.in_w = between->w;
-        job.in_h = between->h;
-        job.crop.x = job.crop.y = 0;
-    }
-    job_record(s, &job);
-    up_close(s, done, crop, dst);
+    /* A single pass would read the image it draws into, so it reads a copy. With
+       more the first one's result is in an image between them, which is FSR 1's
+       own where that does not run. */
+    const Job job = {.in = &view,
+                     .out = &view,
+                     .in_w = w,
+                     .in_h = h,
+                     .out_h = h,
+                     .crop = crop,
+                     .dst = {0, 0, w, h},
+                     .copy = !fxaa && !fsr1 ? between : NULL,
+                     .fx = !fxaa ? NULL : fsr1 ? &g_up.fx : between,
+                     .fsr = fsr1 ? g_up.fsr : NULL};
+    up_run(&job, before, done);
     if (g_up.jobs == 1) {
         O2N_INFO("NVN: upscale: %s takes the scene, %ux%u at %u,%u, to the %ux%u the game wants, "
                  "on a queue for that alone (its commands take up to %u of %u bytes)",
@@ -1384,22 +1497,19 @@ bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
                  O2nUpRect dst, DkFence *done)
 {
     const bool is_float = colour_of(in_format) == COLOUR_FLOAT;
-    if (!g_up.ready || g_up.stuck || mode != g_up.mode || fxaa != g_up.fxaa ||
-        (is_float && !g_up.hdr_ok)) {
-        return false;
-    }
-    if (!crop.w || !crop.h || !dst.w || !dst.h || crop.x + crop.w > in_w ||
-        crop.y + crop.h > in_h || dst.x + dst.w > out_w || dst.y + dst.h > out_h ||
-        crop.w > dst.w || crop.h > dst.h) {
-        return false;
-    }
-    /* At its own size there is only FXAA to do. */
+    /* It never makes a picture smaller. At its own size there is only FXAA to
+       do. */
     const bool upscale = crop.w != dst.w || crop.h != dst.h;
+    if (!up_is(mode, fxaa) || (is_float && !g_up.hdr_ok) || !rect_in(crop, in_w, in_h) ||
+        !rect_in(dst, out_w, out_h) || crop.w > dst.w || crop.h > dst.h || (!upscale && !fxaa)) {
+        return false;
+    }
+    /* The images between the passes, as o2n_up_dlss_ready made them. */
     const bool fsr1 = upscale && mode == O2N_UP_FSR1, fx = upscale && fxaa;
-    if ((!upscale && !fxaa) ||
-        (fsr1 && (!g_up.dlss_mem || !image_holds(&g_up.dlss[FSR_COLOR], dst.w, dst.h))) ||
-        (fx && (!g_up.fx_mem || is_float != g_up.fx_float ||
-                !image_holds(&g_up.fx, crop.w, crop.h)))) {
+    if (fsr1 && (!g_up.dlss_mem || !image_holds(&g_up.dlss[FSR_COLOR], dst.w, dst.h))) {
+        return false;
+    }
+    if (fx && !fx_holds(is_float, crop.w, crop.h)) {
         return false;
     }
     DkImageView from, to;
@@ -1419,9 +1529,7 @@ bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
                      .fxaa_only = !upscale,
                      .fx = fx ? &g_up.fx : NULL,
                      .fsr = fsr1 ? g_up.dlss : NULL};
-    uint32_t s = up_open(before, crop, dst);
-    job_record(s, &job);
-    up_close(s, done, crop, dst);
+    up_run(&job, before, done);
 
     /* A line for each new kind of evaluation, up to 16. */
     static uint32_t lines, last;
