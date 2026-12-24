@@ -146,18 +146,23 @@ std::string modulesKey(const std::string& folder)
     return "pull:" + folder + ":modules";
 }
 
-// The copies: what changed; or all of it, the game and then its data.
+// The copies: what changed; all of it, the game and then its data; or the title
+// alone, which its own step shows.
 struct CopyKeys
 {
-    std::string changed, game, data;
+    std::string changed, game, data, title;
     explicit CopyKeys(const std::string& folder)
         : changed("push:" + folder + ":changed")
         , game("push:" + folder + ":game")
         , data("push:" + folder + ":romfs")
+        , title("push:" + folder + ":nsp")
     {
     }
-    Strings all() const { return { changed, game, data }; }
-    bool anyRunning() const { return running(changed) || running(game) || running(data); }
+    Strings ofCopySteps() const { return { changed, game, data }; }
+    bool anyRunning() const
+    {
+        return running(changed) || running(game) || running(data) || running(title);
+    }
 };
 
 // For a task that changed something of the game: read its state again.
@@ -1639,7 +1644,7 @@ class ModulesStep : public EngineStep
     {
         Strings keys = { ownTask };
         if (copyOnModules(g)) {
-            for (const auto& key : CopyKeys(folder).all()) {
+            for (const auto& key : CopyKeys(folder).ofCopySteps()) {
                 keys.push_back(key);
             }
         }
@@ -1931,8 +1936,7 @@ class TitleStep : public EngineStep
     explicit TitleStep(const std::string& folder)
         : EngineStep("nsp", folder)
     {
-        ownTask  = "nsp:" + folder;
-        busyText = "Building the title…";
+        ownTask = "nsp:" + folder;
     }
 
   protected:
@@ -1940,8 +1944,12 @@ class TitleStep : public EngineStep
 
     std::string shownTask(const GameState&) const override
     {
+        Strings keys             = { ownTask, CopyKeys(folder).title };
         const std::string choice = choiceTask("icon");
-        return choice.empty() ? ownTask : choice;
+        if (!choice.empty()) {
+            keys.push_back(choice);
+        }
+        return latest(keys);
     }
 
     void addContent() override
@@ -1974,7 +1982,7 @@ class TitleStep : public EngineStep
         buttonRow->add(removeIcon);
         // For a new icon: nothing else is sent, or taken off the console.
         copyTitle = button("Copy the title only", Kind::Secondary, [folder = folder] {
-            startTask("push:" + folder + ":nsp", { "push", folder, "nsp" }, readAgain(folder));
+            startTask(CopyKeys(folder).title, { "push", folder, "nsp" }, readAgain(folder));
         });
         buttonRow->add(copyTitle);
     }
@@ -2000,6 +2008,11 @@ class TitleStep : public EngineStep
         enable(removeIcon, !run.busy);
         showIf(copyTitle, l.done && g.copy.known);
         enable(copyTitle, !run.busy && !cardBusy() && !g.needsConsole());
+        const bool copy = run.is("push:");
+        busyText        = copy ? "Copying…" : "Building the title…";
+        if (copy && run.ended) {
+            l.note = copiedText(g, run.key);
+        }
         if (l.done) {
             l.folder = dirName(g.all["nsp"].str());
         }

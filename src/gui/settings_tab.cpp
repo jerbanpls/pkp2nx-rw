@@ -210,6 +210,7 @@ class SettingsTab : public brls::Box
                         {
                             settings().testBuilds = "";
                             saveSettings();
+                            refreshUpdates();
                             return;
                         }
                         testSeg->setChosen(0);
@@ -222,8 +223,10 @@ class SettingsTab : public brls::Box
                             [this, guard]() {
                                 settings().testBuilds = "on";
                                 saveSettings();
-                                if (*guard)
-                                    testSeg->setChosen(1);
+                                if (!*guard)
+                                    return;
+                                testSeg->setChosen(1);
+                                refreshUpdates();
                             },
                             false, false);
                     });
@@ -288,6 +291,8 @@ class SettingsTab : public brls::Box
         std::string ver   = t.result["version"].str();
         std::string url   = t.result["url"].str();
 
+        if (state == "test" && settings().testBuilds != "on")
+            state.clear(); // found before the choice was turned off
         bool canAct = !t.running && t.ok && (state == "release" || state == "test") && !url.empty();
         openPageBtn->setVisibility(canAct ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
         updateNowBtn->setVisibility(canAct ? brls::Visibility::VISIBLE : brls::Visibility::GONE);

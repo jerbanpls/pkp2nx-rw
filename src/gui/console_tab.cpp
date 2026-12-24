@@ -22,7 +22,7 @@ std::string g_testedFingerprint;
 std::string connFingerprint()
 {
     const auto& s = settings();
-    return s.via + "\n" + s.host + "\n" + s.port + "\n" + s.user;
+    return s.via + "\n" + s.host + "\n" + s.port + "\n" + s.user + "\n" + s.pass;
 }
 
 std::string activeModeId()
