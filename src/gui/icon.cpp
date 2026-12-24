@@ -3,6 +3,7 @@
 
 #include "icon.hpp"
 
+#include "paths.hpp"
 #include "proc.hpp"
 
 #include <algorithm>
@@ -14,6 +15,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
 
 // stb's own code, not ours: its warnings are left out.
 #ifdef __GNUC__
@@ -106,35 +109,32 @@ class Segments
     size_t after = 2;
 };
 
-std::filesystem::path fromUtf8(const std::string& s)
+std::optional<Bytes> readFile(const std::filesystem::path& file)
 {
-#if defined(_WIN32) && defined(__cpp_char8_t)
-    return std::filesystem::path(std::u8string(s.begin(), s.end()));
-#else
-    return std::filesystem::u8path(s);
-#endif
-}
-
-std::string toUtf8(const std::filesystem::path& p)
-{
-    auto u = p.u8string();
-    return std::string(u.begin(), u.end());
-}
-
-bool readFileBytes(const std::filesystem::path& p, std::vector<unsigned char>& out)
-{
-    std::ifstream in(p, std::ios::binary);
+    std::ifstream in(file, std::ios::binary);
     if (!in)
-        return false;
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
+        return std::nullopt;
+    Bytes bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    return in.bad() ? std::nullopt : std::optional<Bytes>(std::move(bytes));
 }
 
-void writeVec(void* ctx, void* data, int size)
+// Under another name first: an icon in use is there whole, or as it was.
+bool writeFile(const std::filesystem::path& file, const Bytes& bytes)
 {
-    auto* dst = static_cast<std::vector<unsigned char>*>(ctx);
-    auto* src = static_cast<const unsigned char*>(data);
-    dst->insert(dst->end(), src, src + size);
+    auto fresh = file;
+    fresh += ".tmp";
+    std::error_code failed, ignored;
+    std::ofstream out(fresh, std::ios::binary | std::ios::trunc);
+    if (!out)
+        return false;
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    out.close();
+    if (out)
+        std::filesystem::rename(fresh, file, failed);
+    if (out && !failed)
+        return true;
+    std::filesystem::remove(fresh, ignored);
+    return false;
 }
 
 // The orientation tag of Exif data, which is a small TIFF file; 1 (upright) without a good one.
@@ -164,74 +164,265 @@ int exifOrientation(const unsigned char* tiff, size_t size)
     return 1;
 }
 
-void resampleAxis(const float* src, int srcLen, int stride, float* dst, int dstLen, int dstStride)
+// A decoded picture: rows from the top, 3 bytes a pixel, or 4 with the opacity last.
+struct Picture
 {
-    double scale = static_cast<double>(srcLen) / static_cast<double>(dstLen);
-    if (scale >= 1.0)
+    std::unique_ptr<unsigned char, void (*)(void*)> pixels{nullptr, stbi_image_free};
+    int width = 0, height = 0;
+    int channels = 3;
+};
+
+std::string stbReason()
+{
+    const char* reason = stbi_failure_reason();
+    return std::string(" (") + (reason ? reason : "unknown") + ")";
+}
+
+// Whether stb knows the kind of picture, and if so its size.
+bool lookAt(const Bytes& file, Picture& picture)
+{
+    return !file.empty() && file.size() <= INT_MAX &&
+           stbi_info_from_memory(file.data(), static_cast<int>(file.size()), &picture.width,
+                                 &picture.height, &picture.channels);
+}
+
+// Without pixels, and with `why`, when that fails.
+Picture decode(const Bytes& file, std::string& why)
+{
+    constexpr long long MOST_PIXELS = 1 << 27; // four bytes each, all in memory at once
+    Picture picture;
+    if (!lookAt(file, picture))
     {
-        for (int o = 0; o < dstLen; ++o)
+        why = "not a picture this app reads";
+        why += file.empty()            ? " (an empty file)"
+               : file.size() > INT_MAX ? " (file too large)"
+                                       : stbReason();
+        return picture;
+    }
+    if (static_cast<long long>(picture.width) * picture.height > MOST_PIXELS)
+    {
+        why = std::to_string(picture.width) + "x" + std::to_string(picture.height) +
+              " pixels, more than this app converts";
+        return picture;
+    }
+    // Grey becomes colour, with or without an opacity.
+    picture.channels = picture.channels % 2 == 0 ? 4 : 3;
+    picture.pixels.reset(stbi_load_from_memory(file.data(), static_cast<int>(file.size()), &picture.width,
+                                               &picture.height, nullptr, picture.channels));
+    if (!picture.pixels)
+        why = "a picture that does not decode" + stbReason();
+    return picture;
+}
+
+// The largest square from the middle of a picture as it is meant to be seen: a walk over the
+// pixels as they are stored, so many from one to the next to the right and to the one below.
+struct Square
+{
+    int side;
+    ptrdiff_t first, right, down;
+};
+
+Square middleSquare(int width, int height, int orientation)
+{
+    // What brings the stored picture upright: a swap of x and y for the last four, and before
+    // that, in what is stored, x or y or both counted from the other end.
+    const bool swapped = orientation >= 5;
+    const bool fromRight =
+        orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8;
+    const bool fromBelow =
+        orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7;
+
+    const int side    = std::min(width, height);
+    const ptrdiff_t x = (width - side) / 2, y = (height - side) / 2, row = width;
+    Square square{side, 0, fromRight ? -1 : 1, fromBelow ? -row : row};
+    square.first = (fromBelow ? height - 1 - y : y) * row + (fromRight ? width - 1 - x : x);
+    if (swapped)
+        std::swap(square.right, square.down);
+    return square;
+}
+
+// For each point of a line drawn anew: the old points it is mixed from, and how much of each.
+struct Part
+{
+    int from;
+    float share;
+};
+using Mix = std::vector<std::vector<Part>>;
+
+Mix resized(int from, int to)
+{
+    const double scale = static_cast<double>(from) / to; // old points for each new one
+    Mix mix(to);
+    for (int i = 0; i < to; ++i)
+    {
+        if (scale >= 1.0)
         {
-            double lo = o * scale;
-            double hi = (o + 1) * scale;
-            int first = static_cast<int>(std::floor(lo));
-            int last  = std::min(srcLen - 1, static_cast<int>(std::ceil(hi)) - 1);
-            float acc[3] = {0.0f, 0.0f, 0.0f};
-            for (int s = first; s <= last; ++s)
+            // Smaller: the mean of all it covers, those at the ends in part.
+            const double start = i * scale, end = (i + 1) * scale;
+            for (int old = static_cast<int>(start); old < from && old < end; ++old)
             {
-                double overlap = std::min(hi, static_cast<double>(s + 1)) -
-                                 std::max(lo, static_cast<double>(s));
-                if (overlap <= 0.0)
-                    continue;
-                float w = static_cast<float>(overlap / scale);
-                for (int c = 0; c < 3; ++c)
-                    acc[c] += src[s * stride + c] * w;
+                const double covered = std::min(end, old + 1.0) - std::max(start, 1.0 * old);
+                if (covered > 0.0)
+                    mix[i].push_back({old, static_cast<float>(covered / scale)});
             }
-            for (int c = 0; c < 3; ++c)
-                dst[o * dstStride + c] = acc[c];
         }
-    }
-    else
-    {
-        for (int o = 0; o < dstLen; ++o)
+        else
         {
-            double pos = (o + 0.5) * scale - 0.5;
-            int i0     = std::clamp(static_cast<int>(std::floor(pos)), 0, srcLen - 1);
-            int i1     = std::clamp(i0 + 1, 0, srcLen - 1);
-            float t    = static_cast<float>(pos - std::floor(pos));
-            if (pos < 0.0)
-                t = 0.0f;
-            for (int c = 0; c < 3; ++c)
-                dst[o * dstStride + c] = src[i0 * stride + c] * (1.0f - t) + src[i1 * stride + c] * t;
+            // Larger: between the middles of the two nearest.
+            const double at  = std::max(0.0, (i + 0.5) * scale - 0.5);
+            const int before = static_cast<int>(at);
+            const float next = static_cast<float>(at - before);
+            mix[i].push_back({before, 1.0f - next});
+            mix[i].push_back({std::min(before + 1, from - 1), next});
         }
     }
+    return mix;
 }
 
-uint64_t fnv1a(const std::vector<unsigned char>& bytes)
+// Draws one line anew; the steps are from a point to the next, whose three colours lie together.
+void redraw(const Mix& mix, const float* line, int step, float* to, int toStep)
 {
-    uint64_t h = 1469598103934665603ULL;
-    for (unsigned char b : bytes)
+    for (const auto& parts : mix)
     {
-        h ^= b;
-        h *= 1099511628211ULL;
+        for (int colour = 0; colour < 3; ++colour)
+        {
+            float sum = 0.0f;
+            for (const Part& part : parts)
+                sum += line[static_cast<size_t>(part.from) * step + colour] * part.share;
+            to[colour] = sum;
+        }
+        to += toStep;
     }
-    return h;
 }
 
-bool isStaleIconName(const std::string& name, const std::string& folder)
+// The icon's pixels, three bytes each.
+Bytes drawIcon(const Picture& picture, const Square& square)
 {
-    std::string prefix = folder + "-";
-    if (name.size() != prefix.size() + 16 + 4)
-        return false;
-    if (name.compare(0, prefix.size(), prefix) != 0)
-        return false;
-    if (name.compare(name.size() - 4, 4, ".jpg") != 0)
-        return false;
-    for (size_t i = 0; i < 16; ++i)
+    constexpr int ROW = kSide * 3;
+    const Mix mix     = resized(square.side, kSide);
+
+    // Across first, one row of the square after the other: as floats a large photo would take
+    // over 1 GB.
+    std::vector<float> line(static_cast<size_t>(square.side) * 3);
+    std::vector<float> narrow(static_cast<size_t>(square.side) * ROW);
+    for (int y = 0; y < square.side; ++y)
     {
-        if (!std::isxdigit(static_cast<unsigned char>(name[prefix.size() + i])))
-            return false;
+        ptrdiff_t at = square.first + y * square.down;
+        for (size_t x = 0; x < line.size(); x += 3, at += square.right)
+        {
+            const unsigned char* pixel = picture.pixels.get() + at * picture.channels;
+            const float opacity        = picture.channels == 4 ? pixel[3] / 255.0f : 1.0f;
+            for (int colour = 0; colour < 3; ++colour) // on white
+                line[x + colour] = pixel[colour] * opacity + 255.0f * (1.0f - opacity);
+        }
+        redraw(mix, line.data(), 3, &narrow[static_cast<size_t>(y) * ROW], 3);
     }
-    return true;
+
+    std::vector<float> icon(kSide * ROW);
+    for (int x = 0; x < ROW; x += 3)
+        redraw(mix, &narrow[x], ROW, &icon[x], ROW);
+    Bytes pixels(icon.size());
+    std::transform(icon.begin(), icon.end(), pixels.begin(), [](float value) {
+        return static_cast<unsigned char>(std::clamp(std::lround(value), 0L, 255L));
+    });
+    return pixels;
+}
+
+// The best JPEG of it that is not too large.
+Bytes encode(const Bytes& pixels, std::string& why)
+{
+    const auto append = [](void* to, void* data, int size) {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        static_cast<Bytes*>(to)->insert(static_cast<Bytes*>(to)->end(), bytes, bytes + size);
+    };
+    for (const int quality : {90, 85, 80, 70, 60, 50, 40})
+    {
+        Bytes jpeg;
+        if (!stbi_write_jpg_to_func(append, &jpeg, kSide, kSide, 3, pixels.data(), quality))
+        {
+            why = "the JPEG could not be written";
+            return {};
+        }
+        if (jpeg.size() <= kMaxBytes)
+            return jpeg;
+    }
+    why = "no JPEG of it fits in 128 KiB";
+    return {};
+}
+
+// A made icon is called by its game and by what is in it: a new picture has a new name, and
+// nothing goes on showing an old one. The hash is FNV-1a; its start is off by a digit, and has to
+// stay, as the names are in use.
+std::string iconName(const std::string& game, const Bytes& jpeg)
+{
+    unsigned long long hash = 1469598103934665603ULL;
+    for (const unsigned char byte : jpeg)
+        hash = (hash ^ byte) * 1099511628211ULL;
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", hash);
+    return game + "-" + hex + ".jpg";
+}
+
+bool isIconOf(const std::string& game, const std::string& name)
+{
+    const std::string start = game + "-", end = ".jpg";
+    return name.size() == start.size() + 16 + end.size() && name.compare(0, start.size(), start) == 0 &&
+           name.compare(name.size() - end.size(), end.size(), end) == 0 &&
+           std::all_of(name.begin() + start.size(), name.end() - end.size(),
+                       [](unsigned char c) { return std::isxdigit(c) != 0; });
+}
+
+// Icons made before for a game. Those named here stay.
+void removeOldIcons(const std::filesystem::path& folder, const std::string& game,
+                    const std::filesystem::path& made, const std::filesystem::path& inUse)
+{
+    std::error_code ec;
+    for (std::filesystem::directory_iterator at(folder, ec), end; !ec && at != end; at.increment(ec))
+    {
+        const auto file = at->path().lexically_normal();
+        std::error_code ignored;
+        if (isIconOf(game, toUtf8(file.filename())) && file != made.lexically_normal() &&
+            file != inUse.lexically_normal())
+            std::filesystem::remove(file, ignored);
+    }
+}
+
+// What ffmpeg makes of a picture stb does not know, as a PNG file. Empty, with `why`, without one.
+Bytes throughFfmpeg(const std::string& ffmpeg, const std::string& path,
+                    const std::filesystem::path& png, std::string& why)
+{
+    std::error_code ec;
+    Process program;
+    bool started = false;
+    if (!ffmpeg.empty())
+    {
+        std::filesystem::create_directories(png.parent_path(), ec);
+        std::filesystem::remove(png, ec);
+        std::string reason; // for the user it is one that is not there
+        started = program.start({ffmpeg, "-nostdin", "-v", "error", "-i", path, "-frames:v", "1", "-y",
+                                 toUtf8(png)},
+                                {}, reason);
+    }
+    if (!started)
+    {
+        why = "a picture of a kind this app reads only with ffmpeg (WebP, HEIC or AVIF), and ffmpeg "
+              "was not found. Save the picture as JPG or PNG (in Paint: File > Save as > PNG) and "
+              "choose that, or install ffmpeg as the movie guide shows";
+        return {};
+    }
+    std::string said;
+    for (std::string line; program.readLine(line);)
+    {
+        if (!line.empty()) // the last one says most
+            said = " (" + line + ")";
+    }
+    const int exitCode = program.wait();
+    Bytes picture      = readFile(png).value_or(Bytes{});
+    std::filesystem::remove(png, ec);
+    if (exitCode == 0 && !picture.empty())
+        return picture;
+    why = "not a picture this app or ffmpeg reads" + said + ". Save it as JPG or PNG and choose that";
+    return {};
 }
 
 } // namespace
@@ -289,242 +480,49 @@ int orientation(const std::vector<unsigned char>& jpeg)
 
 std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, std::string& why)
 {
-    if (picture.empty())
-    {
-        why = "not a picture this app reads (an empty file)";
+    const Picture decoded = decode(picture, why);
+    if (!decoded.pixels)
         return {};
-    }
-    if (picture.size() > static_cast<size_t>(INT_MAX))
-    {
-        why = "not a picture this app reads (file too large)";
-        return {};
-    }
-
-    int w = 0, h = 0, ch = 0;
-    if (!stbi_info_from_memory(picture.data(), static_cast<int>(picture.size()), &w, &h, &ch))
-    {
-        const char* reason = stbi_failure_reason();
-        why = std::string("not a picture this app reads (") + (reason ? reason : "unknown") + ")";
-        return {};
-    }
-
-    if (static_cast<long long>(w) * static_cast<long long>(h) > (1LL << 27))
-    {
-        why = std::to_string(w) + "x" + std::to_string(h) + " pixels, more than this app converts";
-        return {};
-    }
-
-    int wantCh = (ch == 2 || ch == 4) ? 4 : 3;
-    int dw = 0, dh = 0, gotCh = 0;
-    unsigned char* raw = stbi_load_from_memory(picture.data(), static_cast<int>(picture.size()),
-                                               &dw, &dh, &gotCh, wantCh);
-    if (!raw)
-    {
-        const char* reason = stbi_failure_reason();
-        why = std::string("a picture that does not decode (") + (reason ? reason : "unknown") + ")";
-        return {};
-    }
-
-    int orient  = orientation(picture);
-    int dispW   = (orient >= 5 && orient <= 8) ? dh : dw;
-    int dispH   = (orient >= 5 && orient <= 8) ? dw : dh;
-    int side    = std::min(dispW, dispH);
-    int offX    = (dispW - side) / 2;
-    int offY    = (dispH - side) / 2;
-
-    // One row of the square at a time: a full-size float copy of a large photo takes over 1 GB.
-    std::vector<float> line(static_cast<size_t>(side) * 3);
-    std::vector<float> tmp(static_cast<size_t>(side) * kSide * 3);
-    for (int y = 0; y < side; ++y)
-    {
-        for (int x = 0; x < side; ++x)
-        {
-            int ux = x + offX;
-            int uy = y + offY;
-            int sx = ux, sy = uy;
-            switch (orient)
-            {
-            case 2: sx = dispW - 1 - ux; sy = uy; break;
-            case 3: sx = dispW - 1 - ux; sy = dispH - 1 - uy; break;
-            case 4: sx = ux; sy = dispH - 1 - uy; break;
-            case 5: sx = uy; sy = ux; break;
-            case 6: sx = uy; sy = dh - 1 - ux; break;
-            case 7: sx = dw - 1 - uy; sy = dh - 1 - ux; break;
-            case 8: sx = dw - 1 - uy; sy = ux; break;
-            default: break;
-            }
-            sx = std::clamp(sx, 0, dw - 1);
-            sy = std::clamp(sy, 0, dh - 1);
-            const unsigned char* p = raw + (static_cast<size_t>(sy) * dw + sx) * wantCh;
-            float* d = line.data() + static_cast<size_t>(x) * 3;
-            if (wantCh == 4)
-            {
-                float a = p[3] / 255.0f;
-                for (int c = 0; c < 3; ++c)
-                    d[c] = p[c] * a + 255.0f * (1.0f - a);
-            }
-            else
-            {
-                for (int c = 0; c < 3; ++c)
-                    d[c] = static_cast<float>(p[c]);
-            }
-        }
-        resampleAxis(line.data(), side, 3, tmp.data() + static_cast<size_t>(y) * kSide * 3, kSide,
-                     3);
-    }
-    stbi_image_free(raw);
-
-    std::vector<float> outF(static_cast<size_t>(kSide) * kSide * 3);
-    for (int x = 0; x < kSide; ++x)
-        resampleAxis(tmp.data() + static_cast<size_t>(x) * 3, side, kSide * 3,
-                     outF.data() + static_cast<size_t>(x) * 3, kSide, kSide * 3);
-
-    std::vector<unsigned char> rgb(static_cast<size_t>(kSide) * kSide * 3);
-    for (size_t i = 0; i < rgb.size(); ++i)
-        rgb[i] = static_cast<unsigned char>(std::clamp<long>(std::lround(outF[i]), 0, 255));
-
-    const int qualities[] = {90, 85, 80, 70, 60, 50, 40};
-    for (int q : qualities)
-    {
-        std::vector<unsigned char> encoded;
-        if (!stbi_write_jpg_to_func(writeVec, &encoded, kSide, kSide, 3, rgb.data(), q))
-        {
-            why = "the JPEG could not be written";
-            return {};
-        }
-        if (encoded.size() <= kMaxBytes)
-            return encoded;
-    }
-
-    why = "no JPEG of it fits in 128 KiB";
-    return {};
+    const Square square = middleSquare(decoded.width, decoded.height, orientation(picture));
+    return encode(drawIcon(decoded, square), why);
 }
 
+// Gives the path of the icon: the picked file itself if the console can take it, else a new one
+// in `dir`, where the game's old icons go but for `keep`.
 std::string fileFor(const std::string& path, const std::string& dir, const std::string& folder,
                     const std::string& keep, const std::string& ffmpeg, std::string& why)
 {
-    std::vector<unsigned char> data;
-    if (!readFileBytes(fromUtf8(path), data))
+    std::optional<Bytes> picked = readFile(fromUtf8(path));
+    if (!picked)
     {
         why = "cannot read " + path;
         return {};
     }
-
-    if (problem(data).empty() && orientation(data) == 1)
+    if (problem(*picked).empty() && orientation(*picked) == 1)
         return path;
 
-    int pw = 0, ph = 0, pch = 0;
-    bool readable = !data.empty() && data.size() <= static_cast<size_t>(INT_MAX) &&
-                    stbi_info_from_memory(data.data(), static_cast<int>(data.size()), &pw, &ph,
-                                          &pch);
-    if (!readable)
+    const std::filesystem::path icons = fromUtf8(dir);
+    std::string trouble;
+    Picture known;
+    if (!lookAt(*picked, known))
+        picked = throughFfmpeg(ffmpeg, path, icons / fromUtf8(folder + "-decode.png"), trouble);
+    const Bytes jpeg = trouble.empty() ? convert(*picked, trouble) : Bytes{};
+    if (jpeg.empty())
     {
-        const std::string noFfmpeg =
-            "a picture of a kind this app reads only with ffmpeg (WebP, HEIC or AVIF), and ffmpeg "
-            "was not found. Save the picture as JPG or PNG (in Paint: File > Save as > PNG) and "
-            "choose that, or install ffmpeg as the movie guide shows";
-        if (ffmpeg.empty())
-        {
-            why = path + ": " + noFfmpeg;
-            return {};
-        }
-
-        std::error_code ec;
-        std::filesystem::path dirPath = fromUtf8(dir);
-        std::filesystem::create_directories(dirPath, ec);
-        std::filesystem::path tmpPng = dirPath / fromUtf8(folder + "-decode.png");
-        std::filesystem::remove(tmpPng, ec);
-
-        Process proc;
-        std::string startErr;
-        std::vector<std::string> args = {ffmpeg, "-nostdin", "-v", "error", "-i", path,
-                                         "-frames:v", "1", "-y", toUtf8(tmpPng)};
-        if (!proc.start(args, {}, startErr))
-        {
-            why = path + ": " + noFfmpeg;
-            return {};
-        }
-
-        std::string line, lastNonEmpty;
-        while (proc.readLine(line))
-        {
-            if (!line.empty())
-                lastNonEmpty = line;
-        }
-        int exitCode = proc.wait();
-
-        std::vector<unsigned char> pngBytes;
-        readFileBytes(tmpPng, pngBytes);
-        std::filesystem::remove(tmpPng, ec);
-
-        if (exitCode != 0 || pngBytes.empty())
-        {
-            why = path + ": not a picture this app or ffmpeg reads" +
-                  (lastNonEmpty.empty() ? "" : " (" + lastNonEmpty + ")") +
-                  ". Save it as JPG or PNG and choose that";
-            return {};
-        }
-        data = std::move(pngBytes);
-    }
-
-    std::string reason;
-    std::vector<unsigned char> jpg = convert(data, reason);
-    if (jpg.empty())
-    {
-        why = path + ": " + reason;
+        why = path + ": " + trouble;
         return {};
     }
 
-    char hex[17];
-    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(fnv1a(jpg)));
-    std::string outName = folder + "-" + hex + ".jpg";
-
-    std::error_code ec;
-    std::filesystem::path dirPath = fromUtf8(dir);
-    std::filesystem::create_directories(dirPath, ec);
-    std::filesystem::path outPath = dirPath / fromUtf8(outName);
-    std::filesystem::path tmpPath = dirPath / fromUtf8(outName + ".tmp");
-
+    const std::filesystem::path made = icons / fromUtf8(iconName(folder, jpeg));
+    std::error_code ignored;
+    std::filesystem::create_directories(icons, ignored);
+    if (!writeFile(made, jpeg))
     {
-        std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
-        if (!out)
-        {
-            why = "cannot write " + toUtf8(outPath);
-            return {};
-        }
-        out.write(reinterpret_cast<const char*>(jpg.data()), static_cast<std::streamsize>(jpg.size()));
-        out.close();
-        if (out.fail())
-        {
-            std::filesystem::remove(tmpPath, ec);
-            why = "cannot write " + toUtf8(outPath);
-            return {};
-        }
-    }
-
-    std::filesystem::rename(tmpPath, outPath, ec);
-    if (ec)
-    {
-        std::filesystem::remove(tmpPath, ec);
-        why = "cannot write " + toUtf8(outPath);
+        why = "cannot write " + toUtf8(made);
         return {};
     }
-
-    std::filesystem::path keepNorm = keep.empty() ? std::filesystem::path{} : fromUtf8(keep).lexically_normal();
-    for (const auto& entry : std::filesystem::directory_iterator(dirPath, ec))
-    {
-        if (ec)
-            break;
-        std::string name = toUtf8(entry.path().filename());
-        if (name == outName || !isStaleIconName(name, folder))
-            continue;
-        if (!keepNorm.empty() && entry.path().lexically_normal() == keepNorm)
-            continue;
-        std::filesystem::remove(entry.path(), ec);
-        ec.clear();
-    }
-
-    return toUtf8(outPath);
+    removeOldIcons(icons, folder, made, fromUtf8(keep));
+    return toUtf8(made);
 }
 
 } // namespace o2n::gui::icon
