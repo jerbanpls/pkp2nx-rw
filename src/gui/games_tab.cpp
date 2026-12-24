@@ -1913,7 +1913,8 @@ class ShaderStep : public EngineStep
             l.warning += " Little free space.";
         }
         if (start.ok && start.result["low_memory"].truthy()) {
-            l.warning += " Less than 16 GB of memory.";
+            l.warning += " Less than 16 GB of memory: this takes longer, and it "
+                         "pauses when other programs need the memory.";
         }
         // The engine could not stop it: it goes on.
         const Task& halt = task("stop:" + folder);

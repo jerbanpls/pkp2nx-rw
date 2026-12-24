@@ -193,7 +193,8 @@ def cmd_shaders(args):
 # --- the job --------------------------------------------------------------------------
 
 def _progress_of(line):
-    """Reports a progress line of a tool; False for any other line."""
+    """What a progress line of a tool says, as core.progress takes it: the
+    values and the named ones; None for any other line."""
     for pattern, task, unit, text in PROGRESS:
         found = pattern.search(line)
         if not found:
@@ -210,21 +211,27 @@ def _progress_of(line):
         elif task == "compile":
             # No estimate until 1% is done; the count would look like days.
             more = {"left": COMPILE_EARLY}
-        core.progress(task, int(numbers[0]), int(numbers[1]), unit, text, **more)
-        return True
-    return False
+        return (task, int(numbers[0]), int(numbers[1]), unit, text), more
+    return None
 
 
 def run_tool(folder, step, argv):
     work.write_job(folder, step=step)
-    shown = (os.path.basename(a) if os.path.isabs(a) and a.endswith(".py") else a for a in argv)
-    core.say("%s: %s" % (step, " ".join(shown)))
+    words = (os.path.basename(a) if os.path.isabs(a) and a.endswith(".py") else a for a in argv)
+    core.say("%s: %s" % (step, " ".join(words)))
     program = core.Running(argv)
-    last = ""
+    last, shown = "", None
     for line in program:
         last = line
-        if not _progress_of(line):
-            core.say(line)
+        now = _progress_of(line)
+        if now:
+            shown = now
+            core.progress(*now[0], **now[1])
+            continue
+        core.say(line)
+        pause = core.pause_said(line)
+        if shown and pause is not None:
+            core.progress(*shown[0], **({"left": pause} if pause else shown[1]))
     if program.code:
         raise core.Failure("tool_failed", core.redact("%s stopped (exit %d): %s" %
                                                       (step, program.code, last)),

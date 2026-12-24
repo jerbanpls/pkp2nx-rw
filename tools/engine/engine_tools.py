@@ -47,8 +47,8 @@ HELP = {
     },
     "shader_python": "Set it up: a Python of its own with the packages in "
                      "tools/shaders/requirements.txt (downloaded with pip)",
-    "memory": "Shader packs need 16 GB of memory; with less, build the shader pack on another "
-              "computer",
+    "memory": "Shader packs build best with 16 GB of memory. With less it takes longer, and the "
+              "build pauses when other programs need the memory",
     "work": "A game of 130,000 shaders needs about 17 GB while its pack is built: choose a work "
             "folder on a larger drive",
     "output": "Choose a folder outside the checkout, or its private folder",

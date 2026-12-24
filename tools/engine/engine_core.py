@@ -191,6 +191,21 @@ class Running:
         self.code = self._p.wait()
 
 
+# --- a build that waits for memory (tools/host/o2n_guard.py) -----------------------
+
+_PAUSED = re.compile(r"(?:o2n_\w+:| ) paused\b[^:]*: (.*)")
+_GOES_ON = re.compile(r"(?:o2n_\w+:| ) goes on after a pause")
+
+
+def pause_said(line):
+    """The text for the player when a tool says it pauses, "" when it says it
+    goes on, None for any other line."""
+    found = _PAUSED.match(line)
+    if found:
+        return "paused: " + found.group(1)
+    return "" if _GOES_ON.match(line) else None
+
+
 # --- files ------------------------------------------------------------------
 
 def repo_path(*parts):

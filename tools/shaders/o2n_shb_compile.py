@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
-"""Compiling GLSL with uam: a memory budget over the parallel compiles, the
-saved result of each compile, and each distinct source
-compiled once."""
+"""Compiling GLSL with uam under the guard (tools/host/o2n_guard.py), with the
+saved result of each compile, and each distinct source compiled once."""
 import collections
 import concurrent.futures as cf
 import contextlib
@@ -19,7 +18,7 @@ import time
 from o2n_shb_files import parsed, read_glsl, slurp
 from o2n_shb_progress import TimeLeft
 from o2n_shb_store import MODULE, RESULT
-from o2n_shb_tools import CREATE_NO_WINDOW, UamChanges, save_learned
+from o2n_shb_tools import UamChanges, save_learned
 
 UAM_STAGE = {"vs": "vert", "ps": "frag", "cs": "comp", "gs": "geom", "hs": "tess_ctrl",
              "ds": "tess_eval"}
@@ -38,70 +37,6 @@ def compile_cost(size):
     return (size / 1e4) ** 1.6 + 2
 
 
-def windows_memory():
-    import ctypes
-    from ctypes import wintypes
-
-    sizes = ("total", "avail", "tp", "ap", "tv", "av", "ae")
-
-    class Status(ctypes.Structure):
-        _fields_ = ([("len", wintypes.DWORD), ("load", wintypes.DWORD)] +
-                    [(name, ctypes.c_uint64) for name in sizes])
-
-    status = Status(len=ctypes.sizeof(Status))
-    if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-        return status.avail
-    return 0
-
-
-def free_memory():
-    """Bytes available now (on macOS all of the machine's); 0 if not known."""
-    try:
-        with open("/proc/meminfo") as stream:
-            for text in stream:
-                if text.startswith("MemAvailable:"):
-                    return 1024 * int(text.split()[1])
-    except OSError:
-        pass
-    if sys.platform == "darwin":
-        with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
-            asked = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True,
-                                   text=True)
-            if asked.returncode == 0:
-                return int(asked.stdout.strip())
-    return windows_memory() if os.name == "nt" else 0
-
-
-class MemBudget:
-    """Lets compiles in while their bookings fit in `total` bytes. One bigger
-    than that runs on its own. A total of 0 or less limits nothing."""
-
-    def __init__(self, total):
-        self.total = total
-        self.used = 0
-        self.cond = threading.Condition()
-
-    def take(self, need):
-        if self.total > 0:
-            with self.cond:
-                self.cond.wait_for(lambda: not self.used or self.used + need <= self.total)
-                self.used += need
-
-    def give(self, need):
-        if self.total > 0:
-            with self.cond:
-                self.used -= need
-                self.cond.notify_all()
-
-    @contextlib.contextmanager
-    def booked(self, need):
-        self.take(need)
-        try:
-            yield
-        finally:
-            self.give(need)
-
-
 def source_hash(data):
     return hashlib.sha1(data).hexdigest()
 
@@ -115,7 +50,6 @@ class Compiler:
         self.uam_hash = opts.tools["uam"]
         self.uam_id = opts.tools.get("uam_id", "")
         self.changes = UamChanges(opts.uam, self.uam_id, known=opts.tools.get("uam_ids"))
-        self.budget = MemBudget(opts.mem or free_memory() - (2 << 30))
         # Results of an older uam taken as they are.
         self.kept = 0
         self.kept_lock = threading.Lock()
@@ -132,14 +66,13 @@ class Compiler:
         nonzero cap limits uam's registers."""
         env = dict(self.env, O2N_UAM_MAXREG=str(cap)) if cap else self.env
         argv = self.prefix + [self.opts.uam, "-s", UAM_STAGE[stage], "-o", dst, src]
-        with self.budget.booked(compile_memory(os.path.getsize(src))):
-            try:
-                done = subprocess.run(argv, capture_output=True, encoding="utf-8",
-                                      errors="replace", creationflags=CREATE_NO_WINDOW,
-                                      timeout=self.opts.timeout, env=env)
-            except subprocess.TimeoutExpired:
-                return -1, "error: uam timeout after %d s" % self.opts.timeout
-        return done.returncode, (done.stderr + done.stdout).strip()
+        try:
+            done = self.opts.guard.run(argv, timeout=self.opts.timeout, env=env)
+        except subprocess.TimeoutExpired:
+            return -1, "error: uam timeout after %d s" % self.opts.timeout
+        # Line ends as text mode reads them.
+        said = (done.stderr + done.stdout).decode("utf-8", "replace")
+        return done.returncode, said.replace("\r\n", "\n").strip()
 
     def compile(self, job):
         return self.reused(job) or self.fresh(job)
@@ -258,20 +191,19 @@ def compile_all(opts, comp, todo):
             else:
                 comp[result[0]] = result[1:]
                 count += 1
-        if count:
-            progress(count)
-        clock = TimeLeft([compile_cost(size[j["key"]]) for j in missing])
-        running = [pool.submit(compiler.fresh, job) for job in missing]
-        for finished in cf.as_completed(running):
-            key, *result = finished.result()
-            comp[key] = tuple(result)
-            count += 1
-            clock.done(compile_cost(size[key]))
-            # A line at most every 2 s, and one at the end.
-            now = time.monotonic()
-            if count == total or now - printed >= 2:
-                printed = now
-                progress(count, clock.text())
+    if count:
+        progress(count)
+    clock = TimeLeft([compile_cost(size[j["key"]]) for j in missing])
+    for _job, (key, *result) in opts.guard.each(
+            missing, lambda job: compile_memory(size[job["key"]]), compiler.fresh):
+        comp[key] = tuple(result)
+        count += 1
+        clock.done(compile_cost(size[key]))
+        # A line at most every 2 s, and one at the end.
+        now = time.monotonic()
+        if count == total or now - printed >= 2:
+            printed = now
+            progress(count, clock.text())
 
     save_learned(opts, compiler.changes.learned)
     if compiler.kept:

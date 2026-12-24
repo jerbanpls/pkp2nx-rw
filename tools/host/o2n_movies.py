@@ -36,7 +36,6 @@ as --nro. The pack is WORK/movies.pack or --pack; sdftp.py push-movies
 <profile> uploads it (the profile's movie_pack).
 """
 import argparse
-import concurrent.futures
 import json
 import os
 import shlex
@@ -45,8 +44,10 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "shaders"))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(HERE, "..", "shaders"), HERE]
 import o2n_cra  # noqa: E402
+from o2n_guard import MIB, Guard, NoRoom, default_jobs, step_back  # noqa: E402
 from o2n_shextract import saved_modules  # noqa: E402
 
 # WebM (EBML) element IDs.
@@ -72,7 +73,7 @@ AUTO_PIXELS = 1280 * 720
 AUTO_FPS = 30
 
 MASK64 = 2 ** 64 - 1
-MIB = 2 ** 20
+ENCODE_MEMORY = 700 * MIB  # what an encode is booked at
 
 
 class Error(Exception):
@@ -336,12 +337,14 @@ def find_movies(romfs, nros):
 def run(cmd, **kw):
     """The command's output; an Error with the end of its messages if it fails."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    done = subprocess.run(cmd, capture_output=True, encoding="utf-8", errors="replace",
-                          creationflags=flags, **kw)
+    return output_of(cmd, subprocess.run(cmd, capture_output=True, creationflags=flags, **kw))
+
+
+def output_of(cmd, done):
     if done.returncode:
-        raise Error("%s failed (%d): %s"
-                    % (cmd[0], done.returncode, done.stderr.strip()[-600:]))
-    return done.stdout
+        raise Error("%s failed (%d): %s" % (cmd[0], done.returncode, done.stderr.decode(
+            "utf-8", "replace").strip()[-600:]))
+    return done.stdout.decode("utf-8", "replace")
 
 
 STREAM_FIELDS = ("index,codec_type,codec_name,width,height,r_frame_rate,pix_fmt,"
@@ -537,7 +540,8 @@ def encode_now(a, m, src, dst):
     if a.remote:
         encode_remote(a, m, src, dst, info, keys)
     else:
-        run(ffmpeg_args(a, info, keys, src, dst + ".part")[0])
+        cmd = ffmpeg_args(a, info, keys, src, dst + ".part")[0]
+        output_of(cmd, a.guard.run(cmd))
     os.replace(dst + ".part", dst)
 
 
@@ -641,8 +645,9 @@ def parse_args():
         help="video bitrate cap in Mbit/s (constrained quality); 0: none; default: "
              "4 for 1280x720 at 30 fps, scaled with the new video's pixels and its "
              "frame rate above 30")
-    add("--threads", type=int, default=8, help="threads per encode (default 8)")
-    add("--jobs", type=int, default=2, help="encodes at once (default 2)")
+    add("--threads", type=int, default=0,
+        help="threads per encode (default: up to 8, some are left to other programs)")
+    add("--jobs", type=int, default=0, help="encodes at once, at most (default 1 or 2)")
     add("--remote", help="ssh host to encode on")
     add("--remote-dir", default="o2n-movies", help="its work folder (default ~/o2n-movies)")
     add("--hwdec", choices=("none", "vaapi"), default="none",
@@ -712,20 +717,34 @@ def encode_all(a, big, paths):
     order = sorted(big, key=lambda m: (m.id not in old, -m.size))
     left = TimeLeft([m.size for m in big if m.id not in old])
     failed = 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as pool:
-        jobs = {pool.submit(encode, a, m, *paths[m.id]): m for m in order}
-        for job in concurrent.futures.as_completed(jobs):
-            m = jobs[job]
-            try:
-                job.result()
-            except Error as e:
-                failed += 1
-                complain("%s: %s" % (m.path, e))
-                continue
-            if m.id not in old:
-                left.done(m.size)
-            print("  encoded %s%s" % (m.path, left.text()))
+
+    def attempt(m):
+        try:
+            encode(a, m, *paths[m.id])
+        except Error as e:
+            return e
+        return None
+
+    for m, error in a.guard.each(order, lambda _m: 0 if a.remote else ENCODE_MEMORY, attempt):
+        if error is not None:
+            failed += 1
+            complain("%s: %s" % (m.path, error))
+            continue
+        if m.id not in old:
+            left.done(m.size)
+        print("  encoded %s%s" % (m.path, left.text()))
     return failed
+
+
+def set_guard(a):
+    """The guard and, where they are not given, encodes at once and threads
+    each. An encode on another machine leaves this one's processor alone."""
+    allowed = default_jobs()
+    a.jobs = a.jobs or max(1, min(2, allowed // 4))
+    a.threads = a.threads or (8 if a.remote else max(1, min(8, allowed // a.jobs)))
+    # Two spaces: not a message of the tool's own.
+    a.guard = Guard(a.jobs, folder=a.work, say=lambda text: print("  " + text, flush=True))
+    step_back()
 
 
 def pack_movies(a, big, paths):
@@ -754,6 +773,7 @@ def main():
         return report_check(a, movies, big)
     if a.list or not big:
         return 0
+    set_guard(a)
     paths = {m.id: tuple(os.path.join(a.work, sub, m.id) for sub in ("src", "enc")) for m in big}
     for m in big:
         extract(a.romfs, m, paths[m.id][0])
@@ -768,6 +788,6 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (Error, o2n_cra.Error) as e:
+    except (Error, NoRoom, o2n_cra.Error) as e:
         complain(e)
         sys.exit(1)

@@ -191,7 +191,8 @@ class _Encoding:
         counts = _COUNTS.match(line)
         if counts:
             self.found, self.total = int(counts.group(1)), int(counts.group(2))
-        more = {}
+        pause = core.pause_said(line)
+        more = {"left": pause} if pause else {}
         if line.startswith("  encoded "):
             self.done += 1
             left = re.search(r", about (\d+) s left$", line)
@@ -212,10 +213,7 @@ def _encode(info, folder, out):
     store = _work(folder)
     os.makedirs(store, exist_ok=True)
     os.makedirs(os.path.dirname(out), exist_ok=True)
-    cores = os.cpu_count() or 2
-    jobs = max(1, min(2, cores // 4))
-    argv = _tool_line("--jobs", str(jobs), "--threads", str(max(1, min(8, cores // jobs))),
-                      "--max", made["size"], "--fps", made["fps"], "--pack", out,
+    argv = _tool_line("--max", made["size"], "--fps", made["fps"], "--pack", out,
                       profiles.dump_paths(info)[1], store)
     core.write_json(_work(folder, MOVIES_RUN_NAME), movies_run_key(info))
     run = _Encoding()

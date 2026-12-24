@@ -5,7 +5,8 @@ dump.
 
 usage: o2n_shextract.py [-j N] [--nro <file>]... <exefs dir> <romfs dir> <out dir>
 
--j N is how many files are read at once. --nro names a module the game loads;
+-j N is how many files are read at once, at most (tools/host/o2n_guard.py keeps
+memory and processor threads free for other programs). --nro names a module the game loads;
 every .nro in the modules folder beside <exefs dir> (where scripts/sdftp.py
 pull-modules puts what the runtime saved on the console) counts as named.
 
@@ -32,16 +33,20 @@ the source tree. Run with external/shader-venv/bin/python3 (make
 shader-tools); without the lz4 module LZ4 data is unpacked very slowly.
 """
 import collections
-import concurrent.futures as cf
 import os
+import pickle
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..", "host")]
+from o2n_guard import GIB, MIB, Guard, NoRoom, default_jobs, step_back  # noqa: E402
 from shaderfind import files  # noqa: E402
 from shaderfind.nvn2 import GRAPHICS, STAGES  # noqa: E402
 
 MODULE_DIR = "modules"  # include/o2n/config.h O2N_MODULE_DIR
-WINDOWS_WORKERS = 61    # the most a process pool takes there
+BUNDLE = 32 * MIB       # small files are read by one process up to this size together,
+BUNDLE_FILES = 200      # or this number
+READ = "--read"         # how this program starts itself for a bundle
 
 
 def _say(text):
@@ -66,7 +71,7 @@ def saved_modules(beside, given):
 
 def _arguments(args):
     """(workers, modules, [exefs, romfs, out]); leaves with a message."""
-    workers, modules = os.cpu_count() or 4, []
+    workers, modules = default_jobs(), []
     while len(args) > 1 and args[0] in ("-j", "--nro"):
         option, value, args = args[0], args[1], args[2:]
         if option == "--nro":
@@ -80,8 +85,6 @@ def _arguments(args):
             sys.exit("o2n_shextract: -j must be a positive integer")
     if len(args) != 3:
         sys.exit(__doc__)
-    if os.name == "nt":
-        workers = min(workers, WINDOWS_WORKERS)
     return workers, modules, args
 
 
@@ -100,21 +103,63 @@ def _empty_parts(out):
         os.unlink(os.path.join(folder, name))
 
 
+def _bundles(jobs, out):
+    """The jobs, largest first, in lists that one process each reads."""
+    bundles, size = [], 0
+    for number, (path, label, portion, length) in enumerate(jobs):
+        if not bundles or size + length > BUNDLE or len(bundles[-1][1]) >= BUNDLE_FILES:
+            bundles.append([0, []])
+            size = 0
+        size += length
+        bundles[-1][0] = size
+        bundles[-1][1].append((number, path, label, portion, out))
+    return bundles
+
+
+def _memory_for(bundle):
+    """What reading it is booked at: large files are mapped, not loaded, but
+    compressed ones are unpacked in memory."""
+    return 128 * MIB + min(2 * bundle[0], GIB)
+
+
+def read_bundle(path):
+    """In a process of its own: the jobs listed in the file at path; what
+    came of them replaces the list."""
+    with open(path, "rb") as f:
+        jobs = pickle.load(f)
+    try:
+        results = [files.run_job(job) for job in jobs]
+    except RuntimeError as e:
+        sys.exit(str(e))
+    with open(path, "wb") as f:
+        pickle.dump(results, f)
+
+
 def _run(jobs, workers, out, skipped):
-    """{label: (part, shaders)} and the programs, from a pool of workers."""
-    results, programs = {}, set()
-    with cf.ProcessPoolExecutor(workers) as pool:
-        pending = [pool.submit(files.run_job, (number, path, label, portion, out))
-                   for number, (path, label, portion, _) in enumerate(jobs)]
-        for count, future in enumerate(cf.as_completed(pending), 1):
-            try:
-                label, part, shaders, passed_over, found = future.result()
-            except RuntimeError as e:
-                pool.shutdown(wait=False, cancel_futures=True)
-                sys.exit("o2n_shextract: %s" % e)
+    """{label: (part, shaders)} and the programs."""
+    results, programs, count = {}, set(), 0
+    guard = Guard(workers, folder=out, say=_say)
+
+    def read(bundle):
+        path = os.path.join(out, "parts", "jobs.%d" % bundle[1][0][0])
+        with open(path, "wb") as f:
+            pickle.dump(bundle[1], f)
+        try:
+            done = guard.run([sys.executable, "-I", os.path.abspath(__file__), READ, path])
+            if done.returncode:
+                sys.exit("o2n_shextract: " + done.stderr.decode("utf-8", "replace").strip()[-600:])
+            with open(path, "rb") as f:
+                return done.stderr, pickle.load(f)
+        finally:
+            os.unlink(path)
+
+    for _bundle, (said, answers) in guard.each(_bundles(jobs, out), _memory_for, read):
+        sys.stderr.write(said.decode("utf-8", "replace"))
+        for label, part, shaders, passed_over, found in answers:
             results[label] = part, shaders
             skipped.update(passed_over)
             programs |= found
+            count += 1
             _say("%d/%d files, %s: %d shader(s)" % (count, len(jobs), label, len(shaders)))
     return results, programs
 
@@ -159,13 +204,20 @@ def _summary(kept, programs, sources, skipped, conflicts):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == READ:
+        read_bundle(sys.argv[2])
+        return
     workers, modules, (exefs, romfs, out) = _arguments(sys.argv[1:])
+    step_back()
     skipped = collections.Counter()
     main_nso = _main_of(exefs)
     modules += saved_modules(exefs, modules)
     jobs = files.plan(main_nso, modules, romfs, workers, skipped)
     _empty_parts(out)
-    results, programs = _run(jobs, workers, out, skipped)
+    try:
+        results, programs = _run(jobs, workers, out, skipped)
+    except NoRoom as why:
+        sys.exit("o2n_shextract: %s" % why)
     kept, sources, conflicts = _merge(jobs, results)
     _write(out, "shaders.tsv", ["key\tstage\tpart\toffset\tcontrol\tcode\tsource"] +
            ["%s\t%s\t%s\t%d\t%d\t%d\t%s" % ((key,) + kept[key]) for key in sorted(kept)])

@@ -13,6 +13,9 @@ import engine_profiles as profiles
 import engine_tools as tools
 import engine_work as work
 
+sys.path.insert(0, core.repo_path("tools", "host"))
+import o2n_guard as guard  # noqa: E402
+
 SHADER_MEMORY = 16 << 30
 _GIB = 1 << 30
 _BUILD_PARTS = ("PKP2NX.nro", "PKP2NX-Rescue.nro", "switch-files.json")
@@ -23,48 +26,10 @@ _MAKE_ECHO = re.compile(r"\S*make(\[\d+\])?: \*\*\*")
 
 # --- memory -------------------------------------------------------------------------
 
-def _memory_linux():
-    with open("/proc/meminfo") as f:
-        for line in f:
-            name, _, rest = line.partition(":")
-            if name == "MemTotal":
-                return int(rest.split()[0]) * 1024
-    return None
-
-
-def _memory_windows():
-    import ctypes
-    long_fields = ("total", "avail", "page_total", "page_avail", "virtual_total",
-                   "virtual_avail", "extended")
-
-    class Status(ctypes.Structure):
-        _fields_ = [("size", ctypes.c_ulong), ("load", ctypes.c_ulong)] + \
-            [(name, ctypes.c_ulonglong) for name in long_fields]
-
-    status = Status(size=ctypes.sizeof(Status))
-    ok = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))
-    return status.total if ok else None
-
-
-def _memory_mac():
-    asked = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True)
-    return int(asked.stdout.strip())
-
-
 def total_memory():
     """Bytes of RAM, or None."""
-    if sys.platform.startswith("linux"):
-        ask = _memory_linux
-    elif os.name == "nt":
-        ask = _memory_windows
-    elif sys.platform == "darwin":
-        ask = _memory_mac
-    else:
-        return None
-    try:
-        return ask()
-    except (OSError, ValueError, AttributeError):
-        return None
+    seen = guard.memory()
+    return seen[0] if seen else None
 
 
 # --- the checks -----------------------------------------------------------------------

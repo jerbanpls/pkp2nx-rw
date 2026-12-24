@@ -7,15 +7,15 @@ import contextlib
 import json
 import os
 import shutil
-import subprocess
 
 from o2n_shb_files import die, pack_glsl, slurp
 from o2n_shb_jobs import drop_inputs, write_inputs
 from o2n_shb_progress import TimeLeft
 from o2n_shb_store import GLSL, NOTE
-from o2n_shb_tools import CREATE_NO_WINDOW, write_tools, xlate_argv
+from o2n_shb_tools import write_tools, xlate_argv
 
 BATCH = 300  # jobs to a translator process in one batch
+MEMORY = 400 << 20  # what one such process is booked at
 DONE_NAME = "xlate_done.txt"
 FAILS_NAME = "xlate_fails.tsv"
 
@@ -91,17 +91,19 @@ def run_translator(opts, number, share, out_dir):
     argv = xlate_argv(opts.xlate) + ["glsl", listing, out_dir]
     if opts.host:
         argv.append(opts.host)
-    done = subprocess.run(argv, capture_output=True, encoding="utf-8", errors="replace",
-                          creationflags=CREATE_NO_WINDOW)
-    os.unlink(listing)
+    try:
+        done = opts.guard.run(argv)
+    finally:
+        os.unlink(listing)
+    said = done.stderr.decode("utf-8", "replace")
     failed = {}
-    for text in done.stderr.splitlines():
+    for text in said.splitlines():
         cells = text.split("\t") + ["", "", "", "", ""]
         if text.startswith("FAIL\t"):
             failed[cells[1]] = (cells[3], cells[4])
     # Status 1 says some shaders failed; anything else without a list is fatal.
     if not failed and done.returncode not in (0, 1):
-        die("the translator failed: %s" % done.stderr.strip()[-500:])
+        die("the translator failed: %s" % said.strip()[-500:])
     return failed
 
 
@@ -116,10 +118,9 @@ def translate_batch(opts, batch, fails):
     out_dir = os.path.join(opts.work, "tmp", "xlate")
     os.makedirs(out_dir, exist_ok=True)
     count = min(opts.j, len(batch))
-    with cf.ThreadPoolExecutor(count) as pool:
-        running = [pool.submit(run_translator, opts, n, batch[n::count], out_dir)
-                   for n in range(count)]
-        results = [r.result() for r in running]
+    results = [failed for _number, failed in opts.guard.each(
+        range(count), lambda _number: MEMORY,
+        lambda number: run_translator(opts, number, batch[number::count], out_dir))]
     for job in batch:
         fails.pop(job["key"], None)
     for failed in results:
