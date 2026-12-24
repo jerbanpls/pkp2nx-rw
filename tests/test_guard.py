@@ -137,6 +137,23 @@ class Guarding(unittest.TestCase):
         self.assertEqual(runs, {"a": 2, "b": 1})
         self.assertEqual((watch.stops, watch.jobs), (1, 2))
 
+    def test_one_more_at_a_time_after_quiet_minutes(self):
+        memory = Memory(8 * GIB, 7 * GIB)
+        watch = self.make(4, memory, rate=600)  # two minutes in 0.2 s
+        watch.jobs = 1
+        most = self.most_at_once(watch, range(60), lambda _: GIB // 4)
+        self.assertGreater(most, 1)
+        said = [text for text in self.said if "at once again" in text]
+        self.assertEqual(said, ["enough memory for 120 s: up to %d at once again" % n
+                                for n in range(2, 2 + len(said))])
+        self.assertLessEqual(watch.jobs, 4)
+
+    def test_no_more_at_once_while_little_is_free(self):
+        watch = self.make(4, Memory(8 * GIB, 1.9 * GIB), rate=6000)
+        watch.jobs = 1
+        self.assertEqual(self.most_at_once(watch, range(12), lambda _: GIB // 8), 1)
+        self.assertEqual(watch.jobs, 1)
+
     def test_one_that_never_fits_ends_the_build(self):
         memory = Memory(8 * GIB, 7 * GIB)
         watch = self.make(1, memory, rate=6000)

@@ -44,7 +44,8 @@ In versions after PKP1.4-pre2, a build looks after your computer by itself:
   threads (half of up to four) and a quarter of the memory (2 GiB at least).
 - It looks at the free memory every second. When other programs need it, the
   build starts nothing new; when it gets really short, it stops one shader and
-  does it again later, with fewer at the same time from then on.
+  does it again later, with fewer at the same time. After two quiet minutes it
+  tries one more at a time again.
 - When there is no room at all, it says **paused: this computer is short of
   memory** and goes on by itself once there is. Close other programs to help it.
   After 30 minutes without room it stops. Nothing that is finished is lost: build

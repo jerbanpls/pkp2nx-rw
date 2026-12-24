@@ -29,6 +29,7 @@ LOOK_EVERY = 1.0          # seconds
 TRY_AGAIN = 60            # seconds until a program that was stopped though it ran alone starts
                           # again: this long, then twice, four times ...
 MORE = 256 * MIB          # or as soon as this much more is free than at its last start
+QUIET = 2 * 60            # seconds with enough free until one more runs at once again
 WAIT_AT_MOST = 30 * 60    # seconds without getting on before the build gives up
 KILLED = -9               # by the system, on Linux, when memory ran out
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -182,7 +183,8 @@ class Guard:
 
     def __init__(self, jobs=None, limit=None, folder=None, say=print, look=memory,
                  clock=time.monotonic):
-        self.jobs = jobs or default_jobs()
+        self.jobs = self.most = jobs or default_jobs()
+        self.quiet_since = 0  # memory was last short, or one more was let in
         self.limit, self.folder, self.say = limit, folder, say
         self.look, self.clock = look, clock
         self.lock = threading.Condition()
@@ -316,8 +318,15 @@ class Guard:
         return None
 
     def _watch(self):
-        """Ends the largest program when others are about to run short."""
+        """Ends the largest program when others are about to run short, and
+        lets one more in when memory has been enough for a while."""
         seen = self._memory()
+        now = self.clock()
+        if seen and seen[1] < self.room:
+            self.quiet_since = now
+        elif self.jobs < self.most and now - self.quiet_since >= QUIET:
+            self.jobs, self.quiet_since = self.jobs + 1, now
+            self.say("enough memory for %d s: up to %d at once again" % (QUIET, self.jobs))
         if not seen or seen[1] >= self.room // 2:
             return
         with self.lock:
@@ -331,14 +340,15 @@ class Guard:
         self.say("only %s memory free: a program was stopped" % _size(seen[1]))
 
     def _fewer(self, turn):
-        """After a program was stopped: fewer at once from now on. One that ran
+        """After a program was stopped: fewer at once for now. One that ran
         alone and by its need had no room waits for more memory. Had it room,
         another program took that, and it starts again when it fits; its need
         counts for more each time, should it be the cause after all."""
         self.stops += 1
         self.jobs = max(1, self.jobs // 2)
+        self.quiet_since = self.clock()
         self.say("memory ran short (%d times so far): the program starts again later, %d at once "
-                 "from now on" % (self.stops, self.jobs))
+                 "for now" % (self.stops, self.jobs))
         if turn.free is None or turn.free - turn.need >= self.room // 2:
             return
         now = self.clock()
