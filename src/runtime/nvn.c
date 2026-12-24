@@ -440,10 +440,9 @@ bool o2n_nvn_view(uint32_t tex, const NvnView *v, DkImageView *out)
     return true;
 }
 
-/* --- figures of the game's waits
- (NvnFeedStat, gpu_frame_ahead) --------------- */
+/* --- figures of the game's waits (NvnFeedStat, gpu_frame_ahead) --------------- */
 
-uint64_t g_nvn_wait_ticks[2], g_nvn_wait_max;
+NvnWaited g_nvn_waited;
 NvnFeedStat g_nvn_feed;
 /* What all threads waited for each sync, in ticks: the sum so far, and what it
    was at the last look (o2n_nvn_feed_pick, status thread). */
@@ -457,35 +456,24 @@ static uint64_t g_feed_ret;
 /* The window texture thread's last window wait: when it ended (0 once the
    thread's next fence wait was counted) and how long it was. Pairs of it
    and that fence wait: the last 8, logged when the game changes its present
-   interval (NvnFeedStat.ctl_bins has them all). */
+   interval (NvnFeedStat.pair_bins has them all). */
 static uint32_t g_ctl_n;
 static uint64_t g_ctl_w[8], g_ctl_t[8];
 static uint64_t g_win_dur, g_win_ret;
-/* gpu_frame_ahead: the game's frame sync, and the fence on it that was
-   answered early. The fence's words are written while g_nvn_fa_seq is odd,
-   before g_nvn_fa_pending; the settle waits for that fence. */
-uint32_t g_nvn_fa_slot;             /* the sync, 1-based; 0: not found yet */
-uint32_t g_nvn_fa_pending;          /* the sync whose early answer is not settled, or 0 */
-volatile uint32_t *g_nvn_fa_sem;    /* the fence: its semaphore ... */
-uint32_t g_nvn_fa_val;              /* ... and the value it gets */
-uint32_t g_nvn_fa_seq;
-/* For the log: early answers, and waits that the fence before held up or that had
-   no fence of the frame right before. */
-uint64_t g_nvn_fa_answers, g_nvn_fa_later, g_nvn_fa_prev_waits;
 
 /* `slot` was waited for longest at this look. gpu_frame_ahead takes it for
    the game's frame sync, for good, if the look before said the same and the
    thread that waits for it is the one that takes the window textures. */
 static void frame_sync_seen(uint32_t slot)
 {
-    const uint64_t waiter = __atomic_load_n(&g_nvn_feed.wait_tls, __ATOMIC_RELAXED);
-    if (__atomic_load_n(&g_nvn_fa_slot, __ATOMIC_RELAXED) ||
+    const uint64_t waiter = __atomic_load_n(&g_nvn_feed.wait.tls, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&g_nvn_fa.slot, __ATOMIC_RELAXED) ||
         __atomic_load_n(&g_feed_slot, __ATOMIC_RELAXED) != slot || !waiter ||
-        __atomic_load_n(&g_nvn_feed.win_tls, __ATOMIC_RELAXED) != waiter) {
+        __atomic_load_n(&g_nvn_feed.window.tls, __ATOMIC_RELAXED) != waiter) {
         return;
     }
     if (__atomic_load_n(&g_nvn.syncs[slot - 1].used, __ATOMIC_ACQUIRE)) {
-        __atomic_store_n(&g_nvn_fa_slot, slot, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_nvn_fa.slot, slot, __ATOMIC_RELAXED);
     }
 }
 
@@ -511,10 +499,7 @@ uint32_t o2n_nvn_feed_pick(uint64_t *ticks)
     return longest;
 }
 
-/* The window textures the game takes: waits in nvnWindowAcquireTexture and
-   their ticks. Then the GPU timestamps threads asked for, and those written. */
-uint64_t g_nvn_acquire_wait_ticks, g_nvn_acquire_waits;
-uint32_t g_nvn_ts_done, g_nvn_ts_want;
+NvnTimestamps g_nvn_ts;
 bool g_nvn_present_game;
 /* gpu_present_wait = game: the TLS address of the thread that took the newest
    window texture, and the number of the present that frees that texture. What
@@ -546,11 +531,11 @@ static void rpc_waited(uint32_t op, uint64_t ticks)
         why = 1;
         break;
     }
-    __atomic_fetch_add(&g_nvn_wait_ticks[why], ticks, __ATOMIC_RELAXED);
-    uint64_t longest = __atomic_load_n(&g_nvn_wait_max, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_nvn_waited.ticks[why], ticks, __ATOMIC_RELAXED);
+    uint64_t longest = __atomic_load_n(&g_nvn_waited.longest, __ATOMIC_RELAXED);
     while (ticks > longest &&
-           !__atomic_compare_exchange_n(&g_nvn_wait_max, &longest, ticks, true, __ATOMIC_RELAXED,
-                                        __ATOMIC_RELAXED)) {
+           !__atomic_compare_exchange_n(&g_nvn_waited.longest, &longest, ticks, true,
+                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
         /* another thread changed it: longest is its value now */
     }
 }
@@ -667,8 +652,8 @@ static int32_t post_measure(const uint64_t *h, uint32_t n, uint32_t *len)
             return pieces;
         }
         len[i] = (uint32_t)pieces + 1;
-        if ((uint32_t)pieces > __atomic_load_n(&g_nvn_post.long_most, __ATOMIC_RELAXED)) {
-            __atomic_store_n(&g_nvn_post.long_most, (uint32_t)pieces, __ATOMIC_RELAXED);
+        if ((uint32_t)pieces > __atomic_load_n(&g_nvn_post.stat.longest, __ATOMIC_RELAXED)) {
+            __atomic_store_n(&g_nvn_post.stat.longest, (uint32_t)pieces, __ATOMIC_RELAXED);
         }
     }
     return 0;
@@ -679,14 +664,14 @@ static int32_t post_measure(const uint64_t *h, uint32_t n, uint32_t *len)
 static void post_unfit(NvnPost *q, int32_t why, uint32_t n)
 {
     const char *reason = "a list does not read as one";
-    uint64_t *count = &q->sync_broken;
+    uint64_t *count = &q->stat.broken;
     if (why == -2) {
         reason = "a list is too long to copy";
-        count = &q->sync_long;
+        count = &q->stat.too_long;
     } else if (why == 1) {
         reason = "more than the queue holds";
     }
-    __atomic_add_fetch(&q->sync_calls, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&q->stat.not_queued, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(count, 1, __ATOMIC_RELAXED);
     NOTE_ONCE("NVN: the game waits while a submit of %u command buffers is taken in: %s", n,
               reason);
@@ -709,8 +694,8 @@ static bool post_enter(NvnPost *q, const uint32_t *len, uint32_t n, uint32_t *en
         }
         post_unlock(&q->lock);
         if (!possible) {
-            __atomic_add_fetch(&q->sync_calls, 1, __ATOMIC_RELAXED);
-            __atomic_add_fetch(&q->sync_ring, 1, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&q->stat.not_queued, 1, __ATOMIC_RELAXED);
+            __atomic_add_fetch(&q->stat.no_room, 1, __ATOMIC_RELAXED);
             NOTE_ONCE("NVN: the game waits for a submit of %u command buffers: %u control entries "
                       "are more than the copy ring has room for (%u)",
                       n, need, NVN_POST_CTL);
@@ -721,7 +706,7 @@ static bool post_enter(NvnPost *q, const uint32_t *len, uint32_t n, uint32_t *en
         if (o2n_gfx_stuck()) {
             return false;
         }
-        __atomic_add_fetch(&q->full_waits, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&q->stat.full_waits, 1, __ATOMIC_RELAXED);
         o2n_gfx_kick();
         svcSleepThread(200000);
     }
@@ -759,8 +744,8 @@ static void post_present(NvnPost *q, uint64_t win, uint32_t tex)
 {
     const uint32_t number = __atomic_add_fetch(&q->presents_posted, 1, __ATOMIC_RELEASE);
     const uint32_t waiting = number - __atomic_load_n(&q->presents_run, __ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&q->presents_most, __ATOMIC_RELAXED) < waiting) {
-        __atomic_store_n(&q->presents_most, waiting, __ATOMIC_RELAXED);
+    if (__atomic_load_n(&q->stat.presents_most, __ATOMIC_RELAXED) < waiting) {
+        __atomic_store_n(&q->stat.presents_most, waiting, __ATOMIC_RELAXED);
     }
     if (win - 1 < NVN_MAX_WINDOWS && tex < NVN_WINDOW_TEXTURES) {
         __atomic_store_n(&g_nvn.wins[win - 1].present_seq[tex], number, __ATOMIC_RELEASE);
@@ -789,7 +774,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         return false;
     }
     if (o2n_gfx_stuck()) {
-        __atomic_add_fetch(&q->sync_calls, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&q->stat.not_queued, 1, __ATOMIC_RELAXED);
         return false;
     }
     if (!post_enter(q, len, n, &end)) {
@@ -814,7 +799,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         break;
     }
     __atomic_store_n(&q->head, q->head + 1, __ATOMIC_RELEASE);
-    q->posts[kind]++;
+    q->stat.queued[kind]++;
     post_unlock(&q->lock);
     o2n_gfx_kick();
     return true;
@@ -839,12 +824,12 @@ static void present_room(void)
         return;
     }
     const uint64_t start = armGetSystemTick();
-    __atomic_add_fetch(&q->present_waits, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&q->stat.present_waits, 1, __ATOMIC_RELAXED);
     do {
         o2n_gfx_kick();
         svcWaitForAddress(&q->presents_run, ArbitrationType_WaitIfEqual, (s32)run, 100000000ll);
     } while (presents_full(q, &run));
-    __atomic_fetch_add(&g_nvn_wait_ticks[0], armGetSystemTick() - start, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_nvn_waited.ticks[0], armGetSystemTick() - start, __ATOMIC_RELAXED);
 }
 
 static void ensure_device(void)
@@ -909,9 +894,9 @@ static uint64_t pool_gpu(const NvnPool *p)
    covers it, else 0. The window index gives it without a service call. */
 static uint64_t partial_addr(const NvnPoolHost *h, uint64_t off, uint64_t size)
 {
-    NvnRange **win = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
+    NvnRange **win = __atomic_load_n(&h->part.win, __ATOMIC_ACQUIRE);
     uint64_t w = off >> NVN_RANGE_SHIFT;
-    if (!win || w >= h->nwin) {
+    if (!win || w >= h->part.nwin) {
         return 0;
     }
     const NvnRange *r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
@@ -953,12 +938,12 @@ static uint64_t slot_addr(uint32_t slot, int64_t off, uint64_t size, uint32_t wh
     if (!(who & NVN_RANGE_DATA)) {
         /* The game now knows an address in this virtual pool, so from here on
            MapVirtual has to map each run at once (nvn_vpool.c). */
-        if ((h->flags & NVN_POOL_VIRTUAL) && !__atomic_load_n(&h->vraw, __ATOMIC_ACQUIRE)) {
-            __atomic_store_n(&h->vraw, 1, __ATOMIC_RELEASE);
+        if ((h->flags & NVN_POOL_VIRTUAL) && !__atomic_load_n(&h->virt.told, __ATOMIC_ACQUIRE)) {
+            __atomic_store_n(&h->virt.told, 1, __ATOMIC_RELEASE);
         }
-        /* Runs still to be mapped (vpend): the service thread has to map those
+        /* Runs still to be mapped (virt.pending): the service thread has to map those
            under the range before the address is used. */
-        if (pool_whole(h) && !__atomic_load_n(&h->vpend, __ATOMIC_ACQUIRE)) {
+        if (pool_whole(h) && !__atomic_load_n(&h->virt.pending, __ATOMIC_ACQUIRE)) {
             return h->gpu + at;
         }
     }
@@ -1036,7 +1021,7 @@ static bool g_cpu_far;                      /* some pool's memory lies above the
 static uint32_t g_pool_top;                 /* highest pool slot used so far */
 
 O2nSpanSet g_nvn_gpu_spans;
-uint64_t g_nvn_addr_slow, g_nvn_addr_walks, g_nvn_addr_ticks;
+NvnAddrStat g_nvn_addr;
 
 /* Raises *high to v, if it is lower. */
 static void raise_to(uint32_t *high, uint32_t v)
@@ -1083,9 +1068,9 @@ static bool pool_gpu_holds(const NvnPoolHost *h, uint64_t a)
     if (pool_whole(h) && h->gpu && a - h->gpu < h->size) {
         return true;
     }
-    NvnRange **at = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
+    NvnRange **at = __atomic_load_n(&h->part.win, __ATOMIC_ACQUIRE);
     const NvnRange *last = NULL;
-    for (uint32_t left = at ? h->nwin : 0; left; left--) {
+    for (uint32_t left = at ? h->part.nwin : 0; left; left--) {
         const NvnRange *r = __atomic_load_n(at++, __ATOMIC_ACQUIRE);
         if (r == last) {
             continue;
@@ -1110,7 +1095,7 @@ static bool gpu_given(uint64_t a)
         return h && __atomic_load_n(&h->used, __ATOMIC_ACQUIRE);
     }
     /* The index cannot say (it was full): look at every pool. */
-    __atomic_add_fetch(&g_nvn_addr_walks, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_nvn_addr.walks, 1, __ATOMIC_RELAXED);
     const NvnPoolHost *h = g_nvn.pools;
     const NvnPoolHost *const end = h + __atomic_load_n(&g_pool_top, __ATOMIC_ACQUIRE);
     while (h < end && !(__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) && pool_gpu_holds(h, a))) {
@@ -1219,8 +1204,8 @@ static uint64_t buf_addr(uint64_t a, uint64_t n, const char *what, bool *noted, 
     if (cpu_grain_hit(a)) {
         const uint64_t start = armGetSystemTick();
         a = buf_addr_lookup(a, n, what, noted, shrink);
-        __atomic_add_fetch(&g_nvn_addr_slow, 1, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_nvn_addr_ticks, armGetSystemTick() - start, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_nvn_addr.slow, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_nvn_addr.ticks, armGetSystemTick() - start, __ATOMIC_RELAXED);
     }
     return a;
 }
@@ -3478,13 +3463,13 @@ static uint32_t wait_bin(uint64_t ticks)
    after the last wait for it ended. */
 static void feed_fenced(void)
 {
-    note_thread(&g_o2n_feed_tls, &g_nvn_feed.feed_tid);
+    note_thread(&g_o2n_feed_tls, &g_nvn_feed.fence.tid);
     uint64_t since = __atomic_exchange_n(&g_feed_ret, 0, __ATOMIC_ACQ_REL);
     if (since) {
         uint64_t gap = armGetSystemTick() - since;
-        __atomic_add_fetch(&g_nvn_feed.fences, 1, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_nvn_feed.gap_ticks, gap, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_nvn_feed.bins[wait_bin(gap)], 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_nvn_feed.fence.n, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_nvn_feed.fence.gap_ticks, gap, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_nvn_feed.fence.gap_bins[wait_bin(gap)], 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -3531,8 +3516,8 @@ static void sync_reset(NvnSyncHost *h)
     h->state = 0;
     h->present_at = 0;
     o2n_memset(&h->fence, 0, sizeof(h->fence));
-    __atomic_store_n(&h->wsem, NULL, __ATOMIC_RELAXED);
-    __atomic_store_n(&h->psem, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->last.sem, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->before.sem, NULL, __ATOMIC_RELAXED);
     __atomic_store_n(&h->cmd_fenced, 0u, __ATOMIC_RELEASE);
 }
 
@@ -3560,7 +3545,7 @@ static void nvnSyncFinalize(NvnSync *s)
 {
     uint32_t slot = sync_slot(s);
     if (slot) {
-        clear_if(&g_nvn_fa_slot, slot);
+        clear_if(&g_nvn_fa.slot, slot);
         clear_if(&g_feed_slot, slot);
         /* Queued fences and waits may name the slot: the service thread
            frees it after them, so no new sync gets it before. */
@@ -3639,9 +3624,9 @@ static int present_sync_wait(NvnSyncHost *h, uint64_t timeout)
         }
     } while (result == PRESENT_TO_COME);
     const uint64_t took = armGetSystemTick() - w.began;
-    __atomic_fetch_add(&g_nvn_wait_ticks[0], took, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&g_nvn_acquire_wait_ticks, took, __ATOMIC_RELAXED);
-    __atomic_fetch_add(&g_nvn_acquire_waits, 1, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_nvn_waited.ticks[0], took, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_nvn_waited.window_ticks, took, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_nvn_waited.windows, 1, __ATOMIC_RELAXED);
     return result;
 }
 
@@ -3657,7 +3642,7 @@ static bool gpu_passed(GpuFence f)
 }
 
 /* What the service thread published about a sync's last two fences. It
-   writes under the sequence count wseq (odd meanwhile). */
+   writes under the sequence count point_seq (odd meanwhile). */
 typedef struct {
     GpuFence last, prev;
     /* prev is older work on the same queue, and the queue has no newer fence
@@ -3677,17 +3662,17 @@ static GpuFence fence_seen(volatile uint32_t *const *word, const uint32_t *value
    *f may be a mix of two states. */
 static bool sync_fences_try(const NvnSyncHost *h, SyncFences *f)
 {
-    const uint32_t before = __atomic_load_n(&h->wseq, __ATOMIC_ACQUIRE);
+    const uint32_t before = __atomic_load_n(&h->point_seq, __ATOMIC_ACQUIRE);
     if (before & 1u) {
         return false;
     }
-    f->last = fence_seen(&h->wsem, &h->wval);
-    f->prev = fence_seen(&h->psem, &h->pval);
-    const uint32_t number = __atomic_load_n(&h->wpub, __ATOMIC_RELAXED);
-    const uint32_t last_on = __atomic_load_n(&h->wq, __ATOMIC_RELAXED);
-    const uint32_t prev_on = __atomic_load_n(&h->pq, __ATOMIC_RELAXED);
+    f->last = fence_seen(&h->last.sem, &h->last.value);
+    f->prev = fence_seen(&h->before.sem, &h->before.value);
+    const uint32_t number = __atomic_load_n(&h->last_number, __ATOMIC_RELAXED);
+    const uint32_t last_on = __atomic_load_n(&h->last.queue, __ATOMIC_RELAXED);
+    const uint32_t prev_on = __atomic_load_n(&h->before.queue, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_ACQUIRE); /* the values above, then the count again */
-    if (__atomic_load_n(&h->wseq, __ATOMIC_RELAXED) != before) {
+    if (__atomic_load_n(&h->point_seq, __ATOMIC_RELAXED) != before) {
         return false;
     }
     f->in_row = last_on < NVN_MAX_QUEUES && prev_on == last_on &&
@@ -3719,12 +3704,12 @@ static void timestamps_wait(void)
     if (o2n_nvn_ts_mode() != O2N_TS_NS) {
         return;
     }
-    uint32_t want = __atomic_add_fetch(&g_nvn_ts_want, 1u, __ATOMIC_ACQ_REL);
+    uint32_t want = __atomic_add_fetch(&g_nvn_ts.want, 1u, __ATOMIC_ACQ_REL);
     o2n_gfx_kick();
-    uint32_t done = __atomic_load_n(&g_nvn_ts_done, __ATOMIC_ACQUIRE);
+    uint32_t done = __atomic_load_n(&g_nvn_ts.done, __ATOMIC_ACQUIRE);
     while ((int32_t)(done - want) < 0 && !o2n_gfx_stuck()) {
-        wait_word(&g_nvn_ts_done, done, UINT64_MAX);
-        done = __atomic_load_n(&g_nvn_ts_done, __ATOMIC_ACQUIRE);
+        wait_word(&g_nvn_ts.done, done, UINT64_MAX);
+        done = __atomic_load_n(&g_nvn_ts.done, __ATOMIC_ACQUIRE);
     }
 }
 
@@ -3734,14 +3719,14 @@ static void timestamps_wait(void)
    later. */
 static void frame_ahead_answered(uint32_t slot, GpuFence f)
 {
-    uint32_t seq = __atomic_load_n(&g_nvn_fa_seq, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_nvn_fa_seq, seq + 1u, __ATOMIC_RELAXED);
+    uint32_t seq = __atomic_load_n(&g_nvn_fa.seq, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_nvn_fa.seq, seq + 1u, __ATOMIC_RELAXED);
     __atomic_thread_fence(__ATOMIC_RELEASE);
-    __atomic_store_n(&g_nvn_fa_sem, f.word, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_nvn_fa_val, f.value, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_nvn_fa_seq, seq + 2u, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_nvn_fa_pending, slot, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&g_nvn_fa_answers, 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_nvn_fa.sem, f.word, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_nvn_fa.value, f.value, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_nvn_fa.seq, seq + 2u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_fa.pending, slot, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&g_nvn_fa.answers, 1, __ATOMIC_RELAXED);
     o2n_gfx_kick();
 }
 
@@ -3791,7 +3776,7 @@ static FenceSeen fence_look(FenceWait *w)
     }
     if (!w->counted) {
         w->counted = true;
-        __atomic_add_fetch(w->f.in_row ? &g_nvn_fa_prev_waits : &g_nvn_fa_later, 1,
+        __atomic_add_fetch(w->f.in_row ? &g_nvn_fa.prev_waits : &g_nvn_fa.later, 1,
                            __ATOMIC_RELAXED);
     }
     return FENCE_WITH_GPU;
@@ -3807,9 +3792,9 @@ static FenceSeen fence_look(FenceWait *w)
 static int sync_wait_here(uint32_t slot, uint64_t timeout, bool *waited)
 {
     FenceWait w = {.h = &g_nvn.syncs[slot - 1]};
-    w.may_lead = __atomic_load_n(&g_nvn_fa_on, __ATOMIC_RELAXED) &&
-                 slot == __atomic_load_n(&g_nvn_fa_slot, __ATOMIC_RELAXED) &&
-                 tls_self() == __atomic_load_n(&g_nvn_feed.win_tls, __ATOMIC_RELAXED);
+    w.may_lead = __atomic_load_n(&g_nvn_fa.on, __ATOMIC_RELAXED) &&
+                 slot == __atomic_load_n(&g_nvn_fa.slot, __ATOMIC_RELAXED) &&
+                 tls_self() == __atomic_load_n(&g_nvn_feed.window.tls, __ATOMIC_RELAXED);
     const TimedWait t = wait_begin(timeout);
     int32_t boosted = -1;
     int result = -1;
@@ -3838,7 +3823,7 @@ static int sync_wait_here(uint32_t slot, uint64_t timeout, bool *waited)
     }
     o2n_gfx_unboost(boosted);
     if (*waited) {
-        __atomic_fetch_add(&g_nvn_wait_ticks[0], armGetSystemTick() - t.began, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&g_nvn_waited.ticks[0], armGetSystemTick() - t.began, __ATOMIC_RELAXED);
     }
     if (seen == FENCE_PASSED) {
         timestamps_wait();
@@ -3907,21 +3892,21 @@ static int sync_wait(const NvnSync *s, uint64_t timeout)
 /* A wait for a window texture ended at tick `end` after `took`. */
 static void feed_window_waited(uint64_t end, uint64_t took)
 {
-    note_thread(&g_nvn_feed.win_tls, &g_nvn_feed.win_tid);
-    __atomic_add_fetch(&g_nvn_feed.win_bins[wait_bin(took)], 1, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_nvn_feed.win_ticks, took, __ATOMIC_RELAXED);
+    note_thread(&g_nvn_feed.window.tls, &g_nvn_feed.window.tid);
+    __atomic_add_fetch(&g_nvn_feed.window.bins[wait_bin(took)], 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_nvn_feed.window.ticks, took, __ATOMIC_RELAXED);
     g_win_dur = took;
     __atomic_store_n(&g_win_ret, end, __ATOMIC_RELEASE);
 }
 
 /* A fence wait ended at tick `end`. If it is the window texture thread's first
    one after its window wait: from that to this the game decides its frame rate
-   (ctl_bins). */
+   (pair_bins). */
 static void feed_control(uint64_t end)
 {
     static const uint16_t upto[7] = {250, 300, 320, 330, 340, 400, 500}; /* 0.1 ms */
     const uint64_t window = __atomic_load_n(&g_win_ret, __ATOMIC_ACQUIRE);
-    if (!window || tls_self() != __atomic_load_n(&g_nvn_feed.win_tls, __ATOMIC_RELAXED)) {
+    if (!window || tls_self() != __atomic_load_n(&g_nvn_feed.window.tls, __ATOMIC_RELAXED)) {
         return;
     }
     __atomic_store_n(&g_win_ret, 0, __ATOMIC_RELAXED);
@@ -3930,7 +3915,7 @@ static void feed_control(uint64_t end)
     while (bin && tenths < upto[bin - 1]) {
         bin--;
     }
-    __atomic_add_fetch(&g_nvn_feed.ctl_bins[bin], 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_nvn_feed.pair_bins[bin], 1, __ATOMIC_RELAXED);
     g_ctl_t[g_ctl_n % 8] = between;
     g_ctl_w[g_ctl_n % 8] = g_win_dur;
     g_ctl_n++;
@@ -3944,10 +3929,10 @@ static void feed_fence_waited(uint32_t slot, uint64_t end, uint64_t took)
     if (__atomic_load_n(&g_feed_slot, __ATOMIC_RELAXED) != slot) {
         return;
     }
-    note_thread(&g_nvn_feed.wait_tls, &g_nvn_feed.wait_tid);
+    note_thread(&g_nvn_feed.wait.tls, &g_nvn_feed.wait.tid);
     __atomic_store_n(&g_feed_ret, end, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&g_nvn_feed.waits, 1, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_nvn_feed.wait_ticks, took, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_nvn_feed.wait.n, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_nvn_feed.wait.ticks, took, __ATOMIC_RELAXED);
 }
 
 static int nvnSyncWait(
@@ -4016,13 +4001,13 @@ static void pool_host_start(NvnPoolHost *h, const NvnPoolBuilder *b, const void 
     h->serial++;
     /* No memory block yet, no part of a virtual pool, */
     h->mb = NULL;
-    h->vp = NULL;
-    h->gpu = h->alias_off = 0;
-    h->alias = h->vpend = h->vraw = 0;
-    h->vbig = h->vwin[0] = h->vwin[1] = 0;
+    h->virt.pool = NULL;
+    h->gpu = h->virt.alias_off = 0;
+    h->virt.alias = h->virt.pending = h->virt.told = 0;
+    h->virt.largest = h->virt.asked[0] = h->virt.asked[1] = 0;
     /* no levels left out, no memory given back, nothing noted. */
-    h->cut_lo = h->cut_hi = 0;
-    h->gb_bytes = 0;
+    h->back.cut_lo = h->back.cut_hi = 0;
+    h->back.at_start = 0;
     h->warned = h->cmdmem = false;
     __atomic_store_n(&h->state, 0, __ATOMIC_RELEASE);
 }
@@ -4085,11 +4070,11 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
 static bool pool_needs_service(const NvnPoolHost *h, uint32_t slot)
 {
     if (pool_whole(h) || __atomic_load_n(&h->premap, __ATOMIC_ACQUIRE) ||
-        __atomic_load_n(&h->win, __ATOMIC_ACQUIRE)) {
+        __atomic_load_n(&h->part.win, __ATOMIC_ACQUIRE)) {
         return true; /* the GPU has some of it */
     }
-    if (h->alias || __atomic_load_n(&g_nvn_vp_runs, __ATOMIC_RELAXED) ||
-        __atomic_load_n(&h->gb_bytes, __ATOMIC_ACQUIRE)) {
+    if (h->virt.alias || __atomic_load_n(&g_nvn_vp_runs, __ATOMIC_RELAXED) ||
+        __atomic_load_n(&h->back.at_start, __ATOMIC_ACQUIRE)) {
         return true;
     }
     return o2n_nvn_fin_drop_wanted(h->flags, h->cpu, h->size) || nocpu_pool_has(slot, h->serial);
@@ -4351,13 +4336,11 @@ static size_t nvnTextureBuilderGetStorageAlignment(const NvnTexBuilder *b)
  * tex_cut picks the textures: asset data only the game's loader writes, in
  * memory that can be given back with its data in it (o2n_nvn_may_drop; there
  * is nothing to gain elsewhere), and only after the self-test at boot has
- * tried a cut (nvn_selftest.c cut_test: g_nvn_cut_test, and g_nvn_cut_cpu_test
+ * tried a cut (nvn_selftest.c cut_test: g_nvn_tested.cut, and g_nvn_tested.cut_cpu
  * for pools the CPU may touch). In a pool the CPU may touch the data must be
  * there at nvnTextureInitialize; what is loaded later would be written over
  * the memory given back. The sampler's level of detail clamps count from the
  * cut as well. Runs on game threads. */
-/* Set once the self-test has tried a cut: in any pool; in one the CPU sees. */
-uint8_t g_nvn_cut_cpu_test, g_nvn_cut_test;
 static uint32_t g_tex_size; /* the longest side to keep; 0: all levels */
 
 uint32_t o2n_nvn_texture_size(void)
@@ -4409,11 +4392,11 @@ static bool cut_asset(const NvnTex *t, const NvnPool *p)
    and cuts anything). cpu: the CPU may touch the pool. */
 static bool cut_allowed(const uint8_t *mem, bool cpu)
 {
-    uint8_t test = __atomic_load_n(&g_nvn_cut_test, __ATOMIC_ACQUIRE);
+    uint8_t test = __atomic_load_n(&g_nvn_tested.cut, __ATOMIC_ACQUIRE);
     if (test == 3) {
         return true;
     }
-    return test == 1 && (!cpu || __atomic_load_n(&g_nvn_cut_cpu_test, __ATOMIC_ACQUIRE) == 1) &&
+    return test == 1 && (!cpu || __atomic_load_n(&g_nvn_tested.cut_cpu, __ATOMIC_ACQUIRE) == 1) &&
            o2n_nvn_may_drop((uint64_t)(uintptr_t)mem);
 }
 
@@ -4603,18 +4586,15 @@ static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
     return true;
 }
 
-/* Per row of the census's list of largest kinds of texture: the list it
-   belongs to, how many of its textures were finalized since, their bytes. */
-uint64_t g_nvn_top_freed_bytes[NVN_TOP_KINDS];
-uint32_t g_nvn_top_gen[NVN_TOP_KINDS], g_nvn_top_freed[NVN_TOP_KINDS];
+NvnTopGone g_nvn_top;
 
 /* A texture goes that the census may have in its list of largest kinds. */
 static void top_kind_gone(const NvnTexHost *h)
 {
     const uint32_t row = h->top_kind - 1u; /* 0 stands for none */
-    if (row < NVN_TOP_KINDS && COUNTED(g_nvn_top_gen[row]) == h->top_gen) {
-        COUNT(g_nvn_top_freed[row], 1);
-        COUNT(g_nvn_top_freed_bytes[row], h->bytes);
+    if (row < NVN_TOP_KINDS && COUNTED(g_nvn_top.gen[row]) == h->top_gen) {
+        COUNT(g_nvn_top.freed[row], 1);
+        COUNT(g_nvn_top.freed_bytes[row], h->bytes);
     }
 }
 
@@ -4767,7 +4747,7 @@ static void texel_count(const NvnTex *t, const NvnCopyRegion *r, uint64_t lr, bo
 #define BL_TRIES 8            /* checks without an answer until it is given up */
 #define BL_GOB_WIDE 64u       /* bytes */
 
-enum { BL_UNKNOWN = 0, BL_CPU = 1, BL_GPU = 2 }; /* NvnTexHost.bl_state */
+enum { BL_UNKNOWN = 0, BL_CPU = 1, BL_GPU = 2 }; /* NvnTexHost.read.state */
 
 /* For one check at a time (g_bl_busy; another read meanwhile goes unchecked):
    the storage as the service thread copied it straight after the GPU copy,
@@ -4857,10 +4837,10 @@ static void bl_refused_log(const NvnTex *t, const NvnCopyRegion *r, const char *
     static uint32_t lines;
     static const NvnCopyRegion none;
     NvnTexHost *const h = t && t->magic == NVN_TEX_MAGIC ? nvn_tex_host(t->slot) : NULL;
-    if (!h || h->bl_why || __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= 8) {
+    if (!h || h->read.why || __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= 8) {
         return;
     }
-    h->bl_why = 1;
+    h->read.why = 1;
     r = r ? r : &none;
     O2N_INFO("NVN: texture %u (%dx%d, format 0x%x, target %u, %d sample(s)): its texels are "
              "still read through the GPU: %s (region %d,%d,%d %dx%dx%d)",
@@ -4877,9 +4857,9 @@ static bool bl_cpu_read(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
         bl_refused_log(t, r, refused);
         return false;
     }
-    const bool known = __atomic_load_n(&b.h->bl_state, __ATOMIC_ACQUIRE) == BL_CPU;
+    const bool known = __atomic_load_n(&b.h->read.state, __ATOMIC_ACQUIRE) == BL_CPU;
     if (known) {
-        const uint32_t tile = b.h->bl_tile_h;
+        const uint32_t tile = b.h->read.tile_h;
         if (t->pool->flags & NVN_POOL_CPU_CACHED) {
             /* The CPU may still hold lines from before the GPU wrote. */
             const uint64_t tiled = o2n_bl_size(b.width, b.rows, tile), all = t->storage_size;
@@ -4895,7 +4875,7 @@ static bool bl_cpu_read(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
    all of level 0. How many bytes of the storage that needs, else 0. */
 static uint64_t bl_check_span(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, BlTex *b)
 {
-    if (bl_tex(t, v, r, b) || __atomic_load_n(&b->h->bl_state, __ATOMIC_ACQUIRE) != BL_UNKNOWN) {
+    if (bl_tex(t, v, r, b) || __atomic_load_n(&b->h->read.state, __ATOMIC_ACQUIRE) != BL_UNKNOWN) {
         return 0;
     }
     bool whole = !r->x && !r->y && (uint32_t)r->width * b->texel == b->width &&
@@ -4983,13 +4963,13 @@ static void bl_check(const NvnTex *t, const BlTex *b, const uint8_t *got, uint64
     NvnTexHost *const h = b->h;
     const BlFit fit = bl_fit(b, got, span);
     if (fit.matches == 1 || (fit.matches && b->width <= BL_GOB_WIDE)) {
-        h->bl_tile_h = (uint8_t)fit.tile;
-        __atomic_store_n(&h->bl_state, BL_CPU, __ATOMIC_RELEASE);
+        h->read.tile_h = (uint8_t)fit.tile;
+        __atomic_store_n(&h->read.state, BL_CPU, __ATOMIC_RELEASE);
         if (COUNT(g_bl_cpu, 1) <= 8) {
             bl_cpu_log(t, b, &fit);
         }
-    } else if (++h->bl_tries >= BL_TRIES) {
-        __atomic_store_n(&h->bl_state, BL_GPU, __ATOMIC_RELEASE);
+    } else if (++h->read.tries >= BL_TRIES) {
+        __atomic_store_n(&h->read.state, BL_GPU, __ATOMIC_RELEASE);
         if (COUNT(g_bl_gpu, 1) <= 8) {
             bl_gpu_log(t, &fit);
         }
@@ -5163,7 +5143,7 @@ static void desc_pool_init(NvnDescPool *dp, const NvnPool *p, int64_t off, int n
 {
     ensure_device();
     *dp = (NvnDescPool){.pool = p, .off = off, .n = n, .magic = NVN_DPOOL_MAGIC};
-    if (!g_nvn_dummy_ok) {
+    if (!g_nvn_dummy.ok) {
         return;
     }
     int reserved = n < NVN_RESERVED_DESCRIPTORS ? n : NVN_RESERVED_DESCRIPTORS;
@@ -5184,7 +5164,7 @@ static NvnDescPool *g_tex_pools[TEX_POOLS];
 static bool nvnTexturePoolInitialize(NvnDescPool *tp, const NvnPool *p, int64_t off, int n)
 {
     FIRST("nvnTexturePoolInitialize");
-    desc_pool_init(tp, p, off, n, &g_nvn_dummy_tex);
+    desc_pool_init(tp, p, off, n, &g_nvn_dummy.texture);
     for (uint32_t i = 0; i < TEX_POOLS; i++) {
         NvnDescPool *was = NULL;
         if (__atomic_compare_exchange_n(&g_tex_pools[i], &was, tp, false, __ATOMIC_ACQ_REL,
@@ -5447,10 +5427,10 @@ static void tex_skip(const NvnTex *t, uint32_t n)
    stays as it is. */
 static bool register_none(uint8_t *at, NvnRegEntry *e)
 {
-    const bool written = g_nvn_dummy_ok;
+    const bool written = g_nvn_dummy.ok;
     o2n_spin_lock(&g_desc_lock);
     if (written) {
-        o2n_memcpy(at, &g_nvn_dummy_tex, DESC_SIZE);
+        o2n_memcpy(at, &g_nvn_dummy.texture, DESC_SIZE);
     }
     if (e) {
         __atomic_store_n(&e->slot, 0, __ATOMIC_RELEASE);
@@ -5530,7 +5510,7 @@ static bool nvnSamplerPoolInitialize(NvnDescPool *sp, const NvnPool *pool, int64
                                      int count)
 {
     FIRST("nvnSamplerPoolInitialize");
-    desc_pool_init(sp, pool, start, count, &g_nvn_dummy_samp);
+    desc_pool_init(sp, pool, start, count, &g_nvn_dummy.sampler);
     return true;
 }
 
@@ -6463,7 +6443,7 @@ static int nvnWindowAcquireTexture(NvnWin *w, NvnSync *s, int *idx)
 GETTER(nvnWindowGetPresentInterval, NvnWin, int, o->interval)
 
 /* The game changes its frame rate: writes what it had seen in its last
-   frames (NvnFeedStat.ctl_bins), newest first. */
+   frames (NvnFeedStat.pair_bins), newest first. */
 static void interval_log(int now, int was)
 {
     static uint32_t lines;
@@ -6520,10 +6500,7 @@ static void nvnWindowSetCrop(NvnWin *w, int x, int y, int width, int height)
  * k is. k comes from the service thread, which times the shown frames
  * (nvn_dk.c). What the gate's thread submits in the other frames carries
  * NVN_SUBMIT_UNSHOWN, and the replay leaves out its drawing (unshown_drops). */
-uint32_t g_pg_k = 1;                 /* set by the service thread */
-uint32_t g_pg_kmax = O2N_PGATE_KMAX; /* the most frames the game can skip, + 1 */
-uint64_t g_pg_keep[O2N_PGATE_KEEP_MAX]; /* present_gate_keep */
-uint32_t g_pg_nkeep;
+NvnGate g_nvn_gate = {.k = 1, .k_max = O2N_PGATE_KMAX};
 static bool g_pg_on;               /* there is a gate (both from the boot) */
 static uint64_t g_pg_thread;       /* the gate's thread (TLS address), 0: no frame yet */
 static O2nPgateFrames g_pg_frames; /* belongs to that thread */
@@ -6537,14 +6514,14 @@ void o2n_nvn_pgate_setup(uint32_t fps_limit, uint32_t k_max, const uint64_t *kee
     /* The frame rates the game asks for that are left to it: what fits. */
     uint32_t kept = 0;
     while (kept < n && kept < O2N_PGATE_KEEP_MAX) {
-        g_pg_keep[kept] = keep[kept];
+        g_nvn_gate.keep[kept] = keep[kept];
         kept++;
     }
-    g_pg_nkeep = kept;
+    g_nvn_gate.nkeep = kept;
     const uint32_t most = o2n_pgate_k_max(k_max);
-    g_pg_kmax = most;
+    g_nvn_gate.k_max = most;
     g_pg_on = true;
-    __atomic_store_n(&g_pg_k, o2n_pgate_k_min(fps_limit, most), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_gate.k, o2n_pgate_k_min(fps_limit, most), __ATOMIC_RELEASE);
 }
 
 /* For the status line: groups that waited for the GPU, frames shown because
@@ -6606,7 +6583,7 @@ static void gate_thread_note(void)
     __atomic_store_n(&g_pg_thread, me, __ATOMIC_RELEASE);
     if (changes++ < 4) {
         O2N_INFO("NVN: present gate: %s thread begins frame %lu (k %u)", was ? "another" : "its",
-                 (unsigned long)g_pg_frames.frames + 1, COUNTED(g_pg_k));
+                 (unsigned long)g_pg_frames.frames + 1, COUNTED(g_nvn_gate.k));
     }
 }
 
@@ -6615,7 +6592,7 @@ static void gate_thread_note(void)
 static bool gate_shows(bool own_choice)
 {
     __atomic_store_n(&g_pg_seen, 1u, __ATOMIC_RELEASE);
-    const uint32_t k = __atomic_load_n(&g_pg_k, __ATOMIC_ACQUIRE);
+    const uint32_t k = __atomic_load_n(&g_nvn_gate.k, __ATOMIC_ACQUIRE);
     if (!o2n_pgate_frame(&g_pg_frames, k, own_choice)) {
         return false;
     }
@@ -6825,12 +6802,7 @@ static uint32_t steps_take(void)
  * are held only after the first heavy ones, since before that the scene is
  * at full size. All on the game's frame thread. */
 #define SGT_REFRESH_NS 16666667ull
-uint64_t g_sgt_ns;        /* the number, 0: none yet (these three: service thread) */
-uint64_t g_sgt_of;        /* which present it is of */
-uint64_t g_sgt_now;       /* the number of the next present */
-uint32_t g_sgt_fps;       /* the fps limit it is for, 0: off */
-uint32_t g_sgt_aim = 100; /* scene_aim */
-uint64_t g_sgt_reads, g_sgt_holds[2]; /* hook runs with a number; holds: heavy, light */
+NvnGpuTime g_nvn_gpu_time = {.aim = 100};
 /* The line's hold, times in ns. ns 0: none. */
 static struct {
     uint64_t over, under, ns;
@@ -6841,7 +6813,7 @@ static uint64_t g_sgt_hold_to; /* hold until a frame from this present on is tim
 
 void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSceneGpuHold *hold)
 {
-    g_sgt_aim = aim >= 50 && aim <= 100 ? aim : 100;
+    g_nvn_gpu_time.aim = aim >= 50 && aim <= 100 ? aim : 100;
     if (hold && hold->over_n && hold->under_n) { /* times in 1/1000 of a refresh */
         g_sgt_line.over = SGT_REFRESH_NS * hold->over / 1000u;
         g_sgt_line.under = SGT_REFRESH_NS * hold->under / 1000u;
@@ -6849,20 +6821,20 @@ void o2n_nvn_scene_gpu_time_setup(uint32_t fps_limit, uint32_t aim, const O2nSce
         g_sgt_line.over_n = hold->over_n;
         g_sgt_line.under_n = hold->under_n;
     }
-    __atomic_store_n(&g_sgt_fps, fps_limit, __ATOMIC_RELEASE); /* on, with the line set */
+    __atomic_store_n(&g_nvn_gpu_time.fps, fps_limit, __ATOMIC_RELEASE); /* on, with the line set */
 }
 
 /* The hook. *reg: the GPU time the game measured, replaced by the presenter's
    once that has one. */
 void o2n_nvn_scene_gpu_time(uint64_t *reg)
 {
-    const bool on = __atomic_load_n(&g_sgt_fps, __ATOMIC_ACQUIRE) != 0;
-    const uint64_t of = on ? __atomic_load_n(&g_sgt_of, __ATOMIC_ACQUIRE) : 0;
-    uint64_t ns = on ? __atomic_load_n(&g_sgt_ns, __ATOMIC_ACQUIRE) : 0;
+    const bool on = __atomic_load_n(&g_nvn_gpu_time.fps, __ATOMIC_ACQUIRE) != 0;
+    const uint64_t of = on ? __atomic_load_n(&g_nvn_gpu_time.of, __ATOMIC_ACQUIRE) : 0;
+    uint64_t ns = on ? __atomic_load_n(&g_nvn_gpu_time.ns, __ATOMIC_ACQUIRE) : 0;
     if (ns == 0) {
         return;
     }
-    COUNT(g_sgt_reads, 1);
+    COUNT(g_nvn_gpu_time.reads, 1);
     const bool line = g_sgt_line.ns != 0;
     if (line && of < g_sgt_hold_to) {
         ns = g_sgt_line.ns;
@@ -6876,8 +6848,8 @@ void o2n_nvn_scene_gpu_time(uint64_t *reg)
     if (acts >= 0) {
         /* The frame in the making may still have the old size: so from the
            present after the next one. */
-        g_sgt_hold_to = __atomic_load_n(&g_sgt_now, __ATOMIC_ACQUIRE) + 1;
-        COUNT(g_sgt_holds[acts], 1);
+        g_sgt_hold_to = __atomic_load_n(&g_nvn_gpu_time.next, __ATOMIC_ACQUIRE) + 1;
+        COUNT(g_nvn_gpu_time.holds[acts], 1);
     }
 }
 
@@ -6885,19 +6857,17 @@ void o2n_nvn_scene_gpu_time(uint64_t *reg)
  *
  * For a game without a resolution controller the runtime is the controller
  * (o2n/livesize.h). The profile's code reads the size for each frame from
- * g_live_word: width in the low half, height in the high, in one word so
+ * g_nvn_live.size: width in the low half, height in the high, in one word so
  * that no read gets half a change. It starts as the render size; with dynamic
  * resolution the presenting game thread steps it at each present, by the
  * same GPU time figure as above. */
 static O2nLiveSize g_live;
-uint64_t g_live_moves[2]; /* steps down, up */
-uint32_t g_live_on;       /* it can move */
-uint64_t g_live_word __attribute__((aligned(8)));
+NvnLive g_nvn_live;
 
 /* Where the profile's code finds the size. */
 uint64_t o2n_nvn_live_addr(void)
 {
-    return (uint64_t)(uintptr_t)&g_live_word;
+    return (uint64_t)(uintptr_t)&g_nvn_live.size;
 }
 
 /* Render size, floor (used if dynamic) and step. */
@@ -6909,31 +6879,32 @@ void o2n_nvn_live_setup(uint32_t rw, uint32_t rh, uint32_t fw, uint32_t fh, uint
         fh = rh;
     }
     o2n_live_init(&g_live, rw, rh, fw, fh, sw, sh);
-    __atomic_store_n(&g_live_word, o2n_live_size(&g_live), __ATOMIC_RELEASE);
-    __atomic_store_n(&g_live_on, g_live.steps != 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_live.size, o2n_live_size(&g_live), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_live.on, g_live.steps != 0, __ATOMIC_RELEASE);
 }
 
 /* At each present: one step if the GPU time says so. */
 static void live_step(void)
 {
-    const bool moves = __atomic_load_n(&g_live_on, __ATOMIC_ACQUIRE) != 0;
+    const bool moves = __atomic_load_n(&g_nvn_live.on, __ATOMIC_ACQUIRE) != 0;
     if (!moves) {
         return;
     }
-    const uint64_t of = __atomic_load_n(&g_sgt_of, __ATOMIC_ACQUIRE);
-    const uint64_t ns = __atomic_load_n(&g_sgt_ns, __ATOMIC_ACQUIRE);
+    const uint64_t of = __atomic_load_n(&g_nvn_gpu_time.of, __ATOMIC_ACQUIRE);
+    const uint64_t ns = __atomic_load_n(&g_nvn_gpu_time.ns, __ATOMIC_ACQUIRE);
     /* A change now is for the frame after this present. Before that one's
        present come those that are queued and this one, all of the old
        size. */
-    uint64_t first = __atomic_load_n(&g_sgt_now, __ATOMIC_ACQUIRE) + NVN_POST_PRESENTS_AHEAD + 2u;
+    const uint64_t first =
+        __atomic_load_n(&g_nvn_gpu_time.next, __ATOMIC_ACQUIRE) + NVN_POST_PRESENTS_AHEAD + 2u;
     uint32_t was = g_live.at;
     if (!o2n_live_note(&g_live, ns, SGT_REFRESH_NS, of, first)) {
         return;
     }
     uint64_t size = o2n_live_size(&g_live);
-    __atomic_store_n(&g_live_word, size, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_live.size, size, __ATOMIC_RELEASE);
     const bool down = g_live.at > was;
-    uint64_t n = COUNT(g_live_moves[!down], 1);
+    uint64_t n = COUNT(g_nvn_live.moves[!down], 1);
     if (log_due(n, 8)) {
         O2N_INFO("NVN: the live scene size goes %s to %ux%u (time %u): the GPU took %lu.%lu ms "
                  "for a frame, counted for a display of 60 Hz",

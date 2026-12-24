@@ -556,7 +556,7 @@ static bool vpool_test(void *arg)
 
 static uint32_t waiting_maps(const Blob *vpool)
 {
-    return test.got = __atomic_load_n(&pool_state(vpool)->vpend, __ATOMIC_ACQUIRE);
+    return test.got = __atomic_load_n(&pool_state(vpool)->virt.pending, __ATOMIC_ACQUIRE);
 }
 
 static bool gb_steps(uint64_t at)
@@ -573,7 +573,7 @@ static bool gb_steps(uint64_t at)
     }
     STEP("zero pages given back");
     const uint64_t zero = GB_SIZE - 2 * PAGE;
-    uint64_t given = __atomic_load_n(&pool_state(physical)->gb_bytes, __ATOMIC_ACQUIRE);
+    uint64_t given = __atomic_load_n(&pool_state(physical)->back.at_start, __ATOMIC_ACQUIRE);
     test.got = (uint32_t)(given >> 10);
     if (given != zero || o2n_gb_is_out(&g_o2n_gb, at) || !o2n_gb_is_out(&g_o2n_gb, at + PAGE) ||
         o2n_gb_is_out(&g_o2n_gb, at + GB_TEX)) {
@@ -678,15 +678,15 @@ static void nv_step(const char *name)
    mappings. */
 static Blob *texture_new_unmapped(Blob *builder, const Blob *pool, int64_t off)
 {
-    __atomic_store_n(&g_nvn_force_noimage, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_tested.force_noimage, 1, __ATOMIC_RELEASE);
     Blob *tex = texture_new(builder, pool, off);
-    __atomic_store_n(&g_nvn_force_noimage, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_tested.force_noimage, 0, __ATOMIC_RELEASE);
     return tex;
 }
 
 static bool has_own_mapping(const NvnPoolHost *h)
 {
-    return h->ximg || (h->ranges && h->ranges->ximg);
+    return h->ximg || (h->part.list && h->part.list->ximg);
 }
 
 /* A colour and a depth texture on a block without deko3d's image mappings,
@@ -728,7 +728,7 @@ static bool ximg_test(void *arg)
                      "the same picture out of the colour texture and one in a normal pool")) {
         return false;
     }
-    if (g_nvn_vp_rekind != 1) {
+    if (g_nvn_tested.rekind != 1) {
         STEP("passed (no depth texture was used: depth kinds had failed the virtual pool test)");
         return true;
     }
@@ -952,9 +952,9 @@ static bool cut_test(void *cpu)
        the pool gives memory back. */
     STEP("texture with its first level left out");
     o2n_nvn_set_texture_size((uint32_t)side / 2);
-    __atomic_store_n(&g_nvn_cut_test, 3, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_tested.cut, 3, __ATOMIC_RELEASE);
     cut = texture_new(&b, cut_pool, 0);
-    __atomic_store_n(&g_nvn_cut_test, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_tested.cut, 0, __ATOMIC_RELEASE);
     o2n_nvn_set_texture_size(test.texture_size);
     if (!cut || ((const NvnTex *)cut)->cut != 1 || !cmd_new()) {
         return false;
@@ -1890,11 +1890,11 @@ static uint8_t verdict(bool ok)
 static void decide_virtual_pools(void)
 {
     VpoolDepth depth = {.step = "not reached"};
-    g_nvn_vp_rekind = 3;
+    g_nvn_tested.rekind = 3;
     bool ok = test_run(vpool_test, &depth);
-    g_nvn_vp_mode = verdict(ok);
-    g_nvn_vp_rekind = verdict(ok && depth.ok);
-    g_nvn_gb_test = 2; /* not without virtual pools */
+    g_nvn_tested.vpool = verdict(ok);
+    g_nvn_tested.rekind = verdict(ok && depth.ok);
+    g_nvn_tested.giveback = 2; /* not without virtual pools */
     if (!ok) {
         O2N_ERR("NVN self-test: virtual memory pools FAILED at \"%s\" (word 0x%08x); a game's "
                 "virtual pool is then only another name for one physical pool",
@@ -1917,9 +1917,9 @@ static void decide_virtual_pools(void)
                 depth.step, depth.got);
     }
 
-    g_nvn_gb_test = 3;
+    g_nvn_tested.giveback = 3;
     ok = test_run(gb_test, NULL);
-    g_nvn_gb_test = verdict(ok);
+    g_nvn_tested.giveback = verdict(ok);
     if (ok) {
         O2N_INFO("NVN self-test: memory given back from GPU-only pools works: the GPU reads "
                  "right after zero pages went back, a virtual pool's map waited for its use, a "
@@ -1935,14 +1935,14 @@ static void decide_image_mappings(void)
 {
     DepthWords depth = {false, 0};
     memset(&g_nv_steps, 0, sizeof(g_nv_steps));
-    g_nvn_ximg_test = 3;
+    g_nvn_tested.ximg = 3;
     nv_step("before");
     bool ok = test_run(ximg_test, &depth);
     nv_step("after");
     O2N_INFO_LONG("NVN self-test: what 128 KiB of image mappings cost the GPU driver (GetStatus, "
                   "KiB): %s",
                   g_nv_steps.text);
-    g_nvn_ximg_test = verdict(ok);
+    g_nvn_tested.ximg = verdict(ok);
     if (ok) {
         O2N_INFO("NVN self-test: image mappings of the runtime's own work (\"%s\"): colour "
                  "textures read as in a normal pool, depth textures %s (first differing word "
@@ -1954,13 +1954,13 @@ static void decide_image_mappings(void)
                 test.step, test.got);
     }
 
-    g_nvn_ximg_offpage = 0; /* not tested: off */
-    if (!ok || g_nvn_vp_rekind != 1) {
+    g_nvn_tested.ximg_offpage = 0; /* not tested: off */
+    if (!ok || g_nvn_tested.rekind != 1) {
         return;
     }
-    g_nvn_ximg_offpage = 3;
+    g_nvn_tested.ximg_offpage = 3;
     ok = test_run(ximg_offpage_test, NULL);
-    g_nvn_ximg_offpage = verdict(ok);
+    g_nvn_tested.ximg_offpage = verdict(ok);
     if (ok) {
         O2N_INFO("NVN self-test: a depth texture that does not start on a 64 KiB page works in "
                  "image mappings of the runtime's own: the GPU clears and reads it like one "
@@ -1995,9 +1995,9 @@ static void decide_cut_textures(void)
                 "textures keep all levels",
                 test.step, test.got);
     }
-    /* Last: the test itself leaves g_nvn_cut_test at 0. */
-    __atomic_store_n(&g_nvn_cut_cpu_test, verdict(cpu_ok), __ATOMIC_RELEASE);
-    __atomic_store_n(&g_nvn_cut_test, verdict(ok), __ATOMIC_RELEASE);
+    /* Last: the test itself leaves g_nvn_tested.cut at 0. */
+    __atomic_store_n(&g_nvn_tested.cut_cpu, verdict(cpu_ok), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_tested.cut, verdict(ok), __ATOMIC_RELEASE);
 }
 
 /* The rest decides nothing: Diagnostics only. */
