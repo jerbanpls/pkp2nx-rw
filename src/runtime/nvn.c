@@ -3142,21 +3142,44 @@ static void post_or_run(NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind
 static bool g_defer_used; /* the game ever recorded a deferred bind or push */
 static void defer_snapshot(uint64_t handle);
 
-/* A handle that does not name a control list of ours: the replay will drop
-   it as "list broken", this names the caller. */
+/* The first word of the list a handle leads to, if the runtime did not make
+   that list; 0 if it did, or if there is nothing to read. */
+static uint64_t foreign_word(uint64_t handle)
+{
+    if (!handle || (handle & 7)) {
+        return 0;
+    }
+    const uint64_t word = *(const uint64_t *)(uintptr_t)handle;
+    switch (word >> 62) {
+    case O2N_NVN_CTL_PIECE:
+    case O2N_NVN_CTL_LINK:
+        return 0;
+    default:
+        return word;
+    }
+}
+
+/* Names the caller of submits with handles that are not ours, in four log
+   lines at most: the replay drops such a list as "list broken". */
 static void submit_check(const NvnQueue *q, int n, const uint64_t *h, const void *caller)
 {
+    enum { MOST = 4 };
     static uint32_t lines;
-    for (int i = 0; i < n && __atomic_load_n(&lines, __ATOMIC_RELAXED) < 4; i++) {
-        uint64_t word = h[i] && !(h[i] & 7) ? *(const uint64_t *)(uintptr_t)h[i] : 0;
-        uint64_t kind = word >> 62;
-        if (word && kind != O2N_NVN_CTL_PIECE && kind != O2N_NVN_CTL_LINK &&
-            __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
-            O2N_ERR("NVN: nvnQueueSubmitCommands(queue %u): handle %d of %d, 0x%lx, leads to word "
-                    "0x%lx, and the runtime made no such list; caller 0x%lx",
-                    q->slot, i, n, (unsigned long)h[i], (unsigned long)word,
-                    (unsigned long)(uintptr_t)caller);
+    if (__atomic_load_n(&lines, __ATOMIC_RELAXED) >= MOST) {
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        const uint64_t word = foreign_word(h[i]);
+        if (!word) {
+            continue;
         }
+        if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= MOST) {
+            return;
+        }
+        O2N_ERR("NVN: nvnQueueSubmitCommands(queue %u): handle %d of %d, 0x%lx, leads to word "
+                "0x%lx, and the runtime made no such list; caller 0x%lx",
+                q->slot, i, n, (unsigned long)h[i], (unsigned long)word,
+                (unsigned long)(uintptr_t)caller);
     }
 }
 
@@ -3294,25 +3317,32 @@ static bool nvnQueueWaitSync(NvnQueue *q, const NvnSync *s)
 
 /* --- syncs ------------------------------------------------------------------------------- */
 
+/* A sync slot starts anew: nothing of the sync that had it before is left but
+   the counts posted and done, which go on. The write to cmd_fenced comes
+   last, for a wait that looks at it first (sync_wait_here). */
+static void sync_reset(NvnSyncHost *h)
+{
+    h->state = 0;
+    h->present_at = 0;
+    o2n_memset(&h->fence, 0, sizeof(h->fence));
+    __atomic_store_n(&h->wsem, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->psem, NULL, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->cmd_fenced, 0u, __ATOMIC_RELEASE);
+}
+
 static bool nvnSyncInitialize(NvnSync *s, void *d)
 {
     (void)d;
     FIRST("nvnSyncInitialize");
-    uint32_t slot = take_slot(&g_nvn.syncs[0].used, sizeof(g_nvn.syncs[0]), NVN_MAX_SYNCS);
-    if (!slot) {
+    NvnSyncHost *hosts = g_nvn.syncs;
+    const uint32_t slot = take_slot(&hosts->used, sizeof(*hosts), NVN_MAX_SYNCS);
+    if (slot) {
+        sync_reset(&hosts[slot - 1]);
+        *s = (NvnSync){.magic = NVN_SYNC_MAGIC, .slot = slot};
+    } else {
         ONCE("NVN: the game has made all %u syncs there can be", NVN_MAX_SYNCS);
-        return false;
     }
-    /* Nothing of the sync that had the slot before. posted and done count on. */
-    NvnSyncHost *host = &g_nvn.syncs[slot - 1];
-    o2n_memset(&host->fence, 0, sizeof(host->fence));
-    host->present_at = 0;
-    host->state = 0;
-    __atomic_store_n(&host->wsem, NULL, __ATOMIC_RELAXED);
-    __atomic_store_n(&host->psem, NULL, __ATOMIC_RELAXED);
-    __atomic_store_n(&host->cmd_fenced, 0u, __ATOMIC_RELEASE);
-    *s = (NvnSync){.magic = NVN_SYNC_MAGIC, .slot = slot};
-    return true;
+    return slot != 0;
 }
 
 static void clear_if(uint32_t *slot, uint32_t was)
@@ -4199,60 +4229,64 @@ static void tex_keep_full_size(NvnTex *rec, const NvnTex *old)
     }
 }
 
+/* What has to happen before a new texture's memory block is made: the levels
+   to leave out (rec->cut, and their bytes in *skip), and the conversion where
+   the CPU cannot get at the storage later. Returns that conversion's id for
+   nocpu_pend_bind, 0 if there is none. */
+static uint32_t tex_before_block(NvnTex *rec, uint64_t *skip)
+{
+    const NvnPool *p = rec->pool;
+    if (!p || p->magic != NVN_POOL_MAGIC) {
+        return 0;
+    }
+    /* The layout is only worked out for textures that may need either. */
+    const bool hidden = p->flags & NVN_POOL_CPU_NO_ACCESS;
+    const uint32_t most = rec->levels > 1 ? g_tex_size : 0;
+    if (!hidden && (!most || ((uint32_t)rec->width <= most && (uint32_t)rec->height <= most))) {
+        return 0;
+    }
+    DkImageLayout full;
+    if (!o2n_nvn_layout(rec, &full)) {
+        return 0;
+    }
+    rec->cut = (uint8_t)tex_cut(rec, &full, skip);
+    return hidden ? nocpu_convert(rec, *skip, dkImageLayoutGetSize(&full)) : 0;
+}
+
 /* Makes the texture b describes. The image and its number are the service
    thread's; what the CPU has to convert is done here, before and after. */
 static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
 {
     FIRST("nvnTextureInitialize");
-    ensure_device(); /* the layouts below need it */
+    ensure_device(); /* the layouts need it */
     NvnTex rec = builder_tex(b);
     tex_keep_full_size(&rec, t);
-
-    /* What has to happen before the texture's memory block is made: the cut,
-       and the conversion where the CPU cannot get at the storage later. The
-       layout is only worked out for textures that may need either. */
-    uint32_t pending = 0;
     uint64_t skip = 0;
-    if (rec.pool && rec.pool->magic == NVN_POOL_MAGIC) {
-        const uint32_t most = g_tex_size;
-        const bool hidden = rec.pool->flags & NVN_POOL_CPU_NO_ACCESS;
-        const bool large = most && rec.levels > 1 &&
-                           ((uint32_t)rec.width > most || (uint32_t)rec.height > most);
-        DkImageLayout full;
-        if ((hidden || large) && o2n_nvn_layout(&rec, &full)) {
-            rec.cut = (uint8_t)tex_cut(&rec, &full, &skip);
-            if (hidden) {
-                pending = nocpu_convert(&rec, skip, dkImageLayoutGetSize(&full));
-            }
-        }
-    }
+    const uint32_t pending = tex_before_block(&rec, &skip);
 
     uint64_t callers[NVN_TEX_CALLERS] = {0};
     game_callers(__builtin_frame_address(0), callers, NVN_TEX_CALLERS);
-    NvnCall c = {.op = NC_TEX_INIT,
-                 .a = {0, 0, 0, (uint64_t)(uintptr_t)__builtin_return_address(0)},
-                 .p = {&rec, callers}};
-    if (rpc(&c) != 0) {
-        nocpu_pend_bind(pending, 0);
+    NvnCall c = {.op = NC_TEX_INIT, .p = {&rec, callers}};
+    c.a[3] = (uint64_t)(uintptr_t)__builtin_return_address(0);
+    const bool made = rpc(&c) == 0;
+    /* The service thread's answer: number, storage bytes, GPU address. */
+    nocpu_pend_bind(pending, made ? (uint32_t)c.a[0] : 0);
+    if (!made) {
         *t = (NvnTex){0};
         return false;
     }
-    /* The service thread's answer: number, storage bytes, GPU address. */
-    rec.gpu = c.a[2];
-    rec.storage_size = c.a[1];
-    rec.slot = (uint32_t)c.a[0];
     rec.magic = NVN_TEX_MAGIC;
-    nocpu_pend_bind(pending, rec.slot);
+    rec.slot = (uint32_t)c.a[0];
+    rec.storage_size = c.a[1];
+    rec.gpu = c.a[2];
     o2n_memcpy(t, &rec, sizeof(rec));
 
-    /* In this order: what the watch compares with later is the storage as it
-       is after the conversion. */
-    bool asset = asset_tex(&rec);
-    if (tiled_add(&rec, asset, skip) && asset) {
-        tiled_init(&rec, skip);
-    }
+    const bool asset = asset_tex(&rec), candidate = tiled_add(&rec, asset, skip);
     if (asset) {
-        watch_add(&rec, skip);
+        if (candidate) {
+            tiled_init(&rec, skip);
+        }
+        watch_add(&rec, skip); /* it compares later with the converted storage */
     }
     return true;
 }
@@ -4330,33 +4364,42 @@ enum {
     TEXELS_TILED = 2   /* a block-linear texture read by the CPU (bl_cpu_read) */
 };
 
+/* The entry for calls of this kind on t from lr, a new one if there is none;
+   NULL if the table is full. Two threads here at once may both add the same
+   site; the log then has it twice. */
 static NvnTexelSite *texel_site(const NvnTex *t, uint64_t lr, uint32_t kind)
 {
-    uint32_t slot = t && t->magic == NVN_TEX_MAGIC ? t->slot : 0;
-    for (uint32_t i = 0; i < NVN_TEXEL_SITES; i++) {
-        NvnTexelSite *e = &g_nvn_texel_sites[i];
-        if (__atomic_load_n(&e->state, __ATOMIC_ACQUIRE) == 2 && e->lr == lr &&
-            e->slot == slot && e->kind == kind) {
+    enum { UNUSED, FILLING, READY }; /* NvnTexelSite.state */
+    NvnTexelSite *const end = &g_nvn_texel_sites[NVN_TEXEL_SITES], *spare = NULL;
+    const uint32_t slot = t && t->magic == NVN_TEX_MAGIC ? t->slot : 0;
+    for (NvnTexelSite *e = g_nvn_texel_sites; e < end; e++) {
+        const uint32_t state = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
+        if (state == READY && e->kind == kind && e->slot == slot && e->lr == lr) {
             return e;
+        }
+        if (state == UNUSED && !spare) {
+            spare = e;
         }
     }
-    /* A new one. Two threads here at once may both add the same site; the
-       log then has it twice. */
-    for (uint32_t i = 0; i < NVN_TEXEL_SITES; i++) {
-        NvnTexelSite *e = &g_nvn_texel_sites[i];
-        uint32_t unused = 0;
-        if (__atomic_compare_exchange_n(&e->state, &unused, 1, false, __ATOMIC_ACQ_REL,
-                                        __ATOMIC_RELAXED)) {
-            e->lr = lr;
-            e->slot = slot;
-            e->kind = kind;
-            e->width = t ? (uint32_t)t->width : 0;
-            e->height = t ? (uint32_t)t->height : 0;
-            e->format = t ? t->format : 0;
-            e->calls = e->calls_all = e->texels = e->ns = 0;
-            __atomic_store_n(&e->state, 2, __ATOMIC_RELEASE);
-            return e;
+
+    for (; spare && spare < end; spare++) {
+        uint32_t state = UNUSED;
+        if (!__atomic_compare_exchange_n(&spare->state, &state, FILLING, false, __ATOMIC_ACQ_REL,
+                                         __ATOMIC_RELAXED)) {
+            continue; /* another thread was faster */
         }
+        spare->kind = kind;
+        spare->slot = slot;
+        spare->lr = lr;
+        spare->format = spare->width = spare->height = 0;
+        if (t) {
+            spare->format = t->format;
+            spare->width = (uint32_t)t->width;
+            spare->height = (uint32_t)t->height;
+        }
+        spare->ns = spare->texels = spare->calls = spare->calls_all = 0;
+        __atomic_store_n(&spare->state, READY, __ATOMIC_RELEASE);
+        return spare;
     }
     return NULL;
 }
