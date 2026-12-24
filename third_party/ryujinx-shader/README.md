@@ -12,6 +12,7 @@ and uam compiles the text it writes. No part of it goes to the console.
 | The library: `Ryujinx.Graphics.Shader`, `Ryujinx.Common`, `Spv.Generator` | Ryujinx 1.3.2 | MIT, `LICENSE.txt` and `src/Spv.Generator/LICENSE` |
 | The Switch 2 instruction set (files with `Ampere` in the name) and many fixes | nxnative, `dm/third_party/ryujinx` at commit `4258c22a`, the state copied here | MIT, `LICENSE-nxnative.txt` |
 | What uam and the Switch 1 need, marked `PKP2NX:` in the code, and the files listed below | PKP2NX | GPL-3.0-or-later, `LICENSE` at the top of the repository |
+| The first form of those changes, and what is left of it | Ounce2NX, where PKP2NX began | MIT, `LICENSE.Ounce2NX` at the top of the repository |
 
 PKP2NX's own files, each with its licence in the first line, are:
 
