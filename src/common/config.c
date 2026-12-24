@@ -14,6 +14,7 @@
 #include "o2n/config.h"
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +24,8 @@
 #include "o2n/util.h"
 
 /* One line is read in pieces of at most this many bytes (the terminator
-   included); a longer line therefore reads as several lines. */
+   included); a longer line therefore reads as several lines. LINE_BUF is the
+   larger one, see each_line. */
 #define LINE_BUF 640
 #define UPDATE_LINE_BUF 256
 
@@ -37,21 +39,25 @@ static const char *const k_trace_names[] = {"off", "first", "all"};
 static const char *const k_stop_names[] = {"selftest", "map", "run"};
 static const char *const k_level_names[] = {"error", "info", "debug", "trace"};
 
+/* (a number below 0 is a very large one here) */
+static const char *name_of(const char *const *names, size_t count, int i)
+{
+    return (size_t)i < count ? names[i] : "?";
+}
+
 const char *o2n_trace_name(O2nTraceMode m)
 {
-    return (unsigned)m < 3u ? k_trace_names[m] : "?";
+    return name_of(k_trace_names, O2N_ARRAY_SIZE(k_trace_names), (int)m);
 }
 
 const char *o2n_stop_name(O2nBootStop s)
 {
-    return (unsigned)s < 3u ? k_stop_names[s] : "?";
+    return name_of(k_stop_names, O2N_ARRAY_SIZE(k_stop_names), (int)s);
 }
 
 const char *o2n_level_name(int level)
 {
-    if (level == -1)
-        return "off";
-    return (unsigned)level < 4u ? k_level_names[level] : "?";
+    return level == -1 ? "off" : name_of(k_level_names, O2N_ARRAY_SIZE(k_level_names), level);
 }
 
 /* Profile keys that are gone: the line is refused at boot, and the message
@@ -218,13 +224,35 @@ size_t o2n_option_group_len(const char *name)
 
 bool o2n_option_same_group(const char *a, const char *b)
 {
-    size_t la = o2n_option_group_len(a);
-    return la && la == o2n_option_group_len(b) && !strncmp(a, b, la);
+    size_t i = 0;
+    while (a[i] && a[i] == b[i] && a[i] != ':')
+        i++;
+    return i > 0 && a[i] == ':' && b[i] == ':';
+}
+
+/* The part of an option's name behind "<group>:", or NULL if it is not in that group. */
+static const char *value_in_group(const char *name, const char *group)
+{
+    const size_t n = strlen(group);
+    return n && !strncmp(name, group, n) && name[n] == ':' ? name + n + 1 : NULL;
 }
 
 /* ---------------------------------------------------------------------- */
 /* Line reading                                                             */
 /* ---------------------------------------------------------------------- */
+
+/* Calls line_fn with each line of a file, or each piece of `piece` - 1 bytes of a longer
+   one, until it says false. No file has no lines. */
+static void each_line(const char *path, int piece, bool (*line_fn)(void *ctx, char *line), void *ctx)
+{
+    char buf[LINE_BUF];
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return;
+    while (fgets(buf, piece, f) && line_fn(ctx, buf))
+        continue;
+    fclose(f);
+}
 
 /* Splits one line read into buf into a key and a value (both trimmed). False
    for a blank line, a comment or a line without '='. */
@@ -281,22 +309,22 @@ static char *next_word(char **s)
 
 void o2n_config_defaults(O2nConfig *cfg)
 {
-    memset(cfg, 0, sizeof *cfg);
-    cfg->version = O2N_CONFIG_VERSION;
-    cfg->log_level = -1;
-    cfg->svc_trace = O2N_TRACE_OFF;
-    cfg->ipc_trace = O2N_TRACE_OFF;
-    cfg->boot_stop = O2N_STOP_RUN;
-    cfg->retry_stop = O2N_RETRY_STOP_DEFAULT;
-    cfg->system_language = true;
-    cfg->fps_limit = 30;
-    cfg->render_w = O2N_OUTPUT_WIDTH;
-    cfg->render_h = O2N_OUTPUT_HEIGHT;
-    cfg->dynamic = true;
-    cfg->floor_w = 640;
-    cfg->floor_h = 360;
-    cfg->cloud_time_port = 8080;
-    cfg->docked_output = 720;
+    /* What is not named is 0: off, empty, or not chosen. */
+    *cfg = (O2nConfig){
+        .version = O2N_CONFIG_VERSION,
+        .log_level = -1,
+        .boot_stop = O2N_STOP_RUN,
+        .retry_stop = O2N_RETRY_STOP_DEFAULT,
+        .system_language = true,
+        .fps_limit = 30,
+        .docked_output = 720,
+        .render_w = O2N_OUTPUT_WIDTH,
+        .render_h = O2N_OUTPUT_HEIGHT,
+        .dynamic = true,
+        .floor_w = 640,
+        .floor_h = 360,
+        .cloud_time_port = 8080,
+    };
 }
 
 const char *const o2n_loading_names[O2N_LOADING_CHOICES] = {"light", "dark", "off"};
@@ -489,19 +517,18 @@ static void settings_line(O2nConfig *cfg, const char *key, char *val)
     }
 }
 
+static bool settings_file_line(void *cfg, char *line)
+{
+    char *key, *val;
+    if (split_line(line, &key, &val))
+        settings_line(cfg, key, val);
+    return true;
+}
+
 bool o2n_config_load(O2nConfig *cfg, const char *path)
 {
     o2n_config_defaults(cfg);
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return true;
-    char buf[LINE_BUF];
-    while (fgets(buf, sizeof buf, f)) {
-        char *key, *val;
-        if (split_line(buf, &key, &val))
-            settings_line(cfg, key, val);
-    }
-    fclose(f);
+    each_line(path, LINE_BUF, settings_file_line, cfg);
     return true;
 }
 
@@ -654,30 +681,29 @@ bool o2n_config_save(const O2nConfig *cfg, const char *path)
 /* The update file                                                          */
 /* ---------------------------------------------------------------------- */
 
+static bool update_file_line(void *ctx, char *line)
+{
+    static const char url_key[] = "update_url=";
+    O2nUpdateConfig *out = ctx;
+    line[strcspn(line, "\r\n")] = 0;
+    if (!line[0])
+        return true;
+    if (!strncmp(line, url_key, sizeof url_key - 1)) {
+        const char *url = line + sizeof url_key - 1;
+        if (strlen(url) < sizeof out->url) {
+            o2n_strlcpy(out->url, url, sizeof out->url);
+            return true;
+        }
+    }
+    out->enabled = !strcmp(line, "updates=on");
+    /* Anything else: updates stay off, and the rest is not read. */
+    return out->enabled || !strcmp(line, "updates=off");
+}
+
 void o2n_update_load(O2nUpdateConfig *out, const char *path)
 {
     memset(out, 0, sizeof *out);
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return;
-    char buf[UPDATE_LINE_BUF];
-    while (fgets(buf, sizeof buf, f)) {
-        buf[strcspn(buf, "\r\n")] = 0;
-        if (!buf[0])
-            continue;
-        if (!strncmp(buf, "update_url=", 11) && strlen(buf + 11) < sizeof out->url) {
-            o2n_strlcpy(out->url, buf + 11, sizeof out->url);
-        } else if (!strcmp(buf, "updates=on")) {
-            out->enabled = true;
-        } else if (!strcmp(buf, "updates=off")) {
-            out->enabled = false;
-        } else {
-            /* Anything else: updates stay off, and the rest is not read. */
-            out->enabled = false;
-            break;
-        }
-    }
-    fclose(f);
+    each_line(path, UPDATE_LINE_BUF, update_file_line, out);
 }
 
 bool o2n_update_save(const O2nUpdateConfig *cfg, const char *path)
@@ -1370,12 +1396,8 @@ static void upscale_line(Reader *r, char *val)
         }
     }
     bool member = false;
-    for (uint32_t i = 0; ok && i < gi->option_count; i++) {
-        const char *n = gi->option[i].name;
-        size_t gl = o2n_option_group_len(n);
-        if (gl == strlen(group) && !strncmp(n, group, gl))
-            member = true;
-    }
+    for (uint32_t i = 0; ok && !member && i < gi->option_count; i++)
+        member = value_in_group(gi->option[i].name, group) != NULL;
     char full[O2N_OPTION_NAME_MAX];
     if (ok && !member)
         ok = false;
@@ -1400,36 +1422,31 @@ static void on_flag_line(Reader *r, char *val, bool *flag)
         MARK_BAD(r, option_bad_line);
 }
 
+/* A path inside the RomFS: names with one '/' between them, none of them "." or "..". */
 static bool valid_hide_path(const char *s)
 {
-    size_t n = strlen(s);
-    if (n == 0 || n >= O2N_ROMFS_HIDE_LEN || s[0] == '/' || s[n - 1] == '/')
-        return false;
-    const char *p = s;
-    while (*p) {
-        const char *e = strchr(p, '/');
-        size_t len = e ? (size_t)(e - p) : strlen(p);
-        if (len == 0 || (len == 1 && p[0] == '.') || (len == 2 && p[0] == '.' && p[1] == '.'))
+    size_t name = 0, dots = 0; /* bytes of the current name, and how many are dots */
+    for (const char *p = s;; p++) {
+        if (*p && *p != '/') {
+            name++;
+            dots += *p == '.';
+            continue;
+        }
+        if (name <= 2 && dots == name) /* an empty one, too */
             return false;
-        if (!e)
-            break;
-        p = e + 1;
+        if (!*p)
+            return p - s < O2N_ROMFS_HIDE_LEN;
+        name = dots = 0;
     }
-    return true;
 }
 
+/* A language code as in "en-US": it begins with a letter. */
 static bool valid_language(const char *s)
 {
-    size_t n = strlen(s);
-    if (n == 0 || n >= sizeof((O2nGameInfo *)0)->language)
-        return false;
-    if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z')))
-        return false;
-    for (size_t i = 1; i < n; i++) {
-        if (!is_alnum(s[i]) && s[i] != '-')
-            return false;
-    }
-    return true;
+    size_t n = 0;
+    while (is_alnum(s[n]) || (n && s[n] == '-'))
+        n++;
+    return n && !s[n] && !is_digit(s[0]) && n < sizeof((O2nGameInfo *)0)->language;
 }
 
 static void event_line(Reader *r, char *val)
@@ -1660,27 +1677,28 @@ static void game_line(Reader *r, const char *key, char *val)
     }
 }
 
+static bool game_file_line(void *ctx, char *line)
+{
+    Reader *r = ctx;
+    char *key, *val;
+    r->line++;
+    if (split_line(line, &key, &val))
+        game_line(r, key, val);
+    return true;
+}
+
 bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
 {
     memset(gi, 0, sizeof *gi);
     gi->lazy_heap_mib = O2N_LAZY_HEAP_MIB_DEFAULT;
     gi->lazy_chunk_kib = O2N_LAZY_CHUNK_KIB_DEFAULT;
-    gi->lazy_alias = true;
-    gi->zram_pools = true;
+    gi->lazy_alias = gi->zram_pools = true;
     gi->map_headroom_mib = 128;
     gi->gs_fold = O2N_GS_FOLD_ON;
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return false;
-    Reader r = {gi, 0, 0};
-    char buf[LINE_BUF];
-    while (fgets(buf, sizeof buf, f)) {
-        r.line++;
-        char *key, *val;
-        if (split_line(buf, &key, &val))
-            game_line(&r, key, val);
-    }
-    fclose(f);
+
+    Reader r = {.gi = gi};
+    each_line(path, LINE_BUF, game_file_line, &r);
+    /* Shaders to keep mean nothing without the gate, which may be on a later line. */
     if (r.keep_line && !gi->has_present_gate && !gi->present_gate_keep_bad_line)
         gi->present_gate_keep_bad_line = r.keep_line;
     return gi->title_id != 0;
@@ -1693,11 +1711,12 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
 /* The index of the upscale group's member that upscaling names, or -1. */
 int o2n_upscaling_member(const O2nGameInfo *gi, const O2nConfig *cfg)
 {
-    if (!cfg || !cfg->upscaling[0] || !gi->upscale_group[0])
-        return -1;
-    char name[O2N_OPTION_NAME_MAX + 8];
-    o2n_snprintf(name, sizeof name, "%s:%s", gi->upscale_group, cfg->upscaling);
-    return gi_option_index(gi, name);
+    for (uint32_t i = 0; cfg && i < gi->option_count; i++) {
+        const char *value = value_in_group(gi->option[i].name, gi->upscale_group);
+        if (value && !strcmp(value, cfg->upscaling))
+            return (int)i;
+    }
+    return -1;
 }
 
 /* The upscale group's member that is on with no upscaling chosen: the plain
@@ -1705,13 +1724,6 @@ int o2n_upscaling_member(const O2nGameInfo *gi, const O2nConfig *cfg)
 static int plain_member(const O2nGameInfo *gi)
 {
     return gi->upscale_plain[0] ? gi_option_index(gi, gi->upscale_plain) : -1;
-}
-
-static bool in_upscale_group(const O2nGameInfo *gi, const char *name)
-{
-    size_t gl = o2n_option_group_len(name);
-    return gi->upscale_group[0] && gl == strlen(gi->upscale_group) &&
-           !strncmp(name, gi->upscale_group, gl);
 }
 
 bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k, bool *chosen)
@@ -1725,7 +1737,7 @@ bool o2n_option_on(const O2nGameInfo *gi, const O2nConfig *cfg, uint32_t k, bool
     }
     const O2nOption *opt = &gi->option[k];
     on = opt->default_on;
-    if (in_upscale_group(gi, opt->name)) {
+    if (value_in_group(opt->name, gi->upscale_group)) {
         int m = o2n_upscaling_member(gi, cfg);
         if (m < 0)
             m = plain_member(gi);
@@ -1820,35 +1832,33 @@ bool o2n_scene_fxaa(const O2nGameInfo *gi, const O2nConfig *cfg)
     return gi->scene_fxaa_opt == 0 || o2n_option_on(gi, cfg, gi->scene_fxaa_opt - 1, NULL);
 }
 
-bool o2n_scene_dynamic(const O2nGameInfo *gi)
+/* What the profile's scene_size lines write: a bit for each O2N_SCENE_*, and one for
+   sizes that stand between the scene's and the floor. */
+#define WRITES(mode) (1u << (mode))
+#define WRITES_RANKS (1u << 31)
+
+static uint32_t scene_writes(const O2nGameInfo *gi)
 {
-    if (gi->has_scene_gpu_time)
-        return true;
-    for (uint32_t i = 0; i < gi->scene_site_count; i++) {
-        const O2nSceneSite *s = &gi->scene_site[i];
-        if (s->mode == O2N_SCENE_DYN || s->mode == O2N_SCENE_LIVE || s->ranks > 0)
-            return true;
-    }
-    return false;
+    uint32_t writes = 0;
+    for (const O2nSceneSite *s = gi->scene_site; s != gi->scene_site + gi->scene_site_count; s++)
+        writes |= WRITES(s->mode) | (s->ranks ? WRITES_RANKS : 0);
+    return writes;
 }
 
-static bool has_scene_mode(const O2nGameInfo *gi, int mode)
+bool o2n_scene_dynamic(const O2nGameInfo *gi)
 {
-    for (uint32_t i = 0; i < gi->scene_site_count; i++) {
-        if (gi->scene_site[i].mode == mode)
-            return true;
-    }
-    return false;
+    const uint32_t dynamic = WRITES(O2N_SCENE_DYN) | WRITES(O2N_SCENE_LIVE) | WRITES_RANKS;
+    return gi->has_scene_gpu_time || (scene_writes(gi) & dynamic);
 }
 
 bool o2n_scene_live(const O2nGameInfo *gi)
 {
-    return has_scene_mode(gi, O2N_SCENE_LIVE);
+    return scene_writes(gi) & WRITES(O2N_SCENE_LIVE);
 }
 
 bool o2n_scene_interval(const O2nGameInfo *gi)
 {
-    return has_scene_mode(gi, O2N_SCENE_INTERVAL);
+    return scene_writes(gi) & WRITES(O2N_SCENE_INTERVAL);
 }
 
 static uint64_t scene_size_address;
@@ -1858,52 +1868,43 @@ void o2n_scene_set_live_addr(uint64_t addr)
     scene_size_address = addr;
 }
 
+/* Whether the player left a setting open, by its *_set flag; it is set from now on. */
+static bool left_open(bool *set)
+{
+    const bool open = !*set;
+    *set = true;
+    return open;
+}
+
 void o2n_config_game_defaults(O2nConfig *cfg, const O2nGameInfo *gi)
 {
-    if (!cfg->render_set) {
-        if (gi->render_w) {
-            cfg->render_w = gi->render_w;
-            cfg->render_h = gi->render_h;
-        }
-        cfg->render_set = true;
+    /* 0: the profile has no size either, and the general default stays. */
+    if (left_open(&cfg->render_set) && gi->render_w) {
+        cfg->render_w = gi->render_w;
+        cfg->render_h = gi->render_h;
     }
-    if (!cfg->floor_set) {
-        if (gi->floor_w) {
-            cfg->floor_w = gi->floor_w;
-            cfg->floor_h = gi->floor_h;
-        }
-        cfg->floor_set = true;
+    if (left_open(&cfg->floor_set) && gi->floor_w) {
+        cfg->floor_w = gi->floor_w;
+        cfg->floor_h = gi->floor_h;
     }
-    if (!cfg->dynamic_set) {
+    if (left_open(&cfg->dynamic_set))
         cfg->dynamic = !gi->dynamic_off;
-        cfg->dynamic_set = true;
-    }
-    if (!cfg->texture_size_set) {
+    if (left_open(&cfg->texture_size_set))
         cfg->texture_size = gi->texture_size;
-        cfg->texture_size_set = true;
-    }
-    if (!cfg->ram_compression_set) {
+    if (left_open(&cfg->ram_compression_set))
         cfg->ram_compression = gi->ram_compression;
-        cfg->ram_compression_set = true;
-    }
-    if (!cfg->fourth_core_set) {
+    if (left_open(&cfg->fourth_core_set))
         cfg->fourth_core = gi->fourth_core;
-        cfg->fourth_core_set = true;
-    }
-    if (!cfg->online_events_set) {
+    if (left_open(&cfg->online_events_set))
         cfg->online_events = gi->online_events;
-        cfg->online_events_set = true;
-    }
-    if (!cfg->upscaling_set) {
-        cfg->upscaling[0] = 0;
-        for (uint32_t i = 0; i < gi->option_count; i++) {
-            const char *n = gi->option[i].name;
-            if (gi->option[i].default_on && in_upscale_group(gi, n)) {
-                o2n_strlcpy(cfg->upscaling, n + o2n_option_group_len(n) + 1, sizeof cfg->upscaling);
-                break;
-            }
+    if (left_open(&cfg->upscaling_set)) {
+        /* The first member of the upscale group that is on by default. */
+        const char *upscaler = NULL;
+        for (uint32_t i = 0; !upscaler && i < gi->option_count; i++) {
+            if (gi->option[i].default_on)
+                upscaler = value_in_group(gi->option[i].name, gi->upscale_group);
         }
-        cfg->upscaling_set = true;
+        o2n_strlcpy(cfg->upscaling, upscaler ? upscaler : "", sizeof cfg->upscaling);
     }
 }
 
@@ -1921,46 +1922,63 @@ bool o2n_config_reset(O2nConfig *cfg, const O2nGameInfo *gi, const char *path)
 /* The scene size                                                           */
 /* ---------------------------------------------------------------------- */
 
+/* How many size steps lie between two widths. */
+static uint32_t steps_between(const O2nGameInfo *gi, uint32_t wide, uint32_t narrow)
+{
+    return gi->scene_step_w ? (wide - narrow) / gi->scene_step_w : 0;
+}
+
 bool o2n_scene_choice(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *ch)
 {
-    memset(ch, 0, sizeof *ch);
+    *ch = (O2nSceneChoice){0};
     if (!gi->scene_site_count)
         return false;
-    O2nConfig own;
+    O2nConfig as_profile;
     if (!cfg) {
-        o2n_config_defaults(&own);
-        o2n_config_game_defaults(&own, gi);
-        cfg = &own;
+        o2n_config_defaults(&as_profile);
+        o2n_config_game_defaults(&as_profile, gi);
+        cfg = &as_profile;
     }
 
-    /* The list starts at the largest size. */
-    O2nSize list[O2N_RENDER_SIZE_MAX];
-    uint32_t count = o2n_render_sizes(gi, list, O2N_RENDER_SIZE_MAX);
-    uint32_t at = o2n_render_size_index(gi, cfg->render_w, cfg->render_h);
-    uint32_t low = o2n_render_size_index(gi, cfg->floor_w, cfg->floor_h);
-    if (!low && count > 1)
-        low = 1; /* the largest size is no floor */
-    ch->on = true;
-    ch->fps = (uint16_t)cfg->fps_limit;
-    ch->aim = gi->scene_aim ? gi->scene_aim : 100;
-    ch->fps_budget = (float)ch->fps * 100.0f / (float)ch->aim;
-    ch->dyn = cfg->dynamic && ch->fps && low > at && o2n_scene_dynamic(gi);
-    if (!ch->dyn)
-        low = at;
-    ch->rw = list[at].w;
-    ch->rh = list[at].h;
-    ch->fw = list[low].w;
-    ch->fh = list[low].h;
+    O2nSize sizes[O2N_RENDER_SIZE_MAX]; /* the largest first */
+    const uint32_t count = o2n_render_sizes(gi, sizes, O2N_RENDER_SIZE_MAX);
+    const uint32_t chosen = o2n_render_size_index(gi, cfg->render_w, cfg->render_h);
+    uint32_t lowest = o2n_render_size_index(gi, cfg->floor_w, cfg->floor_h);
+    if (lowest == 0 && count > 1)
+        lowest = 1; /* the largest size is no floor */
+    const uint16_t fps = (uint16_t)cfg->fps_limit;
+    const bool dynamic = cfg->dynamic && fps && lowest > chosen && o2n_scene_dynamic(gi);
+    const bool upscaler = o2n_upscaling_member(gi, cfg) >= 0;
 
-    ch->upscaler = o2n_upscaling_member(gi, cfg) >= 0;
-    const O2nSize *picture = ch->upscaler && !gi->upscale_always ? &list[0] : &list[at];
-    ch->pw = picture->w;
-    ch->ph = picture->h;
-    if (gi->scene_step_w) {
-        ch->cap = (uint16_t)((ch->pw - ch->rw) / gi->scene_step_w);
-        ch->steps = (uint16_t)((ch->pw - ch->fw) / gi->scene_step_w);
-    }
+    const O2nSize scene = sizes[chosen], floor = dynamic ? sizes[lowest] : scene;
+    const O2nSize picture = upscaler && !gi->upscale_always ? sizes[0] : scene;
+    const uint8_t aim = gi->scene_aim ? gi->scene_aim : 100;
+    *ch = (O2nSceneChoice){
+        .on = true,
+        .rw = scene.w, .rh = scene.h,
+        .pw = picture.w, .ph = picture.h,
+        .fw = floor.w, .fh = floor.h,
+        .upscaler = upscaler,
+        .cap = (uint16_t)steps_between(gi, picture.w, scene.w),
+        .steps = (uint16_t)steps_between(gi, picture.w, floor.w),
+        .fps = fps,
+        .aim = aim,
+        .fps_budget = (float)fps * 100.0f / (float)aim,
+        .dyn = dynamic,
+    };
     return true;
+}
+
+/* The text for a caller that wants one. */
+static void explain(char *err, size_t errsz, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
+static void explain(char *err, size_t errsz, const char *fmt, ...)
+{
+    if (!err)
+        return;
+    va_list ap;
+    va_start(ap, fmt);
+    o2n_vsnprintf(err, errsz, fmt, ap);
+    va_end(ap);
 }
 
 /* The immediate of a mov wide word, replaced. */
@@ -1999,14 +2017,14 @@ static bool encode_site(const O2nSceneSite *s, uint32_t whole, float real, uint3
         if (s->mode == O2N_SCENE_FPS)
             bits &= ~0xffffu;
         if (bits & 0xffffu) {
-            o2n_snprintf(err, errsz, "scene_size %s+0x%x: float bits 0x%08x exceed a single immediate",
-                         s->site.module, (unsigned)s->site.offset, (unsigned)bits);
+            explain(err, errsz, "scene_size %s+0x%x: float bits 0x%08x exceed a single immediate",
+                    s->site.module, (unsigned)s->site.offset, (unsigned)bits);
             return false;
         }
         imm = bits >> 16;
     } else if (whole > 0xffffu) {
-        o2n_snprintf(err, errsz, "scene_size %s+0x%x: %u does not fit an immediate",
-                     s->site.module, (unsigned)s->site.offset, (unsigned)whole);
+        explain(err, errsz, "scene_size %s+0x%x: %u does not fit an immediate",
+                s->site.module, (unsigned)s->site.offset, (unsigned)whole);
         return false;
     }
     *word = with_imm(w, imm);
@@ -2017,13 +2035,10 @@ int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
                       O2nPatch *out, uint32_t cap, char *err, size_t errsz)
 {
     o2n_scene_choice(gi, cfg, choice);
-    if (err && errsz)
-        err[0] = 0;
+    explain(err, errsz, "%s", "");
     uint32_t n = 0;
     uint32_t interval = choice->fps ? (60u + choice->fps - 1u) / choice->fps : 1u;
-    uint32_t steps_to_floor = 0;
-    if (gi->scene_step_w)
-        steps_to_floor = (uint32_t)(choice->rw - choice->fw) / gi->scene_step_w;
+    const uint32_t steps_to_floor = steps_between(gi, choice->rw, choice->fw);
     for (uint32_t i = 0; i < gi->scene_site_count; i++) {
         const O2nSceneSite *s = &gi->scene_site[i];
         bool needs_dyn = s->mode == O2N_SCENE_DYN || s->mode == O2N_SCENE_FPS ||
@@ -2031,9 +2046,8 @@ int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
         if (needs_dyn && !choice->dyn)
             continue;
         if (n >= cap) {
-            if (err)
-                o2n_snprintf(err, errsz, "scene patch table full at %s+0x%x (capacity %u)",
-                             s->site.module, (unsigned)s->site.offset, (unsigned)cap);
+            explain(err, errsz, "scene patch table full at %s+0x%x (capacity %u)",
+                    s->site.module, (unsigned)s->site.offset, (unsigned)cap);
             return -1;
         }
         O2nPatch p = s->site;
@@ -2090,39 +2104,43 @@ int o2n_scene_patches(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoic
     return (int)n;
 }
 
+/* The first patch whose place a later one writes too, or NULL. */
+static const O2nPatch *written_twice(const O2nPatch *patches, uint32_t count)
+{
+    const O2nPatch *end = patches + count;
+    for (const O2nPatch *p = patches; p != end; p++) {
+        for (const O2nPatch *later = p + 1; later != end; later++) {
+            if (later->offset == p->offset && !strcmp(later->module, p->module))
+                return p;
+        }
+    }
+    return NULL;
+}
+
 int o2n_patch_plan(const O2nGameInfo *gi, const O2nConfig *cfg, O2nSceneChoice *choice,
                    O2nPatch *out, uint32_t cap, uint32_t *scene_words, char *err, size_t errsz)
 {
-    uint32_t n = 0;
+    uint32_t used = 0;
     *scene_words = 0;
-    if (err && errsz)
-        err[0] = 0;
-    for (uint32_t i = 0; i < gi->patch_count; i++) {
-        const O2nPatch *p = &gi->patch[i];
-        if (p->option && !o2n_option_on(gi, cfg, (uint32_t)p->option - 1, NULL))
+    for (const O2nPatch *p = gi->patch; p != gi->patch + gi->patch_count; p++) {
+        if (p->option && !o2n_option_on(gi, cfg, p->option - 1u, NULL))
             continue;
-        if (n >= cap) {
-            if (err)
-                o2n_snprintf(err, errsz, "patch %s+0x%x: no room for it", p->module,
-                             (unsigned)p->offset);
+        if (used == cap) {
+            explain(err, errsz, "patch %s+0x%x: no room for it", p->module, (unsigned)p->offset);
             return -1;
         }
-        out[n++] = *p;
+        out[used++] = *p;
     }
-    int sw = o2n_scene_patches(gi, cfg, choice, out + n, cap - n, err, errsz);
-    if (sw < 0)
+    const int scene = o2n_scene_patches(gi, cfg, choice, out + used, cap - used, err, errsz);
+    if (scene < 0)
         return -1;
-    *scene_words = (uint32_t)sw;
-    n += (uint32_t)sw;
-    for (uint32_t i = 0; i < n; i++) {
-        for (uint32_t j = i + 1; j < n; j++) {
-            if (out[i].offset == out[j].offset && !strcmp(out[i].module, out[j].module)) {
-                if (err)
-                    o2n_snprintf(err, errsz, "%s+0x%x is patched twice", out[i].module,
-                                 (unsigned)out[i].offset);
-                return -1;
-            }
-        }
+    *scene_words = (uint32_t)scene;
+    used += (uint32_t)scene;
+
+    const O2nPatch *twice = written_twice(out, used);
+    if (twice) {
+        explain(err, errsz, "%s+0x%x is patched twice", twice->module, (unsigned)twice->offset);
+        return -1;
     }
-    return (int)n;
+    return (int)used;
 }

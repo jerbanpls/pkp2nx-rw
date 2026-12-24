@@ -21,17 +21,22 @@ uint32_t o2n_romfs_hash(uint32_t parent, const char *name, size_t len)
     return state;
 }
 
+/* The format's own rule for the size of a hash table: below 19 the next odd number,
+ * at least 3; from there on the next that none of these divides. 0: too large. */
 uint32_t o2n_romfs_buckets(uint32_t n)
 {
-    if (n < 3) return 3;
-    uint32_t candidate = n | 1u;
-    if (candidate < 19) return candidate;
-    while (candidate % 3 == 0 || candidate % 5 == 0 || candidate % 7 == 0 ||
-           candidate % 11 == 0 || candidate % 13 == 0 || candidate % 17 == 0) {
-        if (candidate > UINT32_MAX-2) return 0;
-        candidate += 2;
+    static const uint8_t primes[] = {3, 5, 7, 11, 13, 17};
+    if (n < 19) return n < 3 ? 3 : n | 1u;
+    uint64_t size = n | 1u;
+    for (size_t p = 0; p < O2N_ARRAY_SIZE(primes);) {
+        if (size % primes[p]) {
+            ++p;
+        } else {
+            size += 2;
+            p = 0;
+        }
     }
-    return candidate;
+    return size <= UINT32_MAX ? (uint32_t)size : 0;
 }
 
 bool o2n_romfs_span(const O2nRomfsImage *img, uint64_t off, uint64_t len, O2nRomfsSpan *s)
@@ -97,16 +102,13 @@ int o2n_romfs_part_index(const char *name)
 bool o2n_romfs_part_at(const uint64_t *sizes, uint32_t n, uint64_t off, uint32_t *part,
                        uint64_t *in_part, uint64_t *left)
 {
-    for (uint32_t i = 0; i < n; ++i) {
-        if (off < sizes[i]) {
-            *part = i;
-            *in_part = off;
-            *left = sizes[i] - off;
-            return true;
-        }
-        off -= sizes[i];
-    }
-    return false;
+    uint32_t at = 0;
+    for (; at < n && off >= sizes[at]; ++at) off -= sizes[at];
+    if (at == n) return false;
+    *part = at;
+    *in_part = off;
+    *left = sizes[at] - off;
+    return true;
 }
 
 static bool valid_path(const char *path, size_t bytes)
@@ -214,27 +216,39 @@ int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size, O2nRovlEntry 
     return (int)count;
 }
 
+/* The first overlay that does not end before byte off of the entry, as they are
+ * sorted; n if all do. */
+static uint32_t first_overlay(const O2nRovl *ov, uint32_t n, uint32_t entry, uint64_t off)
+{
+    uint32_t first = 0;
+    while (n) { /* so many are left to look at, from first on */
+        uint32_t half = n/2;
+        const O2nRovl *mid = ov + first + half;
+        bool before = mid->entry == entry ? mid->offset + mid->length <= off : mid->entry < entry;
+        first += before ? half+1 : 0;
+        n = before ? n-half-1 : half;
+    }
+    return first;
+}
+
 uint64_t o2n_rovl_piece(const O2nRovl *ov, uint32_t n, uint32_t entry, uint64_t off, uint64_t len,
                         uint64_t *pack, uint32_t *index)
 {
+    const uint32_t at = first_overlay(ov, n, entry, off);
+    const O2nRovl *next = ov + at;
+    uint64_t same = len; /* from off on, bytes that come from one place */
     *pack = UINT64_MAX;
     *index = UINT32_MAX;
-    uint32_t begin = 0, count = n;
-    while (begin < n) {
-        uint32_t mid = begin + (n-begin)/2;
-        const O2nRovl *range = ov+mid;
-        if (range->entry < entry ||
-            (range->entry == entry && range->offset + range->length <= off))
-            begin = mid+1;
-        else n = mid;
+    if (at < n && next->entry == entry) {
+        if (off < next->offset) {
+            same = next->offset - off;
+        } else {
+            *index = at;
+            *pack = next->data + (off - next->offset);
+            same = next->length - (off - next->offset);
+        }
     }
-    if (begin == count || ov[begin].entry != entry) return len;
-    const O2nRovl *hit = ov + begin;
-    if (hit->offset > off) return len < hit->offset-off ? len : hit->offset-off;
-    uint64_t delta = off - hit->offset;
-    *index = begin;
-    *pack = hit->data + delta;
-    return len < hit->length-delta ? len : hit->length-delta;
+    return len < same ? len : same;
 }
 
 /* Boot-time builder. Paths are non-owning slices of the input, including

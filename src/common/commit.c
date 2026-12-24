@@ -9,6 +9,13 @@ O2nCommit g_o2n_commit;
 #define ADD(p,v) __atomic_fetch_add((p),(v),__ATOMIC_RELAXED)
 #define SUB(p,v) __atomic_fetch_sub((p),(v),__ATOMIC_RELAXED)
 
+/* Volatile stores, as the compiler would make a call of memset out of others. */
+static void wipe(void *p,size_t n)
+{
+    volatile unsigned char *byte=p;
+    while (n--) *byte++=0;
+}
+
 static uint64_t chunk_size(const O2nCommit *c)
 {
     return UINT64_C(1)<<c->shift;
@@ -29,9 +36,7 @@ bool o2n_commit_init(O2nCommit *c,uint64_t base,uint64_t cap,uint32_t shift,
     uint64_t alignment=(UINT64_C(1)<<shift)-1;
     if ((base|cap)&alignment) return false;
     PUT(&c->enabled,0);
-    /* Volatile stores keep the freestanding initialization out of libc. */
-    volatile unsigned char *dst=(volatile unsigned char *)c;
-    for (size_t i=0;i<sizeof *c;++i) dst[i]=0;
+    wipe(c,sizeof *c);
     c->base=base;c->cap=cap;c->shift=shift;c->bitmap=bitmap;c->map=map;
     return true;
 }
@@ -352,41 +357,45 @@ O2nReclaimResult o2n_commit_reclaim(O2nCommit *c,uint64_t addr,uint64_t size,con
     if(result==O2N_RECLAIM_DONE)ADD(&c->reclaimed,size/O2N_COMMIT_PAGE);
     return result;
 }
+/* For when nobody else uses the memory: all chunks go, also after a failure, then all
+   that was noted about them. */
 uint32_t o2n_commit_release(O2nCommit *c,O2nCommitMapFn unmap)
 {
-    uint32_t first=0;
-    uint64_t n=c->cap>>c->shift;
-    for(uint64_t i=0;i<n;++i) {
-        if(!test(c->bitmap,i))continue;
-        if(record(c,i))c->zdrop(i);
-        uint32_t rc=unmap(c->base+(i<<c->shift),chunk_size(c));
-        if(!first)first=rc;
-    }
-    for(size_t i=0;i<o2n_commit_bitmap_words(c->cap,c->shift);++i) {
-        PUT(c->bitmap+i,0);
-        if(c->holes)PUT(c->holes+i,0);
-    }
-    c->chunks=c->pre=c->faults=c->repeats=c->reclaimed=0;
-    c->fail_rc=c->fail_count=0;
-    c->fail_addr=c->repeat_far=0;
-    c->repeat_run=c->gave_up=0;
-    c->oom_want=0;
-    c->oom_waits=0;
-    c->pc_other=c->retired_other=c->other_seen=0;
-    for(unsigned i=0;i<O2N_COMMIT_TOP_PCS;++i) {
-        O2nCommitPc *tables[2]={c->pcs+i,c->retired+i};
-        for(unsigned t=0;t<2;++t) {
-            tables[t]->pc=tables[t]->count=0;
-            tables[t]->lr=tables[t]->seen=0;
+    const uint64_t chunks=c->cap>>c->shift;
+    uint32_t failed=0;
+    for(uint64_t word=0;word<chunks;word=next_word(word)) {
+        uint64_t live=LOAD(c->bitmap+word/64)&part(word,chunks);
+        for(;live;live&=live-1) {
+            const uint64_t i=word+(uint64_t)__builtin_ctzll(live);
+            if(record(c,i))c->zdrop(i);
+            const uint32_t rc=unmap(c->base+(i<<c->shift),chunk_size(c));
+            if(!failed)failed=rc;
         }
     }
-    return first;
+    for(uint64_t word=0;word<chunks;word=next_word(word)) {
+        PUT(c->bitmap+word/64,0);
+        if(c->holes)PUT(c->holes+word/64,0);
+    }
+    /* What the chunks did, how maps failed, who waited, and who touched them first.
+       oom_gen goes on: a thread may be asleep on its value. */
+    c->chunks=c->pre=c->faults=c->reclaimed=0;
+    c->repeats=c->repeat_far=c->repeat_run=c->gave_up=0;
+    c->fail_rc=c->fail_count=c->fail_addr=0;
+    c->oom_want=c->oom_waits=0;
+    c->pc_other=c->retired_other=c->other_seen=0;
+    wipe(c->pcs,sizeof c->pcs);
+    wipe(c->retired,sizeof c->retired);
+    return failed;
 }
 
+static bool same_place(const O2nCommitPc *a,const O2nCommitPc *b)
+{
+    return a->pc==b->pc && a->lr==b->lr;
+}
 static void insert_pc(O2nCommitPc *out,uint32_t *used,uint32_t capacity,O2nCommitPc p)
 {
     if(!capacity||!p.count)return;
-    for(uint32_t i=0;i<*used;++i)if(out[i].pc==p.pc&&out[i].lr==p.lr){
+    for(uint32_t i=0;i<*used;++i)if(same_place(out+i,&p)){
         p.count+=out[i].count;
         for(uint32_t j=i+1;j<*used;++j)out[j-1]=out[j];
         --*used;break;
@@ -412,20 +421,24 @@ uint32_t o2n_commit_top_pcs(const O2nCommit *c,O2nCommitPc *out,uint32_t n,uint6
     if(other)*other=c->pc_other+c->retired_other;
     return n;
 }
-/* Keep the largest counts: a full table gives up its smallest entry, or the
-   new one if that is no larger. What goes counts as other. */
+/* Notes a place in the table of quiet ones, which keeps the largest counts: a new
+   one takes the smallest one's entry, if it has more itself. Whichever does not
+   stay counts as other. */
 static void retire(O2nCommit *c,O2nCommitPc p)
 {
-    O2nCommitPc *least=c->retired;
-    for(unsigned i=0;i<O2N_COMMIT_TOP_PCS;++i) {
-        O2nCommitPc *r=c->retired+i;
-        if(r->count&&r->pc==p.pc&&r->lr==p.lr) {r->count+=p.count;return;}
-        if(r->count<least->count)least=r;
+    O2nCommitPc *const end=c->retired+O2N_COMMIT_TOP_PCS,*smallest=c->retired,*r=c->retired;
+    while(r!=end && !same_place(r,&p)) {
+        if(r->count<smallest->count)smallest=r;
+        ++r;
     }
-    if(least->count>=p.count) {c->retired_other+=p.count;return;}
-    c->retired_other+=least->count;
-    p.seen=0;
-    *least=p;
+    if(r!=end) {
+        r->count+=p.count;
+    } else if(p.count>smallest->count) {
+        c->retired_other+=smallest->count;
+        *smallest=(O2nCommitPc){.pc=p.pc,.lr=p.lr,.count=p.count};
+    } else {
+        c->retired_other+=p.count;
+    }
 }
 uint32_t o2n_commit_window_pcs(O2nCommit *c,O2nCommitPc *out,uint32_t n,uint64_t *other)
 {
