@@ -361,8 +361,7 @@ static bool layout_make(const NvnTex *t, uint32_t cut, DkImageLayout *out)
     return true;
 }
 
-bool o2n_nvn_layout(
-const NvnTex *t, DkImageLayout *out)
+bool o2n_nvn_layout(const NvnTex *t, DkImageLayout *out)
 {
     return layout_make(t, 0, out);
 }
@@ -3961,8 +3960,7 @@ static void feed_fence_waited(uint32_t slot, uint64_t end, uint64_t took)
     __atomic_add_fetch(&g_nvn_feed.wait.ticks, took, __ATOMIC_RELAXED);
 }
 
-static int nvnSyncWait(
-const NvnSync *s, uint64_t timeout)
+static int nvnSyncWait(const NvnSync *s, uint64_t timeout)
 {
     uint32_t slot = sync_slot(s), state = 0;
     const NvnSyncHost *h = slot ? &g_nvn.syncs[slot - 1] : NULL;
@@ -8477,36 +8475,22 @@ static bool whole_level(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
 /* Of two textures with the same compressed blocks, one is some levels larger
    than the other (texture_size), and the game copies a whole level to the
    level of the same number: it has to go to the level of the same size
-   (o2n/levelshift.h). False: there is none, so no copy. */
-static bool level_match(const NvnTex *s, const RecTarget *from, const NvnCopyRegion *sr,
-                        const NvnTex *d, RecTarget *to, NvnCopyRegion *dr)
+   (o2n/levelshift.h). The answer: O2N_LS_ASIS, the copy is right as it is;
+   O2N_LS_DROP, there is no such level; else it goes *up levels on from
+   *level. */
+static int copy_shift(const NvnTex *s, const NvnTex *d, const RecCopyT2T *copy, uint32_t *level,
+                      uint32_t *up)
 {
-    uint32_t level, dst_level, up = 0;
-    if (!from->tex || !to->tex || !whole_level(s, &from->view, sr, &level) ||
-        !whole_level(d, &to->view, dr, &dst_level) || level != dst_level ||
-        sr->depth != dr->depth) {
-        return true;
-    }
     const uint32_t block = format_block(s->format);
-    if (block == 0x11 || block != format_block(d->format)) {
-        return true;
+    uint32_t dst_level;
+    if (!copy->src.tex || !copy->dst.tex || copy->sr.depth != copy->dr.depth || block == 0x11 ||
+        block != format_block(d->format) || !whole_level(s, &copy->src.view, &copy->sr, level) ||
+        !whole_level(d, &copy->dst.view, &copy->dr, &dst_level) || *level != dst_level) {
+        return O2N_LS_ASIS;
     }
-    int shift = o2n_level_shift((uint32_t)s->width, (uint32_t)s->height, at_least_one(s->levels),
-                                (uint32_t)d->width, (uint32_t)d->height,
-                                at_least_one(d->levels), level, &up);
-    if (shift == O2N_LS_ASIS) {
-        return true;
-    }
-    if (shift == O2N_LS_DROP) {
-        return false;
-    }
-    to->view.set |= NVN_VIEW_LEVELS;
-    to->view.base_level = (uint8_t)(level + up);
-    to->view.nlevels = 1;
-    dr->width = sr->width;
-    dr->height = sr->height;
-    tex_skip(d, up);
-    return true;
+    return o2n_level_shift((uint32_t)s->width, (uint32_t)s->height, at_least_one(s->levels),
+                           (uint32_t)d->width, (uint32_t)d->height, at_least_one(d->levels),
+                           *level, up);
 }
 
 /* Records a copy between textures; d is the one it writes. */
@@ -8526,9 +8510,20 @@ static void nvnCommandBufferCopyTextureToTexture(O2nNvnCmd *c, const NvnTex *s, 
 {
     RecCopyT2T copy = {.src = target(s, sv), .dst = target(d, dv), .sr = *sr, .dr = *dr,
                        .flags = (uint32_t)flags, .mark = REC_T2T_COPY};
-    if (level_match(s, &copy.src, sr, d, &copy.dst, &copy.dr)) {
-        put_t2t(c, d, &copy);
+    uint32_t level = 0, up = 0;
+    const int shift = copy_shift(s, d, &copy, &level, &up);
+    if (shift == O2N_LS_DROP) {
+        return;
     }
+    if (shift != O2N_LS_ASIS) {
+        copy.dst.view.set |= NVN_VIEW_LEVELS;
+        copy.dst.view.base_level = (uint8_t)(level + up);
+        copy.dst.view.nlevels = 1;
+        copy.dr.width = sr->width;
+        copy.dr.height = sr->height;
+        tex_skip(d, up);
+    }
+    put_t2t(c, d, &copy);
 }
 
 /* The Tiled ones too: on the console they do the same within its tiled
@@ -8741,6 +8736,29 @@ static size_t queue_memory_used(NvnQueue *q)
     return 0;
 }
 
+/* One call to the service thread: n requests, of which the first is number
+   `first` of the game's. */
+enum { MAP_BATCH = 16 };
+static bool map_batch(const NvnPool *p, const NvnMapRequest *req, uint32_t n, int first)
+{
+    NvnVmapReq batch[MAP_BATCH];
+    for (uint32_t i = 0; i < n; i++) {
+        const NvnPool *const phys = req[i].phys; /* NULL: unmap */
+        if (phys && !pool_host(phys)) {
+            ONCE("NVN: MapVirtual: there is no memory pool in request %d, so it fails",
+                 first + (int)i);
+            return false;
+        }
+        batch[i] = (NvnVmapReq){.pslot = phys ? phys->slot : 0,
+                                .storage_class = req[i].storage_class,
+                                .poff = req[i].poff,
+                                .voff = req[i].voff,
+                                .size = req[i].size};
+    }
+    NvnCall c = {.op = NC_VMAP, .a = {p->slot, n}, .p = {batch}};
+    return rpc(&c) == 0;
+}
+
 /* Maps parts of memory pools into a virtual one. The service thread does it
    (nvn_vpool.c), some requests at a time; at the first that fails this stops,
    and those before it stay mapped. */
@@ -8754,25 +8772,10 @@ static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const NvnMapRequest *req)
              n, p ? p->slot : 0, p ? p->flags : 0);
         return false;
     }
-    NvnVmapReq some[16];
-    uint32_t have = 0;
-    for (int i = 0; i < n; i++) {
-        const NvnPool *phys = req[i].phys; /* NULL: unmap */
-        if (phys && !pool_host(phys)) {
-            ONCE("NVN: MapVirtual: there is no memory pool in request %d, so it fails", i);
+    for (uint32_t at = 0, all = (uint32_t)n; at < all; at += MAP_BATCH) {
+        const uint32_t left = all - at;
+        if (!map_batch(p, &req[at], left < MAP_BATCH ? left : MAP_BATCH, (int)at)) {
             return false;
-        }
-        some[have++] = (NvnVmapReq){.pslot = phys ? phys->slot : 0,
-                                    .storage_class = req[i].storage_class,
-                                    .poff = req[i].poff,
-                                    .voff = req[i].voff,
-                                    .size = req[i].size};
-        if (have == sizeof(some) / sizeof(some[0]) || i == n - 1) {
-            NvnCall c = {.op = NC_VMAP, .a = {p->slot, have}, .p = {some}};
-            if (rpc(&c)) {
-                return false;
-            }
-            have = 0;
         }
     }
     return true;
@@ -8865,14 +8868,15 @@ static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegio
         texels_move(t, v, r, data, read);
         return;
     }
+    NvnCopyRegion part = {.x = r->x, .width = r->width, .depth = 1};
     for (uint32_t z = 0; z < depth; z++) {
-        NvnCopyRegion part = {r->x, r->y, r->z + (int32_t)z, r->width, (int32_t)bh, 1};
-        int32_t left = r->height;
-        for (uint32_t y = 0; y < rows; y++) {
+        uint8_t *at = data + z * image;
+        part.z = r->z + (int32_t)z;
+        for (int32_t y = 0; y < r->height; y += (int32_t)bh, at += row) {
+            const int32_t left = r->height - y;
+            part.y = r->y + y;
             part.height = left < (int32_t)bh ? left : (int32_t)bh;
-            texels_move(t, v, &part, data + z * image + y * row, read);
-            part.y += (int32_t)bh;
-            left -= (int32_t)bh;
+            texels_move(t, v, &part, at, read);
         }
     }
 }
@@ -8950,8 +8954,7 @@ static int64_t view_offset(NvnTex t, const NvnView *v)
     return (int64_t)begin;
 }
 
-static int64_t nvnTextureGetViewOffset(
-const NvnTex *t, const NvnView *v)
+static int64_t nvnTextureGetViewOffset(const NvnTex *t, const NvnView *v)
 {
     return t && t->magic == NVN_TEX_MAGIC ? view_offset(*t, v) : 0;
 }
@@ -9337,21 +9340,21 @@ static bool dlss_regions(const NvnDlssNet *n, const NvnDlssParams *p, NvnCopyReg
 static void dlss_log(NvnDlssNet *n, const NvnDlssParams *p, const NvnCopyRegion *s,
                      const NvnCopyRegion *d)
 {
-    static uint32_t lines, last;
+    static uint32_t last;
     const NvnTex *const in = p->tex[DLSS_COLOR], *const out = p->tex[DLSS_OUTPUT];
     const uint32_t sizes = (uint32_t)s->width * 2654435761u ^ (uint32_t)s->height * 40503u ^
                            (uint32_t)d->width * 97u ^ (uint32_t)d->height ^
                            (uint32_t)in->format << 24;
     const bool same = __atomic_exchange_n(&last, sizes, __ATOMIC_RELAXED) == sizes;
     const uint64_t evals = COUNT(n->evals, 1);
-    if ((same && evals != 1) || __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= 32) {
-        return;
+    if (!same || evals == 1) {
+        LOG_SOME(32, O2N_INFO,
+                 "NVN: DLSS network %u: in its place a filtered copy of %dx%d at %d,%d of texture "
+                 "%u (%dx%d, format 0x%x) to %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
+                 n->serial, s->width, s->height, s->x, s->y, in->slot, in->width, in->height,
+                 in->format, d->width, d->height, d->x, d->y, out->slot, out->width, out->height,
+                 out->format, p->reset ? "; the game starts its history anew" : "");
     }
-    O2N_INFO("NVN: DLSS network %u: in its place a filtered copy of %dx%d at %d,%d of texture %u "
-             "(%dx%d, format 0x%x) to %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
-             n->serial, s->width, s->height, s->x, s->y, in->slot, in->width, in->height,
-             in->format, d->width, d->height, d->x, d->y, out->slot, out->width, out->height,
-             out->format, p->reset ? "; the game starts its history anew" : "");
 }
 
 /* The stand-in for a network's evaluation. */
