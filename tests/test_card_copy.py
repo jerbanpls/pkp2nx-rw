@@ -21,6 +21,8 @@ from unittest.mock import patch
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO / "scripts"), str(REPO / "tests")]
 import sdftp  # noqa: E402
+from card_core import CardError  # noqa: E402
+from card_ftp import connect_from_env  # noqa: E402
 import sdftp_romfs  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
@@ -88,6 +90,11 @@ class Case(unittest.TestCase):
 
 
 class Ftp(Case):
+    def test_a_name_that_can_be_no_address_is_said_in_words(self):
+        with patch.dict(os.environ, {"O2N_FTP_HOST": "a" * 80}):
+            with self.assertRaisesRegex(CardError, "is not an address"):
+                connect_from_env()
+
     def test_order_of_one_file(self):
         server = self.serve()
         self.assertEqual(self.sdftp("push-nsp", self.profile)[0], 0)

@@ -12,6 +12,11 @@ released.
   open, the Pokedex and the crafting search showed "Save" where "Search" belongs
   (issue #18). Only the name and the button picture were wrong: nothing was saved
   from there. Tried on a Switch V2 with game version 3.0.0.
+- **Desktop app: "Change the work folder…" offers the right folder.** It opened one
+  level too deep; choosing that folder as it was made a half-built shader pack or
+  movie pack seem lost.
+- **Desktop app: clear messages** for a console address that is none and for
+  "Remove…" with nothing ticked.
 
 ## PKP1.4-pre2
 

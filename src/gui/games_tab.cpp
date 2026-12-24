@@ -624,8 +624,10 @@ void askBeforeRemoving(const std::shared_ptr<Removal>& removal, const std::strin
         lines.push_back("On the console: " + joined(removal->cardTitles, ", "));
     if (!removal->pcIds.empty())
         lines.push_back("On this computer: " + joined(removal->pcTitles, ", "));
-    if (lines.empty())
+    if (lines.empty()) {
+        alert("Nothing removed", "Tick what should go first.");
         return;
+    }
     const bool whole           = removal->uninstall;
     const std::string question = (whole ? "Uninstall " : "Remove from ") + name + "?";
     confirm(question, joined(lines, "\n"), whole ? "Uninstall" : "Remove",
@@ -1833,9 +1835,9 @@ class ShaderStep : public EngineStep
         });
         // A build needs a drive with much room.
         workFolder = button("Change the work folder…", Kind::Secondary, [folder = folder] {
-            const std::string& set = settings().work;
+            // The folder of all games: "work" is this game's own, deeper in it.
             pick(Pick::Folder, "Where shader packs are built",
-                 set.empty() ? dirName(stateTask(folder).result["work"].str()) : set,
+                 stateTask(folder).result["work_root"].str(),
                  [folder](const std::string& path) {
                      if (path.empty()) {
                          return;

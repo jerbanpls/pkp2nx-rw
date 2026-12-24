@@ -27,6 +27,9 @@ def connect_from_env():
     link = FTP()
     try:
         link.connect(host, port, timeout=20)
+    except UnicodeError:  # a name that can be no address, before any lookup
+        raise CardError("%s is not an address. Enter the one the FTP app on the console shows."
+                        % host) from None
     except OSError as e:
         raise CardError("cannot reach %s:%d (%s). Is the FTP app running on the console?" %
                         (host, port, e))

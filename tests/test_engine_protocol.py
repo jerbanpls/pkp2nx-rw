@@ -53,6 +53,13 @@ class EngineProtocol(unittest.TestCase):
         with open(local) as f:
             self.assertIn("# shader_pack = \n", f.read())
 
+    def test_state_names_the_work_folder_of_all_games(self):
+        """The app offers it as the folder to change; "work" is this game's own, deeper in it."""
+        self.repo = ROOT  # needs the shader tools; it only reads
+        data = self.run_engine("state", "pokopia")["data"]
+        self.assertEqual(data["work_root"], os.path.join(self.tmp, "work"))
+        self.assertTrue(data["work"].startswith(data["work_root"] + os.sep))
+
     def test_remove_local_takes_only_the_apps_own_pack(self):
         own = os.path.join(self.tmp, "work", "made-up", "shaders.pack")
         chosen = os.path.join(self.tmp, "mine", "shaders.pack")

@@ -141,7 +141,8 @@ def cmd_state(args):
             "needs": [] if console.get("status") in ("ok", None) else [console["title"]]}
     return {"game": info, "steps": steps.rows, "next": upcoming, "job": job,
             "movies": movies, "warnings": warnings,
-            "work": work.job_dir(folder), "copy": copy, "nsp": profiles.nsp_path(info),
+            "work": work.job_dir(folder), "work_root": work.work_root(), "copy": copy,
+            "nsp": profiles.nsp_path(info),
             "dump_choices": dumps.dump_choices(info),
             "pack_target": work.pack_target(folder, work.work_version(folder)) or
             os.path.join(work.job_dir(folder), "shaders.pack"),
