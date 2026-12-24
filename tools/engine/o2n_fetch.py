@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PKP2NX contributors
-"""The desktop app's download helper: it fetches a checkout, that checkout's
-prebuilt tools and newer versions of the app from GitHub. The app ships it in
-engine/ beside the executable, so it runs without a checkout and needs nothing
-but Python's standard library.
+"""The desktop app's download helper: it fetches a checkout and newer
+versions of the app from GitHub. The app ships it in engine/ beside the
+executable, so it runs without a checkout and needs nothing but Python's
+standard library.
 
 Its output is the engine's JSON lines (o2n_engine.py): "hello", then any
 number of "log" and "progress", one "result" or "error", and "end".
@@ -19,10 +19,6 @@ usage: o2n_fetch.py <command> [args]
       the checkout of a tag or branch, as <dir>/<repo>-<12 digits of commit>.
       The ref becomes a commit first; the archive of that commit must name it.
       .o2n-source.json in the checkout records where it came from.
-  toolkit <checkout>
-      the prebuilt tools of the release the checkout was made from, verified
-      against the release's SHA256SUMS and the toolkit's manifest (same commit,
-      same system, one hash per file)
   bundled <payload> <dir>
       installs what the app carries (payload.json, source archive, tools and a
       Python), verified against payload.json, into <dir>/python/<name> and
@@ -378,20 +374,6 @@ def install_source(archive, sha, target, work, record, what):
     os.rename(fresh, target)
 
 
-def read_source(checkout):
-    """The record install_source left."""
-    record = read_json(os.path.join(checkout, SOURCE_FILE))
-    if not isinstance(record, dict):
-        raise Failure("not_downloaded", "This app did not download %s: it has no %s."
-                      % (checkout, SOURCE_FILE), "Build the tools from source instead (Setup).")
-    empty = [key for key in ("owner", "repo", "ref", "commit")
-             if not isinstance(record.get(key), str) or not record[key]]
-    if empty:
-        raise Failure("not_downloaded", "%s of %s does not say the %s."
-                      % (SOURCE_FILE, checkout, empty[0]))
-    return record
-
-
 # --- Toolkit ------------------------------------------------------------------
 
 def read_manifest(zf, asset):
@@ -657,40 +639,6 @@ def cmd_source(repository, ref, parent):
     return {"dir": target, "commit": commit, "existing": there}
 
 
-def cmd_toolkit(checkout):
-    checkout = user_path(checkout)
-    source = read_source(checkout)
-    ref, kit = source["ref"], toolkit_asset()
-    github = GitHub("%s/%s" % (source["owner"], source["repo"]))
-    try:
-        files = github.files_of(ref)
-        lacks = [name for name in (kit, "SHA256SUMS") if name not in files]
-        why = "Release %s comes without %s." % (ref, lacks[0]) if lacks else None
-    except Failure as failure:
-        if failure.code != "not_found":
-            raise
-        why = "Only releases have prebuilt tools, and %s is none." % ref
-    if why:
-        raise Failure("no_toolkit", why, "Build the tools from source (Setup).")
-
-    with scratch_dir(".o2n-toolkit-", checkout) as work:
-        def fetch(name, text):
-            path = os.path.join(work, name)
-            return path, download(files[name]["browser_download_url"], path, "toolkit", text)[1]
-
-        listing, _ = fetch("SHA256SUMS", "SHA256SUMS")
-        with open(listing, encoding="utf-8", errors="replace") as f:
-            expected = parse_sums(f).get(kit)
-        if expected is None:
-            raise Failure("bad_toolkit", "SHA256SUMS of %s does not list %s." % (ref, kit))
-        packed, digest = fetch(kit, "the prebuilt tools")
-        if digest != expected:
-            raise Failure("hash_mismatch", "%s is not the file that SHA256SUMS lists." % kit,
-                          "Try once more. If it happens again, tell the makers of the release.")
-        installed = install_toolkit(packed, kit, digest, checkout, source, work)
-    return {"installed": installed, "commit": source["commit"], "ref": ref}
-
-
 # --- Newer versions -----------------------------------------------------------
 
 def version_key(text):
@@ -901,7 +849,6 @@ COMMANDS = {
     "hello": (dict, ""),
     "repo": (cmd_repo, "<owner/repo>"),
     "source": (cmd_source, "<owner/repo> <ref> <dir>"),
-    "toolkit": (cmd_toolkit, "<checkout>"),
     "bundled": (cmd_bundled, "<payload> <dir>"),
     "updates": (cmd_updates, "<owner/repo> <version> [--testing]"),
     "app-update": (cmd_app_update, "<owner/repo> <version> <dir> [--testing]"),

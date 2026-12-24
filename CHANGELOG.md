@@ -29,6 +29,12 @@ are kept.
   the whole computer to a halt.
 - **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
   so a copied log does not tell your account name.
+- **Desktop app: on a small laptop screen the window fits above the task bar.** Its lowest buttons were
+  hidden behind it.
+- **Desktop app: a missing tool of the app, such as ffmpeg, is put back** when the app
+  starts, or with **Use it at this app's version** under Setup.
+- **Desktop app: Copy the title only** shows its progress, a Stop button and, if it
+  fails, the reason.
 
 ## PKP1.4-pre3
 

@@ -21,7 +21,7 @@ USB_HELPER = "external/bin/o2n-mtp.exe"
 README = r"""Extract this ZIP and open bin\pkp2nx-gui.exe.
 The first start puts the tools and Python that are in here into your user data
 folder, unless you already use a checkout of your own. To change from that one to
-these tools later, open Setup and choose Use bundled tools.
+these tools later, open Setup and press Use it at this app's version.
 To keep settings and data next to the program instead (portable mode), create an
 empty file portable.txt beside pkp2nx-gui.exe: they go into the folder data there.
 O2N_DATA_DIR can name another place.

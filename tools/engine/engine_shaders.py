@@ -25,6 +25,7 @@ LOG_KEEP = 20 << 20  # a longer job log becomes job.log.1 at the next build
 # chosen while it gets going.
 JOB_DUMP_ENV = "O2N_JOB_EXEFS"
 START_WAIT = 30
+LOCK_WAIT = 1.0
 COMPILE_EARLY = "largest shaders first, so the count starts slow and speeds up later"
 _ALREADY = "The shader pack is being built already."
 _ENDED = "The build ended at once."
@@ -354,7 +355,8 @@ def cmd_job_run(args):
     home = work.job_dir(folder)
     os.makedirs(home, exist_ok=True)
     lock = work.JobLock(home)
-    if not lock.acquire():
+    # job_running() has the lock for a moment to see whether it is free.
+    if not lock.acquire(wait=LOCK_WAIT):
         raise core.Failure("running", _ALREADY)
     try:
         log = os.path.join(home, work.JOB_LOG)

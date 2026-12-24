@@ -720,14 +720,16 @@ bool checkoutHasRuntime(const std::string& repo)
 }
 
 // Whether the version that comes with the app is unpacked whole: nothing has to be downloaded or
-// built then.
+// built then. The record of its tools names every file that has to be there.
 bool bundledToolsReady()
 {
-    const std::string checkout = payloadCheckout(), python = payloadJson()["python"].str();
-    if (!checkoutHasRuntime(checkout) || python.empty())
-        return false;
-    const auto build = fromUtf8(checkout) / "build";
-    return isRegularFile(build / "PKP2NX.nro") && isRegularFile(build / "PKP2NX-Rescue.nro") &&
+    const std::string python = payloadJson()["python"].str();
+    const auto checkout = fromUtf8(payloadCheckout());
+    const auto files = readJson(checkout / "external/toolkit.json").value_or(json::Value{})["files"].o;
+    return !python.empty() && !files.empty() &&
+           std::all_of(files.begin(), files.end(), [&](const auto& file) {
+               return isRegularFile(checkout / fromUtf8(file.first));
+           }) &&
            isRegularFile(fromUtf8(dataDir()) / "python" / fromUtf8(python) / kOwnPython);
 }
 
