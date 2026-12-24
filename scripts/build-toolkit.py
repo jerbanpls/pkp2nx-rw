@@ -119,9 +119,8 @@ def add_switch_files(contents, folder):
     except (OSError, ValueError) as e:
         die("build/pkp2nx-game.nso cannot be read (%s)" % e)
     if lacking:
-        die("build/pkp2nx-game.nso was built without Ounce2NX's uam, so its present upscalers are "
-            "off: build external/bin/o2n-uam (scripts/build-shader-tools.sh --uam-only), then "
-            "make clean and make")
+        die("this build/pkp2nx-game.nso has no upscalers, because our uam was not there when it was "
+            "made. Run scripts/build-shader-tools.sh --uam-only, make clean, make")
     for name in ("PKP2NX.nro", "PKP2NX-Rescue.nro", o2n_payload.INDEX):
         contents.add("build/" + name, folder / name, "make app")
     o2n_payload.verify(folder)
@@ -160,8 +159,8 @@ def add_translator(contents):
         if name not in contents_of:
             die("%s%s is missing (make shader-tools)" % (XLATE, name))
     if contents_of.isdisjoint(["coreclr.dll"] if EXE else ["libcoreclr.so", "libcoreclr.dylib"]):
-        die("external/xlate does not carry the .NET runtime (O2N_XLATE_SELF_CONTAINED=1 "
-            "make shader-tools)")
+        die("the translator in external/xlate would need an installed .NET; build it once more with "
+            "O2N_XLATE_SELF_CONTAINED=1 make shader-tools")
     contents.tree(XLATE, folder, skip=lambda file: file.suffix == ".pdb" or file.name == ".o2n-stamp")
 
 

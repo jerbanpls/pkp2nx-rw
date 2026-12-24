@@ -266,18 +266,20 @@ def game_program_id(exefs):
 
 def check_title_id(tid, exefs, local_ini):
     """The title must be an application, and not the game itself."""
+    problem = None
     if not FIRST_APPLICATION <= tid <= LAST_APPLICATION:
-        die("title_id %016x is outside the application range %016x..%016x"
-            % (tid, FIRST_APPLICATION, LAST_APPLICATION))
-    if tid % 2 ** ADDON_BITS:
-        die("title_id %016x: the low 13 bits must be zero (base application)" % tid)
+        problem = "applications have IDs from %016x to %016x" % (FIRST_APPLICATION, LAST_APPLICATION)
+    elif tid & (1 << ADDON_BITS) - 1:
+        problem = "the last %d bits of an application's ID are 0" % ADDON_BITS
+    elif exefs and tid == game_program_id(exefs):
+        problem = "this is the game itself; the title needs an ID of its own"
+    if problem:
+        die("title_id %016x: %s" % (tid, problem))
     if not exefs:
         # Fine: `new` picked an ID that is not the game's, and that one is
         # the same in every dump.
-        print("pack-game: no exefs in %s: the title ID is not compared with the game's "
-              "own program ID again" % local_ini)
-    elif game_program_id(exefs) == tid:
-        die("title_id %016x is the game's own program ID; use a separate one" % tid)
+        print("pack-game: %s names no exefs, so nobody checks that title_id is not the game's own"
+              % local_ini)
 
 
 def check_dump(path, prof):
@@ -372,9 +374,8 @@ def runtime_version():
 
 
 NO_UPSCALERS = (
-    "%s was built without Ounce2NX's uam, so its upscalers are off: build external/bin/o2n-uam "
-    "(scripts/build-shader-tools.sh --uam-only), then run 'make' again (O2N_STOCK_UAM=1 packs it "
-    "anyway)")
+    "%s has no upscalers, because our uam was not there when it was made: run "
+    "scripts/build-shader-tools.sh --uam-only and then 'make'. O2N_STOCK_UAM=1 packs it as it is")
 
 
 def check_runtime(nso):
@@ -418,11 +419,12 @@ def _find_packer():
 
 
 def _find_keys():
-    keys = o2n_profile.user_path(os.environ.get("O2N_KEYS"))
-    keys = keys or os.path.expanduser("~/.switch/prod.keys")
-    if not os.path.isfile(keys):
-        die("keyset not found at %s; set O2N_KEYS to a keyset from your own console" % keys)
-    return keys
+    chosen = o2n_profile.user_path(os.environ.get("O2N_KEYS"))
+    keys = Path(chosen) if chosen else Path.home() / ".switch" / "prod.keys"
+    if not keys.is_file():
+        die("there is no key file %s. Dump the keys of your own console, and name the file in "
+            "O2N_KEYS" % keys)
+    return str(keys)
 
 
 def _packer_reads(line):

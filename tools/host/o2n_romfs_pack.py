@@ -22,6 +22,7 @@ A pack is game data from your own dump. Keep it out of the source tree.
 Exit code: 0 fine, 1 failed, 2 wrong command line.
 """
 
+import argparse
 import hashlib
 import json
 import os
@@ -253,16 +254,18 @@ def read_index(path):
 
 
 def main(argv):
-    if len(argv) != 2:
-        print(__doc__, file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("romfs", help="the dump's romfs folder")
+    parser.add_argument("out", help="the folder to put the pack in")
+    where = parser.parse_args(argv)
     try:
-        parts, written = build(*argv)
-    except (OSError, Error) as e:
-        print("o2n_romfs_pack: error: %s" % e, file=sys.stderr)
+        parts, written = build(where.romfs, where.out)
+    except (OSError, Error) as problem:
+        sys.stderr.write("o2n_romfs_pack: error: %s\n" % problem)
         return 1
-    if not written:
-        print("romfs pack: %s is up to date (%s)" % (argv[1], parts_text(len(parts))))
+    if written:
+        return 0
+    print("romfs pack: %s is up to date (%s)" % (where.out, parts_text(len(parts))))
     return 0
 
 
