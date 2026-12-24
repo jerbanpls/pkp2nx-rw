@@ -60,8 +60,8 @@ HELP = {
     "ffmpeg": {
         "linux": "ffmpeg with libvpx (VP9): your package manager",
         "macos": "ffmpeg with libvpx (VP9): 'brew install ffmpeg'",
-        "windows": "The Windows app brings its own ffmpeg: install the app's tools again (Setup, "
-                   "Use bundled tools), or put ffmpeg with libvpx (VP9) on the PATH",
+        "windows": "The Windows app brings its own ffmpeg: under Setup, press Use it at this app's "
+                   "version. If that button is not there, put ffmpeg with libvpx (VP9) on the PATH",
     },
     "usb": {
         "linux": "Install glib2 and gvfs-mtp (gio) for copies over USB; FTP needs nothing",

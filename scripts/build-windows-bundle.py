@@ -162,7 +162,7 @@ def build(toolkit_dir, out, source_tree=None):
             "Extract this ZIP and open bin\\pkp2nx-gui.exe.\n"
             "First launch installs the included tools and Python into your user data folder "
             "if no usable checkout is configured.\n"
-            "To switch from an existing checkout, open Setup and select Use bundled tools.\n"
+            "To switch from an existing checkout, open Setup and press Use it at this app's version.\n"
             "For portable mode, create portable.txt next to pkp2nx-gui.exe to keep settings "
             "and data in the data folder beside the executable. O2N_DATA_DIR can set another location.\n"
             "Licences are in bin\\resources\\licenses.\n",

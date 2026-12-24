@@ -758,13 +758,18 @@ bool checkoutHasRuntime(const std::string& repo)
 
 bool bundledToolsReady()
 {
-    std::string pc = payloadCheckout();
-    if (!checkoutHasRuntime(pc))
+    // All that was installed has to be there still; the record of it names the files.
+    const std::filesystem::path pc = fromUtf8(payloadCheckout());
+    std::ifstream in(pc / "external/toolkit.json");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    json::Value record;
+    if (!json::parse(text, record) || record["files"].o.empty())
         return false;
-    if (!isRegularFile(fromUtf8(pc) / "build/PKP2NX.nro"))
-        return false;
-    if (!isRegularFile(fromUtf8(pc) / "build/PKP2NX-Rescue.nro"))
-        return false;
+    for (const auto& file : record["files"].o)
+    {
+        if (!isRegularFile(pc / fromUtf8(file.first)))
+            return false;
+    }
     std::string pyDir = payloadJson()["python"].str();
     if (pyDir.empty())
         return false;
