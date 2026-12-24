@@ -2636,47 +2636,57 @@ static uint32_t blend_factor_hw(uint32_t f)
     return (f & 31) | (f > 31 ? 0xc000u : 0);
 }
 
-/* Binds b as the blend state of target id, with its own alpha destination
-   factor. deko3d's dkCmdBufBindBlendStates puts the colour one in its place
-   (FuncAlphaDst = dstColorBlendFactor), so where they differ the alpha that
-   is written is wrong: a mask with colour Zero/One and alpha One/Zero adds to
-   the destination. The call has just written 7 words that end at its command
-   position (CmdBuf::m_cmdPos, 112 bytes into the object); if they are what
-   this deko3d writes, the last is put right. If not it is another deko3d,
-   which is left alone. */
-static void bind_blend(DkCmdBuf cb, uint32_t id, const DkBlendState *b)
+/* The 7 words with which this deko3d sets the blend state of target id: the
+   method's head, then the state, where the alpha destination factor is the
+   colour one's by mistake (FuncAlphaDst = dstColorBlendFactor). */
+enum { BLEND_WORDS = 7, BLEND_ALPHA_DST = BLEND_WORDS - 1 };
+static void blend_words(uint32_t w[BLEND_WORDS], uint32_t id, const DkBlendState *b)
 {
-    dkCmdBufBindBlendStates(cb, id, b, 1);
-    if (b->dstColorBlendFactor == b->dstAlphaBlendFactor) {
+    w[0] = 0x20060000u | ((0x781u + 8 * id) & 0x1fff);
+    w[1] = b->colorBlendOp;
+    w[2] = blend_factor_hw(b->srcColorBlendFactor);
+    w[3] = blend_factor_hw(b->dstColorBlendFactor);
+    w[4] = b->alphaBlendOp;
+    w[5] = blend_factor_hw(b->srcAlphaBlendFactor);
+    w[BLEND_ALPHA_DST] = w[3];
+}
+
+/* deko3d wrote b for target id just now, and b has an alpha destination
+   factor of its own: puts that in. Without it the alpha that is written is
+   wrong: a mask with colour Zero/One and alpha One/Zero adds to the
+   destination. The words end at the command position (CmdBuf::m_cmdPos, 112
+   bytes into the object). If they are not the ones expected it is another
+   deko3d, which is left alone. */
+static __attribute__((noinline)) void blend_alpha_fix(DkCmdBuf cb, uint32_t id,
+                                                      const DkBlendState *b)
+{
+    uint32_t want[BLEND_WORDS], *end;
+    memcpy(&end, (const uint8_t *)cb + 112, sizeof(end));
+    uint32_t *const got = end ? end - BLEND_WORDS : NULL;
+    const uint32_t alpha = blend_factor_hw(b->dstAlphaBlendFactor);
+    blend_words(want, id, b);
+    if (got && !memcmp(got, want, sizeof(want))) {
+        got[BLEND_ALPHA_DST] = alpha;
+        ONCE_INFO("NVN: deko3d puts the colour factor where a blend state's alpha destination "
+                  "factor belongs, which is put right from here on; seen first with target %u, "
+                  "colour %u/%u, alpha %u/%u",
+                  id, b->srcColorBlendFactor, b->dstColorBlendFactor, b->srcAlphaBlendFactor,
+                  b->dstAlphaBlendFactor);
         return;
     }
-    const uint32_t colour = blend_factor_hw(b->dstColorBlendFactor);
-    const uint32_t alpha = blend_factor_hw(b->dstAlphaBlendFactor);
-    const uint32_t before[6] = {
-        0x20060000u | ((0x781u + 8 * id) & 0x1fff),
-        b->colorBlendOp,
-        blend_factor_hw(b->srcColorBlendFactor),
-        colour,
-        b->alphaBlendOp,
-        blend_factor_hw(b->srcAlphaBlendFactor),
-    };
-    uint32_t *end;
-    memcpy(&end, (const uint8_t *)cb + 112, sizeof(end));
-    const bool known = end && memcmp(end - 7, before, sizeof(before)) == 0;
-    if (known && end[-1] == colour) {
-        static bool told;
-        end[-1] = alpha;
-        if (!told) {
-            told = true;
-            O2N_INFO("NVN: deko3d puts the colour factor where a blend state's alpha destination "
-                     "factor belongs, which is put right from here on; seen first with target %u, "
-                     "colour %u/%u, alpha %u/%u",
-                     id, b->srcColorBlendFactor, b->dstColorBlendFactor, b->srcAlphaBlendFactor,
-                     b->dstAlphaBlendFactor);
-        }
-    } else if (!known || end[-1] != alpha) {
+    want[BLEND_ALPHA_DST] = alpha; /* a deko3d that does it right */
+    if (!got || memcmp(got, want, sizeof(want))) {
         ONCE("NVN: deko3d did not write the blend method in the known form, so its alpha "
              "destination factors are used unchanged");
+    }
+}
+
+/* Binds b as the blend state of target id. */
+static inline void bind_blend(DkCmdBuf cb, uint32_t id, const DkBlendState *b)
+{
+    dkCmdBufBindBlendStates(cb, id, b, 1);
+    if (b->dstColorBlendFactor != b->dstAlphaBlendFactor) {
+        blend_alpha_fix(cb, id, b);
     }
 }
 
@@ -5812,6 +5822,11 @@ static inline uint32_t level_side(uint32_t side, uint32_t level)
     return side >> level ? side >> level : 1;
 }
 
+/* A size in texels. */
+typedef struct {
+    uint32_t w, h;
+} Size2;
+
 /* The size of the level a target is bound at; 0x0 for no texture. */
 static void target_size(const RecTarget *t, uint32_t *w, uint32_t *h)
 {
@@ -8123,6 +8138,24 @@ static void mk_tex(uint32_t qi, bool compute, uint32_t h, bool image)
     m->total += m->total < UINT8_MAX;
 }
 
+/* What is wrong with descriptor id of the bound texture pool: the end of a
+   sentence, or NULL if nothing is or the CPU cannot tell. */
+static SELDOM const char *tic_fault(const NvnReplayState *rs, uint32_t id)
+{
+    if (id >= rs->tex_pool[1]) {
+        return "is past the bound pool";
+    }
+    const uint32_t *const d = tic_words(rs, id);
+    if (!d || tic_addr(d)) {
+        return NULL;
+    }
+    uint32_t any = 0;
+    for (uint32_t i = 0; i < 6; i++) { /* the last two: levels and filter options */
+        any |= d[i];
+    }
+    return any ? "has image address 0" : "is empty (image address 0)";
+}
+
 /* With diagnostics on: logs a texture or image binding whose handle leads
    nowhere: its descriptor has image address 0 (number 0, an empty one, one
    never written), where the GPU then reads, or is not in the bound pool.
@@ -8133,27 +8166,18 @@ static uint32_t g_tex0_n;
 static SELDOM void tex0_check(const NvnReplayState *rs, const NvnShader *s, uint32_t binding,
                        uint32_t slot, uint32_t h, bool image)
 {
-    if (g_tex0_n >= TEX0_MAX || !rs->tex_pool[0]) {
-        return;
-    }
     const uint32_t id = h & 0xFFFFFu;
-    const uint32_t *d = tic_words(rs, id);
-    const char *what;
-    if (id >= rs->tex_pool[1]) {
-        what = "is past the bound pool";
-    } else if (!d || tic_addr(d)) {
-        return; /* the CPU cannot read it, or it is fine */
-    } else if (d[0] | d[1] | d[2] | d[3] | d[4] | d[5]) {
-        what = "has image address 0";
-    } else {
-        what = "is empty (image address 0)";
+    const bool look = g_tex0_n < TEX0_MAX && rs->tex_pool[0];
+    const char *const fault = look ? tic_fault(rs, id) : NULL;
+    if (!fault) {
+        return;
     }
     const uint64_t place = (uint64_t)binding << 56 ^ (uint64_t)image << 63;
     if (key_note(g_tex0_seen, &g_tex0_n, TEX0_MAX, s->key ^ place)) {
         O2N_ERR("NVN: shader %016lx (deko3d stage %u) uses %s binding %u, in the game slot 0x%x, "
                 "with handle 0x%08x, but descriptor %u %s",
                 (unsigned long)s->key, s->dk_stage, image ? "image" : "texture", binding, slot, h,
-                id, what);
+                id, fault);
     }
 }
 
@@ -12936,9 +12960,51 @@ static const char *no_image_why(const NvnTexHost *h)
     return h->ok ? "no image could be made for the view it wants" : "its image was not made";
 }
 
-/* Makes the views of a record's targets; the number of colour targets to
-   bind. deko3d reads every entry it is given, so the list stops at the first
-   colour target without an image and the ones behind it are not bound.
+/* The images of a record's targets, for rt_bind. list points into colour: it
+   stays where it was made. */
+typedef struct {
+    DkImageView colour[8], depth;
+    const DkImageView *list[8];
+    uint32_t n; /* colour targets to bind */
+    bool has_depth;
+} TargetViews;
+
+/* The slot named by colour target i has no image: the bind goes without it. */
+static __attribute__((noinline)) void colour_missing_log(const RecTarget *t, uint32_t i)
+{
+    static const NvnTexHost k_none;
+    const NvnTexHost *const h = nvn_tex_host(t->tex), *const x = h ? h : &k_none;
+    ONCE("NVN: no image for render target %u (texture %u, NVN format 0x%x, %ux%u, pool %u: "
+         "%s); neither it nor any target after it is bound",
+         i, t->tex, x->format, x->width, x->height, x->pool, no_image_why(h));
+}
+
+static __attribute__((noinline)) void not_depth_log(const RecTarget *t)
+{
+    static uint32_t told;
+    static const NvnTexHost k_none;
+    const NvnTexHost *const h = nvn_tex_host(t->tex), *const x = h ? h : &k_none;
+    if (told++ >= 4) {
+        return;
+    }
+    O2N_ERR("NVN: no depth target is bound: the one asked for is texture %u (%ux%u%s) of NVN "
+            "format 0x%x, which has no depth or stencil, and the GPU would stop the channel",
+            t->tex, x->width, x->height, x->fini ? ", finalized" : "", x->format);
+}
+
+static void note_uncached_target(const RecTarget *t, uint32_t i)
+{
+    const NvnTexHost *const h = nvn_tex_host(t->tex);
+    if (h) {
+        note_uncached(h->pool, 1ull << 63 | (uint64_t)h->width << 24 | h->height << 8 | h->format,
+                      "colour target %u (%ux%u, NVN format 0x%x)", i, h->width, h->height,
+                      h->format);
+    }
+}
+
+/* Makes the views of a record's targets. deko3d reads every entry it is
+   given, so the list stops at the first colour target without an image and
+   the ones behind it are not bound.
      The depth target must have a depth or stencil format. Records name
    textures by slot: targets kept to be bound again (after a texture clear)
    can name a slot that went from a finalized depth texture to another
@@ -12946,66 +13012,55 @@ static const char *no_image_why(const NvnTexHost *h)
    (method 0x3fa DepthTargetFormat) with everything after it in the list
    lost. targets_restore leaves such slots out by their generation
    (last_rt_gen); this test is the second line. */
-static uint32_t rt_views(const RecRenderTargets *r, DkImageView cv[8], const DkImageView *pc[8],
-                         DkImageView *dv, bool *has_depth)
+static void rt_views(const RecRenderTargets *r, TargetViews *v)
 {
     const uint32_t want = r->ncolor < 8 ? r->ncolor : 8;
     uint32_t n = 0;
-    for (; n < want && target_view(&r->color[n], &cv[n]); n++) {
-        pc[n] = &cv[n];
-        const NvnTexHost *h = g_o2n_gfx.diagnostics ? nvn_tex_host(r->color[n].tex) : NULL;
-        if (h) {
-            const uint64_t key = 1ull << 63 | (uint64_t)h->width << 24 | h->height << 8 | h->format;
-            note_uncached(h->pool, key, "colour target %u (%ux%u, NVN format 0x%x)", n, h->width,
-                          h->height, h->format);
+    while (n < want && target_view(&r->color[n], &v->colour[n])) {
+        v->list[n] = &v->colour[n];
+        if (g_o2n_gfx.diagnostics) {
+            note_uncached_target(&r->color[n], n);
         }
+        n++;
     }
+    v->n = n;
     if (n < want && r->color[n].tex) {
-        const NvnTexHost *h = nvn_tex_host(r->color[n].tex);
-        ONCE("NVN: no image for render target %u (texture %u, NVN format 0x%x, %ux%u, pool %u: "
-             "%s); neither it nor any target after it is bound",
-             n, r->color[n].tex, h ? h->format : 0u, h ? h->width : 0u, h ? h->height : 0u,
-             h ? h->pool : 0u, no_image_why(h));
+        colour_missing_log(&r->color[n], n);
     }
-    *has_depth = target_view(&r->depth, dv);
-    if (!*has_depth || target_is_depth(&r->depth)) {
-        return n;
+    v->has_depth = target_view(&r->depth, &v->depth);
+    if (v->has_depth && !target_is_depth(&r->depth)) {
+        not_depth_log(&r->depth);
+        v->has_depth = false;
     }
-    static uint32_t told;
-    if (told++ < 4) {
-        const NvnTexHost *h = nvn_tex_host(r->depth.tex);
-        O2N_ERR("NVN: no depth target is bound: the one asked for is texture %u (%ux%u%s) of NVN "
-                "format 0x%x, which has no depth or stencil, and the GPU would stop the channel",
-                r->depth.tex, h ? h->width : 0u, h ? h->height : 0u,
-                h && h->fini ? ", finalized" : "", h ? h->format : 0u);
+}
+
+/* v: the 32-bit word at gpu, if block mb of size bytes from base on has it. */
+static bool word_in_block(DkVariable *v, uint64_t gpu, DkMemBlock mb, uint64_t base, uint64_t size)
+{
+    if (!mb || gpu < base || gpu - base + sizeof(uint32_t) > size) {
+        return false;
     }
-    *has_depth = false;
-    return n;
+    dkVariableInitialize(v, mb, (uint32_t)(gpu - base));
+    return true;
 }
 
 /* An event's 32-bit word at gpu as a deko3d variable: its block is a whole
    pool's or one of a pool's windows. Service thread only (the window lists). */
 static bool event_word(uint64_t gpu, DkVariable *v)
 {
-    const uint32_t top = nvn_pools_top();
-    for (uint32_t i = 0; i < top; i++) {
-        const NvnPoolHost *p = &g_nvn.pools[i];
+    const NvnPoolHost *const end = g_nvn.pools + nvn_pools_top();
+    bool found = false;
+    for (const NvnPoolHost *p = g_nvn.pools; p < end && !found; p++) {
         if (!p->used) {
             continue;
         }
-        if (__atomic_load_n(&p->state, __ATOMIC_ACQUIRE) == 1 && p->mb && gpu >= p->gpu &&
-            gpu - p->gpu + 4 <= p->size) {
-            dkVariableInitialize(v, p->mb, (uint32_t)(gpu - p->gpu));
-            return true;
-        }
-        for (const NvnRange *w = p->ranges; w; w = w->next) {
-            if (w->mb && gpu >= w->gpu && gpu - w->gpu + 4 <= w->hi - w->lo) {
-                dkVariableInitialize(v, w->mb, (uint32_t)(gpu - w->gpu));
-                return true;
-            }
+        found = __atomic_load_n(&p->state, __ATOMIC_ACQUIRE) == 1 &&
+                word_in_block(v, gpu, p->mb, p->gpu, p->size);
+        for (const NvnRange *w = p->ranges; w && !found; w = w->next) {
+            found = word_in_block(v, gpu, w->mb, w->gpu, w->hi - w->lo);
         }
     }
-    return false;
+    return found;
 }
 
 static bool is_3d(const NvnTexHost *h)
@@ -13459,11 +13514,9 @@ static void targets_restore(NvnQueueHost *q)
                 r.color[i].tex = 0;
             }
         }
-        DkImageView color[8], depth;
-        const DkImageView *bound[8];
-        bool has_depth;
-        const uint32_t n = rt_views(&r, color, bound, &depth, &has_depth);
-        rt_bind(q->cb, rs, &r, bound, n, has_depth ? &depth : NULL);
+        TargetViews v;
+        rt_views(&r, &v);
+        rt_bind(q->cb, rs, &r, v.list, v.n, v.has_depth ? &v.depth : NULL);
     }
     /* Before the game's first: deko3d's, 0 to 0xFFFF (its queue setup makes
        clears follow the scissor as well). */
@@ -14806,6 +14859,12 @@ _Static_assert(sizeof(DkBlendState) == sizeof(uint32_t) &&
    way, state records held back (o2n/held.h), values sent for them. */
 static uint64_t g_un_full, g_held_recs, g_held_sent;
 
+static inline void vbuf_send(DkCmdBuf cb, uint32_t slot, uint64_t addr, uint32_t size)
+{
+    const DkBufExtents e = {addr, size};
+    dkCmdBufBindVtxBuffers(cb, slot, &e, 1);
+}
+
 static void stencil_send(DkCmdBuf cb, const NvnReplayState *rs, uint32_t face)
 {
     dkCmdBufSetStencil(cb, face ? DkFace_Back : DkFace_Front, rs->stencil_mask[face],
@@ -14829,8 +14888,7 @@ static __attribute__((noinline)) void held_send(NvnQueueHost *q)
     uint32_t sent = 0;
     for (uint32_t m = h->vbuf; m; m &= m - 1, sent++) {
         const uint32_t s = (uint32_t)__builtin_ctz(m);
-        const DkBufExtents e = {h->vbuf_addr[s], h->vbuf_size[s]};
-        dkCmdBufBindVtxBuffers(cb, s, &e, 1);
+        vbuf_send(cb, s, h->vbuf_addr[s], h->vbuf_size[s]);
     }
     if (h->held & O2N_HELD_VATTRIB) {
         vattrib_bind(&q->rs, cb, h->attrib, h->nattrib);
@@ -15145,37 +15203,39 @@ static inline void stage_changed(NvnReplayState *rs, uint32_t stage)
     rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
 }
 
-/* What the diagnostics and SaltyNX want to know of the targets just bound:
-   their sizes, and those that differ from the first. */
+/* The size a target is bound at; if it is not that of the first one
+   (g_rt_w, g_rt_h) that is noted. which: as rt_mismatch has it. */
+static inline Size2 target_size_check(const RecTarget *t, int which)
+{
+    Size2 s;
+    target_size(t, &s.w, &s.h);
+    if (s.w != g_rt_w || s.h != g_rt_h) {
+        rt_mismatch(g_rt_w, g_rt_h, s.w, s.h, which);
+    }
+    return s;
+}
+
+/* What the diagnostics and SaltyNX want to know of the targets just bound. */
 static inline void targets_sizes(const RecRenderTargets *r, uint32_t n, bool has_depth)
 {
-    target_size(n ? &r->color[0] : &r->depth, &g_rt_w, &g_rt_h);
     g_rt_scene = n && has_depth;
-    uint32_t w, h;
+    target_size(n ? &r->color[0] : &r->depth, &g_rt_w, &g_rt_h);
     for (uint32_t i = 1; i < n; i++) {
-        target_size(&r->color[i], &w, &h);
-        if (w != g_rt_w || h != g_rt_h) {
-            rt_mismatch(g_rt_w, g_rt_h, w, h, (int)i);
-        }
+        (void)target_size_check(&r->color[i], (int)i);
     }
-    w = h = 0;
-    if (has_depth) {
-        target_size(&r->depth, &w, &h);
-        if (n && (w != g_rt_w || h != g_rt_h)) {
-            rt_mismatch(g_rt_w, g_rt_h, w, h, -1);
-        }
-    }
-    o2n_saltynx_bind(n != 0, w, h);
+    /* Alone the depth target is the first, and is its own size. */
+    const Size2 depth = has_depth ? target_size_check(&r->depth, -1) : (Size2){0, 0};
+    o2n_saltynx_bind(n != 0, depth.w, depth.h);
 }
 
 /* Render targets. */
 static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
 {
     NvnReplayState *rs = &q->rs;
-    DkImageView color[8], depth;
-    const DkImageView *bound[8];
-    bool has_depth;
-    const uint32_t n = rt_views(r, color, bound, &depth, &has_depth);
+    TargetViews v;
+    rt_views(r, &v);
+    const uint32_t n = v.n;
+    const bool has_depth = v.has_depth;
     /* The targets until now were drawn into and others follow with no barrier
        of the game's between, though the draws after may sample what was
        written (a half-size mask, drawn and then read by the scene pass).
@@ -15186,7 +15246,7 @@ static inline void op_targets(NvnQueueHost *q, const RecRenderTargets *r)
         g_tb_added++;
     }
     rs->rt_written = 0;
-    rt_bind(q->cb, rs, r, bound, n, has_depth ? &depth : NULL);
+    rt_bind(q->cb, rs, r, v.list, n, has_depth ? &v.depth : NULL);
     if (has_depth) {
         wlog_tex(q, W_DEPTH, r->depth.tex, &r->depth.view, NULL);
         depth_seen_note(q, r->depth.tex);
@@ -15394,20 +15454,20 @@ static inline void op_handle(NvnReplayState *rs, uint32_t op, const RecHandle *r
 
 static inline void op_vbuf(NvnQueueHost *q, const RecBuffer *r)
 {
-    NvnReplayState *rs = &q->rs;
-    if (r->slot >= 16) {
+    NvnReplayState *const rs = &q->rs;
+    const uint32_t slot = r->slot, size = (uint32_t)r->size;
+    if (slot >= 16) {
         return;
     }
     note_uncached_buf(r->addr, 1, "vertex");
     if (rs->unshown) {
-        o2n_held_vbuf(&rs->held, r->slot, r->addr, (uint32_t)r->size);
+        o2n_held_vbuf(&rs->held, slot, r->addr, size);
         g_held_recs++;
-        return;
+    } else {
+        vbuf_send(q->cb, slot, r->addr, size);
+        rs->vbuf_addr[slot] = r->addr;
+        rs->vtx_ok &= r->addr != 0;
     }
-    const DkBufExtents e = {r->addr, (uint32_t)r->size};
-    dkCmdBufBindVtxBuffers(q->cb, r->slot, &e, 1);
-    rs->vbuf_addr[r->slot] = r->addr;
-    rs->vtx_ok &= r->addr != 0;
 }
 
 /* Stream strides and divisors, two words each: like the attributes, deko3d
