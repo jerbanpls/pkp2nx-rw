@@ -216,33 +216,33 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             operation.TurnIntoCopy(lhs);
         }
 
-        // Ounce2NX: (c ? x : y) != 0 with constant x and y is c, !c, true or false (and == 0 the opposite). A guest FSET or ISET
-        // writes 1.0 (or -1) and 0 to a register that a later ISETP or branch tests against zero; the test was a select and
-        // a comparison in the host code (about 3 instructions)
-        private static void TryEliminateSelectTest(Operation operation, Operation select, bool notEqual)
+        // PKP2NX: a condition that was made a number and is made a condition again. The Switch 2 keeps the result of FSET or ISET in a register, as
+        // 1.0 or -1 for true and 0 for false, and asks later whether the register is zero. With two constants to choose from, the answer
+        // follows from the select's condition alone
+        private static void TryEliminateSelectTest(Operation test, Operation select, bool notEqual)
         {
-            Operand x = select.GetSource(1);
-            Operand y = select.GetSource(2);
+            Operand condition = select.GetSource(0);
+            Operand ifTrue = select.GetSource(1);
+            Operand ifFalse = select.GetSource(2);
 
-            if (x.Type != OperandType.Constant || y.Type != OperandType.Constant)
+            if (ifTrue.Type != OperandType.Constant || ifFalse.Type != OperandType.Constant)
             {
                 return;
             }
 
-            bool whenTrue = (x.Value != 0) == notEqual;
-            bool whenFalse = (y.Value != 0) == notEqual;
+            bool Passes(Operand constant) => notEqual ? constant.Value != 0 : constant.Value == 0;
 
-            if (whenTrue == whenFalse)
+            switch (Passes(ifTrue), Passes(ifFalse))
             {
-                operation.TurnIntoCopy(Const(whenTrue ? IrConsts.True : IrConsts.False));
-            }
-            else if (whenTrue)
-            {
-                operation.TurnIntoCopy(select.GetSource(0));
-            }
-            else
-            {
-                operation.TurnInto(Instruction.BitwiseNot, select.GetSource(0));
+                case (true, false):
+                    test.TurnIntoCopy(condition);
+                    break;
+                case (false, true):
+                    test.TurnInto(Instruction.BitwiseNot, condition);
+                    break;
+                case (bool always, _):
+                    test.TurnIntoCopy(Const(always ? IrConsts.True : IrConsts.False));
+                    break;
             }
         }
 

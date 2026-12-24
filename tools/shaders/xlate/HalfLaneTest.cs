@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// Part of `o2n_xlate selftest`: the fold of one half of a 32-bit value (Optimizer.HalfLane). Random values are
+// Part of `o2n_xlate selftest`: the fold of one half of a 32-bit value (HalfFloats.FindOrigin). Random values are
 // built from packed halves by masks, shifts, ORs, bitfield moves and copies, with their bits worked out here.
 // A half the fold claims to know must be, rounded to a half, the half the value holds.
 
@@ -200,7 +200,7 @@ static class HalfLaneTest
 
             for (int lane = 0; lane < 2; lane++)
             {
-                Operand fold = Optimizer.HalfLane(word.Operand, lane, 0);
+                Operand fold = HalfFloats.FindOrigin(word.Operand, lane);
 
                 if (fold == null)
                 {
