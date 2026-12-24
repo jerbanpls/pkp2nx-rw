@@ -21,18 +21,19 @@ static inline bool o2n_zheat_out(uint16_t until, uint16_t now)
     return (int16_t)(uint16_t)(until - now) > 0;
 }
 
-/* the chunk came back: raise or lower its level */
+/* The chunk is needed again. It was left alone after its wait for as long as the
+   wait itself: a level down, else one up; and the wait starts anew. */
 static inline void o2n_zheat_back(uint8_t *level, uint16_t *until, uint16_t now)
 {
-    uint8_t l = *level;
-    if (l != 0 && (int16_t)(uint16_t)(now - *until) >= (int16_t)o2n_zheat_laps(l))
-        --l;
-    else if (l < O2N_ZHEAT_MAX)
-        ++l;
-    if (l == 0)
-        l = 1;
-    *level = l;
-    *until = (uint16_t)(now + o2n_zheat_laps(l));
+    const int was = *level;
+    const int quiet = (int16_t)(uint16_t)(now - *until);
+    int next;
+    if (was > 0 && quiet >= o2n_zheat_laps((uint8_t)was))
+        next = was > 1 ? was - 1 : 1;
+    else
+        next = was < (int)O2N_ZHEAT_MAX ? was + 1 : was;
+    *level = (uint8_t)next;
+    *until = (uint16_t)(now + o2n_zheat_laps(*level));
 }
 
 #endif

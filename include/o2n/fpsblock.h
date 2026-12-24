@@ -74,17 +74,16 @@ typedef struct {
     uint32_t backoffs;               /* halvings */
 } O2nPace;
 
-/* how long to sleep before presenting at now */
+/* How long to sleep before presenting at now. A frame more than an interval late
+   starts the rhythm again, instead of frames that catch up. */
 static inline uint64_t o2n_fps_limit_wait(O2nFpsLimit *l, uint64_t now) {
     if (l->interval == 0u)
         return 0u;
-    if (l->next == 0u || now >= l->next + l->interval) {
-        l->next = now + l->interval;
-        return 0u;
-    }
-    uint64_t wait = (now < l->next) ? (l->next - now) : 0u;
-    l->next += l->interval;
-    return wait;
+    uint64_t due = l->next;
+    if (due == 0u || now >= due + l->interval)
+        due = now;
+    l->next = due + l->interval;
+    return due > now ? due - now : 0u;
 }
 
 /* start a new window */
@@ -92,41 +91,44 @@ static inline void o2n_pace_restart(O2nPace *p) {
     p->n = 0u;
 }
 
-/* one frame: returns the sleep for the next */
+/* The frame came late or nearly so: half the sleep, but not again at once. */
+static inline void o2n_pace_shrink(O2nPace *p) {
+    if (p->d_us && !p->cool) {
+        p->cool = O2N_PACE_COOL;
+        p->backoffs += 1u;
+        p->d_us >>= 1;
+    }
+    p->hold = O2N_PACE_HOLD;
+    o2n_pace_restart(p);
+}
+
+/* A frame that waited for the display. At the end of a window in which even the
+   shortest wait was long, half of what it had to spare is slept. */
+static inline void o2n_pace_spare(O2nPace *p, uint32_t wait_us) {
+    if (p->n++ == 0u || p->min_us > wait_us)
+        p->min_us = wait_us;
+    if (p->n < O2N_PACE_WINDOW)
+        return;
+    o2n_pace_restart(p);
+    if (!p->hold && p->min_us > O2N_PACE_AIM_US) {
+        const uint32_t half = (p->min_us - O2N_PACE_AIM_US) / 2u;
+        p->d_us += half < O2N_PACE_STEP_US ? half : O2N_PACE_STEP_US;
+    }
+}
+
+/* one frame: returns the sleep for the next, at most three quarters of a period */
 static inline uint32_t o2n_pace_step(O2nPace *p, bool has_wait, uint64_t wait_us,
                                      bool late, uint32_t period_us) {
-    if (p->hold > 0u)
-        p->hold--;
-    if (p->cool > 0u)
-        p->cool--;
+    p->hold -= p->hold != 0u;
+    p->cool -= p->cool != 0u;
+    if (late || (has_wait && wait_us < O2N_PACE_LOW_US))
+        o2n_pace_shrink(p);
+    else if (has_wait)
+        o2n_pace_spare(p, wait_us < UINT32_MAX ? (uint32_t)wait_us : UINT32_MAX);
 
-    if (late || (has_wait && wait_us < O2N_PACE_LOW_US)) {
-        if (p->cool == 0u && p->d_us != 0u) {
-            p->d_us /= 2u;
-            p->backoffs++;
-            p->cool = O2N_PACE_COOL;
-        }
-        p->hold = O2N_PACE_HOLD;
-        p->n = 0u;
-    } else if (has_wait) {
-        uint32_t w = wait_us > 0xFFFFFFFFull ? 0xFFFFFFFFu : (uint32_t)wait_us;
-        if (p->n == 0u || w < p->min_us)
-            p->min_us = w;
-        p->n++;
-        if (p->n >= O2N_PACE_WINDOW) {
-            if (p->hold == 0u && p->min_us > O2N_PACE_AIM_US) {
-                uint32_t add = (p->min_us - O2N_PACE_AIM_US) / 2u;
-                if (add > O2N_PACE_STEP_US)
-                    add = O2N_PACE_STEP_US;
-                p->d_us += add;
-            }
-            p->n = 0u;
-        }
-    }
-
-    uint32_t cap = (period_us / 4u) * 3u;
-    if (p->d_us > cap)
-        p->d_us = cap;
+    const uint32_t most = period_us / 4u * 3u;
+    if (p->d_us > most)
+        p->d_us = most;
     return p->d_us;
 }
 
