@@ -39,6 +39,8 @@
      "program": "d6b27e346fc30c5b5c565a95f9f13b7395a3ab046724cd8db5602300ba2c2da2",
      "what": "pixel shaders leave the colour components alone that '#pragma o2n_omap' does not list"},
     {"id": "ce9331b3ed9f14d2", "rule": [],
-     "what": "the changes to uam written again as our own code; every module stays the same"}
+     "what": "the changes to uam written again as our own code; every module stays the same"},
+    {"id": "63aa4036debe59cd", "rule": [],
+     "what": "faster: its own memory pool, plain arrays in the register allocator, option --serve; every module stays the same"}
   ]
 }

@@ -235,6 +235,50 @@ class Guard:
             raise Stopped()
         return subprocess.CompletedProcess(argv, program.returncode, out, err)
 
+    def ask(self, program, talk, timeout=None):
+        """talk(program), for a program that stays open and does one item after
+        the other. None if it ended or gave no proper answer, and then it is no
+        longer there; subprocess.TimeoutExpired if it took too long."""
+        turn = getattr(self.own, "turn", None)
+        with self.lock:
+            if turn and turn.stopped:
+                raise Stopped()
+            if turn:
+                turn.program = program
+        late = threading.Event()
+
+        def end():
+            late.set()
+            program.kill()
+
+        timer = threading.Timer(timeout, end) if timeout else None
+        answer = None
+        try:
+            if timer:
+                timer.start()
+            answer = talk(program)
+        except (OSError, EOFError, ValueError):
+            pass
+        except BaseException:
+            program.kill()
+            raise
+        finally:
+            if timer:
+                timer.cancel()
+            if turn:
+                with self.lock:
+                    turn.program = None
+        if answer is None:
+            program.kill()
+            program.wait()
+        if turn and (turn.stopped or (program.returncode == KILLED and os.name != "nt"
+                                      and not late.is_set() and answer is None)):
+            turn.stopped = True
+            raise Stopped()
+        if answer is None and late.is_set():
+            raise subprocess.TimeoutExpired(program.args, timeout)
+        return answer
+
     def _memory(self):
         """memory(), asked again when the last answer is half a second old."""
         now = self.clock()

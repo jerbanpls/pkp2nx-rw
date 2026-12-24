@@ -8,8 +8,8 @@ import json
 import os
 import shutil
 
-from o2n_shb_files import die, pack_glsl, slurp
-from o2n_shb_jobs import drop_inputs, write_inputs
+from o2n_shb_files import die, pack_glsl
+from o2n_shb_jobs import place_inputs
 from o2n_shb_progress import TimeLeft
 from o2n_shb_store import GLSL, NOTE
 from o2n_shb_tools import write_tools, xlate_argv
@@ -82,19 +82,16 @@ def save_fails(opts, fails):
             out.write("\t".join((key, message, where)) + "\n")
 
 
-def run_translator(opts, number, share, out_dir):
-    """One translator process over `share`; {key: (message, where)} of those
-    it gave up on."""
-    listing = os.path.join(opts.work, "xlate.%d.json" % number)
+def run_translator(opts, number, share, folder):
+    """One translator process over `share`, whose shaders come as one file;
+    ({key: (message, where)} of those it gave up on, the file)."""
+    listing, made = (os.path.join(folder, "%d.%s" % (number, end)) for end in ("json", "out"))
     with open(listing, "w", encoding="utf-8", newline="\n") as out:
         json.dump(share, out)
-    argv = xlate_argv(opts.xlate) + ["glsl", listing, out_dir]
+    argv = xlate_argv(opts.xlate) + ["glsl", listing, made]
     if opts.host:
         argv.append(opts.host)
-    try:
-        done = opts.guard.run(argv)
-    finally:
-        os.unlink(listing)
+    done = opts.guard.run(argv)
     said = done.stderr.decode("utf-8", "replace")
     failed = {}
     for text in said.splitlines():
@@ -104,40 +101,56 @@ def run_translator(opts, number, share, out_dir):
     # Status 1 says some shaders failed; anything else without a list is fatal.
     if not failed and done.returncode not in (0, 1):
         die("the translator failed: %s" % said.strip()[-500:])
-    return failed
+    return failed, made
 
 
-def keep(opts, out_dir, key):
-    """Takes what the translator wrote for a shader into the store."""
-    source, note = (os.path.join(out_dir, key + end) for end in (".glsl", ".json"))
-    if os.path.exists(source) and os.path.exists(note):
-        opts.store.put(key, {GLSL: pack_glsl(slurp(source)), NOTE: slurp(note)})
+def read_made(path):
+    """(key, GLSL, note) of each shader in a translator's file. Before each is
+    a line "<key> <size of the GLSL> <size of the note>". A translator that
+    crashed leaves the last one unfinished; it does not count."""
+    if not os.path.exists(path):
+        return
+    with open(path, "rb") as stream:
+        while True:
+            line = stream.readline()
+            cells = line.split()
+            if len(cells) != 3 or not line.endswith(b"\n"):
+                return
+            glsl, note = (stream.read(int(size)) for size in cells[1:])
+            if len(note) != int(cells[2]):
+                return
+            yield cells[0].decode(), glsl, note
 
 
 def translate_batch(opts, batch, fails):
-    out_dir = os.path.join(opts.work, "tmp", "xlate")
-    os.makedirs(out_dir, exist_ok=True)
+    folder = os.path.join(opts.work, "tmp", "xlate")
+    os.makedirs(folder, exist_ok=True)
+    placed = place_inputs(opts, batch)
     count = min(opts.j, len(batch))
-    results = [failed for _number, failed in opts.guard.each(
+    results = [result for _number, result in opts.guard.each(
         range(count), lambda _number: MEMORY,
-        lambda number: run_translator(opts, number, batch[number::count], out_dir))]
+        lambda number: run_translator(opts, number, placed[number::count], folder))]
     for job in batch:
         fails.pop(job["key"], None)
-    for failed in results:
+    for failed, _made in results:
         fails.update(failed)
+
+    def keep(made):
+        for key, glsl, note in read_made(made):
+            opts.store.put(key, {GLSL: pack_glsl(glsl), NOTE: note})
+
     with cf.ThreadPoolExecutor(opts.j) as pool:
-        for _ in pool.map(lambda job: keep(opts, out_dir, job["key"]),
-                          [job for job in batch if job["key"] not in fails]):
+        for _ in pool.map(keep, [made for _failed, made in results]):
             pass
-    shutil.rmtree(out_dir)
+    shutil.rmtree(folder)
     # On the drive before anything says that these are done.
     opts.store.flush()
     save_fails(opts, fails)
 
 
 def translate(opts, jobs, fails, log=False):
-    """Translates the jobs, J processes to a batch. Each batch's inputs exist
-    only while it runs and its GLSL goes to the store. `fails` gains the keys
+    """Translates the jobs, J processes to a batch, whose GLSL goes to the
+    store when the batch is done. `fails` gains the keys
     that did not translate and loses those that now did. With `log` the
     finished keys go into the folder's record of the pass."""
     total = len(jobs)
@@ -146,11 +159,7 @@ def translate(opts, jobs, fails, log=False):
     clock = TimeLeft([1] * total, after=0)
     for start in range(0, total, size):
         batch = jobs[start:start + size]
-        write_inputs(opts, batch)
-        try:
-            translate_batch(opts, batch, fails)
-        finally:
-            drop_inputs(batch)
+        translate_batch(opts, batch, fails)
         keys = [job["key"] for job in batch]
         if log:
             with open(os.path.join(opts.work, DONE_NAME), "a") as out:

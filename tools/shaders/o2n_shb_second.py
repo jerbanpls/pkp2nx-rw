@@ -12,7 +12,6 @@ import struct
 
 from o2n_shb_compile import compile_all
 from o2n_shb_files import put_text, read_glsl, read_json
-from o2n_shb_jobs import input_paths
 from o2n_shb_opts import HOIST_OFF
 from o2n_shb_store import GLSL, MODULE, NOTE, PICK_NAME, RESULT, Store
 from o2n_shb_tools import known_uams, tool_hashes
@@ -126,9 +125,7 @@ def second_version(opts, jobs, comp, fails, redo):
     so their second GLSL is too. A shader that only this version builds
     leaves `fails` and gets its result in `comp`."""
     other = second_opts(opts)
-    inputs = os.path.join(other.work, "in")
-    shutil.rmtree(inputs, ignore_errors=True)
-    bjobs = [input_paths(dict(job), inputs) for job in jobs]
+    bjobs = [dict(job) for job in jobs]
     bfails = translate_second(other, bjobs, redo)
     drop_equal(opts, other, bjobs, fails, bfails)
     differ = with_glsl(other, bjobs, bfails)
@@ -147,7 +144,6 @@ def second_version(opts, jobs, comp, fails, redo):
     put_text(os.path.join(other.work, PICK_NAME), "".join(key + "\n" for key in sorted(picked)))
     other.store.close()
     opts.second_stats = (len(differ), len(bjobs))
-    for name in ("in", "tmp"):
-        with contextlib.suppress(OSError):
-            os.rmdir(os.path.join(other.work, name))
+    with contextlib.suppress(OSError):
+        os.rmdir(os.path.join(other.work, "tmp"))
     return picked

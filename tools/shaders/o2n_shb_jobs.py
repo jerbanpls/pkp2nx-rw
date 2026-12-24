@@ -62,14 +62,6 @@ def wanted(opts, rows):
     return sorted(asked & set(rows)), sorted(asked - set(rows))
 
 
-def input_paths(job, folder):
-    """Points a job's inputs into folder; "c1" only where the job has one."""
-    job["code"] = os.path.join(folder, job["key"] + ".code")
-    if "c1" in job:
-        job["c1"] = os.path.join(folder, job["key"] + ".c1")
-    return job
-
-
 def geometry_fields(opts, job, control):
     """The viewport-relative flag and forwarded attributes of a geometry job."""
     geometry = job["stage"] == "gs"
@@ -99,13 +91,12 @@ def compute_fields(control):
 
 
 def new_job(opts, key, stage, control, code_len):
-    """The job of a shader the work folder has not seen. The c1 segment runs
-    from the control word at +0x40 to the one at +0x44."""
+    """The job of a shader the work folder has not seen. "c1" only where it
+    has constants of its own; place_inputs() says where they are."""
     job = {"key": key, "stage": stage, "code": None}
     start, end = struct.unpack_from("<II", control, 0x40)
     if start < end <= code_len:
         job["c1"] = None
-    input_paths(job, os.path.join(opts.work, "in"))
     if stage == "cs":
         job.update(compute_fields(control))
     else:
@@ -125,12 +116,11 @@ def save_jobs(opts, jobs, old=None):
 
 def make_jobs(opts, rows, keys):
     """A job for each key. A saved job is taken up as it is (with whatever
-    retries added to it), its paths moved to this folder."""
+    retries added to it)."""
     saved = read_json(os.path.join(opts.work, "jobs.json"))
     old = {}
     if isinstance(saved, list):
         old = {j["key"]: j for j in saved if isinstance(j, dict) and "key" in j}
-    inputs = os.path.join(opts.work, "in")
     jobs = []
     with contextlib.closing(Parts(opts.extract)) as parts:
         for key in keys:
@@ -141,7 +131,7 @@ def make_jobs(opts, rows, keys):
                 have = len(stream.read(code_len))
                 jobs.append(new_job(opts, key, stage, control, have))
                 continue
-            job = input_paths(dict(old[key]), inputs)
+            job = dict(old[key])
             if job["stage"] == "gs":
                 geometry_fields(opts, job, parts.at(part, offset).read(control_len))
             jobs.append(job)
@@ -149,31 +139,25 @@ def make_jobs(opts, rows, keys):
     return jobs
 
 
-def write_inputs(opts, jobs):
-    """Cuts in/<key>.code (instructions with their header) and in/<key>.c1
-    (the shader's constants) out of the parts."""
-    os.makedirs(os.path.join(opts.work, "in"), exist_ok=True)
+def place_inputs(opts, jobs):
+    """Copies of the jobs that say where the translator finds a shader's
+    instructions with their header, "code", and its constants, "c1": [file,
+    offset, size] in the extraction's parts. The constants run from the
+    control word at +0x40 to the one at +0x44."""
+    placed = []
     with contextlib.closing(Parts(opts.extract)) as parts:
         for job in jobs:
             _stage, part, offset, control_len, code_len = opts.rows[job["key"]]
-            stream = parts.at(part, offset)
-            control = stream.read(control_len)
-            code = stream.read(code_len)
+            control = parts.at(part, offset).read(control_len)
             length = struct.unpack_from("<I", control, 0x38)[0]
             start, end = struct.unpack_from("<II", control, 0x40)
-            pieces = [("code", code[:length])]
+            path = os.path.abspath(os.path.join(parts.folder, part))
+            code = offset + control_len
+            placed.append(dict(job, code=[path, code, min(length, code_len)]))
             if "c1" in job:
-                pieces.append(("c1", code[start:end]))
-            for name, data in pieces:
-                with open(job[name], "wb") as out:
-                    out.write(data)
-
-
-def drop_inputs(jobs):
-    for job in jobs:
-        for path in (job["code"], job.get("c1")):
-            if path and os.path.exists(path):
-                os.unlink(path)
+                end = min(end, code_len)
+                placed[-1]["c1"] = [path, code + start, max(0, end - start)]
+    return placed
 
 
 def header_attributes(stage, header):

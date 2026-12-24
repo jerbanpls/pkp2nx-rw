@@ -18,7 +18,8 @@ import o2n_shbuild  # noqa: E402
 
 # Every id a release or a build since then has printed.
 SEEN = ("fb141eb4223094fb", "e015ad728c5b1a80", "6f5c8745a605bd60", "c58abcd065ab8d34",
-        "2bf21eb582484388", "6ce34ac323909363", "5b915a8c7a831351")
+        "2bf21eb582484388", "6ce34ac323909363", "5b915a8c7a831351",
+        "ce9331b3ed9f14d2")
 
 
 def patch_id():
@@ -46,14 +47,14 @@ class Changes(unittest.TestCase):
         for old in SEEN:
             self.assertIsNotNone(self.now.steps(old), old)
 
-    def test_own_implementation_changes_no_module(self):
-        self.assertEqual(self.now.steps(SEEN[-1]), [[]])
+    def test_own_implementation_and_faster_uam_change_no_module(self):
+        self.assertEqual(self.now.steps(SEEN[-2]), [[], []])
         for text in (b"void main() {}", b"#pragma o2n_omap f\ndFdy(x)", b"#pragma o2n_gs_passthrough\n"):
-            self.assertTrue(self.keeps(SEEN[-1], text))
+            self.assertTrue(self.keeps(SEEN[-2], text))
 
     def test_older_rules_still_reach(self):
-        self.assertFalse(self.keeps(SEEN[-2], b"#pragma o2n_omap f\n"))
-        self.assertTrue(self.keeps(SEEN[-2], b"void main() {}"))
+        self.assertFalse(self.keeps(SEEN[-3], b"#pragma o2n_omap f\n"))
+        self.assertTrue(self.keeps(SEEN[-3], b"void main() {}"))
         self.assertFalse(self.keeps(SEEN[4], b"#pragma o2n_gs_passthrough\n"))
         self.assertFalse(self.keeps("0123456789abcdef", b"void main() {}"))
 

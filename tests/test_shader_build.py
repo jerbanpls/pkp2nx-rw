@@ -2,6 +2,7 @@
 # Copyright (C) 2026 PKP2NX contributors
 """The shader build (tools/shaders/o2n_shbuild.py) with stand-ins for the
 translator and uam, and the fold table (o2n_gsfold.py). No game data."""
+import gzip
 import json
 import os
 import struct
@@ -19,26 +20,61 @@ from o2n_shb_store import GLSL, MODULE, NOTE, RESULT, Store, unpack  # noqa: E40
 
 XLATE = """#!/usr/bin/env python3
 import json, os, sys
+made = open(sys.argv[3], "w")
 for job in json.load(open(sys.argv[2])):
     key = job["key"]
     if key.startswith("f"):
         print("FAIL\\t%s\\t%s\\tboom\\there" % (key, job["stage"]), file=sys.stderr)
         continue
-    open(os.path.join(sys.argv[3], key + ".glsl"), "w").write("// " + job["stage"] + "\\n")
-    json.dump({"stage": job["stage"]}, open(os.path.join(sys.argv[3], key + ".json"), "w"))
+    path, offset, size = job["code"]
+    code = open(path, "rb").read()[offset:offset + size]
+    glsl = "// %s %s %s\\n" % (job["stage"], code[0], job["c1"][1:])
+    note = json.dumps({"stage": job["stage"]})
+    made.write("%s %d %d\\n%s%s" % (key, len(glsl), len(note), glsl, note))
 """
+# As uam before --serve; the build then starts one for each shader.
 UAM = """#!/usr/bin/env python3
 import os, sys
-if sys.argv[1:] == ["--o2n-id"]:
+if len(sys.argv) == 2:
     sys.exit(1)
 open(sys.argv[-2], "wb").write(open(sys.argv[-1], "rb").read())
 open(os.path.join(os.path.dirname(sys.argv[0]), "ran"), "a").write("x")
 """
 
 
+# One that stays open. It fails with a "gs", dies at a "ps" that is not its first
+# and is slow to end.
+OPEN_UAM = """#!/usr/bin/env python3
+import os, sys
+ran = os.path.join(os.path.dirname(sys.argv[0]), "ran")
+if sys.argv[1:] == ["--o2n-id"]:
+    sys.exit(1)
+if sys.argv[1:] != ["--serve"]:
+    open(ran, "a").write("x")
+    data = open(sys.argv[-1], "rb").read()
+    if b" gs" in data:
+        sys.exit("no good")
+    open(sys.argv[-2], "wb").write(data)
+    sys.exit(0)
+open(ran, "a").write("s")
+count = 0
+for line in iter(sys.stdin.buffer.readline, b""):
+    stage, size = line.split()
+    data = sys.stdin.buffer.read(int(size))
+    if stage == b"frag" and count:
+        os._exit(3)
+    count += 1
+    sys.stderr.write("warning: from the open one\\n\4\\n")
+    sys.stderr.flush()
+    bad = stage == b"geom"
+    sys.stdout.buffer.write(b"%d %d\\n" % (bad, 0 if bad else len(data)) + (b"" if bad else data))
+    sys.stdout.buffer.flush()
+"""
+
+
 KILLED_ONCE = """
 import os
-if __import__("sys").argv[1:] != ["--o2n-id"]:
+if len(__import__("sys").argv) != 2:
     try:
         os.close(os.open(__file__ + ".once", os.O_CREAT | os.O_EXCL))
     except FileExistsError:
@@ -80,10 +116,10 @@ class Build(unittest.TestCase):
         struct.pack_into("<I", control, 0x38, 32)
         struct.pack_into("<II", control, 0x40, 32, 64)
         rows = ["key\tstage\tpart\toffset\tcontrol\tcode\tsource"]
-        blob = b""
+        blob = bytes(256)  # so that offsets matter
         for key, stage in (("a" * 16, "vs"), ("b" * 16, "ps"), ("f" * 16, "cs")):
             rows.append("%s\t%s\t0.bin\t%d\t256\t64\tx" % (key, stage, len(blob)))
-            blob += bytes(control) + bytes(64)
+            blob += bytes(control) + key[:1].encode() + bytes(63)
         with open(os.path.join(self.extract, "shaders.tsv"), "w") as out:
             out.write("\n".join(rows) + "\n")
         with open(os.path.join(self.extract, "parts", "0.bin"), "wb") as out:
@@ -121,6 +157,39 @@ class Build(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(self.work)), [
             "failed.txt", "jobs.json", "results.tsv", "store", "summary.txt", "tools.json",
             "xlate_fails.tsv"])
+
+    def test_translator_reads_from_the_parts(self):
+        self.build()
+        with Store(self.work) as store:
+            made = [gzip.decompress(store.get(key * 16, GLSL)) for key in "ab"]
+        self.assertEqual(made, [b"// vs 97 [544, 32]\n", b"// ps 98 [864, 32]\n"])
+
+    def test_uam_that_stays_open(self):
+        """Results are those of a uam a shader; one that fails or crashes in an
+        open uam gets one of its own, and only that one's word counts."""
+        with open(os.path.join(self.extract, "shaders.tsv"), "a") as out:
+            for key, stage in (("c" * 16, "ps"), ("d" * 16, "gs"), ("e" * 16, "ds")):
+                out.write("%s\t%s\t0.bin\t256\t256\t64\tx\n" % (key, stage))
+        self.build()
+        wanted = self.kept()
+        self.work += "-open"
+        os.unlink(os.path.join(self.tmp.name, "ran"))
+        script(os.path.join(self.tmp.name, "uam"), OPEN_UAM)
+        done = self.build()
+        self.assertIn("translate_failed\tboom @ here", self.load("failed.txt"), done.stderr)
+        made = self.kept()
+        self.assertEqual(sorted(made), sorted(wanted))
+        for key, (glsl, note, module, result) in made.items():
+            result = json.loads(result)
+            if key.startswith("d"):
+                self.assertEqual((result["rc"], result["err"], module), (1, "no good", None))
+            else:
+                self.assertEqual([glsl, note, module], wanted[key][:3])
+                self.assertEqual((result["rc"], result["note"]), (0, ""))
+        with open(os.path.join(self.tmp.name, "ran")) as stream:
+            ran = stream.read()
+        self.assertLess(ran.count("x"), 4, ran)
+        self.assertGreater(ran.count("s"), 0, ran)
 
     def test_a_folder_of_an_earlier_version(self):
         self.build()

@@ -1350,7 +1350,7 @@ index f12f68f..05e08ab 100644
 +      RUN_PASS(2, PostRADualIssue, run);
  
 diff --git a/mesa-imported/codegen/nv50_ir_ra.cpp b/mesa-imported/codegen/nv50_ir_ra.cpp
-index 6df2664..819ee14 100644
+index 6df2664..486bc1f 100644
 --- a/mesa-imported/codegen/nv50_ir_ra.cpp
 +++ b/mesa-imported/codegen/nv50_ir_ra.cpp
 @@ -24,2 +24,4 @@
@@ -1392,19 +1392,121 @@ index 6df2664..819ee14 100644
 +   bool isRestart() const { return restart; }
 +
     void printNodeInfo() const;
-@@ -772,3 +784,5 @@ private:
+@@ -718,3 +730,3 @@ public:
+ private:
+-   class RIG_Node : public Graph::Node
++   class RIG_Node
+    {
+@@ -730,5 +742,5 @@ private:
+       {
+-         return reinterpret_cast<LValue *>(data);
++         return value;
+       }
+-      inline void setValue(LValue *lval) { data = lval; }
++      inline void setValue(LValue *lval) { value = lval; }
+ 
+@@ -739,5 +751,11 @@ private:
+ 
+-      static inline RIG_Node *get(const Graph::EdgeIterator& ei)
++      // Calls visit(node) for each node this one interferes with: first those it was
++      // told of itself, then those that were told of it, the latest first. The
++      // choice of registers follows that order.
++      template <typename Visit> void eachInterference(Visit visit) const
+       {
+-         return static_cast<RIG_Node *>(ei.getNode());
++         for (size_t i = told.size(); i-- > 0; )
++            visit(told[i]);
++         for (size_t i = toldBy.size(); i-- > 0; )
++            visit(toldBy[i]);
+       }
+@@ -745,2 +763,3 @@ private:
+    public:
++      // First what is asked of a node's neighbours, to have it in one cache line.
+       uint32_t degree;
+@@ -759,2 +778,4 @@ private:
+ 
++      LValue *value;
++
+       // union of the live intervals of all coalesced values (we want to retain
+@@ -763,3 +784,5 @@ private:
+ 
+-      std::list<RIG_Node *> prefRegs;
++      std::vector<RIG_Node *> prefRegs;
++
++      std::vector<RIG_Node *> told, toldBy;
+    };
+@@ -772,3 +795,5 @@ private:
     bool doCoalesce(ArrayList&, unsigned int mask);
 +   float countAccesses(const LValue *) const;
     void calculateSpillWeights();
 +   RIG_Node *pickSpill(bool onlyPossible) const;
     bool simplify();
-@@ -803,2 +817,5 @@ private:
+@@ -784,3 +809,3 @@ private:
+ 
+-   inline void checkInterference(const RIG_Node *, Graph::EdgeIterator&);
++   inline void checkInterference(const RIG_Node *, const RIG_Node *intf);
+ 
+@@ -796,3 +821,2 @@ private:
+ 
+-   Graph RIG;
+    RIG_Node *nodes;
+@@ -803,2 +827,5 @@ private:
  
 +   LoopWeights loopWeights; // empty until an attempt asks for them
 +   bool restart = false;
 +
     struct RelDegree {
-@@ -1245,2 +1262,20 @@ GCRA::buildRIG(ArrayList& insns)
+@@ -831,3 +858,3 @@ const GCRA::RelDegree GCRA::relDegree;
+ 
+-GCRA::RIG_Node::RIG_Node() : Node(NULL), next(this), prev(this)
++GCRA::RIG_Node::RIG_Node() : next(this), prev(this), value(NULL)
+ {
+@@ -848,6 +875,5 @@ GCRA::printNodeInfo() const
+ 
+-      for (Graph::EdgeIterator ei = nodes[i].outgoing(); !ei.end(); ei.next())
+-         INFO(" %%%i", RIG_Node::get(ei)->getValue()->id);
+-      for (Graph::EdgeIterator ei = nodes[i].incident(); !ei.end(); ei.next())
+-         INFO(" %%%i", RIG_Node::get(ei)->getValue()->id);
++      nodes[i].eachInterference([](const RIG_Node *other) {
++         INFO(" %%%i", other->getValue()->id);
++      });
+       INFO("\n");
+@@ -1154,3 +1180,4 @@ GCRA::RIG_Node::addInterference(RIG_Node *node)
+ 
+-   this->attach(node, Graph::Edge::CROSS);
++   told.push_back(node);
++   node->toldBy.push_back(this);
+ }
+@@ -1211,3 +1238,4 @@ GCRA::buildRIG(ArrayList& insns)
+ {
+-   std::list<RIG_Node *> values, active;
++   std::list<RIG_Node *> values;
++   std::vector<RIG_Node *> active;
+ 
+@@ -1228,14 +1256,11 @@ GCRA::buildRIG(ArrayList& insns)
+ 
+-      for (std::list<RIG_Node *>::iterator it = active.begin();
+-           it != active.end();) {
+-         RIG_Node *node = *it;
+-
+-         if (node->livei.end() <= cur->livei.begin()) {
+-            it = active.erase(it);
+-         } else {
+-            if (node->f == cur->f && node->livei.overlaps(cur->livei))
+-               cur->addInterference(node);
+-            ++it;
+-         }
++      size_t left = 0;
++      for (RIG_Node *node : active) {
++         if (node->livei.end() <= cur->livei.begin())
++            continue;
++         active[left++] = node;
++         if (node->f == cur->f && node->livei.overlaps(cur->livei))
++            cur->addInterference(node);
+       }
++      active.resize(left);
+       values.pop_front();
+@@ -1245,2 +1270,20 @@ GCRA::buildRIG(ArrayList& insns)
  
 +// How often a spilled value would be stored and loaded: once for each definition
 +// and use, or weighted by the loops around them.
@@ -1425,7 +1527,7 @@ index 6df2664..819ee14 100644
 +}
 +
  void
-@@ -1260,10 +1295,4 @@ GCRA::calculateSpillWeights()
+@@ -1260,10 +1303,4 @@ GCRA::calculateSpillWeights()
        if (!val->noSpill) {
 -         int rc = 0;
 -         for (Value::DefIterator it = val->defs.begin();
@@ -1438,7 +1540,16 @@ index 6df2664..819ee14 100644
 +         const float n = countAccesses(val);
 +         nodes[i].weight = n * n / (float)nodes[i].livei.extent();
        }
-@@ -1320,2 +1349,23 @@ GCRA::simplifyNode(RIG_Node *node)
+@@ -1306,7 +1343,3 @@ GCRA::simplifyNode(RIG_Node *node)
+ {
+-   for (Graph::EdgeIterator ei = node->outgoing(); !ei.end(); ei.next())
+-      simplifyEdge(node, RIG_Node::get(ei));
+-
+-   for (Graph::EdgeIterator ei = node->incident(); !ei.end(); ei.next())
+-      simplifyEdge(node, RIG_Node::get(ei));
++   node->eachInterference([=](RIG_Node *other) { simplifyEdge(node, other); });
+ 
+@@ -1320,2 +1353,23 @@ GCRA::simplifyNode(RIG_Node *node)
  
 +// The next value to spill, if it gets no register. First go through the ones with
 +// the highest max register, then the ones with lower. That way the ones with the
@@ -1462,7 +1573,7 @@ index 6df2664..819ee14 100644
 +}
 +
  bool
-@@ -1333,17 +1383,8 @@ GCRA::simplify()
+@@ -1333,17 +1387,8 @@ GCRA::simplify()
        if (!DLLIST_EMPTY(&hi)) {
 -         RIG_Node *best = hi.next;
 -         unsigned bestMaxReg = best->maxReg;
@@ -1486,11 +1597,35 @@ index 6df2664..819ee14 100644
 +            best = pickSpill(true);
 +         if (!best) {
              ERROR("no viable spill candidates left\n");
-@@ -1473,2 +1514,3 @@ GCRA::allocateRegisters(ArrayList& insns)
+@@ -1359,6 +1404,4 @@ GCRA::simplify()
+ void
+-GCRA::checkInterference(const RIG_Node *node, Graph::EdgeIterator& ei)
++GCRA::checkInterference(const RIG_Node *node, const RIG_Node *intf)
+ {
+-   const RIG_Node *intf = RIG_Node::get(ei);
+-
+    if (intf->reg < 0)
+@@ -1424,9 +1467,6 @@ GCRA::selectRegisters()
+ 
+-      for (Graph::EdgeIterator ei = node->outgoing(); !ei.end(); ei.next())
+-         checkInterference(node, ei);
+-      for (Graph::EdgeIterator ei = node->incident(); !ei.end(); ei.next())
+-         checkInterference(node, ei);
++      node->eachInterference([=](const RIG_Node *other) { checkInterference(node, other); });
+ 
+       if (!node->prefRegs.empty()) {
+-         for (std::list<RIG_Node *>::const_iterator it = node->prefRegs.begin();
++         for (std::vector<RIG_Node *>::const_iterator it = node->prefRegs.begin();
+               it != node->prefRegs.end();
+@@ -1473,2 +1513,3 @@ GCRA::allocateRegisters(ArrayList& insns)
     bool ret;
 +   restart = false;
  
-@@ -1536,2 +1578,12 @@ GCRA::allocateRegisters(ArrayList& insns)
+@@ -1485,3 +1526,2 @@ GCRA::allocateRegisters(ArrayList& insns)
+          nodes[i].init(regs, lval);
+-         RIG.insert(&nodes[i]);
+ 
+@@ -1536,2 +1576,12 @@ GCRA::allocateRegisters(ArrayList& insns)
     ret = selectRegisters();
 +   restart = !ret && !loopWeights.known() && func->loopNestingBound > 0 &&
 +             RegAllocLimits::get().registers;
@@ -1503,7 +1638,7 @@ index 6df2664..819ee14 100644
 +      spill.dropSlots();
 +   } else
     if (!ret) {
-@@ -1566,2 +1618,7 @@ GCRA::cleanup(const bool success)
+@@ -1566,2 +1616,7 @@ GCRA::cleanup(const bool success)
  
 +      // Joining (coalesceValues) copied the definitions of other values into the
 +      // list, also into those of values that were joined themselves later on.
@@ -1511,18 +1646,18 @@ index 6df2664..819ee14 100644
 +         lval->defs.remove_if([lval](const ValueDef *def) { return def->get() != lval; });
 +
        if (lval->join == lval)
-@@ -1572,5 +1629,2 @@ GCRA::cleanup(const bool success)
+@@ -1572,5 +1627,2 @@ GCRA::cleanup(const bool success)
        } else {
 -         for (Value::DefIterator d = lval->defs.begin(); d != lval->defs.end();
 -              ++d)
 -            lval->join->defs.remove(*d);
           lval->join = lval;
-@@ -1759,2 +1813,4 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
+@@ -1759,2 +1811,4 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
  {
 +   const DefinitionHolders holders(func);
 +
     for (std::list<ValuePair>::const_iterator it = lst.begin(); it != lst.end();
-@@ -1817,4 +1873,6 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
+@@ -1817,4 +1871,6 @@ SpillCodeInserter::run(const std::list<ValuePair>& lst)
        for (unordered_set<Instruction *>::const_iterator it = to_del.begin();
 -           it != to_del.end(); ++it)
 +           it != to_del.end(); ++it) {
@@ -1530,18 +1665,18 @@ index 6df2664..819ee14 100644
           delete_Instruction(func->getProgram(), *it);
 +      }
     }
-@@ -1877,3 +1935,5 @@ RegAlloc::execFunc()
+@@ -1877,3 +1933,5 @@ RegAlloc::execFunc()
     // TODO: need to fix up spill slot usage ranges to support > 1 retry
 -   for (retries = 0; retries < 3; ++retries) {
 +   // (each round spills to new slots)
 +   for (retries = 0; retries < RegAllocLimits::get().rounds;
 +        retries += gcra.isRestart() ? 0 : 1) {
        if (retries && (prog->dbgFlags & NV50_IR_DEBUG_REG_ALLOC))
-@@ -1964,2 +2024,3 @@ RegAlloc::InsertConstraintsPass::exec(Function *ir)
+@@ -1964,2 +2022,3 @@ RegAlloc::InsertConstraintsPass::exec(Function *ir)
     constrList.clear();
 +   tuples.clear();
  
-@@ -2107,2 +2168,28 @@ RegAlloc::InsertConstraintsPass::condenseDefs(Instruction *insn,
+@@ -2107,2 +2166,28 @@ RegAlloc::InsertConstraintsPass::condenseDefs(Instruction *insn,
  
 +// Lets insn read a tuple that was already put together from the same operands, if
 +// there is one in a block that dominates it. False if not.
@@ -1570,7 +1705,7 @@ index 6df2664..819ee14 100644
 +}
 +
  void
-@@ -2118,2 +2205,10 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
+@@ -2118,2 +2203,10 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
        return;
 +
 +   // A texture instruction's definition n is joined with its source n even if the
@@ -1581,7 +1716,7 @@ index 6df2664..819ee14 100644
 +      return;
 +
     LValue *lval = new_LValue(func, FILE_GPR);
-@@ -2136,2 +2231,4 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
+@@ -2136,2 +2229,4 @@ RegAlloc::InsertConstraintsPass::condenseSrcs(Instruction *insn,
     constrList.push_back(merge);
 +   if (isShared)
 +      tuples.push_back(merge);
@@ -2687,6 +2822,385 @@ index 0000000..59ce3c0
 +bool st_ubo_offset_has_known_component(ir_rvalue *offset);
 +
 +#endif
+diff --git a/mesa-imported/util/hash_table.c b/mesa-imported/util/hash_table.c
+index 57a5f24..14da77e 100644
+--- a/mesa-imported/util/hash_table.c
++++ b/mesa-imported/util/hash_table.c
+@@ -47,2 +47,3 @@
+ #include "hash_table.h"
++#include "o2n_table.h"
+ #include "ralloc.h"
+@@ -94,2 +95,39 @@ static const struct {
+ 
++// Tables of pointers made with _mesa_pointer_hash_table_create() are o2n_table.h's.
++// The others keep the layout above: some are gone through from first to last, for
++// one the blocks of uniforms by name, and that order is in the finished shader.
++static uint32_t
++size_of_table(const struct hash_table *ht, unsigned index)
++{
++   return ht->pointers ? o2n_table_size(index).size : hash_sizes[index].size;
++}
++
++static void
++set_size(struct hash_table *ht, unsigned index)
++{
++   ht->size_index = index;
++   ht->size = size_of_table(ht, index);
++   if (ht->pointers) {
++      ht->shift = o2n_table_size(index).shift;
++      ht->max_entries = o2n_table_size(index).max_entries;
++   } else {
++      ht->rehash = hash_sizes[index].rehash;
++      ht->max_entries = hash_sizes[index].max_entries;
++   }
++}
++
++static inline uint32_t
++first_address(const struct hash_table *ht, uint32_t hash)
++{
++   return ht->pointers ? o2n_table_start(hash, ht->shift) : hash % ht->size;
++}
++
++static inline uint32_t
++next_address(const struct hash_table *ht, uint32_t hash, uint32_t address)
++{
++   if (ht->pointers)
++      return (address + 1) & (ht->size - 1);
++   return (address + 1 + hash % ht->rehash) % ht->size;
++}
++
+ static int
+@@ -119,6 +157,5 @@ _mesa_hash_table_init(struct hash_table *ht,
+ {
+-   ht->size_index = 0;
+-   ht->size = hash_sizes[ht->size_index].size;
+-   ht->rehash = hash_sizes[ht->size_index].rehash;
+-   ht->max_entries = hash_sizes[ht->size_index].max_entries;
++   // Only this file's own copy of that function has this address.
++   ht->pointers = key_hash_function == _mesa_hash_pointer;
++   set_size(ht, 0);
+    ht->key_hash_function = key_hash_function;
+@@ -244,3 +281,3 @@ hash_table_search(struct hash_table *ht, uint32_t hash, const void *key)
+ {
+-   uint32_t start_hash_address = hash % ht->size;
++   uint32_t start_hash_address = first_address(ht, hash);
+    uint32_t hash_address = start_hash_address;
+@@ -248,4 +285,2 @@ hash_table_search(struct hash_table *ht, uint32_t hash, const void *key)
+    do {
+-      uint32_t double_hash;
+-
+       struct hash_entry *entry = ht->table + hash_address;
+@@ -255,3 +290,3 @@ hash_table_search(struct hash_table *ht, uint32_t hash, const void *key)
+       } else if (entry_is_present(ht, entry) && entry->hash == hash) {
+-         if (ht->key_equals_function(key, entry->key)) {
++         if (key == entry->key || ht->key_equals_function(key, entry->key)) {
+             return entry;
+@@ -260,5 +295,3 @@ hash_table_search(struct hash_table *ht, uint32_t hash, const void *key)
+ 
+-      double_hash = 1 + hash % ht->rehash;
+-
+-      hash_address = (hash_address + double_hash) % ht->size;
++      hash_address = next_address(ht, hash, hash_address);
+    } while (hash_address != start_hash_address);
+@@ -299,3 +332,3 @@ _mesa_hash_table_rehash(struct hash_table *ht, unsigned new_size_index)
+ 
+-   if (new_size_index >= ARRAY_SIZE(hash_sizes))
++   if (new_size_index >= (ht->pointers ? O2N_TABLE_SIZES : ARRAY_SIZE(hash_sizes)))
+       return;
+@@ -303,3 +336,3 @@ _mesa_hash_table_rehash(struct hash_table *ht, unsigned new_size_index)
+    table = rzalloc_array(ralloc_parent(ht->table), struct hash_entry,
+-                         hash_sizes[new_size_index].size);
++                         size_of_table(ht, new_size_index));
+    if (table == NULL)
+@@ -310,6 +343,3 @@ _mesa_hash_table_rehash(struct hash_table *ht, unsigned new_size_index)
+    ht->table = table;
+-   ht->size_index = new_size_index;
+-   ht->size = hash_sizes[ht->size_index].size;
+-   ht->rehash = hash_sizes[ht->size_index].rehash;
+-   ht->max_entries = hash_sizes[ht->size_index].max_entries;
++   set_size(ht, new_size_index);
+    ht->entries = 0;
+@@ -339,3 +369,3 @@ hash_table_insert(struct hash_table *ht, uint32_t hash,
+ 
+-   start_hash_address = hash % ht->size;
++   start_hash_address = first_address(ht, hash);
+    hash_address = start_hash_address;
+@@ -343,4 +373,2 @@ hash_table_insert(struct hash_table *ht, uint32_t hash,
+       struct hash_entry *entry = ht->table + hash_address;
+-      uint32_t double_hash;
+-
+       if (!entry_is_present(ht, entry)) {
+@@ -366,3 +394,3 @@ hash_table_insert(struct hash_table *ht, uint32_t hash,
+           entry->hash == hash &&
+-          ht->key_equals_function(key, entry->key)) {
++          (key == entry->key || ht->key_equals_function(key, entry->key))) {
+          entry->key = key;
+@@ -372,6 +400,3 @@ hash_table_insert(struct hash_table *ht, uint32_t hash,
+ 
+-
+-      double_hash = 1 + hash % ht->rehash;
+-
+-      hash_address = (hash_address + double_hash) % ht->size;
++      hash_address = next_address(ht, hash, hash_address);
+    } while (hash_address != start_hash_address);
+diff --git a/mesa-imported/util/hash_table.h b/mesa-imported/util/hash_table.h
+index e451bd7..a6b39bd 100644
+--- a/mesa-imported/util/hash_table.h
++++ b/mesa-imported/util/hash_table.h
+@@ -53,2 +53,4 @@ struct hash_table {
+    uint32_t rehash;
++   uint32_t shift; // instead of rehash, for a table of pointers (o2n_table.h)
++   bool pointers;
+    uint32_t max_entries;
+diff --git a/mesa-imported/util/o2n_heap.h b/mesa-imported/util/o2n_heap.h
+new file mode 100644
+index 0000000..f158cd6
+--- /dev/null
++++ b/mesa-imported/util/o2n_heap.h
+@@ -0,0 +1,26 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++//
++// malloc() and its kin for a program with one thread that compiles one shader and
++// ends. The compiler takes and returns a small block some 200,000 times a second,
++// which with the system's own functions is a quarter of its time, on Windows more.
++#pragma once
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void *o2n_malloc(size_t size);
++void *o2n_calloc(size_t count, size_t size);
++void *o2n_realloc(void *block, size_t size);
++void o2n_free(void *block);
++
++// Between two shaders: memory without a block in use is given out in order again.
++// Returned blocks come back in any order, and going through them takes far longer.
++void o2n_tidy(void);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/mesa-imported/util/o2n_table.h b/mesa-imported/util/o2n_table.h
+new file mode 100644
+index 0000000..b99f8c5
+--- /dev/null
++++ b/mesa-imported/util/o2n_table.h
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++//
++// The sizes of set.c's tables and hash_table.c's tables of pointers, and where in
++// them a hash belongs.
++// Half of a table stays free and the next slot is the next one to look at, so that
++// nearly every search ends in the cache line where it begins.
++#pragma once
++
++#include <stdint.h>
++
++#define O2N_TABLE_SIZES 29
++
++struct o2n_table_size
++{
++   uint32_t max_entries, size, shift;
++};
++
++static inline struct o2n_table_size
++o2n_table_size(unsigned index)
++{
++   const struct o2n_table_size s = { 2u << index, 4u << index, 30 - index };
++   return s;
++}
++
++// Hashes of pointers differ in few of their bits; the multiplication spreads them.
++static inline uint32_t
++o2n_table_start(uint32_t hash, uint32_t shift)
++{
++   return hash * 0x9e3779b1u >> shift;
++}
+diff --git a/mesa-imported/util/os_memory_stdc.h b/mesa-imported/util/os_memory_stdc.h
+index 8a4c839..95176f1 100644
+--- a/mesa-imported/util/os_memory_stdc.h
++++ b/mesa-imported/util/os_memory_stdc.h
+@@ -40,10 +40,11 @@
+ #include "pipe/p_compiler.h"
++#include "util/o2n_heap.h"
+ 
+ 
+-#define os_malloc(_size)  malloc(_size)
+-#define os_calloc(_count, _size )  calloc(_count, _size )
+-#define os_free(_ptr)  free(_ptr)
++#define os_malloc(_size)  o2n_malloc(_size)
++#define os_calloc(_count, _size )  o2n_calloc(_count, _size )
++#define os_free(_ptr)  o2n_free(_ptr)
+ 
+ #define os_realloc( _old_ptr, _old_size, _new_size) \
+-   realloc(_old_ptr, _new_size + 0*(_old_size))
++   o2n_realloc(_old_ptr, _new_size + 0*(_old_size))
+ 
+diff --git a/mesa-imported/util/ralloc.c b/mesa-imported/util/ralloc.c
+index fc35661..0909102 100644
+--- a/mesa-imported/util/ralloc.c
++++ b/mesa-imported/util/ralloc.c
+@@ -37,2 +37,3 @@ _CRTIMP int _vscprintf(const char *format, va_list argptr);
+ #include "ralloc.h"
++#include "o2n_heap.h"
+ 
+@@ -118,3 +119,3 @@ ralloc_size(const void *ctx, size_t size)
+ {
+-   void *block = malloc(size + sizeof(ralloc_header));
++   void *block = o2n_malloc(size + sizeof(ralloc_header));
+    ralloc_header *info;
+@@ -165,3 +166,3 @@ resize(void *ptr, size_t size)
+    old = get_header(ptr);
+-   info = realloc(old, size + sizeof(ralloc_header));
++   info = o2n_realloc(old, size + sizeof(ralloc_header));
+ 
+@@ -273,3 +274,3 @@ unsafe_free(ralloc_header *info)
+ 
+-   free(info);
++   o2n_free(info);
+ }
+diff --git a/mesa-imported/util/set.c b/mesa-imported/util/set.c
+index 18f1262..8682da7 100644
+--- a/mesa-imported/util/set.c
++++ b/mesa-imported/util/set.c
+@@ -42,8 +42,3 @@
+ #include "set.h"
+-
+-/*
+- * From Knuth -- a good choice for hash/rehash values is p, p-2 where
+- * p and p-2 are both prime.  These tables are sized to have an extra 10%
+- * free to avoid exponential performance degradation as the hash table fills
+- */
++#include "o2n_table.h"
+ 
+@@ -52,38 +47,2 @@ static const void *deleted_key = &deleted_key_value;
+ 
+-static const struct {
+-   uint32_t max_entries, size, rehash;
+-} hash_sizes[] = {
+-   { 2,            5,            3            },
+-   { 4,            7,            5            },
+-   { 8,            13,           11           },
+-   { 16,           19,           17           },
+-   { 32,           43,           41           },
+-   { 64,           73,           71           },
+-   { 128,          151,          149          },
+-   { 256,          283,          281          },
+-   { 512,          571,          569          },
+-   { 1024,         1153,         1151         },
+-   { 2048,         2269,         2267         },
+-   { 4096,         4519,         4517         },
+-   { 8192,         9013,         9011         },
+-   { 16384,        18043,        18041        },
+-   { 32768,        36109,        36107        },
+-   { 65536,        72091,        72089        },
+-   { 131072,       144409,       144407       },
+-   { 262144,       288361,       288359       },
+-   { 524288,       576883,       576881       },
+-   { 1048576,      1153459,      1153457      },
+-   { 2097152,      2307163,      2307161      },
+-   { 4194304,      4613893,      4613891      },
+-   { 8388608,      9227641,      9227639      },
+-   { 16777216,     18455029,     18455027     },
+-   { 33554432,     36911011,     36911009     },
+-   { 67108864,     73819861,     73819859     },
+-   { 134217728,    147639589,    147639587    },
+-   { 268435456,    295279081,    295279079    },
+-   { 536870912,    590559793,    590559791    },
+-   { 1073741824,   1181116273,   1181116271   },
+-   { 2147483648ul, 2362232233ul, 2362232231ul }
+-};
+-
+ static int
+@@ -119,5 +78,6 @@ _mesa_set_create(void *mem_ctx,
+    ht->size_index = 0;
+-   ht->size = hash_sizes[ht->size_index].size;
+-   ht->rehash = hash_sizes[ht->size_index].rehash;
+-   ht->max_entries = hash_sizes[ht->size_index].max_entries;
++   const struct o2n_table_size size = o2n_table_size(ht->size_index);
++   ht->size = size.size;
++   ht->shift = size.shift;
++   ht->max_entries = size.max_entries;
+    ht->key_hash_function = key_hash_function;
+@@ -210,6 +170,4 @@ set_search(const struct set *ht, uint32_t hash, const void *key)
+ 
+-   hash_address = hash % ht->size;
++   hash_address = o2n_table_start(hash, ht->shift);
+    do {
+-      uint32_t double_hash;
+-
+       struct set_entry *entry = ht->table + hash_address;
+@@ -219,3 +177,3 @@ set_search(const struct set *ht, uint32_t hash, const void *key)
+       } else if (entry_is_present(entry) && entry->hash == hash) {
+-         if (ht->key_equals_function(key, entry->key)) {
++         if (key == entry->key || ht->key_equals_function(key, entry->key)) {
+             return entry;
+@@ -224,6 +182,4 @@ set_search(const struct set *ht, uint32_t hash, const void *key)
+ 
+-      double_hash = 1 + hash % ht->rehash;
+-
+-      hash_address = (hash_address + double_hash) % ht->size;
+-   } while (hash_address != hash % ht->size);
++      hash_address = (hash_address + 1) & (ht->size - 1);
++   } while (hash_address != o2n_table_start(hash, ht->shift));
+ 
+@@ -257,3 +213,3 @@ set_rehash(struct set *ht, unsigned new_size_index)
+ 
+-   if (new_size_index >= ARRAY_SIZE(hash_sizes))
++   if (new_size_index >= O2N_TABLE_SIZES)
+       return;
+@@ -261,3 +217,3 @@ set_rehash(struct set *ht, unsigned new_size_index)
+    table = rzalloc_array(ht, struct set_entry,
+-                         hash_sizes[new_size_index].size);
++                         o2n_table_size(new_size_index).size);
+    if (table == NULL)
+@@ -269,5 +225,6 @@ set_rehash(struct set *ht, unsigned new_size_index)
+    ht->size_index = new_size_index;
+-   ht->size = hash_sizes[ht->size_index].size;
+-   ht->rehash = hash_sizes[ht->size_index].rehash;
+-   ht->max_entries = hash_sizes[ht->size_index].max_entries;
++   const struct o2n_table_size size = o2n_table_size(ht->size_index);
++   ht->size = size.size;
++   ht->shift = size.shift;
++   ht->max_entries = size.max_entries;
+    ht->entries = 0;
+@@ -300,7 +257,5 @@ set_add(struct set *ht, uint32_t hash, const void *key)
+ 
+-   hash_address = hash % ht->size;
++   hash_address = o2n_table_start(hash, ht->shift);
+    do {
+       struct set_entry *entry = ht->table + hash_address;
+-      uint32_t double_hash;
+-
+       if (!entry_is_present(entry)) {
+@@ -325,3 +280,3 @@ set_add(struct set *ht, uint32_t hash, const void *key)
+           entry->hash == hash &&
+-          ht->key_equals_function(key, entry->key)) {
++          (key == entry->key || ht->key_equals_function(key, entry->key))) {
+          entry->key = key;
+@@ -330,6 +285,4 @@ set_add(struct set *ht, uint32_t hash, const void *key)
+ 
+-      double_hash = 1 + hash % ht->rehash;
+-
+-      hash_address = (hash_address + double_hash) % ht->size;
+-   } while (hash_address != hash % ht->size);
++      hash_address = (hash_address + 1) & (ht->size - 1);
++   } while (hash_address != o2n_table_start(hash, ht->shift));
+ 
+diff --git a/mesa-imported/util/set.h b/mesa-imported/util/set.h
+index 307a2e4..66e123a 100644
+--- a/mesa-imported/util/set.h
++++ b/mesa-imported/util/set.h
+@@ -48,3 +48,3 @@ struct set {
+    uint32_t size;
+-   uint32_t rehash;
++   uint32_t shift;
+    uint32_t max_entries;
 diff --git a/meson.build b/meson.build
 index 1486cbc..ac8dade 100644
 --- a/meson.build
@@ -2709,10 +3223,33 @@ index 1486cbc..ac8dade 100644
 +	dependencies: jemalloc,
  	install: true,
 diff --git a/source/compiler_iface.cpp b/source/compiler_iface.cpp
-index 7ce5809..f2bcba5 100644
+index 7ce5809..9aa016a 100644
 --- a/source/compiler_iface.cpp
 +++ b/source/compiler_iface.cpp
-@@ -293,2 +293,9 @@ bool DekoCompiler::CompileGlsl(const char* glsl)
+@@ -12,17 +12,11 @@ namespace
+ 
+-	void FileWritePadding(FILE* f, uint32_t req, uint32_t dummy = 0)
++	template <typename T>
++	void Append(std::string& out, const T* data, size_t size)
+ 	{
+-		while (req >= sizeof(dummy))
+-		{
+-			fwrite(&dummy, 1, sizeof(dummy), f);
+-			req -= sizeof(dummy);
+-		}
+-		if (req)
+-			fwrite(&dummy, 1, req, f);
++		out.append(static_cast<const char*>(static_cast<const void*>(data)), size);
+ 	}
+ 
+-	void FileAlign256(FILE* f)
++	void PadTo256(std::string& out)
+ 	{
+-		long pos = ftell(f);
+-		FileWritePadding(f, Align256(pos) - pos);
++		out.resize(Align256(out.size()));
+ 	}
+@@ -293,2 +287,9 @@ bool DekoCompiler::CompileGlsl(const char* glsl)
  {
 +	m_pragmas = ShaderPragmas::Find(glsl);
 +	if (m_stage == pipeline_stage_geometry && m_pragmas.gsPassthrough && strstr(glsl, "EmitVertex"))
@@ -2722,7 +3259,7 @@ index 7ce5809..f2bcba5 100644
 +	}
 +
  	m_glsl = glsl_program_create(glsl, m_stage);
-@@ -434,5 +441,8 @@ void DekoCompiler::GenerateHeaders()
+@@ -434,5 +435,8 @@ void DekoCompiler::GenerateHeaders()
  			//-----------------------------------------------------------------
 +			// Components that are not in the map stay as they are in the target.
 +			// TGSI does not say which ones the shader writes: Mesa always copies
@@ -2732,22 +3269,89 @@ index 7ce5809..f2bcba5 100644
 -					m_nvsh.SetPsOmapTarget(m_info.out[i].si, 0xf);
 +					m_nvsh.SetPsOmapTarget(m_info.out[i].si, m_pragmas.TargetMask(m_info.out[i].si));
  
-@@ -559,2 +569,3 @@ void DekoCompiler::GenerateHeaders()
+@@ -559,2 +563,3 @@ void DekoCompiler::GenerateHeaders()
  
 +					m_pragmas.ApplyToGeometry(m_nvsh, m_dkph);
  					m_dkph.geom.flag_47c = m_info.io.layer_viewport_relative;
+@@ -624,3 +629,3 @@ void DekoCompiler::GenerateHeaders()
+ 
+-void DekoCompiler::OutputDksh(const char* dkshFile)
++std::string DekoCompiler::Dksh() const
+ {
+@@ -634,25 +639,32 @@ void DekoCompiler::OutputDksh(const char* dkshFile)
+ 
+-	FILE* f = fopen(dkshFile, "wb");
+-	if (f)
+-	{
+-		fwrite(&hdr, 1, sizeof(hdr), f);
+-		fwrite(&m_dkph, 1, sizeof(m_dkph), f);
+-		FileAlign256(f);
+-
+-		if (m_stage != pipeline_stage_compute)
+-		{
+-			static const char s_padding[s_shaderStartOffset] = "lol nvidia why did you make us waste space here";
+-			fwrite(s_padding, 1, sizeof(s_padding), f);
+-			fwrite(&m_nvsh, 1, sizeof(m_nvsh), f);
+-		}
++	std::string out;
++	out.reserve(hdr.control_sz + hdr.code_sz);
++	Append(out, &hdr, sizeof(hdr));
++	Append(out, &m_dkph, sizeof(m_dkph));
++	PadTo256(out);
+ 
+-		fwrite(m_code, 1, m_codeSize, f);
+-		FileAlign256(f);
++	if (m_stage != pipeline_stage_compute)
++	{
++		static const char s_padding[s_shaderStartOffset] = "lol nvidia why did you make us waste space here";
++		Append(out, s_padding, sizeof(s_padding));
++		Append(out, &m_nvsh, sizeof(m_nvsh));
++	}
+ 
+-		if (m_dataSize)
+-		{
+-			fwrite(m_data, 1, m_dataSize, f);
+-			FileAlign256(f);
+-		}
++	Append(out, m_code, m_codeSize);
++	PadTo256(out);
++	if (m_dataSize)
++	{
++		Append(out, m_data, m_dataSize);
++		PadTo256(out);
++	}
++	return out;
++}
+ 
++void DekoCompiler::OutputDksh(const char* dkshFile)
++{
++	FILE* f = fopen(dkshFile, "wb");
++	if (f)
++	{
++		const std::string module = Dksh();
++		fwrite(module.data(), 1, module.size(), f);
+ 		fclose(f);
 diff --git a/source/compiler_iface.h b/source/compiler_iface.h
-index 63e1042..8067046 100644
+index 63e1042..0d76e0e 100644
 --- a/source/compiler_iface.h
 +++ b/source/compiler_iface.h
-@@ -12,2 +12,3 @@
+@@ -6,2 +6,4 @@
+ 
++#include <string>
++
+ #include "tgsi/tgsi_text.h"
+@@ -12,2 +14,3 @@
  #include "glsl_frontend.h"
 +#include "shader_pragmas.h"
  
-@@ -31,2 +32,3 @@ class DekoCompiler
+@@ -31,2 +34,3 @@ class DekoCompiler
  	DkshProgramHeader m_dkph;
 +	ShaderPragmas m_pragmas;
  
+@@ -40,2 +44,3 @@ public:
+ 	bool CompileGlsl(const char* glsl);
++	std::string Dksh() const;
+ 	void OutputDksh(const char* dkshFile);
 diff --git a/source/glsl_frontend.cpp b/source/glsl_frontend.cpp
 index 5e940ca..6558de1 100644
 --- a/source/glsl_frontend.cpp
@@ -2785,11 +3389,201 @@ index 5e940ca..6558de1 100644
  		}
 +		has_uniforms_in_driver_cbuf |= report_state_variables(pl);
  		if (has_uniforms_in_driver_cbuf)
+diff --git a/source/heap.cpp b/source/heap.cpp
+new file mode 100644
+index 0000000..f9fcf26
+--- /dev/null
++++ b/source/heap.cpp
+@@ -0,0 +1,181 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++#include "util/o2n_heap.h"
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <new>
++
++// Small blocks have one of a few sizes. A returned one goes onto its size's list and
++// is the next to be given out; new ones are cut off a large piece of the system's
++// memory. Larger blocks are the system's own.
++namespace
++{
++	struct Block
++	{
++		uint32_t place; // of its size; s_large for a block of the system's
++		uint32_t piece; // the piece it was cut from
++		union
++		{
++			Block* next; // on the list
++			size_t size; // of a large one
++		};
++	};
++	static_assert(sizeof(Block) == 16, "a block starts at a multiple of 16");
++
++	struct Piece
++	{
++		char* memory;
++		size_t used; // blocks that were not returned
++		bool empty;  // had none at the last o2n_tidy(), and nothing was cut from it since
++	};
++
++	constexpr size_t s_step = 16;
++	constexpr size_t s_largest = 2048;
++	constexpr size_t s_pieceSize = 1024 * 1024;
++	constexpr size_t s_mostPieces = 65536;
++	constexpr uint32_t s_large = ~0u;
++
++	Block* s_returned[s_largest / s_step + 1];
++	Piece s_pieces[s_mostPieces];
++	uint32_t s_pieceCount;
++	uint32_t s_current; // the piece that new blocks come from
++	size_t s_cut = s_pieceSize; // how much of it is gone
++
++	inline Block* HeaderOf(void* memory)
++	{
++		return static_cast<Block*>(memory) - 1;
++	}
++
++	inline size_t SizeOf(const Block* block)
++	{
++		return block->place == s_large ? block->size : block->place * s_step;
++	}
++
++	// The next empty piece behind the current one, or a new one.
++	bool NextPiece()
++	{
++		uint32_t next = s_pieceCount ? s_current + 1 : 0;
++		while (next < s_pieceCount && !s_pieces[next].empty)
++			next++;
++		if (next == s_pieceCount)
++		{
++			if (next == s_mostPieces || !(s_pieces[next].memory = static_cast<char*>(malloc(s_pieceSize))))
++				return false;
++			s_pieceCount++;
++		}
++		s_pieces[next].empty = false;
++		s_current = next;
++		s_cut = 0;
++		return true;
++	}
++
++	Block* CutOff(uint32_t place)
++	{
++		const size_t whole = sizeof(Block) + place * s_step;
++		if (s_pieceSize - s_cut < whole && !NextPiece())
++			return nullptr;
++		Block* block = reinterpret_cast<Block*>(s_pieces[s_current].memory + s_cut);
++		s_cut += whole;
++		block->place = place;
++		block->piece = s_current;
++		return block;
++	}
++}
++
++void o2n_tidy(void)
++{
++	memset(s_returned, 0, sizeof(s_returned));
++	for (uint32_t i = 0; i < s_pieceCount; i++)
++		s_pieces[i].empty = !s_pieces[i].used;
++	s_cut = s_pieceSize;
++	s_current = ~0u; // so that the search begins with the first
++}
++
++void* o2n_malloc(size_t size)
++{
++	if (size > s_largest)
++	{
++		Block* block = size <= SIZE_MAX - sizeof(Block) ? static_cast<Block*>(malloc(sizeof(Block) + size)) : nullptr;
++		if (!block)
++			return nullptr;
++		block->place = s_large;
++		block->size = size;
++		return block + 1;
++	}
++
++	const uint32_t place = (size + s_step - 1) / s_step;
++	Block* block = s_returned[place];
++	if (block)
++		s_returned[place] = block->next;
++	else if (!(block = CutOff(place)))
++		return nullptr;
++	s_pieces[block->piece].used++;
++	return block + 1;
++}
++
++void* o2n_calloc(size_t count, size_t size)
++{
++	if (size && count > SIZE_MAX / size)
++		return nullptr;
++	void* memory = o2n_malloc(count * size);
++	return memory ? memset(memory, 0, count * size) : nullptr;
++}
++
++void* o2n_realloc(void* memory, size_t size)
++{
++	if (!memory)
++		return o2n_malloc(size);
++
++	Block* block = HeaderOf(memory);
++	const size_t old = SizeOf(block);
++	if (old > s_largest && size > s_largest && size <= SIZE_MAX - sizeof(Block))
++	{
++		block = static_cast<Block*>(realloc(block, sizeof(Block) + size));
++		if (!block)
++			return nullptr;
++		block->size = size;
++		return block + 1;
++	}
++	if (size <= old && old <= s_largest)
++		return memory;
++
++	void* moved = o2n_malloc(size);
++	if (moved)
++	{
++		memcpy(moved, memory, old < size ? old : size);
++		o2n_free(memory);
++	}
++	return moved;
++}
++
++void o2n_free(void* memory)
++{
++	if (!memory)
++		return;
++	Block* block = HeaderOf(memory);
++	if (block->place == s_large)
++	{
++		free(block);
++		return;
++	}
++	s_pieces[block->piece].used--;
++	block->next = s_returned[block->place];
++	s_returned[block->place] = block;
++}
++
++// new and delete, which the containers of the standard library use as well.
++void* operator new(size_t size)
++{
++	if (void* memory = o2n_malloc(size))
++		return memory;
++	throw std::bad_alloc();
++}
++
++void* operator new[](size_t size) { return operator new(size); }
++void operator delete(void* memory) noexcept { o2n_free(memory); }
++void operator delete[](void* memory) noexcept { o2n_free(memory); }
++void operator delete(void* memory, size_t) noexcept { o2n_free(memory); }
++void operator delete[](void* memory, size_t) noexcept { o2n_free(memory); }
 diff --git a/source/main.cpp b/source/main.cpp
-index 146e065..2146b66 100644
+index 146e065..b05f35a 100644
 --- a/source/main.cpp
 +++ b/source/main.cpp
-@@ -3,2 +3,10 @@
+@@ -1,4 +1,13 @@
+ #include "compiler_iface.h"
++#include "serve.h"
+ #include <getopt.h>
  
 +// The version of the sources, for --o2n-id. scripts/build-shader-tools.sh writes the
 +// header with it; tools/shaders/uam/changes.json says what each version changed.
@@ -2800,30 +3594,181 @@ index 146e065..2146b66 100644
 +#endif
 +
  static int usage(const char* prog)
-@@ -14,2 +22,3 @@ static int usage(const char* prog)
+@@ -14,2 +23,4 @@ static int usage(const char* prog)
  		"  -v, --version      Displays version information\n"
++		"  --serve            Compiles shaders from stdin (Ounce2NX, see serve.h)\n"
 +		"  --o2n-id           Displays the source identity (Ounce2NX)\n"
  		, prog);
-@@ -30,2 +39,3 @@ int main(int argc, char* argv[])
+@@ -18,2 +29,18 @@ static int usage(const char* prog)
+ 
++bool FindStage(const char* name, pipeline_stage& stage)
++{
++	if (0) ((void)0);
++#define TEST_STAGE(_str,_val) else if (strcmp(name,(_str))==0) stage = (_val)
++	TEST_STAGE("vert", pipeline_stage_vertex);
++	TEST_STAGE("tess_ctrl", pipeline_stage_tess_ctrl);
++	TEST_STAGE("tess_eval", pipeline_stage_tess_eval);
++	TEST_STAGE("geom", pipeline_stage_geometry);
++	TEST_STAGE("frag", pipeline_stage_fragment);
++	TEST_STAGE("comp", pipeline_stage_compute);
++#undef TEST_STAGE
++	else
++		return false;
++	return true;
++}
++
+ int main(int argc, char* argv[])
+@@ -30,2 +57,4 @@ int main(int argc, char* argv[])
  		{ "version", no_argument,       NULL, 'v' },
++		{ "serve",   no_argument,       NULL, 'S' },
 +		{ "o2n-id",  no_argument,       NULL, 'I' },
  		{ NULL, 0, NULL, 0 }
-@@ -44,2 +54,7 @@ int main(int argc, char* argv[])
+@@ -44,2 +73,8 @@ int main(int argc, char* argv[])
  			case 'v': printf("%s - Built on %s %s\n", PACKAGE_STRING, __DATE__, __TIME__); return EXIT_SUCCESS;
++			case 'S': return Serve();
 +			case 'I':
 +			{
 +				const char* id = O2N_UAM_ID;
 +				return *id && puts(id) >= 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 +			}
  			default:  return usage(argv[0]);
+@@ -65,12 +100,3 @@ int main(int argc, char* argv[])
+ 	pipeline_stage stage;
+-	if (0) ((void)0);
+-#define TEST_STAGE(_str,_val) else if (strcmp(stageName,(_str))==0) stage = (_val)
+-	TEST_STAGE("vert", pipeline_stage_vertex);
+-	TEST_STAGE("tess_ctrl", pipeline_stage_tess_ctrl);
+-	TEST_STAGE("tess_eval", pipeline_stage_tess_eval);
+-	TEST_STAGE("geom", pipeline_stage_geometry);
+-	TEST_STAGE("frag", pipeline_stage_fragment);
+-	TEST_STAGE("comp", pipeline_stage_compute);
+-#undef TEST_STAGE
+-	else
++	if (!FindStage(stageName, stage))
+ 	{
 diff --git a/source/meson.build b/source/meson.build
-index ea60677..2e5aa09 100644
+index ea60677..4f755c1 100644
 --- a/source/meson.build
 +++ b/source/meson.build
-@@ -6,2 +6,3 @@ uam_files += files(
+@@ -4,4 +4,7 @@ uam_files += files(
+ 	'glsl_frontend.cpp',
++	'heap.cpp',
+ 	'main.cpp',
  	'mini-os.c',
++	'serve.cpp',
 +	'shader_pragmas.cpp',
  	'tgsi_support.cpp',
+diff --git a/source/serve.cpp b/source/serve.cpp
+new file mode 100644
+index 0000000..60295fd
+--- /dev/null
++++ b/source/serve.cpp
+@@ -0,0 +1,84 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++//
++// Starting a program and handing it files costs nothing on Linux. On Windows a virus
++// scanner looks at each of them, which takes as long as a small shader does.
++#include "serve.h"
++#include "compiler_iface.h"
++#include "util/o2n_heap.h"
++
++#include <string>
++
++#ifdef _WIN32
++#include <fcntl.h>
++#include <io.h>
++#else
++#include <unistd.h>
++#endif
++
++namespace
++{
++	constexpr size_t s_longest = size_t(1) << 30;
++
++	// stdout for the answers alone: what else is printed there goes to stderr.
++	FILE* TakeStdout()
++	{
++		fflush(stdout);
++		const int answers = dup(1);
++		if (answers < 0 || dup2(2, 1) < 0)
++			return nullptr;
++#ifdef _WIN32
++		_setmode(0, _O_BINARY);
++		_setmode(1, _O_BINARY);
++		_setmode(2, _O_BINARY);
++		_setmode(answers, _O_BINARY);
++#endif
++		return fdopen(answers, "wb");
++	}
++
++	bool ReadRequest(pipeline_stage& stage, std::string& glsl, bool& ended)
++	{
++		char line[64], name[16];
++		size_t size;
++		ended = !fgets(line, sizeof(line), stdin);
++		if (ended || sscanf(line, "%15s %zu", name, &size) != 2 || size > s_longest || !FindStage(name, stage))
++			return false;
++		glsl.resize(size);
++		return fread(&glsl[0], 1, size, stdin) == size;
++	}
++
++	bool Answer(FILE* answers, const std::string& module, bool good)
++	{
++		fflush(stdout);
++		fputs("\4\n", stderr);
++		fflush(stderr);
++		fprintf(answers, "%d %zu\n", good ? 0 : 1, module.size());
++		fwrite(module.data(), 1, module.size(), answers);
++		return fflush(answers) == 0;
++	}
++
++	bool CompileOne(FILE* answers, pipeline_stage stage, const std::string& glsl)
++	{
++		DekoCompiler compiler{stage};
++		const bool good = compiler.CompileGlsl(glsl.c_str());
++		return Answer(answers, good ? compiler.Dksh() : std::string(), good);
++	}
++}
++
++int Serve()
++{
++	FILE* answers = TakeStdout();
++	if (!answers)
++		return EXIT_FAILURE;
++
++	pipeline_stage stage;
++	std::string glsl;
++	bool ended = false;
++	while (ReadRequest(stage, glsl, ended))
++	{
++		if (!CompileOne(answers, stage, glsl))
++			return EXIT_FAILURE;
++		o2n_tidy();
++	}
++	return ended ? EXIT_SUCCESS : EXIT_FAILURE;
++}
+diff --git a/source/serve.h b/source/serve.h
+new file mode 100644
+index 0000000..9700d46
+--- /dev/null
++++ b/source/serve.h
+@@ -0,0 +1,15 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++// Copyright (C) 2026 PKP2NX contributors
++#pragma once
++
++#include "glsl_frontend.h"
++
++// The stage called name on the command line; false if there is none.
++bool FindStage(const char* name, pipeline_stage& stage);
++
++// Compiles shaders from stdin, one after the other, until it ends.
++//   in:      "<stage> <size>\n", then the GLSL
++//   stdout:  "<0 or 1> <size>\n", then the module; the 0 is for success
++//   stderr:  whatever the compiler says, then a line with only the byte 4,
++//            all of it before the answer on stdout
++int Serve();
 diff --git a/source/shader_pragmas.cpp b/source/shader_pragmas.cpp
 new file mode 100644
 index 0000000..4f83299
