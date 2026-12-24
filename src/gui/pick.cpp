@@ -30,6 +30,17 @@ namespace
 
 std::atomic<bool> g_open{false}; // a dialog is on the screen
 
+// Where a dialog opens. Without a folder, a Linux dialog takes the one the app
+// runs in, its own; Windows and macOS remember the last one.
+std::string opensAt(const std::string& start)
+{
+#ifdef __linux__
+    return start[0] == '/' ? start : typedPath("~/" + start);
+#else
+    return start;
+#endif
+}
+
 // Asks the dialog program and waits for the answer.
 std::string choice(Pick what, const std::string& title, const std::string& start,
                    const std::vector<std::string>& kinds)
@@ -63,7 +74,7 @@ void pick(Pick what, const std::string& title, const std::string& start,
     for (const char* any : {"All files", "*"})
         kinds.push_back(any);
     std::thread([=]() {
-        const std::string path = choice(what, title, start, kinds);
+        const std::string path = choice(what, title, opensAt(start), kinds);
         g_open                 = false;
         brls::sync([done, path]() { done(path); });
     }).detach();
