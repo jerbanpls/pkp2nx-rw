@@ -446,7 +446,7 @@ static void hk_dtor(void **self) {
              dec.part, (unsigned long)(d->dec_max / 1000000u), nv12.ms, nv12.part,
              (unsigned long)d->tex_n, rgba.ms, rgba.part, upload.ms, upload.part,
              (unsigned long)(d->up_max / 1000000u));
-    slot_give_up(d, 0); /* the worker has freed them */
+    slot_give_up(d, 0); /* the worker has freed its buffers */
     self[1] = NULL;
 }
 

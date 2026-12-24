@@ -425,8 +425,15 @@ static void free_slot(O2nMovieDec *d, uint32_t k) {
         d->frm_cap[i] = 0;
         d->frm[i] = NULL;
     }
+    /* Gone before they are freed: a packet may still be queued in one, and
+       pump_one leaves a decoder without input buffers alone. */
+    uint8_t *in[O2N_MV_NIN];
+    o2n_spin_lock(&d->lk);
+    memcpy(in, d->in, sizeof(in));
+    memset(d->in, 0, sizeof(d->in));
+    o2n_spin_unlock(&d->lk);
     for (uint32_t i = 0; i < O2N_MV_NIN; i++) {
-        if (d->in[i]) o2n_gpu_arena_free(d->in[i]); /* hk_dtor forgets them */
+        if (in[i]) o2n_gpu_arena_free(in[i]);
     }
     if (d->rgba) {
         o2n_gpu_arena_free(d->rgba);
