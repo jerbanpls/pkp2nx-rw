@@ -23,9 +23,12 @@
 
 // ---------------------------------------------------------------- names
 
-static const char *const kPartTitles[O2N_RM_PARTS + 1] = {
-    "Game data", "Game code", "Shader pack", "Shader fix pack", "Movie pack",
-    "Logs",      "Settings",  "Title (NSP)", "Uninstall game",
+static const char *const kPartTitles[] = {
+    [O2N_RM_ROMFS] = "Game data",    [O2N_RM_CODE] = "Game code",
+    [O2N_RM_PACK] = "Shader pack",   [O2N_RM_FIX] = "Shader fix pack",
+    [O2N_RM_MOVIES] = "Movie pack",  [O2N_RM_LOGS] = "Logs",
+    [O2N_RM_SETTINGS] = "Settings",  [O2N_RM_TITLE] = "Title (NSP)",
+    [O2N_RM_GAME] = "Uninstall game",
 };
 
 const char *o2n_remove_title(unsigned part) {
@@ -142,19 +145,15 @@ typedef struct {
 
 // Adds `path` for `part` if it is on the card and not yet in the plan.
 static void plan_add(Planner *pl, unsigned part, const char *path) {
-    struct stat st;
-    if (pl->full || lstat(path, &st) != 0) return;
     O2nRemovePlan *p = pl->out;
-    for (uint32_t i = 0; i < p->count; ++i)
-        if (strcmp(p->t[i].path, path) == 0) return;
-    if (p->count >= O2N_RM_TARGET_MAX || strlen(path) >= sizeof p->t[0].path) {
-        pl->full = true;
-        return;
-    }
-    O2nRemoveTarget *t = &p->t[p->count++];
-    snprintf(t->path, sizeof t->path, "%s", path);
-    t->part = (uint8_t)part;
-    t->dir = S_ISDIR(st.st_mode);
+    struct stat info;
+    if (pl->full || lstat(path, &info) != 0) return;
+    for (const O2nRemoveTarget *t = p->t; t < p->t + p->count; ++t)
+        if (!strcmp(t->path, path)) return;
+
+    O2nRemoveTarget add = {.part = (uint8_t)part, .dir = S_ISDIR(info.st_mode)};
+    pl->full = p->count == O2N_RM_TARGET_MAX || !join(add.path, sizeof add.path, path, "", "", "");
+    if (!pl->full) p->t[p->count++] = add;
 }
 
 // `dir`/`name`
@@ -175,38 +174,39 @@ static bool is_base_version(const char *name) {
     return strcmp(name, "base") == 0 || strncmp(name, "base.off", 8) == 0;
 }
 
-// Calls fn(ctx, version folder) for the game's base folders, then the update folders.
-typedef void (*VersionFn)(Planner *, unsigned, const char *);
+static bool not_dots(const char *name) {
+    return strcmp(name, ".") != 0 && strcmp(name, "..") != 0;
+}
 
-static void each_version(Planner *pl, unsigned part, const char *game, VersionFn fn) {
-    char path[O2N_PATH_MAX];
-    DIR *d = opendir(game);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)))
-            if (is_base_version(e->d_name) && join(path, sizeof path, game, "/", e->d_name, ""))
-                fn(pl, part, path);
-        closedir(d);
+// Calls fn for each folder in `dir` whose name passes `want`.
+typedef void (*VersionFn)(void *ctx, unsigned part, const char *path);
+
+static void each_named(const char *dir, bool (*want)(const char *), VersionFn fn, void *ctx,
+                       unsigned part) {
+    DIR *open = opendir(dir);
+    if (!open) return;
+    for (const struct dirent *e; (e = readdir(open));) {
+        char path[O2N_PATH_MAX];
+        if (want(e->d_name) && join(path, sizeof path, dir, "/", e->d_name, ""))
+            fn(ctx, part, path);
     }
+    closedir(open);
+}
+
+// Calls fn for the game's base folders, then for its update folders.
+static void each_version(const char *game, VersionFn fn, void *ctx, unsigned part) {
     char updates[O2N_PATH_MAX];
-    if (!join(updates, sizeof updates, game, "/updates", "", "")) return;
-    d = opendir(updates);
-    if (!d) return;
-    struct dirent *e;
-    while ((e = readdir(d))) {
-        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        if (join(path, sizeof path, updates, "/", e->d_name, "")) fn(pl, part, path);
-    }
-    closedir(d);
+    each_named(game, is_base_version, fn, ctx, part);
+    if (join(updates, sizeof updates, game, "/updates", "", ""))
+        each_named(updates, not_dots, fn, ctx, part);
 }
 
-static void version_romfs(Planner *pl, unsigned part, const char *v) {
-    char path[O2N_PATH_MAX];
-    if (join(path, sizeof path, v, "/romfs", "", "")) plan_add(pl, part, path);
-    if (join(path, sizeof path, v, "/romfs", O2N_ROMFS_PACK_SUFFIX, "")) plan_add(pl, part, path);
+static void version_romfs(void *pl, unsigned part, const char *v) {
+    plan_add_name(pl, part, v, "romfs");
+    plan_add_name(pl, part, v, "romfs" O2N_ROMFS_PACK_SUFFIX);
 }
 
-static void version_exefs(Planner *pl, unsigned part, const char *v) {
+static void version_exefs(void *pl, unsigned part, const char *v) {
     plan_add_name(pl, part, v, "exefs");
 }
 
@@ -252,10 +252,10 @@ int o2n_remove_plan(const char *root, const char *folder, const char *title, uin
             if (!(parts & O2N_RM_BIT(part))) continue;
             switch (part) {
             case O2N_RM_ROMFS:
-                each_version(&pl, part, game, version_romfs);
+                each_version(game, version_romfs, &pl, part);
                 break;
             case O2N_RM_CODE:
-                each_version(&pl, part, game, version_exefs);
+                each_version(game, version_exefs, &pl, part);
                 plan_add_name(&pl, part, game, "modules");
                 break;
             case O2N_RM_PACK:
@@ -307,71 +307,62 @@ static void step(Runner *r) {
     if (r->on_step) r->on_step(r->user, r->total);
 }
 
+static int remove_at(Runner *r, const char *path);
+
+// One pass over a folder: deletes everything that is seen in it. How many
+// entries that were, or -1.
+static int empty_folder(Runner *r, const char *path, DIR *open) {
+    int seen = 0;
+    for (const struct dirent *e; seen >= 0 && (e = readdir(open));) {
+        char child[O2N_PATH_MAX];
+        if (!not_dots(e->d_name)) continue;
+        if (!join(child, sizeof child, path, "/", e->d_name, "")) {
+            errno = ENAMETOOLONG;
+            seen = fail(r, path);
+        } else {
+            seen = remove_at(r, child) == 0 ? seen + 1 : -1;
+        }
+    }
+    return seen;
+}
+
 // Deletes what is at `path`: a file or link alone, a folder with all below it.
 // Links are never followed. A path that is already gone is done.
 static int remove_at(Runner *r, const char *path) {
-    struct stat st;
-    if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : fail(r, path);
-    if (!S_ISDIR(st.st_mode)) {
-        if (unlink(path) != 0 && errno != ENOENT) return fail(r, path);
-        step(r);
-        return 0;
+    struct stat info;
+    int rc = lstat(path, &info);
+    if (rc == 0 && !S_ISDIR(info.st_mode)) {
+        rc = unlink(path);
+        if (rc != 0 && errno == ENOENT) rc = 0;  // counted: it was there just now
+    } else if (rc == 0) {
+        // Names are not kept while the folder is read, so entries may be missed:
+        // it is read again until it is empty, as long as a pass finds something.
+        int seen;
+        do {
+            DIR *open = opendir(path);
+            if (!open) return errno == ENOENT ? 0 : fail(r, path);
+            seen = empty_folder(r, path, open);
+            closedir(open);
+            if (seen < 0) return -1;
+            rc = rmdir(path);
+        } while (rc != 0 && seen > 0 && (errno == ENOTEMPTY || errno == EEXIST));
     }
-    // Names are not kept while the folder is read: each pass deletes what it
-    // sees and the folder is read again until it is empty.
-    while (true) {
-        DIR *d = opendir(path);
-        if (!d) return errno == ENOENT ? 0 : fail(r, path);
-        unsigned seen = 0;
-        struct dirent *e;
-        while ((e = readdir(d))) {
-            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-            char child[O2N_PATH_MAX];
-            if (!join(child, sizeof child, path, "/", e->d_name, "")) {
-                closedir(d);
-                errno = ENAMETOOLONG;
-                return fail(r, path);
-            }
-            ++seen;
-            if (remove_at(r, child) != 0) {
-                closedir(d);
-                return -1;
-            }
-        }
-        closedir(d);
-        if (rmdir(path) == 0) {
-            step(r);
-            return 0;
-        }
-        if (errno == ENOENT) return 0;
-        if (errno != ENOTEMPTY && errno != EEXIST) return fail(r, path);
-        if (seen == 0) return fail(r, path);
-    }
+    if (rc != 0) return errno == ENOENT ? 0 : fail(r, path);
+    step(r);
+    return 0;
 }
 
-// Version folders and updates/ that the delete left empty (rmdir only works on empty ones).
+// rmdir takes only empty folders, so what still holds something stays.
+static void drop_if_empty(void *r, unsigned part, const char *path) {
+    (void)part;
+    if (rmdir(path) == 0) step(r);
+}
+
+// Version folders and updates/ that the delete left empty.
 static void drop_empty_versions(Runner *r, const char *game) {
-    char path[O2N_PATH_MAX], updates[O2N_PATH_MAX];
-    DIR *d = opendir(game);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)))
-            if (is_base_version(e->d_name) && join(path, sizeof path, game, "/", e->d_name, "") &&
-                rmdir(path) == 0)
-                step(r);
-        closedir(d);
-    }
-    if (!join(updates, sizeof updates, game, "/updates", "", "")) return;
-    d = opendir(updates);
-    if (d) {
-        struct dirent *e;
-        while ((e = readdir(d)))
-            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") &&
-                join(path, sizeof path, updates, "/", e->d_name, "") && rmdir(path) == 0)
-                step(r);
-        closedir(d);
-    }
-    if (rmdir(updates) == 0) step(r);
+    char updates[O2N_PATH_MAX];
+    each_version(game, drop_if_empty, r, 0);
+    if (join(updates, sizeof updates, game, "/updates", "", "")) drop_if_empty(r, 0, updates);
 }
 
 int o2n_remove_run(const char *root, const char *folder, const char *title,
