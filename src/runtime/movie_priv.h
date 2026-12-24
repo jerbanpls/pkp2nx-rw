@@ -4,8 +4,10 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
+#include "o2n/log.h"
 #include "o2n/movie.h"
 #include "o2n/movie_core.h"
 #include "o2n/spin.h"
@@ -74,8 +76,66 @@ typedef struct {
 
 extern O2nMovieState g_o2n_movie; /* movie.c */
 
-bool o2n_movie_worker_start(void);
+/* The worker is told that there is something to do. */
 void o2n_movie_wake_worker(void);
 /* Event ev of d is raised at due, a time of o2n_movie_now (ns). */
 void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due);
 uint64_t o2n_movie_now(void);
+/* Makes *at at least `need` bytes of the GPU's memory; what was there is lost.
+   False: there is none, and *at is NULL. */
+bool o2n_movie_room(uint8_t **at, uint32_t *cap, size_t need);
+
+/* --- for the log ----------------------------------------------------------- */
+
+static inline uint32_t mv_index(const O2nMovieDec *d) {
+    return (uint32_t)(d - g_o2n_movie.dec);
+}
+
+#define MV_LOG(level, d, text, ...) \
+    o2n_log(level, "movie: decoder %u: " text, mv_index(d), ##__VA_ARGS__)
+#define MV_INFO(...) MV_LOG(O2N_LOG_INFO, __VA_ARGS__)
+#define MV_ERR(...)  MV_LOG(O2N_LOG_ERROR, __VA_ARGS__)
+
+/* What a decoder says once: bits of O2nMovieDec.once. */
+enum {
+    MV_TOLD_REFUSED,
+    MV_TOLD_NO_TEXTURE,
+    MV_TOLD_FORMAT,
+    MV_TOLD_NO_RGBA,
+    MV_TOLD_WRITE,
+    MV_TOLD_SYNC,
+    MV_TOLD_SMALL,
+    MV_TOLD_QUEUE_FULL,
+    MV_TOLD_DECODE,
+    MV_TOLD_LAYOUT,
+    MV_TOLD_SIZE,
+    MV_TOLD_NO_FRAME,
+    MV_TOLD_NO_EVENT /* one for each event: the last */
+};
+
+static inline bool mv_first(O2nMovieDec *d, unsigned what) {
+    const uint32_t bit = 1u << what;
+    return (__atomic_fetch_or(&d->once, bit, __ATOMIC_RELAXED) & bit) == 0u;
+}
+
+/* A mean time in ms, with two decimals. */
+#define MV_MS "%lu.%02lu"
+typedef struct {
+    unsigned long ms, part;
+} MvMs;
+
+static inline MvMs mv_mean(uint64_t ns, uint64_t count) {
+    const uint64_t mean = count ? ns / count : ns;
+    return (MvMs){(unsigned long)(mean / 1000000u), (unsigned long)(mean / 10000u % 100u)};
+}
+
+/* --- the size of the pictures ---------------------------------------------- */
+
+typedef struct {
+    int w, h;
+} MvSize;
+
+/* Until it is known: 1920 x 1080. */
+static inline MvSize mv_size(const O2nMovieDec *d) {
+    return (MvSize){d->w > 0 ? d->w : 1920, d->h > 0 ? d->h : 1080};
+}
