@@ -1621,6 +1621,18 @@ static void pf_drop(PfEnt *e)
     g_pf.bytes -= e->size;
 }
 
+/* Makes room: drops the oldest READY entry but `not`, read in vain. NULL:
+   there is none. */
+static PfEnt *pf_evict(const PfEnt *not)
+{
+    PfEnt *const old = pf_oldest(PF_READY, not);
+    if (old) {
+        pf_drop(old);
+        g_pf.evicted++;
+    }
+    return old;
+}
+
 static bool pf_heap_room(uint32_t size)
 {
     return g_pf_ents != PF_ENTS_MAX ||
@@ -1653,44 +1665,53 @@ static uint8_t *pf_read(uint64_t key, uint32_t *size, bool *no_room)
     return NULL;
 }
 
+/* The oldest request, which is the thread's from now on. Waits for one. */
+static PfEnt *pf_next(void)
+{
+    PfEnt *e = pf_oldest(PF_QUEUED, NULL);
+    while (!e) {
+        condvarWait(&g_pf.work, &g_pf.lock);
+        e = pf_oldest(PF_QUEUED, NULL);
+    }
+    e->state = PF_READING;
+    return e;
+}
+
+/* The end of the read of e: size bytes in buf for a load to find, or NULL. */
+static void pf_ended(PfEnt *e, uint8_t *buf, uint32_t size)
+{
+    if (buf) {
+        *e = (PfEnt){.key = e->key, .seq = ++g_pf.seq, .asked = e->asked, .buf = buf,
+                     .size = size, .state = PF_READY};
+        g_pf.bytes += size;
+        while (g_pf.bytes > g_pf_bytes && pf_evict(e)) {
+        }
+    } else {
+        e->state = PF_FREE;
+    }
+    condvarWakeAll(&g_pf.done);
+}
+
 static void pf_main(void *arg)
 {
     (void)arg;
     mutexLock(&g_pf.lock);
     for (;;) {
-        PfEnt *e = pf_oldest(PF_QUEUED, NULL);
-        if (!e) {
-            condvarWait(&g_pf.work, &g_pf.lock);
-            continue;
-        }
-        e->state = PF_READING;
-        const uint64_t key = e->key, start = armGetSystemTick();
-        g_pf.queue_ticks += start - e->asked;
-        mutexUnlock(&g_pf.lock);
+        PfEnt *const e = pf_next();
+        const uint64_t key = e->key, begun = armGetSystemTick();
+        g_pf.queue_ticks += begun - e->asked;
 
+        mutexUnlock(&g_pf.lock); /* the read takes long */
         uint32_t size = 0;
         bool no_room = false;
-        uint8_t *buf = pf_read(key, &size, &no_room);
-
+        uint8_t *const buf = pf_read(key, &size, &no_room);
         mutexLock(&g_pf.lock);
+
         g_pf.reads++;
-        g_pf.read_ticks += armGetSystemTick() - start;
-        if (buf) {
-            g_pf.bytes += size;
-            e->size = size;
-            e->buf = buf;
-            e->state = PF_READY;
-            e->seq = ++g_pf.seq;
-            for (PfEnt *old; g_pf.bytes > g_pf_bytes && (old = pf_oldest(PF_READY, e));) {
-                pf_drop(old);
-                g_pf.evicted++;
-            }
-        } else {
-            e->state = PF_FREE;
-            g_pf.heap_skips += no_room;
-            g_pf.failed_reads += !no_room;
-        }
-        condvarWakeAll(&g_pf.done);
+        g_pf.read_ticks += armGetSystemTick() - begun;
+        g_pf.heap_skips += !buf && no_room;
+        g_pf.failed_reads += !buf && !no_room;
+        pf_ended(e, buf, size);
     }
 }
 
@@ -1729,6 +1750,18 @@ static bool pf_start(void)
 
 static NvnShader *sh_kept(uint64_t key);
 
+/* A place for a request: a free one, or that of the oldest READY entry. NULL:
+   all are still to be read. */
+static PfEnt *pf_place(void)
+{
+    for (PfEnt *e = g_pf.e; e < g_pf.e + g_pf_ents; e++) {
+        if (e->state == PF_FREE) {
+            return e;
+        }
+    }
+    return pf_evict(NULL);
+}
+
 /* NC_SHADER_SEEN: the game registered key. Service thread. */
 static void pf_request(uint64_t key)
 {
@@ -1741,24 +1774,31 @@ static void pf_request(uint64_t key)
     }
     mutexLock(&g_pf.lock);
     if (!pf_find(src)) {
-        PfEnt *e = g_pf.e, *end = g_pf.e + g_pf_ents;
-        while (e < end && e->state != PF_FREE) {
-            e++;
-        }
-        if (e == end && (e = pf_oldest(PF_READY, NULL))) {
-            pf_drop(e);
-            g_pf.evicted++;
-        }
+        PfEnt *const e = pf_place();
         if (e) {
             *e = (PfEnt){.key = src, .seq = ++g_pf.seq, .asked = armGetSystemTick(),
                          .state = PF_QUEUED};
-            g_pf.asked++;
             condvarWakeOne(&g_pf.work);
-        } else {
-            g_pf.dropped++; /* all are still to be read */
         }
+        g_pf.asked += e != NULL;
+        g_pf.dropped += e == NULL;
     }
     mutexUnlock(&g_pf.lock);
+}
+
+/* The entry of key once the thread is not reading it, or still reads it
+   PF_WAIT_MAX_NS after `since`; NULL: there is none. *waited: it had to wait
+   for the thread. */
+static PfEnt *pf_settled(uint64_t key, uint64_t since, bool *waited)
+{
+    PfEnt *e;
+    *waited = false;
+    while ((e = pf_find(key)) && e->state == PF_READING &&
+           armTicksToNs(armGetSystemTick() - since) < PF_WAIT_MAX_NS) {
+        *waited = true;
+        condvarWaitTimeout(&g_pf.done, &g_pf.lock, 10000000ull);
+    }
+    return e;
 }
 
 /* For a load: the pack entry of key if the thread has read it (the caller
@@ -1766,36 +1806,34 @@ static void pf_request(uint64_t key)
    reads. */
 static uint8_t *pf_take(uint64_t key, uint32_t size)
 {
-    bool waited = false;
-    uint8_t *buf = NULL;
     if (!g_pf.up) {
-        return buf;
+        return NULL;
     }
-    const uint64_t start = armGetSystemTick();
+    uint8_t *buf = NULL;
+    bool waited;
+    const uint64_t begun = armGetSystemTick();
     mutexLock(&g_pf.lock);
-    PfEnt *e = pf_find(key);
-    while (e && e->state == PF_READING &&
-           armTicksToNs(armGetSystemTick() - start) < PF_WAIT_MAX_NS) {
-        waited = true;
-        condvarWaitTimeout(&g_pf.done, &g_pf.lock, 10000000ull);
-        e = pf_find(key);
-    }
-    if (e && e->state == PF_READY) {
+    PfEnt *const e = pf_settled(key, begun, &waited);
+    switch (e ? e->state : PF_FREE) {
+    case PF_READY:
         if (e->size == size) {
-            buf = e->buf;
-            e->buf = NULL;
             g_pf.found++;
+            buf = e->buf;
+            e->buf = NULL; /* the caller's now */
         }
         pf_drop(e);
-    } else if (e) {
+        break;
+    case PF_QUEUED:
+        e->state = PF_FREE;
         g_pf.own++;
-        if (e->state == PF_QUEUED) {
-            e->state = PF_FREE;
-        } /* else what the thread still reads goes when it is the oldest */
+        break;
+    case PF_READING: /* what comes of it goes when it is the oldest */
+        g_pf.own++;
+        break;
     }
     if (waited) {
         g_pf.waited++;
-        g_pf.wait_ticks += armGetSystemTick() - start;
+        g_pf.wait_ticks += armGetSystemTick() - begun;
     }
     mutexUnlock(&g_pf.lock);
     return buf;
@@ -5341,6 +5379,40 @@ static bool seen_all(const uint64_t *seen, uint64_t u, uint64_t end)
     return u >= end;
 }
 
+/* Sets the bits of [u, end), or clears them. */
+static void seen_put(uint64_t *seen, uint64_t u, uint64_t end, bool on)
+{
+    for (; u < end; u++) {
+        const uint64_t bit = 1ull << (u % 64);
+        seen[u / 64] = on ? seen[u / 64] | bit : seen[u / 64] & ~bit;
+    }
+}
+
+/* Gives back the chunk of pool h's code at c, if all its code has a key and
+   nothing keeps it. */
+static void code_chunk_drop(NvnPoolHost *h, uint64_t c, uint64_t chunk, bool lazy)
+{
+    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu;
+    if (c < cpu || c + chunk > cpu + h->size) {
+        return; /* the pool has only a part of it */
+    }
+    const bool out = lazy ? !o2n_commit_mapped(&g_o2n_commit, c) : o2n_gb_is_out(&g_o2n_gb, c);
+    const uint64_t u = (c - cpu) / SEEN_UNIT, end = u + chunk / SEEN_UNIT;
+    if (out || under_range(h, c, c + chunk) || !seen_all(h->seen, u, end)) {
+        return;
+    }
+    const bool gone = lazy ? o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) == 0
+                           : o2n_gb_drop(&g_o2n_gb, c, chunk, &k_gb_ops) == chunk;
+    if (!gone) {
+        return;
+    }
+    if (!lazy) {
+        __atomic_add_fetch(&g_code_drop, chunk, __ATOMIC_RELAXED);
+    }
+    h->dropped += chunk;
+    seen_put(h->seen, u, end, false); /* new code there needs a key again */
+}
+
 /* The shader code at [addr, addr + size) has its key. */
 static void shader_seen(uint64_t addr, uint64_t size)
 {
@@ -5359,41 +5431,18 @@ static void shader_seen(uint64_t addr, uint64_t size)
     if (!h) {
         return;
     }
-    const uint64_t units = (h->size + SEEN_UNIT - 1) / SEEN_UNIT;
     if (!h->seen) {
+        const uint64_t units = (h->size + SEEN_UNIT - 1) / SEEN_UNIT;
         h->seen = calloc((units + 63) / 64, sizeof(*h->seen));
-        if (!h->seen) {
-            return;
-        }
     }
-    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu, end = addr + size;
-    for (uint64_t u = (addr - cpu) / SEEN_UNIT; u * SEEN_UNIT < end - cpu; u++) {
-        h->seen[u / 64] |= 1ull << (u % 64);
+    if (!h->seen) {
+        return;
     }
+    const uint64_t off = addr - (uint64_t)(uintptr_t)h->cpu;
+    seen_put(h->seen, off / SEEN_UNIT, (off + size + SEEN_UNIT - 1) / SEEN_UNIT, true);
     const uint64_t chunk = lazy ? 1ull << g_o2n_commit.shift : O2N_GB_CHUNK;
-    for (uint64_t c = addr & ~(chunk - 1); c < end; c += chunk) {
-        if (c < cpu || c + chunk > cpu + h->size ||
-            (lazy ? !o2n_commit_mapped(&g_o2n_commit, c) : o2n_gb_is_out(&g_o2n_gb, c))) {
-            continue;
-        }
-        const uint64_t u0 = (c - cpu) / SEEN_UNIT, u1 = u0 + chunk / SEEN_UNIT;
-        if (under_range(h, c, c + chunk) || !seen_all(h->seen, u0, u1)) {
-            continue;
-        }
-        if (lazy) {
-            if (o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap) != 0) {
-                continue;
-            }
-        } else {
-            if (o2n_gb_drop(&g_o2n_gb, c, chunk, &k_gb_ops) != chunk) {
-                continue;
-            }
-            __atomic_add_fetch(&g_code_drop, chunk, __ATOMIC_RELAXED);
-        }
-        h->dropped += chunk;
-        for (uint64_t u = u0; u < u1; u++) { /* new code there needs a key again */
-            h->seen[u / 64] &= ~(1ull << (u % 64));
-        }
+    for (uint64_t c = addr & ~(chunk - 1); c < addr + size; c += chunk) {
+        code_chunk_drop(h, c, chunk, lazy);
     }
 }
 
@@ -6414,11 +6463,10 @@ static void sampler_note(const NvnSamplerParams *p)
              border[1], border[2], border[3]);
 }
 
-/* p[0] the game's sampler, out[0] its descriptor. */
-static uint32_t sampler_desc(NvnCall *c)
+/* deko3d's wrap modes and filters by NVN's numbers. */
+static DkWrapMode sampler_wrap(uint32_t nvn)
 {
-    /* By NVN's numbers. */
-    static const uint8_t k_wrap[8] = {
+    static const uint8_t k_dk[8] = {
         DkWrapMode_Clamp,
         DkWrapMode_Repeat,
         DkWrapMode_MirrorClamp,
@@ -6428,36 +6476,47 @@ static uint32_t sampler_desc(NvnCall *c)
         DkWrapMode_MirroredRepeat,
         DkWrapMode_ClampToEdge,
     };
-    static const struct {
-        uint8_t min, mip;
-    } k_filter[6] = {
-        {DkFilter_Nearest, DkMipFilter_None},    {DkFilter_Linear, DkMipFilter_None},
-        {DkFilter_Nearest, DkMipFilter_Nearest}, {DkFilter_Linear, DkMipFilter_Nearest},
-        {DkFilter_Nearest, DkMipFilter_Linear},  {DkFilter_Linear, DkMipFilter_Linear},
-    };
-    const NvnSamplerParams *p = c->p[0];
-    sampler_note(p);
-    const uint32_t filter = (uint32_t)p->min_filter < 5 ? (uint32_t)p->min_filter : 5;
-    float aniso = p->aniso < 1.0f ? 1.0f : p->aniso;
-    aniso_note(aniso);
-    if (g_max_aniso > 0.0f && aniso > g_max_aniso) {
-        aniso = g_max_aniso;
-    }
+    return (DkWrapMode)k_dk[nvn % 8];
+}
+
+/* The filters go nearest, linear for each of: no levels, the nearest level,
+   between two. Past the last is as the last. */
+static void sampler_min_filter(DkSampler *s, uint32_t nvn)
+{
+    static const uint8_t k_mip[3] = {DkMipFilter_None, DkMipFilter_Nearest, DkMipFilter_Linear};
+    nvn = nvn < 5 ? nvn : 5;
+    s->minFilter = nvn % 2 ? DkFilter_Linear : DkFilter_Nearest;
+    s->mipFilter = (DkMipFilter)k_mip[nvn / 2];
+}
+
+/* The anisotropy the game asked for, under gpu_max_anisotropy. */
+static float sampler_aniso(float asked)
+{
+    const float a = asked < 1.0f ? 1.0f : asked;
+    aniso_note(a);
+    return g_max_aniso > 0.0f && a > g_max_aniso ? g_max_aniso : a;
+}
+
+/* p[0] the game's sampler, out[0] its descriptor. */
+static uint32_t sampler_desc(NvnCall *c)
+{
+    const NvnSamplerParams *const p = c->p[0];
     DkSampler s;
+    sampler_note(p);
     dkSamplerDefaults(&s);
-    s.minFilter = (DkFilter)k_filter[filter].min;
-    s.mipFilter = (DkMipFilter)k_filter[filter].mip;
+    sampler_min_filter(&s, (uint32_t)p->min_filter);
     s.magFilter = p->mag_filter ? DkFilter_Linear : DkFilter_Nearest;
-    s.wrapMode[0] = (DkWrapMode)k_wrap[p->wrap_s & 7];
-    s.wrapMode[1] = (DkWrapMode)k_wrap[p->wrap_t & 7];
-    s.wrapMode[2] = (DkWrapMode)k_wrap[p->wrap_r & 7];
-    s.lodBias = p->lod_bias;
-    s.lodClampMax = p->lod_max;
+    const uint32_t wrap[3] = {p->wrap_s, p->wrap_t, p->wrap_r};
+    for (uint32_t i = 0; i < 3; i++) {
+        s.wrapMode[i] = sampler_wrap(wrap[i]);
+    }
     s.lodClampMin = p->lod_min;
-    s.maxAnisotropy = aniso;
+    s.lodClampMax = p->lod_max;
+    s.lodBias = p->lod_bias;
+    s.maxAnisotropy = sampler_aniso(p->aniso);
     s.compareEnable = p->compare_mode != 0;
-    const bool op = p->compare_func >= 1 && p->compare_func <= 8; /* the same numbers */
-    s.compareOp = op ? (DkCompareOp)p->compare_func : DkCompareOp_Less;
+    /* The same numbers, 1 to 8. */
+    s.compareOp = p->compare_func - 1u < 8u ? (DkCompareOp)p->compare_func : DkCompareOp_Less;
     s.reductionMode = (DkSamplerReduction)(p->reduction > 2 ? 0 : p->reduction);
     /* The words as they are: floats, or integers from the i and ui setters. */
     _Static_assert(sizeof(s.borderColor) == sizeof(p->border), "words of a border colour");
@@ -7494,6 +7553,11 @@ static uint32_t queue_fini(uint32_t slot)
 
 static void dd_kept(uint32_t slot, const NvnTexHost *h);
 
+static uint32_t view_level(const NvnView *v)
+{
+    return (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
+}
+
 /* Whether a view of a format has the memory layout of the image's own: as
    many bytes in blocks as large. Formats we do not know pass. */
 static bool view_format_fits(uint32_t image, uint32_t view, char *why, size_t n)
@@ -7510,6 +7574,26 @@ static bool view_format_fits(uint32_t image, uint32_t view, char *why, size_t n)
     return false;
 }
 
+/* What of a view is not inside the image of texture slot h, in why; true if
+   something is. */
+static bool view_outside(const NvnTexHost *h, const NvnView *view, char *why, size_t n)
+{
+    if ((view->set & NVN_VIEW_FORMAT) && !view_format_fits(h->format, view->format, why, n)) {
+        return true;
+    }
+    /* The image starts at the game's level h->cut (texture_size). */
+    if ((view->set & NVN_VIEW_LEVELS) && h->levels && view->base_level >= h->cut + h->levels) {
+        snprintf(why, n, "level %u, past the %u the image has from its level %u up",
+                 view->base_level, h->levels, h->cut);
+        return true;
+    }
+    if ((view->set & NVN_VIEW_LAYERS) && h->layers && view->min_layer >= h->layers) {
+        snprintf(why, n, "layer %u, past the %u of the image", view->min_layer, h->layers);
+        return true;
+    }
+    return false;
+}
+
 /* Whether a target, clear or copy through view stays inside the image of
    texture slot h. deko3d checks views only in its debug build (dk_image.cpp
    ImageInfo::fromImageView). In the release build a format with more bytes
@@ -7519,66 +7603,66 @@ static bool view_format_fits(uint32_t image, uint32_t view, char *why, size_t n)
    target_view cuts them. */
 static bool view_fits(uint32_t slot, const NvnTexHost *h, const NvnView *view)
 {
-    char why[96];
-    bool fits = !(view->set & NVN_VIEW_FORMAT) ||
-                view_format_fits(h->format, view->format, why, sizeof(why));
-    if (fits && (view->set & NVN_VIEW_LEVELS) && h->levels) {
-        /* The image starts at the game's level h->cut (texture_size). */
-        const uint32_t level = view->base_level > h->cut ? view->base_level - h->cut : 0;
-        if (level >= h->levels) {
-            snprintf(why, sizeof(why), "level %u, past the %u the image has from its level %u up",
-                     view->base_level, h->levels, h->cut);
-            fits = false;
-        }
-    }
-    if (fits && (view->set & NVN_VIEW_LAYERS) && h->layers && view->min_layer >= h->layers) {
-        snprintf(why, sizeof(why), "layer %u, past the %u of the image",
-                                   view->min_layer, h->layers);
-        fits = false;
-    }
     static uint32_t told;
-    if (!fits && told++ < 16) {
+    char why[96];
+    if (!view_outside(h, view, why, sizeof(why))) {
+        return true;
+    }
+    if (told < 16) {
+        told++;
         O2N_ERR("NVN: texture %u (%ux%u format 0x%x, pool %u +0x%lx): a render target, clear or "
                 "copy asks for a view with %s. deko3d would address memory past the image, so "
                 "this is skipped",
                 slot, h->width, h->height, h->format, h->pool, LU(h->poff), why);
     }
-    return fits;
+    return false;
+}
+
+/* texture_size left the target's level out of the image. */
+static void target_cut_note(const RecTarget *t, const NvnTexHost *h)
+{
+    if (__atomic_fetch_add(&g_cut_refused, 1, __ATOMIC_RELAXED) < 4) {
+        O2N_INFO("NVN: skipped: a copy or target use of level %u of texture %u, of which "
+                 "texture_size keeps the levels from %u on",
+                 view_level(&t->view), t->tex, h->cut);
+    }
+}
+
+/* The game has finalized the target's texture. A few are told, which is
+   enough: the self-test makes one at each start. */
+static void target_kept_note(const RecTarget *t, const NvnTexHost *h)
+{
+    static uint32_t told;
+    dd_kept(t->tex, h);
+    if (told < 3) {
+        told++;
+        O2N_INFO("NVN: the game finalized render target texture %u (%ux%u, NVN format 0x%x) "
+                 "before an earlier recorded command with it ran. Such commands still get its "
+                 "image, as on the console, where a command holds the texture's address",
+                 t->tex, h->width, h->height, h->format);
+    }
 }
 
 /* The deko3d view of a render target or of one side of a copy or clear.
    False: there is nothing to draw into or copy, and the work is skipped. */
 static bool target_view(const RecTarget *t, DkImageView *v)
 {
-    const NvnTexHost *h = t->tex ? nvn_tex_host(t->tex) : NULL;
+    const NvnTexHost *const h = t->tex ? nvn_tex_host(t->tex) : NULL;
     if (!h || !h->ok) {
         return false;
     }
-    const uint32_t level = (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0;
-    if (level < h->cut) {
-        /* texture_size left this level out of the image. */
-        const uint32_t before = __atomic_fetch_add(&g_cut_refused, 1, __ATOMIC_RELAXED);
-        if (before < 4) {
-            O2N_INFO("NVN: skipped: a copy or target use of level %u of texture %u, of which "
-                     "texture_size keeps the levels from %u on",
-                     level, t->tex, h->cut);
-        }
+    if (view_level(&t->view) < h->cut) {
+        target_cut_note(t, h);
         return false;
     }
     if (h->fini) {
-        dd_kept(t->tex, h);
-        /* A few are enough: the self-test makes one at each start. */
-        static uint32_t told;
-        if (told < 3) {
-            told++;
-            O2N_INFO("NVN: the game finalized render target texture %u (%ux%u, NVN format 0x%x) "
-                     "before an earlier recorded command with it ran. Such commands still get its "
-                     "image, as on the console, where a command holds the texture's address",
-                     t->tex, h->width, h->height, h->format);
-        }
+        target_kept_note(t, h);
     }
-    const NvnView *view = t->view.set ? &t->view : NULL;
-    if ((view && !view_fits(t->tex, h, view)) || !o2n_nvn_view(t->tex, view, v)) {
+    const NvnView *const asked = t->view.set ? &t->view : NULL;
+    if (asked && !view_fits(t->tex, h, asked)) {
+        return false;
+    }
+    if (!o2n_nvn_view(t->tex, asked, v)) {
         return false;
     }
     if (h->target == NVN_TARGET_3D) {
@@ -7593,8 +7677,10 @@ static bool target_view(const RecTarget *t, DkImageView *v)
            image. */
         v->type = DkImageType_None;
         v->layerOffset = v->layerCount = 0;
+        return true;
     }
-    if (v->layerCount && h->layers && v->layerOffset + (uint32_t)v->layerCount > h->layers) {
+    const uint32_t end = v->layerOffset + (uint32_t)v->layerCount;
+    if (v->layerCount && h->layers && end > h->layers) {
         v->layerCount = (uint16_t)(h->layers - v->layerOffset);
     }
     return true;
@@ -10110,8 +10196,11 @@ static const uint64_t k_cap_at[] = {60, 1800}; /* all records after these presen
 #define HL_BEFORE 96u
 
 static bool g_cap_on;
-static bool g_cap_compute, g_cap_3d, g_cap_rt_only; /* the kind; rt_only: destination alpha */
-static bool g_cap_skip;                             /* this pass is left out */
+/* What it logs: all records, compute work, the periodic frames' passes, or
+   what is drawn into the destination-alpha capture's target. */
+enum { CAP_ALL, CAP_COMPUTE, CAP_SCENE, CAP_ALPHA };
+static uint32_t g_cap_kind;
+static bool g_cap_skip; /* this pass is left out */
 static uint32_t g_cap_lines, g_cap_records, g_cap_max = CAP_MAX_LINES;
 static uint64_t g_cap_frame;
 static bool g_cap_image_done;
@@ -10254,11 +10343,6 @@ static void cap_text_words(CapText *t, const uint32_t *w, uint32_t n)
     }
 }
 
-static uint32_t view_level(const NvnView *v)
-{
-    return (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
-}
-
 static uint32_t view_layer(const NvnView *v)
 {
     return (v->set & NVN_VIEW_LAYERS) ? v->min_layer : 0;
@@ -10280,11 +10364,19 @@ static void text_side(CapText *t, const RecTarget *side, const NvnCopyRegion *r)
              r->height, r->depth);
 }
 
+/* A record to tell about: its op, and the size bytes at pl that there are of
+   its payload. */
+typedef struct {
+    const void *pl;
+    uint32_t op, size;
+} CapRec;
+
 /* The bound targets, with where their images are: a GPU fault names an
    address. */
-static void text_targets(CapText *t, const RecRenderTargets *r)
+static void text_targets(CapText *t, const CapRec *rec)
 {
     static const NvnTexHost none;
+    const RecRenderTargets *r = rec->pl;
     cap_text_add(t, "%u colour:", r->ncolor);
     for (uint32_t i = 0; i < r->ncolor && i < 8 && t->len + 72 < t->size; i++) {
         const RecTarget *c = &r->color[i];
@@ -10308,8 +10400,9 @@ static void text_targets(CapText *t, const RecRenderTargets *r)
              view_layer(&r->depth.view));
 }
 
-static void text_program(CapText *t, const RecProgram *r)
+static void text_program(CapText *t, const CapRec *rec)
 {
+    const RecProgram *r = rec->pl;
     const NvnProgHost *p = nvn_prog_host(r->prog);
     cap_text_add(t, "slot %u stages 0x%x state %u:", r->prog, r->stages, p ? p->state : 0);
     for (uint32_t s = 0; p && s < NVN_STAGES && t->len + 24 < t->size; s++) {
@@ -10319,11 +10412,12 @@ static void text_program(CapText *t, const RecProgram *r)
     }
 }
 
-static void text_buffer(CapText *t, uint32_t op, const RecBuffer *r)
+static void text_buffer(CapText *t, const CapRec *rec)
 {
+    const RecBuffer *r = rec->pl;
     cap_text_add(t, "stage %u slot %u addr 0x%lx size 0x%lx", r->stage, r->slot, LU(r->addr),
              LU(r->size));
-    if (op != OP_UBO || r->size < 32) {
+    if (rec->op != OP_UBO || r->size < 32) {
         return;
     }
     const uint32_t *w = (const uint32_t *)cap_cpu(r->addr, 32);
@@ -10335,14 +10429,15 @@ static void text_buffer(CapText *t, uint32_t op, const RecBuffer *r)
     }
 }
 
-static void text_handle(CapText *t, uint32_t op, const RecHandle *r)
+static void text_handle(CapText *t, const CapRec *rec)
 {
+    const RecHandle *r = rec->pl;
     cap_text_add(t, "stage %u slot %u handle 0x%lx", r->stage, r->slot, LU(r->handle));
-    if (op == OP_SEP_SAMPLER) {
+    if (rec->op == OP_SEP_SAMPLER) {
         cap_text_add(t, " (sampler %u)", (uint32_t)(r->handle >> 20) & 0xFFFu);
         return;
     }
-    const NvnRegEntry *e = handle_reg(op, r->handle);
+    const NvnRegEntry *e = handle_reg(rec->op, r->handle);
     const NvnTexHost *h = e ? nvn_tex_host(e->slot) : NULL;
     if (h && t->len + 90 < t->size) {
         cap_text_add(t,
@@ -10353,134 +10448,132 @@ static void text_handle(CapText *t, uint32_t op, const RecHandle *r)
     }
 }
 
-/* The records that may be shorter than their struct, as the flight recorder
-   keeps only the beginning of a record. */
-static uint32_t cap_whole(uint32_t op)
+static void text_clear(CapText *t, const CapRec *rec)
 {
-    switch (op) {
-    case OP_CLEAR_TEX:
-        return sizeof(RecClearTex);
-    case OP_COPY_T2T:
-        return sizeof(RecCopyT2T);
-    case OP_COPY_B2T:
-        return sizeof(RecCopyB2T);
-    case OP_COPY_T2B:
-        return sizeof(RecCopyT2B);
-    case OP_RESOLVE:
-        return sizeof(RecResolve);
-    default:
-        return 0;
+    if (rec->op == OP_CLEAR_TEX) {
+        const RecClearTex *c = rec->pl;
+        text_side(t, &c->dst, &c->r);
+        cap_text_add(t, " mask 0x%x", c->mask);
+    } else if (rec->op == OP_CLEAR_DS) {
+        const RecClearDs *c = rec->pl;
+        cap_text_add(t, "depth %d/1000 mask %u, stencil %u mask 0x%x", (int)(c->depth * 1000.0f),
+                     c->depth_mask, c->stencil, c->stencil_mask);
+    } else {
+        const RecClearColor *c = rec->pl;
+        cap_text_add(t, "target %u mask 0x%x rgba bits ", c->index, c->mask);
+        cap_text_add(t, "%08x %08x %08x %08x", c->rgba[0], c->rgba[1], c->rgba[2], c->rgba[3]);
     }
 }
 
-/* The main values of a record, as text. */
+/* A copy or a resolve, "from -> to". A buffer has only its address. */
+static void text_copy(CapText *t, const CapRec *rec)
+{
+    static const NvnCopyRegion whole;
+    static const char to[] = " -> ";
+    if (rec->op == OP_COPY_B2T) {
+        const RecCopyB2T *c = rec->pl;
+        cap_text_add(t, "0x%lx%s", LU(c->src), to);
+        text_side(t, &c->dst, &c->r);
+    } else if (rec->op == OP_COPY_T2B) {
+        const RecCopyT2B *c = rec->pl;
+        text_side(t, &c->src, &c->r);
+        cap_text_add(t, "%s0x%lx", to, LU(c->dst));
+    } else if (rec->op == OP_RESOLVE) {
+        const RecResolve *c = rec->pl;
+        text_side(t, &c->src, &whole);
+        cap_text_add(t, "%s", to);
+        text_side(t, &c->dst, &whole);
+    } else {
+        const RecCopyT2T *c = rec->pl;
+        text_side(t, &c->src, &c->sr);
+        cap_text_add(t, "%s", to);
+        text_side(t, &c->dst, &c->dr);
+        cap_text_add(t, " fl %x m%u", c->flags, c->mark);
+    }
+}
+
+/* Viewports (4 floats each), depth ranges (2) and scissors (4 integers): the
+   first of them, in whole numbers. */
+static void text_rects(CapText *t, const CapRec *rec)
+{
+    int v[4] = {0};
+    const RecFloats *f = rec->pl;
+    const RecInts *n = rec->pl;
+    _Static_assert(offsetof(RecFloats, v) == offsetof(RecInts, v) &&
+                       offsetof(RecFloats, n) == offsetof(RecInts, n) &&
+                       offsetof(RecFloats, first) == offsetof(RecInts, first),
+                   "the same head");
+    if (!f->n) {
+        return;
+    }
+    for (uint32_t i = 0; i < (rec->op == OP_DEPTH_RANGES ? 2u : 4u); i++) {
+        v[i] = rec->op == OP_SCISSORS ? (int)n->v[i] : (int)f->v[i];
+    }
+    cap_text_add(t, "first %u, %u; [0] %d %d %d %d", f->first, f->n, v[0], v[1], v[2], v[3]);
+}
+
+static void text_pool(CapText *t, const CapRec *rec)
+{
+    const RecPool *pool = rec->pl;
+    cap_text_add(t, "addr 0x%lx, %u entries", LU(pool->addr), pool->n);
+}
+
+static void text_draw(CapText *t, const CapRec *rec)
+{
+    if (rec->op == OP_DRAW) {
+        const RecDraw *d = rec->pl;
+        cap_text_add(t, "prim %u first %u count %u", d->prim, d->first, d->count);
+        cap_text_add(t, " instances %u", d->instances);
+    } else {
+        const RecDrawIdx *d = rec->pl;
+        cap_text_add(t, "prim %u type %u count %u", d->prim, d->type, d->count);
+        cap_text_add(t, " instances %u base vertex %d ib 0x%lx", d->instances, d->base_vertex,
+                     LU(d->ib));
+    }
+}
+
+/* Who tells about which record, and for those with much payload how much of
+   it that takes: the flight recorder may have less. All others, and those cut
+   short, are told as words. */
+static const struct {
+    void (*say)(CapText *t, const CapRec *rec);
+    uint32_t whole;
+} k_record_text[OP_COUNT] = {
+    [OP_RENDER_TARGETS] = {text_targets, 0},
+    [OP_CLEAR_COLOR] = {text_clear, 0},
+    [OP_CLEAR_DS] = {text_clear, 0},
+    [OP_CLEAR_TEX] = {text_clear, sizeof(RecClearTex)},
+    [OP_COPY_T2T] = {text_copy, sizeof(RecCopyT2T)},
+    [OP_COPY_B2T] = {text_copy, sizeof(RecCopyB2T)},
+    [OP_COPY_T2B] = {text_copy, sizeof(RecCopyT2B)},
+    [OP_RESOLVE] = {text_copy, sizeof(RecResolve)},
+    [OP_VIEWPORTS] = {text_rects, 0},
+    [OP_DEPTH_RANGES] = {text_rects, 0},
+    [OP_SCISSORS] = {text_rects, 0},
+    [OP_PROGRAM] = {text_program, 0},
+    [OP_UBO] = {text_buffer, 0},
+    [OP_SSBO] = {text_buffer, 0},
+    [OP_VBUF] = {text_buffer, 0},
+    [OP_TEXTURE] = {text_handle, 0},
+    [OP_IMAGE] = {text_handle, 0},
+    [OP_SEP_TEXTURE] = {text_handle, 0},
+    [OP_SEP_SAMPLER] = {text_handle, 0},
+    [OP_TEX_POOL] = {text_pool, 0},
+    [OP_SAMP_POOL] = {text_pool, 0},
+    [OP_DRAW] = {text_draw, 0},
+    [OP_DRAW_IDX] = {text_draw, 0},
+};
+
+/* The main values of a record, as text in the dsz bytes at d. */
 static void cap_format(char *d, size_t dsz, uint32_t op, const void *pl, uint32_t size)
 {
-    static const NvnCopyRegion no_region;
     CapText t = {d, dsz, 0};
+    const CapRec rec = {pl, op, size};
     d[0] = 0;
-    switch (size < cap_whole(op) ? OP_COUNT : op) {
-    case OP_RENDER_TARGETS:
-        text_targets(&t, pl);
-        break;
-    case OP_CLEAR_COLOR: {
-        const RecClearColor *r = pl;
-        cap_text_add(&t, "target %u mask 0x%x rgba bits %08x %08x %08x %08x", r->index, r->mask,
-                 r->rgba[0], r->rgba[1], r->rgba[2], r->rgba[3]);
-        break;
-    }
-    case OP_CLEAR_DS: {
-        const RecClearDs *r = pl;
-        cap_text_add(&t, "depth %d/1000 mask %u, stencil %u mask 0x%x", (int)(r->depth * 1000.0f),
-                 r->depth_mask, r->stencil, r->stencil_mask);
-        break;
-    }
-    case OP_CLEAR_TEX: {
-        const RecClearTex *r = pl;
-        text_side(&t, &r->dst, &r->r);
-        cap_text_add(&t, " mask 0x%x", r->mask);
-        break;
-    }
-    case OP_COPY_T2T: {
-        const RecCopyT2T *r = pl;
-        text_side(&t, &r->src, &r->sr);
-        cap_text_add(&t, " -> ");
-        text_side(&t, &r->dst, &r->dr);
-        cap_text_add(&t, " fl %x m%u", r->flags, r->mark);
-        break;
-    }
-    case OP_COPY_B2T: {
-        const RecCopyB2T *r = pl;
-        cap_text_add(&t, "0x%lx -> ", LU(r->src));
-        text_side(&t, &r->dst, &r->r);
-        break;
-    }
-    case OP_COPY_T2B: {
-        const RecCopyT2B *r = pl;
-        text_side(&t, &r->src, &r->r);
-        cap_text_add(&t, " -> 0x%lx", LU(r->dst));
-        break;
-    }
-    case OP_RESOLVE: {
-        const RecResolve *r = pl;
-        text_side(&t, &r->src, &no_region);
-        cap_text_add(&t, " -> ");
-        text_side(&t, &r->dst, &no_region);
-        break;
-    }
-    case OP_DEPTH_RANGES:
-    case OP_VIEWPORTS: { /* one entry has 2 floats or 4 */
-        const RecFloats *r = pl;
-        const bool four = op == OP_VIEWPORTS;
-        if (r->n) {
-            cap_text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, (int)r->v[0],
-                     (int)r->v[1], four ? (int)r->v[2] : 0, four ? (int)r->v[3] : 0);
-        }
-        break;
-    }
-    case OP_SCISSORS: {
-        const RecInts *r = pl;
-        if (r->n) {
-            cap_text_add(&t, "first %u, %u; [0] %d %d %d %d", r->first, r->n, r->v[0], r->v[1],
-                     r->v[2], r->v[3]);
-        }
-        break;
-    }
-    case OP_PROGRAM:
-        text_program(&t, pl);
-        break;
-    case OP_UBO:
-    case OP_SSBO:
-    case OP_VBUF:
-        text_buffer(&t, op, pl);
-        break;
-    case OP_TEXTURE:
-    case OP_SEP_TEXTURE:
-    case OP_SEP_SAMPLER:
-    case OP_IMAGE:
-        text_handle(&t, op, pl);
-        break;
-    case OP_SAMP_POOL:
-    case OP_TEX_POOL: {
-        const RecPool *r = pl;
-        cap_text_add(&t, "addr 0x%lx, %u entries", LU(r->addr), r->n);
-        break;
-    }
-    case OP_DRAW: {
-        const RecDraw *r = pl;
-        cap_text_add(&t, "prim %u first %u count %u instances %u", r->prim, r->first, r->count,
-                 r->instances);
-        break;
-    }
-    case OP_DRAW_IDX: {
-        const RecDrawIdx *r = pl;
-        cap_text_add(&t, "prim %u type %u count %u instances %u base vertex %d ib 0x%lx", r->prim,
-                 r->type, r->count, r->instances, r->base_vertex, LU(r->ib));
-        break;
-    }
-    default:
+    if (op < OP_COUNT && k_record_text[op].say && size >= k_record_text[op].whole) {
+        k_record_text[op].say(&t, &rec);
+    } else {
         cap_text_words(&t, pl, size / 4 < 8 ? size / 4 : 8);
-        break;
     }
 }
 
@@ -10535,6 +10628,20 @@ static void cap_words(const CapAt *at, const char *what, const uint32_t *w, uint
     cap_line(at, "%s: %s", what, s);
 }
 
+/* The bytes at w of a texture, a line for each 64 of them, counted in units
+   of `unit` bytes. */
+static void cap_rows(const CapAt *at, uint32_t slot, const char *name, uint32_t unit,
+                     const uint32_t *w, uint32_t bytes)
+{
+    for (uint32_t off = 0, n; off < bytes && cap_room(); off += n) {
+        n = bytes - off < 64 ? bytes - off : 64;
+        char what[64];
+        o2n_snprintf(what, sizeof(what), "texture %u %s %u..%u", slot, name, off / unit,
+                     (off + n) / unit - 1);
+        cap_words(at, what, w + off / 4, n / 4);
+    }
+}
+
 /* The bytes of a small texture, often a fill or a mask, which decide what a
    draw with it does. Up to 256 bytes (a histogram, the exposure) all of it;
    up to 64x64 texels a few: +0, +16 and +64 are rows of a row-major layout
@@ -10542,39 +10649,29 @@ static void cap_words(const CapAt *at, const char *what, const uint32_t *w, uint
    rows of sectors of a GOB, which are all blocks of a small mask. */
 static void cap_texture(const CapAt *at, uint32_t op, const RecHandle *r)
 {
-    const NvnRegEntry *e = handle_reg(op, r->handle);
-    const NvnTexHost *t = e ? nvn_tex_host(e->slot) : NULL;
+    const NvnRegEntry *reg = handle_reg(op, r->handle);
+    const NvnTexHost *t = reg ? nvn_tex_host(reg->slot) : NULL;
     if (!t || !cap_room()) {
         return;
     }
-    char what[64];
-    const uint32_t *w = t->bytes && t->bytes <= 256
-                            ? (const uint32_t *)cap_cpu(t->gpu, t->bytes)
-                            : NULL;
-    if (w) {
-        const uint32_t words = (uint32_t)(t->bytes / 4);
-        for (uint32_t i = 0; i < words && cap_room(); i += 16) {
-            const uint32_t n = words - i < 16 ? words - i : 16;
-            o2n_snprintf(what, sizeof(what), "texture %u words %u..%u", e->slot, i, i + n - 1);
-            cap_words(at, what, w + i, n);
-        }
+    const uint32_t *w;
+    if (t->bytes && t->bytes <= 256 && (w = (const uint32_t *)cap_cpu(t->gpu, t->bytes))) {
+        cap_rows(at, reg->slot, "words", 4, w, (uint32_t)t->bytes & ~3u);
         return;
     }
-    if (t->width * t->height > 64 * 64) {
-        return;
-    }
-    w = (const uint32_t *)cap_cpu(t->gpu, g_cap_rt_only ? 128 : 80);
-    if (w && g_cap_rt_only) {
-        for (uint32_t b = 0; b < 128 && cap_room(); b += 64) {
-            o2n_snprintf(what, sizeof(what), "texture %u bytes %u..%u", e->slot, b, b + 63);
-            cap_words(at, what, w + b / 4, 16);
-        }
+    const bool alpha = g_cap_kind == CAP_ALPHA, small = t->width * t->height <= 64 * 64;
+    w = small ? (const uint32_t *)cap_cpu(t->gpu, alpha ? 128 : 80) : NULL;
+    if (w && alpha) {
+        cap_rows(at, reg->slot, "bytes", 1, w, 128);
     } else if (w) {
-        cap_line(at,
-                 "texture %u: %08x %08x %08x %08x at +0, %08x %08x %08x %08x at +16, %08x %08x "
-                 "%08x %08x at +64",
-                 e->slot, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[16], w[17], w[18],
-                 w[19]);
+        char row[3][40];
+        static const uint8_t k_first[3] = {0, 4, 16}; /* their words */
+        for (uint32_t i = 0; i < 3; i++) {
+            const uint32_t *v = w + k_first[i];
+            o2n_snprintf(row[i], sizeof(row[i]), "%08x %08x %08x %08x", v[0], v[1], v[2], v[3]);
+        }
+        cap_line(at, "texture %u: %s at +0, %s at +16, %s at +64", reg->slot, row[0], row[1],
+                 row[2]);
     }
 }
 
@@ -10647,27 +10744,19 @@ static void cap_log(const NvnQueueHost *q, uint64_t idx, uint32_t op, const void
                     uint32_t size)
 {
     const CapAt at = {queue_index(q) + 1, idx};
+    const bool alpha = g_cap_kind == CAP_ALPHA;
     char d[200];
     cap_format(d, sizeof(d), op, pl, size);
     cap_line(&at, "%s: %s", op_name(op), d);
-    switch (op) {
-    case OP_TEXTURE:
-    case OP_IMAGE:
+    if (op == OP_TEXTURE || op == OP_IMAGE) {
         cap_texture(&at, op, pl);
-        if (g_cap_rt_only && op == OP_TEXTURE) {
-            cap_sampler(&at, &q->rs, pl);
-        }
-        break;
-    case OP_DRAW_IDX:
-        if (g_cap_rt_only) {
-            cap_vertices(&at, pl);
-        }
-        break;
-    case OP_UBO:
+    }
+    if (alpha && op == OP_TEXTURE) {
+        cap_sampler(&at, &q->rs, pl);
+    } else if (alpha && op == OP_DRAW_IDX) {
+        cap_vertices(&at, pl);
+    } else if (op == OP_UBO) {
         cap_uniforms(&at, pl);
-        break;
-    default:
-        break;
     }
 }
 
@@ -10692,24 +10781,34 @@ static bool cap_compute_op(uint32_t op)
     }
 }
 
+/* Whether the capture's kind logs this record. For two kinds that is up to
+   the targets bound last. */
+static bool cap_wants(uint32_t op, const void *pl)
+{
+    const RecRenderTargets *const bind = op == OP_RENDER_TARGETS ? pl : NULL;
+    switch (g_cap_kind) {
+    case CAP_COMPUTE:
+        return cap_compute_op(op);
+    case CAP_SCENE:
+        if (bind) {
+            g_cap_skip = bind->ncolor - 1u >= 3u;
+        }
+        return bind || !g_cap_skip; /* a pass left out still shows its targets */
+    case CAP_ALPHA:
+        if (bind) {
+            g_cap_skip = !bind->ncolor || bind->color[0].tex != g_hl_rt;
+        }
+        return !g_cap_skip;
+    default:
+        return true;
+    }
+}
+
 /* For each record replayed during a capture. */
 static void cap_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32_t size)
 {
     g_cap_records++;
-    if (g_cap_compute && !cap_compute_op(op)) {
-        return;
-    }
-    if (op == OP_RENDER_TARGETS) {
-        const RecRenderTargets *r = pl;
-        if (g_cap_rt_only) {
-            g_cap_skip = !r->ncolor || r->color[0].tex != g_hl_rt;
-        } else if (g_cap_3d) {
-            g_cap_skip = r->ncolor == 0 || r->ncolor >= 4;
-        }
-    }
-    /* A left out pass of the periodic capture still shows its targets. */
-    const bool skip = g_cap_skip && (g_cap_rt_only || op != OP_RENDER_TARGETS);
-    if (!skip && cap_room()) {
+    if (cap_wants(op, pl) && cap_room()) {
         cap_log(q, q->records, op, pl, size);
     }
 }
@@ -12536,11 +12635,46 @@ static void pass_start(void)
     memset(g_pass, 0, sizeof(g_pass));
 }
 
+/* The frame with summaries that present n ends. The queues' last passes are
+   submitted by now, so a readback finds no place left to copy from them, and
+   waits for the GPU from here. (The present probe reads the picture they
+   made.) */
+static void pass_frame_end(uint64_t n)
+{
+    if (g_rb_state == 1) {
+        g_rb_state = 2;
+        g_rb_ready_at = n + 2;
+    }
+    for (uint32_t qi = 0; qi < PASS_QUEUES; qi++) {
+        pass_flush(qi);
+    }
+    const uint32_t unlogged = g_pass_lines > PASS_MAX_LINES ? g_pass_lines - PASS_MAX_LINES : 0;
+    O2N_INFO("NVN pass: frame %lu ends: %u passes (%u not logged)", LU(n), g_pass_count, unlogged);
+}
+
+/* The readback of the frame after present n, if that is one of those. */
+static void pass_readback(uint64_t n)
+{
+    const uint64_t since = n - g_pass_first;
+    const uint32_t periodic = diag_index(n);
+    if (!periodic && since != 300 && since != 1200) {
+        return;
+    }
+    /* Only a periodic one has crops, and those need their file. */
+    const bool file_free = !periodic || !o2n_diagfile_busy(&g_rb_df);
+    g_rb_k = periodic;
+    g_rbc_on = periodic && file_free;
+    if (!file_free) {
+        ONCE("NVN rb: a readback has no crops: the rb file before it is not written yet");
+    }
+    rb_arm(n + 1);
+}
+
 /* At each present of the game, its n-th. */
 static void pass_present(uint64_t n)
 {
     g_presents_seen = n;
-    if (n >= PASS_FIRST_LATEST && !g_pass_first) {
+    if (!g_pass_first && n >= PASS_FIRST_LATEST) {
         g_pass_first = n;
         if (g_o2n_gfx.diagnostics) {
             O2N_INFO("NVN pass: at present %lu no image is registered yet: the diagnostic frames "
@@ -12549,45 +12683,28 @@ static void pass_present(uint64_t n)
         }
     }
     if (g_pass_on) {
-        /* First: the queues' last passes are submitted by now, so there is no
-           place left to copy from them. (The present probe reads the picture
-           they made.) */
-        if (g_rb_state == 1) {
-            g_rb_ready_at = n + 2;
-            g_rb_state = 2;
-        }
-        for (uint32_t qi = 0; qi < PASS_QUEUES; qi++) {
-            pass_flush(qi);
-        }
-        O2N_INFO("NVN pass: frame %lu ends: %u passes (%u not logged)", LU(n), g_pass_count,
-                 g_pass_lines > PASS_MAX_LINES ? g_pass_lines - PASS_MAX_LINES : 0);
+        pass_frame_end(n);
     }
     rb_read(n);
     g_pass_on = pass_frame(n);
-    if (!g_pass_on) {
-        return;
-    }
-    pass_start();
-    O2N_INFO("NVN pass: from here on, the passes of frame %lu", LU(n + 1));
-    const uint64_t since = n - g_pass_first;
-    const uint32_t k = diag_index(n);
-    if (g_readback && (k || since == 300 || since == 1200)) {
-        g_rb_k = k;
-        g_rbc_on = k && !o2n_diagfile_busy(&g_rb_df);
-        const bool busy = k && !g_rbc_on;
-        if (busy) {
-            ONCE("NVN rb: a readback has no crops: the rb file before it is not written yet");
+    if (g_pass_on) {
+        pass_start();
+        O2N_INFO("NVN pass: from here on, the passes of frame %lu", LU(n + 1));
+        if (g_readback) {
+            pass_readback(n);
         }
-        rb_arm(n + 1);
     }
 }
 
 /* --- when the frame capture runs ---------------------------------------------------- */
 
-/* Starts one, of the frame that ends with present `frame`. */
-static void cap_start(uint64_t frame, uint32_t max_lines)
+/* Starts one of this kind, of the frame that ends with present `frame`, in
+   place of any that runs. */
+static void cap_start(uint64_t frame, uint32_t kind, uint32_t max_lines)
 {
     g_cap_on = true;
+    g_cap_kind = kind;
+    g_cap_skip = false;
     g_cap_max = max_lines;
     g_cap_lines = g_cap_records = 0;
     g_cap_frame = frame;
@@ -12606,74 +12723,74 @@ static void cap_stop(const char *why)
    the compute work is logged, and the passes. */
 static void cap_image_start(void)
 {
-    g_pass_first = g_presents_seen;
+    const uint64_t n = g_presents_seen;
     g_cap_image_done = true;
+    g_pass_first = n;
     if (!g_o2n_gfx.diagnostics) {
         O2N_INFO("NVN: first image of the game registered at present %lu (no capture or pass "
                  "summary: diagnostics are off)",
-                 LU(g_presents_seen));
+                 LU(n));
         return;
     }
-    cap_start(0, CAP_IMAGE_LINES); /* for all of its frames */
     g_cap_image_left = CAP_IMAGE_FRAMES - 1;
-    g_cap_compute = true;
+    cap_start(0, CAP_COMPUTE, CAP_IMAGE_LINES); /* the lines are for all of its frames */
     O2N_INFO("NVN cap: first image of the game registered: here is the compute work of this frame "
              "and the next %u",
-             CAP_IMAGE_FRAMES - 1);
+             g_cap_image_left);
     pass_start();
     O2N_INFO("NVN pass: now that a first image is registered, here are the passes of frame %lu",
-             LU(g_presents_seen + 1));
+             LU(n + 1));
 }
 
 static void hls_present(void);
+
+/* The capture of the frame after present n, if there is one. */
+static void cap_next(uint64_t n)
+{
+    const uint32_t periodic = diag_index(n);
+    if (periodic) {
+        cap_start(n + 1, CAP_SCENE, CAP_3D_LINES);
+        O2N_INFO("NVN cap: here are the commands of frame %lu (periodic diagnostic %u), but only "
+                 "of passes that draw into 1 to 3 colour targets",
+                 LU(n + 1), periodic);
+        return;
+    }
+    if (g_pass_first && n == g_pass_first + 300) {
+        cap_start(n + 1, CAP_ALL, CAP_IMAGE_LINES);
+        O2N_INFO("NVN cap: here are all commands of frame %lu, as 300 presents went by since a "
+                 "first image was registered",
+                 LU(n + 1));
+        return;
+    }
+    for (uint32_t i = 0; i < sizeof(k_cap_at) / sizeof(k_cap_at[0]); i++) {
+        if (n == k_cap_at[i]) {
+            cap_start(n + 1, CAP_ALL, CAP_MAX_LINES);
+            O2N_INFO("NVN cap: here are all commands of frame %lu, up to its present", LU(n + 1));
+        }
+    }
+}
 
 /* At each present of the game, its n-th: the capture of a frame ends, and one
    of the next may start. */
 static void cap_present(uint64_t n)
 {
     hls_present(); /* the destination-alpha pictures come first */
-    const bool ends = g_cap_on;
-    if (ends) {
+    if (g_cap_on) {
         g_cap_on = false;
         O2N_INFO("NVN cap: frame %lu ends: %u records, %u logged", LU(g_cap_frame), g_cap_records,
                  g_cap_lines);
     }
     if (g_hl == 2) {
-        g_hl = 3;
-        g_cap_rt_only = g_cap_skip = false;
+        g_hl = 3; /* that was its frame */
     }
     if (g_cap_image_left) {
-        const uint32_t lines = g_cap_lines;
+        const uint32_t so_far = g_cap_lines;
         g_cap_image_left--;
-        g_cap_compute = true;
-        cap_start(n + 1, CAP_IMAGE_LINES);
-        g_cap_lines = lines;
-        O2N_INFO("NVN cap: from here on, the compute work of frame %lu", LU(g_cap_frame));
-        return;
-    }
-    g_cap_max = CAP_MAX_LINES;
-    g_cap_compute = false;
-    if (!g_o2n_gfx.diagnostics) {
-        return;
-    }
-    const uint32_t k = diag_index(n);
-    g_cap_3d = k != 0;
-    g_cap_skip = false;
-    if (k) {
-        cap_start(n + 1, CAP_3D_LINES);
-        O2N_INFO("NVN cap: here are the commands of frame %lu (periodic diagnostic %u), but only "
-                 "of passes that draw into 1 to 3 colour targets",
-                 LU(g_cap_frame), k);
-    } else if (g_pass_first && n == g_pass_first + 300) {
-        cap_start(n + 1, CAP_IMAGE_LINES);
-        O2N_INFO("NVN cap: here are all commands of frame %lu, as 300 presents went by since a "
-                 "first image was registered",
-                 LU(g_cap_frame));
-    } else if (n == k_cap_at[0] || n == k_cap_at[1]) {
-        _Static_assert(sizeof(k_cap_at) == 2 * sizeof(k_cap_at[0]), "all of them");
-        cap_start(n + 1, CAP_MAX_LINES);
-        O2N_INFO("NVN cap: here are all commands of frame %lu, up to its present",
-                 LU(g_cap_frame));
+        cap_start(n + 1, CAP_COMPUTE, CAP_IMAGE_LINES);
+        g_cap_lines = so_far;
+        O2N_INFO("NVN cap: from here on, the compute work of frame %lu", LU(n + 1));
+    } else if (g_o2n_gfx.diagnostics) {
+        cap_next(n);
     }
 }
 
@@ -13036,68 +13153,64 @@ static void hl_start(const NvnQueueHost *q, uint32_t qi)
     if (g_cap_on) {
         return; /* the capture that runs logs them */
     }
-    g_cap_rt_only = true;
-    g_cap_skip = g_cap_3d = g_cap_compute = false;
-    cap_start(g_presents_seen + 1, CAP_HL_LINES);
+    cap_start(g_presents_seen + 1, CAP_ALPHA, CAP_HL_LINES);
     hl_dump(q, q->records > HL_BEFORE ? q->records - HL_BEFORE : 1, q->records - 1);
+}
+
+/* What a blend state has to do with the target's alpha: it reads it, or it
+   leaves the colour alone, as the draws of the mask do (they come before). */
+enum { HL_READS = 1, HL_KEEPS_COLOUR = 2 };
+static uint32_t hl_blend_use(const RecWords *r)
+{
+    DkBlendState b;
+    _Static_assert(sizeof(b) == sizeof(r->words[0]), "a blend state in a record");
+    memcpy(&b, &r->words[1], sizeof(b));
+    /* The alpha factors are the third and fourth of these. */
+    const uint32_t of[4] = {b.srcColorBlendFactor, b.dstColorBlendFactor, b.srcAlphaBlendFactor,
+                            b.dstAlphaBlendFactor};
+    uint32_t use = 0;
+    for (uint32_t i = 0; i < 4; i++) {
+        if (of[i] == DkBlendFactor_DstAlpha || of[i] == DkBlendFactor_InvDstAlpha) {
+            use = HL_READS;
+        }
+    }
+    if (of[0] == DkBlendFactor_Zero && of[1] == DkBlendFactor_One &&
+        b.colorBlendOp == DkBlendOp_Add) {
+        use |= HL_KEEPS_COLOUR;
+    }
+    return use;
 }
 
 /* For each record until that capture is over: follows the colour target 0 and
    vertex buffer 0, and looks for the blend state. */
 static void hl_watch(const NvnQueueHost *q, uint32_t op, const void *pl)
 {
-    static const RecTarget none;
     const uint32_t qi = queue_index(q);
-    switch (op) {
-    case OP_RENDER_TARGETS: {
+    if (op == OP_RENDER_TARGETS) {
         const RecRenderTargets *r = pl;
-        g_hl_cur_target[qi] = r->ncolor ? r->color[0] : none;
-        g_hl_cur_rt[qi] = r->ncolor ? r->color[0].tex : 0;
-        break;
-    }
-    case OP_VBUF: {
+        g_hl_cur_target[qi] = r->ncolor ? r->color[0] : (RecTarget){0};
+        g_hl_cur_rt[qi] = g_hl_cur_target[qi].tex;
+    } else if (op == OP_VBUF) {
         const RecBuffer *r = pl;
-        if (!r->slot) {
-            g_cap_vb = r->addr;
+        if (r->slot == 0) {
             g_cap_vb_size = r->size;
+            g_cap_vb = r->addr;
         }
-        break;
-    }
-    case OP_VSTREAM: {
+    } else if (op == OP_VSTREAM) {
         const RecWords *r = pl;
         g_cap_vb_stride = r->n ? r->words[0] : 0;
-        break;
-    }
-    case OP_BLEND: {
-        if (g_hl || !g_hl_cur_rt[qi]) {
-            break;
-        }
-        DkBlendState b;
-        _Static_assert(sizeof(b) == 4, "a blend state in a record");
-        memcpy(&b, &((const RecWords *)pl)->words[1], sizeof(b));
-        const uint32_t factor[4] = {b.srcColorBlendFactor, b.dstColorBlendFactor,
-                                    b.srcAlphaBlendFactor, b.dstAlphaBlendFactor};
-        bool reads = false;
-        for (uint32_t i = 0; i < 4; i++) {
-            reads |= factor[i] == DkBlendFactor_DstAlpha || factor[i] == DkBlendFactor_InvDstAlpha;
-        }
-        /* The draws of the mask itself keep the colour; they come before. */
-        const bool mask = b.colorBlendOp == DkBlendOp_Add &&
-                          b.srcColorBlendFactor == DkBlendFactor_Zero &&
-                          b.dstColorBlendFactor == DkBlendFactor_One;
-        /* Only in a window's texture, where the interface is drawn last: the
-           targets of 3D passes get alpha alone too, and are not meant. */
-        if ((reads || mask) && g_hls.state == HLS_WATCHING && g_o2n_gfx.diagnostics &&
+    } else if (op == OP_BLEND && !g_hl && g_hl_cur_rt[qi]) {
+        const uint32_t use = hl_blend_use(pl);
+        /* The pictures only in a window's texture, where the interface is
+           drawn last: the targets of 3D passes get alpha alone too, and are
+           not meant. */
+        if (use && g_o2n_gfx.diagnostics && g_hls.state == HLS_WATCHING &&
             window_tex(g_hl_cur_rt[qi])) {
             hls_arm((NvnQueueHost *)q, qi);
         }
-        if (reads) {
+        if (use & HL_READS) {
             hl_start(q, qi);
         }
-        break;
-    }
-    default:
-        break;
     }
 }
 
