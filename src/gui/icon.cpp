@@ -109,10 +109,12 @@ class Segments
     size_t after = 2;
 };
 
+// Not a folder either: it opens as a file does, and reading it throws.
 std::optional<Bytes> readFile(const std::filesystem::path& file)
 {
+    std::error_code ec;
     std::ifstream in(file, std::ios::binary);
-    if (!in)
+    if (!in || !std::filesystem::is_regular_file(file, ec))
         return std::nullopt;
     Bytes bytes{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     return in.bad() ? std::nullopt : std::optional<Bytes>(std::move(bytes));
