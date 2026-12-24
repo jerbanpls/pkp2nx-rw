@@ -56,19 +56,16 @@ if(PLATFORM_SWITCH)
 endif()
 
 # --- borealis, second half ------------------------------------------------------
-if(PLATFORM_DESKTOP)
-    set(BRLS_RESOURCES_DIR "${CMAKE_BINARY_DIR}")
+# What the app reads is in its romfs, or in resources/ beside the desktop build.
+if(PLATFORM_SWITCH)
+    set(O2N_RES "${CMAKE_BINARY_DIR}/romfs")
+else()
+    set(BRLS_RESOURCES_DIR "${CMAKE_BINARY_DIR}") # borealis adds the folder's name
+    set(O2N_RES "${BRLS_RESOURCES_DIR}/resources")
 endif()
-add_subdirectory("${BOREALIS_LIBRARY}" borealis EXCLUDE_FROM_ALL)
-# Its notification manager is replaced by ours.
-include("${O2N_ROOT}/src/borealis_notify/notification_manager.cmake")
-
-# --- the version ----------------------------------------------------------------
-# From version.h while configuring; a build folder configures again when that file changes.
-set(O2N_VERSION_H "${O2N_ROOT}/include/o2n/version.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${O2N_VERSION_H}")
-file(STRINGS "${O2N_VERSION_H}" O2N_VERSION REGEX "O2N_VERSION")
-string(REGEX REPLACE "^[^\"]*\"([^\"]+)\".*$" "\\1" O2N_VERSION "${O2N_VERSION}")
+include(app.cmake)
+o2n_use_borealis()
+o2n_read_version()
 
 # --- code shared with the runtime -------------------------------------------------
 set(O2N_COMMON config lsfg_status settings_model pgate upscale util sdroot log patch peek bisect
@@ -79,16 +76,7 @@ target_compile_options(o2n_common PRIVATE -O2 -Wall -Wextra -Wno-unused-paramete
 target_compile_definitions(o2n_common PRIVATE _GNU_SOURCE _FILE_OFFSET_BITS=64)
 target_include_directories(o2n_common PUBLIC "${O2N_ROOT}/include")
 
-# --- files the app reads: its romfs, or resources/ beside the desktop build ---------
-if(PLATFORM_SWITCH)
-    set(O2N_RES "${CMAKE_BINARY_DIR}/romfs")
-else()
-    set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
-endif()
-set(O2N_COPY)
-macro(o2n_copy how from to)
-    list(APPEND O2N_COPY COMMAND ${CMAKE_COMMAND} -E ${how} "${from}" "${O2N_RES}/${to}")
-endmacro()
+# --- files the app reads ----------------------------------------------------------
 foreach(folder i18n material img/sys)
     o2n_copy(copy_directory "${BOREALIS_DIR}/resources/${folder}" ${folder})
 endforeach()
@@ -105,24 +93,12 @@ if(PLATFORM_DESKTOP)
     o2n_copy(copy "${O2N_PLEX}" font/switch_icons.ttf)
 endif()
 
-# The licences of all that is in the app (docs/licences.md).
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(O2N_COLLECT "${O2N_ROOT}/scripts/collect-licenses.py")
 set(O2N_LICENSE_PARTS settings)
 if(PLATFORM_DESKTOP AND MINGW)
     list(APPEND O2N_LICENSE_PARTS windows-mingw)
 endif()
-
-file(GLOB O2N_LICENSE_TEXTS CONFIGURE_DEPENDS "${O2N_ROOT}/third_party/licenses/*.txt")
 file(GLOB_RECURSE O2N_OWN_RES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/res/*")
-set(O2N_RES_STAMP "${CMAKE_BINARY_DIR}/resources.stamp")
-add_custom_command(OUTPUT "${O2N_RES_STAMP}"
-    ${O2N_COPY}
-    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_COLLECT}" ${O2N_LICENSE_PARTS} --out "${O2N_RES}/licenses"
-    COMMAND ${CMAKE_COMMAND} -E touch "${O2N_RES_STAMP}"
-    DEPENDS "${O2N_COLLECT}" "${O2N_ROOT}/scripts/licences.ini" ${O2N_LICENSE_TEXTS} ${O2N_OWN_RES}
-    COMMENT "Assembling the settings app's resources")
-add_custom_target(o2n_settings_resources DEPENDS "${O2N_RES_STAMP}")
+o2n_resources(o2n_settings_resources LICENCES ${O2N_LICENSE_PARTS} DEPENDS ${O2N_OWN_RES})
 if(PLATFORM_SWITCH)
     gen_dksh("${O2N_RES}/shaders") # borealis's shaders for deko3d
 endif()
@@ -204,7 +180,7 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/PKP2NX.nro"
             o2n-settings.nacp
     COMMAND ${NX_ELF2NRO_EXE} o2n-settings.elf PKP2NX.nro --icon=${O2N_ICON} --nacp=o2n-settings.nacp
             --romfsdir=${O2N_RES}
-    DEPENDS o2n-settings "${O2N_RES_STAMP}" "${O2N_ICON}" "${O2N_RESCUE_NRO}"
+    DEPENDS o2n-settings "${O2N_RES_DONE}" "${O2N_ICON}" "${O2N_RESCUE_NRO}"
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     COMMENT "Building PKP2NX.nro")
 add_custom_target(o2n_settings_nro ALL DEPENDS "${CMAKE_BINARY_DIR}/PKP2NX.nro" "${O2N_RESCUE_NRO}")

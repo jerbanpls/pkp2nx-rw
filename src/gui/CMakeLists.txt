@@ -40,29 +40,16 @@ foreach(lib FMT TINYXML2 TWEENY)
 endforeach()
 set(BRLS_RESOURCES_DIR ".") # ./resources/: the app changes to its own folder
 
-set(BOREALIS_LIBRARY "${BOREALIS_DIR}/library")
 set(CMAKE_CXX_STANDARD 17) # for borealis too
 include(CMakeDependentOption) # commonOption.cmake uses it
-include("${BOREALIS_LIBRARY}/cmake/commonOption.cmake")
-include("${BOREALIS_LIBRARY}/cmake/toolchain.cmake")
-add_subdirectory("${BOREALIS_LIBRARY}" borealis EXCLUDE_FROM_ALL)
-# Its notification manager is replaced by ours.
-include("${O2N_ROOT}/src/borealis_notify/notification_manager.cmake")
-
-# --- the version --------------------------------------------------------------
-# Taken from version.h here, so a change of that file has to configure again: a build folder
-# would keep the old version.
-set(O2N_VERSION_H "${O2N_ROOT}/include/o2n/version.h")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${O2N_VERSION_H}")
-file(STRINGS "${O2N_VERSION_H}" O2N_VERSION REGEX "O2N_VERSION")
-string(REGEX REPLACE "^[^\"]*\"([^\"]+)\".*$" "\\1" O2N_VERSION "${O2N_VERSION}")
+include("${BOREALIS_DIR}/library/cmake/commonOption.cmake")
+include("${BOREALIS_DIR}/library/cmake/toolchain.cmake")
+include("${O2N_SETTINGS_SRC}/app.cmake")
+o2n_use_borealis()
 
 # --- files beside the app -------------------------------------------------------
+o2n_read_version()
 set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
-set(O2N_COPY)
-macro(o2n_copy how from to)
-    list(APPEND O2N_COPY COMMAND ${CMAKE_COMMAND} -E ${how} "${from}" "${O2N_RES}/${to}")
-endmacro()
 foreach(folder i18n/en-US material img/sys)
     o2n_copy(copy_directory "${BOREALIS_DIR}/resources/${folder}" "${folder}")
 endforeach()
@@ -78,10 +65,7 @@ foreach(picture light dark)
     o2n_copy(copy "${O2N_LOADING}/${picture}.png" img/loading_${picture}.png)
 endforeach()
 
-# The licences of what is in the app, with an index (docs/licences.md). The AppImage adds those
-# of the libraries it brings.
-find_package(Python3 REQUIRED COMPONENTS Interpreter)
-set(O2N_COLLECT "${O2N_ROOT}/scripts/collect-licenses.py")
+# The AppImage adds the licences of the libraries it brings.
 set(O2N_LICENSE_PARTS gui)
 if(MINGW)
     list(APPEND O2N_LICENSE_PARTS windows-mingw)
@@ -89,26 +73,16 @@ endif()
 if((WIN32 OR APPLE) AND NOT O2N_GUI_SYSTEM_SDL2)
     list(APPEND O2N_LICENSE_PARTS bundled-sdl2)
 endif()
-file(GLOB O2N_LICENSE_TEXTS CONFIGURE_DEPENDS "${O2N_ROOT}/third_party/licenses/*.txt")
-
-set(O2N_RES_STAMP "${CMAKE_BINARY_DIR}/resources.stamp")
-add_custom_command(OUTPUT "${O2N_RES_STAMP}"
-    ${O2N_COPY}
-    COMMAND "${Python3_EXECUTABLE}" -I "${O2N_COLLECT}" ${O2N_LICENSE_PARTS} --out "${O2N_RES}/licenses"
-    COMMAND ${CMAKE_COMMAND} -E touch "${O2N_RES_STAMP}"
-    DEPENDS "${O2N_COLLECT}" "${O2N_ROOT}/scripts/licences.ini" ${O2N_LICENSE_TEXTS}
-            "${O2N_LOADING}/light.png" "${O2N_LOADING}/dark.png"
-            "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_FONTS}/IBMPlexSans-Regular.ttf"
-    COMMENT "Assembling the desktop app's resources")
+o2n_resources(o2n_gui_resources LICENCES ${O2N_LICENSE_PARTS}
+    DEPENDS "${O2N_LOADING}/light.png" "${O2N_LOADING}/dark.png"
+            "${O2N_SETTINGS_SRC}/res/img/o2n_icon.png" "${O2N_FONTS}/IBMPlexSans-Regular.ttf")
 
 # What downloads for the app is always its own: a checkout's could be anyone's.
-set(O2N_FETCH_SRC "${O2N_ROOT}/tools/engine/o2n_fetch.py")
-set(O2N_FETCH "${CMAKE_BINARY_DIR}/engine/o2n_fetch.py")
-add_custom_command(OUTPUT "${O2N_FETCH}"
-    COMMAND ${CMAKE_COMMAND} -E copy "${O2N_FETCH_SRC}" "${O2N_FETCH}"
-    DEPENDS "${O2N_FETCH_SRC}"
-    COMMENT "Copying the download helper")
-add_custom_target(o2n_gui_resources DEPENDS "${O2N_RES_STAMP}" "${O2N_FETCH}")
+set(O2N_FETCH engine/o2n_fetch.py)
+add_custom_command(OUTPUT ${O2N_FETCH}
+    COMMAND ${CMAKE_COMMAND} -E copy "${O2N_ROOT}/tools/${O2N_FETCH}" ${O2N_FETCH}
+    DEPENDS "${O2N_ROOT}/tools/${O2N_FETCH}")
+add_custom_target(o2n_gui_fetch DEPENDS ${O2N_FETCH})
 
 # --- the app --------------------------------------------------------------------
 add_executable(pkp2nx-gui
@@ -120,7 +94,7 @@ add_executable(pkp2nx-gui
     # the engine and what the app does itself
     engine.cpp proc.cpp tasks.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp
     "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/script.cpp")
-add_dependencies(pkp2nx-gui o2n_gui_resources)
+add_dependencies(pkp2nx-gui o2n_gui_resources o2n_gui_fetch)
 target_compile_definitions(pkp2nx-gui PRIVATE O2N_UI_DESKTOP=1 O2N_UI_VERSION="${O2N_VERSION}")
 target_include_directories(pkp2nx-gui PRIVATE
     "${O2N_SETTINGS_SRC}" "${PFD_DIR}" "${O2N_ROOT}/third_party/stb")
