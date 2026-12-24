@@ -64,6 +64,8 @@ UA = "Ounce2NX-desktop"  # says nothing about the player or the computer
 
 SOURCE_FILE = ".o2n-source.json"
 PAYLOAD_FILE = "payload.json"
+COMPLETE_FILE = ".o2n-complete"  # in the copy of the app's Python once it is whole
+ENGINE_PATH = ("tools", "engine", "o2n_engine.py")
 TOOLKIT_FILE = os.path.join("external", "toolkit.json")
 # A toolkit without these is useless; a toolkit holds nothing outside these.
 TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro",
@@ -86,11 +88,9 @@ PLAIN_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+\-]*")
 SUM_LINE_RE = re.compile(r"([0-9a-fA-F]{64})\s+\*?(\S+)\s*")
 VERSION_RE = re.compile(r"v?PKP(\d+(?:\.\d+){0,3})(?:-pre(\d+))?")
 
-try:  # the app reads UTF-8, whatever the console's code page is
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except (AttributeError, ValueError):
-    pass
 OUT = sys.stdout
+if hasattr(OUT, "reconfigure"):  # the app reads UTF-8, whatever the console's code page is
+    OUT.reconfigure(encoding="utf-8", errors="replace")
 
 
 class Failure(Exception):
@@ -133,9 +133,12 @@ def app_asset():
 
 
 def check_repo_name(name):
-    if ".." in (name or "") or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", name or ""):
-        raise Failure("usage", "%r is not a GitHub repository (owner/name)." % name)
-    return name.split("/", 1)
+    """[owner, name] of "owner/name"."""
+    parts = (name or "").split("/")
+    if len(parts) == 2 and ".." not in name and \
+            all(re.fullmatch(r"[\w.-]+", part, re.ASCII) for part in parts):
+        return parts
+    raise Failure("usage", "A GitHub repository is written owner/name, not %r." % name)
 
 
 def user_path(path):
@@ -163,6 +166,11 @@ def read_json(path):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def write_json(path, data):
+    with open(path, "w") as f:
+        json.dump(data, f, indent=1)
 
 
 def parse_sums(lines):
@@ -216,23 +224,27 @@ def http_failure(err, url):
 
 
 def request(url, accept="application/vnd.github+json"):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
+    """The open reply to a GET."""
+    question = urllib.request.Request(url)
+    question.add_header("User-Agent", UA)
+    question.add_header("Accept", accept)
     try:
-        return urllib.request.urlopen(req, timeout=60)
-    except urllib.error.HTTPError as e:
-        raise http_failure(e, url)
-    except OSError as e:  # URLError is one; it carries the cause in .reason
+        return urllib.request.urlopen(question, timeout=60)
+    except OSError as e:
+        if isinstance(e, urllib.error.HTTPError):
+            raise http_failure(e, url)
         cause = e.reason if isinstance(e, urllib.error.URLError) else e
         raise Failure("network", "GitHub could not be reached (%s)." % cause,
-                      "Check the network connection.")
+                      "Is this computer online? Then try again later.")
 
 
 def get_json(path):
     with request(api_base() + path) as reply:
-        try:
-            return json.loads(reply.read().decode("utf-8"))
-        except ValueError:
-            raise Failure("bad_answer", "GitHub's answer for %s was not JSON." % path)
+        text = reply.read()
+    try:
+        return json.loads(text.decode("utf-8"))
+    except ValueError as e:
+        raise Failure("bad_answer", "GitHub sent something other than JSON for %s." % path) from e
 
 
 def repo_api(owner, name, rest=""):
@@ -243,34 +255,36 @@ def quoted(ref):
     return urllib.parse.quote(ref, safe="")
 
 
+def blocks_of(reply):
+    """What arrives, block by block; a broken connection is a ValueError too."""
+    try:
+        while block := reply.read(CHUNK):
+            yield block
+    except (OSError, http.client.HTTPException) as e:
+        raise ValueError(e) from e
+
+
 def download(url, dest, task, text):
     """Streams url into dest and returns (size, sha256). A download shorter or
     longer than the announced length is refused."""
     digest = hashlib.sha256()
-    size = 0
-    shown = 0.0
+    size, next_report = 0, 0.0
     with request(url, accept="application/octet-stream") as reply, open(dest, "wb") as out:
-        length = reply.headers.get("Content-Length")
-        expected = int(length) if length and length.isdigit() else 0
-        while True:
-            try:
-                block = reply.read(CHUNK)
-            except (OSError, ValueError, http.client.HTTPException) as e:
-                raise Failure("incomplete", "The download of %s broke off (%s)." % (text, e),
-                              "Try again.")
-            if not block:
-                break
-            out.write(block)
-            digest.update(block)
-            size += len(block)
-            now = time.time()
-            if now - shown >= PROGRESS_EVERY:
-                shown = now
-                progress(task, size, expected, "bytes", text)
-    if expected and size != expected:
-        raise Failure("incomplete", "The download of %s broke off (%d of %d bytes)."
-                      % (text, size, expected), "Try again.")
-    progress(task, size, expected or size, "bytes", text)
+        announced = reply.headers.get("Content-Length") or ""
+        expected = int(announced) if announced.isdigit() else 0
+        try:
+            for block in blocks_of(reply):
+                out.write(block)
+                digest.update(block)
+                size += len(block)
+                if time.time() >= next_report:
+                    progress(task, size, expected, "bytes", text)
+                    next_report = time.time() + PROGRESS_EVERY
+            if size != (expected or size):
+                raise ValueError("%d of %d bytes" % (size, expected))
+        except ValueError as e:
+            raise Failure("incomplete", "Not all of %s arrived (%s)." % (text, e), "Try again.")
+    progress(task, size, size, "bytes", text)
     return size, digest.hexdigest()
 
 
@@ -287,14 +301,12 @@ def opened(archive, *failure):
 def safe_name(name):
     """The parts of an archive entry's path; a Failure if it could end up
     outside the folder it is unpacked into."""
-    if "\0" in name or "\\" in name:
-        raise Failure("unsafe_archive", "The archive holds a strange name: %r." % name)
-    if name.startswith("/") or re.match(r"^[A-Za-z]:", name):
-        raise Failure("unsafe_archive", "The archive holds an absolute name: %r." % name)
-    parts = [part for part in name.split("/") if part and part != "."]
-    if ".." in parts:
-        raise Failure("unsafe_archive",
-                      "The archive holds a name that leaves its folder: %r." % name)
+    parts = [part for part in name.split("/") if part not in ("", ".")]
+    for found, what in ((re.search(r"[\\\0]", name), "a backslash or a zero byte in"),
+                        (re.match(r"/|[A-Za-z]:", name), "a whole path as"),
+                        (".." in parts, "a way out of its folder in")):
+        if found:
+            raise Failure("unsafe_archive", "The archive has %s a name: %r." % (what, name))
     return parts
 
 
@@ -317,19 +329,16 @@ def unpack(zf, infos, into, strip=0):
     """Writes checked entries below `into` without their first `strip` parts.
     A file that is there already is an error."""
     for entry in infos:
-        parts = safe_name(entry.filename)[strip:]
-        if not parts:
-            continue
-        path = os.path.join(into, *parts)
-        folder = path if entry.is_dir() else os.path.dirname(path)
-        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(into, *safe_name(entry.filename)[strip:])
         if entry.is_dir():
-            continue
-        with zf.open(entry) as data, open(path, "xb") as out:
-            shutil.copyfileobj(data, out, CHUNK)
-        if os.name != "nt":
-            executable = (entry.external_attr >> 16) & 0o111
-            os.chmod(path, 0o755 if executable else 0o644)
+            os.makedirs(path, exist_ok=True)
+        elif path != into:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with zf.open(entry) as data, open(path, "xb") as out:
+                shutil.copyfileobj(data, out, CHUNK)
+            may_run = entry.external_attr >> 16 & 0o111
+            if os.name == "posix":
+                os.chmod(path, 0o755 if may_run else 0o644)
 
 
 # --- Source -------------------------------------------------------------------
@@ -340,44 +349,47 @@ def recorded_commit(checkout):
     return None if record is None else record.get("commit")
 
 
+def source_entries(zf, sha):
+    """The entries of a source archive that is whole, of commit `sha`, and one
+    folder."""
+    # GitHub and "git archive" put the commit into the archive's comment.
+    named = zf.comment.decode("ascii", "replace").strip()
+    if named != sha:
+        raise Failure("bad_archive", "The archive is of commit %s; it should be %s."
+                      % (named or "(none)", sha))
+    entries = check_entries(zf)
+    if len({parts[0] for parts in (safe_name(e.filename) for e in entries) if parts}) != 1:
+        raise Failure("bad_archive", "A source archive has one folder; this one does not.")
+    damaged = zf.testzip()
+    if damaged:
+        raise Failure("bad_archive", "%s in the archive is damaged." % damaged, "Try again.")
+    return entries
+
+
 def install_source(archive, sha, target, work, record, what):
     """Unpacks the archive of commit `sha` as the checkout `target`, by way of
     `work` (a folder on the same drive), and records `record` in it."""
-    tree = os.path.join(work, "tree")
+    fresh = os.path.join(work, "checkout")
     with opened(archive, "bad_archive", "The source archive is damaged.", "Try again.") as zf:
-        # GitHub and "git archive" put the commit into the archive's comment.
-        comment = zf.comment.decode("ascii", "replace").strip()
-        if comment != sha:
-            raise Failure("bad_archive", "The archive names commit %s, not %s."
-                          % (comment or "(none)", sha))
-        entries = check_entries(zf)
-        paths = (safe_name(entry.filename) for entry in entries)
-        if len({parts[0] for parts in paths if parts}) != 1:
-            raise Failure("bad_archive", "The archive does not hold one folder.")
-        damaged = zf.testzip()
-        if damaged:
-            raise Failure("bad_archive", "The archive is damaged at %s." % damaged, "Try again.")
-        os.makedirs(tree)
-        unpack(zf, entries, tree, strip=1)
-    if not os.path.isfile(os.path.join(tree, "tools", "engine", "o2n_engine.py")):
-        raise Failure("not_ounce2nx",
-                      "%s is not an Ounce2NX checkout (no tools/engine/o2n_engine.py)." % what)
-    with open(os.path.join(tree, SOURCE_FILE), "w") as f:
-        json.dump(dict(record, fetched=stamp()), f, indent=1)
-    os.rename(tree, target)
+        unpack(zf, source_entries(zf, sha), fresh, strip=1)
+    if not os.path.isfile(os.path.join(fresh, *ENGINE_PATH)):
+        raise Failure("not_ounce2nx", "%s has no %s, so this app cannot work with it."
+                      % (what, "/".join(ENGINE_PATH)))
+    write_json(os.path.join(fresh, SOURCE_FILE), dict(record, fetched=stamp()))
+    os.rename(fresh, target)
 
 
 def read_source(checkout):
-    try:
-        with open(os.path.join(checkout, SOURCE_FILE)) as f:
-            record = json.load(f)
-    except (OSError, ValueError):
-        raise Failure("not_downloaded", "%s was not downloaded by this app (no %s)."
+    """The record install_source left."""
+    record = read_json(os.path.join(checkout, SOURCE_FILE))
+    if not isinstance(record, dict):
+        raise Failure("not_downloaded", "This app did not download %s: it has no %s."
                       % (checkout, SOURCE_FILE), "Build the tools from source instead (Setup).")
-    for key in ("owner", "repo", "ref", "commit"):
-        value = record.get(key)
-        if not isinstance(value, str) or not value:
-            raise Failure("not_downloaded", "%s in %s has no %s." % (SOURCE_FILE, checkout, key))
+    empty = [key for key in ("owner", "repo", "ref", "commit")
+             if not isinstance(record.get(key), str) or not record[key]]
+    if empty:
+        raise Failure("not_downloaded", "%s of %s does not say the %s."
+                      % (SOURCE_FILE, checkout, empty[0]))
     return record
 
 
@@ -419,38 +431,33 @@ def check_file_list(entries, listed, asset):
 def install_toolkit(archive, want, digest, checkout, src, work):
     """Verifies the toolkit archive `want` and moves its files into the
     checkout. Returns their names. `src` has the checkout's commit and ref."""
-    tree = os.path.join(work, "tree")
+    fresh = os.path.join(work, "toolkit")
     with opened(archive, "bad_toolkit", "%s is damaged." % want) as zf:
         entries = check_entries(zf)
         manifest = read_manifest(zf, want)
         check_manifest(manifest, want, src["commit"])
         hashes = manifest.get("files") or {}
         check_file_list(entries, hashes, want)
-        os.makedirs(tree)
-        unpack(zf, [e for e in entries if e.filename != "manifest.json"], tree)
+        unpack(zf, [e for e in entries if e.filename != "manifest.json"], fresh)
 
-    def unpacked(name):
-        return os.path.join(tree, *name.split("/"))
-
-    # Every hash is checked before the first file moves.
-    for name, expected in hashes.items():
-        if file_sha256(unpacked(name)) != expected:
+    # {name: (where it is, where it goes)}. Every hash is checked before the first file moves.
+    moves = {name: [os.path.join(top, *name.split("/")) for top in (fresh, checkout)]
+             for name in sorted(hashes)}
+    for name, (unpacked, _) in moves.items():
+        if file_sha256(unpacked) != hashes[name]:
             raise Failure("hash_mismatch", "%s in %s does not match its manifest." % (name, want))
-    names = sorted(hashes)
-    for name in names:
-        final = os.path.join(checkout, *name.split("/"))
+    for unpacked, final in moves.values():
         os.makedirs(os.path.dirname(final), exist_ok=True)
         if os.path.isdir(final) and not os.path.islink(final):
             raise Failure("exists", "%s is a folder." % final)
-        os.replace(unpacked(name), final)
+        os.replace(unpacked, final)
 
-    record_path = os.path.join(checkout, TOOLKIT_FILE)
-    os.makedirs(os.path.dirname(record_path), exist_ok=True)
-    with open(record_path + ".tmp", "w") as f:
-        json.dump(dict(manifest, asset=want, asset_sha256=digest, ref=src["ref"],
-                       installed=stamp()), f, indent=1)
-    os.replace(record_path + ".tmp", record_path)
-    return names
+    record = os.path.join(checkout, TOOLKIT_FILE)
+    os.makedirs(os.path.dirname(record), exist_ok=True)
+    write_json(record + ".tmp", dict(manifest, asset=want, asset_sha256=digest, ref=src["ref"],
+                                     installed=stamp()))
+    os.replace(record + ".tmp", record)
+    return list(moves)
 
 
 def toolkit_installed(target, sha, digest):
@@ -479,42 +486,45 @@ def toolkit_installed(target, sha, digest):
 
 # --- What the app carries -----------------------------------------------------
 
+def copy_python(source, dest):
+    """The folder source as dest, with progress lines."""
+    total = sum(len(files) for _, _, files in os.walk(source))
+    copied = 0
+
+    def copy_one(*pair):
+        nonlocal copied
+        shutil.copy2(*pair)
+        copied += 1
+        if copied % 250 == 0:
+            progress("python", copied, total, "files", "Copying Python")
+
+    progress("python", 0, total, "files", "Copying Python")
+    shutil.copytree(source, dest, symlinks=True, copy_function=copy_one)
+    return total
+
+
 def install_python(payload, parent, name):
     """Copies the payload's Python to <parent>/python/<name>, unless a finished
     copy is there; returns the interpreter's path."""
-    if not isinstance(name, str) or not PLAIN_NAME_RE.fullmatch(name):
-        raise Failure("bad_payload", "%s names no Python." % PAYLOAD_FILE)
-    interpreter = ("python.exe",) if os.name == "nt" else ("bin", "python3")
-    source = os.path.join(payload, "python")
-    if not os.path.isfile(os.path.join(source, *interpreter)):
-        raise Failure("bad_payload", "The app's Python is missing.", "Download the app again.")
-    final = os.path.join(parent, "python", name)
-    marker = os.path.join(final, ".o2n-complete")
-    program = os.path.join(final, *interpreter)
-    if os.path.isfile(marker) and os.path.isfile(program):
-        return program
-    os.makedirs(os.path.dirname(final), exist_ok=True)
-    with scratch_dir(".o2n-python-", os.path.dirname(final)) as work:
-        total = sum(len(files) for _, _, files in os.walk(source))
-        copied = 0
-
-        def copy_one(src, dst):
-            nonlocal copied
-            shutil.copy2(src, dst)
-            copied += 1
-            if not copied % 250:
-                progress("python", copied, total, "files", "Copying Python")
-
-        progress("python", 0, total, "files", "Copying Python")
-        tree = os.path.join(work, "python")
-        shutil.copytree(source, tree, symlinks=True, copy_function=copy_one)
-        with open(os.path.join(tree, ".o2n-complete"), "w") as f:
-            f.write(name + "\n")
-        if os.path.exists(final):  # left over from a copy that was cut off
-            shutil.rmtree(final)
-        os.rename(tree, final)
-        progress("python", total, total, "files", "Python copied")
-    return program
+    if not (isinstance(name, str) and PLAIN_NAME_RE.fullmatch(name)):
+        raise Failure("bad_payload", "%s does not say which Python the app has." % PAYLOAD_FILE)
+    program = os.path.join(*(("python.exe",) if os.name == "nt" else ("bin", "python3")))
+    carried, place = os.path.join(payload, "python"), os.path.join(parent, "python")
+    if not os.path.isfile(os.path.join(carried, program)):
+        raise Failure("bad_payload", "The app has lost its Python.", "Download the app again.")
+    final = os.path.join(place, name)
+    if not all(os.path.isfile(os.path.join(final, file)) for file in (COMPLETE_FILE, program)):
+        os.makedirs(place, exist_ok=True)
+        with scratch_dir(".o2n-python-", place) as work:
+            fresh = os.path.join(work, "copy")
+            total = copy_python(carried, fresh)
+            with open(os.path.join(fresh, COMPLETE_FILE), "w") as f:
+                print(name, file=f)
+            if os.path.exists(final):  # left over from a copy that was cut off
+                shutil.rmtree(final)
+            os.rename(fresh, final)
+            progress("python", total, total, "files", "Python copied")
+    return os.path.join(final, program)
 
 
 def payload_file(payload, doc, key):
@@ -905,16 +915,17 @@ def run(argv):
 def main(argv):
     emit("hello", protocol=PROTOCOL, engine="o2n-fetch", version=VERSION,
          platform="-".join(system_tag()))
-    status = 1
+    kind = "error"
     try:
-        emit("result", data=run(argv))
-        status = 0
-    except Failure as e:
-        emit("error", code=e.code, text=e.text, fix=e.fix)
-    except Exception as e:  # the app must get JSON, never a traceback
-        emit("error", code="internal", text="%s: %s" % (type(e).__name__, e), fix="")
-    emit("end", ok=status == 0)
-    return status
+        answer = {"data": run(argv)}
+        kind = "result"
+    except Failure as failure:
+        answer = {"code": failure.code, "text": failure.text, "fix": failure.fix}
+    except Exception as crash:  # the app must get JSON, never a traceback
+        answer = {"code": "internal", "text": "%s: %s" % (type(crash).__name__, crash), "fix": ""}
+    emit(kind, **answer)
+    emit("end", ok=kind == "result")
+    return 0 if kind == "result" else 1
 
 
 if __name__ == "__main__":
