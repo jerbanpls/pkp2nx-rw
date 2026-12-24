@@ -3946,8 +3946,9 @@ static void feed_control(uint64_t end)
     g_ctl_n++;
 }
 
-/* A wait for a fence of sync slot ended at tick `end` after `took`. */
-static void feed_fence_waited(uint32_t slot, uint64_t end, uint64_t took)
+/* A wait for a fence of sync slot ended at tick `end` after `took`. Not inlined:
+   nvnSyncWait keeps its small stack. */
+static __attribute__((noinline)) void feed_fence_waited(uint32_t slot, uint64_t end, uint64_t took)
 {
     feed_control(end);
     __atomic_add_fetch(&g_sync_waited[slot - 1].ticks, took, __ATOMIC_RELAXED);
@@ -4066,10 +4067,10 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
         O2N_ERR("NVN: the game has made all %u memory pools there can be", NVN_MAX_POOLS);
         return false;
     }
-    raise_to(&g_nvn.pools_top, slot);
-    pool_host_start(&g_nvn.pools[slot - 1], b, __builtin_return_address(0));
     *p = (NvnPool){.magic = NVN_POOL_MAGIC, .slot = slot, .mem = b->mem, .size = b->size,
                    .flags = b->flags};
+    raise_to(&g_nvn.pools_top, slot);
+    pool_host_start(&g_nvn.pools[slot - 1], b, __builtin_return_address(0));
 
     const bool is_virtual = b->flags & NVN_POOL_VIRTUAL;
     cpu_span_note(slot, is_virtual ? NULL : b->mem, b->size);
@@ -7205,11 +7206,12 @@ static void ft_gate(bool show, bool steps)
     }
     const bool stepped = g_ft_round.of == &g_ft_stepped;
     ft_ev(FT_GATE, show, stepped ? g_ft_step_frames : (uint32_t)g_pg_frames.frames);
-    if (++g_ft_round.gates == FT_GATES) {
-        __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
-        ft_print();
-        g_ft_round.of->done++;
+    if (++g_ft_round.gates < FT_GATES) {
+        return;
     }
+    __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
+    ft_print();
+    g_ft_round.of->done++;
 }
 
 /* An event of the service thread, what: NVN_FT_SV_*. */
