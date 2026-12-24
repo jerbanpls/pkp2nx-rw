@@ -80,9 +80,22 @@ brls::ButtonStyle flatStyle(const char* fill, const char* label, const char* dim
     };
 }
 
-const brls::ButtonStyle kPrimaryStyle = flatStyle("o2n/accent", "o2n/on_accent", "o2n/tonal");
-const brls::ButtonStyle kPlainStyle   = flatStyle("o2n/tonal", "brls/text", "o2n/raised");
-const brls::ButtonStyle kDangerStyle  = flatStyle("o2n/danger_bg", "o2n/danger_fg", "o2n/raised");
+// In the order of ButtonKind.
+const brls::ButtonStyle STYLES[] = {
+    flatStyle("o2n/accent", "o2n/on_accent", "o2n/tonal"),
+    flatStyle("o2n/tonal", "brls/text", "o2n/raised"),
+    flatStyle("o2n/danger_bg", "o2n/danger_fg", "o2n/raised"),
+};
+
+// Gives a box a surface with a line around it.
+brls::Box* framed(brls::Box* box, float radius, NVGcolor surface, NVGcolor line, float thickness)
+{
+    box->setCornerRadius(radius);
+    box->setBackgroundColor(surface);
+    box->setBorderColor(line);
+    box->setBorderThickness(thickness);
+    return box;
+}
 
 // Every colour that is not borealis' own, by the name it has in the theme.
 const std::pair<const char*, NVGcolor> PALETTE[] = {
@@ -188,32 +201,21 @@ brls::Label* text(const std::string& value, float size, NVGcolor c)
 
 brls::Label* note(const std::string& value, float size)
 {
-    auto* lbl = new brls::Label();
-    lbl->setText(value);
-    lbl->setFontSize(size);
-    lbl->setTextColor(color::secondary());
+    auto* lbl = text(value, size, color::secondary());
     lbl->setIsWrapping(true);
     return lbl;
 }
 
 brls::Box* card()
 {
-    auto* box = column();
-    box->setBackgroundColor(color::card());
-    box->setCornerRadius(14.0f);
-    box->setBorderColor(color::stroke());
-    box->setBorderThickness(1.0f);
+    auto* box = framed(column(), 14.0f, color::card(), color::stroke(), 1.0f);
     box->setPadding(18.0f, INSET, 18.0f, INSET);
     return box;
 }
 
 brls::Box* pill(const std::string& value, NVGcolor c)
 {
-    auto* box = row();
-    box->setBackgroundColor(withAlpha(c, 0.16f));
-    box->setBorderColor(c);
-    box->setBorderThickness(1.5f);
-    box->setCornerRadius(13.0f);
+    auto* box = framed(row(), 13.0f, withAlpha(c, 0.16f), c, 1.5f);
     box->setPadding(4.0f, 12.0f, 4.0f, 12.0f);
     box->addView(text(value, 15.0f, c));
     return box;
@@ -232,18 +234,7 @@ brls::Button* button(const std::string& label, ButtonKind kind, std::function<vo
     auto* btn = new brls::Button();
     btn->setText(label);
     btn->setHeight(48.0f);
-    switch (kind)
-    {
-    case ButtonKind::Primary:
-        btn->setStyle(&kPrimaryStyle);
-        break;
-    case ButtonKind::Plain:
-        btn->setStyle(&kPlainStyle);
-        break;
-    case ButtonKind::Danger:
-        btn->setStyle(&kDangerStyle);
-        break;
-    }
+    btn->setStyle(&STYLES[static_cast<int>(kind)]);
     btn->registerClickAction([onClick](brls::View*) {
         if (onClick)
             onClick();
@@ -274,77 +265,64 @@ Page::Page()
     onVertical(brls::BUTTON_NAV_DOWN, brls::FocusDirection::DOWN);
 }
 
-
 brls::View* Page::getDefaultFocus()
 {
-    if (content)
-    {
-        if (brls::View* inner = content->getDefaultFocus())
-            return inner;
-        if (content->getHeight() > getVisibleFrame().getHeight() + 1.0f)
-            return this;
-    }
-    return nullptr;
+    if (brls::View* inner = content->getDefaultFocus())
+        return inner;
+    // Nothing to select: the page itself, so that it can be scrolled if it is longer than what
+    // is seen of it.
+    return content->getHeight() > getVisibleFrame().getHeight() + 1.0f ? this : nullptr;
 }
 
 brls::View* Page::getNextFocus(brls::FocusDirection direction, brls::View* currentView)
 {
-    bool vertical = (direction == brls::FocusDirection::UP || direction == brls::FocusDirection::DOWN);
-    if (probingEdge && vertical && (currentView == this || currentView == content))
+    const bool vertical = direction == brls::FocusDirection::UP || direction == brls::FocusDirection::DOWN;
+    if (vertical && search != Search::None && (currentView == content || currentView == this))
     {
-        hitEdge = true;
+        search = Search::AtEdge;
         return nullptr;
     }
-
+    // Out of the page: from its content past what a scrolling frame does with that, and from the
+    // page, which is no part of itself, straight to what is around it.
     if (vertical && currentView == content)
         return brls::Box::getNextFocus(direction, currentView);
-
     if (currentView == this)
-    {
-        if (brls::Box* p = getParent())
-            return p->getNextFocus(direction, this);
-        return nullptr;
-    }
-
+        return hasParent() ? getParent()->getNextFocus(direction, this) : nullptr;
     return brls::ScrollingFrame::getNextFocus(direction, currentView);
 }
 
-bool Page::handleVertical(brls::FocusDirection direction)
+bool Page::hasNeighbour(brls::View* view, brls::FocusDirection direction)
 {
-    brls::View* focused = brls::Application::getCurrentFocus();
-    if (!focused)
-        return false;
-
-    bool goingDown    = (direction == brls::FocusDirection::DOWN);
-    brls::Rect vis    = getFrame(); // on the screen, as the row's (getVisibleFrame counts from the content's top)
-    brls::Rect bounds = focused->getFrame();
-    bool onScreen     = goingDown ? (bounds.getMinY() < vis.getMaxY())
-                                  : (bounds.getMaxY() > vis.getMinY());
-
-    if (focused != this && onScreen)
-    {
-        probingEdge = true;
-        hitEdge     = false;
-        brls::View* next = focused->getNextFocus(direction, focused);
-        probingEdge = false;
-        if (next && !hitEdge)
-            return false;
-    }
-
-    return stepScroll(goingDown ? 1 : -1);
+    search                  = Search::Running;
+    const brls::View* found = view->getNextFocus(direction, view);
+    return std::exchange(search, Search::None) == Search::Running && found;
 }
 
+// True when it scrolled. Else borealis moves the focus, inside the page or out of it.
+bool Page::handleVertical(brls::FocusDirection direction)
+{
+    brls::View* const focused = brls::Application::getCurrentFocus();
+    if (!focused)
+        return false;
+    // A row scrolled out of sight on this side is not gone on from: first it has to come back.
+    // Both frames are on the screen; getVisibleFrame counts from the content's top.
+    const bool down       = direction == brls::FocusDirection::DOWN;
+    const brls::Rect page = getFrame(), row = focused->getFrame();
+    const bool inSight    = down ? row.getMinY() < page.getMaxY() : row.getMaxY() > page.getMinY();
+    if (focused != this && inSight && hasNeighbour(focused, direction))
+        return false;
+    return stepScroll(down ? 1 : -1);
+}
+
+// By a third of what is seen, up (-1) or down (1). False at the end.
 bool Page::stepScroll(int sign)
 {
-    if (!content)
+    const float seen = getVisibleFrame().getHeight(), now = getContentOffsetY();
+    const float last = std::max(0.0f, content->getHeight() - seen);
+    const float next = std::clamp(now + sign * (seen / 3.0f), 0.0f, last);
+    if (std::fabs(next - now) < 0.5f)
         return false;
-    float visibleH = getVisibleFrame().getHeight();
-    float maxOff   = std::max(0.0f, content->getHeight() - visibleH);
-    float curOff   = getContentOffsetY();
-    float nextOff  = std::clamp(curOff + sign * (visibleH / 3.0f), 0.0f, maxOff);
-    if (std::fabs(nextOff - curOff) < 0.5f)
-        return false;
-    setContentOffsetY(nextOff, true);
+    setContentOffsetY(next, true);
     return true;
 }
 
