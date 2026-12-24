@@ -45,7 +45,8 @@ whole system:
 - **Threads**: how many compiles run at once (default: every CPU thread but
   two). Try about half of your threads.
 - **Memory**: how many GiB the compiles may use (default: the free memory
-  minus 2 GiB). Set it a few GiB below what the system (or WSL2) has.
+  minus 2 GiB, and never less than 0.5 GiB). Set it a few GiB below what the
+  system (or WSL2) has.
 
 Fewer threads with enough memory is safer than many threads on little
 memory. In WSL2, give WSL more memory in WSL Settings rather than less, then

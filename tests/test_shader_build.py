@@ -15,6 +15,7 @@ SHADERS = os.path.join(ROOT, "tools", "shaders")
 sys.path.insert(0, SHADERS)
 import o2n_gsfold  # noqa: E402
 import o2n_gsfold_read  # noqa: E402
+from o2n_shb_compile import LEAST_BUDGET, memory_budget  # noqa: E402
 from o2n_shb_store import GLSL, MODULE, NOTE, RESULT, Store, unpack  # noqa: E402
 
 XLATE = """#!/usr/bin/env python3
@@ -123,6 +124,21 @@ class Build(unittest.TestCase):
     def compiles(self):
         with open(os.path.join(self.tmp.name, "ran")) as stream:
             return len(stream.read())
+
+
+class Memory(unittest.TestCase):
+    """What the compiles may use together."""
+
+    def test_little_free_memory_is_still_a_limit(self):
+        for free in (1 << 20, 1 << 30, 2 << 30, (2 << 30) + 1):
+            self.assertEqual(memory_budget(None, free), LEAST_BUDGET)
+
+    def test_free_memory_less_the_spare(self):
+        self.assertEqual(memory_budget(None, 10 << 30), 8 << 30)
+
+    def test_the_setting_wins_and_unknown_is_no_limit(self):
+        self.assertEqual(memory_budget(3 << 30, 1 << 30), 3 << 30)
+        self.assertEqual(memory_budget(None, 0), 0)
 
 
 class Fold(unittest.TestCase):

@@ -72,6 +72,20 @@ def free_memory():
     return windows_memory() if os.name == "nt" else 0
 
 
+# Left to the rest of the system, and what the compiles get at the least.
+SPARE_MEMORY = 2 << 30
+LEAST_BUDGET = 512 << 20
+
+
+def memory_budget(asked, free):
+    """The bytes all compiles together may be booked at: what was asked for,
+    else what is free less the spare. Little free memory still gives a limit;
+    only free memory that is not known (0) gives none (0)."""
+    if asked:
+        return asked
+    return max(free - SPARE_MEMORY, LEAST_BUDGET) if free else 0
+
+
 class MemBudget:
     """Lets compiles in while their bookings fit in `total` bytes. One bigger
     than that runs on its own. A total of 0 or less limits nothing."""
@@ -115,7 +129,7 @@ class Compiler:
         self.uam_hash = opts.tools["uam"]
         self.uam_id = opts.tools.get("uam_id", "")
         self.changes = UamChanges(opts.uam, self.uam_id, known=opts.tools.get("uam_ids"))
-        self.budget = MemBudget(opts.mem or free_memory() - (2 << 30))
+        self.budget = MemBudget(memory_budget(opts.mem, free_memory()))
         # Results of an older uam taken as they are.
         self.kept = 0
         self.kept_lock = threading.Lock()

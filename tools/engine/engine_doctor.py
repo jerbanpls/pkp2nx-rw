@@ -13,7 +13,9 @@ import engine_profiles as profiles
 import engine_tools as tools
 import engine_work as work
 
-SHADER_MEMORY = 16 << 30
+# A computer sold with 16 GB: firmware and graphics keep some of it, so the
+# system reports less.
+SHADER_MEMORY = 14 << 30
 _GIB = 1 << 30
 _BUILD_PARTS = ("PKP2NX.nro", "PKP2NX-Rescue.nro", "switch-files.json")
 _ERROR_FIRST = re.compile(r": (fatal )?error:|^FAILED:|^CMake Error")
