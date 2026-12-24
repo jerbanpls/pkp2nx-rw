@@ -240,8 +240,7 @@ void storages()
             Device device(found.id, false);
             if (!device.mayBeOnUsb())
                 continue;
-            for (const std::wstring &id : device.storages()) {
-                const Entry storage = device.storage(id);
+            device.eachStorage([&](const Entry &storage) {
                 const auto apps = device.find(storage, L"switch");
                 std::wstring root;
                 // Its name today, and until PKP1.2-pre3.
@@ -259,7 +258,7 @@ void storages()
                                .yes("has_root", !root.empty())
                                .text("root", root)
                                .line();
-            }
+            });
         } catch (const Failure &e) {
             // Another device, a phone that is locked for example, must not be in the
             // way of the console. "Not allowed" says most if nothing else is there.

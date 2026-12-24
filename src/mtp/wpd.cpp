@@ -242,7 +242,7 @@ bool Device::mayBeOnUsb()
     return way == WPD_DEVICE_TRANSPORT_UNSPECIFIED || way == WPD_DEVICE_TRANSPORT_USB;
 }
 
-std::vector<std::wstring> Device::storages()
+void Device::eachStorage(const std::function<void(const Entry &)> &see)
 {
     ComPtr<IPortableDeviceCapabilities> abilities;
     ComPtr<IPortableDevicePropVariantCollection> list;
@@ -250,15 +250,14 @@ std::vector<std::wstring> Device::storages()
     must(m_device->Capabilities(&abilities), "list the storages");
     must(abilities->GetFunctionalObjects(WPD_FUNCTIONAL_CATEGORY_STORAGE, &list), "list the storages");
     must(list->GetCount(&count), "list the storages");
-    std::vector<std::wstring> ids;
+    // One by one: a storage that cannot be read must not hide those before it.
     for (DWORD i = 0; i < count; i++) {
         Variant id;
         must(list->GetAt(i, &id), "list the storages");
         if (id.vt != VT_LPWSTR || !id.pwszVal)
             throw Failure("the device names a storage without an ID");
-        ids.emplace_back(id.pwszVal);
+        see(storage(id.pwszVal));
     }
-    return ids;
 }
 
 Entry Device::storage(const std::wstring &id)

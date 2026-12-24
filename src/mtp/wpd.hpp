@@ -51,8 +51,8 @@ public:
     Device &operator=(const Device &) = delete;
 
     bool mayBeOnUsb();
-    std::vector<std::wstring> storages();
     Entry storage(const std::wstring &id);
+    void eachStorage(const std::function<void(const Entry &)> &see);
 
     // Calls `see` for every entry until it returns false.
     void each(const Entry &folder, const std::function<bool(const Entry &)> &see);
