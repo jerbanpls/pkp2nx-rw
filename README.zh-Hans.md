@@ -1,4 +1,4 @@
-<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
+<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,7 +12,7 @@
 
 > 本文是[英文 README](README.md) 中面向玩家部分的翻译。如有出入，以英文为准。技术部分（构建、模组、技术细节、致谢、许可证）只在[英文 README](README.md) 中。
 
-PKP2NX 使用你自己的游戏 dump，让 **Pokémon Pokopia** 在 Switch 1 上原生运行。
+PKP2NX 使用你自己的游戏 dump，让 **Pokopia** 在 Switch 1 上原生运行。
 它是 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 的分支，只为 Pokopia
 （3.0.0 和 2.0.1a）制作，并加入了 Switch 1 的 Link Play（`ldn_mitm`）、
 自己搭建的局域网 Cloud Islands、模组、存档编辑器，以及在主机上直接更新。
@@ -64,7 +64,7 @@ PKP1.3.2 可以在 Switch 上安装（PKP2NX 应用，**System → Updates**）�
 - **用你自己的礼物文件领取 Mystery Gift**（需开启 Online events）。PKP2NX 不包含任何礼物。
 - **Copy to the console 会先检查转储**，拒绝没有复制完成的转储（[#2](../../issues/2)）。
 - **Testing 标签页**（[#4](../../issues/4)）：Learn all moves 还会解锁 Jump、Dive 和食物加成；
-  新增 **Unlock emotes and photo styles** 和 **Complete the catalogue**（食谱、宝可梦图鉴、栖息地、料理）。
+  新增 **Unlock emotes and photo styles** 和 **Complete the catalogue**（食谱、图鉴、栖息地、料理）。
   请先备份存档。
 - 两个应用里都有 Discord 服务器的**社区链接**。
 

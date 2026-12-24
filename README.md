@@ -9,7 +9,7 @@
 
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
-PKP2NX runs **Pokémon Pokopia** natively on a Switch 1, from your own game
+PKP2NX runs **Pokopia** natively on a Switch 1, from your own game
 dump. It is a fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX) made
 for Pokopia only (3.0.0 and 2.0.1a), and adds Switch 1 Link Play
 (`ldn_mitm`), self-hosted LAN Cloud Islands, mods, a save editor and updates
@@ -332,12 +332,12 @@ chmod +x PKP2NX-x86_64.AppImage
 
 ## Pokopia game guide
 
-The website has a free player guide to Pokémon Pokopia, written in our own
+The website has a free player guide to Pokopia, written in our own
 words and checked against several player guides:
 
 - [Overview](https://pkp2nx.com/guide): first steps, the story areas in
   order, Palette Town, ranks, and what opens after the credits.
-- [Skills](https://pkp2nx.com/guide-skills): the moves other Pokémon
+- [Skills](https://pkp2nx.com/guide-skills): the moves other creatures
   teach your Ditto, who teaches each one, and how to unlock it.
 - [Habitats and Mosslax](https://pkp2nx.com/guide-habitats): how
   habitats work, the hard ones with drawn diagrams, waking Mosslax and its

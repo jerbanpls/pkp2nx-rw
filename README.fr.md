@@ -1,4 +1,4 @@
-<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
+<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,7 +12,7 @@
 
 > Ceci est une traduction des parties du [README anglais](README.md) destinées aux joueurs. En cas de différence, le texte anglais fait foi. Les parties techniques (compilation, mods, détails techniques, crédits, licence) ne sont que dans le [README anglais](README.md).
 
-PKP2NX fait tourner **Pokémon Pokopia** en natif sur une Switch 1, à partir de
+PKP2NX fait tourner **Pokopia** en natif sur une Switch 1, à partir de
 votre propre dump du jeu. C'est un fork d'[Ounce2NX](https://github.com/traumzip/Ounce2NX)
 conçu uniquement pour Pokopia (3.0.0 et 2.0.1a), qui ajoute le Link Play sur
 Switch 1 (`ldn_mitm`), des Cloud Islands en réseau local hébergées par vous,
