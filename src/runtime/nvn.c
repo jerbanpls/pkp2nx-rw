@@ -1104,43 +1104,44 @@ static bool gpu_given(uint64_t a)
     return h < end;
 }
 
-/* The third step: the pool (1-based slot) whose memory holds [a, a + n), with
-   the offset in *off; 0 if none. *cross: some pool holds the first of those
-   bytes but not the last. */
-static uint32_t cpu_pool(uint64_t a, uint64_t n, uint64_t *off, bool *cross)
+/* Where in the memory of the pools a range of CPU addresses is. */
+typedef struct {
+    uint32_t slot; /* of the pool that holds all of it, 0: none does */
+    bool cross;    /* then: some pool holds its first byte, but not its last */
+    uint64_t off;  /* in the pool */
+} CpuPlace;
+
+/* The third step: where [a, a + n) is. */
+static CpuPlace cpu_place(uint64_t a, uint64_t n)
 {
-    *cross = false;
-    uint32_t left = cpu_grain_hit(a) ? __atomic_load_n(&g_pool_top, __ATOMIC_ACQUIRE) : 0;
-    for (const NvnPoolHost *h = g_nvn.pools; left; h++, left--) {
+    CpuPlace found = {0};
+    const uint32_t pools = cpu_grain_hit(a) ? __atomic_load_n(&g_pool_top, __ATOMIC_ACQUIRE) : 0;
+    for (uint32_t i = 0; i < pools && !found.slot; i++) {
+        const NvnPoolHost *const h = &g_nvn.pools[i];
         if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || (h->flags & NVN_POOL_VIRTUAL)) {
             continue; /* a virtual pool has no memory of its own */
         }
-        switch (o2n_cpuaddr_in_pool(a, n, (uint64_t)(uintptr_t)h->cpu, h->size, off)) {
-        case O2N_CPUADDR_IN:
-            return (uint32_t)(h - g_nvn.pools) + 1;
-        case O2N_CPUADDR_CROSS:
-            *cross = true;
-            break;
-        default:
-            break;
-        }
+        const int in =
+            o2n_cpuaddr_in_pool(a, n, (uint64_t)(uintptr_t)h->cpu, h->size, &found.off);
+        found.slot = in == O2N_CPUADDR_IN ? i + 1 : 0;
+        found.cross |= in == O2N_CPUADDR_CROSS;
     }
-    return 0;
+    return found;
 }
 
 /* The info line about n bytes at a, a pointer into the memory of a pool that
    a command was given and that was turned into gpu. With what the CPU reads
    halfway in: a movie player fills its source just before the copy, so a GPU
    result that does not match this word means the GPU read other memory. */
-static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, uint32_t slot, uint64_t off,
+static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, const CpuPlace *at,
                             uint64_t gpu)
 {
 #define CPU_POINTER_LOG(more, ...)                                                                 \
     O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "      \
-             "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes" more,    \
-             what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,                 \
+             "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes" more,   \
+             what, (unsigned long)a, at->slot, (unsigned long)at->off, (unsigned long)gpu,         \
              (unsigned long)n, ##__VA_ARGS__)
-    if (g_nvn.pools[slot - 1].flags & NVN_POOL_CPU_NO_ACCESS) {
+    if (g_nvn.pools[at->slot - 1].flags & NVN_POOL_CPU_NO_ACCESS) {
         CPU_POINTER_LOG(")"); /* its pages may have been given back: not read */
     } else {
         const uint64_t mid = (a + n / 2) & ~3ull;
@@ -1156,13 +1157,10 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
 {
     enum { LOOKS = 16 };
     static uint32_t looks;
-    uint64_t off = 0;
-    bool cross;
     if (gpu_given(a)) {
         /* A number that is a pointer as well counts as the GPU address. The
            first few are looked up all the same, to have it logged. */
-        if (__atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) <= LOOKS &&
-            cpu_pool(a, n, &off, &cross)) {
+        if (__atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) <= LOOKS && cpu_place(a, n).slot) {
             NOTE_ONCE("NVN: %s: address 0x%lx fits both a GPU address the game got from the "
                       "runtime and the memory of a pool; taken as the GPU address",
                       what, (unsigned long)a);
@@ -1170,22 +1168,23 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
         return a;
     }
 
-    uint32_t slot = cpu_pool(a, n, &off, &cross);
-    if (!slot && cross && shrink) {
+    CpuPlace at = cpu_place(a, n);
+    if (!at.slot && at.cross && shrink) {
         ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
              "their address is translated by the first byte",
              what, (unsigned long)n, (unsigned long)a);
         n = 1;
-        slot = cpu_pool(a, n, &off, &cross);
+        at = cpu_place(a, n);
     }
-    if (slot) {
-        const uint64_t gpu = slot_addr(slot, (int64_t)off, n, NVN_RANGE_DATA | NVN_RANGE_STANDIN);
+    if (at.slot) {
+        const uint64_t gpu =
+            slot_addr(at.slot, (int64_t)at.off, n, NVN_RANGE_DATA | NVN_RANGE_STANDIN);
         if (!__atomic_exchange_n(noted, true, __ATOMIC_RELAXED)) {
-            cpu_pointer_log(what, a, n, slot, off, gpu);
+            cpu_pointer_log(what, a, n, &at, gpu);
         }
         return gpu ? gpu : a;
     }
-    if (cross) {
+    if (at.cross) {
         ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
              "their address is not translated",
              what, (unsigned long)n, (unsigned long)a);
@@ -1740,14 +1739,14 @@ static void watch_copied(uint64_t dst, size_t n)
    equal (flat colour), so up to two pairs of words that do differ are kept
    too: written again, they read the other way round. Without any such pair
    the swap changes nothing, and the mark never matches (mark_holds). */
-#define MARK_PAIRS 2u
 #define MARK_NONE 0xFFFFFFFFu
 typedef struct {
+    uint32_t at;   /* word index of a word in a chunk at +32; MARK_NONE: no pair */
+    uint32_t a, b; /* that word, and the one 32 bytes on */
+} MarkPair;
+typedef struct {
     uint64_t sig; /* spread_sig */
-    struct {
-        uint32_t at;   /* word index of a word in a chunk at +32; MARK_NONE: no pair */
-        uint32_t a, b; /* that word, and the one 32 bytes on */
-    } pair[MARK_PAIRS];
+    MarkPair first, second;
 } TiledMark;
 
 typedef struct {
@@ -1858,42 +1857,46 @@ static bool spread_mapped(const uint8_t *p, uint64_t n)
     return true;
 }
 
-/* Finds the first pair of words, from byte `from` (a multiple of 128) on,
-   that differ between a unit's two chunks. Skips pages that are not mapped. */
-static bool mark_pair(TiledMark *m, uint32_t which, const uint8_t *p, uint64_t n, uint64_t from)
+/* The first pair of words from byte `from` on (a multiple of 128) that differ
+   between a unit's two chunks; at is MARK_NONE if there is none. Pages that
+   are not mapped are left out. */
+static MarkPair mark_pair(const uint8_t *p, uint64_t n, uint64_t from)
 {
-    bool mapped = false;
-    for (uint64_t unit = from; unit + 128 <= n; unit += 128) {
-        if (unit == from || ((uintptr_t)(p + unit) & 0xFFF) == 0) {
-            mapped = page_mapped(p + unit);
-        }
-        if (!mapped) {
-            continue;
-        }
-        const volatile uint32_t *w = (const volatile uint32_t *)(p + unit);
-        for (uint32_t k = 8; k < 16; k++) {
-            uint32_t a = w[k], b = w[k + 8];
-            uint64_t at = unit / 4 + k;
-            if (a != b && at < MARK_NONE) {
-                m->pair[which].at = (uint32_t)at;
-                m->pair[which].a = a;
-                m->pair[which].b = b;
-                return true;
+    const uint8_t *unit = p + from;
+    const uint8_t *const end = p + (n & ~127ull);
+    while (unit < end) {
+        const uint64_t rest = 0x1000 - ((uintptr_t)unit & 0xFFF), left = (uint64_t)(end - unit);
+        const uint8_t *const stop = unit + (rest < left ? rest : left);
+        for (unit = page_mapped(unit) ? unit : stop; unit < stop; unit += 128) {
+            const volatile uint32_t *const w = (const volatile uint32_t *)unit;
+            for (uint32_t k = 8; k < 16; k++) {
+                const uint32_t a = w[k], b = w[k + 8];
+                if (a != b) {
+                    return (MarkPair){.at = (uint32_t)((uint64_t)(unit - p) / 4) + k, a, b};
+                }
             }
         }
     }
-    return false;
+    return (MarkPair){.at = MARK_NONE};
+}
+
+/* Whether the n bytes at p still have that pair. */
+static bool pair_holds(const MarkPair *m, const uint8_t *p, uint64_t n)
+{
+    const uint64_t at = (uint64_t)m->at * 4;
+    const volatile uint32_t *const w = (const volatile uint32_t *)(p + at);
+    return at + 36 <= n && page_mapped(p + at) && w[0] == m->a && w[8] == m->b;
 }
 
 /* Marks n bytes of converted storage: one pair from the start on, and one
    from the middle on unless the first is there already. */
 static void mark_take(TiledMark *m, const uint8_t *p, uint64_t n)
 {
-    *m = (TiledMark){.sig = spread_sig(p, n), .pair = {{.at = MARK_NONE}, {.at = MARK_NONE}}};
-    uint64_t middle = (n / 2) & ~127ull;
-    if (mark_pair(m, 0, p, n, 0) && (uint64_t)m->pair[0].at * 4 < middle) {
-        mark_pair(m, 1, p, n, middle);
-    }
+    const uint64_t middle = (n / 2) & ~127ull;
+    m->sig = spread_sig(p, n);
+    m->first = mark_pair(p, n, 0);
+    m->second = (uint64_t)m->first.at * 4 < middle ? mark_pair(p, n, middle)
+                                                   : (MarkPair){.at = MARK_NONE};
 }
 
 /* Whether n bytes of storage still are what the mark was taken from. A mark
@@ -1901,18 +1904,8 @@ static void mark_take(TiledMark *m, const uint8_t *p, uint64_t n)
    newer data between the samples is not missed. */
 static bool mark_holds(const TiledMark *m, const uint8_t *p, uint64_t n)
 {
-    if (m->pair[0].at == MARK_NONE || spread_sig(p, n) != m->sig) {
-        return false;
-    }
-    for (uint32_t i = 0; i < MARK_PAIRS && m->pair[i].at != MARK_NONE; i++) {
-        uint64_t at = (uint64_t)m->pair[i].at * 4;
-        const volatile uint32_t *w = (const volatile uint32_t *)(p + at);
-        if (at + 36 > n || !page_mapped(p + at) || w[0] != m->pair[i].a ||
-            w[8] != m->pair[i].b) {
-            return false;
-        }
-    }
-    return true;
+    return m->first.at != MARK_NONE && spread_sig(p, n) == m->sig && pair_holds(&m->first, p, n) &&
+           (m->second.at == MARK_NONE || pair_holds(&m->second, p, n));
 }
 
 static TiledDone *done_way(uint64_t cpu, uint32_t way)
@@ -1954,44 +1947,69 @@ static void done_note(uint64_t cpu, uint64_t size, uint64_t skip, const TiledMar
     place->mark = *m;
 }
 
-/* How far from its start the storage at cpu holds data converted before
-   (at most room bytes, what is left of the pool), 0: none. *flush: by
-   flushes. The note may be of another size: of a texture with fewer or more
-   levels over the same data. Lock held. */
-static uint64_t done_reach(const uint8_t *cpu, uint64_t room, bool *flush)
+/* The longest note of data converted before that still is at cpu, in the room
+   bytes the pool has from there; NULL: none. It may be of a texture with fewer
+   or more levels over the same data. Lock held. */
+static const TiledDone *done_longest(const uint8_t *cpu, uint64_t room)
 {
-    uint64_t reach = 0;
+    const TiledDone *best = NULL;
     for (uint32_t way = 0; way < DONE_WAYS; way++) {
-        const TiledDone *d = done_way((uint64_t)(uintptr_t)cpu, way);
-        if (d->cpu == (uint64_t)(uintptr_t)cpu && d->size > reach && d->size <= room &&
-            d->skip < d->size && spread_mapped(cpu + d->skip, d->size - d->skip) &&
-            mark_holds(&d->mark, cpu + d->skip, d->size - d->skip)) {
-            reach = d->size;
-            *flush = d->flush;
+        const TiledDone *const d = done_way((uint64_t)(uintptr_t)cpu, way);
+        if (d->cpu != (uint64_t)(uintptr_t)cpu || d->size > room || d->skip >= d->size ||
+            (best && d->size <= best->size)) {
+            continue;
+        }
+        const uint8_t *const kept = cpu + d->skip;
+        const uint64_t n = d->size - d->skip;
+        if (spread_mapped(kept, n) && mark_holds(&d->mark, kept, n)) {
+            best = d;
         }
     }
-    return reach;
+    return best;
 }
 
-/* Candidate i is none any more. Lock held. */
-static void tiled_remove(uint32_t i)
+/* The candidates. Each has its number (from 1 on) in its texture's record,
+   which is 0 for a texture that is none. A texture that is made or drawn into
+   looks there without the lock: 0 is final for it, anything else is not. */
+
+static void tiled_number(const TiledTex *e, uint32_t number)
 {
-    NvnTexHost *h = nvn_tex_host(g_tiled[i].tex);
+    NvnTexHost *const h = nvn_tex_host(e->tex);
     if (h) {
-        __atomic_store_n(&h->raw, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&h->tiled, (uint16_t)number, __ATOMIC_RELAXED);
     }
-    __atomic_fetch_sub(&g_tiled_in_pool[pool_ix(g_tiled[i].pool)], 1, __ATOMIC_RELAXED);
-    g_tiled[i] = g_tiled[--g_tiled_n];
 }
 
-/* The candidate of a texture slot; g_tiled_n if it has none. Lock held. */
-static uint32_t tiled_find(uint32_t tex)
+/* e is a candidate no more, and the last one takes its place. Lock held. */
+static void tiled_remove(TiledTex *e)
 {
-    uint32_t i = 0;
-    while (i < g_tiled_n && g_tiled[i].tex != tex) {
-        i++;
+    const TiledTex *const last = &g_tiled[--g_tiled_n];
+    tiled_number(e, 0);
+    __atomic_fetch_sub(&g_tiled_in_pool[pool_ix(e->pool)], 1, __ATOMIC_RELAXED);
+    if (e != last) {
+        *e = *last;
+        tiled_number(e, (uint32_t)(e - g_tiled) + 1);
     }
-    return i;
+}
+
+/* The candidate of a texture slot, NULL: it has none. Lock held. */
+static TiledTex *tiled_of(uint32_t tex)
+{
+    const NvnTexHost *const h = nvn_tex_host(tex);
+    const uint32_t number = h ? __atomic_load_n(&h->tiled, __ATOMIC_RELAXED) : 0;
+    return number ? &g_tiled[number - 1] : NULL;
+}
+
+/* The candidate whose storage starts at that offset of a pool, NULL if there
+   is none. Lock held. */
+static TiledTex *tiled_at(uint32_t pool, uint64_t base)
+{
+    for (TiledTex *e = g_tiled; e < &g_tiled[g_tiled_n]; e++) {
+        if (e->pool == pool && e->base == base) {
+            return e;
+        }
+    }
+    return NULL;
 }
 
 /* Whether the CPU can write this texture's data in Switch 2 order. */
@@ -2002,57 +2020,59 @@ static bool tiled_layout(const NvnTex *t)
                          NVN_TEX_DISPLAY));
 }
 
+/* Whether t, but for skip bytes, is whole units in memory the CPU sees. */
+static bool tiled_reachable(const NvnTex *t, uint64_t skip)
+{
+    const NvnPool *const p = t->pool;
+    return p && p->magic == NVN_POOL_MAGIC && p->mem && !(p->flags & NVN_POOL_CPU_NO_ACCESS) &&
+           skip < t->storage_size && !((t->storage_size | skip) & 127);
+}
+
+/* Whether the candidate `old` makes room for a new texture from the same start
+   on to `end`, whose init converts what is new: if old was done at its own
+   init and is shorter, or the game wrote something else there since. Lock
+   held. */
+static bool tiled_outdated(const TiledTex *old, const uint8_t *mem, uint64_t end)
+{
+    return old->at_init &&
+           (old->end < end || !mark_holds(&old->mark, mem + old->off, old->end - old->off));
+}
+
 /* A texture was made, with skip bytes of levels left out: whether it is a
    candidate now. init: if so, tiled_init runs for it next (asset_tex). */
 static bool tiled_add(const NvnTex *t, bool init, uint64_t skip)
 {
-    const NvnPool *p = t->pool;
-    NvnTexHost *h = nvn_tex_host(t->slot);
-    uint64_t size = t->storage_size;
-    if (!h || !tiled_layout(t) || !p || p->magic != NVN_POOL_MAGIC || !p->mem ||
-        (p->flags & NVN_POOL_CPU_NO_ACCESS) || size < 128 || (size & 127) || (skip & 127) ||
-        skip >= size) {
+    if (!nvn_tex_host(t->slot) || !tiled_layout(t) || !tiled_reachable(t, skip)) {
         return false;
     }
-    uint64_t base = (uint64_t)t->off;
+    const uint32_t pool = t->pool->slot;
+    const uint64_t base = (uint64_t)t->off, end = base + t->storage_size;
     o2n_spin_lock(&g_tiled_lock);
-    uint32_t i = 0;
-    while (i < g_tiled_n && (g_tiled[i].pool != p->slot || g_tiled[i].base != base)) {
-        i++;
-    }
-    if (i < g_tiled_n) {
-        /* Another texture over the same storage: that one converts it. But
-           if that one was done at its init, and the game wrote something
-           else there since or this one is longer, this one takes its place,
-           and its init converts what is new. Without that init a later flush
-           would swap the other's part back, so then it does not. */
-        const TiledTex *o = &g_tiled[i];
-        bool replace = init && o->at_init &&
-                       (base + size > o->end ||
-                        !mark_holds(&o->mark, p->mem + o->off, o->end - o->off));
-        if (!replace) {
-            g_tiled_stat.alias++;
-            o2n_spin_unlock(&g_tiled_lock);
-            return false;
+    /* Of two over one storage only one converts it, mostly the first. The new
+       one cannot without its init: a later flush would then swap back what
+       the first had done. */
+    TiledTex *const old = tiled_at(pool, base);
+    const bool ours = !old || (init && tiled_outdated(old, t->pool->mem, end));
+    if (!ours) {
+        g_tiled_stat.alias++;
+    } else {
+        if (old) {
+            g_tiled_stat.took_over++;
+            tiled_remove(old);
+        } else if (g_tiled_n == TILED_MAX) {
+            g_tiled_stat.full++;
+            tiled_remove(&g_tiled[0]);
         }
-        g_tiled_stat.took_over++;
-        tiled_remove(i);
+        TiledTex *const e = &g_tiled[g_tiled_n++];
+        *e = (TiledTex){.tex = t->slot, .pool = pool, .base = base, .gpu = t->gpu};
+        e->off = base + skip;
+        e->end = end;
+        __atomic_fetch_add(&g_tiled_in_pool[pool_ix(pool)], 1, __ATOMIC_RELAXED);
+        g_tiled_stat.made++;
+        tiled_number(e, g_tiled_n);
     }
-    if (g_tiled_n == TILED_MAX) {
-        g_tiled_stat.full++;
-        tiled_remove(0);
-    }
-    g_tiled[g_tiled_n++] = (TiledTex){.tex = t->slot,
-                                      .pool = p->slot,
-                                      .base = base,
-                                      .off = base + skip,
-                                      .end = base + size,
-                                      .gpu = t->gpu};
-    __atomic_fetch_add(&g_tiled_in_pool[pool_ix(p->slot)], 1, __ATOMIC_RELAXED);
-    g_tiled_stat.made++;
-    __atomic_store_n(&h->raw, 1, __ATOMIC_RELAXED);
     o2n_spin_unlock(&g_tiled_lock);
-    return true;
+    return ours;
 }
 
 /* Another candidate done at its init over a part of e's storage, from another
@@ -2074,14 +2094,14 @@ static const TiledTex *tiled_overlap(const TiledTex *e)
 static const char *tiled_init_convert(TiledTex *e, uint8_t *mem, uint64_t room)
 {
     const uint64_t size = e->end - e->base, skip = e->off - e->base;
-    bool by_flush = false;
-    const uint64_t before = done_reach(mem, room, &by_flush);
+    const TiledDone *const done = done_longest(mem, room);
+    const uint64_t before = done ? done->size : 0;
     const char *how;
     e->found = before >= size;
     if (e->found) {
         g_tiled_stat.found++;
-        how = by_flush ? "not touched: an earlier flush had converted it"
-                       : "not touched: an earlier init had converted it";
+        how = done->flush ? "not touched: an earlier flush had converted it"
+                          : "not touched: an earlier init had converted it";
     } else {
         const uint64_t from = before > skip ? before : skip;
         const bool changed = swap_chunks(mem + from, size - from);
@@ -2133,9 +2153,8 @@ static void tiled_init(const NvnTex *t, uint64_t skip)
     uint64_t other_off = 0, other_end = 0;
     uint32_t other = 0;
     o2n_spin_lock(&g_tiled_lock);
-    const uint32_t i = tiled_find(t->slot);
-    if (i < g_tiled_n) {
-        TiledTex *const e = &g_tiled[i];
+    TiledTex *const e = tiled_of(t->slot);
+    if (e) {
         how = tiled_init_convert(e, mem, p->size - off);
         const TiledTex *const o = tiled_overlap(e);
         if (o && ++g_tiled_stat.overlaps <= TILED_LINES) {
@@ -2166,11 +2185,11 @@ static void tiled_init(const NvnTex *t, uint64_t skip)
 static void tiled_drop(const NvnTex *t, bool gpu_write)
 {
     const NvnTexHost *h = t && t->magic == NVN_TEX_MAGIC ? nvn_tex_host(t->slot) : NULL;
-    if (h && __atomic_load_n(&h->raw, __ATOMIC_RELAXED)) { /* it was a candidate just now */
+    if (h && __atomic_load_n(&h->tiled, __ATOMIC_RELAXED)) { /* it was a candidate just now */
         o2n_spin_lock(&g_tiled_lock);
-        const uint32_t at = tiled_find(t->slot);
-        if (at != g_tiled_n) {
-            tiled_remove(at);
+        TiledTex *const e = tiled_of(t->slot);
+        if (e) {
+            tiled_remove(e);
             g_tiled_stat.gpu_wrote += gpu_write;
         }
         o2n_spin_unlock(&g_tiled_lock);
@@ -2188,30 +2207,23 @@ static TiledShape tiled_shape(const TiledTex *e)
     return h ? (TiledShape){h->format, h->width, h->height} : (TiledShape){0};
 }
 
-/* A flush over a candidate converted at init. True if it still holds what
-   init left there: nothing to do. Else the game wrote it again, and it is
-   converted like any other. Lock held. */
-static bool tiled_flush_same(TiledTex *e, const uint8_t *mem)
+/* A flush over a candidate converted at init: counts whether it still holds
+   what the init left there (same), or the game wrote it again. Lock held. */
+static void tiled_flush_note(const TiledTex *e, bool same)
 {
-    TiledShape s = tiled_shape(e);
-    if (mark_holds(&e->mark, mem + e->off, e->end - e->off)) {
-        if (++g_tiled_stat.flushed_same <= TILED_LINES_RARE) {
-            O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx, 0x%lx bytes): the game "
-                     "flushed it, but the data is still that from its init%s, so it is left alone",
-                     e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->base,
-                     (unsigned long)(e->end - e->base), e->found ? " (found converted there)" : "");
-        }
-        return true;
+    const TiledShape s = tiled_shape(e);
+    if (same && ++g_tiled_stat.flushed_same <= TILED_LINES_RARE) {
+        O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx, 0x%lx bytes): the game "
+                 "flushed it, but the data is still that from its init%s, so it is left alone",
+                 e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->base,
+                 (unsigned long)(e->end - e->base), e->found ? " (found converted there)" : "");
     }
-    g_tiled_stat.rewritten++;
-    if (e->found && ++g_tiled_stat.found_rewritten <= TILED_LINES_RARE) {
+    g_tiled_stat.rewritten += !same;
+    if (!same && e->found && ++g_tiled_stat.found_rewritten <= TILED_LINES_RARE) {
         O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx): it was already converted "
                  "at init, and the game wrote new data before the flush: that is converted now",
                  e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->base);
     }
-    e->at_init = e->found = false;
-    e->lo = e->hi = 0;
-    return false;
 }
 
 static bool swap_range(uint8_t *mem, uint64_t from, uint64_t to)
@@ -2253,19 +2265,18 @@ static bool tiled_convert(TiledTex *e, uint8_t *mem, uint64_t a, uint64_t b)
 
 /* All of candidate e's storage was converted by flushes, the last of them
    over [lo, hi): that is noted, for later textures. Lock held. */
-static void tiled_flushed_whole(const TiledTex *e, const uint8_t *mem, uint64_t lo, uint64_t hi)
+static void tiled_flushed_whole(TiledTex *e, const uint8_t *mem, uint64_t lo, uint64_t hi)
 {
+    const uint64_t skip = e->off - e->base, size = e->end - e->base;
     if (g_tiled_stat.whole++ < TILED_LINES) {
         const TiledShape s = tiled_shape(e);
         O2N_INFO("NVN: the game flushed texture %u (format 0x%x, %ux%u) in the Switch 2's tiling, "
                  "so it was converted (pool %u offset 0x%lx, 0x%lx bytes; flush 0x%lx + 0x%lx)",
                  e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->off,
-                 (unsigned long)(e->end - e->off), (unsigned long)lo, (unsigned long)(hi - lo));
+                 (unsigned long)(size - skip), (unsigned long)lo, (unsigned long)(hi - lo));
     }
-    static TiledMark mark; /* the lock guards it; this runs on the game's small stacks */
-    mark_take(&mark, mem + e->off, e->end - e->off);
-    done_note((uint64_t)(uintptr_t)(mem + e->base), e->end - e->base, e->off - e->base, &mark,
-              true);
+    mark_take(&e->mark, mem + e->off, size - skip);
+    done_note((uint64_t)(uintptr_t)(mem + e->base), size, skip, &e->mark, true);
     g_tiled_stat.flush_noted++;
 }
 
@@ -2275,8 +2286,14 @@ static void tiled_flushed_whole(const TiledTex *e, const uint8_t *mem, uint64_t 
 static bool tiled_flush_one(TiledTex *e, const NvnPool *p, uint64_t lo, uint64_t hi)
 {
     uint8_t *const mem = p->mem;
-    if (e->at_init && tiled_flush_same(e, mem)) {
-        return true;
+    if (e->at_init) {
+        const bool same = mark_holds(&e->mark, mem + e->off, e->end - e->off);
+        tiled_flush_note(e, same);
+        if (same) {
+            return true;
+        }
+        e->at_init = e->found = false; /* from here on like any other */
+        e->lo = e->hi = 0;
     }
     /* The part of the storage, in whole units counted from its start. */
     const uint64_t first = lo > e->off ? (lo - e->off) & ~127ull : 0;
@@ -2314,7 +2331,7 @@ static void tiled_flush(const NvnPool *p, int64_t off, size_t n)
         TiledTex *const e = &g_tiled[i];
         const bool touched = e->pool == p->slot && lo < e->end && e->off < hi;
         if (touched && tiled_flush_one(e, p, lo, hi)) {
-            tiled_remove(i); /* the last one is at i now */
+            tiled_remove(e); /* the last one is here now */
         } else {
             i++;
         }
@@ -2672,48 +2689,63 @@ static bool swap_through(uint8_t *p, uint64_t n)
     return changed;
 }
 
+/* The pending pages of a converted range, NULL if it has none. Lock held. */
+static const PendTex *hidden_pend(const HiddenRange *r)
+{
+    for (const PendTex *e = g_pend; e < &g_pend[g_pend_n]; e++) {
+        if (e->pool == r->pool && e->serial == r->serial && e->off == r->off) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+/* Swaps a converted range of the pool at mem back; how many bytes. Left alone
+   is what was never swapped: pages without memory and pages still pending.
+   Lock held. */
+static uint64_t hidden_back(const HiddenRange *r, uint8_t *mem)
+{
+    const PendTex *const pend = hidden_pend(r);
+    uint64_t back = 0;
+    uint32_t page = 0;
+    for (uint64_t at = r->off, len; at < r->end; at += len, page++) {
+        len = page_rest(mem + at, r->end - at);
+        const bool pending = pend && page < pend->pages && pend_bit(pend, page);
+        if (!pending && page_mapped(mem + at)) {
+            swap_through(mem + at, len);
+            back += len;
+        }
+    }
+    return back;
+}
+
 /* A pool is finalized, and its converted textures are turned back to the
    Switch 2's order. A console leaves the bytes alone, so a game can put a
    pool and textures there once more and rely on what is in memory; the init
-   then converts it, and would spoil data that still was converted. Not
-   touched: whatever was never swapped, which is pages without memory and
-   pages still pending. Where the GPU wrote, the swap is wrong here but the
-   next one takes it back. On the service thread, between the end of the
-   pool's GPU blocks and the hashing or giving back of its memory (fin_keep);
-   the sweep shares that thread and so cannot be in the middle of its work. */
+   then converts it, and would spoil data that still was converted. Where the
+   GPU wrote, the swap is wrong here but the next one takes it back. On the
+   service thread, between the end of the pool's GPU blocks and the hashing or
+   giving back of its memory (fin_keep); the sweep shares that thread and so
+   cannot be in the middle of its work. */
 void o2n_nvn_nocpu_pool_gone(uint32_t slot)
 {
     const NvnPoolHost *h = pool_at(slot);
     if (!h || !COUNTED(g_hidden_tex)) {
         return;
     }
-    uint8_t *mem = h->cpu;
-    uint32_t serial = h->serial, kept = 0;
+    uint8_t *const mem = h->cpu;
+    const uint32_t serial = h->serial;
     uint64_t bytes = 0;
     o2n_spin_lock(&g_hidden_lock);
-    for (uint32_t i = 0; i < g_hidden_n; i++) {
-        const HiddenRange r = g_hidden[i];
-        if (r.pool != slot || r.serial != serial) {
-            g_hidden[kept++] = r;
-            continue;
-        }
-        const PendTex *pend = NULL;
-        for (uint32_t k = 0; k < g_pend_n && !pend; k++) {
-            const PendTex *e = &g_pend[k];
-            pend = e->pool == slot && e->serial == serial && e->off == r.off ? e : NULL;
-        }
-        uint32_t page = 0;
-        for (uint64_t at = r.off; mem && at < r.end; page++) {
-            uint64_t len = page_rest(mem + at, r.end - at);
-            bool pending = pend && page < pend->pages && pend_bit(pend, page);
-            if (!pending && page_mapped(mem + at)) {
-                swap_through(mem + at, len);
-                bytes += len;
-            }
-            at += len;
+    const uint32_t ranges = g_hidden_n;
+    g_hidden_n = 0;
+    for (const HiddenRange *r = g_hidden; r < &g_hidden[ranges]; r++) {
+        if (r->pool != slot || r->serial != serial) {
+            g_hidden[g_hidden_n++] = *r;
+        } else if (mem) {
+            bytes += hidden_back(r, mem);
         }
     }
-    g_hidden_n = kept;
     pend_stop(0, slot, NULL, 0, UINT64_MAX);
     if (bytes) {
         g_hidden_back_bytes += bytes;
@@ -2944,38 +2976,19 @@ static uint32_t pend_finish(uint32_t id, uint32_t left)
     return id;
 }
 
-/* nvnTextureInitialize: converts the size bytes of storage of t, but for the
-   first skip, which are levels left out (tex_cut). The id of its pending
-   pages for nocpu_pend_bind, 0 if it has none. */
-static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
+/* The size bytes of t from off of its pool on were converted, and lie at mem:
+   counts and logs that. swapped: of them had memory; blank: the first page had
+   no data yet. */
+static void nocpu_note(const NvnTex *t, uint64_t off, const uint8_t *mem, uint64_t size,
+                       uint64_t swapped, bool blank)
 {
-    const NvnPool *p = t->pool;
-    const NvnPoolHost *h = pool_host(p);
-    size &= ~127ull;
-    if (!hidden_wanted(t, h, skip, size)) {
-        return 0;
-    }
-    const uint64_t off = (uint64_t)t->off + skip;
-    size -= skip;
-    uint32_t id, left;
-    if (!hidden_claim(t, h->serial, off, off + size, &id)) {
-        return 0;
-    }
-    uint8_t *const mem = p->mem + off;
-    /* Is there any data yet? The log counts textures whose first page is 0. */
-    const bool blank = !page_mapped(mem) || all_zero(mem, page_rest(mem, size));
-    const uint64_t swapped = hidden_swap(mem, size, id, &left);
-    if (id) {
-        id = pend_finish(id, left);
-    }
-
     const uint64_t lost = o2n_nvn_lost_zero(mem, size);
     if (lost) {
         LOG_SOME(64, O2N_ERR,
                  "NVN: a texture (format 0x%x, %dx%d, pool %u + 0x%lx, 0x%lx bytes) finds zeros "
                  "in %lu KiB of it: the data was an earlier pool's, and a reclaim took it",
-                 t->format, t->width, t->height, p->slot, (unsigned long)off, (unsigned long)size,
-                 (unsigned long)(lost >> 10));
+                 t->format, t->width, t->height, t->pool->slot, (unsigned long)off,
+                 (unsigned long)size, (unsigned long)(lost >> 10));
     }
     const uint64_t number = COUNT(g_hidden_tex, 1), total = COUNT(g_hidden_bytes, swapped);
     const uint64_t blanks = COUNT(g_hidden_zero, blank);
@@ -2984,11 +2997,33 @@ static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
                  "access (format 0x%x, %dx%d, pool %u + 0x%lx, 0x%lx bytes%s) was converted at its "
                  "init (%lu MiB in all; %lu on memory converted before, %lu with nothing in the "
                  "first page)",
-                 (unsigned long)number, t->format, t->width, t->height, p->slot,
+                 (unsigned long)number, t->format, t->width, t->height, t->pool->slot,
                  (unsigned long)off, (unsigned long)size,
                  blank ? ", first page 0: data not there yet?" : "", (unsigned long)(total >> 20),
                  (unsigned long)COUNTED(g_hidden_again), (unsigned long)blanks);
     }
+}
+
+/* nvnTextureInitialize: converts the size bytes of storage of t, but for the
+   first skip, which are levels left out (tex_cut). The id of its pending
+   pages for nocpu_pend_bind, 0 if it has none. */
+static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
+{
+    const NvnPoolHost *const h = pool_host(t->pool);
+    size &= ~127ull;
+    if (!hidden_wanted(t, h, skip, size)) {
+        return 0;
+    }
+    const uint64_t from = (uint64_t)t->off + skip, to = (uint64_t)t->off + size;
+    uint32_t id, left;
+    if (!hidden_claim(t, h->serial, from, to, &id)) {
+        return 0;
+    }
+    uint8_t *const mem = t->pool->mem + from;
+    const bool blank = !page_mapped(mem) || all_zero(mem, page_rest(mem, to - from));
+    const uint64_t swapped = hidden_swap(mem, to - from, id, &left);
+    id = id ? pend_finish(id, left) : 0;
+    nocpu_note(t, from, mem, to - from, swapped, blank);
     return id;
 }
 
@@ -8291,22 +8326,21 @@ CMD(DrawElementsInstanced,
 static uint64_t indirect_index_bytes(uint64_t ib, int type, uint64_t args, uint32_t n,
                                      uint64_t stride)
 {
-    uint64_t off, end = 0;
-    bool cross;
     if (!cpu_grain_hit(args) || gpu_given(args)) {
         return 1; /* a GPU address: the CPU has other things there, or nothing */
     }
-    const uint32_t slot = cpu_pool(args, (n - 1) * stride + 12, &off, &cross);
+    const uint32_t slot = cpu_place(args, (n - 1) * stride + 12).slot;
     if (!slot || (pool_at(slot)->flags & NVN_POOL_CPU_NO_ACCESS)) {
         return 1;
     }
+    uint64_t end = 0;
     for (; n; n--, args += stride) {
         const volatile uint32_t *draw = (const volatile uint32_t *)(uintptr_t)args;
         const uint64_t last = (uint64_t)draw[2] + draw[0];
         end = last > end ? last : end;
     }
     end *= index_size(type);
-    return end && cpu_pool(ib, end, &off, &cross) ? end : 1;
+    return end && cpu_place(ib, end).slot ? end : 1;
 }
 
 /* Arguments of one draw or many; the two kinds of draw share a log line. */

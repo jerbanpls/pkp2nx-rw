@@ -462,7 +462,7 @@ typedef struct NvnTexHost {
     uint8_t skip;    /* levels after those that never get data (nvn.c tex_skip) */
     uint16_t full_w;
     uint16_t full_h;
-    uint8_t raw;       /* nvn.c: a candidate for conversion, see its list of those */
+    uint16_t tiled;    /* its number among those that may bring Switch 2 tiled data (nvn.c) */
     uint16_t top_kind; /* its row in g_nvn_top, 1-based, and that row's gen then */
     uint16_t top_gen;
     struct { /* reads by the CPU (nvn.c bl_check) */
