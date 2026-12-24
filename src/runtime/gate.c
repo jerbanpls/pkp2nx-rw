@@ -390,9 +390,41 @@ static struct {
 } g_vcore[VCORES];
 static uint32_t g_nvcore;
 static O2nSpin g_vcore_lock;
-/* The thread id by TLS address, to save a GetThreadId a call:
-   (address >> 9) << 32 | id. */
+/* The ids of recent callers, to save a GetThreadId a call. A TLS address picks
+   the entry, and stands in its upper half: (address >> 9) << 32 | id. */
 static uint64_t g_vcore_tid[64];
+
+static uint64_t *tid_entry(uint64_t tls_key)
+{
+    return &g_vcore_tid[tls_key % O2N_ARRAY_SIZE(g_vcore_tid)];
+}
+
+static bool tid_recall(uint64_t tls_key, u64 *tid)
+{
+    const uint64_t e = __atomic_load_n(tid_entry(tls_key), __ATOMIC_RELAXED);
+    *tid = (uint32_t)e;
+    return e >> 32 == tls_key;
+}
+
+/* Not kept if one of the two does not fit in its half. */
+static void tid_keep(uint64_t tls_key, uint64_t tid)
+{
+    if (tls_key <= UINT32_MAX && tid <= UINT32_MAX) {
+        __atomic_store_n(tid_entry(tls_key), tls_key << 32 | tid, __ATOMIC_RELAXED);
+    }
+}
+
+/* A thread that ends takes its id out, as a new one may get the same TLS.
+   Another thread's, stored there in the meantime, stays. */
+static void tid_drop(uint64_t tls_key)
+{
+    u64 tid;
+    if (tid_recall(tls_key, &tid)) {
+        uint64_t mine = tls_key << 32 | tid;
+        __atomic_compare_exchange_n(tid_entry(tls_key), &mine, 0, false, __ATOMIC_RELAXED,
+                                    __ATOMIC_RELAXED);
+    }
+}
 
 static uint32_t vcore_place(uint64_t tid, uint32_t n)
 {
@@ -432,31 +464,17 @@ int32_t o2n_gate_vcore_of(uint64_t tid)
 static int32_t vcore_here(void)
 {
     if (!__atomic_load_n(&g_nvcore, __ATOMIC_ACQUIRE)) {
-        return -1;
+        return -1; /* no thread is pinned up there */
     }
-    const uint64_t key = tls_base() >> 9;
-    uint64_t *slot = &g_vcore_tid[key & 63];
-    const uint64_t e = __atomic_load_n(slot, __ATOMIC_RELAXED);
-    u64 tid = (uint32_t)e;
-    if (e >> 32 != key) {
+    const uint64_t tls_key = tls_base() >> 9;
+    u64 tid;
+    if (!tid_recall(tls_key, &tid)) {
         if (R_FAILED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
             return -1;
         }
-        if (!((key | tid) >> 32)) {
-            __atomic_store_n(slot, key << 32 | tid, __ATOMIC_RELAXED);
-        }
+        tid_keep(tls_key, tid);
     }
     return o2n_gate_vcore_of(tid);
-}
-
-/* At ExitThread: a new thread may get the same TLS. */
-static void vcore_forget_here(void)
-{
-    const uint64_t key = tls_base() >> 9;
-    uint64_t *slot = &g_vcore_tid[key & 63], e = __atomic_load_n(slot, __ATOMIC_RELAXED);
-    if (e >> 32 == key) {
-        __atomic_compare_exchange_n(slot, &e, 0, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-    }
 }
 
 /* ---- What the kernel says ---- */
@@ -733,23 +751,41 @@ static bool in_own_memory(uint64_t v)
            v - g_o2n_gb.base < g_o2n_gb.size;
 }
 
-/* Whether the range is one to look for addresses in. */
-static bool may_point(uint64_t addr, uint64_t size)
+/* The words of a range that is looked through for addresses. */
+typedef struct {
+    uint64_t at, end;
+} Words;
+
+/* None if the range is not one to look in: too large, not aligned, unreadable. */
+static Words words_in(uint64_t addr, uint64_t size)
 {
-    return size && size <= POINTERS_IN && !(addr & 7) && o2n_gate_readable(addr, size);
+    const bool fit = size && size <= POINTERS_IN && !(addr & 7) && o2n_gate_readable(addr, size);
+    return (Words){addr, fit ? addr + size : addr};
+}
+
+/* Reads on to the next word that is an address of the game's own memory, or
+   with lazy of the lazy heap; *page is the start of its page. */
+static bool next_named(Words *w, bool lazy, uint64_t *page)
+{
+    while (w->end - w->at >= 8) {
+        const uint64_t v = o2n_rd64((const void *)(uintptr_t)w->at);
+        w->at += 8;
+        if ((lazy && o2n_commit_inside(&g_o2n_commit, v)) || in_own_memory(v)) {
+            *page = v & ~0xFFFull;
+            return true;
+        }
+    }
+    return false;
 }
 
 /* Maps again what reclaims gave back of the game's own memory at each address
    in the range; lazy memory a service touches is mapped by its own fault. */
 static void map_pointed(uint64_t addr, uint64_t size, uint32_t svc)
 {
-    if (!__atomic_load_n(&g_o2n_gb.own, __ATOMIC_ACQUIRE) || !may_point(addr, size)) {
-        return;
-    }
-    for (uint64_t at = addr; at + 8 <= addr + size; at += 8) {
-        const uint64_t v = o2n_rd64((const void *)(uintptr_t)at);
-        if (in_own_memory(v)) {
-            (void)map_given_back(v & ~0xFFFull, POINTED_SPAN, svc);
+    if (__atomic_load_n(&g_o2n_gb.own, __ATOMIC_ACQUIRE)) {
+        uint64_t page;
+        for (Words w = words_in(addr, size); next_named(&w, false, &page);) {
+            (void)map_given_back(page, POINTED_SPAN, svc);
         }
     }
 }
@@ -883,12 +919,16 @@ static struct {
 
 void o2n_gate_hold(uint64_t a, uint64_t a_size, uint64_t b, uint64_t b_size)
 {
-    __atomic_store_n(&g_hold[0].size, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_hold[1].size, 0, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_hold[0].addr, a, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_hold[1].addr, b, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_hold[0].size, a_size, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_hold[1].size, b_size, __ATOMIC_RELEASE);
+    const uint64_t addr[2] = {a, b}, size[2] = {a_size, b_size};
+    for (int i = 0; i < 2; i++) {
+        __atomic_store_n(&g_hold[i].size, 0, __ATOMIC_RELEASE);
+    }
+    for (int i = 0; i < 2; i++) {
+        __atomic_store_n(&g_hold[i].addr, addr[i], __ATOMIC_RELAXED);
+    }
+    for (int i = 0; i < 2; i++) {
+        __atomic_store_n(&g_hold[i].size, size[i], __ATOMIC_RELEASE);
+    }
 }
 
 typedef struct {
@@ -904,14 +944,9 @@ static void walk_name(const Walk *w, uint32_t kind, uint64_t addr, uint64_t size
 
 static void walk_pointers(const Walk *w, uint64_t addr, uint64_t size)
 {
-    if (!may_point(addr, size)) {
-        return;
-    }
-    for (uint64_t at = addr; at + 8 <= addr + size; at += 8) {
-        const uint64_t v = o2n_rd64((const void *)(uintptr_t)at);
-        if (o2n_commit_inside(&g_o2n_commit, v) || in_own_memory(v)) {
-            walk_name(w, O2N_GATE_NAMED_PTR, v & ~0xFFFull, POINTED_SPAN);
-        }
+    uint64_t page;
+    for (Words words = words_in(addr, size); next_named(&words, true, &page);) {
+        walk_name(w, O2N_GATE_NAMED_PTR, page, POINTED_SPAN);
     }
 }
 
@@ -921,16 +956,38 @@ static void walk_buffer(void *ctx, uint64_t addr, uint64_t size)
     walk_pointers(ctx, addr, size);
 }
 
-/* False if the message cannot be read: the kernel holds a user buffer while
-   the request runs. */
+/* The register that holds the address of the SVC's message buffer, the next one
+   its size. */
+enum { MSG_IN_TLS = -1, NO_MSG = -2 };
+
+static int message_reg(uint32_t svc)
+{
+    switch (svc) {
+    case 0x21: /* SendSyncRequest */
+    case 0x43: /* ReplyAndReceive */
+        return MSG_IN_TLS;
+    case 0x22: /* SendSyncRequestWithUserBuffer */
+        return 0;
+    case 0x23: /* SendAsyncRequestWithUserBuffer */
+    case 0x44: /* ReplyAndReceiveWithUserBuffer */
+        return 1;
+    default:
+        return NO_MSG;
+    }
+}
+
+/* The buffers a message names, then the addresses in its own words. False if
+   it cannot be read: the kernel holds a user buffer while the request runs. */
 static bool walk_message(Walk *w, uint64_t msg, uint64_t cap)
 {
-    if (!cap || cap > 0x10000 || !o2n_gate_readable(msg, cap) ||
-        o2n_ipc_buffers((const void *)(uintptr_t)msg, (size_t)cap, walk_buffer, w) < 0) {
-        return false;
+    bool read = cap && cap <= 0x10000 && o2n_gate_readable(msg, cap);
+    if (read) {
+        read = o2n_ipc_buffers((const void *)(uintptr_t)msg, (size_t)cap, walk_buffer, w) >= 0;
     }
-    walk_pointers(w, msg, cap < POINTERS_IN ? cap : POINTERS_IN);
-    return true;
+    if (read) {
+        walk_pointers(w, msg, cap < POINTERS_IN ? cap : POINTERS_IN);
+    }
+    return read;
 }
 
 static bool walk_flight(Walk *w, const Flight *e, uint64_t owner)
@@ -943,20 +1000,12 @@ static bool walk_flight(Walk *w, const Flight *e, uint64_t owner)
             walk_name(w, O2N_GATE_NAMED_ARG, r[a->addr], arg_size(a, r));
         }
     }
-    switch (e->svc) {
-    case 0x21: /* the message is in the thread's TLS */
-    case 0x43:
-        return walk_message(w, owner, 0x100);
-    case 0x22: /* (buffer, size, session) */
-        walk_name(w, O2N_GATE_NAMED_MSG, r[0], r[1]);
-        return walk_message(w, r[0], r[1]);
-    case 0x23: /* (-, buffer, size, ..) */
-    case 0x44:
-        walk_name(w, O2N_GATE_NAMED_MSG, r[1], r[2]);
-        return walk_message(w, r[1], r[2]);
-    default:
-        return true;
+    const int m = message_reg(e->svc);
+    if (m < 0) {
+        return m == NO_MSG || walk_message(w, owner, 0x100);
     }
+    walk_name(w, O2N_GATE_NAMED_MSG, r[m], r[m + 1]);
+    return walk_message(w, r[m], r[m + 1]);
 }
 
 /* With the game's threads paused: names every range to fn. False if one may
@@ -1532,7 +1581,7 @@ static void svc_create_thread(Call *c)
 
 static void svc_exit_thread(Call *c)
 {
-    vcore_forget_here();
+    tid_drop(tls_base() >> 9);
     pass_on(c);
 }
 
@@ -1756,20 +1805,18 @@ static void send_to_service(const Call *c, const O2nIpcCall *ipc, uint32_t sessi
    it does it from in the log. */
 static void check_retries(const Call *c, const O2nIpcCall *ipc)
 {
-    if (!g_o2n_gate.retry_stop || ipc->streak < g_o2n_gate.retry_stop) {
+    const uint32_t most = g_o2n_gate.retry_stop; /* 0: never */
+    if (most == 0 || ipc->streak < most) {
         return;
     }
-    char where[48];
+    char where[48], object[16];
+    object[0] = 0;
     describe_site(c, where);
     if (ipc->req.domain) {
-        O2N_ERR("game stopped: ipc %s.%u cmd %u was tried %u times and never worked (last 0x%x), "
-                "at %s",
-                ipc->name, ipc->req.object_id, ipc->req.cmd, ipc->streak, ipc->result, where);
-    } else {
-        O2N_ERR("game stopped: ipc %s cmd %u was tried %u times and never worked (last 0x%x), at "
-                "%s",
-                ipc->name, ipc->req.cmd, ipc->streak, ipc->result, where);
+        o2n_snprintf(object, sizeof(object), ".%u", ipc->req.object_id);
     }
+    O2N_ERR("game stopped: ipc %s%s cmd %u was tried %u times and never worked (last 0x%x), at %s",
+            ipc->name, object, ipc->req.cmd, ipc->streak, ipc->result, where);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, c->fp);
     stop_and_park(c, O2N_STOP_RETRY, ipc->result, ipc->req.cmd, ipc->handle);
 }
@@ -2028,13 +2075,20 @@ void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)
     }
 }
 
+/* Between two runs: settings, reason to stop, counts and what was told. The
+   claim on the reason goes last, as whoever takes it writes the reason. */
 void o2n_gate_reset(void)
 {
-    o2n_memset(&g_o2n_gate, 0, sizeof(g_o2n_gate));
-    o2n_memset(&g_o2n_stop, 0, sizeof(g_o2n_stop));
-    o2n_memset(&g_o2n_gate_stats, 0, sizeof(g_o2n_gate_stats));
-    o2n_memset(g_traced, 0, sizeof(g_traced));
-    o2n_memset(g_unknown_told, 0, sizeof(g_unknown_told));
-    o2n_memset(g_thread, 0, sizeof(g_thread));
+    static const struct {
+        void *at;
+        size_t size;
+    } parts[] = {
+        {&g_o2n_gate, sizeof(g_o2n_gate)}, {&g_o2n_stop, sizeof(g_o2n_stop)},
+        {&g_o2n_gate_stats, sizeof(g_o2n_gate_stats)}, {g_traced, sizeof(g_traced)},
+        {g_unknown_told, sizeof(g_unknown_told)}, {g_thread, sizeof(g_thread)},
+    };
+    for (size_t i = 0; i < O2N_ARRAY_SIZE(parts); i++) {
+        o2n_memset(parts[i].at, 0, parts[i].size);
+    }
     __atomic_store_n(&g_stop_claimed, 0, __ATOMIC_RELEASE);
 }
