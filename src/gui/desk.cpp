@@ -835,6 +835,15 @@ void fitToScreen(SDL_Window* window)
     SDL_SetWindowSize(window, width, height);
     SDL_SetWindowPosition(window, room.x + left + (mostWidth - width) / 2,
                           room.y + top + (mostHeight - height) / 2);
+    // borealis draws at the old size until it hears of the new one, and it
+    // listens only for a change that a person made.
+    SDL_Event event{};
+    event.type            = SDL_WINDOWEVENT;
+    event.window.windowID = SDL_GetWindowID(window);
+    event.window.event    = SDL_WINDOWEVENT_RESIZED;
+    event.window.data1    = width;
+    event.window.data2    = height;
+    SDL_PushEvent(&event);
 }
 } // namespace
 
