@@ -152,7 +152,7 @@ class SetupTab : public brls::Box
 
     desk::Button* refreshBtn = nullptr;
     brls::Box* checkoutBox = nullptr;
-    desk::PathField repoPf{};
+    desk::PathField* repoPf = nullptr;
     desk::Text* repoNote       = nullptr;
     brls::Box* bundledBox      = nullptr;
     desk::StatusLine* bundSt   = nullptr;
@@ -263,10 +263,10 @@ class SetupTab : public brls::Box
 
         auto* p    = desk::panel();
         auto guard = alive;
-        repoPf     = desk::pathField(
+        repoPf     = new desk::PathField(
             "The folder of a PKP2NX clone",
-            [](std::function<void(const std::string&)> cb) {
-                pickFolder("The PKP2NX folder", settings().repo, cb);
+            [](desk::PathField::Take take) {
+                pick(Pick::Folder, "The PKP2NX folder", settings().repo, take);
             },
             [this, guard](const std::string& path) {
                 // The page may be gone by the time a folder is picked.
@@ -283,7 +283,7 @@ class SetupTab : public brls::Box
                     repoNote->setTextColor(desk::color::bad());
                 }
             });
-        p->addView(repoPf.box);
+        p->addView(repoPf);
 
         repoNote = desk::caption("");
         repoNote->setIsWrapping(true);
@@ -314,8 +314,8 @@ class SetupTab : public brls::Box
     void refreshCheckout()
     {
         desk::enable(refreshBtn, !running("doctor") && !settings().repo.empty());
-        repoPf.field->setText(settings().repo);
-        repoPf.browse->setKind(settings().repo.empty() ? desk::Kind::Primary
+        repoPf->field->setText(settings().repo);
+        repoPf->browse->setKind(settings().repo.empty() ? desk::Kind::Primary
                                                        : desk::Kind::Secondary);
 
         if (settings().repo.empty())
@@ -533,10 +533,10 @@ class SetupTab : public brls::Box
 
             if (doc.code == "no_python")
             {
-                auto pf = desk::pathField(
+                auto* pf = new desk::PathField(
                     "Python 3.10 or newer",
-                    [](std::function<void(const std::string&)> cb) {
-                        pickFile("Python 3", "", {"Python", "python*"}, cb);
+                    [](desk::PathField::Take take) {
+                        pick(Pick::File, "Python 3", "", take, {"Python", "python*"});
                     },
                     [](const std::string& f) {
                         if (f.empty())
@@ -545,10 +545,10 @@ class SetupTab : public brls::Box
                         saveSettings();
                         afterTools();
                     });
-                pf.field->setText(settings().python);
-                pf.browse->setKind(desk::Kind::Primary);
-                pf.box->setMarginTop(desk::gap::m);
-                p->addView(pf.box);
+                pf->field->setText(settings().python);
+                pf->browse->setKind(desk::Kind::Primary);
+                pf->setMarginTop(desk::gap::m);
+                p->addView(pf);
             }
             else if (doc.code == "untrusted")
             {
@@ -796,7 +796,7 @@ class SetupTab : public brls::Box
                 isOut ? "Where titles and shader packs go" : "Where shader packs are built";
             auto* pickBtn = desk::button("Choose folder\u2026", desk::Kind::Secondary,
                                          [field, ptitle]() {
-                                             pickFolder(ptitle, *field, [field](const std::string& p) {
+                                             pick(Pick::Folder, ptitle, *field, [field](const std::string& p) {
                                                  if (!p.empty())
                                                  {
                                                      *field = p;
@@ -827,15 +827,15 @@ class SetupTab : public brls::Box
         else if (id == "keys")
         {
             action = desk::button("Choose keyset\u2026", desk::Kind::Secondary, []() {
-                pickFile("Your console's keyset (prod.keys)", settings().keys,
-                         {"Keyset", "*.keys"}, [](const std::string& p) {
-                             if (!p.empty())
-                             {
-                                 settings().keys = p;
-                                 saveSettings();
-                                 refreshDoctor();
-                             }
-                         });
+                const auto use = [](const std::string& file) {
+                    if (file.empty())
+                        return;
+                    settings().keys = file;
+                    saveSettings();
+                    refreshDoctor();
+                };
+                pick(Pick::File, "Your console's keyset (prod.keys)", settings().keys, use,
+                     {"Keyset", "*.keys"});
             });
         }
         else if (id == "shader_python" && stat != "ok")

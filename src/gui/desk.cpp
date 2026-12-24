@@ -85,17 +85,11 @@ std::set<SDL_Scancode> g_swallowedKeys;
 
 // The dialogs that are open, the one on top last. What they do with an answer
 // is kept here and not in their views, which are gone by then.
-enum class Answer
-{
-    No,
-    Yes,
-    Other,
-};
 struct OpenDialog
 {
     brls::View* root;
     bool enterYes; // Enter without a focused button means yes
-    std::function<void()> collect, onYes, onOther;
+    std::function<void()> read, onYes;
 };
 std::vector<OpenDialog> g_dialogs;
 
@@ -501,7 +495,7 @@ brls::View* hitTest(brls::View* v, float x, float y)
     return v;
 }
 
-void closeTopDialog(Answer answer)
+void closeTopDialog(bool yes)
 {
     if (g_dialogs.empty())
         return;
@@ -509,18 +503,13 @@ void closeTopDialog(Answer answer)
     g_dialogs.pop_back();
 
     // Its views go with the activity: read them now.
-    if (dialog.collect)
-        dialog.collect();
+    if (dialog.read)
+        dialog.read();
     if (g_editing && isDescendantOf(g_editing, dialog.root))
         g_editing->endEdit(false);
 
-    std::function<void()> then;
-    if (answer == Answer::Yes)
-        then = std::move(dialog.onYes);
-    else if (answer == Answer::Other)
-        then = std::move(dialog.onOther);
-    brls::Application::popActivity(brls::TransitionAnimation::NONE, [then]() {
-        if (then)
+    brls::Application::popActivity(brls::TransitionAnimation::NONE, [yes, then = dialog.onYes]() {
+        if (yes && then)
             then();
     });
 }
@@ -617,8 +606,7 @@ int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
             }
             if (!handled && sym != SDLK_SPACE && !g_dialogs.empty())
             {
-                Answer answer = g_dialogs.back().enterYes ? Answer::Yes : Answer::No;
-                brls::sync([answer]() { closeTopDialog(answer); });
+                brls::sync([yes = g_dialogs.back().enterYes]() { closeTopDialog(yes); });
             }
             return 0;
         }
@@ -627,7 +615,7 @@ int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
         {
             if (!g_dialogs.empty())
             {
-                brls::sync([]() { closeTopDialog(Answer::No); });
+                brls::sync([]() { closeTopDialog(false); });
             }
             else if (g_escapeHandler)
             {
@@ -745,70 +733,6 @@ void giveFrame(brls::Box* b, NVGcolor fill, NVGcolor border, float radius)
     b->setBorderColor(border);
     b->setBorderThickness(1.0f);
     b->setCornerRadius(radius);
-}
-
-struct DialogSpec
-{
-    std::string title, message;
-    std::string no = "Cancel", other, yes; // a button with no label is left out
-    Kind yesKind         = Kind::Primary;
-    bool enterYes        = true;
-    brls::View* content  = nullptr;
-    float width          = 0.0f; // 0: by the number of buttons
-    std::function<void()> collect, onYes, onOther;
-};
-
-void openDialog(DialogSpec spec)
-{
-    auto* buttons = hbox();
-    buttons->setMarginTop(gap::xl);
-    buttons->setJustifyContent(brls::JustifyContent::FLEX_END);
-    auto offer = [buttons](const std::string& label, Kind kind, Answer answer) -> Button* {
-        if (label.empty())
-            return nullptr;
-        auto* b = button(label, kind, [answer]() { closeTopDialog(answer); });
-        add(buttons, b, gap::s);
-        return b;
-    };
-    Button* no = offer(spec.no, Kind::Secondary, Answer::No);
-    offer(spec.other, Kind::Secondary, Answer::Other);
-    Button* yes = offer(spec.yes, spec.yesKind, Answer::Yes);
-
-    float width = spec.width;
-    if (width <= 0.0f)
-    {
-        bool three = buttons->getChildren().size() >= 3;
-        width      = three ? 3 * BUTTON_WIDTH + 2 * gap::s + 2 * gap::xl : 460.0f;
-    }
-
-    auto* card = vbox();
-    giveFrame(card, color::panel(), nvgRGB(58, 68, 74), RADIUS);
-    card->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
-    card->setWidth(width);
-    card->addView(heading(spec.title));
-    if (!spec.message.empty())
-        add(card, body(spec.message), gap::s);
-    if (spec.content)
-        add(card, spec.content, gap::l);
-    card->addView(buttons);
-
-    auto* root = new DialogRoot();
-    root->addView(card);
-
-    // The page below keeps neither the keyboard nor its focus.
-    if (g_editing)
-        g_editing->endEdit(true);
-    if (g_parkingFocus)
-        brls::Application::giveFocus(g_parkingFocus);
-
-    g_dialogs.push_back({root, spec.enterYes, std::move(spec.collect), std::move(spec.onYes),
-                         std::move(spec.onOther)});
-    brls::Application::pushActivity(new DialogActivity(root), brls::TransitionAnimation::NONE);
-
-    if (auto* field = dynamic_cast<TextField*>(spec.content))
-        field->beginEdit();
-    else
-        brls::Application::giveFocus(no && !spec.enterYes ? no : yes);
 }
 
 // A negative fraction: how far it is is not known, a piece runs along the bar.
@@ -1882,26 +1806,19 @@ void TextField::drawLine(NVGcontext* vg, float left, float middle, float room)
         fillBox(vg, {left + caretAt, middle - 9.0f, 1.5f, 18.0f}, 0.0f, a(color::text()));
 }
 
-PathField pathField(const std::string& placeholder,
-                    std::function<void(std::function<void(const std::string&)>)> pick,
-                    std::function<void(const std::string&)> commit)
+PathField::PathField(const std::string& placeholder, std::function<void(Take)> choose, Take take)
+    : brls::Box(brls::Axis::ROW), field(new TextField(placeholder)),
+      browse(button("Browse\u2026", Kind::Secondary, [choose, take]() {
+          choose([take](const std::string& path) {
+              if (!path.empty()) // else the chooser was cancelled
+                  take(path);
+          });
+      }))
 {
-    // A dialog that was cancelled gives "": no choice.
-    auto picked = [commit](const std::string& path) {
-        if (commit && !path.empty())
-            commit(path);
-    };
-    PathField made;
-    made.field = new TextField(placeholder);
-    made.field->onCommit(commit);
-    made.browse = button("Browse\u2026", Kind::Secondary, [pick, picked]() {
-        if (pick)
-            pick(picked);
-    });
-    made.box = hbox();
-    add(made.box, made.field);
-    add(made.box, made.browse, gap::s);
-    return made;
+    setAlignItems(brls::AlignItems::CENTER);
+    field->onCommit(take);
+    add(this, field);
+    add(this, browse, gap::s);
 }
 
 namespace
@@ -2249,77 +2166,81 @@ void StatusLine::draw(NVGcontext* vg, float x, float y, float width, float heigh
 
 // --- dialogs ----------------------------------------------------------------
 
+void Dialog::open()
+{
+    const bool byEnter = enterYes && look != Kind::Danger;
+
+    auto* card = vbox();
+    giveFrame(card, color::panel(), nvgRGB(58, 68, 74), RADIUS);
+    card->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
+    card->setWidth(width);
+    card->addView(heading(title));
+    if (!message.empty())
+        add(card, body(message), gap::s);
+    if (content)
+        add(card, content, gap::l);
+
+    auto* answers = hbox();
+    answers->setJustifyContent(brls::JustifyContent::FLEX_END);
+    Button* first = nullptr; // has the focus, unless there is something to type
+    if (!no.empty())
+    {
+        first = button(no, Kind::Secondary, []() { closeTopDialog(false); });
+        add(answers, first);
+    }
+    auto* agree = button(yes, look, []() { closeTopDialog(true); });
+    add(answers, agree, gap::s);
+    if (byEnter || !first)
+        first = agree;
+    add(card, answers, gap::xl);
+
+    auto* root = new DialogRoot();
+    root->addView(card);
+
+    // The page below keeps neither the keyboard nor its focus.
+    if (g_editing)
+        g_editing->endEdit(true);
+    if (g_parkingFocus)
+        brls::Application::giveFocus(g_parkingFocus);
+
+    g_dialogs.push_back({root, byEnter, read, onYes});
+    brls::Application::pushActivity(new DialogActivity(root), brls::TransitionAnimation::NONE);
+
+    if (auto* typing = dynamic_cast<TextField*>(content))
+        typing->beginEdit();
+    else
+        brls::Application::giveFocus(first);
+}
+
 void confirm(const std::string& title, const std::string& message, const std::string& yes,
              std::function<void()> onYes, bool danger, bool enterYes)
 {
-    DialogSpec d;
-    d.title    = title;
-    d.message  = message;
-    d.yes      = yes;
-    d.onYes    = std::move(onYes);
-    d.yesKind  = danger ? Kind::Danger : Kind::Primary;
-    d.enterYes = enterYes && !danger;
-    openDialog(std::move(d));
-}
-
-void choose(const std::string& title, const std::string& message, const std::string& other,
-            std::function<void()> onOther, const std::string& yes, std::function<void()> onYes)
-{
-    DialogSpec d;
-    d.title   = title;
-    d.message = message;
-    d.other   = other;
-    d.onOther = std::move(onOther);
-    d.yes     = yes;
-    d.onYes   = std::move(onYes);
-    openDialog(std::move(d));
+    Dialog question{title, message, yes, std::move(onYes)};
+    question.look     = danger ? Kind::Danger : Kind::Primary;
+    question.enterYes = enterYes;
+    question.open();
 }
 
 void alert(const std::string& title, const std::string& message)
 {
-    DialogSpec d;
-    d.title   = title;
-    d.message = message;
-    d.no.clear();
-    d.yes = "OK";
-    openDialog(std::move(d));
+    Dialog news{title, message, "OK"};
+    news.no.clear();
+    news.open();
 }
 
-void ask(const std::string& title, const std::string& message, const std::string& current,
-         const std::string& ok, std::function<void(const std::string&)> done)
+void ask(const std::string& title, const std::string& current, const std::string& ok,
+         std::function<void(const std::string&)> done)
 {
-    auto* field = new TextField();
-    field->setText(current);
-    field->setGrow(0.0f); // the dialog is a column
-    field->onEnter([]() { closeTopDialog(Answer::Yes); });
+    auto* line = new TextField();
+    line->setGrow(0.0f); // the dialog is a column
+    line->setText(current);
+    line->onEnter([]() { closeTopDialog(true); });
 
-    DialogSpec d;
-    d.title    = title;
-    d.message  = message;
-    d.content  = field;
-    d.yes      = ok;
-    auto typed = std::make_shared<std::string>();
-    d.collect  = [field, typed]() { *typed = field->getText(); };
-    d.onYes    = [done, typed]() {
-        if (done)
-            done(*typed);
-    };
-    openDialog(std::move(d));
-}
-
-void form(const std::string& title, brls::View* content, float width, const std::string& yes,
-          Kind yesKind, std::function<void()> collect, std::function<void()> onYes)
-{
-    DialogSpec d;
-    d.title    = title;
-    d.content  = content;
-    d.width    = width;
-    d.yes      = yes;
-    d.yesKind  = yesKind;
-    d.enterYes = yesKind != Kind::Danger;
-    d.collect  = std::move(collect);
-    d.onYes    = std::move(onYes);
-    openDialog(std::move(d));
+    auto answer = std::make_shared<std::string>();
+    Dialog question{title, "", ok, [answer, done]() { done(*answer); }};
+    question.content = line;
+    question.read    = [answer, line]() { *answer = line->getText(); };
+    question.open();
 }
 
 } // namespace o2n::desk

@@ -151,7 +151,7 @@ class ConsoleTab : public brls::Box
     desk::TextField* portF    = nullptr;
     desk::TextField* userF    = nullptr;
     desk::TextField* passF    = nullptr;
-    desk::PathField folderPf{};
+    desk::PathField* folderPf  = nullptr;
     desk::StatusLine* folderSt = nullptr;
     desk::Button* testBtn      = nullptr;
     desk::StatusLine* cardSt   = nullptr;
@@ -286,10 +286,10 @@ class ConsoleTab : public brls::Box
 
             auto guard = alive;
             auto* r    = formRow("Card folder");
-            folderPf   = desk::pathField(
+            folderPf   = new desk::PathField(
                 "The SD card, or a folder that stands in for it",
-                [this](std::function<void(const std::string&)> cb) {
-                    pickFolder("The SD card", rememberedFolder, cb);
+                [this](desk::PathField::Take take) {
+                    pick(Pick::Folder, "The SD card", rememberedFolder, take);
                 },
                 [this, guard](const std::string& f) {
                     // The page may be gone by the time a folder is picked.
@@ -303,8 +303,8 @@ class ConsoleTab : public brls::Box
                     rememberedFolder = f;
                     refresh();
                 });
-            folderPf.box->setGrow(1.0f);
-            r->addView(folderPf.box);
+            folderPf->setGrow(1.0f);
+            r->addView(folderPf);
             page->addView(r);
 
             folderSt = new desk::StatusLine();
@@ -404,21 +404,22 @@ class ConsoleTab : public brls::Box
                               "licensed DLL."));
 
         auto* dllBtn = desk::button("Choose Lossless.dll", desk::Kind::Secondary, []() {
-            pickFile("Select your licensed Lossless.dll", "", {"Lossless Scaling", "*.dll"},
-                     [](const std::string& path) {
-                         if (!path.empty())
-                             startTask("lsfg-preview", {"lsfg-preview", "dll", path});
-                     });
+            const auto check = [](const std::string& path) {
+                if (!path.empty())
+                    startTask("lsfg-preview", {"lsfg-preview", "dll", path});
+            };
+            pick(Pick::File, "Select your licensed Lossless.dll", "", check,
+                 {"Lossless Scaling", "*.dll"});
         });
         dllBtn->setMarginTop(desk::gap::s);
         p->addView(dllBtn);
 
         auto* impBtn = desk::button("Import prepared cache", desk::Kind::Secondary, []() {
-            pickFolder("Choose the folder containing manifest.bin", "",
-                       [](const std::string& path) {
-                           if (!path.empty())
-                               startTask("lsfg-preview", {"lsfg-preview", "cache", path});
-                       });
+            pick(Pick::Folder, "Choose the folder containing manifest.bin", "",
+                 [](const std::string& path) {
+                     if (!path.empty())
+                         startTask("lsfg-preview", {"lsfg-preview", "cache", path});
+                 });
         });
         impBtn->setMarginTop(desk::gap::s);
         p->addView(impBtn);
@@ -534,7 +535,7 @@ class ConsoleTab : public brls::Box
         portF->setText(settings().port);
         userF->setText(settings().user);
         passF->setText(settings().pass);
-        folderPf.field->setText(rememberedFolder);
+        folderPf->field->setText(rememberedFolder);
         if (rememberedFolder.empty())
             folderSt->setText("Choose it: until then copies go over FTP.", desk::color::warn());
         else
@@ -545,8 +546,8 @@ class ConsoleTab : public brls::Box
         portF->setEnabled(!busy);
         userF->setEnabled(!busy);
         passF->setEnabled(!busy);
-        folderPf.field->setEnabled(!busy);
-        desk::enable(folderPf.browse, !busy);
+        folderPf->field->setEnabled(!busy);
+        desk::enable(folderPf->browse, !busy);
 
         const Task& cardT = task("card");
         bool tested       = cardT.ran && (g_testedFingerprint == connFingerprint());

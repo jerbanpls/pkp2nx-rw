@@ -723,9 +723,13 @@ void openRemove(const std::string& folder)
     both->setAlignItems(brls::AlignItems::FLEX_START);
     for (brls::Box* side : { console, computer })
         both->addView(side);
-    form("Remove from " + name, both, 2 * kWidth + 3 * gap::xl, "Remove", Kind::Danger,
-         [removal] { removal->collect(); },
-         [removal, folder, name] { askBeforeRemoving(removal, folder, name); });
+    Dialog parts{ "Remove from " + name, "", "Remove",
+                  [removal, folder, name] { askBeforeRemoving(removal, folder, name); } };
+    parts.look    = Kind::Danger;
+    parts.content = both;
+    parts.width   = 2 * kWidth + 3 * gap::xl;
+    parts.read    = [removal] { removal->collect(); };
+    parts.open();
 }
 
 
@@ -1417,19 +1421,19 @@ class DumpStep : public EngineStep
 
     void addContent() override
     {
-        field = pathField(
+        dump = new PathField(
             dumpFolders() ? "Your dump's folder" : "The exefs folder of your dump",
-            [folder = folder](std::function<void(const std::string&)> done) {
+            [folder = folder](PathField::Take take) {
                 const json::Value& game = stateTask(folder).result["game"];
                 const std::string root  = game["dump_root"].str();
-                pickFolder(dumpFolders() ? "Your dump's folder" : "Your dump's exefs folder",
-                           root.empty() ? game["local"]["exefs"].str() : root, done);
+                pick(Pick::Folder, dumpFolders() ? "Your dump's folder" : "Your dump's exefs folder",
+                     root.empty() ? game["local"]["exefs"].str() : root, take);
             },
             [folder = folder](const std::string& path) {
                 picked(folder, dumpFolders() ? "dump-root" : "exefs", path);
             });
-        field.box->setMarginTop(gap::m);
-        content->addView(field.box);
+        dump->setMarginTop(gap::m);
+        content->addView(dump);
         versions = hbox();
         versions->setAlignSelf(brls::AlignSelf::FLEX_START);
         versions->setMarginTop(gap::s);
@@ -1445,12 +1449,13 @@ class DumpStep : public EngineStep
         addAction("Extract a NUP…", Kind::Secondary, [folder = folder] {
             const std::string last  = g_nups[folder].nup;
             const std::string exefs = stateTask(folder).result["game"]["local"]["exefs"].str();
-            pickFile("Your dump's NUP file", dirName(last.empty() ? exefs : last),
-                     { "NUP file", "*.nup" }, [folder](const std::string& nup) {
-                         if (!nup.empty()) {
-                             extractNup(folder, nup, "");
-                         }
-                     });
+            const auto extract = [folder](const std::string& nup) {
+                if (!nup.empty()) {
+                    extractNup(folder, nup, "");
+                }
+            };
+            pick(Pick::File, "Your dump's NUP file", dirName(last.empty() ? exefs : last), extract,
+                 { "NUP file", "*.nup" });
         });
         // Goes on after a stop. After a failure to write, another folder.
         addAction("Extract to…", Kind::Secondary, [folder = folder] {
@@ -1463,12 +1468,12 @@ class DumpStep : public EngineStep
                 extractNup(folder, last.nup, last.parent);
                 return;
             }
-            pickFolder("Where to extract the NUP", dirName(last.nup),
-                       [folder, nup = last.nup](const std::string& parent) {
-                           if (!parent.empty()) {
-                               extractNup(folder, nup, parent);
-                           }
-                       });
+            pick(Pick::Folder, "Where to extract the NUP", dirName(last.nup),
+                 [folder, nup = last.nup](const std::string& parent) {
+                     if (!parent.empty()) {
+                         extractNup(folder, nup, parent);
+                     }
+                 });
         });
     }
 
@@ -1490,11 +1495,11 @@ class DumpStep : public EngineStep
         // while work reads it, so that all of that is of one version.
         const bool held = g.game["several_versions"].truthy() && dumpInUse(folder);
         const bool free = !held && !run.busy;
-        field.field->setText(root.empty() ? exefs : root);
-        field.field->setEnabled(!held);
-        enable(field.browse, free);
+        dump->field->setText(root.empty() ? exefs : root);
+        dump->field->setEnabled(!held);
+        enable(dump->browse, free);
         // Browse is this step's main action, a NUP the other way.
-        field.browse->setKind(l.isNow && !l.done ? Kind::Primary : Kind::Secondary);
+        dump->browse->setKind(l.isNow && !l.done ? Kind::Primary : Kind::Secondary);
         l.main = -1;
         fillVersions(g, exefs, free);
         if (l.done) {
@@ -1574,7 +1579,7 @@ class DumpStep : public EngineStep
     }
 
     const bool nups = protocolMinor() >= 7;
-    PathField field{};
+    PathField* dump = nullptr;
     brls::Box* versions = nullptr;
     Segmented* choice   = nullptr;
     Strings choicePaths;
@@ -1829,25 +1834,24 @@ class ShaderStep : public EngineStep
         addAction("Choose a pack…", Kind::Secondary, [folder = folder] {
             const GameState g(folder);
             const std::string pack = g.local["shader_pack"].str();
-            pickFile("The game's shader pack", pack.empty() ? g.all["work"].str() : pack,
-                     { "Shader pack", "*.pack" }, [folder](const std::string& path) {
-                         picked(folder, "shader_pack", path);
-                     });
+            pick(Pick::File, "The game's shader pack", pack.empty() ? g.all["work"].str() : pack,
+                 [folder](const std::string& path) { picked(folder, "shader_pack", path); },
+                 { "Shader pack", "*.pack" });
         });
         // A build needs a drive with much room.
         workFolder = button("Change the work folder…", Kind::Secondary, [folder = folder] {
             const std::string& set = settings().work;
-            pickFolder("Where shader packs are built",
-                       set.empty() ? dirName(stateTask(folder).result["work"].str()) : set,
-                       [folder](const std::string& path) {
-                           if (path.empty()) {
-                               return;
-                           }
-                           settings().work = path;
-                           saveSettings();
-                           refreshDoctor();
-                           refreshGame(folder);
-                       });
+            pick(Pick::Folder, "Where shader packs are built",
+                 set.empty() ? dirName(stateTask(folder).result["work"].str()) : set,
+                 [folder](const std::string& path) {
+                     if (path.empty()) {
+                         return;
+                     }
+                     settings().work = path;
+                     saveSettings();
+                     refreshDoctor();
+                     refreshGame(folder);
+                 });
         });
         buttonRow->add(workFolder);
     }
@@ -1961,11 +1965,11 @@ class TitleStep : public EngineStep
             startTask("nsp:" + folder, { "build-nsp", folder }, readAgain(folder));
         });
         addAction("Choose an icon…", Kind::Secondary, [folder = folder] {
-            pickFile("The home-screen icon", iconPlace(folder),
-                     { "Picture", "*.jpg *.jpeg *.png *.bmp *.gif *.psd *.webp *.heic *.heif *.avif "
-                                  "*.JPG *.JPEG *.PNG *.BMP *.GIF *.PSD *.WEBP *.HEIC *.HEIF "
-                                  "*.AVIF" },
-                     [folder](const std::string& path) { pickedIcon(folder, path); });
+            pick(Pick::File, "The home-screen icon", iconPlace(folder),
+                 [folder](const std::string& path) { pickedIcon(folder, path); },
+                 { "Picture", "*.jpg *.jpeg *.png *.bmp *.gif *.psd *.webp *.heic *.heif *.avif "
+                              "*.JPG *.JPEG *.PNG *.BMP *.GIF *.PSD *.WEBP *.HEIC *.HEIF "
+                              "*.AVIF" });
         });
         removeIcon = button("Remove the icon", Kind::Secondary,
                             [folder = folder] { setLocal(folder, "icon", "none"); });
