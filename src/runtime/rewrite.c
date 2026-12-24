@@ -392,47 +392,80 @@ static void emit_svc(Stub *s, uint32_t i, uint64_t ret, uint64_t gate) {
 /* What the instructions are that this console lacks, or that are not to run as
    they are: a word that is `bits` where mask is set is of that kind. The first
    rule that fits counts, so an exception stands before its group. */
-static const struct {
+typedef struct {
     uint32_t mask, bits;
     int kind;
-} k_rules[] = {
-    /* pointer authentication */
-    {0xFFFFFBFFu, 0xD65F0BFFu, O2N_SITE_RET_PAC},     /* retaa, retab */
-    {0xFEDFF800u, 0xD61F0800u, O2N_SITE_RET_PAC},     /* braa, blraa and their kin */
-    {0xFFFFC000u, 0xDAC10000u, O2N_SITE_NOP},         /* pacia .. autdzb */
-    {0xFFFFFBE0u, 0xDAC143E0u, O2N_SITE_NOP},         /* xpaci, xpacd */
-    {0xFFE0FC00u, 0x9AC03000u, O2N_SITE_UNSUPPORTED}, /* pacga */
-    {0xFF200400u, 0xF8200400u, O2N_SITE_UNSUPPORTED}, /* ldraa, ldrab */
-    {0xFFFFFBFFu, 0xD69F0BFFu, O2N_SITE_UNSUPPORTED}, /* eretaa, eretab */
-    /* memory tagging */
-    {0xFFE00C00u, 0xD9200800u, O2N_SITE_NOP},         /* stg */
-    {0xFF200000u, 0xD9200000u, O2N_SITE_UNSUPPORTED}, /* its kin */
-    {0xFFE0F800u, 0x9AC01000u, O2N_SITE_UNSUPPORTED}, /* irg, gmi */
+} Rule;
+
+/* In groups, and k_group_of says by a word's highest byte which group can have a
+   rule for it: a text has millions of words, and most need no look at the rules. */
+static const Rule k_immediate[] = {
     {0x7FC0C000u, 0x51800000u, O2N_SITE_UNSUPPORTED}, /* subg */
-    {0xFFFFFFFFu, 0xD50330FFu, O2N_SITE_NOP},         /* sb */
-    /* atomics */
-    {0x3F208C00u, 0x38200000u, O2N_SITE_LSE},         /* ldadd .. ldumin */
-    {0x3F20FC00u, 0x38208000u, O2N_SITE_LSE},         /* swp */
-    {0x3FFFFC00u, 0x38BFC000u, O2N_SITE_RCPC},        /* ldapr */
-    {0x3F200C00u, 0x38200000u, O2N_SITE_UNSUPPORTED}, /* the rest of that group */
-    {0x3FA07C00u, 0x08A07C00u, O2N_SITE_LSE},         /* cas */
-    {0xBFA17C00u, 0x08217C00u, O2N_SITE_UNSUPPORTED}, /* casp of an odd rs */
-    {0xBFA07C01u, 0x08207C01u, O2N_SITE_UNSUPPORTED}, /* and of an odd rt */
-    {0xBFA07C00u, 0x08207C00u, O2N_SITE_LSE},         /* casp */
-    {0x3F200C00u, 0x19000000u, O2N_SITE_UNSUPPORTED}, /* ldapur, stlur */
+};
+static const Rule k_system[] = {
     {0xFFE0001Fu, 0xD4000001u, O2N_SITE_SVC},
+    {0xFFFFFFFFu, 0xD50330FFu, O2N_SITE_NOP}, /* sb */
     /* mrs of CNTPCT_EL0 and CNTVCT_EL0; one into xzr needs no scaling */
     {0xFFFFFFFFu, 0xD53BE03Fu, O2N_SITE_NONE},
     {0xFFFFFFFFu, 0xD53BE05Fu, O2N_SITE_NONE},
     {0xFFFFFFE0u, 0xD53BE020u, O2N_SITE_TICK},
     {0xFFFFFFE0u, 0xD53BE040u, O2N_SITE_TICK},
 };
+static const Rule k_to_register[] = { /* with pointer authentication */
+    {0xFFFFFBFFu, 0xD65F0BFFu, O2N_SITE_RET_PAC},     /* retaa, retab */
+    {0xFEDFF800u, 0xD61F0800u, O2N_SITE_RET_PAC},     /* braa, blraa and their kin */
+    {0xFFFFFBFFu, 0xD69F0BFFu, O2N_SITE_UNSUPPORTED}, /* eretaa, eretab */
+};
+static const Rule k_data[] = {
+    {0xFFFFC000u, 0xDAC10000u, O2N_SITE_NOP},         /* pacia .. autdzb */
+    {0xFFFFFBE0u, 0xDAC143E0u, O2N_SITE_NOP},         /* xpaci, xpacd */
+    {0xFFE0FC00u, 0x9AC03000u, O2N_SITE_UNSUPPORTED}, /* pacga */
+    {0xFFE0F800u, 0x9AC01000u, O2N_SITE_UNSUPPORTED}, /* irg, gmi */
+};
+static const Rule k_exclusive[] = {
+    {0x3FA07C00u, 0x08A07C00u, O2N_SITE_LSE},         /* cas */
+    {0xBFA17C00u, 0x08217C00u, O2N_SITE_UNSUPPORTED}, /* casp of an odd rs */
+    {0xBFA07C01u, 0x08207C01u, O2N_SITE_UNSUPPORTED}, /* and of an odd rt */
+    {0xBFA07C00u, 0x08207C00u, O2N_SITE_LSE},         /* casp */
+};
+static const Rule k_memory[] = {
+    {0x3F208C00u, 0x38200000u, O2N_SITE_LSE},         /* ldadd .. ldumin */
+    {0x3F20FC00u, 0x38208000u, O2N_SITE_LSE},         /* swp */
+    {0x3FFFFC00u, 0x38BFC000u, O2N_SITE_RCPC},        /* ldapr */
+    {0x3F200C00u, 0x38200000u, O2N_SITE_UNSUPPORTED}, /* the rest of that group */
+    {0xFF200400u, 0xF8200400u, O2N_SITE_UNSUPPORTED}, /* ldraa, ldrab */
+    {0xFFE00C00u, 0xD9200800u, O2N_SITE_NOP},         /* stg */
+    {0xFF200000u, 0xD9200000u, O2N_SITE_UNSUPPORTED}, /* its kin */
+    {0x3F200C00u, 0x19000000u, O2N_SITE_UNSUPPORTED}, /* ldapur, stlur */
+};
+enum { NO_RULES, IMMEDIATE, SYSTEM, TO_REGISTER, DATA, EXCLUSIVE, MEMORY };
+#define RULES(list) {list, O2N_ARRAY_SIZE(list)}
+static const struct {
+    const Rule *rules;
+    size_t count;
+} k_groups[] = {
+    [IMMEDIATE] = RULES(k_immediate), [SYSTEM] = RULES(k_system),
+    [TO_REGISTER] = RULES(k_to_register), [DATA] = RULES(k_data),
+    [EXCLUSIVE] = RULES(k_exclusive), [MEMORY] = RULES(k_memory),
+};
+static const uint8_t k_group_of[256] = {
+    [0x51] = IMMEDIATE, [0xD1] = IMMEDIATE,
+    [0xD4] = SYSTEM, [0xD5] = SYSTEM,
+    [0xD6] = TO_REGISTER, [0xD7] = TO_REGISTER,
+    [0x9A] = DATA, [0xDA] = DATA,
+    [0x08] = EXCLUSIVE, [0x48] = EXCLUSIVE, [0x88] = EXCLUSIVE, [0xC8] = EXCLUSIVE,
+    [0x38] = MEMORY, [0x78] = MEMORY, [0xB8] = MEMORY, [0xF8] = MEMORY, /* by size */
+    [0x19] = MEMORY, [0x59] = MEMORY, [0x99] = MEMORY, [0xD9] = MEMORY,
+};
 
 int o2n_rewrite_classify(uint32_t insn, const O2nRewriteOptions *opt) {
-    size_t r = 0;
-    while (r < O2N_ARRAY_SIZE(k_rules) && (insn & k_rules[r].mask) != k_rules[r].bits)
-        r++;
-    const int kind = r < O2N_ARRAY_SIZE(k_rules) ? k_rules[r].kind : O2N_SITE_NONE;
+    const unsigned group = k_group_of[insn >> 24];
+    if (group == NO_RULES)
+        return O2N_SITE_NONE;
+    const Rule *rule = k_groups[group].rules, *const end = rule + k_groups[group].count;
+    while (rule != end && (insn & rule->mask) != rule->bits)
+        rule++;
+    const int kind = rule != end ? rule->kind : O2N_SITE_NONE;
     if (kind == O2N_SITE_TICK && !(opt != NULL && opt->scale_ticks))
         return O2N_SITE_NONE;
     return kind;
