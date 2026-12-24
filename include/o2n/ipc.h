@@ -75,7 +75,6 @@ typedef struct {
     bool sm_get;                     /* asks sm for a service */
     char sm_name[9];                 /* which one */
     int32_t sent_as;                 /* command actually sent */
-    bool arg_changed;                /* we changed an argument */
     O2nIface iface;                  /* what is being talked to */
     bool local;                      /* answered by us */
     bool dump;                       /* log the raw message */

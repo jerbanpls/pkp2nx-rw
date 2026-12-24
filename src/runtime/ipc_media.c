@@ -205,7 +205,6 @@ static void fix_update(void *ctx, uint64_t addr, uint64_t size)
     }
     if (rev_fix(update)) {
         rev_fix(update + UPDATE_HEADER);
-        c->arg_changed = true;
         rev_log(c, 2, "the update header and its behaviour section", (char)update[3]);
     }
 }
@@ -225,7 +224,6 @@ void ipc_aud_translate(O2nIpcCall *c, void *msg, size_t cap)
         if (ipc_args(msg, cap, &m, PARAM_REV + 4)) {
             uint8_t *rev = ipc_payload(msg, &m) + PARAM_REV;
             if (rev_fix(rev)) {
-                c->arg_changed = true;
                 rev_log(c, 1, "the renderer parameter", (char)rev[3]);
             }
         }
@@ -369,7 +367,6 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
                      cmd, attr[0x30], attr[0x31]);
         }
         attr[0x30] = attr[0x31] = 0;
-        c->arg_changed = true;
     }
     const uint32_t kind = o2n_rd32(attr);
     if (kind != 1) {
@@ -391,7 +388,6 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
     ipc_buf_move((uint8_t *)msg + at, (uint64_t)(uintptr_t)copy, ALBUM_BYTES);
     o2n_wr32(attr, 0);
     c->scratch = copy;
-    c->arg_changed = true;
     if (ipc_once(&g_caps_told, 16)) {
         O2N_INFO("ipc caps:su %u: the 1920x1080 screenshot goes out as a 1280x720 copy, the "
                  "Switch 1 album size",
