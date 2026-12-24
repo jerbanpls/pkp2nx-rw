@@ -49,8 +49,9 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
-        /// Ounce2NX: a compute shader's loads through its uniform buffer address table in c[0] read that uniform buffer as a constant buffer (bank
-        /// NxFirstUniformSlot + slot) instead of taking a storage buffer binding, for shaders that would need more storage bindings than the host has.
+        /// PKP2NX: a compute shader finds its uniform buffers through a table of addresses in c[0], so each would become a storage buffer. A Switch
+        /// 1 stage has few of those; when a shader asks for too many, its job says so, and what it loads through the table comes from constant
+        /// buffers instead. They are numbered from NxFirstUniformSlot on.
         /// </summary>
         bool QueryComputeUniformTableAsConstant()
         {
@@ -58,9 +59,9 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
-        /// Ounce2NX: raw global memory (GlobalToStorage.TryGenerateRawStorageOp) is read and written in one more storage buffer the host binds, the window
-        /// (sentinel slot, offset 2), at the moved address's low word, instead of through a physical pointer: GLSL has none. The host's table deltas then move
-        /// an address to its offset in the window.
+        /// PKP2NX: what to do with an address that belongs to no known buffer. GLSL has no pointers, but the host can bind a large piece of the
+        /// game's memory as a last storage buffer, the window. If it does, such loads and stores go there; the host's table of buffers then also
+        /// has the distance from an address to its place in the window (GlobalToStorage).
         /// </summary>
         bool QueryHostRawWindow()
         {
@@ -68,8 +69,8 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
-        /// Ounce2NX: array samples of the texture at this handle read layer 0: it is pitch-linear (one layer), and Switch 2 hardware clamps the
-        /// layer to it; the Switch 1 does not and reads past it.
+        /// PKP2NX: whether the game binds a linear texture, which has a single layer, where the shader samples an array at this handle. A Switch 2
+        /// never leaves the last layer there is. The Switch 1 would read the memory behind the texture, so the shader asks for layer 0.
         /// </summary>
         bool QueryTextureClampLayer(int handle)
         {
@@ -252,68 +253,64 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
-        /// Ounce2NX: queries whether the host's shader compiler flushes denormal inputs of every 32-bit float comparison to zero
-        /// outside compute shaders, so that a guest comparison with .FTZ needs no flush of its own there. Mesa's nvc0
-        /// backend (uam) does: NVC0LegalizeSSA::handleFTZ sets FTZ on each F32 arithmetic, comparison and conversion
-        /// instruction of a graphics program.
+        /// PKP2NX: whether float comparisons outside compute shaders take tiny (denormal) numbers for zero without being told. In uam they do:
+        /// Mesa's nvc0 code generator, in NVC0LegalizeSSA::handleFTZ, sets that bit on every 32-bit float instruction it knows of except in compute
+        /// programs. The translator then writes no flush in front of them.
         /// </summary>
-        /// <returns>True if graphics-stage float comparisons flush denormal inputs, false otherwise</returns>
+        /// <returns>True if such a comparison needs no flush in the source</returns>
         bool QueryHostFlushesGraphicsCompareDenormals()
         {
             return false;
         }
 
         /// <summary>
-        /// Ounce2NX: queries whether the host's GLSL compiler keeps a negated float comparison, so that !(a &lt; b) is true where
-        /// a or b is NaN (it does not become a &gt;= b), and whether a != b is true there too. An unordered guest comparison is
-        /// then one host comparison instead of an ordered one ORed with two isnan tests, and isnan(x) is x != x. uam does
-        /// with its Ounce2NX patch: Mesa's GLSL front end makes a branch of every || whose right side calls a function (isnan),
-        /// and its algebraic pass turned !(a &lt; b) into a &gt;= b.
+        /// PKP2NX: whether the GLSL compiler takes !(a &lt; b) at its word, true as soon as one side is not a number, and does the same with a !=
+        /// b. "Greater, equal or not a number" is a single comparison then. Without that promise it is spelled out with isnan, and Mesa makes a
+        /// branch of each. The plain uam rewrites the negation to a &gt;= b, which a NaN fails; o2n-uam.patch stops that.
         /// </summary>
-        /// <returns>True if negated float comparisons and != are unordered in the host's GLSL compiler, false otherwise</returns>
+        /// <returns>True if the short form means the same</returns>
         bool QueryHostNegatedFloatCompareIsUnordered()
         {
             return false;
         }
 
         /// <summary>
-        /// Ounce2NX: queries whether the host samples a texture of the game's pools by its combined handle, texture ID | sampler ID &lt;&lt; 20,
-        /// through GL_ARB_bindless_texture, instead of separate texture and sampler arrays its GLSL compiler cannot parse (uam). The host binds
-        /// the game's texture and sampler pools as the GPU's descriptor sets, so the IDs the shader computes name the same descriptors.
+        /// PKP2NX: whether textures out of the game's pools are named by a handle, the texture's number in bits 0 to 19 and the sampler's above. It
+        /// needs GL_ARB_bindless_texture, and a host that gives the game's own pools to the GPU, so that the numbers still fit. Otherwise the
+        /// shader has an array of textures and one of samplers, which is Vulkan's GLSL and not uam's.
         /// </summary>
-        /// <returns>True if pooled texture reads take a bindless handle, false otherwise</returns>
+        /// <returns>True if the shader is to build handles</returns>
         bool QueryHostBindlessPoolHandles()
         {
             return false;
         }
 
         /// <summary>
-        /// Ounce2NX: queries whether the host never draws at a scaled resolution (every render scale in the support buffer is
-        /// always 1). The shaders then get no resolution-scaling code: texel fetch coordinates and texture sizes are not
-        /// passed through TexelFetchScale and TextureSizeUnscale, and the fragment coordinate is not divided by the scale.
-        /// Each of those reads a support buffer value the host compiler cannot know, and keeps the scaled path's code.
+        /// PKP2NX: whether the game is always drawn at its own size. Ryujinx can draw at a multiple, and its shaders look the factor up and correct
+        /// pixel positions, texel positions and texture sizes with it. A compiler cannot see that the factor is always 1 and keeps all of it, so
+        /// with this answer it is left out.
         /// </summary>
-        /// <returns>True if the host's render scale is always 1, false otherwise</returns>
+        /// <returns>True if there is no factor to correct for</returns>
         bool QueryHostNeverScalesRenderTargets()
         {
             return false;
         }
 
         /// <summary>
-        /// Ounce2NX: queries host about whether short predicated blocks whose results merge only with undefined
-        /// values run before their branch (ConditionalHoist). Off builds the shader the way it was before the pass.
+        /// PKP2NX: whether the ConditionalHoist pass runs, which does a few cheap instructions always instead of branching around them. A shader
+        /// can come out worse for it. This is the switch to build it both ways and keep the better one.
         /// </summary>
-        /// <returns>True to run the pass</returns>
+        /// <returns>True to run it</returns>
         bool QueryHostConditionalHoist()
         {
             return true;
         }
 
         /// <summary>
-        /// Ounce2NX: queries host about whether every loop ends after LoopGuardRounds rounds, so a loop whose bound or
-        /// exit comes from memory that reads differently on the host cannot keep the GPU busy for good.
+        /// PKP2NX: whether loops count their rounds and leave after GlslGenerator's MaxLoopRounds. The end of a loop can hang on a value in memory;
+        /// if the host has something else there, the loop might never end, and the GPU with it.
         /// </summary>
-        /// <returns>True to give each loop a round counter</returns>
+        /// <returns>True to count</returns>
         bool QueryHostLoopGuard()
         {
             return false;
@@ -410,27 +407,22 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
-        /// Ounce2NX: queries whether the host's GLSL compiler makes a pass-through geometry shader of a geometry shader whose
-        /// source has the line "#pragma o2n_gs_passthrough" (uam with its Ounce2NX patch: the header's pass-through bit and
-        /// the attribute skip mask, as the guest's own header). The shader then writes only its per-primitive outputs (the
-        /// viewport mask, the layer) and emits no vertices: the GPU forwards each primitive with its vertices' attributes.
-        /// Without it a pass-through shader is emulated (each vertex copied and emitted, unless the host supports
-        /// NV_geometry_shader_passthrough).
+        /// PKP2NX: whether the compiler knows "#pragma o2n_gs_passthrough", as uam does with our patch. A geometry shader with that line passes its
+        /// primitive on as it came: it only writes what counts for the whole primitive, a layer or a viewport mask, and the GPU brings the vertices
+        /// along by itself. If neither this nor NV_geometry_shader_passthrough is there, the shader has to copy every attribute of every vertex.
         /// </summary>
-        /// <returns>True if the host compiles pass-through geometry shaders marked with the pragma</returns>
+        /// <returns>True if the pragma may be used</returns>
         bool QueryHostGeometryShaderPassthroughPragma()
         {
             return false;
         }
 
         /// <summary>
-        /// Ounce2NX: queries whether three 16-bit global memory stores to one storage buffer, at c, c + 2 and c + 4 bytes from one
-        /// offset in one block, are written by one helper: one plain store of the word the three fill whole and one atomic and and
-        /// atomic or for the half word left (which word is whole depends on bit 1 of the offset). On its own each 16-bit store is
-        /// an atomic and and an atomic or of its word (GlobalToStorage.StoreSubWord): six atomics for the three, two merged. A
-        /// triangle culling geometry shader writes the three 16-bit indices of each triangle it keeps so.
+        /// PKP2NX: whether three 16-bit stores next to each other become one call. That is how a shader that throws away hidden triangles writes
+        /// the index list of those that stay. GLSL can only store whole words, so a half word costs two atomics, one to clear it and one to fill
+        /// it. But three half words always hold one whole word: it is stored plainly, and only the half word before or behind it needs the atomics.
         /// </summary>
-        /// <returns>True to merge such stores</returns>
+        /// <returns>True to look for them and join them</returns>
         bool QueryHostMergeU16Triples()
         {
             return false;
