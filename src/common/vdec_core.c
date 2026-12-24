@@ -106,32 +106,43 @@ static int event_after(const O2nVdCore *c, int before)
     return before >= O2N_VD_READY ? O2N_VD_EV_SIGNAL : O2N_VD_EV_KEEP;
 }
 
+/* Takes a buffer out of both queues and empties it. NULL: there is no such one. */
+static O2nVdBuf *renew(O2nVdCore *c, uint32_t index, O2nVdDropped *drop)
+{
+    if (index >= O2N_VD_BUFS)
+        return NULL;
+    detach(c, index);
+    clear_picture(&c->buf[index], drop);
+    return &c->buf[index];
+}
+
+/* An empty buffer waits for a picture, and may get one at once. */
+static bool offer(O2nVdCore *c, uint32_t index, O2nVdFilled *filled, int *ev)
+{
+    const int before = o2n_vd_pending(c);
+    const bool room = enqueue(c, index);
+    transfer(c, filled);
+    *ev = event_after(c, before);
+    return room;
+}
+
 uint32_t o2n_vd_register(O2nVdCore *c, uint32_t i, uint32_t pool, uint32_t pidx, bool *fifo_full,
                          O2nVdFilled *filled, O2nVdDropped *drop, int *ev)
 {
-    if (i >= O2N_VD_BUFS)
+    O2nVdBuf *b = renew(c, i, drop);
+    if (b == NULL)
         return O2N_VD_RC_BAD_ARG;
-    int before = o2n_vd_pending(c);
-    detach(c,i);
-    O2nVdBuf *b = &c->buf[i];
-    clear_picture(b,drop);
-    unsigned generation = b->gen;
-    *b = (O2nVdBuf){.reg=true,.gen=generation,.pic=O2N_VD_NO_PIC,.pool=pool,.pidx=pidx};
-    *fifo_full = !enqueue(c,i);
-    transfer(c,filled);
-    *ev = event_after(c,before);
+    *b = (O2nVdBuf){.reg = true, .gen = b->gen, .pic = O2N_VD_NO_PIC, .pool = pool, .pidx = pidx};
+    *fifo_full = !offer(c, i, filled, ev);
     return 0;
 }
 
 uint32_t o2n_vd_unregister(O2nVdCore *c, uint32_t i, O2nVdDropped *drop)
 {
-    if (i >= O2N_VD_BUFS)
-        return O2N_VD_RC_BAD_ARG;
-    detach(c,i);
-    O2nVdBuf *b = &c->buf[i];
-    clear_picture(b,drop);
-    b->reg = false;
-    return 0;
+    O2nVdBuf *b = renew(c, i, drop);
+    if (b != NULL)
+        b->reg = false;
+    return b != NULL ? 0 : O2N_VD_RC_BAD_ARG;
 }
 
 int o2n_vd_reset(O2nVdCore *c, O2nVdDropped *drop)
@@ -164,20 +175,15 @@ int o2n_vd_start(const O2nVdCore *c)
 uint32_t o2n_vd_submit(O2nVdCore *c, uint64_t size, int64_t ts, bool eos, uint32_t *slot,
                        int *ev)
 {
-    if (o2n_vd_pending(c) >= O2N_VD_HOLD) {
-        c->refused++;
-        *ev = O2N_VD_EV_CLEAR;
-        return O2N_VD_RC_BUSY;
+    const bool taken = o2n_vd_pending(c) < O2N_VD_HOLD;
+    if (taken) {
+        *slot = (c->qhead + c->qcount++) % O2N_VD_HOLD;
+        c->q[*slot] = (O2nVdPacket){.size = size, .ts = ts, .eos = eos};
     }
-
-    const uint32_t at = (c->qhead + c->qcount) % O2N_VD_HOLD;
-    c->q[at] = (O2nVdPacket){.size = size, .ts = ts, .eos = eos};
-    c->qcount++;
-    c->submits++;
-
-    *slot = at;
+    c->submits += taken;
+    c->refused += !taken;
     *ev = wants_more(c) ? O2N_VD_EV_SIGNAL : O2N_VD_EV_CLEAR;
-    return 0;
+    return taken ? 0 : O2N_VD_RC_BUSY;
 }
 
 uint32_t o2n_vd_acquire(O2nVdCore *c, uint32_t *idx, uint32_t *gen)
@@ -192,30 +198,26 @@ uint32_t o2n_vd_acquire(O2nVdCore *c, uint32_t *idx, uint32_t *gen)
 uint32_t o2n_vd_release(O2nVdCore *c, uint32_t i, O2nVdFilled *filled, O2nVdDropped *drop,
                         int *ev)
 {
-    if (i >= O2N_VD_BUFS || !c->buf[i].reg)
-        return O2N_VD_RC_BAD_ARG;
-    int before = o2n_vd_pending(c);
-    detach(c,i);
-    clear_picture(&c->buf[i],drop);
-    enqueue(c,i);
-    transfer(c,filled);
-    *ev = event_after(c,before);
-    return 0;
+    const bool known = i < O2N_VD_BUFS && c->buf[i].reg;
+    if (known) {
+        renew(c, i, drop);
+        offer(c, i, filled, ev);
+    }
+    return known ? 0 : O2N_VD_RC_BAD_ARG;
 }
 
 uint32_t o2n_vd_props(const O2nVdCore *c, uint32_t i, uint16_t *w, uint16_t *h, int64_t *ts,
                       bool *eos)
 {
-    if (i >= O2N_VD_BUFS)
-        return O2N_VD_RC_BAD_ARG;
-    const O2nVdBuf *b = &c->buf[i];
-    if (!b->reg || !b->filled)
-        return O2N_VD_RC_NONE;
-    *w = b->w;
-    *h = b->h;
-    *ts = b->ts;
-    *eos = b->eos;
-    return 0;
+    const O2nVdBuf *b = i < O2N_VD_BUFS ? &c->buf[i] : NULL;
+    if (b != NULL && b->reg && b->filled) {
+        *eos = b->eos;
+        *ts = b->ts;
+        *w = b->w;
+        *h = b->h;
+        return 0;
+    }
+    return b != NULL ? O2N_VD_RC_NONE : O2N_VD_RC_BAD_ARG;
 }
 
 bool o2n_vd_sync_reached(const O2nVdCore *c, uint32_t i, uint32_t gen)
@@ -226,21 +228,18 @@ bool o2n_vd_sync_reached(const O2nVdCore *c, uint32_t i, uint32_t gen)
 bool o2n_vd_take(O2nVdCore *c, uint32_t *slot, O2nVdPacket *p, uint32_t *epoch, bool *reopen)
 {
     /* One packet at a time, and only while a picture could still be kept. */
-    const bool idle = !c->busy && c->nheld < O2N_VD_PICS;
-    if (!idle || c->qcount == 0)
+    if (c->busy || !c->qcount || c->nheld >= O2N_VD_PICS)
         return false;
-
-    const uint32_t front = c->qhead;
-    c->qhead = (front + 1) % O2N_VD_HOLD;
+    *slot = c->qhead;
+    *p = c->q[c->qhead];
+    c->qhead = (c->qhead + 1) % O2N_VD_HOLD;
     c->qcount--;
-    c->busy = true;
 
-    *p = c->q[front];
-    *slot = front;
-    *epoch = c->epoch;
     /* The first packet after a reset asks for a new start of the decoder, once. */
     *reopen = c->reopen;
+    *epoch = c->epoch;
     c->reopen = false;
+    c->busy = true;
     return true;
 }
 
