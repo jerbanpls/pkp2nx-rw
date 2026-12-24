@@ -158,11 +158,11 @@ static NvAddressSpace *gpu_space(void)
 
 void o2n_nvn_vpool_device_reset(void)
 {
-    g_space.looked = false;
-    g_space.as = NULL;
-    if (g_carrier) {
-        dkMemBlockDestroy(g_carrier);
-        g_carrier = NULL;
+    const DkMemBlock carrier = g_carrier;
+    g_carrier = NULL;
+    memset(&g_space, 0, sizeof(g_space)); /* the next device has its own */
+    if (carrier) {
+        dkMemBlockDestroy(carrier);
     }
 }
 
@@ -228,20 +228,29 @@ static O2nVmapRun run_part(const O2nVmapRun *r, uint64_t lo, uint64_t hi)
     return part;
 }
 
-/* Puts e in the list. False: no memory for that. */
-static bool run_store(struct NvnVPool *vp, const VpRun *e)
+/* Room in the list for one run more. False: no memory for that. */
+static bool runs_room(struct NvnVPool *vp)
 {
-    if (vp->n == vp->cap) {
-        const uint32_t cap = vp->cap ? 2 * vp->cap : 8;
-        VpRun *const more = realloc(vp->run, cap * sizeof(*more));
-        if (!more) {
-            return false;
-        }
+    if (vp->n < vp->cap) {
+        return true;
+    }
+    const uint32_t cap = vp->cap ? 2 * vp->cap : 8;
+    VpRun *const more = realloc(vp->run, cap * sizeof(*more));
+    if (more) {
         vp->run = more;
         vp->cap = cap;
     }
+    return more != NULL;
+}
+
+/* Puts e in the list, which has room, and counts it for the game's threads. */
+static void run_add(NvnPoolHost *v, struct NvnVPool *vp, const VpRun *e)
+{
     vp->run[vp->n++] = *e;
-    return true;
+    if (!e->views) {
+        __atomic_add_fetch(&v->vpend, 1, __ATOMIC_RELEASE);
+    }
+    __atomic_add_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
 }
 
 /* Shows e in a view, where it stays until run_drop. */
@@ -272,49 +281,56 @@ static void run_show_image(uint32_t slot, const NvnPoolHost *v, const struct Nvn
 /* Adds r as a run that waits. */
 static uint32_t run_wait(NvnPoolHost *v, struct NvnVPool *vp, const O2nVmapRun *r)
 {
-    if (!run_store(vp, &(VpRun){.r = *r})) {
-        return k_fail;
+    const bool room = runs_room(vp);
+    if (room) {
+        run_add(v, vp, &(VpRun){.r = *r});
     }
-    __atomic_add_fetch(&v->vpend, 1, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
-    return 0;
+    return room ? 0 : k_fail;
 }
 
-/* Maps r, pages of a physical pool, into every view there is. */
+/* Gives the pages of e memory, and e the nvmap handle over them. The CPU's
+   lines go to memory first, as the GPU does not look in its cache. slot: of the
+   virtual pool, for the log. */
+static uint32_t run_handle(uint32_t slot, VpRun *e)
+{
+    const uint32_t from = e->r.pslot;
+    NvnPoolHost *const p = &g_nvn.pools[from - 1];
+    uint8_t *const cpu = p->cpu + e->r.poff;
+    const uint32_t refused = o2n_nvn_commit(p, from, (uintptr_t)cpu, e->r.size);
+    if (refused) {
+        return refused;
+    }
+    armDCacheFlush(cpu, e->r.size);
+    const Result rc = nvMapCreate(&e->map, cpu, (u32)e->r.size, (u32)O2N_VMAP_PAGE, NvKind_Pitch,
+                                  o2n_nvn_pool_cpu_cached(p->flags));
+    if (R_SUCCEEDED(rc)) {
+        return 0;
+    }
+    O2N_ERR("NVN: virtual memory pool %u: nvmap gave no handle for 0x%lx bytes of pool %u: "
+            "0x%x",
+            slot, UL(e->r.size), from, rc);
+    return k_fail;
+}
+
+/* Maps r, pages of a physical pool, into every view there is. The place in the
+   list comes first: nothing can fail once it is mapped. */
 static uint32_t run_map(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, const O2nVmapRun *r)
 {
-    if (!gpu_space()) {
-        return k_fail;
-    }
-    if (r->size > HANDLE_MAX) {
+    const bool space = gpu_space(), fits = r->size <= HANDLE_MAX;
+    if (space && !fits) {
         ONCE("NVN: virtual memory pool %u: 0x%lx bytes in one mapping are more than an nvmap "
              "handle can hold; not done",
              slot, UL(r->size));
+    }
+    if (!space || !fits || !runs_room(vp)) {
         return k_fail;
     }
-    /* The place in the list first: nothing can fail once it is mapped. */
     VpRun e = {.r = *r};
-    if (!run_store(vp, &e)) {
-        return k_fail;
+    const uint32_t refused = run_handle(slot, &e);
+    if (refused) {
+        return refused;
     }
-    vp->n--;
-
-    NvnPoolHost *const p = &g_nvn.pools[r->pslot - 1];
-    uint8_t *const cpu = p->cpu + r->poff;
-    uint32_t rc = o2n_nvn_commit(p, r->pslot, (uintptr_t)cpu, r->size);
-    if (rc) {
-        return rc;
-    }
-    armDCacheFlush(cpu, r->size); /* the GPU does not look in the CPU's cache */
-    rc = nvMapCreate(&e.map, cpu, (u32)r->size, (u32)O2N_VMAP_PAGE, NvKind_Pitch,
-                     o2n_nvn_pool_cpu_cached(p->flags));
-    if (R_FAILED(rc)) {
-        O2N_ERR("NVN: virtual memory pool %u: nvmap gave no handle for 0x%lx bytes of pool %u: "
-                "0x%x",
-                slot, UL(r->size), r->pslot, rc);
-        return k_fail;
-    }
-    rc = run_show(v, vp, &e, VIEW_LINEAR);
+    const Result rc = run_show(v, vp, &e, VIEW_LINEAR);
     if (R_FAILED(rc)) {
         O2N_ERR("NVN: virtual memory pool %u: could not map 0x%lx bytes of pool %u to GPU 0x%lx: "
                 "0x%x",
@@ -328,8 +344,7 @@ static uint32_t run_map(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, cons
         }
     }
     kinds_note(vp, r->voff, r->voff + r->size, 0);
-    vp->run[vp->n++] = e;
-    __atomic_add_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
+    run_add(v, vp, &e);
     return 0;
 }
 
@@ -715,42 +730,55 @@ static bool source_gone(uint32_t slot)
     return idle;
 }
 
+/* Gives the pool's ranges back to the GPU address space. */
+static void ranges_free(uint32_t slot, const struct NvnVPool *vp)
+{
+    for (uint32_t view = 0; view < VIEWS && g_space.as; view++) {
+        if (!vp->at[view]) {
+            continue;
+        }
+        const Result rc = nvAddressSpaceFree(g_space.as, vp->at[view], vp->span);
+        if (R_SUCCEEDED(rc)) {
+            continue;
+        }
+        if (view == VIEW_LINEAR) {
+            O2N_ERR("NVN: virtual memory pool %u: could not free its GPU addresses: 0x%x", slot,
+                    rc);
+        } else {
+            O2N_ERR("NVN: virtual memory pool %u: could not free its %s range: 0x%x", slot,
+                    k_view_name[view], rc);
+        }
+    }
+}
+
+/* What a virtual pool had. idle: the GPU has been waited for already. */
+static void vpool_free(uint32_t slot, NvnPoolHost *h, bool idle)
+{
+    struct NvnVPool *const vp = h->vp;
+    if (vp->n && !idle) {
+        queues_wait();
+    }
+    for (uint32_t left = vp->n; left; left--) {
+        run_drop(h, vp, left - 1);
+    }
+    ranges_free(slot, vp);
+    h->vp = NULL;
+    free(vp->run);
+    free(vp->kinds);
+    free(vp);
+}
+
 void o2n_nvn_vpool_destroy(uint32_t slot)
 {
     NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     const bool idle = source_gone(slot);
-    struct NvnVPool *const vp = h->vp;
-    if (vp) {
-        if (vp->n && !idle) {
-            queues_wait();
-        }
-        while (vp->n) {
-            run_drop(h, vp, vp->n - 1);
-        }
-        for (uint32_t view = 0; view < VIEWS && g_space.as; view++) {
-            const Result rc =
-                vp->at[view] ? nvAddressSpaceFree(g_space.as, vp->at[view], vp->span) : 0;
-            if (R_SUCCEEDED(rc)) {
-                continue;
-            }
-            if (view == VIEW_LINEAR) {
-                O2N_ERR("NVN: virtual memory pool %u: could not free its GPU addresses: 0x%x", slot,
-                        rc);
-            } else {
-                O2N_ERR("NVN: virtual memory pool %u: could not free its %s range: 0x%x", slot,
-                        k_view_name[view], rc);
-            }
-        }
-        h->vp = NULL;
-        free(vp->run);
-        free(vp->kinds);
-        free(vp);
+    if (h->vp) {
+        vpool_free(slot, h, idle);
     }
-    if (h->alias) { /* back to a virtual pool without memory */
-        h->alias = 0;
-        h->alias_off = 0;
-        h->cpu = NULL;
+    if (h->alias) { /* it goes back to a virtual pool without memory */
         h->flags |= NVN_POOL_VIRTUAL;
+        h->cpu = NULL;
+        h->alias = h->alias_off = 0;
     }
 }
 
@@ -1001,37 +1029,47 @@ static uint32_t block_handle(DkMemBlock mb, const void *cpu, uint64_t size)
     return m && m->has_init && m->cpu_addr == cpu && m->size == size ? m->handle : 0;
 }
 
+/* An nvmap handle of the runtime's own over the block's memory. */
+static bool own_handle(uint32_t slot, struct NvnXImg *x, uint8_t *cpu, bool cpu_cached)
+{
+    const Result rc = nvMapCreate(&x->map, cpu, (u32)x->size, (u32)O2N_VMAP_PAGE, NvKind_Pitch,
+                                  cpu_cached);
+    x->own = R_SUCCEEDED(rc);
+    if (x->own) {
+        x->handle = nvMapGetHandle(&x->map);
+        return true;
+    }
+    O2N_ERR("NVN: memory pool %u: could not get an nvmap handle to make image mappings "
+            "over 0x%lx bytes: 0x%x; draws go without its textures",
+            slot, UL(x->size), rc);
+    o2n_nv_out_of_memory("an nvmap handle for image mappings");
+    return false;
+}
+
+/* The mappings of the memory block mb over [cpu, cpu + size) of a pool, none
+   made yet; NULL if there can be none. */
 struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu, uint64_t size,
                                     uint32_t flags)
 {
-    const bool space = gpu_space();
-    if (g_nvn_ximg_test == 2) {
+    const bool space = gpu_space(), broken = g_nvn_ximg_test == 2;
+    if (broken) {
         ONCE("NVN: memory pool %u: draws go without its textures: deko3d made no image mappings "
              "for it, and those of the runtime failed in the self-test at boot",
              slot);
+    }
+    if (broken || !space || !cpu || !size || size > HANDLE_MAX) {
         return NULL;
     }
-    struct NvnXImg *const x =
-        space && cpu && size && size <= HANDLE_MAX ? calloc(1, sizeof(*x)) : NULL;
+    struct NvnXImg *const x = calloc(1, sizeof(*x));
     if (!x) {
         return NULL;
     }
-    x->size = size;
     x->gpu_cached = !o2n_nvn_pool_gpu_uncached(flags);
+    x->size = size;
     x->handle = block_handle(mb, cpu, size);
-    if (!x->handle) {
-        const Result rc = nvMapCreate(&x->map, cpu, (u32)size, (u32)O2N_VMAP_PAGE, NvKind_Pitch,
-                                      o2n_nvn_pool_cpu_cached(flags));
-        if (R_FAILED(rc)) {
-            O2N_ERR("NVN: memory pool %u: could not get an nvmap handle to make image mappings "
-                    "over 0x%lx bytes: 0x%x; draws go without its textures",
-                    slot, UL(size), rc);
-            o2n_nv_out_of_memory("an nvmap handle for image mappings");
-            free(x);
-            return NULL;
-        }
-        x->own = true;
-        x->handle = nvMapGetHandle(&x->map);
+    if (!x->handle && !own_handle(slot, x, cpu, o2n_nvn_pool_cpu_cached(flags))) {
+        free(x);
+        return NULL;
     }
     ONCE_INFO("NVN: memory pool %u: the runtime makes the image mappings for its 0x%lx bytes, "
               "the generic 16Bx2 one with the first texture that needs it, using %s",
