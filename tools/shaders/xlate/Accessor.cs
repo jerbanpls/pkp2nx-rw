@@ -40,7 +40,7 @@ sealed partial class Accessor : IGpuAccessor
         _code = code;
         _job = new Job(job);
         _host = host;
-        _constants = _job.Text("c1") is string file ? File.ReadAllBytes(file) : Array.Empty<byte>();
+        _constants = _job.Bytes("c1");
     }
 
     public void Log(string message) => Notes.Add(message);

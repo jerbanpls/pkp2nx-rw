@@ -3,7 +3,9 @@
 """The guard of the heavy steps (tools/host/o2n_guard.py) with made-up memory
 readings: it starts no more than fits, pauses, ends a program that takes too
 much and starts it again, and stops cleanly."""
+import contextlib
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -40,7 +42,7 @@ class Clock:
         return (time.monotonic() - self.start) * self.rate
 
 
-class Guarding(unittest.TestCase):
+class Quick(unittest.TestCase):
     def setUp(self):
         self.said = []
         quick = mock.patch.object(guard, "LOOK_EVERY", 0.02)
@@ -50,6 +52,8 @@ class Guarding(unittest.TestCase):
     def make(self, jobs, memory, limit=None, folder=None, rate=1):
         return guard.Guard(jobs, limit, folder, self.said.append, memory, Clock(rate))
 
+
+class Guarding(Quick):
     def most_at_once(self, watch, items, need):
         lock, now, most = threading.Lock(), [0], [0]
 
@@ -279,6 +283,65 @@ class Guarding(unittest.TestCase):
     def test_this_computer(self):
         total, free = guard.memory()
         self.assertTrue(0 < free <= total)
+
+
+class Asking(Quick):
+    """Programs that stay open."""
+    TALKER = [sys.executable, "-uc", "for l in iter(input, 'end'): print(l * 2)"]
+
+    def start(self, argv=None):
+        program = subprocess.Popen(argv or self.TALKER, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE)
+        self.addCleanup(self.end, program)
+        return program
+
+    @staticmethod
+    def end(program):
+        program.kill()
+        program.wait()
+        program.stdout.close()
+        with contextlib.suppress(OSError):
+            program.stdin.close()
+
+    @staticmethod
+    def talk(program):
+        program.stdin.write(b"ab\n")
+        program.stdin.flush()
+        line = program.stdout.readline()
+        if not line:
+            raise EOFError
+        return line.strip()
+
+    def test_answers_and_death(self):
+        watch = self.make(1, Memory(16 * GIB, 12 * GIB))
+        program = self.start()
+        self.assertEqual([watch.ask(program, self.talk, 20) for _ in range(3)], [b"abab"] * 3)
+        program.kill()
+        program.wait()
+        self.assertIsNone(watch.ask(program, self.talk))
+
+    def test_too_slow(self):
+        watch = self.make(1, Memory(16 * GIB, 12 * GIB))
+        with self.assertRaises(subprocess.TimeoutExpired):
+            watch.ask(self.start(SLEEP), self.talk, 0.2)
+
+    def test_stopped_for_memory_and_again(self):
+        memory = Memory(16 * GIB, 12 * GIB)
+        watch = self.make(1, memory, rate=1000)
+        tries = []
+
+        def work(item):
+            tries.append(item)
+            if len(tries) == 1:
+                memory.free = GIB
+                try:
+                    return watch.ask(self.start(SLEEP), self.talk)
+                finally:
+                    memory.free = 12 * GIB
+            return watch.ask(self.start(), self.talk)
+
+        self.assertEqual(list(watch.each(["one"], lambda _: GIB, work)), [("one", b"abab")])
+        self.assertEqual((len(tries), watch.stops), (2, 1))
 
 
 if __name__ == "__main__":

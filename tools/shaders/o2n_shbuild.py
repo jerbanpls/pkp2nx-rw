@@ -194,7 +194,7 @@ def write_pack(opts, picked):
 def take_up(work):
     """Clears what a stopped run left in a work folder, and takes the small
     files of an earlier version into its store."""
-    # Inputs and outputs of the tools while they run.
+    # What the tools hand each other while they run ("in" up to PKP1.4-pre3).
     for name in ("in", "tmp"):
         shutil.rmtree(os.path.join(work, name), ignore_errors=True)
 
@@ -241,9 +241,8 @@ def build(opts):
     opts.store.close()
 
     complete = write_reports(opts, jobs, comp, fails, retried, picked, unknown, image_notes)
-    for name in ("in", "tmp"):
-        with contextlib.suppress(OSError):
-            os.rmdir(os.path.join(opts.work, name))
+    with contextlib.suppress(OSError):
+        os.rmdir(os.path.join(opts.work, "tmp"))
     if opts.pack:
         write_pack(opts, picked)
     # On disk before returning: a machine that powers down right after (WSL

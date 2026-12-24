@@ -8,30 +8,39 @@ using Ryujinx.Graphics.Shader.Translation;
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-sealed class Translation
+sealed class Translation : IDisposable
 {
     static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     readonly bool _glsl;
     readonly JsonObject _host;
-    readonly string _folder;
+    readonly FileStream _output;
 
-    public Translation(bool glsl, JsonObject host, string folder)
+    public Translation(bool glsl, JsonObject host, string output)
     {
         _glsl = glsl;
         _host = host;
-        _folder = folder;
-        Directory.CreateDirectory(folder);
+        _output = new FileStream(output, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20);
     }
 
-    string Output(string key, string extension) => Path.Combine(_folder, key + extension);
+    public void Dispose() => _output.Dispose();
+
+    // One file for all shaders: a virus scanner looks at each file a program writes.
+    void Write(string key, byte[] shader, string description)
+    {
+        byte[] note = Encoding.UTF8.GetBytes(description);
+        _output.Write(Encoding.UTF8.GetBytes($"{key} {shader.Length} {note.Length}\n"));
+        _output.Write(shader);
+        _output.Write(note);
+    }
 
     public void Translate(JsonObject job, string key, string stage)
     {
-        byte[] code = File.ReadAllBytes((string)job["code"]);
+        byte[] code = new Job(job).Bytes("code");
         var accessor = new Accessor(code, job, _host) { Glsl = _glsl };
 
         TranslationFlags flags = TranslationFlags.Ampere;
@@ -51,23 +60,15 @@ sealed class Translation
             : new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags);
         ShaderProgram program = Translator.CreateContext(0, accessor, options).Translate();
 
-        if (_glsl)
-        {
-            File.WriteAllText(Output(key, ".glsl"), program.Code);
-        }
-        else
-        {
-            File.WriteAllBytes(Output(key, ".spv"), program.BinaryCode);
-        }
-
         JsonObject description = Describe(key, stage, program.Info, accessor);
-        File.WriteAllText(Output(key, ".json"), description.ToJsonString(Indented));
+        Write(key, _glsl ? Encoding.UTF8.GetBytes(program.Code) : program.BinaryCode,
+            description.ToJsonString(Indented));
     }
 
     static JsonArray List<T>(System.Collections.Generic.IEnumerable<T> items, Func<T, JsonNode> node) =>
         new(items.Select(node).ToArray());
 
-    // <key>.json: the bindings the library chose and its notes. o2n_shbuild.py and the pack read it, so the
+    // The description: the bindings the library chose and its notes. o2n_shbuild.py and the pack read it, so the
     // names and their order stay.
     static JsonObject Describe(string key, string stage, ShaderProgramInfo info, Accessor accessor)
     {

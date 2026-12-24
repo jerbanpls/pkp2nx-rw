@@ -19,6 +19,7 @@ from o2n_shb_files import parsed, read_glsl, slurp
 from o2n_shb_progress import TimeLeft
 from o2n_shb_store import MODULE, RESULT
 from o2n_shb_tools import UamChanges, save_learned
+from o2n_shb_uam import OpenUams
 
 UAM_STAGE = {"vs": "vert", "ps": "frag", "cs": "comp", "gs": "geom", "hs": "tess_ctrl",
              "ds": "tess_eval"}
@@ -26,15 +27,21 @@ PRECISE = re.compile(r"\bprecise\s+")
 
 
 def compile_memory(size):
-    """What a compile of `size` bytes of GLSL is booked at. Most need 14 MiB;
-    the largest of 260 measured needed 948 MiB for 2 MB, 475 bytes a byte."""
-    return 500 * size + 32 * 1024 * 1024
+    """What a compile of `size` bytes of GLSL is booked at: what the shader
+    needs (the largest of 260 measured needed 948 MiB for 2 MB, 475 bytes a
+    byte) and what a uam that stays open keeps of the ones before."""
+    return 500 * size + 128 * 1024 * 1024
 
 
 def compile_cost(size):
     """uam's running time for that source, in relative units, for the time
     left: it grows faster than the size, and each start costs something."""
     return (size / 1e4) ** 1.6 + 2
+
+
+def as_text(said):
+    """uam's messages, with the line ends as text mode reads them."""
+    return said.decode("utf-8", "replace").replace("\r\n", "\n").strip()
 
 
 def source_hash(data):
@@ -57,6 +64,7 @@ class Compiler:
         self.env.setdefault("UAM_RA_RETRIES", "16")
         fixed_layout = sys.platform.startswith("linux") and shutil.which("setarch")
         self.prefix = ["setarch", "-R"] if fixed_layout else []
+        self.open = OpenUams(opts.guard, self.prefix + [opts.uam], self.env, opts.timeout)
 
     def path(self, name):
         return os.path.join(self.opts.work, "tmp", name)
@@ -70,9 +78,7 @@ class Compiler:
             done = self.opts.guard.run(argv, timeout=self.opts.timeout, env=env)
         except subprocess.TimeoutExpired:
             return -1, "error: uam timeout after %d s" % self.opts.timeout
-        # Line ends as text mode reads them.
-        said = (done.stderr + done.stdout).decode("utf-8", "replace")
-        return done.returncode, said.replace("\r\n", "\n").strip()
+        return done.returncode, as_text(done.stderr + done.stdout)
 
     def compile(self, job):
         return self.reused(job) or self.fresh(job)
@@ -128,12 +134,38 @@ class Compiler:
         """Runs uam and saves what came of it."""
         key = job["key"]
         data = read_glsl(self.opts, key)
-        module = self.path(key + ".dksh")
         cap = self.opts.maxregs.get(key, 0)
+        started = time.time()
+        status, error, note, made = self.in_open(job, data, cap) or self.alone(job, data, cap)
+        memo = {"glsl": source_hash(data), "uam": self.uam_hash, "rc": status,
+                "err": error[:2000], "secs": round(time.time() - started, 2), "note": note}
+        if self.uam_id:
+            memo["uam_id"] = self.uam_id
+        if cap:
+            memo["maxreg"] = cap
+        result = {RESULT: json.dumps(memo).encode()}
+        if made:
+            self.opts.store.put(key, {MODULE: made, **result})
+        else:
+            self.opts.store.put(key, result, drop=(MODULE,))
+        return key, status, memo["err"], memo["secs"], note
+
+    def in_open(self, job, data, cap):
+        """The good result of a uam that stays open, else None. A register cap
+        goes by the environment, so such a shader has its own uam."""
+        try:
+            answer = None if cap else self.open.compile(UAM_STAGE[job["stage"]], data)
+        except subprocess.TimeoutExpired:
+            return None
+        return answer and (0, as_text(answer[0]), "", answer[1])
+
+    def alone(self, job, data, cap):
+        """(status, error, note, module) of a uam started for this shader."""
+        key = job["key"]
+        module = self.path(key + ".dksh")
+        note = ""
         with self.unpacked(key + ".glsl", data) as src:
-            started = time.time()
             status, error = self.run(job["stage"], module, src, cap)
-            note = ""
             # Windows reports a crash as a huge unsigned status.
             if status < 0 or (os.name == "nt" and status >= 0x80000000):
                 again, error, note = self.without_precise(job, data, module, cap, error)
@@ -142,18 +174,7 @@ class Compiler:
             made = slurp(module) if status == 0 and os.path.exists(module) else b""
             with contextlib.suppress(OSError):
                 os.unlink(module)
-            memo = {"glsl": source_hash(data), "uam": self.uam_hash, "rc": status,
-                    "err": error[:2000], "secs": round(time.time() - started, 2), "note": note}
-            if self.uam_id:
-                memo["uam_id"] = self.uam_id
-            if cap:
-                memo["maxreg"] = cap
-            result = {RESULT: json.dumps(memo).encode()}
-            if made:
-                self.opts.store.put(key, {MODULE: made, **result})
-            else:
-                self.opts.store.put(key, result, drop=(MODULE,))
-        return key, status, memo["err"], memo["secs"], note
+        return status, error, note, made
 
 
 def compile_all(opts, comp, todo):
@@ -194,16 +215,19 @@ def compile_all(opts, comp, todo):
     if count:
         progress(count)
     clock = TimeLeft([compile_cost(size[j["key"]]) for j in missing])
-    for _job, (key, *result) in opts.guard.each(
-            missing, lambda job: compile_memory(size[job["key"]]), compiler.fresh):
-        comp[key] = tuple(result)
-        count += 1
-        clock.done(compile_cost(size[key]))
-        # A line at most every 2 s, and one at the end.
-        now = time.monotonic()
-        if count == total or now - printed >= 2:
-            printed = now
-            progress(count, clock.text())
+    try:
+        for _job, (key, *result) in opts.guard.each(
+                missing, lambda job: compile_memory(size[job["key"]]), compiler.fresh):
+            comp[key] = tuple(result)
+            count += 1
+            clock.done(compile_cost(size[key]))
+            # A line at most every 2 s, and one at the end.
+            now = time.monotonic()
+            if count == total or now - printed >= 2:
+                printed = now
+                progress(count, clock.text())
+    finally:
+        compiler.open.close()
 
     save_learned(opts, compiler.changes.learned)
     if compiler.kept:
