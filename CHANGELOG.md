@@ -6,8 +6,19 @@ released.
 
 ## Next version
 
+### Added
+
+- **A warning when the PKP2NX app and the game are two versions**, for example when
+  only the app was replaced. **Check for update** then brings both to the same
+  version; before, it stopped there. Tried on a Switch V2.
+- **Learn all moves** also teaches Strength, and Waterfall once you know Surf
+  (issue #4). Tried on a Switch V2 with game version 3.0.0.
+
 ### Fixed
 
+- **Updates page:** closing the game from the HOME menu after an update no longer
+  reads as if the game had not started, and the line is right at once after **Keep
+  this update**. Tried on a Switch V2.
 - **"Save" no longer shows up on other screens.** Once the pause menu had been
   open, the Pokedex and the crafting search showed "Save" where "Search" belongs
   (issue #18). Only the name and the button picture were wrong: nothing was saved
