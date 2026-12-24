@@ -29,7 +29,7 @@ game data is included. Everyone else can stay on PKP1.3.2.
 - **Loading screen: Ditto.** A fourth choice next to Light, Dark and Off: the game's
   own loading screen, from the first second of the start. Your Switch saves it from
   the game the first time you load a world, and shows it from the next start on.
-  No picture of the game is in PKP2NX. Tried on a Switch V2 with game version 3.0.0.
+  No picture of the game is in PKP2NX. Tried on a Switch V1, V2 and Lite.
 
 ### Fixed
 
@@ -40,6 +40,11 @@ game data is included. Everyone else can stay on PKP1.3.2.
   open, the Pokedex and the crafting search showed "Save" where "Search" belongs
   (issue #18). Only the name and the button picture were wrong: nothing was saved
   from there. Tried on a Switch V2 with game version 3.0.0.
+- **Desktop app: "Change the work folder…" offers the right folder.** It opened one
+  level too deep; choosing that folder as it was made a half-built shader pack or
+  movie pack seem lost.
+- **Desktop app: clear messages** for a console address that is none and for
+  "Remove…" with nothing ticked.
 
 ## PKP1.4-pre2
 

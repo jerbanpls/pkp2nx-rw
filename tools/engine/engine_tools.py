@@ -15,7 +15,7 @@ _RELEASE = "Part of a release's prebuilt tools; or "
 _NEEDS = "'make app' (needs devkitPro, cmake and ninja)"
 _DKP_PACMAN = ("devkitPro pacman: devkitpro.org/wiki/Getting_Started, then "
                "'sudo dkp-pacman -S switch-dev deko3d uam'")
-_FROM_SOURCE = _RELEASE + "build it from source: Build Ounce2NX itself, or " + _NEEDS
+_FROM_SOURCE = _RELEASE + "build it from source: Build PKP2NX itself, or " + _NEEDS
 _DOTNET = "The .NET 10 runtime from dot.net"
 
 HELP = {
@@ -25,7 +25,7 @@ HELP = {
     "runtime": _FROM_SOURCE,
     "settings_app": _FROM_SOURCE,
     # The same for a page other than Setup, where that group is not in sight.
-    "settings_app_elsewhere": _RELEASE + "build it from source: Build Ounce2NX itself under "
+    "settings_app_elsewhere": _RELEASE + "build it from source: Build PKP2NX itself under "
                                          "Setup, or " + _NEEDS,
     "hacbrewpack": {
         "linux": _RELEASE + "run scripts/build-hacbrewpack.sh (needs git, make and a C compiler)",
