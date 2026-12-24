@@ -7085,11 +7085,7 @@ static void put_array(O2nNvnCmd *c, uint32_t op, int first, int n, const void *w
     }
 }
 
-/* Diagnostics: who sets the viewport of a scene. That helps to find the code
-   in a game that picks its scene size. The first 16 sizes that look like a
-   screen (320 wide or more, about 16:9; no shadow map or cube face). The
-   addresses are raw, as a game thread cannot name modules: take off what the
-   log gives for "mapped main at". */
+/* 320 wide or more, and about 16:9. */
 static bool screen_like(float width, float height)
 {
     const float off = width * 9.0f - height * 16.0f;
@@ -7116,6 +7112,11 @@ static bool viewport_size_new(uint32_t size)
     return true;
 }
 
+/* Diagnostics: who sets the viewport of a scene. That helps to find the code
+   in a game that picks its scene size. The first 16 sizes that look like a
+   screen (no shadow map or cube face). The addresses are raw, as a game
+   thread cannot name modules: take off what the log gives for "mapped main
+   at". */
 static void viewport_seen(const float *v, uint64_t lr, const void *fp)
 {
     if (!g_o2n_gfx.diagnostics || !screen_like(v[2], v[3])) {
