@@ -494,12 +494,13 @@ static bool fsr_images(uint32_t w, uint32_t h)
         return false;
     }
     if (!g_up.fsr_mem) {
-        O2N_ERR("NVN: upscale: no memory for FSR 1's %ux%u intermediate; the present keeps the "
-                "2D engine's stretch",
+        O2N_ERR("NVN: upscale: could not get the %ux%u picture between the two steps of FSR 1; the "
+                "2D engine stretches presents as before",
                 w, h);
         return false;
     }
-    O2N_INFO("NVN: upscale: FSR 1's intermediate is %ux%u, with its edge analysis %u KiB", w, h,
+    O2N_INFO("NVN: upscale: between its two steps FSR 1 keeps a picture of %ux%u, which with the "
+             "edge analysis takes %u KiB", w, h,
              size >> 10);
     return true;
 }
@@ -523,16 +524,16 @@ static bool dlss_images(uint32_t w, uint32_t h)
     uint32_t size = fsr_make(w, h, DkImageFormat_RGBA16_Float, 0, &g_up.dlss_mem, g_up.dlss);
     g_up.dlss_failed = !g_up.dlss_mem;
     if (!size) {
-        O2N_ERR("NVN: upscale: the DLSS stand-in's %ux%u FSR 1 intermediate cannot be laid out; "
-                "it keeps its filtered copy",
+        O2N_ERR("NVN: upscale: DLSS stand-in: deko3d has no layout for the %ux%u picture between "
+                "the steps of FSR 1; it copies with a filter as before",
                 w, h);
     } else if (g_up.dlss_failed) {
-        O2N_ERR("NVN: upscale: no memory for the DLSS stand-in's %ux%u FSR 1 intermediate; it "
-                "keeps its filtered copy",
+        O2N_ERR("NVN: upscale: DLSS stand-in: could not get the %ux%u picture between the steps of "
+                "FSR 1; it copies with a filter as before",
                 w, h);
     } else {
-        O2N_INFO("NVN: upscale: the DLSS stand-in's FSR 1 intermediate is %ux%u (RGBA16F), with "
-                 "its edge analysis %u KiB",
+        O2N_INFO("NVN: upscale: DLSS stand-in: between its two steps FSR 1 keeps a picture of "
+                 "%ux%u in RGBA16F, which with the edge analysis takes %u KiB",
                  w, h, size >> 10);
     }
     return !g_up.dlss_failed;
@@ -561,12 +562,12 @@ static bool fx_image(uint32_t w, uint32_t h, bool is_float)
     g_up.fx_float = is_float;
     g_up.fx_failed = !g_up.fx_mem;
     if (!size) {
-        O2N_ERR("NVN: upscale: the DLSS stand-in's %ux%u FXAA target cannot be laid out; it keeps "
-                "its filtered copy",
+        O2N_ERR("NVN: upscale: DLSS stand-in: deko3d has no layout for a %ux%u target for FXAA; it "
+                "copies with a filter as before",
                 w, h);
     } else if (g_up.fx_failed) {
-        O2N_ERR("NVN: upscale: no memory for the DLSS stand-in's %ux%u FXAA target; it keeps its "
-                "filtered copy",
+        O2N_ERR("NVN: upscale: DLSS stand-in: could not get a %ux%u target for FXAA; it copies "
+                "with a filter as before",
                 w, h);
     } else {
         O2N_INFO("NVN: upscale: the FXAA target is %ux%u (%s, %u KiB)", w, h,
@@ -828,8 +829,8 @@ static bool up_check(void)
         }
     }
     if (g_up.stuck) {
-        O2N_ERR("NVN: upscale: the self-check's GPU work did not finish in %u ms; the present "
-                "keeps the 2D engine's stretch",
+        O2N_ERR("NVN: upscale: no answer from the GPU to the self-check after %u ms; pictures are "
+                "stretched by the 2D engine as before",
                 (unsigned)(CHECK_WAIT_NS / 1000000));
         return false; /* mem stays too */
     }
@@ -853,14 +854,15 @@ static bool up_check(void)
                 worst, first[3] % to, first[3] / to, d->test.back[first[3]]);
     }
     if (fx_ran && passed) {
-        O2N_INFO("NVN: upscale: FXAA check passed (%u texels blended, at least %u needed)",
+        O2N_INFO("NVN: upscale: FXAA works (it blended %u texels, and %u are enough)",
                  fx_blended, O2N_UP_FXAA_BLEND);
     } else if (fx_ran && fx_wrong == UINT32_MAX) {
-        O2N_ERR("NVN: upscale: FXAA check could not run (no memory, or the GPU work did not "
-                "finish); the DLSS stand-in keeps its filtered copy");
+        O2N_ERR("NVN: upscale: whether FXAA works is not known, for lack of memory or as the GPU "
+                "did not answer; the DLSS stand-in goes on with a filtered copy");
     } else if (fx_ran) {
-        O2N_ERR("NVN: upscale: FXAA check failed (%u wrong texels, the first at %u,%u; %u "
-                "blended, at least %u needed); the DLSS stand-in keeps its filtered copy",
+        O2N_ERR("NVN: upscale: FXAA does not work: %u texels are wrong, beginning at %u,%u, and %u "
+                "are blended where it should be %u or more; the DLSS stand-in goes on with a "
+                "filtered copy",
                 fx_wrong, fx_first % O2N_UP_FXAA_N, fx_first / O2N_UP_FXAA_N, fx_blended,
                 O2N_UP_FXAA_BLEND);
     }
@@ -898,7 +900,8 @@ static bool shaders_load(void)
         DkshHead head = shader_head(i);
         if (head.magic != 0x48534B44u || !head.code_size ||
             (uint64_t)head.control_size + head.code_size > *k_shaders[i].size) {
-            O2N_ERR("NVN: upscale: built-in shader %u is not a DKSH module", i);
+            O2N_ERR("NVN: upscale: shader %u of the build is broken: it does not begin as a DKSH "
+                    "file", i);
             return false;
         }
         at[i] = total;
@@ -908,7 +911,7 @@ static bool shaders_load(void)
                            DkMemBlockFlags_Code);
     g_up.data = g_up.code ? block_make(sizeof(Data), 0) : g_up.data;
     if (!g_up.data) {
-        O2N_ERR("NVN: upscale: memory blocks (code 0x%x, data 0x%x): failed", total,
+        O2N_ERR("NVN: upscale: could not make its memory (code 0x%x, data 0x%x)", total,
                 (unsigned)sizeof(Data));
         DkMemBlock half = g_up.code;
         g_up.code = NULL;
@@ -927,7 +930,7 @@ static bool shaders_load(void)
         sm.control = k_shaders[i].file;
         dkShaderInitialize(&g_up.shader[i], &sm);
         if (o2n_nvn_dk_errors() != errors || !dkShaderIsValid(&g_up.shader[i])) {
-            O2N_ERR("NVN: upscale: deko3d refused built-in shader %u", i);
+            O2N_ERR("NVN: upscale: shader %u of the build was not accepted by deko3d", i);
             return false;
         }
     }
@@ -956,7 +959,7 @@ static bool up_setup(uint32_t mode, bool fxaa)
         g_up.cmd = dkCmdBufCreate(&cm);
     }
     if (!g_up.cmd || o2n_nvn_dk_errors() != errors) {
-        O2N_ERR("NVN: upscale: queue or command buffer: failed");
+        O2N_ERR("NVN: upscale: deko3d did not make the queue or its command buffer");
         return false;
     }
     dkRasterizerStateDefaults(&g_up.raster);
@@ -985,7 +988,7 @@ static bool up_possible(const char *what)
        (app/Makefile). */
     if (!g_up.tried) {
         g_up.tried = true;
-        O2N_ERR("NVN: upscale: this runtime was built without Ounce2NX's uam (make "
+        O2N_ERR("NVN: upscale: this build has no upscalers, as Ounce2NX's uam was missing (make "
                 "shader-tools); %s",
                 what);
     }
@@ -1002,8 +1005,8 @@ static bool up_set_for(uint32_t mode, bool fxaa)
     static bool told;
     if (!told) {
         told = true;
-        O2N_ERR("NVN: upscale: asked for %s, but the upscaler was set up for %s; the game's own "
-                "stretch or copy stays",
+        O2N_ERR("NVN: upscale: the setting is %s, but at boot it was made ready for %s; pictures "
+                "are stretched or copied as the game does it",
                 o2n_up_passes(mode, fxaa), up_label());
     }
     return false;
@@ -1060,8 +1063,8 @@ static void up_timing(uint32_t s, O2nUpRect crop, O2nUpRect dst)
         return;
     }
     const uint64_t us = gpu_us(g_up.ticks, g_up.timed);
-    O2N_INFO("NVN: upscale: %s from %ux%u to %ux%u: %lu.%02lu ms of GPU time a present "
-             "(%u presents measured)",
+    O2N_INFO("NVN: upscale: %s, %ux%u to %ux%u, takes %lu.%02lu ms of the GPU for each present "
+             "(mean of %u)",
              up_label(), crop.w, crop.h, dst.w, dst.h, (unsigned long)(us / 1000),
              (unsigned long)(us % 1000 / 10), g_up.timed);
     g_up.lines++;
@@ -1197,8 +1200,8 @@ bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
     job_record(s, &job);
     up_close(s, done, crop, dst);
     if (g_up.jobs == 1) {
-        O2N_INFO("NVN: upscale: %s from %ux%u (of a %ux%u texture) to %ux%u on its own queue "
-                 "(command memory used: at most %u of %u bytes)",
+        O2N_INFO("NVN: upscale: %s makes %ux%u, a part of a %ux%u texture, into %ux%u, on a queue "
+                 "for that alone (its commands take up to %u of %u bytes)",
                  o2n_up_label(mode), crop.w, crop.h, tex_w, tex_h, dst.w, dst.h, g_up.cmd_most,
                  CMD_BYTES);
     }
@@ -1208,7 +1211,7 @@ bool o2n_up_present(uint32_t mode, const DkFence *before, const DkImage *src,
 bool o2n_up_scene_ready(uint32_t mode, bool fxaa, uint32_t nvn_format, uint32_t w, uint32_t h)
 {
     if ((mode == O2N_UP_NONE && !fxaa) || mode >= O2N_UP_COUNT ||
-        !up_possible("the game's own stretch of its scene stays")) {
+        !up_possible("its scene is stretched as the game does it")) {
         return false;
     }
     /* Both sides are RGBA8: the image between the passes loses nothing. */
@@ -1274,8 +1277,8 @@ bool o2n_up_scene(uint32_t mode, bool fxaa, const DkFence *before, const DkImage
     job_record(s, &job);
     up_close(s, done, crop, dst);
     if (g_up.jobs == 1) {
-        O2N_INFO("NVN: upscale: %s from the scene's %ux%u (at %u,%u) to the game's %ux%u target "
-                 "on its own queue (command memory used: at most %u of %u bytes)",
+        O2N_INFO("NVN: upscale: %s takes the scene, %ux%u at %u,%u, to the %ux%u the game wants, "
+                 "on a queue for that alone (its commands take up to %u of %u bytes)",
                  up_label(), crop.w, crop.h, crop.x, crop.y, w, h, g_up.cmd_most, CMD_BYTES);
     }
     return true;
@@ -1286,14 +1289,14 @@ static bool float_checks(uint32_t mode, bool fxaa)
 {
     uint32_t first = 0, wrong = check_float(&first);
     if (wrong) {
-        O2N_ERR("NVN: upscale: %s float check failed (%s, first wrong texel at %u,%u); the "
-                "DLSS stand-in keeps its filtered copy for float colour",
+        O2N_ERR("NVN: upscale: %s is not used for float colour, as its check there failed (%s, "
+                "texel %u,%u is the first); the DLSS stand-in goes on with a filtered copy",
                 o2n_up_label(mode),
                 wrong == UINT32_MAX ? "the GPU work did not run" : "wrong texels",
                 first % O2N_UP_TEST_DST, first / O2N_UP_TEST_DST);
         return false;
     }
-    O2N_INFO("NVN: upscale: %s float check passed (linear light through the tone map)",
+    O2N_INFO("NVN: upscale: %s works on float pictures (linear light, by way of the tone map)",
              o2n_up_label(mode));
     if (!fxaa) {
         return true;
@@ -1301,8 +1304,8 @@ static bool float_checks(uint32_t mode, bool fxaa)
     uint32_t blended;
     wrong = check_fxaa(true, &blended, &first);
     if (wrong == 0 && blended >= O2N_UP_FXAA_BLEND) {
-        O2N_INFO("NVN: upscale: FXAA float check passed (%u texels blended, at least %u "
-                 "needed)",
+        O2N_INFO("NVN: upscale: FXAA works with float colour too (blended texels: %u, and %u are "
+                 "enough)",
                  blended, O2N_UP_FXAA_BLEND);
         return true;
     }
@@ -1323,7 +1326,7 @@ bool o2n_up_dlss_ready(uint32_t mode, bool fxaa, uint32_t in_format, uint32_t ou
                        uint32_t w, uint32_t h, uint32_t fx_w, uint32_t fx_h)
 {
     if ((mode == O2N_UP_NONE && !fxaa) || mode >= O2N_UP_COUNT ||
-        !up_possible("the DLSS stand-in keeps its filtered copy")) {
+        !up_possible("the DLSS stand-in copies with a filter as before")) {
         return false;
     }
     const bool is_float = float_format(in_format) && float_format(out_format);
@@ -1408,8 +1411,8 @@ bool o2n_up_dlss(uint32_t mode, bool fxaa, const DkFence *before,
     if ((g_up.jobs == 1 || kind != last) && lines < 16) {
         lines++;
         last = kind;
-        O2N_INFO("NVN: upscale: %s in place of the DLSS stand-in's copy, from %ux%u (of a %ux%u "
-                 "texture, format 0x%x) to %ux%u (of %ux%u, format 0x%x) on its own queue%s",
+        O2N_INFO("NVN: upscale: %s does the work of DLSS here: %ux%u of a %ux%u texture in format "
+                 "0x%x to %ux%u of %ux%u in format 0x%x, on a queue for that alone%s",
                  upscale ? up_label() : "FXAA", crop.w, crop.h, in_w, in_h, in_format, dst.w, dst.h,
                  out_w, out_h, out_format, is_float ? " through the tone map" : "");
     }

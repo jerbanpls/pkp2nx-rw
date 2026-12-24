@@ -445,7 +445,6 @@ typedef struct NvnPoolHost {
     uint64_t         size;
     DkMemBlock       mb; /* over the whole pool */
     DkMemBlock       premap; /* made early (gpu_pool_premap); nobody has its address yet */
-    uint32_t         premap_frame;
     uint64_t         gpu;
     uint32_t         state; /* 0 no mb yet, 1 gpu is good (made up for shader code), 2 failed */
     uint32_t         serial;
