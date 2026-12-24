@@ -580,22 +580,23 @@ void diagAbortWithResult(Result res)
 
 /* --- submissions the GPU driver does not take at once --------------------------------
  *
- * The driver can answer a channel's submission with "not now": the result
- * Busy, or 2 or 3 in the request's flags word (1 there is a failure for
- * good). The Switch 1 SDK then sleeps 100 us and asks again until it is
- * taken, with the retry request 0x1C for 0x1B and the flags put back. libnx
- * does that only for Busy and returns the rest as an error, on which
- * deko3d's release build gives up (Queue::flush: "gpu channel kickoff
- * failed, but no error was reported"). The rest of the game's submit, the
- * frame's fence and its present would be lost, and the game would wait for
- * that fence for good. So app/Makefile wraps libnx's submission ioctl to do
- * as the SDK does. Timeout counts as "not now" too, which the SDK does not:
- * the driver gives it for a long list while the one before is still on the
- * GPU (a channel's queue has 2048 entries, an indirect draw takes two).
- * After KICK_WAIT_NS it is a failure, which guard_log names.
+ * "Not now" is a valid answer to a submission: Busy as the result, or 2 or 3
+ * in the flags word of the request, where 1 means that it failed. What the
+ * Switch 1 SDK does about it: restore the flags, wait 100 us and send the
+ * request again, as 0x1C instead of 0x1B, for as long as it takes. libnx
+ * repeats only after Busy. With any other answer its caller gets an error,
+ * and a release deko3d stops there (Queue::flush: "gpu channel kickoff
+ * failed, but no error was reported"). A game would then lose the end of its
+ * submit, the fence of the frame and the present, and never get out of its
+ * wait for that fence. Hence the wrapper around libnx's submission ioctl
+ * (app/Makefile), which repeats like the SDK. Unlike the SDK it repeats
+ * after Timeout too: that is what the driver says to a long list when the
+ * GPU has not finished the last one (2048 entries fit a channel's queue, and
+ * each indirect draw uses two). It gives up after KICK_WAIT_NS, and
+ * guard_log then says so.
  *
- * Service thread, as only that submits. In a GPU stall the probe's thread
- * does once, on a queue of its own; the counts are off then. */
+ * Only the service thread submits, so this runs there. The one exception is
+ * the stall probe, whose thread has its own queue; nothing is counted then. */
 #define KICK_WAIT_NS 2000000000ull
 #define KICK_SUBMIT 0x1Bu
 #define KICK_RETRY 0x1Cu
@@ -3292,12 +3293,13 @@ static void pool_attr_check(uint32_t slot, const uint8_t *cpu, uint64_t size, ui
 
 /* --- memory given back from the game's GPU-only pools (o2n/giveback.h) -------
  *
- * Pools the CPU may not touch that hold render targets or back virtual pools
- * (compressible or physical), in memory the game mapped itself (the alias
- * region, below the lazy heap): what of them still is all zero when they are
- * made goes back to the system, in chunks of O2N_GB_CHUNK. gpu_commit maps
- * the chunks under a GPU block again before it is made, and pool_block maps
- * the rest when the pool is finalized. All on the service thread. */
+ * A game reserves big pools for render targets and for virtual pools, and
+ * parts of them are never used. If the CPU has no access to a pool and the
+ * game mapped its memory itself (alias region, below the lazy heap), each
+ * chunk of O2N_GB_CHUNK that holds only zeros at the pool's creation is
+ * returned to the system. It comes back when it is needed: in gpu_commit,
+ * ahead of a GPU block over it, or in pool_block, which fills all gaps when
+ * the game finalizes the pool. Service thread. */
 #define GB_MIN_POOL (4ull << 20)
 #define GB_MAX_ALIAS (64ull << 30)
 
@@ -3566,18 +3568,19 @@ static void gb_take_pool(uint32_t slot)
     __atomic_store_n(&h->gb_bytes, 0, __ATOMIC_RELEASE);
 }
 
-/* fin_keep. A finalized pool the CPU could not touch held textures and
-   render targets. The game's allocator may give the memory out for new data,
-   but may also make a pool there again and use what it finds: zeros, if the
-   data were given back right away. If nothing is given back, on the other
-   hand, that memory stays in use until the game writes over it, often
-   never. So the data stays for now, its whole chunks noted with a hash
-   (o2n/giveback.h O2nGbKeep), and only a reclaim that has to find memory
-   takes those nobody has used or written since (src/runtime/reclaim.c).
+/* fin_keep: what happens to the data of a finalized pool that only the GPU
+   used (textures, render targets). The game may reuse the memory for other
+   things, and then the data is worthless, but it can also build the same pool
+   once more and expect its old contents. Giving the memory back at once would
+   break the second case, and never giving it back costs memory that many
+   games do not touch again. The middle way: whole chunks are remembered with
+   a hash of their data (o2n/giveback.h O2nGbKeep), and a reclaim in need of
+   memory (src/runtime/reclaim.c) takes the ones that are still unused and
+   unchanged.
 
-   Left out: physical pools (virtual pools map their pages), aliases (inside
-   a physical pool that lives), command memory, lazy memory, and chunks that
-   another live pool has a part of. */
+   Not for chunks that lie partly in another live pool, lazy memory, command
+   memory, physical pools (their pages show in virtual ones), or aliases,
+   which are part of a physical pool that is still there. */
 #define FIN_DROP_SHARED 16 /* most live pools that may have a part of a chunk */
 #define FIN_DROP_MIN MIB(1) /* smaller pools are not worth the hashes */
 
@@ -3612,8 +3615,9 @@ static uint64_t keep_range(uint64_t lo, uint64_t hi)
     return noted;
 }
 
-/* After the pool's GPU blocks are gone and its converted textures are back in
-   the Switch 2's order (o2n_nvn_nocpu_pool_gone). Service thread. */
+/* For a pool that has no GPU blocks any more and whose textures have been
+   turned back to the Switch 2's order (o2n_nvn_nocpu_pool_gone). Service
+   thread. */
 static void fin_keep(uint32_t slot)
 {
     const NvnPoolHost *h = &g_nvn.pools[slot - 1];
@@ -3703,9 +3707,9 @@ void o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t
     }
 }
 
-/* Whether any of the shader code at [addr, addr + size) was given back
-   (shader_seen) and not written since. Its hash would be one of zeros. Game
-   threads: atomics only. */
+/* True if a part of the shader code in [addr, addr + size) went back to the
+   system (shader_seen) and has not been filled anew: it reads as zeros, so a
+   hash of it means nothing. Called on game threads; uses atomics only. */
 bool o2n_nvn_code_gone(uint64_t addr, uint64_t size)
 {
     const O2nCommit *c = &g_o2n_commit;
@@ -6529,17 +6533,18 @@ static void ts_poll(void);
 static void ts_submitted(const NvnQueueHost *q, DkFence *f, uint32_t seq, bool prog);
 static void compute_wait(NvnQueueHost *q);
 
-/* gpu_serialize (o2n_nvn_set_serialize), a diagnostic for hangs that need
-   the replay to run ahead of the GPU. The service thread waits for the GPU:
-     1  after each list;
-     2  before queued calls that are no queue work, if a list went out since
-        the last wait (serialize_wait);
-     3  before each list, on all other queues: never lists of two queues on
-        the GPU together;
-     4  like 3, except that a queue with nothing new gets a fence nobody
-        waits for: the GPU switches to it while the replay goes on;
-     5  before each list, on its own queue: never two lists of one queue on
-        the GPU together. */
+/* gpu_serialize (o2n_nvn_set_serialize): finds out whether a hang depends on
+   the replay getting ahead of the GPU, by making the service thread wait:
+     1  when a list has been sent;
+     2  when a queued call other than queue work comes up and lists were sent
+        after the previous wait (serialize_wait);
+     3  when a list is about to go out, for the other queues, so that the GPU
+        has work of one queue at a time;
+     4  the same, but where the other queue has sent nothing new, it is given
+        a fence without a wait: the GPU still changes queues, and the replay
+        does not stop;
+     5  when a list is about to go out, for its own queue, so that the GPU
+        has one list of each queue at a time. */
 static uint32_t g_serialize;
 static bool g_serialize_sent;
 /* Its waits, [1] on queues that got work since the one before and [0] on
@@ -8572,28 +8577,28 @@ static void flush_bindings(NvnQueueHost *q, bool compute)
 
 /* --- the big-scratch queue ---------------------------------------------------------------
  *
- * Compute shaders that need more scratch than the queue they are dispatched
- * on (g_queue_scratch on the first game queue, SMALL_SCRATCH_PER_WARP on the
- * others) run on compute queues of their own, one a tier: shaders up to
- * BIG_SCRATCH_MID per warp (8 MiB of scratch), and up to BIG_SCRATCH_MAX
- * (128 MiB). Each is made when a shader first needs it.
+ * The game's queues have limited scratch: g_queue_scratch on the first,
+ * SMALL_SCRATCH_PER_WARP on the rest. Compute shaders above that go to extra
+ * compute queues, which are created on demand. There is one for each tier:
+ * up to BIG_SCRATCH_MID per warp (it takes 8 MiB), and up to BIG_SCRATCH_MAX
+ * (128 MiB).
  *
- * That memory covers one SM only. deko3d lets a shader that needs more per
- * warp than the queue has run on fewer SMs ("throttled", gpu_compute.cpp
- * bindShader), provided the queue holds the shader's scratch x warps per SM:
- * half the memory on this two-SM GPU, for dispatches that run on one SM. A
- * compute-only queue does get scratch (queue_workbuf.cpp: hasGraphics ||
- * hasCompute). A tier's queue is made for the tier's limit, not for its
- * first shader: a larger one would otherwise mean a new queue while game
- * queues still wait for the old one's fences. It goes only when idle
- * (big_idle).
+ * These sizes are enough for one SM. When a shader asks for more per warp
+ * than the queue was made for, deko3d uses fewer SMs (gpu_compute.cpp
+ * bindShader calls it "throttled"), as long as scratch x warps of one SM fits
+ * the queue. With the two SMs of this GPU that halves the memory, and the
+ * dispatch runs on one of them. Scratch also exists on queues without
+ * graphics (queue_workbuf.cpp: hasGraphics || hasCompute). The queue is sized
+ * by its tier's limit and not by the shader at hand, since growing it later
+ * would need a second one while fences of the first are still waited for. It
+ * is destroyed once nothing uses it (big_idle).
  *
- * Fences keep a dispatch in the game queue's order: before (the game
- * queue's work so far), the dispatch, done, the game queue's later work.
- * Each game queue has a pair of its own, because deko3d looks at a fence
- * when it processes the submit that waits for it. With one pair for all, a
- * wait could catch another queue's later dispatch, which may itself wait for
- * work behind that wait. */
+ * To stay in order, a dispatch has two fences around it: it waits for what
+ * the game queue sent so far, and what the game queue sends next waits for
+ * it. The pair belongs to the game queue. deko3d reads a fence only when the
+ * waiting submit is processed, so a pair used by all queues could by then
+ * stand for a newer dispatch of another queue, and if that one waits for
+ * something after this wait, neither would ever run. */
 #define BIG_SLICES 16u
 #define BIG_SLICE (16u << 10) /* a dispatch's commands, all its bindings too */
 #define BIG_CMDMEM (BIG_SLICES * BIG_SLICE)
@@ -9741,14 +9746,15 @@ static const uint64_t k_cap_at[] = {60, 1800}; /* all records after these presen
    no colour target or 4 and more: shadow maps, depth prepass and G-buffer
    are thousands of draws, lighting and post-processing are the rest. */
 #define CAP_3D_LINES 4000u /* the log ring has 8192 lines */
-/* The destination-alpha capture: once a run, with the diagnostics setting,
-   the first blend state with a destination-alpha factor. 2D interfaces draw
-   masks with that: a quad clears the target's alpha, a shape writes it, and
-   a colour is blended by it. Logged are the HL_BEFORE records before (from
-   the flight recorder) and the frame's other records for that target, with
-   the samplers and the vertices of small draws. Not in a later frame: the
-   interface may draw into its target only when it changes. Its snapshots
-   stop the game for seconds. */
+/* The destination-alpha capture. Menus are often drawn with masks in the
+   target's alpha: first a quad sets it to zero, then a shape fills it in, and
+   the colour that follows is blended by it. With the diagnostics setting on,
+   the first blend state that uses such a factor is logged, once a run, along
+   with the HL_BEFORE records that led to it (the flight recorder has them)
+   and everything else the frame does to that target; draws that are small
+   come with samplers and vertices. It has to be this frame, because a menu
+   may only be redrawn when something in it changes. The snapshots that go
+   with it make the game stand still for seconds. */
 #define CAP_HL_LINES 900u
 #define HL_BEFORE 96u
 
@@ -11378,12 +11384,13 @@ static void dd_record(const NvnQueueHost *q, uint32_t op, const void *pl, uint32
 
 /* --- flight recorder (diagnostic) ---------------------------------------------------
  *
- * The last FR_N records replayed on each of the first FR_QUEUES queues, for
- * the reports of a failed GPU channel and of a stall, and for the
- * destination-alpha capture. An entry says where the record lies in the
- * game's command memory. Its values are read there when it is dumped, if the
- * game has not used that memory again since. Dumps are info lines, so the
- * recorder only runs if the log takes those (RX_FR). */
+ * For each of the first FR_QUEUES queues a ring of the newest FR_N records.
+ * Three things print from it: the report about a dead GPU channel, the one
+ * about a stall, and the destination-alpha capture. To keep it cheap, an
+ * entry is only the address of the record in the game's command memory, and
+ * the contents are fetched for the printout; by then the game may have
+ * written over them, in which case they are left out. The printouts are info
+ * lines, so without those in the log nothing is recorded (RX_FR). */
 #define FR_QUEUES 4u
 #define FR_N 32768u         /* a power of two; the GPU can be ten lists behind, 17600 records */
 #define FR_FAULT_MAX 24000u /* the most a report lists of what the GPU had not finished */
@@ -13913,10 +13920,11 @@ static uint32_t pass_gen_unshown(void)
     return g_shown_gen | 0x80000000u;
 }
 
-/* A pass's first record in a frame not shown, with present_gate_keep: left
-   out unless it is new, or the last shown frame did not draw into its
-   targets. No shown frame redoes the latter, and what it draws may be read
-   for long (pictures a game builds over a few frames). */
+/* Called at the first record of a pass while present_gate_keep is on and the
+   frame is not shown. The pass is dropped only if the last shown frame drew
+   into the same targets and it is nothing new. A pass that shown frames do
+   not repeat has to run: the game may assemble a picture over several frames
+   and use it for a long time. */
 static bool keep_pass_drops(const NvnReplayState *rs)
 {
     const bool window = pass_into_window(&rs->last_rt);
@@ -15645,13 +15653,15 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
     }
 }
 
-/* A texture copy where a side is block-compressed. NVN's regions count
-   texels, the copy engine under deko3d 0.5.0's dkCmdBufCopyImage counts
-   blocks (BlitCopyEngine: x and width times the bytes of a block) and gets
-   the rectangles unchanged; only deko3d's buffer copies convert them.
-   dkCmdBufBlitImage is no way out: it overwrites the source origin with the
-   destination's. Each side is converted by its own block size, so a raw copy
-   between a compressed texture and one whose texel is a block lines up. */
+/* Texture copies with a block-compressed texture on either side. A region is
+   given in texels by NVN. deko3d 0.5.0 hands the numbers of
+   dkCmdBufCopyImage to the copy engine as they are, which reads them as
+   blocks (BlitCopyEngine multiplies x and width by a block's bytes); deko3d
+   converts only in its buffer copies. So the conversion is done here, for
+   each side with its own block size, and that also makes raw copies fit
+   between a compressed texture and one with a texel for each block.
+   dkCmdBufBlitImage would not help, because it replaces the source origin by
+   the one of the destination. */
 static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, CopySide *dst)
 {
     src->r = block_rect(src->r, src->bw, src->bh);
@@ -16294,8 +16304,8 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
         O2nNvnWalk w;
         replay_list(q, handles[i], &w);
         if (w.bad) {
-            /* 1: a control word that is neither a piece nor a link; the walk
-               has read it, so it can be shown. */
+            /* 1: neither a piece nor a link, but a control word that the walk
+               could read; it is printed. */
             const uint64_t word = w.bad == 1 ? *(const uint64_t *)(uintptr_t)w.bad_at : 0;
             O2N_ERR("NVN: a broken list (%d) in command buffer 0x%lx, after %u records: at 0x%lx, "
                     "word 0x%lx",
@@ -16669,15 +16679,16 @@ static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w,
 
 /* --- screen dump (diagnostic) ----------------------------------------------------
  *
- * screen-<k>.bmp in the log folder: the presented window texture in three
- * panes of SHOT_W x SHOT_PANE, one above the other. The top one is all of it,
- * scaled; then two pixel for pixel, one from a fifth of the width and a
- * quarter of the height (the middle of a menu), one from the top-left corner.
- * The 2D engine copies them into a pitch-linear image, the CPU writes that as
- * a 24-bit BMP. File 1 is present 600; 2, 3 and 4 are 301, 1201 and 2401
- * presents after the first image registration (the frames of the capture and
- * the readback); 5 and on are the periodic diagnostic frames (diag_index).
- * The log line gives the crops and the window's own crop. */
+ * Saves the window texture of a present as screen-<k>.bmp, next to the logs.
+ * The file has three panes under each other, SHOT_W x SHOT_PANE each: the
+ * whole picture made smaller, then a cut at full size from the area where
+ * menus usually are (starting at 1/5 of the width, 1/4 of the height), then
+ * the top-left corner at full size. The 2D engine fills a pitch-linear image
+ * with them, from which the CPU makes a 24-bit BMP. When: present 600 gives
+ * file 1; 301, 1201 and 2401 presents after the first image registration give
+ * 2, 3 and 4 (the frame capture and the readback use the same frames); files
+ * from 5 on come with the periodic diagnostic frames (diag_index). The log
+ * says which cuts were made, and what crop the window has. */
 #define SHOT_PANES 3u
 #define SHOT_PANE 360u
 #define SHOT_W 640u
@@ -16892,12 +16903,12 @@ static void shot_record(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *
 
 /* --- status overlay ------------------------------------------------------------------
  *
- * overlay = on: a strip of text at the bottom of every present, with frames,
- * rates, memory and the newest log lines. When the game stops presenting for
- * OVL_STALL_NS, the service thread shows its last picture again with a stall
- * banner in the strip (o2n_nvn_idle), so that a stall looks like one. The CPU
- * draws the strip into one of two buffers and the GPU copies that over the
- * swapchain image after the game's picture. Font: libnx's console font. */
+ * With overlay = on, text along the bottom edge of the picture: frame count,
+ * rates, memory, the end of the log. It is drawn by the CPU with libnx's
+ * console font, into two buffers in turn, and copied by the GPU onto the
+ * swapchain image once the game's picture is there. If no present comes for
+ * OVL_STALL_NS, o2n_nvn_idle presents the old picture once more from the
+ * service thread, now with a banner that says the game has stalled. */
 #define OVL_LINES 8u
 #define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */
 #define OVL_W SC_WIDTH
@@ -17069,7 +17080,7 @@ static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uin
                  " memory %lu/%lu MiB used  free %lu (lowest %lu)  runtime heap %lu + GPU %lu MiB",
                  LU(g_ovl.mem_used >> 20), LU(g_ovl.mem_total >> 20), LU(left >> 20),
                  LU(g_ovl.mem_low_free >> 20), LU(g_ovl.rt_heap >> 20), LU(g_ovl.rt_arena >> 20));
-    /* An alarm once less is free than the GPU maps keep for the game. */
+    /* Warns when free memory falls below what the GPU maps leave the game. */
     ovl_line(px, row++, t, left < GPU_MAP_HEADROOM ? INK_ALARM : INK_TEXT, PAPER);
     char recent[OVL_LOG_LINES][OVL_COLS + 1];
     const size_t n = o2n_log_recent(&recent[0][0], sizeof(recent[0]), OVL_LOG_LINES);
@@ -17894,19 +17905,21 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int3
 
 /* --- pending presents (gpu_present_wait = game) ----------------------------------
  *
- * A queued present with no free swapchain image is set aside, and the work
- * queued after it runs: the GPU has the next frame to draw instead of idling
- * through the display's wait. The presents set aside run in the game's order,
- * each when the display has an image free. o2n_nvn_post_step looks before
- * each queued call, and the service loop every NVN_PP_SLICE_NS while it has
- * nothing else to do. Only then does a present count in presents_run.
+ * When every swapchain image is in use, a present would block the replay
+ * until the display lets one go, and the GPU would have nothing to do. So it
+ * is put on a list, and the replay goes on with the frame after it. Presents
+ * leave the list first in, first out, as images come free; that is checked by
+ * o2n_nvn_post_step ahead of every queued call, and by the idle service loop
+ * at intervals of NVN_PP_SLICE_NS. presents_run counts a present when it
+ * leaves the list.
  *
- * What a present shows stays as it was when the game asked for it. The game
- * gets the window texture back only after the present ran (nvn.c
- * acquire_wait_at); work it queues before that waits (NvnPostEntry.need); a
- * call that could change or free the texture runs the presents that read it
- * first (pp_hazard). The copy itself goes on the game's queue, after the work
- * queued in the meantime. Service thread only, but for presents_run. */
+ * The delay must not change the picture. Three things see to that: the game
+ * cannot acquire the window texture before its present has run (nvn.c
+ * acquire_wait_at), and work it queues too early is held (NvnPostEntry.need);
+ * before a call that would write or free the texture, the presents that need
+ * it are run (pp_hazard). The copy to the swapchain goes to the game's queue
+ * and so comes after work queued during the delay. Everything here belongs to
+ * the service thread, except presents_run. */
 #define PP_MAX 4u /* more than presents queued and not run (NVN_POST_PRESENTS_AHEAD) */
 #define PP_LONG_NS 200000000ull
 typedef struct {
@@ -18204,15 +18217,17 @@ static void fence_settle(DkFence *f)
     }
 }
 
-/* gpu_sync_ahead (o2n/config.h). The present gate's thread prepares a frame
-   that is not shown while the GPU still draws the shown one before it: its
-   wait in such a frame (the call's a[2]) for a sync whose last fence a shown
-   frame queued (NvnSyncHost ahead) is answered once the service thread has
-   run that fence, whether or not the GPU has passed it. The unshown frame's
-   own fence is waited for in full, and so is everything at a shown frame's
-   submit, so the GPU is one shown frame behind at most. g_sa_fence keeps the
-   fences answered for: a service call that could take memory from the GPU's
-   work or read its results waits for them (all but sync_ahead_free's). */
+/* gpu_sync_ahead (o2n/config.h). With the present gate some frames are never
+   shown. The game's work on such a frame need not wait for the GPU to finish
+   the shown one before it, so the gate's thread is let go early: if a[2] of
+   the call marks the wait and the sync's newest fence comes from a shown
+   frame (NvnSyncHost ahead), it is enough that the service thread has run the
+   fence. It cannot run away: the fence of the frame that is not shown is
+   waited for as usual, as is every fence once a shown frame submits, which
+   leaves the GPU behind by one shown frame or less. The fences that were
+   answered early are in g_sa_fence. Service calls that read what the GPU
+   writes, or might free memory it uses, wait for them first; only those in
+   sync_ahead_free do not. */
 enum { SA_FENCES = 4 };
 static uint32_t g_sa_n;
 static DkFence g_sa_fence[SA_FENCES];
@@ -18259,10 +18274,10 @@ static bool sync_ahead_free(const NvnCall *c)
 }
 
 /* gpu_frame_ahead (nvn_priv.h g_nvn_fa_*; docs/architecture.md, "Frame
-   ahead"). A game thread was let past its wait for the frame sync before the
-   GPU passed the fence. A call that could take memory from the work before
-   it, change what that reads or read what it writes waits for the fence
-   (frame_ahead_settle). */
+   ahead"): the game has been told that its frame is done while the GPU still
+   works on it. Until the fence passes, frame_ahead_settle holds up each call
+   that would show the difference, by freeing or changing what that work uses
+   or by reading its results. */
 uint64_t g_nvn_fa_settles, g_nvn_fa_settle_ticks;
 uint32_t g_nvn_fa_on;
 static uint32_t g_fa_mode; /* the setting */
@@ -18283,8 +18298,8 @@ static bool frame_ahead_free(const NvnCall *c)
     const uint32_t op = c->op;
     switch (op) {
     case NC_TEX_INIT:
-        /* But not a depth set-up that may change the page kind under the
-           frame's draws (rekind does not wait for the GPU). */
+        /* Not so for a depth set-up that can give pages under the frame's
+           draws another kind: rekind goes ahead without the GPU. */
         return !tex_init_rekinds(c);
     case NC_POOL_BLOCK:
         /* A new pool's block, or memory a new pool never wrote: nothing
@@ -20157,8 +20172,8 @@ typedef struct {
     uint32_t ran; /* threads that ran at all */
     O2nTopItem top[FP_CPU_TOP];
     uint32_t ntop;
-    /* By the cores of the console a thread may use, and the game core it
-       asked for (-1: several). */
+    /* Sorted by the console cores the thread is allowed on and the core the
+       game wanted for it (-1 stands for more than one). */
     struct {
         uint64_t mask;
         int32_t asked;
@@ -22304,11 +22319,12 @@ static void gpu_channel_log(const char *who, DkQueue dq)
     }
 }
 
-/* The error the driver keeps for queue qi's channel, by the ioctls (see
-   gpu_channel_log). 0: none; else the NvError type (1 page fault, 2 method
-   error, 4 timeout) or, without error info, the notification's (8 idle
-   timeout, 31 MMU fault, 32 PBDMA error), 0x100 when neither says. -1: not
-   readable. */
+/* Asks the driver, with the ioctls described at gpu_channel_log, what went
+   wrong on the channel of queue qi. The answer is 0 for nothing and -1 if it
+   cannot be read. Otherwise it is an NvError type (page fault 1, method error
+   2, timeout 4); when there is no error info it is the type out of the
+   notification (idle timeout 8, MMU fault 31, PBDMA error 32), and 0x100 if
+   that is missing too. */
 static int channel_error(uint32_t qi)
 {
     const NvGpuChannel *ch = channel_of(g_nvn.queues[qi].q);
@@ -22380,10 +22396,11 @@ static void list_table_log(uint32_t qi, const QueueRing *r, bool in_submit)
    reads the rings without a lock: in a hang the service thread stands at a
    fence and sends nothing, so no submit would see the error. */
 
-/* Called every 500 ms: the most calls in a row in which a queue had its
-   newest list sent and not passed, with the newest passed one not moving.
-   Calls and not time, so that a game the system suspended (HOME, sleep) is
-   not taken for stuck. */
+/* For the watchdog, which calls it twice a second. Counts, for the worst
+   queue, how many calls in a row found the newest list sent but not finished
+   and no other list finished either. It counts calls because the clock also
+   runs while the console sleeps or shows the HOME menu, and that is no
+   stall. */
 uint32_t o2n_nvn_gpu_stall_ticks(void)
 {
     static struct {
@@ -22769,9 +22786,9 @@ static NvnCall *req_call(uint32_t op, const uint64_t a[2])
     return ours ? (NvnCall *)(uintptr_t)a[1] : NULL;
 }
 
-/* The sync a sync wait names when its last fence has run, so that the wait
-   can be answered out of its turn; else NULL. A sync that a command buffer
-   fences may be fenced by a queued submit, which `posted` does not count. */
+/* For a sync wait that could be answered early: its sync, provided the newest
+   fence for it was run, or NULL. `posted` counts queued fences only; one that
+   sits in a command buffer comes with a submit and is not in it. */
 static NvnSyncHost *sync_answerable(const NvnCall *c)
 {
     const uint32_t i = (uint32_t)c->a[0] - 1;
@@ -22890,14 +22907,14 @@ bool o2n_nvn_post_step(void)
     return true;
 }
 
-/* Whether setting up the texture of call c may change the page kind of memory
-   that queued work still draws into. Only depth and stencil textures get a
-   kind on whole pages (nvn_vpool.c rekind in a virtual pool, deko3d's own
-   mapping else), and a depth target of another kind that the game finalized
-   there may have draws not sent yet. No change when the pages of a virtual
-   pool have the kind already (o2n_nvn_vtex_kind_kept): a game may make its
-   depth targets anew every frame, in place, with the last frame's work still
-   queued. The layout asked about is tex_init's. */
+/* Could the texture that call c sets up change page kinds under draws that
+   are still to come? It could if it is a depth or stencil texture, since
+   those set the kind of whole pages (rekind in nvn_vpool.c for virtual pools,
+   the mapping deko3d makes for others), and the game had another kind of
+   depth target there, now finalized, with draws not sent so far. It does not
+   if the pages of a virtual pool are of that kind anyway
+   (o2n_nvn_vtex_kind_kept), as with a game that recreates its depth targets
+   in the same place each frame. The layout is worked out as in tex_init. */
 static bool tex_init_rekinds(const NvnCall *c)
 {
     const NvnTex *const t = c->p[0];
@@ -22945,19 +22962,19 @@ static bool tex_init_waits(const NvnCall *c, uint32_t seq)
     return true;
 }
 
-/* Answers the waiting request ahead of the work queued before it, if that
-   work cannot change the answer. Asked after each queued call, every 32
-   records of a replay, at early lists (list_split) and while a present waits
-   for an image: always between records.
-   - NC_RANGE, NC_TEX_INIT: a pool range's address, a texture. They make a
-     block, a slot, an image: things only commands recorded after the answer
-     can name. Queued finalizes keep their slots until their turn, so no new
-     texture gets the slot of one that queued commands draw with. In its turn
-     such a call can take long when the game sends many submits a frame.
-     Left to their turn: all with gpu_serialize, and depth set-ups that
-     change page kinds.
-   - NC_SYNC_POLL, once the sync's fences have run, when no waiting is needed
-     to answer: it has passed, or it has not and the call gives no time. */
+/* Lets a waiting request pass the queued work in front of it, where that work
+   has no say in the answer. This is tried between records only: after each
+   queued call, every 32 records of a long replay, at early lists (list_split)
+   and during a present's wait for an image.
+   - NC_RANGE and NC_TEX_INIT ask for the address of a pool range or for a
+     texture. The block, slot or image made for them cannot appear in commands
+     recorded earlier, and as a finalize that is still queued has not freed
+     its slot, no slot is reused under a queued draw. Without this a game
+     that sends many submits a frame waits long for such calls. Exceptions:
+     gpu_serialize, and depth set-ups that change page kinds.
+   - NC_SYNC_POLL can be answered as soon as the fences of its sync were run,
+     if the answer takes no waiting: the sync has passed, or the caller gave
+     no time to wait. */
 bool o2n_nvn_serve_early(void)
 {
     uint32_t seq;
@@ -23142,12 +23159,13 @@ static void stall_driver_log(uint32_t qi)
             qi + 1, f.id, f.value, state, rc);
 }
 
-/* Runs on a thread the run watchdog starts for it, once a device, after its
-   first report of a GPU stall: the driver's view of each queue, a fence with a
-   cache flush on the probe queue, and the progress slots before and after it.
-   At both ends the place by the frame timestamps (fp_stall_where), which too
-   may be readable only after the flush. No guard here, that is the service
-   thread's: a deko3d error ends this thread and nothing else. */
+/* The stall probe. The first time a device is reported stalled, the run
+   watchdog starts a thread for this. It logs what the driver knows about each
+   queue, then flushes the cache with a fence on the probe queue and compares
+   the progress slots from before with those from after. fp_stall_where is
+   asked both times, since the frame timestamps can need the flush as well to
+   be seen. The error guard protects the service thread only, so a deko3d
+   error here is the end of this thread, but of no other. */
 void o2n_nvn_stall_probe(void)
 {
     if (g_stall_probed) {
@@ -23990,17 +24008,17 @@ static bool ms_in_pool(uint64_t addr)
     return false;
 }
 
-/* When game memory may be sampled. A read of a page that is not mapped (a
-   chunk compressed or with pages given back, an IPC buffer in flight, a
-   MapMemory source such as a thread stack) enters the exception entry, and
-   the kernel lets one thread in at a time. A game thread waiting there for
-   memory stays in until the supervisor's pass gives memory back, so a sample
-   read behind it would hold off every pass until the game runs out of memory.
-   Hence no sample while a game thread waits or has waited since the last
-   status line, nor with less than O2N_RPACE_LOW free (the pace's lowest band,
-   where one may start to wait at any moment; not the reclaim's 512 MiB mark,
-   games play under that all the time), and a sample stops as soon as one
-   starts to wait. */
+/* Is it safe to sample game memory now? Pages can be missing: compressed or
+   given back, lent to an IPC call, or moved away by MapMemory (thread stacks).
+   Reading one raises an exception, and the kernel handles those one thread
+   after another. If a game thread is in there already, waiting for the
+   supervisor to find memory, the sampling supervisor would line up behind it,
+   and no memory would ever be found. So there is no sampling
+     - while a game thread waits, or did since the last status line;
+     - below O2N_RPACE_LOW of free memory, the last band of the pace, where a
+       wait can begin at any time (512 MiB, where the reclaim starts, would be
+       too strict: games run below it for hours);
+   and sampling that is under way ends when a wait begins. */
 typedef struct {
     uint64_t waits;
     bool waited; /* since the last status line */
@@ -24228,9 +24246,9 @@ static bool ms_sample(MsSample *m, const SampleGate *gate)
         }
         m->pages += pages;
         m->zero += (uint64_t)zero;
-        /* The trial works on a safe copy: a plain read of a chunk dropped
-           meanwhile would fault on the lazy path, and the supervisor itself
-           could end up waiting for memory. */
+        /* Tried on a safe copy. The chunk may have been dropped by now, and
+           reading it directly would then make the supervisor fault and wait
+           for memory that only it can free. */
         if (g_o2n_gfx.diagnostics && (uint64_t)zero < pages && chunk <= sizeof(g_own_buf) &&
             o2n_safe_copy(g_own_buf, (const void *)(uintptr_t)a, chunk) == 0) {
             trial_chunk(idx, g_own_buf, chunk);

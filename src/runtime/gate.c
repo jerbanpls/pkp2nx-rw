@@ -874,8 +874,9 @@ uint32_t o2n_gate_inflight_why(void)
     return __atomic_load_n(&g_refused_why, __ATOMIC_ACQUIRE);
 }
 
-/* Memory a runtime thread is about to hand to the kernel (ldr:ro's image and
-   bss), named like an SVC's arguments. Size 0 while an entry changes. */
+/* A range that a runtime thread will pass to the kernel next (image and bss
+   for ldr:ro), under the names an SVC gives its arguments. While an entry is
+   being changed its size is 0. */
 static struct {
     uint64_t addr, size;
 } g_hold[2];
@@ -1512,10 +1513,11 @@ static void svc_create_thread(Call *c)
         if (core >= 3) {
             vcore_set(handle, bit((uint32_t)core));
         }
-        /* -2 is the process's default core, where the main thread is pinned.
-           The kernel never switches between threads of one priority on a core,
-           so a busy worker there could hold it for seconds. With all cores in
-           its mask it moves to one that goes idle. */
+        /* -2 stands for the default core of the process, which is where the
+           main thread stays. Threads of equal priority do not take turns on a
+           core, so one worker with a lot to do could keep the main thread
+           waiting for seconds. If it may use all cores, it goes to a free
+           one. */
         if (core == -2) {
             how = R_SUCCEEDED(svcSetThreadCoreMask(handle, -3, APP_CORES))
                       ? " (any core)"
@@ -1534,10 +1536,11 @@ static void svc_exit_thread(Call *c)
     pass_on(c);
 }
 
-/* 0, -1 and -2 yield, and only to threads of the same priority. The game spins
-   on locks with yields, made for more cores than there are here: such a
-   thread could keep the lock's holder off its core for good. A short sleep
-   lets every thread on the core run. */
+/* The values 0, -1 and -2 are yields, which let in threads of equal priority
+   only. The game's locks spin with them, which works with as many cores as a
+   Switch 2 has; with fewer, the owner of the lock may need the very core that
+   the spinning thread never leaves. A short sleep frees the core for
+   anybody. */
 static void svc_sleep_thread(Call *c)
 {
     static bool told;

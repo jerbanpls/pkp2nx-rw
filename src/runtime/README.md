@@ -23,7 +23,8 @@ what the Switch 1 does not have. `src/common/` has the parts that are also built
 
 **Kernel and services**
 
-- `gate.c` and `gate_asm.s`: every supervisor call of the game comes here.
+- `gate.c` and `gate_asm.s`: every supervisor call of the game comes here. `gate_threads.h` is the
+  list of the game's threads that the gate keeps.
 - `ipc*.c` and `iface.c`: its requests to services, and which commands a Switch 1 knows.
 - `crash.c` reports a crash on any thread; `stall*.c` a game that stopped presenting.
 
@@ -42,6 +43,7 @@ what the Switch 1 does not have. `src/common/` has the parts that are also built
 **Pictures and movies**
 
 - `gfx.c` has the hooks for display and GPU services, `gfx_service.c` the thread that owns them.
+  `caller_prio.h` raises a game thread while it waits for that one, and lowers it again.
 - `nvn.c` is NVN as the game calls it, `nvn_dk.c` the same on deko3d, on the service thread.
   `nvn_vpool.c` has virtual memory pools, `nvn_upscale.c` the upscalers with their `shaders/`,
   `nvn_lsfg.cpp` frame generation, and `nvn_selftest.c` the test of it all before the game starts.

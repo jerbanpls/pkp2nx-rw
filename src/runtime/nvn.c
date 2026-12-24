@@ -145,10 +145,10 @@ static uint32_t nvn_tile_h(const NvnTex *t)
     return log2;
 }
 
-/* What deko3d may use an image of this format for. NVN has no usage flags:
-   any texture may be rendered to or copied with the 2D engine (a present
-   copies window textures with it), so everything the format can do is asked
-   for. deko3d's traits (maxwell/format_traits.inc) rule some out. */
+/* The usage flags for an image of this format. NVN does not say what a
+   texture is for: a game may draw into any, and the 2D engine copies window
+   textures at each present. So the image gets every use its format has;
+   which ones a format lacks is in deko3d's maxwell/format_traits.inc. */
 static uint32_t format_usage(uint32_t dk, uint32_t target)
 {
     bool rgb32 = dk >= DkImageFormat_RGB32_Float && dk <= DkImageFormat_RGB32_Sint;
@@ -456,11 +456,11 @@ uint32_t o2n_nvn_feed_pick(uint64_t *ticks)
 uint64_t g_nvn_acquire_wait_ticks, g_nvn_acquire_waits;
 uint32_t g_nvn_ts_done, g_nvn_ts_want;
 bool g_nvn_present_game;
-/* gpu_present_wait = game: the thread that last took a window texture (TLS
-   address), and the present after which that texture is free. The replay
-   holds what this thread queues until that present has run
-   (NvnPostEntry.need), so a game that never waits for the texture's sync
-   still draws into it only after it was shown. */
+/* gpu_present_wait = game: the TLS address of the thread that took the newest
+   window texture, and the number of the present that frees that texture. What
+   the thread queues before that present is held back in the replay
+   (NvnPostEntry.need): some games never wait for the texture's sync, and
+   would draw into a picture that is yet to be shown. */
 static uint32_t g_acq_need;
 static uint64_t g_acq_tls;
 
@@ -2409,15 +2409,15 @@ static bool swap_through(uint8_t *p, uint64_t n)
     return changed;
 }
 
-/* The pool is finalized: what was converted in it goes back to Switch 2
-   order. On the console its memory keeps its bytes, and a game may make a
-   pool and textures over them again without writing anything. Those are
-   converted again at init, which would swap converted data back. What the
-   swap never reached stays as it is: pages not mapped or given back, and
-   pages still pending. A page the GPU wrote is swapped as well; the next
-   conversion undoes that. Service thread, once the pool's GPU blocks are gone
-   and before its memory is hashed or given back (fin_keep); the sweep is on
-   this thread too, so none is under way. */
+/* A pool is finalized, and its converted textures are turned back to the
+   Switch 2's order. A console leaves the bytes alone, so a game can put a
+   pool and textures there once more and rely on what is in memory; the init
+   then converts it, and would spoil data that still was converted. Not
+   touched: whatever was never swapped, which is pages without memory and
+   pages still pending. Where the GPU wrote, the swap is wrong here but the
+   next one takes it back. On the service thread, between the end of the
+   pool's GPU blocks and the hashing or giving back of its memory (fin_keep);
+   the sweep shares that thread and so cannot be in the middle of its work. */
 void o2n_nvn_nocpu_pool_gone(uint32_t slot)
 {
     const NvnPoolHost *h = pool_at(slot);
