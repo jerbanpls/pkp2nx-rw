@@ -10,6 +10,9 @@ import sys
 from o2n_shb_files import die
 from o2n_shb_tools import ROOT, uam_path
 
+sys.path.insert(0, os.path.join(ROOT, "tools", "host"))
+from o2n_guard import Guard, NoRoom, default_jobs, step_back  # noqa: E402,F401
+
 # The translator step the second version goes without.
 HOIST_OFF = "QueryHostConditionalHoist"
 SWAP_LINE = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
@@ -34,12 +37,6 @@ VALUED = {
     "--mem-gib": ("mem", lambda text: int(float(text) * (1 << 30))),
 }
 REPEATED = {"--keys": "keys", "--images": "images"}
-
-
-def default_jobs():
-    """All the CPU threads less two left to the machine; never under one."""
-    threads = os.cpu_count() or 1
-    return threads - 2 if threads > 3 else 1
 
 
 def read_maxregs(path):
@@ -167,3 +164,5 @@ class Opts:
         for what, path in (("uam", self.uam), ("the translator", self.xlate)):
             if not os.path.exists(path):
                 die("%s not found at %s (scripts/build-shader-tools.sh builds it)" % (what, path))
+        self.guard = Guard(self.j, self.mem, self.work,
+                           lambda text: print("o2n_shbuild: " + text, flush=True))

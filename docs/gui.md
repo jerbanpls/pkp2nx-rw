@@ -106,10 +106,13 @@ and the console's serial number are taken out.
 
 How shader packs are built:
 
-- **Threads**: how many shaders are compiled at the same time. If you do not
-  choose, two less than your processor has.
-- **Memory**: how many GiB they may use together. If you do not choose, 2 GiB less
-  than is free.
+- **Threads**: how many shaders are worked on at the same time, at most. If you do
+  not choose, two less than your processor has, or half of up to four.
+- **Memory**: how many GiB they may use together, at most. If you do not choose,
+  what is free, less a quarter of your memory (2 GiB at least).
+
+  Whatever you choose, a build leaves room for your other programs, and pauses
+  while there is none (docs/faq.md).
 - **Best of two**: every shader is compiled in two ways, and the faster one is
   taken. The build takes far longer and the game gets a little faster. Normally
   off.

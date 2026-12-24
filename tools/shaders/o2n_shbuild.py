@@ -23,10 +23,12 @@ options:
   --part-mib N      size of a pack part
   --fix-pack        next to an existing pack, write only the changed shaders,
                     as shaders.fix.pack
-  -j N              processes at once (default: CPU threads less two)
+  -j N              processes at once, at most (default: CPU threads less two,
+                    or half of up to four)
   --timeout S       seconds for one uam compile (default 3600)
-  --mem-gib N       memory all uam compiles together may be counted at
-                    (default: what is free at the start, less 2 GiB)
+  --mem-gib N       memory the processes together may be counted at, at most
+                    (default: what is free, less what is left to other
+                    programs: a quarter of the memory, 2 GiB at least)
   --uam PATH        default external/bin/o2n-uam
   --xlate PATH      default external/xlate/o2n_xlate.dll
   --maxregs FILE    lines "<key> <registers 16..254>": register limits for uam
@@ -55,11 +57,11 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from o2n_shb_bind import image_formats, known_images, layer_clamps  # noqa: E402
-from o2n_shb_compile import UAM_STAGE, Compiler, compile_all  # noqa: E402,F401
+from o2n_shb_compile import UAM_STAGE, Compiler, compile_all, compile_memory  # noqa: E402,F401
 from o2n_shb_files import die, pack_glsl, read_json  # noqa: E402
 from o2n_shb_jobs import gs_programs, gs_stale, load_extract, make_jobs  # noqa: E402
 from o2n_shb_jobs import save_jobs, wanted  # noqa: E402
-from o2n_shb_opts import Opts, default_jobs  # noqa: E402,F401
+from o2n_shb_opts import Guard, NoRoom, Opts, default_jobs, step_back  # noqa: E402,F401
 from o2n_shb_report import write_reports  # noqa: E402
 from o2n_shb_retry import sbuf_retry, txq_retry  # noqa: E402
 from o2n_shb_second import second_version  # noqa: E402
@@ -205,6 +207,15 @@ def take_up(work):
 
 def main():
     opts = Opts(sys.argv[1:], __doc__)
+    step_back()
+    try:
+        return build(opts)
+    except NoRoom as why:
+        opts.store.close()
+        die(str(why))
+
+
+def build(opts):
     os.makedirs(opts.work, exist_ok=True)
     second = os.path.join(opts.work, "b")
     # Copies of modules, from before pick.txt named them.

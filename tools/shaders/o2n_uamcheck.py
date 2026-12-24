@@ -16,7 +16,6 @@ older uam must be identifiable (--o2n-id, changes.json or the newer one's
 .history). Compiles run as in a build, without register caps. Exit status 1
 if there is a miss."""
 import collections
-import concurrent.futures as cf
 import gzip
 import hashlib
 import json
@@ -48,11 +47,11 @@ def sources(work):
     return found
 
 
-def compiler(uam, tmp):
+def compiler(uam, tmp, guard):
     """The build's compiler for this uam, with no work dir behind it."""
     stamp = {"uam": sb.file_hash([uam]), "uam_id": sb.uam_source_id(uam)}
     return sb.Compiler(types.SimpleNamespace(uam=uam, tools=stamp, work=tmp, maxregs={},
-                                             mem=None, timeout=3600))
+                                             timeout=3600, guard=guard))
 
 
 class Pair:
@@ -107,12 +106,12 @@ def arguments(argv):
     return jobs, limit, argv[0], argv[1], argv[2:]
 
 
-def check_work(pair, work, jobs, limit):
+def check_work(pair, work, guard, limit):
     """Prints a work dir's counts; its number of misses."""
     items = sorted(sources(work).items(), key=lambda entry: len(entry[1][1]))
     items = items[:limit] if limit else items
-    with cf.ThreadPoolExecutor(jobs) as pool:
-        outcomes = list(pool.map(pair.check, items))
+    outcomes = [outcome for _item, outcome in guard.each(
+        items, lambda item: sb.compile_memory(len(item[1][1])), pair.check)]
     count = collections.Counter(what for _key, what in outcomes)
     listed = ", ".join("%s %d" % (name, count[name]) for name in OUTCOMES)
     print("%s: %d sources: %s" % (work, len(items), listed), flush=True)
@@ -123,10 +122,10 @@ def check_work(pair, work, jobs, limit):
     return len(missed)
 
 
-def stop_unless_checkable(new_uam, old_uam):
+def stop_unless_checkable(new_uam, old_uam, tmp, guard):
     """The newer compiler, the older binary's hash and version, and the rules
     between them; ends the run where there is nothing to check."""
-    newer = compiler(new_uam, None)
+    newer = compiler(new_uam, tmp, guard)
     target = newer.uam_id
     if not target:
         sys.exit("%s prints no source id (--o2n-id): build it with "
@@ -146,10 +145,12 @@ def stop_unless_checkable(new_uam, old_uam):
 
 def main():
     jobs, limit, old_uam, new_uam, works = arguments(sys.argv[1:])
-    new, old_hash, old_id = stop_unless_checkable(new_uam, old_uam)
+    sb.step_back()
     with tempfile.TemporaryDirectory(prefix="o2n-uamcheck-") as tmp:
-        pair = Pair(compiler(old_uam, tmp), new, new.changes, old_hash, old_id, tmp)
-        missed = sum(check_work(pair, work, jobs, limit) for work in works)
+        guard = sb.Guard(jobs, folder=tmp)
+        new, old_hash, old_id = stop_unless_checkable(new_uam, old_uam, tmp, guard)
+        pair = Pair(compiler(old_uam, tmp, guard), new, new.changes, old_hash, old_id, tmp)
+        missed = sum(check_work(pair, work, guard, limit) for work in works)
     return 1 if missed else 0
 
 

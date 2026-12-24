@@ -38,19 +38,29 @@ large shaders coming first.
 
 ### The shader build crashes my PC or WSL, or runs out of memory
 
-The largest shaders need up to about 1.4 GB each while they compile. Limit
-the build in the desktop app's **Settings** tab instead of starving the
-whole system:
+In versions after PKP1.4-pre2, a build looks after your computer by itself:
 
-- **Threads**: how many compiles run at once (default: every CPU thread but
-  two). Try about half of your threads.
-- **Memory**: how many GiB the compiles may use (default: the free memory
-  minus 2 GiB). Set it a few GiB below what the system (or WSL2) has.
+- It lets your other programs go first, and leaves them at least two processor
+  threads (half of up to four) and a quarter of the memory (2 GiB at least).
+- It looks at the free memory every second. When other programs need it, the
+  build starts nothing new; when it gets really short, it stops one shader and
+  does it again later, with fewer at the same time. After two quiet minutes it
+  tries one more at a time again.
+- When there is no room at all, it says **paused: this computer is short of
+  memory** and goes on by itself once there is. Close other programs to help it.
+  After 30 minutes without room it stops. Nothing that is finished is lost: build
+  again, and it goes on from there.
 
-Fewer threads with enough memory is safer than many threads on little
-memory. In WSL2, give WSL more memory in WSL Settings rather than less, then
-run `wsl --shutdown` and start it again. Stopping the build to change these
-settings loses no work: it continues where it stopped.
+The largest shaders need up to about 1.4 GB each, so with little memory the
+build takes longer. You can hold it back further in the desktop app's
+**Settings** tab, with **Threads** and **Memory**: both are the most it may
+use.
+
+Older versions had no such care: there, set **Threads** to about half of your
+threads and **Memory** a few GiB below what the system (or WSL2) has. In WSL2,
+give WSL more memory in WSL Settings rather than less, then run `wsl
+--shutdown` and start it again. Stopping the build to change these settings
+loses no work: it continues where it stopped.
 
 ### The work folder takes far more space than its files
 

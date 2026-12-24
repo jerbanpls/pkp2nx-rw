@@ -36,6 +36,25 @@ open(os.path.join(os.path.dirname(sys.argv[0]), "ran"), "a").write("x")
 """
 
 
+KILLED_ONCE = """
+import os
+if __import__("sys").argv[1:] != ["--o2n-id"]:
+    try:
+        os.close(os.open(__file__ + ".once", os.O_CREAT | os.O_EXCL))
+    except FileExistsError:
+        pass
+    else:
+        os.kill(os.getpid(), 9)
+"""
+QUICK_BUILD = """import sys
+sys.path[:0] = [%r, %r]
+import o2n_guard
+o2n_guard.TRY_AGAIN = 0.1
+import o2n_shbuild
+sys.exit(o2n_shbuild.main())
+"""
+
+
 def script(path, text):
     with open(path, "w") as out:
         out.write(text)
@@ -70,11 +89,11 @@ class Build(unittest.TestCase):
         with open(os.path.join(self.extract, "parts", "0.bin"), "wb") as out:
             out.write(blob)
 
-    def build(self):
+    def build(self, program=os.path.join(SHADERS, "o2n_shbuild.py")):
         d = self.tmp.name
         env = dict(os.environ, PATH=os.path.join(d, "bin") + os.pathsep + os.environ["PATH"])
         return subprocess.run(
-            [sys.executable, "-I", os.path.join(SHADERS, "o2n_shbuild.py"), "--no-profile",
+            [sys.executable, "-I", program, "--no-profile",
              "-j", "2", "--uam", os.path.join(d, "uam"), "--xlate",
              os.path.join(d, "bin", "o2n_xlate.dll"), self.extract, self.work],
             capture_output=True, text=True, env=env)
@@ -114,6 +133,28 @@ class Build(unittest.TestCase):
         self.assertIn("0 to translate", done.stdout)
         self.assertEqual((self.kept(), self.compiles()), (kept, 2))
         self.assertFalse(os.path.exists(os.path.join(self.work, "comp")))
+
+    def test_killed_for_memory_is_no_failure(self):
+        """A translator and a compile that the system ends for want of memory
+        run again; the result is that of a build left alone."""
+        self.build()
+        wanted, results = self.kept(), self.load("results.tsv")
+        self.work += "-again"
+        d = self.tmp.name
+        for name, text in ((os.path.join("bin", "o2n_xlate"), XLATE), ("uam", UAM)):
+            script(os.path.join(d, name), text.replace("\n", KILLED_ONCE, 1))
+        # The wait before the next try, shortened.
+        site = os.path.join(d, "quick.py")
+        script(site, QUICK_BUILD % (os.path.join(ROOT, "tools", "host"), SHADERS))
+        done = self.build(site)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("memory ran short (2 times so far)", done.stdout, done.stderr)
+        self.assertEqual(self.load("results.tsv"), results)
+        again = self.kept()
+        self.assertEqual(sorted(again), sorted(wanted))
+        for key, (glsl, note, module, result) in again.items():
+            self.assertEqual([glsl, note, module], wanted[key][:3])
+            self.assertEqual((json.loads(result)["rc"], json.loads(result)["note"]), (0, ""))
 
     def kept(self):
         with Store(self.work) as store:

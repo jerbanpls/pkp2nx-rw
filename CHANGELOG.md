@@ -4,6 +4,30 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## Unreleased
+
+**Building the shader pack no longer takes over your computer.** It leaves memory and
+processor time to your other programs, on every system, and there is nothing to
+switch on. After this update the shaders are translated once more; the finished ones
+are kept.
+
+### Changed
+
+- **Room for other programs.** A quarter of the memory, and 2 GB at least, stays free
+  during a shader or movie build. With up to four processor threads the build uses half
+  of them, with more it leaves two alone. Its programs run at low priority. On a small
+  computer a build may take a little longer for this. **Threads** and **Memory** in the
+  Settings are now the most a build may use.
+- **Short of memory, the build waits.** It stops one of its own programs if it has to,
+  says so on the Dump page, does the stopped work again later and speeds up again by itself after
+  two quiet minutes. If there is no room for 30 minutes, it ends and keeps what
+  is finished. The same goes for a drive that is nearly full.
+
+### Fixed
+
+- **With little memory free, a build used all processor threads at once** and could bring
+  the whole computer to a halt.
+
 ## PKP1.4-pre3
 
 The third test build of PKP1.4. You must own the game and supply your own dump. No
