@@ -1,0 +1,289 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* Copyright (C) 2026 PKP2NX contributors */
+
+/* The game from the SD card into the heap: its folder and what its program asks
+   for, then its modules, unpacked one after the other, with room behind them
+   for the patch area, the main thread's stack and the recording buffer. */
+
+#include "boot_priv.h"
+
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "o2n/gate.h"
+#include "o2n/gfx.h"
+#include "o2n/loader.h"
+#include "o2n/nso.h"
+#include "o2n/romfs_expect.h"
+#include "o2n/vdec.h"
+
+#define STACK_DEFAULT 0x100000
+
+/* --- files -------------------------------------------------------------------- */
+
+/* Room for size bytes, filled from where fd stands. */
+static uint8_t *read_part(int fd, size_t size)
+{
+    uint8_t *data = malloc(size);
+    size_t have = 0;
+    while (data && have < size) {
+        const ssize_t got = read(fd, data + have, size - have);
+        if (got <= 0) {
+            free(data);
+            data = NULL;
+        } else {
+            have += (size_t)got;
+        }
+    }
+    return data;
+}
+
+/* Not through stdio, whose buffer would cut the read in requests of 1 KiB. */
+uint8_t *boot_read_file(const char *path, size_t *len, size_t limit)
+{
+    struct stat st;
+    uint8_t *data = NULL;
+    const int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return NULL;
+    }
+    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+        *len = (size_t)st.st_size;
+        data = read_part(fd, limit && limit < *len ? limit : *len);
+    }
+    close(fd);
+    return data;
+}
+
+/* --- the dump ---------------------------------------------------------------- */
+
+/* A file of the game's program, or its first bytes; says so if it cannot. */
+static uint8_t *read_exefs(const char *name, size_t *len, size_t limit)
+{
+    char path[O2N_PATH_MAX + 32];
+    const int chars = snprintf(path, sizeof(path), "%s/%s", g_boot.dump.exefs, name);
+    uint8_t *data = chars < (int)sizeof(path) ? boot_read_file(path, len, limit) : NULL;
+    if (!data) {
+        boot_fail("cannot read %s", path);
+    }
+    return data;
+}
+
+/* A copy that stopped part way is told now (o2n/romfs_expect.h), before the
+   game ends itself at a missing file. */
+static bool check_romfs(void)
+{
+    const O2nDump *dump = &g_boot.dump;
+    char dir[O2N_PATH_MAX], why[200];
+    o2n_strlcpy(dir, dump->romfs, sizeof(dir));
+    if (!dir[0]) {
+        /* No folder, or it would have been found: beside exefs. */
+        const char *name = strrchr(dump->exefs, '/');
+        if (name) {
+            snprintf(dir, sizeof(dir), "%.*s/romfs", (int)(name - dump->exefs), dump->exefs);
+        }
+    }
+    return o2n_romfs_expect_check(dir, why, sizeof(why)) || boot_fail("%s", why);
+}
+
+static void log_npdm(const O2nNpdm *np)
+{
+    O2N_INFO("npdm \"%s\" program %016lx: %s, %s-bit, address space %u, main thread prio %u core "
+             "%u stack 0x%x, threads prio %u..%u cores %u..%u, system resource 0x%x",
+             np->name, LU(np->program_id), np->switch2 ? "Switch 2" : "Switch 1",
+             np->is_64bit ? "64" : "32", np->address_space, np->main_priority, np->main_core,
+             np->main_stack_size, np->highest_priority, np->lowest_priority, np->min_core,
+             np->max_core, np->system_resource);
+}
+
+/* What the game's program asks for: its main thread, its address space. */
+static bool read_npdm(void)
+{
+    char why[128];
+    size_t len;
+    uint8_t *data = read_exefs("main.npdm", &len, 0);
+    if (!data) {
+        return false;
+    }
+    const int bad = o2n_npdm_parse(data, len, &g_boot.npdm, why, sizeof(why));
+    free(data);
+    if (bad) {
+        return boot_fail("main.npdm: %s", why);
+    }
+    log_npdm(&g_boot.npdm);
+    return g_boot.npdm.is_64bit || boot_fail("32-bit programs are not supported");
+}
+
+bool boot_find_game(void)
+{
+    const O2nDump *dump = &g_boot.dump;
+    snprintf(g_boot.dir, sizeof(g_boot.dir), "%s/%s", O2N_GAMES_DIR, g_boot.game);
+    o2n_nvn_set_game_dir(g_boot.dir); /* where the shader pack is */
+    if (o2n_dump_discover(g_boot.dir, &g_boot.dump, g_boot.err, g_boot.errsz) != 0) {
+        O2N_ERR("boot failed: %s", g_boot.err);
+        return false;
+    }
+    O2N_INFO("exefs %s (version %u), romfs %s", dump->exefs, dump->exefs_version,
+             dump->romfs[0] ? dump->romfs : "(none)");
+    return check_romfs() && read_npdm();
+}
+
+/* --- the modules, in the heap ------------------------------------------------- */
+
+static bool lay_out_modules(void)
+{
+    for (uint32_t k = 0; k < g_boot.dump.module_count; k++) {
+        const char *name = g_boot.dump.modules[k];
+        O2nNsoHeader header;
+        char why[128];
+        size_t len;
+        uint8_t *head = read_exefs(name, &len, O2N_NSO_HEADER_SIZE);
+        if (!head) {
+            return false;
+        }
+        const bool good =
+            o2n_nso_parse(head, O2N_NSO_HEADER_SIZE, len, &header, why, sizeof(why)) == 0;
+        free(head);
+        if (!good) {
+            return boot_fail("%s: %s", name, why);
+        }
+        o2n_layout_add(&g_boot.lay, name, &header);
+    }
+    return true;
+}
+
+/* From the card to its place in the heap. */
+static bool unpack_module(const O2nModuleLayout *ml)
+{
+    char why[128];
+    size_t len;
+    uint8_t *file = read_exefs(ml->name, &len, 0);
+    if (!file) {
+        return false;
+    }
+    const int bad = o2n_nso_load(&ml->hdr, file, len, boot_image(ml), ml->size, why, sizeof(why));
+    free(file);
+    return !bad || boot_fail("%s: %s", ml->name, why);
+}
+
+/* Unpacks a module and adds the words that the rewriter will need for it. */
+static bool load_module(const O2nModuleLayout *ml, uint64_t *patch_words)
+{
+    O2nRewriteStats found;
+    char id[33];
+    const u64 begun = armGetSystemTick();
+    if (!unpack_module(ml)) {
+        return false;
+    }
+    o2n_rewrite_scan((const uint32_t *)(const void *)boot_image(ml),
+                     ml->hdr.seg[0].size / sizeof(uint32_t), &g_boot.opt, &found);
+    o2n_build_id_hex(ml->hdr.module_id, id);
+    const uint32_t *sites = found.sites;
+    O2N_INFO("%-8s build %s at +0x%08lx size 0x%08lx: ret_pac %u nop %u rcpc %u lse %u svc "
+             "%u tick %u (read+load+scan %lu ms)",
+             ml->name, id, LU(ml->offset), LU(ml->size), sites[O2N_SITE_RET_PAC],
+             sites[O2N_SITE_NOP], sites[O2N_SITE_RCPC], sites[O2N_SITE_LSE], sites[O2N_SITE_SVC],
+             sites[O2N_SITE_TICK], LU(armTicksToNs(armGetSystemTick() - begun) / 1000000));
+    if (found.unsupported) {
+        return boot_fail("%s: %u instruction(s) the rewriter cannot translate; first %08x at "
+                         "text+0x%x",
+                         ml->name, found.unsupported, found.first_unsupported_insn,
+                         found.first_unsupported_off);
+    }
+    o2n_logfile_pump();
+    *patch_words += found.patch_words;
+    return true;
+}
+
+/* The recording buffer ends the runtime's part of the heap, so the game's
+   starts after it. The graphics service gives it to am once the game runs
+   (gfx_service.c), when no cleanup can shrink the heap any more. */
+static void reserve_recording(void)
+{
+    const uint64_t with = g_boot.extra + O2N_VIDEO_CAPTURE_BYTES;
+    const Result rc = o2n_heap_set_extra(with, NULL);
+    if (R_FAILED(rc)) {
+        O2N_ERR("video_capture: no 0x%lx bytes for the recording buffer (0x%x); recording is "
+                "off",
+                LU(O2N_VIDEO_CAPTURE_BYTES), rc);
+        return;
+    }
+    g_boot.record = g_boot.src + g_boot.extra;
+    g_boot.extra = with;
+    O2N_INFO("video_capture: 0x%lx bytes set aside for the recording buffer",
+             LU(O2N_VIDEO_CAPTURE_BYTES));
+}
+
+/* Unpacks all of them into heap of their own, and says how many words the patch
+   area needs. */
+static bool fill_modules(uint64_t bytes, uint64_t *patch_words)
+{
+    const O2nArenaLayout *lay = &g_boot.lay;
+    g_boot.extra = O2N_ALIGN_UP(bytes, O2N_HEAP_ALIGN);
+    const Result rc = o2n_heap_set_extra(g_boot.extra, &g_boot.src);
+    if (R_FAILED(rc)) {
+        return boot_fail("heap for 0x%lx bytes of modules: 0x%x", LU(g_boot.extra), rc);
+    }
+    g_boot.heap = true;
+    memset((void *)g_boot.src, 0, bytes);
+    g_boot.opt.gate_entry = (uint64_t)(uintptr_t)&o2n_svc_trampoline;
+    g_boot.opt.scale_ticks = g_boot.npdm.switch2;
+    *patch_words = 0;
+    for (const O2nModuleLayout *ml = lay->mod; ml < lay->mod + lay->count; ml++) {
+        if (!load_module(ml, patch_words)) {
+            return false;
+        }
+    }
+    return boot_patch_words(patch_words);
+}
+
+/* The patch area follows the modules, and the main thread's stack follows it. */
+static bool add_patch_area_and_stack(uint64_t used)
+{
+    const O2nArenaLayout *lay = &g_boot.lay;
+    const uint32_t asked = g_boot.npdm.main_stack_size;
+    g_boot.stack_src = g_boot.src + lay->total_size;
+    g_boot.stack_size = O2N_ALIGN_UP(asked ? asked : STACK_DEFAULT, 0x1000);
+    const uint64_t bytes = O2N_ALIGN_UP(lay->total_size + g_boot.stack_size, O2N_HEAP_ALIGN);
+    if (bytes > g_boot.extra) {
+        const Result rc = o2n_heap_set_extra(bytes, NULL);
+        if (R_FAILED(rc)) {
+            return boot_fail("heap for patch area and stack (0x%lx bytes): 0x%x", LU(bytes), rc);
+        }
+        g_boot.extra = bytes;
+    }
+    memset((void *)(g_boot.src + used), 0, bytes - used);
+    return true;
+}
+
+/* In two steps: how much the patch area takes shows only in the code. */
+bool boot_load_modules(void)
+{
+    O2nArenaLayout *lay = &g_boot.lay;
+    uint64_t patch_words;
+    if (!lay_out_modules()) {
+        return false;
+    }
+    boot_log_memory("before load");
+    o2n_logfile_pump();
+
+    const O2nModuleLayout *last = &lay->mod[lay->count - 1];
+    const uint64_t modules = last->offset + last->size;
+    if (!fill_modules(modules, &patch_words)) {
+        return false;
+    }
+    o2n_layout_finish(lay, patch_words);
+    if (!add_patch_area_and_stack(modules)) {
+        return false;
+    }
+    if (g_boot.cfg->video_capture) {
+        reserve_recording();
+    }
+    O2N_INFO("arena 0x%lx bytes (patch area 0x%lx at +0x%lx), stack 0x%lx", LU(lay->total_size),
+             LU(lay->patch_size), LU(lay->patch_offset), LU(g_boot.stack_size));
+    return true;
+}
