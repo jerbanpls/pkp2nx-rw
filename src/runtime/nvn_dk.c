@@ -9218,14 +9218,27 @@ void o2n_nvn_set_marks(bool wanted)
     g_mk.on = g_mk_want = wanted;
 }
 
+/* Where both sides find a block's memory; false without a block. */
+static bool mem_open(DkMemBlock mb, DkGpuAddr *gpu, void **cpu)
+{
+    if (!mb) {
+        return false;
+    }
+    *gpu = dkMemBlockGetGpuAddr(mb);
+    *cpu = dkMemBlockGetCpuAddr(mb);
+    return true;
+}
+
 /* The memory of the marks, with the first one. */
 static SELDOM bool mk_init(void)
 {
-    const uint32_t uncached = DkMemBlockFlags_CpuUncached;
+    const uint32_t cpu_reads = DkMemBlockFlags_CpuUncached;
+    void *ring, *args;
     g_mk.w = calloc(MK_N, sizeof(*g_mk.w));
-    g_mk.mb = g_mk.w ? queue_mem(MK_N * sizeof(ProgSlot), uncached | DkMemBlockFlags_GpuCached)
-                     : NULL;
-    if (!g_mk.mb) {
+    if (g_mk.w) {
+        g_mk.mb = queue_mem(MK_N * sizeof(ProgSlot), cpu_reads | DkMemBlockFlags_GpuCached);
+    }
+    if (!mem_open(g_mk.mb, &g_mk.gpu, &ring)) {
         g_mk_want = false;
         g_mk.failed = true;
         O2N_ERR("NVN: gpu_marks is off, as there is no memory for the marks");
@@ -9233,13 +9246,11 @@ static SELDOM bool mk_init(void)
         g_mk.w = NULL;
         return false;
     }
-    g_mk.gpu = dkMemBlockGetGpuAddr(g_mk.mb);
-    g_mk.cpu = dkMemBlockGetCpuAddr(g_mk.mb);
-    memset((void *)g_mk.cpu, 0, MK_N * sizeof(ProgSlot));
-    g_mk.amb = queue_mem(MK_N * sizeof(*g_mk.acpu), uncached | DkMemBlockFlags_GpuUncached);
-    if (g_mk.amb) {
-        g_mk.agpu = dkMemBlockGetGpuAddr(g_mk.amb);
-        g_mk.acpu = dkMemBlockGetCpuAddr(g_mk.amb);
+    g_mk.cpu = memset(ring, 0, MK_N * sizeof(ProgSlot));
+    /* Without this one the marks do, but for the arguments the GPU found. */
+    g_mk.amb = queue_mem(MK_N * sizeof(*g_mk.acpu), cpu_reads | DkMemBlockFlags_GpuUncached);
+    if (mem_open(g_mk.amb, &g_mk.agpu, &args)) {
+        g_mk.acpu = args;
     }
     O2N_INFO("NVN: gpu_marks: from now on the GPU finishes all earlier work before each draw and "
              "dispatch and writes a timestamp, in a ring of %u. After a GPU fault the report names "
@@ -9329,42 +9340,54 @@ static inline void mk_counts(uint32_t count, uint32_t inst)
     }
 }
 
+/* The arguments of mark s's indirect work, at m->ind: what memory has now,
+   then what the GPU found. */
+static void mk_args_lines(const struct MkSlot *m, uint32_t s)
+{
+    _Static_assert(MK_ARGS == 5, "both lines name five words");
+    uint32_t a[MK_ARGS];
+    const uint8_t *now = gpu_cpu_any(m->ind, sizeof(a));
+    if (now) {
+        armDCacheFlush((void *)(uintptr_t)now, sizeof(a));
+        memcpy(a, now, sizeof(a));
+        O2N_ERR("NVN: gpu_marks:   now 0x%lx has these arguments for it: %x %x %x %x %x",
+                LU(m->ind), a[0], a[1], a[2], a[3], a[4]);
+    } else {
+        O2N_ERR("NVN: gpu_marks:   no CPU address for its arguments, 0x%lx", LU(m->ind));
+    }
+    if (!g_mk.acpu) {
+        return;
+    }
+    uint32_t unwritten = 0; /* words still as mk_indirect left them */
+    for (uint32_t i = 0; i < MK_ARGS; i++) {
+        a[i] = g_mk.acpu[s % MK_N][i];
+        unwritten += a[i] == ~0u;
+    }
+    O2N_ERR("NVN: gpu_marks:   and just before it began the GPU read %x %x %x %x %x%s",
+            a[0], a[1], a[2], a[3], a[4],
+            unwritten == MK_ARGS ? " (all ones: not copied)" : "");
+}
+
 /* One mark in a fault report; what: passed or not. */
 static void mk_line(const char *what, uint32_t s)
 {
     const struct MkSlot *m = &g_mk.w[s % MK_N];
+    const uint32_t queue = m->q + 1u;
     if (m->at) {
         O2N_ERR("NVN: gpu_marks: %s mark: %u, %s (on queue %u, record %lu came before it)", what, s,
-                k_mk_at[m->at], m->q + 1u, (unsigned long)m->rec);
+                k_mk_at[m->at], queue, LU(m->rec));
         return;
+    }
+    char geometry[40] = "";
+    if (m->g) {
+        o2n_snprintf(geometry, sizeof(geometry), ", geometry %016lx", LU(m->g));
     }
     O2N_ERR("NVN: gpu_marks: %s mark: %u; after it queue %u ran record %lu (%s %016lx "
-            "%016lx%s%.*lx; %u x %u)",
-            what, s, m->q + 1u, (unsigned long)m->rec, m->a ? "draw" : "dispatch",
-            (unsigned long)m->a, (unsigned long)m->b, m->g ? ", geometry " : "", m->g ? 16 : 0,
-            (unsigned long)m->g, m->count, m->inst);
-    if (!m->ind) {
-        return;
-    }
-    /* The arguments: what memory has now, then what the GPU found. */
-    const uint8_t *now = gpu_cpu_any(m->ind, MK_ARGS * 4);
-    if (now) {
-        uint32_t a[MK_ARGS];
-        armDCacheFlush((void *)(uintptr_t)now, sizeof(a));
-        memcpy(a, now, sizeof(a));
-        O2N_ERR("NVN: gpu_marks:   now 0x%lx has these arguments for it: %x %x %x %x %x",
-                (unsigned long)m->ind, a[0], a[1], a[2], a[3], a[4]);
-    } else {
-        O2N_ERR("NVN: gpu_marks:   no CPU address for its arguments, 0x%lx", (unsigned long)m->ind);
-    }
-    if (g_mk.acpu) {
-        uint32_t c[MK_ARGS], all = ~0u;
-        for (uint32_t i = 0; i < MK_ARGS; i++) {
-            c[i] = g_mk.acpu[s % MK_N][i];
-            all &= c[i];
-        }
-        O2N_ERR("NVN: gpu_marks:   and just before it began the GPU read %x %x %x %x %x%s",
-                c[0], c[1], c[2], c[3], c[4], all == ~0u ? " (all ones: not copied)" : "");
+            "%016lx%s; %u x %u)",
+            what, s, queue, LU(m->rec), m->a ? "draw" : "dispatch", LU(m->a), LU(m->b), geometry,
+            m->count, m->inst);
+    if (m->ind) {
+        mk_args_lines(m, s);
     }
 }
 
