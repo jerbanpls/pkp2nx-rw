@@ -343,63 +343,62 @@ static void view_swizzle(DkImageView *out, const uint8_t swizzle[4])
     out->swizzle[3] = (DkImageSwizzle)swizzle[3];
 }
 
+/* The levels a view sets. The image starts at the texture's level cut
+   (texture_size): the range moves down by that, and at least one level of it
+   stays. A count of 0 (all the rest) stays 0. */
+static void view_levels(DkImageView *out, const NvnView *v, uint32_t cut)
+{
+    const uint32_t from = v->base_level, to = from + v->nlevels;
+    const uint32_t first = from > cut ? from - cut : 0;
+    const uint32_t left = to > cut + first ? to - cut - first : 1;
+    out->mipLevelOffset = (uint8_t)first;
+    out->mipLevelCount = v->nlevels ? (uint8_t)left : 0;
+}
+
 /* The deko3d view of texture slot tex: what the texture itself was made
    with, then what the game's view v (may be NULL) sets over it. */
 bool o2n_nvn_view(uint32_t tex, const NvnView *v, DkImageView *out)
 {
-    NvnTexHost *host = nvn_tex_host(tex);
-    if (!(host && host->ok)) {
+    static const NvnView nothing_set;
+    const NvnTexHost *const h = nvn_tex_host(tex);
+    if (!h || !h->ok) {
         return false;
     }
+    v = v ? v : &nothing_set;
+    dkImageViewDefaults(out, &h->img);
 
-    dkImageViewDefaults(out, &host->img);
-    if (host->dsmode) {
+    const uint8_t *swizzle = h->has_swizzle ? h->swizzle : NULL;
+    bool stencil = h->dsmode != 0;
+    if (v->set & NVN_VIEW_DSMODE) {
+        stencil = v->dsmode != 0;
+        out->dsSource = DkDsSource_Depth;
+    }
+    if (stencil) {
         out->dsSource = DkDsSource_Stencil;
     }
-    if (host->has_swizzle) {
-        view_swizzle(out, host->swizzle);
+    if (v->set & NVN_VIEW_SWIZZLE) {
+        swizzle = v->swizzle;
     }
-    if (!v) {
-        return true;
+    if (swizzle) {
+        view_swizzle(out, swizzle);
     }
-
-    uint32_t set = v->set;
-    if (set & NVN_VIEW_SWIZZLE) {
-        view_swizzle(out, v->swizzle);
-    }
-    if (set & NVN_VIEW_DSMODE) {
-        out->dsSource = v->dsmode ? DkDsSource_Stencil : DkDsSource_Depth;
-    }
-    if (set & NVN_VIEW_FORMAT) {
-        const O2nNvnFormat *other = o2n_nvn_format(v->format);
-        uint32_t image = other ? other->image : 0;
-        if (image) { /* else the texture's own format stays */
-            out->format = (DkImageFormat)image;
+    if (v->set & NVN_VIEW_FORMAT) {
+        const O2nNvnFormat *f = o2n_nvn_format(v->format);
+        if (f && f->image) { /* else the texture's own format stays */
+            out->format = (DkImageFormat)f->image;
         }
     }
     /* Texels in a row cannot be seen as a tiled image, nor the reverse. */
-    if ((set & NVN_VIEW_TARGET) && v->target < NVN_TARGET_BUFFER && !host->buffer) {
+    const bool in_row = h->buffer || v->target >= NVN_TARGET_BUFFER;
+    if ((v->set & NVN_VIEW_TARGET) && !in_row) {
         out->type = (DkImageType)(v->target + 1);
     }
-    if (set & NVN_VIEW_LAYERS) {
+    if (v->set & NVN_VIEW_LAYERS) {
         out->layerOffset = v->min_layer;
         out->layerCount = v->nlayers;
     }
-    if (set & NVN_VIEW_LEVELS) {
-        uint32_t first = v->base_level, count = v->nlevels;
-        if (host->cut) {
-            /* The image starts at the texture's level host->cut
-               (texture_size): shift the range, and keep at least one level of
-               it. A count of 0 (all the rest) stays 0. */
-            uint32_t stop = first + count;
-            first = first > host->cut ? first - host->cut : 0;
-            stop = stop > host->cut ? stop - host->cut : 0;
-            if (count) {
-                count = stop > first ? stop - first : 1;
-            }
-        }
-        out->mipLevelOffset = (uint8_t)first;
-        out->mipLevelCount = (uint8_t)count;
+    if (v->set & NVN_VIEW_LEVELS) {
+        view_levels(out, v, h->cut);
     }
     return true;
 }
@@ -4205,55 +4204,84 @@ static bool cut_allowed(const uint8_t *mem, bool cpu)
            o2n_nvn_may_drop((uint64_t)(uintptr_t)mem);
 }
 
+/* The first level whose longer side fits the limit, for a chain whose level 0
+   does not fit; the last level if none does. */
+static uint32_t first_level_within(uint32_t side, uint32_t limit, uint32_t levels)
+{
+    uint32_t level = 1;
+    while (level + 1 < levels && side >> level > limit) {
+        level++;
+    }
+    return level;
+}
+
+/* The bytes in front of level `cut` in the layout full of t's whole chain; 0
+   if t cannot be cut there. The levels left out, as a chain of their own, and
+   the rest have to make up the whole, both in whole GOBs. */
+static uint64_t cut_offset(const NvnTex *t, const DkImageLayout *full, uint32_t cut)
+{
+    NvnTex part = *t;
+    DkImageLayout l;
+    part.levels = (int32_t)cut;
+    if (!o2n_nvn_layout(&part, &l)) {
+        return 0;
+    }
+    const uint64_t front = dkImageLayoutGetSize(&l);
+    part.levels = t->levels;
+    part.cut = (uint8_t)cut;
+    if (!o2n_nvn_layout_cut(&part, &l)) {
+        return 0;
+    }
+    const uint64_t rest = dkImageLayoutGetSize(&l), all = dkImageLayoutGetSize(full);
+    const bool gobs = front % 512 == 0 && dkImageLayoutGetAlignment(full) == 512 &&
+                      dkImageLayoutGetAlignment(&l) == 512;
+    if (gobs && front + rest == all) {
+        return front;
+    }
+    ONCE("NVN: a %ux%u texture (format 0x%x, %d levels) is not made smaller: beginning with "
+         "level %u the layout differs from that of a texture of that size (0x%lx + 0x%lx of "
+         "0x%lx bytes)",
+         at_least_one(t->width), at_least_one(t->height), t->format, t->levels, cut,
+         (unsigned long)front, (unsigned long)rest, (unsigned long)all);
+    return 0;
+}
+
+/* Whether the n bytes at p begin with data. Memory never mapped has none, and
+   is not touched. */
+static bool data_there(const uint8_t *p, uint64_t n)
+{
+    n = n < SIG_BYTES ? n : SIG_BYTES;
+    return page_mapped(p) && page_mapped(p + n - 1) && head_sig(p, n) != 0;
+}
+
 /* The level a new texture starts at, 0: it keeps all of its chain, whose
    layout is full. *skip: the bytes of the levels before. */
 static uint32_t tex_cut(const NvnTex *t, const DkImageLayout *full, uint64_t *skip)
 {
     *skip = 0;
-    const NvnPool *p = t->pool;
-    uint32_t w = at_least_one(t->width), h = at_least_one(t->height), side = w > h ? w : h;
-    uint32_t limit = tex_limit(w, h);
-    if (!limit || side <= limit || t->target != NVN_TARGET_2D || t->levels < 2 ||
-        t->samples > 1 || !p || !p->mem || t->off < 0 || !cut_asset(t, p)) {
+    const uint32_t w = at_least_one(t->width), h = at_least_one(t->height);
+    const uint32_t longer = w > h ? w : h, limit = tex_limit(w, h);
+    const bool too_long = limit && longer > limit;
+    if (!too_long || t->target != NVN_TARGET_2D || t->levels < 2 || t->samples > 1) {
         return 0;
     }
-    bool cpu = !(p->flags & NVN_POOL_CPU_NO_ACCESS);
-    if (!cut_allowed(p->mem + t->off, cpu)) {
+    const NvnPool *const p = t->pool;
+    if (!p || !p->mem || t->off < 0 || !cut_asset(t, p)) {
         return 0;
     }
-    uint32_t cut = 1;
-    while (side >> cut > limit && cut + 1 < (uint32_t)t->levels) {
-        cut++;
-    }
-
-    /* The levels left out, as a chain, and the rest have to make up the whole
-       chain, both in whole GOBs. */
-    NvnTex before = *t, rest = *t;
-    before.levels = (int32_t)cut;
-    rest.cut = (uint8_t)cut;
-    DkImageLayout lbefore, lrest;
-    if (!o2n_nvn_layout(&before, &lbefore) || !o2n_nvn_layout_cut(&rest, &lrest)) {
+    const uint8_t *const storage = p->mem + t->off;
+    const bool cpu = !(p->flags & NVN_POOL_CPU_NO_ACCESS);
+    if (!cut_allowed(storage, cpu)) {
         return 0;
     }
-    uint64_t lead = dkImageLayoutGetSize(&lbefore), kept = dkImageLayoutGetSize(&lrest);
-    uint64_t all = dkImageLayoutGetSize(full);
-    if (lead + kept != all || (lead & 511) || dkImageLayoutGetAlignment(full) != 512 ||
-        dkImageLayoutGetAlignment(&lrest) != 512) {
-        ONCE("NVN: a %ux%u texture (format 0x%x, %d levels) is not made smaller: beginning with "
-             "level %u the layout differs from that of a texture of that size (0x%lx + 0x%lx of "
-             "0x%lx bytes)",
-             w, h, t->format, t->levels, cut, (unsigned long)lead, (unsigned long)kept,
-             (unsigned long)all);
+    const uint32_t cut = first_level_within(longer, limit, (uint32_t)t->levels);
+    const uint64_t front = cut_offset(t, full, cut);
+    /* In a pool the CPU sees, data that is not there yet would be written over
+       the memory given back. */
+    if (!front || (cpu && !data_there(storage + front, dkImageLayoutGetSize(full) - front))) {
         return 0;
     }
-    if (cpu) {
-        const uint8_t *data = p->mem + t->off + lead;
-        uint64_t n = kept < SIG_BYTES ? kept : SIG_BYTES;
-        if (!page_mapped(data) || !page_mapped(data + n - 1) || !head_sig(data, n)) {
-            return 0; /* no data yet */
-        }
-    }
-    *skip = lead;
+    *skip = front;
     return cut;
 }
 
@@ -4479,19 +4507,21 @@ static NvnTexelSite *texel_site(const NvnTex *t, uint64_t lr, uint32_t kind)
 static void texel_count(const NvnTex *t, const NvnCopyRegion *r, uint64_t lr, bool read,
                         uint32_t how, uint64_t start)
 {
-    uint64_t ns = armTicksToNs(armGetSystemTick() - start);
-    NvnTexelSite *e = texel_site(t, lr, (uint32_t)read | how << 1);
-    if (!e) {
+    const uint64_t took = armTicksToNs(armGetSystemTick() - start);
+    const NvnCopyRegion none = {0}, *const region = r ? r : &none;
+    const int32_t w = region->width, h = region->height;
+    NvnTexelSite *const site = texel_site(t, lr, how << 1 | (read ? 1u : 0u));
+    if (site) {
+        site->rw = (uint32_t)w;
+        site->rh = (uint32_t)h;
+        COUNT(site->calls, 1);
+        COUNT(site->calls_all, 1);
+        COUNT(site->ns, took);
+        if (w > 0 && h > 0) {
+            COUNT(site->texels, (uint64_t)w * (uint64_t)h);
+        }
+    } else {
         COUNT(g_nvn_texel_sites_full, 1);
-        return;
-    }
-    e->rw = r ? (uint32_t)r->width : 0;
-    e->rh = r ? (uint32_t)r->height : 0;
-    COUNT(e->calls, 1);
-    COUNT(e->calls_all, 1);
-    COUNT(e->ns, ns);
-    if (r && r->width > 0 && r->height > 0) {
-        COUNT(e->texels, (uint64_t)r->width * (uint64_t)r->height);
     }
 }
 
@@ -4579,36 +4609,45 @@ static const char *bl_tex(const NvnTex *t, const NvnView *v, const NvnCopyRegion
     return NULL;
 }
 
+/* A line for each of the first 8 textures that bl_tex refuses, which stay
+   with the GPU. */
+static void bl_refused_log(const NvnTex *t, const NvnCopyRegion *r, const char *why)
+{
+    static uint32_t lines;
+    static const NvnCopyRegion none;
+    NvnTexHost *const h = t && t->magic == NVN_TEX_MAGIC ? nvn_tex_host(t->slot) : NULL;
+    if (!h || h->bl_why || __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) >= 8) {
+        return;
+    }
+    h->bl_why = 1;
+    r = r ? r : &none;
+    O2N_INFO("NVN: texture %u (%dx%d, format 0x%x, target %u, %d sample(s)): its texels are "
+             "still read through the GPU: %s (region %d,%d,%d %dx%dx%d)",
+             t->slot, t->width, t->height, t->format, t->target, t->samples, why, r->x, r->y, r->z,
+             r->width, r->height, r->depth);
+}
+
 /* nvnTextureReadTexels by the CPU, if the texture is known to allow it. */
 static bool bl_cpu_read(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, void *out)
 {
     BlTex b;
-    const char *why = bl_tex(t, v, r, &b);
-    if (why) {
-        static uint32_t lines; /* a line for each of the first 8 such textures */
-        NvnTexHost *h = t && t->magic == NVN_TEX_MAGIC ? nvn_tex_host(t->slot) : NULL;
-        if (h && !h->bl_why && __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 8) {
-            const NvnCopyRegion none = {0}, *g = r ? r : &none;
-            h->bl_why = 1;
-            O2N_INFO("NVN: texture %u (%dx%d, format 0x%x, target %u, %d sample(s)): its texels "
-                     "are still read through the GPU: %s (region %d,%d,%d %dx%dx%d)",
-                     t->slot, t->width, t->height, t->format, t->target, t->samples, why, g->x,
-                     g->y, g->z, g->width, g->height, g->depth);
+    const char *const refused = bl_tex(t, v, r, &b);
+    if (refused) {
+        bl_refused_log(t, r, refused);
+        return false;
+    }
+    const bool known = __atomic_load_n(&b.h->bl_state, __ATOMIC_ACQUIRE) == BL_CPU;
+    if (known) {
+        const uint32_t tile = b.h->bl_tile_h;
+        if (t->pool->flags & NVN_POOL_CPU_CACHED) {
+            /* The CPU may still hold lines from before the GPU wrote. */
+            const uint64_t tiled = o2n_bl_size(b.width, b.rows, tile), all = t->storage_size;
+            dcache_flush((void *)b.base, all < tiled ? all : tiled);
         }
-        return false;
+        o2n_bl_read(b.base, b.width, tile, (uint32_t)r->x * b.texel, (uint32_t)r->y,
+                    (uint32_t)r->width * b.texel, (uint32_t)r->height, out);
     }
-    if (__atomic_load_n(&b.h->bl_state, __ATOMIC_ACQUIRE) != BL_CPU) {
-        return false;
-    }
-    uint32_t tile = b.h->bl_tile_h;
-    if (t->pool->flags & NVN_POOL_CPU_CACHED) {
-        /* Lines from before the GPU wrote. */
-        uint64_t n = o2n_bl_size(b.width, b.rows, tile);
-        dcache_flush((void *)b.base, n < t->storage_size ? n : t->storage_size);
-    }
-    o2n_bl_read(b.base, b.width, tile, (uint32_t)r->x * b.texel, (uint32_t)r->y,
-                (uint32_t)r->width * b.texel, (uint32_t)r->height, out);
-    return true;
+    return known;
 }
 
 /* Whether this read, by the GPU, can settle the texture (bl_check): it takes
@@ -4709,42 +4748,42 @@ static void nvnTextureWriteTexels(const NvnTex *t, const NvnView *v, const NvnCo
                                   const void *src)
 {
     const uint64_t start = armGetSystemTick();
-    const uint64_t lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
     tex_gpu_written(t, "nvnTextureWriteTexels");
+    uint32_t how = TEXELS_LINEAR;
     size_t row, bytes;
-    uint8_t *dst = texel_base(t, r, &row, &bytes);
-    if (dst) {
-        copy_rows(dst, row, src, bytes, bytes, r->height);
-    } else {
+    uint8_t *const dst = texel_base(t, r, &row, &bytes);
+    if (!dst) {
         FIRST("nvnTextureWriteTexels, by the GPU as the texture is block-linear");
-        NvnCall c = {.op = NC_TEXELS, .a = {0, tex_slot(t), 0}, .p = {v, r, src}};
-        rpc(&c);
+        NvnCall copy = {.op = NC_TEXELS, .a = {[1] = tex_slot(t)}, .p = {v, r, src}};
+        rpc(&copy);
+        how = TEXELS_GPU;
+    } else {
+        copy_rows(dst, row, src, bytes, bytes, r->height);
     }
-    texel_count(t, r, lr, false, dst ? TEXELS_LINEAR : TEXELS_GPU, start);
+    texel_count(t, r, (uint64_t)(uintptr_t)__builtin_return_address(0), false, how, start);
 }
 
 /* ReadTexels by a GPU copy on the service thread, which may settle how the
    CPU can do it the next time. */
 static void read_texels_gpu(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, void *out)
 {
+    NvnCall copy = {.op = NC_TEXELS, .a = {[1] = tex_slot(t), [2] = 1}, .p = {v, r}, .out = {out}};
     BlTex b;
-    uint64_t span = bl_check_span(t, v, r, &b);
-    if (span && __atomic_exchange_n(&g_bl_busy, 1, __ATOMIC_ACQUIRE)) {
-        span = 0;
+    const uint64_t span = bl_check_span(t, v, r, &b);
+    const bool check = span && !__atomic_exchange_n(&g_bl_busy, 1, __ATOMIC_ACQUIRE);
+    if (check) { /* also copy the storage's first bytes */
+        copy.out[1] = g_bl_raw;
+        copy.a[3] = (uint64_t)(uintptr_t)b.base;
+        copy.a[4] = span;
     }
-    NvnCall c = {.op = NC_TEXELS, .a = {0, tex_slot(t), 1}, .p = {v, r}, .out = {out}};
-    if (span) { /* also copy the storage's first bytes */
-        c.a[3] = (uint64_t)(uintptr_t)b.base;
-        c.a[4] = span;
-        c.out[1] = g_bl_raw;
+    const bool done = rpc(&copy) == 0;
+    if (!check) {
+        return;
     }
-    rpc(&c);
-    if (span) {
-        if (!c.result) {
-            bl_check(t, &b, out, span);
-        }
-        __atomic_store_n(&g_bl_busy, 0, __ATOMIC_RELEASE);
+    if (done) {
+        bl_check(t, &b, out, span);
     }
+    __atomic_store_n(&g_bl_busy, 0, __ATOMIC_RELEASE);
 }
 
 static void nvnTextureReadTexels(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r,
@@ -4947,6 +4986,20 @@ static NvnRegEntry *reg_entry(bool image, uint32_t id)
     return reg_in_page(image, page, id);
 }
 
+/* Whether the layers of such a texture can be chosen by a view. */
+static bool layered_target(uint32_t target)
+{
+    switch (target) {
+    case NVN_TARGET_1D_ARRAY:
+    case NVN_TARGET_2D_ARRAY:
+    case NVN_TARGET_2D_MULTISAMPLE_ARRAY:
+    case NVN_TARGET_CUBEMAP_ARRAY:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* Keeps a view that is about to be registered inside its image: deko3d's
    release build checks nothing there (for targets and copies nvn_dk.c
    view_fits does). A layer offset past the end makes the descriptor start
@@ -4956,36 +5009,34 @@ static NvnRegEntry *reg_entry(bool image, uint32_t id)
 static void view_keep_inside(uint32_t slot, const NvnView *v, DkImageView *view)
 {
     const NvnTexHost *h = v ? nvn_tex_host(slot) : NULL;
-    if (!(h && h->ok)) {
+    if (!h || !h->ok) {
         return; /* without a game view it is the image's own */
     }
     const uint32_t layer = view->layerOffset, layers = view->layerCount;
     const uint32_t level = view->mipLevelOffset;
-    const bool array = h->target == NVN_TARGET_1D_ARRAY || h->target == NVN_TARGET_2D_ARRAY ||
-                       h->target == NVN_TARGET_2D_MULTISAMPLE_ARRAY ||
-                       h->target == NVN_TARGET_CUBEMAP_ARRAY;
-    bool changed = false;
-    if ((v->set & NVN_VIEW_LAYERS) && array && h->layers) {
-        uint32_t first = layer < h->layers ? layer : h->layers - 1;
-        uint32_t count = layer >= h->layers           ? 1
-                         : layer + layers > h->layers ? h->layers - layer
-                                                      : layers;
-        changed = first != layer || count != layers || layer >= h->layers;
-        view->layerOffset = (uint16_t)first;
-        view->layerCount = (uint16_t)count;
+    bool cut = false;
+    if ((v->set & NVN_VIEW_LAYERS) && h->layers && layered_target(h->target)) {
+        if (layer >= h->layers) { /* all outside: the last one instead */
+            view->layerOffset = (uint16_t)(h->layers - 1);
+            view->layerCount = 1;
+            cut = true;
+        } else if (layers > h->layers - layer) {
+            view->layerCount = (uint16_t)(h->layers - layer);
+            cut = true;
+        }
     }
     if ((v->set & NVN_VIEW_LEVELS) && h->levels && level >= h->levels) {
         view->mipLevelOffset = (uint8_t)(h->levels - 1);
         view->mipLevelCount = 1;
-        changed = true;
+        cut = true;
     }
-    static uint32_t lines;
-    if (changed && __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 16) {
-        O2N_ERR("NVN: texture %u (%ux%u, format 0x%x, target %u, pool %u) has %u layers and %u "
-                "levels, and the game registers a view of layers %u+%u and levels from %u on: cut "
-                "to what the image has, as deko3d checks nothing",
-                slot, h->width, h->height, h->format, h->target, h->pool, h->layers, h->levels,
-                layer, layers, level);
+    if (cut) {
+        LOG_SOME(16, O2N_ERR,
+                 "NVN: texture %u (%ux%u, format 0x%x, target %u, pool %u) has %u layers and %u "
+                 "levels, and the game registers a view of layers %u+%u and levels from %u on: "
+                 "cut to what the image has, as deko3d checks nothing",
+                 slot, h->width, h->height, h->format, h->target, h->pool, h->layers, h->levels,
+                 layer, layers, level);
     }
 }
 
