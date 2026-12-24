@@ -6707,8 +6707,7 @@ static void live_step(void)
     __atomic_store_n(&g_live_word, size, __ATOMIC_RELEASE);
     const bool down = g_live.at > was;
     uint64_t n = COUNT(g_live_moves[!down], 1);
-    const bool power_of_two = (n & (n - 1)) == 0;
-    if (n <= 8 || power_of_two) {
+    if (log_due(n, 8)) {
         O2N_INFO("NVN: the live scene size goes %s to %ux%u (time %u): the GPU took %lu.%lu ms "
                  "for a frame, counted for a display of 60 Hz",
                  down ? "down" : "up", (unsigned)(uint32_t)size, (unsigned)(size >> 32),
@@ -6809,6 +6808,10 @@ static unsigned long ft_us(uint64_t t0, uint64_t tick)
     return tick > t0 ? (unsigned long)(armTicksToNs(tick - t0) / 1000u) : 0;
 }
 
+/* A line about event e of the round that began at t0. */
+#define FT_LINE(text, ...)                                                                         \
+    O2N_INFO("frame trace: +%lu.%03lu ms " text, FT_AT(e->tick), ##__VA_ARGS__)
+
 static void ft_print_counted(const FtEvent *e, uint64_t t0)
 {
     uint32_t all[FT_COUNTED], any = 0;
@@ -6833,93 +6836,88 @@ static void ft_print_service(const FtEvent *e, uint64_t t0)
     const uint32_t an = a >> 24, aus = a & 0xFFFFFFu, bn = b >> 24, bus = b & 0xFFFFFFu;
     switch (e->kind) {
     case FT_SV_FRAME:
-        O2N_INFO("frame trace: +%lu.%03lu ms service thread: GPU time of the frame presented "
-                 "%u.%03u ms ago: %u.%03u ms",
-                 FT_AT(e->tick), FT_MS(b), FT_MS(a));
+        FT_LINE("service thread: GPU time of the frame presented %u.%03u ms ago: %u.%03u ms",
+                FT_MS(b), FT_MS(a));
         break;
     case FT_SV_LOAD:
-        O2N_INFO("frame trace: +%lu.%03lu ms service thread: in it, %u shader(s) loaded: "
-                 "%u.%03u ms, of which the shader pack's file took %u.%03u ms",
-                 FT_AT(e->tick), an, FT_MS(aus), FT_MS(b));
+        FT_LINE("service thread: in it, %u shader(s) loaded: %u.%03u ms, of which the shader "
+                "pack's file took %u.%03u ms",
+                an, FT_MS(aus), FT_MS(b));
         break;
     case FT_SV_GPU:
-        O2N_INFO("frame trace: +%lu.%03lu ms service thread: in it, %u hand-over(s) to the GPU: "
-                 "%u.%03u ms, and %u new GPU block(s): %u.%03u ms",
-                 FT_AT(e->tick), an, FT_MS(aus), bn, FT_MS(bus));
+        FT_LINE("service thread: in it, %u hand-over(s) to the GPU: %u.%03u ms, and %u new GPU "
+                "block(s): %u.%03u ms",
+                an, FT_MS(aus), bn, FT_MS(bus));
         break;
     case FT_SV_CPU:
-        O2N_INFO("frame trace: +%lu.%03lu ms service thread: in it, CPU time %u.%03u ms, waits "
-                 "for free command memory %u.%03u ms",
-                 FT_AT(e->tick), FT_MS(a), FT_MS(b));
+        FT_LINE("service thread: in it, CPU time %u.%03u ms, waits for free command memory "
+                "%u.%03u ms",
+                FT_MS(a), FT_MS(b));
         break;
     case FT_SV_REPLAY:
-        O2N_INFO("frame trace: +%lu.%03lu ms service thread: a submit of %u list(s) replayed in "
-                 "%u.%03u ms",
-                 FT_AT(e->tick), a, FT_MS(b));
+        FT_LINE("service thread: a submit of %u list(s) replayed in %u.%03u ms", a, FT_MS(b));
         break;
     case FT_SV_ACQUIRE:
-        O2N_INFO("frame trace: +%lu.%03lu ms service thread: swapchain image %u for a present, "
-                 "after a wait of %u.%03u ms",
-                 FT_AT(e->tick), b, FT_MS(a));
+        FT_LINE("service thread: swapchain image %u for a present, after a wait of %u.%03u ms", b,
+                FT_MS(a));
         break;
     default:
         break;
     }
 }
 
+/* who: a mark for calls of other threads than the gate's, or "". */
 static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
 {
-    static const char *const waited[4] = {"already signalled", "signalled", "timed out",
-                                          "failed"};
+    static const char *const k_wait_end[] = {
+        [NVN_SYNC_ALREADY_SIGNALED] = "already signalled",
+        [NVN_SYNC_CONDITION_SATISFIED] = "signalled",
+        [NVN_SYNC_TIMEOUT_EXPIRED] = "timed out",
+        [NVN_SYNC_FAILED] = "failed",
+    };
     const uint32_t a = e->a, b = e->b;
     switch (e->kind) {
-    case FT_GATE:
-        if (g_ft_steps) {
-            O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u starts, to make more than one "
-                     "step%s",
-                     FT_AT(e->tick), b, who);
-        } else {
-            O2N_INFO("frame trace: +%lu.%03lu ms gate: frame %u %s%s", FT_AT(e->tick), b,
-                     a ? "is shown" : "is not shown", who);
-        }
+    case FT_GATE: /* a: shown; b: the frame's number */
+        FT_LINE("gate: frame %u %s%s", b,
+                g_ft_steps ? "starts, to make more than one step"
+                : a        ? "is shown"
+                           : "is not shown",
+                who);
         break;
-    case FT_STEPS:
-        O2N_INFO("frame trace: +%lu.%03lu ms frame of %u step(s), begun %u.%03u ms after the one "
-                 "before it%s",
-                 FT_AT(e->tick), a, FT_MS(b), who);
+    case FT_STEPS: /* a: how many; b: us since the frame before began */
+        FT_LINE("frame of %u step(s), begun %u.%03u ms after the one before it%s", a, FT_MS(b),
+                who);
         break;
     case FT_FENCE:
-        O2N_INFO("frame trace: +%lu.%03lu ms fence for sync %u%s%s", FT_AT(e->tick), a,
-                 b ? " (in a shown frame)" : "", who);
+        FT_LINE("fence for sync %u%s%s", a, b ? " (in a shown frame)" : "", who);
         break;
-    case FT_WAIT:
-        O2N_INFO("frame trace: +%lu.%03lu ms sync %u is waited for, %u ms at most; a %s fenced it "
-                 "last, and %u of its fences are queued but not run%s%s",
-                 FT_AT(e->tick), a, b >> 16,
-                 b & 2 ? "shown frame" : "frame not shown or another thread", b >> 8 & 0xFF,
-                 b & 1 ? "; a wait of a frame not shown" : "", who);
+    case FT_WAIT: { /* b: ms << 16 | fences queued << 8 | flags */
+        const uint32_t ms = b >> 16, queued = b >> 8 & 0xFF;
+        FT_LINE("sync %u is waited for, %u ms at most; a %s fenced it last, and %u of its fences "
+                "are queued but not run%s%s",
+                a, ms, b & 2 ? "shown frame" : "frame not shown or another thread", queued,
+                b & 1 ? "; a wait of a frame not shown" : "", who);
         break;
-    case FT_WAITED:
-        O2N_INFO("frame trace: +%lu.%03lu ms end of that wait: %s, %u.%03u ms after it began%s",
-                 FT_AT(e->tick), waited[a % 4], FT_MS(b), who);
+    }
+    case FT_WAITED: /* a: the wait's result; b: us it took */
+        FT_LINE("end of that wait: %s, %u.%03u ms after it began%s", k_wait_end[a & 3], FT_MS(b),
+                who);
         break;
     case FT_QWAIT:
-        O2N_INFO("frame trace: +%lu.%03lu ms the queue waits for sync %u%s", FT_AT(e->tick), a,
-                 who);
+        FT_LINE("the queue waits for sync %u%s", a, who);
         break;
     case FT_SUBMIT:
-        O2N_INFO("frame trace: +%lu.%03lu ms submit of %u list(s)%s%s", FT_AT(e->tick), a,
-                 b & NVN_SUBMIT_UNSHOWN ? ", frame not shown" : "", who);
+        FT_LINE("submit of %u list(s)%s%s", a,
+                b & NVN_SUBMIT_UNSHOWN ? ", frame not shown" : "", who);
         break;
     case FT_ACQUIRE:
-        O2N_INFO("frame trace: +%lu.%03lu ms the game has its window texture (sync %u)%s",
-                 FT_AT(e->tick), a, who);
+        FT_LINE("the game has its window texture (sync %u)%s", a, who);
         break;
     case FT_PRESENT:
-        O2N_INFO("frame trace: +%lu.%03lu ms present%s", FT_AT(e->tick), who);
+        FT_LINE("present%s", who);
         break;
     case FT_FINISH:
-        O2N_INFO("frame trace: +%lu.%03lu ms queue finish%s", FT_AT(e->tick), who);
+        FT_LINE("queue finish%s", who);
         break;
     default:
         ft_print_service(e, t0);
@@ -6927,52 +6925,70 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
     }
 }
 
+/* Prints the round that has just ended. */
 static void ft_print(void)
 {
-    uint32_t n = g_ft_n < FT_EVENTS ? g_ft_n : FT_EVENTS;
-    if (!n) {
+    const uint32_t calls = g_ft_n;
+    const bool full = calls >= FT_EVENTS;
+    const FtEvent *const end = &g_ft[full ? FT_EVENTS : calls];
+    if (!calls) {
         return;
     }
     const uint64_t t0 = g_ft[0].tick, gate = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
     O2N_INFO("frame trace %u: %u calls, the first in %s %u%s (ms count from there; a mark shows "
              "calls by other threads)",
-             g_ft_rounds + g_ft_step_rounds + 1, n,
+             1 + g_ft_rounds + g_ft_step_rounds, (uint32_t)(end - g_ft),
              g_ft_steps ? "the frame of several steps" : "the gate's frame", g_ft[0].b,
-             n == FT_EVENTS ? "; the table was full" : "");
-    for (uint32_t i = 0; i < n; i++) {
-        ft_print_counted(&g_ft[i], t0);
-        ft_print_event(&g_ft[i], t0, g_ft[i].tls == gate ? "" : " (another thread)");
+             full ? "; the table was full" : "");
+    for (const FtEvent *e = g_ft; e < end; e++) {
+        ft_print_counted(e, t0);
+        ft_print_event(e, t0, e->tls != gate ? " (another thread)" : "");
     }
 }
 
-/* From the present gate, at the start of each frame. steps: the frame before
-   was one of several steps. A round of the gate's frames starts at one that is
-   not shown, so that it holds whole pairs; one of the others at a frame after
+/* Whether a round is due that starts at this frame; *of_steps: of frames of
+   several steps. A round of the gate's frames starts at one that is not
+   shown, so that it holds whole pairs; one of the others at a frame after
    such a frame (they are all shown). */
+static bool ft_round_due(bool show, bool steps, bool *of_steps)
+{
+    const bool gate_due = g_ft_rounds < FT_ROUNDS && g_pg_frames.frames >= k_ft_at[g_ft_rounds];
+    const bool steps_due =
+        g_ft_step_rounds < FT_STEP_ROUNDS && g_ft_step_frames >= k_ft_steps_at[g_ft_step_rounds];
+    *of_steps = show || !gate_due;
+    return *of_steps ? steps && steps_due : true;
+}
+
+/* From the present gate, at the start of each frame. steps: the frame before
+   was one of several steps. */
 static void ft_gate(bool show, bool steps)
 {
     if (!g_o2n_gfx.diagnostics) {
         return;
     }
-    g_ft_step_frames += steps;
-    if (!g_ft_on) {
-        bool gate_round = !show && g_ft_rounds < FT_ROUNDS &&
-                          g_pg_frames.frames >= k_ft_at[g_ft_rounds];
-        bool step_round = steps && g_ft_step_rounds < FT_STEP_ROUNDS &&
-                          g_ft_step_frames >= k_ft_steps_at[g_ft_step_rounds];
-        if (!gate_round && !step_round) {
-            return;
-        }
-        g_ft_steps = !gate_round;
+    g_ft_step_frames += steps ? 1 : 0;
+    bool of_steps;
+    if (!g_ft_on && ft_round_due(show, steps, &of_steps)) {
+        g_ft_steps = of_steps;
         g_ft_gates = 0;
         g_ft_n = 0;
         __atomic_store_n(&g_ft_on, 1u, __ATOMIC_RELEASE);
     }
-    ft_ev(FT_GATE, show, g_ft_steps ? g_ft_step_frames : (uint32_t)g_pg_frames.frames);
-    if (++g_ft_gates == FT_GATES) {
-        __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
-        ft_print();
-        *(g_ft_steps ? &g_ft_step_rounds : &g_ft_rounds) += 1;
+    if (!g_ft_on) {
+        return;
+    }
+    const uint64_t frame = g_ft_steps ? g_ft_step_frames : g_pg_frames.frames;
+    ft_ev(FT_GATE, show, (uint32_t)frame);
+    g_ft_gates++;
+    if (g_ft_gates < FT_GATES) {
+        return;
+    }
+    __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
+    ft_print();
+    if (g_ft_steps) {
+        g_ft_step_rounds++;
+    } else {
+        g_ft_rounds++;
     }
 }
 
@@ -6997,36 +7013,39 @@ bool nvn_ft_active(void)
 
 /* --- presents --------------------------------------------------------------------------------------- */
 
+/* Whether something else holds this frame to the limit already: the present
+   gate, whose k is chosen for it, and frames of several steps, both by how
+   long nvn_dk.c present_frame keeps them on the display; and with
+   gpu_present_wait = game a present interval that is slow enough at 60 Hz.
+   There the game waits for its window texture, and a sleep here would count
+   as its own work if it picks its frame rate by that. */
+static bool present_held(int32_t interval, uint32_t fps)
+{
+    if ((g_fs_on || g_pg_on) && __atomic_exchange_n(&g_pg_seen, 0u, __ATOMIC_ACQ_REL)) {
+        return true;
+    }
+    return g_nvn_present_game && interval > 0 && (uint64_t)interval * fps >= 60u &&
+           __atomic_load_n(&g_nvn_post.on, __ATOMIC_ACQUIRE);
+}
+
 /* fps_limit: the presenting thread sleeps until its place in a fixed schedule
    before it hands the present over. Not the service thread, which all game
-   threads need. No sleep for frames something else already holds to the
-   limit: those of the present gate, whose k is chosen for it, and of several
-   steps, both by how long nvn_dk.c present_frame keeps them on the display;
-   and with gpu_present_wait = game those of a present interval that is slow
-   enough at 60 Hz. There the game waits for its window texture, and a sleep
-   here would count as its own work if it picks its frame rate by that. */
+   threads need. */
 static void present_limit(int32_t interval)
 {
-    static O2nFpsLimit limit;
+    static O2nFpsLimit pace;
     const uint32_t fps = g_o2n_gfx.fps_limit;
-    if (!fps) {
+    if (!fps || present_held(interval, fps)) {
         return;
     }
-    if ((g_fs_on || g_pg_on) && __atomic_exchange_n(&g_pg_seen, 0u, __ATOMIC_ACQ_REL)) {
-        return; /* held by the present gate or its steps */
-    }
-    const bool slow_enough = interval > 0 && (uint64_t)interval * fps >= 60u;
-    if (g_nvn_present_game && slow_enough && __atomic_load_n(&g_nvn_post.on, __ATOMIC_ACQUIRE)) {
-        return;
-    }
-    if (!limit.interval) {
-        limit.interval = armGetSystemTickFreq() / fps;
+    if (!pace.interval) {
+        pace.interval = armGetSystemTickFreq() / fps;
         O2N_INFO("NVN: fps_limit: at most %u frames a second", fps);
     }
-    uint64_t wait = o2n_fps_limit_wait(&limit, armGetSystemTick());
-    if (wait) {
-        svcSleepThread((int64_t)armTicksToNs(wait));
-        COUNT(g_o2n_gfx.limit_ticks, wait);
+    const uint64_t early = o2n_fps_limit_wait(&pace, armGetSystemTick());
+    if (early) {
+        svcSleepThread((int64_t)armTicksToNs(early));
+        COUNT(g_o2n_gfx.limit_ticks, early);
     }
 }
 
