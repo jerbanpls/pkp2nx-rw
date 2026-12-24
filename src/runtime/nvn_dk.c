@@ -19713,38 +19713,33 @@ static void fp_texel_sites_log(uint64_t frames)
 /* The name of entry i of the pass table. */
 static void fp_pass_name(uint32_t i, char *name, size_t size)
 {
-    const O2nPassEnt *e = &g_fp.pt.e[i];
-    const O2nPassShape *s = &e->shape;
-    switch (i) {
-    case O2N_PT_NONE:
-        snprintf(name, size, "before the first render-target bind");
-        return;
-    case O2N_PT_OTHER:
-        snprintf(name, size, "sets that found no entry (%u kept)", O2N_PT_SHAPES - O2N_PT_FIRST);
-        return;
-    case O2N_PT_LATE:
-        snprintf(name, size, "whatever came after a frame's last timestamp");
-        return;
-    default:
-        break;
-    }
-    if (s->cs) {
-        snprintf(name, size, "compute shader %016lx", UL(s->cs));
-        return;
-    }
-    /* Targets the game makes anew at each resolution step share an entry: the
-       sizes they had since the last summary. */
+    const O2nPassEnt *const e = &g_fp.pt.e[i];
+    const O2nPassShape *const s = &e->shape;
     Text t = text_in(name, size);
-    if (e->sz_max_w && (e->sz_min_w != e->sz_max_w || e->sz_min_h != e->sz_max_h)) {
-        text_add(&t, "%ux%u..%ux%u", e->sz_min_w, e->sz_min_h, e->sz_max_w, e->sz_max_h);
+    if (i == O2N_PT_NONE) {
+        text_add(&t, "before the first render-target bind");
+    } else if (i == O2N_PT_OTHER) {
+        text_add(&t, "sets that found no entry (%u kept)", O2N_PT_SHAPES - O2N_PT_FIRST);
+    } else if (i == O2N_PT_LATE) {
+        text_add(&t, "whatever came after a frame's last timestamp");
+    } else if (s->cs) {
+        text_add(&t, "compute shader %016lx", UL(s->cs));
     } else {
-        text_add(&t, "%ux%u", s->w, s->h);
-    }
-    if (s->ncolor) {
-        text_add(&t, " %u colour (0x%x)%s #%u", s->ncolor, s->cfmt, s->dfmt ? " + depth" : "",
-                 s->nth + 1);
-    } else {
-        text_add(&t, " depth only (0x%x) #%u", s->dfmt, s->nth + 1);
+        /* Targets the game makes anew at each resolution step share an entry:
+           the sizes they had since the last summary, once there were two. */
+        const Size2 lo = {e->sz_min_w, e->sz_min_h}, hi = {e->sz_max_w, e->sz_max_h};
+        const bool several = hi.w && (lo.w != hi.w || lo.h != hi.h);
+        if (several) {
+            text_add(&t, "%ux%u..%ux%u", lo.w, lo.h, hi.w, hi.h);
+        } else {
+            text_add(&t, "%ux%u", s->w, s->h);
+        }
+        if (s->ncolor) {
+            text_add(&t, " %u colour (0x%x)%s", s->ncolor, s->cfmt, s->dfmt ? " + depth" : "");
+        } else {
+            text_add(&t, " depth only (0x%x)", s->dfmt);
+        }
+        text_add(&t, " #%u", s->nth + 1);
     }
 }
 
@@ -20307,54 +20302,77 @@ static void fp_lock_spin_log(uint64_t n)
                   TENTHS(moved * 10 / n));
 }
 
-/* gpu_frame_ahead and gpu_sync_ahead. */
+/* The place of the largest of n counts, the first of equal ones. */
+static uint32_t largest_at(const uint64_t *count, uint32_t n)
+{
+    uint32_t at = 0;
+    for (uint32_t i = 1; i < n; i++) {
+        at = count[i] > count[at] ? i : at;
+    }
+    return at;
+}
+
+/* The calls that most often let the GPU catch up, three at most, by name. */
+static void fp_settle_ops(char *buf, size_t size)
+{
+    uint64_t left[NC_OPS];
+    memcpy(left, g_fa_settle_op, sizeof(left));
+    Text t = text_in(buf, size);
+    for (uint32_t k = 0; k < 3 && text_room(&t, 32); k++) {
+        const uint32_t op = largest_at(left, NC_OPS);
+        if (!left[op]) {
+            break;
+        }
+        const char *const name = op ? k_nc_names[op] : NULL;
+        text_add(&t, "%s%s %lu", k ? ", " : "", name ? name : "other", UL(left[op]));
+        left[op] = 0;
+    }
+    if (!t.len) {
+        text_add(&t, "none");
+    }
+}
+
+/* gpu_frame_ahead. */
+static void fp_frame_ahead_log(uint64_t n)
+{
+    const bool on = __atomic_load_n(&g_nvn_fa_on, __ATOMIC_RELAXED);
+    char ops[96];
+    fp_settle_ops(ops, sizeof(ops));
+    /* scripts/pacing.py reads this one, so it has to fit one log line. */
+    O2N_INFO("frame pacing: %lu.%lu waits a frame for its fence ended ahead of the GPU (sync "
+             "%u), %lu.%lu service calls a frame let the GPU catch up, for %lu.%lu ms; this "
+             "was %s in these frames (gpu_frame_ahead %s)",
+             TENTHS(__atomic_load_n(&g_nvn_fa_answers, __ATOMIC_RELAXED) * 10 / n),
+             (unsigned)__atomic_load_n(&g_nvn_fa_slot, __ATOMIC_RELAXED),
+             TENTHS(g_nvn_fa_settles * 10 / n), TENTHS(ms10(g_nvn_fa_settle_ticks, n)),
+             on ? "on" : "off",
+             mode_name(g_fa_mode, O2N_FRAME_AHEAD_OFF, O2N_FRAME_AHEAD_ALTERNATE));
+    O2N_INFO("frame pacing: frame ahead: not answered early: %lu.%lu waits a frame as the frame "
+             "before was not done, %lu.%lu as a later fence was on its queue; the service "
+             "calls that waited most: %s",
+             TENTHS(__atomic_load_n(&g_nvn_fa_prev_waits, __ATOMIC_RELAXED) * 10 / n),
+             TENTHS(__atomic_load_n(&g_nvn_fa_later, __ATOMIC_RELAXED) * 10 / n), ops);
+}
+
+/* gpu_sync_ahead. */
+static void fp_sync_ahead_log(uint64_t n)
+{
+    O2N_INFO_LONG("frame pacing: sync ahead (gpu_sync_ahead %s, %s in these frames): %lu.%lu "
+                  "waits a frame on the syncs of frames not shown ended before the GPU passed "
+                  "their fence; %lu.%lu service calls a frame, %lu.%lu ms, had to wait for "
+                  "that GPU work",
+                  mode_name(g_sync_ahead_mode, O2N_SYNC_AHEAD_OFF, O2N_SYNC_AHEAD_ALTERNATE),
+                  g_sync_ahead ? "on" : "off", TENTHS(g_sa_answers * 10 / n),
+                  TENTHS(g_sa_settles * 10 / n), TENTHS(ms10(g_sa_ticks, n)));
+}
+
 static void fp_ahead_log(uint64_t n)
 {
     if (g_fa_mode != O2N_FRAME_AHEAD_OFF) {
-        /* The three kinds of call that settled most. */
-        char buf[96];
-        Text ops = text_in(buf, sizeof(buf));
-        uint64_t left[NC_OPS];
-        for (uint32_t op = 0; op < NC_OPS; op++) {
-            left[op] = g_fa_settle_op[op];
-        }
-        for (uint32_t k = 0; k < 3 && text_room(&ops, 32); k++) {
-            uint32_t best = 0;
-            for (uint32_t op = 1; op < NC_OPS; op++) {
-                best = left[op] > left[best] ? op : best;
-            }
-            if (!left[best]) {
-                break;
-            }
-            text_add(&ops, "%s%s %lu", k ? ", " : "",
-                     best && k_nc_names[best] ? k_nc_names[best] : "other", UL(left[best]));
-            left[best] = 0;
-        }
-        const bool on = __atomic_load_n(&g_nvn_fa_on, __ATOMIC_RELAXED);
-        /* scripts/pacing.py reads this one, so it has to fit one log line. */
-        O2N_INFO("frame pacing: %lu.%lu waits a frame for its fence ended ahead of the GPU (sync "
-                 "%u), %lu.%lu service calls a frame let the GPU catch up, for %lu.%lu ms; this "
-                 "was %s in these frames (gpu_frame_ahead %s)",
-                 TENTHS(__atomic_load_n(&g_nvn_fa_answers, __ATOMIC_RELAXED) * 10 / n),
-                 (unsigned)__atomic_load_n(&g_nvn_fa_slot, __ATOMIC_RELAXED),
-                 TENTHS(g_nvn_fa_settles * 10 / n), TENTHS(ms10(g_nvn_fa_settle_ticks, n)),
-                 on ? "on" : "off",
-                 mode_name(g_fa_mode, O2N_FRAME_AHEAD_OFF, O2N_FRAME_AHEAD_ALTERNATE));
-        O2N_INFO("frame pacing: frame ahead: not answered early: %lu.%lu waits a frame as the frame "
-                 "before was not done, %lu.%lu as a later fence was on its queue; the service "
-                 "calls that waited most: %s",
-                 TENTHS(__atomic_load_n(&g_nvn_fa_prev_waits, __ATOMIC_RELAXED) * 10 / n),
-                 TENTHS(__atomic_load_n(&g_nvn_fa_later, __ATOMIC_RELAXED) * 10 / n),
-                 ops.len ? buf : "none");
+        fp_frame_ahead_log(n);
     }
     if (g_sync_ahead_mode != O2N_SYNC_AHEAD_OFF) {
-        O2N_INFO_LONG("frame pacing: sync ahead (gpu_sync_ahead %s, %s in these frames): %lu.%lu "
-                      "waits a frame on the syncs of frames not shown ended before the GPU passed "
-                      "their fence; %lu.%lu service calls a frame, %lu.%lu ms, had to wait for "
-                      "that GPU work",
-                      mode_name(g_sync_ahead_mode, O2N_SYNC_AHEAD_OFF, O2N_SYNC_AHEAD_ALTERNATE),
-                      g_sync_ahead ? "on" : "off", TENTHS(g_sa_answers * 10 / n),
-                      TENTHS(g_sa_settles * 10 / n), TENTHS(ms10(g_sa_ticks, n)));
+        fp_sync_ahead_log(n);
     }
 }
 
@@ -20627,31 +20645,31 @@ static bool thread_ticks(Handle h, uint64_t *ticks)
     return true;
 }
 
-/* Each core's idle ticks. The kernel tells them only on the core itself, so
-   this thread goes to every core and then back to its own mask. Core 3 is
-   open to it only if the title's NPDM says so: *has3. */
+/* Core c's idle ticks, which the kernel tells only on the core itself: this
+   thread goes there and stays. */
+static Result core_idle(uint32_t c, uint64_t *ticks)
+{
+    const Result there = svcSetThreadCoreMask(CUR_THREAD_HANDLE, (s32)c, 1u << c);
+    return R_FAILED(there) ? there
+                           : svcGetInfo(ticks, InfoType_IdleTickCount, INVALID_HANDLE, c);
+}
+
+/* Each core's idle ticks. Core 3 is open to this thread only if the title's
+   NPDM says so: *has3. */
 static Result cores_idle(uint64_t idle[4], bool *has3)
 {
+    s32 home = 0;
+    u64 mask = 0;
     *has3 = false;
-    s32 own_core = 0;
-    u64 own_mask = 0;
-    Result rc = svcGetThreadCoreMask(&own_core, &own_mask, CUR_THREAD_HANDLE);
+    Result rc = svcGetThreadCoreMask(&home, &mask, CUR_THREAD_HANDLE);
     if (R_FAILED(rc)) {
         return rc;
     }
-    for (int c = 0; c < 4; c++) {
-        Result r = svcSetThreadCoreMask(CUR_THREAD_HANDLE, c, 1u << c);
-        if (R_SUCCEEDED(r)) {
-            r = svcGetInfo(&idle[c], InfoType_IdleTickCount, INVALID_HANDLE, (u64)c);
-        }
-        if (c == 3) {
-            *has3 = R_SUCCEEDED(r);
-        } else if (R_FAILED(r)) {
-            rc = r;
-            break;
-        }
+    for (uint32_t c = 0; c < 3 && R_SUCCEEDED(rc); c++) {
+        rc = core_idle(c, &idle[c]);
     }
-    svcSetThreadCoreMask(CUR_THREAD_HANDLE, own_core, (u32)own_mask);
+    *has3 = R_SUCCEEDED(rc) && R_SUCCEEDED(core_idle(3, &idle[3]));
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, home, (u32)mask);
     return rc;
 }
 
@@ -22810,6 +22828,16 @@ static void gpu_channel_log(const char *who, DkQueue dq)
     }
 }
 
+/* What a notification says when there is no error info, or none with a type:
+   0 nothing, 0x100 an error it does not name. */
+static int notified_error(const NvNotification *n, bool named)
+{
+    if (!n->status) {
+        return 0;
+    }
+    return named && n->info32 ? (int)n->info32 : 0x100;
+}
+
 /* Asks the driver, with the ioctls described at gpu_channel_log, what went
    wrong on the channel of queue qi. The answer is 0 for nothing and -1 if it
    cannot be read. Otherwise it is an NvError type (page fault 1, method error
@@ -22818,30 +22846,28 @@ static void gpu_channel_log(const char *who, DkQueue dq)
    that is missing too. */
 static int channel_error(uint32_t qi)
 {
-    const NvGpuChannel *ch = channel_of(g_nvn.queues[qi].q);
+    NvNotification n = {0};
+    NvError e = {0};
+    const NvGpuChannel *const ch = channel_of(g_nvn.queues[qi].q);
     if (!ch) {
         ONCE("NVN: queue %u: it is in its error state, but its GPU channel could not be found",
              qi + 1);
         return -1;
     }
-    NvNotification n = {0};
-    Result rc = nvioctlChannel_GetErrorNotification(ch->base.fd, &n);
-    if (R_FAILED(rc)) {
+    const Result told = nvioctlChannel_GetErrorNotification(ch->base.fd, &n);
+    if (R_FAILED(told)) {
         ONCE("NVN: queue %u: could not read what its GPU channel says about the error (0x%x)",
-             qi + 1, rc);
+             qi + 1, told);
         return -1;
     }
-    const int unnamed = n.status ? 0x100 : 0;
-    NvError e = {0};
-    rc = nvioctlChannel_GetErrorInfo(ch->base.fd, &e);
-    if (R_SUCCEEDED(rc)) {
-        return e.type ? (int)e.type : unnamed;
+    const Result asked = nvioctlChannel_GetErrorInfo(ch->base.fd, &e);
+    if (R_FAILED(asked)) { /* 0x275c (IoctlFailed) happens */
+        ONCE("NVN: queue %u: its GPU channel gives no details (0x%x); from the notification: "
+             "status 0x%x, info32 %u, info16 %u",
+             qi + 1, asked, n.status, n.info32, n.info16);
+        return notified_error(&n, true);
     }
-    /* It can fail with 0x275c (IoctlFailed). */
-    ONCE("NVN: queue %u: its GPU channel gives no details (0x%x); from the notification: status "
-         "0x%x, info32 %u, info16 %u",
-         qi + 1, rc, n.status, n.info32, n.info16);
-    return n.status && n.info32 ? (int)n.info32 : unnamed;
+    return e.type ? (int)e.type : notified_error(&n, false);
 }
 
 /* --- how far the GPU got */
@@ -22950,13 +22976,19 @@ void o2n_nvn_gpu_brief(char *out, size_t n)
     }
 }
 
+/* channel_error of a queue that has sent work; -1 for any other. */
+static int sent_error(uint32_t qi)
+{
+    return g_rings[qi].seq ? channel_error(qi) : -1;
+}
+
 /* For the heartbeat too: each queue's channel error ("q1 none q2 error 1": a
    page fault on queue 2's channel). */
 void o2n_nvn_channel_brief(char *out, size_t n)
 {
     Text t = text_in(out, n);
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const int e = g_rings[qi].seq ? channel_error(qi) : -1;
+        const int e = sent_error(qi);
         if (e > 0) {
             text_add(&t, "q%u error %d ", qi + 1, e);
         } else if (e == 0) {
@@ -23012,49 +23044,67 @@ static void mark_records_dump(const struct MkSlot *m)
     }
 }
 
-/* The GPU hangs: all that is known of where. */
+/* What the driver says of queue qi's channel. */
+static void hang_channel(uint32_t qi)
+{
+    char name[24];
+    const int e = sent_error(qi);
+    if (e > 0) {
+        o2n_snprintf(name, sizeof(name), "watchdog: queue %u", qi + 1);
+        gpu_channel_log(name, g_nvn.queues[qi].q);
+    } else if (e == 0) {
+        O2N_ERR("NVN: watchdog: queue %u: no error on its GPU channel, so the GPU still works "
+                "on it or waits",
+                qi + 1);
+    }
+}
+
+static void hang_lists(uint32_t qi)
+{
+    const QueueRing *const r = &g_rings[qi];
+    if (r->seq) {
+        O2N_ERR("NVN: watchdog: queue %u has sent %u lists; the newest 16:", qi + 1, r->seq);
+        list_table_log(qi, r, false);
+    }
+}
+
+/* A queue's oldest list not passed is where it stopped, known without
+   gpu_marks too. All its records (not only FR_DUMP_MAX): room is made in the
+   log ring first. */
+static void hang_records(uint32_t qi)
+{
+    const QueueRing *const r = &g_rings[qi];
+    const uint32_t passed = newest_passed(r, r->seq);
+    if (qi >= FR_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
+        return;
+    }
+    const uint64_t done = r->list_rec[passed % PROG_N];
+    o2n_logfile_pump();
+    fr_dump_range(qi, done + 1, r->list_rec[(passed + 1) % PROG_N],
+                  "the first list that the GPU did not finish", 4096u, false);
+}
+
+static void hang_events(uint32_t qi)
+{
+    event_seen_log(qi, false);
+    event_seen_log(qi, true);
+}
+
+/* The GPU hangs: all that is known of where, each part for all queues. */
 void o2n_nvn_hang_report(void)
 {
-    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const int e = g_rings[qi].seq ? channel_error(qi) : -1;
-        if (!e) {
-            O2N_ERR("NVN: watchdog: queue %u: no error on its GPU channel, so the GPU still works "
-                    "on it or waits",
-                    qi + 1);
-        } else if (e > 0) {
-            char name[24];
-            snprintf(name, sizeof(name), "watchdog: queue %u", qi + 1);
-            gpu_channel_log(name, g_nvn.queues[qi].q);
+    static void (*const k_parts[])(uint32_t qi) = {hang_channel, hang_lists, hang_records,
+                                                   hang_events};
+    for (uint32_t i = 0; i < sizeof(k_parts) / sizeof(k_parts[0]); i++) {
+        for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
+            k_parts[i](qi);
         }
-    }
-    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const QueueRing *const ring = &g_rings[qi];
-        if (!ring->seq) {
-            continue;
-        }
-        O2N_ERR("NVN: watchdog: queue %u has sent %u lists; the newest 16:", qi + 1, ring->seq);
-        list_table_log(qi, ring, false);
-    }
-    /* Each queue's oldest list not passed is where it stopped, known without
-       gpu_marks too. All its records (not only FR_DUMP_MAX): room is made in
-       the log ring first. */
-    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES && qi < FR_QUEUES; qi++) {
-        const QueueRing *r = &g_rings[qi];
-        const uint32_t passed = newest_passed(r, r->seq), stuck = passed + 1;
-        if (passed != ~0u && stuck < r->seq && list_passed(r, stuck) == 0) {
-            o2n_logfile_pump();
-            fr_dump_range(qi, r->list_rec[passed % PROG_N] + 1, r->list_rec[stuck % PROG_N],
-                          "the first list that the GPU did not finish", 4096u, false);
-        }
-    }
-    for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        event_seen_log(qi, false);
-        event_seen_log(qi, true);
     }
     mk_report();
     uint32_t s;
-    if (mk_passed(&s) && !g_mk.w[s % MK_N].at) {
-        mark_records_dump(&g_mk.w[s % MK_N]);
+    const struct MkSlot *const m = mk_passed(&s) ? &g_mk.w[s % MK_N] : NULL;
+    if (m && !m->at) {
+        mark_records_dump(m);
     }
 }
 
@@ -23082,30 +23132,34 @@ static void queue_channel_log(uint32_t qi)
     gpu_channel_log(who, g_nvn.queues[qi].q);
 }
 
+/* The one report of queue qi, which deko3d holds for failed. */
+static void queue_fault_log(uint32_t qi, const struct QueueFault *f)
+{
+    const uint64_t last = g_nvn.queues[qi].records;
+    fault_reporting(true);
+    queue_channel_log(qi);
+    O2N_ERR("NVN: queue %u: replay came as far as record %lu (op %u); at submit %lu its "
+            "channel was found dead (records %lu-%lu had gone out just before)",
+            qi + 1, UL(g_rec_index), g_rec_op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
+    if (g_cap_on) {
+        cap_stop("the GPU channel failed");
+    }
+    if (!f->submit) { /* fault_seen has not dumped them */
+        fr_dump(qi, last > 400 ? last - 400 : 1, last,
+                "what was replayed last when the GPU channel was found dead");
+    }
+    fault_report_end();
+}
+
 /* After a deko3d call failed: each queue deko3d holds for failed, once. */
 static void gpu_error_report(void)
 {
     for (uint32_t qi = 0; qi < NVN_MAX_QUEUES; qi++) {
-        const NvnQueueHost *q = &g_nvn.queues[qi];
-        struct QueueFault *f = &g_fault[qi];
-        if (!q->q || f->logged || !dkQueueIsInErrorState(q->q)) {
-            continue;
+        const DkQueue dq = g_nvn.queues[qi].q;
+        if (dq && !g_fault[qi].logged && dkQueueIsInErrorState(dq)) {
+            g_fault[qi].logged = true;
+            queue_fault_log(qi, &g_fault[qi]);
         }
-        f->logged = true;
-        fault_reporting(true);
-        queue_channel_log(qi);
-        O2N_ERR("NVN: queue %u: replay came as far as record %lu (op %u); at submit %lu its "
-                "channel was found dead (records %lu-%lu had gone out just before)",
-                qi + 1, UL(g_rec_index), g_rec_op, UL(f->submit), UL(f->recs[0]),
-                UL(f->recs[1]));
-        if (g_cap_on) {
-            cap_stop("the GPU channel failed");
-        }
-        if (!f->submit) {
-            fr_dump(qi, q->records > 400 ? q->records - 400 : 1, q->records,
-                    "what was replayed last when the GPU channel was found dead");
-        }
-        fault_report_end();
     }
 }
 
