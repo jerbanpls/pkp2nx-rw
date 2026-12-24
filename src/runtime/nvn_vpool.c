@@ -656,7 +656,6 @@ static struct NvnVPool *vpool_make(uint32_t slot, uint64_t size)
 
 uint32_t o2n_nvn_vpool_reserve(uint32_t slot)
 {
-    NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     if (g_nvn_vp_mode == 2) {
         /* No state: o2n_nvn_vmap may yet make an alias of it. */
         ONCE_INFO("NVN: virtual memory pool %u stays without a GPU range, as GPU page mapping "
@@ -665,20 +664,23 @@ uint32_t o2n_nvn_vpool_reserve(uint32_t slot)
                   slot);
         return k_fail;
     }
+    NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     struct NvnVPool *const vp = vpool_make(slot, h->size);
+    if (vp) {
+        h->vp = vp;
+        h->mb = NULL;
+        h->gpu = vp->at[VIEW_LINEAR];
+        o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
+    }
+    /* Game threads use h from here on, or see that it failed. */
+    __atomic_store_n(&h->state, vp ? 1 : 2, __ATOMIC_RELEASE);
     if (!vp) {
-        __atomic_store_n(&h->state, 2, __ATOMIC_RELEASE);
         return k_fail;
     }
-    const uint64_t gpu = vp->at[VIEW_LINEAR];
-    h->mb = NULL;
-    h->vp = vp;
-    h->gpu = gpu;
-    o2n_nvn_gpu_span_add(slot, gpu, h->size, 0);
-    __atomic_store_n(&h->state, 1, __ATOMIC_RELEASE); /* game threads use h from here on */
+    const uint64_t first = vp->at[VIEW_LINEAR];
     O2N_INFO("NVN: virtual memory pool %u: has the GPU addresses 0x%lx..0x%lx (%s), to be filled "
              "by MapVirtual",
-             slot, UL(gpu), UL(gpu + vp->span), vp->sparse ? "sparse" : "plain");
+             slot, UL(first), UL(first + vp->span), vp->sparse ? "sparse" : "plain");
     return 0;
 }
 
