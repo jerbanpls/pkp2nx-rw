@@ -5,6 +5,7 @@
 #include <string.h>
 #include <switch.h>
 
+#include "commit_priv.h"
 #include "o2n/boot.h"
 #include "o2n/codec.h"
 #include "o2n/commit_boot.h"
@@ -13,6 +14,7 @@
 #include "o2n/heapalias.h"
 #include "o2n/log.h"
 #include "o2n/reclaim.h"
+#include "o2n/util.h"
 #include "o2n/zheat.h"
 #include "o2n/zram.h"
 
@@ -223,8 +225,12 @@ static void touched_check(void) {
 
 /* ---- the store: a record's length in two bytes, then its LZ4 block ---- */
 
+static uint64_t page_addr(uint32_t p) {
+    return g_z.store + (uint64_t)PAGE * p;
+}
+
 static uint8_t *store_at(uint32_t rec) {
-    return (uint8_t *)(uintptr_t)(g_z.store + (uint64_t)(rec - 1u) * PAGE);
+    return (uint8_t *)(uintptr_t)page_addr(rec - 1u);
 }
 
 static uint32_t packed_len(const uint8_t *head) {
@@ -281,23 +287,27 @@ static uint32_t pages_take(uint32_t from, uint32_t end, uint32_t n) {
     return first;
 }
 
+/* The last pages of the store are the reserve. */
+static uint32_t reserve_first(void) {
+    return g_z.npages - ZRAM_RESERVE_PAGES;
+}
+
 /* Of the store without its reserve: on from the last place, then from the start. */
 static uint32_t store_alloc(uint32_t n) {
-    const uint32_t top = g_z.npages - ZRAM_RESERVE_PAGES;
-    uint32_t p = pages_take(g_z.cursor, top, n);
+    uint32_t p = pages_take(g_z.cursor, reserve_first(), n);
     if (p == NO_PAGE && g_z.cursor != 0u)
-        p = pages_take(0u, top, n);
+        p = pages_take(0u, reserve_first(), n);
     if (p != NO_PAGE)
         g_z.cursor = p + n;
     return p;
 }
 
 static uint32_t store_map(uint32_t p, uint32_t n) {
-    return o2n_commit_svc_map(g_z.store + (uint64_t)p * PAGE, (uint64_t)n * PAGE);
+    return o2n_commit_svc_map(page_addr(p), (uint64_t)PAGE * n);
 }
 
 static void store_unmap(uint32_t p, uint32_t n) {
-    (void)o2n_commit_svc_unmap(g_z.store + (uint64_t)p * PAGE, (uint64_t)n * PAGE);
+    (void)o2n_commit_svc_unmap(page_addr(p), (uint64_t)PAGE * n);
 }
 
 /* n pages with memory, or NO_PAGE; count: note in the log's numbers why not. */
@@ -310,10 +320,6 @@ static uint32_t store_room(uint32_t n, bool count) {
     if (count)
         *(p == NO_PAGE ? &g_z.full : &g_z.failed) += 1u;
     return NO_PAGE;
-}
-
-static uint32_t reserve_first(void) {
-    return g_z.npages - ZRAM_RESERVE_PAGES;
 }
 
 /* Writes the block that waits in g_z.out to these pages; its record. */
@@ -978,14 +984,10 @@ void o2n_zram_lap(bool waiting) {
     }
 }
 
-/* Whether the store fits below the side range, free and above the heap's second
-   view. */
+/* Whether the store fits below the side range, above the heap's second view. */
 static bool store_fits(uint64_t base) {
-    MemoryInfo there = {0};
-    u32 page = 0;
-    return base > g_o2n_gate.lazy_alias && !R_FAILED(svcQueryMemory(&there, &page, base)) &&
-           there.type == MemType_Unmapped &&
-           there.addr + there.size >= base + O2N_ZRAM_STORE_SIZE;
+    MemoryInfo mi;
+    return base > g_o2n_gate.lazy_alias && o2n_mem_free_to(base, base + O2N_ZRAM_STORE_SIZE, &mi);
 }
 
 /* The tables of the backoff; without memory for them it stays off. */
@@ -1150,10 +1152,14 @@ void o2n_zram_self_test(void) {
     memset(g_z.was, 0, o2n_commit_bitmap_words(c->cap, c->shift) * sizeof(*g_z.was));
 }
 
-void o2n_zram_log_status(bool final) {
-    if (!g_z.on || (!g_z.made && !g_z.unread && !final))
-        return;
-    uint64_t avg_us = g_z.back ? (g_z.back_ns_total / g_z.back / 1000ull) : 0u;
+/* ---- the status lines ---- */
+
+static uint64_t us(uint64_t ns) {
+    return ns / 1000u;
+}
+
+static void log_totals(bool final) {
+    const uint64_t each_ns = g_z.back != 0u ? g_z.back_ns_total / g_z.back : 0u;
     O2N_INFO_LONG("RAM compression: %lu chunks compressed now in %lu KiB of store; "
                   "%lu made in all (%lu MiB saved at the time), %lu brought back "
                   "(%lu of them not for the first time; longest %lu us, %lu us on average; about %lu touched by another thread meanwhile); "
@@ -1161,81 +1167,64 @@ void o2n_zram_log_status(bool final) {
                   "%lu copies bad; %lu given back without a pause (%lu named by SVCs, %lu held); %lu taken in NVN pools outside GPU blocks; "
                   "probation: %lu put on it, %lu came back warm, %lu given back cold, %u on it now; "
                   "restores at most %u a second, %u holds; squeezed for a thread waiting for memory %lu (%lu of them in the reserve, %lu moved out of it since)%s",
-                  (unsigned long)g_z.now,
-                  (unsigned long)(g_z.store_pages * (PAGE >> 10)),
-                  (unsigned long)g_z.made,
-                  (unsigned long)(g_z.saved >> 20),
-                  (unsigned long)g_z.back,
-                  (unsigned long)g_z.again,
-                  (unsigned long)(g_z.back_ns_max / 1000ull),
-                  (unsigned long)avg_us,
-                  (unsigned long)g_z.touched,
-                  (unsigned long)g_z.laps,
-                  (unsigned long)g_z.small,
-                  (unsigned long)g_z.unread,
-                  (unsigned long)g_z.changed,
-                  (unsigned long)g_z.full,
-                  (unsigned long)g_z.failed,
-                  (unsigned long)g_z.bad,
-                  (unsigned long)g_z.live,
-                  (unsigned long)g_z.named,
-                  (unsigned long)g_z.held,
-                  (unsigned long)g_z.pool_ok,
-                  (unsigned long)g_z.probed,
-                  (unsigned long)g_z.warm,
-                  (unsigned long)g_z.cold,
-                  __atomic_load_n(&g_z.probing, __ATOMIC_RELAXED),
-                  g_z.rate_max,
-                  g_z.holds,
-                  (unsigned long)g_z.squeezed,
-                  (unsigned long)g_z.reserved,
-                  (unsigned long)g_z.tidied,
-                  final ? "; final" : "");
+                  LU(g_z.now), LU(g_z.store_pages * PAGE >> 10), LU(g_z.made), LU(g_z.saved >> 20),
+                  LU(g_z.back), LU(g_z.again), LU(us(g_z.back_ns_max)), LU(us(each_ns)),
+                  LU(g_z.touched), LU(g_z.laps), LU(g_z.small), LU(g_z.unread), LU(g_z.changed),
+                  LU(g_z.full), LU(g_z.failed), LU(g_z.bad), LU(g_z.live), LU(g_z.named),
+                  LU(g_z.held), LU(g_z.pool_ok), LU(g_z.probed), LU(g_z.warm), LU(g_z.cold),
+                  o2n_zram_probing(), g_z.rate_max, g_z.holds, LU(g_z.squeezed),
+                  LU(g_z.reserved), LU(g_z.tidied), final ? "; final" : "");
+}
 
-    if (g_z.heat != NULL) {
-        uint32_t by[O2N_ZHEAT_MAX + 1u] = {0};
-        const uint16_t now = lap_now();
-        for (uint64_t idx = 0, hot = 0; idx < chunk_count(); idx++, hot >>= 1) {
-            if (idx % 64u == 0u)
-                hot = __atomic_load_n(&g_z.hot[idx / 64u], __ATOMIC_ACQUIRE);
-            if ((hot & 1u) != 0u &&
-                o2n_zheat_out(__atomic_load_n(&g_z.until[idx], __ATOMIC_RELAXED), now)) {
-                const uint8_t level = __atomic_load_n(&g_z.heat[idx], __ATOMIC_RELAXED);
-                by[level < O2N_ZHEAT_MAX ? level : O2N_ZHEAT_MAX]++;
-            }
+/* The hot chunks whose wait is not over, by their level. */
+static void log_backoff(void) {
+    const uint16_t now = lap_now();
+    uint32_t by[O2N_ZHEAT_MAX + 1u] = {0};
+    for (uint64_t first = 0; first < chunk_count(); first += 64u) {
+        uint64_t hot = __atomic_load_n(&g_z.hot[first / 64u], __ATOMIC_ACQUIRE);
+        for (; hot != 0u; hot &= hot - 1u) {
+            const uint64_t idx = first + (uint64_t)__builtin_ctzll(hot);
+            if (!o2n_zheat_out(__atomic_load_n(&g_z.until[idx], __ATOMIC_RELAXED), now))
+                continue;
+            const uint8_t level = __atomic_load_n(&g_z.heat[idx], __ATOMIC_RELAXED);
+            by[level < O2N_ZHEAT_MAX ? level : O2N_ZHEAT_MAX]++;
         }
-        O2N_INFO("RAM compression: chunks out now by backoff level (0: never back again): 0 %u, 1 %u, 2 %u, 3 %u, 4 %u, 5 %u",
-                 by[0], by[1], by[2], by[3], by[4], by[5]);
     }
+    O2N_INFO("RAM compression: chunks out now by backoff level (0: never back again): 0 %u, 1 %u, 2 %u, 3 %u, 4 %u, 5 %u",
+             by[0], by[1], by[2], by[3], by[4], by[5]);
+}
 
-    if (g_z.named_now || g_z.unread_now) {
-        static const char *const k_kinds[5] = {
-            "a range held for ldr:ro",
-            "an argument",
-            "the IPC message",
-            "an IPC buffer",
-            "the 256 KiB after a heap address in its message"
-        };
-        uint32_t taken = 0u, without = 0u;
-        o2n_gate_inflight_slots(&taken, &without);
-        const O2nGateNamer *who = &g_z.widest.who;
-        uint32_t ki = who->kind < 5u ? who->kind : 1u;
-        O2N_INFO_LONG("RAM compression: since the last line %lu chunks were not taken because an SVC in flight names them "
-                      "(the widest: svc 0x%x of the thread with TLS 0x%lx, %s, [0x%lx, +0x%lx)) and %lu because the SVCs in flight could not be listed "
-                      "(why 0x%x); in-flight slots taken %u of %u, %u threads without one",
-                      (unsigned long)g_z.named_now,
-                      who->svc,
-                      (unsigned long)who->owner,
-                      k_kinds[ki],
-                      (unsigned long)g_z.widest.at,
-                      (unsigned long)g_z.widest.size,
-                      (unsigned long)g_z.unread_now,
-                      g_z.unread_why,
-                      taken, O2N_GATE_MAX_THREADS, without);
-        g_z.named_now = 0u;
-        g_z.unread_now = 0u;
-        g_z.widest.at = 0u;
-        g_z.widest.size = 0u;
-        g_z.unread_why = 0u;
-    }
+/* What O2nGateNamer.kind stands for. */
+static const char *named_as(uint32_t kind) {
+    static const char *const k_as[] = {"a range held for ldr:ro", "an argument", "the IPC message",
+                                       "an IPC buffer",
+                                       "the 256 KiB after a heap address in its message"};
+    return k_as[kind < O2N_ARRAY_SIZE(k_as) ? kind : 1u];
+}
+
+/* Chunks that SVCs in flight kept here since the last such line. */
+static void log_named(void) {
+    Named *w = &g_z.widest;
+    uint32_t taken = 0u, without = 0u;
+    o2n_gate_inflight_slots(&taken, &without);
+    O2N_INFO_LONG("RAM compression: since the last line %lu chunks were not taken because an SVC in flight names them "
+                  "(the widest: svc 0x%x of the thread with TLS 0x%lx, %s, [0x%lx, +0x%lx)) and %lu because the SVCs in flight could not be listed "
+                  "(why 0x%x); in-flight slots taken %u of %u, %u threads without one",
+                  LU(g_z.named_now), w->who.svc, LU(w->who.owner), named_as(w->who.kind), LU(w->at),
+                  LU(w->size), LU(g_z.unread_now), g_z.unread_why, taken, O2N_GATE_MAX_THREADS,
+                  without);
+    w->at = w->size = 0u; /* the next one is the widest again */
+    g_z.named_now = g_z.unread_now = 0u;
+    g_z.unread_why = 0u;
+}
+
+void o2n_zram_log_status(bool final) {
+    const bool news = g_z.made != 0u || g_z.unread != 0u;
+    if (!g_z.on || !(news || final))
+        return;
+    log_totals(final);
+    if (g_z.heat != NULL)
+        log_backoff();
+    if (g_z.named_now + g_z.unread_now != 0u)
+        log_named();
 }

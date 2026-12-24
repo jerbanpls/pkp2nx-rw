@@ -82,26 +82,36 @@ static TlsSpan find_tls_span(void)
     return span;
 }
 
-/* A free range for the game's heap, outside that span if there is one, and
-   reserved with libnx: *held. 0: none. */
+/* A free, aligned range of the code region, outside `avoid` if given;
+   0: none. Only with the virtmem lock held. */
+static uint64_t free_code_range(uint64_t size, const TlsSpan *avoid)
+{
+    VirtmemReservation *shut = NULL;
+    if (avoid) {
+        shut = virtmemAddReservation(at(avoid->from), avoid->to - avoid->from);
+        if (!shut) {
+            return 0;
+        }
+    }
+    const void *found = virtmemFindCodeMemory(size + BLOCK, CODE_ALIGN);
+    if (shut) {
+        virtmemRemoveReservation(shut);
+    }
+    return O2N_ALIGN_UP((uint64_t)(uintptr_t)found, BLOCK);
+}
+
+/* Where the game's heap goes, reserved with libnx: *held. 0: nowhere. A heap
+   that a TLS page can land in is still better than none. */
 static uint64_t find_game_range(uint64_t size, VirtmemReservation **held)
 {
     const TlsSpan tls = find_tls_span();
-    VirtmemReservation *avoid = NULL;
-    uint64_t g;
+    /* Found and reserved in one go, or another thread's mapping gets there. */
     virtmemLock();
-    if (tls.pages) {
-        avoid = virtmemAddReservation(at(tls.from), tls.to - tls.from);
+    uint64_t g = tls.pages ? free_code_range(size, &tls) : 0;
+    const bool clear = g != 0;
+    if (!clear) {
+        g = free_code_range(size, NULL);
     }
-    g = (uint64_t)(uintptr_t)virtmemFindCodeMemory(size + BLOCK, CODE_ALIGN);
-    if (avoid) {
-        virtmemRemoveReservation(avoid);
-    }
-    const bool clear = avoid && g;
-    if (!g) {
-        g = (uint64_t)(uintptr_t)virtmemFindCodeMemory(size + BLOCK, CODE_ALIGN);
-    }
-    g = O2N_ALIGN_UP(g, BLOCK);
     *held = g ? virtmemAddReservation(at(g), size) : NULL;
     virtmemUnlock();
     if (clear) {
@@ -155,7 +165,7 @@ static uint64_t find_heap(uint64_t heap_size, uint64_t region, uint64_t region_s
         O2N_ERR("lazy memory: a %lu MiB heap does not fit the alias region", LU(heap_size >> 20));
         return 0;
     }
-    if (!o2n_mem_query(b, &mi) || mi.type != MemType_Unmapped || mi.addr + mi.size < end) {
+    if (!o2n_mem_free_to(b, end, &mi)) {
         O2N_ERR("lazy memory: [0x%lx, 0x%lx) is not free (block 0x%lx+0x%lx type 0x%x)", LU(b),
                 LU(end), LU(mi.addr), LU(mi.size), mi.type);
         return 0;
@@ -212,40 +222,36 @@ static Outcome set_up_chunks(uint64_t base, uint64_t size, uint32_t shift,
 }
 
 /* The range below the heap, for the runtime's own mappings: they are given back
-   whole when it is done with them. */
+   whole when it is done with them. Without it the runtime does with less. */
 static void keep_side_range(uint64_t b, uint64_t region)
 {
     MemoryInfo mi;
     const uint64_t side = b - O2N_SIDE_SIZE;
-    if (side > region && o2n_mem_query(side, &mi) && mi.type == MemType_Unmapped &&
-        mi.addr + mi.size >= b && reserve(side, O2N_SIDE_SIZE)) {
-        g_o2n_gate.lazy_side = side;
-        O2N_INFO("lazy memory: side range 0x%lx+0x%lx kept for the runtime's own mappings",
-                 LU(side), LU(O2N_SIDE_SIZE));
+    if (side <= region || !o2n_mem_free_to(side, b, &mi) || !reserve(side, O2N_SIDE_SIZE)) {
+        return;
     }
+    g_o2n_gate.lazy_side = side;
+    O2N_INFO("lazy memory: side range 0x%lx+0x%lx kept for the runtime's own mappings", LU(side),
+             LU(O2N_SIDE_SIZE));
 }
 
-/* What counts on a chunk to read zero when it is mapped (again). */
-static void start_zero_users(bool fresh_zero)
+/* Zero pages can go, as the page mapped later in their place reads zero too. */
+static void start_reclaim(void)
 {
-    if (!fresh_zero) {
-        O2N_INFO("memory reclaim: off (a fresh chunk did not read zero)");
-    } else if (o2n_reclaim_init()) {
+    if (o2n_reclaim_init()) {
         O2N_INFO("memory reclaim: on; below %u MiB free, all-zero heap pages outside the NVN pools "
                  "are given back (a fresh page reads zero)",
                  512u);
     }
-    if (!g_o2n_zero_fill.body) {
-        return;
-    }
-    if (fresh_zero) {
-        __atomic_store_n(&g_o2n_zero_fill.on, 1, __ATOMIC_RELEASE);
-        O2N_INFO("lazy memory: zero fills of %u KiB or more leave never-mapped chunks alone "
-                 "(memset hooked; a fresh chunk reads zero)",
-                 O2N_ZERO_FILL_MIN >> 10);
-    } else {
-        O2N_INFO("lazy memory: zero fills map what they clear (a fresh chunk did not read zero)");
-    }
+}
+
+/* The game's memset (hooked) need not map a chunk only to clear it. */
+static void start_zero_fill(void)
+{
+    __atomic_store_n(&g_o2n_zero_fill.on, 1, __ATOMIC_RELEASE);
+    O2N_INFO("lazy memory: zero fills of %u KiB or more leave never-mapped chunks alone "
+             "(memset hooked; a fresh chunk reads zero)",
+             O2N_ZERO_FILL_MIN >> 10);
 }
 
 bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased)
@@ -292,7 +298,19 @@ bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased)
                  LU(g), LU(size), LU(b), LU(size));
     }
     keep_side_range(b, region);
-    start_zero_users(fresh_zero);
+    const bool hooked = g_o2n_zero_fill.body != 0;
+    if (fresh_zero) {
+        start_reclaim();
+        if (hooked) {
+            start_zero_fill();
+        }
+    } else {
+        O2N_INFO("memory reclaim: off (a fresh chunk did not read zero)");
+        if (hooked) {
+            O2N_INFO("lazy memory: zero fills map what they clear (a fresh chunk did not read "
+                     "zero)");
+        }
+    }
     O2N_INFO("lazy memory: ready: chunks are mapped at their first use in 0x%lx+0x%lx (%lu MiB); "
              "0x%lx bytes of the alias region are left for the game to map itself",
              LU(base), LU(size), LU(size >> 20), LU(b - region));
