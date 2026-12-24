@@ -1329,8 +1329,11 @@ void o2n_nvn_set_shader_depth_off(const uint64_t *keys, uint32_t n)
 
 /* --- shader code memory ----------------------------------------------------------- */
 
-static DkMemBlock g_code[CODE_ARENAS];
-static uint32_t g_code_used[CODE_ARENAS], g_code_size[CODE_ARENAS];
+typedef struct {
+    DkMemBlock mb;
+    uint32_t size, used; /* bytes */
+} CodeBlock;
+static CodeBlock g_code[CODE_ARENAS];
 static uint32_t g_ncode;
 static int32_t g_code_cur = -1; /* the block that takes shaders now, -1: none */
 
@@ -1338,29 +1341,24 @@ static int32_t g_code_cur = -1; /* the block that takes shaders now, -1: none */
    its index, -1 if there is no memory or no place for it. */
 static int32_t code_block(uint32_t size, bool alone)
 {
+    static uint64_t all; /* never freed but with the device */
     if (g_ncode == CODE_ARENAS) {
         ONCE("NVN: shader code memory full (%u blocks)", CODE_ARENAS);
         return -1;
     }
-    DkMemBlockMaker mk;
-    dkMemBlockMakerDefaults(&mk, g_nvn.dev, size);
-    mk.flags = DkMemBlockFlags_Code | DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-    DkMemBlock mb = memblock_create(&mk);
-    if (!mb) {
+    const DkMemBlockMaker maker =
+        block_maker(size, DkMemBlockFlags_Code | DkMemBlockFlags_CpuUncached |
+                              DkMemBlockFlags_GpuCached);
+    CodeBlock *const b = &g_code[g_ncode];
+    *b = (CodeBlock){.mb = memblock_create(&maker), .size = size};
+    if (!b->mb) {
         ONCE("NVN: could not make a block of %u KiB for shader code", size >> 10);
         return -1;
     }
-    const uint32_t b = g_ncode++;
-    g_code[b] = mb;
-    g_code_size[b] = size;
-    g_code_used[b] = 0;
-    uint64_t all = 0;
-    for (uint32_t i = 0; i <= b; i++) {
-        all += g_code_size[i];
-    }
-    O2N_INFO("NVN: shader code block %u (%u KiB%s; %lu KiB in all)", g_ncode, size >> 10,
+    all = g_ncode ? all + size : size;
+    O2N_INFO("NVN: shader code block %u (%u KiB%s; %lu KiB in all)", g_ncode + 1, size >> 10,
              alone ? ", one shader" : "", LU(all >> 10));
-    return (int32_t)b;
+    return (int32_t)g_ncode++;
 }
 
 /* Memory for size bytes of code: at *off of *mb, for good. The GPU fetches
@@ -1373,23 +1371,22 @@ static bool code_alloc(uint32_t size, DkMemBlock *mb, uint32_t *off)
     if (need > CODE_SHADER_MAX) {
         return false;
     }
-    int32_t b = g_code_cur;
-    if (b < 0 || need > g_code_size[b] - g_code_used[b]) {
-        if (need > CODE_BLOCK) {
-            b = code_block((need + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1),
-                           true);
-        } else {
-            b = code_block(CODE_BLOCK, false);
-            g_code_cur = b < 0 ? g_code_cur : b;
+    int32_t at = g_code_cur;
+    if (at < 0 || need > g_code[at].size - g_code[at].used) {
+        const bool alone = need > CODE_BLOCK;
+        at = code_block(alone ? (need + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1)
+                              : CODE_BLOCK,
+                        alone);
+        if (at < 0) {
+            return false;
         }
+        g_code_cur = alone ? g_code_cur : at;
     }
-    const bool room = b >= 0;
-    if (room) {
-        *off = g_code_used[b];
-        g_code_used[b] += size;
-        *mb = g_code[b];
-    }
-    return room;
+    CodeBlock *const b = &g_code[at];
+    *mb = b->mb;
+    *off = b->used;
+    b->used += size;
+    return true;
 }
 
 /* --- diagnostics: shaders a run asked for ------------------------------------------ */
@@ -1486,6 +1483,32 @@ static int u64_cmp(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
+/* Sorts list and leaves each key once; returns how many. */
+static uint32_t keys_sort_unique(uint64_t *list, uint32_t n)
+{
+    qsort(list, n, sizeof(*list), u64_cmp);
+    uint32_t kept = n != 0;
+    for (uint32_t i = 1; i < n; i++) {
+        if (list[i] != list[kept - 1]) {
+            list[kept++] = list[i];
+        }
+    }
+    return kept;
+}
+
+/* The keys in f, a hex number a line, at most max. 0: a line without one. */
+static uint32_t keys_from_file(FILE *f, uint64_t *list, uint32_t max)
+{
+    uint32_t n = 0;
+    for (char line[64]; n < max && fgets(line, sizeof(line), f);) {
+        const uint64_t key = strtoull(line, NULL, 16);
+        if (key) {
+            list[n++] = key;
+        }
+    }
+    return n;
+}
+
 static void warm_read(void)
 {
     char path[O2N_PATH_MAX];
@@ -1499,28 +1522,17 @@ static void warm_read(void)
                  WARM_NAME);
         return;
     }
-    uint64_t *list = malloc(WARM_MAX * sizeof(*list));
-    uint32_t n = 0, kept = 0;
-    char line[64];
-    while (list && n < WARM_MAX && fgets(line, sizeof(line), f)) {
-        list[n] = strtoull(line, NULL, 16); /* 0: no key in this line */
-        n += list[n] != 0;
-    }
+    uint64_t *const list = malloc(WARM_MAX * sizeof(*list));
+    const uint32_t n = list ? keys_from_file(f, list, WARM_MAX) : 0;
     fclose(f);
     if (!list) {
         return;
     }
-    qsort(list, n, sizeof(*list), u64_cmp);
-    for (uint32_t i = 0; i < n; i++) {
-        if (!i || list[i] != list[i - 1]) {
-            list[kept++] = list[i];
-        }
-    }
     g_warm = list;
-    g_warm_n = kept;
+    g_warm_n = keys_sort_unique(list, n);
     O2N_INFO("NVN: %s names %u shaders from runs before; as soon as the game registers one of them "
              "it is read in advance",
-             WARM_NAME, kept);
+             WARM_NAME, g_warm_n);
 }
 
 static bool warm_has(uint64_t key)
@@ -3687,24 +3699,86 @@ bool o2n_nvn_fin_drop_wanted(uint32_t flags, const void *mem, uint64_t size)
            !o2n_commit_inside(&g_o2n_commit, a);
 }
 
-/* Notes [lo, hi) as far as it is memory from MapPhysicalMemory (type 5),
-   read-write and without attributes: the hash reads it. Under g_keep_lock.
-   Returns the bytes noted. */
+/* The end of the kernel's memory region at `at`, `limit` at most; 0 when the
+   kernel has none to tell. *plain: it is memory from MapPhysicalMemory (type
+   5), read-write and without attributes. */
+static uint64_t region_end(uint64_t at, uint64_t limit, bool *plain)
+{
+    MemoryInfo mi;
+    u32 pi;
+    if (R_FAILED(svcQueryMemory(&mi, &pi, at))) {
+        return 0;
+    }
+    const uint64_t end = mi.addr + mi.size;
+    *plain = mi.type == 5 && mi.perm == Perm_Rw && !mi.attr;
+    return end <= at ? 0 : end < limit ? end : limit;
+}
+
+/* Notes [lo, hi) as far as the hash can read it: plain memory. Under
+   g_keep_lock. Returns the bytes noted. */
 static uint64_t keep_range(uint64_t lo, uint64_t hi)
 {
     uint64_t noted = 0;
-    for (uint64_t end; lo < hi; lo = end) {
-        MemoryInfo mi;
-        u32 pi;
-        if (R_FAILED(svcQueryMemory(&mi, &pi, lo)) || mi.addr + mi.size <= lo) {
+    while (lo < hi) {
+        bool plain;
+        const uint64_t end = region_end(lo, hi, &plain);
+        if (!end) {
             break;
         }
-        end = mi.addr + mi.size < hi ? mi.addr + mi.size : hi;
-        if (mi.type == 5 && mi.perm == Perm_Rw && !mi.attr) {
+        if (plain) {
             noted += o2n_gb_keep(&g_o2n_gb_keep, &g_o2n_gb, lo, end - lo, o2n_gb_hash);
         }
+        lo = end;
     }
     return noted;
+}
+
+/* A run of whole give-back chunks. */
+typedef struct {
+    uint64_t lo, hi;
+} ChunkRun;
+
+/* The chunks in `in` that live pools other than h touch, a run for each pool,
+   in no order. Returns how many; more than FIN_DROP_SHARED: they were not all
+   put down. */
+static uint32_t chunks_shared(const NvnPoolHost *h, ChunkRun in, ChunkRun run[FIN_DROP_SHARED])
+{
+    uint32_t n = 0;
+    const NvnPoolHost *const end = g_nvn.pools + nvn_pools_top();
+    for (const NvnPoolHost *o = g_nvn.pools; o < end && n <= FIN_DROP_SHARED; o++) {
+        const uint64_t a = (uint64_t)(uintptr_t)o->cpu, z = a + o->size;
+        const bool live = o != h && o->used && a && o->size;
+        if (!live || a >= in.hi || z <= in.lo) {
+            continue;
+        }
+        if (n < FIN_DROP_SHARED) {
+            run[n] = (ChunkRun){gb_floor(a), gb_ceil(z)};
+        }
+        n++;
+    }
+    return n;
+}
+
+/* The first part of `in` from at on that is in none of the runs. Empty (lo is
+   in.hi): there is no more. */
+static ChunkRun chunks_free(ChunkRun in, uint64_t at, const ChunkRun *run, uint32_t n)
+{
+    ChunkRun part = {at, in.hi};
+    for (uint32_t i = 0; i < n;) {
+        if (run[i].lo <= part.lo && run[i].hi > part.lo) {
+            part.lo = run[i].hi;
+            i = 0; /* one looked at before may go on from here */
+        } else {
+            i++;
+        }
+    }
+    part.lo = part.lo < in.hi ? part.lo : in.hi;
+    for (uint32_t i = 0; i < n; i++) {
+        if (run[i].lo >= part.lo && run[i].lo < part.hi) {
+            part.hi = run[i].lo;
+        }
+    }
+    return part;
 }
 
 /* For a pool that has no GPU blocks any more and whose textures have been
@@ -3717,41 +3791,19 @@ static void fin_keep(uint32_t slot)
         return;
     }
     const uint64_t a = (uint64_t)(uintptr_t)h->cpu;
-    const uint64_t lo = gb_ceil(a), hi = gb_floor(a + h->size);
-    if (lo >= hi) {
+    const ChunkRun pool = {gb_ceil(a), gb_floor(a + h->size)};
+    ChunkRun shared[FIN_DROP_SHARED];
+    const uint32_t n = pool.lo < pool.hi ? chunks_shared(h, pool, shared) : 0;
+    if (pool.lo >= pool.hi || n > FIN_DROP_SHARED) {
         return;
     }
-    /* The chunks of live pools in there, by start. Too many: leave it be. */
-    struct {
-        uint64_t lo, hi;
-    } other[FIN_DROP_SHARED];
-    uint32_t n = 0;
-    const uint32_t top = nvn_pools_top();
-    for (const NvnPoolHost *o = g_nvn.pools; o < g_nvn.pools + top; o++) {
-        const uint64_t start = (uint64_t)(uintptr_t)o->cpu;
-        if (o == h || !o->used || !start || !o->size || start >= hi || start + o->size <= lo) {
-            continue;
-        }
-        if (n == FIN_DROP_SHARED) {
-            return;
-        }
-        const uint64_t from = gb_floor(start);
-        uint32_t i = n++;
-        while (i && other[i - 1].lo > from) {
-            other[i] = other[i - 1];
-            i--;
-        }
-        other[i].lo = from;
-        other[i].hi = gb_ceil(start + o->size);
-    }
     const uint64_t start = armGetSystemTick();
-    uint64_t noted = 0, at = lo;
+    uint64_t noted = 0;
     o2n_spin_lock(&g_keep_lock);
-    for (uint32_t i = 0; i < n && at < hi; i++) {
-        noted += keep_range(at, other[i].lo < hi ? other[i].lo : hi);
-        at = other[i].hi > at ? other[i].hi : at;
+    for (ChunkRun p = chunks_free(pool, pool.lo, shared, n); p.lo < pool.hi;
+         p = chunks_free(pool, p.hi, shared, n)) {
+        noted += keep_range(p.lo, p.hi);
     }
-    noted += keep_range(at, hi);
     o2n_spin_unlock(&g_keep_lock);
     __atomic_add_fetch(&g_keep_ns, armTicksToNs(armGetSystemTick() - start), __ATOMIC_RELAXED);
     if (noted) {
@@ -18604,7 +18656,7 @@ static uint32_t device_reset(void)
     /* Shaders: their code, their own constants and the table over both. */
     sh_table_reset();
     while (g_ncode) {
-        dkMemBlockDestroy(g_code[--g_ncode]);
+        dkMemBlockDestroy(g_code[--g_ncode].mb);
     }
     g_code_cur = -1;
     while (g_c1_n) {
