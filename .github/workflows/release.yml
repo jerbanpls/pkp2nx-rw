@@ -57,28 +57,7 @@ jobs:
           done
           [ -z "$lacking" ] || dkp-pacman -Sy --noconfirm $lacking
       - uses: actions/checkout@v7
-      - name: Build
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          ./scripts/fetch-borealis.sh
-          # Our uam before the runtime. Without it the build works as well, but
-          # with the upscalers off, and that must not be released.
-          ./scripts/build-shader-tools.sh --uam-only
-          make app
-          test -f build/pkp2nx-game.elf
-          ! grep -aq "built without Ounce2NX's uam" build/pkp2nx-game.elf || {
-            echo "the runtime was built without Ounce2NX's uam" >&2; exit 1; }
-          # Is there a licence text for each library that was linked?
-          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/pkp2nx-game.map
-          # For the record: third_party/licenses has the texts of these versions.
-          dkp-pacman -Q devkitA64 libnx deko3d switch-tools || true
-          grep -h "_NEWLIB_VERSION " "$DEVKITPRO/devkitA64/aarch64-none-elf/include/_newlib_version.h" || true
-      - name: Collect
-        run: |
-          python3 -I tests/release_contents.py build
-          mkdir -p out/build out/external/bin
-          (cd build && cp pkp2nx-game.nso PKP2NX.nro PKP2NX-Rescue.nro switch-files.json ../out/build/)
-          (cd "$DEVKITPRO/tools/bin" && cp npdmtool nacptool "$GITHUB_WORKSPACE/out/external/bin/")
+      - { name: Build and check, run: ./scripts/release-switch.sh out }
       - uses: actions/upload-artifact@v7
         with: { name: switch, path: out/, if-no-files-found: error }
 
