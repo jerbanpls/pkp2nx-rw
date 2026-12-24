@@ -1,329 +1,277 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
+
 using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 {
-    // Ounce2NX: a guest instruction under a predicate becomes a block of its own that the predicate branches around. When
-    // the register it writes had no value on the other path (the phi after the block merges its result with an undefined
-    // value), the GLSL is `x = undef; if (p) { x = value; }`, and uam keeps all of it: a zero, the predicated operation
-    // and, for each copy of the phi the translator makes, another zero and a predicated move. An undefined value may be any
-    // value, so the block's operations can run unconditionally before the branch and the phi becomes their result: the
-    // branch then has nothing left to skip and goes.
+    // PKP2NX: takes the branch away from a few cheap instructions that a predicate guards.
     //
-    // Only for a block of side-effect-free operations that read no memory but inputs and constant buffers, and no other
-    // lane (no derivative, shuffle or vote) or texture, of at most MaxCost Maxwell instructions by the estimate below:
-    // uam's FlatteningPass predicates a block of up to 4 of its instructions when the condition compares constants (12
-    // otherwise) instead of branching around it, so the hoisted operations cost no more than they did. Operations that
-    // uam expands into many (an integer division, a high multiply, 64-bit conversions) never move. Every value the block defines
-    // must reach nothing but the block and the phis after it, and each of those phis must take an undefined value (or the
-    // same value) from the other path.
+    // The decoder turns "@P0 IADD R4, ..." into a branch around a block with one addition. If nothing gave R4 a value
+    // before, the program does not care what is in it when P0 is false, and the merge says so: its other value is
+    // Undefined. Written as GLSL that is a variable, an if and an assignment, for which uam makes a zero, a predicated
+    // addition and predicated moves. Any value will do where the program does not care, so why not the sum: the addition
+    // is done always, its result replaces the merge, and the branch has nothing left to go around.
+    //
+    // This must not cost time in the warps that would have skipped the block. uam does not branch around a block either
+    // when it has up to 4 instructions (12, unless the condition compares constants) but predicates each of them, and a
+    // predicated instruction takes its slot all the same. So blocks above that size stay as they are, and Price says what
+    // an operation counts. Nothing moves that another lane or another shader could notice, or that reads memory they write.
     static class ConditionalHoist
     {
-        private const int MaxCost = 4;
+        private const int Budget = 4;
+        private const int MaxEarlierBlocks = 8;
+
+        // A block that is skipped when Branch is taken, and where both ways meet again.
+        private readonly record struct Detour(Operation Branch, BasicBlock Block, BasicBlock Merge)
+        {
+            public static Detour? From(BasicBlock head)
+            {
+                BasicBlock block = head.Next;
+                BasicBlock merge = head.Branch;
+
+                bool found = head.GetLastOp() is Operation { Inst: Instruction.BranchIfFalse or Instruction.BranchIfTrue } &&
+                             block != null &&
+                             merge != null &&
+                             merge != head &&
+                             block.Next == merge &&
+                             !block.HasBranch &&
+                             block.Predecessors.Count == 1 &&
+                             merge.Predecessors.Count == 2;
+
+                return found ? new Detour((Operation)head.GetLastOp(), block, merge) : null;
+            }
+
+            // Whether the other detour is taken exactly when this one is. The condition is one value that never changes.
+            public bool SameConditionAs(Detour other)
+            {
+                return Branch.Inst == other.Branch.Inst && Branch.GetSource(0) == other.Branch.GetSource(0);
+            }
+        }
 
         public static bool RunPass(BasicBlock head)
         {
-            if (head.GetLastOp() is not Operation branch ||
-                (branch.Inst != Instruction.BranchIfFalse && branch.Inst != Instruction.BranchIfTrue))
+            if (Detour.From(head) is not Detour detour || !IsCheap(detour.Block))
             {
                 return false;
             }
 
-            BasicBlock body = head.Next;
-            BasicBlock merge = head.Branch;
+            List<(PhiNode Phi, Operand Value)> merged = [];
 
-            if (body == null || merge == null || body == merge || body == head || merge == head ||
-                body.HasBranch || body.Next != merge ||
-                body.Predecessors.Count != 1 || merge.Predecessors.Count != 2 || !merge.Predecessors.Contains(body))
+            foreach (PhiNode phi in detour.Merge.Operations.OfType<PhiNode>())
+            {
+                if (ValueWithoutBranch(phi, detour) is not Operand value)
+                {
+                    return false;
+                }
+
+                merged.Add((phi, value));
+            }
+
+            // Code further on may read a result only through the merge: anything else means that the value is
+            // needed in a place this pass does not understand.
+            HashSet<INode> readers = [.. detour.Block.Operations, .. merged.Select(m => m.Phi)];
+
+            if (!detour.Block.Operations.All(node => StaysAmong(node, readers)))
             {
                 return false;
             }
 
-            HashSet<INode> ops = [];
-            int cost = 0;
-
-            foreach (INode node in body.Operations)
+            while (detour.Block.Operations.First is LinkedListNode<INode> first)
             {
-                if (node is not Operation operation || !IsHoistable(operation) || (cost += Cost(operation)) > MaxCost)
-                {
-                    return false;
-                }
-
-                ops.Add(node);
+                detour.Block.Operations.Remove(first);
+                head.Operations.AddBefore(head.Operations.Last, first);
             }
 
-            List<PhiNode> phis = [];
-            List<Operand> values = [];
-
-            foreach (INode node in merge.Operations)
+            foreach ((PhiNode phi, Operand value) in merged)
             {
-                if (node is not PhiNode phi)
-                {
-                    continue;
-                }
-
-                if (!SplitSources(phi, body, out Operand fromHead, out Operand fromBody) ||
-                    (fromHead.Type != OperandType.Undefined && fromHead != fromBody && !UndefinedWhenSkipped(fromHead, branch, 8)))
-                {
-                    return false;
-                }
-
-                phis.Add(phi);
-                values.Add(fromBody);
-            }
-
-            HashSet<INode> phiSet = [.. phis];
-
-            foreach (INode node in ops)
-            {
-                for (int index = 0; index < node.DestsCount; index++)
-                {
-                    Operand dest = node.GetDest(index);
-
-                    if (dest == null)
-                    {
-                        continue;
-                    }
-
-                    if (dest.Type != OperandType.LocalVariable)
-                    {
-                        return false;
-                    }
-
-                    foreach (INode use in dest.UseOps)
-                    {
-                        if (!ops.Contains(use) && !phiSet.Contains(use))
-                        {
-                            return false;
-                        }
-                    }
-                }
-            }
-
-            // The block's operations go in front of the branch, in their order.
-            LinkedListNode<INode> llNode = body.Operations.First;
-
-            while (llNode != null)
-            {
-                LinkedListNode<INode> next = llNode.Next;
-
-                body.Operations.Remove(llNode);
-                head.Operations.AddBefore(head.Operations.Last, llNode);
-
-                llNode = next;
-            }
-
-            // Each phi becomes the value from the block.
-            for (int index = 0; index < phis.Count; index++)
-            {
-                PhiNode phi = phis[index];
-                Operand dest = phi.Dest;
-                Operand value = values[index];
-
-                foreach (INode use in dest.UseOps.ToArray())
-                {
-                    for (int src = 0; src < use.SourcesCount; src++)
-                    {
-                        if (use.GetSource(src) == dest)
-                        {
-                            use.SetSource(src, value);
-                        }
-                    }
-                }
-
-                LinkedListNode<INode> phiNode = merge.Operations.Find(phi);
-
-                Optimizer.RemoveNode(merge, phiNode);
+                Replace(phi.Dest, value);
+                Optimizer.RemoveNode(detour.Merge, detour.Merge.Operations.Find(phi));
             }
 
             Optimizer.RemoveNode(head, head.Operations.Last);
 
+            // From here on there is one way: head, the block that is empty now, merge.
             head.Branch = null;
-
-            // The merge block's only predecessor is now the (empty) block, which the head dominates.
-            merge.ImmediateDominator = body;
+            detour.Merge.ImmediateDominator = detour.Block;
 
             return true;
         }
 
-        // The phi's value from the path that skips the block and from the block. A phi source names the block where SSA
-        // found its definition, not the predecessor it comes from (Ssa.FindDefinition): the block itself when the block
-        // defines it or nothing does (undefined), else a block above the branch, the same one both ways (one source).
-        private static bool SplitSources(PhiNode phi, BasicBlock body, out Operand fromHead, out Operand fromBody)
+        private static bool IsCheap(BasicBlock block)
         {
-            fromHead = null;
-            fromBody = null;
+            int left = Budget;
 
+            foreach (INode node in block.Operations)
+            {
+                if (node is not Operation operation || Price(operation) is not int price || price > left)
+                {
+                    return false;
+                }
+
+                left -= price;
+            }
+
+            return true;
+        }
+
+        private static bool StaysAmong(INode node, HashSet<INode> readers)
+        {
+            for (int index = 0; index < node.DestsCount; index++)
+            {
+                if (node.GetDest(index) is Operand result &&
+                    (result.Type != OperandType.LocalVariable || !readers.IsSupersetOf(result.UseOps)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static void Replace(Operand old, Operand value)
+        {
+            foreach (INode reader in old.UseOps.ToArray())
+            {
+                for (int index = 0; index < reader.SourcesCount; index++)
+                {
+                    if (reader.GetSource(index) == old)
+                    {
+                        reader.SetSource(index, value);
+                    }
+                }
+            }
+        }
+
+        // What a phi of the merge is once its block always runs; null if the skipping way has a value of its own.
+        private static Operand ValueWithoutBranch(PhiNode phi, Detour detour)
+        {
+            // One source: the value comes from above the branch and is the same both ways.
             if (phi.SourcesCount == 1)
             {
-                fromHead = fromBody = phi.GetSource(0);
-
-                return true;
+                return phi.GetSource(0);
             }
 
+            int side = SourceFrom(phi, detour.Block);
+
+            if (side < 0)
+            {
+                return null;
+            }
+
+            Operand value = phi.GetSource(side);
+            Operand skipped = phi.GetSource(1 - side);
+
+            return skipped == value || IsUndefinedIfSkipped(skipped, detour) ? value : null;
+        }
+
+        // The index of the source that belongs to the block, of two; -1 without one. Ssa.FindDefinition labels a source with
+        // the block that defines the value, not with the predecessor it comes in from. For the skipped block the
+        // two are the same, as also a value that nothing defines gets the predecessor's label.
+        private static int SourceFrom(PhiNode phi, BasicBlock block)
+        {
             if (phi.SourcesCount != 2)
             {
-                return false;
+                return -1;
             }
 
-            int b = phi.GetBlock(0) == body ? 0 : phi.GetBlock(1) == body ? 1 : -1;
+            return phi.GetBlock(0) == block ? 0 : phi.GetBlock(1) == block ? 1 : -1;
+        }
 
-            if (b < 0)
+        // Several instructions in a row under one predicate make several detours in a row. A value from an earlier one is
+        // still Undefined if this one is skipped, because that one was too. It stays provable only as long as the
+        // earlier merges exist, which is why the caller goes from the last block to the first.
+        private static bool IsUndefinedIfSkipped(Operand value, Detour detour)
+        {
+            for (int left = MaxEarlierBlocks; value.Type != OperandType.Undefined; left--)
             {
-                return false;
-            }
+                if (left == 0 || value.Type != OperandType.LocalVariable || value.AsgOp is not PhiNode { SourcesCount: 2 } phi)
+                {
+                    return false;
+                }
 
-            fromBody = phi.GetSource(b);
-            fromHead = phi.GetSource(b ^ 1);
+                int side = IsEarlier(phi.GetBlock(0), detour) ? 0 : IsEarlier(phi.GetBlock(1), detour) ? 1 : -1;
+
+                if (side < 0)
+                {
+                    return false;
+                }
+
+                value = phi.GetSource(1 - side);
+            }
 
             return true;
         }
 
-        // Whether the value is undefined wherever the branch skips its block: a phi after an earlier block that a branch of
-        // the same kind on the same condition skips, taking an undefined value (or again such a value) from the skipping
-        // path. The condition is one SSA value, so when this branch skips, so did that one on its last pass, and the phi's
-        // block dominates this branch (the phi reaches it). A guest's run of instructions under one predicate gives a chain
-        // of these, which the pass takes from the last (RunOptimizationPasses walks the blocks backwards for it): taking the
-        // first first would make the later phis' values defined.
-        private static bool UndefinedWhenSkipped(Operand value, Operation branch, int depth)
+        private static bool IsEarlier(BasicBlock block, Detour detour)
         {
-            if (depth == 0 || value.Type != OperandType.LocalVariable || value.AsgOp is not PhiNode phi || phi.SourcesCount != 2)
-            {
-                return false;
-            }
-
-            for (int index = 0; index < 2; index++)
-            {
-                BasicBlock body = phi.GetBlock(index);
-
-                if (body.Predecessors.Count != 1 || body.HasBranch)
-                {
-                    continue;
-                }
-
-                BasicBlock head = body.Predecessors[0];
-
-                if (head.Next != body || head.Branch == null || head.Branch != body.Next || head.Branch.Predecessors.Count != 2 ||
-                    head.GetLastOp() is not Operation earlier || earlier.Inst != branch.Inst || earlier.GetSource(0) != branch.GetSource(0))
-                {
-                    continue;
-                }
-
-                Operand fromHead = phi.GetSource(index ^ 1);
-
-                return fromHead.Type == OperandType.Undefined || UndefinedWhenSkipped(fromHead, branch, depth - 1);
-            }
-
-            return false;
+            return block.Predecessors.Count == 1 &&
+                   Detour.From(block.Predecessors[0]) is Detour earlier &&
+                   earlier.Block == block &&
+                   earlier.SameConditionAs(detour);
         }
 
-        private static bool IsHoistable(Operation operation)
-        {
-            switch (operation.Inst & Instruction.Mask)
-            {
-                case Instruction.Absolute:
-                case Instruction.Add:
-                case Instruction.BitCount:
-                case Instruction.BitfieldExtractS32:
-                case Instruction.BitfieldExtractU32:
-                case Instruction.BitfieldInsert:
-                case Instruction.BitfieldReverse:
-                case Instruction.BitwiseAnd:
-                case Instruction.BitwiseExclusiveOr:
-                case Instruction.BitwiseNot:
-                case Instruction.BitwiseOr:
-                case Instruction.Ceiling:
-                case Instruction.Clamp:
-                case Instruction.ClampU32:
-                case Instruction.CompareEqual:
-                case Instruction.CompareGreater:
-                case Instruction.CompareGreaterOrEqual:
-                case Instruction.CompareGreaterOrEqualU32:
-                case Instruction.CompareGreaterU32:
-                case Instruction.CompareLess:
-                case Instruction.CompareLessOrEqual:
-                case Instruction.CompareLessOrEqualU32:
-                case Instruction.CompareLessU32:
-                case Instruction.CompareNotEqual:
-                case Instruction.ConditionalSelect:
-                case Instruction.ConvertFP32ToS32:
-                case Instruction.ConvertFP32ToU32:
-                case Instruction.ConvertS32ToFP32:
-                case Instruction.ConvertU32ToFP32:
-                case Instruction.Copy:
-                case Instruction.Cosine:
-                case Instruction.ExponentB2:
-                case Instruction.FindLSB:
-                case Instruction.FindMSBS32:
-                case Instruction.FindMSBU32:
-                case Instruction.Floor:
-                case Instruction.FusedMultiplyAdd:
-                case Instruction.IsNan:
-                case Instruction.LogarithmB2:
-                case Instruction.LogicalAnd:
-                case Instruction.LogicalExclusiveOr:
-                case Instruction.LogicalNot:
-                case Instruction.LogicalOr:
-                case Instruction.Maximum:
-                case Instruction.MaximumU32:
-                case Instruction.Minimum:
-                case Instruction.MinimumU32:
-                case Instruction.Multiply:
-                case Instruction.Negate:
-                case Instruction.PackDouble2x32:
-                case Instruction.PackHalf2x16:
-                case Instruction.ReciprocalSquareRoot:
-                case Instruction.Round:
-                case Instruction.ShiftLeft:
-                case Instruction.ShiftRightS32:
-                case Instruction.ShiftRightU32:
-                case Instruction.Sine:
-                case Instruction.SquareRoot:
-                case Instruction.Subtract:
-                case Instruction.Truncate:
-                case Instruction.UnpackDouble2x32:
-                case Instruction.UnpackHalf2x16:
-                case Instruction.VectorExtract:
-                    return true;
-                case Instruction.Divide:
-                    return (operation.Inst & Instruction.FP32) != 0;
-                case Instruction.Load:
-                    return operation.StorageKind is StorageKind.Input or StorageKind.InputPerPatch or StorageKind.ConstantBuffer;
-            }
-
-            return false;
-        }
-
-        // Maxwell instructions uam makes of the operation, at most (a modifier or an operand counted as one)
-        private static int Cost(Operation operation)
+        // About how many Maxwell instructions uam makes of an operation; null for one that may not move at all. That is
+        // everything with an effect, reads of textures, buffers and other lanes, and what becomes a long
+        // sequence: 64-bit arithmetic, integer division and the high half of a product.
+        private static int? Price(Operation operation)
         {
             if ((operation.Inst & Instruction.FP64) != 0)
             {
-                return MaxCost + 1;
+                return null;
             }
 
-            switch (operation.Inst & Instruction.Mask)
+            return (operation.Inst & Instruction.Mask) switch
             {
-                case Instruction.Copy:
-                    return 0;
-                case Instruction.Clamp:
-                case Instruction.ClampU32:
-                case Instruction.Cosine:
-                case Instruction.Divide:
-                case Instruction.ExponentB2:
-                case Instruction.FindLSB:
-                case Instruction.FindMSBS32:
-                case Instruction.FindMSBU32:
-                case Instruction.Sine:
-                case Instruction.SquareRoot:
-                case Instruction.UnpackHalf2x16:
-                    return 2;
-                case Instruction.PackHalf2x16:
-                    return 3;
-                default:
-                    return 1;
-            }
+                Instruction.Copy => 0,
+
+                Instruction.Load => operation.StorageKind switch
+                {
+                    StorageKind.ConstantBuffer or StorageKind.Input or StorageKind.InputPerPatch => 1,
+                    _ => null,
+                },
+
+                // Arithmetic
+                Instruction.Add or Instruction.Subtract or Instruction.Multiply or Instruction.FusedMultiplyAdd or
+                Instruction.Negate or Instruction.Absolute or
+                Instruction.Minimum or Instruction.MinimumU32 or Instruction.Maximum or Instruction.MaximumU32 or
+                Instruction.LogarithmB2 or Instruction.ReciprocalSquareRoot => 1,
+
+                Instruction.Clamp or Instruction.ClampU32 or
+                Instruction.SquareRoot or Instruction.ExponentB2 or Instruction.Sine or Instruction.Cosine => 2,
+
+                Instruction.Divide => (operation.Inst & Instruction.FP32) != 0 ? 2 : null,
+
+                // Conversions
+                Instruction.Floor or Instruction.Ceiling or Instruction.Round or Instruction.Truncate or
+                Instruction.ConvertFP32ToS32 or Instruction.ConvertFP32ToU32 or
+                Instruction.ConvertS32ToFP32 or Instruction.ConvertU32ToFP32 or
+                Instruction.PackDouble2x32 or Instruction.UnpackDouble2x32 or Instruction.VectorExtract => 1,
+
+                Instruction.UnpackHalf2x16 => 2,
+                Instruction.PackHalf2x16 => 3,
+
+                // Bits
+                Instruction.BitwiseAnd or Instruction.BitwiseOr or Instruction.BitwiseExclusiveOr or Instruction.BitwiseNot or
+                Instruction.ShiftLeft or Instruction.ShiftRightS32 or Instruction.ShiftRightU32 or
+                Instruction.BitfieldExtractS32 or Instruction.BitfieldExtractU32 or Instruction.BitfieldInsert or
+                Instruction.BitfieldReverse or Instruction.BitCount => 1,
+
+                Instruction.FindLSB or Instruction.FindMSBS32 or Instruction.FindMSBU32 => 2,
+
+                // Conditions
+                Instruction.CompareEqual or Instruction.CompareNotEqual or
+                Instruction.CompareLess or Instruction.CompareLessU32 or
+                Instruction.CompareLessOrEqual or Instruction.CompareLessOrEqualU32 or
+                Instruction.CompareGreater or Instruction.CompareGreaterU32 or
+                Instruction.CompareGreaterOrEqual or Instruction.CompareGreaterOrEqualU32 or
+                Instruction.IsNan or Instruction.ConditionalSelect or
+                Instruction.LogicalAnd or Instruction.LogicalOr or Instruction.LogicalExclusiveOr or Instruction.LogicalNot => 1,
+
+                _ => null,
+            };
         }
     }
 }
