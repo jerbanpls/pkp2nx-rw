@@ -25,6 +25,7 @@
 #include "o2n/reclaim.h"
 #include "o2n/romfs_io.h"
 #include "o2n/romfs_start.h"
+#include "o2n/strip_file.h"
 #include "o2n/stall.h"
 #include "o2n/vdec.h"
 #include "o2n/zram.h"
@@ -213,6 +214,9 @@ static void start_files(void)
     start_romfs();
     if (o2n_romfs_io_image(&size, &key)) {
         o2n_start_reads_begin(g_boot.dir, size, key);
+    }
+    if (g_boot.cfg->loading_screen == O2N_LOADING_DITTO) {
+        o2n_strip_begin(g_boot.dir);
     }
     if (in_game_dir(path, "aoc")) { /* add-ons: aoc/<16 hex digits>/romfs/ */
         o2n_aoc_start(path, g_boot.npdm.program_id);

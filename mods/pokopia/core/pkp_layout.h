@@ -373,6 +373,10 @@ constexpr uint32_t kFlagSurf = 56, kFlagGlide = 57;
 // Jump (82, the move before Glide), Liquid absorption (54, after Water Gun), Dive (148, after Surf) and the food boosts: Leafage 71,
 // Cut 72, Water Gun 73, Rock Smash 74 with its extra effect 125, Surf 153 (after Dive). No learner writes them.
 constexpr uint32_t kFlagJump = 82, kFlagLiquidAbsorption = 54, kFlagDive = 148;
+// Strength (59) and Waterfall (58) have no move id either: a quest's reward sets them (static reading of the 3.0.0 main; both
+// tried on a console, 2026-12-23). Strength: quest 325, its one check main+0x343774 gates a press-and-hold. Waterfall: quest 539, its one check
+// main+0x32af30 gates using a map object.
+constexpr uint32_t kFlagStrength = 59, kFlagWaterfall = 58;
 constexpr uint32_t kFlagBoostLeafage = 71, kFlagBoostCut = 72, kFlagBoostWaterGun = 73, kFlagBoostRockSmash = 74,
                    kFlagBoostRockSmashExtra = 125, kFlagBoostSurf = 153;
 // ---- PKP1.3.2 testing cheats: emotes, photo styles, the catalogue (static reading of the 3.0.0 main, 2026-12-21) ----

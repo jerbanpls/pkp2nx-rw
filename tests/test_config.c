@@ -189,6 +189,7 @@ static void preferences(void)
     CHECK(o2n_config_load(&c,"missing.ini"));
     CHECK(c.version==3 && c.log_level==O2N_LOG_OFF && c.boot_stop==O2N_STOP_RUN);
     CHECK(c.system_language && c.dynamic && c.fps_limit==30 && !c.retry_stop);
+    CHECK(c.loading_screen==O2N_LOADING_DITTO);
     CHECK(c.render_w==1280 && c.render_h==720 && c.floor_w==640 && c.floor_h==360);
     CHECK(c.cloud_time_port==8080 && !c.cloud_host[0] && !c.option_count);
     CHECK(!strcmp(o2n_level_name(2),"debug") && !strcmp(o2n_stop_name(1),"map"));
@@ -204,7 +205,7 @@ static void preferences(void)
     CHECK(c.upscaling_set && !strcmp(c.upscaling,"sharp") && c.dynamic_set && !c.dynamic);
     CHECK(c.floor_set && c.floor_w==512 && c.floor_h==288 && c.texture_size==256);
     CHECK(c.texture_size_set && c.ram_compression_set && c.ram_compression);
-    CHECK(c.loading_screen==1);
+    CHECK(c.loading_screen==O2N_LOADING_DARK);
     CHECK(c.romfs_read_ahead && c.gpu_pool_premap && c.frame_gen && c.fourth_core==2);
     CHECK(c.fourth_core_set && c.online_events && c.online_events_set && c.clock_date==20240229);
     CHECK(!strcmp(c.cloud_host,"demo.invalid") && c.cloud_time_port==1234);

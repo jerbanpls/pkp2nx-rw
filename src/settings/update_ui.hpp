@@ -6,6 +6,8 @@ namespace swupd {
 void init(const char *);
 // After borealis starts (its romfs holds the Rescue app): the folder rename.
 void prepareFolder();
+// Once the first screen is there: says so when the app and the game are two versions.
+void warnVersions();
 brls::Box *controls();
 bool logsConfigured();
 void sendLogs();

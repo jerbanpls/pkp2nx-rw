@@ -133,7 +133,7 @@ endif()
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
 target_sources(o2n-settings PRIVATE platform_switch.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
-    rescue.cpp update.cpp update_http.cpp update_ui.cpp)
+    rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 
 # The app installs only what is signed with the key in this header, for this repository. The
 # header is made from games/pokopia/swupd_key.h.in alone, never from a key on this computer, and

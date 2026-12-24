@@ -411,20 +411,21 @@ static void consoleCompatible(const Paths &p, const Release &r,
   Targets files(p);
   require(p.active == 1 || p.active == 2, conflict);
   require(exists(files.live[p.active]), conflict);
+  std::array<string, 3> live;
+  for (int i = 0; i < 3; i++)
+    live[i] = fingerprint(files.live[i]);
+  // One of the two may be here already. The app without its runtime (a
+  // homebrew store replaces only the app): the install brings the runtime.
   if (exists(files.live[0]))
     require(hex(reinterpret_cast<const unsigned char *>(
                     prefix(files.live[0], 64, 8).data()),
                 8) != r.build,
-            "This version is already installed.");
-  std::array<string, 3> live;
-  for (int i = 0; i < 3; i++) {
-    live[i] = fingerprint(files.live[i]);
-    if (i == 2)
-      continue; // the old name is removed whatever it holds
-    require(live[i] != (i ? r.app.hash : r.runtime.hash),
-            "Part of this version is already installed. Install the rest "
-            "with the PC.");
-  }
+            live[1] == r.app.hash
+                ? "This version is already installed."
+                : "The game is this version already, only this app is another. "
+                  "Copy PKP2NX.nro of " + r.version +
+                      " to the console, or copy the game again with the "
+                      "desktop app.");
   if (resume) {
     for (int i = 0; i < 3; i++)
       require(live[i] == last.old[i] && !exists(files.live[i] + ".prev"),
@@ -1107,21 +1108,33 @@ string status(const Paths &p) {
       (summary.rfind("Game ran and stopped: ", 0) == 0 &&
        summary.rfind("Game ran and stopped: exit ", 0) != 0))
     return "New build reported a failure. Choose Undo or open PKP2NX Rescue.";
-  if (summary.rfind("Game ran and stopped: exit ", 0) != 0 ||
-      log.find("game stopped: exit", start) == string::npos)
-    return unknown;
-  for (size_t i = start; (i = log.find("NVN: present ", i)) != string::npos;
-       ++i) {
-    unsigned n = 0, slot = 0;
-    int consumed = 0;
-    auto end = log.find('\n', i);
-    if (end != string::npos && i < log.find("game stopped: exit", start) &&
-        sscanf(log.c_str() + i, "NVN: present %u (texture slot %u, copied); %n",
-               &n, &slot, &consumed) == 2 &&
-        consumed > 0 && n >= 4 && slot > 0)
-      return "New build drew frames and exited. Verify play yourself. Undo "
-             "remains available.";
-  }
+  // A picture of the game was shown after this start and before `end`.
+  auto drew = [&](size_t end) {
+    for (size_t i = start;
+         (i = log.find("NVN: present ", i)) != string::npos && i < end; ++i) {
+      unsigned n = 0, slot = 0;
+      int consumed = 0;
+      if (log.find('\n', i) != string::npos &&
+          sscanf(log.c_str() + i, "NVN: present %u (texture slot %u, copied); %n",
+                 &n, &slot, &consumed) == 2 &&
+          consumed > 0 && n >= 4 && slot > 0)
+        return true;
+    }
+    return false;
+  };
+  // Closed from the HOME menu (how most players stop) or hung: no final report
+  // either way, so the player decides.
+  if (summary.rfind("Game entered but the runtime did not write a final "
+                    "report", 0) == 0)
+    return drew(string::npos)
+               ? "Boot not confirmed, but the game drew frames. Closing it from "
+                 "HOME looks like this. If it played well, choose Keep."
+               : unknown;
+  auto stopped = log.find("game stopped: exit", start);
+  if (summary.rfind("Game ran and stopped: exit ", 0) == 0 &&
+      stopped != string::npos && drew(stopped))
+    return "New build drew frames and exited. Verify play yourself. Undo "
+           "remains available.";
   return unknown;
 }
 } // namespace swupd

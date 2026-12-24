@@ -23,7 +23,7 @@ PUSH_RECORDS = {"game": ("title", "code", "ini", "pack", "movies"), "nsp": ("tit
 _CHANGED_ORDER = (("code", "code"), ("title", "nsp"), ("ini", "ini"), ("pack", "pack"),
                   ("movies", "movies"), ("romfs", "romfs"))
 PULL = {"modules": "cmd_pull_modules"}
-LOADING_SCREENS = ("light", "dark", "off")
+LOADING_SCREENS = ("light", "dark", "ditto", "off")
 _MODULES_FIX = ("Install the title on the console, start the game and let it run for a minute "
                 "(without a shader pack it draws nothing), then fetch again. If it ran and none "
                 "appear: turn on the log in the settings app (Troubleshooting), start the game "

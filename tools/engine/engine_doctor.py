@@ -118,6 +118,8 @@ def _title_tools():
 
 
 def _source_tools():
+    if core.platform_name() == "windows":
+        return  # cmd_build_app does not build there
     home = tools.devkitpro_dir()
     gcc = tools.devkit_program("devkitA64", "aarch64-none-elf-gcc")
     absent = "no devkitA64 in %s" % home if home else "not installed"

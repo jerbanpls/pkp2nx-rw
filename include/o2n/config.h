@@ -87,7 +87,7 @@ typedef enum { O2N_MEMORY_LAZY = 0, O2N_MEMORY_REAL = 1 } O2nMemoryMode;
 typedef enum { O2N_CLOCKS_RETAIL = 0, O2N_CLOCKS_MEMORY_1600, O2N_CLOCKS_SYSTEM } O2nHandheldClocks;
 
 /* loading_screen, see o2n/loading.h */
-enum { O2N_LOADING_LIGHT, O2N_LOADING_DARK, O2N_LOADING_OFF, O2N_LOADING_CHOICES };
+enum { O2N_LOADING_LIGHT, O2N_LOADING_DARK, O2N_LOADING_DITTO, O2N_LOADING_OFF, O2N_LOADING_CHOICES };
 extern const char *const o2n_loading_names[O2N_LOADING_CHOICES];
 
 /* What a scene_size line writes. */

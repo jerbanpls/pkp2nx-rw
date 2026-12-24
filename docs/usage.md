@@ -326,7 +326,7 @@ main ones:
 | `cloud_time_port` | `1` to `65535` | optional HTTP port for island time sync on your `cloud_host` (default `8080`) |
 | `option` | `<name> on`, `<name> off` | switches one of the game's own options |
 | `overlay` | `off`, `on` | frame rate, memory and the last lines of the log, at the lower edge of the screen |
-| `loading_screen` | `light`, `dark`, `off` | the picture while the game starts; `off` leaves the game's own black screen |
+| `loading_screen` | `light`, `dark`, `ditto`, `off` | the picture while the game starts; `ditto` is the game's own loading screen, which your console saves the first time you load a world and shows from the next start on (`light` until then; the default); `off` leaves the game's own black screen |
 | `video_capture` | `off`, `on` | lets the console record videos, for which the game gets 96 MiB less |
 | `system_language` | `on`, `off` | experimental, default on: tell the game the console's own language (fixes Korean and Chinese consoles starting in English; no rebuild needed) |
 | `log_level` | `off`, `error`, `info`, `debug`, `trace` | how much goes into the log; Pokopia logs at `info` or more anyway while its Testing features switch (`mods.ini` `testing = on`) is on, without changing this value |

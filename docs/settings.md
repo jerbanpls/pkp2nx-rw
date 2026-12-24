@@ -43,9 +43,15 @@ Rows that do nothing under your current choices show their note in orange.
 - **Events:** **Online events** tells the game a network and a checked clock
   exist so dated events unlock. It does not send anything over the network
   unless you set up a self-hosted Cloud server ([guide](cloud-islands.md)).
-- **Loading screen** shows a picture, light or dark, while the game starts, in
-  place of its black screen. *Off* leaves the game's own. It does not make the
-  start shorter. The desktop app has the same choice on its Setup page.
+- **Loading screen** shows a picture while the game starts, in place of its
+  black screen. *Ditto*, the default, is the game's own loading screen: your
+  Switch saves it from the game's screen the first time you load a world, and
+  shows it from the next start on. Until then you see *Light*. *Light* and
+  *Dark* are pictures by PKP2NX.
+  The saved file, `loading-ditto.bin` in the game's folder, stays on your card;
+  delete it to have it saved again. *Off* leaves the game's own black screen. It
+  does not make the start shorter. The desktop app has the same choice on its
+  Setup page.
 - **Status overlay** shows FPS, memory and log lines on the screen. It does
   not change how the game runs, apart from the small cost of drawing it.
 - **Video recording** lets you hold Capture to record. It sets 96 MiB of
@@ -112,6 +118,10 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 - **Test builds on / off:** on, the check offers the newest test build (a pre-release, signed like a full
   release). Off, it offers the newest full release again, even when that is older than the test build you
   have; installing it replaces the test build.
+- **App and game are two versions:** the settings app and the game part belong together. If only one of them
+  was replaced, for example by a homebrew store, the app says so when it opens and on this page. **Check for
+  update** then installs what is missing. The app goes by the last start of the game, so after you install the
+  game again the message can stay until you start it once.
 - **When the PC is needed:** a release that changes the shader compiler (your shader packs must be rebuilt
   with the desktop app first), a release marked "PC needed", or a card whose update history is missing.
 

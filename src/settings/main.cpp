@@ -80,6 +80,9 @@ int main(int argc, char* argv[])
     o2n::ui::applyStyle();
     brls::Application::setGlobalQuit(true);
     brls::Application::pushActivity(o2n::ui::mainActivity());
+#ifdef PKP_SWITCH_UPDATE
+    swupd::warnVersions();
+#endif
     o2n::ui::script::start();
 
     while (brls::Application::mainLoop())

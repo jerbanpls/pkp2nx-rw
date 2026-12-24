@@ -781,9 +781,9 @@ class GameTab : public Page
 
         Setting& s = settings.emplace_back();
         auto* cell = new brls::SelectorCell();
-        cell->init("Loading screen", {"Light", "Dark", "Off"}, static_cast<int>(cfg.loading_screen),
+        cell->init("Loading screen", {"Light", "Dark", "Ditto", "Off"}, static_cast<int>(cfg.loading_screen),
                    [this](int chosen) {
-                       if (chosen >= 0 && chosen < 3)
+                       if (chosen >= 0 && chosen < static_cast<int>(O2N_LOADING_CHOICES))
                        {
                            cfg.loading_screen = static_cast<uint32_t>(chosen);
                            saveAndRefresh();
@@ -793,8 +793,12 @@ class GameTab : public Page
         addSetting(content, s);
         s.refresh = [this, cell, &s]() {
             cell->setSelection(static_cast<int>(cfg.loading_screen), true);
-            setNote(s, "A picture while the game starts, in place of the black screen. Off: the "
-                       "game's own");
+            setNote(s, cfg.loading_screen == O2N_LOADING_DITTO
+                           ? "The game's own loading screen, longer. Your Switch saves it the first "
+                             "time you load a world, and shows it from the next start on. Until "
+                             "then: Light"
+                           : "A picture while the game starts, in place of the black screen. Off: "
+                             "the game's own");
         };
     }
 

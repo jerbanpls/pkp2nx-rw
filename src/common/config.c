@@ -316,6 +316,7 @@ void o2n_config_defaults(O2nConfig *cfg)
         .boot_stop = O2N_STOP_RUN,
         .retry_stop = O2N_RETRY_STOP_DEFAULT,
         .system_language = true,
+        .loading_screen = O2N_LOADING_DITTO,
         .fps_limit = 30,
         .docked_output = 720,
         .render_w = O2N_OUTPUT_WIDTH,
@@ -327,7 +328,7 @@ void o2n_config_defaults(O2nConfig *cfg)
     };
 }
 
-const char *const o2n_loading_names[O2N_LOADING_CHOICES] = {"light", "dark", "off"};
+const char *const o2n_loading_names[O2N_LOADING_CHOICES] = {"light", "dark", "ditto", "off"};
 
 static int find_choice(const char *v, const char *const *names, int n)
 {

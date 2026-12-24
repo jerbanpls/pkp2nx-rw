@@ -164,13 +164,14 @@ class SetupTab : public brls::Box
     desk::StatusLine* loadingSt = nullptr;
     Problem* loadingProb        = nullptr;
 
-    static constexpr float PICTURE_WIDTH = 240.0f;
+    static constexpr float PICTURE_WIDTH = 180.0f;
 
-    // What the console then shows; "off" is the game's own black screen.
+    // What the console then shows; "off" is the game's own black screen, and
+    // "ditto" the game's own loading screen, of which we have no picture.
     static brls::View* loadingPicture(const std::string& value)
     {
         const float height = PICTURE_WIDTH * 9.0f / 16.0f;
-        if (value != "off")
+        if (value != "off" && value != "ditto")
         {
             auto* picture = new brls::Image();
             picture->setDimensions(PICTURE_WIDTH, height);
@@ -184,7 +185,8 @@ class SetupTab : public brls::Box
         black->setBackgroundColor(nvgRGB(0, 0, 0));
         black->setJustifyContent(brls::JustifyContent::CENTER);
         black->setAlignItems(brls::AlignItems::CENTER);
-        black->addView(desk::caption("The game's own black screen"));
+        black->addView(desk::caption(value == "off" ? "The game's own black screen"
+                                                     : "The game's own loading screen"));
         return black;
     }
 
@@ -197,11 +199,15 @@ class SetupTab : public brls::Box
         col->addView(h);
 
         auto* p = desk::panel();
-        p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it."));
+        p->addView(desk::body("The picture Pokopia shows while it starts. The next start uses it. "
+                              "With Ditto your Switch first saves the game's own loading screen "
+                              "when you load a world, and shows it from the start after that. "
+                              "Until then it shows Light. Ditto is the default."));
         auto* r = desk::hbox();
         r->setMarginTop(desk::gap::m);
         r->setAlignItems(brls::AlignItems::FLEX_START);
-        static const char* const names[][2] = {{"Light", "light"}, {"Dark", "dark"}, {"Off", "off"}};
+        static const char* const names[][2] = {
+            {"Light", "light"}, {"Dark", "dark"}, {"Ditto", "ditto"}, {"Off", "off"}};
         for (const auto& n : names)
         {
             const std::string value = n[1];

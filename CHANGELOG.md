@@ -4,10 +4,40 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## Next version
+## PKP1.4-pre3
+
+The third test build of PKP1.4. You must own the game and supply your own dump. No
+game data is included. Everyone else can stay on PKP1.3.2.
+
+### How to update
+
+1. **Back up your save with JKSV first** (homebrew menu → JKSV → Pokopia → back up).
+2. On the Switch, open the PKP2NX app, switch **Test builds** on, then **System →
+   Updates**. From PKP1.3 or newer your shader packs stay.
+3. **Desktop app:** download it below, or press **Check for updates** in its Settings
+   with **Test builds** on.
+4. **Only if you use Link Play and come from PKP1.3.2 or older:** build the title once
+   more and install it on every console that plays together (see PKP1.4-pre1).
+
+### Added
+
+- **A warning when the PKP2NX app and the game are two versions**, for example when
+  only the app was replaced. **Check for update** then brings both to the same
+  version; before, it stopped there. Tried on a Switch V2.
+- **Learn all moves** also teaches Strength, and Waterfall once you know Surf
+  (issue #4). Tried on a Switch V2 with game version 3.0.0.
+- **Loading screen: Ditto, the new default.** The game's own loading screen, from the
+  first second of the start. Your Switch saves it from the game the first time you
+  load a world, and shows it from the next start on; until then you see Light. If you
+  have changed a setting before, your choice stays: pick **Ditto** under **Loading
+  screen** in the PKP2NX app, or on the desktop app's Setup page.
+  No picture of the game is in PKP2NX. Tried on a Switch V1, V2 and Lite.
 
 ### Fixed
 
+- **Updates page:** closing the game from the HOME menu after an update no longer
+  reads as if the game had not started, and the line is right at once after **Keep
+  this update**. Tried on a Switch V2.
 - **"Save" no longer shows up on other screens.** Once the pause menu had been
   open, the Pokedex and the crafting search showed "Save" where "Search" belongs
   (issue #18). Only the name and the button picture were wrong: nothing was saved

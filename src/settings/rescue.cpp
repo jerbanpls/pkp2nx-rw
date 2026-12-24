@@ -141,7 +141,8 @@ Kit inspectKit(const Paths &p) {
     input >> role >> kit.size[i] >> kit.old[i] >> kit.fresh[i];
     require(input && role == unsigned(i) && kit.size[i] <= maxBytes &&
                 (kit.fresh[i].size() == 64 || (i == 2 && kit.fresh[i] == "-")) &&
-                (kit.old[i] != kit.fresh[i] || kit.fresh[i] == "-"),
+                // the app may be the release's already, the runtime never
+                (i == 1 || kit.old[i] != kit.fresh[i] || kit.fresh[i] == "-"),
             badKit);
     kit.copy[i] = base + "original-" + std::to_string(i) + ".bin";
     if (!kit.size[i]) {
