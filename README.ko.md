@@ -1,4 +1,4 @@
-<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
+<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,7 +12,7 @@
 
 > 이 문서는 [영어 README](README.md) 중 플레이어를 위한 부분을 번역한 것입니다. 내용이 다르면 영어 원문이 기준입니다. 기술적인 부분(빌드, 모드, 기술 세부 사항, 크레딧, 라이선스)은 [영어 README](README.md)에만 있습니다.
 
-PKP2NX는 직접 만든 게임 덤프로 **Pokémon Pokopia**를 Switch 1에서 네이티브로
+PKP2NX는 직접 만든 게임 덤프로 **Pokopia**를 Switch 1에서 네이티브로
 실행합니다. [Ounce2NX](https://github.com/traumzip/Ounce2NX)의 포크이며
 Pokopia 전용(3.0.0과 2.0.1a)으로 만들어졌고, Switch 1 Link Play(`ldn_mitm`),
 직접 여는 로컬 네트워크 Cloud Islands, 모드, 세이브 에디터, 본체에서 하는
@@ -67,7 +67,7 @@ PKP1.3.2은 Switch에서(PKP2NX 앱, **System → Updates**) 또는 데스크톱
 - **Copy to the console이 먼저 덤프를 확인하고**, 복사가 끝나지 않은 덤프는 거부합니다
   ([#2](../../issues/2)).
 - **Testing 탭** ([#4](../../issues/4)): Learn all moves가 Jump, Dive, 음식 부스트도 해제합니다.
-  새 항목 **Unlock emotes and photo styles**와 **Complete the catalogue**(레시피, 포켓몬 도감, 서식지, 요리).
+  새 항목 **Unlock emotes and photo styles**와 **Complete the catalogue**(레시피, 도감, 서식지, 요리).
   먼저 세이브를 백업하세요.
 - 두 앱 모두에 Discord 서버 **커뮤니티 링크**.
 

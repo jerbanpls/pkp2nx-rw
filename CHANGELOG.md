@@ -353,9 +353,9 @@ building that has started.
   the game's own learner (Surf and Glide also get their permission). Only real moves are learned; unused ids are left
   alone. Shows Done or No change. Single player only. Found by reading the game 3.0.0 code; not yet tested on a
   console. Keep a save backup.
-- **Max friendship** (Testing tab, cheat): move it to **Use now** and every Pokemon you have already met that is
-  loaded nearby gets full friendship (the highest the game allows for that Pokemon), raised through the game's own
-  friendship code so its level-up steps happen as usual. Pokemon you have not met, and those not nearby, are never
+- **Max friendship** (Testing tab, cheat): move it to **Use now** and every creature you have already met that is
+  loaded nearby gets full friendship (the highest the game allows for that creature), raised through the game's own
+  friendship code so its level-up steps happen as usual. Creatures you have not met, and those not nearby, are never
   touched: go near others and use it again. Shows **Done** or **No change**. Single player only, not on Cloud Island.
   Game 3.0.0, found by reading its code; not yet tested on a console. Keep a save backup.
 - **Longer days** (Testing tab): a slider that makes the in-game day last longer: the game's own, or 1.5x, 2x or 3x.
@@ -369,7 +369,7 @@ building that has started.
 
 - **Building time skip** (Testing tab, issue #4) now skips the build time of every building whose construction has
   started, also while its builder is away: the building then finishes as soon as its builder is back at work. A
-  building still waiting for its materials or its Pokemon is left alone. The row now says what happened (**Done**,
+  building still waiting for its materials or its creatures is left alone. The row now says what happened (**Done**,
   **Done; needs a builder**, **Not started yet**, **Already finishing**, **Nothing being built**), and the log has a
   line for each building in progress, so a report shows why.
 

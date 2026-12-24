@@ -1,4 +1,4 @@
-<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
+<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,7 +12,7 @@
 
 > यह [अंग्रेज़ी README](README.md) के खिलाड़ियों वाले हिस्सों का अनुवाद है। अगर कुछ अलग लगे, तो अंग्रेज़ी पाठ ही मान्य है। तकनीकी हिस्से (बिल्ड, मॉड, तकनीकी जानकारी, श्रेय, लाइसेंस) सिर्फ़ [अंग्रेज़ी README](README.md) में हैं।
 
-PKP2NX आपके अपने गेम डंप से **Pokémon Pokopia** को Switch 1 पर नेटिव रूप से
+PKP2NX आपके अपने गेम डंप से **Pokopia** को Switch 1 पर नेटिव रूप से
 चलाता है। यह [Ounce2NX](https://github.com/traumzip/Ounce2NX) का एक फ़ोर्क है,
 जो सिर्फ़ Pokopia (3.0.0 और 2.0.1a) के लिए बना है। यह Switch 1 पर Link Play
 (`ldn_mitm`), आपके अपने लोकल नेटवर्क पर चलने वाले Cloud Islands, मॉड, एक

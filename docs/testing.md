@@ -192,7 +192,7 @@ test also needs the log steps above.
     Game's own. The sky must not jump and the building must not finish early.
   - **Complete item list**, **Learn all moves** (pre2): **Use now**, then look at
     the item list, the move wheel, Surf and Glide.
-  - **Max friendship** (pre2): stand near Pokémon you have met, **Use now**, then
+  - **Max friendship** (pre2): stand near creatures you have met, **Use now**, then
     talk to them. Go elsewhere and use it again.
   - **Unlock emotes and photo styles** (1.3.2): **Use now**, then open the emote
     wheel and try a few new emotes, and look through the photo mode's frames
