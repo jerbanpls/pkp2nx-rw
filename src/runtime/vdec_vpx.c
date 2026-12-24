@@ -188,7 +188,7 @@ static const vpx_image_t *codec_decode(VdDec *d, const uint8_t *data, uint64_t s
     d->dec_max = took > d->dec_max ? took : d->dec_max;
     if (last && last->fmt != VPX_IMG_FMT_I420) {
         if (once(d, ONCE_FORMAT)) {
-            O2N_ERR("vdec: decoder %u: picture format 0x%x is not 8-bit 4:2:0: no picture",
+            O2N_ERR("vdec: decoder %u: libvpx format 0x%x cannot be converted (only 8-bit 4:2:0 can): dropped",
                     number(d), last->fmt);
         }
         last = NULL;

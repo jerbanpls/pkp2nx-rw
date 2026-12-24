@@ -19,135 +19,172 @@ O2nHeapAliasStat g_o2n_heap_stat;
 static uint64_t g_lo, g_hi;
 static Handle g_self;
 
-static uint64_t min64(uint64_t a, uint64_t b) {
-    return a < b ? a : b;
+static void count(uint64_t *n) {
+    __atomic_fetch_add(n, 1u, __ATOMIC_RELAXED);
 }
 
 static void note_fail(uint32_t rc) {
-    uint32_t zero = 0u;
-    __atomic_compare_exchange_n(&g_o2n_heap_stat.fail_rc, &zero, rc, false,
+    uint32_t none = 0u;
+    __atomic_compare_exchange_n(&g_o2n_heap_stat.fail_rc, &none, rc, false,
                                 __ATOMIC_RELAXED, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_o2n_heap_stat.fails, 1u, __ATOMIC_RELAXED);
 }
 
+/* The memory from an address on that the kernel treats alike; to: where it, or
+   the range that is looked at, is over. */
+typedef struct {
+    uint64_t start; /* may lie before that address */
+    uint64_t to;
+    uint32_t type, attr, perm;
+} Part;
+
+static uint32_t part_at(uint64_t at, uint64_t end, Part *p) {
+    MemoryInfo mi;
+    u32 page = 0;
+    const uint32_t rc = svcQueryMemory(&mi, &page, at);
+    if (rc != 0u)
+        return rc;
+    const uint64_t over = mi.addr + mi.size;
+    *p = (Part){.start = mi.addr,
+                .to = over < end ? over : end,
+                .type = mi.type,
+                .attr = mi.attr,
+                .perm = mi.perm};
+    return 0u;
+}
+
+/* Whether the game can read and write all of a range already. */
 static bool shown_rw(uint64_t g, uint64_t size) {
-    uint64_t end = g + size;
-    for (uint64_t a = g; a < end; ) {
-        MemoryInfo mi;
-        u32 pi = 0;
-        if (R_FAILED(svcQueryMemory(&mi, &pi, a))) return false;
-        if (mi.type != MemType_ModuleCodeMutable || mi.perm != Perm_Rw ||
-            mi.addr + mi.size <= a)
+    const uint64_t end = g + size;
+    Part p = {.to = g};
+    while (p.to < end) {
+        const uint64_t at = p.to;
+        if (part_at(at, end, &p) != 0u || p.to <= at ||
+            p.type != MemType_ModuleCodeMutable || p.perm != Perm_Rw)
             return false;
-        a = mi.addr + mi.size;
     }
     return true;
 }
 
+/* All in one step, or not at all. The kernel does it in two: between them
+   another thread sees code memory without rights, and may finish it for us
+   (show_pieces); then the second step fails here, and that is fine. */
 static uint32_t show(uint64_t g, uint64_t size) {
-    uint64_t b = g + g_o2n_heap_delta;
-    uint32_t rc = svcMapProcessCodeMemory(g_self, g, b, size);
-    if (rc) return rc;
-    rc = svcSetProcessMemoryPermission(g_self, g, size, Perm_Rw);
-    if (rc) {
-        if (shown_rw(g, size)) return 0u;
-        svcUnmapProcessCodeMemory(g_self, g, b, size);
-        return rc;
+    const uint64_t b = g + g_o2n_heap_delta;
+    const uint32_t unmapped = svcMapProcessCodeMemory(g_self, g, b, size);
+    if (unmapped != 0u)
+        return unmapped;
+    const uint32_t no_rights = svcSetProcessMemoryPermission(g_self, g, size, Perm_Rw);
+    if (no_rights == 0u || shown_rw(g, size))
+        return 0u;
+    svcUnmapProcessCodeMemory(g_self, g, b, size);
+    return no_rights;
+}
+
+/* Shows what has memory at B of a range that is not mapped at G, and moves *at
+   on. It stops early, without an error, at a part that another thread has shown
+   meanwhile. */
+static uint32_t show_gap(uint64_t *at, uint64_t end, uint32_t *waits) {
+    const uint64_t d = g_o2n_heap_delta;
+    while (*at < end) {
+        Part b, now;
+        uint32_t rc = part_at(*at + d, end + d, &b);
+        if (rc != 0u)
+            return rc;
+        const uint64_t to = b.to - d;
+        if (b.type == MemType_Heap && b.attr == 0u)
+            rc = show(*at, to - *at);
+        if (rc != 0u) {
+            const bool raced = part_at(*at, end, &now) == 0u && now.type != MemType_Unmapped &&
+                               *waits < SHOWING_WAITS;
+            *waits += raced;
+            return raced ? 0u : rc;
+        }
+        *at = to;
     }
     return 0u;
 }
 
-/* The kernel's region at a, and *next where it, or the range up to end, is over. */
-static uint32_t region_at(uint64_t a, uint64_t end, MemoryInfo *mi, uint64_t *next) {
-    u32 page = 0;
-    const uint32_t rc = svcQueryMemory(mi, &page, a);
-    if (!rc) *next = min64(mi->addr + mi->size, end);
+/* Shows all of a range that is not shown yet, whatever other threads do to it. */
+static uint32_t show_pieces(uint64_t g, uint64_t size) {
+    const uint64_t end = g + size;
+    uint32_t waits = 0u; /* so often in all it looks again at the same place */
+    while (g < end) {
+        Part p;
+        uint32_t rc = part_at(g, end, &p);
+        if (rc != 0u)
+            return rc;
+        if (p.type == MemType_Unmapped) {
+            rc = show_gap(&g, p.to, &waits);
+            if (rc != 0u)
+                return rc;
+        } else if (p.type == MemType_ModuleCodeStatic && waits < SHOWING_WAITS) {
+            /* Another thread is in show(), or stopped there: finish it, or wait. */
+            const uint64_t from = p.start > g ? p.start : g;
+            if (svcSetProcessMemoryPermission(g_self, from, p.to - from, Perm_Rw) != 0u) {
+                waits++;
+                svcSleepThread(SHOWING_WAIT_NS);
+            }
+        } else {
+            if (p.type == MemType_ThreadLocal) {
+                uint64_t none = 0u;
+                __atomic_compare_exchange_n(&g_o2n_heap_stat.tls_first, &none, p.start, false,
+                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED);
+                count(&g_o2n_heap_stat.tls_pages);
+            }
+            g = p.to;
+        }
+    }
+    return 0u;
+}
+
+/* Whether what is shown of a range may all be taken back: nobody uses it. */
+static uint32_t may_unshow(uint64_t g, uint64_t end) {
+    for (Part p; g < end; g = p.to) {
+        const uint32_t rc = part_at(g, end, &p);
+        if (rc != 0u)
+            return rc;
+        const bool code = p.type == MemType_ModuleCodeMutable || p.type == MemType_ModuleCodeStatic;
+        if (p.type != MemType_Unmapped && (!code || p.attr != 0u))
+            return O2N_HEAP_RC_REFUSED;
+    }
+    return 0u;
+}
+
+static uint32_t unshow_pieces(uint64_t g, uint64_t end) {
+    uint32_t rc = may_unshow(g, end);
+    for (Part p; rc == 0u && g < end; g = p.to) {
+        rc = part_at(g, end, &p);
+        if (rc == 0u && p.type != MemType_Unmapped)
+            rc = svcUnmapProcessCodeMemory(g_self, g, g + g_o2n_heap_delta, p.to - g);
+    }
     return rc;
 }
 
-static uint32_t show_pieces(uint64_t g, uint64_t size) {
-    uint64_t end = g + size;
-    uint64_t d = g_o2n_heap_delta;
-    uint32_t waits = 0u;
-    for (uint64_t a = g; a < end; ) {
-        MemoryInfo mi;
-        uint64_t next = end;
-        uint32_t rc = region_at(a, end, &mi, &next);
-        if (rc) return rc;
-        if (mi.type == MemType_ModuleCodeStatic && waits < SHOWING_WAITS) {
-            /* Another thread is in show(), or stopped there: finish it, or wait. */
-            const uint64_t from = mi.addr > a ? mi.addr : a;
-            rc = svcSetProcessMemoryPermission(g_self, from, next - from, Perm_Rw);
-            if (R_FAILED(rc)) {
-                svcSleepThread(SHOWING_WAIT_NS);
-                waits++;
-            }
-            continue;
-        }
-        if (mi.type == MemType_ThreadLocal) {
-            uint64_t z = 0u;
-            __atomic_compare_exchange_n(&g_o2n_heap_stat.tls_first, &z, mi.addr, false,
-                                        __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-            __atomic_fetch_add(&g_o2n_heap_stat.tls_pages, 1u, __ATOMIC_RELAXED);
-        } else if (mi.type == MemType_Unmapped) {
-            for (uint64_t x = a; x < next; ) {
-                MemoryInfo bi;
-                u32 bpi = 0;
-                rc = svcQueryMemory(&bi, &bpi, x + d);
-                if (rc) return rc;
-                uint64_t xn = min64(bi.addr + bi.size - d, next);
-                if (bi.type == MemType_Heap && bi.attr == 0u) {
-                    rc = show(x, xn - x);
-                    if (rc) {
-                        MemoryInfo gi;
-                        u32 gpi = 0;
-                        if (R_SUCCEEDED(svcQueryMemory(&gi, &gpi, x)) &&
-                            gi.type != MemType_Unmapped && waits < SHOWING_WAITS) {
-                            waits++;
-                            a = x;
-                            goto restart;
-                        }
-                        return rc;
-                    }
-                }
-                x = xn;
-            }
-        }
-        a = next;
-    restart:
-        ;
-    }
-    return 0u;
-}
-
 static uint32_t unshow(uint64_t g, uint64_t size) {
-    uint64_t d = g_o2n_heap_delta;
-    uint32_t rc = svcUnmapProcessCodeMemory(g_self, g, g + d, size);
-    const uint64_t end = g + size;
-    if (!rc) {
-        __atomic_fetch_add(&g_o2n_heap_stat.taken, 1u, __ATOMIC_RELAXED);
+    if (svcUnmapProcessCodeMemory(g_self, g, g + g_o2n_heap_delta, size) == 0u) {
+        count(&g_o2n_heap_stat.taken);
         return 0u;
     }
-    /* In pieces: first look whether all of it may go, then take it. */
-    for (int pass = 0; pass < 2; pass++) {
-        for (uint64_t a = g, next; a < end; a = next) {
-            MemoryInfo mi;
-            rc = region_at(a, end, &mi, &next);
-            if (rc) return rc;
-            if (mi.type != MemType_Unmapped) {
-                if (pass == 0) {
-                    if ((mi.type != MemType_ModuleCodeStatic &&
-                         mi.type != MemType_ModuleCodeMutable) ||
-                        mi.attr != 0u)
-                        return O2N_HEAP_RC_REFUSED;
-                } else {
-                    rc = svcUnmapProcessCodeMemory(g_self, a, a + d, next - a);
-                    if (rc) return rc;
-                }
-            }
+    const uint32_t rc = unshow_pieces(g, g + size);
+    if (rc == 0u)
+        count(&g_o2n_heap_stat.taken_pieced);
+    return rc;
+}
+
+/* In one step, or else in pieces: then *pieced is counted, if given. */
+static uint32_t show_again(uint64_t g, uint64_t size, uint64_t *pieced) {
+    uint64_t *counter = &g_o2n_heap_stat.shown;
+    if (show(g, size) != 0u) {
+        const uint32_t rc = show_pieces(g, size);
+        if (rc != 0u) {
+            note_fail(rc);
+            return rc;
         }
+        counter = pieced;
     }
-    __atomic_fetch_add(&g_o2n_heap_stat.taken_pieced, 1u, __ATOMIC_RELAXED);
+    if (counter != NULL)
+        count(counter);
     return 0u;
 }
 
@@ -184,81 +221,68 @@ uint64_t o2n_heap_b(uint64_t g) {
 }
 
 uint32_t o2n_heap_map(uint64_t g, uint64_t size) {
-    if (!o2n_heap_inside(g, size)) return o2n_commit_svc_map(g, size);
-    uint32_t rc = o2n_commit_svc_map(g + g_o2n_heap_delta, size);
-    if (rc) return rc;
-    rc = show(g, size);
-    if (!rc) {
-        __atomic_fetch_add(&g_o2n_heap_stat.shown, 1u, __ATOMIC_RELAXED);
-        return 0u;
-    }
-    rc = show_pieces(g, size);
-    if (rc) note_fail(rc);
-    else __atomic_fetch_add(&g_o2n_heap_stat.pieced, 1u, __ATOMIC_RELAXED);
-    return rc;
+    const bool aliased = o2n_heap_inside(g, size);
+    const uint32_t rc = o2n_commit_svc_map(aliased ? g + g_o2n_heap_delta : g, size);
+    return rc != 0u || !aliased ? rc : show_again(g, size, &g_o2n_heap_stat.pieced);
 }
 
 uint32_t o2n_heap_unmap(uint64_t g, uint64_t size) {
-    if (!o2n_heap_inside(g, size)) return o2n_commit_svc_unmap(g, size);
-    uint32_t rc = unshow(g, size);
-    if (!rc) {
-        rc = o2n_commit_svc_unmap(g + g_o2n_heap_delta, size);
-        if (rc) { /* the game goes on with it */
-            note_fail(rc);
-            (void)show_pieces(g, size);
-        }
+    uint32_t rc = 0u;
+    const uint64_t at = o2n_heap_lend(g, size, &rc);
+    if (rc != 0u)
+        return rc;
+    rc = o2n_commit_svc_unmap(at, size);
+    if (rc != 0u && at != g) { /* the game goes on with it */
+        note_fail(rc);
+        (void)show_pieces(g, size);
     }
     return rc;
 }
 
 uint32_t o2n_heap_show(uint64_t g, uint64_t size) {
-    if (!o2n_heap_inside(g, size)) return 0u;
-    uint32_t rc = show(g, size);
-    if (rc) note_fail(rc);
-    else __atomic_fetch_add(&g_o2n_heap_stat.shown, 1u, __ATOMIC_RELAXED);
+    if (!o2n_heap_inside(g, size))
+        return 0u;
+    const uint32_t rc = show(g, size);
+    if (rc == 0u)
+        count(&g_o2n_heap_stat.shown);
+    else
+        note_fail(rc);
     return rc;
 }
 
 uint64_t o2n_heap_lend(uint64_t g, uint64_t size, uint32_t *rc) {
-    if (!o2n_heap_inside(g, size)) {
-        *rc = 0u;
-        return g;
+    const bool aliased = o2n_heap_inside(g, size);
+    *rc = aliased ? unshow(g, size) : 0u;
+    if (*rc != 0u)
+        return 0u;
+    return aliased ? g + g_o2n_heap_delta : g;
+}
+
+/* Whether a range is plain heap that can be read and written, in no use. */
+static uint32_t all_plain(uint64_t b, uint64_t end) {
+    for (Part p; b < end; b = p.to) {
+        const uint32_t rc = part_at(b, end, &p);
+        if (rc != 0u)
+            return rc;
+        if (p.attr != 0u || p.type != MemType_Heap || (p.perm & Perm_Rw) != Perm_Rw)
+            return O2N_HEAP_RC_REFUSED;
     }
-    *rc = unshow(g, size);
-    return *rc ? 0ull : (g + g_o2n_heap_delta);
+    return 0u;
 }
 
 uint64_t o2n_heap_take(uint64_t g, uint64_t size, uint32_t *rc) {
-    if (!o2n_heap_inside(g, size)) {
-        *rc = O2N_HEAP_RC_REFUSED;
-        return 0ull;
-    }
-    *rc = unshow(g, size);
-    if (*rc) return 0ull;
-    uint64_t b = g + g_o2n_heap_delta;
-    uint64_t end = b + size;
-    for (uint64_t a = b; a < end; ) {
-        MemoryInfo mi;
-        u32 pi = 0;
-        uint32_t qrc = svcQueryMemory(&mi, &pi, a);
-        if (qrc || mi.type != MemType_Heap || mi.attr != 0u || (mi.perm & Perm_Rw) != Perm_Rw) {
-            show_pieces(g, size);
-            *rc = qrc ? qrc : O2N_HEAP_RC_REFUSED;
-            return 0ull;
-        }
-        a = min64(mi.addr + mi.size, end);
+    const uint64_t b = g + g_o2n_heap_delta;
+    *rc = o2n_heap_inside(g, size) ? unshow(g, size) : O2N_HEAP_RC_REFUSED;
+    if (*rc != 0u)
+        return 0u;
+    *rc = all_plain(b, b + size);
+    if (*rc != 0u) {
+        (void)show_pieces(g, size);
+        return 0u;
     }
     return b;
 }
 
 uint32_t o2n_heap_reshow(uint64_t g, uint64_t size) {
-    if (!o2n_heap_inside(g, size)) return 0u;
-    uint32_t rc = show(g, size);
-    if (!rc) {
-        __atomic_fetch_add(&g_o2n_heap_stat.shown, 1u, __ATOMIC_RELAXED);
-        return 0u;
-    }
-    rc = show_pieces(g, size);
-    if (rc) note_fail(rc);
-    return rc;
+    return o2n_heap_inside(g, size) ? show_again(g, size, NULL) : 0u;
 }

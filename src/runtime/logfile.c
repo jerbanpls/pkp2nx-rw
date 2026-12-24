@@ -171,32 +171,33 @@ void o2n_summary_ids(const char **build, const char **attempt)
         *attempt = g_run_attempt;
 }
 
+/* The text the launcher shows after a run. */
+static FILE *summary_file(const char *mode)
+{
+    char at[O2N_PATH_MAX];
+    snprintf(at, sizeof(at), "%s/last-summary.txt", o2n_log_dir());
+    return fopen(at, mode);
+}
+
+/* It must be on the card at once: the process may be killed next. */
 void o2n_summary_write(const char *text)
 {
-    char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/last-summary.txt", o2n_log_dir());
-    FILE *f = fopen(path, "w");
-    if (!f)
-        return;
-    fputs(text ? text : "", f);
-    fputc('\n', f);
-    fputs(g_attempt_line, f);
-    fflush(f);
-    fsync(fileno(f));
-    fclose(f);
+    FILE *const out = summary_file("w");
+    if (out) {
+        fprintf(out, "%s\n%s", text ? text : "", g_attempt_line);
+        fflush(out);
+        fsync(fileno(out));
+        fclose(out);
+    }
 }
 
 bool o2n_summary_read(char *out, size_t outsz)
 {
-    if (!out || outsz == 0)
+    FILE *const in = out && outsz ? summary_file("r") : NULL;
+    if (!in)
         return false;
-    char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/last-summary.txt", o2n_log_dir());
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return false;
-    size_t n = fread(out, 1, outsz - 1u, f);
-    out[n]   = '\0';
-    fclose(f);
-    return n > 0;
+    const size_t len = fread(out, 1, outsz - 1u, in);
+    fclose(in);
+    out[len] = '\0';
+    return len != 0;
 }

@@ -48,59 +48,62 @@ static inline void o2n_held_sent(O2nHeld *h) {
     h->stencil = 0;
 }
 
+/* kind waits; returns the bit of one of its slots, for the kind's own mask */
+static inline uint32_t o2n_held_mark(O2nHeld *h, uint32_t kind, uint32_t slot) {
+    h->held |= kind;
+    return 1u << slot;
+}
+
 /* one function per kind of state */
 static inline void o2n_held_vbuf(O2nHeld *h, uint32_t slot, uint64_t addr, uint32_t size) {
-    if (slot >= O2N_HELD_VBUFS)
-        return;
-    h->vbuf_addr[slot] = addr;
-    h->vbuf_size[slot] = size;
-    h->vbuf |= (uint16_t)(1u << slot);
-    h->held |= O2N_HELD_VBUF;
+    if (slot < O2N_HELD_VBUFS) {
+        h->vbuf = (uint16_t)(h->vbuf | o2n_held_mark(h, O2N_HELD_VBUF, slot));
+        h->vbuf_size[slot] = size;
+        h->vbuf_addr[slot] = addr;
+    }
 }
 
 static inline void o2n_held_vattrib(O2nHeld *h, const uint32_t *words, uint32_t n) {
-    if (n > O2N_HELD_ATTRIBS)
-        n = O2N_HELD_ATTRIBS;
-    if (n > 0)
-        memcpy(h->attrib, words, (size_t)n * sizeof(uint32_t));
-    h->nattrib = (uint8_t)n;
-    h->held |= O2N_HELD_VATTRIB;
+    const uint8_t count = (uint8_t)(n < O2N_HELD_ATTRIBS ? n : O2N_HELD_ATTRIBS);
+    o2n_held_mark(h, O2N_HELD_VATTRIB, 0u); /* all of them together: no mask */
+    h->nattrib = count;
+    if (count)
+        memcpy(h->attrib, words, count * sizeof(h->attrib[0]));
 }
 
 static inline void o2n_held_blend(O2nHeld *h, uint32_t target, uint32_t word) {
-    target &= (O2N_HELD_TARGETS - 1u);
-    h->blend_word[target] = word;
-    h->blend |= (uint8_t)(1u << target);
-    h->held |= O2N_HELD_BLEND;
+    const uint32_t t = target % O2N_HELD_TARGETS;
+    h->blend = (uint8_t)(h->blend | o2n_held_mark(h, O2N_HELD_BLEND, t));
+    h->blend_word[t] = word;
 }
 
 static inline void o2n_held_chmask(O2nHeld *h, uint32_t masks) {
+    o2n_held_mark(h, O2N_HELD_CHMASK, 0u);
     h->chmask = masks;
-    h->held |= O2N_HELD_CHMASK;
 }
 
+/* faces: 1 front, 2 back; their values are elsewhere */
 static inline void o2n_held_stencil(O2nHeld *h, uint32_t faces) {
-    faces &= 3u;
-    if (!faces)
-        return;
-    h->stencil |= (uint8_t)faces;
-    h->held |= O2N_HELD_STENCIL;
+    for (uint32_t f = 0; f < 2u; f++) {
+        if (faces >> f & 1u)
+            h->stencil = (uint8_t)(h->stencil | o2n_held_mark(h, O2N_HELD_STENCIL, f));
+    }
 }
 
 static inline void o2n_held_depth_bias(O2nHeld *h, const uint32_t words[3]) {
-    memcpy(h->depth_bias, words, 3u * sizeof(uint32_t));
-    h->held |= O2N_HELD_DEPTH_BIAS;
+    o2n_held_mark(h, O2N_HELD_DEPTH_BIAS, 0u);
+    memcpy(h->depth_bias, words, sizeof(h->depth_bias));
 }
 
+/* false: not all of them exist, and none is taken */
 static inline bool o2n_held_scissors(O2nHeld *h, uint32_t first,
                                      const uint32_t (*rect)[4], uint32_t n) {
     if (first >= O2N_HELD_SCISSORS || n > O2N_HELD_SCISSORS - first)
         return false;
-    for (uint32_t i = 0; i < n; i++) {
-        memcpy(h->scissor_rect[first + i], rect[i], 4u * sizeof(uint32_t));
-        h->scissor |= (uint16_t)(1u << (first + i));
+    if (n) {
+        const uint32_t lowest = o2n_held_mark(h, O2N_HELD_SCISSOR, first);
+        h->scissor = (uint16_t)(h->scissor | ((1u << n) - 1u) * lowest);
+        memcpy(h->scissor_rect[first], rect, n * sizeof(*rect));
     }
-    if (n != 0)
-        h->held |= O2N_HELD_SCISSOR;
     return true;
 }

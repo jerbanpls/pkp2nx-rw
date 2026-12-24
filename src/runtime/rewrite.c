@@ -20,15 +20,59 @@
 #define COND_LT 0xBu
 #define COND_GT 0xCu
 
-#define OP_ADD 0x0B000000u
-#define OP_BIC 0x0A200000u
-#define OP_EOR 0x4A000000u
-#define OP_ORR 0x2A000000u
-#define OP_SUBS 0x6B000000u
+/* Opcodes, all with their operands zero. Those of the first group are the 32-bit
+   form: bit 31 (SF) makes them work on x registers. */
+enum {
+    OP_ADD = 0x0B000000,
+    OP_BIC = 0x0A200000,
+    OP_ORR = 0x2A000000,
+    OP_EOR = 0x4A000000,
+    OP_SUBS = 0x6B000000,
+    OP_CCMP = 0x7A400000,
+    OP_CSEL = 0x1A800000,
+    OP_MOVZ = 0x52800000,
+    OP_UXT = 0x53000000,
+    OP_SXT = 0x13000000,
+};
+#define OP_MUL_X 0x9B007C00u
+#define OP_UDIV_X 0x9AC00800u
+#define OP_ADD_IMM_X 0x91000000u
+#define OP_LDR_X 0xF9400000u       /* [sp, #imm] */
+#define OP_LDR_X_POST 0xF8400400u  /* [sp], #imm */
+#define OP_LDR_X_LIT 0x58000000u   /* a word near the pc */
+#define OP_STP_X 0xA8000000u       /* a pair; with one of these: */
+#define OP_PAIR_POST (1u << 23)    /* [sp], #imm */
+#define OP_PAIR_AT (2u << 23)      /* [sp, #imm] */
+#define OP_PAIR_PRE (3u << 23)     /* [sp, #imm]! */
+#define OP_PAIR_LOAD (1u << 22)    /* and ldp */
+#define OP_B 0x14000000u
+#define OP_BCOND 0x54000000u
+#define OP_CBNZ_W 0x35000000u
+#define OP_BR 0xD61F0000u
+#define OP_BLR 0xD63F0000u
+#define OP_MRS_NZCV 0xD53B4200u
+#define OP_MSR_NZCV 0xD51B4200u
+#define SF(x) ((uint32_t)(x) << 31)
 
-#define E_MRS_NZCV(rt) (0xD53B4200u | (rt))
-#define E_MSR_NZCV(rt) (0xD51B4200u | (rt))
+/* The fields that nearly every instruction has. */
+#define RD(r) ((uint32_t)(r))
+#define RN(r) ((uint32_t)(r) << 5)
+#define RT2(r) ((uint32_t)(r) << 10)
+#define RM(r) ((uint32_t)(r) << 16)
+#define COND(c) ((uint32_t)(c) << 12)
 
+/* n bits of an instruction from bit `low` on */
+static uint32_t field(uint32_t insn, unsigned low, unsigned n) {
+    return insn >> low & ((1u << n) - 1u);
+}
+
+/* A signed number as an instruction's field of n bits. */
+static uint32_t in_bits(int64_t v, unsigned n) {
+    return (uint32_t)v & ((1u << n) - 1u);
+}
+
+/* The next instruction goes to `base`, where the stub will run, plus n words;
+   what does not fit is counted only, so that the caller learns the size. */
 typedef struct {
     uint32_t *out;
     size_t cap;
@@ -55,74 +99,33 @@ static uint32_t e_stxp(bool x, bool rel, unsigned ws, unsigned rt, unsigned rt2,
            (ws << 16) | (rt2 << 10) | (rn << 5) | rt;
 }
 
-static uint32_t e_alu(uint32_t op32, bool sf, unsigned rd, unsigned rn, unsigned rm) {
-    return op32 | (sf ? 0x80000000u : 0u) | (rm << 16) | (rn << 5) | rd;
+/* rd = rn op rm */
+static uint32_t e_alu(uint32_t op, bool x, unsigned rd, unsigned rn, unsigned rm) {
+    return op | SF(x) | RM(rm) | RN(rn) | RD(rd);
 }
 
-static uint32_t e_mov(bool sf, unsigned rd, unsigned rm) {
-    return e_alu(OP_ORR, sf, rd, REG_ZR, rm);
+static uint32_t e_mov(bool x, unsigned rd, unsigned rm) {
+    return e_alu(OP_ORR, x, rd, REG_ZR, rm);
 }
 
-static uint32_t e_cmp(bool sf, unsigned rn, unsigned rm) {
-    return e_alu(OP_SUBS, sf, REG_ZR, rn, rm);
+static uint32_t e_cmp(bool x, unsigned rn, unsigned rm) {
+    return e_alu(OP_SUBS, x, REG_ZR, rn, rm);
 }
 
-static uint32_t e_ccmp(bool sf, unsigned rn, unsigned rm, unsigned nzcv, unsigned cond) {
-    return (sf ? 0xFA400000u : 0x7A400000u) | (rm << 16) | (cond << 12) | (rn << 5) | nzcv;
+/* rn's lowest byte (size 0) or halfword (1), extended to 32 bits */
+static uint32_t e_ext(bool sign, unsigned size, unsigned rd, unsigned rn) {
+    const uint32_t top_bit = (8u << size) - 1u;
+    return (sign ? OP_SXT : OP_UXT) | top_bit << 10 | RN(rn) | RD(rd);
 }
 
-static uint32_t e_csel(bool sf, unsigned rd, unsigned rn, unsigned rm, unsigned cond) {
-    return (sf ? 0x9A800000u : 0x1A800000u) | (rm << 16) | (cond << 12) | (rn << 5) | rd;
+/* rd = value (16 bits) */
+static uint32_t e_movz(bool x, unsigned rd, unsigned value) {
+    return OP_MOVZ | SF(x) | value << 5 | RD(rd);
 }
 
-static uint32_t e_ext(bool sign, unsigned sz, unsigned rd, unsigned rn) {
-    uint32_t base = sign ? 0x13000000u : 0x53000000u;
-    unsigned imms = (sz == 0) ? 7u : 15u;
-    return base | (imms << 10) | (rn << 5) | rd;
-}
-
-static uint32_t e_stp_pre(unsigned rt, unsigned rt2, int off) {
-    return 0xA9800000u | (((uint32_t)(off / 8) & 0x7Fu) << 15) |
-           (rt2 << 10) | (REG_SP << 5) | rt;
-}
-
-static uint32_t e_stp_off(unsigned rt, unsigned rt2, int off) {
-    return 0xA9000000u | (((uint32_t)(off / 8) & 0x7Fu) << 15) |
-           (rt2 << 10) | (REG_SP << 5) | rt;
-}
-
-static uint32_t e_ldp_post(unsigned rt, unsigned rt2, int off) {
-    return 0xA8C00000u | (((uint32_t)(off / 8) & 0x7Fu) << 15) |
-           (rt2 << 10) | (REG_SP << 5) | rt;
-}
-
-static uint32_t e_ldp_off(unsigned rt, unsigned rt2, int off) {
-    return 0xA9400000u | (((uint32_t)(off / 8) & 0x7Fu) << 15) |
-           (rt2 << 10) | (REG_SP << 5) | rt;
-}
-
-static uint32_t e_ldr_off(unsigned rt, int off) {
-    return 0xF9400000u | ((uint32_t)(off / 8) << 10) | (REG_SP << 5) | rt;
-}
-
-static uint32_t e_ldr_post(unsigned rt, int off) {
-    return 0xF8400400u | (((uint32_t)off & 0x1FFu) << 12) | (REG_SP << 5) | rt;
-}
-
-static uint32_t e_add_imm(unsigned rd, unsigned rn, unsigned imm12) {
-    return 0x91000000u | (imm12 << 10) | (rn << 5) | rd;
-}
-
-static uint32_t e_movz(bool sf, unsigned rd, unsigned imm16) {
-    return (sf ? 0xD2800000u : 0x52800000u) | (imm16 << 5) | rd;
-}
-
-static uint32_t e_mul(unsigned rd, unsigned rn, unsigned rm) {
-    return 0x9B007C00u | (rm << 16) | (rn << 5) | rd;
-}
-
-static uint32_t e_udiv(unsigned rd, unsigned rn, unsigned rm) {
-    return 0x9AC00800u | (rm << 16) | (rn << 5) | rd;
+/* Two x registers to or from the stack, `at` bytes from sp; how: OP_PAIR_* bits. */
+static uint32_t e_pair(uint32_t how, unsigned rt, unsigned rt2, int at) {
+    return OP_STP_X | how | in_bits(at / 8, 7) << 15 | RT2(rt2) | RN(REG_SP) | RD(rt);
 }
 
 static bool is_lse_amo(uint32_t i) {
@@ -137,83 +140,89 @@ static bool is_casp(uint32_t i) {
     return (i & 0xBFA07C00u) == 0x08207C00u;
 }
 
+/* mrs of CNTPCT_EL0 or CNTVCT_EL0; one into xzr needs no scaling */
 static bool is_tick_read(uint32_t i) {
-    uint32_t op = i & 0xFFFFFFE0u;
-    return (op == 0xD53BE020u || op == 0xD53BE040u) && (i & 31u) != REG_ZR;
+    const uint32_t counter = i >> 5;
+    return (counter == 0xD53BE020u >> 5 || counter == 0xD53BE040u >> 5) && field(i, 0, 5) != REG_ZR;
 }
 
 static void put(Asm *a, uint32_t w) {
-    if (a->n < a->cap)
-        a->out[a->n] = w;
-    else
+    const size_t at = a->n++;
+    if (at >= a->cap) {
         a->overflow = true;
-    a->n++;
+        return;
+    }
+    a->out[at] = w;
 }
 
+/* Where the next instruction will run. */
 static uint64_t pc(const Asm *a) {
-    return a->base + (uint64_t)a->n * 4u;
+    return a->base + 4u * (uint64_t)a->n;
 }
 
+/* Whether a branch with an offset field of `bits` + 1 bits, in words, gets there. */
 static bool branch_ok(int64_t delta, unsigned bits) {
-    int64_t lim = 1LL << (bits + 2u);
-    return (delta & 3) == 0 && delta >= -lim && delta < lim;
+    const int64_t words = delta >> 2;
+    return delta % 4 == 0 && words >> bits == words >> 63;
+}
+
+/* The word of a `b` over delta bytes, which branch_ok has checked. */
+static uint32_t e_b(int64_t delta) {
+    return OP_B | in_bits(delta >> 2, 26);
 }
 
 static bool put_b(Asm *a, uint64_t target) {
-    int64_t d = (int64_t)(target - pc(a));
-    if (!branch_ok(d, 25u))
-        return false;
-    put(a, 0x14000000u | ((uint32_t)(d >> 2) & 0x3FFFFFFu));
+    const int64_t delta = (int64_t)(target - pc(a));
+    const bool ok = branch_ok(delta, 25u);
+    if (ok)
+        put(a, e_b(delta));
+    return ok;
+}
+
+/* To a place in the same stub, always near. */
+static void put_cbnz_w(Asm *a, unsigned rt, uint64_t target) {
+    const int64_t delta = (int64_t)(target - pc(a));
+    put(a, OP_CBNZ_W | in_bits(delta >> 2, 19) << 5 | RD(rt));
+}
+
+/* Registers that a stub may use once it has saved them: `count` of x9 to x17 that
+   are not in avoid (a bit each). False: there are not as many. */
+static bool pick_scratch(unsigned *out, int count, uint32_t avoid) {
+    for (unsigned r = 9u; count > 0; r++) {
+        if (r > 17u)
+            return false;
+        if (avoid >> r & 1u)
+            continue;
+        *out++ = r;
+        count--;
+    }
     return true;
 }
 
-static void put_cbnz_w(Asm *a, unsigned rt, uint64_t target) {
-    int64_t d = (int64_t)(target - pc(a));
-    put(a, 0x35000000u | (((uint32_t)(d >> 2) & 0x7FFFFu) << 5) | rt);
-}
-
-static int pick_scratch_mask(unsigned *out, int count, uint32_t avoid) {
-    static const unsigned pool[] = {9, 10, 11, 12, 13, 14, 15, 16, 17};
-    int got = 0;
-    for (size_t i = 0; i < O2N_ARRAY_SIZE(pool) && got < count; i++) {
-        unsigned r = pool[i];
-        if (avoid & (1u << r))
-            continue;
-        out[got++] = r;
-    }
-    return got == count ? 0 : -1;
-}
-
-static int pick_scratch(unsigned *out, int count, unsigned a0, unsigned a1, unsigned a2) {
-    return pick_scratch_mask(out, count, (1u << a0) | (1u << a1) | (1u << a2));
-}
-
-/* The scratch registers go to the stack in pairs, the odd one with xzr. */
+/* The scratch registers go to the stack in pairs, the odd one with xzr; the
+   first pair moves the stack pointer. */
 static int save_scratch(Asm *a, const unsigned *regs, int count) {
     const int frame = (count + 1) / 2 * 16;
     for (int k = 0; k < count; k += 2) {
         const unsigned second = k + 1 < count ? regs[k + 1] : REG_ZR;
-        put(a, k == 0 ? e_stp_pre(regs[0], second, -frame) : e_stp_off(regs[k], second, k * 8));
+        put(a, k == 0 ? e_pair(OP_PAIR_PRE, regs[0], second, -frame)
+                      : e_pair(OP_PAIR_AT, regs[k], second, k * 8));
     }
     return frame;
 }
 
+/* And back, the first pair last, as it moves the stack pointer back. */
 static void restore_scratch(Asm *a, const unsigned *regs, int count, int frame) {
-    int pairs = (count + 1) / 2;
-    for (int p = pairs - 1; p >= 0; p--) {
-        bool single = (p * 2 + 1 >= count);
-        unsigned r1 = regs[p * 2];
-        if (p == 0) {
-            if (single)
-                put(a, e_ldr_post(r1, frame));
-            else
-                put(a, e_ldp_post(r1, regs[1], frame));
-        } else {
-            if (single)
-                put(a, e_ldr_off(r1, p * 16));
-            else
-                put(a, e_ldp_off(r1, regs[p * 2 + 1], p * 16));
-        }
+    int k = count;
+    if (k % 2 != 0) {
+        k--;
+        put(a, k == 0 ? OP_LDR_X_POST | in_bits(frame, 9) << 12 | RN(REG_SP) | RD(regs[0])
+                      : OP_LDR_X | (uint32_t)k << 10 | RN(REG_SP) | RD(regs[k]));
+    }
+    while (k > 0) {
+        k -= 2;
+        put(a, k == 0 ? e_pair(OP_PAIR_LOAD | OP_PAIR_POST, regs[0], regs[1], frame)
+                      : e_pair(OP_PAIR_LOAD | OP_PAIR_AT, regs[k], regs[k + 1], k * 8));
     }
 }
 
@@ -223,7 +232,7 @@ static void restore_scratch(Asm *a, const unsigned *regs, int count, int frame) 
 static int enter(Asm *a, const unsigned *r, int count, bool on_sp, unsigned addr) {
     const int frame = save_scratch(a, r, count);
     if (on_sp)
-        put(a, e_add_imm(addr, REG_SP, (unsigned)frame));
+        put(a, OP_ADD_IMM_X | (uint32_t)frame << 10 | RN(REG_SP) | RD(addr));
     return frame;
 }
 
@@ -246,9 +255,9 @@ static void branch_here(Asm *a, size_t at, unsigned cond) {
     if (at >= a->cap)
         return;
     if (cond == COND_ALWAYS)
-        a->out[at] = 0x14000000u | (words & 0x3FFFFFFu);
+        a->out[at] = e_b((int64_t)words * 4);
     else
-        a->out[at] = 0x54000000u | ((words & 0x7FFFFu) << 5) | cond;
+        a->out[at] = OP_BCOND | in_bits(words, 19) << 5 | cond;
 }
 
 static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
@@ -267,7 +276,7 @@ static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
 
     unsigned r[8];
     int count = 3 + (rn == REG_SP ? 1 : 0) + (minmax ? 1 : 0) + (minmax && narrow ? 2 : 0);
-    if (pick_scratch(r, count, rs, rt, rn) != 0)
+    if (!pick_scratch(r, count, 1u << rs | 1u << rt | 1u << rn))
         return false;
 
     int idx = 0;
@@ -281,7 +290,7 @@ static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
 
     const int frame = enter(a, r, count, rn == REG_SP, t_addr);
     if (minmax)
-        put(a, E_MRS_NZCV(t_flags)); /* the compare below is not the game's */
+        put(a, OP_MRS_NZCV | RD(t_flags)); /* the compare below is not the game's */
 
     const uint64_t again = pc(a);
     put(a, e_ldxr(sz, acq, t_old, t_addr));
@@ -293,7 +302,7 @@ static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
             put(a, e_ext(sign, sz, t_cb, rs));
         }
         put(a, narrow ? e_cmp(false, t_ca, t_cb) : e_cmp(sf, t_old, rs));
-        put(a, e_csel(sf, t_new, t_old, rs, cond[opc - 4u]));
+        put(a, e_alu(OP_CSEL, sf, t_new, t_old, rs) | COND(cond[opc - 4u]));
     } else if (!swp) {
         put(a, e_alu(op[opc], sf, t_new, t_old, rs));
     }
@@ -303,7 +312,7 @@ static bool emit_lse_amo(Asm *a, uint32_t i, uint64_t ret) {
     if (rt != REG_ZR)
         put(a, e_mov(sf, rt, t_old));
     if (minmax)
-        put(a, E_MSR_NZCV(t_flags));
+        put(a, OP_MSR_NZCV | RD(t_flags));
     return leave(a, r, count, frame, ret);
 }
 
@@ -319,7 +328,7 @@ static bool emit_cas(Asm *a, uint32_t i, uint64_t ret) {
 
     unsigned r[6];
     int count = 3 + (rn == REG_SP ? 1 : 0) + (narrow ? 1 : 0);
-    if (pick_scratch(r, count, rs, rt, rn) != 0)
+    if (!pick_scratch(r, count, 1u << rs | 1u << rt | 1u << rn))
         return false;
 
     int idx = 0;
@@ -330,7 +339,7 @@ static bool emit_cas(Asm *a, uint32_t i, uint64_t ret) {
     unsigned t_cmp = narrow ? r[idx++] : rs;
 
     const int frame = enter(a, r, count, rn == REG_SP, t_addr);
-    put(a, E_MRS_NZCV(t_flags));
+    put(a, OP_MRS_NZCV | RD(t_flags));
     if (narrow) /* the load zero-extends, so must what it is compared with be */
         put(a, e_ext(false, sz, t_cmp, rs));
 
@@ -348,7 +357,7 @@ static bool emit_cas(Asm *a, uint32_t i, uint64_t ret) {
     branch_here(a, to_end, COND_ALWAYS);
     if (rs != REG_ZR)
         put(a, e_mov(sf, rs, t_old));
-    put(a, E_MSR_NZCV(t_flags));
+    put(a, OP_MSR_NZCV | RD(t_flags));
     return leave(a, r, count, frame, ret);
 }
 
@@ -367,7 +376,7 @@ static bool emit_casp(Asm *a, uint32_t i, uint64_t ret) {
     unsigned r[6];
     int count = 4 + (rn == REG_SP ? 1 : 0);
     uint32_t avoid = (1u << rs) | (1u << rs2) | (1u << rt) | (1u << rt2) | (1u << rn);
-    if (pick_scratch_mask(r, count, avoid) != 0)
+    if (!pick_scratch(r, count, avoid))
         return false;
 
     int idx = 0;
@@ -378,12 +387,12 @@ static bool emit_casp(Asm *a, uint32_t i, uint64_t ret) {
     unsigned t_addr = (rn == REG_SP) ? r[idx++] : rn;
 
     const int frame = enter(a, r, count, rn == REG_SP, t_addr);
-    put(a, E_MRS_NZCV(t_flags));
+    put(a, OP_MRS_NZCV | RD(t_flags));
 
     const uint64_t again = pc(a);
     put(a, e_ldxp(x, acq, t_lo, t_hi, t_addr));
     put(a, e_cmp(x, t_lo, rs));
-    put(a, e_ccmp(x, t_hi, rs2, 0u, COND_EQ)); /* equal only if both halves are */
+    put(a, e_alu(OP_CCMP, x, 0u, t_hi, rs2) | COND(COND_EQ)); /* equal only if both halves are */
     const size_t to_differs = hole(a);
     put(a, e_stxp(x, rel, t_st, rt, rt2, t_addr));
     put_cbnz_w(a, t_st, again);
@@ -398,36 +407,42 @@ static bool emit_casp(Asm *a, uint32_t i, uint64_t ret) {
     const unsigned was[2] = {t_lo, t_hi}; /* what memory held goes to rs, rs + 1 */
     for (unsigned k = 0; k < 2u; k++)
         put(a, e_mov(x, rs + k, was[k]));
-    put(a, E_MSR_NZCV(t_flags));
+    put(a, OP_MSR_NZCV | RD(t_flags));
     return leave(a, r, count, frame, ret);
 }
 
+/* The counter in the ticks that the game expects: 31.25 MHz of them, not 19.2.
+   One register is enough for the two factors; the stack moves by 16 all the same. */
 static bool emit_tick(Asm *a, uint32_t i, uint64_t ret) {
-    unsigned rd = i & 31u;
+    static const struct {
+        uint32_t op;
+        unsigned factor;
+    } steps[] = {{OP_MUL_X, 625u}, {OP_UDIV_X, 384u}}; /* 31.25 / 19.2 */
+    const unsigned rd = field(i, 0, 5);
     unsigned r[2];
-    if (pick_scratch(r, 2, rd, REG_ZR, REG_ZR) != 0)
+    if (!pick_scratch(r, 2, 1u << rd))
         return false;
-
     put(a, i);
-    put(a, e_stp_pre(r[0], r[1], -16));
-    put(a, e_movz(true, r[0], 625u));
-    put(a, e_mul(rd, rd, r[0]));
-    put(a, e_movz(true, r[0], 384u));
-    put(a, e_udiv(rd, rd, r[0])); /* 625 / 384: 19.2 MHz to 31.25 MHz */
-    put(a, e_ldp_post(r[0], r[1], 16));
-    return put_b(a, ret);
+    const int frame = save_scratch(a, r, 2);
+    for (size_t k = 0; k < O2N_ARRAY_SIZE(steps); k++) {
+        put(a, e_movz(true, r[0], steps[k].factor));
+        put(a, e_alu(steps[k].op, false, rd, rd, r[0]));
+    }
+    return leave(a, r, 2, frame, ret);
 }
 
+/* The gate's address, then a call of it with the SVC's number in w16. The call
+   goes through x17: any call may change these two on its way. */
 static bool emit_svc(Asm *a, uint32_t i, uint64_t ret, uint64_t gate) {
-    unsigned imm = (i >> 5) & 0xFFFFu;
-    put(a, (uint32_t)gate);
-    put(a, (uint32_t)(gate >> 32));
-    put(a, e_stp_pre(29u, 30u, -16));
-    put(a, e_movz(false, 16u, imm));
-    put(a, 0x58000000u | ((((uint32_t)-4) & 0x7FFFFu) << 5) | 17u);
-    put(a, 0xD63F0000u | (17u << 5));
-    put(a, e_ldp_post(29u, 30u, 16));
-    return put_b(a, ret);
+    static const unsigned frame_regs[2] = {29u, 30u};
+    const uint64_t literal = pc(a);
+    for (unsigned half = 0; half < 2u; half++)
+        put(a, (uint32_t)(gate >> 32 * half));
+    const int frame = save_scratch(a, frame_regs, 2);
+    put(a, e_movz(false, 16u, field(i, 5, 16)));
+    put(a, OP_LDR_X_LIT | in_bits((int64_t)(literal - pc(a)) / 4, 19) << 5 | RD(17u));
+    put(a, OP_BLR | RN(17u));
+    return leave(a, frame_regs, 2, frame, ret);
 }
 
 int o2n_rewrite_classify(uint32_t i, const O2nRewriteOptions *opt) {
@@ -485,19 +500,16 @@ int o2n_rewrite_classify(uint32_t i, const O2nRewriteOptions *opt) {
     return O2N_SITE_NONE;
 }
 
+/* For the kinds that one word replaces: the same without pointer authentication,
+   ldar for ldapr (stronger, and ARMv8.0 has it), nop for a hint. */
 uint32_t o2n_rewrite_inplace(uint32_t i) {
-    if ((i & 0xFFFFFBFFu) == 0xD65F0BFFu)
+    const uint32_t rn = RN(field(i, 5, 5));
+    if ((i & 0xFFFFFBFFu) == 0xD65F0BFFu) /* retaa, retab */
         return A64_RET;
-    if ((i & 0xFEDFF800u) == 0xD61F0800u) {
-        unsigned rn = (i >> 5) & 31u;
-        return (((i >> 21) & 1u) ? 0xD63F0000u : 0xD61F0000u) | (rn << 5);
-    }
-    if (is_lse_amo(i)) {
-        unsigned sz = i >> 30;
-        unsigned rn = (i >> 5) & 31u;
-        unsigned rt = i & 31u;
-        return 0x08DFFC00u | (sz << 30) | (rn << 5) | rt;
-    }
+    if ((i & 0xFEDFF800u) == 0xD61F0800u) /* braa, blraa and their kin */
+        return (field(i, 21, 1) ? OP_BLR : OP_BR) | rn;
+    if (is_lse_amo(i))
+        return 0x08DFFC00u | (i & 0xC0000000u) | rn | RD(field(i, 0, 5));
     return A64_NOP;
 }
 
@@ -600,7 +612,7 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
             return -1;
         }
         t->patch_used += used;
-        t->text[k] = 0x14000000u | ((uint32_t)(d >> 2) & 0x3FFFFFFu); /* b entry */
+        t->text[k] = e_b(d);
     }
     st->patch_words = t->patch_used - before;
     return 0;

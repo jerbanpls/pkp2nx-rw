@@ -35,7 +35,7 @@ void o2n_saltynx_find(void)
             const int64_t off =
                 wanted ? o2n_fps_find((const void *)(uintptr_t)mi.addr, mi.size) : -1;
             if (off >= 0) {
-                O2N_INFO("SaltyNX: NX-FPS block at +0x%lx of it: overlays get the frame rate",
+                O2N_INFO("SaltyNX: at +0x%lx there is the NX-FPS block; the runtime writes the frame rate to it",
                          (unsigned long)off);
                 g_fps_block = (void *)(uintptr_t)((uint64_t)off + mi.addr);
             }
@@ -48,8 +48,8 @@ void o2n_saltynx_find(void)
     }
 
     if (!g_fps_block) {
-        O2N_INFO("SaltyNX: no NX-FPS block (%u shared memory mapping(s)); overlays show no frame "
-                 "rate",
+        O2N_INFO("SaltyNX: NX-FPS has put no block into any of %u shared memory mapping(s), so an "
+                 "overlay has no frame rate to show",
                  shared);
     }
 }

@@ -1469,15 +1469,15 @@ uint64_t o2n_reclaim_pause_ns(void)
 void o2n_reclaim_log_status(bool final)
 {
     if (g_low_line.bytes != UINT64_MAX && (final || g_low_line.bytes < PASS_BELOW)) {
-        O2N_INFO("memory: least free %lu MiB since the last status line (at %u frames "
-                 "presented); least in the run %lu MiB (at %u frames)",
+        O2N_INFO("memory: at the tightest %lu MiB were free since the last such line (frame %u), and "
+                 "%lu MiB in the whole run (frame %u)",
                  LU(g_low_line.bytes >> 20), g_low_line.frame, LU(g_low_run.bytes >> 20),
                  g_low_run.frame);
     }
     g_low_line.bytes = UINT64_MAX;
     if (final || g_malloc_most > g_malloc_told) {
         g_malloc_told = g_malloc_most;
-        O2N_INFO("memory: the runtime heap had at most %lu KiB taken (of %lu MiB)",
+        O2N_INFO("memory: peak of the runtime's own heap: %lu KiB of its %lu MiB",
                  LU(g_malloc_most >> 10), LU(O2N_LAUNCHER_HEAP >> 20));
     }
     if (g_stat.passes == 0 || !g_ready) {
@@ -1490,8 +1490,8 @@ void o2n_reclaim_log_status(bool final)
              LU(g_stat.pause_ns_max / 1000), LU(g_stat.for_oom), LU(g_stat.yielded),
              LU(free_bytes() >> 20), LU(resource_left() >> 10), final ? "; final" : "");
     if (g_stat.squeeze_rounds) {
-        O2N_INFO("memory reclaim: background RAM compression rounds %lu, %lu us of work a round "
-                 "on average; urgent passes %lu (%lu for a thread waiting or a failed map)",
+        O2N_INFO("memory reclaim: RAM compression in the background: %lu rounds of %lu us each (mean); "
+                 "passes that could not wait: %lu, %lu of them because the game was out of memory",
                  LU(g_stat.squeeze_rounds),
                  LU(g_stat.squeeze_ns / g_stat.squeeze_rounds / 1000), LU(g_stat.urgent),
                  LU(g_stat.waited));
@@ -1586,8 +1586,9 @@ static bool heap_self_test(void)
              *word_at(base + WRITE * page) == 6 && *word_at(base + LOCK * page) == 8 &&
              *word_at(base) == mark;
     }
-    O2N_INFO("memory reclaim self-test: part of a chunk %d (then state 0x%x), touched again reads "
-             "%s; whole chunk %d; read-only write retried (restore 0x%x); %lu retries -> %s",
+    O2N_INFO("memory reclaim self-test: a chunk in part: %d, its state 0x%x, and its page read "
+             "%s afterwards; a whole one: %d; a write during a pass: unlocked with 0x%x, "
+             "%lu tries -> %s",
              part, hole, back ? "not zero" : "zero", whole, unlocked, LU(c->repeats - retries0),
              ok ? "ok" : "FAILED");
     __atomic_store_n(&c->limit, 0, __ATOMIC_RELEASE);
@@ -1670,8 +1671,8 @@ void o2n_reclaim_own(void)
         O2N_INFO("memory reclaim: the memory the game maps itself is not given back (there is no "
                  "range for it, or reclaims are off)");
     } else if (!o2n_nvn_gb_ready()) {
-        O2N_INFO("memory reclaim: the memory the game maps itself is not given back (the "
-                 "give-back cannot cover the alias region)");
+        O2N_INFO("memory reclaim: what the game maps itself stays with it (the give-back does "
+                 "not reach all of the alias region)");
     } else if (!own_self_test()) {
         O2N_ERR("memory reclaim: own-memory self-test failed: what the game maps itself is "
                 "counted, never given back");
@@ -1698,7 +1699,7 @@ bool o2n_reclaim_init(void)
         free(holes);
         free(g_keep);
         g_keep = NULL;
-        O2N_ERR("memory reclaim: no memory for its bitmaps (%zu words); reclaims are off", words);
+        O2N_ERR("memory reclaim: off: the runtime heap has no room for %zu words of bitmaps", words);
         return false;
     }
     g_keep_words = words;
@@ -1708,7 +1709,7 @@ bool o2n_reclaim_init(void)
     if (!g_ready) {
         o2n_commit_set_holes(c, NULL);
         free(holes);
-        O2N_ERR("memory reclaim: self-test failed; reclaims are off");
+        O2N_ERR("memory reclaim: off: its self-test failed (the line above says where)");
     }
     return g_ready;
 }

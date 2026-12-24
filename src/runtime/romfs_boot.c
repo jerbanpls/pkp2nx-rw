@@ -125,7 +125,7 @@ static bool parts_scan(const char *path, uint32_t *count, uint64_t *total) {
     if (ok) {
         uint64_t expect = (top == 63) ? ~0ull : ((1ull << (top + 1)) - 1ull);
         if (top < 0 || seen != expect) {
-            O2N_ERR("romfs: %s: the parts must be 0 to n without a gap", path);
+            O2N_ERR("romfs: %s: a part is missing: their names must count up from 0", path);
             ok = false;
         }
     }
@@ -198,102 +198,126 @@ static bool walk(Walk *w, const char *root, const char *rel) {
     return walk_room(w) && walk_add(w, rel, 0u, true, 0u);
 }
 
-static bool self_check(const char *root, const Walk *w) {
-    uint32_t i;
-    for (i = 0; i < w->n; i++) {
-        if (!w->e[i].dir && w->nparts[i] == 0u && w->e[i].size >= CHECK_BYTES &&
-            !(g_lazy && g_lazy[i].lazy) && !(w->lp && w->lp[i]))
+/* The checks of the read paths, before the game may use them: the first
+   CHECK_BYTES of a file must be what stdio reads there. */
+
+/* What stdio reads at `at` of a file; false if it is not all there. */
+static bool stdio_bytes(const char *path, long at, uint8_t want[CHECK_BYTES]) {
+    FILE *const f = fopen(path, "rb");
+    if (!f)
+        return false;
+    const bool read = fseek(f, at, SEEK_SET) == 0 && fread(want, CHECK_BYTES, 1, f) == 1;
+    fclose(f);
+    return read;
+}
+
+/* The same of an entry of the walk, below root. */
+static bool stdio_entry(const char *root, const Walk *w, uint32_t i, uint8_t want[CHECK_BYTES]) {
+    char path[O2N_PATH_MAX + O2N_ROMFS_PATH_MAX + 2];
+    snprintf(path, sizeof(path), "%s/%s", root, w->e[i].path);
+    return stdio_bytes(path, 0, want);
+}
+
+static const char *verdict(bool same) {
+    return same ? "same as stdio" : "DIFFERENT from stdio";
+}
+
+/* Whether entry i's file is opened at a read; else it is open all the time. */
+static bool opens_late(uint32_t i) {
+    return g_lazy && g_lazy[i].lazy;
+}
+
+/* An entry that is large enough and opened late, or not; w->n: there is none. */
+static uint32_t check_pick(const Walk *w, bool late) {
+    uint32_t i = 0;
+    for (; i < w->n; i++) {
+        if (w->e[i].size < CHECK_BYTES || opens_late(i) != late)
+            continue;
+        const bool plain = !w->e[i].dir && w->nparts[i] == 0u && !(w->lp && w->lp[i]);
+        if (late || plain)
             break;
     }
+    return i;
+}
+
+static bool self_check(const char *root, const Walk *w) {
+    const uint32_t i = check_pick(w, false);
     if (i == w->n) {
         O2N_INFO("romfs: no file of %u bytes to check the raw read path with", CHECK_BYTES);
         return true;
     }
-    uint8_t *raw = malloc(CHECK_BYTES);
     uint8_t want[CHECK_BYTES];
-    char path[O2N_PATH_MAX + O2N_ROMFS_PATH_MAX + 2];
-    snprintf(path, sizeof(path), "%s/%s", root, w->e[i].path);
-    bool have = false;
-    FILE *f = fopen(path, "rb");
-    if (f) {
-        have = (fread(want, 1, CHECK_BYTES, f) == CHECK_BYTES);
-        fclose(f);
-    }
+    const bool have = stdio_entry(root, w, i, want);
+    uint8_t *const raw = malloc(CHECK_BYTES);
     uint64_t got = 0;
-    uint32_t rc = raw ? o2n_romfs_file_read(&g_handles[i], 0u, (uint64_t)(uintptr_t)raw,
-                                            CHECK_BYTES, &got)
-                      : 1u;
-    bool same = have && rc == 0u && got == CHECK_BYTES && memcmp(raw, want, CHECK_BYTES) == 0;
-    O2N_INFO("romfs: raw read check on %s: result 0x%x, %lu bytes, %s",
-             w->e[i].path, rc, (unsigned long)got,
-             same ? "same as stdio" : "DIFFERENT from stdio");
+    uint32_t rc = 1u;
+    if (raw)
+        rc = o2n_romfs_file_read(&g_handles[i], 0u, (uintptr_t)raw, CHECK_BYTES, &got);
+    const bool same = have && rc == 0u && got == CHECK_BYTES && memcmp(raw, want, CHECK_BYTES) == 0;
     free(raw);
+    O2N_INFO("romfs: raw read check on %s: result 0x%x, %lu bytes, %s",
+             w->e[i].path, rc, (unsigned long)got, verdict(same));
     return same;
 }
 
+/* More files are read than may be open at once, so that the first ones are
+   closed for the last; then the first must open again. */
+#define SWEEP_FILES (O2N_ROMFS_LAZY_OPEN + 2u)
 static bool sweep_check(const Walk *w, uint32_t first, uint8_t *raw, const uint8_t *want) {
-    uint32_t opens0 = 0, closes0 = 0, opens1 = 0, closes1 = 0;
-    o2n_romfs_io_lazy_counts(&opens0, &closes0);
-    uint32_t n = 0, failed = 0;
-    for (uint32_t i = first; i < w->n && n < O2N_ROMFS_LAZY_OPEN + 2u; i++) {
-        if (!g_lazy[i].lazy || w->e[i].size == 0u)
+    struct {
+        uint32_t opens, closes;
+    } before = {0}, after = {0};
+    const uint64_t to = (uintptr_t)raw;
+    uint32_t left = SWEEP_FILES, failed = 0;
+
+    o2n_romfs_io_lazy_counts(&before.opens, &before.closes);
+    for (uint32_t i = first; left != 0u && i < w->n; i++) {
+        const uint64_t size = opens_late(i) ? w->e[i].size : 0u;
+        if (size == 0u)
             continue;
-        uint64_t len = w->e[i].size < CHECK_BYTES ? w->e[i].size : CHECK_BYTES;
-        if (o2n_romfs_io_read_file(i, 0u, (uint64_t)(uintptr_t)raw, len) != 0u)
-            failed++;
-        n++;
+        left--;
+        failed += o2n_romfs_io_read_file(i, 0u, to, size > CHECK_BYTES ? CHECK_BYTES : size) != 0u;
     }
-    uint32_t rc = o2n_romfs_io_read_file(first, 0u, (uint64_t)(uintptr_t)raw, CHECK_BYTES);
-    o2n_romfs_io_lazy_counts(&opens1, &closes1);
-    bool same = (rc == 0u && memcmp(raw, want, CHECK_BYTES) == 0);
-    for (uint32_t i = 0; i < w->n; i++) {
-        if (g_lazy[i].lazy)
+    const uint32_t rc = o2n_romfs_io_read_file(first, 0u, to, CHECK_BYTES);
+    o2n_romfs_io_lazy_counts(&after.opens, &after.closes);
+    const uint32_t closes = after.closes - before.closes;
+    const bool same = rc == 0u && memcmp(raw, want, CHECK_BYTES) == 0;
+
+    for (uint32_t i = 0; i < w->n; i++) { /* the game starts with none open */
+        if (opens_late(i))
             o2n_romfs_io_lazy_close(i);
     }
-    bool full = (n == O2N_ROMFS_LAZY_OPEN + 2u);
     O2N_INFO("romfs: closing for others, checked: %u files read (%u failed), %u opened, %u closed for others; "
              "the first read again: 0x%x, %s",
-             n, failed, opens1 - opens0, closes1 - closes0, rc,
-             same ? "same as stdio" : "DIFFERENT from stdio");
-    return failed == 0u && same && (!full || (closes1 - closes0) >= 2u);
+             SWEEP_FILES - left, failed, after.opens - before.opens, closes, rc, verdict(same));
+    return same && failed == 0u && (left != 0u || closes >= 2u);
 }
 
 static bool lazy_check(const char *root, const Walk *w) {
-    uint32_t i;
-    for (i = 0; i < w->n; i++) {
-        if (g_lazy[i].lazy && w->e[i].size >= CHECK_BYTES)
-            break;
-    }
+    const uint32_t i = check_pick(w, true);
     if (i == w->n) {
         O2N_INFO("romfs: no file of %u bytes to check opening at the first read with", CHECK_BYTES);
         return true;
     }
-    uint8_t *raw = malloc(2u * CHECK_BYTES);
     uint8_t want[CHECK_BYTES];
-    char path[O2N_PATH_MAX + O2N_ROMFS_PATH_MAX + 2];
-    snprintf(path, sizeof(path), "%s/%s", root, w->e[i].path);
-    bool have = false;
-    FILE *f = fopen(path, "rb");
-    if (f) {
-        have = (fread(want, 1, CHECK_BYTES, f) == CHECK_BYTES);
-        fclose(f);
-    }
-    uint32_t rc1 = 1u, rc2 = 1u, obj = 0u, left = 1u;
-    if (raw) {
-        rc1 = o2n_romfs_io_read_file(i, 0u, (uint64_t)(uintptr_t)raw, CHECK_BYTES);
-        obj = g_lazy[i].object; /* the read opened it ... */
+    bool same = stdio_entry(root, w, i, want);
+    uint8_t *const raw = malloc(CHECK_BYTES);
+    uint32_t rc[2] = {1u, 1u}, object = 0u;
+    for (uint32_t turn = 0; raw && turn < 2u; turn++) {
+        memset(raw, 0, CHECK_BYTES); /* nothing left of the turn before */
+        rc[turn] = o2n_romfs_io_read_file(i, 0u, (uintptr_t)raw, CHECK_BYTES);
+        const uint32_t opened = g_lazy[i].object;
         o2n_romfs_io_lazy_close(i);
-        left = g_lazy[i].object; /* ... and this closed it */
-        rc2 = o2n_romfs_io_read_file(i, 0u, (uint64_t)(uintptr_t)raw + CHECK_BYTES, CHECK_BYTES);
-        o2n_romfs_io_lazy_close(i);
+        if (turn == 0u)
+            object = opened;
+        /* Read, by opening it, and closed again. */
+        same = same && rc[turn] == 0u && memcmp(raw, want, CHECK_BYTES) == 0 &&
+               opened != 0u && g_lazy[i].object == 0u;
     }
-    bool same = have && rc1 == 0u && rc2 == 0u && obj != 0u && left == 0u &&
-                memcmp(raw, want, CHECK_BYTES) == 0 &&
-                memcmp(raw + CHECK_BYTES, want, CHECK_BYTES) == 0;
+    same = same && raw;
     O2N_INFO("romfs: opening at the first read, checked on %s: object %u, read 0x%x, closed, read again 0x%x; %s",
-             w->e[i].path, obj, rc1, rc2, same ? "same as stdio" : "DIFFERENT from stdio");
-    if (same)
-        same = sweep_check(w, i, raw, want);
+             w->e[i].path, object, rc[0], rc[1], verdict(same));
+    same = same && sweep_check(w, i, raw, want);
     free(raw);
     return same;
 }
@@ -372,68 +396,74 @@ static bool pack_hidden(Walk *w, const char *rel) {
     return false;
 }
 
-static bool pack_read(const char *index, Walk *w, uint64_t **bases, O2nRomfsPackIndex *ix) {
-    FILE *f = fopen(index, "rb");
-    if (!f) {
-        O2N_ERR("romfs: cannot read %s; not served", index);
-        return false;
-    }
-    setvbuf(f, NULL, _IONBF, 0);
+/* A whole file in memory; NULL: it cannot be read, or is empty. */
+static uint8_t *file_load(const char *path, size_t *len) {
     struct stat st;
-    uint8_t *d = NULL;
-    size_t len = 0;
-    bool ok = false;
+    FILE *const f = fopen(path, "rb");
+    if (!f)
+        return NULL;
+    uint8_t *data = NULL;
+    setvbuf(f, NULL, _IONBF, 0); /* one read, straight into data */
     if (fstat(fileno(f), &st) == 0 && st.st_size > 0) {
-        len = (size_t)st.st_size;
-        d = malloc(len);
-        if (d && fread(d, 1, len, f) == len)
-            ok = true;
+        *len = (size_t)st.st_size;
+        data = malloc(*len);
+    }
+    if (data && fread(data, *len, 1, f) != 1) {
+        free(data);
+        data = NULL;
     }
     fclose(f);
-    if (!ok) {
-        O2N_ERR("romfs: cannot read %s; not served", index);
-        free(d);
-        return false;
-    }
-    char err[160];
-    if (o2n_romfs_pack_open(d, len, ix, err, sizeof(err)) != 0) {
-        O2N_ERR("romfs: %s: %s; not served", index, err);
-        free(d);
-        return false;
-    }
-    uint32_t cap = ix->count ? ix->count : 1u;
-    w->e = calloc(cap, sizeof(*w->e));
-    w->nparts = calloc(cap, sizeof(*w->nparts));
-    *bases = calloc(cap, sizeof(**bases));
-    if (*bases == NULL || w->nparts == NULL || w->e == NULL) {
-        O2N_ERR("romfs: no memory for the packed RomFS's %u entries; not served", ix->count);
-        free(d);
-        return false;
-    }
+    return data;
+}
+
+/* The index's items go to the walk, but for hidden ones, and where each file
+   starts in the parts to bases. NULL, or why not. */
+static const char *pack_items(const uint8_t *data, size_t len, O2nRomfsPackIndex *ix, Walk *w,
+                              uint64_t *bases, char *why, size_t why_size) {
     O2nRomfsPackItem it;
-    int r = o2n_romfs_pack_next(d, len, ix, &it, err, sizeof(err));
-    for (; r == 1; r = o2n_romfs_pack_next(d, len, ix, &it, err, sizeof(err))) {
-        char *name = malloc(it.path_len + 1u);
-        if (!name) {
-            snprintf(err, sizeof(err), "out of memory");
-            r = -1;
-            break;
-        }
-        memcpy(name, it.path, it.path_len);
-        name[it.path_len] = '\0';
+    int more;
+    while ((more = o2n_romfs_pack_next(data, len, ix, &it, why, why_size)) == 1) {
+        char *const name = strndup(it.path, it.path_len);
+        if (!name)
+            return "out of memory";
         if (pack_hidden(w, name)) {
             free(name);
-        } else {
-            (*bases)[w->n] = it.offset;
-            w->e[w->n++] = (O2nRomfsEntry){.path = name, .size = it.size, .dir = it.dir};
+            continue;
         }
+        const uint32_t at = w->n++;
+        w->e[at] = (O2nRomfsEntry){.path = name, .size = it.size, .dir = it.dir};
+        bases[at] = it.offset;
     }
-    free(d);
-    if (r != 0) {
-        O2N_ERR("romfs: %s: %s; not served", index, err);
+    return more ? why : NULL;
+}
+
+/* The walk of a packed RomFS, from its index. False: said why, and the caller
+   frees what the walk and *bases have. */
+static bool pack_read(const char *index, Walk *w, uint64_t **bases, O2nRomfsPackIndex *ix) {
+    size_t len = 0;
+    uint8_t *const data = file_load(index, &len);
+    if (!data) {
+        O2N_ERR("romfs: cannot read %s; not served", index);
         return false;
     }
-    return true;
+    char why[160];
+    const char *wrong = why;
+    if (o2n_romfs_pack_open(data, len, ix, why, sizeof(why)) == 0) {
+        const size_t room = ix->count + (ix->count == 0u);
+        w->nparts = calloc(room, sizeof(*w->nparts));
+        w->e = calloc(room, sizeof(*w->e));
+        *bases = calloc(room, sizeof(**bases));
+        if (!w->nparts || !w->e || !*bases) {
+            free(data);
+            O2N_ERR("romfs: no memory for the packed RomFS's %u entries; not served", ix->count);
+            return false;
+        }
+        wrong = pack_items(data, len, ix, w, *bases, why, sizeof(why));
+    }
+    free(data);
+    if (wrong)
+        O2N_ERR("romfs: %s: %s; not served", index, wrong);
+    return wrong == NULL;
 }
 
 static bool pack_open(FsFileSystem *sd, const char *pack, const O2nRomfsPackIndex *ix,
@@ -485,24 +515,18 @@ static bool pack_check(const char *pack, const Walk *w,
         O2N_INFO("romfs: no file of %u bytes to check the packed read path with", CHECK_BYTES);
         return true;
     }
-    uint8_t *raw = malloc(CHECK_BYTES);
+    char part[O2N_PATH_MAX + 32];
+    snprintf(part, sizeof(part), "%s/%u", pack, k);
     uint8_t want[CHECK_BYTES];
-    char pp[O2N_PATH_MAX + 32];
-    snprintf(pp, sizeof(pp), "%s/%u", pack, k);
-    bool have = false;
-    FILE *f = fopen(pp, "rb");
-    if (f) {
-        if (fseek(f, (long)in, SEEK_SET) == 0)
-            have = (fread(want, 1, CHECK_BYTES, f) == CHECK_BYTES);
-        fclose(f);
-    }
+    const bool have = stdio_bytes(part, (long)in, want);
+
+    uint8_t *const raw = malloc(CHECK_BYTES);
     o2n_romfs_io_set(&g_img, g_handles, g_names, NULL);
-    uint32_t rc = raw ? o2n_romfs_io_read_file(i, 0u, (uint64_t)(uintptr_t)raw, CHECK_BYTES) : 1u;
-    bool same = have && rc == 0u && memcmp(raw, want, CHECK_BYTES) == 0;
+    const uint32_t rc = raw ? o2n_romfs_io_read_file(i, 0u, (uintptr_t)raw, CHECK_BYTES) : 1u;
+    const bool same = have && rc == 0u && memcmp(raw, want, CHECK_BYTES) == 0;
     free(raw);
     O2N_INFO("romfs: packed read check: %s, from 0x%lx of part %u: result 0x%x, %s",
-             w->e[i].path, (unsigned long)in, k, rc,
-             same ? "same as stdio" : "DIFFERENT from stdio");
+             w->e[i].path, (unsigned long)in, k, rc, verdict(same));
     return same;
 }
 
@@ -1000,7 +1024,7 @@ void o2n_romfs_overlay_start(const char *path) {
     free(ents);
     free(buf);
     if (n < 0)
-        O2N_ERR("romfs: %s: %s; the game's own bytes are served", path, err);
+        O2N_ERR("romfs: the overlay %s is not used: %s", path, err);
     if (kept == 0u) {
         DROP(g_ovl);
         fsFileClose(&g_ovl_file);
