@@ -1512,23 +1512,73 @@ static void watch_check(WatchTex *w, uint32_t i, const char *when, uint32_t tick
     }
 }
 
+/* What watched textures an event is about: those of texture slot id, or those
+   with storage in [lo, hi), counted in pool id or in GPU addresses. */
+typedef struct {
+    enum { WATCH_OF_TEX, WATCH_IN_POOL, WATCH_AT_GPU } by;
+    uint32_t id;
+    uint64_t lo, hi;
+} WatchEvent;
+
+static inline bool watch_hit(const WatchTex *w, const WatchEvent *ev)
+{
+    uint64_t start = w->gpu;
+    switch (ev->by) {
+    case WATCH_OF_TEX:
+        return w->tex == ev->id;
+    case WATCH_IN_POOL:
+        if (w->pool != ev->id) {
+            return false;
+        }
+        start = w->off;
+        break;
+    case WATCH_AT_GPU:
+        if (!start) {
+            return false; /* it has no address */
+        }
+        break;
+    }
+    return ev->lo < start + w->size && start < ev->hi;
+}
+
+/* The next entry after w (NULL: from the first on) that the event is about
+   and that did not have this state bit; it has now. NULL if none is left. */
+static inline WatchTex *watch_next(const WatchTex *w, const WatchEvent *ev, uint32_t bit)
+{
+    const uint32_t n = watch_count();
+    for (uint32_t i = w ? (uint32_t)(w - g_watch) + 1 : 0; i < n; i++) {
+        WatchTex *e = watch_at(i);
+        if (e && watch_hit(e, ev) && watch_set(e, bit)) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+/* Whether the entry has log lines of its own. */
+static bool watch_logged(const WatchTex *w)
+{
+    return w < &g_watch[WATCH_LINES];
+}
+
 /* Texture slot tex goes into a texture pool. */
 static void watch_registered(uint32_t tex)
 {
-    uint32_t n = watch_count();
-    for (uint32_t i = 0; i < n; i++) {
-        WatchTex *w = watch_at(i);
-        if (!w || w->tex != tex || !watch_set(w, WATCH_REGISTERED)) {
-            continue;
-        }
-        bool earlier = watch_state(w) & WATCH_CHANGED;
+    const WatchEvent ev = {.by = WATCH_OF_TEX, .id = tex};
+    for (WatchTex *w = NULL; (w = watch_next(w, &ev, WATCH_REGISTERED)) != NULL;) {
+        const uint32_t i = (uint32_t)(w - g_watch), before = watch_state(w);
         watch_check(w, i, "at its first registration",
                     __atomic_load_n(&g_watch_ticks, __ATOMIC_RELAXED), NULL);
-        if (!earlier && (watch_state(w) & WATCH_CHANGED)) {
-            watch_set(w, WATCH_REG_FILLED);
-        } else if (i < WATCH_LINES) {
-            O2N_INFO("NVN: watched texture %u registered; storage %s", tex,
-                     !w->cpu ? "not CPU-visible" : earlier ? "changed before" : "as at init");
+        if (watch_state(w) & ~before & WATCH_CHANGED) {
+            watch_set(w, WATCH_REG_FILLED); /* between its init and now */
+        } else if (watch_logged(w)) {
+            const char *storage = "as at init";
+            if (!w->cpu) {
+                storage = "not CPU-visible";
+            } else if (before & WATCH_CHANGED) {
+                storage = "changed before";
+            }
+            O2N_INFO("NVN: watched texture %u registered; storage %s", tex, storage);
         }
         if (i == 15) {
             watch_summary("16 tracked registered");
@@ -1542,12 +1592,9 @@ static void watch_flushed(const NvnPool *p, int64_t off, size_t n)
     if (!p || !__atomic_load_n(&g_watch_in_pool[pool_ix(p->slot)], __ATOMIC_RELAXED)) {
         return;
     }
-    uint64_t lo = (uint64_t)off, hi = lo + n;
-    uint32_t count = watch_count();
-    for (uint32_t i = 0; i < count; i++) {
-        WatchTex *w = watch_at(i);
-        if (w && w->pool == p->slot && lo < w->off + w->size && hi > w->off &&
-            watch_set(w, WATCH_FLUSHED) && i < WATCH_LINES) {
+    const WatchEvent ev = {WATCH_IN_POOL, p->slot, (uint64_t)off, (uint64_t)off + n};
+    for (WatchTex *w = NULL; (w = watch_next(w, &ev, WATCH_FLUSHED)) != NULL;) {
+        if (watch_logged(w)) {
             O2N_INFO("NVN: watched texture %u: a flush by the game covers it (written by the CPU)",
                      w->tex);
         }
@@ -1557,11 +1604,9 @@ static void watch_flushed(const NvnPool *p, int64_t off, size_t n)
 /* A buffer copy or clear of n bytes at GPU address dst. */
 static void watch_copied(uint64_t dst, size_t n)
 {
-    uint32_t count = watch_count();
-    for (uint32_t i = 0; i < count; i++) {
-        WatchTex *w = watch_at(i);
-        if (w && w->gpu && dst < w->gpu + w->size && dst + n > w->gpu &&
-            watch_set(w, WATCH_COPIED) && i < WATCH_LINES) {
+    const WatchEvent ev = {.by = WATCH_AT_GPU, .lo = dst, .hi = dst + n};
+    for (WatchTex *w = NULL; (w = watch_next(w, &ev, WATCH_COPIED)) != NULL;) {
+        if (watch_logged(w)) {
             O2N_INFO("NVN: watched texture %u: its storage is the target of a buffer copy on the "
                      "GPU (0x%lx bytes)",
                      w->tex, (unsigned long)n);
@@ -1795,31 +1840,37 @@ static TiledDone *done_way(uint64_t cpu, uint32_t way)
     return &g_done[(hash + way) % DONE_MAX];
 }
 
-/* Notes storage converted whole. Its place in the table: the one it has, or
-   a free one, or that of the oldest note there. Lock held. */
+/* How readily a place in the table is given up: the older its note, the
+   sooner, and a free one before any. Lock held. */
+static uint64_t done_spare(const TiledDone *d)
+{
+    return d->cpu ? g_done_stamp - d->stamp : UINT64_MAX;
+}
+
+/* Notes storage converted whole, over the note there is of the same storage
+   if there is one. Lock held. */
 static void done_note(uint64_t cpu, uint64_t size, uint64_t skip, const TiledMark *m, bool flush)
 {
     if (!cpu || size > UINT32_MAX || skip >= size) {
         return;
     }
-    TiledDone *place = NULL;
+    TiledDone *place = done_way(cpu, 0);
     for (uint32_t way = 0; way < DONE_WAYS; way++) {
         TiledDone *d = done_way(cpu, way);
         if (d->cpu == cpu && d->size == size && d->skip == skip) {
             place = d;
             break;
         }
-        if (!place || (place->cpu &&
-                       (!d->cpu || g_done_stamp - d->stamp > g_done_stamp - place->stamp))) {
+        if (done_spare(d) > done_spare(place)) {
             place = d;
         }
     }
-    *place = (TiledDone){.cpu = cpu,
-                         .size = (uint32_t)size,
-                         .skip = (uint32_t)skip,
-                         .stamp = g_done_stamp++,
-                         .flush = flush,
-                         .mark = *m};
+    place->cpu = cpu;
+    place->size = (uint32_t)size;
+    place->skip = (uint32_t)skip;
+    place->stamp = g_done_stamp++;
+    place->flush = flush;
+    place->mark = *m;
 }
 
 /* How far from its start the storage at cpu holds data converted before
@@ -2005,20 +2056,16 @@ static void tiled_init(const NvnTex *t, uint64_t skip)
 /* The texture is finalized, or the GPU writes it (gpu_write). */
 static void tiled_drop(const NvnTex *t, bool gpu_write)
 {
-    if (!t || t->magic != NVN_TEX_MAGIC) {
-        return;
+    const NvnTexHost *h = t && t->magic == NVN_TEX_MAGIC ? nvn_tex_host(t->slot) : NULL;
+    if (h && __atomic_load_n(&h->raw, __ATOMIC_RELAXED)) { /* it was a candidate just now */
+        o2n_spin_lock(&g_tiled_lock);
+        const uint32_t at = tiled_find(t->slot);
+        if (at != g_tiled_n) {
+            tiled_remove(at);
+            g_tiled_stat.gpu_wrote += gpu_write;
+        }
+        o2n_spin_unlock(&g_tiled_lock);
     }
-    const NvnTexHost *h = nvn_tex_host(t->slot);
-    if (!h || !__atomic_load_n(&h->raw, __ATOMIC_RELAXED)) {
-        return;
-    }
-    o2n_spin_lock(&g_tiled_lock);
-    uint32_t i = tiled_find(t->slot);
-    if (i < g_tiled_n) {
-        g_tiled_stat.gpu_wrote += gpu_write;
-        tiled_remove(i);
-    }
-    o2n_spin_unlock(&g_tiled_lock);
 }
 
 /* What the log lines say about a candidate's texture. */
@@ -2157,26 +2204,28 @@ static void tiled_flush(const NvnPool *p, int64_t off, size_t n)
 }
 
 /* A GPU buffer copy or clear of n bytes at dst. Tiled data that comes that
-   way is not converted; the log says so. */
+   way is not converted; the log says so, for the first candidate it hits. */
 static void tiled_copied(uint64_t dst, size_t n)
 {
     if (!__atomic_load_n(&g_tiled_n, __ATOMIC_RELAXED)) {
         return;
     }
+    uint32_t told = 0; /* the texture to log */
     o2n_spin_lock(&g_tiled_lock);
-    for (uint32_t i = 0; i < g_tiled_n; i++) {
-        const TiledTex *e = &g_tiled[i];
-        if (e->gpu && dst < e->gpu + (e->end - e->off) && dst + n > e->gpu) {
-            if (g_tiled_stat.copies++ < TILED_LINES) {
-                O2N_INFO("NVN: texture %u: the GPU copies a buffer of 0x%lx bytes into it; if that "
-                         "is tiled as on a Switch 2 it will look wrong, for nothing converts it on "
-                         "this way",
-                         e->tex, (unsigned long)n);
-            }
-            break;
-        }
+    const TiledTex *e = g_tiled, *const end = &g_tiled[g_tiled_n];
+    while (e < end && (!e->gpu || dst >= e->gpu + (e->end - e->off) || dst + n <= e->gpu)) {
+        e++;
+    }
+    if (e < end && ++g_tiled_stat.copies <= TILED_LINES) {
+        told = e->tex;
     }
     o2n_spin_unlock(&g_tiled_lock);
+    if (told) {
+        O2N_INFO("NVN: texture %u: the GPU copies a buffer of 0x%lx bytes into it; if that "
+                 "is tiled as on a Switch 2 it will look wrong, for nothing converts it on "
+                 "this way",
+                 told, (unsigned long)n);
+    }
 }
 
 /* Status thread: the counters, if textures were converted since the last
@@ -2318,25 +2367,27 @@ static void pend_remove(uint32_t i)
    held. */
 static void pend_pack(void)
 {
-    uint32_t used = 0;
-    for (uint32_t moved = 0; moved < g_pend_n; moved++) {
-        PendTex *next = NULL; /* the lowest not moved yet */
-        for (uint32_t i = 0; i < g_pend_n; i++) {
-            if (g_pend[i].word0 >= used && (!next || g_pend[i].word0 < next->word0)) {
-                next = &g_pend[i];
-            }
+    /* The entries by their first word. Mostly they are in that order: only a
+       removal puts the last one elsewhere. */
+    uint16_t order[PEND_MAX];
+    for (uint32_t i = 0; i < g_pend_n; i++) {
+        uint32_t at = i;
+        for (; at && g_pend[order[at - 1]].word0 > g_pend[i].word0; at--) {
+            order[at] = order[at - 1];
         }
-        if (!next) {
-            break;
-        }
-        for (uint32_t w = 0; w < next->words; w++) {
-            g_pend_bits[used + w] = g_pend_bits[next->word0 + w];
+        order[at] = (uint16_t)i;
+    }
+    uint64_t *to = g_pend_bits;
+    for (uint32_t k = 0; k < g_pend_n; k++) {
+        PendTex *e = &g_pend[order[k]];
+        const uint64_t *from = &g_pend_bits[e->word0];
+        e->word0 = (uint32_t)(to - g_pend_bits);
+        for (uint32_t left = e->words; left; left--) {
+            *to++ = *from++;
             __asm__ volatile("" ::: "memory"); /* or it becomes a memmove call */
         }
-        next->word0 = used;
-        used += next->words;
     }
-    g_pend_used = used;
+    g_pend_used = (uint32_t)(to - g_pend_bits);
 }
 
 /* A new entry for the size bytes at base, no page pending yet: its id, 0 if
@@ -2761,13 +2812,10 @@ static void tex_gpu_written(const NvnTex *t, const char *how)
 {
     tiled_drop(t, true);
     nocpu_pend_tex_gone(t, true);
-    if (!t || !asset_tex(t)) {
-        return;
-    }
-    uint32_t count = watch_count();
-    for (uint32_t i = 0; i < count; i++) {
-        WatchTex *w = watch_at(i);
-        if (w && w->tex == t->slot && watch_set(w, WATCH_TEX_WRITE) && i < WATCH_LINES) {
+    const WatchEvent ev = {.by = WATCH_OF_TEX, .id = t ? t->slot : 0};
+    WatchTex *w = t && asset_tex(t) ? watch_next(NULL, &ev, WATCH_TEX_WRITE) : NULL;
+    for (; w; w = watch_next(w, &ev, WATCH_TEX_WRITE)) {
+        if (watch_logged(w)) {
             O2N_INFO("NVN: watched texture %u: %s writes to it", t->slot, how);
         }
     }
@@ -2814,38 +2862,46 @@ static void back_summary(bool final)
     seen = bytes;
 }
 
+/* Whether the status thread may read game memory that could fault. Such a read
+   goes into the exception entry, one thread at a time. A game thread in there
+   that waits for memory waits for this thread to find some, and this thread
+   would wait for it. So not when one has waited since the last call, or when
+   little is free. *waits: how many have waited, ever. */
+static bool memory_calm(uint64_t *waits)
+{
+    static uint64_t seen;
+    *waits = __atomic_load_n(&g_o2n_commit.oom_waits, __ATOMIC_ACQUIRE);
+    const bool waited = *waits != seen;
+    seen = *waits;
+    u64 used = 0, total = 0;
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    return !waited && used + O2N_RPACE_LOW <= total;
+}
+
 /* Status thread: checks the watched textures and writes the summaries of
    these three sections. copy reads memory that may fault (NULL: there is no
    safe way, so none is read). final: at the stop. */
 void o2n_nvn_pkg_status(bool final, int (*copy)(void *dst, const void *src, size_t n))
 {
     static uint32_t events_seen = UINT32_MAX;
-    static uint64_t waits_seen;
-    O2nCommit *c = &g_o2n_commit;
-    uint32_t tick = COUNT(g_watch_ticks, 1), count = watch_count();
-    uint64_t waits = __atomic_load_n(&c->oom_waits, __ATOMIC_ACQUIRE);
-    /* No game memory is read while memory is short: a read that faults goes
-       into the exception entry, one thread at a time. A game thread in there
-       that waits for memory waits for this thread to find some, and this
-       thread would wait for it. So not when one waits, waited since the last
-       check, or little is free (at the stop only the first counts). What is
-       skipped has its turn at the next status. */
-    u64 total = 0, used = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    const bool calm = waits == waits_seen && used + O2N_RPACE_LOW <= total;
-    waits_seen = waits;
-    for (uint32_t i = 0; copy && (final || calm) && i < count; i++) {
-        if (__atomic_load_n(&c->oom_want, __ATOMIC_ACQUIRE) ||
-            __atomic_load_n(&c->oom_waits, __ATOMIC_ACQUIRE) != waits) {
-            break;
-        }
+    const O2nCommit *c = &g_o2n_commit;
+    const uint32_t tick = COUNT(g_watch_ticks, 1), count = watch_count();
+    uint64_t waits;
+    const bool calm = memory_calm(&waits);
+    /* What is skipped has its turn at the next status; at the stop there is
+       none, so only a thread that waits right now ends the checks. */
+    uint32_t left = copy && (calm || final) ? count : 0;
+    for (uint32_t i = 0; left && !__atomic_load_n(&c->oom_want, __ATOMIC_ACQUIRE) &&
+                         __atomic_load_n(&c->oom_waits, __ATOMIC_ACQUIRE) == waits;
+         i++, left--) {
         WatchTex *w = watch_at(i);
         if (w && w->cpu && watch_pool_alive(w) && watch_readable(w)) {
             watch_check(w, i, final ? "at the stop" : "status check", tick, copy);
         }
     }
-    uint32_t events = COUNTED(g_watch_events);
+
+    const uint32_t events = COUNTED(g_watch_events);
     if (count && (final || events != events_seen)) {
         events_seen = events;
         watch_summary(final ? "at the stop" : "status");
