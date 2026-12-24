@@ -818,12 +818,14 @@ static bool pool_whole(const NvnPoolHost *h)
 /* The pool's GPU address, 0 if it cannot have one. The first use makes it. */
 static uint64_t pool_gpu(const NvnPool *p)
 {
-    NvnPoolHost *host = pool_host(p);
-    if (host && !__atomic_load_n(&host->state, __ATOMIC_ACQUIRE)) {
-        NvnCall make = {.op = NC_POOL_BLOCK, .a = {p->slot}};
-        rpc(&make);
+    const NvnPoolHost *h = pool_host(p);
+    if (!h) {
+        return 0;
     }
-    return host && pool_whole(host) ? host->gpu : 0;
+    if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 0) {
+        rpc(&(NvnCall){.op = NC_POOL_BLOCK, .a = {p->slot}});
+    }
+    return pool_whole(h) ? h->gpu : 0;
 }
 
 /* The GPU address of [off, off + size) if one partial block of the pool
@@ -903,29 +905,41 @@ static uint64_t data_addr(const NvnPool *p, int64_t off, uint64_t size, bool sta
     return pool_host(p) ? slot_data_addr(p->slot, off, size, standin) : 0;
 }
 
+/* The shader code pool (its slot) whose made-up addresses have [a, a + n),
+   with the offset in it in *off; 0 if none. a is one of NVN_SHADER_POOL_LO
+   to HI. */
+static uint32_t shader_pool_at(uint64_t a, uint64_t n, uint64_t *off)
+{
+    const uint32_t slot = (uint32_t)((a - NVN_SHADER_POOL_GPU(0)) >> 32);
+    const uint64_t base = NVN_SHADER_POOL_GPU(slot);
+    const NvnPoolHost *h = pool_at(slot);
+    *off = a - base;
+    if (!h || !__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || !(h->flags & NVN_POOL_SHADER_CODE) ||
+        !pool_whole(h) || h->gpu != base) {
+        return 0;
+    }
+    return *off + (n ? n : 1) <= h->size ? slot : 0;
+}
+
 /* The game gave a command a buffer address in the space where shader code
    pools have their made-up addresses (nvnBufferGetAddress of a buffer in
    one): the real address of those n bytes, or a itself if no such pool holds
    them. */
 static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what)
 {
-    uint64_t slot = (a - (1ull << 40)) >> 32, off = a & 0xFFFFFFFFull;
-    const NvnPoolHost *h = pool_at((uint32_t)slot);
-    bool ours = h && __atomic_load_n(&h->used, __ATOMIC_ACQUIRE) &&
-                (h->flags & NVN_POOL_SHADER_CODE) && pool_whole(h) &&
-                h->gpu == NVN_SHADER_POOL_GPU(slot);
-    uint64_t end = off + (n ? n : 1);
-    if (!ours || end > h->size) {
+    uint64_t off, gpu = 0;
+    const uint32_t slot = shader_pool_at(a, n, &off);
+    if (slot) {
+        gpu = slot_data_addr(slot, (int64_t)off, n, true);
+        NOTE_ONCE("NVN: %s: 0x%lx is not a GPU address but the data of shader code pool %u, at + "
+                  "0x%lx; 0x%lx is taken for it (0x%lx bytes)",
+                  what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
+                  (unsigned long)n);
+    } else {
         ONCE("NVN: %s: address 0x%lx is among those the runtime gives shader code pools, but "
              "no pool has it; used as it is",
              what, (unsigned long)a);
-        return a;
     }
-    uint64_t gpu = slot_data_addr((uint32_t)slot, (int64_t)off, n, true);
-    NOTE_ONCE("NVN: %s: 0x%lx is not a GPU address but the data of shader code pool %u, at + "
-              "0x%lx; 0x%lx is taken for it (0x%lx bytes)",
-              what, (unsigned long)a, (unsigned)slot, (unsigned long)off, (unsigned long)gpu,
-              (unsigned long)n);
     return gpu ? gpu : a;
 }
 
@@ -986,16 +1000,22 @@ static bool cpu_grain_hit(uint64_t a)
 }
 
 /* Whether a lies in the pool's whole GPU block or in one of its partial
-   blocks: a walk over all its windows, thousands for a large pool. */
+   blocks: a walk over all its windows, thousands for a large pool. A block
+   covers many windows in a row, and is looked at once for them. */
 static bool pool_gpu_holds(const NvnPoolHost *h, uint64_t a)
 {
-    if (pool_whole(h) && h->gpu && a >= h->gpu && a - h->gpu < h->size) {
+    if (pool_whole(h) && h->gpu && a - h->gpu < h->size) {
         return true;
     }
-    NvnRange **win = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
-    for (uint32_t w = 0; win && w < h->nwin; w++) {
-        const NvnRange *r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
-        if (r && a >= r->gpu && a - r->gpu < r->hi - r->lo) {
+    NvnRange **at = __atomic_load_n(&h->win, __ATOMIC_ACQUIRE);
+    const NvnRange *last = NULL;
+    for (uint32_t left = at ? h->nwin : 0; left; left--) {
+        const NvnRange *r = __atomic_load_n(at++, __ATOMIC_ACQUIRE);
+        if (r == last) {
+            continue;
+        }
+        last = r;
+        if (r && a - r->gpu < r->hi - r->lo) {
             return true;
         }
     }
@@ -1047,66 +1067,71 @@ static uint32_t cpu_pool(uint64_t a, uint64_t n, uint64_t *off, bool *cross)
     return 0;
 }
 
-/* Steps two and three. *noted: this command's one info line was written. */
-static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *noted,
-                                bool shrink)
+/* The info line about n bytes at a, a pointer into the memory of a pool that
+   a command was given and that was turned into gpu. */
+static void cpu_pointer_log(const char *what, uint64_t a, uint64_t n, uint32_t slot, uint64_t off,
+                            uint64_t gpu)
 {
-    uint64_t off = 0;
-    bool cross;
-    /* A number that is both a GPU address and a pointer is taken as the GPU
-       address. The first few of these check for that, to have it logged. */
-    if (gpu_given(a)) {
-        static uint32_t looks;
-        if (__atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) > 16 ||
-            !cpu_pool(a, n, &off, &cross)) {
-            return a;
-        }
-        NOTE_ONCE("NVN: %s: address 0x%lx fits both a GPU address the game got from the "
-                  "runtime and the memory of a pool; taken as the GPU address",
-                  what, (unsigned long)a);
-        return a;
-    }
-
-    uint32_t slot = cpu_pool(a, n, &off, &cross);
-    if (!slot && !cross) {
-        return a; /* no pool's: the game's own business */
-    }
-    if (!slot && shrink) {
-        ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
-             "their address is translated by the first byte",
-             what, (unsigned long)n, (unsigned long)a);
-        n = 1;
-        slot = cpu_pool(a, n, &off, &cross);
-    }
-    if (!slot) {
-        ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
-             "their address is not translated",
-             what, (unsigned long)n, (unsigned long)a);
-        return a;
-    }
-    uint64_t gpu = slot_data_addr(slot, (int64_t)off, n, true);
-    if (__atomic_exchange_n(noted, true, __ATOMIC_RELAXED)) {
-        return gpu ? gpu : a;
-    }
     if (g_nvn.pools[slot - 1].flags & NVN_POOL_CPU_NO_ACCESS) {
         /* Its pages may have been given back: not read. */
         O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
                  "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes)",
                  what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
                  (unsigned long)n);
-    } else {
-        /* With what the CPU reads halfway in. A movie player fills its source
-           just before the copy, so a GPU result that does not match this
-           word means the GPU read other memory. */
-        uint64_t mid = (a + n / 2) & ~3ull;
-        O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
-                 "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes; at "
-                 "+0x%lx the CPU now reads %08x)",
-                 what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
-                 (unsigned long)n, (unsigned long)(mid - a),
-                 *(const volatile uint32_t *)(uintptr_t)mid);
+        return;
     }
-    return gpu ? gpu : a;
+    /* With what the CPU reads halfway in. A movie player fills its source
+       just before the copy, so a GPU result that does not match this word
+       means the GPU read other memory. */
+    const uint64_t mid = (a + n / 2) & ~3ull;
+    O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
+             "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes; at "
+             "+0x%lx the CPU now reads %08x)",
+             what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
+             (unsigned long)n, (unsigned long)(mid - a), *(const volatile uint32_t *)(uintptr_t)mid);
+}
+
+/* Steps two and three. *noted: this command's one info line was written. */
+static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *noted,
+                                bool shrink)
+{
+    enum { LOOKS = 16 };
+    static uint32_t looks;
+    uint64_t off = 0;
+    bool cross;
+    if (gpu_given(a)) {
+        /* A number that is a pointer as well counts as the GPU address. The
+           first few are looked up all the same, to have it logged. */
+        if (__atomic_add_fetch(&looks, 1, __ATOMIC_RELAXED) <= LOOKS &&
+            cpu_pool(a, n, &off, &cross)) {
+            NOTE_ONCE("NVN: %s: address 0x%lx fits both a GPU address the game got from the "
+                      "runtime and the memory of a pool; taken as the GPU address",
+                      what, (unsigned long)a);
+        }
+        return a;
+    }
+
+    uint32_t slot = cpu_pool(a, n, &off, &cross);
+    if (!slot && cross && shrink) {
+        ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
+             "their address is translated by the first byte",
+             what, (unsigned long)n, (unsigned long)a);
+        n = 1;
+        slot = cpu_pool(a, n, &off, &cross);
+    }
+    if (slot) {
+        const uint64_t gpu = slot_data_addr(slot, (int64_t)off, n, true);
+        if (!__atomic_exchange_n(noted, true, __ATOMIC_RELAXED)) {
+            cpu_pointer_log(what, a, n, slot, off, gpu);
+        }
+        return gpu ? gpu : a;
+    }
+    if (cross) {
+        ONCE("NVN: %s: the 0x%lx bytes at 0x%lx start inside a pool's memory and run out of it; "
+             "their address is not translated",
+             what, (unsigned long)n, (unsigned long)a);
+    }
+    return a; /* no pool's: the game's own business */
 }
 
 /* The GPU address for the n bytes at a, an address the game gave the command
@@ -1117,14 +1142,13 @@ static uint64_t buf_addr(uint64_t a, uint64_t n, const char *what, bool *noted, 
     if (a - NVN_SHADER_POOL_LO < NVN_SHADER_POOL_HI - NVN_SHADER_POOL_LO) {
         return shader_pool_data(a, n, what); /* past the GPU's 40 bits: a made-up address */
     }
-    if (!cpu_grain_hit(a)) {
-        return a;
+    if (cpu_grain_hit(a)) {
+        const uint64_t start = armGetSystemTick();
+        a = buf_addr_lookup(a, n, what, noted, shrink);
+        __atomic_add_fetch(&g_nvn_addr_slow, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&g_nvn_addr_ticks, armGetSystemTick() - start, __ATOMIC_RELAXED);
     }
-    uint64_t start = armGetSystemTick();
-    uint64_t gpu = buf_addr_lookup(a, n, what, noted, shrink);
-    __atomic_add_fetch(&g_nvn_addr_slow, 1, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_nvn_addr_ticks, armGetSystemTick() - start, __ATOMIC_RELAXED);
-    return gpu;
+    return a;
 }
 
 static uint64_t game_buf_addr(uint64_t a, uint64_t n, const char *what, bool *noted)
