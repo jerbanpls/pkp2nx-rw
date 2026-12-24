@@ -742,7 +742,7 @@ constexpr uint64_t kSelSet = M(0xf8efe0);
 // +kAnimStart / +kAnimEnd, +kAnimSpeed. The animator applies a dirty frame before it advances a playing one, so a stopped animation
 // with its frame set and dirty is a pose. u8 +kSelAnimOn, +kSelAnimator, +kSelAnimIds in the selector; the list widget (the selector's
 // owner) holds its own state at +kListWidgetState.
-// upstream game-layer: both builds. The two main offsets were moved from 2.0.1a (0xe988fc, 0xa68958; pairs in core/pkp_layout_v201.inc) by
+// upstream game-layer: both builds. The two main offsets were moved from 2.0.1a (0xe988fc, 0xa68958) by
 // tools/version_map (PKR-SYNC-0253 S5): kSelSetFirst an exact body match with the same neighbours and callers; kAnimIndexOf a calls
 // match whose 30 callers (25 exact matches) and both neighbours map to the 3.0.0 ones. The struct offsets read the same in both builds'
 // matched code (kSelSetFirst and its tail-called player: +0x86 +0x90 +0xa0 +0x10 +0x30; the animation accessors: +0x10 +0x28 +0x2c

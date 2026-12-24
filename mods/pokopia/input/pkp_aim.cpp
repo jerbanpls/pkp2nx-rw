@@ -61,17 +61,12 @@
 // character faces, i.e. where it walks. So the two position hooks, with or without extra reach, turn that position around the character
 // to the camera's yaw, keeping its distance (turn_shape): the selection follows the camera, never the walking direction.
 //
-// With the over-the-shoulder camera (pkp_shoulder_camera.cpp) the view is moved off the follow camera by an offset (pkp_view_offset.h): the
-// ray of the row and reach hooks starts at the eye plus that offset, parallel to the camera's own, so it still goes through the crosshair.
-// The yaw uses only the direction, which the offset does not change.
-//
 // The game's own Joy-Con 2 mouse mode (character + 0xaa81, the Mouse mode key: pkp_mouse_mode.cpp) aims with its pointer: while it is on,
 // every hook here leaves the game alone (follow_camera answers 0).
 #include "input/pkp_aim.h"
 #include "core/pkp_guest.h"
 #include "core/pkp_layout.h"
 #include "core/pkp_settings.h"
-#include "core/pkp_view_offset.h"
 
 #include <algorithm>
 #include <cstring>
@@ -204,13 +199,11 @@ uint64_t follow_camera(uint64_t ch) {
     return cm + kFollow;
 }
 
-// The follow camera cam's view now. The crosshair is the view's centre: with the over-the-shoulder camera (pkp_view_offset.h) the view is
-// moved off the follow camera's eye and look-at by an offset, so the ray starts there and runs parallel (zero offset: the camera's own eye).
+// The follow camera cam's view now: the ray starts at the camera's own eye and runs through the crosshair, the view's centre.
 View live_view(uint64_t cam) {
-    const view_offset::Offset vo = view_offset::get(0);   // the follow camera is the first player's
     const float fx = rd<float>(cam + kEye), fy = rd<float>(cam + kEye + 4), fz = rd<float>(cam + kEye + 8);
     View v;
-    v.eye[0] = fx + vo.x, v.eye[1] = fy + vo.y, v.eye[2] = fz + vo.z;
+    v.eye[0] = fx, v.eye[1] = fy, v.eye[2] = fz;
     v.dir[0] = rd<float>(cam + kLook) - fx, v.dir[1] = rd<float>(cam + kLook + 4) - fy, v.dir[2] = rd<float>(cam + kLook + 8) - fz;
     return v;
 }
@@ -561,16 +554,5 @@ void install(const FeatureInstall& in) {
 }  // namespace
 
 const Feature kAimFeature = {.name = "aim", .install = &install};
-
-namespace aim {
-
-uint64_t player() {
-    const uint64_t mgr = g.base ? guest::deref(g.base + kPlayerManager) : 0;
-    return mgr ? guest::deref(mgr + kManagerPlayer) : 0;
-}
-
-bool player_live() { return player() != 0; }
-
-}  // namespace aim
 
 }  // namespace nxrt::games::pkp

@@ -14,7 +14,5 @@ using IslandTimeCb = void (*)(bool ok, int64_t now, int64_t offset, uint32_t ver
 
 // Starts GET /pkp/island-time. False when another request is running or the game's socket functions are not found.
 bool get_island_time(IslandTimeCb cb, void* user);
-// Starts PUT /pkp/island-time {"offset":N}; ok only when the server answers with the same offset.
-bool put_island_time(int64_t offset, IslandTimeCb cb, void* user);
 
 }  // namespace nxrt::games::pkp::http

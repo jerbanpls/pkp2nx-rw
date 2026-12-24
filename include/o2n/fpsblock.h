@@ -13,7 +13,6 @@
 #define O2N_FPS_TICKS 10u
 
 /* offsets of the fields in the block */
-#define O2N_FPS_OFF_MAGIC 0u
 #define O2N_FPS_OFF_FPS 4u
 #define O2N_FPS_OFF_AVG 5u
 #define O2N_FPS_OFF_ACTIVE 9u

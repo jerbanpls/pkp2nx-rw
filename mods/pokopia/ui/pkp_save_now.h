@@ -9,10 +9,7 @@ namespace nxrt::games::pkp {
 
 extern const Feature kSaveNowFeature;
 
-// Switch port: for the Settings tab. Asks the game's autosave to save now (the same save as the prompt); done on the next game
-// frame, with a notice in the log. Any thread.
 namespace save_now {
-void request();
 // Switch port (time travel): the clock offset becomes `target` when the game's own Save and Quit (without its popup) starts at an
 // idle pause menu: right away when the Settings screen closes into the pause menu, else the next time the pause menu opens (V1,
 // 2026-12-18: the owner closed the pause menu at once and the old 30 s wait dropped the travel). Until then the game keeps its clock.

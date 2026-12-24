@@ -23,7 +23,6 @@
 #define O2N_SD_ROOT          o2n_sd_root()
 #define O2N_GAMES_DIR        o2n_sd_games_dir()
 #define O2N_LOG_DIR          o2n_sd_log_dir()
-#define O2N_CSTEST_DIR       o2n_sd_cstest_dir()
 #define O2N_DRAWDUMP_FILE    o2n_sd_drawdump_file()
 #define O2N_SETTINGS_NAME    "settings.ini"      /* the player's choices */
 #define O2N_GAME_INFO_NAME   "game.ini"          /* the profile */

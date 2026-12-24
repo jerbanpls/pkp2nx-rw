@@ -27,6 +27,16 @@ macro(o2n_copy how from to)
     list(APPEND O2N_COPY COMMAND ${CMAKE_COMMAND} -E ${how} "${from}" "${O2N_RES}/${to}")
 endmacro()
 
+# Notes borealis' button texts, each named LANGUAGE/FILE. Not its whole i18n folder: demo.json and
+# scroll.json are its demo app's, and borealis reads every file there is at each start.
+macro(o2n_copy_texts)
+    foreach(text ${ARGN})
+        get_filename_component(language "${text}" DIRECTORY)
+        list(APPEND O2N_COPY COMMAND ${CMAKE_COMMAND} -E make_directory "${O2N_RES}/i18n/${language}")
+        o2n_copy(copy "${BOREALIS_DIR}/resources/i18n/${text}" "i18n/${text}")
+    endforeach()
+endmacro()
+
 # The target that fills O2N_RES with what was noted, and with the licences of all that is in the
 # app (docs/licences.md). It does so again when one of the files after DEPENDS changes.
 #   o2n_resources(<target> LICENCES <builds of collect-licenses.py...> DEPENDS <files...>)

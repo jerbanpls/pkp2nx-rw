@@ -175,11 +175,6 @@ def scramble(path, plain):
     return Cipher(path).encode(plain)
 
 
-def sum_word(path):
-    """The word (0 or 1) of a plain block that goes into the checksum."""
-    return Cipher(path).summed_word
-
-
 # --- the file list in the game's module --------------------------------------
 
 class Entry(NamedTuple):

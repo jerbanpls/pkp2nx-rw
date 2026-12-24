@@ -10,9 +10,6 @@
 extern "C" {
 #endif
 
-#define O2N_ISLAND_PORT 8080
-#define O2N_ISLAND_PATH "/pkp/island-time"
-
 enum {
     O2N_HTTP_OK = 0,
     O2N_HTTP_NEED_MORE = -1,

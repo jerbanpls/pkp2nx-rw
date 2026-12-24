@@ -39,7 +39,6 @@ namespace finish_craft { PKP_FEATURE(kFinishCraftFeature) }
 namespace title_continue { PKP_FEATURE(kTitleContinueFeature) }
 namespace text_speed { PKP_FEATURE(kTextSpeedFeature) }
 namespace day_length { PKP_FEATURE(kDayLengthFeature) }   // Longer days (Testing tab)
-PKP_FEATURE(kPauseTraceFeature)   // log only; off: its step hook is now save_now's (2026-12-16)
 PKP_FEATURE(kVibTraceFeature)   // rumble check: log only, kept for later; out of the list while rumble is on hold
 #undef PKP_FEATURE
 }  // namespace nxrt::games::pkp
@@ -88,11 +87,6 @@ extern "C" void o2n_mods_install(const O2nModHost* host) {
         NXLOG_I("mods", "%s: %u hook(s)", kFeatures[i]->name, static_cast<unsigned>(g_sets[i].size()));
     }
 }
-
-// upstream game-layer's version mapping calls this only for a 2.0.1a build (core/pkp_game_version.h); this port is 3.0.0 only.
-namespace nxrt::games::pkp::version_detail {
-uint64_t value_has_no_2_0_1a_counterpart(uint64_t v300) { return v300; }
-}  // namespace nxrt::games::pkp::version_detail
 
 // At boot, before the log opens (o2n/modhook.h): Testing features on in mods.ini means this run logs at Normal.
 extern "C" bool o2n_mods_want_log(const char* game_dir) { return settings::file_bool(game_dir, settings::Key::Testing); }
