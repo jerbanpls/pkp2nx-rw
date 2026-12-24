@@ -2500,16 +2500,28 @@ static void nocpu_pend_pool_gone(uint32_t pool)
     }
 }
 
+/* The first converted range from number i on that is in the pool with this
+   slot and serial; g_hidden_n if there is none. Lock held. */
+static uint32_t hidden_next(uint32_t i, uint32_t pool, uint32_t serial)
+{
+    for (; i < g_hidden_n; i++) {
+        const HiddenRange *r = &g_hidden[i];
+        if (r->pool == pool && r->serial == serial) {
+            break;
+        }
+    }
+    return i;
+}
+
+/* Whether any texture's data was converted in that pool. */
 static bool nocpu_pool_has(uint32_t pool, uint32_t serial)
 {
-    bool has = false;
-    if (COUNTED(g_hidden_tex)) {
-        o2n_spin_lock(&g_hidden_lock);
-        for (uint32_t i = 0; i < g_hidden_n && !has; i++) {
-            has = g_hidden[i].pool == pool && g_hidden[i].serial == serial;
-        }
-        o2n_spin_unlock(&g_hidden_lock);
+    if (!COUNTED(g_hidden_tex)) {
+        return false; /* in none */
     }
+    o2n_spin_lock(&g_hidden_lock);
+    const bool has = hidden_next(0, pool, serial) != g_hidden_n;
+    o2n_spin_unlock(&g_hidden_lock);
     return has;
 }
 
@@ -2709,9 +2721,8 @@ static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
     size = end - off;
 
     o2n_spin_lock(&g_hidden_lock);
-    for (uint32_t i = 0; i < g_hidden_n; i++) {
-        const HiddenRange *r = &g_hidden[i];
-        if (r->pool == p->slot && r->serial == h->serial && off < r->end && r->off < end) {
+    for (uint32_t i = 0; (i = hidden_next(i, p->slot, h->serial)) < g_hidden_n; i++) {
+        if (off < g_hidden[i].end && g_hidden[i].off < end) {
             COUNT(g_hidden_again, 1);
             o2n_spin_unlock(&g_hidden_lock);
             return 0;
@@ -5328,17 +5339,18 @@ static bool key_put(uint64_t data, uint32_t ncode, const CtlHash *ctl, uint64_t 
    table, but this is rare. */
 static bool key_by_memory(uint64_t cpu, uint32_t ncode, uint64_t family, uint64_t *key)
 {
-    bool found = false;
+    const KeyEntry *same = NULL;
     o2n_spin_lock(&g_keys_lock);
-    for (uint32_t i = 0; i < KEYS_MAX && !found; i++) {
-        const KeyEntry *e = &g_keys[i];
-        if (e->state && e->cpu == cpu && e->ncode == ncode && e->family == family) {
-            *key = e->key;
-            found = true;
+    for (const KeyEntry *e = g_keys; !same && e < &g_keys[KEYS_MAX]; e++) {
+        if (e->cpu == cpu && e->state && e->family == family && e->ncode == ncode) {
+            same = e;
         }
     }
+    if (same) {
+        *key = same->key;
+    }
     o2n_spin_unlock(&g_keys_lock);
-    return found;
+    return same != NULL;
 }
 
 /* --- keys for a whole shader file ahead of time --------------------------------------------
