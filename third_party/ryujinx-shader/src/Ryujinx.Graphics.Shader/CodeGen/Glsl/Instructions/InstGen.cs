@@ -53,20 +53,13 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl.Instructions
             // Starting in the 496.13 NVIDIA driver, there's an issue with assigning variables to negated expressions.
             // (-expr) does not work, but (0.0 - expr) does. This should be removed once the issue is resolved.
 
-            // Ounce2NX: a float is negated as (-(x)), which flips the sign bit like the GPU's negate
-            // modifier: (0.0 - x) gives +0 for x = +0 where the game's code gives -0, and under
-            // 'precise' uam has to keep it as an add instead of folding a free negate into the
-            // instruction that reads it (a lighting shader: 2867 -> 2737 instructions). The
-            // driver issue above is a desktop NVIDIA one. Integers keep (0 - x), the same value.
-            if (type is AggregateType.FP32 or AggregateType.FP64)
-            {
-                return $"(-({srcExpr}))";
-            }
-
-            // Ounce2NX: parenthesized. The Negate node is Special, so neither its source nor
-            // its parent adds parentheses: "x * -(y)" came out as "x * 0 - y" and a ternary
-            // source as "0 - c ? a : b".
-            return $"({zero} - {Enclose(srcExpr, src, Instruction.Subtract, false)})";
+            // PKP2NX: that driver is a desktop one, and the two are not the same: 0.0 - 0.0 is +0, while the game's instruction turns the sign of a
+            // zero as well. uam also does the subtraction as an instruction of its own if the result has to be 'precise', where a minus sign costs
+            // nothing. Either way the parentheses belong to the negation: the caller adds none around it, and "a * -b" and "-(c ? a : b)"
+            // would turn into something else.
+            return type is AggregateType.FP32 or AggregateType.FP64
+                ? $"(-({srcExpr}))"
+                : $"({zero} - {Enclose(srcExpr, src, Instruction.Subtract, false)})";
         }
 
         private static string GetExpression(CodeGenContext context, AstOperation operation)
@@ -75,13 +68,12 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Glsl.Instructions
 
             InstInfo info = GetInstructionInfo(inst);
 
-            // Ounce2NX: isnan(x) as x != x where the host's != is unordered (QueryHostNegatedFloatCompareIsUnordered): Mesa's GLSL
-            // front end (uam) makes a branch of each || whose right side calls a function, and isnan is one there
-            if ((inst & Instruction.Mask) == Instruction.IsNan && context.HostCapabilities.NegatedFloatCompareIsUnordered)
+            // PKP2NX: in uam a call of isnan is a function call, and "a || isnan(b)" becomes a branch around it. Only a NaN differs from itself
+            if (context.HostCapabilities.NegatedFloatCompareIsUnordered && (inst & Instruction.Mask) == Instruction.IsNan)
             {
-                string x = GetSourceExpr(context, operation.GetSource(0), GetSrcVarType(inst, 0));
+                string value = GetSourceExpr(context, operation.GetSource(0), GetSrcVarType(inst, 0));
 
-                return $"({x} != {x})";
+                return $"({value} != {value})";
             }
 
             if ((info.Type & InstType.Call) != 0)

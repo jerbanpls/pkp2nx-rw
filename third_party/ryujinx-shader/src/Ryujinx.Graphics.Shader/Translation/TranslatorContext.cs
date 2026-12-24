@@ -379,6 +379,12 @@ namespace Ryujinx.Graphics.Shader.Translation
                 clipDistancesWritten,
                 originalDefinitions.OmapTargets);
 
+            // PKP2NX: BindlessElimination.GenerateBindlessAccess gives its arrays this length, and no other array has it.
+            int PoolArrayLength(int inPool)
+            {
+                return GpuAccessor.QueryHostBindlessPoolHandles() ? Math.Max(inPool, BindlessToArray.MinimumArrayLength) : 0;
+            }
+
             HostCapabilities hostCapabilities = new HostCapabilities(
                 GpuAccessor.QueryHostReducedPrecision(),
                 GpuAccessor.QueryHostSupportsFragmentShaderInterlock(),
@@ -392,9 +398,8 @@ namespace Ryujinx.Graphics.Shader.Translation
                 GpuAccessor.QueryHostSupportsViewportMask(),
                 Options.Flags.HasFlag(TranslationFlags.MetalImageAtomics),
                 GpuAccessor.QueryHostNegatedFloatCompareIsUnordered(),
-                // Ounce2NX: as BindlessElimination.GenerateBindlessAccess sizes the pool arrays
-                GpuAccessor.QueryHostBindlessPoolHandles() ? Math.Max(BindlessToArray.MinimumArrayLength, GpuAccessor.QueryTextureArrayLengthFromPool()) : 0,
-                GpuAccessor.QueryHostBindlessPoolHandles() ? Math.Max(BindlessToArray.MinimumArrayLength, GpuAccessor.QuerySamplerArrayLengthFromPool()) : 0,
+                PoolArrayLength(GpuAccessor.QueryTextureArrayLengthFromPool()),
+                PoolArrayLength(GpuAccessor.QuerySamplerArrayLengthFromPool()),
                 GpuAccessor.QueryHostLoopGuard(),
                 GpuAccessor.QueryHostGeometryShaderPassthroughPragma());
 
