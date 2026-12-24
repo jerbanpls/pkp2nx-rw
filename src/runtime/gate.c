@@ -30,6 +30,8 @@
 #include "o2n/spin.h"
 #include "o2n/util.h"
 
+#include "gate_threads.h"
+
 #define LU(x) ((unsigned long)(x))
 
 /* Kernel results. */
@@ -263,76 +265,18 @@ void o2n_gate_on_return(void)
     o2n_gate_park();
 }
 
-/* ---- The game's threads ----
-   A slot is free while its handle is 0. The id and priority are written before
-   the thread starts, the id last, and the id goes before the slot is free. A
-   closed handle leaves the list at CloseHandle; one the kernel used again for
-   something else fails the thread calls made with it. */
-
-static struct {
-    uint32_t handle;
-    int32_t prio; /* what the game set, not what the runtime lent it */
-    uint64_t id;  /* 0: not known */
-} g_thread[O2N_GATE_MAX_THREADS];
-static uint32_t g_threads_over; /* one did not fit: no reclaim can pause it */
+/* ---- The game's threads (gate_threads.h) ---- */
 
 void o2n_gate_note_thread(uint32_t handle)
 {
-    if (!handle) {
-        return;
+    if (handle) {
+        threads_note(handle);
     }
-    for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS; i++) {
-        uint32_t none = 0;
-        if (!__atomic_compare_exchange_n(&g_thread[i].handle, &none, handle, false,
-                                         __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
-            continue;
-        }
-        u64 id = 0;
-        s32 prio = -1;
-        if (R_SUCCEEDED(svcGetThreadId(&id, handle)) &&
-            R_SUCCEEDED(svcGetThreadPriority(&prio, handle))) {
-            __atomic_store_n(&g_thread[i].prio, prio, __ATOMIC_RELAXED);
-            __atomic_store_n(&g_thread[i].id, id, __ATOMIC_RELEASE);
-        }
-        return;
-    }
-    __atomic_store_n(&g_threads_over, 1, __ATOMIC_RELEASE);
-}
-
-static void forget_thread(uint32_t handle)
-{
-    for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
-        uint32_t h = __atomic_load_n(&g_thread[i].handle, __ATOMIC_ACQUIRE);
-        if (h == handle) {
-            __atomic_store_n(&g_thread[i].id, 0, __ATOMIC_RELEASE);
-            __atomic_compare_exchange_n(&g_thread[i].handle, &h, 0, false, __ATOMIC_ACQ_REL,
-                                        __ATOMIC_RELAXED);
-        }
-    }
-}
-
-/* Where the thread's priority is kept, NULL if it is not in the list. */
-static int32_t *noted_priority(uint64_t id)
-{
-    for (uint32_t i = 0; id && i < O2N_GATE_MAX_THREADS; i++) {
-        if (__atomic_load_n(&g_thread[i].id, __ATOMIC_ACQUIRE) == id) {
-            return &g_thread[i].prio;
-        }
-    }
-    return NULL;
 }
 
 int32_t o2n_gate_own_priority(uint64_t *tid)
 {
-    u64 id = 0;
-    if (R_FAILED(svcGetThreadId(&id, CUR_THREAD_HANDLE))) {
-        id = 0;
-    }
-    if (tid) {
-        *tid = id;
-    }
-    const int32_t *prio = noted_priority(id);
-    return prio ? __atomic_load_n(prio, __ATOMIC_ACQUIRE) : -1;
+    return threads_given_self(tid);
 }
 
 uint32_t o2n_gate_threads(uint32_t *out, uint32_t max)
@@ -1615,19 +1559,18 @@ static void svc_sleep_thread(Call *c)
     pass_on(c);
 }
 
-/* Noted before the call: gfx.c lends a waiting thread a priority and puts the
-   noted one back. If that happens right now, it reads the new one, or reads it
-   after it wrote the old one and writes again. */
+/* The list gets the new priority first: prio_lower (caller_prio.h) may be
+   writing the old one at this moment, and looks at the list again after. */
 static void svc_set_priority(Call *c)
 {
-    u64 tid = 0;
-    int32_t *noted = R_SUCCEEDED(svcGetThreadId(&tid, (Handle)c->in[0])) ? noted_priority(tid)
-                                                                         : NULL;
-    const int32_t old = noted ? __atomic_exchange_n(noted, (int32_t)c->in[1], __ATOMIC_ACQ_REL)
-                              : 0;
+    u64 id;
+    GivenChange change = {0};
+    if (R_SUCCEEDED(svcGetThreadId(&id, (Handle)c->in[0]))) {
+        change = threads_give(id, (uint32_t)c->in[1]);
+    }
     pass_on(c);
-    if (noted && !succeeded(c)) {
-        __atomic_store_n(noted, old, __ATOMIC_RELEASE);
+    if (!succeeded(c)) {
+        threads_undo(&change);
     }
 }
 
@@ -1726,7 +1669,7 @@ static void svc_close_handle(Call *c)
         return;
     }
     o2n_ipc_forget(handle);
-    forget_thread(handle);
+    threads_forget(handle);
     pass_on(c);
 }
 
