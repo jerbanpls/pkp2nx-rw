@@ -4,6 +4,13 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## Unreleased
+
+### Fixed
+
+- **Desktop app: the Activity page no longer shows the name of your home folder.** It says `~` there,
+  so a copied log does not tell your account name.
+
 ## PKP1.4-pre3
 
 The third test build of PKP1.4. You must own the game and supply your own dump. No
