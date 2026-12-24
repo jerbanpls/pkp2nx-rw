@@ -501,7 +501,8 @@ static uint32_t rpc(NvnCall *c)
     if (ns >= 100000000ull && __atomic_fetch_add(&slow_lines, 1, __ATOMIC_RELAXED) < 32) {
         u64 tid = 0;
         svcGetThreadId(&tid, CUR_THREAD_HANDLE);
-        O2N_INFO("NVN: that slow service call of thread %lu was op %u (NC_*, %lu ms)",
+        O2N_INFO("NVN: about the slow service call above: thread %lu had asked for NC_* number %u "
+                 "(%lu ms)",
                  (unsigned long)tid, op, (unsigned long)(ns / 1000000ull));
     }
     return c->result;
@@ -625,8 +626,8 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
             post_unlock(&q->lock);
             __atomic_add_fetch(&q->sync_calls, 1, __ATOMIC_RELAXED);
             __atomic_add_fetch(&q->sync_ring, 1, __ATOMIC_RELAXED);
-            NOTE_ONCE("NVN: a submit of %u command buffers is made synchronously: its %u "
-                      "control entries do not fit the copy ring (%u)",
+            NOTE_ONCE("NVN: the game waits for a submit of %u command buffers: %u control entries "
+                      "are more than the copy ring has room for (%u)",
                       n, need, NVN_POST_CTL);
             return false;
         }
@@ -869,8 +870,8 @@ static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what)
         return a;
     }
     uint64_t gpu = slot_data_addr((uint32_t)slot, (int64_t)off, n, true);
-    NOTE_ONCE("NVN: %s: address 0x%lx is data in shader code pool %u (+ 0x%lx); used as its "
-              "GPU address 0x%lx (0x%lx bytes)",
+    NOTE_ONCE("NVN: %s: 0x%lx is not a GPU address but the data of shader code pool %u, at + "
+              "0x%lx; 0x%lx is taken for it (0x%lx bytes)",
               what, (unsigned long)a, (unsigned)slot, (unsigned long)off, (unsigned long)gpu,
               (unsigned long)n);
     return gpu ? gpu : a;
@@ -1037,8 +1038,8 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
     }
     if (g_nvn.pools[slot - 1].flags & NVN_POOL_CPU_NO_ACCESS) {
         /* Its pages may have been given back: not read. */
-        O2N_INFO("NVN: %s: address 0x%lx is pool %u's memory + 0x%lx (a Switch 2 maps the "
-                 "pool there on the GPU too); used as its GPU address 0x%lx (0x%lx bytes)",
+        O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
+                 "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes)",
                  what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
                  (unsigned long)n);
     } else {
@@ -1427,8 +1428,8 @@ static void watch_check(WatchTex *w, uint32_t i, const char *when, uint32_t tick
         head = buf;
     }
     if (head_sig(head, w->size) != w->sig && watch_set(w, WATCH_CHANGED) && i < WATCH_LINES) {
-        O2N_INFO("NVN: watched texture %u changed since init (%s, status tick %u): %08x %08x %08x "
-                 "%08x | +32: %08x %08x | +64: %08x %08x",
+        O2N_INFO("NVN: watched texture %u has other contents than at its init (%s, status tick "
+                 "%u): %08x %08x %08x %08x | +32: %08x %08x | +64: %08x %08x",
                  w->tex, when, tick, o2n_rd32(head), o2n_rd32(head + 4), o2n_rd32(head + 8),
                  o2n_rd32(head + 12), o2n_rd32(head + 32), o2n_rd32(head + 36),
                  o2n_rd32(head + 64), o2n_rd32(head + 68));
@@ -1484,8 +1485,8 @@ static void watch_copied(uint64_t dst, size_t n)
         WatchTex *w = watch_at(i);
         if (w && w->gpu && dst < w->gpu + w->size && dst + n > w->gpu &&
             watch_set(w, WATCH_COPIED) && i < WATCH_LINES) {
-            O2N_INFO("NVN: watched texture %u: a GPU buffer copy writes into its storage "
-                     "(0x%lx bytes)",
+            O2N_INFO("NVN: watched texture %u: its storage is the target of a buffer copy on the "
+                     "GPU (0x%lx bytes)",
                      w->tex, (unsigned long)n);
         }
     }
@@ -1913,7 +1914,7 @@ static void tiled_init(const NvnTex *t, uint64_t skip)
                  : found           ? "converted before at an init, left as it is"
                  : before          ? "converted past the part converted before"
                  : changed         ? "converted there"
-                                   : "converted there (the exchange changed nothing)");
+                                   : "converted there, which changed nothing");
     }
     if (log_overlap) {
         O2N_INFO("NVN: textures %u (pool %u + 0x%lx..0x%lx) and %u (+ 0x%lx..0x%lx) share memory "
@@ -1962,9 +1963,8 @@ static bool tiled_flush_same(TiledTex *e, const uint8_t *mem)
     TiledShape s = tiled_shape(e);
     if (mark_holds(&e->mark, mem + e->off, e->end - e->off)) {
         if (++g_tiled_stat.flushed_same <= TILED_LINES_RARE) {
-            O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx, 0x%lx "
-                     "bytes): flushed holding what it held after init%s: nothing "
-                     "converted",
+            O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx, 0x%lx bytes): the game "
+                     "flushed it, but the data is still that from its init%s, so it is left alone",
                      e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->base,
                      (unsigned long)(e->end - e->base), e->found ? " (found converted there)" : "");
         }
@@ -1972,8 +1972,8 @@ static bool tiled_flush_same(TiledTex *e, const uint8_t *mem)
     }
     g_tiled_stat.rewritten++;
     if (e->found && ++g_tiled_stat.found_rewritten <= TILED_LINES_RARE) {
-        O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx): found converted "
-                 "at init, written again by its flush: converted there",
+        O2N_INFO("NVN: texture %u (format 0x%x, %ux%u; pool %u + 0x%lx): it was already converted "
+                 "at init, and the game wrote new data before the flush: that is converted now",
                  e->tex, s.format, s.width, s.height, e->pool, (unsigned long)e->base);
     }
     e->at_init = e->found = false;
@@ -2052,8 +2052,8 @@ static void tiled_flush(const NvnPool *p, int64_t off, size_t n)
         }
         if (e->lo != e->off || e->hi != e->end) {
             if (changed && g_tiled_stat.partial++ < TILED_LINES) {
-                O2N_INFO("NVN: texture %u: a flush covers part of its storage (0x%lx..0x%lx of "
-                         "0x%lx..0x%lx); that part converted",
+                O2N_INFO("NVN: texture %u: only 0x%lx..0x%lx of its 0x%lx..0x%lx was flushed, and "
+                         "only that is converted",
                          e->tex, (unsigned long)a, (unsigned long)b, (unsigned long)e->off,
                          (unsigned long)e->end);
             }
@@ -2091,8 +2091,9 @@ static void tiled_copied(uint64_t dst, size_t n)
         const TiledTex *e = &g_tiled[i];
         if (e->gpu && dst < e->gpu + (e->end - e->off) && dst + n > e->gpu) {
             if (g_tiled_stat.copies++ < TILED_LINES) {
-                O2N_INFO("NVN: texture %u: a GPU buffer copy (0x%lx bytes) writes into its "
-                         "storage; Switch 2 tiled data on that path is not converted",
+                O2N_INFO("NVN: texture %u: the GPU copies a buffer of 0x%lx bytes into it; if that "
+                         "is tiled as on a Switch 2 it will look wrong, for nothing converts it on "
+                         "this way",
                          e->tex, (unsigned long)n);
             }
             break;
@@ -2593,8 +2594,8 @@ static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
     }
     if (g_hidden_n == HIDDEN_MAX) {
         o2n_spin_unlock(&g_hidden_lock);
-        ONCE("NVN: more than %u textures with Switch 2 tiled data in live CPU-inaccessible "
-             "pools; the next ones are not converted",
+        ONCE("NVN: the list of textures tiled for a Switch 2 in pools the CPU cannot see is full "
+             "(%u): others are left unconverted",
              HIDDEN_MAX);
         return 0;
     }
@@ -2657,8 +2658,8 @@ static uint32_t nocpu_convert(const NvnTex *t, uint64_t skip, uint64_t size)
     uint64_t lost = o2n_nvn_lost_zero(mem, size);
     static uint32_t lost_lines;
     if (lost && __atomic_fetch_add(&lost_lines, 1, __ATOMIC_RELAXED) < 64) {
-        O2N_ERR("NVN: a texture (format 0x%x, %dx%d, pool %u + 0x%lx, 0x%lx bytes) reads zero "
-                "over %lu KiB that a reclaim gave back from data a finalized pool left",
+        O2N_ERR("NVN: a texture (format 0x%x, %dx%d, pool %u + 0x%lx, 0x%lx bytes) finds zeros in "
+                "%lu KiB of it: the data was an earlier pool's, and a reclaim took it",
                 t->format, t->width, t->height, p->slot, (unsigned long)off, (unsigned long)size,
                 (unsigned long)(lost >> 10));
     }
@@ -2690,7 +2691,7 @@ static void tex_gpu_written(const NvnTex *t, const char *how)
     for (uint32_t i = 0; i < count; i++) {
         WatchTex *w = watch_at(i);
         if (w && w->tex == t->slot && watch_set(w, WATCH_TEX_WRITE) && i < WATCH_LINES) {
-            O2N_INFO("NVN: watched texture %u: written by %s", t->slot, how);
+            O2N_INFO("NVN: watched texture %u: %s writes to it", t->slot, how);
         }
     }
 }
@@ -2843,7 +2844,8 @@ static void nvnDeviceGetInteger(const NvnDev *dev, int what, int *out)
     if (o2n_nvn_device_info((uint32_t)what, &v)) {
         O2N_DEBUG("NVN: nvnDeviceGetInteger 0x%x -> %d", what, v);
     } else {
-        O2N_ERR("NVN: nvnDeviceGetInteger item 0x%x has no answer here; returning 0", what);
+        O2N_ERR("NVN: the game asks nvnDeviceGetInteger for item 0x%x, which the runtime does not "
+                "know; it gets 0", what);
         v = 0;
     }
     if (out) {
@@ -2902,7 +2904,8 @@ static void nvnDeviceFinalizeCommandHandle(NvnDev *d, uint64_t h)
     (void)h;
     /* A submit has copied or replayed the list by the time it returns, so
        there is nothing a handle still holds. */
-    NOTE_ONCE("NVN: FinalizeCommandHandle: nothing to release (replay is synchronous)");
+    NOTE_ONCE("NVN: FinalizeCommandHandle does nothing here, since no list is kept after its "
+              "submit");
 }
 
 /* --- frame trace, as seen from here (see "frame trace" below) ------------------------- */
@@ -3164,7 +3167,7 @@ static bool nvnSyncInitialize(NvnSync *s, void *d)
     FIRST("nvnSyncInitialize");
     uint32_t slot = take_slot(&g_nvn.syncs[0].used, sizeof(g_nvn.syncs[0]), NVN_MAX_SYNCS);
     if (!slot) {
-        ONCE("NVN: more than %u syncs", NVN_MAX_SYNCS);
+        ONCE("NVN: the game has made all %u syncs there can be", NVN_MAX_SYNCS);
         return false;
     }
     /* Nothing of the sync that had the slot before. posted and done count on. */
@@ -3572,7 +3575,7 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
     *p = (NvnPool){0};
     uint32_t slot = take_slot(&g_nvn.pools[0].used, sizeof(g_nvn.pools[0]), NVN_MAX_POOLS);
     if (!slot) {
-        O2N_ERR("NVN: more than %u memory pools", NVN_MAX_POOLS);
+        O2N_ERR("NVN: the game has made all %u memory pools there can be", NVN_MAX_POOLS);
         return false;
     }
     uint32_t top = __atomic_load_n(&g_nvn.pools_top, __ATOMIC_RELAXED);
@@ -3605,7 +3608,7 @@ static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
     *p = (NvnPool){
         .magic = NVN_POOL_MAGIC, .flags = flags, .mem = b->mem, .size = b->size, .slot = slot};
     cpu_span_note(slot, is_virtual ? NULL : b->mem, b->size);
-    O2N_INFO("NVN: memory pool %u: 0x%lx bytes at 0x%lx, flags 0x%x%s", slot,
+    O2N_INFO("NVN: new memory pool %u of 0x%lx bytes, storage at 0x%lx, flags 0x%x%s", slot,
              (unsigned long)b->size, (unsigned long)(uintptr_t)b->mem, flags,
              is_virtual ? " (virtual: its GPU range comes at first use)" : "");
     if (!is_virtual) {
@@ -3695,15 +3698,15 @@ static uint64_t nvnMemoryPoolGetBufferAddress(const NvnPool *p)
            initialized. */
         static uint32_t asked;
         if (__atomic_fetch_add(&asked, 1, __ATOMIC_RELAXED) < 2) {
-            O2N_INFO("NVN: nvnMemoryPoolGetBufferAddress of a pool not initialized yet: 0 (called "
-                     "from 0x%lx)",
+            O2N_INFO("NVN: nvnMemoryPoolGetBufferAddress before the pool's init, from 0x%lx: it "
+                     "gets 0",
                      caller);
         }
     } else {
         static uint32_t failed;
         if (__atomic_fetch_add(&failed, 1, __ATOMIC_RELAXED) < 4) {
-            O2N_ERR("NVN: nvnMemoryPoolGetBufferAddress: pool %u (flags 0x%x) has no GPU address; "
-                    "called from 0x%lx",
+            O2N_ERR("NVN: nvnMemoryPoolGetBufferAddress: the GPU does not see pool %u (flags "
+                    "0x%x), about which 0x%lx asks",
                     p ? p->slot : 0, p ? p->flags : 0, caller);
         }
     }
@@ -3765,8 +3768,8 @@ static uint64_t nvnBufferGetAddress(const NvnBuf *buf)
 {
     uint64_t gpu = range_addr(buf->pool, buf->off, buf->size, true);
     if (!gpu) {
-        ONCE("NVN: nvnBufferGetAddress: no GPU memory for a buffer (pool %u, offset 0x%lx, size "
-             "0x%lx)",
+        ONCE("NVN: nvnBufferGetAddress: the GPU does not see this buffer (in pool %u at 0x%lx, "
+             "size 0x%lx)",
              buf->pool ? buf->pool->slot : 0, (unsigned long)buf->off, (unsigned long)buf->size);
     }
     return gpu;
@@ -4002,9 +4005,9 @@ static uint32_t tex_cut(const NvnTex *t, const DkImageLayout *full, uint64_t *sk
     uint64_t all = dkImageLayoutGetSize(full);
     if (lead + kept != all || (lead & 511) || dkImageLayoutGetAlignment(full) != 512 ||
         dkImageLayoutGetAlignment(&lrest) != 512) {
-        ONCE("NVN: a %ux%u texture (format 0x%x, %d levels) keeps its full size: its levels "
-             "from %u on are not laid out as a chain of their own (0x%lx + 0x%lx of 0x%lx "
-             "bytes)",
+        ONCE("NVN: a %ux%u texture (format 0x%x, %d levels) is not made smaller: beginning with "
+             "level %u the layout differs from that of a texture of that size (0x%lx + 0x%lx of "
+             "0x%lx bytes)",
              w, h, t->format, t->levels, cut, (unsigned long)lead, (unsigned long)kept,
              (unsigned long)all);
         return 0;
@@ -4340,8 +4343,8 @@ static bool bl_cpu_read(const NvnTex *t, const NvnView *v, const NvnCopyRegion *
         if (h && !h->bl_why && __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 8) {
             const NvnCopyRegion none = {0}, *g = r ? r : &none;
             h->bl_why = 1;
-            O2N_INFO("NVN: texture %u (%dx%d, format 0x%x, target %u, %d sample(s)): texel reads "
-                     "stay GPU copies: %s (region %d,%d,%d %dx%dx%d)",
+            O2N_INFO("NVN: texture %u (%dx%d, format 0x%x, target %u, %d sample(s)): its texels "
+                     "are still read through the GPU: %s (region %d,%d,%d %dx%dx%d)",
                      t->slot, t->width, t->height, t->format, t->target, t->samples, why, g->x,
                      g->y, g->z, g->width, g->height, g->depth);
         }
@@ -4466,7 +4469,7 @@ static void nvnTextureWriteTexels(const NvnTex *t, const NvnView *v, const NvnCo
     if (dst) {
         copy_rows(dst, row, src, bytes, bytes, r->height);
     } else {
-        FIRST("nvnTextureWriteTexels on a block-linear texture (GPU copy)");
+        FIRST("nvnTextureWriteTexels, by the GPU as the texture is block-linear");
         NvnCall c = {.op = NC_TEXELS, .a = {0, tex_slot(t), 0}, .p = {v, r, src}};
         rpc(&c);
     }
@@ -4850,7 +4853,8 @@ static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const N
 {
     uint8_t *at = desc_at(tp, id);
     if (!at || !t || t->magic != NVN_TEX_MAGIC) {
-        ONCE("NVN: texture registration %d outside its pool, or of an uninitialized texture",
+        ONCE("NVN: a texture is registered at %d, which its pool does not have, or was never "
+             "initialized",
              id);
         return;
     }
@@ -4924,7 +4928,7 @@ static void register_sampler(const NvnDescPool *sp, int id, const NvnSamplerPara
 {
     uint8_t *at = desc_at(sp, id);
     if (!at) {
-        ONCE("NVN: sampler registration %d outside its pool", id);
+        ONCE("NVN: a sampler is registered at %d, which its pool does not have", id);
         return;
     }
     DkSamplerDescriptor d;
@@ -5426,7 +5430,7 @@ static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
                      "section at 0x%lx, %s lazy memory; header at 0x%lx; %u stage records); its "
                      "code goes back shader by shader (%u such pools)",
                      slot, (unsigned long)(h->size >> 10), (unsigned long)pool,
-                     why ? why : "no stage record of its BNSH file names its first shader",
+                     why ? why : "its BNSH file has the first shader in none of its stage records",
                      (unsigned long)at, o2n_commit_inside(c, at) ? "in" : "outside",
                      (unsigned long)header, seen, n + 1);
         }
@@ -5472,7 +5476,7 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
     }
     uint32_t magic = o2n_rd32(ctl), version = o2n_rd32(ctl + 4);
     if (magic != CTL_MAGIC || version != CTL_VERSION) {
-        ONCE("NVN: a shader control section is not NVN2's (magic 0x%x, version 0x%x)", magic,
+        ONCE("NVN: this is no shader control section of NVN2 (magic 0x%x, version 0x%x)", magic,
              version);
         return false;
     }
@@ -6546,7 +6550,7 @@ static void present_limit(int32_t interval)
     }
     if (!limit.interval) {
         limit.interval = armGetSystemTickFreq() / fps;
-        O2N_INFO("NVN: frames limited to %u a second (fps_limit)", fps);
+        O2N_INFO("NVN: fps_limit: at most %u frames a second", fps);
     }
     uint64_t wait = o2n_fps_limit_wait(&limit, armGetSystemTick());
     if (wait) {
@@ -7833,7 +7837,8 @@ static uint64_t event_gpu(const NvnEvent *e)
     }
     uint64_t gpu = data_addr(e->pool, e->off, 4, false);
     if (!gpu) {
-        ONCE("NVN: an event's memory has no GPU address; its signals and waits are skipped");
+        ONCE("NVN: the GPU does not see the memory of an event: nothing signals it and nothing "
+             "waits for it");
     }
     return gpu;
 }
@@ -7898,8 +7903,7 @@ static uint64_t nvnDeviceGetTimestampInNanoseconds(const NvnDev *d, const uint64
 
 static void nvnDeviceInstallDebugCallback(NvnDev *d)
 {
-    NOTE_ONCE("NVN: a debug callback was installed; there is no debug layer here, so it is never "
-              "called");
+    NOTE_ONCE("NVN: the game gave a callback for debug messages; the runtime has none to send");
 }
 
 static void nvnDeviceWalkDebugDatabase(const NvnDev *d)
@@ -7922,8 +7926,7 @@ static bool nvnDeviceIsExternalDebuggerAttached(const NvnDev *d)
 /* All of nvnDeviceRegisterFastClear*. */
 static bool fast_clear_none(NvnDev *d)
 {
-    NOTE_ONCE("NVN: fast clear values are not registered on the Switch 1 backend (clears with "
-              "any value still work)");
+    NOTE_ONCE("NVN: RegisterFastClear* does nothing here; clears work with every value anyway");
     return false;
 }
 
@@ -7938,8 +7941,8 @@ static int nvnQueueGetError(NvnQueue *q, void *info)
 /* nvnQueueGetTotal{Command,Compute,Control}MemoryUsed. */
 static size_t queue_memory_used(NvnQueue *q)
 {
-    NOTE_ONCE("NVN: queue memory use is not counted (the queues keep their own command rings); "
-              "0 returned");
+    NOTE_ONCE("NVN: the game asks how much memory a queue uses: it gets 0, as the runtime's "
+              "command rings are not the game's");
     return 0;
 }
 
@@ -7961,7 +7964,7 @@ static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const NvnMapRequest *req)
     for (int i = 0; i < n; i++) {
         const NvnPool *phys = req[i].phys; /* NULL: unmap */
         if (phys && !pool_host(phys)) {
-            ONCE("NVN: MapVirtual request %d names no memory pool; refused", i);
+            ONCE("NVN: MapVirtual: there is no memory pool in request %d, so it fails", i);
             return false;
         }
         some[have++] = (NvnVmapReq){.pslot = phys ? phys->slot : 0,
@@ -8054,7 +8057,7 @@ static void texels_strided(const NvnTex *t, const NvnView *v, const NvnCopyRegio
     uint32_t bw = 1, bh = 1;
     const uint32_t block = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
     if (!data || !block || !r || r->width <= 0 || r->height <= 0) {
-        ONCE("NVN: a strided texel %s with a region or format it cannot size; skipped",
+        ONCE("NVN: strided texel %s left out: from the region or format its size cannot be told",
              read ? "read" : "write");
         return;
     }
@@ -8143,8 +8146,8 @@ static int64_t view_offset(NvnTex t, const NvnView *v)
         if (layers > 1) {
             off = (int64_t)(dkImageLayoutGetSize(&l) / layers) * v->min_layer;
         } else {
-            ONCE("NVN: a view offset for layer %u of a texture with no layers (target %u); "
-                 "layer ignored",
+            ONCE("NVN: the game wants layer %u of a texture that is without layers (target %u); it "
+                 "gets the texture",
                  v->min_layer, target);
         }
     }
@@ -8172,8 +8175,7 @@ static int64_t nvnTextureBuilderGetViewOffset(const NvnTexBuilder *b, const NvnV
 
 static bool nvnProgramSetSubroutineLinkage(NvnProg *p, int n, const void *maps)
 {
-    ONCE("NVN: shader subroutine linkage (%d maps): the Switch 1 backend has no subroutines; "
-         "failed",
+    ONCE("NVN: linking shader subroutines (%d maps) fails: deko3d does not have them",
          n);
     return false;
 }
@@ -8376,8 +8378,8 @@ static bool nvnDlssNetworkBuilderGetOptimalSettings(const NvnDlssBuilder *b, int
     }
     static uint32_t lines; /* the first is the self-test's at the boot */
     if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 4) {
-        O2N_INFO("NVN: DLSS optimal settings for a %dx%d network (method %d): input %dx%d, "
-                 "%dx%d to %dx%d",
+        O2N_INFO("NVN: DLSS: for %dx%d and method %d the game is told to use %dx%d, or from %dx%d "
+                 "to %dx%d",
                  b->w, b->h, b->method, w, h, lo_w, lo_h, b->w, b->h);
     }
     return true;
@@ -8427,7 +8429,7 @@ static void dlss_tex(NvnDlssParams *p, int which, const NvnTex *t, const NvnView
 {
     p->tex[which] = t;
     if (v) {
-        NOTE_ONCE("NVN: a DLSS texture was given with a view; the whole texture is used");
+        NOTE_ONCE("NVN: DLSS: the view given with a texture is not looked at, only the texture");
     }
 }
 #define DLSS_SET_TEX(name, which)                                                                  \
@@ -8526,8 +8528,8 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
     if (!dlss_rect(in, from, p->iw, p->ih, &s) ||
         !dlss_rect(out, to, dlss_output(out->width, to[0], n->b.w),
                    dlss_output(out->height, to[1], n->b.h), &d)) {
-        ONCE("NVN: a DLSS evaluation whose input or output rectangle lies outside its texture "
-             "(input %dx%d at %d,%d of %dx%d, output %dx%d at %d,%d of %dx%d); skipped",
+        ONCE("NVN: DLSS left out: of the input %dx%d at %d,%d in %dx%d and the output %dx%d at "
+             "%d,%d in %dx%d, one goes over its texture's edge",
              p->iw, p->ih, from[0], from[1], in->width, in->height, n->b.w, n->b.h, to[0], to[1],
              out->width, out->height);
         return;
@@ -8541,8 +8543,8 @@ static void nvnCommandBufferEvaluateDlss(O2nNvnCmd *c, NvnDlssNet *n, const NvnD
     const bool changed = __atomic_exchange_n(&last, sizes, __ATOMIC_RELAXED) != sizes;
     const bool first = COUNT(n->evals, 1) == 1;
     if ((changed || first) && __atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 32) {
-        O2N_INFO("NVN: DLSS network %u: %dx%d at %d,%d of texture %u (%dx%d, format 0x%x) copied "
-                 "filtered onto %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
+        O2N_INFO("NVN: DLSS network %u: in its place a filtered copy of %dx%d at %d,%d of texture "
+                 "%u (%dx%d, format 0x%x) to %dx%d at %d,%d of texture %u (%dx%d, format 0x%x)%s",
                  n->serial, s.width, s.height, s.x, s.y, in->slot, in->width, in->height,
                  in->format, d.width, d.height, d.x, d.y, out->slot, out->width, out->height,
                  out->format, p->reset ? ", history reset" : "");

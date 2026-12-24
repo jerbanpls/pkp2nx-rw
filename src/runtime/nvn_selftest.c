@@ -1285,12 +1285,12 @@ static bool vol_beside_kept(const char *when, const uint32_t *colours, uint32_t 
     }
     *first = (int)lo - (int)VOL_AT;
     if (count) {
-        O2N_INFO("NVN self-test: 3D texture's memory after %s: %u byte(s) outside the textures "
-                 "changed, from %+d to %+d of the volume's start",
+        O2N_INFO("NVN self-test: after %s the 3D texture's memory differs in %u byte(s) that are "
+                 "no texture's, lying from %+d to %+d counted from the volume",
                  when, count, *first, (int)hi - (int)VOL_AT);
     } else {
-        O2N_INFO("NVN self-test: 3D texture's memory after %s: no byte outside the textures "
-                 "changed",
+        O2N_INFO("NVN self-test: after %s the 3D texture's memory differs nowhere but in the "
+                 "textures",
                  when);
     }
     for (uint32_t c = 0; c < n; c++) {
@@ -1304,8 +1304,8 @@ static bool vol_beside_kept(const char *when, const uint32_t *colours, uint32_t 
             }
         }
         if (words) {
-            O2N_INFO("NVN self-test:   0x%08x: %u word(s), %+d to %+d of the volume's start "
-                     "(%u bytes)",
+            O2N_INFO("NVN self-test:   value 0x%08x in %u word(s), from %+d to %+d counted from "
+                     "the volume (%u bytes)",
                      colours[c], words, (int)lo - (int)VOL_AT, (int)hi - (int)VOL_AT, vol.size);
         } else {
             O2N_INFO("NVN self-test:   0x%08x: nowhere in the pool", colours[c]);
@@ -1375,8 +1375,8 @@ static bool vol_clears(const uint32_t *start)
     }
     vol_read(vol.flat, &k_side);
     bool both = vol_is(1, (const uint32_t[]){RED}, &right, (const uint32_t[]){BLUE});
-    O2N_INFO("NVN self-test: two clears of a 2D texture in one list: left 0x%08x, right "
-             "0x%08x (%s)",
+    O2N_INFO("NVN self-test: one list clears a 2D texture twice, and its halves are then 0x%08x "
+             "and 0x%08x (%s)",
              vol.px[0], vol.px[VOL_SIDE - 1],
              both ? "both landed" : "want 0xff0000ff, 0xffff0000");
     if (!both) {
@@ -1394,7 +1394,7 @@ static bool vol_clears(const uint32_t *start)
     const uint32_t want3[VOL_SLICES] = {start[0], start[1], start[2], RED};
     if (!vol_check("the clear of slice 3 alone (the region's z)", want3, &late)) {
         vol_fail(late ? "slice 3 cleared alone (read right only after a wait)"
-                      : "slice 3 cleared alone (the region's z)",
+                      : "only slice 3 cleared, by the region's z",
                  vol.px[vol.at]);
     }
 
@@ -1788,8 +1788,8 @@ static bool texel_test(void)
                                                           : "in linear order";
         nvn.TextureFinalize(&tex);
     }
-    O2N_INFO("NVN self-test: block-linear texel write/read %s (texel 17 0x%08x, expected "
-             "0x%08x; storage %s)",
+    O2N_INFO("NVN self-test: texels of a block-linear texture, written and read: %s (number 17 is "
+             "0x%08x and should be 0x%08x; the storage is %s)",
              ok ? "ok" : "WRONG", back[17], pattern[17], storage);
     return ok;
 }
@@ -1836,8 +1836,8 @@ static void late_submit_test(void)
                 "FAILED: %s (sync wait %d, pixel 0x%08x, expected about 0xff80ff40)",
                 wrong, waited, px);
     } else {
-        O2N_INFO("NVN self-test: a render target finalized between recording and submit is "
-                 "still drawn (pixel 0x%08x)",
+        O2N_INFO("NVN self-test: a render target that is finalized after recording, but before the "
+                 "submit, gets its drawing (pixel 0x%08x)",
                  px);
     }
 }
@@ -1846,8 +1846,8 @@ static void late_submit_test(void)
    the line before, in case it does. */
 static bool guard_test(bool frame_ok)
 {
-    O2N_INFO("NVN self-test: readback %s; now provoking one deko3d error to test the error "
-             "guard",
+    O2N_INFO("NVN self-test: readback %s; the error that deko3d reports next is made on purpose, "
+             "to see that it is caught",
              frame_ok ? "ok" : "wrong");
     NvnCall call = {.op = NC_GUARD_TEST};
     uint32_t rc = o2n_gfx_run(o2n_nvn_service, &call, NVN_RPC_MS);
@@ -1880,8 +1880,8 @@ static void decide_virtual_pools(void)
                 test.step, test.got);
         return;
     }
-    O2N_INFO("NVN self-test: virtual memory pools work (GPU range, page map, remap, "
-             "texture in the pool, all read back by the GPU)");
+    O2N_INFO("NVN self-test: virtual memory pools work: range, page map, a second map and a "
+             "texture, as the GPU read them back");
     if (depth.ok) {
         O2N_INFO_LONG("NVN self-test: depth textures in a virtual memory pool work: the pages "
                       "get the depth kind, and the GPU reads %s what it reads from one in a "
@@ -1891,8 +1891,8 @@ static void decide_virtual_pools(void)
                       depth.words.same ? 0u : depth.words.word,
                       depth.colour_ok ? "the same" : "WRONG");
     } else {
-        O2N_ERR("NVN self-test: a depth texture in a virtual memory pool FAILED at "
-                "\"%s\" (word 0x%08x); such pages keep the kind the game maps them with",
+        O2N_ERR("NVN self-test: depth textures in virtual memory pools FAILED at \"%s\" (word "
+                "0x%08x); the kind of their pages is not changed from what MapVirtual gave",
                 depth.step, depth.got);
     }
 
@@ -1928,8 +1928,8 @@ static void decide_image_mappings(void)
                  "0x%08x)",
                  test.step, depth.same ? "too" : "differently", depth.same ? 0u : depth.word);
     } else {
-        O2N_ERR("NVN self-test: image mappings of the runtime's own FAILED at \"%s\" "
-                "(0x%08x); textures on blocks without deko3d's image mappings are not drawn",
+        O2N_ERR("NVN self-test: the runtime's mappings for images FAILED at \"%s\" (0x%08x); where "
+                "a block has none from deko3d, its textures are left out of the picture",
                 test.step, test.got);
     }
 
@@ -1957,8 +1957,8 @@ static void decide_cut_textures(void)
     bool cpu = false, cpu_ok = false;
     bool ok = test_run(cut_test, &cpu);
     if (ok) {
-        O2N_INFO("NVN self-test: textures with levels left out work (texture_size: a "
-                 "level copied out of the cut texture reads as in the whole one)");
+        O2N_INFO("NVN self-test: texture_size works: a level read from a texture without its "
+                 "largest ones is the same as from the full texture");
         cpu = true;
         cpu_ok = test_run(cut_test, &cpu);
         if (cpu_ok) {
@@ -1970,8 +1970,8 @@ static void decide_cut_textures(void)
                     test.step, test.got);
         }
     } else {
-        O2N_ERR("NVN self-test: textures with levels left out FAILED at \"%s\" (0x%08x); "
-                "textures keep their full size whatever texture_size says",
+        O2N_ERR("NVN self-test: texture_size FAILED at \"%s\" (0x%08x), so it is not used: all "
+                "textures keep all levels",
                 test.step, test.got);
     }
     /* Last: the test itself leaves g_nvn_cut_test at 0. */

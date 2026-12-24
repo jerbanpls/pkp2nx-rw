@@ -208,8 +208,8 @@ static uint32_t call_gave_up(uint32_t op, uint32_t timeout_ms, int32_t boosted) 
     __atomic_store_n(&g_stuck, true, __ATOMIC_RELEASE);
     wake(&g_mb.lock, -1);
     const uint32_t shown = __atomic_load_n(&g_o2n_gfx.frames, __ATOMIC_RELAXED);
-    O2N_ERR("gfx: operation %u did not finish in %u ms (%u frames presented so far); "
-            "presenting is stuck, later graphics service calls fail",
+    O2N_ERR("gfx: no answer to operation %u in %u ms, after %u presented frames; the service "
+            "thread counts as stuck and gets no more calls",
             op, timeout_ms, shown);
     return RC_TIMED_OUT;
 }
@@ -324,7 +324,7 @@ static void note_first(uint32_t idx, uint64_t fp) {
 static uint32_t open_layer(const char *from) {
     uint32_t rc = o2n_gfx_call(O2N_GFX_OP_OPEN_LAYER, 0u, 0u, O2N_GFX_OPEN_TIMEOUT_MS);
     if (rc != 0u)
-        O2N_ERR("gfx: opening the game layer (for %s): 0x%x", from, rc);
+        O2N_ERR("gfx: %s wanted the game layer, which did not open: 0x%x", from, rc);
     return rc;
 }
 
@@ -337,7 +337,7 @@ static void show_hook_colour(const char *from) {
         return;
     uint32_t rc = o2n_gfx_call(O2N_GFX_OP_SHOW, 0x000000u, 0u, O2N_GFX_SHOW_TIMEOUT_MS);
     if (rc != 0u)
-        O2N_ERR("gfx: first frame on the game layer (from %s): 0x%x", from, rc);
+        O2N_ERR("gfx: the game layer did not show its first frame, for %s: 0x%x", from, rc);
 }
 
 static void hk_initialize_graphics(void *mem, size_t size) {
@@ -347,7 +347,7 @@ static void hk_initialize_graphics(void *mem, size_t size) {
              (unsigned long)(uintptr_t)mem, (unsigned long)size,
              g_o2n_gfx.ready
                  ? "graphics run on the Switch 1 nv service, open since boot"
-                 : "graphics did NOT start at boot (see above); calls will fail");
+                 : "no graphics since boot (the reason is above), so every call will fail");
 }
 
 /* The SDK ends the game when its graphics are not set up; so does this. */
@@ -362,7 +362,8 @@ static void hk_nv_init_check(void) {
                            : "the game has not called nv::InitializeGraphics";
     char caller[48];
     o2n_gate_describe(lr, caller, sizeof(caller));
-    O2N_ERR("nv::InitCheck from %s: %s; the SDK stops the game here, and so does the runtime",
+    O2N_ERR("nv::InitCheck, called at %s: %s; with the SDK's own the game would end here, so it "
+            "does",
             caller, why);
     o2n_gate_log_backtrace(O2N_LOG_ERROR, fp);
     o2n_gate_stop_what(O2N_STOP_BREAK, 0u, H_NV_INIT_CHECK, lr, "nv::InitCheck");
@@ -378,7 +379,7 @@ static void hk_set_graphics_allocator(void *(*alloc)(size_t, size_t, void *),
     g_allocator.realloc = resize;
     g_allocator.free = release;
     g_allocator.alloc = alloc;
-    O2N_INFO("nv::SetGraphicsAllocator: recorded (not used yet)");
+    O2N_INFO("nv::SetGraphicsAllocator: noted; nothing allocates with it yet");
 }
 
 static void *nvn_proc(const char *name);
@@ -420,7 +421,7 @@ static void *nvn_proc(const char *name) {
         return (void *)(uintptr_t)&hk_nvn_get_proc_address;
     const size_t len = o2n_strlen(name);
     if (len - 1u >= NVN_NAME_MAX - 1u) { /* empty, or too long to keep */
-        O2N_ERR("NVN: refusing a function name of %u bytes", (unsigned)len);
+        O2N_ERR("NVN: %u bytes are too many for a function's name; it gets none", (unsigned)len);
         return NULL;
     }
     const uint64_t stub = stub_for(name);
@@ -476,7 +477,7 @@ _Noreturn void o2n_nvn_missing(uint32_t idx, uint64_t lr, uint64_t fp) {
 static void hk_vi_initialize(void) {
     FIRST_CALL(H_VI_INITIALIZE);
     uint32_t n = __atomic_add_fetch(&g_vi_users, 1u, __ATOMIC_RELAXED);
-    O2N_INFO("nn::vi::Initialize (users %u): the vi session is open since boot", n);
+    O2N_INFO("nn::vi::Initialize (users %u): nothing to open, boot did that", n);
 }
 
 static void hk_vi_finalize(void) {
@@ -492,7 +493,8 @@ static uint32_t hk_vi_open_default_display(void **out) {
     if (out && g_o2n_gfx.ready) {
         __atomic_fetch_add(&g_display_opens, 1u, __ATOMIC_RELAXED);
         *out = &g_display;
-        O2N_INFO("nn::vi::OpenDefaultDisplay: the application's Switch 1 display");
+        O2N_INFO("nn::vi::OpenDefaultDisplay: the game gets the display of this Switch 1 "
+                 "application");
         return 0u;
     }
     if (out)
@@ -539,7 +541,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
         attach(ev, handle, false, 1); /* the game waits on it; vi clears it */
         O2N_INFO("nn::vi::GetDisplayVsyncEvent: the display's vsync event");
     } else {
-        O2N_ERR("nn::vi::GetDisplayVsyncEvent: no vsync event from vi (0x%x)", rc);
+        O2N_ERR("nn::vi::GetDisplayVsyncEvent: vi gave no event: 0x%x", rc);
     }
     return rc;
 }
@@ -547,7 +549,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
 static void hk_vi_close_display(void *display) {
     FIRST_CALL(H_VI_CLOSE_DISPLAY);
     if (display != &g_display || !__atomic_load_n(&g_display_opens, __ATOMIC_RELAXED)) {
-        O2N_ERR("nn::vi::CloseDisplay(0x%lx): not an open display",
+        O2N_ERR("nn::vi::CloseDisplay(0x%lx): that is not what OpenDefaultDisplay gave",
                 (unsigned long)(uintptr_t)display);
         return;
     }
@@ -562,13 +564,13 @@ static uint32_t hk_vi_create_layer(void **out, void *display) {
     if (!g_o2n_gfx.ready)
         return RC_NOT_INITIALIZED;
     if (__atomic_exchange_n(&g_layer_taken, true, __ATOMIC_ACQ_REL)) {
-        O2N_ERR("nn::vi::CreateLayer: a second layer; the runtime has one (the application's)");
+        O2N_ERR("nn::vi::CreateLayer: refused, as the one layer of the application is taken");
         return RC_ONE_LAYER;
     }
     static const char me[] = "nn::vi::CreateLayer";
     const uint32_t rc = open_layer(me);
     if (rc == 0u) {
-        O2N_INFO("nn::vi::CreateLayer: the application's Switch 1 layer");
+        O2N_INFO("nn::vi::CreateLayer: the game gets the layer of this Switch 1 application");
         show_hook_colour(me);
         *out = &g_layer;
     } else {
@@ -628,7 +630,7 @@ static uint32_t hk_vi_hdr_status(bool *on, void *format, uint16_t *value, const 
     if (!on)
         return RC_BAD_INPUT;
     if (first_call(H_VI_HDR_STATUS))
-        O2N_INFO("nn::vi::QueryDisplayHdrStatus: no HDR output on the Switch 1");
+        O2N_INFO("nn::vi::QueryDisplayHdrStatus: the answer is no HDR, as on every Switch 1");
     *on = false;
     return 0u;
 }
@@ -639,7 +641,7 @@ static uint32_t hk_vi_vrr_supported(bool *out, const void *display) {
         return RC_BAD_INPUT;
     *out = false;
     if (first_call(H_VI_VRR_SUPPORTED))
-        O2N_INFO("nn::vi::QueryDisplayVrrSupported: no VRR on the Switch 1");
+        O2N_INFO("nn::vi::QueryDisplayVrrSupported: the answer is no, as on every Switch 1");
     return 0u;
 }
 

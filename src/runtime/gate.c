@@ -678,8 +678,8 @@ static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
         rc = o2n_gb_back(&g_o2n_gb, addr, size, &ops);
     }
     if (rc && !count_one(&told)) {
-        O2N_ERR("game memory: mapping what a GPU-only pool gave back in [0x%lx, +0x%lx) before "
-                "svc 0x%x failed: 0x%x",
+        O2N_ERR("game memory: [0x%lx, +0x%lx) was given back from a GPU-only pool, and mapping it "
+                "again for svc 0x%x failed: 0x%x",
                 LU(addr), LU(size), svc, rc);
     }
     return rc;
@@ -1380,8 +1380,8 @@ static void phys_wait(Call *c)
     if (count_one(&told) < PHYS_FAIL_LINES) {
         char where[48];
         describe_site(c, where);
-        O2N_INFO("game memory: MapPhysicalMemory(0x%lx, %lu KiB) at %s %s after %u waits "
-                 "of up to %u ms for a reclaim pass",
+        O2N_INFO("game memory: a MapPhysicalMemory(0x%lx, %lu KiB) that was short of memory, "
+                 "called at %s, %s after %u waits for a reclaim pass, each up to %u ms",
                  LU(c->in[0]), LU(c->in[1] >> 10), where, ok ? "succeeded" : "still failed", tries,
                  (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000u));
     }

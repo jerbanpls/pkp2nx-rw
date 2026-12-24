@@ -147,7 +147,7 @@ static void dkind_note(struct NvnVPool *vp, uint64_t lo, uint64_t hi, uint8_t ki
 static void unmap_at(uint64_t gpu) {
     Result rc = nvAddressSpaceUnmap(g_as, gpu);
     if (R_FAILED(rc))
-        O2N_ERR("NVN: unmapping GPU pages at 0x%lx failed: 0x%x", (unsigned long)gpu, rc);
+        O2N_ERR("NVN: the GPU pages at 0x%lx could not be unmapped: 0x%x", (unsigned long)gpu, rc);
 }
 
 static void run_unmap(NvnPoolHost *v, struct NvnVPool *vp, uint32_t i) {
@@ -178,7 +178,8 @@ static void xmap_run(uint32_t vslot, NvnPoolHost *v, struct NvnVPool *vp, VpRun 
                                         vp->xgpu[x] + e->r.voff);
     e->xmap[x] = R_SUCCEEDED(res);
     if (R_FAILED(res)) {
-        O2N_ERR("NVN: virtual memory pool %u: mapping 0x%lx bytes into its %s range failed: 0x%x",
+        O2N_ERR("NVN: virtual memory pool %u: 0x%lx bytes are missing from its %s range, as "
+                "mapping gave 0x%x",
                 vslot, (unsigned long)e->r.size, k_xr_name[x], res);
     }
 }
@@ -227,7 +228,8 @@ static uint32_t run_map(uint32_t vslot, NvnPoolHost *v, struct NvnVPool *vp, con
     Result rc = nvMapCreate(&e->map, cpu, (u32)r->size, (u32)O2N_VMAP_PAGE,
                             NvKind_Pitch, o2n_nvn_pool_cpu_cached(p->flags));
     if (R_FAILED(rc)) {
-        O2N_ERR("NVN: virtual memory pool %u: no nvmap handle over 0x%lx bytes of pool %u: 0x%x",
+        O2N_ERR("NVN: virtual memory pool %u: nvmap gave no handle for 0x%lx bytes of pool %u: "
+                "0x%x",
                 vslot, (unsigned long)r->size, r->pslot, rc);
         return k_fail;
     }
@@ -290,7 +292,8 @@ static void note_request(uint32_t vslot, const NvnVmapReq *q) {
     if (!tell)
         return;
     if (q->pslot != 0u) {
-        O2N_INFO("NVN: MapVirtual %lu: pool %u + 0x%lx..0x%lx <- pool %u + 0x%lx (class 0x%x)",
+        O2N_INFO("NVN: MapVirtual, time %lu: pool %u shows at 0x%lx..0x%lx what pool %u has at "
+                 "0x%lx (class 0x%x)",
                  (unsigned long)k, vslot, (unsigned long)q->voff,
                  (unsigned long)(q->voff + q->size), q->pslot,
                  (unsigned long)q->poff, (unsigned)q->storage_class);
@@ -408,7 +411,8 @@ static bool carrier(void) {
                       DkMemBlockFlags_CpuUncached;
         g_carrier = o2n_nvn_memblock(&maker);
         if (!g_carrier)
-            ONCE("NVN: no carrier memory block for textures in virtual memory pools");
+            ONCE("NVN: textures in virtual memory pools need a small block of deko3d's to be made "
+                 "on, and there is no memory for it");
     }
     return g_carrier != NULL;
 }
@@ -504,7 +508,7 @@ static uint64_t tex_gpu(uint32_t slot, NvnPoolHost *h, struct NvnVPool *vp,
             return vp->xgpu[XR_DEPTH] + off;
         *failed = true;
         ONCE("NVN: a depth texture (page kind 0x%x) in virtual memory pool %u gets generic pages (%s): depth rendering there faults the GPU",
-             kind, slot, why ? why : "the kind change failed");
+             kind, slot, why ? why : "changing the pages' kind failed");
     }
     if (xrange(slot, h, vp, XR_GENERIC) && xcovered(vp, lo, hi, XR_GENERIC))
         return vp->xgpu[XR_GENERIC] + off;
@@ -948,7 +952,7 @@ bool o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot,
             if (R_FAILED(rc)) {
                 ONCE("NVN: memory pool %u: mapping 0x%lx bytes for block-linear images failed: 0x%x",
                      slot, (unsigned long)x->size, rc);
-                o2n_nv_out_of_memory("a mapping for block-linear images");
+                o2n_nv_out_of_memory("mapping a block for block-linear images");
                 return false;
             }
             x->generic = at;
@@ -957,8 +961,8 @@ bool o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot,
         gpu = off + x->generic;
     } else {
         if (g_nvn_vp_rekind == 2u) {
-            ONCE("NVN: a depth texture (page kind 0x%x) in memory pool %u cannot get its kind "
-                 "(the boot self-test found it not working); it is not drawn", kind, slot);
+            ONCE("NVN: a depth texture not drawn: its page kind 0x%x cannot be set in memory pool "
+                 "%u, which the test at boot showed", kind, slot);
             return false;
         }
         int d;
@@ -978,7 +982,7 @@ bool o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot,
             if (R_FAILED(rc)) {
                 ONCE("NVN: memory pool %u: mapping 0x%lx bytes for depth images failed: 0x%x",
                      slot, (unsigned long)x->size, rc);
-                o2n_nv_out_of_memory("a mapping for depth images");
+                o2n_nv_out_of_memory("mapping a block for depth images");
                 return false;
             }
             x->depth[d] = iova;
