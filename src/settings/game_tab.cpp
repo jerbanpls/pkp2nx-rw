@@ -126,7 +126,7 @@ bool testingOn(const std::string& dir)
 }
 
 // The language pack folder as the runtime will take it at the next start
-// (src/runtime/romfs_boot.c, docs/language-packs.md): its files that the
+// (src/runtime/romfs_list.c, docs/language-packs.md): its files that the
 // game has, or why it is not used.
 std::string langpackLine(std::string dir, const std::string& romfs)
 {
@@ -181,7 +181,7 @@ std::string langpackLine(std::string dir, const std::string& romfs)
     if (!refused.empty()) {
         return "Language pack: not used, " + refused;
     }
-    if (used > 64) { // LANGPACK_MAX in src/runtime/romfs_boot.c
+    if (used > 64) { // ROMFS_LANGPACK_FILES in src/runtime/romfs_list.h
         return "Language pack: not used, more than 64 files";
     }
     if (used == 0) {

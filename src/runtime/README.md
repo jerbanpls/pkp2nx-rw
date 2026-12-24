@@ -37,7 +37,8 @@ what the Switch 1 does not have. `src/common/` has the parts that are also built
 
 **Files**
 
-- `romfs_boot.c` puts the game's RomFS together from the SD card, `romfs_io.c` serves reads of it on
+- `romfs_boot.c` puts the game's RomFS together from the SD card, out of the files that
+  `romfs_list.c` finds there; `romfs_io.c` serves reads of it on
   the game's threads, and `romfs_start.c` has the reads of the start ready early.
 
 **Pictures and movies**
