@@ -20,6 +20,18 @@
 # Lines of 12 characters or fewer are left out (braces and short statements
 # match by chance), and of a patch all but the lines it adds: the others are the
 # text of the project that it changes.
+#
+# Not every line that is left can be written another way, so each has a kind (-v
+# shows its letter), and the sums keep them apart:
+#   w work          what the program does
+#   h head          first lines of functions, plain declarations
+#   c comment
+#   d declaration   what a header offers: names, numbers, layouts. Some are our choice
+#   s setting       build files, settings, documents
+#   f fixed         includes and imports, guards, licence lines, everyday error checks,
+#                   and the game's own interface (nvn_abi.h)
+# w, h and c are what a rewrite is about. In doubt a line is not "fixed".
+# Ryujinx's shader library is not looked at: it is Ryujinx's (MIT), and credited there.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 exec python3 -I - "$@" <<'PY'
@@ -31,7 +43,7 @@ KINDS = re.compile(r"(\.(c|h|cpp|hpp|cc|s|S|py|sh|md|cs|csproj|cmake|glsl|ini|in
 # Other people's code with its own licence, and texts that only name them.
 OTHERS = ("third_party/", "assets/", "src/runtime/shaders/ffx")
 # In those folders, but written for Ounce2NX.
-ADDED = re.compile(r"third_party/(deko3d/(o2n[^/]*|README\.md)|ryujinx-shader/(README\.md|.*InstructionInfo\.cs)|lsfg-deko3d/README\.md)$")
+ADDED = re.compile(r"third_party/(deko3d/(o2n[^/]*|README\.md)|ryujinx-shader/README\.md|lsfg-deko3d/README\.md)$")
 AUTHORS = ("traumzip", "P4rfa1t", "arthur@moebios")
 
 def git(*args):
@@ -70,6 +82,49 @@ def kept(old, new):
         j += mark in "=+"
     return pairs
 
+TYPE = r"(?:static |const |extern |volatile |inline |struct |enum |unsigned |typedef )*[A-Za-z_][\w:<>]*[ *&]+"
+FIXED = re.compile(r"#\s*(include|ifndef|ifdef|if|elif|else|endif|pragma|version)\b|#!|import |from \S+ import |using [\w.]+;"
+                   r"|(//|#|/?\*)?\s*(SPDX-|Copyright)"
+                   r"|if \(!\w+\)( return( \w+)?;| \{)?$|if \(R_(FAILED|SUCCEEDED)\(\w+\)\)( return \w+;| \{)?$"
+                   r"|return (false|true|NULL|nullptr|None|-?\w{1,3});$|\} else \{$|if __name__ ==|sys\.exit\(main\(|set -euo pipefail")
+CODE = (".c", ".cpp", ".cc", ".cs", ".s", ".S", ".glsl", ".patch", ".h", ".hpp", ".inc", ".py", ".sh")
+
+def comments(path, now):
+    """The lines that are nothing but a comment."""
+    out, inside = set(), None
+    marks = ("#",) if path.endswith((".py", ".sh", "akefile")) else ("//", "/*", "*/")
+    for n, line in enumerate(now):
+        t = line.strip()
+        if inside:
+            out.add(n)
+            if inside in t:
+                inside = None
+        elif t.startswith(marks) or path.endswith((".s", ".S")) and t.startswith("//"):
+            out.add(n)
+            if t.startswith("/*") and "*/" not in t:
+                inside = "*/"
+        elif path.endswith(".py") and re.match(r'[rf]?"""', t):
+            out.add(n)
+            if t.count('"""') == 1:
+                inside = '"""'
+    return out
+
+def kind(path, text, comment):
+    t = text[1:].strip() if path.endswith(".patch") else text.strip()
+    if FIXED.match(t) or path.endswith("o2n/nvn_abi.h"):
+        return "f"
+    if comment or t.startswith(("//", "/*")):
+        return "c"
+    if path.endswith((".h", ".hpp")) and not path.startswith("src/runtime/nvn_priv"):
+        return "d"
+    if not path.endswith(CODE):
+        return "s"
+    if re.match(TYPE + r"\w+(\[[^]]*\])*(, \*?\w+(\[[^]]*\])*)*;$", t) and not t.startswith(("return", "goto", "delete")):
+        return "h"
+    if text[:1].isalpha() and re.search(r"\)\s*(const)?\s*\{?$|,$|\);$|^def .*:$|^class .*:$", t):
+        return "h"
+    return "w"
+
 def long(text):
     return len(re.sub(r"[ \t]", "", text)) > 12
 
@@ -98,7 +153,8 @@ def count(path):
     else:
         marks = {j: up for j, (_, up) in enumerate(blame("HEAD", path) or [])}
     marks = {j: up for j, up in marks.items() if up and j < len(now) and added(path, now[j])}
-    return path, now, [now[j] for j in sorted(marks) if long(now[j])], pieces(marks, now)
+    said = comments(path, now)
+    return path, now, [(kind(path, now[j], j in said), now[j]) for j in sorted(marks) if long(now[j])], pieces(marks, now)
 
 def words(text):
     """The machine words a patch file writes, in its order: new code, and changes to the game's."""
@@ -179,17 +235,22 @@ if fork:
     count_fork(fork, files)
     sys.exit()
 upstream = total = in_blocks = 0
+kinds = dict.fromkeys("whcdsf", 0)
 with concurrent.futures.ThreadPoolExecutor(3) as pool:
     for path, now, found, runs in pool.map(count, files):
         n = sum(r[2] for r in runs)
         if found and (n or not blocks):
             print("%6d %6d %6d %s" % (len(found), n, len(now), path))
-            for text in found if verbose else ():
-                print("         | " + text)
+            for letter, text in found if verbose else ():
+                print("       %s | %s" % (letter, text))
             for first, last, _ in runs if blocks else ():
                 print("         %d-%d: %s" % (first, last, now[first - 1].strip()[:90]))
         upstream += len(found)
+        for letter, _ in found:
+            kinds[letter] += 1
         in_blocks += n
         total += len(now)
 print("upstream lines: %d of %d, %d of them in pieces of 3 or more" % (upstream, total, in_blocks))
+print("to rewrite: %d (work %d, heads %d, comments %d); declarations in headers %d; settings and documents %d; fixed %d" % (
+    sum(kinds[k] for k in "whc"), *(kinds[k] for k in "whcdsf")))
 PY
