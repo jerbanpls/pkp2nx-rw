@@ -18,7 +18,8 @@
 # with its text before the rewrite rounds: a line counts when upstream wrote it
 # there and it is still in place. Files without such a text use blame at HEAD.
 # Lines of 12 characters or fewer are left out (braces and short statements
-# match by chance).
+# match by chance), and of a patch all but the lines it adds: the others are the
+# text of the project that it changes.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 exec python3 -I - "$@" <<'PY'
@@ -72,6 +73,9 @@ def kept(old, new):
 def long(text):
     return len(re.sub(r"[ \t]", "", text)) > 12
 
+def added(path, text):
+    return not path.endswith(".patch") or text[:1] == "+" and text[:4] != "+++ "
+
 def pieces(marks, now):
     """[(first line, last line, counted lines)] of the pieces of 3 or more: upstream's lines with nothing of ours between."""
     out, run = [], []
@@ -93,7 +97,8 @@ def count(path):
         marks = {j: old[i][1] for i, j in kept([t for t, _ in old], now)}
     else:
         marks = {j: up for j, (_, up) in enumerate(blame("HEAD", path) or [])}
-    return path, now, [now[j] for j in sorted(marks) if marks[j] and j < len(now) and long(now[j])], pieces(marks, now)
+    marks = {j: up for j, up in marks.items() if up and j < len(now) and added(path, now[j])}
+    return path, now, [now[j] for j in sorted(marks) if long(now[j])], pieces(marks, now)
 
 def words(text):
     """The machine words a patch file writes, in its order: new code, and changes to the game's."""
