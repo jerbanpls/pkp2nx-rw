@@ -19,102 +19,71 @@
 #endif
 
 #include <borealis.hpp>
-#include <cstring>
-#include <string>
-#include <vector>
 
 namespace
 {
 
 #ifdef __SWITCH__
-void installStandardSystemFont()
+// Labels are drawn in the font that borealis calls Chinese (simplified), the console's own, in
+// which quotes and accented letters are as wide as a Chinese sign. The console's standard font
+// takes that name here; what it lacks still comes from the fonts of borealis. To be done before
+// the first label: borealis looks the font up only once.
+void useStandardFont()
 {
-    PlFontData stdFont{};
-    if (R_FAILED(plGetSharedFontByType(&stdFont, PlSharedFontType_Standard)))
+    using brls::Application;
+    PlFontData font{};
+    const int wide = Application::getFont(brls::FONT_CHINESE_SIMPLIFIED);
+    if (R_FAILED(plGetSharedFontByType(&font, PlSharedFontType_Standard)) ||
+        !Application::loadFontFromMemory(brls::FONT_CHINESE_SIMPLIFIED, font.address, font.size,
+                                         false))
         return;
 
-    const std::string fallbackNames[] = {
-        brls::FONT_CHINESE_SIMPLIFIED,
-        brls::FONT_CHINESE_SIMPLIFIED_EXT,
-        brls::FONT_CHINESE_TRADITIONAL,
-        brls::FONT_KOREAN_REGULAR,
-        brls::FONT_SWITCH_ICONS,
-        brls::FONT_MATERIAL_ICONS,
+    const int standard  = Application::getFont(brls::FONT_CHINESE_SIMPLIFIED);
+    const auto fallback = [standard](int other) {
+        nvgAddFallbackFontId(Application::getNVGContext(), standard, other); // -1: no such font
     };
-
-    std::vector<int> fallbacks;
-    for (const auto& name : fallbackNames)
-    {
-        int handle = brls::Application::getFont(name);
-        if (handle != brls::FONT_INVALID)
-            fallbacks.push_back(handle);
-    }
-
-    if (!brls::Application::loadFontFromMemory(brls::FONT_CHINESE_SIMPLIFIED, stdFont.address,
-                                                 stdFont.size, false))
-    {
-        return;
-    }
-
-    int primary = brls::Application::getFont(brls::FONT_CHINESE_SIMPLIFIED);
-    if (primary == brls::FONT_INVALID)
-        return;
-
-    NVGcontext* vg = brls::Application::getNVGContext();
-    for (int fb : fallbacks)
-        nvgAddFallbackFontId(vg, primary, fb);
+    fallback(wide);
+    for (const auto& name : {brls::FONT_CHINESE_SIMPLIFIED_EXT, brls::FONT_CHINESE_TRADITIONAL,
+                             brls::FONT_KOREAN_REGULAR, brls::FONT_SWITCH_ICONS,
+                             brls::FONT_MATERIAL_ICONS})
+        fallback(Application::getFont(name));
 }
+#endif
+
+// The updater's part in each step; nothing in a build without it.
+#ifdef PKP_SWITCH_UPDATE
+namespace updater = swupd;
+#else
+namespace updater
+{
+void init(const char*) {}
+void prepareFolder() {}
+void tick() {}
+void shutdown() {}
+} // namespace updater
 #endif
 
 } // namespace
 
 int main(int argc, char* argv[])
 {
-    for (int i = 1; i < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-d") == 0)
-            brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
-    }
-
-#ifdef PKP_SWITCH_UPDATE
-    swupd::init(argc > 0 ? argv[0] : nullptr);
-#endif
-
+    o2n::ui::readArguments(argc, argv);
+    updater::init(argc > 0 ? argv[0] : nullptr);
     o2n::ui::loadGames();
 
-    brls::Platform::APP_LOCALE_DEFAULT = brls::LOCALE_AUTO;
-
-    if (!brls::Application::init())
-    {
-        brls::Logger::error("borealis did not start");
+    if (!o2n::ui::openWindow(brls::LOCALE_AUTO))
         return 1;
-    }
-
-    brls::Application::createWindow("PKP2NX");
-
-#ifdef PKP_SWITCH_UPDATE
-    swupd::prepareFolder();
-#endif
-
+    updater::prepareFolder();
 #ifdef __SWITCH__
-    installStandardSystemFont();
+    useStandardFont();
 #endif
-
     o2n::ui::applyStyle();
-    brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
     brls::Application::setGlobalQuit(true);
     brls::Application::pushActivity(o2n::ui::mainActivity());
     o2n::ui::script::start();
 
     while (brls::Application::mainLoop())
-    {
-#ifdef PKP_SWITCH_UPDATE
-        swupd::tick();
-#endif
-    }
-
-#ifdef PKP_SWITCH_UPDATE
-    swupd::shutdown();
-#endif
+        updater::tick();
+    updater::shutdown();
     return 0;
 }

@@ -13,27 +13,19 @@ typedef enum {
     O2N_ZLAP_WAITING,                /* someone waits */
 } O2nZlapLevel;
 
-typedef struct {
-    uint64_t every;                  /* ns until a lap that found little */
-    uint64_t force;                  /* ns until a lap in any case */
-} O2nZlapTimes;
-
-static inline O2nZlapTimes o2n_zlap_times(O2nZlapLevel level)
-{
-    const uint64_t s = 1000000000ull;
-    if (level == O2N_ZLAP_WAITING)
-        return (O2nZlapTimes){0, s};
-    if (level == O2N_ZLAP_SHORT)
-        return (O2nZlapTimes){5 * s, 10 * s};
-    return (O2nZlapTimes){30 * s, 60 * s};
-}
-
-/* found: work seen so far; since_ns: time since the last lap */
+/* Whether the next lap starts now. found: work seen in the last one, and with
+   less than a batch the next comes sooner; since_ns: time since then. */
 static inline bool o2n_zlap_due(O2nZlapLevel level, uint32_t found, uint32_t batch,
                                 uint64_t since_ns)
 {
-    O2nZlapTimes t = o2n_zlap_times(level);
-    return (found < batch && since_ns >= t.every) || since_ns >= t.force;
+    const bool little = found < batch;
+    uint32_t seconds;
+    switch (level) {
+    case O2N_ZLAP_WAITING: seconds = little ? 0u : 1u; break;
+    case O2N_ZLAP_SHORT:   seconds = little ? 5u : 10u; break;
+    default:               seconds = little ? 30u : 60u; break;
+    }
+    return since_ns >= seconds * 1000000000ull;
 }
 
 #endif

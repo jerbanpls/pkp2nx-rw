@@ -3,365 +3,249 @@
 
 #include "json.hpp"
 
-#include <cstdint>
+#include <charconv>
 #include <cstdlib>
-#include <cstring>
+#include <string_view>
+#include <utility>
 
 namespace o2n::gui::json
 {
 namespace
 {
 
-const Value& nullSentinel()
+// What asking for a missing member or element gives.
+const Value& nothing()
 {
-    static const Value kNull;
-    return kNull;
+    static const Value none;
+    return none;
 }
 
-class Parser
+constexpr size_t DEEPEST = 64; // lists and objects in each other
+
+void appendUtf8(std::string& out, unsigned code)
+{
+    if (code < 0x80)
+    {
+        out += static_cast<char>(code);
+        return;
+    }
+    // The first byte says with its high bits how many follow, of six bits each.
+    int follow = code < 0x800 ? 1 : code < 0x10000 ? 2 : 3;
+    out += static_cast<char>((0xFF80u >> follow) | (code >> (6 * follow)));
+    while (follow-- > 0)
+        out += static_cast<char>(0x80u | ((code >> (6 * follow)) & 0x3Fu));
+}
+
+// Reads without calling itself: the lists and objects that are open are kept in a row, and each
+// step gives the place for the next value.
+class Reader
 {
   public:
-    explicit Parser(const std::string& src) : text(src)
-    {
-    }
+    explicit Reader(std::string_view all) : rest(all) {}
 
-    bool run(Value& out)
+    const char* error = nullptr;
+
+    bool document(Value& top)
     {
-        out = Value{};
-        skipWs();
-        if (!parseValue(out))
+        top         = Value{};
+        Value* here = &top;
+        blanks();
+        while (here && value(*here))
+            here = nextPlace();
+        if (error)
             return false;
-        skipWs();
-        if (pos < text.size())
-            return fail("text after the value");
-        return true;
-    }
-
-    const std::string& error() const
-    {
-        return err;
+        blanks();
+        return rest.empty() || fail("text after the value");
     }
 
   private:
-    const std::string& text;
-    size_t pos = 0;
-    int depth  = 0;
-    std::string err;
+    std::string_view rest; // what is not read yet
+    std::vector<Value*> open;
+    bool begun = false; // the innermost one was opened just now, and has nothing in it
 
-    bool fail(const char* msg)
+    // The first thing that is wrong is what is told.
+    bool fail(const char* why)
     {
-        if (err.empty())
-            err = msg;
+        if (!error)
+            error = why;
         return false;
     }
 
-    void skipWs()
+    void blanks()
     {
-        while (pos < text.size())
-        {
-            char c = text[pos];
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
-                ++pos;
-            else
-                break;
-        }
+        const size_t n = rest.find_first_not_of(" \t\r\n");
+        rest.remove_prefix(n == std::string_view::npos ? rest.size() : n);
     }
 
-    bool matchLiteral(const char* lit, size_t len)
+    bool take(char c)
     {
-        if (text.size() - pos < len)
-            return fail("unknown word");
-        if (std::memcmp(text.data() + pos, lit, len) != 0)
-            return fail("unknown word");
-        pos += len;
+        if (rest.empty() || rest.front() != c)
+            return false;
+        rest.remove_prefix(1);
         return true;
     }
 
-    bool parseHex4(uint32_t& out)
+    bool word(Value& v, std::string_view name, Value::Type type, bool b = false)
     {
-        if (text.size() - pos < 4)
-            return fail("short \\u escape");
-        uint32_t val = 0;
-        for (int i = 0; i < 4; ++i)
-        {
-            char c = text[pos + static_cast<size_t>(i)];
-            val <<= 4;
-            if (c >= '0' && c <= '9')
-                val |= static_cast<uint32_t>(c - '0');
-            else if (c >= 'a' && c <= 'f')
-                val |= static_cast<uint32_t>(10 + (c - 'a'));
-            else if (c >= 'A' && c <= 'F')
-                val |= static_cast<uint32_t>(10 + (c - 'A'));
-            else
-                return fail("bad \\u escape");
-        }
-        pos += 4;
-        out = val;
+        if (rest.substr(0, name.size()) != name)
+            return fail("unknown word");
+        rest.remove_prefix(name.size());
+        v.type = type;
+        v.b    = b;
         return true;
     }
 
-    static void appendUtf8(std::string& dst, uint32_t cp)
+    // Reads one value; of a list or an object only that it begins.
+    bool value(Value& v)
     {
-        if (cp <= 0x7F)
+        if (open.size() == DEEPEST)
+            return fail("nested too deeply");
+        if (rest.empty())
+            return fail("unexpected end");
+        switch (rest.front())
         {
-            dst.push_back(static_cast<char>(cp));
-        }
-        else if (cp <= 0x7FF)
-        {
-            dst.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        }
-        else if (cp <= 0xFFFF)
-        {
-            dst.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-            dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-        }
-        else
-        {
-            dst.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-            dst.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-            dst.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-            dst.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+        case 'n': return word(v, "null", Value::Type::Null);
+        case 't': return word(v, "true", Value::Type::Bool, true);
+        case 'f': return word(v, "false", Value::Type::Bool);
+        case '"': v.type = Value::Type::String; return text(v.s);
+        case '[': return begin(v, Value::Type::Array);
+        case '{': return begin(v, Value::Type::Object);
+        default: v.type = Value::Type::Number; return number(v.n);
         }
     }
 
-    bool parseString(std::string& out)
+    bool begin(Value& v, Value::Type type)
     {
-        ++pos; // opening '"'
-        out.clear();
-        while (pos < text.size())
+        rest.remove_prefix(1);
+        v.type = type;
+        open.push_back(&v);
+        begun = true;
+        return true;
+    }
+
+    // Where the next value goes; nullptr after the last one, or when something is wrong. A
+    // place stays good: nothing is added beside an open list or object.
+    Value* nextPlace()
+    {
+        while (!open.empty())
         {
-            unsigned char ch = static_cast<unsigned char>(text[pos]);
-            if (ch == '"')
+            Value& in       = *open.back();
+            const bool list = in.type == Value::Type::Array;
+            const bool first = std::exchange(begun, false);
+            blanks();
+            if (take(list ? ']' : '}'))
             {
-                ++pos;
-                return true;
-            }
-            if (ch < 0x20)
-                return fail("control character in a string");
-            if (ch != '\\')
-            {
-                out.push_back(static_cast<char>(ch));
-                ++pos;
+                open.pop_back();
                 continue;
             }
-
-            ++pos;
-            if (pos >= text.size())
-                return fail("unterminated string");
-            char esc = text[pos++];
-            switch (esc)
+            if (!first && !take(','))
             {
-            case '"':
-            case '\\':
-            case '/':
-                out.push_back(esc);
-                break;
-            case 'b':
-                out.push_back('\b');
-                break;
-            case 'f':
-                out.push_back('\f');
-                break;
-            case 'n':
-                out.push_back('\n');
-                break;
-            case 'r':
-                out.push_back('\r');
-                break;
-            case 't':
-                out.push_back('\t');
-                break;
-            case 'u':
-            {
-                uint32_t cp = 0;
-                if (!parseHex4(cp))
-                    return false;
-                if (cp >= 0xD800 && cp <= 0xDBFF)
-                {
-                    if (text.size() - pos < 6 || text[pos] != '\\' || text[pos + 1] != 'u')
-                        return fail("lone surrogate");
-                    pos += 2;
-                    uint32_t lo = 0;
-                    if (!parseHex4(lo))
-                        return false;
-                    if (lo < 0xDC00 || lo > 0xDFFF)
-                        return fail("bad surrogate pair");
-                    cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
-                }
-                else if (cp >= 0xDC00 && cp <= 0xDFFF)
-                {
-                    return fail("lone surrogate");
-                }
-                appendUtf8(out, cp);
-                break;
+                fail(list ? "expected , or ]" : "expected , or }");
+                return nullptr;
             }
-            default:
-                return fail("bad escape");
-            }
+            blanks();
+            return list ? &in.a.emplace_back() : member(in);
         }
-        return fail("unterminated string");
+        return nullptr;
     }
 
-    bool parseNumber(double& out)
+    Value* member(Value& object)
     {
-        size_t start = pos;
-        if (pos < text.size() && text[pos] == '-')
-            ++pos;
-        size_t digitsStart = pos;
-        while (pos < text.size())
+        std::string key;
+        if (rest.empty() || rest.front() != '"')
+            fail("expected a key");
+        else if (text(key))
         {
-            char c = text[pos];
-            if ((c >= '0' && c <= '9') || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-')
-                ++pos;
-            else
-                break;
+            blanks();
+            if (take(':'))
+            {
+                blanks();
+                return &object.o.emplace_back(std::move(key), Value{}).second;
+            }
+            fail("expected :");
         }
-        if (pos == digitsStart)
+        return nullptr;
+    }
+
+    bool number(double& n)
+    {
+        const std::string all(rest.substr(0, rest.find_first_not_of("0123456789.eE+-")));
+        char* end = nullptr;
+        n         = std::strtod(all.c_str(), &end);
+        if (all.empty() || *end)
             return fail("bad number");
-        std::string slice = text.substr(start, pos - start);
-        char* end         = nullptr;
-        out               = std::strtod(slice.c_str(), &end);
-        if (!end || end != slice.c_str() + slice.size())
-            return fail("bad number");
+        rest.remove_prefix(all.size());
         return true;
     }
 
-    bool parseArray(Value& out)
+    // Reads from the opening quote to the closing one.
+    bool text(std::string& out)
     {
-        out.type = Value::Type::Array;
-        ++pos; // '['
-        skipWs();
-        if (pos < text.size() && text[pos] == ']')
+        rest.remove_prefix(1);
+        for (;;)
         {
-            ++pos;
-            return true;
-        }
-        while (true)
-        {
-            Value elem;
-            if (!parseValue(elem))
-                return false;
-            out.a.push_back(std::move(elem));
-            skipWs();
-            if (pos >= text.size())
-                return fail("expected , or ]");
-            if (text[pos] == ']')
-            {
-                ++pos;
+            size_t plain = 0;
+            while (plain < rest.size() && rest[plain] != '"' && rest[plain] != '\\' &&
+                   static_cast<unsigned char>(rest[plain]) >= 0x20)
+                ++plain;
+            out += rest.substr(0, plain);
+            rest.remove_prefix(plain);
+            if (take('"'))
                 return true;
-            }
-            if (text[pos] != ',')
-                return fail("expected , or ]");
-            ++pos;
-            skipWs();
+            if (!rest.empty() && rest.front() != '\\')
+                return fail("control character in a string");
+            if (rest.size() < 2)
+                return fail("unterminated string");
+            const char letter = rest[1];
+            rest.remove_prefix(2);
+            if (!(letter == 'u' ? unicode(out) : escape(out, letter)))
+                return false;
         }
     }
 
-    bool parseObject(Value& out)
+    bool escape(std::string& out, char letter)
     {
-        out.type = Value::Type::Object;
-        ++pos; // '{'
-        skipWs();
-        if (pos < text.size() && text[pos] == '}')
-        {
-            ++pos;
-            return true;
-        }
-        while (true)
-        {
-            if (pos >= text.size() || text[pos] != '"')
-                return fail("expected a key");
-            std::string key;
-            if (!parseString(key))
-                return false;
-            skipWs();
-            if (pos >= text.size() || text[pos] != ':')
-                return fail("expected :");
-            ++pos;
-            skipWs();
-            Value val;
-            if (!parseValue(val))
-                return false;
-            out.o.emplace_back(std::move(key), std::move(val));
-            skipWs();
-            if (pos >= text.size())
-                return fail("expected , or }");
-            if (text[pos] == '}')
-            {
-                ++pos;
-                return true;
-            }
-            if (text[pos] != ',')
-                return fail("expected , or }");
-            ++pos;
-            skipWs();
-        }
+        constexpr std::string_view LETTERS = "\"\\/bfnrt", MEANING = "\"\\/\b\f\n\r\t";
+        const size_t which = LETTERS.find(letter);
+        if (which == std::string_view::npos)
+            return fail("bad escape");
+        out += MEANING[which];
+        return true;
     }
 
-    bool parseValue(Value& out)
+    bool unit(unsigned& code)
     {
-        if (depth >= 64)
-            return fail("nested too deeply");
-        ++depth;
+        if (rest.size() < 4)
+            return fail("short \\u escape");
+        const char* const end = rest.data() + 4;
+        if (std::from_chars(rest.data(), end, code, 16).ptr != end)
+            return fail("bad \\u escape");
+        rest.remove_prefix(4);
+        return true;
+    }
 
-        bool ok = false;
-        if (pos >= text.size())
+    // What is beyond 16 bits comes as two units: a high surrogate and a low one.
+    bool unicode(std::string& out)
+    {
+        unsigned code = 0, low = 0;
+        if (!unit(code))
+            return false;
+        const unsigned kind = code >> 10;
+        if (kind == 0x37)
+            return fail("lone surrogate");
+        if (kind == 0x36)
         {
-            fail("unexpected end");
+            if (rest.size() < 6 || rest.substr(0, 2) != "\\u")
+                return fail("lone surrogate");
+            rest.remove_prefix(2);
+            if (!unit(low))
+                return false;
+            if (low >> 10 != 0x37)
+                return fail("bad surrogate pair");
+            code = 0x10000 + ((code & 0x3FF) << 10) + (low & 0x3FF);
         }
-        else
-        {
-            char c = text[pos];
-            if (c == 'n')
-            {
-                if (matchLiteral("null", 4))
-                {
-                    out.type = Value::Type::Null;
-                    ok       = true;
-                }
-            }
-            else if (c == 't')
-            {
-                if (matchLiteral("true", 4))
-                {
-                    out.type = Value::Type::Bool;
-                    out.b    = true;
-                    ok       = true;
-                }
-            }
-            else if (c == 'f')
-            {
-                if (matchLiteral("false", 5))
-                {
-                    out.type = Value::Type::Bool;
-                    out.b    = false;
-                    ok       = true;
-                }
-            }
-            else if (c == '"')
-            {
-                out.type = Value::Type::String;
-                ok       = parseString(out.s);
-            }
-            else if (c == '[')
-            {
-                ok = parseArray(out);
-            }
-            else if (c == '{')
-            {
-                ok = parseObject(out);
-            }
-            else
-            {
-                out.type = Value::Type::Number;
-                ok       = parseNumber(out.n);
-            }
-        }
-
-        --depth;
-        return ok;
+        appendUtf8(out, code);
+        return true;
     }
 };
 
@@ -369,27 +253,18 @@ class Parser
 
 const Value& Value::operator[](const std::string& key) const
 {
-    if (type != Type::Object)
-        return nullSentinel();
-    for (const auto& entry : o)
-    {
-        if (entry.first == key)
-            return entry.second;
-    }
-    return nullSentinel();
+    for (const auto& [name, value] : o)
+        if (name == key)
+            return value;
+    return nothing();
 }
 
 const Value& Value::operator[](size_t index) const
 {
-    if (type != Type::Array || index >= a.size())
-        return nullSentinel();
-    return a[index];
+    return index < a.size() ? a[index] : nothing();
 }
 
-bool Value::has(const std::string& key) const
-{
-    return &((*this)[key]) != &nullSentinel();
-}
+bool Value::has(const std::string& key) const { return &(*this)[key] != &nothing(); }
 
 bool Value::isNull() const { return type == Type::Null; }
 
@@ -406,23 +281,16 @@ std::string Value::str(const std::string& def) const { return type == Type::Stri
 
 double Value::num(double def) const { return type == Type::Number ? n : def; }
 
-size_t Value::size() const
-{
-    if (type == Type::Array)
-        return a.size();
-    if (type == Type::Object)
-        return o.size();
-    return 0;
-}
+// Only one of the two is ever filled.
+size_t Value::size() const { return a.size() + o.size(); }
 
 bool parse(const std::string& text, Value& out, std::string* error)
 {
-    Parser parser(text);
-    if (parser.run(out))
-        return true;
-    if (error)
-        *error = parser.error();
-    return false;
+    Reader reader(text);
+    const bool good = reader.document(out);
+    if (!good && error)
+        *error = reader.error;
+    return good;
 }
 
 } // namespace o2n::gui::json

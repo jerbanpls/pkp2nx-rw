@@ -10,28 +10,20 @@
 #define O2N_LOCK_WAIT_BIT 0x40000000u
 #define O2N_LOCK_SPIN_NS  20000u     /* longest spin */
 
-/* spin while *word is want; true: it changed. spent: time taken, seen: the last value. */
+/* Spins until *word is no longer want (true) or limit has passed (false). Gives
+   the last value read and the time it took, both in either case. */
 static inline bool o2n_lock_spin(const volatile uint32_t *word, uint32_t want, uint64_t limit,
                                  uint64_t (*clock)(void), uint64_t *spent, uint32_t *seen)
 {
-    uint64_t t0 = clock();
-    for (;;) {
-        uint32_t v = __atomic_load_n(word, __ATOMIC_ACQUIRE);
-        if (v != want) {
-            *spent = clock() - t0;
-            *seen  = v;
-            return true;
-        }
-        uint64_t d = clock() - t0;
-        if (d >= limit) {
-            *spent = d;
-            *seen  = v;
-            return false;
-        }
+    const uint64_t start = clock();
+    *seen = __atomic_load_n(word, __ATOMIC_ACQUIRE);
+    while ((*spent = clock() - start) < limit && *seen == want) {
 #ifdef __aarch64__
         __asm__ volatile("yield" ::: "memory");
 #endif
+        *seen = __atomic_load_n(word, __ATOMIC_ACQUIRE);
     }
+    return *seen != want;
 }
 
 #endif

@@ -3,6 +3,7 @@
 
 #include "tasks.hpp"
 
+#include <iterator>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -195,11 +196,52 @@ void stopTask(const std::string& key)
     stop(it->second.job);
 }
 
+namespace
+{
+// The tasks that are work of their own: what is lost when the app closes or takes another
+// checkout, in the order it is told. Those that use the console's card run one at a time.
+struct Work
+{
+    const char* key; // with a : at the end it stands for one task a game
+    const char* says;
+    bool onCard;
+};
+constexpr Work WORK[] = {
+    {"push:", "A copy to the console", true},
+    {"pull:", "Fetching the modules", true},
+    {"remove:", "Removing files from the console", true},
+    {"remove-local:", "Removing files", false},
+    {"nsp:", "A title build", false},
+    {"movies:", "Re-encoding movies", false},
+    {"nup:", "Extracting a NUP", false},
+    {"build-app", "The build of PKP2NX", false},
+    {"pull-logs", "Fetching the logs", true},
+    {"lsfg-preview", "Checking experimental LSFG", false},
+    {"lsfg-install", "Installing experimental LSFG", true},
+    {"send-logs", "Sending the logs", true},
+    {"push-settings", "Copying the settings app", true},
+    {"loading-screen", "Setting the loading screen", true},
+    {"card", "The connection test", true},
+    {"setup-python", "Setting up the extractor's Python", false},
+    {"bundled", "Setting up this app's version", false},
+    {"adopt-local", "Taking over the games' paths", false},
+};
+
+// Which of them a task is: its index, or -1.
+int workOf(const std::string& key)
+{
+    const std::string kind = key.substr(0, key.find(':') + 1); // empty without a :
+    for (size_t i = 0; i < std::size(WORK); ++i)
+        if (key == WORK[i].key || (!kind.empty() && kind == WORK[i].key))
+            return static_cast<int>(i);
+    return -1;
+}
+} // namespace
+
 bool isCardTask(const std::string& key)
 {
-    return key == "card" || key == "pull-logs" || key == "send-logs" || key == "push-settings" ||
-           key == "loading-screen" || key == "lsfg-install" || startsWith(key, "push:") || startsWith(key, "pull:") ||
-           startsWith(key, "remove:");
+    const int work = workOf(key);
+    return work >= 0 && WORK[work].onCard;
 }
 
 bool cardBusy()
@@ -224,39 +266,15 @@ bool anyRunning(const std::string& prefix)
 
 std::vector<std::string> runningWork()
 {
-    struct Entry
-    {
-        const char* prefix;
-        const char* label;
-    };
-    static constexpr Entry kTable[] = {
-        {"push:", "A copy to the console"},
-        {"pull:", "Fetching the modules"},
-        {"remove:", "Removing files from the console"},
-        {"remove-local:", "Removing files"},
-        {"nsp:", "A title build"},
-        {"movies:", "Re-encoding movies"},
-        {"nup:", "Extracting a NUP"},
-        {"build-app", "The build of PKP2NX"},
-        {"pull-logs", "Fetching the logs"},
-        {"lsfg-preview", "Checking experimental LSFG"},
-        {"lsfg-install", "Installing experimental LSFG"},
-        {"send-logs", "Sending the logs"},
-        {"push-settings", "Copying the settings app"},
-        {"loading-screen", "Setting the loading screen"},
-        {"card", "The connection test"},
-        {"setup-python", "Setting up the extractor's Python"},
-        {"bundled", "Setting up this app's version"},
-        {"adopt-local", "Taking over the games' paths"},
-    };
-
-    std::vector<std::string> out;
-    for (const auto& entry : kTable)
-    {
-        if (anyRunning(entry.prefix))
-            out.emplace_back(entry.label);
-    }
-    return out;
+    std::set<int> found;
+    for (const auto& [key, entry] : g_tasks)
+        if (entry.task.running)
+            found.insert(workOf(key));
+    found.erase(-1);
+    std::vector<std::string> says;
+    for (int work : found)
+        says.push_back(WORK[work].says);
+    return says;
 }
 
 void resetTasks()
@@ -280,6 +298,15 @@ TaskListener::~TaskListener()
 void refreshDoctor()
 {
     start("doctor", {"doctor"}, {}, run, true);
+}
+
+const json::Value& doctorCheck(const std::string& id)
+{
+    const json::Value& checks = task("doctor").result["checks"];
+    size_t i                  = 0;
+    while (i < checks.size() && checks[i]["id"].str() != id)
+        ++i;
+    return checks[i];
 }
 
 void refreshGames()

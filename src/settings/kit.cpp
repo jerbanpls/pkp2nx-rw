@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string_view>
+#include <utility>
 
 namespace o2n::ui
 {
@@ -82,45 +84,62 @@ const brls::ButtonStyle kPrimaryStyle = flatStyle("o2n/accent", "o2n/on_accent",
 const brls::ButtonStyle kPlainStyle   = flatStyle("o2n/tonal", "brls/text", "o2n/raised");
 const brls::ButtonStyle kDangerStyle  = flatStyle("o2n/danger_bg", "o2n/danger_fg", "o2n/raised");
 
-
-void populateTheme(brls::Theme& th)
-{
-    th.addColor("o2n/accent", color::accent());
-    th.addColor("o2n/on_accent", nvgRGB(9, 24, 36));
-    th.addColor("o2n/raised", color::raised());
-    th.addColor("o2n/tonal", nvgRGB(38, 49, 64));
-    th.addColor("o2n/stroke", color::stroke());
-    th.addColor("o2n/danger", nvgRGBA(248, 113, 113, 220));
-    th.addColor("o2n/danger_bg", nvgRGBA(248, 113, 113, 42));
-    th.addColor("o2n/danger_fg", color::bad());
-
-    th.addColor("brls/clear", color::background());
-    th.addColor("brls/background", color::card());
-    th.addColor("brls/text", color::text());
-    th.addColor("brls/text_disabled", nvgRGBA(237, 241, 245, 80));
-    th.addColor("brls/backdrop", nvgRGBA(0, 0, 0, 190));
-    th.addColor("brls/accent", color::accent());
-    th.addColor("brls/click_pulse", nvgRGBA(56, 189, 248, 40));
-    th.addColor("brls/highlight/background", color::raised());
-    th.addColor("brls/highlight/color1", color::accent());
-    th.addColor("brls/highlight/color2", nvgRGB(125, 211, 252));
-    th.addColor("brls/applet_frame/separator", color::stroke());
-    th.addColor("brls/sidebar/background", nvgRGB(13, 17, 22));
-    th.addColor("brls/sidebar/active_item", color::accent());
-    th.addColor("brls/sidebar/separator", color::stroke());
-    th.addColor("brls/header/border", color::stroke());
-    th.addColor("brls/header/rectangle", color::accent());
-    th.addColor("brls/header/subtitle", color::secondary());
-    th.addColor("brls/button/primary_enabled_background", color::accent());
-    th.addColor("brls/button/primary_enabled_text", nvgRGB(9, 24, 36));
-    th.addColor("brls/button/default_enabled_background", color::raised());
-    th.addColor("brls/button/default_enabled_text", color::text());
-    th.addColor("brls/button/enabled_border_color", color::stroke());
-    th.addColor("brls/list/listItem_value_color", color::accent());
-    th.addColor("brls/spinner/bar_color", color::accent());
-}
+// Every colour that is not borealis' own, by the name it has in the theme.
+const std::pair<const char*, NVGcolor> PALETTE[] = {
+    {"o2n/accent", color::accent()},
+    {"o2n/on_accent", nvgRGB(9, 24, 36)},
+    {"o2n/raised", color::raised()},
+    {"o2n/tonal", nvgRGB(38, 49, 64)},
+    {"o2n/stroke", color::stroke()},
+    {"o2n/danger", nvgRGBA(248, 113, 113, 220)},
+    {"o2n/danger_bg", nvgRGBA(248, 113, 113, 42)},
+    {"o2n/danger_fg", color::bad()},
+    {"brls/clear", color::background()},
+    {"brls/background", color::card()},
+    {"brls/text", color::text()},
+    {"brls/text_disabled", nvgRGBA(237, 241, 245, 80)},
+    {"brls/backdrop", nvgRGBA(0, 0, 0, 190)},
+    {"brls/accent", color::accent()},
+    {"brls/click_pulse", nvgRGBA(56, 189, 248, 40)},
+    {"brls/highlight/background", color::raised()},
+    {"brls/highlight/color1", color::accent()},
+    {"brls/highlight/color2", nvgRGB(125, 211, 252)},
+    {"brls/applet_frame/separator", color::stroke()},
+    {"brls/sidebar/background", nvgRGB(13, 17, 22)},
+    {"brls/sidebar/active_item", color::accent()},
+    {"brls/sidebar/separator", color::stroke()},
+    {"brls/header/border", color::stroke()},
+    {"brls/header/rectangle", color::accent()},
+    {"brls/header/subtitle", color::secondary()},
+    {"brls/button/primary_enabled_background", color::accent()},
+    {"brls/button/primary_enabled_text", nvgRGB(9, 24, 36)},
+    {"brls/button/default_enabled_background", color::raised()},
+    {"brls/button/default_enabled_text", color::text()},
+    {"brls/button/enabled_border_color", color::stroke()},
+    {"brls/list/listItem_value_color", color::accent()},
+    {"brls/spinner/bar_color", color::accent()},
+};
 
 } // namespace
+
+void readArguments(int argc, char* argv[])
+{
+    const std::string_view more = "-d";
+    if (std::find(argv, argv + argc, more) != argv + argc)
+        brls::Logger::setLogLevel(brls::LogLevel::LOG_DEBUG);
+}
+
+bool openWindow(const std::string& locale)
+{
+    brls::Platform::APP_LOCALE_DEFAULT = locale;
+    if (!brls::Application::init())
+    {
+        brls::Logger::error("borealis did not start");
+        return false;
+    }
+    brls::Application::createWindow("PKP2NX");
+    return true;
+}
 
 void applyStyle()
 {
@@ -138,8 +157,10 @@ void applyStyle()
     st.addMetric("brls/tab_frame/content_padding_top_bottom", 0.0f);
     st.addMetric("brls/header/font_size", 19.0f);
 
-    populateTheme(brls::Theme::getDarkTheme());
-    populateTheme(brls::Theme::getLightTheme());
+    for (brls::Theme theme : {brls::Theme::getDarkTheme(), brls::Theme::getLightTheme()})
+        for (const auto& [name, value] : PALETTE)
+            theme.addColor(name, value);
+    brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
 }
 
 brls::Box* column()

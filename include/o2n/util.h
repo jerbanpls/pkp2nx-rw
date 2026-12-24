@@ -43,29 +43,31 @@ int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap
 
 /* ---- little-endian numbers at any address ---- */
 
+#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "these read and write in the processor's own byte order"
+#endif
+
+/* The builtin with a fixed size is one load or store, never a call. */
 static inline uint32_t o2n_rd32(const void *p)
 {
-    const uint8_t *b = (const uint8_t *)p;
-    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) |
-           ((uint32_t)b[3] << 24);
-}
-
-static inline void o2n_wr32(void *p, uint32_t v)
-{
-    uint8_t *b = (uint8_t *)p;
-    b[0] = (uint8_t)v;
-    b[1] = (uint8_t)(v >> 8);
-    b[2] = (uint8_t)(v >> 16);
-    b[3] = (uint8_t)(v >> 24);
+    uint32_t v;
+    __builtin_memcpy(&v, p, sizeof(v));
+    return v;
 }
 
 static inline uint64_t o2n_rd64(const void *p)
 {
-    return (uint64_t)o2n_rd32(p) | ((uint64_t)o2n_rd32((const uint8_t *)p + 4) << 32);
+    uint64_t v;
+    __builtin_memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+static inline void o2n_wr32(void *p, uint32_t v)
+{
+    __builtin_memcpy(p, &v, sizeof(v));
 }
 
 static inline void o2n_wr64(void *p, uint64_t v)
 {
-    o2n_wr32(p, (uint32_t)v);
-    o2n_wr32((uint8_t *)p + 4, (uint32_t)(v >> 32));
+    __builtin_memcpy(p, &v, sizeof(v));
 }

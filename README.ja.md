@@ -1,4 +1,4 @@
-<!-- i18n source: 8aef5327a223dc2537c322abe729bb8ff0064436e91883ce466c1563938db75a -->
+<!-- i18n source: 0298d36a462bae3e9364b117fd9c927e3aac5b0b2690e3c01af5ae2862b260e4 -->
 # PKP2NX (`pkp2nx-rw`)
 
 [![Latest release](https://img.shields.io/badge/release-latest-2ea44f)](../../releases/latest)
@@ -12,7 +12,7 @@
 
 > これは[英語の README](README.md) のうち、プレイヤー向けの部分の翻訳です。内容が食い違う場合は英語版が正です。技術的な部分（ビルド、Mod、技術詳細、クレジット、ライセンス）は[英語の README](README.md) にだけあります。
 
-PKP2NX は、あなた自身のゲームのダンプから **Pokémon Pokopia** を Switch 1 で
+PKP2NX は、あなた自身のゲームのダンプから **Pokopia** を Switch 1 で
 ネイティブに動かします。[Ounce2NX](https://github.com/traumzip/Ounce2NX) の
 フォークで、Pokopia 専用（3.0.0 と 2.0.1a）です。Switch 1 での Link Play
 （`ldn_mitm`）、自分で立てるローカルネットワークの Cloud Islands、Mod、
@@ -68,7 +68,7 @@ PKP1.3.2 は Switch 上（PKP2NX アプリの **System → Updates**）でも、
 - **Copy to the console が先にダンプを確認し**、コピーが最後まで終わらなかったダンプを断ります
   （[#2](../../issues/2)）。
 - **Testing タブ**（[#4](../../issues/4)）：Learn all moves が Jump、Dive、食べ物のブーストも解放します。
-  新しい行 **Unlock emotes and photo styles** と **Complete the catalogue**（レシピ、ポケモン図鑑、生息地、料理）。
+  新しい行 **Unlock emotes and photo styles** と **Complete the catalogue**（レシピ、図鑑、生息地、料理）。
   先にセーブデータをバックアップしてください。
 - 両方のアプリに Discord サーバーへの **コミュニティリンク**。
 

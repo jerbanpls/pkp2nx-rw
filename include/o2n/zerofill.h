@@ -21,10 +21,12 @@ _Static_assert(offsetof(O2nZeroFill, on) == 0x08, "hook_asm.s");
 
 extern O2nZeroFill g_o2n_zero_fill;
 
-/* the first instruction must be cbz x2, the one the hook replaces */
+/* The hook replaces the first instruction, which must be a cbz of x2 (the size);
+   where it goes to does not matter. */
 static inline bool o2n_zero_fill_entry_ok(uint32_t insn)
 {
-    return (insn & 0xFF00001Fu) == 0xB4000002u;
+    const uint32_t opcode = insn >> 24, reg = insn & 0x1Fu;
+    return opcode == 0xB4u && reg == 2u;
 }
 
 void o2n_memset_entry(void);         /* hook entry */

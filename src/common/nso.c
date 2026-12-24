@@ -48,54 +48,68 @@ static uint64_t round_page(uint64_t v)
     return (v + PAGE - 1) & ~(uint64_t)(PAGE - 1);
 }
 
+/* Whether size bytes at off lie in a file or segment of `whole` bytes. */
+static bool inside(uint32_t off, uint32_t size, uint64_t whole)
+{
+    return (uint64_t)off + size <= whole;
+}
+
+static O2nNsoSegment read_segment(const uint8_t *hdr, unsigned n)
+{
+    const uint32_t flags = le32(hdr + 0x0C) >> n;
+    const uint8_t *place = hdr + 0x10 + 0x10 * n;
+    O2nNsoSegment s = {
+        .file_off = le32(place),
+        .mem_off = le32(place + 4),
+        .size = le32(place + 8),
+        .file_size = le32(hdr + 0x60 + 4 * n),
+        .compressed = (flags & 1) != 0,
+        .hashed = (flags & 8) != 0,
+    };
+    memcpy(s.hash, hdr + 0xA0 + 0x20 * n, sizeof s.hash);
+    return s;
+}
+
+/* free_from: where the segment before this one ends in memory. */
+static int check_segment(const O2nNsoSegment *s, unsigned n, uint64_t free_from,
+                         uint64_t file_size, char *err, size_t errsz)
+{
+    const char *name = k_seg_name[n];
+    if (!s->compressed && s->size != s->file_size)
+        return fail(err, errsz, "%s segment: stored size 0x%x differs from its size 0x%x", name,
+                    s->file_size, s->size);
+    if (!inside(s->file_off, s->file_size, file_size))
+        return fail(err, errsz, "%s segment runs past the end of the file", name);
+    if (s->mem_off % PAGE != 0)
+        return fail(err, errsz, "%s segment starts at 0x%x, not on a page", name, s->mem_off);
+    if (n == 0 && s->mem_off != 0)
+        return fail(err, errsz, "text segment starts at 0x%x, not at 0", s->mem_off);
+    if (free_from > s->mem_off)
+        return fail(err, errsz, "%s segment at 0x%x lies on the one before it (ends 0x%llx)", name,
+                    s->mem_off, (unsigned long long)free_from);
+    return 0;
+}
+
 int o2n_nso_parse(const uint8_t *hdr, size_t hdrlen, uint64_t file_size, O2nNsoHeader *out,
                   char *err, size_t errsz)
 {
-    if (hdrlen < O2N_NSO_HEADER_SIZE) {
+    if (hdrlen < O2N_NSO_HEADER_SIZE)
         return fail(err, errsz, "NSO header truncated (%zu bytes)", hdrlen);
-    }
-    if (memcmp(hdr, "NSO0", 4) != 0) {
+    if (memcmp(hdr, "NSO0", 4) != 0)
         return fail(err, errsz, "not an NSO0 module");
-    }
 
     O2nNsoHeader h;
     memset(&h, 0, sizeof(h));
     h.flags = le32(hdr + 0x0C);
-    if (h.flags & ~KNOWN_FLAGS) {
+    if ((h.flags & ~KNOWN_FLAGS) != 0)
         return fail(err, errsz, "NSO flags 0x%x have unknown bits", h.flags);
-    }
 
-    uint64_t prev_end = 0;
-    for (int n = 0; n < 3; n++) {
-        O2nNsoSegment *s = &h.seg[n];
-        const uint8_t *e = hdr + 0x10 + 0x10 * n;
-        s->file_off = le32(e);
-        s->mem_off = le32(e + 4);
-        s->size = le32(e + 8);
-        s->file_size = le32(hdr + 0x60 + 4 * n);
-        s->compressed = (h.flags >> n) & 1;
-        s->hashed = (h.flags >> (3 + n)) & 1;
-        memcpy(s->hash, hdr + 0xA0 + 0x20 * n, 32);
-
-        if (!s->compressed && s->file_size != s->size) {
-            return fail(err, errsz, "%s segment: stored size 0x%x differs from its size 0x%x",
-                        k_seg_name[n], s->file_size, s->size);
-        }
-        if ((uint64_t)s->file_off + s->file_size > file_size) {
-            return fail(err, errsz, "%s segment runs past the end of the file", k_seg_name[n]);
-        }
-        if (s->mem_off % PAGE) {
-            return fail(err, errsz, "%s segment starts at 0x%x, not on a page", k_seg_name[n],
-                        s->mem_off);
-        }
-        if (n == 0 && s->mem_off != 0) {
-            return fail(err, errsz, "text segment starts at 0x%x, not at 0", s->mem_off);
-        }
-        if (s->mem_off < prev_end) {
-            return fail(err, errsz, "%s segment at 0x%x lies on the one before it (ends 0x%llx)",
-                        k_seg_name[n], s->mem_off, (unsigned long long)prev_end);
-        }
-        prev_end = (uint64_t)s->mem_off + s->size;
+    uint64_t end = 0;
+    for (unsigned n = 0; n < 3; n++) {
+        h.seg[n] = read_segment(hdr, n);
+        if (check_segment(&h.seg[n], n, end, file_size, err, errsz) != 0)
+            return -1;
+        end = (uint64_t)h.seg[n].mem_off + h.seg[n].size;
     }
 
     h.bss_size = le32(hdr + 0x3C);
@@ -104,8 +118,8 @@ int o2n_nso_parse(const uint8_t *hdr, size_t hdrlen, uint64_t file_size, O2nNsoH
     h.dynstr_size = le32(hdr + 0x94);
     h.dynsym_off = le32(hdr + 0x98);
     h.dynsym_size = le32(hdr + 0x9C);
-    uint64_t ro = h.seg[1].size;
-    if ((uint64_t)h.dynstr_off + h.dynstr_size > ro || (uint64_t)h.dynsym_off + h.dynsym_size > ro) {
+    if (!inside(h.dynstr_off, h.dynstr_size, h.seg[1].size) ||
+        !inside(h.dynsym_off, h.dynsym_size, h.seg[1].size)) {
         return fail(err, errsz, "dynamic string or symbol table lies outside the ro segment");
     }
     if (o2n_nso_image_size(&h) > MAX_IMAGE) {
@@ -124,39 +138,43 @@ uint64_t o2n_nso_image_size(const O2nNsoHeader *h)
     return round_page((uint64_t)d->mem_off + d->size + h->bss_size);
 }
 
+/* Puts a segment at its place in the image and checks it. */
+static int load_segment(const O2nNsoSegment *s, const char *name, const uint8_t *stored,
+                        uint8_t *to, char *err, size_t errsz)
+{
+    long got = s->size;
+    if (s->compressed)
+        got = o2n_lz4_decompress(stored, s->file_size, to, s->size);
+    else
+        memcpy(to, stored, s->size);
+    if (got != (long)s->size)
+        return fail(err, errsz, "%s segment: LZ4 gave %ld of 0x%x bytes", name, got, s->size);
+
+    uint8_t sum[32];
+    if (!s->hashed)
+        return 0;
+    o2n_sha256(to, s->size, sum);
+    return memcmp(sum, s->hash, sizeof sum) == 0
+               ? 0
+               : fail(err, errsz, "%s segment: SHA-256 does not match", name);
+}
+
 int o2n_nso_load(const O2nNsoHeader *h, const uint8_t *file, size_t filelen, uint8_t *dst,
                  size_t dstcap, char *err, size_t errsz)
 {
-    uint64_t need = o2n_nso_image_size(h);
-    if (dstcap < need) {
+    const uint64_t need = o2n_nso_image_size(h);
+    if (need > dstcap) {
         return fail(err, errsz, "room for 0x%zx bytes, the module needs 0x%llx", dstcap,
                     (unsigned long long)need);
     }
-    for (int n = 0; n < 3; n++) {
+    int rc = 0;
+    for (unsigned n = 0; n < 3 && rc == 0; n++) {
         const O2nNsoSegment *s = &h->seg[n];
-        if ((uint64_t)s->file_off + s->file_size > filelen) {
-            return fail(err, errsz, "%s segment: file cut short", k_seg_name[n]);
-        }
-        const uint8_t *from = file + s->file_off;
-        uint8_t *to = dst + s->mem_off;
-        if (s->compressed) {
-            long got = o2n_lz4_decompress(from, s->file_size, to, s->size);
-            if (got != (long)s->size) {
-                return fail(err, errsz, "%s segment: LZ4 gave %ld of 0x%x bytes", k_seg_name[n],
-                            got, s->size);
-            }
-        } else {
-            memcpy(to, from, s->size);
-        }
-        if (s->hashed) {
-            uint8_t digest[32];
-            o2n_sha256(to, s->size, digest);
-            if (memcmp(digest, s->hash, 32) != 0) {
-                return fail(err, errsz, "%s segment: SHA-256 does not match", k_seg_name[n]);
-            }
-        }
+        rc = inside(s->file_off, s->file_size, filelen)
+                 ? load_segment(s, k_seg_name[n], file + s->file_off, dst + s->mem_off, err, errsz)
+                 : fail(err, errsz, "%s segment: file cut short", k_seg_name[n]);
     }
-    return 0;
+    return rc;
 }
 
 void o2n_build_id_hex(const uint8_t module_id[32], char out[33])

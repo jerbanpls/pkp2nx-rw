@@ -3,6 +3,7 @@
 
 #include "desk.hpp"
 #include "engine.hpp"
+#include "paths.hpp"
 #include "screens.hpp"
 #include "selfupdate.hpp"
 #include "tasks.hpp"
@@ -16,13 +17,6 @@ namespace o2n::gui
 {
 namespace
 {
-
-std::string stripTrailingSlashes(std::string p)
-{
-    while (p.size() > 1 && (p.back() == '/' || p.back() == '\\'))
-        p.pop_back();
-    return p;
-}
 
 // A tab in the window's top bar.
 class NavTab : public desk::Pressable
@@ -286,8 +280,7 @@ void forgetOldCheckout()
 void bringPathsAlong(const std::string& old, const std::string& path)
 {
     std::string source;
-    const bool moved = stripTrailingSlashes(old) != stripTrailingSlashes(path);
-    if (moved)
+    if (!sameFolder(old, path))
         source = enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
 
     if (!source.empty())
@@ -306,33 +299,57 @@ void performSwitchRepo(std::string path, std::function<void()> after)
         after();
 }
 
+// Whether the version this app carries is to be set up by itself: no checkout works, the one in
+// use is of an older copy of the app, or its tools are not all there.
+bool ownVersionDue()
+{
+    const std::string& repo = settings().repo;
+    const std::string own   = payloadCommit();
+    if (own.empty())
+        return false;
+    if (enginePath(repo).empty())
+        return true;
+    if (checkoutOrigin(repo) == "app" && checkoutCommit(repo) != own)
+        return true;
+    return usingBundled() && !bundledToolsReady();
+}
+
+// ---- What may have to be asked before the checkout changes ----
+
+using Step = std::function<void()>;
+
+// Changing the checkout stops what runs for the one in use.
+void whenNothingRuns(const Step& then)
+{
+    const auto work = runningWork();
+    if (work.empty())
+        then();
+    else
+        desk::confirm("Switch the checkout?", joinAnd(work) + " would stop.", "Stop and switch",
+                      then, true);
+}
+
+void whenTrusted(const std::string& path, const Step& then)
+{
+    if (checkoutTrusted(path))
+        then();
+    else
+        askTrust(path, then);
+}
+
 } // namespace
 
 brls::Activity* mainActivity()
 {
     g_shell = new Shell();
-
     brls::sync([]() { checkAppUpdateAtStart(); });
 
     const std::string& repo = settings().repo;
-    const bool olderBundledApp =
-        checkoutOrigin(repo) == "app" && checkoutCommit(repo) != payloadCommit();
-
-    if (!payloadCommit().empty() &&
-        (enginePath(repo).empty() || olderBundledApp || (usingBundled() && !bundledToolsReady())))
-    {
-        g_shell->show(Screen::Setup);
+    const bool ownVersion   = ownVersionDue();
+    const bool notBuilt     = !repo.empty() && !checkoutHasRuntime(repo);
+    g_shell->show(ownVersion || notBuilt ? Screen::Setup : Screen::Games);
+    if (ownVersion)
         useBundled();
-    }
-    else if (!repo.empty() && !checkoutHasRuntime(repo))
-    {
-        g_shell->show(Screen::Setup);
-    }
-    else
-    {
-        g_shell->show(Screen::Games);
-    }
-
     return new brls::Activity(g_shell);
 }
 
@@ -376,44 +393,42 @@ bool usingBundled()
 
 void askTrust(const std::string& path, std::function<void()> then)
 {
-    std::string body = checkoutSource(path) +
-                       "\n\nIts scripts run on this computer, with your keyset's path and your "
-                       "console's login. Use it only if you trust where it came from.";
-    desk::confirm("Use this download?", body, "Use it",
-                  [path, then]() {
-                      trustCheckout(path);
-                      if (then)
-                          then();
-                  },
-                  false, false);
+    const auto trusted = [path, then]() {
+        trustCheckout(path);
+        if (then)
+            then();
+    };
+    desk::confirm("Use this download?",
+                  checkoutSource(path) +
+                      "\n\nIts scripts run on this computer, with your keyset's path and your "
+                      "console's login. Use it only if you trust where it came from.",
+                  "Use it", trusted, false, false);
 }
 
 void useBundled()
 {
-    if (payloadDir().empty())
+    const std::string payload = payloadDir();
+    if (payload.empty())
         return;
-    startFetchTask("bundled", {"bundled", payloadDir(), dataDir()}, [](const Task& t) {
+    startFetchTask("bundled", {"bundled", payload, dataDir()}, [](const Task& t) {
         if (!t.ok)
             return;
-        std::string dir = t.result["dir"].str();
-        std::string py  = t.result["python"].str();
-        if (!py.empty())
+        // Copies: the task is gone once the checkout changes.
+        const std::string python = t.result["python"].str(), dir = t.result["dir"].str();
+        if (!python.empty())
         {
-            settings().python = py;
+            settings().python = python;
             saveSettings();
         }
         if (dir.empty())
             return;
         trustCheckout(dir);
-        if (stripTrailingSlashes(dir) == stripTrailingSlashes(settings().repo))
-        {
+        // Where the one in use was it is a new one all the same: everything is read again.
+        std::string why;
+        if (sameFolder(dir, settings().repo))
             performSwitchRepo(dir, nullptr);
-        }
         else
-        {
-            std::string why;
             useRepo(dir, why);
-        }
     });
 }
 
@@ -424,31 +439,14 @@ bool useRepo(const std::string& path, std::string& why, std::function<void()> af
         why = path + " is not an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).";
         return false;
     }
-
-    if (stripTrailingSlashes(path) == stripTrailingSlashes(settings().repo) &&
-        checkoutTrusted(path))
+    if (!sameFolder(path, settings().repo) || !checkoutTrusted(path))
     {
-        if (after)
-            after();
-        return true;
+        const auto change = [path, after]() { performSwitchRepo(path, after); };
+        whenNothingRuns([path, change]() { whenTrusted(path, change); });
     }
-
-    auto proceed = [path, after]() {
-        if (!checkoutTrusted(path))
-            askTrust(path, [path, after]() { performSwitchRepo(path, after); });
-        else
-            performSwitchRepo(path, after);
-    };
-
-    auto work = runningWork();
-    if (!work.empty())
+    else if (after) // in use already
     {
-        desk::confirm("Switch the checkout?", joinAnd(work) + " would stop.", "Stop and switch",
-                      proceed, true);
-    }
-    else
-    {
-        proceed();
+        after();
     }
     return true;
 }

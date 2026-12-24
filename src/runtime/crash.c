@@ -182,12 +182,12 @@ static void read_again(const ThreadExceptionDump *ctx)
                 O2N_ERR("  read again: x%u%s could not be read again", r, is_base);
             }
         } else if (a.reg[r] != had) {
-            O2N_ERR("  read again: x%u%s was 0x%lx at the crash and comes out 0x%lx now: the "
-                    "memory CHANGED in between",
+            O2N_ERR("  read again: x%u%s: the game had 0x%lx, the same loads give 0x%lx now: another "
+                    "thread wrote there, or the memory was on its way",
                     r, is_base, LU(had), LU(a.reg[r]));
         } else if (r == base) {
-            O2N_ERR("  read again: x%u%s comes out 0x%lx again: no passing value (a write lost "
-                    "before the read would look the same)",
+            O2N_ERR("  read again: x%u%s: 0x%lx both times, so that value stands in memory (whether a "
+                    "write of a better one was lost cannot be told)",
                     r, is_base, LU(had));
         }
     }
@@ -328,8 +328,8 @@ void __libnx_exception_handler(ThreadExceptionDump *ctx)
     }
     const uint64_t parked = __atomic_load_n(&g_o2n_crash_parked, __ATOMIC_RELAXED);
     if (parked) {
-        O2N_ERR("crash: %lu other thread fault(s) while this one was reported, held until the "
-                "game stops",
+        O2N_ERR("crash: %lu more fault(s) on other threads during this report; those threads wait "
+                "for the game's end",
                 LU(parked));
     }
     if (thread == g_o2n_launcher_tid) {

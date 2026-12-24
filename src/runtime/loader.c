@@ -50,7 +50,7 @@ uint32_t o2n_sm_reopen(void)
     } while (slot_retry(rc, &waited_ms));
 
     if (R_FAILED(rc))
-        O2N_ERR("reconnecting to sm: failed: 0x%x (services can no longer be opened)", rc);
+        O2N_ERR("the connection to the service manager is lost and cannot be made again: 0x%x", rc);
     else if (waited_ms > 0)
         O2N_INFO("reconnecting to sm: the session slot came back after %d ms", waited_ms);
     return rc;
