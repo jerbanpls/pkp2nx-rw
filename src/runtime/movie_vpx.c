@@ -58,58 +58,51 @@ long sysconf(int name) {
     return -1;
 }
 
+/* The entry a buffer of min bytes goes to: best one that has such memory, then
+   one that has none, then one whose memory is too small. NULL: all are used. */
+static O2nVpxFb *fb_pick(O2nVpxFbSet *set, size_t min) {
+    O2nVpxFb *empty = NULL, *small = NULL;
+    for (O2nVpxFb *e = set->fb; e < set->fb + O2N_VPX_FB_MAX; e++) {
+        if (!e->p)
+            empty = empty ? empty : e;
+        else if (!e->used && e->size >= min)
+            return e;
+        else if (!e->used)
+            small = small ? small : e;
+    }
+    return empty ? empty : small;
+}
+
+/* Memory of min bytes for an entry that has none or too little. */
+static void fb_grow(O2nVpxFbSet *set, O2nVpxFb *e, size_t min) {
+    if (e->p) {
+        o2n_gpu_arena_free(e->p);
+        set->bytes -= e->size;
+    }
+    e->p = (uint8_t *)o2n_gpu_arena_alloc(64u, min);
+    e->size = e->p ? min : 0;
+    set->bytes += e->size;
+    if (e->p)
+        memset(e->p, 0, e->size); /* libvpx asks for zeroed memory */
+}
+
 int o2n_vpx_get_fb(void *priv, size_t min, vpx_codec_frame_buffer_t *fb) {
-    O2nVpxFbSet *set = (O2nVpxFbSet *)priv;
+    O2nVpxFbSet *const set = (O2nVpxFbSet *)priv;
     o2n_spin_lock(&g_fb_lk);
-    O2nVpxFb *e = NULL;
-    for (int i = 0; i < O2N_VPX_FB_MAX; i++) {
-        if (!set->fb[i].used && set->fb[i].p && set->fb[i].size >= min) {
-            e = &set->fb[i];
-            break;
-        }
-    }
-    if (!e) {
-        for (int i = 0; i < O2N_VPX_FB_MAX; i++) {
-            if (!set->fb[i].p) { e = &set->fb[i]; break; }
-        }
-    }
-    if (!e) {
-        for (int i = 0; i < O2N_VPX_FB_MAX; i++) {
-            if (!set->fb[i].used) {
-                set->bytes -= set->fb[i].size;
-                o2n_gpu_arena_free(set->fb[i].p);
-                set->fb[i].p = NULL;
-                set->fb[i].size = 0;
-                e = &set->fb[i];
-                break;
-            }
-        }
-    }
-    if (e && !e->p) {
-        e->p = (uint8_t *)o2n_gpu_arena_alloc(64u, min);
-        if (e->p) {
-            memset(e->p, 0, min);
-            e->size = min;
-            set->bytes += min;
-        } else {
-            e->size = 0;
-        }
-    }
-    size_t total = set->bytes;
+    O2nVpxFb *const e = fb_pick(set, min);
+    if (e && (!e->p || e->size < min))
+        fb_grow(set, e, min);
     const bool ok = e && e->p;
     if (ok) {
-        fb->priv = e; /* o2n_vpx_release_fb gets it back */
-        fb->size = e->size;
-        fb->data = e->p;
         e->used = true;
+        *fb = (vpx_codec_frame_buffer_t){.data = e->p, .size = e->size, .priv = e};
     }
+    const unsigned long total = (unsigned long)set->bytes;
     o2n_spin_unlock(&g_fb_lk);
-    if (ok)
-        return 0;
-    O2N_ERR("%s: decoder %u: no frame buffer of %lu bytes (%lu MiB in frame buffers)",
-            set->who ? set->who : "vpx", set->k,
-            (unsigned long)min, (unsigned long)(total >> 20));
-    return -1;
+    if (!ok)
+        O2N_ERR("%s: decoder %u: no frame buffer of %lu bytes (%lu MiB in frame buffers)",
+                set->who ? set->who : "vpx", set->k, (unsigned long)min, total >> 20);
+    return ok ? 0 : -1;
 }
 
 int o2n_vpx_release_fb(void *priv, vpx_codec_frame_buffer_t *fb) {
