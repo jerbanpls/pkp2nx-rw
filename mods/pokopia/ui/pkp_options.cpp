@@ -149,7 +149,7 @@ using guest::rd;
 using guest::wr;
 using guest::call;
 
-// Switch port: a string for a widget's text slot, copied into the scratch stack above the call's sp (core/pkp_text.h's set_string
+// Switch port: a string for a widget's text slot, copied into the scratch stack above the call's sp (upstream game-layer
 // writes below the game's sp, over the hook's saved context). At most 0x3df bytes.
 void set_text(::Ctx* c, uint64_t widget, uint32_t slot, const char* s) {
     const uint64_t sp = guest::scratch(c, 0x400);

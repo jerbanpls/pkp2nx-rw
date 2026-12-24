@@ -160,7 +160,7 @@ void set_icon(::Ctx* c, const Part& p, uint16_t action) {
     guest::call(c, g.base + kSetIcon, p.part + 0x30, kIconSlot, action, 0, 0, call_sp(c));
 }
 
-// Switch port: core/pkp_text.h's set_string copies the string below the game's sp (over the hook's saved context). Here the string is
+// Switch port: upstream game-layer copies the string below the game's sp (over the hook's saved context). Here the string is
 // copied into the scratch stack above the call's sp (the call's own by-pointer arguments live there), at most 0xdf bytes.
 void set_text(::Ctx* c, const Part& p, const char* utf8) {
     const uint64_t sp = guest::scratch(c, 0x100);
@@ -172,11 +172,6 @@ void set_text(::Ctx* c, const Part& p, const char* utf8) {
     }
     buf[n] = 0;
     guest::call(c, g.base + layout::kTextString, p.part, p.slot, layout::kStringText, reinterpret_cast<uint64_t>(buf), 0, sp);
-}
-
-uint64_t layout_of(::Ctx* c, const Part& p) {
-    const uint64_t src = rd<uint64_t>(p.part + 0x38);
-    return src ? guest::call(c, g.base + layout::kLayoutOf, src, 0, 0, 0, 0, call_sp(c)) : 0;
 }
 
 uint16_t Entries::id(uint64_t i) const { return rd<uint16_t>(data + i * kEntrySize); }

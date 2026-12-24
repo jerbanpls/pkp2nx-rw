@@ -304,7 +304,6 @@ void install(const FeatureInstall& in) { g_base = in.base; }
 }  // namespace
 
 bool get_island_time(IslandTimeCb cb, void* user) { return begin(cb, user, false, 0); }
-bool put_island_time(int64_t offset, IslandTimeCb cb, void* user) { return begin(cb, user, true, offset); }
 
 }  // namespace nxrt::games::pkp::http
 

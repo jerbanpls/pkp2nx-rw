@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ported to the Switch (Ounce2NX mod hooks) from upstream game-layer's ui/pkp_save_now.cpp; changes marked "Switch port".
 // Game layer: a Save prompt in the pause menu (#354). [pkp] save_now, on by default.
-// Switch port: no quick-save key and no mouse click (PC-only); the prompt answers to a pad button (see pkp_pad_buttons) and to request().
+// Switch port: no quick-save key and no mouse click (PC-only); the prompt answers to a pad button (see pkp_pad_buttons).
 //
 // The pause menu (+) shows its actions in the game's key guide widget: A select, B close, (-) Save and Quit (the game's own, which asks
 // first and then returns to the title). This module adds one more entry, "Save", which writes the save and leaves the player in the world.
@@ -77,7 +77,7 @@ constexpr uint32_t kStepIdle = 1, kStepAsk = 2, kStepSaving = 3, kStepSaved = 4,
 
 // Switch port: the PC read the pads through hid::sampled_buttons (nxrt/input_source.h). Game threads may not call libnx, so the pad
 // state comes from a function the runtime may provide: bit n set = npad button n down, in libnx's HidNpadButton bit order (A 0, B 1,
-// X 2, Y 3, L 6, R 7). Weak: when the runtime has none the prompt shows but no button answers it (request() still works).
+// X 2, Y 3, L 6, R 7). Weak: when the runtime has none the prompt shows but no button answers it.
 extern "C" uint64_t pkp_pad_buttons(void) __attribute__((weak));
 constexpr uint32_t kPadY = 3, kPadR = 7;
 
@@ -100,7 +100,7 @@ struct State {
     std::atomic<uint64_t> widget{0};    // the key guide widget that last took a pause set
     std::atomic<uint32_t> set{0};       // that pause set
     uint64_t row = 0;                   // key guide 158's table row
-    std::atomic<bool> save{false};      // a Save was asked for (pad button or request())
+    std::atomic<bool> save{false};      // a Save was asked for (pad button)
     std::atomic<int> button{-1};        // the pad bit shown on the prompt, -1 = no button
     uint64_t prev_buttons = 0;          // main thread: the pads' buttons last frame
     bool logged_fill = false;
@@ -497,9 +497,7 @@ void game_frame(::Ctx* c) {
 
 }  // namespace
 
-// Switch port: ask for the same save as the prompt's button (the Settings tab's Save row). Any thread.
 namespace save_now {
-void request() { g.save.store(true, std::memory_order_release); }
 void travel(int64_t target) {
     g.travel_target.store(target, std::memory_order_release);
     g.travel_wait.store(true, std::memory_order_release);
