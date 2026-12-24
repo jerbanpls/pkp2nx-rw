@@ -77,7 +77,8 @@ target_compile_definitions(o2n_common PRIVATE _GNU_SOURCE _FILE_OFFSET_BITS=64)
 target_include_directories(o2n_common PUBLIC "${O2N_ROOT}/include")
 
 # --- files the app reads ----------------------------------------------------------
-foreach(folder i18n material img/sys)
+o2n_copy_texts(en-US/hints.json zh-Hans/hints.json fr/brls.json ru/brls.json)
+foreach(folder material img/sys)
     o2n_copy(copy_directory "${BOREALIS_DIR}/resources/${folder}" ${folder})
 endforeach()
 o2n_copy(copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/res" "")

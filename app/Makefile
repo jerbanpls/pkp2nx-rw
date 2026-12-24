@@ -65,8 +65,9 @@ VPATH    := $(CODE) $(PICTURES) $(SHADERS)
 
 # The names of the files that end in $1 in the folders $2.
 named     = $(foreach folder,$2,$(notdir $(wildcard $(folder)/*$1)))
+# remove.c and settings_model.c in src/common are the settings app's (src/settings/CMakeLists.txt); the runtime calls neither.
 OBJECTS  := $(patsubst %.cpp,%.o,$(call named,.cpp,$(CODE))) \
-            $(patsubst %.c,%.o,$(call named,.c,$(CODE))) \
+            $(patsubst %.c,%.o,$(filter-out remove.c settings_model.c,$(call named,.c,$(CODE)))) \
             $(patsubst %.s,%.o,$(call named,.s,$(CODE)))
 
 # Data that is linked in: the loading pictures, and shaders compiled to .dksh (see below).
@@ -238,10 +239,10 @@ o2n_dk_extra.o: %.o: $(DK)/%.cpp
 
 # --- frame generation: the run-time half of third_party/lsfg-deko3d (o2n/lsfg.h) --------------------------------------
 
-# The other half prepares the shaders on the PC (tools/lsfg).
+# The other half prepares the shaders on the PC (tools/lsfg); pe_resources and spirv_module are only for that one.
 LSFG     := $(ROOT)/third_party/lsfg-deko3d
 LSFG_OBJ := $(patsubst %,lsfg_%.o,binding cache_format cache_load cache_store dksh error \
-              image_graph layout pe_resources schedule sha256 shader_set spirv_module)
+              image_graph layout schedule sha256 shader_set)
 $(LSFG_OBJ): lsfg_%.o: $(LSFG)/src/%.cpp
 	@echo $(notdir $<)
 	@$(CXX) $(CXXFLAGS) -w -I$(LSFG)/include -MMD -MP -c $< -o $@

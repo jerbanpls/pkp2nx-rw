@@ -75,8 +75,6 @@ typedef struct {
 
 extern O2nMovieState g_o2n_movie; /* movie.c */
 
-/* The worker is told that there is something to do. */
-void o2n_movie_wake_worker(void);
 /* Event ev of d is raised at due, a time of o2n_movie_now (ns). */
 void o2n_movie_post(O2nMovieDec *d, int32_t ev, uint64_t due);
 uint64_t o2n_movie_now(void);

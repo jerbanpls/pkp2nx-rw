@@ -50,7 +50,8 @@ o2n_use_borealis()
 # --- files beside the app -------------------------------------------------------
 o2n_read_version()
 set(O2N_RES "${CMAKE_BINARY_DIR}/resources")
-foreach(folder i18n/en-US material img/sys)
+o2n_copy_texts(en-US/hints.json)
+foreach(folder material img/sys)
     o2n_copy(copy_directory "${BOREALIS_DIR}/resources/${folder}" "${folder}")
 endforeach()
 # font.ttf is the name of borealis' regular face. The other two are loaded by desk.cpp.

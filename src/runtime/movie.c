@@ -64,7 +64,8 @@ static void wake_all(uint32_t *word) {
     svcSignalToAddress(word, SignalType_Signal, 0, -1);
 }
 
-void o2n_movie_wake_worker(void) {
+/* The worker is told that there is something to do. */
+static void wake_worker(void) {
     __atomic_add_fetch(&g_o2n_movie.work, 1u, __ATOMIC_RELEASE);
     wake_all(&g_o2n_movie.work);
 }
@@ -314,7 +315,7 @@ static void events_drop(O2nMovieDec *d, bool stops) {
 static void request(O2nMovieDec *d, uint32_t req) {
     o2n_spin_lock(&d->rq);
     __atomic_store_n(&d->req, req, __ATOMIC_RELEASE);
-    o2n_movie_wake_worker();
+    wake_worker();
     uint32_t turns = 0;
     while (__atomic_load_n(&d->req, __ATOMIC_ACQUIRE) != MV_REQ_NONE) {
         turns++;
@@ -613,7 +614,7 @@ static uint32_t hk_input_send(void **self, int32_t i, int32_t off, int32_t len, 
         MV_INFO(d, "format changed, output %d x %d", now.w, now.h);
         event_raise(d, O2N_MV_EV_FORMAT);
     }
-    if (queued) o2n_movie_wake_worker();
+    if (queued) wake_worker();
     return rc;
 }
 
@@ -783,7 +784,7 @@ static uint32_t output_to_texture(O2nMovieDec *d, int32_t i, const void *buf) {
     o2n_spin_lock(&d->lk);
     const bool freed = o2n_mv_rendered(&d->c, i) != 0, waits = o2n_mv_pending(&d->c);
     o2n_spin_unlock(&d->lk);
-    if (freed && waits) o2n_movie_wake_worker();
+    if (freed && waits) wake_worker();
     return 0u;
 }
 
@@ -835,7 +836,7 @@ static uint32_t hk_output_release(void **self, int32_t i) {
     o2n_spin_unlock(&d->lk);
     TRACE(d, CALL_RELEASE, "ReleaseOutputBufferIndex %d%s", i,
           freed ? "" : " (not held: nothing to release)");
-    if (freed && waits) o2n_movie_wake_worker();
+    if (freed && waits) wake_worker();
     return 0u;
 }
 

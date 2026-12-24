@@ -16,7 +16,7 @@
 //  * Pages per box (Key::BoxTabPages) and tabs per big box (Key::BigBoxTabs) are read live: available_tabs follows upstream game-layer's own rule
 //    for a lower value (a page that holds items stays visible, an empty one beyond the limit goes), so no item is ever hidden.
 //  * Hooks are installed in install() (the PC added them in the first frame); the site words are checked there (own check: upstream game-layer's
-//    pkp_site_check.h needs the lifted function table). The reopen gap counts game frames (game_frame) instead of milliseconds.
+//    needs the lifted function table). The reopen gap counts game frames (game_frame) instead of milliseconds.
 //  * Notices are built in fixed buffers and only logged (no overlay). The by-pointer arguments of game calls sit in locals or on the
 //    scratch stack (guest::scratch) instead of below the game's sp. Nothing here allocates.
 #include "ui/pkp_box_tabs.h"
@@ -46,7 +46,7 @@ namespace {
 
 constexpr const char* kTag = "pkp";
 constexpr const char* kNotice = "pkp.box_tabs";
-// Switch port: HookSite of upstream game-layer's pkp_site_check.h without the lifted-table check: the entry word expected at each site.
+// Switch port: upstream game-layer's HookSite without the lifted-table check: the entry word expected at each site.
 struct HookSite {
     uint64_t site;
     uint32_t word;

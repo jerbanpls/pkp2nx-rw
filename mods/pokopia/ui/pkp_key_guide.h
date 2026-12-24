@@ -50,7 +50,6 @@ bool shows(uint64_t widget, uint32_t set);       // ... and the set it took last
 void take_set(::Ctx* c, uint64_t widget, uint32_t set);   // the widget takes the set again (0x7100ec5de0; the hooks run for it)
 void set_icon(::Ctx* c, const Part& p, uint16_t action);  // the part's button icon: the button of that action
 void set_text(::Ctx* c, const Part& p, const char* utf8); // the part's text
-uint64_t layout_of(::Ctx* c, const Part& p);              // the part's layout (kept for a client that wants it)
 
 // The entries the widget lays out (the set's ids as it took them; a client may change an id before the layout pass places them).
 struct Entries {

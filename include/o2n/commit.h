@@ -17,7 +17,6 @@
 #define O2N_COMMIT_MIN_SHIFT   12           /* 4 KiB chunks */
 #define O2N_COMMIT_MAX_SHIFT   21           /* 2 MiB chunks */
 #define O2N_COMMIT_TOP_PCS     64           /* faulting places counted */
-#define O2N_COMMIT_REPEAT_MAX  8            /* faults on one place in a row */
 #define O2N_COMMIT_OOM_TRIES   400u         /* waits for memory, */
 #define O2N_COMMIT_OOM_WAIT_NS 5000000ull   /* each this long */
 
