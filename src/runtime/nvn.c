@@ -206,7 +206,7 @@ static TexLie tex_lie(const NvnTex *t, uint32_t image)
         return LIE_UNKNOWN;
     }
     if (t->target == NVN_TARGET_BUFFER) {
-        return compressed_image(image) ? LIE_UNKNOWN : LIE_ROW;
+        return LIE_ROW;
     }
     if (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET)) {
         return LIE_PITCH;
@@ -279,7 +279,7 @@ static bool maker_fill(const NvnTex *t, uint32_t image, TexLie lie, DkImageLayou
         m->type = DkImageType_Buffer;
         m->msMode = DkMsMode_1x;
         m->dimensions[1] = m->dimensions[2] = m->mipLevels = 1;
-        return true;
+        return !compressed_image(image); /* there is no row of texels in blocks */
     }
     bool uneven;
     m->type = (DkImageType)(t->target + 1);
@@ -4005,66 +4005,75 @@ static void pool_block_call(uint32_t slot, uint64_t what)
     rpc(&(NvnCall){.op = NC_POOL_BLOCK, .a = {slot, what}});
 }
 
+/* The record of a new pool in slot. Field by field: some belong to the service
+   thread, and its lists of blocks are empty already. `state` comes last. */
+static void pool_host_start(NvnPoolHost *h, const NvnPoolBuilder *b, const void *maker)
+{
+    h->lr = (uint64_t)(uintptr_t)maker;
+    h->flags = b->flags;
+    h->size = b->size;
+    h->cpu = b->mem;
+    h->serial++;
+    /* No memory block yet, no part of a virtual pool, */
+    h->mb = NULL;
+    h->vp = NULL;
+    h->gpu = h->alias_off = 0;
+    h->alias = h->vpend = h->vraw = 0;
+    h->vbig = h->vwin[0] = h->vwin[1] = 0;
+    /* no levels left out, no memory given back, nothing noted. */
+    h->cut_lo = h->cut_hi = 0;
+    h->gb_bytes = 0;
+    h->warned = h->cmdmem = false;
+    __atomic_store_n(&h->state, 0, __ATOMIC_RELEASE);
+}
+
+/* Whether memory of a new pool that the game never wrote goes back to the
+   system until the GPU needs it (o2n/giveback.h): large ones for render
+   targets, or behind virtual pools, that the CPU may not touch. */
+static bool pool_gives_back(const NvnPoolBuilder *b)
+{
+    const uint32_t use = b->flags & (NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL);
+    const uint32_t kind =
+        b->flags & (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE);
+    return use && kind == NVN_POOL_CPU_NO_ACCESS && b->mem && b->size >= 4u << 20;
+}
+
+/* Whether the service thread maps it ahead (only with gpu_pool_premap). */
+static bool pool_premaps(const NvnPoolBuilder *b)
+{
+    const uintptr_t at = (uintptr_t)b->mem;
+    return o2n_premap_fits(b->flags, at, b->size) && !o2n_nvn_may_drop(at) &&
+           o2n_nvn_premap_offer();
+}
+
 /* A pool gets its number here. Its deko3d memory block comes at the first use
    (pool_gpu) or, for some kinds, at the end of this. */
 static bool nvnMemoryPoolInitialize(NvnPool *p, const NvnPoolBuilder *b)
 {
     FIRST("nvnMemoryPoolInitialize");
-    *p = (NvnPool){0};
-    uint32_t slot = take_slot(&g_nvn.pools[0].used, sizeof(g_nvn.pools[0]), NVN_MAX_POOLS);
+    const uint32_t slot = take_slot(&g_nvn.pools[0].used, sizeof(g_nvn.pools[0]), NVN_MAX_POOLS);
     if (!slot) {
+        *p = (NvnPool){0};
         O2N_ERR("NVN: the game has made all %u memory pools there can be", NVN_MAX_POOLS);
         return false;
     }
-    uint32_t top = __atomic_load_n(&g_nvn.pools_top, __ATOMIC_RELAXED);
-    while (top < slot && !__atomic_compare_exchange_n(&g_nvn.pools_top, &top, slot, true,
-                                                      __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
-    }
-    const uint32_t flags = b->flags;
-    const bool is_virtual = flags & NVN_POOL_VIRTUAL;
+    raise_to(&g_nvn.pools_top, slot);
+    pool_host_start(&g_nvn.pools[slot - 1], b, __builtin_return_address(0));
+    *p = (NvnPool){.magic = NVN_POOL_MAGIC, .slot = slot, .mem = b->mem, .size = b->size,
+                   .flags = b->flags};
 
-    /* Field by field: some belong to the service thread, and its lists of
-       blocks are empty already. */
-    NvnPoolHost *h = &g_nvn.pools[slot - 1];
-    h->flags = flags;
-    h->cpu = b->mem;
-    h->size = b->size;
-    h->lr = (uint64_t)(uintptr_t)__builtin_return_address(0);
-    h->mb = NULL;
-    h->gpu = 0;
-    h->vp = NULL;
-    h->vpend = 0;
-    h->vraw = 0;
-    h->vwin[0] = h->vwin[1] = h->vbig = 0;
-    h->cut_lo = h->cut_hi = 0; /* levels left out: none yet */
-    h->gb_bytes = 0;           /* nor memory given back */
-    h->alias_off = 0;
-    h->alias = 0;
-    h->warned = h->cmdmem = false;
-    h->serial++;
-    __atomic_store_n(&h->state, 0, __ATOMIC_RELEASE);
-    *p = (NvnPool){
-        .magic = NVN_POOL_MAGIC, .flags = flags, .mem = b->mem, .size = b->size, .slot = slot};
+    const bool is_virtual = b->flags & NVN_POOL_VIRTUAL;
     cpu_span_note(slot, is_virtual ? NULL : b->mem, b->size);
     O2N_INFO("NVN: new memory pool %u of 0x%lx bytes, storage at 0x%lx, flags 0x%x%s", slot,
-             (unsigned long)b->size, (unsigned long)(uintptr_t)b->mem, flags,
+             (unsigned long)b->size, (unsigned long)(uintptr_t)b->mem, b->flags,
              is_virtual ? " (virtual, with no GPU range before something uses it)" : "");
     if (!is_virtual) {
-        o2n_nvn_drop_check(slot, flags, b->mem, b->size);
+        o2n_nvn_drop_check(slot, b->flags, b->mem, b->size);
     }
-
-    /* Large pools for render targets, or behind virtual pools, that the CPU
-       may not touch: memory the game never wrote goes back to the system
-       until the GPU needs it (o2n/giveback.h). */
-    bool give_back = (flags & NVN_POOL_CPU_NO_ACCESS) &&
-                     (flags & (NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL)) &&
-                     !(flags & (NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE)) && b->mem &&
-                     b->size >= 0x400000u;
-    if (give_back) {
+    if (pool_gives_back(b)) {
         pool_block_call(slot, POOL_GIVE_BACK);
-    } else if (o2n_premap_fits(flags, (uintptr_t)b->mem, b->size) &&
-               !o2n_nvn_may_drop((uintptr_t)b->mem) && o2n_nvn_premap_offer()) {
-        pool_block_call(slot, POOL_PREMAP); /* only with gpu_pool_premap */
+    } else if (pool_premaps(b)) {
+        pool_block_call(slot, POOL_PREMAP);
     }
     return true;
 }
@@ -4599,38 +4608,49 @@ static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
 uint64_t g_nvn_top_freed_bytes[NVN_TOP_KINDS];
 uint32_t g_nvn_top_gen[NVN_TOP_KINDS], g_nvn_top_freed[NVN_TOP_KINDS];
 
+/* A texture goes that the census may have in its list of largest kinds. */
+static void top_kind_gone(const NvnTexHost *h)
+{
+    const uint32_t row = h->top_kind - 1u; /* 0 stands for none */
+    if (row < NVN_TOP_KINDS && COUNTED(g_nvn_top_gen[row]) == h->top_gen) {
+        COUNT(g_nvn_top_freed[row], 1);
+        COUNT(g_nvn_top_freed_bytes[row], h->bytes);
+    }
+}
+
+/* Slot `slot`, of host h, is free again once nothing draws with it. Queued
+   submits may still, and so may commands the game recorded and has yet to
+   submit (on the console they hold its address): the service thread keeps the
+   image for those (nvn_dk.c tex_fini). Only if that thread is stuck is the slot
+   freed here. */
+static void tex_slot_leave(uint32_t slot, NvnTexHost *h)
+{
+    NvnCall c = {.op = NC_TEX_FINI, .a = {slot}};
+    if (!post(&c, NULL, 0, 4) && rpc(&c)) {
+        h->ok = 0;
+        __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
+    }
+}
+
 static void nvnTextureFinalize(NvnTex *t)
 {
-    if (t->magic != NVN_TEX_MAGIC) {
-        t->magic = 0;
-        return;
-    }
-    tiled_drop(t, false);
-    nocpu_pend_tex_gone(t, false);
-    NvnCensus *k = nvn_census(t->pool);
-    COUNT(k->tex_freed, 1);
-    COUNT(k->tex_freed_bytes, t->storage_size);
-    NvnTexHost *h = nvn_tex_host(t->slot);
-    if (h) {
-        uint32_t kind = h->top_kind - 1u; /* its row in the census's list of largest kinds */
-        if (kind < NVN_TOP_KINDS && COUNTED(g_nvn_top_gen[kind]) == h->top_gen) {
-            COUNT(g_nvn_top_freed[kind], 1);
-            COUNT(g_nvn_top_freed_bytes[kind], h->bytes);
-        }
-        /* Queued submits may still draw with it, and so may commands the game
-           recorded and has yet to submit (on the console they hold its
-           address): the service thread keeps the image for those (nvn_dk.c
-           tex_fini). The slot is freed here only if that thread is stuck. */
-        NvnCall c = {.op = NC_TEX_FINI, .a = {t->slot}};
-        if (!post(&c, NULL, 0, 4) && rpc(&c)) {
-            h->ok = 0;
-            __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
+    if (t->magic == NVN_TEX_MAGIC) {
+        tiled_drop(t, false);
+        nocpu_pend_tex_gone(t, false);
+        NvnCensus *const of_pool = nvn_census(t->pool);
+        COUNT(of_pool->tex_freed, 1);
+        COUNT(of_pool->tex_freed_bytes, t->storage_size);
+        NvnTexHost *const h = nvn_tex_host(t->slot);
+        if (h) {
+            top_kind_gone(h);
+            tex_slot_leave(t->slot, h);
         }
     }
     t->magic = 0;
 }
 
-GETTER(nvnTextureGetWidth, NvnTex, int, o->width)
+GETTER(nvnTextureGetWidth,
+ NvnTex, int, o->width)
 GETTER(nvnTextureGetHeight, NvnTex, int, o->height)
 GETTER(nvnTextureGetFormat, NvnTex, int, (int)o->format)
 GETTER(nvnTextureGetFlags, NvnTex, int, (int)o->flags)
@@ -4763,53 +4783,69 @@ typedef struct {
     uint32_t texel, width, rows; /* bytes per texel; bytes per row of texels */
 } BlTex;
 
-/* Fills *b if region r of t can be read by the CPU: NULL, or the reason why
-   not. */
-static const char *bl_tex(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, BlTex *b)
+/* Bytes per texel of an NVN format, 0 if it has none for the CPU to read:
+   unknown, compressed blocks, or not 1, 2, 4, 8 or 16. */
+static uint32_t bl_texel(uint32_t format)
 {
-    if (!t || t->magic != NVN_TEX_MAGIC || !r || !t->pool || t->pool->magic != NVN_POOL_MAGIC ||
-        !t->pool->mem || t->off < 0) {
-        return "no texture, pool or region";
-    }
+    const O2nNvnFormat *const f = o2n_nvn_format(format);
+    uint32_t bw = 0, bh = 0;
+    const uint32_t bytes = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
+    const bool single = bw == 1 && bh == 1 && bytes <= 16 && (bytes & (bytes - 1)) == 0;
+    return single ? bytes : 0;
+}
+
+/* Whether [at, at + n) is a part of the first `size`. */
+static bool bl_inside(int32_t at, int32_t n, uint32_t size)
+{
+    return at >= 0 && n > 0 && (uint32_t)at + (uint32_t)n <= size;
+}
+
+/* What of t itself keeps the CPU from reading it, NULL if nothing does. */
+static const char *bl_tex_refused(const NvnTex *t)
+{
+    enum { FLAT = 1u << NVN_TARGET_2D | 1u << NVN_TARGET_RECTANGLE };
     if (t->pool->flags & NVN_POOL_CPU_NO_ACCESS) {
         return "its pool has no CPU access";
     }
     if (t->cut) {
         return "its larger levels are left out (texture_size)";
     }
-    if ((t->target != NVN_TARGET_2D && t->target != NVN_TARGET_RECTANGLE) || t->samples > 1 ||
-        (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET))) {
-        return "not a 2D texture of one sample";
+    const bool flat = t->target < 32 && (FLAT >> t->target & 1) && t->samples <= 1;
+    const bool blocks = !(t->flags & (NVN_TEX_LINEAR_RENDER_TARGET | NVN_TEX_LINEAR));
+    return flat && blocks ? NULL : "not a 2D texture of one sample";
+}
+
+/* Fills *b if region r of t can be read by the CPU: NULL, or the reason why
+   not. */
+static const char *bl_tex(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, BlTex *b)
+{
+    const NvnPool *const pool = t && t->magic == NVN_TEX_MAGIC ? t->pool : NULL;
+    if (!r || !pool || pool->magic != NVN_POOL_MAGIC || !pool->mem || t->off < 0) {
+        return "no texture, pool or region";
     }
-    if (v && (v->set & NVN_VIEW_LEVELS) && v->base_level) {
+    const char *const refused = bl_tex_refused(t);
+    if (refused) {
+        return refused;
+    }
+    const uint32_t set = v ? v->set : 0;
+    if ((set & NVN_VIEW_LEVELS) && v->base_level) {
         return "a level other than 0";
     }
-    /* The texture's format, and the one it is read in: single texels of the
-       same power of two bytes. */
-    uint32_t format[2] = {t->format, v && (v->set & NVN_VIEW_FORMAT) ? v->format : t->format};
-    uint32_t size[2];
-    for (int i = 0; i < 2; i++) {
-        const O2nNvnFormat *f = o2n_nvn_format(format[i]);
-        uint32_t bw = 0, bh = 0;
-        size[i] = f && f->image ? o2n_dk_format_block(f->image, &bw, &bh) : 0;
-        if (bw != 1 || bh != 1) {
-            size[i] = 0;
-        }
-    }
-    if (!size[0] || size[0] != size[1] || size[0] > 16 || (size[0] & (size[0] - 1))) {
+    const uint32_t texel = bl_texel(t->format);
+    if (!texel || ((set & NVN_VIEW_FORMAT) && bl_texel(v->format) != texel)) {
         return "its format has compressed blocks, or its view counts texels of another size";
     }
-    uint32_t w = at_least_one(t->width), h = at_least_one(t->height);
-    if (r->x < 0 || r->y < 0 || r->z != 0 || r->width <= 0 || r->height <= 0 || r->depth != 1 ||
-        (uint32_t)r->x + (uint32_t)r->width > w || (uint32_t)r->y + (uint32_t)r->height > h) {
+    const uint32_t width = at_least_one(t->width), rows = at_least_one(t->height);
+    if (!bl_inside(r->x, r->width, width) || !bl_inside(r->y, r->height, rows) ||
+        !bl_inside(r->z, r->depth, 1)) {
         return "part of the region is not in the texture, or not in layer 0";
     }
-    NvnTexHost *host = nvn_tex_host(t->slot);
-    if (!host || !host->ok || host->buffer) {
+    NvnTexHost *const h = nvn_tex_host(t->slot);
+    if (!h || !h->ok || h->buffer) {
         return "no deko3d image";
     }
-    *b = (BlTex){.h = host, .base = t->pool->mem + t->off, .texel = size[0],
-                 .width = w * size[0], .rows = h};
+    *b = (BlTex){
+        .h = h, .base = pool->mem + t->off, .texel = texel, .width = width * texel, .rows = rows};
     return NULL;
 }
 
@@ -6019,72 +6055,100 @@ static void code_pool_prekey(uint64_t cpu, const uint8_t *ctl)
 
 /* --- programs ---------------------------------------------------------------------------------- */
 
-/* The key of a shader the game sets. *c1, *c1n: where the CPU finds its own
-   constants, the end of the code area; 0 if it has none. False: it has no
-   key, and what it would draw is left out. */
-static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uint32_t *c1n)
+/* The code of a shader the game sets, as its control section tells. */
+typedef struct {
+    const uint8_t *code; /* where the CPU sees it */
+    uint32_t bytes;
+    uint32_t consts; /* where its own constants begin, `bytes` if it has none */
+} ShaderCode;
+
+/* False: this is no shader the runtime can use. */
+static bool shader_code(const NvnShaderData *sd, ShaderCode *s)
 {
-    *c1 = 0;
-    *c1n = 0;
-    const uint8_t *ctl = sd->control;
-    if (!ctl) {
+    const uint8_t *const section = sd->control;
+    if (!section) {
         return false;
     }
-    uint32_t magic = o2n_rd32(ctl), version = o2n_rd32(ctl + 4);
+    const uint32_t magic = o2n_rd32(section), version = o2n_rd32(section + 4);
     if (magic != CTL_MAGIC || version != CTL_VERSION) {
         ONCE("NVN: this is no shader control section of NVN2 (magic 0x%x, version 0x%x)", magic,
              version);
         return false;
     }
-    uint32_t ncode = o2n_rd32(ctl + 0x44), consts = o2n_rd32(ctl + 0x40);
-    const uint8_t *code =
-        ncode && ncode < (1u << 24) ? o2n_nvn_gpu_to_cpu(sd->data, ncode) : NULL;
-    if (!code) {
-        return false;
+    s->bytes = o2n_rd32(section + 0x44);
+    s->consts = o2n_rd32(section + 0x40);
+    s->consts = s->consts < s->bytes ? s->consts : s->bytes;
+    const bool sane = s->bytes && s->bytes < 1u << 24;
+    s->code = sane ? o2n_nvn_gpu_to_cpu(sd->data, s->bytes) : NULL;
+    return s->code != NULL;
+}
+
+/* A shader whose code the runtime gave back, set at an address it has no key
+   for: it may be a variant of one keyed before. */
+static bool shader_key_gone(const NvnShaderData *sd, const ShaderCode *s, const CtlHash *h,
+                            uint64_t *key)
+{
+    const uint64_t cpu = (uint64_t)(uintptr_t)s->code;
+    if (key_by_memory(cpu, s->bytes, h->family, key)) {
+        key_put(sd->data, s->bytes, h, *key, cpu, KEY_SET);
+        return true;
     }
-    uint64_t cpu = (uint64_t)(uintptr_t)code;
-    if (consts < ncode) {
-        *c1 = cpu + consts;
-        *c1n = ncode - consts;
-    } else {
-        consts = ncode;
+    LOG_SOME(8, O2N_ERR,
+             "NVN: a shader is set whose code (0x%lx, 0x%x bytes) the runtime gave back, "
+             "and its key is lost: what it draws is missing",
+             (unsigned long)cpu, s->bytes);
+    return false;
+}
+
+/* The service thread gets to know a shader that is set for the first time. With
+   its code: it copies the constants, and may then give the code's memory back
+   (may_go). NULL: it has them, and the code is gone already; what is left is to
+   fetch its translation. */
+static void shader_seen_call(const ShaderCode *s, uint64_t key, bool may_go)
+{
+    NvnCall c = {.op = NC_SHADER_SEEN, .a = {[3] = key, [4] = may_go}};
+    if (s) {
+        c.a[0] = (uint64_t)(uintptr_t)s->code;
+        c.a[1] = s->bytes;
+        c.a[2] = s->consts;
+    }
+    rpc(&c);
+}
+
+/* The key of a shader the game sets. *c1, *c1n: where the CPU finds its own
+   constants, the end of the code area; 0 if it has none. False: it has no
+   key, and what it would draw is left out. */
+static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uint32_t *c1n)
+{
+    ShaderCode s;
+    const bool usable = shader_code(sd, &s);
+    const uint64_t cpu = usable ? (uint64_t)(uintptr_t)s.code : 0;
+    *c1n = usable ? s.bytes - s.consts : 0;
+    *c1 = *c1n ? cpu + s.consts : 0;
+    if (!usable) {
+        return false;
     }
 
     CtlHash h;
     bool first = false;
-    ctl_hash(&h, ctl);
-    if (key_get(sd->data, ncode, h.all, key, &first)) {
+    ctl_hash(&h, sd->control);
+    if (key_get(sd->data, s.bytes, h.all, key, &first)) {
         if (first) {
-            /* The service thread has its constants, and its code is gone
-               already; what is left is to fetch its translation. */
-            NvnCall c = {.op = NC_SHADER_SEEN, .a = {0, 0, 0, *key, 0}};
-            rpc(&c);
+            shader_seen_call(NULL, *key, false);
         }
         return true;
     }
-    if (o2n_nvn_code_gone(cpu, ncode)) {
-        if (key_by_memory(cpu, ncode, h.family, key)) {
-            key_put(sd->data, ncode, &h, *key, cpu, KEY_SET);
-            return true;
-        }
-        static uint32_t lines;
-        if (__atomic_fetch_add(&lines, 1, __ATOMIC_RELAXED) < 8) {
-            O2N_ERR("NVN: a shader is set whose code (0x%lx, 0x%x bytes) the runtime gave back, "
-                    "and its key is lost: what it draws is missing",
-                    (unsigned long)cpu, ncode);
-        }
-        return false;
+    if (o2n_nvn_code_gone(cpu, s.bytes)) {
+        return shader_key_gone(sd, &s, &h, key);
     }
-    *key = shader_sha(&h, code, ncode);
-    bool may_go = o2n_nvn_may_drop(cpu);
-    if (key_put(sd->data, ncode, &h, *key, may_go ? cpu : 0, KEY_SET)) {
-        /* The service thread copies the constants, and then may give the
-           code's memory back (a[4]). */
-        NvnCall c = {.op = NC_SHADER_SEEN, .a = {cpu, ncode, consts, *key, may_go}};
-        rpc(&c);
-        if (may_go) {
-            code_pool_prekey(cpu, ctl);
-        }
+    *key = shader_sha(&h, s.code, s.bytes);
+    const bool may_go = o2n_nvn_may_drop(cpu);
+    if (!key_put(sd->data, s.bytes, &h, *key, may_go ? cpu : 0, KEY_SET)) {
+        return true;
+    }
+    shader_seen_call(&s, *key, may_go);
+    if (may_go) {
+        code_pool_prekey(cpu, sd->control);
     }
     return true;
 }
@@ -7263,52 +7327,64 @@ static uint64_t pair(int32_t lo, int32_t hi)
     return (uint32_t)lo | (uint64_t)(uint32_t)hi << 32;
 }
 
-static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
+/* Which thread presents: for the freeze samples (stall.c; its id now and then,
+   as it can change) and for the timing of its kernel calls (gate.c). */
+static void presenter_note(NvnWin *w)
 {
-    FIRST("nvnQueuePresentTexture");
-    const uint32_t queue = queue_slot(q);
-    const NvnWinHost *h = win_host(w);
-    if (!queue || !h) {
-        return;
-    }
-    ft_ev(FT_PRESENT, 0, 0);
-    /* Which thread presents: for the freeze samples (stall.c; now and then,
-       as it can change) and for the timing of its kernel calls (gate.c). */
-    if (w->presents++ % 256 == 0) {
-        uint64_t tid = 0;
-        if (R_SUCCEEDED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
-            __atomic_store_n(&g_o2n_gfx.present_tid, tid, __ATOMIC_RELAXED);
-        }
+    uint64_t tid = 0;
+    const bool due = w->presents % 256 == 0;
+    w->presents++;
+    if (due && R_SUCCEEDED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
+        __atomic_store_n(&g_o2n_gfx.present_tid, tid, __ATOMIC_RELAXED);
     }
     __atomic_store_n(&g_o2n_frame_tls, tls_self(), __ATOMIC_RELAXED);
     present_cpu_note();
+}
 
-    /* All that belongs to this present is read now, as the console does:
-       queued, it may run when the game has changed it for the next frame. */
-    const int32_t interval = h->interval;
-    present_limit(interval);
-    live_step();
+/* How long the display shall hold this present (NVN_PRESENT_PACK). */
+static uint64_t present_hold(void)
+{
     if (pgate_mine()) {
         /* Hidden frames do not present; if one does, it is over now. */
         __atomic_store_n(&g_pg_skip, 0u, __ATOMIC_RELEASE);
     }
-    uint64_t hold = nvn_pgate_group();
+    const uint64_t by_gate = nvn_pgate_group();
     const uint32_t steps = steps_take();
     if (g_fs_on) {
         COUNT(g_fs_presents, 1u);
     }
-    if (steps) { /* held as long as fps_limit asks for, whatever the gate said */
-        hold = NVN_PRESENT_PACK(g_fs.k_min, steps);
+    /* A frame of several steps: as long as fps_limit asks for, whatever the
+       gate said. */
+    return steps ? NVN_PRESENT_PACK(g_fs.k_min, steps) : by_gate;
+}
+
+static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
+{
+    FIRST("nvnQueuePresentTexture");
+    NvnCall c = {.op = NC_PRESENT, .a = {queue_slot(q), w->slot}};
+    const NvnWinHost *const h = win_host(w);
+    if (!c.a[0] || !h) {
+        return;
     }
-    NvnCall c = {.op = NC_PRESENT,
-                 .a = {queue, w->slot, pair(idx, interval), hold, pair(h->crop[0], h->crop[1]),
-                       pair(h->crop[2], h->crop[3])}};
+    ft_ev(FT_PRESENT, 0, 0);
+    presenter_note(w);
+
+    /* All that belongs to this present is read now, as the console does:
+       queued, it may run when the game has changed it for the next frame. */
+    const int32_t interval = h->interval;
+    c.a[2] = pair(idx, interval);
+    present_limit(interval);
+    live_step();
+    c.a[3] = present_hold();
+    c.a[4] = pair(h->crop[0], h->crop[1]);
+    c.a[5] = pair(h->crop[2], h->crop[3]);
     present_room();
     post_or_run(&c, NULL, 0, 3);
     present_pace();
 }
 
-/* --- command buffers: memory and recordings ----------------------------------------------------
+/* --- command buffers: memory and recordings
+ ----------------------------------------------------
  *
  * What the game records goes into its own command memory as records of ours
  * (Rec* in nvn_priv.h; the recorder is src/common/nvn_cmd.c) and is replayed
