@@ -7237,33 +7237,40 @@ static void ts_convert(uint64_t gpu)
     g_ts_done++;
 }
 
-/* Deals with every noted report whose list is over. */
+/* The list of entry i is over: what its report left in memory is used. */
+static void ts_take(uint32_t i)
+{
+    const TsPending *e = &g_ts[i % TS_PENDING];
+    if (ts_overwritten(i)) {
+        return;
+    }
+    if (e->count) {
+        sc_done(e);
+    }
+    if (e->ns) {
+        ts_convert(e->gpu + 8);
+    }
+}
+
+/* Deals with every noted report whose list is over. A queue's reports arrive
+   in their order: past its first open one that is not there yet, the queue
+   is not asked about again. */
 static void ts_poll(void)
 {
-    /* Queues whose oldest open report is not there yet: nor are their later
-       ones. */
-    uint32_t behind = 0;
+    uint32_t waiting = 0; /* a bit for each such queue */
     for (uint32_t i = g_ts_tail; i != g_ts_head; i++) {
         TsPending *e = &g_ts[i % TS_PENDING];
-        const uint32_t queue_bit = 1u << e->queue;
-        if (!e->gpu || (behind & queue_bit)) {
-            continue;
-        }
-        if (!e->fence || !ts_done(e)) {
-            behind |= queue_bit;
-            continue;
-        }
-        if (!ts_overwritten(i)) {
-            if (e->count) {
-                sc_done(e);
-            }
-            if (e->ns) {
-                ts_convert(e->gpu + 8);
+        const uint32_t queue = 1u << e->queue;
+        if (e->gpu && !(waiting & queue)) {
+            if (e->fence && ts_done(e)) {
+                ts_take(i);
+                e->gpu = 0;
+            } else {
+                waiting |= queue;
             }
         }
-        e->gpu = 0;
-    }
-    for (; g_ts_tail != g_ts_head && !g_ts[g_ts_tail % TS_PENDING].gpu; g_ts_tail++) {
+        /* The tail goes along while all before it are dealt with. */
+        g_ts_tail += i == g_ts_tail && !e->gpu;
     }
 }
 
