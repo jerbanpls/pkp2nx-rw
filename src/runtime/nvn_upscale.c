@@ -1175,8 +1175,8 @@ bool o2n_up_wants(uint32_t mode, O2nUpRect src, O2nUpRect dst, uint32_t nvn_form
     }
     /* RGBA8, RGBX8 and BGRA8, linear and sRGB. */
     static bool told;
-    const bool readable = colour_of(nvn_format) == COLOUR_BYTES || nvn_format == 0x6D || nvn_format == 0x37 ||
-                          nvn_format == 0x9A || nvn_format == 0x9C;
+    const bool readable = colour_of(nvn_format) == COLOUR_BYTES || nvn_format == 0x6D ||
+                          nvn_format == 0x37 || nvn_format == 0x9A || nvn_format == 0x9C;
     if (!readable && first_time(&told)) {
         O2N_INFO("NVN: upscale: the passes do not read window textures of format 0x%x; for "
                  "those the 2D engine goes on stretching the present",
