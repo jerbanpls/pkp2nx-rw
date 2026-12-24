@@ -2,11 +2,18 @@
 // Copyright (C) 2026 PKP2NX contributors
 #pragma once
 
+#include <filesystem>
 #include <string>
 
 // Paths as people type or paste them, and as they are shown.
 namespace o2n::gui
 {
+// Every text of the app is UTF-8, on Windows too; these two go between it and the system's paths.
+std::filesystem::path fromUtf8(const std::string& text);
+std::string toUtf8(const std::filesystem::path& path);
+// The text without blanks and line ends around it.
+std::string trimmed(const std::string& text);
+
 // Whether this runs under the Windows Subsystem for Linux.
 bool inWsl();
 // The path meant by the text, for this computer, or for one named by home and wsl.

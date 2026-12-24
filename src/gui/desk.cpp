@@ -20,6 +20,7 @@
 #include <optional>
 #include <set>
 #include <unordered_set>
+#include <utility>
 
 namespace o2n::desk
 {
@@ -62,6 +63,13 @@ int g_fontSemiBold = brls::FONT_INVALID;
 int g_fontMono     = brls::FONT_INVALID;
 int g_fontIcons    = brls::FONT_INVALID;
 
+// In the order createCursors makes them.
+enum Cursor
+{
+    ARROW,
+    HAND,
+    TYPING,
+};
 SDL_Cursor* g_cursors[3] = {nullptr, nullptr, nullptr};
 int g_activeCursor       = -1;
 
@@ -165,20 +173,24 @@ brls::View* topRoot()
     return stack.back()->getContentView();
 }
 
-bool isDescendantOf(brls::View* v, brls::View* root)
+// The view itself or the nearest one around it for which `is` holds.
+template <typename Is>
+brls::View* outward(brls::View* v, Is is)
 {
-    for (brls::View* p = v; p; p = p->getParent())
-    {
-        if (p == root)
-            return true;
-    }
-    return false;
+    while (v && !is(v))
+        v = v->getParent();
+    return v;
 }
 
-bool pointInView(brls::View* v, float x, float y)
+bool isDescendantOf(brls::View* v, brls::View* root)
 {
-    brls::Rect r = v->getFrame();
-    return x >= r.getMinX() && x <= r.getMaxX() && y >= r.getMinY() && y <= r.getMaxY();
+    return root && outward(v, [root](brls::View* p) { return p == root; });
+}
+
+bool pointInView(brls::View* v, const brls::Point& at)
+{
+    const brls::Rect r = v->getFrame();
+    return at.x >= r.getMinX() && at.x <= r.getMaxX() && at.y >= r.getMinY() && at.y <= r.getMaxY();
 }
 
 float videoScaleFactor()
@@ -221,279 +233,231 @@ void updateLogicalCanvas()
     }
 }
 
-std::string utf8Encode(uint32_t cp)
+// --- text, by its characters (UTF-8) ---------------------------------------
+
+bool startsCharacter(char c)
 {
-    std::string out;
-    if (cp <= 0x7F)
-    {
-        out.push_back(static_cast<char>(cp));
-    }
-    else if (cp <= 0x7FF)
-    {
-        out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-    else if (cp <= 0xFFFF)
-    {
-        out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-    else
-    {
-        out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-        out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-    }
-    return out;
+    return (static_cast<unsigned char>(c) & 0xC0) != 0x80;
 }
 
-size_t utf8Prev(const std::string& s, size_t pos)
+size_t characterBefore(const std::string& s, size_t at)
 {
-    if (pos == 0)
-        return 0;
-    --pos;
-    while (pos > 0 && (static_cast<unsigned char>(s[pos]) & 0xC0) == 0x80)
-        --pos;
-    return pos;
+    while (at > 0 && !startsCharacter(s[--at]))
+        ;
+    return at;
 }
 
-size_t utf8Next(const std::string& s, size_t pos)
+size_t characterAfter(const std::string& s, size_t at)
 {
-    if (pos >= s.size())
-        return s.size();
-    ++pos;
-    while (pos < s.size() && (static_cast<unsigned char>(s[pos]) & 0xC0) == 0x80)
-        ++pos;
-    return pos;
+    do
+        ++at;
+    while (at < s.size() && !startsCharacter(s[at]));
+    return std::min(at, s.size());
 }
 
-std::vector<size_t> utf8Offsets(const std::string& s)
+// Where each character begins, and the end.
+std::vector<size_t> characterPlaces(const std::string& s)
 {
-    std::vector<size_t> offs;
-    for (size_t i = 0; i < s.size(); i = utf8Next(s, i))
-        offs.push_back(i);
-    offs.push_back(s.size());
-    return offs;
+    std::vector<size_t> places;
+    for (size_t at = 0; at < s.size(); at = characterAfter(s, at))
+        places.push_back(at);
+    places.push_back(s.size());
+    return places;
 }
 
-std::string fitEnd(NVGcontext* vg, const std::string& s, float maxW)
+// What goes from a text that is too wide: its end, or a part of the middle, as
+// a path says most at its ends. A third of what stays is then in front.
+enum class Cut
 {
-    if (s.empty() || maxW <= 0.0f)
+    End,
+    Middle,
+};
+
+// The text, or as much of it as `room` holds with an ellipsis for the rest.
+std::string cutToFit(NVGcontext* vg, const std::string& text, float room, Cut cut)
+{
+    const auto fits = [vg, room](const std::string& s) {
+        return nvgTextBounds(vg, 0, 0, s.c_str(), nullptr, nullptr) <= room;
+    };
+    if (text.empty() || room <= 0.0f)
         return {};
-    if (nvgTextBounds(vg, 0, 0, s.c_str(), nullptr, nullptr) <= maxW)
-        return s;
-    const std::string ell = "\u2026";
-    auto offs             = utf8Offsets(s);
-    size_t lo = 0, hi = offs.size() - 1;
-    while (lo < hi)
+    if (fits(text))
+        return text;
+
+    const auto places    = characterPlaces(text);
+    const size_t count   = places.size() - 1;
+    const auto shortened = [&](size_t kept) {
+        const size_t front = cut == Cut::End ? kept : kept / 3;
+        const size_t back  = kept - front;
+        return text.substr(0, places[front]) + "\u2026" + text.substr(places[count - back]);
+    };
+    // Halves the span between a number of characters that fits and one that
+    // does not, as all of them. None counts as fitting: the ellipsis is always
+    // there.
+    size_t good = 0, bad = count;
+    while (bad - good > 1)
     {
-        size_t mid      = (lo + hi + 1) / 2;
-        std::string tryS = s.substr(0, offs[mid]) + ell;
-        if (nvgTextBounds(vg, 0, 0, tryS.c_str(), nullptr, nullptr) <= maxW)
-            lo = mid;
-        else
-            hi = mid - 1;
+        const size_t half = (good + bad) / 2;
+        (fits(shortened(half)) ? good : bad) = half;
     }
-    return s.substr(0, offs[lo]) + ell;
+    return shortened(good);
 }
 
-std::string fitMiddle(NVGcontext* vg, const std::string& s, float maxW)
+// --- fonts -----------------------------------------------------------------
+
+#if !defined(_WIN32) && !defined(__APPLE__)
+// What a command prints on its first line.
+std::string firstLineOf(const char* command)
 {
-    if (s.empty() || maxW <= 0.0f)
-        return {};
-    if (nvgTextBounds(vg, 0, 0, s.c_str(), nullptr, nullptr) <= maxW)
-        return s;
-    const std::string ell = "\u2026";
-    auto offs             = utf8Offsets(s);
-    size_t n              = offs.size() - 1;
-    size_t lo = 0, hi = n;
-    while (lo < hi)
+    char line[1024] = {};
+    if (FILE* out = popen(command, "r"))
     {
-        size_t keep = (lo + hi + 1) / 2;
-        size_t head = keep / 3;
-        size_t tail = keep - head;
-        std::string tryS = s.substr(0, offs[head]) + ell + s.substr(offs[n - tail]);
-        if (nvgTextBounds(vg, 0, 0, tryS.c_str(), nullptr, nullptr) <= maxW)
-            lo = keep;
-        else
-            hi = keep - 1;
+        if (!std::fgets(line, sizeof(line), out))
+            line[0] = '\0';
+        pclose(out);
     }
-    size_t head = lo / 3;
-    size_t tail = lo - head;
-    return s.substr(0, offs[head]) + ell + s.substr(offs[n - tail]);
+    line[std::strcspn(line, "\r\n")] = '\0';
+    return line;
 }
+#endif
 
-bool fileReadable(const std::string& path)
-{
-    std::ifstream in(path, std::ios::binary);
-    return static_cast<bool>(in);
-}
-
-std::string findSystemCjkFont()
+// Files that can have the system's Chinese, Japanese and Korean letters, the
+// best first.
+std::vector<std::string> cjkFontFiles()
 {
 #ifdef _WIN32
-    const char* root = std::getenv("SystemRoot");
-    std::string base = std::string(root && root[0] ? root : "C:\\Windows") + "\\Fonts\\";
-    const char* cands[] = {"YuGothR.ttc", "meiryo.ttc", "msgothic.ttc", "msyh.ttc", "malgun.ttf"};
-    for (const char* name : cands)
-    {
-        std::string p = base + name;
-        if (fileReadable(p))
-            return p;
-    }
+    const char* windows      = std::getenv("SystemRoot");
+    const std::string folder = std::string(windows && *windows ? windows : "C:\\Windows") + "\\Fonts\\";
+    std::vector<std::string> files;
+    for (const char* name : {"YuGothR.ttc", "meiryo.ttc", "msgothic.ttc", "msyh.ttc", "malgun.ttf"})
+        files.push_back(folder + name);
+    return files;
 #elif defined(__APPLE__)
-    const char* cands[] = {
+    return {
         "/System/Library/Fonts/Hiragino Sans GB.ttc",
-        "/System/Library/Fonts/\xe3\x83\x92\xe3\x83\xa9\xe3\x82\xae\xe3\x83\x8e\xe8\xa7\x92\xe3\x82\xb4\xe3\x82\xb7\xe3\x83\x83\xe3\x82\xaf W3.ttc",
+        // Hiragino Kaku Gothic, by its Japanese name
+        "/System/Library/Fonts/\xe3\x83\x92\xe3\x83\xa9\xe3\x82\xae\xe3\x83\x8e\xe8\xa7\x92"
+        "\xe3\x82\xb4\xe3\x82\xb7\xe3\x83\x83\xe3\x82\xaf W3.ttc",
         "/System/Library/Fonts/PingFang.ttc",
         "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
         "/Library/Fonts/Arial Unicode.ttf",
     };
-    for (const char* p : cands)
-    {
-        if (fileReadable(p))
-            return p;
-    }
 #else
-    const char* dirs[] = {
-        "/usr/share/fonts/noto-cjk/",
-        "/usr/share/fonts/opentype/noto/",
-        "/usr/share/fonts/google-noto-cjk/",
-        "/usr/share/fonts/google-noto-sans-cjk-fonts/",
+    // Noto where the distributions put it, then smaller fonts.
+    std::vector<std::string> files;
+    for (const char* folder : {"noto-cjk", "opentype/noto", "google-noto-cjk", "google-noto-sans-cjk-fonts"})
+    {
+        for (const char* name : {"NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf"})
+            files.push_back(std::string("/usr/share/fonts/") + folder + "/" + name);
+    }
+    for (const char* file : {"truetype/droid/DroidSansFallbackFull.ttf", "droid/DroidSansFallbackFull.ttf",
+                             "google-droid-sans-fonts/DroidSansFallbackFull.ttf",
+                             "truetype/wqy/wqy-microhei.ttc", "wenquanyi/wqy-microhei/wqy-microhei.ttc"})
+        files.push_back(std::string("/usr/share/fonts/") + file);
+    return files;
+#endif
+}
+
+// The first of them that is there, or "".
+std::string findSystemCjkFont()
+{
+    const auto readable = [](const std::string& file) {
+        return !file.empty() && std::ifstream(file, std::ios::binary).good();
     };
-    const char* names[] = {"NotoSansCJK-Regular.ttc", "NotoSansCJKjp-Regular.otf"};
-    for (const char* d : dirs)
+    for (const std::string& file : cjkFontFiles())
     {
-        for (const char* n : names)
-        {
-            std::string p = std::string(d) + n;
-            if (fileReadable(p))
-                return p;
-        }
+        if (readable(file))
+            return file;
     }
-    const char* extra[] = {
-        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/droid/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/google-droid-sans-fonts/DroidSansFallbackFull.ttf",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/wenquanyi/wqy-microhei/wqy-microhei.ttc",
-    };
-    for (const char* p : extra)
-    {
-        if (fileReadable(p))
-            return p;
-    }
-    FILE* f = popen("fc-match -f '%{file}' ':lang=ja' 2>/dev/null", "r");
-    if (f)
-    {
-        char buf[1024] = {};
-        if (std::fgets(buf, sizeof(buf), f))
-        {
-            std::string p(buf);
-            while (!p.empty() && (p.back() == '\n' || p.back() == '\r'))
-                p.pop_back();
-            pclose(f);
-            if (!p.empty() && fileReadable(p))
-                return p;
-        }
-        else
-        {
-            pclose(f);
-        }
-    }
+#if !defined(_WIN32) && !defined(__APPLE__)
+    // Somewhere else, then: fontconfig knows. Starting it takes time.
+    const std::string named = firstLineOf("fc-match -f '%{file}' ':lang=ja' 2>/dev/null");
+    if (readable(named))
+        return named;
 #endif
     return {};
 }
 
-void collectFocusables(brls::View* v, std::vector<brls::View*>& out)
+// --- what the pointer and the keyboard reach -------------------------------
+
+bool isShown(brls::View* v)
 {
-    if (!v || v->getVisibility() != brls::Visibility::VISIBLE || v->getAlpha() <= 0.0f)
-        return;
-    if (auto* p = dynamic_cast<Pressable*>(v))
-    {
-        if (p->isEnabled())
-            out.push_back(p);
-        return;
-    }
-    if (auto* tf = dynamic_cast<TextField*>(v))
-    {
-        out.push_back(tf);
-        return;
-    }
-    if (auto* box = dynamic_cast<brls::Box*>(v))
-    {
-        for (brls::View* child : box->getChildren())
-            collectFocusables(child, out);
-    }
+    return v && v->getVisibility() == brls::Visibility::VISIBLE && v->getAlpha() > 0.0f;
 }
 
-void scrollIntoView(brls::View* target)
+// The innermost shown view at a point; of two that overlap the later one,
+// which is drawn over the other.
+brls::View* hitTest(brls::View* v, const brls::Point& at)
 {
-    for (brls::View* p = target ? target->getParent() : nullptr; p; p = p->getParent())
-    {
-        if (auto* sf = dynamic_cast<brls::ScrollingFrame*>(p))
-        {
-            brls::Rect vis = sf->getFrame(); // on screen, as the target's frame is
-            brls::Rect tf  = target->getFrame();
-            float cur      = sf->getContentOffsetY();
-            if (tf.getMinY() < vis.getMinY() + gap::l)
-                sf->setContentOffsetY(std::max(0.0f, cur - (vis.getMinY() + gap::l - tf.getMinY())), true);
-            else if (tf.getMaxY() > vis.getMaxY() - gap::l)
-                sf->setContentOffsetY(std::max(0.0f, cur + (tf.getMaxY() - (vis.getMaxY() - gap::l))), true);
-            return;
-        }
-    }
-}
-
-void moveFocus(int delta)
-{
-    brls::View* root = topRoot();
-    if (!root)
-        return;
-    std::vector<brls::View*> list;
-    collectFocusables(root, list);
-    if (list.empty())
-        return;
-
-    brls::View* cur = brls::Application::getCurrentFocus();
-    int idx         = -1;
-    for (size_t i = 0; i < list.size(); ++i)
-    {
-        if (cur && isDescendantOf(cur, list[i]))
-        {
-            idx = static_cast<int>(i);
-            break;
-        }
-    }
-
-    int next = 0;
-    if (idx < 0)
-        next = (delta > 0) ? 0 : static_cast<int>(list.size()) - 1;
-    else
-        next = (idx + delta + static_cast<int>(list.size())) % static_cast<int>(list.size());
-
-    brls::Application::giveFocus(list[next]);
-    scrollIntoView(list[next]);
-}
-
-brls::View* hitTest(brls::View* v, float x, float y)
-{
-    if (!v || v->getVisibility() != brls::Visibility::VISIBLE || v->getAlpha() <= 0.0f)
+    if (!isShown(v) || !pointInView(v, at))
         return nullptr;
-    if (!pointInView(v, x, y))
-        return nullptr;
-    if (auto* box = dynamic_cast<brls::Box*>(v))
+    auto* box = dynamic_cast<brls::Box*>(v);
+    if (!box)
+        return v;
+    const auto& inside = box->getChildren();
+    for (size_t i = inside.size(); i-- > 0;)
     {
-        const auto& kids = box->getChildren();
-        for (auto it = kids.rbegin(); it != kids.rend(); ++it)
-        {
-            if (brls::View* hit = hitTest(*it, x, y))
-                return hit;
-        }
+        if (brls::View* hit = hitTest(inside[i], at))
+            return hit;
     }
     return v;
+}
+
+// The views Tab goes to, in their order. What is inside a control is a part of
+// it and no stop of its own.
+void addStops(brls::View* v, std::vector<brls::View*>& stops)
+{
+    if (!isShown(v))
+        return;
+    auto* control   = dynamic_cast<Pressable*>(v);
+    const bool stop = control ? control->isEnabled() : dynamic_cast<TextField*>(v) != nullptr;
+    if (stop)
+        stops.push_back(v);
+    auto* box = dynamic_cast<brls::Box*>(v);
+    if (stop || control || !box)
+        return;
+    for (brls::View* child : box->getChildren())
+        addStops(child, stops);
+}
+
+// Scrolls the page around a view so that it can be seen, with a little space.
+void scrollIntoView(brls::View* target)
+{
+    auto* page = dynamic_cast<brls::ScrollingFrame*>(outward(
+        target->getParent(), [](brls::View* p) { return dynamic_cast<brls::ScrollingFrame*>(p) != nullptr; }));
+    if (!page)
+        return;
+    const brls::Rect window = page->getFrame(), at = target->getFrame(); // both on the screen
+    const float above = window.getMinY() + gap::l - at.getMinY();
+    const float below = at.getMaxY() - (window.getMaxY() - gap::l);
+    if (above > 0.0f || below > 0.0f)
+        page->setContentOffsetY(std::max(0.0f, page->getContentOffsetY() + (above > 0.0f ? -above : below)), true);
+}
+
+// The view with the focus, if it is on the page or dialog on top.
+brls::View* focusOnTop()
+{
+    brls::View* focused = brls::Application::getCurrentFocus();
+    return isDescendantOf(focused, topRoot()) ? focused : nullptr;
+}
+
+// To the next stop (1) or the one before (-1), round the ends. With the focus
+// nowhere it comes in at the first or the last.
+void moveFocus(int step)
+{
+    std::vector<brls::View*> stops;
+    addStops(topRoot(), stops);
+    if (stops.empty())
+        return;
+    const int count = static_cast<int>(stops.size());
+    int from        = 0;
+    while (from < count && !isDescendantOf(brls::Application::getCurrentFocus(), stops[from]))
+        ++from;
+    if (from == count)
+        from = step > 0 ? -1 : 0;
+    brls::View* const to = stops[(from + step + count) % count];
+    brls::Application::giveFocus(to);
+    scrollIntoView(to);
 }
 
 void closeTopDialog(bool yes)
@@ -515,127 +479,114 @@ void closeTopDialog(bool yes)
     });
 }
 
-int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
+// Presses the control that has the focus, or starts typing in it. False if
+// there is none, or none the user can see.
+bool useFocused()
 {
-    if (!e)
-        return 1;
+    if (!g_focusVisible)
+        return false;
+    brls::View* const focused = focusOnTop();
+    if (auto* field = dynamic_cast<TextField*>(focused))
+    {
+        field->beginEdit();
+        return true;
+    }
+    auto* control = dynamic_cast<Pressable*>(focused);
+    if (!control || !control->isEnabled())
+        return false;
+    control->click();
+    return true;
+}
 
-    switch (e->type)
+// A key press while no field is typed into. Dialogs are answered after the
+// event: their views may not go while SDL and borealis are at work.
+void keyPressed(const SDL_Keysym& key)
+{
+    const auto step = [](int direction) {
+        // The first press only shows where the focus is.
+        if (g_focusVisible || !focusOnTop())
+            moveFocus(direction);
+        g_focusVisible = true;
+    };
+    switch (key.sym)
+    {
+    case SDLK_TAB:
+        step(key.mod & KMOD_SHIFT ? -1 : 1);
+        break;
+    case SDLK_DOWN:
+    case SDLK_RIGHT:
+        step(1);
+        break;
+    case SDLK_UP:
+    case SDLK_LEFT:
+        step(-1);
+        break;
+    case SDLK_SPACE:
+        useFocused();
+        break;
+    case SDLK_RETURN:
+    case SDLK_KP_ENTER:
+        if (!useFocused() && !g_dialogs.empty())
+            brls::sync([yes = g_dialogs.back().enterYes]() { closeTopDialog(yes); });
+        break;
+    case SDLK_ESCAPE:
+        if (!g_dialogs.empty())
+            brls::sync([]() { closeTopDialog(false); });
+        else if (g_escapeHandler)
+            brls::sync(g_escapeHandler);
+        break;
+    default:
+        break;
+    }
+}
+
+// Whether an event is the app's alone. Of the keyboard borealis gets nothing:
+// it would take the keys for a gamepad's buttons.
+bool keepFromBorealis(const SDL_Event& e)
+{
+    switch (e.type)
     {
     case SDL_QUIT:
-        if (!g_bypassClose && g_closeGuard && g_closeGuard())
-            return 0;
-        return 1;
-
-    case SDL_MOUSEMOTION:
-        g_mouse        = sdlToLogical(e->motion.x, e->motion.y);
-        g_mouseInside  = true;
-        g_focusVisible = false;
-        return 1;
+        return !g_bypassClose && g_closeGuard && g_closeGuard();
 
     case SDL_WINDOWEVENT:
-        if (e->window.event == SDL_WINDOWEVENT_LEAVE)
-            g_mouseInside = false;
-        return 1;
-
-    case SDL_MOUSEBUTTONDOWN:
-    {
+        g_mouseInside = g_mouseInside && e.window.event != SDL_WINDOWEVENT_LEAVE;
+        return false;
+    case SDL_MOUSEMOTION:
+        g_mouse        = sdlToLogical(e.motion.x, e.motion.y);
+        g_mouseInside  = true;
         g_focusVisible = false;
-        brls::Point pt = sdlToLogical(e->button.x, e->button.y);
-        if (g_editing && !pointInView(g_editing, pt.x, pt.y))
+        return false;
+    case SDL_MOUSEBUTTONDOWN:
+        g_focusVisible = false;
+        if (g_editing && !pointInView(g_editing, sdlToLogical(e.button.x, e.button.y)))
             g_editing->endEdit(true);
-        return 1;
-    }
+        return false;
 
     case SDL_TEXTINPUT:
         if (g_editing)
-        {
-            g_editing->handleText(e->text.text);
-            return 0;
-        }
-        return 1;
-
+            g_editing->handleText(e.text.text);
+        return g_editing != nullptr;
     case SDL_TEXTEDITING:
-        return g_editing ? 0 : 1;
-
+        return g_editing != nullptr;
     case SDL_KEYDOWN:
-    {
-        g_swallowedKeys.insert(e->key.keysym.scancode);
+        g_swallowedKeys.insert(e.key.keysym.scancode);
         if (g_editing)
-        {
-            g_editing->handleKey(*e);
-            return 0;
-        }
-
-        SDL_Keycode sym = e->key.keysym.sym;
-        bool shift      = (e->key.keysym.mod & KMOD_SHIFT) != 0;
-
-        if (sym == SDLK_TAB || sym == SDLK_UP || sym == SDLK_DOWN || sym == SDLK_LEFT ||
-            sym == SDLK_RIGHT)
-        {
-            int dir = ((sym == SDLK_TAB && !shift) || sym == SDLK_DOWN || sym == SDLK_RIGHT) ? 1 : -1;
-            brls::View* root = topRoot();
-            brls::View* cur  = brls::Application::getCurrentFocus();
-            bool hasFocusInRoot = cur && root && isDescendantOf(cur, root);
-            if (g_focusVisible || !hasFocusInRoot)
-                moveFocus(dir);
-            g_focusVisible = true;
-            return 0;
-        }
-
-        if (sym == SDLK_RETURN || sym == SDLK_KP_ENTER || sym == SDLK_SPACE)
-        {
-            bool handled = false;
-            if (g_focusVisible)
-            {
-                brls::View* cur = brls::Application::getCurrentFocus();
-                if (!cur || !isDescendantOf(cur, topRoot()))
-                    cur = nullptr;
-                if (auto* p = dynamic_cast<Pressable*>(cur))
-                {
-                    if (p->isEnabled())
-                    {
-                        p->click();
-                        handled = true;
-                    }
-                }
-                else if (auto* tf = dynamic_cast<TextField*>(cur))
-                {
-                    tf->beginEdit();
-                    handled = true;
-                }
-            }
-            if (!handled && sym != SDLK_SPACE && !g_dialogs.empty())
-            {
-                brls::sync([yes = g_dialogs.back().enterYes]() { closeTopDialog(yes); });
-            }
-            return 0;
-        }
-
-        if (sym == SDLK_ESCAPE)
-        {
-            if (!g_dialogs.empty())
-            {
-                brls::sync([]() { closeTopDialog(false); });
-            }
-            else if (g_escapeHandler)
-            {
-                auto fn = g_escapeHandler;
-                brls::sync([fn]() { fn(); });
-            }
-            return 0;
-        }
-        return 0;
-    }
-
-    case SDL_KEYUP:
-        if (g_swallowedKeys.erase(e->key.keysym.scancode) > 0)
-            return 0;
-        return 1;
-
+            g_editing->handleKey(e);
+        else
+            keyPressed(e.key.keysym);
+        return true;
+    case SDL_KEYUP: // goes where its press went
+        return g_swallowedKeys.erase(e.key.keysym.scancode) > 0;
     default:
-        return 1;
+        return false;
     }
+}
+
+// SDL asks about each event before it is queued: 0 drops it.
+int sdlEventFilter(void* /*userdata*/, SDL_Event* e)
+{
+    return e && keepFromBorealis(*e) ? 0 : 1;
 }
 
 class PageBody : public brls::Box
@@ -858,7 +809,6 @@ void loadFonts()
 
 void createCursors()
 {
-    // In the order the cursor in use is named by.
     constexpr SDL_SystemCursor kShapes[] = {SDL_SYSTEM_CURSOR_ARROW, SDL_SYSTEM_CURSOR_HAND,
                                             SDL_SYSTEM_CURSOR_IBEAM};
     int at = 0;
@@ -917,80 +867,65 @@ bool focusVisible()
 
 bool hovered(brls::View* v)
 {
-    if (!g_mouseInside || !v)
-        return false;
-    brls::View* root = topRoot();
-    if (!root || !isDescendantOf(v, root))
-        return false;
-    return pointInView(v, g_mouse.x, g_mouse.y);
+    return g_mouseInside && isDescendantOf(v, topRoot()) && pointInView(v, g_mouse);
 }
+
+namespace
+{
+// For whoever works on the look: what is under the pointer, from the inside out.
+void logLayout(brls::View* hit)
+{
+    static const bool wanted = std::getenv("O2N_GUI_LAYOUT") != nullptr;
+    if (!wanted)
+        return;
+    for (brls::View* v = hit; v; v = v->getParent())
+    {
+        const brls::Rect at = v->getFrame();
+        brls::Logger::info("layout {} {:.0f},{:.0f} {:.0f}x{:.0f}", v->describe(), at.getMinX(),
+                           at.getMinY(), at.getWidth(), at.getHeight());
+    }
+}
+
+// The cursor over a view: that of the control it is in, if that can be used.
+Cursor cursorOver(brls::View* hit)
+{
+    Cursor cursor = ARROW;
+    outward(hit, [&cursor](brls::View* v) {
+        if (auto* field = dynamic_cast<TextField*>(v))
+            cursor = field->getAlpha() > 0.99f ? TYPING : ARROW; // else it is switched off
+        else if (auto* control = dynamic_cast<Pressable*>(v))
+            cursor = control->isEnabled() ? HAND : ARROW;
+        return cursor != ARROW;
+    });
+    return cursor;
+}
+
+// The view's own tip, or that of the nearest one around it that has any.
+Tipped* tipOver(brls::View* hit)
+{
+    return dynamic_cast<Tipped*>(outward(hit, [](brls::View* v) {
+        auto* tipped = dynamic_cast<Tipped*>(v);
+        return tipped && !tipped->tip.empty();
+    }));
+}
+} // namespace
 
 void beginFrame(brls::View* root)
 {
     if (root != topRoot())
         return;
+    brls::View* const hit = g_mouseInside ? hitTest(root, g_mouse) : nullptr;
+    if (std::exchange(g_lastLayoutHit, hit) != hit)
+        logLayout(hit);
 
-    brls::View* hit = g_mouseInside ? hitTest(root, g_mouse.x, g_mouse.y) : nullptr;
-    if (hit != g_lastLayoutHit)
-    {
-        g_lastLayoutHit = hit;
-        if (std::getenv("O2N_GUI_LAYOUT"))
-        {
-            for (brls::View* p = hit; p; p = p->getParent())
-            {
-                brls::Rect r = p->getFrame();
-                brls::Logger::info("layout {} {:.0f},{:.0f} {:.0f}x{:.0f}", p->describe(), r.getMinX(),
-                                   r.getMinY(), r.getWidth(), r.getHeight());
-            }
-        }
-    }
+    const Cursor cursor = cursorOver(hit);
+    if (std::exchange(g_activeCursor, cursor) != cursor && g_cursors[cursor])
+        SDL_SetCursor(g_cursors[cursor]);
 
-    Tipped* tip    = nullptr;
-    int wantCursor = 0;
-    bool cursorSet = false;
-    for (brls::View* p = hit; p; p = p->getParent())
-    {
-        if (!tip)
-        {
-            if (auto* t = dynamic_cast<Tipped*>(p))
-            {
-                if (!t->tip.empty())
-                    tip = t;
-            }
-        }
-        if (!cursorSet)
-        {
-            if (auto* tf = dynamic_cast<TextField*>(p))
-            {
-                if (tf->getAlpha() > 0.99f)
-                {
-                    wantCursor = 2;
-                    cursorSet  = true;
-                }
-            }
-            else if (auto* pr = dynamic_cast<Pressable*>(p))
-            {
-                if (pr->isEnabled())
-                {
-                    wantCursor = 1;
-                    cursorSet  = true;
-                }
-            }
-        }
-    }
-
-    if (wantCursor != g_activeCursor)
-    {
-        g_activeCursor = wantCursor;
-        if (g_cursors[wantCursor])
-            SDL_SetCursor(g_cursors[wantCursor]);
-    }
-
-    if (tip != g_tipTarget)
-    {
-        g_tipTarget = tip;
-        g_tipSince  = nowSeconds();
-    }
+    // It shows some time after the pointer came.
+    Tipped* const tip = tipOver(hit);
+    if (std::exchange(g_tipTarget, tip) != tip)
+        g_tipSince = nowSeconds();
 }
 
 void drawOverlay(NVGcontext* vg, brls::View* root)
@@ -1048,7 +983,11 @@ void drawGlyph(NVGcontext* vg, uint32_t codepoint, float cx, float cy, float sz,
         return;
     Pen pen(vg, g_fontIcons, sz, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
     pen.ink(c);
-    pen.write(cx, cy, utf8Encode(codepoint));
+    // The font has its signs from U+E000 on, which UTF-8 writes in three bytes.
+    const char sign[] = {static_cast<char>(0xE0 | codepoint >> 12),
+                         static_cast<char>(0x80 | (codepoint >> 6 & 0x3F)),
+                         static_cast<char>(0x80 | (codepoint & 0x3F))};
+    pen.write(cx, cy, std::string(sign, sizeof(sign)));
 }
 
 Text::Text(const std::string& value, float sz, NVGcolor c, Face face)
@@ -1127,7 +1066,7 @@ void PathText::draw(NVGcontext* vg, float x, float y, float width, float height,
         return;
     Pen pen(vg, Face::Regular, fontSize);
     pen.ink(a(textColor));
-    pen.write(x, y + height / 2.0f, fitMiddle(vg, homeShort(path), width));
+    pen.write(x, y + height / 2.0f, cutToFit(vg, homeShort(path), width, Cut::Middle));
 }
 
 Icon::Icon(uint32_t cp, float sz, NVGcolor c) : iconSize(sz)
@@ -1295,51 +1234,54 @@ void Button::joinGroup(float width)
     setMinWidth(0.0f);
 }
 
-void Button::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-                  brls::FrameContext* ctx)
+namespace
 {
-    const NVGcolor down = nvgRGB(46, 58, 74);
-    const bool over     = enabled && hovered(this);
+// How a control's box is painted; without a colour that part is left out.
+struct Look
+{
     std::optional<NVGcolor> fill, border;
+};
+
+// The box of a button that can be used.
+Look buttonLook(Kind kind, bool over, bool pressed, bool selected)
+{
+    const NVGcolor down = nvgRGB(46, 58, 74), field = color::field();
     switch (kind)
     {
     case Kind::Primary:
-        fill = over && !pressed ? color::accentHover() : color::accent();
-        break;
+        return {over && !pressed ? color::accentHover() : color::accent(), {}};
     case Kind::Secondary:
-        fill   = pressed ? down : over ? nvgRGB(42, 52, 66) : color::field();
-        border = over ? nvgRGB(62, 78, 98) : color::line();
-        break;
+        return {pressed ? down : over ? nvgRGB(42, 52, 66) : field,
+                over ? nvgRGB(62, 78, 98) : color::line()};
     case Kind::Danger:
-        fill   = pressed ? down : over ? color::alpha(color::bad(), 0.14f) : color::field();
-        border = color::alpha(color::bad(), 0.45f);
-        break;
+        return {pressed ? down : over ? color::alpha(color::bad(), 0.14f) : field,
+                color::alpha(color::bad(), 0.45f)};
     case Kind::Ghost:
-        if (pressed)
-            fill = down;
-        else if (selected)
-            fill = nvgRGB(40, 50, 64);
-        else if (over)
-            fill = color::field();
         break;
     }
-    if (!enabled)
-    {
-        // All alike, but for those without a field of their own.
-        fill.reset();
-        border.reset();
-        if (kind != Kind::Ghost)
-        {
-            fill   = color::field();
-            border = color::line();
-        }
-    }
+    // Only words, until something happens to it.
+    if (pressed)
+        return {down, {}};
+    if (selected)
+        return {nvgRGB(40, 50, 64), {}};
+    return over ? Look{field, {}} : Look{};
+}
+} // namespace
+
+void Button::draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+                  brls::FrameContext* ctx)
+{
+    Look look;
+    if (enabled)
+        look = buttonLook(kind, hovered(this), pressed, selected);
+    else if (kind != Kind::Ghost) // switched off all kinds look alike
+        look = {color::field(), color::line()};
 
     const Area at{x, y, width, height};
-    if (fill)
-        fillBox(vg, at, CONTROL_RADIUS, a(*fill));
-    if (border)
-        strokeBox(vg, at.inset(0.5f), CONTROL_RADIUS, 1.0f, a(*border));
+    if (look.fill)
+        fillBox(vg, at, CONTROL_RADIUS, a(*look.fill));
+    if (look.border)
+        strokeBox(vg, at.inset(0.5f), CONTROL_RADIUS, 1.0f, a(*look.border));
     Pressable::draw(vg, x, y, width, height, style, ctx);
     ringIfFocused(this, vg, at);
 }
@@ -1485,8 +1427,8 @@ void EditLine::erase(bool before)
         set("");
         return;
     }
-    const size_t from = before ? utf8Prev(text, caret) : caret;
-    const size_t to   = before ? caret : utf8Next(text, caret);
+    const size_t from = before ? characterBefore(text, caret) : caret;
+    const size_t to   = before ? caret : characterAfter(text, caret);
     text.erase(from, to - from);
     caret = from;
 }
@@ -1503,7 +1445,7 @@ void EditLine::step(bool back)
     if (all)
         moveTo(back ? 0 : text.size());
     else
-        moveTo(back ? utf8Prev(text, caret) : utf8Next(text, caret));
+        moveTo(back ? characterBefore(text, caret) : characterAfter(text, caret));
 }
 
 TextField::TextField(const std::string& ph) : placeholder(ph)
@@ -1577,7 +1519,7 @@ std::string TextField::shown() const
     if (!secret)
         return line.text;
     std::string dots;
-    for (size_t i = 0; i < line.text.size(); i = utf8Next(line.text, i))
+    for (size_t i = 0; i < line.text.size(); i = characterAfter(line.text, i))
         dots += "\u2022";
     return dots;
 }
@@ -1589,7 +1531,7 @@ size_t TextField::caretFromX(float clickX)
     if (!vg)
         return line.text.size();
     const std::string drawn = shown();
-    const auto ends = utf8Offsets(drawn), places = utf8Offsets(line.text);
+    const auto ends = characterPlaces(drawn), places = characterPlaces(line.text);
     const float target = clickX - (lastX + TEXT_INSET) + scroll;
     Pen pen(vg, Face::Regular, size::body);
     float left = 0.0f;
@@ -1752,7 +1694,7 @@ void TextField::draw(NVGcontext* vg, float x, float y, float width, float height
         else
         {
             pen.ink(a(color::text()));
-            pen.write(left, at.middle(), fitMiddle(vg, homeShort(line.text), room));
+            pen.write(left, at.middle(), cutToFit(vg, homeShort(line.text), room, Cut::Middle));
         }
     }
 
@@ -1775,7 +1717,7 @@ void TextField::drawLine(NVGcontext* vg, float left, float middle, float room)
     Pen pen(vg, Face::Regular, size::body);
     const std::string drawn = shown();
     // The caret counts bytes of the text; a secret's dots have others.
-    const auto places = utf8Offsets(line.text), ends = utf8Offsets(drawn);
+    const auto places = characterPlaces(line.text), ends = characterPlaces(drawn);
     const auto place  = std::lower_bound(places.begin(), places.end(), line.caret);
     const float caretAt =
         pen.width(drawn, place == places.end() ? 0 : ends[place - places.begin()]);
@@ -2140,7 +2082,7 @@ void StatusLine::draw(NVGcontext* vg, float x, float y, float width, float heigh
         if (i + 1 == maxRows && more)
         {
             // Cut off here: the whole text is in the tip.
-            pen.write(x, middle, fitEnd(vg, row.start, room));
+            pen.write(x, middle, cutToFit(vg, row.start, room, Cut::End));
             tip = value;
         }
         else

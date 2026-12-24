@@ -75,9 +75,10 @@ class Page : public brls::ScrollingFrame
     bool handleVertical(brls::FocusDirection direction);
     bool stepScroll(int sign);
 
-    // While handleVertical asks a view for its neighbour: whether there was none.
-    bool probingEdge = false;
-    bool hitEdge     = false;
+    // Whether a view has a neighbour above or below in this page. While it is asked, the page
+    // answers for itself that it has none, and the question does not leave it.
+    bool hasNeighbour(brls::View* view, brls::FocusDirection direction);
+    bool asking = false;
 };
 
 // ---- Settings and dialogs ----

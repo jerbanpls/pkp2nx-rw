@@ -262,25 +262,40 @@ static struct {
     bool readable;
 } g_block;
 
-static bool block_at(uint64_t a, size_t n)
+static bool block_holds(uint64_t a, size_t n)
 {
-    if (a >= g_block.lo && a + n <= g_block.hi) {
-        return true;
-    }
-    MemoryInfo mi;
+    return a >= g_block.lo && a + n <= g_block.hi;
+}
+
+/* Asks for the block at an address. An error leaves an empty one. */
+static void block_ask(uint64_t a, size_t n)
+{
+    MemoryInfo mi = {0};
     u32 page;
     g_scan.queries++;
-    if (R_SUCCEEDED(svcQueryMemory(&mi, &page, a)) && a >= mi.addr &&
-        a + n <= mi.addr + mi.size) {
-        g_block.lo = mi.addr;
-        g_block.hi = mi.addr + mi.size;
-        g_block.readable = (mi.type == MemType_Heap /* 0x05: MapPhysicalMemory's */ ||
-                            (mi.type == MemType_ModuleCodeMutable && o2n_heap_inside(a, n))) &&
-                           (mi.perm & Perm_R) && mi.attr == 0;
-        return true;
+    if (R_FAILED(svcQueryMemory(&mi, &page, a))) {
+        mi.addr = mi.size = 0;
     }
-    g_block.lo = g_block.hi = 0;
-    return false;
+    /* MapPhysicalMemory's (0x05), or the heap inside the game's module. */
+    const bool heap = mi.type == MemType_Heap ||
+                      (mi.type == MemType_ModuleCodeMutable && o2n_heap_inside(a, n));
+    g_block.lo = mi.addr;
+    g_block.hi = mi.addr + mi.size;
+    g_block.readable = heap && (mi.perm & Perm_R) && mi.attr == 0;
+}
+
+/* Has [a, a + n) in g_block, asking the kernel only if it is not there yet.
+   False if it lies in no single block; none is remembered then. */
+static bool block_at(uint64_t a, size_t n)
+{
+    if (!block_holds(a, n)) {
+        block_ask(a, n);
+    }
+    if (!block_holds(a, n)) {
+        g_block.lo = g_block.hi = 0;
+        return false;
+    }
+    return true;
 }
 
 /* Only pages the kernel shows mapped, readable and not locked by an IPC
@@ -416,26 +431,32 @@ static void open_run_grow(uint64_t chunk)
     g_open.size += OWN_CHUNK;
 }
 
+/* What a chunk counts as; NULL for RAM compression's store and its reserve. Only
+   one that counts as read may be: reading one given back would map it again. */
+static uint64_t *own_tally(uint64_t c)
+{
+    if (in_a_pool(c, OWN_CHUNK)) {
+        return &g_own.pooled;
+    }
+    if (o2n_zram_in_store(c, OWN_CHUNK)) {
+        return NULL;
+    }
+    return o2n_gb_is_out(&g_o2n_gb, c) ? &g_own.out : &g_own.read;
+}
+
 /* Counts one chunk; true if it is all zero and may go. */
 static bool own_chunk(uint64_t c)
 {
-    if (in_a_pool(c, OWN_CHUNK)) {
-        g_own.pooled += OWN_CHUNK;
+    uint64_t *const tally = own_tally(c);
+    if (tally) {
+        *tally += OWN_CHUNK;
+    }
+    if (tally != &g_own.read) {
         return false;
     }
-    if (o2n_zram_in_store(c, OWN_CHUNK)) {
-        return false; /* RAM compression's store and its reserve */
-    }
-    const bool gone = o2n_gb_is_out(&g_o2n_gb, c);
-    *(gone ? &g_own.out : &g_own.read) += OWN_CHUNK;
-    if (gone) {
-        return false; /* given back; reading it would map it again */
-    }
     const int zero = own_chunk_zero(c);
-    if (zero < 0) {
-        g_own.unread += OWN_CHUNK;
-    } else if (zero) {
-        g_own.zero += OWN_CHUNK;
+    if (zero) {
+        *(zero > 0 ? &g_own.zero : &g_own.unread) += OWN_CHUNK;
     }
     return zero > 0;
 }
