@@ -15,7 +15,7 @@
  * carrier) and then told its real address. The same way textures of ordinary
  * pools can be put in mappings made here (struct NvnXImg).
  *
- * All on the service thread. Game threads look at vpend and g_nvn_vp_runs. */
+ * All on the service thread. Game threads look at virt.pending and g_nvn_vp_runs. */
 
 #include <stdlib.h>
 #include <string.h>
@@ -120,11 +120,7 @@ struct NvnXImg {
     } view[XVIEWS];
 };
 
-/* What the self-test found, or the settings (nvn_priv.h). */
-uint8_t g_nvn_vp_mode;
-uint8_t g_nvn_vp_rekind;
-uint8_t g_nvn_ximg_test;
-uint8_t g_nvn_ximg_offpage;
+NvnTested g_nvn_tested;
 
 static struct {
     bool looked;
@@ -248,7 +244,7 @@ static void run_add(NvnPoolHost *v, struct NvnVPool *vp, const VpRun *e)
 {
     vp->run[vp->n++] = *e;
     if (!e->views) {
-        __atomic_add_fetch(&v->vpend, 1, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&v->virt.pending, 1, __ATOMIC_RELEASE);
     }
     __atomic_add_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
 }
@@ -362,7 +358,7 @@ static void run_drop(NvnPoolHost *v, struct NvnVPool *vp, uint32_t i)
         }
         nvMapClose(&e.map);
     } else {
-        __atomic_sub_fetch(&v->vpend, 1, __ATOMIC_RELEASE);
+        __atomic_sub_fetch(&v->virt.pending, 1, __ATOMIC_RELEASE);
     }
     __atomic_sub_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
 }
@@ -395,14 +391,14 @@ static void run_cut(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, uint32_t
 /* While runs are replaced, the counts game threads look at must not reach 0. */
 static void counts_hold(NvnPoolHost *v)
 {
-    __atomic_add_fetch(&v->vpend, 1, __ATOMIC_ACQ_REL);
+    __atomic_add_fetch(&v->virt.pending, 1, __ATOMIC_ACQ_REL);
     __atomic_add_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
 }
 
 static void counts_release(NvnPoolHost *v)
 {
     __atomic_sub_fetch(&g_nvn_vp_runs, 1, __ATOMIC_RELAXED);
-    __atomic_sub_fetch(&v->vpend, 1, __ATOMIC_RELEASE);
+    __atomic_sub_fetch(&v->virt.pending, 1, __ATOMIC_RELEASE);
 }
 
 /* Maps what waits in the windows [lo, hi) touches. An error leaves the rest
@@ -441,12 +437,12 @@ uint32_t o2n_nvn_vpool_ensure(uint32_t slot, uint64_t off, uint64_t size)
     /* For the log: the windows and the largest range ever asked for. */
     const uint64_t last = (off + bytes - 1) / VP_WINDOW;
     for (uint64_t w = off / VP_WINDOW; w <= last && w < 128; w++) {
-        v->vwin[w / 64] |= 1ull << w % 64;
+        v->virt.asked[w / 64] |= 1ull << w % 64;
     }
-    v->vbig = size > v->vbig ? size : v->vbig;
+    v->virt.largest = size > v->virt.largest ? size : v->virt.largest;
 
-    struct NvnVPool *const vp = v->vp;
-    if (!vp || off >= vp->span || !__atomic_load_n(&v->vpend, __ATOMIC_ACQUIRE)) {
+    struct NvnVPool *const vp = v->virt.pool;
+    if (!vp || off >= vp->span || !__atomic_load_n(&v->virt.pending, __ATOMIC_ACQUIRE)) {
         return 0;
     }
     counts_hold(v);
@@ -499,13 +495,13 @@ static NvnPoolHost *request_source(uint32_t slot, uint32_t from)
    such a pool: it may only say the same again. */
 static uint32_t alias_again(uint32_t slot, const NvnPoolHost *v, const NvnVmapReq *q)
 {
-    const bool same = q->pslot == v->alias && q->poff == q->voff + (int64_t)v->alias_off;
+    const bool same = q->pslot == v->virt.alias && q->poff == q->voff + (int64_t)v->virt.alias_off;
     if (same || !q->pslot) {
         return 0;
     }
     ONCE("NVN: virtual memory pool %u already stands for pool %u + 0x%lx; to move it to pool %u + "
          "0x%lx at 0x%lx takes GPU page mapping, which is off; not done",
-         slot, v->alias, UL(v->alias_off), q->pslot, UL(q->poff), UL(q->voff));
+         slot, v->virt.alias, UL(v->virt.alias_off), q->pslot, UL(q->poff), UL(q->voff));
     return k_fail;
 }
 
@@ -530,8 +526,8 @@ static uint32_t alias_make(uint32_t slot, NvnPoolHost *v, const NvnVmapReq *q, u
              slot, UL(q->size), UL(q->voff));
         return k_fail;
     }
-    v->alias = q->pslot;
-    v->alias_off = (uint64_t)q->poff;
+    v->virt.alias = q->pslot;
+    v->virt.alias_off = (uint64_t)q->poff;
     v->cpu = p->cpu + q->poff;
     /* Last: a game thread takes a pool without the flag for one with memory. */
     v->flags &= ~NVN_POOL_VIRTUAL;
@@ -597,7 +593,8 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
        from is one the CPU or the GPU never touches; not if the game has an
        address in v, as nothing here sees what it does with that. */
     const bool can_wait = (p->flags & (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_GPU_NO_ACCESS)) &&
-                          g_nvn_gb_test != 2 && !__atomic_load_n(&v->vraw, __ATOMIC_ACQUIRE);
+                          g_nvn_tested.giveback != 2 &&
+                          !__atomic_load_n(&v->virt.told, __ATOMIC_ACQUIRE);
     const uint64_t without =
         can_wait ? o2n_nvn_uncommitted((uintptr_t)(p->cpu + r.poff), r.size) : 0;
     if (!without) {
@@ -617,9 +614,9 @@ static uint32_t vmap_one(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, con
 uint32_t o2n_nvn_vmap(uint32_t slot, const NvnVmapReq *q, uint32_t n)
 {
     NvnPoolHost *const v = &g_nvn.pools[slot - 1];
-    const bool alias = v->alias;
-    if (!alias && !v->vp) {
-        if (g_nvn_vp_mode == 2 && !__atomic_load_n(&v->state, __ATOMIC_ACQUIRE)) {
+    const bool alias = v->virt.alias;
+    if (!alias && !v->virt.pool) {
+        if (g_nvn_tested.vpool == 2 && !__atomic_load_n(&v->state, __ATOMIC_ACQUIRE)) {
             return alias_make(slot, v, q, n);
         }
         ONCE("NVN: MapVirtual into pool %u is refused: it has no GPU range", slot);
@@ -631,7 +628,7 @@ uint32_t o2n_nvn_vmap(uint32_t slot, const NvnVmapReq *q, uint32_t n)
             request_log(slot, &q[i]);
             rc = alias_again(slot, v, &q[i]);
         } else {
-            rc = vmap_one(slot, v, v->vp, &q[i]);
+            rc = vmap_one(slot, v, v->virt.pool, &q[i]);
         }
     }
     return rc;
@@ -671,7 +668,7 @@ static struct NvnVPool *vpool_make(uint32_t slot, uint64_t size)
 
 uint32_t o2n_nvn_vpool_reserve(uint32_t slot)
 {
-    if (g_nvn_vp_mode == 2) {
+    if (g_nvn_tested.vpool == 2) {
         /* No state: o2n_nvn_vmap may yet make an alias of it. */
         ONCE_INFO("NVN: virtual memory pool %u stays without a GPU range, as GPU page mapping "
                   "failed in the self-test at boot: it is usable once one physical pool fills all "
@@ -682,7 +679,7 @@ uint32_t o2n_nvn_vpool_reserve(uint32_t slot)
     NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     struct NvnVPool *const vp = vpool_make(slot, h->size);
     if (vp) {
-        h->vp = vp;
+        h->virt.pool = vp;
         h->mb = NULL;
         h->gpu = vp->at[VIEW_LINEAR];
         o2n_nvn_gpu_span_add(slot, h->gpu, h->size, 0);
@@ -708,7 +705,7 @@ static bool source_gone(uint32_t slot)
         __atomic_load_n(&g_nvn_vp_runs, __ATOMIC_RELAXED) ? nvn_pools_top() : 0;
     for (uint32_t s = 1; s <= top; s++) {
         NvnPoolHost *const v = &g_nvn.pools[s - 1];
-        struct NvnVPool *const vp = v->vp;
+        struct NvnVPool *const vp = v->virt.pool;
         uint32_t i = 0;
         while (vp) {
             while (i < vp->n && vp->run[i].r.pslot != slot) {
@@ -754,7 +751,7 @@ static void ranges_free(uint32_t slot, const struct NvnVPool *vp)
 /* What a virtual pool had. idle: the GPU has been waited for already. */
 static void vpool_free(uint32_t slot, NvnPoolHost *h, bool idle)
 {
-    struct NvnVPool *const vp = h->vp;
+    struct NvnVPool *const vp = h->virt.pool;
     if (vp->n && !idle) {
         queues_wait();
     }
@@ -762,7 +759,7 @@ static void vpool_free(uint32_t slot, NvnPoolHost *h, bool idle)
         run_drop(h, vp, left - 1);
     }
     ranges_free(slot, vp);
-    h->vp = NULL;
+    h->virt.pool = NULL;
     free(vp->run);
     free(vp->kinds);
     free(vp);
@@ -772,13 +769,13 @@ void o2n_nvn_vpool_destroy(uint32_t slot)
 {
     NvnPoolHost *const h = &g_nvn.pools[slot - 1];
     const bool idle = source_gone(slot);
-    if (h->vp) {
+    if (h->virt.pool) {
         vpool_free(slot, h, idle);
     }
-    if (h->alias) { /* it goes back to a virtual pool without memory */
+    if (h->virt.alias) { /* it goes back to a virtual pool without memory */
         h->flags |= NVN_POOL_VIRTUAL;
         h->cpu = NULL;
-        h->alias = h->alias_off = 0;
+        h->virt.alias = h->virt.alias_off = 0;
     }
 }
 
@@ -863,7 +860,7 @@ static const char *depth_pages(uint32_t slot, const NvnPoolHost *h, struct NvnVP
                                uint64_t off, uint64_t size, uint8_t kind)
 {
     const uint64_t end = (off + size + PAGE_REST) & ~PAGE_REST;
-    if (g_nvn_vp_rekind == 2) {
+    if (g_nvn_tested.rekind == 2) {
         return "it failed in the self-test at boot";
     }
     if (off & PAGE_REST) {
@@ -965,18 +962,18 @@ static bool image_place(DkImage *img, uint64_t gpu, uint8_t kind)
 bool o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t slot, uint64_t off)
 {
     NvnPoolHost *const h = &g_nvn.pools[slot - 1];
-    struct NvnVPool *const vp = h->vp;
+    struct NvnVPool *const vp = h->virt.pool;
     const int kind = vp ? carrier_image(img, l) : -1;
     if (kind < 0) {
         return false;
     }
     /* What is mapped from now on may be behind a texture: it must not wait. */
-    __atomic_store_n(&h->vraw, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&h->virt.told, 1, __ATOMIC_RELEASE);
     const uint64_t size = dkImageLayoutGetSize(l);
     (void)o2n_nvn_vpool_ensure(slot, off, size);
     bool good;
     const uint64_t gpu = tex_address(slot, h, vp, off, size, (uint8_t)kind, &good);
-    if ((!good && g_nvn_vp_rekind == 3) || !image_place(img, gpu, (uint8_t)kind)) {
+    if ((!good && g_nvn_tested.rekind == 3) || !image_place(img, gpu, (uint8_t)kind)) {
         return false;
     }
     static uint32_t told;
@@ -991,7 +988,8 @@ bool o2n_nvn_vtex(DkImage *img, const DkImageLayout *l, uint32_t slot, uint64_t 
 
 bool o2n_nvn_vtex_kind_kept(const DkImageLayout *l, uint32_t slot, uint64_t off)
 {
-    const struct NvnVPool *const vp = slot - 1 < NVN_MAX_POOLS ? g_nvn.pools[slot - 1].vp : NULL;
+    const struct NvnVPool *const vp =
+        slot - 1 < NVN_MAX_POOLS ? g_nvn.pools[slot - 1].virt.pool : NULL;
     const uint8_t kind = layout_kind(l);
     if (!vp || !vp->kinds || !kind_is_depth(kind) || (off & PAGE_REST)) {
         return false;
@@ -1051,7 +1049,7 @@ static bool own_handle(uint32_t slot, struct NvnXImg *x, uint8_t *cpu, bool cpu_
 struct NvnXImg *o2n_nvn_ximg_create(uint32_t slot, DkMemBlock mb, uint8_t *cpu, uint64_t size,
                                     uint32_t flags)
 {
-    const bool space = gpu_space(), broken = g_nvn_ximg_test == 2;
+    const bool space = gpu_space(), broken = g_nvn_tested.ximg == 2;
     if (broken) {
         ONCE("NVN: memory pool %u: draws go without its textures: deko3d made no image mappings "
              "for it, and those of the runtime failed in the self-test at boot",
@@ -1238,7 +1236,7 @@ bool o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot, struc
         return false;
     }
     const bool depth = kind_is_depth((uint8_t)kind);
-    if (depth && g_nvn_vp_rekind == 2) {
+    if (depth && g_nvn_tested.rekind == 2) {
         ONCE("NVN: a depth texture not drawn: its page kind 0x%x cannot be set in memory pool %u, "
              "which the test at boot showed",
              kind, slot);

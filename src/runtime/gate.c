@@ -366,16 +366,20 @@ static int32_t fold_core(int32_t core, int32_t prio)
     return __builtin_ctzll(others);
 }
 
+/* Every core of the mask the process does not have goes to its number modulo
+   3, as in fold_core, but for all of them at once: each step brings the bits
+   half as far down as the step before. */
 static uint64_t fold_mask(uint64_t mask, int32_t prio)
 {
     const uint64_t real = mask & (APP_CORES | (g_o2n_gate.core3 ? bit(3) : 0));
-    const uint64_t main = bit((uint32_t)g_o2n_gate.main_core);
-    uint64_t folded = 0;
-    for (uint64_t rest = (mask & ~real) >> 3; rest; rest >>= 3) {
-        folded |= rest & APP_CORES;
+    uint64_t folded = mask & ~real;
+    for (uint32_t cores = 3 * 16; cores >= 3; cores /= 2) {
+        folded |= folded >> cores;
     }
-    if ((folded & main) && !(real & main) && rivals_main(prio)) {
-        folded = (folded & ~main) | cores_beside_main();
+    folded &= APP_CORES;
+    const uint64_t main = bit((uint32_t)g_o2n_gate.main_core);
+    if ((folded & ~real & main) && rivals_main(prio)) {
+        folded = (folded ^ main) | cores_beside_main();
     }
     return real | folded;
 }
@@ -584,36 +588,49 @@ static bool tell_lazy(MemoryInfo *mi, uint64_t addr)
     return true;
 }
 
-static void tell_memory(MemoryInfo *mi, uint64_t addr)
+/* Takes the hidden ranges out of the block mi around addr: the kernel merges
+   heap blocks, so one can run into a hidden range on either side. An address
+   in such a range gets the range, as a block nothing can be done with. */
+static void tell_hidden(MemoryInfo *mi, uint64_t addr)
 {
-    const O2nGateConfig *g = &g_o2n_gate;
-    if (g->lazy && tell_lazy(mi, addr)) {
-        return;
-    }
-    const O2nGateModule *hidden = g->hidden, *hidden_end = hidden + g->hidden_count;
-    for (const O2nGateModule *h = hidden; h < hidden_end; h++) {
-        if (addr >= h->start && addr < h->end) {
+    uint64_t start = mi->addr, end = start + mi->size;
+    for (uint32_t i = 0; i < g_o2n_gate.hidden_count; i++) {
+        const O2nGateModule *const h = &g_o2n_gate.hidden[i];
+        if (h->end <= addr) {
+            start = start < h->end ? h->end : start;
+        } else if (h->start > addr) {
+            end = end > h->start ? h->start : end;
+        } else {
             set_block(mi, h->start, h->end, STATE_INACCESSIBLE, Perm_None);
             return;
         }
     }
-    /* The kernel merges heap blocks, so one may run into a hidden range. */
-    for (const O2nGateModule *h = hidden; h < hidden_end; h++) {
-        const uint64_t end = mi->addr + mi->size;
-        if (h->end <= addr && mi->addr < h->end) {
-            mi->addr = h->end;
-            mi->size = end - h->end;
-        } else if (h->start > addr && end > h->start) {
-            mi->size = h->start - mi->addr;
-        }
+    mi->addr = start;
+    mi->size = end - start;
+}
+
+/* The game's modules were loaded as an NRO's are; it expects a program's. */
+static u32 program_type(u32 type)
+{
+    switch (type) {
+    case MemType_ModuleCodeStatic:
+        return STATE_CODE;
+    case MemType_ModuleCodeMutable:
+        return STATE_CODE_DATA;
+    default:
+        return type;
     }
-    /* The game's modules were loaded as an NRO's are; it expects a program's. */
+}
+
+static void tell_memory(MemoryInfo *mi, uint64_t addr)
+{
+    const O2nGateConfig *const g = &g_o2n_gate;
+    if (g->lazy && tell_lazy(mi, addr)) {
+        return;
+    }
+    tell_hidden(mi, addr);
     if (addr >= g->modules_start && addr < g->modules_end) {
-        if (mi->type == MemType_ModuleCodeStatic) {
-            mi->type = STATE_CODE;
-        } else if (mi->type == MemType_ModuleCodeMutable) {
-            mi->type = STATE_CODE_DATA;
-        }
+        mi->type = program_type(mi->type);
     }
 }
 
@@ -1427,36 +1444,46 @@ static uint64_t given_back_mib(void)
     return get64(&g_o2n_gb.out) >> 20;
 }
 
-/* A map that failed for want of memory waits for reclaim passes: the game's
-   console has far more memory, and its heap holds pages it never wrote. When
-   two passes found nothing the game gets the failure (an SDK may map until one
-   fails and then trim its caches). */
-static void phys_wait(Call *c)
+/* Makes a map that failed for want of memory again after each wait for a
+   reclaim pass: the game's console has far more memory, and its heap holds
+   pages it never wrote. When two passes found nothing the game gets the
+   failure (an SDK may map until one fails and then trim its caches). Returns
+   how often the map was made again. */
+static uint32_t phys_again(Call *c)
 {
-    static uint32_t told;
-    const uint32_t empty = __atomic_load_n(&g_o2n_commit.oom_empty, __ATOMIC_ACQUIRE);
-    uint32_t tries = 0;
-    for (uint32_t timed = 0;
-         o2n_commit_rc_waits((uint32_t)c->r[0]) && timed < O2N_COMMIT_OOM_TRIES &&
-         __atomic_load_n(&g_o2n_commit.oom_empty, __ATOMIC_ACQUIRE) - empty < 2;
-         tries++) {
+    const uint32_t *const empty = &g_o2n_commit.oom_empty;
+    const uint32_t empty_before = __atomic_load_n(empty, __ATOMIC_ACQUIRE);
+    uint32_t again = 0, timed = 0;
+    while (o2n_commit_rc_waits((uint32_t)c->r[0]) && timed < O2N_COMMIT_OOM_TRIES) {
+        if (__atomic_load_n(empty, __ATOMIC_ACQUIRE) - empty_before >= 2) {
+            break;
+        }
         timed += o2n_commit_oom_wait(&g_o2n_commit);
         o2n_memcpy(c->r, c->in, 8 * sizeof(uint64_t));
         pass_on(c);
+        again++;
     }
+    return again;
+}
+
+static void phys_wait(Call *c)
+{
+    const uint32_t tries = phys_again(c);
     if (!tries) {
         return;
     }
+    static uint32_t told;
     const bool ok = succeeded(c);
     add64(ok ? &g_o2n_gate_phys.oom_waited : &g_o2n_gate_phys.oom_failed, 1);
-    if (count_one(&told) < PHYS_FAIL_LINES) {
-        char where[48];
-        describe_site(c, where);
-        O2N_INFO("game memory: a MapPhysicalMemory(0x%lx, %lu KiB) that was short of memory, "
-                 "called at %s, %s after %u waits for a reclaim pass, each up to %u ms",
-                 LU(c->in[0]), LU(c->in[1] >> 10), where, ok ? "succeeded" : "still failed", tries,
-                 (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000u));
+    if (count_one(&told) >= PHYS_FAIL_LINES) {
+        return;
     }
+    char where[48];
+    describe_site(c, where);
+    O2N_INFO("game memory: a MapPhysicalMemory(0x%lx, %lu KiB) that was short of memory, "
+             "called at %s, %s after %u waits for a reclaim pass, each up to %u ms",
+             LU(c->in[0]), LU(c->in[1] >> 10), where, ok ? "succeeded" : "still failed", tries,
+             (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000u));
 }
 
 static void phys_failed(const Call *c)
