@@ -680,22 +680,49 @@ static uint64_t arg_size(const MemArg *a, const uint64_t *r)
     return a->size == FIXED ? a->unit : r[a->size] * a->unit;
 }
 
-/* What a GPU-only pool or a reclaim gave back in the range. A map that fails
-   for want of memory waits for a reclaim pass, as the exception entry does.
-   This thread's in-flight slot keeps the pass off its arguments. */
-static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
+/* A range to map, and one try at it. */
+typedef struct {
+    uint64_t addr, size;
+    uint64_t failed_at; /* the chunk, where the try tells */
+} MapJob;
+typedef uint32_t (*MapTry)(MapJob *job);
+
+/* A try that fails for want of memory waits for a reclaim pass, as the
+   exception entry does. This thread's in-flight slot keeps the pass off its
+   arguments. */
+static uint32_t map_with_patience(MapTry once, MapJob *job)
+{
+    uint32_t waited = 0;
+    for (;;) {
+        const uint32_t rc = once(job);
+        if (!o2n_commit_rc_waits(rc) || waited >= O2N_COMMIT_OOM_TRIES) {
+            return rc;
+        }
+        waited += o2n_commit_oom_wait(&g_o2n_commit);
+    }
+}
+
+static uint32_t try_given_back(MapJob *job)
 {
     static const O2nGbOps ops = {o2n_commit_svc_unmap, o2n_commit_svc_map, o2n_safe_all_zero};
-    static uint32_t told;
+    return o2n_gb_back(&g_o2n_gb, job->addr, job->size, &ops);
+}
+
+static uint32_t try_lazy(MapJob *job)
+{
+    return o2n_commit_try_range(&g_o2n_commit, job->addr, job->size, &job->failed_at);
+}
+
+/* What a GPU-only pool or a reclaim gave back in the range. */
+static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
+{
+    static uint32_t failures;
+    MapJob job = {addr, size, 0};
     if (!size || !__atomic_load_n(&g_o2n_gb.bits, __ATOMIC_ACQUIRE)) {
         return 0;
     }
-    uint32_t rc = o2n_gb_back(&g_o2n_gb, addr, size, &ops);
-    for (uint32_t t = 0; o2n_commit_rc_waits(rc) && t < O2N_COMMIT_OOM_TRIES;) {
-        t += o2n_commit_oom_wait(&g_o2n_commit);
-        rc = o2n_gb_back(&g_o2n_gb, addr, size, &ops);
-    }
-    if (rc && !count_one(&told)) {
+    const uint32_t rc = map_with_patience(try_given_back, &job);
+    if (rc && !count_one(&failures)) {
         O2N_ERR("game memory: [0x%lx, +0x%lx) was given back from a GPU-only pool, and mapping it "
                 "again for svc 0x%x failed: 0x%x",
                 LU(addr), LU(size), svc, rc);
@@ -705,15 +732,10 @@ static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
 
 static uint32_t map_lazy(uint64_t addr, uint64_t size)
 {
-    O2nCommit *const lazy = &g_o2n_commit;
-    uint64_t chunk = 0;
-    uint32_t rc, waits = 0;
-    while (o2n_commit_rc_waits(rc = o2n_commit_try_range(lazy, addr, size, &chunk)) &&
-           waits < O2N_COMMIT_OOM_TRIES) {
-        waits += o2n_commit_oom_wait(lazy);
-    }
+    MapJob job = {addr, size, 0};
+    const uint32_t rc = map_with_patience(try_lazy, &job);
     if (rc) {
-        o2n_commit_note_fail(lazy, chunk, rc);
+        o2n_commit_note_fail(&g_o2n_commit, job.failed_at, rc);
     }
     return rc;
 }

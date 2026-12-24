@@ -1,7 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* What the game prints, and what a probe finds in its registers. hook_asm.s
+   comes here on the game's own threads, so there is no C library and no
+   floating point, and memory is asked about before it is read. */
+
+#include <switch/arm/counter.h>
 #include <switch/kernel/svc.h>
+#include <switch/types.h>
 
 #include "o2n/codec.h"
 #include "o2n/gamelog.h"
@@ -11,348 +17,443 @@
 #include "o2n/romfs_io.h"
 #include "o2n/util.h"
 
+#include "word_lock.h"
+
+#define TICKS_PER_MS 19200u
+#define PLACE_TEXT 48u         /* "module+0xoffset" and the like */
+#define DUMP_ROW 0x20u
+#define DUMP_SHOWN 0x40u       /* bytes of a dump written out; of more, a hash */
+#define NEAR_DUMP 0x400000ull  /* reads of files that went this close to one are told */
+#define PAGE 0x1000u
+
+/* Registers in a row in memory, from x<first> on. */
 typedef struct {
-    void *stack;
-    void *gr_top;
-    void *vr_top;
-    int gr_offs;
-    int vr_offs;
-} Aapcs64VaList;
+    const uint64_t *value;
+    uint32_t first, count;
+} Regs;
 
-_Static_assert(sizeof(Aapcs64VaList) == sizeof(__builtin_va_list), "va_list ABI size");
+/* One probe. Boot fills in the upper half, the hits change the lower. */
+typedef struct {
+    O2nPatch place;
+    O2nPeekCond cond;
+    O2nPeek value;
+    bool has_cond;
+    bool has_value;  /* log new values in place of registers */
 
-/* Messages of the game so far, and those that a dump was made for. */
-static uint32_t g_count;
-static uint32_t g_peeked;
-/* The dumps asked for in the configuration. */
-static uint32_t g_npeeks;
-static O2nPeek g_peeks[O2N_PEEK_MAX];
+    uint32_t seen_lock; /* word_lock.h: around nseen and seen */
+    uint32_t hits;
+    uint32_t passed; /* hits for which cond held */
+    uint32_t nseen;  /* one more than O2N_PROBE_VALUES: that was told */
+    uint64_t seen[O2N_PROBE_VALUES];
+} Probe;
 
-/* The probes by index: where each is, its hits, and how many were logged. */
-static uint32_t g_nprobes;
-static O2nPatch g_probe[O2N_PROBE_SLOTS];
-static uint32_t g_probe_hits[O2N_PROBE_SLOTS];
-static uint32_t g_probe_shown[O2N_PROBE_SLOTS];
-/* A probe's condition, if g_cond_of says that it has one (not -1). */
-static int8_t g_cond_of[O2N_PROBE_SLOTS];
-static O2nPeekCond g_cond[O2N_PROBE_SLOTS];
+static uint32_t g_probes;
+static Probe g_probe[O2N_PROBE_SLOTS];
 
-/* A probe that logs a value only when it is new: the value, and those seen. */
-static bool g_has_val[O2N_PROBE_SLOTS];
-static O2nPeek g_val[O2N_PROBE_SLOTS];
-static bool g_seen_lock[O2N_PROBE_SLOTS];
-static uint32_t g_nseen[O2N_PROBE_SLOTS];
-static uint64_t g_seen[O2N_PROBE_SLOTS][O2N_PROBE_VALUES];
+/* Dumps for lines of the game and for probes, by the place they name. */
+static uint32_t g_dumps;
+static O2nPeek g_dump[O2N_PEEK_MAX];
 
-/* Probes that are there for the runtime itself: each gives its function one of
-   the game's registers to look at and to change. The first of a slot is run. */
-enum { OWN_GATE, OWN_LOAD, OWN_STEPS, OWN_PROBES };
+static uint32_t g_lines;        /* the game has printed */
+static uint32_t g_dumped_lines; /* of them with a dump */
+
+/* Slots that the runtime put there for itself: the function may look at the
+   register and change it. The first with the slot's number is run. */
+enum { JOB_GATE, JOB_LOAD, JOB_STEPS, JOBS };
 static struct {
-    uint32_t slot; /* O2N_PROBE_SLOTS: not in use */
+    uint32_t slot; /* O2N_PROBE_SLOTS: none */
     uint32_t reg;
     void (*const run)(uint64_t *reg);
-} g_own[OWN_PROBES] = {
-    [OWN_GATE] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_present_gate},
-    [OWN_LOAD] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_scene_gpu_time},
-    [OWN_STEPS] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_frame_steps},
+} g_job[JOBS] = {
+    [JOB_GATE] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_present_gate},
+    [JOB_LOAD] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_scene_gpu_time},
+    [JOB_STEPS] = {.slot = O2N_PROBE_SLOTS, .run = o2n_nvn_frame_steps},
 };
 
-static bool read_word(void *ctx, uint64_t addr, uint64_t *out) {
+/* The count with this one. */
+static uint32_t count(uint32_t *counter)
+{
+    return __atomic_add_fetch(counter, 1u, __ATOMIC_RELAXED);
+}
+
+static void place_text(const O2nPatch *place, char out[PLACE_TEXT])
+{
+    o2n_snprintf(out, PLACE_TEXT, "%s+0x%x", place->module, place->offset);
+}
+
+/* ---- Dumps ---- */
+
+/* An O2nPeekRead. The address may be odd, and need not be plain memory. */
+static bool load_word(void *ctx, uint64_t addr, uint64_t *out)
+{
     (void)ctx;
-    if (!o2n_gate_readable(addr, 8u)) return false;
-    const volatile uint8_t *p = (const volatile uint8_t *)(uintptr_t)addr;
-    uint64_t v = 0;
-    for (int i = 7; i >= 0; i--) v = (v << 8) | p[i];
-    *out = v;
+    uint64_t word = 0;
+    if (!o2n_gate_readable(addr, sizeof(word))) {
+        return false;
+    }
+    const volatile uint8_t *byte = (const volatile uint8_t *)(uintptr_t)addr;
+    for (uint32_t shift = 0; shift < 64; shift += 8) {
+        word |= (uint64_t)*byte++ << shift;
+    }
+    *out = word;
     return true;
 }
 
-static void log_peek(const O2nPeek *p, uint64_t addr) {
-    MemoryInfo mi;
-    u32 pi = 0;
-    o2n_memset(&mi, 0, sizeof(mi));
-    svcQueryMemory(&mi, &pi, addr);
-    O2N_INFO("game:   dump %s: 0x%lx (memory state 0x%x, attr 0x%x, perm %u)",
-             p->text, (unsigned long)addr, mi.type, mi.attr, mi.perm);
-
-    uint32_t shown = p->size < 0x40u ? p->size : 0x40u;
-    for (uint32_t row = 0; row < shown; row += 0x20u) {
-        char line[160];
-        size_t pos = (size_t)o2n_snprintf(line, sizeof(line), "+0x%02lx:", (unsigned long)row);
-        for (uint32_t off = 0; off < 0x20u && row + off < shown; off += 8u) {
-            uint64_t w = 0;
-            int n;
-            if (read_word(NULL, addr + row + off, &w))
-                n = o2n_snprintf(line + pos, sizeof(line) - pos, " %016lx", (unsigned long)w);
-            else
-                n = o2n_snprintf(line + pos, sizeof(line) - pos, " ????????????????");
-            if (n <= 0 || pos + (size_t)n >= sizeof(line)) break;
-            pos += (size_t)n;
-        }
-        O2N_INFO("game:     %s", line);
+static void dump_row(uint64_t addr, uint32_t row, uint32_t end)
+{
+    char text[16 + DUMP_ROW / 8 * 17]; /* "+0x..:", then " " and 16 digits each */
+    int len = o2n_snprintf(text, sizeof(text), "+0x%02x:", row);
+    for (uint32_t at = row; at < end; at += 8) {
+        uint64_t word;
+        const bool there = load_word(NULL, addr + at, &word);
+        len += there ? o2n_snprintf(text + len, sizeof(text) - len, " %016lx", (unsigned long)word)
+                     : o2n_snprintf(text + len, sizeof(text) - len, " ????????????????");
     }
+    O2N_INFO("game:     %s", text);
+}
 
-    if (p->size <= 0x40u) return;
+/* Up to the first page that cannot be read. */
+static void dump_hash(uint64_t addr, uint32_t size)
+{
     O2nSha256 sha;
-    o2n_sha256_init(&sha);
-    uint64_t done = 0;
-    while (done < p->size) {
-        uint64_t cur = addr + done;
-        uint64_t pg_end = (cur | 0xFFFull) + 1u;
-        uint64_t chunk = pg_end - cur;
-        if (chunk > p->size - done) chunk = p->size - done;
-        if (!o2n_gate_readable(cur, chunk)) break;
-        o2n_sha256_update(&sha, (const void *)(uintptr_t)cur, (size_t)chunk);
-        done += chunk;
-    }
     uint8_t digest[32];
+    char text[2 * sizeof(digest) + 1];
+    uint32_t done = 0, part;
+    o2n_sha256_init(&sha);
+    for (; done < size; done += part) {
+        part = PAGE - (uint32_t)((addr + done) % PAGE);
+        if (part > size - done) {
+            part = size - done;
+        }
+        if (!o2n_gate_readable(addr + done, part)) {
+            break;
+        }
+        o2n_sha256_update(&sha, (const void *)(uintptr_t)(addr + done), part);
+    }
     o2n_sha256_final(&sha, digest);
-    char hex[65];
-    static const char k_hex[] = "0123456789abcdef";
-    for (int i = 0; i < 32; i++) {
-        hex[i * 2] = k_hex[digest[i] >> 4];
-        hex[i * 2 + 1] = k_hex[digest[i] & 15u];
+    for (uint32_t i = 0; i < sizeof(digest); i++) {
+        o2n_snprintf(text + 2 * i, 3, "%02x", digest[i]);
     }
-    hex[64] = '\0';
-    O2N_INFO("game:     sha256 of 0x%lx readable bytes of 0x%x: %s",
-             (unsigned long)done, p->size, hex);
+    O2N_INFO("game:     sha256 of 0x%x readable bytes of 0x%x: %s", done, size, text);
 }
 
-static bool peek_is_at(const O2nPeek *p, const char *at) {
-    char buf[48];
-    o2n_snprintf(buf, sizeof(buf), "%s+0x%x", p->module, p->offset);
-    return o2n_strcmp(buf, at) == 0;
-}
-
-static void show_peeks(const char *at, const uint64_t *regs, uint32_t first,
-                       uint32_t nregs, bool near_reads) {
-    for (uint32_t i = 0; i < g_npeeks; i++) {
-        const O2nPeek *p = &g_peeks[i];
-        if (!peek_is_at(p, at)) continue;
-        const uint32_t k = p->reg - first; /* wraps for one below first */
-        if (k >= nregs) {
-            O2N_INFO("game:   dump %s: x%u is not known here", p->text, p->reg);
-            continue;
-        }
-        uint32_t failed = 0u;
-        uint64_t addr = 0u;
-        const bool there = o2n_peek_eval(p, regs[k], read_word, NULL, &addr, &failed);
-        if (!there) {
-            O2N_INFO("game:   dump %s: load %u failed", p->text, failed + 1u);
-            continue;
-        }
-        log_peek(p, addr);
-        if (near_reads && p->size > 0x40u) {
-            uint64_t lo = addr > 0x400000ull ? (addr - 0x400000ull) : 0ull;
-            o2n_romfs_io_log_recent(lo, addr + 0x400000ull, 24u, 8u);
-        }
-    }
-}
-
-static void run_peeks(const char *from, const uint64_t *cs) {
-    bool any = false;
-    for (uint32_t i = 0; i < g_npeeks; i++) {
-        if (peek_is_at(&g_peeks[i], from)) { any = true; break; }
-    }
-    if (!any) return;
-    uint32_t n = __atomic_fetch_add(&g_peeked, 1u, __ATOMIC_RELAXED) + 1u;
-    if (n > O2N_GAME_LOG_PEEKED) return;
-    show_peeks(from, cs, 19u, 10u, n <= 2u);
-}
-
-static void probe_value(uint32_t index, const uint64_t *regs, uint32_t hit) {
-    const O2nPeek *v = &g_val[index];
-    uint64_t val = 0;
-    uint32_t failed = 0;
-    bool ok = o2n_peek_eval(v, regs[v->reg], read_word, NULL, &val, &failed);
-    if (!ok) val = ~0ull;
-
-    while (__atomic_test_and_set(&g_seen_lock[index], __ATOMIC_ACQUIRE)) {}
-    uint32_t n = g_nseen[index];
-    uint32_t lim = n < O2N_PROBE_VALUES ? n : O2N_PROBE_VALUES;
-    bool seen = false;
-    for (uint32_t i = 0; i < lim; i++) {
-        if (g_seen[index][i] == val) { seen = true; break; }
-    }
-    if (!seen) {
-        if (n < O2N_PROBE_VALUES) g_seen[index][n] = val;
-        g_nseen[index] = n + 1u;
-    }
-    __atomic_clear(&g_seen_lock[index], __ATOMIC_RELEASE);
-
-    if (seen || n > O2N_PROBE_VALUES) return;
-
-    const O2nPatch *p = &g_probe[index];
-    char at[48];
-    o2n_snprintf(at, sizeof(at), "%s+0x%x", p->module, p->offset);
-    const char *note = p->note[0] ? p->note : "no note";
-    if (n == O2N_PROBE_VALUES) {
-        O2N_INFO("probe %s (%s): more than %u values; later new ones are not logged",
-                 at, note, O2N_PROBE_VALUES);
+static void dump(const O2nPeek *d, const Regs *regs, bool with_reads)
+{
+    uint64_t addr;
+    uint32_t failed;
+    const uint32_t reg = d->reg - regs->first; /* huge for one before the first */
+    if (reg >= regs->count) {
+        O2N_INFO("game:   dump %s: x%u is not known here", d->text, d->reg);
         return;
     }
-    char d[48], lr[48];
-    if (ok) o2n_gate_describe(val, d, sizeof(d));
-    else o2n_snprintf(d, sizeof(d), "unreadable (load %u)", failed + 1u);
-    o2n_gate_describe(regs[30], lr, sizeof(lr));
-    uint64_t t = 0;
-    __asm__ volatile("mrs %0, cntpct_el0" : "=r"(t));
-    O2N_INFO("probe %s (%s): value %u: %s = %s, hit %u, uptime %lu ms, lr %s",
-             at, note, n + 1u, v->text, d, hit, (unsigned long)(t / 19200ull), lr);
+    if (!o2n_peek_eval(d, regs->value[reg], load_word, NULL, &addr, &failed)) {
+        O2N_INFO("game:   dump %s: load %u failed", d->text, failed + 1);
+        return;
+    }
+
+    MemoryInfo mem;
+    u32 page;
+    o2n_memset(&mem, 0, sizeof(mem)); /* what is told if the kernel says nothing */
+    svcQueryMemory(&mem, &page, addr);
+    O2N_INFO("game:   dump %s: 0x%lx (memory state 0x%x, attr 0x%x, perm %u)", d->text,
+             (unsigned long)addr, mem.type, mem.attr, mem.perm);
+
+    const uint32_t shown = d->size < DUMP_SHOWN ? d->size : DUMP_SHOWN;
+    for (uint32_t row = 0; row < shown; row += DUMP_ROW) {
+        dump_row(addr, row, shown - row < DUMP_ROW ? shown : row + DUMP_ROW);
+    }
+    if (d->size > shown) {
+        dump_hash(addr, d->size);
+        if (with_reads) {
+            o2n_romfs_io_log_recent(addr < NEAR_DUMP ? 0 : addr - NEAR_DUMP, addr + NEAR_DUMP, 24,
+                                    8);
+        }
+    }
 }
 
-uint32_t o2n_game_log_count(void) {
-    return __atomic_load_n(&g_count, __ATOMIC_RELAXED);
+/* From number i on, the first dump for a place; g_dumps if there is none. A
+   dump's text begins with its place and a space (o2n_peek_parse). */
+static uint32_t next_dump(uint32_t i, const char *place)
+{
+    const size_t len = o2n_strlen(place);
+    while (i < g_dumps && !(o2n_strncmp(g_dump[i].text, place, len) == 0 &&
+                            g_dump[i].text[len] == ' ')) {
+        i++;
+    }
+    return i;
 }
 
-void o2n_game_log_set_peeks(const O2nPeek *p, uint32_t n) {
-    if (n > O2N_PEEK_MAX) n = O2N_PEEK_MAX;
-    if (n) o2n_memcpy(g_peeks, p, (size_t)n * sizeof(*p));
-    g_npeeks = n;
+static void dump_all(const char *place, const Regs *regs, bool with_reads)
+{
+    for (uint32_t i = 0; (i = next_dump(i, place)) < g_dumps; i++) {
+        dump(&g_dump[i], regs, with_reads);
+    }
 }
 
-/* Whether p is for the probe at this place. */
-static bool is_for(const O2nPeek *p, const O2nPatch *place) {
-    return p->offset == place->offset && o2n_strcmp(p->module, place->module) == 0;
+/* ---- The game's log function ---- */
+
+/* A va_list as the AArch64 procedure call standard lays it out. */
+typedef struct {
+    const void *stack;       /* the next argument there */
+    const void *gr_top;      /* end of the saved x registers */
+    const void *vr_top;      /* and of the saved q registers */
+    int32_t gr_offs, vr_offs; /* bytes left before those ends, negative */
+} ArgList;
+
+_Static_assert(sizeof(ArgList) == sizeof(__builtin_va_list), "layout of va_list");
+
+#define ARG_REGS 7u /* x1 to x7 */
+
+uint32_t o2n_game_log_count(void)
+{
+    return __atomic_load_n(&g_lines, __ATOMIC_RELAXED);
+}
+
+void o2n_game_log_set_peeks(const O2nPeek *peeks, uint32_t n)
+{
+    g_dumps = 0;
+    while (g_dumps < n && g_dumps < O2N_PEEK_MAX) {
+        g_dump[g_dumps++] = *peeks++;
+    }
+}
+
+/* The message, without the line ends after it. */
+static void format_line(char *out, size_t size, const char *format, const uint64_t *arg_regs,
+                        uint64_t sp)
+{
+    const ArgList list = {
+        .stack = (const void *)(uintptr_t)sp,
+        .gr_top = arg_regs + ARG_REGS,
+        .vr_top = (const void *)(uintptr_t)sp,
+        .gr_offs = -(int32_t)(ARG_REGS * sizeof(*arg_regs)),
+        .vr_offs = 0, /* the q registers were not saved */
+    };
+    __builtin_va_list args;
+    o2n_memcpy(&args, &list, sizeof(args));
+    o2n_vsnprintf(out, size, format, args);
+    for (char *end = out + o2n_strlen(out); end > out && (end[-1] == '\n' || end[-1] == '\r');) {
+        *--end = '\0';
+    }
+}
+
+/* From hook_asm.s: arg_regs has x1 to x7, saved_regs x19 to x28. */
+void o2n_game_log_frame(const char *format, const uint64_t *arg_regs, const uint64_t *saved_regs,
+                        uint64_t lr, uint64_t sp)
+{
+    char from[PLACE_TEXT], text[400];
+    const uint32_t earlier = __atomic_fetch_add(&g_lines, 1u, __ATOMIC_RELAXED);
+    if (earlier >= O2N_GAME_LOG_LINES) {
+        if (earlier == O2N_GAME_LOG_LINES) {
+            O2N_INFO("game: that was message %u; later ones are not logged", O2N_GAME_LOG_LINES);
+        }
+        return;
+    }
+
+    o2n_gate_describe(lr, from, sizeof(from));
+    if (!format || !o2n_gate_readable((uintptr_t)format, 1)) {
+        O2N_INFO("game: (unreadable format %p) (from %s)", (const void *)format, from);
+        return;
+    }
+    format_line(text, sizeof(text), format, arg_regs, sp);
+    O2N_INFO("game: %s (from %s)", text, from);
+
+    if (next_dump(0, from) < g_dumps) {
+        const Regs known = {saved_regs, 19, 10};
+        const uint32_t nth = count(&g_dumped_lines);
+        if (nth <= O2N_GAME_LOG_PEEKED) {
+            dump_all(from, &known, nth <= 2);
+        }
+    }
+}
+
+/* ---- Probes: what to watch ---- */
+
+static bool is_at(const O2nPeek *peek, const O2nPatch *place)
+{
+    return peek->offset == place->offset && o2n_strcmp(peek->module, place->module) == 0;
 }
 
 /* The last line for a place counts, here and in o2n_probe_set_values. */
-void o2n_probe_set(const O2nPatch *p, uint32_t n, const O2nPeekCond *c, uint32_t nc) {
-    const uint32_t slots = n < O2N_PROBE_SLOTS ? n : O2N_PROBE_SLOTS;
-    for (uint32_t i = 0; i < slots; i++) {
-        int k = (int)(nc < O2N_PROBE_MAX ? nc : O2N_PROBE_MAX) - 1;
-        while (k >= 0 && !is_for(&c[k].at, &p[i]))
-            k--;
-        if (k >= 0)
-            g_cond[i] = c[k];
-        g_cond_of[i] = (int8_t)k;
-        g_probe[i] = p[i];
+void o2n_probe_set(const O2nPatch *places, uint32_t n, const O2nPeekCond *conds, uint32_t nconds)
+{
+    if (n > O2N_PROBE_SLOTS) {
+        n = O2N_PROBE_SLOTS;
     }
-    __atomic_store_n(&g_nprobes, slots, __ATOMIC_RELEASE);
+    if (nconds > O2N_PROBE_MAX) {
+        nconds = O2N_PROBE_MAX;
+    }
+    for (Probe *p = g_probe; p < g_probe + n; p++) {
+        p->place = *places++;
+        p->has_cond = false;
+        for (uint32_t i = nconds; i-- && !p->has_cond;) {
+            if (is_at(&conds[i].at, &p->place)) {
+                p->cond = conds[i];
+                p->has_cond = true;
+            }
+        }
+    }
+    __atomic_store_n(&g_probes, n, __ATOMIC_RELEASE);
 }
 
-void o2n_probe_set_values(const O2nPeek *v, uint32_t nv) {
-    const uint32_t slots = __atomic_load_n(&g_nprobes, __ATOMIC_ACQUIRE);
-    const O2nPeek *const end = v + (nv < O2N_PROBE_MAX ? nv : O2N_PROBE_MAX);
-    for (; v < end; v++) {
-        for (uint32_t i = 0; i < slots; i++) {
-            if (!is_for(v, &g_probe[i]))
-                continue;
-            g_val[i] = *v;
-            __atomic_store_n(&g_has_val[i], true, __ATOMIC_RELEASE);
+void o2n_probe_set_values(const O2nPeek *values, uint32_t n)
+{
+    const uint32_t probes = __atomic_load_n(&g_probes, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < n && i < O2N_PROBE_MAX; i++) {
+        for (Probe *p = g_probe; p < g_probe + probes; p++) {
+            if (is_at(&values[i], &p->place)) {
+                p->value = values[i];
+                __atomic_store_n(&p->has_value, true, __ATOMIC_RELEASE);
+            }
         }
     }
 }
 
-/* x0 to x15 can be changed; another register number means x0. */
-static void own_set(uint32_t which, uint32_t slot, uint32_t reg) {
-    g_own[which].reg = reg < 16u ? reg : 0u;
-    __atomic_store_n(&g_own[which].slot, slot, __ATOMIC_RELEASE);
+/* hook_asm.s puts back x0 to x15; another register number means x0. */
+static void set_job(uint32_t job, uint32_t slot, uint32_t reg)
+{
+    g_job[job].reg = reg < 16 ? reg : 0;
+    __atomic_store_n(&g_job[job].slot, slot, __ATOMIC_RELEASE);
 }
 
-void o2n_probe_set_gate(uint32_t slot, uint32_t reg) {
-    own_set(OWN_GATE, slot, reg);
+void o2n_probe_set_gate(uint32_t slot, uint32_t reg)
+{
+    set_job(JOB_GATE, slot, reg);
 }
 
-void o2n_probe_set_load(uint32_t slot, uint32_t reg) {
-    own_set(OWN_LOAD, slot, reg);
+void o2n_probe_set_load(uint32_t slot, uint32_t reg)
+{
+    set_job(JOB_LOAD, slot, reg);
 }
 
-void o2n_probe_set_steps(uint32_t slot, uint32_t reg) {
-    own_set(OWN_STEPS, slot, reg);
+void o2n_probe_set_steps(uint32_t slot, uint32_t reg)
+{
+    set_job(JOB_STEPS, slot, reg);
 }
 
-uint32_t o2n_probe_hits(uint32_t *out, uint32_t max) {
-    uint32_t n = __atomic_load_n(&g_nprobes, __ATOMIC_ACQUIRE);
-    if (n > max) n = max;
-    for (uint32_t i = 0; i < n; i++)
-        out[i] = __atomic_load_n(&g_probe_shown[i], __ATOMIC_RELAXED);
+/* ---- Probes: hits ---- */
+
+static const char *note_of(const Probe *p)
+{
+    return p->place.note[0] ? p->place.note : "no note";
+}
+
+/* Which one a value is among the different ones, from 1 on; 0 if it is known.
+   The one after O2N_PROBE_VALUES stands for all further ones. */
+static uint32_t new_value(Probe *p, uint64_t value)
+{
+    uint32_t nth = 0;
+    word_lock_take(&p->seen_lock);
+    if (p->nseen <= O2N_PROBE_VALUES) {
+        uint32_t i = 0;
+        while (i < p->nseen && p->seen[i] != value) {
+            i++;
+        }
+        if (i == p->nseen) {
+            nth = ++p->nseen;
+            if (i < O2N_PROBE_VALUES) {
+                p->seen[i] = value;
+            }
+        }
+    }
+    word_lock_drop(&p->seen_lock);
+    return nth;
+}
+
+static void log_value(Probe *p, const uint64_t *regs, uint32_t hit)
+{
+    char place[PLACE_TEXT], what[PLACE_TEXT], lr[PLACE_TEXT];
+    uint64_t value;
+    uint32_t failed;
+    const bool ok =
+        o2n_peek_eval(&p->value, regs[p->value.reg], load_word, NULL, &value, &failed);
+    const uint32_t nth = new_value(p, ok ? value : UINT64_MAX);
+    if (!nth) {
+        return;
+    }
+    place_text(&p->place, place);
+    if (nth > O2N_PROBE_VALUES) {
+        O2N_INFO("probe %s (%s): more than %u values; later new ones are not logged", place,
+                 note_of(p), O2N_PROBE_VALUES);
+        return;
+    }
+    if (ok) {
+        o2n_gate_describe(value, what, sizeof(what));
+    } else {
+        o2n_snprintf(what, sizeof(what), "unreadable (load %u)", failed + 1);
+    }
+    o2n_gate_describe(regs[30], lr, sizeof(lr));
+    O2N_INFO("probe %s (%s): value %u: %s = %s, hit %u, uptime %lu ms, lr %s", place, note_of(p),
+             nth, p->value.text, what, hit, (unsigned long)(armGetSystemTick() / TICKS_PER_MS), lr);
+}
+
+static void log_registers(const Probe *p, const uint64_t *regs, uint32_t hit, bool first)
+{
+    char place[PLACE_TEXT], lr[PLACE_TEXT];
+    const unsigned long *r = (const unsigned long *)regs; /* for %lx */
+    const Regs all = {regs, 0, 32};
+    place_text(&p->place, place);
+    o2n_gate_describe(regs[30], lr, sizeof(lr));
+    O2N_INFO("probe %s (%s): hit %u%s%s, lr %s", place, note_of(p), hit,
+             p->has_cond ? ", where " : "", p->has_cond ? p->cond.text : "", lr);
+    for (uint32_t x = 0; x < 28; x += 4) {
+        O2N_INFO("probe   x%u.. %016lx %016lx %016lx %016lx", x, r[x], r[x + 1], r[x + 2],
+                 r[x + 3]);
+    }
+    O2N_INFO("probe   x28 %016lx x29 %016lx x30 %016lx sp %016lx", r[28], r[29], r[30], r[31]);
+    dump_all(place, &all, first);
+}
+
+/* From hook_asm.s: regs has x0 to x30 and the stack pointer. */
+void o2n_probe_frame(uint32_t slot, uint64_t *regs)
+{
+    if (slot >= __atomic_load_n(&g_probes, __ATOMIC_ACQUIRE)) {
+        return;
+    }
+    for (uint32_t j = 0; j < JOBS; j++) {
+        if (slot == __atomic_load_n(&g_job[j].slot, __ATOMIC_ACQUIRE)) {
+            g_job[j].run(regs + g_job[j].reg);
+            return;
+        }
+    }
+
+    Probe *p = &g_probe[slot];
+    const uint32_t hit = count(&p->hits);
+    if (p->has_cond) {
+        bool holds;
+        if (!o2n_peek_cond_eval(&p->cond, regs[p->cond.at.reg], load_word, NULL, &holds) ||
+            !holds) {
+            return;
+        }
+    }
+    const bool by_value = __atomic_load_n(&p->has_value, __ATOMIC_ACQUIRE);
+    const uint32_t passed = count(&p->passed);
+    if (by_value) {
+        log_value(p, regs, hit);
+    } else if (passed <= O2N_PROBE_SHOWN) {
+        log_registers(p, regs, hit, passed == 1);
+    }
+}
+
+/* ---- For the reports ---- */
+
+uint32_t o2n_probe_hits(uint32_t *out, uint32_t max)
+{
+    const uint32_t probes = __atomic_load_n(&g_probes, __ATOMIC_ACQUIRE);
+    uint32_t n = 0;
+    for (; n < probes && n < max; n++) {
+        out[n] = __atomic_load_n(&g_probe[n].passed, __ATOMIC_RELAXED);
+    }
     return n;
 }
 
-void o2n_probe_name(uint32_t i, char *out, size_t size) {
-    if (i >= O2N_PROBE_SLOTS) {
-        o2n_snprintf(out, size, "probe %u", i);
-    } else if (g_probe[i].note[0]) {
-        o2n_snprintf(out, size, "%s", g_probe[i].note);
+void o2n_probe_name(uint32_t slot, char *out, size_t size)
+{
+    const O2nPatch *place = &g_probe[slot].place;
+    if (slot >= O2N_PROBE_SLOTS) {
+        o2n_snprintf(out, size, "probe %u", slot);
+    } else if (place->note[0]) {
+        o2n_snprintf(out, size, "%s", place->note);
     } else {
-        o2n_snprintf(out, size, "%s+0x%x", g_probe[i].module, g_probe[i].offset);
+        o2n_snprintf(out, size, "%s+0x%x", place->module, place->offset);
     }
-}
-
-void o2n_probe_frame(uint32_t index, uint64_t *regs) {
-    if (index >= __atomic_load_n(&g_nprobes, __ATOMIC_ACQUIRE)) return;
-    for (uint32_t k = 0; k < OWN_PROBES; k++) {
-        if (__atomic_load_n(&g_own[k].slot, __ATOMIC_ACQUIRE) == index) {
-            g_own[k].run(&regs[g_own[k].reg]);
-            return;
-        }
-    }
-
-    uint32_t hit = __atomic_fetch_add(&g_probe_hits[index], 1u, __ATOMIC_RELAXED) + 1u;
-    if (g_cond_of[index] >= 0) {
-        bool yes = false;
-        const O2nPeekCond *c = &g_cond[index];
-        if (!o2n_peek_cond_eval(c, regs[c->at.reg], read_word, NULL, &yes) || !yes)
-            return;
-    }
-    if (__atomic_load_n(&g_has_val[index], __ATOMIC_ACQUIRE)) {
-        __atomic_fetch_add(&g_probe_shown[index], 1u, __ATOMIC_RELAXED);
-        probe_value(index, regs, hit);
-        return;
-    }
-    uint32_t shown = __atomic_fetch_add(&g_probe_shown[index], 1u, __ATOMIC_RELAXED) + 1u;
-    if (shown > O2N_PROBE_SHOWN) return;
-
-    const O2nPatch *p = &g_probe[index];
-    char lr[48], at[48];
-    o2n_gate_describe(regs[30], lr, sizeof(lr));
-    o2n_snprintf(at, sizeof(at), "%s+0x%x", p->module, p->offset);
-    O2N_INFO("probe %s (%s): hit %u%s%s, lr %s",
-             at, p->note[0] ? p->note : "no note", hit,
-             g_cond_of[index] >= 0 ? ", where " : "",
-             g_cond_of[index] >= 0 ? g_cond[index].text : "",
-             lr);
-    static const char *const k_lbl[7] = { "x0", "x4", "x8", "x12", "x16", "x20", "x24" };
-    for (int g = 0; g < 7; g++) {
-        uint32_t r = (uint32_t)(g * 4);
-        O2N_INFO("probe   %s.. %016lx %016lx %016lx %016lx", k_lbl[g],
-                 (unsigned long)regs[r], (unsigned long)regs[r + 1u],
-                 (unsigned long)regs[r + 2u], (unsigned long)regs[r + 3u]);
-    }
-    O2N_INFO("probe   x28 %016lx x29 %016lx x30 %016lx sp %016lx",
-             (unsigned long)regs[28], (unsigned long)regs[29],
-             (unsigned long)regs[30], (unsigned long)regs[31]);
-    show_peeks(at, regs, 0u, 32u, shown == 1u);
-}
-
-void o2n_game_log_frame(const char *fmt, const uint64_t *gp, const uint64_t *cs,
-                        uint64_t lr, uint64_t sp) {
-    const uint32_t before = __atomic_fetch_add(&g_count, 1u, __ATOMIC_RELAXED);
-    if (before == O2N_GAME_LOG_LINES)
-        O2N_INFO("game: that was message %u; later ones are not logged", O2N_GAME_LOG_LINES);
-    if (before >= O2N_GAME_LOG_LINES) return;
-    char from[48];
-    o2n_gate_describe(lr, from, sizeof(from));
-    if (!fmt || !o2n_gate_readable((uint64_t)(uintptr_t)fmt, 1u)) {
-        O2N_INFO("game: (unreadable format %p) (from %s)", (const void *)fmt, from);
-        return;
-    }
-    Aapcs64VaList vl = {
-        .stack = (void *)(uintptr_t)sp,
-        .gr_top = (void *)(uintptr_t)(gp + 7),
-        .vr_top = (void *)(uintptr_t)sp,
-        .gr_offs = -56,
-        .vr_offs = 0,
-    };
-    __builtin_va_list ap;
-    o2n_memcpy(&ap, &vl, sizeof(ap));
-    char msg[400];
-    o2n_vsnprintf(msg, sizeof(msg), fmt, ap);
-    size_t len = 0;
-    while (msg[len]) len++;
-    while (len > 0u && (msg[len - 1u] == '\n' || msg[len - 1u] == '\r'))
-        msg[--len] = '\0';
-    O2N_INFO("game: %s (from %s)", msg, from);
-    if (g_npeeks) run_peeks(from, cs);
 }

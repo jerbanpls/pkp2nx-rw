@@ -2,7 +2,7 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 
 /* The graphics service thread: a libnx thread that does what the hooks of
-   gfx.c need libnx for (nvdrv, vi, the window) and all of deko3d's work.
+   gfx_hooks.c need libnx for (nvdrv, vi, the window) and all of deko3d's work.
 
    The picture has two homes. libnx's default window belongs to the runtime's
    own am session, and refuses buffers once that closes at game entry: it is for

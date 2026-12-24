@@ -71,5 +71,5 @@ does not support yet.
 
 ## For pack authors
 
-The runtime code is `src/runtime/romfs_boot.c` (`langpack_scan`). A file is
+The runtime code is `src/runtime/romfs_list.c` (`romfs_list_langpack`). A file is
 replaced whole and may have any size. Up to 64 files.

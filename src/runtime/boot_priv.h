@@ -3,6 +3,7 @@
 
 /* Shared by the boot_*.c units, which start the game and watch it run:
      boot.c        the steps in order: load, map, enter, and undo on a failure
+     boot_load.c   the game's files and modules, into the heap
      boot_check.c  the profile's faulty lines
      boot_code.c   the game's code: rewrites, hooks, patches
      boot_apply.c  the settings and the profile, handed to the runtime's parts
@@ -60,9 +61,6 @@ extern Boot g_boot;
 
 /* Sets the reason and logs it. Always false. */
 bool boot_fail(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-/* A whole file, or its first `limit` bytes (0: all), from malloc. *len is the
-   file's size. NULL: not readable. */
-uint8_t *boot_read_file(const char *path, size_t *len, size_t limit);
 
 /* A module's image while it is still in the heap. */
 static inline uint8_t *boot_image(const O2nModuleLayout *ml)
@@ -72,6 +70,14 @@ static inline uint8_t *boot_image(const O2nModuleLayout *ml)
 
 /* A module's (or the cave's) text once mapped and its size, for the patches. */
 uint64_t boot_text(void *ctx, const char *name, uint32_t *size);
+
+/* boot_load.c. The two steps, in this order: what the folder has, then the
+   modules in the heap. False: boot_fail was called. */
+bool boot_find_game(void);
+bool boot_load_modules(void);
+/* A whole file, or its first `limit` bytes (0: all), from malloc. *len is the
+   file's size. NULL: not readable. */
+uint8_t *boot_read_file(const char *path, size_t *len, size_t limit);
 
 /* boot_check.c */
 bool boot_check_profile(void);

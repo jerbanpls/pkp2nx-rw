@@ -145,8 +145,9 @@ LIBPATHS := $(foreach folder,$(LIBDIRS),-L$(folder)/lib) -L$(BUILD)
 # (romfs.o does call newlib, in what boot does before the game runs.)
 # tests/test_game_thread_objects.py looks through the objects of this list.
 GAME_THREAD_OBJS := gate.o ipc.o ipc_msg.o ipc_table.o ipc_am.o ipc_media.o ipc_fs.o ipc_net.o \
-                    iface.o gfx.o crash.o s2only.o gamelog.o gift.o readplan.o zerofill.o \
-                    commit.o commit_wait.o nvn_cmd.o romfs.o romfs_io.o romfs_start.o log.o util.o
+                    iface.o gfx.o gfx_hooks.o crash.o s2only.o gamelog.o gift.o readplan.o \
+                    zerofill.o commit.o commit_wait.o nvn_cmd.o romfs.o romfs_io.o romfs_start.o \
+                    log.o util.o
 $(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-patterns
 # On the game's threads as well, but these take or make floating point numbers, as their callers
 # expect: NVN's functions, the movie decoder and nn::codec's. Of libraries they may call memcpy
@@ -154,8 +155,8 @@ $(GAME_THREAD_OBJS): CFLAGS += -mgeneral-regs-only -fno-tree-loop-distribute-pat
 FLOAT_OBJS := nvn.o nvn_fmt.o nvn_vmap.o movie.o movie_core.o yuv.o \
               vdec.o vdec_core.o vdec_event.o vdec_image.o
 $(FLOAT_OBJS): CFLAGS += -fno-tree-loop-distribute-patterns
-# Finds out who called it by following the frames.
-gfx.o: CFLAGS += -fno-omit-frame-pointer
+# These find out who called them by following the frames.
+gfx.o gfx_hooks.o: CFLAGS += -fno-omit-frame-pointer
 
 # --- shaders ---------------------------------------------------------------------------------------------
 
