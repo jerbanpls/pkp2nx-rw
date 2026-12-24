@@ -20,6 +20,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <thread>
 #include <utility>
@@ -334,17 +335,17 @@ void pickedIcon(const std::string& folder, const std::string& picture)
     if (!run) {
         return;
     }
-    // The file in use now is not overwritten.
     std::string inUse = stateTask(folder).result["game"]["local"]["icon"].str();
-    if (inUse == "none") {
+    if (inUse == "none") { // the title goes without one
         inUse.clear();
     }
-    std::thread([folder, picture, key, run, inUse, dir = iconDir(), ffmpeg = ffmpegProgram()] {
+    std::thread([=, dir = iconDir(), ffmpeg = ffmpegProgram()] {
         std::string why;
         const std::string made = icon::fileFor(picture, dir, folder, inUse, ffmpeg, why);
-        brls::sync([folder, key, run, made, why] {
-            const Trouble trouble = made.empty() ? Trouble{ "bad_icon", why, "" } : Trouble{};
-            if (endLocalTask(key, run, trouble) && !made.empty()) {
+        brls::sync([=] {
+            if (made.empty()) {
+                endLocalTask(key, run, { "bad_icon", why, "" });
+            } else if (endLocalTask(key, run, {})) {
                 setLocal(folder, "icon", made);
             }
         });
@@ -2360,24 +2361,31 @@ std::unique_ptr<GameStep> makeStep(const std::string& id, const std::string& fol
     return std::make_unique<EngineStep>(id, folder);
 }
 
-// A panel with a message, in the place of a list or of a game's steps.
-void addNotice(brls::Box* body, const std::string& head, const std::string& say, NVGcolor c,
-               Button* action = nullptr)
+// What a page says in the place of a list or of a game's steps, and the button
+// to the page that helps, if one does.
+struct Notice
+{
+    std::string head, say;
+    NVGcolor colour;
+    const char* help = nullptr;
+    Screen where     = Screen::Setup;
+    Kind kind        = Kind::Secondary;
+};
+
+void addNotice(brls::Box* body, const Notice& notice)
 {
     auto box = panel();
     box->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
-    box->addView(text(head, size::lead, c, Face::SemiBold));
-    if (!say.empty()) {
-        auto line = o2n::desk::body(say);
-        line->setMarginTop(gap::s);
-        box->addView(line);
+    add(box, text(notice.head, size::lead, notice.colour, Face::SemiBold));
+    if (!notice.say.empty()) {
+        add(box, o2n::desk::body(notice.say), gap::s);
     }
-    if (action) {
-        action->setAlignSelf(brls::AlignSelf::FLEX_START);
-        action->setMarginTop(gap::l);
-        box->addView(action);
+    if (notice.help) {
+        auto go = button(notice.help, notice.kind, [where = notice.where] { goTo(where); });
+        go->setAlignSelf(brls::AlignSelf::FLEX_START);
+        add(box, go, gap::l);
     }
-    body->addView(box);
+    add(body, box);
 }
 
 // --- the list -------------------------------------------------------------
@@ -2465,6 +2473,32 @@ class GameList
         return out + (protocolMinor() >= 13 ? "13" : "");
     }
 
+    // What to say when there are no games to show, or none that are listed.
+    static std::optional<Notice> insteadOfGames(const Task& t, bool anyListed)
+    {
+        if (t.ran && !t.ok && t.trouble.code == "no_repo") { // a first start
+            return Notice{ "No checkout yet", "Choose the folder of a PKP2NX clone under Setup.",
+                           color::text(), "Open Setup", Screen::Setup, Kind::Primary };
+        }
+        if (t.ran && !t.ok) {
+            return Notice{ "The games could not be read", errorText(t), color::bad(),
+                           "Open Setup", Screen::Setup };
+        }
+        if (anyListed) {
+            return std::nullopt;
+        }
+        if (t.result["games"].size() > 0) {
+            return Notice{ "No games",
+                           "This checkout's games are experimental: Settings can show them.",
+                           color::text(), "Open Settings", Screen::Settings };
+        }
+        if (t.running || !t.ran) {
+            return Notice{ "Reading the games…", "", color::text2() };
+        }
+        return Notice{ "No games", "This checkout has no game profiles in games/ (docs/profile.md).",
+                       color::text() };
+    }
+
     void build(const Task& t)
     {
         rows.clear();
@@ -2479,29 +2513,8 @@ class GameList
                 (groups && overclocked(games[i]) ? fast : plain).push_back(&games[i]);
             }
         }
-        const auto toSetup = [](Kind kind) {
-            return button("Open Setup", kind, [] { goTo(Screen::Setup); });
-        };
-        if (t.ran && !t.ok) {
-            if (t.trouble.code == "no_repo") { // a first start
-                addNotice(body, "No checkout yet",
-                          "Choose the folder of a PKP2NX clone under Setup.", color::text(),
-                          toSetup(Kind::Primary));
-            } else {
-                addNotice(body, "The games could not be read", errorText(t), color::bad(),
-                          toSetup(Kind::Secondary));
-            }
-        } else if (games.size() == 0 && (t.running || !t.ran)) {
-            addNotice(body, "Reading the games…", "", color::text2());
-        } else if (games.size() == 0) {
-            addNotice(body, "No games",
-                      "This checkout has no game profiles in games/ (docs/profile.md).",
-                      color::text());
-        } else if (plain.empty() && fast.empty()) {
-            addNotice(body, "No games",
-                      "This checkout's games are experimental: Settings can show them.",
-                      color::text(), button("Open Settings", Kind::Secondary,
-                                            [] { goTo(Screen::Settings); }));
+        if (const auto notice = insteadOfGames(t, !plain.empty() || !fast.empty())) {
+            addNotice(body, *notice);
         } else {
             addGroup(groups ? "Overclocking not required, but recommended" : "", plain);
             if (groups && !plain.empty()) {
@@ -2885,11 +2898,11 @@ class GamePage
         warned.clear();
         clear(body);
         if (t.ran && !t.ok) {
-            addNotice(body, "This game's state could not be read", errorText(t), color::bad());
+            addNotice(body, { "This game's state could not be read", errorText(t), color::bad() });
             return;
         }
         if (ids.empty()) {
-            addNotice(body, "Reading the game…", "", color::text2());
+            addNotice(body, { "Reading the game…", "", color::text2() });
             return;
         }
         warnings = vbox();
