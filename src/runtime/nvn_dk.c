@@ -11100,28 +11100,38 @@ static void dd_kept(uint32_t slot, const NvnTexHost *h)
     dd_start(g_presents_seen);
 }
 
-/* The buttons of one kind of controller now, 0 for one that is not
-   connected. False: it has no state, or the newest one was written again
-   while it was read (its number is another then). */
-static bool dd_buttons(const HidNpadCommonLifo *l, uint64_t *buttons)
+/* The newest entry of a controller kind's ring, by its sampling number: *n.
+   NULL: none has been written. */
+static const HidNpadCommonStateAtomicStorage *dd_newest(const HidNpadCommonLifo *l, uint64_t *n)
 {
-    const HidNpadCommonStateAtomicStorage *newest = NULL;
-    uint64_t n = 0;
-    for (uint32_t i = 0; i < 17; i++) {
-        const HidNpadCommonStateAtomicStorage *e = &l->storage[i];
+    const HidNpadCommonStateAtomicStorage *found = NULL;
+    *n = 0;
+    for (const HidNpadCommonStateAtomicStorage *e = l->storage; e < l->storage + 17; e++) {
         const uint64_t k = __atomic_load_n(&e->sampling_number, __ATOMIC_ACQUIRE);
-        if (k && k >= n) {
-            n = k;
-            newest = e;
+        if (k && k >= *n) {
+            *n = k;
+            found = e;
         }
     }
-    if (!newest) {
-        return false;
+    return found;
+}
+
+/* Whether all of `buttons` are down on one kind of controller: 1 or 0 (none
+   are on one that is not connected). -1: it has no state, or the newest one
+   was written again while it was read (its number is another then). */
+static int dd_down(const HidNpadCommonLifo *l, uint64_t buttons)
+{
+    uint64_t n;
+    const HidNpadCommonStateAtomicStorage *const e = dd_newest(l, &n);
+    if (!e) {
+        return -1;
     }
-    const uint64_t b = __atomic_load_n(&newest->state.buttons, __ATOMIC_ACQUIRE);
-    const uint32_t attr = __atomic_load_n(&newest->state.attributes, __ATOMIC_ACQUIRE);
-    *buttons = (attr & HidNpadAttribute_IsConnected) ? b : 0;
-    return __atomic_load_n(&newest->sampling_number, __ATOMIC_ACQUIRE) == n;
+    const uint64_t now = __atomic_load_n(&e->state.buttons, __ATOMIC_ACQUIRE);
+    const uint32_t attr = __atomic_load_n(&e->state.attributes, __ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&e->sampling_number, __ATOMIC_ACQUIRE) != n) {
+        return -1;
+    }
+    return (attr & HidNpadAttribute_IsConnected) && (now & buttons) == buttons;
 }
 
 /* Whether a controller (players 1 to 8 and handheld; Pro Controller, handheld,
@@ -11129,27 +11139,22 @@ static bool dd_buttons(const HidNpadCommonLifo *l, uint64_t *buttons)
    From the game's HID shared memory, laid out as libnx's HidSharedMemory. */
 static int dd_sticks_in(void)
 {
-    const uint64_t both = HidNpadButton_StickL | HidNpadButton_StickR;
+    enum { PADS = 9, KINDS = 3 };
     _Static_assert(sizeof(HidSharedMemory) == O2N_HID_SHMEM_SIZE, "HID shared memory size");
-    const HidSharedMemory *m = (const HidSharedMemory *)(uintptr_t)__atomic_load_n(
-        &g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
-    int in = -1;
-    for (uint32_t p = 0; m && p < 9; p++) {
-        const HidNpadInternalState *s = &m->npad.entries[p].internal_state;
-        const HidNpadCommonLifo *const kinds[] = {&s->full_key_lifo, &s->handheld_lifo,
-                                                  &s->joy_dual_lifo};
-        for (uint32_t i = 0; i < 3; i++) {
-            uint64_t buttons;
-            if (!dd_buttons(kinds[i], &buttons)) {
-                continue;
-            }
-            if ((buttons & both) == both) {
-                return 1;
-            }
-            in = 0;
-        }
+    const uintptr_t at = (uintptr_t)__atomic_load_n(&g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
+    if (!at) {
+        return -1;
     }
-    return in;
+    const HidNpadSharedMemoryEntry *const pads = ((const HidSharedMemory *)at)->npad.entries;
+    int best = -1;
+    for (uint32_t i = 0; i < PADS * KINDS && best < 1; i++) {
+        const HidNpadInternalState *const pad = &pads[i / KINDS].internal_state;
+        const HidNpadCommonLifo *const kind[KINDS] = {&pad->full_key_lifo, &pad->handheld_lifo,
+                                                      &pad->joy_dual_lifo};
+        const int down = dd_down(kind[i % KINDS], HidNpadButton_StickL | HidNpadButton_StickR);
+        best = down > best ? down : best;
+    }
+    return best;
 }
 
 /* What a request file asks for. */
@@ -11731,32 +11736,55 @@ static int fr_get(uint32_t qi, uint64_t rec, uint32_t *op, uint32_t *size, uint8
 
 /* The descriptor of a texture or image bind, as the GPU has it now in the
    pool bound to the queue. One with all words 0 is an image at address 0 to
-   the GPU. */
+   the GPU. The watchdog's thread comes here too, so not by tic_words, which
+   keeps its last answer for the service thread. */
 static void fr_desc_log(const NvnQueueHost *q, uint64_t rec, uint64_t handle)
 {
-    const uint32_t qn = queue_index(q) + 1, id = (uint32_t)handle & 0xFFFFFu;
+    static const uint32_t k_zeros[8];
+    const uint32_t id = (uint32_t)handle & 0xFFFFFu;
     const uint64_t pool = q->rs.tex_pool[0], n = q->rs.tex_pool[1];
-    const uint32_t *w =
+    const uint32_t *const w =
         pool && id < n ? (const uint32_t *)gpu_cpu_any(pool + id * 32ull, 32) : NULL;
+    char what[192];
     if (!w) {
-        O2N_INFO("NVN fr q%u #%lu   descriptor %u: cannot be read (its pool: 0x%lx, %lu ids)", qn,
-                 LU(rec), id, LU(pool), LU(n));
+        o2n_snprintf(what, sizeof(what), ": cannot be read (its pool: 0x%lx, %lu ids)",
+                     LU(pool), LU(n));
+    } else if (!memcmp(w, k_zeros, sizeof(k_zeros))) {
+        o2n_snprintf(what, sizeof(what), ": nothing in it but zeros");
+    } else {
+        /* Width, height and depth are kept less 1. */
+        o2n_snprintf(what, sizeof(what),
+                     " names the image at 0x%lx: header kind %u, size %ux%ux%u, its words %08x "
+                     "%08x %08x %08x %08x %08x %08x %08x",
+                     LU(tic_addr(w)), w[2] >> 21 & 7u, (w[4] & 0xFFFFu) + 1, (w[5] & 0xFFFFu) + 1,
+                     (w[5] >> 16 & 0x3FFFu) + 1, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+    }
+    O2N_INFO("NVN fr q%u #%lu   descriptor %u%s", queue_index(q) + 1, LU(rec), id, what);
+}
+
+/* Logs record rec of q if the ring still has it. */
+static void fr_line(const NvnQueueHost *q, uint64_t rec, bool writes)
+{
+    const uint32_t qi = queue_index(q);
+    uint8_t pl[512] = {0};
+    uint32_t op, size, kept;
+    const int got = fr_get(qi, rec, &op, &size, pl, sizeof(pl), &kept);
+    if (!got || (writes && rec_is(op, REC_LOOKS))) {
         return;
     }
-    uint32_t any = 0;
-    for (uint32_t i = 0; i < 8; i++) {
-        any |= w[i];
-    }
-    if (!any) {
-        O2N_INFO("NVN fr q%u #%lu   descriptor %u: nothing in it but zeros", qn, LU(rec), id);
+    if (got == 2) {
+        O2N_INFO("NVN fr q%u #%lu %s: its %u bytes are gone, as the game wrote other commands "
+                 "there",
+                 qi + 1, LU(rec), op_name(op), size);
         return;
     }
-    const uint32_t width = (w[4] & 0xFFFFu) + 1, height = (w[5] & 0xFFFFu) + 1;
-    const uint32_t depth = (w[5] >> 16 & 0x3FFFu) + 1, kind = w[2] >> 21 & 7u;
-    O2N_INFO("NVN fr q%u #%lu   descriptor %u names the image at 0x%lx: header kind %u, size "
-             "%ux%ux%u, its words %08x %08x %08x %08x %08x %08x %08x %08x",
-             qn, LU(rec), id, LU(tic_addr(w)), kind, width, height, depth, w[0], w[1], w[2], w[3],
-             w[4], w[5], w[6], w[7]);
+    char text[200];
+    cap_format(text, sizeof(text), op, pl, kept);
+    O2N_INFO("NVN fr q%u #%lu %s%s: %s", qi + 1, LU(rec), op_name(op),
+             kept < size ? " (truncated)" : "", text);
+    if (op == OP_IMAGE || op == OP_TEXTURE || op == OP_SEP_TEXTURE) {
+        fr_desc_log(q, rec, ((const RecHandle *)pl)->handle);
+    }
 }
 
 /* Logs the records lo to hi of queue qi that are still there, the last max
@@ -11767,33 +11795,20 @@ static void fr_dump_range(uint32_t qi, uint64_t lo, uint64_t hi, const char *why
     if (qi >= FR_QUEUES || lo > hi) {
         return;
     }
-    const NvnQueueHost *q = &g_nvn.queues[qi];
-    const uint64_t newest = q->records, oldest = newest >= FR_N ? newest - FR_N + 1 : 1;
-    hi = hi > newest ? newest : hi;
-    lo = lo < oldest ? oldest : lo;
-    lo = hi - lo + 1 > max ? hi - max + 1 : lo;
+    const NvnQueueHost *const q = &g_nvn.queues[qi];
+    const uint64_t newest = q->records;
+    if (newest >= FR_N && lo <= newest - FR_N) {
+        lo = newest - FR_N + 1;
+    }
+    lo = lo ? lo : 1; /* records count from 1 */
+    hi = hi < newest ? hi : newest;
+    if (hi - lo + 1 > max) {
+        lo = hi - max + 1;
+    }
     O2N_INFO("NVN flight recorder: queue %u records %lu-%lu (%s)%s", qi + 1, LU(lo), LU(hi), why,
              writes ? "; records that only set state left out" : "");
-    for (uint64_t i = lo; i <= hi; i++) {
-        uint8_t pl[512] = {0};
-        uint32_t op, size, kept;
-        const int got = fr_get(qi, i, &op, &size, pl, sizeof(pl), &kept);
-        if (!got || (writes && rec_is(op, REC_LOOKS))) {
-            continue;
-        }
-        if (got == 2) {
-            O2N_INFO("NVN fr q%u #%lu %s: its %u bytes are gone, as the game wrote other commands "
-                     "there",
-                     qi + 1, LU(i), op_name(op), size);
-            continue;
-        }
-        char d[200];
-        cap_format(d, sizeof(d), op, pl, kept);
-        O2N_INFO("NVN fr q%u #%lu %s%s: %s", qi + 1, LU(i), op_name(op),
-                 kept < size ? " (truncated)" : "", d);
-        if (op == OP_IMAGE || op == OP_TEXTURE || op == OP_SEP_TEXTURE) {
-            fr_desc_log(q, i, ((const RecHandle *)pl)->handle);
-        }
+    for (uint64_t rec = lo; rec <= hi; rec++) {
+        fr_line(q, rec, writes);
     }
 }
 
@@ -12258,7 +12273,22 @@ static void rb_read(uint64_t n)
 
 /* --- the passes of a diagnostic frame ----------------------------------------------- */
 
-/* Ends queue qi's pass. */
+static void pass_log(uint32_t qi, const PassSum *p)
+{
+    char past[96] = "";
+    if (p->vp_over) {
+        snprintf(past, sizeof(past),
+                 "; in %u draws the viewport was larger than the target of %ux%u (at most %dx%d)",
+                 p->vp_over, p->tw, p->th, p->over_w, p->over_h);
+    }
+    O2N_INFO("NVN pass q%u: %u draws (%lu skipped), %u dispatches, %u clears, %u copies; tex %u "
+             "(%ux%u fmt 0x%x, first of %u colour), depth tex %u, viewport %dx%d%s",
+             qi + 1, p->draws, LU(g_nvn.queues[qi].skipped_draws - p->skipped0), p->dispatches,
+             p->clears, p->copies, p->tex, p->w, p->h, p->fmt, p->ncolor, p->depth, p->vw, p->vh,
+             past);
+}
+
+/* Ends queue qi's pass. It counts, and may be read back, without a line too. */
 static void pass_flush(uint32_t qi)
 {
     PassSum *const p = &g_pass[qi];
@@ -12266,25 +12296,10 @@ static void pass_flush(uint32_t qi)
         return;
     }
     p->open = false;
-    const uint32_t number = g_pass_count++;
-    rb_pass(qi, p, number);
-    const bool full = g_pass_lines++ >= PASS_MAX_LINES;
-    if (full) {
-        return;
+    rb_pass(qi, p, g_pass_count++);
+    if (g_pass_lines++ < PASS_MAX_LINES) {
+        pass_log(qi, p);
     }
-    char past[96];
-    past[0] = 0;
-    if (p->vp_over) {
-        snprintf(past, sizeof(past),
-                 "; in %u draws the viewport was larger than the target of %ux%u (at most %dx%d)",
-                 p->vp_over,
-                 p->tw, p->th, p->over_w, p->over_h);
-    }
-    const uint64_t skipped = g_nvn.queues[qi].skipped_draws - p->skipped0;
-    O2N_INFO("NVN pass q%u: %u draws (%lu skipped), %u dispatches, %u clears, %u copies; tex %u "
-             "(%ux%u fmt 0x%x, first of %u colour), depth tex %u, viewport %dx%d%s",
-             qi + 1, p->draws, LU(skipped), p->dispatches, p->clears, p->copies, p->tex, p->w,
-             p->h, p->fmt, p->ncolor, p->depth, p->vw, p->vh, past);
 }
 
 /* A pass with the targets r, or none: work before the frame's first bind. */
@@ -12768,39 +12783,54 @@ static void hls_vertices(HlsDraw *d, uint32_t op, const void *pl)
     }
 }
 
+/* Up to max bytes of the uniform buffer bound at slot 0 of a stage. */
+static uint32_t hls_constants(const uint64_t bound[2], uint8_t *to, uint32_t max)
+{
+    const uint32_t n = bound[1] < max ? (uint32_t)bound[1] : max;
+    const uint8_t *from = bound[0] && n ? cap_cpu(bound[0], n) : NULL;
+    if (!from) {
+        return 0;
+    }
+    memcpy(to, from, n);
+    return n;
+}
+
+/* The bytes of d's vertices in the vertex buffer the capture knows; zeros
+   for one that is not all inside it. */
+static void hls_vertex_bytes(HlsDraw *d)
+{
+    const uint32_t n = d->stride < HLS_VSTRIDE ? d->stride : HLS_VSTRIDE;
+    if (!n) {
+        return;
+    }
+    for (uint32_t i = 0; i < d->nverts; i++) {
+        const uint64_t at = (uint64_t)d->vertex[i] * d->stride;
+        if (d->vertex[i] < 0 || at + n > g_cap_vb_size) {
+            continue;
+        }
+        const uint8_t *from = cap_cpu(g_cap_vb + at, n);
+        if (from) {
+            memcpy(d->vert[i], from, n);
+        }
+    }
+}
+
 /* After a draw while pictures are taken: if it was into the target, what it
    read and a picture. */
 static void hls_after_draw(NvnQueueHost *q, uint32_t op, const void *pl)
 {
     const uint32_t qi = queue_index(q);
-    if (qi != g_hls.qi || g_hls.ndraw == HLS_MAX || g_hl_cur_rt[qi] != g_hls.rt.tex) {
+    const bool ours = qi == g_hls.qi && g_hl_cur_rt[qi] == g_hls.rt.tex;
+    if (!ours || g_hls.ndraw == HLS_MAX) {
         return;
     }
-    HlsDraw *d = &g_hls.draw[g_hls.ndraw++];
-    memset(d, 0, sizeof(*d));
-    d->record = q->records;
-    d->op = op;
-    d->stride = g_cap_vb_stride;
-    for (uint32_t st = 0; st < 2; st++) {
-        const uint64_t addr = q->rs.ubo[st][0][0], size = q->rs.ubo[st][0][1];
-        const uint32_t n = size < HLS_UBO ? (uint32_t)size : HLS_UBO;
-        const uint8_t *from = addr && n ? cap_cpu(addr, n) : NULL;
-        if (from) {
-            memcpy(d->ubo[st], from, n);
-            d->ubo_size[st] = n;
-        }
+    HlsDraw *const d = &g_hls.draw[g_hls.ndraw++];
+    *d = (HlsDraw){.record = q->records, .op = op, .stride = g_cap_vb_stride};
+    for (uint32_t stage = 0; stage < 2; stage++) {
+        d->ubo_size[stage] = hls_constants(q->rs.ubo[stage][0], d->ubo[stage], HLS_UBO);
     }
     hls_vertices(d, op, pl);
-    const uint32_t bytes = d->stride < HLS_VSTRIDE ? d->stride : HLS_VSTRIDE;
-    for (uint32_t i = 0; d->stride && i < d->nverts; i++) {
-        const uint64_t off = (uint64_t)d->vertex[i] * d->stride;
-        const uint8_t *from = d->vertex[i] >= 0 && off + bytes <= g_cap_vb_size
-                                  ? cap_cpu(g_cap_vb + off, bytes)
-                                  : NULL;
-        if (from) {
-            memcpy(d->vert[i], from, bytes);
-        }
-    }
+    hls_vertex_bytes(d);
     hls_take(q);
     if (g_hls.nsnap >= g_hls.cap || g_hls.ndraw == HLS_MAX) {
         hls_end(q, true); /* no room for more */
