@@ -9723,6 +9723,7 @@ static SELDOM bool draw_listed(const NvnReplayState *rs)
 static bool draw_ready(NvnQueueHost *q)
 {
     NvnReplayState *const rs = &q->rs;
+    g_skip_last = false;
     if (!draw_programs(q)) {
         q->skipped_draws++;
         return false;
@@ -9734,8 +9735,8 @@ static bool draw_ready(NvnQueueHost *q)
     if (!rs->vtx_ok && g_vtx_logged < 8) {
         vtx_check(q);
     }
-    g_skip_last = g_skip_n && draw_listed(rs);
-    if (g_skip_last) {
+    if (g_skip_n && draw_listed(rs)) {
+        g_skip_last = true;
         return false;
     }
     if (rs->dirty & NVN_DIRTY_GFX) {
