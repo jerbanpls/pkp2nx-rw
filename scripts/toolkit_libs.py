@@ -96,6 +96,13 @@ def homebrew_libraries(path):
             yield library
 
 
+def macos_programs(folder):
+    """The programs and libraries of a folder, for check_macos. Links are left
+    out: what they lead to is there itself."""
+    return [(path.relative_to(folder).as_posix(), path) for path in sorted(folder.rglob("*"))
+            if path.is_file() and not path.is_symlink() and _starts_with(path, 4) in MACH_O]
+
+
 def check_macos(files):
     if not shutil.which("otool"):
         raise ValueError("otool is needed to check Mach-O library dependencies on macOS")
