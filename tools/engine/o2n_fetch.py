@@ -539,12 +539,10 @@ def payload_file(payload, doc, key):
     return path
 
 
-def cmd_bundled(args):
+def cmd_bundled(payload, parent):
     """Nothing is run from the app's own folder afterwards: an AppImage's
     vanishes when the app closes, and a shader pack build lasts longer."""
-    if len(args) != 2:
-        raise Failure("usage", "usage: bundled <payload> <dir>")
-    payload, parent = map(user_path, args)
+    payload, parent = map(user_path, (payload, parent))
     try:
         with open(os.path.join(payload, PAYLOAD_FILE), encoding="utf-8") as f:
             doc = json.load(f)
@@ -585,97 +583,111 @@ def cmd_bundled(args):
 
 # --- Commands that talk to GitHub ---------------------------------------------
 
-def release_row(release, asset):
-    attached = {a.get("name") for a in release.get("assets") or []}
-    tag = release.get("tag_name")
-    return {"tag": tag, "name": release.get("name") or tag,
-            "date": (release.get("published_at") or "")[:10],
-            "prerelease": bool(release.get("prerelease")),
-            "toolkit": asset in attached and "SHA256SUMS" in attached}
+class GitHub:
+    """One repository, by its name "owner/name"."""
 
+    def __init__(self, repository):
+        self.owner, self.name = check_repo_name(repository)
 
-def cmd_repo(args):
-    if len(args) != 1:
-        raise Failure("usage", "usage: repo <owner/repo>")
-    owner, name = check_repo_name(args[0])
-    info = repo_api(owner, name)
-    releases = repo_api(owner, name, "/releases?per_page=30")
-    asset = toolkit_asset()
-    if not isinstance(releases, list):
-        releases = []
-    rows = [release_row(r, asset) for r in releases if not r.get("draft")]
-    return {"owner": owner, "repo": name, "default_branch": info.get("default_branch"),
-            "releases": rows, "toolkit_asset": asset}
+    def get(self, rest=""):
+        return repo_api(self.owner, self.name, rest)
 
+    def recent(self):
+        """Its last releases, drafts too."""
+        found = self.get("/releases?per_page=30")
+        return found if isinstance(found, list) else []
 
-def cmd_source(args):
-    if len(args) != 3:
-        raise Failure("usage", "usage: source <owner/repo> <ref> <dir>")
-    owner, name = check_repo_name(args[0])
-    ref, parent = args[1], user_path(args[2])
-    if not ref or ref.startswith("-") or "\0" in ref:
-        raise Failure("usage", "%r is not a tag or a branch." % ref)
-    answer = repo_api(owner, name, "/commits/%s" % quoted(ref))
-    sha = answer.get("sha") if isinstance(answer, dict) else None
-    if not sha or not COMMIT_RE.fullmatch(sha):
-        raise Failure("bad_answer", "GitHub named no commit for %s." % ref)
-    emit("log", level="info", text="%s/%s %s is commit %s" % (owner, name, ref, sha))
-    target = os.path.join(parent, "%s-%s" % (name, sha[:12]))
-    result = {"dir": target, "commit": sha, "existing": os.path.exists(target)}
-    if result["existing"]:
-        if recorded_commit(target) != sha:
-            raise Failure("exists", "%s exists already." % target,
-                          "Choose it as a folder, or delete it first.")
-        return result
-    os.makedirs(parent, exist_ok=True)
-    with scratch_dir(".o2n-fetch-", parent) as work:
-        archive = os.path.join(work, "source.zip")
-        url = "%s/%s/%s/zip/%s" % (codeload_base(), owner, name, sha)
-        size, digest = download(url, archive, "source", "the source")
-        record = {"owner": owner, "repo": name, "ref": ref, "commit": sha,
-                  "archive_sha256": digest, "archive_size": size}
-        install_source(archive, sha, target, work, record, "%s/%s at %s" % (owner, name, ref))
-    return result
+    def files_of(self, tag):
+        """{file name: GitHub's record of it} of the release with this tag."""
+        return assets_by_name(self.get("/releases/tags/" + quoted(tag)))
 
 
 def assets_by_name(release):
     return {a.get("name"): a for a in release.get("assets") or []}
 
 
-def cmd_toolkit(args):
-    if len(args) != 1:
-        raise Failure("usage", "usage: toolkit <checkout>")
-    checkout = user_path(args[0])
-    src = read_source(checkout)
-    owner, name = check_repo_name("%s/%s" % (src["owner"], src["repo"]))
-    ref = src["ref"]
-    build_it = "Build the tools from source (Setup)."
+def cmd_repo(repository):
+    github = GitHub(repository)
+    branch = github.get().get("default_branch")
+    kit = toolkit_asset()
+    rows = []
+    for release in github.recent():
+        if release.get("draft"):
+            continue
+        tag = release.get("tag_name")
+        rows.append({"tag": tag, "name": release.get("name") or tag,
+                     "date": (release.get("published_at") or "")[:10],
+                     "prerelease": bool(release.get("prerelease")),
+                     "toolkit": {kit, "SHA256SUMS"} <= assets_by_name(release).keys()})
+    return {"owner": github.owner, "repo": github.name, "default_branch": branch, "releases": rows,
+            "toolkit_asset": kit}
+
+
+def commit_of(github, ref):
+    """The commit a tag or branch stands for now."""
+    if ref[:1] in ("", "-") or "\0" in ref:
+        raise Failure("usage", "No tag or branch can be called %r." % ref)
+    answer = github.get("/commits/" + quoted(ref))
+    commit = answer.get("sha") if isinstance(answer, dict) else None
+    if not COMMIT_RE.fullmatch(commit or ""):
+        raise Failure("bad_answer", "GitHub did not say which commit %s is." % ref)
+    return commit
+
+
+def cmd_source(repository, ref, parent):
+    github, parent = GitHub(repository), user_path(parent)
+    commit = commit_of(github, ref)
+    label = "%s at %s" % (repository, ref)
+    emit("log", level="info", text="%s is commit %s" % (label, commit))
+    target = os.path.join(parent, github.name + "-" + commit[:12])
+    there = os.path.exists(target)
+    if there and recorded_commit(target) != commit:
+        raise Failure("exists", "There is something else at %s already." % target,
+                      "Delete it, or open it as a folder of your own.")
+    if not there:
+        os.makedirs(parent, exist_ok=True)
+        with scratch_dir(".o2n-fetch-", parent) as work:
+            packed = os.path.join(work, "source.zip")
+            size, digest = download("%s/%s/%s/zip/%s" % (codeload_base(), github.owner, github.name,
+                                                         commit), packed, "source", "the source")
+            install_source(packed, commit, target, work, {
+                "owner": github.owner, "repo": github.name, "ref": ref, "commit": commit,
+                "archive_sha256": digest, "archive_size": size}, label)
+    return {"dir": target, "commit": commit, "existing": there}
+
+
+def cmd_toolkit(checkout):
+    checkout = user_path(checkout)
+    source = read_source(checkout)
+    ref, kit = source["ref"], toolkit_asset()
+    github = GitHub("%s/%s" % (source["owner"], source["repo"]))
     try:
-        release = repo_api(owner, name, "/releases/tags/%s" % quoted(ref))
-    except Failure as e:
-        if e.code != "not_found":
+        files = github.files_of(ref)
+        lacks = [name for name in (kit, "SHA256SUMS") if name not in files]
+        why = "Release %s comes without %s." % (ref, lacks[0]) if lacks else None
+    except Failure as failure:
+        if failure.code != "not_found":
             raise
-        raise Failure("no_toolkit", "%s is not a release of %s/%s, so it has no prebuilt tools."
-                      % (ref, owner, name), build_it)
-    assets = assets_by_name(release)
-    want = toolkit_asset()
-    if want not in assets or "SHA256SUMS" not in assets:
-        raise Failure("no_toolkit", "Release %s has no %s." % (ref, want), build_it)
+        why = "Only releases have prebuilt tools, and %s is none." % ref
+    if why:
+        raise Failure("no_toolkit", why, "Build the tools from source (Setup).")
+
     with scratch_dir(".o2n-toolkit-", checkout) as work:
-        listing = os.path.join(work, "SHA256SUMS")
-        download(assets["SHA256SUMS"]["browser_download_url"], listing, "toolkit", "SHA256SUMS")
+        def fetch(name, text):
+            path = os.path.join(work, name)
+            return path, download(files[name]["browser_download_url"], path, "toolkit", text)[1]
+
+        listing, _ = fetch("SHA256SUMS", "SHA256SUMS")
         with open(listing, encoding="utf-8", errors="replace") as f:
-            sums = parse_sums(f)
-        if want not in sums:
-            raise Failure("bad_toolkit", "SHA256SUMS of %s does not list %s." % (ref, want))
-        archive = os.path.join(work, want)
-        url = assets[want]["browser_download_url"]
-        digest = download(url, archive, "toolkit", "the prebuilt tools")[1]
-        if digest != sums[want]:
-            raise Failure("hash_mismatch", "%s does not match its SHA256SUMS line." % want,
-                          "Try again; if it stays, the release is broken.")
-        files = install_toolkit(archive, want, digest, checkout, src, work)
-    return {"installed": files, "commit": src["commit"], "ref": ref}
+            expected = parse_sums(f).get(kit)
+        if expected is None:
+            raise Failure("bad_toolkit", "SHA256SUMS of %s does not list %s." % (ref, kit))
+        packed, digest = fetch(kit, "the prebuilt tools")
+        if digest != expected:
+            raise Failure("hash_mismatch", "%s is not the file that SHA256SUMS lists." % kit,
+                          "Try once more. If it happens again, tell the makers of the release.")
+        installed = install_toolkit(packed, kit, digest, checkout, source, work)
+    return {"installed": installed, "commit": source["commit"], "ref": ref}
 
 
 # --- Newer versions -----------------------------------------------------------
@@ -728,16 +740,8 @@ def decide_update(releases, current, testing):
             "url": page if page.startswith("https://github.com/") else "", "tag": tag}
 
 
-def split_testing(args):
-    return "--testing" in args, [a for a in args if a != "--testing"]
-
-
-def cmd_updates(args):
-    testing, args = split_testing(args)
-    if len(args) != 2:
-        raise Failure("usage", "usage: updates <owner/repo> <version> [--testing]")
-    owner, name = check_repo_name(args[0])
-    return decide_update(repo_api(owner, name, "/releases?per_page=30"), args[1], testing)
+def cmd_updates(repository, version, testing=False):
+    return decide_update(GitHub(repository).recent(), version, testing)
 
 
 # --- The release signature ----------------------------------------------------
@@ -844,14 +848,11 @@ def read_bytes(path):
         return f.read()
 
 
-def cmd_app_update(args, key=None):
+def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
     """A test build only with --testing, which the app passes only when the
     player asked for test builds in Settings."""
-    testing, args = split_testing(args)
-    if len(args) != 3:
-        raise Failure("usage", "usage: app-update <owner/repo> <version> <dir> [--testing]")
-    owner, name = check_repo_name(args[0])
-    found = decide_update(repo_api(owner, name, "/releases?per_page=30"), args[1], testing)
+    github = GitHub(repository)
+    found = decide_update(github.recent(), version, testing)
     if found["state"] not in ("release", "test"):
         return found
     want = app_asset()
@@ -859,12 +860,12 @@ def cmd_app_update(args, key=None):
         raise Failure("no_app", "There is no desktop app download for this system.",
                       "Download it by hand from the release page.")
     tag, version = found["tag"], found["version"]
-    assets = assets_by_name(repo_api(owner, name, "/releases/tags/%s" % quoted(tag)))
+    assets = github.files_of(tag)
     for needed in (want, "SHA256SUMS", "SHA256SUMS.sig"):
         if needed not in assets:
             raise Failure("no_app", "Release %s has no %s, so it cannot update the app by itself."
                           % (version, needed), "Download it by hand from the release page.")
-    folder = os.path.join(user_path(args[2]), tag)
+    folder = os.path.join(user_path(parent), tag)
     os.makedirs(folder, exist_ok=True)
 
     def fetch(filename, text):
@@ -875,7 +876,7 @@ def cmd_app_update(args, key=None):
 
     lists = [fetch(n, n)[0] for n in ("SHA256SUMS", "SHA256SUMS.sig")]
     sums_bytes, signature = map(read_bytes, lists)
-    if not ed25519_ok(key or PROD_KEY, signed_message(tag, sums_bytes), signature):
+    if not ed25519_ok(key, signed_message(tag, sums_bytes), signature):
         raise Failure("bad_signature", "The release's checksum list is not signed by PKP2NX's "
                       "key, so it was not installed.",
                       "Download the app by hand from the release page, and report this.")
@@ -894,22 +895,30 @@ def cmd_app_update(args, key=None):
 
 # --- Command line -------------------------------------------------------------
 
+# What each command does and is given.
 COMMANDS = {
-    "hello": lambda args: {},
-    "repo": cmd_repo,
-    "source": cmd_source,
-    "toolkit": cmd_toolkit,
-    "bundled": cmd_bundled,
-    "updates": cmd_updates,
-    "app-update": cmd_app_update,
+    "hello": (dict, ""),
+    "repo": (cmd_repo, "<owner/repo>"),
+    "source": (cmd_source, "<owner/repo> <ref> <dir>"),
+    "toolkit": (cmd_toolkit, "<checkout>"),
+    "bundled": (cmd_bundled, "<payload> <dir>"),
+    "updates": (cmd_updates, "<owner/repo> <version> [--testing]"),
+    "app-update": (cmd_app_update, "<owner/repo> <version> <dir> [--testing]"),
 }
 
 
 def run(argv):
-    command = COMMANDS.get(argv[0]) if argv else None
-    if command is None:
+    name, given = (argv[0], argv[1:]) if argv else (None, [])
+    if name not in COMMANDS:
         raise Failure("usage", "commands: " + ", ".join(COMMANDS))
-    return command(argv[1:])
+    command, wants = COMMANDS[name]
+    options = {}
+    if "[--testing]" in wants:
+        options["testing"] = "--testing" in given
+        given = [word for word in given if word != "--testing"]
+    if len(given) != wants.count("<"):
+        raise Failure("usage", "usage: %s %s" % (name, wants))
+    return command(*given, **options)
 
 
 def main(argv):

@@ -109,7 +109,7 @@ class AppUpdate(unittest.TestCase):
 
     def run_update(self, version="PKP1.2.3"):
         # The throwaway key in place of the production key.
-        return fetch.cmd_app_update(["o/r", version, str(self.dir / "updates")], key=self.pk)
+        return fetch.cmd_app_update("o/r", version, str(self.dir / "updates"), key=self.pk)
 
     def test_good_release_is_downloaded_and_checked(self):
         self.publish()
@@ -156,7 +156,7 @@ class AppUpdate(unittest.TestCase):
 
     def test_a_test_build_only_when_asked_for(self):
         self.publish(prerelease=True)
-        r = fetch.cmd_app_update(["o/r", "PKP1.2.3", str(self.dir / "updates"), "--testing"],
+        r = fetch.cmd_app_update("o/r", "PKP1.2.3", str(self.dir / "updates"), testing=True,
                                  key=self.pk)
         self.assertEqual((r["state"], r["version"]), ("test", "PKP9.0"))
         self.assertEqual(Path(r["file"]).read_bytes(), b"new app")
