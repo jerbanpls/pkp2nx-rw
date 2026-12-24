@@ -14513,79 +14513,128 @@ static uint32_t stretch_source(const NvnReplayState *rs, const NvnShader *s, con
     return found;
 }
 
-/* Is this draw the scene's stretch? A small draw that reads the lowered scene
-   and is not says why, twice for each reason. */
+/* Why a draw that reads the lowered scene is not taken for its stretch. The
+   first that holds is the one told. */
+enum {
+    STRETCH_OK,
+    STRETCH_SIZES,
+    STRETCH_COLOURS,
+    STRETCH_DEPTH,
+    STRETCH_LEVEL,
+    STRETCH_VIEWPORT,
+    STRETCH_LARGER,
+    STRETCH_SHAPE,
+    STRETCH_WHYS,
+};
+static const char *const k_stretch_why[STRETCH_WHYS] = {
+    [STRETCH_SIZES] = "reads two lowered textures of different sizes",
+    [STRETCH_COLOURS] = "has more than one colour target",
+    [STRETCH_DEPTH] = "tests or writes depth",
+    [STRETCH_LEVEL] = "has a smaller level as its target",
+    [STRETCH_VIEWPORT] = "leaves part of the target outside viewport 0",
+    [STRETCH_LARGER] = "reads a scene larger than the target",
+    [STRETCH_SHAPE] = "reads a picture whose shape differs from the target's",
+};
+
+/* A depth target may be bound as long as the draw leaves it alone: then the
+   viewport changes nothing about it, and the upscaler writes the colour
+   target only. With no depth/stencil state seen it might not. */
+static bool depth_in_use(const NvnReplayState *rs)
+{
+    const DkDepthStencilState *const ds = &rs->ds;
+    return rs->last_rt.depth.tex && (!rs->have_ds || ds->depthTestEnable || ds->depthWriteEnable ||
+                                     ds->stencilTestEnable || rs->depth_bounds);
+}
+
+/* Is all of texture t under viewport 0? */
+static bool viewport_covers(const DkViewport *v, const NvnTexHost *t)
+{
+    return v->x == 0.0f && v->y == 0.0f && v->width == (float)t->width &&
+           v->height == (float)t->height;
+}
+
+/* A STRETCH_ value for a draw whose lowered scene ss names. */
+static uint32_t stretch_check(const NvnReplayState *rs, const SceneStretch *ss)
+{
+    const NvnTexHost *const t = ss->t;
+    const NvnView *const view = &rs->last_rt.color[0].view;
+    if (ss->src == UINT32_MAX) {
+        return STRETCH_SIZES;
+    }
+    if (rs->last_rt.ncolor != 1) {
+        return STRETCH_COLOURS;
+    }
+    if (depth_in_use(rs)) {
+        return STRETCH_DEPTH;
+    }
+    if ((view->set & NVN_VIEW_LEVELS) && view->base_level) {
+        return STRETCH_LEVEL;
+    }
+    if (!viewport_covers(&rs->vp[0], t)) {
+        return STRETCH_VIEWPORT;
+    }
+    if (!ss->w || !ss->h || ss->w > t->width || ss->h > t->height) {
+        return STRETCH_LARGER;
+    }
+    return scene_shape_ok(ss->w, ss->h, t->width, t->height) ? STRETCH_OK : STRETCH_SHAPE;
+}
+
+/* A refused draw says why, twice for each reason. */
+static SELDOM void stretch_refused_log(const NvnReplayState *rs, uint32_t count,
+                                       const SceneStretch *ss, uint32_t why)
+{
+    static uint8_t told[STRETCH_WHYS];
+    if (told[why] >= 2) {
+        return;
+    }
+    told[why]++;
+    const uint32_t depth = rs->last_rt.depth.tex;
+    const TexFacts z = tex_facts(depth);
+    const DkViewport *const v = &rs->vp[0];
+    O2N_INFO_LONG("NVN: upscale: the game's own stretch stays for a draw of %u vertices that "
+                  "reads a lowered scene (%ux%u) into texture %u (%ux%u), because %s "
+                  "(viewport 0 %d,%d %dx%d; depth target %u %ux%u, depth/stencil state %s: "
+                  "test %u write %u stencil %u, bounds %u)",
+                  count, ss->w, ss->h, rs->last_rt.color[0].tex, ss->t->width, ss->t->height,
+                  k_stretch_why[why], (int)v->x, (int)v->y, (int)v->width, (int)v->height, depth,
+                  z.w, z.h, rs->have_ds ? "seen" : "not seen", (unsigned)rs->ds.depthTestEnable,
+                  (unsigned)rs->ds.depthWriteEnable, (unsigned)rs->ds.stencilTestEnable,
+                  (unsigned)rs->depth_bounds);
+}
+
+/* The full-size texture a stretch could go into, NULL for a draw that cannot
+   be one. Asked at every draw while the scene upscaler is on. */
+static inline const NvnTexHost *stretch_target(const NvnReplayState *rs, uint32_t count,
+                                               uint32_t instances)
+{
+    if (count > 6 || instances != 1 || !rs->have_rt || !rs->last_rt.ncolor) {
+        return NULL;
+    }
+    const NvnTexHost *const t = nvn_tex_host(rs->last_rt.color[0].tex);
+    return t && t->ok && !t->full_w ? t : NULL;
+}
+
+/* Is this draw the scene's stretch? */
 static bool scene_stretch_find(const NvnReplayState *rs, uint32_t count, uint32_t instances,
                                SceneStretch *ss)
 {
-    if (count > 6 || instances != 1 || !rs->have_rt || !rs->last_rt.ncolor) {
+    const NvnTexHost *const t = stretch_target(rs, count, instances);
+    const NvnShader *const s =
+        t ? prog_stage_shader(rs->gprog[DkStage_Fragment], DkStage_Fragment) : NULL;
+    if (!s) {
         return false;
     }
-    const RecTarget *ct = &rs->last_rt.color[0];
-    const NvnTexHost *t = nvn_tex_host(ct->tex);
-    if (!t || !t->ok || t->full_w) {
-        return false;
-    }
-    const NvnShader *s = prog_stage_shader(rs->gprog[DkStage_Fragment], DkStage_Fragment);
     ss->t = t;
     ss->w = ss->h = 0;
-    ss->src = s ? stretch_source(rs, s, t, ss) : 0;
+    ss->src = stretch_source(rs, s, t, ss);
     if (!ss->src) {
         return false;
     }
-    /* A depth target may be bound as long as the draw leaves it alone: then
-       the viewport changes nothing about it, and the upscaler writes the
-       colour target only. With no depth/stencil state seen it might not. */
-    const uint32_t depth = rs->last_rt.depth.tex;
-    const bool depth_used = !rs->have_ds || rs->ds.depthTestEnable || rs->ds.depthWriteEnable ||
-                            rs->ds.stencilTestEnable || rs->depth_bounds;
-    const DkViewport *v = &rs->vp[0];
-    enum { SIZES, COLOURS, DEPTH, LEVEL, VIEWPORT, LARGER, SHAPE, NREFUSED };
-    static const char *const k_why[NREFUSED] = {
-        [SIZES] = "reads two lowered textures of different sizes",
-        [COLOURS] = "has more than one colour target",
-        [DEPTH] = "tests or writes depth",
-        [LEVEL] = "has a smaller level as its target",
-        [VIEWPORT] = "leaves part of the target outside viewport 0",
-        [LARGER] = "reads a scene larger than the target",
-        [SHAPE] = "reads a picture whose shape differs from the target's",
-    };
-    const bool first_level = !(ct->view.set & NVN_VIEW_LEVELS) || !ct->view.base_level;
-    const bool whole = v->x == 0.0f && v->y == 0.0f && v->width == (float)t->width &&
-                       v->height == (float)t->height;
-    uint32_t why;
-    if (ss->src == UINT32_MAX) {
-        why = SIZES;
-    } else if (rs->last_rt.ncolor != 1) {
-        why = COLOURS;
-    } else if (depth && depth_used) {
-        why = DEPTH;
-    } else if (!first_level) {
-        why = LEVEL;
-    } else if (!whole) {
-        why = VIEWPORT;
-    } else if (!ss->w || !ss->h || ss->w > t->width || ss->h > t->height) {
-        why = LARGER;
-    } else if (!scene_shape_ok(ss->w, ss->h, t->width, t->height)) {
-        why = SHAPE;
-    } else {
-        return true;
+    const uint32_t why = stretch_check(rs, ss);
+    if (why != STRETCH_OK) {
+        stretch_refused_log(rs, count, ss, why);
     }
-    static uint8_t told[NREFUSED];
-    if (told[why] < 2) {
-        told[why]++;
-        const TexFacts z = tex_facts(depth);
-        O2N_INFO_LONG("NVN: upscale: the game's own stretch stays for a draw of %u vertices that "
-                      "reads a lowered scene (%ux%u) into texture %u (%ux%u), because %s "
-                      "(viewport 0 %d,%d %dx%d; depth target %u %ux%u, depth/stencil state %s: "
-                      "test %u write %u stencil %u, bounds %u)",
-                      count, ss->w, ss->h, ct->tex, t->width, t->height, k_why[why], (int)v->x,
-                      (int)v->y, (int)v->width, (int)v->height, depth, z.w, z.h,
-                      rs->have_ds ? "seen" : "not seen", (unsigned)rs->ds.depthTestEnable,
-                      (unsigned)rs->ds.depthWriteEnable, (unsigned)rs->ds.stencilTestEnable,
-                      (unsigned)rs->depth_bounds);
-    }
-    return false;
+    return why == STRETCH_OK;
 }
 
 /* The guarded calls into the upscaler are functions of their own: after a
