@@ -4,6 +4,15 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
+## Next version
+
+### Fixed
+
+- **"Save" no longer shows up on other screens.** Once the pause menu had been
+  open, the Pokedex and the crafting search showed "Save" where "Search" belongs
+  (issue #18). Only the name and the button picture were wrong: nothing was saved
+  from there. Tried on a Switch V2 with game version 3.0.0.
+
 ## PKP1.4-pre2
 
 The second test build of PKP1.4. You must own the game and supply your own dump. No

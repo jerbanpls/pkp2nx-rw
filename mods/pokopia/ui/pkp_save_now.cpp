@@ -38,8 +38,9 @@ namespace nxrt::games::pkp {
 namespace {
 
 constexpr const char* kTag = "pkp";
-// The key guide row the prompt borrows: the crafting search's "Search" row (158), a row that exists. Its icon and text are ours; the
-// crafting client lets go of its part when another set is taken (pkp_craft.cpp), so the two never fight over it.
+// The key guide row the prompt borrows: the game's "Search" row (158), which the Pokedex screens (sets 5, 80 and 154) and the crafting
+// search show too, on the same widget (one per player). Its icon and text are ours only in the pause menu: this client and the crafting
+// one (pkp_craft.cpp) both let go of the widget when it takes another set (set_taken).
 constexpr uint16_t kSaveGuide = 158;
 // The pause menu's own actions (key guide ids): 90 Save & Quit, 148 End Session, 149 and 191 Go Back Home, 150 Manage Connected Players.
 // A set holding one of them is the pause menu; no other set of the table holds them.
@@ -169,7 +170,17 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
         if (v == kSaveGuide) at = i;
         if (v == 0 && free_slot < 0) free_slot = i;
     }
-    if (!pause) return;
+    if (!pause) {   // another screen's set on the same widget: guide 158 is that screen's own Search there
+        if (w == g.widget.load(std::memory_order_acquire)) {
+            g.widget.store(0, std::memory_order_release);
+            static int let_go;   // game thread only
+            if (let_go < 8) {
+                ++let_go;
+                NXLOG_I(kTag, "save now: the pause menu's key guide is let go (set %u%s)", set, at >= 0 ? ", has its own Search" : "");
+            }
+        }
+        return;
+    }
     // Online (Link Play or Cloud Islands), host and visitor alike: no Save prompt (was the visitor only, 2026-12-16).
     // Online the game saves on its own (Cloud Islands to the server); the prompt is for offline play.
     // Switched off: the same. The set is the game's table, so a prompt added before stays until it is taken out.
