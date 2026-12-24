@@ -8,6 +8,11 @@
     <OutputType>Exe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>disable</Nullable>
+    <!-- It runs for seconds and several at once. Measuring its own code to compile
+         that again, and a collector thread beside each, cost more than they save:
+         half of the processor time. -->
+    <TieredPGO>false</TieredPGO>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <!-- The vendored Ryujinx shader library; RyuSrc points elsewhere to try another. -->
   <PropertyGroup Condition="'$(RyuSrc)' == ''">
