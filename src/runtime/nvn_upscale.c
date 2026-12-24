@@ -987,7 +987,7 @@ static bool up_possible(const char *what)
        (app/Makefile). */
     if (!g_up.tried) {
         g_up.tried = true;
-        O2N_ERR("NVN: upscale: this runtime was built without Ounce2NX's uam (make "
+        O2N_ERR("NVN: upscale: this build has no upscalers, as Ounce2NX's uam was missing (make "
                 "shader-tools); %s",
                 what);
     }
@@ -1288,8 +1288,8 @@ static bool float_checks(uint32_t mode, bool fxaa)
 {
     uint32_t first = 0, wrong = check_float(&first);
     if (wrong) {
-        O2N_ERR("NVN: upscale: %s float check failed (%s, first wrong texel at %u,%u); the "
-                "DLSS stand-in keeps its filtered copy for float colour",
+        O2N_ERR("NVN: upscale: %s is not used for float colour, as its check there failed (%s, "
+                "texel %u,%u is the first); the DLSS stand-in goes on with a filtered copy",
                 o2n_up_label(mode),
                 wrong == UINT32_MAX ? "the GPU work did not run" : "wrong texels",
                 first % O2N_UP_TEST_DST, first / O2N_UP_TEST_DST);
@@ -1303,8 +1303,8 @@ static bool float_checks(uint32_t mode, bool fxaa)
     uint32_t blended;
     wrong = check_fxaa(true, &blended, &first);
     if (wrong == 0 && blended >= O2N_UP_FXAA_BLEND) {
-        O2N_INFO("NVN: upscale: FXAA float check passed (%u texels blended, at least %u "
-                 "needed)",
+        O2N_INFO("NVN: upscale: FXAA works with float colour too (blended texels: %u, and %u are "
+                 "enough)",
                  blended, O2N_UP_FXAA_BLEND);
         return true;
     }

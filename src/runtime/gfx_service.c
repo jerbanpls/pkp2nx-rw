@@ -177,7 +177,7 @@ static Result open_layer(u64 layer, u32 *binder)
     const ParcelHeader *head = (const ParcelHeader *)parcel;
     const u64 end = (u64)head->payload_off + head->payload_size;
     if (size > sizeof(parcel) || end > size || head->payload_size < 12) {
-        O2N_ERR("gfx: OpenLayer returned a bad parcel");
+        O2N_ERR("gfx: vi's OpenLayer gave a parcel that is cut short");
         return MAKERESULT(Module_Libnx, LibnxError_BadInput);
     }
     memcpy(binder, parcel + head->payload_off + 8, sizeof(*binder));

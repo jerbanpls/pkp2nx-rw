@@ -1047,9 +1047,9 @@ static uint64_t buf_addr_lookup(uint64_t a, uint64_t n, const char *what, bool *
            just before the copy, so a GPU result that does not match this
            word means the GPU read other memory. */
         uint64_t mid = (a + n / 2) & ~3ull;
-        O2N_INFO("NVN: %s: address 0x%lx is pool %u's memory + 0x%lx (a Switch 2 maps the "
-                 "pool there on the GPU too); used as its GPU address 0x%lx (0x%lx bytes; "
-                 "the word at +0x%lx reads %08x now)",
+        O2N_INFO("NVN: %s: 0x%lx is not a GPU address here but where the CPU sees pool %u, at + "
+                 "0x%lx (on a Switch 2 both are the same); 0x%lx is taken for it (0x%lx bytes; at "
+                 "+0x%lx the CPU now reads %08x)",
                  what, (unsigned long)a, slot, (unsigned long)off, (unsigned long)gpu,
                  (unsigned long)n, (unsigned long)(mid - a),
                  *(const volatile uint32_t *)(uintptr_t)mid);
@@ -7908,8 +7908,8 @@ static void nvnDeviceInstallDebugCallback(NvnDev *d)
 
 static void nvnDeviceWalkDebugDatabase(const NvnDev *d)
 {
-    NOTE_ONCE("NVN: WalkDebugDatabase: there is no debug database here; the callback is not "
-              "called");
+    NOTE_ONCE("NVN: WalkDebugDatabase: the runtime keeps no such database, so the game's callback "
+              "gets nothing");
 }
 
 static int nvnDeviceGenerateDebugDomainId(const NvnDev *d, const char *name)

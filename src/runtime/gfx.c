@@ -498,7 +498,7 @@ static uint32_t hk_vi_open_default_display(void **out) {
         return 0u;
     }
     if (out)
-        O2N_ERR("nn::vi::OpenDefaultDisplay: graphics did not start at boot");
+        O2N_ERR("nn::vi::OpenDefaultDisplay: refused, as there are no graphics since boot");
     return out ? RC_NOT_INITIALIZED : RC_BAD_INPUT;
 }
 
@@ -539,7 +539,7 @@ static uint32_t hk_vi_vsync_event(void *ev, const void *display) {
     const uint32_t rc = o2n_gfx_run(o2n_gfx_vsync_handle, &handle, O2N_GFX_OPEN_TIMEOUT_MS);
     if (rc == 0u) {
         attach(ev, handle, false, 1); /* the game waits on it; vi clears it */
-        O2N_INFO("nn::vi::GetDisplayVsyncEvent: the display's vsync event");
+        O2N_INFO("nn::vi::GetDisplayVsyncEvent: the game gets the display's own");
     } else {
         O2N_ERR("nn::vi::GetDisplayVsyncEvent: vi gave no event: 0x%x", rc);
     }

@@ -1832,8 +1832,9 @@ static void late_submit_test(void)
     }
     free(ctl);
     if (wrong) {
-        O2N_ERR("NVN self-test: a render target finalized between recording and submit "
-                "FAILED: %s (sync wait %d, pixel 0x%08x, expected about 0xff80ff40)",
+        O2N_ERR("NVN self-test: a render target that is finalized after recording, but before the "
+                "submit, FAILED: %s (sync wait %d; the pixel is 0x%08x, where about 0xff80ff40 is "
+                "right)",
                 wrong, waited, px);
     } else {
         O2N_INFO("NVN self-test: a render target that is finalized after recording, but before the "
@@ -1875,8 +1876,8 @@ static void decide_virtual_pools(void)
     g_nvn_vp_rekind = verdict(ok && depth.ok);
     g_nvn_gb_test = 2; /* not without virtual pools */
     if (!ok) {
-        O2N_ERR("NVN self-test: virtual memory pools FAILED at \"%s\" (word 0x%08x); games' "
-                "virtual pools get memory only by aliasing a physical pool",
+        O2N_ERR("NVN self-test: virtual memory pools FAILED at \"%s\" (word 0x%08x); a game's "
+                "virtual pool is then only another name for one physical pool",
                 test.step, test.got);
         return;
     }
