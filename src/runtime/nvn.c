@@ -561,11 +561,16 @@ static uint32_t ring_take(uint32_t *pos, uint32_t len)
     return at;
 }
 
-/* Lays out a submit of n lists of len[] entries from ring position pos on:
-   where the list of handles goes in at[0], where list i goes in at[i + 1].
-   Returns the ring's head after it. */
-static uint32_t ring_plan(uint32_t pos, const uint32_t *len, uint32_t n, uint32_t *at)
+/* Where the submit that is being queued goes in the ring: its list of handles
+   (0), then its lists (from 1 on). The queue's lock guards it. Not on the
+   stack, which is a thread's of the game. */
+static uint32_t g_post_at[1 + NVN_POST_HANDLES];
+
+/* Lays out a submit of n lists of len[] entries from ring position pos on, in
+   g_post_at. Returns the ring's head after it. Lock held. */
+static uint32_t ring_plan(uint32_t pos, const uint32_t *len, uint32_t n)
 {
+    uint32_t *at = g_post_at;
     if (n) {
         *at++ = ring_take(&pos, n);
     }
@@ -617,11 +622,11 @@ static void post_unfit(NvnPost *q, int32_t why, uint32_t n)
 /* Takes the queue's lock at a moment when an entry and the ring have room for
    n lists of len[] entries, and plans where those go (ring_plan). *end: the
    ring's head after them. False, without the lock: there will be no room. */
-static bool post_enter(NvnPost *q, const uint32_t *len, uint32_t n, uint32_t *at, uint32_t *end)
+static bool post_enter(NvnPost *q, const uint32_t *len, uint32_t n, uint32_t *end)
 {
     for (;;) {
         post_lock(&q->lock);
-        *end = ring_plan(q->ctl_head, len, n, at);
+        *end = ring_plan(q->ctl_head, len, n);
         const uint32_t need = *end - q->ctl_head;
         const bool possible = need <= NVN_POST_CTL;
         if (possible &&
@@ -650,13 +655,12 @@ static bool post_enter(NvnPost *q, const uint32_t *len, uint32_t n, uint32_t *at
 }
 
 /* Copies the n lists of a submit to their places in the ring; the copied list
-   of handles, which name the copies. */
-static const uint64_t *post_copy(NvnPost *q, const uint64_t *h, uint32_t n, const uint32_t *len,
-                                 const uint32_t *at)
+   of handles, which name the copies. Lock held. */
+static const uint64_t *post_copy(NvnPost *q, const uint64_t *h, uint32_t n, const uint32_t *len)
 {
-    uint64_t *handles = &q->ctl[at[0] % NVN_POST_CTL];
+    uint64_t *handles = &q->ctl[g_post_at[0] % NVN_POST_CTL];
     for (uint32_t i = 0; i < n; i++) {
-        uint64_t *list = &q->ctl[at[i + 1] % NVN_POST_CTL];
+        uint64_t *list = &q->ctl[g_post_at[i + 1] % NVN_POST_CTL];
         o2n_nvn_cmd_flatten(h[i], list, (int32_t)len[i] - 1);
         handles[i] = (uint64_t)(uintptr_t)list;
     }
@@ -702,7 +706,7 @@ static void post_present(NvnPost *q, uint64_t win, uint32_t tex)
 static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
 {
     NvnPost *q = &g_nvn_post;
-    uint32_t len[NVN_POST_HANDLES], at[1 + NVN_POST_HANDLES], end;
+    uint32_t len[NVN_POST_HANDLES], end;
     const int32_t unfit = post_measure(h, n, len);
     if (!__atomic_load_n(&q->on, __ATOMIC_ACQUIRE)) {
         return false;
@@ -715,7 +719,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         __atomic_add_fetch(&q->sync_calls, 1, __ATOMIC_RELAXED);
         return false;
     }
-    if (!post_enter(q, len, n, at, &end)) {
+    if (!post_enter(q, len, n, &end)) {
         return false;
     }
 
@@ -723,7 +727,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
        head, with which the service thread may take the entry. */
     NvnPostEntry *entry = &q->e[q->head % NVN_POST_SLOTS];
     entry->c = *c;
-    entry->handles = n ? post_copy(q, h, n, len, at) : NULL;
+    entry->handles = n ? post_copy(q, h, n, len) : NULL;
     entry->ctl_end = q->ctl_head = end;
     entry->need = post_need(q);
     switch (c->op) {
@@ -2368,8 +2372,9 @@ static void pend_remove(uint32_t i)
 static void pend_pack(void)
 {
     /* The entries by their first word. Mostly they are in that order: only a
-       removal puts the last one elsewhere. */
-    uint16_t order[PEND_MAX];
+       removal puts the last one elsewhere. The lock guards this too; it is not
+       on the stack, which is a thread's of the game. */
+    static uint16_t order[PEND_MAX];
     for (uint32_t i = 0; i < g_pend_n; i++) {
         uint32_t at = i;
         for (; at && g_pend[order[at - 1]].word0 > g_pend[i].word0; at--) {
