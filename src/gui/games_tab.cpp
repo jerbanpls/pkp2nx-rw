@@ -3000,11 +3000,14 @@ class GamesTab : public brls::Box
         g_live = this;
     }
 
-    ~GamesTab() override
+    ~GamesTab() override { gone(); }
+
+    // Taken off the window. It lives on until the end of the frame, but what
+    // is asked of the page then would put the focus on a row that goes away.
+    void willDisappear(bool resetState) override
     {
-        if (g_live == this) {
-            g_live = nullptr;
-        }
+        gone();
+        Box::willDisappear(resetState);
     }
 
     void showList()
@@ -3022,6 +3025,13 @@ class GamesTab : public brls::Box
     }
 
   private:
+    void gone()
+    {
+        if (g_live == this) {
+            g_live = nullptr;
+        }
+    }
+
     // Shows a game's page, or the list for "".
     void open(const std::string& next)
     {
