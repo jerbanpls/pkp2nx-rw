@@ -16,7 +16,8 @@
 uint64_t g_o2n_heap_delta;
 O2nHeapAliasStat g_o2n_heap_stat;
 
-static uint64_t g_lo, g_hi;
+/* What is shown: g_size bytes from g_from on, 0 while off. */
+static uint64_t g_from, g_size;
 static Handle g_self;
 
 static void count(uint64_t *n) {
@@ -28,6 +29,16 @@ static void note_fail(uint32_t rc) {
     __atomic_compare_exchange_n(&g_o2n_heap_stat.fail_rc, &none, rc, false,
                                 __ATOMIC_RELAXED, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_o2n_heap_stat.fails, 1u, __ATOMIC_RELAXED);
+}
+
+/* The end of a step that is counted: a success at n (NULL: not at all), a
+   refusal with the others. */
+static uint32_t counted(uint32_t rc, uint64_t *n) {
+    if (rc != 0u)
+        note_fail(rc);
+    else if (n != NULL)
+        count(n);
+    return rc;
 }
 
 /* The memory from an address on that the kernel treats alike; to: where it, or
@@ -174,38 +185,29 @@ static uint32_t unshow(uint64_t g, uint64_t size) {
 
 /* In one step, or else in pieces: then *pieced is counted, if given. */
 static uint32_t show_again(uint64_t g, uint64_t size, uint64_t *pieced) {
-    uint64_t *counter = &g_o2n_heap_stat.shown;
-    if (show(g, size) != 0u) {
-        const uint32_t rc = show_pieces(g, size);
-        if (rc != 0u) {
-            note_fail(rc);
-            return rc;
-        }
-        counter = pieced;
-    }
-    if (counter != NULL)
-        count(counter);
-    return 0u;
+    if (show(g, size) == 0u)
+        return counted(0u, &g_o2n_heap_stat.shown);
+    return counted(show_pieces(g, size), pieced);
 }
 
+/* Both only at boot, before there is a chunk or another user. The distance says
+   that it is on: it is set last, and goes first. */
 bool o2n_heap_alias_setup(uint64_t g, uint64_t b, uint64_t size) {
-    uint32_t rc = 0u;
-    Handle self = o2n_loader_self(&rc);
-    if (!self) {
-        O2N_ERR("lazy memory: no process handle (0x%x); the heap is not aliased", rc);
+    uint32_t why = 0u;
+    g_self = o2n_loader_self(&why);
+    if (g_self == INVALID_HANDLE) {
+        O2N_ERR("lazy memory: no process handle (0x%x); the heap is not aliased", why);
         return false;
     }
-    g_self = self;
-    g_lo = g;
-    g_hi = g + size;
+    g_from = g;
+    g_size = size;
     __atomic_store_n(&g_o2n_heap_delta, b - g, __ATOMIC_RELEASE);
     return true;
 }
 
 void o2n_heap_alias_off(void) {
     __atomic_store_n(&g_o2n_heap_delta, 0ull, __ATOMIC_RELEASE);
-    g_lo = 0u;
-    g_hi = 0u;
+    g_from = g_size = 0u;
 }
 
 bool o2n_heap_alias_on(void) {
@@ -213,7 +215,8 @@ bool o2n_heap_alias_on(void) {
 }
 
 bool o2n_heap_inside(uint64_t addr, uint64_t size) {
-    return g_o2n_heap_delta != 0u && addr >= g_lo && addr < g_hi && size <= g_hi - addr;
+    const uint64_t into = addr - g_from; /* wraps to a large one below it */
+    return into < g_size && size <= g_size - into;
 }
 
 uint64_t o2n_heap_b(uint64_t g) {
@@ -240,14 +243,7 @@ uint32_t o2n_heap_unmap(uint64_t g, uint64_t size) {
 }
 
 uint32_t o2n_heap_show(uint64_t g, uint64_t size) {
-    if (!o2n_heap_inside(g, size))
-        return 0u;
-    const uint32_t rc = show(g, size);
-    if (rc == 0u)
-        count(&g_o2n_heap_stat.shown);
-    else
-        note_fail(rc);
-    return rc;
+    return o2n_heap_inside(g, size) ? counted(show(g, size), &g_o2n_heap_stat.shown) : 0u;
 }
 
 uint64_t o2n_heap_lend(uint64_t g, uint64_t size, uint32_t *rc) {
