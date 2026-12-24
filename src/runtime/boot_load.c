@@ -145,8 +145,8 @@ static bool lay_out_modules(void)
         if (!head) {
             return false;
         }
-        const bool good =
-            o2n_nso_parse(head, O2N_NSO_HEADER_SIZE, len, &header, why, sizeof(why)) == 0;
+        const size_t have = len < O2N_NSO_HEADER_SIZE ? len : O2N_NSO_HEADER_SIZE;
+        const bool good = o2n_nso_parse(head, have, len, &header, why, sizeof(why)) == 0;
         free(head);
         if (!good) {
             return boot_fail("%s: %s", name, why);
