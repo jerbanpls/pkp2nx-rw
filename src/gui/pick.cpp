@@ -39,6 +39,17 @@ void askFallback(const std::string& title, const std::string& start,
     });
 }
 
+// Where a dialog opens. Without a folder, a Linux dialog takes the one the app
+// runs in, its own; Windows and macOS remember the last one.
+std::string opensAt(const std::string& start)
+{
+#ifdef __linux__
+    return start[0] == '/' ? start : typedPath("~/" + start);
+#else
+    return start;
+#endif
+}
+
 template <typename Fn>
 void runNative(std::function<void(const std::string&)> done, Fn&& fn)
 {
@@ -72,7 +83,9 @@ void pickFolder(const std::string& title, const std::string& start,
         askFallback(title, start, std::move(done));
         return;
     }
-    runNative(std::move(done), [title, start]() { return pfd::select_folder(title, start).result(); });
+    runNative(std::move(done), [title, at = opensAt(start)]() {
+        return pfd::select_folder(title, at).result();
+    });
 }
 
 void pickFile(const std::string& title, const std::string& start,
@@ -87,8 +100,8 @@ void pickFile(const std::string& title, const std::string& start,
     std::vector<std::string> combined = filters;
     combined.emplace_back("All files");
     combined.emplace_back("*");
-    runNative(std::move(done), [title, start, combined]() {
-        auto picked = pfd::open_file(title, start, combined, pfd::opt::none).result();
+    runNative(std::move(done), [title, at = opensAt(start), combined]() {
+        auto picked = pfd::open_file(title, at, combined, pfd::opt::none).result();
         return picked.empty() ? std::string{} : picked.front();
     });
 }
@@ -101,7 +114,9 @@ void pickSaveFile(const std::string& title, const std::string& start,
         askFallback(title, start, std::move(done));
         return;
     }
-    runNative(std::move(done), [title, start]() { return pfd::save_file(title, start).result(); });
+    runNative(std::move(done), [title, at = opensAt(start)]() {
+        return pfd::save_file(title, at).result();
+    });
 }
 
 void openFolder(const std::string& path)

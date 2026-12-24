@@ -45,6 +45,8 @@ game data is included. Everyone else can stay on PKP1.3.2.
   movie pack seem lost.
 - **Desktop app: clear messages** for a console address that is none and for
   "Remove…" with nothing ticked.
+- **Desktop app on Linux: Browse opens in your home folder** when nothing was
+  chosen before, not in the app's own folder. The same for saving the activity.
 
 ## PKP1.4-pre2
 
