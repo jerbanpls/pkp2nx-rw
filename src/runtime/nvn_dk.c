@@ -9803,30 +9803,29 @@ static void copy_block(const RecTarget *t, uint32_t *bw, uint32_t *bh)
     o2n_nvn_block_size(copy_format(t), bw, bh);
 }
 
+/* Do blocks of two NVN formats have the same size in texels? */
+static bool same_blocks(uint32_t a, uint32_t b)
+{
+    uint32_t aw, ah, bw, bh;
+    o2n_nvn_block_size(a, &aw, &ah);
+    o2n_nvn_block_size(b, &bw, &bh);
+    return aw == bw && ah == bh;
+}
+
 /* The size in texels of one side of a copy, at its level. 0 x 0 if not
    known: no texture, or taken as a format with other blocks, so that the
    region counts something else. */
-static void copy_extent(const RecTarget *t, uint32_t *w, uint32_t *h)
+static Size2 copy_extent(const RecTarget *t)
 {
-    const NvnTexHost *x = nvn_tex_host(t->tex);
-    *w = *h = 0;
-    if (!x) {
-        return;
+    const NvnView *const v = &t->view;
+    const NvnTexHost *const x = nvn_tex_host(t->tex);
+    if (!x || ((v->set & NVN_VIEW_FORMAT) && !same_blocks(v->format, x->format))) {
+        return (Size2){0, 0};
     }
-    if (t->view.set & NVN_VIEW_FORMAT) {
-        uint32_t vw, vh, iw, ih;
-        o2n_nvn_block_size(t->view.format, &vw, &vh);
-        o2n_nvn_block_size(x->format, &iw, &ih);
-        if (vw != iw || vh != ih) {
-            return;
-        }
-    }
-    uint32_t level = (t->view.set & NVN_VIEW_LEVELS) ? t->view.base_level : 0;
-    level = level > x->cut ? level - x->cut : 0; /* the image starts at level cut */
-    *w = x->width >> level;
-    *h = x->height >> level;
-    *w += !*w;
-    *h += !*h;
+    /* The game counts levels from its first; the image starts at level cut. */
+    const uint32_t asked = (v->set & NVN_VIEW_LEVELS) ? v->base_level : 0;
+    const uint32_t level = asked > x->cut ? asked - x->cut : 0;
+    return (Size2){level_side(x->width, level), level_side(x->height, level)};
 }
 
 /* How much of len texels from at on lies inside a side of size texels (0:
@@ -9845,24 +9844,22 @@ static inline uint32_t copy_inside(uint32_t at, uint32_t len, uint32_t size)
    Scaled ones go as they are: the 2D engine clips to its surfaces. */
 static bool copy_fit(const RecTarget *s, DkImageRect *sr, const RecTarget *d, DkImageRect *dr)
 {
-    if (sr->width != dr->width || sr->height != dr->height) {
+    const Size2 want = {sr->width, sr->height};
+    if (dr->width != want.w || dr->height != want.h) {
         return true;
     }
-    uint32_t sw, sh, dw, dh;
-    copy_extent(s, &sw, &sh);
-    copy_extent(d, &dw, &dh);
-    const uint32_t w = copy_inside(dr->x, copy_inside(sr->x, sr->width, sw), dw);
-    const uint32_t h = copy_inside(dr->y, copy_inside(sr->y, sr->height, sh), dh);
+    const Size2 from = copy_extent(s), to = copy_extent(d);
+    const Size2 fits = {copy_inside(dr->x, copy_inside(sr->x, want.w, from.w), to.w),
+                        copy_inside(dr->y, copy_inside(sr->y, want.h, from.h), to.h)};
     static uint32_t told;
-    const bool cut = w != sr->width || h != sr->height;
-    if (cut && told++ < 4) {
+    if ((fits.w != want.w || fits.h != want.h) && told++ < 4) {
         O2N_INFO("NVN: only %ux%u of a texture copy of %ux%u are inside both textures (%ux%u -> "
                  "%ux%u): the rest is left out",
-                 w, h, sr->width, sr->height, sw, sh, dw, dh);
+                 fits.w, fits.h, want.w, want.h, from.w, from.h, to.w, to.h);
     }
-    dr->width = sr->width = w;
-    dr->height = sr->height = h;
-    return w && h;
+    sr->width = dr->width = fits.w;
+    sr->height = dr->height = fits.h;
+    return fits.w && fits.h;
 }
 
 /* Whether the 2D engine can work in an NVN format: deko3d gives no 2D usage
@@ -15844,65 +15841,85 @@ static DkCopyBuf copy_buf(uint64_t gpu, int64_t row, int64_t image)
     return (DkCopyBuf){gpu, row > 0 ? (uint32_t)row : 0, image > 0 ? (uint32_t)image : 0};
 }
 
-static __attribute__((noinline)) void op_copy_b2t(NvnQueueHost *q, const RecCopyB2T *r)
+/* A copy between a buffer and a texture region, in either direction. */
+typedef struct {
+    const RecTarget *tex;
+    const NvnCopyRegion *region;
+    uint64_t buf;
+    int64_t row, image; /* the buffer's strides */
+    uint32_t flags;     /* NVN_COPY_* */
+    bool to_buf;
+} LinearCopy;
+
+/* The one with a texel buffer in the texture's place, which has no image:
+   plain bytes. False: it is a texture. */
+static bool copy_texels(NvnQueueHost *q, const LinearCopy *c)
+{
+    const NvnTexHost *line;
+    uint64_t at;
+    const uint32_t bytes = texel_line(c->tex, c->region, &line, &at);
+    if (bytes) {
+        dkCmdBufCopyBuffer(q->cb, c->to_buf ? at : c->buf, c->to_buf ? c->buf : at, bytes);
+        return true;
+    }
+    if (!line) {
+        return false;
+    }
+    static bool told[2];
+    if (!told[c->to_buf]) {
+        told[c->to_buf] = true;
+        O2N_ERR("NVN: copy %s a buffer left out: texels %d+%d (x %d x %d) are not all in the texel "
+                "buffer, which has %u",
+                c->to_buf ? "to" : "from", c->region->x, c->region->width, c->region->height,
+                c->region->depth, line->width);
+    }
+    return true;
+}
+
+/* True: an image was copied. */
+static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearCopy *c)
 {
     fp_note(q, true);
-    const NvnTexHost *line;
-    uint64_t gpu;
-    const uint32_t bytes = texel_line(&r->dst, &r->r, &line, &gpu);
-    if (bytes) {
-        dkCmdBufCopyBuffer(q->cb, r->src, gpu, bytes);
-        return;
+    if (copy_texels(q, c)) {
+        return false;
     }
-    if (line) {
-        ONCE("NVN: copy from a buffer left out: texels %d+%d (x %d x %d) are not all in the texel "
-             "buffer, which has %u",
-             r->r.x, r->r.width, r->r.height, r->r.depth, line->width);
-        return;
+    DkImageView view;
+    if (!target_view(c->tex, &view)) {
+        static bool told[2];
+        if (!told[c->to_buf]) {
+            told[c->to_buf] = true;
+            O2N_ERR("NVN: skipped: a %s copy, as its texture has no image",
+                    c->to_buf ? "texture-to-buffer" : "buffer-to-texture");
+        }
+        return false;
     }
-    DkImageView v;
-    if (!target_view(&r->dst, &v)) {
-        ONCE("NVN: skipped: a buffer-to-texture copy, as its texture has no image");
-        return;
+    const DkCopyBuf buf = copy_buf(c->buf, c->row, c->image);
+    const uint32_t flips = copy_flags(c->flags) & DkBlitFlag_Flip_Mask;
+    DkImageRect at = rect(c->region);
+    at.z += view_slice(c->tex);
+    if (c->to_buf) {
+        wlog_buf(q, W_BUF, c->buf, 0);
+        dkCmdBufCopyImageToBuffer(q->cb, &view, &at, &buf, flips);
+    } else {
+        wlog_tex(q, W_B2T, c->tex->tex, &c->tex->view, c->region);
+        color_seen_note(q, c->tex->tex, &c->tex->view);
+        dkCmdBufCopyBufferToImage(q->cb, &buf, &view, &at, flips);
     }
-    wlog_tex(q, W_B2T, r->dst.tex, &r->dst.view, &r->r);
-    color_seen_note(q, r->dst.tex, &r->dst.view);
-    const DkCopyBuf src = copy_buf(r->src, r->row, r->image);
-    DkImageRect at = rect(&r->r);
-    at.z += view_slice(&r->dst);
-    dkCmdBufCopyBufferToImage(q->cb, &src, &v, &at, copy_flags(r->flags) & DkBlitFlag_Flip_Mask);
+    return true;
+}
+
+static __attribute__((noinline)) void op_copy_b2t(NvnQueueHost *q, const RecCopyB2T *r)
+{
+    const LinearCopy c = {&r->dst, &r->r, r->src, r->row, r->image, r->flags, false};
+    (void)linear_copy(q, &c);
 }
 
 /* The other way: the game reads a texture region back into a buffer. */
 static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopyT2B *r)
 {
-    fp_note(q, true);
-    const NvnTexHost *line;
-    uint64_t gpu;
-    const uint32_t bytes = texel_line(&r->src, &r->r, &line, &gpu);
-    if (bytes) {
-        dkCmdBufCopyBuffer(q->cb, gpu, r->dst, bytes);
-        return;
-    }
-    if (line) {
-        ONCE("NVN: copy to a buffer left out: texels %d+%d (x %d x %d) are not all in the texel "
-             "buffer, which has %u",
-             r->r.x, r->r.width, r->r.height, r->r.depth, line->width);
-        return;
-    }
-    DkImageView v;
-    const bool image = target_view(&r->src, &v);
-    if (!image) {
-        ONCE("NVN: skipped: a texture-to-buffer copy, as its texture has no image");
-        return;
-    }
-    const DkCopyBuf dst = copy_buf(r->dst, r->row, r->image);
-    DkImageRect at = rect(&r->r);
-    at.z += view_slice(&r->src);
-    wlog_buf(q, W_BUF, r->dst, 0);
-    dkCmdBufCopyImageToBuffer(q->cb, &v, &at, &dst, copy_flags(r->flags) & DkBlitFlag_Flip_Mask);
     static uint32_t told;
-    if (told++ < 4) {
+    const LinearCopy c = {&r->src, &r->r, r->dst, r->row, r->image, r->flags, true};
+    if (linear_copy(q, &c) && told++ < 4) {
         const NvnCopyRegion *const from = &r->r;
         O2N_INFO("NVN: the game reads a texture back: texture %u, region %d,%d,%d %dx%dx%d, into "
                  "a buffer with strides %ld/%ld",
@@ -16107,29 +16124,40 @@ static inline void op_update_ubo(NvnQueueHost *q, const RecUpdateUbo *r)
     dkCmdBufPushConstants(q->cb, r->ubo, whole, r->off, r->size, r->data);
 }
 
+/* One side of a multisample resolve; all 0 without a texture. */
+typedef struct {
+    Size2 size; /* at the level that is bound */
+    uint32_t samples, target;
+} ResolveSide;
+
+static ResolveSide resolve_side(const RecTarget *t)
+{
+    const NvnTexHost *const h = nvn_tex_host(t->tex);
+    ResolveSide s = {{0, 0}, h ? h->samples : 0, h ? h->target : 0};
+    target_size(t, &s.size.w, &s.size.h);
+    return s;
+}
+
 static __attribute__((noinline)) void op_resolve(NvnQueueHost *q, const RecResolve *r)
 {
-    uint32_t sw, sh, dw, dh;
-    target_size(&r->src, &sw, &sh);
-    target_size(&r->dst, &dw, &dh);
-    const NvnTexHost *const s = nvn_tex_host(r->src.tex);
-    const NvnTexHost *const d = nvn_tex_host(r->dst.tex);
-    const bool layered = s && (s->target == NVN_TARGET_2D_MULTISAMPLE_ARRAY ||
-                               (d && (d->target == NVN_TARGET_2D_ARRAY ||
-                                      d->target == NVN_TARGET_1D_ARRAY)));
-    const bool fits = s && d && s->samples > 1 && d->samples == 1 && !layered && sw == dw &&
-                      sh == dh;
-    DkImageView sv, dv;
-    if (!fits || !target_view(&r->src, &sv) || !target_view(&r->dst, &dv)) {
+    const ResolveSide s = resolve_side(&r->src), d = resolve_side(&r->dst);
+    /* deko3d resolves one 2D image into another. */
+    const bool layered = nvn_tex_host(r->src.tex) &&
+                         (s.target == NVN_TARGET_2D_MULTISAMPLE_ARRAY ||
+                          d.target == NVN_TARGET_2D_ARRAY || d.target == NVN_TARGET_1D_ARRAY);
+    const bool same = s.size.w == d.size.w && s.size.h == d.size.h;
+    DkImageView from, to;
+    if (s.samples <= 1 || d.samples != 1 || layered || !same || !target_view(&r->src, &from) ||
+        !target_view(&r->dst, &to)) {
         ONCE("NVN: skipped: a multisample resolve that is none for deko3d: %u sample(s) %ux%u to "
              "%u sample(s) %ux%u (layered: %d)",
-             s ? s->samples : 0, sw, sh, d ? d->samples : 0, dw, dh, layered);
+             s.samples, s.size.w, s.size.h, d.samples, d.size.w, d.size.h, layered);
         return;
     }
     fp_note(q, true);
     wlog_tex(q, W_RESOLVE, r->dst.tex, &r->dst.view, NULL);
     color_seen_note(q, r->dst.tex, &r->dst.view);
-    dkCmdBufResolveImage(q->cb, &sv, &dv);
+    dkCmdBufResolveImage(q->cb, &from, &to);
 }
 
 /* Commands with no way on the Switch 1: named once each. */
