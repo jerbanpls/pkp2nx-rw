@@ -230,8 +230,7 @@ class RemovePage : public Page
                                                          runErr + "\n\nRemove again to go on.");
                                            });
                                    });
-                },
-                true);
+                });
     }
 };
 
@@ -267,8 +266,7 @@ void startUninstall(int index)
                                        alert("Couldn't uninstall everything",
                                              runErr + "\n\nUninstall again to go on.");
                                });
-            },
-            true);
+            });
 }
 
 } // namespace

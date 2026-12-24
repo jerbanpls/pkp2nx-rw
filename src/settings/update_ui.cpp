@@ -380,8 +380,7 @@ brls::Box *controls() {
           } catch (const std::exception &e) {
             alert("Undo", e.what());
           }
-        },
-        true);
+        });
   });
   refreshButtons();
   return box;

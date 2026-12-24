@@ -936,8 +936,7 @@ class GameTab : public Page
                         }
                         refreshAll();
                         toast("Settings reset");
-                    },
-                    true);
+                    });
         });
         btn->setWidth(240);
         r->addView(btn);
