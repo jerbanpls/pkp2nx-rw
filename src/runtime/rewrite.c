@@ -6,15 +6,12 @@
 
 /* Instructions without operands. */
 #define A64_UDF 0x00000000u
-#define A64_CLREX 0xD5033F5Fu
 #define A64_NOP 0xD503201Fu
 #define A64_RET 0xD65F03C0u
 
 #define REG_ZR 31u
 #define REG_SP 31u
 
-#define COND_EQ 0x0u
-#define COND_NE 0x1u
 #define COND_LO 0x3u
 #define COND_HI 0x8u
 #define COND_LT 0xBu
@@ -25,10 +22,10 @@
 enum {
     OP_ADD = 0x0B000000,
     OP_BIC = 0x0A200000,
+    OP_SUB_UXTB = 0x4B200000, /* rm's lowest byte; one more at bit 13: its lowest halfword */
     OP_ORR = 0x2A000000,
     OP_EOR = 0x4A000000,
     OP_SUBS = 0x6B000000,
-    OP_CCMP = 0x7A400000,
     OP_CSEL = 0x1A800000,
     OP_MOVZ = 0x52800000,
     OP_UXT = 0x53000000,
@@ -46,7 +43,6 @@ enum {
 #define OP_PAIR_PRE (3u << 23)     /* [sp, #imm]! */
 #define OP_PAIR_LOAD (1u << 22)    /* and ldp */
 #define OP_B 0x14000000u
-#define OP_BCOND 0x54000000u
 #define OP_CBNZ_W 0x35000000u
 #define OP_BR 0xD61F0000u
 #define OP_BLR 0xD63F0000u
@@ -148,23 +144,17 @@ static void again_if_not_0(Stub *s, unsigned rt, uint64_t target) {
     put(s, OP_CBNZ_W | in_bits(words, 19) << 5 | RD(rt));
 }
 
-/* A branch whose target comes later: hole leaves its word out, and branch_here
-   writes it, to where the stub has got to (cond COND_ALWAYS: b, or else b.cond). */
-#define COND_ALWAYS 0xEu
-
-static size_t hole(Stub *s) {
-    put(s, 0u);
+/* A branch whose target comes later: it is written without its offset, and
+   branch_here fills that in, to where the stub has got to. */
+static size_t branch_ahead(Stub *s, uint32_t branch) {
+    put(s, branch);
     return s->n - 1u;
 }
 
-static void branch_here(Stub *s, size_t at, unsigned cond) {
+static void branch_here(Stub *s, size_t at) {
     const uint32_t words = (uint32_t)(s->n - at);
-    if (at >= s->cap)
-        return;
-    if (cond == COND_ALWAYS)
-        s->out[at] = e_b((int64_t)words * 4);
-    else
-        s->out[at] = OP_BCOND | in_bits(words, 19) << 5 | cond;
+    if (at < s->cap) /* a `b` has its offset at bit 0, the others at bit 5 */
+        s->out[at] |= s->out[at] == OP_B ? words : words << 5;
 }
 
 /* A register for the stub's own use, x9 to x17, that nobody uses. The instruction
@@ -274,7 +264,12 @@ static void emit_amo(Stub *s, uint32_t i, uint64_t ret) {
     const bool wide = p.size == 3u;
 
     s->busy = NAMED(i);
-    const unsigned old = scratch(s), new = scratch(s), status = scratch(s);
+    /* The old value is loaded where it belongs, if the loop reads nothing else from
+       there; if nobody wants it, the new one may take its place. */
+    const bool in_place = rt != rs && rt != field(i, 5, 5) && rt != REG_ZR;
+    const unsigned old = in_place ? rt : rt == REG_ZR && swap ? REG_ZR : scratch(s);
+    const unsigned new = swap ? rs : rt == REG_ZR ? old : scratch(s);
+    const unsigned status = scratch(s);
     take_address(s, &p, i);
     const unsigned flags = compares ? scratch(s) : 0u;
     unsigned left = old, right = rs; /* what min and max compare */
@@ -296,17 +291,18 @@ static void emit_amo(Stub *s, uint32_t i, uint64_t ret) {
         put(s, e_cmp(wide, left, right));
     if (!swap)
         put(s, e_alu(ops[op], wide, new, old, rs));
-    store_exclusive(s, &p, status, swap ? rs : new, REG_ZR);
+    store_exclusive(s, &p, status, new, REG_ZR);
     again_if_not_0(s, status, again);
 
-    if (rt != REG_ZR)
+    if (rt != REG_ZR && !in_place)
         put(s, e_mov(wide, rt, old));
     if (compares)
         put(s, OP_MSR_NZCV | RD(flags));
     leave(s, ret);
 }
 
-/* cas, and casp, which does the same with two registers at a time. */
+/* cas, and casp, which does the same with two registers at a time. They compare by
+   a difference that is 0, so NZCV stays as it is and need not be saved. */
 static void emit_cas(Stub *s, uint32_t i, uint64_t ret) {
     const unsigned rs = field(i, 16, 5), rt = field(i, 0, 5);
     Place p = {.pair = !field(i, 23, 1), .acquire = field(i, 22, 1), .release = field(i, 15, 1)};
@@ -319,37 +315,36 @@ static void emit_cas(Stub *s, uint32_t i, uint64_t ret) {
     unsigned old[2] = {scratch(s), REG_ZR};
     if (p.pair)
         old[1] = scratch(s);
-    const unsigned status = scratch(s), flags = scratch(s);
+    const unsigned status = scratch(s), other_half = p.pair ? scratch(s) : REG_ZR;
     take_address(s, &p, i);
-    const unsigned expected = p.size < 2u ? scratch(s) : rs;
 
     enter(s, &p, i);
-    put(s, OP_MRS_NZCV | RD(flags));
-    if (expected != rs) /* the load zero-extends, so must what it is compared with be */
-        put(s, e_ext(false, p.size, expected, rs));
     const uint64_t again = here(s);
     load_exclusive(s, &p, old[0], old[1]);
-    put(s, e_cmp(wide, old[0], expected));
-    if (p.pair) /* equal only if both halves are */
-        put(s, e_alu(OP_CCMP, wide, 0u, old[1], rs + 1u) | COND(COND_EQ));
-    const size_t to_differs = hole(s);
+    if (p.size < 2u) /* the load has zero-extended, so must what it is compared with be */
+        put(s, e_alu(OP_SUB_UXTB | p.size << 13, false, status, old[0], rs));
+    else
+        put(s, e_alu(OP_EOR, wide, status, old[0], rs));
+    if (p.pair) {
+        put(s, e_alu(OP_EOR, wide, other_half, old[1], rs + 1u));
+        put(s, e_alu(OP_ORR, wide, status, status, other_half));
+    }
+    const size_t to_differs = branch_ahead(s, OP_CBNZ_W | SF(wide) | RD(status));
     store_exclusive(s, &p, status, rt, rt + 1u);
     again_if_not_0(s, status, again);
-    const size_t to_end = hole(s);
-
-    branch_here(s, to_differs, COND_NE);
     if (p.pair) { /* it was read as one only if a store of it succeeds: write it back */
+        const size_t to_end = branch_ahead(s, OP_B);
+        branch_here(s, to_differs);
         store_exclusive(s, &p, status, old[0], old[1]);
         again_if_not_0(s, status, again);
-    } else {
-        put(s, A64_CLREX); /* no store ends the exclusive access */
+        branch_here(s, to_end);
+    } else { /* the load's exclusive access stays open, which does no harm: every store
+                that is one begins with a load of its own */
+        branch_here(s, to_differs);
     }
-
-    branch_here(s, to_end, COND_ALWAYS);
     if (rs != REG_ZR) /* never so for a pair */
         for (unsigned half = 0; half <= (unsigned)p.pair; half++)
             put(s, e_mov(wide, rs + half, old[half]));
-    put(s, OP_MSR_NZCV | RD(flags));
     leave(s, ret);
 }
 
