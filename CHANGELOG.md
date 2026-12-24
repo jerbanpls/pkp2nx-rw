@@ -4,7 +4,20 @@ What is new in each version. The text of a release on GitHub is made from the
 list here (`scripts/release-notes.sh`), so a version without one cannot be
 released.
 
-## Next version
+## PKP1.4-pre3
+
+The third test build of PKP1.4. You must own the game and supply your own dump. No
+game data is included. Everyone else can stay on PKP1.3.2.
+
+### How to update
+
+1. **Back up your save with JKSV first** (homebrew menu → JKSV → Pokopia → back up).
+2. On the Switch, open the PKP2NX app, switch **Test builds** on, then **System →
+   Updates**. From PKP1.3 or newer your shader packs stay.
+3. **Desktop app:** download it below, or press **Check for updates** in its Settings
+   with **Test builds** on.
+4. **Only if you use Link Play and come from PKP1.3.2 or older:** build the title once
+   more and install it on every console that plays together (see PKP1.4-pre1).
 
 ### Added
 
@@ -16,7 +29,7 @@ released.
 - **Loading screen: Ditto.** A fourth choice next to Light, Dark and Off: the game's
   own loading screen, from the first second of the start. Your Switch saves it from
   the game the first time you load a world, and shows it from the next start on.
-  No picture of the game is in PKP2NX.
+  No picture of the game is in PKP2NX. Tried on a Switch V2 with game version 3.0.0.
 
 ### Fixed
 
