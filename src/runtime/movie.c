@@ -316,7 +316,7 @@ static void hk_ctor(void **self, int type, int fmt, int mode, int prio) {
         o2n_spin_unlock(&slot->lk);
     }
     if (!d) {
-        O2N_ERR("movie: decoder %p: more than %u decoders at once; every method fails",
+        O2N_ERR("movie: decoder %p: all %u places for decoders are taken; every method fails",
                 (void *)self, (unsigned)MV_MAX_DEC);
         return;
     }
@@ -415,7 +415,7 @@ static uint32_t hk_register_events(void **self, void **ev) {
     if (trace(d, C_EVENTS))
         O2N_INFO("movie: decoder %u: RegisterClientEvents %p: %p %p %p %p%s",
                  dec_index(d), (void *)ev, d->ev[0], d->ev[1], d->ev[2], d->ev[3],
-                 late ? " (not all events yet: each entry is read when it is raised)" : "");
+                 late ? " (some are not events yet; the table is looked at again whenever one is raised)" : "");
     return 0u;
 }
 
@@ -650,13 +650,13 @@ static uint32_t out_texture(O2nMovieDec *d, int32_t i, void *buf) {
     if (g_o2n_movie.sdk.buf_nvn_sync) {
         void *sync = SDK_FN(FnSync, buf_nvn_sync)(buf);
         if (sync && o2n_nvn_movie_signal(sync) != 0u && once(d, 1u << 5))
-            O2N_ERR("movie: decoder %u: the buffer's sync %p is not an NVNsync the runtime made",
+            O2N_ERR("movie: decoder %u: the runtime does not know the sync %p of the output buffer; the client may wait for it",
                     dec_index(d), sync);
     }
     if (trace(d, C_GET_OUT))
         O2N_INFO("movie: decoder %u: GetOutputBuffer index %d -> texture %p (%d x %d, format 0x%x)%s, to RGBA %lu us, upload %lu us",
                  dec_index(d), i, p, tw, th, f,
-                 pic ? "" : " (no picture: the texture keeps its last frame)",
+                 pic ? "" : " (nothing was decoded for it, and nothing written)",
                  (unsigned long)r_us, (unsigned long)u_us);
     o2n_spin_lock(&d->lk);
     int n = o2n_mv_rendered(&d->c, i);

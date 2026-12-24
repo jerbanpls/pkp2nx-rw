@@ -982,7 +982,7 @@ bool o2n_zram_start(void) {
     if (base <= g_o2n_gate.lazy_alias ||
         R_FAILED(svcQueryMemory(&mi, &pi, base)) ||
         mi.type != MemType_Unmapped || mi.addr + mi.size < side) {
-        O2N_ERR("RAM compression: off (no room for its store below the side range)");
+        O2N_ERR("RAM compression: off (the addresses below the side range, where its store goes, are taken)");
         return false;
     }
 
@@ -1031,7 +1031,7 @@ bool o2n_zram_start(void) {
     uint32_t rrc = o2n_commit_svc_map(base + (uint64_t)rbase * PAGE,
                                       (uint64_t)ZRAM_RESERVE_PAGES * PAGE);
     if (rrc != 0u) {
-        O2N_ERR("RAM compression: off (its reserve could not be mapped: 0x%x)", rrc);
+        O2N_ERR("RAM compression: off (no memory for the part of its store that is always mapped: 0x%x)", rrc);
         return false;
     }
 

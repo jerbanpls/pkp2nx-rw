@@ -312,7 +312,7 @@ static bool decode(O2nMovieDec *d, uint32_t k, const uint8_t *p, int32_t n,
     if (!last) return false;
     if (last->fmt != VPX_IMG_FMT_I420) {
         if (!(__atomic_fetch_or(&d->once, 1u << 17, __ATOMIC_RELAXED) & (1u << 17)))
-            O2N_ERR("movie: decoder %u: %s picture format 0x%x is not 8-bit 4:2:0; no picture",
+            O2N_ERR("movie: decoder %u: %s pictures of libvpx format 0x%x cannot be converted (only 8-bit 4:2:0 can); dropped",
                     k, cname, (unsigned)last->fmt);
         return false;
     }
@@ -466,7 +466,7 @@ bool o2n_movie_worker_start(void) {
     const bool running = R_SUCCEEDED(rc);
     if (!running) {
         if (made) threadClose(&g_worker);
-        O2N_ERR("movie: decoder worker thread: 0x%x; movies cannot play", rc);
+        O2N_ERR("movie: no thread for the decoder worker (0x%x): movies cannot play", rc);
         return false;
     }
     __atomic_store_n(&g_o2n_movie.worker_up, true, __ATOMIC_RELEASE); /* hk_ctor looks */

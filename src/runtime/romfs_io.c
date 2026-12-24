@@ -290,7 +290,7 @@ static uint32_t lazy_open(uint32_t entry, O2nRomfsLazy *z, uint32_t *obj) {
         o2n_spin_unlock(&g_lazy_lock);
     }
     if (rc != 0u && __atomic_fetch_add(&g_open_failed, 1u, __ATOMIC_RELAXED) < ODD_LOGS) {
-        O2N_ERR("romfs: opening %s at its read: 0x%x (%u files opened so, %u closed for others)",
+        O2N_ERR("romfs: %s could not be opened when the game read it: 0x%x (%u opened late so far, %u closed again)",
                 name_of(entry), rc,
                 __atomic_load_n(&g_lazy_opens, __ATOMIC_RELAXED),
                 __atomic_load_n(&g_lazy_closes, __ATOMIC_RELAXED));

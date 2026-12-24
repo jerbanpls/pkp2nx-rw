@@ -125,7 +125,7 @@ static bool parts_scan(const char *path, uint32_t *count, uint64_t *total) {
     if (ok) {
         uint64_t expect = (top == 63) ? ~0ull : ((1ull << (top + 1)) - 1ull);
         if (top < 0 || seen != expect) {
-            O2N_ERR("romfs: %s: the parts must be 0 to n without a gap", path);
+            O2N_ERR("romfs: %s: a part is missing: their names must count up from 0", path);
             ok = false;
         }
     }
@@ -1024,7 +1024,7 @@ void o2n_romfs_overlay_start(const char *path) {
     free(ents);
     free(buf);
     if (n < 0)
-        O2N_ERR("romfs: %s: %s; the game's own bytes are served", path, err);
+        O2N_ERR("romfs: the overlay %s is not used: %s", path, err);
     if (kept == 0u) {
         DROP(g_ovl);
         fsFileClose(&g_ovl_file);

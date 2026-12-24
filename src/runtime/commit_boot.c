@@ -258,8 +258,8 @@ bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased)
              LU(resource >> 10), LU(o2n_mem_info(InfoType_SystemResourceSizeUsed) >> 10),
              LU(region), LU(region_size), LU(heap_size >> 20), LU((1ull << chunk_shift) >> 10));
     if (!resource) {
-        O2N_ERR("lazy memory: the title has no system resource (npdm system_resource_size), "
-                "which svcMapPhysicalMemory needs");
+        O2N_ERR("lazy memory: off: the kernel maps memory only for a title that sets "
+                "system_resource_size in its npdm, and this one has 0");
         return false;
     }
     const uint64_t b = find_heap(heap_size, region, region_size);
@@ -281,21 +281,21 @@ bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift, bool aliased)
     }
     /* A chunk that is not mapped looks free to libnx. */
     if (!reserve(b, size)) {
-        O2N_ERR("lazy memory: libnx virtmem reservation failed; not used");
+        O2N_ERR("lazy memory: off: libnx would not keep its own mappings out of the heap's range");
         turn_off(&g_o2n_commit);
         return false;
     }
     o2n_gate_lazy_setup(base, b, size, heap_size, region);
     if (g) {
-        O2N_INFO("lazy memory: the heap is aliased: the game's heap 0x%lx+0x%lx (code region) "
-                 "shows chunks of 0x%lx+0x%lx (alias region) once they are filled",
+        O2N_INFO("lazy memory: two addresses for the heap: the game uses 0x%lx+0x%lx (code region), "
+                 "and a chunk is filled at 0x%lx+0x%lx (alias region) before the game sees it",
                  LU(g), LU(size), LU(b), LU(size));
     }
     keep_side_range(b, region);
     start_zero_users(fresh_zero);
-    O2N_INFO("lazy memory: heap range 0x%lx+0x%lx (%lu MiB) reserved; the game sees an alias "
-             "region of 0x%lx bytes",
+    O2N_INFO("lazy memory: ready: chunks are mapped at their first use in 0x%lx+0x%lx (%lu MiB); "
+             "0x%lx bytes of the alias region are left for the game to map itself",
              LU(base), LU(size), LU(size >> 20), LU(b - region));
-    o2n_summary_write("Lazy memory ready; the game had not been entered yet. See last.log.");
+    o2n_summary_write("The memory was set up, but the game's own code did not start. See last.log.");
     return true;
 }

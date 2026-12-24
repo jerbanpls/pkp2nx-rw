@@ -315,7 +315,7 @@ static uint32_t unload(uint64_t base) {
         return rc;
     }
     gate_unname(start, end);
-    O2N_INFO("ldr:ro: the module at 0x%lx is unloaded; its memory is the game's again",
+    O2N_INFO("ldr:ro: the module at 0x%lx is unloaded; the game has its buffers back",
              (unsigned long)base);
     return 0u;
 }
