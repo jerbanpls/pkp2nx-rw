@@ -2,6 +2,7 @@
 // Copyright (C) 2026 PKP2NX contributors
 #pragma once
 
+#include "engine.hpp"
 #include "json.hpp"
 
 #include <functional>
@@ -21,9 +22,7 @@ struct Task
     bool ran                    = false;
     bool ok                     = false;
     unsigned long long finished = 0;
-    std::string code;
-    std::string error;
-    std::string fix;
+    Trouble trouble; // when not ok
     json::Value result;
     // How far it is.
     double done  = 0.0;
@@ -48,10 +47,11 @@ void startTask(const std::string& key, const std::vector<std::string>& args,
                std::function<void(const Task&)> then = {});
 void startFetchTask(const std::string& key, const std::vector<std::string>& args,
                     std::function<void(const Task&)> then = {});
-// Work the app does itself: begin gives the number that end asks for.
+// Work the app does itself. The number that begin gives is for end; 0 means that the task runs
+// already. Without a code in `trouble` it went well. End returns false when all tasks were reset
+// since, so that nobody waits for this one.
 unsigned long long beginLocalTask(const std::string& key, const std::string& text);
-bool endLocalTask(const std::string& key, unsigned long long run, const std::string& code = "",
-                  const std::string& error = "", const std::string& fix = "");
+bool endLocalTask(const std::string& key, unsigned long long number, const Trouble& trouble = {});
 void stopTask(const std::string& key);
 void resetTasks();
 

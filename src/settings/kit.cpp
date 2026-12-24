@@ -198,20 +198,6 @@ brls::Box* pill(const std::string& value, NVGcolor c)
     return box;
 }
 
-void setPill(brls::Box* p, const std::string& value, NVGcolor c)
-{
-    p->setBackgroundColor(withAlpha(c, 0.16f));
-    p->setBorderColor(c);
-    if (!p->getChildren().empty())
-    {
-        if (auto* lbl = dynamic_cast<brls::Label*>(p->getChildren()[0]))
-        {
-            lbl->setText(value);
-            lbl->setTextColor(c);
-        }
-    }
-}
-
 brls::Header* section(const std::string& title)
 {
     auto* hdr = new brls::Header();
@@ -389,8 +375,7 @@ void alert(const std::string& title, const std::string& message)
     dialogWith(title.empty() ? message : title + "\n\n" + message, "OK")->open();
 }
 
-void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes,
-             bool /*destructive*/)
+void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes)
 {
     auto* question = dialogWith(message, "Cancel");
     question->addButton(yes, [onYes] {

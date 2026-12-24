@@ -158,10 +158,8 @@ std::string capital(const std::string& s)
 
 std::string errorText(const Task& t)
 {
-    std::string joined = sentence(t.error);
-    if (!t.fix.empty())
-        joined += "\n" + sentence(t.fix);
-    return tidy(joined);
+    const std::string what = sentence(t.trouble.text), fix = sentence(t.trouble.fix);
+    return tidy(t.trouble.fix.empty() ? what : what + "\n" + fix);
 }
 
 Problem::Problem() : brls::Box(brls::Axis::COLUMN)
@@ -184,7 +182,7 @@ void Problem::set(const Task* failed)
     if (!failed)
         setText("", "");
     else
-        setText(failed->error, failed->fix);
+        setText(failed->trouble.text, failed->trouble.fix);
 }
 
 void Problem::setText(const std::string& what, const std::string& fix)
@@ -202,7 +200,7 @@ void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
 {
     if (!t.running)
     {
-        if (t.ran && !t.ok && t.code != "stopped")
+        if (t.ran && !t.ok && t.trouble.code != "stopped")
             prob->set(&t);
         else
             prob->set(nullptr);
@@ -210,7 +208,7 @@ void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,
 
     if (t.running)
         status->setProgress(progressFraction(t), progressText(t));
-    else if (t.ran && !t.ok && t.code == "stopped")
+    else if (t.ran && !t.ok && t.trouble.code == "stopped")
         status->setText("Stopped.", desk::color::text2());
     else if (t.ran && t.ok)
         status->setText(okText, desk::color::ok());

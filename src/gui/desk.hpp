@@ -210,10 +210,6 @@ class Pressable : public brls::Box, public Tipped
     {
         return enabled;
     }
-    bool isPressed() const // the mouse button is down on it
-    {
-        return pressed;
-    }
     void click(); // as if the user had
     // No clicks for that long, for a button that just took another's place.
     void hold(double seconds);
@@ -388,20 +384,19 @@ class TextField : public brls::View
     std::function<void()> enter;
 };
 
-// A field for a path with its Browse button, both in box.
-// (box holds the two side by side)
-struct PathField
+// A path to type, with a Browse button beside it.
+class PathField : public brls::Box
 {
-    brls::Box* box;
-    TextField* field;
-    Button* browse;
-};
+  public:
+    using Take = std::function<void(const std::string&)>;
 
-// pick opens the system's chooser and hands the path on; commit takes it.
-// All three are filled in.
-PathField pathField(const std::string& placeholder,
-                    std::function<void(std::function<void(const std::string&)>)> pick,
-                    std::function<void(const std::string&)> commit);
+    // `browse` opens the system's chooser and gives what was chosen to the function it gets.
+    // `take` gets a path that was typed or chosen; a typed one may be empty.
+    PathField(const std::string& placeholder, std::function<void(Take)> browse, Take take);
+
+    TextField* const field;
+    Button* const browse;
+};
 
 // ---- progress --------------------------------------------------------------
 
@@ -425,10 +420,6 @@ class StatusLine : public brls::View, public Tipped
     void clear();
     void setText(const std::string& text, NVGcolor c);
     void setProgress(float fraction, const std::string& text);
-    bool isEmpty() const // nothing to show
-    {
-        return value.empty() && !progress;
-    }
     void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
               brls::FrameContext* ctx) override;
 
@@ -509,20 +500,30 @@ class Stack : public brls::Box
 
 // ---- dialogs ---------------------------------------------------------------
 
-// A yes or no question; danger colours yes as such.
+// A question that lies on the page and has the keyboard until it is answered.
+struct Dialog
+{
+    std::string title;
+    std::string message; // under the title, when there is one
+    std::string yes;     // the labels of the two buttons
+    std::function<void()> onYes = {};
+    std::string no              = "Cancel"; // empty: there is only the other
+    Kind look                   = Kind::Primary; // of the yes button
+    // Whether Enter alone means yes. It never does where yes destroys something.
+    bool enterYes       = true;
+    float width         = 460;
+    brls::View* content = nullptr;   // more than text, below the message
+    // Called with either answer while the content still exists; onYes comes after it is gone.
+    std::function<void()> read = {};
+
+    void open();
+};
+
+// The dialogs most pages need: a question, a message to acknowledge, a line to type.
 void confirm(const std::string& title, const std::string& message, const std::string& yes,
              std::function<void()> onYes, bool danger = false, bool enterYes = true);
-// The same with a second action besides yes.
-void choose(const std::string& title, const std::string& message, const std::string& other,
-            std::function<void()> onOther, const std::string& yes, std::function<void()> onYes);
-// A message to acknowledge.
 void alert(const std::string& title, const std::string& message);
-// Asks for a line of text.
-void ask(const std::string& title, const std::string& message, const std::string& current,
-         const std::string& ok, std::function<void(const std::string&)> done);
-// Any content with a yes button; collect reads the content before onYes runs.
-// width: of the dialog
-void form(const std::string& title, brls::View* content, float width, const std::string& yes,
-          Kind yesKind, std::function<void()> collect, std::function<void()> onYes);
+void ask(const std::string& title, const std::string& current, const std::string& ok,
+         std::function<void(const std::string&)> done);
 
 } // namespace o2n::desk

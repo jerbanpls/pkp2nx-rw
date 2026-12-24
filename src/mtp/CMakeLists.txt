@@ -1,15 +1,19 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+#
+# o2n-mtp.exe, for Windows only; scripts/build-mtp.sh builds it with MinGW's GCC.
 cmake_minimum_required(VERSION 3.20)
-project(o2n-mtp LANGUAGES CXX)
+project(o2n-mtp CXX)
 
-add_executable(o2n-mtp main.cpp)
-set_target_properties(o2n-mtp PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES
-    CXX_EXTENSIONS NO)
-target_compile_definitions(o2n-mtp PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_executable(o2n-mtp main.cpp wpd.cpp)
 target_compile_options(o2n-mtp PRIVATE -Wall -Wextra -Wpedantic)
-target_link_options(o2n-mtp PRIVATE -municode -static-libgcc -static-libstdc++
-    -Wl,--no-insert-timestamp)
-# GCC adds libstdc++ after this list. Include winpthreads before its references
-# are seen so the driver's implicit -lpthread cannot satisfy them from a DLL.
-target_link_libraries(o2n-mtp PRIVATE ole32
-    -Wl,--whole-archive -Wl,-Bstatic winpthread -Wl,-Bdynamic -Wl,--no-whole-archive)
+target_compile_definitions(o2n-mtp PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_link_libraries(o2n-mtp PRIVATE ole32)
+target_link_options(o2n-mtp PRIVATE
+    -municode                   # it starts at wmain
+    -static                     # no DLL of GCC's: the .exe is copied about alone
+    -Wl,--no-insert-timestamp)  # the same source gives the same file

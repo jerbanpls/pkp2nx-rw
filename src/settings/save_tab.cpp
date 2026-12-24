@@ -613,7 +613,7 @@ class EditorPage : public Page
             confirm("Drop every change?", "Discard", [this] {
                 edit([](o2n::save::EditSession& e) { e.discard(); });
                 showEditors();
-            }, true);
+            });
         });
         drop->setWidth(240);
         drop->setMarginLeft(16);

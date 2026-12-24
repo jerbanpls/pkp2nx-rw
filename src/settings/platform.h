@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PKP2NX contributors
 #pragma once
 
 /*
@@ -15,37 +17,36 @@
 extern "C" {
 #endif
 
-/* ---- The running application ---- */
+/* The PKP2NX folder. On the desktop $O2N_SD_ROOT names it. */
+const char *o2n_ui_root(void);
 
+/* What runs as the console's application, if anything does (pid is 0 if not). "self": that is
+   this app, opened in the place of a game. rc is what pm:dmnt answered. */
 typedef struct {
-    uint64_t pid;  /* 0: no application runs */
-    uint64_t tid;  /* its program ID */
-    uint32_t rc;   /* pm:dmnt result; 0 when it answered */
-    bool self;     /* this app runs as the application (title takeover) */
+    uint64_t pid;
+    uint64_t tid;
+    uint32_t rc;
+    bool self;
 } O2nUiApp;
 
 void o2n_ui_running_app(O2nUiApp *out);
-/* Ends a process (pm:shell). Returns the result code, 0 on success. */
+
+/* The rest answer with a result code of the console, 0 when it worked. */
+
 uint32_t o2n_ui_end_app(uint64_t pid);
 
-/* ---- The home screen's icon cache ---- */
-
+/* A game's icon as the HOME menu keeps it ("cache") and as the installed game has it
+   ("storage"): the sizes (0: there is none), what ns answered for each, and whether the two are
+   the same to the byte. */
 typedef struct {
-    bool same;                             /* both there, byte for byte equal */
-    uint64_t cache_bytes, storage_bytes;   /* icon sizes, 0 when missing */
-    uint32_t rc_cache, rc_storage;         /* ns results of the two reads */
+    bool same;
+    uint64_t cache_bytes, storage_bytes;
+    uint32_t rc_cache, rc_storage;
 } O2nUiIcon;
 
-/* The home screen's cached icon of a title against the installed one. */
 uint32_t o2n_ui_icon_compare(uint64_t tid, O2nUiIcon *out);
-/* Empties the cache of icons and names (ns command 401). */
+/* Makes the HOME menu forget all icons and names, so that it reads them again. */
 uint32_t o2n_ui_icon_cache_clear(void);
-
-/* ---- Files ---- */
-
-/* The PKP2NX folder: o2n_sd_root() (o2n/sdroot.h) on the console, $O2N_SD_ROOT
-   on the desktop. */
-const char *o2n_ui_root(void);
 
 #ifdef __cplusplus
 }

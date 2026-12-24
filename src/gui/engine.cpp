@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <regex>
 #include <thread>
 #include <utility>
@@ -177,22 +178,38 @@ std::filesystem::path portableDataDir()
     return cached;
 }
 
+// Nothing when the file cannot be read, a null value when it is not JSON.
+std::optional<json::Value> readJson(const std::filesystem::path& file)
+{
+    std::ifstream in(file);
+    if (!in)
+        return std::nullopt;
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    json::Value value;
+    return json::parse(text, value) ? value : json::Value{};
+}
+
 const json::Value& payloadJson()
 {
-    static const json::Value cached = []() {
-        json::Value v;
-        std::string dir = payloadDir();
-        if (dir.empty())
-            return v;
-        std::ifstream in(fromUtf8(dir) / "payload.json");
-        if (!in)
-            return v;
-        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        if (!json::parse(text, v))
-            return json::Value{};
-        return v;
+    static const json::Value about = []() {
+        const std::string dir = payloadDir();
+        return dir.empty() ? json::Value{} : readJson(fromUtf8(dir) / "payload.json").value_or(json::Value{});
     }();
-    return cached;
+    return about;
+}
+
+// What the downloader noted about a checkout it made: owner, repo, commit, origin.
+std::optional<json::Value> downloadNote(const std::string& repo)
+{
+    return repo.empty() ? std::nullopt : readJson(fromUtf8(repo) / ".o2n-source.json");
+}
+
+// The entry in settings().trusted that a downloaded checkout needs, for the version it has now.
+// Empty for one that needs none.
+std::string trustMark(const std::string& repo)
+{
+    const std::string commit = checkoutCommit(repo);
+    return commit.empty() ? commit : repo + "|" + commit;
 }
 
 bool isQuietCommand(const std::vector<std::string>& args)
@@ -204,12 +221,11 @@ bool isQuietCommand(const std::vector<std::string>& args)
            c == "movies-check";
 }
 
-// Writes a line of a command to the log (UI thread only). A background query keeps its command
-// line in call.header; it is logged only once there is something to show under it.
+// Writes a line of a command to the log (UI thread only), under its command line.
 void logLine(const Call& call, LogLevel level, const std::string& text)
 {
-    if (call.header && !call.header->empty())
-        addLog(LogLevel::Command, std::exchange(*call.header, {}));
+    if (call.unlogged && !call.unlogged->empty())
+        addLog(LogLevel::Command, std::exchange(*call.unlogged, {}));
     addLog(level, text);
 }
 
@@ -224,21 +240,21 @@ struct Listener
     bool wanted() const { return generation == g_generation; }
 
     void log(LogLevel level, const std::string& text) const { logLine(call, level, text); }
-    void tell(const std::string& code, const std::string& text, const std::string& fix) const
+    void tell(const Trouble& trouble) const
     {
-        if (wanted() && call.error)
-            call.error(code, text, fix);
+        if (wanted() && call.onTrouble)
+            call.onTrouble(trouble);
     }
     // A failure the app found itself. What to do about it is for the page, not for the log.
-    void fail(const std::string& code, const std::string& text, const std::string& fix) const
+    void fail(const Trouble& trouble) const
     {
-        log(LogLevel::Error, text);
-        tell(code, text, fix);
+        log(LogLevel::Error, trouble.text);
+        tell(trouble);
     }
-    void done(bool ok) const
+    void end(bool ok) const
     {
-        if (wanted() && call.done)
-            call.done(ok);
+        if (wanted() && call.onEnd)
+            call.onEnd(ok);
     }
 
     // A message of the engine's.
@@ -246,8 +262,8 @@ struct Listener
     {
         if (type == "progress")
         {
-            if (wanted() && call.progress)
-                call.progress(m);
+            if (wanted() && call.onProgress)
+                call.onProgress(m);
         }
         else if (type == "log")
         {
@@ -255,16 +271,16 @@ struct Listener
         }
         else if (type == "result")
         {
-            if (wanted() && call.result)
-                call.result(m["data"]);
+            if (wanted() && call.onResult)
+                call.onResult(m["data"]);
         }
         else if (type == "error")
         {
-            const std::string text = m["text"].str(), fix = m["fix"].str();
-            log(LogLevel::Error, text);
-            if (!fix.empty())
-                log(LogLevel::Fix, fix);
-            tell(m["code"].str(), text, fix);
+            const Trouble trouble{m["code"].str(), m["text"].str(), m["fix"].str()};
+            log(LogLevel::Error, trouble.text);
+            if (!trouble.fix.empty())
+                log(LogLevel::Fix, trouble.fix);
+            tell(trouble);
         }
         else if (type == "hello")
         {
@@ -303,7 +319,7 @@ bool follow(Job& job, const std::shared_ptr<const Listener>& app, bool& ok)
                                          "; this app understands " +
                                          std::to_string(PROTOCOL_MAJOR) + ".x.";
                 brls::sync([app, text]() {
-                    app->fail("protocol", text, "Use the app release that matches this checkout.");
+                    app->fail({"protocol", text, "Use the app release that matches this checkout."});
                 });
                 ok = false;
                 return true;
@@ -331,9 +347,9 @@ void work(Job& job, const std::vector<std::string>& cmd, const EnvList& env, con
     {
         brls::sync([app, why]() {
             app->log(LogLevel::Error, why);
-            app->tell("no_python", "Python could not be started (" + why + ").",
-                      "Install Python 3.10 or newer, or set its path under Setup.");
-            app->done(false);
+            app->tell({"no_python", "Python could not be started (" + why + ").",
+                       "Install Python 3.10 or newer, or set its path under Setup."});
+            app->end(false);
         });
         return;
     }
@@ -348,15 +364,16 @@ void work(Job& job, const std::vector<std::string>& cmd, const EnvList& env, con
         if (!said && stopped)
         {
             app->log(LogLevel::Info, "Stopped.");
-            app->tell("stopped", "Stopped.", "");
+            app->tell({"stopped", "Stopped.", ""});
         }
         else if (!said)
         {
-            app->fail("engine_stopped",
-                      "The engine stopped without an answer (exit " + std::to_string(exitCode) + ").",
-                      "The Activity page shows what it printed.");
+            app->fail(
+                {"engine_stopped",
+                 "The engine stopped without an answer (exit " + std::to_string(exitCode) + ").",
+                 "The Activity page shows what it printed."});
         }
-        app->done(ok);
+        app->end(ok);
     });
 }
 
@@ -413,15 +430,14 @@ constexpr struct
 };
 
 // A command that cannot even start.
-int refuse(const Call& call, const std::string& code, const std::string& text, const std::string& fix,
-           bool logged = true)
+int refuse(const Call& call, const Trouble& trouble, bool logged = true)
 {
     if (logged)
-        logLine(call, LogLevel::Error, text);
-    if (call.error)
-        call.error(code, text, fix);
-    if (call.done)
-        call.done(false);
+        logLine(call, LogLevel::Error, trouble.text);
+    if (call.onTrouble)
+        call.onTrouble(trouble);
+    if (call.onEnd)
+        call.onEnd(false);
     return 0;
 }
 
@@ -590,73 +606,56 @@ std::string newestCheckoutWithGames(const std::string& exclude)
     return best;
 }
 
-std::string checkoutSource(const std::string& repo, std::string* commit)
+std::string checkoutCommit(const std::string& repo)
 {
-    if (repo.empty())
+    const auto note = downloadNote(repo);
+    if (!note)
         return {};
-    std::ifstream in(fromUtf8(repo) / ".o2n-source.json");
-    if (!in)
+    const std::string commit = (*note)["commit"].str();
+    return commit.empty() ? "?" : commit;
+}
+
+std::string checkoutSource(const std::string& repo)
+{
+    const auto note = downloadNote(repo);
+    if (!note)
         return {};
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    json::Value v;
-    if (!json::parse(text, v) || v["commit"].str().empty())
-    {
-        if (commit)
-            *commit = "?";
+    const std::string commit = (*note)["commit"].str();
+    if (commit.empty())
         return "an unknown source";
-    }
-    std::string full = v["commit"].str();
-    if (commit)
-        *commit = full;
-    std::string owner = v["owner"].str();
-    std::string name  = v["repo"].str();
-    return (owner.empty() ? "?" : owner) + "/" + (name.empty() ? "?" : name) + " at " +
-           full.substr(0, 12);
+    const auto named = [&note](const char* key) {
+        const std::string value = (*note)[key].str();
+        return value.empty() ? "?" : value;
+    };
+    return named("owner") + "/" + named("repo") + " at " + commit.substr(0, 12);
 }
 
 std::string checkoutOrigin(const std::string& repo)
 {
-    if (repo.empty())
-        return {};
-    std::ifstream in(fromUtf8(repo) / ".o2n-source.json");
-    if (!in)
-        return {};
-    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    json::Value v;
-    if (!json::parse(text, v))
-        return {};
-    return v["origin"].str();
+    const auto note = downloadNote(repo);
+    return note ? (*note)["origin"].str() : "";
 }
 
 bool checkoutTrusted(const std::string& repo)
 {
-    std::string commit;
-    if (checkoutSource(repo, &commit).empty())
-        return true;
-    std::string token = repo + "|" + commit;
-    return std::find(g_settings.trusted.begin(), g_settings.trusted.end(), token) !=
-           g_settings.trusted.end();
+    const std::string mark = trustMark(repo);
+    const auto& given      = g_settings.trusted;
+    return mark.empty() || std::find(given.begin(), given.end(), mark) != given.end();
 }
 
+// For the version it has now; one confirmed before does not count any more.
 void trustCheckout(const std::string& repo)
 {
-    std::string commit;
-    if (checkoutSource(repo, &commit).empty())
+    if (checkoutTrusted(repo))
         return;
-    std::string token = repo + "|" + commit;
-    if (std::find(g_settings.trusted.begin(), g_settings.trusted.end(), token) !=
-        g_settings.trusted.end())
+    std::vector<std::string> kept;
+    for (const std::string& mark : g_settings.trusted)
     {
-        return;
+        if (mark.rfind(repo + "|", 0) != 0)
+            kept.push_back(mark);
     }
-    std::string prefix = repo + "|";
-    g_settings.trusted.erase(
-        std::remove_if(g_settings.trusted.begin(), g_settings.trusted.end(),
-                       [&prefix](const std::string& s) {
-                           return s.compare(0, prefix.size(), prefix) == 0;
-                       }),
-        g_settings.trusted.end());
-    g_settings.trusted.push_back(token);
+    kept.push_back(trustMark(repo));
+    g_settings.trusted = std::move(kept);
     saveSettings();
 }
 
@@ -813,7 +812,7 @@ int run(const std::vector<std::string>& args, Call call)
     const std::string& repo = g_settings.repo;
     const bool quiet        = isQuietCommand(args);
     if (quiet)
-        call.header = std::make_shared<std::string>(joinArgs(args));
+        call.unlogged = std::make_shared<std::string>(joinArgs(args));
     else
         addLog(LogLevel::Command, joinArgs(args));
 
@@ -821,22 +820,24 @@ int run(const std::vector<std::string>& args, Call call)
     if (repo.empty())
     {
         // What the app asks by itself fails too on a first start: no news for the log.
-        return refuse(call, "no_repo", "No Ounce2NX checkout is chosen.",
-                      "Choose its folder under Setup.", !quiet);
+        return refuse(call,
+                      {"no_repo", "No Ounce2NX checkout is chosen.",
+                       "Choose its folder under Setup."},
+                      !quiet);
     }
     if (engine.empty())
     {
-        return refuse(call, "repo_gone",
-                      repo + " is no longer an Ounce2NX checkout (it has no "
-                             "tools/engine/o2n_engine.py).",
-                      "Choose its folder again under Setup, or another one.");
+        return refuse(call, {"repo_gone",
+                             repo + " is no longer an Ounce2NX checkout (it has no "
+                                    "tools/engine/o2n_engine.py).",
+                             "Choose its folder again under Setup, or another one."});
     }
     if (!checkoutTrusted(repo))
     {
-        return refuse(call, "untrusted",
-                      "This checkout was downloaded from " + checkoutSource(repo) +
-                          " and is not confirmed yet.",
-                      "Confirm it under Setup before its code runs.");
+        return refuse(call, {"untrusted",
+                             "This checkout was downloaded from " + checkoutSource(repo) +
+                                 " and is not confirmed yet.",
+                             "Confirm it under Setup before its code runs."});
     }
 
     std::vector<std::string> cmd = pythonCommand();
@@ -883,9 +884,9 @@ int runFetch(const std::vector<std::string>& args, Call call)
     const std::string fetcher = fetcherPath();
     if (fetcher.empty())
     {
-        return refuse(call, "no_fetcher",
-                      "The download helper is missing (engine/o2n_fetch.py next to the app).",
-                      "Install the app again.");
+        return refuse(call, {"no_fetcher",
+                             "The download helper is missing (engine/o2n_fetch.py next to the app).",
+                             "Install the app again."});
     }
 
     // The app's own version is set up with the Python that comes with it: there may be no other.

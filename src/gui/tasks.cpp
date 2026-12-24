@@ -3,8 +3,6 @@
 
 #include "tasks.hpp"
 
-#include "engine.hpp"
-
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -99,7 +97,7 @@ void start(const std::string& key, const std::vector<std::string>& args, const T
 
     const auto current = [epoch = g_epoch]() { return epoch == g_epoch; };
     Call call;
-    call.progress = [key, current](const json::Value& m) {
+    call.onProgress = [key, current](const json::Value& m) {
         if (!current())
             return;
         Task& t = g_tasks[key].task;
@@ -110,21 +108,18 @@ void start(const std::string& key, const std::vector<std::string>& args, const T
         t.done  = m["done"].num();
         notify(key);
     };
-    call.result = [key, current](const json::Value& data) {
+    call.onResult = [key, current](const json::Value& data) {
         if (current())
             g_tasks[key].task.result = data;
     };
-    call.error = [key, current](const std::string& code, const std::string& text,
-                                const std::string& fix) {
+    call.onTrouble = [key, current](const Trouble& trouble) {
         if (!current())
             return;
         // Whatever a command says that was stopped here, that is why it failed.
-        Task& t = g_tasks[key].task;
-        t.code  = t.stopAsked ? "stopped" : code;
-        t.error = t.stopAsked ? "Stopped." : text;
-        t.fix   = t.stopAsked ? "" : fix;
+        Task& t   = g_tasks[key].task;
+        t.trouble = t.stopAsked ? Trouble{"stopped", "Stopped.", ""} : trouble;
     };
-    call.done = [key, args, then, runner, repeats, current](bool ok) {
+    call.onEnd = [key, args, then, runner, repeats, current](bool ok) {
         if (!current())
             return;
         Entry& e = g_tasks[key];
@@ -179,18 +174,14 @@ unsigned long long beginLocalTask(const std::string& key, const std::string& tex
     return number;
 }
 
-bool endLocalTask(const std::string& key, unsigned long long number, const std::string& code,
-                  const std::string& error, const std::string& fix)
+bool endLocalTask(const std::string& key, unsigned long long number, const Trouble& trouble)
 {
     const auto it = g_tasks.find(key);
     if (!number || it == g_tasks.end() || it->second.local != number)
         return false; // all was reset since
     it->second.local = 0;
-    Task& t          = it->second.task;
-    t.code           = code;
-    t.error          = error;
-    t.fix            = fix;
-    finish(t, code.empty());
+    it->second.task.trouble = trouble;
+    finish(it->second.task, trouble.code.empty());
     notify(key);
     return true;
 }

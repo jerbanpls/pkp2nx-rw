@@ -42,6 +42,25 @@ brls::Box* makeKeyBadge(const std::string& keyText)
     return b;
 }
 
+// What the HOME menu shows for a game, against the icon the game has now.
+std::string iconVerdict(const Game& g)
+{
+    O2nUiIcon icon{};
+    if (uint32_t rc = o2n_ui_icon_compare(g.info->title_id, &icon))
+        return "can't check (ns " + hexCode(rc) + ")";
+    if (icon.cache_bytes == 0 || icon.storage_bytes == 0)
+        return "an icon is missing";
+    return icon.same ? "up to date" : "OLD ICON";
+}
+
+void emptyIconCache()
+{
+    if (uint32_t rc = o2n_ui_icon_cache_clear())
+        alert("Couldn't empty the cache", "ns answered " + hexCode(rc) + ".");
+    else
+        alert("Cache emptied", "Restart the console to see the new icons.");
+}
+
 class ConsoleTab : public Page
 {
   public:
@@ -176,8 +195,7 @@ class ConsoleTab : public Page
                     else
                         toast("Game ended");
                     fillRunningNow();
-                },
-                true);
+                });
     }
 
     void buildClocks()
@@ -219,36 +237,14 @@ class ConsoleTab : public Page
 
     static void onCheckIcons()
     {
-        std::string report;
+        std::string list;
         for (const Game& g : games())
-        {
-            if (!g.hasInfo || !g.info)
-                continue;
-            O2nUiIcon icon{};
-            uint32_t rc = o2n_ui_icon_compare(g.info->title_id, &icon);
-            report += g.displayName() + ": ";
-            if (rc != 0)
-                report += "can't check (ns " + hexCode(rc) + ")";
-            else if (icon.cache_bytes == 0 || icon.storage_bytes == 0)
-                report += "an icon is missing";
-            else if (icon.same)
-                report += "up to date";
-            else
-                report += "OLD ICON";
-            report += "\n";
-        }
-        if (report.empty())
-            report = "No installed games to check.\n";
-
-        confirm(report + "\nEmpty the icon cache? Icons reload after a restart", "Empty cache",
-                []() {
-                    uint32_t rc = o2n_ui_icon_cache_clear();
-                    if (rc != 0)
-                        alert("Couldn't empty the cache", "ns answered " + hexCode(rc) + ".");
-                    else
-                        alert("Cache emptied", "Restart the console to see the new icons.");
-                },
-                false);
+            if (g.hasInfo && g.info)
+                list += g.displayName() + ": " + iconVerdict(g) + "\n";
+        if (list.empty())
+            list = "No installed games to check.\n";
+        confirm(list + "\nEmpty the icon cache? Icons reload after a restart", "Empty cache",
+                emptyIconCache);
     }
 
     void buildLogs()
@@ -282,8 +278,7 @@ class ConsoleTab : public Page
                         {
                             toast("Logs deleted");
                         }
-                    },
-                    true);
+                    });
         });
         delBtn->setWidth(240.0f);
         r->addView(delBtn);

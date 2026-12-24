@@ -65,7 +65,7 @@ class LogTab : public brls::Box
         auto guard = alive;
         auto* saveBtn =
             desk::button("Save\u2026", desk::Kind::Secondary, [this, guard]() {
-                pickSaveFile("Save the activity", "ounce2nx-activity.txt",
+                pick(Pick::SaveAs, "Save the activity", "ounce2nx-activity.txt",
                              [this, guard](const std::string& file) {
                                  if (file.empty())
                                      return;

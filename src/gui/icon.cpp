@@ -50,42 +50,61 @@ namespace o2n::gui::icon
 namespace
 {
 
-uint16_t readBe16(const unsigned char* p)
+using Bytes = std::vector<unsigned char>;
+
+unsigned be16(const unsigned char* p)
 {
-    return static_cast<uint16_t>((static_cast<uint16_t>(p[0]) << 8) | p[1]);
+    return p[0] << 8 | p[1];
 }
 
-uint16_t readLe16(const unsigned char* p)
+// The segments of a JPEG one after the other, up to where the picture itself begins.
+class Segments
 {
-    return static_cast<uint16_t>(p[0] | (static_cast<uint16_t>(p[1]) << 8));
-}
+  public:
+    explicit Segments(const Bytes& jpeg) : file(jpeg) {}
+    static bool fits(const Bytes& file) { return file.size() >= 2 && be16(file.data()) == 0xFFD8; }
 
-uint32_t readBe32(const unsigned char* p)
-{
-    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8) | p[3];
-}
+    // Goes to the next segment that has a length; false when there is none.
+    bool next()
+    {
+        while (after + 4 <= file.size())
+        {
+            const unsigned char mark = file[after + 1];
+            if (file[after] != 0xFF)
+            {
+                broken = after;
+                return false;
+            }
+            if (mark == 0xFF) // filler
+                after += 1;
+            else if (mark == 0xD8 || mark == 0x01 || (mark & 0xF8) == 0xD0) // no length follows
+                after += 2;
+            else if (mark == 0xD9 || mark == 0xDA) // the end, or the picture
+                return false;
+            else
+            {
+                kind   = mark;
+                start  = after;
+                length = be16(&file[start + 2]);
+                after  = start + 2 + length;
+                return true;
+            }
+        }
+        return false;
+    }
 
-uint32_t readLe32(const unsigned char* p)
-{
-    return p[0] | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
+    // SOFn, which tells the size and the way of coding. DHT, JPG and DAC are among their numbers.
+    bool isFrame() const { return (kind & 0xF0) == 0xC0 && kind != 0xC4 && kind != 0xC8 && kind != 0xCC; }
 
-bool isStandaloneMarker(unsigned char m)
-{
-    return m == 0xD8 || m == 0x01 || (m >= 0xD0 && m <= 0xD7);
-}
+    unsigned char kind = 0;
+    size_t start       = 0; // of its marker; the length and then the content follow
+    size_t length      = 0; // as it says itself: with the two bytes of the length
+    size_t broken      = 0; // where a marker had to be and is not
 
-bool isSofMarker(unsigned char m)
-{
-    return m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC;
-}
-
-bool isProgressiveSof(unsigned char m)
-{
-    return m == 0xC2 || m == 0xC6 || m == 0xCA || m == 0xCE;
-}
+  private:
+    const Bytes& file;
+    size_t after = 2;
+};
 
 std::filesystem::path fromUtf8(const std::string& s)
 {
@@ -118,40 +137,29 @@ void writeVec(void* ctx, void* data, int size)
     dst->insert(dst->end(), src, src + size);
 }
 
-int parseExifOrientation(const unsigned char* tiff, size_t len)
+// The orientation tag of Exif data, which is a small TIFF file; 1 (upright) without a good one.
+int exifOrientation(const unsigned char* tiff, size_t size)
 {
-    if (len < 8)
+    if (size < 8 || tiff[0] != tiff[1] || (tiff[0] != 'I' && tiff[0] != 'M'))
         return 1;
-    bool little = false;
-    if (tiff[0] == 'I' && tiff[1] == 'I')
-        little = true;
-    else if (tiff[0] == 'M' && tiff[1] == 'M')
-        little = false;
-    else
+    // "II": the lowest byte of a number comes first, "MM": the highest.
+    const auto number = [tiff, lowFirst = tiff[0] == 'I'](size_t at, int bytes) {
+        uint32_t value = 0;
+        for (int i = 0; i < bytes; ++i)
+            value = value << 8 | tiff[at + (lowFirst ? bytes - 1 - i : i)];
+        return value;
+    };
+    const size_t table = number(4, 4);
+    if (number(2, 2) != 42 || table > size - 2)
         return 1;
-
-    auto u16 = [&](size_t off) { return little ? readLe16(tiff + off) : readBe16(tiff + off); };
-    auto u32 = [&](size_t off) { return little ? readLe32(tiff + off) : readBe32(tiff + off); };
-
-    if (u16(2) != 42)
-        return 1;
-    uint32_t ifd = u32(4);
-    if (ifd > len - 2)
-        return 1;
-
-    uint16_t count = u16(ifd);
-    size_t entry   = static_cast<size_t>(ifd) + 2;
-    for (uint16_t i = 0; i < count; ++i, entry += 12)
+    size_t entry = table + 2;
+    for (uint32_t left = number(table, 2); left > 0 && entry + 12 <= size; --left, entry += 12)
     {
-        if (entry + 12 > len)
-            return 1;
-        if (u16(entry) == 0x0112)
-        {
-            if (u16(entry + 2) != 3 || u32(entry + 4) != 1)
-                return 1;
-            uint16_t v = u16(entry + 8);
-            return (v >= 1 && v <= 8) ? static_cast<int>(v) : 1;
-        }
+        if (number(entry, 2) != 0x0112)
+            continue;
+        const bool oneShort = number(entry + 2, 2) == 3 && number(entry + 4, 4) == 1;
+        const uint32_t turn = number(entry + 8, 2);
+        return oneShort && turn >= 1 && turn <= 8 ? static_cast<int>(turn) : 1;
     }
     return 1;
 }
@@ -228,88 +236,53 @@ bool isStaleIconName(const std::string& name, const std::string& folder)
 
 } // namespace
 
+// scripts/pack-game.py has the same check in the same words.
 std::string problem(const std::vector<unsigned char>& data)
 {
     if (data.size() > kMaxBytes)
         return std::to_string(data.size()) + " bytes, more than the " + std::to_string(kMaxBytes) +
                " an icon may have";
-    if (data.size() < 2 || data[0] != 0xFF || data[1] != 0xD8)
+    if (!Segments::fits(data))
         return "not a JPEG file";
 
-    size_t off = 2;
-    while (off + 4 <= data.size())
+    Segments part(data);
+    while (part.next())
     {
-        if (data[off] != 0xFF)
-            return "a broken JPEG (no marker at byte " + std::to_string(off) + ")";
-        unsigned char m = data[off + 1];
-        if (m == 0xFF)
-        {
-            ++off;
+        if (!part.isFrame())
             continue;
-        }
-        if (isStandaloneMarker(m))
+        if (part.kind != 0xC0)
         {
-            off += 2;
-            continue;
+            char text[64];
+            const bool progressive = (part.kind & 3) == 2;
+            std::snprintf(text, sizeof(text), "not a baseline JPEG (frame type 0x%02x%s)", part.kind,
+                          progressive ? ", progressive" : "");
+            return text;
         }
-        if (m == 0xD9 || m == 0xDA)
-            return "a JPEG without a frame header";
-
-        uint16_t segLen = readBe16(data.data() + off + 2);
-        if (isSofMarker(m))
-        {
-            if (m != 0xC0)
-            {
-                char hex[8];
-                std::snprintf(hex, sizeof(hex), "%02x", m);
-                return std::string("not a baseline JPEG (frame type 0x") + hex +
-                       (isProgressiveSof(m) ? ", progressive)" : ")");
-            }
-            if (off + 9 > data.size())
-                return "a broken JPEG (frame header cut off)";
-            uint16_t h = readBe16(data.data() + off + 5);
-            uint16_t w = readBe16(data.data() + off + 7);
-            if (w != kSide || h != kSide)
-                return std::to_string(w) + "x" + std::to_string(h) + ", not 256x256";
+        if (part.start + 9 > data.size())
+            return "a broken JPEG (frame header cut off)";
+        const unsigned height = be16(&data[part.start + 5]), width = be16(&data[part.start + 7]);
+        if (width == kSide && height == kSide)
             return {};
-        }
-        off += 2 + static_cast<size_t>(segLen);
+        return std::to_string(width) + "x" + std::to_string(height) + ", not 256x256";
     }
+    if (part.broken)
+        return "a broken JPEG (no marker at byte " + std::to_string(part.broken) + ")";
     return "a JPEG without a frame header";
 }
 
 int orientation(const std::vector<unsigned char>& jpeg)
 {
-    if (jpeg.size() < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8)
+    static constexpr char kExif[] = {'E', 'x', 'i', 'f', 0, 0};
+    if (!Segments::fits(jpeg))
         return 1;
-    size_t off = 2;
-    while (off + 4 <= jpeg.size())
+    for (Segments part(jpeg); part.next();)
     {
-        if (jpeg[off] != 0xFF)
+        if (part.length < 2 || part.start + 2 + part.length > jpeg.size())
             return 1;
-        unsigned char m = jpeg[off + 1];
-        if (m == 0xFF)
-        {
-            ++off;
-            continue;
-        }
-        if (isStandaloneMarker(m))
-        {
-            off += 2;
-            continue;
-        }
-        if (m == 0xD9 || m == 0xDA)
-            return 1;
-
-        uint16_t segLen = readBe16(jpeg.data() + off + 2);
-        if (segLen < 2 || off + 2 + segLen > jpeg.size())
-            return 1;
-        if (m == 0xE1 && segLen >= 8 &&
-            std::memcmp(jpeg.data() + off + 4, "Exif\0\0", 6) == 0)
-        {
-            return parseExifOrientation(jpeg.data() + off + 10, static_cast<size_t>(segLen) - 8);
-        }
-        off += 2 + static_cast<size_t>(segLen);
+        const size_t content = part.start + 4;
+        if (part.kind == 0xE1 && part.length >= 2 + sizeof(kExif) &&
+            std::memcmp(&jpeg[content], kExif, sizeof(kExif)) == 0)
+            return exifOrientation(&jpeg[content] + sizeof(kExif), part.length - 2 - sizeof(kExif));
     }
     return 1;
 }

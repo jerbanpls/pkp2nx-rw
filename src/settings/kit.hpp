@@ -44,7 +44,6 @@ brls::Box* row();
 brls::Box* column();
 brls::Box* card();
 brls::Box* pill(const std::string& value, NVGcolor c);
-void setPill(brls::Box* p, const std::string& value, NVGcolor c);
 
 enum class ButtonKind
 {
@@ -88,7 +87,6 @@ void addSetting(brls::Box* box, Setting& s);
 void setNote(Setting& s, const std::string& value, NVGcolor c = color::secondary());
 
 void alert(const std::string& title, const std::string& message);
-void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes,
-             bool destructive = false);
+void confirm(const std::string& message, const std::string& yes, std::function<void()> onYes);
 void toast(const std::string& message);
 } // namespace o2n::ui

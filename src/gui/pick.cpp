@@ -28,80 +28,45 @@ namespace o2n::gui
 namespace
 {
 
-std::atomic<bool> g_pickerOpen{false};
+std::atomic<bool> g_open{false}; // a dialog is on the screen
 
-void askFallback(const std::string& title, const std::string& start,
-                 std::function<void(const std::string&)> done)
+// Asks the dialog program and waits for the answer.
+std::string choice(Pick what, const std::string& title, const std::string& start,
+                   const std::vector<std::string>& kinds)
 {
-    desk::ask(title, "", start, "Choose", [done](const std::string& raw) {
-        if (done)
-            done(typedPath(raw));
-    });
-}
-
-template <typename Fn>
-void runNative(std::function<void(const std::string&)> done, Fn&& fn)
-{
-    bool expected = false;
-    if (!g_pickerOpen.compare_exchange_strong(expected, true))
-        return;
-
-    std::thread([done, fn = std::forward<Fn>(fn)]() mutable {
-        std::string result = fn();
-        g_pickerOpen.store(false);
-        brls::sync([done, result]() {
-            if (done)
-                done(result);
-        });
-    }).detach();
+    if (what == Pick::Folder)
+        return pfd::select_folder(title, start).result();
+    if (what == Pick::SaveAs)
+        return pfd::save_file(title, start).result();
+    const auto files = pfd::open_file(title, start, kinds, pfd::opt::none).result();
+    return files.empty() ? "" : files[0];
 }
 
 } // namespace
 
 bool pickersAvailable()
 {
-    static const bool avail = pfd::settings::available();
-    return avail;
+    static const bool there = pfd::settings::available(); // it looks for programs: only once
+    return there;
 }
 
-void pickFolder(const std::string& title, const std::string& start,
-                std::function<void(const std::string&)> done)
+void pick(Pick what, const std::string& title, const std::string& start,
+          std::function<void(const std::string&)> done, std::vector<std::string> kinds)
 {
     if (!pickersAvailable())
     {
-        askFallback(title, start, std::move(done));
+        desk::ask(title, start, "Choose", [done](const std::string& typed) { done(typedPath(typed)); });
         return;
     }
-    runNative(std::move(done), [title, start]() { return pfd::select_folder(title, start).result(); });
-}
-
-void pickFile(const std::string& title, const std::string& start,
-              const std::vector<std::string>& filters,
-              std::function<void(const std::string&)> done)
-{
-    if (!pickersAvailable())
-    {
-        askFallback(title, start, std::move(done));
+    if (g_open.exchange(true))
         return;
-    }
-    std::vector<std::string> combined = filters;
-    combined.emplace_back("All files");
-    combined.emplace_back("*");
-    runNative(std::move(done), [title, start, combined]() {
-        auto picked = pfd::open_file(title, start, combined, pfd::opt::none).result();
-        return picked.empty() ? std::string{} : picked.front();
-    });
-}
-
-void pickSaveFile(const std::string& title, const std::string& start,
-                  std::function<void(const std::string&)> done)
-{
-    if (!pickersAvailable())
-    {
-        askFallback(title, start, std::move(done));
-        return;
-    }
-    runNative(std::move(done), [title, start]() { return pfd::save_file(title, start).result(); });
+    for (const char* any : {"All files", "*"})
+        kinds.push_back(any);
+    std::thread([=]() {
+        const std::string path = choice(what, title, start, kinds);
+        g_open                 = false;
+        brls::sync([done, path]() { done(path); });
+    }).detach();
 }
 
 void openFolder(const std::string& path)
