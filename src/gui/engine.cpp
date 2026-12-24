@@ -3,6 +3,7 @@
 
 #include "engine.hpp"
 
+#include "paths.hpp"
 #include "proc.hpp"
 
 #include <algorithm>
@@ -39,6 +40,32 @@ constexpr const char* kSystemPython[] = {"py", "-3"};
 constexpr const char* kSystemPython[] = {"python3"};
 #endif
 
+// The interpreter in the folder of a Python that comes with the app.
+#ifdef _WIN32
+constexpr const char* kOwnPython = "python.exe";
+#else
+constexpr const char* kOwnPython = "bin/python3";
+#endif
+
+// Where the system keeps what an app stores: the folder a variable names, else one in the user's
+// home. The app has a folder of its own in there.
+struct SystemFolder
+{
+    const char* variable;
+    const char* inHome;
+};
+#ifdef _WIN32
+constexpr SystemFolder kForSettings{"APPDATA", ""}, kForData{"LOCALAPPDATA", ""};
+constexpr const char *kHome = "USERPROFILE", *kAppFolder = "Ounce2NX";
+#elif defined(__APPLE__)
+constexpr SystemFolder kForSettings{"", "/Library/Application Support"}, kForData = kForSettings;
+constexpr const char *kHome = "HOME", *kAppFolder = "Ounce2NX";
+#else
+constexpr SystemFolder kForSettings{"XDG_CONFIG_HOME", "/.config"};
+constexpr SystemFolder kForData{"XDG_DATA_HOME", "/.local/share"};
+constexpr const char *kHome = "HOME", *kAppFolder = "ounce2nx";
+#endif
+
 // Where the version that comes with the app can be, seen from the folder above the program's.
 constexpr const char* kPayloadPlaces[] = {
     "share/ounce2nx/payload",
@@ -73,46 +100,16 @@ std::vector<std::shared_ptr<Job>> g_jobs;
 int g_nextJobId = 1;
 std::atomic<int> g_generation{0};
 
-std::filesystem::path fromUtf8(const std::string& s)
-{
-#if defined(_WIN32) && defined(__cpp_char8_t)
-    return std::filesystem::path(std::u8string(s.begin(), s.end()));
-#else
-    return std::filesystem::u8path(s);
-#endif
-}
-
-std::string toUtf8(const std::filesystem::path& p)
-{
-    auto u = p.u8string();
-    return std::string(u.begin(), u.end());
-}
-
+// A variable of the app's environment; empty when it is not there.
 std::string getEnv(const char* name)
 {
 #ifdef _WIN32
-    std::wstring wname(name, name + std::strlen(name));
-    const wchar_t* val = _wgetenv(wname.c_str());
-    if (!val || !val[0])
-        return {};
-    auto u = std::filesystem::path(val).u8string();
-    return std::string(u.begin(), u.end());
+    const wchar_t* value = _wgetenv(std::wstring(name, name + std::strlen(name)).c_str());
+    return value ? toUtf8(value) : "";
 #else
-    const char* val = std::getenv(name);
-    return (val && val[0]) ? std::string(val) : std::string{};
+    const char* value = std::getenv(name);
+    return value ? value : "";
 #endif
-}
-
-std::string trim(const std::string& s)
-{
-    auto ws = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
-    size_t a = 0;
-    while (a < s.size() && ws(static_cast<unsigned char>(s[a])))
-        ++a;
-    size_t b = s.size();
-    while (b > a && ws(static_cast<unsigned char>(s[b - 1])))
-        --b;
-    return s.substr(a, b - a);
 }
 
 std::string joinArgs(const std::vector<std::string>& args)
@@ -176,6 +173,54 @@ std::filesystem::path portableDataDir()
         return {};
     }();
     return cached;
+}
+
+// The app's folder for one or the other; a portable app has both beside it.
+std::filesystem::path appFolder(const SystemFolder& system)
+{
+    const std::filesystem::path beside = portableDataDir();
+    if (!beside.empty())
+        return beside;
+    const std::string named = getEnv(system.variable);
+    return fromUtf8(named.empty() ? getEnv(kHome) + system.inHome : named) / kAppFolder;
+}
+
+// What lies in a folder, as far as it can be read.
+std::vector<std::filesystem::path> entries(const std::filesystem::path& folder)
+{
+    std::vector<std::filesystem::path> found;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator at(folder, ec), end; !ec && at != end; at.increment(ec))
+        found.push_back(at->path());
+    return found;
+}
+
+// When a game was last set up in a checkout. Nothing without one.
+std::optional<std::filesystem::file_time_type> gamesChanged(const std::filesystem::path& checkout)
+{
+    std::optional<std::filesystem::file_time_type> last;
+    for (const auto& game : entries(checkout / "games"))
+    {
+        const auto config = game / "local.ini";
+        std::error_code ec;
+        const auto changed = std::filesystem::last_write_time(config, ec);
+        if (!ec && isRegularFile(config))
+            last = std::max(last.value_or(changed), changed);
+    }
+    return last;
+}
+
+// The checkout a folder lies in, looking a few folders up. Empty when it is in none.
+std::string checkoutAround(std::filesystem::path folder)
+{
+    for (int up = 0; up < 5 && !folder.empty(); ++up)
+    {
+        const std::string here = toUtf8(folder);
+        if (!enginePath(here).empty())
+            return here;
+        folder = folder.parent_path();
+    }
+    return {};
 }
 
 // Nothing when the file cannot be read, a null value when it is not JSON.
@@ -462,42 +507,12 @@ std::string appDir()
 
 std::string settingsFile()
 {
-    auto port = portableDataDir();
-    if (!port.empty())
-        return toUtf8(port / "desktop.ini");
-#ifdef _WIN32
-    std::string base = getEnv("APPDATA");
-    if (base.empty())
-        base = getEnv("USERPROFILE");
-    return toUtf8(fromUtf8(base) / "Ounce2NX" / "desktop.ini");
-#elif defined(__APPLE__)
-    return toUtf8(fromUtf8(getEnv("HOME")) / "Library/Application Support/Ounce2NX/desktop.ini");
-#else
-    std::string base = getEnv("XDG_CONFIG_HOME");
-    if (base.empty())
-        base = getEnv("HOME") + "/.config";
-    return toUtf8(fromUtf8(base) / "ounce2nx/desktop.ini");
-#endif
+    return toUtf8(appFolder(kForSettings) / "desktop.ini");
 }
 
 std::string dataDir()
 {
-    auto port = portableDataDir();
-    if (!port.empty())
-        return toUtf8(port);
-#ifdef _WIN32
-    std::string base = getEnv("LOCALAPPDATA");
-    if (base.empty())
-        base = getEnv("USERPROFILE");
-    return toUtf8(fromUtf8(base) / "Ounce2NX");
-#elif defined(__APPLE__)
-    return toUtf8(fromUtf8(getEnv("HOME")) / "Library/Application Support/Ounce2NX");
-#else
-    std::string base = getEnv("XDG_DATA_HOME");
-    if (base.empty())
-        base = getEnv("HOME") + "/.local/share";
-    return toUtf8(fromUtf8(base) / "ounce2nx");
-#endif
+    return toUtf8(appFolder(kForData));
 }
 
 void loadSettings()
@@ -506,11 +521,11 @@ void loadSettings()
     std::ifstream in(fromUtf8(settingsFile()));
     for (std::string line; std::getline(in, line);)
     {
-        line            = trim(line);
+        line            = trimmed(line);
         const size_t eq = line.find('=');
         if (eq == std::string::npos || line[0] == '#')
             continue;
-        const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
+        const std::string key = trimmed(line.substr(0, eq)), value = trimmed(line.substr(eq + 1));
         if (key == "trusted" && !value.empty())
             g_settings.trusted.push_back(value);
         for (const auto& known : kSettings)
@@ -553,57 +568,28 @@ bool saveSettings(std::string* error)
     return ec ? failed(toUtf8(file) + ": " + ec.message()) : true;
 }
 
+// Of those the app downloaded, but for one, which may be named by another path.
 std::string newestCheckoutWithGames(const std::string& exclude)
 {
-    std::filesystem::path checkouts = fromUtf8(dataDir()) / "checkouts";
-    std::error_code ec;
-    if (!std::filesystem::is_directory(checkouts, ec))
-        return {};
+    const auto excluded   = fromUtf8(exclude);
+    const auto isExcluded = [&excluded](const std::filesystem::path& checkout) {
+        std::error_code ec;
+        return checkout.lexically_normal() == excluded.lexically_normal() ||
+               std::filesystem::equivalent(checkout, excluded, ec);
+    };
 
-    std::filesystem::path exclPath = exclude.empty() ? std::filesystem::path{} : fromUtf8(exclude);
-    std::filesystem::path exclNorm = exclPath.lexically_normal();
-
-    bool found = false;
-    std::filesystem::file_time_type newest{};
-    std::string best;
-
-    std::filesystem::directory_iterator coIt(checkouts, ec), end;
-    for (; !ec && coIt != end; coIt.increment(ec))
+    std::string newest;
+    std::optional<std::filesystem::file_time_type> last;
+    for (const auto& checkout : entries(fromUtf8(dataDir()) / "checkouts"))
     {
-        const auto& co = *coIt;
-        std::error_code dec;
-        if (!co.is_directory(dec))
-            continue;
-        if (!exclude.empty())
+        const auto changed = isExcluded(checkout) ? std::nullopt : gamesChanged(checkout);
+        if (changed && (!last || *changed > *last))
         {
-            if (co.path().lexically_normal() == exclNorm)
-                continue;
-            std::error_code eec;
-            if (std::filesystem::equivalent(co.path(), exclPath, eec) && !eec)
-                continue;
-        }
-        std::filesystem::path gamesDir = co.path() / "games";
-        if (!std::filesystem::is_directory(gamesDir, dec))
-            continue;
-        std::filesystem::directory_iterator gmIt(gamesDir, dec);
-        for (; !dec && gmIt != end; gmIt.increment(dec))
-        {
-            std::filesystem::path ini = gmIt->path() / "local.ini";
-            if (!isRegularFile(ini))
-                continue;
-            std::error_code tec;
-            auto wt = std::filesystem::last_write_time(ini, tec);
-            if (tec)
-                continue;
-            if (!found || wt > newest)
-            {
-                found  = true;
-                newest = wt;
-                best   = toUtf8(co.path());
-            }
+            last   = changed;
+            newest = toUtf8(checkout);
         }
     }
-    return best;
+    return newest;
 }
 
 std::string checkoutCommit(const std::string& repo)
@@ -667,37 +653,15 @@ std::string enginePath(const std::string& repo)
     return isRegularFile(p) ? toUtf8(p) : std::string{};
 }
 
+// The checkout this app was built in or is started from. One that brings its own version along
+// does not look for any.
 std::string findRepo()
 {
     if (!payloadDir().empty())
         return {};
-
-    auto searchUp = [](std::filesystem::path p) -> std::string {
-        for (int i = 0; i < 5 && !p.empty(); ++i)
-        {
-            std::string s = toUtf8(p);
-            if (!enginePath(s).empty())
-                return s;
-            auto parent = p.parent_path();
-            if (parent == p)
-                break;
-            p = parent;
-        }
-        return {};
-    };
-
-    std::string ad = appDir();
-    if (!ad.empty())
-    {
-        std::string found = searchUp(fromUtf8(ad));
-        if (!found.empty())
-            return found;
-    }
+    const std::string here = checkoutAround(fromUtf8(appDir()));
     std::error_code ec;
-    auto cwd = std::filesystem::current_path(ec);
-    if (!ec)
-        return searchUp(cwd);
-    return {};
+    return here.empty() ? checkoutAround(std::filesystem::current_path(ec)) : here;
 }
 
 std::vector<std::string> pythonCommand()
@@ -755,24 +719,16 @@ bool checkoutHasRuntime(const std::string& repo)
     return !repo.empty() && isRegularFile(fromUtf8(repo) / "build/pkp2nx-game.nso");
 }
 
+// Whether the version that comes with the app is unpacked whole: nothing has to be downloaded or
+// built then.
 bool bundledToolsReady()
 {
-    std::string pc = payloadCheckout();
-    if (!checkoutHasRuntime(pc))
+    const std::string checkout = payloadCheckout(), python = payloadJson()["python"].str();
+    if (!checkoutHasRuntime(checkout) || python.empty())
         return false;
-    if (!isRegularFile(fromUtf8(pc) / "build/PKP2NX.nro"))
-        return false;
-    if (!isRegularFile(fromUtf8(pc) / "build/PKP2NX-Rescue.nro"))
-        return false;
-    std::string pyDir = payloadJson()["python"].str();
-    if (pyDir.empty())
-        return false;
-#ifdef _WIN32
-    const char* pyExe = "python.exe";
-#else
-    const char* pyExe = "bin/python3";
-#endif
-    return isRegularFile(fromUtf8(dataDir()) / "python" / fromUtf8(pyDir) / pyExe);
+    const auto build = fromUtf8(checkout) / "build";
+    return isRegularFile(build / "PKP2NX.nro") && isRegularFile(build / "PKP2NX-Rescue.nro") &&
+           isRegularFile(fromUtf8(dataDir()) / "python" / fromUtf8(python) / kOwnPython);
 }
 
 std::string ffmpegProgram()
@@ -807,6 +763,55 @@ std::string fetcherPath()
     return {};
 }
 
+namespace
+{
+// Why the chosen checkout may not run, if so.
+std::optional<Trouble> refusal(const std::string& repo)
+{
+    if (repo.empty())
+        return Trouble{"no_repo", "No Ounce2NX checkout is chosen.", "Choose its folder under Setup."};
+    if (enginePath(repo).empty())
+        return Trouble{"repo_gone",
+                       repo + " is no longer an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).",
+                       "Choose its folder again under Setup, or another one."};
+    if (!checkoutTrusted(repo))
+        return Trouble{"untrusted",
+                       "This checkout was downloaded from " + checkoutSource(repo) +
+                           " and is not confirmed yet.",
+                       "Confirm it under Setup before its code runs."};
+    return std::nullopt;
+}
+
+// The settings the engine takes from its environment. What is not set there is left to it, and so
+// to the environment the app itself was started with.
+EnvList engineEnvironment()
+{
+    // A portable app works in its own folder, if nothing else is said anywhere.
+    const auto folder = [](const char* name, const std::string& chosen, const char* beside) {
+        const auto own = portableDataDir();
+        return !chosen.empty() || own.empty() || !getEnv(name).empty() ? chosen : toUtf8(own / beside);
+    };
+    const auto flag   = [](const std::string& value) { return value == "on" ? "1" : ""; };
+    const Settings& s = g_settings;
+    EnvList all       = {
+        {"O2N_KEYS", s.keys},
+        {"O2N_WORK", folder("O2N_WORK", s.work, "work")},
+        {"O2N_OUTPUT", folder("O2N_OUTPUT", s.output, "output")},
+        {"O2N_SHADER_JOBS", s.threads},
+        {"O2N_SHADER_MEM_GIB", s.memory},
+        {"O2N_SHADER_BEST_OF_TWO", flag(s.bestOfTwo)},
+        {"O2N_SHADER_FIX_PACK", flag(s.fixPack)},
+        {"O2N_FTP_HOST", s.host},
+        {"O2N_FTP_PORT", s.port},
+        {"O2N_FTP_USER", s.user},
+        {"O2N_FTP_PASS", s.pass},
+    };
+    all.erase(std::remove_if(all.begin(), all.end(), [](const auto& v) { return v.second.empty(); }),
+              all.end());
+    return all;
+}
+} // namespace
+
 int run(const std::vector<std::string>& args, Call call)
 {
     const std::string& repo = g_settings.repo;
@@ -816,66 +821,19 @@ int run(const std::vector<std::string>& args, Call call)
     else
         addLog(LogLevel::Command, joinArgs(args));
 
-    const std::string engine = enginePath(repo);
-    if (repo.empty())
-    {
-        // What the app asks by itself fails too on a first start: no news for the log.
-        return refuse(call,
-                      {"no_repo", "No Ounce2NX checkout is chosen.",
-                       "Choose its folder under Setup."},
-                      !quiet);
-    }
-    if (engine.empty())
-    {
-        return refuse(call, {"repo_gone",
-                             repo + " is no longer an Ounce2NX checkout (it has no "
-                                    "tools/engine/o2n_engine.py).",
-                             "Choose its folder again under Setup, or another one."});
-    }
-    if (!checkoutTrusted(repo))
-    {
-        return refuse(call, {"untrusted",
-                             "This checkout was downloaded from " + checkoutSource(repo) +
-                                 " and is not confirmed yet.",
-                             "Confirm it under Setup before its code runs."});
-    }
+    // What the app asks by itself fails too on a first start, with nothing chosen: no news for
+    // the log.
+    if (const auto trouble = refusal(repo))
+        return refuse(call, *trouble, !quiet || !repo.empty());
 
     std::vector<std::string> cmd = pythonCommand();
-    addScript(cmd, engine);
+    addScript(cmd, enginePath(repo));
     if (!g_settings.via.empty())
         cmd.insert(cmd.end(), {"--via", g_settings.via});
     cmd.insert(cmd.end(), args.begin(), args.end());
 
-    EnvList env;
-    auto pushIf = [&](const char* k, const std::string& v) {
-        if (!v.empty())
-            env.emplace_back(k, v);
-    };
-    pushIf("O2N_KEYS", g_settings.keys);
-    auto portDir = portableDataDir();
-    if (!g_settings.work.empty())
-        env.emplace_back("O2N_WORK", g_settings.work);
-    else if (!portDir.empty() && getEnv("O2N_WORK").empty())
-        env.emplace_back("O2N_WORK", toUtf8(portDir / "work"));
-
-    if (!g_settings.output.empty())
-        env.emplace_back("O2N_OUTPUT", g_settings.output);
-    else if (!portDir.empty() && getEnv("O2N_OUTPUT").empty())
-        env.emplace_back("O2N_OUTPUT", toUtf8(portDir / "output"));
-
-    pushIf("O2N_SHADER_JOBS", g_settings.threads);
-    pushIf("O2N_SHADER_MEM_GIB", g_settings.memory);
-    if (g_settings.bestOfTwo == "on")
-        env.emplace_back("O2N_SHADER_BEST_OF_TWO", "1");
-    if (g_settings.fixPack == "on")
-        env.emplace_back("O2N_SHADER_FIX_PACK", "1");
-    pushIf("O2N_FTP_HOST", g_settings.host);
-    pushIf("O2N_FTP_PORT", g_settings.port);
-    pushIf("O2N_FTP_USER", g_settings.user);
-    pushIf("O2N_FTP_PASS", g_settings.pass);
-
-    call.repo = g_settings.repo;
-    return spawnJob(std::move(cmd), std::move(env), g_settings.repo, std::move(call));
+    call.repo = repo;
+    return spawnJob(std::move(cmd), engineEnvironment(), repo, std::move(call));
 }
 
 int runFetch(const std::vector<std::string>& args, Call call)
@@ -893,14 +851,7 @@ int runFetch(const std::vector<std::string>& args, Call call)
     std::vector<std::string> cmd = pythonCommand();
     const std::string payload    = payloadDir();
     if (!payload.empty() && !args.empty() && args[0] == "bundled")
-    {
-#ifdef _WIN32
-        const char* python = "python/python.exe";
-#else
-        const char* python = "python/bin/python3";
-#endif
-        cmd = {toUtf8(fromUtf8(payload) / python)};
-    }
+        cmd = {toUtf8(fromUtf8(payload) / "python" / kOwnPython)};
     addScript(cmd, fetcher);
     cmd.insert(cmd.end(), args.begin(), args.end());
 

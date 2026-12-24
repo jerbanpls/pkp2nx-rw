@@ -72,6 +72,26 @@ std::string fromWindows(const std::string& path)
 
 } // namespace
 
+std::filesystem::path fromUtf8(const std::string& text)
+{
+#ifdef __cpp_char8_t
+    return std::u8string(text.begin(), text.end());
+#else
+    return std::filesystem::u8path(text);
+#endif
+}
+
+std::string toUtf8(const std::filesystem::path& path)
+{
+    const auto text = path.u8string();
+    return {text.begin(), text.end()};
+}
+
+std::string trimmed(const std::string& text)
+{
+    return without(BLANKS, text);
+}
+
 std::string bare(std::string folder)
 {
     const size_t last = folder.find_last_not_of(SLASHES);
@@ -105,7 +125,7 @@ std::string underHome(const std::string& path, const std::string& home)
 
 std::string typedPath(const std::string& text, const std::string& home, bool wsl)
 {
-    const std::string path = unquoted(without(BLANKS, text));
+    const std::string path = unquoted(trimmed(text));
     if (wsl)
     {
         const std::string mounted = fromWindows(path);
