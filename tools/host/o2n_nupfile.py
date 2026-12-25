@@ -36,11 +36,12 @@ NO_DIR = 0xFFFFFFFF
 RAW, ZSTD = 0, 1  # codecs
 
 BASE, UPDATE, ADDON = 0, 1, 2
-KINDS = ("base", "update", "addon", "addon_update", "system")
+KINDS = ("base", "update", "addon")  # by the numbers above, as the app reads them
 STANDALONE = 1  # package flag: an update packed without its base game
 
 # Metadata record types (SPEC section 5).
-T_NPDM, T_NACP, T_ICON, T_DISPLAY, T_NAME, T_BUILD_ID = 1, 2, 3, 4, 5, 7
+T_NPDM, T_NACP, T_ICON, T_DISPLAY, T_NAME = 1, 2, 3, 4, 5
+T_BUILD_ID = 7
 NACP_SIZE = 0x4000
 
 ARTIFACTS = {b".listing"}  # left by dump tools, not game files (SPEC 6.3)
@@ -148,7 +149,7 @@ class Package:
         return program_id(self.npdm())
 
     def bytes(self):
-        return sum(self.nup.tree_bytes(d) for d in (self.exefs, self.romfs) if d != NO_DIR)
+        return self.nup.tree_bytes(self.root)
 
     def empty(self):
         return self.nup.tree_bytes(self.root) == 0
@@ -176,7 +177,7 @@ class Nup:
         except ValueError:  # mmap refuses an empty file
             raise damaged("%s is empty" % path) from None
         except OSError as e:
-            raise Error("no_file", "%s: %s" % (path, e.strerror or e)) from None
+            raise Error("no_file", "%s cannot be read (%s)" % (path, e.strerror or e)) from None
         try:
             toc = self._read_header()
             self._read_toc(toc)
@@ -240,7 +241,7 @@ class Nup:
             self.packages.append(Package(self, index, PKG.unpack_from(toc, at)))
             at += PKG.size
         self.ndirs = ndirs
-        self.dirs = []  # (name, first child slot, child count)
+        self.dirs = []  # (name, first slot, how many slots)
         for _ in range(ndirs):
             name_off, name_len, first, count, _reserved = DIR.unpack_from(toc, at)
             self.dirs.append((name(name_off, name_len), first, count))
