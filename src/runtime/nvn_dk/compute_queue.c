@@ -109,7 +109,8 @@ static void big_idle(uint64_t present)
 {
     bool freed = false;
     for (BigQueue *b = g_big; b < g_big + 2; b++) {
-        if (b->dk.q && !b->failed && present - b->last_present >= BIG_IDLE_PRESENTS) {
+        /* Another window's count may be behind last_present. */
+        if (b->dk.q && !b->failed && present >= b->last_present + BIG_IDLE_PRESENTS) {
             freed |= big_release(b);
         }
     }
