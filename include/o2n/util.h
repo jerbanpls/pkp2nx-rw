@@ -11,9 +11,9 @@
 #include <stdint.h>
 
 /* a: a power of two */
-#define O2N_ALIGN_UP(x, a)   (((x) + ((a) - 1)) & ~((uint64_t)(a) - 1))
+#define O2N_ALIGN_UP(x, a) ((x) + ((0 - (x)) & ((a) - 1)))
 /* elements of an array (not of a pointer) */
-#define O2N_ARRAY_SIZE(a)    (sizeof(a) / sizeof((a)[0]))
+#define O2N_ARRAY_SIZE(array) (sizeof(array) / sizeof *(array))
 
 /* ---- memory ---- */
 
