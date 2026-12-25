@@ -99,7 +99,7 @@ static void undo_boot(void)
     g_boot.heap = false;
     const Result rc = shrink ? o2n_heap_set_extra(0) : 0;
     if (R_FAILED(rc)) {
-        O2N_ERR("cleanup: shrink heap: 0x%x", rc);
+        O2N_ERR("cleanup: SetHeapSize back to the launcher's own: 0x%x; the heap stays large", rc);
     }
     o2n_gate_reset(); /* last: the unmaps go by its state */
 }
@@ -561,13 +561,14 @@ int o2n_boot(const O2nBootJob *job, char *err, size_t errsz)
     err[0] = '\0';
 
     if (!envIsNso()) { /* started by hbloader: heap and rights are another program's */
-        snprintf(err, errsz, "the runtime needs the game's installed NSP (this is the NRO build)");
+        snprintf(err, errsz, "PKP2NX has to be started as an installed title, not from the "
+                             "Homebrew Menu.");
         return -1;
     }
     if (!open_log(job->hooks.print)) {
         return -1;
     }
-    if (o2n_selftest(err, errsz) != 0) {
+    if (o2n_selftest(err, errsz)) {
         return finish(-1, "Self-test failed; see last.log.");
     }
     if (stop == O2N_STOP_SELFTEST) {
@@ -579,7 +580,7 @@ int o2n_boot(const O2nBootJob *job, char *err, size_t errsz)
     if (stop != O2N_STOP_MAP) {
         return enter_game(&job->hooks);
     }
-    O2N_INFO("boot_stop = map: everything mapped; undoing");
+    O2N_INFO("boot_stop is map: the game is mapped and could start; now all of it is undone");
     undo_boot();
     boot_log_memory("after unmap");
     return finish(0, "Map test passed (boot_stop = map).");
@@ -589,5 +590,5 @@ int o2n_boot(const O2nBootJob *job, char *err, size_t errsz)
 void o2n_on_launcher_crash(void)
 {
     o2n_summary_write("The runtime itself crashed, not the game; see last.log.");
-    o2n_logfile_close();
+    o2n_logfile_pump();
 }

@@ -30,7 +30,9 @@ typedef struct {
 } O2nBootJob;
 
 /* Both answer 0, or not 0 with the reason in err. */
+/* Tries the runtime on a few instructions of its own (selftest.c). */
 int o2n_selftest(char *err, size_t errsz);
+/* Runs the game, and returns only if it was never entered. */
 int o2n_boot(const O2nBootJob *job, char *err, size_t errsz);
 
 /* Where the boot and the memory reclaim are right now: text for a hang report. */
@@ -52,6 +54,7 @@ bool o2n_log_begin(const char *game, bool to_file);
 void o2n_logfile_set_mirror(O2nLogPrint print);
 /* Writes what was logged since the last call. Any thread may call it. */
 void o2n_logfile_pump(void);
+/* Writes the rest and closes the file. */
 void o2n_logfile_close(void);
 
 /* O2nModHost.force_log (o2n/modhook.h): this run's log at Normal or more. */

@@ -70,7 +70,7 @@ static const char *cause_name(uint32_t class)
             return k_names[k].name;
         }
     }
-    return "other";
+    return "exception of another class"; /* the esr is in the same line */
 }
 
 static uint64_t reg_of(const ThreadExceptionDump *ctx, int r)
