@@ -13,12 +13,15 @@
 #define SHOWING_WAITS   2000u
 #define SHOWING_WAIT_NS 50000ll
 
-uint64_t g_o2n_heap_delta;
+uint64_t g_o2n_heap_delta; /* B - G; 0: off, and nothing else here counts */
 O2nHeapAliasStat g_o2n_heap_stat;
 
-/* What is shown: g_size bytes from g_from on, 0 while off. */
-static uint64_t g_from, g_size;
-static Handle g_self;
+/* What the game sees: size bytes from `from` on, 0 while off, in the process
+   that the kernel calls name. */
+static struct {
+    uint64_t from, size;
+    Handle process;
+} g_game;
 
 static void count(uint64_t *n) {
     __atomic_fetch_add(n, 1u, __ATOMIC_RELAXED);
@@ -29,6 +32,14 @@ static void note_fail(uint32_t rc) {
     __atomic_compare_exchange_n(&g_o2n_heap_stat.fail_rc, &none, rc, false,
                                 __ATOMIC_RELAXED, __ATOMIC_RELAXED);
     __atomic_fetch_add(&g_o2n_heap_stat.fails, 1u, __ATOMIC_RELAXED);
+}
+
+/* A page of the kernel's in the range (find_tls_span in commit_boot.c). */
+static void note_tls_page(uint64_t at) {
+    uint64_t first = 0u;
+    __atomic_compare_exchange_n(&g_o2n_heap_stat.tls_first, &first, at, false, __ATOMIC_RELAXED,
+                                __ATOMIC_RELAXED);
+    count(&g_o2n_heap_stat.tls_pages);
 }
 
 /* The end of a step that is counted: a success at n (NULL: not at all), a
@@ -77,18 +88,30 @@ static bool shown_rw(uint64_t g, uint64_t size) {
     return true;
 }
 
+/* The kernel's three steps, on a range of the game's. */
+static uint32_t alias(uint64_t g, uint64_t size) {
+    return svcMapProcessCodeMemory(g_game.process, g, g + g_o2n_heap_delta, size);
+}
+
+static uint32_t give_rights(uint64_t g, uint64_t size) {
+    return svcSetProcessMemoryPermission(g_game.process, g, size, Perm_Rw);
+}
+
+static uint32_t unalias(uint64_t g, uint64_t size) {
+    return svcUnmapProcessCodeMemory(g_game.process, g, g + g_o2n_heap_delta, size);
+}
+
 /* All in one step, or not at all. The kernel does it in two: between them
    another thread sees code memory without rights, and may finish it for us
    (show_pieces); then the second step fails here, and that is fine. */
 static uint32_t show(uint64_t g, uint64_t size) {
-    const uint64_t b = g + g_o2n_heap_delta;
-    const uint32_t unmapped = svcMapProcessCodeMemory(g_self, g, b, size);
+    const uint32_t unmapped = alias(g, size);
     if (unmapped != 0u)
         return unmapped;
-    const uint32_t no_rights = svcSetProcessMemoryPermission(g_self, g, size, Perm_Rw);
+    const uint32_t no_rights = give_rights(g, size);
     if (no_rights == 0u || shown_rw(g, size))
         return 0u;
-    svcUnmapProcessCodeMemory(g_self, g, b, size);
+    (void)unalias(g, size); /* there is nothing to do about a refusal */
     return no_rights;
 }
 
@@ -132,17 +155,13 @@ static uint32_t show_pieces(uint64_t g, uint64_t size) {
         } else if (p.type == MemType_ModuleCodeStatic && waits < SHOWING_WAITS) {
             /* Another thread is in show(), or stopped there: finish it, or wait. */
             const uint64_t from = p.start > g ? p.start : g;
-            if (svcSetProcessMemoryPermission(g_self, from, p.to - from, Perm_Rw) != 0u) {
+            if (give_rights(from, p.to - from) != 0u) {
                 waits++;
                 svcSleepThread(SHOWING_WAIT_NS);
             }
         } else {
-            if (p.type == MemType_ThreadLocal) {
-                uint64_t none = 0u;
-                __atomic_compare_exchange_n(&g_o2n_heap_stat.tls_first, &none, p.start, false,
-                                            __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-                count(&g_o2n_heap_stat.tls_pages);
-            }
+            if (p.type == MemType_ThreadLocal)
+                note_tls_page(p.start);
             g = p.to;
         }
     }
@@ -167,13 +186,13 @@ static uint32_t unshow_pieces(uint64_t g, uint64_t end) {
     for (Part p; rc == 0u && g < end; g = p.to) {
         rc = part_at(g, end, &p);
         if (rc == 0u && p.type != MemType_Unmapped)
-            rc = svcUnmapProcessCodeMemory(g_self, g, g + g_o2n_heap_delta, p.to - g);
+            rc = unalias(g, p.to - g);
     }
     return rc;
 }
 
 static uint32_t unshow(uint64_t g, uint64_t size) {
-    if (svcUnmapProcessCodeMemory(g_self, g, g + g_o2n_heap_delta, size) == 0u) {
+    if (unalias(g, size) == 0u) {
         count(&g_o2n_heap_stat.taken);
         return 0u;
     }
@@ -194,20 +213,21 @@ static uint32_t show_again(uint64_t g, uint64_t size, uint64_t *pieced) {
    that it is on: it is set last, and goes first. */
 bool o2n_heap_alias_setup(uint64_t g, uint64_t b, uint64_t size) {
     uint32_t why = 0u;
-    g_self = o2n_loader_self(&why);
-    if (g_self == INVALID_HANDLE) {
+    const Handle process = o2n_loader_self(&why);
+    if (process == INVALID_HANDLE) {
         O2N_ERR("lazy memory: no process handle (0x%x); the heap is not aliased", why);
         return false;
     }
-    g_from = g;
-    g_size = size;
+    g_game.from = g;
+    g_game.size = size;
+    g_game.process = process;
     __atomic_store_n(&g_o2n_heap_delta, b - g, __ATOMIC_RELEASE);
     return true;
 }
 
 void o2n_heap_alias_off(void) {
     __atomic_store_n(&g_o2n_heap_delta, 0ull, __ATOMIC_RELEASE);
-    g_from = g_size = 0u;
+    g_game.from = g_game.size = 0u;
 }
 
 bool o2n_heap_alias_on(void) {
@@ -215,8 +235,8 @@ bool o2n_heap_alias_on(void) {
 }
 
 bool o2n_heap_inside(uint64_t addr, uint64_t size) {
-    const uint64_t into = addr - g_from; /* wraps to a large one below it */
-    return into < g_size && size <= g_size - into;
+    const uint64_t into = addr - g_game.from; /* wraps to a large one below it */
+    return into < g_game.size && size <= g_game.size - into;
 }
 
 uint64_t o2n_heap_b(uint64_t g) {
