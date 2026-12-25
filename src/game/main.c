@@ -50,7 +50,7 @@ static void wait_for_button(void)
     PadState input;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&input);
-    while (appletMainLoop()) {
+    while (appletMainLoop()) { /* also over when HOME closes it */
         padUpdate(&input);
         if (padGetButtonsDown(&input))
             return;
@@ -175,7 +175,7 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
         snprintf(message, sizeof message, "The game could not start:\n%s", why);
     else
         snprintf(message, sizeof message,
-                 "Stopped before the game, as set (boot_stop = %s).\n"
+                 "The start was ended on purpose: boot_stop is set to %s.\n"
                  "Change it in the PKP2NX settings app.",
                  o2n_setting_word(O2N_WORDS_BOOT_STOP, settings.boot_stop));
     tell_player(title, message);
