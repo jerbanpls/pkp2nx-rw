@@ -15,7 +15,7 @@
 /* kernel result for memory that is in use and cannot be taken back now */
 #define RC_REFUSED      0xd401u
 
-uint64_t g_o2n_heap_delta; /* B - G; 0: off, and nothing else here counts */
+uint64_t g_o2n_heap_delta;
 O2nHeapAliasStat g_o2n_heap_stat;
 
 /* What the game sees: size bytes from `from` on, 0 while off, in the process
