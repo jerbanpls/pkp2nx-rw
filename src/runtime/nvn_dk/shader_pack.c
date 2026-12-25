@@ -40,36 +40,42 @@ static const void *key_search(const void *recs, uint32_t n, size_t stride, uint6
     return at < n && *(const uint64_t *)r == key ? r : NULL;
 }
 
-/* Sets of keys: a table of a power of two, 0 for a free place, that is
-   filled to a half at most. */
+/* A set of keys: `size` places, a power of two, 0 for a free one. It is filled
+   to a half at most, so that a search ends soon; later keys are not taken. */
+typedef struct {
+    uint64_t *key;
+    uint32_t size, n;
+} KeySet;
+
 static inline uint32_t key_home(uint64_t key, uint32_t size)
 {
     return (uint32_t)(key ^ key >> 29) & (size - 1);
 }
 
 /* The place of key, or the free one where it belongs. */
-static uint32_t key_place(const uint64_t *set, uint32_t size, uint64_t key)
+static uint32_t key_place(const KeySet *s, uint64_t key)
 {
-    uint32_t i = key_home(key, size);
-    while (set[i] && set[i] != key) {
-        i = (i + 1) & (size - 1);
+    uint32_t i = key_home(key, s->size);
+    while (s->key[i] && s->key[i] != key) {
+        i = (i + 1) & (s->size - 1);
     }
     return i;
 }
 
-/* True: key is new, and in the set now as its *n-th. */
-static bool key_add(uint64_t *set, uint32_t size, uint32_t *n, uint64_t key)
+/* Puts key in as the set's n-th: its place, or -1 if it was there or is not
+   taken. */
+static int32_t key_add(KeySet *s, uint64_t key)
 {
-    if (!key || *n >= size / 2) {
-        return false;
+    if (!key || s->n >= s->size / 2) {
+        return -1;
     }
-    const uint32_t i = key_place(set, size, key);
-    if (set[i]) {
-        return false;
+    const uint32_t i = key_place(s, key);
+    if (s->key[i]) {
+        return -1;
     }
-    set[i] = key;
-    ++*n;
-    return true;
+    s->key[i] = key;
+    s->n++;
+    return (int32_t)i;
 }
 
 /* --- shader pack ---------------------------------------------------------------- */
@@ -87,10 +93,13 @@ void o2n_nvn_set_game_dir(const char *path)
     snprintf(g_game_dir, sizeof(g_game_dir), "%s", path);
 }
 
-/* The path of a file in the game's folder; false: too long. */
-static bool game_path(char path[O2N_PATH_MAX], const char *name)
+/* The path of a file in the game's folder, good until the next call; NULL: too
+   long. Service thread. */
+static const char *game_path(const char *name)
 {
-    return snprintf(path, O2N_PATH_MAX, "%s/%s", g_game_dir, name) < O2N_PATH_MAX;
+    static char path[O2N_PATH_MAX];
+    const int n = snprintf(path, sizeof(path), "%s/%s", g_game_dir, name);
+    return n < (int)sizeof(path) ? path : NULL;
 }
 
 /* Opens a file that is read in large pieces, each one request to the SD
@@ -115,20 +124,57 @@ static FILE *log_fopen(const char *name, const char *mode)
     return n > 0 ? fopen(where, mode) : NULL;
 }
 
-/* The log *f, opened when it is first needed; NULL with log_level off, or if
+/* The lists of shaders a run leaves in the log folder, for a look and for the
+   offline tools: those no pack has, those loaded, what images are used as. */
+enum { LIST_MISSING, LIST_LOADED, LIST_IMAGES, LISTS };
+static struct {
+    const char *name;
+    FILE *f;
+} g_lists[LISTS] = {
+    [LIST_MISSING] = {.name = "shaders-missing.txt"},
+    [LIST_LOADED] = {.name = "shaders-loaded.txt"},
+    [LIST_IMAGES] = {.name = "shader-images.txt"},
+};
+
+/* One of them, opened when it is first needed; NULL with log_level off, or if
    that fails. */
-static FILE *log_lazy(FILE **f, const char *name)
+static FILE *list_file(uint32_t list)
 {
+    FILE **const f = &g_lists[list].f;
     if (!*f && o2n_log_get_level() != O2N_LOG_OFF) {
-        *f = log_fopen(name, "w");
+        *f = log_fopen(g_lists[list].name, "w");
     }
     return *f;
 }
 
-/* The header that packs and the storage slot table begin with. */
-static bool pack_header(FILE *f, const char *magic, O2nPackHeader *h)
+/* Writes all of them through to the SD card. */
+static void lists_flush(void)
 {
-    return fread(h, sizeof(*h), 1, f) == 1 && memcmp(h->magic, magic, sizeof(h->magic)) == 0;
+    for (uint32_t i = 0; i < LISTS; i++) {
+        if (g_lists[i].f) {
+            fflush(g_lists[i].f);
+        }
+    }
+}
+
+/* Packs and the storage slot table begin alike: a header, then its count of
+   records, `least` to `most` of them and `each` bytes long. Returns those, from
+   malloc, and the header in *h. NULL: *h is not of this kind (its count is 0
+   then), or the records are not all there. */
+static void *pack_table(FILE *f, const char *magic, uint32_t least, uint32_t most, size_t each,
+                        O2nPackHeader *h)
+{
+    if (fread(h, sizeof(*h), 1, f) != 1 || memcmp(h->magic, magic, sizeof(h->magic)) != 0 ||
+        h->count < least || h->count > most) {
+        h->count = 0;
+        return NULL;
+    }
+    void *recs = malloc(h->count * each + 1); /* no NULL for an empty table */
+    if (recs && fread(recs, each, h->count, f) != h->count) {
+        free(recs);
+        recs = NULL;
+    }
+    return recs;
 }
 
 /* The open packs, searched in this order: the fix pack if there is one
@@ -138,11 +184,11 @@ typedef struct {
     char *path;          /* the prefetch thread opens its own */
     O2nPackIndex *index; /* sorted by key */
     uint32_t count;
+    uint32_t scratch;    /* what its graphics shaders need at most, per warp */
 } PackPart;
 static PackPart g_packs[O2N_PACK_PARTS + 1];
 static uint32_t g_npacks;
 static bool g_fix_open;
-static bool g_pack_tried;
 
 static bool from_fix(const PackPart *part)
 {
@@ -153,8 +199,6 @@ static bool from_fix(const PackPart *part)
    whatever else is wrong is logged for any. */
 static bool pack_open_part(const char *path, bool required)
 {
-    O2nPackHeader h;
-    O2nPackIndex *index = NULL;
     FILE *const f = open_unbuffered(path);
     if (!f && required) {
         O2N_ERR("NVN: %s has no shader pack, so the picture stays empty", path);
@@ -162,36 +206,33 @@ static bool pack_open_part(const char *path, bool required)
     if (!f) {
         return false;
     }
-    if (!pack_header(f, O2N_PACK_MAGIC, &h) || !h.count || h.count > O2N_PACK_MAX) {
-        O2N_ERR("NVN: %s is not a shader pack", path);
-        goto bad;
+    O2nPackHeader head;
+    O2nPackIndex *const index =
+        pack_table(f, O2N_PACK_MAGIC, 1, O2N_PACK_MAX, sizeof(*index), &head);
+    if (!index) {
+        if (head.count) {
+            O2N_ERR("NVN: could not read the index of shader pack %s (%u entries)", path,
+                    head.count);
+        } else {
+            O2N_ERR("NVN: %s is not a shader pack", path);
+        }
+        fclose(f);
+        return false;
     }
-    index = malloc(h.count * sizeof(*index));
-    if (!index || fread(index, sizeof(*index), h.count, f) != h.count) {
-        O2N_ERR("NVN: could not read the index of shader pack %s (%u entries)", path, h.count);
-        goto bad;
-    }
+    const bool told = head.gfx_scratch & O2N_PACK_SCRATCH_SET;
+    const uint32_t scratch =
+        told ? head.gfx_scratch & ~O2N_PACK_SCRATCH_SET : QUEUE_SCRATCH_DEFAULT;
     g_packs[g_npacks++] = (PackPart){.f = f, .path = strdup(path), .index = index,
-                                     .count = h.count};
-    const bool told = h.gfx_scratch & O2N_PACK_SCRATCH_SET;
-    const uint32_t scratch = told ? h.gfx_scratch & ~O2N_PACK_SCRATCH_SET : QUEUE_SCRATCH_DEFAULT;
-    if (scratch > g_pack_gfx_scratch) {
-        g_pack_gfx_scratch = scratch;
-    }
+                                     .count = head.count, .scratch = scratch};
     if (!told) {
         O2N_INFO("NVN: %s holds %u shaders; the pack is of an older kind, so 0x%x per warp is "
                  "assumed as graphics scratch",
-                 path, h.count, scratch);
+                 path, head.count, scratch);
     } else {
         O2N_INFO("NVN: %s holds %u shaders, which need up to 0x%x of graphics scratch per warp",
-                 path,
-                 h.count, scratch);
+                 path, head.count, scratch);
     }
     return true;
-bad:
-    free(index);
-    fclose(f);
-    return false;
 }
 
 /* The entry for key in the first pack that has one, and that pack. */
@@ -213,40 +254,24 @@ static const O2nPackIndex *pack_find(uint64_t key, PackPart **part)
 static O2nSbufEntry *g_sbuf_fix;
 static uint32_t g_sbuf_nfix;
 
-/* Its entries and their count; NULL: the file is not one. */
-static O2nSbufEntry *sbuf_fix_read(FILE *f, uint32_t *n)
-{
-    O2nPackHeader h;
-    if (!pack_header(f, O2N_SBUF_MAGIC, &h) || h.count > O2N_SBUF_MAX) {
-        return NULL;
-    }
-    *n = h.count;
-    O2nSbufEntry *e = malloc(h.count * sizeof(*e) + 1); /* no NULL for an empty table */
-    if (e && fread(e, sizeof(*e), h.count, f) != h.count) {
-        free(e);
-        e = NULL;
-    }
-    return e;
-}
-
 static void sbuf_fix_open(void)
 {
-    char path[O2N_PATH_MAX];
-    FILE *f = NULL;
-    if (!game_path(path, O2N_SBUF_NAME)) {
+    const char *const path = game_path(O2N_SBUF_NAME);
+    if (!path) {
         return;
     }
-    if (!(f = open_unbuffered(path))) {
+    FILE *const f = open_unbuffered(path);
+    if (!f) {
         O2N_INFO("NVN: without %s the storage buffers keep the slots the pack gives them",
                  O2N_SBUF_NAME);
         return;
     }
-    uint32_t n = 0;
-    g_sbuf_fix = sbuf_fix_read(f, &n);
+    O2nPackHeader head;
+    g_sbuf_fix = pack_table(f, O2N_SBUF_MAGIC, 0, O2N_SBUF_MAX, sizeof(*g_sbuf_fix), &head);
     fclose(f);
     if (g_sbuf_fix) {
-        g_sbuf_nfix = n;
-        O2N_INFO("NVN: %s corrects the storage buffer slots of %u shaders", path, n);
+        g_sbuf_nfix = head.count;
+        O2N_INFO("NVN: %s corrects the storage buffer slots of %u shaders", path, head.count);
     } else {
         O2N_ERR("NVN: %s is left out: it is not a storage slot table", path);
     }
@@ -267,165 +292,195 @@ static void sbuf_fix_apply(NvnShader *s)
     }
 }
 
-/* The scratch of the first queue: what the packs' graphics shaders need. */
+/* The scratch of the first queue: what the packs' graphics shaders need. If
+   none needs any, or there is no pack, it stays at the default. */
 static void queue_scratch_set(void)
 {
     const uint32_t align = DK_PER_WARP_SCRATCH_MEM_ALIGNMENT;
-    const uint32_t want = (g_pack_gfx_scratch + align - 1) & ~(align - 1);
+    uint32_t most = 0;
+    for (const PackPart *p = g_packs; p < g_packs + g_npacks; p++) {
+        most = p->scratch > most ? p->scratch : most;
+    }
+    if (!most) {
+        return;
+    }
+    const uint32_t want = (most + align - 1) & ~(align - 1);
     if (want > QUEUE_SCRATCH_CEIL) {
-        g_queue_scratch = QUEUE_SCRATCH_CEIL;
+        g_first_queue.scratch = QUEUE_SCRATCH_CEIL;
         O2N_ERR("NVN: a graphics shader of the pack wants 0x%x bytes of scratch per warp, more "
                 "than the 0x%x the first queue can have; shaders like it stay unloaded",
                 want, QUEUE_SCRATCH_CEIL);
     } else {
-        g_queue_scratch = want > SMALL_SCRATCH_PER_WARP ? want : SMALL_SCRATCH_PER_WARP;
+        g_first_queue.scratch = want > SMALL_SCRATCH_PER_WARP ? want : SMALL_SCRATCH_PER_WARP;
     }
 }
-
-static void warm_read(void);
 
 /* The part of the pack with this number; false: it is not there, and none
    after it is looked for. */
 static bool pack_part(uint32_t n)
 {
-    char path[O2N_PATH_MAX], part[32];
+    char part[32];
     snprintf(part, sizeof(part), O2N_PACK_PART_FMT, n);
-    if (game_path(path, n ? part : O2N_PACK_NAME)) {
+    const char *const path = game_path(n ? part : O2N_PACK_NAME);
+    if (path) {
         return pack_open_part(path, n == 0);
     }
     O2N_ERR("NVN: the game folder's name leaves no room for the shader pack's path");
     return false;
 }
 
-/* Opens the packs and what goes with them, once. */
-static void pack_open(void)
+/* Opens the packs and what goes with them, at the first call. True: there is
+   a pack. */
+static bool pack_open(void)
 {
-    if (g_pack_tried) {
-        return;
-    }
-    char fix[O2N_PATH_MAX];
-    uint32_t n = 0;
-    g_pack_tried = true; /* whatever comes of it */
-    sbuf_fix_open();
-    warm_read();
-    g_fix_open = game_path(fix, O2N_PACK_FIX_NAME) && pack_open_part(fix, false);
-    while (n < O2N_PACK_PARTS && pack_part(n)) {
-        n++;
-    }
-    if (g_pack_gfx_scratch) {
+    static bool tried;
+    if (!tried) {
+        tried = true; /* whatever comes of it */
+        sbuf_fix_open();
+        warm_read();
+        const char *const fix = game_path(O2N_PACK_FIX_NAME);
+        g_fix_open = fix && pack_open_part(fix, false);
+        for (uint32_t n = 0; n < O2N_PACK_PARTS && pack_part(n); n++) {
+        }
         queue_scratch_set();
     }
+    return g_npacks != 0;
 }
 
 /* Options about single shaders, set at boot before the game has a device. */
 
 /* shader_swap (game.ini): the game's shader `from` is loaded as the pack's
-   module `to`. */
-static uint32_t g_nswap;
-static uint64_t g_swap_to[O2N_SHADER_SWAP_MAX];
-static uint64_t g_swap_from[O2N_SHADER_SWAP_MAX];
+   module `to`. Of two for one shader the first counts. */
+static struct {
+    uint32_t n;
+    struct {
+        uint64_t from, to;
+    } pair[O2N_SHADER_SWAP_MAX];
+} g_swaps;
 
 void o2n_nvn_set_shader_swaps(const uint64_t *from, const uint64_t *to, uint32_t n)
 {
-    (void)keys_set(g_swap_to, O2N_SHADER_SWAP_MAX, to, n);
-    g_nswap = keys_set(g_swap_from, O2N_SHADER_SWAP_MAX, from, n);
+    g_swaps.n = n < O2N_SHADER_SWAP_MAX ? n : O2N_SHADER_SWAP_MAX;
+    for (uint32_t i = 0; i < g_swaps.n; i++) {
+        g_swaps.pair[i].from = from[i];
+        g_swaps.pair[i].to = to[i];
+    }
 }
 
 /* The key in the pack for the game's shader key. */
-static uint64_t swap_key(uint64_t key)
+static uint64_t pack_key(uint64_t key)
 {
-    const uint32_t i = key_index(g_swap_from, g_nswap, key);
-    return i < g_nswap ? g_swap_to[i] : key;
+    uint32_t i = 0;
+    while (i < g_swaps.n && g_swaps.pair[i].from != key) {
+        i++;
+    }
+    return i < g_swaps.n ? g_swaps.pair[i].to : key;
 }
 
 /* shader_depth_off (o2n/config.h): pixel shaders that are to write no depth. */
-static uint64_t g_depth_off[O2N_SHADER_DEPTH_OFF_MAX];
-static uint32_t g_ndepth_off;
+static struct {
+    uint32_t n;
+    uint64_t key[O2N_SHADER_DEPTH_OFF_MAX];
+} g_no_depth;
 
 void o2n_nvn_set_shader_depth_off(const uint64_t *keys, uint32_t n)
 {
-    g_ndepth_off = keys_set(g_depth_off, O2N_SHADER_DEPTH_OFF_MAX, keys, n);
+    g_no_depth.n = keys_set(g_no_depth.key, O2N_SHADER_DEPTH_OFF_MAX, keys, n);
 }
 
 /* --- shader code memory ----------------------------------------------------------- */
 
+/* Blocks of CODE_BLOCK are added while shaders load. They are small so that the
+   game's pools can use what shaders do not need. A shader too large for one has
+   a block to itself. */
+#define CODE_BLOCKS 64
+#define CODE_BLOCK ((uint32_t)MIB(4))
+#define CODE_LARGEST ((uint32_t)MIB(64)) /* with the tail; more comes from a broken pack */
 typedef struct {
     DkMemBlock mb;
     uint32_t size, used; /* bytes */
 } CodeBlock;
-static CodeBlock g_code[CODE_ARENAS];
-static uint32_t g_ncode;
-static int32_t g_code_cur = -1; /* the block that takes shaders now, -1: none */
+static struct {
+    CodeBlock block[CODE_BLOCKS];
+    uint32_t n;
+    CodeBlock *open; /* takes shaders now; NULL: none */
+} g_code;
 
-/* Adds a block of `size` bytes, for one shader alone or for many. Returns
-   its index, -1 if there is no memory or no place for it. */
-static int32_t code_block(uint32_t size, bool alone)
+/* Adds a block of `size` bytes, for one shader alone or for many. NULL: there
+   is no memory or no place for it. */
+static CodeBlock *code_block(uint32_t size, bool alone)
 {
     static uint64_t all; /* never freed but with the device */
-    if (g_ncode == CODE_ARENAS) {
-        ONCE("NVN: shader code memory full (%u blocks)", CODE_ARENAS);
-        return -1;
+    if (g_code.n == CODE_BLOCKS) {
+        ONCE("NVN: shader code memory full (%u blocks)", CODE_BLOCKS);
+        return NULL;
     }
     const DkMemBlockMaker maker =
         block_maker(size, DkMemBlockFlags_Code | DkMemBlockFlags_CpuUncached |
                               DkMemBlockFlags_GpuCached);
-    CodeBlock *const b = &g_code[g_ncode];
+    CodeBlock *const b = &g_code.block[g_code.n];
     *b = (CodeBlock){.mb = memblock_create(&maker), .size = size};
     if (!b->mb) {
         ONCE("NVN: could not make a block of %u KiB for shader code", size >> 10);
-        return -1;
+        return NULL;
     }
-    all = g_ncode ? all + size : size;
-    O2N_INFO("NVN: shader code block %u (%u KiB%s; %lu KiB in all)", g_ncode + 1, size >> 10,
+    all = g_code.n++ ? all + size : size;
+    O2N_INFO("NVN: shader code block %u (%u KiB%s; %lu KiB in all)", g_code.n, size >> 10,
              alone ? ", one shader" : "", LU(all >> 10));
-    return (int32_t)g_ncode++;
+    return b;
 }
 
-/* Memory for size bytes of code: at *off of *mb, for good. The GPU fetches
-   past a shader's end, so a block's last DK_SHADER_CODE_UNUSABLE_SIZE bytes
-   take none. */
-static bool code_alloc(uint32_t size, DkMemBlock *mb, uint32_t *off)
+/* Where a shader's code lies; mb NULL: nowhere. */
+typedef struct {
+    DkMemBlock mb;
+    uint32_t off;
+} CodePlace;
+
+/* Memory for size bytes of code, for good. The GPU fetches past a shader's
+   end, so a block's last DK_SHADER_CODE_UNUSABLE_SIZE bytes take none. */
+static CodePlace code_place(uint32_t size)
 {
-    size = (size + DK_SHADER_CODE_ALIGNMENT - 1) & ~(DK_SHADER_CODE_ALIGNMENT - 1);
-    const uint32_t need = size + DK_SHADER_CODE_UNUSABLE_SIZE;
-    if (need > CODE_SHADER_MAX) {
-        return false;
+    if (size > CODE_LARGEST - DK_SHADER_CODE_UNUSABLE_SIZE) {
+        return (CodePlace){0};
     }
-    int32_t at = g_code_cur;
-    if (at < 0 || need > g_code[at].size - g_code[at].used) {
-        const bool alone = need > CODE_BLOCK;
-        at = code_block(alone ? (need + DK_MEMBLOCK_ALIGNMENT - 1) & ~(DK_MEMBLOCK_ALIGNMENT - 1)
-                              : CODE_BLOCK,
-                        alone);
-        if (at < 0) {
-            return false;
-        }
-        g_code_cur = alone ? g_code_cur : at;
+    const uint32_t room = O2N_ALIGN_UP(size, (uint32_t)DK_SHADER_CODE_ALIGNMENT);
+    const uint32_t need = room + DK_SHADER_CODE_UNUSABLE_SIZE;
+    CodeBlock *b = g_code.open;
+    if (need > CODE_BLOCK) {
+        b = code_block(O2N_ALIGN_UP(need, (uint32_t)DK_MEMBLOCK_ALIGNMENT), true);
+    } else if (!b || need > b->size - b->used) {
+        b = code_block(CODE_BLOCK, false);
+        g_code.open = b ? b : g_code.open;
     }
-    CodeBlock *const b = &g_code[at];
-    *mb = b->mb;
-    *off = b->used;
-    b->used += size;
-    return true;
+    if (!b) {
+        return (CodePlace){0};
+    }
+    const CodePlace at = {b->mb, b->used};
+    b->used += room;
+    return at;
+}
+
+/* The device goes: all blocks do. */
+static void code_drop(void)
+{
+    while (g_code.n) {
+        dkMemBlockDestroy(g_code.block[--g_code.n].mb);
+    }
+    g_code.open = NULL;
 }
 
 /* --- diagnostics: shaders a run asked for ------------------------------------------ */
 
-/* logs/shaders-missing.txt: the keys no pack has, a hex key a line. The next
-   translation needs just these. */
-static FILE *g_missing_file;
-
+/* logs/shaders-missing.txt: the keys no pack has, a hex key a line, each once.
+   The next translation needs just these. */
 static void note_missing(uint64_t key)
 {
-    static uint32_t n;
-    static uint64_t set[16384];
-    if (!key_add(set, sizeof(set) / sizeof(set[0]), &n, key)) {
-        return;
-    }
-    FILE *f = log_lazy(&g_missing_file, "shaders-missing.txt");
+    static uint64_t place[16384];
+    static KeySet told = {.key = place, .size = 16384};
+    FILE *const f = key_add(&told, key) >= 0 ? list_file(LIST_MISSING) : NULL;
     if (f) {
         fprintf(f, "%016lx\n", LU(key));
-        if (n % 32 == 1) {
+        if (told.n % 32 == 1) {
             fflush(f);
         }
     }

@@ -560,7 +560,7 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int3
     const uint64_t now = armGetSystemTick();
     ovl_present_seen(qslot, wslot, idx, now);
     if (n % 64 == 0) {
-        flush_missing();
+        lists_flush();
     }
     const bool power_of_two = !(n & (n - 1));
     if (n == 3 || power_of_two) {

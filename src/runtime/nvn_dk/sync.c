@@ -622,18 +622,8 @@ static bool device_in_use(void)
 static void device_shaders_drop(void)
 {
     sh_table_reset();
-    for (; g_ncode; g_ncode--) {
-        dkMemBlockDestroy(g_code[g_ncode - 1].mb);
-    }
-    for (; g_c1_n; g_c1_n--) {
-        dkMemBlockDestroy(g_c1[g_c1_n - 1]);
-    }
-    /* What said where in those blocks something is. */
-    C1Ent *const map = g_c1_map;
-    g_code_cur = -1;
-    g_c1_used = 0;
-    g_c1_map = NULL;
-    free(map);
+    code_drop();
+    c1_drop();
 }
 
 /* The diagnostics' memory. The launcher main thread may still write a file
@@ -688,11 +678,11 @@ static void device_drop(void)
     g_nvn_dummy.ok = false;
 
     device_shaders_drop();
-    DkMemBlock *const shared[] = {&g_dummy_mem, &g_c0_ring, &g_support, &g_standin};
+    DkMemBlock *const shared[] = {&g_shared.dummy, &g_ring.mem, &g_shared.support, &g_standin};
     for (uint32_t i = 0; i < sizeof(shared) / sizeof(shared[0]); i++) {
         block_free(shared[i]);
     }
-    g_c0_cs_slot = 0;
+    cs_ring_drop();
     g_standin_tried = false;
     bisect_fini();
     ovl_fini();

@@ -67,7 +67,7 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
                          scene_stretch_begin(q, x->count, x->instances, &ss);
     if (indexed) {
         dkCmdBufBindIdxBuffer(q->cb, (DkIdxFormat)x->type, x->ib);
-        note_uncached_buf(x->ib, 2, "index");
+        note_buffer(x->ib, USED_AS_INDEX);
     }
     c0_base_instance(q->cb, &q->rs, x->base_instance);
     if (indexed) {
@@ -131,13 +131,9 @@ static bool dispatch_shader(NvnQueueHost *q, const uint32_t *groups, NvnShader *
 static void dispatch_bind(NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
 {
     const uint32_t qi = (uint32_t)(q - g_nvn.queues);
-    if (c0_cs_groups(cs, groups) || !cs_bound_by(qi)) {
-        q->rs.dirty |= NVN_DIRTY_COMPUTE;
-    }
-    if (q->rs.dirty & NVN_DIRTY_COMPUTE) {
+    const bool counts = c0_want_groups(cs, groups);
+    if (counts || q->rs.dirty & NVN_DIRTY_COMPUTE || !cs_bound_use(qi)) {
         bind_compute(q);
-    } else {
-        cs_bound_use(qi);
     }
 }
 
@@ -197,9 +193,7 @@ static __attribute__((noinline)) void op_dispatch_indirect(NvnQueueHost *q, cons
     dispatch_bind(q, cs, NULL);
     const uint64_t key = cs ? cs->key : 0;
     compute_before_dispatch(q, key);
-    if (cs && reads_bank(cs, 0)) {
-        c0_cs_copy_groups(q->cb, r->addr);
-    }
+    c0_copy_groups(q->cb, cs, r->addr);
     mk_mark(q, true);
     mk_indirect(q, r->addr);
     const DkGpuAddr end = oq_start(q, key);

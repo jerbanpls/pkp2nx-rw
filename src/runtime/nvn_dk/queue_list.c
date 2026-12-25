@@ -367,19 +367,6 @@ static void queue_error_check(NvnQueueHost *q)
          queue_index(q) + 1, LU(q->submits), LU(q->draws), g_dk_errors);
 }
 
-/* Fences for the parts of the compute constant ring the open list wrote:
-   cs_part_wait waits for them. */
-static void cs_parts_fence(NvnQueueHost *q)
-{
-    const uint32_t qi = queue_index(q);
-    for (uint32_t part = 0; part < C0_RING_PARTS; part++) {
-        if (g_cs_state[part][qi] & 1) {
-            g_cs_state[part][qi] = 2;
-            dkCmdBufSignalFence(q->cb, &g_cs_fence[part][qi], false);
-        }
-    }
-}
-
 /* Ends q's open list. The order at its end matters: the waits for its work,
    the fences of what the list used (they free it for reuse), and last the
    progress report, which covers all of that. *last: the newest slice fence in
@@ -395,7 +382,7 @@ static DkCmdList list_end(NvnQueueHost *q, QueueRing *r, DkFence **last)
     }
     compute_wait(q); /* running jobs still read what the fences free */
     uint32_t fenced = slices_fence(q, r, 0);
-    cs_parts_fence(q);
+    cs_list_ends(q->cb, queue_index(q));
     fenced = slices_fence(q, r, fenced); /* a slice those fences took */
     *last = NULL;
     if (fenced) {
@@ -539,7 +526,7 @@ static bool queue_main_taken(void)
 static uint32_t queue_init(uint32_t slot, uint32_t flags)
 {
     (void)flags;
-    if (make_device(g_nvn.origin, g_nvn.depth)) {
+    if (!device_ready()) {
         return k_fail;
     }
     NvnQueueHost *const q = &g_nvn.queues[slot - 1];
@@ -556,9 +543,10 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
 
     DkQueueMaker want;
     dkQueueMakerDefaults(&want, g_nvn.dev);
-    want.perWarpScratchMemorySize = small ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
-    want.commandMemorySize = small ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
-    want.flushThreshold = want.commandMemorySize; /* why: at QUEUE_CMDMEM */
+    const QueueSize *const size = small ? &k_other_queue : &g_first_queue;
+    want.perWarpScratchMemorySize = size->scratch;
+    want.commandMemorySize = size->cmdmem;
+    want.flushThreshold = size->cmdmem; /* why: at FIRST_QUEUE_JOBS */
     const bool no_zcull = g_zcull == ZCULL_NONE || (g_zcull == ZCULL_MAIN && small);
     want.flags |= no_zcull ? DkQueueFlags_DisableZcull : 0;
     if (r->ring) {
@@ -606,9 +594,7 @@ static uint32_t queue_fini(uint32_t slot)
     /* From here on the GPU reads none of its memory. */
     queue_parts_free(q, r);
     side_blocks_free(r);
-    for (uint32_t part = 0; part < C0_RING_PARTS; part++) {
-        g_cs_state[part][slot - 1] = 0;
-    }
+    cs_queue_gone(slot - 1);
     O2N_INFO("NVN: queue %u is closed after %lu submits with %lu records and %lu draws; %lu draws "
              "were skipped",
              slot, LU(q->submits), LU(q->records), LU(q->draws), LU(q->skipped_draws));

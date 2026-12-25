@@ -355,8 +355,8 @@ static void fp_recorder_log(uint64_t n)
         const uint64_t spills = grown_at(&spills_last, &s->spills);
         const uint64_t bytes = grown_at(&bytes_last, &s->spill_bytes);
         const uint64_t fails = grown_at(&fails_last, &s->spill_fails);
-        const uint32_t held = __atomic_load_n(&g_spill_live, __ATOMIC_RELAXED);
-        const uint32_t held_most = __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED);
+        const uint32_t held = RLX(g_spill.now);
+        const uint32_t held_most = RLX(g_spill.most);
         O2N_INFO_LONG("frame pacing: command memory (nvn_command_ask %s, %s in these frames): "
                       "%lu.%lu times a frame the runtime gave a block of its own and did not call "
                       "the game's memory callback, for %lu KiB of records a frame; %lu.%lu times "
@@ -463,8 +463,8 @@ static void fp_loads_log(uint64_t n)
              "to reading the shader pack; %lu GPU blocks were made, in %lu.%lu ms a frame. Since "
              "the start %lu of %lu loads found theirs loaded before (%u kept)",
              UL(t[TOT_LOAD_N]), TENTHS(ms10(t[TOT_LOAD], n)), TENTHS(ms10(t[TOT_LOAD_READ], n)),
-             UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_ld_reused), UL(g_ld_n),
-             g_sh_table_n);
+             UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_loads.reused), UL(g_loads.n),
+             g_kept.n);
     /* Its thread counts under the lock. The three lines belong together. */
     if (!g_pf.up) {
         fp_prefetch_log();

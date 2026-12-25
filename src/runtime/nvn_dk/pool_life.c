@@ -478,7 +478,7 @@ static uint32_t pool_block(uint32_t slot, bool destroy)
         pool_open_code(slot, h);
         return 0;
     }
-    if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
+    if (!device_ready()) {
         return k_fail;
     }
     return h->flags & NVN_POOL_VIRTUAL ? o2n_nvn_vpool_reserve(slot) : pool_open(slot, h);

@@ -12,14 +12,14 @@
  * service thread, now with a banner that says the game has stalled. */
 #define OVL_LINES 8u
 #define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */
-#define OVL_W SC_WIDTH
+#define OVL_W O2N_OUTPUT_WIDTH
 #define OVL_H (O2N_GLYPH_H * OVL_LINES)
 #define OVL_COLS (OVL_W / O2N_GLYPH_W)
 #define OVL_SLOT ((OVL_W * 4u * OVL_H + 0xfffu) & ~0xfffu) /* bytes of a buffer */
 #define OVL_STALL_NS 1000000000ull
 #define OVL_RATE_NS 1000000000ull
 #define OVL_REDRAW_NS 250000000ull
-_Static_assert(OVL_H <= SC_HEIGHT && OVL_W <= SC_WIDTH, "overlay size");
+_Static_assert(OVL_H <= O2N_OUTPUT_HEIGHT && OVL_W <= O2N_OUTPUT_WIDTH, "overlay size");
 /* A 0xRRGGBB colour as an opaque RGBA8 texel. */
 #define OVL_RGB(c) (0xff000000u | ((c) & 0xffu) << 16 | ((c) & 0xff00u) | ((c) >> 16 & 0xffu))
 #define INK_WHITE OVL_RGB(0xFFFFFF)
@@ -114,10 +114,7 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     }
     g_ovl.at = at;
     g_ovl.rt_heap = (uint64_t)mallinfo().uordblks;
-    g_ovl.rt_arena = 0;
-    if (__atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)) {
-        g_ovl.rt_arena = __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED);
-    }
+    g_ovl.rt_arena = arena_in_use();
 }
 
 static uint64_t ovl_free(void)
@@ -285,7 +282,7 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
 #define BIS_SLOT ((BIS_W * 4u * BIS_H + 0xfffu) & ~0xfffu) /* bytes of a label */
 #define BIS_BIT 32u
 #define BIS_BITS 5u
-_Static_assert(BIS_W <= SC_WIDTH && BIS_H <= SC_HEIGHT && BIS_BITS * BIS_BIT <= BIS_W,
+_Static_assert(BIS_W <= O2N_OUTPUT_WIDTH && BIS_H <= O2N_OUTPUT_HEIGHT && BIS_BITS * BIS_BIT <= BIS_W,
                "bisect label");
 
 static struct {
