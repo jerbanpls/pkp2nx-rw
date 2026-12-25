@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* libvpx for the workers of the two movie players; all of it is in movie_vpx.c. */
 #pragma once
 
 #include <stdbool.h>
@@ -10,36 +11,51 @@
 #include <switch.h>
 
 #include "vpx/vpx_decoder.h"
+#include "vpx_player.h"
 
-/* Threads of one decoder, and the most frame buffers it can hold. */
-#define O2N_VPX_FB_MAX  24
-#define O2N_VPX_THREADS 3
+#define O2N_VPX_THREADS 3 /* of one decoder */
 
-/* Memory libvpx decodes frames into, kept from one to the next. */
+/* The most frames that VP9 can have in memory of ours. libvpx itself needs up
+   to 16 (8 references, 8 in work); the rest is for a stream whose size changes. */
+#define O2N_VPX_BLOCKS 24
+
+/* What the worker keeps for a decoder. All zero: libvpx is not open. */
 typedef struct {
-    uint8_t *p; /* NULL: none */
-    size_t size;
-    bool used;  /* libvpx has it */
-} O2nVpxFb;
+    vpx_codec_ctx_t vpx;
+    bool open;
+    const char *who; /* starts its log lines, with its number */
+    uint32_t number;
+    bool vp9;
+    /* VP9 decodes into these. They stay from one stream to the next. */
+    struct O2nVpxBlock {
+        uint8_t *mem;
+        size_t size;
+        bool lent; /* libvpx has it */
+    } block[O2N_VPX_BLOCKS];
+    size_t bytes; /* of all blocks */
+    O2nSpin lk;   /* for the blocks: libvpx's threads give them back */
+} O2nVpxCodec;
 
 typedef struct {
-    O2nVpxFb fb[O2N_VPX_FB_MAX];
-    size_t bytes;    /* in all of them */
-    const char *who; /* for the log, with the decoder's number */
-    uint32_t k;
-} O2nVpxFbSet;
+    const char *who;
+    uint32_t number;
+    bool vp9; /* else VP8 */
+    int w, h;
+} O2nVpxStream;
 
-/* A decoder of VP9, or else VP8, for pictures of w x h, which takes its frame
-   buffers from the set; who and k of the set are filled in already. */
-bool o2n_vpx_open(vpx_codec_ctx_t *vpx, O2nVpxFbSet *set, bool vp9, int w, int h);
+bool o2n_vpx_open(O2nVpxCodec *c, const O2nVpxStream *s);
+void o2n_vpx_close(O2nVpxCodec *c); /* the blocks stay, */
+void o2n_vpx_free_blocks(O2nVpxCodec *c); /* until this */
+uint32_t o2n_vpx_blocks(const O2nVpxCodec *c); /* how many have memory */
 
-/* libvpx's callbacks; priv is the set. */
-int o2n_vpx_release_fb(void *priv, vpx_codec_frame_buffer_t *fb);
-int o2n_vpx_get_fb(void *priv, size_t min, vpx_codec_frame_buffer_t *fb);
-
-uint32_t o2n_vpx_fb_count(const O2nVpxFbSet *s);
-void o2n_vpx_fb_free_all(O2nVpxFbSet *s);
-void o2n_vpx_fb_unuse(O2nVpxFbSet *s); /* libvpx's decoder is gone */
+/* Decodes a packet. *last: the last picture that came of it, NULL if none. False:
+   it cannot be decoded; told: see vpx_first. */
+bool o2n_vpx_decode(O2nVpxCodec *c, const uint8_t *packet, size_t size, uint32_t *told,
+                    const vpx_image_t **last);
+/* The colours of a picture shown h rows high. */
+VpxColours o2n_vpx_colours(const vpx_image_t *im, int h);
+/* A 4:2:0 picture as NV12 of w x h: cropped, or black at the right and below. */
+void o2n_vpx_to_nv12(const vpx_image_t *im, uint8_t *to, int w, int h);
 
 /* A block of the GPU's arena, or of newlib's heap when that has no room; and
    back to where it came from, NULL too. */
@@ -50,11 +66,10 @@ void o2n_vpx_free(void *p);
 typedef struct {
     const char *who;  /* starts its log lines */
     const char *kind; /* of movies, for the log: "" or a word and a space */
-    ThreadFunc run;
-    void *arg;
-    bool *up;         /* set (release) once it runs */
+    bool (*round)(void); /* one turn for each decoder; false: there was nothing to do */
+    VpxWorker *worker;
     Thread thread;    /* libnx's record of it: stays where it is */
-} O2nVpxWorker;
+} O2nVpxThread;
 
 /* At boot. False, and a line in the log: there is no thread. */
-bool o2n_vpx_worker_start(O2nVpxWorker *w);
+bool o2n_vpx_thread_start(O2nVpxThread *t);
