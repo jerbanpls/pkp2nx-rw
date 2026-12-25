@@ -20,24 +20,6 @@ static inline void op_pool(NvnQueueHost *q, uint32_t op, const RecPool *r)
     bound[1] = r->n;
 }
 
-/* gpu_skip left this draw out: the first ones are described. */
-static __attribute__((noinline)) void draw_skipped(NvnQueueHost *q, uint32_t op, const void *pl)
-{
-    const RecDrawIdx *const x = pl; /* what both kinds of draws have, as in op_draw */
-    if (g_skip_logged < 8 && op == OP_DRAW_IDX) {
-        g_skip_logged++;
-        skip_log_idx(q, x, "gpu_skip");
-    } else if (g_skip_logged < 8) {
-        const RecDraw *const r = pl;
-        g_skip_logged++;
-        O2N_INFO("NVN: gpu_skip: queue %u, a draw of %u instances (from %u) with %u vertices "
-                 "(from %u)",
-                 queue_index(q) + 1, r->instances, r->base_instance, r->count, r->first);
-        skip_log_stages(q, "gpu_skip");
-    }
-    skip_big(q, x->count, x->instances);
-}
-
 /* A direct draw, indexed or not. The two records share the place of the
    fields both have (asserted). */
 #define DRAW_FIELD(f) (offsetof(RecDraw, f) == offsetof(RecDrawIdx, f))
@@ -53,12 +35,12 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
     q->rs.rt.written = 1;
     if (!draw_ready(q)) {
         if (g_skip_last) {
-            draw_skipped(q, op, pl);
+            skip_log_draw(q, op, pl);
         }
         return;
     }
     if (g_o2n_gfx.diagnostics && indexed && own_first(&q->rs)) {
-        skip_log_idx(q, x, "own constants");
+        draw_log(q, op, pl, "own constants");
     }
     mk_counts(x->count, x->instances);
     const bool stretch = (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&

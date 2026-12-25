@@ -783,7 +783,7 @@ static bool bisect_shader(NvnShader *s)
 
 /* gpu_skip: draws and dispatches with a listed shader are left
    out; the first few are logged with what they would have read. */
-static uint32_t g_skip_n, g_skip_logged;
+static uint32_t g_skip_n;
 static uint64_t g_skip_left_out, g_skip_draws_left_out; /* dispatches; draws */
 static bool g_skip_last; /* that is why draw_ready said no */
 
