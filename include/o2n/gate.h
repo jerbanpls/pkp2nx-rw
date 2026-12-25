@@ -76,7 +76,7 @@ typedef struct {
     uint64_t arg0;     /* two values that */
     uint64_t arg1;     /* depend on reason */
     uint64_t site;     /* game address */
-    uint64_t thread_id;
+    uint64_t thread_id; /* the one that was stopped first */
     char what[96];     /* said in words */
 } O2nStopInfo;
 
@@ -88,11 +88,11 @@ typedef struct {
     int main_prio;
     bool core3;                     /* fourth core for the game */
     bool service3;                  /* or for the service thread */
-    O2nGateModule modules[O2N_GATE_MAX_MODULES];
+    O2nGateModule modules[O2N_GATE_MAX_MODULES]; /* the game's, ldr:ro's among them */
     uint32_t module_count;
     uint64_t modules_start;         /* bounds of all of them */
     uint64_t modules_end;
-    O2nGateModule hidden[O2N_GATE_MAX_HIDDEN];
+    O2nGateModule hidden[O2N_GATE_MAX_HIDDEN]; /* ours: named in logs only */
     uint32_t hidden_count;
     uint64_t cave_start;            /* code of the profile's patches */
     uint64_t cave_end;
@@ -114,9 +114,9 @@ typedef struct {
 
 /* Running counts. */
 typedef struct {
-    uint64_t svc_calls;
-    uint64_t svc_by_num[0x100];
-    uint64_t threads_created;
+    uint64_t svc_calls;         /* all of them */
+    uint64_t svc_by_num[0x100]; /* by call number */
+    uint64_t threads_created;   /* CreateThread calls, failed ones too */
     /* lock_spin: locks spun on, got, handed on, and time spent */
     uint64_t lock_spins;
     uint64_t lock_spin_freed;
@@ -232,6 +232,7 @@ void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without);
 /* game memory: may it be read or written, and what is at an address */
 bool o2n_gate_readable(uint64_t addr, uint64_t size);
 bool o2n_gate_writable(uint64_t addr, uint64_t size); /* too */
+/* "module+0x123", or the bare number where nothing of ours or the game's is */
 void o2n_gate_describe(uint64_t addr, char *out, unsigned outsz);
 
 /* ---- stopping ---- */

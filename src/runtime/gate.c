@@ -1653,7 +1653,7 @@ static void svc_physical_memory(Call *c)
 void o2n_gate_phys_status(bool final)
 {
     static uint64_t told; /* supervisor only */
-    const O2nGatePhys *p = &g_o2n_gate_phys;
+    const O2nGatePhys *const p = &g_o2n_gate_phys;
     const uint64_t maps = get64(&p->maps), unmaps = get64(&p->unmaps), failed = get64(&p->failed);
     const uint64_t calls = maps + unmaps + failed;
     if (!calls || (calls == told && !final)) {
@@ -1816,18 +1816,15 @@ static void svc_arbitrate_lock(Call *c)
         limit = armNsToTicks(O2N_LOCK_SPIN_NS);
     }
     O2nGateStats *s = &g_o2n_gate_stats;
-    uint64_t spent = 0;
-    uint32_t word = 0;
-    const bool changed = o2n_lock_spin((const volatile uint32_t *)(uintptr_t)addr,
-                                       (uint32_t)c->r[0] | O2N_LOCK_WAIT_BIT, limit, ticks_now,
-                                       &spent, &word);
+    const O2nLockLook look = o2n_lock_spin((const volatile uint32_t *)(uintptr_t)addr,
+                                           (uint32_t)c->r[0] | O2N_LOCK_WAIT_BIT, limit, ticks_now);
     add64(&s->lock_spins, 1);
-    add64(&s->lock_spin_ticks, spent);
-    if (!changed) {
+    add64(&s->lock_spin_ticks, look.spent);
+    if (!look.changed) {
         pass_on(c);
         return;
     }
-    add64(word ? &s->lock_spin_moved : &s->lock_spin_freed, 1); /* moved: it has a new owner */
+    add64(look.word ? &s->lock_spin_moved : &s->lock_spin_freed, 1); /* moved: it has a new owner */
     c->r[0] = 0;
     c->note = "(unlocked while the gate was looking at it)";
 }
