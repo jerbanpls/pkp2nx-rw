@@ -114,7 +114,7 @@ bool o2n_log_begin(const char *game, bool to_file)
     if (!to_file) {
         return true;
     }
-    o2n_logfile_close(); /* of a run before this one */
+    mkdir(O2N_LOG_DIR, 0777); /* where the logs go if the game's folder could not be used */
     return open_new();
 }
 

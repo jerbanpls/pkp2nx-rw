@@ -40,8 +40,8 @@ static void close_front(O2nDiagFile *d, Ending why)
     }
     const char *const slash = strrchr(d->path, '/');
     const uint64_t now = armGetSystemTick();
-    O2N_INFO("diagnostic file %s: %lu of %lu KiB written in %u writes, %lu ms writing, %lu ms "
-             "after it was handed over%s",
+    O2N_INFO("diagnostic file: %s: %lu of %lu KiB in %u writes, which took the card %lu ms; "
+             "closed %lu ms after it was queued%s",
              slash ? slash + 1 : d->path, (unsigned long)(d->at >> 10),
              (unsigned long)(d->size >> 10), d->writes,
              (unsigned long)(armTicksToNs(d->t_write) / 1000000ULL),

@@ -116,7 +116,7 @@ static Result ask_kernel(Handle *self)
     int ms;
     Result rc = with_slot(open_mail, &mail, &ms);
     if (R_FAILED(rc)) {
-        O2N_ERR("own process handle: svcCreateSession: 0x%x (no session slot after %d ms)", rc,
+        O2N_ERR("own process handle: no session to ask through: 0x%x, after %d ms of tries", rc,
                 ms);
         return rc;
     }

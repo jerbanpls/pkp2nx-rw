@@ -202,11 +202,6 @@ _Static_assert(sizeof(ArgList) == sizeof(__builtin_va_list), "layout of va_list"
 
 #define ARG_REGS 7u /* x1 to x7 */
 
-uint32_t o2n_game_log_count(void)
-{
-    return __atomic_load_n(&g_lines, __ATOMIC_RELAXED);
-}
-
 void o2n_game_log_set_peeks(const O2nPeek *peeks, uint32_t n)
 {
     g_dumps = 0;
