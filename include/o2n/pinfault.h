@@ -15,6 +15,8 @@ typedef struct {
 } O2nPinStat;
 
 O2nPinStat o2n_pin_stat(void);      /* since the start */
-bool o2n_pin_start(void);            /* the helpers */
-/* from the fault handler */
+bool o2n_pin_start(void); /* once lazy memory is up; false: such a fault ends the game */
+/* From the exception entry (commit_asm.s), with the kernel's frame. 0: the access can be
+   made again; else the fault is a crash. */
 uint32_t o2n_pinned_fault(const uint8_t *frame, uint32_t esr);
+/* from the fault handler */

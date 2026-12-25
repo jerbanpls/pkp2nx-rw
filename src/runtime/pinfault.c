@@ -4,6 +4,7 @@
 #include <malloc.h>
 #include <switch.h>
 
+#include "commit_priv.h"
 #include "o2n/boot.h"
 #include "o2n/commit.h"
 #include "o2n/gate.h"
@@ -16,8 +17,6 @@
 #define PIN_REPORT_NS  1000000000ull
 #define PIN_RETRY      0x7FFFFFFFu
 #define PIN_STACK      0x2000u
-
-extern uint64_t g_o2n_zstack_top;
 
 /* The faulting thread counts here, one at a time; commit_status.c logs it. */
 /* How often a waiting thread is looked for, and the number of helpers. */
@@ -89,7 +88,7 @@ static uint32_t handle(uint64_t far, uint32_t esr) {
         return 1u;
     }
 
-    O2nCommit *c = &g_o2n_commit;
+    O2nCommit *const c = &g_o2n_commit;
     const uint64_t idx = (far - c->base) >> c->shift, chunk = c->base + (idx << c->shift);
     const uint64_t mapped = __atomic_load_n(&c->bitmap[idx / 64u], __ATOMIC_ACQUIRE);
     if ((mapped >> (idx % 64u) & 1u) != 0u)
@@ -104,7 +103,7 @@ static void log_end(const char *why) {
     O2N_ERR("lazy memory: a fault at 0x%lx (esr 0x%x, pc 0x%lx, lr 0x%lx) inside an SDK critical section was not handled (%s); the game stops",
             (unsigned long)g_fault.far, g_fault.esr, (unsigned long)g_fault.pc,
             (unsigned long)g_fault.lr, why);
-    o2n_logfile_pump();
+    o2n_logfile_pump(); /* a helper may write to the card; the thread that faulted may not */
 }
 
 /* What was asked, by a helper that has taken the job. */
@@ -235,9 +234,9 @@ uint32_t o2n_pinned_fault(const uint8_t *frame, uint32_t esr) {
 /* The stack that the exception entry calls C on; RAM compression may have made it. */
 static bool entry_stack(void) {
     if (g_o2n_zstack_top == 0u) {
-        uint8_t *stack = memalign(16u, PIN_STACK);
+        uint8_t *stack = memalign(16u, O2N_ENTRY_STACK);
         if (stack != NULL)
-            g_o2n_zstack_top = (uint64_t)(uintptr_t)(stack + PIN_STACK);
+            g_o2n_zstack_top = (uint64_t)(uintptr_t)(stack + O2N_ENTRY_STACK);
     }
     return g_o2n_zstack_top != 0u;
 }
