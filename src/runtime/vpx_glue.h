@@ -13,7 +13,7 @@
 #include "vpx/vpx_decoder.h"
 #include "vpx_player.h"
 
-#define O2N_VPX_THREADS 3 /* of one decoder */
+#define O2N_VPX_THREADS 3 /* of libvpx for a decoder: one for each core of the game */
 
 /* The most frames that VP9 can have in memory of ours. libvpx itself needs up
    to 16 (8 references, 8 in work); the rest is for a stream whose size changes. */
