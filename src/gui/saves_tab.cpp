@@ -120,7 +120,7 @@ class SavesTab : public brls::Box
     {
         const ui::Surface& on = ui::color.sea;
         auto* tile            = desk::plate(on);
-        tile->setMinHeight(330.0f);
+        tile->setMinHeight(290.0f);
         tile->addView(new ui::MarkPicture(56.0f, ui::Mark::Save, on.ink));
         tile->addView(desk::spacer());
         tile->addView(new desk::Text("Copy your backups to this PC", 24.0f, on.ink, desk::Face::SemiBold));
@@ -140,6 +140,16 @@ class SavesTab : public brls::Box
                             desk::button("Set up the connection", desk::Kind::Secondary, [] { goTo(Screen::Console); }),
                             desk::gap::m);
 
+        auto* fresh = desk::add(column, desk::panel(), desk::gap::l);
+        fresh->addView(desk::heading("Back up your save now"));
+        sayAsk = desk::add(fresh, desk::body(""), desk::gap::s);
+        ask    = desk::add(fresh, desk::button("Make a backup", desk::Kind::Secondary, [] { askForSave(true); }),
+                           desk::gap::m);
+        unask  = desk::add(fresh, desk::button("Never mind", desk::Kind::Secondary, [] { askForSave(false); }),
+                           desk::gap::m);
+        for (auto* one : {ask, unask})
+            one->setAlignSelf(brls::AlignSelf::FLEX_START);
+
         auto* first = desk::add(column, desk::panel(), desk::gap::l);
         before      = new desk::Check("Copy new backups here before each copy to the Switch", settings().savesFirst == "on",
                                       [](bool on)
@@ -150,16 +160,6 @@ class SavesTab : public brls::Box
         first->addView(before);
         desk::add(first, desk::caption("If that fails, the copy does not start, so nothing on the Switch changes."),
                   desk::gap::s);
-
-        auto* fresh = desk::add(column, desk::panel(), desk::gap::l);
-        fresh->addView(desk::heading("Back up your save now"));
-        sayAsk = desk::add(fresh, desk::body(""), desk::gap::s);
-        ask    = desk::add(fresh, desk::button("Make a backup", desk::Kind::Secondary, [] { askForSave(true); }),
-                           desk::gap::m);
-        unask  = desk::add(fresh, desk::button("Never mind", desk::Kind::Secondary, [] { askForSave(false); }),
-                           desk::gap::m);
-        for (auto* one : {ask, unask})
-            one->setAlignSelf(brls::AlignSelf::FLEX_START);
     }
 
     void refresh()
