@@ -445,12 +445,6 @@ static bool ahead_rule(uint32_t rule, const NvnCall *c)
     }
 }
 
-/* Must call c wait for the fences that were answered early? */
-static bool sync_ahead_holds(const NvnCall *c)
-{
-    return g_sa.n && !(c->op <= NC_SYNC_FINI && ahead_rule(k_ahead[c->op].sync, c));
-}
-
 /* Must it wait for the frame the game was told is done? The caller knows
    better about a texture set-up (call_order). */
 static bool frame_ahead_holds(const NvnCall *c)
@@ -458,19 +452,23 @@ static bool frame_ahead_holds(const NvnCall *c)
     return !(c->op <= NC_SYNC_FINI && ahead_rule(k_ahead[c->op].frame, c));
 }
 
-/* Waits for the fences of all waits that were answered early. */
-static void sync_ahead_settle(void)
+/* Before service call c runs, unless it need not wait: waits for the fences of
+   all waits that were answered early. c NULL: they have to go in any case. */
+static void sync_ahead_settle(const NvnCall *c)
 {
+    if (!g_sa.n || (c && c->op <= NC_SYNC_FINI && ahead_rule(k_ahead[c->op].sync, c))) {
+        return;
+    }
     const uint64_t t0 = armGetSystemTick();
-    bool waited = false;
+    uint32_t late = 0;
     for (uint32_t i = 0; i < g_sa.n; i++) {
         if (dkFenceWait(&g_sa.fence[i], 0) != DkResult_Success) {
-            waited = true;
+            late++;
             fence_settle(&g_sa.fence[i]);
         }
     }
     g_sa.n = 0;
-    if (waited) {
+    if (late) {
         g_sa.settles++;
         g_sa.ticks += armGetSystemTick() - t0;
     }
@@ -554,7 +552,7 @@ static void sync_ahead_answer(NvnSyncHost *s)
         return;
     }
     if (g_sa.n == sizeof(g_sa.fence) / sizeof(g_sa.fence[0])) {
-        sync_ahead_settle(); /* makes room */
+        sync_ahead_settle(NULL); /* makes room */
     }
     g_sa.answers++;
     g_sa.fence[g_sa.n++] = s->fence;
@@ -663,21 +661,25 @@ static void device_diag_drop(void)
     g_hls.state = g_hls.state == HLS_WATCHING ? HLS_WATCHING : HLS_OVER;
 }
 
-/* Closes the device: the start-up self-test's, before the game makes its own.
-   Every block and queue made on it goes, whatever keeps it, or the game would
-   use freed memory. Fails, and changes nothing, while the game has a queue,
-   window or pool. */
-static uint32_t device_reset(void)
+/* The start is over, wherever the loading screen was. */
+static void device_loading_drop(void)
 {
-    if (!g_nvn.device_up) {
-        return 0;
+    lscr_fini();
+    strip_fini();
+    if (g_load.started) { /* a second device: the game is past its start */
+        g_load.failed = true;
+        __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
+        o2n_start_reads_end(false);
     }
-    if (device_in_use()) {
-        return k_fail;
-    }
+}
+
+/* Every block and queue made on the device goes, whatever keeps it, or the
+   game would use freed memory; then the device. */
+static void device_drop(void)
+{
     g_ts_head = g_ts_tail = 0; /* reports not converted yet name the queues' fences */
-    for (uint32_t i = 0; i < NVN_MAX_POOLS; i++) {
-        g_nvn.pools[i].state = 0;
+    for (NvnPoolHost *p = g_nvn.pools; p < g_nvn.pools + NVN_MAX_POOLS; p++) {
+        p->state = 0;
     }
     big_fini();
     o2n_nvn_vpool_device_reset();
@@ -694,13 +696,7 @@ static uint32_t device_reset(void)
     g_standin_tried = false;
     bisect_fini();
     ovl_fini();
-    lscr_fini();
-    strip_fini();
-    if (g_load.started) { /* a second device: the game is past its start */
-        g_load.failed = true;
-        __atomic_store_n(&g_o2n_gfx.starting, false, __ATOMIC_RELAXED);
-        o2n_start_reads_end(false);
-    }
+    device_loading_drop();
     stall_queue_fini();
     texel_fini();
     o2n_up_fini();
@@ -709,7 +705,20 @@ static uint32_t device_reset(void)
     O2N_INFO("NVN: the deko3d device goes; deko3d errors while it was there: %u", g_dk_errors);
     dkDeviceDestroy(g_nvn.dev);
     g_nvn.dev = NULL;
-    return 0;
+}
+
+/* Closes the device, if there is one: the start-up self-test's, before the game
+   makes its own. False, and nothing changed: the game has a queue, window or
+   pool on it. */
+static bool device_close(void)
+{
+    if (g_nvn.device_up && device_in_use()) {
+        return false;
+    }
+    if (g_nvn.device_up) {
+        device_drop();
+    }
+    return true;
 }
 
 /* --- the dispatcher ------------------------------------------------------------- */

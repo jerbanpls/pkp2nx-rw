@@ -573,9 +573,7 @@ static uint32_t call_guard_test(NvnCall *c)
 /* What call c may have to wait for before it runs. */
 static void call_order(const NvnCall *c)
 {
-    if (sync_ahead_holds(c)) {
-        sync_ahead_settle();
-    }
+    sync_ahead_settle(c);
     /* A texture set-up goes ahead of the GPU unless it gives pages under the
        frame's draws another kind. */
     if (__atomic_load_n(&g_nvn_fa.pending, __ATOMIC_RELAXED) &&
@@ -643,7 +641,7 @@ static uint32_t call_device(NvnCall *c)
 static uint32_t call_device_reset(NvnCall *c)
 {
     (void)c;
-    return device_reset();
+    return device_close() ? 0 : k_fail;
 }
 
 static uint32_t call_queue_init(NvnCall *c)
