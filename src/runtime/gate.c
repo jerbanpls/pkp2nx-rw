@@ -157,7 +157,7 @@ static bool describe_in(const O2nGateModule *m, uint32_t n, uint64_t addr, char 
 
 void o2n_gate_describe(uint64_t addr, char *out, unsigned outsz)
 {
-    const O2nGateConfig *g = &g_o2n_gate;
+    const O2nGateConfig *const g = &g_o2n_gate;
     const O2nGateModule cave = {"cave", g->cave_start, g->cave_end};
     if (!describe_in(&g_o2n_self, 1, addr, out, outsz) &&
         !describe_in(g->modules, g->module_count, addr, out, outsz) &&
@@ -243,7 +243,7 @@ void o2n_gate_log_backtrace(int level, uint64_t fp)
 
 /* ---- Stopping the game ---- */
 
-static int g_stop_claimed;
+static uint32_t g_stop_claimed;
 
 /* The first reason stays: true for the one that may write it down. */
 static bool stop_claim(void)
@@ -277,12 +277,12 @@ void o2n_gate_stop_what(int reason, uint64_t code, uint64_t arg0, uint64_t site,
                         const char *what)
 {
     if (stop_claim()) {
-        o2n_strlcpy(g_o2n_stop.what, what ? what : "", sizeof(g_o2n_stop.what));
+        o2n_strlcpy(g_o2n_stop.what, what, sizeof(g_o2n_stop.what));
         stop_note(reason, code, arg0, 0, site);
     }
 }
 
-void o2n_gate_park(void)
+_Noreturn void o2n_gate_park(void)
 {
     const s64 long_time = 1000000000000000000ll; /* 31 years */
     while (true) {
@@ -392,7 +392,7 @@ static bool rivals_main(int32_t prio)
 
 static int32_t fold_core(int32_t core, int32_t prio)
 {
-    if (core < 3 || (core == 3 && g_o2n_gate.core3)) {
+    if (core < 3 || (core == 3 && g_o2n_gate.core3)) { /* real, or below 0: a special value */
         return core;
     }
     if (core % 3 != g_o2n_gate.main_core || !rivals_main(prio)) {
@@ -672,11 +672,9 @@ static bool tell_lazy(MemoryInfo *mi, uint64_t addr)
     /* Heap made of code-memory aliases (o2n/heapalias.h). It keeps its
        permission, as the game may have changed it, except while a chunk is
        being shown and has none. */
-    if (mi->type == MemType_ModuleCodeStatic && mi->perm == Perm_None) {
-        mi->perm = Perm_Rw;
-    }
     if (mi->type == MemType_ModuleCodeStatic || mi->type == MemType_ModuleCodeMutable) {
         mi->type = MemType_Heap;
+        mi->perm = mi->perm ? mi->perm : Perm_Rw;
     }
     return true;
 }
@@ -827,7 +825,7 @@ static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
 {
     static uint32_t failures;
     MapJob job = {addr, size, 0};
-    if (!size || !__atomic_load_n(&g_o2n_gb.bits, __ATOMIC_ACQUIRE)) {
+    if (!size || !get64(&g_o2n_gb.out)) { /* it is raised before a chunk goes */
         return 0;
     }
     const uint32_t rc = map_with_patience(try_given_back, &job);
@@ -1227,7 +1225,8 @@ static uint64_t site_of(const O2nGateFrame *f)
 /* The game's x30: the stub left it and x29 right above the frame. */
 static uint64_t caller_of(const O2nGateFrame *f)
 {
-    return ((const uint64_t *)(const void *)(f + 1))[1];
+    const uint64_t *const saved = (const uint64_t *)(f + 1); /* x29, x30 */
+    return saved[1];
 }
 
 static Place site_place(const Call *c)
@@ -1349,7 +1348,7 @@ static void svc_set_heap_size(Call *c)
    size. The used memory counts the heap as the game sized it, not as mapped. */
 static bool lazy_info(uint32_t id, uint64_t *value)
 {
-    const O2nGateConfig *g = &g_o2n_gate;
+    const O2nGateConfig *const g = &g_o2n_gate;
     switch (id) {
     case INFO_ALIAS_SIZE:
         *value = (g->lazy_side ? g->lazy_side : g->lazy_b) - g->lazy_alias;
@@ -1494,7 +1493,7 @@ static void svc_map_shared(Call *c)
 static void svc_unmap_shared(Call *c)
 {
     if (c->in[1] && get64(&g_o2n_hid_shmem) == c->in[1]) {
-        __atomic_store_n(&g_o2n_hid_shmem, 0, __ATOMIC_RELEASE); /* its readers first */
+        __atomic_store_n(&g_o2n_hid_shmem, 0, __ATOMIC_RELEASE); /* before it is gone */
     }
     pass_on(c);
 }
@@ -1569,13 +1568,13 @@ static void phys_wait(Call *c)
     O2N_INFO("game memory: a MapPhysicalMemory(0x%lx, %lu KiB) that was short of memory, "
              "called at %s, %s after %u waits for a reclaim pass, each up to %u ms",
              LU(c->in[0]), LU(c->in[1] >> 10), site_place(c).text, ok ? "succeeded" : "still failed", tries,
-             (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000u));
+             (unsigned)(O2N_COMMIT_OOM_WAIT_NS / 1000000));
 }
 
 static void phys_failed(const Call *c)
 {
     static uint32_t told;
-    O2nGatePhys *p = &g_o2n_gate_phys;
+    O2nGatePhys *const p = &g_o2n_gate_phys;
     const uint32_t rc = (uint32_t)c->r[0];
     const uint64_t count = __atomic_add_fetch(&p->failed, 1, __ATOMIC_RELAXED);
     uint32_t none = 0;
@@ -1596,7 +1595,7 @@ static void phys_failed(const Call *c)
 
 static void phys_mapped(const Call *c, uint64_t bytes)
 {
-    O2nGatePhys *p = &g_o2n_gate_phys;
+    O2nGatePhys *const p = &g_o2n_gate_phys;
     const uint64_t now = __atomic_add_fetch(&p->mapped, bytes, __ATOMIC_RELAXED);
     add64(&p->maps, 1);
     raise64(&p->peak, now);
@@ -1612,7 +1611,7 @@ static void phys_mapped(const Call *c, uint64_t bytes)
 
 static void phys_unmapped(const Call *c, uint64_t bytes)
 {
-    O2nGatePhys *p = &g_o2n_gate_phys;
+    O2nGatePhys *const p = &g_o2n_gate_phys;
     lower64(&p->mapped, bytes);
     add64(&p->unmaps, 1);
     if (bytes >= PHYS_BIG && count_one(&g_phys_big_told) < PHYS_BIG_LINES) {
