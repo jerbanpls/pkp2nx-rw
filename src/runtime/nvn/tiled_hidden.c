@@ -381,7 +381,7 @@ static bool pend_probe(PendTex *e)
         }
         i = i + 1 == e->pages ? 0 : i + 1;
     }
-    e->cursor = i + 1;
+    e->cursor = i + 1; /* the next probe takes the page after this one */
     uint64_t len;
     const uint8_t *p = pend_page(e, i, &len);
     if (len < 128 || !page_mapped(p)) { /* no whole unit, or a read would map it */
@@ -425,7 +425,7 @@ static bool pend_exchange(PendTex *e, uint64_t *budget)
 static bool pend_turn(PendTex *e, uint64_t *budget)
 {
     const NvnPoolHost *h = &g_nvn.pools[e->pool - 1];
-    if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || h->serial != e->serial) {
+    if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) || h->serial != e->serial) { /* pool gone */
         COUNT(g_pend_stat.stopped, 1);
         return false;
     }
@@ -742,7 +742,7 @@ static bool memory_calm(uint64_t *waits)
 void o2n_nvn_pkg_status(bool final, int (*copy)(void *dst, const void *src, size_t n))
 {
     static uint32_t events_seen = UINT32_MAX;
-    const O2nCommit *c = &g_o2n_commit;
+    const O2nCommit *const c = &g_o2n_commit;
     const uint32_t tick = COUNT(g_watch_ticks, 1), count = watch_count();
     uint64_t waits;
     const bool calm = memory_calm(&waits);
