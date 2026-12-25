@@ -155,13 +155,27 @@ def _on_card(sd, card):
     return sorted(rows, key=lambda row: (-row["time"], row["name"]))
 
 
+def _local_copy(row, names):
+    """The name that a backup on the card has here, "" when it is not here.
+    names: those of the files here of its size. When its own name was taken,
+    _keep gave it a number."""
+    if row["name"] in names:
+        return row["name"]
+    stem, end = map(re.escape, os.path.splitext(row["name"]))
+    return min((n for n in names if re.fullmatch(r"%s \(\d+\)%s" % (stem, end), n)),
+               key=lambda n: (len(n), n), default="")
+
+
 def _listed(sd, card, folder):
     here = _local(folder)
-    sizes = {(row["name"], row["bytes"]) for row in here}
+    sizes = {}
+    for row in here:
+        sizes.setdefault(row["bytes"], []).append(row["name"])
     there = _on_card(sd, card)
     for row in there:
-        row["kept"] = (row["name"], row["bytes"]) in sizes
-    known = {(row["name"], row["bytes"]) for row in there}
+        row["local"] = _local_copy(row, sizes.get(row["bytes"], []))
+        row["kept"] = bool(row["local"])
+    known = {(row["local"], row["bytes"]) for row in there}
     for row in here:
         row["on_card"] = (row["name"], row["bytes"]) in known
     asked = card.size("%s/saves/%s" % (sd.ROOT, ASKED)) is not None
@@ -218,7 +232,7 @@ def _fetch(card, row, folder, done, total):
 def cmd_save_get(args, via):
     """Copies backups from the card to a folder here: the ones named by their
     card path, or every one that is not here yet. A damaged one is told of at
-    the end and does not hold the others back."""
+    the end and does not hold the others back; named alone, it is a failure."""
     if not args:
         raise core.Failure("usage", "usage: save-get <folder> [<card path> ...]")
     folder, wanted = args[0], args[1:]
@@ -241,7 +255,7 @@ def cmd_save_get(args, via):
                 name, new = _fetch(card, row, folder, done, total)
                 got += [name] if new else []
             except core.Failure as e:
-                if e.code != "bad_backup" or len(todo) == 1:
+                if e.code != "bad_backup" or len(wanted) == 1:
                     raise
                 core.emit("log", level="warn", text=e.text)
                 bad.append(row["name"])
