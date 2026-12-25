@@ -848,8 +848,9 @@ static void ds_read(void)
         }
         counters[c] = values[c];
     }
-    uint64_t busy;
-    if (o2n_dt_charge(&g_ds.dt, ts, g_ds.ent, g_ds.start, n, counters, &busy)) {
+    const O2nDrawStamps stamps = {
+        .n = n, .ts = ts, .start = g_ds.start, .draw = g_ds.ent, .ctr = counters};
+    if (o2n_dt_charge(&g_ds.dt, &stamps)) {
         g_ds.marks_read += n;
         g_ds.pending = false;
     } else if (age > FP_RING) {
