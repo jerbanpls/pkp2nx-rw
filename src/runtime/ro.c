@@ -149,7 +149,12 @@ static uint64_t sys_room(uint64_t size)
 static void show_again(uint64_t src, uint64_t from, uint64_t size)
 {
     if (from != src) {
-        o2n_heap_reshow(src, size); /* counts and tells a failure itself */
+        const uint32_t rc = o2n_heap_reshow(src, size);
+        if (rc) {
+            O2N_ERR("ldr:ro: 0x%lx bytes of the game's heap at 0x%lx cannot be shown to it again: "
+                    "0x%x; the game will crash when it uses them",
+                    LU(size), LU(src), rc);
+        }
     }
 }
 
@@ -281,7 +286,8 @@ static void sys_save(const O2nRoModule *m)
     uint64_t done;
     o2n_build_id_hex(m->build_id, id);
     if (!copy_path(&path, id)) {
-        O2N_ERR("ldr:ro: %s (build %s) is not saved: no game folder, or its path is too long",
+        O2N_ERR("ldr:ro: %s (build %s) is not saved: the game's folder on the SD card is not known "
+                "or its path is too long",
                 name, id);
         return;
     }
@@ -299,9 +305,10 @@ static void sys_save(const O2nRoModule *m)
     path.file[path.folder] = '/';
     const int why = write_copy(&path, img, size, &done);
     if (why) {
-        O2N_ERR("ldr:ro: %s (build %s) is not saved: writing %s stopped after %lu of %lu bytes "
-                "(errno %d)",
-                name, id, path.file, LU(done), LU(size), why);
+        O2N_ERR("ldr:ro: no copy of %s (build %s) on the SD card: %s got %lu of its %lu bytes, then "
+                "error %d (%s). The PC's shader extractor cannot do this module without the copy; "
+                "the next start of the game tries again",
+                name, id, path.file, LU(done), LU(size), why, strerror(why));
         return;
     }
     O2N_INFO("module saved: %s build %s, %lu.%lu MiB in %lu ms -> %s (sdftp.py pull-modules copies "
@@ -478,7 +485,7 @@ static uint32_t serve(void *request)
     case 3:
         return unregister_nrr(q->arg[0]);
     default:
-        return O2N_RO_RC_INTERNAL; /* ipc_fs.c lets no other command through */
+        return O2N_IPC_RC_UNKNOWN_COMMAND; /* ipc_fs.c lets none through as it is */
     }
 }
 
