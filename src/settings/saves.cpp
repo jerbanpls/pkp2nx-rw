@@ -481,7 +481,11 @@ std::vector<Backup> saves::list(const Place& place)
             addFrom(all, card + "/JKSV/" + game, false);
     }
     std::sort(all.begin(), all.end(), [](const Backup& a, const Backup& b) {
-        return a.when != b.when ? a.when > b.when : a.name > b.name;
+        if (a.when != b.when)
+            return a.when > b.when;
+        // An edited copy has the date of its original in its name, and is newer.
+        const bool edited = a.kind == Kind::Edited, other = b.kind == Kind::Edited;
+        return edited != other ? edited : a.name > b.name;
     });
     return all;
 }
