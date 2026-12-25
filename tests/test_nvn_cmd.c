@@ -111,6 +111,14 @@ int main(int argc,char **argv)
     CHECK(walk.records==80 && walk.pieces==3 && !walk.bad);
     o2n_nvn_cmd_fini(&e);
     CHECK(freed==allocated);
+    /* a size at address 0 is no room: what is recorded is dropped */
+    g_o2n_nvn_rec.spill=false;
+    setup(&e,NULL,ctl);
+    CHECK(!o2n_nvn_cmd_command_free(&e) && !o2n_nvn_cmd_put(&e,1,8) && e.drops==1);
+    CHECK(o2n_nvn_cmd_end(&e));
+    setup(&e,cmd,NULL);
+    CHECK(!o2n_nvn_cmd_control_free(&e) && o2n_nvn_cmd_put(&e,1,8) && !e.drops);
+    CHECK(!o2n_nvn_cmd_end(&e) && e.drops==1);
     if(failures)return 1;
     puts("NVN_CMD_PASS");
 }
