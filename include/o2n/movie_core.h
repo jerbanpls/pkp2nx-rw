@@ -13,16 +13,14 @@
 #define O2N_MV_NOUT 16 /* output buffers, at most */
 
 /* results the game gets */
-#define O2N_MV_NO_IMPL 0x1000
-#define O2N_MV_BAD_ARG 0x100b
-#define O2N_MV_NO_OUTPUT 0x100e
-#define O2N_MV_NO_INPUT 0x1011
+enum {
+    O2N_MV_NO_IMPL = 0x1000,
+    O2N_MV_BAD_ARG = 0x100b,
+    O2N_MV_NO_OUTPUT = 0x100e,
+    O2N_MV_NO_INPUT = 0x1011
+};
 
 #define O2N_MV_FLAG_EOS 4u /* of a packet: the last one */
-
-/* An input that a reset took from the client rests that long (ns): a thread of
-   the client may still be writing to it. */
-#define O2N_MV_STALE_NS 250000000ull
 
 /* events to the game */
 enum {
@@ -82,7 +80,8 @@ void o2n_mv_close(O2nMvCore *c, uint64_t now);
 typedef struct {
     int32_t idx;    /* -1: none can be had, */
     int32_t left;   /* how many more are free */
-    uint64_t again; /* but one at this time; 0: when there is an event */
+    uint64_t again; /* but one at this time, when an input that a reset took has
+                       rested: the client may still write to it. 0: at an event */
 } O2nMvInput;
 O2nMvInput o2n_mv_get_input(O2nMvCore *c, uint64_t now);
 

@@ -31,7 +31,7 @@ typedef void (*NameThread)(void *type, const char *name);
 
 bool vd_event_make(void *ev, const char *what)
 {
-    const uint32_t rc = ((MakeEvent)g_vd.sdk.create_system_event)(ev, CLEAR_MANUAL, false);
+    const uint32_t rc = ((MakeEvent)g_vd.sdk[VD_SDK_create_system_event])(ev, CLEAR_MANUAL, false);
     if (rc) {
         O2N_ERR("vdec: %s: nn::os::CreateSystemEvent failed (0x%x)", what, rc);
     }
@@ -41,8 +41,8 @@ bool vd_event_make(void *ev, const char *what)
 void vd_event_set(void *ev, int what)
 {
     if (ev && what != O2N_VD_EV_KEEP) {
-        ((OnEvent)(what == O2N_VD_EV_SIGNAL ? g_vd.sdk.signal_system_event
-                                            : g_vd.sdk.clear_system_event))(ev);
+        ((OnEvent)(what == O2N_VD_EV_SIGNAL ? g_vd.sdk[VD_SDK_signal_system_event]
+                                            : g_vd.sdk[VD_SDK_clear_system_event]))(ev);
     }
 }
 
@@ -151,7 +151,7 @@ static bool notifier_make(void)
        elsewhere, and its own pages are not accessible then: whole pages. */
     static uint8_t type[0x400] __attribute__((aligned(16)));
     static uint8_t stack[0x8000] __attribute__((aligned(0x1000)));
-    const uint32_t rc = ((MakeThread)g_vd.sdk.create_thread)(type, notifier_main, NULL, stack,
+    const uint32_t rc = ((MakeThread)g_vd.sdk[VD_SDK_create_thread])(type, notifier_main, NULL, stack,
                                                             sizeof(stack), NOTIFIER_PRIORITY);
     if (rc) {
         O2N_ERR("vdec: nn::os::CreateThread for the event notifier: 0x%x; no decoder "
@@ -159,10 +159,10 @@ static bool notifier_make(void)
                 rc);
         return false;
     }
-    if (g_vd.sdk.set_thread_name) {
-        ((NameThread)g_vd.sdk.set_thread_name)(type, "o2n.VdecEvents");
+    if (g_vd.sdk[VD_SDK_set_thread_name]) {
+        ((NameThread)g_vd.sdk[VD_SDK_set_thread_name])(type, "o2n.VdecEvents");
     }
-    ((StartThread)g_vd.sdk.start_thread)(type);
+    ((StartThread)g_vd.sdk[VD_SDK_start_thread])(type);
     O2N_INFO("vdec: event notifier thread made (nn::os priority %d)", NOTIFIER_PRIORITY);
     return true;
 }
@@ -259,7 +259,7 @@ uint32_t vd_spt_create(void *event)
 
 void vd_spt_holder(void *holder, void *e)
 {
-    ((MakeHolder)g_vd.sdk.holder_system_event)(holder, e);
+    ((MakeHolder)g_vd.sdk[VD_SDK_holder_system_event])(holder, e);
 }
 
 /* On the armed list, if that has room. */
@@ -313,7 +313,7 @@ void vd_spt_cancel(void *event)
 
 bool vd_spt_trywait(const void *e)
 {
-    return ((TryWaitEvent)g_vd.sdk.trywait_system_event)((void *)(uintptr_t)e);
+    return ((TryWaitEvent)g_vd.sdk[VD_SDK_trywait_system_event])((void *)(uintptr_t)e);
 }
 
 void vd_spt_destroy(void *event)
@@ -323,7 +323,7 @@ void vd_spt_destroy(void *event)
         vd_hold();
         disarm(e);
         vd_leave();
-        ((OnEvent)g_vd.sdk.destroy_system_event)(e);
+        ((OnEvent)g_vd.sdk[VD_SDK_destroy_system_event])(e);
         e->magic = 0;
     }
 }

@@ -7,7 +7,7 @@
 #include <stdint.h>
 
 #include "o2n/spin.h"
-#include "o2n/vdec.h"
+#include "o2n/player.h"
 #include "o2n/vdec_core.h"
 #include "vpx_player.h"
 
@@ -77,9 +77,16 @@ typedef struct VdDec {
     uint32_t props_early;
 } VdDec;
 
+/* The SDK's functions that are called here, all in nn::os. */
+enum {
+    VD_SDK_create_system_event, VD_SDK_signal_system_event, VD_SDK_clear_system_event,
+    VD_SDK_destroy_system_event, VD_SDK_holder_system_event, VD_SDK_trywait_system_event,
+    VD_SDK_create_thread, VD_SDK_start_thread, VD_SDK_set_thread_name, VD_SDK_COUNT
+};
+
 /* The player. The lock covers all of it but the bytes of packets and pictures. */
 extern struct VdState {
-    O2nVdecSdk sdk;
+    uint64_t sdk[VD_SDK_COUNT]; /* by VD_SDK_*, found by vdec.c's list */
     O2nSpin lk;
     VdDec dec[VD_MAX_DEC];
     VdFrame frame[VD_FRAMES];

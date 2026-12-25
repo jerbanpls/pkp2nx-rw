@@ -256,7 +256,7 @@ static uint32_t finalize(VdType *type)
     ask_worker(d, VD_REQ_FREE, 0, 0);
     /* The place may be another decoder's now. The event is the game's memory, and
        neither the worker nor the notifier uses it any more. */
-    ((void (*)(void *))(uintptr_t)g_vd.sdk.destroy_system_event)(type->event);
+    ((void (*)(void *))(uintptr_t)g_vd.sdk[VD_SDK_destroy_system_event])(type->event);
     type->mark.magic = 0;
     return 0;
 }
@@ -547,7 +547,7 @@ _Static_assert(O2N_ARRAY_SIZE(k_hooks) <= O2N_HOOK_TABLE_MAX, "boot takes no mor
 
 /* The SDK's functions that are called here: all in nn::os. */
 #define OS(rest, field, ...) \
-    {.name = "_ZN2nn2os" rest, .off = offsetof(O2nVdecSdk, field), ##__VA_ARGS__},
+    {.name = "_ZN2nn2os" rest, .off = VD_SDK_##field * sizeof(uint64_t), ##__VA_ARGS__},
 static const O2nHookSym k_needs[] = {
     OS("17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb", create_system_event)
     OS("17SignalSystemEventEPNS0_15SystemEventTypeE", signal_system_event)
@@ -567,6 +567,6 @@ const O2nPlayer g_o2n_vdec_player = {
     .hook_count = O2N_ARRAY_SIZE(k_hooks),
     .needs = k_needs,
     .need_count = O2N_ARRAY_SIZE(k_needs),
-    .sdk = &g_vd.sdk,
+    .sdk = g_vd.sdk,
     .start = vd_worker_start,
 };

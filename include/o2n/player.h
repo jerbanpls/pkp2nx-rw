@@ -17,3 +17,6 @@ typedef struct {
     void *sdk;                /* and where the addresses go before a hook runs */
     bool (*start)(void);      /* starts its worker; before the game's first thread */
 } O2nPlayer;
+
+/* The game's two: its movie player (movie.c) and its video decoder (vdec.c). */
+extern const O2nPlayer g_o2n_movie_player, g_o2n_vdec_player;

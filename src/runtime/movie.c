@@ -100,7 +100,14 @@ static O2nMovieDec *dec_of(const Client *self) {
 
 /* --- the SDK's functions --------------------------------------------------- */
 
-#define SDK(name, result, ...) ((result (*)(__VA_ARGS__))(uintptr_t)g_o2n_movie.sdk.name)
+/* What the hooks use of the SDK, and the class's table: found by k_needs. */
+enum {
+    SDK_vtable, SDK_signal_event, SDK_create_thread, SDK_start_thread, SDK_set_thread_name,
+    SDK_buf_set_data, SDK_buf_set_range, SDK_buf_data, SDK_buf_capacity, SDK_buf_nvn_sync,
+    SDK_md_set_i32, SDK_md_set_rect, SDK_md_find_i32, SDK_COUNT
+};
+static uint64_t g_sdk[SDK_COUNT];
+#define SDK(name, result, ...) ((result (*)(__VA_ARGS__))(uintptr_t)g_sdk[SDK_##name])
 
 /* A buffer object of the client. */
 typedef struct {
@@ -276,7 +283,7 @@ static bool notifier_make(void) {
                 rc);
         return false;
     }
-    if (g_o2n_movie.sdk.set_thread_name)
+    if (g_sdk[SDK_set_thread_name])
         SDK(set_thread_name, void, void *, const char *)(g_notifier_thread, "o2n.MovieEvents");
     SDK(start_thread, void, void *)(g_notifier_thread);
     O2N_INFO("movie: event notifier thread made (nn::os priority %d)", NOTIFIER_PRIO);
@@ -418,7 +425,7 @@ static O2nMovieDec *slot_make(const Client *id, int codec, int mode) {
 /* A constructor has no result: an object without a decoder is refused by each
    method (dec_of). */
 static void hk_ctor(Client *self, int codec, int output, int mode, int prio) {
-    *self = (Client){.vtable = g_o2n_movie.sdk.vtable + 0x10u}; /* behind its two header words */
+    *self = (Client){.vtable = g_sdk[SDK_vtable] + 0x10u}; /* behind its two header words */
     if (!servable(self, codec, output, mode)) return;
     O2nMovieDec *const d = slot_make(self, codec, mode);
     if (!d) return;
@@ -775,7 +782,7 @@ static bool target_draw(O2nMovieDec *d, const uint8_t *nv12, const Target *t, bo
 
 /* The client may wait for this before it uses the picture. */
 static void target_signal(O2nMovieDec *d, const void *buf) {
-    if (!g_o2n_movie.sdk.buf_nvn_sync) return;
+    if (!g_sdk[SDK_buf_nvn_sync]) return;
     void *const sync = SDK(buf_nvn_sync, void *, const void *)(buf);
     if (sync && o2n_nvn_movie_signal(sync) && mv_first(d, MV_TOLD_SYNC))
         MV_ERR(d, "the runtime does not know the sync %p of the output buffer; the client may "
@@ -886,9 +893,9 @@ static const O2nHookDef k_methods[] = {
     METHOD("12GetLastErrorEv", hk_last_error),
 };
 
-/* What these call: its field of O2nMovieSdk, a function or the class's table. */
+/* What these call, functions and the class's table, and where each goes. */
 #define NEEDS(symbol, field, ...) \
-    { .name = symbol, .off = offsetof(O2nMovieSdk, field), ##__VA_ARGS__ }
+    { .name = symbol, .off = SDK_##field * sizeof(g_sdk[0]), ##__VA_ARGS__ }
 static const O2nHookSym k_needs[] = {
     NEEDS("_ZTVN5movie7DecoderE", vtable, .object = true),
     NEEDS("_ZN2nn2os11SignalEventEPNS0_9EventTypeE", signal_event),
@@ -908,4 +915,4 @@ static const O2nHookSym k_needs[] = {
 const O2nPlayer g_o2n_movie_player = {
     .hooks = k_methods, .hook_count = O2N_ARRAY_SIZE(k_methods),
     .needs = k_needs, .need_count = O2N_ARRAY_SIZE(k_needs),
-    .sdk = &g_o2n_movie.sdk, .start = o2n_movie_start};
+    .sdk = g_sdk, .start = o2n_movie_start};

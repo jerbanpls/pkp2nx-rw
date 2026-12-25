@@ -21,14 +21,13 @@
 #include "o2n/gfx.h"
 #include "o2n/loader.h"
 #include "o2n/modhook.h"
-#include "o2n/movie.h"
+#include "o2n/player.h"
 #include "o2n/pinfault.h"
 #include "o2n/reclaim.h"
 #include "o2n/romfs_io.h"
 #include "o2n/romfs_start.h"
 #include "o2n/strip_file.h"
 #include "o2n/stall.h"
-#include "o2n/vdec.h"
 #include "o2n/zram.h"
 
 #define STACK_GUARD 0x4000

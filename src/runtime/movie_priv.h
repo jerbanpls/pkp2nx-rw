@@ -8,8 +8,8 @@
 #include <stdint.h>
 
 #include "o2n/log.h"
-#include "o2n/movie.h"
 #include "o2n/movie_core.h"
+#include "o2n/player.h"
 #include "o2n/spin.h"
 #include "vpx_player.h"
 
@@ -75,7 +75,6 @@ typedef struct O2nMovieDec {
 
 /* The player. */
 extern struct O2nMovieState {
-    O2nMovieSdk sdk;
     O2nMovieDec dec[MV_MAX_DEC];
     VpxWorker worker;
 } g_o2n_movie; /* movie.c */
