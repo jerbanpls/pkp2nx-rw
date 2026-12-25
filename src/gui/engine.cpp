@@ -668,7 +668,7 @@ std::string gui::checkoutSource(const std::string& repo)
         return {};
     const std::string commit = (*note)["commit"].str();
     if (commit.empty())
-        return "an unknown source";
+        return "a source it does not name";
     const auto named = [&note](const char* key) {
         const std::string value = (*note)[key].str();
         return value.empty() ? "?" : value;

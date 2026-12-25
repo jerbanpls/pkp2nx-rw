@@ -435,7 +435,7 @@ std::string gui::copiedText(const GameState& g, const std::string& key)
 {
     const json::Value& result = task(key).result;
     if (result.has("pushed") && result["pushed"].size() == 0) {
-        return "Nothing to copy.";
+        return "Nothing to copy: the card has it all.";
     }
     // The last copy of "everything" is the data; the title was in the one
     // before it.
@@ -540,7 +540,8 @@ void CopyState::add(const std::string& id, const std::string& status, const std:
     }
     all = false;
     any = any || changed;
-    if (id == "code" || id == "title" || id == "ini" || id == "romfs") {
+    // Shaders and movies are not needed for that, and an older part is there too.
+    if (!changed && id != "pack" && id != "movies") {
         starts = false;
     }
     if (changed || removed) {

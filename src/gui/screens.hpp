@@ -56,6 +56,6 @@ void askTrust(const std::string& path, std::function<void()> then);
 
 // ---- Wording ----
 
-std::string joinAnd(const std::vector<std::string>& items);
+std::string joinAnd(const std::vector<std::string>& items); // "A, b and c"
 
 } // namespace o2n::gui

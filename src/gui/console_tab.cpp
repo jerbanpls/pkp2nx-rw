@@ -141,7 +141,7 @@ class ConsoleTab : public brls::Box
 
         auto* r    = formRow("Card folder");
         folderPf   = new desk::PathField(
-            "The SD card, or a folder that stands in for it",
+            "The card's drive, or a folder",
             [this](desk::PathField::Take take) {
                 pick(Pick::Folder, "The SD card", rememberedFolder, take);
             },
@@ -234,7 +234,7 @@ class ConsoleTab : public brls::Box
         modeSeg->setChosen(wayIndex(mode));
         modeStack->showPage(static_cast<size_t>(wayIndex(mode)));
         hostF->setPlaceholder(addressFromEnv() ? "From .env in the checkout"
-                                               : "The address the FTP app shows");
+                                               : "Shown by the FTP app on your Switch");
         hostF->setText(settings().host);
         portF->setText(settings().port);
         userF->setText(settings().user);

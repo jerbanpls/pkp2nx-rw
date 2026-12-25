@@ -476,7 +476,8 @@ class SetupTab : public brls::Box
             key += "sp+";
         else if (sp.ran && !sp.ok)
             key += "sp!";
-        key += "|p" + std::to_string(protocolMinor());
+        // Their rows have one more button once a folder is chosen.
+        key += "|" + settings().output + "|" + settings().work;
         if (devView())
             key += "|dev";
 
@@ -563,16 +564,16 @@ class SetupTab : public brls::Box
             std::vector<std::string> ids;
         };
         std::vector<GroupDef> defs = {
-            {"Build a game's title", "What makes the NSP you install on the console.",
+            {"Titles", "For the title that goes on the home screen.",
              {"keys", "runtime", "hacbrewpack", "switch_tools"}},
-            {"Copy to the console", "", {"console", "settings_app", "usb"}},
-            {"Build shader packs", "The game's shaders, translated for the Switch 1 GPU.",
+            {"Shader packs", "For building a game's shaders ahead of time.",
              {"shader_tools", "dotnet", "shader_python", "memory"}},
-            {"Re-encode movies", "", {"ffmpeg"}},
-            {"Where files go", "Titles and shader packs, and the room to build packs in.",
+            {"Movie packs", "For movies the Switch cannot play as they are.", {"ffmpeg"}},
+            {"Copies to the console", "For Wi-Fi and USB.", {"settings_app", "console", "usb"}},
+            {"Where files go", "Both need a drive with room.",
              {"output", "work"}},
             {"Build PKP2NX itself",
-             "The runtime and the settings app from source, instead of the prebuilt tools.",
+             "Only for changing its source: a release has it built.",
              {"devkitpro", "make", "cmake", "ninja"}},
         };
 

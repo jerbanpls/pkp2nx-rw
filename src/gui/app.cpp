@@ -366,7 +366,7 @@ void gui::askTrust(const std::string& path, std::function<void()> then)
         if (then)
             then();
     };
-    desk::confirm("Use this download?",
+    desk::confirm("Run what was downloaded?",
                   checkoutSource(path) +
                       "\n\nIts scripts run on this computer, with your keyset's path and your "
                       "console's login. Use it only if you trust where it came from.",
