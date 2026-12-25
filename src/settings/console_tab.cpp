@@ -289,7 +289,7 @@ class Shell : public brls::Box
         auto* top = row();
         top->setHeight(68.0f);
         top->setShrink(0.0f);
-        top->setBackgroundColor(nvgRGB(13, 17, 22));
+        top->setBackgroundColor(color.bar);
         top->setPadding(0.0f, 32.0f, 0.0f, 32.0f);
 
         auto* icon = new brls::Image();
@@ -368,7 +368,7 @@ class Shell : public brls::Box
         auto* footer = row();
         footer->setHeight(42.0f);
         footer->setShrink(0.0f);
-        footer->setBackgroundColor(nvgRGB(13, 17, 22));
+        footer->setBackgroundColor(color.bar);
         footer->setPadding(0.0f, 36.0f, 0.0f, 36.0f);
 
         const std::pair<const char*, const char*> hints[] = {

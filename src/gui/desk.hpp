@@ -27,11 +27,13 @@ namespace o2n::desk
 namespace color
 {
 // surfaces
-NVGcolor window(), panel(), field(), hover(), line();
+NVGcolor bar(), window(), panel(), field(), lit(), hover(), line();
 // text, from the strongest to the faintest
 NVGcolor text(), text2(), text3();
-// the accent, under the pointer, and text on it
-NVGcolor accent(), accentHover(), onAccent();
+// the main button, the same under the pointer, and text on it
+NVGcolor action(), actionHover(), onAction();
+// marks and text that stand out
+NVGcolor accent();
 // states
 NVGcolor ok(), warn(), bad();
 // c with its opacity scaled by a

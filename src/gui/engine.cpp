@@ -486,6 +486,7 @@ constexpr struct
     {"threads", &Settings::threads},
     {"memory", &Settings::memory},
     {"best_of_two", &Settings::bestOfTwo},
+    {"look", &Settings::look},
     {"fix_pack", &Settings::fixPack},
     {"experimental", &Settings::experimental},
     {"test_builds", &Settings::testBuilds},

@@ -90,7 +90,7 @@ class Shell : public desk::Root
         setBackgroundColor(desk::color::window());
 
         auto* top = desk::hbox();
-        top->setBackgroundColor(nvgRGB(13, 17, 22));
+        top->setBackgroundColor(desk::color::bar());
         top->setPadding(0.0f, desk::gap::xl, 0.0f, desk::gap::xl);
         top->setHeight(56.0f);
         top->setShrink(0.0f);

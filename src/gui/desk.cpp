@@ -3,6 +3,7 @@
 
 #include "desk.hpp"
 #include "paths.hpp"
+#include "../settings/kit.hpp"
 
 #include <SDL.h>
 #ifdef _WIN32
@@ -27,20 +28,23 @@ using namespace o2n::desk;
 
 namespace o2n::desk::color
 {
-NVGcolor window() { return nvgRGB(17, 21, 27); }
-NVGcolor panel() { return nvgRGB(24, 30, 38); }
-NVGcolor field() { return nvgRGB(32, 40, 52); }
-NVGcolor hover() { return nvgRGBA(255, 255, 255, 13); }
-NVGcolor line() { return nvgRGB(39, 49, 63); }
-NVGcolor text() { return nvgRGB(237, 241, 245); }
-NVGcolor text2() { return nvgRGB(155, 167, 180); }
-NVGcolor text3() { return nvgRGB(104, 117, 132); }
-NVGcolor accent() { return nvgRGB(56, 189, 248); }
-NVGcolor accentHover() { return nvgRGB(96, 204, 250); }
-NVGcolor onAccent() { return nvgRGB(9, 24, 36); }
-NVGcolor ok() { return nvgRGB(52, 211, 153); }
-NVGcolor warn() { return nvgRGB(251, 191, 36); }
-NVGcolor bad() { return nvgRGB(248, 113, 113); }
+NVGcolor bar() { return ui::color.bar; }
+NVGcolor window() { return ui::color.background; }
+NVGcolor panel() { return ui::color.card; }
+NVGcolor field() { return ui::color.raised; }
+NVGcolor lit() { return ui::color.lit; }
+NVGcolor hover() { return alpha(ui::color.text, 0.06f); }
+NVGcolor line() { return ui::color.stroke; }
+NVGcolor text() { return ui::color.text; }
+NVGcolor text2() { return ui::color.secondary; }
+NVGcolor text3() { return ui::color.faint; }
+NVGcolor action() { return ui::color.action; }
+NVGcolor actionHover() { return ui::color.actionLit; }
+NVGcolor onAction() { return ui::color.onAction; }
+NVGcolor accent() { return ui::color.accent; }
+NVGcolor ok() { return ui::color.good; }
+NVGcolor warn() { return ui::color.warn; }
+NVGcolor bad() { return ui::color.bad; }
 
 NVGcolor alpha(NVGcolor c, float a)
 {
@@ -636,7 +640,7 @@ class DialogRoot : public Root
         setHeightPercentage(100.0f);
         setJustifyContent(brls::JustifyContent::CENTER);
         setAlignItems(brls::AlignItems::CENTER);
-        setBackgroundColor(nvgRGBA(5, 8, 10, 150));
+        setBackgroundColor(nvgRGBA(0, 0, 0, 150));
     }
 };
 
@@ -938,8 +942,8 @@ void Root::paintOver(NVGcontext* vg, const Area&)
     if (at.y + at.h > low)
         at.y = std::max(EDGE, g_mouse.y - at.h - EDGE);
 
-    fillBox(vg, at, 6.0f, nvgRGB(44, 53, 59));
-    strokeBox(vg, at, 6.0f, 1.0f, nvgRGB(62, 73, 80));
+    fillBox(vg, at, 6.0f, color::field());
+    strokeBox(vg, at, 6.0f, 1.0f, color::line());
     pen.ink(color::text());
     nvgTextBox(vg, at.x + PAD_X, at.y + PAD_Y, WRAP, say.c_str(), nullptr);
 }
@@ -1190,7 +1194,7 @@ void Button::fit()
 
 namespace
 {
-NVGcolor pressedField() { return nvgRGB(46, 58, 74); }
+NVGcolor pressedField() { return color::line(); }
 } // namespace
 
 Button::Look Button::look(bool over) const
@@ -1200,18 +1204,18 @@ Button::Look Button::look(bool over) const
     if (!enabled)
         return {color::text3(), color::field(), color::line()};
     if (kind == Kind::Primary)
-        return {color::onAccent(), over && !pressed ? color::accentHover() : color::accent()};
+        return {color::onAction(), over && !pressed ? color::actionHover() : color::action()};
 
     const bool danger = kind == Kind::Danger;
     Look usual{danger ? color::bad() : color::text(), color::field(), color::line()};
     if (danger)
         usual.border = color::alpha(color::bad(), 0.45f);
     else if (over)
-        usual.border = nvgRGB(62, 78, 98);
+        usual.border = color::text3();
     if (pressed)
         usual.fill = pressedField();
     else if (over)
-        usual.fill = danger ? color::alpha(color::bad(), 0.14f) : nvgRGB(42, 52, 66);
+        usual.fill = danger ? color::alpha(color::bad(), 0.14f) : color::lit();
     return usual;
 }
 
@@ -1292,20 +1296,20 @@ void Check::paintUnder(NVGcontext* vg, const Area& at)
     const Area box{at.x + 1.0f, at.y + std::floor((at.h - TICK_BOX) / 2.0f), TICK_BOX, TICK_BOX};
     if (checked)
     {
-        fillBox(vg, box, ROUND, a(over ? color::accentHover() : color::accent()));
-        drawGlyph(vg, glyph::TICK, box.x + TICK_BOX / 2, box.middle(), 16.0f, a(color::onAccent()));
+        fillBox(vg, box, ROUND, a(over ? color::actionHover() : color::action()));
+        drawGlyph(vg, glyph::TICK, box.x + TICK_BOX / 2, box.middle(), 16.0f, a(color::onAction()));
     }
     else
     {
-        fillBox(vg, box, ROUND, a(over ? nvgRGB(48, 58, 64) : color::field()));
-        strokeBox(vg, box, ROUND, 1.0f, a(over ? nvgRGB(86, 98, 106) : nvgRGB(70, 82, 90)));
+        fillBox(vg, box, ROUND, a(over ? color::lit() : color::field()));
+        strokeBox(vg, box, ROUND, 1.0f, a(over ? color::text2() : color::text3()));
     }
 }
 
 void Row::paintUnder(NVGcontext* vg, const Area& at)
 {
     if (pressed)
-        fillBox(vg, at, CONTROL_RADIUS, a(nvgRGBA(255, 255, 255, 18)));
+        fillBox(vg, at, CONTROL_RADIUS, a(color::alpha(color::text(), 0.1f)));
     else if (enabled && hovered(this))
         fillBox(vg, at, CONTROL_RADIUS, a(color::hover()));
 }
@@ -1578,12 +1582,12 @@ void TextField::paint(NVGcontext* vg, const Area& at)
     const bool active = typing();
     lastX             = at.x;
 
-    fillBox(vg, at, CONTROL_RADIUS, a(nvgRGB(17, 21, 24)));
+    fillBox(vg, at, CONTROL_RADIUS, a(color::window()));
     NVGcolor border = color::line();
     if (active)
         border = color::accent();
     else if (enabled && hovered(this))
-        border = nvgRGB(70, 82, 89);
+        border = color::text3();
     strokeBox(vg, at.inset(0.5f), CONTROL_RADIUS, active ? 1.5f : 1.0f, a(border));
 
     {
@@ -1688,7 +1692,7 @@ class Segmented::Part : public Button
         if (pressed)
             now.fill = pressedField();
         else if (chosen)
-            now.fill = nvgRGB(40, 50, 64);
+            now.fill = color::lit();
         else if (over)
             now.fill = color::field();
         return now;
@@ -1720,7 +1724,7 @@ float partWidth(const std::vector<std::string>& labels)
 Segmented::Segmented(const std::vector<std::string>& labels, int ch, std::function<void(int)> cb)
     : brls::Box(brls::Axis::ROW), onChange(std::move(cb))
 {
-    giveFrame(this, nvgRGB(17, 21, 24), color::line(), CONTROL_RADIUS + 2.0f);
+    giveFrame(this, color::window(), color::line(), CONTROL_RADIUS + 2.0f);
     setPadding(3.0f, 3.0f, 3.0f, 3.0f);
     setAlignItems(brls::AlignItems::CENTER);
     setAlignSelf(brls::AlignSelf::FLEX_START);
@@ -2018,7 +2022,7 @@ void Dialog::open()
     const bool byEnter = enterYes && look != Kind::Danger;
 
     auto* card = vbox();
-    giveFrame(card, color::panel(), nvgRGB(58, 68, 74), RADIUS);
+    giveFrame(card, color::panel(), color::line(), RADIUS);
     card->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
     card->setWidth(width);
     card->addView(heading(title));

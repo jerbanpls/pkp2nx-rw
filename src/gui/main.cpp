@@ -135,7 +135,7 @@ int main(int argc, char* argv[])
     brls::FontLoader::USER_ICON_PATH = brls::FontLoader::USER_FONT_PATH;
     if (!ui::openWindow(brls::LOCALE_EN_US))
         return EXIT_FAILURE;
-    ui::applyStyle();
+    ui::applyStyle(ui::lookFrom(settings().look));
     desk::install(questionBeforeClosing, gamesShowList);
 
     brls::Application::pushActivity(mainActivity());

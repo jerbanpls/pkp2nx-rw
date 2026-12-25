@@ -14,24 +14,42 @@ namespace o2n::ui
 
 // ---- The look ----
 
-// The colours by what they are for.
+// The colors by what they are for.
 struct Palette
 {
     // surfaces, from the furthest back
-    NVGcolor background = nvgRGB(17, 21, 27);
-    NVGcolor card       = nvgRGB(24, 30, 38);
-    NVGcolor raised     = nvgRGB(32, 40, 52);
-    NVGcolor stroke     = nvgRGB(39, 49, 63);
-    // writing
-    NVGcolor text      = nvgRGB(237, 241, 245);
-    NVGcolor secondary = nvgRGBA(237, 241, 245, 165);
-    // marks
-    NVGcolor accent = nvgRGB(56, 189, 248);
-    NVGcolor good   = nvgRGB(52, 211, 153);
-    NVGcolor warn   = nvgRGB(251, 191, 36);
-    NVGcolor bad    = nvgRGB(248, 113, 113);
+    NVGcolor bar;        // over and beside the page
+    NVGcolor background;
+    NVGcolor card;
+    NVGcolor raised;
+    NVGcolor lit;        // raised, and chosen or under the pointer
+    NVGcolor stroke;
+    // writing, from the strongest to the faintest
+    NVGcolor text;
+    NVGcolor secondary;
+    NVGcolor faint;
+    // the main button: its surface, the same under the pointer, the writing on it
+    NVGcolor action;
+    NVGcolor actionLit;
+    NVGcolor onAction;
+    // marks and writing that stand out on a surface
+    NVGcolor accent;
+    NVGcolor good;
+    NVGcolor warn;
+    NVGcolor bad;
 };
-inline const Palette color;
+// The palette in use. It is filled by applyStyle, so nothing may copy a color before that.
+extern Palette color;
+
+// Which palette: the one the system asks for, or always the same.
+enum class Look
+{
+    System,
+    Light,
+    Dark,
+};
+// "light" and "dark" as they stand in a settings file; anything else is System.
+Look lookFrom(const std::string& word);
 
 // Space at the sides of a page, and inside a card or under a setting.
 constexpr float SIDE  = 88.0f;
@@ -44,8 +62,8 @@ void readArguments(int argc, char* argv[]);
 // Starts borealis with this language and opens the window. False, with a line in the log, when
 // it cannot.
 bool openWindow(const std::string& locale);
-// Gives borealis our colours and sizes. After the window is open and before the first page.
-void applyStyle();
+// Gives borealis our colors and sizes. After the window is open and before the first page.
+void applyStyle(Look look = Look::System);
 
 // ---- Views to build a page from ----
 

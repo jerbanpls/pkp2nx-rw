@@ -134,6 +134,7 @@ class SettingsTab : public brls::Box
     {
         const desk::Page page(this);
         const desk::PageHead head(page.header, "Settings");
+        section(page, "This app")->addView(lookRow());
         addCommunity(section(page, "Community"));
         addShaderPacks(section(page, "Shader packs"));
         section(page, "Games")->addView(choiceRow(EXPERIMENTAL, true, gamesChanged));
@@ -143,6 +144,19 @@ class SettingsTab : public brls::Box
     }
 
   private:
+    static brls::Box* lookRow()
+    {
+        static const std::vector<std::string> WORDS{"", "light", "dark"};
+        const auto now = std::find(WORDS.begin(), WORDS.end(), settings().look);
+        auto* row      = formRow("App colors", true);
+        row->addView(new desk::Segmented({"System", "Light", "Dark"},
+                                         now == WORDS.end() ? 0 : int(now - WORDS.begin()), [](int i) {
+                                             settings().look = WORDS[i];
+                                             saveSettings();
+                                         }));
+        return row;
+    }
+
     static void addCommunity(brls::Box* panel)
     {
         panel->addView(

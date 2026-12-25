@@ -5,12 +5,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // The functions of the header are defined by their full name: one that does not match its
 // declaration does not compile.
 using namespace o2n::ui;
+
+Palette o2n::ui::color;
 
 namespace
 {
@@ -58,41 +64,94 @@ brls::Box* framed(brls::Box* box, float radius, NVGcolor surface, NVGcolor line,
     return box;
 }
 
-// Every colour that is not borealis' own, by the name it has in the theme.
-const std::pair<const char*, NVGcolor> PALETTE[] = {
-    {"o2n/accent", color.accent},
-    {"o2n/on_accent", nvgRGB(9, 24, 36)},
-    {"o2n/raised", color.raised},
-    {"o2n/tonal", nvgRGB(38, 49, 64)},
-    {"o2n/stroke", color.stroke},
-    {"o2n/danger", nvgRGBA(248, 113, 113, 220)},
-    {"o2n/danger_bg", nvgRGBA(248, 113, 113, 42)},
-    {"o2n/danger_fg", color.bad},
-    {"brls/clear", color.background},
-    {"brls/background", color.card},
-    {"brls/text", color.text},
-    {"brls/text_disabled", nvgRGBA(237, 241, 245, 80)},
-    {"brls/backdrop", nvgRGBA(0, 0, 0, 190)},
-    {"brls/accent", color.accent},
-    {"brls/click_pulse", nvgRGBA(56, 189, 248, 40)},
-    {"brls/highlight/background", color.raised},
-    {"brls/highlight/color1", color.accent},
-    {"brls/highlight/color2", nvgRGB(125, 211, 252)},
-    {"brls/applet_frame/separator", color.stroke},
-    {"brls/sidebar/background", nvgRGB(13, 17, 22)},
-    {"brls/sidebar/active_item", color.accent},
-    {"brls/sidebar/separator", color.stroke},
-    {"brls/header/border", color.stroke},
-    {"brls/header/rectangle", color.accent},
-    {"brls/header/subtitle", color.secondary},
-    {"brls/button/primary_enabled_background", color.accent},
-    {"brls/button/primary_enabled_text", nvgRGB(9, 24, 36)},
-    {"brls/button/default_enabled_background", color.raised},
-    {"brls/button/default_enabled_text", color.text},
-    {"brls/button/enabled_border_color", color.stroke},
-    {"brls/list/listItem_value_color", color.accent},
-    {"brls/spinner/bar_color", color.accent},
+const Palette LIGHT = {
+    nvgRGB(217, 234, 232), nvgRGB(238, 247, 246), nvgRGB(255, 255, 255), nvgRGB(222, 237, 235),
+    nvgRGB(200, 224, 221), nvgRGB(190, 212, 210),
+    nvgRGB(8, 49, 58), nvgRGB(66, 97, 104), nvgRGB(92, 119, 125),
+    nvgRGB(255, 107, 74), nvgRGB(255, 130, 101), nvgRGB(43, 13, 5),
+    nvgRGB(11, 85, 99), nvgRGB(14, 107, 70), nvgRGB(138, 84, 0), nvgRGB(179, 38, 30),
 };
+const Palette DARK = {
+    nvgRGB(5, 24, 29), nvgRGB(7, 31, 37), nvgRGB(15, 49, 58), nvgRGB(24, 67, 80),
+    nvgRGB(33, 84, 98), nvgRGB(39, 80, 91),
+    nvgRGB(234, 247, 246), nvgRGB(166, 196, 200), nvgRGB(128, 160, 165),
+    nvgRGB(255, 124, 94), nvgRGB(255, 148, 122), nvgRGB(43, 13, 5),
+    nvgRGB(127, 224, 210), nvgRGB(110, 220, 160), nvgRGB(255, 200, 87), nvgRGB(255, 157, 146),
+};
+
+NVGcolor thin(NVGcolor c, float opacity)
+{
+    c.a *= opacity;
+    return c;
+}
+
+// Every color that is not borealis' own, by the name it has in the theme.
+std::vector<std::pair<const char*, NVGcolor>> themeOf(const Palette& p)
+{
+    return {
+        {"o2n/accent", p.action},
+        {"o2n/on_accent", p.onAction},
+        {"o2n/raised", p.raised},
+        {"o2n/tonal", p.lit},
+        {"o2n/stroke", p.stroke},
+        {"o2n/danger", thin(p.bad, 0.86f)},
+        {"o2n/danger_bg", thin(p.bad, 0.16f)},
+        {"o2n/danger_fg", p.bad},
+        {"brls/clear", p.background},
+        {"brls/background", p.card},
+        {"brls/text", p.text},
+        {"brls/text_disabled", thin(p.text, 0.4f)},
+        {"brls/backdrop", nvgRGBA(0, 0, 0, 170)},
+        {"brls/accent", p.accent},
+        {"brls/click_pulse", thin(p.accent, 0.16f)},
+        {"brls/highlight/background", p.raised},
+        {"brls/highlight/color1", p.accent},
+        {"brls/highlight/color2", p.action},
+        {"brls/applet_frame/separator", p.stroke},
+        {"brls/sidebar/background", p.bar},
+        {"brls/sidebar/active_item", p.accent},
+        {"brls/sidebar/separator", p.stroke},
+        {"brls/header/border", p.stroke},
+        {"brls/header/rectangle", p.accent},
+        {"brls/header/subtitle", p.secondary},
+        {"brls/button/primary_enabled_background", p.action},
+        {"brls/button/primary_enabled_text", p.onAction},
+        {"brls/button/default_enabled_background", p.raised},
+        {"brls/button/default_enabled_text", p.text},
+        {"brls/button/enabled_border_color", p.stroke},
+        {"brls/list/listItem_value_color", p.accent},
+        {"brls/spinner/bar_color", p.accent},
+    };
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+// Whether the desktop asks for dark; borealis does not know it here. The portal answers
+// "(<<uint32 1>>,)" for dark, 2 for light and 0 for no wish. Without an answer it is light, as
+// with borealis on the other systems.
+bool desktopIsDark()
+{
+    FILE* answer = popen("timeout 2 gdbus call --session --timeout 1 "
+                         "--dest org.freedesktop.portal.Desktop "
+                         "--object-path /org/freedesktop/portal/desktop "
+                         "--method org.freedesktop.portal.Settings.Read "
+                         "org.freedesktop.appearance color-scheme 2>/dev/null", "r");
+    if (!answer)
+        return false;
+    char line[128] = "";
+    const bool said = fgets(line, sizeof(line), answer) != nullptr;
+    pclose(answer);
+    return said && std::strstr(line, "uint32 1");
+}
+#endif
+
+bool systemIsDark()
+{
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (!std::getenv("BOREALIS_THEME"))
+        return desktopIsDark();
+#endif
+    return brls::Application::getThemeVariant() == brls::ThemeVariant::DARK;
+}
 
 } // namespace
 
@@ -115,7 +174,12 @@ bool o2n::ui::openWindow(const std::string& locale)
     return true;
 }
 
-void o2n::ui::applyStyle()
+Look o2n::ui::lookFrom(const std::string& word)
+{
+    return word == "light" ? Look::Light : word == "dark" ? Look::Dark : Look::System;
+}
+
+void o2n::ui::applyStyle(Look look)
 {
     brls::Style st = brls::getStyle();
     st.addMetric("brls/button/corner_radius", 24.0f);
@@ -131,10 +195,14 @@ void o2n::ui::applyStyle()
     st.addMetric("brls/tab_frame/content_padding_top_bottom", 0.0f);
     st.addMetric("brls/header/font_size", 19.0f);
 
+    const bool dark = look == Look::System ? systemIsDark() : look == Look::Dark;
+    color           = dark ? DARK : LIGHT;
+    // Both of borealis' themes get it, as other parts of borealis ask for the one in use.
     for (brls::Theme theme : {brls::Theme::getDarkTheme(), brls::Theme::getLightTheme()})
-        for (const auto& [name, value] : PALETTE)
+        for (const auto& [name, value] : themeOf(color))
             theme.addColor(name, value);
-    brls::Application::getPlatform()->setThemeVariant(brls::ThemeVariant::DARK);
+    brls::Application::getPlatform()->setThemeVariant(dark ? brls::ThemeVariant::DARK
+                                                           : brls::ThemeVariant::LIGHT);
 }
 
 brls::Box* o2n::ui::column(Views inside)

@@ -69,6 +69,9 @@ struct Settings
     std::string testBuilds;
     std::string autoUpdate;
 
+    // "light" or "dark"; empty: as the system.
+    std::string look;
+
     // "dev": Setup shows every part. Empty: what a player needs.
     std::string view;
 };
