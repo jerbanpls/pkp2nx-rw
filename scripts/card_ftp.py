@@ -30,9 +30,12 @@ def connect_from_env():
     except UnicodeError:  # a name that can be no address, before any lookup
         raise CardError("%s is not an address. Enter the one the FTP app on the console shows."
                         % host) from None
+    except ConnectionRefusedError as e:
+        raise CardError("cannot reach the console: something is at that address, but no FTP app on "
+                        "port %d. Open the FTP app and compare the address it shows." % port) from e
     except OSError as e:
-        raise CardError("cannot reach %s:%d (%s). Is the FTP app running on the console?" %
-                        (host, port, e))
+        raise CardError("cannot reach the console: nothing answers at its address, port %d. Is it "
+                        "awake, on the same network, and its FTP app open?" % port) from e
     link.login(env("O2N_FTP_USER", "anonymous"), env("O2N_FTP_PASS", ""))
     link.set_pasv(True)
     return link

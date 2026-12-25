@@ -102,6 +102,14 @@ def _local(folder):
     return sorted(rows, key=lambda row: (-row["time"], row["name"]))
 
 
+def _tidy(folder):
+    """A copy that was stopped leaves its half file: no backup, so it goes."""
+    for name in os.listdir(folder):
+        if name.endswith(".part") and usable(name[:-len(".part")]):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(folder, name))
+
+
 def cmd_saves_here(args):
     core.usage(args, 1, "usage: saves-here <folder>")
     return {"dir": args[0], "here": _local(args[0])}
@@ -207,6 +215,7 @@ def cmd_save_get(args, via):
             raise core.Failure("gone", "That backup is not on the console any more.",
                                "Read the list again.")
         os.makedirs(folder, exist_ok=True)
+        _tidy(folder)
         total, done = sum(r["bytes"] for r in todo), 0
         if shutil.disk_usage(folder).free < total + _SPARE:
             raise core.Failure("no_room", "This PC does not have enough free space for the backups.",

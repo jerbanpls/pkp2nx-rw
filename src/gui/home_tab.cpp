@@ -288,6 +288,9 @@ Now prepareNow(const GameState& g, const std::string& step)
     if (failed(last) || jobFailed)
         return wrong("Preparing stopped", failed(last) ? errorText(last) : tidy(sentence(stopped)),
                      {"Try again", go.act}, details(folder));
+    if (step == "shaders" && g.all["job"]["state"].str() == "stopped")
+        return next("Preparing is paused", "The shader pack goes on where it stopped.", {"Continue", go.act},
+                    details(folder));
     return next("Prepare " + g.name(),
                 "PKP2NX makes the files your Switch needs from your dump. The first time takes a while; you can stop "
                 "and go on later.",

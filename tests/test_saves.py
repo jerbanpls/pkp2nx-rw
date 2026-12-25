@@ -82,6 +82,14 @@ class Saves(unittest.TestCase):
                 self.assertTrue(all(r["kept"] for r in data["card"]))
                 self.assertEqual(self.run_engine("save-get", self.pc)["copied"], [])
 
+    def test_the_half_file_of_a_stopped_copy_goes(self):
+        self.pc.mkdir(parents=True)
+        (self.pc / (MORNING + ".part")).write_bytes(b"half")
+        (self.pc / "notes.part").write_bytes(b"not ours")
+        self.run_engine("save-get", self.pc)
+        self.assertEqual(self.on_pc(), {MORNING: self.morning, EVENING: self.evening,
+                                        "notes.part": b"not ours"})
+
     def test_another_backup_of_the_same_name_is_kept_too(self):
         self.pc.mkdir(parents=True)
         (self.pc / EVENING).write_bytes(b"something else")

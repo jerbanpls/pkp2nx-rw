@@ -301,5 +301,10 @@ def _setup_step(name, argv, fix):
     for line in said:
         core.say(line)
     if ran.returncode:
-        why = said[-1] if said else "exit %d" % ran.returncode
+        # pip's own reason stands above its closing drawing and its notices.
+        reasons = [line.strip() for line in said if line.strip().startswith("ERROR: ")]
+        why = reasons[-1][7:] if reasons else said[-1] if said else "exit %d" % ran.returncode
+        if "Failed building wheel" in why:
+            fix = ("That package has nothing ready for Python %d.%d, and this PC cannot build it. "
+                   "Install Python 3.12 and set its path under Setup." % sys.version_info[:2])
         raise core.Failure("setup_failed", core.redact("%s failed: %s" % (name, why)), fix)

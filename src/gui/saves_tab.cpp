@@ -100,6 +100,10 @@ class SavesTab : public brls::Box
                 // The engine's greeting comes with its first answer, whatever that is about.
                 if (key.empty() || key == "doctor" || key == "saves-here" || isCardTask(key))
                     refresh();
+                // Stopped or failed on the way: what was copied until then is here.
+                const Task& t = task("saves");
+                if (key == "saves" && t.ran && !t.running && !t.ok && !running("saves-here"))
+                    listSavesHere();
             });
         if (savesOffered())
         {
@@ -196,7 +200,9 @@ class SavesTab : public brls::Box
         if (!cardRead())
             return "PKP2NX and JKSV backups on your Switch, copied and checked.";
         const auto fresh = std::count_if(all.begin(), all.end(), [](const Backup& b) { return !b.here; });
-        return fresh ? count(static_cast<size_t>(fresh)) + " only on your Switch." : "Every backup on your Switch is here too.";
+        const std::string left =
+            fresh ? count(static_cast<size_t>(fresh)) + " only on your Switch." : "Every backup on your Switch is here too.";
+        return !t.running && t.trouble.code == "stopped" ? "Stopped. " + left : left;
     }
 
     static std::string whereIs(const Backup& b)
