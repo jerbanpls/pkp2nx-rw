@@ -234,7 +234,7 @@ static void nv12_to_pixels(const O2nNv12 *from, const O2nRgba *to, O2nYuvColours
         (void)fast;
 #endif
         for (; col < ow; col++) {
-            int pair = smaller(col & ~1, w - 2);
+            int pair = smaller(col & ~1, (w / 2 - 1) * 2);
             int u = chroma[pair] - 128, v = chroma[pair + 1] - 128;
             int y = (luma[col] - t.black) * t.y;
             uint8_t r = quantize(y + v * t.rv);

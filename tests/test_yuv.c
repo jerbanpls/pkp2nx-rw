@@ -105,9 +105,21 @@ static void layout(void)
         }
     }
 }
+/* The last column of an odd width has the colour of the pair before it. */
+static void odd_width(void)
+{
+    uint8_t p[5*2+5],d[5*2*4];
+    memset(p,120,10);
+    for(int k=0;k<2;k++){p[10+2*k]=90;p[10+2*k+1]=200;}
+    p[14]=7; /* no pair has this byte */
+    const O2nNv12 from={p,5,2};
+    const O2nRgba to={d,5,2,false};
+    o2n_nv12_to_rgba(&from,&to,(O2nYuvColours){true,false});
+    for(int k=1;k<10;k++)CHECK(!memcmp(d,d+4*k,4));
+}
 int main(void)
 {
-    headers();layout();rgba();
+    headers();layout();rgba();odd_width();
     CHECK(o2n_yuv_selftest()==0);
     if(failures)return 1;
     puts("YUV_PASS");
