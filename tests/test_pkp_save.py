@@ -92,5 +92,68 @@ class Pull(Case):
         self.assertIn("damaged on the card: a.zip", said)
 
 
+class Choosing(Case):
+    """What make-zip, extract and to-emulator take for a save."""
+
+    def setUp(self):
+        super().setUp()
+        self.header = self.tmp / "header.zip"
+        backup(self.header, 9)
+        self.out = self.tmp / "out.zip"
+
+    def save(self, name, seed, files=GAME_FILES):
+        for n in ("G00", "S00"):
+            (self.tmp / name / n).mkdir(parents=True)
+        for n in files:
+            (self.tmp / name / n).write_bytes(random.Random(seed).randbytes(1000))
+        return self.tmp / name
+
+    def make(self, source):
+        self.out.unlink(missing_ok=True)
+        return self.run_tool("make-zip", source, "--header", self.header, "--out", self.out)
+
+    def made(self):
+        with zipfile.ZipFile(self.out) as z:
+            return z.read(GAME_FILES[0])
+
+    def test_a_save_without_the_games_data_is_refused(self):
+        emulator = self.save("emulator", 5)
+        before = (emulator / GAME_FILES[0]).read_bytes()
+        backup(self.tmp / "half.zip", 1, files=GAME_FILES[1:])
+        empty = self.save("empty", 1)
+        (empty / GAME_FILES[0]).write_bytes(b"")
+        for source in (self.save("half", 1, GAME_FILES[1:]), empty, self.tmp / "half.zip"):
+            code, said = self.make(source)
+            self.assertEqual((code, self.out.exists()), (1, False), said)
+            self.assertIn("no whole Pokopia save", said)
+            self.assertEqual(self.run_tool("to-emulator", source, emulator)[0], 1)
+        self.assertEqual((emulator / GAME_FILES[0]).read_bytes(), before)
+        self.assertEqual([p.name for p in self.tmp.glob("emulator*")], ["emulator"])
+
+    def test_one_of_several_is_never_picked(self):
+        one, two = self.save("players/1/save", 1), self.save("players/2/save", 2)
+        code, said = self.make(self.tmp / "players")
+        self.assertEqual((code, self.out.exists()), (1, False), said)
+        self.assertIn(str(one), said)
+        self.assertIn(str(two), said)
+        code, said = self.make(self.tmp / "players/2")
+        self.assertEqual((code, self.made()), (0, (two / GAME_FILES[0]).read_bytes()))
+        self.assertIn("Using the save in %s" % two, said)
+        both = self.tmp / "both.zip"
+        backup(both, 3, tops=("1/", "2/save/"))
+        code, said = self.make(both)
+        self.assertEqual((code, self.out.exists()), (1, False))
+        self.assertIn("2/save", said)
+
+    def test_a_save_beside_an_empty_one_is_taken(self):
+        self.save("players/1", 1, ())
+        self.save("players/2", 2)
+        self.assertEqual(self.make(self.tmp / "players")[0], 0)
+        for top in ("", "0/save/"):
+            backup(self.tmp / "in.zip", 4, tops=(top,))
+            self.assertEqual(self.make(self.tmp / "in.zip")[0], 0)
+            self.assertEqual(self.made(), random.Random(4).randbytes(100000))
+
+
 if __name__ == "__main__":
     unittest.main()
