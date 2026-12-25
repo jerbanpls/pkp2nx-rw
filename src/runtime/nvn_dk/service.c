@@ -167,7 +167,7 @@ static void hang_records(uint32_t qi)
 {
     const QueueRing *const r = &g_rings[qi];
     const uint32_t passed = newest_passed(r, r->seq);
-    if (qi >= FR_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
+    if (qi >= DIAG_QUEUES || passed == ~0u || passed + 1 >= r->seq || list_passed(r, passed + 1)) {
         return;
     }
     const uint64_t done = r->list_rec[passed % PROG_N];

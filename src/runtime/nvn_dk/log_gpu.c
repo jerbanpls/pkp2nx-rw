@@ -283,7 +283,7 @@ static void rb_stall_where(void)
              "%s",
              state < 3 ? k_state[state] : "in no known state", UL(g_rb.frame), g_rb.n,
              g_shot.armed ? "waiting for the GPU" : "not waiting");
-    for (uint32_t qi = 0; state && g_rb.block && qi < PASS_QUEUES; qi++) {
+    for (uint32_t qi = 0; state && g_rb.block && qi < DIAG_QUEUES; qi++) {
         if (g_rb.fenced[qi]) {
             rb_stall_queue(qi, g_rb.n);
         }

@@ -547,7 +547,7 @@ uint32_t o2n_nvn_window_flush(void *ctx)
 static void stall_dump(void)
 {
     enum { BACK = 120 };
-    for (uint32_t i = 0; i < FR_QUEUES; i++) {
+    for (uint32_t i = 0; i < DIAG_QUEUES; i++) {
         const NvnQueueHost *q = &g_nvn.queues[i];
         if (q->q && q->records) {
             const uint64_t first = q->records > BACK ? q->records - BACK : 1;
