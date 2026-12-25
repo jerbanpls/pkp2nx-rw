@@ -36,7 +36,6 @@ static void ds_collect(uint64_t age)
         .n = g_ds.n, .ts = ts, .start = g_ds.start, .draw = g_ds.ent, .ctr = counters};
     const bool read = o2n_dt_charge(&g_ds.dt, &stamps);
     if (read || age > FP_RING) {
-        g_ds.marks_read += read ? g_ds.n : 0;
         g_ds.dropped += !read;
         g_ds.state = DS_IDLE;
     }
@@ -129,10 +128,9 @@ static void ds_window_log(void)
                   "a timestamp at each draw. They had %lu marks each, which slow them: the GPU "
                   "was busy for %lu.%02lu ms a frame. %lu draws were not timed; dropped so far: "
                   "%lu frames",
-                  UL(nf), UL(g_ds.marks_read / nf), HUNDREDTHS(gpu_ms100(t->busy, nf)), UL(t->lost),
+                  UL(nf), UL(t->marks / nf), HUNDREDTHS(gpu_ms100(t->busy, nf)), UL(t->lost),
                   UL(g_ds.dropped));
     ds_draws_log(t, nf);
     ds_passes_log(t, nf);
     o2n_dt_reset(t, fp_keep_after());
-    g_ds.marks_read = 0;
 }

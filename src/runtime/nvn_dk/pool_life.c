@@ -459,7 +459,6 @@ static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uin
 {
     pool_attr_check(slot, (uint64_t)(uintptr_t)h->cpu, h->size, flags);
     g_nvn.pool_bytes += h->size;
-    g_nvn.pools_made++;
     pool_open_done(slot, h, mb, dkMemBlockGetGpuAddr(mb));
     O2N_INFO("NVN: memory pool %u is at GPU 0x%lx (0x%lx bytes, flags 0x%x); in all %lu MiB in "
              "memory blocks and %lu MiB of lazy memory mapped",

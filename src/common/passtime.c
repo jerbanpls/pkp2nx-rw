@@ -459,6 +459,7 @@ bool o2n_dt_charge(O2nDrawTable *t, const O2nDrawStamps *s)
     const uint64_t *const ts = s->ts;
     if (!s->n || !ts[s->n-1]) return false;
     ++t->frames;
+    t->marks += s->n;
     unsigned first = 0; /* stamp of the submit */
     for (unsigned i=1; i<=s->n; ++i) {
         if (i == s->n || s->start[i]) {
@@ -481,7 +482,7 @@ bool o2n_dt_charge(O2nDrawTable *t, const O2nDrawStamps *s)
 
 void o2n_dt_reset(O2nDrawTable *t, uint64_t keep_after)
 {
-    t->lost = t->frames = t->busy = 0;
+    t->lost = t->frames = t->marks = t->busy = 0;
     for (unsigned i=0; i<O2N_DT_ENTRIES; ++i) {
         O2nDrawEnt *e = t->e+i;
         if (e->last < keep_after) e->used = false;

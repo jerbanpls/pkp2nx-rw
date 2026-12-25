@@ -80,13 +80,13 @@ int main(int argc, char **argv)
     uint16_t ids[]={x,y,O2N_DT_NONE,y,O2N_DT_NONE,x,O2N_DT_NONE,y,O2N_DT_NONE},rank[4];
     bool start[]={true,false,false,true,false,true,false,true,false};
     CHECK(o2n_dt_charge(&d,&(O2nDrawStamps){9,ts,start,ids,counters}));
-    CHECK(d.frames==1 && d.busy==27 && d.e[x].ticks==7 && d.e[y].draws==3);
+    CHECK(d.frames==1 && d.marks==9 && d.busy==27 && d.e[x].ticks==7 && d.e[y].draws==3);
     CHECK(o2n_dt_order(&d,rank,4)==2 && rank[0]==y);
     static O2nDrawPasses sums;
     o2n_dt_by_pass(&d,&sums);
     CHECK(sums.count==2 && sums.ticks==27 && sums.pass[0].pass==b && sums.pass[0].ticks==20);
     o2n_dt_reset(&d,2);
-    CHECK(!d.frames && !d.e[x].used && d.e[y].used && !d.e[y].ticks);
+    CHECK(!d.frames && !d.marks && !d.e[x].used && d.e[y].used && !d.e[y].ticks);
     CHECK(o2n_gpu_ticks_to_ns(384)==625);
     if (failures) return 1;
     puts("PASSTIME_PASS");
