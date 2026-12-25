@@ -151,7 +151,9 @@ static bool lay_out_modules(void)
         if (!good) {
             return boot_fail("%s: %s", name, why);
         }
-        o2n_layout_add(&g_boot.lay, name, &header);
+        if (!o2n_layout_add(&g_boot.lay, name, &header)) {
+            return boot_fail("%s: too many modules", name);
+        }
     }
     return true;
 }
@@ -205,7 +207,7 @@ static bool load_module(const O2nModuleLayout *ml, uint64_t *patch_words)
 static void reserve_recording(void)
 {
     const uint64_t with = g_boot.extra + O2N_VIDEO_CAPTURE_BYTES;
-    const Result rc = o2n_heap_set_extra(with, NULL);
+    const Result rc = o2n_heap_set_extra(with);
     if (R_FAILED(rc)) {
         O2N_ERR("video_capture: no 0x%lx bytes for the recording buffer (0x%x); recording is "
                 "off",
@@ -224,11 +226,12 @@ static bool fill_modules(uint64_t bytes, uint64_t *patch_words)
 {
     const O2nArenaLayout *lay = &g_boot.lay;
     g_boot.extra = O2N_ALIGN_UP(bytes, O2N_HEAP_ALIGN);
-    const Result rc = o2n_heap_set_extra(g_boot.extra, &g_boot.src);
+    const Result rc = o2n_heap_set_extra(g_boot.extra);
     if (R_FAILED(rc)) {
         return boot_fail("heap for 0x%lx bytes of modules: 0x%x", LU(g_boot.extra), rc);
     }
     g_boot.heap = true;
+    g_boot.src = o2n_heap_at(O2N_LAUNCHER_HEAP);
     memset((void *)g_boot.src, 0, bytes);
     g_boot.opt.gate_entry = (uint64_t)(uintptr_t)&o2n_svc_trampoline;
     g_boot.opt.scale_ticks = g_boot.npdm.switch2;
@@ -250,7 +253,7 @@ static bool add_patch_area_and_stack(uint64_t used)
     g_boot.stack_size = O2N_ALIGN_UP(asked ? asked : STACK_DEFAULT, 0x1000);
     const uint64_t bytes = O2N_ALIGN_UP(lay->total_size + g_boot.stack_size, O2N_HEAP_ALIGN);
     if (bytes > g_boot.extra) {
-        const Result rc = o2n_heap_set_extra(bytes, NULL);
+        const Result rc = o2n_heap_set_extra(bytes);
         if (R_FAILED(rc)) {
             return boot_fail("heap for patch area and stack (0x%lx bytes): 0x%x", LU(bytes), rc);
         }
@@ -271,8 +274,7 @@ bool boot_load_modules(void)
     boot_log_memory("before load");
     o2n_logfile_pump();
 
-    const O2nModuleLayout *last = &lay->mod[lay->count - 1];
-    const uint64_t modules = last->offset + last->size;
+    const uint64_t modules = lay->total_size; /* so far */
     if (!fill_modules(modules, &patch_words)) {
         return false;
     }

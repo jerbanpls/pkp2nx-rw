@@ -434,7 +434,7 @@ static bool hls_send_file(void)
     for (uint32_t i = 0; i < n; i++) {
         d->size += g_hls.seg[i].size;
     }
-    o2n_snprintf(d->path, sizeof(d->path), "%s/hl-snap.bin", o2n_log_dir());
+    o2n_log_path(d->path, sizeof(d->path), "hl-snap.bin");
     if (!o2n_diagfile_post(d)) {
         O2N_ERR("NVN hl: no room left in the queue of diagnostic files; %s is not written",
                 d->path);

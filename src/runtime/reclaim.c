@@ -601,7 +601,7 @@ const O2nReclaimOps *o2n_reclaim_ops(void)
 static Run g_held_room[MAX_HELD];
 static RunList g_held = {.at = g_held_room, .room = MAX_HELD};
 
-static void held_range(void *ctx, uint64_t addr, uint64_t size)
+static void held_range(void *ctx, const O2nGateNamer *who, uint64_t addr, uint64_t size)
 {
     keep_range(NULL, addr, size);
     if (g_own_on && size) {
@@ -944,8 +944,6 @@ static void scan_quiet(uint64_t want)
              LU(k_light.gap_ns / MS(1)), LU(O2N_RPACE_LIGHT >> 20),
              LU(k_background.pause_ns / MS(1)), LU(k_background.gap_ns / MS(1)));
 }
-
-extern uint64_t g_o2n_launcher_tid;
 
 /* Announces a step before its first run. Only the launcher thread writes the
    log file, so there the line reaches the card at once. */

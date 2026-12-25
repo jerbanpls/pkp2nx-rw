@@ -116,11 +116,11 @@ static FILE *open_unbuffered(const char *path)
     return f;
 }
 
-/* Logs and captures go to the game's log folder (o2n_log_dir). */
+/* Logs and captures go to the game's log folder (o2n_log_path). */
 static FILE *log_fopen(const char *name, const char *mode)
 {
     char where[O2N_PATH_MAX];
-    const int n = snprintf(where, sizeof(where), "%s/%s", o2n_log_dir(), name);
+    const int n = o2n_log_path(where, sizeof(where), "%s", name);
     return n > 0 ? fopen(where, mode) : NULL;
 }
 

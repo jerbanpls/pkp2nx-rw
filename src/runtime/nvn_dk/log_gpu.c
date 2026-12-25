@@ -372,7 +372,7 @@ static void fp_cmdmem_log(void)
 /* The game threads add these up in the gate. */
 static void fp_lock_spin_log(uint64_t n)
 {
-    if (g_o2n_lock_spin_mode == O2N_LOCK_SPIN_OFF) {
+    if (g_o2n_lock_spin.mode == O2N_LOCK_SPIN_OFF) {
         return;
     }
     static uint64_t last[5];
@@ -382,7 +382,7 @@ static void fp_lock_spin_log(uint64_t n)
     const uint64_t freed = grown_at(&last[2], &g->lock_spin_freed);
     const uint64_t moved = grown_at(&last[3], &g->lock_spin_moved);
     const uint64_t ticks = grown_at(&last[4], &g->lock_spin_ticks);
-    const bool on = __atomic_load_n(&g_o2n_lock_spin_on, __ATOMIC_RELAXED);
+    const bool on = __atomic_load_n(&g_o2n_lock_spin.on, __ATOMIC_RELAXED);
     /* scripts/pacing.py reads the first part. */
     O2N_INFO_LONG("frame pacing: lock spin: %lu.%lu ms a frame checking on all threads; it was %s "
                   "in these frames (lock_spin %s). The game waited for a lock %lu.%lu times a "
@@ -390,7 +390,7 @@ static void fp_lock_spin_log(uint64_t n)
                   "%lu.%lu came free without a kernel wait, %lu.%lu got another owner (the game's "
                   "own loop then looks again)",
                   TENTHS(ms10(ticks, n)), on ? "on" : "off",
-                  mode_name(g_o2n_lock_spin_mode, O2N_LOCK_SPIN_OFF, O2N_LOCK_SPIN_ALTERNATE),
+                  mode_name(g_o2n_lock_spin.mode, O2N_LOCK_SPIN_OFF, O2N_LOCK_SPIN_ALTERNATE),
                   TENTHS(locks * 10 / n), TENTHS(spins * 10 / n), TENTHS(freed * 10 / n),
                   TENTHS(moved * 10 / n));
 }

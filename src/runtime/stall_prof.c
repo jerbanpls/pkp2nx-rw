@@ -202,7 +202,7 @@ static uint32_t place_of(const Sample *s)
     if (pc >= svcs && pc < svcs + O2N_SVC_TABLE_BYTES) {
         return IN_SVC;
     }
-    if (pc >= g_o2n_self_start && pc < g_o2n_self_end) {
+    if (pc >= g_o2n_self.start && pc < g_o2n_self.end) {
         for (uint32_t i = 0; i < s->nret; i++) {
             if (s->ret[i] == (uint64_t)(uintptr_t)o2n_svc_trampoline_ret) {
                 return IN_GATE;
@@ -492,7 +492,7 @@ void prof_final(uint32_t base)
 #define PLAY_FRAMES 600u
 #define PLAY_BUSY 4u /* game threads besides the presenting one */
 #define PLAY_MODULES 6u
-#define PLAY_FILE "play-profile.txt" /* in o2n_log_dir() */
+#define PLAY_FILE "play-profile.txt" /* in the log folder */
 
 enum { SERVICE, PRESENTER, BUSY, PLAY_THREADS = BUSY + PLAY_BUSY };
 
@@ -721,7 +721,7 @@ static void play_write_file(uint32_t from, uint32_t to)
         return;
     }
     char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/%s", o2n_log_dir(), PLAY_FILE);
+    o2n_log_path(path, sizeof(path), PLAY_FILE);
     FILE *f = fopen(path, started ? "a" : "w");
     if (!f) {
         return;

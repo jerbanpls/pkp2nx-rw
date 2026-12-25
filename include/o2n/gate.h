@@ -132,15 +132,21 @@ typedef struct {
     uint64_t sleep_ns; /* their total */
 } O2nGateSleeps;
 
-typedef void (*O2nGateRangeFn)(void *ctx, uint64_t addr, uint64_t size);
+/* lock_spin: look at a game lock before waiting for it (o2n/lockspin.h). */
+typedef struct {
+    uint32_t mode; /* the setting, O2N_LOCK_SPIN_* */
+    bool on;       /* in effect now; changes while the game runs */
+} O2nLockSpin;
 
 /* Which call keeps the memory, for a report. */
 typedef struct {
-    /* as o2n_gate_inflight_namer() fills it */
-    uint32_t svc;      /* call number */
+    uint32_t svc;      /* call number; 0: held, no call's */
     uint32_t kind;     /* O2N_GATE_NAMED_* */
     uint64_t owner;    /* thread */
 } O2nGateNamer;
+
+typedef void (*O2nGateRangeFn)(void *ctx, const O2nGateNamer *who, uint64_t addr,
+                               uint64_t size);
 
 /* Physical memory the game maps itself. */
 typedef struct {
@@ -168,8 +174,7 @@ extern O2nStopInfo g_o2n_stop;
 extern O2nGatePhys g_o2n_gate_phys;
 extern O2nGateStats g_o2n_gate_stats;
 extern O2nGateSleeps g_o2n_gate_sleeps;
-extern uint32_t g_o2n_lock_spin_mode;    /* the setting */
-extern bool g_o2n_lock_spin_on;          /* in effect now */
+extern O2nLockSpin g_o2n_lock_spin;
 
 /* TLS values of the frame and feed threads, and their waits */
 extern uint64_t g_o2n_frame_tls;
@@ -178,7 +183,7 @@ extern uint64_t g_o2n_feed_tls;        /* the feed thread */
 extern O2nFrameWaits g_o2n_feed_waits;
 
 extern uint64_t g_o2n_hid_shmem;         /* where input is mapped */
-extern uint64_t g_o2n_self_start, g_o2n_self_end; /* our own code */
+extern O2nGateModule g_o2n_self;         /* our own code */
 extern const uint32_t o2n_svc_table[];   /* per call: what to run */
 extern const uint32_t o2n_svc_trampoline_ret[];
 
@@ -186,6 +191,7 @@ extern const uint32_t o2n_svc_trampoline_ret[];
 
 void o2n_game_entry(void *boot);         /* an O2nGameBoot */
 void o2n_svc_trampoline(void);           /* from the game's svc */
+void o2n_gate_on_return(void) __attribute__((noreturn)); /* the game's entry came back */
 void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp);
 void o2n_svc_invoke(uint64_t regs[8], uint32_t num); /* the real call */
 const char *o2n_gate_svc_name(uint32_t n);
@@ -209,11 +215,10 @@ uint32_t o2n_gate_commit(uint64_t addr, uint64_t size); /* back with memory */
 void o2n_gate_phys_status(bool final);
 /* Keeps two ranges in use while a call of ours works on them. */
 void o2n_gate_hold(uint64_t a, uint64_t a_size, uint64_t b, uint64_t b_size);
-/* The ranges calls in flight use: fn gets each; false if the list is not
+/* The ranges calls in flight use: fn gets each and whose it is; false if the list is not
    complete, and o2n_gate_inflight_why() has the O2N_GATE_REFUSED_* bits. */
 bool o2n_gate_inflight(O2nGateRangeFn fn, void *ctx);
 uint32_t o2n_gate_inflight_why(void);
-void o2n_gate_inflight_namer(O2nGateNamer *out);
 void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without);
 
 /* game memory: may it be read or written, and what is at an address */

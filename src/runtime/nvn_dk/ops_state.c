@@ -431,7 +431,9 @@ static inline void targets_sizes(const RecRenderTargets *r, uint32_t n, bool has
     }
     /* Alone the depth target is the first, and is its own size. */
     const Size2 depth = has_depth ? target_size_check(&r->depth, -1) : (Size2){0, 0};
-    o2n_saltynx_bind(n != 0, depth.w, depth.h);
+    if (g_o2n_fps.block) {
+        o2n_fps_bind(&g_o2n_fps.state, n != 0, depth.w, depth.h);
+    }
 }
 
 /* Render targets. */
@@ -498,7 +500,9 @@ static inline void op_viewports(NvnQueueHost *q, const RecFloats *r)
     for (uint32_t i = r->first, end = r->first + r->n; i < end && i < 16; i++, v += 4) {
         memcpy(&rs->view.port[i], v, 4 * sizeof(float)); /* the depth range stays */
         rs->view.port_set |= (uint16_t)(1u << i);
-        o2n_saltynx_viewport(v[0], v[1], v[2], v[3]);
+        if (g_o2n_fps.block) {
+            o2n_fps_viewport(&g_o2n_fps.state, v[0], v[1], v[2], v[3]);
+        }
     }
     dkCmdBufSetViewports(q->cb, r->first, &rs->view.port[r->first], r->n);
     if (r->first != 0) {
@@ -534,7 +538,9 @@ static inline __attribute__((always_inline)) void op_scissors(NvnQueueHost *q, c
     const uint32_t n = r->n < 16 ? r->n : 16;
     const int32_t *v = r->v;
     for (uint32_t i = 0; i < n; i++, v += 4) {
-        o2n_saltynx_scissor(v[0], v[1], v[2], v[3]);
+        if (g_o2n_fps.block) {
+            o2n_fps_scissor(&g_o2n_fps.state, v[0], v[1], v[2], v[3]);
+        }
         uint32_t c[4];
         for (uint32_t k = 0; k < 4; k++) {
             c[k] = v[k] > 0 ? (uint32_t)v[k] : 0;

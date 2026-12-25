@@ -418,7 +418,7 @@ void ipc_obj_set(uint32_t handle, uint32_t id, O2nIface iface, uint8_t tag)
     unlock();
     if (domain && !o) {
         O2N_ERR("ipc: object table full; object %u (%s) is not followed", id,
-                o2n_iface_name(iface));
+                o2n_iface(iface)->name);
     }
 }
 

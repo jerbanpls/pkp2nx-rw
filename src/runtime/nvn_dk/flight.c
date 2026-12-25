@@ -565,7 +565,7 @@ static void rb_crops_send(void)
     d->nsegs = 1 + n;
     d->size = size;
     d->done = rb_crops_done;
-    o2n_snprintf(d->path, sizeof(d->path), "%s/rb-%u.bin", o2n_log_dir(), g_rb.crops.file);
+    o2n_log_path(d->path, sizeof(d->path), "rb-%u.bin", g_rb.crops.file);
     if (!o2n_diagfile_post(d)) {
         O2N_ERR("NVN rb: frame %lu: no %s: too many diagnostic files wait to be written",
                 LU(g_rb.frame), d->path);

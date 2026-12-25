@@ -494,7 +494,7 @@ static void shot_write(void)
     char *const path = g_shot_df.path;
     g_shot_cpu = dkMemBlockGetCpuAddr(g_shot.mem);
     g_shot.armed = false;
-    o2n_snprintf(path, sizeof(g_shot_df.path), "%s/screen-%u.bmp", o2n_log_dir(), g_shot.file + 1);
+    o2n_log_path(path, sizeof(g_shot_df.path), "screen-%u.bmp", g_shot.file + 1);
     if (!o2n_diagfile_post(&g_shot_df)) {
         O2N_ERR("NVN: screen dump: no %s this time, as too many diagnostic files wait to be "
                 "written", path);

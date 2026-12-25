@@ -4,11 +4,6 @@
 #include "o2n/rewrite.h"
 #include "o2n/util.h"
 
-/* Instructions without operands. */
-#define A64_UDF 0x00000000u
-#define A64_NOP 0xD503201Fu
-#define A64_RET 0xD65F03C0u
-
 #define REG_ZR 31u
 #define REG_SP 31u
 
@@ -46,6 +41,8 @@ enum {
 #define OP_CBNZ_W 0x35000000u
 #define OP_BR 0xD61F0000u
 #define OP_BLR 0xD63F0000u
+#define OP_RET 0xD65F0000u
+#define OP_HINT 0xD503201Fu        /* hint 0: nop */
 #define OP_EXCLUSIVE 0x08000000u   /* a store; with these: */
 #define EXCL_LOAD (1u << 22)
 #define EXCL_PAIR (1u << 21)
@@ -83,6 +80,12 @@ typedef struct {
     uint32_t busy;     /* registers that are not to be used: a bit each */
     unsigned saved[9]; /* what is on the stack meanwhile */
     unsigned saved_count;
+    struct {           /* the memory that an atomic instruction works on, and how */
+        unsigned size; /* log2 of the bytes of one register */
+        bool pair;     /* two registers */
+        bool acquire, release;
+        unsigned addr; /* the register with the address */
+    } mem;
 } Stub;
 
 /* rd = rn op rm */
@@ -209,44 +212,35 @@ static void leave(Stub *s, uint64_t ret) {
         s->failed = true;
 }
 
-/* The memory that an atomic instruction works on, and how. */
-typedef struct {
-    unsigned size; /* log2 of the bytes of one register */
-    bool pair;     /* two registers */
-    bool acquire, release;
-    unsigned addr; /* the register with the address */
-} Place;
-
 /* The registers rs, rt and rn of any of them. */
 #define NAMED(insn) (1u << field(insn, 16, 5) | 1u << field(insn, 0, 5) | 1u << field(insn, 5, 5))
 
 /* A register for the address if that is in the stack pointer, which the stub moves. */
-static void take_address(Stub *s, Place *p, uint32_t insn) {
-    p->addr = field(insn, 5, 5);
-    if (p->addr == REG_SP)
-        p->addr = scratch(s);
+static void take_address(Stub *s, uint32_t insn) {
+    const unsigned rn = field(insn, 5, 5);
+    s->mem.addr = rn == REG_SP ? scratch(s) : rn;
 }
 
 /* Saves all registers that the stub has taken. */
-static void enter(Stub *s, const Place *p, uint32_t insn) {
+static void enter(Stub *s, uint32_t insn) {
     save(s);
     if (field(insn, 5, 5) == REG_SP)
-        put(s, OP_ADD_IMM_X | frame_bytes(s) << 10 | RN(REG_SP) | RD(p->addr));
+        put(s, OP_ADD_IMM_X | frame_bytes(s) << 10 | RN(REG_SP) | RD(s->mem.addr));
 }
 
 /* ldxr, ldaxr, stxr, stlxr and the same for pairs, of r and for a pair r2. */
-static uint32_t exclusive(const Place *p, bool ordered, unsigned r, unsigned r2) {
-    return OP_EXCLUSIVE | p->size << 30 | (p->pair ? EXCL_PAIR : 0u) | (ordered ? EXCL_ORDERED : 0u) |
-           RT2(p->pair ? r2 : REG_ZR) | RN(p->addr) | RD(r);
+static uint32_t exclusive(const Stub *s, bool ordered, unsigned r, unsigned r2) {
+    return OP_EXCLUSIVE | s->mem.size << 30 | (s->mem.pair ? EXCL_PAIR : 0u) |
+           (ordered ? EXCL_ORDERED : 0u) | RT2(s->mem.pair ? r2 : REG_ZR) | RN(s->mem.addr) | RD(r);
 }
 
-static void load_exclusive(Stub *s, const Place *p, unsigned r, unsigned r2) {
-    put(s, exclusive(p, p->acquire, r, r2) | EXCL_LOAD | RM(REG_ZR));
+static void load_exclusive(Stub *s, unsigned r, unsigned r2) {
+    put(s, exclusive(s, s->mem.acquire, r, r2) | EXCL_LOAD | RM(REG_ZR));
 }
 
 /* status: 0 if it was stored */
-static void store_exclusive(Stub *s, const Place *p, unsigned status, unsigned r, unsigned r2) {
-    put(s, exclusive(p, p->release, r, r2) | RM(status));
+static void store_exclusive(Stub *s, unsigned status, unsigned r, unsigned r2) {
+    put(s, exclusive(s, s->mem.release, r, r2) | RM(status));
 }
 
 /* ldadd and its kin, swp: load, work out the new value, store if nobody else did. */
@@ -260,9 +254,12 @@ static void emit_amo(Stub *s, uint32_t i, uint64_t ret) {
     const unsigned op = field(i, 12, 4), rs = field(i, 16, 5), rt = field(i, 0, 5);
     const bool swap = op >= O2N_ARRAY_SIZE(ops);
     const bool compares = !swap && op >= 4u, is_signed = op < 6u;
-    Place p = {.size = i >> 30, .acquire = field(i, 23, 1), .release = field(i, 22, 1)};
-    const bool wide = p.size == 3u;
+    const unsigned size = i >> 30;
+    const bool wide = size == 3u;
 
+    s->mem.size = size;
+    s->mem.acquire = field(i, 23, 1);
+    s->mem.release = field(i, 22, 1);
     s->busy = NAMED(i);
     /* The old value is loaded where it belongs, if the loop reads nothing else from
        there; if nobody wants it, the new one may take its place. */
@@ -270,28 +267,28 @@ static void emit_amo(Stub *s, uint32_t i, uint64_t ret) {
     const unsigned old = in_place ? rt : rt == REG_ZR && swap ? REG_ZR : scratch(s);
     const unsigned new = swap ? rs : rt == REG_ZR ? old : scratch(s);
     const unsigned status = scratch(s);
-    take_address(s, &p, i);
+    take_address(s, i);
     const unsigned flags = compares ? scratch(s) : 0u;
     unsigned left = old, right = rs; /* what min and max compare */
-    if (compares && p.size < 2u) {
+    if (compares && size < 2u) {
         left = scratch(s);
         right = scratch(s);
     }
 
-    enter(s, &p, i);
+    enter(s, i);
     if (compares)
         put(s, OP_MRS_NZCV | RD(flags)); /* the compare below is not the game's */
     const uint64_t again = here(s);
-    load_exclusive(s, &p, old, REG_ZR);
+    load_exclusive(s, old, REG_ZR);
     if (left != old) {
-        put(s, is_signed ? e_ext(true, p.size, left, old) : e_mov(false, left, old));
-        put(s, e_ext(is_signed, p.size, right, rs));
+        put(s, is_signed ? e_ext(true, size, left, old) : e_mov(false, left, old));
+        put(s, e_ext(is_signed, size, right, rs));
     }
     if (compares)
         put(s, e_cmp(wide, left, right));
     if (!swap)
         put(s, e_alu(ops[op], wide, new, old, rs));
-    store_exclusive(s, &p, status, new, REG_ZR);
+    store_exclusive(s, status, new, REG_ZR);
     again_if_not_0(s, status, again);
 
     if (rt != REG_ZR && !in_place)
@@ -305,37 +302,41 @@ static void emit_amo(Stub *s, uint32_t i, uint64_t ret) {
    a difference that is 0, so NZCV stays as it is and need not be saved. */
 static void emit_cas(Stub *s, uint32_t i, uint64_t ret) {
     const unsigned rs = field(i, 16, 5), rt = field(i, 0, 5);
-    Place p = {.pair = !field(i, 23, 1), .acquire = field(i, 22, 1), .release = field(i, 15, 1)};
-    p.size = i >> 30 | (p.pair ? 2u : 0u);
-    const bool wide = p.size == 3u;
+    const bool pair = !field(i, 23, 1);
+    const unsigned size = i >> 30 | (pair ? 2u : 0u);
+    const bool wide = size == 3u;
 
+    s->mem.size = size;
+    s->mem.pair = pair;
+    s->mem.acquire = field(i, 22, 1);
+    s->mem.release = field(i, 15, 1);
     s->busy = NAMED(i);
-    if (p.pair) /* rs and rt are even */
+    if (pair) /* rs and rt are even */
         s->busy |= 2u << rs | 2u << rt;
     unsigned old[2] = {scratch(s), REG_ZR};
-    if (p.pair)
+    if (pair)
         old[1] = scratch(s);
-    const unsigned status = scratch(s), other_half = p.pair ? scratch(s) : REG_ZR;
-    take_address(s, &p, i);
+    const unsigned status = scratch(s), other_half = pair ? scratch(s) : REG_ZR;
+    take_address(s, i);
 
-    enter(s, &p, i);
+    enter(s, i);
     const uint64_t again = here(s);
-    load_exclusive(s, &p, old[0], old[1]);
-    if (p.size < 2u) /* the load has zero-extended, so must what it is compared with be */
-        put(s, e_alu(OP_SUB_UXTB | p.size << 13, false, status, old[0], rs));
+    load_exclusive(s, old[0], old[1]);
+    if (size < 2u) /* the load has zero-extended, so must what it is compared with be */
+        put(s, e_alu(OP_SUB_UXTB | size << 13, false, status, old[0], rs));
     else
         put(s, e_alu(OP_EOR, wide, status, old[0], rs));
-    if (p.pair) {
+    if (pair) {
         put(s, e_alu(OP_EOR, wide, other_half, old[1], rs + 1u));
         put(s, e_alu(OP_ORR, wide, status, status, other_half));
     }
     const size_t to_differs = branch_ahead(s, OP_CBNZ_W | SF(wide) | RD(status));
-    store_exclusive(s, &p, status, rt, rt + 1u);
+    store_exclusive(s, status, rt, rt + 1u);
     again_if_not_0(s, status, again);
-    if (p.pair) { /* it was read as one only if a store of it succeeds: write it back */
+    if (pair) { /* it was read as one only if a store of it succeeds: write it back */
         const size_t to_end = branch_ahead(s, OP_B);
         branch_here(s, to_differs);
-        store_exclusive(s, &p, status, old[0], old[1]);
+        store_exclusive(s, status, old[0], old[1]);
         again_if_not_0(s, status, again);
         branch_here(s, to_end);
     } else { /* the load's exclusive access stays open, which does no harm: every store
@@ -343,7 +344,7 @@ static void emit_cas(Stub *s, uint32_t i, uint64_t ret) {
         branch_here(s, to_differs);
     }
     if (rs != REG_ZR) /* never so for a pair */
-        for (unsigned half = 0; half <= (unsigned)p.pair; half++)
+        for (unsigned half = 0; half <= (unsigned)pair; half++)
             put(s, e_mov(wide, rs + half, old[half]));
     leave(s, ret);
 }
@@ -471,12 +472,12 @@ int o2n_rewrite_classify(uint32_t insn, const O2nRewriteOptions *opt) {
 uint32_t o2n_rewrite_inplace(uint32_t i) {
     const uint32_t rn = RN(field(i, 5, 5));
     if ((i & 0xFFFFFBFFu) == 0xD65F0BFFu) /* retaa, retab */
-        return A64_RET;
+        return OP_RET | RN(30u);
     if ((i & 0xFEDFF800u) == 0xD61F0800u) /* braa, blraa and their kin */
         return (field(i, 21, 1) ? OP_BLR : OP_BR) | rn;
     if ((i & 0x3FFFFC00u) == 0x38BFC000u) /* ldapr */
         return 0x08DFFC00u | (i & 0xC0000000u) | rn | RD(field(i, 0, 5));
-    return A64_NOP;
+    return OP_HINT;
 }
 
 /* The most words that the stub of each kind can take. */
@@ -489,35 +490,27 @@ size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt) {
     return kind < 0 ? 0u : k_stub_words[kind];
 }
 
-long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
-                      const O2nRewriteOptions *opt,
-                      uint32_t *out, size_t cap, size_t *used) {
-    Stub s = {.out = out, .cap = cap, .base = stub_addr};
+long o2n_rewrite_emit(O2nStubRoom *room, uint32_t insn, uint64_t site_addr,
+                      const O2nRewriteOptions *opt) {
+    const int kind = o2n_rewrite_classify(insn, opt);
     const uint64_t ret = site_addr + 4u;
+    Stub s = {.out = room->out, .cap = room->cap, .base = room->addr};
     size_t entry = 0;
-
-    switch (o2n_rewrite_classify(insn, opt)) {
-    case O2N_SITE_LSE:
-        if (field(insn, 24, 6) == 0x08u) /* the group of the exclusives */
-            emit_cas(&s, insn, ret);
-        else
-            emit_amo(&s, insn, ret);
-        break;
-    case O2N_SITE_TICK:
+    if (kind == O2N_SITE_LSE) {
+        const bool cas = field(insn, 24, 6) == 0x08u; /* the group of the exclusives */
+        (cas ? emit_cas : emit_amo)(&s, insn, ret);
+    } else if (kind == O2N_SITE_TICK) {
         emit_tick(&s, insn, ret);
-        break;
-    case O2N_SITE_SVC:
-        /* Its first two words are data, on an 8-byte boundary. */
+    } else if (kind == O2N_SITE_SVC) {
+        /* Its first two words are data, on an 8-byte boundary; udf may stand before. */
         if (here(&s) % 8u != 0u)
-            put(&s, A64_UDF);
+            put(&s, 0u);
         entry = s.n + 2u;
         emit_svc(&s, insn, ret, opt != NULL ? opt->gate_entry : 0u);
-        break;
-    default:
+    } else {
         s.failed = true;
-        break;
     }
-    *used = s.n;
+    room->used = s.n;
     return s.failed ? -1 : (long)entry;
 }
 
@@ -544,29 +537,43 @@ void o2n_rewrite_scan(const uint32_t *text, size_t words,
    over that word. */
 static bool divert(O2nRewriteTarget *t, const O2nRewriteOptions *opt, size_t k, char *err,
                    size_t errsz) {
-    const size_t room = t->patch_cap - t->patch_used;
     const uint64_t site = t->text_addr + 4u * (uint64_t)k;
-    const uint64_t stub = t->patch_addr + 4u * (uint64_t)t->patch_used;
-    size_t used;
-    const long entry = o2n_rewrite_emit(t->text[k], site, stub, opt, t->patch + t->patch_used, room,
-                                        &used);
+    O2nStubRoom room = {.out = t->patch + t->patch_used,
+                        .cap = t->patch_cap - t->patch_used,
+                        .addr = t->patch_addr + 4u * (uint64_t)t->patch_used};
+    const long entry = o2n_rewrite_emit(&room, t->text[k], site, opt);
     if (entry < 0) {
         o2n_snprintf(err, errsz, "cannot emit stub for %08x at text+0x%zx (%s)", t->text[k], k * 4u,
-                     used > room ? "patch area full" : "out of branch range");
+                     room.used > room.cap ? "patch area full" : "out of branch range");
         return false;
     }
-    const int64_t delta = (int64_t)(stub + 4u * (uint64_t)entry - site);
+    const int64_t delta = (int64_t)(room.addr + 4u * (uint64_t)entry - site);
     if (!branch_ok(delta, 25u)) {
         o2n_snprintf(err, errsz, "stub for text+0x%zx is out of branch range", k * 4u);
         return false;
     }
     t->text[k] = e_b(delta);
-    t->patch_used += used;
+    t->patch_used += room.used;
+    return true;
+}
+
+/* What there is to do with word k. False: err has the reason. */
+static bool replace(O2nRewriteTarget *t, const O2nRewriteOptions *opt, size_t k, char *err,
+                    size_t errsz) {
+    uint32_t *const word = t->text + k;
+    const int kind = o2n_rewrite_classify(*word, opt);
+    if (kind < 0)
+        return true;
+    if (k_stub_words[kind] != 0u)
+        return divert(t, opt, k, err, errsz);
+    *word = o2n_rewrite_inplace(*word);
     return true;
 }
 
 int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
                       O2nRewriteStats *st, char *err, size_t errsz) {
+    const size_t before = t->patch_used;
+    size_t k = 0;
     /* All of it is looked at first: a text that cannot be done stays as it is. */
     o2n_rewrite_scan(t->text, t->text_words, opt, st);
     if (st->unsupported != 0u) {
@@ -574,36 +581,19 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
                      st->unsupported, st->first_unsupported_insn, st->first_unsupported_off);
         return -1;
     }
-
-    const size_t before = t->patch_used;
-    for (size_t k = 0; k < t->text_words; k++) {
-        switch (o2n_rewrite_classify(t->text[k], opt)) {
-        case O2N_SITE_RET_PAC:
-        case O2N_SITE_NOP:
-        case O2N_SITE_RCPC:
-            t->text[k] = o2n_rewrite_inplace(t->text[k]);
-            break;
-        case O2N_SITE_LSE:
-        case O2N_SITE_SVC:
-        case O2N_SITE_TICK:
-            if (!divert(t, opt, k, err, errsz))
-                return -1;
-            break;
-        default:
-            break;
-        }
-    }
+    while (k < t->text_words && replace(t, opt, k, err, errsz))
+        k++;
+    if (k < t->text_words)
+        return -1;
     st->patch_words = t->patch_used - before;
     return 0;
 }
 
 const char *o2n_site_kind_name(int kind) {
-    static const char *const names[O2N_SITE_KINDS] = {
-        "ret_pac", "nop", "rcpc", "lse", "svc", "tick"
+    /* from the lowest number on, which is that of unsupported */
+    static const char *const names[] = {
+        "unsupported", "none", "ret_pac", "nop", "rcpc", "lse", "svc", "tick",
     };
-    if (kind >= 0 && kind < O2N_SITE_KINDS)
-        return names[kind];
-    if (kind == O2N_SITE_UNSUPPORTED)
-        return "unsupported";
-    return "none";
+    const unsigned at = (unsigned)(kind - O2N_SITE_UNSUPPORTED);
+    return names[at < O2N_ARRAY_SIZE(names) ? at : 1u];
 }

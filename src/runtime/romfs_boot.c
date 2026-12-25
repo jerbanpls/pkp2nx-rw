@@ -27,18 +27,22 @@
 /* Frees what *p points to and forgets it. */
 #define DROP(p) (free(p), (p) = NULL)
 
-/* An image and the open files behind it. */
+/* Open files that hold a part each: of all files that are in parts, or of the pack. */
+typedef struct {
+    O2nRomfsHandle *handles;
+    FsFile *files;
+    uint64_t *sizes;
+    uint32_t open;
+} Parts;
+
+/* An image and the open files behind it. romfs_io.c has pointers into it. */
 typedef struct {
     O2nRomfsImage img;
     O2nRomfsHandle *handles; /* by entry */
     FsFile *files;           /* by entry; NULL: all are in parts */
     uint32_t entries;        /* of files */
-    /* The parts of all files that are in parts, or of the pack. */
-    O2nRomfsHandle *part_handles;
-    FsFile *part_files;
-    uint64_t *part_sizes;
-    uint32_t parts_open;
-    uint32_t opened; /* files and parts */
+    uint32_t opened;         /* files and parts */
+    Parts part;
     O2nIpcRomStorage storage;
 } Mount;
 
@@ -61,8 +65,8 @@ static bool on_card(const char *path) {
 }
 
 static bool is_folder(const char *path) {
-    struct stat st;
-    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    struct stat found;
+    return !stat(path, &found) && S_ISDIR(found.st_mode);
 }
 
 /* --- mounts ---------------------------------------------------------------------------- */
@@ -80,10 +84,10 @@ static bool mount_tables(Mount *m, const O2nRomfsList *list) {
     m->entries = list->packed ? 0u : list->n;
     m->handles = calloc(list->n + 1u, sizeof(*m->handles));
     m->files = calloc(m->entries + 1u, sizeof(*m->files));
-    m->part_handles = calloc(parts + 1u, sizeof(*m->part_handles));
-    m->part_files = calloc(parts + 1u, sizeof(*m->part_files));
-    m->part_sizes = calloc(parts + 1u, sizeof(*m->part_sizes));
-    return m->handles && m->files && m->part_handles && m->part_files && m->part_sizes;
+    m->part.handles = calloc(parts + 1u, sizeof(*m->part.handles));
+    m->part.files = calloc(parts + 1u, sizeof(*m->part.files));
+    m->part.sizes = calloc(parts + 1u, sizeof(*m->part.sizes));
+    return m->handles && m->files && m->part.handles && m->part.files && m->part.sizes;
 }
 
 /* Closes and frees all of it. No read may find it any more. */
@@ -92,13 +96,13 @@ static void mount_drop(Mount *m) {
         if (serviceIsActive(&m->files[i].s))
             fsFileClose(&m->files[i]);
     }
-    for (uint32_t k = 0; k < m->parts_open; k++)
-        fsFileClose(&m->part_files[k]);
+    for (uint32_t k = 0; k < m->part.open; k++)
+        fsFileClose(&m->part.files[k]);
     free(m->handles);
     free(m->files);
-    free(m->part_handles);
-    free(m->part_files);
-    free(m->part_sizes);
+    free(m->part.handles);
+    free(m->part.files);
+    free(m->part.sizes);
     o2n_romfs_free(&m->img);
     *m = (Mount){0};
 }
@@ -121,27 +125,39 @@ static Result open_file(FsFileSystem *sd, const char *dir, const char *name, cha
     return rc;
 }
 
+/* The same, and its size. *open counts it if it has to be closed again, also if
+   the size cannot be told: that is a failure, too, with size 0. */
+static Result open_sized(FsFileSystem *sd, const char *dir, const char *name,
+                         char path[FS_MAX_PATH], FsFile *f, O2nRomfsHandle *h, uint32_t *open,
+                         uint64_t *size) {
+    s64 bytes = 0;
+    Result rc = open_file(sd, dir, name, path, f, h);
+    if (R_SUCCEEDED(rc)) {
+        ++*open;
+        rc = fsFileGetSize(f, &bytes);
+    }
+    *size = (uint64_t)bytes;
+    return rc;
+}
+
 /* The mount's next part: number k in dir. */
 static Result open_part(Mount *m, FsFileSystem *sd, const char *dir, uint32_t k,
                         char path[FS_MAX_PATH], uint64_t *size) {
-    const uint32_t at = m->parts_open;
+    Parts *const p = &m->part;
+    const uint32_t at = p->open;
     char number[12];
-    s64 bytes = 0;
     snprintf(number, sizeof(number), "%u", k);
-    Result rc = open_file(sd, dir, number, path, &m->part_files[at], &m->part_handles[at]);
-    if (R_SUCCEEDED(rc)) {
-        m->parts_open++;
-        m->opened++;
-        rc = fsFileGetSize(&m->part_files[at], &bytes);
-    }
-    *size = m->part_sizes[at] = (uint64_t)bytes;
+    const Result rc =
+        open_sized(sd, dir, number, path, &p->files[at], &p->handles[at], &p->open, size);
+    p->sizes[at] = *size;
+    m->opened += p->open - at;
     return rc;
 }
 
 /* Entry i, whose parts are the next `parts` of the mount. */
 static bool open_in_parts(Mount *m, FsFileSystem *sd, const char *root, const O2nRomfsEntry *e,
                           uint32_t i, uint32_t parts) {
-    const uint32_t first = m->parts_open;
+    const uint32_t first = m->part.open;
     char dir[ROMFS_CARD_PATH + sizeof(O2N_ROMFS_PARTS_SUFFIX)], path[FS_MAX_PATH];
     uint64_t total = 0, size;
     snprintf(dir, sizeof(dir), "%s/%s%s", root, e->path, O2N_ROMFS_PARTS_SUFFIX);
@@ -158,10 +174,10 @@ static bool open_in_parts(Mount *m, FsFileSystem *sd, const char *root, const O2
                 root, e->path, UL(e->size), UL(total));
         return false;
     }
-    m->handles[i] = m->part_handles[first];
+    m->handles[i] = m->part.handles[first];
     m->handles[i].nparts = parts;
-    m->handles[i].parts = &m->part_handles[first];
-    m->handles[i].part_sizes = &m->part_sizes[first];
+    m->handles[i].parts = &m->part.handles[first];
+    m->handles[i].part_sizes = &m->part.sizes[first];
     return true;
 }
 
@@ -178,10 +194,10 @@ static bool open_pack(Mount *m, FsFileSystem *sd, const char *dir, const O2nRomf
             return false;
         }
     }
-    O2nRomfsHandle h = m->part_handles[0];
+    O2nRomfsHandle h = m->part.handles[0];
     h.nparts = ix->parts;
-    h.parts = m->part_handles;
-    h.part_sizes = m->part_sizes;
+    h.parts = m->part.handles;
+    h.part_sizes = m->part.sizes;
     for (uint32_t i = 0; i < list->n; i++) {
         h.base = list->base[i];
         if (!list->e[i].dir)
@@ -387,13 +403,10 @@ static bool langpack_open(FsFileSystem *sd, const char *dir, const O2nRomfsList 
             continue;
         FsFile *const f = &g_langpack[g_langpack_open];
         char path[FS_MAX_PATH];
-        s64 size = 0;
-        Result rc = open_file(sd, dir + DEV_LEN, e->path, path, f, &g_game.handles[i]);
-        if (R_SUCCEEDED(rc)) {
-            g_langpack_open++;
-            rc = fsFileGetSize(f, &size);
-        }
-        if (R_FAILED(rc) || (uint64_t)size != e->size) {
+        uint64_t size;
+        Result rc = open_sized(sd, dir + DEV_LEN, e->path, path, f, &g_game.handles[i],
+                               &g_langpack_open, &size);
+        if (R_FAILED(rc) || size != e->size) {
             O2N_ERR("langpack: open %s: 0x%x, 0x%lx bytes; not served", path, rc, UL(size));
             return false;
         }
@@ -485,6 +498,7 @@ static bool game_check(const O2nRomfsList *list, const FsFileSystem *sd, const c
     return true;
 }
 
+/* The other way round than it was built: first the reader lets go of the tables. */
 static void game_undo(void) {
     o2n_romfs_io_set(NULL, NULL, NULL, NULL);
     o2n_romfs_io_set_lazy(NULL, 0u, 0u, NULL);
@@ -495,6 +509,22 @@ static void game_undo(void) {
     while (g_langpack_open)
         fsFileClose(&g_langpack[--g_langpack_open]);
     mount_drop(&g_game);
+}
+
+/* late: how many files are not open yet. */
+static void game_tell(bool packed, uint32_t late, uint64_t ms) {
+    const O2nRomfsImage *const img = &g_game.img;
+    char how[96] = {0};
+    if (packed) {
+        o2n_snprintf(how, sizeof(how), " (the data parts of the packed RomFS in romfs%s)",
+                     O2N_ROMFS_PACK_SUFFIX);
+    } else if (late) {
+        o2n_snprintf(how, sizeof(how), " (%u more opened at their first read, at most %u at once)",
+                     late, O2N_ROMFS_LAZY_OPEN);
+    }
+    O2N_INFO("romfs: %u files, %u directories, image 0x%lx bytes (metadata 0x%x at 0x%lx), %u files open%s, %lu ms; served for fsp-srv 200",
+             img->file_count, img->dir_count, UL(img->size), img->meta_size, UL(img->meta_offset),
+             g_game.opened, how, UL(ms));
 }
 
 bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide,
@@ -541,18 +571,7 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide,
 
     o2n_romfs_io_set(&g_game.img, g_game.handles, g_names, g_stats);
     o2n_ipc_set_rom_storage(mount_storage(&g_game, 0u));
-
-    char more[96] = "";
-    if (later)
-        snprintf(more, sizeof(more), " (%d more opened at their first read, at most %u at once)",
-                 later, O2N_ROMFS_LAZY_OPEN);
-    else if (packed)
-        snprintf(more, sizeof(more), " (the data parts of the packed RomFS in romfs%s)",
-                 O2N_ROMFS_PACK_SUFFIX);
-    const O2nRomfsImage *const img = &g_game.img;
-    O2N_INFO("romfs: %u files, %u directories, image 0x%lx bytes (metadata 0x%x at 0x%lx), %u files open%s, %lu ms; served for fsp-srv 200",
-             img->file_count, img->dir_count, UL(img->size), img->meta_size, UL(img->meta_offset),
-             g_game.opened, more, UL(armTicksToNs(armGetSystemTick() - from) / 1000000u));
+    game_tell(packed, (uint32_t)later, armTicksToNs(armGetSystemTick() - from) / 1000000u);
     return true;
 }
 

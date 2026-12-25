@@ -451,10 +451,12 @@ static void dd_close(void)
     dd_textures();
     dump_send(o);
     const bool whole = fclose(o->file) == 0 && !o->failed;
+    char path[O2N_PATH_MAX];
+    o2n_log_path(path, sizeof(path), "draw-dump.bin");
     O2N_INFO("NVN draw dump: %s %lu records with %lu draws, %lu KiB, from present %lu to %lu, in "
-             "%s/draw-dump.bin",
+             "%s",
              whole ? "wrote" : "could not write all of", LU(g_run.recs), LU(g_run.draws),
-             LU(o->bytes >> 10), LU(g_run.first), LU(g_run.last), o2n_log_dir());
+             LU(o->bytes >> 10), LU(g_run.first), LU(g_run.last), path);
     dd_off();
 }
 
