@@ -57,7 +57,7 @@ static struct {
     uint64_t groups[O2N_PGATE_KMAX + 1]; /* shown frames by group size, this summary's */
 } g_pg;
 
-/* The scene GPU time given to the game (nvn.c g_sgt_*). */
+/* The scene GPU time given to the game (present.c sgt_note). */
 static struct {
     /* This summary's: shown frames timed for it, their GPU time in all and at
        most, the rest time added; then the hitches left out, the late frames
@@ -87,7 +87,7 @@ static uint32_t sgt_fps_now(void)
 static struct {
     uint64_t bind_calls;            /* deko3d calls for buffers, textures and images */
     uint64_t vtx_sent, vtx_repeats; /* vertex states sent, and those the GPU had */
-    struct { /* stretches of compute work (compute_order) */
+    struct { /* stretches of compute work (queue_list.c) */
         uint64_t drawn_over[3]; /* that a draw ended, by the barriers in between */
         uint64_t waited;        /* that a waiting barrier ended */
         uint64_t overlaps;      /* dispatches into an open one */

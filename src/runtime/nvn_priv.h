@@ -347,7 +347,7 @@ struct NvnVPool;
    GPU has, so it can never be taken for a real one. The game's code does not
    run, so for shaders it is only a name. But a Switch 2 game has data in such
    a pool too. That is mapped in windows as in any other, and its address is
-   changed to the real one when it goes to the GPU (nvn.c data_addr). */
+   changed to the real one when it goes to the GPU (nvn.c shader_pool_data). */
 #define NVN_RANGE_SHIFT        21
 #define NVN_SHADER_POOL_GPU(s) ((1ull << 40) + ((uint64_t)(s) << 32))
 #define NVN_SHADER_POOL_LO     NVN_SHADER_POOL_GPU(1)
@@ -1109,8 +1109,8 @@ static inline DkImageFormat nvn_window_raw_format(uint32_t nvn_format) {
 
 uint32_t o2n_nvn_ts_mode(void);
 /* What the replay is to do for a record besides its commands, in one word that
-   any thread may change: rx_put sets the flags of mask that are in bits and
-   clears its others (nvn_dk/capture.c). */
+   any thread may change: o2n_nvn_rx_put sets the flags of mask that are in
+   bits and clears its others (nvn_dk/capture.c). */
 #define RX_DIAG 1u  /* diagnostics: the destination-alpha watch, captures, the pass summary */
 #define RX_FIRST 2u /* the game has registered its first image: the diagnostics start there */
 #define RX_DD 4u    /* the draw dump wants all records (dd_record, dd_gated), */

@@ -78,7 +78,7 @@ uint32_t o2n_nvn_ts_mode(void)
     return g_ts.mode;
 }
 
-/* The reports on their way are nobody's any more (device_reset): they name
+/* The reports on their way are nobody's any more (device_drop): they name
    fences of queues that are gone. */
 static void ts_forget(void)
 {

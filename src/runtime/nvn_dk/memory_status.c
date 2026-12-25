@@ -436,7 +436,7 @@ static void own_census(bool final)
 
 /* A chunk marked mapped can still not be readable, and the read would fault:
    only what QueryMemory shows as readable plain memory, as the reclaim's
-   prescan does (reclaim.c scan_all_zero). Mapped for the GPU (DeviceShared to
+   prescan does (reclaim.c scan_page). Mapped for the GPU (DeviceShared to
    the kernel) or uncached is still plain memory, IPC-locked or borrowed is
    not. A chunk over two of the kernel's blocks is passed over. */
 static bool ms_readable(uint64_t a, uint64_t n)

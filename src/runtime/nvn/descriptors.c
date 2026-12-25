@@ -332,7 +332,7 @@ static void pool_skip(const NvnDescPool *tp, const NvnTex *t, uint32_t was, uint
     }
 }
 
-/* The first n levels of t get no data (t2t_put): it is drawn from level n
+/* The first n levels of t get no data (put_t2t): it is drawn from level n
    on, like a texture loaded with fewer levels. This goes for descriptors
    from now on (NvnTexHost.skip) and for the ones there already. */
 static void tex_skip(const NvnTex *t, uint32_t n)
