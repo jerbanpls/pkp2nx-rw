@@ -203,10 +203,6 @@ void MarkPicture::draw(NVGcontext* vg, float x, float y, float w, float, brls::S
             dot(vg, 24, 38, 3.2f, ink);
             nvgBeginPath(vg);
             break;
-        case Mark::Plus:
-            line(vg, {{24, 9}, {24, 39}});
-            line(vg, {{9, 24}, {39, 24}});
-            break;
     }
     nvgStroke(vg);
     nvgRestore(vg);

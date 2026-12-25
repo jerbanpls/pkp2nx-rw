@@ -38,6 +38,8 @@ The light at the top right shows whether the last try to reach the Switch worked
 
 The arrow beside a page's name, or Escape, goes back.
 
+Only one PKP2NX can be open at a time, so that two never write the same files.
+
 ### Saves
 
 Copies the backup files of your save between the Switch and this PC, and never

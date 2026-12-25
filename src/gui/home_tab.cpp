@@ -503,30 +503,22 @@ class HomeTab : public brls::Box
     void addWays()
     {
         auto* beside    = besideMain(2.1f);
-        const auto pair = [beside](desk::Tile* left, desk::Tile* right)
+        const auto row   = [beside](std::initializer_list<desk::Tile*> inIt)
         {
-            auto* row = desk::hbox();
-            row->setAlignItems(brls::AlignItems::STRETCH);
-            row->setHeight(0.0f);
-            row->setGrow(1.0f);
-            row->addView(left);
-            desk::add(row, right, desk::TILE_GAP);
-            desk::add(beside, row, desk::TILE_GAP);
+            auto* line = desk::hbox();
+            line->setAlignItems(brls::AlignItems::STRETCH);
+            line->setHeight(0.0f);
+            line->setGrow(1.0f);
+            for (desk::Tile* tile : inIt)
+                desk::add(line, tile, desk::TILE_GAP);
+            desk::add(beside, line, desk::TILE_GAP);
         };
         const std::string ways = connectionWays().size() > 2 ? "Wi-Fi, USB cable or SD card" : "Wi-Fi or SD card";
-        pair(desk::smallTile(ui::Mark::Save, "Saves", "Copy backups to this PC and back", ui::color.sea,
-                             [] { goTo(Screen::Saves); }),
-             desk::smallTile(ui::Mark::Waves, "Connection", ways, ui::color.quiet, [] { goTo(Screen::Console); }));
-        pair(desk::smallTile(ui::Mark::Question, "Something wrong?", "Get logs, open Rescue", ui::color.warm,
-                             [] { goTo(Screen::Help); }),
-             desk::smallTile(ui::Mark::Plus, "Add a dump", "From your own game", ui::color.quiet, []
-                             {
-                                 const std::string folder = gameHere();
-                                 if (folder.empty())
-                                     goTo(Screen::Games);
-                                 else
-                                     openGame(folder);
-                             }));
+        row({desk::smallTile(ui::Mark::Save, "Saves", "Copy backups to this PC and back", ui::color.sea,
+                             [] { goTo(Screen::Saves); })});
+        row({desk::smallTile(ui::Mark::Waves, "Connection", ways, ui::color.quiet, [] { goTo(Screen::Console); }),
+             desk::smallTile(ui::Mark::Question, "Something wrong?", "Get logs, open Rescue", ui::color.warm,
+                             [] { goTo(Screen::Help); })});
     }
 
     void addChecks(const Now& now)
