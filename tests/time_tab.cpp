@@ -245,14 +245,16 @@ int main(int argc, char** argv) {
     press("Minute", 0);
     close_settings();
     assert(g_offset == posix_of(2026, 12, 17, 18, 30) - g_console && settings::get_double(Key::TimeZone) == 5.5);
-    // The mods' built-in events and the profile's event lines (games/pokopia/profile.ini, copied into game.ini) list the same dates in
-    // the same order (run from the repository's root).
+    // The mods' built-in events and the profile's event lines (profile.ini, then 3.0.0's version.ini, copied into game.ini) list the
+    // same dates in the same order (run from the repository's root).
     {
-        std::ifstream prof("games/pokopia/profile.ini");
-        assert(prof);
         std::string line, mine;
-        while (std::getline(prof, line))
-            if (line.rfind("event = ", 0) == 0) mine += line.substr(8, 21) + "\n";   // "2026-03-10 2026-03-25"
+        for (const char* file : {"games/pokopia/profile.ini", "games/pokopia/versions/720896/version.ini"}) {
+            std::ifstream prof(file);
+            assert(prof);
+            while (std::getline(prof, line))
+                if (line.rfind("event = ", 0) == 0) mine += line.substr(8, 21) + "\n";   // "2026-03-10 2026-03-25"
+        }
         std::string builtin;
         for (const char* q = builtin_events(); *q;) {
             const char* e = std::strchr(q, '\n');
