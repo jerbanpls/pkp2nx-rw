@@ -59,7 +59,8 @@ Open a game and go through its steps:
    **Extract a NUP…** puts one there. Or use **Choose an icon…** with any
    picture: JPG, PNG, BMP, GIF, PSD, and with ffmpeg also WebP, HEIC and AVIF.
    **Copy the title only** copies the title, and the settings app, which is
-   small.
+   small. A small receipt goes with the title, so that the settings app can
+   install it.
 3. **Game modules**. You see this only for a game that loads more code while it
    runs. Its shaders are in that code, and only the console can get at it: copy
    the game, install the title and start it. The screen stays black, for there
@@ -140,8 +141,9 @@ shown if you do not change it.
 
 ## Afterwards
 
-Install `sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP installer. If the
-home screen shows an old icon or name, empty the console's icon cache: the
+On the console, open **PKP2NX** in the homebrew menu and press **Install**
+([usage.md](usage.md#installing-the-title)). Or install
+`sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP installer. If the home screen shows an old icon or name, empty the console's icon cache: the
 settings app can do that, under **System**.
 
 What you set in the desktop app is in `~/.config/ounce2nx/desktop.ini`.

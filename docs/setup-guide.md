@@ -29,7 +29,7 @@ real Switch 1 hardware. Both test consoles ran this same set.
 | **System Firmware** | HOS **22.5.0** | Use matching Atmosphère + sigpatches for your firmware |
 | **Bootloader & CFW** | **Hekate 6.5.6** + **Atmosphère 1.12.3** (`fusee.bin` `1.12.3`) | Always match `package3`, `fusee.bin`, and any `.kip` modules to the same Atmosphère release |
 | **Overclocking (optional)** | **Horizon OC 2.6.2** (`hoc.kip`) | Optional, not required to boot; helps hold 30 fps smoothly in demanding titles like Pokopia `3.0.0` |
-| **NSP Installer** | DBI (or any title installer) | Used to install the built `.nsp` on your Switch |
+| **NSP Installer (optional)** | DBI (or any title installer) | The PKP2NX app on the Switch installs the title it got from your PC; an installer is the other way |
 | **File Transfer** | `sys-ftpd-light` (Wi-Fi FTP), USB, or SD card reader | Wi-Fi FTP lets the PKP2NX desktop app copy files straight to your SD card |
 | **PC Operating System** | Windows x64, Linux, or macOS Apple silicon (experimental); on Windows, WSL2 Ubuntu is the fallback | Builds the `.nsp` and translates GPU shaders on your PC |
 
@@ -112,8 +112,10 @@ and can cause boot crashes if they are outdated.
 
 ## Part 3: Install & Play on Your Switch
 
-1. On your Switch, open your NSP installer (such as **DBI** -> *Browse SD Card*).
-2. Go to `/switch/pkp2nx/install/` and install `<GameName>.nsp`.
+1. On your Switch, open the **Homebrew Menu** (`hbmenu`), then **PKP2NX**.
+2. Press **Install** on the first page, and wait until it says that the game is on
+   the HOME Menu. (The other way: open your NSP installer, such as **DBI** ->
+   *Browse SD Card*, and install `/switch/pkp2nx/install/<GameName>.nsp`.)
 3. Return to the HOME menu and launch the game like any normal Switch title.
 4. **To adjust resolution, FPS limit, or event clocks:** Open **Homebrew Menu**
    (`hbmenu`) -> launch **PKP2NX**. Use `L` and `R` bumpers to switch between
