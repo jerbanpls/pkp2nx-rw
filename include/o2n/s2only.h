@@ -82,10 +82,10 @@ void o2n_s2_jcms_finalize(void);
 uint32_t o2n_s2_jcms_handle(const uint32_t *id, const uint32_t *type);
 /* by handle */
 void o2n_s2_jcms_start(const uint32_t *handle);
+void o2n_s2_jcms_stop(const uint32_t *handle);
 void o2n_s2_jcms_state(void *out, const uint32_t *handle);
 /* several at once */
 int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle);
-void o2n_s2_jcms_stop(const uint32_t *handle);
 
 /* ---- the controllers used as mice (nmouse) ---- */
 

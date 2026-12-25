@@ -10,8 +10,8 @@
 #include "o2n/nso.h"
 #include "o2n/rewrite.h"
 
+#define O2N_HOOK_TABLE_MAX 128 /* functions in one list */
 #define O2N_HOOK_VENEER_WORDS 6
-#define O2N_HOOK_TABLE_MAX 128u
 #define O2N_PROBE_VENEER_WORDS 12
 
 typedef struct {
@@ -48,22 +48,24 @@ uint64_t o2n_hook_find_object(const uint8_t *img, uint64_t img_size,
 /* The variable that a small function sets to its argument; 0: not known. */
 uint64_t o2n_hook_set_by(const uint8_t *img, uint64_t img_size,
                          const O2nNsoHeader *h, const char *setter);
-bool o2n_hook_encode(uint64_t entry_addr, uint64_t veneer_addr,
-                     uint32_t index, uint64_t target,
-                     uint32_t veneer[O2N_HOOK_VENEER_WORDS],
-                     uint32_t *entry_insn);
-bool o2n_hook_install_at(uint8_t *img, uint64_t text_size, uint64_t img_addr,
-                         O2nRewriteTarget *t, uint64_t off, uint32_t index,
-                         uint64_t target, char *err, size_t errsz);
+
+/* Where the game's code leaves for the runtime: at off in a module whose image is
+   at img now and will run at img_addr. target gets index in w17. */
+typedef struct {
+    uint8_t *img;
+    uint64_t text_size;
+    uint64_t img_addr;
+    uint64_t off;
+    uint32_t index;
+    uint64_t target;
+    bool probe; /* the game goes on behind it; else target answers for the function */
+} O2nHookPlace;
+
+/* NULL if a probe can take this instruction's place, or why not. */
 const char *o2n_probe_unmovable(uint32_t insn);
-bool o2n_probe_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr,
-                      uint32_t index, uint64_t target,
-                      uint32_t veneer[O2N_PROBE_VENEER_WORDS],
-                      uint32_t *at_insn);
-bool o2n_hook_install_probe_at(uint8_t *img, uint64_t text_size,
-                               uint64_t img_addr, O2nRewriteTarget *t,
-                               uint64_t off, uint32_t index, uint64_t target,
-                               char *err, size_t errsz);
+/* False: nothing was changed, and err has the reason. */
+bool o2n_hook_place(const O2nHookPlace *at, O2nRewriteTarget *t, char *err, size_t errsz);
+
 /* Leads the functions of the list that this module has to their targets. done[]:
    which are; those set on entry are left alone. Returns how many went in now, or
    -1 with the reason in err. */

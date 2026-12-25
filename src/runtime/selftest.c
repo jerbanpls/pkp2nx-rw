@@ -84,7 +84,7 @@ static bool load(Test *t)
     if (!t->self) {
         return test_fail(t, "own process handle: 0x%x", rc);
     }
-    O2N_INFO("selftest: own process handle ok");
+    O2N_INFO("selftest: this process has the handle 0x%x", t->self);
     rc = o2n_heap_set_extra(O2N_HEAP_ALIGN);
     if (R_FAILED(rc)) {
         return test_fail(t, "heap extend: 0x%x", rc);
@@ -143,7 +143,7 @@ static bool map_code(Test *t)
         return test_fail(t, "SetProcessMemoryPermission: 0x%x", rc);
     }
     O2N_INFO("selftest: mapped at 0x%lx, running", LU(t->dst));
-    o2n_logfile_pump(); /* it may crash the console */
+    o2n_logfile_pump(); /* on the card before the code runs */
     return true;
 }
 
@@ -204,7 +204,7 @@ static bool check(const Test *t, uint64_t before, uint64_t after)
     const char *failed = NULL;
     for (size_t k = 0; k < O2N_ARRAY_SIZE(checks); k++) {
         if (!checks[k].good) {
-            O2N_ERR("selftest: %s FAILED", checks[k].what);
+            O2N_ERR("selftest: wrong result: %s", checks[k].what);
             failed = failed ? failed : checks[k].what;
         }
     }
@@ -222,11 +222,11 @@ static bool undo(const Test *t)
         rc = svcUnmapProcessCodeMemory(t->self, t->dst, t->src, BYTES);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("selftest: unmap: 0x%x", rc);
+        O2N_ERR("selftest: its code could not be unmapped (0x%x); the heap under it stays", rc);
     } else if (t->heap) {
         o2n_heap_set_extra(0);
     }
-    o2n_gate_reset();
+    o2n_gate_reset(); /* no longer open for every call */
     return R_SUCCEEDED(rc);
 }
 
@@ -236,13 +236,13 @@ int o2n_selftest(char *err, size_t errsz)
     Test *t = &test;
     *t = (Test){.err = err, .errsz = errsz};
     t->word[CELL] = 10;
-    O2N_INFO("selftest: start");
+    O2N_INFO("selftest: a small function goes the way of the game's code");
     if (!envIsNso()) {
         test_fail(t, "needs the installed NSP (this is the NRO build)");
         return -1;
     }
-    o2n_gate_reset();
-    memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
+    o2n_gate_reset(); /* then: a game that may make every call */
+    o2n_memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
     g_o2n_gate.scale_ticks = true;
     g_o2n_gate.trace.svc = O2N_TRACE_ALL;
     bool good = load(t) && map_code(t);
@@ -251,13 +251,13 @@ int o2n_selftest(char *err, size_t errsz)
         good = run(t) && check(t, before, armGetSystemTick());
     }
     if (good) {
-        O2N_INFO("selftest: all checks passed");
+        O2N_INFO("selftest: passed");
     }
     if (!undo(t)) {
         good = false;
     }
     if (!good) {
-        O2N_ERR("selftest: %s", err);
+        O2N_ERR("selftest: failed: %s", err);
     }
     o2n_logfile_pump();
     return good ? 0 : -1;

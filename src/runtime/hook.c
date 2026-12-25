@@ -169,12 +169,6 @@ static bool encode(const Veneer *kind, uint64_t site, uint32_t insn, uint64_t ve
     return true;
 }
 
-bool o2n_hook_encode(uint64_t entry_addr, uint64_t veneer_addr, uint32_t index, uint64_t target,
-                     uint32_t veneer[O2N_HOOK_VENEER_WORDS], uint32_t *entry_insn)
-{
-    return encode(&k_hook, entry_addr, 0, veneer_addr, index, target, veneer, entry_insn);
-}
-
 /* The top byte tells all of these apart (Arm ARM, A64 encoding index). The test
    program tools/host/modhook_test takes this function as it stands here. */
 const char *o2n_probe_unmovable(uint32_t insn)
@@ -196,27 +190,21 @@ const char *o2n_probe_unmovable(uint32_t insn)
     return why;
 }
 
-bool o2n_probe_encode(uint64_t at_addr, uint32_t insn, uint64_t veneer_addr, uint32_t index,
-                      uint64_t target, uint32_t veneer[O2N_PROBE_VENEER_WORDS], uint32_t *at_insn)
-{
-    return !o2n_probe_unmovable(insn) &&
-           encode(&k_probe, at_addr, insn, veneer_addr, index, target, veneer, at_insn);
-}
-
 /* --- into the code -------------------------------------------------------------- */
 
 /* NULL, or why not. The branch comes last: a refusal leaves the image as it was
    and the patch area's words free. */
-static const char *put_in(const Veneer *kind, uint8_t *site, uint64_t site_addr,
-                          O2nRewriteTarget *t, uint32_t index, uint64_t target)
+static const char *put_in(const O2nHookPlace *at, O2nRewriteTarget *t)
 {
+    const Veneer *kind = at->probe ? &k_probe : &k_hook;
+    uint8_t *const site = at->img + at->off;
     const size_t place = t->patch_used + t->patch_used % 2;
     uint32_t branch;
     if (place > t->patch_cap || t->patch_cap - place < kind->words) {
         return "patch area full";
     }
-    if (!encode(kind, site_addr, o2n_rd32(site), t->patch_addr + 4 * place, index, target,
-                t->patch + place, &branch)) {
+    if (!encode(kind, at->img_addr + at->off, o2n_rd32(site), t->patch_addr + 4 * place,
+                at->index, at->target, t->patch + place, &branch)) {
         return "veneer out of branch range";
     }
     t->patch_used = place + kind->words;
@@ -224,42 +212,21 @@ static const char *put_in(const Veneer *kind, uint8_t *site, uint64_t site_addr,
     return NULL;
 }
 
-static bool in_text(uint64_t off, uint64_t text_size, char *err, size_t errsz)
+bool o2n_hook_place(const O2nHookPlace *at, O2nRewriteTarget *t, char *err, size_t errsz)
 {
-    if (off < text_size && off % 4 == 0) {
-        return true;
-    }
-    o2n_snprintf(err, errsz, "+0x%lx is not in text", (unsigned long)off);
-    return false;
-}
-
-bool o2n_hook_install_at(uint8_t *img, uint64_t text_size, uint64_t img_addr, O2nRewriteTarget *t,
-                         uint64_t off, uint32_t index, uint64_t target, char *err, size_t errsz)
-{
-    if (!in_text(off, text_size, err, errsz)) {
+    if (at->off >= at->text_size || at->off % 4) {
+        o2n_snprintf(err, errsz, "+0x%lx is not in text", (unsigned long)at->off);
         return false;
     }
-    const char *why = put_in(&k_hook, img + off, img_addr + off, t, index, target);
-    if (why) {
-        o2n_strlcpy(err, why, errsz);
+    if (at->probe) {
+        const uint32_t insn = o2n_rd32(at->img + at->off);
+        const char *stays = o2n_probe_unmovable(insn);
+        if (stays) {
+            o2n_snprintf(err, errsz, "no probe can go on 0x%08x: %s", insn, stays);
+            return false;
+        }
     }
-    return !why;
-}
-
-bool o2n_hook_install_probe_at(uint8_t *img, uint64_t text_size, uint64_t img_addr,
-                               O2nRewriteTarget *t, uint64_t off, uint32_t index, uint64_t target,
-                               char *err, size_t errsz)
-{
-    if (!in_text(off, text_size, err, errsz)) {
-        return false;
-    }
-    const uint32_t insn = o2n_rd32(img + off);
-    const char *why = o2n_probe_unmovable(insn);
-    if (why) {
-        o2n_snprintf(err, errsz, "the instruction there (0x%08x) cannot move: %s", insn, why);
-        return false;
-    }
-    why = put_in(&k_probe, img + off, img_addr + off, t, index, target);
+    const char *why = put_in(at, t);
     if (why) {
         o2n_strlcpy(err, why, errsz);
     }
@@ -275,8 +242,13 @@ static int hook_by_name(const O2nHookImage *in, O2nRewriteTarget *t, const O2nHo
     if (!off) {
         return 0;
     }
-    if (!o2n_hook_install_at(in->img, in->hdr->seg[0].size, in->addr, t, off, index, def->target,
-                             why, 96)) {
+    const O2nHookPlace entry = {.img = in->img,
+                                .text_size = in->hdr->seg[0].size,
+                                .img_addr = in->addr,
+                                .off = off,
+                                .index = index,
+                                .target = def->target};
+    if (!o2n_hook_place(&entry, t, why, 96)) {
         return -1;
     }
     O2N_DEBUG("hook %s at +0x%lx", def->name, (unsigned long)off);
@@ -292,7 +264,7 @@ int o2n_hook_install(const O2nHookImage *in, O2nRewriteTarget *t, const O2nHookD
         /* Each name lives in one module; the others need not be searched. */
         const int is_in = done[i] ? 0 : hook_by_name(in, t, defs + i, i, why);
         if (is_in < 0) {
-            o2n_snprintf(err, errsz, "hook %s: %s", defs[i].name, why);
+            o2n_snprintf(err, errsz, "hook of %s: %s", defs[i].name, why);
             return -1;
         }
         if (is_in) {

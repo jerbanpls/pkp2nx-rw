@@ -412,8 +412,12 @@ static bool install_memset(void)
         return true;
     }
     char why[96];
-    if (!o2n_hook_install_at(boot_image(ml), text_size(ml), module_addr(ml), &g_t, off, 0,
-                             (uint64_t)(uintptr_t)o2n_memset_entry, why, sizeof(why))) {
+    const O2nHookPlace entry = {.img = boot_image(ml),
+                                .text_size = text_size(ml),
+                                .img_addr = module_addr(ml),
+                                .off = off,
+                                .target = (uintptr_t)o2n_memset_entry};
+    if (!o2n_hook_place(&entry, &g_t, why, sizeof(why))) {
         return code_fail("%s memset: %s", ml->name, why);
     }
     o2n_zero_fill_hooked(module_addr(ml) + off + 4);
@@ -498,15 +502,15 @@ static bool install_place(const char *what, const O2nPatch *g, uint32_t index, b
                  what, g->module, g->offset, p->old_word, p->new_word);
     }
     char why[112];
-    const bool in = probe ? o2n_hook_install_probe_at(img, text_size(ml), module_addr(ml), &g_t,
-                                                      g->offset, index,
-                                                      (uint64_t)(uintptr_t)o2n_probe_entry, why,
-                                                      sizeof(why))
-                          : o2n_hook_install_at(img, text_size(ml), module_addr(ml), &g_t,
-                                                g->offset, index,
-                                                (uint64_t)(uintptr_t)o2n_game_log_entry, why,
-                                                sizeof(why));
-    return in || code_fail("%s %s+0x%x: %s", what, g->module, g->offset, why);
+    const O2nHookPlace place = {.img = img,
+                                .text_size = text_size(ml),
+                                .img_addr = module_addr(ml),
+                                .off = g->offset,
+                                .index = index,
+                                .target = (uintptr_t)(probe ? o2n_probe_entry : o2n_game_log_entry),
+                                .probe = probe};
+    return o2n_hook_place(&place, &g_t, why, sizeof(why)) ||
+           code_fail("%s %s+0x%x: %s", what, g->module, g->offset, why);
 }
 
 static const char *note_of(const O2nPatch *g)

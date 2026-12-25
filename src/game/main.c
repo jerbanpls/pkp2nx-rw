@@ -50,7 +50,7 @@ static void wait_for_button(void)
     PadState input;
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&input);
-    while (appletMainLoop()) {
+    while (appletMainLoop()) { /* also over when HOME closes it */
         padUpdate(&input);
         if (padGetButtonsDown(&input))
             return;
@@ -168,14 +168,14 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
     const int result = o2n_boot(&job, why, sizeof why);
 
     /* back here: something failed, or boot_stop said to end early */
-    char title[200], message[400];
+    char title[300], message[400];
     snprintf(title, sizeof title, "%s - PKP2NX %s",
              profile->name[0] ? profile->name : folder, O2N_VERSION);
     if (result)
         snprintf(message, sizeof message, "The game could not start:\n%s", why);
     else
         snprintf(message, sizeof message,
-                 "Stopped before the game, as set (boot_stop = %s).\n"
+                 "The start was ended on purpose: boot_stop is set to %s.\n"
                  "Change it in the PKP2NX settings app.",
                  o2n_setting_word(O2N_WORDS_BOOT_STOP, settings.boot_stop));
     tell_player(title, message);
@@ -206,7 +206,7 @@ int main(void)
     svcGetInfo(&title_id, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);
 
     static O2nGameInfo profile; /* too big for the stack */
-    char folder[O2N_NAME_MAX];
+    char folder[256]; /* any name the card can have */
     if (find_game(title_id, &profile, folder, sizeof folder))
         start_game(folder, &profile);
     else

@@ -30,11 +30,15 @@ typedef struct {
 } O2nBootJob;
 
 /* Both answer 0, or not 0 with the reason in err. */
+/* Tries the runtime on a few instructions of its own (selftest.c). */
 int o2n_selftest(char *err, size_t errsz);
+/* Runs the game, and returns only if it was never entered. */
 int o2n_boot(const O2nBootJob *job, char *err, size_t errsz);
 
 /* Where the boot and the memory reclaim are right now: text for a hang report. */
 extern const char *volatile g_o2n_step, *volatile g_o2n_reclaim_step;
+/* 1 while a background reclaim pass has the supervisor below the game's threads; the
+   run watchdog makes it 2 to end that for good (reclaim.c). */
 extern volatile uint32_t g_o2n_reclaim_low;
 
 /* ---- Log files ---- */
@@ -52,6 +56,7 @@ bool o2n_log_begin(const char *game, bool to_file);
 void o2n_logfile_set_mirror(O2nLogPrint print);
 /* Writes what was logged since the last call. Any thread may call it. */
 void o2n_logfile_pump(void);
+/* Writes the rest and closes the file. */
 void o2n_logfile_close(void);
 
 /* O2nModHost.force_log (o2n/modhook.h): this run's log at Normal or more. */
@@ -65,4 +70,6 @@ void o2n_summary_ids(const char **build, const char **attempt);
 /* Keeps O2N_RUNTIME_VERSION_FILE (o2n/version.h) at this version and build. */
 void o2n_version_note(const char *version, const char *build);
 
+/* What the settings app shows of this run: replaces the text before it, and is on the
+   card when the call returns. */
 void o2n_summary_write(const char *text);

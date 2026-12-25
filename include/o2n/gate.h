@@ -15,39 +15,47 @@
 
 /* ---- capacities ---- */
 
-#define O2N_GATE_MAX_MODULES 16      /* the game's code modules */
-#define O2N_GATE_MAX_HIDDEN  4       /* modules of ours it is not told of */
-#define O2N_GATE_MAX_THREADS 128     /* game threads */
-#define O2N_GATE_OWN_MAX     8u      /* threads of the runtime itself */
-#define O2N_SVC_TABLE_BYTES  (0x80u * 8u) /* one pointer per call number */
-#define O2N_HID_SHMEM_SIZE   0x40000ull   /* input shared memory */
-#define O2N_GATE_YIELD_SLEEP_NS 20000ULL  /* what a bare yield sleeps */
+enum {
+    O2N_GATE_MAX_THREADS = 128, /* of the game; also calls in flight at one time */
+    O2N_GATE_MAX_MODULES = 16,  /* the game's own and those it loads as it runs */
+    O2N_GATE_MAX_HIDDEN = 4,
+    O2N_GATE_OWN_MAX = 8,       /* threads of the runtime that have a name */
+};
+
+#define O2N_GATE_YIELD_SLEEP_NS 20000ull /* what a yield of the game becomes */
+/* libnx's HidSharedMemory, by which the game's mapping of it is known */
+#define O2N_HID_SHMEM_SIZE 0x40000
+#define O2N_SVC_TABLE_BYTES (0x80 * 8) /* o2n_svc_table: svc and branch for each number */
 
 /* bits saying why calls in flight cannot all be listed */
-#define O2N_GATE_REFUSED_NO_SLOT 1u
-#define O2N_GATE_REFUSED_THREADS 2u
-#define O2N_GATE_REFUSED_IPC     4u
+enum {
+    O2N_GATE_REFUSED_NO_SLOT = 1 << 0, /* a thread found no slot for its call */
+    O2N_GATE_REFUSED_THREADS = 1 << 1, /* more threads than the list holds */
+    O2N_GATE_REFUSED_IPC = 1 << 2,     /* a request that cannot be read */
+};
 
 /* how a call in flight names a piece of memory */
-#define O2N_GATE_NAMED_HOLD 0u /* held by the call itself */
-#define O2N_GATE_NAMED_ARG  1u /* an argument */
-#define O2N_GATE_NAMED_MSG  2u /* the IPC message */
-#define O2N_GATE_NAMED_BUF  3u /* a buffer of it */
-#define O2N_GATE_NAMED_PTR  4u /* a pointer in it */
+enum {
+    O2N_GATE_NAMED_HOLD, /* no call: o2n_gate_hold */
+    O2N_GATE_NAMED_ARG,  /* an argument of its own */
+    O2N_GATE_NAMED_MSG,  /* the buffer with the request */
+    O2N_GATE_NAMED_BUF,  /* a buffer the request names */
+    O2N_GATE_NAMED_PTR,  /* an address inside either: what follows it */
+};
 
 /* ---- types ---- */
 
 /* Why the game was stopped. */
 enum {
     O2N_STOP_NONE,          /* it was not */
-    O2N_STOP_EXIT,          /* it ended */
-    O2N_STOP_BREAK,         /* svcBreak */
-    O2N_STOP_CRASH,         /* a fault */
-    O2N_STOP_BAD_SVC,       /* a call it may not make */
-    O2N_STOP_RETURNED,      /* its entry returned */
-    O2N_STOP_RETRY,         /* retry_stop */
-    O2N_STOP_UNIMPLEMENTED, /* something we lack */
-    O2N_STOP_MEMORY,        /* out of memory */
+    O2N_STOP_EXIT,          /* svcExitProcess */
+    O2N_STOP_BREAK,         /* svcBreak, or an SDK abort */
+    O2N_STOP_CRASH,         /* a CPU exception */
+    O2N_STOP_BAD_SVC,       /* a call its NPDM does not allow */
+    O2N_STOP_RETURNED,      /* its entry function came back */
+    O2N_STOP_RETRY,         /* one request failed again and again */
+    O2N_STOP_UNIMPLEMENTED, /* a function that the runtime does not have */
+    O2N_STOP_MEMORY,        /* no memory for a chunk of the lazy heap */
     O2N_STOP_GPU_MEMORY     /* out of graphics memory */
 };
 
@@ -76,7 +84,7 @@ typedef struct {
     uint64_t arg0;     /* two values that */
     uint64_t arg1;     /* depend on reason */
     uint64_t site;     /* game address */
-    uint64_t thread_id;
+    uint64_t thread_id; /* the one that was stopped first */
     char what[96];     /* said in words */
 } O2nStopInfo;
 
@@ -88,11 +96,11 @@ typedef struct {
     int main_prio;
     bool core3;                     /* fourth core for the game */
     bool service3;                  /* or for the service thread */
-    O2nGateModule modules[O2N_GATE_MAX_MODULES];
+    O2nGateModule modules[O2N_GATE_MAX_MODULES]; /* the game's, ldr:ro's among them */
     uint32_t module_count;
     uint64_t modules_start;         /* bounds of all of them */
     uint64_t modules_end;
-    O2nGateModule hidden[O2N_GATE_MAX_HIDDEN];
+    O2nGateModule hidden[O2N_GATE_MAX_HIDDEN]; /* ours: named in logs only */
     uint32_t hidden_count;
     uint64_t cave_start;            /* code of the profile's patches */
     uint64_t cave_end;
@@ -114,9 +122,9 @@ typedef struct {
 
 /* Running counts. */
 typedef struct {
-    uint64_t svc_calls;
-    uint64_t svc_by_num[0x100];
-    uint64_t threads_created;
+    uint64_t svc_calls;         /* all of them */
+    uint64_t svc_by_num[0x100]; /* by call number */
+    uint64_t threads_created;   /* CreateThread calls, failed ones too */
     /* lock_spin: locks spun on, got, handed on, and time spent */
     uint64_t lock_spins;
     uint64_t lock_spin_freed;
@@ -175,9 +183,9 @@ typedef struct {
 /* ---- shared state ---- */
 
 extern O2nGateConfig g_o2n_gate;
-extern O2nStopInfo g_o2n_stop;
-extern O2nGatePhys g_o2n_gate_phys;
+extern O2nStopInfo g_o2n_stop; /* reason is written last */
 extern O2nGateStats g_o2n_gate_stats;
+extern O2nGatePhys g_o2n_gate_phys;
 extern O2nLockSpin g_o2n_lock_spin;
 
 /* A thread whose calls are timed: found by its TLS address (0: not known yet). */
@@ -188,50 +196,56 @@ typedef struct {
 
 extern O2nTimedThread g_o2n_frame, g_o2n_feed; /* presents; feeds the GPU */
 
-extern uint64_t g_o2n_hid_shmem;         /* where input is mapped */
+extern uint64_t g_o2n_hid_shmem; /* where the game has the controllers' memory; 0: nowhere */
 extern O2nGateModule g_o2n_self;         /* our own code */
-extern const uint32_t o2n_svc_table[];   /* per call: what to run */
-extern const uint32_t o2n_svc_trampoline_ret[];
+/* gate_asm.s: its SVC instructions, and where the dispatcher comes back to. For telling
+   from a thread's pc and stack what it is doing. */
+extern const uint8_t o2n_svc_table[O2N_SVC_TABLE_BYTES], o2n_svc_trampoline_ret[];
 
 /* ---- entry and dispatch ---- */
 
-void o2n_game_entry(void *boot);         /* an O2nGameBoot */
-void o2n_svc_trampoline(void);           /* from the game's svc */
+void o2n_svc_trampoline(void); /* the game's rewritten SVCs come in here */
+void o2n_game_entry(O2nGameBoot *boot) __attribute__((noreturn)); /* its main thread starts here */
 void o2n_gate_on_return(void) __attribute__((noreturn)); /* the game's entry came back */
-void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp);
-void o2n_svc_invoke(uint64_t regs[8], uint32_t num); /* the real call */
+/* The SVC with that number (below 0x80): x0 to x7 from regs, and the answer back there. */
+void o2n_svc_invoke(uint64_t regs[8], uint32_t num);
+void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp); /* one call, for the trampoline */
+void o2n_gate_reset(void); /* before a run, and before g_o2n_gate is filled in */
 const char *o2n_gate_svc_name(uint32_t n);
 O2nGateLongest o2n_gate_take_longest(void); /* since the last call */
 O2nGateSleeps o2n_gate_sleeps(void);         /* since the game started */
-void o2n_gate_reset(void);
+void o2n_gate_phys_status(bool final); /* logs O2nGatePhys if it changed, or at the end */
 
 /* ---- threads ---- */
 
-void o2n_gate_note_thread(uint32_t handle);  /* a game thread */
-uint32_t o2n_gate_threads(uint32_t *out, uint32_t max);
-int32_t o2n_gate_vcore_of(uint64_t tid);
+void o2n_gate_note_thread(uint32_t handle); /* a new one of the game's; 0 is ignored */
+uint32_t o2n_gate_threads(uint32_t *out, uint32_t max); /* handles of those there are */
+/* The priority the game gave the calling thread, -1: not known; tid (or NULL) gets its id. */
 int32_t o2n_gate_own_priority(uint64_t *tid);
+int32_t o2n_gate_vcore_of(uint64_t tid); /* the core past 2 it was pinned to, or -1 */
 /* threads of the runtime, listed by name */
-void o2n_gate_note_own_thread(const char *name, uint32_t handle);
+void o2n_gate_note_own_thread(const char *name, uint32_t handle); /* keeps the pointer */
 uint32_t o2n_gate_own_threads(const char **names, uint32_t *handles, uint32_t max);
 
 /* ---- memory ---- */
 
 void o2n_gate_lazy_setup(uint64_t base, uint64_t b, uint64_t cap,
                          uint64_t heap, uint64_t alias);
-uint32_t o2n_gate_commit(uint64_t addr, uint64_t size); /* back with memory */
-void o2n_gate_phys_status(bool final);
+/* Maps what the range lacks: lazy memory, and what was given back. 0 or a kernel result. */
+uint32_t o2n_gate_commit(uint64_t addr, uint64_t size);
 /* Keeps two ranges in use while a call of ours works on them. */
 void o2n_gate_hold(uint64_t a, uint64_t a_size, uint64_t b, uint64_t b_size);
 /* The ranges calls in flight use: fn gets each and whose it is; false if the list is not
    complete, and o2n_gate_inflight_why() has the O2N_GATE_REFUSED_* bits. */
 bool o2n_gate_inflight(O2nGateRangeFn fn, void *ctx);
 uint32_t o2n_gate_inflight_why(void);
+/* slots in use, and threads that wait in a call without one */
 void o2n_gate_inflight_slots(uint32_t *taken, uint32_t *without);
 
 /* game memory: may it be read or written, and what is at an address */
 bool o2n_gate_readable(uint64_t addr, uint64_t size);
-bool o2n_gate_writable(uint64_t addr, uint64_t size); /* too */
+bool o2n_gate_writable(uint64_t addr, uint64_t size);
+/* "module+0x123", or the bare number where nothing of ours or the game's is */
 void o2n_gate_describe(uint64_t addr, char *out, unsigned outsz);
 
 /* ---- stopping ---- */
@@ -241,6 +255,6 @@ void o2n_gate_stop(int reason, uint64_t code, uint64_t arg0,
                    uint64_t arg1, uint64_t site);
 void o2n_gate_stop_what(int reason, uint64_t code, uint64_t arg0,
                         uint64_t site, const char *what);
-void o2n_gate_log_backtrace(int level, uint64_t fp);
+void o2n_gate_log_backtrace(int level, uint64_t fp); /* the frames from fp on */
 /* The calling game thread never runs on. */
 void o2n_gate_park(void) __attribute__((noreturn));
