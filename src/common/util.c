@@ -119,158 +119,220 @@ bool o2n_path_join(char *dst, size_t dstsz, const char *dir, const char *name)
     return true;
 }
 
-/* Count all requested bytes even once the output buffer is full. */
-typedef struct {
-    char *next;
-    size_t room, total;
-} Output;
-
-static inline void emit(Output *o, const char *text, char fill, size_t amount)
+uint64_t o2n_fnv64(uint64_t h, const void *p, size_t n)
 {
-    size_t fit = amount < o->room ? amount : o->room;
-    if (fit) {
-        if (text) o2n_memcpy(o->next, text, fit);
-        else o2n_memset(o->next, fill, fit);
-        o->next += fit;
-        o->room -= fit;
-    }
-    o->total += amount;
+    const unsigned char *bytes = p;
+    for (size_t i = 0; i < n; ++i)
+        h = (h ^ bytes[i]) * UINT64_C(1099511628211);
+    return h;
 }
 
-static unsigned decimal(const char **cursor)
+/* --- formatted text ------------------------------------------------------- */
+
+/* One run: the format and the arguments that are still to be read, and where the
+   text goes. */
+struct format_run {
+    const char *fmt;
+    va_list args;
+    char *to;
+    size_t room;   /* bytes that still fit, not counting the end mark */
+    size_t wanted; /* the whole text's length, with what did not fit */
+};
+
+/* What stands between the % and the letter. */
+struct format_spec {
+    bool left, zero, plus;
+    enum { NORMAL, LONG, WIDE, SIZE } size;
+    unsigned width;
+    int precision; /* below 0: none */
+};
+
+static size_t claim(struct format_run *run, size_t amount)
 {
-    unsigned value = 0;
-    while (**cursor >= '0' && **cursor <= '9') {
-        unsigned digit = *(*cursor)++ - '0';
-        value = value > (INT_MAX - digit) / 10 ? INT_MAX : 10 * value + digit;
+    const size_t fit = amount < run->room ? amount : run->room;
+    run->wanted += amount;
+    run->room -= fit;
+    return fit;
+}
+
+static void put_text(struct format_run *run, const char *text, size_t length)
+{
+    const size_t fit = claim(run, length);
+    o2n_memcpy(run->to, text, fit);
+    run->to += fit;
+}
+
+static void put_fill(struct format_run *run, char fill, size_t amount)
+{
+    for (size_t fit = claim(run, amount); fit; --fit) *run->to++ = fill;
+}
+
+/* A width or a precision: digits, or a star for the next argument. */
+static int read_amount(struct format_run *run)
+{
+    if (*run->fmt == '*') {
+        ++run->fmt;
+        return va_arg(run->args, int);
     }
-    return value;
+    int amount = 0;
+    for (; *run->fmt >= '0' && *run->fmt <= '9'; ++run->fmt) {
+        const int digit = *run->fmt - '0';
+        amount = amount > (INT_MAX - digit) / 10 ? INT_MAX : 10 * amount + digit;
+    }
+    return amount;
+}
+
+static struct format_spec read_spec(struct format_run *run)
+{
+    struct format_spec spec = {.precision = -1};
+    for (;; ++run->fmt) {
+        if (*run->fmt == '-') spec.left = true;
+        else if (*run->fmt == '0') spec.zero = true;
+        else if (*run->fmt == '+') spec.plus = true;
+        else break;
+    }
+    const int width = read_amount(run);
+    spec.width = width < 0 ? 0u - (unsigned)width : (unsigned)width;
+    spec.left |= width < 0;
+    if (*run->fmt == '.') {
+        ++run->fmt;
+        spec.precision = read_amount(run);
+    }
+    if (*run->fmt == 'z') {
+        ++run->fmt;
+        spec.size = SIZE;
+    }
+    for (; *run->fmt == 'l' && spec.size < WIDE; ++run->fmt) ++spec.size;
+    return spec;
+}
+
+static int64_t read_signed(struct format_run *run, int size)
+{
+    switch (size) {
+    case SIZE: return va_arg(run->args, ptrdiff_t);
+    case WIDE: return va_arg(run->args, long long);
+    case LONG: return va_arg(run->args, long);
+    default: return va_arg(run->args, int);
+    }
+}
+
+static uint64_t read_unsigned(struct format_run *run, int size)
+{
+    switch (size) {
+    case SIZE: return va_arg(run->args, size_t);
+    case WIDE: return va_arg(run->args, unsigned long long);
+    case LONG: return va_arg(run->args, unsigned long);
+    default: return va_arg(run->args, unsigned);
+    }
+}
+
+/* Writes the digits so that they stop at end; the first one's place. */
+static char *digits_before(char *end, uint64_t value, char letter)
+{
+    const char *const alphabet = letter == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+    const bool hexadecimal = letter == 'X' || letter == 'x' || letter == 'p';
+    do {
+        *--end = alphabet[hexadecimal ? value & 15 : value % 10];
+        value = hexadecimal ? value >> 4 : value / 10;
+    } while (value);
+    return end;
+}
+
+/* Prefix and text, filled up to the width. Zeros go between the two. */
+static void put_field(struct format_run *run, const struct format_spec *spec, const char *prefix,
+                      const char *text, size_t length)
+{
+    const size_t lead = o2n_strlen(prefix);
+    const size_t pad = spec->width > length + lead ? spec->width - length - lead : 0;
+    if (!spec->left && !spec->zero) put_fill(run, ' ', pad);
+    put_text(run, prefix, lead);
+    if (!spec->left && spec->zero) put_fill(run, '0', pad);
+    put_text(run, text, length);
+    if (spec->left) put_fill(run, ' ', pad);
+}
+
+/* From behind a % to behind its letter. */
+static void put_conversion(struct format_run *run)
+{
+    struct format_spec spec = read_spec(run);
+    const char letter = *run->fmt;
+    if (letter) ++run->fmt;
+    char scratch[24]; /* 2^64 has 20 digits */
+    char *const end = scratch + sizeof scratch;
+    const char *text = scratch, *prefix = "";
+    size_t length = 1;
+    uint64_t value;
+    switch (letter) {
+    case 's':
+        text = va_arg(run->args, const char *);
+        if (!text) text = "(null)";
+        length = spec.precision < 0 ? o2n_strlen(text) : o2n_strnlen(text, (size_t)spec.precision);
+        spec.zero = false;
+        break;
+    case 'c':
+        scratch[0] = (char)va_arg(run->args, int);
+        spec.zero = false;
+        break;
+    case 'd':
+    case 'i': {
+        const int64_t number = read_signed(run, spec.size);
+        prefix = number < 0 ? "-" : spec.plus ? "+" : "";
+        value = number < 0 ? 0 - (uint64_t)number : (uint64_t)number;
+        goto digits;
+    }
+    case 'p':
+        value = (uintptr_t)va_arg(run->args, void *);
+        prefix = "0x";
+        goto digits;
+    case 'u':
+    case 'x':
+    case 'X':
+        value = read_unsigned(run, spec.size);
+    digits:
+        text = digits_before(end, value, letter);
+        length = (size_t)(end - text);
+        break;
+    default: /* shown as it stands; the end of the format as a lone % */
+        scratch[0] = '%';
+        scratch[1] = letter;
+        length = letter && letter != '%' ? 2 : 1;
+    }
+    put_field(run, &spec, prefix, text, length);
 }
 
 int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap)
 {
-    Output out = {dst, dstsz ? dstsz - 1 : 0, 0};
-    while (*fmt) {
-        if (*fmt != '%') {
-            const char *start = fmt;
-            do ++fmt; while (*fmt && *fmt != '%');
-            emit(&out, start, 0, fmt - start);
-            continue;
-        }
-        ++fmt;
-        bool left = false, zero = false;
-        bool plus = false;
-        for (;; ++fmt) {
-            if (*fmt == '-') left = true;
-            else if (*fmt == '0') zero = true;
-            else if (*fmt == '+') plus = true;
-            else break;
-        }
-        unsigned width;
-        if (*fmt == '*') {
-            int given = va_arg(ap, int);
-            ++fmt;
-            if (given < 0) left = true;
-            width = given < 0 ? 0u - (unsigned)given : (unsigned)given;
-        } else width = decimal(&fmt);
-        int precision = -1;
-        if (*fmt == '.') {
-            ++fmt;
-            if (*fmt == '*') {
-                ++fmt;
-                precision = va_arg(ap, int);
-            } else precision = (int)decimal(&fmt);
-        }
-        enum { NORMAL, LONG, WIDE, SIZE } kind = NORMAL;
-        if (*fmt == 'l') {
-            ++fmt;
-            kind = LONG;
-            if (*fmt == 'l') { ++fmt; kind = WIDE; }
-        } else if (*fmt == 'z') { ++fmt; kind = SIZE; }
-
-        char code = *fmt;
-        if (code) ++fmt;
-        char scratch[32], *end = scratch + sizeof scratch;
-        const char *text = scratch, *prefix = "";
-        size_t length = 1, lead = 0;
-        if (code == 's') {
-            text = va_arg(ap, const char *);
-            if (!text) text = "(null)";
-            length = precision < 0 ? o2n_strlen(text) : o2n_strnlen(text, precision);
-            zero = false;
-        } else if (code == 'c') {
-            scratch[0] = (char)va_arg(ap, int);
-            zero = false;
-        } else if (code == '%' || !code) {
-            scratch[0] = '%';
-        } else if (code == 'i' || code == 'd' || code == 'u' ||
-                   code == 'p' || code == 'x' || code == 'X') {
-            uint64_t value;
-            if (code == 'p') {
-                value = (uintptr_t)va_arg(ap, void *);
-                prefix = "0x";
-                lead = 2;
-            } else if (code == 'd' || code == 'i') {
-                int64_t signed_value;
-                switch (kind) {
-                case SIZE: signed_value = va_arg(ap, ptrdiff_t); break;
-                case LONG: signed_value = va_arg(ap, long); break;
-                case WIDE: signed_value = va_arg(ap, long long); break;
-                default: signed_value = va_arg(ap, int);
-                }
-                value = (uint64_t)signed_value;
-                if (signed_value < 0) {
-                    value = 0 - value;
-                    prefix = "-";
-                    lead = 1;
-                } else if (plus) {
-                    prefix = "+";
-                    lead = 1;
-                }
-            } else {
-                switch (kind) {
-                case SIZE: value = va_arg(ap, size_t); break;
-                case LONG: value = va_arg(ap, unsigned long); break;
-                case WIDE: value = va_arg(ap, unsigned long long); break;
-                default: value = va_arg(ap, unsigned);
-                }
-            }
-            char *digits = end;
-            if (code == 'x' || code == 'X' || code == 'p') {
-                const char *alphabet = code == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
-                do {
-                    *--digits = alphabet[value & 15];
-                    value >>= 4;
-                } while (value);
-            } else {
-                do {
-                    *--digits = '0' + value % 10;
-                    value /= 10;
-                } while (value);
-            }
-            text = digits;
-            length = end - digits;
-        } else {
-            scratch[0] = '%';
-            scratch[1] = code;
-            length = 2;
-        }
-        size_t pad = width > length + lead ? width - length - lead : 0;
-        if (pad && !left && !zero) emit(&out, NULL, ' ', pad);
-        if (lead) emit(&out, prefix, 0, lead);
-        if (pad && !left && zero) emit(&out, NULL, '0', pad);
-        emit(&out, text, 0, length);
-        if (pad && left) emit(&out, NULL, ' ', pad);
+    struct format_run run = {.fmt = fmt, .to = dst, .room = dstsz ? dstsz - 1 : 0};
+    va_copy(run.args, ap);
+    for (;;) {
+        const char *const text = run.fmt;
+        while (*run.fmt && *run.fmt != '%') ++run.fmt;
+        put_text(&run, text, (size_t)(run.fmt - text));
+        if (!*run.fmt) break;
+        ++run.fmt;
+        put_conversion(&run);
     }
-    if (dstsz) *out.next = 0;
-    return (int)out.total;
+    va_end(run.args);
+    if (dstsz) *run.to = 0;
+    return (int)run.wanted;
 }
 
 int o2n_snprintf(char *dst, size_t dstsz, const char *fmt, ...)
 {
     va_list args;
     va_start(args, fmt);
-    int written = o2n_vsnprintf(dst, dstsz, fmt, args);
+    const int length = o2n_vsnprintf(dst, dstsz, fmt, args);
     va_end(args);
-    return written;
+    return length;
+}
+
+int o2n_refuse(char *err, size_t errsz, const char *fmt, ...)
+{
+    if (err && errsz) {
+        va_list args;
+        va_start(args, fmt);
+        o2n_vsnprintf(err, errsz, fmt, args);
+        va_end(args);
+    }
+    return -1;
 }

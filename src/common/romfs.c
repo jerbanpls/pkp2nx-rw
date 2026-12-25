@@ -5,12 +5,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static int reject(char *err, size_t length, const char *reason)
-{
-    if (err && length) o2n_snprintf(err, length, "RomFS: %s", reason);
-    return -1;
-}
-
 uint32_t o2n_romfs_hash(uint32_t parent, const char *name, size_t len)
 {
     uint32_t state = parent ^ 123456789u;
@@ -39,76 +33,90 @@ uint32_t o2n_romfs_buckets(uint32_t n)
     return size <= UINT32_MAX ? (uint32_t)size : 0;
 }
 
+/* The last file that starts at or before off, or the first one: files of no bytes share
+ * their start with the next. The steps depend on the number of files alone. */
+static uint32_t file_near(const O2nRomfsImage *img, uint64_t off)
+{
+    uint32_t base = 0;
+    for (uint32_t width = img->file_count; width > 1; width -= width / 2) {
+        const uint32_t probe = base + width / 2;
+        base = img->files[probe].offset <= off ? probe : base;
+    }
+    return base;
+}
+
+/* What stands in the image from off up to the next change, however long. */
+static O2nRomfsSpan stretch(const O2nRomfsImage *img, uint64_t off)
+{
+    if (off < sizeof img->header)
+        return (O2nRomfsSpan){.kind = O2N_ROMFS_SPAN_MEM,
+                              .len = sizeof img->header - off,
+                              .mem = &img->header[off]};
+    if (off >= img->meta_offset)
+        return (O2nRomfsSpan){.kind = O2N_ROMFS_SPAN_MEM,
+                              .len = img->size - off,
+                              .mem = &img->meta[off - img->meta_offset]};
+
+    /* The files, with padding before, between and behind them. */
+    uint64_t next = img->meta_offset;
+    if (img->file_count) {
+        const uint32_t at = file_near(img, off);
+        const O2nRomfsFile *const f = &img->files[at];
+        if (off < f->offset) {
+            next = f->offset;
+        } else {
+            const uint64_t in = off - f->offset;
+            if (in < f->size)
+                return (O2nRomfsSpan){.kind = O2N_ROMFS_SPAN_FILE,
+                                      .len = f->size - in,
+                                      .file = at,
+                                      .file_off = in};
+            if (at + 1 < img->file_count) next = f[1].offset;
+        }
+    }
+    return (O2nRomfsSpan){.kind = O2N_ROMFS_SPAN_ZERO, .len = next - off};
+}
+
 bool o2n_romfs_span(const O2nRomfsImage *img, uint64_t off, uint64_t len, O2nRomfsSpan *s)
 {
     if (off >= img->size) return false;
-    uint64_t boundary;
-    if (off >= img->meta_offset) {
-        s->kind = O2N_ROMFS_SPAN_MEM;
-        s->mem = img->meta + (off - img->meta_offset);
-        boundary = img->size;
-    } else if (off < sizeof img->header) {
-        s->kind = O2N_ROMFS_SPAN_MEM;
-        s->mem = img->header + off;
-        boundary = sizeof img->header;
-    } else {
-        /* Upper bound on starts, with equal offsets going to the last
-         * file (zero-length predecessors occupy no bytes). Keep the
-         * search depth independent of the chosen half. */
-        uint32_t base = 0, width = img->file_count;
-        while (width > 1) {
-            uint32_t half = width / 2;
-            uint32_t probe = base + half;
-            base = img->files[probe].offset <= off ? probe : base;
-            width -= half;
-        }
-        s->kind = O2N_ROMFS_SPAN_ZERO;
-        boundary = img->meta_offset;
-        if (width) {
-            const O2nRomfsFile *f = img->files + base;
-            if (off < f->offset) boundary = f->offset;
-            else if (off - f->offset < f->size) {
-                s->kind = O2N_ROMFS_SPAN_FILE;
-                s->file = base;
-                s->file_off = off - f->offset;
-                boundary = f->offset + f->size;
-            } else if (base + 1 < img->file_count) boundary = f[1].offset;
-        }
-    }
-    s->len = len < boundary-off ? len : boundary-off;
+    *s = stretch(img, off);
+    if (len < s->len) s->len = len;
     return true;
 }
 
+/* The length of the name without the ending of a file in parts; 0: it is none. */
 size_t o2n_romfs_parts_base(const char *name)
 {
-    size_t size = o2n_strlen(name);
-    size_t suffix = sizeof O2N_ROMFS_PARTS_SUFFIX - 1;
-    if (size <= suffix || o2n_strcmp(name+size-suffix, O2N_ROMFS_PARTS_SUFFIX)) return 0;
-    return size - suffix;
+    static const char ending[] = O2N_ROMFS_PARTS_SUFFIX;
+    const size_t all = o2n_strlen(name);
+    if (all < sizeof ending) return 0;
+    const size_t base = all - (sizeof ending - 1);
+    return o2n_memcmp(name + base, ending, sizeof ending) ? 0 : base;
 }
 
+/* A part's file name is its number, written the one usual way. -1: it is not. */
 int o2n_romfs_part_index(const char *name)
 {
-    if (!*name || (*name == '0' && name[1])) return -1;
     unsigned value = 0;
-    for (; *name; ++name) {
-        if (*name < '0' || *name > '9') return -1;
-        value = value * 10 + (*name - '0');
+    const char *s = name;
+    do {
+        const unsigned digit = (unsigned)(*s - '0');
+        if (digit > 9 || (s != name && !value)) return -1;
+        value = 10 * value + digit;
         if (value >= O2N_ROMFS_PART_MAX) return -1;
-    }
+    } while (*++s);
     return (int)value;
 }
 
-bool o2n_romfs_part_at(const uint64_t *sizes, uint32_t n, uint64_t off, uint32_t *part,
-                       uint64_t *in_part, uint64_t *left)
+bool o2n_romfs_part_at(const uint64_t *sizes, uint32_t n, uint64_t off, O2nRomfsPartSpot *spot)
 {
-    uint32_t at = 0;
-    for (; at < n && off >= sizes[at]; ++at) off -= sizes[at];
-    if (at == n) return false;
-    *part = at;
-    *in_part = off;
-    *left = sizes[at] - off;
-    return true;
+    for (uint32_t part = 0; part < n; off -= sizes[part++]) {
+        if (off >= sizes[part]) continue;
+        *spot = (O2nRomfsPartSpot){.part = part, .offset = off, .left = sizes[part] - off};
+        return true;
+    }
+    return false;
 }
 
 static bool valid_path(const char *path, size_t bytes)
@@ -120,63 +128,72 @@ static bool valid_path(const char *path, size_t bytes)
     return true;
 }
 
+/* An index of a pack: magic, entries, parts, bytes of data; the size of each part; then
+ * the entries, each at the next multiple of 8: offset, size, flags and length of the path
+ * in one word, path. */
+enum { PACK_FIXED = 24, ITEM_FIXED = 20 };
+
 int o2n_romfs_pack_open(const uint8_t *d, size_t len, O2nRomfsPackIndex *ix, char *err,
                         size_t errsz)
 {
-    if (len < 24 || o2n_memcmp(d, O2N_ROMFS_PACK_MAGIC, 8))
-        return reject(err, errsz, "invalid packed index header");
-    uint32_t count = o2n_rd32(d+8), parts = o2n_rd32(d+12);
-    if (count > O2N_ROMFS_PACK_MAX_ENTRIES || !parts || parts > O2N_ROMFS_PART_MAX ||
-        len < 24 + 8*parts)
-        return reject(err, errsz, "invalid entry or part count");
-    uint64_t total = o2n_rd64(d+16), remaining = total;
-    for (uint32_t i = 0; i < parts; ++i) {
-        uint64_t size = o2n_rd64(d+24+8*i);
-        if (size > remaining || size > UINT32_MAX)
-            return reject(err, errsz, "invalid part length");
-        ix->sizes[i] = size;
-        remaining -= size;
-    }
-    if (remaining) return reject(err, errsz, "part lengths do not add up");
-    ix->taken = 0;
-    ix->parts = parts;
+    if (len < PACK_FIXED || o2n_memcmp(d, O2N_ROMFS_PACK_MAGIC, 8))
+        return o2n_refuse(err, errsz, "RomFS: invalid packed index header");
+    const uint32_t count = o2n_rd32(d + 8), parts = o2n_rd32(d + 12);
+    const uint8_t *const sizes = d + PACK_FIXED;
+    if (count > O2N_ROMFS_PACK_MAX_ENTRIES || parts - 1u >= O2N_ROMFS_PART_MAX ||
+        (len - PACK_FIXED) / 8 < parts)
+        return o2n_refuse(err, errsz, "RomFS: invalid entry or part count");
     ix->count = count;
-    ix->data_size = total;
-    ix->next = 24 + 8*parts;
-    return 0;
+    ix->parts = parts;
+    ix->data_size = o2n_rd64(d + 16);
+    ix->next = PACK_FIXED + 8 * parts;
+    ix->taken = 0;
+
+    uint64_t open = ix->data_size;
+    for (uint32_t i = 0; i < parts; ++i) {
+        const uint64_t size = ix->sizes[i] = o2n_rd64(sizes + 8 * i);
+        if (size > UINT32_MAX || size > open)
+            return o2n_refuse(err, errsz, "RomFS: invalid part length");
+        open -= size;
+    }
+    return open ? o2n_refuse(err, errsz, "RomFS: part lengths do not add up") : 0;
+}
+
+/* Whether the pack's data has the bytes of this item; a folder has none. */
+static bool item_fits(const O2nRomfsPackItem *item, uint64_t data_size)
+{
+    if (item->dir) return !item->offset && !item->size;
+    return item->offset <= data_size && item->size <= data_size - item->offset;
 }
 
 int o2n_romfs_pack_next(const uint8_t *d, size_t len, O2nRomfsPackIndex *ix,
                         O2nRomfsPackItem *it, char *err, size_t errsz)
 {
-    if (ix->taken == ix->count)
-        return ix->next == len ? 0 : reject(err, errsz, "unexpected index length");
-    size_t pos = O2N_ALIGN_UP(ix->next, 8);
-    if (pos < ix->next || pos > len || len-pos < 20)
-        return reject(err, errsz, "incomplete packed entry");
-    const uint8_t *row = d + pos;
-    uint32_t field = o2n_rd32(row+16);
-    uint32_t bytes = field >> 16;
-    unsigned flags = field & 65535;
-    const char *path = (const char *)(row+20);
-    if (bytes > len-pos-20 || !valid_path(path, bytes))
-        return reject(err, errsz, "invalid packed path");
-    uint64_t start = o2n_rd64(row), size = o2n_rd64(row+8);
-    if (flags > O2N_ROMFS_PACK_DIR || (flags && (start || size)) ||
-        start > ix->data_size || size > ix->data_size-start)
-        return reject(err, errsz, "invalid packed file range or flags");
-    *it = (O2nRomfsPackItem){start, size, flags != 0, path, bytes};
-    ix->next = pos + 20 + bytes;
+    if (ix->taken == ix->count) {
+        if (ix->next == len) return 0;
+        return o2n_refuse(err, errsz, "RomFS: unexpected index length");
+    }
+    const size_t from = O2N_ALIGN_UP(ix->next, 8);
+    if (from > len || len - from < ITEM_FIXED)
+        return o2n_refuse(err, errsz, "RomFS: incomplete packed entry");
+    const uint8_t *const row = d + from;
+    const size_t room = len - from - ITEM_FIXED;
+    const uint32_t kind = o2n_rd32(row + 16), flags = kind & 0xffffu;
+    const O2nRomfsPackItem item = {
+        .offset = o2n_rd64(row),
+        .size = o2n_rd64(row + 8),
+        .dir = flags == O2N_ROMFS_PACK_DIR,
+        .path = (const char *)row + ITEM_FIXED,
+        .path_len = kind >> 16,
+    };
+    if (item.path_len > room || !valid_path(item.path, item.path_len))
+        return o2n_refuse(err, errsz, "RomFS: invalid packed path");
+    if ((flags && !item.dir) || !item_fits(&item, ix->data_size))
+        return o2n_refuse(err, errsz, "RomFS: invalid packed file range or flags");
+    *it = item;
+    ix->next = from + ITEM_FIXED + item.path_len;
     ++ix->taken;
     return 1;
-}
-
-uint64_t o2n_fnv64(uint64_t h, const void *p, size_t n)
-{
-    const unsigned char *bytes = p;
-    for (size_t i = 0; i < n; ++i)
-        h = (h ^ bytes[i]) * UINT64_C(1099511628211);
-    return h;
 }
 
 int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size, O2nRovlEntry *out,
@@ -184,18 +201,18 @@ int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size, O2nRovlEntry 
 {
     if (n < O2N_ROVL_HEADER || o2n_memcmp(d, O2N_ROVL_MAGIC, 8) ||
         o2n_rd32(d+12) != O2N_ROVL_ENTRY)
-        return reject(err, errsz, "invalid overlay header");
+        return o2n_refuse(err, errsz, "RomFS: invalid overlay header");
     uint32_t count = o2n_rd32(d+8);
     if (count > max || count > O2N_ROVL_MAX ||
         count > (n-O2N_ROVL_HEADER)/O2N_ROVL_ENTRY)
-        return reject(err, errsz, "invalid overlay table length");
+        return o2n_refuse(err, errsz, "RomFS: invalid overlay table length");
     size_t floor = O2N_ROVL_HEADER + count*O2N_ROVL_ENTRY;
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t *r = d + O2N_ROVL_HEADER + i*O2N_ROVL_ENTRY;
         O2nRovlEntry *item = out + i;
         size_t chars = o2n_strnlen((const char *)r, O2N_ROVL_PATH);
         if (chars == O2N_ROVL_PATH || !valid_path((const char *)r, chars))
-            return reject(err, errsz, "invalid overlay path");
+            return o2n_refuse(err, errsz, "RomFS: invalid overlay path");
         o2n_memcpy(item->path, r, chars+1);
         item->file_size = o2n_rd64(r+256);
         item->offset = o2n_rd64(r+264);
@@ -205,12 +222,12 @@ int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size, O2nRovlEntry 
         if (!item->length || item->offset > item->file_size ||
             item->length > item->file_size-item->offset || item->data < floor ||
             item->data > pack_size || item->length > pack_size-item->data)
-            return reject(err, errsz, "overlay extends outside file or pack");
+            return o2n_refuse(err, errsz, "RomFS: overlay extends outside file or pack");
         if (i) {
             O2nRovlEntry *prev = item-1;
             int order = o2n_strcmp(prev->path, item->path);
             if (order > 0 || (!order && prev->offset+prev->length > item->offset))
-                return reject(err, errsz, "overlapping or unsorted overlays");
+                return o2n_refuse(err, errsz, "RomFS: overlapping or unsorted overlays");
         }
     }
     return (int)count;
@@ -350,11 +367,11 @@ int o2n_romfs_build(const O2nRomfsEntry *entries, uint32_t count, O2nRomfsImage 
     for (uint32_t i = 0; i < count; ++i) {
         const char *path = entries[i].path;
         if (!path || !valid_path(path, o2n_strlen(path)))
-            return reject(err, errsz, "invalid relative path");
+            return o2n_refuse(err, errsz, "RomFS: invalid relative path");
         slots += entries[i].dir;
         for (; *path; ++path) slots += *path == '/';
     }
-    if (slots > UINT32_MAX) return reject(err, errsz, "too many directory paths");
+    if (slots > UINT32_MAX) return o2n_refuse(err, errsz, "RomFS: too many directory paths");
     dirs = calloc(slots, sizeof *dirs);
     files = calloc(count ? count : 1, sizeof *files);
     if (!dirs || !files) goto fail;
@@ -438,5 +455,5 @@ fail:
     free(dirs);
     if (!problem) return 0;
     o2n_romfs_free(img);
-    return reject(err, errsz, problem);
+    return o2n_refuse(err, errsz, "RomFS: %s", problem);
 }
