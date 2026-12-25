@@ -406,7 +406,7 @@ static bool install_memset(void)
     }
     const uint32_t first = o2n_rd32(boot_image(ml) + off);
     if (!o2n_zero_fill_can_hook(first)) {
-        O2N_INFO("%-8s memset begins with 0x%08x, not cbz x2: zero fills are not "
+        O2N_INFO("%-8s memset begins with 0x%08x, which the runtime does not know: it is not "
                  "hooked",
                  ml->name, first);
         return true;
@@ -417,7 +417,7 @@ static bool install_memset(void)
         return code_fail("%s memset: %s", ml->name, why);
     }
     o2n_zero_fill_hooked(module_addr(ml) + off + 4);
-    O2N_INFO("%-8s memset hooked for zero fills of lazy memory", ml->name);
+    O2N_INFO("%-8s memset at +0x%lx: zero fills go through the runtime", ml->name, LU(off));
     return true;
 }
 
@@ -452,6 +452,7 @@ static const O2nPatch *patch_under(const O2nPatch *g, uint32_t have)
     return NULL;
 }
 
+/* Takes the patches that are written already out of the list; how many stay. */
 static uint32_t drop_prewritten(O2nPatch *use, uint32_t n)
 {
     uint32_t kept = 0;
@@ -492,7 +493,7 @@ static bool install_place(const char *what, const O2nPatch *g, uint32_t index, b
         }
         o2n_wr32(img + g->offset, p->new_word);
         g_prewritten[g_prewritten_n++] = p;
-        O2N_INFO("%s %s+0x%x: on the word of the profile's patch (0x%08x -> 0x%08x), written "
+        O2N_INFO("%s %s+0x%x: sits on a patch (0x%08x to 0x%08x), which is written "
                  "first",
                  what, g->module, g->offset, p->old_word, p->new_word);
     }
@@ -553,7 +554,7 @@ static bool install_places(void)
    game's rtld fills only at entry. */
 #define VIB_SETTER "_ZN2nn3hid6detail28SetVibrationNxCompatibleModeEb"
 
-static uint64_t g_vib_flag; /* the byte's runtime address; 0: none */
+static uint64_t g_vib_flag; /* where the byte is once mapped; 0: not found */
 
 /* The byte is in BSS, which the module's start-up clears, and the SDK sets its
    vibration up before anything sets the byte again. So each read of it in the
@@ -603,15 +604,15 @@ static void vibration_mode(void)
         }
         const uint64_t flag = o2n_hook_set_by(img, ml->size, &ml->hdr, VIB_SETTER);
         if (!flag) {
-            O2N_ERR("%-8s vibration: the Nx compatible mode setter has an unknown form; "
-                    "vibration will send Switch 2 hid commands",
+            O2N_ERR("%-8s vibration: the SDK's mode flag was not found; the game may send "
+                    "commands for Joy-Con 2, which this console does not have",
                     ml->name);
             continue;
         }
         img[flag] = 1;
         g_vib_flag = module_addr(ml) + flag;
-        O2N_INFO("%-8s vibration: Nx compatible mode on (flag at +0x%lx), so vibration "
-                 "uses the Switch 1 hid commands",
+        O2N_INFO("%-8s vibration: the SDK's flag at +0x%lx is set, so the game uses the "
+                 "commands that a Switch 1 has",
                  ml->name, LU(flag));
         O2N_INFO("%-8s vibration: %u read(s) of the flag now give 1", ml->name,
                  vib_reads_to_one(img, text_size(ml), flag));
@@ -628,7 +629,7 @@ void boot_vib_flag_keep(void)
     *flag = 1;
     if (!told) {
         told = true;
-        O2N_INFO("vibration: the Nx compatible flag was cleared after boot; set "
+        O2N_INFO("vibration: the game had cleared the SDK's Switch 1 mode; it is set "
                  "again");
     }
 }
@@ -666,25 +667,25 @@ static bool make_cave(uint32_t **words)
 
 static void log_scene(const O2nScene *sc, uint32_t words)
 {
-    const O2nGameInfo *gi = g_boot.gi;
-    O2N_INFO("scene size: rendered at %ux%u, picture %ux%u (%s; the game's buffers "
-             "are made for the picture), %u site word(s)",
-             sc->scene.w, sc->scene.h, sc->picture.w, sc->picture.h,
-             gi->upscale_always ? "the game upscales its scene to it, the runtime "
-                                  "stretches it"
-             : sc->upscaled     ? "upscaled by the game"
-                                : "stretched by the runtime",
-             words);
+    const char *who = "enlarged by the runtime, which stretches it";
+    if (g_boot.gi->upscale_always) {
+        who = "upscaled by the game, and the runtime stretches the rest";
+    } else if (sc->upscaled) {
+        who = "upscaled by the game";
+    }
+    O2N_INFO("scene size: %ux%u in a picture of %ux%u, %s; %u word(s) of the game's code follow "
+             "from it",
+             sc->scene.w, sc->scene.h, sc->picture.w, sc->picture.h, who, words);
     if (sc->dynamic) {
-        O2N_INFO("scene size: dynamic, aiming for %u fps, down to %ux%u; the game's "
-                 "resolution controller may fill %u%% of each frame (scene_aim)",
+        O2N_INFO("dynamic resolution: on, for %u fps: the scene can go down to %ux%u so that the "
+                 "GPU needs at most %u%% of a frame",
                  sc->fps, sc->floor.w, sc->floor.h, (unsigned)sc->aim);
     } else if (!sc->can_change) {
-        O2N_INFO("scene size: fixed (the profile has no way to change it while the game "
-                 "runs: no dyn site, no ranked size and no scene_gpu_time)");
+        O2N_INFO("dynamic resolution: off: this profile has no way to change the scene's size "
+                 "while the game runs");
     } else {
-        O2N_INFO("scene size: fixed (dynamic resolution needs dynamic = on, an fps "
-                 "limit and a floor below the render size)");
+        O2N_INFO("dynamic resolution: off: it is not chosen, there is no fps limit, or the "
+                 "render size is already the lowest");
     }
 }
 

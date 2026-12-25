@@ -16,10 +16,10 @@
 /* What one game folder holds. The program and its data may come from
    different versions of the game (an update over the base game). */
 typedef struct {
-    char name[O2N_NAME_MAX];
+    char name[O2N_NAME_MAX]; /* the game's folder, without the path */
     char dir[O2N_PATH_MAX], exefs[O2N_PATH_MAX], romfs[O2N_PATH_MAX];
     uint32_t exefs_version, romfs_version;
-    bool has_npdm;
+    bool has_npdm; /* main.npdm is beside the program */
 
     /* The modules present, in the order they are loaded. */
     uint32_t module_count;

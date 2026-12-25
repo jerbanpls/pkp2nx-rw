@@ -15,20 +15,22 @@
 
 /* ---- The game's log function ---- */
 
-#define O2N_GAME_LOG_LINES 2000u /* lines taken over from one run at most */
-#define O2N_GAME_LOG_PEEKED 6u   /* lines that also show the values of set_peeks */
+#define O2N_GAME_LOG_LINES  2000u /* messages that are logged; later ones only count */
+#define O2N_GAME_LOG_PEEKED 6u   /* messages that come with their memory dumps */
 
+/* The entry the hook jumps to, and what it calls. */
 void o2n_game_log_entry(void);
 void o2n_game_log_frame(const char *format, const uint64_t *arg_regs, const uint64_t *saved_regs,
                         uint64_t lr, uint64_t sp);
 void o2n_game_log_set_peeks(const O2nPeek *peeks, uint32_t n);
-uint32_t o2n_game_log_count(void);
 
 /* ---- Probes ---- */
 
-#define O2N_PROBE_SHOWN 4u   /* hits of a probe written out in full */
-#define O2N_PROBE_VALUES 64u /* different values remembered for each probe */
+#define O2N_PROBE_SHOWN  4u  /* hits of each probe that are logged with the registers */
+#define O2N_PROBE_VALUES 64u /* different values of each that are logged */
 
+/* What hook_asm.s has for a probe: the entry that the hooks jump to, and what it calls.
+   The function may change regs, which the game goes on with. */
 void o2n_probe_entry(void);
 void o2n_probe_frame(uint32_t slot, uint64_t *regs);
 
@@ -48,5 +50,5 @@ typedef enum {
 void o2n_probe_set_job(O2nProbeJob job, uint32_t slot, uint32_t reg);
 
 /* For the reports: hits so far of each probe, and the name of one. */
-uint32_t o2n_probe_hits(uint32_t *out, uint32_t max);
+uint32_t o2n_probe_hits(uint32_t *out, uint32_t max); /* returns how many it wrote */
 void o2n_probe_name(uint32_t slot, char *out, size_t size);

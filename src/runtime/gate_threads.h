@@ -63,6 +63,7 @@ static void threads_note(uint32_t handle)
 
 static void threads_forget(uint32_t handle)
 {
+    /* 0 is no thread: it marks the free slots, one of which may be filled just now. */
     for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
         uint32_t was = __atomic_load_n(&g_thread[i].handle, __ATOMIC_ACQUIRE);
         if (was == handle) {

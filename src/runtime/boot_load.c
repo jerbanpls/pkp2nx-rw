@@ -96,11 +96,12 @@ static bool check_romfs(void)
 
 static void log_npdm(const O2nNpdm *np)
 {
-    O2N_INFO("npdm \"%s\" program %016lx: %s, %s-bit, address space %u, main thread prio %u core "
-             "%u stack 0x%x, threads prio %u..%u cores %u..%u, system resource 0x%x",
+    O2N_INFO("main.npdm: %s, title %016lx, for %s, %s-bit, address space type %u; main thread: priority %u, core %u, stack "
+             "0x%x; priorities %u to %u, cores %u to %u; system resource 0x%x",
              np->name, LU(np->program_id), np->switch2 ? "Switch 2" : "Switch 1",
-             np->is_64bit ? "64" : "32", np->address_space, np->main_priority, np->main_core,
-             np->main_stack_size, np->highest_priority, np->lowest_priority, np->min_core,
+             np->is_64bit ? "64" : "32", np->address_space,
+             np->main_priority, np->main_core, np->main_stack_size,
+             np->highest_priority, np->lowest_priority, np->min_core,
              np->max_core, np->system_resource);
 }
 
@@ -193,8 +194,8 @@ static bool load_module(const O2nModuleLayout *ml, uint64_t *patch_words)
                      ml->hdr.seg[0].size / sizeof(uint32_t), &g_boot.opt, &found);
     o2n_build_id_hex(ml->hdr.module_id, id);
     const uint32_t *sites = found.sites;
-    O2N_INFO("%-8s build %s at +0x%08lx size 0x%08lx: ret_pac %u nop %u rcpc %u lse %u svc "
-             "%u tick %u (read+load+scan %lu ms)",
+    O2N_INFO("%-8s %s at +0x%lx, 0x%lx bytes; to rewrite: %u pac, %u nop, %u rcpc, %u lse, "
+             "%u svc, %u tick (%lu ms)",
              ml->name, id, LU(ml->offset), LU(ml->size), sites[O2N_SITE_RET_PAC],
              sites[O2N_SITE_NOP], sites[O2N_SITE_RCPC], sites[O2N_SITE_LSE], sites[O2N_SITE_SVC],
              sites[O2N_SITE_TICK], LU(armTicksToNs(armGetSystemTick() - begun) / 1000000));
@@ -217,14 +218,14 @@ static void reserve_recording(void)
     const uint64_t with = g_boot.extra + O2N_VIDEO_CAPTURE_BYTES;
     const Result rc = o2n_heap_set_extra(with);
     if (R_FAILED(rc)) {
-        O2N_ERR("video_capture: no 0x%lx bytes for the recording buffer (0x%x); recording is "
+        O2N_ERR("video_capture: no 0x%lx bytes of heap for the recording buffer (0x%x); it is "
                 "off",
                 LU(O2N_VIDEO_CAPTURE_BYTES), rc);
         return;
     }
     g_boot.record = g_boot.src + g_boot.extra;
     g_boot.extra = with;
-    O2N_INFO("video_capture: 0x%lx bytes set aside for the recording buffer",
+    O2N_INFO("video_capture: 0x%lx bytes of heap are kept for recordings",
              LU(O2N_VIDEO_CAPTURE_BYTES));
 }
 

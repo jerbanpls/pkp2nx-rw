@@ -50,12 +50,12 @@ static Result thread_place(Handle thread, Place *at, void (*tell)(const Place *a
 static const char *volatile g_step = "the self-tests";
 static volatile bool g_started;
 static Thread g_thread;
-static bool g_on;
+static bool g_on; /* it runs, or its end was not waited for yet */
 
 static void tell_boot(const Place *at, void *arg)
 {
-    O2N_ERR("boot: the launcher's main thread is still at \"%s\" 5 s after the "
-            "self-tests: pc %s, lr %s, call chain:",
+    O2N_ERR("watchdog: the game has not started after 5 s; the launcher is at: %s; pc %s, "
+            "lr %s, call chain:",
             (const char *)arg, at->pc, at->lr);
 }
 
@@ -74,8 +74,8 @@ static void boot_watch_main(void *arg)
     const char *step = g_step;
     const Result rc = thread_place(envGetMainThreadHandle(), &at, tell_boot, (void *)step);
     if (R_FAILED(rc)) {
-        O2N_ERR("boot: the launcher's main thread is still at \"%s\" 5 s after the "
-                "self-tests (its registers could not be read: 0x%x)",
+        O2N_ERR("watchdog: the game has not started after 5 s; the launcher is at: %s; its "
+                "registers cannot be read (0x%x)",
                 step, rc);
     }
     o2n_logfile_pump();
@@ -142,8 +142,8 @@ static void hb_open(void)
     }
     g_hb_next = 0;
     const u64 from = armGetSystemTick();
-    hb_line("heartbeat.txt: the newest line has the largest uptime");
-    O2N_INFO("watchdog: %s: %s, one line written and flushed in %lu us", path,
+    hb_line("start");
+    O2N_INFO("watchdog: heartbeat.txt %s, first write %lu us",
              g_hb >= 0 ? "open" : "not opened",
              LU(armTicksToNs(armGetSystemTick() - from) / 1000));
 }
@@ -162,7 +162,7 @@ static void hb_open(void)
 #define STUCK_TICKS 10u /* 5 s */
 #define GONE_TICKS 30u  /* 15 s */
 
-const char *volatile g_o2n_step = "starting";
+const char *volatile g_o2n_step = "start";
 const char *volatile g_o2n_reclaim_step = "none";
 volatile uint64_t g_boot_rounds;
 
@@ -203,9 +203,9 @@ static void feed_supervisor(Watch *w)
         return;
     }
     const Result rc = svcSetThreadPriority(supervisor, BOOT_SUPERVISOR_PRIORITY);
-    O2N_ERR("watchdog: the supervisor got under 0.2 ms of CPU a look for %u ms below the "
-            "game's threads (a background reclaim pass); back to priority %d (0x%x), and "
-            "passes keep it",
+    O2N_ERR("watchdog: the supervisor got no CPU for %u ms while a memory reclaim had it "
+            "below the game's threads: back to priority %d (0x%x), where later passes "
+            "leave it",
             w->starved * (LOOK_NS / 1000000), BOOT_SUPERVISOR_PRIORITY, rc);
 }
 
@@ -216,10 +216,10 @@ static void heartbeat(const Watch *w)
     if (g_hb < 0) {
         return;
     }
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
     o2n_nvn_gpu_brief(gpu, sizeof(gpu));
-    hb_line("%lu ms: round %lu (%s; reclaim: %s), frame %u, %lu MiB free; %s",
+    hb_line("%lu ms: round %lu, at %s, reclaim %s, frame %u, %lu MiB free, gpu %s",
             LU(armTicksToNs(armGetSystemTick()) / 1000000), LU(w->rounds), g_o2n_step,
             g_o2n_reclaim_step, frames(), LU((total > used ? total - used : 0) >> 20), gpu);
 }
@@ -237,7 +237,7 @@ static void stuck_thread(const char *who, Handle thread, char *brief, size_t siz
         snprintf(brief, size, "pc %s lr %s", at.pc, at.lr);
     } else {
         snprintf(brief, size, "not readable (0x%x)", rc);
-        O2N_ERR("watchdog: %s: its registers could not be read (0x%x)", who, rc);
+        O2N_ERR("watchdog: %s: %s", who, brief);
     }
 }
 
@@ -254,7 +254,7 @@ static void gpu_probe(void)
         rc = threadStart(&probe);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("watchdog: the stall probe's thread did not start (0x%x)", rc);
+        O2N_ERR("watchdog: the GPU probe did not start: 0x%x", rc);
     }
 }
 
@@ -263,11 +263,11 @@ static void report_stuck(Watch *w, uint32_t gpu)
     char supervisor[112] = "", service[112] = "", channels[96];
     w->told = true;
     w->frame = frames();
-    hb_line("stuck: no supervisor round for %u ms (step: %s; reclaim: %s), no GPU progress "
+    O2N_ERR("watchdog: no supervisor round for %u ms (at: %s; reclaim: %s), no GPU progress "
             "for %u ms",
             w->still * TICK_MS, g_o2n_step, g_o2n_reclaim_step, gpu * TICK_MS);
-    O2N_ERR("watchdog: the supervisor ended no round for %u ms (step: %s); the GPU passed no "
-            "sent list for %u ms",
+    hb_line("stuck: no supervisor round for %u ms (at: %s), no GPU progress for "
+            "%u ms",
             w->still * TICK_MS, g_o2n_step, gpu * TICK_MS);
     stuck_thread("the supervisor (the launcher's main thread)", envGetMainThreadHandle(),
                  supervisor, sizeof(supervisor));
@@ -277,8 +277,9 @@ static void report_stuck(Watch *w, uint32_t gpu)
     }
     hb_line("stuck: supervisor %s; graphics service thread %s", supervisor, service);
     o2n_nvn_channel_brief(channels, sizeof(channels));
-    hb_line("stuck: GPU channel errors (1 page fault, 2 method error, 4 timeout; notification "
-            "8 idle timeout, 31 MMU fault, 32 PBDMA error): %s",
+    /* Here, as this file is still written when the log no longer is. */
+    hb_line("stuck: GPU channel errors: %s(1 page fault, 2 method error, 4 timeout; as a "
+            "notification 8 idle timeout, 31 MMU fault, 32 PBDMA error)",
             channels);
     o2n_nvn_hang_report();
     o2n_logfile_pump();
@@ -347,12 +348,13 @@ void boot_run_watch_start(void)
         rc = threadCreate(&watch, run_watch_main, NULL, NULL, 0x4000, prio, -2);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("watchdog: not started (0x%x)", rc);
+        O2N_ERR("watchdog: its thread cannot be created: 0x%x", rc);
         return;
     }
     const Result mask = svcSetThreadCoreMask(watch.handle, -3, 0x7);
     threadStart(&watch);
     o2n_gate_note_own_thread("watchdog", watch.handle);
     O2N_INFO("watchdog: started at priority %d, core mask 0x7 (0x%x); %s", prio, mask,
-             g_o2n_gfx.diagnostics ? "heartbeat.txt every 500 ms" : "no heartbeat.txt");
+             g_o2n_gfx.diagnostics ? "looks after the supervisor and the GPU, with heartbeat.txt"
+                                                : "looks after the supervisor's CPU time only");
 }

@@ -10,12 +10,13 @@
 #include "o2n/patch.h"
 
 /* limits */
-#define O2N_PEEK_MAX 16
-#define O2N_PEEK_STEPS 8
-#define O2N_PEEK_SIZE_MAX 0x100u
-#define O2N_PEEK_FILE_MAX 0x100000u
+#define O2N_PEEK_MAX 16              /* stall_dump lines */
+/* Bytes kept of the text of an expression. stall-dumps.bin has it in each record: fixed. */
 #define O2N_PEEK_TEXT_MAX 64
-#define O2N_PEEK_REG_SP 31           /* the stack pointer as a register */
+#define O2N_PEEK_SIZE_MAX 256        /* bytes that are printed; more go to a file, */
+#define O2N_PEEK_FILE_MAX 0x100000   /* up to this many */
+#define O2N_PEEK_STEPS 8
+#define O2N_PEEK_REG_SP 31           /* reg: the stack pointer */
 
 /* comparisons of a condition */
 enum {
@@ -31,13 +32,13 @@ typedef struct {
 } O2nPeekStep;
 
 typedef struct {
-    char module[O2N_PATCH_MODULE_MAX]; /* where it is evaluated */
+    char module[O2N_PATCH_MODULE_MAX]; /* the place in the game */
     uint32_t offset;                 /* in that module */
     uint8_t reg;                     /* register to start from */
     uint8_t nsteps;                  /* steps used */
     O2nPeekStep step[O2N_PEEK_STEPS];
     uint32_t size;                   /* bytes to print */
-    char text[O2N_PEEK_TEXT_MAX];    /* as written */
+    char text[O2N_PEEK_TEXT_MAX];    /* the expression, for the log */
 } O2nPeek;
 
 typedef struct {
@@ -46,7 +47,7 @@ typedef struct {
     uint64_t mask;                   /* bits compared */
     uint64_t value;                  /* with this */
     uint8_t op;                      /* O2N_PEEK_OP_* */
-    char text[O2N_PEEK_TEXT_MAX];
+    char text[O2N_PEEK_TEXT_MAX];    /* all of it, for the log */
 } O2nPeekCond;
 
 /* reads 8 bytes, false if it cannot */
@@ -58,12 +59,12 @@ static inline bool o2n_peek_callee_saved(const O2nPeek *p) {
 }
 
 /* ---- parsing ---- */
-bool o2n_peek_parse(const char *value, O2nPeek *out);
-bool o2n_peek_parse_value(const char *value, O2nPeek *out);
+bool o2n_peek_parse(const char *value, O2nPeek *out); /* with a size, as stall_dump has it */
+bool o2n_peek_parse_value(const char *value, O2nPeek *out); /* one without a size */
 bool o2n_peek_parse_cond(const char *value, O2nPeekCond *out);
 /* ---- evaluating ---- */
 bool o2n_peek_eval(const O2nPeek *p, uint64_t reg_value,
                    O2nPeekRead read, void *ctx,
-                   uint64_t *addr, uint32_t *failed_step);
+                   uint64_t *addr, uint32_t *failed_step); /* failed_step may be NULL */
 bool o2n_peek_cond_eval(const O2nPeekCond *c, uint64_t reg_value,
                         O2nPeekRead read, void *ctx, bool *result);

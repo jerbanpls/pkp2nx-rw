@@ -132,9 +132,9 @@ static void relieve(uint64_t ms, uint32_t *run)
     g_frames++;
     if (lines < MOST_LINES) {
         lines++;
-        O2N_INFO("stall: no frame for %lu ms and %u game thread(s) kept their cores: paused for "
-                 "%u ms after every %u from here on (up to %u ms while it lasts), so that the "
-                 "threads below them run (frame %lu of the run that needed it)",
+        O2N_INFO("relief: no frame for %lu ms; paused %u thread(s) that ran all the time, so that "
+                 "others get a core. First %u ms, again every %u ms while the frame lasts, in the "
+                 "end %u ms each time (long frame %lu with this)",
                  LU(ms), paused, PAUSE_MS, EVERY_MS, PAUSE_MOST_MS, LU(g_frames));
     }
 }
@@ -179,10 +179,10 @@ void o2n_stall_relief_start(int prio)
         o2n_gate_note_own_thread("relief", thread.handle);
     }
     if (R_FAILED(rc)) {
-        O2N_ERR("stall: the starvation relief's thread did not start (0x%x); no relief", rc);
+        O2N_ERR("relief: its thread did not start (0x%x); threads that spin can starve others", rc);
         return;
     }
-    O2N_INFO("stall: starvation relief on its own thread at priority %d, cores 0x7", prio);
+    O2N_INFO("relief: watches for starved threads, at priority %d", prio);
 }
 
 uint64_t o2n_stall_relief_pauses(void)
@@ -193,7 +193,7 @@ uint64_t o2n_stall_relief_pauses(void)
 void relief_final(void)
 {
     if (g_pauses) {
-        O2N_INFO("stall: starvation relief paused game threads %lu time(s) in %lu frame(s)",
+        O2N_INFO("relief: paused threads %lu times in the whole run, in %lu long frames",
                  LU(g_pauses), LU(g_frames));
     }
 }
@@ -261,11 +261,12 @@ void o2n_stall_relief_self_test(void)
     g_look.at = 0;
     g_look.n = 0;
     if (starved && ran && paused) {
-        O2N_INFO("self-test: starvation relief: a thread below a spinning one on its core did "
-                 "not run in 10 ms, and ran %lu ms after the looks began (%u looks, %u pauses)",
+        O2N_INFO("relief self-test: passed. The starved thread ran after %lu ms: %u look(s), %u "
+                 "pause(s) of the spinning one",
                  LU(ms), looks, paused);
     } else {
-        O2N_ERR("self-test: starvation relief: %s (%u looks, %u pauses, %lu ms)",
+        O2N_ERR("relief self-test: failed: %s (%u look(s), %u pause(s), %lu ms)",
+
                 !starved ? "the thread below the spinning one ran without it"
                 : ran    ? "the thread ran with no pause"
                          : "the thread did not run",

@@ -68,7 +68,7 @@ bool ipc_buf(const void *msg, size_t cap, const IpcShape *s, unsigned kind, unsi
 void ipc_buf_move(uint8_t *d, uint64_t addr, uint64_t size);
 /* o2n_ipc_buffers for the kinds first..last. */
 int ipc_walk(const void *msg, size_t cap, unsigned first, unsigned last,
-             void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
+             O2nIpcBufferFn *fn, void *ctx);
 
 /* A request's arguments, if it parses and has at least `least` bytes of them. */
 static inline bool ipc_args(const void *msg, size_t cap, O2nIpcMsg *m, size_t least)

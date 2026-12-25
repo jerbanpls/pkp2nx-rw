@@ -14,7 +14,7 @@
 
 /* libnx reads these before main: the launcher's own heap, and two sessions to the SD card,
    so that the log and the game's files do not wait for each other. */
-size_t __nx_heap_size = O2N_LAUNCHER_HEAP;
+u64 __nx_heap_size = O2N_LAUNCHER_HEAP;
 u32 __nx_fs_num_sessions = 2;
 
 /* ---- sessions ---- */
@@ -116,7 +116,7 @@ static Result ask_kernel(Handle *self)
     int ms;
     Result rc = with_slot(open_mail, &mail, &ms);
     if (R_FAILED(rc)) {
-        O2N_ERR("own process handle: svcCreateSession: 0x%x (no session slot after %d ms)", rc,
+        O2N_ERR("own process handle: no session to ask through: 0x%x, after %d ms of tries", rc,
                 ms);
         return rc;
     }
@@ -126,7 +126,7 @@ static Result ask_kernel(Handle *self)
     rc = exchange_mail(&mail);
     svcCloseHandle(mail.client);
     if (R_FAILED(rc)) {
-        O2N_ERR("own process handle: receiver thread: 0x%x", rc);
+        O2N_ERR("own process handle: no thread to receive the message: 0x%x", rc);
     }
     *self = mail.copy;
     if (mail.copy) {
@@ -142,7 +142,7 @@ uint32_t o2n_own_process(uint32_t *handle)
     if (!self) {
         smExit(); /* gives up its slot for the mail's session */
         rc = ask_kernel(&self);
-        o2n_sm_reopen();
+        o2n_sm_reopen(); /* logs its own failure; the handle is good without it */
     }
     *handle = self;
     return rc;

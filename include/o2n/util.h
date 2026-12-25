@@ -11,20 +11,20 @@
 #include <stdint.h>
 
 /* a: a power of two */
-#define O2N_ALIGN_UP(x, a)   (((x) + ((a) - 1)) & ~((uint64_t)(a) - 1))
+#define O2N_ALIGN_UP(x, a) ((x) + ((0 - (x)) & ((a) - 1)))
 /* elements of an array (not of a pointer) */
-#define O2N_ARRAY_SIZE(a)    (sizeof(a) / sizeof((a)[0]))
+#define O2N_ARRAY_SIZE(array) (sizeof(array) / sizeof *(array))
 
 /* ---- memory ---- */
 
 void o2n_memset(void *dst, int value, size_t n);
-void o2n_memcpy(void *dst, const void *src, size_t n); /* no overlap */
+void o2n_memcpy(void *dst, const void *src, size_t n);
 int o2n_memcmp(const void *a, const void *b, size_t n);
 
 /* ---- strings ---- */
 
 size_t o2n_strlen(const char *s);
-size_t o2n_strnlen(const char *s, size_t max); /* stops at max */
+size_t o2n_strnlen(const char *s, size_t max);
 int o2n_strncmp(const char *a, const char *b, size_t n);
 int o2n_strcmp(const char *a, const char *b);
 /* copy and append that always terminate; the length wanted is returned */
@@ -64,7 +64,7 @@ int o2n_refuse(char *err, size_t errsz, const char *fmt, ...)
 /* ---- hashing ---- */
 
 /* FNV-1a over n more bytes; the first h is O2N_FNV64_INIT */
-#define O2N_FNV64_INIT 0xcbf29ce484222325ull
+#define O2N_FNV64_INIT UINT64_C(0xcbf29ce484222325)
 uint64_t o2n_fnv64(uint64_t h, const void *p, size_t n);
 
 /* ---- little-endian numbers at any address ---- */

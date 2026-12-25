@@ -44,7 +44,9 @@ typedef struct {
 
 O2nGfxRuntime g_o2n_gfx = {.game_dir = ""};
 
-static bool g_stuck; /* a deadline passed; for the rest of the run */
+/* A call was given up. It never goes back: the service thread hangs in one. */
+static bool g_stuck;
+
 /* The mailbox and the bell are written by both sides all the time, so each has
    a cache line of its own. */
 static _Alignas(64) struct {

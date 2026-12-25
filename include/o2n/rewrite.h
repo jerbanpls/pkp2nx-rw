@@ -10,12 +10,12 @@
 
 /* kinds of instructions replaced */
 enum {
-    O2N_SITE_RET_PAC = 0,
-    O2N_SITE_NOP,
-    O2N_SITE_RCPC,
-    O2N_SITE_LSE,
-    O2N_SITE_SVC,
-    O2N_SITE_TICK,
+    O2N_SITE_RET_PAC, /* returns and branches with pointer authentication */
+    O2N_SITE_NOP,     /* hints this console can do without */
+    O2N_SITE_RCPC,    /* ldapr */
+    O2N_SITE_LSE,     /* atomics in one instruction */
+    O2N_SITE_SVC,     /* system calls, which go through the gate */
+    O2N_SITE_TICK,    /* reads of the system counter */
     O2N_SITE_KINDS
 };
 
@@ -32,7 +32,6 @@ typedef struct {
     uint32_t first_unsupported_off;  /* the first of those */
     uint32_t first_unsupported_insn;
     uint64_t patch_words;            /* stub space needed */
-    uint8_t svc_seen[0x100 / 8];
 } O2nRewriteStats;
 
 /* the code worked on and where the stubs go */

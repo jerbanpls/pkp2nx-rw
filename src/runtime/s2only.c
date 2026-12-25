@@ -7,6 +7,7 @@
 
 #include "o2n/gift.h"
 #include "o2n/iface.h"
+#include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/s2clock.h"
 #include "o2n/s2only.h"

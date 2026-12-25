@@ -57,7 +57,7 @@ static void sm_begin(O2nIpcCall *c)
         c->sm_name[k] = !ch || (ch >= 0x20 && ch <= 0x7E) ? (char)ch : '?';
     }
     c->sm_name[8] = 0;
-    O2N_INFO("ipc sm: asking for \"%s\"", c->sm_name);
+    O2N_INFO("ipc %s: the game asks for the service \"%s\"", c->name, c->sm_name);
 }
 
 /* The first GetApplicationFunctions (IApplicationProxy 20) is logged raw with
@@ -71,7 +71,7 @@ static void log_raw(const char *what, const uint8_t *b)
         o2n_snprintf(line + 9 * k, 10, "%08x ", o2n_rd32(b + 4 * k));
     }
     line[16 * 9 - 1] = 0;
-    O2N_INFO("ipc raw %s: %s", what, line);
+    O2N_INFO("ipc GetApplicationFunctions, first 64 bytes of the %s: %s", what, line);
 }
 
 static void keep_raw(O2nIpcCall *c, const void *msg, size_t cap)
@@ -192,8 +192,8 @@ static void local_object(const O2nIpcCall *c, uint32_t cmd, const void *msg, siz
         }
     }
     if (!done && ipc_first(c->iface, cmd, 1)) {
-        O2N_INFO("ipc %s.%u %s command %u: runtime-local object; not implemented, "
-                 "answered with 0x%x",
+        O2N_INFO("ipc %s.%u %s command %u: the runtime's own object does not know it (or its "
+                 "arguments are wrong); answered with 0x%x",
                  c->name, c->req.object_id, o2n_iface(c->iface)->name, cmd, a->result);
     }
 }
@@ -243,7 +243,7 @@ static void switch2_command(const O2nIpcCall *c, uint32_t cmd, Answer *a)
         }
     } else if (opened->local) {
         new_object(a);
-        O2N_INFO("ipc %s.%u %s command %u (Switch 2 only): local %s object 0x%x", c->name,
+        O2N_INFO("ipc %s.%u %s command %u is Switch 2 only: answered with a local %s object 0x%x", c->name,
                  c->req.object_id, iface, cmd, opened->name, a->object);
     } else if (ipc_first(c->iface, cmd, 0)) {
         O2N_INFO("ipc %s.%u %s command %u is Switch 2 only; not sent, answered with 0x%x", c->name,
@@ -257,14 +257,14 @@ static bool object_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, s
 {
     const bool local = ipc_local_id(c->req.object_id);
     bool passes_local = false;
-    for (uint32_t k = 0; k < c->req.num_in_objects && k < 4; k++) {
+    for (uint32_t k = 0; k < c->req.num_in_objects && k < O2N_ARRAY_SIZE(c->req.in_objects); k++) {
         passes_local |= ipc_local_id(c->req.in_objects[k]);
     }
     log_fs_open(c, cmd, msg, cap);
     if (passes_local && !local) {
         if (ipc_first(c->iface, cmd, 3)) {
-            O2N_ERR("ipc %s.%u %s command %u passes a runtime-local object to the service; "
-                    "answered here with 0x%x",
+            O2N_ERR("ipc %s.%u %s command %u hands the service an object that only the runtime "
+                    "has; not sent, answered with 0x%x",
                     c->name, c->req.object_id, o2n_iface(c->iface)->name, cmd, a->result);
         }
         return true;
@@ -286,8 +286,8 @@ static bool object_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, s
         return true;
     case O2N_CMD_UNCLASSIFIED:
         if (ipc_first(c->iface, cmd, 2)) {
-            O2N_INFO("ipc %s.%u %s command %u is in neither the Switch 1 nor the "
-                     "Switch 2 table; sending it",
+            O2N_INFO("ipc %s.%u %s command %u is in none of the runtime's lists; sent as the "
+                     "game made it",
                      c->name, c->req.object_id, o2n_iface(c->iface)->name, cmd);
         }
         return false;
@@ -347,7 +347,7 @@ static NOINLINE bool local(O2nIpcCall *c, void *msg, size_t cap)
     c->fs = cmif && c->kind == SESS_FS;
     switch (cmif ? c->kind : SESS_PLAIN) {
     case SESS_FS:
-        if (c->req.control && (c->req.cmd == 2 || c->req.cmd == 4)) {
+        if (c->req.control && (c->req.cmd == 2 || c->req.cmd == 4)) { /* as in follow_session */
             return ipc_fs_clone(c, msg, cap);
         }
         break;
@@ -384,8 +384,8 @@ static NOINLINE bool local(O2nIpcCall *c, void *msg, size_t cap)
             return ipc_aud_command(c, msg, cap);
         }
         if (c->req.control && c->req.cmd == 0 && ipc_first(O2N_IF_NONE, 0, 6)) {
-            O2N_ERR("ipc %s: the game makes its aud:u session a domain, which the "
-                    "runtime's aud:u bridge does not expect (the SDK's proxy is plain)",
+            O2N_ERR("ipc %s: the game made its aud:u session a domain; the runtime's answers "
+                    "there expect a plain one, so sound may be missing",
                     c->name);
         }
         break;
@@ -465,7 +465,8 @@ static void follow_session(const O2nIpcCall *c, const O2nIpcMsg *resp)
     }
 }
 
-/* ConvertCurrentObjectToDomain answers with the root object's ID. */
+/* ConvertCurrentObjectToDomain: the answer is the ID that the session's own
+   object has from now on. */
 static void follow_root(const O2nIpcCall *c, const O2nIpcMsg *resp)
 {
     const O2nIface iface = o2n_iface_root(c->name);
@@ -521,7 +522,7 @@ static void log_call(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *r
     const bool drop = c->req.domain_cmd == 2;
     who_answers(c, who, sizeof(who));
     if (closed_as_asked(c, kernel_rc)) {
-        o2n_log(level, "ipc %s close: connection closed (kernel 0x%x, the usual answer to a close)",
+        o2n_log(level, "ipc %s close: the service closed the session, as asked (kernel 0x%x)",
                 who, kernel_rc);
         return;
     }

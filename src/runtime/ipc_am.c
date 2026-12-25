@@ -39,12 +39,12 @@ static uint32_t applet_s1(uint32_t id)
 static const char *applet_name(uint32_t id)
 {
     static const char *const k_from_0a[] = {
-        "account auth", "amiibo",      "controller",  "data erase", "error",   "network",
-        "user select",  "keyboard",    "Mii editor",  "web",        "shop",    "photo viewer",
-        "settings",     "offline web", "login share", "web auth",   "My Page"};
+        "auth", "cabinet", "controller", "data erase", "error", "net connect", "user selector",
+        "keyboard", "Mii editor", "web", "shop", "photo viewer", "settings", "offline web",
+        "login share", "Wi-Fi web login", "my page"};
     const uint32_t s1 = applet_s1(id);
     if (newer_selector(s1)) {
-        return "user select (newer mode)";
+        return "user selector, newer mode";
     }
     return s1 - 0x0Au < O2N_ARRAY_SIZE(k_from_0a) ? k_from_0a[s1 - 0x0Au] : "unknown";
 }
@@ -159,20 +159,20 @@ static void fix_keyboard(const O2nIpcCall *c)
     }
     if (!ipc_can_write(c->buf_addr, c->buf_size)) {
         if (applet_line()) {
-            O2N_ERR("applet 0x%x: the keyboard configuration is not writable here; sent in the "
-                    "Switch 2 layout (the text comes back as UTF-16)",
+            O2N_ERR("applet 0x%x: the keyboard's settings cannot be written here and go out in the "
+                    "Switch 2 layout: the text comes back as UTF-16",
                     g_applet);
         }
         return;
     }
     const Keyboard f = keyboard_to_switch1((uint8_t *)(uintptr_t)c->buf_addr);
     if (applet_line()) {
-        O2N_INFO("applet 0x%x: keyboard configuration from the Switch 2 layout: UTF-8 output %u, "
+        O2N_INFO("applet 0x%x: keyboard settings put into the Switch 1 layout: UTF-8 output %u, "
                  "new line %u, blurred background %u, initial text at 0x%x length %u, text "
                  "grouping, cancel button, trigger moved to their Switch 1 places%s%s",
                  g_applet, f.utf8, f.newline, f.blur, f.text_off, f.text_len,
-                 f.dict_entries ? "; the user dictionary is left off" : "",
-                 f.text_check ? "; the text check is left off" : "");
+                 f.dict_entries ? "; the user dictionary is left out" : "",
+                 f.text_check ? "; the text check is left out" : "");
     }
 }
 
@@ -184,16 +184,17 @@ static void creator_begin(uint32_t cmd, const uint8_t *arg, size_t n)
         const uint32_t id = o2n_rd32(arg);
         __atomic_store_n(&g_applet, id, __ATOMIC_RELAXED);
         if (applet_line()) {
-            O2N_INFO("applet: the game creates library applet 0x%x (%s), mode %u "
-                     "(ILibraryAppletCreator %u)",
+            O2N_INFO("applet 0x%x: the game creates it: %s, mode %u (ILibraryAppletCreator "
+                     "%u)",
                      id, applet_name(id), o2n_rd32(arg + 4), cmd);
         }
         if (id > 0xFF && applet_s1(id) == id) {
-            O2N_ERR("applet: 0x%x is not a Switch 1 applet ID and its Switch 1 ID is not "
-                    "known; sent unchanged",
+            O2N_ERR("applet 0x%x: no Switch 1 ID is known for this Switch 2 applet; sent "
+                    "unchanged, and the console will most likely refuse it",
                     id);
         }
     } else if ((cmd == 10 || cmd == 12) && n >= 8 && applet_line()) {
+        /* CreateStorage, CreateHandleStorage */
         O2N_INFO("applet 0x%x: a storage of 0x%lx bytes (ILibraryAppletCreator %u)", g_applet,
                  LU(o2n_rd64(arg)), cmd);
     } else if (cmd == 11 && n >= 16 && applet_line()) {
@@ -346,9 +347,9 @@ bool ipc_am_scaling(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint8
 {
     if (cmd == 1050 && m->payload_size >= 1) {
         if (ipc_first(c->iface, cmd, 4)) {
-            O2N_INFO("ipc %s IGraphicsScalingParametersFunctions 1050 "
-                     "SetGraphicsScaleChangedNotificationEnabled(%u): done; the runtime's "
-                     "graphics scale never changes, so the notification is never due",
+            O2N_INFO("ipc %s: SetGraphicsScaleChangedNotificationEnabled(%u): answered here with "
+                     "success; the scale never changes on a Switch 1, so there is nothing to "
+                     "notify of",
                      c->name, m->payload[0] & 1u);
         }
         return true;
@@ -357,12 +358,12 @@ bool ipc_am_scaling(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint8
         /* The SDK takes 10, 20 or 30 in the first word (scale 0, 1, 2) and
            aborts on anything else. The meaning of the other two is not known. */
         o2n_memset(out, 0, 12);
-        o2n_wr32(out, 10);
+        o2n_wr32(out, 10); /* scale 0 */
         *size = 12;
         if (ipc_first(c->iface, cmd, 4)) {
-            O2N_INFO("ipc %s IGraphicsScalingParametersFunctions 10 GetGraphicsScalingParameters: "
-                     "reporting scale 10, the lowest the SDK accepts (a runtime choice); the "
-                     "other 8 bytes are 0, meaning unknown",
+            O2N_INFO("ipc %s: GetCurrentGraphicsScale: answered here with 10 (scale 0), as a "
+                     "Switch 1 has no such setting; the meaning of the two other words, both "
+                     "0, is not known",
                      c->name);
         }
         return true;
@@ -372,7 +373,7 @@ bool ipc_am_scaling(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint8
 
 /* --- language -------------------------------------------------------------- */
 
-static char g_lang[8];     /* game.ini's; empty: none */
+static char g_lang[8]; /* what the game is to be told (language); empty: off */
 static char g_sys_lang[8]; /* the console's own (system_language); empty: off */
 static uint32_t g_lang_told;
 
@@ -405,11 +406,11 @@ static void fix_language(uint8_t *code)
         return;
     }
     if (own) {
-        O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told "
-                 "\"%s\" (game.ini language)",
+        O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game gets \"%s\", the "
+                 "language set for it",
                  console, g_lang);
     } else if (sys) {
-        O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game is told "
+        O2N_INFO("ipc: GetDesiredLanguage: the console answers \"%s\"; the game gets "
                  "the console's own language \"%s\" (system_language, experimental)",
                  console, g_sys_lang);
     } else {
@@ -499,8 +500,8 @@ static const char *message_name(uint32_t m)
 static const char *focus_name(int f)
 {
     return f == 1   ? "in focus"
-           : f == 2 ? "out of focus: an applet over the game"
-           : f == 3 ? "background: HOME or another applet in front"
+           : f == 2 ? "out of focus"
+           : f == 3 ? "in the background"
                     : "unknown";
 }
 

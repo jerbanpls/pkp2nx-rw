@@ -149,7 +149,7 @@ static uint64_t sys_room(uint64_t size)
 static void show_again(uint64_t src, uint64_t from, uint64_t size)
 {
     if (from != src) {
-        o2n_heap_reshow(src, size); /* counts and tells a failure itself */
+        (void)o2n_heap_reshow(src, size); /* logs and counts its own failure */
     }
 }
 
@@ -281,7 +281,8 @@ static void sys_save(const O2nRoModule *m)
     uint64_t done;
     o2n_build_id_hex(m->build_id, id);
     if (!copy_path(&path, id)) {
-        O2N_ERR("ldr:ro: %s (build %s) is not saved: no game folder, or its path is too long",
+        O2N_ERR("ldr:ro: %s (build %s) is not saved: the game's folder on the SD card is not known "
+                "or its path is too long",
                 name, id);
         return;
     }
@@ -299,9 +300,10 @@ static void sys_save(const O2nRoModule *m)
     path.file[path.folder] = '/';
     const int why = write_copy(&path, img, size, &done);
     if (why) {
-        O2N_ERR("ldr:ro: %s (build %s) is not saved: writing %s stopped after %lu of %lu bytes "
-                "(errno %d); the PC shader extractor reads it (sdftp.py pull-modules)",
-                name, id, path.file, LU(done), LU(size), why);
+        O2N_ERR("ldr:ro: no copy of %s (build %s) on the SD card: %s got %lu of its %lu bytes, then "
+                "error %d (%s). The PC's shader extractor cannot do this module without the copy; "
+                "the next start of the game tries again",
+                name, id, path.file, LU(done), LU(size), why, strerror(why));
         return;
     }
     O2N_INFO("module saved: %s build %s, %lu.%lu MiB in %lu ms -> %s (sdftp.py pull-modules copies "
@@ -411,8 +413,8 @@ static uint32_t load(O2nIpcRoReq *q)
                                    &q->out, &did, why, sizeof(why));
     const uint64_t ms = ms_since(begun);
     if (rc) {
-        O2N_ERR("ldr:ro: loading the module at 0x%lx (0x%lx bytes, bss 0x%lx bytes at 0x%lx) "
-                "failed after %lu ms: %s -> 0x%x",
+        O2N_ERR("ldr:ro: the module at 0x%lx (0x%lx bytes, and 0x%lx bytes of bss at 0x%lx) "
+                "was refused after %lu ms: %s -> 0x%x",
                 LU(q->arg[0]), LU(q->arg[1]), LU(q->arg[3]), LU(q->arg[2]), LU(ms), why, rc);
         return rc;
     }
@@ -478,7 +480,7 @@ static uint32_t serve(void *request)
     case 3:
         return unregister_nrr(q->arg[0]);
     default:
-        return O2N_IPC_RC_UNKNOWN_COMMAND;
+        return O2N_IPC_RC_UNKNOWN_COMMAND; /* ipc_fs.c lets none through as it is */
     }
 }
 

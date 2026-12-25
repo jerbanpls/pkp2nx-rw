@@ -108,14 +108,11 @@ static bool open_new(void)
 
 bool o2n_log_begin(const char *game, bool to_file)
 {
+    o2n_logfile_close(); /* one still open from the run before */
     if (game && *game) {
         use_folder_of(game);
     }
-    if (!to_file) {
-        return true;
-    }
-    o2n_logfile_close(); /* of a run before this one */
-    return open_new();
+    return !to_file || open_new();
 }
 
 bool o2n_log_force_info(const char *why)

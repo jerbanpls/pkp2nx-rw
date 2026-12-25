@@ -27,35 +27,35 @@ typedef struct {
 static const Message k_faults[] = {
     {O2N_BAD_OPTION,
      "an option must be 'option = <name> on|off <label>' (name: letters, "
-     "digits, '_', one ':' between a group and a value, under %u bytes; label under %u "
-     "bytes; at most %u, each once; one member of a group on by default at most); a "
-     "patch's @<name>, 'note = <name> <text>' (under %u bytes, once per option) and "
-     "'upscale = <group>' (once) must name an option or group declared above",
+     "digits and _, with one : at most between a group and a value, under %u "
+     "characters; label under %u), each name once, %u options at most and one "
+     "of a group on; a note must be 'note = <name> <text>', the option declared "
+     "above and the text under %u characters",
      {O2N_OPTION_NAME_MAX, O2N_OPTION_LABEL_MAX, O2N_OPTION_MAX, O2N_OPTION_NOTE_MAX}},
     {O2N_BAD_CODE,
      "a code line must be 'code = cave+0x<offset> <word> ...' (0x<hex> or "
-     "b:/bl:<module>+0x<offset>, at most %u words, inside the cave, each word once; at "
-     "most %u branches in all)",
+     "b:|bl:<module>+0x<offset>), %u words at most, each word of the cave set "
+     "once, and %u branches at most in all",
      {O2N_CODE_LINE_WORDS, O2N_CODE_BRANCH_MAX}},
     {O2N_BAD_SIZE_KEY,
      "size lines are gone: render sizes are settings now (render, "
-     "upscaling, dynamic, dynamic_floor); remove the size lines and their options "
-     "from the profile and upload it again",
+     "upscaling, dynamic, dynamic_floor); delete these lines and the options "
+     "that belong to them",
      {0}},
     {O2N_BAD_SCENE,
      "size_step must be '<width>x<height>' (1..512, once), scene_aim "
-     "a percent (50..100, once) and scene_size "
-     "'<module>+0x<offset> 0x<old word> 0x<new word> fixed|dyn|fps[f]|handheld.w|"
-     "handheld.h|docked.w|docked.h[f][-<rank>/<ranks>] [note]' (a movz shifted by 0, "
-     "or by 16 with f, or 0 for a data word; at most %u)",
+     "a number from 50 to 100 (once) and scene_size '<module>+0x<offset> "
+     "0x<old word> <new word> <what> [note]', where <what> names a value that "
+     "the runtime knows and that fits the new word (%u lines at "
+     "most)",
      {O2N_SCENE_WORD_MAX}},
     {O2N_BAD_ROMFS_HIDE,
      "romfs_hide must be a path relative to the romfs folder ('dir/file', "
-     "no leading or trailing '/', no '.' or '..'), under %u bytes, at most %u lines",
+     "under %u characters, no . or .. in it; %u lines at most)",
      {O2N_ROMFS_HIDE_LEN, O2N_ROMFS_HIDE_MAX}},
     {O2N_BAD_LANGUAGE,
      "language must be a language code such as en-US (letters, digits "
-     "and '-', at most 7 bytes)",
+     "and -, 7 characters at most)",
      {0}},
     {O2N_BAD_GAME_LOG,
      "game_log must be '<module>+0x<offset> 0x<first word> [note]' (at most "
@@ -67,7 +67,7 @@ static const Message k_faults[] = {
      {O2N_PROBE_MAX}},
     {O2N_BAD_PROBE_IF,
      "probe_if must be '<module>+0x<offset> <register><steps>[&0x<mask>] "
-     "<== != >= <> 0x<value>' (at most %u lines)",
+     "==|!=|>=|< 0x<value>' (at most %u lines)",
      {O2N_PROBE_MAX}},
     {O2N_BAD_PROBE_VALUES,
      "probe_values must be '<module>+0x<offset> <register><steps>' (at most "
@@ -79,16 +79,16 @@ static const Message k_faults[] = {
      {0}},
     {O2N_BAD_PRESENT_GATE_KEEP,
      "present_gate_keep must list 16-digit compute shader keys (at most %u "
-     "in all) and needs a present_gate line",
+     "in all), and there must be a present_gate line",
      {O2N_PGATE_KEEP_MAX}},
     {O2N_BAD_FRAME_STEPS,
      "frame_steps must be '<module>+0x<offset> 0x<word there> x<n> [max<k>] "
-     "[note]' with x0 to x15 and k 1 to %u (one line)",
+     "[note]' (one line; n is 0 to 15, k is 1 to %u)",
      {O2N_PGATE_KMAX}},
     {O2N_BAD_SCENE_GPU_TIME,
      "scene_gpu_time must be '<module>+0x<offset> 0x<word there> x<n> "
-     "[over <p>/<n> under <p>/<n> hold <p>] [note]' with x0 to x15, under < hold < "
-     "over (one line)",
+     "[over <percent>/<frames> under <percent>/<frames> hold <percent>] [note]' "
+     "(one line; n is 0 to 15, under < hold < over, 1 to 255 frames)",
      {0}},
     {O2N_BAD_NVN_DISCARD, "nvn_discard_pool must be a pool slot, 1 to 7", {0}},
     {O2N_BAD_TEXTURE_SIZE, "texture_size must be full, 2048, 1024, 512, 256 or 128", {0}},
@@ -121,11 +121,11 @@ static const Message k_faults[] = {
     {O2N_BAD_UNCACHED_POOLS, "gpu_uncached_pools" POOL_KIND, {0}},
     {O2N_BAD_SHADER_SWAP,
      "shader_swap must be '[@<option>] <key> <key> [note]' (an option "
-     "declared above, two different keys of 16 hex digits, at most %u lines)",
+     "declared above, two different keys of 16 hex digits; at most %u lines)",
      {O2N_SHADER_SWAP_MAX}},
     {O2N_BAD_SHADER_DEPTH_OFF,
      "shader_depth_off must be '[@<option>] <key> [note]' (an option "
-     "declared above, a key of 16 hex digits no line above names, at most %u lines)",
+     "declared above, a key of 16 hex digits, each once; at most %u lines)",
      {O2N_SHADER_DEPTH_OFF_MAX}},
     {O2N_BAD_TIMESTAMPS, "gpu_timestamps must be ns or raw", {0}},
     {O2N_BAD_DITHER, "gpu_ordered_dither must be keep or flat", {0}},
@@ -161,7 +161,7 @@ static const Message k_faults[] = {
     {O2N_BAD_CALLER_PRIO, "caller_priority must be current or own", {0}},
     {O2N_BAD_STALL_DUMP,
      "stall_dump must be '<module>+0x<offset> x<19..28><steps>:0x<size>' "
-     "(include/o2n/peek.h), at most %u lines",
+     "(the size a multiple of 8; at most %u lines)",
      {O2N_PEEK_MAX}},
 };
 
@@ -223,7 +223,7 @@ void boot_log_options(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
     if (gi->patch_count) {
-        O2N_INFO("%u profile patch(es) in %s", gi->patch_count, O2N_GAME_INFO_NAME);
+        O2N_INFO("%s: %u patch line(s)", O2N_GAME_INFO_NAME, gi->patch_count);
     }
     for (uint32_t k = 0; k < gi->option_count; k++) {
         uint32_t patches = 0;

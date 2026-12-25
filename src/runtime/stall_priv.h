@@ -53,6 +53,26 @@ static inline uint64_t thread_cpu(Handle h, uint64_t unknown)
     return R_SUCCEEDED(svcGetInfo(&cpu, InfoType_ThreadTickCount, h, UINT64_MAX)) ? cpu : unknown;
 }
 
+static inline void thread_let_go(Handle h)
+{
+    svcSetThreadActivity(h, ThreadActivity_Runnable);
+}
+
+/* Pauses the thread and reads its registers. After 0 it stands still until
+   thread_let_go; after a failure it runs, if it is still there. */
+static inline Result thread_hold(Handle h, ThreadContext *regs)
+{
+    const Result paused = svcSetThreadActivity(h, ThreadActivity_Paused);
+    if (R_FAILED(paused)) {
+        return paused;
+    }
+    const Result read = svcGetThreadContext3(regs, h);
+    if (R_FAILED(read)) {
+        thread_let_go(h);
+    }
+    return read;
+}
+
 /* The return addresses of the frame chain from fp, at most `most`. */
 uint32_t stall_frames(uint64_t fp, uint64_t *ret, uint32_t most);
 

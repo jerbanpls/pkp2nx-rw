@@ -8,6 +8,7 @@
 #include <switch.h>
 #endif
 
+/* For o2n_spin_lock: -2 lets a thread on any core have this one. Nothing on the PC. */
 void o2n_spin_yield(void)
 {
 #ifdef __SWITCH__

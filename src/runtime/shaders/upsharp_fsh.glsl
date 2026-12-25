@@ -78,7 +78,7 @@ void main()
     vec3 c = sharpened(up, left, middle.rgb, right, down, extra.z);
 #ifdef O2N_TM
     // Back to linear light: c / (1 - its largest part), which must stay below 1.
-    c = clamp(c, vec3(0.0), vec3(1.0 - 1.0 / 4096.0));
+    c = clamp(c, 0.0, 1.0 - 1.0 / 4096.0);
     result = vec4(c / (1.0 - max(max(c.r, c.g), c.b)), middle.a);
 #else
     result = vec4(c, 1.0);

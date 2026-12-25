@@ -65,7 +65,7 @@ static Result present_solid(Framebuffer *fb, uint32_t pixel)
     armDCacheFlush(image, fb->fb_size);
     const Result rc = nwindowQueueBuffer(fb->win, slot, NULL);
     if (R_SUCCEEDED(rc)) {
-        __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED); /* the picture moves */
+        __atomic_fetch_add(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
     }
     return rc;
 }
@@ -420,12 +420,12 @@ static bool sleep_long(uint32_t bell, bool overlay)
     return !image && !rung;
 }
 
-static void service_main(void *arg)
+static void service_main(void *unused)
 {
     for (;;) {
         const bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
         const uint32_t bell = o2n_gfx_bell(); /* first: what rings from here on is not missed */
-        o2n_nvn_ts_serve();
+        o2n_nvn_ts_serve(); /* its caller rings the bell and makes no request */
         /* The overlay's look for a game that stopped: also when this thread is
            busy, or that would hide a stall. */
         const bool look = step() || sleep_long(bell, overlay);

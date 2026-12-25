@@ -14,8 +14,9 @@
    that leaves its code alone then leaves its bytes alone, and the desktop app
    asks for no title rebuild. app/Makefile records each ID with its commit.
    switch.ld puts the note last in rodata, before the page-aligned
-   __relro_start (scripts/check-build-id.py looks the same way). */
-extern const u8 __relro_start[] __attribute__((visibility("hidden")));
+   __relro_start (scripts/check-build-id.py looks the same way). Hidden, or the
+   compiler takes its address from a table that may not be filled in yet. */
+extern const uint8_t __relro_start[] __attribute__((visibility("hidden")));
 
 static void build_id(char hex[17])
 {
@@ -41,9 +42,9 @@ static const char *on_off(bool on)
 
 static void log_settings(const O2nConfig *cfg)
 {
-    O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, retry_stop %u, "
-                  "overlay %s, video_capture %s, render %ux%u, upscaling %s, dynamic %s, "
-                  "dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "
+    O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, "
+                  "retry_stop %u, overlay %s, video_capture %s, render %ux%u, upscaling %s, "
+                  "dynamic %s, dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "
                   "fourth_core %s, loading_screen %s, diagnostics %s, draw_timing %s, "
                   "draw_dump_sticks %s",
                   o2n_setting_word(O2N_WORDS_LOG_LEVEL, cfg->log_level),
@@ -71,7 +72,7 @@ void boot_log_header(void)
     o2n_version_note(O2N_VERSION, build);
     O2N_INFO("PKP2NX %s runtime, based on Ounce2NX (build %s) attempt %s", O2N_VERSION, build,
              attempt);
-    O2N_INFO("firmware %u.%u.%u%s, game folder \"%s\"", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
+    O2N_INFO("firmware %u.%u.%u%s, game folder %s", HOSVER_MAJOR(hos), HOSVER_MINOR(hos),
              HOSVER_MICRO(hos), hosversionIsAtmosphere() ? " (Atmosphere)" : "", g_boot.game);
     const int moved = o2n_sd_move_result();
     if (moved > 0) {
@@ -115,7 +116,7 @@ void boot_log_limits(const char *when)
                     {LimitableResource_Sessions, "sessions"}};
     u64 group = 0;
     if (R_FAILED(svcGetInfo(&group, InfoType_ResourceLimit, INVALID_HANDLE, 0)) || !group) {
-        O2N_INFO("limits %s: unavailable", when);
+        O2N_INFO("limits %s: not readable", when);
         return;
     }
     char line[160];
@@ -128,7 +129,7 @@ void boot_log_limits(const char *when)
                                (long)used, (long)max);
     }
     svcCloseHandle((Handle)group);
-    O2N_INFO("limits %s (used/max):%s", when, line);
+    O2N_INFO("limits %s, used/most:%s", when, line);
 }
 
 /* Where the heap is by every source, right before the game runs. */

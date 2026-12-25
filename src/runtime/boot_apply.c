@@ -172,7 +172,7 @@ static void focus_changed(int focus)
     }
     const uint32_t rc = o2n_nvn_left_foreground(20000);
     if (rc) {
-        O2N_INFO("frame pacing: no summary of the last frames (0x%x)", rc);
+        O2N_INFO("the game left the foreground; its last frames are not summed up (0x%x)", rc);
     }
 }
 
@@ -256,7 +256,7 @@ static void apply_scene(void)
         PROFILE("scene GPU time at %s+0x%x (x%u): %s; hold: %s", gi->scene_gpu_time.place.module,
                 gi->scene_gpu_time.place.offset, gi->scene_gpu_time.reg,
                 dynamic ? "the game's resolution controller gets the GPU time of the shown frames"
-                        : "left to the game (dynamic resolution is off)",
+                        : "nothing changes for the game (dynamic resolution is off)",
                 gi->scene_gpu_over_n ? "after the frames the controller acts on" : "none");
     }
     if (!sc.live) {
@@ -270,7 +270,7 @@ static void apply_scene(void)
         return;
     }
     PROFILE("live scene size: from %ux%u down to %ux%u in %ux%u steps, by the "
-            "runtime from the GPU time of the shown frames (aiming for %u fps, %u%% of "
+            "GPU time of the shown frames (for %u fps, with the GPU busy for %u%% of "
             "each frame)",
             sc.scene.w, sc.scene.h, sc.floor.w, sc.floor.h, gi->scene_step.w, gi->scene_step.h,
             sc.fps, sc.aim);
@@ -283,7 +283,7 @@ static void apply_frame_rate(void)
     if (gi->present_gate.on) {
         const uint32_t most = o2n_pgate_k_max(gi->present_gate.kmax);
         PROFILE("present gate at %s+0x%x (w%u): the runtime picks the frames shown, 1 in "
-                "%u to 1 in %u (fps_limit %u)",
+                "%u to 1 in %u, for an fps limit of %u (0: none)",
                 gi->present_gate.place.module, gi->present_gate.place.offset, gi->present_gate.reg,
                 o2n_pgate_k_min(limit, most), most, limit);
         if (gi->present_gate_keep_n) {
@@ -296,7 +296,8 @@ static void apply_frame_rate(void)
         const uint32_t most = o2n_pgate_k_max(gi->frame_steps.kmax);
         const uint32_t least = o2n_pgate_k_min(limit, most);
         PROFILE("frame steps at %s+0x%x (x%u): the runtime gives each such frame its steps "
-                "of the game, %u to %u, and holds it for %u refresh(es) (fps_limit %u)",
+                "(%u to %u, %u at first), so that it plays at full speed under an "
+                "fps limit of %u",
                 gi->frame_steps.place.module, gi->frame_steps.place.offset, gi->frame_steps.reg, least,
                 most,
                 least, limit);
@@ -312,26 +313,26 @@ static void apply_commands(void)
     g_o2n_nvn_rec.remember = ask == O2N_NVN_ASK_REMEMBER;
     if (g_o2n_nvn_rec.remember) {
         PROFILE("when the game sets up a command buffer again, its first ask for command "
-                "memory is for what the last round wrote, up to %u KiB (nvn_command_ask "
+                "memory is for as much as it used last time, up to %u KiB (nvn_command_ask "
                 "remember)",
                 O2N_NVN_REMEMBER_MAX >> 10);
     }
     if (gi->swapchain_images) {
         PROFILE("gpu_swapchain_images: %u (screen images, whatever number of textures "
-                "the game's window has)",
+                "the game gives its window)",
                 gi->swapchain_images);
     }
     if (gi->present_pacing) {
         PROFILE("after each present the presenting thread sleeps while the present's wait "
-                "for a swapchain image allows it, so the next frame begins later "
+                "for the screen would last, so the next frame starts nearer to when it is shown "
                 "(present_pacing on)");
     }
     if (gi->nvn_command_min && gi->nvn_command_min != O2N_NVN_CMD_MIN_DEFAULT) {
         g_o2n_nvn_device.command_min = gi->nvn_command_min;
         g_o2n_nvn_rec.cmd_min = gi->nvn_command_min;
         PROFILE("the device's least command memory is %u bytes, and the runtime asks the "
-                "game's command memory callback for at least that (nvn_command_min; the "
-                "Switch 2 driver's is %u)",
+                "game for no less at a time; without the line both are %u bytes "
+                "(nvn_command_min)",
                 gi->nvn_command_min, O2N_NVN_CMD_MIN_DEFAULT);
     }
     g_o2n_nvn_rec.spill_alt = ask == O2N_NVN_ASK_ALTERNATE;
@@ -339,8 +340,8 @@ static void apply_commands(void)
     if (g_o2n_nvn_rec.spill) {
         o2n_gpu_arena_spill_hooks();
         PROFILE("a command buffer the game finalized and set up again goes on in the "
-                "runtime's own memory when its command or control memory runs out, instead of "
-                "the game's memory callback%s (nvn_command_ask %s)",
+                "runtime's own memory, and the game is asked for more only when that is used up%s "
+                "(nvn_command_ask %s)",
                 g_o2n_nvn_rec.spill_alt ? ", in turns" : "",
                 g_o2n_nvn_rec.spill_alt ? "alternate" : "spill");
     }
@@ -362,13 +363,13 @@ static void apply_queues(void)
     if (gi->sync_ahead != O2N_SYNC_AHEAD_OFF) {
         const bool on = gi->sync_ahead == O2N_SYNC_AHEAD_ON;
         PROFILE("sync waits of frames that are not shown are answered before the GPU "
-                "is done%s (gpu_sync_ahead %s)",
+                "has done their work%s (gpu_sync_ahead %s)",
                 on ? "" : ", in turns (alternate)", on ? "on" : "alternate");
     }
     if (gi->frame_ahead != O2N_FRAME_AHEAD_OFF) {
         const bool on = gi->frame_ahead == O2N_FRAME_AHEAD_ON;
         PROFILE("the game's frame fence wait is answered once the GPU has its frame and "
-                "passed the one before%s (gpu_frame_ahead %s)",
+                "is done with the one before%s (gpu_frame_ahead %s)",
                 on ? "" : ", in turns (alternate)", on ? "on" : "alternate");
     }
     if (gi->clear_skip != O2N_CLEAR_SKIP_ON) {
@@ -395,34 +396,34 @@ static void apply_memory(void)
     const O2nGameInfo *gi = g_boot.gi;
     const char *cached = gi->cached_pools == O2N_CACHED_POOLS_CACHED ? "cached" : "uncached";
     PROFILE("the game's CPU-cached memory pools are %s for the CPU in their GPU memory "
-            "blocks (gpu_cached_pools %s)",
+            "blocks, too (gpu_cached_pools %s)",
             cached, cached);
     if (gi->uncached_pools == O2N_CACHED_POOLS_CACHED) {
         PROFILE("the game's GPU-uncached memory pools are mapped through the GPU's L2 "
                 "cache (gpu_uncached_pools cached)");
     }
     if (gi->map_headroom_mib != 128) {
-        O2N_INFO("memory: %u MiB kept free for the game when lazy memory is mapped for the GPU "
+        PROFILE("a map of lazy memory for the GPU leaves %u MiB free for the game's own heap "
                  "(gpu_map_headroom_mib)",
                  gi->map_headroom_mib);
     }
     if (gi->map_quick) {
-        O2N_INFO("memory: a small GPU map that fits above 4 MiB free is made at once instead of "
-                 "waiting for the headroom (gpu_map_quick)");
+        PROFILE("small maps of lazy memory for the GPU are made at once where waiting would "
+                 "not free more (gpu_map_quick on)");
     }
     if (gi->shader_prefetch_mib) {
-        O2N_INFO("NVN: the shader prefetch keeps up to %u MiB read ahead (shader_prefetch_mib)",
+        PROFILE("shaders are read ahead of their first use, up to %u MiB (shader_prefetch_mib)",
                  gi->shader_prefetch_mib);
     }
     g_o2n_oom_wake = gi->memory_wait_wake;
     if (gi->memory_wait_wake) {
-        O2N_INFO("memory: a thread waiting for memory after a failed map is woken when memory "
-                 "is given back and wakes the supervisor for its pass (memory_wait_wake)");
+        PROFILE("a game thread that waits for memory wakes the reclaim, and the reclaim wakes "
+                 "it (memory_wait_wake on)");
     }
     o2n_reclaim_set_urgent_below(gi->reclaim_urgent_below_mib);
     if (gi->reclaim_urgent_below_mib) {
-        O2N_INFO("memory reclaim: under %u MiB free a pass no thread waits for runs in the "
-                 "urgent form (reclaim_urgent_below_mib)",
+        PROFILE("with less than %u MiB free, memory reclaims no longer run in the background "
+                 "(reclaim_urgent_below_mib)",
                  gi->reclaim_urgent_below_mib);
     }
 }
@@ -487,8 +488,8 @@ static void apply_textures(void)
     const uint32_t size = g_boot.cfg->texture_size;
     g_nvn_profile.texture_size = size;
     if (size) {
-        O2N_INFO("settings: textures with mip levels are drawn at most %u pixels on a side "
-                 "(texture_size); the memory of their larger levels is given back",
+        O2N_INFO("texture_size %u: larger textures of the game are kept without their largest "
+                 "levels",
                  size);
     }
 }
@@ -524,7 +525,7 @@ static void apply_gpu_aids(void)
     const O2nGameInfo *gi = g_boot.gi;
     if (gi->nvn_discard_pool) {
         PROFILE("NVN pool %u discards textures that are not render targets (a diagnostic: "
-                "they are not drawn; nvn_discard_pool)",
+                "what they show is lost; nvn_discard_pool)",
                 gi->nvn_discard_pool);
     }
     if (gi->timestamps == O2N_TS_RAW) {
@@ -550,10 +551,10 @@ static void apply_gpu_aids(void)
     }
     if (gi->target_barrier) {
         PROFILE("gpu_target_barrier: %s",
-                gi->target_barrier == O2N_TARGET_BARRIER_ALTERNATE
-                    ? "alternate (the barrier at a change of render targets the game put none "
-                      "before goes on and off at every frame pacing summary)"
-                    : "off (no barrier at a change of render targets the game put none before)");
+                gi->target_barrier == O2N_TARGET_BARRIER_OFF
+                    ? "off: no barrier is added where the game changes render targets"
+                    : "alternate: a barrier where the game changes render targets is added in "
+                      "turns");
     }
     if (gi->zcull) {
         PROFILE("gpu_zcull: %s", gi->zcull == 1 ? "only the game's first queue has zcull"
@@ -601,7 +602,7 @@ void boot_apply_profile(void)
     g_o2n_lock_spin.on = spin;
     if (gi->lock_spin != O2N_LOCK_SPIN_OFF) {
         PROFILE("before the kernel's wait for a game lock, the call gate checks the lock "
-                "for %u us in case its owner frees it%s (lock_spin %s)",
+                "for up to %u us, in case it is freed%s (lock_spin %s)",
                 O2N_LOCK_SPIN_NS / 1000u, spin ? "" : ", in turns (alternate)",
                 spin ? "on" : "alternate");
     }
@@ -641,11 +642,12 @@ void boot_apply_gate(void)
         svcGetInfo(&cores, InfoType_CoreMask, CUR_PROCESS_HANDLE, 0);
         g->service3 = (cores >> 3) & 1;
         g->core3 = g->service3 && cfg->fourth_core == 1;
-        O2N_INFO("fourth_core %s: %s", cfg->fourth_core == 1 ? "on" : "service",
+        O2N_INFO("fourth_core %s: %s",
+                 o2n_setting_word(O2N_WORDS_FOURTH_CORE, (int)cfg->fourth_core),
                  !g->service3 ? "nothing moves: this title's NPDM allows cores 0 to 2 only (pack "
-                                "the game again)"
+                                "the game again to change that)"
                  : g->core3 ? "the graphics service thread and the threads the game pins to its "
-                              "core 3 run on the console's core 3, beside the system's services"
+                              "fourth core run on the console's core 3, beside the system's services"
                             : "the graphics service thread runs on the console's core 3, beside "
                               "the system's services");
     }
@@ -685,19 +687,20 @@ void boot_apply_display(void)
     const O2nSmoothing smoothing = o2n_smoothing(gi, cfg);
     gfx->upscale = smoothing.picture;
     if (gfx->upscale) {
-        O2N_INFO("present: %s for pictures smaller than the screen (the runtime's upscaler; "
-                 "the 2D engine's stretch if its self-check fails)",
+        O2N_INFO("upscaling: the runtime enlarges the game's finished picture to the screen's "
+                 "size with %s",
                  o2n_up_label(gfx->upscale));
     }
     gfx->scene_upscale = smoothing.scene;
     if (gfx->scene_upscale) {
-        O2N_INFO("present: %s in place of the game's stretch of its scene to the picture "
-                 "(the game's own stretch if the upscaler's self-check fails)",
+        O2N_INFO("upscaling: the runtime enlarges the 3D scene with %s, before the game draws "
+                 "its menus over it",
                  o2n_up_label(gfx->scene_upscale));
     } else if (gi->scene_upscale && !gi->upscale_group[0]) {
-        O2N_ERR("game.ini: scene_upscale without an upscale group: it does nothing");
+        O2N_ERR("profile: scene_upscale has no effect: no upscale group is named, so there is no "
+                "upscaler to pick");
     }
-    o2n_gfx_set_caller_priority(gi->caller_prio_own != 0);
+    o2n_gfx_set_caller_priority(gi->caller_prio_own);
     if (gi->caller_prio_own) {
         PROFILE("a game thread that waited for the graphics service gets the priority the "
                 "game gave it back (caller_priority own)");
@@ -705,9 +708,9 @@ void boot_apply_display(void)
     gfx->scene_fxaa = smoothing.fxaa;
     if (gfx->scene_fxaa) {
         const uint32_t option = gi->scene_fxaa_opt;
-        O2N_INFO("present: the runtime's FXAA on the scene before its upscale, in the DLSS "
-                 "stand-in or in place of the game's stretch (scene_fxaa%s%s; none if the FXAA "
-                 "check fails)",
+        PROFILE("the runtime smooths the edges of the 3D scene with FXAA%s "
+                 "(scene_fxaa%s%s)",
+                 gfx->scene_upscale ? " before it is enlarged" : "",
                  option ? ", option " : "", option ? gi->option[option - 1].name : "");
     }
     gfx->diagnostics = cfg->diagnostics;
@@ -747,16 +750,16 @@ static bool ask_memory_1600(void)
     const u32 want = CLOCKS_MEMORY_1600;
     const Result rc = apmSetPerformanceConfiguration(ApmPerformanceMode_Normal, want);
     if (R_FAILED(rc)) {
-        O2N_ERR("clocks: apm refused handheld configuration 0x%x (0x%x); asking for the "
-                "retail maximum instead",
+        O2N_ERR("clocks: the system refused memory at 1600 MHz (configuration 0x%08x: 0x%x); the "
+                "retail maximum is asked for instead",
                 want, rc);
         return false;
     }
     u32 now;
     const bool read = handheld_now(&now);
     if (!read || now != want) {
-        O2N_ERR("clocks: apm took handheld configuration 0x%x but reads 0x%x%s; asking "
-                "for the retail maximum instead",
+        O2N_ERR("clocks: memory at 1600 MHz (configuration 0x%08x) was accepted, but 0x%08x%s is "
+                "set; the retail maximum is asked for instead",
                 want, now, read ? "" : " (unread)");
         return false;
     }
@@ -774,13 +777,13 @@ void boot_handheld_clocks(void)
     /* Left open, in case the configuration ends with the session. */
     Result rc = apmInitialize();
     if (R_FAILED(rc)) {
-        O2N_ERR("clocks: apm failed (0x%x); handheld mode keeps the system's clocks", rc);
+        O2N_ERR("clocks: apm does not open (0x%x); the system's clocks stay", rc);
         return;
     }
     u32 was, now;
     const char *unread = handheld_now(&was) ? "" : " (unread)";
     if (gi->handheld_clocks == O2N_CLOCKS_SYSTEM) {
-        O2N_INFO("clocks: handheld_clocks = system: no request; handheld configuration 0x%x%s",
+        O2N_INFO("clocks: handheld mode stays at the system's configuration 0x%08x%s",
                  was, unread);
         return;
     }
@@ -789,15 +792,15 @@ void boot_handheld_clocks(void)
         const u32 want = CLOCKS_RETAIL_MAX;
         rc = apmSetPerformanceConfiguration(ApmPerformanceMode_Normal, want);
         if (R_FAILED(rc)) {
-            O2N_ERR("clocks: apm refused handheld configuration 0x%x (0x%x); handheld mode keeps "
-                    "the system's (0x%x)",
+            O2N_ERR("clocks: configuration 0x%08x was refused (0x%x); handheld mode stays at "
+                    "0x%08x",
                     want, rc, was);
             return;
         }
     }
     handheld_now(&now);
-    O2N_INFO("clocks: handheld configuration 0x%x%s -> 0x%x (%s); docked mode keeps the "
-             "system's; a clock tool still overrides it",
+    O2N_INFO("clocks: handheld mode had configuration 0x%08x%s and now has 0x%08x, "
+             "%s",
              was, unread, now,
              fast ? "memory_1600: CPU 1020, GPU 460.8, memory 1600 MHz by the system's list "
                     "(unverified)"

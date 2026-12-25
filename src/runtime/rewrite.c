@@ -531,10 +531,7 @@ void o2n_rewrite_scan(const uint32_t *text, size_t words,
             st->sites[kind]++;
             st->patch_words += k_stub_words[kind];
         }
-        if (kind == O2N_SITE_SVC) {
-            const uint32_t number = field(*at, 5, 8);
-            st->svc_seen[number / 8u] |= (uint8_t)(1u << number % 8u);
-        } else if (kind == UNSUPPORTED && st->unsupported++ == 0u) {
+        if (kind == UNSUPPORTED && st->unsupported++ == 0u) {
             st->first_unsupported_insn = *at;
             st->first_unsupported_off = (uint32_t)((at - text) * 4);
         }
