@@ -235,12 +235,12 @@ static void log_alias(const O2nCommit *c)
 
 static void log_pinned(void)
 {
-    const O2nPinStat *p = &g_o2n_pin_stat;
-    if (p->faults || p->refused || p->gave_up) {
+    const O2nPinStat p = o2n_pin_stat();
+    if (p.faults || p.refused || p.gave_up) {
         O2N_INFO("lazy memory: %lu faults inside SDK critical sections mapped by a helper "
                  "(longest wait %lu us), %lu not handled (last at 0x%lx)",
-                 LU(p->faults), LU(p->longest_ns / 1000), LU(p->refused + p->gave_up),
-                 LU(p->last_far));
+                 LU(p.faults), LU(p.longest_ns / 1000), LU(p.refused + p.gave_up),
+                 LU(p.last_far));
     }
 }
 

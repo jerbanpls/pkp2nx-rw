@@ -513,8 +513,7 @@ static void apply_textures(void)
 static void apply_probes(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    o2n_stall_set_dumps(gi->stall_dump, gi->stall_dump_count);
-    o2n_stall_set_samples(gi->stall_sample_s[0], gi->stall_sample_s[1]);
+    o2n_stall_setup(gi->stall_dump, gi->stall_dump_count, gi->stall_sample_s);
     if (gi->stall_sample_s[0]) {
         PROFILE("stall samples %u s and %u s after the first frame (stall_samples)",
                 gi->stall_sample_s[0], gi->stall_sample_s[1]);
