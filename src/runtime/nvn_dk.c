@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/queue.h>
 #include <unistd.h>
 
 #include <deko3d.h>
@@ -89,17 +90,6 @@
 #define KIB(n) ((n) * 1024u)
 #define MIB(n) ((n) * 1048576ull)
 
-/* The swapchain images' size. */
-#define SC_WIDTH O2N_OUTPUT_WIDTH
-#define SC_HEIGHT O2N_OUTPUT_HEIGHT
-/* Shader code memory: blocks of CODE_BLOCK are added while shaders load. They
-   are small so that the game's pools can use what shaders do not need. A
-   shader over CODE_BLOCK has a block to itself. */
-#define CODE_BLOCK (4u << 20)
-#define CODE_SHADER_MAX (64u << 20)
-#define CODE_ARENAS 64
-#define SUPPORT_SIZE 0x1000u
-
 /* Memory behind the deko3d queues: scratch, commands and code. deko3d asks for
    it bit by bit and we commit GPU_ARENA_STEP at a time, because the game loses
    every byte committed here. */
@@ -134,27 +124,29 @@ _Static_assert(SCRATCH_ALIGNED(QUEUE_SCRATCH_DEFAULT) && SCRATCH_ALIGNED(QUEUE_S
 /* Command memory of a deko3d queue: compute jobs (near 1 KiB each), fences and
    waits. It must not run out inside a submit: deko3d 0.5.0 then flushes, and
    reports "out of memory" if the flush gives nothing back. So a queue flushes
-   only with its whole ring in flight; these sizes hold about 2000 jobs on the
-   first queue and 250 on the others. */
-#define QUEUE_CMDMEM (2u << 20)
-#define SMALL_QUEUE_CMDMEM (256u << 10)
-_Static_assert(QUEUE_CMDMEM % DK_MEMBLOCK_ALIGNMENT == 0 &&
-                   SMALL_QUEUE_CMDMEM % DK_MEMBLOCK_ALIGNMENT == 0,
-               "cmdmem align");
+   only with its whole ring in flight, and gets room for this many jobs. */
+#define FIRST_QUEUE_JOBS 2048u
+#define OTHER_QUEUE_JOBS 256u
+_Static_assert(KIB(FIRST_QUEUE_JOBS) % DK_MEMBLOCK_ALIGNMENT == 0 &&
+                   KIB(OTHER_QUEUE_JOBS) % DK_MEMBLOCK_ALIGNMENT == 0,
+               "command memory comes in whole pages");
 
-/* First queue's scratch per warp. pack_open sets it before any queue exists;
-   it never changes after that. */
-static uint32_t g_queue_scratch = QUEUE_SCRATCH_DEFAULT;
-/* Largest graphics scratch the opened pack parts state; 0 before any is open. */
-static uint32_t g_pack_gfx_scratch;
+/* What the queues are made with. The first one's scratch is the pack's to say:
+   pack_open sets it before any queue exists, and it stays. */
+typedef struct {
+    uint32_t scratch; /* per warp */
+    uint32_t cmdmem;
+} QueueSize;
+static QueueSize g_first_queue = {QUEUE_SCRATCH_DEFAULT, KIB(FIRST_QUEUE_JOBS)};
+static const QueueSize k_other_queue = {SMALL_SCRATCH_PER_WARP, KIB(OTHER_QUEUE_JOBS)};
 
 /* Service thread only: goes up when any program is loaded, fails or is freed.
    While it stands still, a queue need not check its bound programs again
    (draw_ready). */
 static uint32_t g_prog_gen;
 
-/* What a call that could not be done returns. */
-static const Result k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput);
+/* What a call that could not be done returns. Compared with 0, and logged. */
+enum { k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput) };
 
 /* The setter of an option that boot.c hands over once, before the game has a
    device. */
@@ -186,6 +178,22 @@ static const Result k_fail = MAKERESULT(Module_Libnx, LibnxError_BadInput);
 /* A counter another thread may write, and a value for %lu and %lx. */
 #define RLX(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
 #define LU(v) ((unsigned long)(v))
+
+/* What parts use of a part behind them. */
+static void warm_read(void);
+static NvnShader *sh_kept(uint64_t key);
+static bool early_trim(uint32_t frame, uint32_t age);
+static bool early_settle(uint32_t slot, bool use);
+static const uint8_t *gpu_cpu_any(uint64_t gpu, uint64_t n);
+static void space_note_at(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t ra,
+                          bool gone);
+static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
+static uint64_t tic_addr(const uint32_t *w);
+static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why);
+static void gpu_error_report(void);
+static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo);
+static void gpu_channel_log(const char *who, DkQueue dq);
+static void stall_queue_make(void);
 
 #include "nvn_dk/arena.c"
 #include "nvn_dk/submit.c"
