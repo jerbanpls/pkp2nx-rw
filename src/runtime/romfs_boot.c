@@ -570,7 +570,7 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide,
         return false;
 
     o2n_romfs_io_set(&g_game.img, g_game.handles, g_names, g_stats);
-    o2n_ipc_set_rom_storage(mount_storage(&g_game, 0u));
+    o2n_ipc_serve_rom(mount_storage(&g_game, 0u));
     game_tell(packed, (uint32_t)later, armTicksToNs(armGetSystemTick() - from) / 1000000u);
     return true;
 }

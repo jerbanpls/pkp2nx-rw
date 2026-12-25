@@ -15,7 +15,7 @@
 #define KEY_LABEL 40
 
 typedef struct {
-    char name[O2N_IPC_NAME_MAX];
+    char name[sizeof(O2nIpcName)];
     /* 0: no domain. Clones of a domain session share its domain and so its
        object IDs: the game may use any of them. */
     uint32_t domain;
@@ -131,7 +131,7 @@ static uint8_t svc_of(const char *name)
 
 /* --- sessions -------------------------------------------------------------- */
 
-void o2n_ipc_name_handle(uint32_t handle, const char *name)
+void o2n_ipc_opened(uint32_t handle, const char *name)
 {
     if (!handle) {
         return;
@@ -163,11 +163,13 @@ void ipc_sess_get(uint32_t handle, IpcSess *out)
     }
 }
 
-void o2n_ipc_handle_name(uint32_t handle, char *out, size_t outsz)
+O2nIpcName o2n_ipc_name_of(uint32_t handle)
 {
     IpcSess s;
+    O2nIpcName name;
     ipc_sess_get(handle, &s);
-    o2n_strlcpy(out, s.name, outsz);
+    o2n_memcpy(name.text, s.name, sizeof(name.text));
+    return name;
 }
 
 void ipc_sess_set_kind(uint32_t handle, uint8_t kind)
@@ -208,18 +210,6 @@ uint32_t ipc_sess_shared(uint32_t handle)
     const uint32_t extra = s ? s->extra : 0;
     unlock();
     return extra;
-}
-
-bool o2n_ipc_release_alias(uint32_t handle)
-{
-    lock();
-    Sess *s = sess_find(handle);
-    const bool shared = s && s->extra;
-    if (shared) {
-        s->extra--;
-    }
-    unlock();
-    return shared;
 }
 
 uint32_t ipc_sess_sm(void)
@@ -272,35 +262,54 @@ void ipc_domain_share(uint32_t parent, uint32_t clone)
     unlock();
 }
 
-/* A domain's objects go with the last session that shares it. */
-void o2n_ipc_forget(uint32_t handle)
+/* The lock is held. */
+static void sess_remove(Sess *s)
+{
+    const uint32_t domain = s->domain;
+    g_handle[s - g_sess] = 0;
+    s->domain = 0;
+    bool last = domain != 0;
+    for (uint32_t k = 0; k < SESS_MAX && last; k++) {
+        last = !(g_handle[k] && g_sess[k].domain == domain);
+    }
+    for (uint32_t k = 0; k < OBJ_MAX && last; k++) {
+        if (g_objs[k].domain == domain) {
+            g_objs[k].domain = 0;
+        }
+    }
+}
+
+void ipc_sess_drop(uint32_t handle)
 {
     lock();
     Sess *s = sess_find(handle);
     if (s) {
-        const uint32_t domain = s->domain;
-        g_handle[s - g_sess] = 0;
-        s->domain = 0;
-        bool last = domain != 0;
-        for (uint32_t k = 0; k < SESS_MAX && last; k++) {
-            last = !(g_handle[k] && g_sess[k].domain == domain);
-        }
-        for (uint32_t k = 0; k < OBJ_MAX && last; k++) {
-            if (g_objs[k].domain == domain) {
-                g_objs[k].domain = 0;
-            }
-        }
+        sess_remove(s);
     }
     unlock();
 }
 
-uint32_t o2n_ipc_take_all(uint32_t *out, uint32_t max)
+bool o2n_ipc_closing(uint32_t handle)
+{
+    lock();
+    Sess *s = sess_find(handle);
+    const bool shared = s && s->extra;
+    if (shared) {
+        s->extra--;
+    } else if (s) {
+        sess_remove(s);
+    }
+    unlock();
+    return !shared;
+}
+
+uint32_t o2n_ipc_abandon(uint32_t *handles, uint32_t max)
 {
     uint32_t n = 0;
     lock();
     for (uint32_t k = 0; k < SESS_MAX && n < max; k++) {
         if (g_handle[k]) {
-            out[n++] = g_handle[k];
+            handles[n++] = g_handle[k];
             g_handle[k] = 0;
         }
     }
@@ -325,13 +334,12 @@ static size_t service_len(const char *name)
     return len;
 }
 
-/* How many sessions the game holds with each service. One caller at a time:
-   the status line. */
-void o2n_ipc_session_census(char *out, size_t outsz, uint32_t *total)
+/* How many sessions the game holds with each service, as text; returns how many in all. */
+static uint32_t census(char *out, size_t size)
 {
     enum { NAMES = 64 };
     static struct {
-        char name[O2N_IPC_NAME_MAX];
+        char name[sizeof(O2nIpcName)];
         uint32_t n;
     } svc[NAMES];
     uint32_t used = 0, all = 0, more = 0;
@@ -340,7 +348,7 @@ void o2n_ipc_session_census(char *out, size_t outsz, uint32_t *total)
         if (!g_handle[k]) {
             continue;
         }
-        char name[O2N_IPC_NAME_MAX];
+        char name[sizeof(O2nIpcName)];
         o2n_strlcpy(name, g_sess[k].name, sizeof(name));
         name[service_len(name)] = 0;
         all++;
@@ -359,19 +367,16 @@ void o2n_ipc_session_census(char *out, size_t outsz, uint32_t *total)
         svc[i].n++;
     }
     unlock();
-    *total = all;
-    if (!outsz) {
-        return;
-    }
     size_t at = 0;
     out[0] = 0;
-    for (uint32_t i = 0; i < used && at + 1 < outsz; i++) {
-        at += (size_t)o2n_snprintf(out + at, outsz - at, "%s%s %u", i ? ", " : "", svc[i].name,
+    for (uint32_t i = 0; i < used && at + 1 < size; i++) {
+        at += (size_t)o2n_snprintf(out + at, size - at, "%s%s %u", i ? ", " : "", svc[i].name,
                                    svc[i].n);
     }
-    if (more && at + 1 < outsz) {
-        o2n_snprintf(out + at, outsz - at, ", %u more", more);
+    if (more && at + 1 < size) {
+        o2n_snprintf(out + at, size - at, ", %u more", more);
     }
+    return all;
 }
 
 /* --- domain objects -------------------------------------------------------- */
@@ -444,20 +449,18 @@ void ipc_obj_drop(uint32_t handle, uint32_t id)
     unlock();
 }
 
-bool o2n_ipc_find_object(O2nIface iface, uint32_t *handle, uint32_t *object_id)
+O2nIpcObject o2n_ipc_object_of(O2nIface iface)
 {
-    bool found = false;
+    O2nIpcObject found = {0, 0};
     lock();
-    for (uint32_t k = 0; k < OBJ_MAX && !found; k++) {
+    for (uint32_t k = 0; k < OBJ_MAX && !found.handle; k++) {
         const Obj *o = &g_objs[k];
         if (!o->domain || o->iface != iface || ipc_local_id(o->id)) {
             continue;
         }
-        for (uint32_t s = 0; s < SESS_MAX && !found; s++) {
+        for (uint32_t s = 0; s < SESS_MAX && !found.handle; s++) {
             if (g_handle[s] && g_sess[s].domain == o->domain) {
-                *handle = g_handle[s];
-                *object_id = o->id;
-                found = true;
+                found = (O2nIpcObject){g_handle[s], o->id};
             }
         }
     }
@@ -540,16 +543,19 @@ IpcCount ipc_count(const O2nIpcCall *c, bool fail)
     return was;
 }
 
-void o2n_ipc_stats(uint32_t *keys, uint64_t *calls, uint64_t *failures)
+O2nIpcTotals o2n_ipc_totals(void)
 {
+    O2nIpcTotals t;
     lock();
-    *keys = g_key_n;
-    *calls = g_calls;
-    *failures = g_fails;
+    t.calls = g_calls;
+    t.failed = g_fails;
+    t.distinct = g_key_n;
     unlock();
+    ipc_fs_count(&t);
+    return t;
 }
 
-void o2n_ipc_log_busiest(void)
+static void log_busiest(void)
 {
     enum { TOP = 3 };
     struct {
@@ -588,7 +594,30 @@ void o2n_ipc_log_busiest(void)
              top[2].n ? top[2].label : "-", top[2].n);
 }
 
-void o2n_ipc_reset(void)
+void o2n_ipc_log_status(void)
+{
+    static char census0[512];
+    static uint64_t sent0;
+    char now[sizeof(census0)];
+    log_busiest();
+    const uint32_t open = census(now, sizeof(now));
+    if (o2n_strcmp(now, census0) != 0) {
+        o2n_strlcpy(census0, now, sizeof(census0));
+        O2N_INFO("status: game sessions: %u open: %s", open, now);
+    }
+    O2nIpcTotals t;
+    ipc_fs_count(&t);
+    const uint32_t longest = ipc_fs_take_longest();
+    if (t.fs_sent != sent0) {
+        sent0 = t.fs_sent;
+        O2N_INFO("status: game fsp-srv: %lu requests on its one session, %lu sent "
+                 "while another was in flight (longest of those %u us since the "
+                 "last line)",
+                 (unsigned long)t.fs_sent, (unsigned long)t.fs_queued, longest);
+    }
+}
+
+void ipc_sess_reset(void)
 {
     lock();
     o2n_memset(g_handle, 0, sizeof(g_handle));
@@ -597,5 +626,4 @@ void o2n_ipc_reset(void)
     g_domains = g_locals = g_seen_n = g_key_n = 0;
     g_calls = g_fails = 0;
     unlock();
-    ipc_aoc_reset();
 }

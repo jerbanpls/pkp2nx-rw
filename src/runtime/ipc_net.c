@@ -31,23 +31,13 @@ static void restore_msg(const Saved *s, void *msg)
    there is none. Returns the kernel's result. */
 static uint32_t send_ours(const O2nIpcCall *c, void *msg, size_t cap, O2nIpcMsg *r, uint32_t *rc)
 {
-    const uint32_t kernel = c->send(c->send_ctx, c->handle, msg, cap);
-    const bool ok = !kernel && o2n_ipc_parse(msg, cap, O2N_IPC_RESPONSE_CMIF, r) == 0 && r->cmif;
+    const uint32_t kernel = c->by.send(c->by.ctx, c->handle, msg, cap);
+    const bool ok = !kernel && o2n_ipc_parse_answer(msg, cap, false, r) && r->cmif;
     *rc = ok ? r->result : NO_ANSWER;
     return kernel;
 }
 
 /* --- local wireless -------------------------------------------------------- */
-
-static uint64_t g_ldn_id; /* the game's local communication ID; 0: none */
-
-void o2n_ipc_set_local_comm_id(uint64_t id)
-{
-    g_ldn_id = id;
-    if (id) {
-        O2N_INFO("local wireless: LocalCommunicationId 0x%016lx in place of the default", LU(id));
-    }
-}
 
 /* The commands whose arguments and answers say who finds whom: GetNetworkInfo,
    Scan, ScanPrivate, CreateNetwork, CreateNetworkPrivate, SetAdvertiseData,
@@ -89,7 +79,8 @@ static void ldn_log(O2nIpcCall *c, const void *msg, size_t cap, bool reply)
     O2nIpcMsg m;
     /* About six calls of each: a request and its answer both count. */
     if (!ldn_is_logged(cmd) || !ipc_few(&lines[cmd], 12) ||
-        o2n_ipc_parse(msg, cap, reply ? O2N_IPC_RESPONSE_CMIF : O2N_IPC_REQUEST, &m) != 0 ||
+        !(reply ? o2n_ipc_parse_answer(msg, cap, false, &m)
+                : o2n_ipc_parse_request(msg, cap, &m)) ||
         !m.payload) {
         return;
     }
@@ -118,14 +109,14 @@ static void ldn_put_id(const O2nIpcCall *c, void *msg, size_t cap)
     const uint32_t cmd = c->req.cmd;
     const uint32_t at = cmd == 102 || cmd == 103 ? 0x08 : cmd == 202 ? 0x78 : 0;
     O2nIpcMsg m;
-    if (!g_ldn_id || !at || !ipc_args(msg, cap, &m, at + 8) ||
+    if (!g_ipc_host.local_comm_id || !at || !ipc_args(msg, cap, &m, at + 8) ||
         o2n_rd64(m.payload + at) != UINT64_MAX) {
         return;
     }
-    o2n_wr64(ipc_payload(msg, &m) + at, g_ldn_id);
+    o2n_wr64(ipc_payload(msg, &m) + at, g_ipc_host.local_comm_id);
     if (ipc_few(&lines, 20)) {
         O2N_INFO("ipc %s: local wireless command %u: default ID replaced by 0x%016lx", c->name,
-                 cmd, LU(g_ldn_id));
+                 cmd, LU(g_ipc_host.local_comm_id));
     }
 }
 
@@ -181,7 +172,7 @@ static void ldn_scan_first(const O2nIpcCall *c, void *msg, size_t cap)
         save_msg(&g_scan, msg, cap);
         g_need_scan = false;
     }
-    if (cmd != 302 || !g_need_scan || !g_scan.n || !c->send || cap < g_scan.n) {
+    if (cmd != 302 || !g_need_scan || !g_scan.n || !c->by.send || cap < g_scan.n) {
         return;
     }
     g_need_scan = false;
@@ -290,7 +281,7 @@ static void bsd_register(const O2nIpcCall *c, void *msg, size_t cap)
     static uint32_t done;
     O2nIpcMsg m;
     IpcShape s;
-    if (c->req.cmd != 36 || (__atomic_load_n(&done, __ATOMIC_RELAXED) & 1) || !c->send ||
+    if (c->req.cmd != 36 || (__atomic_load_n(&done, __ATOMIC_RELAXED) & 1) || !c->by.send ||
         cap < 0x80 || !ipc_args(msg, cap, &m, 0) || !m.send_pid || !ipc_shape(msg, cap, &s) ||
         m.num_in_objects || !ipc_once(&done, 1)) {
         return;
@@ -533,7 +524,7 @@ bool ipc_ssl_context(O2nIpcCall *c, void *msg, size_t cap, uint32_t context)
 {
     static uint32_t lines;
     const uint32_t der = 1; /* CertificateFormat */
-    if (!g_ca || !c->send || cap < 0x60) {
+    if (!g_ca || !c->by.send || cap < 0x60) {
         return false;
     }
     Saved game;

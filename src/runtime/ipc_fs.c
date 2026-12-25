@@ -40,7 +40,7 @@ bool ipc_fs_clone(O2nIpcCall *c, void *msg, size_t cap)
 static uint64_t g_sent, g_waited;
 static uint32_t g_busy, g_wait_max_us;
 
-bool o2n_ipc_fs_enter(void)
+bool ipc_fs_enter(void)
 {
     const bool wait = __atomic_fetch_add(&g_busy, 1, __ATOMIC_RELAXED) > 0;
     __atomic_fetch_add(&g_sent, 1, __ATOMIC_RELAXED);
@@ -50,21 +50,25 @@ bool o2n_ipc_fs_enter(void)
     return wait;
 }
 
-void o2n_ipc_fs_leave(uint32_t waited_us)
+void ipc_fs_leave(uint32_t queued_us)
 {
     __atomic_fetch_sub(&g_busy, 1, __ATOMIC_RELAXED);
     uint32_t most = __atomic_load_n(&g_wait_max_us, __ATOMIC_RELAXED);
-    while (most < waited_us &&
-           !__atomic_compare_exchange_n(&g_wait_max_us, &most, waited_us, true, __ATOMIC_RELAXED,
+    while (most < queued_us &&
+           !__atomic_compare_exchange_n(&g_wait_max_us, &most, queued_us, true, __ATOMIC_RELAXED,
                                         __ATOMIC_RELAXED)) {
     }
 }
 
-void o2n_ipc_fs_stats(uint64_t *sent, uint64_t *waited, uint32_t *longest_us)
+void ipc_fs_count(O2nIpcTotals *t)
 {
-    *longest_us = __atomic_exchange_n(&g_wait_max_us, 0, __ATOMIC_RELAXED);
-    *waited = __atomic_load_n(&g_waited, __ATOMIC_RELAXED);
-    *sent = __atomic_load_n(&g_sent, __ATOMIC_RELAXED);
+    t->fs_queued = __atomic_load_n(&g_waited, __ATOMIC_RELAXED);
+    t->fs_sent = __atomic_load_n(&g_sent, __ATOMIC_RELAXED);
+}
+
+uint32_t ipc_fs_take_longest(void)
+{
+    return __atomic_exchange_n(&g_wait_max_us, 0, __ATOMIC_RELAXED);
 }
 
 /* --- reads into a buffer larger than the file ------------------------------ */
@@ -216,11 +220,10 @@ bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap)
     o2n_wr64(arg + 16, held);
     const uint32_t n = __atomic_add_fetch(&trims, 1, __ATOMIC_RELAXED);
     if (n <= 8 || n % 256 == 0) {
-        char name[O2N_IPC_NAME_MAX];
-        o2n_ipc_handle_name(handle, name, sizeof(name));
+        const O2nIpcName name = o2n_ipc_name_of(handle);
         O2N_INFO("ipc %s.%u file read at 0x%lx: buffer of %lu KiB, the file holds %lu bytes "
                  "from there; only those are mapped (%u reads so far)",
-                 name, m.object_id, LU(offset), LU(size >> 10), LU(held), n);
+                 name.text, m.object_id, LU(offset), LU(size >> 10), LU(held), n);
     }
     return true;
 }
@@ -259,13 +262,6 @@ void ipc_aoc_reset(void)
 {
     g_aoc_n = 0;
     g_app_id = g_aoc_base = 0;
-}
-
-static uint32_t (*g_event_maker)(bool signaled);
-
-void o2n_ipc_set_event_maker(uint32_t (*make)(bool signaled))
-{
-    g_event_maker = make;
 }
 
 /* The game's list (a B buffer of u32): the add-ons from index `from`, as
@@ -334,7 +330,7 @@ bool ipc_aoc_command(O2nIpcCall *c, void *msg, size_t cap)
             break;
         case 8:  /* GetAddOnContentListChangedEvent */
         case 10: /* GetAddOnContentListChangedEventWithProcessId */
-            event = g_event_maker ? g_event_maker(false) : 0;
+            event = g_ipc_host.make_event ? g_ipc_host.make_event(false) : 0;
             if (!event) {
                 return false; /* the console's service answers */
             }
@@ -368,7 +364,7 @@ bool ipc_aoc_command(O2nIpcCall *c, void *msg, size_t cap)
 
 static const O2nIpcRomStorage *g_rom;
 
-void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs)
+void o2n_ipc_serve_rom(const O2nIpcRomStorage *rs)
 {
     __atomic_store_n(&g_rom, rs, __ATOMIC_RELEASE);
 }
@@ -463,17 +459,6 @@ static const struct {
     {4, 0, "RegisterProcessHandle"},     {10, 2, "RegisterProcessModuleInfo"},
 };
 
-static O2nIpcFn g_ro_serve;
-static O2nIpcRunFn g_ro_run;
-static uint32_t g_ro_timeout_ms;
-
-void o2n_ipc_set_ro(O2nIpcFn serve, O2nIpcRunFn run, uint32_t timeout_ms)
-{
-    g_ro_run = run;
-    g_ro_timeout_ms = timeout_ms;
-    __atomic_store_n(&g_ro_serve, serve, __ATOMIC_RELEASE);
-}
-
 /* Fills q from the request and serves it. Returns why it cannot, or NULL. */
 static const char *ro_serve(const O2nIpcCall *c, void *msg, size_t cap, int known, O2nIpcRoReq *q,
                             uint32_t *result)
@@ -492,18 +477,17 @@ static const char *ro_serve(const O2nIpcCall *c, void *msg, size_t cap, int know
     if (q->cmd == 4) {
         /* Nothing to do; one request goes to the system's ro all the same:
            control 3, QueryPointerBufferSize, which changes nothing there. */
-        if (c->send && cap >= 0x40) {
+        if (c->by.send && cap >= 0x40) {
             ipc_ask(msg, 5, 3, NULL);
-            c->send(c->send_ctx, c->handle, msg, cap);
+            c->by.send(c->by.ctx, c->handle, msg, cap);
         }
         *result = 0;
         return NULL;
     }
-    const O2nIpcFn serve = __atomic_load_n(&g_ro_serve, __ATOMIC_ACQUIRE);
-    if (!serve || !g_ro_run) {
+    if (!g_ipc_host.ro) {
         return "no ldr:ro in the runtime";
     }
-    *result = g_ro_run(serve, q, g_ro_timeout_ms);
+    *result = g_ipc_host.ro(q);
     return NULL;
 }
 

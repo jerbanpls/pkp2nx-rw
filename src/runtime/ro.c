@@ -463,9 +463,9 @@ static uint32_t unregister_nrr(uint64_t addr)
     return rc;
 }
 
-static uint32_t serve(void *ctx)
+static uint32_t serve(void *request)
 {
-    O2nIpcRoReq *q = ctx;
+    O2nIpcRoReq *q = request;
     switch (q->cmd) {
     case 0:
         return load(q);
@@ -479,6 +479,11 @@ static uint32_t serve(void *ctx)
     default:
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
+}
+
+uint32_t o2n_ro_answer(O2nIpcRoReq *q)
+{
+    return o2n_gfx_run(serve, q, ANSWER_WITHIN_MS);
 }
 
 /* --- what every module gets, told once before the game runs ----------------------- */
@@ -500,5 +505,4 @@ void o2n_ro_setup(const O2nRoPlan *plan)
     g_ro.game_log_count = plan->game_log.n;
     g_ro.probe = plan->probes.at;
     g_ro.probe_count = plan->probes.n;
-    o2n_ipc_set_ro(serve, o2n_gfx_run, ANSWER_WITHIN_MS);
 }

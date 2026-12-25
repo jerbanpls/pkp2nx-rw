@@ -189,7 +189,6 @@ static uint32_t still_event(bool signaled)
 void boot_apply_ipc(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    o2n_ipc_reset();
     o2n_ro_setup(&(O2nRoPlan){
         .opt = &g_boot.opt,
         .patches = {g_boot.nro_patches, g_boot.nro_patch_n},
@@ -197,17 +196,22 @@ void boot_apply_ipc(void)
         .game_log = {gi->game_log, gi->game_log_count},
         .probes = {g_boot.probes, g_boot.probe_n},
     });
-    o2n_ipc_set_language(gi->language);
-    o2n_ipc_set_system_language(g_boot.cfg->system_language ? console_language() : NULL);
-    o2n_ipc_set_vibration_gain(gi->vibration_gain ? gi->vibration_gain : 100);
-    o2n_ipc_set_local_comm_id(wireless_id(gi->local_comm_id));
-    o2n_ipc_set_readable(o2n_gate_readable);
-    o2n_ipc_set_writable(o2n_gate_writable);
-    o2n_ipc_set_scratch(o2n_gpu_arena_alloc, scratch_free);
-    o2n_ipc_set_commit(o2n_gate_commit);
-    o2n_ipc_set_clock(uptime_ms);
-    o2n_ipc_set_focus_hook(focus_changed);
-    o2n_ipc_set_event_maker(still_event);
+    o2n_ipc_start(&(O2nIpcHost){
+        .readable = o2n_gate_readable,
+        .writable = o2n_gate_writable,
+        .commit = o2n_gate_commit,
+        .borrow = o2n_gpu_arena_alloc,
+        .give_back = scratch_free,
+        .close = svcCloseHandle,
+        .make_event = still_event,
+        .ro = o2n_ro_answer,
+        .uptime_ms = uptime_ms,
+        .focus_changed = focus_changed,
+        .language = gi->language,
+        .system_language = g_boot.cfg->system_language ? console_language() : NULL,
+        .rumble = gi->vibration_gain,
+        .local_comm_id = wireless_id(gi->local_comm_id),
+    });
     if (gi->language[0]) {
         PROFILE("the game is told its language is %s (language)", gi->language);
     }

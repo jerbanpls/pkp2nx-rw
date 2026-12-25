@@ -107,12 +107,11 @@ static Result fade_in(Framebuffer *fb, uint32_t rgb, uint64_t fade_ms)
 /* An am object of the game's; false: it has none. */
 static bool game_object(O2nIface iface, Service *s)
 {
-    uint32_t session, object;
-    if (!o2n_ipc_find_object(iface, &session, &object)) {
-        return false;
+    const O2nIpcObject o = o2n_ipc_object_of(iface);
+    if (o.handle) {
+        *s = (Service){.session = o.handle, .object_id = o.object};
     }
-    *s = (Service){.session = session, .object_id = object};
-    return true;
+    return o.handle != 0;
 }
 
 /* InitializeGamePlayRecording (66) with the buffer as transfer memory. False:

@@ -143,22 +143,22 @@ void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size)
 
 /* TIPC: the command is in the message type and the data has no header. An
    answer starts with its result. */
-static int parse_tipc(const uint8_t *b, const IpcShape *s, bool request, O2nIpcMsg *m)
+static bool parse_tipc(const uint8_t *b, const IpcShape *s, bool request, O2nIpcMsg *m)
 {
     m->tipc = true;
     m->payload = b + s->data;
     m->payload_size = s->data_end - s->data;
     if (request) {
         m->cmd = m->type - 16;
-        return 0;
+        return true;
     }
     if (m->payload_size < 4) {
-        return -1;
+        return false;
     }
     m->result = o2n_rd32(m->payload);
     m->payload += 4;
     m->payload_size -= 4;
-    return 0;
+    return true;
 }
 
 /* The domain header at d (16 bytes before the CMIF header). In a request:
@@ -187,39 +187,39 @@ static bool cmif_at(const uint8_t *b, uint32_t at, uint32_t end, uint32_t magic)
     return at + 16 <= end && o2n_rd32(b + at) == magic;
 }
 
-int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *m)
+/* tipc: an answer that has that protocol; a request says itself which it has. */
+static bool parse(const void *msg, size_t cap, bool request, bool tipc, O2nIpcMsg *m)
 {
     const uint8_t *b = msg;
-    const bool request = mode == O2N_IPC_REQUEST;
     IpcShape s;
     o2n_memset(m, 0, sizeof(*m));
     if (!ipc_shape(msg, cap, &s)) {
-        return -1;
+        return false;
     }
     m->type = s.type;
     m->send_pid = s.pid;
     m->num_copy = s.copies;
     m->num_move = s.moves;
     if (s.at[IPC_X] > cap) {
-        return -1;
+        return false;
     }
-    for (uint32_t k = 0; k < m->num_copy + m->num_move && k < O2N_IPC_MAX_HANDLES; k++) {
+    for (uint32_t k = 0; k < m->num_copy + m->num_move && k < O2N_ARRAY_SIZE(m->handles); k++) {
         m->handles[k] = o2n_rd32(b + s.handles + 4 * k);
     }
     m->num_recv = s.count[IPC_B];
     if (m->num_recv) {
         IpcBuf recv;
         if (!ipc_buf(msg, cap, &s, IPC_B, 0, &recv, &m->recv_desc)) {
-            return -1;
+            return false;
         }
         m->recv_addr = recv.addr;
         m->recv_size = recv.size;
         m->recv_mode = recv.mode;
     }
     if (s.data_end > cap) {
-        return -1;
+        return false;
     }
-    if (mode == O2N_IPC_RESPONSE_TIPC || (request && m->type >= 16)) {
+    if (tipc || (request && m->type >= 16)) {
         return parse_tipc(b, &s, request, m);
     }
 
@@ -237,14 +237,24 @@ int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *m)
                 m->domain_cmd = 2;
                 m->object_id = o2n_rd32(b + at + 4);
             }
-            return 0;
+            return true;
         }
     }
     m->cmif = true;
     *(request ? &m->cmd : &m->result) = o2n_rd32(b + at + 8);
     m->payload = b + at + 16;
     m->payload_size = s.data_end - (at + 16);
-    return 0;
+    return true;
+}
+
+bool o2n_ipc_parse_request(const void *msg, size_t cap, O2nIpcMsg *out)
+{
+    return parse(msg, cap, true, false, out);
+}
+
+bool o2n_ipc_parse_answer(const void *msg, size_t cap, bool tipc, O2nIpcMsg *out)
+{
+    return parse(msg, cap, false, tipc, out);
 }
 
 /* --- writing --------------------------------------------------------------- */
@@ -314,14 +324,14 @@ void ipc_ask(void *msg, uint32_t type, uint32_t cmd, const uint32_t *arg)
     }
 }
 
-uint32_t ipc_call(const O2nIpcCall *c, uint32_t session, void *msg, size_t cap, int mode,
+uint32_t ipc_call(const O2nIpcCall *c, uint32_t session, void *msg, size_t cap, bool tipc,
                   O2nIpcMsg *answer)
 {
-    const uint32_t rc = c->send(c->send_ctx, session, msg, cap);
+    const uint32_t rc = c->by.send(c->by.ctx, session, msg, cap);
     if (rc) {
         return rc;
     }
-    if (o2n_ipc_parse(msg, cap, mode, answer) != 0 || !(answer->cmif || answer->tipc)) {
+    if (!o2n_ipc_parse_answer(msg, cap, tipc, answer) || !(answer->cmif || answer->tipc)) {
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
     return answer->result;

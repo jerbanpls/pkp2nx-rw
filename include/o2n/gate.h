@@ -167,6 +167,12 @@ typedef struct {
     uint64_t thread_handle;          /* of the thread running it */
 } O2nGameBoot;
 
+/* The longest request to a service in a while; ticks 0: there was none. */
+typedef struct {
+    uint64_t ticks;
+    uint32_t handle, cmd;
+} O2nGateLongest;
+
 /* ---- shared state ---- */
 
 extern O2nGateConfig g_o2n_gate;
@@ -195,6 +201,7 @@ void o2n_gate_on_return(void) __attribute__((noreturn)); /* the game's entry cam
 void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp);
 void o2n_svc_invoke(uint64_t regs[8], uint32_t num); /* the real call */
 const char *o2n_gate_svc_name(uint32_t n);
+O2nGateLongest o2n_gate_take_longest(void); /* since the last call */
 void o2n_gate_reset(void);
 
 /* ---- threads ---- */

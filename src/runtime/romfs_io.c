@@ -90,7 +90,7 @@ static uint32_t ask(uint32_t session, O2nIpcMsg *answer) {
     const uint32_t rc = svcSendSyncRequest(session);
     if (rc)
         return rc;
-    if (o2n_ipc_parse(armGetTls(), MSG_BYTES, O2N_IPC_RESPONSE_CMIF, answer) != 0 || !answer->cmif)
+    if (!o2n_ipc_parse_answer(armGetTls(), MSG_BYTES, false, answer) || !answer->cmif)
         return O2N_FS_RC_OUT_OF_RANGE;
     return answer->result;
 }

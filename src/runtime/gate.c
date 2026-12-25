@@ -1809,13 +1809,10 @@ static void svc_get_tick(Call *c)
 static void svc_close_handle(Call *c)
 {
     const uint32_t handle = (uint32_t)c->r[0];
-    /* One of several references of the game to a shared fsp-srv session
-       (ipc.c): only the last closes it. */
-    if (o2n_ipc_release_alias(handle)) {
+    if (!o2n_ipc_closing(handle)) {
         c->r[0] = 0;
         return;
     }
-    o2n_ipc_forget(handle);
     threads_forget(handle);
     pass_on(c);
 }
@@ -1841,23 +1838,23 @@ static void svc_connect_port(Call *c)
                  port, waits * WAIT_MS);
     }
     if (succeeded(c)) {
-        o2n_ipc_name_handle((uint32_t)c->r[1], port);
+        o2n_ipc_opened((uint32_t)c->r[1], port);
     }
     O2N_INFO("game ConnectToNamedPort(\"%s\") -> 0x%x", port, (uint32_t)c->r[0]);
 }
 
-/* The longest request since o2n_ipc_frame_longest was last asked. Its parts
+/* The longest request since o2n_gate_take_longest was last asked. Its parts
    are stored one by one, so two that end together may mix. */
 static struct {
     uint64_t ticks;
     uint32_t session, cmd;
 } g_longest;
 
-void o2n_ipc_frame_longest(uint64_t *ticks, uint32_t *handle, uint32_t *cmd)
+O2nGateLongest o2n_gate_take_longest(void)
 {
-    *handle = __atomic_load_n(&g_longest.session, __ATOMIC_RELAXED);
-    *cmd = __atomic_load_n(&g_longest.cmd, __ATOMIC_RELAXED);
-    *ticks = __atomic_exchange_n(&g_longest.ticks, 0, __ATOMIC_ACQ_REL);
+    const uint32_t session = __atomic_load_n(&g_longest.session, __ATOMIC_RELAXED);
+    const uint32_t cmd = __atomic_load_n(&g_longest.cmd, __ATOMIC_RELAXED);
+    return (O2nGateLongest){__atomic_exchange_n(&g_longest.ticks, 0, __ATOMIC_ACQ_REL), session, cmd};
 }
 
 static void note_longest(uint64_t ticks, uint32_t session, uint32_t cmd)
@@ -1881,16 +1878,13 @@ static uint32_t send_own(void *svc, uint32_t session, void *msg, size_t cap)
                                           : svcSendSyncRequest(session);
 }
 
-static void send_to_service(const Call *c, const O2nIpcCall *ipc, uint32_t session)
+static void send_to_service(const Call *c, O2nIpcCall *ipc, uint32_t session)
 {
-    /* The game's clones share one fsp-srv session (ipc.c): requests that queue
-       behind another one are counted. */
-    const bool queued = ipc->fs && o2n_ipc_fs_enter();
     const uint64_t t0 = armGetSystemTick();
     pass_on(c);
     const uint64_t ticks = armGetSystemTick() - t0;
-    if (ipc->fs) {
-        o2n_ipc_fs_leave(queued ? (uint32_t)(armTicksToNs(ticks) / 1000) : 0);
+    if (ipc->queued) {
+        ipc->queued_us = (uint32_t)(armTicksToNs(ticks) / 1000);
     }
     note_longest(ticks, session, ipc->req.cmd);
 }
@@ -1922,18 +1916,8 @@ static void send_request(Call *c, uint32_t session, void *msg, size_t cap)
     uint32_t svc = c->n;
     map_for_ipc(svc, session, msg, cap);
     O2nIpcCall ipc;
-    o2n_ipc_begin(&ipc, session, msg, cap);
-    ipc.send = send_own;
-    ipc.send_ctx = &svc;
-    ipc.trace = g_o2n_gate.ipc_trace;
-    o2n_ipc_translate(&ipc, msg, cap);
-    uint32_t closes[O2N_IPC_MAX_HANDLES], nclose = 0;
-    if (o2n_ipc_local(&ipc, msg, cap, closes, &nclose)) {
-        while (nclose) {
-            const uint32_t handle = closes[--nclose];
-            o2n_ipc_forget(handle);
-            svcCloseHandle(handle);
-        }
+    const O2nIpcSender by = {send_own, &svc, g_o2n_gate.ipc_trace};
+    if (o2n_ipc_request(&ipc, &by, session, msg, cap)) {
         c->r[0] = ipc.local_kernel_rc;
     } else {
         send_to_service(c, &ipc, session);
@@ -1955,11 +1939,10 @@ static void svc_send_request_buffer(Call *c)
 /* The answer arrives later, so it is not traced. */
 static void svc_send_request_async(Call *c)
 {
-    char session[O2N_IPC_NAME_MAX];
-    o2n_ipc_handle_name((uint32_t)c->in[3], session, sizeof(session));
+    const O2nIpcName session = o2n_ipc_name_of((uint32_t)c->in[3]);
     map_for_ipc(c->n, 0, (void *)(uintptr_t)c->in[1], (size_t)c->in[2]);
     pass_on(c);
-    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)", session,
+    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)", session.text,
              (uint32_t)c->r[0]);
 }
 

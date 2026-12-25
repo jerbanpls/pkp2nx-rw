@@ -155,8 +155,10 @@ typedef struct {
     O2nRoPlaces game_log, probes; /* these lead into the runtime */
 } O2nRoPlan;
 
-/* Once, before the game runs: from then on the runtime answers for ldr:ro. */
+/* Once, before the game runs: from then on the runtime can answer for ldr:ro. */
 void o2n_ro_setup(const O2nRoPlan *plan);
+struct O2nIpcRoReq;
+uint32_t o2n_ro_answer(struct O2nIpcRoReq *q); /* o2n/ipc.h; its thread waits for it */
 
 /* ---- the service's requests ---- */
 

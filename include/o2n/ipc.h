@@ -11,12 +11,8 @@
 #include "o2n/iface.h"
 #include "o2n/sdroot.h"
 
-/* limits and names */
-#define O2N_IPC_MAX_HANDLES 8
-#define O2N_IPC_NAME_MAX 24
 #define O2N_CLOUD_CA_PATH o2n_sd_cloud_ca_path()
-#define O2N_IPC_AOC_MAX 16
-#define O2N_KBD_GEN2_SIZE 0x530u
+#define O2N_IPC_AOC_MAX 16 /* add-ons */
 
 /* results of the file system service (module 2) */
 #define O2N_FS_RC(desc) (2u | ((uint32_t)(desc) << 9))
@@ -28,12 +24,11 @@
 #define O2N_IPC_LOCAL_ID_BASE 0x4F320000u /* ids of sessions we serve */
 #define O2N_IPC_KERNEL_SESSION_CLOSED 0xf601u /* the other end is gone */
 
-/* what a message buffer holds */
-enum {
-    O2N_IPC_REQUEST = 0,
-    O2N_IPC_RESPONSE_CMIF = 1,
-    O2N_IPC_RESPONSE_TIPC = 2
-};
+/* The name a session goes by in the log: its service's, and for a session that a command
+   returned the number of that command after it. */
+typedef struct {
+    char text[24];
+} O2nIpcName;
 
 /* one decoded message */
 typedef struct {
@@ -52,7 +47,7 @@ typedef struct {
     bool send_pid;                   /* process id attached */
     uint32_t num_copy;               /* copied handles */
     uint32_t num_move;               /* moved handles */
-    uint32_t handles[O2N_IPC_MAX_HANDLES]; /* copies first */
+    uint32_t handles[8];             /* copies first; more are left out */
     const uint8_t *payload;          /* the raw data */
     size_t payload_size;             /* in bytes */
     uint32_t num_recv;               /* receive-static buffers */
@@ -62,12 +57,17 @@ typedef struct {
     uint32_t recv_desc;              /* where the descriptor is */
 } O2nIpcMsg;
 
-/* passes a message to the kernel */
-typedef uint32_t (*O2nIpcSendFn)(void *ctx, uint32_t handle, void *msg, size_t cap);
+/* How the gate sends a request, for those that the runtime makes itself while it answers
+   one of the game's: they go the same way. */
+typedef struct {
+    uint32_t (*send)(void *ctx, uint32_t handle, void *msg, size_t cap);
+    void *ctx;
+    int trace;                       /* O2nTraceMode: lines about the game's request */
+} O2nIpcSender;
 
 typedef struct {
     uint32_t handle;                 /* the session */
-    char name[O2N_IPC_NAME_MAX];     /* service name */
+    char name[sizeof(O2nIpcName)];
     /* the call and kind */
     uint8_t svc, kind; /* of the session (src/runtime/ipc_priv.h) */
     bool parsed;                     /* req is valid */
@@ -79,13 +79,13 @@ typedef struct {
     bool local;                      /* answered by us */
     bool dump;                       /* log the raw message */
     bool aud_open;                   /* opens audio output */
-    bool fs;                         /* goes to the file system */
+    bool fs;                         /* goes to the file system, */
+    bool queued;                     /* behind another request there */
     bool fs_get_size;                /* asks a file's size */
     bool told; /* the request was logged, so its answer is too */
     uint32_t local_kernel_rc;        /* result of a local answer */
-    O2nIpcSendFn send;               /* for calls of our own */
-    void *send_ctx;                  /* its argument */
-    int trace;                       /* O2nTraceMode: lines about it */
+    O2nIpcSender by;                 /* for requests of our own */
+    uint32_t queued_us;              /* the gate: how long a queued request took */
     uint32_t result;                 /* the service's answer */
     uint32_t streak;                 /* failures in a row */
     uint64_t buf_off;                /* file offset of a read */
@@ -103,85 +103,87 @@ typedef struct {
     uint32_t slot;                   /* handed to read */
 } O2nIpcRomStorage;
 
-typedef struct {
+typedef struct O2nIpcRoReq {
     uint32_t cmd;                    /* ro command */
     uint64_t arg[4];                 /* its arguments */
     uint64_t out;                    /* its result value */
 } O2nIpcRoReq;
 
-/* runs a function on another thread, with a time limit */
-typedef uint32_t (*O2nIpcFn)(void *ctx);
-typedef uint32_t (*O2nIpcRunFn)(O2nIpcFn fn, void *ctx, uint32_t timeout_ms);
-
+/* What the runtime lends this layer, and what the profile wants the game to be told. A
+   function that is NULL is one the runtime does not have: the layer does without. */
 typedef struct {
-    uint8_t utf8;                    /* text encoding */
-    uint8_t newline;                 /* line breaks allowed */
-    uint8_t blur;                    /* blurred background */
-    uint8_t text_check;              /* the game checks the text */
-    uint32_t text_off;               /* initial text */
-    uint32_t text_len;               /* its length */
-    uint32_t dict_entries;           /* user words */
-} O2nKbdFix;
+    /* the game's memory: may it be used, and mapping it before the kernel needs it */
+    bool (*readable)(uint64_t addr, uint64_t size);
+    bool (*writable)(uint64_t addr, uint64_t size);
+    uint32_t (*commit)(uint64_t addr, uint64_t size);
+    /* memory for as long as one request takes */
+    void *(*borrow)(size_t align, size_t size);
+    void (*give_back)(void *p);
+    /* handles */
+    uint32_t (*close)(uint32_t handle);
+    uint32_t (*make_event)(bool signaled);
+    /* the rest of the runtime */
+    uint32_t (*ro)(O2nIpcRoReq *q);  /* does what ldr:ro would (ro.c) */
+    uint64_t (*uptime_ms)(void);
+    void (*focus_changed)(int focus);
+    /* the profile */
+    const char *language;            /* the game's; "" or NULL: the console's own */
+    const char *system_language;     /* the console's, where it says another to the game */
+    uint32_t rumble;                 /* percent; 0: as the game wants it */
+    uint64_t local_comm_id;          /* for local wireless; 0: the game's */
+} O2nIpcHost;
+
+/* An object of a service that the game holds; handle 0: none. */
+typedef struct {
+    uint32_t handle, object;
+} O2nIpcObject;
+
+/* Since the start. */
+typedef struct {
+    uint64_t calls, failed;
+    uint32_t distinct;               /* different commands */
+    uint64_t fs_sent, fs_queued;     /* on the one fsp-srv session */
+} O2nIpcTotals;
+
+/* Before the game runs; everything known of an earlier one is forgotten. */
+void o2n_ipc_start(const O2nIpcHost *host);
 
 /* ---- messages ---- */
-int o2n_ipc_parse(const void *msg, size_t cap, int mode, O2nIpcMsg *out);
+/* Takes a message apart; false if it is not one. An answer has the protocol of its request. */
+bool o2n_ipc_parse_request(const void *msg, size_t cap, O2nIpcMsg *out);
+bool o2n_ipc_parse_answer(const void *msg, size_t cap, bool tipc, O2nIpcMsg *out);
 void o2n_ipc_set_recv_size(void *msg, const O2nIpcMsg *m, uint64_t size);
 bool o2n_ipc_trim_file_read(uint32_t handle, void *msg, size_t cap); /* shorten a read */
 int o2n_ipc_buffers(const void *msg, size_t cap,
                     void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx);
-/* ---- sessions and handles ---- */
-void o2n_ipc_reset(void);
+/* ---- the game's sessions ---- */
+void o2n_ipc_opened(uint32_t handle, const char *name);
+/* The game closes a handle. False: other references of it are left (clones of the file
+   system's session share one), so it stays open. */
+bool o2n_ipc_closing(uint32_t handle);
+/* Hands over the handles of all sessions, at most max, and forgets them: the game is over. */
+uint32_t o2n_ipc_abandon(uint32_t *handles, uint32_t max);
+O2nIpcName o2n_ipc_name_of(uint32_t handle);
+O2nIpcObject o2n_ipc_object_of(O2nIface iface);
+
+/* ---- one request of the game ---- */
+/* Reads it, changes what this console numbers otherwise, and answers what no service here
+   has: true if so, with the answer in msg and the kernel's part in local_kernel_rc. Else
+   the gate sends it. In both cases o2n_ipc_end comes next. */
+bool o2n_ipc_request(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handle, void *msg, size_t cap);
+void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap);
+
+/* ---- what the runtime answers with ---- */
 void o2n_ipc_set_bsd_tmem(uint32_t handle, uint64_t size);
 void o2n_ipc_set_cloud_ca(const uint8_t *der, size_t size);
-/* names kept for the log */
-void o2n_ipc_name_handle(uint32_t handle, const char *name);
-void o2n_ipc_forget(uint32_t handle);
-uint32_t o2n_ipc_take_all(uint32_t *out, uint32_t max);
-/* ---- one call of the game ---- */
-void o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap);
-bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap,
-                   uint32_t *close_out, uint32_t *n_close);
-/* sessions sharing a handle */
-bool o2n_ipc_release_alias(uint32_t handle);
-void o2n_ipc_session_census(char *out, size_t outsz, uint32_t *total);
-/* file system calls under way */
-bool o2n_ipc_fs_enter(void);
-void o2n_ipc_fs_leave(uint32_t waited_us);
-void o2n_ipc_fs_stats(uint64_t *sent, uint64_t *waited, uint32_t *longest_us);
-/* ---- what the runtime answers with ---- */
-void o2n_ipc_set_rom_storage(const O2nIpcRomStorage *rs);
+/* the game's own files, and those of its add-ons */
+void o2n_ipc_serve_rom(const O2nIpcRomStorage *rs);
 void o2n_ipc_set_aoc_info(uint64_t app_id, uint64_t base_id);
 void o2n_ipc_add_aoc(uint64_t data_id, const O2nIpcRomStorage *rs);
-/* how to make events, and the ro service */
-void o2n_ipc_set_event_maker(uint32_t (*make)(bool signaled));
-void o2n_ipc_set_ro(O2nIpcFn serve, O2nIpcRunFn run, uint32_t timeout_ms);
-/* language, vibration and local play */
-void o2n_ipc_set_language(const char *code);
-void o2n_ipc_set_system_language(const char *code);
-void o2n_ipc_set_vibration_gain(uint32_t percent);
-void o2n_ipc_set_local_comm_id(uint64_t id);
-/* how the game's memory is checked and backed */
-void o2n_ipc_set_readable(bool (*fn)(uint64_t addr, uint64_t size));
-void o2n_ipc_set_writable(bool (*fn)(uint64_t addr, uint64_t size));
-/* temporary memory */
-void o2n_ipc_set_scratch(void *(*alloc)(size_t align, size_t size),
-                         void (*release)(void *p));
-void o2n_ipc_set_commit(uint32_t (*fn)(uint64_t addr, uint64_t size));
-void o2n_ipc_album_scale(const uint8_t *src, uint8_t *dst); /* a smaller picture */
-/* repair the software keyboard's config */
-bool o2n_ipc_kbd_config_fix(uint8_t *cfg, uint64_t size, O2nKbdFix *f);
+
 /* ---- reports ---- */
-void o2n_ipc_set_clock(uint64_t (*ms)(void));
-void o2n_ipc_set_focus_hook(void (*fn)(int focus));
-/* an object by interface, and a handle's name */
-bool o2n_ipc_find_object(O2nIface iface, uint32_t *handle, uint32_t *object_id);
-void o2n_ipc_handle_name(uint32_t handle, char *out, size_t outsz);
-/* the slowest request of a frame */
-void o2n_ipc_frame_longest(uint64_t *ticks, uint32_t *handle, uint32_t *cmd);
-/* before and after the kernel */
-void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap);
-void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap);
-/* totals */
-void o2n_ipc_stats(uint32_t *keys, uint64_t *calls, uint64_t *failures);
-void o2n_ipc_log_busiest(void);
-int o2n_ipc_operation_mode(void);
+O2nIpcTotals o2n_ipc_totals(void);
+/* The status lines: what was busiest since the last ones, the sessions if they changed, and
+   how requests queued on the file system's. One thread. */
+void o2n_ipc_log_status(void);
+bool o2n_ipc_docked(void); /* what the game was last told */
