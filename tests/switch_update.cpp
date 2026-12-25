@@ -458,6 +458,23 @@ static void consoleTests(const string &dir) {
     put(path, good);
   }
   {
+    // The game was copied from the PC again: another game.ini, the same title
+    // and version. Another title or version is refused.
+    auto path = p.root + "/games/pokopia/game.ini", good = readFile(path, 8192);
+    put(path, "another profile");
+    assert(!scan(p).changes.empty());
+    put(path, good);
+    onCard.module = "76a489f3bd3642fa5e18bd83d32c98ba";
+    rejected([&] { scan(p); });
+    onCard.module.clear(); // the game's files are gone
+    assert(!scan(p).changes.empty());
+    onCard = {"0100000000000000", updateModule, true};
+    rejected([&] { scan(p); });
+    onCard.title.clear(); // no game.ini, or a broken one
+    rejected([&] { scan(p); });
+    onCard.title = updateTitle;
+  }
+  {
     // Consistent in itself but naming another release: only the binding to
     // the signed manifest refuses it.
     auto path = p.rescue + "inventory", good = readFile(path, 8192);

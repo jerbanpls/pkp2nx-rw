@@ -35,6 +35,7 @@ AddressSanitizer).
   may go is decided by `o2n/remove.h`.
 - `console_tab.cpp`: the System and About tabs and the tab frame.
 - `update*.cpp`, `rescue*.cpp`: updates on the console, and the Rescue app.
+  `installed_game.cpp`: which title and game version is on the card.
   `version_check.cpp` notices when the app and the runtime are two versions.
 - `install.*`: installs the title in `install/` that has the PC app's receipt, and
   nothing else. The order of the steps, and what a cut in each leaves, is at the

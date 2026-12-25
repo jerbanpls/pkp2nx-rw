@@ -147,6 +147,10 @@ installed. You still press Install; settings closes, swaps the files and keeps t
   was replaced, for example by a homebrew store, the app says so when it opens and on this page. **Check for
   update** then installs what is missing. The app goes by the last start of the game, so after you install the
   game again the message can stay until you start it once.
+- **Copied a newer version from the PC after an update here?** That version is taken as it is: Undo and Keep
+  end, the files from before stay in `updates/`, and the next check works as usual.
+- **Game version 2.0.1a:** updates on the console are for game version 3.0.0. With 2.0.1a, get the new PKP2NX
+  with the desktop app and copy the game to the console again. The page says so, too.
 - **When the PC is needed:** a release that changes the shader compiler (your shader packs must be rebuilt
   with the desktop app first), a release marked "PC needed", or a card whose update history is missing.
 

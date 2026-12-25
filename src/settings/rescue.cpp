@@ -131,9 +131,20 @@ Kit inspectKit(const Paths &p) {
       kit.to;
   require(input && tag == "rescue-v1" && title == updateTitle &&
               game == updateGame && module == updateModule && kit.sequence &&
-              kit.from != kit.to && kit.to.size() == 16 &&
-              ini == identity(p.root + "/games/pokopia/game.ini") && ini != "-",
+              kit.from != kit.to && kit.to.size() == 16,
           unsafe);
+  if (release.empty()) {
+    require(ini == identity(p.root + "/games/pokopia/game.ini") && ini != "-",
+            unsafe);
+  } else {
+    // Another copy from the PC brings another game.ini, and the kit stays
+    // right for it: the game's title and version are what counts. Without the
+    // game's files there is no version to compare.
+    const auto installed = installedGame(p);
+    require(installed.title == title &&
+                (installed.module.empty() || installed.module == module),
+            unsafe);
+  }
   kit.live = {p.exefs + "/main", p.root + "/PKP2NX.nro",
               p.root + "/Ounce2NX.nro"};
   for (int i = 0; i < 3; i++) {
