@@ -33,11 +33,11 @@ def files(path, label, entries, out):
     first block, as unscrambling is what takes the time."""
     with open(path, "rb") as f:
         for entry in entries:
-            if o2n_cra.head(f, entry)[:4] in o2n_cra.SKIP_HEADS:
+            if entry.first_block(f)[:4] in o2n_cra.SKIP_HEADS:
                 continue
             where = "%s#%s" % (label, entry.path)
             try:
-                data = o2n_cra.read(f, entry)
+                data = entry.data(f)
             except o2n_cra.Error as e:
                 _problem(out, "file", where, e)
                 continue
@@ -50,8 +50,7 @@ def jobs(path, label, modules, parts=64):
     table."""
     for module in modules:
         try:
-            with open(module, "rb") as f:
-                entries = o2n_cra.Index(f.read()).files()
+            entries = o2n_cra.Index(module).files()
             break
         except o2n_cra.Error:
             continue

@@ -60,12 +60,10 @@ SEGMENT = bytes.fromhex("18538067")
 VOID = b"\xec"
 VOID_HEADER = 9  # the ID and an 8-byte size
 
-# movies.pack: magic, u32 count, u32 entry size; entries; data in 16s.
-MAGIC = b"O2NROVL1"
-HEADER = 0x10
-ENTRY = 0x140
-PATH_MAX = 0x100
-NUMBERS = "<QQQQQ"  # file size, offset, length, place in the pack, check
+# movies.pack: the head, an entry for each Range, then their data in 16s.
+PACK_HEAD = struct.Struct("<8sII")          # magic, ranges, size of an entry
+PACK_ENTRY = struct.Struct("<256s5Q24x")    # the fields of a Range
+PACK_MAGIC = b"O2NROVL1"
 CHECK = 4096        # bytes of the original that the check covers
 MAX_RANGES = 1 << 16
 
@@ -106,10 +104,10 @@ def read_at(path, offset, count):
         return f.read(count)
 
 
-def replace_with(path, data):
-    """Writes data to path by way of a temporary file."""
+def replace_with(path, pieces):
+    """Writes the pieces to path by way of a temporary file."""
     with open(path + ".tmp", "wb") as f:
-        f.write(data)
+        f.writelines(pieces)
     os.replace(path + ".tmp", path)
 
 
@@ -154,11 +152,11 @@ def segment(data):
     return found
 
 
-def fill_to(new, total, block):
+def fill_to(new, total):
     """The first bytes of a `total` byte movie that begins with the WebM `new`:
     `new` with its Segment size reaching to `total`, then the header of a Void
-    element over everything after it, padded to a multiple of `block`. Only
-    these bytes differ from the old movie; what follows is Void contents."""
+    element over everything after it, padded to whole blocks of an archive.
+    Only these bytes differ from the old movie; what follows is Void contents."""
     where = segment(new)
     if where.size is not None:
         if where.width != 8:
@@ -167,10 +165,10 @@ def fill_to(new, total, block):
             raise Error("the new movie's Segment is not its last element")
         new = new[:where.field] + wide_size(total - where.start) + new[where.start:]
     void = total - len(new) - VOID_HEADER
-    if void < 2 * block:
+    if void < 2 * o2n_cra.BLOCK:
         raise Error("the new movie has %d bytes, the old one only %d" % (len(new), total))
     head = new + VOID + wide_size(void)
-    return head + bytes(-len(head) % block)
+    return head + bytes(-len(head) % o2n_cra.BLOCK)
 
 
 # --- CRA -----------------------------------------------------------------------
@@ -181,90 +179,94 @@ def word_sum(plain, word):
     return sum(struct.unpack("<%dQ" % (len(plain) // 8), plain)[word::2]) & MASK64
 
 
-def cra_range(path, new, old_plain):
-    """(stored, plain) bytes that replace the start of the archive member
-    `path`, whose plain bytes are old_plain, by the WebM `new`."""
-    cipher = o2n_cra.Cipher(path)
-    word = cipher.summed_word
-    begin = fill_to(new, len(old_plain), 16)
-    size = len(begin) + 16  # with a block more, inside the Void, to balance the checksum
-    if size > len(old_plain) // 16 * 16:
+def balanced(begin, old, word):
+    """`begin` and a block more, inside the Void, that makes its sum the one of
+    as many bytes of `old`: (the bytes, their sum)."""
+    size = len(begin) + o2n_cra.BLOCK
+    if size > len(old) // o2n_cra.BLOCK * o2n_cra.BLOCK:
         raise Error("the new movie leaves no block of the old one to balance the checksum")
-    target = word_sum(old_plain[:size], word)
-    balance = [0, 0]
-    balance[word] = (target - word_sum(begin, word)) & MASK64
-    plain = begin + struct.pack("<2Q", *balance)
+    wanted = word_sum(old[:size], word)
+    block = [0, 0]
+    block[word] = (wanted - word_sum(begin, word)) & MASK64
+    return begin + struct.pack("<2Q", *block), wanted
+
+
+def fill_member(path, new, old):
+    """fill_to for a movie inside an archive, the member `path` with the plain
+    bytes `old`: (plain, as the archive stores them). The game compares the
+    checksum of the whole member, so that must not change."""
+    cipher = o2n_cra.Cipher(path)
+    plain, checksum = balanced(fill_to(new, len(old)), old, cipher.summed_word)
     stored = cipher.encode(plain)
-    if cipher.decode(stored) != (plain, target):
+    if cipher.decode(stored) != (plain, checksum):
         raise Error("%s: scrambled and unscrambled it is another movie" % path)
-    return stored, plain
+    return plain, stored
 
 
 # --- The pack ------------------------------------------------------------------
 
-def pack_name(path):
-    """A RomFS path as the pack's table has it, filled up with zeros."""
-    name = path.encode()
-    if name.startswith(b"/") or not 0 < len(name) < PATH_MAX:
-        raise Error("a movie pack cannot hold the path %r" % path)
-    return name.ljust(PATH_MAX, b"\0")
+class Range(NamedTuple):
+    """Bytes of a RomFS file that the pack has others for."""
+    path: str
+    file_size: int   # of the whole file
+    offset: int      # in the file
+    length: int
+    check: int       # original_sum of what the game has there
+    place: int = 0   # of the other bytes in the pack
+
+    def entry(self, place):
+        """The table's bytes for it, with its data at `place`."""
+        name = self.path.encode()
+        # The runtime needs a zero byte after the name.
+        if name.startswith(b"/") or not 0 < len(name) < 256:
+            raise Error("a movie pack cannot hold the path %r" % self.path)
+        return PACK_ENTRY.pack(name, self.file_size, self.offset, self.length, place, self.check)
 
 
-def write_pack(out, ranges):
-    """Writes dicts of path, file_size, offset, data (stored bytes) and check,
-    in the order the runtime searches: by path, then offset."""
-    place = HEADER + ENTRY * len(ranges)
+def pack_pieces(ranges):
+    """The bytes of the pack, in pieces, that has these (Range, data) pairs, in
+    the order the runtime searches: by path, then offset."""
+    place = PACK_HEAD.size + PACK_ENTRY.size * len(ranges)
     table, contents = [], []
     path, end = None, 0  # of the range before
-    for r in sorted(ranges, key=operator.itemgetter("path", "offset")):
-        data = r["data"]
-        if r["path"] == path and r["offset"] < end:
+    for one, data in sorted(ranges, key=lambda pair: (pair[0].path, pair[0].offset)):
+        if one.path == path and one.offset < end:
             raise Error("two ranges for the same bytes of %s" % path)
-        path, end = r["path"], r["offset"] + len(data)
+        path, end = one.path, one.offset + one.length
         gap = -place % 16
-        place += gap
-        table.append(pack_name(path) + struct.pack(NUMBERS, r["file_size"], r["offset"], len(data),
-                                                   place, r["check"]))
+        table.append(one.entry(place + gap))
         contents += (bytes(gap), data)
-        place += len(data)
-    with open(out + ".tmp", "wb") as f:
-        f.write(struct.pack("<8sII", MAGIC, len(table), ENTRY))
-        f.writelines(entry.ljust(ENTRY, b"\0") for entry in table)
-        f.writelines(contents)
-    os.replace(out + ".tmp", out)
+        place += gap + one.length
+    return [PACK_HEAD.pack(PACK_MAGIC, len(table), PACK_ENTRY.size), *table, *contents]
 
 
-def read_pack(path):
-    """The table of a pack: dicts of path, file_size, offset, length, check."""
-    header = read_at(path, 0, HEADER)
-    if len(header) != HEADER or header[:8] != MAGIC:
-        raise Error("%s: this is no movie pack" % path)
-    count, entry_size = struct.unpack("<2I", header[8:])
-    if count > MAX_RANGES or entry_size != ENTRY:
-        raise Error("%s: a movie pack of a kind that this version does not know" % path)
-    table = read_at(path, HEADER, count * ENTRY)
-    if len(table) != count * ENTRY:
-        raise Error("%s: the file ends inside its table" % path)
-    ranges = []
-    layout = "<%ds%s" % (PATH_MAX, NUMBERS[1:])
-    for row in range(count):
-        name, size, offset, length, _place, check = struct.unpack_from(layout, table, row * ENTRY)
-        ranges.append(dict(path=name.split(b"\0")[0].decode(errors="replace"), file_size=size,
-                           offset=offset, length=length, check=check))
-    return ranges
+def packed_ranges(pack):
+    """Every Range in the table of a pack file."""
+    with open(pack, "rb") as f:
+        head = f.read(PACK_HEAD.size)
+        if len(head) < PACK_HEAD.size or not head.startswith(PACK_MAGIC):
+            raise Error("%s: this is no movie pack" % pack)
+        _magic, count, entry_size = PACK_HEAD.unpack(head)
+        if count > MAX_RANGES or entry_size != PACK_ENTRY.size:
+            raise Error("%s: a movie pack of a kind that this version does not know" % pack)
+        table = f.read(count * entry_size)
+    if len(table) < count * entry_size:
+        raise Error("%s: the file ends inside its table" % pack)
+    return [Range(name.split(b"\0")[0].decode(errors="replace"), size, offset, length, check, place)
+            for name, size, offset, length, place, check in PACK_ENTRY.iter_unpack(table)]
 
 
 def check_pack(romfs, needed, pack):
     """Which of the needed movies the pack lacks, and which it has a range for
     that was made from other bytes (file size or check differ)."""
-    have = {(r["path"], r["offset"]): r for r in read_pack(pack)}
+    have = {(one.path, one.offset): one for one in packed_ranges(pack)}
     report = {"wanted": len(needed), "ranges": len(have), "missing": [], "stale": []}
     for movie in needed:
         found = have.get((movie.romfs_file, movie.offset))
         if found is None:
             report["missing"].append(movie.path)
-        elif found["file_size"] != movie.file_size or \
-                found["check"] != original_sum(romfs, movie, found["length"]):
+        elif found.file_size != movie.file_size or \
+                found.check != original_sum(romfs, movie, found.length):
             report["stale"].append(movie.path)
     return report
 
@@ -296,37 +298,36 @@ def original_sum(romfs, movie, length):
 def load_indexes(modules):
     """A game saves several modules; those holding an archive table count."""
     for path in modules:
-        with contextlib.suppress(o2n_cra.Error), open(path, "rb") as f:
-            yield o2n_cra.Index(f.read())
+        with contextlib.suppress(o2n_cra.Error):
+            yield o2n_cra.Index(path)
 
 
 def archive_entries(indexes, size):
-    """The first file table that fits into an archive of `size` bytes."""
+    """The first file table that can be read and fits into an archive of `size`
+    bytes. The others belong to other versions of the game."""
     for index in indexes:
-        try:
+        with contextlib.suppress(ValueError, IndexError, struct.error):
             entries = index.files()
-        except o2n_cra.Error:
-            continue
-        if entries and all(e[3] + e[2] <= size for e in entries):
-            return entries
+            if entries and all(e[3] + e[2] <= size for e in entries):
+                return entries
     return None
 
 
-def movies_of(full, name, indexes):
-    """The movies in one file of the RomFS: itself, or members of an archive."""
-    size = os.path.getsize(full)
-    with open(full, "rb") as f:
-        kind = f.read(4)
-        if kind == EBML:
-            return [Movie(name, name, size, 0, size)]
-        if kind != o2n_cra.MAGIC:
-            return []
-        entries = archive_entries(indexes, size)
-        if entries is None:
-            raise Error("%s: the list of this archive's files is in none of the game's modules "
-                        "here; get them from the console (sdftp.py pull-modules)" % name)
-        return [Movie("%s#%s" % (name, entry[1]), name, size, entry[3], entry[2], entry)
-                for entry in entries if o2n_cra.head(f, entry).startswith(EBML)]
+def archive_movies(f, name, size, indexes):
+    entries = archive_entries(indexes, size)
+    if not entries:
+        raise Error("%s: the list of this archive's files is in none of the game's modules "
+                    "here; get them from the console (sdftp.py pull-modules)" % name)
+    return [Movie("%s#%s" % (name, entry[1]), name, size, entry[3], entry[2], entry)
+            for entry in entries if entry.first_block(f).startswith(EBML)]
+
+
+def movies_in(f, name, indexes):
+    """The movies in one open file of the RomFS: itself, or an archive's."""
+    size, kind = os.fstat(f.fileno()).st_size, f.read(4)
+    if kind == o2n_cra.MAGIC:
+        return archive_movies(f, name, size, indexes)
+    return [Movie(name, name, size, 0, size)] if kind == EBML else []
 
 
 def find_movies(romfs, nros):
@@ -340,7 +341,8 @@ def find_movies(romfs, nros):
         subfolders.sort()
         for full in (os.path.join(folder, name) for name in sorted(names)):
             relative = os.path.relpath(full, romfs).replace(os.sep, "/")
-            movies += movies_of(full, relative, indexes)
+            with open(full, "rb") as f:
+                movies += movies_in(f, relative, indexes)
     return movies
 
 
@@ -411,12 +413,10 @@ def content(path):
 
 def rate(text):
     """An ffmpeg frame rate "num/den" as a number; 0 when there is none."""
-    try:
-        num, den = (text or "0/1").split("/")
-        den = int(den)
-        return int(num) / den if den else 0.0
-    except ValueError:
-        return 0.0
+    with contextlib.suppress(ValueError, ZeroDivisionError):
+        num, den = map(int, (text or "").split("/"))
+        return num / den
+    return 0.0
 
 
 def faster_than(fps, video):
@@ -473,9 +473,9 @@ def encode_command(a, video, keys, src, dst):
     if faster_than(a.fps, video):
         filters.insert(0, "fps=%d" % a.fps)
     kbps = cap_kbps(a, video)
+    decoders = {"none": (), "vaapi": ("-hwaccel", "vaapi", "-hwaccel_device", a.vaapi_device)}
     cmd = "ffmpeg -hide_banner -nostdin -y -loglevel error".split()
-    if a.hwdec == "vaapi":
-        cmd.extend(("-hwaccel", "vaapi", "-hwaccel_device", a.vaapi_device))
+    cmd.extend(decoders[a.hwdec])
     cmd.extend(("-i", src, "-map", "0", "-c:a", "copy", fps_mode_opt(), "passthrough",
                 "-vf", ",".join(filters)))
     settings = (("-c:v", "libvpx-vp9"), ("-b:v", "%dk" % kbps if kbps else "0"),
@@ -505,17 +505,18 @@ def extract(romfs, movie, src):
         return
     with open(os.path.join(romfs, movie.romfs_file), "rb") as f:
         if movie.entry:
-            data = o2n_cra.read(f, movie.entry)  # verifies the archive's checksum
+            data = movie.entry.data(f)  # verifies the archive's checksum
         else:
             f.seek(movie.offset)
             data = f.read(movie.size)
-    replace_with(src, data)
+    replace_with(src, [data])
 
 
 def recipe(a, movie, src):
     """All that an encode of src depends on. It is written beside the encode; if
     these options give another one, the movie is encoded again."""
-    return {"max": list(a.max), "crf": a.crf, "speed": a.speed, "fps": a.fps,
+    plain = {option: getattr(a, option) for option in ("crf", "speed", "fps")}
+    return {"max": list(a.max), **plain,
             "max_rate": cap_kbps(a, movie.video) / 1000, "src": os.path.getsize(src)}
 
 
@@ -593,14 +594,14 @@ def same_content(new, old, fps, name):
 
 
 def build_range(a, movie, src, dst):
-    """(the movie's range for the pack, what the new movie holds). The movie is
+    """((the movie's Range, its data), what the new movie holds). The movie is
     checked in the form in which the game will read it: the range, then what is
     left of the old one."""
     old, new = (Path(path).read_bytes() for path in (src, dst))
     if movie.entry:
-        stored, plain = cra_range(movie.entry[1], new, old)
+        plain, stored = fill_member(movie.entry[1], new, old)
     else:
-        stored = plain = fill_to(new, len(old), 16)
+        plain = stored = fill_to(new, len(old))
     trial = Path(a.work, "check.webm")
     trial.write_bytes(plain + old[len(plain):])
     try:
@@ -608,8 +609,9 @@ def build_range(a, movie, src, dst):
         same_content(made, content(src), a.fps, movie.path)
     finally:
         trial.unlink()
-    return dict(path=movie.romfs_file, file_size=movie.file_size, offset=movie.offset, data=stored,
-                check=original_sum(a.romfs, movie, len(stored))), made
+    place = Range(movie.romfs_file, movie.file_size, movie.offset, len(stored),
+                  original_sum(a.romfs, movie, len(stored)))
+    return (place, stored), made
 
 
 # --- Command line -----------------------------------------------------------------
@@ -763,7 +765,7 @@ def pack_movies(a, big, paths):
               % (movie.path, video["width"], video["height"], video.get("r_frame_rate"),
                  os.path.getsize(paths(movie)[1]) / MIB, movie.size / MIB))
     pack = a.pack or os.path.join(a.work, "movies.pack")
-    write_pack(pack, ranges)
+    replace_with(pack, pack_pieces(ranges))
     say("%s: %d range(s), %.1f MiB" % (pack, len(ranges), os.path.getsize(pack) / MIB))
 
 

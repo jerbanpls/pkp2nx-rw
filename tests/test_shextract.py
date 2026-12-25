@@ -284,7 +284,7 @@ def cra(members):
     archive, sizes = bytearray(b"CRA." + bytes(12)), []
     for name, data in members:
         plain = data + bytes(-len(data) % 16)
-        stored = o2n_cra.scramble(name, plain)
+        stored = o2n_cra.Cipher(name).encode(plain)
         total = o2n_cra.unscramble(name, stored)[1]
         sizes.append((name, len(data), len(archive), (total >> 32 ^ total) & 0xffffffff))
         archive += stored
@@ -387,7 +387,7 @@ class Cra(unittest.TestCase):
         plain = bytes(range(256)) * 2
         for i in range(64):
             name = "dir/%c%c_x.bin" % (65 + i % 26, 97 + i // 26)
-            stored = o2n_cra.scramble(name, plain)
+            stored = o2n_cra.Cipher(name).encode(plain)
             self.assertNotEqual(stored, plain)
             self.assertEqual(o2n_cra.unscramble(name, stored)[0], plain)
 

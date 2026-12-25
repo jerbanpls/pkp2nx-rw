@@ -19,28 +19,30 @@ def webm(payload):
 class Pack(unittest.TestCase):
     def test_fill(self):
         new = webm(b"v" * 40)
-        out = movies.fill_to(new, 4096, 16)
+        out = movies.fill_to(new, 4096)
         self.assertEqual(len(out) % 16, 0)
         segment = movies.segment(out)
         self.assertEqual(segment.start + segment.size, 4096)
         self.assertTrue(out.startswith(movies.VOID, len(new)))
         with self.assertRaises(movies.Error):
-            movies.fill_to(new, len(new) + 16, 16)
+            movies.fill_to(new, len(new) + 16)
 
     def test_pack_and_check(self):
         with tempfile.TemporaryDirectory() as temp:
             rom = Path(temp)
             (rom / "a.webm").write_bytes(b"old movie" * 100)
-            ranges = [{"path": "a.webm", "file_size": 900, "offset": 0, "data": b"new" * 7,
-                       "check": movies.fnv64((b"old movie" * 100)[:21])}]
+            one = movies.Range("a.webm", 900, 0, 21, movies.fnv64((b"old movie" * 100)[:21]))
+            ranges = [(one, b"new" * 7)]
             pack = str(rom / "movies.pack")
-            movies.write_pack(pack, ranges)
-            self.assertEqual(movies.read_pack(pack)[0]["length"], 21)
+            movies.replace_with(pack, movies.pack_pieces(ranges))
+            found, = movies.packed_ranges(pack)
+            self.assertEqual(found._replace(place=0), one)
+            self.assertEqual(movies.read_at(pack, found.place, 99), b"new" * 7)
             wanted = [movies.Movie(n, n, 900, 0, 900) for n in ("a.webm", "b.webm")]
             report = movies.check_pack(temp, wanted, pack)
             self.assertEqual((report["missing"], report["stale"]), (["b.webm"], []))
             with self.assertRaises(movies.Error):
-                movies.write_pack(pack, ranges + ranges)
+                movies.pack_pieces(ranges + ranges)
 
 
 if __name__ == "__main__":
