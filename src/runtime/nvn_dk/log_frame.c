@@ -12,7 +12,7 @@ size_t o2n_nvn_lows_text(char *out, size_t outsz)
    the present after which they were asked for. */
 static void fp_samples_log(void)
 {
-    if (!g_sc.n && !g_sc.nocpu && !g_sc.lost) {
+    if (!g_sc.now.n && !g_sc.now.nocpu && !g_sc.now.lost) {
         return;
     }
     O2N_INFO_LONG("frame pacing: sample counts (the game's occlusion queries): the game read %lu, "
@@ -20,24 +20,23 @@ static void fp_samples_log(void)
                   "most %u present(s) after the frame that asked. %lu had their old timestamp "
                   "still (the GPU's write did not show there), %lu were not in CPU memory, and %lu "
                   "did not come in time",
-                  UL(g_sc.n), UL(g_sc.min), UL(g_sc.max), UL(g_sc.zero), g_sc.lag_max,
-                  UL(g_sc.same_ts), UL(g_sc.nocpu), UL(g_sc.lost));
+                  UL(g_sc.now.n), UL(g_sc.now.min), UL(g_sc.now.max), UL(g_sc.now.zero),
+                  g_sc.now.lag_max, UL(g_sc.now.same_ts), UL(g_sc.now.nocpu), UL(g_sc.now.lost));
     char buf[512];
     Text t = text_in(buf, sizeof(buf));
     const uint32_t count = g_sc.nlast < SC_LAST ? g_sc.nlast : SC_LAST;
     uint32_t before = 0;
     for (uint32_t i = 0; i < count && text_room(&t, 56); i++) {
-        const uint32_t at = (g_sc.nlast - count + i) % SC_LAST, gen = g_sc.last_gen[at];
+        const uint32_t at = (g_sc.nlast - count + i) % SC_LAST, gen = g_sc.last[at].gen;
         if (i == 0 || gen != before) {
             text_add(&t, "%safter present %u:", i ? "; " : "", gen);
         }
         before = gen;
-        text_add(&t, " %lu", UL(g_sc.last[at]));
+        text_add(&t, " %lu", UL(g_sc.last[at].samples));
     }
     O2N_INFO_LONG("frame pacing: the %u newest sample counts, oldest request first: %s", count,
                   buf);
-    g_sc.n = g_sc.zero = g_sc.same_ts = g_sc.nocpu = g_sc.lost = 0;
-    g_sc.min = g_sc.max = g_sc.lag_max = 0;
+    memset(&g_sc.now, 0, sizeof(g_sc.now));
 }
 
 /* The present gate, or fps_limit alone. */
@@ -60,11 +59,11 @@ static void fp_gate_log(void)
                   "out",
                   __atomic_load_n(&g_nvn_gate.k, __ATOMIC_RELAXED), g_o2n_gfx.fps_limit,
                   o2n_pgate_k_min(g_o2n_gfx.fps_limit, g_nvn_gate.k_max), g_nvn_gate.k_max,
-                  UL(g_pg_ctl.ups), UL(g_pg_ctl.downs), UL(g_pg_ctl.hitches), UL(g_pg_groups[1]),
-                  UL(g_pg_groups[2]), UL(g_pg_groups[3]), UL(g_pg_groups[4]),
-                  UL(grown(&unshown_last, g_pg_unshown)),
-                  UL(grown(&dropped_last, g_pg_dropped)));
-    memset(g_pg_groups, 0, sizeof(g_pg_groups));
+                  UL(g_pg.ctl.ups), UL(g_pg.ctl.downs), UL(g_pg.ctl.hitches), UL(g_pg.groups[1]),
+                  UL(g_pg.groups[2]), UL(g_pg.groups[3]), UL(g_pg.groups[4]),
+                  UL(grown(&unshown_last, g_pg.unshown_submits)),
+                  UL(grown(&dropped_last, g_pg.dropped_records)));
+    memset(g_pg.groups, 0, sizeof(g_pg.groups));
     /* In two lines: a log line holds O2N_LOG_LINE_MAX. */
 #define PART(p) UL(g_un_ran[p]), UL(g_un_dropped[p])
     O2N_INFO_LONG("frame pacing: present gate: work of frames not shown, run / left out: passes "
@@ -153,7 +152,7 @@ static void fp_scene_log(void)
     if (g_nvn_gpu_time.fps) {
         const uint32_t fps = sgt_fps_now();
         const uint64_t reads = __atomic_load_n(&g_nvn_gpu_time.reads, __ATOMIC_RELAXED);
-        const uint64_t frames = g_sgt.n ? g_sgt.n : 1;
+        const uint64_t frames = g_sgt.now.n ? g_sgt.now.n : 1;
         O2N_INFO_LONG("frame pacing: scene GPU time for the %s resolution controller: %lu shown "
                       "frames were timed, with %lu.%lu ms on the GPU on average and %lu.%lu ms at "
                       "most, where %u fps leave %lu.%lu ms. %lu.%lu ms on average came on top for "
@@ -161,15 +160,14 @@ static void fp_scene_log(void)
                       "timed: %lu hitches, and %lu frames with too many timestamps. The controller "
                       "read the figure %lu times. Holds so far: %lu for frames over the budget, "
                       "%lu under it",
-                      g_nvn_live.on ? "runtime's" : "game's", UL(g_sgt.n),
-                      TENTHS(g_sgt.sum_us / frames / 100), TENTHS(g_sgt.max_us / 100), fps,
-                      TENTHS(1000000u / fps / 100), TENTHS(g_sgt.rest_us / frames / 100),
-                      UL(g_sgt.late), UL(g_sgt.hitches), UL(g_sgt.full),
-                      UL(grown(&g_sgt.reads0, reads)),
+                      g_nvn_live.on ? "runtime's" : "game's", UL(g_sgt.now.n),
+                      TENTHS(g_sgt.now.sum_us / frames / 100), TENTHS(g_sgt.now.max_us / 100), fps,
+                      TENTHS(1000000u / fps / 100), TENTHS(g_sgt.now.rest_us / frames / 100),
+                      UL(g_sgt.now.late), UL(g_sgt.now.hitches), UL(g_sgt.now.full),
+                      UL(grown(&g_sgt.reads_before, reads)),
                       UL(__atomic_load_n(&g_nvn_gpu_time.holds[0], __ATOMIC_RELAXED)),
                       UL(__atomic_load_n(&g_nvn_gpu_time.holds[1], __ATOMIC_RELAXED)));
-        g_sgt.n = g_sgt.sum_us = g_sgt.max_us = g_sgt.rest_us = 0;
-        g_sgt.late = g_sgt.hitches = g_sgt.full = 0;
+        memset(&g_sgt.now, 0, sizeof(g_sgt.now));
     }
     if (g_nvn_live.on) {
         const uint64_t size = __atomic_load_n(&g_nvn_live.size, __ATOMIC_ACQUIRE);
@@ -205,8 +203,8 @@ static void fp_replay_log(uint64_t n)
     static ReplaySum rp_last[2]; /* frames shown, and not shown */
     const ReplaySum shown = replay_grown(&rp_last[0], &g_rp[0]);
     const ReplaySum hidden = replay_grown(&rp_last[1], &g_rp[1]);
-    const uint64_t skipped = grown(&skipped_last, g_prog_skipped);
-    const uint64_t waited = grown(&waited_last, g_prog_waited);
+    const uint64_t skipped = grown(&skipped_last, g_passed_told.by_report);
+    const uint64_t waited = grown(&waited_last, g_passed_told.by_fence);
     /* At 19.2 MHz 1920 ticks are a tenth of a millisecond, and 12 are 625 ns. */
 #define SIDE(s)                                                                                    \
     TENTHS((s).n * 10 / n), TENTHS((s).ticks / 1920 / n), UL((s).recs / n),                        \
@@ -269,7 +267,7 @@ static void fp_busy_log(uint64_t n)
 static void fp_waits_log(uint64_t n)
 {
     const uint64_t *t = g_fp.w.tot;
-    if (g_serialize) { /* in any of its modes */
+    if (g_serial.mode) { /* in any of its modes */
         O2N_INFO("frame pacing: gpu_serialize, in a frame: %lu.%lu waits of %lu.%lu ms together "
                  "for queues with work since the wait before, %lu.%lu of %lu.%lu ms for queues "
                  "without",
@@ -302,11 +300,11 @@ static void fp_waits_log(uint64_t n)
                   "dkQueuePresentImage, and the copy. Other submits waited %lu.%lu ms a frame for "
                   "command memory. A frame uses %lu KiB of it, from a ring of %u KiB on the first "
                   "queue and %u KiB on the others",
-                  TENTHS(ns_ms10(present_ns, n)), TENTHS(ms10(t[TOT_ACQUIRE], n)), g_sc_nimg,
+                  TENTHS(ns_ms10(present_ns, n)), TENTHS(ms10(t[TOT_ACQUIRE], n)), g_pres.images,
                   TENTHS(ms10(t[TOT_PRING], n)), TENTHS(ms10(t[TOT_QPRESENT], n)),
                   TENTHS(ms10(t[TOT_RINGWAIT] - t[TOT_PRING], n)),
-                  UL(t[TOT_RING] * (RING_SLICE >> 10) / n), RING_SLICES * RING_SLICE >> 10,
-             RING_SLICES_SMALL * RING_SLICE >> 10);
+                  UL(t[TOT_RING] * (RING_SLICE >> 10) / n), RING_MAIN * RING_SLICE >> 10,
+             RING_OTHER * RING_SLICE >> 10);
     O2N_INFO("frame pacing: each frame %lu.%lu ms went to reads of the RomFS, %lu.%lu ms to pauses "
              "for reclaims and %lu.%lu ms to the sleep of fps_limit",
              TENTHS(ms10(t[TOT_ROMFS], n)), TENTHS(ns_ms10(t[TOT_PAUSE_NS], n)),
@@ -382,8 +380,8 @@ static void fp_recorder_log(uint64_t n)
                       "shown frame alone, which is one step of the game and its draw, from the "
                       "gate to the present (%lu groups). For %u groups in a row one frame fewer "
                       "would have fit in the refreshes with a quarter to spare; it takes %u",
-                      TENTHS(ms10(g_fp.w.scpu, alone)), UL(alone), g_pg_ctl.spare,
-                      g_pg_ctl.spare_need);
+                      TENTHS(ms10(g_fp.w.scpu, alone)), UL(alone), g_pg.ctl.spare,
+                      g_pg.ctl.spare_need);
     }
 }
 
@@ -487,9 +485,9 @@ static void fp_alternate(uint32_t windows)
         bool alternates;
         bool *on;
     } s[] = {
-        {g_barrier_l2_mode == O2N_BARRIER_L2_ALTERNATE, &g_barrier_l2},
-        {g_clear_skip_mode == O2N_CLEAR_SKIP_ALTERNATE, &g_clear_skip},
-        {g_target_barrier_mode == O2N_TARGET_BARRIER_ALTERNATE, &g_target_barrier},
+        {g_barrier_l2.mode == O2N_BARRIER_L2_ALTERNATE, &g_barrier_l2.on},
+        {g_cs.option.mode == O2N_CLEAR_SKIP_ALTERNATE, &g_cs.option.on},
+        {g_target_barrier.mode == O2N_TARGET_BARRIER_ALTERNATE, &g_target_barrier.on},
         {g_sa.mode == O2N_SYNC_AHEAD_ALTERNATE, &g_sa.on},
         {g_render_cond_mode == O2N_RENDER_COND_ALTERNATE, &g_render_cond},
         /* Game threads read these: in the gate at a lock wait, in the
@@ -504,9 +502,9 @@ static void fp_alternate(uint32_t windows)
         }
         if (windows % every == 0) {
             __atomic_store_n(s[i].on, !*s[i].on, __ATOMIC_RELAXED);
-            if (s[i].on == &g_clear_skip) {
+            if (s[i].on == &g_cs.option.on) {
                 /* It would leave a clear out by what was before. */
-                o2n_cs_reset(&g_cs);
+                cs_drop();
             }
         }
         every *= 2;
@@ -523,10 +521,9 @@ static void fp_window_next(void)
     static uint32_t windows;
     memset(&g_fp.w, 0, sizeof(g_fp.w));
     /* compute work and barriers, clears left out, vertex state, conditions */
-    g_co_waited = g_co_cs = g_bc_calls = g_cs_skipped = 0;
-    g_vs_sent = g_vs_repeats = g_rc_sets = 0;
-    memset(g_cs_disarm, 0, sizeof(g_cs_disarm));
-    memset(g_co_open, 0, sizeof(g_co_open));
+    memset(&g_sum, 0, sizeof(g_sum));
+    g_cs.skipped = g_rc_sets = 0;
+    memset(g_cs.disarmed, 0, sizeof(g_cs.disarmed));
     /* gpu_sync_ahead, gpu_frame_ahead */
     g_sa.answers = g_sa.settles = g_sa.ticks = 0;
     g_nvn_fa.settles = g_nvn_fa.settle_ticks = 0;
@@ -560,11 +557,11 @@ static void fp_window_log(void)
                  g_vpw.last.h);
         memset(&g_vpw, 0, sizeof(g_vpw));
     }
-    if (g_ts_mode == O2N_TS_NS) {
+    if (g_ts.mode == O2N_TS_NS) {
         static uint64_t done_last, lost_last, nocpu_last;
-        const uint64_t done = grown(&done_last, g_ts_done);
-        const uint64_t lost = grown(&lost_last, g_ts_lost);
-        const uint64_t nocpu = grown(&nocpu_last, g_ts_nocpu);
+        const uint64_t done = grown(&done_last, g_ts.done);
+        const uint64_t lost = grown(&lost_last, g_ts.lost);
+        const uint64_t nocpu = grown(&nocpu_last, g_ts.nocpu);
         if (done || lost || nocpu) {
             O2N_INFO("frame pacing: %lu timestamps of GPU reports were turned into nanoseconds for "
                      "the game; %lu stayed as they were as the CPU cannot reach them, %lu as the "

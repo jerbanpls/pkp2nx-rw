@@ -546,18 +546,6 @@ static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3])
     }
 }
 
-/* The key of a program's shader for a graphics stage, 0 if there is none. Of a
-   program's parts for one stage the last counts. */
-static uint64_t prog_stage_key(const NvnProgHost *p, uint32_t stage)
-{
-    uint64_t key = 0;
-    for (uint32_t i = 0; p && p->state == 1 && i < p->n; i++) {
-        const NvnShader *const s = p->sh[i];
-        key = s && s->dk_stage == stage ? s->key : key;
-    }
-    return key;
-}
-
 static inline uint32_t fp_round(float f)
 {
     return f > 0.0f ? (uint32_t)(f + 0.5f) : 0;
@@ -586,8 +574,8 @@ static void fp_barrier(const NvnQueueHost *q, uint32_t bits)
     }
     g_passes.e[g_now.cur].barriers++;
     const bool asked = (bits & NVN_BARRIER_INVALIDATE_L2_CACHE) != 0;
-    const bool added =
-        g_barrier_l2 && (bits & (NVN_BARRIER_INVALIDATE_TEXTURE | NVN_BARRIER_INVALIDATE_SHADER));
+    const uint32_t reads = NVN_BARRIER_INVALIDATE_TEXTURE | NVN_BARRIER_INVALIDATE_SHADER;
+    const bool added = g_barrier_l2.on && (bits & reads);
     g_fp.w.l2_asked += asked;
     g_fp.w.l2 += asked || added;
 }

@@ -2,6 +2,19 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 /* A part of nvn_dk.c, which includes it. */
 
+/* What the frame timings hear of the replay's work, told right before it is
+   recorded. pacing.c and log_gpu.c have them: those need the replay's own
+   tables, so they come after it. */
+static void fp_bind(NvnQueueHost *q, uint32_t n, uint32_t colour_slot, uint32_t depth_slot);
+static void fp_draw(NvnQueueHost *q);
+static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3]);
+static void fp_clear(NvnQueueHost *q);
+static void fp_copy(NvnQueueHost *q);
+static void fp_barrier(const NvnQueueHost *q, uint32_t bits);
+static DkGpuAddr oq_start(NvnQueueHost *q, uint64_t key);
+static void oq_end(NvnQueueHost *q, DkGpuAddr end);
+static void oq_big(void);
+
 /* --- draws and program binds -------------------------------------------------- */
 
 /* A pass-through geometry shader (O2N_PACK_GS_PASSTHROUGH) hands on only
@@ -30,26 +43,24 @@ static SELDOM void gs_short_check(const NvnReplayState *rs, NvnShader *gs)
     }
 }
 
-/* The key of program slot prog's shader for a deko3d stage, 0 for none.
-   Also for a program that did not load to its end. */
-static uint64_t stage_key(uint32_t prog, uint32_t dk_stage)
+/* The key of a program's shader for a deko3d stage, 0 for none. Also for a
+   program that did not load to its end. */
+static uint64_t stage_key(uint32_t prog, uint32_t st)
 {
-    const NvnProgHost *p = nvn_prog_host(prog);
-    for (uint32_t i = 0; p && i < p->n; i++) {
-        const NvnShader *s = p->sh[i];
-        if (s && s->dk_stage == dk_stage) {
-            return s->key;
-        }
-    }
-    return 0;
+    const NvnShader *const s = prog_shader(nvn_prog_host(prog), st);
+    return s ? s->key : 0;
 }
 
-/* gpu_marks (o2n/gfx.h): the GPU writes a timestamp to a ring before each
-   draw and dispatch of every queue, once all work before it is done, and
-   the CPU keeps what that draw or dispatch was. After a GPU fault the last
-   mark passed tells the failed work: what comes after it. */
-#define MK_N 8192u
+/* --- gpu_marks (o2n/gfx.h) ------------------------------------------------------
+ *
+ * The GPU writes a timestamp to a ring before each draw and dispatch of every
+ * queue, once all work before it is done, and the CPU keeps what that draw or
+ * dispatch was. After a GPU fault the last mark passed tells the failed work:
+ * what comes after it. The thread that reports the fault reads all this
+ * without a lock: a mark in the making costs it a wrong line. */
+#define MK_N (1u << 13)
 #define MK_ARGS 5u /* words of an indirect draw's arguments */
+_Static_assert(MK_N && !(MK_N & (MK_N - 1)), "a mark's number wraps with its place");
 
 struct MkSlot {
     uint64_t rec;         /* its record */
@@ -63,20 +74,18 @@ struct MkSlot {
     MkTex t;
 };
 
+/* What an indirect draw or dispatch found as its arguments, and room. */
+typedef uint32_t MkArgs[8];
+
 static struct {
-    bool on, failed;
+    bool failed;      /* no memory: g_mk_want counts no longer */
     uint32_t next;    /* marks made */
-    struct MkSlot *w; /* MK_N of them, made with the ring */
-    /* The ring, as deko3d's counter reports. */
-    DkMemBlock mb;
-    volatile ProgSlot *cpu;
-    DkGpuAddr gpu;
-    /* Indirect arguments, copied by the GPU right before it uses them, 8
-       words a mark. Cached by neither side: the copy can be read even when
-       the GPU hangs right behind it. */
-    volatile uint32_t (*acpu)[8];
-    DkGpuAddr agpu;
-    DkMemBlock amb;
+    struct MkSlot *w; /* MK_N of them, made with the first mark */
+    GpuMem times;     /* ProgSlot[MK_N], what the GPU reports */
+    /* MkArgs[MK_N], copied by the GPU right before it uses them. Cached by
+       neither side: the copy can be read even when the GPU hangs right
+       behind it. */
+    GpuMem args;
 } g_mk;
 
 /* MkSlot.at: marks around what the present itself draws, the copy of the
@@ -88,46 +97,23 @@ static const char *const k_mk_at[] = {
     "after the present's own work",
 };
 
-/* gpu_marks; mk_init takes the wish back if there is no memory. */
-void o2n_nvn_set_marks(bool wanted)
-{
-    g_mk.on = g_mk_want = wanted;
-}
-
-/* Where both sides find a block's memory; false without a block. */
-static bool mem_open(DkMemBlock mb, DkGpuAddr *gpu, void **cpu)
-{
-    if (!mb) {
-        return false;
-    }
-    *gpu = dkMemBlockGetGpuAddr(mb);
-    *cpu = dkMemBlockGetCpuAddr(mb);
-    return true;
-}
+BOOT_OPTION(o2n_nvn_set_marks, bool, g_mk_want)
 
 /* The memory of the marks, with the first one. */
 static SELDOM bool mk_init(void)
 {
-    const uint32_t cpu_reads = DkMemBlockFlags_CpuUncached;
-    void *ring, *args;
     g_mk.w = calloc(MK_N, sizeof(*g_mk.w));
-    if (g_mk.w) {
-        g_mk.mb = queue_mem(MK_N * sizeof(ProgSlot), cpu_reads | DkMemBlockFlags_GpuCached);
-    }
-    if (!mem_open(g_mk.mb, &g_mk.gpu, &ring)) {
-        g_mk_want = false;
-        g_mk.failed = true;
+    if (!g_mk.w || !gpu_mem_make(&g_mk.times, MK_N * sizeof(ProgSlot), MEM_COMMON)) {
         O2N_ERR("NVN: gpu_marks is off, as there is no memory for the marks");
         free(g_mk.w);
         g_mk.w = NULL;
+        g_mk.failed = true;
+        g_mk_want = false;
         return false;
     }
-    g_mk.cpu = memset(ring, 0, MK_N * sizeof(ProgSlot));
-    /* Without this one the marks do, but for the arguments the GPU found. */
-    g_mk.amb = queue_mem(MK_N * sizeof(*g_mk.acpu), cpu_reads | DkMemBlockFlags_GpuUncached);
-    if (mem_open(g_mk.amb, &g_mk.agpu, &args)) {
-        g_mk.acpu = args;
-    }
+    /* Without these the marks do, but for the arguments the GPU found. */
+    (void)gpu_mem_make(&g_mk.args, MK_N * sizeof(MkArgs),
+                       DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached);
     O2N_INFO("NVN: gpu_marks: from now on the GPU finishes all earlier work before each draw and "
              "dispatch and writes a timestamp, in a ring of %u. After a GPU fault the report names "
              "the last mark it passed and the textures of the draw behind it",
@@ -135,20 +121,28 @@ static SELDOM bool mk_init(void)
     return true;
 }
 
-static SELDOM void mk_make(NvnQueueHost *q, bool compute)
+/* The time in the k-th entry of the ring; 0: the GPU did not come there. */
+static volatile uint64_t *mk_time(uint32_t k)
 {
-    if (!g_mk.cpu && !mk_init()) {
-        return;
+    return &((volatile ProgSlot *)g_mk.times.cpu)[k].ts;
+}
+
+/* Marks the place in q's commands. Returns the mark, for what the caller
+   adds, or NULL without memory for them. */
+static SELDOM struct MkSlot *mk_make(NvnQueueHost *q, bool compute)
+{
+    if (!g_mk.w && !mk_init()) {
+        return NULL;
     }
-    const NvnReplayState *rs = &q->rs;
     const uint32_t qi = queue_index(q), k = g_mk.next++ % MK_N;
-    struct MkSlot *m = &g_mk.w[k];
+    const NvnReplayState *const rs = &q->rs;
+    struct MkSlot *const m = &g_mk.w[k];
     *m = (struct MkSlot){
         .rec = g_rec_index,
         .q = (uint8_t)qi,
         .pool = rs->bound.tex_pool[0],
         .npool = rs->bound.tex_pool[1] < UINT32_MAX ? (uint32_t)rs->bound.tex_pool[1] : UINT32_MAX,
-        .t = g_mk_cur[qi][compute],
+        .t = compute ? g_mk_bound[qi].compute : g_mk_bound[qi].gfx,
     };
     if (compute) {
         m->b = stage_key(rs->prog.compute, DkStage_Compute);
@@ -157,18 +151,27 @@ static SELDOM void mk_make(NvnQueueHost *q, bool compute)
         m->b = stage_key(rs->prog.gfx[DkStage_Fragment], DkStage_Fragment);
         m->g = stage_key(rs->prog.gfx[DkStage_Geometry], DkStage_Geometry);
     }
-    g_mk.cpu[k].ts = 0; /* from a round of the ring ago */
+    *mk_time(k) = 0; /* from a round of the ring ago */
     /* The barrier makes a passed mark mean that all draws before it are
        done and the one after it has not begun. */
     dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
-    dkCmdBufReportCounter(q->cb, DkCounter_Timestamp, g_mk.gpu + (uint64_t)k * sizeof(ProgSlot));
+    dkCmdBufReportCounter(q->cb, DkCounter_Timestamp,
+                          g_mk.times.gpu + (uint64_t)k * sizeof(ProgSlot));
+    return m;
 }
 
 /* Before a draw or dispatch on q. */
-static inline void mk_mark(NvnQueueHost *q, bool compute)
+static inline struct MkSlot *mk_mark(NvnQueueHost *q, bool compute)
 {
-    if (g_mk.on && !g_mk.failed) {
-        mk_make(q, compute);
+    return g_mk_want && !g_mk.failed ? mk_make(q, compute) : NULL;
+}
+
+/* A mark at a step of the present (k_mk_at). */
+static void mk_present(NvnQueueHost *q, uint8_t step)
+{
+    struct MkSlot *const m = mk_mark(q, false);
+    if (m) {
+        m->at = step;
     }
 }
 
@@ -178,31 +181,22 @@ static inline struct MkSlot *mk_newest(void)
     return g_mk.w && g_mk.next ? &g_mk.w[(g_mk.next - 1) % MK_N] : NULL;
 }
 
-/* A mark at a step of the present (k_mk_at). */
-static void mk_present(NvnQueueHost *q, uint8_t at)
-{
-    const uint32_t before = g_mk.next;
-    mk_mark(q, false);
-    if (g_mk.next != before) {
-        mk_newest()->at = at;
-    }
-}
-
 /* The newest mark is of indirect work with its arguments at addr. The copy
    for the report reads all ones until the GPU has made it. */
-static void mk_indirect(NvnQueueHost *q, uint64_t addr)
+static void mk_indirect(const NvnQueueHost *q, uint64_t addr)
 {
-    struct MkSlot *m = mk_newest();
+    struct MkSlot *const m = mk_newest();
     if (!m) {
         return;
     }
     m->ind = addr;
-    if (g_mk.agpu) {
+    if (g_mk.args.cpu) {
         const size_t k = (size_t)(m - g_mk.w);
+        volatile uint32_t *const copy = ((volatile MkArgs *)g_mk.args.cpu)[k];
         for (uint32_t i = 0; i < MK_ARGS; i++) {
-            g_mk.acpu[k][i] = ~0u;
+            copy[i] = ~0u;
         }
-        dkCmdBufCopyBuffer(q->cb, addr, g_mk.agpu + k * sizeof(*g_mk.acpu), MK_ARGS * 4);
+        dkCmdBufCopyBuffer(q->cb, addr, g_mk.args.gpu + k * sizeof(MkArgs), MK_ARGS * 4);
     }
 }
 
@@ -231,12 +225,12 @@ static void mk_args_lines(const struct MkSlot *m, uint32_t s)
     } else {
         O2N_ERR("NVN: gpu_marks:   no CPU address for its arguments, 0x%lx", LU(m->ind));
     }
-    if (!g_mk.acpu) {
+    if (!g_mk.args.cpu) {
         return;
     }
     uint32_t unwritten = 0; /* words still as mk_indirect left them */
     for (uint32_t i = 0; i < MK_ARGS; i++) {
-        a[i] = g_mk.acpu[s % MK_N][i];
+        a[i] = ((volatile MkArgs *)g_mk.args.cpu)[s % MK_N][i];
         unwritten += a[i] == ~0u;
     }
     O2N_ERR("NVN: gpu_marks:   and just before it began the GPU read %x %x %x %x %x%s",
@@ -244,10 +238,9 @@ static void mk_args_lines(const struct MkSlot *m, uint32_t s)
             unwritten == MK_ARGS ? " (all ones: not copied)" : "");
 }
 
-/* One mark in a fault report; what: passed or not. */
-static void mk_line(const char *what, uint32_t s)
+/* Mark s in a fault report; what: passed or not. */
+static void mk_line(const char *what, uint32_t s, const struct MkSlot *m)
 {
-    const struct MkSlot *m = &g_mk.w[s % MK_N];
     const uint32_t queue = m->q + 1u;
     if (m->at) {
         O2N_ERR("NVN: gpu_marks: %s mark: %u, %s (on queue %u, record %lu came before it)", what, s,
@@ -267,20 +260,20 @@ static void mk_line(const char *what, uint32_t s)
     }
 }
 
-/* What the shaders behind mark s read: its textures and images, with their
+/* What the shaders behind mark m read: its textures and images, with their
    descriptors as they are now. */
-static void mk_tex_lines(uint32_t s)
+static void mk_handles_log(const struct MkSlot *m)
 {
-    const struct MkSlot *m = &g_mk.w[s % MK_N];
-    const MkTex *t = &m->t;
+    const MkTex *const t = &m->t;
+    const uint32_t kept = t->total < MK_HANDLES ? t->total : MK_HANDLES;
     if (!t->total) {
         O2N_ERR("NVN: gpu_marks:   no textures or images are bound for it");
         return;
     }
     O2N_ERR("NVN: gpu_marks:   bound for it: %u texture(s) and image(s), from the pool at 0x%lx "
             "with %u ids",
-            t->total, (unsigned long)m->pool, m->npool);
-    for (uint32_t i = 0; i < t->n; i++) {
+            t->total, LU(m->pool), m->npool);
+    for (uint32_t i = 0; i < kept; i++) {
         const char *kind = t->img & (1u << i) ? "image" : "texture";
         const uint32_t h = t->h[i], id = h & 0xFFFFFu;
         const bool in_pool = m->pool && id < m->npool;
@@ -295,31 +288,31 @@ static void mk_tex_lines(uint32_t s)
                     in_pool ? "cannot be read" : "is past the pool");
         }
     }
-    if (t->total > t->n) {
-        O2N_ERR("NVN: gpu_marks:   and %u more", t->total - t->n);
+    if (t->total > kept) {
+        O2N_ERR("NVN: gpu_marks:   and %u more", t->total - kept);
     }
 }
 
-/* *seq: the last mark the GPU passed, the one with the newest time. False
-   when there is none. */
-static bool mk_passed(uint32_t *seq)
+/* The last mark the GPU passed, the one with the newest time, and its number
+   in *seq. NULL when there is none. For any thread. */
+static const struct MkSlot *mk_passed(uint32_t *seq)
 {
     const uint32_t made = g_mk.next;
-    if (!g_mk.cpu || !made) {
-        return false;
-    }
     uint64_t newest = 0;
     uint32_t at = 0;
-    for (uint32_t k = 0; k < made && k < MK_N; k++) {
-        const uint64_t ts = g_mk.cpu[k].ts;
+    for (uint32_t k = 0; g_mk.times.cpu && k < made && k < MK_N; k++) {
+        const uint64_t ts = *mk_time(k);
         if (ts > newest) {
             newest = ts;
             at = k;
         }
     }
+    if (!newest) {
+        return NULL;
+    }
     const uint32_t last = made - 1;
-    *seq = last - (last - at) % MK_N; /* MK_N divides 1 << 32 */
-    return newest != 0;
+    *seq = last - (last - at) % MK_N;
+    return &g_mk.w[at];
 }
 
 /* For a GPU fault report: the last mark passed, what the work behind it
@@ -327,11 +320,12 @@ static bool mk_passed(uint32_t *seq)
 static void mk_report(void)
 {
     const uint32_t made = g_mk.next;
-    if (!g_mk.cpu || !made) {
+    if (!made) {
         return;
     }
     uint32_t s;
-    if (!mk_passed(&s)) {
+    const struct MkSlot *const m = mk_passed(&s);
+    if (!m) {
         O2N_ERR("NVN: gpu_marks: %u marks, and the GPU has come by none of them", made);
         return;
     }
@@ -339,22 +333,23 @@ static void mk_report(void)
             "these: most likely the draw or dispatch there, else something else up to the next "
             "mark",
             made, s + 1);
-    mk_line("passed", s);
-    if (!g_mk.w[s % MK_N].at) {
-        mk_tex_lines(s);
+    mk_line("passed", s, m);
+    if (!m->at) {
+        mk_handles_log(m);
     }
     for (uint32_t left = made - 1 - s, i = 1; i <= left && i <= 12; i++) {
-        mk_line("not passed", s + i);
+        mk_line("not passed", s + i, &g_mk.w[(s + i) % MK_N]);
     }
 }
 
-/* Logs the first 8 draws whose vertex attributes come from a buffer slot
-   without a buffer: the GPU fetches those from address 0. A set of
-   attributes and buffers found good is not looked at again (vtx.ok). */
-static uint32_t g_vtx_logged;
-static void vtx_check(NvnQueueHost *q)
+/* Draws whose vertex attributes come from a buffer slot without a buffer: the
+   GPU fetches those from address 0. The first ones are logged. */
+#define VTX_LINES 8u
+static uint32_t g_vtx_told;
+
+/* The attributes it is so for, a bit each. */
+static uint32_t vtx_without(const NvnReplayState *rs)
 {
-    NvnReplayState *rs = &q->rs;
     uint32_t bad = 0;
     for (uint32_t i = 0; i < rs->vtx.nattr && i < 32; i++) {
         const uint32_t w = rs->vtx.attr[i], slot = w & 31u;
@@ -363,17 +358,26 @@ static void vtx_check(NvnQueueHost *q)
             bad |= 1u << i;
         }
     }
+    return bad;
+}
+
+/* A set of attributes and buffers found good is not looked at again
+   (vtx.ok). */
+static void vtx_check(NvnQueueHost *q)
+{
+    NvnReplayState *const rs = &q->rs;
+    const uint32_t bad = vtx_without(rs);
     if (!bad) {
         rs->vtx.ok = 1;
         return;
     }
-    g_vtx_logged++;
+    g_vtx_told++;
     const uint32_t first = (uint32_t)__builtin_ctz(bad);
     O2N_ERR("NVN: queue %u record %lu: vertex shader %016lx draws with attributes 0x%x whose buffer "
             "slots have no buffer. The first is attribute %u, slot %u; %u attributes are bound, "
             "first %08x %08x %08x %08x",
-            queue_index(q) + 1, (unsigned long)g_rec_index,
-            (unsigned long)stage_key(rs->prog.gfx[DkStage_Vertex], DkStage_Vertex), bad, first,
+            queue_index(q) + 1, LU(g_rec_index),
+            LU(stage_key(rs->prog.gfx[DkStage_Vertex], DkStage_Vertex)), bad, first,
             rs->vtx.attr[first] & 31u, rs->vtx.nattr, rs->vtx.attr[0], rs->vtx.attr[1],
             rs->vtx.attr[2], rs->vtx.attr[3]);
 }
@@ -384,46 +388,14 @@ static void vtx_check(NvnQueueHost *q)
    before, and a fault there ends the channel. */
 static SELDOM void sbuf_skip(NvnQueueHost *q, const char *what)
 {
-    static uint32_t n;
+    static uint32_t left_out;
     q->skipped_draws++;
-    if (n++ < 4) {
+    if (++left_out <= 4) {
         O2N_ERR("NVN: a %s is left out: the game gave no address for a storage buffer that its "
                 "shader reads, and the block to stand in for it is missing too (that makes %u; for "
                 "the slot see the shader's lines above)",
-                what, n);
+                what, left_out);
     }
-}
-
-/* Finds the pool block or partial block that holds the size bytes at gpu.
-   False: there is none, or the CPU does not have its memory. The walk, for
-   when the index does not know, uses the range lists, which are the service
-   thread's. */
-static bool gpu_cpu_span(uint64_t gpu, uint64_t size, GpuCpuSpan *o)
-{
-    const NvnPoolHost *in;
-    const int indexed = block_indexed(gpu, size, o, &in);
-    if (indexed >= 0) {
-        return indexed;
-    }
-    const uint32_t top = nvn_pools_top();
-    for (const NvnPoolHost *h = g_nvn.pools; h < g_nvn.pools + top; h++) {
-        if (!h->used || !h->cpu) {
-            continue;
-        }
-        const bool whole = __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1;
-        if (whole && gpu >= h->gpu && gpu - h->gpu + size <= h->size) {
-            *o = (GpuCpuSpan){h->gpu, h->gpu + h->size, h->cpu};
-            return true;
-        }
-        for (const NvnRange *r = h->part.list; r; r = r->next) {
-            const uint64_t len = r->hi - r->lo;
-            if (gpu >= r->gpu && gpu - r->gpu + size <= len) {
-                *o = (GpuCpuSpan){r->gpu, r->gpu + len, h->cpu + r->lo};
-                return true;
-            }
-        }
-    }
-    return false;
 }
 
 /* Looks at the graphics programs again, after a bind or after any program
@@ -508,9 +480,9 @@ static SELDOM bool draw_listed(const NvnReplayState *rs)
     return true;
 }
 
-/* Makes q ready for a draw: programs, bindings, counters. False: the draw is
-   left out. */
-static bool draw_ready(NvnQueueHost *q)
+/* Whether q's draw is made at all: its programs are there, and no diagnostic
+   leaves it out. */
+static inline bool draw_wanted(NvnQueueHost *q)
 {
     NvnReplayState *const rs = &q->rs;
     g_skip_last = false;
@@ -522,57 +494,46 @@ static bool draw_ready(NvnQueueHost *q)
         g_bisect_left_out++;
         return false;
     }
-    if (!rs->vtx.ok && g_vtx_logged < 8) {
+    if (!rs->vtx.ok && g_vtx_told < VTX_LINES) {
         vtx_check(q);
     }
-    if (g_skip_n && draw_listed(rs)) {
-        g_skip_last = true;
+    g_skip_last = g_skip_n && draw_listed(rs); /* the caller tells which draw it was */
+    return !g_skip_last;
+}
+
+/* Makes q ready for a draw: programs, bindings, counters. False: the draw is
+   left out. */
+static bool draw_ready(NvnQueueHost *q)
+{
+    if (!draw_wanted(q)) {
         return false;
     }
-    if (rs->dirty & NVN_DIRTY_GFX) {
-        flush_bindings(q, false);
+    if (q->rs.dirty & NVN_DIRTY_GFX) {
+        bind_graphics(q);
     }
-    if (rs->sbuf_missing & NVN_DIRTY_GFX) {
+    if (q->rs.sbuf_missing & NVN_DIRTY_GFX) {
         sbuf_skip(q, "draw");
         return false;
     }
-    compute_order(q); /* first: what it finds out is about the work before */
+    compute_before_draw(q); /* first: what it finds out is about the work before */
     q->draws++;
     fp_draw(q);
-    mk_mark(q, false);
+    (void)mk_mark(q, false); /* last: right in front of the draw */
     return true;
 }
 
-/* NVN stage bits as DkStageFlag bits. */
-static uint32_t nvn_stage_mask_to_dk(uint32_t m)
-{
-    uint32_t dk = 0;
-    for (m &= (1u << NVN_STAGES) - 1u; m; m &= m - 1) {
-        dk |= 1u << k_dk_stage[__builtin_ctz(m)];
-    }
-    return dk;
-}
-
-/* The stages of the mask (deko3d's) run program slot prog from now on. The
-   compute stage is a bind point of its own: a bind changes it, the graphics
-   stages, or both. */
+/* Graphics stages (a mask of deko3d's) run program slot prog from now on. */
 static void stages_point(NvnReplayState *rs, uint32_t stages, uint32_t prog)
 {
-    if (stages & DkStageFlag_Compute) {
-        rs->prog.compute = prog;
-        rs->dirty |= NVN_DIRTY_COMPUTE;
-    }
-    const uint32_t gfx = stages & DkStageFlag_GraphicsMask;
-    if (!gfx) {
+    if (!stages) {
         return;
     }
-    for (uint32_t st = 0; st < DkStage_MaxGraphics; st++) {
-        if (gfx >> st & 1) {
-            rs->prog.gfx[st] = prog;
-            rs->prog.over[st] = 0;
-        }
+    for (uint32_t left = stages; left; left &= left - 1) {
+        const uint32_t st = (uint32_t)__builtin_ctz(left);
+        rs->prog.gfx[st] = prog;
+        rs->prog.over[st] = 0;
     }
-    rs->prog.dirty |= (uint8_t)gfx;
+    rs->prog.dirty |= (uint8_t)stages;
     rs->dirty |= NVN_DIRTY_GFX;
     rs->prog.ready = 0;
     rs->prog.check_gs = 1;
@@ -581,16 +542,25 @@ static void stages_point(NvnReplayState *rs, uint32_t stages, uint32_t prog)
 static void bind_program(NvnQueueHost *q, const RecProgram *r)
 {
     NvnReplayState *const rs = &q->rs;
-    const uint32_t asked = nvn_stage_mask_to_dk(r->stages);
-    stages_point(rs, asked, r->prog);
+    uint32_t asked = 0; /* the game's stages as deko3d's */
+    for (uint32_t ns = 0; ns < NVN_STAGES; ns++) {
+        asked |= (r->stages >> ns & 1) << k_dk_stage[ns];
+    }
+    /* The compute stage is a bind point of its own: a bind changes it, the
+       graphics stages, or both. */
+    if (asked & DkStageFlag_Compute) {
+        rs->prog.compute = r->prog;
+        rs->dirty |= NVN_DIRTY_COMPUTE;
+    }
+    stages_point(rs, asked & DkStageFlag_GraphicsMask, r->prog);
     NvnProgHost *const p = nvn_prog_host(r->prog);
     if (!p || !prog_load(p)) {
-        return;
+        return; /* the slots stay as named: draws with it are left out */
     }
     const DkShader *gfx[NVN_STAGES], *compute = NULL;
     uint32_t ngfx = 0, left_out = 0;
-    for (uint32_t i = 0; i < p->n; i++) {
-        const NvnShader *const s = p->sh[i];
+    for (NvnShader *const *it = p->sh, *const *const end = it + p->n; it < end; it++) {
+        const NvnShader *const s = *it;
         const uint32_t stage = s->dk_stage;
         if (!(asked >> stage & 1)) {
             continue;
@@ -623,17 +593,6 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
     }
 }
 
-/* gpu_barrier_l2 (o2n/config.h): the mode, and whether it is on just now
-   (fp_window_log switches it in mode alternate). */
-static bool g_barrier_l2;
-static uint32_t g_barrier_l2_mode;
-
-void o2n_nvn_set_barrier_l2(uint32_t mode)
-{
-    g_barrier_l2 = mode != O2N_BARRIER_L2_OFF;
-    g_barrier_l2_mode = mode;
-}
-
 /* The deko3d barrier for the four order bits of a game barrier: the
    strongest one asked for. */
 #define BARRIER_WAIT(b)                                                                            \
@@ -663,7 +622,7 @@ static uint32_t barrier_caches(uint32_t bits)
     const uint32_t others = DkInvalidateFlags_Descriptors | DkInvalidateFlags_Zcull;
     const uint32_t asked = bits >> 4 & (shaded | others);
     const bool l2 =
-        (bits & NVN_BARRIER_INVALIDATE_L2_CACHE) || (g_barrier_l2 && (asked & shaded));
+        (bits & NVN_BARRIER_INVALIDATE_L2_CACHE) || (g_barrier_l2.on && (asked & shaded));
     return l2 ? asked | DkInvalidateFlags_L2Cache : asked;
 }
 
@@ -686,12 +645,12 @@ static void barrier(NvnQueueHost *q, uint32_t bits)
         const bool waited = bits & for_compute;
         q->compute.bits |= waited ? 0 : bits;
         q->compute.open = !waited;
-        g_co_waited += waited;
+        g_sum.compute.waited += waited;
     }
     DkBarrier wait = (DkBarrier)k_barrier_wait[bits & 15u];
     uint32_t caches = barrier_caches(bits);
     const uint32_t l2 = DkInvalidateFlags_L2Cache;
-    if ((caches & l2) && (g_l2_wait & 1)) {
+    if ((caches & l2) && (g_l2_wait & L2_WAIT_IN_LIST)) {
         /* gpu_l2_wait: the L2 flush on its own, behind a SetReference. */
         dkCmdBufBarrier(q->cb, wait, caches & ~l2);
         wait = DkBarrier_Full;
@@ -702,12 +661,13 @@ static void barrier(NvnQueueHost *q, uint32_t bits)
 
 /* --- texture copies ------------------------------------------------------------ */
 
-static uint32_t copy_flags(uint32_t f)
+/* The flags of a copy of the game's (NVN_COPY_*) as deko3d's. */
+static uint32_t copy_flags(uint32_t nvn)
 {
-    return (f & NVN_COPY_LINEAR_FILTER ? DkBlitFlag_FilterLinear : 0u) |
-           (f & NVN_COPY_MIRROR_X ? DkBlitFlag_FlipX : 0u) |
-           (f & NVN_COPY_MIRROR_Y ? DkBlitFlag_FlipY : 0u) |
-           (f & NVN_COPY_MIRROR_Z ? DkBlitFlag_FlipZ : 0u);
+    return (nvn & NVN_COPY_LINEAR_FILTER ? DkBlitFlag_FilterLinear : 0u) |
+           (nvn & NVN_COPY_MIRROR_X ? DkBlitFlag_FlipX : 0u) |
+           (nvn & NVN_COPY_MIRROR_Y ? DkBlitFlag_FlipY : 0u) |
+           (nvn & NVN_COPY_MIRROR_Z ? DkBlitFlag_FlipZ : 0u);
 }
 
 static DkImageRect rect(const NvnCopyRegion *r)
@@ -779,6 +739,7 @@ static inline uint32_t copy_inside(uint32_t at, uint32_t len, uint32_t size)
    Scaled ones go as they are: the 2D engine clips to its surfaces. */
 static bool copy_fit(const RecTarget *s, DkImageRect *sr, const RecTarget *d, DkImageRect *dr)
 {
+    static uint32_t told;
     const Size2 want = {sr->width, sr->height};
     if (dr->width != want.w || dr->height != want.h) {
         return true;
@@ -786,7 +747,6 @@ static bool copy_fit(const RecTarget *s, DkImageRect *sr, const RecTarget *d, Dk
     const Size2 from = copy_extent(s), to = copy_extent(d);
     const Size2 fits = {copy_inside(dr->x, copy_inside(sr->x, want.w, from.w), to.w),
                         copy_inside(dr->y, copy_inside(sr->y, want.h, from.h), to.h)};
-    static uint32_t told;
     if ((fits.w != want.w || fits.h != want.h) && told++ < 4) {
         O2N_INFO("NVN: only %ux%u of a texture copy of %ux%u are inside both textures (%ux%u -> "
                  "%ux%u): the rest is left out",
@@ -814,10 +774,10 @@ static bool format_2d_ok(uint32_t format)
 /* Whether it can take one side of a copy: the texture as it was made, and as
    what the copy takes it for. Not a texel buffer. (A 3D texture has no 2D
    usage either; its slices pass through 2D images: blit_image.) */
-static bool copy_2d_ok(const RecTarget *t)
+static bool copy_2d_ok(const RecTarget *side)
 {
-    const NvnTexHost *h = nvn_tex_host(t->tex);
-    return h && !h->buffer && format_2d_ok(h->format) && format_2d_ok(copy_format(t));
+    const NvnTexHost *const x = nvn_tex_host(side->tex);
+    return x && !x->buffer && format_2d_ok(x->format) && format_2d_ok(copy_format(side));
 }
 
 /* Whether a texture to texture copy must convert. NVN converts between
@@ -827,13 +787,13 @@ static bool copy_2d_ok(const RecTarget *t)
    format, unscaled or not filtered, keep their bytes, and use the copy
    engine here. So does a pair the 2D engine cannot do, wrongly; each pair
    is logged once. */
-static bool copy_converts(const RecCopyT2T *r)
+static bool copy_converts(const RecTarget *src, const RecTarget *dst)
 {
-    const uint32_t from = copy_format(&r->src), to = copy_format(&r->dst);
+    const uint32_t from = copy_format(src), to = copy_format(dst);
     if (from == to) {
         return false;
     }
-    const bool ok = copy_2d_ok(&r->src) && copy_2d_ok(&r->dst);
+    const bool ok = copy_2d_ok(src) && copy_2d_ok(dst);
     static uint64_t pairs[16];
     static uint32_t npairs;
     if (!key_note(pairs, &npairs, 16, from << 16 | to)) {
@@ -843,37 +803,50 @@ static bool copy_converts(const RecCopyT2T *r)
         O2N_ERR("NVN: the 2D engine cannot convert a texture copy from NVN format 0x%x to 0x%x "
                 "(textures %u to %u; one is block-compressed, RGB32 or a texel buffer): the raw "
                 "bytes are copied as they are",
-                from, to, r->src.tex, r->dst.tex);
+                from, to, src->tex, dst->tex);
         return false;
     }
     O2N_INFO("NVN: a texture copy that also converts, by the 2D engine: format 0x%x to 0x%x, "
              "texture %u to %u (told once)",
-             from, to, r->src.tex, r->dst.tex);
+             from, to, src->tex, dst->tex);
     return true;
 }
 
-/* A rectangle of texels in blocks of bw x bh, those cut through included. */
-static DkImageRect block_rect(DkImageRect r, uint32_t bw, uint32_t bh)
+/* Turns a rectangle of texels into one of blocks of bw x bh; those cut
+   through at its far sides count. */
+static void rect_to_blocks(DkImageRect *r, uint32_t bw, uint32_t bh)
 {
-    r.width = (r.width + (bw - 1)) / bw;
-    r.height = (r.height + (bh - 1)) / bh;
-    r.x /= bw;
-    r.y /= bh;
-    return r;
+    r->x /= bw;
+    r->y /= bh;
+    r->width = (r->width + bw - 1) / bw;
+    r->height = (r->height + bh - 1) / bh;
 }
 
 static bool g_copy_blocks_seen; /* a block-compressed copy was logged */
 
-/* What an OP_UNSUPPORTED record stands for (U_*). */
-static const char *const k_unsupported[U_COUNT] = {
-    [0] = "?",
-    [U_XFB_BEGIN] = "transform feedback begin",
-    [U_XFB_END] = "transform feedback end",
-    [U_XFB_BIND] = "transform feedback buffer",
-    [U_XFB_DRAW] = "transform feedback draw",
-    [U_XFB_PAUSE] = "transform feedback pause",
-    [U_XFB_RESUME] = "transform feedback resume",
-    [U_DRAW_TEXTURE] = "draw texture",
-    [U_SUBROUTINES] = "shader subroutines",
-    [U_CONDITIONAL] = "conditional rendering",
-};
+/* What an OP_UNSUPPORTED record stands for. */
+static const char *unsupported_name(uint32_t what)
+{
+    switch (what) {
+    case U_XFB_BEGIN:
+        return "transform feedback begin";
+    case U_XFB_END:
+        return "transform feedback end";
+    case U_XFB_BIND:
+        return "transform feedback buffer";
+    case U_XFB_DRAW:
+        return "transform feedback draw";
+    case U_XFB_PAUSE:
+        return "transform feedback pause";
+    case U_XFB_RESUME:
+        return "transform feedback resume";
+    case U_DRAW_TEXTURE:
+        return "draw texture";
+    case U_SUBROUTINES:
+        return "shader subroutines";
+    case U_CONDITIONAL:
+        return "conditional rendering";
+    default:
+        return "?";
+    }
+}

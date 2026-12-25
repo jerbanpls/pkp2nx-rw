@@ -600,14 +600,14 @@ static int image_take(NvnQueueHost *q, NvnWinHost *w)
         (void)o2n_nvn_serve_early();
     }
     const int img = dkQueueAcquireImage(q->q, w->sc);
-    queue_sent(q->q);
+    queue_got_work(q);
     return img;
 }
 
 static void image_present(NvnQueueHost *q, NvnWinHost *w, int img)
 {
     dkQueuePresentImage(q->q, w->sc, img);
-    queue_sent(q->q);
+    queue_got_work(q);
 }
 
 /* The frame gen diag line's counts and times over its 600 frames. */

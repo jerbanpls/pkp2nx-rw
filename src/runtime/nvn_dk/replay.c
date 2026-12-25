@@ -384,7 +384,7 @@ static void submit_begin(NvnQueueHost *q, uint32_t flags)
     NvnReplayState *rs = &q->rs;
     rs->unshown = (flags & NVN_SUBMIT_UNSHOWN) != 0;
     rs->pgate = nvn_pgate_on();
-    g_pg_unshown += rs->unshown;
+    g_pg.unshown_submits += rs->unshown;
     o2n_nvn_nocpu_sweep();
     /* These two settings count as they are now for the whole submit. */
     const bool info = o2n_log_get_level() >= O2N_LOG_INFO;

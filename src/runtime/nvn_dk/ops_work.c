@@ -135,7 +135,7 @@ static void dispatch_bind(NvnQueueHost *q, const NvnShader *cs, const uint32_t *
         q->rs.dirty |= NVN_DIRTY_COMPUTE;
     }
     if (q->rs.dirty & NVN_DIRTY_COMPUTE) {
-        flush_bindings(q, true);
+        bind_compute(q);
     } else {
         cs_bound_use(qi);
     }
@@ -166,7 +166,7 @@ static __attribute__((noinline)) void op_dispatch(NvnQueueHost *q, const RecWord
         return;
     }
     const uint64_t key = cs ? cs->key : 0;
-    compute_order_cs(q, key);
+    compute_before_dispatch(q, key);
     fp_dispatch(q, key, g);
     mk_mark(q, true);
     const DkGpuAddr end = oq_start(q, key);
@@ -196,7 +196,7 @@ static __attribute__((noinline)) void op_dispatch_indirect(NvnQueueHost *q, cons
     }
     dispatch_bind(q, cs, NULL);
     const uint64_t key = cs ? cs->key : 0;
-    compute_order_cs(q, key);
+    compute_before_dispatch(q, key);
     if (cs && reads_bank(cs, 0)) {
         c0_cs_copy_groups(q->cb, r->addr);
     }
@@ -362,8 +362,8 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
    the one of the destination. */
 static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, CopySide *dst)
 {
-    src->r = block_rect(src->r, src->bw, src->bh);
-    dst->r = block_rect(dst->r, dst->bw, dst->bh);
+    rect_to_blocks(&src->r, src->bw, src->bh);
+    rect_to_blocks(&dst->r, dst->bw, dst->bh);
     DkImageRect *const sr = &src->r, *const dr = &dst->r;
     if (sr->width != dr->width || sr->height != dr->height) {
         ONCE("NVN: a copy between block-compressed textures cannot scale (%ux%u blocks to %ux%u): "
@@ -407,7 +407,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
     CopySide from = {.t = s, .v = &sv, .r = sr}, to = {.t = d, .v = &dv, .r = dr};
     copy_block(s, &from.bw, &from.bh);
     copy_block(d, &to.bw, &to.bh);
-    const bool converts = copy_converts(r); /* logs a pair of formats once, blocks or not */
+    const bool converts = copy_converts(s, d); /* logs a pair of formats once, blocks or not */
     if (from.bw * from.bh > 1 || to.bw * to.bh > 1) {
         copy_blocks(q, r, &from, &to);
         return;
@@ -593,7 +593,7 @@ static __attribute__((noinline)) void op_unsupported(const RecWords *r)
     if (!(told >> what & 1)) {
         told |= 1u << what;
         O2N_ERR("NVN: the Switch 1 has nothing for %s; the command is passed over",
-                k_unsupported[what]);
+                unsupported_name(what));
     }
     g_nvn.unsupported[OP_UNSUPPORTED]++;
 }

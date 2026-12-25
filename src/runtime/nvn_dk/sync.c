@@ -677,7 +677,7 @@ static void device_loading_drop(void)
    game would use freed memory; then the device. */
 static void device_drop(void)
 {
-    g_ts_head = g_ts_tail = 0; /* reports not converted yet name the queues' fences */
+    ts_forget();
     for (NvnPoolHost *p = g_nvn.pools; p < g_nvn.pools + NVN_MAX_POOLS; p++) {
         p->state = 0;
     }
