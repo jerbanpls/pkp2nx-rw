@@ -5,7 +5,7 @@
 steps that make a game's title and copy it, run through the same code as the
 command-line scripts, with every answer as one JSON object per line on stdout.
 
-usage: o2n_engine.py [--repo DIR] [--via WAY] <command> [args]
+usage: o2n_engine.py [--repo DIR] [--via WAY] COMMAND [ARGUMENT ...]
 
 --repo DIR  games/ and build/ of another checkout (tests); the scripts stay
             this checkout's
@@ -16,7 +16,7 @@ The console's address and the keyset come from the environment, as for the
 scripts (O2N_FTP_HOST, O2N_KEYS, ...).
 
 This computer:
-  hello                       the protocol and this checkout
+  hello                       nothing but the line that every command begins with
   doctor                      what each step needs and how to get it
   games                       the profiles in games/
   state <folder>              what is done for a game and what is next
@@ -24,7 +24,7 @@ This computer:
                               games/<folder>/local.ini; "" removes a key
   dump-root <folder> <path>   choose the dump from its dump folder
   nup-info <file.nup>         what a NUP holds
-  nup <folder> <file.nup> [<parent>]
+  nup <folder> <file.nup> [<parent folder>]
                               write the profile's update out of it
   adopt-local <checkout>      local.ini (and profiles) of another checkout
   build-nsp <folder>          the game's title
@@ -202,7 +202,7 @@ def _dispatch(argv):
 
 
 def _answer(argv):
-    """Writes the command's result or error line; True for a result."""
+    """Writes hello and the command's result or error line; True for a result."""
     try:
         engine_core.emit("result", data=_dispatch(argv))
         return True
@@ -219,11 +219,11 @@ def _answer(argv):
     return False
 
 
-def main(argv):
-    ok = _answer(argv)
+def main():
+    ok = _answer(sys.argv[1:])
     engine_core.emit("end", ok=ok)
     return int(not ok)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:]))
+    raise SystemExit(main())

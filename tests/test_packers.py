@@ -54,15 +54,15 @@ class Packers(unittest.TestCase):
         (src / "empty").mkdir(parents=True)
         (src / "a").write_bytes(b"abc")
         (src / "b").write_bytes(b"d" * 20)
-        self.assertTrue(romfs.build(str(src), str(out), lambda line: None)[1])
-        self.assertFalse(romfs.build(str(src), str(out), lambda line: None)[1])
+        pack, index = romfs.Pack(str(out), log=lambda line: None), out / "index"
+        self.assertTrue(pack.update(str(src))[1])
+        self.assertFalse(pack.update(str(src))[1])
         self.assertEqual((out / "0").read_bytes(), b"abc" + bytes(13) + b"d" * 20)
-        _, entries = romfs.read_index(str(out / "index"))
+        _, entries = romfs.check_index(index.read_bytes(), index)
         self.assertEqual(entries, [("a", 0, 3, False), ("b", 16, 20, False),
                                    ("empty", 0, 0, True)])
-        (out / "index").write_bytes((out / "index").read_bytes()[:-1])
         with self.assertRaises(romfs.Error):
-            romfs.read_index(str(out / "index"))
+            romfs.check_index(index.read_bytes()[:-1], index)
 
 
 if __name__ == "__main__":

@@ -35,7 +35,8 @@ class Archives(unittest.TestCase):
         archive(self.dir / "a.zip", names, **how)
         work = self.dir / "work"
         work.mkdir(exist_ok=True)
-        fetch.install_source(self.dir / "a.zip", SHA, str(self.dir / "out"), str(work), {}, "it")
+        fetch.install_source(self.dir / "a.zip", {"commit": SHA}, str(self.dir / "out"),
+                             str(work), "it")
 
     def test_good(self):
         self.install(["top/tools/engine/o2n_engine.py"])

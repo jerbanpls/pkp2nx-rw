@@ -23,6 +23,7 @@ Exit code: 0 fine, 1 failed, 2 wrong command line.
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -66,6 +67,8 @@ def parts_text(count):
 
 def list_folder(root):
     """An Entry for each file, and for each folder that holds nothing."""
+    if not os.path.isdir(root):  # os.walk would find nothing and say nothing
+        raise Error(root + " is not a folder")
     found = []
 
     def note(full, folder):
@@ -116,25 +119,7 @@ def fingerprint(entries):
         for e in entries)).hexdigest()
 
 
-# ---- writing ----
-
-def is_current(out, plan):
-    """Whether out already holds the finished pack of this plan."""
-    try:
-        with open(os.path.join(out, RECORD_NAME)) as f:
-            record = json.load(f)
-    except (OSError, ValueError):
-        return False
-    if record.get("parts") != plan.parts or record.get("tree") != fingerprint(plan.entries):
-        return False
-
-    def size(name):
-        path = os.path.join(out, name)
-        return os.path.getsize(path) if os.path.isfile(path) else -1
-
-    return size(INDEX_NAME) >= 0 and all(
-        size(str(number)) == want for number, want in enumerate(plan.parts))
-
+# ---- what comes out ----
 
 def data_pieces(root, plan):
     """The pack's data from start to end, in pieces: the files with zeros
@@ -159,22 +144,6 @@ def data_pieces(root, plan):
         yield bytes(plan.total - at)
 
 
-def write_parts(out, plan, pieces, log):
-    waiting = memoryview(b"")
-    for number, size in enumerate(plan.parts):
-        final = os.path.join(out, str(number))
-        with open(final + UNFINISHED, "wb") as f:
-            room = size
-            while room:
-                if not waiting:
-                    waiting = memoryview(next(pieces))
-                f.write(waiting[:room])
-                taken = min(room, len(waiting))
-                waiting, room = waiting[taken:], room - taken
-        os.replace(final + UNFINISHED, final)
-        log("romfs pack: part %d done (%d of %d)" % (number, number + 1, len(plan.parts)))
-
-
 def index_data(plan):
     data = bytearray(HEAD.pack(INDEX_MAGIC, len(plan.entries), len(plan.parts), plan.total))
     data += struct.pack("<%dQ" % len(plan.parts), *plan.parts)
@@ -185,45 +154,89 @@ def index_data(plan):
     return data
 
 
-def build(src, out, log=print):
-    """Makes out the pack of the folder src. Returns the sizes of its parts
-    and whether anything had to be written."""
-    if not os.path.isdir(src):
-        raise Error("%s is not a folder" % src)
-    plan = make_plan(list_folder(src))
-    if is_current(out, plan):
-        return plan.parts, False
+class Pack:
+    """The folder of a pack on this computer. `log` is told what is written."""
 
-    os.makedirs(out, exist_ok=True)
-    index, record = os.path.join(out, INDEX_NAME), os.path.join(out, RECORD_NAME)
-    for old in (index, record):   # first of all: an old index must not name new parts
-        if os.path.lexists(old):
-            os.remove(old)
-    log("romfs pack: %d files, %.2f GiB -> %s (%s)" % (
-        sum(not entry.folder for entry in plan.entries), plan.total / 2**30, out,
-        parts_text(len(plan.parts))))
-    write_parts(out, plan, data_pieces(src, plan), log)
-    for name in os.listdir(out):   # a larger pack was here before
-        if name.isdigit() and int(name) >= len(plan.parts):
-            os.remove(os.path.join(out, name))
+    def __init__(self, folder, log=print):
+        self.folder, self.log = folder, log
+        self.index = os.path.join(folder, INDEX_NAME)
+        self.record = os.path.join(folder, RECORD_NAME)
 
-    with open(index + UNFINISHED, "wb") as f:
-        f.write(index_data(plan))
-    os.replace(index + UNFINISHED, index)
-    with open(record, "w") as f:
-        json.dump({"source": os.path.abspath(src), "tree": fingerprint(plan.entries),
-                   "parts": plan.parts}, f)
-    return plan.parts, True
+    def update(self, src):
+        """Makes this the pack of the folder src. Returns the sizes of its
+        parts and whether anything had to be written."""
+        plan = make_plan(list_folder(src))
+        made_from = {"source": os.path.abspath(src), "tree": fingerprint(plan.entries),
+                     "parts": plan.parts}
+        if self.holds(made_from):
+            return plan.parts, False
+        self.clear()
+        self.log("romfs pack: %d files, %.2f GiB -> %s (%s)" % (
+            sum(not entry.folder for entry in plan.entries), plan.total / 2**30, self.folder,
+            parts_text(len(plan.parts))))
+        self.write_parts(plan, data_pieces(src, plan))
+        self.finish(plan, made_from)
+        return plan.parts, True
+
+    def holds(self, wanted):
+        """Whether the finished pack for this record is here already, made
+        from whichever folder."""
+        noted = None
+        with contextlib.suppress(OSError, ValueError), open(self.record) as f:
+            noted = json.load(f)
+        if not isinstance(noted, dict) or \
+                any(noted.get(name) != wanted[name] for name in ("tree", "parts")):
+            return False
+
+        def size(path):
+            return os.path.getsize(path) if os.path.isfile(path) else -1
+
+        return size(self.index) >= 0 and all(
+            size(os.path.join(self.folder, str(number))) == want
+            for number, want in enumerate(wanted["parts"]))
+
+    def clear(self):
+        """Ends what the folder says of the pack before: an old index must not
+        name new parts."""
+        os.makedirs(self.folder, exist_ok=True)
+        for old in (self.index, self.record):
+            if os.path.lexists(old):
+                os.remove(old)
+
+    def write_parts(self, plan, pieces):
+        waiting = memoryview(b"")
+        for number, size in enumerate(plan.parts):
+            final = os.path.join(self.folder, str(number))
+            with open(final + UNFINISHED, "wb") as f:
+                room = size
+                while room:
+                    if not waiting:
+                        waiting = memoryview(next(pieces))
+                    f.write(waiting[:room])
+                    taken = min(room, len(waiting))
+                    waiting, room = waiting[taken:], room - taken
+            os.replace(final + UNFINISHED, final)
+            self.log("romfs pack: part %d done (%d of %d)" % (number, number + 1, len(plan.parts)))
+
+    def finish(self, plan, made_from):
+        """The parts are there: the rest of a larger pack goes, then come the
+        index and, last, the record."""
+        for name in os.listdir(self.folder):
+            if name.isdigit() and int(name) >= len(plan.parts):
+                os.remove(os.path.join(self.folder, name))
+        with open(self.index + UNFINISHED, "wb") as f:
+            f.write(index_data(plan))
+        os.replace(self.index + UNFINISHED, self.index)
+        with open(self.record, "w") as f:
+            json.dump(made_from, f)
 
 
 # ---- reading ----
 
-def read_index(path):
-    """The part sizes and the entries (path, offset, size, is a folder) of an
-    index file. It refuses what the console refuses."""
-    with open(path, "rb") as f:
-        data = f.read()
-
+def check_index(data, path):
+    """The part sizes and the entries (path, offset, size, is a folder) that
+    the bytes of an index hold. It refuses what the console refuses; `path`
+    names the file in the error."""
     def need(good, text):
         if not good:
             raise Error("%s: %s" % (path, text))
@@ -253,13 +266,13 @@ def read_index(path):
     return parts, entries
 
 
-def main(argv):
+def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("romfs", help="the dump's romfs folder")
     parser.add_argument("out", help="the folder to put the pack in")
-    where = parser.parse_args(argv)
+    where = parser.parse_args()
     try:
-        parts, written = build(where.romfs, where.out)
+        parts, written = Pack(where.out).update(where.romfs)
     except (OSError, Error) as problem:
         sys.stderr.write("o2n_romfs_pack: error: %s\n" % problem)
         return 1
@@ -270,4 +283,4 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

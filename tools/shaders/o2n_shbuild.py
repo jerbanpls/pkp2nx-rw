@@ -47,7 +47,6 @@ without 'precise'. A shader that crashes uam or runs out of time is tried
 without 'precise'; a textureSize on a 3D texture and a compute shader with
 too many storage buffers are translated again. docs/usage.md, "Shader pack".
 """
-import contextlib
 import os
 import shutil
 import subprocess
@@ -78,7 +77,8 @@ GSFOLD = os.path.join(ROOT, "tools", "shaders", "o2n_gsfold.py")
 
 
 def read_extraction(opts):
-    """The table, the chosen keys and what is known of their bindings."""
+    """The jobs for the chosen keys, with what is known of their bindings, and
+    the listed keys that are not in the extraction."""
     opts.rows = rows = load_extract(opts.extract)
     keys, unknown = wanted(opts, rows)
     if unknown:
@@ -98,7 +98,7 @@ def read_extraction(opts):
     elif opts.gs_masks:
         print("o2n_shbuild: %d pass-through geometry shader(s) forward what %d program(s) of "
               "programs.tsv pass on" % (len(opts.gs_masks), programs), flush=True)
-    return rows, keys, unknown
+    return make_jobs(opts, rows, keys), unknown
 
 
 def announce_uam(opts, before):
@@ -154,16 +154,18 @@ def translate_changed(opts, jobs, fails, redo):
             redo.update(job["key"] for job in chosen)
         return bool(chosen)
 
+    def for_bindings(chosen, how):
+        # The saved list says what the GLSL was made with: saved before the next
+        # step, a stop there does not cost these translations.
+        if once_more(chosen, "o2n_shbuild: %d shader(s) translated again " + how):
+            save_jobs(opts, jobs)
+
     once_more(gs_stale(opts, [j for j in jobs if j["key"] not in fails]),
               "o2n_shbuild: %d geometry shader(s) translated again with their new layer or "
               "attribute fields")
     formats, notes = image_formats(opts, jobs)
-    if once_more(formats, "o2n_shbuild: %d shader(s) translated again with their bound image "
-                 "formats"):
-        save_jobs(opts, jobs)
-    if once_more(layer_clamps(opts, jobs), "o2n_shbuild: %d shader(s) translated again "
-                 "clamping the layer of a pitch-linear texture"):
-        save_jobs(opts, jobs)
+    for_bindings(formats, "with their bound image formats")
+    for_bindings(layer_clamps(opts, jobs), "clamping the layer of a pitch-linear texture")
     return notes
 
 
@@ -224,8 +226,7 @@ def build(opts):
         if os.path.isdir(work):
             take_up(work)
     opts.store = Store(opts.work)
-    rows, keys, unknown = read_extraction(opts)
-    jobs = make_jobs(opts, rows, keys)
+    jobs, unknown = read_extraction(opts)
     fails, redo = translate_new(opts, jobs)
     image_notes = translate_changed(opts, jobs, fails, redo)
 
@@ -236,13 +237,16 @@ def build(opts):
     picked = {}
     if opts.second:
         picked = second_version(opts, jobs, comp, fails, redo | retried)
-    jobs = jobs + build_swaps(opts, jobs, comp, fails)
+    # Last, since they take over the bindings of the shaders they replace.
+    ours = build_swaps(opts, jobs, comp, fails)
 
     opts.store.close()
 
-    complete = write_reports(opts, jobs, comp, fails, retried, picked, unknown, image_notes)
-    with contextlib.suppress(OSError):
-        os.rmdir(os.path.join(opts.work, "tmp"))
+    complete = write_reports(opts, jobs + ours, comp, fails, retried, picked, unknown,
+                             image_notes)
+    scratch = os.path.join(opts.work, "tmp")
+    if os.path.isdir(scratch) and not os.listdir(scratch):
+        os.rmdir(scratch)
     if opts.pack:
         write_pack(opts, picked)
     # On disk before returning: a machine that powers down right after (WSL

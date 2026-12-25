@@ -16,6 +16,7 @@ older uam must be identifiable (--o2n-id, changes.json or the newer one's
 .history). Compiles run as in a build, without register caps. Exit status 1
 if there is a miss."""
 import collections
+import contextlib
 import gzip
 import hashlib
 import json
@@ -23,7 +24,9 @@ import os
 import sys
 import tempfile
 import types
+import zlib
 
+# Isolated Python (-I) does not put a script's folder on the path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import o2n_shbuild as sb  # noqa: E402
 from o2n_shb_store import GLSL, NOTE, Store  # noqa: E402
@@ -31,18 +34,24 @@ from o2n_shb_store import GLSL, NOTE, Store  # noqa: E402
 OUTCOMES = ("kept, same", "picked, differs", "picked, same", "old failed", "missed")
 
 
-def sources(work):
-    """Distinct sources of a work dir by hash: (stage, GLSL, first key)."""
+def read_source(store, key):
+    """(stage, GLSL) of a shader; None if its entry is damaged, which is for the
+    next build to find, or if uam does not compile its stage."""
+    with contextlib.suppress(ValueError, LookupError, TypeError, OSError, EOFError, zlib.error):
+        stage = json.loads(store.get(key, NOTE) or b"")["stage"]
+        text = gzip.decompress(store.get(key, GLSL))
+        return (stage, text) if stage in sb.UAM_STAGE else None
+    return None
+
+
+def sources(*folders):
+    """Distinct sources of the folders by hash: (stage, GLSL, first key)."""
     found = {}
-    for folder in (work, os.path.join(work, "b")):
+    for folder in folders:
         with Store(folder) as store:
             for key in store.keys(GLSL):
-                try:
-                    stage = json.loads(store.get(key, NOTE) or b"")["stage"]
-                    text = gzip.decompress(store.get(key, GLSL))
-                except (OSError, ValueError, KeyError):
-                    continue
-                if stage in sb.UAM_STAGE:
+                stage, text = read_source(store, key) or (None, None)
+                if stage:
                     found.setdefault(hashlib.sha1(text).hexdigest(), (stage, text, key))
     return found
 
@@ -93,22 +102,21 @@ class Pair:
 
 
 def arguments(argv):
-    jobs, limit = sb.default_jobs(), 0
-    while len(argv) > 1 and argv[0] in ("-j", "--limit"):
-        option, value = argv[0], int(argv[1])
+    """(processes at once, sources of each folder or 0 for all, older uam,
+    newer uam, folders)"""
+    options = {"-j": sb.default_jobs(), "--limit": 0}
+    while len(argv) > 1 and argv[0] in options:
+        options[argv[0]] = int(argv[1])
         argv = argv[2:]
-        if option == "-j":
-            jobs = value
-        else:
-            limit = value
     if len(argv) < 3:
         sys.exit(__doc__)
-    return jobs, limit, argv[0], argv[1], argv[2:]
+    return (*options.values(), argv[0], argv[1], argv[2:])
 
 
 def check_work(pair, work, guard, limit):
     """Prints a work dir's counts; its number of misses."""
-    items = sorted(sources(work).items(), key=lambda entry: len(entry[1][1]))
+    found = sources(work, os.path.join(work, "b"))
+    items = sorted(found.items(), key=lambda entry: len(entry[1][1]))
     items = items[:limit] if limit else items
     outcomes = [outcome for _item, outcome in guard.each(
         items, lambda item: sb.compile_memory(len(item[1][1])), pair.check)]
@@ -123,24 +131,26 @@ def check_work(pair, work, guard, limit):
 
 
 def stop_unless_checkable(new_uam, old_uam, tmp, guard):
-    """The newer compiler, the older binary's hash and version, and the rules
-    between them; ends the run where there is nothing to check."""
+    """The newer compiler and the older binary's hash and version; ends the run
+    with the reason where the rules between the two cannot be checked."""
     newer = compiler(new_uam, tmp, guard)
-    target = newer.uam_id
-    if not target:
-        sys.exit("%s prints no source id (--o2n-id): build it with "
-                 "scripts/build-shader-tools.sh" % new_uam)
     binary = sb.file_hash([old_uam])
     version = newer.changes.id_of(binary, sb.uam_source_id(old_uam))
-    if not version:
-        sys.exit("%s (binary %s): its version is not known (changes.json binaries, %s.history)"
-                 % (old_uam, binary, new_uam))
     between = newer.changes.steps(version)
-    if between is None:
-        sys.exit("from %s to %s a change has no rule (or a version is not listed): every "
-                 "shader is compiled again, nothing to check" % (version, target))
-    print("o2n_uamcheck: %s -> %s, %d change(s)" % (version, target, len(between)), flush=True)
-    return newer, binary, version
+    if between is not None:
+        print("o2n_uamcheck: %s -> %s, %d change(s)" % (version, newer.uam_id, len(between)),
+              flush=True)
+        return newer, binary, version
+    if not newer.uam_id:
+        why = "%s prints no source id (--o2n-id): build it with scripts/build-shader-tools.sh" % (
+            new_uam)
+    elif not version:
+        why = "%s (binary %s): its version is not known (changes.json binaries, %s.history)" % (
+            old_uam, binary, new_uam)
+    else:
+        why = ("from %s to %s a change has no rule (or a version is not listed): every shader is "
+               "compiled again, nothing to check" % (version, newer.uam_id))
+    sys.exit(why)
 
 
 def main():

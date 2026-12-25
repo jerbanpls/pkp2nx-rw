@@ -9,7 +9,7 @@ standard library.
 Its output is the engine's JSON lines (o2n_engine.py): "hello", then any
 number of "log" and "progress", one "result" or "error", and "end".
 
-usage: o2n_fetch.py <command> [args]
+usage: o2n_fetch.py COMMAND ..., with one of these:
 
   hello
   repo <owner/repo>
@@ -54,22 +54,32 @@ import urllib.parse
 import urllib.request
 import zipfile
 
-PROTOCOL = "1.1"
-VERSION = "1.1"
+# What "hello" says of this program. The app goes by the protocol: it refuses
+# another number before the dot.
+ABOUT = {"protocol": "1.1", "engine": "o2n-fetch", "version": "1.1"}
 UA = "Ounce2NX-desktop"  # says nothing about the player or the computer
+API_JSON = "application/vnd.github+json"
 
+# The records in a checkout: where it came from (engine_core.py and the app
+# read it too), and which tools were put into it.
 SOURCE_FILE = ".o2n-source.json"
+TOOLKIT_FILE = "external/toolkit.json"
 PAYLOAD_FILE = "payload.json"
 COMPLETE_FILE = ".o2n-complete"  # in the copy of the app's Python once it is whole
 ENGINE_PATH = ("tools", "engine", "o2n_engine.py")
-TOOLKIT_FILE = os.path.join("external", "toolkit.json")
-# A toolkit without these is useless; a toolkit holds nothing outside these.
+# What the interpreter is called in the app's copy of Python.
+PYTHON = ("python.exe",) if os.name == "nt" else ("bin", "python3")
+
+TOOLKIT_ASSET = "pkp2nx-toolkit-%s-%s.zip"  # system, processor
+# A toolkit without these files is useless.
 TOOLKIT_CRITICAL = ("build/pkp2nx-game.nso", "build/PKP2NX.nro",
                     "build/PKP2NX-Rescue.nro", "build/switch-files.json")
+# It may write to these folders of a checkout, and so not over the source.
 TOOLKIT_DIRS = ("build/", "external/bin/", "external/xlate/")
 
-MAX_ENTRIES = 100000
-MAX_UNPACKED = 4 << 30
+# No archive of ours comes near these; a source archive has about 5000 entries.
+MAX_ENTRIES = 100_000
+MAX_UNPACKED = 4 << 30  # bytes
 CHUNK = 64 * 1024
 PROGRESS_EVERY = 0.25  # seconds
 
@@ -80,6 +90,7 @@ APP_ASSETS = {("windows", "x86_64"): "PKP2NX-windows-x86_64.zip",
               ("macos", "arm64"): "PKP2NX-macos-arm64.zip"}
 
 COMMIT_RE = re.compile(r"[0-9a-f]{40}")
+REPOSITORY_RE = re.compile(r"([\w.-]+)/([\w.-]+)", re.ASCII)
 PLAIN_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+\-]*")
 SUM_LINE_RE = re.compile(r"([0-9a-fA-F]{64})\s+\*?(\S+)\s*")
 VERSION_RE = re.compile(r"v?PKP(\d+(?:\.\d+){0,3})(?:-pre(\d+))?")
@@ -99,15 +110,26 @@ class Failure(Exception):
         self.fix = fix
 
 
-def emit(kind, **fields):
-    line = {"t": kind}
-    line.update(fields)
-    OUT.write(json.dumps(line, ensure_ascii=False) + "\n")
-    OUT.flush()
+def emit(t, **fields):
+    """One line for the app, which reads them while the command runs."""
+    print(json.dumps({"t": t, **fields}, ensure_ascii=False), file=OUT, flush=True)
 
 
-def progress(task, done, total, unit, text):
-    emit("progress", task=task, done=done, total=total, unit=unit, text=text)
+class Meter:
+    """The "progress" lines of one task."""
+
+    def __init__(self, task, text, unit=""):
+        self.task, self.text, self.unit = task, text, unit
+        self.next_line = 0.0
+
+    def show(self, done, total):
+        emit("progress", task=self.task, done=done, total=total, unit=self.unit, text=self.text)
+
+    def tick(self, done, total):
+        """A line, unless there was one just now."""
+        if time.time() >= self.next_line:
+            self.show(done, total)
+            self.next_line = time.time() + PROGRESS_EVERY
 
 
 # --- Small helpers ------------------------------------------------------------
@@ -119,22 +141,9 @@ def system_tag():
     return name, MACHINES.get(machine, machine)
 
 
-def toolkit_asset():
-    return "pkp2nx-toolkit-%s-%s.zip" % system_tag()
-
-
 def app_asset():
     """The desktop app's release file for this system, or None."""
     return APP_ASSETS.get(system_tag())
-
-
-def check_repo_name(name):
-    """[owner, name] of "owner/name"."""
-    parts = (name or "").split("/")
-    if len(parts) == 2 and ".." not in name and \
-            all(re.fullmatch(r"[\w.-]+", part, re.ASCII) for part in parts):
-        return parts
-    raise Failure("usage", "A GitHub repository is written owner/name, not %r." % name)
 
 
 def user_path(path):
@@ -218,32 +227,28 @@ def http_failure(err, url):
     return Failure("http_error", "GitHub answered %d for %s." % (err.code, page))
 
 
-def request(url, accept="application/vnd.github+json"):
-    """The open reply to a GET."""
-    question = urllib.request.Request(url)
-    question.add_header("User-Agent", UA)
-    question.add_header("Accept", accept)
+def request(url, accept):
+    """The open reply to a GET that wants `accept`, a content type."""
+    question = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": accept})
     try:
         return urllib.request.urlopen(question, timeout=60)
+    except urllib.error.HTTPError as answer:
+        raise http_failure(answer, url)
+    except urllib.error.URLError as e:
+        cause = e.reason
     except OSError as e:
-        if isinstance(e, urllib.error.HTTPError):
-            raise http_failure(e, url)
-        cause = e.reason if isinstance(e, urllib.error.URLError) else e
-        raise Failure("network", "GitHub could not be reached (%s)." % cause,
-                      "Is this computer online? Then try again later.")
+        cause = e
+    raise Failure("network", "GitHub could not be reached (%s)." % cause,
+                  "Is this computer online? Then try again later.")
 
 
-def get_json(path):
-    with request(api_base() + path) as reply:
-        text = reply.read()
+def json_of(reply, path):
+    """What GitHub's reply for `path` says."""
+    said = reply.read()
     try:
-        return json.loads(text.decode("utf-8"))
+        return json.loads(said.decode("utf-8"))
     except ValueError as e:
         raise Failure("bad_answer", "GitHub sent something other than JSON for %s." % path) from e
-
-
-def repo_api(owner, name, rest=""):
-    return get_json("/repos/%s/%s%s" % (owner, name, rest))
 
 
 def quoted(ref):
@@ -259,12 +264,12 @@ def blocks_of(reply):
         raise ValueError(e) from e
 
 
-def download(url, dest, task, text):
+def download(url, dest, meter):
     """Streams url into dest and returns (size, sha256). A download shorter or
     longer than the announced length is refused."""
     digest = hashlib.sha256()
-    size, next_report = 0, 0.0
-    with request(url, accept="application/octet-stream") as reply, open(dest, "wb") as out:
+    size = 0
+    with request(url, "application/octet-stream") as reply, open(dest, "wb") as out:
         announced = reply.headers.get("Content-Length") or ""
         expected = int(announced) if announced.isdigit() else 0
         try:
@@ -272,23 +277,22 @@ def download(url, dest, task, text):
                 out.write(block)
                 digest.update(block)
                 size += len(block)
-                if time.time() >= next_report:
-                    progress(task, size, expected, "bytes", text)
-                    next_report = time.time() + PROGRESS_EVERY
+                meter.tick(size, expected)
             if size != (expected or size):
                 raise ValueError("%d of %d bytes" % (size, expected))
         except ValueError as e:
-            raise Failure("incomplete", "Not all of %s arrived (%s)." % (text, e), "Try again.")
-    progress(task, size, size, "bytes", text)
+            raise Failure("incomplete", "Not all of %s arrived (%s)." % (meter.text, e),
+                          "Try again.")
+    meter.show(size, size)
     return size, digest.hexdigest()
 
 
 # --- Archives -----------------------------------------------------------------
 
 def opened(archive, *failure):
-    """A zip file, or the Failure with these words if it is none."""
+    """The Archive in a file, or the Failure with these words if it is none."""
     try:
-        return zipfile.ZipFile(archive)
+        return Archive(archive)
     except zipfile.BadZipFile:
         raise Failure(*failure)
 
@@ -305,35 +309,40 @@ def safe_name(name):
     return parts
 
 
-def check_entries(zf):
-    """All entries of the archive, after its limits, names and types passed."""
-    entries = zf.infolist()
-    if len(entries) > MAX_ENTRIES:
-        raise Failure("unsafe_archive", "The archive holds %d entries." % len(entries))
-    if sum(entry.file_size for entry in entries) > MAX_UNPACKED:
-        raise Failure("unsafe_archive",
-                      "The archive unpacks to more than %d GiB." % (MAX_UNPACKED >> 30))
-    for entry in entries:
-        safe_name(entry.filename)
-        if stat.S_ISLNK(entry.external_attr >> 16):
-            raise Failure("unsafe_archive", "The archive holds a link: %r." % entry.filename)
-    return entries
+class Archive(zipfile.ZipFile):
+    """A zip file from elsewhere: contents() first, then put_into() with what
+    it gave. So nothing is written before everything was looked at."""
 
+    def contents(self):
+        """[(path parts, entry)] of all entries. A Failure if one of them, or
+        the archive as a whole, is not to be unpacked."""
+        entries = self.infolist()
+        if len(entries) > MAX_ENTRIES:
+            raise Failure("unsafe_archive", "The archive holds %d entries." % len(entries))
+        if sum(entry.file_size for entry in entries) > MAX_UNPACKED:
+            raise Failure("unsafe_archive",
+                          "The archive unpacks to more than %d GiB." % (MAX_UNPACKED >> 30))
+        found = []
+        for entry in entries:
+            found.append((safe_name(entry.filename), entry))
+            if stat.S_ISLNK(entry.external_attr >> 16):
+                raise Failure("unsafe_archive", "The archive holds a link: %r." % entry.filename)
+        return found
 
-def unpack(zf, infos, into, strip=0):
-    """Writes checked entries below `into` without their first `strip` parts.
-    A file that is there already is an error."""
-    for entry in infos:
-        path = os.path.join(into, *safe_name(entry.filename)[strip:])
-        if entry.is_dir():
-            os.makedirs(path, exist_ok=True)
-        elif path != into:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with zf.open(entry) as data, open(path, "xb") as out:
-                shutil.copyfileobj(data, out, CHUNK)
-            may_run = entry.external_attr >> 16 & 0o111
-            if os.name == "posix":
-                os.chmod(path, 0o755 if may_run else 0o644)
+    def put_into(self, folder, contents):
+        """Writes the entries of `contents` to their paths below the folder. A
+        file that is there already is an error."""
+        for parts, entry in contents:
+            path = os.path.join(folder, *parts)
+            if entry.is_dir():
+                os.makedirs(path, exist_ok=True)
+            elif parts:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with self.open(entry) as data, open(path, "xb") as out:
+                    shutil.copyfileobj(data, out, CHUNK)
+                may_run = entry.external_attr >> 16 & 0o111
+                if os.name == "posix":
+                    os.chmod(path, 0o755 if may_run else 0o644)
 
 
 # --- Source -------------------------------------------------------------------
@@ -344,33 +353,34 @@ def recorded_commit(checkout):
     return None if record is None else record.get("commit")
 
 
-def source_entries(zf, sha):
-    """The entries of a source archive that is whole, of commit `sha`, and one
-    folder."""
+def source_contents(zf, sha):
+    """What is in the one folder of a source archive that is whole and of
+    commit `sha`."""
     # GitHub and "git archive" put the commit into the archive's comment.
     named = zf.comment.decode("ascii", "replace").strip()
     if named != sha:
         raise Failure("bad_archive", "The archive is of commit %s; it should be %s."
                       % (named or "(none)", sha))
-    entries = check_entries(zf)
-    if len({parts[0] for parts in (safe_name(e.filename) for e in entries) if parts}) != 1:
+    contents = zf.contents()
+    if len({parts[0] for parts, _ in contents if parts}) != 1:
         raise Failure("bad_archive", "A source archive has one folder; this one does not.")
     damaged = zf.testzip()
     if damaged:
         raise Failure("bad_archive", "%s in the archive is damaged." % damaged, "Try again.")
-    return entries
+    return [(parts[1:], entry) for parts, entry in contents]
 
 
-def install_source(archive, sha, target, work, record, what):
-    """Unpacks the archive of commit `sha` as the checkout `target`, by way of
-    `work` (a folder on the same drive), and records `record` in it."""
+def install_source(archive, about, target, work, what):
+    """Makes the checkout `target` of a source archive. `about` goes into its
+    record and names the commit; `work` is a folder on the target's drive,
+    `what` the source's name in a message."""
     fresh = os.path.join(work, "checkout")
     with opened(archive, "bad_archive", "The source archive is damaged.", "Try again.") as zf:
-        unpack(zf, source_entries(zf, sha), fresh, strip=1)
+        zf.put_into(fresh, source_contents(zf, about["commit"]))
     if not os.path.isfile(os.path.join(fresh, *ENGINE_PATH)):
         raise Failure("not_ounce2nx", "%s has no %s, so this app cannot work with it."
                       % (what, "/".join(ENGINE_PATH)))
-    write_json(os.path.join(fresh, SOURCE_FILE), dict(record, fetched=stamp()))
+    write_json(os.path.join(fresh, SOURCE_FILE), dict(about, fetched=stamp()))
     os.rename(fresh, target)
 
 
@@ -394,9 +404,9 @@ def check_manifest(manifest, asset, commit):
                       % (asset, manifest.get("os"), manifest.get("arch")))
 
 
-def check_file_list(entries, listed, asset):
+def check_file_list(contents, listed, asset):
     """Archive and manifest must name the same files, all in allowed places."""
-    present = {"/".join(safe_name(e.filename)) for e in entries if not e.is_dir()}
+    present = {"/".join(parts) for parts, entry in contents if not entry.is_dir()}
     for name in sorted(present - {"manifest.json"}):
         if not name.startswith(TOOLKIT_DIRS):
             raise Failure("unsafe_archive", "%s holds %s, outside %s."
@@ -414,12 +424,13 @@ def install_toolkit(archive, want, digest, checkout, src, work):
     checkout. Returns their names. `src` has the checkout's commit and ref."""
     fresh = os.path.join(work, "toolkit")
     with opened(archive, "bad_toolkit", "%s is damaged." % want) as zf:
-        entries = check_entries(zf)
+        contents = zf.contents()
         manifest = read_manifest(zf, want)
         check_manifest(manifest, want, src["commit"])
         hashes = manifest.get("files") or {}
-        check_file_list(entries, hashes, want)
-        unpack(zf, [e for e in entries if e.filename != "manifest.json"], fresh)
+        check_file_list(contents, hashes, want)
+        zf.put_into(fresh, [(parts, entry) for parts, entry in contents
+                            if entry.filename != "manifest.json"])
 
     # {name: (where it is, where it goes)}. Every hash is checked before the first file moves.
     moves = {name: [os.path.join(top, *name.split("/")) for top in (fresh, checkout)]
@@ -469,6 +480,7 @@ def toolkit_installed(target, sha, digest):
 
 def copy_python(source, dest):
     """The folder source as dest, with progress lines."""
+    meter = Meter("python", "Copying Python", "files")
     total = sum(len(files) for _, _, files in os.walk(source))
     copied = 0
 
@@ -477,35 +489,40 @@ def copy_python(source, dest):
         shutil.copy2(*pair)
         copied += 1
         if copied % 250 == 0:
-            progress("python", copied, total, "files", "Copying Python")
+            meter.show(copied, total)
 
-    progress("python", 0, total, "files", "Copying Python")
+    meter.show(0, total)
     shutil.copytree(source, dest, symlinks=True, copy_function=copy_one)
     return total
 
 
-def install_python(payload, parent, name):
-    """Copies the payload's Python to <parent>/python/<name>, unless a finished
-    copy is there; returns the interpreter's path."""
+def install_python(carried, final):
+    """Makes `final` a copy of the Python that the app carries."""
+    place, name = os.path.split(final)
+    os.makedirs(place, exist_ok=True)
+    with scratch_dir(".o2n-python-", place) as work:
+        fresh = os.path.join(work, "copy")
+        total = copy_python(carried, fresh)
+        with open(os.path.join(fresh, COMPLETE_FILE), "w") as f:
+            print(name, file=f)
+        if os.path.exists(final):  # left over from a copy that was cut off
+            shutil.rmtree(final)
+        os.rename(fresh, final)
+    Meter("python", "Python copied", "files").show(total, total)
+
+
+def own_python(payload, name, place):
+    """The interpreter of <place>/<name>, which is the app's own Python. It is
+    copied there from the payload if no finished copy is there yet."""
     if not (isinstance(name, str) and PLAIN_NAME_RE.fullmatch(name)):
         raise Failure("bad_payload", "%s does not say which Python the app has." % PAYLOAD_FILE)
-    program = os.path.join(*(("python.exe",) if os.name == "nt" else ("bin", "python3")))
-    carried, place = os.path.join(payload, "python"), os.path.join(parent, "python")
-    if not os.path.isfile(os.path.join(carried, program)):
+    carried, final = os.path.join(payload, "python"), os.path.join(place, name)
+    if not os.path.isfile(os.path.join(carried, *PYTHON)):
         raise Failure("bad_payload", "The app has lost its Python.", "Download the app again.")
-    final = os.path.join(place, name)
-    if not all(os.path.isfile(os.path.join(final, file)) for file in (COMPLETE_FILE, program)):
-        os.makedirs(place, exist_ok=True)
-        with scratch_dir(".o2n-python-", place) as work:
-            fresh = os.path.join(work, "copy")
-            total = copy_python(carried, fresh)
-            with open(os.path.join(fresh, COMPLETE_FILE), "w") as f:
-                print(name, file=f)
-            if os.path.exists(final):  # left over from a copy that was cut off
-                shutil.rmtree(final)
-            os.rename(fresh, final)
-            progress("python", total, total, "files", "Python copied")
-    return os.path.join(final, program)
+    program = os.path.join(final, *PYTHON)
+    if not (os.path.isfile(program) and os.path.isfile(os.path.join(final, COMPLETE_FILE))):
+        install_python(carried, final)
+    return program
 
 
 def payload_file(payload, doc, key):
@@ -528,7 +545,7 @@ def read_payload(payload):
         raise Failure("no_payload", "The app was made without a version to install.")
     if not isinstance(doc, dict) or not COMMIT_RE.fullmatch(str(doc.get("commit"))):
         raise Failure("bad_payload", "%s does not say which commit the app has." % PAYLOAD_FILE)
-    check_repo_name("%s/%s" % (doc.get("owner"), doc.get("repo")))
+    GitHub("%s/%s" % (doc.get("owner"), doc.get("repo")))  # both go into names of folders
     ref = doc.get("ref")
     return dict(doc, ref=ref if ref and isinstance(ref, str) else doc["commit"])
 
@@ -540,7 +557,7 @@ def cmd_bundled(payload, parent):
     doc = read_payload(payload)
     commit = doc["commit"]
     source, toolkit = (payload_file(payload, doc, key) for key in ("source", "toolkit"))
-    python = install_python(payload, parent, doc.get("python"))
+    python = own_python(payload, doc.get("python"), os.path.join(parent, "python"))
 
     checkouts = os.path.join(parent, "checkouts")
     target = os.path.join(checkouts, doc["repo"] + "-" + commit[:12])
@@ -550,14 +567,14 @@ def cmd_bundled(payload, parent):
                       "Delete that folder.")
     if not there:
         os.makedirs(checkouts, exist_ok=True)
-        progress("source", 0, 0, "", "Unpacking the source")
+        Meter("source", "Unpacking the source").show(0, 0)
         about = {key: doc[key] for key in ("owner", "repo", "ref", "commit")}
         about.update(origin="app", archive_sha256=doc["source_sha256"],
                      archive_size=os.path.getsize(source))
         with scratch_dir(".o2n-app-", checkouts) as work:
-            install_source(source, commit, target, work, about, "The app's source")
+            install_source(source, about, target, work, "The app's source")
     if not toolkit_installed(target, commit, doc["toolkit_sha256"]):
-        progress("toolkit", 0, 0, "", "Unpacking the tools")
+        Meter("toolkit", "Unpacking the tools").show(0, 0)
         with scratch_dir(".o2n-toolkit-", target) as work:
             install_toolkit(toolkit, os.path.basename(toolkit), doc["toolkit_sha256"], target,
                             doc, work)
@@ -570,10 +587,17 @@ class GitHub:
     """One repository, by its name "owner/name"."""
 
     def __init__(self, repository):
-        self.owner, self.name = check_repo_name(repository)
+        written = REPOSITORY_RE.fullmatch(repository or "")
+        if not written or ".." in repository:
+            raise Failure("usage", "A GitHub repository is written owner/name, not %r."
+                          % repository)
+        self.owner, self.name = written.groups()
 
     def get(self, rest=""):
-        return repo_api(self.owner, self.name, rest)
+        """What the API answers about the repository, or about a part of it."""
+        path = "/repos/%s/%s%s" % (self.owner, self.name, rest)
+        with request(api_base() + path, API_JSON) as reply:
+            return json_of(reply, path)
 
     def recent(self):
         """Its last releases, drafts too."""
@@ -592,7 +616,7 @@ def assets_by_name(release):
 def cmd_repo(repository):
     github = GitHub(repository)
     branch = github.get().get("default_branch")
-    kit = toolkit_asset()
+    kit = TOOLKIT_ASSET % system_tag()
     rows = []
     for release in github.recent():
         if release.get("draft"):
@@ -631,11 +655,11 @@ def cmd_source(repository, ref, parent):
         os.makedirs(parent, exist_ok=True)
         with scratch_dir(".o2n-fetch-", parent) as work:
             packed = os.path.join(work, "source.zip")
-            size, digest = download("%s/%s/%s/zip/%s" % (codeload_base(), github.owner, github.name,
-                                                         commit), packed, "source", "the source")
-            install_source(packed, commit, target, work, {
+            url = "%s/%s/%s/zip/%s" % (codeload_base(), github.owner, github.name, commit)
+            size, digest = download(url, packed, Meter("source", "the source", "bytes"))
+            install_source(packed, {
                 "owner": github.owner, "repo": github.name, "ref": ref, "commit": commit,
-                "archive_sha256": digest, "archive_size": size}, label)
+                "archive_sha256": digest, "archive_size": size}, target, work, label)
     return {"dir": target, "commit": commit, "existing": there}
 
 
@@ -821,7 +845,7 @@ def cmd_app_update(repository, version, parent, testing=False, key=PROD_KEY):
         dest = os.path.join(folder, filename)
         if filename == want:  # takes its name only once it is verified
             dest += ".part"
-        return dest, download(asset_url(assets[filename]), dest, "app", text)[1]
+        return dest, download(asset_url(assets[filename]), dest, Meter("app", text, "bytes"))[1]
 
     lists = [fetch(n, n)[0] for n in ("SHA256SUMS", "SHA256SUMS.sig")]
     sums_bytes, signature = map(read_bytes, lists)
@@ -869,21 +893,25 @@ def run(argv):
     return command(*given, **options)
 
 
-def main(argv):
-    emit("hello", protocol=PROTOCOL, engine="o2n-fetch", version=VERSION,
-         platform="-".join(system_tag()))
-    kind = "error"
+def outcome(argv):
+    """What the command's last line but one says: its type and its fields."""
     try:
-        answer = {"data": run(argv)}
-        kind = "result"
+        return "result", {"data": run(argv)}
     except Failure as failure:
-        answer = {"code": failure.code, "text": failure.text, "fix": failure.fix}
+        return "error", {"code": failure.code, "text": failure.text, "fix": failure.fix}
     except Exception as crash:  # the app must get JSON, never a traceback
-        answer = {"code": "internal", "text": "%s: %s" % (type(crash).__name__, crash), "fix": ""}
-    emit(kind, **answer)
-    emit("end", ok=kind == "result")
-    return 0 if kind == "result" else 1
+        return "error", {"code": "internal", "text": "%s: %s" % (type(crash).__name__, crash),
+                         "fix": ""}
+
+
+def main():
+    emit("hello", **ABOUT, platform="-".join(system_tag()))
+    kind, fields = outcome(sys.argv[1:])
+    emit(kind, **fields)
+    good = kind == "result"
+    emit("end", ok=good)
+    return int(not good)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

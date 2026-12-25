@@ -9,15 +9,23 @@ using Ryujinx.Graphics.Shader.IntermediateRepresentation;
 using Ryujinx.Graphics.Shader.Translation.Optimizations;
 using System;
 using System.Collections.Generic;
-using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 
-static class HalfLaneTest
+sealed class HalfLaneTest
 {
+    const int Values = 200000;
+
+    readonly Generator _generator = new();
+    int _known;  // halves that the fold named an origin of
+    int _wrong;
+
     // A value of the random program and the bits it holds at run time
     readonly record struct Word(Operand Operand, uint Bits);
 
     sealed class Generator
     {
+        // What a program masks with: the lower half, the upper half, nothing. The rest are random bits.
+        static readonly uint[] _masks = [0xffff, 0xffff0000, 0];
+
         // A fixed seed: the same values on every run
         readonly Random _random = new(20261130);
         readonly Dictionary<Operand, float> _floats = new();
@@ -42,10 +50,10 @@ static class HalfLaneTest
         {
             if (OneIn(3))
             {
-                return ConstF(AnyFloat());
+                return OperandHelper.ConstF(AnyFloat());
             }
 
-            Operand o = Local();
+            Operand o = OperandHelper.Local();
             _floats[o] = AnyFloat();
 
             return o;
@@ -53,13 +61,13 @@ static class HalfLaneTest
 
         static Word Emit(Instruction instruction, uint bits, params Operand[] sources)
         {
-            Operand dest = Local();
+            Operand dest = OperandHelper.Local();
             _ = new Operation(instruction, dest, sources);
 
             return new Word(dest, bits);
         }
 
-        static Word Constant(uint bits) => new(Const((int)bits), bits);
+        static Word Constant(uint bits) => new(OperandHelper.Const((int)bits), bits);
 
         Word Packed()
         {
@@ -79,13 +87,12 @@ static class HalfLaneTest
             return Constant(HalfBits(AnyFloat()) | (uint)HalfBits(AnyFloat()) << 16);
         }
 
-        uint AnyMask() => _random.Next(4) switch
+        uint AnyMask()
         {
-            0 => 0xffffu,
-            1 => 0xffff0000u,
-            2 => 0u,
-            _ => AnyBits(),
-        };
+            int choice = _random.Next(_masks.Length + 1);
+
+            return choice < _masks.Length ? _masks[choice] : AnyBits();
+        }
 
         Word Masked(int depth)
         {
@@ -112,7 +119,7 @@ static class HalfLaneTest
             Word x = Any(depth);
             int by = Distance();
 
-            return Emit(Instruction.ShiftLeft, x.Bits << by, x.Operand, Const(by));
+            return Emit(Instruction.ShiftLeft, x.Bits << by, x.Operand, OperandHelper.Const(by));
         }
 
         Word ShiftedDown(int depth)
@@ -121,8 +128,8 @@ static class HalfLaneTest
             int by = Distance();
 
             return OneIn(2)
-                ? Emit(Instruction.ShiftRightS32, (uint)((int)x.Bits >> by), x.Operand, Const(by))
-                : Emit(Instruction.ShiftRightU32, x.Bits >> by, x.Operand, Const(by));
+                ? Emit(Instruction.ShiftRightS32, (uint)((int)x.Bits >> by), x.Operand, OperandHelper.Const(by))
+                : Emit(Instruction.ShiftRightU32, x.Bits >> by, x.Operand, OperandHelper.Const(by));
         }
 
         (int Offset, int Count) Field()
@@ -139,7 +146,8 @@ static class HalfLaneTest
             (int offset, int count) = Field();
             uint bits = (x.Bits >> offset) & ((1u << count) - 1);
 
-            return Emit(Instruction.BitfieldExtractU32, bits, x.Operand, Const(offset), Const(count));
+            return Emit(Instruction.BitfieldExtractU32, bits, x.Operand,
+                        OperandHelper.Const(offset), OperandHelper.Const(count));
         }
 
         Word Inserted(int depth)
@@ -149,7 +157,8 @@ static class HalfLaneTest
             uint mask = ((1u << count) - 1) << offset;
             uint bits = (into.Bits & ~mask) | ((from.Bits << offset) & mask);
 
-            return Emit(Instruction.BitfieldInsert, bits, into.Operand, from.Operand, Const(offset), Const(count));
+            return Emit(Instruction.BitfieldInsert, bits, into.Operand, from.Operand,
+                        OperandHelper.Const(offset), OperandHelper.Const(count));
         }
 
         Word Copied(int depth)
@@ -186,41 +195,40 @@ static class HalfLaneTest
 
     static bool IsNaN(ushort half) => (half & 0x7c00) == 0x7c00 && (half & 0x3ff) != 0;
 
-    public static int Run()
+    public static int Run() => new HalfLaneTest().CheckAll();
+
+    int CheckAll()
     {
-        const int Values = 200000;
-
-        var generator = new Generator();
-        int known = 0;
-        int wrong = 0;
-
         for (int i = 0; i < Values; i++)
         {
-            Word word = generator.Any(generator.Depth());
-
-            for (int lane = 0; lane < 2; lane++)
-            {
-                Operand fold = HalfFloats.FindOrigin(word.Operand, lane);
-
-                if (fold == null)
-                {
-                    continue;
-                }
-
-                known++;
-                ushort want = (ushort)(word.Bits >> (16 * lane));
-                ushort got = HalfBits(generator.FloatOf(fold));
-
-                // A NaN constant half may come back with another payload.
-                if (got != want && !(IsNaN(want) && IsNaN(got)) && wrong++ < 10)
-                {
-                    Console.Error.WriteLine($"halflane: {(lane == 0 ? "low" : "high")} half of value {i}: {want:x4}, but folded to {got:x4}");
-                }
-            }
+            Word word = _generator.Any(_generator.Depth());
+            Check(word, 0, $"low half of value {i}");
+            Check(word, 1, $"high half of value {i}");
         }
 
-        Console.WriteLine($"halflane: {Values} values, {known} halves known, {wrong} wrong");
+        Console.WriteLine($"halflane: {Values} values, {_known} halves known, {_wrong} wrong");
 
-        return wrong == 0 && known > Values / 4 ? 0 : 1;
+        return _wrong == 0 && _known > Values / 4 ? 0 : 1;
+    }
+
+    // Asks for the origin of a half. None is a fair answer.
+    void Check(Word word, int lane, string name)
+    {
+        Operand origin = HalfFloats.FindOrigin(word.Operand, lane);
+
+        if (origin == null)
+        {
+            return;
+        }
+
+        _known++;
+        ushort want = (ushort)(word.Bits >> (16 * lane));
+        ushort got = HalfBits(_generator.FloatOf(origin));
+
+        // A NaN constant half may come back with another payload.
+        if (got != want && !(IsNaN(want) && IsNaN(got)) && _wrong++ < 10)
+        {
+            Console.Error.WriteLine($"halflane: {name}: {want:x4}, but folded to {got:x4}");
+        }
     }
 }

@@ -20,6 +20,7 @@ What the format is (nxnative by seedds documented it first):
   Members   a file is often a NARC; a member's first byte says how it is
             packed (undo).
 """
+import contextlib
 import re
 import struct
 import zlib
@@ -33,6 +34,7 @@ SKIP_HEADS = (b"FSTM", b"\x1aE\xdf\xa3")  # sound streams, WebM movies
 BLOCK = 16
 LOW32 = 0xffffffff
 LOW64 = 0xffffffffffffffff
+NRO_HEAD = struct.Struct("<16x4s16xI")  # its magic and the size of its code
 
 
 class Error(ValueError):
@@ -141,6 +143,8 @@ class Cipher:
 
     def encode(self, plain):
         """The stored bytes of whole plain blocks."""
+        if len(plain) % BLOCK:
+            raise Error("scramble takes whole %d-byte blocks" % BLOCK)
         words = struct.unpack("<%dQ" % (len(plain) // 8), plain)
         low_back, high_back = self.crc.back
         step, mask, spread = self.crc.step, self.mask, self.spread
@@ -168,33 +172,43 @@ def unscramble(path, raw):
     return Cipher(path).decode(raw[:len(raw) // BLOCK * BLOCK])
 
 
-def scramble(path, plain):
-    """The archive's bytes for whole plain blocks of the file at path."""
-    if len(plain) % BLOCK:
-        raise Error("scramble takes whole 16-byte blocks")
-    return Cipher(path).encode(plain)
-
-
-# --- the file list in the game's module --------------------------------------
-
 class Entry(NamedTuple):
+    """A file of an archive."""
     index: int
     path: str
     size: int
     offset: int
     checksum: int
 
+    def first_block(self, archive):
+        """Its first plain block, unchecked: enough to tell what the file is."""
+        archive.seek(self.offset)
+        return unscramble(self.path, archive.read(BLOCK))[0]
+
+    def data(self, archive):
+        """Its plain bytes out of the open archive, checked. The checksum
+        includes the padding of the last block."""
+        archive.seek(self.offset)
+        stored = archive.read(-(-self.size // BLOCK) * BLOCK)
+        plain, total = unscramble(self.path, stored)
+        if (total >> 32 ^ total) & LOW32 != self.checksum:
+            raise Error("%s: the checksum differs" % self.path)
+        return plain[:self.size]
+
+
+# --- the file list in the game's module --------------------------------------
+
 
 class _Code:
     """The instructions of an NRO, whose addresses are its file offsets."""
 
     def __init__(self, nro):
-        if nro[0x10:0x14] != b"NRO0" or len(nro) < 0x28:
+        magic, size = NRO_HEAD.unpack_from(nro.ljust(NRO_HEAD.size, b"\0"))
+        if magic != b"NRO0" or len(nro) < NRO_HEAD.size:
             raise Error("not an NRO")
-        size = struct.unpack_from("<I", nro, 0x24)[0] & ~3
-        if size > len(nro):
-            raise Error("an NRO cut short")
         self.data, self.count = nro, size // 4
+        if 4 * self.count > len(nro):
+            raise Error("an NRO cut short")
 
     def at(self, i):
         return struct.unpack_from("<I", self.data, 4 * i)[0] if 0 <= i < self.count else 0
@@ -261,14 +275,15 @@ def _find_endings(code):
 
 
 class Index:
-    """The list of an archive's files, from the NRO of the game's code."""
+    """The list of an archive's files, from an NRO file of the game's code."""
 
-    def __init__(self, nro):
-        code = _Code(nro)
+    def __init__(self, module):
+        with open(module, "rb") as f:
+            code = _Code(f.read())
         records, self.checksums = _find_records(code), _find_checksums(code)
         if records is None or self.checksums is None:
             raise Error("this NRO has no CRA file table (or another layout of it)")
-        self.data = nro
+        self.data = code.data
         self.table, self.count = records
         self.endings = _find_endings(code)
         self._starts = {}  # record number -> its path before the common ending
@@ -311,121 +326,130 @@ class Index:
             path.append(part.replace("$", path[-1]))
         return "/".join(path)
 
+    def _entry(self, i):
+        """The Entry of record i; None for one without data, as the first is."""
+        size, low, high = struct.unpack_from("<IIB", self.data, self._record(i) + 4)
+        if size == 0xff00ff00:
+            return None
+        (checksum,) = struct.unpack_from("<I", self.data, self.checksums + 4 * i)
+        return Entry(i, self.name(i), size ^ 0xff00ff00, (high << 32 | low) ^ 0xff00ff00ff,
+                     checksum)
+
     def files(self):
-        """An Entry for every file with data (the first record has none)."""
-        found = []
-        for i in range(self.count):
-            size, low, high = struct.unpack_from("<IIB", self.data, self._record(i) + 4)
-            size ^= 0xff00ff00
-            if size:
-                (checksum,) = struct.unpack_from("<I", self.data, self.checksums + 4 * i)
-                found.append(Entry(i, self.name(i), size, (high << 32 | low) ^ 0xff00ff00ff,
-                                   checksum))
-        return found
+        return [entry for entry in map(self._entry, range(self.count)) if entry]
 
 
-# --- files and members ---------------------------------------------------------
+# --- members -------------------------------------------------------------------
 
-def read(f, entry):
-    """The plain bytes of a file of the open archive f, checked. The checksum
-    includes the padding of the last block."""
-    _, path, size, offset, checksum = entry
-    f.seek(offset)
-    plain, total = unscramble(path, f.read(-(-size // BLOCK) * BLOCK))
-    if (total >> 32 ^ total) & LOW32 == checksum:
-        return plain[:size]
-    raise Error("%s: the checksum differs" % path)
-
-
-def head(f, entry):
-    """Only the first plain block: enough to tell what a file is."""
-    f.seek(entry[3])
-    return unscramble(entry[1], f.read(BLOCK))[0]
-
-
-def narc_members(d, where="NARC"):
-    """The members of a NARC: its BTAF section lists where each one starts
-    and ends in the GMIF section."""
-    def bad(why, *values):
-        return Error("%s: %s" % (where, why % values))
-
-    if len(d) < 16 or d[:4] != b"NARC":
-        raise bad("not a NARC")
-    at, sections = struct.unpack_from("<HH", d, 12)
+def _narc_sections(narc):
+    """{kind: its bytes} of a NARC's sections."""
+    if len(narc) < 16 or narc[:4] != b"NARC":
+        raise Error("not a NARC")
+    at, sections = struct.unpack_from("<HH", narc, 12)
     if at < 16:
-        raise bad("NARC sections overlap the header")
+        raise Error("NARC sections overlap the header")
     bodies = {}
     for _ in range(sections):
-        if at + 8 > len(d):
-            raise bad("a section past the end")
-        kind, size = struct.unpack_from("<4sI", d, at)
-        if not 8 <= size <= len(d) - at:
-            raise bad("a NARC section size at %#x is wrong", at)
-        bodies[kind] = d[at + 8:at + size]
+        if at + 8 > len(narc):
+            raise Error("a section past the end")
+        kind, size = struct.unpack_from("<4sI", narc, at)
+        if not 8 <= size <= len(narc) - at:
+            raise Error("a NARC section size at %#x is wrong" % at)
+        bodies[kind] = narc[at + 8:at + size]
         at += size
+    return bodies
+
+
+def _narc_files(narc):
+    """What the BTAF section lists: where each member starts and ends in the
+    GMIF section."""
+    bodies = _narc_sections(narc)
     if not {b"BTAF", b"GMIF"} <= bodies.keys():
-        raise bad("no BTAF or GMIF")
+        raise Error("no BTAF or GMIF")
     table, image = bodies[b"BTAF"], bodies[b"GMIF"]
     if len(table) < 4:
-        raise bad("NARC BTAF header cut short")
+        raise Error("NARC BTAF header cut short")
     (count,) = struct.unpack_from("<I", table)
     if count > (len(table) - 4) // 8:
-        raise bad("NARC BTAF member table cut short")
+        raise Error("NARC BTAF member table cut short")
     members = []
     for i, (start, end) in enumerate(struct.iter_unpack("<II", table[4:4 + 8 * count])):
         if not start <= end <= len(image):
-            raise bad("member %d past the GMIF end", i)
+            raise Error("member %d past the GMIF end" % i)
         members.append(image[start:end])
     return members
 
 
-def _unpack_lz(d, at):
+def narc_members(narc, name="NARC"):
+    """The members of a NARC. An error begins with its name."""
+    try:
+        return _narc_files(narc)
+    except Error as why:
+        raise Error("%s: %s" % (name, why)) from None
+
+
+def _undo_lz(d, at, out):
+    """Appends to out what the LZ data from d[at] on stands for. An IndexError
+    says that the data is cut short."""
+    while at < len(d):
+        control = -d[at] & 0xff
+        at += 1
+        left, copies = 8, control  # items to come, and which of them are copies
+        while left:
+            plain = left - copies.bit_length()
+            if plain:
+                out += d[at:at + plain]
+                at += plain
+                left -= plain
+                continue
+            left -= 1
+            copies ^= 1 << left
+            length, distance = d[at] & 15, d[at] >> 4 | d[at + 1] << 4
+            at += 2
+            if not distance:
+                return
+            if length == 0:
+                length = 0x10 + d[at]
+                at += 1
+            elif length == 1:
+                length = 0x110 + (d[at] | d[at + 1] << 8)
+                at += 2
+            if distance > len(out):
+                raise Error("an LZ distance before the start")
+            codec.copy_back(out, distance, length)
+        if at > len(d) and control:  # only a group of all plain bytes may end early
+            raise IndexError
+
+
+def _unpack_lz(d, start):
     """Camelot's own LZ. A control byte, stored negated, describes eight items
     from its highest bit down: 0 a plain byte, 1 a copy. A copy is a word of
     12 bits distance and 4 bits length; length 0 and 1 have one and two bytes
     more. Distance 0 ends the data."""
     out = bytearray()
     try:
-        while at < len(d):
-            control = -d[at] & 0xff
-            at += 1
-            if not control:
-                out += d[at:at + 8]
-                at += 8
-                continue
-            for bit in (128, 64, 32, 16, 8, 4, 2, 1):
-                if not control & bit:
-                    out.append(d[at])
-                    at += 1
-                    continue
-                length, distance = d[at] & 15, d[at] >> 4 | d[at + 1] << 4
-                at += 2
-                if not distance:
-                    return bytes(out)
-                if length == 0:
-                    length = 0x10 + d[at]
-                    at += 1
-                elif length == 1:
-                    length = 0x110 + (d[at] | d[at + 1] << 8)
-                    at += 2
-                if distance > len(out):
-                    raise Error("an LZ distance before the start")
-                codec.copy_back(out, distance, length)
+        _undo_lz(d, start, out)
     except IndexError:
         raise Error("an LZ member cut short") from None
     return bytes(out)
 
 
-def _unpack_chunks(d, zstd_decompress):
+def _chunks(d):
     """'MMMM', u32 total, u32 count, u32 length of each chunk; the chunks
     follow, 16-byte aligned, each packed for itself."""
     (count,) = struct.unpack_from("<I", d, 8)
-    at, out = 12 + 4 * count, []
+    at = 12 + 4 * count
     for length in struct.unpack_from("<%dI" % count, d, 12):
         at = -(-at // 16) * 16
-        out.append(undo(d[at:at + length], zstd_decompress))
+        yield d[at:at + length]
         at += length
-    return b"".join(out)
+
+
+def _inflated(d, bits):
+    """What zlib makes of d, or None when it is no such data."""
+    with contextlib.suppress(zlib.error):
+        return zlib.decompress(d, bits)
+    return None
 
 
 def undo(d, zstd_decompress):
@@ -434,12 +458,12 @@ def undo(d, zstd_decompress):
     is no zstd module."""
     kind, size = d[0] if d else None, len(d)
     if d[:4] == b"MMMM":
-        return _unpack_chunks(d, zstd_decompress)
+        return b"".join(undo(chunk, zstd_decompress) for chunk in _chunks(d))
     if d[:4] == b"Z\0\0\0":
         plain = zstd_decompress(d[8:])
-        if plain is None:
-            raise Error("a zstd member and no zstd module")
-        return plain
+        if plain is not None:
+            return plain
+        raise Error("a zstd member and no zstd module")
     if kind == 0x94 and size >= 8:
         return codec.lz4_block(d[8:], struct.unpack_from("<I", d, 4)[0])
     if kind == 0x50 and size >= 8:
@@ -450,8 +474,7 @@ def undo(d, zstd_decompress):
         if kind in (0x70, 0x80):
             return d[16:]
         if kind in (0x00, 0x10, 0x20, 0x30):
-            try:
-                return zlib.decompress(d[16:], -15 if kind == 0x30 else 47)
-            except zlib.error:
-                pass  # plain data that happens to start with such a byte
+            plain = _inflated(d[16:], -15 if kind == 0x30 else 47)
+            if plain is not None:  # else plain data that happens to start with such a byte
+                return plain
     return d

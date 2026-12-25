@@ -10,12 +10,32 @@ using Ryujinx.Graphics.Shader.Translation;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using static Ryujinx.Graphics.Shader.IntermediateRepresentation.OperandHelper;
 
-static class PredLutTest
+// One truth table as the library computes it
+sealed class PredLutTest
 {
     // A predicate over all 8 inputs at once: bit m is its value for a b c = the bits of m.
     const int InputA = 0xf0, InputB = 0xcc, InputC = 0xaa, All = 0xff;
+
+    readonly int _table;
+    readonly Operand _result;
+    readonly Dictionary<Operand, int> _values = new();
+    readonly Dictionary<Operand, Operation> _written = new();
+
+    PredLutTest(int table)
+    {
+        _table = table;
+
+        Operand a = Input(InputA), b = Input(InputB), c = Input(InputC);
+        var context = new EmitterContext();
+        _result = InstEmit.APredLut(context, a, b, c, table);
+
+        foreach (Operation op in context.GetOperations())
+        {
+            _values[op.Dest] = Compute(op);
+            _written[op.Dest] = op;
+        }
+    }
 
     public static int Run()
     {
@@ -24,31 +44,10 @@ static class PredLutTest
 
         for (int table = 0; table < 256; table++)
         {
-            var context = new EmitterContext();
-            Operand a = Local(), b = Local(), c = Local();
-            Operand result = InstEmit.APredLut(context, a, b, c, table);
-            var values = new Dictionary<Operand, int> { [a] = InputA, [b] = InputB, [c] = InputC };
-            var written = new Dictionary<Operand, Operation>();
+            var test = new PredLutTest(table);
+            longest = Math.Max(longest, test.Length());
 
-            int Value(Operand o) => o.Type == OperandType.Constant ? (o.Value != 0 ? All : 0) : values[o];
-
-            foreach (Operation op in context.GetOperations())
-            {
-                int x = Value(op.GetSource(0));
-                values[op.Dest] = op.Inst switch
-                {
-                    Instruction.BitwiseNot => ~x & All,
-                    Instruction.BitwiseAnd => x & Value(op.GetSource(1)),
-                    Instruction.BitwiseOr => x | Value(op.GetSource(1)),
-                    Instruction.BitwiseExclusiveOr => x ^ Value(op.GetSource(1)),
-                    _ => throw new InvalidOperationException($"predlut: table 0x{table:x2} uses {op.Inst}"),
-                };
-                written[op.Dest] = op;
-            }
-
-            longest = Math.Max(longest, Length(written, result));
-
-            int differs = Value(result) ^ table;
+            int differs = test.Value(test._result) ^ table;
 
             for (int m = 0; m < 8; m++)
             {
@@ -65,16 +64,40 @@ static class PredLutTest
         return wrong == 0 && longest <= 4 ? 0 : 1;
     }
 
+    Operand Input(int value)
+    {
+        Operand input = OperandHelper.Local();
+        _values[input] = value;
+
+        return input;
+    }
+
+    int Value(Operand o) => o.Type == OperandType.Constant ? (o.Value != 0 ? All : 0) : _values[o];
+
+    int Compute(Operation op)
+    {
+        int x = Value(op.GetSource(0));
+
+        return op.Inst switch
+        {
+            Instruction.BitwiseNot => ~x & All,
+            Instruction.BitwiseAnd => x & Value(op.GetSource(1)),
+            Instruction.BitwiseOr => x | Value(op.GetSource(1)),
+            Instruction.BitwiseExclusiveOr => x ^ Value(op.GetSource(1)),
+            _ => throw new InvalidOperationException($"predlut: table 0x{_table:x2} uses {op.Inst}"),
+        };
+    }
+
     // How many operations besides NOTs the result is computed with
-    static int Length(Dictionary<Operand, Operation> written, Operand result)
+    int Length()
     {
         var used = new HashSet<Operand>();
         var pending = new Stack<Operand>();
-        pending.Push(result);
+        pending.Push(_result);
 
         while (pending.TryPop(out Operand o))
         {
-            if (written.TryGetValue(o, out Operation op) && used.Add(o))
+            if (_written.TryGetValue(o, out Operation op) && used.Add(o))
             {
                 for (int i = 0; i < op.SourcesCount; i++)
                 {
@@ -83,6 +106,6 @@ static class PredLutTest
             }
         }
 
-        return used.Count(o => written[o].Inst != Instruction.BitwiseNot);
+        return used.Count(o => _written[o].Inst != Instruction.BitwiseNot);
     }
 }

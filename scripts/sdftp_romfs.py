@@ -160,7 +160,7 @@ def push_packed(card, src, dest, full, repo):
     packer = romfs_packer(repo)
     local = os.path.join(os.path.dirname(os.path.normpath(src)), "romfs" + ROMFS_PACK_SUFFIX)
     try:
-        sizes, new = packer.build(src, local, log=say)
+        sizes, new = packer.Pack(local, log=say).update(src)
     except (packer.Error, OSError) as e:
         die("packing %s: %s" % (src, e))
     if not new:

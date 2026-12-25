@@ -244,13 +244,13 @@ class Fold(unittest.TestCase):
             "    EndPrimitive();\n}\n")
 
     def test_recipe_and_table(self):
-        flags, mask, layer = o2n_gsfold.recipe(self.GLSL)
-        self.assertIsNone(mask)
-        self.assertEqual(o2n_gsfold.describe(flags, mask, layer),
+        folded = o2n_gsfold.recipe(self.GLSL)
+        self.assertIsNone(folded[1])
+        self.assertEqual(o2n_gsfold.describe(folded),
                          "no mask (viewport 0), layer (c3[0x14] + 0x1)")
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "t")
-            o2n_gsfold.write_table(path, {7: o2n_gsfold.entry(7, flags, mask, layer)})
+            o2n_gsfold.write_table(path, {7: o2n_gsfold.entry(7, folded)})
             with open(path, "rb") as stream:
                 data = stream.read()
             self.assertEqual(data[:16], b"O2NGSFD1" + struct.pack("<II", 1, 0))
