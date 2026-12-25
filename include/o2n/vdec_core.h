@@ -14,19 +14,20 @@
 
 /* ---- capacities ---- */
 
-#define O2N_VD_BUFS  32 /* output buffers */
-#define O2N_VD_FIFO  8  /* buffers that can be acquired */
-#define O2N_VD_PICS  4  /* pictures waiting for a buffer */
-#define O2N_VD_HOLD  12 /* packets waiting for the decoder */
-#define O2N_VD_READY 4  /* with so much under way the game is to wait */
+#define O2N_VD_BUFS  32 /* output buffers a decoder can have registered */
+#define O2N_VD_FIFO  8  /* of them, how many can be acquirable at once: the SDK's limit */
+#define O2N_VD_PICS  4  /* pictures kept until a buffer is empty */
+#define O2N_VD_HOLD  16 /* packets and pictures under way; one more is refused */
+#define O2N_VD_READY 8  /* below this many the game is told to submit */
 #define O2N_VD_NO_PIC 0xffffu /* a buffer without a picture */
 
 /* ---- results, as the service numbers them ---- */
 
-#define O2N_VD_RC(desc) (((uint32_t)(desc) << 9) | 111u) /* module 111 */
-#define O2N_VD_RC_BAD_ARG O2N_VD_RC(2004)
-#define O2N_VD_RC_BUSY    O2N_VD_RC(3603) /* no room now */
-#define O2N_VD_RC_NONE    O2N_VD_RC(3604) /* nothing to give */
+enum {
+    O2N_VD_RC_BAD_ARG = 0xfa26f, /* 2111-2001; the game's player gives up */
+    O2N_VD_RC_BUSY = 0x1c266f,   /* 2111-3603: the queue is full, submit again later */
+    O2N_VD_RC_NONE = 0x1c286f    /* 2111-3604: no output yet, ask again later */
+};
 
 /* what to do with the "submission ready" event */
 enum {
@@ -79,7 +80,7 @@ typedef struct {
     uint32_t decoding;            /* and the one that the decoder is in */
     uint64_t submits;             /* totals */
     uint64_t pictures;
-    uint32_t refused;
+    uint32_t refused;             /* packets, for the queue was full */
 } O2nVdCore;
 
 /* What a step led to. Each step that has one starts it anew. */
