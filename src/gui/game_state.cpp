@@ -411,9 +411,11 @@ std::string gui::copiedText(const GameState& g, const std::string& key)
     };
     std::string text = "Copied.";
     if (said("reinstall")) {
-        text += " Install " + g.nsp() + (said("first_title") ? "" : " again") +
-                " on the console (from /switch/pkp2nx/install; /switch/ounce2nx/install on older "
-                "setups).";
+        text += said("installable")
+                    ? " Now open PKP2NX in the homebrew menu on your Switch and press Install."
+                    : " Install " + g.nsp() + (said("first_title") ? "" : " again") +
+                          " on the console (from /switch/pkp2nx/install; /switch/ounce2nx/install on "
+                          "older setups).";
     }
     if (said("icon_changed")) {
         text += " Icon changed: empty the icon cache (settings app, System), then restart the "

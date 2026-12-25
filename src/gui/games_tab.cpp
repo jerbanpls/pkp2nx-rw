@@ -1207,9 +1207,8 @@ class ModulesStep : public EngineStep
         const bool copied     = copy.starts;
         const bool canCopy    = g.done("nsp") && g.done("dump");
         copyLine().label->setText("Copy the game to the console.");
-        startLine().label->setText("On the console: install " + g.nsp() +
-                                   " (/switch/pkp2nx/install; /switch/ounce2nx/install on older "
-                                   "setups), start the game, wait a minute.");
+        startLine().label->setText("On the console: open PKP2NX in the homebrew menu, press Install, "
+                                   "start the game, wait a minute.");
         fetchLine().label->setText("Fetch the modules the game saved.");
         copyLine().setMark(copied ? Mark::Done : isNow ? Mark::Now : Mark::Later);
         startLine().setMark(copied && isNow ? Mark::Now : Mark::Later);

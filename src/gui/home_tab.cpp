@@ -241,7 +241,8 @@ Now copyNow(const GameState& g)
             last.ok && (last.result["reinstall"].truthy() || (key == keys.data && game.result["reinstall"].truthy()));
         if (install)
             return next("Finish on your Switch", copiedText(g, key), {}, details(folder));
-        return next(name + " is up to date", "Everything here is on your Switch. Start it from the HOME Menu.", {},
+        return next(name + " is up to date", "Everything here is on your Switch. Start it from the HOME Menu. Not there yet? Open PKP2NX in the "
+                    "homebrew menu and press Install.", {},
                     details(folder));
     }
     const int parts       = g.copy.sendable + (titleGoes(g) ? 1 : 0);
