@@ -392,6 +392,7 @@ static uint32_t call_prog_block(NvnCall *c)
 static void prog_free(NvnProgHost *p)
 {
     prog_unload(p);
+    p->tries = 0;
     g_prog_gen++;
     __atomic_store_n(&p->used, 0, __ATOMIC_RELEASE);
 }
