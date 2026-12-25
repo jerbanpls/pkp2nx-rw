@@ -75,7 +75,7 @@ static void nvnCommandBufferAddCommandMemory(O2nNvnCmd *c, const NvnPool *p, int
 
 static bool nvnCommandBufferInitialize(O2nNvnCmd *cmd, void *dev)
 {
-    FIRST("nvnCommandBufferInitialize");
+    FIRST_CALL();
     o2n_nvn_cmd_init(cmd, dev);
     return true;
 }
@@ -213,6 +213,17 @@ static void nvnCommandBufferSetGeometryProcessingMode(O2nNvnCmd *c, int mode)
         }                                                                                          \
     } while (0)
 
+/* The GPU address of n bytes at a, which the game gives for `what`
+   (game_buf_addr, game_idx_addr). Each place that says this has a flag of its
+   own for the one line about an address that is none. */
+#define NOTED(translate, a, n, what)                                                               \
+    ({                                                                                             \
+        static bool noted_;                                                                        \
+        translate((a), (n), what, &noted_);                                                        \
+    })
+#define BUF_ADDR(a, n, what) NOTED(game_buf_addr, a, n, what)
+#define IDX_ADDR(a, n, what) NOTED(game_idx_addr, a, n, what)
+
 /* An NVN command that needs one call: its parameters after the command
    buffer, in parentheses, and the call. */
 #define CMD_ARGS(...) , __VA_ARGS__
@@ -232,15 +243,24 @@ static uint32_t float_bits(float f)
     return v.u;
 }
 
-/* A record of n words, for the caller to fill in; NULL if there is no room. */
+/* A record of `bytes` that begins with two words, a count and where that
+   counts from or 0; the rest is for the caller to fill in. NULL if there is no
+   room. */
+static void *put_counted(O2nNvnCmd *c, uint32_t op, size_t bytes, uint32_t w0, uint32_t w1)
+{
+    uint32_t *const r = o2n_nvn_cmd_put(c, op, (uint32_t)bytes);
+    if (r) {
+        r[0] = w0;
+        r[1] = w1;
+    }
+    return r;
+}
+
+/* A record of n words. */
 static uint32_t *put_words(O2nNvnCmd *c, uint32_t op, uint32_t n)
 {
-    RecWords *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + n * 4);
-    if (!r) {
-        return NULL;
-    }
-    *r = (RecWords){.n = n};
-    return r->words;
+    RecWords *const r = put_counted(c, op, sizeof(*r) + n * 4, n, 0);
+    return r ? r->words : NULL;
 }
 
 static bool put1(O2nNvnCmd *c, uint32_t op, uint32_t a)
@@ -269,12 +289,9 @@ static void put_states(O2nNvnCmd *c, uint32_t op, int n, const void *states, uin
         return;
     }
     const uint32_t bytes = (uint32_t)n * each * 4;
-    RecWords *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + bytes);
-    if (r) {
-        *r = (RecWords){.n = (uint32_t)n};
-        if (bytes) {
-            o2n_memcpy(r->words, states, bytes);
-        }
+    RecWords *const r = put_counted(c, op, sizeof(*r) + bytes, (uint32_t)n, 0);
+    if (r && bytes) {
+        o2n_memcpy(r->words, states, bytes);
     }
 }
 
@@ -331,13 +348,12 @@ static void nvnCommandBufferSetRenderTargets(O2nNvnCmd *c, int n, const NvnTex *
                                              const NvnView *const *color_view,
                                              const NvnTex *depth, const NvnView *depth_view)
 {
-    RecRenderTargets *r = o2n_nvn_cmd_put(c, OP_RENDER_TARGETS, sizeof(*r));
+    n = n < 0 ? 0 : n > 8 ? 8 : n;
+    RecRenderTargets *const r =
+        put_counted(c, OP_RENDER_TARGETS, sizeof(*r), (uint32_t)n, 0);
     if (!r) {
         return;
     }
-    n = n < 0 ? 0 : n > 8 ? 8 : n;
-    r->ncolor = (uint32_t)n;
-    r->reserved = 0;
     /* What is drawn makes data the CPU tiled into them old. */
     tiled_drop(depth, true);
     r->depth = target(depth, depth_view);
@@ -359,10 +375,9 @@ static void put_array(O2nNvnCmd *c, uint32_t op, int first, int n, const void *w
         return;
     }
     const uint32_t bytes = (uint32_t)n * each * 4;
-    RecFloats *r = o2n_nvn_cmd_put(c, op, sizeof(*r) + bytes);
+    RecFloats *const r =
+        put_counted(c, op, sizeof(*r) + bytes, (uint32_t)first, (uint32_t)n);
     if (r) {
-        r->first = (uint32_t)first;
-        r->n = (uint32_t)n;
         o2n_memcpy(r->v, words, bytes);
     }
 }
@@ -467,14 +482,10 @@ static void nvnCommandBufferClearTexture(O2nNvnCmd *c, const NvnTex *t, const Nv
         return;
     }
     tex_gpu_written(t, "a texture clear");
-    RecClearTex *r = o2n_nvn_cmd_put(c, OP_CLEAR_TEX, sizeof(*r));
-    if (r) {
-        r->dst = target(t, v);
-        r->r = *region;
-        r->mask = (uint32_t)mask;
-        r->reserved = 0;
-        o2n_memcpy(r->rgba, rgba, sizeof(r->rgba));
-    }
+    uint32_t word[4]; /* four floats or integers, as the format has them */
+    o2n_memcpy(word, rgba, sizeof(word));
+    RECORD(c, OP_CLEAR_TEX, RecClearTex, .dst = target(t, v), .r = *region,
+           .mask = (uint32_t)mask, .rgba = {word[0], word[1], word[2], word[3]});
 }
 
 CMD(DiscardColor, (int i), put_st1(c, ST_DISCARD_COLOR, (uint32_t)i))

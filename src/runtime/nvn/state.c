@@ -83,8 +83,7 @@ CMD(SetCopyEnable, (uint32_t on), put_st1(c, ST_COPY_ENABLE, nvn_bool(on)))
 static void nvnCommandBufferSetRenderEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
 {
     enum { WHILE_EQUAL, WHILE_NOT, MODES };
-    static bool noted;
-    const uint64_t counters = game_buf_addr(a, 32, "conditional render's counters", &noted);
+    const uint64_t counters = BUF_ADDR(a, 32, "conditional render's counters");
     if (counters && (uint32_t)mode < MODES) {
         const uint32_t cond[] = {(uint32_t)mode, (uint32_t)counters, (uint32_t)(counters >> 32)};
         NOTE_ONCE("NVN: the game's first SetRenderEnableConditional: mode %d (draws run if the "
@@ -187,20 +186,19 @@ CMD(SetSamplerPool, (const NvnDescPool *p), put_pool(c, OP_SAMP_POOL, p))
  * the pointer. The commands of one call begin a piece of the recording, so
  * defer_snapshot, which fills the gaps, need only look at piece starts. */
 
-/* Records op with `payload` bytes, of which the n at `at` are read from src
-   later. The payload, all zero, or NULL. */
-static void *put_defer(O2nNvnCmd *c, uint32_t op, size_t payload, size_t at, size_t n,
-                       const void *src)
+/* Records the command `what` stands for, with a payload of `bytes`: that, all
+   zero, or NULL. */
+static void *put_defer(O2nNvnCmd *c, RecDefer what, size_t bytes)
 {
     /* From now on each submit looks for such records. */
     __atomic_store_n(&g_defer_used, true, __ATOMIC_RELAXED);
-    RecDefer *d = o2n_nvn_cmd_put(c, OP_DEFER, (uint32_t)(sizeof(*d) + payload));
-    if (!d) {
-        return NULL;
+    RecDefer *const head = o2n_nvn_cmd_put(c, OP_DEFER, (uint32_t)(sizeof(what) + bytes));
+    void *const payload = head ? head + 1 : NULL;
+    if (payload) {
+        *head = what;
+        o2n_memset(payload, 0, bytes);
     }
-    *d = (RecDefer){op, (uint16_t)at, (uint16_t)n, (uint64_t)(uintptr_t)src};
-    o2n_memset(d + 1, 0, payload);
-    return d + 1;
+    return payload;
 }
 
 /* n binds from slot `first` on, whose values are read from the game's array
@@ -216,16 +214,15 @@ _Static_assert(offsetof(RecBuffer, addr) == BIND_VALUE &&
 static void defer_binds(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
                         const void *values, size_t each)
 {
-    const uint8_t *value = values;
-    uint32_t slot = (uint32_t)first;
-    o2n_nvn_cmd_split(c);
-    for (int left = value ? n : 0; left > 0; left--, value += each) {
-        uint32_t *bind = put_defer(c, op, BIND_VALUE + each, BIND_VALUE, each, value);
-        if (!bind) {
+    RecDefer bind = {op, BIND_VALUE, (uint16_t)each, (uint64_t)(uintptr_t)values};
+    o2n_nvn_cmd_split(c); /* the submit writes into the piece: it is this call's own */
+    for (int i = 0; values && i < n; i++, bind.src += each) {
+        uint32_t *const payload = put_defer(c, bind, BIND_VALUE + each);
+        if (!payload) {
             return;
         }
-        bind[0] = (uint32_t)stage;
-        bind[1] = slot++;
+        payload[0] = (uint32_t)stage;
+        payload[1] = (uint32_t)first + (uint32_t)i;
     }
 }
 
@@ -259,15 +256,13 @@ static RecDefer *defer_at(uint8_t *p, size_t room, uint32_t *size)
 /* Reads the value of one deferred record. */
 static void defer_fill(RecDefer *d)
 {
-    static bool noted[2];
     uint8_t *const record = (uint8_t *)(d + 1);
-    const bool ssbo = d->op == OP_SSBO;
+    RecBuffer *const bind = (RecBuffer *)record; /* if it is one of these two */
     o2n_memcpy(record + d->at, (const void *)(uintptr_t)d->src, d->n);
-    if (ssbo || d->op == OP_UBO) {
-        RecBuffer *const bind = (RecBuffer *)record;
-        const char *const what =
-            ssbo ? "deferred storage buffer bind" : "deferred uniform buffer bind";
-        bind->addr = game_buf_addr(bind->addr, bind->size, what, &noted[ssbo]);
+    if (d->op == OP_UBO) {
+        bind->addr = BUF_ADDR(bind->addr, bind->size, "deferred uniform buffer bind");
+    } else if (d->op == OP_SSBO) {
+        bind->addr = BUF_ADDR(bind->addr, bind->size, "deferred storage buffer bind");
     }
 }
 
@@ -331,7 +326,10 @@ static void push_const(O2nNvnCmd *c, bool compute, uint64_t block, uint64_t off,
     RecPush *r;
     if (deferred) {
         o2n_nvn_cmd_split(c);
-        r = put_defer(c, OP_PUSH_CONST, sizeof(*r) + n, sizeof(*r), n, data);
+        r = put_defer(c,
+                      (RecDefer){OP_PUSH_CONST, sizeof(*r), (uint16_t)n,
+                                 (uint64_t)(uintptr_t)data},
+                      sizeof(*r) + n);
     } else {
         r = o2n_nvn_cmd_put(c, OP_PUSH_CONST, (uint32_t)(sizeof(*r) + n));
     }
@@ -373,14 +371,13 @@ static uint32_t index_size(int type)
 static void put_draw_idx(O2nNvnCmd *c, int prim, int type, int n, uint64_t ib, int base_vertex,
                          int base_instance, int instances)
 {
-    static bool noted;
     /* The address is for all indices: a GPU block with only the first of
        them would not do. */
     RECORD(c, OP_DRAW_IDX, RecDrawIdx, .prim = (uint32_t)prim, .type = (uint32_t)type,
            .count = (uint32_t)n, .base_vertex = base_vertex,
            .base_instance = (uint32_t)base_instance, .instances = (uint32_t)instances,
-           .ib = game_idx_addr(ib, n > 0 ? (uint64_t)n * index_size(type) : 1,
-                               "indexed draw's index buffer", &noted));
+           .ib = IDX_ADDR(ib, n > 0 ? (uint64_t)n * index_size(type) : 1,
+                          "indexed draw's index buffer"));
 }
 CMD(DrawElements, (int prim, int type, int n, uint64_t ib),
     put_draw_idx(c, prim, type, n, ib, 0, 0, 1))
@@ -417,8 +414,7 @@ static uint64_t indirect_index_bytes(uint64_t ib, int type, uint64_t args, uint3
 /* Arguments of one draw or many; the two kinds of draw share a log line. */
 static uint64_t indirect_args(uint64_t a, uint64_t n)
 {
-    static bool noted;
-    return game_buf_addr(a, n, "indirect draw's arguments", &noted);
+    return BUF_ADDR(a, n, "indirect draw's arguments");
 }
 CMD(DrawArraysIndirect, (int prim, uint64_t args),
     RECORD(c, OP_DRAW_INDIRECT, RecDrawIndirect, .prim = (uint32_t)prim,
@@ -427,11 +423,10 @@ CMD(DrawArraysIndirect, (int prim, uint64_t args),
 static void nvnCommandBufferDrawElementsIndirect(O2nNvnCmd *c, int prim, int type, uint64_t ib,
                                                  uint64_t args)
 {
-    static bool noted;
     RECORD(c, OP_DRAW_IDX_INDIRECT, RecDrawIndirect, .prim = (uint32_t)prim,
            .type = (uint32_t)type,
-           .ib = game_idx_addr(ib, indirect_index_bytes(ib, type, args, 1, 20),
-                               "indirect draw's index buffer", &noted),
+           .ib = IDX_ADDR(ib, indirect_index_bytes(ib, type, args, 1, 20),
+                          "indirect draw's index buffer"),
            .indirect = indirect_args(args, 20));
 }
 
@@ -453,7 +448,6 @@ static uint64_t multi_index_bytes(uint64_t ib, uint32_t type, uint64_t args, uin
 static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint64_t args,
                        uint64_t count, int max, int64_t stride)
 {
-    static bool noted_ib, noted_args, noted_count;
     const uint32_t most = max > 0 ? (uint32_t)max : 0;
     const uint64_t apart = stride > 0 ? (uint64_t)stride : 0;
     /* Field by field: with RECORD all of them would wait on the stack. */
@@ -463,10 +457,10 @@ static void multi_draw(O2nNvnCmd *c, int prim, uint32_t type, uint64_t ib, uint6
         r->type = type;
         r->max = most;
         r->stride = (uint32_t)apart;
-        r->ib = game_idx_addr(ib, multi_index_bytes(ib, type, args, most, apart),
-                              "multi-draw's index buffer", &noted_ib);
-        r->indirect = game_buf_addr(args, 16, "multi-draw's arguments", &noted_args);
-        r->count = game_buf_addr(count, 4, "multi-draw's count", &noted_count);
+        r->ib = IDX_ADDR(ib, multi_index_bytes(ib, type, args, most, apart),
+                         "multi-draw's index buffer");
+        r->indirect = BUF_ADDR(args, 16, "multi-draw's arguments");
+        r->count = BUF_ADDR(count, 4, "multi-draw's count");
     }
 }
 CMD(MultiDrawArraysIndirectCount,
@@ -481,7 +475,6 @@ CMD(DispatchCompute, (int x, int y, int z),
 
 static void nvnCommandBufferDispatchComputeIndirect(O2nNvnCmd *c, uint64_t args)
 {
-    static bool noted;
     RECORD(c, OP_DISPATCH_INDIRECT, RecBuffer, .stage = NVN_STAGE_COMPUTE,
-           .addr = game_buf_addr(args, 12, "indirect dispatch's arguments", &noted), .size = 12);
+           .addr = BUF_ADDR(args, 12, "indirect dispatch's arguments"), .size = 12);
 }

@@ -24,50 +24,58 @@
 #define KEYS_MAX (1u << KEYS_BITS)
 #define KEYS_PROBES 32u
 enum { KEY_FREE = 0, KEY_SET = 1, KEY_AHEAD = 2 /* by code_pool_prekey, not set by the game yet */ };
+
+/* A control section by hashes of its head. */
 typedef struct {
-    uint64_t data;    /* GPU address of the code */
-    uint64_t control; /* CtlHash.all */
+    uint64_t all;
+    uint64_t family; /* without the variant ID: an archive's variants of a
+                        shader share its code and differ only there */
+} CtlId;
+
+/* The table, and how it fared: entries, and inserts that found no place. */
+typedef struct {
     uint64_t key;
-    uint64_t cpu;     /* the code's CPU address if its memory may be given back, else 0 */
-    uint64_t family;  /* CtlHash.family */
+    uint64_t gpu; /* where the code is for the game */
+    uint64_t cpu; /* and for the CPU, if its memory may be given back, else 0 */
+    CtlId ctl;
     uint32_t ncode, state;
 } KeyEntry;
 static KeyEntry g_keys[KEYS_MAX];
-static O2nSpin g_keys_lock = O2N_SPIN_INIT;
-static uint32_t g_keys_used, g_keys_full; /* entries; inserts that found no place */
+static struct {
+    O2nSpin lock;
+    uint32_t used, full;
+} g_keys_are;
 
 void o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full)
 {
-    *used = COUNTED(g_keys_used);
-    *full = COUNTED(g_keys_full);
+    *used = COUNTED(g_keys_are.used);
+    *full = COUNTED(g_keys_are.full);
 }
 
 /* A control section as the table and the key take it. */
 typedef struct {
     uint8_t head[CTL_HEAD]; /* its first bytes, as they are hashed for the key */
-    uint64_t all;           /* a hash of them */
-    uint64_t family;        /* the same without the variant ID: an archive's variants of
-                               a shader share its code and differ only there */
+    CtlId id;
 } CtlHash;
 
-static uint64_t fnv1a(const uint8_t *p, size_t n)
+/* 64-bit FNV-1a: its start, and what one more byte does. */
+#define FNV_START 0xcbf29ce484222325ull
+static uint64_t fnv_byte(uint64_t h, uint8_t byte)
 {
-    uint64_t h = 0xcbf29ce484222325ull;
-    while (n--) {
-        h = (h ^ *p++) * 0x100000001b3ull;
-    }
-    return h;
+    return (h ^ byte) * 0x100000001b3ull;
 }
 
 static void ctl_hash(CtlHash *h, const uint8_t *ctl)
 {
-    uint8_t anonymous[CTL_HEAD];
+    CtlId id = {FNV_START, FNV_START};
     o2n_memcpy(h->head, ctl, CTL_HEAD);
     o2n_memset(h->head + 0x30, 0, 4);
-    o2n_memcpy(anonymous, h->head, CTL_HEAD);
-    o2n_memset(anonymous + 0x20, 0, 0x10);
-    h->all = fnv1a(h->head, CTL_HEAD);
-    h->family = fnv1a(anonymous, CTL_HEAD);
+    for (uint32_t i = 0; i < CTL_HEAD; i++) {
+        const bool variant = i >= 0x20 && i < 0x30;
+        id.all = fnv_byte(id.all, h->head[i]);
+        id.family = fnv_byte(id.family, variant ? 0 : h->head[i]);
+    }
+    h->id = id;
 }
 
 static uint64_t shader_sha(const CtlHash *h, const uint8_t *code, uint32_t ncode)
@@ -87,12 +95,12 @@ static uint64_t shader_sha(const CtlHash *h, const uint8_t *code, uint32_t ncode
 
 /* The entry of a shader, or the free one where it would go (KEY_FREE); NULL
    if there is neither within KEYS_PROBES. Lock held. */
-static KeyEntry *key_place(uint64_t data, uint32_t ncode, uint64_t control)
+static KeyEntry *key_place(uint64_t gpu, uint32_t ncode, uint64_t control)
 {
-    uint32_t at = (uint32_t)(((data ^ control ^ ncode) * 0x9e3779b97f4a7c15ull) >> 40);
+    uint32_t at = (uint32_t)(((gpu ^ control ^ ncode) * 0x9e3779b97f4a7c15ull) >> 40);
     for (uint32_t n = 0; n < KEYS_PROBES; n++) {
         KeyEntry *e = &g_keys[(at + n) % KEYS_MAX];
-        if (!e->state || (e->data == data && e->ncode == ncode && e->control == control)) {
+        if (!e->state || (e->gpu == gpu && e->ncode == ncode && e->ctl.all == control)) {
             return e;
         }
     }
@@ -101,10 +109,10 @@ static KeyEntry *key_place(uint64_t data, uint32_t ncode, uint64_t control)
 
 /* Takes a shader's key from the table. *first (may be NULL): the key was
    worked out ahead, and this is the game's first use of it. */
-static bool key_get(uint64_t data, uint32_t ncode, uint64_t control, uint64_t *key, bool *first)
+static bool key_get(uint64_t gpu, uint32_t ncode, uint64_t control, uint64_t *key, bool *first)
 {
-    o2n_spin_lock(&g_keys_lock);
-    KeyEntry *e = key_place(data, ncode, control);
+    o2n_spin_lock(&g_keys_are.lock);
+    KeyEntry *e = key_place(gpu, ncode, control);
     bool found = e && e->state;
     if (found) {
         *key = e->key;
@@ -113,30 +121,29 @@ static bool key_get(uint64_t data, uint32_t ncode, uint64_t control, uint64_t *k
             *first = true;
         }
     }
-    o2n_spin_unlock(&g_keys_lock);
+    o2n_spin_unlock(&g_keys_are.lock);
     return found;
 }
 
 /* Puts a shader's key in the table; false if it has no place there. An entry
    that is there is written over, but by KEY_AHEAD left alone. */
-static bool key_put(uint64_t data, uint32_t ncode, const CtlHash *ctl, uint64_t key, uint64_t cpu,
+static bool key_put(uint64_t gpu, uint32_t ncode, const CtlId *ctl, uint64_t key, uint64_t cpu,
                     uint32_t state)
 {
-    o2n_spin_lock(&g_keys_lock);
-    KeyEntry *e = key_place(data, ncode, ctl->all);
+    o2n_spin_lock(&g_keys_are.lock);
+    KeyEntry *e = key_place(gpu, ncode, ctl->all);
     if (!e) {
-        g_keys_full++;
+        g_keys_are.full++;
     } else if (!e->state || state != KEY_AHEAD) {
-        g_keys_used += !e->state;
-        *e = (KeyEntry){.data = data,
-                        .control = ctl->all,
-                        .key = key,
+        g_keys_are.used += !e->state;
+        *e = (KeyEntry){.key = key,
+                        .gpu = gpu,
                         .cpu = cpu,
-                        .family = ctl->family,
+                        .ctl = *ctl,
                         .ncode = ncode,
                         .state = state};
     }
-    o2n_spin_unlock(&g_keys_lock);
+    o2n_spin_unlock(&g_keys_are.lock);
     return e != NULL;
 }
 
@@ -148,16 +155,16 @@ static bool key_put(uint64_t data, uint32_t ncode, const CtlHash *ctl, uint64_t 
 static bool key_by_memory(uint64_t cpu, uint32_t ncode, uint64_t family, uint64_t *key)
 {
     const KeyEntry *same = NULL;
-    o2n_spin_lock(&g_keys_lock);
+    o2n_spin_lock(&g_keys_are.lock);
     for (const KeyEntry *e = g_keys; !same && e < &g_keys[KEYS_MAX]; e++) {
-        if (e->cpu == cpu && e->state && e->family == family && e->ncode == ncode) {
+        if (e->cpu == cpu && e->state && e->ctl.family == family && e->ncode == ncode) {
             same = e;
         }
     }
     if (same) {
         *key = same->key;
     }
-    o2n_spin_unlock(&g_keys_lock);
+    o2n_spin_unlock(&g_keys_are.lock);
     return same != NULL;
 }
 
@@ -372,13 +379,13 @@ static Prekeyed prekey_stage(PrekeyBatch *b, const NvnPoolHost *h, const BnshSta
     CtlHash ctl;
     uint64_t key;
     ctl_hash(&ctl, s->ctl);
-    if (key_get(h->gpu + off, s->ncode, ctl.all, &key, NULL)) {
+    if (key_get(h->gpu + off, s->ncode, ctl.id.all, &key, NULL)) {
         return PREKEY_HAD;
     }
     const uint8_t *code = (const uint8_t *)(uintptr_t)cpu;
     if (o2n_nvn_code_gone(cpu, s->ncode)) {
         /* A variant of one keyed before. */
-        if (!key_by_memory(cpu, s->ncode, ctl.family, &key)) {
+        if (!key_by_memory(cpu, s->ncode, ctl.id.family, &key)) {
             return PREKEY_NO;
         }
     } else {
@@ -387,7 +394,7 @@ static Prekeyed prekey_stage(PrekeyBatch *b, const NvnPoolHost *h, const BnshSta
         }
         key = shader_sha(&ctl, code, s->ncode);
     }
-    if (!key_put(h->gpu + off, s->ncode, &ctl, key, cpu, KEY_AHEAD)) {
+    if (!key_put(h->gpu + off, s->ncode, &ctl.id, key, cpu, KEY_AHEAD)) {
         return PREKEY_NO; /* the table is full: its code has to stay */
     }
     uint32_t c1 = o2n_rd32(s->ctl + 0x40);

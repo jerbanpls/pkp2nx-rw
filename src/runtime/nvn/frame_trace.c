@@ -15,21 +15,26 @@
 #define FT_EVENTS 512u
 #define FT_GATES 7u /* gate calls in a round: six frames, and the start of the next */
 
-/* Counts of the calls that are not kept one by one: by other threads [0] and
-   by the gate's [1]. */
-typedef uint32_t FtCounts[FT_COUNTED][2];
+/* Calls that are not kept one by one: how many by other threads [0] and by the
+   gate's [1], and the ticks of the first and last of them. */
+typedef struct {
+    uint32_t n[FT_COUNTED][2];
+    uint64_t from, to;
+} FtCounts;
 
 typedef struct {
-    uint64_t tick, tls;
-    uint32_t kind, a, b;
-    FtCounts counted;           /* before this call and after the one before */
-    uint64_t counted_from, counted_to; /* the ticks of the first and last of them */
+    uint64_t tick, thread; /* its TLS address */
+    FtCounts before;       /* after the event before this one */
+    uint32_t kind, a, b;   /* FT_*, or NVN_FT_SV_* */
+    bool service;          /* from the service thread */
 } FtEvent;
-static FtEvent g_ft[FT_EVENTS];
-static uint32_t g_ft_n; /* calls so far, more than FT_EVENTS if the table was full */
-static uint32_t g_ft_on;
-static FtCounts g_ft_counted;
-static uint64_t g_ft_from, g_ft_to;
+
+static struct {
+    uint32_t on;
+    uint32_t calls;   /* so far, more than FT_EVENTS if the table was full */
+    FtCounts pending; /* for the next event */
+    FtEvent event[FT_EVENTS];
+} g_ft;
 
 /* The rounds over one kind of frame: each begins after so many of them. From
    here on to the round only the gate's thread uses it. */
@@ -45,45 +50,60 @@ static struct {
     uint32_t gates; /* gate calls in it */
 } g_ft_round;
 
-static bool ft_running(void)
+/* Whether a round is running. All there is to do when none is, so also what the
+   service thread asks before it measures anything. */
+bool nvn_ft_active(void)
 {
-    return __atomic_load_n(&g_ft_on, __ATOMIC_ACQUIRE) != 0;
+    return __atomic_load_n(&g_ft.on, __ATOMIC_ACQUIRE) != 0;
 }
 
 /* Counts a call for the next event, and widens the time its counts span. */
 static void ft_count(uint32_t kind)
 {
-    if (ft_running()) {
+    if (nvn_ft_active()) {
+        FtCounts *const to = &g_ft.pending;
         const uint64_t now = armGetSystemTick();
-        uint64_t unset = 0;
-        __atomic_compare_exchange_n(&g_ft_from, &unset, now, false, __ATOMIC_ACQ_REL,
+        uint64_t none = 0;
+        __atomic_compare_exchange_n(&to->from, &none, now, false, __ATOMIC_ACQ_REL,
                                     __ATOMIC_ACQUIRE);
-        __atomic_store_n(&g_ft_to, now, __ATOMIC_RELEASE);
-        COUNT(g_ft_counted[kind][pgate_mine()], 1);
+        __atomic_store_n(&to->to, now, __ATOMIC_RELEASE);
+        COUNT(to->n[kind][pgate_mine()], 1);
     }
 }
 
-/* One event of the trace, with what was only counted since the last one. */
-static void ft_ev(uint32_t kind, uint32_t a, uint32_t b)
+/* An event of a round, with what was only counted since the last one. */
+static void ft_keep(bool service, uint32_t kind, uint32_t a, uint32_t b)
 {
-    if (!ft_running()) {
-        return;
-    }
-    const uint32_t at = __atomic_fetch_add(&g_ft_n, 1, __ATOMIC_ACQ_REL);
-    FtEvent *const e = at < FT_EVENTS ? &g_ft[at] : NULL;
-    if (e == NULL) {
+    const uint32_t at = __atomic_fetch_add(&g_ft.calls, 1, __ATOMIC_ACQ_REL);
+    if (at >= FT_EVENTS) {
         return; /* full until it is printed */
     }
+    FtEvent *const e = &g_ft.event[at];
     e->tick = armGetSystemTick();
-    e->tls = tls_self();
+    e->thread = tls_self();
+    e->service = service;
     e->kind = kind;
     e->a = a;
     e->b = b;
-    e->counted_from = __atomic_exchange_n(&g_ft_from, 0, __ATOMIC_ACQ_REL);
-    e->counted_to = __atomic_load_n(&g_ft_to, __ATOMIC_ACQUIRE);
+    e->before.from = __atomic_exchange_n(&g_ft.pending.from, 0, __ATOMIC_ACQ_REL);
+    e->before.to = __atomic_load_n(&g_ft.pending.to, __ATOMIC_ACQUIRE);
     for (uint32_t k = 0; k < FT_COUNTED * 2; k++) {
-        e->counted[k / 2][k % 2] =
-            __atomic_exchange_n(&g_ft_counted[k / 2][k % 2], 0, __ATOMIC_ACQ_REL);
+        e->before.n[k / 2][k % 2] =
+            __atomic_exchange_n(&g_ft.pending.n[k / 2][k % 2], 0, __ATOMIC_ACQ_REL);
+    }
+}
+
+static void ft_ev(uint32_t kind, uint32_t a, uint32_t b)
+{
+    if (nvn_ft_active()) {
+        ft_keep(false, kind, a, b);
+    }
+}
+
+void nvn_ft_service(uint32_t event, uint32_t a, uint32_t b)
+{
+    if (event >= NVN_FT_SV_ACQUIRE && event <= NVN_FT_SV_FRAME && nvn_ft_active()) {
+        ft_keep(true, event, a, b);
     }
 }
 
@@ -102,19 +122,19 @@ static unsigned long ft_us(uint64_t t0, uint64_t tick)
 #define FT_LINE(text, ...)                                                                         \
     O2N_INFO("frame trace: +%lu.%03lu ms " text, FT_AT(e->tick), ##__VA_ARGS__)
 
-static void ft_print_counted(const FtEvent *e, uint64_t t0)
+static void ft_print_counted(const FtCounts *c, uint64_t t0)
 {
     uint32_t all[FT_COUNTED], any = 0;
     for (uint32_t k = 0; k < FT_COUNTED; k++) {
-        all[k] = e->counted[k][0] + e->counted[k][1];
-        any |= e->counted[k][0] | e->counted[k][1];
+        all[k] = c->n[k][0] + c->n[k][1];
+        any |= c->n[k][0] | c->n[k][1];
     }
     if (any) {
         O2N_INFO("frame trace:   from +%lu.%03lu to +%lu.%03lu ms: %u recordings began (%u by the "
                  "gate's thread) and %u ended (%u); %u mapped ranges were flushed (%u)",
-                 FT_AT(e->counted_from ? e->counted_from : e->counted_to), FT_AT(e->counted_to),
-                 all[FT_REC_BEGIN], e->counted[FT_REC_BEGIN][1], all[FT_REC_END],
-                 e->counted[FT_REC_END][1], all[FT_FLUSH], e->counted[FT_FLUSH][1]);
+                 FT_AT(c->from ? c->from : c->to), FT_AT(c->to), all[FT_REC_BEGIN],
+                 c->n[FT_REC_BEGIN][1], all[FT_REC_END], c->n[FT_REC_END][1], all[FT_FLUSH],
+                 c->n[FT_FLUSH][1]);
     }
 }
 
@@ -125,35 +145,63 @@ static void ft_print_service(const FtEvent *e, uint64_t t0)
     /* NVN_FT_NUS: a count above 24 bits of microseconds. */
     const uint32_t an = a >> 24, aus = a & 0xFFFFFFu, bn = b >> 24, bus = b & 0xFFFFFFu;
     switch (e->kind) {
-    case FT_SV_FRAME:
+    case NVN_FT_SV_FRAME:
         FT_LINE("service thread: GPU time of the frame presented %u.%03u ms ago: %u.%03u ms",
                 FT_MS(b), FT_MS(a));
         break;
-    case FT_SV_LOAD:
+    case NVN_FT_SV_LOAD:
         FT_LINE("service thread: in it, %u shader(s) loaded: %u.%03u ms, of which the shader "
                 "pack's file took %u.%03u ms",
                 an, FT_MS(aus), FT_MS(b));
         break;
-    case FT_SV_GPU:
+    case NVN_FT_SV_GPU:
         FT_LINE("service thread: in it, %u hand-over(s) to the GPU: %u.%03u ms, and %u new GPU "
                 "block(s): %u.%03u ms",
                 an, FT_MS(aus), bn, FT_MS(bus));
         break;
-    case FT_SV_CPU:
+    case NVN_FT_SV_CPU:
         FT_LINE("service thread: in it, CPU time %u.%03u ms, waits for free command memory "
                 "%u.%03u ms",
                 FT_MS(a), FT_MS(b));
         break;
-    case FT_SV_REPLAY:
+    case NVN_FT_SV_REPLAY:
         FT_LINE("service thread: a submit of %u list(s) replayed in %u.%03u ms", a, FT_MS(b));
         break;
-    case FT_SV_ACQUIRE:
+    case NVN_FT_SV_ACQUIRE:
         FT_LINE("service thread: swapchain image %u for a present, after a wait of %u.%03u ms", b,
                 FT_MS(a));
         break;
     default:
         break;
     }
+}
+
+/* Calls of which there is no more to say than a number: a line of the form
+   "start a end note", the note if b has one of the bits. */
+typedef struct {
+    const char *start;
+    bool number;
+    const char *end, *note;
+    uint32_t bits;
+} FtText;
+
+static void ft_print_call(const FtEvent *e, uint64_t t0, const char *who)
+{
+    static const FtText k_texts[] = {
+        [FT_FENCE] = {"fence for sync ", true, "", " (in a shown frame)", ~0u},
+        [FT_QWAIT] = {"the queue waits for sync ", true, "", "", 0},
+        [FT_SUBMIT] = {"submit of ", true, " list(s)", ", frame not shown", NVN_SUBMIT_UNSHOWN},
+        [FT_ACQUIRE] = {"the game has its window texture (sync ", true, ")", "", 0},
+        [FT_PRESENT] = {"present", false, "", "", 0},
+        [FT_FINISH] = {"queue finish", false, "", "", 0},
+    };
+    const FtText *const text = &k_texts[e->kind];
+    char number[12] = "";
+    if (text->number) {
+        o2n_snprintf(number, sizeof(number), "%u", e->a);
+    }
+    FT_LINE("%s%s%s%s%s", text->start, number, text->end, e->b & text->bits ? text->note : "",
+            who);
 }
 
 /* who: a mark for calls of other threads than the gate's, or "". */
@@ -178,9 +226,6 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
         FT_LINE("frame of %u step(s), begun %u.%03u ms after the one before it%s", a, FT_MS(b),
                 who);
         break;
-    case FT_FENCE:
-        FT_LINE("fence for sync %u%s%s", a, b ? " (in a shown frame)" : "", who);
-        break;
     case FT_WAIT: { /* b: ms << 16 | fences queued << 8 | flags */
         const uint32_t ms = b >> 16, queued = b >> 8 & 0xFF;
         FT_LINE("sync %u is waited for, %u ms at most; a %s fenced it last, and %u of its fences "
@@ -193,24 +238,8 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
         FT_LINE("end of that wait: %s, %u.%03u ms after it began%s", k_wait_end[a & 3], FT_MS(b),
                 who);
         break;
-    case FT_QWAIT:
-        FT_LINE("the queue waits for sync %u%s", a, who);
-        break;
-    case FT_SUBMIT:
-        FT_LINE("submit of %u list(s)%s%s", a,
-                b & NVN_SUBMIT_UNSHOWN ? ", frame not shown" : "", who);
-        break;
-    case FT_ACQUIRE:
-        FT_LINE("the game has its window texture (sync %u)%s", a, who);
-        break;
-    case FT_PRESENT:
-        FT_LINE("present%s", who);
-        break;
-    case FT_FINISH:
-        FT_LINE("queue finish%s", who);
-        break;
     default:
-        ft_print_service(e, t0);
+        ft_print_call(e, t0, who);
         break;
     }
 }
@@ -218,21 +247,25 @@ static void ft_print_event(const FtEvent *e, uint64_t t0, const char *who)
 /* Prints the round that has just ended. */
 static void ft_print(void)
 {
-    const uint32_t calls = g_ft_n;
+    const uint32_t calls = g_ft.calls;
     const bool full = calls >= FT_EVENTS;
-    const FtEvent *const end = &g_ft[full ? FT_EVENTS : calls];
+    const FtEvent *const first = g_ft.event, *const end = first + (full ? FT_EVENTS : calls);
     if (!calls) {
         return;
     }
-    const uint64_t t0 = g_ft[0].tick, gate = __atomic_load_n(&g_pg_thread, __ATOMIC_ACQUIRE);
+    const uint64_t t0 = first->tick, gate = __atomic_load_n(&g_gate.thread, __ATOMIC_ACQUIRE);
     O2N_INFO("frame trace %u: %u calls, the first in %s %u%s (ms count from there; a mark shows "
              "calls by other threads)",
-             1 + g_ft_gated.done + g_ft_stepped.done, (uint32_t)(end - g_ft),
+             1 + g_ft_gated.done + g_ft_stepped.done, (uint32_t)(end - first),
              g_ft_round.of == &g_ft_stepped ? "the frame of several steps" : "the gate's frame",
-             g_ft[0].b, full ? "; the table was full" : "");
-    for (const FtEvent *e = g_ft; e < end; e++) {
-        ft_print_counted(e, t0);
-        ft_print_event(e, t0, e->tls != gate ? " (another thread)" : "");
+             first->b, full ? "; the table was full" : "");
+    for (const FtEvent *e = first; e < end; e++) {
+        ft_print_counted(&e->before, t0);
+        if (e->service) {
+            ft_print_service(e, t0);
+        } else {
+            ft_print_event(e, t0, e->thread != gate ? " (another thread)" : "");
+        }
     }
 }
 
@@ -247,55 +280,46 @@ static bool ft_due(const FtSeries *s, uint64_t frames)
    are all shown). */
 static FtSeries *ft_starts(bool show, bool steps)
 {
-    if (!show && ft_due(&g_ft_gated, g_pg_frames.frames)) {
+    if (!show && ft_due(&g_ft_gated, g_gate.frames.frames)) {
         return &g_ft_gated;
     }
     return steps && ft_due(&g_ft_stepped, g_ft_step_frames) ? &g_ft_stepped : NULL;
+}
+
+/* Whether a round runs from this frame on. */
+static bool ft_start(bool show, bool steps)
+{
+    FtSeries *const of = ft_starts(show, steps);
+    if (of) {
+        g_ft_round.of = of;
+        g_ft_round.gates = 0;
+        g_ft.calls = 0;
+        __atomic_store_n(&g_ft.on, 1, __ATOMIC_RELEASE);
+    }
+    return of != NULL;
+}
+
+/* The round's next gate call. After the last one it is printed; what another
+   thread is just writing then may come out half. */
+static void ft_round_gate(bool show)
+{
+    const bool stepped = g_ft_round.of == &g_ft_stepped;
+    ft_ev(FT_GATE, show, stepped ? g_ft_step_frames : (uint32_t)g_gate.frames.frames);
+    if (++g_ft_round.gates == FT_GATES) {
+        __atomic_store_n(&g_ft.on, 0, __ATOMIC_RELEASE);
+        ft_print();
+        g_ft_round.of->done++;
+    }
 }
 
 /* From the present gate, at the start of each frame. steps: the frame before
    was one of several steps. */
 static void ft_gate(bool show, bool steps)
 {
-    if (!g_o2n_gfx.diagnostics) {
-        return;
-    }
-    g_ft_step_frames += steps;
-    if (!g_ft_on) {
-        FtSeries *const starts = ft_starts(show, steps);
-        if (!starts) {
-            return;
+    if (g_o2n_gfx.diagnostics) {
+        g_ft_step_frames += steps;
+        if (g_ft.on || ft_start(show, steps)) {
+            ft_round_gate(show);
         }
-        g_ft_round.of = starts;
-        g_ft_round.gates = 0;
-        g_ft_n = 0;
-        __atomic_store_n(&g_ft_on, 1u, __ATOMIC_RELEASE);
     }
-    const bool stepped = g_ft_round.of == &g_ft_stepped;
-    ft_ev(FT_GATE, show, stepped ? g_ft_step_frames : (uint32_t)g_pg_frames.frames);
-    if (++g_ft_round.gates < FT_GATES) {
-        return;
-    }
-    __atomic_store_n(&g_ft_on, 0u, __ATOMIC_RELEASE);
-    ft_print();
-    g_ft_round.of->done++;
-}
-
-/* An event of the service thread, what: NVN_FT_SV_*. */
-void nvn_ft_service(uint32_t what, uint32_t a, uint32_t b)
-{
-    _Static_assert(FT_SV_FRAME - FT_SV_ACQUIRE == NVN_FT_SV_FRAME - NVN_FT_SV_ACQUIRE &&
-                       FT_SV_REPLAY - FT_SV_ACQUIRE == NVN_FT_SV_REPLAY - NVN_FT_SV_ACQUIRE &&
-                       FT_SV_CPU - FT_SV_ACQUIRE == NVN_FT_SV_CPU - NVN_FT_SV_ACQUIRE &&
-                       FT_SV_GPU - FT_SV_ACQUIRE == NVN_FT_SV_GPU - NVN_FT_SV_ACQUIRE &&
-                       FT_SV_LOAD - FT_SV_ACQUIRE == NVN_FT_SV_LOAD - NVN_FT_SV_ACQUIRE,
-                   "both lists have the same order");
-    if (what >= NVN_FT_SV_ACQUIRE && what <= NVN_FT_SV_FRAME) {
-        ft_ev(FT_SV_ACQUIRE + (what - NVN_FT_SV_ACQUIRE), a, b);
-    }
-}
-
-bool nvn_ft_active(void)
-{
-    return __atomic_load_n(&g_ft_on, __ATOMIC_ACQUIRE);
 }

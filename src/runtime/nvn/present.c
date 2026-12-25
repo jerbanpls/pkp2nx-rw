@@ -12,7 +12,7 @@
    as its own work if it picks its frame rate by that. */
 static bool present_held(int32_t interval, uint32_t fps)
 {
-    if ((g_fs_on || g_pg_on) && __atomic_exchange_n(&g_pg_seen, 0u, __ATOMIC_ACQ_REL)) {
+    if ((g_steps.on || g_gate.on) && note_take(&g_gate.seen)) {
         return true;
     }
     return g_nvn_present_game && interval > 0 && (uint64_t)interval * fps >= 60u &&
@@ -45,29 +45,35 @@ static void present_limit(int32_t interval)
    sleeps after a present, and the game's next frame begins later. How long is
    up to o2n_pace_step (o2n/fpsblock.h), from the image waits, which it learns
    up to two presents late, and from presents that came too late. */
-static bool g_pace_on; /* gpu setting present_pacing */
-
-bool o2n_nvn_present_pacing(void)
-{
-    return g_pace_on;
-}
+static struct {
+    bool on; /* gpu setting present_pacing */
+    /* The presenting thread's: */
+    O2nPace sums;
+    uint64_t last;       /* tick of the last present, 0: none yet */
+    uint32_t image_wait; /* number of the last wait for an image that counted */
+} g_pace;
 
 void o2n_nvn_set_present_pacing(bool wanted)
 {
-    g_pace_on = wanted;
+    g_pace.on = wanted;
+}
+
+/* For the frame pacing report. */
+bool o2n_nvn_present_pacing(void)
+{
+    return g_pace.on;
 }
 
 /* The present now, of frames that are `period` us long: whether it came too
    late. More than two frames since the last present is no late frame: something
    else was going on, and what was seen before says nothing now. */
-static bool pace_late(O2nPace *pace, uint32_t period)
+static bool pace_late(uint32_t period)
 {
-    static uint64_t last;
-    const uint64_t now = armGetSystemTick(), before = last;
-    last = now;
+    const uint64_t now = armGetSystemTick(), before = g_pace.last;
+    g_pace.last = now;
     const uint64_t gap = before ? armTicksToNs(now - before) / 1000u : 0;
     if (gap > 2ull * period) {
-        o2n_pace_restart(pace);
+        o2n_pace_restart(&g_pace.sums);
         return false;
     }
     return gap > period + period / 4u;
@@ -76,30 +82,28 @@ static bool pace_late(O2nPace *pace, uint32_t period)
 /* Whether there was a new wait for a swapchain image, and how long, in us. */
 static bool pace_image_wait(uint64_t *us)
 {
-    static uint32_t seen;
     const uint32_t waits = __atomic_load_n(&g_o2n_gfx.acq_seq, __ATOMIC_ACQUIRE);
     *us = 0;
-    if (waits == seen) {
+    if (waits == g_pace.image_wait) {
         return false;
     }
-    seen = waits;
+    g_pace.image_wait = waits;
     *us = armTicksToNs(__atomic_load_n(&g_o2n_gfx.acq_wait, __ATOMIC_RELAXED)) / 1000u;
     return true;
 }
 
 static void present_pace(void)
 {
-    static O2nPace pace;
-    if (!g_pace_on) {
+    if (!g_pace.on) {
         return;
     }
     const uint32_t limit = g_o2n_gfx.fps_limit, period = 1000000u / (limit ? limit : 60u);
-    const bool late = pace_late(&pace, period);
+    const bool late = pace_late(period);
     uint64_t waited;
     const bool news = pace_image_wait(&waited);
-    const uint32_t us = o2n_pace_step(&pace, news, waited, late, period);
+    const uint32_t us = o2n_pace_step(&g_pace.sums, news, waited, late, period);
     __atomic_store_n(&g_o2n_gfx.pace_now_us, us, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_o2n_gfx.pace_backoffs, pace.backoffs, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_o2n_gfx.pace_backoffs, g_pace.sums.backoffs, __ATOMIC_RELAXED);
     if (!us) {
         return;
     }
@@ -116,21 +120,24 @@ static void present_pace(void)
    the frame, this thread is what limits the frame rate. */
 static void present_cpu_note(void)
 {
-    static uint64_t last, last_tid;
-    uint64_t cpu = 0, tid = 0;
-    if (!thread_ticks(&cpu) || R_FAILED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
+    /* With the thread, as another one's CPU time says nothing about this one's. */
+    typedef struct {
+        uint64_t thread, cpu;
+    } ThreadTime;
+    static ThreadTime last;
+    ThreadTime now;
+    if (!thread_ticks(&now.cpu) || R_FAILED(svcGetThreadId(&now.thread, CUR_THREAD_HANDLE))) {
         return;
     }
-    if (tid == last_tid && cpu >= last) {
-        COUNT(g_o2n_gfx.present_cpu, cpu - last);
+    if (now.thread == last.thread && now.cpu >= last.cpu) {
+        COUNT(g_o2n_gfx.present_cpu, now.cpu - last.cpu);
     }
-    last = cpu;
-    last_tid = tid;
-    if (g_pg_show_t0 && pgate_mine()) {
-        if (cpu >= g_pg_show_t0) {
-            COUNT(g_o2n_gfx.present_show_cpu, cpu - g_pg_show_t0);
+    last = now;
+    if (g_gate.show_t0 && pgate_mine()) {
+        if (now.cpu >= g_gate.show_t0) {
+            COUNT(g_o2n_gfx.present_show_cpu, now.cpu - g_gate.show_t0);
         }
-        g_pg_show_t0 = 0;
+        g_gate.show_t0 = 0;
     }
 }
 
@@ -158,21 +165,21 @@ static uint64_t present_hold(void)
 {
     if (pgate_mine()) {
         /* Hidden frames do not present; if one does, it is over now. */
-        __atomic_store_n(&g_pg_skip, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_gate.skip, 0u, __ATOMIC_RELEASE);
     }
     const uint64_t by_gate = nvn_pgate_group();
     const uint32_t steps = steps_take();
-    if (g_fs_on) {
-        COUNT(g_fs_presents, 1u);
+    if (g_steps.on) {
+        COUNT(g_steps.presents, 1u);
     }
     /* A frame of several steps: as long as fps_limit asks for, whatever the
        gate said. */
-    return steps ? NVN_PRESENT_PACK(g_fs.k_min, steps) : by_gate;
+    return steps ? NVN_PRESENT_PACK(g_steps.sums.k_min, steps) : by_gate;
 }
 
 static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
 {
-    FIRST("nvnQueuePresentTexture");
+    FIRST_CALL();
     NvnCall c = {.op = NC_PRESENT, .a = {queue_slot(q), w->slot}};
     const NvnWinHost *const h = win_host(w);
     if (!c.a[0] || !h) {

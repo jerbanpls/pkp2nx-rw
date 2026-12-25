@@ -38,8 +38,8 @@ static bool shader_key_gone(const NvnShaderData *sd, const ShaderCode *s, const 
                             uint64_t *key)
 {
     const uint64_t cpu = (uint64_t)(uintptr_t)s->code;
-    if (key_by_memory(cpu, s->bytes, h->family, key)) {
-        key_put(sd->data, s->bytes, h, *key, cpu, KEY_SET);
+    if (key_by_memory(cpu, s->bytes, h->id.family, key)) {
+        key_put(sd->data, s->bytes, &h->id, *key, cpu, KEY_SET);
         return true;
     }
     LOG_SOME(8, O2N_ERR,
@@ -81,7 +81,7 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
     CtlHash h;
     bool first = false;
     ctl_hash(&h, sd->control);
-    if (key_get(sd->data, s.bytes, h.all, key, &first)) {
+    if (key_get(sd->data, s.bytes, h.id.all, key, &first)) {
         if (first) {
             shader_seen_call(NULL, *key, false);
         }
@@ -92,7 +92,7 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
     }
     *key = shader_sha(&h, s.code, s.bytes);
     const bool may_go = o2n_nvn_may_drop(cpu);
-    if (!key_put(sd->data, s.bytes, &h, *key, may_go ? cpu : 0, KEY_SET)) {
+    if (!key_put(sd->data, s.bytes, &h.id, *key, may_go ? cpu : 0, KEY_SET)) {
         return true;
     }
     shader_seen_call(&s, *key, may_go);
@@ -105,7 +105,7 @@ static bool shader_key(const NvnShaderData *sd, uint64_t *key, uint64_t *c1, uin
 static bool nvnProgramInitialize(NvnProg *p, void *d)
 {
     (void)d;
-    FIRST("nvnProgramInitialize");
+    FIRST_CALL();
     *p = (NvnProg){.magic = NVN_PROG_MAGIC};
     return true;
 }
@@ -149,12 +149,14 @@ static uint32_t take_prog_slot(void)
     return slot;
 }
 
-static void free_prog(NvnProg *p)
+/* The program's shaders are of no use from now on. The service thread frees
+   the slot once the draws queued before are through. */
+static void prog_drop_shaders(NvnProg *p)
 {
-    if (p->slot) {
-        NvnCall c = {.op = NC_PROG_FREE, .a = {p->slot, 0}};
-        rpc(&c);
-        p->slot = 0;
+    const uint32_t slot = p->slot;
+    p->slot = 0;
+    if (slot != 0) {
+        rpc(&(NvnCall){.op = NC_PROG_FREE, .a = {slot}});
     }
 }
 
@@ -181,24 +183,11 @@ static void unkeyed_log(uint32_t slot, int stage, const NvnShaderData *sd)
             stage, slot, n, (unsigned long)code, where, pools, sd->control ? "given" : "missing");
 }
 
-/* Puts n stages into the program: each gets the key its translation is found
-   by. The service thread reads them at the draw. */
-static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *stages)
+/* A record of the program table with these shaders: each gets the key its
+   translation is found by. The service thread reads them at the draw. */
+static void prog_fill(uint32_t slot, uint32_t count, const NvnShaderData *stages)
 {
-    FIRST("nvnProgramSetShaders");
-    const uint32_t count = (uint32_t)n;
-    if (count > NVN_STAGES) {
-        O2N_ERR("NVN: a program of %d stages; there are %u", n, NVN_STAGES);
-        return false;
-    }
-    free_prog(p);
-    const uint32_t slot = take_prog_slot();
-    if (slot == 0) {
-        ONCE("NVN: no free slot for another program; what it draws is missing");
-        return false;
-    }
-
-    NvnProgHost *host = nvn_prog_host(slot);
+    NvnProgHost *const host = nvn_prog_host(slot);
     host->n = count;
     for (uint32_t s = 0; s < count; s++) {
         const bool found = shader_key(&stages[s], &host->key[s], &host->c1[s], &host->c1n[s]);
@@ -207,31 +196,50 @@ static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *stages)
             unkeyed_log(slot, (int)s, &stages[s]);
         }
     }
-    p->nstage = count;
-    p->slot = slot;
-    p->magic = NVN_PROG_MAGIC;
-
     if (COUNT(g_nvn.programs, 1) <= 4) {
         const uint64_t key = count && host->keyed[0] ? host->key[0] : 0;
-        O2N_INFO("NVN: program %u has %d stage(s), the first with key %016lx", slot, n,
+        O2N_INFO("NVN: program %u has %u stage(s), the first with key %016lx", slot, count,
                  (unsigned long)key);
     }
+}
+
+/* Each time anew: a game may set other shaders in the same program. */
+static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *stages)
+{
+    FIRST_CALL();
+    const uint32_t count = (uint32_t)n;
+    if (count > NVN_STAGES) {
+        O2N_ERR("NVN: a program of %d stages; there are %u", n, NVN_STAGES);
+        return false;
+    }
+    /* The old ones first: a game that does this all the time would need a slot
+       more for it than it has programs. */
+    prog_drop_shaders(p);
+    const uint32_t slot = take_prog_slot();
+    if (slot == 0) {
+        ONCE("NVN: no free slot for another program; what it draws is missing");
+        return false;
+    }
+    prog_fill(slot, count, stages);
+    p->magic = NVN_PROG_MAGIC;
+    p->slot = slot;
+    p->nstage = count;
     return true;
 }
 
-static void nvnProgramFinalize(NvnProg *p)
+static void nvnProgramFinalize(NvnProg *program)
 {
-    free_prog(p);
-    p->magic = 0; /* as every finalized object */
+    prog_drop_shaders(program);
+    unmark(&program->magic);
 }
 
 /* --- windows ------------------------------------------------------------------------------------- */
 
+/* All zero, but a picture stays for one refresh of the display. */
 static void nvnWindowBuilderSetDefaults(NvnWinBuilder *b)
 {
-    FIRST("nvnWindowBuilderSetDefaults");
-    BUILDER_RESET(b);
-    b->interval = 1;
+    FIRST_CALL();
+    *b = (NvnWinBuilder){.dev = b->dev, .interval = 1};
 }
 SETTER(nvnWindowBuilderSetDevice, NvnWinBuilder, void *, dev)
 SETTER(nvnWindowBuilderSetNativeWindow, NvnWinBuilder, void *, native)
@@ -268,7 +276,7 @@ static void win_host_start(NvnWinHost *h, const NvnWinBuilder *b)
 
 static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
 {
-    FIRST("nvnWindowInitialize");
+    FIRST_CALL();
     *w = (NvnWin){0}; /* what the game finds after a failure */
     ensure_device();
     NvnWinHost *const hosts = g_nvn.wins;
@@ -297,11 +305,10 @@ static NvnWinHost *win_host(const NvnWin *w)
 
 static void nvnWindowFinalize(NvnWin *w)
 {
-    FIRST("nvnWindowFinalize");
+    FIRST_CALL();
     if (win_host(w)) {
-        NvnCall c = {.op = NC_WIN_FINI, .a = {w->slot}};
-        rpc(&c);
-        w->magic = 0;
+        rpc(&(NvnCall){.op = NC_WIN_FINI, .a = {w->slot}});
+        unmark(&w->magic);
     }
 }
 
@@ -313,24 +320,21 @@ static void nvnWindowFinalize(NvnWin *w)
    one that the GPU holds up. But never later than present_room would let the
    game go on, or it would wait there instead, in the middle of its frame.
    And never for a present that is not queued yet: that could be forever. */
-static uint32_t acquire_wait_at(const NvnWinHost *h, int i)
+static uint32_t acquire_wait_at(const NvnWinHost *h, uint32_t turn)
 {
     const NvnPost *q = &g_nvn_post;
-    const bool by_game = g_nvn_present_game && i >= 0 && i < (int)NVN_WINDOW_TEXTURES;
+    const bool by_game = g_nvn_present_game && turn < NVN_WINDOW_TEXTURES;
     if (!by_game || !__atomic_load_n(&q->on, __ATOMIC_ACQUIRE)) {
         return 0;
     }
     const uint32_t newest = __atomic_load_n(&q->presents_posted, __ATOMIC_ACQUIRE);
-    const uint32_t own = __atomic_load_n(&h->present_seq[i], __ATOMIC_ACQUIRE);
-    /* Counted back from the newest one, as the numbers wrap: the furthest
-       that present_room allows, or less if the texture's next is later. */
-    const uint32_t most = NVN_POST_PRESENTS_AHEAD - 1u;
-    uint32_t back = most;
-    if (own != 0) {
-        const int32_t later = (int32_t)(own + 1u - (newest - most)); /* than the furthest */
-        back = later <= 0 ? most : (uint32_t)later >= most ? 0 : most - (uint32_t)later;
-    }
-    const uint32_t need = newest - back;
+    const uint32_t own = __atomic_load_n(&h->present_seq[turn], __ATOMIC_ACQUIRE);
+    /* How many presents ago the one after the texture's own was; the numbers
+       wrap. present_room lets the game be `most` ahead. */
+    const int32_t most = NVN_POST_PRESENTS_AHEAD - 1;
+    const int32_t next = (int32_t)(newest - (own + 1u));
+    const int32_t ago = own == 0 || next > most ? most : next < 0 ? 0 : next;
+    const uint32_t need = newest - (uint32_t)ago;
     const bool to_come = (int32_t)(__atomic_load_n(&q->presents_run, __ATOMIC_ACQUIRE) - need) < 0;
     return to_come ? need : 0;
 }
@@ -361,27 +365,27 @@ static void window_sync(NvnSyncHost *sync, uint32_t present)
     __atomic_store_n(&g_acq_tls, tls_self(), __ATOMIC_RELEASE);
 }
 
-/* A window texture is free at once, as the replay copies it to a swapchain
-   image in queue order, before anything later can draw into it. Only with
-   gpu_present_wait = game may its sync wait for a present (acquire_wait_at):
-   the game then waits for the display where it would on the console, and may
-   choose its frame rate by how long that takes. Later work can run before
-   such a present (nvn_dk.c, pending presents), so waits for the sync by
-   queues and command buffers wait for that present too (NC_QUEUE_WAIT,
-   nvnCommandBufferWaitSync). */
-static int nvnWindowAcquireTexture(NvnWin *w, NvnSync *s, int *idx)
+/* The game gets a window texture without a wait: the replay copies it to a
+   swapchain image in queue order, before anything later can draw into it. Only
+   with gpu_present_wait = game may its sync wait for a present
+   (acquire_wait_at): the game then waits for the display where it would on
+   the console, and may choose its frame rate by how long that takes. Later
+   work can run before such a present (nvn_dk.c, pending presents). So whoever
+   waits for the sync, NC_QUEUE_WAIT or an OP_WAIT in a command buffer,
+   waits for that present as well. */
+static int nvnWindowAcquireTexture(NvnWin *w, const NvnSync *ready, int *texture)
 {
-    NvnWinHost *h = win_host(w);
-    if (!h || !idx) {
-        return NVN_WINDOW_ACQUIRE_ERROR;
+    NvnWinHost *const h = win_host(w);
+    if (h && texture) {
+        *texture = window_turn(w, h);
+        const uint32_t sync = sync_slot(ready);
+        ft_ev(FT_ACQUIRE, sync, 0);
+        if (sync) {
+            window_sync(&g_nvn.syncs[sync - 1], acquire_wait_at(h, (uint32_t)*texture));
+        }
+        return NVN_WINDOW_ACQUIRE_SUCCESS;
     }
-    const int turn = *idx = window_turn(w, h);
-    const uint32_t slot = sync_slot(s);
-    ft_ev(FT_ACQUIRE, slot, 0);
-    if (slot) {
-        window_sync(&g_nvn.syncs[slot - 1], acquire_wait_at(h, turn));
-    }
-    return NVN_WINDOW_ACQUIRE_SUCCESS;
+    return NVN_WINDOW_ACQUIRE_ERROR;
 }
 
 GETTER(nvnWindowGetPresentInterval, NvnWin, int, o->interval)
@@ -411,16 +415,17 @@ static void interval_log(int now, int was)
              now, was, text);
 }
 
-static void nvnWindowSetPresentInterval(NvnWin *w, int v)
+static void nvnWindowSetPresentInterval(NvnWin *w, int refreshes)
 {
-    if (v != w->interval && w->interval > 0) {
-        interval_log(v, w->interval);
+    const int was = w->interval;
+    if (was > 0 && was != refreshes) { /* not the first setting */
+        interval_log(refreshes, was);
     }
-    w->interval = v;
-    NvnWinHost *h = win_host(w);
-    if (h) {
-        h->interval = v;
+    NvnWinHost *const h = win_host(w);
+    if (h) { /* the presenter reads it there */
+        h->interval = refreshes;
     }
+    w->interval = refreshes;
 }
 
 static void nvnWindowSetCrop(NvnWin *w, int x, int y, int width, int height)

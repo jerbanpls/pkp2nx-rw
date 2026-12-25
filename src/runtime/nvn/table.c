@@ -167,18 +167,23 @@
     X(nvnDlssParametersSetOverlayJitterDebug, IS_OVERLAY)                                          \
     X(nvnDlssParametersSetOverlayShowNans, IS_OVERLAY)
 
+/* FALSE, NULL, 0 and 0.0f in one: the caller looks at x0 or at v0. */
+static __attribute__((noinline)) uint64_t failure(void)
+{
+    __asm__ volatile("fmov d0, xzr" ::: "v0");
+    return 0;
+}
+
+#define SAYS_FN(Ret, name, say, what, end)                                                         \
+    static Ret name(void)                                                                          \
+    {                                                                                              \
+        say("NVN: " #name ": " what);                                                              \
+        end;                                                                                       \
+    }
 #define NOT_HERE_FN(name, why)                                                                     \
-    static uint64_t name(void)                                                                     \
-    {                                                                                              \
-        ONCE("NVN: " #name ": " why "; it does nothing here");                                     \
-        __asm__ volatile("movi v0.2d, #0" ::: "v0");                                               \
-        return 0;                                                                                  \
-    }
+    SAYS_FN(uint64_t, name, ONCE, why "; it does nothing here", return failure())
 #define NOT_NEEDED_FN(name, why)                                                                   \
-    static void name(void)                                                                         \
-    {                                                                                              \
-        NOTE_ONCE("NVN: " #name ": " why "; nothing to do here");                                  \
-    }
+    SAYS_FN(void, name, NOTE_ONCE, why "; nothing to do here", return)
 NOT_HERE(NOT_HERE_FN)
 NOT_NEEDED(NOT_NEEDED_FN)
 
@@ -200,16 +205,18 @@ static void quiet(void)
 #define QUIET(name) AS(name, quiet)
 #define LISTED(name, why) FN(name),
 
-static const struct {
+typedef struct {
     const char *name;
     void *fn;
-} g_entries[] = {
+} NvnEntry;
+
+static const NvnEntry g_entries[] = {
     FN(nvnDeviceBuilderSetDefaults), FN(nvnDeviceBuilderSetFlags),
     FN(nvnDeviceInitialize), FN(nvnDeviceFinalize), FN(nvnDeviceGetInteger),
     FN(nvnDeviceSetWindowOriginMode), FN(nvnDeviceSetDepthMode), FN(nvnDeviceGetTextureHandle),
     FN(nvnDeviceGetImageHandle), FN(nvnDeviceFinalizeCommandHandle),
     FN(nvnDeviceGenerateDebugDomainId), FN(nvnDeviceGetCurrentTimestampInNanoseconds),
-    FN(nvnDeviceGetSeparateSamplerHandle), FN(nvnDeviceGetTexelFetchHandle),
+    FN(nvnDeviceGetSeparateSamplerHandle),
     FN(nvnDeviceGetTimestampInNanoseconds), FN(nvnDeviceInstallDebugCallback),
     FN(nvnDeviceIsExternalDebuggerAttached), FN(nvnDeviceWalkDebugDatabase),
     FN(nvnQueueBuilderSetDefaults), FN(nvnQueueBuilderSetDevice), FN(nvnQueueBuilderSetFlags),
@@ -220,7 +227,7 @@ static const struct {
     FN(nvnQueueFinish), FN(nvnQueueFenceSync), FN(nvnQueueWaitSync), FN(nvnQueuePresentTexture),
     FN(nvnQueueGetError),
     FN(nvnSyncInitialize), FN(nvnSyncFinalize), FN(nvnSyncWait),
-    FN(nvnEventFinalize), FN(nvnEventGetValue), FN(nvnEventInitialize), FN(nvnEventSignal),
+    AS(nvnEventFinalize, unmark), FN(nvnEventGetValue), FN(nvnEventInitialize), FN(nvnEventSignal),
     FN(nvnMemoryPoolBuilderSetDefaults), FN(nvnMemoryPoolBuilderSetDevice),
     FN(nvnMemoryPoolBuilderSetFlags), FN(nvnMemoryPoolBuilderSetStorage),
     FN(nvnMemoryPoolInitialize), FN(nvnMemoryPoolFinalize), FN(nvnMemoryPoolMap),
@@ -257,7 +264,7 @@ static const struct {
     FN(nvnSamplerBuilderSetLodBias), FN(nvnSamplerBuilderSetCompare),
     FN(nvnSamplerBuilderSetBorderColor), FN(nvnSamplerBuilderSetMaxAnisotropy),
     FN(nvnSamplerBuilderSetReductionFilter),
-    FN(nvnSamplerInitialize), FN(nvnSamplerFinalize),
+    FN(nvnSamplerInitialize), AS(nvnSamplerFinalize, unmark),
     FN(nvnProgramBuilderGetDevice), FN(nvnProgramBuilderGetSampleShading),
     FN(nvnProgramBuilderGetShaderCount), FN(nvnProgramBuilderGetShaders),
     FN(nvnProgramBuilderSetDefaults), FN(nvnProgramBuilderSetDevice),
@@ -368,7 +375,8 @@ static const struct {
     AS(nvnCommandBufferSetCopyEnableConditional, nvnCommandBufferSetComputeEnableConditional),
     AS(nvnCommandBufferTiledDownsample, nvnCommandBufferDownsample),
     AS(nvnCommandBufferTiledDownsampleTextureView, nvnCommandBufferDownsampleTextureView),
-    AS(nvnDeviceGetSeparateTextureHandle, nvnDeviceGetTexelFetchHandle),
+    AS(nvnDeviceGetSeparateTextureHandle, nvnDeviceGetImageHandle),
+    AS(nvnDeviceGetTexelFetchHandle, nvnDeviceGetImageHandle),
     AS(nvnDeviceRegisterFastClearColor, fast_clear_none),
     AS(nvnDeviceRegisterFastClearColori, fast_clear_none),
     AS(nvnDeviceRegisterFastClearColorui, fast_clear_none),
@@ -427,28 +435,28 @@ static const uint32_t k_bad_input = MAKERESULT(Module_Libnx, LibnxError_BadInput
 /* Whether p is an initialized texture, and which. */
 bool o2n_nvn_movie_texture(const void *p, int *w, int *h, uint32_t *format)
 {
-    const NvnTex *t = p;
-    if (!t || !tex_slot(t)) {
-        return false;
+    const NvnTex *const t = p;
+    const bool ours = t && tex_slot(t);
+    if (ours) {
+        *format = t->format;
+        *w = t->width;
+        *h = t->height;
     }
-    *w = t->width;
-    *h = t->height;
-    *format = t->format;
-    return true;
+    return ours;
 }
 
 /* Puts a picture of w x h texels of 4 bytes into the texture. */
 uint32_t o2n_nvn_movie_write(const void *p, const void *rgba, int w, int h)
 {
-    const NvnTex *t = p;
-    const bool ready = t && t->magic == NVN_TEX_MAGIC && rgba;
+    const NvnTex *const t = p;
+    const bool ready = tex_made(t) && rgba;
     if (!ready || w < 1 || h < 1 || w > t->width || h > t->height) {
         return k_bad_input;
     }
     const NvnCopyRegion picture = {.width = w, .height = h, .depth = 1};
     const size_t line = (size_t)w * 4;
-    size_t row, bytes;
-    uint8_t *cpu = texel_base(t, &picture, &row, &bytes);
+    size_t row, all; /* bytes from one row of the texture to the next, and in the region's */
+    uint8_t *cpu = texel_base(t, &picture, &row, &all);
     if (!cpu) { /* tiled: the GPU puts it in */
         NvnCall c = {.op = NC_TEXELS, .a = {0, t->slot, 0}, .p = {NULL, &picture, rgba}};
         return rpc(&c);

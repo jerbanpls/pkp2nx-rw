@@ -17,17 +17,15 @@ static uint64_t written_addr(uint64_t a, uint64_t n, const char *what, bool *not
 static void nvnCommandBufferCopyBufferToBuffer(O2nNvnCmd *c, uint64_t src, uint64_t dst, size_t n,
                                                int flags)
 {
-    static bool noted[2];
-    const uint64_t from = game_buf_addr(src, n, "CopyBufferToBuffer source", &noted[0]);
-    const uint64_t to = written_addr(dst, n, "CopyBufferToBuffer destination", &noted[1]);
+    const uint64_t from = BUF_ADDR(src, n, "CopyBufferToBuffer source");
+    const uint64_t to = NOTED(written_addr, dst, n, "CopyBufferToBuffer destination");
     RECORD(c, OP_COPY_BUF, RecCopyBuf, .src = from, .dst = to, .size = n,
            .flags = (uint32_t)flags);
 }
 
 static void nvnCommandBufferClearBuffer(O2nNvnCmd *c, uint64_t dst, size_t n, uint32_t value)
 {
-    static bool noted;
-    const uint64_t to = written_addr(dst, n, "ClearBuffer destination", &noted);
+    const uint64_t to = NOTED(written_addr, dst, n, "ClearBuffer destination");
     RECORD(c, OP_CLEAR_BUF, RecClearBuf, .dst = to, .size = n, .value = value);
 }
 
@@ -49,9 +47,8 @@ static void nvnCommandBufferCopyBufferToTexture(O2nNvnCmd *c, uint64_t src, cons
                                                 const NvnView *v, const NvnCopyRegion *region,
                                                 int flags)
 {
-    static bool noted;
-    const uint64_t from = game_buf_addr(src, region_bytes(c, t, region),
-                                        "CopyBufferToTexture source", &noted);
+    const uint64_t from =
+        BUF_ADDR(src, region_bytes(c, t, region), "CopyBufferToTexture source");
     tex_gpu_written(t, "a GPU buffer-to-texture copy");
     RECORD(c, OP_COPY_B2T, RecCopyB2T, .src = from, .row = c->copy_row, .image = c->copy_image,
            .dst = target(t, v), .r = *region, .flags = (uint32_t)flags);
@@ -61,10 +58,9 @@ static void nvnCommandBufferCopyTextureToBuffer(O2nNvnCmd *c, const NvnTex *t, c
                                                 const NvnCopyRegion *region, uint64_t dst,
                                                 int flags)
 {
-    static bool noted;
     const uint64_t n = region_bytes(c, t, region); /* 0: not known, so nothing to look for */
-    const uint64_t to = (n ? written_addr : game_buf_addr)(
-        dst, n, "CopyTextureToBuffer destination", &noted);
+    const uint64_t to =
+        NOTED((n ? written_addr : game_buf_addr), dst, n, "CopyTextureToBuffer destination");
     RECORD(c, OP_COPY_T2B, RecCopyT2B, .src = target(t, v), .r = *region,
            .flags = (uint32_t)flags, .dst = to, .row = c->copy_row, .image = c->copy_image);
 }
@@ -146,11 +142,13 @@ CMD(Downsample, (const NvnTex *s, const NvnTex *d),
 
 /* Writes into a uniform buffer in order with the draws, in several records if
    it is much: deko3d takes at most 0x7FFC bytes at once. */
+/* New data for a uniform buffer, in order with the draws: it goes into the
+   recording. */
 static void nvnCommandBufferUpdateUniformBuffer(O2nNvnCmd *c, uint64_t ubo, size_t ubo_size,
                                                 int64_t off, size_t n, const void *data)
 {
-    static bool noted;
-    const bool inside = off >= 0 && ubo_size <= 0x10000 && (uint64_t)off <= ubo_size &&
+    enum { UBO_MAX = 0x10000, PIECE = 0x7000 }; /* deko3d takes 0x7FFC bytes at once */
+    const bool inside = off >= 0 && ubo_size <= UBO_MAX && (uint64_t)off <= ubo_size &&
                         n <= ubo_size - (uint64_t)off;
     if (!data || !inside) {
         ONCE("NVN: a uniform buffer of 0x%lx bytes gets an update of 0x%lx bytes at 0x%lx, which "
@@ -158,20 +156,19 @@ static void nvnCommandBufferUpdateUniformBuffer(O2nNvnCmd *c, uint64_t ubo, size
              (unsigned long)ubo_size, (unsigned long)n, (unsigned long)off);
         return;
     }
-    ubo = game_buf_addr(ubo, ubo_size, "UpdateUniformBuffer's buffer", &noted);
     const uint8_t *src = data;
-    uint32_t at = (uint32_t)off, left = (uint32_t)n;
-    while (left) {
-        const uint32_t k = left < 0x7000 ? left : 0x7000;
-        RecUpdateUbo *r = o2n_nvn_cmd_put(c, OP_UPDATE_UBO, sizeof(*r) + k);
+    RecUpdateUbo part = {.ubo = BUF_ADDR(ubo, ubo_size, "UpdateUniformBuffer's buffer"),
+                         .ubo_size = (uint32_t)ubo_size,
+                         .off = (uint32_t)off};
+    for (const uint8_t *const end = src + n; src < end; src += part.size, part.off += part.size) {
+        const size_t left = (size_t)(end - src);
+        part.size = left < PIECE ? (uint32_t)left : PIECE;
+        RecUpdateUbo *const r = o2n_nvn_cmd_put(c, OP_UPDATE_UBO, sizeof(*r) + part.size);
         if (!r) {
             return;
         }
-        *r = (RecUpdateUbo){.ubo = ubo, .ubo_size = (uint32_t)ubo_size, .off = at, .size = k};
-        o2n_memcpy(r->data, src, k);
-        src += k;
-        at += k;
-        left -= k;
+        *r = part;
+        o2n_memcpy(r->data, src, part.size);
     }
 }
 
@@ -209,43 +206,33 @@ static void nvnCommandBufferWaitSync(O2nNvnCmd *c, const NvnSync *s)
 /* slot 1 instead of 0: reset the counter. */
 static void nvnCommandBufferReportCounter(O2nNvnCmd *c, int type, uint64_t a)
 {
-    static bool noted;
     RECORD(c, OP_COUNTER, RecBuffer, .stage = (uint32_t)type,
-           .addr = game_buf_addr(a, 16, "ReportCounter destination", &noted));
+           .addr = BUF_ADDR(a, 16, "ReportCounter destination"));
 }
 CMD(ResetCounter, (int type), RECORD(c, OP_COUNTER, RecBuffer, .stage = (uint32_t)type, .slot = 1))
 
 static void nvnCommandBufferReportValue(O2nNvnCmd *c, uint32_t value, uint64_t a)
 {
-    static bool noted;
     RECORD(c, OP_REPORT_VALUE, RecBuffer, .slot = value,
-           .addr = game_buf_addr(a, 4, "ReportValue destination", &noted), .size = 4);
+           .addr = BUF_ADDR(a, 4, "ReportValue destination"), .size = 4);
 }
 
-/* The GPU address of an event, a word in a pool; 0 if it has none. */
-static uint64_t event_gpu(const NvnEvent *e)
-{
-    const bool made = e && e->magic == NVN_EVENT_MAGIC;
-    if (!made) {
-        ONCE("NVN: the GPU is to signal or wait for an event that was never initialized; left "
-             "out");
-        return 0;
-    }
-    uint64_t gpu = pool_addr(e->pool, e->off, 4, NVN_RANGE_DATA);
-    if (!gpu) {
-        ONCE("NVN: the GPU does not see the memory of an event: nothing signals it and nothing "
-             "waits for it");
-    }
-    return gpu;
-}
-
-/* Records what the GPU does with an event; r has all but its address. */
+/* Records what the GPU does with an event, a word in a pool; r has all but its
+   address. Nothing if the event has none. */
 static void put_event(O2nNvnCmd *c, const NvnEvent *e, RecEvent r)
 {
-    r.gpu = event_gpu(e);
-    if (r.gpu) {
-        RECORD(c, OP_EVENT, RecEvent, r.gpu, r.wait, r.mode, r.loc, r.value);
+    if (!e || e->magic != NVN_EVENT_MAGIC) {
+        ONCE("NVN: the GPU is to signal or wait for an event that was never initialized; left "
+             "out");
+        return;
     }
+    r.gpu = pool_addr(e->pool, e->off, sizeof(uint32_t), NVN_RANGE_DATA);
+    if (!r.gpu) {
+        ONCE("NVN: the GPU does not see the memory of an event: nothing signals it and nothing "
+             "waits for it");
+        return;
+    }
+    RECORD(c, OP_EVENT, RecEvent, r.gpu, r.wait, r.mode, r.loc, r.value);
 }
 
 static void nvnCommandBufferSignalEvent(O2nNvnCmd *c, const NvnEvent *e, int mode, int where,
@@ -265,37 +252,38 @@ static void nvnCommandBufferWaitEvent(O2nNvnCmd *c, const NvnEvent *e, int mode,
 
 /* --- device, queue and pool: the rest ---------------------------------------------------------- */
 
-static uint64_t nvnDeviceGetTexelFetchHandle(const NvnDev *d, int id)
-{
-    return (uint32_t)id;
-}
-
-/* nvnDeviceGetTextureHandle in two halves; the texture's is the same as the
-   texel fetch handle. */
+/* The sampler's half of nvnDeviceGetTextureHandle: the game puts the texture's
+   to it, which is the number itself (nvnDeviceGetImageHandle). */
 static uint64_t nvnDeviceGetSeparateSamplerHandle(const NvnDev *d, int id)
 {
-    return (uint64_t)(uint32_t)id << 20;
+    enum { TEXTURE_BITS = 20 };
+    const uint64_t sampler = (uint32_t)id;
+    return sampler << TEXTURE_BITS;
 }
 
 /* The CPU cannot read the GPU's timer here, so this is its own clock, which
    may have another start. */
 static uint64_t nvnDeviceGetCurrentTimestampInNanoseconds(const NvnDev *d)
 {
-    return armTicksToNs(armGetSystemTick());
+    const uint64_t now = armGetSystemTick();
+    return armTicksToNs(now);
 }
 
-/* data: an NVNcounterData, the counter and then the timestamp. That is in ns
-   already, unless gpu_timestamps = raw: then it counts at 614.4 MHz. */
-static uint64_t nvnDeviceGetTimestampInNanoseconds(const NvnDev *d, const uint64_t *data)
+/* NVNcounterData, what the GPU writes for a ReportCounter. */
+typedef struct {
+    uint64_t counter, timestamp;
+} NvnCounterData;
+
+/* The timestamp is in ns already, unless gpu_timestamps = raw: then it counts
+   at 614.4 MHz, 384 times in 625 ns. */
+static uint64_t nvnDeviceGetTimestampInNanoseconds(const NvnDev *d, const NvnCounterData *report)
 {
-    if (!data) {
-        return 0;
+    enum { COUNTS = 384, NS = 625 };
+    uint64_t t = report ? report->timestamp : 0;
+    if (t && o2n_nvn_ts_mode() == O2N_TS_RAW) {
+        t = t / COUNTS * NS + t % COUNTS * NS / COUNTS; /* in two parts: no overflow */
     }
-    const uint64_t t = data[1];
-    if (o2n_nvn_ts_mode() != O2N_TS_RAW) {
-        return t;
-    }
-    return t / 384 * 625 + t % 384 * 625 / 384; /* in two parts: no overflow */
+    return t;
 }
 
 static void nvnDeviceInstallDebugCallback(NvnDev *d)
@@ -329,7 +317,7 @@ static bool fast_clear_none(NvnDev *d)
 
 /* NVNqueueGetErrorResult: 0 none, 1 an unknown GPU error. info is left as it
    is, as its layout is not known. */
-static int nvnQueueGetError(NvnQueue *q, void *info)
+static int nvnQueueGetError(const NvnQueue *q, void *info)
 {
     const uint32_t slot = queue_slot(q);
     return slot && __atomic_load_n(&g_nvn.queues[slot - 1].in_error, __ATOMIC_ACQUIRE);
@@ -371,7 +359,7 @@ static bool map_batch(const NvnPool *p, const NvnMapRequest *req, uint32_t n, in
    and those before it stay mapped. */
 static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const NvnMapRequest *req)
 {
-    FIRST("nvnMemoryPoolMapVirtual");
+    FIRST_CALL();
     const bool mappable = pool_host(p) && (p->flags & NVN_POOL_VIRTUAL);
     if (!mappable || n < 0 || (n && !req)) {
         ONCE("NVN: MapVirtual with %d requests on pool %u (flags 0x%x): it needs a virtual memory "
@@ -390,52 +378,58 @@ static bool nvnMemoryPoolMapVirtual(NvnPool *p, int n, const NvnMapRequest *req)
 
 /* --- events: a word in a pool that the CPU and the GPU signal and read --------------------------- */
 
-static bool nvnEventInitialize(NvnEvent *e, const NvnEventBuilder *b)
+/* The word stays the game's own: no value is written, and nvnEventFinalize
+   (unmark) leaves it as it is, too. */
+static bool nvnEventInitialize(NvnEvent *e, const NvnEventBuilder *from)
 {
-    FIRST("nvnEventInitialize");
-    const NvnPool *p = b ? b->pool : NULL;
-    const bool ok = p && p->magic == NVN_POOL_MAGIC && p->mem && b->off >= 0 &&
-                    (uint64_t)b->off + 4 <= p->size;
-    *e = (NvnEvent){.pool = ok ? p : NULL, .off = ok ? b->off : 0,
-                    .magic = ok ? NVN_EVENT_MAGIC : 0};
-    if (!ok) {
+    FIRST_CALL();
+    *e = (NvnEvent){0};
+    const NvnPool *const p = from ? from->pool : NULL;
+    if (!p || p->magic != NVN_POOL_MAGIC || !p->mem || from->off < 0 ||
+        (uint64_t)from->off + sizeof(uint32_t) > p->size) {
         ONCE("NVN: an event needs a word in an initialized pool and got none; it does nothing");
+        return false;
     }
-    return ok;
+    e->pool = p;
+    e->off = from->off;
+    e->magic = NVN_EVENT_MAGIC;
+    return true;
 }
 
-static void nvnEventFinalize(NvnEvent *e)
-{
-    e->magic = 0; /* its word belongs to the game */
-}
-
+/* The CPU's side of an event: its word, NULL if there is none. */
 static uint32_t *event_word(const NvnEvent *e)
 {
     return e && e->magic == NVN_EVENT_MAGIC ? (uint32_t *)(void *)(e->pool->mem + e->off) : NULL;
 }
 
-static uint32_t nvnEventGetValue(const NvnEvent *e)
+/* What the CPU has cached of the word goes to memory, and is read there anew. */
+static void event_flush(const NvnEvent *e)
 {
-    const uint32_t *word = event_word(e);
-    if (!word) {
-        return 0;
-    }
-    cache_flush(e->pool, e->off, 4); /* what the CPU has cached can be older than the GPU's */
-    return __atomic_load_n(word, __ATOMIC_ACQUIRE);
+    cache_flush(e->pool, e->off, sizeof(uint32_t));
 }
 
-/* NVNeventSignalMode 1 adds, 0 writes. What the CPU wrote before has to be
-   seen first. */
-static void nvnEventSignal(NvnEvent *e, int mode, uint32_t value)
+static uint32_t nvnEventGetValue(const NvnEvent *e)
 {
-    uint32_t *word = event_word(e);
-    if (!word) {
-        return;
+    const uint32_t *const word = event_word(e);
+    uint32_t value = 0;
+    if (word) {
+        event_flush(e); /* the GPU may have written since */
+        value = __atomic_load_n(word, __ATOMIC_ACQUIRE);
     }
-    if (mode == 1) {
-        __atomic_fetch_add(word, value, __ATOMIC_RELEASE);
-    } else {
-        __atomic_store_n(word, value, __ATOMIC_RELEASE);
+    return value;
+}
+
+/* What the CPU wrote before has to be seen before the new value. */
+static void nvnEventSignal(const NvnEvent *e, int mode, uint32_t value)
+{
+    enum { WRITE, ADD }; /* NVNeventSignalMode */
+    uint32_t *const word = event_word(e);
+    if (word) {
+        if (mode == ADD) {
+            __atomic_fetch_add(word, value, __ATOMIC_RELEASE);
+        } else {
+            __atomic_store_n(word, value, __ATOMIC_RELEASE);
+        }
+        event_flush(e); /* for the GPU */
     }
-    cache_flush(e->pool, e->off, 4);
 }
