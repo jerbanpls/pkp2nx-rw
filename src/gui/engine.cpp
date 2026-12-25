@@ -300,10 +300,10 @@ void logLine(const Call& call, LogLevel level, const std::string& text)
 struct Listener
 {
     Call call;
-    const Program program;
+    const std::string checkout; // the one the command is for, "" for the download helper
     const int generation = g_generation;
 
-    Listener(Call c, Program p) : call(std::move(c)), program(p) {}
+    Listener(Call c, std::string repo) : call(std::move(c)), checkout(std::move(repo)) {}
     bool wanted() const { return generation == g_generation; }
 
     void log(LogLevel level, const std::string& text) const { logLine(call, level, text); }
@@ -351,8 +351,8 @@ struct Listener
         }
         else if (type == "hello")
         {
-            // The fetcher says hello too, and another checkout may be chosen by now.
-            if (program == Program::Engine && m["engine"].str() == "o2n-engine" && wanted())
+            // Another checkout may be chosen by now.
+            if (m["engine"].str() == "o2n-engine" && checkout == g_settings.repo && wanted())
                 g_hello = m;
         }
     }
@@ -442,9 +442,9 @@ void work(Job& job, const Command& command, const std::shared_ptr<const Listener
     });
 }
 
-int spawnJob(Command command, Program program, Call call)
+int spawnJob(Command command, std::string checkout, Call call)
 {
-    auto app = std::make_shared<const Listener>(std::move(call), program);
+    auto app = std::make_shared<const Listener>(std::move(call), std::move(checkout));
     auto job = std::make_shared<Job>();
     {
         std::lock_guard<std::mutex> lock(g_jobsMutex);
@@ -828,7 +828,7 @@ int runEngine(const std::vector<std::string>& args, Call call)
         cmd.insert(cmd.end(), {"--via", g_settings.via});
     cmd.insert(cmd.end(), args.begin(), args.end());
 
-    return spawnJob({std::move(cmd), engineEnvironment(), repo}, Program::Engine, std::move(call));
+    return spawnJob({std::move(cmd), engineEnvironment(), repo}, repo, std::move(call));
 }
 
 int runFetcher(const std::vector<std::string>& args, Call call)
@@ -854,7 +854,7 @@ int runFetcher(const std::vector<std::string>& args, Call call)
     std::filesystem::create_directories(fromUtf8(folder), failed);
     if (failed)
         folder.clear();
-    return spawnJob({std::move(cmd), {}, std::move(folder)}, Program::Fetcher, std::move(call));
+    return spawnJob({std::move(cmd), {}, std::move(folder)}, {}, std::move(call));
 }
 } // namespace
 
