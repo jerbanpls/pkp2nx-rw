@@ -339,7 +339,7 @@ static void sync_fenced(uint32_t slot)
    thread than last time. */
 static void note_thread(uint64_t *tls, uint64_t *tid)
 {
-    const uint64_t me = (uint64_t)(uintptr_t)armGetTls();
+    const uint64_t me = tls_self();
     if (__atomic_exchange_n(tls, me, __ATOMIC_RELAXED) != me) {
         uint64_t id = 0;
         svcGetThreadId(&id, CUR_THREAD_HANDLE);
