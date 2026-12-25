@@ -3,6 +3,7 @@
 
 #include "o2n/boot.h"
 
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,11 +15,11 @@
 #include "o2n/lsfg_status.h"
 #include "o2n/version.h"
 
-static char g_log_dir[O2N_PATH_MAX - 64];
-static FILE *g_log_file = NULL;
-static void (*g_mirror)(const char *line, size_t len) = NULL;
-static uint64_t g_seen_dropped = 0;
-static atomic_int g_pumping    = 0; /* a pump, or o2n_log_force_info's open, runs */
+static char g_game_dir[O2N_PATH_MAX - 64]; /* this run's folder; "": the shared one */
+static FILE *g_log_file;
+static O2nLogPrint g_mirror;
+static uint64_t g_lost_told; /* lines the ring dropped, as last written */
+static atomic_bool g_writing; /* one thread works on the file (writer_take) */
 
 static char g_attempt_line[64];
 static char g_run_build[24];
@@ -35,54 +36,83 @@ static void sink_line(void *ctx, const char *line, size_t len)
         g_mirror(line, len);
 }
 
-const char *o2n_log_dir(void)
+/* Never waits: false while another thread writes. */
+static bool writer_take(void)
 {
-    if (!g_log_dir[0])
-        snprintf(g_log_dir, sizeof(g_log_dir), "%s", O2N_LOG_DIR);
-    return g_log_dir;
+    return !atomic_exchange_explicit(&g_writing, true, memory_order_acquire);
 }
 
-void o2n_log_set_dir(const char *game)
+static void writer_give(void)
 {
-    if (!game || !game[0])
-        return;
-    char dir[O2N_PATH_MAX - 64];
-    int n = snprintf(dir, sizeof(dir), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_GAME_LOG_DIR);
-    if (n <= 0 || (size_t)n >= sizeof(dir))
-        return;
-    mkdir(dir, 0777);
-    struct stat st;
-    if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode))
-        snprintf(g_log_dir, sizeof(g_log_dir), "%s", dir);
+    atomic_store_explicit(&g_writing, false, memory_order_release);
 }
 
-/* last.log becomes prev.log, and a new one is opened; none is open now. */
-static bool open_new(const char *path)
-{
-    const char *dir = o2n_log_dir();
-    char tmp[O2N_PATH_MAX];
-    snprintf(tmp, sizeof(tmp), "%s/prev.log", dir);
-    remove(tmp);
-    rename(path, tmp);
+/* ---- the folder ---- */
 
-    for (int i = 1; i <= 16; ++i) {
-        snprintf(tmp, sizeof(tmp), "%s/screen-%d.bmp", dir, i);
-        remove(tmp);
-        snprintf(tmp, sizeof(tmp), "%s/rb-%d.bin", dir, i);
-        remove(tmp);
+int o2n_log_path(char *out, size_t size, const char *fmt, ...)
+{
+    int len = snprintf(out, size, "%s/", g_game_dir[0] ? g_game_dir : O2N_LOG_DIR);
+    if (len >= 0 && (size_t)len < size) {
+        va_list ap;
+        va_start(ap, fmt);
+        len += vsnprintf(out + len, size - (size_t)len, fmt, ap);
+        va_end(ap);
+    }
+    return len;
+}
+
+/* The game's folder gets one for its logs. If that cannot be, the logs go where
+   they went before. */
+static void use_folder_of(const char *game)
+{
+    char want[sizeof(g_game_dir)];
+    struct stat is;
+    const int len = snprintf(want, sizeof(want), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_GAME_LOG_DIR);
+    if (len <= 0 || (size_t)len >= sizeof(want)) {
+        return;
+    }
+    mkdir(want, 0777);
+    if (!stat(want, &is) && S_ISDIR(is.st_mode)) {
+        memcpy(g_game_dir, want, (size_t)len + 1);
+    }
+}
+
+/* ---- the file ---- */
+
+/* last.log becomes prev.log, and a new one is opened; none is open now. Only the boot
+   and the one that holds the writer come here, so the two paths need no stack. */
+static bool open_new(void)
+{
+    static char last[O2N_PATH_MAX], other[O2N_PATH_MAX];
+    o2n_log_path(last, sizeof(last), "last.log");
+    o2n_log_path(other, sizeof(other), "prev.log");
+    remove(other);
+    rename(last, other);
+
+    for (int i = 1; i <= 16; ++i) { /* the pictures of the run before */
+        o2n_log_path(other, sizeof(other), "screen-%d.bmp", i);
+        remove(other);
+        o2n_log_path(other, sizeof(other), "rb-%d.bin", i);
+        remove(other);
     }
 
-    g_log_file = fopen(path, "w");
+    g_log_file = fopen(last, "w");
     if (!g_log_file)
         return false;
     setvbuf(g_log_file, NULL, _IOFBF, 16384);
     return true;
 }
 
-bool o2n_logfile_open(const char *path)
+bool o2n_log_begin(const char *game, bool to_file)
 {
-    o2n_logfile_close();
-    return open_new(path);
+    if (game && *game) {
+        use_folder_of(game);
+    }
+    if (!to_file) {
+        return true;
+    }
+    o2n_logfile_close(); /* of a run before this one */
+    return open_new();
 }
 
 bool o2n_log_force_info(const char *why)
@@ -95,13 +125,11 @@ bool o2n_log_force_info(const char *why)
     if (!g_log_file) {
         /* Log detail Off: no file yet. Take the writer so no pump runs
            while it is opened; busy now, try again on the next call. */
-        if (atomic_exchange_explicit(&g_pumping, 1, memory_order_acquire)) {
+        if (!writer_take()) {
             return false;
         }
-        char path[O2N_PATH_MAX];
-        snprintf(path, sizeof(path), "%s/last.log", o2n_log_dir());
-        opened = open_new(path);
-        atomic_store_explicit(&g_pumping, 0, memory_order_release);
+        opened = open_new();
+        writer_give();
         if (!opened) {
             return true; /* no file can be made: nothing more to try */
         }
@@ -116,43 +144,47 @@ bool o2n_log_force_info(const char *why)
     return true;
 }
 
+/* The ring drops lines when it is full. Says so in the log itself, once for each
+   time that the count has grown. */
+static bool tell_lost(void)
+{
+    char line[96];
+    const uint64_t lost = o2n_log_dropped();
+    if (lost == g_lost_told) {
+        return false;
+    }
+    g_lost_told = lost;
+    const int len = snprintf(line, sizeof(line),
+                             "E log ring overflow: %llu lines dropped so far",
+                             (unsigned long long)lost);
+    sink_line(NULL, line, (size_t)len);
+    return true;
+}
+
 void o2n_logfile_pump(void)
 {
-    if (atomic_exchange_explicit(&g_pumping, 1, memory_order_acquire) != 0)
-        return;
-
-    size_t wrote     = 0;
-    uint64_t dropped = o2n_log_dropped();
-    if (dropped != g_seen_dropped) {
-        char msg[96];
-        int n = snprintf(msg, sizeof(msg), "E log ring overflow: %llu lines dropped so far",
-                         (unsigned long long)dropped);
-        if (n > 0) {
-            sink_line(NULL, msg, (size_t)n);
-            wrote = 1;
-        }
-        g_seen_dropped = dropped;
+    if (!writer_take()) {
+        return; /* that one writes ours, too */
     }
-
-    wrote += o2n_log_drain(sink_line, NULL);
-    if (g_log_file && wrote > 0) {
+    bool news = tell_lost();
+    news |= o2n_log_drain(sink_line, NULL) != 0;
+    if (news && g_log_file) { /* on the card now: the console may go off any moment */
         fflush(g_log_file);
         fsync(fileno(g_log_file));
     }
-
-    atomic_store_explicit(&g_pumping, 0, memory_order_release);
+    writer_give();
 }
 
 void o2n_logfile_close(void)
 {
-    if (!g_log_file)
-        return;
-    o2n_logfile_pump();
-    fclose(g_log_file);
-    g_log_file = NULL;
+    if (g_log_file) {
+        o2n_logfile_pump();
+        fclose(g_log_file);
+        g_log_file = NULL;
+    }
 }
 
-void o2n_logfile_set_mirror(void (*print)(const char *line, size_t len))
+void o2n_logfile_set_mirror(O2nLogPrint print)
 {
     g_mirror = print;
 }
@@ -175,7 +207,7 @@ void o2n_summary_ids(const char **build, const char **attempt)
 void o2n_version_note(const char *version, const char *build)
 {
     char path[O2N_PATH_MAX], want[96], have[96];
-    snprintf(path, sizeof(path), "%s/" O2N_RUNTIME_VERSION_FILE, o2n_log_dir());
+    o2n_log_path(path, sizeof(path), O2N_RUNTIME_VERSION_FILE);
     snprintf(want, sizeof(want), "%s %s\n", version, build);
     FILE *f = fopen(path, "r");
     if (f) {
@@ -195,7 +227,7 @@ void o2n_version_note(const char *version, const char *build)
 static FILE *summary_file(void)
 {
     char at[O2N_PATH_MAX];
-    snprintf(at, sizeof(at), "%s/last-summary.txt", o2n_log_dir());
+    o2n_log_path(at, sizeof(at), "last-summary.txt");
     return fopen(at, "w");
 }
 
