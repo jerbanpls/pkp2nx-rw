@@ -293,6 +293,39 @@ static bool copy_texels(NvnQueueHost *q, const LinearCopy *c)
     return true;
 }
 
+/* Cuts such a copy to what the texture has, as copy_fit does one between
+   textures. The buffer keeps the strides of the whole region, also where the
+   game left them out (packed). Blocks count whole, for the small levels of a
+   compressed texture. False: nothing left to copy. */
+static bool linear_fit(const LinearCopy *c, DkImageRect *at, DkCopyBuf *buf)
+{
+    static uint32_t told;
+    const uint32_t format = copy_format(c->tex);
+    const NvnTexHost *const t = nvn_tex_host(c->tex->tex);
+    const O2nTexelRows whole = o2n_nvn_texel_rows(format, c->region->width, c->region->height);
+    if (!whole.row_bytes || t->target == NVN_TARGET_1D_ARRAY) { /* there y is a layer */
+        return true;
+    }
+    const uint32_t bw = whole.block.w, bh = whole.block.h;
+    const Size2 want = {at->width, at->height}, has = copy_extent(c->tex);
+    const Size2 fits = {copy_inside(at->x, want.w, (has.w + bw - 1) / bw * bw),
+                        copy_inside(at->y, want.h, (has.h + bh - 1) / bh * bh)};
+    if (fits.w == want.w && fits.h == want.h) {
+        return true;
+    }
+    if (told++ < 4) {
+        O2N_INFO("NVN: only %ux%u of a copy of %ux%u %s a buffer are inside texture %u (%ux%u "
+                 "there): the rest is left out",
+                 fits.w, fits.h, want.w, want.h, c->to_buf ? "to" : "from", c->tex->tex, has.w,
+                 has.h);
+    }
+    buf->rowLength = buf->rowLength ? buf->rowLength : (uint32_t)whole.row_bytes;
+    buf->imageHeight = buf->imageHeight ? buf->imageHeight : buf->rowLength * whole.rows;
+    at->width = fits.w;
+    at->height = fits.h;
+    return fits.w && fits.h;
+}
+
 /* True: an image was copied. */
 static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearCopy *c)
 {
@@ -310,9 +343,12 @@ static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearC
         }
         return false;
     }
-    const DkCopyBuf buf = copy_buf(c->buf, c->row, c->image);
+    DkCopyBuf buf = copy_buf(c->buf, c->row, c->image);
     const uint32_t flips = copy_flags(c->flags) & DkBlitFlag_Flip_Mask;
     DkImageRect at = rect(c->region);
+    if (!linear_fit(c, &at, &buf)) {
+        return false;
+    }
     at.z += view_slices(c->tex).first;
     if (c->to_buf) {
         wlog_buf(q, W_BUF, c->buf, 0);
@@ -338,10 +374,11 @@ static __attribute__((noinline)) void op_copy_t2b(NvnQueueHost *q, const RecCopy
     const LinearCopy c = {&r->src, &r->r, r->dst, r->row, r->image, r->flags, true};
     if (linear_copy(q, &c) && told++ < 4) {
         const NvnCopyRegion *const from = &r->r;
-        O2N_INFO("NVN: the game reads a texture back: texture %u, region %d,%d,%d %dx%dx%d, into "
-                 "a buffer with strides %ld/%ld",
-                 r->src.tex, from->x, from->y, from->z, from->width, from->height, from->depth,
-                 r->row, r->image);
+        const Size2 has = copy_extent(&r->src);
+        O2N_INFO("NVN: the game reads a texture back: texture %u (%ux%u at that level, 0x0: not "
+                 "known), region %d,%d,%d %dx%dx%d, into a buffer with strides %ld/%ld",
+                 r->src.tex, has.w, has.h, from->x, from->y, from->z, from->width, from->height,
+                 from->depth, r->row, r->image);
     }
 }
 
