@@ -13,8 +13,8 @@
 /* the chunk, and limits of the kept list */
 #define O2N_GB_SHIFT 16
 #define O2N_GB_CHUNK (1ull << O2N_GB_SHIFT)
-#define O2N_GB_KEEP_MAX 2048u
-#define O2N_GB_KEEP_RUN (16u * O2N_GB_CHUNK)
+#define O2N_GB_KEEP_MAX 1024u         /* entries */
+#define O2N_GB_KEEP_RUN (1ull << 20)  /* the most bytes in one entry */
 
 /* one range watched; the fault handler reads the first members */
 typedef struct {
@@ -60,7 +60,7 @@ typedef uint64_t (*O2nGbHashFn)(uint64_t addr, uint64_t size);
 typedef struct {
     const O2nGiveback *of;           /* set before the first use, like hash and the bitmaps */
     O2nGbHashFn hash;
-    O2nGbKept e[O2N_GB_KEEP_MAX];
+    O2nGbKept e[O2N_GB_KEEP_MAX];    /* oldest first */
     uint32_t n;                      /* entries */
     uint64_t bytes;
     uint64_t pushed;                 /* bytes that went off the full list */
@@ -74,18 +74,20 @@ extern O2nGbKeep g_o2n_gb_keep;
 extern O2nGiveback g_o2n_gb;
 
 /* ---- the range ---- */
-size_t o2n_gb_words(uint64_t size);
+size_t o2n_gb_words(uint64_t size); /* 64-bit words in a bitmap for size bytes */
 bool o2n_gb_init(O2nGiveback *g, uint64_t base, uint64_t size, uint64_t *bits,
                  const O2nReclaimOps *running, const O2nReclaimOps *paused);
 bool o2n_gb_is_out(const O2nGiveback *g, uint64_t addr);
-uint64_t o2n_gb_out(const O2nGiveback *g, uint64_t addr, uint64_t size);
+uint64_t o2n_gb_out(const O2nGiveback *g, uint64_t addr, uint64_t size); /* bytes */
 /* give zero chunks, drop useless ones, map again */
 uint64_t o2n_gb_give(O2nGiveback *g, uint64_t addr, uint64_t size);
 uint64_t o2n_gb_drop(O2nGiveback *g, uint64_t addr, uint64_t size);
+/* bytes dropped and still out, in every chunk that the range touches */
 uint64_t o2n_gb_drop_check(const O2nGiveback *g, uint64_t addr, uint64_t size);
 uint32_t o2n_gb_back(O2nGiveback *g, uint64_t addr, uint64_t size);
 /* one chunk, if it is all zeros */
 O2nReclaimResult o2n_gb_reclaim(O2nGiveback *g, uint64_t addr, uint64_t size);
+/* someone else maps or unmaps there: no whole chunk of it counts as out; bytes that did */
 uint64_t o2n_gb_forget(O2nGiveback *g, uint64_t addr, uint64_t size);
 /* ---- kept ranges ---- */
 uint64_t o2n_gb_hash(uint64_t addr, uint64_t size); /* the one for O2nGbKeep.hash */
@@ -100,7 +102,7 @@ void o2n_gb_keep_forget(O2nGbKeep *k, uint64_t addr, uint64_t size);
 /* take one back after checking its hash; g: the range the list is for */
 O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKept *e);
 /* ---- the graphics side of it ---- */
-bool o2n_nvn_kept_trylock(void);
+bool o2n_nvn_kept_trylock(void); /* the list, for a reclaim; false: in use */
 void o2n_nvn_kept_unlock(uint64_t given); /* bytes of the kept data reclaimed meanwhile */
 bool o2n_nvn_gb_ready(void); /* sets the range up at the first call */
 void o2n_nvn_gb_forget(uint64_t addr, uint64_t size); /* the game maps or unmaps there itself */
