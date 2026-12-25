@@ -27,8 +27,11 @@ int main(void)
     CHECK(o2n_nvn_dk_depth(9,7,&partial)==2 && partial);
     CHECK(o2n_nvn_dk_depth(9,12,&partial)==2 && !partial);
     CHECK(o2n_nvn_dk_depth(2,0,&partial)==1 && !partial);
-    CHECK(o2n_nvn_vattrib_bad(0) && o2n_nvn_vattrib_fix(0)==0x3a400040);
-    CHECK(!o2n_nvn_vattrib_bad(0x3a400040));
+    uint32_t word=5; /* no size, no type */
+    CHECK(o2n_nvn_vattrib_mend(&word) && word==0x3a400045);
+    CHECK(!o2n_nvn_vattrib_mend(&word) && word==0x3a400045);
+    word=7u<<27; /* no size */
+    CHECK(o2n_nvn_vattrib_mend(&word) && word==0x3a400040);
     uint32_t tic[8]={0};tic[2]=3u<<21;tic[4]=20;tic[5]=10;
     CHECK(o2n_nvn_tic_view_dims(tic,68,37) && tic[4]==5 && tic[5]==2);
     CHECK(!o2n_nvn_tic_view_dims(tic,68,68));
