@@ -671,10 +671,9 @@ static void log_scene(const O2nScene *sc, uint32_t words)
     O2N_INFO("scene size: %ux%u in a picture of %ux%u, %s; %u word(s) of the game's code follow "
              "from it",
              sc->scene.w, sc->scene.h, sc->picture.w, sc->picture.h,
-             sc->upscaled && gi->scene_upscale
-                                  ? "upscaled by the runtime"
-             : sc->upscaled     ? "upscaled by the game"
-                                : "not upscaled",
+             sc->upscaled && gi->scene_upscale ? "upscaled by the runtime"
+             : sc->upscaled                    ? "upscaled by the game"
+                                               : "not upscaled",
              words);
     if (sc->dynamic) {
         O2N_INFO("dynamic resolution: on, for %u fps: the scene can go down to %ux%u so that the "

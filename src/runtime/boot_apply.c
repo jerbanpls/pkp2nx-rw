@@ -553,8 +553,8 @@ static void apply_gpu_aids(void)
         PROFILE("gpu_target_barrier: %s",
                 gi->target_barrier == O2N_TARGET_BARRIER_OFF
                     ? "off: no barrier is added where the game changes render targets"
-                      : "alternate: a barrier where the game changes render targets is added in "
-                    "turns");
+                    : "alternate: a barrier where the game changes render targets is added in "
+                      "turns");
     }
     if (gi->zcull) {
         PROFILE("gpu_zcull: %s", gi->zcull == 1 ? "only the game's first queue has zcull"

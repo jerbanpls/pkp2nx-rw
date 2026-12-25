@@ -42,8 +42,8 @@ static const char *on_off(bool on)
 static void log_settings(const O2nConfig *cfg)
 {
     O2N_INFO_LONG("settings: log_level %s, svc_trace %s, ipc_trace %s, boot_stop %s, "
-                  "retry_stop %u, overlay %s, video_capture %s, render %ux%u, upscaling %s, dynamic %s, "
-                  "dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "
+                  "retry_stop %u, overlay %s, video_capture %s, render %ux%u, upscaling %s, "
+                  "dynamic %s, dynamic_floor %ux%u, texture_size %u, docked_output %u, fps_limit %u, "
                   "fourth_core %s, loading_screen %s, diagnostics %s, draw_timing %s, "
                   "draw_dump_sticks %s",
                   o2n_setting_word(O2N_WORDS_LOG_LEVEL, cfg->log_level),
