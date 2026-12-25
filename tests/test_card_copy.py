@@ -24,7 +24,7 @@ import sdftp  # noqa: E402
 import card_core  # noqa: E402
 import card_ftp  # noqa: E402
 from card_core import CardError  # noqa: E402
-from card_ftp import connect_from_env  # noqa: E402
+from card_ftp import FtpWay, connect_from_env  # noqa: E402
 from ftp_fixture import FtpCard  # noqa: E402
 from sdftp_remove import rm_allowed  # noqa: E402
 
@@ -196,6 +196,28 @@ class Ftp(Case):
         code, said = self.sdftp("push-nsp", self.profile)
         self.assertIn("the SD card is full", said)
         self.assertIsNone(self.on_card(TITLE + ".part"))
+
+    def test_a_setting_is_never_written_over_a_file_that_could_not_be_read(self):
+        server = self.serve()
+        game = HOME + "/games/demo"
+        mine = b"render = high\nlog_level = 2\n"
+        self.write("card%s/settings.ini" % game, mine)
+        for refused in ({"NLST " + game: "450 busy"}, {"NLST " + game: "502 no"},
+                        {"SIZE": "502 not known"}, {"SIZE": "451 busy"}):
+            server.refuse = refused
+            code, said = self.sdftp("set", self.profile, "log_level=3")
+            self.assertEqual((code, self.on_card(game + "/settings.ini")), (1, mine), said)
+            self.assertIn("could not tell what is at", said)
+        self.assertEqual(server.changes(), [])
+        # A server that answers so for a folder that is not there.
+        server.refuse = {"NLST " + game: "450 no such folder"}
+        shutil.rmtree(self.sd / game.strip("/"))
+        card = FtpWay(connect_from_env)
+        self.addCleanup(card.close)
+        self.assertEqual(card.list(game), [])
+        server.refuse = {}
+        self.assertEqual(self.sdftp("set", self.profile, "log_level=3")[0], 0)
+        self.assertEqual(self.on_card(game + "/settings.ini"), b"log_level = 3\n")
 
     def test_an_empty_file(self):
         self.serve()

@@ -105,7 +105,13 @@ class FtpWay(Card):
     def list(self, path):
         try:
             answer = self.ftp.nlst(path)
-        except (error_perm, error_temp):
+        except (error_perm, error_temp) as e:
+            # "Could not look" must not pass for "nothing there": what is on the card would be
+            # written anew. 550 is the answer for no such folder; with another one the folder
+            # above tells.
+            folder, name = posixpath.split(path.rstrip("/"))
+            if str(e)[:3] != "550" and (not name or name in self.list(folder)):
+                raise self.unsure(path, e) from e
             return []
         names = map(posixpath.basename, answer)  # some servers send whole paths
         return sorted(n for n in names if n not in (".", ".."))
@@ -123,13 +129,27 @@ class FtpWay(Card):
         return True
 
     def size(self, path):
-        if self.exists(path):
-            try:
-                self.ftp.voidcmd("TYPE I")
-                return self.ftp.size(path)
-            except error_perm:
-                pass  # a folder
-        return None
+        if not self.exists(path):
+            return None
+        why = "no size"
+        try:
+            self.ftp.voidcmd("TYPE I")
+            size = self.ftp.size(path)
+            if size is not None:
+                return size
+        except (error_perm, error_temp) as e:
+            why = e
+        if self.is_dir(path):
+            return None
+        raise self.unsure(path, why)
+
+    @staticmethod
+    def unsure(path, why):
+        """The error for an answer that does not say what is on the card. After a passing
+        trouble (4xx) steady() asks again on a new connection."""
+        kind = CardLost if isinstance(why, error_temp) else CardError
+        return kind("the FTP app on the console could not tell what is at %s (%s). Restart that "
+                    "app, then try again" % (path, why))
 
     def get(self, path, local):
         with open(local, "wb") as f:
