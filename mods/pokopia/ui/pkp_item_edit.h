@@ -47,6 +47,8 @@ constexpr uint32_t kAddIdMax = layout::kItemHistoryMax - 1;
 
 // The item's name (the game's language, may hold markup tags) into out; empty when the item has none. The game thread.
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len);
+// The item is a recipe, which has the same name as what it makes. The game thread.
+bool is_recipe(::Ctx* c, uint32_t id);
 
 // The ids the add rows offer ("offer only real items"): 1..kAddIdMax with an item record and a name in the game's
 // language, in id order, into out (at most max). Returns how many. The game thread (one name lookup per id).

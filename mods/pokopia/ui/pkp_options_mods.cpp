@@ -135,7 +135,7 @@ constexpr Def kCheatDefs[] = {
     {"Cheat: Add coins", Kind::Coins, Key::Count, Key::Cheats, nullptr,
      "Cheat. Move left or right to choose how many Life Coins to add. They are added when you leave Settings, up to the game's limit."},
     {"Cheat: Refill PP", Kind::Action, Key::Count, Key::Cheats, &do_refill_pp,
-     "Cheat. Move to Use now: refills ability PP at once, to the highest value seen since the game started. Shows Done or No change."},
+     "Cheat. Move to Use now: refills ability PP to your maximum at once. Shows Done or No change."},
     {"Cheat: Bag stacks to 99", Kind::Action, Key::Count, Key::Cheats, &do_refill_bag,
      "Cheat. Move to Use now: raises every item stack in the bag to 99 at once. Empty slots stay empty. Shows Done or No change."},
     {"Cheat: Water Gun area", Kind::Water, Key::Count, Key::Cheats, nullptr,

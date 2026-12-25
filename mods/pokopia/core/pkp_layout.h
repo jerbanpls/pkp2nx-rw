@@ -198,7 +198,7 @@ constexpr uint64_t kMirrorOf = M(0x626200);      // (member index) -> that membe
 constexpr uint64_t kShopEntryItem = M(0xb794bc); // (&{u16 shop entry, u8 flag}, out slot): the entry's item into slot +8 (id only) / +0xc
 constexpr uint64_t kStageContainerStore = V300(0x1417e78ull, 0x13ea9a8ull); // save root: stage item slots (pkp_items.h)
 constexpr uint64_t kCabinetRecords = V300(0xa310e8ull, 0xa0ee28ull);   // save root: stage cabinet records (m_gimmickSaveData)
-constexpr uint32_t kCabinetRecordCount = 0x610;
+constexpr uint32_t kCabinetRecordCount = V300(0x6b0u, 0x610u);   // the game's own bound (3.0.0: 0x7da6f8 and others; 2.0.1a: 0x752a58)
 constexpr uint64_t kCabinetRecordSize = 0x10;
 constexpr uint64_t kCabinetCellX = 8, kCabinetCellY = 0xa, kCabinetCellZ = 0xc;  // u16 each
 constexpr uint64_t kCabinetFlags = 0xe, kCabinetType = 0xf;  // u8 each
@@ -346,6 +346,11 @@ constexpr uint64_t kSkillSize = 0x3d4;
 constexpr uint32_t kSkillCount = 4;
 constexpr uint32_t kSkillMoves = 0x3d;           // entries per array, likely one per move (0xf4 / 0x7a / 0x3d bytes = 61 x 4 / 2 / 1)
 constexpr uint64_t kSkillPP = 0x0, kSkillPPOther = 0x2;                  // u16 m_PowerPointValue (+ForNotMyWorld)
+// The game's own full refill of the PP (3.0.0 main, read 2026-12-25): kSkillFill(x0 the player's character + kPlayerAbilityComp, w1 bit 0
+// show the full-PP notice). It sets the PP to the maximum and works out how often each move can be used from it. It writes kSkillPP, or
+// kSkillPPOther when *(main + kGameState) + 0x40 is not 0. The maximum is a u32 of the parameter record **(main + 0x3852568): +0x290 with
+// function flag 105 set, else +0x28c (104), +0x288 (103), +0x284 (102), else +0x264.
+constexpr uint64_t kSkillFill = M(0x329040);
 constexpr uint64_t kSkillUses = 0x4, kSkillUsesOther = 0xf8;             // 0xf4 bytes m_EnhancedNum (u32 per move, likely)
 constexpr uint64_t kSkillUsesMax = 0x1ec, kSkillUsesMaxOther = 0x266;    // 0x7a bytes m_EnhancedNumMax_v2 (u16 per move, likely)
 constexpr uint64_t kSkillOn = 0x2e0, kSkillOnOther = 0x31d;              // u8[0x3d] m_IsEnhanced
@@ -391,6 +396,9 @@ constexpr uint32_t kEmoteIdMax = 0xfd;
 constexpr uint64_t kEmoteLearn = M(0x3248e0);
 constexpr uint64_t kItemUseKind = 0x2e, kItemUseArg = 0xc;
 constexpr uint8_t kItemUseEmote = 0xc;
+// A recipe as an item, u16 + kItemUseArg its recipe id (3.0.0 game files, 2026-12-25: 955 items, 948 have the very name of what the recipe
+// makes, so the name alone does not tell the two apart: 1792 the iron pipes, 3149 their recipe).
+constexpr uint8_t kItemUseRecipe = 0xf;
 constexpr uint32_t kItemIdMax = 0x176f;          // the game's item id checks: id - 1 <= 0x176e
 // Photo styles (m_photoFrameHistory, m_photoFilterHistory, after m_photoDoneHistory's 0x80 bytes): save root + kSavePhotoFrames + id
 // and + kSavePhotoFilters + id, bit 0 unlocked. The style list 0x109cf20 / 0x109d004 walks ids 1..count-1 with the counts the game's

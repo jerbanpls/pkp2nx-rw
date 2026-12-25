@@ -80,6 +80,7 @@ void read_bag(Ctx*, Bag* b, bool on) {
 }
 bool set_count(Ctx*, const Stack&, uint32_t n) { g_set_count = n; return true; }
 void name_of(Ctx*, uint32_t id, char* out, size_t len) { std::snprintf(out, len, id == 150 ? "<i>wood</i> chair" : id == 151 ? "" : "thing"); }
+bool is_recipe(Ctx*, uint32_t id) { return id == 152; }
 bool g_add_on = false;
 uint32_t add_item(Ctx*, uint32_t id, uint32_t n, bool on) { g_added_id = id; g_added_count = n; g_add_on = on; return n; }
 // The game's items in the stand-in: ids 1..250 have a record and a name, except 151 (no name); the rest have none.
@@ -480,7 +481,7 @@ int main(int argc, char** argv) {
         assert(std::string(ad.value_text(1, 49, b, sizeof b)) == "Item");   // no draw Ctx: no name lookup
         options_detail::g_draw_ctx = &fake;
         assert(std::string(ad.value_text(1, 49, b, sizeof b)) == "wood chair (150)");
-        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "thing (152)");   // 151, no name, is skipped
+        assert(std::string(ad.value_text(1, 50, b, sizeof b)) == "thing (recipe 152)");   // 151, no name, is skipped
         assert(std::string(ad.value_text(1, 0, b, sizeof b)) == "thing (101)" && std::string(ad.value_text(2, 0, b, sizeof b)) == "None");
         options_detail::g_draw_ctx = nullptr;
         ad.cur[1] = 49;

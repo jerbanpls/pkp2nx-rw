@@ -169,7 +169,8 @@ private:
     int max_item() const { return bag().n > 1 ? static_cast<int>(bag().n) - 1 : 1; }   // a slider needs two positions
     int max_count() const { return bag().max_stack > 255 ? 255 : static_cast<int>(bag().max_stack); }
 
-    // The item's name and number, for the Item row of an add page; the game's name lookup runs on the hook's Ctx (g_draw_ctx).
+    // The item's name and number, and "recipe" for a recipe (it has the name of what it makes), for the Item row of an add page; the
+    // game's lookups run on the hook's Ctx (g_draw_ctx).
     static const char* add_name(int id, char* out, size_t n) {
         if (id < 1 || id > static_cast<int>(item_edit::kAddIdMax)) return "-";
         static int last_id = -1;
@@ -181,7 +182,7 @@ private:
             else return "Item";
             char* e = last + plain(raw, last, 38);
             if (e == last) e = put_str(e, last + sizeof last, "(no name)");
-            e = put_str(e, last + sizeof last, " (");
+            e = put_str(e, last + sizeof last, item_edit::is_recipe(g_draw_ctx, static_cast<uint32_t>(id)) ? " (recipe " : " (");
             e = put_int(e, static_cast<size_t>(last + sizeof last - e), id);
             put_str(e, last + sizeof last, ")");
             last_id = id;

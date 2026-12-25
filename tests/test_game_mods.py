@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PKP2NX contributors
+"""The Pokopia mods that can run without the game: see the two .cpp files."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+MODS = ROOT / "mods/pokopia"
+C_FILES = [ROOT / "src/common/wholefile.c", ROOT / "src/common/util.c"]
+
+
+class GameModsTest(unittest.TestCase):
+    def run_program(self, *sources):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(["cc", "-std=gnu11", "-I", ROOT / "include", "-c", *C_FILES], cwd=root, check=True)
+            subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Wno-unused-parameter", "-I", ROOT / "include", "-I", MODS,
+                            *sources, *root.glob("*.o"), "-o", root / "mods"], check=True)
+            subprocess.run([root / "mods", root / "settings"], cwd=root, check=True, stdout=subprocess.DEVNULL)
+
+    def test_craft_range_and_refill_pp(self):
+        self.run_program(ROOT / "tests/game_mods.cpp", MODS / "mods/pkp_craft_range.cpp")
+
+    def test_settings_tabs(self):
+        self.run_program(ROOT / "tests/skip_build_settings.cpp", MODS / "pkp_settings.cpp", MODS / "ui/pkp_options_mods.cpp",
+                         MODS / "ui/pkp_options_items.cpp")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,8 +18,7 @@ namespace cheats {
 // Adds `amount` Life Coins (capped at the game's own limit, layout::kMoneyMax = 999,999). True when coins were added.
 bool add_coins(::Ctx* c, uint32_t amount);
 
-// Refills the ability PP to the highest value seen this session (the feature watches it each frame while cheats are on; the game's
-// maximum is not read). True when the PP was below that value and has been raised.
+// Refills the ability PP to the player's maximum, with the game's own refill. True when the PP changed.
 bool refill_pp(::Ctx* c);
 
 // Raises every item stack in the bag (the offline bag, 120 slots) that is below `count` up to it (count clamped to 1..99; empty slots
