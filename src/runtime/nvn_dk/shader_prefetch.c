@@ -230,12 +230,12 @@ static bool pf_heap_room(uint32_t size)
            mallinfo().uordblks + (uint64_t)size + PF_HEAP_SPARE <= O2N_LAUNCHER_HEAP;
 }
 
-/* The thread's read of a pack entry, without the lock. NULL: failed, or
-   *no_room. */
-static uint8_t *pf_read(uint64_t key, uint32_t *size, bool *no_room)
+/* The thread's read of the entry it has, without the lock: e->size is of no use
+   to others before e->buf is set. NULL: failed, or *no_room. */
+static uint8_t *pf_read(PfEnt *e, bool *no_room)
 {
     PackPart *part;
-    const O2nPackIndex *ix = pack_find(key, &part);
+    const O2nPackIndex *ix = pack_find(e->key, &part);
     if (!ix) {
         return NULL;
     }
@@ -246,7 +246,7 @@ static uint8_t *pf_read(uint64_t key, uint32_t *size, bool *no_room)
     if (!*f) {
         return NULL;
     }
-    *size = ix->size;
+    e->size = ix->size;
     *no_room = !pf_heap_room(ix->size);
     uint8_t *buf = *no_room ? NULL : malloc(ix->size);
     if (buf && fseek(*f, (long)ix->off, SEEK_SET) == 0 && fread(buf, 1, ix->size, *f) == ix->size) {
@@ -268,16 +268,15 @@ static PfEnt *pf_next(void)
     return e;
 }
 
-/* The end of the read of e: size bytes in buf for a load to find, or NULL.
+/* The end of the read of e: its bytes in buf for a load to find, or NULL.
    The newest one stays even if it is over the limit alone. */
-static void pf_ended(PfEnt *e, uint8_t *buf, uint32_t size)
+static void pf_ended(PfEnt *e, uint8_t *buf)
 {
     g_pf.reading = NULL;
     if (buf) {
         e->buf = buf;
-        e->size = size;
         TAILQ_INSERT_TAIL(&g_pf.ready, e, link);
-        g_pf.bytes += size;
+        g_pf.bytes += e->size;
         while (g_pf.bytes > g_pf_bytes && pf_evict(e)) {
         }
     } else {
@@ -296,16 +295,15 @@ static void pf_main(void *arg)
         g_pf.queue_ticks += begun - e->asked;
 
         mutexUnlock(&g_pf.lock); /* the read takes long */
-        uint32_t size = 0;
         bool no_room = false;
-        uint8_t *const buf = pf_read(e->key, &size, &no_room);
+        uint8_t *const buf = pf_read(e, &no_room);
         mutexLock(&g_pf.lock);
 
         g_pf.reads++;
         g_pf.read_ticks += armGetSystemTick() - begun;
         g_pf.heap_skips += !buf && no_room;
         g_pf.failed_reads += !buf && !no_room;
-        pf_ended(e, buf, size);
+        pf_ended(e, buf);
     }
 }
 
