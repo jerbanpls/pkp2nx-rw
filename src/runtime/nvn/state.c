@@ -214,7 +214,8 @@ _Static_assert(offsetof(RecBuffer, addr) == BIND_VALUE &&
 static void defer_binds(O2nNvnCmd *c, uint32_t op, int stage, int first, int n,
                         const void *values, size_t each)
 {
-    RecDefer bind = {op, BIND_VALUE, (uint16_t)each, (uint64_t)(uintptr_t)values};
+    RecDefer bind = {.op = op, .at = BIND_VALUE, .n = (uint16_t)each,
+                     .src = (uint64_t)(uintptr_t)values};
     o2n_nvn_cmd_split(c); /* the submit writes into the piece: it is this call's own */
     for (int i = 0; values && i < n; i++, bind.src += each) {
         uint32_t *const payload = put_defer(c, bind, BIND_VALUE + each);
@@ -253,9 +254,24 @@ static RecDefer *defer_at(uint8_t *p, size_t room, uint32_t *size)
     return *size >= HEAD + sizeof(*d) + d->at + d->n ? d : NULL;
 }
 
+/* The same list was submitted before and the service thread has yet to run
+   that submit, which needs the values that are in the record: returns when it
+   has. NC_DEVICE has nothing to do once there is a device, and like every call
+   it has its turn after all that is queued. */
+static void defer_wait(const RecDefer *d)
+{
+    const uint32_t run = __atomic_load_n(&g_nvn_post.tail, __ATOMIC_ACQUIRE);
+    if (d->queued && (int32_t)(d->queued - run) > 0) {
+        NOTE_ONCE("NVN: the game submits a list with deferred binds again before its last submit "
+                  "has run, and waits for that");
+        rpc(&(NvnCall){.op = NC_DEVICE, .a = {g_nvn.origin, g_nvn.depth}});
+    }
+}
+
 /* Reads the value of one deferred record. */
 static void defer_fill(RecDefer *d)
 {
+    defer_wait(d);
     uint8_t *const record = (uint8_t *)(d + 1);
     RecBuffer *const bind = (RecBuffer *)record; /* if it is one of these two */
     o2n_memcpy(record + d->at, (const void *)(uintptr_t)d->src, d->n);
@@ -266,17 +282,23 @@ static void defer_fill(RecDefer *d)
     }
 }
 
-/* Reads the values of the deferred records at the start of a piece. */
-static void defer_piece(uint8_t *p, const uint8_t *end)
+/* The record is in a submit that is queued now, or has run. */
+static void defer_mark(RecDefer *d)
+{
+    d->queued = __atomic_load_n(&g_nvn_post.head, __ATOMIC_ACQUIRE);
+}
+
+/* Does something to the deferred records at the start of a piece. */
+static void defer_piece(uint8_t *p, const uint8_t *end, void (*each)(RecDefer *))
 {
     uint32_t size;
     for (RecDefer *d; (d = defer_at(p, (size_t)(end - p), &size)); p += size) {
-        defer_fill(d);
+        each(d);
     }
 }
 
 /* The same for a whole command handle, on the thread that submits it. */
-static void defer_snapshot(uint64_t handle)
+static void defer_each(uint64_t handle, void (*each)(RecDefer *))
 {
     const uint64_t *next = (const uint64_t *)(uintptr_t)handle;
     uint32_t left = O2N_NVN_WALK_MAX_ENTRIES; /* a list may lead back into itself */
@@ -288,13 +310,25 @@ static void defer_snapshot(uint64_t handle)
             next = (const uint64_t *)to;
             break;
         case O2N_NVN_CTL_PIECE:
-            defer_piece(to, to + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3));
+            defer_piece(to, to + ((entry >> 44 & O2N_NVN_CTL_LEN_MASK) << 3), each);
             next++;
             break;
         default:
             return;
         }
     }
+}
+
+/* Before a submit of the list: reads its values. */
+static void defer_snapshot(uint64_t handle)
+{
+    defer_each(handle, defer_fill);
+}
+
+/* After it. */
+static void defer_queued(uint64_t handle)
+{
+    defer_each(handle, defer_mark);
 }
 
 /* Where in their group n bytes at off of push constant block `block` begin;
@@ -327,8 +361,8 @@ static void push_const(O2nNvnCmd *c, bool compute, uint64_t block, uint64_t off,
     if (deferred) {
         o2n_nvn_cmd_split(c);
         r = put_defer(c,
-                      (RecDefer){OP_PUSH_CONST, sizeof(*r), (uint16_t)n,
-                                 (uint64_t)(uintptr_t)data},
+                      (RecDefer){.op = OP_PUSH_CONST, .at = sizeof(*r), .n = (uint16_t)n,
+                                 .src = (uint64_t)(uintptr_t)data},
                       sizeof(*r) + n);
     } else {
         r = o2n_nvn_cmd_put(c, OP_PUSH_CONST, (uint32_t)(sizeof(*r) + n));

@@ -190,12 +190,15 @@ typedef struct RecHandle {
 
 /* A command whose values are read at the submit. The record it becomes, of
    type op, follows; nvn.c defer_snapshot copies n bytes from the game's src
-   to its byte at. */
+   to its byte at. queued: NvnPost.head after the last submit with it, 0: there
+   was none. */
 typedef struct RecDefer {
     uint32_t op;
     uint16_t at;
     uint16_t n;
     uint64_t src;
+    uint32_t queued;
+    uint32_t reserved;
 } RecDefer;
 
 /* NVN2's push constants: one group for all graphics stages and one for compute,
