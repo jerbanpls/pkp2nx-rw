@@ -1149,6 +1149,7 @@ bool       o2n_dk_fence_semaphore(const DkFence *fence, volatile uint32_t **sem,
 /* Which pool a GPU address is in, what was there, and lines about it. */
 void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t off);
 void o2n_nvn_space_note(uint32_t kind, uint32_t slot, uint64_t gpu, uint64_t bytes, uint64_t maker);
+void o2n_nvn_space_explain(void *cpu, uint32_t size);
 void o2n_nvn_kind_log(uint64_t gpu);
 
 /* Pools the CPU has cached, and the runtime's own image mappings. */

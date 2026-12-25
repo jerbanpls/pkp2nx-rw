@@ -572,6 +572,10 @@ class GameTab : public Page
         addSwitch("Prepare small GPU pools early", &O2nConfig::gpu_pool_premap,
                   always("Does: sets up small graphics memory pools before the game asks. Does "
                          "not: change the picture. Uses a little more memory"));
+        addSwitch("Extra memory (8 GB consoles)", &O2nConfig::extra_memory,
+                  always("Only for a Switch that was fitted with 8 GB. Does: lets the game use the "
+                         "added memory, until the system refuses more. Does not: change anything on "
+                         "a normal Switch"));
         addSwitch("Frame generation (LSFG, experimental)", &O2nConfig::frame_gen,
                   always("Adds intermediate frames at the 30 fps limit. May cause input lag, "
                          "glitches or instability. Requires shaders prepared on your PC from your "

@@ -352,6 +352,7 @@ key: **Reset to defaults** opens them again. The main ones:
 | `texture_size` | `full`, `2048`, `1024`, `512`, `256`, `128` | textures are no larger than this, which saves memory |
 | `fourth_core` | `off`, `service`, `on` | the console's fourth processor core works too: for our graphics thread (`service`), or also for threads of the game that ask for it (`on`) |
 | `ram_compression` | `off`, `on` | memory that the game is not using is compressed when little is left |
+| `extra_memory` | `off`, `on` | only for a console that was fitted with more than 4 GB: the game may use all of it, until the system refuses more. Off, it keeps to about what a normal console has. Experimental |
 | `online_events` | `off`, `on` | the game believes that it is online and that its clock is right, so dated events begin. Nothing is sent, unless you set up a Cloud server of your own |
 | `clock_date` | `real`, `YYYY-MM-DD` | fixed start date for the game clock (noon UTC of that date) or the console's own clock (`real`) |
 | `cloud_host` | `<IPv4 address>` | optional address, such as `192.0.2.10`, of your self-hosted `pkp2nx-cloud-server` on the local network; a host name does not work (default empty). Island time is asked for only while **Testing** is on, and is written to the log |

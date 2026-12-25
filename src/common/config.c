@@ -441,6 +441,7 @@ static const Setting k_settings[] = {
     SETTING("dynamic_floor", SET_SIZE, floor, .chose = O2N_CHOSE_FLOOR),
     SETTING("texture_size", SET_TEXTURE, texture_size, .chose = O2N_CHOSE_TEXTURE_SIZE),
     SETTING("ram_compression", SET_ONOFF, ram_compression, .chose = O2N_CHOSE_RAM_COMPRESSION),
+    SETTING("extra_memory", SET_ONOFF, extra_memory),
     SETTING("romfs_read_ahead", SET_ONOFF, romfs_read_ahead),
     SETTING("gpu_pool_premap", SET_ONOFF, gpu_pool_premap),
     SETTING("frame_gen", SET_ONOFF, frame_gen),

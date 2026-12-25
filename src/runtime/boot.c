@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "o2n/budget.h"
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
 #include "o2n/crash.h"
@@ -268,6 +269,7 @@ static void start_heap(void)
     if (!start_lazy_memory(gi)) {
         return;
     }
+    o2n_budget_start(g_boot.cfg->extra_memory);
     const O2nZramMode zram =
         g_boot.cfg->ram_compression ? o2n_zram_start(gi->zram_hot_backoff) : O2N_ZRAM_OFF;
     if (zram != O2N_ZRAM_OFF) {

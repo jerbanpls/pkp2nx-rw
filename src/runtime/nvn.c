@@ -29,6 +29,7 @@
 
 #include "nvn_priv.h"
 #include "nvn_premap.h"
+#include "o2n/budget.h"
 #include "o2n/blocklinear.h"
 #include "o2n/codec.h"
 #include "o2n/commit.h"

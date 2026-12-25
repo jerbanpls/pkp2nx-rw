@@ -134,6 +134,7 @@ static const char settings[] =
     "texture_size=256\n"
     "ram_compression=on\n"
     "loading_screen=dark\n"
+    "extra_memory=on\n"
     "romfs_read_ahead=on\n"
     "gpu_pool_premap=on\n"
     "frame_gen=on\n"
@@ -209,7 +210,7 @@ static void preferences(void)
     CHECK(!strcmp(c.upscaling,"sharp") && !c.dynamic && c.chosen==O2N_CHOSE_ALL);
     CHECK(c.floor.w==512 && c.floor.h==288 && c.texture_size==256 && c.ram_compression);
     CHECK(c.loading_screen==O2N_LOADING_DARK);
-    CHECK(c.romfs_read_ahead && c.gpu_pool_premap && c.frame_gen && c.fourth_core==2);
+    CHECK(c.extra_memory && c.romfs_read_ahead && c.gpu_pool_premap && c.frame_gen && c.fourth_core==2);
     CHECK(c.online_events && c.clock_date==20240229);
     CHECK(!strcmp(c.cloud_host,"demo.invalid") && c.cloud_time_port==1234);
     CHECK(c.docked_output==1080 && c.diagnostics && c.draw_timing && c.gpu_timing==2);

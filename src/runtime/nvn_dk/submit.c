@@ -337,6 +337,11 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
        is the driver's memory that ran out. */
     if (!g_premap_making && o2n_nv_out_of_memory("a deko3d memory block")) {
         __atomic_store_n(&g_driver_full, true, __ATOMIC_RELEASE);
+    } else if (!g_premap_making && !g_caught.wanted &&
+               !(mk->flags & (DkMemBlockFlags_Image | DkMemBlockFlags_Code))) {
+        /* A pool asks again without Image, and code has a limit of its own. */
+        o2n_budget_refused();
+        o2n_nvn_space_explain(mk->storage, mk->size);
     }
     return NULL;
 }

@@ -406,6 +406,31 @@ static uint8_t *kinds_copy(uint32_t slot, const struct NvnVPool *vp, const O2nVm
     return copy;
 }
 
+/* The driver refused a deko3d block over this memory. deko3d does not say which
+   step failed or why, so for the log the steps are tried once more by hand;
+   cached for the CPU, which leaves the pages as they are. */
+void o2n_nvn_space_explain(void *cpu, uint32_t size)
+{
+    static uint32_t told;
+    if (!cpu || !g_space.as || __atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) >= 4) {
+        return;
+    }
+    NvMap map;
+    iova_t at = 0;
+    const Result made = nvMapCreate(&map, cpu, size, (u32)O2N_VMAP_PAGE, NvKind_Pitch, true);
+    Result shown = 0;
+    if (R_SUCCEEDED(made)) {
+        shown = nvAddressSpaceMap(g_space.as, nvMapGetHandle(&map), true, NvKind_Pitch, &at);
+        if (R_SUCCEEDED(shown)) {
+            nvAddressSpaceUnmap(g_space.as, at);
+        }
+        nvMapClose(&map);
+    }
+    O2N_ERR("NVN: the refused block, 0x%x bytes at 0x%lx, by hand: nvMapCreate 0x%x, "
+            "nvAddressSpaceMap 0x%x%s",
+            size, UL((uintptr_t)cpu), made, shown, R_FAILED(made) ? " (not tried)" : "");
+}
+
 /* Gives run r, a part of `whole` that was mapped again, the kinds its pages had
    (kinds_copy of whole): the depth textures on them still count on those. */
 static void kinds_restore(uint32_t slot, struct NvnVPool *vp, const O2nVmapRun *r,

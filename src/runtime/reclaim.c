@@ -21,6 +21,7 @@
 
 #include "commit_priv.h"
 #include "o2n/boot.h"
+#include "o2n/budget.h"
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
 #include "o2n/crash.h"
@@ -183,7 +184,8 @@ static uint64_t left_of(Stock stock)
     /* What is used comes first: memory that another thread maps between the
        two calls must not look free. */
     const uint64_t used = o2n_mem_info(k_ask[stock].used), all = o2n_mem_info(k_ask[stock].all);
-    return used < all ? all - used : 0;
+    const uint64_t left = used < all ? all - used : 0;
+    return stock == MEMORY ? o2n_budget_left(o2n_budget_most(), used, left) : left;
 }
 
 /* Whether `gap` ns are over since something was done; 0: it never was. */

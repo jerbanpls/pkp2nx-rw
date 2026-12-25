@@ -182,6 +182,7 @@ typedef struct {
     O2nSize floor;                  /* dynamic_floor */
     uint32_t texture_size;          /* longest texture side kept, 0 = full */
     bool ram_compression;           /* keep idle memory compressed */
+    bool extra_memory;              /* use more than a 4 GB console has */
     bool romfs_read_ahead;
     bool gpu_pool_premap;
     bool frame_gen;

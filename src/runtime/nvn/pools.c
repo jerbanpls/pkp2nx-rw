@@ -392,14 +392,14 @@ void o2n_nvn_set_texture_size(uint32_t longest)
     g_tex_size = longest;
 }
 
-/* The longest side a w x h texture may keep, 0: any. Textures of 4:1 and
-   longer (sky strips, gradients) would get too low: 1024x128 clouds at 128
-   are 128x16, blocky over all the sky. For them the setting limits the short
-   side, but the long one stays within 512. From 512 on that is no
-   difference. */
-static uint32_t tex_limit(uint32_t w, uint32_t h)
+/* The longest side a w x h texture may keep, 0: any; limit is that of a square
+   one. Textures of 4:1 and longer (sky strips, gradients) would get too low:
+   1024x128 clouds at 128 are 128x16, blocky over all the sky. For them the
+   setting limits the short side, but the long one stays within 512. From 512
+   on that is no difference. */
+static uint32_t tex_limit(uint32_t limit, uint32_t w, uint32_t h)
 {
-    uint32_t limit = g_tex_size, ratio = w > h ? w / h : h / w;
+    const uint32_t ratio = w > h ? w / h : h / w;
     if (limit && limit < 512 && ratio >= 4) {
         uint64_t longer = (uint64_t)limit * ratio;
         limit = longer < 512 ? (uint32_t)longer : 512;
@@ -495,12 +495,13 @@ static bool data_there(const uint8_t *p, uint64_t n)
 }
 
 /* The level a new texture starts at, 0: it keeps all of its chain, whose
-   layout is full. *skip: the bytes of the levels before. */
-static uint32_t tex_cut(const NvnTex *t, const DkImageLayout *full, uint64_t *skip)
+   layout is full. most: the longest side to keep. *skip: the bytes of the levels
+   before. */
+static uint32_t tex_cut(const NvnTex *t, uint32_t most, const DkImageLayout *full, uint64_t *skip)
 {
     *skip = 0;
     const uint32_t w = at_least_one(t->width), h = at_least_one(t->height);
-    const uint32_t longer = w > h ? w : h, limit = tex_limit(w, h);
+    const uint32_t longer = w > h ? w : h, limit = tex_limit(most, w, h);
     const bool too_long = limit && longer > limit;
     if (!too_long || t->target != NVN_TARGET_2D || t->levels < 2 || t->samples > 1) {
         return 0;
@@ -586,7 +587,7 @@ static uint32_t tex_before_block(NvnTex *rec, uint64_t *skip)
     }
     /* The layout is only worked out for textures that may need either. */
     const bool hidden = p->flags & NVN_POOL_CPU_NO_ACCESS;
-    const uint32_t most = rec->levels > 1 ? g_tex_size : 0;
+    const uint32_t most = rec->levels > 1 ? o2n_budget_texture_side(g_tex_size) : 0;
     if (!hidden && (!most || ((uint32_t)rec->width <= most && (uint32_t)rec->height <= most))) {
         return 0;
     }
@@ -594,7 +595,7 @@ static uint32_t tex_before_block(NvnTex *rec, uint64_t *skip)
     if (!o2n_nvn_layout(rec, &full)) {
         return 0;
     }
-    rec->cut = (uint8_t)tex_cut(rec, &full, skip);
+    rec->cut = (uint8_t)tex_cut(rec, most, &full, skip);
     return hidden ? nocpu_convert(rec, *skip, dkImageLayoutGetSize(&full)) : 0;
 }
 

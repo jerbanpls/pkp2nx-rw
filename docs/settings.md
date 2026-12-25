@@ -98,6 +98,7 @@ loading, picture quality or stability gets worse.
 |---|---|---|
 | Read ahead | Serves small game file reads from a 256 KiB buffer while loading. | Make loading measurably faster in our tests so far. |
 | Prepare small GPU pools early | Sets up small graphics memory pools before the game asks for them. Uses a little more memory. | Change the picture, or show a measurable gain yet. |
+| Extra memory (8 GB consoles) | Only for a Switch that was fitted with 8 GB: lets the game use the added memory, until the system refuses more. Off, the game keeps to what a normal Switch has: near that, newly loaded textures get smaller. | Change anything on a normal Switch. It has not been tested on a console with 8 GB. |
 | Frame generation (LSFG, experimental) | Inserts intermediate images when the game is limited to 30 fps. | Speed up game logic or guarantee a steady 60 fps. |
 
 ### Experimental frame generation (LSFG)
