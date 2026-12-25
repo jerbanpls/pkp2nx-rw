@@ -355,13 +355,11 @@ static void nvnCommandBufferSetRenderTargets(O2nNvnCmd *c, int n, const NvnTex *
         return;
     }
     /* What is drawn makes data the CPU tiled into them old. */
-    tiled_drop(depth, true);
+    tex_gpu_tiled(depth);
     r->depth = target(depth, depth_view);
     for (int i = 0; i < 8; i++) {
         const NvnTex *t = i < n && color ? color[i] : NULL;
-        if (t) {
-            tiled_drop(t, true);
-        }
+        tex_gpu_tiled(t);
         r->color[i] = target(t, i < n && color_view ? color_view[i] : NULL);
     }
 }
