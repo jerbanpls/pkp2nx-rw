@@ -15,6 +15,7 @@ import hashlib
 import os
 import re
 import shutil
+import threading
 import time
 import zipfile
 
@@ -172,10 +173,36 @@ def cmd_saves(args, via):
     return _with_card(via, lambda sd, card: _listed(sd, card, args[0]))
 
 
-def _fetch(card, row, folder):
+@contextlib.contextmanager
+def _telling(part, name, done, total):
+    """Tells twice a second how far the copy to the file part is: over Wi-Fi a
+    large backup takes minutes, and no kind of card connection says it itself."""
+    def tell():
+        here = 0
+        with contextlib.suppress(OSError):  # not there yet
+            here = os.path.getsize(part)
+        core.progress("card", done + here, total, "bytes", "Copying " + name)
+
+    def watch():
+        while not over.wait(0.5):
+            tell()
+
+    over = threading.Event()
+    watcher = threading.Thread(target=watch, daemon=True)
+    tell()
+    watcher.start()
+    try:
+        yield
+    finally:
+        over.set()
+        watcher.join()
+
+
+def _fetch(card, row, folder, done, total):
     part = os.path.join(folder, row["name"] + ".part")
     try:
-        card.steady(lambda: card.get(row["path"], part))
+        with _telling(part, row["name"], done, total):
+            card.steady(lambda: card.get(row["path"], part))
         if os.path.getsize(part) != row["bytes"]:
             raise core.Failure("short_copy", "The copy of %s is not complete." % row["name"],
                                "The backup on the console is unchanged. Try again.")
@@ -210,10 +237,8 @@ def cmd_save_get(args, via):
                                "Make room, then try again. Nothing was changed.")
         got, bad = [], []
         for row in todo:
-            core.emit("progress", task="card", done=done, total=total, unit="bytes",
-                      text="Copying " + row["name"])
             try:
-                name, new = _fetch(card, row, folder)
+                name, new = _fetch(card, row, folder, done, total)
                 got += [name] if new else []
             except core.Failure as e:
                 if e.code != "bad_backup" or len(todo) == 1:

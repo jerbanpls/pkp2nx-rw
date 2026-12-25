@@ -13,12 +13,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / "tests")]
+sys.path[:0] = [str(REPO / "tests"), str(REPO / "tools/engine"), str(REPO / "scripts")]
+import engine_saves  # noqa: E402
 from ftp_fixture import FtpCard, NO_PAUSES  # noqa: E402
 
 ENGINE = REPO / "tools/engine/o2n_engine.py"
@@ -81,6 +84,27 @@ class Saves(unittest.TestCase):
                 self.assertEqual(self.on_pc(), {EVENING: self.evening, MORNING: self.morning})
                 self.assertTrue(all(r["kept"] for r in data["card"]))
                 self.assertEqual(self.run_engine("save-get", self.pc)["copied"], [])
+
+    def test_a_slow_copy_tells_how_far_it_is(self):
+        class SlowCard:
+            def steady(self, work):
+                return work()
+
+            def get(self, _path, local):
+                with open(local, "wb") as f:
+                    for half in (whole[:200000], whole[200000:]):
+                        f.write(half)
+                        f.flush()
+                        time.sleep(0.8)
+
+        whole, told = self.evening, []
+        self.pc.mkdir(parents=True)
+        row = {"name": EVENING, "path": "/" + EVENING, "bytes": len(whole)}
+        with mock.patch.object(engine_saves.core, "emit", lambda kind, **said: told.append(said["done"])):
+            engine_saves._fetch(SlowCard(), row, str(self.pc), 5, 5 + len(whole))
+        self.assertEqual((told[0], told[-1]), (5, 5 + len(whole)))
+        self.assertIn(5 + 200000, told)
+        self.assertEqual(self.on_pc(), {EVENING: whole})
 
     def test_the_half_file_of_a_stopped_copy_goes(self):
         self.pc.mkdir(parents=True)
