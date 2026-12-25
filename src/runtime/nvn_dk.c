@@ -157,15 +157,6 @@ static const O2nNvnProfile *g_profile = &k_no_profile;
 /* A line that is logged at its first time only: an error, or information. */
 #define ONCE(...) ONCE_WITH(O2N_ERR, __VA_ARGS__)
 #define ONCE_INFO(...) ONCE_WITH(O2N_INFO, __VA_ARGS__)
-#define ONCE_WITH(LOG, ...)                                                                        \
-    do {                                                                                           \
-        static bool seen_;                                                                         \
-        if (seen_)                                                                                 \
-            break;                                                                                 \
-        seen_ = true;                                                                              \
-        LOG(__VA_ARGS__);                                                                          \
-    } while (0)
-
 /* A counter another thread may write, and a value for %lu and %lx. */
 #define RLX(v) __atomic_load_n(&(v), __ATOMIC_RELAXED)
 #define LU(v) ((unsigned long)(v))

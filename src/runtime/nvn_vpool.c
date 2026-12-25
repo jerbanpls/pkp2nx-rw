@@ -29,17 +29,8 @@
 #define UL(v) ((unsigned long)(v))
 #define PAGE_REST (O2N_VMAP_PAGE - 1)
 
-/* A line at the first use of a place in the code only (one thread). */
-#define ONCE_AT(level, ...)    \
-    do {                        \
-        static bool told;       \
-        if (!told) {            \
-            told = true;        \
-            level(__VA_ARGS__); \
-        }                       \
-    } while (0)
-#define ONCE(...) ONCE_AT(O2N_ERR, __VA_ARGS__)       /* something is wrong */
-#define ONCE_INFO(...) ONCE_AT(O2N_INFO, __VA_ARGS__) /* good to know */
+#define ONCE(...) ONCE_WITH(O2N_ERR, __VA_ARGS__)       /* something is wrong */
+#define ONCE_INFO(...) ONCE_WITH(O2N_INFO, __VA_ARGS__) /* good to know */
 
 /* The result of what cannot be done: the caller logs it, and the line here
    before it says why. */

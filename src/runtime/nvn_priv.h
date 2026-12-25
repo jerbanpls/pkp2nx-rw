@@ -1219,3 +1219,14 @@ bool           o2n_nvn_layout(const NvnTex *t, DkImageLayout *out);
 bool           o2n_nvn_premap_offer(void);
 void           o2n_nvn_shader_cache_stats(uint32_t *used, uint32_t *full);
 bool           o2n_nvn_view(uint32_t tex, const NvnView *v, DkImageView *out);
+
+/* A line the first time a place is reached, and then never. Its flag is not atomic: it is for
+ * code that one thread runs. */
+#define ONCE_WITH(LOG, ...)                                                                        \
+    do {                                                                                           \
+        static bool seen_;                                                                         \
+        if (seen_)                                                                                 \
+            break;                                                                                 \
+        seen_ = true;                                                                              \
+        LOG(__VA_ARGS__);                                                                          \
+    } while (0)
