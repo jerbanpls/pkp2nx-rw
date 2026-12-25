@@ -15,7 +15,9 @@ void o2n_reclaim_own(void);  /* also take what the game maps itself */
 void o2n_reclaim_tick(void); /* the supervisor, each round */
 /* when memory is short */
 bool o2n_reclaim_oom_ready(void); /* enough time since the last pass for a failed map */
-uint64_t o2n_reclaim_now(uint64_t want, bool failed); /* bytes freed */
+/* A pass on the calling thread for want bytes; failed: a map had no memory. Does nothing
+   soon after the last one. */
+void o2n_reclaim_now(uint64_t want, bool failed);
 /* ---- counts ---- */
 typedef enum {
     O2N_RECLAIM_PAUSES,              /* of the game, */
@@ -25,8 +27,9 @@ typedef enum {
     O2N_RECLAIM_COUNTS
 } O2nReclaimCount;
 uint64_t o2n_reclaim_count(O2nReclaimCount which); /* since the start; any thread */
-void o2n_reclaim_set_urgent_below(uint32_t mib); /* setting */
-void o2n_reclaim_log_status(bool final); /* to the log */
+void o2n_reclaim_log_status(bool final);
+/* with less than this free, a pass that nobody waits for is an urgent one too */
+void o2n_reclaim_set_urgent_below(uint32_t mib);
 /* the system calls used, shared with RAM compression */
 extern const O2nReclaimOps g_o2n_reclaim_ops;
 /* holds off the game's other threads */
