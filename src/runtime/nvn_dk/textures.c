@@ -22,30 +22,40 @@ static bool window_used(const NvnPoolHost *h, uint64_t off)
 }
 
 /* Gives the lazy memory of pool h outside GPU blocks back (its render targets
-   and descriptors have blocks), if the process has less than DISCARD_FLOOR
-   left. Service thread: blocks are made there too, so none is being made over
-   a chunk that goes. */
-#define DISCARD_FLOOR (512ull << 20)
-static void discard_sweep(NvnPoolHost *h)
+   and descriptors have blocks); how many bytes. Service thread: blocks are
+   made there too, so none is being made over a chunk that goes. */
+static uint64_t pool_idle_drop(NvnPoolHost *h)
 {
-    ProcMem mem;
-    (void)process_memory(&mem);
-    if (mem.used + DISCARD_FLOOR < mem.total) {
-        return;
-    }
-    const uint64_t chunk = chunk_size(true), dropped_before = g_o2n_commit.dropped;
-    const uint64_t cpu = (uint64_t)(uintptr_t)h->cpu, end = cpu + h->size;
-    for (uint64_t c = (cpu + chunk - 1) & ~(chunk - 1); c + chunk <= end; c += chunk) {
+    const uint64_t chunk = chunk_size(true), cpu = (uint64_t)(uintptr_t)h->cpu;
+    uint64_t gone = 0;
+    for (uint64_t c = (cpu + chunk - 1) & ~(chunk - 1); c + chunk <= cpu + h->size; c += chunk) {
         if (!window_used(h, c - cpu) && !window_used(h, c - cpu + chunk - 1)) {
-            h->back.dropped += chunks_drop(c, chunk, true);
+            gone += chunks_drop(c, chunk, true);
         }
     }
+    h->back.dropped += gone;
+    return gone;
+}
+
+/* The pool of a texture that is not drawn gives memory back while the process
+   has less than 512 MiB left: at each 16th, as that takes some ms for a large
+   pool. */
+static void discard_room(NvnPoolHost *h)
+{
+    if (g_discarded % 16 || !h->cpu) {
+        return;
+    }
+    ProcMem mem;
+    (void)process_memory(&mem);
+    if (mem.used + MIB(512) < mem.total) {
+        return;
+    }
+    const uint64_t gone = pool_idle_drop(h);
     if (g_discard_sweeps < 8) {
         g_discard_sweeps++;
         O2N_INFO("NVN: discard pool: a sweep gave %lu MiB back, with %lu of %lu MiB used and %lu "
                  "textures discarded so far",
-                 LU((g_o2n_commit.dropped - dropped_before) * chunk >> 20), LU(mem.used >> 20),
-                 LU(mem.total >> 20), LU(g_discarded));
+                 LU(gone >> 20), LU(mem.used >> 20), LU(mem.total >> 20), LU(g_discarded));
     }
 }
 
@@ -579,10 +589,7 @@ static bool tex_discard(const TexNew *n)
                  "targets; here is the first, %dx%d in format 0x%x",
                  n->h->pool, t->width, t->height, t->format);
     }
-    /* A sweep of a large pool takes some ms: not after each. */
-    if (g_discarded % 16 == 0 && n->ph->cpu) {
-        discard_sweep(n->ph);
-    }
+    discard_room(n->ph);
     return true;
 }
 
@@ -609,7 +616,7 @@ static bool tex_offset_ok(TexNew *n, uint32_t align)
         why = "no image can start there";
     } else if (tested == 2) {
         why = "depth textures like this failed in the self-test at boot";
-    } else if (!o2n_nvn_own_images()) {
+    } else if (!own_images()) {
         why = "this kind needs image mappings made by the runtime, which are turned off";
     } else if (tested != 1 && tested != 3) {
         why = "the self-test at boot had no depth texture like this";
@@ -663,7 +670,7 @@ static void tex_cut_done(const TexNew *n)
     }
     __atomic_add_fetch(&g_cut.textures, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_cut.bytes, n->lead, __ATOMIC_RELAXED);
-    cut_drop(n->h->pool, n->ph, (uint64_t)n->t->off, n->lead);
+    cut_drop(n->ph, (PoolPart){n->h->pool, (uint64_t)n->t->off, n->lead});
 }
 
 /* Logs where the image of a depth texture is, for a GPU fault on a write in a

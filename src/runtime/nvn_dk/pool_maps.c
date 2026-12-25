@@ -101,7 +101,7 @@ static bool map_wait(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size
 {
     const uint64_t need0 = r.need, free0 = room_free(&r);
     const uint64_t start = armGetSystemTick();
-    uint64_t keep = g_map_headroom, at = addr;
+    uint64_t keep = map_headroom(), at = addr;
     o2n_reclaim_now(r.mem.used + r.need + keep - r.mem.total + MIB(32), true);
     const uint64_t passed = armGetSystemTick();
     uint32_t pieces = 0, waits = 0;
@@ -109,9 +109,8 @@ static bool map_wait(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_t size
     for (;;) {
         r = room_now(addr, size);
         const uint64_t ns = armTicksToNs(armGetSystemTick() - passed);
-        if (ns >= MAP_WAIT_FULL_NS && ns < MAP_WAIT_MOST_NS && keep > GPU_MAP_WAIT_KEEP &&
-            !room_holds(&r, keep)) {
-            keep = GPU_MAP_WAIT_KEEP;
+        if (ns >= MAP_WAIT_FULL_NS && ns < MAP_WAIT_MOST_NS && !room_holds(&r, keep)) {
+            keep = keep < GPU_MAP_WAIT_KEEP ? keep : GPU_MAP_WAIT_KEEP;
         }
         room = room_holds(&r, keep);
         if (room || ns >= MAP_WAIT_MOST_NS) {
@@ -241,10 +240,10 @@ static uint32_t gpu_commit_lazy(NvnPoolHost *h, uint32_t slot, uint64_t addr, ui
         if (!room.need) {
             return lazy_show(slot, addr, size);
         }
-        const bool fits = room_holds(&room, g_map_headroom);
+        const bool fits = room_holds(&room, map_headroom());
         const bool quick = !fits && may &&
                            o2n_gpu_map_now(room.mem.used, room.mem.total, room.need,
-                                           g_map_headroom, GPU_MAP_WAIT_KEEP);
+                                           map_headroom(), GPU_MAP_WAIT_KEEP);
         if (quick) {
             __atomic_add_fetch(&g_map_quick_n, 1, __ATOMIC_RELAXED);
         } else if (!fits && !map_wait(h, slot, addr, size, room)) {
@@ -389,7 +388,7 @@ static bool early_settle(uint32_t slot, bool use)
 static bool memory_low(void)
 {
     ProcMem m;
-    return memory_wanted() || !process_memory(&m) || m.used + g_map_headroom >= m.total;
+    return memory_wanted() || !process_memory(&m) || m.used + map_headroom() >= m.total;
 }
 
 /* Makes the block of pool slot and puts it in the list, which has room. */
@@ -548,7 +547,7 @@ static NvnRange *range_make(uint32_t slot, NvnPoolHost *h, uint64_t lo, uint64_t
     pool_attr_check(slot, at, hi - lo, flags);
     NvnRange *r = calloc(1, sizeof(*r));
     if (!r) {
-        dkMemBlockDestroy(mb);
+        block_free(&mb);
         return NULL;
     }
     *r = (NvnRange){.lo = lo, .hi = hi, .mb = mb, .gpu = dkMemBlockGetGpuAddr(mb),
@@ -560,7 +559,7 @@ static NvnRange *range_make(uint32_t slot, NvnPoolHost *h, uint64_t lo, uint64_t
         O2N_INFO("NVN: memory pool %u: GPU block %u is made, over pool offsets 0x%lx..0x%lx%s; mapped now: "
                  "%lu of %lu MiB of this pool, %lu MiB of lazy memory",
                  slot, made, LU(lo), LU(hi),
-                 r->image || o2n_nvn_own_images() ? "" : " (without deko3d's image mappings)",
+                 r->image || own_images() ? "" : " (without deko3d's image mappings)",
                  LU(h->part.win_bytes >> 20), LU(h->size >> 20),
                  LU(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }

@@ -25,7 +25,8 @@ static void gpu_block_drop(uint32_t slot, DkMemBlock mb, uint64_t gpu, uint64_t 
 {
     o2n_nvn_ximg_destroy(images);
     g_nvn.pool_bytes -= size;
-    o2n_nvn_gone_note(slot, gpu, size); /* right before, or the destroy's wrap notes it too */
+    /* Right before, or the destroy's wrap notes it too. */
+    o2n_nvn_space_note(O2N_SPACE_BLOCK_GONE, slot, gpu, size, 0);
     dkMemBlockDestroy(mb);
 }
 
@@ -87,7 +88,7 @@ void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t o
 }
 
 /* All blocks of pool slot leave the index. */
-void o2n_nvn_gpu_span_drop(uint32_t slot)
+static void gpu_span_drop_all(uint32_t slot)
 {
     gpu_blocks_change();
     o2n_spanset_drop(&g_nvn_gpu_spans, slot);
@@ -103,7 +104,7 @@ static struct {
     O2nTexKeep kept;
 } g_tex_slots;
 
-static void tex_free(uint32_t slot)
+static void tex_slot_free(uint32_t slot)
 {
     NvnTexHost *const h = nvn_tex_host(slot);
     if (!h) {
@@ -122,24 +123,24 @@ static void tex_free(uint32_t slot)
 static bool tex_fini(uint32_t slot)
 {
     NvnTexHost *const h = nvn_tex_host(slot);
-    if (!h || h->fini) {
-        return h != NULL;
+    if (h && !h->fini) {
+        h->fini = h->ok != 0;
+        tex_slot_free(h->fini ? o2n_tex_keep_add(&g_tex_slots.kept, slot) : slot); /* 0: none */
     }
-    h->fini = h->ok != 0;
-    tex_free(h->fini ? o2n_tex_keep_add(&g_tex_slots.kept, slot) : slot); /* 0: none yet */
-    return true;
+    return h != NULL;
 }
 
 /* For o2n_tex_keep_drop: a kept texture of pool *arg, whose memory goes, is
    freed. */
 static bool tex_of_pool_free(uint32_t slot, void *arg)
 {
+    const uint32_t *const pool = arg;
     const NvnTexHost *const h = nvn_tex_host(slot);
-    if (!h || h->pool != *(const uint32_t *)arg) {
-        return false;
+    const bool its = h && h->pool == *pool;
+    if (its) {
+        tex_slot_free(slot);
     }
-    tex_free(slot);
-    return true;
+    return its;
 }
 
 /* A part of a pool that a command or an address is for. */
@@ -368,16 +369,16 @@ static struct {
     uint32_t refused, over;  /* uses of such a level; textures laid over some */
 } g_cut;
 
-/* Those levels are the lead bytes at off of the pool. */
-static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
+/* Those levels are that part of pool h. */
+static void cut_drop(NvnPoolHost *h, PoolPart cut)
 {
-    const uint64_t a = (uint64_t)(uintptr_t)h->cpu + off, end = off + lead;
+    const uint64_t a = (uint64_t)(uintptr_t)h->cpu + cut.off, end = cut.off + cut.size;
     bool lazy;
-    if (!lead || !can_drop(a, &lazy)) {
+    if (!cut.size || !can_drop(a, &lazy)) {
         return;
     }
     /* Runs of whole chunks between the partial blocks. */
-    const uint64_t chunk = chunk_size(lazy), hi = (a + lead) & ~(chunk - 1);
+    const uint64_t chunk = chunk_size(lazy), hi = (a + cut.size) & ~(chunk - 1);
     uint64_t given = 0, run = (a + chunk - 1) & ~(chunk - 1);
     for (uint64_t c = run; c < hi; c += chunk) {
         if (under_range(h, c, c + chunk)) {
@@ -386,8 +387,8 @@ static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
         }
     }
     given += hi > run ? chunks_drop(run, hi - run, lazy) : 0;
-    if (!h->back.cut_hi || off < h->back.cut_lo) {
-        h->back.cut_lo = off;
+    if (!h->back.cut_hi || cut.off < h->back.cut_lo) {
+        h->back.cut_lo = cut.off;
     }
     h->back.cut_hi = end > h->back.cut_hi ? end : h->back.cut_hi;
     h->back.dropped += given;
@@ -397,7 +398,7 @@ static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
         told++;
         O2N_INFO("NVN: memory pool %u: %lu KiB went back to the system from the levels that "
                  "texture_size leaves out of a texture; these span %lu KiB",
-                 slot, LU(given >> 10), LU(lead >> 10));
+                 cut.slot, LU(given >> 10), LU(cut.size >> 10));
     }
 }
 
@@ -408,7 +409,7 @@ static void cut_drop(uint32_t slot, NvnPoolHost *h, uint64_t off, uint64_t lead)
    what shows its memory to the GPU in parts. */
 static void pool_close_parts(uint32_t slot, NvnPoolHost *h)
 {
-    o2n_nvn_gpu_span_drop(slot);
+    gpu_span_drop_all(slot);
     o2n_tex_keep_drop(&g_tex_slots.kept, tex_of_pool_free, &slot);
     o2n_nvn_vpool_destroy(slot); /* a virtual pool's own mappings, or those that show this one */
     range_drop_all(slot, h);
@@ -495,7 +496,7 @@ static uint32_t pool_open(uint32_t slot, NvnPoolHost *h)
     if (rc) {
         return rc;
     }
-    const bool own = o2n_nvn_own_images();
+    const bool own = own_images();
     uint32_t flags;
     DkMemBlock mb = pool_memblock(slot, h, 0, h->size, &flags);
     h->noimage = mb && !(flags & DkMemBlockFlags_Image);

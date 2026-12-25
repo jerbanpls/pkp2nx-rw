@@ -18,8 +18,8 @@ static inline uint32_t queue_index(const NvnQueueHost *q)
 uint64_t o2n_nvn_submits_all(void)
 {
     uint64_t n = 0;
-    for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
-        n += g_nvn.queues[i].submits;
+    for (const NvnQueueHost *q = g_nvn.queues; q < g_nvn.queues + NVN_MAX_QUEUES; q++) {
+        n += q->submits;
     }
     return n;
 }
@@ -101,8 +101,7 @@ static TexNow tex_now(uint32_t slot)
 
 /* What a view of a texture sets of its own, else 0. */
 typedef struct {
-    uint32_t format;
-    uint16_t level, layer;
+    uint16_t format, level, layer;
 } ViewPart;
 
 static ViewPart view_part(const NvnView *v)
@@ -405,19 +404,11 @@ static void wlog_dump(uint32_t qi, uint64_t lo, uint64_t addr)
 /* GPU ranges that the runtime mapped or unmapped. What was at the fault
    address when the work that faulted was sent need not be what is there now;
    and a fault in a range that went is work that ran after it had gone. */
-#define GONE_ANY UINT32_MAX
 typedef struct {
     uint64_t gpu, size, submits;
-    uint32_t slot; /* the pool whose block it is, 0 for an image mapping of the runtime's,
-                      GONE_ANY for any other deko3d block */
-} RangeNote;
-
-/* What happened to it: O2N_SPACE_* came, and these went. */
-enum { WENT_POOL_BLOCK = O2N_SPACE_XDEPTH + 1, WENT_BLOCK, WENT_IMAGES };
-typedef struct {
-    RangeNote at;
     uint64_t maker; /* the call that made a block */
-    uint8_t kind;
+    uint32_t slot;  /* the pool whose memory it is, 0 for none */
+    uint8_t kind;   /* O2N_SPACE_* */
 } SpaceNote;
 
 /* The last ones that went (a scene change frees some hundred blocks), and the
@@ -427,111 +418,94 @@ typedef struct {
 #define GONE_KEPT 512u
 #define SPACE_KEPT 2048u
 #define SPACE_LINES 16u
-static struct {
-    uint32_t n; /* so far */
-    RangeNote e[GONE_KEPT];
-} g_gone;
-static struct {
-    uint32_t n;
-    SpaceNote e[SPACE_KEPT];
-} g_space;
+static uint32_t g_gone_n, g_space_n; /* so far */
+static SpaceNote g_gone[GONE_KEPT], g_space[SPACE_KEPT];
 
-static uint32_t note_claim(uint32_t *n)
+static inline bool space_went(const SpaceNote *s)
 {
-    return __atomic_fetch_add(n, 1, __ATOMIC_RELAXED);
+    return s->kind >= O2N_SPACE_BLOCK_GONE;
 }
 
-static void space_add(SpaceNote note)
-{
-    if (note.at.gpu == DK_GPU_ADDR_INVALID || !note.at.size) {
-        return;
-    }
-    g_space.e[note_claim(&g_space.n) % SPACE_KEPT] = note;
-}
-
-/* A GPU range came. */
+/* A GPU range came, or is about to go. */
 void o2n_nvn_space_note(uint32_t kind, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t maker)
 {
-    space_add((SpaceNote){{gpu, size, o2n_nvn_submits_all(), slot}, maker, (uint8_t)kind});
-}
-
-/* And one goes; slot as in RangeNote. */
-void o2n_nvn_gone_note(uint32_t slot, uint64_t gpu, uint64_t size)
-{
-    const RangeNote r = {gpu, size, o2n_nvn_submits_all(), slot};
-    g_gone.e[note_claim(&g_gone.n) % GONE_KEPT] = r;
-    const uint8_t kind = !slot ? WENT_IMAGES : slot == GONE_ANY ? WENT_BLOCK : WENT_POOL_BLOCK;
-    space_add((SpaceNote){.at = r, .kind = kind});
+    const SpaceNote s = {gpu, size, o2n_nvn_submits_all(), maker, slot, (uint8_t)kind};
+    if (space_went(&s)) {
+        g_gone[__atomic_fetch_add(&g_gone_n, 1, __ATOMIC_RELAXED) % GONE_KEPT] = s;
+    }
+    if (size && gpu != DK_GPU_ADDR_INVALID) {
+        g_space[__atomic_fetch_add(&g_space_n, 1, __ATOMIC_RELAXED) % SPACE_KEPT] = s;
+    }
 }
 
 /* The newest range that went and held addr, NULL if none did. */
-static const RangeNote *gone_find(uint64_t addr)
+static const SpaceNote *gone_find(uint64_t addr)
 {
-    const uint32_t n = g_gone.n;
+    const uint32_t n = g_gone_n;
     for (uint32_t back = 1; back <= n && back <= GONE_KEPT; back++) {
-        const RangeNote *const r = &g_gone.e[(n - back) % GONE_KEPT];
-        if (addr >= r->gpu && addr - r->gpu < r->size) {
-            return r;
+        const SpaceNote *const s = &g_gone[(n - back) % GONE_KEPT];
+        if (addr >= s->gpu && addr - s->gpu < s->size) {
+            return s;
         }
     }
     return NULL;
 }
 
-/* What a noted range was. */
+/* What a noted range is or was. */
 static void space_what(const SpaceNote *s, char *out, size_t n)
 {
-    const uint32_t slot = s->at.slot;
-    if (s->kind == O2N_SPACE_BLOCK) {
-        char maker[48];
+    char maker[48];
+    switch (s->kind) {
+    case O2N_SPACE_BLOCK:
         o2n_gate_describe(s->maker, maker, sizeof(maker));
-        if (!slot) {
-            snprintf(out, n, "a deko3d block made by the runtime itself (in %s)", maker);
+        if (s->slot) {
+            snprintf(out, n, "a block of pool %u (made at %s)", s->slot, maker);
         } else {
-            snprintf(out, n, "a block of pool %u (made at %s)", slot, maker);
+            snprintf(out, n, "a deko3d block made by the runtime itself (in %s)", maker);
         }
-        return;
+        break;
+    case O2N_SPACE_XGENERIC:
+        snprintf(out, n, "pool %u's block-linear image mapping", s->slot);
+        break;
+    case O2N_SPACE_XDEPTH:
+        snprintf(out, n, "pool %u's depth image mapping", s->slot);
+        break;
+    case O2N_SPACE_XIMG_GONE:
+        snprintf(out, n, "an image mapping of the runtime's");
+        break;
+    default:
+        snprintf(out, n, s->slot ? "a block of pool %u" : "a deko3d memory block", s->slot);
     }
-    /* The others by their kind, with the pool's slot where %u is. */
-    static const char *const k_say[] = {
-        [O2N_SPACE_XGENERIC] = "pool %u's block-linear image mapping",
-        [O2N_SPACE_XDEPTH] = "pool %u's depth image mapping",
-        [WENT_POOL_BLOCK] = "a block of pool %u",
-        [WENT_BLOCK] = "a deko3d memory block",
-        [WENT_IMAGES] = "an image mapping of the runtime's",
-    };
-    snprintf(out, n, k_say[s->kind <= WENT_IMAGES ? s->kind : WENT_BLOCK], slot);
 }
 
 static void space_line(const SpaceNote *s, uint64_t addr, uint64_t submits_now)
 {
-    const RangeNote *const at = &s->at;
     char place[64], what[96];
-    near_text(place, sizeof(place), addr, at->gpu, at->size);
+    near_text(place, sizeof(place), addr, s->gpu, s->size);
     space_what(s, what, sizeof(what));
     O2N_ERR("NVN:   %s 0x%lx..0x%lx: %s, %s %lu submits before",
-            s->kind >= WENT_POOL_BLOCK ? "unmapped" : "mapped", LU(at->gpu),
-            LU(at->gpu + at->size), place, what, LU(submits_now - at->submits));
+            space_went(s) ? "unmapped" : "mapped", LU(s->gpu), LU(s->gpu + s->size), place, what,
+            LU(submits_now - s->submits));
 }
 
 /* In a fault report: the noted ranges near addr, nearest first and the newest
    first among equals. */
 static void space_log(uint64_t addr)
 {
-    const uint32_t made = g_space.n, top = made < SPACE_KEPT ? made : SPACE_KEPT;
+    const uint32_t made = g_space_n, top = made < SPACE_KEPT ? made : SPACE_KEPT;
     Nearest near = {0};
     uint32_t found = 0;
     for (uint32_t back = 1; back <= top; back++) {
         const uint32_t k = (made - back) % SPACE_KEPT;
-        const RangeNote *const at = &g_space.e[k].at;
         uint64_t d;
-        if (near_range(addr, at->gpu, at->size, &d)) {
+        if (near_range(addr, g_space[k].gpu, g_space[k].size, &d)) {
             found++;
             nearest_put(&near, SPACE_LINES, d, k);
         }
     }
     const uint64_t now = o2n_nvn_submits_all();
     for (uint32_t i = 0; i < near.n; i++) {
-        space_line(&g_space.e[near.e[i].id], addr, now);
+        space_line(&g_space[near.e[i].id], addr, now);
     }
     if (!near.n) {
         O2N_ERR("NVN:   of the last %u changes the runtime made to GPU mappings, none was near it",
@@ -589,10 +563,10 @@ void __wrap_dkMemBlockDestroy(DkMemBlock obj)
 {
     if (obj) { /* before it goes: it has no address after */
         const DkGpuAddr gpu = dkMemBlockGetGpuAddr(obj);
-        const uint32_t size = dkMemBlockGetSize(obj), n = RLX(g_gone.n);
-        const bool noted = n && g_gone.e[(n - 1) % GONE_KEPT].gpu == gpu;
+        const uint32_t size = dkMemBlockGetSize(obj), n = RLX(g_gone_n);
+        const bool noted = n && g_gone[(n - 1) % GONE_KEPT].gpu == gpu;
         if (!noted && size && gpu != DK_GPU_ADDR_INVALID) {
-            o2n_nvn_gone_note(GONE_ANY, gpu, size);
+            o2n_nvn_space_note(O2N_SPACE_BLOCK_GONE, 0, gpu, size, 0);
         }
     }
     __real_dkMemBlockDestroy(obj);
