@@ -30,6 +30,7 @@
 #pragma GCC diagnostic ignored "-Wreturn-local-addr"
 #endif
 #endif
+// Only what is needed of it: each kind of picture is one more way for a bad file to do harm.
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_NO_STDIO
@@ -48,12 +49,11 @@
 #pragma GCC diagnostic pop
 #endif
 
-namespace o2n::gui::icon
-{
+using namespace o2n::gui;
+using namespace o2n::gui::icon;
+
 namespace
 {
-
-using Bytes = std::vector<unsigned char>;
 
 unsigned be16(const unsigned char* p)
 {
@@ -337,18 +337,17 @@ Bytes encode(const Bytes& pixels, std::string& why)
         const auto* bytes = static_cast<const unsigned char*>(data);
         static_cast<Bytes*>(to)->insert(static_cast<Bytes*>(to)->end(), bytes, bytes + size);
     };
+    Bytes jpeg;
     for (const int quality : {90, 85, 80, 70, 60, 50, 40})
     {
-        Bytes jpeg;
-        if (!stbi_write_jpg_to_func(append, &jpeg, kSide, kSide, 3, pixels.data(), quality))
-        {
-            why = "the JPEG could not be written";
-            return {};
-        }
-        if (jpeg.size() <= kMaxBytes)
+        jpeg.clear();
+        const bool written = stbi_write_jpg_to_func(append, &jpeg, kSide, kSide, 3, pixels.data(), quality);
+        if (written && jpeg.size() <= kMaxBytes)
             return jpeg;
+        why = written ? "no JPEG of it fits in 128 KiB" : "the JPEG could not be written";
+        if (!written)
+            break;
     }
-    why = "no JPEG of it fits in 128 KiB";
     return {};
 }
 
@@ -400,10 +399,9 @@ Bytes throughFfmpeg(const std::string& ffmpeg, const std::string& path,
     {
         std::filesystem::create_directories(png.parent_path(), ec);
         std::filesystem::remove(png, ec);
-        std::string reason; // for the user it is one that is not there
-        started = program.start({ffmpeg, "-nostdin", "-v", "error", "-i", path, "-frames:v", "1", "-y",
-                                 toUtf8(png)},
-                                {}, reason);
+        // The reason would be news to nobody: for the user it is one that is not there.
+        started = program.start({{ffmpeg, "-nostdin", "-v", "error", "-i", path, "-frames:v", "1", "-y",
+                                  toUtf8(png)}}).empty();
     }
     if (!started)
     {
@@ -413,10 +411,10 @@ Bytes throughFfmpeg(const std::string& ffmpeg, const std::string& path,
         return {};
     }
     std::string said;
-    for (std::string line; program.readLine(line);)
+    while (const auto line = program.readLine())
     {
-        if (!line.empty()) // the last one says most
-            said = " (" + line + ")";
+        if (!line->empty()) // the last one says most
+            said = " (" + *line + ")";
     }
     const int exitCode = program.wait();
     Bytes picture      = readFile(png).value_or(Bytes{});
@@ -430,7 +428,7 @@ Bytes throughFfmpeg(const std::string& ffmpeg, const std::string& path,
 } // namespace
 
 // scripts/pack-game.py has the same check in the same words.
-std::string problem(const std::vector<unsigned char>& data)
+std::string icon::problem(const Bytes& data)
 {
     if (data.size() > kMaxBytes)
         return std::to_string(data.size()) + " bytes, more than the " + std::to_string(kMaxBytes) +
@@ -463,7 +461,7 @@ std::string problem(const std::vector<unsigned char>& data)
     return "a JPEG without a frame header";
 }
 
-int orientation(const std::vector<unsigned char>& jpeg)
+int icon::orientation(const Bytes& jpeg)
 {
     static constexpr char kExif[] = {'E', 'x', 'i', 'f', 0, 0};
     if (!Segments::fits(jpeg))
@@ -480,7 +478,7 @@ int orientation(const std::vector<unsigned char>& jpeg)
     return 1;
 }
 
-std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, std::string& why)
+Bytes icon::convert(const Bytes& picture, std::string& why)
 {
     const Picture decoded = decode(picture, why);
     if (!decoded.pixels)
@@ -490,9 +488,8 @@ std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, st
 }
 
 // Gives the path of the icon: the picked file itself if the console can take it, else a new one
-// in `dir`, where the game's old icons go but for `keep`.
-std::string fileFor(const std::string& path, const std::string& dir, const std::string& folder,
-                    const std::string& keep, const std::string& ffmpeg, std::string& why)
+// on the shelf, where the game's older icons go but for the one in use.
+std::string icon::fileFor(const std::string& path, const Shelf& shelf, const std::string& ffmpeg, std::string& why)
 {
     std::optional<Bytes> picked = readFile(fromUtf8(path));
     if (!picked)
@@ -503,11 +500,11 @@ std::string fileFor(const std::string& path, const std::string& dir, const std::
     if (problem(*picked).empty() && orientation(*picked) == 1)
         return path;
 
-    const std::filesystem::path icons = fromUtf8(dir);
+    const std::filesystem::path icons = fromUtf8(shelf.folder);
     std::string trouble;
     Picture known;
     if (!lookAt(*picked, known))
-        picked = throughFfmpeg(ffmpeg, path, icons / fromUtf8(folder + "-decode.png"), trouble);
+        picked = throughFfmpeg(ffmpeg, path, icons / fromUtf8(shelf.game + "-decode.png"), trouble);
     const Bytes jpeg = trouble.empty() ? convert(*picked, trouble) : Bytes{};
     if (jpeg.empty())
     {
@@ -515,7 +512,7 @@ std::string fileFor(const std::string& path, const std::string& dir, const std::
         return {};
     }
 
-    const std::filesystem::path made = icons / fromUtf8(iconName(folder, jpeg));
+    const std::filesystem::path made = icons / fromUtf8(iconName(shelf.game, jpeg));
     std::error_code ignored;
     std::filesystem::create_directories(icons, ignored);
     if (!writeFile(made, jpeg))
@@ -523,8 +520,6 @@ std::string fileFor(const std::string& path, const std::string& dir, const std::
         why = "cannot write " + toUtf8(made);
         return {};
     }
-    removeOldIcons(icons, folder, made, fromUtf8(keep));
+    removeOldIcons(icons, shelf.game, made, fromUtf8(shelf.inUse));
     return toUtf8(made);
 }
-
-} // namespace o2n::gui::icon

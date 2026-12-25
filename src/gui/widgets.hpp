@@ -19,8 +19,8 @@ std::string consoleSize(double bytes);
 
 // ---- What a task says about itself ----
 
-float progressFraction(const Task& t);
-std::string progressText(const Task& t);
+// `silent`: for a task that has not said anything yet.
+std::string progressText(const Progress& progress, const std::string& silent = "Working\u2026");
 std::string errorText(const Task& t);
 
 // ---- A box for what went wrong and what to do about it ----
@@ -29,13 +29,19 @@ class Problem : public brls::Box
 {
   public:
     Problem();
-    void setText(const std::string& what, const std::string& fix);
-    void set(const Task* failed);
+    void set(const Task* failed); // null: nothing, and then it takes no room
 
   private:
     desk::Text* whatText = nullptr;
     desk::Text* fixText  = nullptr;
 };
+
+// ---- Forms ----
+
+void showIf(brls::View* v, bool on); // hidden it takes no room
+
+// A row with a label at its left, for the control that belongs to it.
+brls::Box* formRow(const std::string& label, bool first = false);
 
 // How a task goes or went: on the line under its button, and in the box.
 void updateTaskNote(const Task& t, desk::StatusLine* status, Problem* prob,

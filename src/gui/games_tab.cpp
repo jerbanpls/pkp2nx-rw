@@ -33,20 +33,18 @@
 #include "screens.hpp"
 #include "widgets.hpp"
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+using namespace o2n::desk;
+
 namespace
 {
-using namespace o2n::desk;
 
 using Strings = std::vector<std::string>;
 using brls::Visibility;
 
 // Wider than this, a step's icon and buttons would be far from its text.
 constexpr float PAGE_WIDTH = 880;
-
-// How long a button that took another's place ignores clicks.
-constexpr double SETTLE_SECONDS = 0.4;
 
 // --- small helpers --------------------------------------------------------
 
@@ -70,11 +68,6 @@ std::string joined(const Strings& items, const std::string& sep)
 bool visible(brls::View* v)
 {
     return v->getVisibility() == Visibility::VISIBLE;
-}
-
-void showIf(brls::View* v, bool on)
-{
-    v->setVisibility(on ? Visibility::VISIBLE : Visibility::GONE);
 }
 
 // A path in two: the folder it is in ("" for a bare name) and its last name.
@@ -172,20 +165,28 @@ std::function<void(const Task&)> readAgain(const std::string& folder)
     return [folder](const Task&) { refreshGame(folder); };
 }
 
-void copyChanged(const std::string& folder)
-{
-    startTask(CopyKeys(folder).changed, { "push", folder, "changed" }, readAgain(folder));
-}
+// Which step's button started a game's last copy, by folder. Also kept while the
+// page is not shown.
+std::map<std::string, std::string> g_copyFrom;
 
-void copyAll(const std::string& folder)
+// Copies what changed, or all of it. `step` is the one it is started on, which shows it.
+void startCopy(const std::string& folder, const char* step, bool all)
 {
-    startTask(CopyKeys(folder).game, { "push", folder, "game" }, [folder](const Task& t) {
-        if (!t.ok) {
+    g_copyFrom[folder] = step;
+    const CopyKeys keys(folder);
+    if (!all) {
+        startTask(keys.changed, { "push", folder, "changed" }, readAgain(folder));
+        return;
+    }
+    // The data only after the game: without that it is of no use.
+    const auto gameCopied = [folder, data = keys.data](const Task& t) {
+        if (t.ok) {
+            startTask(data, { "push", folder, "romfs" }, readAgain(folder));
+        } else {
             refreshGame(folder);
-            return;
         }
-        startTask(CopyKeys(folder).data, { "push", folder, "romfs" }, readAgain(folder));
-    });
+    };
+    startTask(keys.game, { "push", folder, "game" }, gameCopied);
 }
 
 void fetchModules(const std::string& folder)
@@ -196,9 +197,11 @@ void fetchModules(const std::string& folder)
 // Does anything run that reads the dump chosen now?
 bool dumpInUse(const std::string& folder)
 {
-    return CopyKeys(folder).anyRunning() || running(modulesKey(folder)) ||
-           running("shaders:" + folder) || running("watch:" + folder) ||
-           running("movies:" + folder);
+    const std::string others[] = { modulesKey(folder), "shaders:" + folder, "watch:" + folder,
+                                   "movies:" + folder };
+    return CopyKeys(folder).anyRunning() ||
+           std::any_of(std::begin(others), std::end(others),
+                       [](const std::string& key) { return running(key); });
 }
 
 // The key of the task to show out of several: one that runs, else the one
@@ -335,20 +338,19 @@ void pickedIcon(const std::string& folder, const std::string& picture)
         refreshGame(folder);
         return;
     }
-    const std::string key        = setKey(folder, "icon");
-    const unsigned long long run = beginLocalTask(key, "Converting the picture…");
-    if (!run) {
+    const LocalTask work(setKey(folder, "icon"), "Converting the picture…");
+    if (!work) {
         return;
     }
     // It stays, if it is one made before.
     const std::string inUse = stateTask(folder).result["game"]["local"]["icon"].str();
     std::thread([=, dir = iconDir(), ffmpeg = ffmpegProgram()] {
         std::string why;
-        const std::string made = icon::fileFor(picture, dir, folder, inUse, ffmpeg, why);
+        const std::string made = icon::fileFor(picture, { dir, folder, inUse }, ffmpeg, why);
         brls::sync([=] {
             if (made.empty()) {
-                endLocalTask(key, run, { "bad_icon", why, "" });
-            } else if (endLocalTask(key, run, {})) {
+                work.end({ "bad_icon", why, "" });
+            } else if (work.end()) {
                 setLocal(folder, "icon", made);
             }
         });
@@ -559,7 +561,7 @@ struct Removal
     struct Part
     {
         bool onCard;
-        std::string id, title;
+        json::Value about; // the engine's: its id and title
         Check* check;
     };
     std::vector<Part> parts;
@@ -576,8 +578,8 @@ struct Removal
         const auto ticked = [](const Check* c) { return c->isEnabled() && c->isChecked(); };
         for (const Part& p : parts) {
             if (ticked(p.check)) {
-                (p.onCard ? cardIds : pcIds).push_back(p.id);
-                (p.onCard ? cardTitles : pcTitles).push_back(p.title);
+                (p.onCard ? cardIds : pcIds).push_back(p.about["id"].str());
+                (p.onCard ? cardTitles : pcTitles).push_back(p.about["title"].str());
             }
         }
         uninstall = ticked(everything);
@@ -636,13 +638,13 @@ void askBeforeRemoving(const std::shared_ptr<Removal>& removal, const std::strin
     const bool whole           = removal->uninstall;
     const std::string question = (whole ? "Uninstall " : "Remove from ") + name + "?";
     confirm(question, joined(lines, "\n"), whole ? "Uninstall" : "Remove",
-            [removal, folder] { removal->start(folder); }, true);
+            [removal, folder] { removal->start(folder); }, Care::Destroys);
 }
 
 // One side of the Remove dialog, under its heading.
 brls::Box* removalColumn(const std::string& title, float width)
 {
-    auto heading = text(title, size::body, color::text2(), Face::SemiBold);
+    auto heading = new Text(title, size::body, color::text2(), Face::SemiBold);
     heading->setMarginBottom(gap::xs);
     auto side = vbox();
     side->setWidth(width);
@@ -661,11 +663,10 @@ void removalRemark(brls::Box* side, const std::string& say)
 Check* removalPart(Removal& removal, brls::Box* side, const json::Value& part, bool onCard,
                    bool free)
 {
-    const std::string title = part["title"].str();
-    auto box                = new Check(title, false);
+    auto box = new Check(part["title"].str(), false);
     box->setEnabled(free);
     side->addView(box);
-    removal.parts.push_back({ onCard, part["id"].str(), title, box });
+    removal.parts.push_back({ onCard, part, box });
     return box;
 }
 
@@ -752,27 +753,27 @@ void keepSquare(brls::View* view, float side)
 }
 
 // The small light before a game's status in the list.
-class Dot : public brls::View
+class Dot : public Drawn
 {
   public:
     Dot() { keepSquare(this, 8); }
     void setColor(NVGcolor c) { light = c; }
-    void draw(NVGcontext* vg, float left, float top, float across, float down, brls::Style,
-              brls::FrameContext*) override
+
+  protected:
+    void paint(NVGcontext* vg, const Area& at) override
     {
-        const float radius = across / 2;
-        fillCircle(vg, left + radius, top + down / 2, radius, a(light));
+        fillCircle(vg, at.x + at.w / 2, at.middle(), at.w / 2, a(light));
     }
 
   private:
     NVGcolor light{};
 };
 
-
+// How a step stands.
 enum class Mark
 {
     Done,
-    Now,
+    Now, // the next to do
     Later,
     Busy,
     Problem,
@@ -780,7 +781,7 @@ enum class Mark
 
 // The circle before a step's name. It has the step's number, or a dot for a
 // step that is not counted (number 0).
-class StepMarker : public brls::View
+class StepMarker : public Drawn
 {
   public:
     explicit StepMarker(int number)
@@ -788,11 +789,12 @@ class StepMarker : public brls::View
     {
         keepSquare(this, 24);
     }
-    void set(Mark m) { mark = m; }
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
-              brls::FrameContext*) override
+    void set(Mark to) { mark = to; }
+
+  protected:
+    void paint(NVGcontext* vg, const Area& place) override
     {
-        const Disc at{ x + width / 2, y + height / 2, width / 2 };
+        const Disc at{ place.x + place.w / 2, place.middle(), place.w / 2 };
         if (mark == Mark::Busy)
             busy(vg, at);
         else if (mark == Mark::Now)
@@ -828,25 +830,25 @@ class StepMarker : public brls::View
         ring(vg, at, inner, 2);
         // A piece of the ring goes round once in 1.2 s.
         const double turn = std::fmod(brls::getCPUTimeUsec() / 1e6, 1.2) / 1.2;
-        const float from  = (float)(turn * 2 * NVG_PI);
-        nvgBeginPath(vg);
-        nvgArc(vg, at.cx, at.cy, inner, from, from + NVG_PI * 0.6f, NVG_CW);
         nvgLineCap(vg, NVG_ROUND);
-        stroke(vg, 2, color::accent());
+        arc(vg, at, inner, (float)(turn * 2 * NVG_PI), NVG_PI * 0.6f, 2, color::accent());
         count(vg, at, color::text2());
         brls::Application::setActiveEvent(true); // keep drawing
     }
     // The grey circle's line.
     void ring(NVGcontext* vg, const Disc& at, float radius, float thick)
     {
-        nvgBeginPath(vg);
-        nvgCircle(vg, at.cx, at.cy, radius);
-        stroke(vg, thick, color::line());
+        arc(vg, at, radius, 0, 2 * NVG_PI, thick, color::line());
     }
-    void stroke(NVGcontext* vg, float width, NVGcolor c)
+    void arc(NVGcontext* vg, const Disc& at, float radius, float from, float length, float thick, NVGcolor c)
     {
+        nvgBeginPath(vg);
+        if (length < 2 * NVG_PI)
+            nvgArc(vg, at.cx, at.cy, radius, from, from + length, NVG_CW);
+        else
+            nvgCircle(vg, at.cx, at.cy, radius);
+        nvgStrokeWidth(vg, thick);
         nvgStrokeColor(vg, a(c));
-        nvgStrokeWidth(vg, width);
         nvgStroke(vg);
     }
     // A finished or failed step: a sign on a pale disc.
@@ -857,28 +859,25 @@ class StepMarker : public brls::View
     }
     void count(NVGcontext* vg, const Disc& at, NVGcolor c)
     {
-        if (number <= 0) {
+        if (number == 0) {
             fillCircle(vg, at.cx, at.cy, 3, a(c));
             return;
         }
-        nvgFontFaceId(vg, fontId(Face::SemiBold));
-        nvgFontSize(vg, 12);
-        nvgTextAlign(vg, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
-        nvgFillColor(vg, a(c));
-        nvgText(vg, at.cx, at.cy + 0.5f, std::to_string(number).c_str(), nullptr);
+        Pen pen(vg, Face::SemiBold, size::caption, NVG_ALIGN_CENTER | NVG_ALIGN_MIDDLE);
+        pen.ink(a(c));
+        pen.write(at.cx, at.cy + 0.5f, std::to_string(number));
     }
 
     int number;
     Mark mark = Mark::Later;
 };
 
-
 // The panel around the steps, with a line from each step's circle to the next.
-class StepsPanel : public brls::Box
+class StepsPanel : public DrawnBox
 {
   public:
     StepsPanel()
-        : Box(brls::Axis::COLUMN)
+        : DrawnBox(brls::Axis::COLUMN)
     {
         setBackgroundColor(color::panel());
         setBorderColor(color::line());
@@ -888,18 +887,15 @@ class StepsPanel : public brls::Box
         setMaxWidth(PAGE_WIDTH);
     }
     void addMarker(StepMarker* m) { markers.push_back(m); }
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override
+
+  protected:
+    void paintUnder(NVGcontext* vg, const Area&) override
     {
         for (size_t i = 1; i < markers.size(); i++) {
             const brls::Rect upper = markers[i - 1]->getFrame(), lower = markers[i]->getFrame();
             const float top = upper.getMaxY() + 4, bottom = lower.getMinY() - 4;
-            nvgBeginPath(vg);
-            nvgRect(vg, upper.getMidX() - 1, top, 2, bottom - top);
-            nvgFillColor(vg, a(color::line()));
-            nvgFill(vg);
+            fillBox(vg, { upper.getMidX() - 1, top, 2, bottom - top }, 0, a(color::line()));
         }
-        Box::draw(vg, x, y, width, height, style, ctx);
     }
 
   private:
@@ -907,7 +903,7 @@ class StepsPanel : public brls::Box
 };
 
 // A game's steps in the list: a bar for each.
-class StepTrack : public brls::View
+class StepTrack : public Drawn
 {
   public:
     StepTrack()
@@ -917,16 +913,14 @@ class StepTrack : public brls::View
         setShrink(0);
     }
     std::vector<NVGcolor> bars;
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style,
-              brls::FrameContext*) override
+
+  protected:
+    void paint(NVGcontext* vg, const Area& at) override
     {
-        const float top = y + std::floor((height - THICK) / 2);
+        Area next{ at.x, at.y + std::floor((at.h - THICK) / 2), BAR, THICK };
         for (const NVGcolor& bar : bars) {
-            nvgBeginPath(vg);
-            nvgRoundedRect(vg, x, top, BAR, THICK, THICK / 2);
-            nvgFillColor(vg, a(bar));
-            nvgFill(vg);
-            x += PITCH;
+            fillBox(vg, next, THICK / 2, a(bar));
+            next.x += PITCH;
         }
     }
 
@@ -996,12 +990,12 @@ class ListLine
         box->setMarginTop(gap::s);
         mark->setMarginTop(1);
         box->addView(mark);
-        label = text(say, size::body, color::text());
+        label = new Text(say, size::body, color::text());
         label->setMarginLeft(gap::s);
         label->setGrow(1);
         label->setShrink(1);
         box->addView(label);
-        state = text("", 13, color::text3());
+        state = new Text("", 13, color::text3());
         state->setMarginLeft(gap::l);
         state->setShrink(0);
         state->setVisibility(Visibility::GONE);
@@ -1099,7 +1093,7 @@ class GameStep
         head->setHeight(48);
         head->setPadding(0, gap::m, 0, gap::s);
         marker = new StepMarker(number);
-        title  = text(name, size::lead, color::text(), Face::SemiBold);
+        title  = new Text(name, size::lead, color::text(), Face::SemiBold);
         title->setMarginLeft(gap::m);
         title->setShrink(1);
         head->addView(marker);
@@ -1138,14 +1132,14 @@ class GameStep
         buttonRow->setMarginTop(gap::m);
         stop = stopButton();
         stop->setVisibility(Visibility::GONE);
-        buttonRow->add(stop);
+        buttonRow->addView(stop);
         const Screen screen = setupScreen();
         setup = button(screen == Screen::Console ? "Open Console" : "Open Setup", Kind::Secondary,
                        [screen] { goTo(screen); });
-        buttonRow->add(setup);
+        buttonRow->addView(setup);
         addActions();
         show = button(showLabel(), Kind::Secondary, [path = showPath] { openFolder(*path); });
-        buttonRow->add(show);
+        buttonRow->addView(show);
         content->addView(buttonRow);
 
         // Two lines that are always there, for progress and results. A
@@ -1209,7 +1203,7 @@ class GameStep
     Button* addAction(const std::string& label, Kind kind, std::function<void()> f)
     {
         actions.push_back(button(label, kind, std::move(f)));
-        buttonRow->add(actions.back());
+        buttonRow->addView(actions.back());
         return actions.back();
     }
 
@@ -1252,7 +1246,7 @@ class GameStep
 
     const std::string folder;
     std::string ownTask;  // what its buttons start
-    std::string busyText; // progress as long as the engine sends none
+    std::string busyText = "Working…"; // progress as long as the engine sends none
     brls::Box* content = nullptr;
     brls::Box* top     = nullptr; // around the detail
     Text* detail       = nullptr;
@@ -1282,10 +1276,8 @@ class GameStep
         if (!l.note.empty()) {
             status->setText(l.note, l.noteColor);
         } else if (run.busy) {
-            const bool silent = run.task.text.empty() && run.task.total <= 0;
-            status->setProgress(progressFraction(run.task),
-                                (silent && !busyText.empty() ? busyText : progressText(run.task)) +
-                                    l.warning);
+            const Progress& progress = run.task.progress;
+            status->setProgress(progress.share(), progressText(progress, busyText) + l.warning);
         } else {
             status->setText(l.waits, l.waits.empty() ? l.noteColor : color::text2());
         }
@@ -1297,7 +1289,7 @@ class GameStep
         for (size_t i = 0; i < actions.size(); i++) {
             actions[i]->setKind((int)i == primary ? Kind::Primary : Kind::Secondary);
             if (run.busy) {
-                enable(actions[i], false);
+                actions[i]->setEnabled(false);
             }
         }
         setup->setKind(l.isNow && l.blocked ? Kind::Primary : Kind::Secondary);
@@ -1333,7 +1325,7 @@ class GameStep
         if (now && now != first) {
             // A click meant for the button before is not one for this.
             if (first) {
-                now->hold(SETTLE_SECONDS);
+                now->settle();
             }
             first = now;
         }
@@ -1344,7 +1336,7 @@ class GameStep
         moveFocus(focus, now, rowGone);
 
         const bool ending = stopping();
-        enable(stop, !ending);
+        stop->setEnabled(!ending);
         stop->setLabel(ending ? "Stopping…" : "Stop");
         showIf(buttonRow, cells() > 0 && !rowGone);
     }
@@ -1497,7 +1489,7 @@ class DumpStep : public EngineStep
         const bool free = !held && !run.busy;
         dump->field->setText(root.empty() ? exefs : root);
         dump->field->setEnabled(!held);
-        enable(dump->browse, free);
+        dump->browse->setEnabled(free);
         // Browse is this step's main action, a NUP the other way.
         dump->browse->setKind(l.isNow && !l.done ? Kind::Primary : Kind::Secondary);
         l.main = -1;
@@ -1522,8 +1514,8 @@ class DumpStep : public EngineStep
         const bool toMove = again && run.failed &&
                             (code == "no_room" || code == "exists" || code == "no_write" ||
                              code == "io");
-        enable(actions[0], free);
-        enable(actions[1], free);
+        actions[0]->setEnabled(free);
+        actions[1]->setEnabled(free);
         actions[1]->setLabel(goOn ? "Continue" : "Extract to…");
         l.want[1] = goOn || toMove;
         if (nup && run.ended) {
@@ -1586,12 +1578,8 @@ class DumpStep : public EngineStep
 };
 
 // The last step of a game: everything to the SD card.
-//
-// The first start of a game with modules shows its copy on the modules step.
-// Which step's button started a game's last copy is kept here, also while the
-// page is not shown.
-std::map<std::string, std::string> g_copyFrom; // by folder
 
+// The first start of a game with modules shows its copy on the modules step.
 bool copyOnModules(const GameState& g)
 {
     const std::string& from = g_copyFrom[g.folder];
@@ -1678,7 +1666,7 @@ class ModulesStep : public EngineStep
         }
         l.main    = -1;
         l.want[0] = l.done;
-        enable(actions[0], !card && !noConsole);
+        actions[0]->setEnabled(!card && !noConsole);
         if (l.done) {
             l.folder = step["detail"].str();
             if (noConsole) {
@@ -1731,12 +1719,7 @@ class ModulesStep : public EngineStep
             goTo(Screen::Console);
             return;
         }
-        g_copyFrom[folder] = "modules";
-        if (g.copy.known) {
-            copyChanged(folder);
-        } else {
-            copyAll(folder);
-        }
+        startCopy(folder, "modules", !g.copy.known);
     }
 
     static void swapStop(ListLine& line, bool stops)
@@ -1744,7 +1727,7 @@ class ModulesStep : public EngineStep
         const bool was = visible(line.stop);
         showIf(line.stop, stops);
         if (stops != was) {
-            (stops ? line.stop : line.button)->hold(SETTLE_SECONDS);
+            (stops ? line.stop : line.button)->settle();
         }
     }
 
@@ -1777,7 +1760,7 @@ class ModulesStep : public EngineStep
         Button* send = copyLine().button;
         send->setLabel(noConsole ? "Open Console" : copied ? "Copy again" : "Copy to the console");
         send->setKind(isNow && !copied && canCopy ? Kind::Primary : Kind::Secondary);
-        enable(send, canCopy && (noConsole || (!card && !run.busy)));
+        send->setEnabled(canCopy && (noConsole || (!card && !run.busy)));
         // Its Stop takes its place while the copy runs. With nothing to copy
         // it is not visible, but the place stays.
         const bool copying = run.busy && run.is("push:");
@@ -1788,7 +1771,7 @@ class ModulesStep : public EngineStep
 
         Button* fetch = fetchLine().button;
         fetch->setKind(isNow && copied ? Kind::Primary : Kind::Secondary);
-        enable(fetch, !card && !noConsole && !run.busy && g.done("dump"));
+        fetch->setEnabled(!card && !noConsole && !run.busy && g.done("dump"));
     }
 
     // How much of the card the copies take: the HOME menu shows only the
@@ -1853,7 +1836,7 @@ class ShaderStep : public EngineStep
                      refreshGame(folder);
                  });
         });
-        buttonRow->add(workFolder);
+        buttonRow->addView(workFolder);
     }
 
     // What holds for a moment only goes to the status line, not to the text:
@@ -1866,9 +1849,9 @@ class ShaderStep : public EngineStep
         actions[0]->setLabel(state == "stopped" || state == "failed" ? "Continue"
                              : l.done                                ? "Build again"
                                                                      : "Build the pack");
-        enable(actions[0], !run.busy && !l.blocked && !l.rebuildWaits && !noModules);
-        enable(actions[1], !run.busy); // a finished pack needs no tools
-        enable(workFolder, !run.busy);
+        actions[0]->setEnabled(!run.busy && !l.blocked && !l.rebuildWaits && !noModules);
+        actions[1]->setEnabled(!run.busy); // a finished pack needs no tools
+        workFolder->setEnabled(!run.busy);
         if (noModules) {
             l.main = -1;
             if (!l.done) {
@@ -1977,12 +1960,12 @@ class TitleStep : public EngineStep
         });
         removeIcon = button("Remove the icon", Kind::Secondary,
                             [folder = folder] { setLocal(folder, "icon", "none"); });
-        buttonRow->add(removeIcon);
+        buttonRow->addView(removeIcon);
         // For a new icon: nothing else is sent, or taken off the console.
         copyTitle = button("Copy the title only", Kind::Secondary, [folder = folder] {
             startTask(CopyKeys(folder).title, { "push", folder, "nsp" }, readAgain(folder));
         });
-        buttonRow->add(copyTitle);
+        buttonRow->addView(copyTitle);
     }
 
     void lookAt(const json::Value&, const GameState& g, const Run& run, Look& l) override
@@ -1999,13 +1982,13 @@ class TitleStep : public EngineStep
             l.waits = "Waits while PKP2NX itself is being built under Setup.";
         }
         actions[0]->setLabel(l.done ? "Build again" : "Build the title");
-        enable(actions[0], !run.busy && !l.blocked && !l.rebuildWaits && !building);
+        actions[0]->setEnabled(!run.busy && !l.blocked && !l.rebuildWaits && !building);
         actions[1]->setLabel(icon.empty() ? "Choose an icon…" : "Change the icon…");
-        enable(actions[1], !run.busy);
+        actions[1]->setEnabled(!run.busy);
         showIf(removeIcon, !icon.empty());
-        enable(removeIcon, !run.busy);
+        removeIcon->setEnabled(!run.busy);
         showIf(copyTitle, l.done && g.copy.known);
-        enable(copyTitle, !run.busy && !cardBusy() && !g.needsConsole());
+        copyTitle->setEnabled(!run.busy && !cardBusy() && !g.needsConsole());
         const bool copy = run.is("push:");
         busyText        = copy ? "Copying…" : "Building the title…";
         if (copy && run.ended) {
@@ -2121,7 +2104,7 @@ class MovieStep : public GameStep
         // movies it finished.
         const bool resumes = run.stopped || movies["unfinished"].truthy();
         actions[0]->setLabel(runLabel(resumes, pack.empty(), status));
-        enable(actions[0], idle && wait.empty() && !running(checkKey()));
+        actions[0]->setEnabled(idle && wait.empty() && !running(checkKey()));
         if (idle && !run.failed)
             lookAtResult(movies, status, wait, pack.empty() ? "" : homeShort(pack), run, l);
     }
@@ -2208,14 +2191,8 @@ class CopyStep : public GameStep
 
     void addActions() override
     {
-        addAction("Copy what changed", Kind::Primary, [folder = folder] {
-            g_copyFrom[folder] = "copy";
-            copyChanged(folder);
-        });
-        addAction("Copy everything again", Kind::Secondary, [folder = folder] {
-            g_copyFrom[folder] = "copy";
-            copyAll(folder);
-        });
+        addAction("Copy what changed", Kind::Primary, [folder = folder] { startCopy(folder, "copy", false); });
+        addAction("Copy everything again", Kind::Secondary, [folder = folder] { startCopy(folder, "copy", true); });
     }
 
     void look(const GameState& g, const Run& run, Look& l) override
@@ -2235,8 +2212,8 @@ class CopyStep : public GameStep
         // out which one is in.
         const bool free = !card && !l.blocked;
         actions[0]->setLabel(copy.any ? "Copy what changed" : "Copy to the console");
-        enable(actions[0], free && copy.known && (title || copy.any || copy.sendable > 0));
-        enable(actions[1], free && title && dump);
+        actions[0]->setEnabled(free && copy.known && (title || copy.any || copy.sendable > 0));
+        actions[1]->setEnabled(free && title && dump);
         l.want[0] = copy.known;
         l.want[1] = copy.any || !copy.known;
         if (!copy.known) {
@@ -2390,7 +2367,7 @@ void addNotice(brls::Box* body, const Notice& notice)
 {
     auto box = panel();
     box->setPadding(gap::xl, gap::xl, gap::xl, gap::xl);
-    add(box, text(notice.head, size::lead, notice.colour, Face::SemiBold));
+    add(box, new Text(notice.head, size::lead, notice.colour, Face::SemiBold));
     if (!notice.say.empty()) {
         add(box, o2n::desk::body(notice.say), gap::s);
     }
@@ -2418,7 +2395,7 @@ class GameList
     void fill()
     {
         const Task& t = task("games");
-        enable(refresh, !t.running);
+        refresh->setEnabled(!t.running);
         const std::string now = contents(t);
         if (now != built) {
             build(t);
@@ -2542,7 +2519,7 @@ class GameList
     {
         auto box = panel();
         box->setMarginTop(gap::m);
-        box->addView(text("Recommended clocks, handheld", size::body, color::text(), Face::SemiBold));
+        box->addView(new Text("Recommended clocks, handheld", size::body, color::text(), Face::SemiBold));
         for (const char* line : { "Switch V1: CPU stock, GPU governor on, memory about 1866 MHz.",
                                   "Switch Lite: CPU stock, GPU governor on, memory 2000 MHz." }) {
             auto clocks = o2n::desk::body(line);
@@ -2579,7 +2556,7 @@ class GameList
         list->setPadding(PAD, PAD, PAD, PAD);
         for (const json::Value* game : games) {
             if (game != games.front()) {
-                auto line = divider();
+                auto line = rule();
                 line->setMarginLeft(gap::l);
                 line->setMarginRight(gap::l);
                 list->addView(line);
@@ -2623,9 +2600,9 @@ class GameList
         texts->setMarginLeft(gap::l);
         auto name = hbox();
         name->setAlignItems(brls::AlignItems::CENTER);
-        name->addView(text(game["name"].str(r.folder), size::lead, color::text(), Face::SemiBold));
+        name->addView(new Text(game["name"].str(r.folder), size::lead, color::text(), Face::SemiBold));
         if (game["experimental"].truthy()) {
-            auto tag = text("Experimental", size::body, color::warn());
+            auto tag = new Text("Experimental", size::body, color::warn());
             tag->setMarginLeft(gap::m);
             name->addView(tag);
         }
@@ -2649,7 +2626,7 @@ class GameList
         r.dot = new Dot();
         r.dot->setVisibility(Visibility::INVISIBLE);
         state->addView(r.dot);
-        r.status = text(" ", size::body, color::text2());
+        r.status = new Text(" ", size::body, color::text2());
         r.status->setMarginLeft(gap::s);
         r.status->setSingleLine(true);
         r.status->setShrink(1);
@@ -2670,13 +2647,13 @@ class GameList
     }
 
     // A game's steps without the copy, as its page counts them.
-    struct Progress
+    struct StepsSoFar
     {
         std::vector<bool> done;
         size_t finished = 0;
         std::string next; // the first that is not done
 
-        explicit Progress(const GameState& g)
+        explicit StepsSoFar(const GameState& g)
         {
             const json::Value& steps = g.all["steps"];
             for (size_t i = 0; i < steps.size(); i++) {
@@ -2701,7 +2678,7 @@ class GameList
         }
     };
 
-    static std::vector<NVGcolor> bars(const Progress& p, const CopyState& copy)
+    static std::vector<NVGcolor> bars(const StepsSoFar& p, const CopyState& copy)
     {
         const NVGcolor quiet = color::alpha(color::ok(), 0.55f);
         NVGcolor todo        = color::accent(); // the first to do; the others are grey
@@ -2719,13 +2696,13 @@ class GameList
     }
 
     // The row has room for little: the time left alone, if it is known.
-    static std::string buildText(const Task& watch)
+    static std::string buildText(const Progress& build)
     {
-        if (watch.left.empty()) {
-            return progressText(watch);
+        if (build.left.empty()) {
+            return progressText(build);
         }
-        const bool translating = watch.text.find("translating") != std::string::npos;
-        return (translating ? "Translating, " : "Compiling, ") + watch.left;
+        const bool translating = build.text.find("translating") != std::string::npos;
+        return (translating ? "Translating, " : "Compiling, ") + build.left;
     }
 
     static void setStatus(GameRow& r, const std::string& say, NVGcolor textColor)
@@ -2750,7 +2727,7 @@ class GameList
         if (state.ok) {
             checkMovies(g);
         }
-        const Progress steps(g);
+        const StepsSoFar steps(g);
         const std::string icon = g.local["icon"].str();
         r.track->bars = state.ok ? bars(steps, g.copy) : std::vector<NVGcolor>();
         r.icon->showFile(icon == "none" ? "" : icon);
@@ -2766,7 +2743,7 @@ class GameList
             setLight(r, color::accent(), "Copying");
         } else if (watch.running) {
             setLight(r, color::accent(), "Building shaders");
-            add(buildText(watch));
+            add(buildText(watch.progress));
         } else if (state.ran && !state.ok) {
             setLight(r, color::bad(), "Problem");
             line = tidy(sentence(state.trouble.text));
@@ -2823,9 +2800,9 @@ class GamePage
     {
         const Task& t = stateTask(folder);
         const GameState g(folder);
-        enable(refresh, !t.running);
+        refresh->setEnabled(!t.running);
         showIf(remove, protocolMinor() >= 12);
-        enable(remove, g.all.has("remove") && !running("remove:" + folder) &&
+        remove->setEnabled(g.all.has("remove") && !running("remove:" + folder) &&
                            !running("remove-local:" + folder));
         const Strings now = t.ran && !t.ok ? Strings{ "!" } : stepIds(g);
         if (!isBuilt || now != built) {
@@ -3001,14 +2978,12 @@ class GamesTab : public brls::Box
   public:
     GamesTab()
         : Box(brls::Axis::COLUMN)
-        , listener([this](const std::string& key) { changed(key); })
     {
-        const Page p = page(false, PAGE_WIDTH);
-        p.root->setGrow(1);
-        addView(p.root);
-        header   = p.header;
-        column   = p.column;
-        scroller = p.scroller;
+        const Page page(this, false, PAGE_WIDTH);
+        header   = page.header;
+        column   = page.column;
+        scroller = page.scroller;
+        listener = tasksChanged().listen([this](const std::string& key) { changed(key); });
         open(g_shown);
         g_live = this;
     }
@@ -3059,17 +3034,17 @@ class GamesTab : public brls::Box
         }
 
         const bool isGame = !folder.empty();
-        std::function<void()> goBack;
+        PageHead head(header, isGame ? listedName() : "Dump");
         if (isGame) {
-            goBack = [this] { open(""); };
+            head.addBack([this] { open(""); }, "Dump");
+            head.addMeta();
         }
-        const PageHead head = pageHead(header, isGame ? listedName() : "Dump", isGame, goBack, "Dump");
         auto refresh = button("Refresh", Kind::Secondary, [this] { readAll(); });
         Button* remove = nullptr;
         if (isGame) {
             remove = button("Remove…", Kind::Secondary, [folder = folder] { openRemove(folder); });
             remove->setMarginRight(gap::s);
-            enable(remove, false);
+            remove->setEnabled(false);
             head.actions->addView(remove);
         }
         head.actions->addView(refresh);
@@ -3168,19 +3143,18 @@ void tellPage(void (GamesTab::*update)())
 
 } // namespace
 
-brls::View* makeGamesTab()
+brls::View* gui::makeGamesTab()
 {
+    // The open game is one of the checkout in use: with another it is forgotten,
+    // whether the page is shown or not.
+    static const TaskListener forget = tasksChanged().listen([](const std::string& key) {
+        if (key.empty()) {
+            g_shown.clear();
+        }
+    });
     return new GamesTab();
 }
 
-void gamesShowList() { tellPage(&GamesTab::showList); }
+void gui::gamesShowList() { tellPage(&GamesTab::showList); }
 
-void gamesChanged() { tellPage(&GamesTab::listChanged); }
-
-void gamesForget()
-{
-    g_shown.clear();
-    gamesShowList();
-}
-
-} // namespace o2n::gui
+void gui::gamesChanged() { tellPage(&GamesTab::listChanged); }

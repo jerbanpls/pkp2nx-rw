@@ -14,14 +14,22 @@ namespace o2n::gui::icon
 constexpr int kSide        = 256;
 constexpr size_t kMaxBytes = 0x20000;
 
+using Bytes = std::vector<unsigned char>;
+
+// Where the icons made for a game are kept.
+struct Shelf
+{
+    std::string folder;
+    std::string game;
+    std::string inUse; // the one it has now, which stays
+};
 // The whole way for a picked file, see icon.cpp.
-std::string fileFor(const std::string& path, const std::string& dir, const std::string& folder,
-                    const std::string& keep, const std::string& ffmpeg, std::string& why);
+std::string fileFor(const std::string& picked, const Shelf& shelf, const std::string& ffmpeg, std::string& why);
 // Any picture's bytes made into such a JPEG; empty with `why` when that fails.
-std::vector<unsigned char> convert(const std::vector<unsigned char>& picture, std::string& why);
+Bytes convert(const Bytes& picture, std::string& why);
 // What keeps these bytes from being used as they are, empty when nothing does.
-std::string problem(const std::vector<unsigned char>& data);
-// The turn a JPEG asks for in its Exif data.
-int orientation(const std::vector<unsigned char>& jpeg);
+std::string problem(const Bytes& file);
+// The turn a JPEG asks for in its Exif data, 1 (upright) without one.
+int orientation(const Bytes& jpeg);
 
 } // namespace o2n::gui::icon

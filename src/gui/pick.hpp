@@ -25,6 +25,6 @@ void pick(Pick what, const std::string& title, const std::string& start,
 // Whether there is a dialog program to ask.
 bool pickersAvailable();
 
-// Shows a folder in the file manager.
+// Shows a folder in the file manager, or a page in the browser.
 void openFolder(const std::string& path);
 } // namespace o2n::gui

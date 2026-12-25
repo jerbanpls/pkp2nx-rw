@@ -20,11 +20,12 @@
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
-extern char** environ;
+extern char** environ; // no header has it everywhere
 #endif
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -55,14 +56,14 @@ std::string choice(Pick what, const std::string& title, const std::string& start
 
 } // namespace
 
-bool pickersAvailable()
+bool gui::pickersAvailable()
 {
     static const bool there = pfd::settings::available(); // it looks for programs: only once
     return there;
 }
 
-void pick(Pick what, const std::string& title, const std::string& start,
-          std::function<void(const std::string&)> done, std::vector<std::string> kinds)
+void gui::pick(Pick what, const std::string& title, const std::string& start,
+               std::function<void(const std::string&)> done, std::vector<std::string> kinds)
 {
     if (!pickersAvailable())
     {
@@ -80,7 +81,7 @@ void pick(Pick what, const std::string& title, const std::string& start,
     }).detach();
 }
 
-void openFolder(const std::string& path)
+void gui::openFolder(const std::string& path)
 {
 #ifdef _WIN32
     std::wstring wpath = std::filesystem::u8path(path).wstring();
@@ -109,5 +110,3 @@ void openFolder(const std::string& path)
     }).detach();
 #endif
 }
-
-} // namespace o2n::gui

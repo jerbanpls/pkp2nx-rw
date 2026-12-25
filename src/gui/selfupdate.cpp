@@ -60,7 +60,7 @@ std::string pidText()
 // A file of the app's engine folder (next to o2n_fetch.py), or "".
 fs::path engineFile(const char* name)
 {
-    std::string fetch = fetcherPath();
+    std::string fetch = helperFile("o2n_fetch.py");
     std::error_code ec;
     fs::path p = fetch.empty() ? fs::path() : u8(fetch).parent_path() / name;
     return !p.empty() && fs::is_regular_file(p, ec) ? p : fs::path();
@@ -179,17 +179,18 @@ void offerWhenIdle(const std::string& version)
 void checkAppUpdateAtStart()
 {
     static bool asked = false;
-    if (asked || payloadRepo().empty() || settings().autoUpdate != "on") {
+    if (asked || payload().repo.empty() || settings().autoUpdate != "on") {
         return;
     }
     asked = true;
     // Full releases only: test builds are never offered by themselves.
-    startFetchTask("app-update-check", { "updates", payloadRepo(), O2N_UI_VERSION },
-                   [](const Task& t) {
-                       if (t.ok && t.result["state"].str() == "release") {
-                           offerWhenIdle(t.result["version"].str());
-                       }
-                   });
+    startTask("app-update-check", { "updates", payload().repo, O2N_UI_VERSION },
+              [](const Task& t) {
+                  if (t.ok && t.result["state"].str() == "release") {
+                      offerWhenIdle(t.result["version"].str());
+                  }
+              },
+              Program::Fetcher);
 }
 
 void offerAppUpdate(const std::string& version, bool test)
@@ -198,7 +199,7 @@ void offerAppUpdate(const std::string& version, bool test)
             "Update now? The app downloads it, checks that it is signed by PKP2NX, then "
             "closes and starts the new version. Your settings and games stay. The "
             "version you have now is kept, so you can go back by hand.",
-            "Update now", [test] { downloadAppUpdate(test); }, false, true);
+            "Update now", [test] { downloadAppUpdate(test); });
 }
 
 void downloadAppUpdate(bool test)
@@ -206,12 +207,12 @@ void downloadAppUpdate(bool test)
     if (busyNow("Nothing was downloaded.")) {
         return;
     }
-    std::vector<std::string> args = { "app-update", payloadRepo(), O2N_UI_VERSION,
+    std::vector<std::string> args = { "app-update", payload().repo, O2N_UI_VERSION,
                                       str(u8(dataDir()) / "updates") };
     if (test) {
         args.push_back("--testing");
     }
-    startFetchTask("app-update", args, [](const Task& t) {
+    startTask("app-update", args, [](const Task& t) {
         if (!t.ok) {
             alert("The update did not download", t.trouble.text + (t.trouble.fix.empty() ? "" : " " + t.trouble.fix));
             return;
@@ -223,6 +224,6 @@ void downloadAppUpdate(bool test)
         }
         std::string file = t.result["file"].str();
         brls::sync([file] { install(file, 20); });
-    });
+    }, Program::Fetcher);
 }
 }

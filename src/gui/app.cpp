@@ -7,14 +7,17 @@
 #include "screens.hpp"
 #include "selfupdate.hpp"
 #include "tasks.hpp"
+#include "widgets.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -25,10 +28,8 @@ class NavTab : public desk::Pressable
     NavTab(uint32_t glyph, const std::string& name, std::function<void()> onClick)
         : Pressable(std::move(onClick)), glyph(glyph),
           icon(new desk::Icon(glyph, 16.0f, desk::color::text3())),
-          label(desk::text(name, desk::size::body, desk::color::text2()))
+          label(new desk::Text(name, desk::size::body, desk::color::text2()))
     {
-        setAxis(brls::Axis::ROW);
-        setAlignItems(brls::AlignItems::CENTER);
         setShrink(0.0f);
         setHeight(desk::CONTROL_HEIGHT);
         setPadding(0.0f, 14.0f, 0.0f, 12.0f);
@@ -48,47 +49,43 @@ class NavTab : public desk::Pressable
     // A small light: there is something to do on that page.
     void setBadge(bool on) { badge = on; }
 
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override
+  protected:
+    desk::Area ringed(const desk::Area& at) const override { return at.inset(1.0f); }
+
+    void paintUnder(NVGcontext* vg, const desk::Area& at) override
     {
         if (active || desk::hovered(this))
-            bar(vg, x, y, width, height, desk::CONTROL_RADIUS,
-                active ? desk::color::field() : desk::color::hover());
-        Pressable::draw(vg, x, y, width, height, style, ctx);
+            desk::fillBox(vg, at, desk::CONTROL_RADIUS,
+                          active ? desk::color::field() : desk::color::hover());
+    }
+
+    void paintOver(NVGcontext* vg, const desk::Area& at) override
+    {
         if (active)
-            bar(vg, x + 8.0f, y + height - 2.5f, width - 16.0f, 2.5f, 1.25f, desk::color::accent());
+            desk::fillBox(vg, {at.x + 8.0f, at.y + at.h - 2.5f, at.w - 16.0f, 2.5f}, 1.25f,
+                          desk::color::accent());
         if (badge)
-            bar(vg, x + width - 9.5f, y + 3.5f, 7.0f, 7.0f, 3.5f, desk::color::warn());
-        if (isFocused() && desk::focusVisible())
-            desk::drawFocusRing(vg, x + 1.0f, y + 1.0f, width - 2.0f, height - 2.0f,
-                                desk::CONTROL_RADIUS);
+            desk::fillBox(vg, {at.x + at.w - 9.5f, at.y + 3.5f, 7.0f, 7.0f}, 3.5f, desk::color::warn());
+        Pressable::paintOver(vg, at);
     }
 
   private:
-    static void bar(NVGcontext* vg, float x, float y, float w, float h, float radius, NVGcolor c)
-    {
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, x, y, w, h, radius);
-        nvgFillColor(vg, c);
-        nvgFill(vg);
-    }
-
     uint32_t glyph;
     desk::Icon* icon;
     desk::Text* label;
-    bool active = false;
-    bool badge  = false;
+    bool active = false, badge = false;
 };
 
 // All of the window: the bar with the tabs and the chosen checkout, and the page below.
-class Shell : public brls::Box
+class Shell : public desk::Root
 {
   public:
-    Shell() : brls::Box(brls::Axis::COLUMN), listener([this](const std::string& key) {
-        if (key.empty() || key == "doctor" || key == "games")
-            showCheckout();
-    })
+    Shell()
     {
+        listener = tasksChanged().listen([this](const std::string& key) {
+            if (key.empty() || key == "doctor" || key == "games")
+                showCheckout();
+        });
         setAlignItems(brls::AlignItems::STRETCH);
         setBackgroundColor(desk::color::window());
 
@@ -98,12 +95,12 @@ class Shell : public brls::Box
         top->setHeight(56.0f);
         top->setShrink(0.0f);
         top->addView(makeBrand());
-        desk::add(top, line(1.0f, 20.0f), desk::gap::l);
+        desk::add(top, desk::rule(1.0f, 20.0f), desk::gap::l);
         addTabs(top);
         top->addView(desk::spacer());
         top->addView(makeCheckout());
         addView(top);
-        addView(line(brls::View::AUTO, 1.0f));
+        addView(desk::rule());
 
         content = desk::vbox();
         content->setMinWidth(0.0f);
@@ -123,15 +120,6 @@ class Shell : public brls::Box
             return;
         }
         replacePage(s, markTab(s));
-    }
-
-
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override
-    {
-        desk::beginFrame(this);
-        Box::draw(vg, x, y, width, height, style, ctx);
-        desk::drawOverlay(vg, this);
     }
 
   private:
@@ -169,22 +157,13 @@ class Shell : public brls::Box
         return makeGamesTab();
     }
 
-    static brls::View* line(float width, float height)
-    {
-        auto* rule = new brls::Box();
-        rule->setBackgroundColor(desk::color::line());
-        rule->setDimensions(width, height);
-        rule->setShrink(0.0f);
-        return rule;
-    }
-
     static brls::View* makeBrand()
     {
         auto* logo = new brls::Image();
         logo->setImageFromRes("img/o2n_icon.png");
         logo->setDimensions(26.0f, 26.0f);
         logo->setCornerRadius(6.0f);
-        auto* name = desk::text("PKP2NX", 15.0f, desk::color::text(), desk::Face::SemiBold);
+        auto* name = new desk::Text("PKP2NX", 15.0f, desk::color::text(), desk::Face::SemiBold);
         name->setSingleLine(true);
         auto* brand = desk::hbox();
         brand->setShrink(0.0f);
@@ -231,13 +210,9 @@ class Shell : public brls::Box
         const Task& doctor = task("doctor");
         if (doctor.ran && !doctor.ok)
             return true;
-        const json::Value& checks = doctor.result["checks"];
-        for (size_t i = 0; i < checks.size(); ++i)
-        {
-            if (checks[i]["status"].str() == "missing")
-                return true;
-        }
-        return false;
+        const auto& checks = doctor.result["checks"].list();
+        return std::any_of(checks.begin(), checks.end(),
+                           [](const json::Value& check) { return check["status"].str() == "missing"; });
     }
 
     void showCheckout()
@@ -250,8 +225,7 @@ class Shell : public brls::Box
                                                   : "Commit " + commit;
         repoNote->setText(note);
         // An empty label asks for all the height there is.
-        repoNote->setVisibility(note.empty() ? brls::Visibility::GONE
-                                             : brls::Visibility::VISIBLE);
+        showIf(repoNote, !note.empty());
         tabs[static_cast<size_t>(Screen::Setup)]->setBadge(setupNeeded());
     }
 
@@ -264,16 +238,7 @@ class Shell : public brls::Box
     desk::Text* repoNote     = nullptr;
 };
 
-Shell* g_shell = nullptr;
-
-// Drops what was learned about the checkout in use before, and asks again about the health.
-void forgetOldCheckout()
-{
-    resetTasks();
-    forgetHello();
-    gamesForget();
-    refreshDoctor();
-}
+Shell* g_shell = nullptr; // the one there is, once the app has started
 
 // The paths chosen for the games come along, from the old checkout or else from the one of
 // the app's own that was used last; then the games are read.
@@ -283,17 +248,17 @@ void bringPathsAlong(const std::string& old, const std::string& path)
     if (!sameFolder(old, path))
         source = enginePath(old).empty() ? newestCheckoutWithGames(path) : old;
 
-    if (!source.empty())
-        startTask("adopt-local", {"adopt-local", source}, [](const Task&) { refreshGames(); });
-    else
-        refreshGames();
+    if (source.empty())
+        return refreshGames();
+    startTask("adopt-local", {"adopt-local", source}, [](const Task&) { refreshGames(); });
 }
 
 void performSwitchRepo(std::string path, std::function<void()> after)
 {
     const std::string old = std::exchange(settings().repo, path);
     saveSettings();
-    forgetOldCheckout();
+    resetTasks(); // what was learned about the old one
+    refreshDoctor();
     bringPathsAlong(old, path);
     if (after)
         after();
@@ -304,7 +269,7 @@ void performSwitchRepo(std::string path, std::function<void()> after)
 bool ownVersionDue()
 {
     const std::string& repo = settings().repo;
-    const std::string own   = payloadCommit();
+    const std::string& own  = payload().commit;
     if (own.empty())
         return false;
     if (enginePath(repo).empty())
@@ -326,7 +291,7 @@ void whenNothingRuns(const Step& then)
         then();
     else
         desk::confirm("Switch the checkout?", joinAnd(work) + " would stop.", "Stop and switch",
-                      then, true);
+                      then, desk::Care::Destroys);
 }
 
 void whenTrusted(const std::string& path, const Step& then)
@@ -339,7 +304,7 @@ void whenTrusted(const std::string& path, const Step& then)
 
 } // namespace
 
-brls::Activity* mainActivity()
+brls::Activity* gui::mainActivity()
 {
     g_shell = new Shell();
     brls::sync([]() { checkAppUpdateAtStart(); });
@@ -353,13 +318,13 @@ brls::Activity* mainActivity()
     return new brls::Activity(g_shell);
 }
 
-void goTo(Screen s)
+void gui::goTo(Screen s)
 {
     if (g_shell)
         g_shell->show(s);
 }
 
-std::string joinAnd(const std::vector<std::string>& items)
+std::string gui::joinAnd(const std::vector<std::string>& items)
 {
     if (items.empty())
         return {};
@@ -385,13 +350,13 @@ std::string joinAnd(const std::vector<std::string>& items)
     return out;
 }
 
-bool usingBundled()
+bool gui::usingBundled()
 {
-    std::string p = payloadCheckout();
-    return !p.empty() && p == settings().repo;
+    const std::string& own = payload().checkout;
+    return !own.empty() && own == settings().repo;
 }
 
-void askTrust(const std::string& path, std::function<void()> then)
+void gui::askTrust(const std::string& path, std::function<void()> then)
 {
     const auto trusted = [path, then]() {
         trustCheckout(path);
@@ -402,15 +367,15 @@ void askTrust(const std::string& path, std::function<void()> then)
                   checkoutSource(path) +
                       "\n\nIts scripts run on this computer, with your keyset's path and your "
                       "console's login. Use it only if you trust where it came from.",
-                  "Use it", trusted, false, false);
+                  "Use it", trusted, desk::Care::Think);
 }
 
-void useBundled()
+void gui::useBundled()
 {
-    const std::string payload = payloadDir();
-    if (payload.empty())
+    const std::string& brought = payload().dir;
+    if (brought.empty())
         return;
-    startFetchTask("bundled", {"bundled", payload, dataDir()}, [](const Task& t) {
+    const auto use = [](const Task& t) {
         if (!t.ok)
             return;
         // Copies: the task is gone once the checkout changes.
@@ -424,31 +389,27 @@ void useBundled()
             return;
         trustCheckout(dir);
         // Where the one in use was it is a new one all the same: everything is read again.
-        std::string why;
         if (sameFolder(dir, settings().repo))
             performSwitchRepo(dir, nullptr);
         else
-            useRepo(dir, why);
-    });
+            useRepo(dir);
+    };
+    startTask("bundled", {"bundled", brought, dataDir()}, use, Program::Fetcher);
 }
 
-bool useRepo(const std::string& path, std::string& why, std::function<void()> after)
+std::string gui::useRepo(const std::string& path, std::function<void()> then)
 {
     if (enginePath(path).empty())
-    {
-        why = path + " is not an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).";
-        return false;
-    }
+        return path + " is not an Ounce2NX checkout (it has no tools/engine/o2n_engine.py).";
+
     if (!sameFolder(path, settings().repo) || !checkoutTrusted(path))
     {
-        const auto change = [path, after]() { performSwitchRepo(path, after); };
+        const auto change = [path, then]() { performSwitchRepo(path, then); };
         whenNothingRuns([path, change]() { whenTrusted(path, change); });
     }
-    else if (after) // in use already
+    else if (then) // in use already
     {
-        after();
+        then();
     }
-    return true;
+    return {};
 }
-
-} // namespace o2n::gui

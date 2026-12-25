@@ -27,8 +27,9 @@
 #include <mach-o/dyld.h>
 #endif
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -81,7 +82,7 @@ struct Job
     Process proc;
     std::thread worker;
     std::atomic<bool> stopAsked{false};
-    std::atomic<bool> finished{false};
+    std::atomic<bool> finished{false}; // the last thing its thread says
 
     void stop()
     {
@@ -93,7 +94,6 @@ struct Job
 Settings g_settings;
 json::Value g_hello;
 std::deque<LogLine> g_log;
-std::function<void()> g_logListener;
 
 std::mutex g_jobsMutex;
 std::vector<std::shared_ptr<Job>> g_jobs;
@@ -140,15 +140,14 @@ std::filesystem::path exePath()
     buf.resize(n);
     return std::filesystem::path(buf);
 #elif defined(__APPLE__)
-    char buf[4096];
-    uint32_t sz = sizeof(buf);
-    if (_NSGetExecutablePath(buf, &sz) != 0)
+    std::string path(4096, '\0');
+    uint32_t room = static_cast<uint32_t>(path.size());
+    if (_NSGetExecutablePath(path.data(), &room) != 0)
         return {};
-    return std::filesystem::path(buf);
+    return std::filesystem::path(path.c_str());
 #else
-    std::error_code ec;
-    auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
-    return ec ? std::filesystem::path{} : p;
+    std::error_code unknown; // then the path is empty
+    return std::filesystem::read_symlink("/proc/self/exe", unknown);
 #endif
 }
 
@@ -230,17 +229,39 @@ std::optional<json::Value> readJson(const std::filesystem::path& file)
     if (!in)
         return std::nullopt;
     const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-    json::Value value;
-    return json::parse(text, value) ? value : json::Value{};
+    return json::parse(text).value_or(json::Value{});
 }
 
-const json::Value& payloadJson()
+Payload readPayload()
 {
-    static const json::Value about = []() {
-        const std::string dir = payloadDir();
-        return dir.empty() ? json::Value{} : readJson(fromUtf8(dir) / "payload.json").value_or(json::Value{});
-    }();
-    return about;
+    const std::string app = appDir();
+    if (app.empty())
+        return {};
+    std::filesystem::path folder;
+    for (const char* place : kPayloadPlaces)
+    {
+        folder = fromUtf8(app).parent_path() / place;
+        if (isRegularFile(folder / "payload.json"))
+            break;
+        folder.clear();
+    }
+    if (folder.empty())
+        return {};
+
+    const json::Value about = readJson(folder / "payload.json").value_or(json::Value{});
+    const std::string owner = about["owner"].str(), name = about["repo"].str();
+    Payload own;
+    own.dir    = toUtf8(folder);
+    own.python = about["python"].str();
+    own.commit = about["commit"].str();
+    if (own.commit.size() != 40)
+        own.commit.clear();
+    if (!owner.empty() && !name.empty())
+        own.repo = owner + "/" + name;
+    if (!name.empty() && !own.commit.empty())
+        own.checkout =
+            toUtf8(fromUtf8(dataDir()) / "checkouts" / fromUtf8(name + "-" + own.commit.substr(0, 12)));
+    return own;
 }
 
 // What the downloader noted about a checkout it made: owner, repo, commit, origin.
@@ -275,13 +296,14 @@ void logLine(const Call& call, LogLevel level, const std::string& text)
 }
 
 // The app's side of a command, for the UI thread. The log gets everything; the callbacks nothing
-// more once the views they are for are gone (forgetViews).
+// more once the views they are for are gone (abandonAll).
 struct Listener
 {
     Call call;
+    const std::string checkout; // the one the command is for, "" for the download helper
     const int generation = g_generation;
 
-    explicit Listener(Call c) : call(std::move(c)) {}
+    Listener(Call c, std::string repo) : call(std::move(c)), checkout(std::move(repo)) {}
     bool wanted() const { return generation == g_generation; }
 
     void log(LogLevel level, const std::string& text) const { logLine(call, level, text); }
@@ -329,8 +351,8 @@ struct Listener
         }
         else if (type == "hello")
         {
-            // The fetcher says hello too, and another checkout may be chosen by now.
-            if (m["engine"].str() == "o2n-engine" && call.repo == g_settings.repo)
+            // Another checkout may be chosen by now.
+            if (m["engine"].str() == "o2n-engine" && checkout == g_settings.repo && wanted())
                 g_hello = m;
         }
     }
@@ -341,15 +363,15 @@ struct Listener
 bool follow(Job& job, const std::shared_ptr<const Listener>& app, bool& ok)
 {
     bool greeted = false, ended = false;
-    for (std::string line; job.proc.readLine(line);)
+    while (const auto line = job.proc.readLine())
     {
-        if (line.empty())
+        if (line->empty())
             continue;
-        json::Value message;
-        if (!json::parse(line, message) || message["t"].isNull())
+        json::Value message = json::parse(*line).value_or(json::Value{});
+        if (message["t"].isNull())
         {
             // Not for the app: something Python printed, a traceback.
-            brls::sync([app, text = redact(line)]() { app->log(LogLevel::Warn, text); });
+            brls::sync([app, text = redact(*line)]() { app->log(LogLevel::Warn, text); });
             continue;
         }
         const std::string type = message["t"].str();
@@ -360,8 +382,7 @@ bool follow(Job& job, const std::shared_ptr<const Listener>& app, bool& ok)
             {
                 job.proc.stop();
                 const std::string text = "This checkout's engine speaks protocol " +
-                                         (protocol.empty() ? "(none)" : protocol) +
-                                         "; this app understands " +
+                                         (protocol.empty() ? "(none)" : protocol) + "; this app understands " +
                                          std::to_string(PROTOCOL_MAJOR) + ".x.";
                 brls::sync([app, text]() {
                     app->fail({"protocol", text, "Use the app release that matches this checkout."});
@@ -384,11 +405,10 @@ bool follow(Job& job, const std::shared_ptr<const Listener>& app, bool& ok)
     return ended;
 }
 
-void work(Job& job, const std::vector<std::string>& cmd, const EnvList& env, const std::string& cwd,
-          const std::shared_ptr<const Listener>& app)
+void work(Job& job, const Command& command, const std::shared_ptr<const Listener>& app)
 {
-    std::string why;
-    if (!job.proc.start(cmd, env, why, cwd))
+    const std::string why = job.proc.start(command);
+    if (!why.empty())
     {
         brls::sync([app, why]() {
             app->log(LogLevel::Error, why);
@@ -422,9 +442,9 @@ void work(Job& job, const std::vector<std::string>& cmd, const EnvList& env, con
     });
 }
 
-int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call call)
+int spawnJob(Command command, std::string checkout, Call call)
 {
-    auto app = std::make_shared<const Listener>(std::move(call));
+    auto app = std::make_shared<const Listener>(std::move(call), std::move(checkout));
     auto job = std::make_shared<Job>();
     {
         std::lock_guard<std::mutex> lock(g_jobsMutex);
@@ -440,11 +460,10 @@ int spawnJob(std::vector<std::string> cmd, EnvList env, std::string cwd, Call ca
         job->id = g_nextJobId++;
         g_jobs.push_back(job);
     }
-    job->worker = std::thread(
-        [job, app, cmd = std::move(cmd), env = std::move(env), cwd = std::move(cwd)]() {
-            work(*job, cmd, env, cwd, app);
-            job->finished = true;
-        });
+    job->worker = std::thread([job, app, command = std::move(command)]() {
+        work(*job, command, app);
+        job->finished = true;
+    });
     return job->id;
 }
 
@@ -492,32 +511,44 @@ void addScript(std::vector<std::string>& cmd, const std::string& script)
     cmd.insert(cmd.end(), {"-I", "-X", "utf8", script});
 }
 
+// Calls f for each command that still runs.
+template <typename F>
+void eachRunning(F f)
+{
+    std::lock_guard<std::mutex> lock(g_jobsMutex);
+    for (const auto& job : g_jobs)
+    {
+        if (!job->finished)
+            f(*job);
+    }
+}
+
 } // namespace
 
-Settings& settings()
+Settings& gui::settings()
 {
     return g_settings;
 }
 
-std::string appDir()
+std::string gui::appDir()
 {
     auto p = exePath();
     return p.empty() ? std::string{} : toUtf8(p.parent_path());
 }
 
-std::string settingsFile()
+std::string gui::settingsFile()
 {
     return toUtf8(appFolder(kForSettings) / "desktop.ini");
 }
 
-std::string dataDir()
+std::string gui::dataDir()
 {
     return toUtf8(appFolder(kForData));
 }
 
-void loadSettings()
+Settings gui::readSettings()
 {
-    g_settings = Settings{};
+    Settings found;
     std::ifstream in(fromUtf8(settingsFile()));
     for (std::string line; std::getline(in, line);)
     {
@@ -527,32 +558,28 @@ void loadSettings()
             continue;
         const std::string key = trimmed(line.substr(0, eq)), value = trimmed(line.substr(eq + 1));
         if (key == "trusted" && !value.empty())
-            g_settings.trusted.push_back(value);
+            found.trusted.push_back(value);
         for (const auto& known : kSettings)
         {
             if (key == known.key)
-                g_settings.*known.value = value;
+                found.*known.value = value;
         }
     }
+    return found;
 }
 
 // Written beside the old file, which stays as it is if that fails.
-bool saveSettings(std::string* error)
+std::string gui::saveSettings()
 {
     const auto file = fromUtf8(settingsFile());
     auto fresh      = file;
     fresh += ".tmp";
-    const auto failed = [error](const std::string& why) {
-        if (error)
-            *error = "cannot write " + why;
-        return false;
-    };
 
-    std::error_code ec;
-    std::filesystem::create_directories(file.parent_path(), ec);
+    std::error_code failed;
+    std::filesystem::create_directories(file.parent_path(), failed); // seen when it is written
     std::ofstream out(fresh, std::ios::trunc);
     if (!out)
-        return failed(toUtf8(fresh));
+        return "cannot write " + toUtf8(fresh);
     out << "# Ounce2NX desktop app settings. The keyset's path only, never keys.\n";
     for (const auto& known : kSettings)
         out << known.key << " = " << g_settings.*known.value << "\n";
@@ -561,21 +588,21 @@ bool saveSettings(std::string* error)
     out.close();
     if (!out)
     {
-        std::filesystem::remove(fresh, ec);
-        return failed(toUtf8(fresh));
+        std::filesystem::remove(fresh, failed);
+        return "cannot write " + toUtf8(fresh);
     }
-    std::filesystem::rename(fresh, file, ec);
-    return ec ? failed(toUtf8(file) + ": " + ec.message()) : true;
+    std::filesystem::rename(fresh, file, failed);
+    return failed ? "cannot write " + toUtf8(file) + ": " + failed.message() : "";
 }
 
 // Of those the app downloaded, but for one, which may be named by another path.
-std::string newestCheckoutWithGames(const std::string& exclude)
+std::string gui::newestCheckoutWithGames(const std::string& exclude)
 {
     const auto excluded   = fromUtf8(exclude);
     const auto isExcluded = [&excluded](const std::filesystem::path& checkout) {
-        std::error_code ec;
+        std::error_code missing; // then they are not the same
         return checkout.lexically_normal() == excluded.lexically_normal() ||
-               std::filesystem::equivalent(checkout, excluded, ec);
+               std::filesystem::equivalent(checkout, excluded, missing);
     };
 
     std::string newest;
@@ -592,7 +619,7 @@ std::string newestCheckoutWithGames(const std::string& exclude)
     return newest;
 }
 
-std::string checkoutCommit(const std::string& repo)
+std::string gui::checkoutCommit(const std::string& repo)
 {
     const auto note = downloadNote(repo);
     if (!note)
@@ -601,7 +628,7 @@ std::string checkoutCommit(const std::string& repo)
     return commit.empty() ? "?" : commit;
 }
 
-std::string checkoutSource(const std::string& repo)
+std::string gui::checkoutSource(const std::string& repo)
 {
     const auto note = downloadNote(repo);
     if (!note)
@@ -616,13 +643,13 @@ std::string checkoutSource(const std::string& repo)
     return named("owner") + "/" + named("repo") + " at " + commit.substr(0, 12);
 }
 
-std::string checkoutOrigin(const std::string& repo)
+std::string gui::checkoutOrigin(const std::string& repo)
 {
     const auto note = downloadNote(repo);
     return note ? (*note)["origin"].str() : "";
 }
 
-bool checkoutTrusted(const std::string& repo)
+bool gui::checkoutTrusted(const std::string& repo)
 {
     const std::string mark = trustMark(repo);
     const auto& given      = g_settings.trusted;
@@ -630,7 +657,7 @@ bool checkoutTrusted(const std::string& repo)
 }
 
 // For the version it has now; one confirmed before does not count any more.
-void trustCheckout(const std::string& repo)
+void gui::trustCheckout(const std::string& repo)
 {
     if (checkoutTrusted(repo))
         return;
@@ -645,7 +672,7 @@ void trustCheckout(const std::string& repo)
     saveSettings();
 }
 
-std::string enginePath(const std::string& repo)
+std::string gui::enginePath(const std::string& repo)
 {
     if (repo.empty())
         return {};
@@ -655,16 +682,16 @@ std::string enginePath(const std::string& repo)
 
 // The checkout this app was built in or is started from. One that brings its own version along
 // does not look for any.
-std::string findRepo()
+std::string gui::findRepo()
 {
-    if (!payloadDir().empty())
+    if (!payload().dir.empty())
         return {};
     const std::string here = checkoutAround(fromUtf8(appDir()));
-    std::error_code ec;
-    return here.empty() ? checkoutAround(std::filesystem::current_path(ec)) : here;
+    std::error_code gone; // the folder it was started in: then the path is empty
+    return here.empty() ? checkoutAround(std::filesystem::current_path(gone)) : here;
 }
 
-std::vector<std::string> pythonCommand()
+std::vector<std::string> gui::pythonCommand()
 {
     // The one named under Setup, else the system's.
     if (g_settings.python.empty())
@@ -672,60 +699,25 @@ std::vector<std::string> pythonCommand()
     return {g_settings.python};
 }
 
-std::string payloadDir()
+const Payload& gui::payload()
 {
-    const std::string app = appDir();
-    if (app.empty())
-        return {};
-    const std::filesystem::path above = fromUtf8(app).parent_path();
-    for (const char* place : kPayloadPlaces)
-    {
-        const std::filesystem::path candidate = above / place;
-        if (isRegularFile(candidate / "payload.json"))
-            return toUtf8(candidate);
-    }
-    return {};
+    static const Payload own = readPayload();
+    return own;
 }
 
-std::string payloadRepo()
-{
-    const auto& j     = payloadJson();
-    std::string owner = j["owner"].str();
-    std::string repo  = j["repo"].str();
-    if (owner.empty() || repo.empty())
-        return {};
-    return owner + "/" + repo;
-}
-
-std::string payloadCommit()
-{
-    std::string c = payloadJson()["commit"].str();
-    return c.size() == 40 ? c : std::string{};
-}
-
-std::string payloadCheckout()
-{
-    const std::string commit = payloadCommit();
-    const std::string name   = payloadJson()["repo"].str();
-    if (name.empty() || commit.empty())
-        return {};
-    // One folder for each version that came with the app.
-    const std::string folder = name + "-" + commit.substr(0, 12);
-    return toUtf8(fromUtf8(dataDir()) / "checkouts" / fromUtf8(folder));
-}
-
-bool checkoutHasRuntime(const std::string& repo)
+bool gui::checkoutHasRuntime(const std::string& repo)
 {
     return !repo.empty() && isRegularFile(fromUtf8(repo) / "build/pkp2nx-game.nso");
 }
 
 // Whether the version that comes with the app is unpacked whole: nothing has to be downloaded or
 // built then. The record of its tools names every file that has to be there.
-bool bundledToolsReady()
+bool gui::bundledToolsReady()
 {
-    const std::string python = payloadJson()["python"].str();
-    const auto checkout = fromUtf8(payloadCheckout());
-    const auto files = readJson(checkout / "external/toolkit.json").value_or(json::Value{})["files"].o;
+    const std::string& python = payload().python;
+    const auto checkout       = fromUtf8(payload().checkout);
+    const auto record         = readJson(checkout / "external/toolkit.json").value_or(json::Value{});
+    const auto& files         = record["files"].members();
     return !python.empty() && !files.empty() &&
            std::all_of(files.begin(), files.end(), [&](const auto& file) {
                return isRegularFile(checkout / fromUtf8(file.first));
@@ -733,7 +725,7 @@ bool bundledToolsReady()
            isRegularFile(fromUtf8(dataDir()) / "python" / fromUtf8(python) / kOwnPython);
 }
 
-std::string ffmpegProgram()
+std::string gui::ffmpegProgram()
 {
 #ifdef _WIN32
     const char* exe = "ffmpeg.exe";
@@ -749,19 +741,22 @@ std::string ffmpegProgram()
     return exe;
 }
 
-std::string fetcherPath()
+std::string gui::helperFile(const std::string& name)
 {
-    std::string ad = appDir();
-    if (ad.empty())
+    const std::string app = appDir();
+    if (app.empty())
         return {};
-    std::filesystem::path p1 = fromUtf8(ad) / "engine/o2n_fetch.py";
-    if (isRegularFile(p1))
-        return toUtf8(p1);
+    const std::filesystem::path beside = fromUtf8(app);
+    for (const auto& folder : {
+             beside / "engine",
 #ifdef __APPLE__
-    std::filesystem::path p2 = fromUtf8(ad).parent_path() / "Resources/engine/o2n_fetch.py";
-    if (isRegularFile(p2))
-        return toUtf8(p2);
+             beside.parent_path() / "Resources/engine",
 #endif
+         })
+    {
+        if (isRegularFile(folder / fromUtf8(name)))
+            return toUtf8(folder / fromUtf8(name));
+    }
     return {};
 }
 
@@ -812,9 +807,8 @@ EnvList engineEnvironment()
               all.end());
     return all;
 }
-} // namespace
 
-int run(const std::vector<std::string>& args, Call call)
+int runEngine(const std::vector<std::string>& args, Call call)
 {
     const std::string& repo = g_settings.repo;
     const bool quiet        = isQuietCommand(args);
@@ -834,14 +828,13 @@ int run(const std::vector<std::string>& args, Call call)
         cmd.insert(cmd.end(), {"--via", g_settings.via});
     cmd.insert(cmd.end(), args.begin(), args.end());
 
-    call.repo = repo;
-    return spawnJob(std::move(cmd), engineEnvironment(), repo, std::move(call));
+    return spawnJob({std::move(cmd), engineEnvironment(), repo}, repo, std::move(call));
 }
 
-int runFetch(const std::vector<std::string>& args, Call call)
+int runFetcher(const std::vector<std::string>& args, Call call)
 {
     addLog(LogLevel::Command, "download: " + joinArgs(args));
-    const std::string fetcher = fetcherPath();
+    const std::string fetcher = helperFile("o2n_fetch.py");
     if (fetcher.empty())
     {
         return refuse(call, {"no_fetcher",
@@ -851,36 +844,26 @@ int runFetch(const std::vector<std::string>& args, Call call)
 
     // The app's own version is set up with the Python that comes with it: there may be no other.
     std::vector<std::string> cmd = pythonCommand();
-    const std::string payload    = payloadDir();
-    if (!payload.empty() && !args.empty() && args[0] == "bundled")
-        cmd = {toUtf8(fromUtf8(payload) / "python" / kOwnPython)};
+    if (!payload().dir.empty() && !args.empty() && args[0] == "bundled")
+        cmd = {toUtf8(fromUtf8(payload().dir) / "python" / kOwnPython)};
     addScript(cmd, fetcher);
     cmd.insert(cmd.end(), args.begin(), args.end());
 
     std::string folder = dataDir();
-    std::error_code ec;
-    std::filesystem::create_directories(fromUtf8(folder), ec);
-    if (ec)
+    std::error_code failed;
+    std::filesystem::create_directories(fromUtf8(folder), failed);
+    if (failed)
         folder.clear();
-    return spawnJob(std::move(cmd), {}, std::move(folder), std::move(call));
-}
-
-namespace
-{
-// Calls f for each command that still runs.
-template <typename F>
-void eachRunning(F f)
-{
-    std::lock_guard<std::mutex> lock(g_jobsMutex);
-    for (const auto& job : g_jobs)
-    {
-        if (!job->finished)
-            f(*job);
-    }
+    return spawnJob({std::move(cmd), {}, std::move(folder)}, {}, std::move(call));
 }
 } // namespace
 
-void stop(int id)
+int gui::run(Program program, const std::vector<std::string>& args, Call call)
+{
+    return program == Program::Engine ? runEngine(args, std::move(call)) : runFetcher(args, std::move(call));
+}
+
+void gui::stop(int id)
 {
     eachRunning([id](Job& job) {
         if (job.id == id)
@@ -888,27 +871,23 @@ void stop(int id)
     });
 }
 
-int running()
+int gui::running()
 {
     int count = 0;
     eachRunning([&count](Job&) { ++count; });
     return count;
 }
 
-void stopAll()
+void gui::abandonAll()
 {
+    ++g_generation;
     eachRunning([](Job& job) { job.stop(); });
+    g_hello = {};
 }
 
-void forgetViews()
+void gui::shutdown()
 {
-    g_generation.fetch_add(1);
-}
-
-void shutdown()
-{
-    forgetViews();
-    stopAll();
+    abandonAll();
     // Joined without the lock, as a thread may need it to end.
     std::vector<std::shared_ptr<Job>> jobs;
     {
@@ -922,25 +901,20 @@ void shutdown()
     }
 }
 
-const json::Value& hello()
+const json::Value& gui::hello()
 {
     return g_hello;
 }
 
-void forgetHello()
-{
-    g_hello = json::Value{};
-}
-
 // -1 while the engine has not said it.
-int protocolMinor()
+int gui::protocolMinor()
 {
     const std::string protocol = g_hello["protocol"].str();
     const size_t dot           = protocol.find('.');
     return dot == std::string::npos ? -1 : std::atoi(protocol.c_str() + dot + 1);
 }
 
-std::string redact(const std::string& text)
+std::string gui::redact(const std::string& text)
 {
     // What names a person's console or game, and what stands there instead.
     struct Private
@@ -977,32 +951,25 @@ std::string clockNow()
     return text;
 }
 
-void logChanged()
-{
-    if (g_logListener)
-        g_logListener();
-}
+Signal<> g_logChanged;
 } // namespace
 
 // Kept redacted, the newest kMaxLogLines of them.
-void addLog(LogLevel level, const std::string& text)
+void gui::addLog(LogLevel level, const std::string& text)
 {
     const std::string when = clockNow();
     g_log.push_back({level, redact(text), when});
     if (g_log.size() > kMaxLogLines)
         g_log.erase(g_log.begin(), g_log.end() - kMaxLogLines);
-    logChanged();
+    g_logChanged.tell();
 }
 
-void clearLog()
+void gui::clearLog()
 {
     g_log.clear();
-    logChanged();
+    g_logChanged.tell();
 }
 
-void setLogListener(std::function<void()> listener) { g_logListener = std::move(listener); }
+Signal<>& gui::logChanged() { return g_logChanged; }
 
-const std::deque<LogLine>& logLines() { return g_log; }
-
-
-} // namespace o2n::gui
+const std::deque<LogLine>& gui::logLines() { return g_log; }

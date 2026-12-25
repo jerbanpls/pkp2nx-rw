@@ -8,12 +8,13 @@
 #include "tasks.hpp"
 #include "widgets.hpp"
 
-#include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
-namespace o2n::gui
-{
+using namespace o2n;
+using namespace o2n::gui;
+
 namespace
 {
 
@@ -25,14 +26,13 @@ std::string connFingerprint()
     return s.via + "\n" + s.host + "\n" + s.port + "\n" + s.user + "\n" + s.pass;
 }
 
+// What the setting stands for: a word for a way, and else the folder itself.
 std::string activeModeId()
 {
-    const std::string& v = settings().via;
-    if (v.empty() || v == "ftp")
-        return "ftp";
-    if (v == "usb" || v == "mtp")
-        return "usb";
-    return "folder";
+    static const std::map<std::string, std::string> kWords = {
+        {"", "ftp"}, {"ftp", "ftp"}, {"usb", "usb"}, {"mtp", "usb"}};
+    const auto word = kWords.find(settings().via);
+    return word == kWords.end() ? "folder" : word->second;
 }
 
 bool hasUsbTransport()
@@ -81,57 +81,36 @@ std::string readinessReason(const std::string& mode, const std::string& folderPa
     return {};
 }
 
-brls::Box* formRow(const std::string& label, bool first = false)
-{
-    auto* r = desk::hbox();
-    if (!first)
-        r->setMarginTop(desk::gap::m);
-    auto* lbl = desk::text(label, desk::size::body, desk::color::text2());
-    lbl->setWidth(112.0f);
-    lbl->setShrink(0.0f);
-    r->addView(lbl);
-    return r;
-}
-
 class ConsoleTab : public brls::Box
 {
   public:
-    ConsoleTab()
-        : brls::Box(brls::Axis::COLUMN),
-          alive(std::make_shared<bool>(true)),
-          listener([this](const std::string& key) {
-              if (key.empty() || key == "doctor" || key == "build-app" || isCardTask(key) ||
-                  key == "lsfg-preview")
-                  refresh();
-          })
+    ConsoleTab() : brls::Box(brls::Axis::COLUMN)
     {
         mode = activeModeId();
         if (mode == "folder")
             rememberedFolder = settings().via;
 
-        desk::Page pg = desk::page();
-        pg.root->setGrow(1.0f);
-        addView(pg.root);
-        desk::pageHead(pg.header, "Console");
+        const desk::Page page(this);
+        const desk::PageHead head(page.header, "Console");
 
         auto* cols = new desk::Columns(1100.0f);
-        pg.column->addView(cols);
+        page.column->addView(cols);
 
         buildConnection(cols->main);
         buildLogs(cols->side);
         buildLsfg(cols->side);
         buildSettingsApp(cols->side);
 
+        listener = tasksChanged().listen([this](const std::string& key) {
+            if (key.empty() || key == "doctor" || key == "build-app" || isCardTask(key) ||
+                key == "lsfg-preview")
+                refresh();
+        });
         refresh();
     }
 
-    ~ConsoleTab() override
-    {
-        *alive = false;
-    }
-
   private:
-    std::shared_ptr<bool> alive;
+    desk::Life life;
     TaskListener listener;
     // The way chosen on this page. "folder" with no folder yet is saved as FTP, so the setting
     // alone does not say it.
@@ -168,6 +147,108 @@ class ConsoleTab : public brls::Box
     desk::StatusLine* settingsSt  = nullptr;
     Problem* settingsProb         = nullptr;
 
+    // The pages for each way, in the order of transportIds.
+    brls::View* ftpPage()
+    {
+        auto* page = desk::vbox();
+        auto* desc = desk::body("Start an FTP app on the console (for example ftpd) and enter "
+                                "the address it shows.");
+        desc->setFontSize(13.0f);
+        desc->setMarginLeft(112.0f);
+        desc->setMarginTop(desk::gap::s);
+        page->addView(desc);
+
+        auto makeFtpField = [this, page](const std::string& label, const std::string& ph,
+                                         std::string* target, bool secret, float fixedW) {
+            auto* r  = formRow(label);
+            auto* tf = new desk::TextField(ph);
+            tf->setText(*target);
+            tf->setSecret(secret);
+            if (fixedW > 0.0f)
+            {
+                tf->setGrow(0.0f);
+                tf->setWidth(fixedW);
+            }
+            else
+            {
+                tf->setMaxWidth(440.0f);
+            }
+            tf->onCommit = [this, target](const std::string& val) {
+                *target = val;
+                saveSettings();
+                refreshDoctor();
+                refresh();
+            };
+            r->addView(tf);
+            page->addView(r);
+            return tf;
+        };
+
+        hostF = makeFtpField("Address", "The address the FTP app shows", &settings().host,
+                             false, 0.0f);
+        portF = makeFtpField("Port", "5000", &settings().port, false, 120.0f);
+        userF = makeFtpField("User", "anonymous", &settings().user, false, 0.0f);
+        passF = makeFtpField("Password", "None", &settings().pass, true, 0.0f);
+        return page;
+    }
+
+    static brls::View* usbPage()
+    {
+        auto* page = desk::vbox();
+#ifdef _WIN32
+        const char* msg = "Start a USB file transfer app (MTP) on the console and plug the "
+                          "cable in. Uses Windows Portable Devices.";
+#else
+        const char* msg = "Start a USB file transfer app (MTP) on the console and plug the "
+                          "cable in. Needs gio (glib2 and gvfs-mtp).";
+#endif
+        auto* desc = desk::body(msg);
+        desc->setFontSize(13.0f);
+        desc->setMarginLeft(112.0f);
+        desc->setMarginTop(desk::gap::s);
+        page->addView(desc);
+        return page;
+    }
+
+    brls::View* folderPage()
+    {
+        auto* page = desk::vbox();
+        auto* desc = desk::body(
+            "The SD card in a card reader, or any folder that stands in for it.");
+        desc->setFontSize(13.0f);
+        desc->setMarginLeft(112.0f);
+        desc->setMarginTop(desk::gap::s);
+        page->addView(desc);
+
+        auto* r    = formRow("Card folder");
+        folderPf   = new desk::PathField(
+            "The SD card, or a folder that stands in for it",
+            [this](desk::PathField::Take take) {
+                pick(Pick::Folder, "The SD card", rememberedFolder, take);
+            },
+            [this, here = life.watch()](const std::string& f) {
+                // The page may be gone by the time a folder is picked.
+                if (f.empty())
+                    return;
+                settings().via = f;
+                saveSettings();
+                refreshDoctor();
+                if (here.expired())
+                    return;
+                rememberedFolder = f;
+                refresh();
+            });
+        folderPf->setGrow(1.0f);
+        r->addView(folderPf);
+        page->addView(r);
+
+        folderSt = new desk::StatusLine();
+        folderSt->setMarginLeft(112.0f);
+        folderSt->setMarginTop(desk::gap::s);
+        page->addView(folderSt);
+        return page;
+    }
+
     void buildConnection(brls::Box* col)
     {
         auto* h = desk::heading("Connection");
@@ -201,111 +282,11 @@ class ConsoleTab : public brls::Box
         mr->addView(modeSeg);
         p->addView(mr);
 
-        modeStack = new desk::Stack();
-        p->addView(modeStack);
-
-        // FTP page (tallest first)
-        {
-            auto* page = desk::vbox();
-            auto* desc = desk::body("Start an FTP app on the console (for example ftpd) and enter "
-                                    "the address it shows.");
-            desc->setFontSize(13.0f);
-            desc->setMarginLeft(112.0f);
-            desc->setMarginTop(desk::gap::s);
-            page->addView(desc);
-
-            auto makeFtpField = [this, page](const std::string& label, const std::string& ph,
-                                             std::string* target, bool secret, float fixedW) {
-                auto* r  = formRow(label);
-                auto* tf = new desk::TextField(ph);
-                tf->setText(*target);
-                tf->setSecret(secret);
-                if (fixedW > 0.0f)
-                {
-                    tf->setGrow(0.0f);
-                    tf->setWidth(fixedW);
-                }
-                else
-                {
-                    tf->setMaxWidth(440.0f);
-                }
-                tf->onCommit([this, target](const std::string& val) {
-                    *target = val;
-                    saveSettings();
-                    refreshDoctor();
-                    refresh();
-                });
-                r->addView(tf);
-                page->addView(r);
-                return tf;
-            };
-
-            hostF = makeFtpField("Address", "The address the FTP app shows", &settings().host,
-                                 false, 0.0f);
-            portF = makeFtpField("Port", "5000", &settings().port, false, 120.0f);
-            userF = makeFtpField("User", "anonymous", &settings().user, false, 0.0f);
-            passF = makeFtpField("Password", "None", &settings().pass, true, 0.0f);
-            modeStack->addPage(page);
-        }
-
-        // USB page
+        std::vector<brls::View*> pages = {ftpPage()};
         if (hasUsbTransport())
-        {
-            auto* page = desk::vbox();
-#ifdef _WIN32
-            const char* msg = "Start a USB file transfer app (MTP) on the console and plug the "
-                              "cable in. Uses Windows Portable Devices.";
-#else
-            const char* msg = "Start a USB file transfer app (MTP) on the console and plug the "
-                              "cable in. Needs gio (glib2 and gvfs-mtp).";
-#endif
-            auto* desc = desk::body(msg);
-            desc->setFontSize(13.0f);
-            desc->setMarginLeft(112.0f);
-            desc->setMarginTop(desk::gap::s);
-            page->addView(desc);
-            modeStack->addPage(page);
-        }
-
-        // Folder page
-        {
-            auto* page = desk::vbox();
-            auto* desc = desk::body(
-                "The SD card in a card reader, or any folder that stands in for it.");
-            desc->setFontSize(13.0f);
-            desc->setMarginLeft(112.0f);
-            desc->setMarginTop(desk::gap::s);
-            page->addView(desc);
-
-            auto guard = alive;
-            auto* r    = formRow("Card folder");
-            folderPf   = new desk::PathField(
-                "The SD card, or a folder that stands in for it",
-                [this](desk::PathField::Take take) {
-                    pick(Pick::Folder, "The SD card", rememberedFolder, take);
-                },
-                [this, guard](const std::string& f) {
-                    // The page may be gone by the time a folder is picked.
-                    if (f.empty())
-                        return;
-                    settings().via = f;
-                    saveSettings();
-                    refreshDoctor();
-                    if (!*guard)
-                        return;
-                    rememberedFolder = f;
-                    refresh();
-                });
-            folderPf->setGrow(1.0f);
-            r->addView(folderPf);
-            page->addView(r);
-
-            folderSt = new desk::StatusLine();
-            folderSt->setMarginLeft(112.0f);
-            folderSt->setMarginTop(desk::gap::s);
-            page->addView(folderSt);
-            modeStack->addPage(page);
-        }
+            pages.push_back(usbPage());
+        pages.push_back(folderPage());
+        modeStack = desk::add(p, new desk::Stack(pages));
 
         auto* actRow = desk::hbox();
         actRow->setMarginTop(desk::gap::m);
@@ -314,8 +295,8 @@ class ConsoleTab : public brls::Box
             g_testedFingerprint = connFingerprint();
             startTask("card", {"card"}, [](const Task& t) {
                 const auto& dropped = t.result["dropped"];
-                for (const auto& [k, _] : dropped.o)
-                    refreshGame(k);
+                for (const auto& part : dropped.members())
+                    refreshGame(part.first);
             });
         });
         actRow->addView(testBtn);
@@ -364,7 +345,7 @@ class ConsoleTab : public brls::Box
                 "Send logs?",
                 "Send the fetched text logs and reports to your configured home server? They can "
                 "include addresses and serial numbers.",
-                "Send", [dir]() { startTask("send-logs", {"send-logs", dir}); }, false, false);
+                "Send", [dir]() { startTask("send-logs", {"send-logs", dir}); }, desk::Care::Think);
         });
         sendLogsBtn->setMarginTop(desk::gap::s);
         p->addView(sendLogsBtn);
@@ -454,8 +435,7 @@ class ConsoleTab : public brls::Box
                     " (lsfg/cache/ in /switch/pkp2nx, or /switch/ounce2nx on older setups)? The "
                     "current cache there is kept until the new one is checked. Close the game "
                     "first.",
-                "Install", [dir]() { startTask("lsfg-install", {"lsfg-install", dir}); }, false,
-                false);
+                "Install", [dir]() { startTask("lsfg-install", {"lsfg-install", dir}); }, desk::Care::Think);
         });
         lsfgInstallBtn->setMarginTop(desk::gap::s);
         p->addView(lsfgInstallBtn);
@@ -533,11 +513,11 @@ class ConsoleTab : public brls::Box
         userF->setEnabled(!busy);
         passF->setEnabled(!busy);
         folderPf->field->setEnabled(!busy);
-        desk::enable(folderPf->browse, !busy);
+        folderPf->browse->setEnabled(!busy);
 
         const Task& cardT = task("card");
         bool tested       = cardT.ran && (g_testedFingerprint == connFingerprint());
-        desk::enable(testBtn, !busy && ready);
+        testBtn->setEnabled(!busy && ready);
         if (cardT.running)
         {
             cardSt->setProgress(-1.0f, "Connecting\u2026");
@@ -589,12 +569,12 @@ class ConsoleTab : public brls::Box
         // Logs
         const Task& pullT = task("pull-logs");
         const Task& sendT = task("send-logs");
-        desk::enable(fetchLogsBtn, !busy && ready);
+        fetchLogsBtn->setEnabled(!busy && ready);
         showLogsBtn->setVisibility((pullT.ran && pullT.ok) ? brls::Visibility::VISIBLE
                                                            : brls::Visibility::INVISIBLE);
         bool sendReady = pullT.ran && pullT.ok && pullT.result["send_ready"].truthy();
-        sendLogsBtn->setVisibility(sendReady ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
-        desk::enable(sendLogsBtn, sendReady && !busy && !sendT.running);
+        showIf(sendLogsBtn, sendReady);
+        sendLogsBtn->setEnabled(sendReady && !busy && !sendT.running);
 
         updateTaskNote(sendT, sendSt, sendProb, "Report ID: " + sendT.result["id"].str());
         size_t fileCount = pullT.result["files"].size();
@@ -605,9 +585,8 @@ class ConsoleTab : public brls::Box
         // LSFG
         const Task& prevT = task("lsfg-preview");
         const Task& instT = task("lsfg-install");
-        desk::enable(lsfgShowBtn, prevT.ran && prevT.ok && !prevT.running);
-        desk::enable(lsfgInstallBtn,
-                     prevT.ran && prevT.ok && !prevT.running && !instT.running && !busy && ready);
+        lsfgShowBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running);
+        lsfgInstallBtn->setEnabled(prevT.ran && prevT.ok && !prevT.running && !instT.running && !busy && ready);
         if (instT.running || !instT.trouble.text.empty() || (instT.ran && instT.ok))
             updateTaskNote(instT, lsfgSt, lsfgProb, "Installed to lsfg/cache/ in the PKP2NX folder.");
         else
@@ -617,7 +596,7 @@ class ConsoleTab : public brls::Box
         bool built         = settingsAppBuilt();
         bool buildingApp   = running("build-app");
         const Task& pushST = task("push-settings");
-        desk::enable(pushSettingsBtn, !busy && built && !buildingApp && ready);
+        pushSettingsBtn->setEnabled(!busy && built && !buildingApp && ready);
         openSetupBtn->setVisibility(!built ? brls::Visibility::VISIBLE
                                            : brls::Visibility::INVISIBLE);
         updateTaskNote(pushST, settingsSt, settingsProb, "Copied.");
@@ -635,15 +614,10 @@ class ConsoleTab : public brls::Box
 
 } // namespace
 
-std::string consoleReason()
+std::string gui::consoleReason()
 {
     const std::string mode = activeModeId();
     return readinessReason(mode, mode == "folder" ? settings().via : "");
 }
 
-brls::View* makeConsoleTab()
-{
-    return new ConsoleTab();
-}
-
-} // namespace o2n::gui
+brls::View* gui::makeConsoleTab() { return new ConsoleTab(); }

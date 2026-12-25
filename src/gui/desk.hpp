@@ -11,10 +11,12 @@
 
 #include <cstdint>    // glyph codepoints
 #include <functional> // click and change handlers
+#include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
-union SDL_Event; // from SDL, only referred to
+struct SDL_Keysym; // from SDL, only referred to
 
 namespace o2n::desk
 {
@@ -34,7 +36,7 @@ NVGcolor accent(), accentHover(), onAccent();
 NVGcolor ok(), warn(), bad();
 // c with its opacity scaled by a
 NVGcolor alpha(NVGcolor c, float a);
-} // namespace color
+}
 
 // Spacing between things, in pixels.
 namespace gap
@@ -51,73 +53,142 @@ constexpr float caption = 12, body = 14, lead = 16, title = 22;
 // Shapes and measures of controls.
 constexpr float RADIUS            = 10; // corners of panels
 constexpr float CONTROL_RADIUS    = 7;  // corners of controls
-constexpr float CONTROL_HEIGHT    = 34;
+constexpr float CONTROL_HEIGHT    = 34; // of a button, a field, a tab
 constexpr float LINE_HEIGHT       = 20; // of running text
 constexpr float BUTTON_PAD        = gap::m; // left and right of a label
 constexpr float BUTTON_WIDTH      = 192;    // the usual button
 constexpr float BUTTON_WIDTH_WIDE = 2 * BUTTON_WIDTH + gap::s; // two and a gap
-constexpr float TAB_WIDTH         = 120;
-constexpr float TAB_WIDTH_WIDE    = BUTTON_WIDTH;
 constexpr float PAGE_MAX_WIDTH    = 1040; // a page's column
 
-// ---- the window ------------------------------------------------------------
+// ---- drawing ---------------------------------------------------------------
 
-// Once, after borealis has its fonts.
-void install();
+struct Area
+{
+    float x, y, w, h;
 
-// guard says whether the window may close now.
-void setCloseGuard(std::function<bool()> guard); // asked before closing
-void closeWindow();
+    Area inset(float by) const { return {x + by, y + by, w - 2 * by, h - 2 * by}; }
+    float middle() const { return y + h / 2.0f; }
+};
 
-bool dialogOpen();
-// What Escape does when no dialog or field takes it.
-void setEscapeHandler(std::function<void()> f);
+void fillBox(NVGcontext* vg, const Area& at, float radius, NVGcolor c);
+void strokeBox(NVGcontext* vg, const Area& at, float radius, float thick, NVGcolor c);
 
-// Per frame: before drawing the page, and what lies on top of it.
-void beginFrame(brls::View* root);
-void drawOverlay(NVGcontext* vg, brls::View* root);
+enum class Face
+{
+    Regular,
+    SemiBold,
+    Mono,  // fixed width
+    Icons, // the signs of namespace glyph
+};
+
+// Writes and measures in one font. What it changes in nanovg's state (and what
+// is changed while it lives) is put back at its end.
+class Pen
+{
+  public:
+    // As aligned here, y is the middle of a line.
+    Pen(NVGcontext* context, Face face, float size, int align = NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
+    Pen(const Pen&)            = delete;
+    Pen& operator=(const Pen&) = delete;
+    ~Pen() { nvgRestore(vg); }
+
+    void ink(NVGcolor c) { nvgFillColor(vg, c); }
+    void write(float x, float y, const std::string& s) { nvgText(vg, x, y, s.c_str(), nullptr); }
+    // Of the first `bytes` of a text.
+    float width(const std::string& s, size_t bytes) const
+    {
+        return nvgTextBounds(vg, 0, 0, s.c_str(), s.c_str() + bytes, nullptr);
+    }
+    float width(const std::string& s) const { return width(s, s.size()); }
+
+  private:
+    NVGcontext* vg;
+};
+
+// Views that draw themselves. borealis hands a place over as four numbers, with
+// a style and a frame that nothing here needs; theirs is only paint().
+class Drawn : public brls::View
+{
+  public:
+    void draw(NVGcontext* vg, float x, float y, float w, float h, brls::Style, brls::FrameContext*) final
+    {
+        paint(vg, {x, y, w, h});
+    }
+
+  protected:
+    virtual void paint(NVGcontext* vg, const Area& at) = 0;
+};
+
+// The same for a box, below and above what is in it.
+class DrawnBox : public brls::Box
+{
+  public:
+    using brls::Box::Box;
+    void draw(NVGcontext* vg, float x, float y, float w, float h, brls::Style look, brls::FrameContext* frame) final
+    {
+        paintUnder(vg, {x, y, w, h});
+        brls::Box::draw(vg, x, y, w, h, look, frame);
+        paintOver(vg, {x, y, w, h});
+    }
+
+  protected:
+    virtual void paintUnder(NVGcontext* vg, const Area& at) {}
+    virtual void paintOver(NVGcontext* vg, const Area& at) {}
+};
 
 // ---- focus and pointer -----------------------------------------------------
 
 // True once the keyboard is in use; only then is the focus ring drawn.
 bool focusVisible();
-void drawFocusRing(NVGcontext* vg, float x, float y, float w, float h, float radius);
 // Where borealis' focus is left while no control has it.
 void setParkingFocus(brls::View* v);
 bool hovered(brls::View* v); // the pointer is over v
 
-// A view with a tooltip.
+// The outermost view of a page or a dialog: it follows the pointer, and has the
+// tooltips over everything else.
+class Root : public DrawnBox
+{
+  public:
+    Root();
+
+  protected:
+    void paintUnder(NVGcontext* vg, const Area& at) override;
+    void paintOver(NVGcontext* vg, const Area& at) override;
+};
+
+// A view has one as a member. What may come after the view's end holds a watch on
+// it: that has expired by then.
+class Life
+{
+  public:
+    Life() = default;
+    Life(const Life&) = delete;
+    std::weak_ptr<const bool> watch() const { return lives; }
+
+  private:
+    std::shared_ptr<const bool> lives = std::make_shared<bool>(true);
+};
+
+// What can have a tooltip, beside being a view.
 struct Tipped
 {
-    virtual ~Tipped() = default;
     std::string tip; // empty: none
+
+    virtual ~Tipped(); // one that is shown goes with it
 };
 
 // ---- text and icons --------------------------------------------------------
 
-// The fonts.
-enum class Face
-{
-    Regular,
-    SemiBold,
-    Mono, // fixed width
-};
-
-// nanovg's handle of a font
-int fontId(Face f);
-
 // A label in one of our fonts.
-// Its size and colour are a Label's own.
 class Text : public brls::Label
 {
   public:
-    Text(const std::string& value, float size, NVGcolor c, Face face);
+    explicit Text(const std::string& value, float fontSize = size::body, NVGcolor c = color::text(),
+                  Face face = Face::Regular);
     void setFace(Face face);
 };
 
-// Makers of Text: the general one, and one per role.
-Text* text(const std::string& value, float size = size::body, NVGcolor c = color::text(),
-           Face face = Face::Regular);
+// The texts that have a role.
 Text* pageTitle(const std::string& value); // the large one atop a page
 Text* heading(const std::string& value);   // of a section
 Text* body(const std::string& value);      // running text
@@ -127,21 +198,20 @@ Text* caption(const std::string& value);   // small print
 std::string homeShort(const std::string& path);
 
 // A file path on one line, fitted to the room there is.
-// The whole path is in the tip when it is cut.
-class PathText : public brls::View, public Tipped
+// The whole of it is the tooltip.
+class PathText : public Drawn, public Tipped
 {
   public:
-    explicit PathText(const std::string& path = "", float size = size::body,
-                      NVGcolor c = color::text2());
-    void setPath(const std::string& path);
-    void setColor(NVGcolor c);
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+    explicit PathText(const std::string& path, float fontSize = size::body);
+    void setPath(const std::string& path) { tip = path; }
+
+    NVGcolor ink = color::text2();
+
+  protected:
+    void paint(NVGcontext* vg, const Area& at) override;
 
   private:
-    std::string path; // as given
-    float fontSize;
-    NVGcolor textColor;
+    const float fontSize;
 };
 
 // Codepoints of the icon font.
@@ -159,70 +229,65 @@ constexpr uint32_t BANG     = 0xe645;
 // moving around
 constexpr uint32_t BACK     = 0xe5c4;
 constexpr uint32_t CHEVRON  = 0xe5cc;
-constexpr uint32_t EXPAND   = 0xe5cf;
-constexpr uint32_t COLLAPSE = 0xe5ce;
 // the sections of the app
 constexpr uint32_t GAMES    = 0xe338;
 constexpr uint32_t SETUP    = 0xe869;
 constexpr uint32_t CONSOLE  = 0xe1e0;
 constexpr uint32_t ACTIVITY = 0xe896;
 constexpr uint32_t SETTINGS = 0xe8b8;
-// actions
-constexpr uint32_t FOLDER   = 0xe2c7;
-constexpr uint32_t DOWNLOAD = 0xf090;
-constexpr uint32_t REFRESH  = 0xe5d5;
-} // namespace glyph
+}
 
 // Draws one glyph centred on (cx, cy).
 void drawGlyph(NVGcontext* vg, uint32_t codepoint, float cx, float cy, float size, NVGcolor c);
 
-// A view that is one glyph.
-class Icon : public brls::View, public Tipped
+// A square with one glyph as large as itself.
+class Icon : public Drawn
 {
   public:
-    Icon(uint32_t codepoint, float size, NVGcolor c);
+    Icon(uint32_t codepoint, float side, NVGcolor c);
     void setIcon(uint32_t codepoint, NVGcolor c); // another glyph
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+
+  protected:
+    void paint(NVGcontext* vg, const Area& at) override;
 
   private:
-    uint32_t codepoint;
-    float iconSize;
-    NVGcolor iconColor;
+    uint32_t sign;
+    NVGcolor ink;
 };
 
 // ---- things to click -------------------------------------------------------
 
-// The base of all of them: a box that runs onClick.
-// onClick runs after the frame, as it may remove views.
-class Pressable : public brls::Box, public Tipped
+// The base of all of them: a row with an action, what is in it centred.
+// It runs after the frame, as it may remove views.
+class Pressable : public DrawnBox, public Tipped
 {
   public:
-    explicit Pressable(std::function<void()> onClick = {});
-    ~Pressable() override;
-    // replaces the handler
-    void setOnClick(std::function<void()> f)
-    {
-        onClick = std::move(f);
-    }
-    virtual void setEnabled(bool on);
+    explicit Pressable(std::function<void()> action);
+    void setEnabled(bool on);
     bool isEnabled() const
     {
         return enabled;
     }
     void click(); // as if the user had
-    // No clicks for that long, for a button that just took another's place.
-    void hold(double seconds);
+    // For one that just took another's place under the pointer: it takes no
+    // clicks for a moment.
+    void settle();
 
   protected:
-    void allow(bool on); // enabled and what follows from it
+    // How it shows that it is on or off: dimmed as a whole, unless it knows better.
+    virtual void enabledChanged();
+    // Where the focus ring goes for a control in this place.
+    virtual Area ringed(const Area& at) const { return at; }
+    void paintOver(NVGcontext* vg, const Area& at) override;
+
     bool enabled = true;  // takes clicks
     bool pressed = false; // button held down on it
-    std::function<void()> onClick;
 
   private:
-    void clickSoon();     // run onClick after this frame
-    double heldUntil = 0; // see hold()
+    void clickSoon(); // after this frame
+    std::function<void()> action;
+    double settled = 0; // when it takes clicks, see settle()
+    Life life;
 };
 
 // How much a button stands out.
@@ -230,7 +295,6 @@ enum class Kind
 {
     Primary,   // the page's main action
     Secondary, // the usual one
-    Ghost,     // no box
     Danger,    // destroys something
 };
 
@@ -239,42 +303,44 @@ enum class Kind
 class Button : public Pressable
 {
   public:
-    Button(const std::string& label, Kind kind, std::function<void()> onClick);
+    Button(const std::string& label, Kind kind, std::function<void()> action);
     void setLabel(const std::string& label);
     void setKind(Kind kind);
-    void setEnabled(bool on) override; // greys it too
-    void setSelected(bool on);         // the chosen one of a group
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+
+  protected:
+    // Its colours; without one that part is left out.
+    struct Look
+    {
+        NVGcolor words;
+        std::optional<NVGcolor> fill = {}, border = {};
+    };
+    virtual Look look(bool over) const; // over: the pointer is
+    void enabledChanged() override { showWords(); }
+    void showWords(); // the label in its colour
+    void paintUnder(NVGcontext* vg, const Area& at) override;
+
+    Text* label;
 
   private:
-    friend class Segmented;
-    void joinGroup(float width); // becomes a part of a Segmented
-    void restyle();              // colours from the state
-    void fit();                  // width from the label
-    Text* label;
+    void fit(); // width from the label
     Kind kind;
-    bool selected = false;
-    bool inGroup  = false; // part of a Segmented
 };
 
-// A new button, and switching one on or off.
 Button* button(const std::string& label, Kind kind, std::function<void()> onClick);
-void enable(Button* b, bool on);
 
-// Buttons side by side, wrapping onto further lines.
-// All its buttons get the same width.
-class ButtonRow : public brls::Box
+// Buttons side by side, wrapping onto further lines. It keeps the height for so
+// many of them, there or not.
+class ButtonRow : public DrawnBox
 {
   public:
-    explicit ButtonRow(int cells = 0);
-    void add(brls::View* b);
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+    explicit ButtonRow(int places);
+
+  protected:
+    void paintUnder(NVGcontext* vg, const Area& at) override;
 
   private:
     void keepLines(int lines); // height for that many
-    int cells;                 // places it holds open, filled or not
+    int places;
     float laidFor = -1;        // width last laid out for
 };
 
@@ -288,12 +354,13 @@ class Check : public Pressable
     {
         return checked;
     }
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+
+  protected:
+    Area ringed(const Area& at) const override;
+    void paintUnder(NVGcontext* vg, const Area& at) override;
 
   private:
     bool checked;
-    std::function<void(bool)> onChange; // after a click
 };
 
 // A clickable entry of a list; its content is added to it as to a box.
@@ -301,9 +368,11 @@ class Check : public Pressable
 class Row : public Pressable
 {
   public:
-    explicit Row(std::function<void()> onClick);
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+    using Pressable::Pressable;
+
+  protected:
+    Area ringed(const Area& at) const override { return at.inset(1.0f); }
+    void paintUnder(NVGcontext* vg, const Area& at) override;
 };
 
 // One of several, as joined buttons.
@@ -316,7 +385,8 @@ class Segmented : public brls::Box
     void setEnabled(bool on);
 
   private:
-    std::vector<Button*> buttons;       // one per label
+    class Part;
+    std::vector<Part*> parts;           // one per label
     int chosen;                         // index of the selected one
     std::function<void(int)> onChange;
 };
@@ -341,47 +411,50 @@ struct EditLine
 
 // The field a line is typed into.
 // The editing itself is EditLine's.
-class TextField : public brls::View
+class TextField : public Drawn
 {
   public:
     explicit TextField(const std::string& placeholder = "");
     ~TextField() override;
-    void setText(const std::string& value);
+    void setText(const std::string& text); // not while it is typed into
     const std::string& getText() const
     {
         return line.text;
     }
     void setSecret(bool secret); // show dots, as for a password
     void setPlaceholder(const std::string& text); // grey hint when empty
-    void onCommit(std::function<void(const std::string&)> f); // edit kept
-    void onEnter(std::function<void()> f);                    // Enter pressed
-    void setEnabled(bool on);
-    // Editing starts at the click, and ends keeping the text or not.
+    void setEnabled(bool on); // off ends the typing, too
+
+    // Told after the frame: the text, once typing has changed it, and Enter.
+    std::function<void(const std::string&)> onCommit;
+    std::function<void()> onEnter;
+
+    // Typing starts at the click. It ends with the text as it is then, or as it was.
     void beginEdit(float clickX = -1); // < 0: no click
-    void endEdit(bool keep);
-    bool isEditing() const;
-    // Input while editing: a key, and typed characters.
-    bool handleKey(const SDL_Event& e); // true: used up
-    void handleText(const char* utf8);
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+    void keep();
+    void undo();
+    // While it is typed into: a key, and characters.
+    void key(const SDL_Keysym& key);
+    void type(const std::string& characters);
+
+  protected:
+    void paint(NVGcontext* vg, const Area& at) override;
 
   private:
     static constexpr float TEXT_INSET = 10; // from the field's left edge
+    bool typing() const;
+    bool leave();                 // gives up the keyboard; false if it does not have it
     std::string shown() const;    // the text, or dots
     size_t caretFromX(float x);   // byte position under a click
     void drawLine(NVGcontext* vg, float left, float middle, float room);
     void paste();                 // from the clipboard
-    void leave();                 // gives up the keyboard
+    void copyAll() const;         // to it; never a secret
 
     EditLine line;
-    std::string before, placeholder; // before: the text Escape restores
-    bool secret  = false;
-    bool enabled = true;  // takes clicks
+    std::string placeholder;
+    bool secret = false, enabled = true;
     float scroll = 0; // text shifted left by this much
     float lastX  = 0; // x of the last draw
-    std::function<void(const std::string&)> commit;
-    std::function<void()> enter;
 };
 
 // A path to type, with a Browse button beside it.
@@ -400,28 +473,17 @@ class PathField : public brls::Box
 
 // ---- progress --------------------------------------------------------------
 
-class ProgressBar : public brls::View
-{
-  public:
-    ProgressBar();
-    void setFraction(float f); // 0 to 1, negative: unknown
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
-
-  private:
-    float fraction = 0;
-};
-
 // What is going on, as text, or as a bar with a line of text.
-class StatusLine : public brls::View, public Tipped
+class StatusLine : public Drawn, public Tipped
 {
   public:
     explicit StatusLine(int lines = 1);
     void clear();
     void setText(const std::string& text, NVGcolor c);
     void setProgress(float fraction, const std::string& text);
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+
+  protected:
+    void paint(NVGcontext* vg, const Area& at) override;
 
   private:
     int lines;          // the most lines of text
@@ -433,52 +495,63 @@ class StatusLine : public brls::View, public Tipped
 
 // ---- layout ----------------------------------------------------------------
 
-// Plain boxes and fillers.
-brls::Box* vbox();
+// Plain boxes, and what goes between things in them.
+brls::Box* vbox();     // a column, its things as wide as itself
 brls::Box* hbox();
 brls::Box* panel();    // a box with the panel look
 brls::View* spacer();  // takes the room left
-brls::View* divider(); // a thin line
+brls::View* rule(float width = brls::View::AUTO, float height = 1); // a thin line
 
-// Adds v; before is the gap to the view above it, if any.
-void add(brls::Box* box, brls::View* v, float before = 0);
-// Removes the box's views, but keep.
-void clear(brls::Box* box, brls::View* keep = nullptr);
+// Puts v at the end of the box; before is the gap to the view above it (or at
+// its left), if any. Gives v back.
+void append(brls::Box* box, brls::View* v, float before);
+template <class V>
+V* add(brls::Box* box, V* v, float before = 0)
+{
+    append(box, v, before);
+    return v;
+}
+// Removes and destroys the box's views. A focus among them goes to `next`, or
+// is parked.
+void clear(brls::Box* box, brls::View* next = nullptr);
 
-// A page: a fixed header above a scrolling column.
+// A page, made in the empty box of its tab: a fixed header above a scrolling
+// column.
 struct Page
 {
-    brls::View* root;
-    brls::Box* header;
-    brls::Box* column;
-    brls::ScrollingFrame* scroller;
+    // stickToEnd: keep the end in view as content is added.
+    explicit Page(brls::Box* tab, bool stickToEnd = false, float maxWidth = PAGE_MAX_WIDTH);
+
+    brls::Box *header, *column;
+    brls::ScrollingFrame* scroller; // around the column
 };
 
-// stickToEnd: keep the end in view as content is added.
-Page page(bool stickToEnd = false, float maxWidth = PAGE_MAX_WIDTH);
-
-// What pageHead() puts into a header.
+// What a page's header has in it.
 struct PageHead
 {
-    brls::View* back;   // the back button
+    PageHead(brls::Box* header, const std::string& title);
+    void addBack(std::function<void()> action, const std::string& tip); // an arrow before the title
+    void addMeta(); // a second line, small
+
+    brls::View* back = nullptr;
     Text* title;
     brls::Box* actions; // room for buttons at the right
-    Text* meta;         // a second line, with withMeta
+    Text* meta = nullptr;
+
+  private:
+    brls::Box *header, *line;
 };
 
-PageHead pageHead(brls::Box* header, const std::string& title, bool withMeta = false,
-                  std::function<void()> back = {}, const std::string& backTip = "");
-
 // Two boxes, beside each other from breakpoint on, else side under main.
-// main is the first of the two.
-class Columns : public brls::Box
+class Columns : public DrawnBox
 {
   public:
-    Columns(float breakpoint, float sideWidth = 0, float stackGap = 24);
-    brls::Box* main;
-    brls::Box* side;
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
-              brls::FrameContext* ctx) override;
+    explicit Columns(float breakpoint, float sideWidth = 440, float stackGap = gap::xl);
+
+    brls::Box *const main, *const side;
+
+  protected:
+    void paintUnder(NVGcontext* vg, const Area& at) override;
 
   private:
     void arrange(bool wide);
@@ -490,12 +563,9 @@ class Columns : public brls::Box
 class Stack : public brls::Box
 {
   public:
-    Stack();
-    void addPage(brls::View* v);
-    void showPage(size_t i); // in the order added
-
-  private:
-    std::vector<brls::View*> pages;
+    // The first gives the size, so it is the tallest.
+    explicit Stack(const std::vector<brls::View*>& pages);
+    void showPage(size_t i);
 };
 
 // ---- dialogs ---------------------------------------------------------------
@@ -520,10 +590,26 @@ struct Dialog
 };
 
 // The dialogs most pages need: a question, a message to acknowledge, a line to type.
+// What to be careful about before a yes.
+enum class Care
+{
+    None,     // Enter alone means yes
+    Think,    // only the button does
+    Destroys, // the same, and it is red
+};
 void confirm(const std::string& title, const std::string& message, const std::string& yes,
-             std::function<void()> onYes, bool danger = false, bool enterYes = true);
+             std::function<void()> onYes, Care care = Care::None);
 void alert(const std::string& title, const std::string& message);
 void ask(const std::string& title, const std::string& current, const std::string& ok,
          std::function<void(const std::string&)> done);
+
+
+// ---- the window ------------------------------------------------------------
+
+// Once, after borealis has its fonts and before the first page.
+// `closing` is asked before the window closes: a question if that needs one, and
+// then the window closes with its yes. `escape` is what Escape does when no dialog
+// or field takes it.
+void install(std::function<std::optional<Dialog>()> closing, std::function<void()> escape);
 
 } // namespace o2n::desk

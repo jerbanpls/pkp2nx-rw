@@ -23,7 +23,7 @@ int main(int argc, char** argv)
     int bad = 0;
     for (int i = 3; i < argc; i++) {
         std::string why;
-        std::string out = icon::fileFor(argv[i], dir, "game" + std::to_string(i), "", ffmpeg, why);
+        std::string out = icon::fileFor(argv[i], {dir, "game" + std::to_string(i), ""}, ffmpeg, why);
         if (out.empty()) {
             std::printf("FAIL %s: %s\n", argv[i], why.c_str());
             bad++;
@@ -38,11 +38,11 @@ int main(int argc, char** argv)
         bad += !problem.empty();
     }
     std::string why;
-    std::string none = icon::fileFor(argv[3], dir, "nofff", "", "", why);
+    std::string none = icon::fileFor(argv[3], {dir, "nofff", ""}, "", why);
     bool advice = none.empty() && why.find("Save the picture as JPG or PNG") != std::string::npos;
     std::printf("%s no ffmpeg: %s\n", advice ? "OK" : "FAIL", why.c_str());
     bad += !advice;
-    std::string missing = icon::fileFor(argv[3], dir, "nofff", "", "/nonexistent/ffmpeg", why);
+    std::string missing = icon::fileFor(argv[3], {dir, "nofff", ""}, "/nonexistent/ffmpeg", why);
     advice = missing.empty() && why.find("ffmpeg was not found") != std::string::npos;
     std::printf("%s ffmpeg not there: %s\n", advice ? "OK" : "FAIL", why.c_str());
     bad += !advice;

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "json.hpp"
+#include "signal.hpp"
 
 #include <deque>
 #include <functional>
@@ -34,11 +35,12 @@ struct LogLine
 std::string redact(const std::string& text);
 void addLog(LogLevel level, const std::string& text);
 void clearLog();
-void setLogListener(std::function<void()> listener);
 const std::deque<LogLine>& logLines();
+Signal<>& logChanged(); // told after each change
 
 // ---- What the app keeps in desktop.ini ----
 
+// As text, as they are typed; empty means that nothing was chosen.
 struct Settings
 {
     // The checkout in use, those confirmed by hand, and the Python that runs them.
@@ -57,10 +59,10 @@ struct Settings
     std::string keys;
     std::string work;
     std::string output;
-    std::string threads;
-    std::string memory;
-    std::string bestOfTwo;
-    std::string fixPack;
+    std::string threads, memory;    // numbers; the memory in GiB
+    std::string bestOfTwo, fixPack; // "on"
+
+    // "off" leaves the experimental games out of the list.
     std::string experimental;
 
     // Updates. The check at start runs only with autoUpdate "on"; empty is off.
@@ -71,17 +73,18 @@ struct Settings
     std::string view;
 };
 
+// The ones in use. Whoever changes one saves them.
 Settings& settings();
 std::string settingsFile();
-void loadSettings();
-bool saveSettings(std::string* error = nullptr);
+Settings readSettings();
+std::string saveSettings(); // why it failed, or nothing
 
 // ---- Folders and programs ----
 
-std::string appDir();
+std::string appDir(); // where the program is
 std::string dataDir();
-std::string fetcherPath();
-std::vector<std::string> pythonCommand();
+std::string helperFile(const std::string& name); // one of the app's own engine folder; "" when it is not there
+std::vector<std::string> pythonCommand();        // the one chosen, or the system's
 std::string ffmpegProgram();
 
 // ---- Checkouts ----
@@ -100,10 +103,16 @@ void trustCheckout(const std::string& repo);
 
 // ---- The version that comes with the app ----
 
-std::string payloadDir();
-std::string payloadRepo();
-std::string payloadCommit();
-std::string payloadCheckout();
+// What payload.json says of it. All is empty in an app that brings none.
+struct Payload
+{
+    std::string dir;      // where it is
+    std::string repo;     // "owner/name" on GitHub
+    std::string commit;   // whole, or none
+    std::string checkout; // the folder it is unpacked to, one for each version
+    std::string python;   // the folder of its Python, by name
+};
+const Payload& payload(); // read once
 bool bundledToolsReady();
 
 // ---- Commands of the engine and of the download helper ----
@@ -128,27 +137,30 @@ struct Call
     std::function<void(const Trouble&)> onTrouble;
     std::function<void(bool ok)> onEnd;
 
-    // For run() itself: the checkout it is for, and the command line of a background query,
-    // which goes into the log only when there is something to say about it.
-    std::string repo;
+    // For run() itself: the command line of a background query, which goes into the log only
+    // when there is something to say about it.
     std::shared_ptr<std::string> unlogged;
 };
 
-// Both give the command's number, 0 when it could not start.
-int run(const std::vector<std::string>& args, Call call);
-int runFetch(const std::vector<std::string>& args, Call call);
+// What a command is for: the engine of the checkout, or the app's own download helper.
+enum class Program
+{
+    Engine,
+    Fetcher,
+};
 
-int running();
+// Gives the command's number, 0 when it could not start: then the call was told already.
+int run(Program program, const std::vector<std::string>& args, Call call);
+
+int running(); // how many there are
 void stop(int id);
-void stopAll();
-// Ends everything and waits for it, before the app quits.
-void shutdown();
-// The callbacks of commands started before this are not called any more.
-void forgetViews();
+// Stops all of them, tells nobody any more how they went, and forgets the greeting: another
+// checkout is chosen, or it is the end.
+void abandonAll();
+void shutdown(); // the end: that, and waits for them
 
-// The engine's greeting, and the minor number of the protocol it gave.
+// The engine's greeting: what it is and can do. Null until a command of the present checkout ran.
 const json::Value& hello();
-void forgetHello();
-int protocolMinor();
+int protocolMinor(); // of the protocol it speaks, 1.x
 
 } // namespace o2n::gui

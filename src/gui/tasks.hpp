@@ -4,6 +4,7 @@
 
 #include "engine.hpp"
 #include "json.hpp"
+#include "signal.hpp"
 
 #include <functional>
 #include <string>
@@ -12,29 +13,35 @@
 namespace o2n::gui
 {
 
+// How far a task is, as it says itself.
+struct Progress
+{
+    std::string text; // what it does now
+    std::string unit; // of the two numbers: "bytes", "files"
+    std::string left; // the time, in words
+    double done = 0, total = 0;
+
+    float share() const { return total > 0 ? static_cast<float>(done / total) : -1.0f; } // -1: not known
+};
+
 // One piece of work the pages watch: an engine command, a download, or a step of the app's own.
 struct Task
 {
     // Where it stands.
     bool running   = false;
     bool stopAsked = false;
+    Progress progress;
     // How it ended, once it ran.
     bool ran                    = false;
     bool ok                     = false;
     unsigned long long finished = 0;
     Trouble trouble; // when not ok
     json::Value result;
-    // How far it is.
-    double done  = 0.0;
-    double total = 0.0;
-    std::string unit;
-    std::string text;
-    std::string left;
 };
 
 // ---- Asking about a task (its key names it) ----
 
-const Task& task(const std::string& key);
+const Task& task(const std::string& key); // good to keep until resetTasks
 bool running(const std::string& key);
 bool anyRunning(const std::string& prefix);
 std::vector<std::string> runningWork();
@@ -43,30 +50,32 @@ bool cardBusy();
 
 // ---- Starting and ending ----
 
-void startTask(const std::string& key, const std::vector<std::string>& args,
-               std::function<void(const Task&)> then = {});
-void startFetchTask(const std::string& key, const std::vector<std::string>& args,
-                    std::function<void(const Task&)> then = {});
-// Work the app does itself. The number that begin gives is for end; 0 means that the task runs
-// already. Without a code in `trouble` it went well. End returns false when all tasks were reset
-// since, so that nobody waits for this one.
-unsigned long long beginLocalTask(const std::string& key, const std::string& text);
-bool endLocalTask(const std::string& key, unsigned long long number, const Trouble& trouble = {});
+// `then` comes when it has ended, well or not. A task that runs is not started twice.
+using AfterTask = std::function<void(const Task&)>;
+void startTask(const std::string& key, const std::vector<std::string>& args, const AfterTask& then = {},
+               Program program = Program::Engine);
 void stopTask(const std::string& key);
+// Another checkout: ends and forgets all of them.
 void resetTasks();
 
-// Calls f with a task's key when it changes, for as long as this object lives.
-class TaskListener
+// Work the app does itself, as a task that starts with this object and runs until end().
+class LocalTask
 {
   public:
-    explicit TaskListener(std::function<void(const std::string& key)> f);
-    TaskListener(const TaskListener&)            = delete;
-    TaskListener& operator=(const TaskListener&) = delete;
-    ~TaskListener();
+    LocalTask(const std::string& key, const std::string& text);
+    explicit operator bool() const { return run != 0; } // false: a task of that key ran already
+    // It went well unless there is a trouble. False when all tasks were reset since, so that
+    // nobody waits for this one.
+    bool end(const Trouble& trouble = {}) const;
 
   private:
-    int id;
+    std::string key;
+    unsigned long long run = 0;
 };
+
+// Told the key of a task that changed; an empty one when all did.
+using TaskListener = Signal<std::string>::Ear;
+Signal<std::string>& tasksChanged();
 
 // ---- What the pages ask of the engine ----
 
@@ -74,8 +83,8 @@ void refreshDoctor();
 // One of the doctor's checks; an empty value when it told of none like that.
 const json::Value& doctorCheck(const std::string& id);
 void refreshGames();
+void refreshAll(); // both
 void refreshGame(const std::string& folder);
-void watchShaders(const std::string& folder);
 void buildShaders(const std::string& folder);
 
 } // namespace o2n::gui
