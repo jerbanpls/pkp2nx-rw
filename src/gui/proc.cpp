@@ -336,7 +336,7 @@ std::string Process::start(const Command& command)
     for (const int end : ends)
         fcntl(end, F_SETFD, FD_CLOEXEC);
 
-    pid_t child           = -1;
+    pid_t child = -1;
     const std::string why = spawnProgram(command, ends[1], child);
     // Only the program writes into the pipe, so that its end shows here.
     close(ends[1]);
