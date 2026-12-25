@@ -747,8 +747,8 @@ static bool run_frame(const DkFence *before, DkFence *done, const DkImage **gen)
     const uint32_t s = take();
     DkCmdBuf cb = g.cb;
     dkCmdBufWaitFence(cb, const_cast<DkFence *>(before));
-    /* The game's queue drew the history image. Descriptors are new after a resize. */
-    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+    /* The game's queue drew the history image. */
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image);
     auto *ts = reinterpret_cast<volatile uint64_t *>(
         static_cast<uint8_t *>(dkMemBlockGetCpuAddr(g.data)) + g.o_ts + s * 32u);
     ts[0] = ts[1] = ts[2] = ts[3] = 0;
@@ -759,6 +759,8 @@ static bool run_frame(const DkFence *before, DkFence *done, const DkImage **gen)
                                      dkMemBlockGetGpuAddr(g.desc_mem) +
                                          g.desc.image_descriptors * sizeof(DkImageDescriptor),
                                      backend::sampler_descriptor_count);
+    /* The descriptors are new after a resize. */
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
     const auto &dispatches = g.cache.graph.dispatches;
     if (g.frame < g.waves.size() && g.waves[g.frame].size() == dispatches.size()) {
         bool wait = false;
@@ -822,8 +824,9 @@ static bool run_frame(const DkFence *before, DkFence *done, const DkImage **gen)
             emit(b, s);
         }
     }
-    /* The last dispatches are over before the time is taken and done is signaled. */
-    dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+    /* The last dispatches are over before the time is taken and done is signaled,
+       and whoever samples the new picture sees all of it. */
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Image);
     dkCmdBufReportCounter(cb, DkCounter_Timestamp, ts_gpu + 16);
     dkCmdBufSignalFence(cb, done, true);
     dkCmdBufSignalFence(cb, &g.fence[s], false);
