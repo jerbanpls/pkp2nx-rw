@@ -6,14 +6,14 @@ geometry shaders must forward."""
 import contextlib
 import json
 import os
-import re
 import struct
 
 from o2n_shb_files import put_text, read_json, read_note
+from o2n_shb_store import KEY
 
-KEY = re.compile(r"[0-9a-f]{16}")
-NVN2_STAGE_INDEX = {"vs": 0, "hs": 1, "ds": 2, "gs": 3, "ps": 4}
-NVN2_STAGE_BANK = 25
+# The constant bank in which a graphics stage of NVN2 finds the buffers pushed for it.
+STAGE_BANK = {"vs": 25, "hs": 26, "ds": 27, "gs": 28, "ps": 29}
+# The program header ahead of a graphics shader's instructions, as far as it is read here.
 SPH_SIZE = 0x50
 
 
@@ -100,7 +100,7 @@ def new_job(opts, key, stage, control, code_len):
     if stage == "cs":
         job.update(compute_fields(control))
     else:
-        job["stage_bank"] = NVN2_STAGE_BANK + NVN2_STAGE_INDEX[stage]
+        job["stage_bank"] = STAGE_BANK[stage]
         geometry_fields(opts, job, control)
     return job
 

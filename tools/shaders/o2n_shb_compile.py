@@ -66,7 +66,9 @@ class Compiler:
         self.kept = 0
         self.kept_lock = threading.Lock()
         self.env = dict(os.environ)
-        self.env.setdefault("UAM_RA_RETRIES", "16")
+        # How often uam may spill registers and try again. It stops at the first round that
+        # works, so a high limit changes no shader that compiles with a lower one.
+        self.env.setdefault("UAM_RA_RETRIES", "64")
         fixed_layout = sys.platform.startswith("linux") and shutil.which("setarch")
         self.prefix = ["setarch", "-R"] if fixed_layout else []
         self.open = OpenUams(opts.guard, self.prefix + [opts.uam], self.env, opts.timeout)

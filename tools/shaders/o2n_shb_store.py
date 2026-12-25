@@ -22,7 +22,7 @@ import threading
 FOLDER = "store"
 PICK_NAME = "pick.txt"  # in a second version: the keys whose modules are taken
 DIGITS = "0123456789abcdef"
-KEY = re.compile(r"[0-9a-f]{16}")
+KEY = re.compile("[0-9a-f]{16}")  # a shader's name
 # What is kept of a shader: its GLSL (gzipped), the translator's bindings, the
 # module uam made of it, and how that compile went.
 GLSL, NOTE, MODULE, RESULT = range(4)
