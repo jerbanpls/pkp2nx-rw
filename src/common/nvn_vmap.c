@@ -14,10 +14,10 @@ const char *o2n_vmap_refusal(int64_t voff, uint64_t size, uint64_t vsize,
                              bool has_phys, int64_t poff, uint64_t psize)
 {
     if (!size || !fits(voff,size,vsize) || (has_phys && !fits(poff,size,psize)))
-        return "outside the virtual or the physical pool, or empty";
+        return "outside of its pool, or empty,";
     const uint64_t mask=O2N_VMAP_PAGE-1;
     if (((voff|size)&mask) || (has_phys && (poff&mask)))
-        return "not whole 64 KiB pages (smaller pages are not mapped on the Switch 1 backend)";
+        return "not made of whole 64 KiB pages";
     return NULL;
 }
 
