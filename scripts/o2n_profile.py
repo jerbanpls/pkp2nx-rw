@@ -242,13 +242,6 @@ def where_local(path):
     return _local_file(path) or path
 
 
-def local_exefs(path):
-    """The dump's exefs folder as local.ini has it, or ""."""
-    file = _local_file(path)
-    rows = _text_of(file).splitlines() if file else []
-    return next((value for key, value in map(_split, rows) if key == "exefs"), "")
-
-
 # --- versions ---
 
 # "<folder>:<version>": reads that profile for that version whatever local.ini
@@ -378,7 +371,8 @@ def local_version(path):
     """The version of the dump named in local.ini (None without versions/)."""
     if not versions(path):
         return None
-    return version_for(path, local_exefs(path))
+    rows = map(_split, _text_of(_local_file(path)).splitlines())
+    return version_for(path, next((value for key, value in rows if key == "exefs"), ""))
 
 
 def chosen_version(path):

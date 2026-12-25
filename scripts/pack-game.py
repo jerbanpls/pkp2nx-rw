@@ -564,9 +564,9 @@ def _choose_icon(prof):
 
 def _place_icon(work, icon):
     """Puts the icon into control/, in the one language that stands for all."""
-    if not os.path.isfile(icon):
+    picture = _bytes_of(icon)
+    if picture is None:
         die("icon %s not found" % icon)
-    picture = Path(icon).read_bytes()
     why = icon_problem(picture)
     if why:
         die("icon %s is %s; convert it, for example: %s" % (icon, why, CONVERT))

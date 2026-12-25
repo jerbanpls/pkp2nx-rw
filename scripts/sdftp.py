@@ -197,9 +197,8 @@ def push_aoc(card, prof, full):
     return sdftp_romfs.push_addons(card, found, full)
 
 
-def push_ini(card, profile):
-    folder, text = ini_text(profile)
-    card.put_bytes(text, "%s/games/%s/game.ini" % (card.home, folder))
+def push_ini(card, profile, prof):
+    card.put_bytes(ini_text(profile)[1], game_folder(card, prof) + "/game.ini")
 
 
 def push_code(card, profile, prof):
@@ -214,7 +213,7 @@ def cmd_push_game(card, profile, prof):
     sdftp_game.check_swap_targets(profile)
     sdftp_game.check_dump(profile, prof)
     push_code(card, profile, prof)
-    push_ini(card, profile)
+    push_ini(card, profile, prof)
     for key, push in ("shader_pack", sdftp_game.push_pack), ("movie_pack", sdftp_game.push_movies):
         pack = prof.get(key)
         if pack and os.path.isfile(os.path.expanduser(pack)):
@@ -232,10 +231,10 @@ def cmd_push_code(card, profile, prof):
     push_code(card, profile, prof)
 
 
-@command("push-ini", "<profile>", (1,))
-def cmd_push_ini(card, profile):
+@of_profile("push-ini")
+def cmd_push_ini(card, profile, prof):
     sdftp_game.check_swap_targets(profile)
-    push_ini(card, profile)
+    push_ini(card, profile, prof)
 
 
 @command("push-nsp", "<profile>", (1,))
@@ -294,7 +293,7 @@ def cmd_stage_romfs(_card, *words):
         die("usage: stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]")
     profile, way = words
     sdftp_game.check_dump(profile, read_profile(profile))
-    on_card(way, tmpdir or TMPDIR, COMMANDS["push-romfs"], [profile] + ["--full"] * full)
+    on_card(way, tmpdir or TMPDIR, cmd_push_romfs, [profile] + ["--full"] * full)
 
 
 @command("push-exefs")
