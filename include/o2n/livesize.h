@@ -27,9 +27,12 @@ typedef struct {
     uint64_t downs, ups;             /* changes */
 } O2nLiveSize;
 
-/* floor fw x fh */
-void o2n_live_init(O2nLiveSize *l, uint32_t rw, uint32_t rh,
-                   uint32_t fw, uint32_t fh, uint32_t sw, uint32_t sh);
+typedef struct {
+    uint32_t w, h;
+} O2nLiveDim;
+
+/* 0 steps, and so off, if there is nothing between the two sizes */
+void o2n_live_init(O2nLiveSize *l, O2nLiveDim largest, O2nLiveDim floor, O2nLiveDim step);
 uint64_t o2n_live_size(const O2nLiveSize *l); /* current size, packed */
 /* note a frame's GPU time; true when the size changed */
 bool o2n_live_note(O2nLiveSize *l, uint64_t ns, uint64_t budget_ns,

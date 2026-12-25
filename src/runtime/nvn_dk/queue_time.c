@@ -879,8 +879,9 @@ static bool cs_repeat(const NvnReplayState *rs, const uint32_t *values, uint32_t
     cs_targets(&rs->rt.last, &targets);
     const bool had_one = g_cs.armed;
     const DkScissor *sc = &rs->view.scissor0;
-    const bool same = o2n_cs_clear(&g_cs, &targets, sizeof(targets), values, n * sizeof(*values),
-                                   true, sc->x, sc->y, sc->width, sc->height);
+    const O2nClearArea area = {sc->x, sc->y, sc->width, sc->height};
+    const bool same =
+        o2n_cs_clear(&g_cs, &targets, sizeof(targets), values, n * sizeof(*values), area);
     if (same) {
         g_cs_skipped++;
     } else {

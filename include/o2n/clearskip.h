@@ -11,6 +11,11 @@
 #define O2N_CS_TARGETS_MAX 256u
 #define O2N_CS_VALUES_MAX  32u
 
+/* A cleared rectangle: its corner and size. */
+typedef struct {
+    uint32_t x, y, w, h;
+} O2nClearArea;
+
 /* The last clear that was sent. */
 typedef struct {
     bool armed; /* there is one, and nothing was drawn since */
@@ -18,16 +23,14 @@ typedef struct {
     /* Bytes used of the two copies below, then the copies. */
     uint32_t targets_size, values_size;
     uint8_t targets[O2N_CS_TARGETS_MAX], values[O2N_CS_VALUES_MAX];
-
-    /* The cleared rectangle: from (x0, y0) up to, not including, (x1, y1). */
-    uint64_t x0, y0, x1, y1;
+    O2nClearArea area;
 } O2nClearSkip;
 
 /* Something may have written the targets: forget the clear. */
 void o2n_cs_reset(O2nClearSkip *s);
 /* The game binds render targets; keeps the clear only if they are the same. */
 void o2n_cs_bind(O2nClearSkip *s, const void *targets, uint32_t size);
-/* A clear is asked for: true if it can be left out, else it is noted. */
+/* A clear is asked for: true if it can be left out, else it is noted. When it
+   is not known what is cleared, call o2n_cs_reset instead. */
 bool o2n_cs_clear(O2nClearSkip *s, const void *targets, uint32_t targets_size, const void *values,
-                  uint32_t values_size, bool have_scissor, uint32_t x, uint32_t y, uint32_t w,
-                  uint32_t h);
+                  uint32_t values_size, O2nClearArea area);

@@ -148,7 +148,8 @@ static void ovl_line(uint32_t *px, uint32_t row, const char *text, uint32_t ink,
     cells[OVL_COLS] = 0;
     memcpy(cells, text, o2n_strnlen(text, OVL_COLS));
     const uint32_t y = row * O2N_GLYPH_H;
-    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, y, cells, &g_ovl.font, ink, paper);
+    const O2nCanvas strip = {px, OVL_W, OVL_W, OVL_H};
+    o2n_draw_text(&strip, 0, y, cells, &g_ovl.font, ink, paper);
 }
 
 static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
@@ -298,7 +299,8 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     static uint32_t text[O2N_GLYPH_H][W];
     char t[BIS_COLS + 1];
     o2n_snprintf(t, sizeof(t), "P %-4u", phase);
-    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
+    const O2nCanvas label = {&text[0][0], W, W, O2N_GLYPH_H};
+    o2n_draw_text(&label, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
     for (uint32_t y = 0; y < BIS_H; y++) {
         for (uint32_t x = 0; x < BIS_W; x++) {
             if (y < BIS_TEXT_H) {
