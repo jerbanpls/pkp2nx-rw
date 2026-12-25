@@ -124,9 +124,9 @@ static void log_outside(const O2nCommit *c, bool final)
                                     s < STATES ? k_states[s] : "other", MIB(bytes[s]));
         }
     }
-    O2N_INFO("lazy memory: the process also has %lu MiB mapped outside the game's heap%s (MiB by kind "
-             "of memory)",
-             MIB(total), len ? line : ": none");
+    O2N_INFO_LONG("lazy memory: the process also has %lu MiB mapped outside the game's heap%s (MiB by kind "
+                  "of memory)",
+                  MIB(total), len ? line : ": none");
 }
 
 /* --- who touched it ---------------------------------------------------------------- */
@@ -267,7 +267,7 @@ static void log_waits(const O2nCommit *c)
 void o2n_commit_log_status(bool final)
 {
     O2nCommit *const c = &g_o2n_commit;
-    if (!c->enabled) {
+    if (!g_o2n_gate.lazy) {
         return;
     }
     O2N_INFO("lazy memory: %lu MiB mapped in %lu chunks (%lu faults, %lu mapped ahead, %lu repeats) of "
