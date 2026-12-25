@@ -212,7 +212,7 @@ static bool give_back(O2nCommit *c)
 {
     MemoryInfo mi;
     __atomic_store_n(&c->limit, 0, __ATOMIC_RELEASE);
-    const uint32_t rc = o2n_commit_release(c, o2n_heap_unmap);
+    const uint32_t rc = o2n_commit_release(c);
     o2n_mem_query(c->base, &mi);
     O2N_INFO("lazy memory self-test: released -> 0x%x (state 0x%x)", rc, mi.type);
     return !rc && mi.type == MemType_Unmapped;

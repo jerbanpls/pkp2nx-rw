@@ -35,14 +35,31 @@ bool o2n_mem_query(uint64_t addr, MemoryInfo *mi)
     return false;
 }
 
-bool o2n_mem_next(uint64_t *at, MemoryInfo *mi)
+bool o2n_mem_next(O2nMemWalk *walk)
 {
-    if (*at == UINT64_MAX || !o2n_mem_query(*at, mi) || !mi->size) {
+    const uint64_t at = walk->at;
+    if (at == UINT64_MAX || !o2n_mem_query(at, &walk->block) || !walk->block.size) {
         return false;
     }
-    const uint64_t end = mi->addr + mi->size;
-    *at = end > *at ? end : UINT64_MAX; /* the last block ends at 2^64 */
+    const uint64_t end = walk->block.addr + walk->block.size;
+    walk->at = end > at ? end : UINT64_MAX; /* the last block ends at 2^64 */
     return true;
+}
+
+O2nMemLook o2n_mem_look(uint64_t addr, uint64_t end)
+{
+    O2nMemLook look;
+    look.free = o2n_mem_query(addr, &look.block) && look.block.type == MemType_Unmapped &&
+                look.block.addr + look.block.size >= end;
+    return look;
+}
+
+VirtmemReservation *o2n_mem_reserve(uint64_t addr, uint64_t size)
+{
+    virtmemLock();
+    VirtmemReservation *kept = virtmemAddReservation((void *)(uintptr_t)addr, size);
+    virtmemUnlock();
+    return kept;
 }
 
 /* --- memory outside the heap ------------------------------------------------------- */
@@ -73,20 +90,20 @@ static void log_outside(const O2nCommit *c, bool final)
 {
     static uint64_t logged;
     uint64_t bytes[STATES + 1] = {0}; /* the last: states without a name here */
-    uint64_t total = 0, addr = 0;
+    uint64_t total = 0;
     const uint64_t heap = c->base, behind = o2n_heap_b(heap); /* the same if it is not aliased */
-    MemoryInfo mi;
+    O2nMemWalk map = {0};
     for (int blocks = 0; blocks < 8192; blocks++) {
         /* Each chunk of the heap can be a block: both ranges are passed over. */
-        if (addr - heap < c->cap) {
-            addr = heap + c->cap;
-        } else if (addr - behind < c->cap) {
-            addr = behind + c->cap;
-        } else if (o2n_mem_next(&addr, &mi)) {
-            const uint32_t state = o2n_mem_state(&mi);
+        if (map.at - heap < c->cap) {
+            map.at = heap + c->cap;
+        } else if (map.at - behind < c->cap) {
+            map.at = behind + c->cap;
+        } else if (o2n_mem_next(&map)) {
+            const uint32_t state = o2n_mem_state(&map.block);
+            const uint64_t from = map.block.addr, size = map.block.size;
             if (state != MemType_Unmapped && state != MemType_Io && state != MemType_Reserved) {
-                const uint64_t n =
-                    mi.size - overlap(mi.addr, mi.addr + mi.size, heap, c->cap);
+                const uint64_t n = size - overlap(from, from + size, heap, c->cap);
                 bytes[state < STATES ? state : STATES] += n;
                 total += n;
             }
@@ -144,33 +161,33 @@ static void log_pairs(const O2nCommit *c, const O2nCommitPc *pair, uint32_t n)
 static void log_window(O2nCommit *c)
 {
     O2nCommitPc pair[WINDOW_PAIRS];
-    uint64_t rest = 0;
-    const uint32_t n = o2n_commit_window_pcs(c, pair, WINDOW_PAIRS, &rest);
-    uint64_t all = rest;
-    for (uint32_t i = 0; i < n; i++) {
+    O2nCommitPcList top = {.at = pair, .room = WINDOW_PAIRS};
+    o2n_commit_window_pcs(c, &top);
+    uint64_t all = top.other;
+    for (uint32_t i = 0; i < top.n; i++) {
         all += pair[i].count;
     }
     if (all << c->shift < WINDOW_MIN) {
         return;
     }
-    const Mib mib = chunks_mib(c, all), rest_mib = chunks_mib(c, rest);
+    const Mib mib = chunks_mib(c, all), rest_mib = chunks_mib(c, top.other);
     O2N_INFO("lazy memory: %lu.%lu MiB mapped on fault since the last status line, "
              "by faulting pc and lr (approximate; %lu.%lu MiB at pairs not counted):",
              mib.whole, mib.tenth, rest_mib.whole, rest_mib.tenth);
-    log_pairs(c, pair, n);
+    log_pairs(c, pair, top.n);
 }
 
 static void log_whole_run(const O2nCommit *c)
 {
     O2nCommitPc pair[TOP_PAIRS];
-    uint64_t rest = 0;
-    const uint32_t n = o2n_commit_top_pcs(c, pair, TOP_PAIRS, &rest);
-    if (n) {
+    O2nCommitPcList top = {.at = pair, .room = TOP_PAIRS};
+    o2n_commit_top_pcs(c, &top);
+    if (top.n) {
         O2N_INFO("lazy memory: chunks mapped on fault, by faulting pc and lr (approximate):");
-        log_pairs(c, pair, n);
+        log_pairs(c, pair, top.n);
     }
-    if (rest) {
-        O2N_INFO("  other pairs: %lu", LU(rest));
+    if (top.other) {
+        O2N_INFO("  other pairs: %lu", LU(top.other));
     }
 }
 
@@ -182,12 +199,12 @@ static void check_tls_pages(const O2nCommit *c)
 {
     static uint32_t most;
     static uint64_t most_met;
-    uint64_t first = 0, addr = c->base;
+    uint64_t first = 0;
     uint32_t inside = 0;
-    MemoryInfo mi;
-    while (addr < c->base + c->cap && o2n_mem_next(&addr, &mi)) {
-        if (o2n_mem_state(&mi) == MemType_ThreadLocal && !inside++) {
-            first = mi.addr;
+    O2nMemWalk map = {.at = c->base};
+    while (map.at < c->base + c->cap && o2n_mem_next(&map)) {
+        if (o2n_mem_state(&map.block) == MemType_ThreadLocal && !inside++) {
+            first = map.block.addr;
         }
     }
     const uint64_t met = __atomic_load_n(&g_o2n_heap_stat.tls_pages, __ATOMIC_RELAXED);
