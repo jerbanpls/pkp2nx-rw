@@ -121,8 +121,8 @@ static inline void compute_before_dispatch(const NvnQueueHost *q, uint64_t key)
 static void compute_wait(NvnQueueHost *q)
 {
     if (q->compute.open) {
-        q->compute.open = false;
         dkCmdBufBarrier(q->cb, DkBarrier_Primitives, 0);
+        q->compute.open = false; /* still open if an error ended the barrier */
     }
 }
 
