@@ -62,7 +62,7 @@ bool needsAttention(const std::string& id, const json::Value& check)
 bool canBuildApp()
 {
     static constexpr const char* kTools[] = {"devkitpro", "make", "cmake", "ninja"};
-    return protocolMinor() >= 3 && hello()["platform"].str() != "windows" &&
+    return protocolMinor() >= 3 && // older engines have no build-app
            std::all_of(std::begin(kTools), std::end(kTools), [](const char* tool) {
                return doctorCheck(tool)["status"].str() == "ok";
            });
@@ -517,7 +517,7 @@ class SetupTab : public brls::Box
             if (doc.trouble.code == "no_python")
             {
                 auto* pf = new desk::PathField(
-                    "Python 3.10 or newer",
+                    "The path of a Python 3.10 or newer",
                     [](desk::PathField::Take take) {
                         pick(Pick::File, "Python 3", "", take, {"Python", "python*"});
                     },

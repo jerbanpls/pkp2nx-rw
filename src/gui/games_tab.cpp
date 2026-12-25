@@ -743,9 +743,9 @@ class GameStep
     const std::string folder;
     std::string ownTask;  // what its buttons start
     std::string busyText = "Working…"; // progress as long as the engine sends none
-    brls::Box* content = nullptr;
-    brls::Box* top     = nullptr; // around the detail
-    Text* detail       = nullptr;
+    brls::Box* content   = nullptr; // all of the step but its head
+    brls::Box* top       = nullptr; // around the detail
+    Text* detail         = nullptr;
     ButtonRow* buttonRow = nullptr;
     std::vector<Button*> actions;
 
