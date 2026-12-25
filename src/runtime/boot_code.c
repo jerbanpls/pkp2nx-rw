@@ -737,17 +737,21 @@ static bool apply_patches(uint32_t *cave)
         return false;
     }
     bool applied[O2N_PATCH_USE_MAX] = {false};
+    const O2nPatchImage own = {
+        .name = O2N_PATCH_CAVE, .bytes = (uint8_t *)cave, .text_size = cave_bytes};
     if (cave && (o2n_code_place(&gi->code, cave, cave_bytes, boot_text, NULL, g_why,
                                 sizeof(g_why)) < 0 ||
-                 o2n_patch_apply((uint8_t *)cave, cave_bytes, 0, 0, O2N_PATCH_CAVE, use, n,
-                                 applied, g_why, sizeof(g_why)) < 0)) {
+                 o2n_patch_apply(&own, use, n, applied, g_why, sizeof(g_why)) < 0)) {
         return false;
     }
     for (uint32_t m = 0; m < g_boot.lay.count; m++) {
         const O2nModuleLayout *ml = &g_boot.lay.mod[m];
-        if (o2n_patch_apply(boot_image(ml), text_size(ml), ml->hdr.seg[1].mem_off,
-                            ml->hdr.seg[1].size, ml->name, use, n, applied, g_why,
-                            sizeof(g_why)) < 0) {
+        const O2nPatchImage module = {.name = ml->name,
+                                      .bytes = boot_image(ml),
+                                      .text_size = text_size(ml),
+                                      .ro_off = ml->hdr.seg[1].mem_off,
+                                      .ro_size = ml->hdr.seg[1].size};
+        if (o2n_patch_apply(&module, use, n, applied, g_why, sizeof(g_why)) < 0) {
             return false;
         }
     }
