@@ -10,16 +10,17 @@
  * swapchain image once the game's picture is there. If no present comes for
  * OVL_STALL_NS, o2n_nvn_idle presents the old picture once more from the
  * service thread, now with a banner that says the game has stalled. */
-#define OVL_LINES 8u
-#define OVL_LOG_LINES (OVL_LINES - 3u) /* below the status, rates and memory lines */
-#define OVL_W SC_WIDTH
-#define OVL_H (O2N_GLYPH_H * OVL_LINES)
+enum { ROW_STATUS, ROW_RATES, ROW_MEMORY, ROW_LOG, OVL_ROWS = 8 }; /* the log has the rest */
+#define OVL_LOG_LINES (OVL_ROWS - ROW_LOG)
+#define OVL_W 1280u /* fits the smaller picture too */
+#define OVL_H (O2N_GLYPH_H * OVL_ROWS)
 #define OVL_COLS (OVL_W / O2N_GLYPH_W)
+_Static_assert(OVL_W <= SC_WIDTH && OVL_H <= SC_HEIGHT, "the strip is on every picture");
 #define OVL_SLOT ((OVL_W * 4u * OVL_H + 0xfffu) & ~0xfffu) /* bytes of a buffer */
 #define OVL_STALL_NS 1000000000ull
 #define OVL_RATE_NS 1000000000ull
 #define OVL_REDRAW_NS 250000000ull
-_Static_assert(OVL_H <= SC_HEIGHT && OVL_W <= SC_WIDTH, "overlay size");
+
 /* A 0xRRGGBB colour as an opaque RGBA8 texel. */
 #define OVL_RGB(c) (0xff000000u | ((c) & 0xffu) << 16 | ((c) & 0xff00u) | ((c) >> 16 & 0xffu))
 #define INK_WHITE OVL_RGB(0xFFFFFF)
@@ -31,43 +32,21 @@ _Static_assert(OVL_H <= SC_HEIGHT && OVL_W <= SC_WIDTH, "overlay size");
 #define PAPER_STATUS OVL_RGB(0x1D3557)
 #define PAPER_STALL OVL_RGB(0x8A5A00)
 
-/* The counters the rates are taken from. */
-typedef struct {
-    uint64_t tick, svc, ipc, presents, draws, rom_reads, rom_bytes;
-} OvlCounts;
-
+/* The letters of the strip and of the bisect label: libnx's console font,
+   looked for once in the life of the process. */
 static struct {
-    DkFence fence[2];
-    bool fenced[2]; /* the fence was signalled at least once */
-    DkMemBlock mem; /* both buffers */
-    uint32_t cur; /* the buffer the GPU copies next */
-    bool drawn, failed, font_tried;
     O2nFont font;
-    uint64_t last_draw;
-    /* Taken every OVL_RATE_NS: the counters then, and the rates since the
-       time before (a 10 in the name: in tenths). */
-    OvlCounts at;
-    uint32_t svc_s, ipc_s, fps10, draws10, rreads_s, rmb10_s;
-    uint64_t rt_heap, rt_arena; /* the runtime's own heap and GPU arena */
-    /* The process's memory at the last redraw, and the least that was free. */
-    uint64_t mem_used, mem_total, mem_low_free;
-    /* The game's last present, for the stall present. */
-    uint32_t last_q, last_w, last_idx;
-    bool have_last;
-    bool gpu_busy_logged;
-    uint64_t last_present, last_stall, stall_presents;
-    uint64_t first_present;
-} g_ovl;
+    bool looked;
+} g_letters;
 
-/* False: the console font is not one the strip can use. */
-static bool ovl_font(void)
+static bool letters_ready(void)
 {
-    O2nFont *f = &g_ovl.font;
-    if (g_ovl.font_tried) {
+    O2nFont *f = &g_letters.font;
+    if (g_letters.looked) {
         return f->glyphs != NULL;
     }
-    g_ovl.font_tried = true;
-    const PrintConsole *c = consoleGetDefault();
+    g_letters.looked = true;
+    const PrintConsole *const c = consoleGetDefault();
     if (!c || !c->font.gfx || c->font.tileWidth != O2N_GLYPH_W ||
         c->font.tileHeight != O2N_GLYPH_H) {
         O2N_ERR("NVN: no overlay: its letters are libnx's console font, whose size is not the "
@@ -80,6 +59,43 @@ static bool ovl_font(void)
     return true;
 }
 
+/* The strip's buffers. */
+static struct {
+    DkMemBlock mem; /* both */
+    struct {
+        DkFence done;
+        bool copied; /* so `done` was signalled */
+    } buf[2];
+    uint32_t cur;     /* the one the GPU copies next */
+    bool drawn;       /* that one has a picture, */
+    uint64_t drawn_at; /* made at */
+    bool failed;      /* off until the device reset */
+} g_ovl;
+
+/* The numbers in it. */
+typedef struct {
+    uint64_t tick, svc, ipc, presents, draws, rom_reads, rom_bytes;
+} OvlCounts;
+static struct {
+    /* Taken every OVL_RATE_NS: the counters then, and the rates since the
+       time before (a 10 in the name: in tenths). */
+    OvlCounts at;
+    uint32_t svc_s, ipc_s, fps10, draws10, rreads_s, rmb10_s;
+    uint64_t rt_heap, rt_arena; /* the runtime's own heap and GPU arena */
+    /* The process's memory at the last redraw, and the least that was free. */
+    uint64_t mem_used, mem_total, mem_low_free;
+} g_ovl_nums;
+
+/* The game's last present, for the stall banner: o2n_nvn_idle shows its
+   picture again. */
+static struct {
+    uint32_t q, w, idx;     /* queue and window slot (0: none yet), window texture */
+    uint64_t at, first;     /* when it was, and the first one */
+    uint64_t repeat_at;     /* the last stall present, */
+    uint64_t repeats;       /* and how many there were */
+    bool gpu_busy_logged;   /* in this stall */
+} g_last_present;
+
 /* n in ns nanoseconds as a rate a second, scaled; it stops at the top. */
 static uint32_t per_second(uint64_t n, uint64_t ns, uint32_t scale)
 {
@@ -89,7 +105,7 @@ static uint32_t per_second(uint64_t n, uint64_t ns, uint32_t scale)
 
 static void ovl_rates(uint64_t now, uint64_t presents)
 {
-    const OvlCounts was = g_ovl.at;
+    const OvlCounts was = g_ovl_nums.at;
     const uint64_t ns = armTicksToNs(now - was.tick);
     if (was.tick && ns < OVL_RATE_NS) {
         return;
@@ -97,7 +113,7 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     OvlCounts at = {.tick = now, .presents = presents};
     at.svc = __atomic_load_n(&g_o2n_gate_stats.svc_calls, __ATOMIC_RELAXED);
     uint32_t keys;
-    uint64_t fails;
+    uint64_t fails; /* neither is shown */
     o2n_ipc_stats(&keys, &at.ipc, &fails);
     o2n_romfs_io_stats(&at.rom_reads, &at.rom_bytes);
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
@@ -105,99 +121,111 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     }
     if (was.tick) {
         const uint64_t frames = at.presents - was.presents;
-        g_ovl.svc_s = per_second(at.svc - was.svc, ns, 1);
-        g_ovl.ipc_s = per_second(at.ipc - was.ipc, ns, 1);
-        g_ovl.fps10 = per_second(frames, ns, 10);
-        g_ovl.draws10 = frames ? (uint32_t)((at.draws - was.draws) * 10 / frames) : 0;
-        g_ovl.rreads_s = per_second(at.rom_reads - was.rom_reads, ns, 1);
-        g_ovl.rmb10_s = per_second((at.rom_bytes - was.rom_bytes) / 100000u, ns, 1);
+        g_ovl_nums.svc_s = per_second(at.svc - was.svc, ns, 1);
+        g_ovl_nums.ipc_s = per_second(at.ipc - was.ipc, ns, 1);
+        g_ovl_nums.fps10 = per_second(frames, ns, 10);
+        g_ovl_nums.draws10 = frames ? (uint32_t)((at.draws - was.draws) * 10 / frames) : 0;
+        g_ovl_nums.rreads_s = per_second(at.rom_reads - was.rom_reads, ns, 1);
+        g_ovl_nums.rmb10_s = per_second((at.rom_bytes - was.rom_bytes) / 100000u, ns, 1);
     }
-    g_ovl.at = at;
-    g_ovl.rt_heap = (uint64_t)mallinfo().uordblks;
-    g_ovl.rt_arena = 0;
+    g_ovl_nums.at = at;
+    g_ovl_nums.rt_heap = (uint64_t)mallinfo().uordblks;
+    g_ovl_nums.rt_arena = 0;
     if (__atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)) {
-        g_ovl.rt_arena = __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED);
+        g_ovl_nums.rt_arena = __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED);
     }
 }
 
 static uint64_t ovl_free(void)
 {
-    return g_ovl.mem_total > g_ovl.mem_used ? g_ovl.mem_total - g_ovl.mem_used : 0;
+    return g_ovl_nums.mem_total > g_ovl_nums.mem_used ? g_ovl_nums.mem_total - g_ovl_nums.mem_used : 0;
 }
 
 /* What the kernel says of the process's memory (its total is what it lets
    the process map, so what counts for running out). */
 static void ovl_memory(void)
 {
-    const bool first = !g_ovl.mem_total;
+    const bool first = !g_ovl_nums.mem_total;
     u64 total = 0, used = 0;
     svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
     svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    g_ovl.mem_total = total;
-    g_ovl.mem_used = used;
-    if (first || ovl_free() < g_ovl.mem_low_free) {
-        g_ovl.mem_low_free = ovl_free();
+    g_ovl_nums.mem_total = total;
+    g_ovl_nums.mem_used = used;
+    if (first || ovl_free() < g_ovl_nums.mem_low_free) {
+        g_ovl_nums.mem_low_free = ovl_free();
     }
 }
 
 /* A row of the strip: the text, cut at its width, on a background as wide. */
-static void ovl_line(uint32_t *px, uint32_t row, const char *text, uint32_t ink, uint32_t paper)
+static __attribute__((format(printf, 5, 6))) void
+ovl_row(uint32_t *px, uint32_t row, uint32_t ink, uint32_t paper, const char *fmt, ...)
 {
     char cells[OVL_COLS + 1];
-    memset(cells, ' ', OVL_COLS);
+    __builtin_va_list ap;
+    __builtin_va_start(ap, fmt);
+    o2n_vsnprintf(cells, sizeof(cells), fmt, ap);
+    __builtin_va_end(ap);
+    const size_t len = o2n_strnlen(cells, OVL_COLS);
+    memset(cells + len, ' ', OVL_COLS - len);
     cells[OVL_COLS] = 0;
-    memcpy(cells, text, o2n_strnlen(text, OVL_COLS));
-    const uint32_t y = row * O2N_GLYPH_H;
-    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, y, cells, &g_ovl.font, ink, paper);
+    o2n_draw_text(px, OVL_W, OVL_W, OVL_H, 0, row * O2N_GLYPH_H, cells, &g_letters.font, ink,
+                  paper);
+}
+
+/* The first row: how the game runs, or since when it does not. */
+static void ovl_status(uint32_t *px, uint64_t frame, uint64_t stall_ms, uint64_t now)
+{
+    if (stall_ms) {
+        ovl_row(px, ROW_STATUS, INK_WHITE, PAPER_STALL,
+                " NO NEW FRAME FROM THE GAME FOR %lu s (last frame %lu)  GPU errors %u",
+                LU(stall_ms / 1000), LU(frame), g_dk_errors);
+        return;
+    }
+    const uint64_t first = g_last_present.first;
+    const uint64_t run = first ? armTicksToNs(now - first) / 1000000000ull : 0;
+    const uint32_t fps = g_ovl_nums.fps10, draws = g_ovl_nums.draws10;
+    ovl_row(px, ROW_STATUS, INK_WHITE, PAPER_STATUS,
+            " Ounce2NX %lu:%02lu  frame %lu  %u.%u fps  %u.%u draws/frame  GPU errors %u",
+            LU(run / 60), LU(run % 60), LU(frame), fps / 10, fps % 10, draws / 10, draws % 10,
+            g_dk_errors);
+}
+
+/* The rows of the log's end, the newest last. */
+static void ovl_log_rows(uint32_t *px)
+{
+    char recent[OVL_LOG_LINES][OVL_COLS + 1];
+    const size_t n = o2n_log_recent(recent[0], sizeof(recent[0]), OVL_LOG_LINES);
+    for (uint32_t i = 0; i < OVL_LOG_LINES; i++) {
+        const char *const line = i < n ? recent[i] : "";
+        ovl_row(px, ROW_LOG + i, *line == 'E' ? INK_ALARM : INK_LOG, PAPER, "%s", line);
+    }
 }
 
 static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
 {
-    char t[OVL_COLS + 1];
-    uint32_t row = 0;
     ovl_memory();
-    if (stall_ms) {
-        o2n_snprintf(t, sizeof(t),
-                     " NO NEW FRAME FROM THE GAME FOR %lu s (last frame %lu)  GPU errors %u",
-                     LU(stall_ms / 1000), LU(w->presents), g_dk_errors);
-        ovl_line(px, row++, t, INK_WHITE, PAPER_STALL);
-    } else {
-        const uint64_t run =
-            g_ovl.first_present ? armTicksToNs(now - g_ovl.first_present) / 1000000000ull : 0;
-        o2n_snprintf(t, sizeof(t),
-                     " Ounce2NX %lu:%02lu  frame %lu  %u.%u fps  %u.%u draws/frame  GPU errors %u",
-                     LU(run / 60), LU(run % 60), LU(w->presents), g_ovl.fps10 / 10,
-                     g_ovl.fps10 % 10, g_ovl.draws10 / 10, g_ovl.draws10 % 10, g_dk_errors);
-        ovl_line(px, row++, t, INK_WHITE, PAPER_STATUS);
-    }
-    const uint32_t rmb = g_ovl.rmb10_s;
-    o2n_snprintf(t, sizeof(t),
-                 " game %u svc/s  %u IPC/s  RomFS %u reads/s %u.%u MB/s  shaders %u", g_ovl.svc_s,
-                 g_ovl.ipc_s, g_ovl.rreads_s, rmb / 10, rmb % 10, g_shaders_loaded);
-    ovl_line(px, row++, t, INK_TEXT, PAPER);
+    ovl_status(px, w->presents, stall_ms, now);
+    const uint32_t rmb = g_ovl_nums.rmb10_s;
+    ovl_row(px, ROW_RATES, INK_TEXT, PAPER,
+            " game %u svc/s  %u IPC/s  RomFS %u reads/s %u.%u MB/s  shaders %u", g_ovl_nums.svc_s,
+            g_ovl_nums.ipc_s, g_ovl_nums.rreads_s, rmb / 10, rmb % 10, g_shaders_loaded);
     const uint64_t left = ovl_free();
-    o2n_snprintf(t, sizeof(t),
-                 " memory %lu/%lu MiB used  free %lu (lowest %lu)  runtime heap %lu + GPU %lu MiB",
-                 LU(g_ovl.mem_used >> 20), LU(g_ovl.mem_total >> 20), LU(left >> 20),
-                 LU(g_ovl.mem_low_free >> 20), LU(g_ovl.rt_heap >> 20), LU(g_ovl.rt_arena >> 20));
     /* Warns when free memory falls below what the GPU maps leave the game. */
-    ovl_line(px, row++, t, left < GPU_MAP_HEADROOM ? INK_ALARM : INK_TEXT, PAPER);
-    char recent[OVL_LOG_LINES][OVL_COLS + 1];
-    const size_t n = o2n_log_recent(&recent[0][0], sizeof(recent[0]), OVL_LOG_LINES);
-    for (size_t i = 0; row < OVL_LINES; i++) {
-        const char *l = i < n ? recent[i] : "";
-        ovl_line(px, row++, l, *l == 'E' ? INK_ALARM : INK_LOG, PAPER);
-    }
+    ovl_row(px, ROW_MEMORY, left < GPU_MAP_HEADROOM ? INK_ALARM : INK_TEXT, PAPER,
+            " memory %lu/%lu MiB used  free %lu (lowest %lu)  runtime heap %lu + GPU %lu MiB",
+            LU(g_ovl_nums.mem_used >> 20), LU(g_ovl_nums.mem_total >> 20), LU(left >> 20),
+            LU(g_ovl_nums.mem_low_free >> 20), LU(g_ovl_nums.rt_heap >> 20),
+            LU(g_ovl_nums.rt_arena >> 20));
+    ovl_log_rows(px);
 }
 
 /* Memory the CPU draws pictures into for the GPU to copy: both sides cached,
    so what was drawn is flushed. */
 static DkMemBlock drawing_block(uint32_t size)
 {
-    DkMemBlockMaker mm;
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, size);
-    mm.flags = DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached;
-    return memblock_create(&mm);
+    const DkMemBlockMaker maker =
+        block_maker(size, DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached);
+    return memblock_create(&maker);
 }
 
 /* Has the strip its two buffers? */
@@ -207,8 +235,8 @@ static bool ovl_ready(void)
         return !g_ovl.failed;
     }
     g_ovl.mem = drawing_block(2 * OVL_SLOT);
-    if (!g_ovl.mem) {
-        g_ovl.failed = true;
+    g_ovl.failed = !g_ovl.mem;
+    if (g_ovl.failed) {
         O2N_ERR("NVN: overlay: the status strip stays off, as it got no memory block");
         return false;
     }
@@ -217,18 +245,24 @@ static bool ovl_ready(void)
     return true;
 }
 
+/* The GPU does not copy buffer i just now. */
+static bool ovl_idle(uint32_t i)
+{
+    return !g_ovl.buf[i].copied || dkFenceWait(&g_ovl.buf[i].done, 0) == DkResult_Success;
+}
+
 /* Draws the strip anew into the buffer that is not shown, if the GPU is done
    with that one; else it stays as it is for now. */
 static void ovl_redraw(const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
 {
     const uint32_t to = g_ovl.drawn ? g_ovl.cur ^ 1 : 0, at = to * OVL_SLOT;
-    if (g_ovl.fenced[to] && dkFenceWait(&g_ovl.fence[to], 0) != DkResult_Success) {
+    if (!ovl_idle(to)) {
         return;
     }
     uint8_t *const px = (uint8_t *)dkMemBlockGetCpuAddr(g_ovl.mem) + at;
     ovl_render((uint32_t *)(void *)px, w, stall_ms, now);
     dkMemBlockFlushCpuCache(g_ovl.mem, at, OVL_SLOT);
-    g_ovl.last_draw = now;
+    g_ovl.drawn_at = now;
     g_ovl.cur = to;
     g_ovl.drawn = true;
 }
@@ -249,8 +283,8 @@ static void ovl_copy(DkCmdBuf cb, const DkImageView *screen, uint32_t screen_h)
     const DkImageRect at = {0, screen_h - OVL_H, 0, OVL_W, OVL_H, 1};
     dkCmdBufBarrier(cb, DkBarrier_Full, 0); /* the game's picture is copied first */
     dkCmdBufCopyBufferToImage(cb, &strip, screen, &at, 0);
-    dkCmdBufSignalFence(cb, &g_ovl.fence[cur], false);
-    g_ovl.fenced[cur] = true;
+    dkCmdBufSignalFence(cb, &g_ovl.buf[cur].done, false);
+    g_ovl.buf[cur].copied = true;
     GUARD_END(&guard);
 }
 
@@ -260,12 +294,12 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
                        uint64_t stall_ms)
 {
     if (!g_o2n_gfx.overlay || g_ovl.failed || w->width < OVL_W || w->height < OVL_H ||
-        !ovl_font() || !ovl_ready()) {
+        !letters_ready() || !ovl_ready()) {
         return;
     }
     const uint64_t now = armGetSystemTick();
     ovl_rates(now, w->presents);
-    if (!g_ovl.drawn || stall_ms || armTicksToNs(now - g_ovl.last_draw) >= OVL_REDRAW_NS) {
+    if (!g_ovl.drawn || stall_ms || armTicksToNs(now - g_ovl.drawn_at) >= OVL_REDRAW_NS) {
         ovl_redraw(w, stall_ms, now);
     }
     if (g_ovl.drawn) {
@@ -279,7 +313,7 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
    All phases' labels are drawn once. */
 #define BIS_COLS 6u /* characters, at twice the font's size */
 #define BIS_TEXT_H (2u * O2N_GLYPH_H)
-#define BIS_H (BIS_TEXT_H + 8u)
+#define BIS_H (BIS_TEXT_H + 8u) /* with the blocks */
 #define BIS_W (2u * O2N_GLYPH_W * BIS_COLS)
 #define BIS_SLOT ((BIS_W * 4u * BIS_H + 0xfffu) & ~0xfffu) /* bytes of a label */
 #define BIS_BIT 32u
@@ -288,7 +322,7 @@ _Static_assert(BIS_W <= SC_WIDTH && BIS_H <= SC_HEIGHT && BIS_BITS * BIS_BIT <= 
                "bisect label");
 
 static struct {
-    DkMemBlock mem;
+    DkMemBlock mem; /* the labels of all phases */
     bool failed;
 } g_bis;
 
@@ -298,7 +332,7 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     static uint32_t text[O2N_GLYPH_H][W];
     char t[BIS_COLS + 1];
     o2n_snprintf(t, sizeof(t), "P %-4u", phase);
-    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_ovl.font, INK_WHITE, INK_BLACK);
+    o2n_draw_text(&text[0][0], W, W, O2N_GLYPH_H, 0, 0, t, &g_letters.font, INK_WHITE, INK_BLACK);
     for (uint32_t y = 0; y < BIS_H; y++) {
         for (uint32_t x = 0; x < BIS_W; x++) {
             if (y < BIS_TEXT_H) {
@@ -311,30 +345,45 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     }
 }
 
+/* Are there labels? Made at the first use, tried once. */
 static bool bisect_labels(void)
 {
-    if (g_bis.failed) {
+    if (g_bis.mem || g_bis.failed) {
+        return !g_bis.failed;
+    }
+    g_bis.failed = true; /* until all of it is there, whatever stops it */
+    if (!letters_ready()) {
         return false;
     }
-    if (g_bis.mem) {
-        return true;
-    }
-    g_bis.failed = true;
-    if (!ovl_font()) {
-        return false;
-    }
-    g_bis.mem = drawing_block(g_bisect_phases * BIS_SLOT);
+    const uint32_t size = g_bisect_phases * BIS_SLOT;
+    g_bis.mem = drawing_block(size);
     if (!g_bis.mem) {
         O2N_ERR("NVN: bisect: the pictures will not say their phase, as the labels got no memory");
         return false;
     }
-    g_bis.failed = false;
-    uint8_t *base = dkMemBlockGetCpuAddr(g_bis.mem);
-    for (uint32_t phase = 0; phase < g_bisect_phases; phase++) {
-        bisect_label((uint32_t *)(void *)(base + phase * BIS_SLOT), phase);
+    uint8_t *const labels = dkMemBlockGetCpuAddr(g_bis.mem);
+    for (uint32_t at = 0; at < size; at += BIS_SLOT) {
+        bisect_label((uint32_t *)(void *)(labels + at), at / BIS_SLOT);
     }
-    dkMemBlockFlushCpuCache(g_bis.mem, 0, g_bisect_phases * BIS_SLOT);
+    dkMemBlockFlushCpuCache(g_bis.mem, 0, size);
+    g_bis.failed = false;
     return true;
+}
+
+typedef struct {
+    DkCmdBuf cb;
+    const DkImageView *screen;
+} BisectCopy;
+
+static void bisect_copy(void *ctx)
+{
+    const BisectCopy *const to = ctx;
+    const DkGpuAddr label =
+        dkMemBlockGetGpuAddr(g_bis.mem) + (DkGpuAddr)g_bisect_phase * BIS_SLOT;
+    const DkCopyBuf from = copy_buf(label, 0, 0);
+    const DkImageRect corner = {0, 0, 0, BIS_W, BIS_H, 1};
+    dkCmdBufBarrier(to->cb, DkBarrier_Full, 0); /* the game's picture is copied first */
+    dkCmdBufCopyBufferToImage(to->cb, &from, to->screen, &corner, 0);
 }
 
 /* The label of the phase the picture was drawn in, in q's commands after the
@@ -345,42 +394,27 @@ static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnW
     if (!g_bisect_n || !fits || !bisect_labels()) {
         return;
     }
-    NvnGuard guard;
-    if (GUARD_TRY(&guard)) {
+    BisectCopy copy = {q->cb, screen};
+    if (!guarded("the bisect phase label", bisect_copy, &copy)) {
         g_bis.failed = true;
-        guard_log("the bisect phase label");
         O2N_ERR("NVN: bisect: that error ends the phase label");
-        return;
     }
-    const DkCopyBuf from = {
-        dkMemBlockGetGpuAddr(g_bis.mem) + (DkGpuAddr)g_bisect_phase * BIS_SLOT, 0, 0};
-    const DkImageRect at = {0, 0, 0, BIS_W, BIS_H, 1};
-    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
-    dkCmdBufCopyBufferToImage(q->cb, &from, screen, &at, 0);
-    GUARD_END(&guard);
 }
 
-/* Device reset, with ovl_fini. */
+/* Device reset: what is on the screen goes, and counts from new. The letters
+   stay. */
 static void bisect_fini(void)
 {
-    const DkMemBlock labels = g_bis.mem;
-    memset(&g_bis, 0, sizeof(g_bis));
-    if (labels) {
-        dkMemBlockDestroy(labels);
-    }
+    block_free(&g_bis.mem);
+    g_bis.failed = false;
 }
 
-/* Device reset: all starts anew but the font, which is the process's. */
 static void ovl_fini(void)
 {
-    if (g_ovl.mem) {
-        dkMemBlockDestroy(g_ovl.mem);
-    }
-    const O2nFont font = g_ovl.font;
-    const bool tried = g_ovl.font_tried;
+    block_free(&g_ovl.mem);
     memset(&g_ovl, 0, sizeof(g_ovl));
-    g_ovl.font_tried = tried;
-    g_ovl.font = font;
+    memset(&g_ovl_nums, 0, sizeof(g_ovl_nums));
+    memset(&g_last_present, 0, sizeof(g_last_present));
 }
 
 /* o2n_up_present in a guard; false: deko3d refused it, or it did not run. A
@@ -405,7 +439,7 @@ static __attribute__((noinline)) bool upscale_run(const NvnUpWork *w, NvnUpFence
    submitted with a fence that queue waits for, and the game's queue goes on
    once the upscaler's fence is signalled; none of its state is touched.
    False: nothing was done, the caller blits. */
-static bool present_upscale(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
+static bool present_upscale(NvnQueueHost *q, const NvnWinHost *w, const NvnTexHost *t,
                             const DkImageRect *sr, int img)
 {
     static NvnUpFences fences;
@@ -529,7 +563,10 @@ static const DkImage *fg_frame(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost 
 
 /* Presents by the interval they set (1, 2, 3, 4 and more; frame pacing
    report), and how often it changed: the log line for that stops after 8. */
-static uint64_t g_sc_int_n[5], g_sc_int_changes;
+static struct {
+    uint64_t by[5]; /* 0 is none */
+    uint64_t changes;
+} g_sc_intervals;
 
 /* Whether frame generation (o2n/lsfg.h) makes two presents of one refresh out
    of a present with this interval, the generated frame first: a game present
@@ -574,11 +611,11 @@ static bool present_interval(NvnWinHost *w, uint64_t stall_ms, uint32_t hold)
     }
     const bool twice = present_generates(w, stall_ms, want);
     want = twice ? 1 : want;
-    g_sc_int_n[want < 4 ? want : 4]++;
+    g_sc_intervals.by[want < 4 ? want : 4]++;
     if (want == w->sc_interval) {
         return twice;
     }
-    g_sc_int_changes++;
+    g_sc_intervals.changes++;
     if (told < 8) {
         told++;
         O2N_INFO("NVN: from present %lu on the swapchain's interval is %d, after %d (the game "
