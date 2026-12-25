@@ -23,9 +23,13 @@ static bool window_used(const NvnPoolHost *h, uint64_t off)
 
 /* Gives the lazy memory of pool h outside GPU blocks back (its render targets
    and descriptors have blocks); how many bytes. Service thread: blocks are
-   made there too, so none is being made over a chunk that goes. */
+   made there too, so none is being made over a chunk that goes. Nothing to
+   look for without lazy memory: its chunk size reads as 1 byte then. */
 static uint64_t pool_idle_drop(NvnPoolHost *h)
 {
+    if (!g_o2n_commit.limit) {
+        return 0;
+    }
     const uint64_t chunk = chunk_size(true), cpu = (uint64_t)(uintptr_t)h->cpu;
     uint64_t gone = 0;
     for (uint64_t c = (cpu + chunk - 1) & ~(chunk - 1); c + chunk <= cpu + h->size; c += chunk) {
