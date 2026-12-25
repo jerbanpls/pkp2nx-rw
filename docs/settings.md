@@ -110,8 +110,9 @@ installed. You still press Install; settings closes, swaps the files and keeps t
 - **One settings app:** the app is `PKP2NX.nro`. An old copy named `Ounce2NX.nro` (from before the
   rename) is backed up and removed by an update, and put back by Undo or Rescue.
 - **Install:** before downloading, the console copies the files it will replace into its recovery kit
-  (`/switch/PKP2NX-Rescue/`). **Undo last update** puts them back; if settings itself will not open, the
-  **PKP2NX Rescue** app restores from the same kit.
+  (`/switch/PKP2NX-Rescue/`). **Undo last update** puts them back; if settings itself will not open, open
+  the **PKP2NX Rescue** app and hold A: it goes back to the previous version from the same kit. Saves and
+  settings stay as they are.
 - **Keep this update:** ends Undo for the installed update. On a setup that still has the old folder
   `/switch/ounce2nx`, this lets the folder be renamed to `/switch/pkp2nx` at the next game start; the
   page shows where that stands (`docs/usage.md`, "The folder's old name").

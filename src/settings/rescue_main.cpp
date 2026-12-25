@@ -1,7 +1,7 @@
 #include "o2n/config.h"
-#include "rescue.hpp"
+#include "repair_flow.hpp"
 #include "swupd_key.h"
-#include <cstdio>
+#include <cstring>
 #include <switch.h>
 
 namespace swupd {
@@ -24,48 +24,67 @@ void space(size_t bytes) {
           "Insufficient SD space. Use PC recovery.");
 }
 } // namespace swupd
+namespace {
+using namespace o2n::repair;
+
+// One picture on the screen. The picture is copied line by line, as the screen's lines can be
+// longer.
+void show(Framebuffer &screen, View &view, const Words &words, float held) {
+  view.draw(words, held);
+  u32 stride = 0;
+  auto *to = static_cast<u8 *>(framebufferBegin(&screen, &stride));
+  if (to)
+    for (int y = 0; y < HEIGHT; y++)
+      memcpy(to + size_t(y) * stride, view.pixels().data() + size_t(y) * WIDTH, WIDTH * 4);
+  framebufferEnd(&screen);
+}
+} // namespace
+
 int main() {
   using namespace swupd;
-  consoleInit(nullptr);
+  constexpr float HOLD = 1.2f; // seconds; A opened this app, so one press must not be enough
   padConfigureInput(1, HidNpadStyleSet_NpadStandard);
   PadState pad;
-  padInitializeDefault(&pad);
-  Paths p{O2N_SD_ROOT,
-          "sdmc:/atmosphere/contents/" + string(updateTitle) + "/exefs", 0};
-  printf("PKP2NX Rescue  |  Offline scan\n\n");
-  Scan report{};
-  bool ready = false, confirm = false;
-  try {
-    report = scan(p);
-    printf("Backup runtime: %s\nTarget runtime: %s\n\n%s\n",
-           report.kit.from == "-" ? "Installed title" : report.kit.from.c_str(),
-           report.kit.to.c_str(), report.changes.c_str());
-    ready = !report.changes.empty();
-    puts(ready ? "A: review restore. Displaced files will be kept."
-               : "Original files verified. No changes needed.");
-  } catch (const std::exception &e) {
-    puts(e.what());
-  }
-  puts("B: exit");
+  padInitializeAny(&pad);
+  Framebuffer screen{};
+  framebufferCreate(&screen, nwindowGetDefault(), WIDTH, HEIGHT, PIXEL_FORMAT_RGBA_8888, 2);
+  framebufferMakeLinear(&screen);
+  View view;
+  PlFontData font{};
+  plInitialize(PlServiceType_User);
+  if (R_SUCCEEDED(plGetSharedFontByType(&font, PlSharedFontType_Standard)))
+    view.useFont(static_cast<const unsigned char *>(font.address));
+
+  Flow flow({O2N_SD_ROOT, "sdmc:/atmosphere/contents/" + string(updateTitle) + "/exefs", 0});
+  show(screen, view, flow.words(), 0);
+  u64 since = 0; // when A went down
+  bool released = false, shown = true;
   while (appletMainLoop()) {
     padUpdate(&pad);
-    auto down = padGetButtonsDown(&pad);
-    if (down & HidNpadButton_B)
+    if (padGetButtonsDown(&pad) & HidNpadButton_B)
       break;
-    if (ready && confirm && (down & HidNpadButton_Plus)) {
-      ready = false;
-      try {
-        repair(p, report);
-        puts("Original files verified. Review update history on PC. B: exit");
-      } catch (const std::exception &e) {
-        puts(e.what());
-      }
-    } else if (ready && !confirm && (down & HidNpadButton_A)) {
-      confirm = true;
-      puts("Restore listed files? Press + to confirm, B to exit.");
+    const bool down = padGetButtons(&pad) & HidNpadButton_A;
+    released |= !down;
+    if (down && released && flow.canRepair()) {
+      if (!since)
+        since = armGetSystemTick();
+      const float held = armTicksToNs(armGetSystemTick() - since) / 1e9f / HOLD;
+      show(screen, view, flow.words(), held);
+      shown = false;
+      if (held < 1)
+        continue;
+      show(screen, view, Flow::working(), 0);
+      flow.repair();
+      released = false;
     }
-    consoleUpdate(nullptr);
+    since = 0;
+    if (!shown) {
+      show(screen, view, flow.words(), 0);
+      shown = true;
+    }
+    svcSleepThread(16'000'000);
   }
-  consoleExit(nullptr);
+  framebufferClose(&screen);
+  plExit();
   return 0;
 }

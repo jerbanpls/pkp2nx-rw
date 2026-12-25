@@ -14,6 +14,8 @@ struct Scan {
   string changes;
   std::array<string, 3> current;
 };
+// Whether an update on this console left anything to go back to.
+bool kitLeft(const Paths &);
 Kit inspectKit(const Paths &);
 Scan scan(const Paths &);
 void repair(const Paths &, const Scan &);

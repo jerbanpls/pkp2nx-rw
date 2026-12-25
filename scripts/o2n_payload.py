@@ -16,7 +16,7 @@ def inventory(folder):
             raise ValueError("Missing Switch file " + name)
         data = path.read_bytes()
         markers = {NAMES[0]: (b"NSO0",), NAMES[1]: (b"Check for update", b"Send logs to developer"),
-                   NAMES[2]: (b"Offline scan",)}
+                   NAMES[2]: (b"Go back to the previous version?",)}
         if (data[:4] != b"NSO0" if name == NAMES[0] else data[16:20] != b"NRO0") or any(
                 marker not in data for marker in markers[name]):
             raise ValueError("Invalid or incomplete Switch file " + name)

@@ -159,9 +159,10 @@ target_include_directories(o2n-settings PRIVATE "${SWUPD_DIR}" "${MONO}")
 target_compile_definitions(o2n-settings PRIVATE PKP_SWITCH_UPDATE=1)
 target_link_options(o2n-settings PRIVATE -Wl,--wrap=romfsUnmount)
 
-add_executable(pkp-rescue rescue_main.cpp rescue.cpp
+add_executable(pkp-rescue rescue_main.cpp rescue.cpp repair_flow.cpp repair_view.cpp
     "${O2N_ROOT}/src/common/codec.c" "${O2N_ROOT}/src/common/sdroot.c" ${O2N_VERIFY})
-target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include")
+target_include_directories(pkp-rescue PRIVATE "${SWUPD_DIR}" "${MONO}" "${O2N_ROOT}/include"
+    "${O2N_ROOT}/external/borealis/library/include/borealis/extern/nanovg") # stb_truetype.h
 target_compile_options(pkp-rescue PRIVATE -ffunction-sections -fdata-sections -Wall)
 target_link_options(pkp-rescue PRIVATE -Wl,--gc-sections,-Map=pkp-rescue.map)
 target_link_libraries(pkp-rescue PRIVATE nx)

@@ -182,12 +182,15 @@ Kit inspectKit(const Paths &p) {
   }
   return kit;
 }
+bool kitLeft(const Paths &p) {
+  for (auto name : {"inventory", "inventory.sig", "release.json", "release.sig"})
+    if (file(p.rescue + name))
+      return true;
+  return false;
+}
 Scan scan(const Paths &p) {
   Scan s{};
-  require(file(p.rescue + "inventory") || file(p.rescue + "inventory.sig") ||
-              file(p.rescue + "release.json") ||
-              file(p.rescue + "release.sig"),
-          nothing);
+  require(kitLeft(p), nothing);
   s.kit = inspectKit(p);
   auto &kit = s.kit;
   for (int i = 0; i < 3; i++) {
