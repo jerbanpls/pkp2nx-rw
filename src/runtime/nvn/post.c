@@ -384,7 +384,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         post_unfit(q, unfit, n);
         return false;
     }
-    if (o2n_gfx_stuck()) {
+    if (o2n_gfx_stuck()) { /* nobody would run it; rpc fails at once */
         __atomic_add_fetch(&q->stat.not_queued, 1, __ATOMIC_RELAXED);
         return false;
     }
@@ -412,7 +412,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
     __atomic_store_n(&q->head, q->head + 1, __ATOMIC_RELEASE);
     q->stat.queued[kind]++;
     post_unlock(&q->lock);
-    o2n_gfx_kick(); /* not before: the service thread would run into the lock */
+    o2n_gfx_kick();
     return true;
 }
 
