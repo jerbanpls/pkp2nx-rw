@@ -76,7 +76,7 @@ def movie_problem(key, value):
     """What is wrong with the value of movie_size or movie_fps; None if nothing."""
     if key == "movie_fps" and value != "original":
         if not value.isdigit() or not 0 < int(value) <= 240:
-            return "movie_fps must be a frame rate (such as 30) or original"
+            return "movie_fps is a whole number from 1 to 240, or original"
     if key == "movie_size":
         sides = value.split("x")
         whole = len(sides) == 2 and all(side.isdecimal() for side in sides)
@@ -227,7 +227,7 @@ def local_from_template(exefs):
         text = f.read()
     filled, hits = re.subn(r"(?m)^# exefs = .*$", lambda _m: "exefs = " + exefs, text)
     if hits != 1:
-        raise ProfileError("%s has no single '# exefs = ' line" % TEMPLATE)
+        raise ProfileError("%s should have one line '# exefs = ...', but has %d" % (TEMPLATE, hits))
     return filled
 
 
@@ -247,7 +247,7 @@ def where_local(path):
 # "<folder>:<version>": reads that profile for that version whatever local.ini
 # says. The desktop app sets it, so that a build under way does not change
 # course when another dump is chosen.
-PIN_ENV = "O2N_PROFILE_VERSION"
+PIN_ENV = "O2N_PROFILE_PIN"
 
 
 def _versions_place(path):
@@ -584,7 +584,7 @@ def wrong_update(version, name=""):
     """The sentence for a dump of another update than `version`, which players
     know as `name`."""
     if not name and not version:
-        return "This dump is not the base game, which the profile is made for."
+        return "This dump has an update in it, but the profile is made for the game without one."
     which = "version %s" % name if name else "update %d" % version
     return "This dump is not %s, the one the profile is made for." % which
 

@@ -55,14 +55,15 @@ def lz4_block(block, size):
         if distance is None:
             break
         if not 0 < distance <= len(out):
-            raise ValueError("bad LZ4 offset")
+            raise ValueError("an LZ4 block copies from %d bytes back, but has only %d so far"
+                             % (distance, len(out)))
         start = len(out) - distance
         piece = out[start:start + count]
         if distance < count:  # it reaches into itself: a pattern that repeats
             piece = (piece * (count // distance + 1))[:count]
         out += piece
     if len(out) != size:
-        raise ValueError("LZ4 block of the wrong size")
+        raise ValueError("an LZ4 block gave %d bytes, not %d" % (len(out), size))
     return bytes(out)
 
 
