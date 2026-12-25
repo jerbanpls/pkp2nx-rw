@@ -341,7 +341,7 @@ static OWN_FRAME void tell_fault(const ThreadExceptionDump *ctx, uint32_t n, u64
 {
     const Place pc = place_of(ctx->pc.x), lr = place_of(ctx->lr.x);
     O2N_ERR("crash %u: thread %lu, %s (kind 0x%x, esr 0x%x) at %s, called from %s; address 0x%lx",
-            n + 1, LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr,
+            n, LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr,
             pc.text, lr.text, LU(ctx->far.x));
 }
 

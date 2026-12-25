@@ -226,6 +226,7 @@ static bool undo(const Test *t)
     } else if (t->heap) {
         o2n_heap_set_extra(0);
     }
+    o2n_gate_reset(); /* no longer open for every call */
     return R_SUCCEEDED(rc);
 }
 
