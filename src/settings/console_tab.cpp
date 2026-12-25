@@ -339,6 +339,8 @@ class Shell : public brls::Box
         way.clear();
         now = Place::Home;
         show(Place::Home);
+        if (current() && backupAsked(*current()))
+            open(Place::Saves);
     }
 
   private:
@@ -438,7 +440,7 @@ class Shell : public brls::Box
     {
         std::vector<std::pair<const char*, const char*>> hints{{"A", "Choose"}, {"+", "Exit"}};
         if (now == Place::Saves)
-            hints = {{"A", "Choose"}, {"X", "Edit a backup"}, {"B", "Back"}};
+            hints = {{"A", "Choose"}, {"B", "Back"}};
         else if (now != Place::Home)
             hints.insert(hints.begin() + 1, {"B", "Back"});
         else if (games().size() > 1)

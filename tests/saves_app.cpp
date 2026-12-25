@@ -266,6 +266,39 @@ static void collisions()
     fs::remove_all(saveAt("\xE3\x83\x9D"));
 }
 
+static void deleting()
+{
+    situation = "deleting";
+    const Files now = saveOf(21);
+    const std::string backup = freshCard(saveOf(10), now), note = place.folder() + "/restore-unfinished.txt";
+    CHECK(saves::backUp(place, named("Ann"), QUIET).done);
+    const Files was = get(place.folder());
+    CHECK(was.size() == 2);
+
+    // A restore that was cut off still needs it, whichever of the note's two names is there.
+    for (const char* end : { "", ".new" }) {
+        std::ofstream(note + end) << "0000000000000000 0000000000000000 0\nAnn\n" << backup << "\nend\n";
+        CHECK(!saves::erase(place, backup).done);
+        fs::remove(note + end);
+        CHECK(get(place.folder()) == was);
+    }
+    fault = Fault::Onward;
+    calls = at = 0;
+    const saves::Answer refused = saves::erase(place, backup);
+    fault = Fault::None;
+    CHECK(!refused.done && !refused.text.empty() && get(place.folder()) == was);
+
+    CHECK(saves::erase(place, backup).done);
+    CHECK(!fs::exists(backup) && get(place.folder()).size() == 1);
+    CHECK(get(saveAt("Ann")) == now);
+
+    CHECK(!saves::asked(place));
+    std::ofstream(place.folder() + "/backup-wanted.txt") << "x";
+    CHECK(saves::asked(place) && saves::list(place).size() == 1);
+    saves::forgetAsked(place);
+    CHECK(!saves::asked(place));
+}
+
 static void refusals()
 {
     situation = "refusals";
@@ -529,6 +562,7 @@ int main(int argc, char** argv)
     words();
     roundTrip();
     collisions();
+    deleting();
     refusals();
     roomInTheSave();
     everyStep(false);

@@ -67,16 +67,23 @@ Rows that do nothing under your current choices show their note in orange.
 Back up your save, put a backup back, or edit a copy, without another app. Close the game first.
 
 - **Back up now** copies your save to the SD card, into `/switch/pkp2nx/saves/`, and checks the copy.
-- **Restore** (press A on a backup) replaces your save with that backup. The save you have now is
+
+Press A on a backup for what you can do with it:
+
+- **Restore** replaces your save with that backup. The save you have now is
   always backed up first; it appears in the list as **Before a restore**. If the app is closed or
   the power goes during a restore, your save stays as it was or is the restored one, never a mix.
   Open the Saves page again and it tells you.
-- **Edit a backup** (press X on it) opens the save editor. It saves your changes as a new backup;
+- **Edit a copy** opens the save editor. It saves your changes as a new backup;
   restore that one to play with them.
+- **Delete** removes that backup from the SD card, after a question. It cannot be brought back. The
+  save you play with is not touched.
 
 If more than one player has a save, the app asks which one. A player without a save must start the
-game once before you can restore to them. JKSV's backups of the game are listed too, and are never
-changed. The app never deletes a backup; delete old ones yourself when the card gets full.
+game once before you can restore to them. JKSV's backups of the game are listed too.
+
+The app never writes over a backup, and deletes one only when you choose **Delete** and confirm.
+The PC app can ask for a backup: this app then opens the Saves page by itself and asks you once.
 
 If a backup needs more room than the save has, the save is made larger on the console and stays that
 size.

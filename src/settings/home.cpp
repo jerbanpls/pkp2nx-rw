@@ -144,8 +144,8 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
     }
     big->setGrow(1.5f);
 
-    const bool saves   = game.folder == "pokopia";
-    auto* const save = smallTile(Mark::Save, "Saves", saves ? "Back up, restore, edit" : "Not for this game",
+    const bool saves   = hasSaves(game);
+    auto* const save = smallTile(Mark::Save, "Saves", saves ? "Back up, restore, delete" : "Not for this game",
                                  color.sea, to(saves ? Place::Saves : Place::Home));
     auto* const extras = smallTile(Mark::Star, "Extras", "Loading picture, events", color.quiet,
                                    to(Place::Extras));

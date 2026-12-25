@@ -24,6 +24,7 @@ namespace
 
 constexpr char ZIP[] = ".zip", HALF[] = ".zip.new"; // a backup, and one that is not finished
 constexpr char BEFORE[] = "before a restore";
+constexpr char ASKED[] = "/backup-wanted.txt"; // engine_saves.py writes it
 constexpr uint64_t SPARE = 8u << 20; // left free on the card
 
 bool endsWith(const std::string& text, const std::string& end)
@@ -374,6 +375,16 @@ Answer saves::backUp(const Place& place, const O2nUiPlayer& player, const Tell& 
                 "weren't changed. Restart the Switch and try again. If it stops again, check the "
                 "SD card."};
     }
+}
+
+// ---- Asked for by the PC ----
+
+bool saves::asked(const Place& place) { return isThere(place.folder() + ASKED); }
+
+void saves::forgetAsked(const Place& place)
+{
+    std::remove((place.folder() + ASKED).c_str());
+    o2n_ui_card_flush();
 }
 
 // ---- What there is ----

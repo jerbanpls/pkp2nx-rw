@@ -3,8 +3,8 @@
 //
 // Backing up a game's save to the card and putting a backup back, apart from how it is shown. The
 // backups are zips in the saves folder of PKP2NX, laid out and named so that the PC app
-// (tools/engine/engine_saves.py), JKSV and the save editor can use them too. Nothing here deletes
-// a backup or writes over one.
+// (tools/engine/engine_saves.py), JKSV and the save editor can use them too. Nothing here writes
+// over a backup, and only erase() deletes one.
 #pragma once
 
 #include "platform.h"
@@ -68,6 +68,13 @@ using Tell = std::function<void(const std::string&)>;
 Answer backUp(const Place& place, const O2nUiPlayer& player, const Tell& tell);
 Answer restore(const Place& place, const std::string& backup, const O2nUiPlayer& player,
                const Tell& tell);
+
+// Deletes this one backup, unless a restore that was cut off still needs it.
+Answer erase(const Place& place, const std::string& backup);
+
+// The PC app cannot read the save: it leaves a request for a backup on the card.
+bool asked(const Place& place);
+void forgetAsked(const Place& place);
 
 // A restore that did not get to its end, because the app was closed or the power went.
 struct CutOff

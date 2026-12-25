@@ -275,6 +275,11 @@ bool readNote(const std::string& path, CutOff& note)
     return true;
 }
 
+bool findNote(const Place& place, CutOff& note)
+{
+    return readNote(notePath(place), note) || readNote(notePath(place) + ".new", note);
+}
+
 // ---- After a step that failed ----
 
 bool stageIsThere(const Place& place, const O2nUiPlayer& player)
@@ -471,10 +476,25 @@ Answer saves::restore(const Place& place, const std::string& backup, const O2nUi
     return restoreIt(place, backup, player, false, tell);
 }
 
+Answer saves::erase(const Place& place, const std::string& backup)
+{
+    CutOff cut;
+    if (findNote(place, cut) && cut.backup == backup)
+        return {false, "This backup is still needed",
+                "A restore from it was cut off. Open the Saves page again and finish that first."};
+    std::remove(backup.c_str());
+    o2n_ui_card_flush();
+    place.log(isThere(backup) ? "a backup could not be deleted" : "a backup was deleted");
+    if (isThere(backup))
+        return {false, "Backup not deleted",
+                "The SD card didn't let go of the file. Restart the Switch and try again."};
+    return {true, "Backup deleted", fileName(backup)};
+}
+
 CutOff saves::lookForCutOff(const Place& place)
 {
     CutOff cut;
-    if (!readNote(notePath(place), cut) && !readNote(notePath(place) + ".new", cut))
+    if (!findNote(place, cut))
         return {};
     if (gameRuns(place))
         return {}; // asked again next time

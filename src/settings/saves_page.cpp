@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 //
-// The Saves page: back up now, and the backups there are. What it does is in saves.hpp.
+// The Saves page: back up now, and the backups there are, to restore, edit or delete. What it does is in saves.hpp.
 
 #include "games.hpp"
 #include "saves.hpp"
@@ -34,17 +34,22 @@ std::string nameOf(const O2nUiPlayer& player, size_t number)
     return player.name[0] ? player.name : "Player " + std::to_string(number + 1);
 }
 
+saves::Place placeOf(const Game& game)
+{
+    saves::Place place;
+    place.root  = o2n_ui_root();
+    place.title = game.info ? game.info->title_id : 0;
+    place.log   = [](const std::string& line) { logLine("saves", line); };
+    return place;
+}
+
 class SavesPage : public brls::Box
 {
   public:
     SavesPage(const Game& of, const Opener& open)
-        : brls::Box(brls::Axis::COLUMN), game(of), again([open] { open(Place::Saves); })
+        : brls::Box(brls::Axis::COLUMN), game(of), again([open] { open(Place::Saves); }),
+          place(placeOf(of)), backups(saves::list(place))
     {
-        place.root  = o2n_ui_root();
-        place.title = game.info ? game.info->title_id : 0;
-        place.log   = [](const std::string& line) { logLine("saves", line); };
-        backups     = saves::list(place);
-
         setPadding(26.0f, EDGE, 22.0f, EDGE);
         brls::Box* const all = row({makeBigTile(), makeList()});
         all->setAlignItems(brls::AlignItems::STRETCH);
@@ -57,8 +62,8 @@ class SavesPage : public brls::Box
   private:
     const Game game;
     const std::function<void()> again; // the page anew
-    saves::Place place;
-    std::vector<saves::Backup> backups;
+    const saves::Place place;
+    const std::vector<saves::Backup> backups;
     const std::shared_ptr<bool> alive = std::make_shared<bool>(true);
     brls::Label* title                = nullptr; // of the big tile
     brls::Label* below                = nullptr;
@@ -83,10 +88,6 @@ class SavesPage : public brls::Box
         tile->addView(gapFiller());
         tile->addView(title = headline("Back up now", 42.0f, color.sea.ink));
         tile->addView(spaced(8.0f, below = wrapped(words(), 21.0f, color.sea.soft)));
-        tile->registerAction("", brls::BUTTON_X, [](brls::View*) {
-            toast("Choose a backup on the right, then press X to edit it");
-            return true;
-        });
         return tile;
     }
 
@@ -103,11 +104,11 @@ class SavesPage : public brls::Box
                 {headline(saves::inWords(b.when, std::time(nullptr)), 24.0f, color.quiet.ink),
                  spaced(4.0f, text(madeBy(b.kind) + from, 19.0f, color.quiet.soft))});
             words->setGrow(1.0f);
-            brls::Label* const does = headline("Restore", 20.0f, color.quiet.ink);
+            brls::Label* const does = headline("Options", 20.0f, color.quiet.ink);
             does->setSingleLine(true);
             does->setShrink(0.0f);
 
-            auto* tile = new Tile(color.quiet, [this, b] { askToRestore(b); });
+            auto* tile = new Tile(color.quiet, [this, b] { askWhatToDo(b); });
             tile->setAxis(brls::Axis::ROW);
             tile->setAlignItems(brls::AlignItems::CENTER);
             tile->setPadding(0.0f, 26.0f, 0.0f, 26.0f);
@@ -117,10 +118,6 @@ class SavesPage : public brls::Box
             tile->setShrink(0.0f);
             tile->addView(words);
             tile->addView(does);
-            tile->registerAction("", brls::BUTTON_X, [this, b](brls::View*) {
-                openSaveEditor(game.dir, b.path, again);
-                return true;
-            });
             if (!rows->getChildren().empty())
                 tile->setMarginTop(BETWEEN);
             rows->addView(tile);
@@ -222,14 +219,46 @@ class SavesPage : public brls::Box
         });
     }
 
+    std::string describe(const saves::Backup& b) const
+    {
+        return saves::inWords(b.when, std::time(nullptr)) + ", " + madeBy(b.kind);
+    }
+
+    void askWhatToDo(const saves::Backup& b)
+    {
+        // As above: the answer comes once the list is closed.
+        auto chosen = std::make_shared<int>(-1);
+        auto* list  = new brls::Dropdown(
+            describe(b), {"Restore it", "Edit a copy of it", "Delete it"},
+            [chosen](int number) { *chosen = number; }, -1, [this, chosen, b](int) {
+                if (*chosen == 0)
+                    askToRestore(b);
+                else if (*chosen == 1)
+                    openSaveEditor(game.dir, b.path, again);
+                else if (*chosen == 2)
+                    askToDelete(b);
+            });
+        brls::Application::pushActivity(new brls::Activity(list));
+    }
+
+    void askToDelete(const saves::Backup& b)
+    {
+        confirm("Delete this backup?\n\n" + describe(b) + "\n" + b.name +
+                    "\n\nYou can't get it back. The save you play with stays as it is.",
+                "Delete", [this, b] {
+                    work("Deleting", [place = place, b](const saves::Tell&) {
+                        return saves::erase(place, b.path);
+                    });
+                });
+    }
+
     void askToRestore(const saves::Backup& b)
     {
         withGameClosed([this, b] {
             withPlayer("Restore for which player?", b.player,
                        [this, b](const O2nUiPlayer& player, const std::string& name) {
                            confirm("Restore this backup?\n\n" +
-                                       saves::inWords(b.when, std::time(nullptr)) + ", " +
-                                       madeBy(b.kind) + "\n" + b.name + "\n\nIt replaces the save of " +
+                                       describe(b) + "\n" + b.name + "\n\nIt replaces the save of " +
                                        name + ". The current save is backed up first.",
                                    "Restore", [this, b, player] {
                                        work("Restoring", [place = place, b, player](const saves::Tell& tell) {
@@ -251,12 +280,23 @@ class SavesPage : public brls::Box
         });
     }
 
+    void askAsThePcDid()
+    {
+        if (!saves::asked(place))
+            return;
+        decide("The PKP2NX app on your PC asked for a backup of your save. Make it now?", "No",
+               [place = place] { saves::forgetAsked(place); }, "Back up", [this] {
+                   saves::forgetAsked(place);
+                   askToBackUp();
+               });
+    }
+
     void askAbout(const saves::CutOff& cut)
     {
         if (cut.is == saves::CutOff::Is::Over)
             return alert("", cut.text);
         if (cut.is != saves::CutOff::Is::Open)
-            return;
+            return askAsThePcDid();
         const auto finish = [this, cut] {
             work("Restoring", [place = place, cut](const saves::Tell& tell) {
                 return saves::finish(place, cut, tell);
@@ -276,6 +316,8 @@ class SavesPage : public brls::Box
 };
 
 } // namespace
+
+bool o2n::ui::backupAsked(const Game& game) { return hasSaves(game) && saves::asked(placeOf(game)); }
 
 brls::View* o2n::ui::makeSavesPage(const Game& game, const Opener& open)
 {
