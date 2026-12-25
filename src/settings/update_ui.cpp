@@ -58,6 +58,26 @@ brls::Label *statusText = nullptr;
 brls::Button *cancelBtn = nullptr;
 brls::Button *undoBtn = nullptr;
 brls::Button *keepBtn = nullptr;
+// The card with these views. They go with it, also while a check or a download runs.
+class Controls : public brls::Box {
+public:
+  Controls() : brls::Box(brls::Axis::COLUMN) {
+    setAlignItems(brls::AlignItems::STRETCH);
+    addView(inside);
+  }
+  // A new page may be made before the old one is gone: only the last one counts.
+  ~Controls() override {
+    if (shown != this)
+      return;
+    shown = nullptr;
+    progressBox = progressFill = nullptr;
+    progressText = statusText = nullptr;
+    cancelBtn = undoBtn = keepBtn = nullptr;
+  }
+  brls::Box *const inside = card();
+  static Controls *shown;
+};
+Controls *Controls::shown = nullptr;
 bool busy() { return worker.joinable() || exitInstall || exitUndo; }
 bool downloading() { return worker.joinable() && !done && !cancelled; }
 bool undoable() {
@@ -83,6 +103,23 @@ void refreshButtons() {
   shade(cancelBtn, downloading());
   shade(undoBtn, !busy() && undoable());
   shade(keepBtn, !busy() && keepable());
+}
+
+// The progress of what runs now, from its start; tick() goes on with it.
+void showProgress() {
+  if (!progressBox)
+    return;
+  progressFill->setWidthPercentage(0);
+  progressText->setText(sending ? "Collecting logs..."
+                        : installing ? "Downloading update..."
+                                     : "Checking for updates...");
+  progressBox->setVisibility(brls::Visibility::VISIBLE);
+}
+
+// Another version of the game than the one that releases and mods are made for.
+bool otherGame() {
+  const string module = installedGame(paths).module;
+  return !module.empty() && module != updateModule;
 }
 
 // Releases are signed for one game version only.
@@ -160,12 +197,7 @@ void begin(bool install) {
     progressBytes = 0;
     progressTotal = 0;
     error.clear();
-    if (progressBox && progressFill && progressText) {
-      progressFill->setWidthPercentage(0);
-      progressText->setText(install ? "Downloading update..."
-                                    : "Checking for updates...");
-      progressBox->setVisibility(brls::Visibility::VISIBLE);
-    }
+    showProgress();
     worker = std::thread([] {
       try {
         if (installing)
@@ -177,6 +209,7 @@ void begin(bool install) {
       }
       done = true;
     });
+    stayAwake(true);
     refreshButtons();
     toast(install ? "Downloading and verifying..." : "Checking for updates...");
   } catch (const std::exception &e) {
@@ -250,27 +283,40 @@ void warnVersions() {
     return;
   // Sure of it: ask. The title may have been installed again since its last
   // start: a hint, and the whole text on the Updates page.
-  if (v.installed)
-    confirm(versionNote(v, O2N_VERSION), "Check for update", [] { begin(false); });
+  const bool updates = !otherGame();
+  const string words = versionNote(v, O2N_VERSION, updates);
+  if (v.installed && updates)
+    confirm(words, "Check for update", [] { begin(false); });
+  else if (v.installed)
+    alert("", words);
   else
     toast("The game and this app may be different versions. See System, Updates.");
 }
 
+string modsNote() {
+  if (!otherGame())
+    return "";
+  return string("The mods of PKP2NX and its tabs in the game's own Settings need game version ") +
+         updateGame + ". Pokopia on this console is another version, so they are off. "
+         "The game runs without them.";
+}
+
 brls::Box *controls() {
-  auto box = card();
-  const string versions = versionNote(checkVersions(paths, O2N_VERSION), O2N_VERSION);
+  auto view = Controls::shown = new Controls();
+  auto box = view->inside;
+  const bool other = otherGame();
+  const string versions = versionNote(checkVersions(paths, O2N_VERSION), O2N_VERSION, !other);
   if (!versions.empty()) {
     auto vn = note(versions, 17);
     vn->setTextColor(color.warn);
     vn->setMarginBottom(10);
     box->addView(vn);
   }
-  const string module = installedGame(paths).module;
-  if (!module.empty() && module != updateModule) {
-    auto other = note(otherVersion(), 17);
-    other->setTextColor(color.warn);
-    other->setMarginBottom(10);
-    box->addView(other);
+  if (other) {
+    auto on = note(otherVersion(), 17);
+    on->setTextColor(color.warn);
+    on->setMarginBottom(10);
+    box->addView(on);
   }
   auto state = note(config().enabled ? "Enabled. Checks are manual."
                                      : "Off. No automatic connections.",
@@ -349,7 +395,11 @@ brls::Box *controls() {
   progressBox->addView(track);
   progressBox->setVisibility(brls::Visibility::GONE);
   box->addView(progressBox);
-  statusText = note(statusLine(), 17);
+  if (worker.joinable())
+    showProgress(); // back on this page in the middle of it
+  // The console opens no file for writing that is being read here: not in the
+  // middle of a download. tick() fills it in.
+  statusText = note(worker.joinable() ? "" : statusLine(), 17);
   statusText->setMarginTop(10);
   box->addView(statusText);
   if (!folderNote.empty()) {
@@ -408,7 +458,7 @@ brls::Box *controls() {
         });
   });
   refreshButtons();
-  return box;
+  return view;
 }
 
 bool logsConfigured() {
@@ -433,9 +483,7 @@ void sendLogs() {
     progressBytes = 0;
     progressTotal = 0;
     error.clear();
-    progressFill->setWidthPercentage(0);
-    progressText->setText("Collecting logs...");
-    progressBox->setVisibility(brls::Visibility::VISIBLE);
+    showProgress();
     toast("Sending logs...");
     worker = std::thread([dirs] {
       try {
@@ -459,12 +507,13 @@ void sendLogs() {
       }
       done = true;
     });
+    stayAwake(true);
     refreshButtons();
   });
 }
 
 void tick() {
-  if (worker.joinable() && !done && progressBox && progressFill && progressText) {
+  if (worker.joinable() && !done && progressBox) {
     size_t got = progressBytes.load();
     size_t total = progressTotal.load();
     if ((installing || sending) && total > 0) {
@@ -486,7 +535,10 @@ void tick() {
   if (progressBox)
     progressBox->setVisibility(brls::Visibility::GONE);
   worker.join();
+  stayAwake(false);
   refreshButtons();
+  if (statusText)
+    statusText->setText(statusLine());
   if (sending) {
     sending = false;
     alert("Send logs", cancelled ? "Canceled." : error.empty() ? "Report ID: " + reportId : error);
@@ -523,10 +575,9 @@ void tick() {
 }
 
 void shutdown() {
-  progressBox = nullptr;
-  progressFill = nullptr;
-  progressText = statusText = nullptr;
-  cancelBtn = undoBtn = keepBtn = nullptr;
+  // Work that was cut off by leaving never said that it ended, and borealis is
+  // gone: the homebrew menu goes on in this process and may sleep.
+  appletSetMediaPlaybackState(false);
   cancelled = true;
   if (worker.joinable())
     worker.join();

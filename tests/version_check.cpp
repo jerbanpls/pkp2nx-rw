@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
   const string logs = p.root + "/games/pokopia/logs/", summary = logs + "last-summary.txt",
                file = logs + "runtime-version.txt", log = logs + "last.log";
   auto ran = [&](const string &build) { put(summary, "Game ran and stopped: exit\nBuild " + build + " attempt 1111111111111111\n"); };
-  auto note = [&] { return versionNote(checkVersions(p, app), app); };
+  auto note = [&] { return versionNote(checkVersions(p, app), app, true); };
   auto has = [&](const string &part) { return note().find(part) != string::npos; };
 
   assert(note().empty()); // nothing on the card
@@ -48,6 +48,10 @@ int main(int argc, char **argv) {
   // An older runtime ran after the one that wrote the file: the file is not its own.
   put(file, app + " " + b + "\n");
   assert(checkVersions(p, app).differs && has("an older version"));
+  // Check for update is only named where it can do it.
+  assert(has("Check for update brings"));
+  const string byPc = versionNote(checkVersions(p, app), app, false);
+  assert(byPc.find("Check for update") == string::npos && byPc.find("with the desktop app") != string::npos);
   fs::remove(file);
   assert(has("an older version"));
   // Its log names it; the log of another run does not.

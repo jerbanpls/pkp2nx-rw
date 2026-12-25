@@ -154,4 +154,8 @@ void decide(const std::string& message, const std::string& no, std::function<voi
             const std::string& yes, std::function<void()> onYes);
 // A short message at the edge of the screen that goes away by itself.
 void toast(const std::string& message);
+
+// Keeps the console from going to sleep by itself during long work: true when it begins, false when
+// it ends. It may sleep again once all that began has ended.
+void stayAwake(bool on);
 } // namespace o2n::ui

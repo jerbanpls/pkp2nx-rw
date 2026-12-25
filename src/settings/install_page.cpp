@@ -86,6 +86,7 @@ class InstallView : public brls::Box
         registerAction("", brls::BUTTON_B, pressed, true);
         registerAction("", brls::BUTTON_START, pressed, true); // not out of the app in between
 
+        stayAwake(true);
         worker = std::thread([this] {
             outcome = install::run(title, progress);
             ended   = true;
@@ -99,7 +100,7 @@ class InstallView : public brls::Box
         timer.stop();
         progress.cancel = true;
         if (worker.joinable())
-            worker.join();
+            endWork();
     }
 
   private:
@@ -114,6 +115,12 @@ class InstallView : public brls::Box
     brls::Box* fill          = nullptr;
     brls::Label* line        = nullptr;
     brls::Button* theButton  = nullptr;
+
+    void endWork()
+    {
+        worker.join();
+        stayAwake(false);
+    }
 
     // Puts another surface in the place of the one that is there.
     void place(const Surface& on, Scene scene, const std::string& words, const std::string& below,
@@ -147,7 +154,7 @@ class InstallView : public brls::Box
             return;
         if (ended)
         {
-            worker.join();
+            endWork();
             timer.stop();
             const bool good = outcome.ending != install::Ending::Failed;
             place(good ? color.main : color.warm, good ? Scene::Hills : Scene::Question, outcome.title,

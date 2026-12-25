@@ -151,14 +151,14 @@ class SavesPage : public brls::Box
         title->setText(what);
         below->setText("");
         brls::Application::blockInputs(true);
-        brls::Application::getPlatform()->disableScreenDimming(true);
+        stayAwake(true);
         const saves::Tell tell = [this](const std::string& now) {
             brls::sync([this, now] { below->setText(now); });
         };
         brls::async([this, task = std::move(task), tell] {
             saves::Answer answer = task(tell);
             brls::sync([again = again, answer] {
-                brls::Application::getPlatform()->disableScreenDimming(false);
+                stayAwake(false);
                 brls::Application::unblockInputs();
                 alert(answer.title, answer.text, again);
             });
