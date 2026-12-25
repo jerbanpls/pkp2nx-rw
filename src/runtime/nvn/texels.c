@@ -15,7 +15,8 @@ typedef struct {
 /* Region r of a linear texture; of any other texture nothing. */
 static TexelRows texel_rows(const NvnTex *t, const NvnCopyRegion *r)
 {
-    const bool linear = t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET);
+    const bool linear =
+        t->stride > 0 && (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET));
     if (!r || !t->pool || !linear) {
         return (TexelRows){0};
     }
