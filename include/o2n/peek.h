@@ -11,7 +11,8 @@
 
 /* limits */
 #define O2N_PEEK_MAX 16              /* stall_dump lines */
-#define O2N_PEEK_TEXT_MAX 64         /* bytes kept of an expression's text; fixed by stall-dumps.bin */
+/* Bytes kept of the text of an expression. stall-dumps.bin has it in each record: fixed. */
+#define O2N_PEEK_TEXT_MAX 64
 #define O2N_PEEK_SIZE_MAX 256        /* bytes that are printed; more go to a file, */
 #define O2N_PEEK_FILE_MAX 0x100000   /* up to this many */
 #define O2N_PEEK_STEPS 8
