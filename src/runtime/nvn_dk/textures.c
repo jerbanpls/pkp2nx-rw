@@ -51,7 +51,7 @@ static void discard_room(NvnPoolHost *h)
     }
     ProcMem mem;
     (void)process_memory(&mem);
-    if (mem.used + MIB(512) < mem.total) {
+    if (mem.used + MIB(512) <= mem.total) {
         return;
     }
     const uint64_t gone = pool_idle_drop(h);
