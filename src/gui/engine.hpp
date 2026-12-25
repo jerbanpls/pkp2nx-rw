@@ -85,7 +85,7 @@ struct Settings
 Settings& settings();
 std::string settingsFile();
 Settings readSettings();
-std::string saveSettings(); // why it failed, or nothing
+void saveSettings(); // a failure is logged, and shown once
 
 // ---- Folders and programs ----
 
