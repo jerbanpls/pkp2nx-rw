@@ -94,7 +94,8 @@ add_executable(pkp2nx-gui
     desk.cpp widgets.cpp pick.cpp icon.cpp
     # the engine and what the app does itself
     engine.cpp proc.cpp tasks.cpp json.cpp paths.cpp appupdate.cpp selfupdate.cpp
-    "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/script.cpp")
+    "${O2N_SETTINGS_SRC}/kit.cpp" "${O2N_SETTINGS_SRC}/drawings.cpp"
+    "${O2N_SETTINGS_SRC}/script.cpp")
 add_dependencies(pkp2nx-gui o2n_gui_resources o2n_gui_fetch)
 target_compile_definitions(pkp2nx-gui PRIVATE O2N_UI_DESKTOP=1 O2N_UI_VERSION="${O2N_VERSION}")
 target_include_directories(pkp2nx-gui PRIVATE

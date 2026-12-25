@@ -4,8 +4,8 @@
 // The first page with its tiles, and the page that asks how the game should run.
 
 #include "games.hpp"
-#include "kit.hpp"
 #include "screens.hpp"
+#include "tiles.hpp"
 
 #include <functional>
 #include <string>
@@ -18,269 +18,6 @@ using namespace o2n::ui;
 
 namespace
 {
-
-constexpr float ROUND = 26.0f, PAD = 26.0f, BETWEEN = 20.0f, EDGE = 44.0f;
-
-// ---- Drawings, all of them our own ----
-
-enum class Scene
-{
-    Hills,
-    Peaks,
-    Sliders,
-};
-
-void fill(NVGcontext* vg, const NVGcolor& ink)
-{
-    nvgFillColor(vg, ink);
-    nvgFill(vg);
-}
-
-void dot(NVGcontext* vg, float x, float y, float r, const NVGcolor& ink)
-{
-    nvgBeginPath(vg);
-    nvgCircle(vg, x, y, r);
-    fill(vg, ink);
-}
-
-// What is on the drawn console's screen, which is 200 by 144 from 100, 20.
-void drawScene(NVGcontext* vg, Scene scene)
-{
-    const NVGcolor deep = nvgRGB(11, 122, 127), soft = nvgRGB(93, 183, 173);
-    const NVGcolor coral = nvgRGB(255, 107, 74), white = nvgRGB(255, 255, 255);
-    // From a line across the picture down to its lower edge.
-    const auto land = [vg](const NVGcolor& ink) {
-        nvgLineTo(vg, 300, 158);
-        nvgArcTo(vg, 300, 164, 294, 164, 6);
-        nvgLineTo(vg, 106, 164);
-        nvgArcTo(vg, 100, 164, 100, 158, 6);
-        nvgClosePath(vg);
-        fill(vg, ink);
-    };
-    nvgBeginPath(vg);
-    switch (scene)
-    {
-        case Scene::Hills:
-            nvgMoveTo(vg, 100, 120);
-            nvgQuadTo(vg, 150, 78, 200, 112);
-            nvgQuadTo(vg, 250, 146, 300, 96);
-            land(soft);
-            nvgBeginPath(vg);
-            nvgMoveTo(vg, 100, 144);
-            nvgQuadTo(vg, 160, 112, 220, 140);
-            nvgQuadTo(vg, 262, 158, 300, 132);
-            land(deep);
-            dot(vg, 258, 56, 15, white);
-            break;
-        case Scene::Peaks:
-            nvgMoveTo(vg, 100, 140);
-            nvgLineTo(vg, 146, 78);
-            nvgLineTo(vg, 178, 118);
-            nvgLineTo(vg, 214, 62);
-            nvgLineTo(vg, 300, 146);
-            land(deep);
-            nvgBeginPath(vg);
-            nvgMoveTo(vg, 214, 62);
-            for (const auto& [x, y] : {std::pair{236, 84}, {222, 90}, {214, 83}, {204, 90}, {198, 87}})
-                nvgLineTo(vg, x, y);
-            nvgClosePath(vg);
-            fill(vg, white);
-            dot(vg, 262, 50, 13, coral);
-            break;
-        case Scene::Sliders:
-            for (const auto& [y, at] : {std::pair{56, 230}, {92, 156}, {128, 196}})
-            {
-                nvgBeginPath(vg);
-                nvgRoundedRect(vg, 124, y - 4, 152, 8, 4);
-                fill(vg, deep);
-                dot(vg, at, y, 13, coral);
-            }
-            break;
-    }
-}
-
-// A handheld console, 400 by 190 before it is scaled.
-class ConsolePicture : public brls::Box
-{
-  public:
-    ConsolePicture(float width, Scene shown) : scene(shown), scale(width / 400.0f)
-    {
-        setWidth(width);
-        setHeight(190.0f * scale);
-        setShrink(0.0f);
-    }
-
-    void draw(NVGcontext* vg, float x, float y, float, float, brls::Style, brls::FrameContext*) override
-    {
-        const NVGcolor shade = nvgRGBA(0, 0, 0, 85);
-        nvgSave(vg);
-        nvgTranslate(vg, x, y);
-        nvgScale(vg, scale, scale);
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, 6, 14, 388, 172, 44);
-        fill(vg, nvgRGBA(0, 0, 0, 50));
-        nvgBeginPath(vg);
-        nvgRoundedRectVarying(vg, 6, 6, 86, 172, 44, 0, 0, 44);
-        fill(vg, nvgRGB(255, 107, 74));
-        nvgBeginPath(vg);
-        nvgRoundedRectVarying(vg, 308, 6, 86, 172, 0, 44, 44, 0);
-        fill(vg, nvgRGB(247, 243, 234));
-        nvgBeginPath(vg);
-        nvgRect(vg, 88, 6, 224, 172);
-        fill(vg, nvgRGB(7, 47, 56));
-        nvgBeginPath(vg);
-        nvgRoundedRect(vg, 100, 20, 200, 144, 6);
-        fill(vg, nvgRGB(191, 233, 230));
-        drawScene(vg, scene);
-        dot(vg, 49, 56, 17, shade);
-        dot(vg, 351, 118, 17, shade);
-        for (const auto& [cx, cy] : {std::pair{49, 120}, {351, 60}})
-            for (const auto& [dx, dy] : {std::pair{0, -14}, {0, 14}, {-14, 0}, {14, 0}})
-                dot(vg, cx + dx, cy + dy, 6, shade);
-        nvgRestore(vg);
-    }
-
-  private:
-    const Scene scene;
-    const float scale;
-};
-
-enum class Mark
-{
-    Save,
-    Star,
-    Question,
-    Half,
-    Tick,
-};
-
-// A line drawing on a field of 48 by 48.
-class MarkPicture : public brls::Box
-{
-  public:
-    MarkPicture(float size, Mark shown, const NVGcolor& color) : mark(shown), ink(color)
-    {
-        setWidth(size);
-        setHeight(size);
-        setShrink(0.0f);
-    }
-
-    void draw(NVGcontext* vg, float x, float y, float w, float, brls::Style, brls::FrameContext*) override
-    {
-        nvgSave(vg);
-        nvgTranslate(vg, x, y);
-        nvgScale(vg, w / 48.0f, w / 48.0f);
-        nvgLineCap(vg, NVG_ROUND);
-        nvgLineJoin(vg, NVG_ROUND);
-        nvgStrokeWidth(vg, 3.6f);
-        nvgStrokeColor(vg, ink);
-        nvgBeginPath(vg);
-        switch (mark)
-        {
-            case Mark::Save:
-                line(vg, {{8, 8}, {34, 8}, {40, 14}, {40, 40}, {8, 40}, {8, 8}});
-                line(vg, {{16, 8}, {16, 18}, {31, 18}, {31, 8}});
-                line(vg, {{15, 40}, {15, 28}, {33, 28}, {33, 40}});
-                break;
-            case Mark::Star:
-                line(vg, {{24, 6}, {29.5f, 17.5f}, {42, 19}, {33, 28}, {35, 41}, {24, 35}, {13, 41},
-                          {15, 28}, {6, 19}, {18.5f, 17.5f}, {24, 6}});
-                break;
-            case Mark::Question:
-                nvgCircle(vg, 24, 24, 18);
-                nvgMoveTo(vg, 18.5f, 19.5f);
-                nvgBezierTo(vg, 18.5f, 12, 30, 12, 29.8f, 19.8f);
-                nvgBezierTo(vg, 29.5f, 24, 24, 23.5f, 24, 28.5f);
-                nvgStroke(vg);
-                dot(vg, 24, 34.5f, 2.2f, ink);
-                nvgBeginPath(vg);
-                break;
-            case Mark::Half:
-                nvgCircle(vg, 24, 24, 18);
-                nvgStroke(vg);
-                nvgBeginPath(vg);
-                nvgArc(vg, 24, 24, 18, -NVG_PI / 2, NVG_PI / 2, NVG_CW);
-                nvgClosePath(vg);
-                fill(vg, ink);
-                nvgBeginPath(vg);
-                break;
-            case Mark::Tick:
-                line(vg, {{9, 25}, {20, 36}, {40, 13}});
-                break;
-        }
-        nvgStroke(vg);
-        nvgRestore(vg);
-    }
-
-  private:
-    static void line(NVGcontext* vg, std::initializer_list<std::pair<float, float>> points)
-    {
-        bool first = true;
-        for (const auto& [x, y] : points)
-        {
-            if (first)
-                nvgMoveTo(vg, x, y);
-            else
-                nvgLineTo(vg, x, y);
-            first = false;
-        }
-    }
-
-    const Mark mark;
-    const NVGcolor ink;
-};
-
-// ---- Tiles ----
-
-// A colored surface that is one button.
-class Tile : public brls::Box
-{
-  public:
-    Tile(const Surface& of, std::function<void()> press) : brls::Box(brls::Axis::COLUMN)
-    {
-        setAlignItems(brls::AlignItems::STRETCH);
-        setBackgroundColor(of.fill);
-        setCornerRadius(ROUND);
-        setPadding(PAD, PAD, PAD, PAD);
-        setGrow(1.0f);
-        // Equal shares of the room, whatever is written on them.
-        setWidth(0.0f);
-        setFocusable(true);
-        setHighlightCornerRadius(ROUND + 4.0f);
-        setHighlightPadding(3.0f);
-        setHideHighlightBackground(true);
-        registerClickAction([press](brls::View*) {
-            press();
-            return true;
-        });
-        addGestureRecognizer(new brls::TapGestureRecognizer(this));
-    }
-};
-
-brls::Box* gapFiller()
-{
-    auto* room = new brls::Box();
-    room->setGrow(1.0f);
-    return room;
-}
-
-brls::Label* wrapped(const std::string& words, float size, const NVGcolor& ink)
-{
-    brls::Label* label = text(words, size, ink);
-    label->setIsWrapping(true);
-    return label;
-}
-
-Tile* smallTile(Mark mark, const std::string& title, const std::string& below, const Surface& on,
-                std::function<void()> press)
-{
-    auto* tile = new Tile(on, std::move(press));
-    tile->addView(new MarkPicture(58.0f, mark, on.ink));
-    tile->addView(gapFiller());
-    tile->addView(headline(title, 26.0f, on.ink));
-    tile->addView(spaced(4.0f, wrapped(below, 18.0f, on.soft)));
-    return tile;
-}
 
 brls::Box* pair(brls::View* left, brls::View* right)
 {
@@ -304,7 +41,7 @@ enum class Way
 class RunSettings
 {
   public:
-    explicit RunSettings(const Game& game) : info(game.info.get()), file(game.settingsPath())
+    explicit RunSettings(const Game& game) : file(game.settingsPath()), info(game.info.get())
     {
         o2n_config_load(&cfg, file.c_str());
         if (!info)
@@ -373,13 +110,6 @@ const char* aboutWay(Way way)
     }
 }
 
-brls::Box* frame()
-{
-    brls::Box* const page = column();
-    page->setPadding(26.0f, EDGE, 22.0f, EDGE);
-    return page;
-}
-
 } // namespace
 
 brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
@@ -418,7 +148,7 @@ brls::View* o2n::ui::makeHome(const Game& game, const Opener& open, Place from)
     right->setWidth(0.0f);
     right->setMarginLeft(BETWEEN);
 
-    brls::Box* const page = frame();
+    brls::Box* const page = tilePage();
     brls::Box* const all  = row({big, right});
     all->setAlignItems(brls::AlignItems::STRETCH);
     all->setGrow(1.0f);
@@ -482,7 +212,7 @@ brls::View* o2n::ui::makePictureChoice(const Game& game, const Opener& open)
             all->setDefaultFocusedIndex(static_cast<int>(way));
     }
 
-    brls::Box* const page = frame();
+    brls::Box* const page = tilePage();
     page->addView(all);
     return page;
 }

@@ -108,7 +108,7 @@ endif()
 set(O2N_SAVE_EDITOR save_reader container jksv_zip save_fields stage tables_build tables session)
 list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1.cpp")
 add_executable(o2n-settings
-    main.cpp kit.cpp
+    main.cpp kit.cpp drawings.cpp tiles.cpp
     games.cpp home.cpp game_tab.cpp console_tab.cpp remove_page.cpp save_tab.cpp # the pages
     ${O2N_SAVE_EDITOR}
     script.cpp)

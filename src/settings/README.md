@@ -22,6 +22,8 @@ AddressSanitizer).
 - `kit.*`: the look and the building blocks (palette, cards, setting rows with
   their note, buttons, dialogs) and `Page`, which keeps scrolling with Up and
   Down below the last button.
+- `drawings.*`, `tiles.*`: the console and the marks that both apps draw, and the
+  tiles of this app's pages. `home.cpp`: the first page and the picture choice.
 - `games.*`: which games there are, their paths, and what is running.
 - `game_tab.cpp`: the settings of one game in sections, with the Reset card
   (`o2n_config_reset`).
