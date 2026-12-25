@@ -10,7 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PLAIN = ["-Wall", "-Wextra", "-Werror", "-I", ROOT / "include", "-I", ROOT / "src/settings"]
 CHECKED = [*PLAIN, "-g", "-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
-COMMON = ("codec", "config", "util", "bisect", "peek", "upscale", "patch", "log")
+COMMON = ("codec", "config", "util", "bisect", "peek", "upscale", "patch", "log", "wholefile")
 
 
 class InstallTitleTest(unittest.TestCase):
