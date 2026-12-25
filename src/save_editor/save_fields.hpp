@@ -64,6 +64,7 @@ struct NoFacts final : GameFacts {
 struct Layout {
     uint32_t version;
     const char* label;
+    const char* game; // the build ID of the game's main program that writes it, "": not known
     size_t data_size;
     size_t name, inventory; // 0: not available
     int villager_count;
@@ -75,6 +76,8 @@ struct Layout {
 };
 // The layout of a common save version; nullptr when unknown.
 const Layout* layout_for(uint32_t version);
+// The one of the game with this build ID; nullptr when unknown.
+const Layout* layout_of_game(const std::string& build);
 const std::vector<Layout>& layouts();
 
 constexpr int kNameSize = 25, kNameCount = 9;

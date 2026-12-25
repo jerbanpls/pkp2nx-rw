@@ -17,7 +17,8 @@ struct VersionCheck {
 
 // By what the last start of Pokopia left on the card. Anything missing or unclear is no difference.
 VersionCheck checkVersions(const Paths &, const string &app);
-// For the player; empty when nothing differs.
-string versionNote(const VersionCheck &, const string &app);
+// For the player; empty when nothing differs. `updates`: this console can update the game (its version
+// is the one that releases are made for).
+string versionNote(const VersionCheck &, const string &app, bool updates);
 
 } // namespace swupd

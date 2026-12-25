@@ -460,3 +460,10 @@ void o2n::ui::decide(const std::string& message, const std::string& no, std::fun
 }
 
 void o2n::ui::toast(const std::string& message) { brls::Application::notify(message); }
+
+void o2n::ui::stayAwake(bool on)
+{
+    static int working = 0;
+    working += on ? 1 : -1;
+    brls::Application::getPlatform()->disableScreenDimming(working > 0);
+}

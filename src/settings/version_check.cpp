@@ -76,14 +76,15 @@ VersionCheck checkVersions(const Paths &p, const string &app) {
   return r;
 }
 
-string versionNote(const VersionCheck &v, const string &app) {
+string versionNote(const VersionCheck &v, const string &app, bool updates) {
   if (!v.differs)
     return "";
   const string game = v.game.empty() ? "an older version" : v.game;
   return "This app is " + app + ", but the game " + (v.installed ? "is " : "last ran as ") + game +
          ". The two belong together. " +
          (v.installed ? "" : "Installed the game again since then? Start it once and this message goes away. Otherwise: ") +
-         "Check for update brings both to the same version. So does copying the game with the desktop app and installing it here.";
+         (updates ? "Check for update brings both to the same version. So does copying the game with the desktop app and installing it here."
+                  : "Copy the game with the desktop app and install it here: that brings both to the same version.");
 }
 
 } // namespace swupd

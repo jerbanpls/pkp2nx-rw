@@ -78,9 +78,9 @@ bool is_space(uint32_t cp)
 
 const std::vector<Layout> kLayouts = {
     // 1.0.4: name and bag only.
-    { 0x02000046, "1.0.4", 0x3EF3DC, 0x3ECF92, 0x3ED7C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    { 0x02000046, "1.0.4", "", 0x3EF3DC, 0x3ECF92, 0x3ED7C1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     // 2.0.1: everything PokoHex edits.
-    { 0x0200017D, "2.0.1", 0x470CED, 0x46E0E5, 0x46ECEA, 1050, 0x79824, 0x405047, 0x220F04, 0x46D080,
+    { 0x0200017D, "2.0.1", "76a489f3bd3642fa5e18bd83d32c98ba", 0x470CED, 0x46E0E5, 0x46ECEA, 1050, 0x79824, 0x405047, 0x220F04, 0x46D080,
       0x467E5E, 0x426EFF, 0x4256FF, 0x3FCB4C, 0x3FEE74, 0x402ED9, 4600, 100 },
     // 3.0.0: name, bag, Life Coins and the obtained list, checked against a test save
     // (pair a) and the 3.0.0 save map (2026-12-18): the bag keeps 2.0.1's distance
@@ -104,7 +104,7 @@ const std::vector<Layout> kLayouts = {
     // Villagers (2026-12-18): 2.0.1's places hold in 3.0.0 (records of 374 bytes from the start,
     // homes at 0x79824; the game's home table has the same place and 1050 entries in
     // both). On a test save all 64 villagers have a home record at the same index.
-    { 0x02000258, "3.0.0", 0x47BAA5, 0x478A9A, 0x479AA2, 1050, 0x79824, 0x40F911, 0x227DEA, 0x477A35, 0x4727A7,
+    { 0x02000258, "3.0.0", "24b7f2793553d9d274609fdd0db4b90f", 0x47BAA5, 0x478A9A, 0x479AA2, 1050, 0x79824, 0x40F911, 0x227DEA, 0x477A35, 0x4727A7,
       0x431848, 0x430048, 0x406E9E, 0x4091C6, 0x40D22B, 6000, 150, 255 },
 };
 }
@@ -118,6 +118,16 @@ const Layout* layout_for(uint32_t version)
 {
     for (const Layout& l : kLayouts) {
         if (l.version == version) {
+            return &l;
+        }
+    }
+    return nullptr;
+}
+
+const Layout* layout_of_game(const std::string& build)
+{
+    for (const Layout& l : kLayouts) {
+        if (!build.empty() && l.game == build) {
             return &l;
         }
     }

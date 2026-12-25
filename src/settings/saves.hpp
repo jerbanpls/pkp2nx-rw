@@ -59,6 +59,10 @@ struct Answer
     std::string title, text;
 };
 
+// The number of the save version in this backup, which grows with the game's; 0 when it is no whole
+// backup of the game.
+uint32_t versionOf(const std::string& backup);
+
 // The accounts that have a save of the game.
 std::vector<O2nUiPlayer> players(const Place& place);
 bool gameRuns(const Place& place);

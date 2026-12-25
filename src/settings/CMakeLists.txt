@@ -110,7 +110,7 @@ list(TRANSFORM O2N_SAVE_EDITOR REPLACE "^(.+)$" "${O2N_ROOT}/src/save_editor/\\1
 add_executable(o2n-settings
     main.cpp kit.cpp drawings.cpp tiles.cpp
     games.cpp home.cpp install.cpp install_page.cpp game_tab.cpp langpack.cpp console_tab.cpp remove_page.cpp # the pages
-    saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp
+    saves_page.cpp saves.cpp saves_restore.cpp save_tab.cpp installed_game.cpp
     ${O2N_SAVE_EDITOR}
     "${O2N_ROOT}/src/runtime/romfs_list.c" # what the runtime takes of a language pack
     script.cpp)
@@ -137,7 +137,7 @@ endif()
 # --- on the console: updates, the Rescue app, the .nro files --------------------------
 target_sources(o2n-settings PRIVATE platform_switch.c platform_switch_saves.c titles_switch.c
     "${BOREALIS_LIBRARY}/lib/platforms/switch/switch_wrapper.c"
-    rescue.cpp installed_game.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
+    rescue.cpp update.cpp update_http.cpp update_ui.cpp version_check.cpp)
 
 # The app installs only what is signed with the key in this header, for this repository. The
 # header is made from games/pokopia/swupd_key.h.in alone, never from a key on this computer, and

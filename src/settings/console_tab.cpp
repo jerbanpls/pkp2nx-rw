@@ -99,6 +99,10 @@ class SystemPage : public Page
                             "remove the game", 17.0f),
                        spaced(14.0f, row({button("Open", ButtonKind::Plain,
                                                  [open] { open(Place::Repair); }, BUTTON)}))})});
+#ifdef PKP_SWITCH_UPDATE
+        if (const std::string mods = swupd::modsNote(); !mods.empty())
+            add({section("Mods"), card({note(mods, 17.0f)})});
+#endif
         addClocks();
         add({section("HOME menu icons"),
              card({note("Old icons or a stale wireless cache? Clearing affects every title. "

@@ -71,19 +71,25 @@ std::vector<Item> itemsOf(const save::ZipArchive& zip)
     return items;
 }
 
+// The save version in this entry, a common save, all of which is read.
+uint32_t versionIn(const save::ZipArchive& zip, const save::ZipEntry& common)
+{
+    std::vector<uint8_t> head;
+    zip.stream(common, [&](const uint8_t* data, size_t size) {
+        const size_t most = save::header_size(save::FileKind::Common) - head.size();
+        head.insert(head.end(), data, data + std::min(size, most));
+    });
+    return save::peek_version(save::FileKind::Common, head.data(), head.size());
+}
+
 // Every byte of it, before anything is changed. `game`: also that it is a save of the game.
 void checkWhole(const save::ZipArchive& zip, const std::vector<Item>& items, bool game)
 {
     for (const Item& item : items)
-    {
-        std::vector<uint8_t> head;
-        zip.stream(*item.entry, [&](const uint8_t* data, size_t size) {
-            const size_t most = save::header_size(save::FileKind::Common) - head.size();
-            head.insert(head.end(), data, data + std::min(size, most));
-        });
         if (game && item.name == NEEDED[0])
-            save::peek_version(save::FileKind::Common, head.data(), head.size());
-    }
+            versionIn(zip, *item.entry);
+        else
+            zip.stream(*item.entry, [](const uint8_t*, size_t) {});
 }
 
 // ---- Writing into the save ----
@@ -469,6 +475,20 @@ Answer restoreIt(const Place& place, const std::string& backup, const O2nUiPlaye
 }
 
 } // namespace
+
+uint32_t saves::versionOf(const std::string& backup)
+{
+    try
+    {
+        const save::ZipArchive zip(backup);
+        const save::ZipEntry* const common = zip.find(NEEDED[0]);
+        return common ? versionIn(zip, *common) : 0;
+    }
+    catch (const SaveError&)
+    {
+        return 0; // restore says what is wrong with it
+    }
+}
 
 Answer saves::restore(const Place& place, const std::string& backup, const O2nUiPlayer& player,
                       const Tell& tell)

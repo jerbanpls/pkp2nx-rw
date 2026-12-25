@@ -7,6 +7,8 @@
 #include "saves.hpp"
 #include "screens.hpp"
 #include "tiles.hpp"
+#include "update.hpp"
+#include "../save_editor/save_fields.hpp"
 
 #include <ctime>
 #include <memory>
@@ -151,14 +153,14 @@ class SavesPage : public brls::Box
         title->setText(what);
         below->setText("");
         brls::Application::blockInputs(true);
-        brls::Application::getPlatform()->disableScreenDimming(true);
+        stayAwake(true);
         const saves::Tell tell = [this](const std::string& now) {
             brls::sync([this, now] { below->setText(now); });
         };
         brls::async([this, task = std::move(task), tell] {
             saves::Answer answer = task(tell);
             brls::sync([again = again, answer] {
-                brls::Application::getPlatform()->disableScreenDimming(false);
+                stayAwake(false);
                 brls::Application::unblockInputs();
                 alert(answer.title, answer.text, again);
             });
@@ -252,6 +254,17 @@ class SavesPage : public brls::Box
                 });
     }
 
+    // Empty, or what to know before this backup goes to the game version on this console.
+    std::string warningFor(const saves::Backup& b) const
+    {
+        const save::Layout* const here =
+            save::layout_of_game(swupd::installedGame({o2n_ui_root(), "", 0}).module);
+        if (!here || saves::versionOf(b.path) <= here->version)
+            return "";
+        return "\n\nThis backup is from a newer version of the game than " + std::string(here->label) +
+               " on this Switch. The game may not load it.";
+    }
+
     void askToRestore(const saves::Backup& b)
     {
         withGameClosed([this, b] {
@@ -259,7 +272,7 @@ class SavesPage : public brls::Box
                        [this, b](const O2nUiPlayer& player, const std::string& name) {
                            confirm("Restore this backup?\n\n" +
                                        describe(b) + "\n" + b.name + "\n\nIt replaces the save of " +
-                                       name + ". The current save is backed up first.",
+                                       name + ". The current save is backed up first." + warningFor(b),
                                    "Restore", [this, b, player] {
                                        work("Restoring", [place = place, b, player](const saves::Tell& tell) {
                                            return saves::restore(place, b.path, player, tell);

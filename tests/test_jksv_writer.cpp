@@ -261,7 +261,7 @@ int main(int argc, char** argv)
     CHECK(refused && !exists(dir + "/b-pokohexnx-3.zip") && !exists(dir + "/b-pokohexnx-3.zip.tmp"));
 
     // 5. Killed after the check, before the rename: the source is intact, no
-    // copy has the final name; the next copy takes another name.
+    // copy has the final name; the next copy takes its place.
     jksv_fault_hook = [](const char* p) {
         if (!std::strcmp(p, "before-rename")) {
             throw Killed{};
@@ -275,7 +275,8 @@ int main(int argc, char** argv)
     }
     CHECK(killed && !exists(dir + "/b-pokohexnx-3.zip") && exists(dir + "/b-pokohexnx-3.zip.tmp"));
     jksv_fault_hook = nullptr;
-    CHECK(write_edited_copy(src, { { "CMNDAT.BIN", edited } }) == dir + "/b-pokohexnx-4.zip");
+    CHECK(write_edited_copy(src, { { "CMNDAT.BIN", edited } }) == dir + "/b-pokohexnx-3.zip");
+    CHECK(python_accepts(dir + "/b-pokohexnx-3.zip") && !exists(dir + "/b-pokohexnx-3.zip.tmp"));
     CHECK(slurp(src) == before);
 
     // 6. An 80 MiB archive (a big stored entry) is copied without loading it.

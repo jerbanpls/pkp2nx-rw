@@ -1,5 +1,6 @@
 """The settings app's check that the game part belongs to it (src/settings/version_check.cpp)."""
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -22,6 +23,17 @@ class VersionCheckTest(unittest.TestCase):
         """The runtime writes the file that the app reads, through the one name in version.h."""
         for source in ("src/runtime/logfile.c", "src/settings/version_check.cpp"):
             self.assertIn("O2N_RUNTIME_VERSION_FILE", (ROOT / source).read_text(), source)
+
+    def test_saves_name_each_game(self):
+        """The restore question tells the game versions apart by these build IDs."""
+        layouts = (ROOT / "src/save_editor/save_fields.cpp").read_text()
+        versions = sorted((ROOT / "games/pokopia/versions").glob("*/version.ini"))
+        self.assertTrue(versions)
+        for ini in versions:
+            text = ini.read_text()
+            build = re.search(r"(?m)^module_id = main (\w+)$", text)[1]
+            name = re.search(r"(?m)^game_version = ([\d.]+)", text)[1]
+            self.assertIn('"%s", "%s"' % (name, build), layouts)
 
 
 if __name__ == "__main__":
