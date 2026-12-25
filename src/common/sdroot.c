@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/* Chosen at the first question and kept; NULL: not yet. The paths below are made with it. */
 static const char *g_root;
 static char g_games[96], g_logs[96], g_drawdump[96], g_ca[96], g_lsfg[96];
 
