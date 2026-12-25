@@ -76,8 +76,9 @@ void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t size, uint64_t o
     const uint64_t page = off >> 12;
     const bool fits = !(off & 0xFFF) && page < SPAN_OFF_NONE;
     if (!gpu || !size ||
-        o2n_spanset_add(&g_nvn_gpu_spans, gpu, gpu + size, slot,
-                        fits ? (uint32_t)page : SPAN_OFF_NONE) ||
+        o2n_spanset_add(&g_nvn_gpu_spans,
+                        (O2nSpan){.lo = gpu, .hi = gpu + size, .tag = slot,
+                                  .aux = fits ? (uint32_t)page : SPAN_OFF_NONE}) ||
         !first_time(&full)) {
         return;
     }

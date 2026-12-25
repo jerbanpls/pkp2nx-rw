@@ -48,10 +48,11 @@ static uint32_t g_reports;
 /* Words read from one place. One that points at readable memory (an object's
    vtable, say) comes with the first word there. */
 typedef struct {
+    struct {
+        uint64_t value, behind;
+    } word[O2N_PEEK_SIZE_MAX / 8];
     uint32_t n;
-    uint32_t points; /* bit i: behind[i] was read */
-    uint64_t w[O2N_PEEK_SIZE_MAX / 8];
-    uint64_t behind[O2N_PEEK_SIZE_MAX / 8];
+    uint32_t points; /* a bit per word: behind was read */
 } Words;
 
 static bool readable_words(uint64_t at, uint64_t bytes)
@@ -68,10 +69,10 @@ static bool is_pointer(uint64_t v, uint64_t bytes)
 static void words_push(Words *o, uint64_t value)
 {
     if (is_pointer(value, 8)) {
-        o->behind[o->n] = load64(value);
+        o->word[o->n].behind = load64(value);
         o->points |= 1u << o->n;
     }
-    o->w[o->n++] = value;
+    o->word[o->n++].value = value;
 }
 
 /* A line of the report as it grows; what does not fit is cut. */
@@ -105,10 +106,10 @@ static void words_log(const Words *o, const char *indent, const char *reg)
             l.len = (size_t)o2n_snprintf(l.text, sizeof(l.text), "%s+0x%02x:", reg, i * 8);
         }
         line_text(&l, " ");
-        line_place(&l, o->w[i]);
+        line_place(&l, o->word[i].value);
         if (o->points >> i & 1) {
             line_text(&l, "=>");
-            line_place(&l, o->behind[i]);
+            line_place(&l, o->word[i].behind);
         }
         if (i % 4 == 3 || i + 1 == o->n) {
             O2N_INFO("stall:%s%s", indent, l.text);
@@ -232,19 +233,8 @@ static void snap_registers(Snap *s, const ThreadContext *ctx)
     s->nret = stall_frames(ctx->fp, s->ret, FRAMES);
 }
 
-/* Of a thread that is paused. */
-static Result snap_paused(Snap *s)
-{
-    ThreadContext ctx;
-    const Result rc = svcGetThreadContext3(&ctx, s->handle);
-    if (R_SUCCEEDED(rc)) {
-        snap_registers(s, &ctx);
-    }
-    return rc;
-}
-
-/* First what can be asked while it runs, to pause it for as short as can be. */
-static void snap_thread(Snap *s)
+/* What can be asked while it runs; what the kernel does not say stays as set here. */
+static void snap_running(Snap *s)
 {
     s->tid = 0;
     s->prio = -1;
@@ -254,12 +244,22 @@ static void snap_thread(Snap *s)
     svcGetThreadPriority(&s->prio, s->handle);
     svcGetThreadCoreMask(&s->ideal, &s->cores, s->handle);
     s->cpu = thread_cpu(s->handle, UINT64_MAX);
-    s->rc = svcSetThreadActivity(s->handle, ThreadActivity_Paused);
-    if (R_FAILED(s->rc)) {
-        return; /* it is gone, or not to be paused */
+}
+
+/* The rest, with the thread paused. Refused: it is gone, or not to be paused.
+   Once paused it runs again whatever comes of the rest. */
+static Result snap_paused(Snap *s)
+{
+    ThreadContext ctx;
+    Result rc = svcSetThreadActivity(s->handle, ThreadActivity_Paused);
+    if (R_SUCCEEDED(rc)) {
+        rc = svcGetThreadContext3(&ctx, s->handle);
+        if (R_SUCCEEDED(rc)) {
+            snap_registers(s, &ctx);
+        }
+        svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
     }
-    s->rc = snap_paused(s);
-    svcSetThreadActivity(s->handle, ThreadActivity_Runnable);
+    return rc;
 }
 
 /* Every game thread; the graphics service first if it runs. Returns the place
@@ -277,7 +277,8 @@ static uint32_t snap_all(void)
     g_nsnap = first + n;
     o2n_pause_lock(); /* a memory reclaim has the game paused while it holds this */
     for (uint32_t i = 0; i < g_nsnap; i++) {
-        snap_thread(&g_snap[i]);
+        snap_running(&g_snap[i]);
+        g_snap[i].rc = snap_paused(&g_snap[i]);
     }
     o2n_pause_unlock();
     return first;
@@ -370,19 +371,19 @@ static void snap_log(const Snap *s, const char *who)
 #define DUMP_FILE "stall-dumps.bin" /* in the log folder */
 #define DUMP_MAGIC 0x444E324Fu      /* "O2ND" */
 
-/* One record, little-endian; `read` bytes follow it. */
-typedef struct {
-    uint32_t magic;
-    uint32_t header_size;
-    uint32_t report;
-    uint32_t index; /* of the stall_dump line, from 0 */
-    uint64_t tid;
-    uint64_t addr;
-    uint32_t size;
-    uint32_t read;
-    char text[O2N_PEEK_TEXT_MAX];
-} DumpRecord;
-_Static_assert(sizeof(DumpRecord) == 0x68, "stall dump records are 0x68 bytes");
+/* What stands before the bytes of a dump, little-endian: */
+enum {
+    REC_MAGIC = 0x00,
+    REC_HEADER = 0x04, /* REC_BYTES */
+    REC_REPORT = 0x08, /* as the log numbers it */
+    REC_LINE = 0x0C,   /* the stall_dump line, from 0 */
+    REC_THREAD = 0x10, /* 8 bytes, as the next */
+    REC_ADDR = 0x18,
+    REC_WANTED = 0x20, /* bytes; and those that follow */
+    REC_READ = 0x24,
+    REC_TEXT = 0x28, /* of the line */
+    REC_BYTES = REC_TEXT + O2N_PEEK_TEXT_MAX,
+};
 
 static struct {
     O2nPeek at;
@@ -492,6 +493,32 @@ static void peeks_reset(void)
     }
 }
 
+static void put32(uint8_t *to, uint32_t v)
+{
+    memcpy(to, &v, sizeof(v));
+}
+
+static void put64(uint8_t *to, uint64_t v)
+{
+    memcpy(to, &v, sizeof(v));
+}
+
+/* The record of dump i. */
+static void peek_record(uint8_t rec[REC_BYTES], uint32_t i)
+{
+    const O2nPeek *p = &g_peek[i].at;
+    memset(rec, 0, REC_BYTES);
+    put32(rec + REC_MAGIC, DUMP_MAGIC);
+    put32(rec + REC_HEADER, REC_BYTES);
+    put32(rec + REC_REPORT, g_reports + 1);
+    put32(rec + REC_LINE, i);
+    put64(rec + REC_THREAD, g_peek[i].tid);
+    put64(rec + REC_ADDR, g_peek[i].addr);
+    put32(rec + REC_WANTED, p->size);
+    put32(rec + REC_READ, g_peek[i].big_read);
+    o2n_strlcpy((char *)rec + REC_TEXT, p->text, O2N_PEEK_TEXT_MAX);
+}
+
 /* Appends the record; the run's first one empties the file. */
 static void peek_write(uint32_t i)
 {
@@ -511,24 +538,15 @@ static void peek_write(uint32_t i)
     started = true;
     fseek(f, 0, SEEK_END);
     const long at = ftell(f);
-    DumpRecord r = {
-        .magic = DUMP_MAGIC,
-        .header_size = sizeof(r),
-        .report = g_reports + 1, /* as the log numbers it */
-        .index = i,
-        .tid = g_peek[i].tid,
-        .addr = g_peek[i].addr,
-        .size = p->size,
-        .read = read,
-    };
-    o2n_strlcpy(r.text, p->text, sizeof(r.text));
-    bool ok = fwrite(&r, sizeof(r), 1, f) == 1;
+    uint8_t rec[REC_BYTES];
+    peek_record(rec, i);
+    bool ok = fwrite(rec, sizeof(rec), 1, f) == 1;
     ok = ok && (!read || fwrite(g_peek[i].big, read, 1, f) == 1);
     ok = !fclose(f) && ok;
     O2N_INFO("stall: dump %s (thread %lu): 0x%lx, %u of %u bytes readable; %s at +0x%lx of "
              "stall-dumps.bin%s",
-             p->text, LU(r.tid), LU(r.addr), read, p->size, ok ? "record" : "a short record",
-             LU(at), ok ? "" : " (write failed)");
+             p->text, LU(g_peek[i].tid), LU(g_peek[i].addr), read, p->size,
+             ok ? "record" : "a short record", LU(at), ok ? "" : " (write failed)");
 }
 
 static void peeks_log(void)
@@ -729,9 +747,9 @@ static void gap_sample(uint32_t gap, uint64_t ms, uint32_t frame)
 {
     const uint64_t presenter = __atomic_load_n(&g_o2n_gfx.present_tid, __ATOMIC_RELAXED);
     g_ndump = MOST_DUMPS; /* no memory dumps here */
-    const u64 t0 = armGetSystemTick();
+    const u64 before = armGetSystemTick();
     const uint32_t first = snap_all();
-    const uint64_t took = armTicksToNs(armGetSystemTick() - t0);
+    const uint64_t took = armTicksToNs(armGetSystemTick() - before);
     uint32_t busy = 0, asleep = 0;
     for (const Snap *s = g_snap + first; s < g_snap + g_nsnap; s++) {
         const int svc = svc_number(s->word);

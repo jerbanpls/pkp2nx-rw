@@ -33,10 +33,6 @@ typedef struct {
 int o2n_selftest(char *err, size_t errsz);
 int o2n_boot(const O2nBootJob *job, char *err, size_t errsz);
 
-/* The launcher's main thread, and what crash.c calls when that one crashed. */
-extern uint64_t g_o2n_launcher_tid;
-void o2n_on_launcher_crash(void);
-
 /* Where the boot and the memory reclaim are right now: text for a hang report. */
 extern const char *volatile g_o2n_step, *volatile g_o2n_reclaim_step;
 extern volatile uint32_t g_o2n_reclaim_low;

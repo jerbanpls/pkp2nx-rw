@@ -57,8 +57,13 @@ typedef struct {
     uint64_t hash;                   /* of what it held */
 } O2nGbKept;
 
-/* the list of them */
+/* a number for the contents of a range; only ever compared with another of the same run */
+typedef uint64_t (*O2nGbHashFn)(uint64_t addr, uint64_t size);
+
+/* the list of them, for the memory of one range */
 typedef struct {
+    const O2nGiveback *of;           /* set before the first use, like hash and the bitmaps */
+    O2nGbHashFn hash;
     O2nGbKept e[O2N_GB_KEEP_MAX];
     uint32_t n;                      /* entries */
     uint64_t bytes;
@@ -67,8 +72,6 @@ typedef struct {
     uint64_t *reused;                /* bitmaps: written again, */
     uint64_t *lost;                  /* and not restored */
 } O2nGbKeep;
-
-typedef uint64_t (*O2nGbHashFn)(const void *p, size_t n);
 
 extern O2nGbKeep g_o2n_gb_keep;
 extern O2nGiveback g_o2n_gb;
@@ -87,25 +90,18 @@ O2nReclaimResult o2n_gb_reclaim(O2nGiveback *g, uint64_t addr, uint64_t size, /*
                                 const O2nReclaimOps *ops);
 uint64_t o2n_gb_forget(O2nGiveback *g, uint64_t addr, uint64_t size);
 /* ---- kept ranges ---- */
-uint64_t o2n_gb_hash(const void *p, size_t n);
-uint64_t o2n_gb_keep(O2nGbKeep *k, const O2nGiveback *g, uint64_t addr,
-                     uint64_t size, O2nGbHashFn hash);
-void o2n_gb_keep_remove(O2nGbKeep *k, const O2nGiveback *g, uint32_t i); /* entry i */
-uint64_t o2n_gb_kept_check(const O2nGbKeep *k, const O2nGiveback *g,
-                           uint64_t addr, uint64_t size);
+uint64_t o2n_gb_hash(uint64_t addr, uint64_t size); /* the one for O2nGbKeep.hash */
+uint64_t o2n_gb_keep(O2nGbKeep *k, uint64_t addr, uint64_t size);
+void o2n_gb_keep_remove(O2nGbKeep *k, uint32_t i); /* entry i */
+uint64_t o2n_gb_kept_check(const O2nGbKeep *k, uint64_t addr, uint64_t size);
 /* memory made over by someone else */
-uint64_t o2n_gb_keep_made_over(O2nGbKeep *k, const O2nGiveback *g,
-                               uint64_t addr, uint64_t size, uint64_t *lost);
-bool o2n_gb_kept_reused(const O2nGbKeep *k, const O2nGiveback *g,
-                        uint64_t addr, uint64_t size);
-bool o2n_gb_is_lost(const O2nGbKeep *k, const O2nGiveback *g, uint64_t addr); /* cannot be restored */
-void o2n_gb_keep_forget(O2nGbKeep *k, const O2nGiveback *g,
-                        uint64_t addr, uint64_t size);
-/* take one back after checking its hash */
-O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g,
-                                     const O2nGbKept *e,
-                                     const O2nReclaimOps *ops,
-                                     O2nGbHashFn hash);
+uint64_t o2n_gb_keep_made_over(O2nGbKeep *k, uint64_t addr, uint64_t size, uint64_t *lost);
+bool o2n_gb_kept_reused(const O2nGbKeep *k, uint64_t addr, uint64_t size);
+bool o2n_gb_is_lost(const O2nGbKeep *k, uint64_t addr); /* cannot be restored */
+void o2n_gb_keep_forget(O2nGbKeep *k, uint64_t addr, uint64_t size);
+/* take one back after checking its hash; g: the range the list is for */
+O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKept *e,
+                                     const O2nReclaimOps *ops);
 /* ---- the graphics side of it ---- */
 bool o2n_nvn_kept_trylock(void);
 void o2n_nvn_kept_unlock(uint64_t given); /* bytes of the kept data reclaimed meanwhile */

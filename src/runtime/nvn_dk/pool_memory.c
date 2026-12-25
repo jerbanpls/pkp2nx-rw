@@ -211,6 +211,8 @@ static uint8_t gb_set_up(void)
     }
     g_o2n_gb.dropped = g_gb_drop_bits; /* after the init, which clears it */
     O2nGbKeep *const keep = &g_o2n_gb_keep;
+    keep->of = &g_o2n_gb;
+    keep->hash = o2n_gb_hash;
     keep->bits = g_gb_keep_bits;
     keep->lost = g_gb_lost_bits;
     keep->reused = g_gb_reused_bits;
@@ -341,7 +343,7 @@ static uint64_t chunks_drop(uint64_t c, uint64_t size, bool lazy)
     const uint64_t chunk = chunk_size(true), end = c + size;
     uint64_t gone = 0;
     for (; c < end; c += chunk) {
-        if (!chunk_away(c, true) && !o2n_commit_drop(&g_o2n_commit, c, o2n_heap_unmap)) {
+        if (!chunk_away(c, true) && !o2n_commit_drop(&g_o2n_commit, c)) {
             gone += chunk;
         }
     }
@@ -415,7 +417,7 @@ static bool words_zero(uint64_t lo, uint64_t hi)
    zero now: still away, or mapped again and not written since. */
 static bool chunk_lost(uint64_t c, uint64_t lo, uint64_t hi)
 {
-    return o2n_gb_is_lost(&g_o2n_gb_keep, &g_o2n_gb, c) &&
+    return o2n_gb_is_lost(&g_o2n_gb_keep, c) &&
            (chunk_away(c, false) || words_zero(lo, hi));
 }
 
@@ -518,7 +520,7 @@ static uint64_t keep_run(O2nSpan run)
     for (uint64_t end; run.lo < run.hi && (end = region_end(run.lo, run.hi, &plain)) != 0;
          run.lo = end) {
         if (plain) {
-            noted += o2n_gb_keep(&g_o2n_gb_keep, &g_o2n_gb, run.lo, end - run.lo, o2n_gb_hash);
+            noted += o2n_gb_keep(&g_o2n_gb_keep, run.lo, end - run.lo);
         }
     }
     return noted;
@@ -617,7 +619,7 @@ void o2n_nvn_drop_check(uint32_t slot, uint32_t flags, const void *mem, uint64_t
     }
     const uint64_t a = (uint64_t)(uintptr_t)mem;
     uint64_t lost = 0;
-    const uint64_t kept = o2n_gb_keep_made_over(&g_o2n_gb_keep, &g_o2n_gb, a, size, &lost);
+    const uint64_t kept = o2n_gb_keep_made_over(&g_o2n_gb_keep, a, size, &lost);
     if (lost && tally(&g_ended.lost, lost) < 256) {
         O2N_ERR("NVN: memory pool %u (0x%lx bytes, flags 0x%x) reads zero in %lu KiB: a finalized "
                 "pool left data there, and a reclaim gave them back",
@@ -659,7 +661,7 @@ void o2n_nvn_gb_forget(uint64_t addr, uint64_t size)
 {
     if (gb_up()) {
         o2n_gb_forget(&g_o2n_gb, addr, size);
-        o2n_gb_keep_forget(&g_o2n_gb_keep, &g_o2n_gb, addr, size);
+        o2n_gb_keep_forget(&g_o2n_gb_keep, addr, size);
     }
 }
 

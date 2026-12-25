@@ -585,7 +585,7 @@ static bool ms_sample(MsSample *m, const SampleGate *gate)
            o2n_commit_try_range). */
         const bool packed = c->zrec && __atomic_load_n(&c->zrec[idx], __ATOMIC_ACQUIRE);
         if (packed || __atomic_load_n(&c->filling, __ATOMIC_ACQUIRE) ||
-            o2n_commit_has_holes(c, a) || !o2n_commit_mapped(c, a)) {
+            !o2n_commit_whole(c, a) || !o2n_commit_mapped(c, a)) {
             continue;
         }
         uint32_t i = 0;

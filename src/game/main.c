@@ -21,6 +21,7 @@
 #include "o2n/loader.h"  /* our own image */
 #include "o2n/config.h"  /* profile and settings */
 #include "o2n/boot.h"    /* o2n_boot */
+#include "o2n/crash.h"   /* which thread this is */
 #include "o2n/gate.h"    /* g_o2n_self */
 
 /* ---- the text console ---- */
@@ -152,7 +153,7 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
 /* What crash.c and the gate need to tell the runtime from the game. */
 static void note_own_side(void)
 {
-    svcGetThreadId(&g_o2n_launcher_tid, CUR_THREAD_HANDLE);
+    o2n_launcher_thread_note();
     o2n_loader_own_image(&g_o2n_self);
 }
 

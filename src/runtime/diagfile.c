@@ -10,55 +10,64 @@
 
 #include "o2n/log.h"
 
-#define DIAG_QUEUE_CAP 8u
+#define QUEUE_FILES 8u
 
-static O2nDiagFile *g_queue[DIAG_QUEUE_CAP];
-static atomic_uint g_head;
-static atomic_uint g_tail;
-static uint8_t g_buf[O2N_DIAGFILE_STEP];
+/* Files on their way to the card. The sender moves tail, the writer all else. */
+static struct {
+    O2nDiagFile *file[QUEUE_FILES];
+    atomic_uint head, tail; /* counts; a file's place is its count mod QUEUE_FILES */
+    uint8_t piece[O2N_DIAGFILE_STEP];
+} g_out;
 
-static void finish_entry(O2nDiagFile *d, bool finished)
+/* For the writer: the file whose turn it is. NULL: none is waiting. */
+static O2nDiagFile *front(void)
 {
-    bool close_ok = true;
-    if (d->f) {
-        close_ok = (fclose((FILE *)d->f) == 0);
-        d->f     = NULL;
-    }
-    bool ok           = d->ok && finished && close_ok && (d->at == d->size);
-    const char *slash = strrchr(d->path, '/');
-    const char *base  = slash ? slash + 1 : d->path;
-    const char *sfx   = ok ? "" : (finished ? " (failed)" : " (not finished at the stop)");
-    uint64_t now      = armGetSystemTick();
-
-    O2N_INFO("diagnostic file %s: %lu of %lu KiB written in %u writes, %lu ms writing, %lu ms "
-             "after it was handed over%s",
-             base, (unsigned long)(d->at >> 10), (unsigned long)(d->size >> 10), d->writes,
-             (unsigned long)(armTicksToNs(d->t_write) / 1000000ULL),
-             (unsigned long)(armTicksToNs(now - d->t_post) / 1000000ULL), sfx);
-
-    if (d->done)
-        d->done(d, ok);
-    atomic_store_explicit(&d->state, 0u, memory_order_release);
-    uint32_t h = atomic_load_explicit(&g_head, memory_order_relaxed);
-    atomic_store_explicit(&g_head, h + 1u, memory_order_release);
+    const uint32_t head = atomic_load_explicit(&g_out.head, memory_order_relaxed);
+    const uint32_t tail = atomic_load_explicit(&g_out.tail, memory_order_acquire);
+    return head != tail ? g_out.file[head % QUEUE_FILES] : NULL;
 }
 
-static size_t copy_from_segs(O2nDiagFile *d, size_t max)
+typedef enum { ENDED, STOPPED } Ending; /* by itself, or by the end of the run */
+
+/* Closes the front file, which is the sender's again after that. */
+static void close_front(O2nDiagFile *d, Ending why)
+{
+    bool ok = d->ok && d->at == d->size && why == ENDED;
+    if (d->f) {
+        ok &= fclose((FILE *)d->f) == 0;
+        d->f = NULL;
+    }
+    const char *const slash = strrchr(d->path, '/');
+    const uint64_t now = armGetSystemTick();
+    O2N_INFO("diagnostic file %s: %lu of %lu KiB written in %u writes, %lu ms writing, %lu ms "
+             "after it was handed over%s",
+             slash ? slash + 1 : d->path, (unsigned long)(d->at >> 10),
+             (unsigned long)(d->size >> 10), d->writes,
+             (unsigned long)(armTicksToNs(d->t_write) / 1000000ULL),
+             (unsigned long)(armTicksToNs(now - d->t_post) / 1000000ULL),
+             ok ? "" : why == ENDED ? " (failed)" : " (not finished at the stop)");
+    if (d->done) {
+        d->done(d, ok);
+    }
+    atomic_store_explicit(&d->state, 0u, memory_order_release);
+    const uint32_t head = atomic_load_explicit(&g_out.head, memory_order_relaxed);
+    atomic_store_explicit(&g_out.head, head + 1u, memory_order_release);
+}
+
+/* The next bytes of a file made of segments, up to max; it remembers the place. */
+static size_t gather(O2nDiagFile *d, uint8_t *to, size_t max)
 {
     size_t got = 0;
-    while (got < max && d->seg < d->nsegs) {
-        const O2nDiagSeg *s = &d->segs[d->seg];
-        if (d->seg_at >= s->size) {
-            ++d->seg;
-            d->seg_at = 0;
-            continue;
+    for (; got < max && d->seg < d->nsegs; d->seg++, d->seg_at = 0) {
+        const O2nDiagSeg from = d->segs[d->seg];
+        const uint64_t left = from.size - d->seg_at;
+        const size_t part = left < max - got ? (size_t)left : max - got;
+        memcpy(to + got, (const uint8_t *)from.p + d->seg_at, part);
+        got += part;
+        if (part < left) { /* the piece is full first */
+            d->seg_at += part;
+            break;
         }
-        size_t take = (size_t)(s->size - d->seg_at);
-        if (take > max - got)
-            take = max - got;
-        memcpy(g_buf + got, (const uint8_t *)s->p + d->seg_at, take);
-        d->seg_at += take;
-        got += take;
     }
     return got;
 }
@@ -70,25 +79,23 @@ bool o2n_diagfile_busy(const O2nDiagFile *d)
 
 bool o2n_diagfile_post(O2nDiagFile *d)
 {
-    if (o2n_diagfile_busy(d))
+    if (o2n_diagfile_busy(d)) {
         return false;
-    uint32_t tail = atomic_load_explicit(&g_tail, memory_order_relaxed);
-    uint32_t head = atomic_load_explicit(&g_head, memory_order_acquire);
-    if ((uint32_t)(tail - head) >= DIAG_QUEUE_CAP)
+    }
+    const uint32_t tail = atomic_load_explicit(&g_out.tail, memory_order_relaxed);
+    const uint32_t head = atomic_load_explicit(&g_out.head, memory_order_acquire);
+    if (tail - head >= QUEUE_FILES) {
         return false;
-
-    d->writes = 0;
-    d->seg    = 0;
-    d->at     = 0;
-    d->seg_at = 0;
+    }
+    d->writes = d->seg = 0;
+    d->at = d->seg_at = 0;
     d->t_post = armGetSystemTick();
-    d->t_open = 0;
-    d->t_write = 0;
-    d->ok     = true;
-    d->f      = NULL;
+    d->t_open = d->t_write = 0;
+    d->ok = true;
+    d->f = NULL;
     atomic_store_explicit(&d->state, 1u, memory_order_relaxed);
-    g_queue[tail & (DIAG_QUEUE_CAP - 1u)] = d;
-    atomic_store_explicit(&g_tail, tail + 1u, memory_order_release);
+    g_out.file[tail % QUEUE_FILES] = d;
+    atomic_store_explicit(&g_out.tail, tail + 1u, memory_order_release);
     return true;
 }
 
@@ -96,72 +103,67 @@ bool o2n_diagfile_post(O2nDiagFile *d)
 static bool open_file(O2nDiagFile *d)
 {
     d->f = fopen(d->path, "wb");
-    if (!d->f)
+    if (!d->f) {
+        O2N_ERR("diagnostic file: cannot open %s", d->path);
         return false;
+    }
     (void)setvbuf(d->f, NULL, _IONBF, 0);
     d->t_open = armGetSystemTick();
     return true;
 }
 
+/* The next piece, made by the sender's function or from its memory, to the
+   card. False: there was none, or it did not get there whole. */
+static bool write_piece(O2nDiagFile *d)
+{
+    uint8_t *const piece = g_out.piece;
+    const uint64_t left = d->size - d->at;
+    const size_t max = left < sizeof(g_out.piece) ? (size_t)left : sizeof(g_out.piece);
+    size_t made = 0;
+    if (d->fill) {
+        made = d->fill(d, d->at, piece, max);
+    } else if (d->segs) {
+        made = gather(d, piece, max);
+    }
+    if (made == 0 || made > max) {
+        return false;
+    }
+    const uint64_t from = armGetSystemTick();
+    const size_t written = fwrite(piece, 1, made, d->f);
+    d->t_write += armGetSystemTick() - from;
+    d->writes++;
+    d->at += written;
+    return written == made;
+}
+
 void o2n_diagfile_tick(void)
 {
-    uint32_t head = atomic_load_explicit(&g_head, memory_order_relaxed);
-    uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
-    if (head == tail)
-        return;
-
-    O2nDiagFile *d = g_queue[head & (DIAG_QUEUE_CAP - 1u)];
-    if (!d->f && !open_file(d)) {
-        O2N_ERR("diagnostic file: cannot open %s", d->path);
-        d->ok = false;
-        finish_entry(d, true);
+    O2nDiagFile *const d = front();
+    if (!d) {
         return;
     }
-
-    if (d->at < d->size) {
-        size_t max = O2N_DIAGFILE_STEP;
-        if (d->size - d->at < max)
-            max = (size_t)(d->size - d->at);
-
-        size_t n = 0;
-        if (d->fill) {
-            n = d->fill(d, d->at, g_buf, max);
-            if (n > max)
-                n = 0;
-        } else if (d->segs) {
-            n = copy_from_segs(d, max);
-        }
-
-        if (n > 0) {
-            uint64_t t0 = armGetSystemTick();
-            size_t wr   = fwrite(g_buf, 1, n, (FILE *)d->f);
-            d->t_write += armGetSystemTick() - t0;
-            ++d->writes;
-            d->at += wr;
-            if (wr != n)
-                d->ok = false;
-        } else {
-            d->ok = false;
-        }
+    d->ok = d->f || open_file(d);
+    if (d->ok && d->at < d->size) {
+        d->ok = write_piece(d);
     }
-
-    if (!d->ok || d->at >= d->size)
-        finish_entry(d, true);
+    if (!d->ok || d->at >= d->size) {
+        close_front(d, ENDED);
+    }
 }
 
 void o2n_diagfile_finish(uint64_t budget_ns)
 {
-    uint64_t t0 = armGetSystemTick();
-    while (armTicksToNs(armGetSystemTick() - t0) < budget_ns) {
-        uint32_t head = atomic_load_explicit(&g_head, memory_order_relaxed);
-        uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
-        if (head == tail)
+    const uint64_t from = armGetSystemTick();
+    O2nDiagFile *d;
+    do {
+        const bool late = armTicksToNs(armGetSystemTick() - from) >= budget_ns;
+        d = front();
+        if (d && late) {
+            close_front(d, STOPPED);
             return;
-        o2n_diagfile_tick();
-    }
-
-    uint32_t head = atomic_load_explicit(&g_head, memory_order_relaxed);
-    uint32_t tail = atomic_load_explicit(&g_tail, memory_order_acquire);
-    if (head != tail)
-        finish_entry(g_queue[head & (DIAG_QUEUE_CAP - 1u)], false);
+        }
+        if (d) {
+            o2n_diagfile_tick();
+        }
+    } while (d);
 }

@@ -15,6 +15,7 @@
 
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
+#include "o2n/crash.h"
 #include "o2n/fpsblock.h"
 #include "o2n/gate.h"
 #include "o2n/gfx.h"

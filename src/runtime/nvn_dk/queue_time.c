@@ -142,11 +142,11 @@ static bool span_walk(uint64_t gpu, uint64_t n, uint32_t without, GpuCpuSpan *o)
 typedef enum { SPAN_NONE, SPAN_FOUND, SPAN_UNKNOWN } SpanAnswer;
 static inline SpanAnswer span_indexed(uint64_t gpu, uint64_t n, GpuCpuSpan *o)
 {
-    O2nSpan at;
-    const int known = o2n_spanset_find_span(&g_nvn_gpu_spans, gpu, &at);
-    if (known != 1) {
-        return known ? SPAN_UNKNOWN : SPAN_NONE;
+    const O2nSpanAnswer held = o2n_spanset_find(&g_nvn_gpu_spans, gpu);
+    if (held.found <= 0) {
+        return held.found ? SPAN_UNKNOWN : SPAN_NONE;
     }
+    const O2nSpan at = held.span;
     if (at.aux == SPAN_OFF_NONE) {
         return SPAN_UNKNOWN;
     }

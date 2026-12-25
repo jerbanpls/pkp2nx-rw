@@ -794,7 +794,9 @@ static uint32_t try_given_back(MapJob *job)
 
 static uint32_t try_lazy(MapJob *job)
 {
-    return o2n_commit_try_range(&g_o2n_commit, job->addr, job->size, &job->failed_at);
+    const O2nCommitTry t = o2n_commit_try_range(&g_o2n_commit, job->addr, job->size);
+    job->failed_at = t.rc ? t.chunk : job->failed_at;
+    return t.rc;
 }
 
 /* What a GPU-only pool or a reclaim gave back in the range. */

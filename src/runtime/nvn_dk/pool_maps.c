@@ -67,8 +67,7 @@ static bool map_piece(uint64_t *at, uint64_t end, uint64_t room)
     }
     const uint64_t fits = (*at & whole) + (room & whole);
     const uint64_t to = fits < end ? fits : end;
-    uint64_t failed = 0;
-    if (o2n_commit_try_range(&g_o2n_commit, *at, to - *at, &failed)) {
+    if (o2n_commit_try_range(&g_o2n_commit, *at, to - *at).rc) {
         return false;
     }
     *at = to;
@@ -202,9 +201,7 @@ static uint32_t lazy_show(uint32_t slot, uint64_t addr, uint64_t size)
    crash report. */
 static bool quick_refused(uint64_t addr, uint64_t size)
 {
-    uint64_t failed = 0;
-    const uint32_t rc = o2n_commit_try_range(&g_o2n_commit, addr, size, &failed);
-    if (!rc || !o2n_commit_rc_waits(rc)) {
+    if (!o2n_commit_rc_waits(o2n_commit_try_range(&g_o2n_commit, addr, size).rc)) {
         return false;
     }
     __atomic_add_fetch(&g_map_quick_back, 1, __ATOMIC_RELAXED);

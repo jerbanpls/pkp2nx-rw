@@ -14,6 +14,19 @@ bool o2n_slab_owns(const O2nSlab *s, const void *p)
     return (uintptr_t)p - (uintptr_t)s->base < capacity(s);
 }
 
+/* What changes the arena goes through here: one thread at a time, for a few hundred
+ * instructions and never over a system call. The work gets two numbers and has one. */
+typedef uintptr_t Work(O2nSlab *arena, uintptr_t a, uintptr_t b);
+
+static inline __attribute__((always_inline)) uintptr_t alone(O2nSlab *arena, Work *work,
+                                                             uintptr_t a, uintptr_t b)
+{
+    o2n_spin_lock(&arena->lock);
+    uintptr_t result = work(arena, a, b);
+    o2n_spin_unlock(&arena->lock);
+    return result;
+}
+
 bool o2n_slab_init(O2nSlab *s, void *base, size_t size)
 {
     size_t count = size / O2N_SLAB_PAGE;
@@ -38,35 +51,47 @@ bool o2n_slab_init(O2nSlab *s, void *base, size_t size)
     return true;
 }
 
+static uintptr_t grow(O2nSlab *arena, uintptr_t count, uintptr_t unused)
+{
+    (void)unused;
+    /* Trim only discards unused pages, so the newly exposed tags are zero. */
+    if (count > arena->pages)
+        __atomic_store_n(&arena->pages, (uint32_t)count, __ATOMIC_RELEASE);
+    return 0;
+}
+
+/* To size bytes; false if that is smaller than now, or more than an arena can be. */
 bool o2n_slab_grow(O2nSlab *s, size_t size)
 {
     size_t count = size / O2N_SLAB_PAGE;
     if (count > O2N_SLAB_MAX_PAGES || count < __atomic_load_n(&s->pages, __ATOMIC_ACQUIRE))
         return false;
-    o2n_spin_lock(&s->lock);
-    /* Trim only discards unused pages, so the newly exposed tags are zero. */
-    if (count > s->pages)
-        __atomic_store_n(&s->pages, (uint32_t)count, __ATOMIC_RELEASE);
-    o2n_spin_unlock(&s->lock);
+    alone(s, grow, count, 0);
     return true;
 }
 
-size_t o2n_slab_trim(O2nSlab *s, size_t step)
+/* Down to a multiple of step that still has every page in use. */
+static uintptr_t trim(O2nSlab *arena, uintptr_t step, uintptr_t unused)
 {
-    o2n_spin_lock(&s->lock);
-    size_t limit = capacity(s);
-    uint32_t end = s->pages;
-    while (end && !s->kind[end-1]) --end;
+    (void)unused;
+    size_t limit = capacity(arena);
+    uint32_t end = arena->pages;
+    while (end && !arena->kind[end-1]) --end;
     if (step >= O2N_SLAB_PAGE && !(step & (step-1))) {
         size_t bytes = (size_t)end * O2N_SLAB_PAGE;
         size_t rounded = (bytes + step - 1) & ~(step - 1);
         if (rounded < limit) {
             limit = rounded;
-            __atomic_store_n(&s->pages, limit / O2N_SLAB_PAGE, __ATOMIC_RELEASE);
+            __atomic_store_n(&arena->pages, limit / O2N_SLAB_PAGE, __ATOMIC_RELEASE);
         }
     }
-    o2n_spin_unlock(&s->lock);
     return limit;
+}
+
+/* Gives up free pages at the end; how many bytes the arena has then. */
+size_t o2n_slab_trim(O2nSlab *s, size_t step)
+{
+    return alone(s, trim, step, 0);
 }
 
 /* Caller holds the lock throughout reservation and page labelling. */
@@ -122,11 +147,10 @@ static void *take_small(O2nSlab *arena, unsigned cls, size_t width)
     return result;
 }
 
-void *o2n_slab_alloc(O2nSlab *s, size_t align, size_t size)
+static uintptr_t take(O2nSlab *s, uintptr_t align, uintptr_t size)
 {
     void *result = NULL;
     size_t charge = 1u << O2N_SLAB_MIN_SHIFT;
-    o2n_spin_lock(&s->lock);
     if (align <= O2N_SLAB_PAGE && !(align & (align - 1)) && size <= capacity(s)) {
         size_t required = size > align ? size : align;
         if (required <= O2N_SLAB_PAGE / 2) {
@@ -148,8 +172,12 @@ void *o2n_slab_alloc(O2nSlab *s, size_t align, size_t size)
     } else {
         ++s->fails;
     }
-    o2n_spin_unlock(&s->lock);
-    return result;
+    return (uintptr_t)result;
+}
+
+void *o2n_slab_alloc(O2nSlab *s, size_t align, size_t size)
+{
+    return (void *)alone(s, take, align, size);
 }
 
 static size_t block_width(const O2nSlab *arena, const void *ptr, uint32_t page)
@@ -170,11 +198,13 @@ static uint32_t page_of(const O2nSlab *arena, const void *ptr)
     return (uint32_t)(((uintptr_t)ptr - (uintptr_t)arena->base) / O2N_SLAB_PAGE);
 }
 
-static void give_back(O2nSlab *arena, void *ptr)
+static uintptr_t give_back(O2nSlab *arena, uintptr_t address, uintptr_t unused)
 {
+    (void)unused;
+    void *ptr = (void *)address;
     uint32_t page = page_of(arena, ptr);
     size_t width = block_width(arena, ptr, page);
-    if (!width) return;
+    if (!width) return 0; /* the start of no block */
 
     if (width < O2N_SLAB_PAGE) {
         void **head = &arena->free_list[arena->kind[page] - 1];
@@ -188,14 +218,12 @@ static void give_back(O2nSlab *arena, void *ptr)
         while (count) labels[--count] = 0;
     }
     arena->in_use -= width;
+    return width;
 }
 
 void o2n_slab_free(O2nSlab *s, void *p)
 {
-    if (!p || !o2n_slab_owns(s, p)) return;
-    o2n_spin_lock(&s->lock);
-    give_back(s, p);
-    o2n_spin_unlock(&s->lock);
+    if (p && o2n_slab_owns(s, p)) alone(s, give_back, (uintptr_t)p, 0);
 }
 
 size_t o2n_slab_size(O2nSlab *s, const void *p)
