@@ -12,7 +12,7 @@ namespace o2n::gui
 
 // ---- Wording ----
 
-std::string capital(const std::string& s);
+std::string capital(const std::string& s); // not a name such as o2n_x
 std::string sentence(const std::string& s);
 std::string tidy(const std::string& text); // with ~ for the home folder
 std::string consoleSize(double bytes);

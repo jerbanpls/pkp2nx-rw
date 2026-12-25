@@ -47,7 +47,7 @@ bool gamesBack(); // from a game to the list, when that has more than one; false
 // ---- Choosing the checkout ----
 
 bool usingBundled(); // the version that comes with the app is the one in use
-void useBundled();
+void useBundled(); // sets that version up, and changes to it when it is ready
 // Why it cannot be used, or nothing. Even then the user may have to be asked first; `then` comes
 // when it is in use, and at once if it was already.
 std::string useRepo(const std::string& path, std::function<void()> then = {});

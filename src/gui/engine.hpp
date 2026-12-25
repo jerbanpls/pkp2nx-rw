@@ -91,7 +91,7 @@ void saveSettings(); // a failure is logged, and shown once
 // ---- Folders and programs ----
 
 std::string appDir(); // where the program is
-std::string dataDir();
+std::string dataDir(); // what it stores: checkouts, saves
 std::string helperFile(const std::string& name); // one of the app's own engine folder; "" when it is not there
 std::vector<std::string> pythonCommand();        // the one chosen, or the system's
 std::string ffmpegProgram();
