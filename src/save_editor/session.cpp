@@ -494,10 +494,26 @@ void EditSession::set_player_name(const std::string& name)
     note("name", "Player name", before, common_->player_name());
 }
 
+void EditSession::need_item(int slot, long id)
+{
+    const int listed = common_->layout().obtained_count; // 0: not known for this save version
+    const long end = listed ? listed : long(kItemIdMask) + 1;
+    const bool known = names_.tables().items.empty() ? id > 0 && id < end
+                                                     : id > 0 && id <= long(kItemIdMask) &&
+                                                           facts_.item_named(uint16_t(id));
+    if (!known && id != common_->item(slot).id()) {
+        throw SaveError("The game has no item " + std::to_string(id) +
+                        ". Look up its number with Find an item.");
+    }
+}
+
 void EditSession::set_item(int slot, uint16_t id, int count)
 {
     need_group("Bag");
     ItemSlot s = common_->item(slot);
+    if (id != 0) {
+        need_item(slot, id);
+    }
     std::string before = item_text(s.id(), s.count());
     s.set(id, count);
     note("bag " + std::to_string(slot), "Bag slot " + std::to_string(slot + 1), before,

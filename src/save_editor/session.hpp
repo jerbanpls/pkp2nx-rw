@@ -78,6 +78,9 @@ class EditSession
     // records one pending line per field (back to the old value: no line).
     void set_life_coins(int32_t coins);
     void set_player_name(const std::string& name);
+    // Refuses a number the game has no item for: one without a name, or without a name pack
+    // one behind the save's list of items. What is in the slot already may stay.
+    void need_item(int slot, long id);
     void set_item(int slot, uint16_t id, int count);
     // The catalogue: counts per list, and "unlock all" as one pending line per list.
     CatalogueCount catalogue(CatalogueType t) const;
