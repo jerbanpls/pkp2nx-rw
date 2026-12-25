@@ -36,6 +36,10 @@ void ipc_hex(char *out, const uint8_t *b, size_t n)
     *out = 0;
 }
 
+/* The three parts of a request, one after the other: each gives its stack back, as the
+   game's thread may have little left of its own. */
+#define NOINLINE __attribute__((noinline))
+
 /* --- begin ----------------------------------------------------------------- */
 
 /* sm GetServiceHandle. Logged before it is sent: sm lets a request for a
@@ -79,8 +83,8 @@ static void keep_raw(O2nIpcCall *c, const void *msg, size_t cap)
     }
 }
 
-static void begin(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handle, const void *msg,
-                  size_t cap)
+static NOINLINE void begin(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handle, const void *msg,
+                           size_t cap)
 {
     IpcSess s;
     o2n_memset(c, 0, sizeof(*c));
@@ -114,7 +118,7 @@ static void begin(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handle, const 
 
 /* --- translate ------------------------------------------------------------- */
 
-static void translate(O2nIpcCall *c, void *msg, size_t cap)
+static NOINLINE void translate(O2nIpcCall *c, void *msg, size_t cap)
 {
     if (c->sm_get) {
         if (o2n_strcmp(c->sm_name, "aud:u") == 0) {
@@ -322,7 +326,7 @@ static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap)
 
 /* --- local answers --------------------------------------------------------- */
 
-static bool local(O2nIpcCall *c, void *msg, size_t cap)
+static NOINLINE bool local(O2nIpcCall *c, void *msg, size_t cap)
 {
     if (!c->parsed) {
         return false;
