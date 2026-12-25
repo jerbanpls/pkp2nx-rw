@@ -26,7 +26,7 @@ int main(void)
         float f=o2n_up_float(i);
         if(!isnan(f))CHECK(o2n_up_half(f)==i);
     }
-    uint32_t a[1024],first=99,worst=99,blended=99;
+    uint32_t a[1024],first=99,blended=99;
     uint16_t h[1024],src[576];
     o2n_up_test_source(a);
     CHECK(a[0]==0xffff00ff && a[26]==0xff0000ff && a[30]==0xff00ff00 && a[74]==0xffff0000 && a[78]==0xffffffff);
@@ -48,9 +48,9 @@ int main(void)
     a[50]=(a[50]&~255u)|80; CHECK(o2n_up_fxaa_check(a,&blended,&first)==1 && first==50);
     o2n_up_fxaa_source(a); a[48]=(a[48]&~255u)|80; CHECK(!o2n_up_fxaa_check(a,&blended,&first) && blended==1);
     o2n_up_fxaa_hdr_source(h);CHECK(!o2n_up_fxaa_hdr_check(h,&blended,&first)&&!blended);
-    o2n_up_edge_source(a);CHECK(a[0]==0xffff00ff && a[42]==0xffc814e6);
-    o2n_up_edge_expect(a);CHECK(!o2n_up_edge_check(a,&worst)&&!worst);
-    a[0]^=0xff;CHECK(o2n_up_edge_check(a,&worst)==1&&worst>16);
+    o2n_up_edge_picture(a,false);CHECK(a[0]==0xffff00ff && a[42]==0xffc814e6);
+    o2n_up_edge_picture(a,true);CHECK(!o2n_up_edge_check(a).wrong&&!o2n_up_edge_check(a).worst);
+    a[0]^=0xff;CHECK(o2n_up_edge_check(a).wrong==1&&o2n_up_edge_check(a).worst>16);
     if(failures)return 1;
     puts("UPSCALE_PASS");
 }
