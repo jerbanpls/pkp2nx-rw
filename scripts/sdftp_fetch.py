@@ -6,6 +6,7 @@ import glob
 import hashlib
 import os
 import posixpath
+import re
 import sys
 import time
 from pathlib import Path
@@ -206,9 +207,12 @@ def pull_album(card, dest, last=None):
               ["/Nintendo/Album"] if card.list(path)]
     if not albums:
         die("no Album on the card, neither in /Nintendo nor in a folder of /emuMMC")
-    folders = albums
-    for _ in ("year", "month", "day"):
-        folders = ["%s/%s" % (f, name) for f in folders for name in card.list(f)]
+    # What a game saved itself is in Extra/<ID>, a small Album of its own.
+    folders = albums + ["%s/Extra/%s" % (a, name) for a in albums
+                        for name in card.list(a + "/Extra")]
+    for digits in (4, 2, 2):  # year, month, day
+        folders = ["%s/%s" % (f, name) for f in folders for name in card.list(f)
+                   if re.fullmatch("[0-9]{%d}" % digits, name)]
     # A capture's name begins with its time.
     captures = sorted((name, folder) for folder in folders for name in card.list(folder))
     if last is not None:

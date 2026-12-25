@@ -403,6 +403,19 @@ class Folder(Case):
         self.assertIn("card path leaves", said)
         self.assertEqual([p.name for p in outside.iterdir()], ["keep.txt"])
 
+    def test_the_album_with_captures_that_games_saved_themselves(self):
+        album = "card/Nintendo/Album/"
+        for path in ("2026/01/02/2026010203040500-A.jpg", "2026/01/03/2026010303040500-A.mp4",
+                     "Extra/0123ABCD/2026/01/04/2026010403040500-B.jpg", "2026/01/stray.txt",
+                     "other/a/b/c.txt"):
+            self.write(album + path, path)
+        out = self.tmp / "album"
+        code, said = self.sdftp("--via", self.sd, "pull-album", out, "--last", "2")
+        self.assertEqual((code, sorted(p.name for p in out.iterdir())),
+                         (0, ["2026010303040500-A.mp4", "2026010403040500-B.jpg"]), said)
+        self.assertEqual(self.sdftp("--via", self.sd, "pull-album", out)[0], 0)
+        self.assertEqual(len(list(out.iterdir())), 3)
+
     def test_removing_a_game(self):
         self.assertEqual(self.sdftp("--via", self.sd, "push-romfs", self.profile)[0], 0)
         self.assert_romfs_whole()
