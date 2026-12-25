@@ -25,7 +25,7 @@ def edits_from(words, options):
             out.append((r"\s*%s\s*=" % key, "%s = %s" % (key, value)))
             continue
         if not key.startswith("option."):
-            die("%s: not a setting (%s, or option.<name>)" % (key, ", ".join(SETTINGS_KEYS)))
+            die("%s: settings.ini has no such key" % word)
         name = key[len("option."):]
         if name not in known or value not in ("on", "off"):
             die("%s: an option the profile declares, on or off" % word)

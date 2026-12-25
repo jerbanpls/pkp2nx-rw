@@ -20,7 +20,7 @@ WARM_NAME = "shaders-warm.txt"
 MOVIES_NAME = "movies.pack"
 MODULE_DIR = "modules"
 DRAWDUMP_NAME = "drawdump.txt"
-ROMFS_PACK_SUFFIX = ".o2n-pack"
+ROMFS_PACK_SUFFIX = ".o2n-pack"  # a RomFS folder in packed form (include/o2n/romfs.h)
 EXPECT_SUFFIX = ".o2n-expect"  # what the RomFS folder should hold, for the launcher
 RECEIPT_SUFFIX = ".install.ini"  # beside a copied title (include/o2n/config.h)
 PARKED = ".off"  # ending of an update's folder that is not the chosen one
@@ -76,7 +76,7 @@ def read_profile(path):
     if missing:
         die("profile %s has no %s" % (path, missing[0]))
     if not re.fullmatch(r"[\w.-]{1,64}", prof["folder"], re.ASCII):
-        die("profile folder may only use letters, digits and ._-")
+        die("folder may only use letters, digits and ._- (got %r)" % prof["folder"])
     prof["local_ini"] = o2n_profile.where_local(path)
     prof["title_id"] = int(prof["title_id"], 0)
     prof["version"] = int(prof.get("version") or "0", 0)
@@ -87,7 +87,7 @@ def local_path(prof, key):
     """A path of this computer that a command cannot do without."""
     path = prof.get(key)
     if not path:
-        die("this needs %s: put '%s = <path>' in %s (git-ignored; docs/profile.md)" %
+        die("the profile has no %s; add a line '%s = <path>' to %s" %
             (key, key, prof["local_ini"]))
     return path
 
