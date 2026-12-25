@@ -225,7 +225,7 @@ typedef struct {
     char s[96];
 } O2nNvText;
 O2nNvText o2n_nv_status_text(void); /* the status as log lines show it */
-bool o2n_nv_out_of_memory(const char *what);
+bool o2n_nv_out_of_memory(const char *what); /* true: used up by `what`, the game is stopped */
 
 /* ---- NVN: hooks into the game ---- */
 

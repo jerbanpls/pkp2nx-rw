@@ -420,7 +420,7 @@ static bool sleep_long(uint32_t bell, bool overlay)
     return !image && !rung;
 }
 
-static void service_main(void *arg)
+static void service_main(void *unused)
 {
     for (;;) {
         const bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
