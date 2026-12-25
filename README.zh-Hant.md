@@ -13,7 +13,7 @@
 > 本文是[英文 README](README.md) 中寫給玩家的部分的翻譯。如有出入，以英文為準。技術部分（建置、模組、技術細節、致謝、授權）只在[英文 README](README.md) 中。
 
 PKP2NX 使用你自己的遊戲 dump，讓 **Pokopia** 在 Switch 1 上原生執行。
-它是 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 的分支，只為 Pokopia
+它以 traumzip 的 [Ounce2NX](https://github.com/traumzip/Ounce2NX) 為基礎起步，只為 Pokopia
 （3.0.0 和 2.0.1a）製作，並加入了 Switch 1 的 Link Play（`ldn_mitm`）、
 自行架設的區域網路 Cloud Islands、模組、存檔編輯器，以及在主機上直接更新。
 遊戲內活動也能用，用遊戲內建 Settings 選單裡的時光旅行甚至可以回到過去的活動。你必須擁有這款

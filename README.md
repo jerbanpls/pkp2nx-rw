@@ -10,8 +10,8 @@
 **Languages:** [English](README.md) · [Português (Brasil)](README.pt-BR.md) · [Português (Portugal)](README.pt-PT.md) · [Español (Latinoamérica)](README.es-419.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Italiano](README.it.md) · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [हिन्दी](README.hi.md) · [Bahasa Indonesia](README.id.md)
 
 PKP2NX runs **Pokopia** natively on a Switch 1, from your own game
-dump. It is a fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX) made
-for Pokopia only (3.0.0 and 2.0.1a), and adds Switch 1 Link Play
+dump. It is made for Pokopia only (3.0.0 and 2.0.1a). It began on
+[Ounce2NX](https://github.com/traumzip/Ounce2NX) by traumzip and adds Switch 1 Link Play
 (`ldn_mitm`), self-hosted LAN Cloud Islands, mods, a save editor and updates
 on the console. In-game events work too, and time travel in the game's own
 Settings menu can even take you to past events. You must own the game and
@@ -436,7 +436,7 @@ so it is not shown here.
 
 ## Known limits
 
-- **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported; for other games, use upstream [Ounce2NX](https://github.com/traumzip/Ounce2NX).
+- **Pokopia only**, updates 3.0.0 and 2.0.1a. No other game is supported; for other games, use [Ounce2NX](https://github.com/traumzip/Ounce2NX).
 - **Tested on firmware 22.5.0**, on three consoles: a Switch V1 (Erista), a
   Switch V2 and a Switch Lite (both Mariko), all with Atmosphère 1.12.3 on
   emuMMC. OLED, other firmware and docked play are untested.
@@ -597,6 +597,9 @@ no game art.
 <details>
 <summary><strong>Projects PKP2NX builds on</strong></summary>
 
+- [Ounce2NX](https://github.com/traumzip/Ounce2NX) (MIT) by traumzip and everyone who sent code there: the
+  foundation. PKP2NX began as a copy of it, and its code has been written anew
+  since. Thank you
 - [nxnative](https://github.com/seedds/nxnative): how to talk to the video decoder,
   how Switch 2 shaders are decoded, the design of the shader extractor, and
   reading CRA archives
@@ -633,6 +636,7 @@ License texts: [docs/licences.md](docs/licences.md).
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). Upstream Ounce2NX portions are MIT,
-see [LICENSE.Ounce2NX](LICENSE.Ounce2NX). The companion Cloud Islands server
+GPL-3.0-or-later, see [LICENSE](LICENSE). PKP2NX began on Ounce2NX; its MIT
+license is kept with those of the other projects, in
+[third_party/licenses](third_party/licenses/Ounce2NX.txt). The companion Cloud Islands server
 (`pkp2nx-cloud-server`) lives in a separate GPL-3.0-or-later repository.

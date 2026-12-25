@@ -13,8 +13,8 @@
 > Ceci est une traduction des parties du [README anglais](README.md) destinées aux joueurs. En cas de différence, le texte anglais fait foi. Les parties techniques (compilation, mods, détails techniques, crédits, licence) ne sont que dans le [README anglais](README.md).
 
 PKP2NX fait tourner **Pokopia** en natif sur une Switch 1, à partir de
-votre propre dump du jeu. C'est un fork d'[Ounce2NX](https://github.com/traumzip/Ounce2NX)
-conçu uniquement pour Pokopia (3.0.0 et 2.0.1a), qui ajoute le Link Play sur
+votre propre dump du jeu. Il est né à partir d'[Ounce2NX](https://github.com/traumzip/Ounce2NX)
+de traumzip, est conçu uniquement pour Pokopia (3.0.0 et 2.0.1a) et ajoute le Link Play sur
 Switch 1 (`ldn_mitm`), des Cloud Islands en réseau local hébergées par vous,
 des mods, un éditeur de sauvegarde et des mises à jour depuis la console. Les
 événements du jeu fonctionnent aussi, et le voyage dans le temps du menu Settings du

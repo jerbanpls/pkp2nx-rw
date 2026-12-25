@@ -259,7 +259,8 @@ Page* aboutPage(const std::function<void()>& looksNew)
                           "discord.pkp2nx.com",
                           17.0f)})});
     page->add({section("Open source"),
-               card({note("PKP2NX (GPL-3.0-or-later), based on Ounce2NX (MIT)\n"
+               card({note("PKP2NX: GPL-3.0-or-later. It began on Ounce2NX (MIT) by traumzip and "
+                          "everyone who sent code there. Thank you\n"
                           "borealis: Apache 2.0, with nanovg (zlib), yoga (MIT), fmt (MIT), "
                           "tinyxml2 (zlib), tweeny (MIT) and libpulsar (MIT)\n"
                           "Material icons: Apache 2.0\n"
