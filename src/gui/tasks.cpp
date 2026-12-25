@@ -300,6 +300,11 @@ void gui::refreshGame(const std::string& folder)
     start("state:" + folder, {"state", folder}, findBuild, Program::Engine, true);
 }
 
+void gui::stopShaders(const std::string& folder)
+{
+    startTask("stop:" + folder, {"job-stop", folder});
+}
+
 void gui::buildShaders(const std::string& folder)
 {
     // One that runs, as far as is known, is not started again.

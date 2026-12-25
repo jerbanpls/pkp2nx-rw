@@ -101,7 +101,7 @@ struct Removal
             refreshGame(folder);
             if (t.ok)
                 return;
-            alert("Couldn't remove everything", errorText(t));
+            alert("Some files are still there", errorText(t));
         };
         startTask("remove-local:" + folder, { "remove-local", folder, joined(pcIds, ",") }, over);
     }
@@ -634,7 +634,7 @@ class GameStep
                        [screen] { goTo(screen); });
         buttonRow->addView(setup);
         addActions();
-        show = button(showLabel(), Kind::Secondary, [path = showPath] { openFolder(*path); });
+        show = button(showLabel(), Kind::Secondary, [to = targets] { openFolder(to->path); });
         buttonRow->addView(show);
         content->addView(buttonRow);
 
@@ -669,7 +669,7 @@ class GameStep
         look(g, run, l);
         fillTexts(run, l);
         fillButtons(run, l);
-        *stopKey = key;
+        targets->task = key;
     }
 
   protected:
@@ -703,15 +703,14 @@ class GameStep
         return actions.back();
     }
 
-    // Stops what the step shows then. A shader build runs on its own: the
-    // engine is asked to stop it.
+    // Stops what the step shows then.
     Button* stopButton() const
     {
-        return button("Stop", Kind::Danger, [key = stopKey, folder = folder] {
-            if (startsWith(*key, "watch:")) {
-                startTask("stop:" + folder, { "job-stop", folder });
+        return button("Stop", Kind::Danger, [to = targets, folder = folder] {
+            if (startsWith(to->task, "watch:")) {
+                stopShaders(folder);
             } else {
-                stopTask(*key);
+                stopTask(to->task);
             }
         });
     }
@@ -789,7 +788,7 @@ class GameStep
             }
         }
         setup->setKind(l.isNow && l.blocked ? Kind::Primary : Kind::Secondary);
-        *showPath = l.folder;
+        targets->path = l.folder;
         showIf(show, !l.folder.empty());
 
         // A save cannot be stopped, nor the start of a shader build: only the
@@ -825,7 +824,7 @@ class GameStep
             }
             first = now;
         }
-        brls::View* focus = brls::Application::getCurrentFocus();
+        brls::View* const focus = brls::Application::getCurrentFocus();
         for (auto* v : buttonRow->getChildren()) {
             refocus(focus, v, now);
         }
@@ -846,8 +845,11 @@ class GameStep
     Button* show       = nullptr;
     Pressable* first   = nullptr; // the button in the first place
     // For the buttons, which outlive a fill: the task to stop, the path to show.
-    std::shared_ptr<std::string> stopKey  = std::make_shared<std::string>();
-    std::shared_ptr<std::string> showPath = std::make_shared<std::string>();
+    struct Targets
+    {
+        std::string task, path;
+    };
+    const std::shared_ptr<Targets> targets = std::make_shared<Targets>();
 };
 
 // A step the engine knows. One of a kind this app does not know has its text
@@ -910,7 +912,7 @@ class DumpStep : public EngineStep
     void addContent() override
     {
         dump = new PathField(
-            dumpFolders() ? "Your dump's folder" : "The exefs folder of your dump",
+            dumpFolders() ? "The folder of your dump" : "The exefs folder of your dump",
             [folder = folder](PathField::Take take) {
                 const json::Value& game = stateTask(folder).result["game"];
                 const std::string root  = game["dump_root"].str();
@@ -1341,7 +1343,7 @@ class ShaderStep : public EngineStep
         }
         if (job["skipped"].num() > 0) {
             l.detail += "\n" + std::to_string((long long)job["skipped"].num()) +
-                        " skipped while finding shaders (" + work + "/extract/summary.txt).";
+                        " of the dump's shaders could not be read, so the pack goes without.";
         }
         l.detail += "\nWork folder: " + work;
         // A pack goes to the work folder too, unless Setup has an output
@@ -1354,7 +1356,7 @@ class ShaderStep : public EngineStep
         const int lost = (int)step["failed"].num();
         if (l.done && lost > 0 && !run.busy) {
             l.detail += "\n" + std::to_string(lost) + (lost == 1 ? " shader" : " shaders") +
-                        " failed (" + work + "/build/failed.txt).";
+                        " not in the pack after a failed build.";
         }
         if (run.busy) {
             lookAtBuild(l);
@@ -1735,10 +1737,10 @@ class CopyStep : public GameStep
     static std::string removedText(const Task& t)
     {
         if (t.result["removed"].size() == 0) {
-            return "None of these were on the console.";
+            return "None of it was on the card.";
         }
-        return t.result["title_note"].truthy() ? "Uninstalled from the console."
-                                               : "Removed from the console.";
+        return t.result["title_note"].truthy() ? "Removed. Delete the title itself in System Settings > Data Management."
+                                               : "Removed from the card.";
     }
 
     void fillParts(const GameState& g)
@@ -2453,7 +2455,7 @@ class GamesTab : public brls::Box
     void open(const std::string& next)
     {
         const std::string before = std::exchange(folder, next);
-        g_shown                  = folder;
+        g_shown = folder;
         list.reset();
         game.reset();
         clear(column);

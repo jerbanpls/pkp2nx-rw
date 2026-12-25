@@ -117,9 +117,8 @@ void gui::stopPreparing(const std::string& folder)
         const std::string key = stepTask(folder, step);
         if (!running(key))
             continue;
-        // A shader build runs on its own: the engine is asked to stop it.
         if (key == "watch:" + folder)
-            startTask("stop:" + folder, {"job-stop", folder});
+            stopShaders(folder);
         else
             stopTask(key);
     }
