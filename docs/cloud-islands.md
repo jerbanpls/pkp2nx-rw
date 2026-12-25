@@ -48,8 +48,11 @@ To route only private Cloud Islands traffic to your own server on your LAN
    The profile you play with must be linked to a Nintendo Account (System
    Settings, Users): only a linked profile has an account ID. For any other,
    PKP2NX leaves the console's answers as they are, and the log says so.
-4. For optional shared island time sync, set `cloud_host = 192.0.2.10` (your
-   LAN server IP) and `cloud_time_port = 8080` in the game's `settings.ini`.
+4. To check that the console reaches your server, set `cloud_host = 192.0.2.10`
+   (your server's IPv4 address; a host name does not work) and
+   `cloud_time_port = 8080` in the game's `settings.ini`, and switch **Testing**
+   on in the game's Settings. When the game goes online, its log then says
+   `island time:` and the server's answer.
 
 ## Legal & Safety Notes
 

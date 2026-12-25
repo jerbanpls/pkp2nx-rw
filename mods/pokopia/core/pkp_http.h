@@ -12,7 +12,8 @@ namespace nxrt::games::pkp::http {
 // offset in seconds (may be negative); version: bumped by every PUT.
 using IslandTimeCb = void (*)(bool ok, int64_t now, int64_t offset, uint32_t version, void* user);
 
-// Starts GET /pkp/island-time. False when another request is running or the game's socket functions are not found.
+// Starts GET /pkp/island-time. False when another request is running, cloud_host is empty or not an IPv4
+// address, or the game's socket functions are not found (the log says which of the last two).
 bool get_island_time(IslandTimeCb cb, void* user);
 
 }  // namespace nxrt::games::pkp::http

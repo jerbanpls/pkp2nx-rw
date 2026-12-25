@@ -352,7 +352,7 @@ main ones:
 | `ram_compression` | `off`, `on` | memory that the game is not using is compressed when little is left |
 | `online_events` | `off`, `on` | the game believes that it is online and that its clock is right, so dated events begin. Nothing is sent, unless you set up a Cloud server of your own |
 | `clock_date` | `real`, `YYYY-MM-DD` | fixed start date for the game clock (noon UTC of that date) or the console's own clock (`real`) |
-| `cloud_host` | `<host or IP>` | optional IP/host of your self-hosted `pkp2nx-cloud-server` on the local network (default empty) |
+| `cloud_host` | `<IPv4 address>` | optional address, such as `192.0.2.10`, of your self-hosted `pkp2nx-cloud-server` on the local network; a host name does not work (default empty). Island time is asked for only while **Testing** is on, and is written to the log |
 | `cloud_time_port` | `1` to `65535` | optional HTTP port for island time sync on your `cloud_host` (default `8080`) |
 | `option` | `<name> on`, `<name> off` | switches one of the game's own options |
 | `overlay` | `off`, `on` | frame rate, memory and the last lines of the log, at the bottom of the screen |
