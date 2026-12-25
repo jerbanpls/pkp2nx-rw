@@ -459,7 +459,7 @@ static void present_probes(NvnQueueHost *q, const NvnWinHost *w, const DkImageVi
     const uint64_t n = w->presents + 1;
     probe_read();
     probe_record(q, screen, w->width, w->height, w->height - OVL_H + 4, image, tslot, n);
-    shot_write();
+    shot_send();
     shot_record(q, w, t, tslot, n);
     crop_log(w);
 }
@@ -473,7 +473,7 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
 {
     const bool of_game = !stall_ms;
     const bool fg = present_interval(w, stall_ms, hold);
-    output_follow(w, false);
+    picture_follow(w);
     int img = present_acquire(q, w, of_game);
 
     const uint64_t waits = g_ringwait_ticks;
@@ -504,32 +504,27 @@ static Shown present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_
     return (Shown){tslot, image != NULL};
 }
 
-/* The crop an NC_PRESENT call carries in a[4] and a[5], two halves each
-   (nvn.c nvnQueuePresentTexture). */
-static void present_crop(const NvnCall *c, int32_t crop[4])
-{
-    _Static_assert(sizeof(c->a[0]) == 2 * sizeof(crop[0]), "two to a word");
-    memcpy(crop, &c->a[4], 4 * sizeof(crop[0]));
-}
-
 /* For the stall banner (o2n_nvn_idle): what is on the screen, since when. */
-static void ovl_present_seen(uint32_t qslot, uint32_t wslot, uint32_t idx, uint64_t now)
+static void present_seen(uint32_t qslot, uint32_t wslot, uint32_t idx, uint64_t now)
 {
-    g_ovl.first_present = g_ovl.first_present ? g_ovl.first_present : now;
-    g_ovl.last_present = now;
-    g_ovl.last_q = qslot;
-    g_ovl.last_w = wslot;
-    g_ovl.last_idx = idx;
-    g_ovl.have_last = true;
-    g_ovl.gpu_busy_logged = false;
+    if (!g_last_present.first) {
+        g_last_present.first = now;
+    }
+    g_last_present.at = now;
+    g_last_present.q = qslot;
+    g_last_present.w = wslot;
+    g_last_present.idx = idx;
+    g_last_present.gpu_busy_logged = false;
 }
 
-/* What goes by the game's presents, at its n-th. */
-static void present_steps(uint32_t qslot, uint64_t n)
+static void fp_present(uint32_t qslot, uint32_t group);
+
+/* What goes by the game's presents, at its n-th. group: see fp_present. */
+static void present_steps(uint32_t qslot, uint64_t n, uint32_t group)
 {
     bisect_tick(n);
     /* The frame's timestamps, then the older reports that can be read. */
-    fp_present(qslot);
+    fp_present(qslot, group);
     ts_poll();
     o2n_saltynx_present();
     pass_present(n);
@@ -540,27 +535,36 @@ static void present_steps(uint32_t qslot, uint64_t n)
     early_trim(frame, O2N_PREMAP_WAIT);
 }
 
-/* A present of the game, with the crop and the interval of the moment it was
-   asked for, and everything that counts by presents. */
-static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx, const int32_t crop[4],
-                        int32_t interval)
+/* NC_PRESENT, a present of the game, whose queue and window exist
+   (present_valid): one picture, and everything that counts by presents. The
+   call has the crop and the interval of the moment it was asked for, packed by
+   nvn/present.c: queue slot, window slot, texture and interval in halves, the
+   gated frames that end here and the steps of the game in it, and the crop's
+   x, y, width and height, two to a word. */
+static uint32_t present(const NvnCall *c)
 {
+    const uint32_t qslot = (uint32_t)c->a[0], wslot = (uint32_t)c->a[1];
+    const uint32_t idx = (uint32_t)c->a[2], hold = NVN_PRESENT_HOLD(c->a[3]);
     NvnQueueHost *const q = &g_nvn.queues[qslot - 1];
     NvnWinHost *const w = &g_nvn.wins[wslot - 1];
     if (!w->sc || !q->q) {
         return k_fail;
     }
-    memcpy(w->shown_crop, crop, sizeof(w->shown_crop));
-    w->shown_interval = interval;
-    const Shown shown = present_frame(q, w, idx, 0, g_present_group);
+    /* Kept with the window: a stall present shows the same again. */
+    w->shown_interval = (int32_t)(c->a[2] >> 32);
+    _Static_assert(sizeof(w->shown_crop) == 2 * sizeof(c->a[0]), "two to a word");
+    memcpy(w->shown_crop, &c->a[4], sizeof(w->shown_crop));
+    const Shown shown = present_frame(q, w, idx, 0, hold);
     const uint64_t n = ++w->presents;
     g_shown_gen++;
     g_sc_nimg = w->nimg;
-    present_steps(qslot, n);
+    /* A frame of several steps of the game is no group of the gate's: its
+       times say nothing about k. */
+    present_steps(qslot, n, NVN_PRESENT_STEPS(c->a[3]) ? 0 : hold);
     const uint64_t now = armGetSystemTick();
-    ovl_present_seen(qslot, wslot, idx, now);
+    present_seen(qslot, wslot, idx, now);
     if (n % 64 == 0) {
-        flush_missing();
+        flush_missing(); /* often enough to outlive a crash, seldom enough for the card */
     }
     const bool power_of_two = !(n & (n - 1));
     if (n == 3 || power_of_two) {
