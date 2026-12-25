@@ -40,6 +40,9 @@ jobs:
           fi
           echo "checking commit messages after $since"
           PUBLIC_BASE="$since" ./scripts/check-public-tree.sh
+      - name: The tag's version and its list of changes
+        if: startsWith(github.ref, 'refs/tags/')
+        run: ./scripts/release-check.sh "$GITHUB_REF_NAME"
 
   # What runs on the console. It is the same for everybody, so it is built once,
   # in devkitPro's container, and handed on with two tools from there.
@@ -225,11 +228,12 @@ jobs:
       - name: Prepare the release as a draft
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          # First the text: a version without a list in CHANGELOG.md is no release.
           ./scripts/release-notes.sh "$GITHUB_REF_NAME" > notes.md
           mkdir dist
           cp parts/*.zip appimage/*.AppImage windows/PKP2NX-windows-x86_64.zip macos/PKP2NX-macos-arm64.zip dist/
           # Each system wrote sums of its own files; this is the list of all.
           (cd dist && sha256sum *.zip *.AppImage > SHA256SUMS)
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+          # The desktop app offers a test build only to who asked for test builds.
+          case "$GITHUB_REF_NAME" in *-pre*) kind=(--prerelease) ;; *) kind=() ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag "${kind[@]}" \
             --title "$GITHUB_REF_NAME" --notes-file notes.md dist/*
