@@ -67,7 +67,6 @@ static struct {
         uint64_t hitches, late, full;
     } now;
     uint64_t reads_before; /* the game's reads up to the summary before */
-    bool logged;           /* the first frame was told */
 } g_sgt;
 
 /* The frame rate the resolution controller works towards: what fps_limit

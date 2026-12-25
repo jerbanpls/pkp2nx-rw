@@ -27,7 +27,7 @@ static bool gpu_word_wait(NvnQueueHost *q, uint64_t gpu, uint32_t *word)
     ring_submit(q);
     dkQueueWaitIdle(q->q);
     ring_begin(q);
-    const uint8_t *const at = cap_cpu(gpu, sizeof(*word));
+    const uint8_t *const at = cpu_view(gpu, sizeof(*word));
     if (!at) {
         return false;
     }
@@ -139,12 +139,12 @@ static void cond_end(NvnQueueHost *q)
 static void state_cond(NvnQueueHost *q, const RecWords *r)
 {
     NvnReplayState *const rs = &q->rs;
-    g_rc_sets++;
-    if (g_render_cond && r->n < 4) {
+    g_rc.sets++;
+    if (rc_counts() && r->n < 4) {
         return;
     }
     rs->render_off = 0;
-    if (!g_render_cond) {
+    if (!rc_counts()) {
         cond_end(q);
         return;
     }
@@ -293,12 +293,6 @@ enum {
     UN_LINES = 32,
 };
 
-/* A record in replay. */
-typedef struct {
-    uint32_t op, size;
-    const void *pl;
-} Rec;
-
 /* What shown frames did, by the number of the frame: passes, dispatches,
    clears and resolves; and with present_gate_keep the targets alone they drew
    into (pass.rt_key). */
@@ -381,7 +375,7 @@ static void un_tell_clear(const RecClearTex *r, bool leave_out)
     if (!line) {
         return;
     }
-    const TexFacts t = tex_facts(slot);
+    const TexNow t = tex_now(slot);
     O2N_INFO("NVN: present gate: frames not shown %s clears of texture %u (%ux%u, NVN format "
              "0x%x), which the last frame shown did not have (line %u of at most %u)",
              leave_out ? "leave out" : "run", slot, t.w, t.h, t.format, line, UN_LINES);
@@ -394,7 +388,7 @@ static void un_tell_pass(const NvnReplayState *rs, bool leave_out)
         return;
     }
     const uint32_t slot = pass_tex(&rs->rt.last);
-    const TexFacts t = tex_facts(slot);
+    const TexNow t = tex_now(slot);
     const DkViewport *v = &rs->view.port[0];
     O2N_INFO("NVN: present gate: frames not shown %s the draws into texture %u (%ux%u, NVN format "
              "0x%x, %u colour target(s)) with the viewport %d,%d %dx%d, which the last shown frame "
@@ -414,7 +408,7 @@ static void un_tell_new(const NvnReplayState *rs, const RecClearTex *clear)
     if (!line) {
         return;
     }
-    const TexFacts t = tex_facts(slot);
+    const TexNow t = tex_now(slot);
     O2N_INFO("NVN: present gate: a frame that is not shown does work which the last %u frames did "
              "not: %s texture %u (%ux%u, NVN format 0x%x)%s, shown frame %u (line %u, %u is the "
              "limit)",
@@ -468,7 +462,7 @@ static uint64_t dispatch_key(const NvnReplayState *rs)
 
 /* Which part of a frame (UN_*) a record is. Of the counters only occlusion
    counts go with their pass; timestamps and the others always run. */
-static uint32_t un_part(Rec rec)
+static uint32_t un_part(CapRec rec)
 {
     switch (rec.op) {
     case OP_CLEAR_COLOR: case OP_CLEAR_DS:
@@ -523,7 +517,7 @@ static bool shown_pass(NvnReplayState *rs, uint32_t no)
 
 /* A record of a shown frame, with the present gate on: what it does is
    remembered under the number the frame gets at its present. */
-static void shown_note(NvnReplayState *rs, Rec rec)
+static void shown_note(NvnReplayState *rs, CapRec rec)
 {
     const uint32_t no = g_shown_gen + 1, part = un_part(rec);
     if (part == UN_BUF || part == UN_PARTS) {
@@ -666,7 +660,7 @@ static bool keep_pass_drops(const NvnReplayState *rs)
    once, in the frame that first shows it), blend shapes (made when a model's
    weights change). A kept draw's pass goes without its clears, so it should
    fill its target, like a movie frame converted from YUV planes. */
-static bool keep_leaves_out(NvnReplayState *rs, uint32_t part, Rec rec)
+static bool keep_leaves_out(NvnReplayState *rs, uint32_t part, CapRec rec)
 {
     if (part == UN_CS) {
         const uint64_t shader = dispatch_key(rs);
@@ -693,7 +687,7 @@ static bool keep_leaves_out(NvnReplayState *rs, uint32_t part, Rec rec)
 
 /* The same without a list: what each of the last UN_STREAK shown frames did
    is left out. What the last one did not do is named. */
-static bool streak_leaves_out(NvnReplayState *rs, uint32_t part, Rec rec)
+static bool streak_leaves_out(NvnReplayState *rs, uint32_t part, CapRec rec)
 {
     if (part == UN_BUF) {
         return false;
@@ -719,7 +713,7 @@ static inline bool op_draws(uint32_t op)
 
 /* Does a frame not shown leave this record out? A pass is decided at its
    first record, and that holds for the rest of it. */
-static bool unshown_leaves_out(NvnReplayState *rs, Rec rec)
+static bool unshown_leaves_out(NvnReplayState *rs, CapRec rec)
 {
     const bool keep = g_nvn_gate.nkeep != 0;
     const uint32_t part = un_part(rec);

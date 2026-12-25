@@ -135,7 +135,7 @@ __attribute__((format(printf, 1, 2))) static void hb_line(const char *fmt, ...)
 static void hb_open(void)
 {
     char path[O2N_PATH_MAX];
-    snprintf(path, sizeof(path), "%s/heartbeat.txt", o2n_log_dir());
+    o2n_log_path(path, sizeof(path), "heartbeat.txt");
     g_hb = open(path, O_RDWR | O_CREAT | O_TRUNC, 0666);
     for (uint32_t k = 0; k < HB_LINES; k++) {
         hb_line("%s", "");
@@ -241,12 +241,6 @@ static void stuck_thread(const char *who, Handle thread, char *brief, size_t siz
     }
 }
 
-static void gpu_probe_main(void *arg)
-{
-    o2n_nvn_stall_probe();
-    o2n_logfile_pump();
-}
-
 /* On a thread of its own: a deko3d error there must not stop this one, which
    has the process to end. */
 static void gpu_probe(void)
@@ -254,7 +248,7 @@ static void gpu_probe(void)
     static Thread probe;
     s32 prio = BOOT_SUPERVISOR_PRIORITY;
     svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
-    Result rc = threadCreate(&probe, gpu_probe_main, NULL, NULL, 0x8000, prio, -2);
+    Result rc = threadCreate(&probe, o2n_nvn_stall_probe, NULL, NULL, 0x8000, prio, -2);
     if (R_SUCCEEDED(rc)) {
         svcSetThreadCoreMask(probe.handle, -3, 0x7);
         rc = threadStart(&probe);

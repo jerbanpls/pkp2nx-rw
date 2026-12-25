@@ -66,7 +66,7 @@ static bool view_fits(uint32_t slot, const NvnTexHost *h, const NvnView *view)
    other numbers (cut_log); a few are told. */
 static void target_cut_note(const RecTarget *t, const NvnTexHost *h)
 {
-    const uint32_t before = __atomic_fetch_add(&g_cut_refused, 1, __ATOMIC_RELAXED);
+    const uint32_t before = __atomic_fetch_add(&g_cut.refused, 1, __ATOMIC_RELAXED);
     if (before < 4) {
         O2N_INFO("NVN: skipped: a copy or target use of level %u of texture %u, of which "
                  "texture_size keeps the levels from %u on",
@@ -79,7 +79,7 @@ static void target_cut_note(const RecTarget *t, const NvnTexHost *h)
 static void target_kept_note(const RecTarget *t, const NvnTexHost *h)
 {
     static uint32_t told;
-    dd_kept(t->tex, h);
+    dd_kept_target(t, h);
     if (told < 3) {
         told++;
         O2N_INFO("NVN: the game finalized render target texture %u (%ux%u, NVN format 0x%x) "
@@ -115,7 +115,7 @@ static bool target_view(const RecTarget *t, DkImageView *v)
            anything else, a step of one layer is again a whole volume. Clears
            per slice would land far behind the texture. The callers choose
            the slices: clear_texture by layer, copies by the region's z
-           (view_slice). Registered textures and images do not come through
+           (view_slices). Registered textures and images do not come through
            here: a descriptor's address does not move with the layer of a 3D
            image. */
         v->type = DkImageType_None; /* the image's own */

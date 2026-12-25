@@ -4,7 +4,7 @@
 
 /* --- the big-scratch queue ---------------------------------------------------------------
  *
- * The game's queues have limited scratch: g_queue_scratch on the first,
+ * The game's queues have limited scratch: g_first_queue has the first's,
  * SMALL_SCRATCH_PER_WARP on the rest. Compute shaders above that go to extra
  * compute queues, which are created on demand. There is one for each tier:
  * up to BIG_SCRATCH_MID per warp (it takes 8 MiB), and up to BIG_SCRATCH_MAX
@@ -147,7 +147,7 @@ static bool big_faulted(BigQueue *b, const NvnShader *cs, const char *when)
 }
 
 /* The scratch for each warp a queue of tier b is made with. deko3d takes it x
-   warps per SM x SMs, so it is an SM's share of the limit (make_device has
+   warps per SM x SMs, so it is an SM's share of the limit (gpu_size_note has
    the GPU's numbers; 2 x 128 are the Switch 1's). *mib: all of it. */
 static uint32_t big_scratch(const BigQueue *b, uint32_t *mib)
 {
@@ -178,9 +178,9 @@ static bool big_ready(BigQueue *b, const NvnShader *cs)
     b->dk.cb = b->dk.mem ? dkCmdBufCreate(&recorder) : NULL;
     const int32_t tier = (int32_t)(b - g_big);
     if (b->dk.cb) {
-        g_side_tier = tier; /* where side_alloc puts its scratch */
+        g_side.making = tier; /* where side_alloc puts its scratch */
         b->dk.q = queue_try(&want, "dkQueueCreate (big-scratch queue)");
-        g_side_tier = -1;
+        g_side.making = -1;
     }
     if (!b->dk.q) {
         b->failed = true;
@@ -189,13 +189,13 @@ static bool big_ready(BigQueue *b, const NvnShader *cs)
                 big_limit(b), mib, LU(cs->key));
         return false;
     }
-    const char *const place = g_side[tier].size
+    const char *const place = g_side.mapped[tier]
                                   ? "in the side range (goes back with the release)"
                                   : "in the GPU arena";
     O2N_INFO("NVN: compute shader %016lx needs 0x%x of scratch per warp: made the big-scratch queue "
              "for up to 0x%x per warp (about %u MiB, %s). Its dispatches run on one SM. The GPU "
              "arena has %lu MiB",
-             LU(cs->key), cs->scratch, big_limit(b), mib, place, LU(g_arena_size >> 20));
+             LU(cs->key), cs->scratch, big_limit(b), mib, place, LU(arena_size() >> 20));
     return true;
 }
 
@@ -218,9 +218,9 @@ static void big_send(BigQueue *b, uint32_t s, NvnReplayState *rs, uint32_t qi,
     }
     const DkShader *shader = &cs->shader;
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &shader, 1);
-    g_cs_owner = qi; /* its next list waits for this one */
+    g_ring.owner = qi; /* its next list waits for this one */
     emit_compute(cb, rs, NULL);
-    g_cs_last_q = ~0u; /* no game queue has these bindings */
+    cs_binds(CS_NO_QUEUE); /* no game queue has these bindings */
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
     dkCmdBufBarrier(cb, DkBarrier_Primitives, 0); /* the fences need it: compute_wait */
     dkCmdBufSignalFence(cb, &b->around[qi].done, true);

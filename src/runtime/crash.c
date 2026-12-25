@@ -14,6 +14,7 @@
 #include <switch/result.h>
 
 #include "o2n/commit.h"
+#include "o2n/crash.h"
 #include "o2n/gate.h"
 #include "o2n/giveback.h"
 #include "o2n/log.h"
@@ -29,16 +30,28 @@
    would keep the room of all of them on the one stack from start to end. */
 #define OWN_FRAME __attribute__((noinline))
 
-alignas(16) u8 __nx_exception_stack[0x8000];
-u64 __nx_exception_stack_size = sizeof(__nx_exception_stack);
+/* What libnx's exception entry runs this on. The report's lines are formatted
+   there, too. */
+enum { REPORT_STACK = 32 << 10 };
+_Alignas(16) uint8_t __nx_exception_stack[REPORT_STACK];
+uint64_t __nx_exception_stack_size = REPORT_STACK;
 
-uint64_t g_o2n_launcher_tid;
-/* commit_asm.s: whose crash is reported (by TLS), and how many other threads
-   faulted since and wait. */
-uint64_t g_o2n_crash_owner;
-uint64_t g_o2n_crash_parked;
+/* commit_asm.s: whose crash is reported (its TLS address, 0: nobody's), and how
+   many other threads faulted since and wait. */
+uint64_t g_o2n_crash_owner, g_o2n_crash_parked;
 
-/* The launcher's own main thread faulted: boot.c writes what is known. */
+static uint64_t g_launcher; /* its main thread's id; 0: not known */
+
+void o2n_launcher_thread_note(void)
+{
+    svcGetThreadId(&g_launcher, CUR_THREAD_HANDLE);
+}
+
+bool o2n_launcher_thread_is(uint64_t id)
+{
+    return id == g_launcher;
+}
+
 __attribute__((weak)) void o2n_on_launcher_crash(void) {}
 
 static const char *cause_name(uint32_t class)
@@ -63,6 +76,18 @@ static const char *cause_name(uint32_t class)
 static uint64_t reg_of(const ThreadExceptionDump *ctx, int r)
 {
     return r < FP ? ctx->cpu_gprs[r].x : r == FP ? ctx->fp.x : r == LR ? ctx->lr.x : ctx->sp.x;
+}
+
+/* An address as module and offset, for a line. */
+typedef struct {
+    char text[48];
+} Place;
+
+static Place place_of(uint64_t at)
+{
+    Place place;
+    o2n_gate_describe(at, place.text, sizeof(place.text));
+    return place;
 }
 
 /* The words at a readable address. */
@@ -124,24 +149,21 @@ static bool step_again(Again *a, uint32_t insn, uint64_t at, uint64_t *value)
     }
     const uint32_t size = insn >> 30 & 1 ? 8 : 4;
     const uint64_t from = a->reg[rn] + imm * size;
-    char where[48];
-    o2n_gate_describe(at, where, sizeof(where));
+    const Place where = place_of(at);
     if (!o2n_gate_readable(from, size)) {
-        O2N_ERR("  read again, %s: x%u = [0x%lx]: not mapped now", where, rd, LU(from));
+        O2N_ERR("  read again, %s: x%u = [0x%lx]: not mapped now", where.text, rd, LU(from));
         return false;
     }
     *value = size == 8 ? *words64(from) : *words32(from);
-    O2N_ERR("  read again, %s: x%u = [0x%lx] = 0x%lx now", where, rd, LU(from), LU(*value));
+    O2N_ERR("  read again, %s: x%u = [0x%lx] = 0x%lx now", where.text, rd, LU(from),
+            LU(*value));
     return true;
 }
 
-static OWN_FRAME void read_again(const ThreadExceptionDump *ctx)
+/* pc: the instruction that faulted, which can be read. */
+static OWN_FRAME void read_again(const ThreadExceptionDump *ctx, uint64_t pc)
 {
     enum { STEPS = 16 };
-    const uint64_t pc = ctx->pc.x & ~3ul;
-    if (!o2n_gate_readable(pc, 4)) {
-        return;
-    }
     Again a;
     uint32_t written = 0;
     int n = 0;
@@ -175,12 +197,10 @@ static OWN_FRAME void read_again(const ThreadExceptionDump *ctx)
        it comes out the same rules out a passing value only. */
     const uint32_t fault = *words32(pc);
     const uint32_t base = (fault & 0x0A000000) == 0x08000000 ? (fault >> 5) & 31 : SP;
-    for (uint32_t r = 0; r < SP; r++) {
+    for (uint32_t left = written; left; left &= left - 1) {
+        const uint32_t r = (uint32_t)__builtin_ctz(left);
         const uint64_t had = reg_of(ctx, (int)r);
         const char *is_base = r == base ? " (the fault's base)" : "";
-        if (!(written >> r & 1)) {
-            continue;
-        }
         if (!(a.known >> r & 1)) {
             if (r == base) {
                 O2N_ERR("  read again: x%u%s could not be read again", r, is_base);
@@ -238,25 +258,29 @@ static OWN_FRAME void tell_pointed(const ThreadExceptionDump *ctx)
     }
 }
 
-static void tell_code(const ThreadExceptionDump *ctx)
+static void tell_code(uint64_t pc)
 {
-    const uint64_t at = (ctx->pc.x & ~3ul) - 8;
-    if (o2n_gate_readable(at, 20)) {
-        const uint32_t *w = words32(at);
-        O2N_ERR("  code at pc-8: %08x %08x [%08x] %08x %08x", w[0], w[1], w[2], w[3], w[4]);
+    const uint32_t *at = words32(pc);
+    if (o2n_gate_readable(pc - 8, 20)) {
+        O2N_ERR("  code at pc-8: %08x %08x [%08x] %08x %08x", at[-2], at[-1], at[0], at[1], at[2]);
     }
 }
 
 static OWN_FRAME void tell_callers(const ThreadExceptionDump *ctx)
 {
-    uint64_t fp = ctx->fp.x, next = 0;
-    for (int depth = 0; depth < 24 && fp > next && !(fp & 15) && o2n_gate_readable(fp, 16);
-         depth++) {
-        char where[48];
-        o2n_gate_describe(words64(fp)[1], where, sizeof(where));
-        O2N_ERR("  #%-2d %s", depth, where);
-        next = fp;
-        fp = words64(fp)[0];
+    typedef struct {
+        uint64_t outer, back; /* the caller's frame, and where it goes on */
+    } Frame;
+    uint64_t at = ctx->fp.x, inner = 0;
+    for (int depth = 0; depth < 24; depth++) {
+        /* Frames lie further up from one to the next, or the chain is broken. */
+        if (at <= inner || at % sizeof(Frame) || !o2n_gate_readable(at, sizeof(Frame))) {
+            return;
+        }
+        const Frame *frame = (const Frame *)words64(at);
+        O2N_ERR("  #%-2d %s", depth, place_of(frame->back).text);
+        inner = at;
+        at = frame->outer;
     }
 }
 
@@ -269,9 +293,9 @@ static void tell_objects(const ThreadExceptionDump *ctx)
         if ((at & 7) || !o2n_commit_inside(&g_o2n_commit, at) || !o2n_gate_readable(at, 128)) {
             continue;
         }
-        for (int k = 0; k < 16; k += 4) {
-            const uint64_t *w = words64(at) + k;
-            O2N_ERR("  [x%d+0x%02x] %016lx %016lx %016lx %016lx", r, k * 8, LU(w[0]), LU(w[1]),
+        for (uint32_t offset = 0; offset < 128; offset += 32) {
+            const uint64_t *w = words64(at + offset);
+            O2N_ERR("  [x%d+0x%02x] %016lx %016lx %016lx %016lx", r, offset, LU(w[0]), LU(w[1]),
                     LU(w[2]), LU(w[3]));
         }
     }
@@ -315,23 +339,24 @@ static void tell_game_memory(void)
 /* Which thread, why and where. */
 static OWN_FRAME void tell_fault(const ThreadExceptionDump *ctx, uint32_t n, u64 thread)
 {
-    char pc[48], lr[48];
-    o2n_gate_describe(ctx->pc.x, pc, sizeof(pc));
-    o2n_gate_describe(ctx->lr.x, lr, sizeof(lr));
+    const Place pc = place_of(ctx->pc.x), lr = place_of(ctx->lr.x);
     O2N_ERR("crash #%u on thread %lu: %s (desc 0x%x, esr 0x%x) at %s, lr %s, far 0x%lx", n,
-            LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr, pc, lr,
-            LU(ctx->far.x));
+            LU(thread), cause_name(ctx->esr >> 26), ctx->error_desc, ctx->esr, pc.text,
+            lr.text, LU(ctx->far.x));
 }
 
 /* All that can be read of the thread's state. */
 static void tell_state(const ThreadExceptionDump *ctx, u64 when)
 {
+    const uint64_t pc = ctx->pc.x & ~3ul;
     tell_registers(ctx);
     tell_pointed(ctx);
-    tell_code(ctx);
+    tell_code(pc);
     tell_callers(ctx);
     tell_objects(ctx);
-    read_again(ctx);
+    if (o2n_gate_readable(pc, 4)) {
+        read_again(ctx, pc);
+    }
     o2n_zram_log_recent(when);
 }
 
@@ -359,7 +384,7 @@ void __libnx_exception_handler(ThreadExceptionDump *ctx)
         tell_state(ctx, when);
     }
     tell_parked();
-    if (thread == g_o2n_launcher_tid) {
+    if (o2n_launcher_thread_is(thread)) {
         o2n_on_launcher_crash();
         svcBreak(BreakReason_Panic, 0, 0); /* nobody is left to end the process in order */
     }

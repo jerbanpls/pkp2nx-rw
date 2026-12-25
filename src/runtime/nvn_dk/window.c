@@ -20,9 +20,9 @@ static bool docked(void)
    lower-left origin deko3d flips the window vertically, that part included. */
 static void picture_follow(NvnWinHost *w)
 {
-    const bool cropped = w->img_w > SC_WIDTH; /* else there is one size, all of the image */
+    const bool cropped = w->img_w > O2N_OUTPUT_WIDTH; /* else there is one size, all of the image */
     const bool big = cropped && docked();
-    const Size2 size = {big ? w->img_w : SC_WIDTH, big ? w->img_h : SC_HEIGHT};
+    const Size2 size = {big ? w->img_w : O2N_OUTPUT_WIDTH, big ? w->img_h : O2N_OUTPUT_HEIGHT};
     if (w->width == size.w && w->height == size.h) {
         return;
     }
@@ -130,8 +130,8 @@ static const char *win_open(NvnWinHost *w)
         return "the launcher has no window to give the game's swapchain";
     }
     const bool full = g_o2n_gfx.docked_output != 720;
-    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH;
-    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT;
+    w->img_w = full ? O2N_OUTPUT_DOCKED_WIDTH : O2N_OUTPUT_WIDTH;
+    w->img_h = full ? O2N_OUTPUT_DOCKED_HEIGHT : O2N_OUTPUT_HEIGHT;
 
     /* The game's own number of window textures, 2 or 3, unless
        gpu_swapchain_images names another. The memory has room for the game's
@@ -153,7 +153,7 @@ static const char *win_open(NvnWinHost *w)
 /* The swapchain of window slot: 0, or k_fail. */
 static uint32_t win_init(uint32_t slot)
 {
-    if (make_device(g_nvn.origin, g_nvn.depth)) {
+    if (!device_ready()) {
         return k_fail;
     }
     NvnWinHost *const w = &g_nvn.wins[slot - 1];
@@ -240,7 +240,7 @@ static void probe_fini(void)
 static bool probe_due(uint64_t n)
 {
     const bool by_number = n < 4 || n == 60 || n % 600 == 0;
-    return by_number || pass_frame(n - 1);
+    return by_number || diag_plan(n - 1).summary;
 }
 
 /* The first three bytes of a texel, added up: R, G and B of RGBA8. */
@@ -394,7 +394,7 @@ static void probe_record(NvnQueueHost *q, const DkImageView *screen, uint32_t w,
  * with them, from which the CPU makes a 24-bit BMP. When: present 600 gives
  * file 1; 301, 1201 and 2401 presents after the first image registration give
  * 2, 3 and 4 (the frame capture and the readback use the same frames); files
- * from 5 on come with the periodic diagnostic frames (diag_index). The log
+ * from 5 on come with the periodic diagnostic frames (diag_plan). The log
  * says which cuts were made, and what crop the window has. */
 enum { PANE_ALL, PANE_MENU, PANE_CORNER, SHOT_PANES };
 #define SHOT_PANE 360u
@@ -441,15 +441,16 @@ static uint32_t shot_file(uint64_t n)
     if (!g_o2n_gfx.diagnostics || n == 600) {
         return g_o2n_gfx.diagnostics;
     }
-    if (!g_pass_first || n < g_pass_first) {
+    const int64_t since = diag_since(n);
+    if (since < 0) {
         return 0;
     }
     for (uint32_t i = 0; i < 3; i++) {
-        if (n == g_pass_first + k_after_first[i]) {
+        if (since == k_after_first[i]) {
             return 2 + i;
         }
     }
-    const uint32_t periodic = diag_index(n - 1);
+    const uint32_t periodic = diag_plan(n - 1).periodic;
     return periodic ? 4 + periodic : 0;
 }
 
@@ -512,10 +513,9 @@ static void shot_send(void)
         return;
     }
     char *const path = g_shot_file.path;
-    o2n_snprintf(path, sizeof(g_shot_file.path), "%s/screen-%u.bmp", o2n_log_dir(),
-                 g_shot.dump.file);
     g_shot_file.ctx = dkMemBlockGetCpuAddr(g_shot.mem);
     g_shot.armed = false;
+    o2n_log_path(path, sizeof(g_shot_file.path), "screen-%u.bmp", g_shot.dump.file);
     if (!o2n_diagfile_post(&g_shot_file)) {
         O2N_ERR("NVN: screen dump: no %s this time, as too many diagnostic files wait to be "
                 "written", path);

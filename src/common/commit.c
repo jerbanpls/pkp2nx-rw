@@ -2,8 +2,6 @@
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/commit.h>
 
-O2nCommit g_o2n_commit;
-
 #define LOAD(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 #define PUT(p,v) __atomic_store_n((p),(v),__ATOMIC_RELEASE)
 #define ADD(p,v) __atomic_fetch_add((p),(v),__ATOMIC_RELAXED)
@@ -28,16 +26,22 @@ size_t o2n_commit_bitmap_words(uint64_t cap,uint32_t shift)
     return chunks/64+(chunks%64!=0);
 }
 
-bool o2n_commit_init(O2nCommit *c,uint64_t base,uint64_t cap,uint32_t shift,
-                     uint64_t *bitmap,O2nCommitMapFn map)
+/* Between the kernel's page and its largest block, in whole chunks. */
+static bool possible(const O2nCommitPlan *p)
 {
-    if (shift<O2N_COMMIT_MIN_SHIFT || shift>O2N_COMMIT_MAX_SHIFT ||
-        !cap || !bitmap || !map || cap>UINT64_MAX-base) return false;
-    uint64_t alignment=(UINT64_C(1)<<shift)-1;
-    if ((base|cap)&alignment) return false;
-    PUT(&c->enabled,0);
+    if (p->shift<O2N_COMMIT_MIN_SHIFT || p->shift>O2N_COMMIT_MAX_SHIFT) return false;
+    uint64_t inside_chunk=(UINT64_C(1)<<p->shift)-1;
+    return p->bitmap && p->map && p->unmap && p->cap && p->cap<=UINT64_MAX-p->base &&
+           !((p->base|p->cap)&inside_chunk);
+}
+bool o2n_commit_init(O2nCommit *c,const O2nCommitPlan *plan)
+{
+    if (!possible(plan)) return false;
+    PUT(&c->enabled,0); /* first: the exception entry may look at any time */
     wipe(c,sizeof *c);
-    c->base=base;c->cap=cap;c->shift=shift;c->bitmap=bitmap;c->map=map;
+    c->base=plan->base;c->cap=plan->cap;c->shift=plan->shift;
+    c->bitmap=plan->bitmap;
+    c->map=plan->map;c->unmap=plan->unmap;
     return true;
 }
 
@@ -86,10 +90,11 @@ bool o2n_commit_mapped(const O2nCommit *c,uint64_t addr)
     return o2n_commit_inside(c,addr) && test(c->bitmap,index_of(c,addr));
 }
 void o2n_commit_set_holes(O2nCommit *c,uint64_t *holes){PUT(&c->holes,holes);}
-bool o2n_commit_has_holes(const O2nCommit *c,uint64_t addr)
+bool o2n_commit_whole(const O2nCommit *c,uint64_t addr)
 {
-    return o2n_commit_inside(c,addr) && test(LOAD(&c->holes),index_of(c,addr));
+    return !o2n_commit_inside(c,addr) || !test(LOAD(&c->holes),index_of(c,addr));
 }
+/* Two threads may map one chunk, which is harmless; only the first counts it. */
 bool o2n_commit_mark(O2nCommit *c,uint64_t idx)
 {
     if (!set(c->bitmap,idx)) return false;
@@ -135,7 +140,7 @@ static uint32_t refill(O2nCommit *c,uint64_t *holes,uint64_t i)
     return rc;
 }
 
-uint32_t o2n_commit_try_range(O2nCommit *c,uint64_t addr,uint64_t size,uint64_t *failed)
+O2nCommitTry o2n_commit_try_range(O2nCommit *c,uint64_t addr,uint64_t size)
 {
     ChunkRange r=shared(c,addr,size);
     uint64_t *holes=LOAD(&c->holes);
@@ -162,21 +167,17 @@ uint32_t o2n_commit_try_range(O2nCommit *c,uint64_t addr,uint64_t size,uint64_t 
         } else if (LOAD(&c->filling)) {
             rc=c->map(a,chunk_size(c));
         }
-        if (rc) {
-            if(failed)*failed=a;
-            return rc;
-        }
+        if (rc) return (O2nCommitTry){a,rc};
         ++i;
     }
-    return 0;
+    return (O2nCommitTry){0,0};
 }
 
 uint32_t o2n_commit_range(O2nCommit *c,uint64_t addr,uint64_t size)
 {
-    uint64_t failed;
-    uint32_t rc=o2n_commit_try_range(c,addr,size,&failed);
-    if(rc)o2n_commit_note_fail(c,failed,rc);
-    return rc;
+    O2nCommitTry t=o2n_commit_try_range(c,addr,size);
+    if(t.rc)o2n_commit_note_fail(c,t.chunk,t.rc);
+    return t.rc;
 }
 uint64_t o2n_commit_unmapped(const O2nCommit *c,uint64_t addr,uint64_t size)
 {
@@ -207,17 +208,22 @@ uint64_t o2n_commit_mapped_bytes(const O2nCommit *c,uint64_t addr,uint64_t size)
 }
 uint64_t o2n_commit_bytes(const O2nCommit *c){return LOAD(&c->chunks)<<c->shift;}
 
-uint32_t o2n_commit_drop(O2nCommit *c,uint64_t addr,O2nCommitMapFn unmap)
+static void forget_record(O2nCommit *c,uint64_t i)
+{
+    if(record(c,i))c->zdrop(i);
+}
+/* Its contents are of no more use to anybody. */
+uint32_t o2n_commit_drop(O2nCommit *c,uint64_t addr)
 {
     if(!o2n_commit_inside(c,addr))return 0;
     uint64_t i=index_of(c,addr),a=c->base+(i<<c->shift);
-    if(record(c,i))c->zdrop(i);
+    forget_record(c,i);
     if(!clear(c->bitmap,i))return 0;
     /* Compression marks a chunk busy, then checks its bit. With the bit gone
        first, whoever got in before is seen here and waited for. */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if(record(c,i))c->zdrop(i);
-    uint32_t rc=unmap(a,chunk_size(c));
+    forget_record(c,i);
+    uint32_t rc=c->unmap(a,chunk_size(c));
     if(rc) {
         set(c->bitmap,i);
         return rc;
@@ -283,55 +289,53 @@ uint64_t o2n_commit_zero_fill(const O2nCommit *c,uint64_t addr,uint64_t size,
     if(end>pending)fill(ctx,c->base+pending,end-pending);
     return skipped;
 }
-uint64_t o2n_commit_scan(const O2nCommit *c,uint64_t *cursor,O2nCommitChunkFn fn,void *ctx)
+O2nCommitWalk o2n_commit_walk(const O2nCommit *c,uint64_t *cursor)
 {
-    uint64_t n=LOAD(&c->limit)>>c->shift,count=0;
-    if(!n)return 0;
-    uint64_t start=*cursor<n?*cursor:0;
-    /* From the cursor to the end, then from the front up to the cursor. */
-    for(unsigned lap=0;lap<2;++lap) {
-        uint64_t i=lap?0:start,end=lap?start:n;
-        while(i<end) {
-            uint64_t live=LOAD(c->bitmap+i/64)&part(i,end);
-            if(!live) {i=next_word(i);continue;}
-            i=(i&~UINT64_C(63))+(uint64_t)__builtin_ctzll(live);
-            uint64_t a=c->base+(i<<c->shift);
-            ++i;
-            ++count;
-            *cursor=i<n?i:0;
-            if(!fn(ctx,a))return count;
-        }
-    }
-    return count;
+    uint64_t n=LOAD(&c->limit)>>c->shift;
+    return (O2nCommitWalk){.heap=c,.cursor=cursor,.chunks=n,.at=*cursor<n?*cursor:0,.left=n};
 }
-/* A whole chunk: it leaves the map, and comes back if that does not work. */
-static O2nReclaimResult drop_chunk(O2nCommit *c,uint64_t addr,uint64_t size,const O2nReclaimOps *ops)
+bool o2n_commit_walk_next(O2nCommitWalk *w,uint64_t *addr)
+{
+    const O2nCommit *c=w->heap;
+    while(w->left) {
+        /* No further than the heap's end; behind that it goes on at chunk 0. */
+        uint64_t end=w->left<w->chunks-w->at?w->at+w->left:w->chunks;
+        uint64_t live=LOAD(c->bitmap+w->at/64)&part(w->at,end);
+        uint64_t to=next_word(w->at);
+        if(live)to-=63-(uint64_t)__builtin_ctzll(live); /* behind the first one */
+        else if(to>end)to=end;
+        w->left-=to-w->at;
+        w->at=to<w->chunks?to:0;
+        if(!live)continue;
+        *w->cursor=w->at;
+        *addr=c->base+((to-1)<<c->shift);
+        return true;
+    }
+    return false;
+}
+/* A whole chunk leaves the map; false: the kernel kept it, and it is back there. */
+static bool take_chunk(O2nCommit *c,uint64_t addr,uint64_t size,const O2nReclaimOps *ops)
 {
     const uint64_t at=index_of(c,addr);
     clear(c->bitmap,at);
-    const bool stuck=ops->unmap(addr,size)!=0;
-    if(stuck) {
+    if(ops->unmap(addr,size)) {
         set(c->bitmap,at);
-        ops->protect(addr,size,true);
-        return O2N_RECLAIM_FAILED;
+        return false;
     }
     SUB(&c->chunks,1);
     /* Claimed again in the meantime (as in o2n_commit_drop): it has to be mapped. */
     if(test(c->bitmap,at))c->map(addr,size);
-    return O2N_RECLAIM_DONE;
+    return true;
 }
 /* Part of a chunk: the chunk stays and is marked as having a hole. */
-static O2nReclaimResult punch_hole(uint64_t *holes,uint64_t at,uint64_t addr,uint64_t size,
-                                   const O2nReclaimOps *ops)
+static bool take_pages(uint64_t *holes,uint64_t at,uint64_t addr,uint64_t size,
+                       const O2nReclaimOps *ops)
 {
     set(holes,at);
-    if(ops->unmap(addr,size)!=0) {
-        ops->protect(addr,size,true);
-        return O2N_RECLAIM_FAILED;
-    }
+    const bool gone=!ops->unmap(addr,size);
     /* Once more: a refill may have cleared the mark while the pages were going. */
-    set(holes,at);
-    return O2N_RECLAIM_DONE;
+    if(gone)set(holes,at);
+    return gone;
 }
 O2nReclaimResult o2n_commit_reclaim(O2nCommit *c,uint64_t addr,uint64_t size,const O2nReclaimOps *ops)
 {
@@ -347,19 +351,18 @@ O2nReclaimResult o2n_commit_reclaim(O2nCommit *c,uint64_t addr,uint64_t size,con
 
     /* No writes while the pages are looked at. */
     if(!ops->plain(addr,size) || ops->protect(addr,size,false))return O2N_RECLAIM_BUSY;
-    if(ops->all_zero((const void *)(uintptr_t)addr,size)!=1) {
-        ops->protect(addr,size,true);
-        return O2N_RECLAIM_NOT_ZERO;
+    const bool zero=ops->all_zero((const void *)(uintptr_t)addr,size)==1;
+    if(zero && (whole?take_chunk(c,addr,size,ops):take_pages(holes,at,addr,size,ops))) {
+        ADD(&c->reclaimed,size/O2N_COMMIT_PAGE);
+        return O2N_RECLAIM_DONE;
     }
-
-    const O2nReclaimResult result=whole?drop_chunk(c,addr,size,ops)
-                                       :punch_hole(holes,at,addr,size,ops);
-    if(result==O2N_RECLAIM_DONE)ADD(&c->reclaimed,size/O2N_COMMIT_PAGE);
-    return result;
+    /* It stays, and the game must be able to write there again. */
+    ops->protect(addr,size,true);
+    return zero?O2N_RECLAIM_FAILED:O2N_RECLAIM_NOT_ZERO;
 }
 /* For when nobody else uses the memory: all chunks go, also after a failure, then all
    that was noted about them. */
-uint32_t o2n_commit_release(O2nCommit *c,O2nCommitMapFn unmap)
+uint32_t o2n_commit_release(O2nCommit *c)
 {
     const uint64_t chunks=c->cap>>c->shift;
     uint32_t failed=0;
@@ -367,8 +370,8 @@ uint32_t o2n_commit_release(O2nCommit *c,O2nCommitMapFn unmap)
         uint64_t live=LOAD(c->bitmap+word/64)&part(word,chunks);
         for(;live;live&=live-1) {
             const uint64_t i=word+(uint64_t)__builtin_ctzll(live);
-            if(record(c,i))c->zdrop(i);
-            const uint32_t rc=unmap(c->base+(i<<c->shift),chunk_size(c));
+            forget_record(c,i);
+            const uint32_t rc=c->unmap(c->base+(i<<c->shift),chunk_size(c));
             if(!failed)failed=rc;
         }
     }
@@ -392,34 +395,36 @@ static bool same_place(const O2nCommitPc *a,const O2nCommitPc *b)
 {
     return a->pc==b->pc && a->lr==b->lr;
 }
-static void insert_pc(O2nCommitPc *out,uint32_t *used,uint32_t capacity,O2nCommitPc p)
+/* Adds a place, with what the list has of it already; the smallest falls off. */
+static void list_pc(O2nCommitPcList *l,O2nCommitPc p)
 {
-    if(!capacity||!p.count)return;
-    for(uint32_t i=0;i<*used;++i)if(same_place(out+i,&p)){
-        p.count+=out[i].count;
-        for(uint32_t j=i+1;j<*used;++j)out[j-1]=out[j];
-        --*used;break;
+    if(!l->room||!p.count)return;
+    O2nCommitPc *const at=l->at;
+    for(uint32_t i=0;i<l->n;++i)if(same_place(at+i,&p)){
+        p.count+=at[i].count;
+        for(uint32_t j=i+1;j<l->n;++j)at[j-1]=at[j];
+        --l->n;break;
     }
     uint32_t pos=0;
-    while(pos<*used&&out[pos].count>=p.count)++pos;
-    if(pos==capacity)return;
-    if(*used<capacity)++*used;
-    for(uint32_t j=*used-1;j>pos;--j)out[j]=out[j-1];
-    out[pos]=p;
+    while(pos<l->n&&at[pos].count>=p.count)++pos;
+    if(pos==l->room)return;
+    if(l->n<l->room)++l->n;
+    for(uint32_t j=l->n-1;j>pos;--j)at[j]=at[j-1];
+    at[pos]=p;
 }
-uint32_t o2n_commit_top_pcs(const O2nCommit *c,O2nCommitPc *out,uint32_t n,uint64_t *other)
+void o2n_commit_top_pcs(const O2nCommit *c,O2nCommitPcList *top)
 {
     /* Aggregate before truncating so a recurring pair in both tables keeps
        its full count even when neither component would make the top n. */
-    O2nCommitPc combined[2*O2N_COMMIT_TOP_PCS];uint32_t used=0;
+    O2nCommitPc room[2*O2N_COMMIT_TOP_PCS];
+    O2nCommitPcList all={.at=room,.room=2*O2N_COMMIT_TOP_PCS};
     for(unsigned i=0;i<O2N_COMMIT_TOP_PCS;++i){
-        if(c->pcs[i].pc)insert_pc(combined,&used,2*O2N_COMMIT_TOP_PCS,c->pcs[i]);
-        if(c->retired[i].pc)insert_pc(combined,&used,2*O2N_COMMIT_TOP_PCS,c->retired[i]);
+        if(c->pcs[i].pc)list_pc(&all,c->pcs[i]);
+        if(c->retired[i].pc)list_pc(&all,c->retired[i]);
     }
-    if(n>used)n=used;
-    for(unsigned i=0;i<n;++i)out[i]=combined[i];
-    if(other)*other=c->pc_other+c->retired_other;
-    return n;
+    top->n=all.n<top->room?all.n:top->room;
+    for(unsigned i=0;i<top->n;++i)top->at[i]=room[i];
+    top->other=c->pc_other+c->retired_other;
 }
 /* Notes a place in the table of quiet ones, which keeps the largest counts: a new
    one takes the smallest one's entry, if it has more itself. Whichever does not
@@ -440,17 +445,17 @@ static void retire(O2nCommit *c,O2nCommitPc p)
         c->retired_other+=p.count;
     }
 }
-uint32_t o2n_commit_window_pcs(O2nCommit *c,O2nCommitPc *out,uint32_t n,uint64_t *other)
+void o2n_commit_window_pcs(O2nCommit *c,O2nCommitPcList *top)
 {
-    uint32_t used=0;
+    top->n=0;
     for(unsigned i=0;i<O2N_COMMIT_TOP_PCS;++i) {
         O2nCommitPc *p=c->pcs+i;
-        O2nCommitPc now={LOAD(&p->pc),LOAD(&p->count),p->lr,0};
+        O2nCommitPc now={.pc=LOAD(&p->pc),.count=LOAD(&p->count),.lr=p->lr};
         if(!now.count)continue;
         if(now.count>p->seen) {
             uint64_t total=now.count;
             now.count-=p->seen;
-            if(now.pc)insert_pc(out,&used,n,now);
+            if(now.pc)list_pc(top,now);
             p->seen=total;
             continue;
         }
@@ -462,7 +467,6 @@ uint32_t o2n_commit_window_pcs(O2nCommit *c,O2nCommitPc *out,uint32_t n,uint64_t
         PUT(&p->count,0);
     }
     uint64_t all=LOAD(&c->pc_other);
-    if(other)*other=all>c->other_seen?all-c->other_seen:0;
+    top->other=all>c->other_seen?all-c->other_seen:0;
     c->other_seen=all;
-    return used;
 }

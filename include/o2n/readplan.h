@@ -3,7 +3,7 @@
 
 /* What a start of the game reads of its RomFS, as a list of larger pieces in
    the order they are needed. A start notes its reads here (add); the next one
-   reads the pieces ahead (src/runtime/romfs_start.c). No console calls, so
+   reads the pieces ahead (src/runtime/romfs_ring.c). No console calls, so
    tests/test_readplan.c runs it on the PC. */
 #pragma once
 

@@ -16,19 +16,23 @@
  * (app/Makefile), which repeats like the SDK. Unlike the SDK it repeats
  * after Timeout too: that is what the driver says to a long list when the
  * GPU has not finished the last one (2048 entries fit a channel's queue, and
- * each indirect draw uses two). It gives up after KICK_WAIT_NS, and
+ * each indirect draw uses two). And the SDK repeats for ever; this gives up
+ * after two seconds, as nothing else would ever tell of a GPU that is dead:
  * guard_log then says so.
  *
  * Only the service thread submits, so this runs there. The one exception is
  * the stall probe, whose thread has its own queue; nothing is counted then. */
-#define KICK_WAIT_NS 2000000000ull
 #define KICK_SUBMIT 0x1Bu
 #define KICK_RETRY 0x1Cu
 static uint32_t g_kick_again = KICK_RETRY; /* KICK_SUBMIT for a driver without that request */
 static uint32_t g_kick_busy;               /* submissions not taken at once */
 static uint64_t g_kick_busy_ticks;         /* until each was, or was given up */
-/* The last one that failed, and how many. */
-static uint32_t g_kick_rc, g_kick_status, g_kick_entries, g_kick_flags, g_kick_n;
+/* The last one the caller was told has failed, and how many those are. */
+static struct {
+    Result rc;
+    uint32_t status, entries, flags; /* flags: as asked for */
+    uint32_t n;
+} g_refused;
 
 /* gpu_kick_split: parts of KICK_ENTRIES, see __wrap_nvGpuChannelAppendEntry. */
 #define KICK_ENTRIES 512u
@@ -62,17 +66,17 @@ static Result kick_ask(u32 fd, uint32_t request, KickArg *a, const nvioctl_gpfif
 }
 
 /* The driver answered "not now" (rc, in *a) to the request `first`: asks
-   until it takes it or KICK_WAIT_NS have gone. */
+   until it takes it or has had its two seconds. */
 static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
                          const nvioctl_gpfifo_entry *entries, Result rc)
 {
     const Result rc0 = rc;
     const uint32_t status0 = a->flags;
-    const uint64_t start = armGetSystemTick();
+    const uint64_t start = armGetSystemTick(), patience = armNsToTicks(2000000000);
     uint64_t ticks;
     uint32_t asked = 0;
     do {
-        svcSleepThread(100000);
+        svcSleepThread(100000); /* before each repeat, as the SDK has it */
         if (g_kick_again == KICK_RETRY) {
             a->flags = first->flags; /* the rest stays as the driver left it */
         } else {
@@ -87,7 +91,7 @@ static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
             rc = kick_ask(fd, KICK_SUBMIT, a, entries, first->num_entries);
         }
         ticks = armGetSystemTick() - start;
-    } while (kick_busy(rc, a->flags) && armTicksToNs(ticks) < KICK_WAIT_NS);
+    } while (kick_busy(rc, a->flags) && ticks < patience);
     g_kick_busy_ticks += ticks;
     const uint32_t n = ++g_kick_busy;
     const bool taken = R_SUCCEEDED(rc) && (a->flags < 1 || a->flags > 3);
@@ -97,8 +101,7 @@ static Result kick_retry(u32 fd, KickArg *a, const KickArg *first,
                  "far %u such, %lu ms, %u parts of %u entries",
                  rc0, status0, first->num_entries, first->flags, taken ? "taken" : "not taken",
                  asked, g_kick_again, LU(armTicksToNs(ticks) / 1000ull), rc, a->flags,
-                 n, LU(armTicksToNs(g_kick_busy_ticks) / 1000000ull), g_kick_parts,
-                 KICK_ENTRIES);
+                 n, LU(armTicksToNs(g_kick_busy_ticks) / 1000000ull), g_kick_parts, KICK_ENTRIES);
     }
     /* Still busy: Timeout, as for the result Busy libnx would ask on for
        ever. */
@@ -116,18 +119,18 @@ Result __wrap_nvioctlChannel_KickoffPb(u32 fd, nvioctl_gpfifo_entry *entries, u3
     if (kick_busy(rc, a.flags)) {
         rc = kick_retry(fd, &a, &first, entries, rc);
     }
-    if (R_SUCCEEDED(rc) && a.flags == 1) {
-        rc = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_InsufficientMemory);
-    }
-    if (R_SUCCEEDED(rc)) {
+    if (R_SUCCEEDED(rc) && a.flags != 1) {
         *fence_inout = a.fence;
         return rc;
     }
-    g_kick_n++;
-    g_kick_rc = rc;
-    g_kick_status = a.flags;
-    g_kick_entries = num_entries;
-    g_kick_flags = flags;
+    if (R_SUCCEEDED(rc)) { /* taken, yet failed; deko3d only looks whether it did */
+        rc = MAKERESULT(Module_LibnxNvidia, LibnxNvidiaError_InsufficientMemory);
+    }
+    g_refused.rc = rc;
+    g_refused.status = a.flags;
+    g_refused.entries = num_entries;
+    g_refused.flags = flags;
+    g_refused.n++;
     return rc;
 }
 
@@ -138,8 +141,7 @@ Result __wrap_nvioctlChannel_KickoffPb(u32 fd, nvioctl_gpfifo_entry *entries, u3
    KICK_ENTRIES, each while the GPU still has work. But never while a fence
    increment waits to go with them (fence_incr): it is counted before the
    entry with its command, and would be handed over without that. */
-Result __real_nvGpuChannelAppendEntry(NvGpuChannel *c, iova_t start, size_t num_cmds, u32 flags,
-                                      u32 flush_threshold);
+extern __typeof__(nvGpuChannelAppendEntry) __real_nvGpuChannelAppendEntry; /* libnx's */
 
 Result __wrap_nvGpuChannelAppendEntry(NvGpuChannel *chan, iova_t cmds, size_t count, u32 flags,
                                       u32 threshold)
@@ -153,39 +155,43 @@ Result __wrap_nvGpuChannelAppendEntry(NvGpuChannel *chan, iova_t cmds, size_t co
     return R_FAILED(rc) ? rc : __real_nvGpuChannelAppendEntry(chan, cmds, count, flags, threshold);
 }
 
-/* A guard was hit in `what`. */
-static void guard_log(const char *what)
+/* The last submission the driver refused, if the log has not had it. */
+static void refused_log(void)
 {
-    const uint32_t desc = R_DESCRIPTION(g_guard_rc);
-    if (g_guard_expected) {
-        O2N_INFO("deko3d: error 0x%x (deko3d result %u) in %s, which the self-test asked for: no "
-                 "GPU error",
-                 g_guard_rc, desc, what);
-        g_guard_expected_hits++;
-        return;
-    }
-    const uint32_t hits = ++g_guard_hits;
-    if (hits <= 16 || !(hits & (hits - 1))) {
-        O2N_ERR("deko3d: error 0x%x, by its own count result %u, during %s: that is given up and "
-                "the service goes on (number %u)",
-                g_guard_rc, desc, what, hits);
-    }
-    static uint32_t told; /* the submissions that had failed at the last line */
-    const uint32_t n = g_kick_n;
+    static uint32_t told; /* how many there were at the last line */
+    const uint32_t n = g_refused.n;
     if (n == told || (told >= 4 && (n & (n - 1)))) {
         return;
     }
     told = n;
+    const Result rc = g_refused.rc;
     O2N_ERR("NVN: a command submission was refused by the GPU driver: result 0x%x (module %u, "
             "description %u), flags word %u, %u entries, flags 0x%x; that makes %u so far",
-            g_kick_rc, R_MODULE(g_kick_rc), R_DESCRIPTION(g_kick_rc), g_kick_status,
-            g_kick_entries, g_kick_flags, n);
+            rc, R_MODULE(rc), R_DESCRIPTION(rc), g_refused.status, g_refused.entries,
+            g_refused.flags, n);
+}
+
+/* A guard was hit; call: what it was around. */
+static void guard_log(const char *call)
+{
+    const Result rc = g_caught.last;
+    if (g_caught.wanted) {
+        g_caught.wanted_hits++;
+        O2N_INFO("deko3d: error 0x%x (deko3d result %u) in %s, which the self-test asked for: no "
+                 "GPU error",
+                 rc, R_DESCRIPTION(rc), call);
+        return;
+    }
+    const uint32_t hits = ++g_caught.hits;
+    if (hits <= 16 || !(hits & (hits - 1))) {
+        O2N_ERR("deko3d: error 0x%x, by its own count result %u, during %s: that is given up and "
+                "the service goes on (number %u)",
+                rc, R_DESCRIPTION(rc), call, hits);
+    }
+    refused_log();
 }
 
 /* For the reports about a GPU error (gpu_error_report, gpu_channel_log). */
-static void gpu_error_report(void);
-static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo);
-static void gpu_channel_log(const char *who, DkQueue dq);
 static uint64_t g_ring_rec_lo[NVN_MAX_QUEUES];
 static uint32_t g_fault_reporting; /* one is being written (o2n_nvn_fault_report_wait) */
 static uint64_t g_fault_addr;      /* the last page fault, if g_fault_addr_set */
@@ -271,22 +277,19 @@ static void dk_zcull_check(DkDevice dev)
 
 /* --- deko3d memory blocks --------------------------------------------------------------- */
 
-/* The GPU driver has no memory left for this process, and the game is being
-   stopped (o2n_nv_out_of_memory): it is asked for nothing more. */
-static bool g_nv_oom;
+/* Set once the GPU driver has no memory left for this process and the game is
+   being stopped (o2n_nv_out_of_memory). */
+static bool g_driver_full;
+
+/* Whether that is so: the driver is asked for nothing more. Any thread. */
+static bool driver_full(void)
+{
+    return __atomic_load_n(&g_driver_full, __ATOMIC_ACQUIRE);
+}
 
 /* gpu_pool_premap (below). */
 static bool g_premap_on;
 static bool g_premap_making; /* a block is made ahead: it may fail */
-static bool early_trim(uint32_t frame, uint32_t age);
-static bool early_settle(uint32_t slot, bool use);
-static void pool_publish_block(uint32_t slot, NvnPoolHost *h, DkMemBlock mb, uint32_t flags);
-
-/* For the address space list: set before a memblock_create for a pool, which
-   sets it back to 0. Service thread. */
-static uint32_t g_space_pool;
-static void space_note_at(uint32_t what, uint32_t slot, uint64_t gpu, uint64_t size, uint64_t ra,
-                          bool gone);
 
 /* Asks deko3d for the block, a second time if giving up blocks made ahead that
    nobody has used yet may have left room for it. False: deko3d raised an
@@ -305,13 +308,13 @@ static __attribute__((noinline)) bool memblock_ask(const DkMemBlockMaker *mk, Dk
     return true;
 }
 
-/* dkMemBlockCreate, but NULL for a failure, as its prototype has it. ra: who
-   asked, for the address space list. */
-static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker *mk, uint64_t ra)
+/* dkMemBlockCreate, but NULL for a failure, as its prototype has it. For the
+   address space list: the slot of the pool it is for (0: none), and who
+   asked. */
+static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker *mk, uint32_t pool,
+                                                          uint64_t ra)
 {
-    const uint32_t for_pool = g_space_pool;
-    g_space_pool = 0; /* good for one call, however it ends */
-    if (__atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE)) {
+    if (driver_full()) {
         return NULL;
     }
     if (mk->size & (DK_MEMBLOCK_ALIGNMENT - 1)) {
@@ -328,27 +331,34 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
         return NULL;
     }
     if (mb) {
-        space_note_at(O2N_SPACE_BLOCK, for_pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb),
-                      ra, false);
+        o2n_nvn_space_note(O2N_SPACE_BLOCK, pool, dkMemBlockGetGpuAddr(mb), dkMemBlockGetSize(mb),
+                           ra);
         return mb;
     }
     /* A block made ahead may fail; for any other the game is stopped when it
        is the driver's memory that ran out. */
     if (!g_premap_making && o2n_nv_out_of_memory("a deko3d memory block")) {
-        __atomic_store_n(&g_nv_oom, true, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_driver_full, true, __ATOMIC_RELEASE);
     }
     return NULL;
 }
 
-/* Not inlined: the return address names the caller. */
+/* The three ways in are not inlined: the return address names the caller. */
 static __attribute__((noinline)) DkMemBlock memblock_create(const DkMemBlockMaker *mk)
 {
-    return memblock_make(mk, (uint64_t)(uintptr_t)__builtin_return_address(0));
+    return memblock_make(mk, 0, (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 
 __attribute__((noinline)) DkMemBlock o2n_nvn_memblock(const DkMemBlockMaker *mk)
 {
-    return memblock_make(mk, (uint64_t)(uintptr_t)__builtin_return_address(0));
+    return memblock_make(mk, 0, (uint64_t)(uintptr_t)__builtin_return_address(0));
+}
+
+/* Over memory of the pool in this slot. */
+static __attribute__((noinline)) DkMemBlock memblock_for_pool(const DkMemBlockMaker *mk,
+                                                              uint32_t slot)
+{
+    return memblock_make(mk, slot, (uint64_t)(uintptr_t)__builtin_return_address(0));
 }
 
 /* For a memory block of at least this many bytes. */

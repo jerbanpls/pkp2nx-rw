@@ -38,8 +38,6 @@ typedef int (*O2nAllZeroFn)(const void *p, size_t n);
 /* a range to fill with zeros, and a run of zero pages */
 typedef void (*O2nCommitFillFn)(void *ctx, uint64_t addr, uint64_t size);
 typedef void (*O2nCommitRunFn)(void *ctx, uint64_t addr, uint64_t size);
-/* one mapped chunk of a scan */
-typedef bool (*O2nCommitChunkFn)(void *ctx, uint64_t addr);
 
 /* what reclaiming needs from the system */
 typedef struct {
@@ -65,7 +63,16 @@ typedef struct {
     uint64_t lr;           /* its caller */
     uint64_t seen;         /* count at the last report */
 } O2nCommitPc;
-_Static_assert(sizeof(O2nCommitPc) == 32, "O2nCommitPc size");
+_Static_assert(sizeof(O2nCommitPc) == 32 && offsetof(O2nCommitPc, count) == 8 &&
+               offsetof(O2nCommitPc, lr) == 16, "O2nCommitPc assembly offsets");
+
+/* What a lazy heap is made of. */
+typedef struct {
+    uint64_t base, cap;        /* its range, cap the largest size */
+    uint32_t shift;            /* log2 of the chunk size */
+    uint64_t *bitmap;          /* a bit per chunk, all 0 (bitmap_words) */
+    O2nCommitMapFn map, unmap; /* give a chunk memory, take it away */
+} O2nCommitPlan;
 
 typedef struct {
     /* up to zrec: also read and written by the fault handler */
@@ -97,7 +104,7 @@ typedef struct {
     uint64_t cap;               /* largest limit */
     uint64_t pre;               /* chunks mapped ahead of a fault */
     uint64_t dropped;           /* chunks unmapped on request */
-    O2nCommitMapFn map;
+    O2nCommitMapFn map, unmap;
     uint64_t *holes;            /* chunks that lost pages */
     uint64_t reclaimed;         /* chunks taken back */
     uint32_t oom_empty;
@@ -143,24 +150,29 @@ static inline bool o2n_commit_rc_waits(uint32_t rc) {
 
 /* bitmap_words says how large the bitmap must be */
 size_t o2n_commit_bitmap_words(uint64_t cap, uint32_t shift);
-bool o2n_commit_init(O2nCommit *c, uint64_t base, uint64_t cap, uint32_t shift,
-                     uint64_t *bitmap, O2nCommitMapFn map);
+/* false for a plan that cannot be; else a heap that is off, with limit 0 */
+bool o2n_commit_init(O2nCommit *c, const O2nCommitPlan *plan);
 /* a second bitmap: chunks that lost pages */
 void o2n_commit_set_holes(O2nCommit *c, uint64_t *holes);
-/* unmaps everything */
-uint32_t o2n_commit_release(O2nCommit *c, O2nCommitMapFn unmap);
+/* unmaps everything; the first failure's result */
+uint32_t o2n_commit_release(O2nCommit *c);
 
 /* ---- mapping ---- */
 
-/* Back a range with memory. try_range says where it failed, range notes it. */
-uint32_t o2n_commit_try_range(O2nCommit *c, uint64_t addr, uint64_t size,
-                              uint64_t *failed);
+/* How a range got its memory: rc 0, or the result of the first chunk without. */
+typedef struct {
+    uint64_t chunk;
+    uint32_t rc;
+} O2nCommitTry;
+
+/* Back a range with memory; range also notes a failure for the reports. */
+O2nCommitTry o2n_commit_try_range(O2nCommit *c, uint64_t addr, uint64_t size);
 uint32_t o2n_commit_range(O2nCommit *c, uint64_t addr, uint64_t size);
 void o2n_commit_note_fail(O2nCommit *c, uint64_t chunk, uint32_t rc);
 /* count a chunk that was just mapped; false if it was counted */
 bool o2n_commit_mark(O2nCommit *c, uint64_t idx);
 /* unmap the chunk at addr */
-uint32_t o2n_commit_drop(O2nCommit *c, uint64_t addr, O2nCommitMapFn unmap);
+uint32_t o2n_commit_drop(O2nCommit *c, uint64_t addr);
 /* give one back if it holds only zeros */
 O2nReclaimResult o2n_commit_reclaim(O2nCommit *c, uint64_t addr, uint64_t size,
                                     const O2nReclaimOps *ops);
@@ -177,7 +189,8 @@ bool o2n_commit_oom_wake(void);
 
 bool o2n_commit_inside(const O2nCommit *c, uint64_t addr);
 bool o2n_commit_mapped(const O2nCommit *c, uint64_t addr);
-bool o2n_commit_has_holes(const O2nCommit *c, uint64_t addr);
+/* false: the chunk lost pages that a read would bring back */
+bool o2n_commit_whole(const O2nCommit *c, uint64_t addr);
 /* bytes of a range that need memory, and that have it */
 uint64_t o2n_commit_unmapped(const O2nCommit *c, uint64_t addr, uint64_t size);
 uint64_t o2n_commit_mapped_bytes(const O2nCommit *c, uint64_t addr, uint64_t size);
@@ -197,14 +210,27 @@ int32_t o2n_commit_zero_runs(const O2nCommit *c, uint64_t addr, uint32_t min_pag
 /* zeroes the parts of a range that have memory */
 uint64_t o2n_commit_zero_fill(const O2nCommit *c, uint64_t addr, uint64_t size,
                               O2nCommitFillFn fill, void *ctx);
-/* walks mapped chunks from *cursor */
-uint64_t o2n_commit_scan(const O2nCommit *c, uint64_t *cursor,
-                         O2nCommitChunkFn fn, void *ctx);
+
+/* A walk over the mapped chunks, each once: from *cursor to the end and round to
+   there. *cursor is always where a later walk goes on. */
+typedef struct {
+    const O2nCommit *heap;
+    uint64_t *cursor;
+    uint64_t chunks;            /* of the heap when the walk began */
+    uint64_t at, left;          /* the next chunk number, and how many to look at */
+} O2nCommitWalk;
+O2nCommitWalk o2n_commit_walk(const O2nCommit *c, uint64_t *cursor);
+/* the next one's address; false at the end */
+bool o2n_commit_walk_next(O2nCommitWalk *w, uint64_t *addr);
 
 /* ---- reports ---- */
 
-/* The places that faulted most: since the start, or since the last call. */
-uint32_t o2n_commit_top_pcs(const O2nCommit *c, O2nCommitPc *out, uint32_t n,
-                            uint64_t *other);
-uint32_t o2n_commit_window_pcs(O2nCommit *c, O2nCommitPc *out, uint32_t n,
-                               uint64_t *other);
+/* Places that faulted, most faults first. The caller gives at and room. */
+typedef struct {
+    O2nCommitPc *at;
+    uint32_t room, n;
+    uint64_t other;             /* faults at places that no table has */
+} O2nCommitPcList;
+/* since the start, or since the last call */
+void o2n_commit_top_pcs(const O2nCommit *c, O2nCommitPcList *top);
+void o2n_commit_window_pcs(O2nCommit *c, O2nCommitPcList *top);

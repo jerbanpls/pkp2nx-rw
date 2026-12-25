@@ -37,39 +37,66 @@ static uint64_t sgt_rest(uint64_t rest, uint64_t budget_us, uint64_t gpu_us, uin
     return (3 * rest + (shown < most ? shown : most) + 3) / 4;
 }
 
-/* Frame r was on the GPU for gpu_us, and took took_us less what it waited. */
-static void sgt_note(uint64_t r, uint64_t gpu_us, uint64_t took_us)
+/* What a shown frame cost, in microseconds. */
+typedef struct {
+    uint64_t gpu;  /* on the GPU, 0: not known yet */
+    uint64_t work; /* from present to present, less what it waited */
+} SceneCost;
+
+/* A load as the controllers read it: ns of a 60 Hz refresh, with the aim taken
+   for all of it. The divisions round down, so their order is part of the
+   result. */
+static uint64_t sgt_figure(uint64_t load_us, uint32_t fps)
 {
-    const uint32_t fps = sgt_fps_now();
-    if (!fps || !gpu_us) {
-        return;
-    }
-    const uint64_t budget_us = 1000000u / fps;
-    if ((gpu_us > took_us ? gpu_us : took_us) > 3 * budget_us) {
-        g_sgt.now.hitches++;
-        return;
-    }
-    g_sgt_rest_us = sgt_rest(g_sgt_rest_us, budget_us, gpu_us, took_us);
-    const uint64_t load_us = gpu_us + g_sgt_rest_us;
-    const uint64_t ns = load_us * 1000u * fps / 60u * 100u / g_nvn_gpu_time.aim;
-    __atomic_store_n(&g_nvn_gpu_time.ns, ns, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_nvn_gpu_time.of, r, __ATOMIC_RELEASE); /* after the figure it is of */
-    g_sgt.now.n++;
-    g_sgt.now.sum_us += gpu_us;
-    g_sgt.now.max_us = max_u64(g_sgt.now.max_us, gpu_us);
-    g_sgt.now.rest_us += g_sgt_rest_us;
-    if (g_sgt.logged) {
-        return;
-    }
-    g_sgt.logged = true;
+    return load_us * 1000u * fps / 60u * 100u / g_nvn_gpu_time.aim;
+}
+
+/* The figure of frame no goes out before the number: a hook that sees the
+   number finds this figure, or a newer one. */
+static void sgt_hand_over(uint64_t no, uint64_t figure)
+{
+    __atomic_store_n(&g_nvn_gpu_time.ns, figure, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_nvn_gpu_time.of, no, __ATOMIC_RELEASE);
+}
+
+static void sgt_start_log(uint64_t gpu_us, uint32_t fps, uint64_t figure)
+{
     O2N_INFO("NVN: scene GPU time: each shown frame's GPU time goes to the %s resolution "
              "controller now. The first is %lu.%lu ms, where fps_limit %u leaves %lu.%lu ms, "
              "and is passed on as %lu.%lu ms of a 60 Hz refresh",
              g_nvn_live.on ? "runtime's" : "game's", TENTHS(gpu_us / 100), fps,
-             TENTHS(budget_us / 100), TENTHS(ns / 100000));
+             TENTHS(1000000u / fps / 100), TENTHS(figure / 100000));
 }
 
-/* --- the present gate's k (o2n/pgate.h): service thread ------------------- */
+/* Shown frame no was timed. */
+static void sgt_frame(uint64_t no, SceneCost cost)
+{
+    const uint32_t fps = sgt_fps_now();
+    if (!fps || !cost.gpu) {
+        return;
+    }
+    const uint64_t budget_us = 1000000u / fps;
+    if (max_u64(cost.gpu, cost.work) > 3 * budget_us) {
+        g_sgt.now.hitches++;
+        return;
+    }
+    g_sgt_rest_us = sgt_rest(g_sgt_rest_us, budget_us, cost.gpu, cost.work);
+    const uint64_t figure = sgt_figure(cost.gpu + g_sgt_rest_us, fps);
+    sgt_hand_over(no, figure);
+    g_sgt.now.n++;
+    g_sgt.now.sum_us += cost.gpu;
+    g_sgt.now.max_us = max_u64(g_sgt.now.max_us, cost.gpu);
+    g_sgt.now.rest_us += g_sgt_rest_us;
+    static bool started;
+    if (!started) {
+        started = true;
+        sgt_start_log(cost.gpu, fps, figure);
+    }
+}
+
+/* --- the present gate: 1 frame in how many is shown (service thread) --------
+   Where the settings leave that open, o2n/pgate.h decides it from what the
+   groups shown so far took and needed. */
 
 /* A shown frame, in microseconds. */
 typedef struct {
@@ -80,42 +107,105 @@ typedef struct {
     uint64_t replay;
 } GateFrame;
 
-/* The controller sees what a group of this many frames needs, and what one of
-   a frame fewer would. Every frame of a group takes a step of the game on the
-   presenting thread, so the smaller group saves one step there; the GPU and
-   the replay do next to nothing for a frame not shown. */
+/* What a group needed, and what one with a frame less would have; 0 when the
+   GPU's part is not known. */
+typedef struct {
+    uint64_t now, fewer;
+} GateNeed;
+
+/* Every frame of a group takes a step of the game on the presenting thread, so
+   the smaller group saves one step there; the GPU and the replay do next to
+   nothing for a frame not shown. */
+static GateNeed pgate_need(uint32_t group, const GateFrame *f)
+{
+    if (!f->gpu) {
+        return (GateNeed){0};
+    }
+    const uint64_t other = max_u64(f->gpu, f->replay);
+    GateNeed need = {.now = max_u64(f->cpu, other)};
+    need.fewer = need.now;
+    if (group >= 2 && f->alone && f->alone <= f->cpu) {
+        const uint64_t step = (f->cpu - f->alone) / (group - 1u);
+        need.fewer = max_u64(f->alone + step * (group - 2u), other);
+    }
+    return need;
+}
+
+/* The first changes only: a controller that swings would fill the log. */
+static void pgate_change_log(uint32_t was, uint32_t group, const GateFrame *f)
+{
+    enum { CHANGES_TOLD = 16 };
+    static uint32_t changes;
+    if (changes == CHANGES_TOLD) {
+        return;
+    }
+    changes++;
+    O2N_INFO("NVN: present gate: from 1 frame in %u shown to 1 in %u. A shown frame took "
+             "%lu.%lu ms, for %u refresh(es): %lu.%lu ms on the GPU (0: not known), %lu.%lu "
+             "ms on the presenting thread, %lu.%lu ms of replay",
+             was, g_pg.ctl.k, TENTHS(f->took / 100), group, TENTHS(f->gpu / 100),
+             TENTHS(f->cpu / 100), TENTHS(f->replay / 100));
+}
+
+/* The frame that ended a group of that many. */
 static void pgate_note(uint32_t group, const GateFrame *f)
 {
     if (!g_pg.ready) {
-        g_pg.ready = true;
         o2n_pgate_ctl_init(&g_pg.ctl, g_o2n_gfx.fps_limit, g_nvn_gate.k_max);
+        g_pg.ready = true;
     }
-    const uint32_t at = group < O2N_PGATE_KMAX ? group : O2N_PGATE_KMAX;
-    g_pg.groups[at]++;
-    uint64_t need = 0, fewer = 0; /* unknown without the GPU's part */
-    if (f->gpu) {
-        need = max_u64(f->gpu, max_u64(f->cpu, f->replay));
-        fewer = need;
-        if (group >= 2 && f->alone && f->alone <= f->cpu) {
-            const uint64_t step = (f->cpu - f->alone) / (group - 1u);
-            fewer = max_u64(f->gpu, max_u64(f->alone + step * (group - 2u), f->replay));
+    g_pg.groups[group < O2N_PGATE_KMAX ? group : O2N_PGATE_KMAX]++;
+    const GateNeed need = pgate_need(group, f);
+    const uint32_t was = g_pg.ctl.k;
+    const uint32_t k =
+        o2n_pgate_ctl_note_fewer(&g_pg.ctl, group, f->took, need.now, need.fewer);
+    if (k != was) {
+        __atomic_store_n(&g_nvn_gate.k, k, __ATOMIC_RELEASE); /* game threads read it */
+        pgate_change_log(was, group, f);
+    }
+}
+
+/* Adds each probe's hits between two presents to sums and, if wanted, 1 to
+   the frames of those that had any. */
+static void probes_add(uint64_t *sums, uint32_t *frames, const FpFrame *from, const FpFrame *to)
+{
+    for (uint32_t slot = 0; slot < O2N_PROBE_SLOTS; slot++) {
+        const uint32_t hits = to->probe[slot] - from->probe[slot];
+        sums[slot] += hits;
+        if (frames && hits) {
+            frames[slot]++;
         }
     }
-    const uint32_t was = g_pg.ctl.k;
-    const uint32_t k = o2n_pgate_ctl_note_fewer(&g_pg.ctl, group, f->took, need, fewer);
-    if (k == was) {
-        return;
+}
+
+/* The probes hit in long frame b and a few frames before it, if the ring has
+   them (else from a on, the frame before): what made it long may have happened
+   just earlier. */
+static void fp_long_frame_probes_log(const FpFrame *a, const FpFrame *b)
+{
+    const FpFrame *from = fp_frame(b->no - FP_PROBE_BACK);
+    if (b->no <= FP_PROBE_BACK || !from->valid || from->no != b->no - FP_PROBE_BACK) {
+        from = a;
     }
-    __atomic_store_n(&g_nvn_gate.k, k, __ATOMIC_RELEASE);
-    static uint32_t lines;
-    if (lines < 16) {
-        lines++;
-        O2N_INFO("NVN: present gate: from 1 frame in %u shown to 1 in %u. A shown frame took "
-                 "%lu.%lu ms, for %u refresh(es): %lu.%lu ms on the GPU (0: not known), %lu.%lu "
-                 "ms on the presenting thread, %lu.%lu ms of replay",
-                 was, k, TENTHS(f->took / 100), group, TENTHS(f->gpu / 100), TENTHS(f->cpu / 100),
-                 TENTHS(f->replay / 100));
+    uint64_t probes[O2N_PROBE_SLOTS] = {0};
+    char hits[640];
+    probes_add(probes, NULL, from, b);
+    fp_probe_list(probes, NULL, hits, sizeof(hits));
+    if (hits[0]) {
+        O2N_INFO_LONG("frame pacing: frame %lu: in this frame and %lu before it these probes were "
+                      "hit: %s",
+                      UL(b->no), UL(b->no - from->no - 1), hits);
     }
+}
+
+/* The ns of all service calls in d, the totals between two presents. */
+static uint64_t fp_service_ns(const uint64_t *d)
+{
+    uint64_t ns = 0;
+    for (const uint64_t *op = &d[TOT_NC]; op < &d[TOT_NC + NC_OPS]; op++) {
+        ns += *op;
+    }
+    return ns;
 }
 
 /* The lines of a long frame: b, after a, with d the totals between their
@@ -125,17 +215,13 @@ static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t
 {
     const unsigned long r = UL(b->no);
     const uint64_t *op_ns = &d[TOT_NC];
-    uint64_t service = 0;
     uint32_t top;
-    for (uint32_t op = 0; op < NC_OPS; op++) {
-        service += op_ns[op];
-    }
     fp_top_ops(op_ns, &top, 1);
     O2N_INFO("frame pacing: frame %lu took %lu ms: GPU time %s%lu.%lu %s (from %u timed submits), "
              "the service thread %lu ms, for the most part at %s (%lu ms), and the present %lu ms",
              r, UL(fp_ms(b->tick - a->tick)), read ? "" : "unread ",
              TENTHS(read ? gpu_ms10(busy, 1) : 0), g_fp.tpm ? "ms" : "kticks", timed,
-             UL(service / 1000000u), call_name(top, "none"),
+             UL(fp_service_ns(d) / 1000000u), call_name(top, "none"),
              UL(top < NC_OPS ? op_ns[top] / 1000000u : 0), UL(op_ns[NC_PRESENT] / 1000000u));
     O2N_INFO_LONG("frame pacing: frame %lu: the game's threads waited %lu ms for service calls "
                   "(%lu ms for one) and %lu ms for the GPU or the display; %lu GPU blocks were "
@@ -200,23 +286,7 @@ static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t
                   UL(d[TOT_REC_BYTES] >> 10), UL(d[TOT_CB_CMD] + d[TOT_CB_CTL]),
                   UL(d[TOT_CB_CMD]), UL(d[TOT_CB_CTL]), UL(fp_ms(d[TOT_CB_TICKS])),
                   UL(fp_ms(b->cb_max)));
-    /* The probes from a few frames earlier on, if the ring has them: what made
-       the frame long may have happened just before it. */
-    const FpFrame *from = fp_frame(b->no - FP_PROBE_BACK);
-    if (b->no <= FP_PROBE_BACK || !from->valid || from->no != b->no - FP_PROBE_BACK) {
-        from = a;
-    }
-    uint64_t probes[O2N_PROBE_SLOTS];
-    for (uint32_t i = 0; i < O2N_PROBE_SLOTS; i++) {
-        probes[i] = b->probe[i] - from->probe[i];
-    }
-    char hits[640];
-    fp_probe_list(probes, NULL, hits, sizeof(hits));
-    if (hits[0]) {
-        O2N_INFO_LONG("frame pacing: frame %lu: in this frame and %lu before it these probes were "
-                      "hit: %s",
-                      r, UL(b->no - from->no - 1), hits);
-    }
+    fp_long_frame_probes_log(a, b);
 }
 
 /* A frame's GPU time. */
@@ -225,6 +295,21 @@ typedef struct {
     uint32_t timed;            /* submits */
     bool read;                 /* the GPU had written all of it */
 } FpGpu;
+
+static uint32_t cut_to_u32(uint64_t v)
+{
+    return v < UINT32_MAX ? (uint32_t)v : UINT32_MAX;
+}
+
+/* The frame trace: did a traced frame wait for the GPU? Its GPU time, and how
+   long ago its present was; an event holds two 32-bit numbers. */
+static void fp_trace_frame(const FpFrame *f, uint64_t busy)
+{
+    if (nvn_ft_active()) {
+        const uint64_t ago_ns = armTicksToNs(armGetSystemTick() - f->tick);
+        nvn_ft_service(NVN_FT_SV_FRAME, cut_to_u32(fp_gpu_us(busy)), cut_to_u32(ago_ns / 1000u));
+    }
+}
 
 /* Reads the marks of frame b into the pass table and the window's gaps. */
 static void fp_read_marks(const FpFrame *b, FpGpu *g)
@@ -256,8 +341,7 @@ static void fp_read_marks(const FpFrame *b, FpGpu *g)
     g->end = time.end;
     g->timed = time.submits;
     if (!g->read || !g->timed) {
-        w->late++;
-        g_fp.gap_r = 0;
+        w->late++; /* the next frame's number does not follow gap_r then */
         return;
     }
     const O2nPassGaps gaps = o2n_pt_gaps(&stamps);
@@ -286,13 +370,63 @@ static void fp_read_marks(const FpFrame *b, FpGpu *g)
     const bool first = !w->behind.frames++;
     w->behind.least = first || behind < w->behind.least ? behind : w->behind.least;
     w->behind.most = first || behind > w->behind.most ? behind : w->behind.most;
-    if (nvn_ft_active()) {
-        /* The frame trace: did a traced frame wait for the GPU? */
-        const uint64_t gpu = fp_gpu_us(g->busy);
-        const uint64_t age = armTicksToNs(armGetSystemTick() - b->tick) / 1000u;
-        nvn_ft_service(NVN_FT_SV_FRAME, gpu < UINT32_MAX ? (uint32_t)gpu : UINT32_MAX,
-                       age < UINT32_MAX ? (uint32_t)age : UINT32_MAX);
+    fp_trace_frame(b, g->busy);
+}
+
+/* The summary, once the window has at least that many frames. The background
+   comes in the middle of a window: with a line that says so. */
+static void fp_sum_up(uint64_t least, bool background)
+{
+    const uint64_t frames = g_fp.w.frames;
+    if (frames < least) {
+        return;
     }
+    if (background) {
+        O2N_INFO("frame pacing: as the game went to the background, here is the summary of the "
+                 "%lu frames since the last",
+                 UL(frames));
+    }
+    fp_window_log();
+}
+
+/* Shown frame b for the resolution controller, with its GPU time if it was
+   read. A frame that filled its marks (!whole) lost the later ones, so that
+   time is not all of it. */
+static void fp_scene_time(const FpFrame *b, const uint64_t *d, uint64_t took, uint64_t gpu_us,
+                          bool whole)
+{
+    if (!whole) {
+        g_sgt.now.full++;
+        return;
+    }
+    const uint64_t idle = d[TOT_LIMIT] + d[TOT_ACQUIRE] + d[TOT_QPRESENT];
+    const uint64_t busy_ns = armTicksToNs(took > idle ? took - idle : 0);
+    sgt_frame(b->no, (SceneCost){.gpu = gpu_us, .work = busy_ns / 1000u});
+}
+
+/* Frame b for the present gate, if it ended a group. One put together from the
+   game's own steps did not: its times say nothing about k. */
+static void fp_gate_group(const FpFrame *b, const uint64_t *d, uint64_t took_ns, uint64_t gpu_us)
+{
+    if (!b->group || b->steps) {
+        return;
+    }
+    if (d[TOT_SCPU]) {
+        g_fp.w.scpu += d[TOT_SCPU];
+        g_fp.w.scpu_n++;
+    }
+    /* The replay: the service thread's calls without its waits. */
+    const uint64_t service_us = fp_service_ns(d) / 1000u;
+    const uint64_t wait_us =
+        armTicksToNs(d[TOT_ACQUIRE] + d[TOT_RINGWAIT] + d[TOT_QPRESENT]) / 1000u;
+    const GateFrame f = {
+        .took = took_ns / 1000u,
+        .gpu = gpu_us,
+        .cpu = armTicksToNs(d[TOT_PCPU]) / 1000u,
+        .alone = armTicksToNs(d[TOT_SCPU]) / 1000u,
+        .replay = service_us > wait_us ? service_us - wait_us : 0,
+    };
+    pgate_note(b->group, &f);
 }
 
 /* Frame r, FP_LAG presents after its own. */
@@ -308,11 +442,7 @@ static void fp_read(uint64_t r)
         d[i] = b->tot[i] - a->tot[i];
         w->tot[i] += d[i];
     }
-    for (uint32_t i = 0; i < O2N_PROBE_SLOTS; i++) {
-        const uint32_t hits = b->probe[i] - a->probe[i];
-        w->probe[i] += hits;
-        w->probe_frames[i] += hits != 0;
-    }
+    probes_add(w->probe, w->probe_frames, a, b);
     if (!w->frames++) {
         w->first = r;
     }
@@ -329,47 +459,17 @@ static void fp_read(uint64_t r)
 
     FpGpu gpu;
     fp_read_marks(b, &gpu);
-    /* A frame that filled its marks lost the later ones: its GPU time is not
-       all of it. */
     const bool timed = gpu.read && gpu.timed, whole = b->marks + 2 <= g_fp.cap;
     const uint64_t gpu_us = timed && whole ? fp_gpu_us(gpu.busy) : 0;
     if (g_nvn_gpu_time.fps && timed) {
-        if (whole) {
-            const uint64_t idle = d[TOT_LIMIT] + d[TOT_ACQUIRE] + d[TOT_QPRESENT];
-            sgt_note(r, gpu_us, armTicksToNs(took > idle ? took - idle : 0) / 1000u);
-        } else {
-            g_sgt.now.full++;
-        }
+        fp_scene_time(b, d, took, gpu_us, whole);
     }
-    if (b->group) {
-        if (d[TOT_SCPU]) {
-            w->scpu += d[TOT_SCPU];
-            w->scpu_n++;
-        }
-        /* The replay: the service thread's calls without its waits. */
-        uint64_t service_us = 0;
-        for (uint32_t op = 0; op < NC_OPS; op++) {
-            service_us += d[TOT_NC + op];
-        }
-        service_us /= 1000u;
-        const uint64_t wait_us =
-            armTicksToNs(d[TOT_ACQUIRE] + d[TOT_RINGWAIT] + d[TOT_QPRESENT]) / 1000u;
-        const GateFrame f = {
-            .took = took_ns / 1000u,
-            .gpu = gpu_us,
-            .cpu = armTicksToNs(d[TOT_PCPU]) / 1000u,
-            .alone = armTicksToNs(d[TOT_SCPU]) / 1000u,
-            .replay = service_us > wait_us ? service_us - wait_us : 0,
-        };
-        pgate_note(b->group, &f);
-    }
+    fp_gate_group(b, d, took_ns, gpu_us);
     if (ms >= FP_HITCH_MS && w->hitches < FP_HITCH_LINES) {
         w->hitches++;
         fp_long_frame_log(a, b, d, gpu.read, gpu.busy, gpu.timed);
     }
-    if (w->frames >= FP_WINDOW) {
-        fp_window_log();
-    }
+    fp_sum_up(FP_WINDOW, false);
 }
 
 /* All the totals as they are now. */
@@ -381,10 +481,10 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_FAULTS] = __atomic_load_n(&g_o2n_commit.faults, __ATOMIC_RELAXED);
     t[TOT_BLOCKS] = g_nvn_blocks_made;
     t[TOT_BLOCK_TICKS] = g_blk_ticks;
-    t[TOT_PAUSES] = o2n_reclaim_pauses();
-    t[TOT_PAUSE_NS] = o2n_reclaim_pause_ns();
-    t[TOT_URGENT] = o2n_reclaim_urgent_passes();
-    t[TOT_URGENT_WAITED] = o2n_reclaim_waited_passes();
+    t[TOT_PAUSES] = o2n_reclaim_count(O2N_RECLAIM_PAUSES);
+    t[TOT_PAUSE_NS] = o2n_reclaim_count(O2N_RECLAIM_PAUSE_NS);
+    t[TOT_URGENT] = o2n_reclaim_count(O2N_RECLAIM_URGENT);
+    t[TOT_URGENT_WAITED] = o2n_reclaim_count(O2N_RECLAIM_WAITED);
     o2n_zram_back_totals(&t[TOT_ZBACK], &t[TOT_ZBACK_NS]);
     t[TOT_RELIEF] = o2n_stall_relief_pauses();
     t[TOT_ACQUIRE] = g_pres.waited.image;
@@ -406,9 +506,9 @@ static void fp_totals(uint64_t t[TOT_COUNT])
     t[TOT_WIN_TICKS] = __atomic_load_n(&g_nvn_waited.window_ticks, __ATOMIC_RELAXED);
     t[TOT_PP_N] = g_pp.waited;
     t[TOT_PP_TICKS] = g_pp.ticks;
-    t[TOT_LOAD] = g_ld_ticks;
-    t[TOT_LOAD_READ] = g_ld_read_ticks;
-    t[TOT_LOAD_N] = g_ld_n;
+    t[TOT_LOAD] = g_loads.ticks;
+    t[TOT_LOAD_READ] = g_loads.read_ticks;
+    t[TOT_LOAD_N] = g_loads.n;
     const O2nNvnCbStats *s = &g_o2n_nvn_cb_stats;
     t[TOT_CB_CMD] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_COMMAND_MEMORY], __ATOMIC_RELAXED);
     t[TOT_CB_CTL] = __atomic_load_n(&s->calls[O2N_NVN_OUT_OF_CONTROL_MEMORY], __ATOMIC_RELAXED);
@@ -427,12 +527,13 @@ static void fp_totals(uint64_t t[TOT_COUNT])
    enough marks to need the large one. */
 static bool fp_make(uint32_t qslot)
 {
-    g_fp.cap = g_o2n_gfx.diagnostics ? FP_MARKS_DIAG : FP_MARKS;
-    if (!marks_make(&g_fp.marks, FP_REPORTS * FP_RING * g_fp.cap,
-                    "NVN: frame pacing: there is no report, as there is no memory block for the GPU "
-                    "timestamps")) {
+    const uint32_t cap = g_o2n_gfx.diagnostics ? FP_MARKS_DIAG : FP_MARKS;
+    if (!marks_make(&g_fp.marks, FP_REPORTS * FP_RING * cap,
+                    "NVN: frame pacing: there is no report, as there is no memory block for the "
+                    "GPU timestamps")) {
         return false;
     }
+    g_fp.cap = cap; /* for the run: the block has that size */
     o2n_pt_init(&g_passes);
     O2N_INFO("NVN: frame pacing: measured on queue %u, with %s; every %u frames there is a "
              "summary, and a frame of %u ms or more has lines of its own (the first %u in each "
@@ -445,27 +546,42 @@ static bool fp_make(uint32_t qslot)
     return true;
 }
 
-/* The present that ends frame f, on the CPU: all totals up to here. */
-static void fp_note_present(FpFrame *f, uint32_t group)
+/* The longest time since the frame before, which game threads raise as they
+   go. */
+static uint64_t take_longest(uint64_t *ticks)
 {
-    f->tick = armGetSystemTick();
+    return __atomic_exchange_n(ticks, 0, __ATOMIC_RELAXED);
+}
+
+/* Every probe's hits so far, 0 where there is no probe: the place in the ring
+   still has an older frame's. */
+static void fp_note_probes(uint32_t hits[O2N_PROBE_SLOTS])
+{
+    const uint32_t probes = o2n_probe_hits(hits, O2N_PROBE_SLOTS);
+    memset(hits + probes, 0, (O2N_PROBE_SLOTS - probes) * sizeof(hits[0]));
+}
+
+/* Notes in f, on the CPU, the present at tick `now` that ends it. now was read
+   first, so all totals reach at least up to it. */
+static void fp_note_present(FpFrame *f, uint64_t now, uint32_t group, uint32_t steps)
+{
     f->no = g_now.frame;
+    f->tick = now;
     fp_totals(f->tot);
-    f->wait_max = __atomic_exchange_n(&g_nvn_waited.longest, 0, __ATOMIC_RELAXED);
-    f->cb_max = __atomic_exchange_n(&g_o2n_nvn_cb_stats.ticks_max, 0, __ATOMIC_RELAXED);
+    f->wait_max = take_longest(&g_nvn_waited.longest);
+    f->cb_max = take_longest(&g_o2n_nvn_cb_stats.ticks_max);
     o2n_ipc_frame_longest(&f->ipc.ticks, &f->ipc.handle, &f->ipc.cmd);
     for (uint32_t i = 0; i < FP_BUSIEST; i++) {
         const O2nTopItem *const thread = busiest(i);
         const bool known = thread && thread_ticks((Handle)thread->extra, &f->topc[i]);
         f->topc[i] = known ? f->topc[i] : 0;
     }
-    memset(f->probe, 0, sizeof(f->probe));
-    (void)o2n_probe_hits(f->probe, O2N_PROBE_SLOTS);
+    fp_note_probes(f->probe);
     f->tb = g_target_barrier.on;
     f->cs = g_cs.option.on;
     f->l2 = g_barrier_l2.on;
     f->group = group;
-    f->valid = true;
+    f->steps = steps;
 }
 
 /* The next frame begins: its place in the ring is emptied of the frame that
@@ -492,9 +608,9 @@ static void fp_next_frame(void)
 
 /* A present of the game's: its frame ends here. group: the present gate's
    frames that end with it, 0 for none. */
-static void fp_present(uint32_t qslot, uint32_t group)
+static void fp_present(uint32_t qslot, uint32_t group, uint32_t steps)
 {
-    vp_scene_frame();
+    scene_frame_end();
     if (!g_fp.marks.cpu && !fp_make(qslot)) {
         return;
     }
@@ -507,7 +623,9 @@ static void fp_present(uint32_t qslot, uint32_t group)
         g_now.cur = O2N_PT_NONE;
         g_fp.queue = q;
     }
-    fp_note_present(fp_frame(g_now.frame), group);
+    FpFrame *const ended = fp_frame(g_now.frame);
+    fp_note_present(ended, armGetSystemTick(), group, steps);
+    ended->valid = true; /* it has all that fp_read wants */
     if (g_now.frame > FP_LAG) { /* the GPU is through with that one, as a rule */
         const uint64_t done = g_now.frame - FP_LAG;
         fp_read(done);
@@ -516,29 +634,30 @@ static void fp_present(uint32_t qslot, uint32_t group)
     fp_next_frame();
 }
 
-/* The game goes to the background: the summary of what there is, unless it is
-   too little. */
-uint32_t o2n_nvn_window_flush(void *ctx)
+/* On the service thread, for o2n_nvn_left_foreground. */
+static uint32_t fp_background(void *ctx)
 {
     (void)ctx;
-    const bool enough = g_fp.w.frames >= FP_PARTIAL_MIN;
-    if (enough) {
-        O2N_INFO("frame pacing: as the game went to the background, here is the summary of the "
-                 "%lu frames since the last",
-                 UL(g_fp.w.frames));
-        fp_window_log();
-    }
+    fp_sum_up(FP_PARTIAL_MIN, true);
     return 0;
+}
+
+/* The game goes to the background: the summary of what there is, unless that
+   is too little. Not 0: the service thread did not take it in wait_ms. */
+uint32_t o2n_nvn_left_foreground(uint32_t wait_ms)
+{
+    return o2n_gfx_run(fp_background, NULL, wait_ms);
 }
 
 /* The last records of every queue, and where the GPU stands. */
 static void stall_dump(void)
 {
     enum { BACK = 120 };
-    for (uint32_t i = 0; i < FR_QUEUES; i++) {
+    for (uint32_t i = 0; i < DIAG_QUEUES; i++) {
         const NvnQueueHost *q = &g_nvn.queues[i];
         if (q->q && q->records) {
-            fr_dump(i, q->records > BACK ? q->records - BACK : 1, q->records,
+            const uint64_t first = q->records > BACK ? q->records - BACK : 1;
+            fr_dump(i, (FrRange){first, q->records, false},
                     "what was replayed last when the stall was noticed");
         }
     }
@@ -599,15 +718,20 @@ static void health_syncs(void)
              "these%s%s", with, ahead, ahead ? ":" : "", names);
 }
 
-/* The graphics part of the watchdog's report. */
-uint32_t o2n_nvn_health(void *ctx)
+/* The dump, once, when there was no present for 10 s: the report also comes at
+   set times while the game runs well. */
+static void health_dump(void)
 {
-    (void)ctx;
-    health_calls();
-    if (!g_nvn.device_up) {
-        O2N_INFO("stall: NVN: the game has no deko3d device");
-        return 0;
+    static bool dumped;
+    const uint64_t last = dumped ? 0 : g_last_present.at;
+    if (last && armTicksToNs(armGetSystemTick() - last) >= 10000000000ull) {
+        dumped = true;
+        stall_dump();
     }
+}
+
+static void health_device(void)
+{
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
         if (g_nvn.queues[i].q) {
             health_queue(i);
@@ -615,14 +739,19 @@ uint32_t o2n_nvn_health(void *ctx)
     }
     health_syncs();
     O2N_INFO("stall: deko3d errors since the start: %u", g_dk_errors);
-    /* The report also comes at set times while the game runs well: the dump is
-       for no present in 10 s, and once. */
-    static bool dumped;
-    const uint64_t last = dumped ? 0 : g_last_present.at;
-    if (last && armTicksToNs(armGetSystemTick() - last) >= 10000000000ull) {
-        dumped = true;
-        stall_dump();
+    health_dump();
+    gpu_error_report(); /* a failed queue has a long report of its own: last */
+}
+
+/* The graphics part of the watchdog's report. */
+uint32_t o2n_nvn_health(void *ctx)
+{
+    (void)ctx;
+    health_calls();
+    if (g_nvn.device_up) {
+        health_device();
+    } else {
+        O2N_INFO("stall: NVN: the game has no deko3d device");
     }
-    gpu_error_report();
     return 0;
 }

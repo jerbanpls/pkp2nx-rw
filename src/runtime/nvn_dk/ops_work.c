@@ -65,7 +65,7 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
                          scene_stretch_begin(q, x->count, x->instances);
     if (indexed) {
         dkCmdBufBindIdxBuffer(q->cb, (DkIdxFormat)x->type, x->ib);
-        note_uncached_buf(x->ib, 2, "index");
+        note_buffer(x->ib, USED_AS_INDEX);
     }
     c0_base_instance(q->cb, &q->rs, x->base_instance);
     if (indexed) {
@@ -75,7 +75,7 @@ static inline void op_draw(NvnQueueHost *q, uint32_t op, const void *pl)
         dkCmdBufDraw(q->cb, (DkPrimitive)x->prim, x->count, x->instances, x->type,
                      x->base_instance);
     }
-    vp_scene_draw(&q->rs.view.port[0]);
+    scene_draw_note(&q->rs.view.port[0]);
     if (stretch) {
         scene_stretch_end(q);
     }
@@ -126,13 +126,10 @@ static Dispatch dispatch_shader(NvnQueueHost *q, const uint32_t *groups, NvnShad
    those are others; if not, the slots are in use for longer. */
 static void dispatch_bind(NvnQueueHost *q, const NvnShader *cs, const uint32_t *groups)
 {
-    const uint32_t qi = queue_index(q);
-    const bool counts_changed = c0_cs_groups(cs, groups);
-    if (!counts_changed && cs_bound_by(qi) && !(q->rs.dirty & NVN_DIRTY_COMPUTE)) {
-        cs_bound_use(qi);
-        return;
+    const bool due = c0_want_groups(cs, groups) || (q->rs.dirty & NVN_DIRTY_COMPUTE);
+    if (due || !cs_bound_use(queue_index(q))) {
+        bind_compute(q);
     }
-    bind_compute(q);
 }
 
 /* The dispatch itself: of these groups, or (NULL) of those at GPU address
@@ -208,9 +205,7 @@ static Dispatch dispatch_indirect(NvnQueueHost *q, uint64_t args)
     dispatch_bind(q, cs, NULL);
     const uint64_t key = cs ? cs->key : 0;
     compute_before_dispatch(q, key);
-    if (cs && reads_bank(cs, 0)) {
-        c0_cs_copy_groups(q->cb, args);
-    }
+    c0_copy_groups(q->cb, cs, args);
     dispatch_send(q, key, NULL, args);
     return DISPATCH_RUNS;
 }
@@ -233,7 +228,7 @@ static inline void op_fence(NvnQueueHost *q, const RecWords *r)
     if (!s) {
         return;
     }
-    if (g_uncached_pools == O2N_CACHED_POOLS_CACHED) {
+    if (g_pools_through_l2) {
         /* The game reads its GPU-uncached pools once the sync has passed, but
            they are in the GPU's L2 here, which deko3d writes back at the next
            submit only: so the work before the sync is waited for and written
@@ -332,13 +327,13 @@ static __attribute__((noinline)) bool linear_copy(NvnQueueHost *q, const LinearC
     const DkCopyBuf buf = copy_buf(c->buf, c->row, c->image);
     const uint32_t flips = copy_flags(c->flags) & DkBlitFlag_Flip_Mask;
     DkImageRect at = rect(c->region);
-    at.z += view_slice(c->tex);
+    at.z += view_slices(c->tex).first;
     if (c->to_buf) {
         wlog_buf(q, W_BUF, c->buf, 0);
         dkCmdBufCopyImageToBuffer(q->cb, &view, &at, &buf, flips);
     } else {
-        wlog_tex(q, W_B2T, c->tex->tex, &c->tex->view, c->region);
-        color_seen_note(q, c->tex->tex, &c->tex->view);
+        wlog_tex(q, W_B2T, c->tex, c->region);
+        color_seen_note(q, c->tex);
         dkCmdBufCopyBufferToImage(q->cb, &buf, &view, &at, flips);
     }
     return true;
@@ -392,7 +387,7 @@ static void copy_blocks(NvnQueueHost *q, const RecCopyT2T *r, CopySide *src, Cop
                  dr->y);
         g_copy_blocks_seen = true;
     }
-    wlog_tex(q, W_COPY, r->dst.tex, &r->dst.view, &r->dr);
+    wlog_tex(q, W_COPY, &r->dst, &r->dr);
     copy_image(q, src, dst, copy_flags(r->flags));
 }
 
@@ -405,18 +400,18 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
         ONCE("NVN: copy between textures left out: one of them is without an image");
         return;
     }
-    color_seen_note(q, d->tex, &d->view);
+    color_seen_note(q, d);
     const bool dlss = r->mark == REC_T2T_DLSS;
     if (dlss && (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) && dlss_upscale(q, r)) {
-        wlog_tex(q, W_DLSS, d->tex, &d->view, &r->dr);
+        wlog_tex(q, W_DLSS, d, &r->dr);
         return;
     }
     DkImageRect sr = rect(&r->sr), dr = rect(&r->dr);
     if (!copy_fit(s, &sr, d, &dr)) {
         return;
     }
-    sr.z += view_slice(s);
-    dr.z += view_slice(d);
+    sr.z += view_slices(s).first;
+    dr.z += view_slices(d).first;
     CopySide from = {.t = s, .v = &sv, .r = sr}, to = {.t = d, .v = &dv, .r = dr};
     copy_block(s, &from.bw, &from.bh);
     copy_block(d, &to.bw, &to.bh);
@@ -427,7 +422,7 @@ static __attribute__((noinline)) void op_copy_t2t(NvnQueueHost *q, const RecCopy
     }
     const bool raw = !converts && !(r->flags & NVN_COPY_ENGINE_2D) && sr.width == dr.width &&
                      sr.height == dr.height;
-    wlog_tex(q, dlss ? W_DLSS : raw ? W_COPY : W_BLIT, d->tex, &d->view, &r->dr);
+    wlog_tex(q, dlss ? W_DLSS : raw ? W_COPY : W_BLIT, d, &r->dr);
     if (raw) {
         copy_image(q, &from, &to, copy_flags(r->flags));
     } else {
@@ -569,9 +564,7 @@ typedef struct {
 static ResolveSide resolve_side(const RecTarget *t)
 {
     const NvnTexHost *const h = nvn_tex_host(t->tex);
-    ResolveSide s = {{0, 0}, h ? h->samples : 0, h ? h->target : 0};
-    target_size(t, &s.size.w, &s.size.h);
-    return s;
+    return (ResolveSide){target_size(t), h ? h->samples : 0, h ? h->target : 0};
 }
 
 static __attribute__((noinline)) void op_resolve(NvnQueueHost *q, const RecResolve *r)
@@ -591,8 +584,8 @@ static __attribute__((noinline)) void op_resolve(NvnQueueHost *q, const RecResol
         return;
     }
     fp_copy(q);
-    wlog_tex(q, W_RESOLVE, r->dst.tex, &r->dst.view, NULL);
-    color_seen_note(q, r->dst.tex, &r->dst.view);
+    wlog_tex(q, W_RESOLVE, &r->dst, NULL);
+    color_seen_note(q, &r->dst);
     dkCmdBufResolveImage(q->cb, &from, &to);
 }
 

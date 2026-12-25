@@ -447,7 +447,7 @@ static void present_grey(NvnQueueHost *q, const DkImageView *screen)
 {
     static const float k_grey[4] = {0.1f, 0.1f, 0.1f, 1.0f};
     ONCE("NVN: dark grey is presented, as the game's window texture is without an image");
-    rt_bind(q->cb, &q->rs, NULL, &screen, 1, NULL);
+    rt_bind_own(q, screen);
     dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, k_grey);
 }
 
@@ -517,16 +517,20 @@ static void present_seen(uint32_t qslot, uint32_t wslot, uint32_t idx, uint64_t 
     g_last_present.gpu_busy_logged = false;
 }
 
-static void fp_present(uint32_t qslot, uint32_t group);
+static void fp_present(uint32_t qslot, uint32_t group, uint32_t steps);
 
-/* What goes by the game's presents, at its n-th. group: see fp_present. */
-static void present_steps(uint32_t qslot, uint64_t n, uint32_t group)
+/* What goes by the game's presents, at its n-th. group, steps: see
+   fp_present. */
+static void present_steps(uint32_t qslot, uint64_t n, uint32_t group, uint32_t steps)
 {
     bisect_tick(n);
     /* The frame's timestamps, then the older reports that can be read. */
-    fp_present(qslot, group);
+    fp_present(qslot, group, steps);
     ts_poll();
-    o2n_saltynx_present();
+    if (g_o2n_fps.block) {
+        o2n_fps_frame(g_o2n_fps.block, &g_o2n_fps.state, armGetSystemTick(),
+                      armGetSystemTickFreq());
+    }
     pass_present(n);
     cap_present(n);
     dd_present(n);
@@ -558,13 +562,11 @@ static uint32_t present(const NvnCall *c)
     const uint64_t n = ++w->presents;
     g_shown_gen++;
     g_pres.images = w->nimg;
-    /* A frame of several steps of the game is no group of the gate's: its
-       times say nothing about k. */
-    present_steps(qslot, n, NVN_PRESENT_STEPS(c->a[3]) ? 0 : hold);
+    present_steps(qslot, n, hold, NVN_PRESENT_STEPS(c->a[3]));
     const uint64_t now = armGetSystemTick();
     present_seen(qslot, wslot, idx, now);
     if (n % 64 == 0) {
-        flush_missing(); /* often enough to outlive a crash, seldom enough for the card */
+        lists_flush(); /* often enough to outlive a crash, seldom enough for the card */
     }
     const bool power_of_two = !(n & (n - 1));
     if (n == 3 || power_of_two) {

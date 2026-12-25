@@ -28,7 +28,7 @@ enum {
     /* A long frame's line of profile probes begins this many frames earlier. */
     FP_PROBE_BACK = FP_LAG / 2,
     FP_WINDOW = 600,
-    FP_PARTIAL_MIN = 60, /* o2n_nvn_window_flush: fewer frames are not summed up */
+    FP_PARTIAL_MIN = 60, /* o2n_nvn_left_foreground: fewer frames are not summed up */
     FP_HITCH_MS = 100,
     FP_HITCH_LINES = 16, /* long frames told in a window */
     FP_CONTROL_EVERY = 16,
@@ -201,6 +201,7 @@ typedef struct FpFrame {
         uint32_t handle, cmd;
     } ipc;
     uint32_t group;  /* the frames it ended for the present gate, 0: none */
+    uint32_t steps;  /* of the game's own that it was put together from, 0: none */
     bool l2, cs, tb; /* gpu_barrier_l2, gpu_clear_skip, gpu_target_barrier were on */
     bool valid;      /* presented */
     /* Its timestamps. Of each: O2N_PT_ kind, the set or shader whose work it
@@ -522,8 +523,8 @@ static void fp_bind(NvnQueueHost *q, uint32_t n, uint32_t colour_slot, uint32_t 
     }
     const NvnTexHost *colour = nvn_tex_host(colour_slot);
     const NvnTexHost *depth = nvn_tex_host(depth_slot);
-    O2nPassShape shape = {.w = g_rt_w,
-                          .h = g_rt_h,
+    O2nPassShape shape = {.w = g_rt.w,
+                          .h = g_rt.h,
                           .cfmt = colour ? colour->format : 0,
                           .dfmt = depth ? depth->format : 0,
                           .ncolor = n};

@@ -21,30 +21,27 @@
 #include "o2n/loader.h"  /* our own image */
 #include "o2n/config.h"  /* profile and settings */
 #include "o2n/boot.h"    /* o2n_boot */
-
-/* the runtime's notes about the launching thread and our own code */
-extern uint64_t g_o2n_launcher_tid;
-extern uint64_t g_o2n_self_start;
-extern uint64_t g_o2n_self_end;
+#include "o2n/crash.h"   /* which thread this is */
+#include "o2n/gate.h"    /* g_o2n_self */
 
 /* ---- the text console ---- */
 
-static bool console_up;
+static PrintConsole *screen; /* NULL: not on */
 
 static void close_console(void)
 {
-    if (console_up) {
-        consoleExit(NULL);
-        console_up = false;
+    if (screen) {
+        consoleExit(screen);
+        screen = NULL;
     }
 }
 
 /* The boot's progress lines, cut to the console's width. */
 static void boot_line(const char *text, size_t len)
 {
-    if (console_up) {
+    if (screen) {
         printf("%.*s\n", (int)(len < 80u ? len : 79u), text);
-        consoleUpdate(NULL);
+        consoleUpdate(screen);
     }
 }
 
@@ -64,43 +61,46 @@ static void wait_for_button(void)
 /* A screen with a title, a message and where the log is, until a button. */
 static void tell_player(const char *title, const char *message)
 {
-    if (!console_up) {
-        consoleInit(NULL);
-        console_up = true;
-    }
+    if (!screen)
+        screen = consoleInit(NULL);
     consoleClear();
     printf("%s\n==============================================================================\n",
            title);
-    printf("%s\n\nLog: %s/last.log\n\nPress any button to close.\n", message, o2n_log_dir());
-    consoleUpdate(NULL);
-
+    char log[O2N_PATH_MAX];
+    o2n_log_path(log, sizeof log, "last.log");
+    printf("%s\n\nLog: %s\n\nPress any button to close.\n", message, log);
+    consoleUpdate(screen);
     wait_for_button();
     close_console();
 }
 
 /* ---- finding the game ---- */
 
-/* Looks through the game folders for the profile with this title ID. On
-   success the folder's name is in folder and its profile in *profile. */
+/* Whether a folder of the games folder is that of the title; its profile is in
+   *profile then. */
+static bool has_title(const char *folder, uint64_t title_id, O2nGameInfo *profile)
+{
+    if (folder[0] == '.') /* hidden, "." and ".." */
+        return false;
+    char ini[O2N_PATH_MAX];
+    snprintf(ini, sizeof ini, "%s/%s/%s", O2N_GAMES_DIR, folder, O2N_GAME_INFO_NAME);
+    return o2n_game_info_load(profile, ini) && profile->title_id == title_id;
+}
+
+/* The name of the title's folder goes to folder. */
 static bool find_game(uint64_t title_id, O2nGameInfo *profile, char *folder, size_t cap)
 {
-    bool found = false;
     DIR *games = opendir(O2N_GAMES_DIR);
     if (!games)
-        return found;
+        return false;
 
-    for (const struct dirent *item; !found && (item = readdir(games)) != NULL;) {
-        const char *name = item->d_name;
-        if (name[0] == '.') /* hidden, "." and ".." */
-            continue;
-        char ini[O2N_PATH_MAX];
-        snprintf(ini, sizeof ini, "%s/%s/%s", O2N_GAMES_DIR, name, O2N_GAME_INFO_NAME);
-        found = o2n_game_info_load(profile, ini) && profile->title_id == title_id;
-        if (found)
-            o2n_strlcpy(folder, name, cap);
-    }
+    const struct dirent *item = readdir(games);
+    while (item && !has_title(item->d_name, title_id, profile))
+        item = readdir(games);
+    if (item)
+        o2n_strlcpy(folder, item->d_name, cap);
     closedir(games);
-    return found;
+    return item != NULL;
 }
 
 static void report_no_game(uint64_t title_id)
@@ -127,9 +127,14 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
     o2n_config_game_defaults(&settings, profile);
     o2n_log_set_level(settings.log_level);
 
-    O2nBootHooks screen = {.print = boot_line, .release_display = close_console};
+    const O2nBootJob job = {
+        .cfg = &settings,
+        .gi = profile,
+        .game = folder,
+        .hooks = {.print = boot_line, .release_display = close_console},
+    };
     char why[256];
-    const int result = o2n_boot(&settings, profile, folder, &screen, why, sizeof why);
+    const int result = o2n_boot(&job, why, sizeof why);
 
     /* back here: something failed, or boot_stop said to end early */
     char title[200], message[400];
@@ -145,18 +150,26 @@ static void start_game(const char *folder, const O2nGameInfo *profile)
     tell_player(title, message);
 }
 
-int main(int argc, char **argv)
+/* What crash.c and the gate need to tell the runtime from the game. */
+static void note_own_side(void)
 {
-    (void)argc, (void)argv;
+    o2n_launcher_thread_note();
+    o2n_loader_own_image(&g_o2n_self);
+}
 
-    svcGetThreadId(&g_o2n_launcher_tid, CUR_THREAD_HANDLE);
-    o2n_loader_launcher_image(&g_o2n_self_start, &g_o2n_self_end);
+/* Each lies in the one before. Most often they are there already. */
+static void make_folders(void)
+{
+    const char *const folders[] = {O2N_SD_ROOT, O2N_GAMES_DIR, O2N_LOG_DIR};
+    for (size_t i = 0; i < sizeof folders / sizeof folders[0]; i++)
+        mkdir(folders[i], 0777);
+}
 
-    /* moves the folder of an older version; no file may be open before */
-    o2n_sd_move();
-    mkdir(O2N_SD_ROOT, 0777);
-    mkdir(O2N_GAMES_DIR, 0777);
-    mkdir(O2N_LOG_DIR, 0777);
+int main(void)
+{
+    note_own_side(); /* first of all: a crash before it would be taken for the game's */
+    o2n_sd_move(); /* an older version's folder; no file may be open before */
+    make_folders();
 
     u64 title_id = 0;
     svcGetInfo(&title_id, InfoType_ProgramId, CUR_PROCESS_HANDLE, 0);

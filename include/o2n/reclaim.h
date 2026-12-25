@@ -17,14 +17,18 @@ void o2n_reclaim_tick(void);
 bool o2n_reclaim_oom_ready(void);
 uint64_t o2n_reclaim_now(uint64_t want, bool failed); /* bytes freed */
 /* ---- counts ---- */
-uint64_t o2n_reclaim_pauses(void);
-uint64_t o2n_reclaim_pause_ns(void);
-uint64_t o2n_reclaim_urgent_passes(void);
+typedef enum {
+    O2N_RECLAIM_PAUSES,              /* of the game, */
+    O2N_RECLAIM_PAUSE_NS,            /* and how long they were in all */
+    O2N_RECLAIM_URGENT,              /* passes that could not wait, */
+    O2N_RECLAIM_WAITED,              /* and those of them for a failed map */
+    O2N_RECLAIM_COUNTS
+} O2nReclaimCount;
+uint64_t o2n_reclaim_count(O2nReclaimCount which); /* since the start; any thread */
 void o2n_reclaim_set_urgent_below(uint32_t mib); /* setting */
-uint64_t o2n_reclaim_waited_passes(void);
 void o2n_reclaim_log_status(bool final); /* to the log */
 /* the system calls used, shared with RAM compression */
-const O2nReclaimOps *o2n_reclaim_ops(void);
+extern const O2nReclaimOps g_o2n_reclaim_ops;
 /* holds off the game's other threads */
 void o2n_pause_lock(void);
 void o2n_pause_unlock(void);

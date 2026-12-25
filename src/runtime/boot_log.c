@@ -79,8 +79,8 @@ void boot_log_header(void)
     }
     O2N_INFO("PKP2NX folder %s", O2N_SD_ROOT);
     log_settings(g_boot.cfg);
-    O2N_INFO("launcher image o2n at 0x%lx..0x%lx, heap base 0x%lx", LU(g_o2n_self_start),
-             LU(g_o2n_self_end), LU(o2n_heap_base()));
+    O2N_INFO("launcher image o2n at 0x%lx..0x%lx, heap base 0x%lx", LU(g_o2n_self.start),
+             LU(g_o2n_self.end), LU(o2n_heap_at(0)));
     boot_log_memory("at start");
     boot_log_limits("at start");
 }
@@ -131,7 +131,7 @@ void boot_log_limits(const char *when)
 /* Where the heap is by every source, right before the game runs. */
 void boot_log_heap(uint64_t reserve)
 {
-    const uint64_t base = o2n_heap_base(), region = info(InfoType_HeapRegionAddress);
+    const uint64_t base = o2n_heap_at(0), region = info(InfoType_HeapRegionAddress);
     const struct {
         const char *name;
         uint64_t addr;

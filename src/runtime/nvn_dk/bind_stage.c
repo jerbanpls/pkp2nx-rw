@@ -60,7 +60,7 @@ typedef struct {
 static struct {
     DkMemBlock mem;  /* all tables, then the write log */
     bool failed;     /* there is no memory for it, for good */
-    uint32_t built;  /* g_raw_gen as the tables in use have it */
+    uint32_t built;  /* gpu_blocks_gen as the tables in use have it */
     uint64_t frame;  /* the presents at that build */
     uint32_t place;  /* where those tables are */
     uint64_t base[2];         /* their windows (RawList) */
@@ -277,7 +277,7 @@ static bool raw_refresh(DkCmdBuf cb)
         }
     }
     /* Before the build: a change during it asks for another one. */
-    const uint32_t blocks = __atomic_load_n(&g_raw_gen, __ATOMIC_ACQUIRE);
+    const uint32_t blocks = gpu_blocks_gen();
     if (blocks != g_raw.built && g_pres.seen != g_raw.frame) {
         g_raw.built = blocks;
         g_raw.frame = g_pres.seen;
@@ -347,7 +347,7 @@ static SELDOM void raw_note(const NvnReplayState *rs, const NvnShader *s, uint32
         const uint64_t *buf = slot < 16 ? rs->bound.ssbo[ns][slot] : NULL;
         if (buf && buf[0] && buf[1] >= 8) {
             n = (uint32_t)((buf[1] < (512u << 10) ? buf[1] : (512u << 10)) / 8);
-            list = (const uint64_t *)gpu_cpu_any(buf[0], (uint64_t)n * 8);
+            list = gpu_cpu_any(buf[0], (uint64_t)n * 8);
         }
     }
     uint32_t used = 0, missing = 0;
@@ -449,7 +449,7 @@ static inline void emit_cbufs(const StageJob *j)
             continue;
         }
         if (game) {
-            note_uncached_buf(e.addr, 3, "uniform");
+            note_buffer(e.addr, USED_AS_UNIFORM);
         }
         bind_ubo(j->cb, j->w, j->st, b->binding, e);
         if (!b->binding) {
@@ -525,8 +525,7 @@ static inline bool emit_sbufs(const StageJob *j)
         if (!e.addr) {
             /* Shaders often touch an unbound slot only if their constants
                say so: a block of zeros takes its place. */
-            e.addr = standin_block();
-            e.size = STANDIN_SIZE;
+            e = standin_buf();
         }
         if (!e.addr) {
             all = false;
@@ -574,7 +573,7 @@ static inline void handle_note(const StageJob *j, uint32_t binding, uint32_t slo
     if (g_o2n_gfx.diagnostics) {
         handle_check(j->rs, j->s, binding, slot, h, image);
         if (!image) {
-            note_pitch(j->rs, j->s, binding, h);
+            note_texture(j->rs, j->s, binding, h);
         }
     }
     if (j->mk) {
@@ -600,23 +599,15 @@ static inline void emit_handles(const StageJob *j)
     for (uint32_t i = 0; i < s->nimg; i++) {
         const NvnBind b = s->img[i];
         const DkResHandle h = (DkResHandle)j->rs->bound.img[j->ns][b.slot & 7];
-        if (h && g_img_notes < IMG_NOTES_MAX) {
-            note_image(s, i, h);
-        }
+        note_image(s, i, h);
         handle_note(j, b.binding, b.slot, (uint32_t)h, true);
         bind_img(j->cb, j->w, j->st, b.binding, h);
     }
 }
 
-/* The support buffer has binding 0 of every shader to itself. */
-static DkBufExtents support_extents(void)
-{
-    return (DkBufExtents){dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE};
-}
-
 /* All a dispatch needs, each time: it may run on another queue than the last
    one. cb: the queue's command buffer, or the big-scratch queue's; mk: where
-   gpu_marks notes the handles, or NULL. The caller has set g_cs_owner. */
+   gpu_marks notes the handles, or NULL. The caller has set g_ring.owner. */
 static void emit_compute(DkCmdBuf cb, NvnReplayState *rs, MkTex *mk)
 {
     rs->sbuf_missing &= (uint8_t)~NVN_DIRTY_COMPUTE;
@@ -629,7 +620,7 @@ static void emit_compute(DkCmdBuf cb, NvnReplayState *rs, MkTex *mk)
     if (!j.s) {
         return;
     }
-    if (g_support) {
+    if (g_shared.support) { /* it has binding 0 of every shader to itself */
         bind_ubo(cb, NULL, DkStage_Compute, 0, support_extents());
     }
     emit_cbufs(&j);
@@ -645,9 +636,9 @@ static void bind_compute(NvnQueueHost *q)
     const uint32_t qi = queue_index(q);
     q->rs.dirty &= ~NVN_DIRTY_COMPUTE;
     /* Noted ahead of the bindings: should the ring of their slots come round
-       meanwhile, the first of them count as gone (cs_bound_by). */
-    g_cs_owner = g_cs_last_q = qi;
-    g_cs_last_round = g_cs_round;
+       meanwhile, the first of them count as gone (cs_bound_use). */
+    g_ring.owner = qi;
+    cs_binds(qi);
     emit_compute(q->cb, &q->rs, mk_handles_begin(qi, true));
 }
 
@@ -660,7 +651,7 @@ static void emit_stage(DkCmdBuf cb, NvnReplayState *rs, DkStage st, MkTex *mk)
     const StageJob j = {cb, rs, &w, rs->prog.shader[st], st, k_nvn_stage[st], mk};
     /* Once a submit has bound the support buffer, it stays: its viewport
        fields change through the 3D engine, not with a bind. */
-    if (g_support && !(rs->own.support_sent & bit)) {
+    if (g_shared.support && !(rs->own.support_sent & bit)) {
         rs->own.support_sent |= bit;
         bind_ubo(cb, &w, st, 0, support_extents());
     }
@@ -690,7 +681,7 @@ static void bind_graphics(NvnQueueHost *q)
         rs->prog.raw_seen = g_raw.built;
         todo |= rs->prog.raw;
     }
-    g_cs_owner = queue_index(q);
+    g_ring.owner = queue_index(q);
     rs->prog.no_sbuf &= (uint8_t)~todo;
     for (; todo; todo &= todo - 1) {
         const DkStage st = (DkStage)__builtin_ctz(todo);

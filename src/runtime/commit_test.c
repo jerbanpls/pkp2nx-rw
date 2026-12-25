@@ -118,9 +118,10 @@ static bool reads_zero(uint64_t addr, uint64_t size)
 static bool test_as_code(uint64_t addr, uint64_t size)
 {
     MemoryInfo as_code = {0};
-    uint32_t source, map_rc = 0, unmap_rc = 0, lend_rc = 0, show_rc = 0;
+    uint32_t map_rc = 0, unmap_rc = 0, lend_rc = 0, show_rc = 0;
     uint64_t code = 0;
-    const Handle self = o2n_loader_self(&source);
+    Handle self;
+    o2n_own_process(&self);
     const uint64_t from = o2n_heap_lend(addr, size, &lend_rc); /* the memory behind the alias */
     virtmemLock();
     if (self && from) {
@@ -212,7 +213,7 @@ static bool give_back(O2nCommit *c)
 {
     MemoryInfo mi;
     __atomic_store_n(&c->limit, 0, __ATOMIC_RELEASE);
-    const uint32_t rc = o2n_commit_release(c, o2n_heap_unmap);
+    const uint32_t rc = o2n_commit_release(c);
     o2n_mem_query(c->base, &mi);
     O2N_INFO("lazy memory self-test: released -> 0x%x (state 0x%x)", rc, mi.type);
     return !rc && mi.type == MemType_Unmapped;

@@ -12,10 +12,10 @@
  * service thread, now with a banner that says the game has stalled. */
 enum { ROW_STATUS, ROW_RATES, ROW_MEMORY, ROW_LOG, OVL_ROWS = 8 }; /* the log has the rest */
 #define OVL_LOG_LINES (OVL_ROWS - ROW_LOG)
-#define OVL_W 1280u /* fits the smaller picture too */
+#define OVL_W O2N_OUTPUT_WIDTH /* the smaller picture's */
 #define OVL_H (O2N_GLYPH_H * OVL_ROWS)
 #define OVL_COLS (OVL_W / O2N_GLYPH_W)
-_Static_assert(OVL_W <= SC_WIDTH && OVL_H <= SC_HEIGHT, "the strip is on every picture");
+_Static_assert(OVL_H <= O2N_OUTPUT_HEIGHT, "the strip is on every picture");
 #define OVL_SLOT ((OVL_W * 4u * OVL_H + 0xfffu) & ~0xfffu) /* bytes of a buffer */
 #define OVL_STALL_NS 1000000000ull
 #define OVL_RATE_NS 1000000000ull
@@ -130,15 +130,13 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     }
     g_ovl_nums.at = at;
     g_ovl_nums.rt_heap = (uint64_t)mallinfo().uordblks;
-    g_ovl_nums.rt_arena = 0;
-    if (__atomic_load_n(&g_arena_up, __ATOMIC_ACQUIRE)) {
-        g_ovl_nums.rt_arena = __atomic_load_n(&g_arena.in_use, __ATOMIC_RELAXED);
-    }
+    g_ovl_nums.rt_arena = arena_in_use();
 }
 
 static uint64_t ovl_free(void)
 {
-    return g_ovl_nums.mem_total > g_ovl_nums.mem_used ? g_ovl_nums.mem_total - g_ovl_nums.mem_used : 0;
+    const uint64_t total = g_ovl_nums.mem_total, used = g_ovl_nums.mem_used;
+    return total > used ? total - used : 0;
 }
 
 /* What the kernel says of the process's memory (its total is what it lets
@@ -211,7 +209,7 @@ static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uin
             g_ovl_nums.ipc_s, g_ovl_nums.rreads_s, rmb / 10, rmb % 10, g_shaders_loaded);
     const uint64_t left = ovl_free();
     /* Warns when free memory falls below what the GPU maps leave the game. */
-    ovl_row(px, ROW_MEMORY, left < GPU_MAP_HEADROOM ? INK_ALARM : INK_TEXT, PAPER,
+    ovl_row(px, ROW_MEMORY, left < map_headroom() ? INK_ALARM : INK_TEXT, PAPER,
             " memory %lu/%lu MiB used  free %lu (lowest %lu)  runtime heap %lu + GPU %lu MiB",
             LU(g_ovl_nums.mem_used >> 20), LU(g_ovl_nums.mem_total >> 20), LU(left >> 20),
             LU(g_ovl_nums.mem_low_free >> 20), LU(g_ovl_nums.rt_heap >> 20),
@@ -318,8 +316,8 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
 #define BIS_SLOT ((BIS_W * 4u * BIS_H + 0xfffu) & ~0xfffu) /* bytes of a label */
 #define BIS_BIT 32u
 #define BIS_BITS 5u
-_Static_assert(BIS_W <= SC_WIDTH && BIS_H <= SC_HEIGHT && BIS_BITS * BIS_BIT <= BIS_W,
-               "bisect label");
+_Static_assert(BIS_W <= O2N_OUTPUT_WIDTH && BIS_H <= O2N_OUTPUT_HEIGHT, "a label on every picture");
+_Static_assert(BIS_BITS * BIS_BIT <= BIS_W, "the bits fit the label");
 
 static struct {
     DkMemBlock mem; /* the labels of all phases */

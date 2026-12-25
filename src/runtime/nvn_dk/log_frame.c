@@ -144,7 +144,7 @@ static void fp_steps_log(void)
                   buf, places ? "; " : "", one.none, one.other, one.hidden);
 }
 
-/* The scene's GPU time (sgt_note) and the runtime's own scene size. */
+/* The scene's GPU time (sgt_frame) and the runtime's own scene size. */
 static void fp_scene_log(void)
 {
     if (g_nvn_gpu_time.fps) {
@@ -353,8 +353,8 @@ static void fp_recorder_log(uint64_t n)
         const uint64_t spills = grown_at(&spills_last, &s->spills);
         const uint64_t bytes = grown_at(&bytes_last, &s->spill_bytes);
         const uint64_t fails = grown_at(&fails_last, &s->spill_fails);
-        const uint32_t held = __atomic_load_n(&g_spill_live, __ATOMIC_RELAXED);
-        const uint32_t held_most = __atomic_load_n(&g_spill_peak, __ATOMIC_RELAXED);
+        const uint32_t held = RLX(g_spill.now);
+        const uint32_t held_most = RLX(g_spill.most);
         O2N_INFO_LONG("frame pacing: command memory (nvn_command_ask %s, %s in these frames): "
                       "%lu.%lu times a frame the runtime gave a block of its own and did not call "
                       "the game's memory callback, for %lu KiB of records a frame; %lu.%lu times "
@@ -461,8 +461,8 @@ static void fp_loads_log(uint64_t n)
              "to reading the shader pack; %lu GPU blocks were made, in %lu.%lu ms a frame. Since "
              "the start %lu of %lu loads found theirs loaded before (%u kept)",
              UL(t[TOT_LOAD_N]), TENTHS(ms10(t[TOT_LOAD], n)), TENTHS(ms10(t[TOT_LOAD_READ], n)),
-             UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_ld_reused), UL(g_ld_n),
-             g_sh_table_n);
+             UL(t[TOT_BLOCKS]), TENTHS(ms10(t[TOT_BLOCK_TICKS], n)), UL(g_loads.reused), UL(g_loads.n),
+             g_kept.n);
     /* Its thread counts under the lock. The three lines belong together. */
     if (!g_pf.up) {
         fp_prefetch_log();
@@ -487,10 +487,10 @@ static void fp_alternate(uint32_t windows)
         {g_cs.option.mode == O2N_CLEAR_SKIP_ALTERNATE, &g_cs.option.on},
         {g_target_barrier.mode == O2N_TARGET_BARRIER_ALTERNATE, &g_target_barrier.on},
         {g_sa.mode == O2N_SYNC_AHEAD_ALTERNATE, &g_sa.on},
-        {g_render_cond_mode == O2N_RENDER_COND_ALTERNATE, &g_render_cond},
+        {g_rc.mode == O2N_RENDER_COND_ALTERNATE, &g_rc.left_out},
         /* Game threads read these: in the gate at a lock wait, in the
            recorder when a command buffer is out of memory. */
-        {g_o2n_lock_spin_mode == O2N_LOCK_SPIN_ALTERNATE, &g_o2n_lock_spin_on},
+        {g_o2n_lock_spin.mode == O2N_LOCK_SPIN_ALTERNATE, &g_o2n_lock_spin.on},
         {g_o2n_nvn_cmd_spill_alt, &g_o2n_nvn_cmd_spill},
     };
     uint32_t every = 1;
@@ -520,7 +520,7 @@ static void fp_window_next(void)
     memset(&g_fp.w, 0, sizeof(g_fp.w));
     /* compute work and barriers, clears left out, vertex state, conditions */
     memset(&g_sum, 0, sizeof(g_sum));
-    g_cs.skipped = g_rc_sets = 0;
+    g_cs.skipped = g_rc.sets = 0;
     memset(g_cs.disarmed, 0, sizeof(g_cs.disarmed));
     /* gpu_sync_ahead, gpu_frame_ahead */
     g_sa.answers = g_sa.settles = g_sa.ticks = 0;
@@ -548,12 +548,12 @@ static void fp_window_log(void)
              UL(w->first), UL(w->first + n - 1), TENTHS(ms10(w->cpu, n)), UL(w->hist[0]),
              UL(w->hist[1]), UL(w->hist[2]), UL(w->hist[3]), UL(w->hist[4]), UL(w->hist[5]),
              UL(w->hist[6]), lows);
-    if (g_vpw.frames) {
+    const SceneSummary scene = scene_summary_take();
+    if (scene.frames) {
         O2N_INFO("frame pacing: scene size (each frame's viewport with the most draws on render "
                  "targets with colour and depth, at least 320 wide) in %u frames: smallest %ux%u, largest %ux%u, last %ux%u",
-                 g_vpw.frames, g_vpw.min.w, g_vpw.min.h, g_vpw.max.w, g_vpw.max.h, g_vpw.last.w,
-                 g_vpw.last.h);
-        memset(&g_vpw, 0, sizeof(g_vpw));
+                 scene.frames, scene.min.w, scene.min.h, scene.max.w, scene.max.h, scene.last.w,
+                 scene.last.h);
     }
     if (g_ts.mode == O2N_TS_NS) {
         static uint64_t done_last, lost_last, nocpu_last;

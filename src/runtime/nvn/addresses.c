@@ -241,10 +241,9 @@ static bool pool_gpu_holds(const NvnPoolHost *h, uint64_t a)
    stay mapped as long as the pool lives, so their addresses still count. */
 static bool gpu_given(uint64_t a)
 {
-    uint32_t slot = 0;
-    int found = o2n_spanset_find(&g_nvn_gpu_spans, a, &slot);
-    if (found >= 0) {
-        const NvnPoolHost *h = found == 1 ? pool_at(slot) : NULL;
+    const O2nSpanAnswer in = o2n_spanset_find(&g_nvn_gpu_spans, a);
+    if (in.found >= 0) {
+        const NvnPoolHost *h = in.found ? pool_at(in.span.tag) : NULL;
         return h && __atomic_load_n(&h->used, __ATOMIC_ACQUIRE);
     }
     /* The index cannot say (it was full): look at every pool. */
@@ -385,15 +384,11 @@ static uint64_t game_idx_addr(uint64_t a, uint64_t n, const char *what, bool *no
    and walking thousands of pools for each would eat the service thread. */
 int o2n_nvn_gpu_pool(uint64_t gpu)
 {
-    uint32_t slot = 0;
-    switch (o2n_spanset_find(&g_nvn_gpu_spans, gpu, &slot)) {
-    case 0:
-        return 0;
-    case 1:
-        return slot <= nvn_pools_top() ? (int)slot : 0;
-    default:
-        return -1;
+    const O2nSpanAnswer in = o2n_spanset_find(&g_nvn_gpu_spans, gpu);
+    if (in.found <= 0) {
+        return in.found;
     }
+    return in.span.tag <= nvn_pools_top() ? (int)in.span.tag : 0;
 }
 
 /* Where the CPU sees [gpu, gpu + size) if h has all of it, with one GPU block

@@ -25,10 +25,15 @@ typedef struct {
 } O2nSpanSet;
 
 /* ---- writer ---- */
-bool o2n_spanset_add(O2nSpanSet *s, uint64_t lo, uint64_t hi, uint32_t tag, uint32_t aux);
+/* false: no room, or it meets one that is there; the set is lost then */
+bool o2n_spanset_add(O2nSpanSet *s, O2nSpan span);
+/* all with this tag; how many there were */
 uint32_t o2n_spanset_drop(O2nSpanSet *s, uint32_t tag);
 /* ---- readers ---- */
-int o2n_spanset_find(const O2nSpanSet *s, uint64_t a, uint32_t *tag);
-int o2n_spanset_find_span(const O2nSpanSet *s, uint64_t a, O2nSpan *out);
+typedef struct {
+    int found;                       /* 1; 0: none has the address; -1: not known */
+    O2nSpan span;                    /* for 0 all 0, for -1 not set */
+} O2nSpanAnswer;
+O2nSpanAnswer o2n_spanset_find(const O2nSpanSet *s, uint64_t address);
 
 #endif

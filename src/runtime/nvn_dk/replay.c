@@ -46,9 +46,11 @@ static __attribute__((noinline)) void replay_seldom(NvnQueueHost *q, uint32_t op
     case OP_CLEAR_TEX:
         clear_texture(q, pl);
         break;
-    case OP_CLEAR_BUF:
-        clear_buffer(q, pl);
+    case OP_CLEAR_BUF: {
+        const RecClearBuf *const r = pl;
+        buffer_fill(q, r->dst, r->size, r->value);
         break;
+    }
 
     case OP_MULTISAMPLE:
         op_multisample(q, pl);
@@ -81,7 +83,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         op = head->op;
         size -= (uint32_t)sizeof(*head);
     }
-    if (!rec_begin(q, (Rec){.op = op, .size = size, .pl = pl})) {
+    if (!rec_begin(q, (CapRec){pl, op, size})) {
         return;
     }
     NvnReplayState *const rs = &q->rs;
@@ -386,8 +388,8 @@ static void submit_begin(NvnQueueHost *q, uint32_t flags)
     o2n_nvn_nocpu_sweep();
     /* These two settings count as they are now for the whole submit. */
     const bool info = o2n_log_get_level() >= O2N_LOG_INFO;
-    rx_set(RX_FR, info);
-    rx_set(RX_DIAG, g_o2n_gfx.diagnostics);
+    o2n_nvn_rx_put(RX_FR | RX_DIAG,
+                   (info ? RX_FR : 0) | (g_o2n_gfx.diagnostics ? RX_DIAG : 0));
     ring_begin(q);
     rs->vtx.nattr_sent = NVN_VTX_UNSENT;
     rs->vtx.nstream_sent = NVN_VTX_UNSENT;

@@ -1,222 +1,262 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (C) 2026 PKP2NX contributors */
 
+/* What loading a game needs of our own process: a handle to it, its connection to sm, its
+   heap, and the rights of its memory. */
+
 #include "o2n/loader.h"
 
 #include <switch.h>
 
 #include "o2n/log.h"
 
-size_t __nx_heap_size    = O2N_LAUNCHER_HEAP;
+#define LU(x) ((unsigned long)(x))
+
+/* libnx reads these before main: the launcher's own heap, and two sessions to the SD card,
+   so that the log and the game's files do not wait for each other. */
+size_t __nx_heap_size = O2N_LAUNCHER_HEAP;
 u32 __nx_fs_num_sessions = 2;
 
-extern void o2n_svc_trampoline(void);
+/* ---- sessions ---- */
 
-static Handle g_self_handle = 0;
-static uint64_t g_heap_base = 0;
-
-static void self_receiver_entry(void *arg)
+/* Calls take, which needs one of the kernel's few session slots, until there is one: a slot
+   can come free a little late. After a second its failure stands. */
+static Result with_slot(Result (*take)(void *arg), void *arg, int *waited_ms)
 {
-    Handle srv = (Handle)(uintptr_t)arg;
-    HipcRequest req = hipcMakeRequestInline(armGetTls(), .num_copy_handles = 0);
-    (void)req;
-
-    s32 idx = 0;
-    if (R_SUCCEEDED(svcReplyAndReceive(&idx, &srv, 1, INVALID_HANDLE, UINT64_MAX))) {
-        HipcParsedRequest parsed = hipcParseRequest(armGetTls());
-        if (parsed.meta.num_copy_handles == 1)
-            g_self_handle = parsed.data.copy_handles[0];
+    enum { PAUSE_MS = 5, MOST_MS = 1000 };
+    Result rc = take(arg);
+    for (*waited_ms = 0; rc == KERNELRESULT(OutOfResource); rc = take(arg)) {
+        svcSleepThread(PAUSE_MS * 1000000ll);
+        *waited_ms += PAUSE_MS;
+        if (*waited_ms >= MOST_MS) {
+            break;
+        }
     }
-    svcCloseHandle(srv);
+    return rc;
 }
 
-/* After a call that needs one of the kernel's session slots: whether to try it
-   again, as one may come free yet. Waits first, and gives up after a second. */
-static bool slot_retry(Result rc, int *waited_ms)
+static Result connect_sm(void *arg)
 {
-    if (rc != KERNELRESULT(OutOfResource))
-        return false;
-    svcSleepThread(5000000ULL);
-    *waited_ms += 5;
-    return *waited_ms < 1000;
+    (void)arg;
+    return smInitialize();
 }
 
 uint32_t o2n_sm_reopen(void)
 {
-    Result rc;
-    int waited_ms = 0;
-    do {
-        rc = smInitialize();
-    } while (slot_retry(rc, &waited_ms));
-
-    if (R_FAILED(rc))
-        O2N_ERR("the connection to the service manager is lost and cannot be made again: 0x%x", rc);
-    else if (waited_ms > 0)
-        O2N_INFO("reconnecting to sm: the session slot came back after %d ms", waited_ms);
+    int ms;
+    const Result rc = with_slot(connect_sm, NULL, &ms);
+    if (R_FAILED(rc)) {
+        O2N_ERR("the connection to the service manager is lost and cannot be made again: 0x%x",
+                rc);
+    } else if (ms) {
+        O2N_INFO("reconnecting to sm: the session slot came back after %d ms", ms);
+    }
     return rc;
 }
 
-uint32_t o2n_loader_self(uint32_t *out_rc)
+/* ---- the handle to our own process ----
+   The kernel's calls for process memory refuse the pseudo handle, and nobody hands out the
+   real one. But a message that carries a handle to be copied gives its receiver a real
+   one, also for the pseudo handle. So we send ourselves such a message. */
+
+typedef struct {
+    Handle server, client; /* the two ends of the session */
+    Handle copy;           /* what the receiver got */
+} SelfMail;
+
+static Result open_mail(void *arg)
 {
-    if (g_self_handle) {
-        *out_rc = 0;
-        return g_self_handle;
+    SelfMail *m = arg;
+    return svcCreateSession(&m->server, &m->client, 0, 0);
+}
+
+/* The receiver, on a thread of its own: a sender waits for the answer. */
+static void receive_mail(void *arg)
+{
+    SelfMail *m = arg;
+    s32 which;
+    hipcMakeRequestInline(armGetTls(), .num_copy_handles = 0); /* an empty answer to begin with */
+    if (R_SUCCEEDED(svcReplyAndReceive(&which, &m->server, 1, INVALID_HANDLE, UINT64_MAX))) {
+        const HipcParsedRequest got = hipcParseRequest(armGetTls());
+        if (got.meta.num_copy_handles == 1) {
+            m->copy = got.data.copy_handles[0];
+        }
     }
+    svcCloseHandle(m->server);
+}
 
-    smExit();
+static void send_mail(const SelfMail *m)
+{
+    const HipcRequest request = hipcMakeRequestInline(armGetTls(), .num_copy_handles = 1);
+    request.copy_handles[0] = CUR_PROCESS_HANDLE;
+    svcSendSyncRequest(m->client); /* its result says less than the copy does */
+}
 
-    Handle srv = INVALID_HANDLE, cli = INVALID_HANDLE;
-    Result rc;
-    int waited_ms = 0;
-    do {
-        rc = svcCreateSession(&srv, &cli, 0, 0);
-    } while (slot_retry(rc, &waited_ms));
+static Result exchange_mail(SelfMail *m)
+{
+    Thread receiver;
+    Result rc = threadCreate(&receiver, receive_mail, m, NULL, 0x1000, 0x2C, -2);
+    if (R_FAILED(rc)) {
+        svcCloseHandle(m->server);
+        return rc;
+    }
+    rc = threadStart(&receiver);
+    if (R_SUCCEEDED(rc)) {
+        send_mail(m);
+        threadWaitForExit(&receiver);
+    }
+    threadClose(&receiver);
+    return rc;
+}
 
+/* 0, or why there is no handle. sm's session is closed meanwhile. */
+static Result ask_kernel(Handle *self)
+{
+    SelfMail mail = {0};
+    int ms;
+    Result rc = with_slot(open_mail, &mail, &ms);
     if (R_FAILED(rc)) {
         O2N_ERR("own process handle: svcCreateSession: 0x%x (no session slot after %d ms)", rc,
-                waited_ms);
-        *out_rc = rc;
-        o2n_sm_reopen();
+                ms);
+        return rc;
+    }
+    if (ms) {
+        O2N_INFO("own process handle: the session slot came back after %d ms", ms);
+    }
+    rc = exchange_mail(&mail);
+    svcCloseHandle(mail.client);
+    if (R_FAILED(rc)) {
+        O2N_ERR("own process handle: receiver thread: 0x%x", rc);
+    }
+    *self = mail.copy;
+    if (mail.copy) {
         return 0;
     }
-    if (waited_ms > 0)
-        O2N_INFO("own process handle: the session slot came back after %d ms", waited_ms);
+    return R_FAILED(rc) ? rc : MAKERESULT(Module_Libnx, LibnxError_NotFound);
+}
 
-    Thread thr;
-    Result trc = threadCreate(&thr, self_receiver_entry, (void *)(uintptr_t)srv, NULL, 0x1000,
-                              0x2C, -2);
-    if (R_SUCCEEDED(trc)) {
-        trc = threadStart(&thr);
-        if (R_SUCCEEDED(trc)) {
-            HipcRequest req = hipcMakeRequestInline(armGetTls(), .num_copy_handles = 1);
-            req.copy_handles[0] = CUR_PROCESS_HANDLE;
-            svcSendSyncRequest(cli);
-            threadWaitForExit(&thr);
+uint32_t o2n_own_process(uint32_t *handle)
+{
+    static Handle self;
+    Result rc = 0;
+    if (!self) {
+        smExit(); /* gives up its slot for the mail's session */
+        rc = ask_kernel(&self);
+        o2n_sm_reopen();
+    }
+    *handle = self;
+    return rc;
+}
+
+/* ---- heap ---- */
+
+static uint64_t g_heap; /* where it starts; 0: not asked yet */
+
+uint32_t o2n_heap_set_extra(uint64_t bytes)
+{
+    void *start = NULL;
+    const uint64_t all = O2N_LAUNCHER_HEAP + bytes;
+    const Result rc = svcSetHeapSize(&start, all);
+    O2N_INFO("heap: SetHeapSize(0x%lx) -> 0x%x at 0x%lx", LU(all), rc, LU(start));
+    if (R_SUCCEEDED(rc)) {
+        g_heap = (uintptr_t)start;
+    }
+    return rc;
+}
+
+uint64_t o2n_heap_at(uint64_t offset)
+{
+    if (!g_heap) {
+        u64 region;
+        if (R_FAILED(svcGetInfo(&region, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0))) {
+            return 0;
         }
-        threadClose(&thr);
-    } else {
-        svcCloseHandle(srv);
+        g_heap = region;
     }
-
-    svcCloseHandle(cli);
-    if (R_FAILED(trc))
-        O2N_ERR("own process handle: receiver thread: 0x%x", trc);
-
-    o2n_sm_reopen();
-
-    if (g_self_handle)
-        *out_rc = 0;
-    else if (R_FAILED(trc))
-        *out_rc = trc;
-    else
-        *out_rc = MAKERESULT(Module_Libnx, LibnxError_NotFound);
-    return g_self_handle;
+    return g_heap + offset;
 }
 
-uint32_t o2n_heap_set_extra(uint64_t extra, uint64_t *extra_base)
+/* ---- our own image ---- */
+
+static bool is_code(const MemoryInfo *block)
 {
-    void *addr     = NULL;
-    uint64_t total = O2N_LAUNCHER_HEAP + extra;
-    Result rc      = svcSetHeapSize(&addr, total);
-    O2N_INFO("heap: SetHeapSize(0x%lx) -> 0x%x at 0x%lx", (unsigned long)total, rc,
-             (unsigned long)(uintptr_t)addr);
-    if (R_FAILED(rc))
-        return rc;
-    g_heap_base = (uint64_t)(uintptr_t)addr;
-    if (extra_base) /* after the launcher's part */
-        *extra_base = O2N_LAUNCHER_HEAP + g_heap_base;
-    return 0;
+    const u32 state = block->type & 0xFF;
+    return state == MemType_CodeStatic || state == MemType_CodeMutable;
 }
 
-uint64_t o2n_heap_base(void)
+void o2n_loader_own_image(O2nGateModule *image)
 {
-    if (!g_heap_base) {
-        u64 val = 0;
-        if (R_SUCCEEDED(svcGetInfo(&val, InfoType_HeapRegionAddress, CUR_PROCESS_HANDLE, 0)))
-            g_heap_base = val;
-    }
-    return g_heap_base;
-}
-
-void o2n_loader_launcher_image(uint64_t *start, uint64_t *end)
-{
-    MemoryInfo mi = {0};
-    u32 pi        = 0;
-    if (R_FAILED(svcQueryMemory(&mi, &pi, (uint64_t)(uintptr_t)&o2n_svc_trampoline)))
+    MemoryInfo block;
+    u32 page;
+    /* Our first segment has the gate in it. */
+    if (R_FAILED(svcQueryMemory(&block, &page, (uintptr_t)o2n_svc_trampoline))) {
         return;
-
-    *start        = mi.addr;
-    uint64_t cur  = mi.addr + mi.size;
-    uint64_t last = cur;
-    while (R_SUCCEEDED(svcQueryMemory(&mi, &pi, cur))) {
-        u32 t = mi.type & 0xFFu;
-        if (t != MemType_CodeStatic && t != MemType_CodeMutable)
-            break;
-        last = mi.addr + mi.size;
-        if (last <= cur)
-            break;
-        cur = last;
     }
-    *end = last;
+    uint64_t before;
+    image->start = block.addr;
+    image->end = block.addr + block.size;
+    do {
+        before = image->end;
+        if (R_FAILED(svcQueryMemory(&block, &page, before)) || !is_code(&block)) {
+            return;
+        }
+        image->end = block.addr + block.size;
+    } while (image->end > before);
 }
 
-uint32_t o2n_loader_protect_module(uint64_t base, const O2nNsoHeader *h, uint64_t size)
+/* ---- a mapped module ---- */
+
+typedef struct {
+    uint64_t at, size; /* in the module */
+    u32 rights;
+} Part;
+
+/* Its parts that are not empty, in order: code, constants, and data with what follows it.
+   Each reaches to where the next one starts. Returns how many. */
+static int parts_of(const O2nModuleLayout *ml, Part out[3])
 {
-    uint32_t rc = 0;
-    Handle self = o2n_loader_self(&rc);
-    if (!self)
-        return rc;
-
-    uint64_t ro = h->seg[1].mem_off;
-    uint64_t rw = h->seg[2].mem_off;
-    const struct {
-        uint64_t off, end;
-        u32 perm;
-    } segs[3] = {
-        {0, ro, Perm_Rx},
-        {ro, rw, Perm_R},
-        {rw, size, Perm_Rw},
-    };
-
-    for (int i = 0; i < 3; ++i) {
-        if (segs[i].end <= segs[i].off)
-            continue;
-        uint64_t len = segs[i].end - segs[i].off;
-        Result prc   = svcSetProcessMemoryPermission(self, base + segs[i].off, len, segs[i].perm);
-        if (R_FAILED(prc)) {
-            O2N_ERR("SetProcessMemoryPermission(0x%lx, 0x%lx, %u) -> 0x%x",
-                    (unsigned long)(base + segs[i].off), (unsigned long)len, segs[i].perm, prc);
-            return prc;
+    static const u32 rights[] = {Perm_Rx, Perm_R, Perm_Rw};
+    const uint64_t edge[] = {0, ml->hdr.seg[1].mem_off, ml->hdr.seg[2].mem_off, ml->size};
+    int n = 0;
+    for (int k = 0; k < 3; k++) {
+        if (edge[k] < edge[k + 1]) {
+            out[n++] = (Part){edge[k], edge[k + 1] - edge[k], rights[k]};
         }
     }
-    return 0;
+    return n;
 }
 
-uint32_t o2n_loader_unmap_module(uint64_t dst, uint64_t src, const O2nNsoHeader *h, uint64_t size)
+uint32_t o2n_loader_protect_module(uint64_t at, const O2nModuleLayout *ml)
 {
-    uint32_t rc = 0;
-    Handle self = o2n_loader_self(&rc);
-    if (!self)
-        return rc;
-
-    uint64_t ro = h->seg[1].mem_off;
-    uint64_t rw = h->seg[2].mem_off;
-    const struct {
-        uint64_t off, end;
-    } segs[3] = {
-        {0, ro},
-        {ro, rw},
-        {rw, size},
-    };
-
-    uint32_t first_err = 0;
-    for (int i = 0; i < 3; ++i) {
-        if (segs[i].end <= segs[i].off)
-            continue;
-        uint64_t len = segs[i].end - segs[i].off;
-        Result urc   = svcUnmapProcessCodeMemory(self, dst + segs[i].off, src + segs[i].off, len);
-        if (R_FAILED(urc) && !first_err)
-            first_err = urc;
+    Part part[3];
+    Handle self;
+    Result rc = o2n_own_process(&self);
+    const int n = parts_of(ml, part);
+    for (int k = 0; k < n && R_SUCCEEDED(rc); k++) {
+        const uint64_t start = at + part[k].at;
+        rc = svcSetProcessMemoryPermission(self, start, part[k].size, part[k].rights);
+        if (R_FAILED(rc)) {
+            O2N_ERR("SetProcessMemoryPermission(0x%lx, 0x%lx, %u) -> 0x%x", LU(start),
+                    LU(part[k].size), part[k].rights, rc);
+        }
     }
-    return first_err;
+    return rc;
+}
+
+/* All parts are tried; the first failure is what is told. */
+uint32_t o2n_loader_unmap_module(uint64_t at, uint64_t from, const O2nModuleLayout *ml)
+{
+    Part part[3];
+    Handle self;
+    Result first = o2n_own_process(&self);
+    if (R_FAILED(first)) {
+        return first;
+    }
+    const int n = parts_of(ml, part);
+    for (int k = 0; k < n; k++) {
+        const Result rc = svcUnmapProcessCodeMemory(self, at + part[k].at, from + part[k].at,
+                                                    part[k].size);
+        first = R_SUCCEEDED(first) ? rc : first;
+    }
+    return first;
 }

@@ -58,11 +58,12 @@ static const uint32_t k_code[] = {
     0xD65F0FFF, /* retab                                              */
 };
 
+/* The one test. The code itself writes into word. */
 typedef struct {
     char *err;
     size_t errsz;
-    Handle self;
-    uint64_t src, dst;
+    Handle self;       /* the process */
+    uint64_t src, dst; /* where the code is written, and where it runs */
     bool heap, mapped; /* to undo */
     uint64_t word[WORDS + 3];
 } Test;
@@ -79,54 +80,60 @@ static bool test_fail(const Test *t, const char *fmt, ...)
 
 static bool load(Test *t)
 {
-    Result rc;
-    t->self = o2n_loader_self(&rc);
+    Result rc = o2n_own_process(&t->self);
     if (!t->self) {
         return test_fail(t, "own process handle: 0x%x", rc);
     }
     O2N_INFO("selftest: own process handle ok");
-    rc = o2n_heap_set_extra(O2N_HEAP_ALIGN, &t->src);
+    rc = o2n_heap_set_extra(O2N_HEAP_ALIGN);
     if (R_FAILED(rc)) {
         return test_fail(t, "heap extend: 0x%x", rc);
     }
     t->heap = true;
+    t->src = o2n_heap_at(O2N_LAUNCHER_HEAP);
     memset((void *)(uintptr_t)t->src, 0, BYTES);
     memcpy((void *)(uintptr_t)t->src, k_code, sizeof(k_code));
     return true;
 }
 
-static bool map(Test *t)
+/* Rewrites the code for the place where it will run; false: why has the reason. */
+static bool rewrite(const Test *t, O2nRewriteStats *did, char *why, size_t whysz)
 {
-    const O2nRewriteOptions opt = {.scale_ticks = true,
-                                   .gate_entry = (uint64_t)(uintptr_t)&o2n_svc_trampoline};
-    O2nRewriteStats st;
+    const O2nRewriteOptions how = {.gate_entry = (uintptr_t)&o2n_svc_trampoline,
+                                   .scale_ticks = true};
     O2nRewriteTarget to = {.text = (uint32_t *)(uintptr_t)t->src,
                            .text_words = O2N_ARRAY_SIZE(k_code),
+                           .text_addr = t->dst,
                            .patch = (uint32_t *)(uintptr_t)(t->src + PAGE),
-                           .patch_cap = PAGE / 4};
+                           .patch_cap = PAGE / 4,
+                           .patch_addr = t->dst + PAGE};
+    return o2n_rewrite_apply(&to, &how, did, why, whysz) == 0;
+}
+
+/* A free place, the code rewritten for it and mapped there, in one go: until the
+   lock is given back nobody else gets the place. */
+static bool map_code(Test *t)
+{
+    O2nRewriteStats did = {0};
     char why[160] = "";
     bool rewritten = false;
     Result rc = 0;
     virtmemLock();
     t->dst = (uint64_t)(uintptr_t)virtmemFindCodeMemory(BYTES, PAGE);
     if (t->dst) {
-        to.text_addr = t->dst;
-        to.patch_addr = t->dst + PAGE;
-        rewritten = o2n_rewrite_apply(&to, &opt, &st, why, sizeof(why)) == 0;
+        rewritten = rewrite(t, &did, why, sizeof(why));
     }
     if (rewritten) {
         rc = svcMapProcessCodeMemory(t->self, t->dst, t->src, BYTES);
     }
     virtmemUnlock();
-    if (!t->dst) {
-        return test_fail(t, "no free code region");
-    }
     if (!rewritten) {
-        return test_fail(t, "rewrite: %s", why);
+        return t->dst ? test_fail(t, "rewrite: %s", why) : test_fail(t, "no free code region");
     }
-    O2N_INFO("selftest: rewrote ret_pac %u lse %u rcpc %u svc %u tick %u (%zu patch words)",
-             st.sites[O2N_SITE_RET_PAC], st.sites[O2N_SITE_LSE], st.sites[O2N_SITE_RCPC],
-             st.sites[O2N_SITE_SVC], st.sites[O2N_SITE_TICK], to.patch_used);
+    const uint32_t *n = did.sites;
+    O2N_INFO("selftest: rewrote ret_pac %u lse %u rcpc %u svc %u tick %u (%lu patch words)",
+             n[O2N_SITE_RET_PAC], n[O2N_SITE_LSE], n[O2N_SITE_RCPC], n[O2N_SITE_SVC],
+             n[O2N_SITE_TICK], LU(did.patch_words));
     if (R_FAILED(rc)) {
         return test_fail(t, "MapProcessCodeMemory: 0x%x", rc);
     }
@@ -136,7 +143,7 @@ static bool map(Test *t)
         return test_fail(t, "SetProcessMemoryPermission: 0x%x", rc);
     }
     O2N_INFO("selftest: mapped at 0x%lx, running", LU(t->dst));
-    o2n_logfile_pump();
+    o2n_logfile_pump(); /* it may crash the console */
     return true;
 }
 
@@ -207,21 +214,20 @@ static bool check(const Test *t, uint64_t before, uint64_t after)
     return !failed || test_fail(t, "%s failed", failed);
 }
 
-static bool undo(Test *t)
+/* False if the code stays mapped: the heap below it must then stay, too. */
+static bool undo(const Test *t)
 {
-    bool good = true;
+    Result rc = 0;
     if (t->mapped) {
-        const Result rc = svcUnmapProcessCodeMemory(t->self, t->dst, t->src, BYTES);
-        if (R_FAILED(rc)) {
-            O2N_ERR("selftest: unmap: 0x%x", rc);
-            good = t->heap = false; /* still mapped from there */
-        }
+        rc = svcUnmapProcessCodeMemory(t->self, t->dst, t->src, BYTES);
     }
-    if (t->heap) {
-        o2n_heap_set_extra(0, NULL);
+    if (R_FAILED(rc)) {
+        O2N_ERR("selftest: unmap: 0x%x", rc);
+    } else if (t->heap) {
+        o2n_heap_set_extra(0);
     }
     o2n_gate_reset();
-    return good;
+    return R_SUCCEEDED(rc);
 }
 
 int o2n_selftest(char *err, size_t errsz)
@@ -239,7 +245,7 @@ int o2n_selftest(char *err, size_t errsz)
     memset(g_o2n_gate.svc_allowed, 0xFF, sizeof(g_o2n_gate.svc_allowed));
     g_o2n_gate.scale_ticks = true;
     g_o2n_gate.svc_trace = O2N_TRACE_ALL;
-    bool good = load(t) && map(t);
+    bool good = load(t) && map_code(t);
     if (good) {
         const uint64_t before = armGetSystemTick();
         good = run(t) && check(t, before, armGetSystemTick());

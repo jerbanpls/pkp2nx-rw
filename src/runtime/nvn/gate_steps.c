@@ -278,7 +278,7 @@ static uint32_t steps_take(void)
  * A game with a resolution controller of its own reads the last frame's GPU
  * time from its timestamps. With dynamic resolution this hook, where it has
  * that number in a register, replaces it by the runtime's, which the service
- * thread works out for each shown frame it has timed (nvn_dk.c sgt_note).
+ * thread works out for each shown frame it has timed (nvn_dk.c sgt_frame).
  * With a present gate the game's own would alternate, as hidden frames have
  * only copies and compute.
  *
