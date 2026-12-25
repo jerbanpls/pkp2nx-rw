@@ -36,7 +36,8 @@ NO_DIR = 0xFFFFFFFF
 RAW, ZSTD = 0, 1  # codecs
 
 BASE, UPDATE, ADDON = 0, 1, 2
-KINDS = ("base", "update", "addon")  # by the numbers above, as the app reads them
+# By number, as the app reads them; the last two are only listed, never written out.
+KINDS = ("base", "update", "addon", "addon_update", "system")
 STANDALONE = 1  # package flag: an update packed without its base game
 
 # Metadata record types (SPEC section 5).
@@ -149,7 +150,7 @@ class Package:
         return program_id(self.npdm())
 
     def bytes(self):
-        return self.nup.tree_bytes(self.root)
+        return sum(self.nup.tree_bytes(d) for d in (self.exefs, self.romfs) if d != NO_DIR)
 
     def empty(self):
         return self.nup.tree_bytes(self.root) == 0
