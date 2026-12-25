@@ -67,7 +67,7 @@ void emptyIconCache()
     if (uint32_t rc = o2n_ui_icon_cache_clear())
         alert("Couldn't empty the cache", "ns answered " + hexCode(rc) + ".");
     else
-        toast("Icon cache emptied. Restart the Switch to load the icons again.");
+        alert("Icon cache emptied", "Restart the Switch now. The HOME menu then loads the icons again.");
 }
 
 void checkIcons()
@@ -110,6 +110,7 @@ class SystemPage : public Page
         add({section("Logs"), card({note("Each game keeps its logs in its folder", 17.0f),
                                     spaced(14.0f, logButtons())})});
         showLastRun();
+        refreshApp();
         showRunning();
     }
 

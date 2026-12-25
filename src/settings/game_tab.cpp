@@ -200,6 +200,7 @@ class GameTab : public Page
     GameTab(const Game& of, GamePart part, int itsTab)
         : game(of), tab(itsTab), info(game.info.get()), file(game.settingsPath())
     {
+        refreshApp();
         const Game* const now = runningGame();
         const bool runs       = now && now->folder == game.folder;
 

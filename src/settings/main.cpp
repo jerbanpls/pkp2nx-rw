@@ -71,7 +71,6 @@ int main(int argc, char* argv[])
     o2n::ui::readArguments(argc, argv);
     updater::init(argc > 0 ? argv[0] : nullptr);
     o2n::ui::loadGames();
-    o2n::ui::refreshApp();
 
     if (!o2n::ui::openWindow(brls::LOCALE_AUTO))
         return 1;
