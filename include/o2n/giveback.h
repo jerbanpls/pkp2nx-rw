@@ -13,7 +13,7 @@
 /* the chunk, and limits of the kept list */
 #define O2N_GB_SHIFT 16
 #define O2N_GB_CHUNK (1ull << O2N_GB_SHIFT)
-#define O2N_GB_KEEP_MAX 1024u         /* entries */
+#define O2N_GB_KEEP_MAX 2048u         /* entries */
 #define O2N_GB_KEEP_RUN (1ull << 20)  /* the most bytes in one entry */
 
 /* one range watched; the fault handler reads the first members */
