@@ -44,7 +44,7 @@ static Found packets(const O2nMvCore *c)
 
 /* --- the whole decoder ------------------------------------------------------- */
 
-void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int nout)
+void o2n_mv_init(O2nMvCore *c, uint32_t in_cap, int32_t nout)
 {
     const bool sound = nout >= 1 && nout <= O2N_MV_NOUT;
     *c = (O2nMvCore){.in_cap = in_cap, .nout = sound ? nout : O2N_MV_NOUT};
