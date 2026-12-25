@@ -26,7 +26,7 @@ real Switch 1 hardware. Both test consoles ran this same set.
 | Component | Tested Version / Choice | Notes |
 |---|---|---|
 | **Consoles** | Switch V1 (Erista) & Switch Lite (Mariko) | Both on emuMMC, **both on the identical set below** |
-| **System Firmware** | HOS **22.5.0** | Use matching Atmosphère + sigpatches for your firmware |
+| **System Firmware** | HOS **22.5.0** | Use matching Atmosphère + sigpatches for your firmware. Under 20.0.0 the game may not start: see [Quick Troubleshooting](#quick-troubleshooting) |
 | **Bootloader & CFW** | **Hekate 6.5.6** + **Atmosphère 1.12.3** (`fusee.bin` `1.12.3`) | Always match `package3`, `fusee.bin`, and any `.kip` modules to the same Atmosphère release |
 | **Overclocking (optional)** | **Horizon OC 2.6.2** (`hoc.kip`) | Optional, not required to boot; helps hold 30 fps smoothly in demanding titles like Pokopia `3.0.0` |
 | **NSP Installer (optional)** | DBI (or any title installer) | The PKP2NX app on the Switch installs the title it got from your PC; an installer is the other way |
@@ -140,6 +140,24 @@ and can cause boot crashes if they are outdated.
 
 - **Black screen on game launch:** The shader pack was not built or copied yet.
   Run **Build the pack** -> **Copy what changed** in the desktop app.
+- **Black screen or a stop at the start, with the shader pack copied:** Try these
+  one at a time, and start the game again after each:
+  1. **Start without background programs.** Turn off the ones you added
+     (overlays, frame counters, frame rate tools; `ldn_mitm` can stay), restart the
+     Switch, and start the game. One reported black screen was caused by such a
+     program. If it helps, turn them on again one by one.
+  2. **Check two settings on the SD card.** PKP2NX needs Atmosphère to pass memory
+     faults on to the game, and each of these settings stops that:
+     - in `/exosphere.ini`: `disable_user_exception_handlers=1`. Change it to `0`.
+     - in `/bootloader/hekate_ipl.ini`: `nouserexceptions=1`. Change it to `0` or
+       delete the line.
+
+     If a file or a line is not there, there is nothing to change. Restart the
+     Switch afterwards.
+  3. **Look at the system version.** Some players on firmware 19.0.1 had a black
+     screen until they updated the system; the reason is not known. PKP2NX is
+     tested on 22.5.0. Before you update, make sure your Atmosphère and signature
+     patches support the new version.
 - **Wrong icon or title name on HOME menu:** Open **PKP2NX** in Homebrew Menu ->
   `System` -> **Check icons** -> clear the cache and reboot your Switch.
 - **Atmosphère fatal crash in `boot2` right after updating:** Remove old
