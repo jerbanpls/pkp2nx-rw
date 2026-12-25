@@ -2237,7 +2237,7 @@ index d6d5da7..5e10cd3 100644
 -
  class MemoryPool
 diff --git a/mesa-imported/glsl/glsl_parser_extras.cpp b/mesa-imported/glsl/glsl_parser_extras.cpp
-index 575e896..bef644c 100644
+index 575e896..8341746 100644
 --- a/mesa-imported/glsl/glsl_parser_extras.cpp
 +++ b/mesa-imported/glsl/glsl_parser_extras.cpp
 @@ -41,2 +41,3 @@
@@ -2257,12 +2257,44 @@ index 575e896..bef644c 100644
 -                                    ctx->Const.NativeIntegers))
 +                                    ctx->Const.NativeIntegers, past))
           ;
-@@ -2176,2 +2179,35 @@ _mesa_glsl_compile_shader(struct gl_context *ctx, struct gl_shader *shader,
+@@ -2125,2 +2128,3 @@ _mesa_glsl_compile_shader(struct gl_context *ctx, struct gl_shader *shader,
+    shader->ir = new(shader) exec_list;
++   o2n_made = o2n_made_t();
+    if (!state->error && !state->translation_unit.is_empty())
+@@ -2176,2 +2180,70 @@ _mesa_glsl_compile_shader(struct gl_context *ctx, struct gl_shader *shader,
  } /* extern "C" */
 +
 +unsigned o2n_quiet_changes;
++o2n_made_t o2n_made;
 +
 +namespace {
++
++class declaration_finder : public ir_hierarchical_visitor {
++public:
++   explicit declaration_finder(bool (*test)(const ir_variable *)) : found(false), test(test) {}
++
++   virtual ir_visitor_status visit(ir_variable *var)
++   {
++      found = test(var);
++      return found ? visit_stop : visit_continue;
++   }
++   virtual ir_visitor_status visit_enter(ir_assignment *) { return visit_continue_with_parent; }
++
++   bool found;
++
++private:
++   bool (*test)(const ir_variable *);
++};
++
++/* Afterwards there is none, until another is made. */
++bool lower_subtractions(exec_list *ir)
++{
++   if (!o2n_made.op[ir_binop_sub])
++      return false;
++   const bool progress = lower_instructions(ir, SUB_TO_ADD_NEG);
++   o2n_made.op[ir_binop_sub] = 0;
++   return progress;
++}
 +
 +bool spread_invariance(exec_list *ir)
 +{
@@ -2292,8 +2324,15 @@ index 575e896..bef644c 100644
 +
 +} // namespace
 +
++bool o2n_declares(exec_list *instructions, bool (*test)(const ir_variable *var))
++{
++   declaration_finder finder(test);
++   visit_list_elements(&finder, instructions, false);
++   return finder.found;
++}
++
  /**
-@@ -2199,19 +2235,16 @@ do_common_optimization(exec_list *ir, bool linked,
+@@ -2199,22 +2271,19 @@ do_common_optimization(exec_list *ir, bool linked,
                         const struct gl_shader_compiler_options *options,
 -                       bool native_integers)
 +                       bool native_integers, o2n_history &past)
@@ -2323,12 +2362,25 @@ index 575e896..bef644c 100644
 +      past.ran(pass, opt_progress || quiet != o2n_quiet_changes);       \
 +      progress = opt_progress || progress;                              \
     } while (false)
-@@ -2225,3 +2258,3 @@ do_common_optimization(exec_list *ir, bool linked,
+ 
+-   OPT(lower_instructions, ir, SUB_TO_ADD_NEG);
++   OPT(lower_subtractions, ir);
+ 
+@@ -2225,3 +2294,3 @@ do_common_optimization(exec_list *ir, bool linked,
     }
 -   propagate_invariance(ir);
 +   OPT(spread_invariance, ir);
     OPT(do_if_simplification, ir);
-@@ -2262,33 +2295,4 @@ do_common_optimization(exec_list *ir, bool linked,
+@@ -2255,4 +2324,6 @@ do_common_optimization(exec_list *ir, bool linked,
+        options->EmitNoCont, options->EmitNoLoops);
+-   OPT(do_vec_index_to_swizzle, ir);
+-   OPT(lower_vector_insert, ir, false);
++   if (o2n_made.op[ir_binop_vector_extract])
++      OPT(do_vec_index_to_swizzle, ir);
++   if (o2n_made.op[ir_triop_vector_insert])
++      OPT(lower_vector_insert, ir, false);
+    OPT(optimize_swizzles, ir);
+@@ -2262,33 +2333,4 @@ do_common_optimization(exec_list *ir, bool linked,
  
 -   if (options->MaxUnrollIterations) {
 -      loop_state *ls = analyze_loop_variables(ir);
@@ -2361,14 +2413,38 @@ index 575e896..bef644c 100644
 -      }
 -      delete ls;
 -   }
-+   if (options->MaxUnrollIterations)
++   if (options->MaxUnrollIterations && o2n_made.loops)
 +      OPT(unroll, ir, options);
  
 diff --git a/mesa-imported/glsl/ir.cpp b/mesa-imported/glsl/ir.cpp
-index f5aa1be..0fe5634 100644
+index f5aa1be..93a1b06 100644
 --- a/mesa-imported/glsl/ir.cpp
 +++ b/mesa-imported/glsl/ir.cpp
-@@ -1717,2 +1717,3 @@ ir_variable::ir_variable(const struct glsl_type *type, const char *name,
+@@ -26,2 +26,3 @@
+ #include "glsl_parser_extras.h"
++#include "o2n_history.h"
+ 
+@@ -200,2 +201,3 @@ ir_expression::ir_expression(int op, const struct glsl_type *type,
+    this->operation = ir_expression_operation(op);
++   ++o2n_made.op[op];
+    this->operands[0] = op0;
+@@ -221,2 +223,3 @@ ir_expression::ir_expression(int op, ir_rvalue *op0)
+    this->operation = ir_expression_operation(op);
++   ++o2n_made.op[op];
+    this->operands[0] = op0;
+@@ -428,2 +431,3 @@ ir_expression::ir_expression(int op, ir_rvalue *op0, ir_rvalue *op1)
+    this->operation = ir_expression_operation(op);
++   ++o2n_made.op[op];
+    this->operands[0] = op0;
+@@ -525,2 +529,3 @@ ir_expression::ir_expression(int op, ir_rvalue *op0, ir_rvalue *op1,
+    this->operation = ir_expression_operation(op);
++   ++o2n_made.op[op];
+    this->operands[0] = op0;
+@@ -1369,2 +1374,3 @@ ir_loop::ir_loop()
+ {
++   ++o2n_made.loops;
+ }
+@@ -1717,2 +1723,3 @@ ir_variable::ir_variable(const struct glsl_type *type, const char *name,
  
 +   this->o2n_pass = 0;
     this->u.max_ifc_array_access = NULL;
@@ -2562,6 +2638,22 @@ index 874f418..02bb2e2 100644
              ir_if_last->remove();
 +            ++o2n_quiet_changes;
              if (term_count == 1) {
+diff --git a/mesa-imported/glsl/lower_instructions.cpp b/mesa-imported/glsl/lower_instructions.cpp
+index 91f71b3..65ce1d2 100644
+--- a/mesa-imported/glsl/lower_instructions.cpp
++++ b/mesa-imported/glsl/lower_instructions.cpp
+@@ -125,2 +125,3 @@
+ #include "ir_optimization.h"
++#include "o2n_history.h"
+ 
+@@ -353,2 +354,3 @@ lower_instructions_visitor::mod_to_floor(ir_expression *ir)
+    ir->operation = ir_binop_sub;
++   ++o2n_made.op[ir_binop_sub];
+    ir->init_num_operands();
+@@ -935,2 +937,3 @@ lower_instructions_visitor::dfloor_to_dfrac(ir_expression *ir)
+    ir->operation = ir_binop_sub;
++   ++o2n_made.op[ir_binop_sub];
+    ir->init_num_operands();
 diff --git a/mesa-imported/glsl/lower_jumps.cpp b/mesa-imported/glsl/lower_jumps.cpp
 index 3286a1c..d0457cf 100644
 --- a/mesa-imported/glsl/lower_jumps.cpp
@@ -2599,10 +2691,10 @@ index 3286a1c..d0457cf 100644
  
 diff --git a/mesa-imported/glsl/o2n_history.h b/mesa-imported/glsl/o2n_history.h
 new file mode 100644
-index 0000000..1071623
+index 0000000..b959f40
 --- /dev/null
 +++ b/mesa-imported/glsl/o2n_history.h
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,35 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +// Copyright (C) 2026 PKP2NX contributors
 +//
@@ -2612,6 +2704,8 @@ index 0000000..1071623
 +// up with. A pass that found nothing to do need not run again before the shader has
 +// changed.
 +#pragma once
++
++#include "ir.h"
 +
 +struct o2n_history {
 +   enum { PASSES = 40 };
@@ -2626,6 +2720,16 @@ index 0000000..1071623
 +// Counts the changes that a pass makes without calling them progress. The loops
 +// around the passes go by progress, which therefore stays as it is.
 +extern unsigned o2n_quiet_changes;
++
++// How many of each operation, and of loops, were made since the shader was read. A pass
++// that looks for one of them need not run while there never was any.
++struct o2n_made_t {
++   unsigned op[ir_last_opcode + 1], loops;
++};
++extern o2n_made_t o2n_made;
++
++// Does a declaration among these instructions pass the test?
++bool o2n_declares(exec_list *instructions, bool (*test)(const ir_variable *var));
 diff --git a/mesa-imported/glsl/o2n_vars.h b/mesa-imported/glsl/o2n_vars.h
 new file mode 100644
 index 0000000..8bf22a3
@@ -2762,6 +2866,18 @@ index 0000000..8bf22a3
 +   std::vector<std::pair<cell *, cell> > kept;
 +   unsigned era, eras, scope, scopes;
 +};
+diff --git a/mesa-imported/glsl/opt_add_neg_to_sub.h b/mesa-imported/glsl/opt_add_neg_to_sub.h
+index 9f97071..008ae60 100644
+--- a/mesa-imported/glsl/opt_add_neg_to_sub.h
++++ b/mesa-imported/glsl/opt_add_neg_to_sub.h
+@@ -28,2 +28,3 @@
+ #include "ir_hierarchical_visitor.h"
++#include "o2n_history.h"
+ 
+@@ -46,2 +47,3 @@ public:
+             ir->operation = ir_binop_sub;
++            ++o2n_made.op[ir_binop_sub];
+ 
 diff --git a/mesa-imported/glsl/opt_algebraic.cpp b/mesa-imported/glsl/opt_algebraic.cpp
 index ff4be26..c5f4ae2 100644
 --- a/mesa-imported/glsl/opt_algebraic.cpp
@@ -2779,6 +2895,32 @@ index ff4be26..c5f4ae2 100644
 +         break;
 +
        switch (op_expr[0]->operation) {
+diff --git a/mesa-imported/glsl/opt_array_splitting.cpp b/mesa-imported/glsl/opt_array_splitting.cpp
+index 7d928b9..eedbe7f 100644
+--- a/mesa-imported/glsl/opt_array_splitting.cpp
++++ b/mesa-imported/glsl/opt_array_splitting.cpp
+@@ -38,2 +38,3 @@
+ #include "ir_rvalue_visitor.h"
++#include "o2n_history.h"
+ #include "compiler/glsl_types.h"
+@@ -449,2 +450,9 @@ optimize_split_arrays(exec_list *instructions, bool linked)
+ {
++   /* Only what is declared here can be split. */
++   if (!o2n_declares(instructions, [](const ir_variable *var) {
++          return (var->data.mode == ir_var_auto || var->data.mode == ir_var_temporary) &&
++                 (var->type->is_array() || var->type->is_matrix());
++       }))
++      return false;
++
+    ir_array_reference_visitor refs;
+diff --git a/mesa-imported/glsl/opt_conditional_discard.cpp b/mesa-imported/glsl/opt_conditional_discard.cpp
+index 6d8a234..a63d0e2 100644
+--- a/mesa-imported/glsl/opt_conditional_discard.cpp
++++ b/mesa-imported/glsl/opt_conditional_discard.cpp
+@@ -48,2 +48,3 @@ public:
+    ir_visitor_status visit_leave(ir_if *);
++   ir_visitor_status visit_enter(ir_assignment *) { return visit_continue_with_parent; }
+ 
 diff --git a/mesa-imported/glsl/opt_constant_propagation.cpp b/mesa-imported/glsl/opt_constant_propagation.cpp
 index cc57c48..729a052 100644
 --- a/mesa-imported/glsl/opt_constant_propagation.cpp
@@ -3905,18 +4047,93 @@ index 3cbc441..88909c1 100644
 -   ralloc_free(ctx);
 +   o2n_quiet_changes += progress;
  }
+diff --git a/mesa-imported/glsl/opt_dead_functions.cpp b/mesa-imported/glsl/opt_dead_functions.cpp
+index 2e90b65..2357089 100644
+--- a/mesa-imported/glsl/opt_dead_functions.cpp
++++ b/mesa-imported/glsl/opt_dead_functions.cpp
+@@ -63,2 +63,3 @@ public:
+    virtual ir_visitor_status visit_enter(ir_call *);
++   virtual ir_visitor_status visit_enter(ir_assignment *) { return visit_continue_with_parent; }
+ 
+diff --git a/mesa-imported/glsl/opt_structure_splitting.cpp b/mesa-imported/glsl/opt_structure_splitting.cpp
+index f7562df..4c64376 100644
+--- a/mesa-imported/glsl/opt_structure_splitting.cpp
++++ b/mesa-imported/glsl/opt_structure_splitting.cpp
+@@ -37,2 +37,3 @@
+ #include "ir_rvalue_visitor.h"
++#include "o2n_history.h"
+ #include "compiler/glsl_types.h"
+@@ -305,2 +306,6 @@ do_structure_splitting(exec_list *instructions)
+ {
++   /* Only what is declared here can be split. */
++   if (!o2n_declares(instructions, [](const ir_variable *var) { return var->type->is_record(); }))
++      return false;
++
+    ir_structure_reference_visitor refs;
 diff --git a/mesa-imported/glsl/propagate_invariance.cpp b/mesa-imported/glsl/propagate_invariance.cpp
-index b3f1d81..672f4c6 100644
+index b3f1d81..1e2ffda 100644
 --- a/mesa-imported/glsl/propagate_invariance.cpp
 +++ b/mesa-imported/glsl/propagate_invariance.cpp
-@@ -44,2 +44,3 @@
+@@ -40,2 +40,3 @@
+ 
++#include <vector>
+ #include "ir.h"
+@@ -44,2 +45,3 @@
  #include "ir_optimization.h"
 +#include "o2n_history.h"
  #include "compiler/glsl_types.h"
-@@ -123,2 +124,3 @@ propagate_invariance(exec_list *instructions)
-       visit_list_elements(&visitor, instructions);
-+      o2n_quiet_changes += visitor.progress;
-    } while (visitor.progress);
+@@ -65,2 +67,24 @@ public:
+ 
++   /* An assignment, and what its variable was marked as when it was last gone through. */
++   struct assigned {
++      ir_assignment *ir;
++      ir_variable *var;
++      unsigned flags;
++   };
++   static unsigned flags_of(const ir_variable *var)
++   {
++      return var->data.invariant | var->data.precise << 1;
++   }
++
++   void go_through(ir_assignment *ir, ir_variable *var)
++   {
++      this->dst_var = var;
++      ir->lhs->accept(this);
++      ir->rhs->accept(this);
++      if (ir->condition)
++         ir->condition->accept(this);
++      this->dst_var = NULL;
++   }
++
++   std::vector<assigned> assignments;
+    ir_variable *dst_var;
+@@ -76,3 +100,5 @@ ir_invariance_propagation_visitor::visit_enter(ir_assignment *ir)
+    ir_variable *var = ir->lhs->variable_referenced();
+-   if (var->data.invariant || var->data.precise) {
++   const assigned a = { ir, var, flags_of(var) };
++   this->assignments.push_back(a);
++   if (a.flags) {
+       this->dst_var = var;
+@@ -120,6 +146,16 @@ propagate_invariance(exec_list *instructions)
+ 
+-   do {
++   visit_list_elements(&visitor, instructions);
++
++   /* Then only those whose variable was marked after they were gone through. */
++   while (visitor.progress) {
+       visitor.progress = false;
+-      visit_list_elements(&visitor, instructions);
+-   } while (visitor.progress);
++      ++o2n_quiet_changes;
++      for (ir_invariance_propagation_visitor::assigned &a : visitor.assignments) {
++         const unsigned now = visitor.flags_of(a.var);
++         if (now != a.flags) {
++            a.flags = now;
++            visitor.go_through(a.ir, a.var);
++         }
++      }
++   }
+ }
 diff --git a/mesa-imported/state_tracker/meson.build b/mesa-imported/state_tracker/meson.build
 index 9b441ae..8bd360b 100644
 --- a/mesa-imported/state_tracker/meson.build

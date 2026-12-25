@@ -43,6 +43,8 @@
     {"id": "63aa4036debe59cd", "rule": [],
      "what": "faster: its own memory pool, plain arrays in the register allocator, option --serve; every module stays the same"},
     {"id": "4f6d057acf50efbd", "rule": [],
-     "what": "faster again: a pass that found nothing waits for a change, notes about variables are kept in them; every module stays the same"}
+     "what": "faster again: a pass that found nothing waits for a change, notes about variables are kept in them; every module stays the same"},
+    {"id": "816761627a8d041d", "rule": [],
+     "what": "faster again: a pass that looks for something this shader never had is left out; every module stays the same"}
   ]
 }
