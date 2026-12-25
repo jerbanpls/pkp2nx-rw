@@ -100,15 +100,16 @@ static const char *const k_mk_at[] = {
 /* The memory of the marks, with the first one. */
 static SELDOM bool mk_init(void)
 {
-    g_mk.w = calloc(MK_N, sizeof(*g_mk.w));
-    if (!g_mk.w || !gpu_mem_make(&g_mk.times, MK_N * sizeof(ProgSlot), MEM_COMMON)) {
+    /* Published only whole: g_mk.w says the marks are there. */
+    struct MkSlot *const w = calloc(MK_N, sizeof *w);
+    if (!w || !gpu_mem_make(&g_mk.times, MK_N * sizeof(ProgSlot), MEM_COMMON)) {
         O2N_ERR("NVN: gpu_marks is off, as there is no memory for the marks");
-        free(g_mk.w);
-        g_mk.w = NULL;
+        free(w);
         g_mk.failed = true;
         g_mk_want = false;
         return false;
     }
+    g_mk.w = w;
     /* Without these the marks do, but for the arguments the GPU found. */
     (void)gpu_mem_make(&g_mk.args, MK_N * sizeof(MkArgs),
                        DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached);
