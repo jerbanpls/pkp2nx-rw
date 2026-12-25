@@ -52,9 +52,9 @@ static uint32_t map_wait(O2nCommit *c, uint64_t chunk) {
     uint32_t rc = c->map(chunk, size);
     for (uint32_t waited = 0u; waited < O2N_COMMIT_OOM_TRIES && o2n_commit_rc_waits(rc);
          rc = c->map(chunk, size))
-        waited += o2n_commit_oom_wait(c) ? 1u : 0u;
+        waited += o2n_commit_oom_wait() ? 1u : 0u;
     if (rc != 0u) /* still, or it failed for another reason */
-        o2n_commit_note_fail(c, chunk, rc);
+        o2n_commit_note_fail(c, (O2nCommitTry){chunk, rc});
     return rc;
 }
 

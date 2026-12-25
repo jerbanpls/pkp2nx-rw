@@ -122,7 +122,9 @@ static bool test_as_code(uint64_t addr, uint64_t size)
     uint64_t code = 0;
     Handle self;
     o2n_own_process(&self);
-    const uint64_t from = o2n_heap_lend(addr, size, &lend_rc); /* the memory behind the alias */
+    const O2nHeapHidden lent = o2n_heap_lend(addr, size); /* the memory behind the alias */
+    const uint64_t from = lent.at;
+    lend_rc = lent.rc;
     virtmemLock();
     if (self && from) {
         code = (uint64_t)(uintptr_t)virtmemFindCodeMemory(size, 0x10000);

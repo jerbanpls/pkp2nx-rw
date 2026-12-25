@@ -24,7 +24,6 @@ typedef enum {
 #define O2N_INFO(...)      o2n_log(O2N_LOG_INFO, __VA_ARGS__)
 #define O2N_INFO_LONG(...) o2n_log_long(O2N_LOG_INFO, __VA_ARGS__)
 #define O2N_DEBUG(...)     o2n_log(O2N_LOG_DEBUG, __VA_ARGS__)
-#define O2N_TRACE(...)     o2n_log(O2N_LOG_TRACE, __VA_ARGS__)
 
 /* receives each line of a drain */
 typedef void (*O2nLogSink)(void *ctx, const char *line, size_t len);

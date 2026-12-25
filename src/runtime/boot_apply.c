@@ -419,7 +419,7 @@ static void apply_memory(void)
         O2N_INFO("NVN: the shader prefetch keeps up to %u MiB read ahead (shader_prefetch_mib)",
                  gi->shader_prefetch_mib);
     }
-    o2n_commit_set_oom_wake(gi->memory_wait_wake);
+    g_o2n_oom_wake = gi->memory_wait_wake;
     if (gi->memory_wait_wake) {
         O2N_INFO("memory: a thread waiting for memory after a failed map is woken when memory "
                  "is given back and wakes the supervisor for its pass (memory_wait_wake)");

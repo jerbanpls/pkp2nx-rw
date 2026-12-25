@@ -15,25 +15,16 @@
 
 #include "o2n/commit.h"
 
-uint8_t g_o2n_oom_wake; /* memory_wait_wake: signals are sent; commit_asm.s reads the byte */
+uint8_t g_o2n_oom_wake; /* memory_wait_wake; commit_asm.s reads the byte */
 uint64_t g_o2n_oom_woken;
 static uint64_t g_waits_signalled; /* oom_waits at the last signal */
-
-void o2n_commit_set_oom_wake(bool on)
-{
-    g_o2n_oom_wake = on;
-}
-
-bool o2n_commit_oom_wake(void)
-{
-    return g_o2n_oom_wake;
-}
 
 /* True: the wait counts as a try. Not when a give-back ended it, or came
    before it. Any other result does, also that of a thread that has to end, so
    that nothing loops without waiting. */
-bool o2n_commit_oom_wait(O2nCommit *c)
+bool o2n_commit_oom_wait(void)
 {
+    O2nCommit *const c = &g_o2n_commit;
     const uint32_t gen = __atomic_load_n(&c->oom_gen, __ATOMIC_ACQUIRE);
     __atomic_store_n(&c->oom_want, 1, __ATOMIC_RELEASE);
     __atomic_add_fetch(&c->oom_waits, 1, __ATOMIC_SEQ_CST);
@@ -54,8 +45,9 @@ bool o2n_commit_oom_wait(O2nCommit *c)
    itself, and either reads oom_gen after that or sleeps only if it has not
    moved. So with no new count since the last signal, none sleeps on an old
    oom_gen. */
-void o2n_commit_oom_freed(O2nCommit *c)
+void o2n_commit_oom_freed(void)
 {
+    O2nCommit *const c = &g_o2n_commit;
     if (!g_o2n_oom_wake) {
         return;
     }

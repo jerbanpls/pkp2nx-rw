@@ -167,7 +167,9 @@ static uint32_t sys_map(void *ctx, uint64_t dst, uint64_t src, uint64_t size)
     if (!self) {
         return rc;
     }
-    const uint64_t from = o2n_heap_lend(src, size, &rc);
+    const O2nHeapHidden lent = o2n_heap_lend(src, size);
+    const uint64_t from = lent.at;
+    rc = lent.rc;
     if (from) {
         rc = svcMapProcessCodeMemory(self, dst, from, size);
         if (R_FAILED(rc)) {

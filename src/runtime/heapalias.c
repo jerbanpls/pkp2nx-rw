@@ -12,6 +12,8 @@
 
 #define SHOWING_WAITS   2000u
 #define SHOWING_WAIT_NS 50000ll
+/* kernel result for memory that is in use and cannot be taken back now */
+#define RC_REFUSED      0xd401u
 
 uint64_t g_o2n_heap_delta; /* B - G; 0: off, and nothing else here counts */
 O2nHeapAliasStat g_o2n_heap_stat;
@@ -176,7 +178,7 @@ static uint32_t may_unshow(uint64_t g, uint64_t end) {
             return rc;
         const bool code = p.type == MemType_ModuleCodeMutable || p.type == MemType_ModuleCodeStatic;
         if (p.type != MemType_Unmapped && (!code || p.attr != 0u))
-            return O2N_HEAP_RC_REFUSED;
+            return RC_REFUSED;
     }
     return 0u;
 }
@@ -211,7 +213,12 @@ static uint32_t show_again(uint64_t g, uint64_t size, uint64_t *pieced) {
 
 /* Both only at boot, before there is a chunk or another user. The distance says
    that it is on: it is set last, and goes first. */
-bool o2n_heap_alias_setup(uint64_t g, uint64_t b, uint64_t size) {
+bool o2n_heap_alias(uint64_t g, uint64_t b, uint64_t size) {
+    if (size == 0u) {
+        __atomic_store_n(&g_o2n_heap_delta, 0ull, __ATOMIC_RELEASE);
+        g_game.from = g_game.size = 0u;
+        return true;
+    }
     Handle process;
     const uint32_t why = o2n_own_process(&process);
     if (process == INVALID_HANDLE) {
@@ -223,11 +230,6 @@ bool o2n_heap_alias_setup(uint64_t g, uint64_t b, uint64_t size) {
     g_game.process = process;
     __atomic_store_n(&g_o2n_heap_delta, b - g, __ATOMIC_RELEASE);
     return true;
-}
-
-void o2n_heap_alias_off(void) {
-    __atomic_store_n(&g_o2n_heap_delta, 0ull, __ATOMIC_RELEASE);
-    g_game.from = g_game.size = 0u;
 }
 
 bool o2n_heap_alias_on(void) {
@@ -250,12 +252,11 @@ uint32_t o2n_heap_map(uint64_t g, uint64_t size) {
 }
 
 uint32_t o2n_heap_unmap(uint64_t g, uint64_t size) {
-    uint32_t rc = 0u;
-    const uint64_t at = o2n_heap_lend(g, size, &rc);
-    if (rc != 0u)
-        return rc;
-    rc = o2n_commit_svc_unmap(at, size);
-    if (rc != 0u && at != g) { /* the game goes on with it */
+    const O2nHeapHidden part = o2n_heap_lend(g, size);
+    if (part.rc != 0u)
+        return part.rc;
+    const uint32_t rc = o2n_commit_svc_unmap(part.at, size);
+    if (rc != 0u && part.at != g) { /* the game goes on with it */
         note_fail(rc);
         (void)show_pieces(g, size);
     }
@@ -266,12 +267,12 @@ uint32_t o2n_heap_show(uint64_t g, uint64_t size) {
     return o2n_heap_inside(g, size) ? counted(show(g, size), &g_o2n_heap_stat.shown) : 0u;
 }
 
-uint64_t o2n_heap_lend(uint64_t g, uint64_t size, uint32_t *rc) {
+O2nHeapHidden o2n_heap_lend(uint64_t g, uint64_t size) {
     const bool aliased = o2n_heap_inside(g, size);
-    *rc = aliased ? unshow(g, size) : 0u;
-    if (*rc != 0u)
-        return 0u;
-    return aliased ? g + g_o2n_heap_delta : g;
+    const uint32_t rc = aliased ? unshow(g, size) : 0u;
+    if (rc != 0u)
+        return (O2nHeapHidden){.rc = rc};
+    return (O2nHeapHidden){.at = aliased ? g + g_o2n_heap_delta : g};
 }
 
 /* Whether a range is plain heap that can be read and written, in no use. */
@@ -281,22 +282,22 @@ static uint32_t all_plain(uint64_t b, uint64_t end) {
         if (rc != 0u)
             return rc;
         if (p.attr != 0u || p.type != MemType_Heap || (p.perm & Perm_Rw) != Perm_Rw)
-            return O2N_HEAP_RC_REFUSED;
+            return RC_REFUSED;
     }
     return 0u;
 }
 
-uint64_t o2n_heap_take(uint64_t g, uint64_t size, uint32_t *rc) {
+O2nHeapHidden o2n_heap_take(uint64_t g, uint64_t size) {
     const uint64_t b = g + g_o2n_heap_delta;
-    *rc = o2n_heap_inside(g, size) ? unshow(g, size) : O2N_HEAP_RC_REFUSED;
-    if (*rc != 0u)
-        return 0u;
-    *rc = all_plain(b, b + size);
-    if (*rc != 0u) {
+    uint32_t rc = o2n_heap_inside(g, size) ? unshow(g, size) : RC_REFUSED;
+    if (rc != 0u)
+        return (O2nHeapHidden){.rc = rc};
+    rc = all_plain(b, b + size);
+    if (rc != 0u) {
         (void)show_pieces(g, size);
-        return 0u;
+        return (O2nHeapHidden){.rc = rc};
     }
-    return b;
+    return (O2nHeapHidden){.at = b};
 }
 
 uint32_t o2n_heap_reshow(uint64_t g, uint64_t size) {

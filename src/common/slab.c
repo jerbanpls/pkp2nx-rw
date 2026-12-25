@@ -221,14 +221,9 @@ static uintptr_t give_back(O2nSlab *arena, uintptr_t address, uintptr_t unused)
     return width;
 }
 
-void o2n_slab_free(O2nSlab *s, void *p)
+bool o2n_slab_free(O2nSlab *s, void *p)
 {
-    if (p && o2n_slab_owns(s, p)) alone(s, give_back, (uintptr_t)p, 0);
-}
-
-size_t o2n_slab_size(O2nSlab *s, const void *p)
-{
-    /* No lock: the caller holds the block, so its page's label cannot change.
-       realloc asks this on every call. */
-    return o2n_slab_owns(s, p) ? block_width(s, p, page_of(s, p)) : 0;
+    const bool ours = p && o2n_slab_owns(s, p);
+    if (ours) alone(s, give_back, (uintptr_t)p, 0);
+    return ours;
 }

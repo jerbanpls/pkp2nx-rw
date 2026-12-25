@@ -33,7 +33,6 @@
 #include "o2n/reclaim.h"
 #include "o2n/rpace.h"
 #include "o2n/util.h"
-#include "o2n/zlap.h"
 #include "o2n/zram.h"
 
 #define MIB(n) ((uint64_t)(n) << 20)
@@ -351,6 +350,7 @@ static void heap_scan(void)
 {
     const O2nCommit *c = &g_o2n_commit;
     O2nCommitWalk walk = o2n_commit_walk(c, &g_heap_cursor);
+    static const O2nZeroSearch search = {RUN_MIN_PAGES, scan_page, list_add, &g_runs};
     uint64_t chunk;
     while (g_scan.chunks < SCAN_CHUNKS && g_runs.n < g_runs.room && g_runs.bytes < g_scan.want &&
            o2n_commit_walk_next(&walk, &chunk)) {
@@ -358,8 +358,7 @@ static void heap_scan(void)
             g_scan.pooled++;
             continue;
         }
-        const int32_t pages =
-            o2n_commit_zero_runs(c, chunk, RUN_MIN_PAGES, scan_page, list_add, &g_runs);
+        const int32_t pages = o2n_commit_zero_runs(c, chunk, &search);
         g_scan.zero_pages += pages > 0 ? (uint32_t)pages : 0;
         g_scan.chunks++;
     }
@@ -741,7 +740,7 @@ typedef enum {
     GIVE_ZERO,        /* g_runs */
     GIVE_KEPT,        /* the data finalized pools left */
     GIVE_KEPT_REUSED, /* the same, runs the game made a pool over again too */
-    GIVE_COPIES,      /* chunks with a compressed copy (g_batch) */
+    GIVE_COPIES,      /* chunks with a packed copy (g_batch) */
 } What;
 
 /* A pass's progress; next is the item the next pause goes on with. */
@@ -763,7 +762,7 @@ static bool time_up(const Job *j)
 static O2nReclaimResult give_run(const Run *r, bool heap)
 {
     return heap ? o2n_commit_reclaim(&g_o2n_commit, r->addr, r->size, &g_o2n_reclaim_ops)
-                : o2n_gb_reclaim(&g_o2n_gb, r->addr, r->size, &g_o2n_reclaim_ops);
+                : o2n_gb_reclaim(&g_o2n_gb, r->addr, r->size);
 }
 
 /* Whether somebody has a use for a run by now: a pool, a call in flight, or RAM
@@ -831,7 +830,7 @@ static void give_kept(Job *j)
             j->next++;
             continue;
         }
-        const O2nReclaimResult res = o2n_gb_reclaim_kept(k, &g_o2n_gb, &e, &g_o2n_reclaim_ops);
+        const O2nReclaimResult res = o2n_gb_reclaim_kept(k, &g_o2n_gb, &e);
         g_stat.kept.n[res]++;
         if (res == O2N_RECLAIM_DONE) {
             j->got += e.size;
@@ -851,36 +850,22 @@ static void give_kept(Job *j)
     o2n_nvn_kept_unlock(g_stat.kept_bytes - before);
 }
 
-/* RAM compression works on this many chunks at a time: their addresses and
-   their copies in the store (0: none). */
+/* The chunks that RAM compression works on now. */
 #define BATCH 32
 #define URGENT_ROUNDS 32
-static uint64_t g_batch[BATCH];
-static uint32_t g_copy[BATCH];
-static uint32_t g_nbatch;
-
-static uint32_t take_copy(uint32_t i)
-{
-    const uint32_t copy = g_copy[i];
-    g_copy[i] = 0;
-    return copy;
-}
-
-static void drop_copies(uint32_t from)
-{
-    for (; from < g_nbatch; from++) {
-        o2n_zram_forget(take_copy(from));
-    }
-}
+static struct {
+    O2nZramPick at[BATCH];
+    uint32_t n;
+} g_batch;
 
 static void give_copies(Job *j)
 {
-    while (j->next < g_nbatch) {
-        const uint32_t i = j->next++, copy = take_copy(i);
-        if (must_keep(g_batch[i])) {
-            o2n_zram_forget(copy);
+    while (j->next < g_batch.n) {
+        O2nZramPick *pick = &g_batch.at[j->next++];
+        if (must_keep(pick->addr)) {
+            o2n_zram_drop_copy(pick);
         } else {
-            j->got += o2n_zram_commit(g_batch[i], copy, &g_o2n_reclaim_ops);
+            j->got += o2n_zram_give(pick);
         }
         if (time_up(j)) {
             return;
@@ -1032,28 +1017,19 @@ static bool must_yield(bool background)
 
 static uint64_t g_pick_cursor;
 
-/* The next chunks to compress. When every candidate had its turn (a lap,
-   o2n/zlap.h), chunks brought back since may go again. */
-static uint32_t pick_batch(O2nZlapLevel level)
+/* The next chunks to compress; false: there are none now. */
+static bool pick_batch(O2nZramNeed need)
 {
-    static u64 lap_at;
     O2nCommitWalk walk = o2n_commit_walk(&g_o2n_commit, &g_pick_cursor);
     uint64_t chunk;
-    g_nbatch = 0;
-    while (g_nbatch < BATCH && o2n_commit_walk_next(&walk, &chunk)) {
-        if (!must_keep(chunk) && o2n_commit_whole(&g_o2n_commit, chunk) &&
-            o2n_zram_candidate(chunk_index(chunk))) {
-            g_batch[g_nbatch++] = chunk;
+    g_batch.n = 0;
+    while (g_batch.n < BATCH && o2n_commit_walk_next(&walk, &chunk)) {
+        if (!must_keep(chunk) && o2n_zram_may_pick(chunk)) {
+            g_batch.at[g_batch.n++] = (O2nZramPick){.addr = chunk};
         }
     }
-    const u64 now = armGetSystemTick();
-    if (!lap_at) {
-        lap_at = now;
-    } else if (o2n_zlap_due(level, g_nbatch, BATCH, armTicksToNs(now - lap_at))) {
-        lap_at = now;
-        o2n_zram_lap(level == O2N_ZLAP_WAITING);
-    }
-    return g_nbatch;
+    o2n_zram_searched(need, g_batch.n < BATCH);
+    return g_batch.n != 0;
 }
 
 static void announce_copies(void)
@@ -1069,22 +1045,21 @@ static void announce_give(void)
 }
 
 /* Chunks that stayed untouched on probation: copied while the game runs, then
-   given back. evict without a copy shows the chunk again. */
+   given back. One that has no copy is shown to the game again. */
 static void evict_cold(Job *j)
 {
+    O2nZramPick *const end = g_batch.at + g_batch.n;
     announce_copies();
-    for (uint32_t i = 0; i < g_nbatch; i++) {
-        g_copy[i] = 0;
-        if (must_yield(true) || !o2n_zram_copy_cold(g_batch[i])) {
-            continue;
+    for (O2nZramPick *pick = g_batch.at; pick < end; pick++) {
+        if (!must_yield(true) && o2n_zram_read_cold(pick)) {
+            const Quiet q = quiet_begin();
+            o2n_zram_pack_read(pick);
+            quiet_end(&q);
         }
-        const Quiet q = quiet_begin();
-        g_copy[i] = o2n_zram_pack_copied(g_batch[i]);
-        quiet_end(&q);
     }
     announce_give();
-    for (uint32_t i = 0; i < g_nbatch; i++) {
-        j->got += o2n_zram_evict(g_batch[i], take_copy(i));
+    for (O2nZramPick *pick = g_batch.at; pick < end; pick++) {
+        j->got += o2n_zram_evict(pick);
     }
 }
 
@@ -1092,8 +1067,8 @@ static void evict_cold(Job *j)
    its copy's store pages are mapped, as there may be no memory for them yet. */
 static void squeeze(Job *j, bool fresh)
 {
-    for (uint32_t i = 0; i < g_nbatch && (!fresh || j->got < j->want); i++) {
-        j->got += o2n_zram_squeeze(g_batch[i], fresh);
+    for (uint32_t i = 0; i < g_batch.n && (!fresh || j->got < j->want); i++) {
+        j->got += o2n_zram_squeeze(g_batch.at[i].addr, fresh);
     }
 }
 
@@ -1102,19 +1077,19 @@ static void squeeze(Job *j, bool fresh)
    A background pass puts chunks on probation and gives back those left alone
    for g_pace.probe_ns; an urgent one takes all on probation, then fresh ones.
    One round; false when there is nothing more to do now. */
-static bool alias_round(Job *j, bool background, O2nZlapLevel level, uint32_t *probed)
+static bool alias_round(Job *j, bool background, O2nZramNeed need, uint32_t *probed)
 {
     keep_refresh(o2n_nvn_gpu_spans);
-    g_nbatch = o2n_zram_cold(g_batch, BATCH, background ? g_pace.probe_ns : 0);
+    g_batch.n = o2n_zram_cold(g_batch.at, BATCH, background ? g_pace.probe_ns : 0);
     if (!background) {
-        const bool fresh = !g_nbatch;
-        if (fresh && !pick_batch(level)) {
+        const bool fresh = !g_batch.n;
+        if (fresh && !pick_batch(need)) {
             return false;
         }
         squeeze(j, fresh);
         return true;
     }
-    if (g_nbatch) {
+    if (g_batch.n) {
         evict_cold(j);
         return !must_yield(true);
     }
@@ -1123,32 +1098,34 @@ static bool alias_round(Job *j, bool background, O2nZlapLevel level, uint32_t *p
         return false;
     }
     *probed += BATCH;
-    if (!pick_batch(level)) {
+    if (!pick_batch(need)) {
         return false;
     }
-    for (uint32_t i = 0; i < g_nbatch; i++) {
-        o2n_zram_probe(g_batch[i]);
-    }
+    o2n_zram_probe(g_batch.at, g_batch.n);
     return true;
 }
 
 /* Without aliases: copies made while the game runs, given back in pauses. */
-static bool paused_round(Job *j, bool background, O2nZlapLevel level)
+static bool paused_round(Job *j, bool background, O2nZramNeed need)
 {
-    if (!pick_batch(level)) {
+    if (!pick_batch(need)) {
         return false;
     }
     announce_copies();
     const Quiet q = background ? quiet_begin() : (Quiet){0};
-    for (uint32_t i = 0; i < g_nbatch; i++) {
-        g_copy[i] = must_yield(background) ? 0 : o2n_zram_prepare(g_batch[i]);
+    for (uint32_t i = 0; i < g_batch.n; i++) {
+        if (!must_yield(background)) {
+            o2n_zram_pack(&g_batch.at[i]);
+        }
     }
     quiet_end(&q);
     announce_give();
     j->next = 0;
-    while (j->next < g_nbatch) {
+    while (j->next < g_batch.n) {
         if (must_yield(background) || !pause_and_give(j)) {
-            drop_copies(j->next);
+            for (; j->next < g_batch.n; j->next++) {
+                o2n_zram_drop_copy(&g_batch.at[j->next]);
+            }
             return false;
         }
         svcSleepThread((s64)j->tempo.gap_ns);
@@ -1158,9 +1135,9 @@ static bool paused_round(Job *j, bool background, O2nZlapLevel level)
 
 static void compress(Job *j, bool background, bool waiting)
 {
-    const O2nZlapLevel level = waiting                              ? O2N_ZLAP_WAITING
-                               : background && !g_pace.short_laps ? O2N_ZLAP_CALM
-                                                                    : O2N_ZLAP_SHORT;
+    const O2nZramNeed need = waiting                              ? O2N_ZRAM_WAITED_FOR
+                             : background && !g_pace.short_laps ? O2N_ZRAM_CALM
+                                                                  : O2N_ZRAM_SHORT;
     const bool alias = o2n_heap_alias_on();
     /* A background pass that needs no pauses goes by the pace. */
     const bool paced = alias && background;
@@ -1169,11 +1146,11 @@ static void compress(Job *j, bool background, bool waiting)
     uint32_t probed = 0;
     j->what = GIVE_COPIES;
     for (uint32_t r = 0; r < rounds && j->got < j->want && left_of(RESOURCE) > RESOURCE_SPARE &&
-                         o2n_zram_may_give(!background || g_pace.ignore_hold);
+                         (!background || g_pace.ignore_hold || !o2n_zram_on_hold());
          r++) {
         g_stat.squeeze_rounds += paced;
         if (!alias) {
-            if (!paused_round(j, background, level)) {
+            if (!paused_round(j, background, need)) {
                 return;
             }
             continue;
@@ -1181,7 +1158,7 @@ static void compress(Job *j, bool background, bool waiting)
         /* Copies in the reserve move to store pages of their own while memory
            allows, which makes room there for the next squeeze. */
         o2n_zram_reserve_tidy();
-        if (!alias_round(j, background, level, &probed)) {
+        if (!alias_round(j, background, need, &probed)) {
             return;
         }
         svcSleepThread((s64)gap);
@@ -1196,7 +1173,7 @@ static bool give_and_wake(Job *j)
     const uint64_t before = j->got;
     const bool ok = pause_and_give(j);
     if (j->got != before) {
-        o2n_commit_oom_freed(&g_o2n_commit);
+        o2n_commit_oom_freed();
     }
     return ok;
 }
@@ -1315,7 +1292,7 @@ static uint64_t pass(const Request *ask)
         go_on = kept_step(&j, GIVE_KEPT) && (!ask->failed || kept_step(&j, GIVE_KEPT_REUSED));
     }
     part_over(&course, KEPT_DONE, &j);
-    if (go_on && j.got < j.want && o2n_zram_on()) {
+    if (go_on && j.got < j.want && o2n_zram_mode() != O2N_ZRAM_OFF) {
         g_o2n_reclaim_step = "compressing";
         const uint64_t rounds = g_stat.squeeze_rounds;
         compress(&j, background, ask->failed);
@@ -1325,7 +1302,7 @@ static uint64_t pass(const Request *ask)
         g_stat.yielded += must_yield(background);
     }
     if (j.got) {
-        o2n_commit_oom_freed(&g_o2n_commit);
+        o2n_commit_oom_freed();
     }
     g_stat.passes++;
     g_stat.bytes += j.got;
@@ -1744,9 +1721,9 @@ static bool own_self_test(O2nGiveback *g)
     __atomic_store_n(&g->own, 1, __ATOMIC_RELEASE); /* the entry retries locked pages */
     volatile uint64_t *first = word_at(a), *second = word_at(a + OWN_CHUNK);
     second[MARK] = 0x5a5a5a5a;
-    const O2nReclaimResult refused = o2n_gb_reclaim(g, a, both, &g_o2n_reclaim_ops); /* not all zero */
+    const O2nReclaimResult refused = o2n_gb_reclaim(g, a, both); /* not all zero */
     second[REWRITE] = 4; /* and writable again */
-    const O2nReclaimResult gone = o2n_gb_reclaim(g, a, OWN_CHUNK, &g_o2n_reclaim_ops);
+    const O2nReclaimResult gone = o2n_gb_reclaim(g, a, OWN_CHUNK);
     const uint32_t state = type_at(a);
     const bool marked = o2n_gb_is_out(g, a);
     const uint64_t back = first[TOUCH]; /* the entry maps it again */

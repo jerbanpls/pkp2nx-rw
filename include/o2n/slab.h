@@ -35,7 +35,7 @@ bool o2n_slab_grow(O2nSlab *s, size_t size);
 size_t o2n_slab_trim(O2nSlab *s, size_t step);
 /* ---- allocations ---- */
 void *o2n_slab_alloc(O2nSlab *s, size_t align, size_t size);
-void o2n_slab_free(O2nSlab *s, void *p);
-/* what a pointer is */
-size_t o2n_slab_size(O2nSlab *s, const void *p);
+/* false: p is not in the block, and belongs to someone else */
+bool o2n_slab_free(O2nSlab *s, void *p);
+/* whether p is in the block */
 bool o2n_slab_owns(const O2nSlab *s, const void *p);

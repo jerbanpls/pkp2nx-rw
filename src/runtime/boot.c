@@ -259,9 +259,10 @@ static void start_heap(void)
     if (!start_lazy_memory(gi)) {
         return;
     }
-    o2n_zram_set_hot_backoff(gi->zram_hot_backoff); /* before zram.c starts */
-    if (g_boot.cfg->ram_compression && o2n_zram_start()) {
-        if (o2n_zram_hot_backoff()) {
+    const O2nZramMode zram =
+        g_boot.cfg->ram_compression ? o2n_zram_start(gi->zram_hot_backoff) : O2N_ZRAM_OFF;
+    if (zram != O2N_ZRAM_OFF) {
+        if (zram == O2N_ZRAM_BACKOFF) {
             O2N_INFO("memory: RAM compression keeps chunks the game brings back again "
                      "out for 4 to 64 laps, longer each time, at most 8 while a game "
                      "thread waits for memory (zram_hot_backoff)");

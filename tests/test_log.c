@@ -38,7 +38,7 @@ static void basics(void)
     o2n_log_raw("raw!", 3);
     o2n_log_set_level(O2N_LOG_TRACE);
     O2N_DEBUG("debug");
-    O2N_TRACE("trace");
+    o2n_log(O2N_LOG_TRACE, "trace");
     CHECK(o2n_log_drain(save, lines) == 5 && seen == 5);
     CHECK(!strcmp(lines[0],"E first") && !strcmp(lines[1],"I value 42"));
     CHECK(!strcmp(lines[2],"raw") && !strcmp(lines[3],"D debug") && !strcmp(lines[4],"T trace"));

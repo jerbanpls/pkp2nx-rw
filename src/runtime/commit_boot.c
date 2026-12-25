@@ -145,7 +145,7 @@ static GameRange alias_heap(uint64_t b, uint64_t size)
         stack = memalign(16, O2N_ENTRY_STACK);
     }
     GameRange game = take_game_range(size);
-    if (stack && game.held && o2n_heap_alias_setup(game.at, b, size)) {
+    if (stack && game.held && o2n_heap_alias(game.at, b, size)) {
         if (!g_o2n_zstack_top) {
             g_o2n_zstack_top = (uint64_t)(uintptr_t)(stack + O2N_ENTRY_STACK);
         }
@@ -159,7 +159,7 @@ static GameRange alias_heap(uint64_t b, uint64_t size)
 
 static void unalias_heap(GameRange *game)
 {
-    o2n_heap_alias_off();
+    (void)o2n_heap_alias(0, 0, 0);
     leave_game_range(game);
 }
 
@@ -253,7 +253,7 @@ static void start_reclaim(void)
 /* The game's memset (hooked) need not map a chunk only to clear it. */
 static void start_zero_fill(void)
 {
-    __atomic_store_n(&g_o2n_zero_fill.on, 1, __ATOMIC_RELEASE);
+    o2n_zero_fill_start();
     O2N_INFO("lazy memory: zero fills of %u KiB or more leave never-mapped chunks alone "
              "(memset hooked; a fresh chunk reads zero)",
              O2N_ZERO_FILL_MIN >> 10);

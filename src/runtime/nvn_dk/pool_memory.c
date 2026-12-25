@@ -172,7 +172,8 @@ static GbMap g_gb_keep_bits, g_gb_reused_bits, g_gb_lost_bits; /* g_o2n_gb_keep'
 enum { GB_NOT_TRIED, GB_FAILED, GB_UP };
 static uint8_t g_gb_state;
 
-static const O2nGbOps k_gb_ops = {
+/* While the game runs: reads that survive a fault, as nothing holds the range. */
+static const O2nReclaimOps k_running = {
     .unmap = o2n_commit_svc_unmap, .map = o2n_commit_svc_map, .all_zero = o2n_safe_all_zero};
 
 /* A chunk's start at or below, and at or above, an address. */
@@ -203,7 +204,8 @@ static uint8_t gb_set_up(void)
        and never a pool's, except for the boot self-test's. */
     const uint64_t end = g_o2n_gate.lazy ? g_o2n_gate.lazy_b : base + size;
     const uint64_t most = base + GB_CHUNKS_MAX * O2N_GB_CHUNK, top = end < most ? end : most;
-    if (top <= base || !o2n_gb_init(&g_o2n_gb, base, top - base, g_gb_bits)) {
+    if (top <= base || !o2n_gb_init(&g_o2n_gb, base, top - base, g_gb_bits, &k_running,
+                                   &g_o2n_reclaim_ops)) {
         O2N_ERR("NVN: no reservation over the alias region (0x%lx, 0x%lx bytes): memory of "
                 "GPU-only pools stays with them",
                 LU(base), LU(size));
@@ -245,7 +247,7 @@ static void gb_give_pool(uint32_t slot, NvnPoolHost *h)
         return;
     }
     const uint64_t start = armGetSystemTick();
-    const uint64_t got = o2n_gb_give(&g_o2n_gb, at, h->size, &k_gb_ops);
+    const uint64_t got = o2n_gb_give(&g_o2n_gb, at, h->size);
     __atomic_store_n(&h->back.at_start, got, __ATOMIC_RELEASE);
     if (!got || told >= 16) {
         return;
@@ -271,11 +273,11 @@ static uint64_t chunks_out(uint64_t addr, uint64_t size)
    comes back, and then it was no try (false). */
 static bool chunks_wait(void)
 {
-    const bool wakes = o2n_commit_oom_wake();
+    const bool wakes = g_o2n_oom_wake;
     if (!wakes) {
         svcSleepThread(O2N_COMMIT_OOM_WAIT_NS);
     }
-    return !wakes || o2n_commit_oom_wait(&g_o2n_commit);
+    return !wakes || o2n_commit_oom_wait();
 }
 
 /* Maps what is away in [addr, addr + size), in `tries` tries at most while
@@ -285,7 +287,7 @@ static bool chunks_wait(void)
 static uint32_t chunks_refill(uint64_t addr, uint64_t size, uint32_t tries)
 {
     uint32_t rc;
-    while ((rc = o2n_gb_back(&g_o2n_gb, addr, size, &k_gb_ops)) != 0 && tries > 1 &&
+    while ((rc = o2n_gb_back(&g_o2n_gb, addr, size)) != 0 && tries > 1 &&
            o2n_commit_rc_waits(rc)) {
         o2n_reclaim_now(chunks_out(addr, size) + MIB(32), true);
         tries -= chunks_wait();
@@ -338,7 +340,7 @@ static bool chunk_away(uint64_t c, bool lazy)
 static uint64_t chunks_drop(uint64_t c, uint64_t size, bool lazy)
 {
     if (!lazy) {
-        return o2n_gb_drop(&g_o2n_gb, c, size, &k_gb_ops); /* a run in one call */
+        return o2n_gb_drop(&g_o2n_gb, c, size); /* a run in one call */
     }
     const uint64_t chunk = chunk_size(true), end = c + size;
     uint64_t gone = 0;
