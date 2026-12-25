@@ -305,6 +305,14 @@ void gui::refreshGame(const std::string& folder)
 
 void gui::stopShaders(const std::string& folder)
 {
+    // While it starts there is nothing to stop yet, and without the starter it would go on unseen:
+    // buildShaders() comes back here then.
+    if (const std::string start = "shaders:" + folder; running(start))
+    {
+        g_tasks[start].task.stopAsked = true;
+        g_changed.tell(start);
+        return;
+    }
     startTask("stop:" + folder, {"job-stop", folder});
 }
 
@@ -314,7 +322,10 @@ void gui::buildShaders(const std::string& folder)
     if (task("state:" + folder).result["job"]["state"].str() == "running")
         return watchShaders(folder);
     startTask("shaders:" + folder, {"shaders", folder}, [folder](const Task& t) {
+        const bool stopIt = t.stopAsked;
         if (t.ok)
             watchShaders(folder);
+        if (stopIt) // also after a failure: the build may only have been slow to start
+            stopShaders(folder);
     });
 }

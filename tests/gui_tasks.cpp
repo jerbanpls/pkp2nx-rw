@@ -125,6 +125,28 @@ void buildsOverAReset()
     check(running("watch:g"), "also after the checkout changed");
     resetTasks();
 }
+
+void stopWhileABuildStarts()
+{
+    buildShaders("g");
+    stopShaders("g");
+    check(running("shaders:g") && !jobOf("job-stop"), "what starts a build is not cut off");
+    check(task("shaders:g").stopAsked, "but the wish is known");
+    answer("shaders", R"({"started":true})");
+    check(jobOf("job-stop") && running("watch:g"), "then the build itself is stopped");
+    resetTasks();
+
+    buildShaders("g");
+    stopShaders("g");
+    answer("shaders", "");
+    check(jobOf("job-stop") != 0, "also when it was slow to start");
+    resetTasks();
+
+    buildShaders("g");
+    answer("shaders", R"({"started":true})");
+    check(!jobOf("job-stop"), "and not without the wish");
+    resetTasks();
+}
 } // namespace
 
 // ---- The engine ----
@@ -153,6 +175,7 @@ int main()
 {
     listsOfBackups();
     buildsOverAReset();
+    stopWhileABuildStarts();
     std::puts(g_bad ? "GUI_TASKS_FAIL" : "GUI_TASKS_PASS");
     return g_bad != 0;
 }
