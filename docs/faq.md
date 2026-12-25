@@ -9,7 +9,7 @@ not know, the system calls and services that are new, and all of the graphics.
 ### How many games does it run?
 
 One: Pokopia, with its profile in [`games/`](../games/). For any other game, look
-at [Ounce2NX](https://github.com/traumzip/Ounce2NX), which PKP2NX comes from.
+at [Ounce2NX](https://github.com/traumzip/Ounce2NX), which PKP2NX began on.
 
 ### Can I use it without custom firmware?
 

@@ -1,6 +1,6 @@
 # Licence texts
 
-The licence texts of what Ounce2NX's builds contain that the sources the
+The licence texts of what PKP2NX's builds contain that the sources the
 build fetches do not carry as a file of their own. Each one is copied
 unchanged from the place named here: a whole file, or the exact lines of a
 file's own notice. `scripts/collect-licenses.py` puts them, and the ones that
@@ -8,6 +8,7 @@ the fetched sources do carry, beside each build ([docs/licences.md](../../docs/l
 
 | File | From |
 |---|---|
+| `Ounce2NX.txt` | traumzip/Ounce2NX `LICENSE`, the project PKP2NX began on |
 | `libnx.txt` | switchbrew/libnx `v4.12.0` `LICENSE.md` |
 | `newlib.txt` | `newlib-4.6.0.20260123.tar.gz` (sourceware.org/pub/newlib, the snapshot devkitA64 r29.2, the release workflow's, and r30 build) `COPYING.NEWLIB` |
 | `newlib-libgloss.txt` | the same archive, `COPYING.LIBGLOSS` (devkitPro's libsysbase is part of libgloss) |

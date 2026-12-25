@@ -13,8 +13,8 @@
 > これは[英語の README](README.md) のうち、プレイヤー向けの部分の翻訳です。内容が食い違う場合は英語版が正です。技術的な部分（ビルド、Mod、技術詳細、クレジット、ライセンス）は[英語の README](README.md) にだけあります。
 
 PKP2NX は、あなた自身のゲームのダンプから **Pokopia** を Switch 1 で
-ネイティブに動かします。[Ounce2NX](https://github.com/traumzip/Ounce2NX) の
-フォークで、Pokopia 専用（3.0.0 と 2.0.1a）です。Switch 1 での Link Play
+ネイティブに動かします。traumzip 氏の [Ounce2NX](https://github.com/traumzip/Ounce2NX) を
+土台に始まったもので、Pokopia 専用（3.0.0 と 2.0.1a）です。Switch 1 での Link Play
 （`ldn_mitm`）、自分で立てるローカルネットワークの Cloud Islands、Mod、
 セーブエディター、本体上でのアップデートを追加します。ゲーム内イベントも
 動き、ゲーム自身の Settings メニューのタイムトラベルで過去のイベントに行くことも

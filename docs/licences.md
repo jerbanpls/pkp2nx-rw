@@ -1,8 +1,9 @@
 # Licenses
 
 PKP2NX is free software under the GPL, version 3 or later: [LICENSE](../LICENSE).
-It began as a copy of [Ounce2NX](https://github.com/traumzip/Ounce2NX), and what
-is still from there is under the MIT license: [LICENSE.Ounce2NX](../LICENSE.Ounce2NX).
+It began as a copy of [Ounce2NX](https://github.com/traumzip/Ounce2NX) by traumzip and
+everyone who sent code there, and has been written anew since. Its MIT license is
+kept here, and comes with every download: [Ounce2NX.txt](../third_party/licenses/Ounce2NX.txt).
 
 What you download is more than our own code. This page says whose work is in
 it. The licenses themselves are in every download, in a folder with a

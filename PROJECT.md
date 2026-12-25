@@ -5,8 +5,8 @@ For agents and for the owner. The owner's global rules come first; this file onl
 true for this project. Current state and decisions live in the owner's handoff, not here.
 
 ## 1. What the project is
-PKP2NX runs Pokopia (3.0.0 and 2.0.1a) natively on a Switch 1 from the player's own dump. It is a fork of
-Ounce2NX (`upstream` remote, fetch only) and adds Link Play over `ldn_mitm`, self-hosted LAN Cloud Islands, mods,
+PKP2NX runs Pokopia (3.0.0 and 2.0.1a) natively on a Switch 1 from the player's own dump. It began on
+Ounce2NX (`upstream` remote, fetch only), has been written anew since, and adds Link Play over `ldn_mitm`, self-hosted LAN Cloud Islands, mods,
 a save editor and updates on the console. Public repository, GPL-3.0-or-later. Releases go to this repository's
 GitHub releases (`.github/workflows/release.yml`); the website is pkp2nx.com.
 

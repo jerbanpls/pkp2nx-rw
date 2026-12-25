@@ -13,7 +13,7 @@
 > 이 문서는 [영어 README](README.md) 중 플레이어를 위한 부분을 번역한 것입니다. 내용이 다르면 영어 원문이 기준입니다. 기술적인 부분(빌드, 모드, 기술 세부 사항, 크레딧, 라이선스)은 [영어 README](README.md)에만 있습니다.
 
 PKP2NX는 직접 만든 게임 덤프로 **Pokopia**를 Switch 1에서 네이티브로
-실행합니다. [Ounce2NX](https://github.com/traumzip/Ounce2NX)의 포크이며
+실행합니다. traumzip의 [Ounce2NX](https://github.com/traumzip/Ounce2NX)에서 시작했으며
 Pokopia 전용(3.0.0과 2.0.1a)으로 만들어졌고, Switch 1 Link Play(`ldn_mitm`),
 직접 여는 로컬 네트워크 Cloud Islands, 모드, 세이브 에디터, 본체에서 하는
 업데이트를 추가합니다. 게임 내 이벤트도 작동하며, 게임 자체의 Settings 메뉴에 있는 시간 여행으로
