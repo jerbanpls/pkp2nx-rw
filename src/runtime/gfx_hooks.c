@@ -335,7 +335,7 @@ static uint32_t hk_vi_buffer_max(uint32_t *out, const void *display) {
     FIRST_CALL(H_VI_BUFFER_MAX);
     if (!out || display != &g_display)
         return out ? RC_VI_NO_DISPLAY : RC_BAD_INPUT;
-    *out = o2n_ipc_operation_mode() == 1 && g_o2n_gfx.docked_output == 1080u;
+    *out = o2n_ipc_docked() && g_o2n_gfx.docked_output == 1080u;
     if (__atomic_exchange_n(&told, *out, __ATOMIC_RELAXED) != *out)
         O2N_INFO("nn::vi::QueryDisplayBufferMaxResolution: %s (as large as what the runtime "
                  "presents)",

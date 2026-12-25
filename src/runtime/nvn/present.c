@@ -156,7 +156,7 @@ static void presenter_note(NvnWin *w)
     if (due && R_SUCCEEDED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
         __atomic_store_n(&g_o2n_gfx.present_tid, tid, __ATOMIC_RELAXED);
     }
-    __atomic_store_n(&g_o2n_frame_tls, tls_self(), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_o2n_frame.tls, tls_self(), __ATOMIC_RELAXED);
     present_cpu_note();
 }
 

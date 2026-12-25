@@ -112,9 +112,7 @@ static void ovl_rates(uint64_t now, uint64_t presents)
     }
     OvlCounts at = {.tick = now, .presents = presents};
     at.svc = __atomic_load_n(&g_o2n_gate_stats.svc_calls, __ATOMIC_RELAXED);
-    uint32_t keys;
-    uint64_t fails; /* neither is shown */
-    o2n_ipc_stats(&keys, &at.ipc, &fails);
+    at.ipc = o2n_ipc_totals().calls;
     at.rom_reads = __atomic_load_n(&g_o2n_romfs.reads, __ATOMIC_RELAXED);
     at.rom_bytes = __atomic_load_n(&g_o2n_romfs.bytes, __ATOMIC_RELAXED);
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {

@@ -92,16 +92,16 @@ static Result exit_new_session(void)
 void NX_NORETURN boot_leave(void)
 {
     static uint32_t sessions[512];
-    uint32_t handle = 0, object = 0;
-    if (o2n_ipc_find_object(O2N_IF_AM_SELF, &handle, &object)) {
-        Service self = {.session = handle, .object_id = object};
+    const O2nIpcObject am = o2n_ipc_object_of(O2N_IF_AM_SELF);
+    if (am.handle) {
+        Service self = {.session = am.handle, .object_id = am.object};
         char via[64];
-        o2n_snprintf(via, sizeof(via), "the game's session 0x%x, object %u", handle, object);
+        o2n_snprintf(via, sizeof(via), "the game's session 0x%x, object %u", am.handle, am.object);
         send_exit(&self, via);
     } else {
         O2N_INFO("the game holds no ISelfController");
     }
-    const uint32_t n = o2n_ipc_take_all(sessions, O2N_ARRAY_SIZE(sessions));
+    const uint32_t n = o2n_ipc_abandon(sessions, O2N_ARRAY_SIZE(sessions));
     for (uint32_t k = 0; k < n; k++) {
         svcCloseHandle(sessions[k]);
     }
@@ -154,30 +154,12 @@ static void status_romfs(void)
 
 static void status_ipc(void)
 {
-    static char census0[512];
-    static uint64_t sent0;
-    char census[sizeof(census0)];
-    uint32_t distinct, open, longest;
-    uint64_t calls, failed, sent, waited;
-    o2n_ipc_stats(&distinct, &calls, &failed);
+    const O2nIpcTotals ipc = o2n_ipc_totals();
     O2N_INFO("status: %lu svc calls, %lu ipc calls (%lu failed, %u distinct), %lu "
              "threads created",
-             LU(g_o2n_gate_stats.svc_calls), LU(calls), LU(failed), distinct,
+             LU(g_o2n_gate_stats.svc_calls), LU(ipc.calls), LU(ipc.failed), ipc.distinct,
              LU(g_o2n_gate_stats.threads_created));
-    o2n_ipc_log_busiest();
-    o2n_ipc_session_census(census, sizeof(census), &open);
-    if (strcmp(census, census0) != 0) {
-        o2n_strlcpy(census0, census, sizeof(census0));
-        O2N_INFO("status: game sessions: %u open: %s", open, census);
-    }
-    o2n_ipc_fs_stats(&sent, &waited, &longest);
-    if (sent != sent0) {
-        sent0 = sent;
-        O2N_INFO("status: game fsp-srv: %lu requests on its one session, %lu sent "
-                 "while another was in flight (longest of those %u us since the "
-                 "last line)",
-                 LU(sent), LU(waited), longest);
-    }
+    o2n_ipc_log_status();
 }
 
 static void status_memory(bool final)
@@ -322,20 +304,18 @@ static void report(void)
 {
     const O2nStopInfo *s = &g_o2n_stop;
     const char *why = stop_name(__atomic_load_n(&s->reason, __ATOMIC_ACQUIRE));
-    uint32_t distinct, longest;
-    uint64_t calls, failed, sent, waited;
     char site[48], lazy[64] = "", times[96], lows[112] = "", summary[400];
     o2n_gate_describe(s->site, site, sizeof(site));
     O2N_INFO("game stopped: %s%s%s (code 0x%lx, 0x%lx, 0x%lx) at %s on thread %lu", why,
              s->what[0] ? ": " : "", s->what, LU(s->code), LU(s->arg0), LU(s->arg1), site,
              LU(s->thread_id));
     report_svcs();
-    o2n_ipc_stats(&distinct, &calls, &failed);
-    O2N_INFO("ipc: %lu calls, %lu failed, %u distinct commands", LU(calls), LU(failed), distinct);
-    o2n_ipc_fs_stats(&sent, &waited, &longest);
+    const O2nIpcTotals ipc = o2n_ipc_totals();
+    O2N_INFO("ipc: %lu calls, %lu failed, %u distinct commands", LU(ipc.calls), LU(ipc.failed),
+             ipc.distinct);
     O2N_INFO("ipc: game fsp-srv: %lu requests on its one session, %lu sent while another "
              "was in flight",
-             LU(sent), LU(waited));
+             LU(ipc.fs_sent), LU(ipc.fs_queued));
     status_memory(true);
     o2n_logfile_pump();
 
@@ -349,7 +329,7 @@ static void report(void)
     snprintf(summary, sizeof(summary),
              "Game ran and stopped: %s%s%s at %s (code 0x%lx, 0x%lx). %lu SVCs, %lu IPC calls.%s%s",
              why, s->what[0] ? " " : "", s->what, site, LU(s->code), LU(s->arg0),
-             LU(g_o2n_gate_stats.svc_calls), LU(calls), lazy, lows);
+             LU(g_o2n_gate_stats.svc_calls), LU(ipc.calls), lazy, lows);
     o2n_summary_write(summary);
     O2N_INFO("report written");
 }

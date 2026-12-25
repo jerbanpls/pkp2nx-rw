@@ -238,11 +238,10 @@ static void fp_long_frame_log(const FpFrame *a, const FpFrame *b, const uint64_t
                   UL(fp_ms(d[TOT_RINGWAIT])), UL(d[TOT_PAUSE_NS] / 1000000u),
                   UL(fp_ms(d[TOT_LIMIT])), UL(d[TOT_ROMFS_READS]), UL(fp_ms(d[TOT_ROMFS])));
     if (b->ipc.ticks) {
-        char service_name[O2N_IPC_NAME_MAX];
-        o2n_ipc_handle_name(b->ipc.handle, service_name, sizeof(service_name));
         O2N_INFO("frame pacing: frame %lu: a game thread waited up to %lu.%lu ms for one service "
                  "request (%s, command %u)",
-                 r, TENTHS(ms10(b->ipc.ticks, 1)), service_name, (unsigned)b->ipc.cmd);
+                 r, TENTHS(ms10(b->ipc.ticks, 1)), o2n_ipc_name_of(b->ipc.handle).text,
+                 (unsigned)b->ipc.cmd);
     }
     /* A frame can be long with the GPU, the service thread and the memory all
        quiet: then it is in the game's threads. */
@@ -569,7 +568,7 @@ static void fp_note_present(FpFrame *f, uint64_t now, uint32_t group, uint32_t s
     fp_totals(f->tot);
     f->wait_max = take_longest(&g_nvn_waited.longest);
     f->cb_max = take_longest(&g_o2n_nvn_cb_stats.ticks_max);
-    o2n_ipc_frame_longest(&f->ipc.ticks, &f->ipc.handle, &f->ipc.cmd);
+    f->ipc = o2n_gate_take_longest();
     for (uint32_t i = 0; i < FP_BUSIEST; i++) {
         const O2nTopItem *const thread = busiest(i);
         const bool known = thread && thread_ticks((Handle)thread->extra, &f->topc[i]);

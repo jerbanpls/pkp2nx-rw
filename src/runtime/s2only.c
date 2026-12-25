@@ -26,8 +26,7 @@
 #define S2_TIME_FAIL       (116u | (1u << 9))
 #define TICK_HZ            19200000u
 
-static O2nS2Nifm g_nifm;
-static O2nS2Events g_ev;
+static O2nS2Sdk g_sdk;
 static bool g_online;
 static uint32_t g_clock_date;
 static int64_t g_clock_target;
@@ -212,12 +211,9 @@ void o2n_s2_nmouse_config(const void *config) {
     S2_ONCE("nn::hid::SetNmouseButtonConfigJoy*Jcms: no sensor to configure");
 }
 
-/* nn::nifm */
-void o2n_s2_nifm_set_sdk(const O2nS2Nifm *sdk) {
-    g_nifm = *sdk;
-}
-
-bool o2n_s2_nifm_is_cmd5(const uint32_t *thunk) {
+/* Whether a method of the SDK sends nifm command 5: its thunk has both the size
+   0x17c and the number 5 among its first words. */
+static bool sends_command_5(const uint32_t *thunk) {
     bool has_sz = false, has_cmd = false;
     for (int i = 0; i < 4; i++) {
         if (thunk[i] == 0x52802F82u) has_sz = true;
@@ -237,7 +233,7 @@ static uint32_t old_profile(SdkObject *service, void *out) {
     typedef uint32_t (*Command5)(SdkObject *, void *);
     typedef void (*Convert)(void *, const void *);
     const uint64_t method = service->method[NIFM_SLOT_CMD5];
-    if (!o2n_s2_nifm_is_cmd5((const uint32_t *)(uintptr_t)method)) {
+    if (!sends_command_5((const uint32_t *)(uintptr_t)method)) {
         S2_ONCE("nn::nifm::GetCurrentNetworkProfile: the proxy's slot 7 is not command 5; answered with an error (Switch 1 nifm has no command 101)");
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
@@ -246,7 +242,7 @@ static uint32_t old_profile(SdkObject *service, void *out) {
     o2n_memset(older, 0, sizeof(older)); /* the method need not fill all of it */
     const uint32_t rc = ((Command5)(uintptr_t)method)(service, older);
     if (rc == 0u)
-        ((Convert)(uintptr_t)g_nifm.convert_v1)(out, older);
+        ((Convert)(uintptr_t)g_sdk.nifm_convert_v1)(out, older);
     return rc;
 }
 
@@ -254,12 +250,12 @@ static uint32_t old_profile(SdkObject *service, void *out) {
 uint32_t o2n_s2_nifm_current_profile(void *out) {
     typedef uint32_t (*GetService)(SdkObject **);
     typedef void (*Release)(SdkObject *);
-    if (!g_nifm.general_service || !g_nifm.convert_v1) {
+    if (!g_sdk.nifm_general_service || !g_sdk.nifm_convert_v1) {
         S2_ONCE("nn::nifm::GetCurrentNetworkProfile: the SDK's general service or profile converter was not found; answered with an error (Switch 1 nifm has no command 101)");
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
     SdkObject *service = NULL;
-    uint32_t rc = ((GetService)(uintptr_t)g_nifm.general_service)(&service);
+    uint32_t rc = ((GetService)(uintptr_t)g_sdk.nifm_general_service)(&service);
     if (rc == 0u && service) {
         rc = old_profile(service, out);
         ((Release)(uintptr_t)service->method[NIFM_SLOT_RELEASE])(service);
@@ -268,8 +264,8 @@ uint32_t o2n_s2_nifm_current_profile(void *out) {
 }
 
 /* Online events & game clock */
-void o2n_s2_events_set(const O2nS2Events *sdk, bool online, uint32_t clock_date) {
-    g_ev = *sdk;
+void o2n_s2_start(const O2nS2Sdk *sdk, bool online, uint32_t clock_date) {
+    g_sdk = *sdk;
     g_online = online;
     g_clock_date = clock_date;
     uint64_t internal_addr = 0;
@@ -496,8 +492,8 @@ uint32_t o2n_s2_net_time(int64_t *out) {
         return 0u;
     }
     S2_ONCE("nn::time network clock: the user clock (online events)");
-    if (g_ev.user_time)
-        return ((uint32_t (*)(int64_t *))(uintptr_t)g_ev.user_time)(out);
+    if (g_sdk.user_time)
+        return ((uint32_t (*)(int64_t *))(uintptr_t)g_sdk.user_time)(out);
     return S2_TIME_FAIL;
 }
 

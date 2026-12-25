@@ -2,10 +2,10 @@
 /* Copyright (C) 2026 PKP2NX contributors */
 
 /* The game's requests to the console's services. The gate calls, for each one:
-     o2n_ipc_begin      what is asked, of whom
-     o2n_ipc_translate  changes what a Switch 1 numbers or lays out otherwise
-     o2n_ipc_local      answers here what no Switch 1 service has
-     o2n_ipc_end        reads the answer: follows objects and sessions, logs */
+     o2n_ipc_request  begin: what is asked, of whom
+                      translate: changes what a Switch 1 numbers or lays out otherwise
+                      local: answers here what no Switch 1 service has
+     o2n_ipc_end      reads the answer: follows objects and sessions, logs */
 
 #include "ipc_priv.h"
 
@@ -13,29 +13,16 @@
 
 /* --- the game's memory ----------------------------------------------------- */
 
-/* Whether the game's memory at an address may be read, and written: the gate's
-   answers (boot.c sets them). Without them none may. */
-typedef bool (*RangeTest)(uint64_t addr, uint64_t size);
-static RangeTest g_readable, g_writable;
-
-void o2n_ipc_set_readable(RangeTest test)
-{
-    g_readable = test;
-}
-
-void o2n_ipc_set_writable(RangeTest test)
-{
-    g_writable = test;
-}
+O2nIpcHost g_ipc_host;
 
 bool ipc_can_read(uint64_t addr, uint64_t size)
 {
-    return g_readable && g_readable(addr, size);
+    return g_ipc_host.readable && g_ipc_host.readable(addr, size);
 }
 
 bool ipc_can_write(uint64_t addr, uint64_t size)
 {
-    return g_writable && g_writable(addr, size);
+    return g_ipc_host.writable && g_ipc_host.writable(addr, size);
 }
 
 void ipc_hex(char *out, const uint8_t *b, size_t n)
@@ -48,6 +35,10 @@ void ipc_hex(char *out, const uint8_t *b, size_t n)
     }
     *out = 0;
 }
+
+/* Beginning and answering a request are not part of its frame: each gives its stack back, as
+   the game's thread may have little left of its own. */
+#define NOINLINE __attribute__((noinline))
 
 /* --- begin ----------------------------------------------------------------- */
 
@@ -92,17 +83,19 @@ static void keep_raw(O2nIpcCall *c, const void *msg, size_t cap)
     }
 }
 
-void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
+static NOINLINE void begin(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handle, const void *msg,
+                           size_t cap)
 {
     IpcSess s;
     o2n_memset(c, 0, sizeof(*c));
     ipc_sess_get(handle, &s);
     o2n_memcpy(c->name, s.name, sizeof(c->name));
+    c->by = *by;
     c->handle = handle;
     c->svc = s.svc;
     c->kind = s.kind;
     c->sent_as = -1;
-    c->parsed = o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, &c->req) == 0;
+    c->parsed = o2n_ipc_parse_request(msg, cap, &c->req);
     if (c->parsed) {
         if (c->svc == IPC_SVC_SM) {
             sm_begin(c);
@@ -125,7 +118,7 @@ void o2n_ipc_begin(O2nIpcCall *c, uint32_t handle, const void *msg, size_t cap)
 
 /* --- translate ------------------------------------------------------------- */
 
-void o2n_ipc_translate(O2nIpcCall *c, void *msg, size_t cap)
+static void translate(O2nIpcCall *c, void *msg, size_t cap)
 {
     if (c->sm_get) {
         if (o2n_strcmp(c->sm_name, "aud:u") == 0) {
@@ -300,8 +293,7 @@ static bool object_command(const O2nIpcCall *c, uint32_t cmd, const void *msg, s
 }
 
 /* True only with the answer in the message. */
-static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out,
-                          uint32_t *n_close)
+static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap)
 {
     const uint32_t cmd = command_sent(c);
     Answer a = {.result = O2N_IPC_RC_UNKNOWN_COMMAND};
@@ -323,17 +315,19 @@ static bool answer_object(const O2nIpcCall *c, void *msg, size_t cap, uint32_t *
         ipc_obj_set(c->handle, a.object, a.iface, a.tag);
     }
     /* Sent for real, the moved handles would now be the service's. */
-    for (uint32_t k = 0; k < c->req.num_move && c->req.num_copy + k < O2N_IPC_MAX_HANDLES; k++) {
-        close_out[(*n_close)++] = c->req.handles[c->req.num_copy + k];
+    for (uint32_t end = c->req.num_copy + c->req.num_move, k = c->req.num_copy; k < end; k++) {
+        if (k < O2N_ARRAY_SIZE(c->req.handles)) {
+            ipc_sess_drop(c->req.handles[k]);
+            g_ipc_host.close(c->req.handles[k]);
+        }
     }
     return true;
 }
 
 /* --- local answers --------------------------------------------------------- */
 
-bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, uint32_t *n_close)
+static NOINLINE bool local(O2nIpcCall *c, void *msg, size_t cap)
 {
-    *n_close = 0;
     if (!c->parsed) {
         return false;
     }
@@ -397,8 +391,23 @@ bool o2n_ipc_local(O2nIpcCall *c, void *msg, size_t cap, uint32_t *close_out, ui
     if (c->req.control || c->req.tipc || !c->req.domain) {
         return false;
     }
-    c->local = answer_object(c, msg, cap, close_out, n_close);
+    c->local = answer_object(c, msg, cap);
     return c->local;
+}
+
+/* --- the request ----------------------------------------------------------- */
+
+bool o2n_ipc_request(O2nIpcCall *c, const O2nIpcSender *by, uint32_t handle, void *msg, size_t cap)
+{
+    begin(c, by, handle, msg, cap);
+    translate(c, msg, cap);
+    if (local(c, msg, cap)) {
+        return true;
+    }
+    if (c->fs) {
+        c->queued = ipc_fs_enter();
+    }
+    return false;
 }
 
 /* --- end: what the answer hands out ---------------------------------------- */
@@ -428,19 +437,19 @@ static void follow_session(const O2nIpcCall *c, const O2nIpcMsg *resp)
     if (!resp->num_move) {
         return;
     }
-    const uint32_t first = resp->num_copy < O2N_IPC_MAX_HANDLES ? resp->num_copy : 0;
+    const uint32_t first = resp->num_copy < O2N_ARRAY_SIZE(resp->handles) ? resp->num_copy : 0;
     const uint32_t handle = resp->handles[first];
     if (c->sm_get) {
-        o2n_ipc_name_handle(handle, c->sm_name);
+        o2n_ipc_opened(handle, c->sm_name);
         ipc_sess_set_kind(handle, kind_for(c));
         return;
     }
     if (resp->domain) {
         return;
     }
-    char name[O2N_IPC_NAME_MAX];
+    char name[sizeof(O2nIpcName)];
     o2n_snprintf(name, sizeof(name), "%s:%u", c->name, c->req.cmd);
-    o2n_ipc_name_handle(handle, name);
+    o2n_ipc_opened(handle, name);
     if (!c->req.control) {
         if (c->svc == IPC_SVC_LDN && c->req.cmd == 0) {
             /* CreateUserLocalCommunicationService */
@@ -540,8 +549,7 @@ static void log_call(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *r
 /* The answer in msg, or NULL if there is none that can be read. */
 static const O2nIpcMsg *read_answer(const O2nIpcCall *c, const void *msg, size_t cap, O2nIpcMsg *r)
 {
-    const int mode = c->req.tipc ? O2N_IPC_RESPONSE_TIPC : O2N_IPC_RESPONSE_CMIF;
-    return o2n_ipc_parse(msg, cap, mode, r) == 0 && (r->cmif || r->tipc) ? r : NULL;
+    return o2n_ipc_parse_answer(msg, cap, c->req.tipc, r) && (r->cmif || r->tipc) ? r : NULL;
 }
 
 /* A service's answer to the game: fixed where the game needs it otherwise,
@@ -570,6 +578,9 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap)
 {
     O2nIpcMsg r;
     const O2nIpcMsg *resp = NULL;
+    if (c->fs && !c->local) {
+        ipc_fs_leave(c->queued ? c->queued_us : 0);
+    }
     ipc_caps_done(c); /* the send was all that a borrowed buffer was for */
     c->result = kernel_rc;
     if (!kernel_rc && c->parsed && c->req.type != 2) {
@@ -582,7 +593,7 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap)
         }
     }
     const uint32_t result = c->result;
-    ipc_vib_end(c, resp, result, c->trace != O2N_TRACE_OFF);
+    ipc_vib_end(c, resp, result, c->by.trace != O2N_TRACE_OFF);
     if (resp && !result && c->req.control && c->req.cmd == 0 && resp->payload &&
         resp->payload_size >= 4) {
         follow_root(c, resp);
@@ -611,10 +622,31 @@ void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap)
     const bool fail = result && !closed_as_asked(c, kernel_rc);
     const IpcCount was = ipc_count(c, fail);
     c->streak = was.streak;
-    if (c->trace != O2N_TRACE_OFF &&
-        (c->trace == O2N_TRACE_ALL || was.calls < 3 || (fail && was.fails < 6))) {
+    if (c->by.trace != O2N_TRACE_OFF &&
+        (c->by.trace == O2N_TRACE_ALL || was.calls < 3 || (fail && was.fails < 6))) {
         /* The first use of a command always shows. */
         log_call(c, kernel_rc, resp,
                  fail || was.calls == 0 ? O2N_LOG_INFO : O2N_LOG_DEBUG);
+    }
+}
+
+/* --- the start ------------------------------------------------------------- */
+
+void o2n_ipc_start(const O2nIpcHost *host)
+{
+    g_ipc_host = *host;
+    if (!host->rumble) {
+        g_ipc_host.rumble = 100;
+    }
+    ipc_sess_reset();
+    ipc_aoc_reset();
+    ipc_am_languages(host->language, host->system_language);
+    if (g_ipc_host.rumble != 100) {
+        O2N_INFO("vibration: rumble strength x%u.%02u (vibration_gain %u%%), capped at full",
+                 g_ipc_host.rumble / 100, g_ipc_host.rumble % 100, g_ipc_host.rumble);
+    }
+    if (host->local_comm_id) {
+        O2N_INFO("local wireless: LocalCommunicationId 0x%016lx in place of the default",
+                 (unsigned long)host->local_comm_id);
     }
 }

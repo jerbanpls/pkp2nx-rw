@@ -73,7 +73,7 @@ int ipc_walk(const void *msg, size_t cap, unsigned first, unsigned last,
 /* A request's arguments, if it parses and has at least `least` bytes of them. */
 static inline bool ipc_args(const void *msg, size_t cap, O2nIpcMsg *m, size_t least)
 {
-    return o2n_ipc_parse(msg, cap, O2N_IPC_REQUEST, m) == 0 && m->payload &&
+    return o2n_ipc_parse_request(msg, cap, m) && m->payload &&
            m->payload_size >= least;
 }
 
@@ -99,8 +99,8 @@ bool ipc_answer_domain(void *msg, size_t cap, uint32_t result, const void *data,
 /* A plain CMIF request (type 4) or control request (type 5). */
 void ipc_ask(void *msg, uint32_t type, uint32_t cmd, const uint32_t *arg);
 /* Sends msg on the session and reads the answer: 0, or the kernel's or the
-   service's result. c->send must be set. */
-uint32_t ipc_call(const O2nIpcCall *c, uint32_t session, void *msg, size_t cap, int mode,
+   service's result. c->by.send must be set. */
+uint32_t ipc_call(const O2nIpcCall *c, uint32_t session, void *msg, size_t cap, bool tipc,
                   O2nIpcMsg *answer);
 
 /* --- sessions and objects (ipc_table.c) ------------------------------------ */
@@ -130,12 +130,15 @@ enum {
 };
 
 typedef struct {
-    char name[O2N_IPC_NAME_MAX];
+    char name[sizeof(O2nIpcName)];
     uint8_t svc;  /* IpcSvc */
     uint8_t kind; /* SESS_* */
 } IpcSess;
 
 void ipc_sess_get(uint32_t handle, IpcSess *out);
+/* A session that is gone. A domain's objects go with the last that shares it. */
+void ipc_sess_drop(uint32_t handle);
+void ipc_sess_reset(void); /* and the counts */
 void ipc_sess_set_kind(uint32_t handle, uint8_t kind);
 uint8_t ipc_sess_kind(uint32_t handle);
 uint32_t ipc_sess_domain(uint32_t handle);
@@ -164,6 +167,10 @@ typedef struct {
 } IpcCount;
 IpcCount ipc_count(const O2nIpcCall *c, bool fail);
 
+/* --- what the runtime lends (ipc.c) ----------------------------------------- */
+
+extern O2nIpcHost g_ipc_host; /* set once, before the game runs */
+
 /* --- the game's memory ----------------------------------------------------- */
 
 bool ipc_can_read(uint64_t addr, uint64_t size);
@@ -180,6 +187,7 @@ static inline bool ipc_is_command(const O2nIpcCall *c)
 }
 
 /* ipc_am.c */
+void ipc_am_languages(const char *game, const char *console);
 void ipc_am_begin(O2nIpcCall *c, const void *msg, size_t cap);
 void ipc_am_translate(O2nIpcCall *c, void *msg, size_t cap);
 bool ipc_am_scaling(const O2nIpcCall *c, uint32_t cmd, const O2nIpcMsg *m, uint8_t *out,
@@ -198,6 +206,12 @@ void ipc_vib_end(const O2nIpcCall *c, const O2nIpcMsg *resp, uint32_t result, bo
 bool ipc_pl_command(O2nIpcCall *c, void *msg, size_t cap);
 
 /* ipc_fs.c */
+/* Around a request that goes to fsp-srv: true if another one is there already, and then how
+   long it took. */
+bool ipc_fs_enter(void);
+void ipc_fs_leave(uint32_t queued_us);
+void ipc_fs_count(O2nIpcTotals *t);
+uint32_t ipc_fs_take_longest(void); /* microseconds, since the last call */
 void ipc_fs_begin(O2nIpcCall *c, const void *msg);
 void ipc_fs_reply(const O2nIpcCall *c, uint32_t kernel_rc, const O2nIpcMsg *resp,
                   uint32_t result);

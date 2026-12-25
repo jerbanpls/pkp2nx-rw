@@ -74,10 +74,9 @@ enum {
 O2nGateConfig g_o2n_gate;
 O2nStopInfo g_o2n_stop;
 O2nGateStats g_o2n_gate_stats;
-O2nGateSleeps g_o2n_gate_sleeps;
+static O2nGateSleeps g_sleeps;
 O2nGatePhys g_o2n_gate_phys;
-uint64_t g_o2n_frame_tls, g_o2n_feed_tls;
-O2nFrameWaits g_o2n_frame_waits, g_o2n_feed_waits;
+O2nTimedThread g_o2n_frame, g_o2n_feed;
 O2nLockSpin g_o2n_lock_spin;
 uint64_t g_o2n_hid_shmem;
 O2nGateModule g_o2n_self = {.name = "o2n"};
@@ -1225,8 +1224,8 @@ static uint32_t g_traced[0x100];
 
 static void trace(const Call *c)
 {
-    if (g_o2n_gate.svc_trace == O2N_TRACE_OFF ||
-        (count_one(&g_traced[c->n & 0xFF]) >= 4 && g_o2n_gate.svc_trace == O2N_TRACE_FIRST)) {
+    if (g_o2n_gate.trace.svc == O2N_TRACE_OFF ||
+        (count_one(&g_traced[c->n & 0xFF]) >= 4 && g_o2n_gate.trace.svc == O2N_TRACE_FIRST)) {
         return;
     }
     o2n_log(O2N_LOG_INFO, "svc %02x %s @%s (%lx %lx %lx %lx) -> %x %lx%s%s", c->n,
@@ -1681,6 +1680,13 @@ static void svc_exit_thread(Call *c)
     pass_on(c);
 }
 
+O2nGateSleeps o2n_gate_sleeps(void)
+{
+    return (O2nGateSleeps){.yields = get64(&g_sleeps.yields),
+                           .sleeps = get64(&g_sleeps.sleeps),
+                           .sleep_ns = get64(&g_sleeps.sleep_ns)};
+}
+
 /* The values 0, -1 and -2 are yields, which let in threads of equal priority
    only. The game's locks spin with them, which works with as many cores as a
    Switch 2 has; with fewer, the owner of the lock may need the very core that
@@ -1691,10 +1697,10 @@ static void svc_sleep_thread(Call *c)
     static bool told;
     const int64_t ns = (int64_t)c->r[0];
     if (ns > 0) {
-        add64(&g_o2n_gate_sleeps.sleeps, 1);
-        add64(&g_o2n_gate_sleeps.sleep_ns, (uint64_t)ns);
+        add64(&g_sleeps.sleeps, 1);
+        add64(&g_sleeps.sleep_ns, (uint64_t)ns);
     } else {
-        add64(&g_o2n_gate_sleeps.yields, 1);
+        add64(&g_sleeps.yields, 1);
         if (!__atomic_load_n(&told, __ATOMIC_RELAXED) &&
             !__atomic_exchange_n(&told, true, __ATOMIC_RELAXED)) {
             O2N_INFO("game yields (svcSleepThread %ld) are made sleeps of %u us: otherwise a "
@@ -1808,13 +1814,10 @@ static void svc_get_tick(Call *c)
 static void svc_close_handle(Call *c)
 {
     const uint32_t handle = (uint32_t)c->r[0];
-    /* One of several references of the game to a shared fsp-srv session
-       (ipc.c): only the last closes it. */
-    if (o2n_ipc_release_alias(handle)) {
+    if (!o2n_ipc_closing(handle)) {
         c->r[0] = 0;
         return;
     }
-    o2n_ipc_forget(handle);
     threads_forget(handle);
     pass_on(c);
 }
@@ -1840,23 +1843,23 @@ static void svc_connect_port(Call *c)
                  port, waits * WAIT_MS);
     }
     if (succeeded(c)) {
-        o2n_ipc_name_handle((uint32_t)c->r[1], port);
+        o2n_ipc_opened((uint32_t)c->r[1], port);
     }
     O2N_INFO("game ConnectToNamedPort(\"%s\") -> 0x%x", port, (uint32_t)c->r[0]);
 }
 
-/* The longest request since o2n_ipc_frame_longest was last asked. Its parts
+/* The longest request since o2n_gate_take_longest was last asked. Its parts
    are stored one by one, so two that end together may mix. */
 static struct {
     uint64_t ticks;
     uint32_t session, cmd;
 } g_longest;
 
-void o2n_ipc_frame_longest(uint64_t *ticks, uint32_t *handle, uint32_t *cmd)
+O2nGateLongest o2n_gate_take_longest(void)
 {
-    *handle = __atomic_load_n(&g_longest.session, __ATOMIC_RELAXED);
-    *cmd = __atomic_load_n(&g_longest.cmd, __ATOMIC_RELAXED);
-    *ticks = __atomic_exchange_n(&g_longest.ticks, 0, __ATOMIC_ACQ_REL);
+    const uint32_t session = __atomic_load_n(&g_longest.session, __ATOMIC_RELAXED);
+    const uint32_t cmd = __atomic_load_n(&g_longest.cmd, __ATOMIC_RELAXED);
+    return (O2nGateLongest){__atomic_exchange_n(&g_longest.ticks, 0, __ATOMIC_ACQ_REL), session, cmd};
 }
 
 static void note_longest(uint64_t ticks, uint32_t session, uint32_t cmd)
@@ -1880,16 +1883,13 @@ static uint32_t send_own(void *svc, uint32_t session, void *msg, size_t cap)
                                           : svcSendSyncRequest(session);
 }
 
-static void send_to_service(const Call *c, const O2nIpcCall *ipc, uint32_t session)
+static void send_to_service(const Call *c, O2nIpcCall *ipc, uint32_t session)
 {
-    /* The game's clones share one fsp-srv session (ipc.c): requests that queue
-       behind another one are counted. */
-    const bool queued = ipc->fs && o2n_ipc_fs_enter();
     const uint64_t t0 = armGetSystemTick();
     pass_on(c);
     const uint64_t ticks = armGetSystemTick() - t0;
-    if (ipc->fs) {
-        o2n_ipc_fs_leave(queued ? (uint32_t)(armTicksToNs(ticks) / 1000) : 0);
+    if (ipc->queued) {
+        ipc->queued_us = (uint32_t)(armTicksToNs(ticks) / 1000);
     }
     note_longest(ticks, session, ipc->req.cmd);
 }
@@ -1921,18 +1921,8 @@ static void send_request(Call *c, uint32_t session, void *msg, size_t cap)
     uint32_t svc = c->n;
     map_for_ipc(svc, session, msg, cap);
     O2nIpcCall ipc;
-    o2n_ipc_begin(&ipc, session, msg, cap);
-    ipc.send = send_own;
-    ipc.send_ctx = &svc;
-    ipc.trace = g_o2n_gate.ipc_trace;
-    o2n_ipc_translate(&ipc, msg, cap);
-    uint32_t closes[O2N_IPC_MAX_HANDLES], nclose = 0;
-    if (o2n_ipc_local(&ipc, msg, cap, closes, &nclose)) {
-        while (nclose) {
-            const uint32_t handle = closes[--nclose];
-            o2n_ipc_forget(handle);
-            svcCloseHandle(handle);
-        }
+    const O2nIpcSender by = {send_own, &svc, g_o2n_gate.trace.ipc};
+    if (o2n_ipc_request(&ipc, &by, session, msg, cap)) {
         c->r[0] = ipc.local_kernel_rc;
     } else {
         send_to_service(c, &ipc, session);
@@ -1954,11 +1944,10 @@ static void svc_send_request_buffer(Call *c)
 /* The answer arrives later, so it is not traced. */
 static void svc_send_request_async(Call *c)
 {
-    char session[O2N_IPC_NAME_MAX];
-    o2n_ipc_handle_name((uint32_t)c->in[3], session, sizeof(session));
+    const O2nIpcName session = o2n_ipc_name_of((uint32_t)c->in[3]);
     map_for_ipc(c->n, 0, (void *)(uintptr_t)c->in[1], (size_t)c->in[2]);
     pass_on(c);
-    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)", session,
+    O2N_INFO("ipc %s: async request -> 0x%x (what comes back is not logged)", session.text,
              (uint32_t)c->r[0]);
 }
 
@@ -2122,23 +2111,27 @@ static void call_chain(const Call *c, uint64_t at[O2N_FW_DEPTH])
     }
 }
 
-/* A call of a watched thread: its time by kind, and where the longest since
-   the last report came from. The chain is walked only for a new longest. */
+/* The chain is walked only for a new longest. */
+static void keep_longest(O2nLongCall *longest, const Call *c, uint64_t what, uint64_t ticks)
+{
+    if (ticks > __atomic_load_n(&longest->ticks, __ATOMIC_ACQUIRE)) {
+        call_chain(c, longest->from);
+        longest->what = what;
+        __atomic_store_n(&longest->ticks, ticks, __ATOMIC_RELEASE);
+    }
+}
+
+/* A call of a watched thread: its time by kind, and where the longest since the
+   last report came from. */
 static void note_time(O2nFrameWaits *w, const Call *c, uint64_t ticks)
 {
     const uint32_t kind = o2n_fw_kind(c->n);
     add64(&w->ticks[kind], ticks);
     add64(&w->calls[kind], 1);
-    if (kind == O2N_FW_SLEEP && ticks > __atomic_load_n(&w->sleep_longest, __ATOMIC_ACQUIRE)) {
-        call_chain(c, w->sleep_at);
-        w->sleep_asked = (int64_t)c->in[0];
-        __atomic_store_n(&w->sleep_longest, ticks, __ATOMIC_RELEASE);
+    if (kind == O2N_FW_SLEEP) {
+        keep_longest(&w->sleep, c, c->in[0], ticks);
     }
-    if (ticks > __atomic_load_n(&w->longest, __ATOMIC_ACQUIRE)) {
-        call_chain(c, w->longest_at);
-        w->longest_svc = c->n;
-        __atomic_store_n(&w->longest, ticks, __ATOMIC_RELEASE);
-    }
+    keep_longest(&w->any, c, c->n, ticks);
 }
 
 void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)
@@ -2151,8 +2144,8 @@ void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)
     const bool track = g_o2n_gate.lazy && c.n != 0x0A && c.n != 0x28;
     Flight *flight = track ? flight_begin(c.n, in) : NULL;
     const uint64_t tls = tls_base();
-    O2nFrameWaits *watch = tls == get64(&g_o2n_frame_tls)  ? &g_o2n_frame_waits
-                           : tls == get64(&g_o2n_feed_tls) ? &g_o2n_feed_waits
+    O2nFrameWaits *watch = tls == get64(&g_o2n_frame.tls)  ? &g_o2n_frame.waits
+                           : tls == get64(&g_o2n_feed.tls) ? &g_o2n_feed.waits
                                                            : NULL;
     if (watch) {
         const uint64_t t0 = armGetSystemTick();

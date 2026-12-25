@@ -8,8 +8,9 @@
 #include "o2n/peek.h"
 
 /* ---- settings from the profile ---- */
-void o2n_stall_set_dumps(const O2nPeek *p, uint32_t n);
-void o2n_stall_set_samples(uint32_t s1, uint32_t s2);
+/* The memory to add to a report, and the seconds after the first frame at which
+   samples are taken (kept as they are unless both are given, in rising order). */
+void o2n_stall_setup(const O2nPeek *dumps, uint32_t n, const uint32_t sample_s[2]);
 /* ---- running: armed at the first frame, ticked by the service thread ---- */
 void o2n_stall_arm(void);
 void o2n_stall_tick(void);

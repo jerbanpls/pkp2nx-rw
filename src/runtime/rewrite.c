@@ -14,6 +14,17 @@
 
 /* Opcodes, all with their operands zero. Those of the first group are the 32-bit
    form: bit 31 (SF) makes them work on x registers. */
+/* what classify() says of an instruction that is not replaced */
+enum { NOT_REPLACED = -1, UNSUPPORTED = -2 };
+
+/* room for one stub */
+typedef struct {
+    uint32_t *out; /* writable */
+    size_t cap;    /* in words */
+    uint64_t addr; /* where it will run */
+    size_t used;   /* by the stub; more than cap: it did not fit */
+} StubRoom;
+
 enum {
     OP_ADD = 0x0B000000,
     OP_BIC = 0x0A200000,
@@ -396,43 +407,43 @@ typedef struct {
 /* In groups, and k_group_of says by a word's highest byte which group can have a
    rule for it: a text has millions of words, and most need no look at the rules. */
 static const Rule k_immediate[] = {
-    {0x7FC0C000u, 0x51800000u, O2N_SITE_UNSUPPORTED}, /* subg */
+    {0x7FC0C000u, 0x51800000u, UNSUPPORTED}, /* subg */
 };
 static const Rule k_system[] = {
     {0xFFE0001Fu, 0xD4000001u, O2N_SITE_SVC},
     {0xFFFFFFFFu, 0xD50330FFu, O2N_SITE_NOP}, /* sb */
     /* mrs of CNTPCT_EL0 and CNTVCT_EL0; one into xzr needs no scaling */
-    {0xFFFFFFFFu, 0xD53BE03Fu, O2N_SITE_NONE},
-    {0xFFFFFFFFu, 0xD53BE05Fu, O2N_SITE_NONE},
+    {0xFFFFFFFFu, 0xD53BE03Fu, NOT_REPLACED},
+    {0xFFFFFFFFu, 0xD53BE05Fu, NOT_REPLACED},
     {0xFFFFFFE0u, 0xD53BE020u, O2N_SITE_TICK},
     {0xFFFFFFE0u, 0xD53BE040u, O2N_SITE_TICK},
 };
 static const Rule k_to_register[] = { /* with pointer authentication */
     {0xFFFFFBFFu, 0xD65F0BFFu, O2N_SITE_RET_PAC},     /* retaa, retab */
     {0xFEDFF800u, 0xD61F0800u, O2N_SITE_RET_PAC},     /* braa, blraa and their kin */
-    {0xFFFFFBFFu, 0xD69F0BFFu, O2N_SITE_UNSUPPORTED}, /* eretaa, eretab */
+    {0xFFFFFBFFu, 0xD69F0BFFu, UNSUPPORTED}, /* eretaa, eretab */
 };
 static const Rule k_data[] = {
     {0xFFFFC000u, 0xDAC10000u, O2N_SITE_NOP},         /* pacia .. autdzb */
     {0xFFFFFBE0u, 0xDAC143E0u, O2N_SITE_NOP},         /* xpaci, xpacd */
-    {0xFFE0FC00u, 0x9AC03000u, O2N_SITE_UNSUPPORTED}, /* pacga */
-    {0xFFE0F800u, 0x9AC01000u, O2N_SITE_UNSUPPORTED}, /* irg, gmi */
+    {0xFFE0FC00u, 0x9AC03000u, UNSUPPORTED}, /* pacga */
+    {0xFFE0F800u, 0x9AC01000u, UNSUPPORTED}, /* irg, gmi */
 };
 static const Rule k_exclusive[] = {
     {0x3FA07C00u, 0x08A07C00u, O2N_SITE_LSE},         /* cas */
-    {0xBFA17C00u, 0x08217C00u, O2N_SITE_UNSUPPORTED}, /* casp of an odd rs */
-    {0xBFA07C01u, 0x08207C01u, O2N_SITE_UNSUPPORTED}, /* and of an odd rt */
+    {0xBFA17C00u, 0x08217C00u, UNSUPPORTED}, /* casp of an odd rs */
+    {0xBFA07C01u, 0x08207C01u, UNSUPPORTED}, /* and of an odd rt */
     {0xBFA07C00u, 0x08207C00u, O2N_SITE_LSE},         /* casp */
 };
 static const Rule k_memory[] = {
     {0x3F208C00u, 0x38200000u, O2N_SITE_LSE},         /* ldadd .. ldumin */
     {0x3F20FC00u, 0x38208000u, O2N_SITE_LSE},         /* swp */
     {0x3FFFFC00u, 0x38BFC000u, O2N_SITE_RCPC},        /* ldapr */
-    {0x3F200C00u, 0x38200000u, O2N_SITE_UNSUPPORTED}, /* the rest of that group */
-    {0xFF200400u, 0xF8200400u, O2N_SITE_UNSUPPORTED}, /* ldraa, ldrab */
+    {0x3F200C00u, 0x38200000u, UNSUPPORTED}, /* the rest of that group */
+    {0xFF200400u, 0xF8200400u, UNSUPPORTED}, /* ldraa, ldrab */
     {0xFFE00C00u, 0xD9200800u, O2N_SITE_NOP},         /* stg */
-    {0xFF200000u, 0xD9200000u, O2N_SITE_UNSUPPORTED}, /* its kin */
-    {0x3F200C00u, 0x19000000u, O2N_SITE_UNSUPPORTED}, /* ldapur, stlur */
+    {0xFF200000u, 0xD9200000u, UNSUPPORTED}, /* its kin */
+    {0x3F200C00u, 0x19000000u, UNSUPPORTED}, /* ldapur, stlur */
 };
 enum { NO_RULES, IMMEDIATE, SYSTEM, TO_REGISTER, DATA, EXCLUSIVE, MEMORY };
 #define RULES(list) {list, O2N_ARRAY_SIZE(list)}
@@ -454,22 +465,22 @@ static const uint8_t k_group_of[256] = {
     [0x19] = MEMORY, [0x59] = MEMORY, [0x99] = MEMORY, [0xD9] = MEMORY,
 };
 
-int o2n_rewrite_classify(uint32_t insn, const O2nRewriteOptions *opt) {
+static int classify(uint32_t insn, const O2nRewriteOptions *opt) {
     const unsigned group = k_group_of[insn >> 24];
     if (group == NO_RULES)
-        return O2N_SITE_NONE;
+        return NOT_REPLACED;
     const Rule *rule = k_groups[group].rules, *const end = rule + k_groups[group].count;
     while (rule != end && (insn & rule->mask) != rule->bits)
         rule++;
-    const int kind = rule != end ? rule->kind : O2N_SITE_NONE;
+    const int kind = rule != end ? rule->kind : NOT_REPLACED;
     if (kind == O2N_SITE_TICK && !(opt != NULL && opt->scale_ticks))
-        return O2N_SITE_NONE;
+        return NOT_REPLACED;
     return kind;
 }
 
 /* For the kinds that one word replaces: the same without pointer authentication,
    ldar for ldapr (stronger, and ARMv8.0 has it), nop for a hint. */
-uint32_t o2n_rewrite_inplace(uint32_t i) {
+static uint32_t in_place(uint32_t i) {
     const uint32_t rn = RN(field(i, 5, 5));
     if ((i & 0xFFFFFBFFu) == 0xD65F0BFFu) /* retaa, retab */
         return OP_RET | RN(30u);
@@ -485,14 +496,11 @@ static const uint8_t k_stub_words[O2N_SITE_KINDS] = {
     [O2N_SITE_LSE] = 24, [O2N_SITE_SVC] = 10, [O2N_SITE_TICK] = 8,
 };
 
-size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt) {
-    const int kind = o2n_rewrite_classify(insn, opt);
-    return kind < 0 ? 0u : k_stub_words[kind];
-}
-
-long o2n_rewrite_emit(O2nStubRoom *room, uint32_t insn, uint64_t site_addr,
+/* Writes the stub of the instruction at site_addr. Returns the word that the site has to
+   branch to, or below 0: no room, out of a branch's reach, or not a kind with a stub. */
+static long emit_stub(StubRoom *room, uint32_t insn, uint64_t site_addr,
                       const O2nRewriteOptions *opt) {
-    const int kind = o2n_rewrite_classify(insn, opt);
+    const int kind = classify(insn, opt);
     const uint64_t ret = site_addr + 4u;
     Stub s = {.out = room->out, .cap = room->cap, .base = room->addr};
     size_t entry = 0;
@@ -518,7 +526,7 @@ void o2n_rewrite_scan(const uint32_t *text, size_t words,
                       const O2nRewriteOptions *opt, O2nRewriteStats *st) {
     *st = (O2nRewriteStats){0};
     for (const uint32_t *at = text; at != text + words; at++) {
-        const int kind = o2n_rewrite_classify(*at, opt);
+        const int kind = classify(*at, opt);
         if (kind >= 0) {
             st->sites[kind]++;
             st->patch_words += k_stub_words[kind];
@@ -526,7 +534,7 @@ void o2n_rewrite_scan(const uint32_t *text, size_t words,
         if (kind == O2N_SITE_SVC) {
             const uint32_t number = field(*at, 5, 8);
             st->svc_seen[number / 8u] |= (uint8_t)(1u << number % 8u);
-        } else if (kind == O2N_SITE_UNSUPPORTED && st->unsupported++ == 0u) {
+        } else if (kind == UNSUPPORTED && st->unsupported++ == 0u) {
             st->first_unsupported_insn = *at;
             st->first_unsupported_off = (uint32_t)((at - text) * 4);
         }
@@ -538,10 +546,10 @@ void o2n_rewrite_scan(const uint32_t *text, size_t words,
 static bool divert(O2nRewriteTarget *t, const O2nRewriteOptions *opt, size_t k, char *err,
                    size_t errsz) {
     const uint64_t site = t->text_addr + 4u * (uint64_t)k;
-    O2nStubRoom room = {.out = t->patch + t->patch_used,
+    StubRoom room = {.out = t->patch + t->patch_used,
                         .cap = t->patch_cap - t->patch_used,
                         .addr = t->patch_addr + 4u * (uint64_t)t->patch_used};
-    const long entry = o2n_rewrite_emit(&room, t->text[k], site, opt);
+    const long entry = emit_stub(&room, t->text[k], site, opt);
     if (entry < 0) {
         o2n_snprintf(err, errsz, "cannot emit stub for %08x at text+0x%zx (%s)", t->text[k], k * 4u,
                      room.used > room.cap ? "patch area full" : "out of branch range");
@@ -561,12 +569,12 @@ static bool divert(O2nRewriteTarget *t, const O2nRewriteOptions *opt, size_t k, 
 static bool replace(O2nRewriteTarget *t, const O2nRewriteOptions *opt, size_t k, char *err,
                     size_t errsz) {
     uint32_t *const word = t->text + k;
-    const int kind = o2n_rewrite_classify(*word, opt);
+    const int kind = classify(*word, opt);
     if (kind < 0)
         return true;
     if (k_stub_words[kind] != 0u)
         return divert(t, opt, k, err, errsz);
-    *word = o2n_rewrite_inplace(*word);
+    *word = in_place(*word);
     return true;
 }
 
@@ -587,13 +595,4 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt,
         return -1;
     st->patch_words = t->patch_used - before;
     return 0;
-}
-
-const char *o2n_site_kind_name(int kind) {
-    /* from the lowest number on, which is that of unsupported */
-    static const char *const names[] = {
-        "unsupported", "none", "ret_pac", "nop", "rcpc", "lse", "svc", "tick",
-    };
-    const unsigned at = (unsigned)(kind - O2N_SITE_UNSUPPORTED);
-    return names[at < O2N_ARRAY_SIZE(names) ? at : 1u];
 }

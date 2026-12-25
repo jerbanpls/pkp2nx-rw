@@ -189,25 +189,29 @@ static uint32_t still_event(bool signaled)
 void boot_apply_ipc(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    o2n_ipc_reset();
     o2n_ro_setup(&(O2nRoPlan){
-        .opt = &g_boot.opt,
+        .opt = g_boot.opt,
         .patches = {g_boot.nro_patches, g_boot.nro_patch_n},
         .text = boot_text,
         .game_log = {gi->game_log, gi->game_log_count},
         .probes = {g_boot.probes, g_boot.probe_n},
     });
-    o2n_ipc_set_language(gi->language);
-    o2n_ipc_set_system_language(g_boot.cfg->system_language ? console_language() : NULL);
-    o2n_ipc_set_vibration_gain(gi->vibration_gain ? gi->vibration_gain : 100);
-    o2n_ipc_set_local_comm_id(wireless_id(gi->local_comm_id));
-    o2n_ipc_set_readable(o2n_gate_readable);
-    o2n_ipc_set_writable(o2n_gate_writable);
-    o2n_ipc_set_scratch(o2n_gpu_arena_alloc, scratch_free);
-    o2n_ipc_set_commit(o2n_gate_commit);
-    o2n_ipc_set_clock(uptime_ms);
-    o2n_ipc_set_focus_hook(focus_changed);
-    o2n_ipc_set_event_maker(still_event);
+    o2n_ipc_start(&(O2nIpcHost){
+        .readable = o2n_gate_readable,
+        .writable = o2n_gate_writable,
+        .commit = o2n_gate_commit,
+        .borrow = o2n_gpu_arena_alloc,
+        .give_back = scratch_free,
+        .close = svcCloseHandle,
+        .make_event = still_event,
+        .ro = o2n_ro_answer,
+        .uptime_ms = uptime_ms,
+        .focus_changed = focus_changed,
+        .language = gi->language,
+        .system_language = g_boot.cfg->system_language ? console_language() : NULL,
+        .rumble = gi->vibration_gain,
+        .local_comm_id = wireless_id(gi->local_comm_id),
+    });
     if (gi->language[0]) {
         PROFILE("the game is told its language is %s (language)", gi->language);
     }
@@ -509,8 +513,7 @@ static void apply_textures(void)
 static void apply_probes(void)
 {
     const O2nGameInfo *gi = g_boot.gi;
-    o2n_stall_set_dumps(gi->stall_dump, gi->stall_dump_count);
-    o2n_stall_set_samples(gi->stall_sample_s[0], gi->stall_sample_s[1]);
+    o2n_stall_setup(gi->stall_dump, gi->stall_dump_count, gi->stall_sample_s);
     if (gi->stall_sample_s[0]) {
         PROFILE("stall samples %u s and %u s after the first frame (stall_samples)",
                 gi->stall_sample_s[0], gi->stall_sample_s[1]);
@@ -690,8 +693,8 @@ void boot_apply_gate(void)
     g->heap_base = heap;
     g->heap_reserve = reserve;
     g->own_bytes = g_boot.record ? O2N_VIDEO_CAPTURE_BYTES : 0;
-    g->svc_trace = cfg->svc_trace;
-    g->ipc_trace = cfg->ipc_trace;
+    g->trace.svc = cfg->svc_trace;
+    g->trace.ipc = cfg->ipc_trace;
     g->retry_stop = cfg->retry_stop;
     O2N_INFO("game stack at 0x%lx, game heap starts 0x%lx into the heap", LU(g_boot.stack_dst),
              LU(reserve));

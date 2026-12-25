@@ -44,7 +44,7 @@ static uint32_t open_service(const O2nIpcCall *c, void *msg, size_t cap, const c
 {
     const uint32_t sm = ipc_sess_sm();
     O2nIpcMsg r;
-    if (!sm || !c->send || cap < 16) {
+    if (!sm || !c->by.send || cap < 16) {
         O2N_ERR("ipc %s: cannot open %s: %s", c->name, name,
                 sm ? "no send function (not on the gate)" : "no sm: session of the game is known");
         return O2N_IPC_RC_UNKNOWN_COMMAND;
@@ -54,11 +54,11 @@ static uint32_t open_service(const O2nIpcCall *c, void *msg, size_t cap, const c
     o2n_wr32(b, 16 + 1); /* TIPC GetServiceHandle, which sm takes since 12.0.0 */
     o2n_wr32(b + 4, 2);
     o2n_memcpy(b + 8, name, o2n_strnlen(name, 8));
-    const uint32_t rc = ipc_call(c, sm, msg, cap, O2N_IPC_RESPONSE_TIPC, &r);
+    const uint32_t rc = ipc_call(c, sm, msg, cap, true, &r);
     if (rc) {
         return rc;
     }
-    if (!r.num_move || r.num_copy + r.num_move > O2N_IPC_MAX_HANDLES) {
+    if (!r.num_move || r.num_copy + r.num_move > O2N_ARRAY_SIZE(r.handles)) {
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
     *session = r.handles[r.num_copy];
@@ -80,7 +80,7 @@ bool ipc_aud_command(O2nIpcCall *c, void *msg, size_t cap)
     }
     c->local = true;
     if (session) {
-        o2n_ipc_name_handle(session, child);
+        o2n_ipc_opened(session, child);
     }
     if (!ipc_once(&g_aud_told, 1u << (cmd < 30 ? cmd : 30)) && !a.result) {
         return true;
@@ -153,17 +153,10 @@ static void rev_log(const O2nIpcCall *c, uint32_t bit, const char *where, char d
 #define POOL_BYTES 0x20u
 #define POOL_ATTACH 4u
 
-static uint32_t (*g_commit)(uint64_t addr, uint64_t size);
-
-void o2n_ipc_set_commit(uint32_t (*fn)(uint64_t addr, uint64_t size))
-{
-    g_commit = fn;
-}
-
 static void map_pools(const O2nIpcCall *c, uint64_t addr, uint64_t size)
 {
     static uint32_t lines;
-    if (!g_commit || !ipc_can_read(addr, UPDATE_HEADER)) {
+    if (!g_ipc_host.commit || !ipc_can_read(addr, UPDATE_HEADER)) {
         return;
     }
     const uint8_t *update = (const uint8_t *)(uintptr_t)addr;
@@ -178,7 +171,7 @@ static void map_pools(const O2nIpcCall *c, uint64_t addr, uint64_t size)
         if (o2n_rd32(pool + 16) != POOL_ATTACH || !len || base + len < base) {
             continue;
         }
-        const uint32_t rc = g_commit(base, len);
+        const uint32_t rc = g_ipc_host.commit(base, len);
         if (ipc_few(&lines, 8)) {
             O2N_INFO("ipc %s command %u: memory pool [0x%llx, +0x%llx) to attach, mapped "
                      "first for the audio DSP -> 0x%x",
@@ -247,15 +240,7 @@ void ipc_aud_translate(O2nIpcCall *c, void *msg, size_t cap)
 #define ALBUM_H 720u
 #define ALBUM_BYTES (ALBUM_W * ALBUM_H * 4u)
 
-static void *(*g_scratch_alloc)(size_t align, size_t size);
-static void (*g_scratch_free)(void *p);
 static uint32_t g_caps_told;
-
-void o2n_ipc_set_scratch(void *(*alloc)(size_t align, size_t size), void (*release)(void *p))
-{
-    g_scratch_alloc = alloc;
-    g_scratch_free = release;
-}
 
 /* A pixel's four bytes in four 16-bit lanes, and back with each lane (at most
    9 * 255) divided by 9, rounded. 7282 / 65536 is 1/9 closely enough for that
@@ -292,7 +277,7 @@ static void album_row(uint8_t *out, const uint8_t *two, const uint8_t *one)
 
 /* 1920x1080 to 1280x720: every album pixel is the average of the 1.5 x 1.5
    pixels it covers. */
-void o2n_ipc_album_scale(const uint8_t *src, uint8_t *dst)
+static void album_scale(const uint8_t *src, uint8_t *dst)
 {
     const size_t in = BIG_W * 4u, out = ALBUM_W * 4u;
     for (uint32_t k = 0; k < ALBUM_H / 2; k++, src += 3 * in, dst += 2 * out) {
@@ -309,9 +294,9 @@ static void *album_copy(const IpcBuf *pic, const char **why)
     } else if (!ipc_can_read(pic->addr, BIG_BYTES)) {
         *why = "not readable";
     } else {
-        void *copy = g_scratch_alloc ? g_scratch_alloc(0x1000, ALBUM_BYTES) : NULL;
+        void *copy = g_ipc_host.borrow ? g_ipc_host.borrow(0x1000, ALBUM_BYTES) : NULL;
         if (copy) {
-            o2n_ipc_album_scale((const uint8_t *)(uintptr_t)pic->addr, copy);
+            album_scale((const uint8_t *)(uintptr_t)pic->addr, copy);
             return copy;
         }
         *why = "no scratch memory";
@@ -397,8 +382,8 @@ void ipc_caps_translate(O2nIpcCall *c, void *msg, size_t cap)
 
 void ipc_caps_done(O2nIpcCall *c)
 {
-    if (c->scratch && g_scratch_free) {
-        g_scratch_free(c->scratch);
+    if (c->scratch && g_ipc_host.give_back) {
+        g_ipc_host.give_back(c->scratch);
     }
     c->scratch = NULL;
 }
@@ -420,18 +405,8 @@ typedef struct {
     uint32_t n;
 } VibBufs;
 
-static uint32_t g_vib_gain = 100; /* percent */
 static uint32_t g_vib_lines, g_vib_calls;
 static bool g_vib_trace;
-
-void o2n_ipc_set_vibration_gain(uint32_t percent)
-{
-    g_vib_gain = percent ? percent : 100;
-    if (g_vib_gain != 100) {
-        O2N_INFO("vibration: rumble strength x%u.%02u (vibration_gain %u%%), capped at full",
-                 g_vib_gain / 100, g_vib_gain % 100, g_vib_gain);
-    }
-}
 
 /* A float times the gain, at most 1.0, in integers (no FP register may be
    used here). Zero, negative, tiny and non-finite values stay. */
@@ -442,7 +417,7 @@ static void vib_scale(uint8_t *at)
     if (e == 0 || e >= 0xFF) {
         return;
     }
-    uint64_t m = (uint64_t)((w & 0x7FFFFFu) | 0x800000u) * g_vib_gain / 100;
+    uint64_t m = (uint64_t)((w & 0x7FFFFFu) | 0x800000u) * g_ipc_host.rumble / 100;
     for (; m >= 0x1000000u; m >>= 1) {
         e++;
     }
@@ -500,7 +475,7 @@ static void vib_log(uint32_t cmd, const uint8_t *handles, const uint8_t *values,
 /* While the request's arguments are still in msg. */
 void ipc_vib_begin(const O2nIpcCall *c, void *msg, size_t cap)
 {
-    const bool gain = g_vib_gain != 100 && c->svc == IPC_SVC_HID;
+    const bool gain = g_ipc_host.rumble != 100 && c->svc == IPC_SVC_HID;
     const bool trace = __atomic_load_n(&g_vib_trace, __ATOMIC_RELAXED);
     if ((!gain && !trace) || !ipc_is_command(c)) {
         return;
@@ -578,7 +553,7 @@ static uint32_t font_word(const O2nIpcCall *c, void *msg, size_t cap, uint32_t c
 {
     O2nIpcMsg r;
     ipc_ask(msg, 4, cmd, &type);
-    const uint32_t rc = ipc_call(c, c->handle, msg, cap, O2N_IPC_RESPONSE_CMIF, &r);
+    const uint32_t rc = ipc_call(c, c->handle, msg, cap, false, &r);
     if (rc) {
         return rc;
     }
@@ -592,7 +567,7 @@ static uint32_t font_word(const O2nIpcCall *c, void *msg, size_t cap, uint32_t c
 static uint32_t font_ask(const O2nIpcCall *c, void *msg, size_t cap, uint32_t type, Font *f)
 {
     *f = (Font){0};
-    if (!c->send || cap < 0x40) {
+    if (!c->by.send || cap < 0x40) {
         return O2N_IPC_RC_UNKNOWN_COMMAND;
     }
     uint32_t rc = font_word(c, msg, cap, 1, type, &f->loaded);
@@ -618,10 +593,10 @@ static bool font_memory(const O2nIpcCall *c, void *msg, size_t cap)
     uint32_t handle = 0, rc = O2N_IPC_RC_UNKNOWN_COMMAND;
     uint8_t size[4];
     o2n_wr32(size, FONT_MEMORY);
-    if (c->send && cap >= 0x40) {
+    if (c->by.send && cap >= 0x40) {
         O2nIpcMsg r;
         ipc_ask(msg, 4, 4, NULL);
-        rc = ipc_call(c, c->handle, msg, cap, O2N_IPC_RESPONSE_CMIF, &r);
+        rc = ipc_call(c, c->handle, msg, cap, false, &r);
         if (!rc && !r.num_copy) {
             rc = O2N_IPC_RC_UNKNOWN_COMMAND;
         }

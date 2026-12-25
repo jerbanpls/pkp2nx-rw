@@ -115,40 +115,46 @@ static void log_storage(const O2nIpcCall *c, const char *what)
    as the format of their entries on a Switch 2 is not known. The bytes 0x48c
    to 0x4b3 stay as they are: the SDK reads its dictionary count at 0x48c again
    after this storage was sent. */
-bool o2n_ipc_kbd_config_fix(uint8_t *cfg, uint64_t size, O2nKbdFix *f)
+#define KEYBOARD_BYTES 0x530u
+
+typedef struct {
+    uint8_t newline, utf8, blur, text_check;
+    uint32_t text_off, text_len; /* the text it starts with */
+    uint32_t dict_entries;
+} Keyboard;
+
+/* Moves the fields; returns what they were, for the log. */
+static Keyboard keyboard_to_switch1(uint8_t cfg[KEYBOARD_BYTES])
 {
-    if (size != O2N_KBD_GEN2_SIZE) {
-        return false;
-    }
-    *f = (O2nKbdFix){.newline = cfg[0x1b],
-                     .utf8 = cfg[0x3aa],
-                     .blur = cfg[0x3ab],
-                     .text_off = o2n_rd32(cfg + 0x3bc),
-                     .text_len = o2n_rd32(cfg + 0x3c0),
-                     .dict_entries = o2n_rd32(cfg + 0x3c8),
-                     .text_check = cfg[0x48d]};
+    const Keyboard was = {.newline = cfg[0x1b],
+                          .utf8 = cfg[0x3aa],
+                          .blur = cfg[0x3ab],
+                          .text_check = cfg[0x48d],
+                          .text_off = o2n_rd32(cfg + 0x3bc),
+                          .text_len = o2n_rd32(cfg + 0x3c0),
+                          .dict_entries = o2n_rd32(cfg + 0x3c8)};
     const uint8_t no_cancel = cfg[0x48e], trigger = cfg[0x48f];
     uint8_t grouping[0x20];
     o2n_memcpy(grouping, cfg + 0x490, sizeof(grouping));
 
     o2n_memset(cfg + 0x3bc, 0, 0x3d4 - 0x3bc);
-    cfg[0x3bc] = f->newline;
-    cfg[0x3bd] = f->utf8;
-    cfg[0x3be] = f->blur;
-    o2n_wr32(cfg + 0x3c0, f->text_off);
-    o2n_wr32(cfg + 0x3c4, f->text_len);
+    cfg[0x3bc] = was.newline;
+    cfg[0x3bd] = was.utf8;
+    cfg[0x3be] = was.blur;
+    o2n_wr32(cfg + 0x3c0, was.text_off);
+    o2n_wr32(cfg + 0x3c4, was.text_len);
     o2n_memcpy(cfg + 0x3d4, grouping, sizeof(grouping));
     o2n_memset(cfg + 0x4b4, 0, 0x4c4 - 0x4b4);
     cfg[0x4b5] = no_cancel;
     cfg[0x4c3] = trigger;
-    return true;
+    return was;
 }
 
 /* The keyboard's settings are changed in the game's buffer, before am reads
    them: it is a copy the SDK made for this call. */
 static void fix_keyboard(const O2nIpcCall *c)
 {
-    if (g_applet != SWKBD_S2 || c->buf_off || c->buf_size != O2N_KBD_GEN2_SIZE) {
+    if (g_applet != SWKBD_S2 || c->buf_off || c->buf_size != KEYBOARD_BYTES) {
         return;
     }
     if (!ipc_can_write(c->buf_addr, c->buf_size)) {
@@ -159,8 +165,7 @@ static void fix_keyboard(const O2nIpcCall *c)
         }
         return;
     }
-    O2nKbdFix f;
-    o2n_ipc_kbd_config_fix((uint8_t *)(uintptr_t)c->buf_addr, c->buf_size, &f);
+    const Keyboard f = keyboard_to_switch1((uint8_t *)(uintptr_t)c->buf_addr);
     if (applet_line()) {
         O2N_INFO("applet 0x%x: keyboard configuration from the Switch 2 layout: UTF-8 output %u, "
                  "new line %u, blurred background %u, initial text at 0x%x length %u, text "
@@ -380,17 +385,12 @@ static void set_lang(char out[8], const char *code)
     g_lang_told = 0;
 }
 
-void o2n_ipc_set_language(const char *code)
+void ipc_am_languages(const char *game, const char *console)
 {
-    set_lang(g_lang, code);
+    set_lang(g_lang, game);
+    set_lang(g_sys_lang, console);
 }
 
-void o2n_ipc_set_system_language(const char *code)
-{
-    set_lang(g_sys_lang, code);
-}
-
-/* GetDesiredLanguage's answer: 8 bytes of text, padded with zeros. */
 static void fix_language(uint8_t *code)
 {
     char console[9] = "";
@@ -464,24 +464,12 @@ void ipc_am_reply(const O2nIpcCall *c, void *msg, const O2nIpcMsg *resp, uint32_
    matched with HOME, the Capture button, a dock change or an exit request. */
 #define AM_LINES 64u
 
-static uint64_t (*g_clock_ms)(void);
-static void (*g_focus_hook)(int focus);
 static uint32_t g_am_lines;
 static int g_focus = -1, g_op_mode = -1, g_perf_mode = -1;
 
-void o2n_ipc_set_clock(uint64_t (*ms)(void))
+bool o2n_ipc_docked(void)
 {
-    g_clock_ms = ms;
-}
-
-void o2n_ipc_set_focus_hook(void (*fn)(int focus))
-{
-    g_focus_hook = fn;
-}
-
-int o2n_ipc_operation_mode(void)
-{
-    return __atomic_load_n(&g_op_mode, __ATOMIC_RELAXED);
+    return __atomic_load_n(&g_op_mode, __ATOMIC_RELAXED) == 1;
 }
 
 static const char *message_name(uint32_t m)
@@ -527,7 +515,7 @@ static void note_state(uint32_t cmd, const O2nIpcMsg *resp)
 {
     const uint32_t word = o2n_rd32(resp->payload);
     const int byte = resp->payload[0];
-    const unsigned long up = LU(g_clock_ms ? g_clock_ms() : 0);
+    const unsigned long up = LU(g_ipc_host.uptime_ms ? g_ipc_host.uptime_ms() : 0);
     switch (cmd) {
     case 1: /* ReceiveMessage */
         if (ipc_few(&g_am_lines, AM_LINES)) {
@@ -554,8 +542,8 @@ static void note_state(uint32_t cmd, const O2nIpcMsg *resp)
         if (ipc_few(&g_am_lines, AM_LINES)) {
             O2N_INFO("am: focus state %d (%s) at uptime %lu ms", byte, focus_name(byte), up);
         }
-        if (g_focus_hook) {
-            g_focus_hook(byte);
+        if (g_ipc_host.focus_changed) {
+            g_ipc_host.focus_changed(byte);
         }
         break;
     default:

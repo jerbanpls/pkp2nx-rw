@@ -10,7 +10,7 @@
 
 static bool docked(void)
 {
-    return o2n_ipc_operation_mode() == 1;
+    return o2n_ipc_docked();
 }
 
 /* Brings the picture's size (w->width, w->height: what a present fills; 0 at

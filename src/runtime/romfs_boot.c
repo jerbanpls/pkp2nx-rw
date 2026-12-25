@@ -552,7 +552,7 @@ static bool game_start(const O2nRomfsBoot *b) {
         list.e[i].path = NULL; /* the names stay, for the log and files opened late */
     romfs_list_free(&list);
     if (ok) {
-        o2n_ipc_set_rom_storage(mount_storage(&g_game, 0u));
+        o2n_ipc_serve_rom(mount_storage(&g_game, 0u));
         game_tell(list.packed, (uint32_t)later, armTicksToNs(armGetSystemTick() - from) / 1000000u);
     }
     return ok;

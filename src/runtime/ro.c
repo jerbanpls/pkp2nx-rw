@@ -41,9 +41,9 @@
 
 /* What nro.c keeps. The parts that no boot changes are here from the start. */
 static O2nRo g_ro = {
-    .hooks = g_o2n_gfx_hooks,
-    .game_log_target = (uintptr_t)&o2n_game_log_entry,
-    .probe_target = (uintptr_t)&o2n_probe_entry,
+    .by_name.at = g_o2n_gfx_hooks,
+    .enter.game_log = (uintptr_t)&o2n_game_log_entry,
+    .enter.probes = (uintptr_t)&o2n_probe_entry,
 };
 
 static uint64_t ms_since(u64 begun)
@@ -53,22 +53,19 @@ static uint64_t ms_since(u64 begun)
 
 /* --- the game's memory ----------------------------------------------------------- */
 
-static uint32_t sys_commit(void *ctx, uint64_t addr, uint64_t size)
+static uint32_t sys_commit(O2nRoRange r)
 {
-    (void)ctx;
-    return o2n_gate_commit(addr, size);
+    return o2n_gate_commit(r.addr, r.size);
 }
 
-static void sys_hold(void *ctx, uint64_t a, uint64_t a_size, uint64_t b, uint64_t b_size)
+static void sys_hold(O2nRoRange image, O2nRoRange bss)
 {
-    (void)ctx;
-    o2n_gate_hold(a, a_size, b, b_size);
+    o2n_gate_hold(image.addr, image.size, bss.addr, bss.size);
 }
 
-static bool sys_readable(void *ctx, uint64_t addr, uint64_t size)
+static bool sys_readable(O2nRoRange r)
 {
-    (void)ctx;
-    return o2n_gate_readable(addr, size);
+    return o2n_gate_readable(r.addr, r.size);
 }
 
 /* The heap shown as an alias is module code to the kernel, not heap. */
@@ -80,14 +77,13 @@ static bool is_heap(const MemoryInfo *block, uint64_t at)
 
 /* The kernel makes code only of plain memory, and its refusal would not say
    which part of the range was not. */
-static bool sys_plain(void *ctx, uint64_t addr, uint64_t size)
+static bool sys_plain(O2nRoRange r)
 {
     static uint32_t told;
-    const uint64_t end = addr + size;
+    const uint64_t end = r.addr + r.size;
     MemoryInfo block;
     u32 page;
-    (void)ctx;
-    for (uint64_t at = addr; at < end; at = block.addr + block.size) {
+    for (uint64_t at = r.addr; at < end; at = block.addr + block.size) {
         if (R_FAILED(svcQueryMemory(&block, &page, at))) {
             return false;
         }
@@ -108,17 +104,16 @@ static bool sys_plain(void *ctx, uint64_t addr, uint64_t size)
 
 /* --- memory of our own, and the helpers ------------------------------------------ */
 
-static void sys_sha256(void *ctx, const void *data, uint64_t size, uint8_t out[32])
+static void sys_digest(O2nRoRange r, uint8_t out[32])
 {
-    (void)ctx;
-    sha256CalculateHash(out, data, size); /* with the processor's SHA instructions */
+    /* with the processor's SHA instructions */
+    sha256CalculateHash(out, (const void *)(uintptr_t)r.addr, r.size);
 }
 
 /* For code of ours: whole pages, because it is mapped, and nothing old in it. */
-static void *sys_alloc(void *ctx, uint64_t size)
+static void *sys_code_pages(uint64_t size)
 {
     void *pages = memalign(O2N_RO_PAGE, size);
-    (void)ctx;
     if (pages) {
         return memset(pages, 0, size);
     }
@@ -129,24 +124,22 @@ static void *sys_alloc(void *ctx, uint64_t size)
     return NULL;
 }
 
-static void sys_release(void *ctx, void *pages)
-{
-    (void)ctx;
-    free(pages);
-}
-
 /* --- mapping --------------------------------------------------------------------- */
 
-/* Held from find to map: no other thread of ours may take the range between. */
-static void sys_lock(void *ctx, bool on)
+/* Held from the search to the mapping: no other thread of ours may take the range
+   between. */
+static void sys_claim(void)
 {
-    (void)ctx;
-    (on ? virtmemLock : virtmemUnlock)();
+    virtmemLock();
 }
 
-static uint64_t sys_find(void *ctx, uint64_t size)
+static void sys_settle(void)
 {
-    (void)ctx;
+    virtmemUnlock();
+}
+
+static uint64_t sys_room(uint64_t size)
+{
     return (uint64_t)(uintptr_t)virtmemFindCodeMemory(size, FIND_GUARD);
 }
 
@@ -159,47 +152,44 @@ static void show_again(uint64_t src, uint64_t from, uint64_t size)
     }
 }
 
-static uint32_t sys_map(void *ctx, uint64_t dst, uint64_t src, uint64_t size)
+static uint32_t sys_show(O2nRoAlias a)
 {
     Handle self;
     uint32_t rc = o2n_own_process(&self);
-    (void)ctx;
     if (!self) {
         return rc;
     }
-    const O2nHeapHidden lent = o2n_heap_lend(src, size);
+    const O2nHeapHidden lent = o2n_heap_lend(a.src.addr, a.src.size);
     const uint64_t from = lent.at;
     rc = lent.rc;
     if (from) {
-        rc = svcMapProcessCodeMemory(self, dst, from, size);
+        rc = svcMapProcessCodeMemory(self, a.dst, from, a.src.size);
         if (R_FAILED(rc)) {
-            show_again(src, from, size);
+            show_again(a.src.addr, from, a.src.size);
         }
     }
     return rc;
 }
 
-static uint32_t sys_unmap(void *ctx, uint64_t dst, uint64_t src, uint64_t size)
+static uint32_t sys_hide(O2nRoAlias a)
 {
-    const uint64_t from = o2n_heap_b(src);
+    const uint64_t from = o2n_heap_b(a.src.addr);
     Handle self;
     uint32_t rc = o2n_own_process(&self);
-    (void)ctx;
     if (self) {
-        rc = svcUnmapProcessCodeMemory(self, dst, from, size);
+        rc = svcUnmapProcessCodeMemory(self, a.dst, from, a.src.size);
         if (R_SUCCEEDED(rc)) {
-            show_again(src, from, size);
+            show_again(a.src.addr, from, a.src.size);
         }
     }
     return rc;
 }
 
-static uint32_t sys_protect(void *ctx, uint64_t addr, uint64_t size, uint32_t perm)
+static uint32_t sys_protect(O2nRoRange r, uint32_t perm)
 {
     Handle self;
     const uint32_t rc = o2n_own_process(&self);
-    (void)ctx;
-    return self ? svcSetProcessMemoryPermission(self, addr, size, perm) : rc;
+    return self ? svcSetProcessMemoryPermission(self, r.addr, r.size, perm) : rc;
 }
 
 /* --- a copy on the SD card ------------------------------------------------------- */
@@ -273,15 +263,16 @@ static int write_copy(const CopyPath *p, const void *data, uint64_t size, uint64
     return why;
 }
 
-static void sys_save(void *ctx, const void *img, uint64_t size, const uint8_t build_id[32],
-                     const char *name)
+static void sys_save(const O2nRoModule *m)
 {
+    const void *const img = (const void *)(uintptr_t)m->nro_src;
+    const uint64_t size = m->nro_size;
+    const char *const name = m->name;
     CopyPath path;
     struct stat st;
     char id[33];
     uint64_t done;
-    (void)ctx;
-    o2n_build_id_hex(build_id, id);
+    o2n_build_id_hex(m->build_id, id);
     if (!copy_path(&path, id)) {
         O2N_ERR("ldr:ro: %s (build %s) is not saved: no game folder, or its path is too long",
                 name, id);
@@ -317,13 +308,14 @@ static const O2nRoOps k_system = {
     .hold = sys_hold,
     .plain = sys_plain,
     .readable = sys_readable,
-    .sha256 = sys_sha256,
-    .alloc = sys_alloc,
-    .release = sys_release,
-    .lock = sys_lock,
-    .find = sys_find,
-    .map = sys_map,
-    .unmap = sys_unmap,
+    .digest = sys_digest,
+    .code_pages = sys_code_pages,
+    .free_pages = free,
+    .claim = sys_claim,
+    .room = sys_room,
+    .settle = sys_settle,
+    .show = sys_show,
+    .hide = sys_hide,
     .protect = sys_protect,
     .save = sys_save,
 };
@@ -465,9 +457,9 @@ static uint32_t unregister_nrr(uint64_t addr)
     return rc;
 }
 
-static uint32_t serve(void *ctx)
+static uint32_t serve(void *request)
 {
-    O2nIpcRoReq *q = ctx;
+    O2nIpcRoReq *q = request;
     switch (q->cmd) {
     case 0:
         return load(q);
@@ -483,24 +475,20 @@ static uint32_t serve(void *ctx)
     }
 }
 
+uint32_t o2n_ro_answer(O2nIpcRoReq *q)
+{
+    return o2n_gfx_run(serve, q, ANSWER_WITHIN_MS);
+}
+
 /* --- what every module gets, told once before the game runs ----------------------- */
 
 void o2n_ro_setup(const O2nRoPlan *plan)
 {
     /* Nothing is loaded or registered, whatever ran before. */
-    memset(g_ro.nrr, 0, sizeof(g_ro.nrr));
+    memset(g_ro.lists, 0, sizeof(g_ro.lists));
     memset(g_ro.mod, 0, sizeof(g_ro.mod));
     g_ro.nids = 0;
 
-    g_ro.opt = *plan->opt;
-    g_ro.hook_count = g_o2n_gfx_hook_count;
-    g_ro.patches = plan->patches.at;
-    g_ro.patch_count = plan->patches.n;
-    g_ro.text = plan->text;
-    g_ro.text_ctx = NULL;
-    g_ro.game_log = plan->game_log.at;
-    g_ro.game_log_count = plan->game_log.n;
-    g_ro.probe = plan->probes.at;
-    g_ro.probe_count = plan->probes.n;
-    o2n_ipc_set_ro(serve, o2n_gfx_run, ANSWER_WITHIN_MS);
+    g_ro.by_name.n = g_o2n_gfx_hook_count;
+    g_ro.plan = *plan;
 }

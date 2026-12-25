@@ -398,7 +398,7 @@ static uint32_t g_npeek;
 
 /* The buffers are made now: they are filled while a game thread is paused, and
    nothing may be allocated then. */
-void o2n_stall_set_dumps(const O2nPeek *p, uint32_t n)
+static void set_dumps(const O2nPeek *p, uint32_t n)
 {
     for (g_npeek = 0; g_npeek < n && g_npeek < O2N_PEEK_MAX; g_npeek++) {
         const O2nPeek *one = &p[g_npeek];
@@ -666,12 +666,18 @@ static void report(void)
 static uint64_t g_sample_at_ns[] = {60 * NS_PER_S, 150 * NS_PER_S};
 #define SAMPLES (sizeof(g_sample_at_ns) / sizeof(g_sample_at_ns[0]))
 
-void o2n_stall_set_samples(uint32_t s1, uint32_t s2)
+static void set_samples(const uint32_t at_s[2])
 {
-    if (s1 && s2 > s1) {
-        g_sample_at_ns[0] = s1 * NS_PER_S;
-        g_sample_at_ns[1] = s2 * NS_PER_S;
+    if (at_s[0] && at_s[1] > at_s[0]) {
+        g_sample_at_ns[0] = at_s[0] * NS_PER_S;
+        g_sample_at_ns[1] = at_s[1] * NS_PER_S;
     }
+}
+
+void o2n_stall_setup(const O2nPeek *dumps, uint32_t n, const uint32_t sample_s[2])
+{
+    set_dumps(dumps, n);
+    set_samples(sample_s);
 }
 
 static uint32_t g_tick_frames;

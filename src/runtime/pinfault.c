@@ -20,7 +20,10 @@
 extern uint64_t g_o2n_zstack_top;
 
 /* The faulting thread counts here, one at a time; commit_status.c logs it. */
-O2nPinStat g_o2n_pin_stat;
+/* How often a waiting thread is looked for, and the number of helpers. */
+enum { POLL_NS = 2000000, HELPERS = 3 };
+
+static O2nPinStat g_stat;
 
 /* The one fault at a time that is asked about: the kernel lets in no second one. */
 static struct {
@@ -127,9 +130,9 @@ static uint32_t serve(void) {
 }
 
 /* Waits until this helper gets a job, and answers its number. It looks every
-   O2N_PIN_POLL_NS, as the faulting thread cannot wake it. */
+   POLL_NS, as the faulting thread cannot wake it. */
 static uint32_t next_job(void) {
-    for (;; svcSleepThread(O2N_PIN_POLL_NS)) {
+    for (;; svcSleepThread(POLL_NS)) {
         const uint32_t seq = __atomic_load_n(&g_job.seq, __ATOMIC_ACQUIRE);
         uint32_t taken = __atomic_load_n(&g_job.taken, __ATOMIC_ACQUIRE);
         /* Refused: another helper was faster. */
@@ -201,9 +204,14 @@ static uint64_t saved(const uint8_t *frame, uint32_t at) {
     return *(const uint64_t *)(frame + at);
 }
 
+O2nPinStat o2n_pin_stat(void)
+{
+    return g_stat;
+}
+
 uint32_t o2n_pinned_fault(const uint8_t *frame, uint32_t esr) {
     const uint64_t far = saved(frame, 0x70u);
-    g_o2n_pin_stat.last_far = far;
+    g_stat.last_far = far;
     g_fault.far = far;
     g_fault.esr = esr;
     g_fault.pc = saved(frame, 0x58u);
@@ -214,17 +222,17 @@ uint32_t o2n_pinned_fault(const uint8_t *frame, uint32_t esr) {
                       __atomic_load_n(&c->enabled, __ATOMIC_ACQUIRE) &&
                       o2n_commit_inside(c, far);
     if (!ours)
-        return give_up(&g_o2n_pin_stat.refused, LOG_NOT_OURS);
+        return give_up(&g_stat.refused, LOG_NOT_OURS);
 
     Answer a = {0};
     if (!stuck_at(far))
         a = ask(HANDLE, PIN_WAIT_NS);
-    if (a.came && a.ns > g_o2n_pin_stat.longest_ns)
-        g_o2n_pin_stat.longest_ns = a.ns;
+    if (a.came && a.ns > g_stat.longest_ns)
+        g_stat.longest_ns = a.ns;
     if (!a.came || (a.rc != 0u && a.rc != PIN_RETRY))
-        return give_up(&g_o2n_pin_stat.gave_up, LOG_FAILED);
+        return give_up(&g_stat.gave_up, LOG_FAILED);
     if (a.rc == 0u) {
-        g_o2n_pin_stat.faults++;
+        g_stat.faults++;
         g_repeat.far = 0u;
         g_repeat.run = 0u;
     }
@@ -248,7 +256,7 @@ bool o2n_pin_start(void) {
         const char *name;
         int core;
         Thread thread;
-    } helpers[O2N_PIN_HELPERS] = {
+    } helpers[HELPERS] = {
         {.name = "fault helper core 0", .core = 0},
         {.name = "fault helper core 1", .core = 1},
         {.name = "fault helper core 3", .core = 3},
@@ -258,7 +266,7 @@ bool o2n_pin_start(void) {
         O2N_ERR("lazy memory: no stack for critical-section faults; they end the game as before");
         return false;
     }
-    for (unsigned k = 0u; k < O2N_PIN_HELPERS; k++) {
+    for (unsigned k = 0u; k < HELPERS; k++) {
         Thread *t = &helpers[k].thread;
         Result rc = threadCreate(t, helper_main, NULL, NULL, PIN_STACK, 0x1c, helpers[k].core);
         if (rc == 0u)
@@ -273,6 +281,6 @@ bool o2n_pin_start(void) {
 
     __atomic_store_n(&g_job.open, true, __ATOMIC_RELEASE); /* now that all of them run */
     O2N_INFO("lazy memory: faults inside SDK critical sections go to %d helper threads (cores 0, 1 and 3, polled every %llu ms)",
-             O2N_PIN_HELPERS, (unsigned long long)(O2N_PIN_POLL_NS / 1000000ull));
+             HELPERS, (unsigned long long)(POLL_NS / 1000000));
     return true;
 }
