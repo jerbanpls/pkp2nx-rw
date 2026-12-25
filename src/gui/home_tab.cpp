@@ -232,8 +232,9 @@ Now copyNow(const GameState& g)
             last.ok && (last.result["reinstall"].truthy() || (key == keys.data && game.result["reinstall"].truthy()));
         if (install)
             return next("Finish on your Switch", copiedText(g, key), {}, details(folder));
-        return next(name + " is up to date", "Everything here is on your Switch. Start it from the HOME Menu. Not there yet? Open PKP2NX in the "
-                    "homebrew menu and press Install.", {},
+        return next(name + " is on your Switch",
+                    "Everything is copied. If you have not installed it since, open PKP2NX in the homebrew menu "
+                    "and press Install. Then start it from the HOME Menu.", {},
                     details(folder));
     }
     // None changed: they are what a copy that was cut short has not sent yet.

@@ -105,7 +105,7 @@ def test(archive, folder):
     licences = app / "resources/licenses"
     need_licences(licences, bundle.APP_LICENCES + MINGW + FFMPEG)
     need_none(licences, "SDL2-wayland-protocols.txt", "type2-runtime.txt", "libfuse.txt")
-    count = o2n_pe.validate(o2n_pe.tree_files(root), [(payload / "python").relative_to(root)])
+    count = o2n_pe.validate(o2n_pe.tree_files(root), [(payload / "python").relative_to(root).as_posix()])
     say("%d files of the app and its Python need no DLL that is not there" % count)
 
     home = folder / "home"
