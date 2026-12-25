@@ -58,12 +58,12 @@ int main(int argc, char **argv)
     O2nRepeat r={0};
     uint64_t key=o2n_repeat_hash("a",1,0);
     CHECK(key==0xaf63dc4c8601ec8cULL && o2n_repeat_hash("",0,12)==0xcbf29ce484222329ULL);
-    CHECK(o2n_repeat_age(&r,key,1)==UINT32_MAX);
+    CHECK(o2n_repeat_look(&r,key,1).age==UINT32_MAX);
     CHECK(!o2n_repeat_seen(&r,key,1));
     o2n_repeat_seen(&r,key,2);
     o2n_repeat_seen(&r,key,2);
-    CHECK(o2n_repeat_streak(&r,key,2)==2 && o2n_repeat_age(&r,key,4)==2);
-    CHECK(!o2n_repeat_streak(&r,key,3));
+    CHECK(o2n_repeat_look(&r,key,2).streak==2 && o2n_repeat_look(&r,key,4).age==2);
+    CHECK(!o2n_repeat_look(&r,key,3).streak);
     if (failures) return 1;
     puts("PGATE_PASS");
 }

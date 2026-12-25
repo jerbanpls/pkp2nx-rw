@@ -5,6 +5,15 @@
 
 #define REFRESH O2N_PGATE_FRAME_US
 
+/* The controller's tuning. */
+enum {
+    LAG_US = 2 * REFRESH,   /* that far behind, k goes up */
+    HITCH_US = 3 * REFRESH, /* a group that much over is a hitch, not load */
+    SPARE_N = 60,           /* groups with time to spare before k goes down */
+    SPARE_MAX = 32 * SPARE_N,
+    SETTLE_N = 3,           /* groups not judged after a drop */
+};
+
 uint32_t o2n_pgate_k_max(uint32_t limit)
 {
     return limit && limit < O2N_PGATE_KMAX ? limit : O2N_PGATE_KMAX;
@@ -44,7 +53,7 @@ void o2n_pgate_ctl_init(O2nPgateCtl *ctl, uint32_t fps, uint32_t limit)
 {
     uint32_t start = o2n_pgate_k_min(fps, limit);
     *ctl = (O2nPgateCtl){.k = start, .k_min = start, .k_max = o2n_pgate_k_max(limit),
-                         .spare_need = O2N_PGATE_SPARE_N};
+                         .spare_need = SPARE_N};
 }
 
 uint32_t o2n_pgate_ctl_note_fewer(O2nPgateCtl *ctl, uint32_t group, uint64_t elapsed,
@@ -52,14 +61,14 @@ uint32_t o2n_pgate_ctl_note_fewer(O2nPgateCtl *ctl, uint32_t group, uint64_t ela
 {
     if (!group) return ctl->k;
     ++ctl->groups;
-    if (ctl->since_down && ++ctl->since_down > O2N_PGATE_SPARE_N) {
+    if (ctl->since_down && ++ctl->since_down > SPARE_N) {
         /* The last drop held: the next one needs the usual proof only. */
         ctl->since_down = 0;
-        ctl->spare_need = O2N_PGATE_SPARE_N;
+        ctl->spare_need = SPARE_N;
     }
     uint64_t cost = work > elapsed ? work : elapsed;
     uint64_t budget = (uint64_t)group * REFRESH;
-    if (cost > budget + O2N_PGATE_HITCH_US) {
+    if (cost > budget + HITCH_US) {
         ++ctl->hitches;
         ctl->spare = 0;
         return ctl->k;
@@ -70,11 +79,11 @@ uint32_t o2n_pgate_ctl_note_fewer(O2nPgateCtl *ctl, uint32_t group, uint64_t ela
         /* Groups shorter than k say nothing about whether k is enough. */
         int64_t debt = ctl->lag_us - ctl->lag_us/8 + (int64_t)cost - (int64_t)budget;
         ctl->lag_us = debt > 0 ? debt : 0;
-        if (debt > (int64_t)O2N_PGATE_LAG_US && ctl->k < ctl->k_max) {
+        if (debt > (int64_t)LAG_US && ctl->k < ctl->k_max) {
             if (ctl->since_down) {
                 /* Dropped too early: ask for twice the proof next time. */
                 uint32_t twice = 2*ctl->spare_need;
-                ctl->spare_need = twice < O2N_PGATE_SPARE_MAX ? twice : O2N_PGATE_SPARE_MAX;
+                ctl->spare_need = twice < SPARE_MAX ? twice : SPARE_MAX;
                 ctl->since_down = 0;
             }
             ++ctl->ups;
@@ -93,7 +102,7 @@ uint32_t o2n_pgate_ctl_note_fewer(O2nPgateCtl *ctl, uint32_t group, uint64_t ela
         ++ctl->downs;
         ctl->lag_us = 0;
         ctl->spare = 0;
-        ctl->settle = O2N_PGATE_SETTLE_N;
+        ctl->settle = SETTLE_N;
         ctl->since_down = 1;
     }
     if (ctl->k < ctl->k_min) ctl->k = ctl->k_min;
@@ -186,16 +195,14 @@ bool o2n_repeat_seen(O2nRepeat *table, uint64_t key, uint32_t gen)
     return recent;
 }
 
-uint32_t o2n_repeat_streak(const O2nRepeat *table, uint64_t key, uint32_t gen)
+O2nRepeatLook o2n_repeat_look(const O2nRepeat *table, uint64_t key, uint32_t gen)
 {
     if (!key) key = 1;
     const O2nRepeatEntry *slot = table->e + position(table,key);
-    return slot->key == key && slot->last == gen ? slot->streak : 0;
-}
-
-uint32_t o2n_repeat_age(const O2nRepeat *table, uint64_t key, uint32_t gen)
-{
-    if (!key) key = 1;
-    const O2nRepeatEntry *slot = table->e + position(table,key);
-    return slot->key == key && slot->last <= gen ? gen-slot->last : UINT32_MAX;
+    O2nRepeatLook look = {0, UINT32_MAX};
+    if (slot->key == key) {
+        if (slot->last == gen) look.streak = slot->streak;
+        if (slot->last <= gen) look.age = gen-slot->last;
+    }
+    return look;
 }
