@@ -34,14 +34,14 @@ int main(int argc,char**argv)
     write(scratch+"/games/z/game.ini","title_id=0x100\nname=Example\n");
     write(scratch+"/games/a/game.ini","name=Invalid title\n");
     write(scratch+"/games/regular","x");
-    CHECK(root()==scratch && logDir()==scratch+"/logs");
+    CHECK(onCard("games")==scratch+"/games" && logDir()==scratch+"/logs");
     loadGames();CHECK(games().size()==2);
     if(games().size()!=2)return 1;
-    CHECK(games()[0].folder=="a" && games()[0].info && !games()[0].hasInfo);
+    CHECK(games()[0].folder=="a" && !games()[0].info);
     CHECK(games()[0].displayName()=="a");
-    const auto &z=games()[1];
-    CHECK(z.folder=="z"&&z.hasInfo&&z.info->title_id==0x100&&z.displayName()=="Example");
-    CHECK(z.dir()==scratch+"/games/z"&&z.settingsPath()==z.dir()+"/settings.ini"&&z.logDir()==z.dir()+"/logs");
+    const Game z=games()[1]; // a copy outlives the list
+    CHECK(z.folder=="z"&&z.info&&z.info->title_id==0x100&&z.displayName()=="Example");
+    CHECK(z.dir==scratch+"/games/z"&&z.settingsPath()==z.dir+"/settings.ini"&&z.logDir()==z.dir+"/logs");
     std::string summary="old",dir="old",game="old";
     CHECK(!lastRun(summary,dir,game)&&summary=="old"&&dir=="old"&&game=="old");
     write(z.logDir()+"/last-summary.txt","hello\r\n ");
@@ -63,14 +63,14 @@ int main(int argc,char**argv)
     CHECK(sizeText(0)=="0 KB" && sizeText(1536)=="2 KB" && sizeText(512)=="0 KB" && sizeText(2560)=="2 KB");
     CHECK(sizeText(1048576)=="1.0 MB" && sizeText(1073741824)=="1.0 GB");
     CHECK(hex16(0xabc)=="0000000000000ABC");
-    refreshApp();CHECK(runningApp().pid==0&&runningGame()==-1);
+    refreshApp();CHECK(runningApp().pid==0&&!runningGame());
     setenv("O2N_UI_APP_TID","100",1);refreshApp();
-    CHECK(runningApp().tid==0x100&&runningGame()==1);
+    CHECK(runningApp().tid==0x100&&runningGame()==&games()[1]);
     CHECK(deleteLogs()==0);
     CHECK(!fs::exists(z.logDir()+"/last-summary.txt")&&!fs::is_symlink(z.logDir()+"/link"));
-    CHECK(fs::exists(z.logDir()+"/sub/record")&&fs::exists(z.dir()+"/game.ini"));
+    CHECK(fs::exists(z.logDir()+"/sub/record")&&fs::exists(z.dir+"/game.ini"));
     CHECK(!fs::exists(scratch+"/logs/last-summary.txt"));
-    loadGames();CHECK(games().size()==2);
+    loadGames();CHECK(games().size()==2&&z.info->title_id==0x100);
     if(fails)return 1;
     std::puts("GAMES_PASS");
 }
