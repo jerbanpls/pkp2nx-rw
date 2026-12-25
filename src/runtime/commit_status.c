@@ -256,6 +256,12 @@ static void log_waits(const O2nCommit *c)
              "(each wait asks for a reclaim pass): %lu ran the full %lu ms, %lu ended early "
              "when memory was given back",
              LU(waits), LU(waits - woken), LU(O2N_COMMIT_OOM_WAIT_NS / 1000000), LU(woken));
+    const uint64_t late = __atomic_load_n(&g_o2n_oom_late, __ATOMIC_RELAXED);
+    if (late) {
+        O2N_INFO("lazy memory: %lu maps were given up after %lu s, though memory was given back: "
+                 "other threads took it first",
+                 LU(late), LU(O2N_COMMIT_OOM_MOST_NS / 1000000000));
+    }
 }
 
 void o2n_commit_log_status(bool final)

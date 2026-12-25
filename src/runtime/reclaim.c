@@ -657,10 +657,12 @@ static bool named_by_svc(uint64_t addr, uint64_t size)
     return false;
 }
 
+/* Room for those that end while the others are paused, too. */
+#define MAX_LISTED (2 * O2N_GATE_MAX_THREADS)
 typedef struct {
     uint32_t n;
-    uint32_t handle[O2N_GATE_MAX_THREADS];
-    bool paused[O2N_GATE_MAX_THREADS];
+    uint32_t handle[MAX_LISTED];
+    bool paused[MAX_LISTED];
 } Threads;
 
 /* The kernel's id of the calling thread. */
@@ -686,15 +688,34 @@ static bool pause_one(Threads *t, uint32_t i, bool *unstarted)
     return false;
 }
 
-/* False if a game thread may still run. */
+/* Lists the game's threads that are not in there yet: how many. */
+static uint32_t list_threads(Threads *t)
+{
+    uint32_t now[O2N_GATE_MAX_THREADS];
+    const uint32_t n = o2n_gate_threads(now, O2N_GATE_MAX_THREADS), had = t->n;
+    for (uint32_t k = 0; k < n && t->n < MAX_LISTED; k++) {
+        uint32_t i = 0;
+        while (i < had && t->handle[i] != now[k]) {
+            i++;
+        }
+        if (i == had) {
+            t->handle[t->n++] = now[k];
+        }
+    }
+    return t->n - had;
+}
+
+/* False if a game thread may still run. One that is not paused yet may start
+   another, so the list is read again until nothing is new. */
 static bool pause_game(Threads *t)
 {
-    uint32_t later[O2N_GATE_MAX_THREADS], nlater = 0;
+    uint32_t later[MAX_LISTED], nlater = 0;
     const uint32_t rc0 = g_stat.pause_rc;
     uint32_t bad = 0;
     bool unstarted;
     const u64 self = my_id();
-    for (uint32_t i = 0; i < t->n; i++) {
+    t->n = 0;
+    for (uint32_t i = 0; i < t->n || list_threads(t); i++) {
         u64 tid = 0;
         t->paused[i] = false;
         if (R_SUCCEEDED(svcGetThreadId(&tid, t->handle[i])) && tid == self) {
@@ -878,7 +899,6 @@ static void give_copies(Job *j)
 static bool pause_and_give(Job *j)
 {
     Threads t;
-    t.n = o2n_gate_threads(t.handle, O2N_GATE_MAX_THREADS);
     g_o2n_reclaim_step = "the pause lock";
     o2n_pause_lock();
     g_o2n_reclaim_step = "pausing the game's threads";
@@ -1500,8 +1520,10 @@ void o2n_reclaim_tick(void)
        figure says, as the kernel's own limit is what failed. */
     const bool oom = __atomic_exchange_n(&g_o2n_commit.oom_want, 0, __ATOMIC_ACQ_REL) != 0;
     if (!g_ready || (left >= PASS_BELOW && !oom)) {
-        if (g_ready && o2n_heap_alias_on()) {
+        /* A pass on another thread may be taking pages of the same store. */
+        if (g_ready && o2n_heap_alias_on() && claim(&g_passing)) {
             o2n_zram_reserve_tidy();
+            let_go(&g_passing);
         }
         if (oom) {
             oom_nothing();

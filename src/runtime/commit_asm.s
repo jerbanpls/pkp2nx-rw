@@ -59,6 +59,8 @@
     .equ C_OOM_GEN,    0x864
     .equ C_OOM_WAITS,  0x868
     .equ C_ZREC,       0x870
+    .equ C_HOLES,      0x878
+    .equ C_FILLING,    0x880
 
     /* O2nGiveback; giveback.h asserts them */
     .equ GB_BASE,   0x00            /* and size */
@@ -74,6 +76,7 @@
     .equ RC_MOVED,  0xfa01
     .equ OOM_TRIES, 400
     .equ OOM_WAIT,  5000000         /* ns */
+    .equ OOM_MOST,  6 * 19200000    /* O2N_COMMIT_OOM_MOST_NS, in the clock's ticks */
 
     .equ REPEATS_FAST, 8            /* resumed at once; the others after REPEAT_WAIT */
     .equ REPEATS_MAX,  520          /* about half a second */
@@ -254,9 +257,35 @@
        are not there. Or nothing is missing: another thread was first, or the
        kernel has the page away for a moment (it changes the caching of a
        range, or a request has the buffer). So the result does not matter, but
-       for a lack of memory: the repeats would each wait for it again. */
+       for a lack of memory: the repeats would each wait for it again.
+       The mark goes as in o2n_commit_refill: first the chunk counts as being
+       filled, then the mark goes, and it is back if the map fails. */
 .Lhole:
+    ldr     x2, [x20, #C_HOLES]
+    cbz     x2, .Lcomplete
+    bit_x25 x2
+    ldr     x2, [x3]
+    tst     x2, x4
+    b.eq    .Lcomplete
+    count   x20, C_FILLING
+1:  ldaxr   x5, [x3]
+    bic     x6, x5, x4
+    stlxr   w7, x6, [x3]
+    cbnz    w7, 1b
     bl      map_chunk
+    cbz     w0, 3f
+    ldr     x2, [x20, #C_HOLES]
+    bit_x25 x2
+2:  ldaxr   x5, [x3]
+    orr     x6, x5, x4
+    stlxr   w7, x6, [x3]
+    cbnz    w7, 2b
+3:  dmb     ish
+    count   x20, C_FILLING, -1
+    b       .Lfilled
+.Lcomplete:
+    bl      map_chunk
+.Lfilled:
     cbz     w1, again
     bl      note_failure
     b       not_heap
@@ -450,8 +479,9 @@ crash:
     /* Maps x24 bytes at x22, with the C function x27 if there is one. Without
        memory it asks the supervisor for a reclaim pass (oom_want), waits for
        what that gives back (as o2n_commit_oom_wait does), and tries again: up
-       to OOM_TRIES waits that ran their full time. w0: the last result; w1:
-       whether that was a lack of memory. x23, x26, x28 used. */
+       to OOM_TRIES waits that ran their full time, and OOM_MOST in all (as
+       o2n_commit_oom_again does). w0: the last result; w1: whether that was a
+       lack of memory. x23, x26, x28 used. */
     .type   map_chunk, %function
     .balign 4
 map_chunk:
@@ -472,6 +502,16 @@ map_chunk:
     b.ne    6f
     cmp     w23, #OOM_TRIES
     b.hs    6f
+    mrs     x2, cntpct_el0
+    addr    x5, g_oom_from
+    ldr     x3, [x5]
+    cbnz    x3, 7f
+    str     x2, [x5]                /* the first wait of this map */
+    mov     x3, x2
+7:  sub     x2, x2, x3
+    const   x3, OOM_MOST
+    cmp     x2, x3
+    b.hs    8f
 
     mov     w2, #1
     str     w2, [x20, #C_OOM_WANT]
@@ -502,7 +542,11 @@ map_chunk:
 5:  addr    x2, g_o2n_oom_woken     /* memory came back: not a try */
     count   x2, 0
     b       1b
-6:  ret     x28
+8:  addr    x2, g_o2n_oom_late
+    count   x2, 0
+6:  addr    x2, g_oom_from
+    str     xzr, [x2]
+    ret     x28
     done    map_chunk
 
     /* The map of x22 failed with w0. */
@@ -700,5 +744,8 @@ run_c:
     .balign 16
 save_c:                             /* run_c: sp, x18, fpsr, fpcr, q0..q31 */
     .space  0x220
+g_oom_from:                         /* map_chunk: the tick of its first wait, 0: none yet */
+    .space  0x8
+    .balign 16
 save_info:                          /* QueryMemory's MemoryInfo, not read */
     .space  0x30

@@ -463,15 +463,12 @@ static void returned(const Chunk *c, uint32_t rec, u64 began, u64 filling) {
     g_n.back_ns_max = took > g_n.back_ns_max ? took : g_n.back_ns_max;
 }
 
-/* Maps memory at `at`; when there is none, up to O2N_COMMIT_OOM_TRIES full waits
-   for a reclaim pass. */
+/* Maps memory at `at`; when there is none, waits for reclaim passes. */
 static uint32_t map_waiting(uint64_t at, uint64_t size) {
-    uint32_t waits = 0u;
+    O2nOomPatience patience = {0};
     uint32_t rc = o2n_commit_svc_map(at, size);
-    while (o2n_commit_rc_waits(rc) && waits < O2N_COMMIT_OOM_TRIES) {
-        waits += o2n_commit_oom_wait();
+    while (o2n_commit_rc_waits(rc) && o2n_commit_oom_again(&patience))
         rc = o2n_commit_svc_map(at, size);
-    }
     return rc;
 }
 

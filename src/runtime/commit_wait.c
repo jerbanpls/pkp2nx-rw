@@ -9,7 +9,8 @@
      oom_want   set, and signalled, to ask the supervisor for a reclaim pass
      oom_gen    what the threads sleep on; a give-back moves it
 
-   Runs on game threads: no C library. */
+   A map that fails is made again after each wait, until its patience is over
+   (o2n_commit_oom_again). Runs on game threads: no C library. */
 
 #include <switch.h>
 
@@ -17,6 +18,7 @@
 
 uint8_t g_o2n_oom_wake; /* memory_wait_wake; commit_asm.s reads the byte */
 uint64_t g_o2n_oom_woken;
+uint64_t g_o2n_oom_late;
 static uint64_t g_waits_signalled; /* oom_waits at the last signal */
 
 /* True: the wait counts as a try. Not when a give-back ended it, or came
@@ -39,6 +41,25 @@ bool o2n_commit_oom_wait(void)
         __atomic_add_fetch(&g_o2n_oom_woken, 1, __ATOMIC_RELAXED);
     }
     return !freed;
+}
+
+/* One more wait of a map that failed for want of memory. A wait that memory
+   ended is no try, but it takes time too, and the clock ends them all. */
+bool o2n_commit_oom_again(O2nOomPatience *p)
+{
+    const uint64_t now = armGetSystemTick();
+    if (!p->from) {
+        p->from = now;
+    }
+    if (p->tries >= O2N_COMMIT_OOM_TRIES) {
+        return false;
+    }
+    if (armTicksToNs(now - p->from) >= O2N_COMMIT_OOM_MOST_NS) {
+        __atomic_add_fetch(&g_o2n_oom_late, 1, __ATOMIC_RELAXED);
+        return false;
+    }
+    p->tries += o2n_commit_oom_wait();
+    return true;
 }
 
 /* Memory was given back. The SVC is spared while nobody waits: a thread counts

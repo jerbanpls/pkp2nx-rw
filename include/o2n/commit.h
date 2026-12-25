@@ -19,6 +19,9 @@
 #define O2N_COMMIT_TOP_PCS     64           /* faulting places counted */
 #define O2N_COMMIT_OOM_TRIES   400u         /* waits for memory, */
 #define O2N_COMMIT_OOM_WAIT_NS 5000000ull   /* each this long */
+/* And all of them together, those that a give-back ended too: other threads may
+   take what comes back each time. */
+#define O2N_COMMIT_OOM_MOST_NS 6000000000ull
 
 /* results of a failed map after which waiting can help, and one more */
 #define O2N_COMMIT_RC_LIMIT       0x10801u  /* resource limit */
@@ -75,7 +78,7 @@ typedef struct {
 } O2nCommitPlan;
 
 typedef struct {
-    /* up to zrec: also read and written by the fault handler */
+    /* up to filling: also read and written by the fault handler */
     uint64_t base;              /* of the heap */
     uint64_t limit;             /* its current size */
     uint64_t *bitmap;           /* a bit per mapped chunk */
@@ -96,6 +99,8 @@ typedef struct {
     uint32_t oom_gen;           /* grows when memory is freed */
     uint64_t oom_waits;
     uint32_t *zrec;             /* compression records, or NULL */
+    uint64_t *holes;            /* chunks that lost pages, or NULL */
+    uint64_t filling;           /* refills under way */
 
     /* from here on: C only */
     O2nCommitPc retired[O2N_COMMIT_TOP_PCS]; /* counts already reported */
@@ -105,12 +110,10 @@ typedef struct {
     uint64_t pre;               /* chunks mapped ahead of a fault */
     uint64_t dropped;           /* chunks unmapped on request */
     O2nCommitMapFn map, unmap;
-    uint64_t *holes;            /* chunks that lost pages */
     uint64_t reclaimed;         /* chunks taken back */
     uint32_t oom_empty;
     uint32_t (*zin)(uint64_t addr);  /* decompress a chunk */
     void (*zdrop)(uint64_t idx);     /* forget its record */
-    uint32_t filling;           /* refills under way */
 } O2nCommit;
 
 /* the offsets the assembly uses */
@@ -136,11 +139,14 @@ O2N_COMMIT_AT(oom_want, 0x860);
 O2N_COMMIT_AT(oom_gen, 0x864);
 O2N_COMMIT_AT(oom_waits, 0x868);
 O2N_COMMIT_AT(zrec, 0x870);
+O2N_COMMIT_AT(holes, 0x878);
+O2N_COMMIT_AT(filling, 0x880);
 #undef O2N_COMMIT_AT
 
 extern O2nCommit g_o2n_commit;
 extern uint8_t g_o2n_oom_wake;   /* 1: waiters and reclaim signal each other instead of polling */
 extern uint64_t g_o2n_oom_woken; /* waits ended by a wake */
+extern uint64_t g_o2n_oom_late;  /* maps given up after O2N_COMMIT_OOM_MOST_NS */
 
 static inline bool o2n_commit_rc_waits(uint32_t rc) {
     return rc == O2N_COMMIT_RC_LIMIT || rc == O2N_COMMIT_RC_NOMEM;
@@ -169,6 +175,8 @@ typedef struct {
 O2nCommitTry o2n_commit_try_range(O2nCommit *c, uint64_t addr, uint64_t size);
 uint32_t o2n_commit_range(O2nCommit *c, uint64_t addr, uint64_t size);
 void o2n_commit_note_fail(O2nCommit *c, O2nCommitTry failed);
+/* the same for chunk idx, which is mapped but lost pages; `map` does it */
+uint32_t o2n_commit_refill(O2nCommit *c, uint64_t idx, O2nCommitMapFn map);
 /* count a chunk that was just mapped; false if it was counted */
 bool o2n_commit_mark(O2nCommit *c, uint64_t idx);
 /* unmap the chunk at addr */
@@ -181,6 +189,12 @@ O2nReclaimResult o2n_commit_reclaim(O2nCommit *c, uint64_t addr, uint64_t size,
 
 /* both on g_o2n_commit, the one heap that threads wait for */
 bool o2n_commit_oom_wait(void);
+/* A map's waits, all 0 at first. False: it has waited long enough, and gives up. */
+typedef struct {
+    uint64_t from;              /* the first one's tick */
+    uint32_t tries;
+} O2nOomPatience;
+bool o2n_commit_oom_again(O2nOomPatience *p);
 void o2n_commit_oom_freed(void);
 
 /* ---- questions ---- */

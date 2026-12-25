@@ -267,13 +267,17 @@ static bool chunks_wait(void)
 
 /* Maps what is away in [addr, addr + size), in `tries` tries at most while
    the process has no room: between them a reclaim pass, for 32 MiB more than
-   is missing so that the next maps do not fail at once, and a wait. Returns
-   the last result. */
+   is missing so that the next maps do not fail at once, and a wait. After
+   MAP_WAIT_MOST_NS it ends, too: a wait that was no try may be followed by
+   others for as long as game threads take what comes back. Returns the last
+   result. */
 static uint32_t chunks_refill(uint64_t addr, uint64_t size, uint32_t tries)
 {
+    const uint64_t from = armGetSystemTick();
     uint32_t rc;
     while ((rc = o2n_gb_back(&g_o2n_gb, addr, size)) != 0 && tries > 1 &&
-           o2n_commit_rc_waits(rc)) {
+           o2n_commit_rc_waits(rc) &&
+           armTicksToNs(armGetSystemTick() - from) < MAP_WAIT_MOST_NS) {
         o2n_reclaim_now(chunks_out(addr, size) + MIB(32), true);
         tries -= chunks_wait();
     }

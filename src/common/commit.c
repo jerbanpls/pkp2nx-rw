@@ -129,12 +129,14 @@ void o2n_commit_note_fail(O2nCommit *c,O2nCommitTry failed)
 
 /* Refill a chunk that lost some of its pages. It counts as being filled before
    its hole bit goes, so a thread that sees neither maps the chunk itself. A
-   reclaim running meanwhile sets the bit again after its unmap. */
-static uint32_t refill(O2nCommit *c,uint64_t *holes,uint64_t i)
+   reclaim running meanwhile sets the bit again after its unmap. The exception
+   entry does the same (.Lhole in commit_asm.s). */
+uint32_t o2n_commit_refill(O2nCommit *c,uint64_t i,O2nCommitMapFn map)
 {
+    uint64_t *const holes=LOAD(&c->holes);
     __atomic_fetch_add(&c->filling,1,__ATOMIC_SEQ_CST);
     clear(holes,i);
-    uint32_t rc=c->map(c->base+(i<<c->shift),chunk_size(c));
+    uint32_t rc=map(c->base+(i<<c->shift),chunk_size(c));
     if(rc)set(holes,i);
     __atomic_fetch_sub(&c->filling,1,__ATOMIC_RELEASE);
     return rc;
@@ -163,7 +165,7 @@ O2nCommitTry o2n_commit_try_range(O2nCommit *c,uint64_t addr,uint64_t size)
         } else if (record(c,i)) {
             rc=c->zin(a);
         } else if (test(holes,i)) {
-            rc=refill(c,holes,i);
+            rc=o2n_commit_refill(c,i,c->map);
         } else if (LOAD(&c->filling)) {
             rc=c->map(a,chunk_size(c));
         }
@@ -223,8 +225,11 @@ uint32_t o2n_commit_drop(O2nCommit *c,uint64_t addr)
        first, whoever got in before is seen here and waited for. */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     forget_record(c,i);
+    /* Who maps it from now on maps all of it. */
+    const bool hole=clear(LOAD(&c->holes),i);
     uint32_t rc=c->unmap(a,chunk_size(c));
     if(rc) {
+        if(hole)set(LOAD(&c->holes),i);
         set(c->bitmap,i);
         return rc;
     }
@@ -318,7 +323,9 @@ static bool take_chunk(O2nCommit *c,uint64_t addr,uint64_t size,const O2nReclaim
 {
     const uint64_t at=index_of(c,addr);
     clear(c->bitmap,at);
+    const bool hole=clear(LOAD(&c->holes),at); /* as in o2n_commit_drop */
     if(ops->unmap(addr,size)) {
+        if(hole)set(LOAD(&c->holes),at);
         set(c->bitmap,at);
         return false;
     }

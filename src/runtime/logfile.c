@@ -10,6 +10,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <switch.h>
+
 #include "o2n/config.h"
 #include "o2n/log.h"
 #include "o2n/lsfg_status.h"
@@ -162,27 +164,43 @@ static bool tell_lost(void)
     return true;
 }
 
-void o2n_logfile_pump(void)
+/* What the ring has goes to the file; by the one that holds the writer. */
+static void drain(void)
 {
-    if (!writer_take()) {
-        return; /* that one writes ours, too */
-    }
     bool news = tell_lost();
     news |= o2n_log_drain(sink_line, NULL) != 0;
     if (news && g_log_file) { /* on the card now: the console may go off any moment */
         fflush(g_log_file);
         fsync(fileno(g_log_file));
     }
-    writer_give();
 }
 
+void o2n_logfile_pump(void)
+{
+    if (writer_take()) { /* else that one writes ours, too */
+        drain();
+        writer_give();
+    }
+}
+
+/* Another thread may be writing: it gets CLOSE_WAIT_MS to finish. After that the
+   file stays open. The process ends, and the last pump put the rest on the card. */
+#define CLOSE_WAIT_MS 500
 void o2n_logfile_close(void)
 {
-    if (g_log_file) {
-        o2n_logfile_pump();
-        fclose(g_log_file);
-        g_log_file = NULL;
+    if (!g_log_file) {
+        return;
     }
+    for (int ms = 0; !writer_take(); ms++) {
+        if (ms == CLOSE_WAIT_MS) {
+            return;
+        }
+        svcSleepThread(1000000);
+    }
+    drain();
+    fclose(g_log_file);
+    g_log_file = NULL;
+    writer_give();
 }
 
 void o2n_logfile_set_mirror(O2nLogPrint print)

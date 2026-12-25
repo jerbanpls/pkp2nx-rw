@@ -12,7 +12,7 @@
 #include "o2n/zram.h"
 
 #define PIN_REPEAT_MAX 500u
-#define PIN_WAIT_NS    3000000000ull
+#define PIN_WAIT_NS    (O2N_COMMIT_OOM_MOST_NS + 2000000000ull) /* more than map_wait takes */
 #define PIN_REPORT_NS  1000000000ull
 #define PIN_RETRY      0x7FFFFFFFu
 #define PIN_STACK      0x2000u
@@ -49,13 +49,13 @@ static struct {
     uint32_t run;
 } g_repeat;
 
-/* Maps a chunk; without memory for it, waits for a reclaim pass a number of times. */
-static uint32_t map_wait(O2nCommit *c, uint64_t chunk) {
-    const uint64_t size = 1ull << c->shift;
+/* Maps a chunk; without memory for it, waits for reclaim passes. */
+static uint32_t map_wait(uint64_t chunk, uint64_t size) {
+    O2nCommit *c = &g_o2n_commit;
+    O2nOomPatience patience = {0};
     uint32_t rc = c->map(chunk, size);
-    for (uint32_t waited = 0u; waited < O2N_COMMIT_OOM_TRIES && o2n_commit_rc_waits(rc);
-         rc = c->map(chunk, size))
-        waited += o2n_commit_oom_wait() ? 1u : 0u;
+    while (o2n_commit_rc_waits(rc) && o2n_commit_oom_again(&patience))
+        rc = c->map(chunk, size);
     if (rc != 0u) /* still, or it failed for another reason */
         o2n_commit_note_fail(c, (O2nCommitTry){chunk, rc});
     return rc;
@@ -73,15 +73,8 @@ static uint32_t handle_mapped(O2nCommit *c, uint64_t idx, uint64_t chunk) {
         return back == 1u ? PIN_RETRY : back; /* 1: busy by now */
     }
 
-    /* The hole's bit goes first: what loses pages again after that sets it anew. */
-    const uint64_t bit = 1ull << (idx % 64u);
-    uint64_t *word = c->holes != NULL ? &c->holes[idx / 64u] : NULL;
-    const bool hole = word != NULL && (__atomic_load_n(word, __ATOMIC_ACQUIRE) & bit) != 0u;
-    if (hole)
-        __atomic_fetch_and(word, ~bit, __ATOMIC_ACQ_REL);
-    const uint32_t rc = map_wait(c, chunk);
-    if (rc != 0u && hole)
-        __atomic_fetch_or(word, bit, __ATOMIC_ACQ_REL);
+    const uint32_t rc = o2n_commit_whole(c, chunk) ? map_wait(chunk, 1ull << c->shift)
+                                                   : o2n_commit_refill(c, idx, map_wait);
     return rc != 0u ? rc : PIN_RETRY;
 }
 
@@ -101,7 +94,7 @@ static uint32_t handle(uint64_t far, uint32_t esr) {
     const uint64_t mapped = __atomic_load_n(&c->bitmap[idx / 64u], __ATOMIC_ACQUIRE);
     if ((mapped >> (idx % 64u) & 1u) != 0u)
         return handle_mapped(c, idx, chunk);
-    const uint32_t rc = map_wait(c, chunk);
+    const uint32_t rc = map_wait(chunk, 1ull << c->shift);
     if (rc == 0u && o2n_commit_mark(c, idx))
         __atomic_fetch_add(&c->faults, 1u, __ATOMIC_RELAXED);
     return rc;

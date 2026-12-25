@@ -17,6 +17,7 @@
 #include <switch.h>
 
 #include "o2n/boot.h"
+#include "o2n/commit.h"
 #include "o2n/config.h"
 #include "o2n/gate.h"
 #include "o2n/gfx.h"
@@ -620,16 +621,22 @@ static bool graphics_idle(uint32_t *op)
             return false;
         }
         svcSleepThread((s64)(10 * NS_PER_MS));
+        o2n_reclaim_tick();
     }
     return true;
 }
 
 /* The renderer's own state, from the service thread. Only when that is idle: a
    call that overran would mark the service stuck, and graphics would stop for
-   good. */
+   good. And not while a thread waits for memory: it gives up after 2 s, and
+   this can take longer. */
 static void log_graphics(void)
 {
     uint32_t op = 0;
+    if (__atomic_load_n(&g_o2n_commit.oom_want, __ATOMIC_ACQUIRE)) {
+        O2N_INFO("stall: a thread waits for memory; no NVN report");
+        return;
+    }
     if (!graphics_idle(&op)) {
         O2N_INFO("stall: the graphics service mailbox is busy (last operation %u); no NVN "
                  "report",
@@ -642,6 +649,8 @@ static void log_graphics(void)
     }
 }
 
+/* On the supervisor, which also finds memory for threads that wait for it: so it
+   looks after them between the parts, and the file is written once, at the end. */
 static void report(void)
 {
     log_svcs();
@@ -654,9 +663,10 @@ static void report(void)
              g_nsnap - first);
     for (uint32_t i = 0; i < g_nsnap; i++) {
         snap_log(&g_snap[i], i < first ? "graphics service" : "game");
-        o2n_logfile_pump();
+        o2n_reclaim_tick();
     }
     peeks_log();
+    o2n_logfile_pump();
     g_reports++;
 }
 

@@ -122,6 +122,16 @@ static void reclaims(void)
     result=0;
     CHECK(o2n_commit_reclaim(&c,B,C,&ops)==O2N_RECLAIM_DONE && !o2n_commit_mapped(&c,B));
     CHECK(c.chunks==1 && c.reclaimed==17);
+    /* A chunk that lost pages and then leaves whole comes back whole; one that the
+       kernel keeps still misses them. */
+    CHECK(!holes[0] && !o2n_commit_range(&c,B,1) && o2n_commit_whole(&c,B));
+    holes[0]=1;result=11;
+    CHECK(o2n_commit_reclaim(&c,B,C,&ops)==O2N_RECLAIM_FAILED && holes[0]==1);
+    CHECK(o2n_commit_drop(&c,B)==11 && holes[0]==1);
+    result=0;
+    CHECK(o2n_commit_reclaim(&c,B,C,&ops)==O2N_RECLAIM_DONE && !holes[0]);
+    CHECK(!o2n_commit_range(&c,B,1));holes[0]=1;
+    CHECK(!o2n_commit_drop(&c,B) && !holes[0] && !c.filling);
 }
 static void pcs(void)
 {

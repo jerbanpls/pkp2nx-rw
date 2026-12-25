@@ -426,10 +426,11 @@ static uint64_t fold_mask(uint64_t mask, int32_t prio)
 
 /* GetCurrentProcessorNumber gives a thread pinned to one of cores 3 and up the
    core it asked for: the game keeps data per core by that number, without a
-   lock between threads it put on different ones. A thread stays in the list. */
+   lock between threads it put on different ones. A thread stays in the list
+   until it ends. */
 static struct {
     struct {
-        uint64_t tid;
+        uint64_t tid; /* 0: free again */
         int32_t core; /* -1: not pinned there any more */
     } at[256];
     uint32_t n;
@@ -475,7 +476,7 @@ static void tid_drop(uint64_t tls_key)
 static uint32_t pinned_place(uint64_t tid, uint32_t n)
 {
     uint32_t i = 0;
-    while (i < n && g_pinned.at[i].tid != tid) {
+    while (i < n && __atomic_load_n(&g_pinned.at[i].tid, __ATOMIC_ACQUIRE) != tid) {
         i++;
     }
     return i;
@@ -499,12 +500,38 @@ static void pinned_note(uint32_t thread, uint64_t mask)
     }
     o2n_spin_lock(&g_pinned.writer);
     const uint32_t n = g_pinned.n, i = pinned_place(tid, n);
+    const uint32_t to = i < n || core < 0 ? i : pinned_place(0, n);
+    const bool full = core >= 0 && to >= O2N_ARRAY_SIZE(g_pinned.at);
+    if (to < n || (core >= 0 && !full)) {
+        /* In this order for readers without the lock. */
+        __atomic_store_n(&g_pinned.at[to].core, core, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_pinned.at[to].tid, tid, __ATOMIC_RELEASE);
+        if (to == n) {
+            __atomic_store_n(&g_pinned.n, n + 1, __ATOMIC_RELEASE);
+        }
+    }
+    o2n_spin_unlock(&g_pinned.writer);
+    static uint32_t told;
+    if (full && !count_one(&told)) {
+        O2N_ERR("game threads: more than %u at one time on cores the console does not have; "
+                "thread %lu gets the number of the core it runs on",
+                (unsigned)O2N_ARRAY_SIZE(g_pinned.at), LU(tid));
+    }
+}
+
+/* The calling thread ends: ids are not used again, so its place would be lost. */
+static void pinned_leave(void)
+{
+    u64 tid = 0;
+    if (!__atomic_load_n(&g_pinned.n, __ATOMIC_ACQUIRE) ||
+        R_FAILED(svcGetThreadId(&tid, CUR_THREAD_HANDLE))) {
+        return;
+    }
+    o2n_spin_lock(&g_pinned.writer);
+    const uint32_t n = g_pinned.n, i = pinned_place(tid, n);
     if (i < n) {
-        __atomic_store_n(&g_pinned.at[i].core, core, __ATOMIC_RELAXED);
-    } else if (core >= 0 && n < O2N_ARRAY_SIZE(g_pinned.at)) {
-        g_pinned.at[n].core = core;
-        g_pinned.at[n].tid = tid;
-        __atomic_store_n(&g_pinned.n, n + 1, __ATOMIC_RELEASE); /* for readers without the lock */
+        __atomic_store_n(&g_pinned.at[i].core, -1, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_pinned.at[i].tid, 0, __ATOMIC_RELEASE);
     }
     o2n_spin_unlock(&g_pinned.writer);
 }
@@ -775,14 +802,12 @@ typedef uint32_t (*MapTry)(MapJob *job);
    arguments. */
 static uint32_t map_with_patience(MapTry once, MapJob *job)
 {
-    uint32_t waited = 0;
-    for (;;) {
-        const uint32_t rc = once(job);
-        if (!o2n_commit_rc_waits(rc) || waited >= O2N_COMMIT_OOM_TRIES) {
-            return rc;
-        }
-        waited += o2n_commit_oom_wait();
-    }
+    O2nOomPatience patience = {0};
+    uint32_t rc;
+    do {
+        rc = once(job);
+    } while (o2n_commit_rc_waits(rc) && o2n_commit_oom_again(&patience));
+    return rc;
 }
 
 static uint32_t try_given_back(MapJob *job)
@@ -1110,6 +1135,11 @@ static bool walk_flight(Walk *w, const Flight *e)
 {
     const uint64_t *r = e->in;
     w->svc = e->svc;
+    /* Map- and UnmapPhysicalMemory: what they change must not be given back
+       meanwhile. Not in k_mem_args, or the gate would map it before the call. */
+    if (e->svc == 0x2C || e->svc == 0x2D) {
+        walk_name(w, O2N_GATE_NAMED_ARG, r[0], r[1]);
+    }
     for (int i = 0; e->svc < TRACKED_SVCS && i < 2; i++) {
         const MemArg *a = &k_mem_args[e->svc][i];
         if (a->unit) {
@@ -1512,12 +1542,11 @@ static uint32_t phys_again(Call *c)
 {
     const uint32_t *const empty = &g_o2n_commit.oom_empty;
     const uint32_t empty_before = __atomic_load_n(empty, __ATOMIC_ACQUIRE);
-    uint32_t again = 0, timed = 0;
-    while (o2n_commit_rc_waits((uint32_t)c->r[0]) && timed < O2N_COMMIT_OOM_TRIES) {
-        if (__atomic_load_n(empty, __ATOMIC_ACQUIRE) - empty_before >= 2) {
-            break;
-        }
-        timed += o2n_commit_oom_wait();
+    O2nOomPatience patience = {0};
+    uint32_t again = 0;
+    while (o2n_commit_rc_waits((uint32_t)c->r[0]) &&
+           __atomic_load_n(empty, __ATOMIC_ACQUIRE) - empty_before < 2 &&
+           o2n_commit_oom_again(&patience)) {
         o2n_memcpy(c->r, c->in, 8 * sizeof(uint64_t));
         pass_on(c);
         again++;
@@ -1677,6 +1706,7 @@ static void svc_create_thread(Call *c)
 static void svc_exit_thread(Call *c)
 {
     tid_drop(tls_base() >> 9);
+    pinned_leave();
     pass_on(c);
 }
 
