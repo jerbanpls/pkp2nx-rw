@@ -13,17 +13,21 @@
    that we test has that much. So there the game keeps to about what a 4 GB
    console has: from then on new textures are made smaller and idle memory is
    given back, but nothing is refused. With extra_memory the limit comes only
-   when the driver has refused a block. On a 4 GB console all of this is off. */
+   when the driver has refused a block, and then well below that: at the very
+   amount in use the next block would be refused again. On a 4 GB console all
+   of this is off. */
 
 #define O2N_BUDGET_NORMAL (3285ull << 20)  /* what a 4 GB console gives a game, at the most */
 #define O2N_BUDGET_LARGER (3584ull << 20)  /* more than this: it is a larger one */
-#define O2N_BUDGET_NEAR (512ull << 20)     /* so little left: textures get smaller */
-#define O2N_BUDGET_GENTLE (384ull << 20)   /* least that is told while there is more */
+#define O2N_BUDGET_NEAR (256ull << 20)     /* so little left: textures get smaller */
+#define O2N_BUDGET_GENTLE (384ull << 20)   /* least that is told while there is more, */
+#define O2N_BUDGET_TIGHT (128ull << 20)    /* and once the driver has refused a block */
+#define O2N_BUDGET_SPARE (512ull << 20)    /* so far below a refusal the limit goes */
 #define O2N_BUDGET_TEXTURE 512u            /* their longest side then */
 
 typedef struct {
     uint64_t most; /* what the game should use, 0: whatever there is */
-    bool larger;
+    bool larger, refused;
 } O2nBudget;
 
 static inline O2nBudget o2n_budget_of(uint64_t total, bool extra)
@@ -32,23 +36,30 @@ static inline O2nBudget o2n_budget_of(uint64_t total, bool extra)
     return (O2nBudget){.most = larger && !extra ? O2N_BUDGET_NORMAL : 0, .larger = larger};
 }
 
-/* The driver refused a block with `used` bytes in use. */
+/* The driver refused a block with `used` bytes in use. Never less than a 4 GB
+   console has: a block can be refused early for another reason. */
 static inline O2nBudget o2n_budget_after_refusal(O2nBudget b, uint64_t used)
 {
-    if (b.larger && (!b.most || used < b.most)) {
-        b.most = used;
+    if (!b.larger) {
+        return b;
     }
+    const uint64_t below = used > O2N_BUDGET_SPARE ? used - O2N_BUDGET_SPARE : 0;
+    const uint64_t most = below > O2N_BUDGET_NORMAL ? below : O2N_BUDGET_NORMAL;
+    b.most = !b.most || most < b.most ? most : b.most;
+    b.refused = true;
     return b;
 }
 
-/* What counts as left, of `left` bytes that there really are. */
-static inline uint64_t o2n_budget_left(uint64_t most, uint64_t used, uint64_t left)
+/* What counts as left, of `left` bytes that there really are: never so little
+   that the reclaim works as if memory were out (o2n/rpace.h). */
+static inline uint64_t o2n_budget_left(O2nBudget b, uint64_t used, uint64_t left)
 {
-    if (!most) {
+    if (!b.most) {
         return left;
     }
-    const uint64_t rest = used < most ? most - used : 0;
-    const uint64_t told = rest > O2N_BUDGET_GENTLE ? rest : O2N_BUDGET_GENTLE;
+    const uint64_t rest = used < b.most ? b.most - used : 0;
+    const uint64_t least = b.refused ? O2N_BUDGET_TIGHT : O2N_BUDGET_GENTLE;
+    const uint64_t told = rest > least ? rest : least;
     return told < left ? told : left;
 }
 
@@ -60,9 +71,9 @@ static inline uint32_t o2n_budget_side(uint64_t most, uint64_t used, uint32_t ch
 }
 
 /* The game's own, set before it runs (budget.c). Any thread. */
-void     o2n_budget_start(bool extra);
-uint64_t o2n_budget_most(void);
-void     o2n_budget_refused(void);
-uint32_t o2n_budget_texture_side(uint32_t chosen);
+void      o2n_budget_start(bool extra);
+O2nBudget o2n_budget_now(void);
+void      o2n_budget_refused(void);
+uint32_t  o2n_budget_texture_side(uint32_t chosen);
 
 #endif

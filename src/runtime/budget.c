@@ -12,6 +12,7 @@
 
 static bool g_larger;
 static uint64_t g_most;       /* relaxed atomic: a refusal lowers it */
+static bool g_refused;        /* relaxed atomic: there was one */
 static uint32_t g_told_small; /* the first smaller texture is in the log */
 
 static uint64_t used_now(void)
@@ -19,9 +20,11 @@ static uint64_t used_now(void)
     return o2n_mem_info(InfoType_UsedMemorySize);
 }
 
-uint64_t o2n_budget_most(void)
+O2nBudget o2n_budget_now(void)
 {
-    return __atomic_load_n(&g_most, __ATOMIC_RELAXED);
+    return (O2nBudget){.most = __atomic_load_n(&g_most, __ATOMIC_RELAXED),
+                       .larger = g_larger,
+                       .refused = __atomic_load_n(&g_refused, __ATOMIC_RELAXED)};
 }
 
 void o2n_budget_start(bool extra)
@@ -51,22 +54,23 @@ void o2n_budget_refused(void)
         return;
     }
     const uint64_t used = used_now();
-    uint64_t was = o2n_budget_most();
-    O2nBudget now;
+    O2nBudget was = o2n_budget_now(), now;
     do {
-        now = o2n_budget_after_refusal((O2nBudget){was, true}, used);
-    } while (now.most != was && !__atomic_compare_exchange_n(&g_most, &was, now.most, false,
-                                                              __ATOMIC_RELAXED, __ATOMIC_RELAXED));
-    if (now.most != was) {
+        now = o2n_budget_after_refusal(was, used);
+    } while (now.most != was.most &&
+             !__atomic_compare_exchange_n(&g_most, &was.most, now.most, false, __ATOMIC_RELAXED,
+                                          __ATOMIC_RELAXED));
+    const bool first = !__atomic_exchange_n(&g_refused, true, __ATOMIC_RELAXED);
+    if (first || now.most != was.most) {
         O2N_ERR("memory budget: the graphics driver refused a block with %lu MiB in use; from now "
-                "on the game keeps to that",
-                MIB(used));
+                "on the game keeps to about %lu MiB",
+                MIB(used), MIB(now.most));
     }
 }
 
 uint32_t o2n_budget_texture_side(uint32_t chosen)
 {
-    const uint64_t most = o2n_budget_most();
+    const uint64_t most = o2n_budget_now().most;
     if (!most) {
         return chosen;
     }

@@ -185,7 +185,7 @@ static uint64_t left_of(Stock stock)
        two calls must not look free. */
     const uint64_t used = o2n_mem_info(k_ask[stock].used), all = o2n_mem_info(k_ask[stock].all);
     const uint64_t left = used < all ? all - used : 0;
-    return stock == MEMORY ? o2n_budget_left(o2n_budget_most(), used, left) : left;
+    return stock == MEMORY ? o2n_budget_left(o2n_budget_now(), used, left) : left;
 }
 
 /* Whether `gap` ns are over since something was done; 0: it never was. */

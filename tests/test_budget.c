@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/budget.h>
+#include <o2n/rpace.h>
 #include <stdio.h>
 
 static int failures;
@@ -19,7 +20,7 @@ int main(void)
             CHECK(!b.larger && !b.most);
             b = o2n_budget_after_refusal(b, M(3000));
             CHECK(!b.most);
-            CHECK(o2n_budget_left(b.most, M(3180), M(9)) == M(9));
+            CHECK(o2n_budget_left(b, M(3180), M(9)) == M(9));
             CHECK(o2n_budget_side(b.most, M(3180), 0) == 0);
             CHECK(o2n_budget_side(b.most, M(3180), 2048) == 2048);
         }
@@ -30,25 +31,44 @@ int main(void)
     CHECK(on.larger && !on.most);
     CHECK(o2n_budget_side(off.most, M(2700), 0) == 0);
     CHECK(o2n_budget_side(off.most, M(2700), 2048) == 2048);
-    CHECK(o2n_budget_side(off.most, M(2774), 0) == 512);
-    CHECK(o2n_budget_side(off.most, M(2774), 1024) == 512);
-    CHECK(o2n_budget_side(off.most, M(2774), 256) == 256); // the player's smaller one stays
+    // With 440 to 470 MiB left, as a normal console mostly has, the player's choice stays.
+    CHECK(o2n_budget_side(off.most, M(2845), 0) == 0);
+    CHECK(o2n_budget_side(off.most, M(2845), 1024) == 1024);
+    CHECK(o2n_budget_side(off.most, M(3030), 0) == 512);
+    CHECK(o2n_budget_side(off.most, M(3030), 1024) == 512);
+    CHECK(o2n_budget_side(off.most, M(3030), 256) == 256); // the player's smaller one stays
     CHECK(o2n_budget_side(off.most, M(4500), 2048) == 512);
     CHECK(o2n_budget_side(on.most, M(4500), 0) == 0);
 
     // Never told that memory is out while there is some; never more than there is.
-    CHECK(o2n_budget_left(off.most, M(1000), M(5964)) == M(2285));
-    CHECK(o2n_budget_left(off.most, M(3200), M(3764)) == O2N_BUDGET_GENTLE);
-    CHECK(o2n_budget_left(off.most, M(5000), M(1964)) == O2N_BUDGET_GENTLE);
-    CHECK(o2n_budget_left(off.most, M(6900), M(64)) == M(64));
+    CHECK(o2n_budget_left(off, M(1000), M(5964)) == M(2285));
+    CHECK(o2n_budget_left(off, M(3200), M(3764)) == O2N_BUDGET_GENTLE);
+    CHECK(o2n_budget_left(off, M(5000), M(1964)) == O2N_BUDGET_GENTLE);
+    CHECK(o2n_budget_left(off, M(6900), M(64)) == M(64));
 
-    // A refusal sets the limit, only downwards.
+    // A refusal sets the limit, only downwards, and well below what was refused.
     on = o2n_budget_after_refusal(on, M(4037));
-    CHECK(on.most == M(4037));
+    CHECK(on.most == M(3525));
     CHECK(o2n_budget_side(on.most, M(4037), 0) == 512);
-    CHECK(o2n_budget_after_refusal(on, M(4200)).most == M(4037));
-    CHECK(o2n_budget_after_refusal(on, M(3900)).most == M(3900));
-    CHECK(o2n_budget_after_refusal(off, M(4037)).most == M(3285));
+    CHECK(o2n_budget_after_refusal(on, M(4200)).most == M(3525));
+    CHECK(o2n_budget_after_refusal(on, M(3900)).most == M(3388));
+    off = o2n_budget_after_refusal(off, M(4037));
+    CHECK(off.most == M(3285));
+
+    // From then on the reclaim is told of less than it takes as enough, but never of none.
+    CHECK(!o2n_rpace(o2n_budget_left(on, M(4037), M(2927)), 0, M(64)).light);
+    CHECK(o2n_rpace(o2n_budget_left(on, M(4037), M(2927)), 0, M(64)).short_laps);
+    CHECK(!o2n_rpace(o2n_budget_left(on, M(4037), M(2927)), 0, M(64)).ignore_hold);
+    CHECK(o2n_budget_left(off, M(5000), M(1964)) == O2N_BUDGET_TIGHT);
+    CHECK(o2n_budget_left(on, M(3000), M(3964)) == M(525));
+    CHECK(o2n_budget_left(on, M(6900), M(64)) == M(64));
+
+    // A block refused early, for whatever reason, leaves what a normal console has.
+    O2nBudget early = o2n_budget_after_refusal(o2n_budget_of(M(6964), true), M(1500));
+    CHECK(early.most == M(3285));
+    CHECK(o2n_budget_left(early, M(1500), M(5464)) == M(1785));
+    CHECK(o2n_budget_side(early.most, M(1500), 2048) == 2048);
+    CHECK(o2n_budget_after_refusal(o2n_budget_of(M(6964), true), M(100)).most == M(3285));
 
     if (failures)
         return 1;
