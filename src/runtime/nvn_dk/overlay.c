@@ -59,9 +59,64 @@ static bool letters_ready(void)
     return true;
 }
 
+/* Pictures the CPU draws and the GPU copies onto the screen, after the game's. */
+typedef struct {
+    DkMemBlock mem;
+    bool failed; /* no memory, or an error: off until the device reset */
+} Drawing;
+
+/* Both sides cache the memory, so what was drawn is flushed. */
+static bool drawing_make(Drawing *d, uint32_t size)
+{
+    const DkMemBlockMaker maker =
+        block_maker(size, DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached);
+    d->mem = memblock_create(&maker);
+    d->failed = !d->mem;
+    return !d->failed;
+}
+
+static void drawing_fini(Drawing *d)
+{
+    block_free(&d->mem);
+    d->failed = false;
+}
+
+/* A copy of the w x h texels at byte `from` to x 0, y of the screen. done: a
+   fence after it, or NULL. */
+typedef struct {
+    DkCmdBuf cb;
+    const DkImageView *screen;
+    uint32_t from, y, w, h;
+    DkFence *done;
+    const Drawing *of;
+} DrawingCopy;
+
+static void drawing_copy_job(void *ctx)
+{
+    const DrawingCopy *const c = ctx;
+    const DkCopyBuf texels = copy_buf(dkMemBlockGetGpuAddr(c->of->mem) + c->from, 0, 0);
+    const DkImageRect at = {0, c->y, 0, c->w, c->h, 1};
+    dkCmdBufBarrier(c->cb, DkBarrier_Full, 0); /* the game's picture is copied first */
+    dkCmdBufCopyBufferToImage(c->cb, &texels, c->screen, &at, 0);
+    if (c->done) {
+        dkCmdBufSignalFence(c->cb, c->done, false);
+    }
+}
+
+/* With a guard of its own: an error (false) costs the drawing, not every
+   present from here on. */
+static bool drawing_copy(Drawing *d, const char *what, DrawingCopy c)
+{
+    c.of = d;
+    if (!guarded(what, drawing_copy_job, &c)) {
+        d->failed = true;
+    }
+    return !d->failed;
+}
+
 /* The strip's buffers. */
 static struct {
-    DkMemBlock mem; /* both */
+    Drawing drawing; /* both of them */
     struct {
         DkFence done;
         bool copied; /* so `done` was signalled */
@@ -69,7 +124,6 @@ static struct {
     uint32_t cur;     /* the one the GPU copies next */
     bool drawn;       /* that one has a picture, */
     uint64_t drawn_at; /* made at */
-    bool failed;      /* off until the device reset */
 } g_ovl;
 
 /* The numbers in it. */
@@ -83,7 +137,8 @@ static struct {
     uint32_t svc_s, ipc_s, fps10, draws10, rreads_s, rmb10_s;
     uint64_t rt_heap, rt_arena; /* the runtime's own heap and GPU arena */
     /* The process's memory at the last redraw, and the least that was free. */
-    uint64_t mem_used, mem_total, mem_low_free;
+    ProcMem mem;
+    uint64_t mem_low_free;
 } g_ovl_nums;
 
 /* The game's last present, for the stall banner: o2n_nvn_show_stall shows its
@@ -134,20 +189,16 @@ static void ovl_rates(uint64_t now, uint64_t presents)
 
 static uint64_t ovl_free(void)
 {
-    const uint64_t total = g_ovl_nums.mem_total, used = g_ovl_nums.mem_used;
-    return total > used ? total - used : 0;
+    const ProcMem *const m = &g_ovl_nums.mem;
+    return m->total > m->used ? m->total - m->used : 0;
 }
 
 /* What the kernel says of the process's memory (its total is what it lets
    the process map, so what counts for running out). */
 static void ovl_memory(void)
 {
-    const bool first = !g_ovl_nums.mem_total;
-    u64 total = 0, used = 0;
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    g_ovl_nums.mem_total = total;
-    g_ovl_nums.mem_used = used;
+    const bool first = !g_ovl_nums.mem.total;
+    (void)process_memory(&g_ovl_nums.mem);
     if (first || ovl_free() < g_ovl_nums.mem_low_free) {
         g_ovl_nums.mem_low_free = ovl_free();
     }
@@ -210,30 +261,19 @@ static void ovl_render(uint32_t *px, const NvnWinHost *w, uint64_t stall_ms, uin
     /* Warns when free memory falls below what the GPU maps leave the game. */
     ovl_row(px, ROW_MEMORY, left < map_headroom() ? INK_ALARM : INK_TEXT, PAPER,
             " memory %lu/%lu MiB used  free %lu (lowest %lu)  runtime heap %lu + GPU %lu MiB",
-            LU(g_ovl_nums.mem_used >> 20), LU(g_ovl_nums.mem_total >> 20), LU(left >> 20),
+            LU(g_ovl_nums.mem.used >> 20), LU(g_ovl_nums.mem.total >> 20), LU(left >> 20),
             LU(g_ovl_nums.mem_low_free >> 20), LU(g_ovl_nums.rt_heap >> 20),
             LU(g_ovl_nums.rt_arena >> 20));
     ovl_log_rows(px);
 }
 
-/* Memory the CPU draws pictures into for the GPU to copy: both sides cached,
-   so what was drawn is flushed. */
-static DkMemBlock drawing_block(uint32_t size)
-{
-    const DkMemBlockMaker maker =
-        block_maker(size, DkMemBlockFlags_CpuCached | DkMemBlockFlags_GpuCached);
-    return memblock_create(&maker);
-}
-
 /* Has the strip its two buffers? */
 static bool ovl_ready(void)
 {
-    if (g_ovl.failed || g_ovl.mem) {
-        return !g_ovl.failed;
+    if (g_ovl.drawing.mem) {
+        return true;
     }
-    g_ovl.mem = drawing_block(2 * OVL_SLOT);
-    g_ovl.failed = !g_ovl.mem;
-    if (g_ovl.failed) {
+    if (!drawing_make(&g_ovl.drawing, 2 * OVL_SLOT)) {
         O2N_ERR("NVN: overlay: the status strip stays off, as it got no memory block");
         return false;
     }
@@ -256,33 +296,26 @@ static void ovl_redraw(const NvnWinHost *w, uint64_t stall_ms, uint64_t now)
     if (!ovl_idle(to)) {
         return;
     }
-    uint8_t *const px = (uint8_t *)dkMemBlockGetCpuAddr(g_ovl.mem) + at;
+    uint8_t *const px = (uint8_t *)dkMemBlockGetCpuAddr(g_ovl.drawing.mem) + at;
     ovl_render((uint32_t *)(void *)px, w, stall_ms, now);
-    dkMemBlockFlushCpuCache(g_ovl.mem, at, OVL_SLOT);
+    dkMemBlockFlushCpuCache(g_ovl.drawing.mem, at, OVL_SLOT);
     g_ovl.drawn_at = now;
     g_ovl.cur = to;
     g_ovl.drawn = true;
 }
 
-/* Copies the strip to the bottom of the screen. With a guard of its own: an
-   error costs the strip, not every present from here on. */
+/* Copies the strip to the bottom of the screen. */
 static void ovl_copy(DkCmdBuf cb, const DkImageView *screen, uint32_t screen_h)
 {
-    NvnGuard guard;
-    if (GUARD_TRY(&guard)) {
-        g_ovl.failed = true;
-        guard_log("the overlay's status strip");
-        O2N_ERR("NVN: overlay: that error ends the status strip");
-        return;
-    }
     const uint32_t cur = g_ovl.cur;
-    const DkCopyBuf strip = copy_buf(dkMemBlockGetGpuAddr(g_ovl.mem) + cur * OVL_SLOT, 0, 0);
-    const DkImageRect at = {0, screen_h - OVL_H, 0, OVL_W, OVL_H, 1};
-    dkCmdBufBarrier(cb, DkBarrier_Full, 0); /* the game's picture is copied first */
-    dkCmdBufCopyBufferToImage(cb, &strip, screen, &at, 0);
-    dkCmdBufSignalFence(cb, &g_ovl.buf[cur].done, false);
-    g_ovl.buf[cur].copied = true;
-    GUARD_END(&guard);
+    const DrawingCopy strip = {.cb = cb, .screen = screen, .from = cur * OVL_SLOT,
+                               .y = screen_h - OVL_H, .w = OVL_W, .h = OVL_H,
+                               .done = &g_ovl.buf[cur].done};
+    if (drawing_copy(&g_ovl.drawing, "the overlay's status strip", strip)) {
+        g_ovl.buf[cur].copied = true;
+    } else {
+        O2N_ERR("NVN: overlay: that error ends the status strip");
+    }
 }
 
 /* The strip over the bottom of the swapchain image, in q's commands after
@@ -290,7 +323,7 @@ static void ovl_copy(DkCmdBuf cb, const DkImageView *screen, uint32_t screen_h)
 static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w,
                        uint64_t stall_ms)
 {
-    if (!g_o2n_gfx.overlay || g_ovl.failed || w->width < OVL_W || w->height < OVL_H ||
+    if (!g_o2n_gfx.overlay || g_ovl.drawing.failed || w->width < OVL_W || w->height < OVL_H ||
         !letters_ready() || !ovl_ready()) {
         return;
     }
@@ -318,10 +351,7 @@ static void ovl_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinH
 _Static_assert(BIS_W <= O2N_OUTPUT_WIDTH && BIS_H <= O2N_OUTPUT_HEIGHT, "a label on every picture");
 _Static_assert(BIS_BITS * BIS_BIT <= BIS_W, "the bits fit the label");
 
-static struct {
-    DkMemBlock mem; /* the labels of all phases */
-    bool failed;
-} g_bis;
+static Drawing g_labels; /* those of all phases */
 
 static void bisect_label(uint32_t *px, uint32_t phase)
 {
@@ -343,45 +373,19 @@ static void bisect_label(uint32_t *px, uint32_t phase)
     }
 }
 
-/* Are there labels? Made at the first use, tried once. */
-static bool bisect_labels(void)
+/* Makes the labels, at their first use. */
+static void bisect_draw(void)
 {
-    if (g_bis.mem || g_bis.failed) {
-        return !g_bis.failed;
-    }
-    g_bis.failed = true; /* until all of it is there, whatever stops it */
-    if (!letters_ready()) {
-        return false;
-    }
     const uint32_t size = g_bisect_phases * BIS_SLOT;
-    g_bis.mem = drawing_block(size);
-    if (!g_bis.mem) {
+    if (!drawing_make(&g_labels, size)) {
         O2N_ERR("NVN: bisect: the pictures will not say their phase, as the labels got no memory");
-        return false;
+        return;
     }
-    uint8_t *const labels = dkMemBlockGetCpuAddr(g_bis.mem);
+    uint8_t *const labels = dkMemBlockGetCpuAddr(g_labels.mem);
     for (uint32_t at = 0; at < size; at += BIS_SLOT) {
         bisect_label((uint32_t *)(void *)(labels + at), at / BIS_SLOT);
     }
-    dkMemBlockFlushCpuCache(g_bis.mem, 0, size);
-    g_bis.failed = false;
-    return true;
-}
-
-typedef struct {
-    DkCmdBuf cb;
-    const DkImageView *screen;
-} BisectCopy;
-
-static void bisect_copy(void *ctx)
-{
-    const BisectCopy *const to = ctx;
-    const DkGpuAddr label =
-        dkMemBlockGetGpuAddr(g_bis.mem) + (DkGpuAddr)g_bisect_phase * BIS_SLOT;
-    const DkCopyBuf from = copy_buf(label, 0, 0);
-    const DkImageRect corner = {0, 0, 0, BIS_W, BIS_H, 1};
-    dkCmdBufBarrier(to->cb, DkBarrier_Full, 0); /* the game's picture is copied first */
-    dkCmdBufCopyBufferToImage(to->cb, &from, to->screen, &corner, 0);
+    dkMemBlockFlushCpuCache(g_labels.mem, 0, size);
 }
 
 /* The label of the phase the picture was drawn in, in q's commands after the
@@ -389,12 +393,15 @@ static void bisect_copy(void *ctx)
 static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnWinHost *w)
 {
     const bool fits = w->width >= BIS_W && w->height >= BIS_H;
-    if (!g_bisect_n || !fits || !bisect_labels()) {
+    if (!g_bisect_n || !fits || g_labels.failed || !letters_ready()) {
         return;
     }
-    BisectCopy copy = {q->cb, screen};
-    if (!guarded("the bisect phase label", bisect_copy, &copy)) {
-        g_bis.failed = true;
+    if (!g_labels.mem) {
+        bisect_draw();
+    }
+    const DrawingCopy label = {.cb = q->cb, .screen = screen, .from = g_bisect_phase * BIS_SLOT,
+                               .w = BIS_W, .h = BIS_H};
+    if (g_labels.mem && !drawing_copy(&g_labels, "the bisect phase label", label)) {
         O2N_ERR("NVN: bisect: that error ends the phase label");
     }
 }
@@ -403,13 +410,12 @@ static void bisect_record(NvnQueueHost *q, const DkImageView *screen, const NvnW
    stay. */
 static void bisect_fini(void)
 {
-    block_free(&g_bis.mem);
-    g_bis.failed = false;
+    drawing_fini(&g_labels);
 }
 
 static void ovl_fini(void)
 {
-    block_free(&g_ovl.mem);
+    drawing_fini(&g_ovl.drawing);
     memset(&g_ovl, 0, sizeof(g_ovl));
     memset(&g_ovl_nums, 0, sizeof(g_ovl_nums));
     memset(&g_last_present, 0, sizeof(g_last_present));
