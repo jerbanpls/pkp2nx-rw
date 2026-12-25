@@ -30,7 +30,7 @@ static struct {
     uint64_t skipped;
     uint32_t disarmed[OP_COUNT + CS_REASONS];
 } g_cs = {.option.on = true};
-_Static_assert(sizeof(RecRenderTargets) <= O2N_CS_TARGETS_MAX, "clear skip targets");
+_Static_assert(sizeof(RecRenderTargets) <= O2N_CS_TARGETS_MAX, "the tracker keeps all targets");
 
 /* Nothing is armed any more, for a reason that is not counted. */
 static inline void cs_drop(void)

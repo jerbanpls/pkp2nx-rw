@@ -481,7 +481,7 @@ static int present_acquire(NvnQueueHost *q, NvnWinHost *w, bool of_game)
     g_pres.waited.image += waited;
     if (of_game) {
         __atomic_store_n(&g_o2n_gfx.acq_wait, waited, __ATOMIC_RELAXED);
-        __atomic_add_fetch(&g_o2n_gfx.acq_seq, 1u, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&g_o2n_gfx.acq_seq, 1, __ATOMIC_RELEASE);
     }
     nvn_ft_service(NVN_FT_SV_ACQUIRE, (uint32_t)(armTicksToNs(waited) / 1000u), (uint32_t)img);
     return img;

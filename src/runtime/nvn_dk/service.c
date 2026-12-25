@@ -249,7 +249,7 @@ static void queue_fault_log(uint32_t qi, const struct QueueFault *f)
             "channel was found dead (records %lu-%lu had gone out just before)",
             qi + 1, UL(g_rec_now.index), g_rec_now.op, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
     /* Its lines and the report's would mix, and it would go on over a dead queue. */
-    cap_stop("the GPU channel failed");
+    cap_stop("the GPU channel is dead");
     if (!f->submit) { /* fault_seen has not dumped them */
         fr_dump(qi, (FrRange){last > 400 ? last - 400 : 1, last, false},
                 "what was replayed last when the GPU channel was found dead");
@@ -283,7 +283,7 @@ static void fault_seen(uint32_t qi, const NvnQueueHost *q, struct QueueFault *f)
             qi + 1, UL(f->submit), UL(f->recs[0]), UL(f->recs[1]));
     cap_stop("there is an error on the GPU channel");
     queue_channel_log(qi);
-    const QueueRing *r = &g_rings[qi];
+    const QueueRing *const r = &g_rings[qi];
     const uint64_t sent = f->last[1];
     /* From 2 back: the newest list is this submit's own, not sent yet. */
     const uint32_t back = back_to_passed(r, r->seq, 2, PROG_N), list = r->seq - back;
@@ -332,7 +332,7 @@ static void gpu_error_poll(NvnQueueHost *q, uint64_t rec_lo)
         if (gpu_channel_signalled(q->q)) {
             fault_seen(qi, q, f);
         } else {
-            const QueueRing *r = &g_rings[qi];
+            const QueueRing *const r = &g_rings[qi];
             const uint32_t back = back_to_passed(r, r->seq, 2, LAG_MOST + 1);
             const uint32_t sent = r->seq ? r->seq - 1 : 0;
             const uint32_t behind = back ? back - 2 : sent < LAG_MOST ? sent : LAG_MOST;
@@ -676,8 +676,8 @@ static bool sync_early(const Request *r)
         }
     }
     (void)reports_first(answer == NVN_SYNC_ALREADY_SIGNALED);
-    g_nc_calls[NC_SYNC_POLL]++;
     g_post_early++;
+    g_nc_calls[NC_SYNC_POLL]++; /* as o2n_nvn_service counts them */
     c->result = answer;
     o2n_gfx_answered();
     return true;
@@ -687,7 +687,7 @@ static bool sync_early(const Request *r)
    a submit is being replayed. */
 static bool made_early(NvnCall *c)
 {
-    (void)o2n_nvn_service(c); /* its answer is in the call */
+    o2n_nvn_service(c);
     g_post_early_made++;
     o2n_gfx_answered();
     return true;

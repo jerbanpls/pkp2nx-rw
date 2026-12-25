@@ -106,7 +106,7 @@ static bool target_view(const RecTarget *t, DkImageView *v)
     if ((asked && !view_fits(t->tex, h, asked)) || !o2n_nvn_view(t->tex, asked, v)) {
         return false;
     }
-    if (h->target == NVN_TARGET_3D) {
+    if (is_3d(h)) {
         /* Always the whole volume, typed as 3D. deko3d's release build takes
            a layer offset on a 3D target as whole volumes to skip (its debug
            build refuses one) and targets all slices anyway; typed as

@@ -22,7 +22,7 @@ static struct QueueFault {
 /* dq's channel, or NULL when it does not look like one that was set up. */
 static NvGpuChannel *channel_of(DkQueue dq)
 {
-    NvGpuChannel *ch = dq ? (NvGpuChannel *)((uint8_t *)dq + DK_QUEUE_CHANNEL_OFFSET) : NULL;
+    NvGpuChannel *const ch = dq ? (NvGpuChannel *)((uint8_t *)dq + DK_QUEUE_CHANNEL_OFFSET) : NULL;
     return ch && ch->base.has_init && ch->base.fd ? ch : NULL;
 }
 
@@ -222,7 +222,7 @@ static bool addr_is_cpu_pointer(uint64_t addr, Text *out)
 {
     uint32_t s = 0;
     for (const NvnPoolHost *h; (h = next_pool(&s)) != NULL;) {
-        if (h->flags & NVN_POOL_VIRTUAL) {
+        if (!h->cpu || (h->flags & NVN_POOL_VIRTUAL)) {
             continue; /* it has no memory of its own */
         }
         uint64_t into;
@@ -370,7 +370,7 @@ static uint32_t reg_slot(bool image, uint32_t id)
     return e ? e->slot : 0;
 }
 
-static void tic_log(uint32_t qi, uint32_t id, const uint32_t *w, const char *why)
+static void tic_log(uint32_t qi, uint32_t id, const uint32_t w[8], const char *why)
 {
     const TexHeader x = tex_header(w);
     char words[8 * 9 + 1];
