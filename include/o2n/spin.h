@@ -5,7 +5,7 @@
 #include <stdatomic.h>
 #include <stdbool.h>
 
-#define O2N_SPIN_INIT {0}
+#define O2N_SPIN_INIT {0} /* free, as zeroed memory is */
 
 typedef struct {
     atomic_int v;

@@ -7,7 +7,7 @@
 
 /* Waiting a moment for a mutex of the game before asking the kernel to sleep. */
 #define O2N_LOCK_WAIT_BIT 0x40000000u /* in the lock word: another thread waits */
-#define O2N_LOCK_SPIN_NS  20000u     /* longest spin */
+#define O2N_LOCK_SPIN_NS 20000u /* the gate looks this long at most */
 
 /* How it went. */
 typedef struct {
