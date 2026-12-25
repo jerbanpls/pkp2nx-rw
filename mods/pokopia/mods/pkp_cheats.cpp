@@ -27,7 +27,7 @@
 //
 // Switch port, what changed:
 //  * The F5 key and the per-frame refills are gone (no keyboard here; the settings flags "coins", "pp", "items" are gone): the three
-//    cheats are one-shot functions (pkp_cheats.h) for the Settings tab. The PP peak is still watched every frame (game_frame).
+//    cheats are one-shot functions (pkp_cheats.h) for the Settings tab. Refill PP is the game's own refill (layout::kSkillFill).
 //  * The Water Gun hooks are always installed and read the area (set_water_area) and Key::Cheats live.
 //  * 2.0.1 values -> 3.0.0: life coins save +0x7416ac -> layout::kSaveMoney; PP save +0x250c58 -> layout::kSaveSkills; bag
 //    save + 0x13d4920 + 0x830 -> layout::kSaveCommon + kBagOffline; the item slot vtable main+0x322c1d8 -> layout::kItemSlotVtable;
@@ -63,11 +63,9 @@ constexpr uint64_t kWaterFirst = M(0x6089a0);   // mid: the b into the loop, ind
 constexpr uint64_t kWaterNext = M(0x608a8c);    // mid: the loop latch's cmp x22, x8 (x22 = the next index, x8 = the count)
 constexpr uint64_t kGameMgrPermissions = 0xac, kGameMgrOnline = 0xb0;   // game manager (layout::kGameState): 2.0.1 +0x8c / +0x90
 constexpr int kBagSlots = layout::kBagSlots;
-constexpr uint32_t kMaxPp = 10000;
 
 uint64_t g_base = 0;
 int g_water = 0;       // the Water Gun area in cells; 0 = the game's own
-int g_pp_peak = 0;     // the highest PP seen, with Cheats on or off
 int g_weather = 0;     // the weather chosen with set_weather; 0 = the game's own
 uint8_t g_own_weather = 0;   // the weather shown before one was chosen
 int8_t g_offsets[100][2];
@@ -172,18 +170,9 @@ bool release_weather(::Ctx* c) {
     return true;
 }
 
-// Once a frame, on the game thread: a held weather ends when a session opens (single player only), and the highest PP seen. The PP is
-// watched with Cheats off too: who turns it on after using PP can refill as well.
+// Once a frame, on the game thread: a held weather ends when a session opens (single player only).
 void game_frame(::Ctx* c) {
     if (g_weather && (guest::call(c, g_base + layout::kIsOnline, 0) & 1)) release_weather(c);
-    if (!offline_now()) return;
-    const uint64_t save = guest::deref(g_base + layout::kSaveRoot);
-    uint16_t pp[2] = {0, 0};
-    if (!save || !guest::read(save + layout::kSaveSkills + layout::kSkillPP, pp, sizeof pp)) return;
-    if (pp[1] > 0 && pp[1] <= kMaxPp && pp[0] <= kMaxPp) {
-        const int observed = pp[0] > pp[1] ? pp[0] : pp[1];
-        if (observed > g_pp_peak) g_pp_peak = observed;
-    }
 }
 
 void install(const FeatureInstall& in) {
@@ -219,13 +208,18 @@ bool add_coins(::Ctx* c, uint32_t amount) {
 bool refill_pp(::Ctx* c) {
     const uint64_t save = save_if_allowed(c, "refill pp", enabled());
     if (!save) return false;
-    const uint64_t at = save + layout::kSaveSkills + layout::kSkillPP;
-    uint16_t pp[2] = {0, 0};
-    if (!guest::read(at, pp, sizeof pp) || !(pp[1] > 0 && pp[1] <= kMaxPp && pp[0] <= kMaxPp)) return false;
-    const int observed = pp[0] > pp[1] ? pp[0] : pp[1];
-    if (observed > g_pp_peak) g_pp_peak = observed;
-    if (pp[0] >= g_pp_peak) return false;
-    guest::wr<uint16_t>(at, static_cast<uint16_t>(g_pp_peak));
+    const uint64_t at = save + layout::kSaveSkills + layout::kSkillPP;   // kSkillPP and kSkillPPOther: the game picks which one counts
+    const uint64_t players = guest::deref(g_base + layout::kPlayerManager);
+    const uint64_t me = players ? guest::deref(players + layout::kManagerPlayer) : 0;
+    uint16_t had[2], has[2];
+    if (!me || !guest::ok(me + layout::kPlayerAbilityComp, 0x500) || !guest::read(at, had, sizeof had)) {
+        NXLOG_W(kTag, "refill pp: refused, no player character or PP to read");
+        return false;
+    }
+    guest::call(c, g_base + layout::kSkillFill, me + layout::kPlayerAbilityComp, 0);
+    if (!guest::read(at, has, sizeof has)) return false;
+    NXLOG_I(kTag, "refill pp: own world %u -> %u, other world %u -> %u", had[0], has[0], had[1], has[1]);
+    if (had[0] == has[0] && had[1] == has[1]) return false;
     notices::post("cheats", "PP refilled");
     return true;
 }

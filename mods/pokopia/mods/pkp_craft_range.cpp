@@ -9,6 +9,8 @@
 // (a second box of a kind already covered), and adds one box of a kind when none stands next to the station. The two slot-range
 // functions the craft code uses (count, and check / take) are taught those two indexes: the caller gets the slot range of all boxes
 // of the kind. Kinds 1 (20-slot boxes, chests, crates) and 2 (the big storage box) are the storage boxes.
+// Not in the original: the Portal Pod (issue #19). Every pod opens the same 80 slots, so the first placed one is added as the game adds
+// it next to the station, with its real index; the range hooks never see an index of ours for it.
 //
 // Hook sites (3.0.0 main offsets; the Modtopia mod's 2.0.1 sites mapped as the task gave them, see the report):
 //   scan_local   main+0x7d8190 (2.0.1 +0x7504f0), the bl right after the station's own scan: station x19. A mid hook that continues.
@@ -52,6 +54,9 @@ constexpr uint64_t kList = 0xb94c;       // player + : the station's box list (2
 constexpr uint64_t kGimmickMap = 0x4720; // placed-object manager + : std::map position -> gimmick (2.0.1 0x46d0)
 constexpr int kListN = 9;
 constexpr uint32_t kAll = 0xFFFE, kNone = 0xFFFD;
+constexpr uint32_t kKindEnd = 0x24;      // storage kinds are 1..0x23; an entry with another one is free
+// The Portal Pod (part 690 of the 3.0.0 game files has placed kind 0xd1; 0x7fe6a0 turns that into the storage kind).
+constexpr uint32_t kPodPlaced = 0xd1, kPod = 0x1b, kPodCloudIsland = 0x1c, kPodSlots = 80;
 
 uint64_t g_base = 0;
 uint16_t g_extent[3];   // per kind: highest placed instance + 1 (written by the scan hooks, read by the range hooks, on game threads)
@@ -102,50 +107,118 @@ uint64_t gimmick_at(uint64_t key) {
     return r64(best + 0x28);
 }
 
+// The object's placed kind (its virtual 0x50, 0xaaee20, reads the same bits).
+uint32_t placed_kind(uint64_t gimmick) { return r16(gimmick + 0xa) & 0x3ff; }
+
+// ---------------------------------------------------------------- the placed boxes of one storage kind
+struct Placed {
+    uint64_t records = 0;   // the kind's first record; 0 = nothing to read
+    uint32_t n = 0;
+
+    explicit Placed(uint32_t kind) {
+        const uint32_t first = r16(g_base + layout::kCabinetBases + 2 * kind), count = r16(g_base + layout::kCabinetCounts + 2 * kind);
+        const uint64_t root = r64(g_base + layout::kSaveRoot);
+        if (!root || first + count > layout::kCabinetRecordCount) return;
+        records = root + layout::kCabinetRecords + layout::kCabinetRecordSize * first;
+        n = count;
+    }
+    bool occupied(uint32_t i) const { return r8(records + layout::kCabinetRecordSize * i + layout::kCabinetFlags) & layout::kCabinetOccupied; }
+    // The object standing where record i says, 0 if none.
+    uint64_t object(uint32_t i) const {
+        const uint64_t r = records + layout::kCabinetRecordSize * i;
+        return gimmick_at(r16(r + layout::kCabinetCellX) | static_cast<uint64_t>(r16(r + layout::kCabinetCellY)) << 16 |
+                          static_cast<uint64_t>(r16(r + layout::kCabinetCellZ)) << 32);
+    }
+};
+
 // ---------------------------------------------------------------- after the station's scan
+struct Scan {
+    ::Ctx* c;
+    uint64_t station;
+    uint32_t flag, who;
+    uint64_t list;
+
+    // The first list entry of a storage kind, 0 if none.
+    uint64_t entry_of(uint32_t kind) const {
+        for (int i = 0; i < kListN; i++)
+            if (r8(list + 8ull * i + 6) == kind) return list + 8ull * i;
+        return 0;
+    }
+    bool has_room() const {
+        for (int i = 0; i < kListN; i++)
+            if (static_cast<uint32_t>(r8(list + 8ull * i + 6)) - 1 >= kKindEnd - 1) return true;
+        return false;
+    }
+    // Adds the first placed box of the kind that the game accepts; its entry, 0 if none. With `placed` set only an object of that placed
+    // kind is tried. The game marks a box as in use before it looks for room in the list, so a full list is left alone.
+    uint64_t add_first(uint32_t kind, uint32_t placed = 0) const {
+        const Placed boxes(kind);
+        if (!has_room()) return 0;
+        for (uint32_t i = 0; i < boxes.n; i++) {
+            const uint64_t g = boxes.occupied(i) ? boxes.object(i) : 0;
+            if (!g || (placed && placed_kind(g) != placed)) continue;
+            guest::call(c, g_base + kAddBox, station, g, flag, who);
+            if (const uint64_t e = entry_of(kind)) return e;
+        }
+        return 0;
+    }
+};
+
+// What the list holds after a scan and what is known of the placed pods: the first 5 scans of a run.
+std::atomic<uint32_t> g_scan_logs{0};
+void log_scan(const Scan& s, uint32_t pod, bool pod_near) {
+    if (g_scan_logs.load(std::memory_order_relaxed) >= 5) return;
+    const uint32_t scan = g_scan_logs.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (scan > 5) return;
+    for (int i = 0; i < kListN; i++) {
+        const uint64_t e = s.list + 8ull * i;
+        const uint32_t kind = r8(e + 6);
+        if (kind - 1 >= kKindEnd - 1) continue;
+        uint32_t at = 0;
+        guest::read(e, at);
+        const uint64_t g = gimmick_at((at & 0xfff) | static_cast<uint64_t>(at >> 12 & 0xff) << 16 | static_cast<uint64_t>(at >> 20) << 32);
+        NXLOG_I(kTag, "scan %u: [%d] storage kind 0x%x index 0x%x flags 0x%x at 0x%x, placed kind 0x%x", scan, i, kind, r16(e + 4), r8(e + 7), at,
+                g ? placed_kind(g) : 0u);
+    }
+    const Placed pods(pod);
+    uint32_t placed = 0, found = 0, match = 0;
+    for (uint32_t i = 0; i < pods.n; i++) {
+        if (!pods.occupied(i)) continue;
+        placed++;
+        const uint64_t g = pods.object(i);
+        found += g != 0;
+        match += g && placed_kind(g) == kPodPlaced;
+    }
+    NXLOG_I(kTag, "scan %u: Portal Pod (storage kind 0x%x): %u placed, %u objects found, %u of placed kind 0x%x, near the station %s, in the list %s",
+            scan, pod, placed, found, match, kPodPlaced, pod_near ? "yes" : "no", s.entry_of(pod) ? "yes" : "no");
+}
+
 void post(::Ctx* c, uint64_t station, uint32_t flag, uint32_t who) {
     flag &= 1;
     const uint64_t P = list_owner(c, station, flag, who);
-    if (!P) return;
-    const uint64_t list = P + kList;
+    if (!P || !guest::ok(P + kList, 8 * kListN) || !r64(g_base + layout::kSaveRoot)) return;
+    const Scan scan{c, station, flag, who, P + kList};
     for (uint32_t kind = 1; kind <= 2; kind++) {
-        const uint32_t first = r16(g_base + layout::kCabinetBases + 2 * kind), n = r16(g_base + layout::kCabinetCounts + 2 * kind);
-        const uint64_t root = r64(g_base + layout::kSaveRoot);
-        if (!root) return;
-        const uint64_t reg = root + layout::kCabinetRecords;
-
+        const Placed boxes(kind);
         uint32_t extent = 0;   // highest placed instance + 1
-        for (uint32_t i = 0; i < n; i++)
-            if (r8(reg + layout::kCabinetRecordSize * (first + i) + layout::kCabinetFlags) & layout::kCabinetOccupied) extent = i + 1;
+        for (uint32_t i = 0; i < boxes.n; i++)
+            if (boxes.occupied(i)) extent = i + 1;
         __atomic_store_n(&g_extent[kind], static_cast<uint16_t>(extent), __ATOMIC_RELAXED);
 
         int covered = 0;   // entries of this kind: the first -> every box, the others -> nothing
         for (int i = 0; i < kListN; i++) {
-            const uint64_t e = list + 8ull * i;
+            const uint64_t e = scan.list + 8ull * i;
             if (r8(e + 6) != kind) continue;
             w16(e + 4, covered ? kNone : kAll);
             covered = 1;
         }
         if (covered) continue;
-
-        // no box of this kind next to the station: add the first placed one the game accepts
-        for (uint32_t i = 0; i < n && !covered; i++) {
-            const uint64_t r = reg + layout::kCabinetRecordSize * (first + i);
-            if (!(r8(r + layout::kCabinetFlags) & layout::kCabinetOccupied)) continue;
-            const uint64_t key = r16(r + layout::kCabinetCellX) | static_cast<uint64_t>(r16(r + layout::kCabinetCellY)) << 16 |
-                                 static_cast<uint64_t>(r16(r + layout::kCabinetCellZ)) << 32;
-            const uint64_t g = gimmick_at(key);
-            if (!g) continue;
-            guest::call(c, g_base + kAddBox, station, g, flag, who);
-            for (int j = 0; j < kListN; j++) {
-                const uint64_t e = list + 8ull * j;
-                if (r8(e + 6) != kind) continue;
-                w16(e + 4, kAll);
-                covered = 1;
-                break;
-            }
-        }
+        if (const uint64_t e = scan.add_first(kind)) w16(e + 4, kAll);   // no box of this kind next to the station
     }
+    const uint32_t pod = (guest::call(c, g_base + layout::kCloudIsland, 0) & 1) ? kPodCloudIsland : kPod;
+    const bool pod_near = scan.entry_of(pod) != 0;
+    if (!pod_near && r16(g_base + layout::kContainerSlotCounts + 2 * pod) == kPodSlots) scan.add_first(pod, kPodPlaced);
+    log_scan(scan, pod, pod_near);
 }
 
 int h_scan_local(::Ctx* c, uint64_t, void*) {
@@ -193,7 +266,7 @@ void install(const FeatureInstall& in) {
     in.hooks.add_mid(in.base + kScanShared, &h_scan_shared);
     in.hooks.add_entry(in.base + kRangeCount, &h_range_count);
     in.hooks.add_entry(in.base + kRangeTake, &h_range_take);
-    NXLOG_I(kTag, "crafting stations use every storage box at any distance: %s (hooks main+0x%llx, +0x%llx, +0x%llx, +0x%llx)",
+    NXLOG_I(kTag, "crafting stations use every storage box and the Portal Pod at any distance: %s (hooks main+0x%llx, +0x%llx, +0x%llx, +0x%llx)",
             enabled() ? "on" : "off", static_cast<unsigned long long>(kScanLocal), static_cast<unsigned long long>(kScanShared),
             static_cast<unsigned long long>(kRangeCount), static_cast<unsigned long long>(kRangeTake));
 }
