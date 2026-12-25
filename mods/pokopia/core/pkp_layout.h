@@ -396,6 +396,9 @@ constexpr uint32_t kItemIdMax = 0x176f;          // the game's item id checks: i
 // and + kSavePhotoFilters + id, bit 0 unlocked. The style list 0x109cf20 / 0x109d004 walks ids 1..count-1 with the counts the game's
 // table at *(main + 0x361c980) holds: 64 frames, 16 filters (read from the dump; id 0 is the one every player has).
 constexpr uint64_t kSavePhotoFrames = V300(0x718861ull, 0x6fab89ull), kSavePhotoFilters = V300(0x7188a1ull, 0x6fabc9ull);
+// A recipe as an item, u16 + kItemUseArg its recipe id (3.0.0 game files, 2026-12-25: 955 items, 948 have the very name of what the recipe
+// makes, so the name alone does not tell the two apart: 1792 the iron pipes, 3149 their recipe).
+constexpr uint8_t kItemUseRecipe = 0xf;
 constexpr uint32_t kPhotoFrameCount = 64, kPhotoFilterCount = 16;
 // Catalogue. Pokedex (m_pokemonDexHistory): save root + kSaveDex + dex number, 1..kDexMax; bit 0 seen (0x3f5da8), bit 1 registered
 // (0x3f5d30); the save editor sets both. A dex number is real when a row of the creature table (kDexTable, by creature id 1..

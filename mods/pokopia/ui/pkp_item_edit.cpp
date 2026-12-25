@@ -135,6 +135,12 @@ bool set_count(::Ctx* c, const Stack& s, uint32_t count) {
 
 void name_of(::Ctx* c, uint32_t id, char* out, size_t len) { name_into(c, id, out, len); }
 
+bool is_recipe(::Ctx* c, uint32_t id) {
+    const uint64_t rec = id ? items::record(c, g.base, id) : 0;
+    uint8_t kind = 0;
+    return rec && guest::read(rec + layout::kItemUseKind, kind) && kind == layout::kItemUseRecipe;
+}
+
 uint32_t list_addable(::Ctx* c, uint16_t* out, uint32_t max) {
     uint32_t n = 0;
     char nm[8];
