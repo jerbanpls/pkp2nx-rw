@@ -115,6 +115,8 @@ struct State {
     std::atomic<bool> popup_saved{false};
     std::atomic<int64_t> travel_target{0};    // travel(): the clock offset to set when the Save and Quit starts
     std::atomic<bool> travel_wait{false};   // travel(): a Save and Quit waits for the next idle pause menu   // a Save popup's save reached the write: the frame step watches it
+    uint64_t travel_menu = 0;           // the menu whose Save and Quit is a time travel, until it leaves for the title (0 = none)
+    int64_t travel_back = 0;            // the clock offset from before it
     bool menu_hooks = false;            // both step machine hooks are on (else the button saves at once, as before)
     std::atomic<int> phase{0};          // Phase: the game thread sets it, the menu shows it
     int phase_frames = 0;               // game frames left in Confirm / Done / Failed
@@ -150,8 +152,8 @@ bool pause_shown() {
     return key_guide::shows(g.widget.load(std::memory_order_acquire), g.set.load(std::memory_order_acquire));
 }
 
-// A widget takes a set: a pause set gets the Save guide in its first free slot. The ids row is looked up again on every call: a scene
-// change (the home) can move it. Guest thread, at the entry of the fill, so the widget reads the set with the guide in it.
+// A widget takes a set: a pause set gets the Save guide in its first free slot. The ids row and the guide's row are looked up again on every
+// call: a scene change (the home) can move them. Guest thread, at the entry of the fill, so the widget reads the set with the guide in it.
 void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
     const uint64_t ids = key_guide::set_ids(c, set);
     if (!ids) return;
@@ -179,6 +181,7 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
     // Switched off: the same. The set is the game's table, so a prompt added before stays until it is taken out.
     const bool off = !settings::get_bool(settings::Key::SaveNow);
     if (off || (guest::call(c, g.base + layout::kIsOnline, 0) & 1)) {
+        g.widget.store(0, std::memory_order_release);   // no prompt, so no button either
         if (at >= 0) {
             for (int i = at; i + 1 < key_guide::kSetSlots; ++i) wr<uint16_t>(ids + 2 * i, rd<uint16_t>(ids + 2 * (i + 1)));
             wr<uint16_t>(ids + 2 * (key_guide::kSetSlots - 1), 0);
@@ -186,8 +189,8 @@ void set_taken(::Ctx* c, uint64_t w, uint32_t set) {
         }
         return;
     }
-    if (!g.row) {
-        g.row = key_guide::guide_row(c, kSaveGuide);
+    if (const uint64_t row = key_guide::guide_row(c, kSaveGuide); row != g.row) {
+        g.row = row;
         NXLOG_I(kTag, "save now: key guide %u's table row 0x%llx (diagnostic)", kSaveGuide, static_cast<unsigned long long>(g.row));
     }
     g.set.store(set, std::memory_order_release);
@@ -293,6 +296,8 @@ void menu_exit(::Ctx* c, uint64_t, void*) {
         return;
     }
     {
+        g.travel_back = nxrt::clock::offset();
+        g.travel_menu = m;
         nxrt::clock::set_offset(g.travel_target.load(std::memory_order_acquire));
         guest::call(c, g.base + layout::kAutosaveNow, game + layout::kStateAutosaveObj, 1, 0);
         NXLOG_I(kTag, "save now: saving and going back to the title (the game's Save and Quit, no popup)");
@@ -318,12 +323,25 @@ void menu_run(::Ctx* c, uint64_t, void*) {
     guest::call(c, g.base + kSetStepFn, m, kStepAsk, 1);
 }
 
+// The menu leaves a time travel's save. Step 5 is the way to the title; any other step after 3 and 4 is the game's own message that
+// the save failed: the player stays in the world, so the clock goes back and the next title waits for a press.
+void travel_step(uint32_t to) {
+    if (to == kStepSaving || to == kStepSaved) return;
+    g.travel_menu = 0;
+    if (to == kStepQuit) return;
+    nxrt::clock::set_offset(g.travel_back);
+    title_continue::disarm();
+    NXLOG_W(kTag, "save now: time travel: the game did not save (menu step %u), the clock is back at offset %lld s", to,
+            static_cast<long long>(g.travel_back));
+}
+
 // Switch port: the menu changes step. While the popup is a Save: Yes and the save run as the game's; the quit (step 5) becomes the
 // game's own way back to the menu (close the popup, step 1). Any other step (No, an error) ends the Save.
 void set_step(::Ctx* c, uint64_t, void*) {
     const uint64_t m = c->x[0], armed = g.armed.load(std::memory_order_acquire);
-    if (!armed || m != armed) return;
     const uint32_t to = static_cast<uint32_t>(c->x[1]);
+    if (m && m == g.travel_menu) travel_step(to);
+    if (!armed || m != armed) return;
     if (to == kStepAsk || to == kStepSaving || to == kStepSaved) {
         NXLOG_I(kTag, "save now: save popup step %u", to);
         return;

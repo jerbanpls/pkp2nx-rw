@@ -10,6 +10,8 @@ namespace nxrt::games::pkp::title_continue {
 
 // The next title screen continues the save by itself (any thread). It disarms after that one title, or after about 3 minutes.
 void arm();
+// The save before our reload failed: no title comes, a later one waits for a press (any thread).
+void disarm();
 
 extern const Feature kTitleContinueFeature;
 

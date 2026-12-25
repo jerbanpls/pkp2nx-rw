@@ -96,6 +96,8 @@ void arm() {
     NXLOG_I(kTag, "title continue: armed: the next title continues the save by itself");
 }
 
+void disarm() { g_armed.store(0, std::memory_order_release); }
+
 extern const Feature kTitleContinueFeature;
 const Feature kTitleContinueFeature = {.name = "title_continue", .install = &install, .game_frame = &game_frame};
 
