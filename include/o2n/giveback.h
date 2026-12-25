@@ -63,12 +63,13 @@ typedef struct {
     O2nGbKept e[O2N_GB_KEEP_MAX];
     uint32_t n;                      /* entries */
     uint64_t bytes;
-    uint64_t pushed;                 /* ever added */
-    uint64_t *bits;
+    uint64_t pushed;                 /* bytes that went off the full list */
+    uint64_t *bits;                  /* bitmap: chunks that an entry has */
     uint64_t *reused;                /* bitmaps: written again, */
     uint64_t *lost;                  /* and not restored */
 } O2nGbKeep;
 
+/* the game's one range and its list (pool_memory.c) */
 extern O2nGbKeep g_o2n_gb_keep;
 extern O2nGiveback g_o2n_gb;
 
@@ -101,5 +102,5 @@ O2nReclaimResult o2n_gb_reclaim_kept(O2nGbKeep *k, O2nGiveback *g, const O2nGbKe
 /* ---- the graphics side of it ---- */
 bool o2n_nvn_kept_trylock(void);
 void o2n_nvn_kept_unlock(uint64_t given); /* bytes of the kept data reclaimed meanwhile */
-void o2n_nvn_gb_forget(uint64_t addr, uint64_t size);
-bool o2n_nvn_gb_ready(void);
+bool o2n_nvn_gb_ready(void); /* sets the range up at the first call */
+void o2n_nvn_gb_forget(uint64_t addr, uint64_t size); /* the game maps or unmaps there itself */
