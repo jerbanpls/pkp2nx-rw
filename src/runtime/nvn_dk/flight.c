@@ -163,7 +163,9 @@ static void fr_dump(uint32_t qi, FrRange r, const char *why)
     const uint64_t newest = q->records;
     const uint64_t oldest = newest >= FR_N ? newest - FR_N + 1 : 1; /* they count from 1 */
     r.last = r.last < newest ? r.last : newest;
-    if (r.first < oldest && oldest <= r.last) { /* else none is left, and the line says of what */
+    /* With none of the range left, the line keeps the numbers asked for: cut to
+       the ring, the range would be longer than 2^63 records. */
+    if (r.first < oldest && oldest <= r.last) {
         r.first = oldest;
     }
     O2N_INFO("NVN flight recorder: queue %u records %lu-%lu (%s)%s", qi + 1, LU(r.first),
