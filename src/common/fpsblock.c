@@ -80,5 +80,5 @@ void o2n_fps_frame(uint8_t *block, O2nFpsState *s, uint64_t tick, uint64_t hz)
         __builtin_memset(s->views,0,sizeof s->views);
         s->last_vp_w = s->last_vp_h = 0;
     }
-    block[O2N_FPS_OFF_ACTIVE] = 1;
+    block[O2N_FPS_OFF_ACTIVE] = 1; /* last: an overlay may look at any time */
 }
