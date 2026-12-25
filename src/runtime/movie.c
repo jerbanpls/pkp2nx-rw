@@ -764,8 +764,9 @@ static bool target_draw(O2nMovieDec *d, const uint8_t *nv12, const Target *t, bo
         return false;
     }
     const uint64_t begin = vpx_now();
-    o2n_nv12_to_rgba(nv12, s.w, s.h, d->rgba.at, w, h,
-                     d->colours.bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601, d->colours.full, bgr);
+    const O2nNv12 picture = {nv12, s.w, s.h};
+    const O2nRgba to = {d->rgba.at, w, h, bgr};
+    o2n_nv12_to_rgba(&picture, &to, d->colours);
     const uint64_t converted = vpx_now();
     const uint32_t rc = o2n_nvn_movie_write(t->tex, d->rgba.at, w, h);
     const uint64_t upload = vpx_now() - converted;

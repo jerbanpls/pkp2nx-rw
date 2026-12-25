@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PKP2NX contributors
 #include <o2n/yuv.h>
+#include <stdlib.h>
 #include <string.h>
 
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -90,10 +91,10 @@ O2nNv12Bytes o2n_nv12_bytes(int w, int h)
 
 static int smaller(int a, int b) { return a < b ? a : b; }
 
-static void planar_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us,
-                           const uint8_t *v, int vs, int pw, int ph,
-                           uint8_t *dst, int w, int h, bool fast)
+static void planar_to_nv12(const O2nI420 *from, uint8_t *dst, int w, int h, bool fast)
 {
+    const uint8_t *const y = from->y, *const u = from->u, *const v = from->v;
+    const int ys = from->ys, us = from->us, vs = from->vs, pw = from->w, ph = from->h;
     if (w <= 0 || h <= 0 || pw < 0 || ph < 0)
         return;
 
@@ -139,17 +140,13 @@ static void planar_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us,
         memset(plane + (size_t)chroma_rows * w, 128, (size_t)(h / 2 - chroma_rows) * w);
 }
 
-void o2n_i420_to_nv12_c(const uint8_t *y, int ys, const uint8_t *u, int us,
-                       const uint8_t *v, int vs, int pw, int ph,
-                       uint8_t *dst, int w, int h)
+void o2n_i420_to_nv12_c(const O2nI420 *from, uint8_t *nv12, int w, int h)
 {
-    planar_to_nv12(y, ys, u, us, v, vs, pw, ph, dst, w, h, false);
+    planar_to_nv12(from, nv12, w, h, false);
 }
-void o2n_i420_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us,
-                     const uint8_t *v, int vs, int pw, int ph,
-                     uint8_t *dst, int w, int h)
+void o2n_i420_to_nv12(const O2nI420 *from, uint8_t *nv12, int w, int h)
 {
-    planar_to_nv12(y, ys, u, us, v, vs, pw, ph, dst, w, h, true);
+    planar_to_nv12(from, nv12, w, h, true);
 }
 
 /* Each matrix is derived by rounding the BT.601 or BT.709 transform to
@@ -159,9 +156,10 @@ typedef struct {
     int16_t y, rv, gu, gv, bu, black;
 } Transform;
 
-static Transform transform(O2nYuvMatrix matrix, bool full)
+static Transform transform(O2nYuvColours colours)
 {
-    if (matrix == O2N_YUV_BT709)
+    const bool full = colours.full;
+    if (colours.bt709)
         return full ? (Transform){8192,12901,-1535,-3835,15201,0}
                     : (Transform){9539,14686,-1747,-4366,17305,16};
     return full ? (Transform){8192,11485,-2819,-5850,14516,0}
@@ -192,15 +190,19 @@ static inline uint8x8_t channel(int16x8_t y, int16_t cy,
 }
 #endif
 
-static void nv12_to_pixels(const uint8_t *src, int w, int h, uint8_t *dst,
-                           int ow, int oh, O2nYuvMatrix matrix, bool full,
-                           bool bgr, bool fast)
+static void nv12_to_pixels(const O2nNv12 *from, const O2nRgba *to, O2nYuvColours colours,
+                           bool fast)
 {
+    const uint8_t *const src = from->at;
+    const int w = from->w, h = from->h;
+    uint8_t *const dst = to->at;
+    const bool bgr = to->bgr;
+    int ow = to->w, oh = to->h;
     if (w < 2 || h < 2 || ow <= 0 || oh <= 0)
         return;
     ow = smaller(ow, w);
     oh = smaller(oh, h);
-    Transform t = transform(matrix, full);
+    Transform t = transform(colours);
     const uint8_t *uv = src + (size_t)w * h;
     for (int row = 0; row < oh; row++) {
         const uint8_t *luma = src + (size_t)row * w;
@@ -247,15 +249,13 @@ static void nv12_to_pixels(const uint8_t *src, int w, int h, uint8_t *dst,
     }
 }
 
-void o2n_nv12_to_rgba_c(const uint8_t *nv12, int w, int h, uint8_t *dst,
-                       int ow, int oh, O2nYuvMatrix matrix, bool full, bool bgr)
+void o2n_nv12_to_rgba_c(const O2nNv12 *from, const O2nRgba *to, O2nYuvColours colours)
 {
-    nv12_to_pixels(nv12,w,h,dst,ow,oh,matrix,full,bgr,false);
+    nv12_to_pixels(from, to, colours, false);
 }
-void o2n_nv12_to_rgba(const uint8_t *nv12, int w, int h, uint8_t *dst,
-                     int ow, int oh, O2nYuvMatrix matrix, bool full, bool bgr)
+void o2n_nv12_to_rgba(const O2nNv12 *from, const O2nRgba *to, O2nYuvColours colours)
 {
-    nv12_to_pixels(nv12,w,h,dst,ow,oh,matrix,full,bgr,true);
+    nv12_to_pixels(from, to, colours, true);
 }
 
 static size_t mismatch(const uint8_t *a, const uint8_t *b, size_t n)
@@ -266,10 +266,13 @@ static size_t mismatch(const uint8_t *a, const uint8_t *b, size_t n)
     return 0;
 }
 
-size_t o2n_yuv_selftest(uint8_t *scratch)
+/* The made-up picture, and what it becomes. */
+enum { PW = 70, PH = 42, STRIDE = 80, CS = 40,
+       W = 76, H = 44, NV = W*H*3/2, RGB = W*H*4,
+       SCRATCH = 96 * 1024 };
+
+static size_t differs(uint8_t *scratch)
 {
-    enum { PW = 70, PH = 42, STRIDE = 80, CS = 40,
-           W = 76, H = 44, NV = W*H*3/2, RGB = W*H*4 };
     uint8_t *y = scratch;
     uint8_t *u = y + STRIDE*PH;
     uint8_t *v = u + CS*(PH/2);
@@ -277,26 +280,37 @@ size_t o2n_yuv_selftest(uint8_t *scratch)
     uint8_t *q = p + NV;
     uint8_t *a = q + NV;
     uint8_t *b = a + RGB;
-    _Static_assert(STRIDE*PH + CS*PH + 2*NV + 2*RGB <= O2N_YUV_SELFTEST_BYTES, "scratch");
+    _Static_assert(STRIDE*PH + CS*PH + 2*NV + 2*RGB <= SCRATCH, "scratch");
     unsigned state = 1;
     for (unsigned i = 0; i < STRIDE*PH + CS*PH; i++) {
         state = state * 1664525u + 1013904223u;
         y[i] = state >> 24;
     }
-    o2n_i420_to_nv12(y,STRIDE,u,CS,v,CS,PW,PH,p,W,H);
-    o2n_i420_to_nv12_c(y,STRIDE,u,CS,v,CS,PW,PH,q,W,H);
+    const O2nI420 planes = {y, u, v, STRIDE, CS, CS, PW, PH};
+    o2n_i420_to_nv12(&planes, p, W, H);
+    o2n_i420_to_nv12_c(&planes, q, W, H);
     size_t bad = mismatch(p,q,NV);
     if (bad)
         return bad;
+    const O2nNv12 picture = {p, W, H};
     for (int matrix=0; matrix<2; matrix++)
         for (int full=0; full<2; full++)
             for (int bgr=0; bgr<2; bgr++) {
-                int ow = W-3, oh = H-1;
-                o2n_nv12_to_rgba(p,W,H,a,ow,oh,matrix,full,bgr);
-                o2n_nv12_to_rgba_c(p,W,H,b,ow,oh,matrix,full,bgr);
-                bad = mismatch(a,b,(size_t)ow*oh*4);
+                const O2nRgba fast = {a, W-3, H-1, bgr}, plain = {b, W-3, H-1, bgr};
+                const O2nYuvColours colours = {matrix, full};
+                o2n_nv12_to_rgba(&picture, &fast, colours);
+                o2n_nv12_to_rgba_c(&picture, &plain, colours);
+                bad = mismatch(a,b,(size_t)fast.w*fast.h*4);
                 if (bad)
                     return bad;
             }
     return 0;
+}
+
+size_t o2n_yuv_selftest(void)
+{
+    uint8_t *const scratch = malloc(SCRATCH);
+    const size_t fault = scratch ? differs(scratch) : 0;
+    free(scratch);
+    return fault;
 }

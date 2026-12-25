@@ -17,6 +17,7 @@
 #include <switch/types.h>
 
 #include "o2n/spin.h"
+#include "o2n/yuv.h"
 
 /* Time since the console was started, in ns. */
 static inline uint64_t vpx_now(void) {
@@ -90,11 +91,6 @@ typedef struct {
     uint8_t *at; /* NULL: none, and cap is 0 */
     uint32_t cap;
 } VpxRoom;
-
-typedef struct {
-    bool bt709; /* else BT.601 */
-    bool full;  /* 0 to 255, not 16 to 235 */
-} VpxColours;
 
 /* --- for the log ---------------------------------------------------------------- */
 

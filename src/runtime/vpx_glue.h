@@ -53,7 +53,7 @@ uint32_t o2n_vpx_blocks(const O2nVpxCodec *c); /* how many have memory */
 bool o2n_vpx_decode(O2nVpxCodec *c, const uint8_t *packet, size_t size, uint32_t *told,
                     const vpx_image_t **last);
 /* The colours of a picture shown h rows high. */
-VpxColours o2n_vpx_colours(const vpx_image_t *im, int h);
+O2nYuvColours o2n_vpx_colours(const vpx_image_t *im, int h);
 /* A 4:2:0 picture as NV12 of w x h: cropped, or black at the right and below. */
 void o2n_vpx_to_nv12(const vpx_image_t *im, uint8_t *to, int w, int h);
 

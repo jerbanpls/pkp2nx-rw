@@ -53,7 +53,7 @@ typedef struct O2nMovieDec {
     O2nMvCore core;
     uint8_t *in[O2N_MV_NIN];
     VpxRoom pic[O2N_MV_NOUT];
-    VpxColours colours; /* the worker's, from the latest picture */
+    O2nYuvColours colours; /* the worker's, from the latest picture */
     VpxAsk ask;
 
     /* Only for the thread of the client that fetches pictures. */

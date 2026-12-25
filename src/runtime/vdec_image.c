@@ -291,8 +291,9 @@ static uint32_t read_rgb(const void *t, uint32_t i, uint16_t x, uint16_t y, uint
     if (at < 0) {
         memset(dst, 0, bytes);
     } else {
-        o2n_nv12_to_rgba(f.room.at, f.w, f.h, dst, w, h, f.colours.bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601,
-                         f.colours.full, bgr);
+        const O2nNv12 picture = {f.room.at, f.w, f.h};
+        const O2nRgba to = {dst, w, h, bgr};
+        o2n_nv12_to_rgba(&picture, &to, f.colours);
         frame_drop(at);
     }
     clean(dst, bytes);

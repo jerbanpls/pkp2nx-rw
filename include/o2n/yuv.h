@@ -7,13 +7,31 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define O2N_YUV_SELFTEST_BYTES (96u * 1024u) /* scratch memory */
+/* How the levels of a picture are to be read as colours. */
+typedef struct {
+    bool bt709; /* else BT.601 */
+    bool full;  /* 0 to 255, not 16 to 235 */
+} O2nYuvColours;
 
-/* colour matrix */
-typedef enum {
-    O2N_YUV_BT601 = 0,
-    O2N_YUV_BT709 = 1,
-} O2nYuvMatrix;
+/* A 4:2:0 picture in three planes, of w x h, with the bytes from row to row. */
+typedef struct {
+    const uint8_t *y, *u, *v;
+    int ys, us, vs;
+    int w, h;
+} O2nI420;
+
+/* An NV12 picture without gaps. */
+typedef struct {
+    const uint8_t *at;
+    int w, h;
+} O2nNv12;
+
+/* Where pixels of four bytes go: at most w x h, a row after the other. */
+typedef struct {
+    uint8_t *at;
+    int w, h;
+    bool bgr; /* blue first, not red */
+} O2nRgba;
 
 /* ---- sizes ---- */
 /* From a key frame's packet of VP9, or else VP8. False: it is none, w and h untouched. */
@@ -24,14 +42,13 @@ typedef struct {
 } O2nNv12Bytes;
 O2nNv12Bytes o2n_nv12_bytes(int w, int h);
 /* ---- conversions, fastest way there is ---- */
-void o2n_i420_to_nv12(const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v, int vs,
-                      int pw, int ph, uint8_t *dst, int w, int h);
-void o2n_nv12_to_rgba(const uint8_t *nv12, int w, int h, uint8_t *dst, int ow, int oh,
-                      O2nYuvMatrix m, bool full, bool bgr);
+/* To NV12 of w x h: cropped, or black at the right and below. */
+void o2n_i420_to_nv12(const O2nI420 *from, uint8_t *nv12, int w, int h);
+/* The top left of the picture. */
+void o2n_nv12_to_rgba(const O2nNv12 *from, const O2nRgba *to, O2nYuvColours colours);
 /* ---- plain C versions of the same, the reference ---- */
-void o2n_i420_to_nv12_c(const uint8_t *y, int ys, const uint8_t *u, int us, const uint8_t *v,
-                        int vs, int pw, int ph, uint8_t *dst, int w, int h);
-void o2n_nv12_to_rgba_c(const uint8_t *nv12, int w, int h, uint8_t *dst, int ow, int oh,
-                        O2nYuvMatrix m, bool full, bool bgr);
-/* compares the two */
-size_t o2n_yuv_selftest(uint8_t *scratch);
+void o2n_i420_to_nv12_c(const O2nI420 *from, uint8_t *nv12, int w, int h);
+void o2n_nv12_to_rgba_c(const O2nNv12 *from, const O2nRgba *to, O2nYuvColours colours);
+/* Compares the two on a made-up picture: the first byte that differs, counted
+   from 1; 0: none does, or there is no memory to try. */
+size_t o2n_yuv_selftest(void);

@@ -44,7 +44,7 @@ typedef struct VdFrame {
     uint32_t users; /* the queue or buffer it is in, and who copies it out now */
     VpxRoom room;
     uint16_t w, h;
-    VpxColours colours;
+    O2nYuvColours colours;
 } VdFrame;
 
 /* A request of a game thread to the worker (VdDec.ask). */
