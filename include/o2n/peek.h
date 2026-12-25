@@ -10,11 +10,11 @@
 #include "o2n/patch.h"
 
 /* limits */
-#define O2N_PEEK_MAX 16
-#define O2N_PEEK_STEPS 8
+#define O2N_PEEK_MAX 16              /* stall_dump lines */
+#define O2N_PEEK_TEXT_MAX 160        /* the longest expression fits */
 #define O2N_PEEK_SIZE_MAX 0x100u
 #define O2N_PEEK_FILE_MAX 0x100000u
-#define O2N_PEEK_TEXT_MAX 64
+#define O2N_PEEK_STEPS 8
 #define O2N_PEEK_REG_SP 31           /* the stack pointer as a register */
 
 /* comparisons of a condition */
@@ -59,11 +59,11 @@ static inline bool o2n_peek_callee_saved(const O2nPeek *p) {
 
 /* ---- parsing ---- */
 bool o2n_peek_parse(const char *value, O2nPeek *out);
-bool o2n_peek_parse_value(const char *value, O2nPeek *out);
+bool o2n_peek_parse_value(const char *value, O2nPeek *out); /* one without a size */
 bool o2n_peek_parse_cond(const char *value, O2nPeekCond *out);
 /* ---- evaluating ---- */
 bool o2n_peek_eval(const O2nPeek *p, uint64_t reg_value,
                    O2nPeekRead read, void *ctx,
-                   uint64_t *addr, uint32_t *failed_step);
+                   uint64_t *addr, uint32_t *failed_step); /* failed_step may be NULL */
 bool o2n_peek_cond_eval(const O2nPeekCond *c, uint64_t reg_value,
                         O2nPeekRead read, void *ctx, bool *result);
