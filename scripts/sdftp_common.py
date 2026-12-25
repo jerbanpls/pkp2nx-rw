@@ -76,7 +76,7 @@ def read_profile(path):
     if missing:
         die("profile %s has no %s" % (path, missing[0]))
     if not re.fullmatch(r"[\w.-]{1,64}", prof["folder"], re.ASCII):
-        die("folder may only use letters, digits and ._- (got %r)" % prof["folder"])
+        die("folder must be 1 to 64 letters, digits, dots, dashes or _, not %r" % prof["folder"])
     prof["local_ini"] = o2n_profile.where_local(path)
     prof["title_id"] = int(prof["title_id"], 0)
     prof["version"] = int(prof.get("version") or "0", 0)

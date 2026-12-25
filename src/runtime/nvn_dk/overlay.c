@@ -18,7 +18,7 @@ enum { ROW_STATUS, ROW_RATES, ROW_MEMORY, ROW_LOG, OVL_ROWS = 8 }; /* the log ha
 _Static_assert(OVL_H <= O2N_OUTPUT_HEIGHT, "the strip is on every picture");
 #define OVL_SLOT ((OVL_W * 4u * OVL_H + 0xfffu) & ~0xfffu) /* bytes of a buffer */
 #define OVL_STALL_NS 1000000000ull /* no present for so long: the game stalls */
-#define OVL_RATE_NS 1000000000ull
+#define OVL_RATE_NS 1000000000ull /* the rates are of at least so long */
 #define OVL_REDRAW_NS 250000000ull
 
 /* A 0xRRGGBB colour as an opaque RGBA8 texel. */

@@ -44,7 +44,7 @@ struct Task
 const Task& task(const std::string& key); // good to keep until resetTasks
 bool running(const std::string& key);
 bool anyRunning(const std::string& prefix); // of the tasks whose key begins so
-std::vector<std::string> runningWork();
+std::vector<std::string> runningWork(); // in words: what closing the app would cut off
 bool isCardTask(const std::string& key); // it uses the console's card, which takes one at a time
 bool cardBusy();
 
