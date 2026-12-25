@@ -17,7 +17,7 @@ trap 'rm -rf -- "${room:?}"' EXIT
 cd "$room"
 
 fail() {
-    echo "test-appimage: FAIL: $*" >&2
+    echo "test-appimage: $*" >&2
     exit 1
 }
 all_there() { # <folder> <what to say before the name> <files...>
@@ -123,14 +123,14 @@ layout(std430, binding = 0) buffer Numbers { uint number[]; };
 void main() { number[gl_GlobalInvocationID.x] += number[gl_GlobalInvocationID.x]; }
 EOF
 "$uam" -s comp -o double.dksh double.comp >/dev/null ||
-    fail "the compiler does not compile a compute shader"
+    fail "the compiler cannot compile a small shader"
 [ -s double.dksh ] || fail "the compiler wrote nothing"
 # Shader packs go by the compiler's source id, and changes.json tells them what
 # each one changed. This compiler has to be the last in that list.
 newest=$("$python" -I -c 'import json, sys
 print(json.load(open(sys.argv[1], encoding="utf-8"))["changes"][-1]["id"])' \
     "$checkout/tools/shaders/uam/changes.json") ||
-    fail "the installed checkout has no tools/shaders/uam/changes.json"
+    fail "changes.json does not tell its newest source id"
 its_id=$("$uam" --o2n-id) || true
 [ "$its_id" = "$newest" ] ||
     fail "the compiler prints source id '$its_id', changes.json's newest is $newest"

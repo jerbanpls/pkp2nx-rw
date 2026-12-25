@@ -54,7 +54,7 @@ done
 ./scripts/fetch-borealis.sh || fail "could not fetch borealis (the settings app's UI library)"
 if [ ! -f .env ]; then
     cp .env.example .env
-    echo "  created .env from .env.example; edit O2N_KEYS and O2N_FTP_HOST"
+    echo "  note: .env is new; put the place of your keys and your console's address there"
 fi
 if [ "$system" = Linux ] || [ "$windows" = yes ]; then
     ./scripts/build-hacbrewpack.sh ||
@@ -74,7 +74,7 @@ if [ -d .git ]; then
 fi
 
 heading checks
-make check-public
+make check-cave
 # Before the runtime: its present upscalers' shaders need our uam. It can do
 # without, but then has these upscalers off.
 ./scripts/build-shader-tools.sh --uam-only ||

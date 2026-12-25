@@ -3,7 +3,7 @@
 # builds nacptool from one C file and npdmtool with its vendored cJSON.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 URL=https://github.com/switchbrew/switch-tools
 COMMIT=22756068dd0ed6ff9734c59cb4f99ebd3f62555b

@@ -83,7 +83,7 @@ def check_linux(files):
                     name, library, _dotted(version), library, _dotted(oldest)))
     if problems:
         raise ValueError("\n  ".join(["not every Linux system has these:", *problems]) +
-                         "\n(build on an older system without them, or --allow-libs for a local test)")
+                         "\n  Build on Ubuntu 22.04, or give --allow-libs for a try on this computer")
 
 
 # --- macOS ---

@@ -69,7 +69,8 @@ done
 for program in git cmake ninja curl mksquashfs sha256sum python3; do
     command -v "$program" >/dev/null 2>&1 || fail "$program is required"
 done
-[ "$(uname -m)" = x86_64 ] || fail "x86-64 only so far"
+[ "$(uname -s) $(uname -m)" = "Linux x86_64" ] ||
+    fail "this makes an x86_64 AppImage, and only on such a Linux"
 
 # --- of which commit, and where it is from ---
 
@@ -110,10 +111,10 @@ sources=$tree/usr/share/ounce2nx/source
 
 add_app() {
     local driver config part
-    for part in borealis pfd fonts; do
+    for part in pfd fonts; do
         "./scripts/fetch-$part.sh" >/dev/null
     done
-    git -C external/borealis submodule update --init --depth 1 library/lib/extern/SDL
+    ./scripts/fetch-borealis.sh --with-sdl2 >/dev/null
     # The app is silent, so SDL2 comes without sound.
     cmake -S src/gui -B "$app_build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DO2N_GUI_SYSTEM_SDL2=OFF -DSDL_AUDIO=OFF >/dev/null
@@ -147,7 +148,7 @@ add_python() {
     tar -xzf "$cache/$python_file" -C "$payload"
     [ -x "$home/bin/python3" ] || fail "the Python archive holds no python/bin/python3"
     "$home/bin/python3" -I -m pip install --quiet --no-cache-dir --disable-pip-version-check \
-        --only-binary=:all: -r tools/shaders/requirements.txt
+        -r tools/shaders/requirements.txt
     "$home/bin/python3" -I -c 'import lz4.block; from backports import zstd' ||
         fail "the extractor's packages do not import"
     find "$home" -type d -name __pycache__ -prune -exec rm -rf {} +
@@ -155,7 +156,7 @@ add_python() {
         rm -rf "${home:?}/$part"
     done
     left=$(find "$home" \( -name 'libtcl*' -o -name 'libtk*' -o -name '_tkinter*' -o -name '_dbm*' \))
-    [ -z "$left" ] || fail "Python still holds $left"
+    [ -z "$left" ] || fail "these parts of Python should have been left out: $left"
     # Of these, and of this Python, third_party/licenses has the texts.
     for package in "$home"/lib/python3.12/site-packages/*.dist-info; do
         package=$(basename "$package")

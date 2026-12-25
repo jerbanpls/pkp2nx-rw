@@ -8,7 +8,7 @@
 # Pass --force to reconfigure from scratch.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
 
 UAM_URL=https://github.com/PalindromicBreadLoaf/uam.git
@@ -31,9 +31,9 @@ need() { command -v "$1" >/dev/null 2>&1 || fail "$1 is required ($2)"; }
 need git "to fetch uam and SPIRV-Cross"
 need cmake "to build"
 need ninja "to build"
-need bison "to build uam"
-need flex "to build uam"
-python3 -c 'import mako' 2>/dev/null || fail "Python's mako module is required to build uam"
+for program in bison flex python3; do
+    need "$program" "to build uam"
+done
 
 fetch() { # <url> <commit> <dir>
     if [ ! -d "$3/.git" ]; then
