@@ -508,7 +508,7 @@ static bool vpool_test(void *arg)
 
     /* The storage class of buffers and colour textures, as the Switch 2's
        driver gives it. */
-    const int32_t cls = (int32_t)O2N_NVN_CLASS_DEFAULT;
+    const int32_t cls = O2N_NVN_CLASS_DEFAULT;
     STEP("map");
     const NvnMapRequest second = {(const NvnPool *)physical, PAGE, 0, PAGE, cls, 0};
     if (!nvn.MemoryPoolMapVirtual(vpool, 1, &second)) {
@@ -594,7 +594,7 @@ static bool gb_steps(uint64_t at)
     }
     STEP("a map before first use waits");
     const NvnMapRequest all = {(const NvnPool *)physical, 0, 0, GB_SIZE,
-                               (int32_t)O2N_NVN_CLASS_DEFAULT, 0};
+                               O2N_NVN_CLASS_DEFAULT, 0};
     if (!nvn.MemoryPoolMapVirtual(vpool, 1, &all) || waiting_maps(vpool) != 1 ||
         o2n_gb_out(&g_o2n_gb, at, GB_SIZE) != zero) {
         return false;
@@ -615,7 +615,7 @@ static bool gb_steps(uint64_t at)
     }
     /* The exception entry maps the page again, and counts that. */
     STEP("the CPU reads a page that went back");
-    uint64_t faults = __atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED);
+    const uint64_t faults = __atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED);
     test.got = *(volatile uint32_t *)(uintptr_t)(at + PAGE + 0x40);
     if (test.got || __atomic_load_n(&g_o2n_gb.faults, __ATOMIC_RELAXED) != faults + 1 ||
         o2n_gb_is_out(&g_o2n_gb, at + PAGE)) {
@@ -660,7 +660,7 @@ static bool gb_test(void *arg)
    plain block, a generic and a depth mapping take of it. */
 static struct {
     uint32_t n;
-    char text[200];
+    char text[200]; /* all steps, for one log line */
 } g_nv_steps;
 
 static void nv_step(const char *name)
@@ -974,7 +974,7 @@ static bool cut_test(void *cpu)
     }
     STEP("whole texture");
     texture_describe(&b, FORMAT_BC1, side, 2);
-    o2n_nvn_set_texture_size(0);
+    o2n_nvn_set_texture_size(0); /* whatever the player's setting is */
     if (!(whole = texture_new(&b, whole_pool, 0))) {
         return false;
     }
@@ -1283,7 +1283,7 @@ static bool vol_check(const char *when, const uint32_t *want, bool *late)
     *late = false;
     vol_read(vol.tex, &k_volume);
     bool ok = vol_is(VOL_SLICES, want, NULL, NULL);
-    O2N_INFO("NVN self-test: 3D slices after %s: 0x%08x 0x%08x 0x%08x 0x%08x%s", when, px[0],
+    O2N_INFO("NVN self-test: 3D slices %s: 0x%08x 0x%08x 0x%08x 0x%08x%s", when, px[0],
              px[VOL_SLICE], px[2 * VOL_SLICE], px[3 * VOL_SLICE], ok ? " (right)" : "");
     if (ok) {
         return true;
@@ -1298,7 +1298,7 @@ static bool vol_check(const char *when, const uint32_t *want, bool *late)
     O2N_INFO("NVN self-test:   the same with the queue done and 100 ms later: 0x%08x 0x%08x 0x%08x "
              "0x%08x (%s)",
              px[0], px[VOL_SLICE], px[2 * VOL_SLICE], px[3 * VOL_SLICE],
-             *late ? "right now: the write landed late" : "still off");
+             *late ? "right now, so it came late" : "still wrong");
     return false;
 }
 
@@ -1897,7 +1897,7 @@ static const char *late_submit(void *ctl, LateResult *r)
 static void late_submit_test(void)
 {
     LateResult r = {.waited = -1};
-    void *ctl = malloc(CTL_SIZE);
+    void *const ctl = malloc(CTL_SIZE);
     const char *const wrong = late_submit(ctl, &r);
     free(ctl);
     if (wrong) {
@@ -2222,7 +2222,7 @@ static bool run(void)
         armDCacheFlush(shared.mem, SHARED_SIZE);
         ok = run_device(ctl);
     } else {
-        O2N_ERR("NVN self-test: no memory");
+        O2N_ERR("NVN self-test: not run, as there is no memory for its 1 MiB pool");
     }
     /* This closes deko3d only when no object of it is left. */
     uint32_t result;
