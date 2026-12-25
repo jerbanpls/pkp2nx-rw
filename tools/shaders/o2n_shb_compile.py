@@ -15,6 +15,8 @@ import sys
 import threading
 import time
 
+import o2n_shb_opts  # noqa: F401 (makes tools/host known)
+from o2n_shpack import valid_dksh
 from o2n_shb_files import parsed, read_glsl, slurp
 from o2n_shb_progress import TimeLeft
 from o2n_shb_store import MODULE, RESULT
@@ -23,6 +25,9 @@ from o2n_shb_uam import OpenUams
 
 UAM_STAGE = {"vs": "vert", "ps": "frag", "cs": "comp", "gs": "geom", "hs": "tess_ctrl",
              "ds": "tess_eval"}
+# Failures of the PC at that moment, not of the shader: the next build tries again.
+TIMED_OUT = "error: uam timeout after"
+NOT_WRITTEN = "error: the module could not be written whole"
 PRECISE = re.compile(r"\bprecise\s+")
 
 
@@ -77,7 +82,7 @@ class Compiler:
         try:
             done = self.opts.guard.run(argv, timeout=self.opts.timeout, env=env)
         except subprocess.TimeoutExpired:
-            return -1, "error: uam timeout after %d s" % self.opts.timeout
+            return -1, "%s %d s" % (TIMED_OUT, self.opts.timeout)
         return done.returncode, as_text(done.stderr + done.stdout)
 
     def compile(self, job):
@@ -86,7 +91,8 @@ class Compiler:
     def reused(self, job):
         """The saved result if it still stands, else None. It stands for the
         same source and register cap, with its module present, made by this
-        uam or by one whose successors leave the shader alone."""
+        uam or by one whose successors leave the shader alone. A failure of
+        that moment does not stand."""
         key = job["key"]
         memo = parsed(self.opts.store.get(key, RESULT))
         if not isinstance(memo, dict):
@@ -95,6 +101,8 @@ class Compiler:
         digest = source_hash(data)
         if (memo.get("glsl") != digest or "rc" not in memo or
                 memo.get("maxreg", 0) != self.opts.maxregs.get(key, 0)):
+            return None
+        if memo["rc"] and any(why in memo.get("err", "") for why in (TIMED_OUT, NOT_WRITTEN)):
             return None
         if memo["rc"] == 0 and not self.opts.store.has(key, MODULE):
             return None
@@ -174,6 +182,9 @@ class Compiler:
             made = slurp(module) if status == 0 and os.path.exists(module) else b""
             with contextlib.suppress(OSError):
                 os.unlink(module)
+        # uam does not tell that a file of its own came out short: the drive was full.
+        if status == 0 and (not made or made[:4] == b"DKSH" and not valid_dksh(made)):
+            status, error, note, made = 1, NOT_WRITTEN, "", b""
         return status, error, note, made
 
 
