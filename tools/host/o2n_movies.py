@@ -333,12 +333,13 @@ def movies_of(full, name, indexes):
     return archive_movies(full, name, indexes) if kind == o2n_cra.MAGIC else []
 
 
-def find_movies(romfs, nros):
+def find_movies(romfs, modules):
+    """All movies of a dump. modules: the .nro files that may list an archive's."""
     # Never answer "no movies" for a folder or archive that cannot be read:
     # the app would take it as "nothing needs re-encoding".
     if not os.path.isdir(romfs):
-        raise Error("%s is not a folder: no RomFS to look in" % romfs)
-    indexes = list(load_indexes(nros))
+        raise Error("%s is not a folder, so its movies cannot be counted" % romfs)
+    indexes = list(load_indexes(modules))
     movies = []
     for folder, subfolders, names in os.walk(romfs):
         subfolders.sort()

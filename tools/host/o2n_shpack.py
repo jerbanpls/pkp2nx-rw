@@ -398,7 +398,7 @@ def prepare_pack_file(path, shaders):
         places.append((int(key, 16), at + gap, len(shader)))
         at += gap + len(shader)
     if at >> 32:   # neither FAT32 nor the 32-bit places take more
-        sys.exit("pack part over 4 GiB")
+        raise BadPack("%s would reach 4 GiB: use a smaller --part-mib" % path)
     scratch = SCRATCH_KNOWN | graphics_scratch(shader for _key, shader in shaders)
     pieces = [PACK_HEAD.pack(PACK_MAGIC, len(shaders), scratch)]
     pieces += [PLACE.pack(*place) for place in places] + body
@@ -625,10 +625,10 @@ class Report:
         if self.dropped:
             print("%d binding(s) outside the runtime's slot ranges were dropped" % self.dropped)
         print("largest scratch per warp: 0x%x (%s)" % self.largest)
-        print("the first queue's scratch: 0x%x per warp (%d MiB on 2 x 128 warps)" % (
+        print("the first queue gets 0x%x of scratch per warp, %.0f MiB in all" % (
             self.queue, mib(256 * self.queue)))
         if self.big:
-            print("%d compute shader(s) need more than 0x%x per warp: the runtime runs them on "
+            print("%d compute shader(s) need more than those 0x%x: the runtime runs them on "
                   "its big-scratch queue (%s)" % (len(self.big), self.queue, " ".join(self.big)))
         self.print_refused()
 
@@ -676,7 +676,7 @@ def make_pack(out, folders, limit, base, fix):
         kept = len(older.keys() - built.keys())
         built = {**older, **built}
     if not built:
-        sys.exit("no shaders")
+        sys.exit("nothing to pack: no usable shader in %s" % ", ".join(folders))
     shaders = sorted(built.items(), key=lambda item: int(item[0], 16))
     report = Report(shaders, bindless, dropped)
 
@@ -692,7 +692,7 @@ def make_pack(out, folders, limit, base, fix):
             print("%s: the whole pack is written: %s" % (out, reason))
     size = write_whole(out, shaders, limit)
     if not is_fix:
-        remove_fix(out, "the pack holds its shaders")
+        remove_fix(out, "the whole pack has its shaders")
     report.print_whole(out, size, kept, base)
 
 
