@@ -399,6 +399,12 @@ static void test_other_versions()
     auto nf = make_file(FileKind::Common, old.version, noname);
     CHECK(throws([&] { CommonSave::open(nf.data(), nf.size(), none); }));
 
+    // A game version knows its own saves by its build ID.
+    for (const Layout& l : layouts()) {
+        CHECK(layout_of_game(l.game) == (*l.game ? &l : nullptr));
+    }
+    CHECK(!layout_of_game("0123456789abcdef0123456789abcdef"));
+
     // The layout table: offsets inside the data, names and coins apart.
     for (const Layout& l : layouts()) {
         for (size_t off : { l.name, l.inventory, l.villager_home, l.abilities, l.flags, l.coins, l.photo_history,

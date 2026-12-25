@@ -230,6 +230,9 @@ static void roundTrip()
     put(saveAt("Ann", OTHER), other);
     const std::string backup = freshCard(old, now);
 
+    uint32_t version;
+    std::memcpy(&version, old.at("G00/CMNDAT.BIN").data() + 4, 4);
+    CHECK(version && saves::versionOf(backup) == version);
     const saves::Answer answer = saves::restore(place, backup, named("Ann"), QUIET);
     CHECK(answer.done);
     CHECK(get(saveAt("Ann")) == old);
@@ -348,6 +351,8 @@ static void refusals()
     untouched("no file", (top / "none.zip").string(), ann);
     for (const auto& e : fs::directory_iterator(top / "zips"))
         untouched(e.path().filename().c_str(), e.path().string(), ann);
+    CHECK(!saves::versionOf((top / "none.zip").string()) && !saves::versionOf((top / "zips/photo.zip").string()));
+    CHECK(!saves::versionOf((top / "zips/not-the-games.zip").string()));
     O2nUiPlayer nobody = {};
     nobody.id[0] = 7;
     std::snprintf(nobody.name, sizeof nobody.name, "Cid");
