@@ -121,6 +121,15 @@ class Saves(unittest.TestCase):
         numbered = EVENING[:-4] + " (2).zip"
         self.assertEqual(data["copied"], [numbered])
         self.assertEqual(self.on_pc(), {EVENING: b"something else", numbered: self.evening})
+        # It is here under that name, and no copy of everything takes it again.
+        data = self.run_engine("saves", self.pc)
+        self.assertEqual({r["name"]: (r["kept"], r["local"]) for r in data["card"]},
+                         {EVENING: (True, numbered), MORNING: (False, "")})
+        self.assertEqual({r["name"]: r["on_card"] for r in data["here"]},
+                         {EVENING: False, numbered: True})
+        self.assertEqual(self.run_engine("save-get", self.pc)["copied"], [MORNING])
+        row = next(r for r in self.run_engine("saves", self.pc)["card"] if r["name"] == MORNING)
+        self.assertEqual((row["kept"], row["local"]), (True, MORNING))
 
     def test_a_damaged_backup_does_not_hold_the_others_back(self):
         whole = bytearray(self.evening)
@@ -129,6 +138,9 @@ class Saves(unittest.TestCase):
         data = self.run_engine("save-get", self.pc)
         self.assertEqual((data["copied"], data["damaged"]), ([MORNING], [EVENING]))
         self.assertEqual(self.on_pc(), {MORNING: self.morning})
+        # The only one that is not here yet, but nobody named it.
+        data = self.run_engine("save-get", self.pc)
+        self.assertEqual((data["copied"], data["damaged"]), ([], [EVENING]))
         error = self.run_engine("save-get", self.pc, "/switch/pkp2nx/saves/" + EVENING,
                                 expect=False)
         self.assertEqual(error["code"], "bad_backup")

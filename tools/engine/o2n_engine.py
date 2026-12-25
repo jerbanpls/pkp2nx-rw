@@ -58,6 +58,8 @@ The card:
   push-settings               build/PKP2NX.nro
   loading-screen <folder> <light|dark|ditto|off>
   saves <dir>                 save backups on the card, and copies in <dir>
+                              ("local": the name of a backup's copy there, ""
+                              without one)
   save-get <dir> [<card path> ...]
                               copy these to <dir>, or all it does not have
   save-put <dir> <file.zip>   copy one to the card's saves folder

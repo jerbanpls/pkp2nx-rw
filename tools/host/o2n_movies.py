@@ -37,10 +37,12 @@ import argparse
 import collections
 import contextlib
 import dataclasses
+import errno
 import json
 import operator
 import os
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -51,7 +53,7 @@ from typing import NamedTuple
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "shaders"), HERE]
 import o2n_cra  # noqa: E402
-from o2n_guard import MIB, Guard, NoRoom, default_jobs, step_back  # noqa: E402
+from o2n_guard import DRIVE_ROOM, GIB, MIB, Guard, NoRoom, default_jobs, step_back  # noqa: E402
 from o2n_shextract import saved_modules  # noqa: E402
 
 # WebM (EBML) element IDs.
@@ -105,10 +107,17 @@ def read_at(path, offset, count):
 
 
 def replace_with(path, pieces):
-    """Writes the pieces to path by way of a temporary file."""
-    with open(path + ".tmp", "wb") as f:
-        f.writelines(pieces)
-    os.replace(path + ".tmp", path)
+    """Writes the pieces to path by way of a temporary file, which does not
+    stay when that fails: it would keep a full drive full."""
+    part = path + ".tmp"
+    try:
+        with open(part, "wb") as f:
+            f.writelines(pieces)
+        os.replace(part, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(part)
+        raise
 
 
 # --- WebM ----------------------------------------------------------------------
@@ -502,9 +511,21 @@ def encode_command(a, video, keys, src, dst):
 
 # --- Encoding -----------------------------------------------------------------------
 
+def is_extracted(movie, src):
+    return os.path.isfile(src) and os.path.getsize(src) == movie.size
+
+
+def check_room(a, missing):
+    """Refuses to start on originals that the drive cannot take."""
+    need, free = sum(movie.size for movie in missing), shutil.disk_usage(a.work).free
+    if missing and free < need + DRIVE_ROOM:
+        raise NoRoom("the drive of the work folder has %.1f GiB free, the movies need %.1f. "
+                     "Make room and start again" % (free / GIB, (need + DRIVE_ROOM) / GIB))
+
+
 def extract(romfs, movie, src):
     """The movie's plain bytes into src, unless an earlier run left them."""
-    if os.path.isfile(src) and os.path.getsize(src) == movie.size:
+    if is_extracted(movie, src):
         return
     with open(os.path.join(romfs, movie.romfs_file), "rb") as f:
         if movie.entry:
@@ -719,7 +740,8 @@ def encode_all(a, big, paths):
     """Encodes every movie, --jobs at once; returns how many failed."""
     ready = [movie for movie in big if is_encoded(a, movie, *paths(movie))]
     if ready:
-        say("%d of %d kept from an earlier run" % (len(ready), len(big)))
+        # Two spaces: the app takes a line of the tool's own for an error.
+        print("  %d of %d kept from an earlier run" % (len(ready), len(big)))
         for movie in ready:
             print("  encoded %s" % movie.path)
     # Largest first, see time_left.
@@ -789,6 +811,7 @@ def main():
     if a.list or not big:
         return 0
     set_guard(a)
+    check_room(a, [movie for movie in big if not is_extracted(movie, paths(movie)[0])])
     for movie in big:
         extract(a.romfs, movie, paths(movie)[0])
     failed = encode_all(a, big, paths)
@@ -799,10 +822,24 @@ def main():
     return 0
 
 
-if __name__ == "__main__":
+def drive_problem(problem):
+    """An OSError in words."""
+    if problem.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+        return "the drive is full. Make room and start again; what is finished is kept"
+    name = os.path.basename(str(problem.filename or ""))
+    return "%s%s" % (problem.strerror or problem, ": " + name if name else "")
+
+
+def main_or_reason():
+    """main(); what stops it is one line for the app, its exit status 1."""
     try:
-        status = main()
+        return main()
     except (Error, NoRoom, o2n_cra.Error) as problem:
         complain(problem)
-        status = 1
-    sys.exit(status)
+    except OSError as problem:
+        complain(drive_problem(problem))
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main_or_reason())

@@ -54,6 +54,8 @@ GAME_KINDS = (BASE, UPDATE)
 PART = ".o2n-part"  # a file that is being written; dumps begun by older versions have such files too
 ROOM_MARGIN = 64 * 2 ** 20  # free space to leave
 PROGRESS_EVERY = 0.25  # seconds
+SCANNER_DONE_IN = 10  # seconds
+WINDOWS = os.name == "nt"
 
 
 def say(text):
@@ -265,10 +267,30 @@ def folder_above(path):
     return path
 
 
+def finish_part(path):
+    """Gives a written file its name. Windows refuses that while a virus
+    scanner reads the file, which is over in a moment."""
+    until = None
+    while True:
+        try:
+            return os.replace(path + PART, path)
+        except PermissionError:
+            if not WINDOWS:
+                raise
+            if until is None:
+                until = time.monotonic() + SCANNER_DONE_IN
+                say("another program has %s open: waiting up to %d seconds"
+                    % (os.path.basename(path), SCANNER_DONE_IN))
+            elif time.monotonic() > until:
+                raise Error("in_use", "another program has %s open, most likely your virus scanner"
+                            % path) from None
+        time.sleep(0.05)
+
+
 def write_via_part(path, data):
     with open(path + PART, "wb") as f:
         f.write(data)
-    os.replace(path + PART, path)
+    finish_part(path)
 
 
 def game_record(package, kind):
@@ -354,7 +376,7 @@ def write_file(nup, index, path, when, progress):
             with contextlib.suppress(OSError):
                 os.remove(unfinished)
     os.utime(unfinished, ns=(when, when))
-    os.replace(unfinished, path)
+    finish_part(path)
 
 
 def write_target(nup, target, folder, when, progress):
