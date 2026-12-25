@@ -229,12 +229,12 @@ class EditorPage : public Page
         info->addView(note("Edits are saved as a NEW backup next to the one you choose. Your "
                            "game save and the chosen backup are never changed. Restore the new "
                            "backup with JKSV to use it."));
-        info->addView(note("While you use the editor it writes a short check log (the save version, "
-                           "checks as numbers, which fields changed; no names or values). It is "
-                           "only sent if you use Send Logs.", 15));
+        info->addView(spaced(18.0f, note("While you use the editor it writes a short check log (the save version, "
+                                         "checks as numbers, which fields changed; no names or values). It is "
+                                         "only sent if you use Send Logs.", 15)));
         if (!problem.empty()) {
-            info->addView(note("Names are not available (" + problem +
-                               "). Items show as numbers; editing still works.", 15));
+            info->addView(spaced(18.0f, note("Names are not available (" + problem +
+                                             "). Items show as numbers; editing still works.", 15)));
         }
         content->addView(info);
         if (list.empty()) {
@@ -249,7 +249,7 @@ class EditorPage : public Page
             focusFirst();
             return;
         }
-        auto* c = card();
+        auto* c = spaced(14.0f, card());
         for (const auto& b : list) {
             std::string label = b.name + (b.ours ? "  (PokoHexNX copy)" : "");
             auto* cell = new brls::DetailCell();
@@ -831,7 +831,7 @@ class EditorPage : public Page
         info->addView(undo);
         content->addView(info);
 
-        auto* list = card();
+        auto* list = spaced(14.0f, card());
         size_t from = size_t(listPage) * per, to = std::min(ids.size(), from + per);
         for (size_t k = from; k < to; k++) {
             int id = ids[k];
@@ -854,7 +854,7 @@ class EditorPage : public Page
             list->addView(note("No entries are listed for this save.", 15));
         }
         content->addView(list);
-        auto* nav = row();
+        auto* nav = spaced(14.0f, row());
         nav->addView(text("Page " + std::to_string(listPage + 1) + " of " + std::to_string(pages), 18));
         if (listPage > 0) {
             auto* prev = button("Previous", ButtonKind::Plain, [this, t] {

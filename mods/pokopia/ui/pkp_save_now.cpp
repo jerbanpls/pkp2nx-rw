@@ -116,11 +116,10 @@ struct State {
     std::atomic<int64_t> travel_target{0};    // travel(): the clock offset to set when the Save and Quit starts
     std::atomic<bool> travel_wait{false};   // travel(): a Save and Quit waits for the next idle pause menu   // a Save popup's save reached the write: the frame step watches it
     bool menu_hooks = false;            // both step machine hooks are on (else the button saves at once, as before)
-    int phase = 0;                      // Phase
+    std::atomic<int> phase{0};          // Phase: the game thread sets it, the menu shows it
     int phase_frames = 0;               // game frames left in Confirm / Done / Failed
-    key_guide::Part part{};                        // the Save part as last filled (only used while the pause set is shown)
-    uint64_t ui_thread = 0;             // TPIDRRO_EL0 of the thread that filled it
-    int shown_phase = -1;               // the label the part shows now
+    std::atomic<int> shown_phase{-1};   // the phase whose text the prompt was last filled with
+    int asked_phase = -1;               // the phase the menu last had the prompts filled for
 };
 
 enum Phase { kIdle = 0, kConfirm, kSaving, kDone, kFailed };
@@ -134,12 +133,6 @@ constexpr const char* kPhaseLabel[5][9] = {
     {"セーブしました", "Saved", "Sauvegardé", "Salvato", "Gespeichert", "Guardado", "已儲存", "저장 완료", "已保存"},
     {"セーブできません", "Not saved", "Non sauvegardé", "Non salvato", "Nicht gespeichert", "No guardado", "無法儲存", "저장 실패", "未保存"},
 };
-
-uint64_t thread_id() {
-    uint64_t v;
-    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(v));
-    return v;
-}
 
 State g;
 
@@ -246,10 +239,9 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
     g.button.store(pick >= 0 ? static_cast<int>(kButtons[pick].pad) : -1, std::memory_order_release);
     if (pick >= 0) key_guide::set_icon(c, p, kButtons[pick].act);
     const uint32_t lang = language::index(g.base);
-    key_guide::set_text(c, p, kPhaseLabel[g.phase][lang < 9 ? lang : 1]);
-    g.part = p;                      // Switch port: the label follows the phase (update_label)
-    g.ui_thread = thread_id();
-    g.shown_phase = g.phase;
+    const int phase = g.phase.load(std::memory_order_acquire);
+    key_guide::set_text(c, p, kPhaseLabel[phase][lang < 9 ? lang : 1]);
+    g.shown_phase.store(phase, std::memory_order_release);   // Switch port: the label follows the phase (follow_phase)
     if (!g.logged_fill) {
         g.logged_fill = true;
         NXLOG_I(kTag, "save now: Save prompt in the pause menu (part 0x%llx, language %u, button %s)",
@@ -258,6 +250,20 @@ void part_filled(::Ctx* c, const key_guide::Part& p) {
 }
 
 void set_phase(int ph, int frames);
+
+// Switch port: the prompt says what the save does. The phase changes on the game thread, the prompts belong to the menu's thread, so
+// the menu itself has its prompts filled again (part_filled then writes the phase's text and the game makes room for it), as the
+// crafting search does for its word. Once for a phase, and only from the idle menu: behind a popup the prompts are hidden.
+void follow_phase(::Ctx* c, uint32_t step) {
+    const int phase = g.phase.load(std::memory_order_acquire);
+    if (phase == g.shown_phase.load(std::memory_order_acquire)) {
+        g.asked_phase = -1;
+        return;
+    }
+    if (step != kStepIdle || phase == g.asked_phase || !pause_shown()) return;
+    g.asked_phase = phase;
+    key_guide::take_set(c, g.widget.load(std::memory_order_acquire), g.set.load(std::memory_order_acquire));
+}
 
 // Switch port: the step machine is about to run a step. A press of the prompt opens the Save and Quit popup the way the game's (-)
 // does (step 2), marked as a Save. Only from the idle menu (step 1) and only when the game allows its own Save and Quit here.
@@ -268,8 +274,10 @@ void set_phase(int ph, int frames);
 // "save failed" message, although the save went on: V1, 2026-12-16.)
 void menu_exit(::Ctx* c, uint64_t, void*) {
     const uint64_t m = c->x[19];
-    if (!g.travel_wait.load(std::memory_order_acquire) || !guest::ok(m + 164, 4)) return;
+    if (!guest::ok(m + 164, 4)) return;
     const uint32_t step = rd<uint32_t>(m + 164);
+    follow_phase(c, step);
+    if (!g.travel_wait.load(std::memory_order_acquire)) return;
     static uint32_t logged = ~0u;   // game thread only
     if (step != logged) {
         logged = step;
@@ -367,7 +375,7 @@ void install(const FeatureInstall& in) {
     const bool b = in.hooks.add_inline(in.base + kSetStep, &set_step);
     const bool d = in.hooks.add_inline(in.base + kAskOpen, &ask_open);
     const bool e = in.hooks.add_inline(in.base + kMenuExit, &menu_exit);
-    if (!e) NXLOG_W(kTag, "save now: the save-and-back-to-the-title hook FAILED (time travel cannot reload by itself)");
+    if (!e) NXLOG_W(kTag, "save now: the menu's step hook FAILED (time travel cannot reload by itself, the Save prompt's text stays)");
     g.menu_hooks = a && b;
     NXLOG_I(kTag, "save now: save popup hooks %s %s, question %s", a ? "on" : "FAILED", b ? "on" : "FAILED", d ? "on" : "FAILED");
     NXLOG_I(kTag, "save now: %s at start (pause menu prompt; [pkp] save_now, read live)", settings::get_bool(settings::Key::SaveNow) ? "on" : "off");
@@ -397,25 +405,8 @@ void check_button() {
 }
 
 void set_phase(int ph, int frames) {
-    g.phase = ph;
     g.phase_frames = frames;
-}
-
-// Switch port: the Save part shows the phase's text. Only while the pause set is shown, and only on the thread that filled the part
-// (the frame step and the menu are expected to be one thread; when they are not, the label stays and the log says so once).
-void update_label(::Ctx* c) {
-    if (g.shown_phase == g.phase || !g.part.part || !pause_shown()) return;
-    if (thread_id() != g.ui_thread) {
-        static bool logged;
-        if (!logged) {
-            logged = true;
-            NXLOG_W(kTag, "save now: the menu is drawn on another thread, the Save label cannot follow the save");
-        }
-        return;
-    }
-    const uint32_t lang = language::index(g.base);
-    key_guide::set_text(c, g.part, kPhaseLabel[g.phase][lang < 9 ? lang : 1]);
-    g.shown_phase = g.phase;
+    g.phase.store(ph, std::memory_order_release);
 }
 
 // The game thread, once a frame: ask the game's autosave to save now and say when it has written the save.
@@ -492,7 +483,6 @@ void game_frame(::Ctx* c) {
     step_save(c);
     // Confirm, Done and Failed last a few seconds, then the prompt says Save again.
     if ((g.phase == kConfirm || g.phase == kDone || g.phase == kFailed) && --g.phase_frames <= 0) set_phase(kIdle, 0);
-    update_label(c);
 }
 
 }  // namespace
