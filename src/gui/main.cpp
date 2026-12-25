@@ -140,7 +140,7 @@ int main(int argc, char* argv[])
     if (!ui::openWindow(brls::LOCALE_EN_US))
         return EXIT_FAILURE;
     ui::applyStyle(ui::lookFrom(settings().look));
-    desk::install(questionBeforeClosing, goBack);
+    desk::install(questionBeforeClosing, [] { return anyRunning("set:"); }, goBack);
     watchConnection();
 
     brls::Application::pushActivity(mainActivity());
