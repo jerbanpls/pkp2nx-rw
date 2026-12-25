@@ -789,7 +789,7 @@ index 0000000..f2f3f24
 +foldClampBeforeU32(Program *prog, Instruction *cvt)
 +{
 +   if (cvt->dType != TYPE_U32 || cvt->sType != TYPE_F32 || cvt->rnd != ROUND_Z ||
-+       cvt->saturate || cvt->src(0).mod || cvt->src(0).getFile() != FILE_GPR)
++       cvt->saturate || cvt->getPredicate() || cvt->src(0).mod)
 +      return;
 +
 +   Instruction *lower = floatSource(cvt, 0, OP_MAX);
@@ -4396,7 +4396,7 @@ index 8ee1094..37dfbee 100644
 +          * runs: load a word from the byte offset instead.
 +          */
 +         if (const_uniform_block && ir->type->is_scalar() &&
-+             !glsl_base_type_is_64bit(ir->type->base_type) &&
++             !ir->type->is_64bit() &&
 +             !ir->operands[1]->as_constant() &&
 +             !st_ubo_offset_has_known_component(ir->operands[1])) {
 +            st_src_reg buffer(PROGRAM_CONSTANT, const_block, ir->type->base_type);
@@ -4613,7 +4613,7 @@ index 8ee1094..37dfbee 100644
  
 +   if (skip_merge_registers && count_temporaries(v) > max_temporaries) {
 +      merge_temporaries(v);
-+      v->renumber_registers();
++      /* Values that are never needed at the same time share a temporary now. */
 +   }
 +   if (count_temporaries(v) > max_temporaries || v->num_immediates > max_immediates) {
 +      fprintf(stderr, "error: the shader needs %lu temporaries and %u immediates; "
@@ -5271,7 +5271,7 @@ index 5e940ca..6558de1 100644
 +		// Mesa makes selects of the IFs below this depth: then both sides run, and
 +		// all their values are live at once. The hardware can nest deeper with a
 +		// call-return stack, which only compute shaders get (compiler_iface.cpp).
-+		options->MaxIfDepth = sh == PIPE_SHADER_COMPUTE ? UINT_MAX : 16;
++		options->MaxIfDepth = sh == PIPE_SHADER_COMPUTE ? 64 : 16;
  		options->EmitNoIndirectOutput = sh == PIPE_SHADER_FRAGMENT ? GL_TRUE : GL_FALSE;
 @@ -350,2 +353,20 @@ bool tgsi_translate_compute(struct gl_context *ctx, struct gl_program *prog);
  
@@ -5285,7 +5285,7 @@ index 5e940ca..6558de1 100644
 +		const gl_program_parameter& p = list->Parameters[i];
 +		if (p.Type == PROGRAM_STATE_VAR)
 +		{
-+			fprintf(stderr, "error: state variable '%s' (Mesa state %d %d) in driver constbuf (c[0x1][0x%03x]) not supported\n",
++			fprintf(stderr, "error: the shader reads state variable '%s' (%d, %d) at byte %u, which nothing sets\n",
 +				p.Name ? p.Name : "", p.StateIndexes[0], p.StateIndexes[1], 4*list->ParameterValueOffset[i]);
 +			found = true;
 +		}
@@ -5499,14 +5499,14 @@ index 146e065..b05f35a 100644
 +#if __has_include("o2n_id.h")
 +#include "o2n_id.h"
 +#else
-+#define O2N_UAM_ID "" // built without the script
++#define O2N_UAM_ID ""
 +#endif
 +
  static int usage(const char* prog)
 @@ -14,2 +23,4 @@ static int usage(const char* prog)
  		"  -v, --version      Displays version information\n"
 +		"  --serve            Compiles shaders from stdin (Ounce2NX, see serve.h)\n"
-+		"  --o2n-id           Displays the source identity (Ounce2NX)\n"
++		"  --o2n-id           Prints which version of PKP2NX's changes to uam this is\n"
  		, prog);
 @@ -18,2 +29,18 @@ static int usage(const char* prog)
  
