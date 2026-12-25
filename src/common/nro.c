@@ -159,9 +159,9 @@ static bool install_patches(O2nRo *ro,O2nRoModule *m,O2nRewriteTarget *t,const O
             const O2nPatch *p=places.at+i;
             if(o2n_strcmp(p->module,m->name))continue;
             if(p->offset+4ull>m->text_size||o2n_rd32(img+p->offset)!=p->old_word)return false;
-            bool ok=type?o2n_hook_install_probe_at(img,m->text_size,m->base,t,p->offset,i,target,err,cap):
-                         o2n_hook_install_at(img,m->text_size,m->base,t,p->offset,i,target,err,cap);
-            if(!ok)return false;
+            const O2nHookPlace place={.img=img,.text_size=m->text_size,.img_addr=m->base,.off=p->offset,
+                                      .index=i,.target=target,.probe=type!=0};
+            if(!o2n_hook_place(&place,t,err,cap))return false;
             ++info->entries;
         }
     }
