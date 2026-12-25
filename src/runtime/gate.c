@@ -277,7 +277,7 @@ void o2n_gate_stop_what(int reason, uint64_t code, uint64_t arg0, uint64_t site,
                         const char *what)
 {
     if (stop_claim()) {
-        o2n_strlcpy(g_o2n_stop.what, what, sizeof(g_o2n_stop.what));
+        o2n_strlcpy(g_o2n_stop.what, what ? what : "", sizeof(g_o2n_stop.what));
         stop_note(reason, code, arg0, 0, site);
     }
 }
@@ -669,12 +669,14 @@ static bool tell_lazy(MemoryInfo *mi, uint64_t addr)
     }
     mi->addr = lo;
     mi->size = hi - lo;
-    /* Heap made of code-memory aliases (o2n/heapalias.h). It keeps its
-       permission, as the game may have changed it, except while a chunk is
-       being shown and has none. */
+    /* Heap made of code-memory aliases (o2n/heapalias.h). A chunk that is just
+       being shown is still static and has no permission: it is told as it will
+       be. The mutable kind keeps its own, as the game may have changed it. */
+    if (mi->type == MemType_ModuleCodeStatic && mi->perm == Perm_None) {
+        mi->perm = Perm_Rw;
+    }
     if (mi->type == MemType_ModuleCodeStatic || mi->type == MemType_ModuleCodeMutable) {
         mi->type = MemType_Heap;
-        mi->perm = mi->perm ? mi->perm : Perm_Rw;
     }
     return true;
 }
@@ -825,7 +827,7 @@ static uint32_t map_given_back(uint64_t addr, uint64_t size, uint32_t svc)
 {
     static uint32_t failures;
     MapJob job = {addr, size, 0};
-    if (!size || !get64(&g_o2n_gb.out)) { /* it is raised before a chunk goes */
+    if (!size || !__atomic_load_n(&g_o2n_gb.bits, __ATOMIC_ACQUIRE)) { /* never set up */
         return 0;
     }
     const uint32_t rc = map_with_patience(try_given_back, &job);

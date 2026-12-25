@@ -17,12 +17,12 @@
 
 enum {
     O2N_GATE_MAX_THREADS = 128, /* of the game; also calls in flight at one time */
-    O2N_GATE_MAX_MODULES = 64,  /* the game's own and those it loads as it runs */
+    O2N_GATE_MAX_MODULES = 16,  /* the game's own and those it loads as it runs */
     O2N_GATE_MAX_HIDDEN = 4,
-    O2N_GATE_OWN_MAX = 16,      /* threads of the runtime that have a name */
+    O2N_GATE_OWN_MAX = 8,       /* threads of the runtime that have a name */
 };
 
-#define O2N_GATE_YIELD_SLEEP_NS 50000ull /* what a yield of the game becomes */
+#define O2N_GATE_YIELD_SLEEP_NS 20000ull /* what a yield of the game becomes */
 /* libnx's HidSharedMemory, by which the game's mapping of it is known */
 #define O2N_HID_SHMEM_SIZE 0x40000
 #define O2N_SVC_TABLE_BYTES (0x80 * 8) /* o2n_svc_table: svc and branch for each number */
@@ -36,11 +36,11 @@ enum {
 
 /* how a call in flight names a piece of memory */
 enum {
+    O2N_GATE_NAMED_HOLD, /* no call: o2n_gate_hold */
     O2N_GATE_NAMED_ARG,  /* an argument of its own */
     O2N_GATE_NAMED_MSG,  /* the buffer with the request */
     O2N_GATE_NAMED_BUF,  /* a buffer the request names */
     O2N_GATE_NAMED_PTR,  /* an address inside either: what follows it */
-    O2N_GATE_NAMED_HOLD, /* no call: o2n_gate_hold */
 };
 
 /* ---- types ---- */
