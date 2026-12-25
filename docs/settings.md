@@ -1,16 +1,21 @@
 # PKP2NX settings: what each one does and does not do
 
-Open the **PKP2NX** settings app on the Switch, pick the game's tab and change
-a row. Changes are saved at once and apply the **next time the game starts**:
-close the game from the HOME menu first. Each row also shows a short note
-under it. Everything here is per game, in `settings.ini` in the game's folder
-([usage guide](usage.md) lists the file keys).
+Open the **PKP2NX** app on the Switch and choose a tile. Changes are saved at
+once and apply the **next time the game starts**: close the game from the HOME
+menu first. Each row also shows a short note under it. Everything here is per
+game, in `settings.ini` in the game's folder ([usage guide](usage.md) lists the
+file keys).
 
-The game's tab is ordered the way you will use it: **Graphics**, **Memory and
-CPU**, **Game options**, **Events**, **Extras**, **Experimental**,
-**Troubleshooting**, then **Reset**, **Details** and **Remove**.
+| Tile | What is there |
+|---|---|
+| **Picture** | How the game should run: **Steady speed**, **Always sharp**, or **Custom**, which opens **Graphics**. |
+| **Saves** | Back up, restore and edit your save |
+| **Extras** | **Events**, **Extras**, **Game options**, **Memory and CPU**, **Experimental** |
+| **Something wrong?** | The last run, logs, the HOME menu icons, repair of the title, recommended clocks; and on a page of their own **Reset**, **Troubleshooting**, **Details**, **Remove** |
+| **This app** | Colors, updates, about |
 
-Screenshots below are of the app's desktop build, not photos of a console.
+Screenshots below are of the app's desktop build, not photos of a console. Some
+still show the app before its new look: the rows are the same.
 
 ![The top of a game's page (placeholder title ID)](img/settings-top.png)
 
@@ -50,8 +55,8 @@ Rows that do nothing under your current choices show their note in orange.
   *Dark* are pictures by PKP2NX.
   The saved file, `loading-ditto.bin` in the game's folder, stays on your card;
   delete it to have it saved again. *Off* leaves the game's own black screen. It
-  does not make the start shorter. The desktop app has the same choice on its
-  Setup page.
+  does not make the start shorter. The desktop app has the same choice under
+  **Settings**, **Open Setup**.
 - **Status overlay** shows FPS, memory and log lines on the screen. It does
   not change how the game runs, apart from the small cost of drawing it.
 - **Video recording** lets you hold Capture to record. It sets 96 MiB of
@@ -111,8 +116,8 @@ Scaling. No DLL or generated shaders are included.
 ### Sending logs to a private receiver
 
 Sending is optional. No receiver is configured by default. The Switch button
-requires a build with the updater included. On configured systems, use **System → Logs → Send logs to developer** on the Switch
-or **Console → Fetch logs → Send logs** in the desktop app. Check the server address
+requires a build with the updater included. On configured systems, use **Something wrong? → Logs → Send logs to developer** on the Switch
+or **Something wrong? → Fetch logs → Send logs** in the desktop app. Check the server address
 in your private `logs.ini` before confirming. Text logs can contain addresses and serial numbers.
 The receiver returns a report ID. Keep the configuration and reports private.
 
@@ -120,7 +125,7 @@ The receiver returns a report ID. Keep the configuration and reports private.
 
 ![Experimental section](img/settings-experimental.png)
 
-## Updates (System → Updates)
+## Updates (This app → Updates)
 
 Off until you turn it on; then it connects only when you press **Check for update**, and only to this
 project's GitHub releases. Updates are signed with the release key and checked before anything is
@@ -175,6 +180,7 @@ How to set it up: the [guide Horizon OC's makers recommend](https://rentry.co/ho
 This is a **starting point, not a proven best**: we did not compare it with
 other clock settings. Stock clocks work. Overclocking is at your own risk, and
 how far memory goes varies by console. If the game crashes or the picture
-glitches, go back to stock. The same card is in the app's **System** tab.
+glitches, go back to stock. The same card is in the app, under
+**Something wrong?**.
 
-![System tab with the Recommended clocks card](img/settings-system-clocks.png)
+![The Recommended clocks card, in the app before its new look](img/settings-system-clocks.png)

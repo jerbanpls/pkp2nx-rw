@@ -28,8 +28,9 @@ Pick your computer: [Windows](#windows) · [Linux](#linux) · [Mac](#mac)
 > [Part 2](#part-2-check-that-the-app-sees-it). The steps below are only for
 > older versions, so the easiest fix is to
 > [get the newest app](https://pkp2nx.com/install).
-> Not sure which version you have? In the app, click the **Setup** tab: the
-> line under **Checkout** starts with **Runtime PKP1.**... and the version.
+> Not sure which version you have? In the app, click **Settings**, then **Open
+> Setup**: the line under **Checkout** starts with **Runtime PKP1.**... and the
+> version. (Older versions have a **Setup** tab at the top.)
 
 1. **Close the PKP2NX app** if it is open.
 2. Click the **Start** button (the Windows logo, bottom left).
@@ -103,7 +104,7 @@ Then close the PKP2NX app and open it again.
 
 ## Part 2: Check that the app sees it
 
-1. In the PKP2NX app, click the **Setup** tab.
+1. In the PKP2NX app, click **Settings**, then **Open Setup**.
 2. Find the part called **Re-encode movies**.
 3. The line **ffmpeg with VP9** should say **Ready**.
 
@@ -115,7 +116,8 @@ then look again.
 
 ## Part 3: Make the movie pack and copy it
 
-1. Click the **Dump** tab and open **Pokopia**.
+1. On the first page, click **See every step**. (**Prepare** on the first page makes
+   the movie pack too, together with everything else. Then you are done here.)
 2. Find the step **Movie pack** (it comes right after the shader pack).
 3. Click **Re-encode movies**.
 4. Wait. This can take a while on slower computers. You can keep using
@@ -139,7 +141,7 @@ new game update.
 | **"... has no libvpx-vp9 encoder"** | Your ffmpeg is a cut-down one. Install the one from [Part 1](#part-1-get-ffmpeg) above. |
 | **"ffprobe not found"** | Only part of ffmpeg is there. On Windows, make sure `C:\ffmpeg\bin` has `ffprobe.exe` too, or use the `winget` way. |
 | The re-encode stopped, or the computer turned off | Open the app and click **Continue**. Nothing is lost. |
-| Something else | Open an issue on GitHub in the **Issues** tab, and paste what the app's **Activity** tab says. |
+| Something else | Open an issue on GitHub in the **Issues** tab, and paste what the app says under **Something wrong?**, **Open Activity**. |
 
 ffmpeg is free, open source software made by the FFmpeg project. PKP2NX
 does not change it. You only use it on your own computer, with your own

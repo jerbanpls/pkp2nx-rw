@@ -53,7 +53,7 @@ In versions after PKP1.4-pre2, a build looks after your computer by itself:
 
 The largest shaders need up to about 1.4 GB each, so with little memory the
 build takes longer. You can hold it back further in the desktop app's
-**Settings** tab, with **Threads** and **Memory**: both are the most it may
+**Settings**, with **Threads** and **Memory**: both are the most it may
 use.
 
 Older versions had no such care: there, set **Threads** to about half of your
@@ -75,11 +75,11 @@ To move the work folder to another drive and keep what is built:
 1. Wait until no build is running, then close the desktop app.
 2. Find the work folder that has the `pokopia` folder in it. Copy everything in
    it to a new, empty folder on the other drive.
-3. Open the app, then **Dump**, your game, **Shader pack**, **Change the work
+3. Open the app, then **See every step**, **Shader pack**, **Change the work
    folder…**, and choose the new folder (the one that now has `pokopia` in it).
 4. Click **Build again** (or **Continue**). The pack is written anew.
 5. Delete the old folder only when that is done. Without an output folder under
-   Setup, your finished pack was in there too.
+   **Settings**, **Open Setup**, your finished pack was in there too.
 
 ### How do I get ffmpeg, or make the movie pack?
 
@@ -101,7 +101,8 @@ copied by hand are not checked.
 
 ### How do I update PKP2NX, or go back after an update?
 
-Open the PKP2NX app in the homebrew menu, then **System → Updates**. **Undo
+Open the PKP2NX app in the homebrew menu, then **This app → Updates** (**System →
+Updates** through PKP1.4-pre3). **Undo
 last update** puts the previous files back until you press **Keep this
 update**. If the settings app does not start, open the separate **PKP2NX
 Rescue** app in the homebrew menu. Coming from PKP1.1, install PKP1.2 once
@@ -142,7 +143,7 @@ game's own icon from your dump by itself: unpacking a `.nup` saves it next to
 the dump as `icon.jpg`, and an `icon.jpg` you keep beside your dump counts too.
 You can also pick any picture yourself (JPG, PNG, WebP, HEIC and more).
 
-1. In the desktop app, open **Dump**, then your game, then the **Title
+1. In the desktop app, click **See every step**, then open the **Title
    (NSP)** step. The **Icon:** line shows which icon the title gets.
 2. No icon? Click **Choose an icon…** and pick a picture.
 3. Click **Build again**, then **Copy the title only** (or **Copy what
@@ -160,7 +161,7 @@ Switch keeps the shader pack and movie pack you copied to it before.
 The console keeps old icons and names, even if you delete the title and install
 it again. To make it forget them:
 
-1. Start **PKP2NX** from the homebrew menu and press `R`, for **System**.
+1. Start **PKP2NX** from the homebrew menu and open **Something wrong?**.
 2. Under **HOME menu icons** press **Check icons**, and empty the cache.
 3. Restart the console.
 

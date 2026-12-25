@@ -317,7 +317,7 @@ Your NSP installer works as before, if you prefer it.
 
 ### What else is there
 
-Under **System** you see how the last start of a game went, and
+Under **Something wrong?** you see how the last start of a game went, and
 
 - **HOME menu icons**, for when the home screen shows an old icon or name. Press
   **Check icons**, empty the cache, and restart the console.

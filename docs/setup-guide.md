@@ -81,32 +81,29 @@ and can cause boot crashes if they are outdated.
    [extracted to an ASCII path like `C:\PKP2NX`], `PKP2NX.app` from `PKP2NX-macos-arm64.zip` on an Apple silicon Mac
    [experimental; run `xattr -cr ~/Downloads/PKP2NX.app` in
    Terminal first], or `build/gui/pkp2nx-gui` built from source).
-2. **Open the `Setup` tab (top bar):**
+2. **Open `Settings` (top right), then `Open Setup`:**
    - Pick your `prod.keys` file (or place it at `~/.switch/prod.keys`).
    - Wait until **This computer** says **Everything needed is here**. What is
      missing is listed there with what to do. (The Switch's address counts too:
      that is the next step.)
    - The page shows only what you need. **Dev** at the top right shows every
      part the app checks.
-3. **Open the `Console` tab (top bar):**
-   - Pick how to reach your Switch: **FTP** (start your FTP app on the Switch and
-     enter its IP + port, usually `5000`), **USB** (Linux and Windows; macOS
-     uses FTP or an SD Card Folder), or **SD Card Folder**.
+3. **Go back to the first page and open `Connection`:**
+   - Pick how to reach your Switch: **Wi-Fi (FTP)** (start your FTP app on the Switch and
+     enter its IP + port, usually `5000`), **USB cable** (Linux and Windows; macOS
+     uses Wi-Fi or an SD card folder), or **SD card folder**.
    - Click **Test the connection** to confirm your PC sees the Switch.
-   - Click **Copy Settings and Rescue** so `PKP2NX` (`PKP2NX.nro`) is placed at
-     `/switch/pkp2nx/PKP2NX.nro` on your SD card.
-4. **Open the `Dump` tab (top bar):**
-   - Click your game (for example, **Pokopia**).
-   - **Step 1: Game dump.** Choose your `.nup` file (**Extract a NUP…**) or
-     select your existing dump folder (`exefs/` + `romfs/`).
-   - **Step 2: Title (NSP).** Click **Build the title**.
-   - **Step 3: Shader pack.** Click **Build the pack**. (First-time shader
-     translation takes a few minutes on your PC; you can stop and continue anytime.)
-   - **Step 4: Movie pack.** Click **Re-encode movies**. It needs `ffmpeg`
-     first: the [movie guide](movies.md) shows how, step by step. (On Windows,
-     PKP1.2.2 and newer bring their own ffmpeg: skip getting it.)
-   - **Step 5: Copy to the console.** Click **Copy what changed** to send the
-     `.nsp`, game files, shader pack, and movie pack to your Switch.
+4. **Go back to the first page.** The large tile always shows the next thing to do:
+   - **Choose the folder** with your dump. In it are `exefs/` and `romfs/`, or
+     `base/` and `updates/`. You have a `.nup` file instead? Click **See every
+     step**, then **Extract a NUP…**.
+   - **Prepare** makes everything the Switch needs, one after the other: the title,
+     the shader pack and the movie pack. This is the long part. You can stop it and
+     go on later. The movie pack needs `ffmpeg`: the [movie guide](movies.md) shows
+     how to get it. On Windows, the app brings its own.
+   - **Copy** sends all of it to the SD card, with the PKP2NX app for the Switch and
+     Rescue. If the connection breaks, or you stop it, the next copy goes on where
+     it was.
 
 ---
 
@@ -117,9 +114,10 @@ and can cause boot crashes if they are outdated.
    the HOME Menu. (The other way: open your NSP installer, such as **DBI** ->
    *Browse SD Card*, and install `/switch/pkp2nx/install/<GameName>.nsp`.)
 3. Return to the HOME menu and launch the game like any normal Switch title.
-4. **To adjust resolution, FPS limit, or event clocks:** Open **Homebrew Menu**
-   (`hbmenu`) -> launch **PKP2NX**. Use `L` and `R` bumpers to switch between
-   games, `System`, and `About`, then relaunch the game for changes to apply.
+4. **To change how the game runs:** open **PKP2NX** in the homebrew menu again.
+   **Picture** has the resolution and the FPS limit, **Extras** the events and the
+   loading picture, **Saves** the backups of your save. Then start the game again:
+   changes apply from the next start.
 
 ---
 

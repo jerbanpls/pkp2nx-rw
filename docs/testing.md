@@ -27,7 +27,7 @@ your test is lost.
 ## Before any test
 
 - **Back up your save** with JKSV (Pokopia, then a new backup).
-- **Write down your setup:** PKP2NX version (Settings app, **System** page),
+- **Write down your setup:** PKP2NX version (PKP2NX app on the Switch, **This app**),
   console model, firmware and Atmosphère version, handheld or docked, and any
   overclock tool with its clocks.
 
@@ -76,8 +76,8 @@ test also needs the log steps above.
 
 ### T2. Update on the console (from a test build)
 
-- **Setup:** a console on the previous test build. In the Settings app, go to
-  System → Updates and turn **Test builds** on.
+- **Setup:** a console on the previous test build. In the PKP2NX app, go to
+  This app → Updates and turn **Test builds** on.
 - **Steps:** check for updates, install, and start the game. Then try **Undo**,
   start the game again, and install once more. Last, press **Keep this
   update**.

@@ -172,7 +172,7 @@ shown by default.
 On the console, open **PKP2NX** in the homebrew menu and press **Install**
 ([usage.md](usage.md#installing-the-title)). Or install
 `sdmc:/switch/pkp2nx/install/<Name>.nsp` with your NSP installer. If the home screen shows an old icon or name, empty the console's icon cache: the
-settings app can do that, under **System**.
+PKP2NX app on the Switch can do that, under **Something wrong?**.
 
 What you set in the desktop app is in `~/.config/ounce2nx/desktop.ini`.
 
