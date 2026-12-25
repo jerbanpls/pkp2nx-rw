@@ -31,11 +31,13 @@
 #include "o2n/log.h"
 #include "o2n/nro.h"
 #include "o2n/util.h"
+#include "word_lock.h"
 
 #define LU(x) ((unsigned long)(x))
 
 #define ANSWER_WITHIN_MS 30000u  /* what the game's thread waits at most */
 #define FIND_GUARD       0x10000 /* unmapped on both sides of a module */
+#define SAVE_WITHIN_MS   10000u  /* of that, what the copy on the card may take */
 #define SAVE_PIECE       (1u << 20)
 #define PART_SUFFIX      ".part"
 
@@ -216,12 +218,18 @@ static bool copy_path(CopyPath *p, const char *id)
     return true;
 }
 
-/* In large pieces: each is one request to the card. Returns how much it took. */
+/* In large pieces: each is one request to the card. Returns how much it took:
+   on a card too slow for all of it in time, errno says ETIMEDOUT. */
 static uint64_t write_pieces(int fd, const uint8_t *data, uint64_t size)
 {
+    const u64 begun = armGetSystemTick();
     uint64_t left = size;
     ssize_t put = 1;
     while (left && put > 0) {
+        if (ms_since(begun) > SAVE_WITHIN_MS) {
+            errno = ETIMEDOUT;
+            break;
+        }
         put = write(fd, data, left < SAVE_PIECE ? left : SAVE_PIECE);
         if (put > 0) {
             data += put;
@@ -476,7 +484,21 @@ static uint32_t serve(void *request)
 
 uint32_t o2n_ro_answer(O2nIpcRoReq *q)
 {
-    return o2n_gfx_run(serve, q, ANSWER_WITHIN_MS);
+    /* Not the caller's own: an answer that comes too late is still written, and
+       the caller's is on a stack that has moved on. Then no request follows. */
+    static O2nIpcRoReq asked;
+    static uint32_t one_at_a_time;
+    word_lock_take(&one_at_a_time);
+    uint32_t rc = O2N_RO_RC_INTERNAL;
+    if (!o2n_gfx_stuck()) {
+        asked = *q;
+        rc = o2n_gfx_run(serve, &asked, ANSWER_WITHIN_MS);
+        if (rc == 0) {
+            q->out = asked.out;
+        }
+    }
+    word_lock_drop(&one_at_a_time);
+    return rc;
 }
 
 /* --- what every module gets, told once before the game runs ----------------------- */
