@@ -30,7 +30,7 @@ size_t o2n_strlcpy(char *dst, const char *src, size_t dstsz)
     snprintf(dst, dstsz, "%s", src);
     return strlen(src);
 }
-int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, __builtin_va_list ap)
+int o2n_vsnprintf(char *dst, size_t dstsz, const char *fmt, va_list ap)
 {
     return vsnprintf(dst, dstsz, fmt, ap);
 }

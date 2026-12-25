@@ -107,7 +107,8 @@ int main(int argc, char **argv)
     CHECK(o2n_path_join(a, 4, "","b") && !strcmp(a,"/b"));
     o2n_wr64(a+1, UINT64_C(0x1122334455667788));
     CHECK(o2n_rd32(a+1) == 0x55667788 && o2n_rd64(a+1) == UINT64_C(0x1122334455667788));
-    o2n_spin_yield();
+    /* The published FNV-1a value of "foobar", also when it comes in two parts. */
+    CHECK(o2n_fnv64(o2n_fnv64(O2N_FNV64_INIT, "foo", 3), "bar", 3) == UINT64_C(0x85944171f73967e8));
     if (failures) return 1;
     puts("UTIL_PASS");
 }
