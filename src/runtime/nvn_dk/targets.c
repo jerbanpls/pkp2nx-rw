@@ -682,7 +682,7 @@ static bool clear_box(const RecClearTex *r, ClearPlan *p)
    bind others before it can draw again. */
 static bool target_still(const RecTarget *t, uint32_t gen, const char *kind)
 {
-    const NvnTexHost *h = nvn_tex_host(t->tex);
+    const NvnTexHost *const h = nvn_tex_host(t->tex);
     if (h && h->gen == gen) {
         return true;
     }

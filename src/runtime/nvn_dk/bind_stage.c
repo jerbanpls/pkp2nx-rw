@@ -111,7 +111,7 @@ static void raw_add_pool(RawList *l, const NvnPoolHost *h)
     NvnRange **win = __atomic_load_n(&h->part.win, __ATOMIC_ACQUIRE);
     const uint32_t nwin = win ? h->part.nwin : 0;
     for (uint32_t w = 0, next; w < nwin; w = next) {
-        const NvnRange *r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
+        const NvnRange *const r = __atomic_load_n(&win[w], __ATOMIC_ACQUIRE);
         next = w + 1;
         while (next < nwin && __atomic_load_n(&win[next], __ATOMIC_ACQUIRE) == r) {
             next++;
@@ -189,7 +189,7 @@ static void raw_collect(RawList *l)
 {
     const uint32_t top = nvn_pools_top();
     for (uint32_t i = 0; i < top; i++) {
-        const NvnPoolHost *h = &g_nvn.pools[i];
+        const NvnPoolHost *const h = &g_nvn.pools[i];
         if (__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) && !(h->flags & NVN_POOL_SHADER_CODE)) {
             raw_add_pool(l, h);
         }
@@ -388,7 +388,7 @@ static SELDOM void unbound_cbuf_log(const NvnShader *s, uint32_t bank)
     const char *why = "at that slot (bank - 3) no uniform buffer of the game is bound";
     if (bank == O2N_PACK_CBUF_OWN) {
         why = "its own constants were not kept";
-    } else if (bank == O2N_PACK_CBUF_C2) {
+    } else if (bank - O2N_PACK_CBUF_GAME >= 16) { /* one of the driver's */
         why = "the block for it failed";
     }
     O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads constant bank %u: %s", LU(s->key),

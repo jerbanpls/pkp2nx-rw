@@ -10,9 +10,9 @@
    mask is set; the rest is never written (a clear of all of it for each
    stage of each draw would cost more than the binds). */
 typedef struct {
-    uint32_t ubo_m, sbuf_m, tex_m, img_m;
     DkBufExtents ubo[DK_NUM_UNIFORM_BUFS], sbuf[DK_NUM_STORAGE_BUFS];
     DkResHandle tex[DK_NUM_TEXTURE_BINDINGS], img[DK_NUM_IMAGE_BINDINGS];
+    uint32_t ubo_m, sbuf_m, tex_m, img_m;
 } StageBinds;
 
 /* Takes the lowest run of set bits out of *m (not 0). */
@@ -171,7 +171,7 @@ static void read_log_cbuf(const ReadLog *l, const NvnBind *b)
     if (cpu && size >= sizeof(w)) {
         memcpy(w, cpu, sizeof(w));
     }
-    O2N_INFO("NVN: %s:   stage %u shader %016lx binding %u = bank %u at 0x%lx (0x%lx "
+    O2N_INFO("NVN: %s: stage %u, shader %016lx: binding %u is constant bank %u (at 0x%lx, %lu "
              "bytes)%s %08x %08x %08x %08x %08x %08x %08x %08x",
              l->tag, s->dk_stage, LU(s->key), b->binding, b->slot, LU(at), LU(size),
              cpu ? ":" : ", words not readable:", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
@@ -193,8 +193,8 @@ static void read_log_sbuf(const ReadLog *l, const NvnBind *b)
     if (cpu) {
         memcpy(w, cpu, sizeof(w));
     }
-    O2N_INFO("NVN: %s:   stage %u shader %016lx storage binding %u = %s slot %u at "
-             "0x%lx (0x%lx bytes, pool %d flags 0x%x)%s %08x %08x %08x %08x",
+    O2N_INFO("NVN: %s: stage %u, shader %016lx: binding %u is %s %u of the game (at 0x%lx, %lu "
+             "bytes, in pool %d with flags 0x%x)%s %08x %08x %08x %08x",
              l->tag, l->s->dk_stage, LU(l->s->key), b->binding,
              uniform ? "uniform buffer" : "storage buffer", slot, LU(buf[0]), LU(buf[1]), pool,
              pool > 0 ? g_nvn.pools[pool - 1].flags : 0u, cpu ? ":" : ", words not readable:",
@@ -210,8 +210,8 @@ static void read_log_tex(const ReadLog *l, const NvnBind *b)
     if (pool[0] && id < pool[1]) {
         d = gpu_cpu_any(pool[0] + id * 32ull, 32);
     }
-    O2N_INFO("NVN: %s:   stage %u shader %016lx texture binding %u: handle 0x%08x, "
-             "descriptor %u: image at 0x%lx, %ux%u%s",
+    O2N_INFO("NVN: %s: stage %u, shader %016lx: binding %u is a texture with handle 0x%08x; its "
+             "descriptor %u names an image at 0x%lx of %ux%u%s",
              l->tag, l->s->dk_stage, LU(l->s->key), b->binding, h, id, d ? LU(tex_header(d).addr) : 0ul,
              d ? (d[4] & 0xFFFFu) + 1 : 0, d ? (d[5] & 0xFFFFu) + 1 : 0,
              d ? "" : " (descriptor not readable)");
@@ -346,7 +346,7 @@ typedef struct {
 static struct {
     MkTex gfx, compute;
 } g_mk_bound[NVN_MAX_QUEUES];
-static bool g_mk_want;
+static bool g_mk_want; /* the setting is on */
 
 /* A full set of bindings is about to go out: where to note its handles, NULL
    when nobody wants them. qi NVN_MAX_QUEUES: the big-scratch queue, which has

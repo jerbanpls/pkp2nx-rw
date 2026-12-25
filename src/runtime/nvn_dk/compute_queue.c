@@ -27,7 +27,7 @@
  * stand for a newer dispatch of another queue, and if that one waits for
  * something after this wait, neither would ever run. */
 #define BIG_SLICE (16u << 10) /* a dispatch's commands, all its bindings too */
-#define BIG_SLICES 16u
+#define BIG_SLICES 16u        /* dispatches on their way to the GPU at a time */
 #define BIG_IDLE_PRESENTS 600u /* presents without a dispatch until a queue goes */
 #define BIG_AGAIN_PRESENTS 300u /* from a queue that could not be made to the next try */
 #define BIG_TRIES 20u           /* in a row, as a failed one may cost some memory */
@@ -165,7 +165,7 @@ static uint32_t big_scratch(const BigQueue *b, uint32_t *mib)
 
 /* Makes sure b has its queue, for compute shader cs. False: it has none, and
    its dispatches are skipped. */
-static bool big_ready(BigQueue *b, const NvnShader *cs)
+static bool big_open(BigQueue *b, const NvnShader *cs)
 {
     if (b->dk.q || b->failed) {
         return !b->failed;
@@ -235,7 +235,7 @@ static void big_send(BigQueue *b, uint32_t s, NvnReplayState *rs, uint32_t qi,
     emit_compute(cb, rs, NULL);
     cs_binds(CS_NO_QUEUE); /* no game queue has these bindings */
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
-    dkCmdBufBarrier(cb, DkBarrier_Primitives, 0); /* the fences need it: compute_wait */
+    dkCmdBufBarrier(cb, DkBarrier_Primitives, 0); /* the fences are for work that is done */
     dkCmdBufSignalFence(cb, &b->around[qi].done, true);
     dkCmdBufSignalFence(cb, &b->dk.slice[s].done, false);
     dkQueueSubmitCommands(b->dk.q, dkCmdBufFinishList(cb));
@@ -281,7 +281,7 @@ static bool big_sent(BigQueue *b, uint32_t s, NvnQueueHost *q, const NvnShader *
 static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t groups[3])
 {
     BigQueue *const b = &g_big[cs->scratch > BIG_SCRATCH_MID];
-    if (!big_ready(b, cs) || big_faulted(b, cs, "before its dispatch")) {
+    if (!big_open(b, cs) || big_faulted(b, cs, "about to be sent")) {
         return false;
     }
     const uint32_t qi = queue_index(q), s = big_slice(b);
@@ -289,7 +289,7 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     dkCmdBufSignalFence(q->cb, &b->around[qi].before, true);
     ring_submit(q);
     const bool sent = big_sent(b, s, q, cs, groups);
-    ring_begin(q);
+    ring_begin(q); /* q goes on, whatever became of the dispatch */
     if (!sent) {
         return false;
     }
@@ -298,7 +298,7 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     dkCmdBufWaitFence(q->cb, &b->around[qi].done);
     l2_barrier(q->cb, DkInvalidateFlags_Shader | DkInvalidateFlags_Image);
     b->last_present = g_pres.seen;
-    if (b->dispatches++ < 4) {
+    if (++b->dispatches <= 4) {
         O2N_INFO("NVN: queue %u: %ux%ux%u groups of compute shader %016lx went to the big-scratch "
                  "queue",
                  qi + 1, groups[0], groups[1], groups[2], LU(cs->key));

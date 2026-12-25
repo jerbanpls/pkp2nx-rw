@@ -580,7 +580,7 @@ static int dd_down(const HidNpadCommonLifo *l, uint64_t buttons)
 static int dd_sticks_in(void)
 {
     enum { PADS = 9, KINDS = 3 };
-    _Static_assert(sizeof(HidSharedMemory) == O2N_HID_SHMEM_SIZE, "HID shared memory size");
+    _Static_assert(offsetof(HidSharedMemory, npad) == 0x9A00, "where the system has the pads");
     const uintptr_t at = (uintptr_t)__atomic_load_n(&g_o2n_hid_shmem, __ATOMIC_ACQUIRE);
     if (!at) {
         return -1;
@@ -1040,7 +1040,7 @@ static void dd_write(const NvnQueueHost *q, const CapRec *rec)
 static void dd_record(const NvnQueueHost *q, const CapRec *rec)
 {
     const uint32_t qi = queue_index(q);
-    if (qi < NVN_MAX_QUEUES && !q->rs.unshown) {
+    if (qi < NVN_MAX_QUEUES && !q->rs.unshown) { /* so the next one not shown is told of */
         g_dd.fate[qi] = DD_FATE_NONE;
     }
     dd_follow_vb(q, rec->op, rec->pl);

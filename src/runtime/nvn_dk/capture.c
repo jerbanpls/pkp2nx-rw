@@ -191,7 +191,7 @@ static void text_targets(CapText *t, const CapRec *rec)
 static void text_program(CapText *t, const CapRec *rec)
 {
     const RecProgram *r = rec->pl;
-    const NvnProgHost *p = nvn_prog_host(r->prog);
+    const NvnProgHost *const p = nvn_prog_host(r->prog);
     cap_text_add(t, "slot %u stages 0x%x state %u:", r->prog, r->stages, p ? p->state : 0);
     for (uint32_t s = 0; p && s < NVN_STAGES && t->len + 24 < t->size; s++) {
         if (p->keyed[s]) {
@@ -229,7 +229,7 @@ static void text_handle(CapText *t, const CapRec *rec)
     const NvnTexHost *h = e ? nvn_tex_host(e->slot) : NULL;
     if (h && t->len + 90 < t->size) {
         cap_text_add(t,
-                 " -> tex %u (%ux%u fmt 0x%x at 0x%lx, view set 0x%x fmt 0x%x level %u "
+                 " -> tex %u (%ux%u fmt 0x%x at 0x%lx; view has 0x%x: fmt 0x%x, level %u, "
                  "layer %u)",
                  e->slot, h->width, h->height, h->format, LU(h->gpu), e->view.set, e->view.format,
                  e->view.base_level, e->view.min_layer);
