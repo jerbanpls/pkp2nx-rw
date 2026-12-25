@@ -63,7 +63,11 @@ static Result present_solid(Framebuffer *fb, uint32_t pixel)
         image[i] = pixel;
     }
     armDCacheFlush(image, fb->fb_size);
-    return nwindowQueueBuffer(fb->win, slot, NULL);
+    const Result rc = nwindowQueueBuffer(fb->win, slot, NULL);
+    if (R_SUCCEEDED(rc)) {
+        __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED); /* the picture moves */
+    }
+    return rc;
 }
 
 /* rgb (0xRRGGBB) at level/256 of its brightness, as an RGBA8 pixel: red lowest,
@@ -76,8 +80,7 @@ static uint32_t dimmed_pixel(uint32_t rgb, uint32_t level)
 }
 
 /* rgb from a quarter of its brightness to all of it, over fade_ms: what moves
-   shows that each frame arrives. Full brightness is the last frame. The whole
-   process's frame count goes along: the stall reports look at it. */
+   shows that each frame arrives. Full brightness is the last frame. */
 static Result fade_in(Framebuffer *fb, uint32_t rgb, uint64_t fade_ms)
 {
     if (!fb) {
@@ -93,7 +96,6 @@ static Result fade_in(Framebuffer *fb, uint32_t rgb, uint64_t fade_ms)
         if (R_FAILED(rc)) {
             break;
         }
-        __atomic_add_fetch(&g_o2n_gfx.frames, 1, __ATOMIC_RELAXED);
     }
     O2N_INFO("gfx: showed colour %06x on the %s layer, %u frames in %lu ms: 0x%x", rgb,
              fb == &g_boot_fb ? "boot" : "game", frames, LU(ms_since(from)), rc);
@@ -405,19 +407,27 @@ static bool step(void)
     return true;
 }
 
+/* Sleeps until there may be work again: another ring than `bell`, or an image
+   for a present that waits. True: neither came for so long that the game may
+   have stopped. */
+static bool sleep_long(uint32_t bell, bool overlay)
+{
+    const bool image = o2n_nvn_presents_pending();
+    const uint64_t at_most = image ? IMAGE_LOOK_NS : overlay ? STALL_LOOK_NS : UINT64_MAX;
+    const bool rung = o2n_gfx_wait_bell(bell, at_most);
+    return !image && !rung;
+}
+
 static void service_main(void *arg)
 {
     for (;;) {
         const bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
         const uint32_t bell = o2n_gfx_bell(); /* first: what rings from here on is not missed */
         o2n_nvn_ts_serve();
-        if (step()) {
-            if (overlay) {
-                o2n_nvn_idle(); /* also when it is busy, or that would hide a stall */
-            }
-        } else if (o2n_nvn_presents_pending()) {
-            o2n_gfx_wait_bell(bell, IMAGE_LOOK_NS);
-        } else if (!o2n_gfx_wait_bell(bell, overlay ? STALL_LOOK_NS : UINT64_MAX) && overlay) {
+        /* The overlay's look for a game that stopped: also when this thread is
+           busy, or that would hide a stall. */
+        const bool look = step() || sleep_long(bell, overlay);
+        if (look && overlay) {
             o2n_nvn_idle();
         }
     }

@@ -27,8 +27,6 @@ enum {
 
 #define NS_PER_MS 1000000ull
 #define CALL_SPIN_NS 20000ull
-#define SLOW_CALL_MS 100u
-#define SLOW_CALL_LINES 32u
 
 /* What is asked for. */
 typedef struct {
@@ -189,11 +187,18 @@ static unsigned long ms_between(u64 from, u64 to) {
     return (unsigned long)(armTicksToNs(to - from) / NS_PER_MS);
 }
 
+/* A tenth of a second is a hitch that a player sees. The first ones are
+   enough to find out who asks for so long. */
+static bool worth_a_line(unsigned long call_ms) {
+    enum { HITCH_MS = 100, LINES = 32 };
+    static uint32_t hitches;
+    return call_ms >= HITCH_MS && __atomic_fetch_add(&hitches, 1u, __ATOMIC_RELAXED) < LINES;
+}
+
 static void note_slow(const Call *c) {
-    static uint32_t told;
     const u64 done = armGetSystemTick();
     const unsigned long all = ms_between(c->asked, done);
-    if (all < SLOW_CALL_MS || __atomic_fetch_add(&told, 1u, __ATOMIC_RELAXED) >= SLOW_CALL_LINES)
+    if (!worth_a_line(all))
         return;
     u64 tid = 0;
     s32 prio = 0;
