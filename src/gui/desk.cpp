@@ -83,7 +83,7 @@ int g_activeCursor       = -1;
 
 std::function<std::optional<Dialog>()> g_closing;
 bool g_mayClose = false; // it was asked, or nothing had to be
-std::function<void()> g_escape;
+std::function<void()> g_escape; // see install()
 
 bool g_focusVisible = false;
 bool g_mouseInside  = false;
@@ -614,10 +614,9 @@ class DeskScroller : public brls::ScrollingFrame
         setGrow(1.0f);
         setShrink(1.0f);
         setFocusable(false);
-        setAlignItems(brls::AlignItems::STRETCH);
     }
 
-    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+    void draw(NVGcontext* vg, float x, float y, float w, float h, brls::Style look,
               brls::FrameContext* ctx) override
     {
         float maxOff = std::max(0.0f, getContentHeight() - getScrollingAreaHeight());
@@ -627,7 +626,7 @@ class DeskScroller : public brls::ScrollingFrame
         else if (stickToEnd && cur >= lastMax - 4.0f && maxOff > lastMax + 0.5f)
             setContentOffsetY(maxOff, false);
         lastMax = maxOff;
-        brls::ScrollingFrame::draw(vg, x, y, width, height, style, ctx);
+        brls::ScrollingFrame::draw(vg, x, y, w, h, look, ctx);
     }
 
   private:
@@ -742,7 +741,7 @@ int addSystemCjkFont()
     const std::string path = findSystemCjkFont();
     if (path.empty() || !brls::Application::loadFontFromFile("o2n-cjk", path))
     {
-        brls::Logger::warning("desk: no font for Chinese, Japanese and Korean on this system: boxes stand in for it");
+        brls::Logger::warning("desk: no font with Chinese or Korean letters was found on this system");
         return brls::FONT_INVALID;
     }
     const int added = brls::Application::getFont("o2n-cjk");
@@ -1287,7 +1286,7 @@ Check::Check(const std::string& label, bool on, std::function<void(bool)> onChan
       checked(on)
 {
     setHeight(CONTROL_HEIGHT);
-    setAlignSelf(brls::AlignSelf::FLEX_START);
+    setAlignSelf(brls::AlignSelf::FLEX_START); // only the box and its words take clicks
     // The box is drawn in the left padding, the label stands after it.
     setPadding(0.0f, gap::s, 0.0f, TICK_BOX + gap::s + 2.0f);
     add(this, new Text(label))->setSingleLine(true);
@@ -1954,6 +1953,7 @@ void Stack::showPage(size_t i)
 {
     const auto& pages = getChildren();
     for (size_t k = 0; k < pages.size(); ++k)
+        // Hidden they keep their room, as the first gives the size.
         pages[k]->setVisibility(k == i ? brls::Visibility::VISIBLE : brls::Visibility::INVISIBLE);
 }
 

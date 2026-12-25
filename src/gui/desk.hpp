@@ -59,7 +59,7 @@ constexpr float CONTROL_HEIGHT    = 34; // of a button, a field, a tab
 constexpr float LINE_HEIGHT       = 20; // of running text
 constexpr float BUTTON_PAD        = gap::m; // left and right of a label
 constexpr float BUTTON_WIDTH      = 192;    // the usual button
-constexpr float BUTTON_WIDTH_WIDE = 2 * BUTTON_WIDTH + gap::s; // two and a gap
+constexpr float BUTTON_WIDTH_WIDE = 2 * BUTTON_WIDTH + gap::s; // two of them and the gap
 constexpr float PAGE_MAX_WIDTH    = 1040; // a page's column
 
 // ---- drawing ---------------------------------------------------------------
@@ -247,7 +247,7 @@ class Icon : public Drawn
 {
   public:
     Icon(uint32_t codepoint, float side, NVGcolor c);
-    void setIcon(uint32_t codepoint, NVGcolor c); // another glyph
+    void setIcon(uint32_t codepoint, NVGcolor c);
 
   protected:
     void paint(NVGcontext* vg, const Area& at) override;
@@ -328,6 +328,7 @@ class Button : public Pressable
     Kind kind;
 };
 
+// The usual way to make one.
 Button* button(const std::string& label, Kind kind, std::function<void()> onClick);
 
 // Buttons side by side, wrapping onto further lines. It keeps the height for so
@@ -381,6 +382,7 @@ class Row : public Pressable
 class Segmented : public brls::Box
 {
   public:
+    // `chosen` counts from 0, -1 for none. onChange is told what the user chose, not setChosen.
     Segmented(const std::vector<std::string>& labels, int chosen,
               std::function<void(int)> onChange);
     void setChosen(int i); // index into labels
@@ -424,7 +426,7 @@ class TextField : public Drawn
         return line.text;
     }
     void setSecret(bool secret); // show dots, as for a password
-    void setPlaceholder(const std::string& text); // grey hint when empty
+    void setPlaceholder(const std::string& hint); // shown while the field is empty
     void setEnabled(bool on); // off ends the typing, too
 
     // Told after the frame: the text, once typing has changed it, and Enter.
@@ -482,7 +484,7 @@ class StatusLine : public Drawn, public Tipped
     explicit StatusLine(int lines = 1);
     void clear();
     void setText(const std::string& text, NVGcolor c);
-    void setProgress(float fraction, const std::string& text); // < 0: how far is not known
+    void setProgress(float fraction, const std::string& text); // fraction < 0: not known
 
   protected:
     void paint(NVGcontext* vg, const Area& at) override;

@@ -142,7 +142,7 @@ bool gui::pickersAvailable()
 #ifdef _WIN32
     return true;
 #else
-    static const bool there = pfd::settings::available(); // it looks for programs: only once
+    static const bool there = pfd::settings::available(); // looks for the dialog programs once
     return there;
 #endif
 }
