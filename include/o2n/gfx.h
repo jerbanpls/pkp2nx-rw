@@ -173,7 +173,6 @@ uint32_t o2n_nvn_left_foreground(uint32_t wait_ms);
 /* ---- NVN: start and lookup ---- */
 
 void *o2n_nvn_lookup(const char *name); /* our function of an NVN name */
-unsigned o2n_nvn_implemented(void);     /* how many there are */
 /* at start */
 void o2n_nvn_selftest(void); /* logged */
 void o2n_nvn_clocks_open(void);

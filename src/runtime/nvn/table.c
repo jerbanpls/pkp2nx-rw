@@ -415,12 +415,7 @@ void *o2n_nvn_lookup(const char *name)
             return g_entries[i].fn;
         }
     }
-    return o2n_nvn_state_lookup(name);
-}
-
-unsigned o2n_nvn_implemented(void)
-{
-    return (unsigned)(ENTRIES + o2n_nvn_state_calls.count);
+    return o2n_nvn_state_lookup(name); /* the state objects' calls have a table of their own */
 }
 
 /* --- for movie.c ------------------------------------------------------------------------------------- */
