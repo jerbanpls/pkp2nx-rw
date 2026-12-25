@@ -1656,7 +1656,8 @@ PathField::PathField(const std::string& placeholder, std::function<void(Take)> c
       }))
 {
     setAlignItems(brls::AlignItems::CENTER);
-    field->onCommit = take;
+    // Typed or pasted: with ~, or in the quotes a file manager puts around it.
+    field->onCommit = [take](const std::string& typed) { take(gui::typedPath(typed)); };
     add(this, field);
     add(this, browse, gap::s);
 }
