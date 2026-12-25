@@ -69,6 +69,7 @@ uint64_t g_base = 0;
 int g_water = 0;       // the Water Gun area in cells; 0 = the game's own
 int g_pp_peak = 0;     // the highest PP seen, with Cheats on or off
 int g_weather = 0;     // the weather chosen with set_weather; 0 = the game's own
+uint8_t g_own_weather = 0;   // the weather shown before one was chosen
 int8_t g_offsets[100][2];
 
 // The Water Gun's cells, nearest ring first (the original's order): offsets -4..5 in x and z, sorted by ring (Chebyshev) then distance.
@@ -158,15 +159,15 @@ int hook_water_next(::Ctx* c, uint64_t, void*) {
     return 0;
 }
 
-// Gives a held weather back to the game: lock 0 with the id the save shows (cheats::set_weather). False when no world is there to ask.
+// Gives a held weather back to the game: lock 0 with the weather from before it (cheats::set_weather); the game rolls the next one
+// itself (kWeatherTick). With the held id instead, its rain went on after the release (V1, 2026-12-25). False when no world is there to ask.
 bool release_weather(::Ctx* c) {
     const uint64_t save = guest::deref(g_base + layout::kSaveRoot), env = guest::deref(g_base + layout::kEnvironment);
     if (!save || !env || !guest::ok(env + layout::kEnvWeather, 0x50) || !guest::ok(save + layout::kWeatherId, 1)) return false;
     const uint8_t before = guest::rd<uint8_t>(save + layout::kWeatherId);
-    guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, before, 0u}, {0.f, -1.f}, nullptr, guest::scratch(c));
-    // the release is a guess (set_weather), and the log says so for the console test
-    NXLOG_I(kTag, "weather: game's own: released with lock 0 and the id shown before (%u), a GUESS not yet checked; kWeatherId now %u",
-            before, guest::rd<uint8_t>(save + layout::kWeatherId));
+    guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, g_own_weather, 0u}, {0.f, -1.f}, nullptr, guest::scratch(c));
+    NXLOG_I(kTag, "weather: game's own: %u given back in place of %u (lock 0), kWeatherId now %u", g_own_weather, before,
+            guest::rd<uint8_t>(save + layout::kWeatherId));
     __atomic_store_n(&g_weather, 0, __ATOMIC_RELAXED);
     return true;
 }
@@ -674,8 +675,7 @@ bool max_friendship(::Ctx* c, bool on) {
 
 // Weather. kSetWeather(W, id, lock 1, s0 0, s1 -1), W = *(main + kEnvironment) + kEnvWeather (layout.h). Ids 1..4
 // are the ones the earlier test bridge documents (its code accepts 1..5); what each looks like is
-// not recorded, so every commit logs the id the save shows before and after (kWeatherId). id 0 = the game's own: the last weather is
-// released with lock 0 (the bridge's other documented call shape; what the game does with lock 0 is a guess to check on the console).
+// not recorded, so every commit logs the id the save shows before and after (kWeatherId). id 0 = the game's own (release_weather).
 bool set_weather(::Ctx* c, int id, bool on) {
     if (id < 0 || id > 5) return false;
     if (!id) return g_weather && release_weather(c);   // always allowed, in Link Play too
@@ -684,6 +684,7 @@ bool set_weather(::Ctx* c, int id, bool on) {
     const uint64_t env = guest::deref(g_base + layout::kEnvironment);
     if (!env || !guest::ok(env + layout::kEnvWeather, 0x50) || !guest::ok(save + layout::kWeatherId, 1)) return false;
     const uint8_t before = guest::rd<uint8_t>(save + layout::kWeatherId);
+    if (!g_weather) g_own_weather = before;
     guest::call_nf<3, 2>(c, g_base + layout::kSetWeather, {env + layout::kEnvWeather, static_cast<uint64_t>(id), 1u}, {0.f, -1.f}, nullptr,
                          guest::scratch(c));
     const uint8_t after = guest::rd<uint8_t>(save + layout::kWeatherId);
